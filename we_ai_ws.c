@@ -1481,14 +1481,16 @@ static void ws_git_run_forget(void)
 static void ws_git_said_first_line(const char *out, char *said, size_t sz)
 {
  size_t n = 0, limit = sz - 1 < WS_GIT_SAID_MAX ? sz - 1 : WS_GIT_SAID_MAX;
+ WpeFmtText text;
 
- said[0] = '\0';
+ wpe_fmt_begin_whole(&text, said, sz);
  while (out && (*out == '\n' || *out == '\r')) out++;
  while (out && out[n] && out[n] != '\n' && out[n] != '\r' && n < limit) {
-  said[n] = (unsigned char)out[n] < ' ' ? ' ' : out[n];
+  wpe_fmt_add(&text, "%c", (unsigned char)out[n] < ' ' ? ' ' : out[n]);
   n++;
  }
- said[n] = '\0';
+ if (wpe_fmt_end(&text, NULL) != WPE_FMT_OK)
+  return;                   /* the line is refused whole and said is "" */
 }
 
 /**

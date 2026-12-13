@@ -28,6 +28,7 @@
 
 #include "we_ai_egress.h"
 #include "we_fdloop.h"
+#include "we_fmt.h"
 
 /* ---- numbers and words ---------------------------------------------------- */
 
@@ -285,25 +286,31 @@ int wpe_egress_host_listed(const char *extra, const char *host)
 
 /* ---- the request ----------------------------------------------------------------- */
 
-/** egress_b64 - Base64 of @n bytes of @in into @out (@outsz bytes), NUL ended. */
+/**
+ * egress_b64 - Base64 of @n bytes of @in into @out (@outsz bytes), NUL ended.
+ *
+ * The text is built whole or not at all: when it does not fit, @out is "" and
+ * no header value is ever made from a cut credential.
+ */
 static void egress_b64(const unsigned char *in, size_t n, char *out, size_t outsz)
 {
  static const char tab[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
- size_t i, o = 0;
+ WpeFmtText text;
+ size_t i;
 
- for (i = 0; i < n && o + 4 < outsz; i += 3) {
+ wpe_fmt_begin_whole(&text, out, outsz);
+ for (i = 0; i < n; i += 3) {
   unsigned long v = (unsigned long)in[i] << 16;
 
   if (i + 1 < n)
    v |= (unsigned long)in[i + 1] << 8;
   if (i + 2 < n)
    v |= in[i + 2];
-  out[o++] = tab[(v >> 18) & 63];
-  out[o++] = tab[(v >> 12) & 63];
-  out[o++] = (i + 1 < n) ? tab[(v >> 6) & 63] : '=';
-  out[o++] = (i + 2 < n) ? tab[v & 63] : '=';
+  wpe_fmt_add(&text, "%c%c%c%c", tab[(v >> 18) & 63], tab[(v >> 12) & 63],
+              (i + 1 < n) ? tab[(v >> 6) & 63] : '=', (i + 2 < n) ? tab[v & 63] : '=');
  }
- out[o] = '\0';
+ if (wpe_fmt_end(&text, NULL) != WPE_FMT_OK)
+  return;
 }
 
 /** egress_same_bytes - Compare @n bytes without stopping at the first difference. */
@@ -326,6 +333,8 @@ static int egress_credential_ok(const char *value, size_t n, const char *expecte
 {
  size_t want = strlen(expected);
 
+ if (!want)
+  return 0;                 /* no value to compare with: nothing is accepted */
  while (n && (*value == ' ' || *value == '\t')) {
   value++;
   n--;
@@ -429,12 +438,18 @@ static int egress_read_headers(const char *p, const char *end, const char *expec
  return found;
 }
 
-/** egress_expected_b64 - The header value for @credential: base64 of "x:<credential>". */
+/**
+ * egress_expected_b64 - The header value for @credential: base64 of "x:<credential>".
+ *
+ * @out must hold "" on entry: a pair that does not fit leaves it so, and an
+ * empty value matches no credential (egress_credential_ok refuses it).
+ */
 static void egress_expected_b64(const char *credential, char *out, size_t outsz)
 {
  char pair[WPE_EGRESS_CRED_LEN + 8];
 
- snprintf(pair, sizeof pair, "%s:%s", EGRESS_USER, credential ? credential : "");
+ if (WPE_FMT_WHOLE(pair, "%s:%s", EGRESS_USER, credential ? credential : "") != WPE_FMT_OK)
+  return;
  egress_b64((const unsigned char *)pair, strlen(pair), out, outsz);
 }
 
@@ -443,7 +458,7 @@ int wpe_egress_parse(const char *buf, size_t n, const char *credential,
                      WpeEgressRequest *req, int *method_ok)
 {
  const char *blank = NULL, *eol, *sp1, *sp2;
- char expected[EGRESS_B64_MAX];
+ char expected[EGRESS_B64_MAX] = "";
  size_t i;
 
  memset(req, 0, sizeof *req);
@@ -476,6 +491,24 @@ int wpe_egress_parse(const char *buf, size_t n, const char *credential,
 /* ---- the trace and the answers ------------------------------------------------------ */
 
 /**
+ * egress_trace_add_host - Add the host of a request to a trace line, safe to show.
+ * @text: the line being built; @host: the host as the client sent it.
+ *
+ * What a person reading the trace gets: at most EGRESS_HOST_SHOWN characters
+ * of the host, each one a character a host name has, or "?" in its place.
+ */
+static void egress_trace_add_host(WpeFmtText *text, const char *host)
+{
+ size_t i;
+
+ for (i = 0; host[i] && i < EGRESS_HOST_SHOWN; i++) {
+  unsigned char ch = (unsigned char)host[i];
+
+  wpe_fmt_add(text, "%c", egress_host_char(ch) ? (char)ch : '?');
+ }
+}
+
+/**
  * egress_trace - Say one allowed or refused request.
  * @e: the proxy; @c: the request's connection; @reason: WPE_EGRESS_*.
  *
@@ -484,22 +517,19 @@ int wpe_egress_parse(const char *buf, size_t n, const char *credential,
  */
 static void egress_trace(struct wpe_egress *e, const EgressConn *c, int reason)
 {
- char shown[EGRESS_HOST_SHOWN + 1], line[EGRESS_LINE_MAX];
- size_t i, n = 0;
+ char line[EGRESS_LINE_MAX];
+ WpeFmtText text;
 
  if (!e->trace)
   return;
- for (i = 0; c->host[i] && n < EGRESS_HOST_SHOWN; i++) {
-  unsigned char ch = (unsigned char)c->host[i];
-
-  shown[n++] = egress_host_char(ch) ? (char)ch : '?';
- }
- shown[n] = '\0';
- if (reason == WPE_EGRESS_ALLOW)
-  snprintf(line, sizeof line, "egress allow host=%s port=%d", shown, c->port);
- else
-  snprintf(line, sizeof line, "egress refuse host=%s port=%d reason=%s", shown, c->port,
-           wpe_egress_reason_name(reason));
+ wpe_fmt_begin_shown(&text, line, sizeof line);
+ wpe_fmt_add(&text, reason == WPE_EGRESS_ALLOW ? "egress allow host=" : "egress refuse host=");
+ egress_trace_add_host(&text, c->host);
+ wpe_fmt_add(&text, " port=%d", c->port);
+ if (reason != WPE_EGRESS_ALLOW)
+  wpe_fmt_add(&text, " reason=%s", wpe_egress_reason_name(reason));
+ if (wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED)
+  return;
  e->trace(line, e->trace_ud);
 }
 
@@ -514,7 +544,7 @@ static void egress_answer(const EgressConn *c, int reason)
 {
  char out[EGRESS_ANSWER_MAX];
  const char *text = "Forbidden", *extra = "";
- int status = 403, n;
+ int status = 403;
  ssize_t w;
 
  if (reason == WPE_EGRESS_NO_CREDENTIAL) {
@@ -534,8 +564,9 @@ static void egress_answer(const EgressConn *c, int reason)
   status = 502;
   text = "Bad Gateway";
  }
- n = snprintf(out, sizeof out, EGRESS_ANSWER_FMT, status, text, extra);
- w = send(c->cfd, out, (size_t)n, MSG_NOSIGNAL);
+ if (WPE_FMT_WHOLE(out, EGRESS_ANSWER_FMT, status, text, extra) != WPE_FMT_OK)
+  return;                   /* a few dozen bytes always fit; none is sent otherwise */
+ w = send(c->cfd, out, strlen(out), MSG_NOSIGNAL);
  (void)w;
 }
 
@@ -685,7 +716,7 @@ static int egress_resolve_begin(EgressConn *c)
   return -1;
  }
  atomic_init(&r->refs, 2);
- snprintf(r->host, sizeof r->host, "%s", c->host);
+ WPE_FMT_SHOWN(r->host, "%s", c->host);
  r->wake_fd = sv[1];
  pthread_attr_init(&at);
  pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
@@ -871,7 +902,7 @@ static void egress_begin_tunnel(EgressConn *c, const WpeEgressRequest *req, int 
  struct addrinfo hints, *numeric = NULL;
  int verdict;
 
- snprintf(c->host, sizeof c->host, "%s", req->host);
+ WPE_FMT_SHOWN(c->host, "%s", req->host);
  c->port = req->port;
  verdict = egress_decide(e, req, method_ok);
  if (verdict != WPE_EGRESS_ALLOW) {
@@ -1220,23 +1251,28 @@ static void egress_on_accept(int fd, void *data)
  egress_timer_arm(c, e->setup_ms);
 }
 
-/** egress_credential_make - Fill @out with WPE_EGRESS_CRED_LEN random hex characters. */
+/**
+ * egress_credential_make - Fill @out with WPE_EGRESS_CRED_LEN random hex characters.
+ * @out: WPE_EGRESS_CRED_LEN + 1 bytes.
+ *
+ * The bytes come from the system's entropy call, not from a device file
+ * opened by name, so the session's credential cannot be a file an attacker
+ * put in its place.
+ * Return: 0, or -1 when no random bytes could be had.
+ */
 static int egress_credential_make(char *out)
 {
  unsigned char raw[WPE_EGRESS_CRED_LEN / 2];
- int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
- ssize_t n;
+ WpeFmtText text;
  size_t i;
 
- if (fd < 0)
+ if (getentropy(raw, sizeof raw) != 0)
   return -1;
- n = read(fd, raw, sizeof raw);
- close(fd);
- if (n != (ssize_t)sizeof raw)
-  return -1;
+ wpe_fmt_begin_whole(&text, out, WPE_EGRESS_CRED_LEN + 1);
  for (i = 0; i < sizeof raw; i++)
-  snprintf(out + 2 * i, 3, "%02x", raw[i]);
- return 0;
+  wpe_fmt_add(&text, "%02x", raw[i]);
+ memset(raw, 0, sizeof raw);
+ return wpe_fmt_end(&text, NULL) == WPE_FMT_OK ? 0 : -1;
 }
 
 /**
@@ -1315,8 +1351,10 @@ WpeEgress *wpe_egress_start(const WpeEgressOpts *o)
  if (o) {
   e->trace = o->trace;
   e->trace_ud = o->trace_ud;
-  if (o->hosts)
-   snprintf(e->hosts, sizeof e->hosts, "%s", o->hosts);
+  if (o->hosts && WPE_FMT_WHOLE(e->hosts, "%s", o->hosts) != WPE_FMT_OK) {
+   free(e);                 /* a list that does not fit is refused, never cut to a shorter one */
+   return NULL;
+  }
   egress_seam_read(e, o->test_upstream);
  }
  if (egress_credential_make(e->cred) != 0 || egress_listen(e) != 0 ||
