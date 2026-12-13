@@ -13,9 +13,9 @@ from build_config import requires
 from live_gate import require_live_gate
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
-INVESTIGATE_WAIT_S = 80       # the chat reads the file and answers (idle machine)
-
 require_live_gate()
+
+INVESTIGATE_WAIT_S = 80       # the chat reads the file and answers (idle machine)
 
 OLLAMA = "http://localhost:11434"
 PREFERRED = ["qwen2.5-coder:32b", "deepseek-coder:33b", "codellama:34b",

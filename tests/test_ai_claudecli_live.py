@@ -12,6 +12,8 @@ from host_tools import needs
 from live_gate import require_live_gate
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace, wait_until
 
+require_live_gate()
+
 CLI_CHAT_WAIT_S = 120      # claude -p takes a while (idle machine)
 CLI_AGENT_WAIT_S = 150
 
@@ -21,8 +23,6 @@ def _agent_run_has_ended(trace):
     end of the agent's run: the point after which nothing more is waited for."""
     text = gui_owner.trace_text(trace)
     return "agent tool=" in text or "conv error" in text or "agent done" in text
-
-require_live_gate()
 
 
 pytestmark = [
