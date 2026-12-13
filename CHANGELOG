@@ -1375,6 +1375,29 @@ Changes
   that time ends the editor as a second signal does, without the save the
   loop would have made.
 
+* Native Wayland now draws the same pixel scrollbar as X11: arrows, a groove
+  and a thumb whose length is the part of the text in view and that moves by
+  pixels with the view, not a one-cell thumb that jumps a row at a time.  The
+  press that takes the thumb now lands where the thumb is drawn (it used to
+  start a drag on a thumb that was not there).  The drawing is shared by the
+  two displays.  A press on the visible thumb of a window under another also
+  starts the drag after windows were raised.
+
+* Native Wayland keeps every click and wheel step it hears, in order.  Two
+  gestures that reached the editor together (two wheel steps, or a click and
+  a wheel step) used to leave only the last one; now each is acted on, the
+  click at the cell where it was made, as under X11.  Up to 16 are kept; a
+  17th heard before the editor has taken the earlier ones is dropped.  A
+  press of another button or a wheel step that is waiting when a held button
+  is waited on is dropped, as under X11, and a click heard while the screen
+  repaints is no longer lost.  A wheel notch is one step however many scroll
+  events it sends (the compositor's frame, discrete and value120 amounts are
+  gathered), a touchpad scroll gives a step for each stretch of travel, and
+  a seat too old to send frames gives a step for each event.  A high
+  resolution wheel counts one step for each notch, not again for its partial
+  values.  A letter typed behind a click is typed where the click put the
+  cursor, as under X11: keys and clicks are read in the order they were made.
+
 * The command palette lists the symbols of the file in front.  Ctrl-P and "@"
   show its functions, classes, structs, macros and other definitions in file
   order, each with its kind and line on the right; letters after the "@"

@@ -76,13 +76,6 @@ we_render_cairo.c|cr_draw_line|3|below|one cell of the guarded refresh, through 
 we_render_cairo.c|cr_draw_text_ft|3|below|one glyph of the guarded refresh, through WpeRender.draw_text
 we_render_cairo.c|cr_draw_text_pango|2|below|one glyph of the guarded refresh, the call the crash was in
 we_render_cairo.c|cr_touch_glyph_ink|1|below|measures a glyph in the client, for the ink of a drag
-we_render_cairo.c|cr_clip_to_region|2|below|the clip of the guarded scrollbar overlay
-we_render_cairo.c|cr_chrome_arrow_up|5|below|an arrow of the guarded scrollbar overlay
-we_render_cairo.c|cr_chrome_arrow_down|5|below|an arrow of the guarded scrollbar overlay
-we_render_cairo.c|cr_chrome_arrow_left|5|below|an arrow of the guarded scrollbar overlay
-we_render_cairo.c|cr_chrome_arrow_right|5|below|an arrow of the guarded scrollbar overlay
-we_render_cairo.c|cr_chrome_track|2|below|the track of the guarded scrollbar overlay
-we_render_cairo.c|cr_chrome_thumb|2|below|the thumb of the guarded scrollbar overlay
 we_render_cairo.c|cr_cleanup|2|below|the font stack the guarded display end gives back, through WpeRender.cleanup
 we_render_cairo.c|cr_apply_antialias|1|below|the smoothing of a context the guarded sinks make
 we_render_cairo.c|cr_ix_surface_ok|1|below|cairo_surface_status reads the status the surface already has
@@ -133,6 +126,3 @@ we_render_cairo.c|cr_ix_ready|0|below|asks whether the indexed route can present
 we_render_cairo.c|cr_ix_init|0|below|the indexed sink's start-up entry
 we_render_cairo.c|cr_ix_cleanup|0|below|the indexed sink's cleanup entry
 we_render_cairo.c|cr_direct_init|0|below|the direct sink's start-up entry
-we_render_cairo.c|e_chrome_paint_window_scrollbars|0|below|the two scrollbars of one window of the guarded overlay
-we_render_cairo.c|cr_chrome_vscrollbar|0|below|the vertical scrollbar of one window of the guarded overlay
-we_render_cairo.c|cr_chrome_hscrollbar|0|below|the horizontal scrollbar of one window of the guarded overlay
