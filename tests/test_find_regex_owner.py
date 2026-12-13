@@ -520,8 +520,10 @@ def test_grep_whole_words_lists_a_file_whose_line_has_a_long_run_before_the_word
 @pytest.mark.parametrize("locale", ["C", "en_US.UTF-8"])
 def test_a_range_is_by_character_number_in_every_locale(tmp_path, locale):
     """`[а-ж]` holds ж and not Б, whatever the locale's collation says.  The
-    range ends at ж and not at я because the keyboard driver cannot type a
-    character whose UTF-8 bytes hold 0x8F (a C1 control to the terminal)."""
+    range ends at ж and not at я because the editor folds a typed U+044C to
+    U+0479 into keys it does not take as characters (a fault of the editor's
+    key table, not of the driver).  The range goes back to `[а-я]` when that
+    fault is closed."""
     with EditSession(str(tmp_path), "Бж\n", env_extra={"LC_ALL": locale}) as s:
         assert _change_all(s, "[а-ж]", "Z", ALT_R, ALT_C) == "БZ\n".encode()
 
