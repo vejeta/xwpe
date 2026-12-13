@@ -440,23 +440,22 @@ def test_find_of_an_interval_after_an_empty_group_back_reference_answers(tmp_pat
 
 # ---- Grep ----
 
-NO_ENTRY = "No entry in this list"
-
-
 def _grep(tmp_path, seed, text, *opts):
-    """File > Grep for @text with the dialog's @opts; the screen after Enter
-    on the list, and whether the list held the file (Enter on it opens it,
-    on nothing says so)."""
+    """File > Grep for @text with the dialog's @opts; the screen after the
+    Enter that runs it, and whether the list holds the file.  A file in the
+    list is a line with its path (the only text of the screen with a slash);
+    a search that found nothing, or was refused, leaves the list without one,
+    and a box that says why.  No second Enter: it would close that box."""
     with WpeSession(str(tmp_path), seed, filename="t.c", wait=2.0) as w:
         w.key(ALT.FILE, "g", delay=1.2)
         w.key(text, delay=0.8)
         for o in opts:
             w.key(o, delay=0.3)
         w.key("\r", delay=1.5)
-        w.key("\r", delay=1.5)
-        screen = "\n".join(w.display())
+        lines = w.display()
+        screen = "\n".join(lines)
         assert w.alive(), "Grep ended the editor"
-        return screen, NO_ENTRY not in screen
+        return screen, any("/" in line for line in lines)
 
 
 # @scenario SC-edit-model-56
