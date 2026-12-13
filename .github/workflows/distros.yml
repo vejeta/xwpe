@@ -419,9 +419,12 @@ jobs:
   # Debian 12 ships 10.42.  The job builds the search owner there and runs the
   # two programs that read the library's answers: test_rowfind (which prints
   # the digest of its fixed table under seven locales and carries the
-  # [a, ya, far] row, a bracket that mixes characters up to U+00FF with
-  # characters from U+8000, which libraries before 10.48 compile wrongly and
-  # the owner therefore splits) and test_rowfind_dialect.
+  # row of a class that holds U+0100: U+00AF-U+036C with four members from
+  # U+8000 up, which PCRE2 10.46 compiles wrongly and the owner therefore
+  # splits on any library before 10.48) and test_rowfind_dialect.  The wrong
+  # class was measured on 10.46 and does not show on 10.42, so on this floor
+  # the job proves that the split path gives the same answers as the single
+  # bracket of newer libraries, not that the split is needed.
   pcre2-floor:
     name: PCRE2 floor (Debian 12, 10.42)
     runs-on: ubuntu-26.04
