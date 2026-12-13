@@ -1,6 +1,6 @@
 """Wayland key translation: typed multibyte characters decode to their codepoint
-AND are flagged as characters (e_input_was_char), even when the codepoint equals
-an xwpe key code by value (U+0130 == 304 == Alt-N).
+as text, even when the codepoint was once the number of an xwpe key (U+0130 was
+304, Alt-N); an editor key is a code in the key space.
 
 The X11 and ncurses typing paths are covered end to end by driving a real key
 event (tests/x11/test_utf8_typing.py, tests/test_utf8_typing.py).  The Wayland
@@ -9,7 +9,7 @@ keycode, and that remap does not survive weston's own xkb keymap -- the key
 reaches xwpe as sym 0 / u8len 0, so no character is ever delivered.  So the
 Wayland peer is checked through xwpe's built-in, compositor-free keysym selftest
 (XWPE_WL_KEYTEST), which drives keysym_to_xwpe directly and exits non-zero on any
-mismatch -- including the is-char flag for the multibyte and Alt-key cases.
+mismatch -- including the text-or-key class of the multibyte and Alt-key cases.
 """
 import os
 import gui_owner
@@ -42,7 +42,9 @@ def test_wayland_keysym_selftest():
     code, out = _run_selftest()
     assert code == 0, "keysym selftest failed:\n" + out
     # Prove the multibyte + collision cases actually ran and passed.
-    for needle in ("U+0130 (=Alt-N)", "CJK U+65E5", "Alt+n is not a char"):
+    for needle in ("U+0130 (=Alt-N)", "CJK U+65E5", "Alt+n is not a char",
+                   "Cyrillic-ya U+044F", "Cyrillic-yat U+0469",
+                   "Nko U+07D2 (=resize)"):
         assert needle in out and "FAIL" not in out, \
             "selftest missing/failed case %r:\n%s" % (needle, out)
 

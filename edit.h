@@ -65,13 +65,6 @@ void wpe_file_looks_free(WpeFileLooks *looks);
 extern int MENOPT;
 #define MAXEDT 35
 
-/* Set by the active backend's getch when the value it just returned is a text
-   character it decoded (UTF-8 / a text keysym), cleared when it returned a key
-   code, mouse event or synthetic code.  Character insertion consults this for
-   codepoints >= 256.  The editor's own key codes lie above Unicode
-   (we_keycode.h), so a code point never has a key's number; the flag stays
-   until every reader tells text from a key by the number alone. */
-extern int e_input_was_char;
 #endif
 
 #define MAXLINES 10
@@ -1359,8 +1352,8 @@ extern int (*e_u_type_ahead_drop)(int *pasted);
 /* The display's part of a waiting box that keeps what was typed before it
    (wpe_paint_keys_hold): let what the editor sent finish, and take the next
    thing typed, without waiting, as one of the WPE_TYPED_* kinds (we_paint.h);
-   for a key *key is its code, e_input_was_char and a click's e_mouse are as
-   the display's own reader leaves them.  Called only by the screen owner's
+   for a key *key is its code, and a click's e_mouse is as the display's own
+   reader leaves it.  Called only by the screen owner's
    desk entries (e_paint_settle_typed, e_paint_typed_take); every display
    assigns both. */
 extern void (*e_u_type_ahead_settle)(void);

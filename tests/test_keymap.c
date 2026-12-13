@@ -504,17 +504,13 @@ static int via_report(const char *tail)
 /* The same through the whole decode the terminal calls, then the fold. */
 static int via_decode(const char *tail)
 {
-	int is_text;
-
-	return wpe_key_fold_legacy(wpe_key_decode_csi('[', tail, strlen(tail), &is_text));
+	return wpe_key_fold_legacy(wpe_key_decode_csi('[', tail, strlen(tail)));
 }
 
+/* Is what the decode gave a character, which its number says? */
 static int text_of(const char *tail)
 {
-	int is_text;
-
-	wpe_key_decode_csi('[', tail, strlen(tail), &is_text);
-	return is_text;
+	return wpe_code_is_text(wpe_key_decode_csi('[', tail, strlen(tail)));
 }
 
 /* "<cp>;<param>u" and "27;<param>;<cp>~" for a letter and a modifier
@@ -756,7 +752,7 @@ static void test_the_spec_examples_of_the_kitty_protocol(void)
 	chk("the kitty functional keys keep xterm's forms", via_report("1;2P"), SF1);
 	chk("kitty Insert", via_report("2~"), EINFG);
 	chk("kitty F5-F12 numbers", via_report("19~"), F8);
-	chk("an introducer other than [ is not kitty", wpe_key_decode_csi('O', "97;5u", 5, &(int){0}), 0);
+	chk("an introducer other than [ is not kitty", wpe_key_decode_csi('O', "97;5u", 5), 0);
 }
 
 static void test_a_long_or_unrecognised_tail_is_no_key(void)

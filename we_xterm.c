@@ -1625,11 +1625,25 @@ static unsigned char e_x_pending_utf8[BUFSIZE];
 static int e_x_pending_utf8_len;
 static int e_x_pending_utf8_pos;
 
+/**
+ * e_x_utf8_codepoint - The character one UTF-8 sequence spells.
+ * @buf, @len: the sequence.
+ *
+ * What the user gets: a decoded character is text or U+FFFD and never the
+ * number of an editor key.  A single ASCII byte is itself.
+ * Return: the code, or what e_utf8_to_codepoint gave (0 or less) when the
+ * sequence spells nothing.
+ */
 static int e_x_utf8_codepoint(unsigned char *buf, int len)
 {
+ int cp;
+
  if (len == 1 && buf[0] < 0x80)
   return buf[0];
- return e_utf8_to_codepoint(buf, len);
+ cp = e_utf8_to_codepoint(buf, len);
+ if (cp <= 0)
+  return cp;
+ return wpe_text_code(cp);
 }
 
 static int e_x_next_pending_utf8(void)
@@ -1646,8 +1660,6 @@ static int e_x_next_pending_utf8(void)
  e_x_pending_utf8_pos += len;
  if (e_x_pending_utf8_pos >= e_x_pending_utf8_len)
   e_x_pending_utf8_len = e_x_pending_utf8_pos = 0;
- if (cp > 0)
-  e_input_was_char = 1;             /* a decoded character, not a key code */
  return cp;
 }
 
@@ -1764,9 +1776,23 @@ static int e_x_first_utf8_codepoint(unsigned char *buf, int len)
   e_x_pending_utf8_len = tail;
   e_x_pending_utf8_pos = 0;
  }
- if (cp > 0)
-  e_input_was_char = 1;             /* a decoded character, not a key code */
  return cp;
+}
+
+/**
+ * e_x_byte_code - The code of the one byte a key typed.
+ * @byte: the byte XLookupString gave.
+ *
+ * What the user gets: in a locale that is not UTF-8 a key makes one byte of
+ * its character set (Latin-1 y with a diaeresis is 0xFF) and it is inserted
+ * as that letter.  A control byte stays the control key it is.
+ * Return: the character, or the control byte.
+ */
+static int e_x_byte_code(unsigned char byte)
+{
+ if (byte < WPE_TEXT_FIRST)
+  return(byte);
+ return(wpe_text_code(byte));
 }
 
 /**
@@ -1907,7 +1933,7 @@ static int e_x_key_press_code(XKeyEvent *ev)
   int composed = e_compose_dead(e_x_im_compose_pending(), buffer[0]);
   e_x_im_compose_drop();
   if (composed > 0)
-   return composed;
+   return wpe_text_code(composed);
  }
  e_x_im_compose_drop();
  /* The keys the table binds (function keys, the cursor block, Shift+Tab
@@ -1923,7 +1949,7 @@ static int e_x_key_press_code(XKeyEvent *ev)
   if ((key_b & ShiftMask) && (*buffer == '\t'))
    return(wpe_key_code(WPE_KEY_TAB, WPE_MOD_SHIFT));
   if (!(key_b & WpeXInfo.altmask))
-   return(*buffer);
+   return(e_x_byte_code(*buffer));
   c = e_x_alt_byte_code(*buffer, key_b);
  }
  if (c != 0)
@@ -2180,7 +2206,6 @@ static int e_x_refuse_read_under_take(void)
  if (!e_x_live_taking)
   return 0;
  wpe_ui_trace("key read under a live take");
- e_input_was_char = 0;
  return 1;
 }
 
@@ -2393,8 +2418,6 @@ int e_x_getch()
     the user learns of it at once and not at his next key. */
  e_screen_say_pending();
  e_refresh();
- e_input_was_char = 0;              /* default; the UTF-8 decoders set it when a
-                                        typed character is returned */
  c = e_x_next_pending_utf8();
  if (c > 0)
   return c;
@@ -2424,10 +2447,7 @@ int e_x_getch()
   e_x_take_point_leave();
   /* A size the hook took inside that call is handed on before any key. */
   if (e_x_live_took_take())
-  {
-   e_input_was_char = 0;
    return WPE_RESIZE;
-  }
   if (!queued)
   {
    extern int e_d_async_pending;
@@ -2438,10 +2458,7 @@ int e_x_getch()
    e_x_wait_for_event(E_X_WAIT_NO_BOUND, E_X_WAKE_ON_ANY_EVENT);
    /* A size the wait's own look at the queue took is handed on first. */
    if (e_x_live_took_take())
-   {
-    e_input_was_char = 0;
     return WPE_RESIZE;
-   }
    /* A build that ended while the editor waited can put another window on
       top, and an answer can wait for the key loop's turn.  No physical key
       was consumed, so the wait says so with a code of its own and the key
@@ -2451,19 +2468,13 @@ int e_x_getch()
       itself, so only the editor's own loops, at depth 0, are told. */
    notice = wpe_paint_wait_notice(&wait_mark);
    if (notice)
-   {
-    e_input_was_char = 0;          /* the editor's own code is never a typed character */
     return notice;
-   }
   }
   e_x_take_point_enter();
   queued = XPending(WpeXInfo.display);
   e_x_take_point_leave();
   if (e_x_live_took_take())
-  {
-   e_input_was_char = 0;
    return WPE_RESIZE;
-  }
   if (!queued)
    continue;
   XNextEvent(WpeXInfo.display, &report);
@@ -2565,8 +2576,6 @@ static int e_x_take_press(int *key)
 
  if (!e_x_conn_usable("the event queue"))
   return(WPE_TYPED_NONE);
- e_input_was_char = 0;               /* default; the UTF-8 decoders set it when a
-                                        typed character is returned */
  c = e_x_next_pending_utf8();
  if (c > 0)
  {

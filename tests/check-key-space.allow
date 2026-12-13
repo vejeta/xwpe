@@ -40,5 +40,6 @@ we_term.c | r4 | case 0x25A3: return ''; | a glyph table: the switch is on a cod
 we_term.c | r4 | case 0x25FB: return ''; | a glyph table: the switch is on a code point of text
 we_term.c | r4 | case 0x2699: return ''; | a glyph table: the switch is on a code point of text
 we_term.c | r4 | case 0x2715: return ''; | a glyph table: the switch is on a code point of text
-we_term.c | r4 | if ((unsigned int)c >= 0xC0 && (unsigned int)c <= 0xF7) | the UTF-8 reader: a lead byte of a typed character
+we_wayland.c | r5 | int cp = e_utf8_to_codepoint((unsigned char *)utf8, u8len); | the decode is checked for a result above 0 and then given to wpe_text_code
+we_xterm.c | r5 | cp = e_utf8_to_codepoint(buf, len); | the decode is checked for a result above 0 and then given to wpe_text_code
 we_utf8.h | r4 | if (c < 0x80) return 1; | the UTF-8 length of a byte

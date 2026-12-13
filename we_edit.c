@@ -282,12 +282,6 @@ static int e_debug_console_input(int c, FENSTER *f)
 }
 #endif
 
-/* "The last getch returned a decoded text character" -- see edit.h.  Defined
-   here because we_edit.c is always compiled (the backend that read the key sets
-   it).  Nothing reads it any more: a code says by its number whether it is
-   text or a key (we_keycode.h). */
-int e_input_was_char = 0;
-
 int e_del_a_ind();
 int e_tab_a_ind();
 static int e_window_auto_indents(FENSTER *f);
@@ -1583,12 +1577,10 @@ static int e_key_given_back(int *c)
   end = e_key_paste_back(WPE_PASTE_BACK_END);
   if (end)
   {
-   e_input_was_char = 0;
    *c = end;
    return(1);
   }
  }
- e_input_was_char = k.was_char;
  e_key_set_click(&k);
  if (k.pasted)
   e_key_paste_back(WPE_PASTE_BACK_PASTED);
@@ -1890,7 +1882,6 @@ static int e_paint_typed_take(WpeTypedKey *out)
  if (kind != WPE_TYPED_KEY && kind != WPE_TYPED_WHEEL)
   return(kind);
  out->key = key;
- out->was_char = e_input_was_char != 0;
  out->pasted = e_t_paste_decoding() != 0;
  e_key_note_click(out);
  return(kind);

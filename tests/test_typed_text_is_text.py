@@ -89,6 +89,12 @@ def _typed_into_dialog_field(tmp_path, ch):
 def _typed_through_own_pty(tmp_path, ch):
     """The raw bytes of @ch through a pty opened here, not the driver's key
     helper: wpe, an Alt-F S save, the file's bytes."""
+    return _bytes_through_own_pty(tmp_path, ("a" + ch + "b").encode("utf-8"))
+
+
+def _bytes_through_own_pty(tmp_path, data):
+    """The bytes @data, whatever they spell, typed through a pty opened here:
+    wpe, an Alt-F S save, the file's bytes."""
     path = os.path.join(str(tmp_path), "t.c")
     open(path, "w").close()
     env = {k: v for k, v in os.environ.items()
@@ -103,7 +109,7 @@ def _typed_through_own_pty(tmp_path, ch):
         os.execve(wpe, ["wpe", "t.c"], env)
     try:
         _pump(fd, 1.5)
-        os.write(fd, ("a" + ch + "b").encode("utf-8"))
+        os.write(fd, data)
         _pump(fd, 0.6)
         os.write(fd, b"\033f")
         _pump(fd, 0.4)
@@ -462,18 +468,63 @@ def test_the_keys_that_are_keys_still_act_as_keys(tmp_path):
         assert len(w.display()) == 40, "the screen did not take the new size"
 
 
+# ---- malformed UTF-8 --------------------------------------------------------
+
+REPLACEMENT = "�".encode("utf-8")
+# (id, the bytes).  Each is a spelling that is not one character: an overlong
+# form of Esc or A, the largest 4-byte number, one past Unicode, a surrogate.
+MALFORMED = [
+    ("overlong_esc_C0_9B", b"\xc0\x9b"),
+    ("overlong_A_C1_81", b"\xc1\x81"),
+    ("overlong_A_E0_81_81", b"\xe0\x81\x81"),
+    ("past_4_bytes_F7_BF_BF_BF", b"\xf7\xbf\xbf\xbf"),
+    ("past_unicode_F4_90_80_80", b"\xf4\x90\x80\x80"),
+    ("surrogate_ED_A0_80", b"\xed\xa0\x80"),
+]
+
+
+# @scenario SC-typed-text-20
+@pytest.mark.parametrize("label,raw", MALFORMED, ids=[c[0] for c in MALFORMED])
+def test_a_malformed_sequence_is_one_replacement_character(tmp_path, label, raw):
+    """The sequence is one U+FFFD in the file and the Q after it is a plain Q:
+    an overlong Esc is not Esc (the next letter would run as Alt-Shift-Q), a
+    number past Unicode or a surrogate is not a key."""
+    got = _bytes_through_own_pty(tmp_path, b"a" + raw + b"Qb")
+    assert got == b"a" + REPLACEMENT + b"Qb\n"
+
+
+# @scenario SC-typed-text-21
+def test_a_stray_byte_ff_is_dropped(tmp_path):
+    """0xFF is no byte of UTF-8: it leaves no character and no key."""
+    got = _bytes_through_own_pty(tmp_path, b"a\xffQb")
+    assert got == b"aQb\n"
+
+
+# @scenario SC-typed-text-22
+def test_a_resize_between_the_bytes_of_a_letter_is_not_eaten_by_it(tmp_path):
+    """The lead byte of a letter, then the terminal's new size, then the rest
+    of the letter: the editor lays the screen out at the new size.  The
+    resize used to be taken for a continuation byte and lost."""
+    with WpeSession(str(tmp_path), "") as w:
+        os.write(w.input_fd, b"\xd1")
+        w.resize(100, 40, delay=1.0)
+        os.write(w.input_fd, b"\x8f")
+        w._drain(0.6)
+        frame = w.display()[1].rstrip()
+        assert len(frame) == 100, "the window kept its old width:\n" + "\n".join(w.display())
+        w.key("Q")
+        w.save()
+        assert w.disk().endswith(b"Q\n")
+
+
 # ---- ALT-NONASCII-SPLIT: evidence ------------------------------------------
 
 # @scenario SC-typed-text-12
-@pytest.mark.xfail(strict=True, reason="the decoder reads one byte after ESC, "
-                   "so Alt plus a letter beyond ASCII types the letter's second "
-                   "byte (U+008F for Alt-ya)")
 def test_alt_with_a_non_ascii_letter_is_one_key_and_types_nothing(tmp_path):
     """Alt plus a letter beyond ASCII reaches a terminal as ESC and the
     letter's UTF-8 bytes.  The editor must read it as one key it has no use
     for, not as Esc followed by half a letter: the file holds what was typed
-    around it and nothing else.  Evidence row for the decoder that reads the
-    byte after ESC; strict, so the fix has to remove this marker."""
+    around it and nothing else."""
     with WpeSession(str(tmp_path), "") as w:
         w.key("a")
         w.key("\033" + "я")

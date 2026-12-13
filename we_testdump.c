@@ -589,7 +589,7 @@ static int dump_typed_take(int *key)
 
 /**
  * wpe_test_dump_key_given_back - A key a waiting box kept is given to a reader.
- * @c: the key; e_input_was_char is as the reader will see it.
+ * @c: the key.
  *
  * It did not pass the display's reader, which is where a key the test sent
  * is counted, so it is counted here, once.

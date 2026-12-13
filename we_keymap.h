@@ -104,16 +104,16 @@ int wpe_alt_key_code(int c);
  * @intro: '[' or 'O'.
  * @tail: the bytes after the introducer, up to and including the final byte.
  * @n: how many.
- * @is_text: out, 1 when the code is a character the user typed (a kitty
- *   report of plain text), so the caller can tell it from a key code.
  *
  * The whole decode in one call: the xterm and rxvt key forms, modifyOtherKeys
  * ("27;m;c~") and the kitty protocol ("c;mu"); a distinct Ctrl code is
  * returned as it is and folded by the key table (wpe_binding_fold).  A key release, a key the editor has no use for
  * (the lock and modifier keys, F13 and up) and anything unrecognised give 0.
+ * A report of plain text is the character itself, which wpe_code_is_text
+ * tells from a key by its number.
  * Return: the code, or 0.
  */
-int wpe_key_decode_csi(int intro, const char *tail, size_t n, int *is_text);
+int wpe_key_decode_csi(int intro, const char *tail, size_t n);
 
 /**
  * wpe_key_from_curses - A curses key code as a key and its modifiers.

@@ -221,7 +221,6 @@ char *ctree[5];
 int wpe_run_path(char *buf, size_t n, const char *leaf) { (void)buf; (void)n; (void)leaf; return -1; }
 PIC *e_X_l_pic;
 int cur_x, cur_y;
-int e_input_was_char;
 int e_d_async_pending;
 char MCI, MCA, RD1, RD2, RD3, RD4, RD5, RD6;
 char RE1, RE2, RE3, RE4, RE5, RE6, WBT;
