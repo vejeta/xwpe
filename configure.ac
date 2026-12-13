@@ -1365,6 +1365,17 @@ AS_IF([test "x$enable_ai" = "xyes"],
   [AC_DEFINE([WPE_AI], [1], [Enable the optional AI assistant integration])])
 AM_CONDITIONAL([WPE_AI], [test "x$enable_ai" = "xyes"])
 
+# The egress proxy draws its session credential with getentropy (declared in
+# <sys/random.h> on macOS and Linux), never from a device file opened by name.
+# A build with the assistant and no getentropy has no safe source for that
+# credential, so it is refused here and not at run time.
+xwpe_say_entropy="not needed (no AI)"
+AS_IF([test "x$enable_ai" = "xyes"],
+  [AC_CHECK_HEADERS([sys/random.h])
+   AC_CHECK_FUNCS([getentropy],
+     [xwpe_say_entropy="getentropy"],
+     [AC_MSG_ERROR([--enable-ai needs getentropy(3) for the egress credential])])])
+
 # --- TLS for the cloud AI backends (Claude / remote OpenAI / Groq / ...) ---
 # Real OpenAI-compatible providers are HTTPS, so TLS is ON BY DEFAULT whenever
 # the AI assistant is built and a TLS library is present: it is auto-detected
@@ -1584,5 +1595,6 @@ AC_MSG_RESULT([
       regex boundary groups: $xwpe_say_regex_safe_boundary_group
       regex boundary escapes: $xwpe_say_regex_safe_boundary
       regex start context: $xwpe_say_regex_start_context
+      egress credential: $xwpe_say_entropy
       linker --wrap:     $have_ld_wrap
 ])
