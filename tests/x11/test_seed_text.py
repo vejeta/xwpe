@@ -18,6 +18,9 @@ test_a_burst_typed_while_held_is_queued_and_then_all_taken
     continued, the editor shows the whole burst.
 test_held_continues_the_editor_when_the_body_fails
     A body that fails never leaves the editor stopped.
+test_the_editor_is_never_held_in_a_dump_write_on_the_smallest_pipe
+    A row that types a long burst and calls no helper of the dump still has
+    every key taken, on a dump pipe of one page.
 """
 import pytest
 
@@ -31,6 +34,9 @@ CURSOR_KEYS = 7
 STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
 STOPPED = "T"
 EDITOR_WAIT_S = 10.0
+ONE_PAGE = 4096
+BURST_KEYS = 300
+SMALL_PIPE_ROW = dict(STATE_ROW, XWPE_TEST_STATE_PIPE_BYTES=ONE_PAGE)
 
 
 @pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
@@ -92,3 +98,24 @@ def test_held_continues_the_editor_when_the_body_fails(xwpe):
             raise RuntimeError("the body failed")
     owner_api.wait_for(lambda: state() not in (STOPPED, None),
                        "the editor to run again", EDITOR_WAIT_S, state_fn=state)
+
+
+@pytest.mark.parametrize("xwpe", [SMALL_PIPE_ROW], indirect=True)
+def test_the_editor_is_never_held_in_a_dump_write_on_the_smallest_pipe(xwpe):
+    """The row types a burst far larger than one pipe page of dumps and then
+    one more key, and calls no helper of the state dump between its start and
+    its save.  The editor takes every key in order, so the saved file holds
+    the whole burst and the last key after it."""
+    assert xwpe.owned.state.pipe_bytes == ONE_PAGE, (
+        "the dump pipe holds %d bytes, not the one page asked for"
+        % xwpe.owned.state.pipe_bytes)
+    xwpe.type_now("H" * BURST_KEYS)
+    xwpe.type_now("Z")
+    xwpe.key_now("alt+f")              # File -> Save, with no settle after the keys
+    xwpe.key_now("s")
+    want = "H" * BURST_KEYS + "Z" + owner_api.LAST_LINE_BREAK
+    owner_api.wait_for(lambda: xwpe.saved_text() == want,
+                       "the saved file to hold the burst, in order",
+                       owner_api.SEED_WAIT_S,
+                       state_fn=lambda: owner_api.first_difference(
+                           xwpe.saved_text().encode(), want.encode()))
