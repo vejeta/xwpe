@@ -56,6 +56,8 @@ echo READY
 # The program Run starts: it starts a job that holds at the gate, writes its
 # pid and exits.  The job ignores SIGHUP: the system hangs up the terminal's
 # foreground group when its leader ends, which is not the editor's doing.
+# The program ignores SIGHUP before the fork, so the job has it ignored from
+# its first instruction; set in the job, a hang-up that came first killed it.
 SRC_LEAVES_A_JOB = r'''
 #include <signal.h>
 #include <stdio.h>
@@ -63,10 +65,11 @@ SRC_LEAVES_A_JOB = r'''
 #include <unistd.h>
 int main(void)
 {
-    pid_t job = fork();
+    pid_t job;
     FILE *fp;
+    signal(SIGHUP, SIG_IGN);
+    job = fork();
     if (job == 0) {
-        signal(SIGHUP, SIG_IGN);
 @@STAY@@
         _exit(0);
     }

@@ -342,7 +342,9 @@ def test_what_the_post_edit_hook_leaves_running_is_ended_at_its_end(tmp_path):
 # The program Run starts: it starts a job that holds at the gate, writes its
 # pid and exits.  The job ignores SIGHUP: the program is the leader of its
 # terminal's session, and the system hangs up that terminal's foreground
-# group when the leader ends, which is not the editor's doing.
+# group when the leader ends, which is not the editor's doing.  The program
+# ignores SIGHUP before the fork, so the job has it ignored from its first
+# instruction; set in the job, a hang-up that came first killed it.
 SRC_LEAVES_A_JOB = r'''
 #include <signal.h>
 #include <stdio.h>
@@ -350,10 +352,11 @@ SRC_LEAVES_A_JOB = r'''
 #include <unistd.h>
 int main(void)
 {
-    pid_t job = fork();
+    pid_t job;
     FILE *fp;
+    signal(SIGHUP, SIG_IGN);
+    job = fork();
     if (job == 0) {
-        signal(SIGHUP, SIG_IGN);
 @@GATE@@
         _exit(0);
     }
