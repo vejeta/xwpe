@@ -92,11 +92,6 @@
 #define ROWFIND_BRACKET_UNCOMPILED (-1)   /* the engine does not compile the bracket */
 #define ROWFIND_BRACKET_NO_MEMORY  (-2)
 
-/* The first byte that is part of a word whatever the locale says: a letter
-   beyond ASCII is a word letter, as it was in the Latin-1 locale of the
-   original. */
-#define WORD_BYTE_HIGH 0x80
-
 #define ROWFIND_WINDOW_FIRST 16     /* bytes a backward search looks at first */
 #define ROWFIND_ERROR_MAX 160
 #define ROWFIND_FIRST_NON_ASCII 0x80   /* the first byte that is no ASCII character */
@@ -229,8 +224,7 @@ typedef struct {
  int len;
  unsigned kind;
  unsigned how;
- int words;
- const unsigned char *eng;          /* what the engine reads: the row, or its folded and stand-in text */
+ const unsigned char *eng;         /* what the engine reads: the row, or its folded and stand-in text */
  int eng_len;
  const int *to_engine;              /* NULL when the engine's columns are the row's */
  const int *to_row;
@@ -834,9 +828,48 @@ static char *engine_say(const char *pattern, unsigned flags, char *why, size_t w
  return(wide);
 }
 
+/* A character of a word, as the editor reads it: an ASCII letter, a digit,
+   `_`, and every character beyond ASCII (a stray byte is one too, as its
+   stand-in lies past U+10FE00).  Two alternated classes, never one mixing
+   narrow and wide members, which a library before 10.48 reads wrongly. */
+#define ROWFIND_WORD_CHAR "(?:[A-Za-z0-9_]|[\\x{80}-\\x{10FFFF}])"
+#define ROWFIND_WORD_BEFORE "(?<!" ROWFIND_WORD_CHAR ")(?:"
+#define ROWFIND_WORD_AFTER ")(?!" ROWFIND_WORD_CHAR ")"
+
+/**
+ * engine_wrap_whole_words - Put Whole Words into the engine's text: a match
+ * must have no word character before it and none after it.
+ * @text: the PCRE2 text (malloc'd; freed here).
+ * @why: receives the sentence when memory is short.
+ * Return: the wrapped text (the caller frees it), or NULL with the sentence.
+ *
+ * What the user gets: Whole Words is decided inside the one search of the
+ * row, so `a+` finds the word `a` after a long run of a's at once, instead
+ * of the search starting again at each letter of the run.
+ */
+static char *engine_wrap_whole_words(char *text, char *why, size_t why_size)
+{
+ size_t before = sizeof(ROWFIND_WORD_BEFORE) - 1, after = sizeof(ROWFIND_WORD_AFTER), len = strlen(text);
+ char *wrapped = malloc(before + len + after);
+
+ if (wrapped == NULL)
+ {
+  wpe_fmt_shown(why, why_size, "%s", ROWFIND_NO_MEMORY_SENTENCE);
+  free(text);
+  return(NULL);
+ }
+ memcpy(wrapped, ROWFIND_WORD_BEFORE, before);
+ memcpy(wrapped + before, text, len);
+ memcpy(wrapped + before + len, ROWFIND_WORD_AFTER, after);   /* with its end of text */
+ free(text);
+ return(wrapped);
+}
+
 /**
  * engine_compile_text - Compile the POSIX text @pattern into PCRE2 code.
  * @flags: WPE_DIALECT_* flags of the translator.
+ * @words: 1 for Whole Words: the text is then the one that only matches
+ * between characters that are no part of a word.
  * @why: receives the sentence, or PCRE2's own words, when it fails.
  * @said: when not NULL, receives the text PCRE2 was given (the caller frees it).
  * Return: the code, not yet JIT compiled, or NULL.
@@ -845,7 +878,7 @@ static char *engine_say(const char *pattern, unsigned flags, char *why, size_t w
  * words for a text it refuses are said without the offset, which counts in
  * the translated text.
  */
-static pcre2_code *engine_compile_text(const char *pattern, unsigned flags, char *why,
+static pcre2_code *engine_compile_text(const char *pattern, unsigned flags, int words, char *why,
                                        size_t why_size, char **said)
 {
  char *text = engine_say(pattern, flags, why, why_size);
@@ -853,6 +886,8 @@ static pcre2_code *engine_compile_text(const char *pattern, unsigned flags, char
  int err;
  PCRE2_SIZE off;
 
+ if (text != NULL && words)
+  text = engine_wrap_whole_words(text, why, why_size);
  if (text == NULL)
   return(NULL);
  code = pcre2_compile((PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, ROWFIND_PCRE2_OPTIONS, &err, &off,
@@ -1147,7 +1182,7 @@ static int bracket_missing_folds(const char *text, int *images)
   return(ROWFIND_BRACKET_NO_MEMORY);
  alone[0] = '[';
  memcpy(alone + 1, text + skip, body_len + 1);
- re = engine_compile_text(alone, WPE_DIALECT_NO_CALLOUTS, why, sizeof(why), NULL);
+ re = engine_compile_text(alone, WPE_DIALECT_NO_CALLOUTS, 0, why, sizeof(why), NULL);
  if (re == NULL)
   count = ROWFIND_BRACKET_UNCOMPILED;
  else
@@ -1700,7 +1735,8 @@ static int engine_compile(RowfindCache *c)
 {
  char why[ROWFIND_ERROR_MAX], *said = NULL;
 
- c->code = engine_compile_text(c->pattern, 0, why, sizeof(why), &said);
+ c->code = engine_compile_text(c->pattern, 0, (c->bits & FIND_WHOLE_WORDS) != 0, why, sizeof(why),
+                               &said);
  if (c->code == NULL)
  {
   refusal_note(why);
@@ -2068,22 +2104,6 @@ static int next_start_after(const RowSearch *x, int p)
  return(n > p ? n : p + 1);
 }
 
-/** is_word_byte - A letter, a digit, `_`, or a byte of a character beyond ASCII. */
-static int is_word_byte(unsigned char c)
-{
- return(isalnum(c) || c == '_' || c >= WORD_BYTE_HIGH);
-}
-
-/** words_ok - Do no word bytes touch the hit's two edges? */
-static int words_ok(const RowSearch *x, int so, int eo)
-{
- if (so > 0 && is_word_byte(x->row[so - 1]))
-  return(0);
- if (eo < x->len && is_word_byte(x->row[eo]))
-  return(0);
- return(1);
-}
-
 /**
  * zero_width_ok - May an empty match at @so be a hit?
  *
@@ -2111,8 +2131,6 @@ static int hit_acceptable(const RowSearch *x, int so, int eo, int from, int to)
   return(0);
  if (so == eo)
   return(zero_width_ok(x, so, from, to));
- if (x->words && !words_ok(x, so, eo))
-  return(0);
  return(1);
 }
 
@@ -2242,7 +2260,6 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
  x.len = row_len;
  x.kind = kind;
  x.how = how;
- x.words = (fd->sw & FIND_WHOLE_WORDS) != 0;
  if (from < 0)
   from = 0;
  if (to > row_len)

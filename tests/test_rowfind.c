@@ -276,19 +276,40 @@ static void ref_text_free(RefText *t)
    at the very end only, and never caseless. */
 #define REF_OPTIONS (PCRE2_UTF | PCRE2_UCP | PCRE2_DOTALL | PCRE2_DOLLAR_ENDONLY)
 
+/** ref_whole_words - The PCRE2 text @pcre2 for Whole Words, written here again
+ * on purpose: no word character before it and none after it, a word character
+ * being an ASCII letter, a digit, `_` or any character beyond ASCII (as
+ * ref_word_byte reads a byte).  Return: a text for the caller to free. */
+static char *ref_whole_words(const char *pcre2)
+{
+ static const char word[] = "(?:[0-9A-Z_a-z]|[\\x{80}-\\x{10FFFF}])";
+ size_t room = strlen(pcre2) + 2 * strlen(word) + 16;
+ char *out = malloc(room);
+
+ if (out != NULL)
+  snprintf(out, room, "(?<!%s)(?:%s)(?!%s)", word, pcre2, word);
+ return(out);
+}
+
 /** ref_compile - Compile the POSIX text @pat through the dialect, with no
  * callouts, as the reference does.  Return: the code, or NULL when the dialect
  * refuses the text or PCRE2 does. */
-static pcre2_code *ref_compile(const char *pat)
+static pcre2_code *ref_compile(const char *pat, int whole_words)
 {
  size_t cap = WPE_DIALECT_OUT_SIZE(strlen(pat));
- char *out = malloc(cap);
+ char *out = malloc(cap), *wrapped = NULL;
  pcre2_code *code = NULL;
  PCRE2_SIZE off;
  int err;
 
  if (out != NULL && wpe_rowfind_say_pcre2_flags(pat, out, cap, WPE_DIALECT_NO_CALLOUTS) == NULL)
-  code = pcre2_compile((PCRE2_SPTR)out, PCRE2_ZERO_TERMINATED, REF_OPTIONS, &err, &off, NULL);
+ {
+  if (whole_words)
+   wrapped = ref_whole_words(out);
+  code = pcre2_compile((PCRE2_SPTR)(wrapped != NULL ? wrapped : out), PCRE2_ZERO_TERMINATED, REF_OPTIONS,
+                       &err, &off, NULL);
+ }
+ free(wrapped);
  free(out);
  return(code);
 }
@@ -361,7 +382,7 @@ static pcre2_code *ref_compile_text(const FIND *fd, RefText *pt)
    ref_text_alloc(pt, 0);
    return(NULL);
   }
-  return(ref_compile((const char *)pt->eng));
+  return(ref_compile((const char *)pt->eng, (fd->sw & SW_WORD) != 0));
  }
  if (fd->sw & SW_REGEX)
  {
@@ -374,7 +395,7 @@ static pcre2_code *ref_compile_text(const FIND *fd, RefText *pt)
  else
   ref_escape(fd->search, pat);
  ref_text_make((const unsigned char *)pat, (int)strlen(pat), 0, pt);
- return(ref_compile((const char *)pt->eng));
+ return(ref_compile((const char *)pt->eng, (fd->sw & SW_WORD) != 0));
 }
 
 /* 1 a hit, 0 none, -1 the text does not compile, REF_UNKNOWN when PCRE2 gave
@@ -437,13 +458,6 @@ static int ref_find(const FIND *fd, const unsigned char *row, int len, unsigned 
    if ((how & AFT) && !(how & BWD) && so == f)
     continue;
    if ((how & AFT) && (how & BWD) && so == t)
-    continue;
-  }
-  else if (fd->sw & SW_WORD)
-  {
-   if (so > 0 && ref_word_byte(row[so - 1]))
-    continue;
-   if (eo < len && ref_word_byte(row[eo]))
     continue;
   }
   hit->so = so;
@@ -985,6 +999,40 @@ static void huge_row_rows(void)
 }
 #endif
 
+/** whole_word_edge_rows - Whole Words at the edges of a word: a letter beyond
+ * ASCII, a digit and `_` touch a word, a mark does not, the row's ends are
+ * edges, and the engine looks for the whole-word hit among all the ways the
+ * text can match, with Case sensitive on and off. */
+static void whole_word_edge_rows(void)
+{
+ static const unsigned on = SW_CASE | SW_WORD, off = SW_WORD;
+ unsigned sw;
+
+ for (sw = 0; sw < 2; sw++)
+ {
+  unsigned c = sw ? on : off;
+
+  expect("word edge: a digit after touches", "foo", c, "foo1 foo", KIND_BOTH, 0, -1, 0, 1, 5, 8);
+  expect("word edge: a digit before touches", "foo", c, "1foo foo", KIND_BOTH, 0, -1, 0, 1, 5, 8);
+  expect("word edge: a letter beyond ASCII before touches", "foo", c, "\xC3\xA9" "foo foo", KIND_BOTH,
+         0, -1, 0, 1, 6, 9);
+  expect("word edge: a letter beyond ASCII after touches", "foo", c, "foo\xC3\xA9 foo", KIND_BOTH,
+         0, -1, 0, 1, 6, 9);
+  expect("word edge: a capital beyond ASCII before touches", "foo", c, "\xC3\x89" "foo foo", KIND_BOTH,
+         0, -1, 0, 1, 6, 9);
+  expect("word edge: a CJK letter before touches", "x", c, "\xE4\xB8\x80x x", KIND_BOTH, 0, -1, 0, 1, 5, 6);
+  expect("word edge: a stray byte after touches", "foo", c, "foo\xE9 foo", KIND_BOTH, 0, -1, 0, 1, 5, 8);
+  expect("word edge: marks do not touch", "foo", c, "(foo)", KIND_BOTH, 0, -1, 0, 1, 1, 4);
+  expect("word edge: the row's ends are edges", "foo", c, "foo", KIND_BOTH, 0, -1, 0, 1, 0, 3);
+  expect("word edge: backward takes the last whole word", "a", c, "a ba a x", KIND_BOTH, 0, -1, BWD, 1, 5, 6);
+ }
+ expect("word edge: a longer way of matching is taken", "foo|foobar", on | SW_REGEX, "foobar", KIND_BOTH,
+        0, -1, 0, 1, 0, 6);
+ expect("word edge: a long run of one letter", "a+", on | SW_REGEX, "xaaaaaaaaaaaaaaaaaaa b a", KIND_BOTH,
+        0, -1, 0, 1, 23, 24);
+ expect("word edge: no empty hit between two letters", "x*", on | SW_REGEX, "ab", KIND_BOTH, 0, -1, 0, 0, 0, 0);
+}
+
 static void named_rows(void)
 {
  const char *e_acute = "\xC3\xA9", *E_acute = "\xC3\x89";
@@ -1055,6 +1103,7 @@ static void named_rows(void)
         0, -1, 0, 1, 6, 9);
  expect("word: regular expression", "fo+", SW_CASE | SW_WORD | SW_REGEX, "xfoo fo", KIND_BOTH,
         0, -1, 0, 1, 5, 7);
+ whole_word_edge_rows();
  /* backward */
  expect("backward b", "b", SW_CASE, "abab", KIND_BOTH, 0, 4, BWD, 1, 3, 4);
  expect("backward b to 3", "b", SW_CASE, "abab", KIND_BOTH, 0, 3, BWD, 1, 1, 2);
@@ -1186,7 +1235,7 @@ static void check_hit(const char *label, const FIND *fd, const unsigned char *ro
   fail(label), printf("   hit %d..%d outside [%d,%d]\n", h->so, h->eo, f, t);
  if (!ref_is_start(row, len, h->so) || !ref_is_start(row, len, h->eo))
   fail(label), printf("   hit %d..%d is not on character starts\n", h->so, h->eo);
- if (h->so < h->eo && (fd->sw & SW_WORD) && !word_bytes_ok(row, len, h->so, h->eo))
+ if ((fd->sw & SW_WORD) && !word_bytes_ok(row, len, h->so, h->eo))
   fail(label), printf("   whole word hit %d..%d has a word byte beside it\n", h->so, h->eo);
  if (h->so == h->eo && (how & AFT) && !(how & BWD) && h->so == f)
   fail(label), printf("   empty hit stands where the search starts\n");
@@ -1309,8 +1358,11 @@ static void stray_byte_rows(void)
         0, -1, 0, 1, 1, 3);
  /* the backward search with an optional bracket over a stray byte reads the
     row once, so the owner and the reference agree */
- expect("backward [e acute]? over a stray byte", "[\xC3\xA9]?", FB_ROW_SW, (const char *)fb_row,
+ expect("backward [e acute]? over a stray byte", "[\xC3\xA9]?", SW_CASE | SW_REGEX, (const char *)fb_row,
         WPE_ROW_ENDS_LINE, FB_ROW_FROM, FB_ROW_TO, BWD | AFT, 1, 9, 9);
+ /* with Whole Words the empty place between two letters is no whole word */
+ expect("backward [e acute]? Whole Words over a stray byte", "[\xC3\xA9]?", FB_ROW_SW, (const char *)fb_row,
+        WPE_ROW_ENDS_LINE, FB_ROW_FROM, FB_ROW_TO, BWD | AFT, 0, 0, 0);
  compare_case("[\xC3\xA9]?", FB_ROW_SW, fb_row, FB_ROW_LEN, WPE_ROW_ENDS_LINE, FB_ROW_FROM, FB_ROW_TO,
               BWD | AFT, -1);
  window_rows();
@@ -3094,6 +3146,7 @@ typedef struct {
  const char *sentence;
  unsigned long long cost;
  unsigned how;   /* WPE_ROWFIND_BACKWARD for a backward search; 0 is forward */
+ unsigned sw;    /* switches added to the expression and Case sensitive: SW_WORD */
 } BoundRow;
 
 #define LONG_ROW_UNIT "\xE9\xBE\xA5"
@@ -3119,7 +3172,14 @@ static const BoundRow bound_table[] = {
  { "a+a+b backward on 1200 a's: the windows share one budget", "a+a+b", "a", 1200, "cb", -1, 0, 0,
    WPE_DIALECT_S1, 1000615515ULL, WPE_ROWFIND_BACKWARD },
  { "a+a+b backward on 9999 bytes is -1, not no hit", "a+a+b", "a", 9997, "cb", -1, 0, 0, WPE_DIALECT_S1,
-   1005120034ULL, WPE_ROWFIND_BACKWARD }
+   1005120034ULL, WPE_ROWFIND_BACKWARD },
+ /* Whole Words is decided inside the one search, so a long run of one letter
+    before the word that is found costs the run once and not once for each of
+    its letters (a Grep line of 60 000 letters was refused). */
+ { "a+ Whole Words over a run of 60000 a's and a word", "a+", "a", 60000, "b a", 1, 60002, 60003, NULL, 4020193ULL, 0,
+   SW_WORD },
+ { "a+ Whole Words over a run of 60000 a's, backward", "a+", "a", 60000, "b a", 1, 60002, 60003, NULL, 144ULL,
+   WPE_ROWFIND_BACKWARD, SW_WORD }
 };
 
 /** bound_row - One row of the bound table through the owner: its answer, its
@@ -3132,7 +3192,8 @@ static void bound_row(const BoundRow *b)
  const char *err;
  char msg[400];
 
- rc = wpe_rowfind_row(fd_for(b->text, SW_REGEX | SW_CASE), row, len, KIND_BOTH, 0, len, b->how, &h);
+ rc = wpe_rowfind_row(fd_for(b->text, SW_REGEX | SW_CASE | b->sw), row, len, KIND_BOTH, 0, len, b->how,
+                      &h);
  err = wpe_rowfind_error();
  checks++;
  if (rc != b->want_rc || (rc == 1 && (h.so != b->want_so || h.eo != b->want_eo)) ||

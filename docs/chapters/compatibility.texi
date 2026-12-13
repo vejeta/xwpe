@@ -1375,7 +1375,9 @@ changed on every system.  @code{\d} is a digit, @code{\t} is a tab and
 @code{\x@{41@}} is the character with that number.  With alternation the
 first alternative that matches is taken, as in Vim, Perl and VS Code, so
 @code{foo|foobar} on @samp{foobar} finds @samp{foo}; put the longer one
-first.  And a search that needs too many steps or too much memory says so
+first (with Whole Words on, Find tries the other alternatives too, so it
+finds @samp{foobar}, and an empty match counts only between two characters
+that are no part of a word).  And a search that needs too many steps or too much memory says so
 and stops, where the C library could hold the editor for minutes.  The
 reason: a search should mean one thing, whatever system the file is
 opened on, and should never hang the editor.

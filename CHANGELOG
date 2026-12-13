@@ -994,7 +994,12 @@ Bugs fixed in 1.6.x:
   alternative that matches is taken, so `foo|foobar` on "foobar" finds
   "foo" (put the longer one first); (?i) is refused with a sentence that
   points to Case Sensitive; and a letter that is titlecase (such as U+01C5)
-  is in neither [[:upper:]] nor [[:lower:]] with Case Sensitive on.  A search
+  is in neither [[:upper:]] nor [[:lower:]] with Case Sensitive on.  With
+  Whole Words on, Find looks for a match with no word character beside it
+  among all the ways the expression can match, so `foo|foobar` on "foobar"
+  finds "foobar", a long Grep line of one letter before a whole word is no
+  longer refused, and an empty match counts only between two characters that
+  are no part of a word.  A search
   that needs too many steps or too much memory on a row now stops with a
   sentence, in Find, Change All (which keeps what it changed, as one undo
   step) and Grep, where a text such as `(x+x+)+y` or `a+a+b` used to hold the

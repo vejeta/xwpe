@@ -212,7 +212,8 @@ lsp_units_field we_lsp_pos.c
 e_lsp_units_make we_lsp_pos.c
 lsp_char_key we_lsp_pos.c
 PCRE2_NOTEOL we_rowfind.c
-isalnum we_rowfind.c we_fl_fkt.c we_prog.c we_progn.c we_synrow.c we_symbols.c we_errpat.c
+ROWFIND_WORD_CHAR we_rowfind.c
+isalnum we_fl_fkt.c we_prog.c we_progn.c we_synrow.c we_symbols.c we_errpat.c
 uselocale
 newlocale
 WPE_ROWFIND_STANDIN_BASE we_rowfind.c
@@ -1215,7 +1216,8 @@ fi
 # is imported by no object at all, so no caller decides what the engine sees,
 # what a character, a word or an empty hit is, and no second engine comes back
 # beside the one.  PCRE2_NOTEOL, the flag that keeps $ for the end of a line
-# and not of a wrapped row, and the word-byte test (isalnum) are the owner's.
+# and not of a wrapped row, and the word character of Whole Words
+# (ROWFIND_WORD_CHAR) are the owner's.
 # The canaries: the symbol scan must see a pcre2_ name imported by the owner's
 # object, and the source scan must see the flag in its source, or a blind
 # scanner would pass for a clean tree.
@@ -1234,8 +1236,8 @@ grep -q "^we_rowfind.o pcre2_" "$WORK/imports" ||
 if rowfind=$(stripped_source we_rowfind.o); then
   [ "$(count_words PCRE2_NOTEOL "$rowfind")" -gt 0 ] ||
     problem "canary: the source scan sees no PCRE2_NOTEOL in we_rowfind.c (the source rules of the search owner are blind)"
-  [ "$(count_words isalnum "$rowfind")" -gt 0 ] ||
-    problem "canary: the source scan sees no isalnum in we_rowfind.c (the word rule of the search owner is blind)"
+  [ "$(count_words ROWFIND_WORD_CHAR "$rowfind")" -gt 0 ] ||
+    problem "canary: the source scan sees no ROWFIND_WORD_CHAR in we_rowfind.c (the word rule of the search owner is blind)"
   [ "$(count_words wpe_rowfind_fold "$rowfind")" -gt 0 ] ||
     problem "canary: the source scan sees no wpe_rowfind_fold in we_rowfind.c (the case rule of the search owner is blind)"
 else
