@@ -617,16 +617,11 @@ static int bre_piece(const char *text, const char *p, const char **end, int open
  if (*p == '[')
  {
   const char *q = ere_skip_bracket(p);
-  char save[2];
 
   *end = q;
   for (; p < q; p++)
-  {
-   save[0] = *p;
-   save[1] = '\0';
-   if (bre_put(out, cap, o, save) != 0)
+   if (bre_put_byte(out, cap, o, *p) != 0)
     return(-1);
-  }
   return(0);
  }
  if (*p == '\\')
