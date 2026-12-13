@@ -838,6 +838,35 @@ def test_a_breakpoint_removed_while_the_adapter_answers_is_told_before_the_resum
         dbg._kill_program_if_left(run)
 
 
+# @scenario SC-debug-69
+@pytest.mark.parametrize("adapter", dbg.DAP_ADAPTERS)
+def test_esc_with_two_kept_steps_names_them_under_an_adapter(tmp_path, adapter):
+    """The adapter is held with SIGSTOP so a watch's value is owed; Step and
+    Step are typed, then Esc gives the wait up: the status row names the two
+    keys that were not applied, as under gdb."""
+    run = dbg.DapRun(tmp_path, adapter, how="stay")
+    pid = None
+    try:
+        with run.session as w:
+            run.stop_on_ready(w)
+            pid = dbg._dap_adapter_pid(w, run)
+            os.kill(pid, signal.SIGSTOP)
+            dbg._add_watch(w, dbg.DAP_HELD_WATCH)
+            w.key(dbg.ALT_1, delay=0.4)
+            w.key(F8, delay=0.3)
+            w.key(F8, delay=0.3)
+            w.key(ESC, delay=0.8)
+            assert dbg._wait_for(
+                w, lambda: _says(w, "not applied: Step over, Step over"),
+                dbg.STEP_TIMEOUT_S), \
+                "Esc dropped two kept Steps: the status row should name " \
+                "them (status row %r):\n%s" % (dbg._bottom_bar(w),
+                                               dbg._screen(w))
+    finally:
+        dbg._dap_let_go(pid)
+        dbg._kill_program_if_left(run)
+
+
 LONG_FOLDER = "a-folder-whose-name-is-long-enough-to-wrap-a-frame-row-at-eighty-columns"
 
 

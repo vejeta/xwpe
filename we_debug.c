@@ -21056,6 +21056,12 @@ static void e_d_keys_say_unsaid(void)
  * at once.  A change to the breakpoints is no key: the list and the margin
  * already hold it, so what gdb is owed of it stays owed (brk_owed) and is
  * paid from the loop, whatever happened to the answer.
+ *
+ * An empty queue drops nothing and leaves the names an earlier drop (Esc)
+ * kept for the give-up line, which a later drop at the end of a chain would
+ * otherwise blank.  Every ordering of the Esc and the chain's end that a row
+ * can make says the names before that later drop, so no row fails without the
+ * guard; it holds the order for the paths a row cannot reach.
  */
 static void e_d_keys_drop_say(E_D_KEYS_DROP_WHY why)
 {
@@ -25142,6 +25148,14 @@ static void e_d_gg_given_up(E_D_GA_GO *go)
  * resume command now.  Pause pressed meanwhile, at a stop the user was not
  * shown, keeps the program stopped and shows the stop instead.
  * @ok: 0 when an answer was given up on; @ctx: the context.
+ *
+ * A key kept behind the resume (a watch edit, which may be made while the
+ * program runs) waits for the editor's loop to be told: the kept keys are
+ * scheduled once the resume has gone out, so the edit is made now and not at
+ * the next stop.  The resume asks gdb first only when something is owed to
+ * it (an interrupt's prompt, a breakpoint gdb has no number for, the start
+ * breakpoint); a headless row cannot put gdb in that state on a program that
+ * then keeps running, so no row fails without this call.
  */
 static void e_d_gg_finished(const E_D_CHAIN_END *end, void *ctx)
 {
