@@ -3086,6 +3086,7 @@ typedef struct {
  int want_eo;
  const char *sentence;
  unsigned long long cost;
+ unsigned how;   /* WPE_ROWFIND_BACKWARD for a backward search; 0 is forward */
 } BoundRow;
 
 #define LONG_ROW_UNIT "\xE9\xBE\xA5"
@@ -3103,7 +3104,15 @@ static const BoundRow bound_table[] = {
  { "\\s*\\s*x on 9999 bytes is stopped", "\\s*\\s*x", " ", 9997, "yx", -1, 0, 0, WPE_DIALECT_S1, 1005121493ULL },
  { "(x+x+)+y is stopped", "(x+x+)+y", "x", 60, "zy", -1, 0, 0, WPE_DIALECT_S1, 1000031750ULL },
  { "(x|xx)+y is stopped", "(x|xx)+y", "x", 60, "zy", -1, 0, 0, WPE_DIALECT_S1, 1000031762ULL },
- { "(x*)*\\1y is stopped", "(x*)*\\1y", "x", 60, "zy", -1, 0, 0, WPE_DIALECT_S1, 1000031800ULL }
+ { "(x*)*\\1y is stopped", "(x*)*\\1y", "x", 60, "zy", -1, 0, 0, WPE_DIALECT_S1, 1000031800ULL },
+ /* One budget covers the whole row: every window of a backward search adds to
+    it, so 1200 bytes that one forward call answers (no hit) are refused when
+    searched backward, and a refusal stays -1 through the backward search. */
+ { "a+a+b forward on 1200 a's answers", "a+a+b", "a", 1200, "cb", 0, 0, 0, NULL, 715794800ULL, 0 },
+ { "a+a+b backward on 1200 a's: the windows share one budget", "a+a+b", "a", 1200, "cb", -1, 0, 0,
+   WPE_DIALECT_S1, 1000615515ULL, WPE_ROWFIND_BACKWARD },
+ { "a+a+b backward on 9999 bytes is -1, not no hit", "a+a+b", "a", 9997, "cb", -1, 0, 0, WPE_DIALECT_S1,
+   1005120034ULL, WPE_ROWFIND_BACKWARD }
 };
 
 /** bound_row - One row of the bound table through the owner: its answer, its
@@ -3116,7 +3125,7 @@ static void bound_row(const BoundRow *b)
  const char *err;
  char msg[400];
 
- rc = wpe_rowfind_row(fd_for(b->text, SW_REGEX | SW_CASE), row, len, KIND_BOTH, 0, len, 0, &h);
+ rc = wpe_rowfind_row(fd_for(b->text, SW_REGEX | SW_CASE), row, len, KIND_BOTH, 0, len, b->how, &h);
  err = wpe_rowfind_error();
  checks++;
  if (rc != b->want_rc || (rc == 1 && (h.so != b->want_so || h.eo != b->want_eo)) ||
