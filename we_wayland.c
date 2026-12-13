@@ -725,7 +725,8 @@ static int wl_key_is_wanted(int code, int is_char, void *arg)
 {
  int want = *(int *)arg;
 
- return !is_char && wl_fold_key(code) == want;
+ (void)is_char;
+ return wl_fold_key(code) == want;
 }
 
 static int wl_key_take(int want)

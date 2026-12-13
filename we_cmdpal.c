@@ -914,9 +914,7 @@ static void palette_move(Palette *p, int c)
  */
 static int palette_is_text_key(int c)
 {
- if (e_input_was_char && c > 255)
-  return(1);
- return(c >= PALETTE_ASCII_FIRST && c < PALETTE_KEY_DEL);
+ return(wpe_code_is_text(c));
 }
 
 /**

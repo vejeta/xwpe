@@ -2259,7 +2259,7 @@ static int e_t_press_counts(int key, int held_before)
   return (g_mouse_buttons & ~held_before) != 0;
  if (key == 0)
   return 0;
- if (wpe_key_is_notice(key) && !e_input_was_char)
+ if (wpe_key_is_notice(key))
   return 0;
  return 1;
 }
@@ -2276,7 +2276,7 @@ static int e_t_drop_one_byte(int c, int *pasted, int *resized)
  int held_before = g_mouse_buttons;
  int key = e_t_decode_key(c, E_T_READ_NO_WAIT);
 
- if (key == WPE_RESIZE && !e_input_was_char)
+ if (key == WPE_RESIZE)
  {
   *resized = 1;
   return 0;
@@ -2325,14 +2325,12 @@ static int e_t_key_is_wheel(int key)
  * e_t_decoded_is_wheel - Did the decoder give a wheel step?
  * @decoded: what e_t_decode_key returned.
  *
- * A wheel step is the editor's own scroll code, never a typed character that
- * happens to have the same number.
+ * A wheel step is the editor's own scroll code in the key space, never a
+ * typed character.
  * Return: non-zero for a step up or down.
  */
 static int e_t_decoded_is_wheel(int decoded)
 {
- if (e_input_was_char)
-  return 0;
  return e_t_key_is_wheel(decoded);
 }
 
@@ -2345,7 +2343,7 @@ static int e_t_decoded_is_wheel(int decoded)
  */
 static int e_t_typed_kind(int decoded, int held_before, int *key)
 {
- if (decoded == WPE_RESIZE && !e_input_was_char)
+ if (decoded == WPE_RESIZE)
   return WPE_TYPED_RESIZED;
  if (e_t_decoded_is_wheel(decoded))
  {
@@ -2437,7 +2435,7 @@ static int e_t_type_ahead_drop(int *pasted)
  e_t_settle_output();
  if (e_t_take_unread_key(&key))
  {
-  if (key == WPE_RESIZE && !e_input_was_char)
+  if (key == WPE_RESIZE)
    resized = 1;
   else
    dropped++;
@@ -3221,15 +3219,14 @@ static int e_t_decode_key(int c, int mode)
  s_t_mouse_report_dropped = 0;
  /* The reader above curses' range makes these itself: looking one up in the
     key table finds no binding and would answer "no key at all", so a wait
-    that has something to say says nothing.  A character the user typed keeps
-    the flag the reader set for it, which is what tells U+07D2 and U+07D8
-    from the resize and the top-window notice that share their numbers. */
+    that has something to say says nothing.  They lie in the key space, so a
+    typed character never has their numbers. */
  if (wpe_key_is_synthetic(c))
   return(c);
  /* A terminal sends NUL for Ctrl-Space (and for Ctrl-` and Ctrl-@, which
     it cannot tell apart).  It is the key Ctrl-Space, not a character to
     type and not "no key". */
- if (c == E_T_NUL_BYTE && !e_input_was_char)
+ if (c == E_T_NUL_BYTE)
   return(WPE_CTRL_SPACE);
  if (c > KEY_CODE_YES && !e_input_was_char)
  {

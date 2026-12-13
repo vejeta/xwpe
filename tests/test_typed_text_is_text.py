@@ -368,6 +368,100 @@ def test_a_typed_letter_picks_no_cell_of_the_colour_picker(tmp_path, label, ch):
         assert _picker_colours(w) != before, "Right did not move the picker's marker"
 
 
+# ---- readers that took a typed letter for a key -----------------------------
+
+# Cyrillic De was once Alt-Shift-Q..Z's window switch (U+0414), l with a
+# stroke was F9 (U+0142).
+KEYLIKE_LETTERS = "Дł"
+F3_FILE_MANAGER = "\033OR"      # File -> File-Manager
+
+
+# @scenario SC-typed-text-15
+def test_the_file_manager_takes_the_letters_and_stays_open(tmp_path):
+    """Typed in the file manager's Name field, both letters appear in it and
+    the manager stays: neither is a window switch or F9."""
+    with WpeSession(str(tmp_path), TABSTOPS_SEED, filename="t.c") as w:
+        w.key(F3_FILE_MANAGER, delay=1.0)
+        assert wait_screen(w, "File-Manager"), "\n".join(w.display())
+        w.key(KEYLIKE_LETTERS, delay=0.6)
+        shown = "\n".join(w.display())
+        assert "File-Manager" in shown, "the manager closed:\n" + shown
+        assert KEYLIKE_LETTERS in shown, "the Name field lost the letters:\n" + shown
+
+
+# @scenario SC-typed-text-16
+def test_the_window_list_stays_open_on_the_letters(tmp_path):
+    """Window > List All and both letters: the list is still there, as for
+    any key it has no use for."""
+    with WpeSession(str(tmp_path), TABSTOPS_SEED, filename="t.c") as w:
+        w.key(ALT.WINDOW, "l", delay=0.8)
+        assert wait_screen(w, "Windows"), "\n".join(w.display())
+        w.key(KEYLIKE_LETTERS, delay=0.6)
+        shown = "\n".join(w.display())
+        assert "Windows" in shown, "the list closed on a letter:\n" + shown
+
+
+ECHO_PROGRAM = (
+    "#include <stdio.h>\n"
+    "int main(void)\n"
+    "{\n"
+    " FILE *f = fopen(\"got.bin\", \"wb\");\n"
+    " int c;\n"
+    " if (!f) return 1;\n"
+    " while ((c = getchar()) != EOF && c != '\\n') { fputc(c, f); fflush(f); }\n"
+    " fclose(f);\n"
+    " return 0;\n"
+    "}\n")
+RUN_KEY = "\033[20;5~"            # Ctrl-F9: build and run
+RUN_LETTERS = "яθߒ"               # was Ctrl-D, Ctrl-Break, a resize notice
+
+
+def _wait_file(path, ready, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end:
+        if os.path.exists(path) and ready(open(path, "rb").read()):
+            return True
+        time.sleep(0.3)
+    return False
+
+
+# @scenario SC-typed-text-17
+def test_a_program_that_runs_gets_the_typed_letters_as_bytes(tmp_path):
+    """Run a program that copies its input to a file and type three letters
+    whose numbers were an end-of-input key, the debugger's pause key and the
+    resize notice: the program receives their bytes."""
+    got = os.path.join(str(tmp_path), "got.bin")
+    with WpeSession(str(tmp_path), ECHO_PROGRAM, filename="p.c", wait=1.5) as w:
+        w.key(RUN_KEY, delay=3.0)
+        assert _wait_file(got, lambda data: True), "the program did not start:\n" + "\n".join(w.display())
+        w.key(RUN_LETTERS, delay=0.5)
+        w.key("\r", delay=0.5)
+        assert _wait_file(got, lambda data: data == RUN_LETTERS.encode("utf-8"), 20), \
+            "the program got %r:\n%s" % (open(got, "rb").read(), "\n".join(w.display()))
+
+
+# @scenario SC-typed-text-18
+def test_the_keys_that_are_keys_still_act_as_keys(tmp_path):
+    """After the move of the key numbers, a chord report still opens the
+    palette, a wheel step still scrolls, F10 still opens the menu and a
+    resize still lays the screen out again."""
+    seed = "".join("line%d\n" % n for n in range(1, 120))
+    with WpeSession(str(tmp_path), seed, filename="t.txt", env_extra=MODERN) as w:
+        w.key("\033[112;6u", delay=0.6)           # Ctrl-Shift-P, kitty report
+        assert wait_screen(w, "Command palette"), "\n".join(w.display())
+        w.key(ESC, delay=0.5)
+        first = w.display()[2]
+        w.key("\033[<65;10;10M", delay=0.4)       # wheel down, SGR report
+        w.key("\033[<65;10;10M", delay=0.4)
+        assert w.display()[2] != first, "the wheel did not scroll:\n" + "\n".join(w.display())
+        w.key("\033[21~", delay=0.6)              # F10
+        shown = "\n".join(w.display())
+        assert "Save" in shown, "F10 did not open a menu:\n" + shown
+        w.key(ESC, delay=0.4)
+        w.resize(100, 40, delay=1.0)
+        assert len(w.display()) == 40, "the screen did not take the new size"
+
+
 # ---- ALT-NONASCII-SPLIT: evidence ------------------------------------------
 
 # @scenario SC-typed-text-12

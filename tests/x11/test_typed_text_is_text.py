@@ -43,6 +43,21 @@ def test_the_find_field_takes_the_letters(xwpe):
     assert text.startswith("aXb"), text[:40]
 
 
+# @scenario SC-typed-text-19
+def test_the_letters_typed_in_the_window_list_switch_nothing(xwpe):
+    """Window > List All, then Cyrillic De (once a window switch) and l with
+    a stroke (once F9): the list takes neither as a command.  Esc closes it
+    and the typed Z lands in the file, which holds no stray letter."""
+    xwpe.menu("w", "l")
+    xwpe.type("Дł")
+    xwpe.key("Escape")
+    xwpe.type("Z")
+    xwpe.save()
+    assert xwpe.proc.poll() is None, "xwpe died in the window list"
+    text = xwpe.saved_text()
+    assert text.startswith("Z") and "Д" not in text and "ł" not in text, text[:40]
+
+
 # @scenario SC-typed-text-14
 @pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
 def test_the_palette_input_takes_the_letters(xwpe):

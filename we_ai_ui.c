@@ -6115,22 +6115,18 @@ enum ai_chat_key_action {
  AI_KEY_CHAR             /* a printable character, ASCII or Unicode       */
 };
 
-/* The key codes that are a typed character: from the space up to, not
-   including, the editor's byte limit; a code point past it arrives with
-   e_input_was_char set by the key reader. */
-#define AI_PRINTABLE_FIRST 32
-#define AI_PRINTABLE_END   255
 #define AI_ASCII_END       0x80   /* the first code point that needs UTF-8 */
 #define AI_UTF8_MAX        4      /* bytes a code point takes at most      */
 
 /**
  * ai_chat_key_is_printable - Is key @c a character to put in the input?
+ *
+ * A typed letter of any alphabet is; an editor key, which lies above
+ * Unicode, is not.
  */
 static int ai_chat_key_is_printable(int c)
 {
- if (c >= AI_PRINTABLE_FIRST && c < AI_PRINTABLE_END)
-  return 1;
- return e_input_was_char;
+ return wpe_code_is_text(c);
 }
 
 /**

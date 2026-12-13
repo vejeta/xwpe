@@ -86,24 +86,18 @@ static int e_dialog_encode_char(int c, unsigned char *out)
  return e_codepoint_to_utf8(c, out);
 }
 
-/** Codes below this are always typed text; from here up a key is text only
- *  when the backend says it decoded a character. */
-#define E_FIELD_TEXT_LIMIT 0xff
-
 /**
- * e_field_key_is_wide_text - Is this key a typed character above Latin-1?
+ * e_field_key_is_text - Is this key a typed character for a text field?
  * @c: the key the backend returned.
  *
- * A typed euro sign (3 bytes in UTF-8) or a musical clef (4 bytes) arrives as
- * a code above 255, and so does an editor key such as F1 or Alt-N.  The
- * backend flags which one it decoded, so a field keeps the text typed so far
- * and inserts the character instead of treating it as a command that leaves
- * the field, or as a cursor key whose code it happens to share.
+ * What the user gets: a letter he types, an accented one, a euro sign or a
+ * musical clef, goes into the field as that character; an editor key such as
+ * F1 or Alt-N never does, because it lies above Unicode.
  * Return: non-zero when @c is a character to insert.
  */
-static int e_field_key_is_wide_text(int c)
+static int e_field_key_is_text(int c)
 {
- return (c >= E_FIELD_TEXT_LIMIT && e_input_was_char);
+ return wpe_code_is_text(c);
 }
 
 
@@ -445,7 +439,7 @@ static int e_field_digits_in(const char *s, int max)
  */
 static int e_field_key_is_dropped_char(int c)
 {
- return c >= 32 && c <= 255 && !(c >= '0' && c <= '9');
+ return wpe_code_is_text(c) && !(c >= '0' && c <= '9');
 }
 
 /**
@@ -495,8 +489,6 @@ int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs)
     return(c);
   }
 #endif
-  if (e_field_key_is_wide_text(c))
-   continue;           /* a number takes digits only; other letters are dropped */
   if (c == CRI) {  if(jc < max-1) jc++;  }
   else if (c == CLE) {  if(jc > max-nnum) jc--;  }
   else if (c == POS1) jc = max-nnum;
@@ -543,7 +535,7 @@ int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs)
   }
   else if (e_field_key_is_dropped_char(c))
    continue;           /* leaves the field as it was, "first" included */
-  else if (c > 0 && (c < 32 || c > 255))
+  else if (c > 0)
    return(c);
   if (jc > max -1)
    jc = max-1;
@@ -743,7 +735,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
    }
   }
 #endif
-  if (e_field_key_is_wide_text(c))
+  if (e_field_key_is_text(c))
    e_field_type_wide_char(tmp, &l, &jc, max, c, first);
   else if (c == CRI || (!sond && c == CtrlF)) {  if(jc < l) jc = e_utf8_next(tmp, jc, l);  }
   else if (c == CLE || (!sond && c == CtrlB)) {  if(jc > 0) jc = e_utf8_prev(tmp, jc, l);  }
@@ -817,7 +809,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   }
   else if (first == 1 &&
     ((c != WPE_CR && c != CtrlP && c != CtrlN && c != WPE_TAB &&
-    c != WPE_BTAB) || sond) && c > 0 && c < E_FIELD_TEXT_LIMIT)
+    c != WPE_BTAB) || sond) && wpe_code_is_control(c))
   {
    int u8len = e_dialog_encode_char(c, tmp);
    tmp[u8len] = '\0';
@@ -825,7 +817,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
    jc = u8len;
   }
   else if (((c != WPE_CR && c != WPE_TAB && c != WPE_BTAB && c != CtrlP &&
-    c != CtrlN ) || sond) && c > 0 && c < E_FIELD_TEXT_LIMIT)
+    c != CtrlN ) || sond) && wpe_code_is_control(c))
   {
    unsigned char u8[4];
    int u8len = e_dialog_encode_char(c, u8);

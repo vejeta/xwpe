@@ -15,6 +15,13 @@
 #      pointer code (below 0), or it is named in the allow file with its
 #      reason.  A constant between 128 and 0x1fffff is a number a typed
 #      letter can have.
+#  r3. No reader tells text from a key by size: the limits that said "below
+#      this a code is text, from here up only when the reader says so"
+#      (E_KEY_TEXT_LIMIT, E_FIELD_TEXT_LIMIT, E_PTY_TEXT_KEY_LIMIT,
+#      AI_PRINTABLE_END, and the bounds E_KEY_FIRST_PRINTABLE and
+#      E_PTY_FIRST_TEXT_KEY that went with them) occur nowhere.  A code is text
+#      when wpe_code_is_text says so.  Rule r4 below catches the same test
+#      written with a bare number.
 #  r4. No we_*.c, We*.c or header compares a key variable (c, c2, key, code
 #      or sw) with an integer literal from 128 to 0x10ffff, adds one to it,
 #      subtracts one from it, or uses one as a case label.  After the key
@@ -169,6 +176,7 @@ scan() {
       line = blank_c($0, 0)
       if (line ~ /^[ \t]*#[ \t]*include/) next
       if (scan_literals(line)) note("r4", line)
+      if (line ~ /(^|[^A-Za-z0-9_])(E_KEY_TEXT_LIMIT|E_FIELD_TEXT_LIMIT|E_PTY_TEXT_KEY_LIMIT|AI_PRINTABLE_END|E_KEY_FIRST_PRINTABLE|E_PTY_FIRST_TEXT_KEY)([^A-Za-z0-9_]|$)/) note("r3", line)
       if (line ~ /(^|[^A-Za-z0-9_])(isalpha|isdigit|isalnum|isprint|isspace|isupper|islower|ispunct|isgraph|iscntrl|isxdigit|toupper|tolower)[ \t]*\([ \t]*(c|c2|key|code|sw)[ \t]*\)/) note("r6", line)
     }' "$@"
 }
@@ -241,6 +249,11 @@ canary we_x.c 'static int f(int c) { switch (c) { case 1100: return 1; } return 
 canary we_x.c 'static int f(int code) { return 0x400 <= code; }' ' r4 ' || blind=1
 canary we_x.c 'static int f(int code) { return(code - 1014); }' ' r4 ' || blind=1
 canary we_x.c 'static int f(int key) { return key != 0x10ffff; }' ' r4 ' || blind=1
+# r3: a size limit that tells text from a key
+canary we_x.c 'static int f(int c) { return c < E_KEY_TEXT_LIMIT; }' ' r3 ' || blind=1
+canary we_x.c '#define AI_PRINTABLE_END 255' ' r3 ' || blind=1
+canary we_x.c 'static int f(int c) { return c >= E_FIELD_TEXT_LIMIT && x; }' ' r3 ' || blind=1
+canary we_x.c 'static int f(int c) { return wpe_code_is_text(c) && MY_E_KEY_TEXT_LIMIT_X; }' none || blind=1
 # r6: a ctype function on a key
 canary we_x.c 'static int f(int c) { return isalpha(c); }' ' r6 ' || blind=1
 canary we_x.c 'static int f(int key) { return toupper( key ); }' ' r6 ' || blind=1

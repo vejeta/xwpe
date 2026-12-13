@@ -14,13 +14,10 @@ WeSyntax.c | r6 | while (c != EOF && !isspace(c)) | a byte of the syntax file, f
 WeSyntax.c | r6 | while (c != EOF && isspace(c)); | a byte of the syntax file, from getc
 we_ai_path.c | r6 | kept[n++] = (char)tolower(c); | a byte of a path, not a key
 we_ai_ui.c | r4 | if (!list || c <= 0 || c > 0xff) return 0; | a letter of a list: a byte compared with the byte range
-we_cmdpal.c | r4 | if (e_input_was_char && c > 255) | goes with the flag
 we_commands.c | r6 | c = (unsigned char)tolower(c); | a byte of a command name, not a key
 we_commands.c | r6 | if (isalpha(c) && prev_letter) | a byte of a command name, not a key
 we_commands.c | r6 | prev_letter = isalpha(c) != 0; | a byte of a command name, not a key
-we_e_aus.c | r4 | else if (c > 0 && (c < 32 || c > 255)) | goes with the flag
 we_e_aus.c | r4 | if (c < 0x80) | the UTF-8 encoder of a typed character: one byte below 0x80
-we_e_aus.c | r4 | return c >= 32 && c <= 255 && !(c >= '' && c <= ''); | goes with the flag
 we_edit.c | r4 | else if (c >= 0x80) | the UTF-8 insertion of a typed character: more than one byte from 0x80
 we_edit.c | r4 | if (c < 0x80) | the UTF-8 insertion of a typed character: one byte below 0x80
 we_hfkt.c | r4 | else if (c >= 0xe0 && c <= 0xfe) | a byte of a help file: a Latin-1 or UTF-8 lead byte

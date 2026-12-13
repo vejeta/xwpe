@@ -60,8 +60,9 @@ TYPED_CHARACTERS = (
     "\U0001d11e"
     # Letters whose numbers were once the numbers of the editor's own keys:
     # ya (Ctrl-D), the old Cyrillic yat (Esc), a Nko letter (a resize notice)
-    # and theta (Ctrl-Break).  Each must arrive as the letter it is.
-    "яѩߒθ")
+    # theta (Ctrl-Break) and l with a stroke (F9).  Each must arrive as the
+    # letter it is.
+    "яѩߒθł")
 
 # The dead keys of the layout, by their key symbol names: a key that makes
 # no character of its own and combines with the next one (the input method
