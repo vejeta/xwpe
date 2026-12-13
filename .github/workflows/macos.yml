@@ -262,6 +262,10 @@ jobs:
         if: always()
         timeout-minutes: 10
         run: |
+          # This step runs after a failed make check too, which skips the step
+          # that makes the venv: make or reuse one here.
+          [ -x /tmp/ptenv/bin/python ] || python3 -m venv /tmp/ptenv
+          /tmp/ptenv/bin/pip install --quiet pyte==0.8.2 pytest
           make procwitness
           sh tests/procinfo-record.sh "$RUNNER_TEMP/e0-macos"
           WPE_BIN="$PWD/wpe" \

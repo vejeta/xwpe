@@ -18,9 +18,10 @@ import pytest
 import test_ai_options_persist as persist
 from contain_support import agent_env, read_text, wait_until_done, SEED
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, assistant_build, pane_text_with_history
+from build_config import requires
+from wpe_driver import WpeSession, ALT, pane_text_with_history
 
-pytestmark = pytest.mark.skipif(not assistant_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 KEY = "AIContain"
 NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none"}
