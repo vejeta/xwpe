@@ -5004,7 +5004,6 @@ const char *wpe_contain_word(int engine)
 /* The shorter form the line takes when the full one does not fit its row. */
 #define CONTAIN_PROBE_LEAD_COMPACT "system: "
 #define CONTAIN_PROBE_NONE_COMPACT "none (%s)"
-#define CONTAIN_PROBE_ELLIPSIS     "..."
 /* The system whose missing tools and helper the line names (bubblewrap, passt
    and the helper are Linux's; nothing is said of them elsewhere). */
 #define CONTAIN_PROBE_OS_LINUX     "Linux"
@@ -5140,13 +5139,13 @@ void wpe_contain_probe_text(const WpeContainSystem *sys, const char *os, char *b
   return;
  }
  room = n - 1;
- if (strlen(lead) + strlen(hints) + strlen(CONTAIN_PROBE_ELLIPSIS) >= room) {
+ if (strlen(lead) + strlen(hints) + strlen(WPE_FMT_CUT_MARK) >= room) {
   (void) wpe_fmt_shown(buf, n, "%s%s%s", lead, words, hints);
   return;
  }
- room -= strlen(lead) + strlen(hints) + strlen(CONTAIN_PROBE_ELLIPSIS);
+ room -= strlen(lead) + strlen(hints) + strlen(WPE_FMT_CUT_MARK);
  words[room] = '\0';
- (void) wpe_fmt_shown(buf, n, "%s%s%s%s", lead, words, CONTAIN_PROBE_ELLIPSIS, hints);
+ (void) wpe_fmt_shown(buf, n, "%s%s%s%s", lead, words, WPE_FMT_CUT_MARK, hints);
 }
 
 /**
