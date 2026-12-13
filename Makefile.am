@@ -2685,7 +2685,6 @@ EXTRA_DIST = \
   tests/live_ai.py \
   tests/one_row_basetemp.py \
   tests/one_row_incoherent.py \
-  tests/regex-start-probe.c \
   tests/terminfo.py \
   tests/test_ai_advanced_dialog.py \
   tests/test_ai_agent_answer.py \
@@ -2997,7 +2996,6 @@ EXTRA_DIST = \
   tests/test_readonly_marker.py \
   tests/test_read_refused.py \
   tests/test_read_waits_load.py \
-  tests/test_regex_start_probe.py \
   tests/test_resize_ncurses.py \
   tests/test_walk_no_memory_ncurses.py \
   tests/test_row_clock.py \

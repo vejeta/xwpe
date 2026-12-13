@@ -21,25 +21,7 @@ pytest.importorskip("pyte")
 from edit_model.oracle import (DOWN, END, ENTER, F2, RIGHT, SHIFT_RIGHT, UP,  # noqa: E402
                                EditSession, alt, ctrl)
 from wpe_driver import ALT, WpeSession  # noqa: E402
-import procinfo  # noqa: E402
 import gui_owner  # noqa: E402
-
-# \w \b \< \> are GNU regex escapes: the system's regular expression engine
-# either has them (glibc, macOS with REG_ENHANCED) or does not (FreeBSD,
-# OpenBSD), and configure's summary says which ("regex word escapes").
-needs_word_escapes = pytest.mark.skipif(
-    procinfo.build_has("WPE_HAS_REGEX_WORD_ESCAPES") is False,
-    reason="this system's regex has no word escapes (configure: "
-           "'regex word escapes: no'); a \\w \\b or \\< in Find matches nothing")
-
-# Where configure measured the engine unsafe for a word-boundary escape
-# (NetBSD has the escapes and both safety facts 0) Find refuses the
-# expression by design, so a row about what a \b sees has nothing to say
-# there.  macOS must not be in that group: its job expects the fact to be 1.
-needs_safe_boundary = pytest.mark.skipif(
-    procinfo.build_has("WPE_HAS_REGEX_SAFE_BOUNDARY") is False,
-    reason="this system's regex is measured unsafe for \\b \\B \\< \\> (configure: "
-           "'regex boundary escapes: no'); Find refuses them by design")
 
 ALT_R = alt("r")     # Regular expression
 ALT_B = alt("b")     # Backward
@@ -80,7 +62,6 @@ def _screen(s):
 # ---- what the engine sees: the whole row, the case of the text ----
 
 # @scenario SC-edit-model-56
-@needs_word_escapes
 def test_w_survives_a_case_insensitive_search(tmp_path):
     """`\\w+` with Case sensitive off is still a word: it used to turn into
     `\\W+` and find the space."""
@@ -90,8 +71,6 @@ def test_w_survives_a_case_insensitive_search(tmp_path):
 
 
 # @scenario SC-edit-model-56
-@needs_word_escapes
-@needs_safe_boundary
 def test_a_word_boundary_sees_the_text_before_where_the_search_starts(tmp_path):
     """The cursor is in the middle of "xab": `\\ba` has no word start at it."""
     with EditSession(str(tmp_path), "xab\n") as s:
@@ -102,8 +81,6 @@ def test_a_word_boundary_sees_the_text_before_where_the_search_starts(tmp_path):
 
 
 # @scenario SC-edit-model-56
-@needs_word_escapes
-@needs_safe_boundary
 def test_a_non_boundary_is_found_at_the_place_the_search_starts(tmp_path):
     """The other direction: with the cursor between the letters of "ab",
     `\\Bb` is a hit at the cursor, one an engine that forgets the text before
@@ -265,7 +242,6 @@ def test_one_undo_takes_back_a_change_all_of_an_empty_hit(tmp_path, prompt):
 
 
 # @scenario SC-edit-model-56
-@needs_word_escapes
 def test_change_all_reads_the_text_it_has_made(tmp_path):
     """Change All looks on the rows as the replacements leave them, as
     Replace does one at a time: after the first `a` is gone the next one
@@ -501,6 +477,26 @@ def test_grep_says_a_line_needed_too_many_steps_and_the_file_was_left_out(tmp_pa
         screen = "\n".join(w.display())
         assert w.alive(), "Grep ended the editor"
         assert REFUSED_STEPS in screen, screen
+
+
+# @scenario SC-edit-model-56
+def test_grep_lists_a_file_whose_line_is_a_megabyte_long(tmp_path):
+    """The longest line an honest search needs is a hit, not a refusal: a
+    megabyte of `ab` repeated, ended by `by`, is found by `(a|b)*y`."""
+    seed = "ab" * ((1 << 19) - 1) + "by\n"
+    screen, found = _grep(tmp_path, seed, "(a|b)*y", "\033r", "\033c")
+    assert found, screen
+    assert REFUSED_STEPS not in screen and "too much memory" not in screen, screen
+
+
+# @scenario SC-edit-model-56
+@pytest.mark.parametrize("locale", ["C", "en_US.UTF-8"])
+def test_a_range_is_by_character_number_in_every_locale(tmp_path, locale):
+    """`[а-ж]` holds ж and not Б, whatever the locale's collation says.  The
+    range ends at ж and not at я because the keyboard driver cannot type a
+    character whose UTF-8 bytes hold 0x8F (a C1 control to the terminal)."""
+    with EditSession(str(tmp_path), "Бж\n", env_extra={"LC_ALL": locale}) as s:
+        assert _change_all(s, "[а-ж]", "Z", ALT_R, ALT_C) == "БZ\n".encode()
 
 
 # ---- speed ----

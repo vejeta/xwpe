@@ -629,16 +629,16 @@
   },
   {
    "id": "SC-edit-model-56",
-   "requirement": "The same where the C library has no REG_STARTEND: the engine runs on a copy of the row",
+   "requirement": "The same on the interpreter of the engine: the answers and the counts of work equal the JIT's",
    "layer": "c-unit",
-   "test": "test_rowfind_copy",
+   "test": "test_rowfind_nojit",
    "status": "new"
   },
   {
    "id": "SC-edit-model-56",
-   "requirement": "The same where no UTF-8 ctype can be made: a match that is not whole characters is no hit",
+   "requirement": "The same with the engine's own check of the text never skipped: it never complains, and no answer falls inside a stand-in",
    "layer": "c-unit",
-   "test": "test_rowfind_reject",
+   "test": "test_rowfind_utfcheck",
    "status": "new"
   },
   {

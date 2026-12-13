@@ -6,9 +6,7 @@ replacement writes exactly the bytes of the hit and no others.  The rows
 assert on the file on disk, never on the screen: a hit that covered half a
 character or skipped a stray byte shows as wrong bytes in the saved file.
 
-An overlong form or a surrogate is one such character too, and the same one,
-only where the system's engine reads UTF-8 (configure: WPE_HAS_REGEX_MULTIBYTE);
-the row that needs it skips by name where the engine reads bytes.
+An overlong form or a surrogate is one such character too, and the same one.
 """
 import pytest
 
@@ -16,7 +14,6 @@ pytest.importorskip("pyte")
 
 from edit_model.oracle import EditSession, F2, alt  # noqa: E402
 from wpe_driver import ALT, WpeSession  # noqa: E402
-import procinfo  # noqa: E402
 
 ALT_R = alt("r")     # Regular expression
 ALT_B = alt("b")     # Backward
@@ -27,11 +24,6 @@ ALT_C = alt("c")     # Case sensitive
 ALT_W = alt("w")     # Whole words only
 ENTER = "\r"
 NO_ENTRY = "No entry in this list"
-
-needs_utf8_engine = pytest.mark.skipif(
-    procinfo.build_has("WPE_HAS_REGEX_MULTIBYTE") is False,
-    reason="this system's regex engine reads bytes (configure: 'regex reads "
-           "UTF-8: no'), so a bad-scalar sequence is not one character here")
 
 
 def _change_all(s, text, new, *extra, prompt=False):
@@ -66,7 +58,6 @@ def test_change_all_writes_exactly_the_hit(tmp_path, seed, text, opts, want):
 
 
 # @scenario SC-edit-model-56
-@needs_utf8_engine
 def test_change_all_takes_every_kind_of_glyph_as_one_character(tmp_path):
     """A stray byte, an overlong form, a surrogate and another stray byte
     are four characters: `a....b` covers them all."""
