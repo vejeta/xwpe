@@ -8,7 +8,7 @@
 
    - what the engine sees: always the whole row, never a cut of it, so that
      a word boundary at the edge of a block or of the search's start looks at
-     the byte beside it;
+     the byte beside it (PCRE2 looks behind the start offset);
    - where a hit may start and end: on a character start of the editor's
      UTF-8 text, inside the scope [from, to];
    - what a case, a word and an empty hit are: "Case sensitive" off is the
@@ -18,123 +18,67 @@
      from 0x80; and an empty match (`^`, `$`, `x*`) is a position that is
      found once;
    - what a row is: ^ matches at the start of a line and $ at its end, and
-     a line longer than Max. Columns is several rows.
+     a line longer than Max. Columns is several rows;
+   - how much work and memory one call may spend: the owner counts the work
+     itself (the bound), so the same text is refused on every system.
 
    A plain text is escaped and goes through the same engine, so the rules are
    the same with and without "Regular expression".
 
    The engine reads a row one way only.  A byte that is no UTF-8 (a Latin-1
-   file under a UTF-8 locale) is one character of its own to Find, as it is one
-   glyph on the screen: before the engine sees the Find text or a row, the
-   owner stands a code point of its own in for each such glyph
-   (WPE_ROWFIND_STANDIN_BASE), and maps the engine's columns back to the
-   row's.  So there is no second engine, no switch of the locale and no
-   difference between a system whose engine refuses such a byte, one that
-   faults on it and one that matches it as itself.
+   file) is one character of its own to Find, as it is one glyph on the
+   screen: before the engine sees the Find text or a row, the owner stands a
+   code point of its own in for each such glyph (WPE_ROWFIND_STANDIN_BASE),
+   and maps the engine's columns back to the row's.
 
    With "Case sensitive" off the same one function (engine_glyph) writes the
    fold of every character into the Find text and into the row, and the
-   engine is compiled case-sensitively on every system.  A character whose
-   fold has another number of bytes (the dotted capital I, the Kelvin sign)
-   moves the engine's columns, and the same column tables that bring the
-   stand-ins back bring those back. */
+   engine is compiled case-sensitively.  A character whose fold has another
+   number of bytes (the dotted capital I, the Kelvin sign) moves the engine's
+   columns, and the same column tables that bring the stand-ins back bring
+   those back.
+
+   The typed expression is said in PCRE2's syntax by we_rowfind_dialect.c;
+   this file is the only one that calls the library. */
+
+#define PCRE2_CODE_UNIT_WIDTH 8
+#include <pcre2.h>
 
 #include <ctype.h>
-#include <langinfo.h>
 #include <limits.h>
-#include <regex.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 #include "we_rowfind.h"
+#include "we_rowfind_dialect.h"
 #include "we_rowfind_fold.h"
 #include "we_utf8.h"
 
-/* The two flag sets of the owner's compile must not depend on the case bit:
-   the engine never folds.  Every one of the eight combinations of the three
-   option bits is pinned to its exact value, so a flag ORed on for any of
-   them (a case flag included) fails the build. */
-#define ROWFIND_CFLAGS_WORD(bits) \
- (REG_EXTENDED | (((bits) & FIND_REGULAR) ? WPE_REGEX_WORD_ESCAPES : 0))
-typedef char rowfind_cflags_are_pinned[
- (WPE_ROWFIND_CFLAGS(0) == REG_EXTENDED &&
-  WPE_ROWFIND_CFLAGS(FIND_CASE_SENSITIVE) == REG_EXTENDED &&
-  WPE_ROWFIND_CFLAGS(FIND_WHOLE_WORDS) == REG_EXTENDED &&
-  WPE_ROWFIND_CFLAGS(FIND_CASE_SENSITIVE | FIND_WHOLE_WORDS) == REG_EXTENDED &&
-  WPE_ROWFIND_CFLAGS(FIND_REGULAR) == ROWFIND_CFLAGS_WORD(FIND_REGULAR) &&
-  WPE_ROWFIND_CFLAGS(FIND_REGULAR | FIND_CASE_SENSITIVE) == ROWFIND_CFLAGS_WORD(FIND_REGULAR) &&
-  WPE_ROWFIND_CFLAGS(FIND_REGULAR | FIND_WHOLE_WORDS) == ROWFIND_CFLAGS_WORD(FIND_REGULAR) &&
-  WPE_ROWFIND_CFLAGS(FIND_COMPILE_BITS) == ROWFIND_CFLAGS_WORD(FIND_REGULAR)) ? 1 : -1];
+/* The one set of options every search is compiled with.  The engine never
+   folds case (the owner does), so a flag for it is never in the set;
+   tests/check-one-owner.sh pins the text of this line and the options of every
+   compile to it. */
+#define ROWFIND_PCRE2_OPTIONS (PCRE2_UTF | PCRE2_UCP | PCRE2_DOTALL | PCRE2_DOLLAR_ENDONLY)
 
-#if WPE_ROWFIND_HAS_LOCALES
-#define WPE_ROWFIND_LOCALES 1
-#include <locale.h>
+/* PCRE2 before 10.48 compiled wrongly a class that mixes characters up to
+   U+00FF with characters at U+0100 and at U+8000 or above.  On such a library
+   the owner writes that class as two (bracket_split_wide); a test build
+   forces it on any library. */
+#if defined(WPE_ROWFIND_TEST_FORCE_SPLIT) || PCRE2_MAJOR < 10 || \
+    (PCRE2_MAJOR == 10 && PCRE2_MINOR < 48)
+#define ROWFIND_SPLIT_WIDE 1
+#else
+#define ROWFIND_SPLIT_WIDE 0
 #endif
 
-/* Only the BSDs' and macOS's multibyte engines have REG_ILLSEQ; the owner
-   never hands them a byte that would earn it, and the name is here so that
-   ROWFIND_BAD_ANSWER below is checked against it.  Where the name does not
-   exist no answer is it. */
-#ifndef REG_ILLSEQ
-#define REG_ILLSEQ (-1)
-#endif
+/* The sentences Find says besides the translator's (we_rowfind_dialect.h). */
+#define ROWFIND_NO_MEMORY_SENTENCE "not enough memory to prepare this search"
 
-/* The answer the owner gives itself when the engine reports a match outside
-   the range it was given.  No REG_* code is this large (glibc's are 0 to 16,
-   BSD's up to 256, REG_ILLSEQ is 17 or the fallback -1 above), so it is never
-   taken for the engine's own; the check below fails the build if one is. */
-#define ROWFIND_BAD_ANSWER 0x4000
-
-/* The answer the owner gives itself when an engine that reads bytes matched,
-   but the match starts or ends inside what it was given for one glyph of the
-   row (the fold of a character whose fold changes its length).  A bytes
-   engine does not know the glyph, so this is its ordinary answer: no hit
-   there, and the search goes on at the next character start. */
-#define ROWFIND_INSIDE_GLYPH 0x4001
-typedef char rowfind_bad_answer_is_new[
- (ROWFIND_BAD_ANSWER != REG_NOMATCH && ROWFIND_BAD_ANSWER != REG_ESPACE &&
-  ROWFIND_BAD_ANSWER != REG_ILLSEQ && ROWFIND_BAD_ANSWER != 0 &&
-  ROWFIND_INSIDE_GLYPH != REG_NOMATCH && ROWFIND_INSIDE_GLYPH != REG_ESPACE &&
-  ROWFIND_INSIDE_GLYPH != REG_ILLSEQ && ROWFIND_INSIDE_GLYPH != 0) ? 1 : -1];
-
-/* The sentences Find says when the owner refuses a text the engine is
-   measured to crash on (see we_rowfind.h); under 70 columns. */
-#define ROWFIND_UNSAFE_GROUP_SENTENCE \
- "\\b \\B \\< \\> beside | can crash this system's regex: search refused"
-#define ROWFIND_UNSAFE_ESCAPE_SENTENCE \
- "\\b \\B \\< \\> can crash this system's regex: search refused"
-
-/* The sentence Find says for a back-reference beside `|` (or a misplaced ^ or
-   $) on a system whose engine does back-references only in a basic
-   expression; under 70 columns. */
-#define ROWFIND_NO_BACKREF_SENTENCE \
- "\\1 to \\9 beside | not supported by this system's regex: refused"
-
-/* The sentence Find says for \b or \B on a system whose engine has neither;
-   under 70 columns. */
-#define ROWFIND_NO_BOUND_SENTENCE \
- "\\b and \\B are not supported by this system's regex: refused"
-
-/* The sentence Find says for a \b with no word character certain beside it,
-   or a \B, on a system whose engine has only the word edges \< and \>;
-   under 70 columns. */
-#define ROWFIND_NO_EDGE_SENTENCE \
- "\\b needs a word character next to it, \\B is not supported: refused"
-
-/* The sentence Find says when an engine that loses the text before a start
-   cannot be given it for this Find text: a `)` with no `(`, a lone backslash
-   at the end, or a back-reference \9 (see pattern_with_context). */
-#define ROWFIND_NO_CONTEXT_SENTENCE \
- "\\b \\B \\< \\> with a lone ) or \\9 not supported here: refused"
-
-/* The sentence Find says for a bracket that would need more than
-   WPE_ROWFIND_BRACKET_LISTED_MAX folds added with Case sensitive off; under
-   70 columns. */
-#define ROWFIND_BRACKET_TOO_WIDE_SENTENCE \
- "a [...] has too many letters to fold: turn Case sensitive on"
+/* What pattern_for_engine answers when the text could not be made. */
+#define ROWFIND_PATTERN_REFUSED (-1)   /* the owner's own sentence is in the cache's error */
+#define ROWFIND_PATTERN_NO_MEMORY (-2) /* no memory, or a text past ROWFIND_FOLDED_PATTERN_MAX */
 
 /* The case classes a bracket may name, and the least a bracket is: `[`, one
    member and `]`. */
@@ -146,30 +90,6 @@ typedef char rowfind_bad_answer_is_new[
 /* What bracket_missing_folds answers besides a count. */
 #define ROWFIND_BRACKET_UNCOMPILED (-1)   /* the engine does not compile the bracket */
 #define ROWFIND_BRACKET_NO_MEMORY  (-2)
-
-/* What pattern_for_engine answers when the owner refuses the text itself
-   (not regcomp's code): the sentence is in the cache's error. */
-#define ROWFIND_PATTERN_REFUSED (-1)
-
-/* The character the context expression takes before the start: any one
-   character a row can hold.  A row never holds its line break, so the bracket
-   leaves it out (the real byte, 0x0A), and a NUL is taken like any other. */
-#define ROWFIND_CONSUMER "[^\n]"
-#define ROWFIND_CONSUMER_LEN 4
-
-/* A copy of the row from a start that begins with a NUL would be an empty
-   string to the engine, so the copy path writes this byte (a non-word byte
-   that is not a line break) in its place for the character before a start. */
-#define ROWFIND_NUL_STAND_IN 0x01
-
-/* The groups the context call asks for.  The owner reads two: the whole match
-   and group 1, the hit itself.  But glibc's regexec answers "no match" for a
-   back-reference \k when 2 <= nmatch <= k (measured: "(a)(b)\2" on "abb" fails
-   with nmatch 2 and matches with 0, 1 or 3), and the wrapping group shifts the
-   text's \1 to \9 up to \2 to \10, so the call asks for group 10 as well:
-   nmatch 11 is the least that is right for every back-reference a text can
-   hold. */
-#define ROWFIND_CONTEXT_GROUPS 11
 
 /* The first byte that is part of a word whatever the locale says: a letter
    beyond ASCII is a word letter, as it was in the Latin-1 locale of the
@@ -191,10 +111,7 @@ typedef char rowfind_bad_answer_is_new[
 #define ROWFIND_PATTERN_MAX (E_UTF8_MAX_BYTES * E_FIND_TEXT_MAX + 1)
 
 /* The longest Find text the owner hands the engine once the folds a bracket
-   gained are in it: a bracket gains at most WPE_ROWFIND_BRACKET_LISTED_MAX
-   characters (a few kilobytes), so a text of a few dozen brackets stays far
-   under this, and a text that would pass it is refused as the engine refuses
-   what is too big. */
+   gained are in it: a text that would pass it is refused as too long. */
 #define ROWFIND_FOLDED_PATTERN_MAX (1 << 20)
 
 /* The characters the table folds: every ASCII capital and every table row.
@@ -221,26 +138,44 @@ typedef char rowfind_bad_answer_is_new[
    none, and an answer that starts or ends there is no answer. */
 #define ROWFIND_NO_COLUMN (-1)
 
+/* ---- the bound ----
+
+   One call of wpe_rowfind_row, every start position and every window of a
+   backward search together, may spend this much work: ROWFIND_WORK_FIXED
+   plus ROWFIND_WORK_PER_BYTE for each byte of the engine's text.  The work is
+   counted at the callouts the translator writes (at the start of every group
+   and alternative, before and after every repeated piece): each costs
+   ROWFIND_CALLOUT_COST plus the bytes the engine moved since the last one.
+   The count is the same number under the JIT and under the interpreter, so a
+   text is refused on every system or on none, and a refusal is a sentence,
+   never "not found".  The engine's own match limit is set to its largest, so
+   that only this count decides.
+
+   The heap and the JIT stack get ROWFIND_MEMORY_FIXED plus
+   ROWFIND_MEMORY_PER_BYTE for each byte of the engine's text, never more than
+   ROWFIND_MEMORY_MAX.  The JIT stack is created at its full size and never
+   grows. */
+#define ROWFIND_CALLOUT_COST 64ULL
+#define ROWFIND_JIT_STACK_STEP (16ULL << 20)   /* stack sizes come in steps, so rows share one */
+#define ROWFIND_BIG_TEXT (64 * 1024)           /* the engine text past which the owner gives its memory back */
+#define ROWFIND_LIMIT_MAX 0xFFFFFFFFu
+
 /* The one compiled search the owner keeps, keyed by the text and the three
    option bits. */
 typedef struct {
  int valid;                         /* text and bits below are what is compiled (or refused) */
  char text[E_FIND_TEXT_MAX + 1];
  unsigned bits;
- int utf8_process;                  /* the process codeset was UTF-8 when it was compiled */
- int reads_utf8;                    /* the engine reads UTF-8 characters: stand-ins are in use */
  int failed;                        /* the engine refused the text */
- int compiled;
- int needs_context;                 /* the engine must be handed the character before a start */
- int ctx_compiled;                  /* ctx_re holds the context expression */
- int cflags;
  int folds;                         /* Case sensitive is off: the owner folds both texts */
  char *pattern;                     /* the Find text as the engine reads it (grown, freed by cache_clear) */
-#ifdef WPE_ROWFIND_LOCALES
- locale_t ctype;                    /* ctype to run the engine under, or 0 for the process's */
+ pcre2_code *code;
+ pcre2_match_context *context;      /* the callout, the limits and the JIT stack of a call */
+ pcre2_match_data *data;            /* made by the first call, given back after a big text */
+ int jit;                           /* the JIT compiled the search */
+#ifdef WPE_ROWFIND_TEST_HOOKS
+ char *pcre2_text;                  /* what PCRE2 was given */
 #endif
- regex_t re;
- regex_t ctx_re;                    /* ROWFIND_CONSUMER "(" pattern ")", when needs_context */
 } RowfindCache;
 
 /* The last row the owner made an engine text of, and what it made.  A
@@ -250,6 +185,7 @@ typedef struct {
  int valid;                         /* src holds the row eng, to_engine and to_row were made from */
  int eng_is_row;                    /* the engine reads the row itself: eng is not used */
  int has_columns;                   /* a glyph changed its number of bytes: to_engine and to_row are made */
+ int utf_checked;                   /* a call on this text passed PCRE2's check that it is UTF-8 */
  unsigned char *src;
  size_t src_size;
  int src_len;
@@ -262,15 +198,26 @@ typedef struct {
  size_t to_row_size;
 } EngineText;
 
+/* The work of the call in progress. */
+typedef struct {
+ uint64_t cost;
+ uint64_t budget;
+ size_t last;                       /* where the engine was at the last callout */
+ int stopped;                       /* the budget was spent and the match stopped */
+} WorkMeter;
+
 static RowfindCache g_cache;
-static int g_context_builds;        /* context expressions compiled since the start */
 static EngineText g_text;
-static char g_error[ROWFIND_ERROR_MAX];
+static WorkMeter g_meter;
+static char g_error[ROWFIND_ERROR_MAX];   /* why the Find text does not compile */
 static int g_has_error;
-#ifndef WPE_ROWFIND_STARTEND
-static char *g_scratch;
-static size_t g_scratch_size;
-#endif
+static char g_run_error[ROWFIND_ERROR_MAX];   /* why the last call answered -1 */
+static int g_run_has_error;
+static pcre2_jit_stack *g_jit_stack;
+static size_t g_jit_stack_size;
+static int g_violations;
+static unsigned g_test_heap_kib, g_test_depth;
+static unsigned long g_test_jit_stack;
 
 /* Where the last hit left the cursor. */
 static struct { int valid, y, x, backward; } g_resume;
@@ -286,79 +233,24 @@ typedef struct {
  int eng_len;
  const int *to_engine;              /* NULL when the engine's columns are the row's */
  const int *to_row;
- int reads_bytes;                   /* the engine reads bytes: it may answer inside a glyph */
+ int *utf_checked;                  /* where the owner notes that the engine text is checked */
 } RowSearch;
-
-/* ---- the ctype the engine runs under ---- */
-
-/**
- * process_codeset_is_utf8 - Does the process's own locale say UTF-8?
- *
- * The editor's text is UTF-8 in every locale; the engine reads characters by
- * the locale it runs under, so when the process runs under another codeset
- * the owner runs the engine under a UTF-8 ctype of its own where the system
- * has the calls, and reads bytes where it has not.
- */
-static int process_codeset_is_utf8(void)
-{
- const char *cs = nl_langinfo(CODESET);
-
- return(cs != NULL && (strcasecmp(cs, "UTF-8") == 0 || strcasecmp(cs, "UTF8") == 0));
-}
-
-#ifdef WPE_ROWFIND_LOCALES
-static locale_t g_utf8_ctype;
-static int g_ctype_probed;
-
-/** probe_ctypes - Make the UTF-8 ctype once; 0 where a system has none. */
-static void probe_ctypes(void)
-{
- if (g_ctype_probed)
-  return;
- g_ctype_probed = 1;
-/* A UTF-8 ctype is made only where the engine reads characters under it
-   (WPE_HAS_REGEX_MULTIBYTE, measured by configure: OpenBSD has a C.UTF-8
-   locale and a single-byte engine).  Without it the engine runs under the
-   process's own ctype and the owner keeps a hit to whole characters itself.
-   The test builds a system that has none. */
-#if WPE_HAS_REGEX_MULTIBYTE && !defined(WPE_ROWFIND_NO_UTF8_CTYPE)
- g_utf8_ctype = newlocale(LC_CTYPE_MASK, "C.UTF-8", (locale_t)0);
- if (g_utf8_ctype == (locale_t)0)
-  g_utf8_ctype = newlocale(LC_CTYPE_MASK, "en_US.UTF-8", (locale_t)0);
-#endif
-}
-
-/**
- * ctype_enter - Run what follows under @loc, when there is one.
- * @prev: receives what ctype_leave puts back.
- * Return: 1 when the thread's locale was changed.
- */
-static int ctype_enter(locale_t loc, locale_t *prev)
-{
- if (loc == (locale_t)0)
-  return(0);
- *prev = uselocale(loc);
- return(1);
-}
-
-/** ctype_leave - Put back the locale ctype_enter replaced. */
-static void ctype_leave(int entered, locale_t prev)
-{
- if (entered)
-  uselocale(prev);
-}
-#endif
 
 /* ---- the compiled search ---- */
 
-/** cache_clear - Free the compiled engine and its context expression; the text stays unset. */
+/** cache_clear - Free the compiled engine; the text stays unset. */
 static void cache_clear(RowfindCache *c)
 {
- if (c->compiled)
-  regfree(&c->re);
- if (c->ctx_compiled)
-  regfree(&c->ctx_re);
+ if (c->data != NULL)
+  pcre2_match_data_free(c->data);
+ if (c->context != NULL)
+  pcre2_match_context_free(c->context);
+ if (c->code != NULL)
+  pcre2_code_free(c->code);
  free(c->pattern);
+#ifdef WPE_ROWFIND_TEST_HOOKS
+ free(c->pcre2_text);
+#endif
  memset(c, 0, sizeof(*c));
 }
 
@@ -384,866 +276,18 @@ static void pattern_escape(const char *text, char *out)
  *q = '\0';
 }
 
-/** error_note - Keep regerror's words for the compile that failed. */
-static void error_note(int rc, const regex_t *re)
-{
- regerror(rc, re, g_error, sizeof(g_error));
- g_has_error = 1;
-}
-
-/** refusal_note - Keep the owner's own sentence for a text it did not compile. */
+/** refusal_note - Keep a sentence for a text the owner did not compile. */
 static void refusal_note(const char *sentence)
 {
  snprintf(g_error, sizeof(g_error), "%s", sentence);
  g_has_error = 1;
 }
 
-/** pattern_failed_note - Keep the engine's words for "no memory" when the owner could not make the text. */
-static void pattern_failed_note(void)
+/** run_note - Keep the sentence for a call that answered -1. */
+static void run_note(const char *sentence)
 {
- regex_t none;
-
- memset(&none, 0, sizeof(none));
- error_note(REG_ESPACE, &none);
-}
-
-/* ---- what the owner refuses: the text, read as an extended expression ---- */
-
-#define ERE_PLAIN  0   /* nothing the refusal looks for */
-#define ERE_BOUND  1   /* \b \B \< or \> */
-#define ERE_ALT    2   /* an alternation bar */
-#define ERE_OPEN   3   /* a ( that opens a group */
-#define ERE_CLOSE  4   /* a ) outside a bracket and not escaped */
-#define ERE_BACKREF 5  /* \1 to \9 */
-#define ERE_TRAILING 6 /* a backslash that ends the text */
-
-/* FreeBSD's (and, by its sources, NetBSD's and macOS's) libc also spell the
-   start and the end of a word as bracket expressions; they reach the same
-   engine code as \< and \>, so they count as word-boundary escapes. */
-#define ERE_WORD_START "[[:<:]]"
-#define ERE_WORD_END   "[[:>:]]"
-#define ERE_WORD_EDGE_LEN 7
-
-/**
- * ere_skip_bracket - Step over a bracket expression.
- * @p: points at the `[`.
- * Return: the byte after the closing `]`, or the terminating zero when the
- * bracket is not closed (regcomp refuses such a text anyway).
- *
- * A `]` right after `[` or `[^` is a member; `[:name:]`, `[=x=]` and `[.x.]`
- * are one member each; a backslash inside is a plain character.
- */
-static const char *ere_skip_bracket(const char *p)
-{
- p++;
- if (*p == '^')
-  p++;
- if (*p == ']')
-  p++;
- while (*p != '\0')
- {
-  if (*p == '[' && (p[1] == ':' || p[1] == '=' || p[1] == '.'))
-  {
-   char member_end = p[1];
-
-   p += 2;
-   while (*p != '\0' && !(*p == member_end && p[1] == ']'))
-    p++;
-   if (*p == '\0')
-    return(p);
-   p += 2;
-   continue;
-  }
-  if (*p == ']')
-   return(p + 1);
-  p++;
- }
- return(p);
-}
-
-/**
- * ere_next - Read one piece of an extended expression.
- * @p: where to read, not at the terminating zero.
- * @kind: receives ERE_BOUND for a word-boundary escape (or [[:<:]], [[:>:]]), ERE_ALT for an
- * unescaped bar outside a bracket, ERE_OPEN and ERE_CLOSE for an unescaped
- * parenthesis outside a bracket, ERE_BACKREF for \1 to \9, ERE_TRAILING for a
- * backslash that ends the text, else ERE_PLAIN.
- * Return: where the next piece starts.
- *
- * A backslash and the byte after it are one piece, so an escaped backslash
- * (`\\`) is not the start of an escape, and `\|` is a bar that is no
- * alternation; a backslash before the end stops the text.
- */
-static const char *ere_next(const char *p, int *kind)
-{
- *kind = ERE_PLAIN;
- if (strncmp(p, ERE_WORD_START, ERE_WORD_EDGE_LEN) == 0 ||
-     strncmp(p, ERE_WORD_END, ERE_WORD_EDGE_LEN) == 0)
- {
-  *kind = ERE_BOUND;
-  return(p + ERE_WORD_EDGE_LEN);
- }
- if (*p == '[')
-  return(ere_skip_bracket(p));
- if (*p == '\\')
- {
-  if (p[1] == '\0')
-  {
-   *kind = ERE_TRAILING;
-   return(p + 1);
-  }
-  if (strchr("bB<>", p[1]) != NULL)
-   *kind = ERE_BOUND;
-  else if (p[1] >= '1' && p[1] <= '9')
-   *kind = ERE_BACKREF;
-  return(p + 2);
- }
- if (*p == '|')
-  *kind = ERE_ALT;
- else if (*p == '(')
-  *kind = ERE_OPEN;
- else if (*p == ')')
-  *kind = ERE_CLOSE;
- return(p + 1);
-}
-
-/** ere_has - Does the expression @text hold a piece of @want outside brackets? */
-static int ere_has(const char *text, int want)
-{
- const char *p = text;
- int kind;
-
- while (*p != '\0')
- {
-  p = ere_next(p, &kind);
-  if (kind == want)
-   return(1);
- }
- return(0);
-}
-
-/** ere_has_boundary_escape - Is there a \b, \B, \< or \> in the expression? */
-static int ere_has_boundary_escape(const char *text)
-{
- return(ere_has(text, ERE_BOUND));
-}
-
-/** ere_has_alternation - Is there an alternation bar in the expression? */
-static int ere_has_alternation(const char *text)
-{
- return(ere_has(text, ERE_ALT));
-}
-
-/**
- * wpe_rowfind_refuses_when - Would Find refuse @text, given what the engine is
- * measured to survive?
- * @group_safe: the engine survives an escape beside an alternation.
- * @boundary_safe: the engine survives an escape at all.
- *
- * A user searching on a system whose C library crashes on such a pattern gets
- * a sentence instead of a dead editor.  Only a regular expression is refused;
- * a plain text has its backslashes escaped and never reaches this.
- * Return: 0 the text may go to the engine, else WPE_ROWFIND_REFUSES_ESCAPE or
- * WPE_ROWFIND_REFUSES_GROUP.
- */
-int wpe_rowfind_refuses_when(const char *text, unsigned sw, int group_safe, int boundary_safe)
-{
- if (!(sw & FIND_REGULAR))
-  return(0);
- if (!boundary_safe && ere_has_boundary_escape(text))
-  return(WPE_ROWFIND_REFUSES_ESCAPE);
- if (!group_safe && ere_has_boundary_escape(text) && ere_has_alternation(text))
-  return(WPE_ROWFIND_REFUSES_GROUP);
- return(0);
-}
-
-/* ---- an extended expression said as a basic one (back-references) ---- */
-
-/* The longest basic spelling of one byte of an extended expression: `+` is
-   `\{1,\}`, six bytes. */
-#define BRE_SPELLING_MAX 6
-
-/** bre_put - Append @s to the basic expression being made.
- * @o: the length so far, moved on.
- * Return: 0 done, -1 the buffer is too small (nothing is lost, the caller stops). */
-static int bre_put(char *out, size_t cap, size_t *o, const char *s)
-{
- size_t n = strlen(s);
-
- if (*o + n + 1 > cap)
-  return(-1);
- memcpy(out + *o, s, n + 1);
- *o += n;
- return(0);
-}
-
-/** bre_put_byte - Append one byte, as bre_put. */
-static int bre_put_byte(char *out, size_t cap, size_t *o, char ch)
-{
- char s[2];
-
- s[0] = ch;
- s[1] = '\0';
- return(bre_put(out, cap, o, s));
-}
-
-/** bre_escape - Say an escape of an extended expression as a basic one.
- * @p: points at the backslash, not at the end.
- * Return: 0 done, -1 the buffer is too small.
- *
- * `\(` `\)` `\{` `\}` `\+` `\?` `\|` are the plain characters in an extended
- * expression and so are `(` `)` `{` `}` `+` `?` `|` in a basic one; every
- * other escape (`\1`, `\.`, `\[`, `\<`, `\w`) means the same in both. */
-static int bre_escape(const char *p, char *out, size_t cap, size_t *o)
-{
- if (strchr("(){}+?|", p[1]) != NULL && p[1] != '\0')
-  return(bre_put_byte(out, cap, o, p[1]));
- if (bre_put_byte(out, cap, o, '\\') != 0)
-  return(-1);
- return(p[1] != '\0' ? bre_put_byte(out, cap, o, p[1]) : 0);
-}
-
-/** bre_interval - Say an interval `{m,n}` of an extended expression as `\{m,n\}`.
- * @p: points at the `{`, which a digit follows.
- * @end: receives where the text goes on.
- * Return: 0 done, -1 the buffer is too small, -2 the interval is not closed. */
-static int bre_interval(const char *p, const char **end, char *out, size_t cap, size_t *o)
-{
- const char *q = p + 1;
-
- while (*q != '\0' && *q != '}')
-  q++;
- if (*q == '\0')
-  return(-2);
- if (bre_put(out, cap, o, "\\{") != 0)
-  return(-1);
- for (p++; p < q; p++)
-  if (bre_put_byte(out, cap, o, *p) != 0)
-   return(-1);
- *end = q + 1;
- return(bre_put(out, cap, o, "\\}"));
-}
-
-/** bre_piece - Say one piece of an extended expression as a basic one.
- * @p: where to read; @opens: 1 when the last piece opened a group.
- * @end: receives where the text goes on.
- * Return: 0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED when a basic expression
- * cannot say it, -1 the buffer is too small. */
-static int bre_piece(const char *text, const char *p, const char **end, int opens, char *out,
-                     size_t cap, size_t *o)
-{
- int rc;
-
- *end = p + 1;
- if (*p == '[')
- {
-  const char *q = ere_skip_bracket(p);
-  char save[2];
-
-  *end = q;
-  for (; p < q; p++)
-  {
-   save[0] = *p;
-   save[1] = '\0';
-   if (bre_put(out, cap, o, save) != 0)
-    return(-1);
-  }
-  return(0);
- }
- if (*p == '\\')
- {
-  *end = p[1] != '\0' ? p + 2 : p + 1;
-  return(bre_escape(p, out, cap, o));
- }
- switch (*p)
- {
- case '(':
-  return(bre_put(out, cap, o, "\\("));
- case ')':
-  return(bre_put(out, cap, o, "\\)"));
- case '+':
-  return(bre_put(out, cap, o, "\\{1,\\}"));
- case '?':
-  return(bre_put(out, cap, o, "\\{0,1\\}"));
- case '|':
-  return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
- case '^':
-  if (p != text && !opens)
-   return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
-  break;
- case '$':
-  if (p[1] != '\0' && p[1] != ')')
-   return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
-  break;
- case '{':
-  if (p[1] >= '0' && p[1] <= '9')
-  {
-   rc = bre_interval(p, end, out, cap, o);
-   return(rc == -2 ? WPE_ROWFIND_ERE_TO_BRE_REFUSED : rc);
-  }
-  break;
- default:
-  break;
- }
- return(bre_put_byte(out, cap, o, *p));
-}
-
-/**
- * wpe_rowfind_ere_to_bre - Say an extended regular expression as the basic
- * one that means the same, group for group.
- * @ere: the expression the user's Find text became.
- * @out, @cap: where the basic expression goes, and its size; BRE_SPELLING_MAX
- * bytes for each byte of @ere and the end are always enough.
- * Return: 0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED when a basic expression cannot
- * say it (an alternation, a `^` that is not at the start of the text or of a
- * group, a `$` that is not at the end of the text or of a group, an interval
- * that is not closed), -1 @out is too small.
- *
- * FreeBSD's and OpenBSD's engines do back-references only in a basic
- * expression, so a Find like `(a)(b)\2` or `(\w+) \1` finds its match there
- * when it is compiled this way.  The groups keep their numbers, so `\1` to
- * `\9` mean what the user wrote.  Brackets are copied as they are.
- */
-int wpe_rowfind_ere_to_bre(const char *ere, char *out, size_t cap)
-{
- const char *p = ere;
- size_t o = 0;
- int opens = 0, rc;
-
- if (cap == 0)
-  return(-1);
- out[0] = '\0';
- while (*p != '\0')
- {
-  const char *next;
-
-  rc = bre_piece(ere, p, &next, opens, out, cap, &o);
-  if (rc != 0)
-   return(rc);
-  opens = (*p == '(');
-  p = next;
- }
- return(0);
-}
-
-/** bre_sayable - Can a basic expression say the extended expression @text? */
-static int bre_sayable(const char *text)
-{
- size_t cap = BRE_SPELLING_MAX * strlen(text) + 1;
- char *bre = malloc(cap);
- int rc;
-
- if (bre == NULL)
-  return(1);
- rc = wpe_rowfind_ere_to_bre(text, bre, cap);
- free(bre);
- return(rc == 0);
-}
-
-/* ---- the class escapes said as POSIX brackets ---- */
-
-/* The longest bracket spelling of one escape, `[^[:alnum:]_]` (13 bytes), for
-   the 2 bytes of `\W`: 7 bytes for each byte of the expression is enough. */
-#define CLASS_SPELLING_MAX 7
-
-/** class_bracket - The POSIX bracket for the class escape \@letter, or NULL when it is none. */
-static const char *class_bracket(char letter)
-{
- switch (letter)
- {
- case 'w':
-  return("[[:alnum:]_]");
- case 'W':
-  return("[^[:alnum:]_]");
- case 's':
-  return("[[:space:]]");
- case 'S':
-  return("[^[:space:]]");
- default:
-  return(NULL);
- }
-}
-
-/** bre_copy - Append the bytes from @from up to @to. Return: 0 done, -1 the buffer is too small. */
-static int bre_copy(const char *from, const char *to, char *out, size_t cap, size_t *o)
-{
- for (; from < to; from++)
-  if (bre_put_byte(out, cap, o, *from) != 0)
-   return(-1);
- return(0);
-}
-
-/**
- * wpe_rowfind_ere_expand_classes - Say \w \W \s \S of an extended expression
- * as the POSIX brackets that mean the same.
- * @ere: the expression the user's Find text became.
- * @out, @cap: where the result goes; CLASS_SPELLING_MAX bytes for each byte of
- * @ere and the end are always enough.
- * Return: 0 done, -1 @out is too small.
- *
- * FreeBSD's engine refuses these escapes and OpenBSD's takes each for its
- * letter (a Find for `\w+` looks for a "w"), so a user's Find with one finds
- * its text there when it is compiled this way.  A bracket expression is
- * copied as it is: a backslash in it is a plain character in the engines that
- * have the escapes too, so `[\w]` stays a backslash and a "w".
- */
-int wpe_rowfind_ere_expand_classes(const char *ere, char *out, size_t cap)
-{
- const char *p = ere;
- size_t o = 0;
-
- if (cap == 0)
-  return(-1);
- out[0] = '\0';
- while (*p != '\0')
- {
-  const char *next, *spelling = NULL;
-  int kind, rc;
-
-  if (*p == '\\' && p[1] != '\0')
-  {
-   spelling = class_bracket(p[1]);
-   next = p + 2;
-  }
-  else
-   next = ere_next(p, &kind);
-  if (spelling != NULL)
-   rc = bre_put(out, cap, &o, spelling);
-  else
-   rc = bre_copy(p, next, out, cap, &o);
-  if (rc != 0)
-   return(-1);
-  p = next;
- }
- return(0);
-}
-
-/** ere_has_class_escape - Is there a \w, \W, \s or \S outside brackets in the expression? */
-static int ere_has_class_escape(const char *text)
-{
- const char *p = text;
- int kind;
-
- while (*p != '\0')
- {
-  if (*p == '\\' && p[1] != '\0' && class_bracket(p[1]) != NULL)
-   return(1);
-  if (*p == '\\' && p[1] != '\0')
-   p += 2;
-  else
-   p = ere_next(p, &kind);
- }
- return(0);
-}
-
-/** ere_has_word_edge_b - Is there a \b or \B outside brackets in the expression? */
-static int ere_has_word_edge_b(const char *text)
-{
- const char *p = text;
- int kind;
-
- while (*p != '\0')
- {
-  if (*p == '\\' && (p[1] == 'b' || p[1] == 'B'))
-   return(1);
-  if (*p == '\\' && p[1] != '\0')
-   p += 2;
-  else
-   p = ere_next(p, &kind);
- }
- return(0);
-}
-
-/* ---- \b and \B said as the word edges \< and \> ---- */
-
-#define WORD_UNKNOWN 0   /* a piece that may or may not be a word character */
-#define WORD_YES     1   /* a piece that is always one letter, digit or _ */
-#define WORD_NO      2   /* a piece that is never one */
-
-/** word_ascii - The class of one ASCII byte: WORD_YES for a letter, digit or _. */
-static int word_ascii(unsigned char c)
-{
- if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')
-  return(WORD_YES);
- return(c < WORD_BYTE_HIGH ? WORD_NO : WORD_UNKNOWN);
-}
-
-/** word_class_name - The class of the bracket class `[:name:]` of @len bytes at @p. */
-static int word_class_name(const char *p, size_t len)
-{
- static const char *const words[] = { "alnum", "alpha", "digit", "upper", "lower", NULL };
- static const char *const others[] = { "space", "blank", NULL };
- int i;
-
- for (i = 0; words[i] != NULL; i++)
-  if (strlen(words[i]) == len && strncmp(p, words[i], len) == 0)
-   return(WORD_YES);
- for (i = 0; others[i] != NULL; i++)
-  if (strlen(others[i]) == len && strncmp(p, others[i], len) == 0)
-   return(WORD_NO);
- return(WORD_UNKNOWN);
-}
-
-/** word_range_ok - Is the range `x-y` at @p (3 bytes) made only of word characters? */
-static int word_range_ok(const char *p)
-{
- return((p[0] >= 'a' && p[2] <= 'z' && p[0] <= p[2]) ||
-        (p[0] >= 'A' && p[2] <= 'Z' && p[0] <= p[2]) ||
-        (p[0] >= '0' && p[2] <= '9' && p[0] <= p[2]));
-}
-
-/**
- * word_bracket_class - Is every member of the bracket expression @p..@q a word
- * character (WORD_YES), none of them one (WORD_NO), or can it be either?
- * @p points at the `[`, @q behind the closing `]`.  A negated bracket is
- * known only as the complement of the word characters.
- */
-static int word_bracket_class(const char *p, const char *q)
-{
- const char *s = p + 1, *e = q - 1;
- int all_word = 1, all_non = 1;
-
- if (q - p < 3 || q[-1] != ']')
-  return(WORD_UNKNOWN);
- if (*s == '^')
- {
-  return((q - p == 13 && (strncmp(p, "[^[:alnum:]_]", 13) == 0 ||
-                          strncmp(p, "[^_[:alnum:]]", 13) == 0)) ? WORD_NO : WORD_UNKNOWN);
- }
- while (s < e)
- {
-  int cls;
-
-  if (s[0] == '[' && s[1] == ':')
-  {
-   const char *name = s + 2, *close = name;
-
-   while (close < e && !(close[0] == ':' && close[1] == ']'))
-    close++;
-   cls = word_class_name(name, (size_t)(close - name));
-   s = close + 2;
-  }
-  else if (s[0] == '[' && (s[1] == '=' || s[1] == '.'))
-   return(WORD_UNKNOWN);
-  else if (s + 2 < e && s[1] == '-')
-  {
-   cls = word_range_ok(s) ? WORD_YES : WORD_UNKNOWN;
-   s += 3;
-  }
-  else
-  {
-   cls = word_ascii((unsigned char)*s);
-   s++;
-  }
-  if (cls != WORD_YES)
-   all_word = 0;
-  if (cls != WORD_NO)
-   all_non = 0;
- }
- if (all_word)
-  return(WORD_YES);
- return(all_non ? WORD_NO : WORD_UNKNOWN);
-}
-
-/**
- * word_atom - The class of the one piece of an extended expression at @p.
- * @end: receives where the next piece starts.
- * Return: WORD_YES, WORD_NO or WORD_UNKNOWN.  `^`, `$`, a group edge, `.`, `|`,
- * a back-reference and any escape the rule does not know are WORD_UNKNOWN.
- */
-static int word_atom(const char *p, const char **end)
-{
- *end = p + 1;
- if (*p == '[')
- {
-  *end = ere_skip_bracket(p);
-  return(word_bracket_class(p, *end));
- }
- if (*p == '\\')
- {
-  *end = p[1] != '\0' ? p + 2 : p + 1;
-  if (p[1] == 'w')
-   return(WORD_YES);
-  if (p[1] == 'W' || p[1] == 's')
-   return(WORD_NO);
-  if (p[1] != '\0' && strchr("<>bBdDSn123456789", p[1]) == NULL && word_ascii((unsigned char)p[1]) == WORD_NO)
-   return(WORD_NO);
-  return(WORD_UNKNOWN);
- }
- if (strchr(".()|*+?{}^$", *p) != NULL)
-  return(WORD_UNKNOWN);
- return(word_ascii((unsigned char)*p));
-}
-
-/** word_follows_quantifier - Does a quantifier that may match nothing (`*`, `?`, `{`) start at @p? */
-static int word_follows_quantifier(const char *p)
-{
- return(*p == '*' || *p == '?' || *p == '{');
-}
-
-/** word_next_edge - What the next piece after a \b at @p guarantees: WORD_YES when
- * a word character must follow. */
-static int word_next_is_word(const char *p)
-{
- const char *end;
- int cls;
-
- if (*p == '\0')
-  return(WORD_UNKNOWN);
- cls = word_atom(p, &end);
- if (word_follows_quantifier(end))
-  return(WORD_UNKNOWN);
- return(cls);
-}
-
-/** edges_put_assertion - Say the \b or \B at @p as \< or \> or nothing.
- * @last: the class of the piece before it.
- * Return: 0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED when no word edge says it, -1 the buffer is too small. */
-static int edges_put_assertion(const char *p, int last, char *out, size_t cap, size_t *o)
-{
- int next = word_next_is_word(p + 2);
-
- if (p[1] == 'B')
- {
-  /* both neighbours known and alike: no boundary there, the assertion holds */
-  if (next != WORD_UNKNOWN && next == last)
-   return(0);
-  return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
- }
- if (next == WORD_YES)
-  return(bre_put(out, cap, o, "\\<"));
- if (last == WORD_YES)
-  return(bre_put(out, cap, o, "\\>"));
- return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
-}
-
-/**
- * wpe_rowfind_ere_b_to_edges - Say \b and \B of an extended expression with the
- * word edges \< and \> where that means exactly the same.
- * @ere: the expression the user's Find text became.
- * @out, @cap: where the result goes; the result is never longer than @ere.
- * Return: 0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED when a \b has no word
- * character it is certain to touch, or a \B is not between two pieces of one
- * kind, -1 @out is too small.
- *
- * A \b before a word character is a \< and a \b after one is a \>, whatever is
- * on its other side, so `\bfoo\b` is `\<foo\>` and `\b\w+\b` is `\<\w+\>`.  A
- * piece that may be absent (`x*`), a group edge, a dot or an escape the rule
- * does not know is not certain, so such a text is refused: Find says so
- * instead of guessing.  FreeBSD's and OpenBSD's engines have \< and \> and
- * no \b.
- */
-int wpe_rowfind_ere_b_to_edges(const char *ere, char *out, size_t cap)
-{
- const char *p = ere;
- size_t o = 0;
- int last = WORD_UNKNOWN;
-
- if (cap == 0)
-  return(-1);
- out[0] = '\0';
- while (*p != '\0')
- {
-  const char *next;
-  int rc = 0;
-
-  if (*p == '\\' && (p[1] == 'b' || p[1] == 'B'))
-  {
-   rc = edges_put_assertion(p, last, out, cap, &o);
-   next = p + 2;
-  }
-  else
-  {
-   int cls = word_atom(p, &next);
-
-   if (word_follows_quantifier(p) || *p == '(' || *p == ')' || *p == '|')
-    last = WORD_UNKNOWN;
-   else if (*p != '+')
-    last = cls;
-   rc = bre_copy(p, next, out, cap, &o);
-  }
-  if (rc != 0)
-   return(rc);
-  p = next;
- }
- return(0);
-}
-
-/**
- * wpe_rowfind_refuses_nobound_when - Would Find refuse @text because it holds
- * \b or \B and the engine has neither, and no word edge can say it?
- * @bound_ok: the engine understands \b and \B.
- * @edges_ok: the engine's \< and \> are safe to hand it.
- *
- * FreeBSD's engine refuses \b and \B and OpenBSD's takes them for the letters b
- * and B, so a search with one would find nothing, or the wrong text, and say
- * nothing.  Where the word edges are safe the owner says \b as one
- * (wpe_rowfind_ere_b_to_edges); what they cannot say gets a sentence.
- * Return: 0 the text may go to the engine, WPE_ROWFIND_REFUSES_NOBOUND when
- * there is no word edge to use, WPE_ROWFIND_REFUSES_NOEDGE when there is one
- * and it cannot say this text.
- */
-int wpe_rowfind_refuses_nobound_when(const char *text, unsigned sw, int bound_ok, int edges_ok)
-{
- size_t cap;
- char *said;
- int rc;
-
- if (!(sw & FIND_REGULAR) || bound_ok || !ere_has_word_edge_b(text))
-  return(0);
- if (!edges_ok)
-  return(WPE_ROWFIND_REFUSES_NOBOUND);
- cap = strlen(text) + 1;
- said = malloc(cap);
- if (said == NULL)
-  return(0);
- rc = wpe_rowfind_ere_b_to_edges(text, said, cap);
- free(said);
- return(rc == 0 ? 0 : WPE_ROWFIND_REFUSES_NOEDGE);
-}
-
-/**
- * wpe_rowfind_refuses_backref_when - Would Find refuse @text because it holds
- * a back-reference (\1 to \9) the engine's extended expressions do not do and
- * a basic one cannot say?
- * @backref_safe: the engine's extended expressions understand a back-reference.
- *
- * FreeBSD's and OpenBSD's engines take `\2` in an extended expression for
- * something that never matches the group's text, so the owner compiles such a
- * text as a basic expression (wpe_rowfind_ere_to_bre).  What a basic
- * expression cannot say there, a back-reference beside `|`, gets a sentence
- * instead of a silent "not found".  Only a regular expression is refused.
- * Return: 0 the text may go to the engine, else WPE_ROWFIND_REFUSES_BACKREF.
- */
-int wpe_rowfind_refuses_backref_when(const char *text, unsigned sw, int backref_safe)
-{
- if (!(sw & FIND_REGULAR) || backref_safe || !ere_has(text, ERE_BACKREF))
-  return(0);
- return(bre_sayable(text) ? 0 : WPE_ROWFIND_REFUSES_BACKREF);
-}
-
-/** wpe_rowfind_refuses - The refusal rules with this system's measure. */
-int wpe_rowfind_refuses(const char *text, unsigned sw)
-{
- int refusal = wpe_rowfind_refuses_nobound_when(text, sw, WPE_ROWFIND_BOUND_ESCAPES_OK,
-                                                WPE_ROWFIND_BOUNDARY_SAFE);
-
- /* a system with no \b says so first: it is the plainer sentence, and it
-    holds whatever the engine does with \< and \> */
- if (refusal != 0)
-  return(refusal);
- refusal = wpe_rowfind_refuses_when(text, sw, WPE_ROWFIND_BOUNDARY_GROUP_SAFE,
-                                    WPE_ROWFIND_BOUNDARY_SAFE);
- if (refusal != 0)
-  return(refusal);
- return(wpe_rowfind_refuses_backref_when(text, sw, WPE_ROWFIND_BACKREF_SAFE));
-}
-
-/** refusal_sentence - The words Find says for a refusal code. */
-static const char *refusal_sentence(int refusal)
-{
- if (refusal == WPE_ROWFIND_REFUSES_ESCAPE)
-  return(ROWFIND_UNSAFE_ESCAPE_SENTENCE);
- if (refusal == WPE_ROWFIND_REFUSES_BACKREF)
-  return(ROWFIND_NO_BACKREF_SENTENCE);
- if (refusal == WPE_ROWFIND_REFUSES_NOBOUND)
-  return(ROWFIND_NO_BOUND_SENTENCE);
- if (refusal == WPE_ROWFIND_REFUSES_NOEDGE)
-  return(ROWFIND_NO_EDGE_SENTENCE);
- return(ROWFIND_UNSAFE_GROUP_SENTENCE);
-}
-
-/* ---- the context expression: the character before a start ---- */
-
-/* What pattern_with_context answers when it cannot keep the text's meaning. */
-#define ROWFIND_CONTEXT_REFUSED (-1)
-
-/* The context expression is the consumer, "(", the pattern, ")", and the end:
-   this many bytes more than the pattern. */
-#define ROWFIND_CONTEXT_WRAP_BYTES (ROWFIND_CONSUMER_LEN + 3)
-
-/**
- * context_piece_refused - Would wrapping this piece change what the text means?
- * @p, @kind: the piece, as ere_next read it.
- * @depth: the groups open so far; changed by a ( or a ).
- *
- * A `)` with no `(` is a plain character to some engines (glibc takes it so),
- * and inside the wrapping group it would close that group instead; a lone
- * backslash at the end would escape the wrapping `)`; and \9 cannot be
- * renumbered to \10.
- * Return: 1 refuse the text, 0 the piece can be wrapped.
- */
-static int context_piece_refused(const char *p, int kind, int *depth)
-{
- if (kind == ERE_TRAILING)
-  return(1);
- if (kind == ERE_BACKREF)
-  return(p[1] == '9');
- if (kind == ERE_OPEN)
-  (*depth)++;
- if (kind == ERE_CLOSE)
- {
-  if (*depth == 0)
-   return(1);
-  (*depth)--;
- }
- return(0);
-}
-
-/**
- * context_emit_piece - Append one piece of the pattern to the context expression.
- * @o: the bytes written so far.
- *
- * The wrapping group is group 1, so a back-reference \N of the pattern is \N+1
- * here.
- * Return: the bytes written now.
- */
-static int context_emit_piece(char *out, int o, const char *p, const char *next, int kind)
-{
- if (kind == ERE_BACKREF)
- {
-  out[o++] = '\\';
-  out[o++] = (char)(p[1] + 1);
-  return(o);
- }
- memcpy(out + o, p, (size_t)(next - p));
- return(o + (int)(next - p));
-}
-
-/**
- * pattern_with_context - The expression that finds the pattern one character
- * after where it would start.
- * @pattern: the expression the engine reads; @out: its length plus
- * ROWFIND_CONTEXT_WRAP_BYTES bytes.
- *
- * An engine that loses the text before a start judges a \b at that start as if
- * a line began there.  Asked from one character earlier, with this expression,
- * it takes that character and then judges the pattern with it behind: a hit
- * of the pattern is group 1.  The starts map one to one (a match at t here is
- * a match of the pattern at the next character start), so the leftmost and the
- * longest hit are the ones the pattern alone would give.
- * Return: 0 made, ROWFIND_CONTEXT_REFUSED when the text could mean something
- * else once wrapped (see context_piece_refused).
- */
-static int pattern_with_context(const char *pattern, char *out)
-{
- const char *p = pattern, *next;
- int kind, depth = 0, o = ROWFIND_CONSUMER_LEN + 1;
-
- memcpy(out, ROWFIND_CONSUMER "(", (size_t)o);
- while (*p != '\0')
- {
-  next = ere_next(p, &kind);
-  if (context_piece_refused(p, kind, &depth))
-   return(ROWFIND_CONTEXT_REFUSED);
-  o = context_emit_piece(out, o, p, next, kind);
-  p = next;
- }
- if (depth != 0)
-  return(ROWFIND_CONTEXT_REFUSED);
- out[o++] = ')';
- out[o] = '\0';
- return(0);
+ snprintf(g_run_error, sizeof(g_run_error), "%s", sentence);
+ g_run_has_error = 1;
 }
 
 /* ---- what the engine reads: a stand-in for each glyph that is no UTF-8 ---- */
@@ -1257,17 +301,16 @@ static int pattern_with_context(const char *pattern, char *out)
  * Return: the bytes written to @out, 1 to E_UTF8_MAX_BYTES.
  *
  * A Latin-1 byte in a UTF-8 file is one glyph on the screen, and so it is one
- * character to Find: where the engine reads characters, a stray byte becomes
- * WPE_ROWFIND_STANDIN_BASE plus its value, and a sequence of the right shape
- * that is no character (an overlong form, a surrogate, a lead above F4)
- * becomes one WPE_ROWFIND_STANDIN_BAD_GLYPH.  Where the engine reads bytes
- * such a glyph goes as it is.  A character, and an ASCII letter, goes as its
- * fold when @fold is set, so that two spellings of one letter are one text.
- * A stand-in is never folded.  This is the one place that says which glyph is
- * which and what the engine reads of it.
+ * character to Find: a stray byte becomes WPE_ROWFIND_STANDIN_BASE plus its
+ * value, and a sequence of the right shape that is no character (an overlong
+ * form, a surrogate, a lead above F4) becomes one
+ * WPE_ROWFIND_STANDIN_BAD_GLYPH.  A character, and an ASCII letter, goes as
+ * its fold when @fold is set, so that two spellings of one letter are one
+ * text.  A stand-in is never folded.  This is the one place that says which
+ * glyph is which and what the engine reads of it.
  */
-static int glyph_for_engine(const RowfindCache *c, int fold, const unsigned char *s, int avail,
-                            int *n, unsigned char out[E_UTF8_MAX_BYTES])
+static int glyph_for_engine(int fold, const unsigned char *s, int avail, int *n,
+                            unsigned char out[E_UTF8_MAX_BYTES])
 {
  int codepoint, cols, image;
 
@@ -1280,13 +323,9 @@ static int glyph_for_engine(const RowfindCache *c, int fold, const unsigned char
  *n = e_utf8_glyph_at(s, avail, &codepoint, &cols);
  if (codepoint == 0)
  {
-  if (!c->reads_utf8)
-   memcpy(out, s, (size_t)*n);
-  else if (*n == 1)
+  if (*n == 1)
    return(e_utf8_encode(WPE_ROWFIND_STANDIN_BASE + s[0], out));
-  else
-   return(e_utf8_encode(WPE_ROWFIND_STANDIN_BAD_GLYPH, out));
-  return(*n);
+  return(e_utf8_encode(WPE_ROWFIND_STANDIN_BAD_GLYPH, out));
  }
  image = fold ? wpe_rowfind_fold(codepoint) : codepoint;
  if (image != codepoint)
@@ -1306,7 +345,7 @@ static int glyph_for_engine(const RowfindCache *c, int fold, const unsigned char
 static int engine_glyph(const RowfindCache *c, const unsigned char *s, int avail, int *n,
                         unsigned char out[E_UTF8_MAX_BYTES])
 {
- return(glyph_for_engine(c, c->folds, s, avail, n, out));
+ return(glyph_for_engine(c->folds, s, avail, n, out));
 }
 
 /** glyph_was_rewritten - Did the engine's bytes for a glyph differ from the glyph's own? */
@@ -1320,18 +359,18 @@ static int glyph_was_rewritten(const unsigned char *s, int n, const unsigned cha
  * UTF-8, and no fold yet.
  * @in: the escaped text; @out: ROWFIND_PATTERN_MAX bytes.
  *
- * A Find text that holds a Latin-1 byte finds that byte on every system, and
- * `[x]` with such a byte is a bracket of one character, because the byte is
- * replaced wherever it stands: bytes from 0x80 are never expression syntax.
+ * A Find text that holds a Latin-1 byte finds that byte, and `[x]` with such
+ * a byte is a bracket of one character, because the byte is replaced
+ * wherever it stands: bytes from 0x80 are never expression syntax.
  */
-static void pattern_standins(const RowfindCache *c, const char *in, char *out)
+static void pattern_standins(const char *in, char *out)
 {
  int len = (int)strlen(in), i = 0, o = 0, n;
  unsigned char bytes[E_UTF8_MAX_BYTES];
 
  while (i < len)
  {
-  int m = glyph_for_engine(c, 0, (const unsigned char *)in + i, len - i, &n, bytes);
+  int m = glyph_for_engine(0, (const unsigned char *)in + i, len - i, &n, bytes);
 
   memcpy(out + o, bytes, (size_t)m);
   o += m;
@@ -1362,25 +401,52 @@ static void *grown(void *buf, size_t *have, size_t want, size_t unit)
  return(bigger);
 }
 
-/* ---- the Find text with the fold in it ---- */
+/* ---- the engine: compile ---- */
 
-/* What the byte of the engine's text at the start of a call is. */
-#define ROWFIND_START_IS_TEXT    0   /* the first byte of what the pattern reads */
-#define ROWFIND_START_IS_CONTEXT 1   /* the character the context expression takes */
+/**
+ * bracket_skip - Step over a bracket expression of the Find text.
+ * @p: points at the `[`.
+ * Return: the byte after the closing `]`, or the terminating zero when the
+ * bracket is not closed (the engine refuses such a text anyway).
+ *
+ * A `]` right after `[` or `[^` is a member; `[:name:]`, `[=x=]` and `[.x.]`
+ * are one member each; a backslash inside is a plain character.
+ */
+static const char *bracket_skip(const char *p)
+{
+ p++;
+ if (*p == '^')
+  p++;
+ if (*p == ']')
+  p++;
+ while (*p != '\0')
+ {
+  if (*p == '[' && (p[1] == ':' || p[1] == '=' || p[1] == '.'))
+  {
+   char member_end = p[1];
 
-static int engine_compile_pattern(RowfindCache *c, regex_t *re, const char *pattern);
-static int engine_match_direct(const RowfindCache *c, const regex_t *re, const RowSearch *x,
-                               int pos, int flags, int *so, int *eo);
+   p += 2;
+   while (*p != '\0' && !(*p == member_end && p[1] == ']'))
+    p++;
+   if (*p == '\0')
+    return(p);
+   p += 2;
+   continue;
+  }
+  if (*p == ']')
+   return(p + 1);
+  p++;
+ }
+ return(p);
+}
 
 /* A text being made: it grows, and one failure (memory, or past
-   ROWFIND_FOLDED_PATTERN_MAX) is kept until the end, and so is a refusal (a
-   bracket that needs more folds than WPE_ROWFIND_BRACKET_LISTED_MAX). */
+   ROWFIND_FOLDED_PATTERN_MAX) is kept until the end. */
 typedef struct {
  char *buf;
  size_t len;
  size_t size;
  int failed;
- int refused;
 } PatternBuf;
 
 /** patbuf_add - Append @n bytes; the text stays a C string. */
@@ -1427,6 +493,349 @@ static int pattern_glyph_bytes(const char *p)
  return(e_utf8_seq_len((const unsigned char *)p, pattern_avail(p)));
 }
 
+/** wide_char_at - The code point of the character at @p, with a backslash before it or not. */
+static long wide_char_at(const char *p, int *bytes)
+{
+ int escaped = (*p == '\\'), cp, cols, n;
+ const unsigned char *s = (const unsigned char *)p + escaped;
+
+ if (s[0] < ROWFIND_FIRST_NON_ASCII)
+ {
+  *bytes = escaped + 1;
+  return(s[0]);
+ }
+ n = e_utf8_glyph_at(s, pattern_avail((const char *)s), &cp, &cols);
+ *bytes = escaped + n;
+ return(cp != 0 ? cp : s[0]);
+}
+
+/* One member of a bracket the engine is given: a character, a range or a
+   class name, with the code points of its ends (a class is 0). */
+typedef struct {
+ const char *text;
+ int len;
+ const char *lo_text;      /* the first end as written */
+ int lo_len;
+ const char *hi_text;      /* the last end as written */
+ int hi_len;
+ long lo, hi;
+} WideMember;
+
+#define WIDE_LOW_MAX 0xFF            /* the last code point the library's byte table holds */
+#define WIDE_HIGH_FIRST 0x100        /* the first code point of the wider part */
+#define WIDE_FAR_FIRST 0x8000        /* where the library read the wider part wrongly */
+#define WIDE_WHOLE 0                 /* a member goes as it is */
+#define WIDE_LOW_PART 1              /* the part of a range up to U+00FF */
+#define WIDE_HIGH_PART 2             /* the part of a range from U+0100 */
+
+/**
+ * wide_read_member - Read the member of the bracket the engine is given at @q.
+ * @q: where it starts; @closing: where the bracket ends.
+ * @m: receives it.
+ * Return: where the next member starts.
+ *
+ * The translator writes a member as one character (an ASCII punctuation
+ * mark behind a backslash), a range `x-y`, or a class `[:name:]`.
+ */
+static const char *wide_read_member(const char *q, const char *closing, WideMember *m)
+{
+ int n, n2;
+ const char *e;
+
+ m->text = q;
+ m->lo = m->hi = 0;
+ m->lo_text = m->hi_text = q;
+ m->lo_len = m->hi_len = 0;
+ if (q[0] == '[' && q[1] == ':')
+ {
+  e = strstr(q, ":]");
+  e = (e != NULL && e + 2 <= closing) ? e + 2 : closing;
+  m->len = (int)(e - q);
+  return(e);
+ }
+ m->lo = m->hi = wide_char_at(q, &n);
+ m->lo_len = m->hi_len = n;
+ e = q + n;
+ if (*e == '-' && e + 1 < closing)
+ {
+  m->hi = wide_char_at(e + 1, &n2);
+  m->hi_text = e + 1;
+  m->hi_len = n2;
+  e += 1 + n2;
+ }
+ m->len = (int)(e - q);
+ return(e);
+}
+
+/**
+ * wide_writes - Does the member go into the part of the bracket named by @part?
+ * @part: WIDE_LOW_PART (a member up to U+00FF, a class) or WIDE_HIGH_PART.
+ * Return: WIDE_WHOLE, WIDE_LOW_PART or WIDE_HIGH_PART for how the member is
+ * written there (a range across U+00FF is written in two), or -1 not at all.
+ */
+static int wide_writes(const WideMember *m, int part)
+{
+ if (m->hi <= WIDE_LOW_MAX)
+  return(part == WIDE_LOW_PART ? WIDE_WHOLE : -1);
+ if (m->lo >= WIDE_HIGH_FIRST)
+  return(part == WIDE_HIGH_PART ? WIDE_WHOLE : -1);
+ return(part);
+}
+
+/** wide_put_member - Write @m as @how says (see wide_writes). */
+static void wide_put_member(PatternBuf *out, const WideMember *m, int how)
+{
+ char end[16];
+
+ if (how == WIDE_WHOLE)
+ {
+  patbuf_add(out, m->text, (size_t)m->len);
+  return;
+ }
+ if (how == WIDE_LOW_PART)
+ {
+  patbuf_add(out, m->lo_text, (size_t)m->lo_len);
+  patbuf_add(out, "-\\x{ff}", 7);
+  return;
+ }
+ snprintf(end, sizeof(end), "\\x{%x}-", WIDE_HIGH_FIRST);
+ patbuf_add(out, end, strlen(end));
+ patbuf_add(out, m->hi_text, (size_t)m->hi_len);
+}
+
+/** wide_put_set - Write the bracket of the members that belong to @part, `^` when @negated. */
+static void wide_put_set(PatternBuf *out, const WideMember *m, int count, int part, int negated)
+{
+ int k, how;
+
+ patbuf_add(out, negated ? "[^" : "[", negated ? 2 : 1);
+ for (k = 0; k < count; k++)
+ {
+  how = wide_writes(&m[k], part);
+  if (how >= 0)
+   wide_put_member(out, &m[k], how);
+ }
+ patbuf_add(out, "]", 1);
+}
+
+/**
+ * wide_needs_split - Does the bracket mix characters up to U+00FF with
+ * characters from U+8000 up?
+ */
+static int wide_needs_split(const WideMember *m, int count)
+{
+ int k, low = 0, far = 0;
+
+ for (k = 0; k < count; k++)
+ {
+  if (m[k].lo <= WIDE_LOW_MAX)
+   low = 1;
+  if (m[k].hi >= WIDE_FAR_FIRST)
+   far = 1;
+ }
+ return(low && far);
+}
+
+/**
+ * wide_split_bracket - Write the bracket [@p, @end) of the engine's text as
+ * the two brackets a library older than 10.48 reads rightly.
+ * @p: at the `[`; @end: after the `]`.
+ *
+ * `[aя一]` is `(?:[a]|[я一])`, and the negated `[^aя一]` is
+ * `(?:(?![я一])[^a])`: the same characters, in a group a repeat applies to as
+ * it applies to the bracket.  A bracket that does not mix the two ends goes as
+ * it is.  Libraries from 10.48 read the one bracket rightly, so the split is
+ * never written there.
+ */
+static void wide_split_bracket(const char *p, const char *end, PatternBuf *out)
+{
+ const char *q = p + 1, *closing = end - 1;
+ int negated, count = 0;
+ WideMember *m;
+
+ negated = (*q == '^');
+ if (negated)
+  q++;
+ m = malloc(sizeof(*m) * (size_t)(closing - q + 1));
+ if (m == NULL)
+ {
+  out->failed = 1;
+  return;
+ }
+ while (q < closing)
+  q = wide_read_member(q, closing, &m[count++]);
+ if (!wide_needs_split(m, count))
+ {
+  patbuf_add(out, p, (size_t)(end - p));
+  free(m);
+  return;
+ }
+ if (negated)
+ {
+  patbuf_add(out, "(?:(?!", 6);
+  wide_put_set(out, m, count, WIDE_HIGH_PART, 0);
+  patbuf_add(out, ")", 1);
+  wide_put_set(out, m, count, WIDE_LOW_PART, 1);
+  patbuf_add(out, ")", 1);
+ }
+ else
+ {
+  patbuf_add(out, "(?:", 3);
+  wide_put_set(out, m, count, WIDE_LOW_PART, 0);
+  patbuf_add(out, "|", 1);
+  wide_put_set(out, m, count, WIDE_HIGH_PART, 0);
+  patbuf_add(out, ")", 1);
+ }
+ free(m);
+}
+
+/**
+ * wide_bracket_end - Where the bracket the engine is given at @p ends.
+ *
+ * The translator writes every `]` that is a member behind a backslash, so the
+ * first one that is not escaped ends the bracket; `[:name:]` is skipped whole.
+ * Return: the byte after the `]`, or NULL when the bracket is not closed (the
+ * engine then refuses the text in its own words).
+ */
+static const char *wide_bracket_end(const char *p)
+{
+ const char *q = p + 1;
+
+ if (*q == '^')
+  q++;
+ while (*q != '\0')
+ {
+  if (*q == '\\' && q[1] != '\0')
+   q += 1 + pattern_glyph_bytes(q + 1);
+  else if (q[0] == '[' && q[1] == ':' && strstr(q, ":]") != NULL)
+   q = strstr(q, ":]") + 2;
+  else if (*q == ']')
+   return(q + 1);
+  else
+   q += pattern_glyph_bytes(q);
+ }
+ return(NULL);
+}
+
+/**
+ * bracket_split_wide - The text given to the engine, with every bracket that
+ * mixes the ends of the code space written as two (see wide_split_bracket).
+ * @in: the translator's text.
+ * Return: a new string, or NULL when memory is short.  The caller frees it.
+ */
+static char *bracket_split_wide(const char *in)
+{
+ PatternBuf b;
+ const char *p = in, *end;
+
+ memset(&b, 0, sizeof(b));
+ patbuf_add(&b, "", 0);
+ while (*p != '\0' && !b.failed)
+ {
+  if (*p == '\\' && p[1] != '\0')
+  {
+   int n = 1 + pattern_glyph_bytes(p + 1);
+
+   patbuf_add(&b, p, (size_t)n);
+   p += n;
+  }
+  else if (*p == '[')
+  {
+   end = wide_bracket_end(p);
+   if (end == NULL)
+   {
+    patbuf_add(&b, p, strlen(p));
+    end = p + strlen(p);
+   }
+   else
+    wide_split_bracket(p, end, &b);
+   p = end;
+  }
+  else
+  {
+   int n = pattern_glyph_bytes(p);
+
+   patbuf_add(&b, p, (size_t)n);
+   p += n;
+  }
+ }
+ if (b.failed)
+ {
+  free(b.buf);
+  return(NULL);
+ }
+ return(b.buf);
+}
+
+/**
+ * engine_say - The Find text, said in PCRE2's syntax.
+ * @pattern: the POSIX text the owner made (stand-ins and fold in it).
+ * @flags: WPE_DIALECT_* flags of the translator.
+ * @why: receives the sentence when the text is refused.
+ * Return: the text for PCRE2 (the caller frees it), or NULL with the sentence
+ * in @why.
+ */
+static char *engine_say(const char *pattern, unsigned flags, char *why, size_t why_size)
+{
+ size_t cap = WPE_DIALECT_OUT_SIZE(strlen(pattern));
+ char *said = malloc(cap), *wide;
+ const char *sentence;
+
+ if (said == NULL)
+ {
+  snprintf(why, why_size, "%s", ROWFIND_NO_MEMORY_SENTENCE);
+  return(NULL);
+ }
+ sentence = wpe_rowfind_say_pcre2_flags(pattern, said, cap, flags);
+ if (sentence != NULL)
+ {
+  snprintf(why, why_size, "%s", sentence);
+  free(said);
+  return(NULL);
+ }
+ if (!ROWFIND_SPLIT_WIDE)
+  return(said);
+ wide = bracket_split_wide(said);
+ free(said);
+ if (wide == NULL)
+  snprintf(why, why_size, "%s", ROWFIND_NO_MEMORY_SENTENCE);
+ return(wide);
+}
+
+/**
+ * engine_compile_text - Compile the POSIX text @pattern into PCRE2 code.
+ * @flags: WPE_DIALECT_* flags of the translator.
+ * @why: receives the sentence, or PCRE2's own words, when it fails.
+ * @said: when not NULL, receives the text PCRE2 was given (the caller frees it).
+ * Return: the code, not yet JIT compiled, or NULL.
+ *
+ * The one pcre2_compile of the owner, with the one set of options.  PCRE2's
+ * words for a text it refuses are said without the offset, which counts in
+ * the translated text.
+ */
+static pcre2_code *engine_compile_text(const char *pattern, unsigned flags, char *why,
+                                       size_t why_size, char **said)
+{
+ char *text = engine_say(pattern, flags, why, why_size);
+ pcre2_code *code;
+ int err;
+ PCRE2_SIZE off;
+
+ if (text == NULL)
+  return(NULL);
+ code = pcre2_compile((PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, ROWFIND_PCRE2_OPTIONS, &err, &off,
+                      NULL);
+ if (code == NULL)
+  pcre2_get_error_message(err, (PCRE2_UCHAR *)why, why_size);
+ if (said != NULL && code != NULL)
+  *said = text;
+ else
+  free(text);
+ return(code);
+}
+
+/* ---- the Find text with the fold in it ---- */
+
 /**
  * pattern_fold_literal - Write the glyph at @p as the engine reads it.
  * Return: where the next piece starts.
@@ -1444,10 +853,9 @@ static const char *pattern_fold_literal(const RowfindCache *c, const char *p, Pa
  * pattern_fold_escape - Write a backslash and what it escapes.
  * @p: at the backslash.
  *
- * What an ASCII byte after a backslash means is the engine's (`\w`, `\b`, `\1`,
- * and whatever a system adds), so it is copied and never folded: `\W` stays
- * `\W`.  A character beyond ASCII after a backslash is a literal and is read
- * as any literal.
+ * What an ASCII byte after a backslash means is the translator's (`\w`, `\b`,
+ * `\1`), so it is copied and never folded: `\W` stays `\W`.  A character
+ * beyond ASCII after a backslash is a literal and is read as any literal.
  * Return: where the next piece starts.
  */
 static const char *pattern_fold_escape(const RowfindCache *c, const char *p, PatternBuf *out)
@@ -1516,27 +924,22 @@ static const char *bracket_insert_point(const char *p, const char *end)
 
 /**
  * bracket_holds - Does the compiled bracket @re match the character @cp whole?
+ * @md: match data made for @re.
  *
- * One direct call of the engine over the few bytes of the character, asking
- * for the whole match only; a match that covers part of the character (a bytes
- * engine reads half of one) or none of it is "no".
+ * One call of the engine over the few bytes of the character; a match that
+ * covers part of the character or none of it is "no".
  */
-static int bracket_holds(const RowfindCache *c, const regex_t *re, int cp)
+static int bracket_holds(const pcre2_code *re, pcre2_match_data *md, int cp)
 {
  unsigned char bytes[E_UTF8_MAX_BYTES + 1];
- RowSearch x;
- int n = e_utf8_encode(cp, bytes), so, eo;
+ int n = e_utf8_encode(cp, bytes), rc;
+ PCRE2_SIZE *ovector;
 
- bytes[n] = 0;
- memset(&x, 0, sizeof(x));
- x.eng = bytes;
- x.eng_len = n;
- x.row = bytes;
- x.len = n;
- x.kind = WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE;
- if (engine_match_direct(c, re, &x, 0, 0, &so, &eo) != 0)
+ rc = pcre2_match(re, bytes, (PCRE2_SIZE)n, 0, 0, md, NULL);
+ if (rc < 0)
   return(0);
- return(so == 0 && eo == n);
+ ovector = pcre2_get_ovector_pointer(md);
+ return(ovector[0] == 0 && ovector[1] == (PCRE2_SIZE)n);
 }
 
 /** image_order - qsort's order of two folds. */
@@ -1566,12 +969,12 @@ static int images_unique(int *images, int count)
  * bracket_add_image - Keep the fold of @cp when the bracket holds @cp and not its fold.
  * @images, @count: the folds kept so far.
  */
-static void bracket_add_image(const RowfindCache *c, const regex_t *re, int cp, int *images,
+static void bracket_add_image(const pcre2_code *re, pcre2_match_data *md, int cp, int *images,
                               int *count)
 {
  int image = wpe_rowfind_fold(cp);
 
- if (bracket_holds(c, re, cp) && !bracket_holds(c, re, image))
+ if (bracket_holds(re, md, cp) && !bracket_holds(re, md, image))
   images[(*count)++] = image;
 }
 
@@ -1579,27 +982,27 @@ static void bracket_add_image(const RowfindCache *c, const regex_t *re, int cp, 
  * bracket_images - The folds a bracket must gain, sorted, each once.
  * @re: the bracket without its `^`, compiled case-sensitively.
  * @images: room for every character the table folds and every ASCII capital.
- * Return: how many.
+ * Return: how many; ROWFIND_BRACKET_NO_MEMORY when the match data cannot be made.
  *
  * The row holds only folded characters, so a folded character matches a
  * bracket when some character that folds to it is a member.  The engine says
- * what a member is (a range in its own order, a class by its locale), and the
+ * what a member is (a range by code point, a class by its tables), and the
  * folds of those members are added: `[A-Z]` also finds `k` and the Kelvin
  * sign's fold.  A bracket that names a case class is asked as bracket_as_read
- * writes it, with both classes, so a class adds no list.  A bytes
- * engine holds no multibyte member, so there only the ASCII capitals count.
+ * writes it, with both classes, so a class adds no list.
  */
-static int bracket_images(const RowfindCache *c, const regex_t *re, int *images)
+static int bracket_images(const pcre2_code *re, int *images)
 {
  int count = 0, k;
+ pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
 
+ if (md == NULL)
+  return(ROWFIND_BRACKET_NO_MEMORY);
  for (k = 'A'; k < 'A' + ROWFIND_ASCII_CAPITALS; k++)
-  bracket_add_image(c, re, k, images, &count);
- if (c->reads_utf8)
- {
-  for (k = 0; k < (int)WPE_ROWFIND_FOLD_TABLE_SIZE; k++)
-   bracket_add_image(c, re, (int)wpe_rowfind_fold_table[k].cp, images, &count);
- }
+  bracket_add_image(re, md, k, images, &count);
+ for (k = 0; k < (int)WPE_ROWFIND_FOLD_TABLE_SIZE; k++)
+  bracket_add_image(re, md, (int)wpe_rowfind_fold_table[k].cp, images, &count);
+ pcre2_match_data_free(md);
  qsort(images, (size_t)count, sizeof(int), image_order);
  return(images_unique(images, count));
 }
@@ -1669,11 +1072,11 @@ static int bracket_case_classes(const char *p, const char *end, int *upper, int 
  *
  * The owner folds every row character, so a capital is never in a row and
  * `[[:upper:]]` would find nothing.  Both classes together find every cased
- * letter, the same on every system and in constant size, where listing the
- * lower-case letters of the capitals needs a bracket of fifteen hundred
- * members that some engines refuse.  A `^` stays where it is, so
- * `[^[:upper:]]` leaves out every cased letter.  A bracket that names both
- * classes or neither is written as typed.
+ * letter, in constant size.  A `^` stays where it is, so `[^[:upper:]]`
+ * leaves out every cased letter.  A bracket that names both classes or
+ * neither is written as typed.  A titlecase letter (U+01C5) is in neither
+ * class with Case sensitive on; with it off the row holds its fold, a small
+ * letter, and both classes find it.
  */
 static void bracket_as_read(const char *p, const char *end, PatternBuf *out)
 {
@@ -1701,23 +1104,24 @@ static void bracket_as_read(const char *p, const char *end, PatternBuf *out)
  * The bracket is compiled alone and without its `^`, case-sensitively, so
  * the engine says what its members are.
  */
-static int bracket_missing_folds(RowfindCache *c, const char *text, int *images)
+static int bracket_missing_folds(const char *text, int *images)
 {
  size_t skip = 1 + (text[1] == '^'), body_len = strlen(text + skip);
- char *alone = malloc(body_len + 2);
- regex_t re;
+ char *alone = malloc(body_len + 2), why[ROWFIND_ERROR_MAX];
+ pcre2_code *re;
  int count;
 
  if (alone == NULL)
   return(ROWFIND_BRACKET_NO_MEMORY);
  alone[0] = '[';
  memcpy(alone + 1, text + skip, body_len + 1);
- if (engine_compile_pattern(c, &re, alone) != 0)
+ re = engine_compile_text(alone, WPE_DIALECT_NO_CALLOUTS, why, sizeof(why), NULL);
+ if (re == NULL)
   count = ROWFIND_BRACKET_UNCOMPILED;
  else
  {
-  count = bracket_images(c, &re, images);
-  regfree(&re);
+  count = bracket_images(re, images);
+  pcre2_code_free(re);
  }
  free(alone);
  return(count);
@@ -1727,14 +1131,12 @@ static int bracket_missing_folds(RowfindCache *c, const char *text, int *images)
  * bracket_write_closed - Write the bracket [@p, @end) as it reads with Case
  * sensitive off, with the folds it lacks added.
  *
- * What the user gets: `[A-Z]` finds `k` and the Kelvin sign, `[[:upper:]]`
- * finds every cased letter, and no system turns a wide class into a bad
- * expression.  A bracket the engine does not compile is copied as typed, so
- * the whole text then fails with the engine's own words.  A bracket that
- * lacks more than WPE_ROWFIND_BRACKET_LISTED_MAX folds is refused, never cut:
- * a member is never dropped.
+ * What the user gets: `[A-Z]` finds `k` and the Kelvin sign, and
+ * `[[:upper:]]` finds every cased letter.  A bracket the engine does not
+ * compile is copied as typed, so the whole text then fails with the
+ * translator's or the engine's own words.
  */
-static void bracket_write_closed(RowfindCache *c, const char *p, const char *end, PatternBuf *out)
+static void bracket_write_closed(const char *p, const char *end, PatternBuf *out)
 {
  PatternBuf read;
  int *images = malloc((WPE_ROWFIND_FOLD_TABLE_SIZE + ROWFIND_ASCII_CAPITALS) * sizeof(int));
@@ -1747,13 +1149,11 @@ static void bracket_write_closed(RowfindCache *c, const char *p, const char *end
  if (images == NULL || read.failed)
   count = ROWFIND_BRACKET_NO_MEMORY;
  else if (end - p >= ROWFIND_BRACKET_MIN_BYTES)
-  count = bracket_missing_folds(c, read.buf, images);
+  count = bracket_missing_folds(read.buf, images);
  if (count == ROWFIND_BRACKET_UNCOMPILED)
   patbuf_add(out, p, (size_t)(end - p));
  else if (count == ROWFIND_BRACKET_NO_MEMORY)
   out->failed = 1;
- else if (count > WPE_ROWFIND_BRACKET_LISTED_MAX)
-  out->refused = 1;
  else
   bracket_emit(read.buf, read.buf + read.len, images, count, out);
  free(read.buf);
@@ -1767,11 +1167,11 @@ static void bracket_write_closed(RowfindCache *c, const char *p, const char *end
  * Return: where the next piece starts (bracket_write_closed says what is
  * written).
  */
-static const char *pattern_fold_bracket(RowfindCache *c, const char *p, PatternBuf *out)
+static const char *pattern_fold_bracket(const char *p, PatternBuf *out)
 {
- const char *end = ere_skip_bracket(p);
+ const char *end = bracket_skip(p);
 
- bracket_write_closed(c, p, end, out);
+ bracket_write_closed(p, end, out);
  return(end);
 }
 
@@ -1780,24 +1180,23 @@ static const char *pattern_fold_bracket(RowfindCache *c, const char *p, PatternB
  * @in: the text, with its stand-ins; @out: receives it.
  *
  * Each literal is written by engine_glyph, so it is made as the row's
- * characters are.  What the engine's syntax means is never folded: an escape,
- * a word edge, a repeat count, and the structure of a bracket (see
+ * characters are.  What the translator reads as syntax is never folded: an
+ * escape, a word edge, a repeat count, and the structure of a bracket (see
  * pattern_fold_bracket).
  */
-static void pattern_fold(RowfindCache *c, const char *in, PatternBuf *out)
+static void pattern_fold(const RowfindCache *c, const char *in, PatternBuf *out)
 {
  const char *p = in;
 
- while (*p != '\0' && !out->failed && !out->refused)
+ while (*p != '\0' && !out->failed)
  {
-  if (strncmp(p, ERE_WORD_START, ERE_WORD_EDGE_LEN) == 0 ||
-      strncmp(p, ERE_WORD_END, ERE_WORD_EDGE_LEN) == 0)
+  if (strncmp(p, "[[:<:]]", 7) == 0 || strncmp(p, "[[:>:]]", 7) == 0)
   {
-   patbuf_add(out, p, ERE_WORD_EDGE_LEN);
-   p += ERE_WORD_EDGE_LEN;
+   patbuf_add(out, p, 7);
+   p += 7;
   }
   else if (*p == '[')
-   p = pattern_fold_bracket(c, p, out);
+   p = pattern_fold_bracket(p, out);
   else if (*p == '\\')
    p = pattern_fold_escape(c, p, out);
   else
@@ -1806,48 +1205,65 @@ static void pattern_fold(RowfindCache *c, const char *in, PatternBuf *out)
 }
 
 /**
+ * pattern_named - The Find text of a regular expression with the characters
+ * its escapes name written out (step 1 of the dialect), or the plain text
+ * escaped.
+ * @plain: ROWFIND_ESCAPED_MAX bytes.
+ * Return: 0 made, ROWFIND_PATTERN_REFUSED with the sentence kept.
+ *
+ * `\x{41}` becomes A before the fold, so with Case sensitive off it finds
+ * "a" like a typed letter.
+ */
+static int pattern_named(const RowfindCache *c, char *plain)
+{
+ const char *sentence;
+
+ if (!(c->bits & FIND_REGULAR))
+ {
+  pattern_escape(c->text, plain);
+  return(0);
+ }
+ sentence = wpe_rowfind_name_characters(c->text, plain, ROWFIND_ESCAPED_MAX);
+ if (sentence == NULL)
+  return(0);
+ refusal_note(sentence);
+ return(ROWFIND_PATTERN_REFUSED);
+}
+
+/**
  * pattern_for_engine - Make the cache's pattern: the Find text, escaped when
- * it is a plain text, with its stand-ins when the engine reads UTF-8, and
- * with its fold when Case sensitive is off.
- * Return: 0 made, ROWFIND_PATTERN_REFUSED when a bracket needs more folds
- * than WPE_ROWFIND_BRACKET_LISTED_MAX, else REG_ESPACE (no memory, or a text
- * that outgrew ROWFIND_FOLDED_PATTERN_MAX once its brackets were closed over
- * the fold).
+ * it is a plain text, with the characters its escapes name, its stand-ins,
+ * and with its fold when Case sensitive is off.
+ * Return: 0 made, ROWFIND_PATTERN_REFUSED when the dialect refuses it (the
+ * sentence is kept), ROWFIND_PATTERN_NO_MEMORY for no memory or a text that
+ * outgrew ROWFIND_FOLDED_PATTERN_MAX once its brackets were closed over the
+ * fold.
  */
 static int pattern_for_engine(RowfindCache *c)
 {
  char plain[ROWFIND_ESCAPED_MAX], stand[ROWFIND_PATTERN_MAX];
- const char *text = plain;
  PatternBuf b;
+ int rc = pattern_named(c, plain);
 
+ if (rc != 0)
+  return(rc);
+ pattern_standins(plain, stand);
  memset(&b, 0, sizeof(b));
- if (c->bits & FIND_REGULAR)
-  snprintf(plain, sizeof(plain), "%s", c->text);
- else
-  pattern_escape(c->text, plain);
- if (c->reads_utf8)
- {
-  pattern_standins(c, plain, stand);
-  text = stand;
- }
  patbuf_add(&b, "", 0);
  if (c->folds)
-  pattern_fold(c, text, &b);
+  pattern_fold(c, stand, &b);
  else
-  patbuf_add(&b, text, strlen(text));
- if (b.refused)
- {
-  free(b.buf);
-  return(ROWFIND_PATTERN_REFUSED);
- }
+  patbuf_add(&b, stand, strlen(stand));
  if (b.failed)
  {
   free(b.buf);
-  return(REG_ESPACE);
+  return(ROWFIND_PATTERN_NO_MEMORY);
  }
  c->pattern = b.buf;
  return(0);
 }
+
+/* ---- the engine text of a row ---- */
 
 /**
  * engine_len_add - Add @bytes to the engine text's length @e unless it would
@@ -1869,9 +1285,9 @@ static int engine_len_add(size_t *e, int bytes)
  * ascii_run - How many bytes at @s, up to @avail, are ASCII.
  * @capitals: receives 1 when one of them is a capital letter.
  *
- * A row is mostly ASCII, and an ASCII byte is its own glyph whatever the
- * locale, so the owner takes a whole run at once and Change All over a file
- * does not pay a call for each byte.
+ * A row is mostly ASCII, and an ASCII byte is its own glyph, so the owner
+ * takes a whole run at once and Change All over a file does not pay a call
+ * for each byte.
  */
 static int ascii_run(const unsigned char *s, int avail, int *capitals)
 {
@@ -2103,6 +1519,7 @@ static int text_rebuild(const RowfindCache *c, EngineText *t, const unsigned cha
  EngineMeasure m;
 
  t->valid = 0;
+ t->utf_checked = 0;
  t->eng_is_row = 1;
  t->has_columns = 0;
  if (!engine_text_measure(c, row, len, &m))
@@ -2160,9 +1577,8 @@ static void text_release(EngineText *t)
  *
  * Every call of the engine on the row, every window of a backward search,
  * reads this one text, so a row never reads two ways.  A row the engine reads
- * as it is, on every engine, is read in place; a row it reads as other bytes
- * (a stand-in, a fold) is read from the owner's text, on every engine, bytes
- * engines included.
+ * as it is is read in place; a row it reads as other bytes (a stand-in, a
+ * fold) is read from the owner's text.
  * Return: 1 ready, 0 no hit on this row (too long, or memory is short).
  */
 static int row_for_engine(const RowfindCache *c, const unsigned char *row, int len, RowSearch *x)
@@ -2171,6 +1587,7 @@ static int row_for_engine(const RowfindCache *c, const unsigned char *row, int l
  x->eng_len = len;
  x->to_engine = NULL;
  x->to_row = NULL;
+ x->utf_checked = &g_text.utf_checked;
  if (!text_is_current(&g_text, row, len) && !text_rebuild(c, &g_text, row, len))
   return(0);
  if (g_text.eng_is_row)
@@ -2188,307 +1605,103 @@ static int row_for_engine(const RowfindCache *c, const unsigned char *row, int l
 /* ---- the compiled search ---- */
 
 /**
- * engine_choose_reading - Decide how the engine reads, once for a compiled search.
+ * meter_callout - The one callout function: count the work and stop a match
+ * that has spent its budget.
  *
- * It reads UTF-8 characters where the system's engine does (configure
- * measured it) and either the process locale says UTF-8 or the owner has a
- * UTF-8 ctype to run it under.  Under a process locale that is not UTF-8 the
- * owner runs the engine under a UTF-8 ctype of its own where the system has
- * one.  The answer is kept in the cache and never asked again per row.
+ * Each callout costs ROWFIND_CALLOUT_COST plus the bytes the engine moved
+ * since the last one, so a long run counts for its length.  The engine ends
+ * the match with PCRE2_ERROR_CALLOUT, which the owner reads as "needs too
+ * many steps".
  */
-static void engine_choose_reading(RowfindCache *c)
+static int meter_callout(pcre2_callout_block *block, void *data)
 {
- int own_ctype = 0;
+ WorkMeter *meter = data;
+ size_t at = block->current_position;
+ size_t moved = at > meter->last ? at - meter->last : meter->last - at;
 
- c->utf8_process = process_codeset_is_utf8();
-#ifdef WPE_ROWFIND_LOCALES
- probe_ctypes();
- if (!c->utf8_process)
-  c->ctype = g_utf8_ctype;
- own_ctype = (c->ctype != (locale_t)0);
-#endif
- c->reads_utf8 = WPE_HAS_REGEX_MULTIBYTE && (c->utf8_process || own_ctype);
-}
-
-/**
- * engine_regcomp_basic - Compile the extended expression @pattern as the basic
- * expression that means the same (the engine does back-references only there).
- * Return: 0 compiled, else regcomp's code.
- */
-static int engine_regcomp_basic(regex_t *re, const char *pattern, int cflags)
-{
- size_t cap;
- char *bre;
- int rc;
-
- cap = BRE_SPELLING_MAX * strlen(pattern) + 1;
- bre = malloc(cap);
- if (bre == NULL)
-  return(REG_ESPACE);
- if (wpe_rowfind_ere_to_bre(pattern, bre, cap) != 0)
-  rc = REG_BADPAT;
- else
-  rc = regcomp(re, bre, cflags & ~REG_EXTENDED);
- free(bre);
- return(rc);
-}
-
-/**
- * engine_regcomp_classes - Compile @pattern with \w \W \s \S said as POSIX
- * brackets (the engine lacks the escapes), as a basic expression when it also
- * holds a back-reference the engine does not do in an extended one.
- * Return: 0 compiled, else regcomp's code.
- */
-static int engine_regcomp_classes(regex_t *re, const char *pattern, int cflags)
-{
- size_t cap = CLASS_SPELLING_MAX * strlen(pattern) + 1;
- char *expanded = malloc(cap);
- int rc;
-
- if (expanded == NULL)
-  return(REG_ESPACE);
- if (wpe_rowfind_ere_expand_classes(pattern, expanded, cap) != 0)
-  rc = REG_BADPAT;
- else if (!WPE_ROWFIND_BACKREF_SAFE && ere_has(expanded, ERE_BACKREF))
-  rc = engine_regcomp_basic(re, expanded, cflags);
- else
-  rc = regcomp(re, expanded, cflags);
- free(expanded);
- return(rc);
-}
-
-/**
- * engine_regcomp_rest - Compile @pattern, whose \b and \B are already said,
- * with \w \W \s \S as POSIX brackets where the engine lacks them, and as the
- * basic expression that means the same where the engine does no
- * back-reference in an extended one and the text holds a back-reference.
- * Return: 0 compiled, else regcomp's code.
- */
-static int engine_regcomp_rest(regex_t *re, const char *pattern, int cflags)
-{
- if (!WPE_ROWFIND_CLASS_ESCAPES_OK && ere_has_class_escape(pattern))
-  return(engine_regcomp_classes(re, pattern, cflags));
- if (!WPE_ROWFIND_BACKREF_SAFE && ere_has(pattern, ERE_BACKREF))
-  return(engine_regcomp_basic(re, pattern, cflags));
- return(regcomp(re, pattern, cflags));
-}
-
-/**
- * engine_regcomp_edges - Compile @pattern with \b said as \< or \> (the
- * engine has no \b but has the word edges).
- * Return: 0 compiled, else regcomp's code (REG_BADPAT for a text the edges
- * cannot say, which the refusal rules keep from getting here).
- */
-static int engine_regcomp_edges(regex_t *re, const char *pattern, int cflags)
-{
- size_t cap = strlen(pattern) + 1;
- char *said = malloc(cap);
- int rc;
-
- if (said == NULL)
-  return(REG_ESPACE);
- if (wpe_rowfind_ere_b_to_edges(pattern, said, cap) != 0)
-  rc = REG_BADPAT;
- else
-  rc = engine_regcomp_rest(re, said, cflags);
- free(said);
- return(rc);
-}
-
-/**
- * engine_regcomp - The one regcomp.  @pattern goes as an extended expression,
- * with \b as a word edge, \w \W \s \S as POSIX brackets, and back-references
- * through a basic expression, each where the engine lacks the plain form.
- * Return: 0 compiled, else regcomp's code.
- */
-static int engine_regcomp(regex_t *re, const char *pattern, int cflags)
-{
- if (!WPE_ROWFIND_BOUND_ESCAPES_OK && WPE_ROWFIND_BOUNDARY_SAFE && ere_has_word_edge_b(pattern))
-  return(engine_regcomp_edges(re, pattern, cflags));
- return(engine_regcomp_rest(re, pattern, cflags));
-}
-
-#ifdef WPE_ROWFIND_TEST_BRACKET_MEMBERS
-/**
- * bracket_items - How many items an engine with a member limit counts in the
- * bracket [@p, @end): a character, a class, an equivalence class or a
- * collating element is 1 and a range is 2.  Test builds only.
- */
-static int bracket_items(const char *p, const char *end)
-{
- const char *closing = end - 1, *q = p + 1, *e;
- int items = 0;
-
- if (end - p < 3 || *closing != ']')
-  return(0);
- if (*q == '^')
-  q++;
- while (q < closing)
+ meter->last = at;
+ meter->cost += ROWFIND_CALLOUT_COST + moved;
+ if (meter->cost > meter->budget)
  {
-  e = bracket_member_end(q);
-  if (*e == '-' && e + 1 < closing)
-  {
-   e = bracket_member_end(e + 1);
-   items += 2;
-  }
-  else
-   items++;
-  q = e;
- }
- return(items);
-}
-
-/**
- * engine_test_refuses - Does the test engine refuse @pattern for the size of
- * a bracket?
- *
- * WPE_ROWFIND_TEST_BRACKET_MEMBERS stands for an engine that refuses a
- * bracket of more than that many items, as the macOS one does at 1024 (a
- * class is one item, a range two; measured with 1023 characters and a class
- * accepted and 1024 refused).  It lets every system run the rows that need
- * such an engine.  Return: 1 refuse, 0 compile.
- */
-static int engine_test_refuses(const char *pattern)
-{
- const char *p = pattern, *end;
-
- while (*p != '\0')
- {
-  if (*p == '\\' && p[1] != '\0')
-   p += 2;
-  else if (*p == '[')
-  {
-   end = ere_skip_bracket(p);
-   if (bracket_items(p, end) > WPE_ROWFIND_TEST_BRACKET_MEMBERS)
-    return(1);
-   p = (end > p) ? end : p + 1;
-  }
-  else
-   p++;
+  meter->stopped = 1;
+  return(PCRE2_ERROR_CALLOUT);
  }
  return(0);
 }
-#endif
 
 /**
- * engine_compile_pattern - Compile @pattern into @re with the cache's flags,
- * under the ctype the engine runs under.
- * Return: 0 compiled, else regcomp's code.
+ * engine_jit - Compile the search for the JIT where the library has one.
+ *
+ * A library without a JIT, or one that cannot get its memory, leaves the
+ * interpreter, which gives the same answers and the same count.
  */
-static int engine_compile_pattern(RowfindCache *c, regex_t *re, const char *pattern)
+static void engine_jit(RowfindCache *c)
 {
- int rc;
-#ifdef WPE_ROWFIND_LOCALES
- locale_t prev = (locale_t)0;
- int entered = ctype_enter(c->ctype, &prev);
+#ifndef WPE_ROWFIND_TEST_NO_JIT
+ c->jit = (pcre2_jit_compile(c->code, PCRE2_JIT_COMPLETE) == 0);
+#else
+ c->jit = 0;
 #endif
+}
 
-#ifdef WPE_ROWFIND_TEST_BRACKET_MEMBERS
- if (engine_test_refuses(pattern))
- {
-  memset(re, 0, sizeof(*re));
-  rc = REG_ESPACE;
- }
- else
-#endif
- rc = engine_regcomp(re, pattern, c->cflags);
-#ifdef WPE_ROWFIND_LOCALES
- ctype_leave(entered, prev);
-#endif
- return(rc);
+/**
+ * engine_context - Make the match context of the cache: the callout, and the
+ * match and depth limits at their largest so that only the owner's count
+ * decides.
+ * Return: 1 made, 0 for no memory.
+ */
+static int engine_context(RowfindCache *c)
+{
+ c->context = pcre2_match_context_create(NULL);
+ if (c->context == NULL)
+  return(0);
+ pcre2_set_callout(c->context, meter_callout, &g_meter);
+ pcre2_set_match_limit(c->context, ROWFIND_LIMIT_MAX);
+ return(1);
 }
 
 /**
  * engine_compile - Compile the cache's pattern.
- * Return: 0 compiled, else regcomp's code.
+ * Return: 1 compiled, 0 refused (the sentence is kept as the error).
  */
 static int engine_compile(RowfindCache *c)
 {
- int rc = engine_compile_pattern(c, &c->re, c->pattern);
+ char why[ROWFIND_ERROR_MAX], *said = NULL;
 
- if (rc == 0)
-  c->compiled = 1;
- else
-  error_note(rc, &c->re);
- return(rc);
-}
-
-/**
- * context_compile - Compile the expression that hands the engine the
- * character before a start.
- *
- * Done with the Find text, not at the first row, so a text the owner cannot
- * wrap is refused once and for every row, like a text the engine refuses: Find
- * never gives a hit for a text and a refusal for the same text later.
- * Return: 0 compiled, else ROWFIND_CONTEXT_REFUSED with the refusal's sentence
- * kept as the error (also when the wrapped text does not compile although the
- * text alone did).
- */
-static int context_compile(RowfindCache *c)
-{
- char *wrapped = malloc(strlen(c->pattern) + ROWFIND_CONTEXT_WRAP_BYTES);
- int refused;
-
- g_context_builds++;
- if (wrapped == NULL)
+ c->code = engine_compile_text(c->pattern, 0, why, sizeof(why), &said);
+ if (c->code == NULL)
  {
-  pattern_failed_note();
-  return(ROWFIND_CONTEXT_REFUSED);
- }
- refused = pattern_with_context(c->pattern, wrapped) != 0 ||
-           engine_compile_pattern(c, &c->ctx_re, wrapped) != 0;
- free(wrapped);
- if (refused)
- {
-  refusal_note(ROWFIND_NO_CONTEXT_SENTENCE);
-  return(ROWFIND_CONTEXT_REFUSED);
- }
- c->ctx_compiled = 1;
- return(0);
-}
-
-/**
- * context_prepare - Make the context expression when this Find text needs one.
- *
- * Only a regular expression with a word-boundary escape reads the text before
- * a start, and only an engine that loses that text needs it handed over
- * (WPE_ROWFIND_START_CONTEXT is 0): everything else keeps the one compiled
- * expression and the one call per start.
- * Return: 0 ready or not needed, else context_compile's refusal.
- */
-static int context_prepare(RowfindCache *c)
-{
- c->needs_context = !WPE_ROWFIND_START_CONTEXT && (c->bits & FIND_REGULAR) &&
-                    ere_has_boundary_escape(c->text);
- if (!c->needs_context)
+  refusal_note(why);
   return(0);
- return(context_compile(c));
-}
-
-/** wpe_rowfind_context_builds - See we_rowfind.h. */
-int wpe_rowfind_context_builds(void)
-{
- return(g_context_builds);
+ }
+#ifdef WPE_ROWFIND_TEST_HOOKS
+ c->pcre2_text = said;
+#else
+ free(said);
+#endif
+ if (!engine_context(c))
+ {
+  refusal_note(ROWFIND_NO_MEMORY_SENTENCE);
+  return(0);
+ }
+ engine_jit(c);
+ return(1);
 }
 
 /**
  * cache_build - Compile the Find text of @fd into the cache.
  *
- * A regular expression gets the platform's escapes flag; a plain text is
- * escaped.  Where the engine reads UTF-8 the text carries a stand-in for each
- * glyph that is no UTF-8, so a Latin-1 byte in the Find text is found on every
- * system.  A regular expression the engine is measured to crash on (see
- * wpe_rowfind_refuses) is not compiled: the refusal is kept as the error and
- * the text is cached as failed, so Change All over a hundred thousand rows
- * asks once.  Where the engine loses the text before a start, a Find text
- * with a word-boundary escape also gets its context expression here
- * (context_prepare), or a refusal when the text could not be wrapped.
+ * A regular expression is said in PCRE2's syntax by the dialect; a plain text
+ * is escaped.  The text carries a stand-in for each glyph that is no UTF-8, so
+ * a Latin-1 byte in the Find text is found.  A text that does not compile or
+ * is refused is cached as failed, so Change All over a hundred thousand rows
+ * asks once.
  * Return: 1 when the engine is there, 0 when the text does not compile or is
  * refused.
  */
 static int cache_build(RowfindCache *c, const FIND *fd)
 {
- int rc, refusal;
+ int rc;
 
  cache_clear(c);
  text_forget(&g_text);
@@ -2497,25 +1710,12 @@ static int cache_build(RowfindCache *c, const FIND *fd)
  c->text[E_FIND_TEXT_MAX] = '\0';
  c->bits = fd->sw & FIND_COMPILE_BITS;
  c->valid = 1;
- c->cflags = WPE_ROWFIND_CFLAGS(c->bits);
  c->folds = !(c->bits & FIND_CASE_SENSITIVE);
- engine_choose_reading(c);
- refusal = wpe_rowfind_refuses(c->text, c->bits);
- if (refusal != 0)
- {
-  refusal_note(refusal_sentence(refusal));
-  c->failed = 1;
-  return(0);
- }
  rc = pattern_for_engine(c);
- if (rc == ROWFIND_PATTERN_REFUSED)
-  refusal_note(ROWFIND_BRACKET_TOO_WIDE_SENTENCE);
- else if (rc != 0)
-  pattern_failed_note();
- else
-  rc = engine_compile(c);
- if (rc == 0)
-  rc = context_prepare(c);
+ if (rc == ROWFIND_PATTERN_NO_MEMORY)
+  refusal_note(ROWFIND_NO_MEMORY_SENTENCE);
+ if (rc == 0 && !engine_compile(c))
+  rc = ROWFIND_PATTERN_REFUSED;
  c->failed = (rc != 0);
  return(rc == 0);
 }
@@ -2523,9 +1723,8 @@ static int cache_build(RowfindCache *c, const FIND *fd)
 /**
  * cache_ensure - Make the cache hold the search @fd asks for.
  *
- * The text, the three option bits and the process's codeset are the key; a
- * Change All over a hundred thousand rows compiles once.  The codeset is part
- * of the key on every system, since it decides how the engine reads.
+ * The text and the three option bits are the key; a Change All over a
+ * hundred thousand rows compiles once.
  * Return: 1 when the search can run, 0 when the text does not compile.
  */
 static int cache_ensure(const FIND *fd)
@@ -2535,28 +1734,12 @@ static int cache_ensure(const FIND *fd)
  int same;
 
  same = c->valid && c->bits == bits && strncmp(c->text, fd->search, E_FIND_TEXT_MAX) == 0;
- if (same && c->utf8_process != process_codeset_is_utf8())
-  same = 0;
  if (!same)
   return(cache_build(c, fd));
  return(!c->failed);
 }
 
 /* ---- one call of the engine ---- */
-
-/**
- * answer_in_range - Is a match [@so, @eo) inside [@lowest, @highest]?
- *
- * Find never uses an answer the engine gives outside the range it was asked
- * to look in: such an answer is no hit, never a replacement of a negative
- * length and never a search that stands still on one place.  The values are
- * the engine's own type (regoff_t is wider than int on some systems), so a
- * wild value cannot be cut into the range by a cast.
- */
-static int answer_in_range(regoff_t so, regoff_t eo, regoff_t lowest, regoff_t highest)
-{
- return(so >= lowest && so <= eo && eo <= highest);
-}
 
 /** engine_column - The engine's column of the row's column @pos. */
 static int engine_column(const RowSearch *x, int pos)
@@ -2567,262 +1750,219 @@ static int engine_column(const RowSearch *x, int pos)
 }
 
 /**
- * answer_inside_glyph - What an answer that starts or ends where the engine's
- * text has no column of the row is.
- * @ecol_so: the engine column the answer starts at.
- * @so, @eo: receive, for a bytes engine, the start of the glyph the answer
- * begins in (both).
- * Return: ROWFIND_INSIDE_GLYPH for an engine that reads bytes, else
- * ROWFIND_BAD_ANSWER.
- *
- * The engine's text of a glyph that changed its length has only its first
- * byte marked with a row column; the glyph starts at the nearest column
- * before @ecol_so that is marked.
+ * memory_limit - The bytes the heap and the JIT stack of a call on an engine
+ * text of @eng_len bytes may use (see the bound above).
  */
-static int answer_inside_glyph(const RowSearch *x, int ecol_so, int *so, int *eo)
+static uint64_t memory_limit(int eng_len)
 {
- if (!x->reads_bytes)
-  return(ROWFIND_BAD_ANSWER);
- while (ecol_so > 0 && x->to_row[ecol_so] == ROWFIND_NO_COLUMN)
-  ecol_so--;
- *so = x->to_row[ecol_so];
- *eo = *so;
- return(ROWFIND_INSIDE_GLYPH);
+ uint64_t limit = WPE_ROWFIND_MEMORY_FIXED + WPE_ROWFIND_MEMORY_PER_BYTE * (uint64_t)eng_len;
+
+ return(limit > WPE_ROWFIND_MEMORY_MAX ? WPE_ROWFIND_MEMORY_MAX : limit);
+}
+
+/**
+ * jit_stack_make - A JIT stack of @bytes, created at its full size so it never
+ * grows, kept for the next call when it is big enough.
+ * Return: the stack, or NULL when memory is short.
+ *
+ * Sizes come in ROWFIND_JIT_STACK_STEP steps, so the rows of an editor share
+ * one stack, and a longer row asks for a bigger one.
+ */
+static pcre2_jit_stack *jit_stack_make(uint64_t bytes)
+{
+ uint64_t size = bytes;
+
+ if (g_test_jit_stack != 0)
+  size = g_test_jit_stack;
+ else
+  size = ((bytes + ROWFIND_JIT_STACK_STEP - 1) / ROWFIND_JIT_STACK_STEP) * ROWFIND_JIT_STACK_STEP;
+ if (g_jit_stack != NULL && g_jit_stack_size == size)
+  return(g_jit_stack);
+ if (g_jit_stack != NULL)
+  pcre2_jit_stack_free(g_jit_stack);
+ g_jit_stack = pcre2_jit_stack_create((size_t)size, (size_t)size, NULL);
+ g_jit_stack_size = (g_jit_stack != NULL) ? (size_t)size : 0;
+ return(g_jit_stack);
+}
+
+/** jit_stack_release - Give the JIT stack back. */
+static void jit_stack_release(void)
+{
+ if (g_jit_stack != NULL)
+  pcre2_jit_stack_free(g_jit_stack);
+ g_jit_stack = NULL;
+ g_jit_stack_size = 0;
+}
+
+/**
+ * engine_limits - Set the memory limits of the next call on an engine text
+ * of @eng_len bytes.
+ * Return: the options to add to the call (PCRE2_NO_JIT when the JIT stack
+ * could not be made, so the interpreter answers the same).
+ */
+static uint32_t engine_limits(RowfindCache *c, int eng_len)
+{
+ uint64_t limit = memory_limit(eng_len);
+ unsigned heap_kib = g_test_heap_kib != 0 ? g_test_heap_kib : (unsigned)(limit / 1024);
+ pcre2_jit_stack *stack;
+
+ pcre2_set_heap_limit(c->context, heap_kib);
+ pcre2_set_depth_limit(c->context, g_test_depth != 0 ? g_test_depth : ROWFIND_LIMIT_MAX);
+ if (!c->jit)
+  return(0);
+ stack = jit_stack_make(limit);
+ if (stack == NULL)
+  return(PCRE2_NO_JIT);
+ pcre2_jit_stack_assign(c->context, NULL, stack);
+ return(0);
+}
+
+/** rc_is_utf_error - Is @rc one of PCRE2's complaints that the text is not UTF-8? */
+static int rc_is_utf_error(int rc)
+{
+ return((rc <= PCRE2_ERROR_UTF8_ERR1 && rc >= PCRE2_ERROR_UTF8_ERR21) ||
+        rc == PCRE2_ERROR_BADUTFOFFSET);
+}
+
+/**
+ * engine_sentence - The words Find says for a refused call of the engine.
+ * @rc: PCRE2's negative return.
+ * @words: room for PCRE2's own words.
+ *
+ * The owner's count that ran out and the engine's match limit are "too many
+ * steps"; the heap, the depth, the JIT stack and a failed allocation are "too
+ * much memory"; anything else is PCRE2's words.  Never "no hit".
+ */
+static const char *engine_sentence(int rc, char *words, size_t size)
+{
+ if (rc == PCRE2_ERROR_CALLOUT || rc == PCRE2_ERROR_MATCHLIMIT)
+  return(WPE_DIALECT_S1);
+ if (rc == PCRE2_ERROR_HEAPLIMIT || rc == PCRE2_ERROR_DEPTHLIMIT ||
+     rc == PCRE2_ERROR_JIT_STACKLIMIT || rc == PCRE2_ERROR_NOMEMORY)
+  return(WPE_DIALECT_S1B);
+ pcre2_get_error_message(rc, (PCRE2_UCHAR *)words, size);
+ return(words);
+}
+
+/**
+ * engine_match_data - The match data of the cache, made when a call first
+ * needs it.
+ */
+static pcre2_match_data *engine_match_data(RowfindCache *c)
+{
+ if (c->data == NULL)
+  c->data = pcre2_match_data_create_from_pattern(c->code, NULL);
+ return(c->data);
+}
+
+/**
+ * engine_note_utf - Note, after a call, that the engine text passed PCRE2's
+ * check that it is UTF-8, so the next call may skip it.
+ *
+ * A test build never skips it, and counts every complaint: the owner makes the
+ * text, so none may come.
+ */
+static void engine_note_utf(const RowSearch *x, int rc)
+{
+ if (rc_is_utf_error(rc))
+ {
+  g_violations++;
+  return;
+ }
+#ifndef WPE_ROWFIND_TEST_UTFCHECK
+ *x->utf_checked = 1;
+#else
+ (void)x;
+#endif
+}
+
+/** engine_options - The options of one call: the row's ends, and no second UTF check. */
+static uint32_t engine_options(const RowSearch *x, int flags)
+{
+ uint32_t options = 0;
+
+ if (flags & PCRE2_NOTBOL)
+  options |= PCRE2_NOTBOL;
+ if (flags & PCRE2_NOTEOL)
+  options |= PCRE2_NOTEOL;
+#ifndef WPE_ROWFIND_TEST_UTFCHECK
+ if (*x->utf_checked)
+  options |= PCRE2_NO_UTF_CHECK;
+#else
+ (void)x;
+#endif
+ return(options);
+}
+
+/**
+ * engine_exec - The one place the engine is called: one pcre2_match over the
+ * whole engine text from the engine column @start.
+ * @flags: PCRE2_NOTBOL and PCRE2_NOTEOL as the row's kind says.
+ * @m: receives the match's engine columns.
+ * Return: 1 a match, 0 none, -1 refused (the sentence is kept for the call).
+ */
+static int engine_exec(RowfindCache *c, const RowSearch *x, int start, int flags,
+                       PCRE2_SIZE m[2])
+{
+ pcre2_match_data *md = engine_match_data(c);
+ uint32_t options;
+ char words[ROWFIND_ERROR_MAX];
+ PCRE2_SIZE *ovector;
+ int rc;
+
+ if (md == NULL)
+ {
+  run_note(WPE_DIALECT_S1B);
+  return(-1);
+ }
+ options = engine_options(x, flags) | engine_limits(c, x->eng_len);
+ g_meter.last = (size_t)start;
+ rc = pcre2_match(c->code, x->eng, (PCRE2_SIZE)x->eng_len, (PCRE2_SIZE)start, options, md,
+                  c->context);
+ engine_note_utf(x, rc);
+ if (rc == PCRE2_ERROR_NOMATCH)
+  return(0);
+ if (rc < 0)
+ {
+  run_note(engine_sentence(rc, words, sizeof(words)));
+  return(-1);
+ }
+ ovector = pcre2_get_ovector_pointer(md);
+ m[0] = ovector[0];
+ m[1] = ovector[1];
+ return(1);
 }
 
 /**
  * answer_to_row - Turn the engine's match into columns of the row.
- * @base: the engine column the match's columns count from (0 with a range, the
- * start of the copy without one).
  *
  * An engine column inside what the engine reads for a glyph (a stand-in, a
- * fold) has no column of the row: an answer that starts or ends there is no
- * answer, so a hit never lies inside a character the owner made up.  An
- * engine that reads characters never gives one, so from it the answer is
- * wrong and the row is given up; an engine that reads bytes gives one in the
- * ordinary way (`.` matches the middle of a folded letter), so there @so
- * receives the start of the glyph the answer begins in and the search goes on
- * after it, as it goes on after any answer that is no hit.  The columns are
- * in the range the caller checked.
- * Return: 0 the columns are in @so and @eo, ROWFIND_INSIDE_GLYPH for a bytes
- * engine's answer inside a glyph, else ROWFIND_BAD_ANSWER.
+ * fold) has no column of the row.  PCRE2 reads each as one character and
+ * answers only between characters, so none can come; a test build counts it.
+ * Return: 1 the columns are in @so and @eo, 0 not.
  */
-static int answer_to_row(const RowSearch *x, int base, const regmatch_t *m, int *so, int *eo)
+static int answer_to_row(const RowSearch *x, const PCRE2_SIZE m[2], int *so, int *eo)
 {
- int ecol_so = base + (int)m->rm_so, ecol_eo = base + (int)m->rm_eo;
-
  if (x->to_row != NULL)
  {
-  *so = x->to_row[ecol_so];
-  *eo = x->to_row[ecol_eo];
+  *so = x->to_row[m[0]];
+  *eo = x->to_row[m[1]];
   if (*so == ROWFIND_NO_COLUMN || *eo == ROWFIND_NO_COLUMN)
-   return(answer_inside_glyph(x, ecol_so, so, eo));
-  return(0);
- }
- *so = ecol_so;
- *eo = ecol_eo;
- return(0);
-}
-
-/**
- * engine_groups - How many groups a call of the engine asks for.
- * @lead: what the byte at the start of the call is.
- *
- * The one place the group count is decided, so no caller can pick a value
- * that glibc answers wrongly for a back-reference (see ROWFIND_CONTEXT_GROUPS):
- * a call on the user's own expression asks for the whole match only, and a
- * call on the context expression asks for every group it can hold, so a Find
- * with a back-reference finds what it should whichever path it takes.
- */
-static size_t engine_groups(int lead)
-{
- if (lead == ROWFIND_START_IS_CONTEXT)
-  return(ROWFIND_CONTEXT_GROUPS);
- return(1);
-}
-
-#ifdef WPE_ROWFIND_STARTEND
-/**
- * engine_regexec - One regexec over the whole engine text, from @start.
- * @base: receives 0, the engine column the answer's columns count from.
- * @lead: not read here; the engine sees the byte at @start as it is.
- *
- * The engine reads the row whole and is told where to begin, so it may judge
- * a \b at @start by the byte before it (WPE_ROWFIND_START_CONTEXT says
- * whether it does).
- */
-static int engine_regexec(const regex_t *re, const RowSearch *x, int start, int flags,
-                          int lead, regmatch_t *m, int *base)
-{
- *base = 0;
- m[0].rm_so = start;
- m[0].rm_eo = x->eng_len;
- return(regexec(re, (const char *)x->eng, engine_groups(lead), m, flags | REG_STARTEND));
-}
-#else
-/**
- * engine_regexec - One regexec over a NUL-terminated copy of the engine text
- * from @start.
- * @base: receives @start, the engine column the answer's columns count from.
- * @lead: ROWFIND_START_IS_CONTEXT when the byte at @start is the character the
- * context expression takes.
- *
- * The byte before @start is out of the engine's sight, so a \b or \< at
- * @start would read as the start of the text: the context expression is what
- * gives it back.
- * A NUL at @start would end the copy before it begins, and every hit after
- * it would be lost, so the character that stands there is written as a byte
- * that is no word and no line break.
- */
-static int engine_regexec(const regex_t *re, const RowSearch *x, int start, int flags,
-                          int lead, regmatch_t *m, int *base)
-{
- size_t tail = (size_t)(x->eng_len - start);
- void *copy = grown(g_scratch, &g_scratch_size, tail + 1, 1);
-
- if (copy == NULL)
-  return(REG_ESPACE);
- g_scratch = copy;
- memcpy(g_scratch, x->eng + start, tail);
- g_scratch[tail] = '\0';
- if (lead == ROWFIND_START_IS_CONTEXT && tail > 0 && g_scratch[0] == '\0')
-  g_scratch[0] = ROWFIND_NUL_STAND_IN;
- *base = start;
- return(regexec(re, g_scratch, engine_groups(lead), m, flags));
-}
-#endif
-
-/**
- * engine_exec - The one place the engine is called: one regexec from the
- * engine column @start, under the engine's ctype.
- * @re: the compiled search, or its context expression.
- * @flags: REG_NOTBOL and REG_NOTEOL as the row's kind says.
- * @lead: what the byte at @start is (ROWFIND_START_IS_TEXT or _CONTEXT).
- * @m: where the groups are put, as many as engine_groups(@lead) says; their
- * columns count from @base.  The caller never chooses the count.
- * @base: receives the engine column the columns of @m count from.
- * Return: regexec's code (0 a match, REG_NOMATCH, or a refusal).
- */
-static int engine_exec(const RowfindCache *c, const regex_t *re, const RowSearch *x, int start,
-                       int flags, int lead, regmatch_t *m, int *base)
-{
- int rc;
-#ifdef WPE_ROWFIND_LOCALES
- locale_t prev = (locale_t)0;
- int entered = ctype_enter(c->ctype, &prev);
-#endif
-
- rc = engine_regexec(re, x, start, flags, lead, m, base);
-#ifdef WPE_ROWFIND_LOCALES
- ctype_leave(entered, prev);
-#else
- (void)c;
-#endif
- return(rc);
-}
-
-/**
- * engine_match_direct - Ask the engine for the first match from byte @pos.
- * @re: the compiled expression to ask (the search, or a bracket the owner
- * asks about one character, see bracket_holds).
- * @so, @eo: receive the match's columns of the whole row.
- * Return: 0 a match, else regexec's code, or ROWFIND_BAD_ANSWER when the
- * engine said it matched outside the range or inside a stand-in.
- *
- * The engine is asked from @pos itself: at column 0, with no \b to read, or
- * where it still sees the text before the start.
- */
-static int engine_match_direct(const RowfindCache *c, const regex_t *re, const RowSearch *x,
-                               int pos, int flags, int *so, int *eo)
-{
- regmatch_t m[1];
- int base, rc, epos = engine_column(x, pos);
-
- rc = engine_exec(c, re, x, epos, flags, ROWFIND_START_IS_TEXT, m, &base);
- /* the check is on the engine's own type, before the cast to int */
- if (rc == 0 && !answer_in_range(m[0].rm_so, m[0].rm_eo, epos - base, x->eng_len - base))
-  rc = ROWFIND_BAD_ANSWER;
- if (rc == 0)
-  rc = answer_to_row(x, base, &m[0], so, eo);
- return(rc);
-}
-
-/**
- * engine_char_before - The engine column of the character before @epos.
- *
- * One character to an engine that reads characters (a glyph of its text, a
- * stand-in whole), one byte to an engine that reads bytes.
- */
-static int engine_char_before(const RowfindCache *c, const RowSearch *x, int epos)
-{
- if (!c->reads_utf8)
-  return(epos - 1);
- return(e_utf8_glyph_floor(x->eng, x->eng_len, epos - 1));
-}
-
-/** engine_char_bytes - The bytes of the character of the engine's text at @col. */
-static int engine_char_bytes(const RowfindCache *c, const RowSearch *x, int col)
-{
- if (!c->reads_utf8)
+  {
+   g_violations++;
+   return(0);
+  }
   return(1);
- return(e_utf8_seq_len(x->eng + col, x->eng_len - col));
-}
-
-/**
- * context_answer_valid - Is the context expression's answer the shape it must be?
- * @base: the engine column the columns of @m count from; @epos: where the
- * pattern may begin.
- *
- * The whole match is one character and then the hit, so group 1 must end where
- * the match ends, begin one character after it begins, and lie in the range
- * the engine was asked to look in.  Any other shape is an engine that reports
- * a group wrongly, and it is no hit, as an answer outside the range is.
- * Return: 1 valid, 0 not.
- */
-static int context_answer_valid(const RowfindCache *c, const RowSearch *x, int base, int epos,
-                                const regmatch_t *m)
-{
- if (m[0].rm_so < 0 || m[1].rm_so < 0)
-  return(0);
- if (!answer_in_range(m[1].rm_so, m[1].rm_eo, epos - base, x->eng_len - base))
-  return(0);
- if (m[1].rm_eo != m[0].rm_eo || m[0].rm_so >= x->eng_len - base)
-  return(0);
- return(m[1].rm_so == m[0].rm_so + engine_char_bytes(c, x, base + (int)m[0].rm_so));
-}
-
-/**
- * engine_match_with_context - Ask the engine for the first match from byte
- * @pos, with the character before it in sight.
- * @so, @eo: receive the match's columns of the whole row.
- * Return: as engine_match_direct.
- *
- * The call starts one character earlier, with the context expression, and
- * the hit is its group 1: a \b at @pos is judged with that character beside
- * it on every engine, so Find from the middle of "xab" does not take the
- * `a` for the start of a word.  The row is past its start (@pos > 0), so
- * REG_NOTBOL always holds; a `^` of the text cannot match behind the
- * character the expression takes either.
- */
-static int engine_match_with_context(RowfindCache *c, const RowSearch *x, int pos, int flags,
-                                     int *so, int *eo)
-{
- regmatch_t m[ROWFIND_CONTEXT_GROUPS];
- int base, rc, epos = engine_column(x, pos), start = engine_char_before(c, x, epos);
-
- rc = engine_exec(c, &c->ctx_re, x, start, flags | REG_NOTBOL, ROWFIND_START_IS_CONTEXT,
-                  m, &base);
- if (rc == 0 && !context_answer_valid(c, x, base, epos, m))
-  rc = ROWFIND_BAD_ANSWER;
- if (rc == 0)
-  rc = answer_to_row(x, base, &m[1], so, eo);
- return(rc);
+ }
+ *so = (int)m[0];
+ *eo = (int)m[1];
+ return(1);
 }
 
 /* What engine_match says. */
 #define ENGINE_NONE   0   /* no match on this row from here */
 #define ENGINE_MATCH  1   /* a match, its columns are the row's */
-#define ENGINE_INSIDE 2   /* a bytes engine's match inside one glyph's text: no hit, go on after it */
+#define ENGINE_FAILED 2   /* the call was refused: the row cannot be searched */
 
 /** goes_on_forward - Is this a forward search going on from a hit? */
 static int goes_on_forward(const RowSearch *x)
@@ -2837,33 +1977,23 @@ static int goes_on_forward(const RowSearch *x)
  * forward search that goes on from a hit has passed the start of the line,
  * so ^ is not there for it either: Change All of `^a` with nothing on "aab"
  * leaves "ab", as sed and Vim do, and `^.` takes one character, not the line.
- * Any answer that is neither a match nor "no match" (a match outside the row,
- * or inside what a character-reading engine was given for one glyph) is no
- * match on this row: the engine reads the row one way, so there is no other
- * reading to try.  A bytes engine's match inside the folded text of one glyph
- * is no hit, but the search goes on after that glyph (ENGINE_INSIDE, @so at
- * the glyph's start).
  * A \b, \B, \< or \> at a start inside the row is judged with the character
- * before it on every system: where the engine loses that text the owner
- * hands it over (engine_match_with_context), so the answer at a start is the
- * answer the engine gives reading the row from its first column.
- * Return: ENGINE_MATCH a match, ENGINE_INSIDE no hit and go on, ENGINE_NONE none.
+ * before it: PCRE2 looks behind the start offset.
+ * Return: ENGINE_MATCH a match, ENGINE_NONE none, ENGINE_FAILED refused.
  */
 static int engine_match(RowfindCache *c, const RowSearch *x, int pos, int *so, int *eo)
 {
  int flags = 0, rc;
+ PCRE2_SIZE m[2];
 
  if (pos > 0 || !(x->kind & WPE_ROW_STARTS_LINE) || goes_on_forward(x))
-  flags |= REG_NOTBOL;
+  flags |= PCRE2_NOTBOL;
  if (!(x->kind & WPE_ROW_ENDS_LINE))
-  flags |= REG_NOTEOL;
- if (pos > 0 && c->needs_context)
-  rc = engine_match_with_context(c, x, pos, flags, so, eo);
- else
-  rc = engine_match_direct(c, &c->re, x, pos, flags, so, eo);
- if (rc == ROWFIND_INSIDE_GLYPH)
-  return(ENGINE_INSIDE);
- if (rc != 0)
+  flags |= PCRE2_NOTEOL;
+ rc = engine_exec(c, x, engine_column(x, pos), flags, m);
+ if (rc < 0)
+  return(ENGINE_FAILED);
+ if (rc == 0 || !answer_to_row(x, m, so, eo))
  {
   *so = *eo = 0;
   return(ENGINE_NONE);
@@ -2960,7 +2090,7 @@ static int hit_acceptable(const RowSearch *x, int so, int eo, int from, int to)
  *
  * After a match that is no hit the walk goes on at the next character start,
  * so every start of the row is seen once, as a search by hand would.
- * Return: 1 when a hit was found.
+ * Return: 1 when a hit was found, 0 none, -1 when the engine refused.
  */
 static int walk(RowfindCache *c, const RowSearch *x, int start, int from, int to,
                 int keep_last, WpeRowHit *hit)
@@ -2970,11 +2100,13 @@ static int walk(RowfindCache *c, const RowSearch *x, int start, int from, int to
  while (pos <= x->len && pos <= to)
  {
   answer = engine_match(c, x, pos, &so, &eo);
+  if (answer == ENGINE_FAILED)
+   return(-1);
   if (answer == ENGINE_NONE)
    break;
   if (so > to)
    break;
-  if (answer == ENGINE_MATCH && hit_acceptable(x, so, eo, from, to))
+  if (hit_acceptable(x, so, eo, from, to))
   {
    hit->so = so;
    hit->eo = eo;
@@ -2993,11 +2125,12 @@ static int walk(RowfindCache *c, const RowSearch *x, int start, int from, int to
  * Walks forward over a window that ends at @to and doubles until it holds a
  * hit or reaches @from: a hit in a narrow window is final, so a Change All
  * from the end of a long row costs the window and not the row each step.
+ * Return: as walk.
  */
 static int search_backward(RowfindCache *c, const RowSearch *x, int from, int to,
                            WpeRowHit *hit)
 {
- int width = ROWFIND_WINDOW_FIRST, start;
+ int width = ROWFIND_WINDOW_FIRST, start, found;
 
  for (;;)
  {
@@ -3009,8 +2142,9 @@ static int search_backward(RowfindCache *c, const RowSearch *x, int from, int to
    if (start < from)
     start = from;
   }
-  if (walk(c, x, start, from, to, 1, hit))
-   return(1);
+  found = walk(c, x, start, from, to, 1, hit);
+  if (found != 0)
+   return(found);
   if (start <= from)
    return(0);
   width *= 2;
@@ -3020,32 +2154,48 @@ static int search_backward(RowfindCache *c, const RowSearch *x, int from, int to
 /* ---- the owner's calls ---- */
 
 /**
- * wpe_rowfind_row - Find the Find text of @fd on one row.
- * @row, @row_len: the row's bytes, without its line break.  The byte at
- * row[row_len] must exist and be readable (the row's line break, or a zero):
- * the C library's engine may look at the byte behind the range it is given
- * (NetBSD 10 does), and the owner never reads past it.
- * @kind: WPE_ROW_STARTS_LINE and WPE_ROW_ENDS_LINE as they hold for this row.
- * @from, @to: the byte columns a hit must lie in (the cursor and the block's
- * edges); a hit starts at or after @from and ends at or before @to.
- * @how: WPE_ROWFIND_BACKWARD for the hit that starts last, and
- * WPE_ROWFIND_AFTER_HIT when the search goes on from a hit.
- * @hit: receives the columns of the hit.
+ * meter_start - Begin the count of one call of wpe_rowfind_row on an engine
+ * text of @eng_len bytes.
+ */
+static void meter_start(int eng_len)
+{
+ g_meter.cost = 0;
+ g_meter.last = 0;
+ g_meter.stopped = 0;
+ g_meter.budget = WPE_ROWFIND_WORK_FIXED + WPE_ROWFIND_WORK_PER_BYTE * (uint64_t)eng_len;
+}
+
+/**
+ * engine_give_back - After a call on a big engine text, give back the match
+ * data and the JIT stack, which keep the frames of the largest call.
+ */
+static void engine_give_back(RowfindCache *c, int eng_len)
+{
+ if (eng_len <= ROWFIND_BIG_TEXT)
+  return;
+ if (c->data != NULL)
+  pcre2_match_data_free(c->data);
+ c->data = NULL;
+ jit_stack_release();
+}
+
+/**
+ * wpe_rowfind_row - See we_rowfind.h.
  *
  * A user sees the Find text found where it is a word, a character and a case
  * of its own, never inside an accented letter, never across the edge of a
  * block, and `^` and `$` only at the ends of a line.  An empty Find text
  * finds nothing, and neither does a row too long, or memory too short, to
- * make the text the engine reads of it (a row with a Latin-1 byte in it is
- * read with a stand-in for each, see row_for_engine).
- * Return: 1 a hit, 0 none on this row, -1 the text does not compile as an
- * expression (wpe_rowfind_error says why).
+ * make the text the engine reads of it.  A text that needs more steps or more
+ * memory than the bound allows is -1 with its sentence, never "no hit".
  */
 int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
                     unsigned kind, int from, int to, unsigned how, WpeRowHit *hit)
 {
  RowSearch x;
+ int found;
 
+ g_run_has_error = 0;
  if (fd->search[0] == '\0')
  {
   cache_clear(&g_cache);   /* no compile error of an earlier text speaks for this one */
@@ -3061,7 +2211,6 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
  x.kind = kind;
  x.how = how;
  x.words = (fd->sw & FIND_WHOLE_WORDS) != 0;
- x.reads_bytes = !g_cache.reads_utf8;
  if (from < 0)
   from = 0;
  if (to > row_len)
@@ -3074,18 +2223,24 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
   return(0);
  if (!row_for_engine(&g_cache, row, row_len, &x))
   return(0);
+ meter_start(x.eng_len);
  if (how & WPE_ROWFIND_BACKWARD)
-  return(search_backward(&g_cache, &x, from, to, hit));
- return(walk(&g_cache, &x, from, from, to, 0, hit));
+  found = search_backward(&g_cache, &x, from, to, hit);
+ else
+  found = walk(&g_cache, &x, from, from, to, 0, hit);
+ engine_give_back(&g_cache, x.eng_len);
+ return(found);
 }
 
 /**
- * wpe_rowfind_error - The words that say why the last Find text did not
- * compile, for the status row.
- * Return: regerror's text, or NULL when the last compile worked.
+ * wpe_rowfind_error - The words that say why the last call answered -1, or
+ * why the last Find text did not compile, for the status row.
+ * Return: the sentence, or NULL when the last call worked.
  */
 const char *wpe_rowfind_error(void)
 {
+ if (g_run_has_error)
+  return(g_run_error);
  return(g_has_error && g_cache.failed ? g_error : NULL);
 }
 
@@ -3108,26 +2263,17 @@ const char *wpe_rowfind_engine_pattern(const FIND *fd)
 
 /**
  * wpe_rowfind_release - Free what the owner keeps: the compiled search, the
- * engine's text of the last row, the copy row and the ctype.  The editor
- * calls it once when it ends.
+ * engine's text of the last row and the JIT stack.  The editor calls it once
+ * when it ends.
  */
 void wpe_rowfind_release(void)
 {
  cache_clear(&g_cache);
  text_release(&g_text);
+ jit_stack_release();
  g_has_error = 0;
+ g_run_has_error = 0;
  g_resume.valid = 0;
-#ifndef WPE_ROWFIND_STARTEND
- free(g_scratch);
- g_scratch = NULL;
- g_scratch_size = 0;
-#endif
-#ifdef WPE_ROWFIND_LOCALES
- if (g_utf8_ctype != (locale_t)0)
-  freelocale(g_utf8_ctype);
- g_utf8_ctype = (locale_t)0;
- g_ctype_probed = 0;
-#endif
 }
 
 /**
@@ -3177,3 +2323,43 @@ void wpe_rowfind_forget_resume(void)
 {
  g_resume.valid = 0;
 }
+
+#ifdef WPE_ROWFIND_TEST_HOOKS
+/* ---- what the tests read ---- */
+
+unsigned long long wpe_rowfind_test_cost(void)
+{
+ return(g_meter.cost);
+}
+
+void wpe_rowfind_test_limits(unsigned heap_kib, unsigned depth, unsigned long jit_stack_bytes)
+{
+ g_test_heap_kib = heap_kib;
+ g_test_depth = depth;
+ g_test_jit_stack = jit_stack_bytes;
+}
+
+int wpe_rowfind_test_jit(void)
+{
+ return(g_cache.jit);
+}
+
+const char *wpe_rowfind_test_pcre2_text(const FIND *fd)
+{
+ if (fd->search[0] == '\0' || !cache_ensure(fd))
+  return(NULL);
+ return(g_cache.pcre2_text);
+}
+
+int wpe_rowfind_test_violations(void)
+{
+ return(g_violations);
+}
+
+const char *wpe_rowfind_test_sentence_of(int rc)
+{
+ static char words[ROWFIND_ERROR_MAX];
+
+ return(engine_sentence(rc, words, sizeof(words)));
+}
+#endif

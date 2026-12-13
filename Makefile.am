@@ -45,6 +45,7 @@ AM_CFLAGS = $(XWPE_STDFLAG) $(XWPE_DECLFLAG) $(XWPE_FORMATFLAGS) $(XWPE_RESULTFL
   $(PANGO_CFLAGS) \
   $(VTERM_CFLAGS) \
   $(JSONC_CFLAGS) \
+  $(PCRE2_CFLAGS) \
   -DLIBRARY_DIR=\"$(pkglibdir)\" \
   -DWPE_CONTAIN_HELPER_DIR=\"$(pkglibexecdir)\" \
   -DXWPE_INFODIR=\"$(infodir)\" \
@@ -187,6 +188,7 @@ we_LDADD = \
   $(PANGO_LIBS) \
   $(VTERM_LIBS) \
   $(JSONC_LIBS) \
+  $(PCRE2_LIBS) \
   $(GPM_LIBS) \
   $(UTIL_LIBS) \
   $(EXECINFO_LIBS) \
@@ -480,7 +482,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_synrow test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_budget test_rowfind_nobackref test_rowfind_noescapes test_rowfind_fold test_rowfind_dialect test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
+check_PROGRAMS = test_synrow test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -782,122 +784,42 @@ check_PROGRAMS += test_exparr
 test_exparr_SOURCES = tests/test_exparr.c WeExpArr.c
 test_exparr_CFLAGS = $(TEST_CFLAGS)
 
-# The owner of a search over a row: we_rowfind.c alone.  A differential
-# against the engine run by hand on every start of a row, the invariants of
-# every hit, the progress of Search Again and Change All on rows wrapped at
-# a chosen width, and the speed bounds.  Built twice: the second build forces
-# the copy path that a C library without REG_STARTEND needs, where the engine
-# cannot see the byte before a call's start and the owner hands it that
-# character itself, so no row may differ from the reference.
-test_rowfind_SOURCES = tests/test_rowfind.c we_rowfind.c
-test_rowfind_CFLAGS = $(TEST_CFLAGS)
+# The owner of a search over a row: we_rowfind.c with the dialect it says the
+# Find text in, linked with PCRE2.  A differential against PCRE2 run by hand
+# on every start of a row, the invariants of every hit, the progress of
+# Search Again and Change All on rows wrapped at a chosen width, the bound on
+# work and memory with the numbers it counts, and the speed bounds.  Built
+# four times from one source: this one on the JIT where the library has it;
+# the nojit build on the interpreter, whose digest and counts must equal this
+# one's; the utfcheck build, where the engine's own check of the text it is
+# given is never skipped and any complaint fails; and the split build, which
+# forces the two-bracket spelling a library older than 10.48 needs.
+ROWFIND_TEST_HOOKS = -DWPE_ROWFIND_TEST_HOOKS
+test_rowfind_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c
+test_rowfind_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
+test_rowfind_LDADD = $(PCRE2_LIBS)
 # This build also runs the rows of half a gigabyte and more (a few seconds
 # and about a gigabyte of memory); the other builds leave them out.
-test_rowfind_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_TEST_HUGE_ROWS
-test_rowfind_copy_SOURCES = tests/test_rowfind.c we_rowfind.c
-test_rowfind_copy_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_copy_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_NO_STARTEND
-# The nocontext build keeps REG_STARTEND and puts a mock engine under the owner
-# that takes the start of a call for the beginning of the string, as macOS's
-# regexec does, with the owner's decision forced to "no start context".  The
-# reference asks the C library's own engine through the mock's hook.  Again
-# no row may differ, and a group the engine reports wrongly is no hit.
-test_rowfind_nocontext_SOURCES = tests/test_rowfind.c we_rowfind.c tests/mock_nocontext.c tests/mock_nocontext.h
-test_rowfind_nocontext_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_nocontext_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_MOCK_NOCONTEXT -DWPE_ROWFIND_NO_START_CONTEXT -include $(srcdir)/tests/mock_nocontext.h
-# The macsim build is the nocontext build with the reference on the mock engine too, as
-# on macOS, where the reference is the same engine that loses the text before
-# a start: a row with a word-boundary escape that the reference then cannot
-# answer is counted as unverifiable and printed.  The real oracle stays the
-# third build (its reference is the C library's own engine); this one runs the
-# macOS path of the test on Linux.
-test_rowfind_macsim_SOURCES = tests/test_rowfind.c we_rowfind.c tests/mock_nocontext.c tests/mock_nocontext.h
-test_rowfind_macsim_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_macsim_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_MOCK_MACSIM -DWPE_ROWFIND_NO_START_CONTEXT -DWPE_ROWFIND_TEST_BRACKET_MEMBERS=1024 -include $(srcdir)/tests/mock_nocontext.h
-# The third build has no UTF-8 ctype to make (OpenBSD, a minimal system): the
-# engine then reads bytes under a process locale that is not UTF-8, and the
-# owner rejects a match that covers part of a character instead of widening it.
-test_rowfind_reject_SOURCES = tests/test_rowfind.c we_rowfind.c
-test_rowfind_reject_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_reject_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_NO_UTF8_CTYPE
-# The fourth build puts a mock engine under the owner and the reference that
-# refuses invalid UTF-8 as FreeBSD's and macOS's do (REG_ILLSEQ), so the
-# owner's two fallbacks to bytes run on Linux too, where glibc never refuses.
-test_rowfind_illseq_SOURCES = tests/test_rowfind.c we_rowfind.c tests/mock_illseq.c tests/mock_illseq.h
-test_rowfind_illseq_CFLAGS = $(TEST_CFLAGS)
-# It also forces "no start context": the character the owner hands the engine
-# before a start (a stand-in or a letter) must be valid UTF-8 too.
-test_rowfind_illseq_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_MOCK_ILLSEQ -DWPE_ROWFIND_NO_START_CONTEXT -include $(srcdir)/tests/mock_illseq.h
-# The fifth build puts a mock engine under the owner that crashes on a
-# word-boundary escape beside an alternation over a multibyte row (NetBSD
-# 10's regexec does) and answers matches outside the row, with the owner's
-# refusal forced on: the refusal must keep the crash out of reach, and no
-# answer outside the row may become a hit or a search that never ends.
-test_rowfind_badengine_SOURCES = tests/test_rowfind.c we_rowfind.c tests/mock_badengine.c tests/mock_badengine.h
-test_rowfind_badengine_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_badengine_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_MOCK_BADENGINE -DWPE_ROWFIND_UNSAFE_BOUNDARY_GROUP -include $(srcdir)/tests/mock_badengine.h
-# The sixth build is the fifth on the copy path (no REG_STARTEND), where the
-# check of the engine's answer is a second piece of code with its own rows.
-test_rowfind_badengine_copy_SOURCES = tests/test_rowfind.c we_rowfind.c tests/mock_badengine.c tests/mock_badengine.h
-test_rowfind_badengine_copy_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_badengine_copy_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_MOCK_BADENGINE -DWPE_ROWFIND_NO_STARTEND -DWPE_ROWFIND_UNSAFE_BOUNDARY_GROUP -include $(srcdir)/tests/mock_badengine.h
-# The seventh build forces the refusal of every word-boundary escape, as a
-# system whose probe saw a control fail (FreeBSD 14's walk() crashes on \>. and
-# misjudges \<b, with no alternation) gets it, on the real engine.  It is a
-# build of its own, not part of the fifth, so that the fifth keeps running
-# an escape with no bar through the engine and the group-only path.
-test_rowfind_boundary_SOURCES = tests/test_rowfind.c we_rowfind.c
-test_rowfind_boundary_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_boundary_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_UNSAFE_BOUNDARY
-# The eighth build is the seventh on the copy path.  With every word-boundary
-# escape refused nothing reaches the engine that reads the byte before a
-# call, so the copy path and the REG_STARTEND path are the same and no
-# context expression is ever compiled: the case of a system (FreeBSD, NetBSD)
-# whose engine is measured unsafe, run here on one whose engine is not.
-test_rowfind_boundary_copy_SOURCES = tests/test_rowfind.c we_rowfind.c
-test_rowfind_boundary_copy_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_boundary_copy_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_NO_STARTEND -DWPE_ROWFIND_UNSAFE_BOUNDARY
-# The ninth build is the fourth on the configuration of a system with no
-# uselocale (NetBSD): the owner has no ctype of its own to run the engine
-# under, so a row or a Find text that holds a byte which is not UTF-8 must
-# still reach the engine as characters, which only the owner can make of it.
-test_rowfind_nolocale_SOURCES = tests/test_rowfind.c we_rowfind.c tests/mock_illseq.c tests/mock_illseq.h
-test_rowfind_nolocale_CFLAGS = $(TEST_CFLAGS)
-# It forces "no start context" as well, as the fourth does.
-test_rowfind_nolocale_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_MOCK_ILLSEQ -DWPE_ROWFIND_NO_LOCALES -DWPE_ROWFIND_NO_START_CONTEXT -include $(srcdir)/tests/mock_illseq.h
-# The tenth build is the fourth on the copy path (no REG_STARTEND): the copy
-# the engine reads is a second piece of code that could hand it a byte which
-# is not UTF-8, and only a build with the strict mock under it proves it does not.
-test_rowfind_illseq_copy_SOURCES = tests/test_rowfind.c we_rowfind.c tests/mock_illseq.c tests/mock_illseq.h
-test_rowfind_illseq_copy_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_illseq_copy_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_MOCK_ILLSEQ -DWPE_ROWFIND_NO_STARTEND -include $(srcdir)/tests/mock_illseq.h
+test_rowfind_CPPFLAGS = $(AM_CPPFLAGS) $(ROWFIND_TEST_HOOKS) -DWPE_ROWFIND_TEST_HUGE_ROWS
+test_rowfind_nojit_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c
+test_rowfind_nojit_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
+test_rowfind_nojit_LDADD = $(PCRE2_LIBS)
+test_rowfind_nojit_CPPFLAGS = $(AM_CPPFLAGS) $(ROWFIND_TEST_HOOKS) -DWPE_ROWFIND_TEST_NO_JIT
+test_rowfind_utfcheck_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c
+test_rowfind_utfcheck_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
+test_rowfind_utfcheck_LDADD = $(PCRE2_LIBS)
+test_rowfind_utfcheck_CPPFLAGS = $(AM_CPPFLAGS) $(ROWFIND_TEST_HOOKS) -DWPE_ROWFIND_TEST_UTFCHECK
+test_rowfind_split_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c
+test_rowfind_split_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
+test_rowfind_split_LDADD = $(PCRE2_LIBS)
+test_rowfind_split_CPPFLAGS = $(AM_CPPFLAGS) $(ROWFIND_TEST_HOOKS) -DWPE_ROWFIND_TEST_FORCE_SPLIT
 # The bound build lowers the longest engine text to a megabyte, so the rows
 # at and past the limit (an ASCII row, a row of stray bytes) run in no time
 # and without the memory of a row of half a gigabyte.
-test_rowfind_bound_SOURCES = tests/test_rowfind.c we_rowfind.c
-test_rowfind_bound_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_bound_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_TEST_ENGINE_MAX=1048576 -DWPE_ROWFIND_TEST_BRACKET_MEMBERS=897
-
-# The budget build lowers the most folds a bracket may gain to 16, so the
-# refusal ("a [...] has too many letters to fold") runs without a Find text
-# of hundreds of members, and runs only the rows of that refusal.
-test_rowfind_budget_SOURCES = tests/test_rowfind.c we_rowfind.c
-test_rowfind_budget_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_budget_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_TEST_BRACKET_LISTED_MAX=16 -DWPE_ROWFIND_TEST_BUDGET_ROWS
-
-# The no-back-reference build stands for FreeBSD's and OpenBSD's engines, which
-# do no back-reference in an extended expression: Find must refuse such a text
-# with its sentence, on a system whose engine does them as well.
-test_rowfind_nobackref_SOURCES = tests/test_rowfind.c we_rowfind.c
-test_rowfind_nobackref_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_nobackref_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_NO_BACKREF
-
-# The no-escapes build stands for FreeBSD's and OpenBSD's engines, which have
-# none of \w \W \s \S \b \B: Find says the classes as POSIX brackets and
-# refuses \b and \B with its sentence, on a system whose engine has them as well.
-test_rowfind_noescapes_SOURCES = tests/test_rowfind.c we_rowfind.c
-test_rowfind_noescapes_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_noescapes_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_NO_CLASS_ESCAPES -DWPE_ROWFIND_NO_BOUND_ESCAPES
+test_rowfind_bound_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c
+test_rowfind_bound_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
+test_rowfind_bound_LDADD = $(PCRE2_LIBS)
+test_rowfind_bound_CPPFLAGS = $(AM_CPPFLAGS) $(ROWFIND_TEST_HOOKS) -DWPE_ROWFIND_TEST_ENGINE_MAX=1048576
 
 # The case fold of Find: we_rowfind_fold.h alone, made by
 # tools/gen-rowfind-fold.py from the Unicode data.  Every scalar is asked of
@@ -910,8 +832,7 @@ test_rowfind_fold_CFLAGS = $(TEST_CFLAGS)
 # The dialect Find is typed in, said to PCRE2: we_rowfind_dialect.c alone,
 # text in and text out.  Every line of the translation table, every refusal
 # with its sentence, and (where the C library is glibc) the same texts
-# compiled and run by glibc, so the two engines are held to one meaning.  It
-# is the only program linked with libpcre2-8 until the owner moves onto it.
+# compiled and run by glibc, so the two engines are held to one meaning.
 test_rowfind_dialect_SOURCES = tests/test_rowfind_dialect.c we_rowfind_dialect.c we_rowfind_dialect.h
 test_rowfind_dialect_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
 test_rowfind_dialect_LDADD = $(PCRE2_LIBS)
@@ -1235,7 +1156,7 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease \
-  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_budget test_rowfind_nobackref test_rowfind_noescapes test_rowfind_fold test_rowfind_dialect test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
 # undefined symbols of the editor's own objects (the list below) with $(NM)

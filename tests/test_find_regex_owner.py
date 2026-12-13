@@ -400,6 +400,50 @@ def test_a_text_that_is_no_expression_says_why(tmp_path):
         assert "Message" in screen and NOT_FOUND not in screen, screen
 
 
+# ---- a row the search refuses: a sentence, never "not found" ----
+
+# The message box wraps the sentence ("... search" and "stopped" on two lines),
+# so the rows look for the part that stays on one line.
+REFUSED_STEPS = "expression needs too many steps on this line"
+LONG_COLUMNS_RC = "[General]\nMaxColumn : 9999\n"
+RUNAWAY = "a+a+b"          # two runs of a before a b: a long row of a's with no b runs for minutes
+RUNAWAY_ROW = "a" * 9997 + "cb"
+
+
+# @scenario SC-edit-model-56
+def test_find_says_a_row_needs_too_many_steps_and_does_not_say_not_found(tmp_path):
+    with EditSession(str(tmp_path), RUNAWAY_ROW + "\n", xwperc=LONG_COLUMNS_RC) as s:
+        _find(s, RUNAWAY, ALT_R, ALT_C)
+        screen = _screen(s)
+        assert REFUSED_STEPS in screen and NOT_FOUND not in screen, screen
+
+
+# @scenario SC-edit-model-56
+def test_change_all_keeps_what_it_changed_and_says_it_stopped_at_a_refused_row(tmp_path):
+    """The first row has a hit and the second needs too many steps: the first
+    is replaced, and the second is not taken for a row with no occurrence."""
+    seed = "xaab\n" + RUNAWAY_ROW + "\n"
+    with EditSession(str(tmp_path), seed, xwperc=LONG_COLUMNS_RC) as s:
+        s.send([alt("s"), "r"] + list(RUNAWAY) + [ALT_R, ALT_C, ALT_N, "Z", ALT_P, ALT_A], timeout=60)
+        assert REFUSED_STEPS not in _screen(s), "the report comes first"
+        s.send([ENTER], timeout=60)
+        screen = _screen(s)
+        assert REFUSED_STEPS in screen, screen
+        s.send([ENTER, F2])
+        assert s.disk() == b"xZ\n" + RUNAWAY_ROW.encode() + b"\n"
+
+
+# @scenario SC-edit-model-56
+def test_find_of_an_interval_after_an_empty_group_back_reference_answers(tmp_path):
+    """The C library's engine died on `()\\1{1,2}+` after eleven seconds, and
+    took the editor with it."""
+    with EditSession(str(tmp_path), "ab\n") as s:
+        w = _find(s, "()\\1{1,2}+", ALT_R, ALT_C)
+        assert s.alive() and w.cursor == (0, 0), "cursor %s" % (w.cursor,)
+        w = _find(s, "b", ALT_R, ALT_C)
+        assert s.alive() and w.cursor == (0, 2), "cursor %s" % (w.cursor,)
+
+
 # ---- Grep ----
 
 NO_ENTRY = "No entry in this list"
@@ -442,6 +486,21 @@ def test_grep_of_a_text_that_is_no_expression_says_why(tmp_path):
         w.key("\r", delay=1.5)
         screen = "\n".join(w.display())
         assert "Message" in screen, screen
+
+
+# @scenario SC-edit-model-56
+def test_grep_says_a_line_needed_too_many_steps_and_the_file_was_left_out(tmp_path):
+    """A file whose line the search refuses is not taken for a file with no
+    occurrence: the list is empty and the sentence says why."""
+    with WpeSession(str(tmp_path), RUNAWAY_ROW + "\n", filename="t.c", wait=2.0) as w:
+        w.key(ALT.FILE, "g", delay=1.2)
+        w.key(RUNAWAY, delay=0.8)
+        w.key("\033r", delay=0.3)
+        w.key("\033c", delay=0.3)
+        w.key("\r", delay=4.0)
+        screen = "\n".join(w.display())
+        assert w.alive(), "Grep ended the editor"
+        assert REFUSED_STEPS in screen, screen
 
 
 # ---- speed ----

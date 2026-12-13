@@ -3570,13 +3570,44 @@ static char *WpeSearchFolder(FENSTER *f, const char *dirct)
   return(folder);
 }
 
+/* The sentence of the first row a Grep could not search (a line that needs
+   too many steps or too much memory), empty when it met none.  The Grep
+   dialog clears it before the search and says it after. */
+#define GREP_REFUSAL_MAX 160
+static char g_grep_refusal[GREP_REFUSAL_MAX];
+
+/**
+ * e_grep_note_refusal - Keep the sentence of the line that stopped the
+ * search of a file, once for the whole Grep.
+ * @fd: the Find text of the Grep.
+ *
+ * A file whose line the search refuses is left out of the list; the user is
+ * told so, never left to think the file holds no occurrence.  A Find text
+ * that does not compile at all refuses every file and is said once by
+ * e_grep_say_bad_text, so it is not noted here.
+ */
+static void e_grep_note_refusal(const FIND *fd)
+{
+  WpeRowHit       hit;
+  char            why[GREP_REFUSAL_MAX];
+  const char     *said = wpe_rowfind_error();
+
+  if(g_grep_refusal[0] != '\0' || said == NULL)
+    return;
+  snprintf(why, sizeof why, "%s", said);
+  if(wpe_rowfind_row(fd, (const unsigned char *)"", 0,
+                     WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE, 0, 0, 0, &hit) < 0)
+    return;
+  snprintf(g_grep_refusal, sizeof g_grep_refusal, "%s", why);
+}
+
 struct dirfile *WpeSearchFiles(FENSTER *f, char *dirct, char *file, const FIND *fd,
                                struct dirfile *df)
 {
   int             sw = fd->sw;
   struct dirfile *dd;
   char          **tname, *tp, *tmp, *tmp2;
-  int             i;
+  int             i, grep_rc;
   static int      rec = 0;
 
   if(rec > MAXREC)
@@ -3632,7 +3663,10 @@ struct dirfile *WpeSearchFiles(FENSTER *f, char *dirct, char *file, const FIND *
         if((tp = wpe_fmt_dup("%s%s", tmp2, dd->name[i])) == NULL)
           e_error(e_msg[ERR_LOWMEM], 1, f->ed->fb);
 
-        if(WpeGrepFile(tp, fd) > 0)
+        grep_rc = WpeGrepFile(tp, fd);
+        if(grep_rc < 0)
+          e_grep_note_refusal(fd);
+        if(grep_rc > 0)
         {
           df->anz++;
           if((tname = REALLOC(df->name, df->anz * sizeof(char *))) == NULL)
@@ -3689,10 +3723,14 @@ struct dirfile *WpeSearchFiles(FENSTER *f, char *dirct, char *file, const FIND *
 
 
 /**
- * e_grep_say_bad_text - Tell the user why a Grep listed no file when its
- * Find text is a regular expression that does not compile.
+ * e_grep_say_bad_text - Tell the user why a Grep may have listed too few
+ * files: its Find text is a regular expression that does not compile, or a
+ * line of a file needed too many steps or too much memory and the file was
+ * left out.
  *
- * An empty list and a mistyped expression then do not look alike.
+ * An empty list and a mistyped expression then do not look alike, and a
+ * file the search could not read through is not taken for a file with no
+ * occurrence.
  */
 static void e_grep_say_bad_text(FENSTER *f, const FIND *fd)
 {
@@ -3700,7 +3738,12 @@ static void e_grep_say_bad_text(FENSTER *f, const FIND *fd)
 
   if(wpe_rowfind_row(fd, (const unsigned char *)"", 0,
                      WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE, 0, 0, 0, &hit) < 0)
+  {
     e_message(0, (char *)wpe_rowfind_error(), f);
+    return;
+  }
+  if(g_grep_refusal[0] != '\0')
+    e_message(0, g_grep_refusal, f);
 }
 
 int WpeGrepWindow(FENSTER * f)
@@ -3749,6 +3792,7 @@ int WpeGrepWindow(FENSTER * f)
   freeostr(o);
   if(ret != WPE_ESC)
   {
+    g_grep_refusal[0] = '\0';
     ret = e_data_first(WPE_LISTKIND_GREP, f->ed, fd->dirct);
     e_grep_say_bad_text(f, fd);
   }

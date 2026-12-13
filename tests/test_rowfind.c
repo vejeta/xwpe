@@ -9,77 +9,53 @@
  * text, a whole word search that takes `a_foo` for `foo`, Replace All on a
  * row of twenty thousand bytes taking seconds.
  *
- * Built several times from this file:
- *   test_rowfind         the engine runs on the whole row (REG_STARTEND);
- *   test_rowfind_copy    WPE_ROWFIND_NO_STARTEND: the engine runs on a copy
- *                        from the start of each call, which cannot see the
- *                        byte before it; the owner hands it that character
- *                        itself (the context expression), so no row may
- *                        differ from the reference;
- *   test_rowfind_nocontext  WPE_ROWFIND_MOCK_NOCONTEXT and
- *                        WPE_ROWFIND_NO_START_CONTEXT: a mock engine that
- *                        takes the start of a call for the beginning of the
- *                        string (macOS's does) under REG_STARTEND, with the
- *                        reference calling the real engine through the mock's
- *                        hook: again no row may differ;
- *   test_rowfind_reject  WPE_ROWFIND_NO_UTF8_CTYPE: no UTF-8 ctype to run the
- *                        engine under, so a process locale that is not UTF-8
- *                        leaves the engine reading bytes and the owner has
- *                        to reject a match that covers part of a character.
- *   test_rowfind_illseq  WPE_ROWFIND_MOCK_ILLSEQ: a mock engine that refuses
- *                        invalid UTF-8 as FreeBSD's does (REG_ILLSEQ) and
- *                        counts each refusal: the owner must hand the
- *                        engine none, so the run fails on a count above 0;
- *   test_rowfind_illseq_copy  the same on the copy path (no REG_STARTEND),
- *                        where the engine reads a copy the owner makes;
- *   test_rowfind_nolocale  the same mock, on the configuration of a system
- *                        with no uselocale (NetBSD, WPE_ROWFIND_NO_LOCALES);
- *   test_rowfind_badengine  WPE_ROWFIND_MOCK_BADENGINE and
- *                        WPE_ROWFIND_UNSAFE_BOUNDARY_GROUP: a mock engine
- *                        that crashes on a word-boundary escape beside an
- *                        alternation over a multibyte row (NetBSD 10's) and
- *                        answers outside the row, with the owner's refusal
- *                        forced on;
- *   test_rowfind_badengine_copy  the same on the copy path (no REG_STARTEND),
- *                        where the check of the engine's answer is separate;
- *   test_rowfind_boundary  WPE_ROWFIND_UNSAFE_BOUNDARY: the real engine, with
- *                        the refusal of every word-boundary escape forced on;
- *   test_rowfind_boundary_copy  the same on the copy path
- *                        (WPE_ROWFIND_NO_STARTEND with
- *                        WPE_ROWFIND_UNSAFE_BOUNDARY): no word-boundary
- *                        escape reaches the engine, as on a system whose
- *                        engine is measured unsafe.
- * Each runs its passes under the C locale, C.UTF-8 and en_US.iso885915 (a
- * pass whose locale is missing says so and is skipped).
+ * Built from this file:
+ *   test_rowfind         PCRE2 through its JIT where the library has one;
+ *   test_rowfind_nojit   WPE_ROWFIND_TEST_NO_JIT: the interpreter on a system
+ *                        that has a JIT.  Its digest and its counts of work
+ *                        are the same constants as the plain build's, which
+ *                        is the proof that the two matchers agree;
+ *   test_rowfind_utfcheck  WPE_ROWFIND_TEST_UTFCHECK: the engine's own check
+ *                        that a text is UTF-8 is never skipped, and any
+ *                        complaint, or an answer inside a stand-in, fails;
+ *   test_rowfind_split   WPE_ROWFIND_TEST_FORCE_SPLIT: the two-bracket
+ *                        spelling a library older than 10.48 needs, forced
+ *                        on this one;
+ *   test_rowfind_bound   WPE_ROWFIND_TEST_ENGINE_MAX: the longest engine text
+ *                        lowered to a megabyte.
+ * Each runs its passes under the C locale, C.UTF-8 and en_US.iso885915, and
+ * the digest of a fixed table under seven locales (a pass whose locale is
+ * missing says so and is skipped).
  *
  * Rows that can kill or hang the engine run in a child (run_isolated), so a
  * crash is a FAIL that names the row (a search that never ends is the hang
  * guard's line, tests/test_watchdog.h); a row is also run on a row placed so
  * that the byte after it is on an unmapped page (the contract is one byte,
- * the line break), and the byte-behind-the-range read is reported as a note.
+ * the line break), and a row with no byte behind it at all must not be read
+ * past its end.
  *
- * The differential: for every character start p of a random row the engine
- * is run by hand with rm_so = p and the match taken only if it starts at p;
- * the filters (scope, whole characters, words, empty hits, the row's kind)
- * are applied in plain code below.  The owner, which walks and doubles a
- * window, must give the same first (forward) or last (backward) hit.  With
- * Case sensitive off the reference runs the engine case-sensitively over the
- * owner's own pattern (wpe_rowfind_engine_pattern, which has rows of its own)
- * and a row it folds itself with the table, keeping its own map of columns by
+ * The differential: for every character start p of a random row PCRE2 is
+ * run by hand from p and the match taken only if it starts at p; the filters
+ * (scope, whole characters, words, empty hits, the row's kind) are applied in
+ * plain code below.  The owner, which walks and doubles a window, must give
+ * the same first (forward) or last (backward) hit.  With Case sensitive off
+ * the reference runs the engine case-sensitively over the owner's own
+ * pattern (wpe_rowfind_engine_pattern, which has rows of its own) and a row
+ * it folds itself with the table, keeping its own map of columns by
  * character; the rows of casefold_rows pin the answers by name, and the
  * brackets are checked by brute force against the answers with Case sensitive
- * on.  An answer of a bytes engine inside one folded character is no hit and
- * the reference goes on to the next start, as the owner does.
+ * on.
  *
  * ROWFIND_ITERS sets the random rows per pass (default 20000);
  * ROWFIND_NO_PERF=1 skips the speed bounds (a sanitizer build). */
 /* The scenario tag goes here when the manifest rows are added, with the
    callers' pass. */
+#define PCRE2_CODE_UNIT_WIDTH 8
+#include <pcre2.h>
+
 #include <ctype.h>
-#include <langinfo.h>
 #include <limits.h>
 #include <locale.h>
-#include <regex.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <signal.h>
@@ -92,6 +68,7 @@
 #include <unistd.h>
 
 #include "../we_rowfind.h"
+#include "../we_rowfind_dialect.h"
 #include "../we_rowfind_fold.h"
 #include "../we_utf8.h"
 #include "test_watchdog.h"
@@ -99,38 +76,6 @@
 #ifndef MAP_ANON
 #define MAP_ANON MAP_ANONYMOUS
 #endif
-
-/* newlocale and uselocale are POSIX 2008 and not on every system: NetBSD has
-   no uselocale.  The owner then runs the engine under the process locale and
-   never under a UTF-8 ctype of its own, so the pass that needs the reference
-   to do the same cannot exist: it is skipped by name below, and the build is
-   the same as test_rowfind_reject.  The decision is the owner's, read from
-   we_rowfind.h. */
-#define TEST_HAS_LOCALES WPE_ROWFIND_HAS_LOCALES
-
-/* The owner makes its own UTF-8 ctype only where the engine reads characters
-   under it (WPE_HAS_REGEX_MULTIBYTE, measured by configure: OpenBSD has a
-   C.UTF-8 locale and a single-byte engine), so the test reads that same fact
-   and never infers it from a locale existing.
-
-   Forcing WPE_HAS_REGEX_MULTIBYTE to 0 on glibc (a scratch config.h) gives
-   the reject expectations only in the [C] and en_US.iso885915 passes.  Its
-   [C.UTF-8] pass fails ("." rejects half a character), because glibc really
-   reads characters there and the forced 0 is false on glibc.  Those failures are the red proof that the fact's gate on
-   process_utf8() in engine_reads_chars is live; only OpenBSD, whose engine
-   reads bytes under C.UTF-8 as well, runs that pass green. */
-#if defined(WPE_ROWFIND_NO_UTF8_CTYPE) || !TEST_HAS_LOCALES || !WPE_HAS_REGEX_MULTIBYTE
-#define OWNER_HAS_UTF8_CTYPE 0
-#else
-#define OWNER_HAS_UTF8_CTYPE 1
-#endif
-
-/* Whether a word-boundary escape reaches the engine in this build, so that
-   the context path has rows to run: the engine understands the escapes
-   (WPE_HAS_REGEX_GNU_ESCAPES, the spelling the rows use) and the owner does
-   not refuse them (WPE_ROWFIND_BOUNDARY_SAFE). */
-#define ESCAPE_REACHES_ENGINE (WPE_HAS_REGEX_GNU_ESCAPES && WPE_ROWFIND_BOUNDARY_SAFE && \
-                               WPE_ROWFIND_BOUND_ESCAPES_OK)
 
 #define SW_CASE   128
 #define SW_WORD    64
@@ -140,32 +85,6 @@
 #define KIND_BOTH (WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE)
 
 static int fails, checks;
-/* glibc judges \B after an atom that may match empty differently when a call
-   starts before the place and when it starts there, on ASCII rows too
-   (measured with a bare regexec: ".*\B" on " ..e" from 2 gives 3..3, from 3
-   no match).  The engine disagrees with itself, so such a row cannot be a
-   reference; engine_self_inconsistent finds those rows, which are counted
-   and said, and every other row is compared. */
-static int byte_engine_quirks;
-/* Whether the engine the reference asks keeps the text before a start.  The
-   C library's own does on glibc; macOS's does not (the reference then calls
-   the same engine the owner has to work around), and the macsim build puts
-   the mock under the reference too.  Where it does not, a row with a
-   word-boundary escape that the owner and the reference answer differently
-   cannot be settled by the reference, and the test must not write the
-   owner's own wrapper a second time to settle it: such rows are counted as
-   unverifiable and printed.  The named rows, which run everywhere, and the
-   nocontext build, whose reference is glibc with context, are the oracle. */
-#if defined(WPE_ROWFIND_MOCK_MACSIM) || !WPE_ROWFIND_ENGINE_START_CONTEXT
-#define REF_ENGINE_HAS_CONTEXT 0
-#else
-#define REF_ENGINE_HAS_CONTEXT 1
-#endif
-static int unverifiable_rows;
-/* Rows where owner and reference both said "refused" because the engine is
-   measured unsafe for the text (wpe_rowfind_refuses): the log shows the path
-   ran on a system that has it (NetBSD 10) and 0 on one that has not. */
-static int differential_refused;
 static const char *pass_name = "";
 
 static void fail(const char *what)
@@ -186,84 +105,22 @@ static unsigned rnd(unsigned n)
  return((unsigned)((rng_state >> 11) % n));
 }
 
-/* ---- the process's locale and what the engine will read ---- */
+/* ---- what the engine is ---- */
 
-static int process_utf8(void)
+/** engine_version - The PCRE2 version the program runs against. */
+static const char *engine_version(void)
 {
- const char *cs = nl_langinfo(CODESET);
+ static char text[64];
 
- return(cs != NULL && (strcasecmp(cs, "UTF-8") == 0 || strcasecmp(cs, "UTF8") == 0));
+ pcre2_config(PCRE2_CONFIG_VERSION, text);
+ return(text);
 }
 
-/* Does the engine read characters (the owner made a UTF-8 ctype, or the
-   process already has one), or bytes?  An engine that reads bytes whatever
-   the locale (OpenBSD) reads bytes under a UTF-8 process locale too, so the
-   fact gates both terms. */
-static int engine_reads_chars(void)
+/** engine_jit_name - Where a search runs here: "JIT" or "interpreter". */
+static const char *engine_jit_name(void)
 {
- return(WPE_HAS_REGEX_MULTIBYTE && (OWNER_HAS_UTF8_CTYPE || process_utf8()));
+ return(wpe_rowfind_test_jit() ? "JIT" : "interpreter");
 }
-
-/* The reference's ctype: a locale_t where the system has newlocale and
-   uselocale, and a plain 0 that is never entered where it has not. */
-#if TEST_HAS_LOCALES
-typedef locale_t ref_ctype_t;
-#else
-typedef int ref_ctype_t;
-#endif
-#define REF_NO_CTYPE ((ref_ctype_t)0)
-
-#if TEST_HAS_LOCALES
-/** ref_utf8_ctype - the UTF-8 ctype the reference runs the engine under when
- * the process locale is not UTF-8, so it reads characters as the owner does.
- * Returns REF_NO_CTYPE when the system has no such locale. */
-static ref_ctype_t ref_utf8_ctype(void)
-{
- static locale_t loc;
- static int made;
-
- if (!made)
- {
-  made = 1;
-  loc = newlocale(LC_CTYPE_MASK, "C.UTF-8", (locale_t)0);
-  if (loc == (locale_t)0)
-   loc = newlocale(LC_CTYPE_MASK, "en_US.UTF-8", (locale_t)0);
- }
- return(loc);
-}
-
-/** ref_ctype_enter - switch the calling thread to LOC and give back what it
- * ran under, for ref_ctype_leave.  A LOC of REF_NO_CTYPE changes nothing. */
-static ref_ctype_t ref_ctype_enter(ref_ctype_t loc)
-{
- if (loc == REF_NO_CTYPE)
-  return(REF_NO_CTYPE);
- return(uselocale(loc));
-}
-
-/** ref_ctype_leave - undo ref_ctype_enter. */
-static void ref_ctype_leave(ref_ctype_t loc, ref_ctype_t prev)
-{
- if (loc != REF_NO_CTYPE)
-  uselocale(prev);
-}
-#else
-static ref_ctype_t ref_utf8_ctype(void)
-{
- return(REF_NO_CTYPE);
-}
-
-static ref_ctype_t ref_ctype_enter(ref_ctype_t loc)
-{
- return(loc);
-}
-
-static void ref_ctype_leave(ref_ctype_t loc, ref_ctype_t prev)
-{
- (void)loc;
- (void)prev;
-}
-#endif
 
 /* ---- the reference: the engine run by hand on every character start ---- */
 
@@ -292,8 +149,7 @@ static void ref_escape(const char *text, char *out)
 /* ---- what the engine reads: the reference's own stand-ins ---- */
 
 /* How many rows the reference gave the engine with a stand-in in them (the
-   row or the Find text), so a log shows the path ran: 0 on a system whose
-   engine reads bytes (OpenBSD), more than 0 everywhere else. */
+   row or the Find text), so a log shows the path ran: more than 0. */
 static int ref_standin_rows;
 
 /* The engine's text of a row or a Find text, with the tables between the two
@@ -404,7 +260,7 @@ static void ref_text_make(const unsigned char *in, int len, int fold, RefText *t
  if (len < 0)
   len = 0;
  ref_text_alloc(t, len);
- ref_text_engine(in, len, t, engine_reads_chars(), fold);
+ ref_text_engine(in, len, t, 1, fold);
 }
 
 /** ref_text_free - Free what ref_text_make made. */
@@ -415,54 +271,71 @@ static void ref_text_free(RefText *t)
  free(t->to_row);
 }
 
-/** ref_regcomp - Compile @pat as the owner compiles a search with option bits
- * @sw, under the ctype @loc.  The one place the reference compiles, so its
- * flags are the owner's. */
-static int ref_regcomp(regex_t *re, const char *pat, unsigned sw, ref_ctype_t loc)
-{
- ref_ctype_t prev;
- int rc;
+/* The options PCRE2 compiles with, written here again from the dialect's
+   contract: UTF and Unicode properties, a dot that takes a line break, a `$`
+   at the very end only, and never caseless. */
+#define REF_OPTIONS (PCRE2_UTF | PCRE2_UCP | PCRE2_DOTALL | PCRE2_DOLLAR_ENDONLY)
 
- /* Every compile of the reference comes here, so the reference never hands
-    the engine a text the owner refuses for its measured safety: the owner
-    is asked, the rule is not restated. */
- if (wpe_rowfind_refuses(pat, sw))
-  return(REG_BADPAT);
- prev = ref_ctype_enter(loc);
- rc = regcomp(re, pat, WPE_ROWFIND_CFLAGS(sw));
- ref_ctype_leave(loc, prev);
- return(rc);
+/** ref_compile - Compile the POSIX text @pat through the dialect, with no
+ * callouts, as the reference does.  Return: the code, or NULL when the dialect
+ * refuses the text or PCRE2 does. */
+static pcre2_code *ref_compile(const char *pat)
+{
+ size_t cap = WPE_DIALECT_OUT_SIZE(strlen(pat));
+ char *out = malloc(cap);
+ pcre2_code *code = NULL;
+ PCRE2_SIZE off;
+ int err;
+
+ if (out != NULL && wpe_rowfind_say_pcre2_flags(pat, out, cap, WPE_DIALECT_NO_CALLOUTS) == NULL)
+  code = pcre2_compile((PCRE2_SPTR)out, PCRE2_ZERO_TERMINATED, REF_OPTIONS, &err, &off, NULL);
+ free(out);
+ return(code);
 }
 
-/** ref_exec - One regexec of the reference from the engine column @epos of the
- * engine's text @t, with the whole text and the range to look in.
- * Return: 1 a match (in @m), 0 none.  An engine that refuses the text is no
- * match here: the owner never hands it one, and the mock counts it if it does. */
-static int ref_exec(const regex_t *re, const RefText *t, int epos, int flags, regmatch_t *m)
+/* What ref_exec answers when PCRE2 gave up (its own match limit, on a text
+   the owner's bound may refuse): the row is not compared.  The flags of a
+   call: the row is not at the start, or not at the end, of its line. */
+#define REF_UNKNOWN (-2)
+#define REF_NOTBOL 1
+#define REF_NOTEOL 2
+
+/** ref_exec - One pcre2_match of the reference from the engine column @epos of
+ * the engine's text @t, with the whole text.
+ * Return: 1 a match (columns in @m), 0 none, REF_UNKNOWN when PCRE2 gave up. */
+static int ref_exec(const pcre2_code *code, pcre2_match_data *md, const RefText *t, int epos,
+                    int flags, PCRE2_SIZE m[2])
 {
- m->rm_so = epos;
- m->rm_eo = t->eng_len;
-#ifdef WPE_ROWFIND_MOCK_NOCONTEXT
- /* the mock engine under the owner loses the text before the start; the
-    reference is what the engine answers reading from the first column, so it
-    asks the C library's own */
- return(mock_real_regexec(re, (const char *)t->eng, 1, m, flags | REG_STARTEND) == 0);
-#else
- return(regexec(re, (const char *)t->eng, 1, m, flags | REG_STARTEND) == 0);
-#endif
+ uint32_t options = 0;
+ PCRE2_SIZE *ov;
+ int rc;
+
+ if (flags & REF_NOTBOL)
+  options |= PCRE2_NOTBOL;
+ if (flags & REF_NOTEOL)
+  options |= PCRE2_NOTEOL;
+ rc = pcre2_match(code, t->eng, (PCRE2_SIZE)t->eng_len, (PCRE2_SIZE)epos, options, md, NULL);
+ if (rc == PCRE2_ERROR_NOMATCH)
+  return(0);
+ if (rc < 0)
+  return(REF_UNKNOWN);
+ ov = pcre2_get_ovector_pointer(md);
+ m[0] = ov[0];
+ m[1] = ov[1];
+ return(1);
 }
 
 /** ref_pattern_of_owner - The pattern the owner compiled for @fd, in @pt, for
  * a search with Case sensitive off: its fold, brackets included, is the owner's
  * and has rows of its own (the pattern rows and the bracket brute force).
- * Return: 0 taken, REG_BADPAT when the owner refuses or cannot compile it. */
+ * Return: 0 taken, -1 when the owner refuses or cannot compile it. */
 static int ref_pattern_of_owner(const FIND *fd, RefText *pt)
 {
  const char *own = wpe_rowfind_engine_pattern(fd);
  size_t n;
 
  if (own == NULL)
-  return(REG_BADPAT);
+  return(-1);
  n = strlen(own);
  ref_text_alloc(pt, (int)n);
  memcpy(pt->eng, own, n + 1);
@@ -470,58 +343,62 @@ static int ref_pattern_of_owner(const FIND *fd, RefText *pt)
  return(0);
 }
 
-/** ref_compile_text - Compile the Find text @fd as the owner does: escaped
- * when it is a plain text, with its stand-ins where the engine reads
- * characters, under the ctype @loc.  With Case sensitive off the pattern is
- * the owner's own (ref_pattern_of_owner), compiled here case-sensitively.
+/** ref_compile_text - Make the POSIX text of the Find text @fd as the owner
+ * does: with Case sensitive on the characters its escapes name written out
+ * when it is an expression, escaped when it is a plain text, and a stand-in
+ * for each glyph that is no UTF-8; with it off the owner's own pattern
+ * (ref_pattern_of_owner).  It is then said to PCRE2 by the dialect.
  * @pt: receives the pattern's engine text, for the caller to free.
- * Return: regcomp's code. */
-static int ref_compile_text(regex_t *re, const FIND *fd, ref_ctype_t loc, RefText *pt)
+ * Return: the code, or NULL when the text does not compile. */
+static pcre2_code *ref_compile_text(const FIND *fd, RefText *pt)
 {
  char pat[2 * E_FIND_TEXT_MAX + 4];
- int rc;
 
  if (!(fd->sw & SW_CASE))
  {
-  rc = ref_pattern_of_owner(fd, pt);
-  if (rc != 0)
+  if (ref_pattern_of_owner(fd, pt) != 0)
   {
    ref_text_alloc(pt, 0);
-   return(rc);
+   return(NULL);
   }
-  return(ref_regcomp(re, (const char *)pt->eng, fd->sw, loc));
+  return(ref_compile((const char *)pt->eng));
  }
  if (fd->sw & SW_REGEX)
-  strcpy(pat, fd->search);
+ {
+  if (wpe_rowfind_name_characters(fd->search, pat, sizeof pat) != NULL)
+  {
+   ref_text_alloc(pt, 0);
+   return(NULL);
+  }
+ }
  else
   ref_escape(fd->search, pat);
  ref_text_make((const unsigned char *)pat, (int)strlen(pat), 0, pt);
- rc = ref_regcomp(re, (const char *)pt->eng, fd->sw, loc);
- return(rc);
+ return(ref_compile((const char *)pt->eng));
 }
 
-/* 1 a hit, 0 none, -1 the text does not compile. */
+/* 1 a hit, 0 none, -1 the text does not compile, REF_UNKNOWN when PCRE2 gave
+   up on a row (its own limit: the owner's bound may refuse it). */
 static int ref_find(const FIND *fd, const unsigned char *row, int len, unsigned kind,
                     int from, int to, unsigned how, WpeRowHit *hit)
 {
- regex_t re;
+ pcre2_code *code;
+ pcre2_match_data *md;
  RefText pt, rt;
- int rc, p, found = 0, f, t;
- ref_ctype_t loc = (OWNER_HAS_UTF8_CTYPE && !process_utf8()) ? ref_utf8_ctype() : REF_NO_CTYPE;
- ref_ctype_t prev;
+ int p, found = 0, f, t, unknown = 0;
 
  if (fd->search[0] == '\0')
   return(0);
- rc = ref_compile_text(&re, fd, loc, &pt);
- if (rc != 0)
+ code = ref_compile_text(fd, &pt);
+ if (code == NULL)
  {
   ref_text_free(&pt);
   return(-1);
  }
+ md = pcre2_match_data_create_from_pattern(code, NULL);
  ref_text_make(row, len, !(fd->sw & SW_CASE), &rt);
  if (pt.count > 0 || rt.count > 0)
   ref_standin_rows++;
- prev = ref_ctype_enter(loc);
  if (from < 0)
   from = 0;
  if (to > len)
@@ -532,19 +409,25 @@ static int ref_find(const FIND *fd, const unsigned char *row, int len, unsigned 
  t = (to < 0) ? -1 : e_utf8_glyph_floor(row, len, to);
  for (p = f; p <= t; p++)
  {
-  regmatch_t m;
-  int flags = 0, so, eo;
+  PCRE2_SIZE m[2];
+  int flags = 0, so, eo, got;
 
   if (!ref_is_start(row, len, p))
    continue;
   if (p > 0 || !(kind & WPE_ROW_STARTS_LINE) || ((how & AFT) && !(how & BWD)))
-   flags |= REG_NOTBOL;
+   flags |= REF_NOTBOL;
   if (!(kind & WPE_ROW_ENDS_LINE))
-   flags |= REG_NOTEOL;
-  if (!ref_exec(&re, &rt, rt.to_engine[p], flags, &m))
+   flags |= REF_NOTEOL;
+  got = ref_exec(code, md, &rt, rt.to_engine[p], flags, m);
+  if (got == REF_UNKNOWN)
+  {
+   unknown = 1;
+   break;
+  }
+  if (got == 0)
    continue;
-  so = rt.to_row[m.rm_so];
-  eo = rt.to_row[m.rm_eo];
+  so = rt.to_row[m[0]];
+  eo = rt.to_row[m[1]];
   if (so != p || eo < 0 || eo > t || !ref_is_start(row, len, eo))
    continue;
   if (so == eo)
@@ -569,11 +452,11 @@ static int ref_find(const FIND *fd, const unsigned char *row, int len, unsigned 
   if (!(how & BWD))
    break;
  }
- regfree(&re);
+ pcre2_match_data_free(md);
+ pcre2_code_free(code);
  ref_text_free(&pt);
  ref_text_free(&rt);
- ref_ctype_leave(loc, prev);
- return(found);
+ return(unknown ? REF_UNKNOWN : found);
 }
 
 /* ---- helpers for the rows ---- */
@@ -590,7 +473,7 @@ static const FIND *fd_for(const char *text, unsigned sw)
 
 /* A row as the editor holds it: its bytes, then the line break and a NUL, in
    a heap block of exactly that size.  The owner must never take the line
-   break for text (a sanitizer's regexec check also reads up to the NUL). */
+   break for text. */
 static unsigned char *row_copy(const void *bytes, int len)
 {
  unsigned char *r = malloc((size_t)(len > 0 ? len : 0) + 2);
@@ -617,9 +500,8 @@ static unsigned char *row_copy(const void *bytes, int len)
 #define ROW_NO_BREAK 2   /* the byte after the range is unmapped too (the diagnostic) */
 
 /* The bytes readable behind a guarded row: the line break, which is the
-   contract.  A sanitizer's regexec check also reads up to a NUL (the editor's
-   rows are not NUL-terminated in the REG_STARTEND call), so its build keeps
-   a NUL after the break, as row_copy does. */
+   contract.  A sanitizer's build keeps a NUL after the break, as row_copy
+   does. */
 #ifdef __SANITIZE_ADDRESS__
 #define GUARD_TAIL 2
 #else
@@ -693,16 +575,18 @@ static void row_drop(TestRow *row)
 /* ---- a child for the rows that may kill or hang ---- */
 
 #define ISOLATED_SECONDS 5   /* a row that has not ended by then is a hang */
+#define ISOLATED_LONG_SECONDS 60   /* a row that may spend a long time before it dies, as the old engine did */
 
 /** spawn_body - Run @body in a child and wait for it.
  * @name: what the child runs, for the hang guard's line.
+ * @seconds: how long the child may take.
  * @st: receives the wait status; the child's exit status is 1 when a check
  * failed in it (the body's own FAIL lines are printed there) or the guard
- * ended it, else 0.  A child that has not ended in ISOLATED_SECONDS is ended
+ * ended it, else 0.  A child that has not ended in @seconds is ended
  * by the one hang guard of the C tests, which prints "FAIL: @name did not
- * finish within 5 s".
+ * finish within N s".
  * Return: 0 the child ran and was waited for, -1 fork or waitpid failed. */
-static int spawn_body(const char *name, void (*body)(void), int *st)
+static int spawn_body(const char *name, void (*body)(void), int seconds, int *st)
 {
  int before = fails;
  pid_t pid;
@@ -713,7 +597,7 @@ static int spawn_body(const char *name, void (*body)(void), int *st)
   return(-1);
  if (pid == 0)
  {
-  test_watchdog_arm(name, ISOLATED_SECONDS);
+  test_watchdog_arm(name, seconds);
   body();
   fflush(stdout);
   _exit(fails > before ? 1 : 0);
@@ -731,13 +615,13 @@ static int spawn_body(const char *name, void (*body)(void), int *st)
  * non-zero status fails, whatever the signal or the exit code (a sanitizer
  * ends a crash with exit 1).
  * Return: 0 the child ended cleanly, else the wait status. */
-static int run_isolated(const char *name, void (*body)(void))
+static int run_isolated_for(const char *name, void (*body)(void), int seconds)
 {
  int st;
  char msg[300];
 
  checks++;
- if (spawn_body(name, body, &st) != 0)
+ if (spawn_body(name, body, seconds, &st) != 0)
  {
   fail("fork or waitpid failed");
   return(-1);
@@ -746,11 +630,17 @@ static int run_isolated(const char *name, void (*body)(void))
   snprintf(msg, sizeof msg, "%s: the engine or the owner died with signal %d", name, WTERMSIG(st));
  else if (WIFEXITED(st) && WEXITSTATUS(st) != 0)
   snprintf(msg, sizeof msg, "%s: a check failed in the child or it did not end in %d s (exit %d; its own line says which)",
-           name, ISOLATED_SECONDS, WEXITSTATUS(st));
+           name, seconds, WEXITSTATUS(st));
  else
   return(0);
  fail(msg);
  return(st != 0 ? st : -1);
+}
+
+/** run_isolated - run_isolated_for with the usual five seconds. */
+static int run_isolated(const char *name, void (*body)(void))
+{
+ return(run_isolated_for(name, body, ISOLATED_SECONDS));
 }
 
 /* One search over the @len bytes of @row (which may hold a NUL); the result
@@ -779,26 +669,9 @@ static int run(const char *text, unsigned sw, const char *row, unsigned kind,
  return(run_bytes(text, sw, row, (int)strlen(row), kind, from, to, how, so, eo));
 }
 
-/* What the user reads when the engine does no back-reference and the text has
-   one (user-visible, so the rows pin the words). */
-#define TEST_BACKREF_SENTENCE "\\1 to \\9 beside | not supported by this system's regex: refused"
-
-#define TEST_NOBOUND_SENTENCE "\\b and \\B are not supported by this system's regex: refused"
-#define TEST_NOEDGE_SENTENCE "\\b needs a word character next to it, \\B is not supported: refused"
-
-/** nobound_words - The sentence for a \b \B refusal code of the owner, NULL for any other code. */
-static const char *nobound_words(int code)
-{
- if (code == WPE_ROWFIND_REFUSES_NOBOUND)
-  return(TEST_NOBOUND_SENTENCE);
- if (code == WPE_ROWFIND_REFUSES_NOEDGE)
-  return(TEST_NOEDGE_SENTENCE);
- return(NULL);
-}
-
-/** expect_sentence_refused - A text the engine cannot take and a basic
- * expression cannot say: Find says @sentence and finds nothing, never a
- * silent "not found". Counts as one check. */
+/** expect_sentence_refused - A text or a row Find cannot search: Find says
+ * @sentence and finds nothing, never a silent "not found". Counts as one
+ * check. */
 static void expect_sentence_refused(const char *name, const char *text, const char *row, int len,
                                     int rc, const char *sentence)
 {
@@ -815,16 +688,8 @@ static void expect_sentence_refused(const char *name, const char *text, const ch
  }
 }
 
-/** expect_backref_refused - A back-reference text refused here: its sentence. */
-static void expect_backref_refused(const char *name, const char *text, unsigned sw,
-                                   const char *row, int len, int rc)
-{
- (void)sw;
- expect_sentence_refused(name, text, row, len, rc, TEST_BACKREF_SENTENCE);
-}
-
-/** expect_bytes - One named row over the @len bytes of @row; the same checks as expect.
- * A text the owner refuses for a back-reference is checked for the refusal. */
+/** expect_bytes - One named row over the @len bytes of @row: the answer, and
+ * the columns when it is a hit. */
 static void expect_bytes(const char *name, const char *text, unsigned sw, const char *row, int len,
                          unsigned kind, int from, int to, unsigned how, int want_rc,
                          int want_so, int want_eo)
@@ -832,18 +697,6 @@ static void expect_bytes(const char *name, const char *text, unsigned sw, const 
  int so = -7, eo = -7, rc = run_bytes(text, sw, row, len, kind, from, to, how, &so, &eo);
  char msg[400];
 
- int refusal = wpe_rowfind_refuses(text, sw);
-
- if (refusal == WPE_ROWFIND_REFUSES_BACKREF)
- {
-  expect_backref_refused(name, text, sw, row, len, rc);
-  return;
- }
- if (nobound_words(refusal) != NULL)
- {
-  expect_sentence_refused(name, text, row, len, rc, nobound_words(refusal));
-  return;
- }
  checks++;
  if (rc != want_rc || (rc == 1 && (so != want_so || eo != want_eo)))
  {
@@ -869,92 +722,9 @@ static void skip_row(const char *name, const char *needs)
  printf("SKIP [%s]: %s: needs %s\n", pass_name, name, needs);
 }
 
-/** gnu_escape_rows - The rows that use \w and \b in a regular expression.
- * They run where configure measured that regcomp understands the escapes
- * (WPE_HAS_REGEX_GNU_ESCAPES): FreeBSD's engine refuses them and OpenBSD's
- * takes them as letters, and there Find does the same by design. */
-static void gnu_escape_rows(void)
-{
- if (!WPE_HAS_REGEX_GNU_ESCAPES)
- {
-  skip_row("w ICASE", "\\w in the C library's regex (WPE_HAS_REGEX_GNU_ESCAPES)");
-  skip_row("ba from 1", "\\b in the C library's regex (WPE_HAS_REGEX_GNU_ESCAPES)");
-  skip_row("b boundary at to", "\\b in the C library's regex (WPE_HAS_REGEX_GNU_ESCAPES)");
-  return;
- }
- /* case: a regular expression keeps its meaning with Case sensitive off */
- expect("w ICASE", "\\w+", SW_REGEX, "ab cd", KIND_BOTH, 0, -1, 0, 1, 0, 2);
- /* On an engine measured unsafe for any word-boundary escape the owner
-    refuses these two texts (rc -1, the escape sentence); the engine is not asked. */
- if (!WPE_ROWFIND_BOUNDARY_SAFE)
- {
-  expect("ba from 1", "\\ba", SW_REGEX | SW_CASE, "xab", KIND_BOTH, 1, -1, 0, -1, 0, 0);
-  expect("b boundary at to", "b\\b", SW_REGEX | SW_CASE, "abc", KIND_BOTH, 0, 2, 0, -1, 0, 0);
-  return;
- }
- /* look-behind at the start of the call: the owner sees the byte before, on
-    every build (the engine's own, or the context expression's) */
- expect("ba from 1", "\\ba", SW_REGEX | SW_CASE, "xab", KIND_BOTH, 1, -1, 0, 0, 0, 0);
- /* the block's end is a range, not the end of the text */
- expect("b boundary at to", "b\\b", SW_REGEX | SW_CASE, "abc", KIND_BOTH, 0, 2, 0, 0, 0, 0);
-}
-
-/* What Find says when it cannot give an engine the character before a start
-   (user-visible, so the rows pin the words). */
-#define TEST_NO_CONTEXT_SENTENCE "\\b \\B \\< \\> with a lone ) or \\9 not supported here: refused"
-
-/** expect_no_context_refusal - A text Find refuses with the sentence of an
- * engine that has to be handed the character before a start.
- *
- * Only where the owner builds a context expression: an engine that keeps the
- * text before a start takes the text as it is. */
-static void expect_no_context_refusal(const char *name, const char *text)
-{
- const char *err;
- int rc = run(text, SW_REGEX | SW_CASE, "xa)b", KIND_BOTH, 0, -1, 0, NULL, NULL);
- char msg[300];
-
- checks++;
- err = wpe_rowfind_error();
- if (rc != -1 || err == NULL || strcmp(err, TEST_NO_CONTEXT_SENTENCE) != 0)
- {
-  snprintf(msg, sizeof msg, "%s: Find \"%s\": rc %d, error \"%s\", want -1 and the context sentence",
-           name, text, rc, err != NULL ? err : "(none)");
-  fail(msg);
- }
-}
-
-/** context_refusal_rows - The texts that cannot be wrapped with the character
- * before a start are refused once, whole, and never answered wrongly.
- *
- * A `)` with no `(` (an ordinary character to glibc) would close the wrapping
- * group, and `a)|b` would turn into a top-level alternation; \9 cannot be
- * renumbered.  A user who types one gets the sentence, not a hit at the wrong
- * place. */
-static void context_refusal_rows(void)
-{
- if (WPE_ROWFIND_START_CONTEXT)
- {
-  skip_row("a text the context expression cannot wrap", "an engine that loses the text before a start");
-  return;
- }
- expect_no_context_refusal("lone ) after an escape", "\\ba)");
- if (WPE_ROWFIND_BOUNDARY_GROUP_SAFE)
-  expect_no_context_refusal("lone ) before a bar", "\\ba)|b");
- else
-  skip_row("lone ) before a bar", "an engine measured safe for an escape beside | (the bar is refused first)");
- expect_no_context_refusal("lone ) between groups", "x)(y)\\b");
- expect_no_context_refusal("back-reference 9", "\\b(a)(a)(a)(a)(a)(a)(a)(a)(a)\\9");
-}
-
-/** context_group_rows - The rows that need an escape beside an alternation. */
+/** context_group_rows - An alternation beside a word edge, from inside the row. */
 static void context_group_rows(void)
 {
- if (!WPE_ROWFIND_BOUNDARY_GROUP_SAFE)
- {
-  skip_row("an alternation beside an escape, from 1", "an engine measured safe for an escape beside |");
-  return;
- }
  /* the alternative that is no escape matches at 1 on its own; the other is no
     word start there, and the text before the start says so */
  expect("x or ba from 1", "x|\\ba", SW_REGEX | SW_CASE, "xab", KIND_BOTH, 1, -1, 0, 0, 0, 0);
@@ -964,9 +734,10 @@ static void context_group_rows(void)
 /** context_character_rows - What stands before the start decides a \b there:
  * a letter, a letter of two bytes, a stray byte, a NUL.
  *
- * The expected answers are written out here, not asked of the engine: the
- * differential proves the owner agrees with the engine, and these name what a
- * user sees. */
+ * The engine looks at the text before a start offset, so the owner hands it
+ * the whole row and the start.  The expected answers are written out here,
+ * not asked of the engine: the differential proves the owner agrees with the
+ * engine, and these name what a user sees. */
 static void context_character_rows(void)
 {
  static const char after_nul[] = { 'x', 0, 'a', 'b' };
@@ -977,13 +748,11 @@ static void context_character_rows(void)
  expect("ba after a space", "\\ba", SW_REGEX | SW_CASE, " ab", KIND_BOTH, 1, -1, 0, 1, 1, 2);
  expect("b gt, a control with nothing behind it", "b\\>", SW_REGEX | SW_CASE, "xab", KIND_BOTH, 1, -1, 0, 1, 2, 3);
  expect_bytes("ba after a NUL", "\\ba", SW_REGEX | SW_CASE, after_nul, 4, KIND_BOTH, 2, -1, 0, 1, 2, 3);
- if (engine_reads_chars())
- {
-  expect("ba after a letter of two bytes", "\\ba", SW_REGEX | SW_CASE, "\xC3\xA9" "ab", KIND_BOTH, 2, -1, 0, 0, 0, 0);
-  expect("ba after a stray byte", "\\ba", SW_REGEX | SW_CASE, "\xE9" "ab", KIND_BOTH, 1, -1, 0, 1, 1, 2);
- }
- else
-  skip_row("a \\b after a character of more than one byte", "an engine that reads UTF-8 characters here");
+ expect("ba after a letter of two bytes", "\\ba", SW_REGEX | SW_CASE, "\xC3\xA9" "ab", KIND_BOTH, 2, -1, 0, 0, 0, 0);
+ expect("ba after a stray byte", "\\ba", SW_REGEX | SW_CASE, "\xE9" "ab", KIND_BOTH, 1, -1, 0, 1, 1, 2);
+ expect("w ICASE", "\\w+", SW_REGEX, "ab cd", KIND_BOTH, 0, -1, 0, 1, 0, 2);
+ /* the block's end is a range, not the end of the text */
+ expect("b boundary at to", "b\\b", SW_REGEX | SW_CASE, "abc", KIND_BOTH, 0, 2, 0, 0, 0, 0);
 }
 
 /** context_progress_rows - The search that goes on from a hit, with a
@@ -1021,42 +790,24 @@ static void context_window_rows(void)
         (int)sizeof row - 2, (int)sizeof row - 1);
 }
 
-/** context_rows - The rows of the context path (we_rowfind.c, engine_match_with_context). */
+/** context_rows - The rows of a word edge at a start inside the row. */
 static void context_rows(void)
 {
- if (!ESCAPE_REACHES_ENGINE || !WPE_HAS_REGEX_WORD_ESCAPES)
- {
-  skip_row("a word boundary at a start", "a word-boundary escape the engine is measured safe for "
-           "(WPE_HAS_REGEX_WORD_ESCAPES, WPE_ROWFIND_BOUNDARY_SAFE)");
-  return;
- }
  context_character_rows();
  context_progress_rows();
  context_window_rows();
  context_group_rows();
- context_refusal_rows();
 }
 
 /** group_count_rows - A back-reference to a group other than the first finds
- * its text, on the direct path and on the context path.
- *
- * glibc's regexec says "no match" for a back-reference \k when the call asks
- * for 2 <= nmatch <= k groups, so a Find like (a)(b)\2 must run with a group
- * count that is safe for every k the owner can build.  The context row has
- * the text's \2 renumbered to \3 by the wrapping group, and the engine's
- * group 1 is the hit: a call that asked for one group only would leave it
- * unwritten. */
+ * its text, from the start of the row, from inside it, and beside a word
+ * edge. */
 static void group_count_rows(void)
 {
  expect("(a)(b) back-reference 2, direct", "(a)(b)\\2", SW_REGEX | SW_CASE, "abb", KIND_BOTH,
         0, -1, 0, 1, 0, 3);
  expect("(a)(b) back-reference 2 after a start", "(a)(b)\\2", SW_REGEX | SW_CASE, "xabb", KIND_BOTH,
         1, -1, 0, 1, 1, 4);
- if (!ESCAPE_REACHES_ENGINE || !WPE_HAS_REGEX_WORD_ESCAPES)
- {
-  skip_row("b (a)(b) back-reference 2", "a word-boundary escape the engine is measured safe for");
-  return;
- }
  expect("b (a)(b) back-reference 2", "\\b(a)(b)\\2", SW_REGEX | SW_CASE, " abb", KIND_BOTH,
         1, -1, 0, 1, 1, 4);
 }
@@ -1125,11 +876,10 @@ static void stale_long_source_rows(void)
 
 #if defined(WPE_ROWFIND_TEST_ENGINE_MAX) || defined(WPE_ROWFIND_TEST_HUGE_ROWS)
 /** refused_row_rc - What a row the owner cannot make an engine text of gives:
- * no hit (0).  An engine that reads bytes is handed the row as it is, so no
- * row is too long for it and the hit stays (1). */
+ * no hit (0), and the search goes on. */
 static int refused_row_rc(void)
 {
- return(engine_reads_chars() ? 0 : 1);
+ return(0);
 }
 #endif
 
@@ -1243,7 +993,6 @@ static void named_rows(void)
  group_count_rows();
  stale_source_rows();
  stale_long_source_rows();
- gnu_escape_rows();
  context_rows();
  expect("b at to", "b", SW_CASE, "abc", KIND_BOTH, 0, 2, 0, 1, 1, 2);
  expect("c at to", "c", SW_CASE, "abc", KIND_BOTH, 0, 2, 0, 0, 0, 0);
@@ -1273,18 +1022,9 @@ static void named_rows(void)
  expect("^a fresh", "^a", SW_REGEX, "ab", KIND_BOTH, 0, -1, 0, 1, 0, 1);
  expect("^a backward after a hit", "^a", SW_REGEX, "aab", KIND_BOTH, 0, 2, BWD | AFT, 1, 0, 1);
  /* whole characters */
- if (engine_reads_chars())
- {
-  expect(". is a character", ".", SW_REGEX, "\xC3\xA9" "a", KIND_BOTH, 0, -1, 0, 1, 0, 2);
-  expect("e acute ICASE finds E acute", e_acute, 0, E_acute, KIND_BOTH, 0, -1, 0, 1, 0, 2);
-  expect("e acute ICASE finds E acute, regular", e_acute, SW_REGEX, E_acute, KIND_BOTH, 0, -1, 0, 1, 0, 2);
- }
- else
- {
-  expect(". rejects half a character", ".", SW_REGEX, "\xC3\xA9" "a", KIND_BOTH, 0, -1, 0, 1, 2, 3);
-  /* the fold is the owner's, on a bytes engine as on any: the same hit */
-  expect("e acute ICASE finds E acute, bytes engine", e_acute, 0, E_acute, KIND_BOTH, 0, -1, 0, 1, 0, 2);
- }
+ expect(". is a character", ".", SW_REGEX, "\xC3\xA9" "a", KIND_BOTH, 0, -1, 0, 1, 0, 2);
+ expect("e acute ICASE finds E acute", e_acute, 0, E_acute, KIND_BOTH, 0, -1, 0, 1, 0, 2);
+ expect("e acute ICASE finds E acute, regular", e_acute, SW_REGEX, E_acute, KIND_BOTH, 0, -1, 0, 1, 0, 2);
  expect("[e acute] on A tilde", "[\xC3\xA9]", SW_REGEX, "\xC3\x83", KIND_BOTH, 0, -1, 0, 0, 0, 0);
  expect("[copyright] on e acute", "[\xC2\xA9]", SW_REGEX, "\xC3\xA9", KIND_BOTH, 0, -1, 0, 0, 0, 0);
  expect("e acute ICASE is no fold of U+3A40", e_acute, 0, "\xE3\xA9\x80", KIND_BOTH, 0, -1, 0, 0, 0, 0);
@@ -1345,661 +1085,6 @@ static void named_rows(void)
  }
 }
 
-/* ---- the engine's safety: what the owner refuses, a crash in a child ---- */
-
-/* What the user reads when the owner refuses a text (user-visible, so the
-   rows pin the words). */
-#define TEST_GROUP_SENTENCE "\\b \\B \\< \\> beside | can crash this system's regex: search refused"
-#define TEST_ESCAPE_SENTENCE "\\b \\B \\< \\> can crash this system's regex: search refused"
-#define GROUP WPE_ROWFIND_REFUSES_GROUP
-#define ESCAPE WPE_ROWFIND_REFUSES_ESCAPE
-
-/** refuses_row - One row of the refusal predicate, whatever this system's engine.
- * @group_safe, @boundary_safe: the two decisions the predicate is asked with. */
-static void refuses_row(const char *name, const char *text, unsigned sw, int group_safe,
-                        int boundary_safe, int want)
-{
- int got = wpe_rowfind_refuses_when(text, sw, group_safe, boundary_safe);
- char msg[300];
-
- checks++;
- if (got != want)
- {
-  snprintf(msg, sizeof msg, "refusal %s: \"%s\" sw %u (group_safe %d, boundary_safe %d): got %d, want %d",
-           name, text, sw, group_safe, boundary_safe, got, want);
-  fail(msg);
- }
-}
-
-/** backref_row - One row of the back-reference refusal predicate, whatever
- * this system's engine. */
-static void backref_row(const char *name, const char *text, unsigned sw, int backref_safe, int want)
-{
- int got = wpe_rowfind_refuses_backref_when(text, sw, backref_safe);
- char msg[300];
-
- checks++;
- if (got != want)
- {
-  snprintf(msg, sizeof msg, "back-reference refusal %s: \"%s\" sw %u (backref_safe %d): got %d, want %d",
-           name, text, sw, backref_safe, got, want);
-  fail(msg);
- }
-}
-
-/** backref_predicate_rows - Which texts a system whose extended expressions
- * do no back-reference refuses: those a basic expression cannot say (a
- * back-reference beside `|`, a misplaced ^ or $), and nothing else.  Runs on
- * every system, so a Linux run pins what the BSDs do. */
-static void backref_predicate_rows(void)
-{
- const int BR = WPE_ROWFIND_REFUSES_BACKREF;
-
- backref_row("group then \\2", "(a)(b)\\2", SW_REGEX, 0, 0);
- backref_row("\\1 alone", "\\1", SW_REGEX | SW_CASE, 0, 0);
- backref_row("repeat then \\1", "x(ab)+\\1", SW_REGEX, 0, 0);
- backref_row("bar and \\1", "(a|b)\\1", SW_REGEX, 0, BR);
- backref_row("top bar and \\1", "(a)\\1|b", SW_REGEX | SW_CASE, 0, BR);
- backref_row("inner ^ and \\1", "(a)\\1^", SW_REGEX, 0, BR);
- backref_row("inner $ and \\1", "(a)$\\1", SW_REGEX, 0, BR);
- backref_row("engine does them", "(a|b)\\1", SW_REGEX, 1, 0);
- backref_row("plain text is escaped", "(a|b)\\1", 0, 0, 0);
- backref_row("whole words, plain", "(a|b)\\1", SW_WORD, 0, 0);
- backref_row("\\0 is no group", "(a|b)\\0", SW_REGEX, 0, 0);
- backref_row("bar without a back-reference", "(a|b)+c", SW_REGEX, 0, 0);
-}
-
-/** bre_row - One row of the translator: @ere says as @want, group for group. */
-static void bre_row(const char *name, const char *ere, const char *want)
-{
- char out[200];
- int rc = wpe_rowfind_ere_to_bre(ere, out, sizeof out);
- char msg[400];
-
- checks++;
- if (rc != 0 || strcmp(out, want) != 0)
- {
-  snprintf(msg, sizeof msg, "ere to bre %s: \"%s\": rc %d, got \"%s\", want \"%s\"", name, ere, rc,
-           rc == 0 ? out : "(none)", want);
-  fail(msg);
- }
-}
-
-/** bre_refused_row - One text the translator must refuse, or a buffer it must find too small. */
-static void bre_refused_row(const char *name, const char *ere, size_t cap, int want)
-{
- char out[200];
- int rc = wpe_rowfind_ere_to_bre(ere, out, cap);
- char msg[300];
-
- checks++;
- if (rc != want)
- {
-  snprintf(msg, sizeof msg, "ere to bre %s: \"%s\": got %d, want %d", name, ere, rc, want);
-  fail(msg);
- }
-}
-
-/** bre_translator_rows - The translator from an extended expression to the
- * basic one, run directly on every system.  Group numbers never move. */
-static void bre_translator_rows(void)
-{
- bre_row("groups", "(a)(b)\\2", "\\(a\\)\\(b\\)\\2");
- bre_row("plus", "x(ab)+\\1", "x\\(ab\\)\\{1,\\}\\1");
- bre_row("question", "(a)?\\1", "\\(a\\)\\{0,1\\}\\1");
- bre_row("interval", "(a){2,3}\\1", "\\(a\\)\\{2,3\\}\\1");
- bre_row("open interval", "(a){2,}\\1", "\\(a\\)\\{2,\\}\\1");
- bre_row("brace that is no interval", "(a)\\1{x", "\\(a\\)\\1{x");
- bre_row("escaped parentheses are plain", "\\(a\\)\\1", "(a)\\1");
- bre_row("escaped plus, question, bar, braces", "(a)\\+\\?\\|\\{\\}", "\\(a\\)+?|{}");
- bre_row("other escapes stay", "(\\w+) \\1", "\\(\\w\\{1,\\}\\) \\1");
- bre_row("word edges stay", "\\<(a)\\1\\>", "\\<\\(a\\)\\1\\>");
- bre_row("bracket untouched", "([(+?|{]a)\\1", "\\([(+?|{]a\\)\\1");
- bre_row("bracket with class and close", "([]|[:alpha:]])\\1", "\\([]|[:alpha:]]\\)\\1");
- bre_row("anchors at the ends", "^(a)\\1$", "^\\(a\\)\\1$");
- bre_row("anchors in a group", "((^a)\\2$)", "\\(\\(^a\\)\\2$\\)");
- bre_row("escaped backslash then digit", "(a)\\\\1", "\\(a\\)\\\\1");
- bre_row("dot and star", "(a.*)\\1", "\\(a.*\\)\\1");
- bre_refused_row("bar", "(a|b)\\1", 200, WPE_ROWFIND_ERE_TO_BRE_REFUSED);
- bre_refused_row("caret in the middle", "(a)^\\1", 200, WPE_ROWFIND_ERE_TO_BRE_REFUSED);
- bre_refused_row("dollar in the middle", "(a)$\\1", 200, WPE_ROWFIND_ERE_TO_BRE_REFUSED);
- bre_refused_row("interval not closed", "(a){2\\1", 200, WPE_ROWFIND_ERE_TO_BRE_REFUSED);
- bre_refused_row("buffer too small", "(a)\\1", 5, -1);
-}
-
-/** class_row - One row of the class translator: @ere says as @want. */
-static void class_row(const char *name, const char *ere, const char *want)
-{
- char out[300];
- int rc = wpe_rowfind_ere_expand_classes(ere, out, sizeof out);
- char msg[500];
-
- checks++;
- if (rc != 0 || strcmp(out, want) != 0)
- {
-  snprintf(msg, sizeof msg, "class escapes %s: \"%s\": rc %d, got \"%s\", want \"%s\"", name, ere, rc,
-           rc == 0 ? out : "(none)", want);
-  fail(msg);
- }
-}
-
-/** nobound_row - One row of the \b \B refusal predicate, whatever this system's engine. */
-static void nobound_row(const char *name, const char *text, unsigned sw, int bound_ok, int edges_ok,
-                        int want)
-{
- int got = wpe_rowfind_refuses_nobound_when(text, sw, bound_ok, edges_ok);
- char msg[300];
-
- checks++;
- if (got != want)
- {
-  snprintf(msg, sizeof msg, "b B refusal %s: \"%s\" sw %u (bound_ok %d): got %d, want %d", name,
-           text, sw, bound_ok, got, want);
-  fail(msg);
- }
-}
-
-/** class_escape_rows - \w \W \s \S said as POSIX brackets, and \b \B refused
- * where the engine has neither, run directly on every system. */
-static void class_escape_rows(void)
-{
- const int NB = WPE_ROWFIND_REFUSES_NOBOUND;
- char tiny[4];
-
- class_row("w", "\\w+x", "[[:alnum:]_]+x");
- class_row("W", "\\Wx", "[^[:alnum:]_]x");
- class_row("s", "a\\s*b", "a[[:space:]]*b");
- class_row("S", "\\S\\S", "[^[:space:]][^[:space:]]");
- class_row("all four with a group", "(\\w\\W\\s\\S)\\1", "([[:alnum:]_][^[:alnum:]_][[:space:]][^[:space:]])\\1");
- class_row("bracket untouched", "[\\w]+", "[\\w]+");
- class_row("escaped backslash then w", "a\\\\w", "a\\\\w");
- class_row("other escapes stay", "\\bx\\<y\\>\\.\\1", "\\bx\\<y\\>\\.\\1");
- class_row("nothing to say", "abc", "abc");
- checks++;
- if (wpe_rowfind_ere_expand_classes("\\W\\W", tiny, sizeof tiny) != -1)
-  fail("class escapes: a buffer that is too small was not reported");
- const int NE = WPE_ROWFIND_REFUSES_NOEDGE;
-
- nobound_row("b, no word edge", "\\bx", SW_REGEX, 0, 0, NB);
- nobound_row("B in a group, no word edge", "(a\\Bb)", SW_REGEX | SW_CASE, 0, 0, NB);
- nobound_row("b before a word character", "\\bx", SW_REGEX, 0, 1, 0);
- nobound_row("b after a word character", "x\\b", SW_REGEX, 0, 1, 0);
- nobound_row("b at a group edge", "\\b(x)", SW_REGEX, 0, 1, NE);
- nobound_row("b between non-word pieces", " \\b ", SW_REGEX, 0, 1, NE);
- nobound_row("B between two letters", "a\\Bb", SW_REGEX, 0, 1, 0);
- nobound_row("B at a word edge", "\\Bx", SW_REGEX, 0, 1, NE);
- nobound_row("engine has them", "\\b(", SW_REGEX, 1, 0, 0);
- nobound_row("plain text is escaped", "\\b(", 0, 0, 0, 0);
- nobound_row("word edges are not b", "\\<x\\>", SW_REGEX, 0, 0, 0);
- nobound_row("b in a bracket", "[\\b]", SW_REGEX, 0, 0, 0);
- nobound_row("escaped backslash then b", "a\\\\b", SW_REGEX, 0, 0, 0);
-}
-
-/** edges_row - One row of the \b to word edge translator: @ere says as @want. */
-static void edges_row(const char *name, const char *ere, const char *want)
-{
- char out[200];
- int rc = wpe_rowfind_ere_b_to_edges(ere, out, sizeof out);
- char msg[400];
-
- checks++;
- if (rc != 0 || strcmp(out, want) != 0)
- {
-  snprintf(msg, sizeof msg, "b to edges %s: \"%s\": rc %d, got \"%s\", want \"%s\"", name, ere, rc,
-           rc == 0 ? out : "(none)", want);
-  fail(msg);
- }
-}
-
-/** edges_refused_row - One text the \b translator must refuse. */
-static void edges_refused_row(const char *name, const char *ere)
-{
- char out[200];
- int rc = wpe_rowfind_ere_b_to_edges(ere, out, sizeof out);
- char msg[300];
-
- checks++;
- if (rc != WPE_ROWFIND_ERE_TO_BRE_REFUSED)
- {
-  snprintf(msg, sizeof msg, "b to edges %s: \"%s\": got %d, want a refusal", name, ere, rc);
-  fail(msg);
- }
-}
-
-/** edges_translator_rows - \b said as \< or \> by the piece beside it, and
- * what is refused, run directly on every system. */
-static void edges_translator_rows(void)
-{
- edges_row("word on both edges", "\\bword\\b", "\\<word\\>");
- edges_row("word run", "\\b\\w+\\b", "\\<\\w+\\>");
- edges_row("at the end", "x\\b", "x\\>");
- edges_row("at the start", "\\bx", "\\<x");
- edges_row("digit and underscore", "\\b_9", "\\<_9");
- edges_row("word bracket", "\\b[[:alnum:]_]+\\b", "\\<[[:alnum:]_]+\\>");
- edges_row("letter range", "\\b[a-z]\\b", "\\<[a-z]\\>");
- edges_row("folded letter", "\\b[aA][bB]\\b", "\\<[aA][bB]\\>");
- edges_row("quantifier that needs one", "\\bx+\\b", "\\<x+\\>");
- edges_row("after a group, before a letter", "(a)\\bx", "(a)\\<x");
- edges_row("escaped dot then a letter", "\\.\\bx", "\\.\\<x");
- edges_row("B between two letters is dropped", "a\\Bb", "ab");
- edges_row("B between two spaces is dropped", " \\B ", "  ");
- edges_row("no \\b at all", "(a)\\1", "(a)\\1");
- edges_row("escaped backslash then b", "a\\\\b", "a\\\\b");
- edges_refused_row("group edge", "\\b(");
- edges_refused_row("dot", "\\b.");
- edges_refused_row("two non-word pieces", " \\b ");
- edges_refused_row("optional word piece", "\\bx*");
- edges_refused_row("optional piece before", "x*\\b");
- edges_refused_row("question piece", "\\bx?y");
- edges_refused_row("interval before", "x{2}\\b");
- edges_refused_row("a letter beyond ASCII", "\\b\xC3\xA9");
- edges_refused_row("alternation", "a|\\b");
- edges_refused_row("B at an edge", "\\Bx");
- edges_refused_row("B between a letter and a space", "a\\B ");
- edges_refused_row("back-reference beside", "(a)\\b\\1");
- edges_refused_row("negated bracket that is no complement", "\\b[^a]");
-}
-
-/** class_system_rows - What Find does here with the class escapes: it finds
- * the text on every system, as a POSIX bracket where the engine lacks them. */
-static void class_system_rows(void)
-{
- expect("non-word then x", "\\Wx", SW_REGEX | SW_CASE, "ab x", KIND_BOTH, 0, -1, 0, 1, 2, 4);
- expect("word run", "\\w+", SW_REGEX | SW_CASE, "  ab_9 ", KIND_BOTH, 0, -1, 0, 1, 2, 6);
- expect("space then non-space", "\\s\\S", SW_REGEX | SW_CASE, "a  b", KIND_BOTH, 0, -1, 0, 1, 2, 4);
- expect("no word character", "^\\W+$", SW_REGEX | SW_CASE, "a ", KIND_BOTH, 0, -1, 0, 0, 0, 0);
- expect("doubled word", "(\\w+) \\1", SW_REGEX | SW_CASE, "say the the end", KIND_BOTH,
-        0, -1, 0, 1, 4, 11);
- if (WPE_ROWFIND_BOUNDARY_SAFE || !WPE_ROWFIND_BOUND_ESCAPES_OK)
- {
-  /* where the engine has no \b, the owner says it as a word edge when those
-     are safe, and refuses with a sentence when they are not */
-  expect("word boundary", "\\bx", SW_REGEX | SW_CASE, " x", KIND_BOTH, 0, -1, 0, 1, 1, 2);
-  expect("word on both edges", "\\bfoo\\b", SW_REGEX | SW_CASE, "a foo b", KIND_BOTH, 0, -1, 0, 1, 2, 5);
-  expect("word inside a word", "\\bfoo\\b", SW_REGEX | SW_CASE, "afoob", KIND_BOTH, 0, -1, 0, 0, 0, 0);
-  expect("word run on both edges", "\\b\\w+\\b", SW_REGEX | SW_CASE, "  ab9 ", KIND_BOTH, 0, -1, 0, 1, 2, 5);
-  expect("end of word", "x\\b", SW_REGEX | SW_CASE, "xa x b", KIND_BOTH, 0, -1, 0, 1, 3, 4);
- }
- else
-  skip_row("word boundary", "a word-boundary escape the engine is measured safe for");
-#if !WPE_ROWFIND_BOUND_ESCAPES_OK
- /* stated here, not asked of the owner: the system with neither \b nor \B */
- expect_sentence_refused("b at a group edge refused", "\\b(x)", " x", 2,
-                         run("\\b(x)", SW_REGEX | SW_CASE, " x", KIND_BOTH, 0, -1, 0, NULL, NULL),
-                         WPE_ROWFIND_BOUNDARY_SAFE ? TEST_NOEDGE_SENTENCE : TEST_NOBOUND_SENTENCE);
-#endif
-}
-
-/** backref_system_rows - What Find does here with a back-reference: it finds
- * the text on every system (an extended expression where the engine does
- * them, the basic one where it does not), and refuses what a basic
- * expression cannot say, with the sentence. */
-static void backref_system_rows(void)
-{
- expect("back-reference \\1 on a doubled letter", "(a)\\1", SW_REGEX | SW_CASE, "xaab", KIND_BOTH,
-        0, -1, 0, 1, 1, 3);
- expect("back-reference \\1 on no double", "(a)\\1", SW_REGEX | SW_CASE, "xab", KIND_BOTH,
-        0, -1, 0, 0, 0, 0);
- expect("back-reference after a start", "(a)(b)\\2", SW_REGEX | SW_CASE, "abxabb", KIND_BOTH,
-        1, -1, 0, 1, 3, 6);
- expect("repeated group then \\1", "x(ab)+\\1", SW_REGEX | SW_CASE, "yxababab", KIND_BOTH,
-        0, -1, 0, 1, 1, 8);
- /* stated here, not asked of the owner: a bar beside a back-reference is
-    refused wherever the engine does no back-reference in an extended
-    expression */
-#if !WPE_ROWFIND_BACKREF_SAFE
- expect_backref_refused("bar beside a back-reference", "(a|b)\\1", SW_REGEX | SW_CASE, "aa", 2,
-                        run("(a|b)\\1", SW_REGEX | SW_CASE, "aa", KIND_BOTH, 0, -1, 0, NULL, NULL));
-#endif
-}
-
-/** refusal_predicate_rows - The edges of "an escape beside |": each is a text
- * the user could type, and what Find does with it when the engine is unsafe. */
-static void refusal_predicate_rows(void)
-{
- /* the class: an escape and an alternation outside a bracket (group unsafe) */
- refuses_row("B group", "\\B(a|b)[ab]", SW_REGEX, 0, 1, GROUP);
- refuses_row("b group", "\\b(a|b)[ab]", SW_REGEX, 0, 1, GROUP);
- refuses_row("group B", "(a|b)\\B", SW_REGEX, 0, 1, GROUP);
- refuses_row("top alternation", "\\Ba|\\Bb", SW_REGEX, 0, 1, GROUP);
- refuses_row("lt group gt", "\\<(a|b)\\>", SW_REGEX, 0, 1, GROUP);
- refuses_row("escape then a bare bar", "\\b|", SW_REGEX, 0, 1, GROUP);
- refuses_row("bar then gt", "a|\\>", SW_REGEX, 0, 1, GROUP);
- refuses_row("case sensitive", "\\b(a|b)", SW_REGEX | SW_CASE, 0, 1, GROUP);
- /* the bracket spellings of the word edges are the same operators */
- refuses_row("word start bracket, group", "[[:<:]](a|b)", SW_REGEX, 0, 1, GROUP);
- refuses_row("word end bracket, group", "(a|b)[[:>:]]", SW_REGEX, 0, 1, GROUP);
- refuses_row("word start bracket alone", "[[:<:]]b", SW_REGEX, 0, 1, 0);
- refuses_row("word start bracket, any escape", "[[:<:]]b", SW_REGEX, 0, 0, ESCAPE);
- refuses_row("word end bracket, any escape", "[[:>:]].", SW_REGEX, 0, 0, ESCAPE);
- refuses_row("word end bracket, safe", "[[:>:]].", SW_REGEX, 1, 1, 0);
- /* not the class */
- refuses_row("group without a bar", "\\B(b)b", SW_REGEX, 0, 1, 0);
- refuses_row("a bar only", "(a|b)[ab]", SW_REGEX, 0, 1, 0);
- refuses_row("bar in a bracket", "[|]\\b", SW_REGEX, 0, 1, 0);
- refuses_row("escaped backslash then b", "\\\\b|x", SW_REGEX, 0, 1, 0);
- refuses_row("escaped bar", "\\|\\b", SW_REGEX, 0, 1, 0);
- refuses_row("plain text is escaped", "\\b|", 0, 0, 0, 0);
- refuses_row("plain text, word", "\\b|", SW_WORD, 0, 0, 0);
- /* brackets: a backslash inside is a plain character, a leading ] is a member */
- refuses_row("backslash closes nothing", "[\\]|\\b", SW_REGEX, 0, 1, GROUP);
- refuses_row("escape inside brackets", "[\\b]|x", SW_REGEX, 0, 1, 0);
- refuses_row("leading ] is a member", "[]|]\\b", SW_REGEX, 0, 1, 0);
- refuses_row("negated leading ]", "[^]|]\\b|x", SW_REGEX, 0, 1, GROUP);
- refuses_row("character class", "[[:alpha:]|]\\b", SW_REGEX, 0, 1, 0);
- refuses_row("equivalence class", "[[=a=]|]\\b", SW_REGEX, 0, 1, 0);
- refuses_row("collating symbol", "[[.-.]|]\\b", SW_REGEX, 0, 1, 0);
- refuses_row("backslash before the end", "a|\\", SW_REGEX, 0, 1, 0);
- refuses_row("unclosed bracket", "\\b[|", SW_REGEX, 0, 1, 0);
- /* any escape, when a control of the probe failed (boundary unsafe) */
- refuses_row("escape alone", "\\bfoo", SW_REGEX, 0, 0, ESCAPE);
- refuses_row("escape alone, B", "x\\B", SW_REGEX, 0, 0, ESCAPE);
- refuses_row("no escape", "foo|bar", SW_REGEX, 0, 0, 0);
- refuses_row("escape in a bracket", "[\\b]", SW_REGEX, 0, 0, 0);
- refuses_row("escaped backslash", "\\\\b", SW_REGEX, 0, 0, 0);
- refuses_row("escape alone, plain text", "\\bfoo", 0, 0, 0, 0);
- /* the engine is safe: nothing is refused */
- refuses_row("safe, class", "\\B(a|b)[ab]", SW_REGEX, 1, 1, 0);
- refuses_row("safe, escape", "\\b", SW_REGEX, 1, 1, 0);
-}
-
-/* The call that killed the editor on NetBSD 10 (the 9-byte row, Case
-   sensitive off, backward after a hit): a \B before an alternation over a row
-   that holds a multibyte character.  Its engine faults in mbrtowc. */
-static const unsigned char nb_row[] = { 0x09, 0x20, 0xC3, 0x83, 0x62, 0x62, 0x20, 0x62, 0x61 };
-#define NB_ROW_LEN 9
-
-/** nb_expect - Check one call of the NetBSD row against what this build owes.
- * @sw: Find's option bits. */
-static void nb_expect(unsigned sw)
-{
- WpeRowHit h = { -7, -7 };
- TestRow r;
- const char *err;
- int rc;
-
- row_make(&r, nb_row, NB_ROW_LEN);
- rc = wpe_rowfind_row(fd_for("\\B(a|b)[ab]", sw), r.bytes, NB_ROW_LEN, WPE_ROW_STARTS_LINE, 1, 3,
-                      BWD | AFT, &h);
- row_drop(&r);
- err = wpe_rowfind_error();
- checks++;
-#if WPE_ROWFIND_BOUNDARY_GROUP_SAFE
- if (!WPE_ROWFIND_BOUND_ESCAPES_OK)
- {
-  /* the engine has no \B at all: Find says so, whatever the bytes */
-  if (rc != -1 || err == NULL || strcmp(err, TEST_NOEDGE_SENTENCE) != 0)
-   fail("nb_row: the engine has no \\B, and Find did not refuse \\B(a|b)[ab] with its sentence");
- }
- else if (rc != 0)
-  fail("nb_row: the engine is measured safe, and the row \\B(a|b)[ab] over the NetBSD bytes gave a hit");
-#else
- if (rc != -1)
-  fail("nb_row: the owner did not refuse \\B(a|b)[ab]");
- else if (err == NULL)
-  fail("nb_row: the refusal says nothing");
- else if (strcmp(err, !WPE_ROWFIND_BOUND_ESCAPES_OK ? nobound_words(wpe_rowfind_refuses_nobound_when(
-                        "\\B(a|b)[ab]", SW_REGEX, WPE_ROWFIND_BOUND_ESCAPES_OK, WPE_ROWFIND_BOUNDARY_SAFE)) :
-                 WPE_ROWFIND_BOUNDARY_SAFE ? TEST_GROUP_SENTENCE : TEST_ESCAPE_SENTENCE) != 0)
-  fail("nb_row: the refusal's words are not the sentence Find shows");
-#endif
-}
-
-/** body_nb_row - The NetBSD row, Case sensitive off and on, in the child. */
-static void body_nb_row(void)
-{
- nb_expect(SW_REGEX);
- nb_expect(SW_REGEX | SW_CASE);
-}
-
-/** expect_refused - A text Find must refuse here, with the sentence for this build. */
-static void expect_refused(const char *name, const char *text)
-{
- const char *err, *want;
- int rc = run(text, SW_REGEX, "ab", KIND_BOTH, 0, -1, 0, NULL, NULL);
- char msg[300];
-
- if (nobound_words(wpe_rowfind_refuses_nobound_when(text, SW_REGEX, WPE_ROWFIND_BOUND_ESCAPES_OK,
-                                                     WPE_ROWFIND_BOUNDARY_SAFE)) != NULL)
-  want = nobound_words(wpe_rowfind_refuses_nobound_when(text, SW_REGEX, WPE_ROWFIND_BOUND_ESCAPES_OK,
-                                                         WPE_ROWFIND_BOUNDARY_SAFE));
- else if (WPE_ROWFIND_BOUNDARY_SAFE)
-  want = TEST_GROUP_SENTENCE;
- else
-  want = TEST_ESCAPE_SENTENCE;
- err = wpe_rowfind_error();
- checks++;
- if (rc != -1 || err == NULL || strcmp(err, want) != 0)
- {
-  snprintf(msg, sizeof msg, "refused %s: Find \"%s\": rc %d, error \"%s\"", name, text, rc,
-           err != NULL ? err : "(none)");
-  fail(msg);
- }
-}
-
-/** safe_boundary_rows - The engine is measured safe for an escape beside |:
- * the call that killed NetBSD runs on the real engine, and its forward twin hits. */
-static void safe_boundary_rows(void)
-{
- if (!engine_reads_chars())
- {
-  skip_row("forward B group over a multibyte row", "an engine that reads characters here");
-  return;
- }
- expect("forward B group over a multibyte row", "\\B(a|b)b", SW_REGEX | SW_CASE, "\x20\xC3\x83" "bb",
-        KIND_BOTH, 0, -1, 0, 1, 3, 5);
-}
-
-/** boundary_rows - The engine's safety rows of this build.
- *
- * Where configure measured the engine safe for an escape beside |, the
- * NetBSD call runs on the engine and the owner finds nothing there; where it
- * measured it unsafe (NetBSD 10, or the build that forces it) the owner
- * refuses the text with the sentence and never calls the engine, whatever
- * the row.  The call runs in a child, so a crash is a FAIL by name. */
-static void boundary_rows(void)
-{
- run_isolated("nb_row (the call that killed the editor on NetBSD 10)", body_nb_row);
- refusal_predicate_rows();
- backref_predicate_rows();
- bre_translator_rows();
- class_escape_rows();
- edges_translator_rows();
- class_system_rows();
- backref_system_rows();
-#if WPE_ROWFIND_BOUNDARY_GROUP_SAFE
- safe_boundary_rows();
- skip_row("refusal of an escape beside |", "an engine measured unsafe (WPE_HAS_REGEX_SAFE_BOUNDARY_GROUP is 0, or test_rowfind_badengine)");
-#else
- skip_row("forward twin on the engine", "an engine measured safe for an escape beside |");
- expect_refused("B group", "\\B(a|b)[ab]");
- expect_refused("B group, no bracket", "\\B(a|b)b");
- expect_refused("b group", "\\b(a|b)[ab]");
- expect_refused("group B", "(a|b)\\B");
- expect_refused("top alternation", "\\Ba|\\Bb");
- expect_refused("lt group gt", "\\<(a|b)\\>");
- expect_refused("bar then gt", "a|\\>");
-#if WPE_ROWFIND_BOUNDARY_SAFE
- /* not refused: no bar, a bar in a bracket, an escaped backslash */
- checks++;
- if (run("\\B(b)b", SW_REGEX, "ab", KIND_BOTH, 0, -1, 0, NULL, NULL) == -1)
-  fail("refused \\B(b)b: it has no alternation");
- checks++;
- if (run("[|]\\b", SW_REGEX, "ab", KIND_BOTH, 0, -1, 0, NULL, NULL) == -1)
-  fail("refused [|]\\b: the bar is in a bracket");
- checks++;
- if (run("\\\\b|x", SW_REGEX, "ab", KIND_BOTH, 0, -1, 0, NULL, NULL) == -1)
-  fail("refused \\\\b|x: the backslash is escaped");
-#else
- /* a failed control: any word-boundary escape is refused, with no bar needed */
- expect_refused("escape alone", "\\bfoo");
- expect_refused("gt then dot", "\\>.");
- expect_refused("lt then b", "\\<b");
- expect_refused("word start bracket", "[[:<:]]b");
- expect_refused("word end bracket", "[[:>:]].");
- checks++;
- if (run("[|]x", SW_REGEX, "ab", KIND_BOTH, 0, -1, 0, NULL, NULL) == -1)
-  fail("refused [|]x: it has no word-boundary escape");
-#endif
-#endif
-}
-
-/** diag_body_word - \b at the end of a row that has no byte behind it. */
-static void diag_body_word(void)
-{
- WpeRowHit h = { -7, -7 };
- TestRow r;
-
- row_make(&r, "ab", 2);
- wpe_rowfind_row(fd_for("b\\b", SW_REGEX | SW_CASE), r.bytes, 2, KIND_BOTH, 0, 2, 0, &h);
- _exit(0);
-}
-
-/** diag_body_group - \B before a group over the NetBSD bytes, no byte behind the row. */
-static void diag_body_group(void)
-{
- WpeRowHit h = { -7, -7 };
- TestRow r;
-
- row_make(&r, "\x20\xC3\x83" "bb", 5);
- wpe_rowfind_row(fd_for("\\B(a|b)[ab]", SW_REGEX | SW_CASE), r.bytes, 5, KIND_BOTH, 0, 5, 0, &h);
- _exit(0);
-}
-
-/** diag_one - Run a body on a row with no byte behind it; 1 when it died. */
-static int diag_one(void (*body)(void))
-{
- int st;
-
- row_mode = ROW_NO_BREAK;
- if (spawn_body("the byte behind the range", body, &st) != 0)
-  st = 0;
- row_mode = ROW_COPY;
- return(WIFSIGNALED(st));
-}
-
-/** diagnostic_reads_behind - The byte behind the range, as a note.
- *
- * The C library's engine may read row[rm_eo] although REG_STARTEND gives it
- * the range [rm_so, rm_eo) (NetBSD 10 does).  A row placed so that the byte
- * after it is unmapped shows it: when the child dies the note says so, and on
- * a system whose engine reads nothing there the line stays silent.  This is a
- * report, not a FAIL: the contract (we_rowfind.h) is that the byte exists. */
-static void diagnostic_reads_behind(void)
-{
- int died = 0;
-
-#ifdef __SANITIZE_ADDRESS__
- skip_row("the byte behind the range", "a build without a sanitizer (its regexec check reads to a NUL)");
- return;
-#endif
- if (WPE_HAS_REGEX_GNU_ESCAPES)
-  died |= diag_one(diag_body_word);
- if (WPE_HAS_REGEX_GNU_ESCAPES && !wpe_rowfind_refuses("\\B(a|b)[ab]", SW_REGEX))
-  died |= diag_one(diag_body_group);
- row_mode = ROW_COPY;
- if (died)
-  printf("note [%s]: the engine reads the byte behind the range (rm_eo); the row's line break must stand there\n",
-         pass_name);
-}
-
-#ifdef WPE_ROWFIND_MOCK_NOCONTEXT
-/* ---- an engine that reports the hit's group wrongly ---- */
-
-/** lie_row - Find `\Ba` from 1 of "xab" while the mock misreports group 1.
- * @lie: a MOCK_LIE_* mode; @name: what the engine got wrong.
- *
- * The true answer is the hit 1..2 (the control row, with no lie).  An engine
- * that reports its group out of shape gives no hit, never a hit at columns the
- * owner took on trust. */
-static void lie_row(const char *name, int lie)
-{
- mock_nocontext_lie = lie;
- expect(name, "\\Ba", SW_REGEX | SW_CASE, "xab", KIND_BOTH, 1, -1, 0, lie == MOCK_LIE_NONE ? 1 : 0, 1, 2);
- mock_nocontext_lie = MOCK_LIE_NONE;
-}
-
-/** nocontext_lie_rows - The owner checks the group the context expression reports.
- *
- * Group 1 must end where the whole match ends, begin one character after it
- * begins and lie inside the range; each way to break that is a row. */
-static void nocontext_lie_rows(void)
-{
- if (!ESCAPE_REACHES_ENGINE || !WPE_HAS_REGEX_WORD_ESCAPES)
- {
-  skip_row("an engine that misreports its group", "a word-boundary escape the engine is measured safe for");
-  return;
- }
- lie_row("group 1 as the engine gives it", MOCK_LIE_NONE);
- lie_row("group 1 ends before the match does", MOCK_LIE_SHORT_END);
- lie_row("group 1 starts with the whole match", MOCK_LIE_STARTS_AT_0);
- lie_row("group 1 did not take part", MOCK_LIE_UNSET);
- lie_row("the match is far past the row", MOCK_LIE_PAST_RANGE);
-}
-#endif
-
-#ifdef WPE_ROWFIND_MOCK_BADENGINE
-/* ---- the mock engine's answers outside the row ---- */
-
-static const char *marker_row;
-
-/** body_marker_row - Find on a row the mock answers outside the range for.
- *
- * Plain and regular, forward and backward, from the start and from 3 (the
- * marker starts at 3, so it is in the range of both): the answer is no hit
- * and the search ends (a hang is the hang guard's line from the child). */
-static void body_marker_row(void)
-{
- static const char *texts[] = { "a", "x+" };
- static const unsigned sws[] = { SW_CASE, SW_CASE | SW_REGEX };
- int t, backward, start;
-
- for (t = 0; t < 2; t++)
-  for (backward = 0; backward < 2; backward++)
-   for (start = 0; start <= 3; start += 3)
-   {
-    int rc = run(texts[t], sws[t], marker_row, KIND_BOTH, start, -1, backward ? BWD : 0, NULL, NULL);
-    char msg[300];
-
-    checks++;
-    if (rc != 0)
-    {
-     snprintf(msg, sizeof msg, "answer outside the range: Find \"%s\" %s from %d on \"%s\": rc %d, want 0",
-              texts[t], backward ? "backward" : "forward", start, marker_row, rc);
-     fail(msg);
-    }
-   }
-}
-
-/** run_marker - body_marker_row on one marker row, in a child named by the row. */
-static void run_marker(const char *row)
-{
- marker_row = row;
- run_isolated(row, body_marker_row);
-}
-
-/** badengine_rows - An engine that answers a match outside the row is no hit.
- *
- * The three markers make mock_badengine answer far past the row, one byte
- * before where the search starts, with the end before the start, and with the
- * end one byte past the row (the check on the end alone): Find
- * says "nothing here" for each, never a hit with a negative length and never
- * a search that stands on one place. */
-static void badengine_rows(void)
-{
- run_marker("aaa<<FAR>> aaaa");
- run_marker("aaa<<PRE>> aaaa");
- run_marker("aaa<<NEG>> aaaa");
- run_marker("aaa<<END>> aaaa");
- /* an answer that starts inside the stand-in of a stray byte has no column of
-    the row: no hit, never a hit inside a character the owner made up */
- if (engine_reads_chars())
-  run_marker("aaa<<MID>> \xE9 aaaa");
- else
-  skip_row("answer inside a stand-in", "an engine that reads UTF-8 characters here");
-}
-#endif
-
 /* ---- the differential and the invariants ---- */
 
 static const char *ALPHA = "abAB x_.\t-1";
@@ -2042,44 +1127,6 @@ static const char *TOKENS[] = {
 };
 #define TOKEN_COUNT 30
 
-/* The tokens a random expression is made of: all of them where the engine
-   understands \w \b \s \B, and without those four where it does not (a
-   system whose engine refuses or reads them as letters: the owner and the
-   reference then agree on them, and a row made of them tests nothing).  The
-   order of the rest is kept, so a system with the escapes draws the same
-   expressions as before. */
-static const char *token_list[TOKEN_COUNT];
-static int token_count;
-static int tokens_dropped;
-
-/** token_is_gnu - Is @t one of the escapes WPE_HAS_REGEX_GNU_ESCAPES covers? */
-static int token_is_gnu(const char *t)
-{
- return(strcmp(t, "\\w") == 0 || strcmp(t, "\\b") == 0 || strcmp(t, "\\s") == 0 ||
-        strcmp(t, "\\B") == 0);
-}
-
-/** tokens_choose - Fill token_list from TOKENS by what the engine understands
- * and say which was chosen, once. */
-static void tokens_choose(void)
-{
- int i;
-
- token_count = 0;
- tokens_dropped = 0;
- for (i = 0; i < TOKEN_COUNT; i++)
- {
-  if (!WPE_HAS_REGEX_GNU_ESCAPES && token_is_gnu(TOKENS[i]))
-   tokens_dropped++;
-  else
-   token_list[token_count++] = TOKENS[i];
- }
- if (tokens_dropped > 0)
-  printf("tokens: gnu escapes off (%d of %d dropped)\n", tokens_dropped, TOKEN_COUNT);
- else
-  printf("tokens: gnu escapes on (all %d)\n", TOKEN_COUNT);
-}
-
 static const char *PLAIN[] = {
  "a", "b", "ab", "A", "ab ", " ", "\xC3\xA9", "\xC3\x89", "x_", ".", "a.b", "(", "*", "\xE9", "\xFF", "-1",
  "\xC4\xB0", "\xE2\x84\xAA", "\xC5\xBF", "\xC8\xBA", "\xE1\xBA\x9E", "k"
@@ -2098,80 +1145,10 @@ static void make_text(char *out, unsigned *sw)
 
   *sw |= SW_REGEX;
   while (n-- > 0)
-   strcat(out, token_list[rnd((unsigned)token_count)]);
+   strcat(out, TOKENS[rnd(TOKEN_COUNT)]);
  }
  else
   strcpy(out, PLAIN[rnd(PLAIN_COUNT)]);
-}
-
-static int has_boundary_escape(const char *text, unsigned sw)
-{
- return((sw & SW_REGEX) &&
-        (strstr(text, "\\b") || strstr(text, "\\B") || strstr(text, "\\<") || strstr(text, "\\>")));
-}
-
-/* One bare call of the engine from @p with the owner's flags for the row.
-   1 a match (its columns in *so, *eo), 0 none. */
-static int bare_match(regex_t *re, const RefText *t, unsigned kind, int p, int *so, int *eo)
-{
- regmatch_t m;
- int flags = 0;
-
- if (p > 0 || !(kind & WPE_ROW_STARTS_LINE))
-  flags |= REG_NOTBOL;
- if (!(kind & WPE_ROW_ENDS_LINE))
-  flags |= REG_NOTEOL;
- if (!ref_exec(re, t, t->to_engine[p], flags, &m))
-  return(0);
- *so = t->to_row[m.rm_so];
- *eo = t->to_row[m.rm_eo];
- return(*so >= 0 && *eo >= 0);
-}
-
-/* Does the engine disagree with itself on this row: a call from p gives a
-   match at s, and a call from s gives another match (or none)?  On such a row
-   the answer depends on where a call starts, so no walk can be compared with
-   the reference. */
-static int engine_self_inconsistent(const FIND *fd, const unsigned char *row, int len,
-                                    unsigned kind)
-{
- regex_t re;
- RefText pt, rt;
- int p, so, eo, so2, eo2, odd = 0;
- ref_ctype_t loc = (OWNER_HAS_UTF8_CTYPE && !process_utf8()) ? ref_utf8_ctype() : REF_NO_CTYPE;
- ref_ctype_t prev;
-
- if (!(fd->sw & SW_REGEX))
-  return(0);
- prev = ref_ctype_enter(loc);
- ref_text_make(row, len, !(fd->sw & SW_CASE), &rt);
- if (ref_compile_text(&re, fd, REF_NO_CTYPE, &pt) == 0)
- {
-  for (p = 0; p <= len && !odd; p++)
-  {
-   if (!bare_match(&re, &rt, kind, p, &so, &eo))
-    continue;
-   if (!bare_match(&re, &rt, kind, so, &so2, &eo2) || so2 != so || eo2 != eo)
-    odd = 1;
-  }
-  regfree(&re);
- }
- ref_text_free(&pt);
- ref_text_free(&rt);
- ref_ctype_leave(loc, prev);
- return(odd);
-}
-
-/* A row glibc's \B disagrees with itself on, in plain ASCII: the
-   differential must skip it by that measure and not by its bytes. */
-static void engine_quirk_rows(void)
-{
- static const char row[] = " ..e";
-
- checks++;
- if (!engine_self_inconsistent(fd_for(".*\\B", SW_REGEX | SW_CASE), (const unsigned char *)row,
-                               (int)strlen(row), KIND_BOTH))
-  printf("note [%s]: the engine is consistent on \".*\\B\" over \" ..e\" (not glibc's)\n", pass_name);
 }
 
 static int word_bytes_ok(const unsigned char *row, int len, int so, int eo)
@@ -2181,6 +1158,19 @@ static int word_bytes_ok(const unsigned char *row, int len, int so, int eo)
  if (eo < len && ref_word_byte(row[eo]))
   return(0);
  return(1);
+}
+
+/* Rows the differential did not settle: PCRE2 gave up on the reference's
+   by-hand calls, or the owner's bound stopped a text that runs for seconds. */
+static int differential_skipped;
+
+/** owner_stopped_by_bound - Did the last call of the owner end with the
+ * sentence of the work bound or of the memory bound? */
+static int owner_stopped_by_bound(void)
+{
+ const char *why = wpe_rowfind_error();
+
+ return(why != NULL && (strcmp(why, WPE_DIALECT_S1) == 0 || strcmp(why, WPE_DIALECT_S1B) == 0));
 }
 
 /* Invariants of a hit that hold whatever the engine did. */
@@ -2227,28 +1217,26 @@ static void compare_case(const char *text, unsigned sw, const unsigned char *tmp
           text, sw, kind, from, to, how, len, it);
  if (memcmp(row, before, (size_t)(len > 0 ? len : 0)) != 0)
   fail("the owner changed the row");
+ if (rc_ref == REF_UNKNOWN || (rc_own == -1 && rc_ref != -1 && owner_stopped_by_bound()))
+ {
+  differential_skipped++;
+  row_drop(&placed);
+  free(before);
+  return;
+ }
  if (rc_own != rc_ref || (rc_own == 1 && (own.so != ref.so || own.eo != ref.eo)))
  {
-  if (!REF_ENGINE_HAS_CONTEXT && has_boundary_escape(text, sw))
-   unverifiable_rows++;
-  else if (has_boundary_escape(text, sw) && engine_self_inconsistent(fd, row, len, kind))
-   byte_engine_quirks++;
-  else
-  {
-   int b;
+  int b;
 
-   fail(label);
-   printf("   owner rc %d %d..%d, reference rc %d %d..%d\n   row:", rc_own, own.so, own.eo,
-          rc_ref, ref.so, ref.eo);
-   for (b = 0; b < len && b < 40; b++)
-    printf(" %02X", row[b]);
-   printf("\n");
-   if (fails > 20)
-    exit(1);
-  }
+  fail(label);
+  printf("   owner rc %d %d..%d, reference rc %d %d..%d\n   row:", rc_own, own.so, own.eo,
+         rc_ref, ref.so, ref.eo);
+  for (b = 0; b < len && b < 40; b++)
+   printf(" %02X", row[b]);
+  printf("\n");
+  if (fails > 20)
+   exit(1);
  }
- if (rc_own == -1 && rc_ref == -1 && wpe_rowfind_refuses(text, sw))
-  differential_refused++;
  if (rc_own == 1)
   check_hit(label, fd, row, len, from, to, how, &own);
  row_drop(&placed);
@@ -2285,7 +1273,7 @@ static void differential(int iterations, int long_rows)
  }
 }
 
-/* The FreeBSD row that read differently from the owner and from glibc: a
+/* A row an engine of the C library read differently from the owner: a
    backward Find of a bracket with `?` over a row whose stray byte E9 stands
    before an accented capital. */
 static const unsigned char fb_row[] = { 0x5F, 0x78, 0x62, 0x2D, 0x61, 0xE9, 0x2E, 0x61, 0x41, 0xC3, 0x89, 0x00 };
@@ -2293,6 +1281,8 @@ static const unsigned char fb_row[] = { 0x5F, 0x78, 0x62, 0x2D, 0x61, 0xE9, 0x2E
 #define FB_ROW_FROM 5
 #define FB_ROW_TO 12
 #define FB_ROW_SW (SW_CASE | SW_WORD | SW_REGEX)
+
+static void window_rows(void);
 
 /** stray_byte_rows - What Find does with a byte that is no UTF-8.
  *
@@ -2302,15 +1292,9 @@ static const unsigned char fb_row[] = { 0x5F, 0x78, 0x62, 0x2D, 0x61, 0xE9, 0x2E
  * and it is neither the letter it would be in Latin-1 nor another stray
  * byte.  A glyph of the right shape that is no character (an overlong form,
  * a surrogate) is one such character too, and all of them are the same one
- * to Find.  The rows run where the engine reads UTF-8; where it reads bytes
- * the byte is already one unit for it and the rows say so by name. */
+ * to Find. */
 static void stray_byte_rows(void)
 {
- if (!engine_reads_chars())
- {
-  skip_row("a stray byte is one character", "an engine that reads UTF-8 characters here");
-  return;
- }
  expect(". finds e acute before a stray byte", ".", SW_REGEX, "\xC3\xA9\xE9", KIND_BOTH, 0, -1, 0, 1, 0, 2);
  expect("e acute ICASE finds E acute before a stray byte", "\xC3\xA9", 0, "\xC3\x89\xFF", KIND_BOTH,
         0, -1, 0, 1, 0, 2);
@@ -2324,23 +1308,32 @@ static void stray_byte_rows(void)
  expect("a bad glyph in the text finds another bad glyph", "\xED\xA0\x80", SW_CASE, "x\xC0\x80y", KIND_BOTH,
         0, -1, 0, 1, 1, 3);
  /* the backward search with an optional bracket over a stray byte reads the
-    row once, so the owner and the reference agree with glibc's own answer */
+    row once, so the owner and the reference agree */
  expect("backward [e acute]? over a stray byte", "[\xC3\xA9]?", FB_ROW_SW, (const char *)fb_row,
         WPE_ROW_ENDS_LINE, FB_ROW_FROM, FB_ROW_TO, BWD | AFT, 1, 9, 9);
  compare_case("[\xC3\xA9]?", FB_ROW_SW, fb_row, FB_ROW_LEN, WPE_ROW_ENDS_LINE, FB_ROW_FROM, FB_ROW_TO,
               BWD | AFT, -1);
+ window_rows();
 }
 
-/* Pinned rows of the differential: glibc's \B over plain ASCII disagrees
-   with itself, so the skip must be by that measure and not by the row's
-   bytes (a skip by bytes fails this row although the owner is right). */
-static void pinned_rows(void)
+/** window_rows - A backward search whose window starts inside the row gives
+ * the answer of the walk over the whole row, at every window width.
+ *
+ * The rows are Latin-1 bytes between letters, searched for `[\xE9]?` (an
+ * optional stray byte, which is an empty hit on every other character) with
+ * Case sensitive on and off, whole row and a scope that cuts it at every
+ * column; the owner is compared with the reference on each. */
+static void window_rows(void)
 {
- static const char row[] = " ..e";
+ static const unsigned char row[] = "ab\xE9" "cd\xE9\xE9" "ef\xC3\xA9" "gh\xE9" "ij_klmnop\xE9qrstuvw";
+ const int len = (int)sizeof row - 1;
+ int to, from, how;
 
- engine_quirk_rows();
- compare_case(".*\\B", SW_REGEX | SW_CASE, (const unsigned char *)row, (int)strlen(row),
-              KIND_BOTH, 0, (int)strlen(row), BWD, -1);
+ for (how = 0; how < 3; how++)
+  for (from = 0; from <= len; from += 3)
+   for (to = from; to <= len; to++)
+    compare_case("[\xE9]?", SW_REGEX | SW_CASE, row, len, KIND_BOTH, from, to,
+                 how == 0 ? BWD : (how == 1 ? (BWD | AFT) : AFT), -1);
 }
 
 /* ---- Case sensitive off: the owner's fold, on a row that holds a changer ---- */
@@ -2356,7 +1349,6 @@ static void pinned_rows(void)
 #define CF_CHANGER_COUNT_EXPECTED 88   /* the changers the table makes; pinned, never derived */
 #define CF_ROW_MAX 64
 #define CF_NAME_MAX 160
-#define CF_NOT_ASKED (-2)   /* a candidate a bytes engine holds no member for */
 
 static int cf_cand[CF_CAND_MAX];
 static int cf_fold[CF_CAND_MAX];
@@ -2682,10 +1674,9 @@ static void cf_length_changing_row(void);
  * Return: 1 yes, 0 no (the shape C rows are then skipped by name).
  *
  * The fold makes the two spellings of a letter one text, and the engine then
- * compares that text with itself.  An engine whose `(.)\1` fails on a repeated
- * accented letter (the C library of macOS was seen to fail every such row) fails
- * it with no fold at all, so the rows of shape C cannot say anything about the
- * owner there: the probe asks the engine without the fold and the log says so. */
+ * compares that text with itself.  The probe asks the engine without the
+ * fold first, so a row of shape C that the engine itself cannot answer is
+ * skipped by name and the log says so. */
 static int cf_backref_over_character(void)
 {
  static const char row[] = "\xC3\xA5\xC3\xA5";
@@ -2718,8 +1709,7 @@ static void cf_changer_rows(void)
   cf_row_d(c);
   cf_row_e(c);
   cf_row_g(c);
-  if (engine_reads_chars() && ESCAPE_REACHES_ENGINE && WPE_HAS_REGEX_GNU_ESCAPES)
-   cf_row_h(c);
+  cf_row_h(c);
   group_first = cf_group_start[i];
   for (k = group_first; k < cf_group_end[i]; k++)
   {
@@ -2727,12 +1717,9 @@ static void cf_changer_rows(void)
    if (d == c)
     continue;
    cf_row_b(c, d);
-   if (engine_reads_chars())
-   {
-    if (backref_ok)
-     cf_row_c(c, d);
-    cf_row_f(c, d);
-   }
+   if (backref_ok)
+    cf_row_c(c, d);
+   cf_row_f(c, d);
   }
  }
  checks++;
@@ -2813,8 +1800,6 @@ static int cf_group_holds(const int *on, int i, int negated)
  for (k = cf_group_start[i]; k < cf_group_end[i]; k++)
  {
   answer = on[cf_order_of[k]];
-  if (answer == CF_NOT_ASKED)
-   continue;
   if (answer == 1)
    any = 1;
   else
@@ -2837,18 +1822,13 @@ static void cf_bracket_rows_of(const char *bracket, const char *as_read)
 
  for (i = 0; i < cf_count; i++)
  {
-  on[i] = CF_NOT_ASKED;
-  if (cf_cand[i] >= 0x80 && !engine_reads_chars())
-   continue;
   on[i] = cf_hit_whole(as_read, SW_REGEX | SW_CASE, cf_cand[i]);
   if (on[i] < 0)
    broken = 1;
  }
  for (i = 0; i < cf_count; i++)
  {
-  if (cf_cand[i] >= 0x80 && !engine_reads_chars())
-   continue;
-  got = cf_hit_whole(bracket, SW_REGEX, cf_cand[i]);
+  got =cf_hit_whole(bracket, SW_REGEX, cf_cand[i]);
   want = broken ? -1 : cf_group_holds(on, i, negated);
   checks++;
   if (got != want)
@@ -2866,7 +1846,7 @@ static void cf_expect_find(const char *name, const char *text, unsigned sw, cons
                            int want_rc, int want_so, int want_eo);
 static void cf_bracket_limit_rows(void);
 static void cf_class_rows(void);
-static void cf_member_rows(void);
+static void cf_no_limit_rows(void);
 
 /** The brackets of the brute force: what a user types, and the same as it is
  * read with Case sensitive off (each case class stands for both). */
@@ -2900,19 +1880,16 @@ static void cf_bracket_rows(void)
   cf_bracket_rows_of(cf_brackets[k].typed, cf_brackets[k].as_read);
  cf_bracket_limit_rows();
  cf_class_rows();
- cf_member_rows();
+ cf_no_limit_rows();
 }
 
-/** cf_bracket_limit_rows - `[[:upper:]]` is a bad expression on no engine and
- * the letters of most texts are found: q, Q and a grave a, and no digit.  In
- * a build whose engine refuses a bracket of more than a thousand items the
- * rows are what a user of that system sees. */
+/** cf_bracket_limit_rows - `[[:upper:]]` is a good expression and the letters
+ * of most texts are found: q, Q and a grave a, and no digit. */
 static void cf_bracket_limit_rows(void)
 {
  cf_expect_find("limit: [[:upper:]] compiles and finds q", "[[:upper:]]", SW_REGEX, "q", 1, 0, 1);
  cf_expect_find("limit: [[:upper:]] finds Q", "[[:upper:]]", SW_REGEX, "Q", 1, 0, 1);
- if (engine_reads_chars())
-  cf_expect_find("limit: [[:upper:]] finds a grave a", "[[:upper:]]", SW_REGEX, "\xC3\xA0", 1, 0, 2);
+ cf_expect_find("limit: [[:upper:]] finds a grave a", "[[:upper:]]", SW_REGEX, "\xC3\xA0", 1, 0, 2);
  cf_expect_find("limit: [[:upper:]] finds no digit", "[[:upper:]]", SW_REGEX, "7", 0, 0, 0);
 }
 
@@ -2951,8 +1928,6 @@ static void cf_class_rows(void)
  static const int partnerless[] = { 0x0138, 0x1D400, 0x00AA, 0x4E2D };
  int k;
 
- if (!engine_reads_chars())
-  return;
  cf_expect_find("class: [[:upper:]] on U+023A", "[[:upper:]]", SW_REGEX, "\xC8\xBA", 1, 0, 2);
  cf_expect_find("class: [[:upper:]] on U+2C65", "[[:upper:]]", SW_REGEX, "\xE2\xB1\xA5", 1, 0, 3);
  cf_expect_find("class: [^[:upper:]] on U+023A", "[^[:upper:]]", SW_REGEX, "\xC8\xBA", 0, 0, 0);
@@ -2966,132 +1941,41 @@ static void cf_class_rows(void)
  }
 }
 
-/** cf_members - How many members the text @s holds, a character or a class
- * (`[:upper:]`) being one each.  The brackets around them count too, in the
- * typed text and in the engine's alike, so the two counts compare. */
-static int cf_members(const char *s)
+/** cf_no_limit_rows - A bracket has no size limit: `[A-Z]` with Case sensitive
+ * off adds the folds of its twenty-six letters and nothing is refused, and
+ * the engine text of `[[:upper:]]` is one length in every locale (the
+ * first pass says it, the others must say the same). */
+static void cf_no_limit_rows(void)
 {
- const char *p = s;
- int n = 0;
+ static size_t first_length;
+ const char *pattern = wpe_rowfind_engine_pattern(fd_for("[A-Z]", SW_REGEX));
 
- while (*p != '\0')
- {
-  if (p[0] == '[' && p[1] == ':')
-  {
-   p += 2;
-   while (*p != '\0' && !(p[0] == ':' && p[1] == ']'))
-    p++;
-   p += (*p == '\0') ? 0 : 2;
-   n++;
-  }
-  else
-  {
-   if (((unsigned char)*p & 0xC0) != 0x80)
-    n++;
-   p++;
-  }
- }
- return(n);
-}
-
-/** cf_member_rows - The owner never lists more than the budget: the engine's
- * text of each bracket of the brute force holds at most what was typed, one
- * class and WPE_ROWFIND_BRACKET_LISTED_MAX members.  The least engine the
- * owner works on takes that many, so no system halves a list or drops a
- * member.  The count for `[[:upper:]]` and `[A-Z]` is printed. */
-static void cf_member_rows(void)
-{
- int k, got, bound;
- const char *pattern;
- char name[CF_NAME_MAX];
-
- for (k = 0; k < CF_BRACKET_COUNT; k++)
- {
-  pattern = wpe_rowfind_engine_pattern(fd_for(cf_brackets[k].typed, SW_REGEX));
-  checks++;
-  bound = cf_members(cf_brackets[k].typed) + 1 + WPE_ROWFIND_BRACKET_LISTED_MAX;
-  got = (pattern != NULL) ? cf_members(pattern) : -1;
-  if (pattern == NULL && cf_hit_whole(cf_brackets[k].typed, SW_REGEX | SW_CASE, 'a') == -1)
-   continue;   /* the engine refuses the bracket as typed, in this locale's order */
-  if (got < 0 || got > bound)
-  {
-   snprintf(name, sizeof name, "casefold members: engine text of %s holds %d, at most %d",
-            cf_brackets[k].typed, got, bound);
-   fail(name);
-  }
-  if (strcmp(cf_brackets[k].typed, "[[:upper:]]") == 0 || strcmp(cf_brackets[k].typed, "[A-Z]") == 0)
-   printf("casefold [%s]: engine text of %s holds %d members (typed %d, budget %d)\n", pass_name,
-          cf_brackets[k].typed, got, cf_members(cf_brackets[k].typed),
-          WPE_ROWFIND_BRACKET_LISTED_MAX);
- }
-}
-
-#ifdef WPE_ROWFIND_TEST_BUDGET_ROWS
-#define CF_BUDGET_SENTENCE "a [...] has too many letters to fold: turn Case sensitive on"
-#define CF_SENTENCE_COLUMNS 70
-
-/** cf_budget_expect_refused - A regular expression that needs more folds than
- * the budget is refused with the sentence, not compiled, and the refusal is
- * the same when the same text is asked again (Change All asks once per row). */
-static void cf_budget_expect_refused(const char *text)
-{
- unsigned char row[] = "q";
- int so, eo, rc, again;
- const char *said;
- char name[CF_NAME_MAX], first[CF_NAME_MAX];
-
- rc = cf_search(text, SW_REGEX, row, 1, 0, 0, &so, &eo);
- said = wpe_rowfind_error();
- snprintf(name, sizeof name, "budget: %s is refused (rc %d)", text, rc);
+ cf_expect_find("no limit: [A-Z] finds Q", "[A-Z]", SW_REGEX, "Q", 1, 0, 1);
+ cf_expect_find("no limit: [A-Z] finds the Kelvin sign", "[A-Z]", SW_REGEX, "\xE2\x84\xAA", 1, 0, 3);
+ cf_expect_find("no limit: [A-Z] finds a small k", "[A-Z]", SW_REGEX, "k", 1, 0, 1);
  checks++;
- if (rc != -1 || said == NULL || strcmp(said, CF_BUDGET_SENTENCE) != 0)
-  fail(name);
- snprintf(first, sizeof first, "%s", said != NULL ? said : "");
- checks++;
- if (said != NULL && strlen(said) >= CF_SENTENCE_COLUMNS)
-  fail("budget: the sentence is not under 70 columns");
- again = cf_search(text, SW_REGEX, row, 1, 0, 0, &so, &eo);
- said = wpe_rowfind_error();
- checks++;
- if (again != -1 || said == NULL || strcmp(said, first) != 0)
-  fail("budget: the refusal is not kept for the next row");
-}
-
-/** cf_budget_rows - The refusal of a bracket that needs more folds than the
- * budget (16 in this build): `[A-Z]` needs 26 with Case sensitive off and is
- * refused; `[K-M]` needs 3 and finds k and the Kelvin sign; with Case
- * sensitive on, or for a plain text, nothing is added and nothing is refused;
- * a text that follows a refused one is searched as usual. */
-static void cf_budget_rows(void)
-{
- cf_budget_expect_refused("[A-Z]");
- cf_budget_expect_refused("x[^A-Z]y");
- cf_expect_find("budget: [K-M] finds k", "[K-M]", SW_REGEX, "k", 1, 0, 1);
- if (engine_reads_chars())
-  cf_expect_find("budget: [K-M] finds the Kelvin sign", "[K-M]", SW_REGEX, "\xE2\x84\xAA", 1, 0, 3);
- cf_expect_find("budget: [A-Z] with Case sensitive on is not refused", "[A-Z]", SW_REGEX | SW_CASE, "Q", 1, 0, 1);
- cf_expect_find("budget: a plain text is not refused", "[A-Z]", 0, "a[a-z]", 1, 1, 6);
-}
-
-/** cf_budget_pass - The budget rows under @locale. */
-static void cf_budget_pass(const char *locale)
-{
- pass_name = locale;
- if (setlocale(LC_ALL, locale) == NULL)
+ if (pattern == NULL)
  {
-  printf("skip: locale %s is not installed\n", locale);
+  fail("no limit: the owner has no engine text for [A-Z] with Case sensitive off");
   return;
  }
- wpe_rowfind_release();
- cf_budget_rows();
- wpe_rowfind_release();
-}
-#endif
+ if (first_length == 0)
+  first_length = strlen(pattern);
+ checks++;
+ if (strlen(pattern) != first_length)
+ {
+  char msg[CF_NAME_MAX];
 
-/** cf_collation_pass - The bracket rows under en_US.UTF-8, where glibc reads
- * a range in collation order and `[A-Z]` holds hundreds of accented capitals
- * whose folds the owner then adds.  The passes of C, C.UTF-8 and
- * en_US.iso885915 never show that list. */
+  snprintf(msg, sizeof msg, "the engine text of [A-Z] with Case sensitive off is %zu bytes here and %zu in the first pass",
+           strlen(pattern), first_length);
+  fail(msg);
+ }
+}
+
+/** cf_collation_pass - The bracket rows under en_US.UTF-8, where glibc's own
+ * regex read a range in collation order and `[A-Z]` held hundreds of
+ * accented capitals.  The range is by code point in every locale now, and
+ * the pass proves it is. */
 static void cf_collation_pass(void)
 {
  pass_name = "en_US.UTF-8";
@@ -3106,26 +1990,12 @@ static void cf_collation_pass(void)
  wpe_rowfind_release();
 }
 
-/** cf_ctype_is_c_utf8 - Does the engine run under C.UTF-8's ctype and order? */
-static int cf_ctype_is_c_utf8(void)
-{
- const char *loc = setlocale(LC_CTYPE, NULL);
-
- return(engine_reads_chars() && (strcmp(pass_name, "C.UTF-8") == 0 ||
-                                 (loc != NULL && strcmp(loc, "C") == 0 && OWNER_HAS_UTF8_CTYPE)));
-}
-
 /** cf_pinned_rows - The answers a user reads off, each one by name. */
 static void cf_pinned_rows(void)
 {
- if (WPE_HAS_REGEX_GNU_ESCAPES && WPE_ROWFIND_BOUNDARY_SAFE)
- {
-  cf_expect_find("\\W on a finds nothing", "\\W", SW_REGEX, "a", 0, 0, 0);
-  cf_expect_find("\\w finds A", "\\w", SW_REGEX, "A", 1, 0, 1);
-  cf_expect_find("doubled word with a capital", "(\\w+) \\1", SW_REGEX, "The the", 1, 0, 7);
- }
- if (!engine_reads_chars())
-  return;
+ cf_expect_find("\\W on a finds nothing", "\\W", SW_REGEX, "a", 0, 0, 0);
+ cf_expect_find("\\w finds A", "\\w", SW_REGEX, "A", 1, 0, 1);
+ cf_expect_find("doubled word with a capital", "(\\w+) \\1", SW_REGEX, "The the", 1, 0, 7);
  cf_expect_find("long s finds s", "\xC5\xBF", 0, "s", 1, 0, 1);
  cf_expect_find("s finds long s", "s", 0, "\xC5\xBF", 1, 0, 2);
  cf_expect_find("dotless i finds I", "\xC4\xB1", 0, "I", 1, 0, 1);
@@ -3143,33 +2013,36 @@ static void cf_pinned_rows(void)
  cf_expect_find("a stroke capital, found by its small form", "\xE2\xB1\xA5", 0, "\xC8\xBA", 1, 0, 2);
  cf_expect_find("[[:upper:]] on a letter with no case", "[[:upper:]]", SW_REGEX, "\xE4\xB8\x80", 0, 0, 0);
  cf_expect_find("[[:upper:]] finds a small letter", "[[:upper:]]", SW_REGEX, "q", 1, 0, 1);
- if (cf_ctype_is_c_utf8())
- {
-  cf_expect_find("[Z-a] compiles and holds _", "[Z-a]", SW_REGEX, "_", 1, 0, 1);
-  cf_expect_find("[A-z] holds _", "[A-z]", SW_REGEX, "_", 1, 0, 1);
- }
+ cf_expect_find("[Z-a] holds _", "[Z-a]", SW_REGEX, "_", 1, 0, 1);
+ cf_expect_find("[A-z] holds _", "[A-z]", SW_REGEX, "_", 1, 0, 1);
+ /* a hit never starts inside a character the owner rewrote */
+ cf_expect_find("[^ ] goes on past a capital sharp s", "[^ ]", SW_REGEX, "\xE1\xBA\x9E abc", 1, 0, 3);
+ cf_expect_find("[^ ] goes on past the Ohm sign", "[^ ]", SW_REGEX, "\xE2\x84\xA6 abc", 1, 0, 3);
+ cf_expect_find(". takes A stroke whole", ".", SW_REGEX, "\xC8\xBA a", 1, 0, 2);
+ cf_expect_find("[^ ] after E acute, a fold that keeps its length", "[^ ]", SW_REGEX,
+                "\xC3\x89 abc", 1, 0, 2);
 }
 
-/** cf_bytes_engine_rows - What a bytes engine used to do with the pairs of an
- * 8-bit ctype (Latin-9 folds A6 to A8, B4 to B8 and BC to BD, which are
- * continuation bytes of different characters), and what it does now: nothing
- * of the sort, and a match inside a folded character is no hit. */
-static void cf_bytes_engine_rows(void)
+/** cf_titlecase_rows - The titlecase letters (U+01C5 and three more) are in
+ * neither case class with Case sensitive on, and with it off the row holds
+ * their fold, a small letter, so both classes find them.  The wanted answer
+ * is the owner's own with Case sensitive on, never a literal: the class is
+ * the library's and the row says what it does with the letter itself. */
+static void cf_titlecase_rows(void)
 {
- if (engine_reads_chars())
-  return;
- cf_expect_find("bytes: ae finds no egrave", "\xC3\xA6", 0, "\xC3\xA8", 0, 0, 0);
- cf_expect_find("bytes: acute accent finds no cedilla", "\xC2\xB4", 0, "\xC2\xB8", 0, 0, 0);
- cf_expect_find("bytes: one quarter finds no one half", "\xC2\xBC", 0, "\xC2\xBD", 0, 0, 0);
- cf_expect_find("bytes: ASCII folds", "IF", 0, "if", 1, 0, 2);
- cf_expect_find("bytes: .x on A stroke x finds nothing", ".x", SW_REGEX, "\xC8\xBA" "x", 0, 0, 0);
- /* an answer inside a folded character is no hit and the row goes on: the
-    rest of the row is searched, as it is on a row whose folds keep their length */
- cf_expect_find("bytes: [^ ] goes on past a capital sharp s", "[^ ]", SW_REGEX, "\xE1\xBA\x9E abc", 1, 4, 5);
- cf_expect_find("bytes: [^ ] goes on past the Ohm sign", "[^ ]", SW_REGEX, "\xE2\x84\xA6 abc", 1, 4, 5);
- cf_expect_find("bytes: . goes on past A stroke", ".", SW_REGEX, "\xC8\xBA a", 1, 2, 3);
- cf_expect_find("bytes: [^ ] goes on past E acute, a fold that keeps its length", "[^ ]", SW_REGEX,
-                "\xC3\x89 abc", 1, 3, 4);
+ static const char dz[] = "\xC7\x85";
+ int on_upper = cf_hit_whole("[[:upper:]]", SW_REGEX | SW_CASE, 0x1C5);
+ int on_lower = cf_hit_whole("[[:lower:]]", SW_REGEX | SW_CASE, 0x1C5);
+
+ checks += 2;
+ if (on_upper != 0 || on_lower != 0)
+  fail("titlecase: U+01C5 is in a case class with Case sensitive on");
+ cf_expect_find("titlecase: [[:upper:]] finds U+01C5 with Case sensitive off", "[[:upper:]]", SW_REGEX,
+                dz, 1, 0, 2);
+ cf_expect_find("titlecase: [[:lower:]] finds U+01C5 with Case sensitive off", "[[:lower:]]", SW_REGEX,
+                dz, 1, 0, 2);
+ cf_expect_find("titlecase: [^[:upper:]] leaves U+01C5 out with Case sensitive off", "[^[:upper:]]",
+                SW_REGEX, dz, 0, 0, 0);
 }
 
 /** cf_stale_text_rows - One row searched with Case sensitive on, off and on
@@ -3206,9 +2079,6 @@ static void cf_pattern_rows(void)
  {
   const char *got;
 
-  if (rows[k].text[0] == '\\' && rows[k].text[1] == 'b' &&
-      !(WPE_ROWFIND_BOUNDARY_SAFE && WPE_ROWFIND_BOUND_ESCAPES_OK))
-   continue;
   got = wpe_rowfind_engine_pattern(fd_for(rows[k].text, rows[k].sw));
   checks++;
   if (got == NULL || strcmp(got, rows[k].want) != 0)
@@ -3228,7 +2098,7 @@ static void casefold_rows(void)
  cf_pattern_rows();
  cf_pinned_rows();
  cf_stale_text_rows();
- cf_bytes_engine_rows();
+ cf_titlecase_rows();
  cf_table_rows();
  cf_changer_rows();
  cf_bracket_rows();
@@ -3600,8 +2470,8 @@ static int perf_wanted(void)
 {
  const char *e = getenv("ROWFIND_NO_PERF");
 
-#if defined(__SANITIZE_ADDRESS__) || defined(WPE_ROWFIND_MOCK_ILLSEQ) || defined(WPE_ROWFIND_MOCK_BADENGINE)
- return(0);   /* the mock engine reads each row to check it, which is no speed to bound */
+#if defined(__SANITIZE_ADDRESS__) || defined(WPE_ROWFIND_TEST_UTFCHECK)
+ return(0);   /* a sanitizer, or an engine that checks every text again, is no speed to bound */
 #endif
  return(!(e != NULL && e[0] == '1'));
 }
@@ -3812,6 +2682,738 @@ static void perf_forward_rows(void)
  perf_forward_one(0, 2, "fold, columns moved");
 }
 
+/* ---- the dialect, through the owner ---- */
+
+/** expect_said - A Find text the owner refuses with the sentence @sentence,
+ * which is under the columns every sentence keeps. */
+static void expect_said(const char *name, const char *text, unsigned sw, const char *sentence)
+{
+ int rc = run(text, sw, "ab", KIND_BOTH, 0, -1, 0, NULL, NULL);
+
+ expect_sentence_refused(name, text, "ab", 2, rc, sentence);
+ checks++;
+ if (strlen(sentence) >= WPE_DIALECT_SENTENCE_COLUMNS)
+  fail("a sentence is not under 70 columns");
+}
+
+/** expect_words - A Find text PCRE2 itself refuses: Find says its words, which
+ * hold @fragment, stay under 70 columns and name only what was typed (no
+ * offset into the text the owner wrote). */
+static void expect_words(const char *name, const char *text, const char *fragment)
+{
+ int rc = run(text, SW_REGEX | SW_CASE, "ab", KIND_BOTH, 0, -1, 0, NULL, NULL);
+ const char *err = wpe_rowfind_error();
+ char msg[400];
+
+ checks++;
+ if (rc != -1 || err == NULL || strstr(err, fragment) == NULL || strlen(err) >= WPE_DIALECT_SENTENCE_COLUMNS ||
+     strstr(err, "offset") != NULL)
+ {
+  snprintf(msg, sizeof msg, "engine words %s: Find \"%s\": rc %d, error \"%s\", want -1 and \"%s\"", name,
+           text, rc, err != NULL ? err : "(none)", fragment);
+  fail(msg);
+ }
+}
+
+/** reads - Does the expression @text hold the whole of the one character
+ * @row (@want 1 or 0), with Case sensitive on? */
+static void reads(const char *name, const char *text, const char *row, int want)
+{
+ int len = (int)strlen(row);
+
+ expect(name, text, SW_REGEX | SW_CASE, row, KIND_BOTH, 0, -1, 0, want, 0, want ? len : 0);
+}
+
+/** reading_rows - What a bracket holds, by name: a hyphen after a range is a
+ * hyphen, a leading `]` or `^` or `[` is a member, an equivalence class or a
+ * collating symbol of one character is that character, and a range is by
+ * code point.  Case sensitive on, so each row names one answer. */
+static void reading_rows(void)
+{
+ reads("[a-c-e] holds b", "[a-c-e]", "b", 1);
+ reads("[a-c-e] holds a hyphen", "[a-c-e]", "-", 1);
+ reads("[a-c-e] holds e", "[a-c-e]", "e", 1);
+ reads("[a-c-e] holds no d", "[a-c-e]", "d", 0);
+ reads("[--/] holds a dot", "[--/]", ".", 1);
+ reads("[--/] holds a slash", "[--/]", "/", 1);
+ reads("[--/] holds no comma", "[--/]", ",", 0);
+ reads("[]-a] holds a caret", "[]-a]", "^", 1);
+ reads("[]-a] holds no b", "[]-a]", "b", 0);
+ reads("[^-a] holds b", "[^-a]", "b", 1);
+ reads("[^-a] holds no hyphen", "[^-a]", "-", 0);
+ reads("[a-fc-z] holds y", "[a-fc-z]", "y", 1);
+ reads("[a-fc-z] holds no capital", "[a-fc-z]", "A", 0);
+ reads("[-^] holds a caret", "[-^]", "^", 1);
+ reads("[-^] holds a hyphen", "[-^]", "-", 1);
+ reads("[-^] holds no a", "[-^]", "a", 0);
+ reads("[[^] holds an open bracket", "[[^]", "[", 1);
+ reads("[[^] holds a caret", "[[^]", "^", 1);
+ reads("[[^] holds no a", "[[^]", "a", 0);
+ reads("[-[^] holds an open bracket", "[-[^]", "[", 1);
+ reads("[stray range] holds a stray byte inside", "[\xE0-\xFF]", "\xF0", 1);
+ reads("[stray range] holds its last end", "[\xE0-\xFF]", "\xFF", 1);
+ reads("[stray range] holds no byte below", "[\xE0-\xFF]", "\xDF", 0);
+ expect_words("a range out of order", "[z-a]", "range out of order");
+ reads("[[=e=]] finds e", "[[=e=]]", "e", 1);
+ reads("[[=e=]] does not find e acute", "[[=e=]]", "\xC3\xA9", 0);
+ reads("[[.-.]a] finds a hyphen", "[[.-.]a]", "-", 1);
+ reads("[[.a.]-c] finds b", "[[.a.]-c]", "b", 1);
+ expect("[[=K=]] finds k with Case sensitive off", "[[=K=]]", SW_REGEX, "k", KIND_BOTH, 0, -1, 0, 1, 0, 1);
+ expect_said("[[.ch.]] is refused", "[[.ch.]]", SW_REGEX | SW_CASE, WPE_DIALECT_S2);
+ expect_said("[[=ab=]] is refused", "[[=ab=]]", SW_REGEX | SW_CASE, WPE_DIALECT_S2);
+ expect_said("[[=e=]-f] is refused", "[[=e=]-f]", SW_REGEX | SW_CASE, WPE_DIALECT_S2B);
+ expect_said("[[:alpha:]-z] is refused", "[[:alpha:]-z]", SW_REGEX | SW_CASE, WPE_DIALECT_S2B);
+}
+
+/** model_in_group - Is the character @cp, or a character that folds to the
+ * same letter, in [@lo, @hi]?  The fold group is asked of the fold table
+ * and the ASCII capitals, the way a user thinks of "the same letter". */
+static int model_in_group(int lo, int hi, int cp)
+{
+ int image = wpe_rowfind_fold(cp), k;
+
+ if ((cp >= lo && cp <= hi) || (image >= lo && image <= hi))
+  return(1);
+ for (k = 'A'; k <= 'Z'; k++)
+  if (wpe_rowfind_fold(k) == image && k >= lo && k <= hi)
+   return(1);
+ for (k = 0; k < (int)WPE_ROWFIND_FOLD_TABLE_SIZE; k++)
+ {
+  int c = (int)wpe_rowfind_fold_table[k].cp;
+
+  if (wpe_rowfind_fold(c) == image && c >= lo && c <= hi)
+   return(1);
+ }
+ return(0);
+}
+
+/** model_range - What the range [@lo, @hi] holds of @cp, by number: with Case
+ * sensitive on the character is in it or not, with it off any spelling of its
+ * letter is; a negated bracket answers the other way round. */
+static int model_range(int lo, int hi, int negated, int cp, int case_on)
+{
+ int in = case_on ? (cp >= lo && cp <= hi) : model_in_group(lo, hi, cp);
+
+ return(negated ? !in : in);
+}
+
+/** typed_range - The bracket a user types for [@lo, @hi], @negated or not. */
+static void typed_range(char *out, int lo, int hi, int negated)
+{
+ unsigned char a[E_UTF8_MAX_BYTES], b[E_UTF8_MAX_BYTES];
+ int n = e_utf8_encode(lo, a), m = e_utf8_encode(hi, b);
+
+ *out++ = '[';
+ if (negated)
+  *out++ = '^';
+ memcpy(out, a, (size_t)n);
+ out += n;
+ *out++ = '-';
+ memcpy(out, b, (size_t)m);
+ out += m;
+ *out++ = ']';
+ *out = '\0';
+}
+
+/** range_rows - A range is the characters between its two ends by number,
+ * in every locale and on every C library: against a model that compares the
+ * numbers, for the ranges users type (Cyrillic, Latin-1, ASCII, Hangul, the
+ * CJK block, Greek), negated or not, Case sensitive on and off. */
+static void range_rows(void)
+{
+ static const int ends[][2] = {
+  { 0x430, 0x44F }, { 0x410, 0x42F }, { 0xE0, 0xFF }, { 'a', 'z' }, { ' ', '~' },
+  { 0xAC00, 0xD7A3 }, { 0x4E00, 0x9FA5 }, { 0x370, 0x3FF }
+ };
+ static const int fixed[] = { 'a', 'Z', 'z', 0xE1, 0x411, 0x431, 0x44F, 0x451, 0x4E2D, 0x4E00, 0x9FA5,
+                              0xAC00, 0xD7A3, 0x3B1 };
+ char bracket[40], name[CF_NAME_MAX];
+ int r, neg, on, k, cps[5 + (int)(sizeof fixed / sizeof fixed[0])], count, want, got;
+
+ for (r = 0; r < (int)(sizeof ends / sizeof ends[0]); r++)
+ {
+  count = 0;
+  cps[count++] = ends[r][0] - 1;
+  cps[count++] = ends[r][0];
+  cps[count++] = (ends[r][0] + ends[r][1]) / 2;
+  cps[count++] = ends[r][1];
+  cps[count++] = ends[r][1] + 1;
+  for (k = 0; k < (int)(sizeof fixed / sizeof fixed[0]); k++)
+   cps[count++] = fixed[k];
+  for (neg = 0; neg < 2; neg++)
+   for (on = 0; on < 2; on++)
+   {
+    typed_range(bracket, ends[r][0], ends[r][1], neg);
+    for (k = 0; k < count; k++)
+    {
+     want = model_range(ends[r][0], ends[r][1], neg, cps[k], on);
+     got = cf_hit_whole(bracket, SW_REGEX | (on ? SW_CASE : 0), cps[k]);
+     checks++;
+     if (got != want)
+     {
+      snprintf(name, sizeof name, "range %s on U+%04X, Case sensitive %s: got %d, want %d", bracket,
+               cps[k], on ? "on" : "off", got, want);
+      fail(name);
+     }
+    }
+   }
+ }
+}
+
+/** escape_rows - `\d \D \t \x{..}` mean the same on every system and are
+ * folded with the rest of the text: `\x{41}` finds "a" when case does not
+ * matter, because the character is written before the fold. */
+static void escape_rows(void)
+{
+ expect("d+ finds the digits", "\\d+", SW_REGEX | SW_CASE, "ab42c", KIND_BOTH, 0, -1, 0, 1, 2, 4);
+ expect("d+ finds the digits, Case sensitive off", "\\d+", SW_REGEX, "ab42c", KIND_BOTH, 0, -1, 0, 1, 2, 4);
+ expect("d is not the letter d", "\\d", SW_REGEX | SW_CASE, "abcd", KIND_BOTH, 0, -1, 0, 0, 0, 0);
+ expect("d does not find an Arabic digit", "\\d+", SW_REGEX | SW_CASE, "\xD9\xA3", KIND_BOTH, 0, -1, 0, 0, 0, 0);
+ expect("D finds what is no digit", "\\D", SW_REGEX | SW_CASE, "5x", KIND_BOTH, 0, -1, 0, 1, 1, 2);
+ expect("t is a tab", "\\t", SW_REGEX | SW_CASE, "a\tb", KIND_BOTH, 0, -1, 0, 1, 1, 2);
+ expect("x{41} is A", "\\x{41}", SW_REGEX | SW_CASE, "xA", KIND_BOTH, 0, -1, 0, 1, 1, 2);
+ expect("x{41} is no a with Case sensitive on", "\\x{41}", SW_REGEX | SW_CASE, "a", KIND_BOTH, 0, -1, 0, 0, 0, 0);
+ expect("x{41} finds a with Case sensitive off", "\\x{41}", SW_REGEX, "a", KIND_BOTH, 0, -1, 0, 1, 0, 1);
+ expect("x{130} finds i with Case sensitive off", "\\x{130}", SW_REGEX, "i", KIND_BOTH, 0, -1, 0, 1, 0, 1);
+ expect("x{212A} finds k with Case sensitive off", "\\x{212A}", SW_REGEX, "k", KIND_BOTH, 0, -1, 0, 1, 0, 1);
+ expect("K finds k with Case sensitive off", "\\K", SW_REGEX, "k", KIND_BOTH, 0, -1, 0, 1, 0, 1);
+ expect("x{2A} is a star, not a repeat", "a\\x{2A}b", SW_REGEX | SW_CASE, "xa*b", KIND_BOTH, 0, -1, 0, 1, 1, 4);
+ expect_said("x41 needs braces", "\\x41", SW_REGEX | SW_CASE, WPE_DIALECT_S8);
+ expect_said("x{} needs digits", "\\x{}", SW_REGEX | SW_CASE, WPE_DIALECT_S8);
+ expect_said("x{D800} is no character", "\\x{D800}", SW_REGEX | SW_CASE, WPE_DIALECT_S9);
+ expect_said("x{110000} is no character", "\\x{110000}", SW_REGEX | SW_CASE, WPE_DIALECT_S9);
+ expect_said("(?i) names Case sensitive", "(?i)a", SW_REGEX | SW_CASE, WPE_DIALECT_S10);
+ expect_said("(?-i) names Case sensitive", "(?-i)a", SW_REGEX | SW_CASE, WPE_DIALECT_S10);
+ expect_said("(?: is not a group", "(?:a)", SW_REGEX | SW_CASE, WPE_DIALECT_S11);
+}
+
+/** refusal_rows - What the editor refuses, each with its sentence: a back-
+ * reference to a group that is not closed before it, a repeat with nothing to
+ * repeat, a bad interval, a class name that is none of the twelve. */
+static void refusal_rows(void)
+{
+ expect_said("back-reference to another branch", "(a)|b\\1", SW_REGEX | SW_CASE, WPE_DIALECT_S6);
+ expect_said("back-reference inside its group", "(a\\1)", SW_REGEX | SW_CASE, WPE_DIALECT_S6);
+ expect_said("back-reference before its group", "\\1(a)", SW_REGEX | SW_CASE, WPE_DIALECT_S6);
+ expect("a group of another branch that closed is allowed", "(a|(b))\\2", SW_REGEX | SW_CASE, "bb", KIND_BOTH,
+        0, -1, 0, 1, 0, 2);
+ expect_said("a repeat with nothing before it", "*a", SW_REGEX | SW_CASE, WPE_DIALECT_S3);
+ expect_said("a repeat after a bar", "a|*b", SW_REGEX | SW_CASE, WPE_DIALECT_S3);
+ expect_said("an interval without its brace", "a{1", SW_REGEX | SW_CASE, WPE_DIALECT_S4);
+ expect_said("an interval that is no number", "a{x}", SW_REGEX | SW_CASE, WPE_DIALECT_S5);
+ expect_said("an interval past 32767", "a{40000}", SW_REGEX | SW_CASE, WPE_DIALECT_S5);
+ expect_said("an interval upside down", "a{2,1}", SW_REGEX | SW_CASE, WPE_DIALECT_S5);
+ expect("a{,} is a*", "a{,}", SW_REGEX | SW_CASE, "aaa", KIND_BOTH, 0, -1, 0, 1, 0, 3);
+ expect("a{,2} is at most two", "a{,2}", SW_REGEX | SW_CASE, "aaa", KIND_BOTH, 0, -1, 0, 1, 0, 2);
+ expect_said("a class name that is none", "[[:word:]]", SW_REGEX | SW_CASE, WPE_DIALECT_S7);
+ expect_said("a negated class name", "[[:^alpha:]]", SW_REGEX | SW_CASE, WPE_DIALECT_S7);
+ expect("a doubled repeat repeats the repeat", "a+?", SW_REGEX | SW_CASE, "aa", KIND_BOTH, 0, -1, 0, 1, 0, 2);
+ expect("a plus after a star is not possessive", "a*+", SW_REGEX | SW_CASE, "aa", KIND_BOTH, 0, -1, 0, 1, 0, 2);
+}
+
+/** engine_words_rows - The six refusals that are PCRE2's own: the text the
+ * owner writes for it keeps what is wrong, and the words say what. */
+static void engine_words_rows(void)
+{
+ expect_words("a bracket never closed", "[a", "missing terminating ]");
+ expect_words("a group never closed", "(a", "missing closing parenthesis");
+ expect_words("a backslash at the end", "ab\\", "\\ at end of pattern");
+ expect_words("a text too large", "(abc){32767}", "too large");
+}
+
+/** word_edge_rows - Back-references and word edges with nothing forced on
+ * any system: the same hits everywhere. */
+static void word_edge_rows(void)
+{
+ expect("(a)(b)\\2", "(a)(b)\\2", SW_REGEX | SW_CASE, "abb", KIND_BOTH, 0, -1, 0, 1, 0, 3);
+ expect("(\\w+) \\1", "(\\w+) \\1", SW_REGEX | SW_CASE, "say the the end", KIND_BOTH, 0, -1, 0, 1, 4, 11);
+ expect("\\Wx", "\\Wx", SW_REGEX | SW_CASE, "ab x", KIND_BOTH, 0, -1, 0, 1, 2, 4);
+ expect("\\bfoo\\b", "\\bfoo\\b", SW_REGEX | SW_CASE, "a foo b", KIND_BOTH, 0, -1, 0, 1, 2, 5);
+ expect("\\bfoo\\b inside a word", "\\bfoo\\b", SW_REGEX | SW_CASE, "afoob", KIND_BOTH, 0, -1, 0, 0, 0, 0);
+ expect("\\B(a|b)b over a two-byte letter", "\\B(a|b)b", SW_REGEX | SW_CASE, "\x20\xC3\x83" "bb", KIND_BOTH,
+        0, -1, 0, 1, 3, 5);
+ expect("\\B(a|b)[ab] over a two-byte letter, backward", "\\B(a|b)[ab]", SW_REGEX | SW_CASE,
+        "\x20\xC3\x83" "bb", KIND_BOTH, 0, -1, BWD, 1, 3, 5);
+ expect("\\s and \\S", "\\s\\S", SW_REGEX | SW_CASE, "a  b", KIND_BOTH, 0, -1, 0, 1, 2, 4);
+ expect("a word edge in brackets", "[[:<:]]fo+[[:>:]]", SW_REGEX | SW_CASE, "x foo", KIND_BOTH, 0, -1, 0, 1, 2, 5);
+ expect("the start of the text, `\\`", "\\`a", SW_REGEX | SW_CASE, "aa", KIND_BOTH, 0, -1, 0, 1, 0, 1);
+ expect("the end of the text, `\\'`", "a\\'", SW_REGEX | SW_CASE, "aa", KIND_BOTH, 0, -1, 0, 1, 1, 2);
+ expect("the first alternative that matches is taken", "foo|foobar", SW_REGEX | SW_CASE, "foobar", KIND_BOTH,
+        0, -1, 0, 1, 0, 3);
+}
+
+/* Whether the owner writes a bracket that mixes characters up to U+00FF with
+   characters from U+8000 up as two (a library older than 10.48, or the
+   build that forces it). */
+#if defined(WPE_ROWFIND_TEST_FORCE_SPLIT) || PCRE2_MAJOR < 10 || (PCRE2_MAJOR == 10 && PCRE2_MINOR < 48)
+#define TEST_SPLITS_WIDE_BRACKETS 1
+#else
+#define TEST_SPLITS_WIDE_BRACKETS 0
+#endif
+
+/** pcre2_text_row - The text PCRE2 is given for @text is @split when the owner
+ * splits wide brackets here and @whole when it does not. */
+static void pcre2_text_row(const char *name, const char *text, const char *split, const char *whole)
+{
+ const char *got = wpe_rowfind_test_pcre2_text(fd_for(text, SW_REGEX | SW_CASE));
+ const char *want = TEST_SPLITS_WIDE_BRACKETS ? split : whole;
+ char msg[400];
+
+ checks++;
+ if (got == NULL || strcmp(got, want) != 0)
+ {
+  snprintf(msg, sizeof msg, "wide bracket %s: PCRE2 is given \"%s\", want \"%s\"", name,
+           got != NULL ? got : "(none)", want);
+  fail(msg);
+ }
+}
+
+/** wide_rows - A bracket that mixes characters up to U+00FF with characters
+ * from U+8000 up finds each of its members and none else, whether the owner
+ * writes it as one bracket (PCRE2 10.48 and later) or as two (before: that
+ * library compiled such a class wrongly), and the two spellings are the ones
+ * written in the rows below. */
+static void wide_rows(void)
+{
+ static const char mixed[] = "[a\xD1\x8F\xE9\xBE\xA5]";
+ static const char negated[] = "[^a\xD1\x8F\xE9\xBE\xA5]";
+
+ reads("[a, ya, far] holds a", mixed, "a", 1);
+ reads("[a, ya, far] holds ya", mixed, "\xD1\x8F", 1);
+ reads("[a, ya, far] holds far", mixed, "\xE9\xBE\xA5", 1);
+ reads("[a, ya, far] holds no b", mixed, "b", 0);
+ reads("[a, ya, far] holds no e acute", mixed, "\xC3\xA9", 0);
+ reads("[a, ya, far] holds no two", mixed, "\xE4\xBA\x8C", 0);
+ reads("[^a, ya, far] holds no a", negated, "a", 0);
+ reads("[^a, ya, far] holds no far", negated, "\xE9\xBE\xA5", 0);
+ reads("[^a, ya, far] holds b", negated, "b", 1);
+ reads("[^a, ya, far] holds two", negated, "\xE4\xBA\x8C", 1);
+ reads("[a to U+9FA5] holds m", "[a-\xE9\xBE\xA5]", "m", 1);
+ reads("[a to U+9FA5] holds the ya", "[a-\xE9\xBE\xA5]", "\xD1\x8F", 1);
+ reads("[a to U+9FA5] holds the last end", "[a-\xE9\xBE\xA5]", "\xE9\xBE\xA5", 1);
+ reads("[a to U+9FA5] holds no digit", "[a-\xE9\xBE\xA5]", "5", 0);
+ reads("[a to U+9FA5] holds nothing after", "[a-\xE9\xBE\xA5]", "\xE9\xBE\xA6", 0);
+ reads("[e acute or far] holds e acute", "[\xC3\xA9\xE9\xBE\xA5]", "\xC3\xA9", 1);
+ reads("[e acute or far] holds far", "[\xC3\xA9\xE9\xBE\xA5]", "\xE9\xBE\xA5", 1);
+ reads("[[:digit:] or far] holds 5", "[[:digit:]\xE9\xBE\xA5]", "5", 1);
+ reads("[[:digit:] or far] holds far", "[[:digit:]\xE9\xBE\xA5]", "\xE9\xBE\xA5", 1);
+ expect("[a, ya, far]+ is a run of its members", "[a\xD1\x8F\xE9\xBE\xA5]+", SW_REGEX | SW_CASE,
+        "xa\xD1\x8F\xE9\xBE\xA5" "ay", KIND_BOTH, 0, -1, 0, 1, 1, 8);
+ expect("Case sensitive off, [a, ya, far] finds A", mixed, SW_REGEX, "A", KIND_BOTH, 0, -1, 0, 1, 0, 1);
+ pcre2_text_row("[a, ya, far]", mixed, "(?:[a]|[\xD1\x8F\xE9\xBE\xA5])", mixed);
+ pcre2_text_row("[^a, ya, far]", negated, "(?:(?![\xD1\x8F\xE9\xBE\xA5])[^a])", negated);
+ pcre2_text_row("[a to U+9FA5]", "[a-\xE9\xBE\xA5]", "(?:[a-\\x{ff}]|[\\x{100}-\xE9\xBE\xA5])", "[a-\xE9\xBE\xA5]");
+ pcre2_text_row("[a, ya] holds nothing from U+8000", "[a\xD1\x8F]", "[a\xD1\x8F]", "[a\xD1\x8F]");
+ pcre2_text_row("[one, two] holds nothing up to U+00FF", "[\xE4\xB8\x80\xE4\xBA\x8C]", "[\xE4\xB8\x80\xE4\xBA\x8C]",
+                "[\xE4\xB8\x80\xE4\xBA\x8C]");
+}
+
+/** dialect_rows - The rows of the dialect, through the owner. */
+static void dialect_rows(void)
+{
+ reading_rows();
+ range_rows();
+ escape_rows();
+ refusal_rows();
+ word_edge_rows();
+ wide_rows();
+}
+
+/** no_byte_behind_body - Searches over rows that have no byte behind them at
+ * all: the owner and the engine must read nothing past the row's end. */
+static void no_byte_behind_body(void)
+{
+ static const char *texts[] = { "b\\b", "\\B(a|b)[ab]", "[\xE9]?", "a$", "\\w+" };
+ int t;
+
+ row_mode = ROW_NO_BREAK;
+ for (t = 0; t < 5; t++)
+ {
+  run("ab \xC3\x83" "bb \xE9", SW_REGEX, "ab \xC3\x83" "bb \xE9", KIND_BOTH, 0, -1, 0, NULL, NULL);
+  run(texts[t], SW_REGEX | SW_CASE, "ab \xC3\x83" "bb \xE9", KIND_BOTH, 0, -1, 0, NULL, NULL);
+  run(texts[t], SW_REGEX, "ab \xC3\x83" "bb \xE9", KIND_BOTH, 0, -1, BWD, NULL, NULL);
+ }
+ _exit(0);
+}
+
+/** no_byte_behind_rows - The row is read to its end and no further: the child
+ * that searches a row with an unmapped page behind it does not die. */
+static void no_byte_behind_rows(void)
+{
+#ifdef __SANITIZE_ADDRESS__
+ skip_row("no byte behind the row", "a build without a sanitizer");
+#else
+ run_isolated("no byte behind the row", no_byte_behind_body);
+#endif
+}
+
+/* ---- the bound ---- */
+
+/** row_made - A row of @times copies of @unit and then @tail, with its line
+ * break and a zero behind it.  @len receives its length. */
+static unsigned char *row_made(const char *unit, size_t times, const char *tail, int *len)
+{
+ size_t ul = strlen(unit), tl = strlen(tail), i;
+ unsigned char *row = malloc(ul * times + tl + 2);
+
+ if (row == NULL)
+ {
+  printf("FAIL: out of memory\n");
+  exit(1);
+ }
+ for (i = 0; i < times; i++)
+  memcpy(row + i * ul, unit, ul);
+ memcpy(row + ul * times, tail, tl);
+ *len = (int)(ul * times + tl);
+ row[*len] = '\n';
+ row[*len + 1] = '\0';
+ return(row);
+}
+
+/* One row of the bound table: the text, the row it is searched on, what the
+   owner answers, the hit's end (the start is 0) when it is a hit, and the
+   work it counted.  A refusal is -1 and its sentence; the count is the same
+   under the JIT and under the interpreter, so the nojit build has the same
+   numbers. */
+typedef struct {
+ const char *name;
+ const char *text;
+ const char *unit;
+ size_t times;
+ const char *tail;
+ int want_rc;
+ int want_so;
+ int want_eo;
+ const char *sentence;
+ unsigned long long cost;
+} BoundRow;
+
+#define LONG_ROW_UNIT "\xE9\xBE\xA5"
+
+static const BoundRow bound_table[] = {
+ { "(a|b)*y over a whole line", "(a|b)*y", "ab", 4999, "by", 1, 0, 10000, NULL, 970191ULL },
+ { "(a|b)*y over ten times the line", "(a|b)*y", "ab", 49999, "by", 1, 0, 100000, NULL, 9700191ULL },
+ { "\\w+!$ at the end of a line of words", "\\w+!$", "word ", 1999, "word!", 1, 9995, 10000, NULL, 1185539ULL },
+ { "^(\\w+ )*\\w+! over the line", "^(\\w+ )*\\w+!", "word ", 1999, "word!", 1, 0, 10000, NULL, 394263ULL },
+ { "CJK range, every start tried, no hit", "[\xE4\xB8\x80-\xE9\xBE\xA5]+x", LONG_ROW_UNIT, 3331, "\xE3\x80\x82x", 0, 0, 0,
+   NULL, 33713051ULL },
+ { "a+a+b on 1200 bytes answers", "a+a+b", "a", 1198, "cb", 0, 0, 0, NULL, 712454194ULL },
+ { "a+a+b on 9999 bytes is stopped", "a+a+b", "a", 9997, "cb", -1, 0, 0, WPE_DIALECT_S1, 1005127861ULL },
+ { "\\s*\\s*x on 1200 bytes answers", "\\s*\\s*x", " ", 1198, "yx", 1, 1199, 1200, NULL, 714197797ULL },
+ { "\\s*\\s*x on 9999 bytes is stopped", "\\s*\\s*x", " ", 9997, "yx", -1, 0, 0, WPE_DIALECT_S1, 1005121493ULL },
+ { "(x+x+)+y is stopped", "(x+x+)+y", "x", 60, "zy", -1, 0, 0, WPE_DIALECT_S1, 1000031750ULL },
+ { "(x|xx)+y is stopped", "(x|xx)+y", "x", 60, "zy", -1, 0, 0, WPE_DIALECT_S1, 1000031762ULL },
+ { "(x*)*\\1y is stopped", "(x*)*\\1y", "x", 60, "zy", -1, 0, 0, WPE_DIALECT_S1, 1000031800ULL }
+};
+
+/** bound_row - One row of the bound table through the owner: its answer, its
+ * sentence and the work it counted, to the digit. */
+static void bound_row(const BoundRow *b)
+{
+ int len, rc;
+ WpeRowHit h = { -7, -7 };
+ unsigned char *row = row_made(b->unit, b->times, b->tail, &len);
+ const char *err;
+ char msg[400];
+
+ rc = wpe_rowfind_row(fd_for(b->text, SW_REGEX | SW_CASE), row, len, KIND_BOTH, 0, len, 0, &h);
+ err = wpe_rowfind_error();
+ checks++;
+ if (rc != b->want_rc || (rc == 1 && (h.so != b->want_so || h.eo != b->want_eo)) ||
+     (b->sentence != NULL && (err == NULL || strcmp(err, b->sentence) != 0)) ||
+     (b->sentence == NULL && err != NULL))
+ {
+  snprintf(msg, sizeof msg, "bound %s: %d bytes, got rc %d %d..%d (%s), want rc %d %d..%d (%s)", b->name, len, rc,
+           h.so, h.eo, err != NULL ? err : "no sentence", b->want_rc, b->want_so, b->want_eo,
+           b->sentence != NULL ? b->sentence : "no sentence");
+  fail(msg);
+ }
+ checks++;
+ if (wpe_rowfind_test_cost() != b->cost)
+ {
+  snprintf(msg, sizeof msg, "bound %s: counted %llu, want %llu", b->name, wpe_rowfind_test_cost(), b->cost);
+  fail(msg);
+ }
+ free(row);
+}
+
+/** bound_table_rows - Every row of the table, and how long the slow ones took
+ * to be refused. */
+static void bound_table_rows(void)
+{
+ size_t k;
+ double t0;
+
+ for (k = 0; k < sizeof bound_table / sizeof bound_table[0]; k++)
+ {
+  t0 = now_ms();
+  bound_row(&bound_table[k]);
+  if (bound_table[k].want_rc == -1)
+  {
+   checks++;
+   if (perf_wanted() && now_ms() - t0 > 3000.0)
+    fail("a refused text took more than three seconds to be refused");
+  }
+ }
+}
+
+/** limit_row - The row of 9999 bytes `(a|b)*y` with a limit of the engine set
+ * low: the answer is -1 and S1b, never "no hit"; with the limit put back the
+ * same row is a hit.
+ * @heap_kib, @depth, @jit_stack: the limits (0 leaves one as it is). */
+static void limit_row(const char *name, unsigned heap_kib, unsigned depth, unsigned long jit_stack)
+{
+ int len, rc, again;
+ unsigned char *row = row_made("ab", 4999, "by", &len);
+ WpeRowHit h;
+ char msg[300];
+
+ wpe_rowfind_test_limits(heap_kib, depth, jit_stack);
+ rc = wpe_rowfind_row(fd_for("(a|b)*y", SW_REGEX | SW_CASE), row, len, KIND_BOTH, 0, len, 0, &h);
+ expect_sentence_refused(name, "(a|b)*y", (const char *)row, len, rc, WPE_DIALECT_S1B);
+ wpe_rowfind_test_limits(0, 0, 0);
+ again = wpe_rowfind_row(fd_for("(a|b)*y", SW_REGEX | SW_CASE), row, len, KIND_BOTH, 0, len, 0, &h);
+ checks++;
+ if (again != 1 || h.so != 0 || h.eo != len)
+ {
+  snprintf(msg, sizeof msg, "%s: the limit put back, got rc %d %d..%d, want a hit over the line", name, again,
+           h.so, h.eo);
+  fail(msg);
+ }
+ free(row);
+}
+
+/** sentence_rows - The table of what the engine can answer and what Find says:
+ * the owner's count and the engine's match limit are "too many steps"; the
+ * heap, the depth, the JIT stack and an allocation that failed are "too much
+ * memory"; anything else is PCRE2's own words. */
+static void sentence_rows(void)
+{
+ static const struct { int rc; const char *want; } rows[] = {
+  { PCRE2_ERROR_CALLOUT, WPE_DIALECT_S1 }, { PCRE2_ERROR_MATCHLIMIT, WPE_DIALECT_S1 },
+  { PCRE2_ERROR_HEAPLIMIT, WPE_DIALECT_S1B }, { PCRE2_ERROR_DEPTHLIMIT, WPE_DIALECT_S1B },
+  { PCRE2_ERROR_JIT_STACKLIMIT, WPE_DIALECT_S1B }, { PCRE2_ERROR_NOMEMORY, WPE_DIALECT_S1B }
+ };
+ size_t k;
+ const char *got;
+ char msg[300];
+
+ for (k = 0; k < sizeof rows / sizeof rows[0]; k++)
+ {
+  got = wpe_rowfind_test_sentence_of(rows[k].rc);
+  checks++;
+  if (strcmp(got, rows[k].want) != 0)
+  {
+   snprintf(msg, sizeof msg, "the sentence of PCRE2 return %d: \"%s\", want \"%s\"", rows[k].rc, got, rows[k].want);
+   fail(msg);
+  }
+ }
+ got = wpe_rowfind_test_sentence_of(PCRE2_ERROR_BADOFFSET);
+ checks++;
+ if (got[0] == '\0' || strcmp(got, WPE_DIALECT_S1) == 0 || strcmp(got, WPE_DIALECT_S1B) == 0)
+  fail("another answer of the engine does not say PCRE2's own words");
+}
+
+#ifndef WPE_ROWFIND_TEST_ENGINE_MAX
+/** megabyte_rows - A line of a megabyte of `(a|b)*y` (the longest Grep line an
+ * honest text needs) is a hit on the JIT and on the interpreter, and spends
+ * the work and memory its length buys. */
+static void megabyte_rows(void)
+{
+ int len;
+ unsigned char *row = row_made("ab", (size_t)(1 << 19) - 1, "by", &len);
+ WpeRowHit h = { -7, -7 };
+ int rc = wpe_rowfind_row(fd_for("(a|b)*y", SW_REGEX | SW_CASE), row, len, KIND_BOTH, 0, len, 0, &h);
+ char msg[300];
+
+ checks++;
+ if (rc != 1 || h.so != 0 || h.eo != len)
+ {
+  snprintf(msg, sizeof msg, "a line of a megabyte: got rc %d %d..%d (%s), want a hit over the line", rc, h.so,
+           h.eo, wpe_rowfind_error() != NULL ? wpe_rowfind_error() : "no sentence");
+  fail(msg);
+ }
+ free(row);
+}
+#endif
+
+/** bound_rows - The bound: runaway texts are refused with a sentence in
+ * seconds, honest ones are not, the count is the same on both matchers, and
+ * a limit of the engine is a sentence and never "no hit". */
+static void bound_rows(void)
+{
+ bound_table_rows();
+ sentence_rows();
+ if (wpe_rowfind_test_jit())
+  limit_row("a JIT stack too small", 0, 0, 32UL * 1024);
+ else
+ {
+  limit_row("a heap too small", 64, 0, 0);
+  limit_row("a depth too small", 0, 20, 0);
+ }
+#ifndef WPE_ROWFIND_TEST_ENGINE_MAX
+ megabyte_rows();
+#endif
+ wpe_rowfind_release();
+}
+
+/** crash_body - Find of the texts that killed the editor on glibc: an
+ * interval after a back-reference to an empty group.  Each answers an empty
+ * hit at the start of the row. */
+static void crash_body(void)
+{
+ static const char *texts[] = { "()\\1{1,2}+", "(\\b)\\1{1,2}+" };
+ int t, so = -7, eo = -7, rc;
+
+ for (t = 0; t < 2; t++)
+ {
+  rc = run(texts[t], SW_REGEX | SW_CASE, "ab", KIND_BOTH, 0, -1, 0, &so, &eo);
+  checks++;
+  if (rc != 1 || so != 0 || eo != 0)
+   printf("FAIL [%s]: Find \"%s\" on \"ab\": rc %d %d..%d, want an empty hit at 0\n", pass_name, texts[t], rc,
+          so, eo), fails++;
+ }
+}
+
+/** crash_rows - The engine of the C library answered `()\1{1,2}+` with a fault
+ * in regexec after eleven seconds; the editor must answer at once.  The row
+ * has a guard of a minute, so on the old engine it ends in the fault. */
+static void crash_rows(void)
+{
+ run_isolated_for("Find of ()\\1{1,2}+ answers", crash_body, ISOLATED_LONG_SECONDS);
+}
+
+/* ---- one digest in every locale ---- */
+
+/* A table of rows whose answers must be the same on every system and in every
+   locale, hashed.  It holds no character whose class changed between the
+   oldest PCRE2 the build accepts and the newest (not U+FF21 in `xdigit`, not
+   U+0301 in a word): the digest below is one constant. */
+typedef struct {
+ const char *text;
+ unsigned sw;
+ const char *row;
+ unsigned kind;
+ int from, to;
+ unsigned how;
+} DigestRow;
+
+static const DigestRow digest_table[] = {
+ { "[\xD0\xB0-\xD1\x8F]", SW_REGEX | SW_CASE, "\xD1\x8F", KIND_BOTH, 0, -1, 0 },
+ { "[\xD0\xB0-\xD1\x8F]", SW_REGEX | SW_CASE, "\xD0\x91", KIND_BOTH, 0, -1, 0 },
+ { "[\xD0\xB0-\xD1\x8F]", SW_REGEX, "\xD0\x91", KIND_BOTH, 0, -1, 0 },
+ { "[a-z]", SW_REGEX | SW_CASE, "\xC3\xA1", KIND_BOTH, 0, -1, 0 },
+ { "[^a-z]", SW_REGEX | SW_CASE, "\xC3\xA1", KIND_BOTH, 0, -1, 0 },
+ { "[\xE4\xB8\x80-\xE9\xBE\xA5]", SW_REGEX | SW_CASE, "\xE4\xB8\xAD", KIND_BOTH, 0, -1, 0 },
+ { "[\xEA\xB0\x80-\xED\x9E\xA3]+", SW_REGEX | SW_CASE, "x\xED\x95\x9C\xEA\xB8\x80y", KIND_BOTH, 0, -1, 0 },
+ { "[ -~]+", SW_REGEX | SW_CASE, "\\ab\xC3\xA9", KIND_BOTH, 0, -1, 0 },
+ { "\\d+", SW_REGEX | SW_CASE, "x42y", KIND_BOTH, 0, -1, 0 },
+ { "\\d+", SW_REGEX | SW_CASE, "\xD9\xA3", KIND_BOTH, 0, -1, 0 },
+ { "\\w+", SW_REGEX | SW_CASE, "caf\xC3\xA9 x", KIND_BOTH, 0, -1, 0 },
+ { "\\s+", SW_REGEX | SW_CASE, "a \t b", KIND_BOTH, 0, -1, 0 },
+ { "\\W", SW_REGEX | SW_CASE, "ab-c", KIND_BOTH, 0, -1, 0 },
+ { "\\bfoo\\b", SW_REGEX | SW_CASE, "a foo b", KIND_BOTH, 0, -1, 0 },
+ { "\\bfoo\\b", SW_REGEX | SW_CASE, "afoob", KIND_BOTH, 0, -1, 0 },
+ { "\\Bb", SW_REGEX | SW_CASE, "abab", KIND_BOTH, 1, -1, 0 },
+ { "\\<a", SW_REGEX | SW_CASE, "xab", KIND_BOTH, 1, -1, 0 },
+ { "b\\>", SW_REGEX | SW_CASE, "xab", KIND_BOTH, 1, -1, 0 },
+ { "(\\w+) \\1", SW_REGEX | SW_CASE, "say the the end", KIND_BOTH, 0, -1, 0 },
+ { "(a)(b)\\2", SW_REGEX | SW_CASE, "xabb", KIND_BOTH, 0, -1, 0 },
+ { "(a)|b\\1", SW_REGEX | SW_CASE, "ab", KIND_BOTH, 0, -1, 0 },
+ { "\\x{41}", SW_REGEX, "a", KIND_BOTH, 0, -1, 0 },
+ { "\\x{130}", SW_REGEX, "i", KIND_BOTH, 0, -1, 0 },
+ { "\\t", SW_REGEX | SW_CASE, "a\tb", KIND_BOTH, 0, -1, 0 },
+ { "[[=e=]]", SW_REGEX | SW_CASE, "\xC3\xA9", KIND_BOTH, 0, -1, 0 },
+ { "[[=e=]]", SW_REGEX | SW_CASE, "e", KIND_BOTH, 0, -1, 0 },
+ { "[[.a.]-c]", SW_REGEX | SW_CASE, "b", KIND_BOTH, 0, -1, 0 },
+ { "[[:upper:]]+", SW_REGEX, "aBc", KIND_BOTH, 0, -1, 0 },
+ { "[[:upper:]]", SW_REGEX | SW_CASE, "\xC7\x85", KIND_BOTH, 0, -1, 0 },
+ { "[[:lower:]]", SW_REGEX, "\xC7\x85", KIND_BOTH, 0, -1, 0 },
+ { "fo+|ba+r", SW_REGEX | SW_CASE, "xbaaar fooo", KIND_BOTH, 0, -1, 0 },
+ { "fo+|ba+r", SW_REGEX | SW_CASE, "xbaaar fooo", KIND_BOTH, 0, -1, BWD },
+ { "^$", SW_REGEX, "", KIND_BOTH, 0, 0, 0 },
+ { "x*", SW_REGEX, "abc", KIND_BOTH, 1, -1, AFT },
+ { "a$", SW_REGEX | SW_CASE, "aa", WPE_ROW_STARTS_LINE, 0, -1, 0 },
+ { "\xC3\xA9", 0, "\xC3\x89", KIND_BOTH, 0, -1, 0 },
+ { "I", 0, "\xC4\xB0", KIND_BOTH, 0, -1, 0 },
+ { "\xE2\x84\xAA", 0, "k", KIND_BOTH, 0, -1, 0 },
+ { "\xE9", SW_CASE, "x\xE9y", KIND_BOTH, 0, -1, 0 },
+ { "[\xE9]", SW_REGEX | SW_CASE, "x\xE9y", KIND_BOTH, 0, -1, 0 },
+ { ".", SW_REGEX, "\xC3\xA9\xFF", KIND_BOTH, 0, -1, 0 },
+ { "a.b", SW_CASE, "axb a.b", KIND_BOTH, 0, -1, 0 },
+ { "foo", SW_CASE | SW_WORD, "a_foo foo", KIND_BOTH, 0, -1, 0 },
+ { "[", SW_REGEX | SW_CASE, "a", KIND_BOTH, 0, -1, 0 },
+ { "(?i)a", SW_REGEX | SW_CASE, "A", KIND_BOTH, 0, -1, 0 }
+};
+#define DIGEST_ROWS ((int)(sizeof digest_table / sizeof digest_table[0]))
+#define DIGEST_EXPECTED UINT64_C(0x07020588276C48D7)
+
+/** digest_add - Fold one 32-bit number into the digest (FNV-1a over its bytes). */
+static uint64_t digest_add(uint64_t digest, int number)
+{
+ int k;
+
+ for (k = 0; k < 4; k++)
+ {
+  digest ^= (uint64_t)((unsigned)number >> (8 * k)) & 0xFFu;
+  digest *= UINT64_C(1099511628211);
+ }
+ return(digest);
+}
+
+/** digest_of_table - The digest of every answer of the table in this locale. */
+static uint64_t digest_of_table(void)
+{
+ uint64_t digest = UINT64_C(14695981039346656037);
+ int k, rc, so, eo;
+
+ for (k = 0; k < DIGEST_ROWS; k++)
+ {
+  const DigestRow *d = &digest_table[k];
+
+  rc = run(d->text, d->sw, d->row, d->kind, d->from, d->to, d->how, &so, &eo);
+  digest = digest_add(digest, rc);
+  digest = digest_add(digest, rc == 1 ? so : 0);
+  digest = digest_add(digest, rc == 1 ? eo : 0);
+ }
+ return(digest);
+}
+
+/** digest_passes - The table under C, C.UTF-8, en_US.iso885915, en_US.UTF-8,
+ * tr_TR.UTF-8, ko_KR.UTF-8 and zh_CN.UTF-8: the digest of every answer is the
+ * same in all of them and is the one written here, so a system or a locale
+ * that reads a range or a class its own way is a failure.  A locale that is
+ * not installed is said and skipped. */
+static void digest_passes(void)
+{
+ static const char *locales[] = { "C", "C.UTF-8", "en_US.iso885915", "en_US.UTF-8", "tr_TR.UTF-8",
+                                  "ko_KR.UTF-8", "zh_CN.UTF-8" };
+ size_t k;
+ uint64_t digest;
+ char msg[300];
+
+ for (k = 0; k < sizeof locales / sizeof locales[0]; k++)
+ {
+  pass_name = locales[k];
+  if (setlocale(LC_ALL, locales[k]) == NULL)
+  {
+   printf("skip: locale %s is not installed (its digest is not run)\n", locales[k]);
+   continue;
+  }
+  wpe_rowfind_release();
+  digest = digest_of_table();
+  printf("digest [%s]: 0x%016llX over %d rows\n", locales[k], (unsigned long long)digest, DIGEST_ROWS);
+  checks++;
+  if (digest != DIGEST_EXPECTED)
+  {
+   snprintf(msg, sizeof msg, "the digest under %s is 0x%016llX, want 0x%016llX", locales[k],
+            (unsigned long long)digest, (unsigned long long)DIGEST_EXPECTED);
+   fail(msg);
+  }
+  wpe_rowfind_release();
+ }
+}
+
 /* ---- the passes ---- */
 
 #define GUARDED_DIFFERENTIAL_ROWS 500
@@ -3840,15 +3442,9 @@ static void one_pass(const char *locale, int with_perf, int iterations)
  row_mode = ROW_GUARDED;
  named_rows();
  row_mode = ROW_COPY;
- boundary_rows();
-#ifdef WPE_ROWFIND_MOCK_BADENGINE
- badengine_rows();
-#endif
-#ifdef WPE_ROWFIND_MOCK_NOCONTEXT
- nocontext_lie_rows();
-#endif
- diagnostic_reads_behind();
- pinned_rows();
+ dialect_rows();
+ engine_words_rows();
+ no_byte_behind_rows();
  stray_byte_rows();
  row_mode = ROW_GUARDED;
  stray_byte_rows();
@@ -3873,134 +3469,49 @@ static void one_pass(const char *locale, int with_perf, int iterations)
  wpe_rowfind_release();
 }
 
-/** check_context_path - The second expression is made where the engine needs
- * it, and nowhere else.
+/** check_engine_saw_only_utf8 - The engine is never handed a text that is no
+ * UTF-8, and never answers where the owner's text has no column of the row.
  *
- * The owner hands an engine that loses the text before a start the character
- * before it, with a second compiled expression (the context path).  An engine
- * that keeps the text (glibc with REG_STARTEND) must never cause one to be
- * compiled, so the fast path stays the fast path; an engine that does not
- * must have had one compiled by the rows, or the rows never reached the
- * path and the run proves nothing about it. */
-static void check_context_path(void)
-{
- int builds = wpe_rowfind_context_builds();
-
- checks++;
- if (WPE_ROWFIND_START_CONTEXT)
- {
-  if (builds != 0)
-  {
-   printf("FAIL: the engine keeps the text before a start, but %d context expressions were compiled\n",
-          builds);
-   fails++;
-  }
-  else
-   printf("context path: none compiled (the engine sees the text before a start)\n");
-  return;
- }
- if (!ESCAPE_REACHES_ENGINE || !WPE_HAS_REGEX_WORD_ESCAPES)
- {
-  printf("SKIP: the context path: needs a word-boundary escape the engine is measured safe for "
-         "(WPE_HAS_REGEX_WORD_ESCAPES, WPE_ROWFIND_BOUNDARY_SAFE)\n");
-  return;
- }
- if (builds == 0)
- {
-  printf("FAIL: the engine loses the text before a start, but no context expression was compiled\n");
-  fails++;
- }
- else
-  printf("context path: %d expressions compiled\n", builds);
-}
-
-/** check_unverifiable_rows - Say how many rows the reference could not settle.
- *
- * Only an engine that loses the text before a start has any (macOS, the
- * macsim build); the count is printed so a log shows the path ran, and the
- * macsim build fails on 0, since then the exemption was never needed and
- * the build proves nothing about it.  It does so only where the owner hands
- * word-boundary escapes to the engine (WPE_ROWFIND_BOUNDARY_SAFE): where the
- * host's engine is measured unsafe for them (FreeBSD and NetBSD 10) the owner
- * refuses those rows, there is nothing to count, and the build says SKIP and
- * why.  The gate is the refusal itself and not the narrower one of the context
- * path (check_context_path, which also needs the GNU spelling): OpenBSD's
- * engine takes the other spellings, has no GNU escapes, and counts 242 rows,
- * so there the assertion stays live. */
-static void check_unverifiable_rows(void)
-{
- if (REF_ENGINE_HAS_CONTEXT)
-  return;
- printf("unverifiable: %d differential rows with a word-boundary escape (the reference engine loses the text before a start)\n",
-        unverifiable_rows);
-#ifdef WPE_ROWFIND_MOCK_MACSIM
- if (!WPE_ROWFIND_BOUNDARY_SAFE)
- {
-  printf("SKIP: the macsim build counts no unverifiable row: the owner refuses word-boundary escapes here "
-         "(WPE_ROWFIND_BOUNDARY_SAFE is 0: configure measured the host's engine unsafe for them)\n");
-  return;
- }
- checks++;
- if (unverifiable_rows == 0)
- {
-  printf("FAIL: the macsim build counted no unverifiable row\n");
-  fails++;
- }
-#endif
-}
-
-#ifdef WPE_ROWFIND_MOCK_ILLSEQ
-/** check_engine_saw_only_utf8 - The engine is never handed a byte that is no UTF-8.
- *
- * A Find on a Latin-1 file must give the same hits on every system, and the
- * systems whose engine refuses such a byte (FreeBSD, macOS) or faults on it
- * (NetBSD) can only be served if the owner never hands it one.  The mock
- * counts every call that did; one is a failure, whichever row it was. */
+ * A Find on a Latin-1 file must give the same hits on every system, which is
+ * only so if the owner makes every byte it hands the engine a character.  The
+ * owner counts each complaint of the engine and each answer inside a
+ * stand-in; one is a failure, whichever row it was.  The utfcheck build never
+ * skips the engine's own check, so there it is proven for every call. */
 static void check_engine_saw_only_utf8(void)
 {
  checks++;
- if (mock_illseq_refusals != 0)
+ if (wpe_rowfind_test_violations() != 0)
  {
-  printf("FAIL: the engine was handed %d texts that are not UTF-8\n", mock_illseq_refusals);
+  printf("FAIL: the engine complained of %d texts, or answered inside a stand-in\n",
+         wpe_rowfind_test_violations());
   fails++;
  }
 }
-#endif
 
 int main(void)
 {
  const char *e = getenv("ROWFIND_ITERS");
  int iterations = (e != NULL && atoi(e) > 0) ? atoi(e) : 20000;
 
- if (!TEST_HAS_LOCALES)
-  printf("skip: the pass that runs the reference under its own UTF-8 ctype "
-         "(this system has no uselocale, as NetBSD); the owner uses the process locale here\n");
- tokens_choose();
- printf("engine: reads UTF-8 characters %s, understands \\b \\B \\w \\s %s\n",
-        WPE_HAS_REGEX_MULTIBYTE ? "yes" : "no", WPE_HAS_REGEX_GNU_ESCAPES ? "yes" : "no");
-#ifdef WPE_ROWFIND_TEST_BUDGET_ROWS
- cf_budget_pass("C");
- cf_budget_pass("C.UTF-8");
- printf("test_rowfind_budget: %d checks, %d failed\n", checks, fails);
- return(fails == 0 ? 0 : 1);
-#endif
+ run("a", SW_CASE, "a", KIND_BOTH, 0, -1, 0, NULL, NULL);
+ printf("engine: PCRE2 %s, the search runs in the %s\n", engine_version(),
+        engine_jit_name());
  one_pass("C", 0, iterations);
  one_pass("C.UTF-8", 1, iterations);
  one_pass("en_US.iso885915", 0, iterations);
  cf_collation_pass();
- check_context_path();
- check_unverifiable_rows();
-#ifdef WPE_ROWFIND_MOCK_ILLSEQ
+ digest_passes();
+ pass_name = "bound";
+ setlocale(LC_ALL, "C.UTF-8");
+ bound_rows();
+ crash_rows();
+ wpe_rowfind_release();
  check_engine_saw_only_utf8();
-#endif
+ printf("differential: %d rows not settled (PCRE2 gave up, or the bound stopped a slow text)\n",
+        differential_skipped);
  printf("casefold: %d changer characters among %d candidates (the table says %d folds change the length)\n",
         cf_changers, cf_ready ? cf_count : 0, WPE_ROWFIND_FOLD_COUNT_LENGTH_CHANGING);
  printf("reference: %d rows carried a stand-in\n", ref_standin_rows);
- printf("refused: %d differential rows (the engine is measured unsafe for them)\n",
-        differential_refused);
- if (byte_engine_quirks > 0)
-  printf("engine quirk: %d differential rows skipped, the engine disagrees with itself on a word boundary\n",
-         byte_engine_quirks);
  if (fails == 0)
   printf("test_rowfind: %d checks, all green\n", checks);
  else
