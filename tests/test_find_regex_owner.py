@@ -507,6 +507,16 @@ def test_grep_lists_a_file_whose_line_is_a_megabyte_long(tmp_path):
 
 
 # @scenario SC-edit-model-56
+def test_grep_whole_words_lists_a_file_whose_line_has_a_long_run_before_the_word(tmp_path):
+    """60000 letters that touch a `b`, then the word `a`: Whole Words is
+    decided in one search, so the line is a hit and not "too many steps"."""
+    seed = "a" * 60000 + "b a\n"
+    screen, found = _grep(tmp_path, seed, "a+", "\033r", "\033c", "\033w")
+    assert found, screen
+    assert REFUSED_STEPS not in screen, screen
+
+
+# @scenario SC-edit-model-56
 @pytest.mark.parametrize("locale", ["C", "en_US.UTF-8"])
 def test_a_range_is_by_character_number_in_every_locale(tmp_path, locale):
     """`[а-ж]` holds ж and not Б, whatever the locale's collation says.  The
