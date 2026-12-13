@@ -47,7 +47,7 @@ jobs:
             build-essential autoconf automake autopoint pkg-config \
             libncurses-dev ncurses-term libx11-dev libxext-dev libxft-dev \
             libfontconfig1-dev libcairo2-dev libpango1.0-dev libfreetype-dev \
-            libvterm-dev libjson-c-dev zlib1g-dev libgpm-dev libssl-dev \
+            libvterm-dev libjson-c-dev libpcre2-dev zlib1g-dev libgpm-dev libssl-dev \
             libwayland-dev wayland-protocols libwayland-bin libxkbcommon-dev
 
       - name: Initialize CodeQL

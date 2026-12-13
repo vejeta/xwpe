@@ -863,50 +863,34 @@ read it as `#if WPE_HAS_X`, and write in the `#else` what the user loses. A
 test that needs a facility some system lacks compiles everywhere and prints
 `SKIP: <row>: needs <fact>`.
 
-A fact about an engine is measured by running it, never inferred from a
-declaration or from a locale that exists. Two mistakes taught this. A probe
-that compiled `\<` called the escapes `\b` and `\w` understood, and FreeBSD's
-engine refuses them while OpenBSD's reads them as the letters `b` and `w`.
-And a UTF-8 locale on OpenBSD (`C.UTF-8` exists) made the search owner believe
-the engine reads characters, which it does not. So `WPE_HAS_REGEX_GNU_ESCAPES`
-runs each of `\b \B \w \s` and tells three answers apart (understood, refused
-by `regcomp`, taken as a letter), and `WPE_HAS_REGEX_MULTIBYTE` runs `.` over
-the two bytes of an `é` under a UTF-8 locale. The search owner
-(`we_rowfind.c`) and its test (`tests/test_rowfind.c`) read them: the rows
-that need `\w` and `\b` print `SKIP` by name where the engine lacks them, and
-the test's reference compiles with the owner's own flags
-(`WPE_ROWFIND_CFLAGS`), which `tests/check-one-owner.sh` enforces.
-
-A fact that guards a crash is measured by running the crashing class in a
-child of the probe, and a build that cannot measure it (a cross build, no UTF-8
-locale) says 0. `WPE_HAS_REGEX_SAFE_BOUNDARY_GROUP` runs a word-boundary escape
-beside `|` that way, and `WPE_HAS_REGEX_SAFE_BOUNDARY` stays 1 unless a shape
-outside the class also fails or answers something the probe cannot read (a
-control that answered "other", or whose child could not be forked, is 0; the
-summary names which, and configure can be run again once processes are free);
-a cross build or a host with no UTF-8
-locale measured nothing, so it keeps 1 (refusing every `\b` there would cost
-more than it protects). The search owner refuses what a 0 covers. The probe
-compares each answer with the same call over a row whose multibyte characters
-are plain letters ("wrong"), only on an engine that reads characters.
+Find runs one engine on every system: PCRE2 (`libpcre2-8`, 10.42 or later, a
+hard dependency with no fallback path), reached only through
+`we_rowfind.c`, with the dialect translator `we_rowfind_dialect.c` between
+the typed text and the engine. `configure.ac` asks `pkg-config` for the
+library and measures by running it whether the JIT is there; the summary says
+`Find engine: PCRE2 <version>, JIT yes|no`. There is no fact to probe about
+what `\b`, `\w` or `.` mean: the translator spells every construct whose
+reading moved between PCRE2 versions, so the answer is the same on every
+system, in every locale, with or without the JIT. A text that would run for
+minutes is stopped by the owner's own step and memory budget (the same count
+under the JIT and under the interpreter) and Find says a sentence.
+`tests/test_rowfind.c` and `tests/test_rowfind_dialect.c` link the library
+with the flags the owner is built with, which `tests/check-one-owner.sh`
+enforces; the static rules of that script and of `tests/check-platform.sh`
+fail the build when code outside the owner calls the library or the C
+library's `regcomp`.
 
 The engine never sees a byte that is not UTF-8: the search owner stands a code
 point of its own in for every glyph the screen shows as no character
-(`standin_of_glyph`), on every system whose engine reads UTF-8, so there is no
-second engine and no locale switch; `tests/mock_illseq.c` counts every such
-byte that reaches it and the test fails on one. A byte that is no UTF-8 is one
-character to Find, its own and not its Latin-1 letter, on every system. The
-stand-ins are U+10FE80 to U+10FEFF for the bytes 0x80 to 0xFF and U+10FE7F for
-every sequence of the right shape that is no scalar (so a Find text that
-holds an overlong form finds a surrogate, by design); a file that holds those
-code points itself reads as the byte they stand for. Where the engine reads
-bytes (OpenBSD, `WPE_HAS_REGEX_MULTIBYTE` 0) the owner substitutes nothing: a
-byte is already one character, and an overlong form stays two bytes and a
-surrogate three, so only the single stray byte holds there. The engine's text and its
-column tables are kept for the last row and compared with a `memcmp`, so a
-backward search over a long row pays for the window of each step. A range in
-a bracket with a stand-in at either end is refused by the engine; the user
-names the bytes one by one.
+(`standin_of_glyph`), so there is no second engine and no locale switch. A
+byte that is no UTF-8 is one character to Find, its own and not its Latin-1
+letter, on every system. The stand-ins are U+10FE80 to U+10FEFF for the bytes
+0x80 to 0xFF and U+10FE7F for every sequence of the right shape that is no
+scalar (so a Find text that holds an overlong form finds a surrogate, by
+design); a file that holds those code points itself reads as the byte they
+stand for. The engine's text and its column tables are kept for the last row
+and compared with a `memcmp`, so a backward search over a long row pays for
+the window of each step.
 
 The check scripts read an object's symbols through one file, `tests/objsyms.sh`
 (the old name `tests/nm-undefined.sh` is a one-line shim to it):

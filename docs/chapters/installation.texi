@@ -19,6 +19,12 @@ xwpe requires:
 Wide character ncurses library (required).  Provides the terminal display
 API including UTF-8 support.
 
+@item libpcre2-dev
+PCRE2 library, version 10.42 or later (required).  Find, Replace, Change All
+and Grep run their regular expressions on it, so a search means the same on
+every system.  @command{configure} stops, and names the package, when it is
+missing or older.
+
 @item libx11-dev
 X11 client library (optional).  Needed for the X11 binaries
 (@command{xwpe}, @command{xwe}).  Pass @option{--without-x} to
@@ -48,7 +54,7 @@ On Debian and Ubuntu:
 
 @example
 sudo apt install build-essential autoconf automake pkgconf \
-  libncurses-dev libx11-dev libgpm-dev zlib1g-dev
+  libncurses-dev libx11-dev libpcre2-dev libgpm-dev zlib1g-dev
 @end example
 
 @section Building from source
@@ -91,7 +97,7 @@ XQuartz}.  Homebrew's @code{ncurses} is keg-only, so point
 @command{wpe}:
 
 @example
-brew install autoconf automake pkg-config ncurses libvterm json-c texinfo
+brew install autoconf automake pkg-config ncurses libvterm json-c pcre2 texinfo
 export PKG_CONFIG_PATH="$(brew --prefix ncurses)/lib/pkgconfig:$PKG_CONFIG_PATH"
 autoreconf -fi && ./configure --without-x --without-gpm && make && sudo make install
 @end example
@@ -133,9 +139,9 @@ xterm-style console mouse @command{wpe} uses does not need it).  X11 is in the
 base system.
 
 @example
-# FreeBSD: pkg install autoconf automake pkgconf cairo pango json-c libvterm
-# OpenBSD: pkg_add  autoconf automake cairo pango json-c libvterm  (curses is base)
-# NetBSD:  pkgin install autoconf automake pkgconf cairo pango json-c libvterm03 ncurses
+# FreeBSD: pkg install autoconf automake pkgconf cairo pango json-c pcre2 libvterm
+# OpenBSD: pkg_add  autoconf automake cairo pango json-c pcre2 libvterm  (curses is base)
+# NetBSD:  pkgin install autoconf automake pkgconf cairo pango json-c pcre2 libvterm03 ncurses
 autoreconf -fi && ./configure --without-gpm && make
 @end example
 

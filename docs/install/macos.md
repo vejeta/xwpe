@@ -40,7 +40,7 @@ Build with Homebrew's keg-only `ncurses` (the `PKG_CONFIG_PATH` line points
 needs no sudo:
 
 ```sh
-brew install autoconf automake pkg-config ncurses libvterm json-c texinfo
+brew install autoconf automake pkg-config ncurses libvterm json-c pcre2 texinfo
 export PKG_CONFIG_PATH="$(brew --prefix ncurses)/lib/pkgconfig:$PKG_CONFIG_PATH"
 autoreconf -fi
 ./configure --without-x --without-gpm --prefix="$HOME/.local"

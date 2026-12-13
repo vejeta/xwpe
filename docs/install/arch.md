@@ -13,7 +13,7 @@ Or build from source directly.
 
 ```sh
 sudo pacman -S --needed base-devel autoconf automake pkgconf texinfo \
-  ncurses libx11 libxft cairo pango libvterm json-c gpm zlib
+  ncurses libx11 libxft cairo pango libvterm json-c pcre2 gpm zlib
 autoreconf -fi && ./configure && make && sudo make install
 ```
 

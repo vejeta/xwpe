@@ -60,7 +60,7 @@ until a package reaches your distro, the from-source build works everywhere.
 ```sh
 sudo apt install build-essential autoconf automake pkg-config texinfo \
   libncurses-dev libx11-dev libxft-dev libcairo2-dev libpango1.0-dev \
-  libvterm-dev libjson-c-dev libgpm-dev zlib1g-dev librsvg2-bin
+  libvterm-dev libjson-c-dev libpcre2-dev libgpm-dev zlib1g-dev librsvg2-bin
 autoreconf -fi && ./configure && make && sudo make install
 wpe file.c          # terminal mode (ncurses)
 xwpe file.c         # graphical mode: native Wayland (auto-detected) or X11

@@ -18,6 +18,7 @@ class Xwpe < Formula
   depends_on "json-c"
   depends_on "libvterm"
   depends_on "ncurses"
+  depends_on "pcre2"
   depends_on "zlib"
 
   def install

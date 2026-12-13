@@ -60,7 +60,7 @@ jobs:
           sw_vers || true
 
       - name: Install deps
-        run: brew install autoconf automake pkgconf ncurses json-c libvterm texinfo openssl@3
+        run: brew install autoconf automake pkgconf ncurses json-c pcre2 libvterm texinfo openssl@3
 
       - name: Build (--enable-ai --enable-ai-agent-host --without-x)
         # The same build the Linux job tests: the assistant and its agent host
@@ -118,7 +118,7 @@ jobs:
           test_bsp_close test_lsp_requests test_startplan test_clipboard
           test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor
           test_fileop test_write_owner test_childfds test_childfds_loop
-          test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split tests/check-platform.sh"
+          test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_dialect tests/check-platform.sh"
           || { cat test-suite.log; exit 1; }
 
       - name: Print the session-end measurement (closed pipe, socketpair and TCP peer)
@@ -538,7 +538,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install deps
-        run: brew install autoconf automake pkgconf ncurses json-c libvterm texinfo openssl@3
+        run: brew install autoconf automake pkgconf ncurses json-c pcre2 libvterm texinfo openssl@3
 
       - name: Build (--enable-ai --enable-ai-agent-host --without-x)
         run: |

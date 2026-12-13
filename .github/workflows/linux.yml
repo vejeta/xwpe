@@ -581,7 +581,7 @@ jobs:
             build-essential autoconf automake autopoint pkg-config \
             libncurses-dev ncurses-term libx11-dev libxext-dev \
             libfontconfig1-dev libcairo2-dev libpango1.0-dev libfreetype-dev \
-            libjson-c-dev zlib1g-dev libssl-dev \
+            libjson-c-dev libpcre2-dev zlib1g-dev libssl-dev \
             libwayland-dev wayland-protocols libwayland-bin libxkbcommon-dev \
             xvfb x11-utils x11-xserver-utils xauth xdotool x11-apps netpbm \
             xfonts-base matchbox-window-manager imagemagick \
