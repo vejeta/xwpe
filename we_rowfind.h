@@ -128,6 +128,10 @@ int wpe_rowfind_test_jit(void);
  *  the split of wide brackets), or NULL. */
 const char *wpe_rowfind_test_pcre2_text(const FIND *fd);
 
+/** 1 when the owner writes a class of wide and narrow members as two for the
+ *  PCRE2 library that runs (older than 10.48, or a test build that forces it). */
+int wpe_rowfind_test_splits_wide(void);
+
 /** Whether the owner still holds, after the last call, the engine's match
  *  data and its JIT stack (1 held, 0 given back).  A call on a long text
  *  gives both back; a short one keeps them for the next. */

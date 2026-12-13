@@ -2943,13 +2943,10 @@ static void word_edge_rows(void)
 }
 
 /* Whether the owner writes a bracket that mixes characters up to U+00FF with
-   characters from U+8000 up as two (a library older than 10.48, or the
-   build that forces it). */
-#if defined(WPE_ROWFIND_TEST_FORCE_SPLIT) || PCRE2_MAJOR < 10 || (PCRE2_MAJOR == 10 && PCRE2_MINOR < 48)
-#define TEST_SPLITS_WIDE_BRACKETS 1
-#else
-#define TEST_SPLITS_WIDE_BRACKETS 0
-#endif
+   characters from U+8000 up as two: asked of the owner, which reads the
+   version of the library that runs (older than 10.48, or the build that
+   forces it). */
+#define TEST_SPLITS_WIDE_BRACKETS wpe_rowfind_test_splits_wide()
 
 /** pcre2_text_row - The text PCRE2 is given for @text is @split when the owner
  * splits wide brackets here and @whole when it does not. */
@@ -2977,7 +2974,17 @@ static void wide_rows(void)
 {
  static const char mixed[] = "[a\xD1\x8F\xE9\xBE\xA5]";
  static const char negated[] = "[^a\xD1\x8F\xE9\xBE\xA5]";
+ static const char range_far[] = "[\xC2\xAF-\xCD\xAC\xE8\xBF\xA1\xED\x97\x96\xE8\xAA\xA6\xF0\x9D\x8C\xA7\xF0\x94\x84\xAF]";
 
+ /* A class a library from 10.42 to 10.47 reads wrongly even where the narrow
+    member is a range: U+00AF-U+036C with four members from U+8000 up holds
+    U+0100 (the one-bracket spelling missed it). */
+ reads("[U+AF-U+36C and far members] holds U+0100", range_far, "\xC4\x80", 1);
+ reads("[U+AF-U+36C and far members] holds U+036C", range_far, "\xCD\xAC", 1);
+ reads("[U+AF-U+36C and far members] holds U+D5D6", range_far, "\xED\x97\x96", 1);
+ reads("[U+AF-U+36C and far members] holds U+1412F", range_far, "\xF0\x94\x84\xAF", 1);
+ reads("[U+AF-U+36C and far members] holds no U+0400", range_far, "\xD0\x80", 0);
+ reads("[U+AF-U+36C and far members] holds no a", range_far, "a", 0);
  reads("[a, ya, far] holds a", mixed, "a", 1);
  reads("[a, ya, far] holds ya", mixed, "\xD1\x8F", 1);
  reads("[a, ya, far] holds far", mixed, "\xE9\xBE\xA5", 1);

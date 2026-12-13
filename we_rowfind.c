@@ -65,14 +65,14 @@
 
 /* PCRE2 before 10.48 compiled wrongly a class that mixes characters up to
    U+00FF with characters at U+0100 and at U+8000 or above.  On such a library
-   the owner writes that class as two (bracket_split_wide); a test build
-   forces it on any library. */
-#if defined(WPE_ROWFIND_TEST_FORCE_SPLIT) || PCRE2_MAJOR < 10 || \
-    (PCRE2_MAJOR == 10 && PCRE2_MINOR < 48)
-#define ROWFIND_SPLIT_WIDE 1
-#else
-#define ROWFIND_SPLIT_WIDE 0
-#endif
+   the owner writes that class as two (wide_split_bracket).  The library that
+   runs is asked (engine_splits_wide), not the header the program was built
+   with: a program built on 10.48 and run on 10.46 has the bug.  A test build
+   forces the split on any library. */
+#define ROWFIND_FIXED_MAJOR 10
+#define ROWFIND_FIXED_MINOR 48
+#define ROWFIND_VERSION_ROOM 32
+#define ROWFIND_SPLIT_UNKNOWN (-1)
 
 /* The sentences Find says besides the translator's (we_rowfind_dialect.h). */
 #define ROWFIND_NO_MEMORY_SENTENCE "not enough memory to prepare this search"
@@ -769,6 +769,37 @@ static char *bracket_split_wide(const char *in)
 }
 
 /**
+ * engine_splits_wide - Does the PCRE2 library that runs read a class of wide
+ * and narrow members wrongly, so the owner must write it as two?
+ *
+ * What the user gets: `[aя一]` finds each of its letters on a distribution
+ * whose library is older than 10.48, as on a newer one, whatever library the
+ * editor was built against.  The version is read once, from the library.
+ * Return: 1 when the library is older than 10.48 (or its version is not
+ * readable), 0 otherwise.
+ */
+static int engine_splits_wide(void)
+{
+ static int answer = ROWFIND_SPLIT_UNKNOWN;
+ char text[ROWFIND_VERSION_ROOM];
+ int major = 0, minor = 0;
+
+ if (answer != ROWFIND_SPLIT_UNKNOWN)
+  return(answer);
+#ifdef WPE_ROWFIND_TEST_FORCE_SPLIT
+ answer = 1;
+#else
+ text[0] = '\0';
+ if (pcre2_config(PCRE2_CONFIG_VERSION, NULL) < (int)sizeof(text) &&
+     pcre2_config(PCRE2_CONFIG_VERSION, text) > 0 && sscanf(text, "%d.%d", &major, &minor) == 2)
+  answer = major < ROWFIND_FIXED_MAJOR || (major == ROWFIND_FIXED_MAJOR && minor < ROWFIND_FIXED_MINOR);
+ else
+  answer = 1;
+#endif
+ return(answer);
+}
+
+/**
  * engine_say - The Find text, said in PCRE2's syntax.
  * @pattern: the POSIX text the owner made (stand-ins and fold in it).
  * @flags: WPE_DIALECT_* flags of the translator.
@@ -794,7 +825,7 @@ static char *engine_say(const char *pattern, unsigned flags, char *why, size_t w
   free(said);
   return(NULL);
  }
- if (!ROWFIND_SPLIT_WIDE)
+ if (!engine_splits_wide())
   return(said);
  wide = bracket_split_wide(said);
  free(said);
@@ -2350,6 +2381,11 @@ const char *wpe_rowfind_test_pcre2_text(const FIND *fd)
  if (fd->search[0] == '\0' || !cache_ensure(fd))
   return(NULL);
  return(g_cache.pcre2_text);
+}
+
+int wpe_rowfind_test_splits_wide(void)
+{
+ return(engine_splits_wide());
 }
 
 void wpe_rowfind_test_held(int *match_data, int *jit_stack)
