@@ -31,10 +31,15 @@
  *   pending      the dead key is remembered, read and dropped
  *   focus        a focus event before the open does nothing; FocusIn focuses
  *                the context once and a key then claims nothing; FocusOut
- *                unfocuses it and drops the pending dead key, with no reset
- *                of the input method, and the next key claims the focus
+ *                resets the input method (the half composition is dropped),
+ *                drops the pending dead key (also with no context) and
+ *                unfocuses the context, and the next key claims the focus
  *                again; events of a grab and events after a lost server
  *                change nothing
+ *   hint         on XQuartz (vendor or display name) with no Alt bound the
+ *                press of an Option key (group shift, Mode_switch) gives the
+ *                one-line hint once; another key, an Alt that is bound and
+ *                another server give none
  *   alt          the Alt bit of a key's state is kept when no Alt key is
  *                known to be down, or when a key of a side that acts as Alt
  *                is; it goes when only keys of the other side are down; by
@@ -418,9 +423,11 @@ static void case_focus(void)
 	log_clear();
 	e_x_im_compose_set(DEAD_ACUTE);
 	focus_event(FocusOut, NotifyNormal);
-	chk_str("focus out: unfocused, nothing reset", xlog, "U");
+	chk_str("focus out: the half composition reset and freed, then unfocused",
+	    xlog, "RXU");
 	chk("focus out: the pending dead key is dropped",
 	    (long)e_x_im_compose_pending(), 0);
+
 	log_clear();
 	key(buf, sizeof buf, &ks);
 	chk_str("key after focus out: focus claimed again", xlog, "FTL");
@@ -433,6 +440,68 @@ static void case_focus(void)
 	WpeXInfo.lost = 1;
 	focus_event(FocusOut, NotifyNormal);
 	chk_str("focus after a lost server: no request", xlog, "");
+
+	begin();
+	no_method = 1;
+	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	log_clear();
+	e_x_im_compose_set(DEAD_ACUTE);
+	focus_event(FocusOut, NotifyNormal);
+	chk_str("focus out, no context: no call", xlog, "");
+	chk("focus out, no context: the pending dead key is dropped",
+	    (long)e_x_im_compose_pending(), 0);
+
+	begin();
+	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	log_clear();
+	e_x_im_compose_set(DEAD_ACUTE);
+	focus_event(FocusOut, NotifyGrab);
+	chk("focus out of a grab: the pending dead key stays",
+	    (long)e_x_im_compose_pending(), (long)DEAD_ACUTE);
+	e_x_im_compose_drop();
+}
+
+/* The hint a server of this vendor gets, or "" for none, for a key. */
+static const char *hint_for(KeySym keysym)
+{
+	const char *hint = e_x_im_option_hint_take(keysym);
+
+	return hint ? hint : "";
+}
+
+static void case_option_hint(void)
+{
+	const KeySym GROUP_SHIFT = 0xfe06;
+	const KeySym MODE_SWITCH = 0xff7e;
+
+	begin();
+	e_x_im_option_hint_arm("The XQuartz Project", ":0", 0);
+	chk("hint: XQuartz with no Alt bound is armed",
+	    e_x_im_option_hint_armed(), 1);
+	chk_str("hint: another key says nothing", hint_for(XK_a), "");
+	chk_str("hint: the Option key says it", hint_for(GROUP_SHIFT),
+	        E_X_OPTION_HINT_TEXT);
+	chk_str("hint: and only once", hint_for(GROUP_SHIFT), "");
+	chk("hint: taken, no longer armed", e_x_im_option_hint_armed(), 0);
+
+	e_x_im_option_hint_arm("The XQuartz Project", ":0", 0);
+	chk_str("hint: Mode_switch is an Option key too", hint_for(MODE_SWITCH),
+	        E_X_OPTION_HINT_TEXT);
+
+	e_x_im_option_hint_arm("The X.Org Foundation", "/private/tmp/org.xquartz:0",
+	                       0);
+	chk("hint: the launcher's display name tells XQuartz",
+	    e_x_im_option_hint_armed(), 1);
+
+	e_x_im_option_hint_arm("The XQuartz Project", ":0", 1);
+	chk("hint: never when an Alt key is bound",
+	    e_x_im_option_hint_armed(), 0);
+	chk_str("hint: and so no text", hint_for(GROUP_SHIFT), "");
+
+	e_x_im_option_hint_arm("The X.Org Foundation", ":0", 0);
+	chk("hint: never on another server", e_x_im_option_hint_armed(), 0);
+	e_x_im_option_hint_arm(NULL, NULL, 0);
+	chk("hint: nothing known, nothing said", e_x_im_option_hint_armed(), 0);
 }
 
 static void case_alt_state(void)
@@ -545,6 +614,7 @@ int main(void)
 	case_reset();
 	case_pending();
 	case_focus();
+	case_option_hint();
 	case_alt_state();
 	if (fails) {
 		printf("test_xim: %d failure(s)\n", fails);
