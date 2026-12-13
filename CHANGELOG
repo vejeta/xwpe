@@ -74,8 +74,14 @@ Bugs fixed in 1.6.x:
   ahead, and no longer swallows the key that answers the box.
 * The X11 window tells its input method when the window gains or loses the
   keyboard, also while a mouse button is held, so an accent typed in another
-  window never lands in the editor and a half typed accent is left to the
-  input method when the window comes back.
+  window never lands in the editor.  A dead key still half typed when the
+  window loses the keyboard is dropped, as in other Mac and GTK programs, so
+  it is not glued onto the first letter typed when the window comes back.
+* On XQuartz, where the Option key is not Alt until XQuartz is told so, and
+  the server binds no Alt key, the first press of Option says once on the
+  status row how to turn it on: `defaults write org.xquartz.X11
+  option_sends_alt -bool true`, then restart XQuartz.  The install guide and
+  the manual give the same command.
 * On a Mac (the libx11-compat build) the left Option key is Alt and the right
   one types what the layout gives it, so Option-F opens the File menu while
   the right Option key still types accents and characters such as @, [ and {.

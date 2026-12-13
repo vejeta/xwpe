@@ -6,6 +6,8 @@
 
 #ifndef NO_XWINDOWS
 
+#include <strings.h>
+
 #include "edit.h"
 #include "WeXterm.h"
 #include "we_xim.h"
@@ -170,9 +172,15 @@ void e_x_im_focus_event(const XFocusChangeEvent *event)
     window manager's Alt-Tab) and never comes here.  With no key held an Alt
     bit is kept, so forgetting is safe. */
  e_x_im_alt_held = 0;
- if (!e_x_im_context)
-  return;
  if (event->mode == NotifyGrab || event->mode == NotifyUngrab)
+  return;
+ /* A dead key still pending when the window loses the keyboard is dropped,
+    as a Cocoa text view and GTK do on focus-out: the accent belongs to the
+    window that had the keyboard when it was typed.  The editor's own
+    pending key goes also when there is no input method. */
+ if (event->type == FocusOut)
+  e_x_im_reset();
+ if (!e_x_im_context)
   return;
  if (!e_x_conn_usable("the input method"))
   return;
@@ -185,7 +193,6 @@ void e_x_im_focus_event(const XFocusChangeEvent *event)
  }
  XUnsetICFocus(e_x_im_context);
  e_x_im_focused = 0;
- e_x_im_dead_pending = 0;
  wpe_ui_trace("xim focus out");
 }
 
@@ -256,6 +263,76 @@ void e_x_im_compose_set(KeySym keysym)
 void e_x_im_compose_drop(void)
 {
  e_x_im_dead_pending = 0;
+}
+
+/* The key symbols the Option key of a Mac gives when it is not Alt: the
+   group shift XQuartz maps it to, and the two names other servers use. */
+#define E_X_KEYSYM_ISO_GROUP_SHIFT 0xfe06
+#define E_X_KEYSYM_MODE_SWITCH 0xff7e
+#define E_X_KEYSYM_ISO_LEVEL3_SHIFT 0xfe03
+
+/* The words that name XQuartz in the server's vendor string and in the
+   display name its launcher hands out. */
+#define E_X_XQUARTZ_VENDOR_WORD "xquartz"
+#define E_X_XQUARTZ_DISPLAY_WORD "org.xquartz"
+
+/* Whether the Option hint is still to be said this session. */
+static int e_x_option_hint_wanted;
+
+/**
+ * e_x_im_text_has_word - Tell whether a text holds a word, ignoring case.
+ * @text: the text, or NULL.
+ * @word: the word, in lower case.
+ *
+ * Return: 1 when it does, else 0.
+ */
+static int e_x_im_text_has_word(const char *text, const char *word)
+{
+ size_t len = strlen(word);
+ size_t i;
+
+ if (!text)
+  return 0;
+ for (i = 0; text[i]; i++)
+  if (strncasecmp(text + i, word, len) == 0)
+   return 1;
+ return 0;
+}
+
+void e_x_im_option_hint_arm(const char *vendor, const char *display_name,
+                            int alt_bound)
+{
+ int on_xquartz = e_x_im_text_has_word(vendor, E_X_XQUARTZ_VENDOR_WORD) ||
+                  e_x_im_text_has_word(display_name, E_X_XQUARTZ_DISPLAY_WORD);
+
+ e_x_option_hint_wanted = on_xquartz && !alt_bound;
+}
+
+int e_x_im_option_hint_armed(void)
+{
+ return e_x_option_hint_wanted;
+}
+
+/**
+ * e_x_im_is_option_key - Tell whether a key symbol is what an Option key
+ * that is not Alt gives.
+ * @keysym: the key symbol of a key press.
+ *
+ * Return: 1 for the group shift or a level shift, else 0.
+ */
+static int e_x_im_is_option_key(KeySym keysym)
+{
+ return keysym == E_X_KEYSYM_ISO_GROUP_SHIFT ||
+        keysym == E_X_KEYSYM_MODE_SWITCH ||
+        keysym == E_X_KEYSYM_ISO_LEVEL3_SHIFT;
+}
+
+const char *e_x_im_option_hint_take(KeySym keysym)
+{
+ if (!e_x_option_hint_wanted || !e_x_im_is_option_key(keysym))
+  return NULL;
+ e_x_option_hint_wanted = 0;
+ return E_X_OPTION_HINT_TEXT;
 }
 
 #endif /* NO_XWINDOWS */

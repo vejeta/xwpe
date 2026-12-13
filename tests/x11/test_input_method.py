@@ -14,8 +14,8 @@ Rows (the C unit of the owner's state machine is tests/test_xim.c, L-I6):
         parity guard on a real X server: the input method composes it).
   L-I2b the same with the input server switched off (XMODIFIERS=@im=none).
   L-I3  a dead key, the keyboard goes to another window and comes back, then
-        e: the editor does not reset the input method on FocusOut, so the
-        input method decides (Xlib's keeps the accent).
+        e: the editor resets the input method on FocusOut, so the letter is
+        typed plain, with the input method and with none.
   L-I4  the same pair of focus events while a scrollbar thumb is held: the
         hold hands them to the input method's owner.
   L-I5  the window does not hold the keyboard and its input context is
@@ -182,27 +182,23 @@ def test_the_first_dead_key_of_a_session_keeps_its_accent(
 @needs("xlogo")
 @pytest.mark.parametrize("xwpe", [TRACED, NO_INPUT_METHOD], indirect=True,
                          ids=["input-method", "im-none"])
-def test_a_dead_key_across_a_focus_change_is_the_input_methods_to_decide(
+def test_a_dead_key_pending_when_the_window_loses_focus_is_dropped(
         xwpe, gui_owner, tmp_path, request):
     """L-I3: a dead acute, the keyboard goes to another window and comes
-    back, then e.
+    back, then e: the letter is typed plain.
 
-    The editor does not reset the input method when the window loses the
-    keyboard (no XmbResetIC on FocusOut, as the terminal emulators do): what
-    the input method does with a half composition across a focus change is
-    its own decision.  Xlib's input method, with its server or with none
-    (the second id), keeps it, so the accent is typed.  A FocusOut that
-    reset the context would type a plain letter and fail this row."""
+    The editor resets the input method when the window loses the keyboard
+    (XmbResetIC on FocusOut, as a Cocoa text view and GTK do), and drops its
+    own pending dead key, with the input method (first id) and with none
+    (second id).  An accent typed before the window left is not glued onto the
+    first letter typed when it is back."""
     other = _other_window(gui_owner, tmp_path, request, xwpe)
     outs, ins = _count(xwpe, FOCUS_OUT), _count(xwpe, FOCUS_IN)
     xwpe.key(DEAD_KEY)
     _focus_leaves_and_returns(xwpe, other, outs, ins)
-    xwpe.key("e")
-    xwpe.save()
-    text = xwpe.saved_text()
-    assert ACCENTED + "int main" in text, \
-        "the input method's accent did not survive the focus change: %r" \
-        % text[:30]
+    text = _saved_with_a_plain_e(xwpe)
+    assert "eint main" in text and ACCENTED not in text, \
+        "a dead key survived the focus change: %r" % text[:30]
 
 
 # @scenario SC-input-method-08

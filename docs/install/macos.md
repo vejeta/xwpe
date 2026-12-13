@@ -100,6 +100,18 @@ make && make install
 xwpe foo.c                                                       # graphical build
 ```
 
+By default XQuartz does not make the Option key send Alt, so `Option-F` does
+not open the File menu (Option is the key for accents there). To make Option
+send Alt, run this once, then quit and restart XQuartz:
+
+```sh
+defaults write org.xquartz.X11 option_sends_alt -bool true
+```
+
+xwpe does not change the key itself: it would take away the characters the
+Option key types on keyboards that need it for `@`, `[` and `{`. When no Alt
+key is bound, the first Option press shows this command on the status line.
+
 That is a complete editor. For the `Alt-Q` IDE features continue with
 [docs/ide-setup.md](../ide-setup.md) (install the servers and `source
 contrib/xwpe-env`, which is what puts Metals/clangd on `PATH` and sets

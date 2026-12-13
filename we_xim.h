@@ -34,6 +34,7 @@
 #ifndef NO_XWINDOWS
 
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 #include <X11/keysym.h>
 
 #include "we_keymap.h"
@@ -82,11 +83,10 @@ int e_x_im_lookup(XKeyEvent *event, char *buffer_return, int buffer_size,
  * keyboard, so a platform that composes text for the window (the Mac's dead
  * keys and Option layer) starts and stops with it, and an accent typed in
  * another window never lands in this one.  FocusIn gives the context the
- * focus; FocusOut takes it away and drops the editor's own pending dead key.
- * The input method's half composition is left to the input method, as the
- * terminal emulators leave it (no XmbResetIC here): it decides whether a dead
- * key typed before the window lost the keyboard still counts when it is back.
- * Focus events of a pointer or keyboard grab (a menu of the window manager)
+ * focus; FocusOut takes it away and drops what is half typed (e_x_im_reset:
+ * the editor's own pending dead key and the input method's half composition),
+ * as Cocoa and GTK do, so a dead key typed before the window lost the keyboard
+ * is not glued onto the first letter typed when it is back.  Focus events of a pointer or keyboard grab (a menu of the window manager)
  * do not change who holds the keyboard and are ignored.
  */
 void e_x_im_focus_event(const XFocusChangeEvent *event);
@@ -174,6 +174,43 @@ void e_x_im_compose_set(KeySym keysym);
  * the pending accent does not combine with, is typed as it is.
  */
 void e_x_im_compose_drop(void);
+
+/* What the status row says, once, when an Option key that is not Alt is
+   pressed on XQuartz: the setting that makes Option send Alt. */
+#define E_X_OPTION_HINT_TEXT \
+ "Option is not Alt here. Run: defaults write org.xquartz.X11 option_sends_alt -bool true, then restart XQuartz"
+
+/**
+ * e_x_im_option_hint_arm - Decide, at start, whether the Option hint is due.
+ * @vendor: the server's vendor string, or NULL.
+ * @display_name: the display name, or NULL.
+ * @alt_bound: non-zero when an Alt key is bound (the xwpe.altMask resource
+ * or the server's modifier map named a modifier).
+ *
+ * What the user gets: on XQuartz with no Alt key bound, an Alt menu that does
+ * not open is explained on the status row.  XQuartz is told by its vendor
+ * string or by "org.xquartz" in the display name its launcher gives.  Any
+ * other server, or an Alt that is bound, never gets the hint.
+ */
+void e_x_im_option_hint_arm(const char *vendor, const char *display_name,
+                            int alt_bound);
+
+/**
+ * e_x_im_option_hint_armed - Tell whether the hint is still to be said.
+ *
+ * Return: 1 when it is armed and not yet taken, else 0.
+ */
+int e_x_im_option_hint_armed(void);
+
+/**
+ * e_x_im_option_hint_take - The hint, once, for the press of an Option key.
+ * @keysym: the key symbol of a key press.
+ *
+ * Return: E_X_OPTION_HINT_TEXT the first time an armed session sees the
+ * group shift or a level shift that XQuartz gives the Option key, NULL at
+ * every other time.
+ */
+const char *e_x_im_option_hint_take(KeySym keysym);
 
 #endif /* NO_XWINDOWS */
 

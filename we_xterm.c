@@ -1828,6 +1828,31 @@ static void e_x_note_key_release(XKeyEvent *ev)
 }
 
 /**
+ * e_x_option_hint_say - Explain, once, why an Option key is not Alt.
+ * @keysym: the key symbol the input owner decoded, NoSymbol when it kept the
+ * key (then nothing is said).
+ *
+ * What the user sees: on XQuartz with no Alt key bound, the first press of
+ * the Option key puts one line on the status row naming the setting that
+ * makes it Alt, so an Alt menu that does not open is explained.  The line is
+ * said once per session.
+ */
+static void e_x_option_hint_say(KeySym keysym)
+{
+ FENSTER *f;
+ const char *hint;
+
+ if (!e_x_im_option_hint_armed())
+  return;
+ if (!WpeEditor || WpeEditor->mxedt < 0)
+  return;
+ f = WpeEditor->f[WpeEditor->mxedt];
+ hint = e_x_im_option_hint_take(keysym);
+ if (hint)
+  e_status_say_until_key(f, hint);
+}
+
+/**
  * e_x_key_press_code - The editor's code for one key press.
  * @ev: the KeyPress event.
  *
@@ -1854,6 +1879,7 @@ static int e_x_key_press_code(XKeyEvent *ev)
  seen.state = e_x_im_alt_state(ev->state, WpeXInfo.altmask);
  charcount = e_x_im_lookup(&seen, (char *)buffer, BUFSIZE, &keysym);
  e_x_im_note_modifier(keysym, 1);
+ e_x_option_hint_say(keysym);
  key_b = seen.state;
  e_x_key_noted_keysym = keysym;
  e_x_key_noted_state = key_b;
