@@ -386,8 +386,8 @@ Linux, macOS, FreeBSD, OpenBSD and NetBSD.  Which characters a class
 tables say, with Case Sensitive on or off: the superscript two is a letter
 of a word, the no-break space is a space, and a Devanagari vowel sign is
 not a letter.  @code{[[:upper:]]} and @code{[[:lower:]]} hold the capital
-and the small letters; the four titlecase letters (U+01C5, U+01C8, U+01CB
-and U+01F2, and the Greek ones) are in neither with Case Sensitive on, and
+and the small letters; the four Latin titlecase letters (U+01C5, U+01C8,
+U+01CB and U+01F2) and the Greek ones are in neither with Case Sensitive on, and
 in both with it off.
 
 A search that needs too many steps or too much memory on one row says so
