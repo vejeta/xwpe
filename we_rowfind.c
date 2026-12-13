@@ -2352,6 +2352,12 @@ const char *wpe_rowfind_test_pcre2_text(const FIND *fd)
  return(g_cache.pcre2_text);
 }
 
+void wpe_rowfind_test_held(int *match_data, int *jit_stack)
+{
+ *match_data = g_cache.data != NULL;
+ *jit_stack = g_jit_stack != NULL;
+}
+
 int wpe_rowfind_test_violations(void)
 {
  return(g_violations);

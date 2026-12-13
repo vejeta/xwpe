@@ -128,6 +128,11 @@ int wpe_rowfind_test_jit(void);
  *  the split of wide brackets), or NULL. */
 const char *wpe_rowfind_test_pcre2_text(const FIND *fd);
 
+/** Whether the owner still holds, after the last call, the engine's match
+ *  data and its JIT stack (1 held, 0 given back).  A call on a long text
+ *  gives both back; a short one keeps them for the next. */
+void wpe_rowfind_test_held(int *match_data, int *jit_stack);
+
 /** How many answers of the engine fell where the owner's text has no column
  *  of the row, or were UTF errors, since the process began.  Always 0. */
 int wpe_rowfind_test_violations(void);

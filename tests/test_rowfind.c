@@ -3246,6 +3246,39 @@ static void megabyte_rows(void)
 }
 #endif
 
+/** held_after_row - Run `(a|b)*y` over a row of @pairs times "ab" and "by" and
+ * check what the owner still holds afterwards: the match data and, where the
+ * JIT runs, the JIT stack are kept after a short row and given back after a
+ * long one, so a rarely used big text does not keep its memory for the whole
+ * session. */
+static void held_after_row(const char *name, size_t pairs, int want_held)
+{
+ int len, rc, data = -1, stack = -1;
+ unsigned char *row = row_made("ab", pairs, "by", &len);
+ WpeRowHit h = { -7, -7 };
+ char msg[300];
+
+ rc = wpe_rowfind_row(fd_for("(a|b)*y", SW_REGEX | SW_CASE), row, len, KIND_BOTH, 0, len, 0, &h);
+ wpe_rowfind_test_held(&data, &stack);
+ checks++;
+ if (rc != 1 || data != want_held || stack != (want_held && wpe_rowfind_test_jit()))
+ {
+  snprintf(msg, sizeof msg, "%s: %d bytes, rc %d, match data held %d, JIT stack held %d, want %d and %d", name,
+           len, rc, data, stack, want_held, want_held && wpe_rowfind_test_jit());
+  fail(msg);
+ }
+ free(row);
+}
+
+/** give_back_rows - Memory is given back after a long text and kept after a
+ * short one, again and again. */
+static void give_back_rows(void)
+{
+ held_after_row("a short row keeps the engine's memory", 4999, 1);
+ held_after_row("a row of 100000 bytes gives it back", 49999, 0);
+ held_after_row("the next short row makes it again", 4999, 1);
+}
+
 /** bound_rows - The bound: runaway texts are refused with a sentence in
  * seconds, honest ones are not, the count is the same on both matchers, and
  * a limit of the engine is a sentence and never "no hit". */
@@ -3260,6 +3293,7 @@ static void bound_rows(void)
   limit_row("a heap too small", 64, 0, 0);
   limit_row("a depth too small", 0, 20, 0);
  }
+ give_back_rows();
 #ifndef WPE_ROWFIND_TEST_ENGINE_MAX
  megabyte_rows();
 #endif
