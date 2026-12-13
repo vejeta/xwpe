@@ -358,6 +358,9 @@ AC_CACHE_CHECK([whether an extended regular expression does back-references],
     [xwpe_cv_regex_ere_backref="yes (cross build, assumed)"])])
 WPE_FACT([REGEX_ERE_BACKREF], [test "x${xwpe_cv_regex_ere_backref%% *}" = xyes],
   [an extended regular expression does back-references])
+AS_IF([test "x${xwpe_cv_regex_ere_backref%% *}" = xyes],
+  [xwpe_say_regex_ere_backref="yes (an extended expression with \\1 matches)"],
+  [xwpe_say_regex_ere_backref="no ($xwpe_cv_regex_ere_backref; Find refuses a back-reference in an extended expression)"])
 AS_IF([test "x$xwpe_cv_regex_word_escapes" = xyes],
   [xwpe_say_regex="yes (flag: $xwpe_regex_flag)"],
   [xwpe_say_regex="no (a word-boundary escape in Find matches nothing)"])
@@ -413,6 +416,12 @@ WPE_FACT([REGEX_CLASS_ESCAPES], [test "x$xwpe_class_escapes_ok" = xyes],
   [the regular expression engine understands the escapes \w \W \s \S])
 WPE_FACT([REGEX_BOUND_ESCAPES], [test "x$xwpe_bound_escapes_ok" = xyes],
   [the regular expression engine understands the escapes \b \B])
+AS_IF([test "x$xwpe_class_escapes_ok" = xyes],
+  [xwpe_say_regex_class_escapes="yes (\\w \\W \\s \\S are understood)"],
+  [xwpe_say_regex_class_escapes="no ($xwpe_cv_regex_gnu_escapes; Find says them as POSIX brackets)"])
+AS_IF([test "x$xwpe_bound_escapes_ok" = xyes],
+  [xwpe_say_regex_bound_escapes="yes (\\b \\B are understood)"],
+  [xwpe_say_regex_bound_escapes="no ($xwpe_cv_regex_gnu_escapes; Find refuses \\b and \\B with a sentence)"])
 AS_IF([test "x$wpe_fact_REGEX_GNU_ESCAPES" = x1],
   [xwpe_say_regex_gnu_escapes="yes (\\b \\B \\w \\s are understood)"],
   [xwpe_say_regex_gnu_escapes="no ($xwpe_cv_regex_gnu_escapes; refused is a bad expression in Find, literal looks for the letter)"])
@@ -1568,6 +1577,9 @@ AC_MSG_RESULT([
       memory stream:     $xwpe_say_memstream
       regex word escapes: $xwpe_say_regex
       regex GNU escapes: $xwpe_say_regex_gnu_escapes
+      regex class escapes: $xwpe_say_regex_class_escapes
+      regex word-boundary escapes understood: $xwpe_say_regex_bound_escapes
+      regex extended back-references: $xwpe_say_regex_ere_backref
       regex reads UTF-8: $xwpe_say_regex_multibyte
       regex boundary groups: $xwpe_say_regex_safe_boundary_group
       regex boundary escapes: $xwpe_say_regex_safe_boundary
