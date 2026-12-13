@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "we_fmt.h"
 #include "we_rowfind_dialect.h"
 
 #define DIALECT_ASCII_LIMIT 0x80
@@ -440,7 +441,7 @@ static int dialect_backref(Dialect *d)
   dialect_refuse(d, WPE_DIALECT_S6);
   return(0);
  }
- snprintf(text, sizeof text, "\\g{%d}", n);
+ WPE_FMT_SHOWN(text, "\\g{%d}", n);
  out_str(&d->out, text);
  d->p += 2;
  return(1);
@@ -784,11 +785,11 @@ static void dialect_interval(Dialect *d)
   return;
  }
  if (hi == DIALECT_UNBOUNDED)
-  snprintf(text, sizeof text, "{%ld,}", lo);
+  WPE_FMT_SHOWN(text, "{%ld,}", lo);
  else if (lo == hi)
-  snprintf(text, sizeof text, "{%ld}", lo);
+  WPE_FMT_SHOWN(text, "{%ld}", lo);
  else
-  snprintf(text, sizeof text, "{%ld,%ld}", lo, hi);
+  WPE_FMT_SHOWN(text, "{%ld,%ld}", lo, hi);
  out_str(&d->out, text);
 }
 

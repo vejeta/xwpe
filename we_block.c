@@ -2958,7 +2958,7 @@ static void e_search_note_refusal(char *to, size_t size)
 
  to[0] = '\0';
  if (why != NULL)
-  snprintf(to, size, "%s", why);
+  wpe_fmt_shown(to, size, "%s", why);
 }
 
 /**
@@ -3179,7 +3179,7 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r)
  }
  r->found = p.found;
  r->replaced = p.replaced;
- snprintf(r->refusal, sizeof r->refusal, "%s", p.refusal);
+ WPE_FMT_SHOWN(r->refusal, "%s", p.refusal);
  e_replace_show_hit(f, p.last_y);
 }
 

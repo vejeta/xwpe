@@ -795,28 +795,28 @@ test_exparr_CFLAGS = $(TEST_CFLAGS)
 # given is never skipped and any complaint fails; and the split build, which
 # forces the two-bracket spelling a library older than 10.48 needs.
 ROWFIND_TEST_HOOKS = -DWPE_ROWFIND_TEST_HOOKS
-test_rowfind_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c
+test_rowfind_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c we_fmt.c
 test_rowfind_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
 test_rowfind_LDADD = $(PCRE2_LIBS)
 # This build also runs the rows of half a gigabyte and more (a few seconds
 # and about a gigabyte of memory); the other builds leave them out.
 test_rowfind_CPPFLAGS = $(AM_CPPFLAGS) $(ROWFIND_TEST_HOOKS) -DWPE_ROWFIND_TEST_HUGE_ROWS
-test_rowfind_nojit_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c
+test_rowfind_nojit_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c we_fmt.c
 test_rowfind_nojit_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
 test_rowfind_nojit_LDADD = $(PCRE2_LIBS)
 test_rowfind_nojit_CPPFLAGS = $(AM_CPPFLAGS) $(ROWFIND_TEST_HOOKS) -DWPE_ROWFIND_TEST_NO_JIT
-test_rowfind_utfcheck_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c
+test_rowfind_utfcheck_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c we_fmt.c
 test_rowfind_utfcheck_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
 test_rowfind_utfcheck_LDADD = $(PCRE2_LIBS)
 test_rowfind_utfcheck_CPPFLAGS = $(AM_CPPFLAGS) $(ROWFIND_TEST_HOOKS) -DWPE_ROWFIND_TEST_UTFCHECK
-test_rowfind_split_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c
+test_rowfind_split_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c we_fmt.c
 test_rowfind_split_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
 test_rowfind_split_LDADD = $(PCRE2_LIBS)
 test_rowfind_split_CPPFLAGS = $(AM_CPPFLAGS) $(ROWFIND_TEST_HOOKS) -DWPE_ROWFIND_TEST_FORCE_SPLIT
 # The bound build lowers the longest engine text to a megabyte, so the rows
 # at and past the limit (an ASCII row, a row of stray bytes) run in no time
 # and without the memory of a row of half a gigabyte.
-test_rowfind_bound_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c
+test_rowfind_bound_SOURCES = tests/test_rowfind.c we_rowfind.c we_rowfind_dialect.c we_fmt.c
 test_rowfind_bound_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
 test_rowfind_bound_LDADD = $(PCRE2_LIBS)
 test_rowfind_bound_CPPFLAGS = $(AM_CPPFLAGS) $(ROWFIND_TEST_HOOKS) -DWPE_ROWFIND_TEST_ENGINE_MAX=1048576
@@ -833,7 +833,7 @@ test_rowfind_fold_CFLAGS = $(TEST_CFLAGS)
 # text in and text out.  Every line of the translation table, every refusal
 # with its sentence, and (where the C library is glibc) the same texts
 # compiled and run by glibc, so the two engines are held to one meaning.
-test_rowfind_dialect_SOURCES = tests/test_rowfind_dialect.c we_rowfind_dialect.c we_rowfind_dialect.h
+test_rowfind_dialect_SOURCES = tests/test_rowfind_dialect.c we_rowfind_dialect.c we_rowfind_dialect.h we_fmt.c
 test_rowfind_dialect_CFLAGS = $(TEST_CFLAGS) $(PCRE2_CFLAGS)
 test_rowfind_dialect_LDADD = $(PCRE2_LIBS)
 

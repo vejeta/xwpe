@@ -3594,11 +3594,11 @@ static void e_grep_note_refusal(const FIND *fd)
 
   if(g_grep_refusal[0] != '\0' || said == NULL)
     return;
-  snprintf(why, sizeof why, "%s", said);
+  WPE_FMT_SHOWN(why, "%s", said);
   if(wpe_rowfind_row(fd, (const unsigned char *)"", 0,
                      WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE, 0, 0, 0, &hit) < 0)
     return;
-  snprintf(g_grep_refusal, sizeof g_grep_refusal, "%s", why);
+  WPE_FMT_SHOWN(g_grep_refusal, "%s", why);
 }
 
 struct dirfile *WpeSearchFiles(FENSTER *f, char *dirct, char *file, const FIND *fd,

@@ -990,8 +990,7 @@ static void diff_text_isolated(DiffCount *c, const Gen *g)
   return;
  if (pid == 0)
  {
-  signal(SIGALRM, SIG_DFL);
-  alarm(DIFF_TEXT_SECONDS);
+  test_lifetime_arm(DIFF_TEXT_SECONDS);
   diff_one_text(c, g);
   fflush(stdout);
   _exit(0);

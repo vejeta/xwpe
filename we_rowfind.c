@@ -51,6 +51,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "we_fmt.h"
 #include "we_rowfind.h"
 #include "we_rowfind_dialect.h"
 #include "we_rowfind_fold.h"
@@ -279,14 +280,14 @@ static void pattern_escape(const char *text, char *out)
 /** refusal_note - Keep a sentence for a text the owner did not compile. */
 static void refusal_note(const char *sentence)
 {
- snprintf(g_error, sizeof(g_error), "%s", sentence);
+ WPE_FMT_SHOWN(g_error, "%s", sentence);
  g_has_error = 1;
 }
 
 /** run_note - Keep the sentence for a call that answered -1. */
 static void run_note(const char *sentence)
 {
- snprintf(g_run_error, sizeof(g_run_error), "%s", sentence);
+ WPE_FMT_SHOWN(g_run_error, "%s", sentence);
  g_run_has_error = 1;
 }
 
@@ -598,7 +599,7 @@ static void wide_put_member(PatternBuf *out, const WideMember *m, int how)
   patbuf_add(out, "-\\x{ff}", 7);
   return;
  }
- snprintf(end, sizeof(end), "\\x{%x}-", WIDE_HIGH_FIRST);
+ WPE_FMT_SHOWN(end, "\\x{%x}-", WIDE_HIGH_FIRST);
  patbuf_add(out, end, strlen(end));
  patbuf_add(out, m->hi_text, (size_t)m->hi_len);
 }
@@ -783,13 +784,13 @@ static char *engine_say(const char *pattern, unsigned flags, char *why, size_t w
 
  if (said == NULL)
  {
-  snprintf(why, why_size, "%s", ROWFIND_NO_MEMORY_SENTENCE);
+  wpe_fmt_shown(why, why_size, "%s", ROWFIND_NO_MEMORY_SENTENCE);
   return(NULL);
  }
  sentence = wpe_rowfind_say_pcre2_flags(pattern, said, cap, flags);
  if (sentence != NULL)
  {
-  snprintf(why, why_size, "%s", sentence);
+  wpe_fmt_shown(why, why_size, "%s", sentence);
   free(said);
   return(NULL);
  }
@@ -798,7 +799,7 @@ static char *engine_say(const char *pattern, unsigned flags, char *why, size_t w
  wide = bracket_split_wide(said);
  free(said);
  if (wide == NULL)
-  snprintf(why, why_size, "%s", ROWFIND_NO_MEMORY_SENTENCE);
+  wpe_fmt_shown(why, why_size, "%s", ROWFIND_NO_MEMORY_SENTENCE);
  return(wide);
 }
 
@@ -1138,25 +1139,25 @@ static int bracket_missing_folds(const char *text, int *images)
  */
 static void bracket_write_closed(const char *p, const char *end, PatternBuf *out)
 {
- PatternBuf read;
+ PatternBuf as_typed;
  int *images = malloc((WPE_ROWFIND_FOLD_TABLE_SIZE + ROWFIND_ASCII_CAPITALS) * sizeof(int));
  int count = ROWFIND_BRACKET_UNCOMPILED;
 
- memset(&read, 0, sizeof(read));
- patbuf_add(&read, "", 0);
+ memset(&as_typed, 0, sizeof(as_typed));
+ patbuf_add(&as_typed, "", 0);
  if (end - p >= ROWFIND_BRACKET_MIN_BYTES)
-  bracket_as_read(p, end, &read);
- if (images == NULL || read.failed)
+  bracket_as_read(p, end, &as_typed);
+ if (images == NULL || as_typed.failed)
   count = ROWFIND_BRACKET_NO_MEMORY;
  else if (end - p >= ROWFIND_BRACKET_MIN_BYTES)
-  count = bracket_missing_folds(read.buf, images);
+  count = bracket_missing_folds(as_typed.buf, images);
  if (count == ROWFIND_BRACKET_UNCOMPILED)
   patbuf_add(out, p, (size_t)(end - p));
  else if (count == ROWFIND_BRACKET_NO_MEMORY)
   out->failed = 1;
  else
-  bracket_emit(read.buf, read.buf + read.len, images, count, out);
- free(read.buf);
+  bracket_emit(as_typed.buf, as_typed.buf + as_typed.len, images, count, out);
+ free(as_typed.buf);
  free(images);
 }
 
