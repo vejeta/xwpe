@@ -35,6 +35,12 @@ Bugs fixed in 1.6.x:
   over") instead of dropping them in silence, a Go to cursor that waits
   follows a line put above it, and a key typed while a stop waits behind a
   box waits for the stop to be drawn.
+* Show stack (Ctrl-G K) and Enter on a row of the Stack window typed while gdb
+  answers a stop are no longer refused: they wait for gdb and then open the
+  window, or follow the frame the Enter was typed on.  A frame that is no
+  longer there (the Stack window was closed, or gdb listed another stack)
+  says so and no other frame is followed.  While the program runs they are
+  still refused, as it has no stack to show.
 * Make watch, Edit watch, Delete watch and Remove all watches (Ctrl-G W, E, D,
   A) typed while gdb answers a stop are no longer refused and lost: the two
   boxes open at once, and the change is made when gdb has answered, on the

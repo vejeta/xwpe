@@ -498,9 +498,9 @@ keep typing.  The line names the debugger and its own command:
 waiting for dbx to answer `print x` ... 3s  (Esc cancels)
 @end example
 
-A debugger command that needs gdb, such as @kbd{Ctrl-G K} or @key{Enter}
-on a row of the Stack window, does nothing meanwhile and shows this line.  @kbd{F7}, @kbd{F8}, Run, Go to cursor
-and Finish function are kept instead, up to eight of them, and run in the
+@kbd{F7}, @kbd{F8}, Run, Go to cursor, Finish function, Show stack
+(@kbd{Ctrl-G K}) and @key{Enter} on a row of the Stack window are kept, up
+to eight of them, and run in the
 order you typed them once gdb has answered: @kbd{F8 F8} typed while the
 watches are read steps twice.  The waiting line ends with the keys that
 wait, the newest named and the others counted:
@@ -512,9 +512,14 @@ waiting for gdb to answer `where` ... 3s  (Esc cancels); kept: Step over (+1)
 @noindent
 A ninth key says @samp{8 debugger keys already wait for gdb: Step over was
 not kept} and is not kept.  A Go to cursor that waits follows its code: a
-line put in front of it moves the target with it.  While xwpe tells gdb of
-a breakpoint you set as the program runs, the program is running for you,
-and these keys are refused as while it runs.
+line put in front of it moves the target with it.  A kept Enter on a frame
+remembers the row and its text: if the Stack window was closed meanwhile, or
+gdb listed another stack, the status row says so (@samp{The stack changed
+while gdb answered: the frame was not followed}) and no other frame is
+followed.  While xwpe tells gdb of a breakpoint you set as the program runs,
+the program is running for you, and these keys are refused as while it runs;
+Show stack and Enter on a frame are refused the same way while the program
+runs, since it has no stack to show.
 
 The four watch keys (Make watch, Edit watch, Delete watch and Remove all
 watches) are kept the same way, because the answers of a stop read the watch

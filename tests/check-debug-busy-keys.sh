@@ -41,10 +41,10 @@
 #      the door (e_d_key_door, e_d_key_preflight) and by the functions the allow file lists
 #      with their counts: the keys not moved onto the door yet.  The old name
 #      e_d_ga_refused( is in no source.
-#  B2. The watch keys pass the door.  Remove all watches asks e_d_key_typed;
-#      Delete, Make and Edit watch ask e_d_key_typed_watch.  A key that
-#      changes the list on its own is named, and L1 names a list write that
-#      is not in the list functions.
+#  B2. The watch and stack keys pass the door.  Remove all watches and Show
+#      stack ask e_d_key_typed; Delete, Make and Edit watch and Enter on a
+#      frame ask e_d_key_typed_watch.  A key that acts on its own is named,
+#      and L1 names a list write that is not in the list functions.
 #  B4. No silent drop.  The kept keys' queue is we_debkeys.c's: no source
 #      names its fields (e_d_ga.nact, e_d_ga.act, e_d_kept.), and
 #      e_d_ga_actions_drop is gone, so every drop goes through the one that
@@ -390,6 +390,8 @@ scan_keys() {
   b2_door e_delete_watches 'e_d_key_typed_watch('
   b2_door e_make_watches 'e_d_key_typed_watch('
   b2_door e_edit_watches 'e_d_key_typed_watch('
+  b2_door e_deb_stack 'e_d_key_typed('
+  b2_door e_make_stack 'e_d_key_typed_watch('
 
   # B4. no silent drop: the queue is we_debkeys.c's, and the debt of a
   # breakpoint change is written in the places that owe and pay it

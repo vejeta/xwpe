@@ -395,6 +395,8 @@ static int  e_d_key_typed_watch(E_D_KEY_KIND kind, FENSTER *f, int pos,
                                 const char *old, const char *text);
 static E_D_KEYS_STATE e_d_keys_state(void);       /* the keys' table's input */
 static void e_d_key_not_kept_say(FENSTER *f, E_D_KEY_KIND kind);
+static int  e_d_stack_apply(FENSTER *f);                       /* (below) */
+static void e_d_frame_apply(FENSTER *f, int row, const char *old);
 static int  e_d_watch_list_insert(int at, const char *expr);   /* (below) */
 static void e_d_watch_list_remove(int at);
 static int  e_d_watch_list_replace(int at, const char *expr);
@@ -1503,7 +1505,7 @@ static int  e_d_dap_watches(FENSTER *f, int sw);
 static void e_d_dap_quit(FENSTER *f);
 static int  e_d_dap_exit_code(long *code);      /* the `exited` event's code */
 static int  e_d_p_frames(ECNT *cn, int is, int sw); /* the call stack (below) */
-static int  e_d_frame_show(FENSTER *f);
+static int  e_d_frame_show(FENSTER *f, BUFFER *b);
 static int  e_d_frames_backend(void);
 static int  e_d_dap_start_watch(FENSTER *f);   /* the adapter's start (below) */
 static int  e_d_dap_start_finish(FENSTER *f);
@@ -4987,6 +4989,17 @@ static int e_d_watch_find(int pos, const char *old)
 }
 
 /**
+ * e_d_key_stale_say - Say that a kept key found the object it was typed on
+ * gone, until the next key.
+ * @f: a window of the editor; @words: the sentence.
+ */
+static void e_d_key_stale_say(FENSTER *f, const char *words)
+{
+ wpe_ui_trace("debugger said%s", words);
+ e_status_say_until_key(f, words);
+}
+
+/**
  * e_d_watch_gone_say - Say that the watch a kept key was typed on is no
  * longer in the list, and what was not done for it.
  */
@@ -5844,17 +5857,18 @@ int e_d_reinit_watches(FENSTER * f,char * prj)
  * @f: the window on top.
  *
  * With no session the status row says so, as the other commands that need
- * one do, instead of a box that has to be dismissed.
+ * one do, instead of a box that has to be dismissed.  Typed while gdb
+ * answers, it is kept and the window opens once gdb is ready; while the
+ * program runs it says so, as every key that needs the program stopped.
  * Return: 0, or what the listing returns.
  */
 int e_deb_stack(FENSTER *f)
 {
  if (e_d_say_no_session(f))
   return(0);
- if (e_d_refuse_while_running(f))
+ if (e_d_key_typed(E_D_KEY_STACK, f, 0))
   return(0);
- e_d_switch_out(0);
- return(e_d_p_stack(f, 1));
+ return(e_d_stack_apply(f));
 }
 
 /* The rows of the last stack listing, whole, each with the Stack window line
@@ -6343,15 +6357,21 @@ static const char *e_make_stack_kept_frame(BUFFER *b, int *frame)
  return(row);
 }
 
-int e_make_stack(FENSTER *f)
+/**
+ * e_d_frame_follow - Go to the frame the cursor of the Stack window @f's
+ * text @b is on.
+ * @f: a window of the editor; @b: the Stack window's text.
+ *
+ * The frame becomes the selected one, the watches show its variables and the
+ * source window shows its line.  A row that names no source line says so.
+ * Return: 0, or what the follow returns.
+ */
+static int e_d_frame_follow(FENSTER *f, BUFFER *b)
 {
    char file[E_D_LINE_MAX], *tmpstr;
    int i, line = 0, dif;
-   BUFFER *b = e_window_text(f->ed->f[f->ed->mxedt]);
-   if (e_d_refuse_while_running(f))
-      return(0);
    if (e_d_frames_backend())
-      return(e_d_frame_show(f));
+      return(e_d_frame_show(f, b));
    tmpstr = MALLOC(1);
    if(!tmpstr)
       return(e_error(e_msg[ERR_LOWMEM], 0, f->fb));
@@ -6399,6 +6419,105 @@ int e_make_stack(FENSTER *f)
    if(e_d_p_watches(f, 0) == -1) return(-1);
    e_d_goto_source(file, line, f);   /* Enter in the Stack window: the user asked */
    return(0);
+}
+
+/* What a kept Enter on a frame tells when the frame it was typed on is not
+   there any more. */
+#define E_D_FRAME_NO_WINDOW \
+ " The Stack window was closed: the frame was not followed"
+#define E_D_FRAME_CHANGED \
+ " The stack changed while gdb answered: the frame was not followed"
+
+/**
+ * e_d_stack_row_text - The text of window row @row of the Stack window's
+ * text @b, as a key keeps it to know the row again.
+ * @out, @n: where it goes; empty for a row the window does not have.
+ */
+static void e_d_stack_row_text(BUFFER *b, int row, char *out, size_t n)
+{
+ if (row < 0 || row >= b->mxlines)
+ {
+  out[0] = '\0';
+  return;
+ }
+ wpe_fmt_shown(out, n, "%s", wpe_row_text(b, row, 0));
+}
+
+/**
+ * e_d_stack_window_of - The Stack window of the editor @cn, or NULL when
+ * none is open.
+ */
+static FENSTER *e_d_stack_window_of(ECNT *cn)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_window_pane(cn->f[i]) == WPE_PANE_STACK)
+   return(cn->f[i]);
+ return(NULL);
+}
+
+/**
+ * e_d_stack_apply - Open the Stack window: Debug > Show stack, once the
+ * debugger is ready for it.
+ * @f: the window on top.
+ * Return: what the listing returns.
+ */
+static int e_d_stack_apply(FENSTER *f)
+{
+ e_d_switch_out(0);
+ return(e_d_p_stack(f, 1));
+}
+
+/**
+ * e_d_frame_apply - Follow the frame a kept Enter was typed on.
+ * @f: a window of the editor; @row: the row of the Stack window it was typed
+ * on; @old: that row's text.
+ *
+ * The frame is found again by its row and its text.  A Stack window closed
+ * meanwhile, or a stack that gdb has since listed otherwise, is said and no
+ * other frame is followed.
+ */
+static void e_d_frame_apply(FENSTER *f, int row, const char *old)
+{
+ FENSTER *sw = e_d_stack_window_of(f->ed);
+ char now[E_D_KEY_TEXT_MAX];
+ BUFFER *b;
+
+ if (sw == NULL)
+ {
+  e_d_key_stale_say(f, E_D_FRAME_NO_WINDOW);
+  return;
+ }
+ b = e_window_text(sw);
+ e_d_stack_row_text(b, row, now, sizeof now);
+ if (strcmp(now, old))
+ {
+  e_d_key_stale_say(f, E_D_FRAME_CHANGED);
+  return;
+ }
+ b->b.y = row;
+ e_d_frame_follow(sw, b);
+}
+
+/**
+ * e_make_stack - Enter in the Stack window: go to the frame under the cursor.
+ * @f: the Stack window.
+ *
+ * Typed while gdb answers, the frame is kept with its row and its text and
+ * followed when gdb is ready, if the stack still has it there.  While the
+ * program runs the status row says so.
+ * Return: 0, or what the follow returns.
+ */
+int e_make_stack(FENSTER *f)
+{
+   BUFFER *b = e_window_text(f->ed->f[f->ed->mxedt]);
+   char row[E_D_KEY_TEXT_MAX];
+
+   e_d_stack_row_text(b, b->b.y, row, sizeof row);
+   if (e_d_key_typed_watch(E_D_KEY_FRAME, f, b->b.y, row, ""))
+      return(0);
+   return(e_d_frame_follow(f, b));
 }
 /*******************************************************/
 /** resyncing schirm - screen output with breakpoints **/
@@ -12856,15 +12975,12 @@ static void e_d_running_refusal_forget(void)
  * debugger reads the command only at the next stop, so it would be answered
  * out of turn and the session would lose its place.  The status row says
  * what to do instead:
- * type the program's input, or end the session with Debug > Quit.  While
- * gdb answers at a stop the command is refused the same way, with the
- * waiting line (e_d_ga_refused).
+ * type the program's input, or end the session with Debug > Quit.  A key
+ * typed while gdb answers never gets here: its door keeps it.
  * Return: 1 when the command must not run.
  */
 static int e_d_refuse_while_running(FENSTER *f)
 {
- if (e_d_key_refuse(f))
-  return(1);
  if (!e_d_async_pending)
   return(0);
  e_d_running_refusal_say(f);
@@ -18265,9 +18381,8 @@ static void e_d_dap_frame_select(int index)
 
 /**
  * e_d_frame_follow_refused - Enter on a row of the Stack window under gdb,
- * pdb, jdb or a68g when the debugger cannot be asked now: while it answers,
- * the waiting line says which answer the editor waits for, as for every
- * other debugger key; while a session starts, the start's line.
+ * pdb, jdb or a68g when the debugger cannot be asked now: while a session
+ * starts, the start's line.  (While it answers the key is kept by its door.)
  * @f: the Stack window.
  *
  * Nothing is sent: a frame move sent now would be answered out of turn.
@@ -18275,8 +18390,7 @@ static void e_d_dap_frame_select(int index)
  */
 static int e_d_frame_follow_refused(FENSTER *f)
 {
- if (!e_d_key_refuse(f))
-  e_d_start_refused(f);
+ e_d_start_refused(f);
  return(0);
 }
 
@@ -18354,15 +18468,14 @@ static int e_d_frame_line(const e_d_frame *fr)
 /**
  * e_d_frame_show - Enter in the Stack window: go to the frame under the
  * cursor.
- * @f: the Stack window.
+ * @f: a window of the editor; @b: the Stack window's text.
  *
  * The frame becomes the selected one, the watches show its variables, and
  * the source window shows its line with the stop marker, as under gdb.
  * Return: 0, 1 when the cursor is on no frame, -1 when the debugger ended.
  */
-static int e_d_frame_show(FENSTER *f)
+static int e_d_frame_show(FENSTER *f, BUFFER *b)
 {
- BUFFER *b = e_window_text(f->ed->f[f->ed->mxedt]);
  int index = e_d_stack_listed_frame(b);
  e_d_frame fr;
 
@@ -20472,8 +20585,7 @@ static void e_d_ga_arm_timer(int which, long ms, void *io)
 
 #define E_D_KEYS_TAIL_MAX 96   /* "; kept: " with a key's name and a count */
 
-#define E_D_WAIT_MARGIN   2    /* columns of the status row the line leaves */
-#define E_D_WAIT_CMD_MIN  8    /* the least of the command a cut line keeps */
+#define E_D_WAIT_CMD_MIN  3    /* the least of the command a cut line keeps */
 
 /**
  * e_d_waiting_compose - The waiting line of @name for @cmd, ending with the
@@ -20492,7 +20604,7 @@ static void e_d_waiting_compose(char *line, size_t n, const char *name,
  char tail[E_D_KEYS_TAIL_MAX];
  char cut[E_D_GA_LINE_MAX];
  WpeFmtText text;
- size_t width = (size_t)(MAXSCOL - E_D_WAIT_MARGIN);
+ size_t width = (size_t)e_status_room();
  size_t over, keep;
 
  e_d_keys_tail(&e_d_kept, tail, sizeof tail);
@@ -22441,7 +22553,7 @@ static int e_d_key_door(E_D_KEY_KIND kind, FENSTER *f, int line,
   e_d_key_not_kept_say(f, kind);
   return(1);
  }
- if (e_d_key_class(kind) == E_D_KEY_CLASS_EDIT)
+ if (e_d_key_class(kind) == E_D_KEY_CLASS_EDIT || kind == E_D_KEY_FRAME)
   e_d_keys_push_watch(&e_d_kept, kind, pos, old, text);
  else
   e_d_keys_push(&e_d_kept, kind, f->datnam, f->dirct, line);
@@ -22522,6 +22634,12 @@ static void e_d_act_run(const E_D_KEY *k)
    break;
   case E_D_KEY_WATCH_CLEAR:
    e_d_watch_clear_apply(f->ed);
+   break;
+  case E_D_KEY_STACK:
+   e_d_stack_apply(f);
+   break;
+  case E_D_KEY_FRAME:
+   e_d_frame_apply(f, k->pos, k->old);
    break;
   default:
    break;                     /* the other kinds are not kept yet */

@@ -41,6 +41,9 @@ the program ran or the debugger answered.)  The editor's own stop at the
 program's start is not one of the breakpoints it removes.  The watch keys
 (Make, Edit, Delete, Remove all) wait for the answer and are then done on the
 watch they were typed on, because the answers read the watch list by place.
+Show stack and Enter on a frame of the Stack window wait for it too, where
+they used to be refused with the waiting line; Enter follows the frame it was
+typed on, or says the stack changed.
 Keys that reached the debugger behind the editor's back were how an
 answer could be lost or a letter typed into the source.
 @end table

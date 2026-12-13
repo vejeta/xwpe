@@ -42,6 +42,7 @@ from wpe_driver import (WpeSession, ALT, WAIT_SCALE, wait_until,
 CTRL_G = "\x07"         # debugger command prefix
 DOWN = "\033OB"
 ALT_X = "\033x"         # quit the editor
+ALT_1 = "\0331"         # window 1, the source
 
 POLL_S = 0.2
 START_TIMEOUT_S = 20    # build + debugger start, before scaling
@@ -913,14 +914,23 @@ def _watch_held_at_a_step(w, tmp_path, backend):
 READ_ONLY_NOTICE = "Watches is read-only"
 
 
+def _waiting_words(waiting):
+    """The part of the waiting line @waiting that stays whole when the kept
+    keys end the line: up to the command's opening quote."""
+    return waiting.split("`")[0] + "`"
+
+
 def _keys_reach_the_editor_while_it_answers(tmp_path, backend):
     with _session(tmp_path, backend, stall=WATCH_ASKED[backend],
                   stall_nth=2) as w:
         _watch_held_at_a_step(w, tmp_path, backend)
         w.key(CTRL_G, "k", delay=0.5)
         waiting = WAITING_FMT % (backend, WATCH_ASKED[backend])
-        assert _status_row_says(w, waiting, STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+        assert _status_row_says(w, _waiting_words(waiting), STEP_TIMEOUT_S), \
+            "the waiting line should be on the status row:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, "kept: Show stack", STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for %s's answer, not ask it:\n%s" \
@@ -1197,10 +1207,10 @@ def _keys_typed_during_the_start(tmp_path, backend):
         # is cut to make room, so the row looks for the words before it.
         assert _status_row_says(w, waiting.split("`")[0] + "`",
                                 STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+            "the waiting line should be on the status row:\n%s" \
             % _screen(w)
-        assert _status_row_says(w, "kept: Step over", STEP_TIMEOUT_S), \
-            "the waiting line should end with the kept Step:\n%s" \
+        assert _status_row_says(w, "kept: Show stack", STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for %s's answer, not ask it:\n%s" \
@@ -1211,6 +1221,11 @@ def _keys_typed_during_the_start(tmp_path, backend):
             "the F8 typed during the start should step once the start " \
             "stopped (mark on %s); %s was sent %r:\n%s" \
             % (_mark_line(w), backend, _sent(tmp_path, backend), _screen(w))
+        assert _wait_for(w, lambda: " Stack " in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "the kept Ctrl-G K should open the Stack window:\n%s" \
+            % _screen(w)
+        w.key(ALT_1, delay=0.4)
         w._drain(NOTHING_MORE_S)
         assert _mark_line(w) == C_LATER_LINE, \
             "only the F8 typed should step (mark on %s):\n%s" \

@@ -262,7 +262,8 @@ def test_e1_enter_on_a_frame_typed_while_gdb_answers_follows_it(tmp_path):
         _gdb_answers(w, marker)
         w.key("\r", delay=0.4)
         _still_answering(w)
-        assert _answered(w), dbg._screen(w)
+        # The stop is drawn and the kept Enter follows its frame at once:
+        # the row asks for where the mark ends, not for the stop's moment.
         assert dbg._wait_for(w, lambda: dbg._mark_line(w) == CALL_LINE,
                              dbg.STEP_TIMEOUT_S), \
             "Enter on frame #1 was typed: the mark should be on line %d " \
@@ -758,6 +759,35 @@ def test_c_nine_keys_eight_are_applied_in_typed_order(tmp_path):
         assert not dbg._wait_for(w, lambda: dbg._mark_line(w) != last,
                                  dbg.NOTHING_MORE_S), \
             "the ninth key ran: %s" % _stub_commands(tmp_path)
+
+
+# @scenario SC-debug-49
+def test_e_a_frame_kept_while_a_steps_stop_is_answered_says_the_stack_changed(
+        tmp_path):
+    """Enter on the innermost frame (`bump` at line 5) is typed while gdb
+    answers the stop of a Step; the Step moves that frame to line 6, so by
+    the time gdb is ready the row the Enter was typed on names another place.
+    The Enter is not applied to it: the status row says the stack changed and
+    no frame is followed."""
+    dbg._need("gcc", "gdb")
+    trace = str(tmp_path / "ui.trace")
+    w, marker = _session(tmp_path, env_extra={"XWPE_UI_TRACE": trace})
+    with w:
+        _stopped(w, stack=True)
+        marker.unlink(missing_ok=True)
+        os.write(w.master_fd, F8.encode())
+        assert gui_owner.holds_within(marker.exists, "gdb asked where",
+                                      dbg.STEP_TIMEOUT_S, poll=dbg.POLL_S), \
+            dbg._screen(w)
+        w.key("\r", delay=0.4)
+        _still_answering(w)
+        assert wait_trace(w, trace, "The stack changed while gdb answered",
+                          2 * ANSWER_S + dbg.STEP_TIMEOUT_S), \
+            "the kept Enter should say the stack changed (status row %r):" \
+            "\n%s" % (dbg._bottom_bar(w), dbg._screen(w))
+        assert dbg._mark_line(w) == BREAK_LINE + 1, \
+            "no frame should have been followed (mark on %s):\n%s" \
+            % (dbg._mark_line(w), dbg._screen(w))
 
 
 # ---- E6: a box opened while gdb answers ----
