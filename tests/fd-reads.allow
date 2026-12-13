@@ -63,7 +63,6 @@ we_wayland.c|wl_repeat_fire|1|loop|wl_repeat_open|the key-repeat timer, created 
 # --- regular files ---
 we_ai_ws.c|ws_ident_digest_fd|1|file||a regular file the review holds open
 we_ai_ws.c|ws_file_run_facts|1|file||the first bytes of a file opened O_NONBLOCK
-we_ai_egress.c|egress_credential_make|1|file||the system's random device, read once for the session's credential; it does not wait
 we_gitwatch.c|gw_slurp|1|file||a file opened O_NOFOLLOW and O_NONBLOCK, read whole
 we_gitwatch.c|gw_copy_out|1|file||a file opened O_NOFOLLOW and O_NONBLOCK, copied
 we_runhash.c|rh_hash_file|1|file||a regular file hashed in blocks
