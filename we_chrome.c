@@ -340,7 +340,6 @@ static void chrome_paint_window_scrollbars(ECNT *ed, FENSTER *f, int w,
 
 void wpe_chrome_paint(const WpeChromeCanvas *canvas)
 {
- extern ECNT *WpeEditor;
  int w;
 
  if (!canvas || !canvas->cr || !WpeEditor || wpe_paint_chrome_suppressed() ||
@@ -384,7 +383,6 @@ void wpe_chrome_paint(const WpeChromeCanvas *canvas)
 
 int wpe_chrome_hit_vthumb(int col, int row)
 {
- extern ECNT *WpeEditor;
  int w;
  int fh = WpeRender.font_height;
 
@@ -429,7 +427,6 @@ int wpe_chrome_hit_vthumb(int col, int row)
 
 int wpe_chrome_hit_hthumb(int col, int row)
 {
- extern ECNT *WpeEditor;
  int w;
  int fw = WpeRender.font_width;
 
