@@ -410,6 +410,24 @@ def test_change_all_keeps_what_it_changed_and_says_it_stopped_at_a_refused_row(t
 
 
 # @scenario SC-edit-model-56
+def test_replace_with_prompt_says_it_stopped_at_a_refused_row(tmp_path):
+    """Replace with Prompt on: Y on the first hit replaces it, the next row
+    needs too many steps, and after the summary the sentence says the work
+    stopped there instead of letting the rest read as having no occurrence."""
+    seed = "xaab\n" + RUNAWAY_ROW + "\n"
+    with EditSession(str(tmp_path), seed, xwperc=LONG_COLUMNS_RC) as s:
+        s.send([alt("s"), "r"] + list(RUNAWAY) + [ALT_R, ALT_C, ALT_N, "Z", ENTER], timeout=60)
+        assert "Replace this occurrence" in _screen(s), _screen(s)
+        s.send(["Y"], timeout=60)
+        assert REFUSED_STEPS not in _screen(s), "the report comes first"
+        s.send([ENTER], timeout=60)
+        screen = _screen(s)
+        assert REFUSED_STEPS in screen, screen
+        s.send([ENTER, F2])
+        assert s.disk() == b"xZ\n" + RUNAWAY_ROW.encode() + b"\n"
+
+
+# @scenario SC-edit-model-56
 def test_find_of_an_interval_after_an_empty_group_back_reference_answers(tmp_path):
     """The C library's engine died on `()\\1{1,2}+` after eleven seconds, and
     took the editor with it."""
