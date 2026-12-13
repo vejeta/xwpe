@@ -1365,6 +1365,16 @@ Changes
   with a sentence.  FreeBSD's word edges are unreliable, so there every \b and
   \B is refused with a sentence instead of finding nothing.
 
+* An editor that is asked to end now ends.  A "kill PID", a closed terminal
+  or a lost display ends the editor in its next wait, with the windows that
+  had unsaved changes written to .ESV files.  If a loop with a bug never got
+  back to that wait the editor used to stay alive, deaf to the signal and
+  often at full speed, after its terminal, its display or the test run that
+  started it was gone (two such editors were found running for four days).
+  The end now has a deadline of five seconds: an end that nothing served in
+  that time ends the editor as a second signal does, without the save the
+  loop would have made.
+
 * The command palette lists the symbols of the file in front.  Ctrl-P and "@"
   show its functions, classes, structs, macros and other definitions in file
   order, each with its kind and line on the right; letters after the "@"

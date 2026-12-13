@@ -1433,6 +1433,8 @@ class WpeSession(procinfo.ChildAsker):
                 if quiet_left <= 0:
                     return
                 poll = min(poll, quiet_left)
+            if self.master_closed:
+                return          # the terminal is gone: nothing to read
             r, _, _ = select.select([self.master_fd], [], [], poll)
             if r:
                 try:
@@ -1756,6 +1758,17 @@ class WpeSession(procinfo.ChildAsker):
     def breakpoint_lines(self, drain=0.0):
         """The source lines the margin marks as breakpoints."""
         return [y - 1 for y in self.rows_with_bg(BREAKPOINT_BG, drain=drain)]
+
+    def hang_up(self):
+        """Close the terminal's master side, as a closed terminal window does.
+
+        The editor's side then gets a hangup.  Later waits read nothing from
+        the terminal (master_closed) and still look at the row clock and the
+        waited sources; close() does not close the number a second time."""
+        if self.master_closed:
+            return
+        self.master_closed = True
+        self._close_terminal_fds()
 
     def alive(self):
         """True while wpe is still running healthily."""

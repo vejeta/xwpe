@@ -2952,6 +2952,7 @@ EXTRA_DIST = \
   tests/test_backspace.py \
   tests/test_basetemp_parent.py \
   tests/test_bottom_bar_after_dialog.py \
+  tests/test_bounded_end.py \
   tests/test_bottom_bar_fit.py \
   tests/test_box_layout_loops.py \
   tests/test_box_layout.py \
@@ -3124,6 +3125,7 @@ EXTRA_DIST = \
   tests/wayland/test_ai_picker.py \
   tests/wayland/test_ai_resize.py \
   tests/wayland/test_ai_tool_line_asked.py \
+  tests/wayland/test_bounded_end.py \
   tests/wayland/test_box_layout_gaps.py \
   tests/wayland/test_box_layout_loops.py \
   tests/wayland/test_box_layout.py \
@@ -3222,6 +3224,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_picker.py \
   tests/x11/test_ai_resize.py \
   tests/x11/test_ai_tool_line_asked.py \
+  tests/x11/test_bounded_end.py \
   tests/x11/test_box_layout_gaps.py \
   tests/x11/test_box_layout_loops.py \
   tests/x11/test_box_layout.py \

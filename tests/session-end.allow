@@ -20,7 +20,7 @@
 # e_display_lost_exit (1423).  The folder is removed by e_exit_session before
 # 1337, 1357 and 1375, by the handler form before 1075 and 1423, and does not
 # exist yet at 259, 514 and 524.
-C9|we_unix.c|8|start-up exits run before the folder is made; the others are the end itself or call the handler form first|a new exit here needs its own answer
+C9|we_unix.c|9|start-up exits run before the folder is made; the others are the end itself or call the handler form first (WpeEndDeadline's _exit(1) ends a lost display's unserved end after the handler form)|a new exit here needs its own answer
 C9|we_term.c|3|terminal start-up (965, 997) runs before the folder is made; e_exitm (3535) runs for errors before it exists|none
 C9|WeXterm.c|5|X start-up (display not opened, no memory for the first grid, colours) runs inside WpeXInit, before the folder is made|none
 C9|we_wayland.c|6|self-test branches (1548, 1580, 1667, 2297) and the self-test key loop (1941, 1983) end the process of a test run, not an editing session|a row that runs one of them after the folder exists and leaves it

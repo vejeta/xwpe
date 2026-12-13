@@ -2248,6 +2248,7 @@ int e_eingabe(ECNT *e)
      window is on top and no box owns the screen, so an empty desk or a list
      in front leaves the loop where it was. */
   wpe_paint_turn();
+  wpe_test_deaf_wait();           /* test seam: a loop that never polls the end request */
   if (e->mxedt >= 1)
    f = e->f[e->mxedt];            /* the window on top now is the one asked about */
   /* One check, asked of the window that is on top now, covers both the

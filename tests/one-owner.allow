@@ -51,6 +51,7 @@ we_wayland.o e_x_system 1 keep a schirm-only function shared with the X11 backen
 # closed window ends the editor from inside any dialog, so the end cannot
 # return to the main loop
 we_unix.o wpe_fd_end_wait 1 keep e_exit_teardown, the one nested wait
+we_unix.o nanosleep 1 keep the deaf-wait test seam (wpe_test_deaf_wait): a wait that must NOT be the loop's, so the end's deadline is what ends the editor
 
 # a command that has the editor's terminal or window until it ends: the
 # user waits for it, as a shell run from a terminal is waited for, while
