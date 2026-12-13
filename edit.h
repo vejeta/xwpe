@@ -68,9 +68,9 @@ extern int MENOPT;
 /* Set by the active backend's getch when the value it just returned is a text
    character it decoded (UTF-8 / a text keysym), cleared when it returned a key
    code, mouse event or synthetic code.  Character insertion consults this for
-   codepoints >= 256, because xwpe's own key codes (the Alt-<letter> codes are
-   271..305, synthetics 2000..2006) share the numeric range of Unicode
-   codepoints and cannot be told apart from a typed character by value alone. */
+   codepoints >= 256.  The editor's own key codes lie above Unicode
+   (we_keycode.h), so a code point never has a key's number; the flag stays
+   until every reader tells text from a key by the number alone. */
 extern int e_input_was_char;
 #endif
 

@@ -36,9 +36,9 @@
 #define CS(ch) (WPE_CS_FIRST + ((ch) - 'A'))
 #define EXT WPE_ROW_EXTENDS
 #define YIELDS WPE_ROW_YIELDS
-/* The code of a cursor key with Shift held: the plain code plus 512, as
-   we_keymap.h's WPE_KEY_SHIFT_OFFSET says. */
-#define SHIFTED(code) ((code) + 512)
+/* The code of a cursor key with Shift held: the plain code plus
+   WPE_KEY_SHIFT_OFFSET (we_keycode.h). */
+#define SHIFTED(code) ((code) + WPE_KEY_SHIFT_OFFSET)
 /* A cursor move and its Shift form, which also extends the selection. */
 #define MOVE(act, code, st, nm, shifted_nm) \
  KEY(act, code, st, WPE_CTX_CURSOR, 0, nm), \
@@ -50,7 +50,7 @@
 static const WpeBinding wpe_bindings[] = {
  /* ---- WPE_CTX_WINDOW: any window ---- */
  RANGE(SWITCH_WINDOW, Alt1, Alt9, BOTH, WPE_CTX_WINDOW, 0, "Alt-1..9"),
- RANGE(SWITCH_WINDOW, 1024, 1049, BOTH, WPE_CTX_WINDOW, 0, "Alt-Shift-A..Z"),
+ RANGE(SWITCH_WINDOW, WPE_ALT_SHIFT_FIRST, WPE_ALT_SHIFT_LAST, BOTH, WPE_CTX_WINDOW, 0, "Alt-Shift-A..Z"),
  KEY(HELP_EDITOR, F1, BOTH, WPE_CTX_WINDOW, B | M, "F1"),
  KEY(HELP_EDITOR, HELP, BOTH, WPE_CTX_WINDOW, 0, "Sun Help"),
  KEY(TOPIC_SEARCH, CF1, BOTH, WPE_CTX_WINDOW, M, "Ctrl-F1"),
@@ -578,13 +578,24 @@ int wpe_binding_first_code(WpeAction action, int style, int context)
  return(0);
 }
 
+/* The windows Alt-1 to Alt-9 reach are 1 to 9; Alt-Shift-A is window 10. */
+#define WPE_WINDOW_LAST_DIGIT   9
+#define WPE_WINDOW_FIRST_LETTER 10
+
 int wpe_binding_window_number(int code)
 {
  if (code >= Alt1 && code <= Alt9)
   return(code - Alt1 + 1);
- if (code >= 1024 && code <= 1049)
-  return(code - 1014);
+ if (code >= WPE_ALT_SHIFT_FIRST && code <= WPE_ALT_SHIFT_LAST)
+  return(code - WPE_ALT_SHIFT_FIRST + WPE_WINDOW_FIRST_LETTER);
  return(0);
+}
+
+int wpe_window_switch_code(int n)
+{
+ if (n <= WPE_WINDOW_LAST_DIGIT)
+  return(Alt1 - 1 + n);
+ return(WPE_ALT_SHIFT_FIRST - WPE_WINDOW_FIRST_LETTER + n);
 }
 
 /** The key a legacy terminal sends where a distinct Ctrl code was reported. */

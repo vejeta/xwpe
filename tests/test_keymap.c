@@ -533,7 +533,7 @@ static void spellings(char *kitty, char *mok, size_t size, int cp, int param)
 #define PARAM_ALT_SHIFT  4
 #define SPELL_MAX 32
 #define LETTERS 26
-#define ALT_SHIFT_FIRST 1024
+#define ALT_SHIFT_FIRST WPE_ALT_SHIFT_FIRST
 
 static void test_f11_and_f12_are_keys_from_every_delivery(void)
 {

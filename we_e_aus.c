@@ -497,10 +497,10 @@ int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs)
 #endif
   if (e_field_key_is_wide_text(c))
    continue;           /* a number takes digits only; other letters are dropped */
-  if (c == 332) {  if(jc < max-1) jc++;  }
-  else if (c == 330) {  if(jc > max-nnum) jc--;  }
-  else if (c == 326) jc = max-nnum;
-  else if (c == 334) jc = max-1;
+  if (c == CRI) {  if(jc < max-1) jc++;  }
+  else if (c == CLE) {  if(jc > max-nnum) jc--;  }
+  else if (c == POS1) jc = max-nnum;
+  else if (c == ENDE) jc = max-1;
   else if (c == WPE_DC)
   {
    if (jc > max-nnum)
@@ -806,7 +806,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   }
   else if (!sond && c == CtrlO)
   {
-   if ((c = wpe_paint_letter_getch()) != CtrlT && toupper(c) != 'T') continue;
+   if ((c = wpe_paint_letter_getch()) != CtrlT && e_toupper(c) != 'T') continue;
    c = jc - e_su_rblk(jc, tmp);
    {
     for( i = jc-c; i <= l-c; i++)

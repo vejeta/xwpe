@@ -14,6 +14,8 @@
 
 #include <stddef.h>
 
+#include "we_keycode.h"
+
 /** The key itself, without the modifiers that were held. */
 typedef enum {
  WPE_KEY_NONE = 0,
@@ -38,10 +40,6 @@ typedef enum {
 #define WPE_MOD_SHIFT  1u
 #define WPE_MOD_CTRL   2u
 #define WPE_MOD_ALT    4u
-
-/** keys.h's convention for a shifted key: the plain code plus this (F1 is
-    314, Shift-F1 is 826). */
-#define WPE_KEY_SHIFT_OFFSET 512
 
 /** One binding: the editor code for a base key with exactly these modifiers. */
 typedef struct {
@@ -81,8 +79,8 @@ int wpe_key_code(WpeBaseKey base, unsigned mods);
  * Ctrl-I, Ctrl-M and Ctrl-[, which get codes of their own because Backspace,
  * Tab, Enter and Esc already use those bytes; with Shift it is one of the
  * WPE_CS_* codes.  Alt with a letter, digit, Space or '#' is the AltA..
- * codes, and Alt with Shift and a letter is 1024 plus the letter's index
- * (the window-switch codes).  Ctrl with Alt keeps the codes ESC followed by
+ * codes, and Alt with Shift and a letter is WPE_ALT_SHIFT_FIRST plus the
+ * letter's index (the window-switch codes).  Ctrl with Alt keeps the codes ESC followed by
  * a control byte has always had and otherwise gives WPE_CA_*.  A chord that
  * is not bound gives 0, never a character.
  * Return: the keys.h code, the codepoint for text, or 0.
@@ -93,8 +91,8 @@ int wpe_key_code_char(int codepoint, unsigned mods);
  * wpe_alt_key_code - The code ESC followed by one byte stands for.
  * @c: the byte after ESC: a letter, a digit, Space, '#', or a control byte.
  *
- * The one table of Alt chords.  A capital letter is Alt-Shift-letter (1024
- * plus its index); a lower-case one is AltA.. ; ESC then Ctrl-A, Ctrl-E,
+ * The one table of Alt chords.  A capital letter is Alt-Shift-letter
+ * (WPE_ALT_SHIFT_FIRST plus its index); a lower-case one is AltA.. ; ESC then Ctrl-A, Ctrl-E,
  * Ctrl-B, Ctrl-F, Ctrl-P, Ctrl-N is the page and word jumps of the console
  * and ESC then Ctrl-H is Alt-Backspace.
  * Return: the code, or 0 when the byte is no Alt chord.

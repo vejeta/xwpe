@@ -50,17 +50,17 @@ extern char RE1, RE2, RE3, RE4, RE5, RE6, WBT;
 /*  Special colors  */
 #define SHDCOL 8
 
-#define STOP  421
-#define AGAIN 422
-#define PROPS 423
-#define UNDO  424
-#define FRONT 425
-#define COPY  426
-#define OPEN  427
-#define PASTE 428
-#define FID   429
-#define CUT   430
-#define HELP  431
+#define STOP  WPE_KEY(421)
+#define AGAIN WPE_KEY(422)
+#define PROPS WPE_KEY(423)
+#define UNDO  WPE_KEY(424)
+#define FRONT WPE_KEY(425)
+#define COPY  WPE_KEY(426)
+#define OPEN  WPE_KEY(427)
+#define PASTE WPE_KEY(428)
+#define FID   WPE_KEY(429)
+#define CUT   WPE_KEY(430)
+#define HELP  WPE_KEY(431)
 
 #define DWR 20       /*  ctrl t  */
 #define DWL 18       /*  ctrl r  */
@@ -96,8 +96,8 @@ extern char RE1, RE2, RE3, RE4, RE5, RE6, WBT;
    signal handler writes. */
 #define E_T_POINTER_SHAPE_RESET_STR "\033]22;\a"
 
-#define SCLE CLE+512
-#define SCRI CRI+512
-#define SCUP CUP+512
-#define SCDO CDO+512
+#define SCLE (CLE + WPE_KEY_SHIFT_OFFSET)
+#define SCRI (CRI + WPE_KEY_SHIFT_OFFSET)
+#define SCUP (CUP + WPE_KEY_SHIFT_OFFSET)
+#define SCDO (CDO + WPE_KEY_SHIFT_OFFSET)
 

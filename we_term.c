@@ -3485,9 +3485,9 @@ int e_t_getch()
   return(WPE_ESC);
  bk = bioskey();
  if (bk & 3)
-  pshift = 512;
+  pshift = WPE_KEY_SHIFT_OFFSET;
  else if (bk & 4)
-  pshift = 514;
+  pshift = WPE_KEY_CTRL_OFFSET;
  if (c == WPE_ESC)
  {
   if ((c = fk_getch()) == WPE_ESC)
@@ -3537,14 +3537,14 @@ int e_find_key(int c, int j, int sw)
 	       case 20:  return(AltBS);
 	       case 21:  return(AF1);
 	       case 22:  return(CEND);
-	       case 33:  return(BUP+512);
-	       case 34:  return(BDO+512);
-	       case 35:  return(CCLE+512);
-	       case 36:  return(CCRI+512);
-	       case 37:  return(CPS1+512);
-	       case 38:  return(CBUP+512);
-	       case 39:  return(CEND+512);
-	       case 40:  return(CBDO+512);
+	       case 33:  return(BUP+WPE_KEY_SHIFT_OFFSET);
+	       case 34:  return(BDO+WPE_KEY_SHIFT_OFFSET);
+	       case 35:  return(CCLE+WPE_KEY_SHIFT_OFFSET);
+	       case 36:  return(CCRI+WPE_KEY_SHIFT_OFFSET);
+	       case 37:  return(CPS1+WPE_KEY_SHIFT_OFFSET);
+	       case 38:  return(CBUP+WPE_KEY_SHIFT_OFFSET);
+	       case 39:  return(CEND+WPE_KEY_SHIFT_OFFSET);
+	       case 40:  return(CBDO+WPE_KEY_SHIFT_OFFSET);
 	       case 41:  return(CEND);
 	       default:  return(0);
 	    }
@@ -3584,14 +3584,14 @@ int e_find_key(int c, int j, int sw)
 	       case 30:  return(SF8);
 	       case 31:  return(SF9);
 	       case 32:  return(SF10);
-	       case 33:  return(CUP+512);
-	       case 34:  return(CDO+512);
-	       case 35:  return(CLE+512);
-	       case 36:  return(CRI+512);
-	       case 37:  return(POS1+512);
-	       case 38:  return(BUP+512);
-	       case 39:  return(ENDE+512);
-	       case 40:  return(BDO+512);
+	       case 33:  return(CUP+WPE_KEY_SHIFT_OFFSET);
+	       case 34:  return(CDO+WPE_KEY_SHIFT_OFFSET);
+	       case 35:  return(CLE+WPE_KEY_SHIFT_OFFSET);
+	       case 36:  return(CRI+WPE_KEY_SHIFT_OFFSET);
+	       case 37:  return(POS1+WPE_KEY_SHIFT_OFFSET);
+	       case 38:  return(BUP+WPE_KEY_SHIFT_OFFSET);
+	       case 39:  return(ENDE+WPE_KEY_SHIFT_OFFSET);
+	       case 40:  return(BDO+WPE_KEY_SHIFT_OFFSET);
 	       case 41:  return(ENDE);
 	       default:  return(0);
 	    }

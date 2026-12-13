@@ -2750,7 +2750,7 @@ static void wl_keytest(void)
    { 's', 1,0,0, CtrlS,                "Ctrl+S"           },
    { 'p', 1,1,0, CtrlP,                "Ctrl+Shift+P is Ctrl+P" },
    { 'h', 1,0,0, CtrlH,                "Ctrl+H is Backspace" },
-   { 's', 0,1,1, 1024 + 'S' - 'A',     "Alt+Shift+S"      },
+   { 's', 0,1,1, WPE_ALT_SHIFT_FIRST + 'S' - 'A', "Alt+Shift+S"      },
    { 'x', 0,0,1, AltX,                 "Alt+X"            },
    { '\\', 1,0,0, WPE_CTRL_BACKSLASH,  "Ctrl+\\ is not Shift+Tab" }
   };

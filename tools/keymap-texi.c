@@ -392,7 +392,7 @@ static void print_dump(FILE *out, int style)
 		if (!name[0])
 			snprintf(name, sizeof name, "(click)");
 		fprintf(out, "%s | %d | %s | %s\n", wpe_context_name(t[i].context),
-		        t[i].code, name, wpe_action_name(t[i].action));
+		        wpe_key_number(t[i].code), name, wpe_action_name(t[i].action));
 	}
 }
 

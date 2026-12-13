@@ -298,6 +298,7 @@ noinst_HEADERS = \
   we_mousedrain.h \
   we_termrelease.h \
   we_keymap.h \
+  we_keycode.h \
   we_bindings.h \
   we_bars.h \
   we_render.h \
@@ -481,7 +482,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_synrow test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_nobackref test_rowfind_noescapes test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
+check_PROGRAMS = test_synrow test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_nobackref test_rowfind_noescapes test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -912,6 +913,14 @@ test_rowfind_fold_CFLAGS = $(TEST_CFLAGS)
 test_keymap_SOURCES = tests/test_keymap.c we_keymap.c we_bindings.c
 test_keymap_CFLAGS = $(TEST_CFLAGS)
 
+# The key space (we_keycode.h): text and keys never share a number.  The
+# predicates partition every code, a decoded character is text or U+FFFD, no
+# key table row, chord or Alt code is text, no code a key table can fold from
+# a typed character differs from it, and the UTF-8 encoder writes a key as
+# U+FFFD and never as invalid bytes.  Header only plus the two tables.
+test_keyspace_SOURCES = tests/test_keyspace.c we_keymap.c we_bindings.c
+test_keyspace_CFLAGS = $(TEST_CFLAGS)
+
 # The key bindings (we_bindings.c) and the bottom bars built from them
 # (we_bars.c), no editor and no display.  Every key code in both styles gives
 # what the dispatchers gave before the keys became data, the Ctrl-K, Ctrl-O
@@ -1224,7 +1233,7 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease \
-  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_nobackref test_rowfind_noescapes test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_nobackref test_rowfind_noescapes test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
 # undefined symbols of the editor's own objects (the list below) with $(NM)
@@ -1843,6 +1852,12 @@ TESTS += tests/check-box-layout.sh
 # reference in docs/chapters is the table's own output.
 TESTS += tests/check-keymap.sh tests/check-keymap-docs.sh
 
+# One owner of which numbers are text and which are keys: we_keycode.h.  Every
+# key constant lies in the key space, no key number is spelled by hand, and
+# no reader folds a key variable with a bare number a typed letter can have;
+# tests/check-key-space.sh holds the rules and proves each on a canary.
+TESTS += tests/check-key-space.sh
+
 # One owner of what a menu shows: the menu table (we_menus.c).  The items are
 # built nowhere else, the dropdown engine (we_menue.c) is blind to the key
 # style, block mode and editor mode, and the bar is laid out in one place:
@@ -2420,6 +2435,9 @@ EXTRA_DIST = \
   tests/box-layout.allow \
   tests/check-keymap.sh \
   tests/check-keymap.allow \
+  tests/check-key-space.sh \
+  tests/check-key-space.allow \
+  tests/test_typed_text_is_text.py \
   tests/check-menus.sh \
   tests/check-menus.allow \
   tests/check-window-closed.sh \
@@ -3232,6 +3250,7 @@ EXTRA_DIST = \
   tests/wayland/test_startplan.py \
   tests/wayland/test_startplan_run.py \
   tests/wayland/test_typed_keymap.py \
+  tests/wayland/test_typed_text_is_text.py \
   tests/wayland/test_ui_trace.py \
   tests/wayland/test_user_screen.py \
   tests/wayland/test_utf8_typing.py \
@@ -3348,6 +3367,7 @@ EXTRA_DIST = \
   tests/x11/test_startplan.py \
   tests/x11/test_startplan_run.py \
   tests/x11/test_typed_keymap.py \
+  tests/x11/test_typed_text_is_text.py \
   tests/x11/test_utf8_typing.py \
   tests/x11/test_waitline_both.py \
   tests/x11/test_window_kind.py \

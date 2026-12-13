@@ -1,0 +1,47 @@
+# check-key-space.allow -- the places tests/check-key-space.sh lets stand.
+#
+# One line per place: FILE | RULE | CODE | REASON.  CODE is the line of code
+# with its white space squeezed to single blanks, or the name of a constant
+# for rule r1.  A line that matches nothing fails the check, so the file
+# shrinks as the debts go.
+#
+# Debts that go with the typed-character flag (the readers that still tell
+# text from a key by size) are marked "goes with the flag".
+keys.h | r1 | WPE_COLOR_CELL_COUNT | a count of cells, not a key
+edit.h | r4 | return (c >= 0 && c <= 0xff) ? toupper(c) : c; | e_toupper, the bounded form of toupper: its argument is range-checked
+edit.h | r6 | return (c >= 0 && c <= 0xff) ? toupper(c) : c; | e_toupper, the bounded form of toupper: its argument is range-checked
+WeSyntax.c | r6 | while (c != EOF && !isspace(c)) | a byte of the syntax file, from getc
+WeSyntax.c | r6 | while (c != EOF && isspace(c)); | a byte of the syntax file, from getc
+we_ai_path.c | r6 | kept[n++] = (char)tolower(c); | a byte of a path, not a key
+we_ai_ui.c | r4 | if (!list || c <= 0 || c > 0xff) return 0; | a letter of a list: a byte compared with the byte range
+we_cmdpal.c | r4 | if (e_input_was_char && c > 255) | goes with the flag
+we_commands.c | r6 | c = (unsigned char)tolower(c); | a byte of a command name, not a key
+we_commands.c | r6 | if (isalpha(c) && prev_letter) | a byte of a command name, not a key
+we_commands.c | r6 | prev_letter = isalpha(c) != 0; | a byte of a command name, not a key
+we_e_aus.c | r4 | else if (c > 0 && (c < 32 || c > 255)) | goes with the flag
+we_e_aus.c | r4 | if (c < 0x80) | the UTF-8 encoder of a typed character: one byte below 0x80
+we_e_aus.c | r4 | return c >= 32 && c <= 255 && !(c >= '' && c <= ''); | goes with the flag
+we_edit.c | r4 | else if (c >= 0x80) | the UTF-8 insertion of a typed character: more than one byte from 0x80
+we_edit.c | r4 | if (c < 0x80) | the UTF-8 insertion of a typed character: one byte below 0x80
+we_hfkt.c | r4 | else if (c >= 0xe0 && c <= 0xfe) | a byte of a help file: a Latin-1 or UTF-8 lead byte
+we_lsp.c | r4 | if (j < n && code > 0 && code < 128) | a server's error code, not a key
+we_opt.c | r6 | return toupper(c) == header[nc]; | a byte of a header name, not a key
+we_rowfind.c | r6 | return(isalnum(c) || c == '' || c >= WORD_BYTE_HIGH); | a byte of a row, not a key
+we_symbols.c | r4 | return isalnum(c) || c == '' || c >= 0x80; | a byte of a symbol name, not a key
+we_symbols.c | r6 | return isalnum(c) || c == '' || c >= 0x80; | a byte of a symbol name, not a key
+we_synrow.c | r6 | c = toupper(c); | a byte of the text being coloured, not a key
+we_synrow.c | r6 | if (!w->text_seen && !isspace(c) && class != WPE_SYN_COMMENT) | a byte of the text being coloured, not a key
+we_synrow.c | r6 | if (isalpha(c)) | a byte of the text being coloured, not a key
+we_synrow.c | r6 | if (isdigit(c)) | a byte of the text being coloured, not a key
+we_synrow.c | r6 | if (isspace(c)) { | a byte of the text being coloured, not a key
+we_synrow.c | r6 | if (w->mode == SYN_NUMBER && (isalnum(c) || c == '' || | a byte of the text being coloured, not a key
+we_synrow.c | r6 | if (w->rule->insensitive ? toupper(word[i]) != toupper(c) : word[i] != c) | a byte of the text being coloured, not a key
+we_synrow.c | r6 | return isalnum(c) || c == ''; | a byte of the text being coloured, not a key
+we_term.c | r4 | case 0x1F512: return ''; | a glyph table: the switch is on a code point of text
+we_term.c | r4 | case 0x25A1: | a glyph table: the switch is on a code point of text
+we_term.c | r4 | case 0x25A3: return ''; | a glyph table: the switch is on a code point of text
+we_term.c | r4 | case 0x25FB: return ''; | a glyph table: the switch is on a code point of text
+we_term.c | r4 | case 0x2699: return ''; | a glyph table: the switch is on a code point of text
+we_term.c | r4 | case 0x2715: return ''; | a glyph table: the switch is on a code point of text
+we_term.c | r4 | if ((unsigned int)c >= 0xC0 && (unsigned int)c <= 0xF7) | the UTF-8 reader: a lead byte of a typed character
+we_utf8.h | r4 | if (c < 0x80) return 1; | the UTF-8 length of a byte

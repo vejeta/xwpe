@@ -63,14 +63,11 @@ typedef struct {
 #define E_PTY_F_KEYS    12
 /* A letter-ended key with a modifier carries this number: "ESC [ 1 ; 5 D". */
 #define E_PTY_LETTER_KEY_NUMBER 1
-/* keys.h: a shifted key's code is the plain code plus this. */
-#define WPE_KEY_SHIFT_OFFSET_CODE 512
-
 /* The cursor and editing keys, plain and with Shift or Ctrl.  Shift is the
-   plain code plus 512 (keys.h). */
+   plain code plus WPE_KEY_SHIFT_OFFSET (we_keycode.h). */
 #define E_PTY_CURSOR_ROWS(c, num, fin) \
  { (c), (num), (fin), E_PTY_MOD_NONE }, \
- { (c) + 512, (num), (fin), E_PTY_MOD_SHIFT }
+ { (c) + WPE_KEY_SHIFT_OFFSET, (num), (fin), E_PTY_MOD_SHIFT }
 static const EPtyKeySeq e_pty_cursor_keys[] = {
  E_PTY_CURSOR_ROWS(CUP,   0, 'A'), E_PTY_CURSOR_ROWS(CDO,  0, 'B'),
  E_PTY_CURSOR_ROWS(CRI,   0, 'C'), E_PTY_CURSOR_ROWS(CLE,  0, 'D'),
@@ -158,7 +155,7 @@ static int e_pty_function_key_bytes(int key, unsigned char *buf)
  {
   if (key == e_pty_f_plain[i])
    mod = E_PTY_MOD_NONE;
-  else if (key == e_pty_f_plain[i] + WPE_KEY_SHIFT_OFFSET_CODE)
+  else if (key == e_pty_f_plain[i] + WPE_KEY_SHIFT_OFFSET)
    mod = E_PTY_MOD_SHIFT;
   else if (key == e_pty_f_ctrl[i])
    mod = E_PTY_MOD_CTRL;
@@ -5530,16 +5527,7 @@ int e_ins_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa, int ya,
 
 int e_codepoint_to_utf8(int cp, unsigned char *out)
 {
- if (cp < 0x80)
-  { out[0] = cp; return 1; }
- if (cp < 0x800)
-  { out[0] = 0xC0 | (cp >> 6); out[1] = 0x80 | (cp & 0x3F); return 2; }
- if (cp < 0x10000)
-  { out[0] = 0xE0 | (cp >> 12); out[1] = 0x80 | ((cp >> 6) & 0x3F);
-    out[2] = 0x80 | (cp & 0x3F); return 3; }
- out[0] = 0xF0 | (cp >> 18); out[1] = 0x80 | ((cp >> 12) & 0x3F);
- out[2] = 0x80 | ((cp >> 6) & 0x3F); out[3] = 0x80 | (cp & 0x3F);
- return 4;
+ return(wpe_codepoint_utf8(cp, out));
 }
 
 int e_utf8_visual_len(unsigned char *s, int bytes)

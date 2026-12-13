@@ -90,7 +90,7 @@ we_debug.c:e_lsp_ui_workspace_symbols:* 1 dialog field editing
 we_e_aus.c:e_field_is_pasted_break:* 1 dialog field editing
 we_e_aus.c:e_pasted_control_byte:* 6 dialog field editing
 we_e_aus.c:e_schreib_leiste_lines:* 43 dialog field editing
-we_e_aus.c:e_schreib_zif:* 5 dialog field editing
+we_e_aus.c:e_schreib_zif:* 9 dialog field editing
 we_fl_fkt.c:e_help_options:* 1 dialog field editing
 we_fl_fkt.c:e_quit:* 1 dialog field editing
 we_fl_unix.c:e_funct:* 1 dialog field editing
@@ -104,7 +104,7 @@ we_fl_unix.c:fm_ask:* 1 dialog field editing
 we_fl_unix.c:fm_progress:* 3 compose
 we_hfkt.c:e_num_kst:* 4 dialog field editing
 we_mouse.c:e_ccp_mouse:* 5 dialog field editing
-we_mouse.c:e_edt_mouse:* 4 dialog field editing
+we_mouse.c:e_edt_mouse:* 3 dialog field editing
 we_mouse.c:e_er_mouse:* 2 dialog field editing
 we_mouse.c:e_m1_mouse:* 1 dialog field editing
 we_mouse.c:e_m2_mouse:* 1 dialog field editing
@@ -119,7 +119,8 @@ we_opt.c:e_ad_colors:* 1 dialog field editing
 we_opt.c:e_ad_colors_md:* 1 dialog field editing
 we_opt.c:e_add_arguments:* 6 dialog field editing
 we_opt.c:e_clear_desk:* 1 dialog field editing
-we_opt.c:e_dif_colors:* 5 dialog field editing
+we_opt.c:e_color_entry_of_code:Alt1 3 dialog field editing
+we_opt.c:e_dif_colors:* 11 dialog field editing
 we_opt.c:e_edt_options:* 24 dialog field editing
 we_opt.c:e_frb_x_menue:* 9 dialog field editing
 we_opt.c:e_get_opt_sw:* 12 dialog field editing
@@ -213,10 +214,8 @@ we_edit.c:e_key_edits_text:WPE_TAB 2 not yet in the table, context editing (K-d1
 # ---- not yet in the table: the file manager (context filemanager) ----------
 we_fl_fkt.c:e_file_window:* 19 not yet in the table, context filemanager (K-d1)
 we_mouse.c:e_data_ein_mouse:* 10 not yet in the table, context filemanager (K-d1)
-we_mouse.c:e_window_key:* 1 not yet in the table, context filemanager (K-d1)
 we_mouse.c:e_fl_name_press:* 4 not yet in the table, context filemanager (K-d1)
 we_mouse.c:WpeMngMouseInFileManager:* 21 not yet in the table, context filemanager (K-d1)
-we_mouse.c:WpeMouseInFileDirList:* 1 not yet in the table, context filemanager (K-d1)
 we_fl_unix.c:e_data_list_action:AltA 1 not yet in the table, context filemanager (K-d1)
 we_fl_unix.c:e_data_list_action:AltD 1 not yet in the table, context filemanager (K-d1)
 we_fl_unix.c:e_data_list_action:AltE 1 not yet in the table, context filemanager (K-d1)
@@ -228,8 +227,6 @@ we_fl_unix.c:e_data_list_action:WPE_CR 2 not yet in the table, context filemanag
 we_fl_unix.c:e_data_eingabe:AltBl 1 not yet in the table, context filemanager (K-d1)
 we_fl_unix.c:e_data_eingabe:AltF 10 not yet in the table, context filemanager (K-d1)
 we_fl_unix.c:e_data_eingabe:WPE_ESC 4 not yet in the table, context filemanager (K-d1)
-we_fl_unix.c:WpeHandleFileManager:Alt1 1 not yet in the table, context filemanager (K-d1)
-we_fl_unix.c:WpeHandleFileManager:Alt9 1 not yet in the table, context filemanager (K-d1)
 we_fl_unix.c:WpeHandleFileManager:AltA 4 not yet in the table, context filemanager (K-d1)
 we_fl_unix.c:WpeHandleFileManager:AltBl 1 not yet in the table, context filemanager (K-d1)
 we_fl_unix.c:WpeHandleFileManager:AltC 6 not yet in the table, context filemanager (K-d1)

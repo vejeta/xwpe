@@ -843,29 +843,9 @@ static void palette_paint(Palette *p)
  */
 static void palette_append_codepoint(Palette *p, int c)
 {
- char utf8[PALETTE_UTF8_MAX + 1];
- size_t n = 0;
+ unsigned char utf8[PALETTE_UTF8_MAX + 1];
+ size_t n = (size_t)wpe_codepoint_utf8(c, utf8);
 
- if (c < 0x80)
-  utf8[n++] = (char)c;
- else if (c < 0x800)
- {
-  utf8[n++] = (char)(0xC0 | (c >> 6));
-  utf8[n++] = (char)(0x80 | (c & 0x3F));
- }
- else if (c < 0x10000)
- {
-  utf8[n++] = (char)(0xE0 | (c >> 12));
-  utf8[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
-  utf8[n++] = (char)(0x80 | (c & 0x3F));
- }
- else
- {
-  utf8[n++] = (char)(0xF0 | (c >> 18));
-  utf8[n++] = (char)(0x80 | ((c >> 12) & 0x3F));
-  utf8[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
-  utf8[n++] = (char)(0x80 | (c & 0x3F));
- }
  if (p->len + n >= sizeof p->input)
   return;
  memcpy(p->input + p->len, utf8, n);
@@ -1350,17 +1330,20 @@ static void keycodes_note(KeyCodes *k, int code)
  if (read_as != code)
  {
   keycodes_key_name(code, raw_name, sizeof raw_name);
-  WPE_FMT_SHOWN(k->line[1], "Code:     %d (0x%x)  %s (%s is read as it)", code,
-                 (unsigned)code, name, raw_name);
+  WPE_FMT_SHOWN(k->line[1], "Code:     %d (0x%x)  %s (%s is read as it)",
+                 wpe_key_number(code), (unsigned)wpe_key_number(code), name,
+                 raw_name);
  }
  else
-  WPE_FMT_SHOWN(k->line[1], "Code:     %d (0x%x)  %s", code, (unsigned)code, name);
+  WPE_FMT_SHOWN(k->line[1], "Code:     %d (0x%x)  %s", wpe_key_number(code),
+                 (unsigned)wpe_key_number(code), name);
  WPE_FMT_SHOWN(k->line[2], "Does:     %s", does);
  WPE_FMT_SHOWN(k->line[3], "Style:    %s",
                 style == WPE_STYLE_MODERN ? "Modern" : "Borland");
  WPE_FMT_SHOWN(k->line[4], "Protocol: %s",
                 facts.protocol[0] ? facts.protocol : "unknown");
- wpe_ui_trace("key codes: sent [%s] code %d does [%s]", facts.raw, code, does);
+ wpe_ui_trace("key codes: sent [%s] code %d does [%s]", facts.raw,
+              wpe_key_number(code), does);
 }
 
 /**

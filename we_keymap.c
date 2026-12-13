@@ -714,9 +714,9 @@ static int wpe_csi_legacy_key(int intro, const char *tail, size_t n,
 #define WPE_CP_TEXT_FIRST       32
 #define WPE_CP_BACKSPACE        127
 #define WPE_CP_MAX              0x10ffff
-/* Alt with a capital letter, and Alt-Shift with a letter, is this plus the
-   letter's index: the window-switch codes (Alt-Shift-S is window 28). */
-#define WPE_ALT_SHIFT_FIRST     1024
+/* Alt with a capital letter, and Alt-Shift with a letter, is
+   WPE_ALT_SHIFT_FIRST (keys.h) plus the letter's index: the window-switch
+   codes (Alt-Shift-S is window 28). */
 #define WPE_LETTERS             26
 
 /**
@@ -956,7 +956,7 @@ int wpe_key_code_char(int cp, unsigned mods)
   return(wpe_key_code_ctrl(cp, mods));
  if (mods & WPE_MOD_ALT)
   return(wpe_key_code_alt(cp, mods));
- return(cp);
+ return(wpe_text_code(cp));
 }
 
 /* ------------------------------------------------------------------------ */
