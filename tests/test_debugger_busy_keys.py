@@ -275,18 +275,27 @@ def test_e1_enter_on_a_frame_typed_while_gdb_answers_follows_it(tmp_path):
 # @scenario SC-debug-49
 def test_e1_a_key_that_cannot_be_kept_says_it_was_not_kept(tmp_path):
     """Nine Step keys typed while gdb answers: eight are kept, and the ninth
-    says that this key was not kept (the waiting line alone does not)."""
+    says that this key was not kept (the waiting line alone does not), and
+    the sentence is still there after the waiting line's next tick: the
+    waiting painter does not wipe a line that waits for a key.  gdb is held
+    by the stub, so the wait lasts as long as the row needs."""
     dbg._need("gcc", "gdb")
-    w, marker = _session(tmp_path)
-    with w:
+    env = dbg._gdb_stub_env("where", nth=2)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=env) as w:
         _stopped(w)
-        _gdb_answers(w, marker)
+        os.write(w.master_fd, (CTRL_G + "r").encode())
+        dbg._gdb_stub_holds(w, tmp_path, "where")
         for _ in range(9):
             w.key(F8, delay=0.15)
-        _still_answering(w)
         assert _says(w, NOT_KEPT), \
             "the ninth key should say it was not kept (status row: %r)" \
             % dbg._bottom_bar(w)
+        w._drain(dbg.NOTHING_MORE_S)
+        assert _says(w, NOT_KEPT), \
+            "the sentence should stay until a key: the waiting line wiped " \
+            "it (status row: %r)" % dbg._bottom_bar(w)
+        dbg._gdb_stub_release(tmp_path)
 
 
 # ---- E2: a kept breakpoint key against the breakpoints that move ----
@@ -298,15 +307,16 @@ def test_e2_a_toggle_kept_while_lines_move_lands_on_the_moved_line(tmp_path):
     moved with its code, on 6.  A key kept by line number lands on 12, the
     `for (;;)` line the call used to be below."""
     dbg._need("gcc", "gdb")
-    w, marker = _session(tmp_path)
-    with w:
+    env = dbg._gdb_stub_env("where", nth=2)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=env) as w:
         _stopped(w)
-        _gdb_answers(w, marker)
+        os.write(w.master_fd, (CTRL_G + "r").encode())
+        dbg._gdb_stub_holds(w, tmp_path, "where")
         w.key(DOWN * (CALL_LINE - BREAK_LINE), delay=0.3)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(UP * (CALL_LINE - 1), delay=0.3)
         w.key("\r", delay=0.4)                       # a blank line on top
-        _still_answering(w)
         want =[BREAK_LINE + INSERTED_ABOVE, CALL_LINE + INSERTED_ABOVE]
         assert dbg._wait_for(w, lambda: _margin(w) == want,
                              dbg.STEP_TIMEOUT_S), \

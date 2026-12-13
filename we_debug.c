@@ -20646,8 +20646,8 @@ static void e_d_ga_waiting(const char *cmd, long secs, void *io)
  char line[E_D_GA_LINE_MAX];
 
  (void)io;
- if (e_d_ga.running_said)
-  return;
+ if (e_d_ga.running_said || e_status_holds())
+  return;                  /* a sentence waits for its key: not wiped */
  if (e_d_wait_line_keep(&e_d_ga.kept, cmd, secs, e_d_ga_waiting_show_kept))
   return;                  /* a box or a command has the screen */
  e_d_ga_waiting_line(line, sizeof line, cmd, secs);
@@ -21378,6 +21378,8 @@ static void e_d_dr_waiting(const char *cmd, long secs, void *io)
  char line[E_D_GA_LINE_MAX];
 
  (void)io;
+ if (e_status_holds())
+  return;                  /* a sentence waits for its key: not wiped */
  e_d_dr_waiting_line(line, sizeof line, cmd, secs);
  e_status_say(e_d_ga_window(), line);
  e_d_ga.waiting_painted = 1;
