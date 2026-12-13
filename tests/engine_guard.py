@@ -396,9 +396,8 @@ class ToolFarm:
     def _gone(self):
         """The error for a farm whose folder is not there any more."""
         return FarmGone(
-            "the tool farm %s is gone: another pytest session was started on "
-            "the same --basetemp, which pytest empties at its start"
-            % self.root)
+            "the tool farm %s is gone: the folder was removed from outside "
+            "the session" % self.root)
 
     def _read_bytes(self, start, end=None):
         """The log's bytes from @start to @end (to its end when None).

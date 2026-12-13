@@ -15,6 +15,7 @@ import pytest
 
 import engine_guard
 import gui_owner
+import harness_tmp
 
 SYSTEM_PATH = "/usr/bin:/bin"
 FAKE_ENGINE = "newengine"
@@ -344,6 +345,39 @@ def test_a_stand_in_beside_the_row_survives_a_basetemp_under_the_home(
     assert str(home / ".local" / "bin") not in entries
     assert str(machine.folder) not in entries
     assert entries[-1] == farm.deny_folder()
+
+
+# @scenario SC-test-real-tools-33
+def test_a_stand_in_in_the_process_root_survives_a_root_under_the_home(
+        machine, monkeypatch):
+    """A temporary folder under the real HOME puts the process's root there
+    too.  A stand-in folder harness_tmp made for a row stays on its PATH; a
+    folder of the HOME outside the root is still dropped."""
+    home = machine.tmp / "runner"
+    (home / "tmp").mkdir(parents=True)
+    (home / ".local" / "bin").mkdir(parents=True)
+    work = home / "row0"
+    work.mkdir()
+    root_tmp = harness_tmp.ProcessTmp(str(home / "tmp"), str(home / "tmp"))
+    try:
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setattr(gui_owner, "_SESSION_BASETEMP", None)   # restored after
+        monkeypatch.setattr(harness_tmp, "_PROCESS", root_tmp)
+        stand_in = root_tmp.folder("standins")
+        farm = machine.owner._farm_made()
+        path = engine_guard.farm_path(
+            os.pathsep.join([stand_in, str(home / ".local" / "bin"),
+                             str(machine.folder)]),
+            machine.owner._machine, farm, (),
+            gui_owner.path_scratch_folders([str(work)]))
+        entries = path.split(os.pathsep)
+        assert entries[0] == stand_in, \
+            "the row's stand-in is off its PATH: %s" % entries
+        assert str(home / ".local" / "bin") not in entries
+        assert entries[-1] == farm.deny_folder()
+    finally:
+        monkeypatch.undo()
+        root_tmp.remove()
 
 
 # @scenario SC-test-real-tools-34
@@ -683,26 +717,26 @@ def test_the_session_error_collects_both_what_was_denied_and_what_leaked():
 
 
 # @scenario SC-test-real-tools-26
-@pytest.mark.parametrize("inside", [True, False],
-                         ids=["basetemp-inside-cwd", "basetemp-outside-cwd"])
-def test_the_farm_is_made_under_the_folder_the_session_names(
-        machine, monkeypatch, inside):
-    """The farm goes under the pytest basetemp of the session and goes with
-    it, wherever the session was started: a row runs in its own folder (a
-    sibling of the farm), and a launch with no folder of its own is no row's
-    workspace."""
-    base = machine.tmp / "basetemp"
-    base.mkdir()
-    elsewhere = machine.tmp / "elsewhere"
-    elsewhere.mkdir()
-    monkeypatch.chdir(machine.tmp if inside else elsewhere)
-    monkeypatch.setattr(gui_owner, "_SESSION_BASETEMP", None)   # restored after
-    machine.owner.use_farm_base(str(base))
+@pytest.mark.parametrize("holds", [True, False],
+                         ids=["cwd-holds-the-root", "cwd-elsewhere"])
+def test_the_farm_is_in_the_process_root_and_a_working_folder_holding_it_is_refused(
+        machine, holds):
+    """The farm goes in the process's root (tests/harness_tmp.py), wherever
+    the session was started and whatever its basetemp is.  A launch that
+    names a working folder holding the root is refused, because the product
+    drops PATH folders inside a workspace; a launch with no folder of its
+    own is no row's workspace and is not refused."""
+    root = harness_tmp.process().bulk_root().path
     assert machine.run("true") == 0
+    assert machine.owner._farm.root.startswith(root + os.sep)
     owned = machine.owner.launch(["/bin/sh", "-c", "true"], machine.env(), None,
                                  str(machine.tmp), "tool", "no folder")
     assert owned.proc.wait(timeout=RUN_S) == 0
-    assert os.path.dirname(machine.owner._farm.root) == str(base)
+    if holds:
+        with pytest.raises(gui_owner.OwnerRefused, match="inside the working folder"):
+            machine.run("true", cwd=os.path.dirname(root))
+    else:
+        assert machine.run("true", cwd=str(machine.work)) == 0
 
 
 # @scenario SC-test-real-tools-32
@@ -725,7 +759,7 @@ def test_a_fake_login_under_a_basetemp_inside_the_account_home_is_allowed(
     monkeypatch.setattr(pwd, "getpwuid",
                         lambda uid: types.SimpleNamespace(pw_dir=str(account)))
     monkeypatch.setattr(gui_owner, "_SESSION_BASETEMP", None)   # restored after
-    machine.owner.use_farm_base(str(base))
+    gui_owner.note_session_basetemp(str(base))
     previous = gui_owner._CURRENT
     gui_owner.install(machine.owner)
     try:
@@ -750,10 +784,10 @@ def test_a_tool_outside_the_baseline_is_checked_for_presence_and_never_run(
 
 # @scenario SC-test-real-tools-26
 def test_a_farm_removed_under_the_session_ends_it_with_a_named_error(machine):
-    """Another pytest started on the same --basetemp empties it, farm
-    included.  The session's end then says the farm is gone, naming the
-    folder and the cause, and still ends what it owns; on HEAD it died in a
-    bare FileNotFoundError that read like a product failure."""
+    """Something removes the farm's folder under the session.  The session's
+    end then says the farm is gone, naming the folder and that it was removed
+    from outside, and still ends what it owns; on HEAD it died in a bare
+    FileNotFoundError that read like a product failure."""
     import shutil
     assert machine.run("true") == 0
     root = machine.owner._farm.root
@@ -761,7 +795,7 @@ def test_a_farm_removed_under_the_session_ends_it_with_a_named_error(machine):
     with pytest.raises(engine_guard.FarmGone) as gone:
         machine.owner.finish()
     assert root in str(gone.value)
-    assert "--basetemp" in str(gone.value)
+    assert "removed from outside" in str(gone.value)
     assert machine.owner._farm is None, "the session left its farm record"
 
 
