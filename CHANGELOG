@@ -111,8 +111,14 @@ Bugs fixed in 1.6.x:
   ahead, and no longer swallows the key that answers the box.
 * The X11 window tells its input method when the window gains or loses the
   keyboard, also while a mouse button is held, so an accent typed in another
-  window never lands in the editor and a half typed accent is left to the
-  input method when the window comes back.
+  window never lands in the editor.  A dead key still half typed when the
+  window loses the keyboard is dropped, as in other Mac and GTK programs, so
+  it is not glued onto the first letter typed when the window comes back.
+* On XQuartz, where the Option key is not Alt until XQuartz is told so, and
+  the server binds no Alt key, the first press of Option says once on the
+  status row how to turn it on: `defaults write org.xquartz.X11
+  option_sends_alt -bool true`, then restart XQuartz.  The install guide and
+  the manual give the same command.
 * On a Mac (the libx11-compat build) the left Option key is Alt and the right
   one types what the layout gives it, so Option-F opens the File menu while
   the right Option key still types accents and characters such as @, [ and {.
@@ -276,6 +282,19 @@ Bugs fixed in 1.6.x:
 * A new Tabstops number in Options > Editor now redraws the open windows
   at once; before, the old indents stayed on screen until each line was
   edited or the screen was redrawn.
+* How far the assistant's commands are held can now be read and chosen
+  without editing the config file.  Options > AI has a Containment radio
+  (Strict, Standard, Off) with a line under it that says what this machine can
+  hold (for example "this system: namespaces, landlock 6, seccomp
+  (libseccomp), pasta", or "none (FreeBSD): environment and limits only", and
+  "install bubblewrap" or "install passt" when that tool is missing).  The
+  radio shows the mode in force, and Ok keeps only a mode you changed, so a
+  session started with XWPE_AI_CONTAIN does not write it into xwperc.  A new
+  row, Containment info (Alt-G i), prints the mode, the system, what each kind
+  of command is held in and the test seam into the pane.  The pane header
+  says "contained (partial)" when the sandbox has no helper to end its
+  commands, where it said "contained", and "UNCONTAINED" is written in the
+  error colour.  The AI settings box is a little wider and taller.
 * A local model that can think is now asked to think for a chat and a
   Multi-file edit and not for an agent turn, an Edit or a completion, where
   thinking first only made each step slower.  The new key AIThink (auto, on,
@@ -1388,6 +1407,52 @@ Bugs fixed in 1.6.x:
 Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
+
+* A Find with a back-reference, such as `(a)(b)\2` or `(\w+) \1`, now finds
+  its match on FreeBSD and OpenBSD; before, it found nothing and said nothing.
+  On those systems a back-reference beside `|` is refused with a sentence
+  instead of a silent "not found".
+
+* A Find with \w, \W, \s or \S now works on FreeBSD and OpenBSD: FreeBSD
+  said "bad expression" and OpenBSD looked for the letter itself.  Those
+  systems' regex has no \b or \B.  On OpenBSD, Find says \b as the word edge
+  \< or \> when a word character must be next to it (`\bfoo\b`, `\b\w+\b`),
+  so those searches work; a \b without one (`\b(`), and any \B, is refused
+  with a sentence.  FreeBSD's word edges are unreliable, so there every \b and
+  \B is refused with a sentence instead of finding nothing.
+
+* An editor that is asked to end now ends.  A "kill PID", a closed terminal
+  or a lost display ends the editor in its next wait, with the windows that
+  had unsaved changes written to .ESV files.  If a loop with a bug never got
+  back to that wait the editor used to stay alive, deaf to the signal and
+  often at full speed, after its terminal, its display or the test run that
+  started it was gone (two such editors were found running for four days).
+  The end now has a deadline of five seconds: an end that nothing served in
+  that time ends the editor as a second signal does, without the save the
+  loop would have made.
+
+* Native Wayland now draws the same pixel scrollbar as X11: arrows, a groove
+  and a thumb whose length is the part of the text in view and that moves by
+  pixels with the view, not a one-cell thumb that jumps a row at a time.  The
+  press that takes the thumb now lands where the thumb is drawn (it used to
+  start a drag on a thumb that was not there).  The drawing is shared by the
+  two displays.  A press on the visible thumb of a window under another also
+  starts the drag after windows were raised.
+
+* Native Wayland keeps every click and wheel step it hears, in order.  Two
+  gestures that reached the editor together (two wheel steps, or a click and
+  a wheel step) used to leave only the last one; now each is acted on, the
+  click at the cell where it was made, as under X11.  Up to 16 are kept; a
+  17th heard before the editor has taken the earlier ones is dropped.  A
+  press of another button or a wheel step that is waiting when a held button
+  is waited on is dropped, as under X11, and a click heard while the screen
+  repaints is no longer lost.  A wheel notch is one step however many scroll
+  events it sends (the compositor's frame, discrete and value120 amounts are
+  gathered), a touchpad scroll gives a step for each stretch of travel, and
+  a seat too old to send frames gives a step for each event.  A high
+  resolution wheel counts one step for each notch, not again for its partial
+  values.  A letter typed behind a click is typed where the click put the
+  cursor, as under X11: keys and clicks are read in the order they were made.
 
 * The command palette lists the symbols of the file in front.  Ctrl-P and "@"
   show its functions, classes, structs, macros and other definitions in file

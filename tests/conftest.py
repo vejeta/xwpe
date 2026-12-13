@@ -83,12 +83,13 @@ def make_basetemp_parent(config):
 
 
 def pytest_sessionstart(session):
-    """Put the owner's tool farm under the session's pytest basetemp: it goes
-    with the session and is outside the working folder of every row."""
+    """Note the session's pytest basetemp as the suite's own scratch (the
+    guard keeps a row's stand-ins there).  It places nothing: the owner's
+    folders go in the process's root, whether or not this hook loads."""
     make_basetemp_parent(session.config)
     factory = getattr(session.config, "_tmp_path_factory", None)
     if factory is not None:
-        gui_owner.current().use_farm_base(str(factory.getbasetemp()))
+        gui_owner.note_session_basetemp(str(factory.getbasetemp()))
 
 
 def is_known_gap_hidden_failure(report, call):

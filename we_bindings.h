@@ -189,6 +189,7 @@ typedef enum {
  X(AI_FIX_BUILD, "Build and fix (agent)", "Let the assistant build and fix the errors") \
  X(AI_POLICY, "Permissions", "Change what the assistant may do") \
  X(AI_READ_FOLDERS, "Read folders", "Withdraw a folder the assistant may read") \
+ X(AI_CONTAIN_INFO, "Containment info", "Show how far the assistant's commands are contained") \
  X(AI_NEW_SESSION, "Clear conversation", "Start a new conversation") \
  X(AI_SETTINGS, "AI settings", "Open the assistant's settings") \
  X(AI_KEEP_WAITING, "Keep waiting", "While the assistant's notice stands, wait on for the model") \

@@ -107,6 +107,23 @@ typedef char rowfind_bad_answer_is_new[
 #define ROWFIND_UNSAFE_ESCAPE_SENTENCE \
  "\\b \\B \\< \\> can crash this system's regex: search refused"
 
+/* The sentence Find says for a back-reference beside `|` (or a misplaced ^ or
+   $) on a system whose engine does back-references only in a basic
+   expression; under 70 columns. */
+#define ROWFIND_NO_BACKREF_SENTENCE \
+ "\\1 to \\9 beside | not supported by this system's regex: refused"
+
+/* The sentence Find says for \b or \B on a system whose engine has neither;
+   under 70 columns. */
+#define ROWFIND_NO_BOUND_SENTENCE \
+ "\\b and \\B are not supported by this system's regex: refused"
+
+/* The sentence Find says for a \b with no word character certain beside it,
+   or a \B, on a system whose engine has only the word edges \< and \>;
+   under 70 columns. */
+#define ROWFIND_NO_EDGE_SENTENCE \
+ "\\b needs a word character next to it, \\B is not supported: refused"
+
 /* The sentence Find says when an engine that loses the text before a start
    cannot be given it for this Find text: a `)` with no `(`, a lone backslash
    at the end, or a back-reference \9 (see pattern_with_context). */
@@ -226,6 +243,7 @@ typedef struct {
 
 static RowfindCache g_cache;
 static int g_context_builds;        /* context expressions compiled since the start */
+static int g_path_builds[WPE_ROWFIND_PATH_COUNT];   /* compiles by path since the start */
 static EngineText g_text;
 static char g_error[ROWFIND_ERROR_MAX];
 static int g_has_error;
@@ -519,11 +537,595 @@ int wpe_rowfind_refuses_when(const char *text, unsigned sw, int group_safe, int 
  return(0);
 }
 
-/** wpe_rowfind_refuses - wpe_rowfind_refuses_when with this system's measure. */
+/* ---- an extended expression said as a basic one (back-references) ---- */
+
+/* The longest basic spelling of one byte of an extended expression: `+` is
+   `\{1,\}`, six bytes. */
+#define BRE_SPELLING_MAX 6
+
+/** bre_put - Append @s to the basic expression being made.
+ * @o: the length so far, moved on.
+ * Return: 0 done, -1 the buffer is too small (nothing is lost, the caller stops). */
+static int bre_put(char *out, size_t cap, size_t *o, const char *s)
+{
+ size_t n = strlen(s);
+
+ if (*o + n + 1 > cap)
+  return(-1);
+ memcpy(out + *o, s, n + 1);
+ *o += n;
+ return(0);
+}
+
+/** bre_put_byte - Append one byte, as bre_put. */
+static int bre_put_byte(char *out, size_t cap, size_t *o, char ch)
+{
+ char s[2];
+
+ s[0] = ch;
+ s[1] = '\0';
+ return(bre_put(out, cap, o, s));
+}
+
+/** bre_escape - Say an escape of an extended expression as a basic one.
+ * @p: points at the backslash, not at the end.
+ * Return: 0 done, -1 the buffer is too small.
+ *
+ * `\(` `\)` `\{` `\}` `\+` `\?` `\|` are the plain characters in an extended
+ * expression and so are `(` `)` `{` `}` `+` `?` `|` in a basic one; every
+ * other escape (`\1`, `\.`, `\[`, `\<`, `\w`) means the same in both. */
+static int bre_escape(const char *p, char *out, size_t cap, size_t *o)
+{
+ if (strchr("(){}+?|", p[1]) != NULL && p[1] != '\0')
+  return(bre_put_byte(out, cap, o, p[1]));
+ if (bre_put_byte(out, cap, o, '\\') != 0)
+  return(-1);
+ return(p[1] != '\0' ? bre_put_byte(out, cap, o, p[1]) : 0);
+}
+
+/** bre_interval - Say an interval `{m,n}` of an extended expression as `\{m,n\}`.
+ * @p: points at the `{`, which a digit follows.
+ * @end: receives where the text goes on.
+ * Return: 0 done, -1 the buffer is too small, -2 the interval is not closed. */
+static int bre_interval(const char *p, const char **end, char *out, size_t cap, size_t *o)
+{
+ const char *q = p + 1;
+
+ while (*q != '\0' && *q != '}')
+  q++;
+ if (*q == '\0')
+  return(-2);
+ if (bre_put(out, cap, o, "\\{") != 0)
+  return(-1);
+ for (p++; p < q; p++)
+  if (bre_put_byte(out, cap, o, *p) != 0)
+   return(-1);
+ *end = q + 1;
+ return(bre_put(out, cap, o, "\\}"));
+}
+
+/** bre_piece - Say one piece of an extended expression as a basic one.
+ * @p: where to read; @opens: 1 when the last piece opened a group.
+ * @end: receives where the text goes on.
+ * Return: 0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED when a basic expression
+ * cannot say it, -1 the buffer is too small. */
+static int bre_piece(const char *text, const char *p, const char **end, int opens, char *out,
+                     size_t cap, size_t *o)
+{
+ int rc;
+
+ *end = p + 1;
+ if (*p == '[')
+ {
+  const char *q = ere_skip_bracket(p);
+
+  *end = q;
+  for (; p < q; p++)
+   if (bre_put_byte(out, cap, o, *p) != 0)
+    return(-1);
+  return(0);
+ }
+ if (*p == '\\')
+ {
+  *end = p[1] != '\0' ? p + 2 : p + 1;
+  return(bre_escape(p, out, cap, o));
+ }
+ switch (*p)
+ {
+ case '(':
+  return(bre_put(out, cap, o, "\\("));
+ case ')':
+  return(bre_put(out, cap, o, "\\)"));
+ case '+':
+  return(bre_put(out, cap, o, "\\{1,\\}"));
+ case '?':
+  return(bre_put(out, cap, o, "\\{0,1\\}"));
+ case '|':
+  return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+ case '^':
+  if (p != text && !opens)
+   return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+  break;
+ case '$':
+  if (p[1] != '\0' && p[1] != ')')
+   return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+  break;
+ case '{':
+  if (p[1] >= '0' && p[1] <= '9')
+  {
+   rc = bre_interval(p, end, out, cap, o);
+   return(rc == -2 ? WPE_ROWFIND_ERE_TO_BRE_REFUSED : rc);
+  }
+  break;
+ default:
+  break;
+ }
+ return(bre_put_byte(out, cap, o, *p));
+}
+
+/**
+ * wpe_rowfind_ere_to_bre - Say an extended regular expression as the basic
+ * one that means the same, group for group.
+ * @ere: the expression the user's Find text became.
+ * @out, @cap: where the basic expression goes, and its size; BRE_SPELLING_MAX
+ * bytes for each byte of @ere and the end are always enough.
+ * Return: 0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED when a basic expression cannot
+ * say it (an alternation, a `^` that is not at the start of the text or of a
+ * group, a `$` that is not at the end of the text or of a group, an interval
+ * that is not closed), -1 @out is too small.
+ *
+ * FreeBSD's and OpenBSD's engines do back-references only in a basic
+ * expression, so a Find like `(a)(b)\2` or `(\w+) \1` finds its match there
+ * when it is compiled this way.  The groups keep their numbers, so `\1` to
+ * `\9` mean what the user wrote.  Brackets are copied as they are.
+ */
+int wpe_rowfind_ere_to_bre(const char *ere, char *out, size_t cap)
+{
+ const char *p = ere;
+ size_t o = 0;
+ int opens = 0, rc;
+
+ if (cap == 0)
+  return(-1);
+ out[0] = '\0';
+ while (*p != '\0')
+ {
+  const char *next;
+
+  rc = bre_piece(ere, p, &next, opens, out, cap, &o);
+  if (rc != 0)
+   return(rc);
+  opens = (*p == '(');
+  p = next;
+ }
+ return(0);
+}
+
+/** bre_sayable - Can a basic expression say the extended expression @text? */
+static int bre_sayable(const char *text)
+{
+ size_t cap = BRE_SPELLING_MAX * strlen(text) + 1;
+ char *bre = malloc(cap);
+ int rc;
+
+ if (bre == NULL)
+  return(1);
+ rc = wpe_rowfind_ere_to_bre(text, bre, cap);
+ free(bre);
+ return(rc == 0);
+}
+
+/* ---- the class escapes said as POSIX brackets ---- */
+
+/* The longest bracket spelling of one escape, `[^[:alnum:]_]` (13 bytes), for
+   the 2 bytes of `\W`: 7 bytes for each byte of the expression is enough. */
+#define CLASS_SPELLING_MAX 7
+
+/** class_bracket - The POSIX bracket for the class escape \@letter, or NULL when it is none. */
+static const char *class_bracket(char letter)
+{
+ switch (letter)
+ {
+ case 'w':
+  return("[[:alnum:]_]");
+ case 'W':
+  return("[^[:alnum:]_]");
+ case 's':
+  return("[[:space:]]");
+ case 'S':
+  return("[^[:space:]]");
+ default:
+  return(NULL);
+ }
+}
+
+/** bre_copy - Append the bytes from @from up to @to. Return: 0 done, -1 the buffer is too small. */
+static int bre_copy(const char *from, const char *to, char *out, size_t cap, size_t *o)
+{
+ for (; from < to; from++)
+  if (bre_put_byte(out, cap, o, *from) != 0)
+   return(-1);
+ return(0);
+}
+
+/**
+ * wpe_rowfind_ere_expand_classes - Say \w \W \s \S of an extended expression
+ * as the POSIX brackets that mean the same.
+ * @ere: the expression the user's Find text became.
+ * @out, @cap: where the result goes; CLASS_SPELLING_MAX bytes for each byte of
+ * @ere and the end are always enough.
+ * Return: 0 done, -1 @out is too small.
+ *
+ * FreeBSD's engine refuses these escapes and OpenBSD's takes each for its
+ * letter (a Find for `\w+` looks for a "w"), so a user's Find with one finds
+ * its text there when it is compiled this way.  A bracket expression is
+ * copied as it is: a backslash in it is a plain character in the engines that
+ * have the escapes too, so `[\w]` stays a backslash and a "w".
+ */
+int wpe_rowfind_ere_expand_classes(const char *ere, char *out, size_t cap)
+{
+ const char *p = ere;
+ size_t o = 0;
+
+ if (cap == 0)
+  return(-1);
+ out[0] = '\0';
+ while (*p != '\0')
+ {
+  const char *next, *spelling = NULL;
+  int kind, rc;
+
+  if (*p == '\\' && p[1] != '\0')
+  {
+   spelling = class_bracket(p[1]);
+   next = p + 2;
+  }
+  else
+   next = ere_next(p, &kind);
+  if (spelling != NULL)
+   rc = bre_put(out, cap, &o, spelling);
+  else
+   rc = bre_copy(p, next, out, cap, &o);
+  if (rc != 0)
+   return(-1);
+  p = next;
+ }
+ return(0);
+}
+
+/** ere_has_class_escape - Is there a \w, \W, \s or \S outside brackets in the expression? */
+static int ere_has_class_escape(const char *text)
+{
+ const char *p = text;
+ int kind;
+
+ while (*p != '\0')
+ {
+  if (*p == '\\' && p[1] != '\0' && class_bracket(p[1]) != NULL)
+   return(1);
+  if (*p == '\\' && p[1] != '\0')
+   p += 2;
+  else
+   p = ere_next(p, &kind);
+ }
+ return(0);
+}
+
+/** ere_has_word_edge_b - Is there a \b or \B outside brackets in the expression? */
+static int ere_has_word_edge_b(const char *text)
+{
+ const char *p = text;
+ int kind;
+
+ while (*p != '\0')
+ {
+  if (*p == '\\' && (p[1] == 'b' || p[1] == 'B'))
+   return(1);
+  if (*p == '\\' && p[1] != '\0')
+   p += 2;
+  else
+   p = ere_next(p, &kind);
+ }
+ return(0);
+}
+
+/* ---- \b and \B said as the word edges \< and \> ---- */
+
+#define WORD_UNKNOWN 0   /* a piece that may or may not be a word character */
+#define WORD_YES     1   /* a piece that is always one letter, digit or _ */
+#define WORD_NO      2   /* a piece that is never one */
+
+/** word_ascii - The class of one ASCII byte: WORD_YES for a letter, digit or _. */
+static int word_ascii(unsigned char c)
+{
+ if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')
+  return(WORD_YES);
+ return(c < WORD_BYTE_HIGH ? WORD_NO : WORD_UNKNOWN);
+}
+
+/** word_class_name - The class of the bracket class `[:name:]` of @len bytes at @p. */
+static int word_class_name(const char *p, size_t len)
+{
+ static const char *const words[] = { "alnum", "alpha", "digit", "upper", "lower", NULL };
+ static const char *const others[] = { "space", "blank", NULL };
+ int i;
+
+ for (i = 0; words[i] != NULL; i++)
+  if (strlen(words[i]) == len && strncmp(p, words[i], len) == 0)
+   return(WORD_YES);
+ for (i = 0; others[i] != NULL; i++)
+  if (strlen(others[i]) == len && strncmp(p, others[i], len) == 0)
+   return(WORD_NO);
+ return(WORD_UNKNOWN);
+}
+
+/** word_range_ok - Is the range `x-y` at @p (3 bytes) made only of word characters? */
+static int word_range_ok(const char *p)
+{
+ return((p[0] >= 'a' && p[2] <= 'z' && p[0] <= p[2]) ||
+        (p[0] >= 'A' && p[2] <= 'Z' && p[0] <= p[2]) ||
+        (p[0] >= '0' && p[2] <= '9' && p[0] <= p[2]));
+}
+
+/**
+ * word_bracket_class - Is every member of the bracket expression @p..@q a word
+ * character (WORD_YES), none of them one (WORD_NO), or can it be either?
+ * @p points at the `[`, @q behind the closing `]`.  A negated bracket is
+ * known only as the complement of the word characters.
+ */
+static int word_bracket_class(const char *p, const char *q)
+{
+ const char *s = p + 1, *e = q - 1;
+ int all_word = 1, all_non = 1;
+
+ if (q - p < 3 || q[-1] != ']')
+  return(WORD_UNKNOWN);
+ if (*s == '^')
+ {
+  return((q - p == 13 && (strncmp(p, "[^[:alnum:]_]", 13) == 0 ||
+                          strncmp(p, "[^_[:alnum:]]", 13) == 0)) ? WORD_NO : WORD_UNKNOWN);
+ }
+ while (s < e)
+ {
+  int cls;
+
+  if (s[0] == '[' && s[1] == ':')
+  {
+   const char *name = s + 2, *close = name;
+
+   while (close < e && !(close[0] == ':' && close[1] == ']'))
+    close++;
+   cls = word_class_name(name, (size_t)(close - name));
+   s = close + 2;
+  }
+  else if (s[0] == '[' && (s[1] == '=' || s[1] == '.'))
+   return(WORD_UNKNOWN);
+  else if (s + 2 < e && s[1] == '-')
+  {
+   cls = word_range_ok(s) ? WORD_YES : WORD_UNKNOWN;
+   s += 3;
+  }
+  else
+  {
+   cls = word_ascii((unsigned char)*s);
+   s++;
+  }
+  if (cls != WORD_YES)
+   all_word = 0;
+  if (cls != WORD_NO)
+   all_non = 0;
+ }
+ if (all_word)
+  return(WORD_YES);
+ return(all_non ? WORD_NO : WORD_UNKNOWN);
+}
+
+/**
+ * word_atom - The class of the one piece of an extended expression at @p.
+ * @end: receives where the next piece starts.
+ * Return: WORD_YES, WORD_NO or WORD_UNKNOWN.  `^`, `$`, a group edge, `.`, `|`,
+ * a back-reference and any escape the rule does not know are WORD_UNKNOWN.
+ */
+static int word_atom(const char *p, const char **end)
+{
+ *end = p + 1;
+ if (*p == '[')
+ {
+  *end = ere_skip_bracket(p);
+  return(word_bracket_class(p, *end));
+ }
+ if (*p == '\\')
+ {
+  *end = p[1] != '\0' ? p + 2 : p + 1;
+  if (p[1] == 'w')
+   return(WORD_YES);
+  if (p[1] == 'W' || p[1] == 's')
+   return(WORD_NO);
+  if (p[1] != '\0' && strchr("<>bBdDSn123456789", p[1]) == NULL && word_ascii((unsigned char)p[1]) == WORD_NO)
+   return(WORD_NO);
+  return(WORD_UNKNOWN);
+ }
+ if (strchr(".()|*+?{}^$", *p) != NULL)
+  return(WORD_UNKNOWN);
+ return(word_ascii((unsigned char)*p));
+}
+
+/** word_follows_quantifier - Does a quantifier that may match nothing (`*`, `?`, `{`) start at @p? */
+static int word_follows_quantifier(const char *p)
+{
+ return(*p == '*' || *p == '?' || *p == '{');
+}
+
+/** word_next_edge - What the next piece after a \b at @p guarantees: WORD_YES when
+ * a word character must follow. */
+static int word_next_is_word(const char *p)
+{
+ const char *end;
+ int cls;
+
+ if (*p == '\0')
+  return(WORD_UNKNOWN);
+ cls = word_atom(p, &end);
+ if (word_follows_quantifier(end))
+  return(WORD_UNKNOWN);
+ return(cls);
+}
+
+/** edges_put_assertion - Say the \b or \B at @p as \< or \> or nothing.
+ * @last: the class of the piece before it.
+ * Return: 0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED when no word edge says it, -1 the buffer is too small. */
+static int edges_put_assertion(const char *p, int last, char *out, size_t cap, size_t *o)
+{
+ int next = word_next_is_word(p + 2);
+
+ if (p[1] == 'B')
+ {
+  /* both neighbours known and alike: no boundary there, the assertion holds */
+  if (next != WORD_UNKNOWN && next == last)
+   return(0);
+  return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+ }
+ if (next == WORD_YES)
+  return(bre_put(out, cap, o, "\\<"));
+ if (last == WORD_YES)
+  return(bre_put(out, cap, o, "\\>"));
+ return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+}
+
+/**
+ * wpe_rowfind_ere_b_to_edges - Say \b and \B of an extended expression with the
+ * word edges \< and \> where that means exactly the same.
+ * @ere: the expression the user's Find text became.
+ * @out, @cap: where the result goes; the result is never longer than @ere.
+ * Return: 0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED when a \b has no word
+ * character it is certain to touch, or a \B is not between two pieces of one
+ * kind, -1 @out is too small.
+ *
+ * A \b before a word character is a \< and a \b after one is a \>, whatever is
+ * on its other side, so `\bfoo\b` is `\<foo\>` and `\b\w+\b` is `\<\w+\>`.  A
+ * piece that may be absent (`x*`), a group edge, a dot or an escape the rule
+ * does not know is not certain, so such a text is refused: Find says so
+ * instead of guessing.  FreeBSD's and OpenBSD's engines have \< and \> and
+ * no \b.
+ */
+int wpe_rowfind_ere_b_to_edges(const char *ere, char *out, size_t cap)
+{
+ const char *p = ere;
+ size_t o = 0;
+ int last = WORD_UNKNOWN;
+
+ if (cap == 0)
+  return(-1);
+ out[0] = '\0';
+ while (*p != '\0')
+ {
+  const char *next;
+  int rc = 0;
+
+  if (*p == '\\' && (p[1] == 'b' || p[1] == 'B'))
+  {
+   rc = edges_put_assertion(p, last, out, cap, &o);
+   next = p + 2;
+  }
+  else
+  {
+   int cls = word_atom(p, &next);
+
+   if (word_follows_quantifier(p) || *p == '(' || *p == ')' || *p == '|')
+    last = WORD_UNKNOWN;
+   else if (*p != '+')
+    last = cls;
+   rc = bre_copy(p, next, out, cap, &o);
+  }
+  if (rc != 0)
+   return(rc);
+  p = next;
+ }
+ return(0);
+}
+
+/**
+ * wpe_rowfind_refuses_nobound_when - Would Find refuse @text because it holds
+ * \b or \B and the engine has neither, and no word edge can say it?
+ * @bound_ok: the engine understands \b and \B.
+ * @edges_ok: the engine's \< and \> are safe to hand it.
+ *
+ * FreeBSD's engine refuses \b and \B and OpenBSD's takes them for the letters b
+ * and B, so a search with one would find nothing, or the wrong text, and say
+ * nothing.  Where the word edges are safe the owner says \b as one
+ * (wpe_rowfind_ere_b_to_edges); what they cannot say gets a sentence.
+ * Return: 0 the text may go to the engine, WPE_ROWFIND_REFUSES_NOBOUND when
+ * there is no word edge to use, WPE_ROWFIND_REFUSES_NOEDGE when there is one
+ * and it cannot say this text.
+ */
+int wpe_rowfind_refuses_nobound_when(const char *text, unsigned sw, int bound_ok, int edges_ok)
+{
+ size_t cap;
+ char *said;
+ int rc;
+
+ if (!(sw & FIND_REGULAR) || bound_ok || !ere_has_word_edge_b(text))
+  return(0);
+ if (!edges_ok)
+  return(WPE_ROWFIND_REFUSES_NOBOUND);
+ cap = strlen(text) + 1;
+ said = malloc(cap);
+ if (said == NULL)
+  return(0);
+ rc = wpe_rowfind_ere_b_to_edges(text, said, cap);
+ free(said);
+ return(rc == 0 ? 0 : WPE_ROWFIND_REFUSES_NOEDGE);
+}
+
+/**
+ * wpe_rowfind_refuses_backref_when - Would Find refuse @text because it holds
+ * a back-reference (\1 to \9) the engine's extended expressions do not do and
+ * a basic one cannot say?
+ * @backref_safe: the engine's extended expressions understand a back-reference.
+ *
+ * FreeBSD's and OpenBSD's engines take `\2` in an extended expression for
+ * something that never matches the group's text, so the owner compiles such a
+ * text as a basic expression (wpe_rowfind_ere_to_bre).  What a basic
+ * expression cannot say there, a back-reference beside `|`, gets a sentence
+ * instead of a silent "not found".  Only a regular expression is refused.
+ * Return: 0 the text may go to the engine, else WPE_ROWFIND_REFUSES_BACKREF.
+ */
+int wpe_rowfind_refuses_backref_when(const char *text, unsigned sw, int backref_safe)
+{
+ if (!(sw & FIND_REGULAR) || backref_safe || !ere_has(text, ERE_BACKREF))
+  return(0);
+ return(bre_sayable(text) ? 0 : WPE_ROWFIND_REFUSES_BACKREF);
+}
+
+/** wpe_rowfind_refuses - The refusal rules with this system's measure. */
 int wpe_rowfind_refuses(const char *text, unsigned sw)
 {
- return(wpe_rowfind_refuses_when(text, sw, WPE_ROWFIND_BOUNDARY_GROUP_SAFE,
-                                 WPE_ROWFIND_BOUNDARY_SAFE));
+ int refusal = wpe_rowfind_refuses_nobound_when(text, sw, WPE_ROWFIND_BOUND_ESCAPES_OK,
+                                                WPE_ROWFIND_BOUNDARY_SAFE);
+
+ /* a system with no \b says so first: it is the plainer sentence, and it
+    holds whatever the engine does with \< and \> */
+ if (refusal != 0)
+  return(refusal);
+ refusal = wpe_rowfind_refuses_when(text, sw, WPE_ROWFIND_BOUNDARY_GROUP_SAFE,
+                                    WPE_ROWFIND_BOUNDARY_SAFE);
+ if (refusal != 0)
+  return(refusal);
+ return(wpe_rowfind_refuses_backref_when(text, sw, WPE_ROWFIND_BACKREF_SAFE));
+}
+
+/** refusal_sentence - The words Find says for a refusal code. */
+static const char *refusal_sentence(int refusal)
+{
+ if (refusal == WPE_ROWFIND_REFUSES_ESCAPE)
+  return(ROWFIND_UNSAFE_ESCAPE_SENTENCE);
+ if (refusal == WPE_ROWFIND_REFUSES_BACKREF)
+  return(ROWFIND_NO_BACKREF_SENTENCE);
+ if (refusal == WPE_ROWFIND_REFUSES_NOBOUND)
+  return(ROWFIND_NO_BOUND_SENTENCE);
+ if (refusal == WPE_ROWFIND_REFUSES_NOEDGE)
+  return(ROWFIND_NO_EDGE_SENTENCE);
+ return(ROWFIND_UNSAFE_GROUP_SENTENCE);
 }
 
 /* ---- the context expression: the character before a start ---- */
@@ -1511,6 +2113,107 @@ static void engine_choose_reading(RowfindCache *c)
 }
 
 /**
+ * engine_regcomp_basic - Compile the extended expression @pattern as the basic
+ * expression that means the same (the engine does back-references only there).
+ * Return: 0 compiled, else regcomp's code.
+ */
+static int engine_regcomp_basic(regex_t *re, const char *pattern, int cflags)
+{
+ size_t cap;
+ char *bre;
+ int rc;
+
+ g_path_builds[WPE_ROWFIND_PATH_BASIC]++;
+ cap = BRE_SPELLING_MAX * strlen(pattern) + 1;
+ bre = malloc(cap);
+ if (bre == NULL)
+  return(REG_ESPACE);
+ if (wpe_rowfind_ere_to_bre(pattern, bre, cap) != 0)
+  rc = REG_BADPAT;
+ else
+  rc = regcomp(re, bre, cflags & ~REG_EXTENDED);
+ free(bre);
+ return(rc);
+}
+
+/**
+ * engine_regcomp_classes - Compile @pattern with \w \W \s \S said as POSIX
+ * brackets (the engine lacks the escapes), as a basic expression when it also
+ * holds a back-reference the engine does not do in an extended one.
+ * Return: 0 compiled, else regcomp's code.
+ */
+static int engine_regcomp_classes(regex_t *re, const char *pattern, int cflags)
+{
+ size_t cap = CLASS_SPELLING_MAX * strlen(pattern) + 1;
+ char *expanded = malloc(cap);
+ int rc;
+
+ g_path_builds[WPE_ROWFIND_PATH_CLASSES]++;
+ if (expanded == NULL)
+  return(REG_ESPACE);
+ if (wpe_rowfind_ere_expand_classes(pattern, expanded, cap) != 0)
+  rc = REG_BADPAT;
+ else if (!WPE_ROWFIND_BACKREF_SAFE && ere_has(expanded, ERE_BACKREF))
+  rc = engine_regcomp_basic(re, expanded, cflags);
+ else
+  rc = regcomp(re, expanded, cflags);
+ free(expanded);
+ return(rc);
+}
+
+/**
+ * engine_regcomp_rest - Compile @pattern, whose \b and \B are already said,
+ * with \w \W \s \S as POSIX brackets where the engine lacks them, and as the
+ * basic expression that means the same where the engine does no
+ * back-reference in an extended one and the text holds a back-reference.
+ * Return: 0 compiled, else regcomp's code.
+ */
+static int engine_regcomp_rest(regex_t *re, const char *pattern, int cflags)
+{
+ if (!WPE_ROWFIND_CLASS_ESCAPES_OK && ere_has_class_escape(pattern))
+  return(engine_regcomp_classes(re, pattern, cflags));
+ if (!WPE_ROWFIND_BACKREF_SAFE && ere_has(pattern, ERE_BACKREF))
+  return(engine_regcomp_basic(re, pattern, cflags));
+ return(regcomp(re, pattern, cflags));
+}
+
+/**
+ * engine_regcomp_edges - Compile @pattern with \b said as \< or \> (the
+ * engine has no \b but has the word edges).
+ * Return: 0 compiled, else regcomp's code (REG_BADPAT for a text the edges
+ * cannot say, which the refusal rules keep from getting here).
+ */
+static int engine_regcomp_edges(regex_t *re, const char *pattern, int cflags)
+{
+ size_t cap = strlen(pattern) + 1;
+ char *said = malloc(cap);
+ int rc;
+
+ g_path_builds[WPE_ROWFIND_PATH_EDGES]++;
+ if (said == NULL)
+  return(REG_ESPACE);
+ if (wpe_rowfind_ere_b_to_edges(pattern, said, cap) != 0)
+  rc = REG_BADPAT;
+ else
+  rc = engine_regcomp_rest(re, said, cflags);
+ free(said);
+ return(rc);
+}
+
+/**
+ * engine_regcomp - The one regcomp.  @pattern goes as an extended expression,
+ * with \b as a word edge, \w \W \s \S as POSIX brackets, and back-references
+ * through a basic expression, each where the engine lacks the plain form.
+ * Return: 0 compiled, else regcomp's code.
+ */
+static int engine_regcomp(regex_t *re, const char *pattern, int cflags)
+{
+ if (!WPE_ROWFIND_BOUND_ESCAPES_OK && WPE_ROWFIND_BOUNDARY_SAFE && ere_has_word_edge_b(pattern))
+  return(engine_regcomp_edges(re, pattern, cflags));
+ return(engine_regcomp_rest(re, pattern, cflags));
+}
+
+/**
  * engine_compile_pattern - Compile @pattern into @re with the cache's flags,
  * under the ctype the engine runs under.
  * Return: 0 compiled, else regcomp's code.
@@ -1533,7 +2236,7 @@ static int engine_compile_pattern(RowfindCache *c, regex_t *re, const char *patt
  }
  else
 #endif
- rc = regcomp(re, pattern, c->cflags);
+ rc = engine_regcomp(re, pattern, c->cflags);
 #ifdef WPE_ROWFIND_LOCALES
  ctype_leave(entered, prev);
 #endif
@@ -1607,6 +2310,14 @@ static int context_prepare(RowfindCache *c)
  return(context_compile(c));
 }
 
+/** wpe_rowfind_path_builds - See we_rowfind.h. */
+int wpe_rowfind_path_builds(WpeRowfindPath path)
+{
+ if ((int)path < 0 || path >= WPE_ROWFIND_PATH_COUNT)
+  return(0);
+ return(g_path_builds[path]);
+}
+
 /** wpe_rowfind_context_builds - See we_rowfind.h. */
 int wpe_rowfind_context_builds(void)
 {
@@ -1645,10 +2356,7 @@ static int cache_build(RowfindCache *c, const FIND *fd)
  refusal = wpe_rowfind_refuses(c->text, c->bits);
  if (refusal != 0)
  {
-  if (refusal == WPE_ROWFIND_REFUSES_ESCAPE)
-   refusal_note(ROWFIND_UNSAFE_ESCAPE_SENTENCE);
-  else
-   refusal_note(ROWFIND_UNSAFE_GROUP_SENTENCE);
+  refusal_note(refusal_sentence(refusal));
   c->failed = 1;
   return(0);
  }

@@ -39,6 +39,7 @@ void wpe_render_cairo_start_threads(void);
 #include <locale.h>
 #include <errno.h>
 #include <poll.h>
+#include <time.h>
 #ifndef TERMCAP
 #ifndef DJGPP
 #include<curses.h>
@@ -57,6 +58,8 @@ void wpe_render_cairo_start_threads(void);
 #include "we_rundir.h"
 #include "we_keymap.h"
 #include "we_fmt.h"
+#include "we_paint.h"
+#include "we_testseam.h"
 
 #ifdef NOSYMLINKS
 #define lstat(x,y)  stat(x,y)
@@ -118,6 +121,7 @@ static void wpe_crash_path_init(void);
 void WpeSignalChild(int sig);
 void WpeSignalTerm(int sig);
 static void wpe_end_request_open(void);
+static void WpeEndDeadline(int sig);
 
 void (*WpeMouseChangeShape)(WpeMouseShape new_shape);
 void (*WpeMouseRestoreShape)(void);
@@ -493,6 +497,8 @@ int e_ini_unix(int *argc, char **argv)
 #ifdef SIGHUP
  sigaction(SIGHUP, &act, NULL);
 #endif
+ act.sa_handler = WpeEndDeadline;    /* the clock of an end request nobody served */
+ sigaction(SIGALRM, &act, NULL);
  e_ini_children();
  u_fb = NULL;
  x_fb = NULL;
@@ -887,10 +893,124 @@ static void wpe_end_now(int sig)
 static volatile sig_atomic_t wpe_end_signal = WPE_END_NONE;
 static int wpe_end_wake_rd = WPE_CHILD_WAKE_NONE;
 static int wpe_end_wake_wr = WPE_CHILD_WAKE_NONE;
-/* Set once the editor's end has begun (the save runs first). */
-static int e_exit_started = 0;
+/* Set once the editor's end has begun (the save runs first).  Read by the
+   SIGALRM handler, so it is a signal-safe type. */
+static volatile sig_atomic_t e_exit_started = 0;
+
+/* What the lost-display end tells the user: who went away and why.  Copied
+   when the end is asked for, because the library's text may not outlive the
+   handler that gave it. */
+#define E_DISPLAY_LOST_TEXT 160
+static char e_display_lost_what[E_DISPLAY_LOST_TEXT];
+static char e_display_lost_why[E_DISPLAY_LOST_TEXT];
+
+/**
+ * wpe_write_text_from_handler - Write a string to standard error, in a
+ * signal handler.
+ * @text: the string; nothing is written for an empty one.
+ */
+static void wpe_write_text_from_handler(const char *text)
+{
+ size_t left = strlen(text);
+ ssize_t put;
+
+ while (left > 0)
+ {
+  put = write(STDERR_FILENO, text, left);
+  if (put <= 0)
+   return;
+  text += put;
+  left -= (size_t)put;
+ }
+}
+
+/**
+ * wpe_tell_display_lost_from_handler - Say which display went away, when the
+ * deadline ends the editor.
+ *
+ * What the user gets: the same line the normal lost-display end prints
+ * ("xwpe: connection to the X server lost: reason"), so a window that
+ * vanished is explained on the terminal the editor was started from.  The
+ * count of unapplied keys is left out: it needs formatting a handler may not
+ * do.  Only async-signal-safe calls.
+ */
+static void wpe_tell_display_lost_from_handler(void)
+{
+ wpe_write_text_from_handler("xwpe: connection to ");
+ wpe_write_text_from_handler(e_display_lost_what);
+ wpe_write_text_from_handler(" lost: ");
+ wpe_write_text_from_handler(e_display_lost_why);
+ wpe_write_text_from_handler("\n");
+}
 
 static void wpe_end_on_wake(int fd, void *data);
+
+/* How long the editor may leave an end request unserved.  What the user gets:
+   a "kill PID", a closed terminal or a lost display ends the editor, its
+   unsaved windows saved, at the loop's next wait, which is a few milliseconds
+   away.  If a loop with a bug never gets back to that wait (the editor sits
+   deaf to the signal, often at full speed), the editor ends by itself after
+   this many seconds instead of outliving its terminal, its display or the
+   run that started it for days.  Long enough for any wait that serves the
+   loop or asks wpe_end_requested on every slice. */
+#define WPE_END_GRACE_S 5
+
+/**
+ * wpe_end_deadline_arm - In a handler: start the clock on an end request that
+ * was left to the loop.
+ *
+ * One alarm for the process (the editor uses no other timer of this kind: no
+ * library it links calls alarm or setitimer).  A child forked from the editor
+ * does not inherit it.  Not armed once the end has begun: its teardown reads
+ * and waits must not be interrupted by a late alarm, and the end needs no
+ * clock.
+ */
+static void wpe_end_deadline_arm(void)
+{
+ if (e_exit_started)
+  return;
+ alarm(WPE_END_GRACE_S);
+}
+
+/**
+ * wpe_end_deadline_cancel - The loop took the end request: stop the clock.
+ *
+ * What the user gets: a save that takes a while is never cut short by the
+ * deadline; only a request nobody served is.
+ */
+static void wpe_end_deadline_cancel(void)
+{
+ alarm(0);
+}
+
+/**
+ * WpeEndDeadline - SIGALRM handler: the end request was not served in time.
+ * @sig: SIGALRM, unused.
+ *
+ * Does nothing when the end has begun or none was asked for.  Otherwise the
+ * loop is not coming back, so the editor ends as it does on a second
+ * signal (wpe_end_now): children ended, terminal given back, the signal
+ * raised with its default action; a lost display's end leaves with status 1
+ * as its normal end does, after telling the user which display went away.
+ * Only async-signal-safe work, as wpe_end_now.
+ */
+static void WpeEndDeadline(int sig)
+{
+ int asked = wpe_end_signal;
+
+ (void)sig;
+ if (e_exit_started || asked == WPE_END_NONE)
+  return;
+ if (asked == WPE_END_DISPLAY_LOST)
+ {
+  wpe_tell_display_lost_from_handler();
+  wpe_end_children_from_handler();
+  (*WpeDisplayReleaseFromHandler)();
+  wpe_run_folder_end_from_handler();
+  _exit(1);
+ }
+ wpe_end_now(asked);
+}
 
 /**
  * wpe_end_request_open - Make the pipe a SIGTERM or SIGHUP wakes the editor
@@ -1013,15 +1133,10 @@ void WpeSignalTerm(int sig)
  }
  wpe_end_signal = sig;
  wpe_end_wake();
+ wpe_end_deadline_arm();            /* a loop that never serves the wake must not hold the editor for ever */
  errno = saved_errno;
 }
 
-/* What the lost-display end tells the user: who went away and why.  Copied
-   when the end is asked for, because the library's text may not outlive the
-   handler that gave it. */
-#define E_DISPLAY_LOST_TEXT 160
-static char e_display_lost_what[E_DISPLAY_LOST_TEXT];
-static char e_display_lost_why[E_DISPLAY_LOST_TEXT];
 /* The typed keys the display had delivered and the editor did not apply. */
 static int e_display_lost_keys_unapplied = 0;
 
@@ -1093,6 +1208,7 @@ void e_display_lost(const char *what, const char *why)
  }
  wpe_end_signal = WPE_END_DISPLAY_LOST;
  wpe_end_wake();
+ wpe_end_deadline_arm();            /* as for a signal: bound the wait for the loop */
 }
 
 /* The emergency save writes each window with unsaved changes to its .ESV
@@ -1337,6 +1453,7 @@ static void e_exit_teardown(void)
 static void e_exit_session(int keep_work)
 {
  e_exit_started = 1;
+ wpe_end_deadline_cancel();   /* the end has begun: no alarm may cut into its waits */
  if (keep_work)
   e_err_save();
  e_exit_teardown();
@@ -1416,7 +1533,45 @@ static void wpe_end_on_wake(int fd, void *data)
  sig = wpe_end_signal;
  if (sig == WPE_END_NONE || e_exit_started)
   return;
+ wpe_end_deadline_cancel();         /* the loop took it: the save may take its time */
  wpe_end_run(sig);
+}
+
+/* How long the deaf-wait seam sleeps between two looks at the display. */
+#define WPE_DEAF_WAIT_NAP_NS 1000000L
+
+/**
+ * wpe_test_deaf_wait - Test seam deaf-wait: wait the way a loop with a bug
+ * waits, once, at the key loop's turn after the first key.
+ *
+ * What the tests get: an editor that watches its display (a lost connection
+ * is noticed and asks for the end) and never polls the end request's pipe,
+ * so only the end's deadline (WpeEndDeadline) can end it.  The first turn,
+ * before any key, is left alone so the editor has opened its window and
+ * drawn its first frame (the native Wayland window shows only then); the
+ * row types one key and waits for the trace line.  Nothing happens unless
+ * the guard and the deaf-wait fault are on, so a user's editor never waits
+ * here.  Never returns when armed.
+ */
+void wpe_test_deaf_wait(void)
+{
+ static int done = 0;
+ static int turns = 0;
+ struct timespec nap;
+
+ if (done || wpe_test_fault_count(WPE_TEST_FAULT_DEAF_WAIT) <= 0)
+  return;
+ if (++turns < 2)
+  return;
+ done = 1;
+ wpe_ui_trace("deaf wait entered");     /* the test sends its signal after this line */
+ nap.tv_sec = 0;
+ nap.tv_nsec = WPE_DEAF_WAIT_NAP_NS;
+ for (;;)
+ {
+  (*e_u_key_take)(WPE_PAINT_ANY_KEY);
+  nanosleep(&nap, NULL);
+ }
 }
 
 /**

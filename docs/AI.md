@@ -196,7 +196,10 @@ assistant works as usual.
 The `Alt-G` menu groups the **actions** above and, below a divider, the quick
 **settings**: *Permissions* (shows and cycles ask/edits/auto), *Clear
 conversation* (refused while a reply streams or a task runs: the bar says to
-press Esc first), and *AI settings...* which opens **Options > AI** (the model,
+press Esc first), *Containment info* (`Alt-G i`: prints into the pane the mode
+in force and where it came from, what this system can hold, what the
+assistant's commands and engines are held in with the web off and on, and the
+test seam when one is set), and *AI settings...* which opens **Options > AI** (the model,
 the enable toggle and the full configuration live there). Edit, Multi-file and
 the Agent ask for their instruction in a prompt box whose key hint sits above
 the field: Enter or `Alt-S` sends, `Alt-M` opens the multi-line composer (a
@@ -293,8 +296,10 @@ names the window every request is sized for; it shows for Ollama, and for
 another backend once `AIContextTokens` is set; `| web` is appended
 while web access is on, and the line ends with `| contained` while the
 commands run in a sandbox, `| contained (partial)` while the engine in use (the
-`claude` backend, a hosted engine) is not in one yet, and `| UNCONTAINED` while
-the commands are not held, see Permission policy), and two hint lines; when
+`claude` backend, a hosted engine) is not in one yet or the helper that ends
+the commands as they should is missing, and `| UNCONTAINED`, in the error
+colour, while the commands are not held or `AIContain` is `off`, see Permission
+policy), and two hint lines; when
 the backend, the model or the permission dial change while the chat is open, a
 new header line with the current values precedes the next turn. Ok in
 Options > AI changes only what you touched: on a backend the Backend radio does
@@ -1218,7 +1223,17 @@ project that leads out counts as outside) and judges where a path really lands:
   and why (the missing package, or the setting that refused). `AIContain : strict` refuses every start of a profile
   the system cannot hold, saying so; `standard` (the default) runs the
   commands with what is held and says what is not; `off` keeps only the
-  environment list. `XWPE_AI_CONTAIN_FORCE` (tests only; words separated by
+  environment list. **Options > AI has a Containment radio** (Strict,
+  Standard, Off) for `AIContain`, with one line under it that says what this
+  machine can hold (`this system: namespaces, landlock 6, seccomp (libseccomp),
+  pasta`, or `this system: none (FreeBSD): environment and limits only`, with
+  `install bubblewrap` or `install passt` after a semicolon when that tool is
+  missing, and `no helper` when `xwpe-contain` is not there). The radio shows
+  the mode in force: a session started with `XWPE_AI_CONTAIN` shows it and
+  labels the row `Containment (env):`, and Ok on a radio you did not touch
+  keeps the file as it was, so the environment never becomes configuration. A
+  value in `AIContain` that is none of the three words is read as `standard`,
+  never as `off`. `XWPE_AI_CONTAIN_FORCE` (tests only; words separated by
   commas) makes the system answer with less: `none` (no sandbox and no
   helper restrictions), `no-bwrap` (the helper alone), `abi=N` (Landlock no
   newer than version N: it masks what the kernel has, it is not an older
@@ -1470,4 +1485,5 @@ connections") does not make the model refuse the editor's own web search.
   bubblewrap, a kernel with Landlock still holds a tool's command and the
   hook (files, network, sockets, signals; not the git of the checkpoint), and
   where neither can be had the commands have your files and your network and
-  the header says `UNCONTAINED`.
+  the header says `UNCONTAINED` in the error colour. Options > AI shows
+  and sets the mode (Containment radio), and `Alt-G i` prints the report.

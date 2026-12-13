@@ -12,19 +12,22 @@ import os
 import signal
 import stat
 import subprocess
-import time
 
 import pytest
 
 import gui_owner
 import program_gate
 from host_tools import require
-from wpe_driver import ALT, WpeSession, WAIT_SCALE
+from wpe_driver import ALT, WpeSession, wait_until
 
-# The editor must be gone this long after the signal.
-EXIT_DEADLINE_S = 10 * WAIT_SCALE
+# The editor must be gone this long after the signal (idle machine; the owner
+# stretches every wait by the wait scale).
+EXIT_DEADLINE_S = 10
 # How long a save that cannot finish is given to show that it waits.
-HUNG_SAVE_WATCH_S = 1.5 * WAIT_SCALE
+HUNG_SAVE_WATCH_S = 1.5
+# How often the end of the editor, or an adapter's answer, is looked for.
+EXIT_TURN_S = 0.1
+ADAPTER_TURN_S = 0.2
 TYPED = "hello signal"
 F3 = "\033OR"
 # What the editor prints, after the terminal is restored, for a window whose
@@ -42,12 +45,9 @@ def wait_for_exit(w, seconds):
     """The exit code, or None when the editor is still running.  Reads the
     screen meanwhile, so the editor's last output can never fill the pty
     and hold it up."""
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        code = w.proc.poll()
-        if code is not None:
-            return code
-        w._drain(0.1)
+    if wait_until(w, lambda: w.proc.poll() is not None, seconds,
+                  what="the editor to end", turn_s=EXIT_TURN_S):
+        return w.proc.poll()
     return None
 
 
@@ -89,7 +89,7 @@ def test_closing_the_terminal_keeps_typed_work(tmp_path):
         type_into_buffer(w)
         os.close(w.master_fd)
         try:
-            w.proc.wait(timeout=EXIT_DEADLINE_S)
+            w.proc.wait(timeout=gui_owner.scaled(EXIT_DEADLINE_S))
         except subprocess.TimeoutExpired:
             pass
         assert w.proc.poll() is not None, "wpe still running after its terminal closed"
@@ -201,7 +201,7 @@ ADAPTER_LOG = "adapter-requests.log"
 ALT_1 = "\0331"            # window 1, the source
 CTRL_G = "\x07"            # the debugger's prefix
 NONAME = "Noname"          # the name File > New gives a window
-DEBUGGER_START_S = 20 * WAIT_SCALE
+DEBUGGER_START_S = 20
 
 
 def never_stopping_adapter_env(tmp_path):
@@ -234,12 +234,11 @@ def test_sigterm_while_waiting_for_a_debug_adapter_stop(tmp_path):
         w.key(TYPED, delay=0.6)
         w.key(ALT_1, delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
-        deadline = time.time() + DEBUGGER_START_S
-        while not adapter_answered(tmp_path, "configurationDone") and time.time() < deadline:
-            w._drain(0.2)
-        assert adapter_answered(tmp_path, "configurationDone"), \
+        assert wait_until(w, lambda: adapter_answered(tmp_path, "configurationDone"),
+                          DEBUGGER_START_S, what="the adapter to answer configurationDone",
+                          turn_s=ADAPTER_TURN_S), \
             "the debugger start did not reach the adapter:\n%s" % "\n".join(w.display())
-        assert wait_for_exit(w, 1.0 * WAIT_SCALE) is None
+        assert wait_for_exit(w, 1.0) is None
         os.kill(w.proc.pid, signal.SIGTERM)
         code = wait_for_exit(w, EXIT_DEADLINE_S)
         assert code is not None, "wpe still waiting for the adapter after SIGTERM"
@@ -348,11 +347,9 @@ def test_sigterm_during_debug_quit_saves_first(tmp_path, signals):
             w.key(TYPED, delay=0.6)
             w.key(ALT_1, delay=0.4)
             w.key(CTRL_G, "r", delay=1.0)
-            deadline = time.time() + DEBUGGER_START_S
-            while not adapter_answered(tmp_path, "stackTrace") and \
-                    time.time() < deadline:
-                w._drain(0.2)
-            assert adapter_answered(tmp_path, "stackTrace"), \
+            assert wait_until(w, lambda: adapter_answered(tmp_path, "stackTrace"),
+                              DEBUGGER_START_S, what="the adapter to answer stackTrace",
+                              turn_s=ADAPTER_TURN_S), \
                 "the session did not reach its first stop:\n%s" \
                 % "\n".join(w.display())
             w._drain(1.0)
@@ -460,10 +457,9 @@ def test_sigterm_in_a_debug_session_leaves_no_program(tmp_path, adapter,
                 w.key(DOWN, delay=0.1)
             w.key(CTRL_G, "b", delay=0.5)
             w.key(CTRL_G, "r", delay=1.0)
-            deadline = time.time() + spec["start_s"] * WAIT_SCALE
-            while w.mark_line() != spec["line"] and time.time() < deadline:
-                w._drain(0.2)
-            assert w.mark_line() == spec["line"], \
+            assert wait_until(w, lambda: w.mark_line() == spec["line"],
+                              spec["start_s"], what="the stop on line %d" % spec["line"],
+                              turn_s=ADAPTER_TURN_S), \
                 "no stop on line %d:\n%s" % (spec["line"],
                                              "\n".join(w.display()))
             pid = program_pid(tmp_path)

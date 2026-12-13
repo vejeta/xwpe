@@ -33,13 +33,17 @@
 # makes, its output too, is in that one folder and is removed when the script
 # ends; a failing run prints the first lines of each failure's assertion.
 # HOME and XDG_STATE_HOME stay short: the lane is about the test folder, not
-# about where the editor keeps its state.  Each editor of the suite gets a
-# TMPDIR of its own below the long basetemp (BASE/pt/edtmp/<n>), and the
-# temporary folder the editor makes is below that, so the editor's own files
-# (the debugger's pipes, the print copy, a manual page, the assistant's
-# rooms) are made at a long path too.  The suites of tests/x11 and
-# tests/wayland run at the same length from their own CI step once a display
-# is there (tests/run-tests.sh --x11 with PYTEST_ADDOPTS="--basetemp=...").
+# about where the editor keeps its state.  The harness's own folders (the
+# tool farm, the tool home, each editor's TMPDIR <root>/o<N>/edtmp/<n>) are
+# in the process's root in TMPDIR, not below the basetemp, so it is TMPDIR="$BASE"
+# (suite_env below) that makes them long: the "farm" face of the sentinels
+# means the farm at a long path for that reason.  The temporary folder the
+# editor makes is below its TMPDIR, so the editor's own files (the
+# debugger's pipes, the print copy, a manual page, the assistant's rooms) are
+# made at a long path too.  The suites of tests/x11 and tests/wayland run at
+# the same length from their own CI step once a display is there
+# (tests/run-tests.sh --x11 with PYTEST_ADDOPTS="--basetemp=..." and a long
+# TMPDIR as well: --basetemp alone no longer lengthens the editor's TMPDIR).
 #
 # Live files are left out twice: --ignore-glob='*_live*' drops them from the
 # collection, and XWPE_TEST_LIVE is removed from the environment, so the live

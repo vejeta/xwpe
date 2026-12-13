@@ -23,6 +23,7 @@
 #include <pango/pangocairo.h>
 
 #include "we_render.h"
+#include "we_chrome.h"     /* the scrollbars' owner: this file gives it the Wayland canvas */
 #include "we_wayland.h"
 #include "we_wlframe.h"    /* wpe_wlframe_present: the one commit of the surface */
 #include "we_lsp.h"       /* e_lsp_sem_slot_rgb, LSP_SEM_TC_MAX */
@@ -157,6 +158,30 @@ static void wr_draw_lock(int px, int py, int cw, int fg_idx, int bg_idx)
 {
  wpe_glyph_lock(wcr, px, py, WpeRender.font_width * cw, WpeRender.font_height,
                 wl_colors[fg_idx], wl_colors[bg_idx]);
+}
+
+/**
+ * wpe_render_wayland_chrome - Paint the scrollbars over the cells just painted.
+ *
+ * What the user gets: the same pixel scrollbar as on X11 (the arrows, the
+ * groove and a thumb that moves by pixels), drawn by the chrome owner
+ * (we_chrome.c) onto the frame's own memory.  Called after the cells and
+ * before the cursor, on every refresh, as the X11 refresh does.  The surface
+ * is local shared memory, so there is nothing to refuse while painting (a
+ * lost compositor is refused at wpe_wlframe_present), and the present sends
+ * the whole frame, so no rectangle is reported.
+ */
+void wpe_render_wayland_chrome(void)
+{
+ WpeChromeCanvas canvas;
+
+ if (!wcr)
+  return;
+ canvas.cr = wcr;
+ canvas.colors = wl_colors;
+ canvas.touch = NULL;
+ canvas.usable = NULL;
+ wpe_chrome_paint(&canvas);
 }
 
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - *\

@@ -34,6 +34,8 @@ we_ai_host.c|wpe_host_pump|1|loop|wpe_child_fd_private|the agent host's output p
 we_contain_face.c|face_relay|1|loop|wpe_child_fd_private|a lane command's output pipe, as above, copied to the standard output
 we_edit.c|e_paint_hold_watch_on_fifo|1|loop|wpe_paint_hold_watch|the test's release fifo, opened non-blocking by wpe_paint_hold_watch and read once when the loop says it is readable; the bytes are thrown away
 we_ai_http.c|wpe_http_read|1|loop|ai_http_set_nonblocking|a socket made non-blocking when it is connected
+we_ai_egress.c|egress_fill|1|loop|egress_fd_nonblock|a tunnel's two sockets, made non-blocking when accepted and when connected, read when the loop says they are readable and only while their buffer is empty
+we_ai_egress.c|egress_read_request|1|loop|egress_fd_nonblock|the client's socket, made non-blocking when accepted, read when the loop says it is readable, up to the request limit
 we_bsp.c|e_bsp_read_now|1|loop|wpe_child_fd_private|the server's output pipe, as above
 we_child.c|wpe_child_wake_drain|1|loop|wpe_child_fd_private|the wake pipe, both ends private and non-blocking
 we_child.c|wpe_capture_read|1|loop|wpe_child_fd_private|a captured child's output pipe, as above

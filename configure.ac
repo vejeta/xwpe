@@ -342,6 +342,25 @@ AC_CACHE_CHECK([whether regcomp has word-boundary escapes (flag $xwpe_regex_flag
        [xwpe_cv_regex_word_escapes=yes])])])
 WPE_FACT([REGEX_WORD_ESCAPES], [test "x$xwpe_cv_regex_word_escapes" = xyes],
   [the regular expression engine has word-boundary escapes])
+# Whether an extended expression does a back-reference.  glibc does;
+# FreeBSD's and OpenBSD's engines do not (their basic expressions do), and
+# match nothing for `(a)(b)\2` on "abb".  Find refuses a back-reference there
+# and says so, instead of a silent "not found".  A cross build assumes yes
+# (glibc and musl).
+AC_CACHE_CHECK([whether an extended regular expression does back-references],
+  [xwpe_cv_regex_ere_backref],
+  [AC_RUN_IFELSE([AC_LANG_PROGRAM([[#include <sys/types.h>
+#include <regex.h>]], [[regex_t re; regmatch_t m[1];
+ if (regcomp(&re, "(a)(b)\\\\2", REG_EXTENDED)) return 1;
+ if (regexec(&re, "abb", 0, m, 0)) return 1;
+ return regexec(&re, "aba", 0, m, 0) == 0;]])],
+    [xwpe_cv_regex_ere_backref=yes], [xwpe_cv_regex_ere_backref=no],
+    [xwpe_cv_regex_ere_backref="yes (cross build, assumed)"])])
+WPE_FACT([REGEX_ERE_BACKREF], [test "x${xwpe_cv_regex_ere_backref%% *}" = xyes],
+  [an extended regular expression does back-references])
+AS_IF([test "x${xwpe_cv_regex_ere_backref%% *}" = xyes],
+  [xwpe_say_regex_ere_backref="yes (an extended expression with \\1 matches)"],
+  [xwpe_say_regex_ere_backref="no ($xwpe_cv_regex_ere_backref; Find refuses a back-reference in an extended expression)"])
 AS_IF([test "x$xwpe_cv_regex_word_escapes" = xyes],
   [xwpe_say_regex="yes (flag: $xwpe_regex_flag)"],
   [xwpe_say_regex="no (a word-boundary escape in Find matches nothing)"])
@@ -371,16 +390,38 @@ static const char *probe(const char *pat, const char *yes, const char *no, const
  else answer = "other";
  regfree(&re);
  return answer;
-}]], [[printf("b=%s B=%s w=%s s=%s\n",
+}]], [[printf("b=%s B=%s w=%s s=%s W=%s S=%s\n",
         probe("\\\\bab", " ab", "xab", "bab"), probe("\\\\Bab", "xab", " ab", "Bab"),
-        probe("^\\\\w\$", "a", " ", "w"), probe("^\\\\s\$", " ", "a", "s"));
+        probe("^\\\\w\$", "a", " ", "w"), probe("^\\\\s\$", " ", "a", "s"),
+        probe("^\\\\W\$", " ", "a", "W"), probe("^\\\\S\$", "a", " ", "S"));
  return 0;]])],
        [xwpe_cv_regex_gnu_escapes=`./conftest$ac_exeext 2>/dev/null`
         test -n "$xwpe_cv_regex_gnu_escapes" || xwpe_cv_regex_gnu_escapes="unknown (the probe printed nothing)"],
        [xwpe_cv_regex_gnu_escapes="unknown (the probe did not build)"])])])
 WPE_FACT([REGEX_GNU_ESCAPES],
-  [test "x$xwpe_cv_regex_gnu_escapes" = "xb=understood B=understood w=understood s=understood"],
-  [the regular expression engine understands the escapes \b \B \w \s])
+  [test "x$xwpe_cv_regex_gnu_escapes" = "xb=understood B=understood w=understood s=understood W=understood S=understood"],
+  [the regular expression engine understands the escapes \b \B \w \s \W \S])
+# Per group, because FreeBSD refuses all of them and OpenBSD takes each for its
+# letter, and the owner says them another way where they are missing: the
+# classes \w \W \s \S as POSIX brackets, and \b \B not at all (Find refuses
+# the text with a sentence).  A cross build cannot run the probe and keeps
+# the escapes, as glibc and musl have them.
+AS_CASE([$xwpe_cv_regex_gnu_escapes],
+  [*"w=understood s=understood W=understood S=understood"*|"unknown (cross build)"],
+    [xwpe_class_escapes_ok=yes], [xwpe_class_escapes_ok=no])
+AS_CASE([$xwpe_cv_regex_gnu_escapes],
+  ["b=understood B=understood "*|"unknown (cross build)"],
+    [xwpe_bound_escapes_ok=yes], [xwpe_bound_escapes_ok=no])
+WPE_FACT([REGEX_CLASS_ESCAPES], [test "x$xwpe_class_escapes_ok" = xyes],
+  [the regular expression engine understands the escapes \w \W \s \S])
+WPE_FACT([REGEX_BOUND_ESCAPES], [test "x$xwpe_bound_escapes_ok" = xyes],
+  [the regular expression engine understands the escapes \b \B])
+AS_IF([test "x$xwpe_class_escapes_ok" = xyes],
+  [xwpe_say_regex_class_escapes="yes (\\w \\W \\s \\S are understood)"],
+  [xwpe_say_regex_class_escapes="no ($xwpe_cv_regex_gnu_escapes; Find says them as POSIX brackets)"])
+AS_IF([test "x$xwpe_bound_escapes_ok" = xyes],
+  [xwpe_say_regex_bound_escapes="yes (\\b \\B are understood)"],
+  [xwpe_say_regex_bound_escapes="no ($xwpe_cv_regex_gnu_escapes; Find refuses \\b and \\B with a sentence)"])
 AS_IF([test "x$wpe_fact_REGEX_GNU_ESCAPES" = x1],
   [xwpe_say_regex_gnu_escapes="yes (\\b \\B \\w \\s are understood)"],
   [xwpe_say_regex_gnu_escapes="no ($xwpe_cv_regex_gnu_escapes; refused is a bad expression in Find, literal looks for the letter)"])
@@ -1324,6 +1365,17 @@ AS_IF([test "x$enable_ai" = "xyes"],
   [AC_DEFINE([WPE_AI], [1], [Enable the optional AI assistant integration])])
 AM_CONDITIONAL([WPE_AI], [test "x$enable_ai" = "xyes"])
 
+# The egress proxy draws its session credential with getentropy (declared in
+# <sys/random.h> on macOS and Linux), never from a device file opened by name.
+# A build with the assistant and no getentropy has no safe source for that
+# credential, so it is refused here and not at run time.
+xwpe_say_entropy="not needed (no AI)"
+AS_IF([test "x$enable_ai" = "xyes"],
+  [AC_CHECK_HEADERS([sys/random.h])
+   AC_CHECK_FUNCS([getentropy],
+     [xwpe_say_entropy="getentropy"],
+     [AC_MSG_ERROR([--enable-ai needs getentropy(3) for the egress credential])])])
+
 # --- TLS for the cloud AI backends (Claude / remote OpenAI / Groq / ...) ---
 # Real OpenAI-compatible providers are HTTPS, so TLS is ON BY DEFAULT whenever
 # the AI assistant is built and a TLS library is present: it is auto-detected
@@ -1536,9 +1588,13 @@ AC_MSG_RESULT([
       memory stream:     $xwpe_say_memstream
       regex word escapes: $xwpe_say_regex
       regex GNU escapes: $xwpe_say_regex_gnu_escapes
+      regex class escapes: $xwpe_say_regex_class_escapes
+      regex word-boundary escapes understood: $xwpe_say_regex_bound_escapes
+      regex extended back-references: $xwpe_say_regex_ere_backref
       regex reads UTF-8: $xwpe_say_regex_multibyte
       regex boundary groups: $xwpe_say_regex_safe_boundary_group
       regex boundary escapes: $xwpe_say_regex_safe_boundary
       regex start context: $xwpe_say_regex_start_context
+      egress credential: $xwpe_say_entropy
       linker --wrap:     $have_ld_wrap
 ])

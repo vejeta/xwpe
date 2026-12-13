@@ -93,6 +93,18 @@ def test_the_resource_wins_over_the_server(xwpe):
     assert line.endswith("x11 alt mask mod3 (resource)"), line
 
 
+# @scenario SC-x11-alt-mask-04
+@pytest.mark.parametrize("xwpe", [NO_RESOURCE], indirect=True)
+def test_a_server_that_is_not_xquartz_never_gets_the_option_hint(xwpe):
+    """The hint that explains the Option key is for XQuartz with no Alt key
+    bound; the row's server is neither, so the editor says it is off.  The
+    other cases (XQuartz with and without an Alt key, the two ways of naming
+    XQuartz, said once) are the C unit tests/test_xim.c: no server of the
+    harness gives XQuartz's vendor string."""
+    line = owner_trace(xwpe, "x11 option hint")
+    assert line.endswith("x11 option hint off"), line
+
+
 def owner_trace(xwpe, needle):
     """The first line of the editor's trace holding @needle ("" if none)."""
     return owner_api.trace_line(xwpe.ui_trace, needle)

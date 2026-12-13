@@ -1469,18 +1469,49 @@ static void ws_git_run_forget(void)
  for (side = 0; side < WS_GIT_SIDE_COUNT; side++) ws_git_refused_in_run[side] = 0;
 }
 
+#define WS_GIT_SAID_MAX 120    /* bytes of git's own first line that one trace line carries */
+
+/**
+ * ws_git_said_first_line - Copy the first line git printed, bounded and printable, for one trace line.
+ * @out: what the start printed (may be NULL); @said/@sz: receive the line, "" when git printed nothing.
+ *
+ * What a person reading a red CI log gets: git's own reason ("Author identity unknown", "fatal: not a git
+ * repository") next to the status, so a start that ended 128 does not have to be reproduced to be read.
+ */
+static void ws_git_said_first_line(const char *out, char *said, size_t sz)
+{
+ size_t n = 0, limit = sz - 1 < WS_GIT_SAID_MAX ? sz - 1 : WS_GIT_SAID_MAX;
+ WpeFmtText text;
+
+ wpe_fmt_begin_whole(&text, said, sz);
+ while (out && (*out == '\n' || *out == '\r')) out++;
+ while (out && out[n] && out[n] != '\n' && out[n] != '\r' && n < limit) {
+  wpe_fmt_add(&text, "%c", (unsigned char)out[n] < ' ' ? ' ' : out[n]);
+  n++;
+ }
+ if (wpe_fmt_end(&text, NULL) != WPE_FMT_OK)
+  return;                   /* the line is refused whole and said is "" */
+}
+
 /**
  * ws_git_trace_reply - One trace line for a question that got no answer.
- * @q: the question; @status: how the start ended.
+ * @q: the question; @status: how the start ended; @out: what the start printed, or NULL when none ran.
  *
- * What a person reading a red CI log gets: the name of the question and why it got no answer.
+ * What a person reading a red CI log gets: the name of the question, why it got no answer and, when git
+ * ran and said something, its first line.
  */
-static void ws_git_trace_reply(WsGitQ q, int status)
+static void ws_git_trace_reply(WsGitQ q, int status, const char *out)
 {
  WsGitReply reply = ws_git_reply_of(status);
+ char said[WS_GIT_SAID_MAX + 1];
 
  if (reply == WS_GIT_YES || reply == WS_GIT_NO) return;
- wpe_ai_trace("git question %s reply=%s status=%d", ws_gitq_name[q], ws_git_reply_trace_word(reply), status);
+ ws_git_said_first_line(out, said, sizeof said);
+ if (said[0] == '\0') {
+  wpe_ai_trace("git question %s reply=%s status=%d", ws_gitq_name[q], ws_git_reply_trace_word(reply), status);
+  return;
+ }
+ wpe_ai_trace("git question %s reply=%s status=%d said=%s", ws_gitq_name[q], ws_git_reply_trace_word(reply), status, said);
 }
 
 /**
@@ -1509,26 +1540,26 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
  if (seam != WS_GIT_SEAM_NONE) {
   *status = seam;
   if (remembered) ws_git_refused_in_run[ws_git_side_of(kind, signing)] = 1;   /* as the end of a real start does */
-  ws_git_trace_reply(q, seam);
+  ws_git_trace_reply(q, seam, NULL);
   return ws_strdup("");
  }
  if (ws_git_refused_in_run[ws_git_side_of(kind, signing)]) {   /* the sandbox would not start this plan in this run: no question of it starts again */
   *status = WPE_FACE_EXIT_REFUSED;
-  ws_git_trace_reply(q, *status);
+  ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");
  }
  if (wpe_ai_wait_start_refused()) {        /* the family this start belongs to was stopped or ran out of time: no room, no start */
-  ws_git_trace_reply(q, *status);
+  ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");
  }
  if (wpe_contain_room_make(&room, WPE_ROOM_START) != 0) {
-  ws_git_trace_reply(q, *status);
+  ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");
  }
  line = ws_git_room_prepare(&room, use, with_store) == 0 ? ws_git_line_make(&room, held, cmd, with_store) : NULL;
  if (!line) {
   ws_git_room_finish(&room, NULL, 0);
-  ws_git_trace_reply(q, *status);
+  ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");
  }
  if (with_store) read_only[0] = &ws_store;
@@ -1539,7 +1570,7 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
  free(line);
  *status = st;
  if (ws_git_reply_of(st) == WS_GIT_REFUSED) ws_git_refused_in_run[ws_git_side_of(kind, signing)] = 1;
- ws_git_trace_reply(q, st);
+ ws_git_trace_reply(q, st, out);
  ws_git_room_finish(&room, use, st == 0);
  return out;
 }

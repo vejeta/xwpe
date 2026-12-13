@@ -21,7 +21,7 @@ import urllib.request
 
 import pytest
 from live_gate import require_live_gate
-from wpe_driver import WAIT_SCALE
+from wpe_driver import WAIT_SCALE, wait_trace
 
 # Before anything below runs: PROVIDER and _resolve() reach for the local
 # Ollama.  A run that opened no gate skips here.
@@ -130,20 +130,13 @@ def scaled(seconds):
     return seconds * WAIT_SCALE
 
 
-def wait_for_trace(trace, needle, session, budget, step=2.0):
+def wait_for_trace(trace, needle, session, budget):
     """Wait until the trace file contains needle; True if it did in time.
 
-    budget is in seconds at scale 1; the real wait is budget * WAIT_SCALE.
-    session._drain already stretches each step by the scale, so the deadline
-    is measured on the clock, not by counting steps.
+    budget is in seconds at scale 1; the owner's wait_trace stretches it by
+    the wait scale and reads the editor on every turn.
     """
-    import time
-    deadline = time.monotonic() + scaled(budget)
-    while time.monotonic() < deadline:
-        session._drain(step)
-        if trace.exists() and needle in trace.read_text():
-            return True
-    return False
+    return wait_trace(session, trace, needle, budget)
 
 
 # What the editor paints or traces when a provider refuses or cannot be

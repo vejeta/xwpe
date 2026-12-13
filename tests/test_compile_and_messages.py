@@ -19,7 +19,7 @@ import pytest
 
 import deep_folder
 from host_tools import require
-from wpe_driver import (WAIT_SCALE, WpeSession, wait_screen,
+from wpe_driver import (WAIT_SCALE, WpeSession, wait_screen, watch_for,
                         COMPILER_LINE_TAIL, active_window_title, cols_for,
                         incoherence, late_reader_c_program, paste_text, end_paste_until,
                         PASTE_LINES,
@@ -583,12 +583,11 @@ def test_the_waiting_line_counts_seconds_while_the_build_is_silent(tmp_path):
                     filename="t.c", cols=wide_for(tmp_path)) as w:
         w.key(ALT_A, delay=0.8)
         assert wait_screen(w, "BUILD_START", tmo=FIND_TIMEOUT), screen_text(w)
-        end = time.time() + scaled(WAITING_WATCH_S)
-        while time.time() < end:
-            w._drain(0.3)
+        def sample_the_waiting_line():
             secs = waiting_seconds(w)
             if secs is not None:
                 seen.append(secs)
+        watch_for(w, WAITING_WATCH_S, sample_the_waiting_line, turn_s=0.3)
         w.key(ESC, delay=0.5)
         assert wait_screen(w, "build cancelled", tmo=FIND_TIMEOUT), screen_text(w)
     assert seen, "no waiting line while the build was silent"

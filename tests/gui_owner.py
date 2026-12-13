@@ -63,7 +63,6 @@ import resource
 import select
 import signal
 import socket
-import stat
 import struct
 import subprocess
 import sys
@@ -72,6 +71,7 @@ import termios
 import threading
 import time
 
+import harness_tmp
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -92,7 +92,6 @@ PR_SET_CHILD_SUBREAPER = 36
 PR_GET_CHILD_SUBREAPER = 37
 
 PROC_ROOT = "/proc"
-PROC_SELF_FD = "/proc/self/fd"      # an open handle's own path, to change its mode
 # Fields of /proc/<pid>/stat after the command name: the state is the first
 # (field 3 of the whole line), then ppid, pgrp and session.
 STAT_STATE, STAT_PPID, STAT_PGRP, STAT_SESSION = 0, 1, 2, 3
@@ -127,12 +126,10 @@ LEFTOVER_GRACE_S = 2.0
 # own children come back to the subreaper and are found by the next round.
 SWEEP_MAX_ROUNDS = 16
 # The path of a Unix socket must fit sun_path (108 bytes with its NUL);
-# a runtime folder deeper than this leaves no room for the socket name.
-SOCKET_PATH_MAX = 100
-# A runtime folder is made under the system temporary folder when its path
-# is at most this long, else under SHORT_TMP_BASE.
-TMP_BASE_MAX = 40
-SHORT_TMP_BASE = "/tmp"
+# a runtime folder deeper than this leaves no room for the socket name.  The
+# limit and the rule that picks the folder for a runtime path are
+# harness_tmp's; this is the same number, for the backstop check.
+SOCKET_PATH_MAX = harness_tmp.SOCKET_PATH_MAX
 REAL_SESSION_RUNTIME = "/run/user/"
 MS_PER_S = 1000.0
 
@@ -142,10 +139,15 @@ FONT_SIZE = "10"
 WL_WIDTH, WL_HEIGHT = "1024", "768"
 BACKENDS = ("x11", "wayland")
 
-# Where each editor's own TMPDIR is made (below the session's basetemp) and
-# the start of the name of the temporary folder the editor makes inside it.
+# Where each editor's own TMPDIR is made (<process root>/o<N>/edtmp/<n>, in
+# the root harness_tmp keeps for the process) and the start of the name of
+# the temporary folder the editor makes inside it.
 EDITOR_TMP_DIR = "edtmp"
-EDITOR_TMP_MODE = 0o700
+# The names of the folders an owner takes in its group: the tool farm, the
+# tool home, and one runtime folder per compositor (numbered by the group).
+FARM_FOLDER = "farm"
+TOOL_HOME_FOLDER = "tool"
+RUNTIME_FOLDER = "rt"
 EDITOR_RUN_FOLDER_PREFIX = "xwpe_"
 
 # Passed through from the machine when set: where the tools are, and the
@@ -210,7 +212,6 @@ DISPLAY_LINE_MAX = 64
 # filter), not "that process is gone".
 PIDFD_UNAVAILABLE = (errno.ENOSYS, errno.EPERM, errno.EACCES, errno.EINVAL)
 POLL_WATCH_INTERVAL_S = 0.01
-TOOL_HOME_PREFIX = "xwpe-tool-"
 # The kinds of process start_service starts in the short tool folder: the
 # third-party servers, whose limits (a working directory, a socket path) are
 # theirs and not the editor's.
@@ -296,23 +297,36 @@ def _is_inside(real, folder):
     return real == folder or real.startswith(folder.rstrip(os.sep) + os.sep)
 
 
-# The session's pytest basetemp, noted by Owner.use_farm_base.
+# The session's pytest basetemp, noted by note_session_basetemp.
 _SESSION_BASETEMP = None
+
+
+def note_session_basetemp(folder):
+    """Note the session's pytest basetemp (the session fixture calls this at
+    its start).  It only says which folder is the suite's own scratch, so
+    is_account_data and path_scratch_folders can tell a row's stand-in or
+    fake login there from the user's.  It places nothing: where the owner's
+    folders go is harness_tmp's."""
+    global _SESSION_BASETEMP
+    _SESSION_BASETEMP = folder
 
 
 def path_scratch_folders(row_folders):
     """The folders whose PATH entries a row keeps: its own @row_folders (the
-    working folder, the HOME) and the session's pytest basetemp.
+    working folder, the HOME), the session's pytest basetemp and the roots of
+    this process.
 
     A row puts its stand-in tools in a folder beside its working folder (a
-    sibling of tmp_path).  On a CI runner the basetemp is under the real
-    HOME, so without this the guard would take such a stand-in for the
-    user's own tool folder and drop it, and the editor would run the real
-    program.  The basetemp is the suite's scratch, never the user's folders,
-    so keeping what lies inside it keeps the guard's purpose."""
-    if _SESSION_BASETEMP is None:
-        return list(row_folders)
-    return list(row_folders) + [_SESSION_BASETEMP]
+    sibling of tmp_path) or in a folder harness_tmp made for it.  On a CI
+    runner both can be under the real HOME, so without this the guard would
+    take such a stand-in for the user's own tool folder and drop it, and the
+    editor would run the real program.  The basetemp and the roots are the
+    suite's scratch, never the user's folders, so keeping what lies inside
+    them keeps the guard's purpose."""
+    folders = list(row_folders) + list(harness_tmp.process().root_paths())
+    if _SESSION_BASETEMP is not None:
+        folders.append(_SESSION_BASETEMP)
+    return folders
 
 
 def session_error(stray_hits, late):
@@ -1936,20 +1950,17 @@ def _sweep_enabled():
     return os.environ.get(SWEEP_VAR, "1") != "0"
 
 
-def _short_tmp_base():
-    """A temporary folder short enough for a socket path under it."""
-    base = tempfile.gettempdir()
-    if len(base) <= TMP_BASE_MAX:
-        return base
-    return SHORT_TMP_BASE
-
-
 class Owner:
     """The session's owner of displays, editors and their lifetimes.
 
     One per pytest process: the graphical conftests create it in a session
     fixture, so every row's processes are started, watched and ended the
-    same way, and what a row leaves behind is found and named."""
+    same way, and what a row leaves behind is found and named.
+
+    It does not choose where its folders go.  The farm, the tool home, the
+    runtime folders and the editors' TMPDIRs are made in its group of the
+    process's root (tests/harness_tmp.py), which the next session removes if
+    this one is killed."""
 
     def __init__(self, out_dir, machine=None):
         self.out_dir = out_dir
@@ -1957,7 +1968,7 @@ class Owner:
         # of the guard passes a folder of its own.
         self._machine = machine or MACHINE_TOOLS
         self._farm = None
-        self._farm_base = None
+        self._group = harness_tmp.process().group()
         self._row_node = None
         self._row_file = None
         self._row_log_start = 0
@@ -1978,7 +1989,6 @@ class Owner:
         self._row_leaks = []
         self._row_errors = []
         self._edtmps = []
-        self._edtmp_next = 0
         self._tool_ends_editors = False
         self.run_folder_notes = []
         self.sweep_enabled = _sweep_enabled()
@@ -2034,13 +2044,12 @@ class Owner:
         return [error]
 
     def _remove_everything_made(self):
-        """Run every removal of the session's end, one after another.  A
-        removal that fails does not stop the ones after it, so a folder that
-        cannot be removed leaves only itself behind.  Return the first error,
-        or None."""
+        """Run the two removals of the session's end: the editors' TMPDIRs
+        are judged first (a folder an editor left is noted), then the whole
+        group of folders this owner made goes at once.  A removal that fails
+        does not stop the one after it.  Return the first error, or None."""
         removals = (functools.partial(self._remove_editor_tmps, everything=True),
-                    self._remove_farm, self._remove_runtime_dirs,
-                    self._remove_tool_home)
+                    self._remove_group)
         first = None
         for remove in removals:
             try:
@@ -2088,8 +2097,9 @@ class Owner:
         return display
 
     def make_runtime_dir(self):
-        """A private, short XDG_RUNTIME_DIR for one compositor (0700)."""
-        path = tempfile.mkdtemp(prefix="xwpe-wl-", dir=_short_tmp_base())
+        """A private XDG_RUNTIME_DIR for one compositor (0700), short enough
+        for a socket path below it (harness_tmp decides where)."""
+        path = self._group.short_folder(RUNTIME_FOLDER)
         self._runtime_dirs.append(path)
         return path
 
@@ -2130,7 +2140,7 @@ class Owner:
         del self._wayland[display.socket_path()]
         if display.runtime_dir in self._runtime_dirs:
             self._runtime_dirs.remove(display.runtime_dir)
-            _remove_tree(display.runtime_dir)
+            self._group.remove_folder(display.runtime_dir)
 
     def x_display(self, display):
         """The XDisplay this owner started for display (object or name).
@@ -2341,24 +2351,12 @@ class Owner:
         the suite opened the live gate in the test run's own environment."""
         return engine_guard.live_row_allowed(self._row_file, os.environ)
 
-    def use_farm_base(self, folder):
-        """Make the farm under @folder (the session's pytest basetemp: it is
-        removed with the session and is outside every row's working folder).
-        Takes effect only before the first launch made the farm.  The session's
-        own working folder does not matter, so a --basetemp inside it is
-        fine: a row's folder is its own tmp_path, a sibling of the farm, and
-        launch refuses an explicit working folder that holds the farm
-        (engine_guard.check_farm_outside)."""
-        global _SESSION_BASETEMP
-        _SESSION_BASETEMP = folder
-        if self._farm is None:
-            self._farm_base = folder
-
     def _farm_made(self):
-        """The tool farm, made on first use in a private folder."""
+        """The tool farm, made on first use in this owner's group of the
+        process's root: it is outside every row's working folder, and it goes
+        with the owner or, if the session is killed, with the next sweep."""
         if self._farm is None:
-            root = tempfile.mkdtemp(prefix="xwpe-farm-",
-                                    dir=self._farm_base or _short_tmp_base())
+            root = self._group.folder(FARM_FOLDER)
             self._farm = engine_guard.ToolFarm(root, self._machine)
         return self._farm
 
@@ -2370,22 +2368,13 @@ class Owner:
         The editor makes its temporary folder (and the rooms, the debugger's
         pipes, the compiler's files) below it, so nothing an editor of a test
         makes lies in the machine's /tmp, even when it is killed.  It is
-        <session basetemp>/edtmp/<n>: a sibling of the row's folder and not
-        inside it, because the row's folder is the editor's working folder
-        and its HOME, and a folder of the editor's inside it would show in
-        the workspace's lists.  With no basetemp noted (a script) it is made
-        below the farm, which the owner removes."""
-        base = self._farm_base or self._farm_made().root
-        parent = os.path.join(base, EDITOR_TMP_DIR)
-        os.makedirs(parent, mode=EDITOR_TMP_MODE, exist_ok=True)
-        while True:
-            self._edtmp_next += 1
-            path = os.path.join(parent, str(self._edtmp_next))
-            try:
-                os.mkdir(path, EDITOR_TMP_MODE)
-                return path
-            except FileExistsError:
-                continue
+        <process root>/o<N>/edtmp/<n>: not inside the row's folder, because
+        the row's folder is the editor's working folder and its HOME, and a
+        folder of the editor's inside it would show in the workspace's
+        lists.  It is the same for a session with or without a conftest and
+        for a script: the root goes with the process, or with the next
+        sweep when the process is killed."""
+        return self._group.numbered(EDITOR_TMP_DIR)
 
     def note_editor_tmp(self, owned, path):
         """Remember that @path is the TMPDIR of the editor @owned, to be
@@ -2440,11 +2429,16 @@ class Owner:
         self.run_folder_notes.extend(found)
         return found
 
-    def _remove_farm(self):
-        """Remove the farm, if one was made, by its exact path."""
-        if self._farm is not None:
-            _remove_tree(self._farm.root)
-            self._farm = None
+    def _remove_group(self):
+        """Remove everything this owner made (farm, tool home, runtime
+        folders; the editors' TMPDIRs were judged before) in one step.  The
+        owner forgets the folders first, so a removal that fails leaves no
+        record of a folder that may be half gone."""
+        self._farm = None
+        self._tool_home = None
+        self._runtime_dirs = []
+        self._x_runtime_dir = None
+        self._group.remove()
 
     def _guard_tools(self, argv, env, cwd, kind, label):
         """Give a process the PATH of the farm, in place in @env, or refuse
@@ -2562,15 +2556,8 @@ class Owner:
         """A private folder, made on first use, that is the HOME and the log
         folder of every short tool a row runs."""
         if self._tool_home is None:
-            self._tool_home = tempfile.mkdtemp(prefix=TOOL_HOME_PREFIX,
-                                               dir=_short_tmp_base())
+            self._tool_home = self._group.folder(TOOL_HOME_FOLDER)
         return self._tool_home
-
-    def _remove_tool_home(self):
-        """Remove the tool folder, if one was made, by its exact path."""
-        if self._tool_home is not None:
-            _remove_tree(self._tool_home)
-            self._tool_home = None
 
     # -- ending -------------------------------------------------------------
 
@@ -2599,43 +2586,17 @@ class Owner:
         self.leaks.extend(found)
         return found
 
-    def _remove_runtime_dirs(self):
-        """Remove the runtime folders this owner made, and nothing else."""
-        for path in self._runtime_dirs:
-            _remove_tree(path)
-        self._runtime_dirs = []
-        self._x_runtime_dir = None
-
     def is_begun(self):
         """True between begin and finish: orphans come back to pytest."""
         return self._begun
 
 
-def _remove_tree(path):
-    """Remove one folder this owner made, by its exact path.  A folder that
-    is already gone (a pytest started on the same --basetemp emptied it) has
-    nothing left to remove."""
-    if not os.path.lexists(path):
-        return
-    if os.path.islink(path):
-        os.unlink(path)
-        return
-    for root, dirs, files in os.walk(path, topdown=False):
-        for name in files:
-            os.unlink(os.path.join(root, name))
-        for name in dirs:
-            _remove_folder_or_link(os.path.join(root, name))
-    os.rmdir(path)
-
-
-def _remove_folder_or_link(path):
-    """Remove one entry os.walk listed as a folder: a link to a folder (an
-    overlay copy of a repository, a tool's output) is unlinked and never
-    followed, a real folder was emptied already and is removed."""
-    if os.path.islink(path):
-        os.unlink(path)
-    else:
-        os.rmdir(path)
+# The link-safe removals live in tests/harness_tmp.py, the one owner of what
+# the harness makes in a temporary folder; the owner's rows call them by
+# these names.
+_remove_tree = harness_tmp._remove_tree
+_remove_tree_forced = harness_tmp._remove_tree_forced
+_give_owner_bits = harness_tmp._give_owner_bits
 
 
 def _run_folders_in(tmp):
@@ -2647,90 +2608,6 @@ def _run_folders_in(tmp):
         return []
     return [name for name in sorted(names)
             if name.startswith(EDITOR_RUN_FOLDER_PREFIX)]
-
-
-def _chmod_real_folder(folder):
-    """Give the user the bits on @folder when it is a folder, never when it is
-    a link: the path is opened with O_NOFOLLOW (a link is refused) and the
-    mode is set through that open handle, so a link put in its place after
-    the check leads nowhere.  False when it is not a folder or cannot be
-    opened.
-
-    Where the system has O_PATH (Linux) the folder is opened with it, which
-    works at mode 000.  Where it has none (macOS, the BSDs) a folder with no
-    bits cannot be opened at all, so the change goes through the parent's
-    handle: the entry is looked at without following a link and changed with
-    the link flag set, so a link put in its place after the look is never
-    followed."""
-    o_path = getattr(os, "O_PATH", None)
-    if o_path is None:
-        return _chmod_real_folder_by_parent(folder)
-    flags = o_path | os.O_DIRECTORY | os.O_NOFOLLOW
-    try:
-        handle = os.open(folder, flags)
-    except OSError:
-        return False
-    try:
-        mode = os.fstat(handle).st_mode
-        os.chmod("%s/%d" % (PROC_SELF_FD, handle), mode | stat.S_IRWXU)
-    except OSError:
-        return False
-    finally:
-        os.close(handle)
-    return True
-
-
-def _chmod_real_folder_by_parent(folder):
-    """_chmod_real_folder for a system without O_PATH: the folder is reached
-    as an entry of its parent's open handle, never by a path that a link could
-    redirect.  A link is refused by the look (lstat) and again by the change
-    (follow_symlinks=False, refused where the system cannot do it without
-    following).  False when it is not a folder or cannot be changed."""
-    parent, name = os.path.split(os.path.abspath(folder))
-    if not name:
-        return False
-    try:
-        parent_handle = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
-    except OSError:
-        return False
-    try:
-        mode = os.stat(name, dir_fd=parent_handle, follow_symlinks=False).st_mode
-        if not stat.S_ISDIR(mode):
-            return False
-        os.chmod(name, mode | stat.S_IRWXU, dir_fd=parent_handle, follow_symlinks=False)
-    except (OSError, NotImplementedError):
-        return False
-    finally:
-        os.close(parent_handle)
-    return True
-
-
-def _give_owner_bits(folder):
-    """Give the user the bits on every folder below @folder, itself included.
-
-    The kernel makes the work folder of an overlay with no permission at all
-    and an ended editor's tools may leave read-only folders; neither can be
-    listed or emptied until the owner has its bits.  A link, at the top or
-    below, is never followed: its target is not ours to change."""
-    if not _chmod_real_folder(folder):
-        return
-    try:
-        entries = list(os.scandir(folder))
-    except OSError:
-        return
-    for entry in entries:
-        if entry.is_dir(follow_symlinks=False):
-            _give_owner_bits(entry.path)
-
-
-def _remove_tree_forced(path):
-    """Remove a folder this owner made, by its exact path, also what holds
-    folders with no permission bits.  A folder that is gone has nothing to
-    remove."""
-    if not os.path.lexists(path):
-        return
-    _give_owner_bits(path)
-    _remove_tree(path)
 
 
 def _stream_args(stdio, stdin_fd, log):
@@ -3286,13 +3163,22 @@ class OwnedProcess:
         finally:
             self.watch.close()
             self.owner.ledger.forget(self.pid)
-            if self.state is not None:
-                self.state.close()
+            self._close_state()
         self.reap_zombies()
         leaks = _sweep(self.owner, tree, self.daemons)
         tree.close()
         self.owner.note_ended(tree, leaks)
         return leaks
+
+    def _close_state(self):
+        """End the state dump reader, if the editor has one, and hold what it
+        found (dropped bytes, a reader that did not stop) for the row's end,
+        so the ladder, the sweep and the ledger still finish.  A row that
+        never read its dump again still fails for it."""
+        if self.state is None:
+            return
+        for error in self.state.close():
+            self.owner.hold_error(error)
 
     def end(self):
         """End the process and error the row when it left anything.
@@ -3540,21 +3426,22 @@ class Editor:
     def start(owner, binary, args, backend, display, cwd, home, log_dir=None,
               extra_env=None, label="", request=None, daemons=None, dump=None,
               detached_from_terminal=False, stdio=LOG, inherit=(),
-              expect_crash=None, state_dump=False):
+              expect_crash=None, state_dump=False, state_pipe_bytes=None):
         """Start the editor on a display this owner started.
 
         With state_dump the editor's state dump (we_testdump.c) is handed
         a pipe the owner reads (OwnedProcess.state, a StateDump): the row
         then knows from the editor's own word how many keys it has taken and
         what its text is (seed_text, keys_taken) and never waits a time for
-        a typed text to arrive.  The owner reads it only inside the seed
-        helpers (seed_text, wait_text, keys_taken) and while the editor is
-        ended.  The editor writes one dump for every key it takes and blocks
-        in that write when the pipe is full, so a row that asks for the dump
-        and then stops calling the helpers can stall its editor once the pipe
-        is full.  The pipe is asked to hold STATE_PIPE_BYTES (1 MiB), else
-        the host's pipe-max-size; the size it got is
-        `owned.state.pipe_bytes`, and the seed failure line says it.
+        a typed text to arrive.  A reader thread of the owner takes every
+        byte the editor writes the moment it is written, so the editor is
+        never held in a dump write, whatever the row does between its calls
+        (StateDump).  The row's own view changes only when it calls the seed
+        helpers (seed_text, wait_text, keys_taken) or StateDump.pump.  The
+        pipe has the size the host gives; state_pipe_bytes asks for a
+        smaller one (a row that proves the editor is never held), and the
+        size it has is `owned.state.pipe_bytes`, which the seed failure line
+        says.
 
         expect_crash (a signal) declares that the row makes the editor die
         of it; the editor is then started with no core file allowed, and the
@@ -3590,7 +3477,7 @@ class Editor:
         _apply_extra(env, extra_env)
         env["XWPE_BACKEND"] = backend
         _refuse_undeclared_self_crash(env, expect_crash, "xwpe", label)
-        state_pipe = _open_state_pipe() if state_dump else None
+        state_pipe = _open_state_pipe(state_pipe_bytes) if state_dump else None
         if state_pipe is not None:
             env[STATE_DUMP_VAR] = str(state_pipe[1])
         try:
@@ -3614,7 +3501,7 @@ class Editor:
         owned.display_peer = _display_peer(owner, backend, display)
         if state_pipe is not None:
             owned.state = StateDump(state_pipe[0])
-            owned.add_drain_source(state_pipe[0], owned.state.feed)
+            owned.state.start_drain()
         return owned
 
 
@@ -3622,12 +3509,17 @@ class Editor:
 # What the editor says it has taken, and an editor held still
 
 STATE_DUMP_VAR = "XWPE_TEST_DUMP_FD"
-# The pipe the dump is written to holds this much, so a row that looks late
-# still leaves the editor room for hundreds of dumps.
-STATE_PIPE_BYTES = 1 << 20
 F_SETPIPE_SZ = getattr(fcntl, "F_SETPIPE_SZ", 1031)
 F_GETPIPE_SZ = getattr(fcntl, "F_GETPIPE_SZ", 1032)
-PIPE_MAX_SIZE_FILE = "/proc/sys/fs/pipe-max-size"
+# The reader of the dump pipe (StateDump) keeps this much that a row has not
+# taken yet.  The largest burst a row sends with no call that takes the dump
+# is a 300-key seed (about 64 KB of dumps) and 400 cursor keys (about 130 KB):
+# this is more than 200 times that.  Past it the reader goes on reading and
+# keeps nothing, and the row fails with a line that says so.
+DRAIN_BUFFER_MAX = 64 << 20
+DRAIN_THREAD_NAME = "xwpe-dump-drain"
+# How long the end of a row waits for the reader to stop once it was told to.
+DRAIN_JOIN_S = 5.0
 SEED_WAIT_S = 20.0
 HOLD_QUEUE_WAIT_S = 10.0
 # What one typed key puts on the editor's display socket, measured: Wayland
@@ -3668,28 +3560,43 @@ SHOWN_BYTES = 60
 _DUMP_START, _DUMP_LINE, _DUMP_END = b"S ", b"L ", b"E "
 
 
-def _open_state_pipe():
-    """(read end, write end) of the pipe the editor's dump goes to, made
-    large: STATE_PIPE_BYTES, or when the host refuses that (a pipe-max-size
-    below it, the user's pipe memory used up) the host's own largest
-    (/proc/sys/fs/pipe-max-size).  The size it got is StateDump.pipe_bytes."""
+def _open_state_pipe(size=None):
+    """(read end, write end) of the pipe the editor's dump goes to, with the
+    size the host gives a new pipe, or with @size bytes when a row asks for a
+    small one (_shrink_state_pipe).  The size it has is StateDump.pipe_bytes.
+
+    What the row gains: the pipe is the same on every host, and a row that
+    wants to prove the editor is never held in a dump write asks for the
+    smallest pipe there is."""
     read_fd, write_fd = os.pipe()
-    for size in (STATE_PIPE_BYTES, _host_pipe_max()):
-        try:
-            fcntl.fcntl(write_fd, F_SETPIPE_SZ, size)
-            break
-        except (OSError, TypeError):
-            continue
+    if size is not None:
+        _shrink_state_pipe(read_fd, write_fd, size)
     return read_fd, write_fd
 
 
-def _host_pipe_max():
-    """The largest pipe the host allows an ordinary process, or 0."""
+def _shrink_state_pipe(read_fd, write_fd, size):
+    """Make the pipe of the two descriptors hold @size bytes.  Only a pipe
+    smaller than the one the host gives is allowed: the kernel never refuses
+    a smaller pipe for a user's pipe budget, so the row gets the size it
+    asked for on every host.  A host with no way to set the size, or a size
+    above the default, is refused in words (OwnerRefused) and both
+    descriptors are closed."""
     try:
-        with open(PIPE_MAX_SIZE_FILE, encoding="ascii") as fh:
-            return int(fh.read())
-    except (OSError, ValueError):
-        return 0
+        default = fcntl.fcntl(write_fd, F_GETPIPE_SZ)
+        if size > default:
+            raise OwnerRefused("a state dump pipe of %d bytes was asked for; "
+                               "only a size up to the host's default, %d "
+                               "bytes, is allowed" % (size, default))
+        fcntl.fcntl(write_fd, F_SETPIPE_SZ, size)
+    except OSError as error:
+        os.close(read_fd)
+        os.close(write_fd)
+        raise OwnerRefused("this host cannot set the size of a pipe "
+                           "(F_SETPIPE_SZ): %s" % error) from error
+    except OwnerRefused:
+        os.close(read_fd)
+        os.close(write_fd)
+        raise
 
 
 def _close_state_pipe(pipe, both):
@@ -3761,6 +3668,22 @@ def _window_text(lines):
     return bytes(out)
 
 
+def _start_thread_with_signals_blocked(thread):
+    """Start @thread with every signal blocked in it, and give the calling
+    thread its own mask back whatever happens.
+
+    What the row gains: a signal the row clock or a child's end raises is
+    always taken by the main thread's own call (a wait, a sleep, a
+    communicate), never by a helper thread that cannot run the handler.  A
+    thread started with the mask blocked inherits it; a failed start never
+    leaves the worker's main thread with its signals blocked."""
+    saved = signal.pthread_sigmask(signal.SIG_BLOCK, signal.valid_signals())
+    try:
+        thread.start()
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, saved)
+
+
 class StateDump:
     """The reader of the editor's state dump (we_testdump.c).
 
@@ -3769,7 +3692,14 @@ class StateDump:
     `keys` (how many keys the editor has taken since it started), `dumps`
     (how many whole dumps came) and `text` (the bytes of the top window, or
     None while there is none).  A row that asks the editor whether it has
-    taken what the row typed reads it here and waits for no time."""
+    taken what the row typed reads it here and waits for no time.
+
+    The editor blocks in its dump write when the pipe is full, so after
+    start_drain one thread per editor (named DRAIN_THREAD_NAME) reads the
+    pipe the moment the editor writes, and does nothing else: it keeps the
+    bytes.  pump() takes them and parses them on the row's own thread, so
+    what a row sees changes only when the row calls it.  The editor is never
+    held in a write, whatever the row does between two calls."""
 
     def __init__(self, read_fd):
         self.fd = read_fd
@@ -3778,6 +3708,20 @@ class StateDump:
             self.pipe_bytes = fcntl.fcntl(read_fd, F_GETPIPE_SZ)
         except OSError:
             self.pipe_bytes = 0
+        self._lock = threading.Lock()
+        self._buffer = bytearray()
+        self._dropped = 0
+        self._reader_error = None
+        self._thread = None
+        self._stop_read = self._stop_write = None
+        self._stopped = False
+        self._saw_end = False
+        self._closed = False
+        # Bytes the reader has read, for failure lines.
+        self.drained_bytes = 0
+        # The signals the reader thread has blocked, recorded as it starts
+        # (None until it has).
+        self.reader_signal_mask = None
         self.pending = b""
         self.keys = 0
         self.dumps = 0
@@ -3836,9 +3780,131 @@ class StateDump:
             lines = self._windows.get(self._top)
             self.text = None if lines is None else _window_text(lines)
 
+    def start_drain(self):
+        """Start the reader thread of the pipe, once.
+
+        What the row gains: from here on the editor is never held in a dump
+        write, whatever the row does.  Dumps written before the call wait in
+        the pipe, and the first ones are small."""
+        if self._thread is not None:
+            raise OwnerRefused("the state dump reader is already started")
+        self._stop_read, self._stop_write = socket.socketpair()
+        thread = threading.Thread(
+            target=self._drain_thread_main, name=DRAIN_THREAD_NAME, daemon=True)
+        try:
+            _start_thread_with_signals_blocked(thread)
+        except BaseException:
+            self._stop_read.close()
+            self._stop_write.close()
+            self._stop_read = self._stop_write = None
+            raise
+        self._thread = thread
+
+    def _drain_thread_main(self):
+        """The reader thread's body: the loop, and any error it dies of kept
+        for the row (_raise_if_broken) instead of lost with the thread."""
+        self.reader_signal_mask = frozenset(
+            signal.pthread_sigmask(signal.SIG_BLOCK, []))
+        try:
+            self._drain_loop()
+        except Exception as error:      # kept, raised by the next pump
+            self._keep_reader_error(error)
+
+    def _drain_loop(self):
+        """Read the pipe until the editor's end closes or the stop byte
+        comes, and keep what it reads.  It waits in poll with no timeout, so
+        it adds no wait of its own and takes the bytes as they are written."""
+        poller = select.poll()
+        poller.register(self.fd, select.POLLIN)
+        poller.register(self._stop_read.fileno(), select.POLLIN)
+        while True:
+            ready = {fd for fd, _ in poller.poll()}
+            if self._stop_read.fileno() in ready:
+                return
+            try:
+                data = os.read(self.fd, TERMINAL_READ_CHUNK)
+            except (BlockingIOError, InterruptedError):
+                continue
+            except OSError as error:
+                self._keep_reader_error(error)
+                return
+            if not data:
+                self._saw_end = True
+                return
+            self._keep(data)
+
+    def _keep_reader_error(self, error):
+        """Remember the first error that ended the reader."""
+        with self._lock:
+            if self._reader_error is None:
+                self._reader_error = error
+
+    def _keep(self, data):
+        """Add what the reader read to the bytes the row has not taken.  Past
+        DRAIN_BUFFER_MAX it keeps none from then on and counts them, so the
+        order is never broken and the row is told (_raise_if_broken)."""
+        with self._lock:
+            self.drained_bytes += len(data)
+            if self._dropped or len(self._buffer) + len(data) > DRAIN_BUFFER_MAX:
+                self._dropped += len(data)
+            else:
+                self._buffer += data
+
+    def _take_drained(self):
+        """The bytes the reader kept since the last call, emptied."""
+        with self._lock:
+            data = bytes(self._buffer)
+            self._buffer.clear()
+            return data
+
+    def _problems(self):
+        """The errors of the reader so far, as OwnerFailure objects: bytes it
+        had to drop, an error that ended it, and an end with no reason."""
+        errors = []
+        with self._lock:
+            dropped, failed = self._dropped, self._reader_error
+            kept = self.drained_bytes - dropped
+        if dropped:
+            errors.append(OwnerFailure(
+                "the state dump was not taken: %d bytes kept, %d dropped, "
+                "limit %d (an editor that spins, or a row that never reads "
+                "its dump)" % (kept, dropped, DRAIN_BUFFER_MAX)))
+        if failed is not None:
+            errors.append(OwnerFailure(
+                "the state dump reader thread failed with %s: %s"
+                % (type(failed).__name__, failed)))
+        elif self._reader_died_unasked():
+            errors.append(OwnerFailure(
+                "the state dump reader thread ended with no stop and no end "
+                "of the pipe"))
+        return errors
+
+    def _reader_died_unasked(self):
+        """True when the started reader is gone and was neither told to stop
+        nor saw the end of the pipe."""
+        return (self._thread is not None and not self._thread.is_alive()
+                and not self._stopped and not self._saw_end)
+
+    def _raise_if_broken(self):
+        """Raise the first problem of the reader, if any."""
+        errors = self._problems()
+        if errors:
+            raise errors[0]
+
     def pump(self):
-        """Read what the pipe holds now, without waiting."""
-        while self.fd is not None:
+        """Take what the reader has read and parse it, without waiting.
+
+        Raises OwnerFailure when the reader dropped bytes, failed, or died:
+        a row that cannot trust its dump must fail, not wait."""
+        data = self._take_drained()
+        if data:
+            self.feed(data)
+        self._raise_if_broken()
+
+    def _read_rest(self):
+        """Read what is left in the pipe, without waiting, after the reader
+        has stopped: the dump an editor wrote while it was ending."""
+        while True:
             try:
                 data = os.read(self.fd, TERMINAL_READ_CHUNK)
             except (BlockingIOError, InterruptedError):
@@ -3847,13 +3913,56 @@ class StateDump:
                 return
             if not data:
                 return
-            self.feed(data)
+            self._keep(data)
 
-    def close(self):
-        """Release the pipe; calling it again does nothing."""
+    def _stop_reader(self):
+        """Tell the reader to stop and wait for it, bounded.  True when it
+        has ended (or was never started)."""
+        if self._thread is None:
+            return True
+        self._stopped = True
+        try:
+            self._stop_write.send(b"x")
+        except OSError:
+            pass
+        self._thread.join(scaled(DRAIN_JOIN_S))
+        return not self._thread.is_alive()
+
+    def _close_descriptors(self):
+        """Close the pipe and both ends of the stop channel."""
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None
+        for end in (self._stop_read, self._stop_write):
+            if end is not None:
+                end.close()
+
+    def close(self):
+        """End the reader, take the last dump the editor wrote, and release
+        the pipe; calling it again does nothing.
+
+        It never raises: it returns the errors it found (a reader that did
+        not stop, bytes dropped, an error of the reader) for the owner to
+        hold for the row's end, so the end of the editor goes on.  A pipe is
+        never closed under a reader that is still running."""
+        if self._closed:
+            return []
+        self._closed = True
+        errors = []
+        if not self._stop_reader():
+            errors.append(EndFailed("the state dump reader thread did not stop"))
+            return errors + self._problems()
+        if self._thread is not None:
+            self._read_rest()
+        try:
+            self.feed(self._take_drained())
+        except Exception as error:      # a dump that is not one
+            errors.append(OwnerFailure(
+                "the last state dump could not be read: %s: %s"
+                % (type(error).__name__, error)))
+        errors += self._problems()
+        self._close_descriptors()
+        return errors
 
 
 def _state_of(editor):
@@ -3897,11 +4006,12 @@ def _seed_report(state, want, sent):
         state.keys, sent, first_difference(state.text, want), pipe)
 
 
-def _type_lines(editor, state, text):
+def _type_lines(editor, text):
     """Type @text a line at a time through the session's own calls (a Return
     key for each line end: xdotool's type gives the editor no Return for a
-    newline), reading the editor's dump between them so it is never held in
-    a write.  Returns how many keys were sent."""
+    newline).  The editor's dump is read by the state dump's own reader
+    thread, so no line is long enough to hold the editor in a write.
+    Returns how many keys were sent."""
     lines = text.split("\n")
     sent = 0
     for number, line in enumerate(lines):
@@ -3911,7 +4021,6 @@ def _type_lines(editor, state, text):
         if number < len(lines) - 1:
             editor.key_now("Return")
             sent += 1
-        state.pump()
     return sent
 
 
@@ -3929,8 +4038,8 @@ def seed_text(editor, text, what="the seed", expected=None, timeout=SEED_WAIT_S)
     and the first line that differs: an editor that took fewer keys lost
     them, one that took them all shows a text the row did not expect.
     Returns the number of keys the editor has taken."""
-    state = _state_of(editor)
-    sent = _type_lines(editor, state, text)
+    _state_of(editor)
+    sent = _type_lines(editor, text)
     return wait_text(editor, text + LAST_LINE_BREAK if expected is None else expected,
                      what, sent, timeout)
 

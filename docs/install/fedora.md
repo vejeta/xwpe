@@ -18,6 +18,11 @@ autoreconf -fi && ./configure && make && sudo make install
 it is optional.) For a console-only build drop the X libraries and pass
 `--without-x` -- only `ncurses-devel` plus the build tools are then required.
 
+An assistant build (`./configure --enable-ai`) holds the assistant's commands
+in a sandbox: install `bubblewrap` (and `passt`, for the web switch) and, to
+build the helper's system call filter, `libseccomp-devel`. Options > AI shows
+what this machine can hold under its Containment radio.
+
 Run it:
 
 ```sh

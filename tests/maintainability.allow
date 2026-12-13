@@ -50,7 +50,6 @@ extern we_edit.c 1 T14
 extern we_fl_unix.c 1 T14
 extern we_main.c 1 T14
 extern we_prog.c 1 T14
-extern we_render_cairo.c 3 T14
 extern we_term.c 3 T14
 extern we_unix.c 1 T14
 extern we_wayland.c 2 T14

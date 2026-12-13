@@ -110,6 +110,15 @@ def _page_review_open(s):
     assert NOT_SHOWN not in "\n".join(s.display()), "the review box never opened its keys"
 
 
+def _review_box_is_up(s):
+    """True when the review box is on the screen.  A reply much shorter than
+    the file first asks whether to take it: the user answers y, as the row
+    does, and the box follows."""
+    if SHRINK_QUESTION in "\n".join(s.display(drain=0.0)):
+        s.key("y", delay=0.6)
+    return BOX in "\n".join(s.display(drain=0.0))
+
+
 def _accept_edit(s, tmp_path, instr="do it"):
     """Ask for an Edit, wait for its review box, read it to its end and
     accept its one hunk."""
@@ -118,11 +127,8 @@ def _accept_edit(s, tmp_path, instr="do it"):
     s._drain(0.4)
     s.key(instr)
     s.key(ENTER, delay=0.8)
-    end = time.time() + TURN_S
-    while time.time() < end and BOX not in "\n".join(s.display(drain=0.4)):
-        if SHRINK_QUESTION in "\n".join(s.display(drain=0.0)):
-            s.key("y", delay=0.6)          # a reply much shorter than the file
-    assert BOX in "\n".join(s.display()), "no review box:\n" + "\n".join(s.display())
+    assert wait_until(s, lambda: _review_box_is_up(s), TURN_S, what="the review box"), \
+        "no review box:\n" + "\n".join(s.display())
     _page_review_open(s)
     s.key("y", delay=0.8)
     applied = wait_until(s, lambda: _trace_has(tmp_path, "edit applied"),

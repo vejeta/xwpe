@@ -1867,10 +1867,10 @@ static void e_ai_read_provider(const char *value)
  * the options are saved.
  * @opt_file: the file being written.
  *
- * The editor has no dialog for these keys yet, so a save from Options must not
- * drop the strict mode or the names a user chose: they are written only when
- * the file set them, and an environment override of the session never lands in
- * the file.
+ * Options > AI has a radio for the mode (AIContain) and no field for the other
+ * keys, so a save must not drop the names a user wrote by hand: they are
+ * written only when the file set them, and an environment override of the
+ * session never lands in the file.
  */
 static void e_opt_write_contain(FILE *opt_file)
 {

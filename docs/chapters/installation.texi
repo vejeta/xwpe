@@ -115,8 +115,24 @@ XQuartz, then configure with @option{--with-x}.  This build has the Cairo
 renderer and the User Screen.  The repository's @file{contrib/setup.sh} automates the whole
 dependency-install-and-build for both Debian/Ubuntu and macOS; see the
 README's @samp{Building & installing} section for the full list and the
-keyboard notes (the Option key must be set to send Alt/Meta; the function
-keys are grabbed by macOS -- use the @kbd{Alt-}@var{letter} equivalents).
+keyboard notes (the function keys are grabbed by macOS -- use the
+@kbd{Alt-}@var{letter} equivalents).
+
+@cindex Option key, XQuartz
+@cindex option_sends_alt
+By default XQuartz does not make the Option key send Alt, so
+@kbd{Option-F} does not open the File menu.  Run this once, then quit and
+restart XQuartz:
+
+@example
+defaults write org.xquartz.X11 option_sends_alt -bool true
+@end example
+
+@noindent
+xwpe does not turn the key into Alt itself, because the same key types
+@samp{@@}, @samp{[} and @samp{@{} on keyboard layouts that need it.  When the
+server binds no Alt key, the first press of Option shows this command once
+on the status line.
 
 @subsection On the BSDs (FreeBSD / OpenBSD / NetBSD)
 

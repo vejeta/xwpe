@@ -157,13 +157,13 @@ we_SOURCES = \
 # answered by name: not built here, or a blind scan.  The word before each
 # list is the configure option's (see `we --version`).
 X11_SOURCES     = we_xterm.c WeXterm.c we_xbackbuf.c we_xim.c
-CAIRO_SOURCES   = we_render_cairo.c
+CAIRO_SOURCES   = we_render_cairo.c we_chrome.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
-WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c
-AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
+WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c we_wlaxis.c
+AI_SOURCES      = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
+AI_TESTS        = test_ai_http test_ai_egress test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -340,6 +340,8 @@ noinst_HEADERS = \
   we_wayland.h \
   we_wlframe.h \
   we_wlkeys.h \
+  we_wlaxis.h \
+  we_chrome.h \
   we_fdloop.h \
   we_hold.h \
   we_paint.h \
@@ -384,6 +386,7 @@ noinst_HEADERS = \
   we_ai_box.h \
   we_ai_wait.h \
   we_ai_http.h \
+  we_ai_egress.h \
   we_ai_http_sync.h \
   we_ai_host.h \
   we_clip.h \
@@ -480,7 +483,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_synrow test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
+check_PROGRAMS = test_synrow test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_nobackref test_rowfind_noescapes test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -882,6 +885,20 @@ test_rowfind_bound_SOURCES = tests/test_rowfind.c we_rowfind.c
 test_rowfind_bound_CFLAGS = $(TEST_CFLAGS)
 test_rowfind_bound_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_TEST_ENGINE_MAX=1048576 -DWPE_ROWFIND_TEST_BRACKET_MAX=400
 
+# The no-back-reference build stands for FreeBSD's and OpenBSD's engines, which
+# do no back-reference in an extended expression: Find must refuse such a text
+# with its sentence, on a system whose engine does them as well.
+test_rowfind_nobackref_SOURCES = tests/test_rowfind.c we_rowfind.c
+test_rowfind_nobackref_CFLAGS = $(TEST_CFLAGS)
+test_rowfind_nobackref_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_NO_BACKREF
+
+# The no-escapes build stands for FreeBSD's and OpenBSD's engines, which have
+# none of \w \W \s \S \b \B: Find says the classes as POSIX brackets and
+# refuses \b and \B with its sentence, on a system whose engine has them as well.
+test_rowfind_noescapes_SOURCES = tests/test_rowfind.c we_rowfind.c
+test_rowfind_noescapes_CFLAGS = $(TEST_CFLAGS)
+test_rowfind_noescapes_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_NO_CLASS_ESCAPES -DWPE_ROWFIND_NO_BOUND_ESCAPES
+
 # The case fold of Find: we_rowfind_fold.h alone, made by
 # tools/gen-rowfind-fold.py from the Unicode data.  Every scalar is asked of
 # the lookup, and the count, the length changing count and the digest are
@@ -1216,7 +1233,7 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease \
-  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_nobackref test_rowfind_noescapes test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
 # undefined symbols of the editor's own objects (the list below) with $(NM)
@@ -1519,6 +1536,11 @@ TESTS += tests/check-session-end.sh
 # each counted, so a new promise is read before it is accepted).
 TESTS += tests/check-esc-owner.sh
 
+# One place where the egress proxy reaches out (we_ai_egress.c): a single
+# connect, after the address judge; lookups only where they wait for nothing;
+# no sleeps; the credential read nowhere else.
+TESTS += tests/check-egress-owner.sh
+
 # One owner of the waiting lines at the foot of Messages (we_waitline.c): a
 # build, a starting debugger, a compile for debug and a scala-cli setup each
 # show one, and no other code may rewrite, delete or empty a row of Messages.
@@ -1724,6 +1746,27 @@ check_PROGRAMS += test_wlkeys
 TESTS += test_wlkeys
 test_wlkeys_SOURCES = tests/test_wlkeys.c we_wlkeys.c we_testseam.c we_fmt.c
 test_wlkeys_CFLAGS = $(TEST_CFLAGS) -DWPE_WLKEYS_TEST_ENTRY
+
+# One owner of how the compositor's scroll events become wheel steps
+# (we_wlaxis.c): the events of one scroll are gathered and the steps decided
+# at the frame, so a wheel notch is one step however many events it sends and
+# a touchpad scroll gives a step for each stretch of travel.  test_wlaxis
+# links the owner alone (no compositor, always runs).
+check_PROGRAMS += test_wlaxis
+TESTS += test_wlaxis
+test_wlaxis_SOURCES = tests/test_wlaxis.c we_wlaxis.c
+test_wlaxis_CFLAGS = $(TEST_CFLAGS)
+
+# Which window the scrollbar thumb's hit test reads (we_chrome.c alone, the
+# window readers and the paint owner played by stubs): the same bottom-to-top
+# walk as the paint, whatever order the stack's numbers are in.
+if HAVE_CAIRO
+check_PROGRAMS += test_chrome_hit
+TESTS += test_chrome_hit
+test_chrome_hit_SOURCES = tests/test_chrome_hit.c we_chrome.c
+test_chrome_hit_CFLAGS = $(AM_CFLAGS)
+test_chrome_hit_LDADD = $(CAIRO_LIBS)
+endif
 
 # One owner of the seams a test arms through the environment
 # (we_testseam.c): XWPE_TEST_FAULT and XWPE_TEST_CRASH are read only there,
@@ -2022,6 +2065,11 @@ test_ai_session_LDADD = $(JSONC_LIBS)
 test_ai_http_SOURCES = tests/test_ai_http.c we_ai_http.c we_ai_http_sync.c we_fdloop.c we_fmt.c
 test_ai_http_CFLAGS = $(TEST_CFLAGS) $(AITLS_CFLAGS)
 test_ai_http_LDADD = $(AITLS_LIBS)
+# The egress proxy (we_ai_egress.c) on the editor's own loop, against sockets of
+# its own on 127.0.0.1; nothing leaves the machine.
+test_ai_egress_SOURCES = tests/test_ai_egress.c we_ai_egress.c we_fdloop.c we_fmt.c
+test_ai_egress_CFLAGS = $(TEST_CFLAGS)
+test_ai_egress_LDADD = $(PTHREAD_LIBS)
 test_ai_diff_SOURCES = tests/test_ai_diff.c we_ai_diff.c
 test_ai_diff_CFLAGS = $(TEST_CFLAGS)
 test_ai_opgen_SOURCES = tests/test_ai_opgen.c we_ai_opgen.h
@@ -2270,6 +2318,7 @@ EXTRA_DIST = \
   tests/check-session-end.sh \
   tests/session-end.allow \
   tests/check-esc-owner.sh \
+  tests/check-egress-owner.sh \
   tests/esc-owner.allow \
   tests/check-waitline-owner.sh \
   tests/check-fd-reads.sh \
@@ -2332,6 +2381,8 @@ EXTRA_DIST = \
   tests/wayland-frame.allow \
   tests/check-wayland-keys.sh \
   tests/test_wlkeys.c \
+  tests/test_wlaxis.c \
+  tests/test_chrome_hit.c \
   tests/check-test-seams.sh \
   tests/test_testseam.c \
   tests/test_test_seams.py \
@@ -2436,6 +2487,7 @@ EXTRA_DIST = \
   tests/harness/suite-timings.json \
   tests/test-real-tools.allow \
   tests/engine_guard.py \
+  tests/harness_tmp.py \
   tests/live_gate.py \
   tests/check_test_paths.py \
   tests/test-pane-needles.allow \
@@ -2637,6 +2689,7 @@ EXTRA_DIST = \
   tests/test_screen_owner.py \
   tests/x11/test_screen_owner.py \
   tests/wayland/test_screen_owner.py \
+  tests/wayland/test_session_hooks_probe.py \
   tests/wayland/test_terminal_owner.py \
   tests/x11/test_menu_status_bar.py \
   tests/x11/test_popup_close_button.py \
@@ -2838,6 +2891,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_home.py \
   tests/test_ai_contain_host_services.py \
   tests/test_ai_contain_marks.py \
+  tests/test_ai_contain_controls.py \
   tests/test_ai_contain_path_sockets.py \
   tests/test_ai_contain_process.py \
   tests/test_ai_contain_report.py \
@@ -2956,6 +3010,7 @@ EXTRA_DIST = \
   tests/test_backspace.py \
   tests/test_basetemp_parent.py \
   tests/test_bottom_bar_after_dialog.py \
+  tests/test_bounded_end.py \
   tests/test_bottom_bar_fit.py \
   tests/test_box_layout_loops.py \
   tests/test_box_layout.py \
@@ -3024,6 +3079,7 @@ EXTRA_DIST = \
   tests/test_gui_owner_log.py \
   tests/test_display_state.py \
   tests/test_gui_owner.py \
+  tests/test_harness_tmp.py \
   tests/test_harness_verdicts.py \
   tests/test_help_info.py \
   tests/test_host_tools.py \
@@ -3127,6 +3183,7 @@ EXTRA_DIST = \
   tests/wayland/test_ai_picker.py \
   tests/wayland/test_ai_resize.py \
   tests/wayland/test_ai_tool_line_asked.py \
+  tests/wayland/test_bounded_end.py \
   tests/wayland/test_box_layout_gaps.py \
   tests/wayland/test_box_layout_loops.py \
   tests/wayland/test_box_layout.py \
@@ -3170,6 +3227,7 @@ EXTRA_DIST = \
   tests/wayland/test_option_reader.py \
   tests/wayland/test_path_cuts.py \
   tests/wayland/test_path_length.py \
+  tests/wayland/test_pointer_queue.py \
   tests/wayland/test_position_mouse.py \
   tests/wayland/test_program_name.py \
   tests/wayland/test_question_typeahead.py \
@@ -3198,6 +3256,8 @@ EXTRA_DIST = \
   tests/wayland/test_user_screen.py \
   tests/wayland/test_utf8_typing.py \
   tests/wayland/test_waitline_both.py \
+  tests/wayland/test_scrollbar_pixels.py \
+  tests/wayland/test_window_zoom_redraw.py \
   tests/wayland/test_window_kind.py \
   tests/wayland/test_window_life_composer.py \
   tests/wayland/test_window_life_position.py \
@@ -3225,6 +3285,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_picker.py \
   tests/x11/test_ai_resize.py \
   tests/x11/test_ai_tool_line_asked.py \
+  tests/x11/test_bounded_end.py \
   tests/x11/test_box_layout_gaps.py \
   tests/x11/test_box_layout_loops.py \
   tests/x11/test_box_layout.py \
@@ -3280,6 +3341,7 @@ EXTRA_DIST = \
   tests/x11/test_path_cuts.py \
   tests/x11/test_path_length.py \
   tests/x11/test_pcmap.py \
+  tests/x11/test_pointer_queue.py \
   tests/x11/test_position_mouse.py \
   tests/x11/test_program_name.py \
   tests/x11/test_question_typeahead.py \
@@ -3292,6 +3354,7 @@ EXTRA_DIST = \
   tests/x11/test_seed_text.py \
   tests/x11/test_selection_keys.py \
   tests/x11/test_selection_mode.py \
+  tests/x11/test_session_hooks_probe.py \
   tests/x11/test_session_owner.py \
   tests/x11/test_shim_hooks_inert.py \
   tests/x11/test_short_command_cancel.py \
@@ -3312,6 +3375,7 @@ EXTRA_DIST = \
   tests/x11/test_window_life_position.py \
   tests/x11/test_window_life.py \
   tests/x11/test_window_no_file.py \
+  tests/x11/test_scrollbar_pixels.py \
   tests/x11/test_window_zoom_redraw.py \
   tests/x11/test_write_owner.py \
   tests/check-dist-files.sh \

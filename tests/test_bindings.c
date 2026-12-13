@@ -415,6 +415,7 @@ static const char *oracle_prefix_ai(int c)
 	case 'B': return "fix_build";
 	case 'Y': return "policy";
 	case 'R': return "read_folders";
+	case 'I': return "contain_info";
 	case 'N': return "new_session";
 	case 'S': return "settings";
 	case 'W': return "keep_waiting";
@@ -476,6 +477,7 @@ static const char *table_prefix_ai(int c, int style)
 	case WPE_ACT_AI_FIX_BUILD: return "fix_build";
 	case WPE_ACT_AI_POLICY: return "policy";
 	case WPE_ACT_AI_READ_FOLDERS: return "read_folders";
+	case WPE_ACT_AI_CONTAIN_INFO: return "contain_info";
 	case WPE_ACT_AI_NEW_SESSION: return "new_session";
 	case WPE_ACT_AI_SETTINGS: return "settings";
 	case WPE_ACT_AI_KEEP_WAITING: return "keep_waiting";
