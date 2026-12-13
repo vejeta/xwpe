@@ -148,6 +148,26 @@ typedef struct {
 #define WPE_ROWFIND_REFUSES_NOBOUND 4  /* \b or \B where the engine has neither and no word edge is safe */
 #define WPE_ROWFIND_REFUSES_NOEDGE  5  /* \b or \B where the word edges cannot say this text */
 
+/* The most characters the owner adds to one bracket of a Find text when Case
+   sensitive is off (the folds of its members that the bracket does not name).
+   More than this and Find refuses the text with a sentence, the same on every
+   system, instead of handing the engine a bracket it may not take.
+
+   Where the number comes from is the least engine the owner works on: Apple's
+   regcomp takes 1024 items in a bracket (measured: 1023 characters and a
+   class compile, 1024 and a class do not).  A Find text is at most 128 bytes,
+   so it types at most 128 members, and the owner adds one class: 768 + 128 +
+   1 = 897 stays under 1024.  What a real text needs is far less: the
+   largest list measured is 480 (`[A-Z]` and the range of the accented Latin
+   capitals under the collation order of glibc's UTF-8 locales);
+   `[[:upper:]]` needs none.  A test build lowers
+   the number to run the refusal without a text of 768 members. */
+#ifdef WPE_ROWFIND_TEST_BRACKET_LISTED_MAX
+#define WPE_ROWFIND_BRACKET_LISTED_MAX WPE_ROWFIND_TEST_BRACKET_LISTED_MAX
+#else
+#define WPE_ROWFIND_BRACKET_LISTED_MAX 768
+#endif
+
 /* The option bits of FIND.sw that decide how a search is compiled. */
 #define FIND_CASE_SENSITIVE 128
 #define FIND_WHOLE_WORDS     64

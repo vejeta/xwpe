@@ -2824,10 +2824,12 @@ static int cf_group_holds(const int *on, int i, int negated)
 }
 
 /** cf_bracket_rows_of - One bracket against every candidate: the answer with
- * Case sensitive off is the answer with it on closed over the fold, a compile
- * error for a compile error.  Where the engine reads bytes only the ASCII
- * letters are candidates (it holds no multibyte member). */
-static void cf_bracket_rows_of(const char *bracket)
+ * Case sensitive off is the answer with it on, asked of the bracket as it is
+ * read with Case sensitive off (@as_read: `[:upper:]` and `[:lower:]` each
+ * stand for both), closed over the fold, a compile error for a compile error.
+ * Where the engine reads bytes only the ASCII letters are candidates (it
+ * holds no multibyte member). */
+static void cf_bracket_rows_of(const char *bracket, const char *as_read)
 {
  static int on[CF_CAND_MAX];
  int i, want, got, negated = (bracket[1] == '^'), broken = 0;
@@ -2838,7 +2840,7 @@ static void cf_bracket_rows_of(const char *bracket)
   on[i] = CF_NOT_ASKED;
   if (cf_cand[i] >= 0x80 && !engine_reads_chars())
    continue;
-  on[i] = cf_hit_whole(bracket, SW_REGEX | SW_CASE, cf_cand[i]);
+  on[i] = cf_hit_whole(as_read, SW_REGEX | SW_CASE, cf_cand[i]);
   if (on[i] < 0)
    broken = 1;
  }
@@ -2862,41 +2864,49 @@ static void cf_bracket_rows_of(const char *bracket)
 
 static void cf_expect_find(const char *name, const char *text, unsigned sw, const char *row,
                            int want_rc, int want_so, int want_eo);
-#ifdef WPE_ROWFIND_TEST_BRACKET_MAX
 static void cf_bracket_limit_rows(void);
-#endif
+static void cf_class_rows(void);
+static void cf_member_rows(void);
+
+/** The brackets of the brute force: what a user types, and the same as it is
+ * read with Case sensitive off (each case class stands for both). */
+static const struct { const char *typed, *as_read; } cf_brackets[] = {
+ { "[A-Z]", "[A-Z]" }, { "[^A-Z]", "[^A-Z]" }, { "[a-z]", "[a-z]" }, { "[^a-z]", "[^a-z]" },
+ { "[Z-a]", "[Z-a]" }, { "[A-z]", "[A-z]" }, { "[A-]", "[A-]" }, { "[+--]", "[+--]" },
+ { "[]A]", "[]A]" }, { "[^]A-]", "[^]A-]" },
+ { "[[:upper:]]", "[[:upper:][:lower:]]" }, { "[[:lower:]]", "[[:lower:][:upper:]]" },
+ { "[[:alpha:]]", "[[:alpha:]]" }, { "[\xC5\xBF]", "[\xC5\xBF]" }, { "[K-M]", "[K-M]" },
+ { "[\\]a]", "[\\]a]" },
+ { "[^[:upper:]]", "[^[:upper:][:lower:]]" }, { "[^[:lower:]]", "[^[:lower:][:upper:]]" },
+ { "[[:upper:]-]", "[[:upper:][:lower:]-]" },
+ { "[[:upper:][:digit:]]", "[[:upper:][:lower:][:digit:]]" },
+ { "[[:upper:]0-9_]", "[[:upper:][:lower:]0-9_]" },
+ { "[^[:lower:]x]", "[^[:lower:][:upper:]x]" },
+ { "[[:upper:][:lower:]]", "[[:upper:][:lower:]]" },
+ { "[^[:upper:][:lower:]]", "[^[:upper:][:lower:]]" },
+ { "[[:upper:]K]", "[[:upper:][:lower:]K]" }, { "[]A[:upper:]]", "[]A[:upper:][:lower:]]" }
+};
+#define CF_BRACKET_COUNT ((int)(sizeof cf_brackets / sizeof cf_brackets[0]))
 
 /** cf_bracket_rows - The brute force of the closure: each of the brackets that
  * a user can type for a range, a class, a hyphen or a bracket in a bracket,
- * over every character the table folds and its fold. */
+ * over every character the table folds and its fold, then the rows that name
+ * what an engine with a limit on the members of a bracket still takes. */
 static void cf_bracket_rows(void)
 {
- static const char *brackets[] = {
-  "[A-Z]", "[^A-Z]", "[a-z]", "[^a-z]", "[Z-a]", "[A-z]", "[A-]", "[+--]", "[]A]", "[^]A-]",
-  "[[:upper:]]", "[[:lower:]]", "[[:alpha:]]", "[\xC5\xBF]", "[K-M]", "[\\]a]"
- };
  int k;
 
- for (k = 0; k < (int)(sizeof brackets / sizeof brackets[0]); k++)
- {
-#ifdef WPE_ROWFIND_TEST_BRACKET_MAX
-  if (strcmp(brackets[k], "[[:upper:]]") == 0)
-  {
-   cf_bracket_limit_rows();
-   continue;
-  }
-#endif
-  cf_bracket_rows_of(brackets[k]);
- }
+ for (k = 0; k < CF_BRACKET_COUNT; k++)
+  cf_bracket_rows_of(cf_brackets[k].typed, cf_brackets[k].as_read);
+ cf_bracket_limit_rows();
+ cf_class_rows();
+ cf_member_rows();
 }
 
-#ifdef WPE_ROWFIND_TEST_BRACKET_MAX
-/** cf_bracket_limit_rows - An engine that refuses a long bracket still takes
- * `[[:upper:]]`: the folds of the lowest code points are kept, so the letters
- * of most texts are found, and it is no bad expression.  Only this build, which
- * refuses a bracket past WPE_ROWFIND_TEST_BRACKET_MAX bytes, runs them; what
- * the owner leaves out is the folds of the highest code points, which the
- * brute force of every other build checks in full. */
+/** cf_bracket_limit_rows - `[[:upper:]]` is a bad expression on no engine and
+ * the letters of most texts are found: q, Q and a grave a, and no digit.  In
+ * a build whose engine refuses a bracket of more than a thousand items the
+ * rows are what a user of that system sees. */
 static void cf_bracket_limit_rows(void)
 {
  cf_expect_find("limit: [[:upper:]] compiles and finds q", "[[:upper:]]", SW_REGEX, "q", 1, 0, 1);
@@ -2905,13 +2915,195 @@ static void cf_bracket_limit_rows(void)
   cf_expect_find("limit: [[:upper:]] finds a grave a", "[[:upper:]]", SW_REGEX, "\xC3\xA0", 1, 0, 2);
  cf_expect_find("limit: [[:upper:]] finds no digit", "[[:upper:]]", SW_REGEX, "7", 0, 0, 0);
 }
-#endif
 
 /** cf_expect_find - A named row of a Find on a row of text, for the pinned rows. */
 static void cf_expect_find(const char *name, const char *text, unsigned sw, const char *row,
                            int want_rc, int want_so, int want_eo)
 {
  expect(name, text, sw, row, KIND_BOTH, 0, -1, 0, want_rc, want_so, want_eo);
+}
+
+/** cf_class_same_as_read - Does the character @cp answer to @typed with Case
+ * sensitive off what it answers to @as_read with it on?  A name says which
+ * row failed.  The wanted answer is asked of the engine, never written down:
+ * the C library says which letters it calls capital or small. */
+static void cf_class_same_as_read(const char *typed, const char *as_read, int cp)
+{
+ char name[CF_NAME_MAX];
+ int got = cf_hit_whole(typed, SW_REGEX, cp), want = cf_hit_whole(as_read, SW_REGEX | SW_CASE, cp);
+
+ checks++;
+ if (got != want)
+ {
+  snprintf(name, sizeof name, "casefold class: %s on U+%04X: got %d, want %d (what %s answers)",
+           typed, cp, got, want, as_read);
+  fail(name);
+ }
+}
+
+/** cf_class_rows - What the case classes find with Case sensitive off, by
+ * name: `[[:upper:]]` and `[[:lower:]]` find every letter the C library calls
+ * capital or small, the ones with no partner included (U+0138, U+1D400), and
+ * a negated class leaves them all out.  U+023A and its fold U+2C65 are found
+ * on every system, whatever its limit on a bracket. */
+static void cf_class_rows(void)
+{
+ static const int partnerless[] = { 0x0138, 0x1D400, 0x00AA, 0x4E2D };
+ int k;
+
+ if (!engine_reads_chars())
+  return;
+ cf_expect_find("class: [[:upper:]] on U+023A", "[[:upper:]]", SW_REGEX, "\xC8\xBA", 1, 0, 2);
+ cf_expect_find("class: [[:upper:]] on U+2C65", "[[:upper:]]", SW_REGEX, "\xE2\xB1\xA5", 1, 0, 3);
+ cf_expect_find("class: [^[:upper:]] on U+023A", "[^[:upper:]]", SW_REGEX, "\xC8\xBA", 0, 0, 0);
+ cf_expect_find("class: [^[:upper:]] on U+2C65", "[^[:upper:]]", SW_REGEX, "\xE2\xB1\xA5", 0, 0, 0);
+ for (k = 0; k < (int)(sizeof partnerless / sizeof partnerless[0]); k++)
+ {
+  cf_class_same_as_read("[[:upper:]]", "[[:upper:][:lower:]]", partnerless[k]);
+  cf_class_same_as_read("[[:lower:]]", "[[:upper:][:lower:]]", partnerless[k]);
+  cf_class_same_as_read("[^[:upper:]]", "[^[:upper:][:lower:]]", partnerless[k]);
+  cf_class_same_as_read("[^[:lower:]]", "[^[:upper:][:lower:]]", partnerless[k]);
+ }
+}
+
+/** cf_members - How many members the text @s holds, a character or a class
+ * (`[:upper:]`) being one each.  The brackets around them count too, in the
+ * typed text and in the engine's alike, so the two counts compare. */
+static int cf_members(const char *s)
+{
+ const char *p = s;
+ int n = 0;
+
+ while (*p != '\0')
+ {
+  if (p[0] == '[' && p[1] == ':')
+  {
+   p += 2;
+   while (*p != '\0' && !(p[0] == ':' && p[1] == ']'))
+    p++;
+   p += (*p == '\0') ? 0 : 2;
+   n++;
+  }
+  else
+  {
+   if (((unsigned char)*p & 0xC0) != 0x80)
+    n++;
+   p++;
+  }
+ }
+ return(n);
+}
+
+/** cf_member_rows - The owner never lists more than the budget: the engine's
+ * text of each bracket of the brute force holds at most what was typed, one
+ * class and WPE_ROWFIND_BRACKET_LISTED_MAX members.  The least engine the
+ * owner works on takes that many, so no system halves a list or drops a
+ * member.  The count for `[[:upper:]]` and `[A-Z]` is printed. */
+static void cf_member_rows(void)
+{
+ int k, got, bound;
+ const char *pattern;
+ char name[CF_NAME_MAX];
+
+ for (k = 0; k < CF_BRACKET_COUNT; k++)
+ {
+  pattern = wpe_rowfind_engine_pattern(fd_for(cf_brackets[k].typed, SW_REGEX));
+  checks++;
+  bound = cf_members(cf_brackets[k].typed) + 1 + WPE_ROWFIND_BRACKET_LISTED_MAX;
+  got = (pattern != NULL) ? cf_members(pattern) : -1;
+  if (pattern == NULL && cf_hit_whole(cf_brackets[k].typed, SW_REGEX | SW_CASE, 'a') == -1)
+   continue;   /* the engine refuses the bracket as typed, in this locale's order */
+  if (got < 0 || got > bound)
+  {
+   snprintf(name, sizeof name, "casefold members: engine text of %s holds %d, at most %d",
+            cf_brackets[k].typed, got, bound);
+   fail(name);
+  }
+  if (strcmp(cf_brackets[k].typed, "[[:upper:]]") == 0 || strcmp(cf_brackets[k].typed, "[A-Z]") == 0)
+   printf("casefold [%s]: engine text of %s holds %d members (typed %d, budget %d)\n", pass_name,
+          cf_brackets[k].typed, got, cf_members(cf_brackets[k].typed),
+          WPE_ROWFIND_BRACKET_LISTED_MAX);
+ }
+}
+
+#ifdef WPE_ROWFIND_TEST_BUDGET_ROWS
+#define CF_BUDGET_SENTENCE "a [...] has too many letters to fold: turn Case sensitive on"
+#define CF_SENTENCE_COLUMNS 70
+
+/** cf_budget_expect_refused - A regular expression that needs more folds than
+ * the budget is refused with the sentence, not compiled, and the refusal is
+ * the same when the same text is asked again (Change All asks once per row). */
+static void cf_budget_expect_refused(const char *text)
+{
+ unsigned char row[] = "q";
+ int so, eo, rc, again;
+ const char *said;
+ char name[CF_NAME_MAX], first[CF_NAME_MAX];
+
+ rc = cf_search(text, SW_REGEX, row, 1, 0, 0, &so, &eo);
+ said = wpe_rowfind_error();
+ snprintf(name, sizeof name, "budget: %s is refused (rc %d)", text, rc);
+ checks++;
+ if (rc != -1 || said == NULL || strcmp(said, CF_BUDGET_SENTENCE) != 0)
+  fail(name);
+ snprintf(first, sizeof first, "%s", said != NULL ? said : "");
+ checks++;
+ if (said != NULL && strlen(said) >= CF_SENTENCE_COLUMNS)
+  fail("budget: the sentence is not under 70 columns");
+ again = cf_search(text, SW_REGEX, row, 1, 0, 0, &so, &eo);
+ said = wpe_rowfind_error();
+ checks++;
+ if (again != -1 || said == NULL || strcmp(said, first) != 0)
+  fail("budget: the refusal is not kept for the next row");
+}
+
+/** cf_budget_rows - The refusal of a bracket that needs more folds than the
+ * budget (16 in this build): `[A-Z]` needs 26 with Case sensitive off and is
+ * refused; `[K-M]` needs 3 and finds k and the Kelvin sign; with Case
+ * sensitive on, or for a plain text, nothing is added and nothing is refused;
+ * a text that follows a refused one is searched as usual. */
+static void cf_budget_rows(void)
+{
+ cf_budget_expect_refused("[A-Z]");
+ cf_budget_expect_refused("x[^A-Z]y");
+ cf_expect_find("budget: [K-M] finds k", "[K-M]", SW_REGEX, "k", 1, 0, 1);
+ if (engine_reads_chars())
+  cf_expect_find("budget: [K-M] finds the Kelvin sign", "[K-M]", SW_REGEX, "\xE2\x84\xAA", 1, 0, 3);
+ cf_expect_find("budget: [A-Z] with Case sensitive on is not refused", "[A-Z]", SW_REGEX | SW_CASE, "Q", 1, 0, 1);
+ cf_expect_find("budget: a plain text is not refused", "[A-Z]", 0, "a[a-z]", 1, 1, 6);
+}
+
+/** cf_budget_pass - The budget rows under @locale. */
+static void cf_budget_pass(const char *locale)
+{
+ pass_name = locale;
+ if (setlocale(LC_ALL, locale) == NULL)
+ {
+  printf("skip: locale %s is not installed\n", locale);
+  return;
+ }
+ wpe_rowfind_release();
+ cf_budget_rows();
+ wpe_rowfind_release();
+}
+#endif
+
+/** cf_collation_pass - The bracket rows under en_US.UTF-8, where glibc reads
+ * a range in collation order and `[A-Z]` holds hundreds of accented capitals
+ * whose folds the owner then adds.  The passes of C, C.UTF-8 and
+ * en_US.iso885915 never show that list. */
+static void cf_collation_pass(void)
+{
+ pass_name = "en_US.UTF-8";
+ if (setlocale(LC_ALL, pass_name) == NULL)
+ {
+  printf("skip: locale %s is not installed (the collation order of a range is not run)\n", pass_name);
+  return;
+ }
+ wpe_rowfind_release();
+ cf_prepare();
+ cf_bracket_rows();
+ wpe_rowfind_release();
 }
 
 /** cf_ctype_is_c_utf8 - Does the engine run under C.UTF-8's ctype and order? */
@@ -3786,9 +3978,16 @@ int main(void)
  tokens_choose();
  printf("engine: reads UTF-8 characters %s, understands \\b \\B \\w \\s %s\n",
         WPE_HAS_REGEX_MULTIBYTE ? "yes" : "no", WPE_HAS_REGEX_GNU_ESCAPES ? "yes" : "no");
+#ifdef WPE_ROWFIND_TEST_BUDGET_ROWS
+ cf_budget_pass("C");
+ cf_budget_pass("C.UTF-8");
+ printf("test_rowfind_budget: %d checks, %d failed\n", checks, fails);
+ return(fails == 0 ? 0 : 1);
+#endif
  one_pass("C", 0, iterations);
  one_pass("C.UTF-8", 1, iterations);
  one_pass("en_US.iso885915", 0, iterations);
+ cf_collation_pass();
  check_context_path();
  check_unverifiable_rows();
 #ifdef WPE_ROWFIND_MOCK_ILLSEQ

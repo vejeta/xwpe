@@ -130,6 +130,27 @@ typedef char rowfind_bad_answer_is_new[
 #define ROWFIND_NO_CONTEXT_SENTENCE \
  "\\b \\B \\< \\> with a lone ) or \\9 not supported here: refused"
 
+/* The sentence Find says for a bracket that would need more than
+   WPE_ROWFIND_BRACKET_LISTED_MAX folds added with Case sensitive off; under
+   70 columns. */
+#define ROWFIND_BRACKET_TOO_WIDE_SENTENCE \
+ "a [...] has too many letters to fold: turn Case sensitive on"
+
+/* The case classes a bracket may name, and the least a bracket is: `[`, one
+   member and `]`. */
+#define ROWFIND_CLASS_UPPER "[:upper:]"
+#define ROWFIND_CLASS_LOWER "[:lower:]"
+#define ROWFIND_CLASS_LEN 9
+#define ROWFIND_BRACKET_MIN_BYTES 3
+
+/* What bracket_missing_folds answers besides a count. */
+#define ROWFIND_BRACKET_UNCOMPILED (-1)   /* the engine does not compile the bracket */
+#define ROWFIND_BRACKET_NO_MEMORY  (-2)
+
+/* What pattern_for_engine answers when the owner refuses the text itself
+   (not regcomp's code): the sentence is in the cache's error. */
+#define ROWFIND_PATTERN_REFUSED (-1)
+
 /* The character the context expression takes before the start: any one
    character a row can hold.  A row never holds its line break, so the bracket
    leaves it out (the real byte, 0x0A), and a NUL is taken like any other. */
@@ -170,10 +191,10 @@ typedef char rowfind_bad_answer_is_new[
 #define ROWFIND_PATTERN_MAX (E_UTF8_MAX_BYTES * E_FIND_TEXT_MAX + 1)
 
 /* The longest Find text the owner hands the engine once the folds a bracket
-   gained are in it: a bracket that holds a class (`[[:alpha:]]`) gains a
-   member for most cased characters, a few kilobytes, so a text of a few
-   dozen brackets stays far under this, and a text that would pass it is
-   refused as the engine refuses what is too big. */
+   gained are in it: a bracket gains at most WPE_ROWFIND_BRACKET_LISTED_MAX
+   characters (a few kilobytes), so a text of a few dozen brackets stays far
+   under this, and a text that would pass it is refused as the engine refuses
+   what is too big. */
 #define ROWFIND_FOLDED_PATTERN_MAX (1 << 20)
 
 /* The characters the table folds: every ASCII capital and every table row.
@@ -1352,12 +1373,14 @@ static int engine_match_direct(const RowfindCache *c, const regex_t *re, const R
                                int pos, int flags, int *so, int *eo);
 
 /* A text being made: it grows, and one failure (memory, or past
-   ROWFIND_FOLDED_PATTERN_MAX) is kept until the end. */
+   ROWFIND_FOLDED_PATTERN_MAX) is kept until the end, and so is a refusal (a
+   bracket that needs more folds than WPE_ROWFIND_BRACKET_LISTED_MAX). */
 typedef struct {
  char *buf;
  size_t len;
  size_t size;
  int failed;
+ int refused;
 } PatternBuf;
 
 /** patbuf_add - Append @n bytes; the text stays a C string. */
@@ -1562,7 +1585,8 @@ static void bracket_add_image(const RowfindCache *c, const regex_t *re, int cp, 
  * bracket when some character that folds to it is a member.  The engine says
  * what a member is (a range in its own order, a class by its locale), and the
  * folds of those members are added: `[A-Z]` also finds `k` and the Kelvin
- * sign's fold, and `[[:upper:]]` every letter that has another case.  A bytes
+ * sign's fold.  A bracket that names a case class is asked as bracket_as_read
+ * writes it, with both classes, so a class adds no list.  A bytes
  * engine holds no multibyte member, so there only the ASCII capitals count.
  */
 static int bracket_images(const RowfindCache *c, const regex_t *re, int *images)
@@ -1599,92 +1623,155 @@ static void bracket_emit(const char *p, const char *end, const int *images, int 
  patbuf_add(out, at, (size_t)(end - at));
 }
 
-/** bracket_text_compiles - Does the engine compile the bracket @text on its own? */
-static int bracket_text_compiles(RowfindCache *c, const char *text)
+/**
+ * bracket_names_class - Is the member [@q, @e) of a bracket the class @name
+ * (`[:upper:]`)?
+ */
+static int bracket_names_class(const char *q, const char *e, const char *name)
 {
- regex_t re;
+ size_t len = strlen(name);
 
- if (engine_compile_pattern(c, &re, text) != 0)
-  return(0);
- regfree(&re);
- return(1);
+ return((size_t)(e - q) == len && strncmp(q, name, len) == 0);
 }
 
 /**
- * bracket_emit_fitting - Write the bracket [@p, @end) closed over as many of
- * the folds in @images as the engine takes.
- * @images: the folds to add, in order of code point.
- * Return: how many were added.
+ * bracket_case_classes - Which case classes the bracket [@p, @end) names.
+ * @upper, @lower: receive 1 for each of `[:upper:]` and `[:lower:]` found.
+ * Return: 1 when the members end exactly at the closing `]`, 0 for a bracket
+ * that is not closed (the engine refuses it, and so does the owner's caller).
  *
- * Most systems take every fold at once.  An engine that refuses a bracket
- * with a thousand members (the macOS one is suspected of it) would turn
- * `[[:upper:]]` into a bad expression, so the owner keeps the folds of the
- * lowest code points, which are the letters of most texts, halving the list
- * until the bracket compiles.  A bracket no fold fits in is written as typed.
+ * The members are walked as the engine reads them, never searched as text, so
+ * a `[:upper:]` that is the tail of another member is not taken for one.
  */
-static int bracket_emit_fitting(RowfindCache *c, const char *p, const char *end,
-                                const int *images, int count, PatternBuf *out)
+static int bracket_case_classes(const char *p, const char *end, int *upper, int *lower)
 {
- PatternBuf text;
- int fits;
+ const char *closing = end - 1, *q = p + 1, *e;
 
- while (count > 0)
+ *upper = 0;
+ *lower = 0;
+ if (*q == '^')
+  q++;
+ while (q < closing)
  {
-  memset(&text, 0, sizeof(text));
-  bracket_emit(p, end, images, count, &text);
-  fits = !text.failed && bracket_text_compiles(c, text.buf);
-  if (fits)
-   patbuf_add(out, text.buf, text.len);
-  free(text.buf);
-  if (fits)
-   return(count);
-  count /= 2;
+  e = bracket_member_end(q);
+  if (bracket_names_class(q, e, ROWFIND_CLASS_UPPER))
+   *upper = 1;
+  if (bracket_names_class(q, e, ROWFIND_CLASS_LOWER))
+   *lower = 1;
+  q = e;
  }
- patbuf_add(out, p, (size_t)(end - p));
- return(0);
+ return(q == closing && *closing == ']');
+}
+
+/**
+ * bracket_as_read - Write the bracket [@p, @end) as it reads with Case
+ * sensitive off: `[:upper:]` and `[:lower:]` each stand for both.
+ *
+ * The owner folds every row character, so a capital is never in a row and
+ * `[[:upper:]]` would find nothing.  Both classes together find every cased
+ * letter, the same on every system and in constant size, where listing the
+ * lower-case letters of the capitals needs a bracket of fifteen hundred
+ * members that some engines refuse.  A `^` stays where it is, so
+ * `[^[:upper:]]` leaves out every cased letter.  A bracket that names both
+ * classes or neither is written as typed.
+ */
+static void bracket_as_read(const char *p, const char *end, PatternBuf *out)
+{
+ const char *at;
+ int upper, lower;
+
+ if (!bracket_case_classes(p, end, &upper, &lower) || upper == lower)
+ {
+  patbuf_add(out, p, (size_t)(end - p));
+  return;
+ }
+ at = bracket_insert_point(p, end);
+ patbuf_add(out, p, (size_t)(at - p));
+ patbuf_add(out, upper ? ROWFIND_CLASS_LOWER : ROWFIND_CLASS_UPPER, ROWFIND_CLASS_LEN);
+ patbuf_add(out, at, (size_t)(end - at));
+}
+
+/**
+ * bracket_missing_folds - The folds the bracket @text lacks.
+ * @text: a whole bracket, `^` included.
+ * @images: room for every character the table folds and every ASCII capital.
+ * Return: how many (bracket_images), ROWFIND_BRACKET_UNCOMPILED when the
+ * engine does not compile the bracket, ROWFIND_BRACKET_NO_MEMORY.
+ *
+ * The bracket is compiled alone and without its `^`, case-sensitively, so
+ * the engine says what its members are.
+ */
+static int bracket_missing_folds(RowfindCache *c, const char *text, int *images)
+{
+ size_t skip = 1 + (text[1] == '^'), body_len = strlen(text + skip);
+ char *alone = malloc(body_len + 2);
+ regex_t re;
+ int count;
+
+ if (alone == NULL)
+  return(ROWFIND_BRACKET_NO_MEMORY);
+ alone[0] = '[';
+ memcpy(alone + 1, text + skip, body_len + 1);
+ if (engine_compile_pattern(c, &re, alone) != 0)
+  count = ROWFIND_BRACKET_UNCOMPILED;
+ else
+ {
+  count = bracket_images(c, &re, images);
+  regfree(&re);
+ }
+ free(alone);
+ return(count);
+}
+
+/**
+ * bracket_write_closed - Write the bracket [@p, @end) as it reads with Case
+ * sensitive off, with the folds it lacks added.
+ *
+ * What the user gets: `[A-Z]` finds `k` and the Kelvin sign, `[[:upper:]]`
+ * finds every cased letter, and no system turns a wide class into a bad
+ * expression.  A bracket the engine does not compile is copied as typed, so
+ * the whole text then fails with the engine's own words.  A bracket that
+ * lacks more than WPE_ROWFIND_BRACKET_LISTED_MAX folds is refused, never cut:
+ * a member is never dropped.
+ */
+static void bracket_write_closed(RowfindCache *c, const char *p, const char *end, PatternBuf *out)
+{
+ PatternBuf read;
+ int *images = malloc((WPE_ROWFIND_FOLD_TABLE_SIZE + ROWFIND_ASCII_CAPITALS) * sizeof(int));
+ int count = ROWFIND_BRACKET_UNCOMPILED;
+
+ memset(&read, 0, sizeof(read));
+ patbuf_add(&read, "", 0);
+ if (end - p >= ROWFIND_BRACKET_MIN_BYTES)
+  bracket_as_read(p, end, &read);
+ if (images == NULL || read.failed)
+  count = ROWFIND_BRACKET_NO_MEMORY;
+ else if (end - p >= ROWFIND_BRACKET_MIN_BYTES)
+  count = bracket_missing_folds(c, read.buf, images);
+ if (count == ROWFIND_BRACKET_UNCOMPILED)
+  patbuf_add(out, p, (size_t)(end - p));
+ else if (count == ROWFIND_BRACKET_NO_MEMORY)
+  out->failed = 1;
+ else if (count > WPE_ROWFIND_BRACKET_LISTED_MAX)
+  out->refused = 1;
+ else
+  bracket_emit(read.buf, read.buf + read.len, images, count, out);
+ free(read.buf);
+ free(images);
 }
 
 /**
  * pattern_fold_bracket - Write a bracket expression closed over the fold.
  * @p: at the `[`.
  *
- * The bracket without its `^` is compiled alone, case-sensitively, and asked
- * about each character the table folds (bracket_images); the folds it lacks
- * are added before its end, and a `^` stays where it was, so a negated
- * bracket negates the closed set.  A bracket the engine does not compile is
- * copied as it is: the whole text then fails with the engine's own words.
- * Return: where the next piece starts.
+ * Return: where the next piece starts (bracket_write_closed says what is
+ * written).
  */
 static const char *pattern_fold_bracket(RowfindCache *c, const char *p, PatternBuf *out)
 {
- const char *end = ere_skip_bracket(p), *body = p + 1 + (p[1] == '^');
- size_t body_len = (size_t)(end - body);
- char *alone = malloc(body_len + 2);
- int *images = malloc((WPE_ROWFIND_FOLD_TABLE_SIZE + ROWFIND_ASCII_CAPITALS) * sizeof(int));
- regex_t re;
- int count = 0;
+ const char *end = ere_skip_bracket(p);
 
- if (alone == NULL || images == NULL)
-  out->failed = 1;
- else
- {
-  alone[0] = '[';
-  memcpy(alone + 1, body, body_len);
-  alone[body_len + 1] = '\0';
-  if (end - p < 3 || engine_compile_pattern(c, &re, alone) != 0)
-   count = -1;
-  else
-  {
-   count = bracket_images(c, &re, images);
-   regfree(&re);
-  }
- }
- if (count > 0)
-  bracket_emit_fitting(c, p, end, images, count, out);
- else
-  patbuf_add(out, p, (size_t)(end - p));
- free(alone);
- free(images);
+ bracket_write_closed(c, p, end, out);
  return(end);
 }
 
@@ -1701,7 +1788,7 @@ static void pattern_fold(RowfindCache *c, const char *in, PatternBuf *out)
 {
  const char *p = in;
 
- while (*p != '\0' && !out->failed)
+ while (*p != '\0' && !out->failed && !out->refused)
  {
   if (strncmp(p, ERE_WORD_START, ERE_WORD_EDGE_LEN) == 0 ||
       strncmp(p, ERE_WORD_END, ERE_WORD_EDGE_LEN) == 0)
@@ -1722,8 +1809,10 @@ static void pattern_fold(RowfindCache *c, const char *in, PatternBuf *out)
  * pattern_for_engine - Make the cache's pattern: the Find text, escaped when
  * it is a plain text, with its stand-ins when the engine reads UTF-8, and
  * with its fold when Case sensitive is off.
- * Return: 0 made, else REG_ESPACE (no memory, or a text that outgrew
- * ROWFIND_FOLDED_PATTERN_MAX once its brackets were closed over the fold).
+ * Return: 0 made, ROWFIND_PATTERN_REFUSED when a bracket needs more folds
+ * than WPE_ROWFIND_BRACKET_LISTED_MAX, else REG_ESPACE (no memory, or a text
+ * that outgrew ROWFIND_FOLDED_PATTERN_MAX once its brackets were closed over
+ * the fold).
  */
 static int pattern_for_engine(RowfindCache *c)
 {
@@ -1746,6 +1835,11 @@ static int pattern_for_engine(RowfindCache *c)
   pattern_fold(c, text, &b);
  else
   patbuf_add(&b, text, strlen(text));
+ if (b.refused)
+ {
+  free(b.buf);
+  return(ROWFIND_PATTERN_REFUSED);
+ }
  if (b.failed)
  {
   free(b.buf);
@@ -2214,6 +2308,68 @@ static int engine_regcomp(regex_t *re, const char *pattern, int cflags)
  return(engine_regcomp_rest(re, pattern, cflags));
 }
 
+#ifdef WPE_ROWFIND_TEST_BRACKET_MEMBERS
+/**
+ * bracket_items - How many items an engine with a member limit counts in the
+ * bracket [@p, @end): a character, a class, an equivalence class or a
+ * collating element is 1 and a range is 2.  Test builds only.
+ */
+static int bracket_items(const char *p, const char *end)
+{
+ const char *closing = end - 1, *q = p + 1, *e;
+ int items = 0;
+
+ if (end - p < 3 || *closing != ']')
+  return(0);
+ if (*q == '^')
+  q++;
+ while (q < closing)
+ {
+  e = bracket_member_end(q);
+  if (*e == '-' && e + 1 < closing)
+  {
+   e = bracket_member_end(e + 1);
+   items += 2;
+  }
+  else
+   items++;
+  q = e;
+ }
+ return(items);
+}
+
+/**
+ * engine_test_refuses - Does the test engine refuse @pattern for the size of
+ * a bracket?
+ *
+ * WPE_ROWFIND_TEST_BRACKET_MEMBERS stands for an engine that refuses a
+ * bracket of more than that many items, as the macOS one does at 1024 (a
+ * class is one item, a range two; measured with 1023 characters and a class
+ * accepted and 1024 refused).  It lets every system run the rows that need
+ * such an engine.  Return: 1 refuse, 0 compile.
+ */
+static int engine_test_refuses(const char *pattern)
+{
+ const char *p = pattern, *end;
+
+ while (*p != '\0')
+ {
+  if (*p == '\\' && p[1] != '\0')
+   p += 2;
+  else if (*p == '[')
+  {
+   end = ere_skip_bracket(p);
+   if (bracket_items(p, end) > WPE_ROWFIND_TEST_BRACKET_MEMBERS)
+    return(1);
+   p = (end > p) ? end : p + 1;
+  }
+  else
+   p++;
+ }
+ return(0);
+}
+#endif
+
 /**
  * engine_compile_pattern - Compile @pattern into @re with the cache's flags,
  * under the ctype the engine runs under.
@@ -2227,10 +2383,8 @@ static int engine_compile_pattern(RowfindCache *c, regex_t *re, const char *patt
  int entered = ctype_enter(c->ctype, &prev);
 #endif
 
-#ifdef WPE_ROWFIND_TEST_BRACKET_MAX
-/* a test build stands for an engine that refuses a long expression (the
-   closed `[[:upper:]]` has a thousand members) */
- if (strlen(pattern) > WPE_ROWFIND_TEST_BRACKET_MAX)
+#ifdef WPE_ROWFIND_TEST_BRACKET_MEMBERS
+ if (engine_test_refuses(pattern))
  {
   memset(re, 0, sizeof(*re));
   rc = REG_ESPACE;
@@ -2354,7 +2508,9 @@ static int cache_build(RowfindCache *c, const FIND *fd)
   return(0);
  }
  rc = pattern_for_engine(c);
- if (rc != 0)
+ if (rc == ROWFIND_PATTERN_REFUSED)
+  refusal_note(ROWFIND_BRACKET_TOO_WIDE_SENTENCE);
+ else if (rc != 0)
   pattern_failed_note();
  else
   rc = engine_compile(c);

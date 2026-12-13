@@ -975,8 +975,11 @@ Bugs fixed in 1.6.x:
   gives the same hits on Linux, macOS and the BSDs, the doubled word
   `(\w+) \1` finds "The the", and `İ` and `ı` find `i` and `I` in any locale.
   Three answers change: `[Z-a]` is a valid range, `[A-z]` finds `_`, and
-  `[[:upper:]]` finds a letter with another case and no longer a letter that
-  has none.  A bytes-only engine (OpenBSD, NetBSD under an 8-bit locale) no
+  with Case sensitive off `[[:upper:]]` and `[[:lower:]]` both find every
+  letter the C library calls capital or small, the kra that has no capital
+  included, and `[^[:upper:]]` leaves all of them out; a letter with no
+  case, such as a Chinese character, is in neither.  This holds on macOS,
+  whose regex takes no bracket of more than 1024 items.  A bytes-only engine (OpenBSD, NetBSD under an 8-bit locale) no
   longer takes half of an accented letter for another letter, and a search
   there goes on past a letter whose fold changes length.  Change All over
   a hundred thousand rows with Case sensitive off is two to three times

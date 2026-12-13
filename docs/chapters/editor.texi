@@ -411,8 +411,11 @@ Three answers with Case Sensitive off differ from earlier versions.  The
 range @code{[Z-a]} is valid and @code{[A-z]} holds @code{_}, as they do
 with Case Sensitive on (in a locale whose engine orders by code point; one
 that orders by collation refuses both, with Case Sensitive on or off).
-@code{[[:upper:]]} finds every letter that has another case, and no longer
-a letter that has none, such as a Chinese character.
+With Case Sensitive off, @code{[[:upper:]]} and @code{[[:lower:]]} both
+find every letter the C library calls capital or small, the Greenlandic
+kra that has no capital included, and @code{[^[:upper:]]} leaves all of
+them out; a letter with no case, such as a Chinese character, is in
+neither.
 
 Two limits stay.  Which characters a class (@code{[[:alpha:]]}, @code{\w})
 or a range holds is the C library's, with Case Sensitive on or off, so it
@@ -423,7 +426,11 @@ letter typed as an escape (@code{\x@{41@}}, which only the macOS engine
 reads) or in an option of the engine (@code{(?i)}) is not folded by Find;
 type the letter.  On an engine that reads bytes a bracket holds no
 character beyond ASCII, so there a bracket folds the ASCII letters only
-(a letter typed outside a bracket is folded whatever it is).
+(a letter typed outside a bracket is folded whatever it is).  A bracket
+that needs more than 768 letters added to it for the fold is refused with
+a sentence on every system, never cut short; no bracket measured comes
+near it (the largest is @code{[A-Z]} under a collating locale, about
+470), and Case Sensitive on does not need the letters.
 
 @cindex word boundary, where a search starts
 @cindex regex start context
