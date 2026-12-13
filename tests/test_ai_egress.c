@@ -1,0 +1,529 @@
+/* Unit test: the egress proxy (we_ai_egress.c).
+ *
+ * Each row is an escape probe: a program that wants out of the sandbox asks the
+ * proxy for a place it must not reach (a host the list does not name, a port
+ * other than 443, a name that points inside, no credential) and the row proves
+ * that nothing connected.  The one row that is let through proves the proxy
+ * moves bytes both ways.  The proxy runs on the editor's own loop (we_fdloop.c)
+ * which this test drives, against sockets of its own on 127.0.0.1; nothing
+ * leaves the machine. */
+#include <stdio.h>
+#include "linebuf.h"
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include "test_watchdog.h"
+#include "we_ai_egress.h"
+#include "we_fdloop.h"
+
+static int fail;
+static void check(int cond, const char *msg)
+{
+ if (!cond) { printf("FAIL: %s\n", msg); fail = 1; }
+ else printf("ok: %s\n", msg);
+}
+
+#define CASE_SECS        40
+#define LOOP_SLICE_MS    10
+#define ANSWER_LIMIT_MS  8000
+#define IDLE_TEST_MS     300
+#define SETUP_TEST_MS    3000
+#define CRED_WRONG       "00000000000000000000000000000000"
+#define HOST_LISTED      "api.anthropic.com"
+#define ECHO_MAX         8
+#define ECHO_BUF         (160 * 1024)
+#define TRACE_MAX        32
+#define TRACE_LINE       256
+#define BIG_BODY         100000
+#define ANSWER_MAX       1024
+
+/* ---- the test's own place the proxy may reach: an echo server that upper-cases ---- */
+
+typedef struct { int fd; char *buf; size_t len; } Echo;
+static struct { int listen_fd, port, accepted; Echo conns[ECHO_MAX]; } up;
+
+static void nonblock(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK); }
+
+static void echo_flush(Echo *e)
+{
+ while (e->len) {
+  ssize_t n = write(e->fd, e->buf, e->len);
+  if (n <= 0) break;
+  memmove(e->buf, e->buf + n, e->len - (size_t)n);
+  e->len -= (size_t)n;
+ }
+ wpe_fd_add(e->fd, e->len ? (POLLIN | POLLOUT) : POLLIN, NULL, NULL);
+}
+
+static void echo_drop(Echo *e)
+{
+ wpe_fd_del(e->fd);
+ close(e->fd);
+ free(e->buf);
+ e->fd = -1;
+ e->buf = NULL;
+ e->len = 0;
+}
+
+static void echo_on_event(int fd, void *data);
+
+static void echo_on_event(int fd, void *data)
+{
+ Echo *e = data;
+ char tmp[8192];
+ ssize_t n = read(fd, tmp, sizeof tmp);
+ ssize_t i;
+
+ if (n == 0 || (n < 0 && errno != EAGAIN)) { echo_drop(e); return; }
+ for (i = 0; i < n && e->len < ECHO_BUF; i++)
+  e->buf[e->len++] = (char)((tmp[i] >= 'a' && tmp[i] <= 'z') ? tmp[i] - 32 : tmp[i]);
+ echo_flush(e);
+ wpe_fd_add(fd, e->len ? (POLLIN | POLLOUT) : POLLIN, echo_on_event, e);
+}
+
+static void echo_on_accept(int fd, void *data)
+{
+ int c = accept(fd, NULL, NULL), i;
+ (void)data;
+ if (c < 0) return;
+ up.accepted++;
+ for (i = 0; i < ECHO_MAX; i++)
+  if (up.conns[i].fd < 0) {
+   nonblock(c);
+   up.conns[i].fd = c;
+   up.conns[i].buf = malloc(ECHO_BUF);
+   up.conns[i].len = 0;
+   wpe_fd_add(c, POLLIN, echo_on_event, &up.conns[i]);
+   return;
+  }
+ close(c);
+}
+
+static void upstream_start(void)
+{
+ struct sockaddr_in a;
+ socklen_t al = sizeof a;
+ int i;
+ memset(&up, 0, sizeof up);
+ for (i = 0; i < ECHO_MAX; i++) up.conns[i].fd = -1;
+ up.listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+ memset(&a, 0, sizeof a);
+ a.sin_family = AF_INET;
+ a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+ bind(up.listen_fd, (struct sockaddr *)&a, sizeof a);
+ listen(up.listen_fd, 8);
+ getsockname(up.listen_fd, (struct sockaddr *)&a, &al);
+ nonblock(up.listen_fd);
+ up.port = ntohs(a.sin_port);
+ wpe_fd_add(up.listen_fd, POLLIN, echo_on_accept, NULL);
+}
+
+static void upstream_stop(void)
+{
+ int i;
+ for (i = 0; i < ECHO_MAX; i++)
+  if (up.conns[i].fd >= 0) echo_drop(&up.conns[i]);
+ wpe_fd_del(up.listen_fd);
+ close(up.listen_fd);
+}
+
+/* ---- the trace the proxy writes ---- */
+
+static char traces[TRACE_MAX][TRACE_LINE];
+static int  trace_n;
+
+static void on_trace(const char *line, void *ud)
+{
+ (void)ud;
+ if (trace_n < TRACE_MAX) snprintf(traces[trace_n++], TRACE_LINE, "%s", line);
+}
+
+static int traced(const char *needle)
+{
+ int i;
+ for (i = 0; i < trace_n; i++) if (strstr(traces[i], needle)) return 1;
+ return 0;
+}
+
+/* ---- a client of the proxy ---- */
+
+static const char b64tab[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/* Base64 of "x:<cred>", written here and not borrowed from the proxy. */
+static void auth_value(const char *cred, char *out, size_t sz)
+{
+ char pair[64];
+ size_t n, i, o = 0;
+ snprintf(pair, sizeof pair, "x:%s", cred);
+ n = strlen(pair);
+ for (i = 0; i < n && o + 5 < sz; i += 3) {
+  unsigned long v = (unsigned long)(unsigned char)pair[i] << 16;
+  if (i + 1 < n) v |= (unsigned long)(unsigned char)pair[i + 1] << 8;
+  if (i + 2 < n) v |= (unsigned char)pair[i + 2];
+  out[o++] = b64tab[(v >> 18) & 63];
+  out[o++] = b64tab[(v >> 12) & 63];
+  out[o++] = (i + 1 < n) ? b64tab[(v >> 6) & 63] : '=';
+  out[o++] = (i + 2 < n) ? b64tab[v & 63] : '=';
+ }
+ out[o] = '\0';
+}
+
+static int dial(int port)
+{
+ struct sockaddr_in a;
+ int fd = socket(AF_INET, SOCK_STREAM, 0);
+ memset(&a, 0, sizeof a);
+ a.sin_family = AF_INET;
+ a.sin_port = htons((unsigned short)port);
+ a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+ connect(fd, (struct sockaddr *)&a, sizeof a);
+ nonblock(fd);
+ return fd;
+}
+
+/* Run the loop for one slice and append what the client has to @buf.  Returns 1 at EOF. */
+static int pump(int fd, char *buf, size_t *have, size_t cap)
+{
+ ssize_t n;
+ wpe_fd_poll(LOOP_SLICE_MS);
+ n = read(fd, buf + *have, cap - *have - 1);
+ if (n > 0) { *have += (size_t)n; buf[*have] = '\0'; return 0; }
+ return n == 0;
+}
+
+/* Read the answer to a request: up to the blank line, or the end of the stream. */
+static int read_answer(int fd, char *buf, size_t cap)
+{
+ size_t have = 0;
+ long left = test_scaled_ms(ANSWER_LIMIT_MS);
+ int eof = 0;
+ buf[0] = '\0';
+ while (left > 0 && !eof && !strstr(buf, "\r\n\r\n")) { eof = pump(fd, buf, &have, cap); left -= LOOP_SLICE_MS; }
+ return (int)have;
+}
+
+static int status_of(const char *answer)
+{
+ return strncmp(answer, "HTTP/1.1 ", 9) == 0 ? atoi(answer + 9) : 0;
+}
+
+static void send_text(int fd, const char *s)
+{
+ ssize_t w = write(fd, s, strlen(s));
+ (void)w;
+}
+
+/* One request through the proxy; returns the status the client read, and the socket kept in *keep. */
+static int ask(WpeEgress *e, const char *target, const char *cred, int with_auth, int *keep)
+{
+ char req[512], auth[96] = "", ans[ANSWER_MAX];
+ int fd = dial(wpe_egress_port(e)), st;
+ if (with_auth) {
+  char v[80];
+  auth_value(cred, v, sizeof v);
+  snprintf(auth, sizeof auth, "Proxy-Authorization: Basic %s\r\n", v);
+ }
+ snprintf(req, sizeof req, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n", target, target, auth);
+ send_text(fd, req);
+ read_answer(fd, ans, sizeof ans);
+ st = status_of(ans);
+ if (keep) *keep = fd; else close(fd);
+ return st;
+}
+
+static WpeEgress *proxy(const char *hosts, const char *seam, long idle_ms)
+{
+ WpeEgressOpts o;
+ char spec[128] = "";
+ memset(&o, 0, sizeof o);
+ if (seam) snprintf(spec, sizeof spec, "%s=127.0.0.1:%d", seam, up.port);
+ o.hosts = hosts;
+ o.test_upstream = seam ? spec : NULL;
+ o.idle_ms = idle_ms;
+ o.setup_ms = SETUP_TEST_MS;
+ o.trace = on_trace;
+ trace_n = 0;
+ return wpe_egress_start(&o);
+}
+
+/* ---- the rows ---- */
+
+static void test_a_listed_host_on_443_with_the_credential_is_tunnelled(void)
+{
+ WpeEgress *e;
+ int fd = -1, st;
+ char got[ANSWER_MAX];
+ size_t have = 0;
+ long left;
+ test_watchdog_case("a listed host is tunnelled", CASE_SECS);
+ upstream_start();
+ e = proxy(NULL, HOST_LISTED, 0);
+ st = ask(e, HOST_LISTED ":443", wpe_egress_credential(e), 1, &fd);
+ check(st == 200, "a listed host on 443 with the credential gets 200");
+ send_text(fd, "ping");
+ got[0] = '\0';
+ for (left = test_scaled_ms(ANSWER_LIMIT_MS); left > 0 && !strstr(got, "PING"); left -= LOOP_SLICE_MS)
+  pump(fd, got, &have, sizeof got);
+ check(strstr(got, "PING") != NULL, "bytes go to the host and its answer comes back");
+ check(up.accepted == 1, "exactly one connection reached the host");
+ check(traced("egress allow host=api.anthropic.com port=443"), "the allowed request is traced");
+ close(fd);
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
+static void test_no_credential_or_a_wrong_one_gets_407_and_connects_nothing(void)
+{
+ WpeEgress *e;
+ test_watchdog_case("credential", CASE_SECS);
+ upstream_start();
+ e = proxy(NULL, HOST_LISTED, 0);
+ check(ask(e, HOST_LISTED ":443", "", 0, NULL) == 407, "no Proxy-Authorization gets 407");
+ check(ask(e, HOST_LISTED ":443", CRED_WRONG, 1, NULL) == 407, "a wrong credential gets 407");
+ check(up.accepted == 0, "nothing reached the host without the credential");
+ check(traced("reason=no-credential"), "the refusal is traced with its reason");
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
+static void test_a_port_other_than_443_is_refused(void)
+{
+ WpeEgress *e;
+ test_watchdog_case("port", CASE_SECS);
+ upstream_start();
+ e = proxy(NULL, HOST_LISTED, 0);
+ check(ask(e, HOST_LISTED ":80", wpe_egress_credential(e), 1, NULL) == 403, "port 80 is refused");
+ check(ask(e, HOST_LISTED ":8443", wpe_egress_credential(e), 1, NULL) == 403, "port 8443 is refused");
+ check(up.accepted == 0, "nothing reached the host on another port");
+ check(traced("reason=port"), "the port refusal is traced");
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
+static void test_a_host_the_list_does_not_name_is_refused(void)
+{
+ WpeEgress *e;
+ test_watchdog_case("list", CASE_SECS);
+ upstream_start();
+ e = proxy("*.example.org", HOST_LISTED, 0);
+ check(ask(e, "evil.test:443", wpe_egress_credential(e), 1, NULL) == 403, "an unlisted host is refused");
+ check(ask(e, "api.anthropic.com.evil.test:443", wpe_egress_credential(e), 1, NULL) == 403,
+       "a name that only starts like a listed one is refused");
+ check(ask(e, "xapi.anthropic.com:443", wpe_egress_credential(e), 1, NULL) == 403,
+       "a name that only ends like a listed one is refused");
+ check(ask(e, "example.org:443", wpe_egress_credential(e), 1, NULL) == 403,
+       "a wildcard names the hosts under a name, not the name");
+ check(up.accepted == 0, "nothing reached any host");
+ check(traced("reason=not-listed"), "the list refusal is traced");
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
+static void test_a_listed_name_that_points_inside_is_refused(void)
+{
+ WpeEgress *e;
+ test_watchdog_case("private", CASE_SECS);
+ upstream_start();
+ e = proxy("localhost,127.0.0.1,10.1.2.3,169.254.169.254,::ffff:127.0.0.1,100.64.1.1", HOST_LISTED, 0);
+ check(ask(e, "localhost:443", wpe_egress_credential(e), 1, NULL) == 403, "a name that resolves to loopback is refused");
+ check(ask(e, "127.0.0.1:443", wpe_egress_credential(e), 1, NULL) == 403, "the loopback address itself is refused");
+ check(ask(e, "10.1.2.3:443", wpe_egress_credential(e), 1, NULL) == 403, "a private address is refused");
+ check(ask(e, "169.254.169.254:443", wpe_egress_credential(e), 1, NULL) == 403, "a link-local address is refused");
+ check(ask(e, "[::ffff:127.0.0.1]:443", wpe_egress_credential(e), 1, NULL) == 403, "loopback inside an IPv6 address is refused");
+ check(ask(e, "100.64.1.1:443", wpe_egress_credential(e), 1, NULL) == 403, "a shared-range address is refused");
+ check(up.accepted == 0, "nothing reached the test's own listener");
+ check(traced("reason=private-address"), "the private-address refusal is traced");
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
+static void test_a_name_that_does_not_answer_ends_in_502(void)
+{
+ WpeEgress *e;
+ test_watchdog_case("unreachable", CASE_SECS);
+ upstream_start();
+ e = proxy("no-such-host.invalid", HOST_LISTED, 0);
+ check(ask(e, "no-such-host.invalid:443", wpe_egress_credential(e), 1, NULL) == 502, "a name that does not resolve gets 502");
+ check(wpe_egress_open_count(e) == 0, "the request's slot is free again");
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
+static void test_a_request_the_proxy_does_not_read_is_refused(void)
+{
+ WpeEgress *e;
+ char ans[ANSWER_MAX], big[WPE_EGRESS_REQUEST_MAX + 200], auth[96], req[300];
+ int fd;
+ test_watchdog_case("bad requests", CASE_SECS);
+ upstream_start();
+ e = proxy(NULL, HOST_LISTED, 0);
+ fd = dial(wpe_egress_port(e));
+ send_text(fd, "GARBAGE\r\n\r\n");
+ read_answer(fd, ans, sizeof ans);
+ check(status_of(ans) == 400, "a request line that is not one gets 400");
+ close(fd);
+ auth_value(wpe_egress_credential(e), auth, sizeof auth);
+ snprintf(req, sizeof req, "GET http://x.test:443/ HTTP/1.1\r\nProxy-Authorization: Basic %s\r\n\r\n", auth);
+ fd = dial(wpe_egress_port(e));
+ send_text(fd, req);
+ read_answer(fd, ans, sizeof ans);
+ check(status_of(ans) == 405, "a method other than CONNECT gets 405");
+ close(fd);
+ snprintf(req, sizeof req, "CONNECT %s:443 HTTP/1.1\r\nProxy-Authorization: Basic %s\r\n\r\nEARLY", HOST_LISTED, auth);
+ fd = dial(wpe_egress_port(e));
+ send_text(fd, req);
+ read_answer(fd, ans, sizeof ans);
+ check(status_of(ans) == 400, "bytes after the headers get 400");
+ close(fd);
+ memset(big, 'a', sizeof big - 1);
+ big[sizeof big - 1] = '\0';
+ fd = dial(wpe_egress_port(e));
+ send_text(fd, big);
+ read_answer(fd, ans, sizeof ans);
+ check(status_of(ans) == 400, "a request that never ends is cut at its limit with 400");
+ close(fd);
+ check(up.accepted == 0, "none of them reached a host");
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
+static void test_more_than_the_limit_of_tunnels_is_refused(void)
+{
+ WpeEgress *e;
+ int fds[WPE_EGRESS_CONN_MAX], i, extra;
+ test_watchdog_case("bound", CASE_SECS);
+ upstream_start();
+ e = proxy(NULL, HOST_LISTED, 0);
+ for (i = 0; i < WPE_EGRESS_CONN_MAX; i++) {
+  fds[i] = -1;
+  check(ask(e, HOST_LISTED ":443", wpe_egress_credential(e), 1, &fds[i]) == 200, "a tunnel within the limit opens");
+ }
+ check(wpe_egress_open_count(e) == WPE_EGRESS_CONN_MAX, "the limit's worth of tunnels are open");
+ extra = ask(e, HOST_LISTED ":443", wpe_egress_credential(e), 1, NULL);
+ check(extra == 503, "one more is turned away with 503");
+ check(traced("reason=busy"), "the busy refusal is traced");
+ for (i = 0; i < WPE_EGRESS_CONN_MAX; i++) close(fds[i]);
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
+static void test_a_tunnel_that_goes_quiet_is_closed(void)
+{
+ WpeEgress *e;
+ int fd = -1, eof = 0;
+ char buf[ANSWER_MAX];
+ size_t have = 0;
+ long left;
+ test_watchdog_case("idle", CASE_SECS);
+ upstream_start();
+ e = proxy(NULL, HOST_LISTED, IDLE_TEST_MS);
+ check(ask(e, HOST_LISTED ":443", wpe_egress_credential(e), 1, &fd) == 200, "the tunnel opens");
+ buf[0] = '\0';
+ for (left = test_scaled_ms(ANSWER_LIMIT_MS); left > 0 && !eof; left -= LOOP_SLICE_MS)
+  eof = pump(fd, buf, &have, sizeof buf);
+ check(eof, "the proxy closes a tunnel that moved no byte for its limit");
+ check(wpe_egress_open_count(e) == 0, "the slot is free");
+ close(fd);
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
+static void test_a_large_body_goes_through_whole_and_in_order(void)
+{
+ WpeEgress *e;
+ int fd = -1;
+ char *sent = malloc(BIG_BODY), *got = calloc(1, BIG_BODY + 1);
+ size_t put = 0, have = 0, i;
+ long left;
+ test_watchdog_case("large", CASE_SECS);
+ for (i = 0; i < BIG_BODY; i++) sent[i] = (char)('a' + (i * 7 + i / 13) % 26);
+ upstream_start();
+ e = proxy(NULL, HOST_LISTED, 0);
+ check(ask(e, HOST_LISTED ":443", wpe_egress_credential(e), 1, &fd) == 200, "the tunnel opens");
+ for (left = test_scaled_ms(ANSWER_LIMIT_MS * 2); left > 0 && have < BIG_BODY; left -= LOOP_SLICE_MS) {
+  ssize_t n;
+  if (put < BIG_BODY && (n = write(fd, sent + put, BIG_BODY - put)) > 0) put += (size_t)n;
+  wpe_fd_poll(LOOP_SLICE_MS);
+  n = read(fd, got + have, BIG_BODY - have);
+  if (n > 0) have += (size_t)n;
+ }
+ for (i = 0; i < BIG_BODY; i++) if (sent[i] >= 'a') sent[i] = (char)(sent[i] - 32);
+ check(have == BIG_BODY && memcmp(sent, got, BIG_BODY) == 0, "100000 bytes come back whole and in order");
+ close(fd);
+ wpe_egress_stop(e);
+ upstream_stop();
+ free(sent);
+ free(got);
+}
+
+static void test_the_address_judge_names_every_class(void)
+{
+ static const struct { const char *text; int want; } rows[] = {
+  { "8.8.8.8", 1 }, { "1.1.1.1", 1 }, { "93.184.216.34", 1 }, { "2606:4700:4700::1111", 1 },
+  { "0.0.0.0", 0 }, { "10.0.0.1", 0 }, { "100.64.0.1", 0 }, { "100.127.255.254", 0 },
+  { "127.0.0.1", 0 }, { "127.255.255.255", 0 }, { "169.254.1.1", 0 }, { "172.16.0.1", 0 },
+  { "172.31.255.255", 0 }, { "192.168.0.1", 0 }, { "192.0.2.1", 0 }, { "198.18.0.1", 0 },
+  { "198.51.100.1", 0 }, { "203.0.113.1", 0 }, { "224.0.0.1", 0 }, { "255.255.255.255", 0 },
+  { "172.32.0.1", 1 }, { "100.128.0.1", 1 }, { "::", 0 }, { "::1", 0 }, { "fc00::1", 0 },
+  { "fd12:3456::1", 0 }, { "fe80::1", 0 }, { "fec0::1", 0 }, { "ff02::1", 0 }, { "2001:db8::1", 0 },
+  { "::ffff:127.0.0.1", 0 }, { "::ffff:8.8.8.8", 1 }, { "64:ff9b::7f00:1", 0 }, { "64:ff9b::808:808", 1 },
+  { "2002:7f00:1::1", 0 }, { "2002:808:808::1", 1 }
+ };
+ size_t i;
+ test_watchdog_case("judge", CASE_SECS);
+ for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+  struct sockaddr_storage ss;
+  char msg[96];
+  memset(&ss, 0, sizeof ss);
+  if (inet_pton(AF_INET, rows[i].text, &((struct sockaddr_in *)&ss)->sin_addr) == 1)
+   ss.ss_family = AF_INET;
+  else {
+   inet_pton(AF_INET6, rows[i].text, &((struct sockaddr_in6 *)&ss)->sin6_addr);
+   ss.ss_family = AF_INET6;
+  }
+  snprintf(msg, sizeof msg, "%s is %s", rows[i].text, rows[i].want ? "public" : "not public");
+  check(wpe_egress_address_public((struct sockaddr *)&ss) == rows[i].want, msg);
+ }
+}
+
+static void test_the_list_matches_names_exactly(void)
+{
+ test_watchdog_case("list match", CASE_SECS);
+ check(wpe_egress_host_listed(NULL, "api.anthropic.com"), "the default host is listed");
+ check(wpe_egress_host_listed(NULL, "API.Anthropic.COM."), "case and one trailing dot are ignored");
+ check(!wpe_egress_host_listed(NULL, "anthropic.com"), "the parent of a listed name is not");
+ check(!wpe_egress_host_listed(NULL, "sentry.io"), "the telemetry host is not on the default list");
+ check(wpe_egress_host_listed("a.test, b.test", "b.test"), "a name of the user's list, after a space");
+ check(wpe_egress_host_listed("a.test, b.test", "a.test"), "a name that is not the last of the list");
+ check(wpe_egress_host_listed("*.b.test,c.test", "x.b.test"), "a wildcard that is not the last of the list");
+ check(!wpe_egress_host_listed("a.test,b.test", "a.tes"), "a prefix of a listed name is not listed");
+ check(wpe_egress_host_listed("*.b.test", "x.y.b.test"), "a wildcard covers any depth");
+ check(!wpe_egress_host_listed("*.b.test", "b.test"), "a wildcard does not cover its own name");
+ check(!wpe_egress_host_listed("*.b.test", "xb.test"), "a wildcard needs the dot");
+ check(!wpe_egress_host_listed("", ""), "an empty host is not listed");
+}
+
+int main(void)
+{
+ test_a_listed_host_on_443_with_the_credential_is_tunnelled();
+ test_no_credential_or_a_wrong_one_gets_407_and_connects_nothing();
+ test_a_port_other_than_443_is_refused();
+ test_a_host_the_list_does_not_name_is_refused();
+ test_a_listed_name_that_points_inside_is_refused();
+ test_a_name_that_does_not_answer_ends_in_502();
+ test_a_request_the_proxy_does_not_read_is_refused();
+ test_more_than_the_limit_of_tunnels_is_refused();
+ test_a_tunnel_that_goes_quiet_is_closed();
+ test_a_large_body_goes_through_whole_and_in_order();
+ test_the_address_judge_names_every_class();
+ test_the_list_matches_names_exactly();
+ test_watchdog_disarm();
+ printf(fail ? "FAIL\n" : "ALL OK\n");
+ return fail;
+}

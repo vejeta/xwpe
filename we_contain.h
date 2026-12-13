@@ -295,6 +295,20 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
    engine in use (@engine: the claude CLI or a hosted engine) is not yet,
    "UNCONTAINED" when the commands are not held. */
 const char *wpe_contain_word(int engine);
+/* What the report's "pid" says of a sandbox whose first process is not the helper. */
+#define WPE_CONTAIN_PID_UNSUPERVISED "ns(unsupervised)"
+/* The line under the Containment radio in Options > AI: what this system can
+   hold ("this system: namespaces, landlock 6, seccomp (libseccomp), pasta"),
+   the package to install for a tool it lacks, "none (<system>): environment
+   and limits only" when it holds nothing.  A line that does not fit @n ends in
+   "...".  The first form reports what a system measured (the tests give their
+   own); it starts nothing. */
+#define CONTAIN_PROBE_LINE_MAX 160
+/* The bytes of the line that fit the row under the Containment radio in Options > AI. */
+#define CONTAIN_PROBE_DIALOG_MAX 67
+void wpe_contain_probe_line(char *buf, size_t n);
+/* The lines the Containment info row prints, index 0 up; returns 0 past the last. */
+int  wpe_contain_info_line(int index, char *buf, size_t n);
 /* The one sentence the pane says, in the error colour, before the first
    command of a session: what is held and what is not.  Returned once; NULL
    afterwards (and for a session that already said it), and NULL when
@@ -423,6 +437,8 @@ typedef struct WpeContainSystem {
  char why[200];                  /* what is missing, as a sentence, or "" */
 } WpeContainSystem;
 void wpe_contain_system(WpeContainSystem *s);
+/* The probe line of a system the caller gives, and @os, its name from uname (for "none (<os>)"). */
+void wpe_contain_probe_text(const WpeContainSystem *sys, const char *os, char *buf, size_t n);
 void wpe_contain_system_forget(void);     /* the tests: probe again */
 
 /* The folders the assistant is working in and the read-only ones the user
