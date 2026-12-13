@@ -88,6 +88,14 @@ def dialog_rows():
         return DIALOG_ROWS_WITH_AGENT
     return DIALOG_ROWS_PLAIN
 
+
+def contain_row():
+    """The dialog row of the Containment radio: one row lower when the build
+    has the Agent engine radio above it (the build says so)."""
+    if build_config.built("enable-ai-agent-host", build_config.gui_binary()):
+        return CONTAIN_ROW_WITH_AGENT
+    return CONTAIN_ROW_PLAIN
+
 needs_ai_build = requires_gui("enable-ai")
 ai_session = pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 
@@ -296,7 +304,7 @@ def test_containment_label_click_applies_on_ok(xwpe):
     says AIContain : off (the session starts on Standard, which the file
     never names)."""
     geometry = open_ai_options(xwpe)
-    row = CONTAIN_ROW_WITH_AGENT if HAS_AGENT_RADIO else CONTAIN_ROW_PLAIN
+    row = contain_row()
     clicked_at = click_label_end(xwpe, geometry, CONTAIN_OFF_GLYPH_X, row, CONTAIN_OFF_LABEL)
     press_ok(xwpe)
     assert xwpe.proc.poll() is None, "xwpe died in the AI settings dialog"
