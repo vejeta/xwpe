@@ -1,0 +1,12 @@
+# tests/check-debug-busy-keys.sh.  Rule L1 (the watch list is written only by
+# e_d_watch_list_*) allows nothing: the watch keys write it through those
+# functions, and the line format is kept for a writer that cannot move.
+#
+# Rule B1: the functions other than the door (e_d_key_door, e_d_key_preflight)
+# that refuse a key themselves with e_d_key_refuse.  Every debugger key is on
+# the door, so the list is empty and a line would be a key that went round it.
+#
+# L2 (the breakpoint list), L3, L4 (the start entry), B2, B3, B4 and B5 allow
+# nothing.
+#
+# rule|file|function|count|reason

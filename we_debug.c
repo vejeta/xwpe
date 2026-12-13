@@ -16,6 +16,7 @@
 #include "we_layout.h"
 #include "we_debpath.h"
 #include "we_debsess.h"
+#include "we_debkeys.h"
 #include "we_buffer.h"
 #include "we_lineend.h"
 #include "we_read.h"
@@ -310,7 +311,7 @@ static void e_d_jdb_pause_forget(void);          /* a Pause still held */
 static void e_d_end_forget(void);               /* how the last debugger ended */
 /* gdb's answers at a stop, read on the fd loop (e_d_ga, below). */
 static int  e_d_ga_sync_runs(void);          /* a change is told while it runs */
-static int  e_d_ga_refused(FENSTER *f);      /* a command waits for an answer */
+static int  e_d_key_refuse(FENSTER *f);      /* a command waits for an answer */
 static void e_d_ga_forget(void);             /* the session ends */
 static void e_d_gm_release(void);            /* MI's records are given back */
 static int  e_d_gm_end_owed(void);           /* a line too long ends the session */
@@ -382,14 +383,25 @@ static int  e_d_gb_removing_id;
 static void e_d_gb_add_given_up(void);
 /* gdb's command that clears every breakpoint. */
 #define E_D_GDB_DELETE_ALL "delete"
-/* The debugger keys typed while gdb answers, kept to run in order. */
-#define E_D_ACT_STEP    1   /* F7, Trace into */
-#define E_D_ACT_NEXT    2   /* F8, Step over */
-#define E_D_ACT_RUN     3   /* Ctrl-G R, Run or Continue */
-#define E_D_ACT_FINISH  4   /* Ctrl-G F, Finish function */
-#define E_D_ACT_GOTO    5   /* Ctrl-G U or F4, Go to cursor */
-#define E_D_ACT_TOGGLE  6   /* Ctrl-G B, Toggle breakpoint */
-static int  e_d_act_deferred(int kind, FENSTER *f, int line);
+/* The debugger keys typed while gdb answers, kept to run in order
+   (we_debkeys.c decides what each gets; the door is e_d_key_typed). */
+static E_D_KEYS e_d_kept;
+/* Set while a key runs that was asked what it gets already: a kept key run
+   in its turn, the key that started a session or a build.  It is applied,
+   not put behind the keys that wait. */
+static int e_d_key_applying;
+static int  e_d_key_typed(E_D_KEY_KIND kind, FENSTER *f, int line);
+static int  e_d_key_typed_watch(E_D_KEY_KIND kind, FENSTER *f, int pos,
+                                const char *old, const char *text);
+static E_D_KEYS_STATE e_d_keys_state(void);       /* the keys' table's input */
+static void e_d_key_not_kept_say(FENSTER *f, E_D_KEY_KIND kind);
+static int  e_d_stack_apply(FENSTER *f);                       /* (below) */
+static void e_d_frame_apply(FENSTER *f, int row, const char *old);
+static int  e_d_watch_list_insert(int at, const char *expr);   /* (below) */
+static void e_d_watch_list_remove(int at);
+static int  e_d_watch_list_replace(int at, const char *expr);
+static void e_d_keys_drop_say(E_D_KEYS_DROP_WHY why);
+static void e_d_keys_append_unsaid(char *line, size_t n);   /* (below) */
 /* Room for one status line and for one watch's print command. */
 #define E_D_WATCH_CMD_MAX E_D_REQ_CMD_MAX
 #define E_D_WATCH_REFUSED_FMT "watches are not available with %s"
@@ -1493,14 +1505,15 @@ static int  e_d_dap_watches(FENSTER *f, int sw);
 static void e_d_dap_quit(FENSTER *f);
 static int  e_d_dap_exit_code(long *code);      /* the `exited` event's code */
 static int  e_d_p_frames(ECNT *cn, int is, int sw); /* the call stack (below) */
-static int  e_d_frame_show(FENSTER *f);
+static int  e_d_frame_show(FENSTER *f, BUFFER *b);
 static int  e_d_frames_backend(void);
 static int  e_d_dap_start_watch(FENSTER *f);   /* the adapter's start (below) */
 static int  e_d_dap_start_finish(FENSTER *f);
 static void e_d_dap_start_close_messages(ECNT *cn);
 static void e_scala_pin_jdk(FENSTER *f, const char *who);  /* pin Scala JVM (below) */
 static void e_d_brk_forget_start_entries(void);   /* breakpoints (below) */
-static void e_d_brk_state_reserve(int n);         /* their state (below) */
+static int  e_d_lists_held(void);                 /* a chain reads them (below) */
+static void e_d_brk_list_replace(ECNT *cn, char **files, int *rows, int n);
 static void e_d_brk_forget_session(void);
 static int  e_d_brk_sync_at_stop(ECNT *cn);       /* applied at a stop */
 static int  e_d_brk_changed_while_running(void);  /* anything to apply? */
@@ -1543,6 +1556,11 @@ static void e_d_dap_adapter_ended(e_dap_session *s, void *data);
 static void e_d_act_schedule(void);               /* the kept keys (below) */
 static int  e_d_ga_answering(void);               /* the engine answers */
 static void e_d_brk_owe_sync(void);               /* tell after the answer */
+static int  e_d_brk_pay_sync(void);               /* tell what is owed */
+static int  e_d_brk_route(ECNT *cn);              /* tell the debugger (below) */
+static int  e_d_brk_route_tells(void);            /* a change is told, not sent */
+static int  e_d_brk_route_holds(void);            /* the debugger cannot take it */
+static void e_d_brk_clear_user(ECNT *cn);         /* Remove all (below) */
 static int  e_d_dap_brk_sync_at_stop(ECNT *cn);   /* an adapter, at a stop */
 static int  e_d_gdb_run_to_line(FENSTER *f, int line);   /* gdb's (below) */
 static int  e_d_goto_cursor_line(FENSTER *f, int line);  /* Go to cursor's */
@@ -4900,17 +4918,37 @@ int e_d_add_watch(char *str, size_t size, FENSTER *f)
  return(ret);
 }
 
-int e_remove_all_watches(FENSTER *f)
+/**
+ * e_d_watch_list_clear - Give back the watch list: the expressions, their
+ * row table and the count.
+ *
+ * One of the functions that write the list (tests/check-debug-busy-keys.sh).
+ * Only a caller that knows no chain or kept stop reads the list may call it
+ * (e_d_lists_held).  It frees the arrays even when the count is already
+ * zero, so a list emptied one watch at a time leaves nothing allocated.
+ */
+static void e_d_watch_list_clear(void)
 {
- ECNT *cn = f->ed;
- int i, n;
+ int n;
 
- if (e_d_ga_refused(f)) return(0);
- if (e_d_nwtchs < 1) return(0);
- for (n = 0; n < e_d_nwtchs;n++) FREE(e_d_swtchs[n]);
+ for (n = 0; n < e_d_nwtchs; n++)
+  FREE(e_d_swtchs[n]);
  FREE(e_d_swtchs);
  FREE(e_d_nrwtchs);
+ e_d_swtchs = NULL;
+ e_d_nrwtchs = NULL;
  e_d_nwtchs = 0;
+}
+
+/**
+ * e_d_watches_window_discard - Close the Watches window and its text, so
+ * the window that opens next is built from the list as it is then.
+ * @cn: the editor.
+ */
+static void e_d_watches_window_discard(ECNT *cn)
+{
+ int i;
+
  for (i = cn->mxedt; i > 0; i--)
  {
   if (e_window_pane(cn->f[i]) == WPE_PANE_WATCHES)
@@ -4923,6 +4961,156 @@ int e_remove_all_watches(FENSTER *f)
  }
  e_close_buffer(e_p_w_buffer);
  e_p_w_buffer = NULL;
+}
+
+/* What the user is told when a kept watch key finds its watch gone. */
+#define E_D_WATCH_GONE_FMT " The watch `%s` is no longer in the list: %s"
+#define E_D_WATCH_NOT_DELETED "not deleted"
+#define E_D_WATCH_NOT_CHANGED "not changed"
+
+/**
+ * e_d_watch_find - Where the watch @old is in the list now.
+ * @pos: the place it had when the key was typed; @old: its expression.
+ *
+ * A watch is found by its place and its expression, then by its expression
+ * alone (another watch was added or taken out meanwhile).
+ * Return: its place, or -1 when it is not in the list.
+ */
+static int e_d_watch_find(int pos, const char *old)
+{
+ int i;
+
+ if (pos >= 0 && pos < e_d_nwtchs && !strcmp(e_d_swtchs[pos], old))
+  return(pos);
+ for (i = 0; i < e_d_nwtchs; i++)
+  if (!strcmp(e_d_swtchs[i], old))
+   return(i);
+ return(-1);
+}
+
+/**
+ * e_d_key_stale_say - Say that a kept key found the object it was typed on
+ * gone, until the next key.
+ * @f: a window of the editor; @words: the sentence.
+ */
+static void e_d_key_stale_say(FENSTER *f, const char *words)
+{
+ wpe_ui_trace("debugger said%s", words);
+ e_status_say_until_key(f, words);
+}
+
+/**
+ * e_d_watch_gone_say - Say that the watch a kept key was typed on is no
+ * longer in the list, and what was not done for it.
+ */
+static void e_d_watch_gone_say(FENSTER *f, const char *old, const char *what)
+{
+ char line[E_D_KEY_TEXT_MAX + 64];
+
+ WPE_FMT_SHOWN(line, E_D_WATCH_GONE_FMT, old, what);
+ wpe_ui_trace("debugger said%s", line);
+ e_status_say_until_key(f, line);
+}
+
+/**
+ * e_d_watch_clear_apply - Remove all watches, now that nothing reads the
+ * list.
+ * @cn: the editor.
+ */
+static void e_d_watch_clear_apply(ECNT *cn)
+{
+ if (e_d_nwtchs < 1)
+  return;
+ e_d_watch_list_clear();
+ e_d_watches_window_discard(cn);
+}
+
+/**
+ * e_d_watch_delete_apply - Delete the watch @old typed at place @pos.
+ * @f: a window of the editor.
+ */
+static void e_d_watch_delete_apply(FENSTER *f, int pos, const char *old)
+{
+ int at = e_d_watch_find(pos, old);
+
+ if (at < 0)
+ {
+  e_d_watch_gone_say(f, old, E_D_WATCH_NOT_DELETED);
+  return;
+ }
+ e_d_watch_list_remove(at);
+ e_d_p_watches(f, 0);
+}
+
+/**
+ * e_d_watch_add_apply - Put the expression @text at place @pos of the list.
+ * @f: a window of the editor.
+ */
+static void e_d_watch_add_apply(FENSTER *f, int pos, const char *text)
+{
+ if (!e_d_watch_list_insert(pos, text))
+ {
+  e_error(e_msg[ERR_LOWMEM], 0, f->fb);
+  return;
+ }
+ e_d_p_watches(f, 1);
+}
+
+/**
+ * e_d_watch_edit_apply - Change the watch @old typed at place @pos into
+ * @text.
+ * @f: a window of the editor.
+ */
+static void e_d_watch_edit_apply(FENSTER *f, int pos, const char *old,
+                                 const char *text)
+{
+ int at = e_d_watch_find(pos, old);
+
+ if (at < 0)
+ {
+  e_d_watch_gone_say(f, old, E_D_WATCH_NOT_CHANGED);
+  return;
+ }
+ if (!e_d_watch_list_replace(at, text))
+ {
+  e_error(e_msg[ERR_LOWMEM], 0, f->fb);
+  return;
+ }
+ e_d_p_watches(f, 0);
+}
+
+/**
+ * e_d_key_preflight - Is a watch key that opens a box refused before the
+ * box opens?
+ * @f: the window; @kind: the key.
+ *
+ * The box asks the user, not gdb, so it opens while gdb answers; only its
+ * list change waits.  A debugger left on an answer given up on, or a queue
+ * that is full, would refuse the change after the user typed it, so the key
+ * says so first.
+ * Return: 1 when the key was refused here.
+ */
+static int e_d_key_preflight(FENSTER *f, E_D_KEY_KIND kind)
+{
+ E_D_KEY_VERDICT verdict = e_d_keys_decide(&e_d_kept, kind, e_d_keys_state());
+
+ if (verdict == E_D_KEY_BUSY)
+  return(e_d_key_refuse(f));
+ if (verdict == E_D_KEY_FULL)
+ {
+  e_d_key_not_kept_say(f, kind);
+  return(1);
+ }
+ return(0);
+}
+
+int e_remove_all_watches(FENSTER *f)
+{
+ if (e_d_nwtchs < 1)
+  return(0);
+ if (e_d_key_typed(E_D_KEY_WATCH_CLEAR, f, 0))
+  return(0);
+ e_d_watch_clear_apply(f->ed);
  return(0);
 }
 
@@ -4933,28 +5121,25 @@ int e_delete_watches(FENSTER *f)
  int n;
 
  f = cn->f[cn->mxedt];
- if (e_d_ga_refused(f))
-  return(0);
  if (e_d_nwtchs < 1 || e_window_pane(f) != WPE_PANE_WATCHES)
   return(0);
  for (n = 0; n < e_d_nwtchs && e_d_nrwtchs[n] <= b->b.y; n++)
   ;
- FREE(e_d_swtchs[n - 1]);
- for (; n < e_d_nwtchs; n++)
-  e_d_swtchs[n - 1] = e_d_swtchs[n];
- e_d_nwtchs--;
- e_d_swtchs = REALLOC(e_d_swtchs, e_d_nwtchs * sizeof(char *));
- e_d_nrwtchs = REALLOC(e_d_nrwtchs, e_d_nwtchs * sizeof(int));
- e_d_p_watches(f, 0);
+ if (n == 0)
+  return(0);
+ if (e_d_key_typed_watch(E_D_KEY_WATCH_DELETE, f, n - 1, e_d_swtchs[n - 1],
+                         ""))
+  return(0);
+ e_d_watch_delete_apply(f, n - 1, e_d_swtchs[n - 1]);
  return(0);
 }
 
 int e_make_watches(FENSTER *f)
 {
  char str[128];
- int i, y;
+ int y;
 
- if (e_d_ga_refused(f) || e_d_watch_refused(f))
+ if (e_d_watch_refused(f) || e_d_key_preflight(f, E_D_KEY_WATCH_ADD))
   return(0);
  if ((f->ed->mxedt > 0) && (e_window_pane(f) == WPE_PANE_WATCHES))
  { /* sets y=number of watch we're inserting */
@@ -4969,34 +5154,9 @@ int e_make_watches(FENSTER *f)
   str[0] = '\0';
  if (e_d_add_watch(str, sizeof str, f) && e_d_sendable(f, str, E_D_NOT_SENT_WATCH))
  {
-  e_d_nwtchs++;
-  if (e_d_nwtchs == 1)
-  {
-   e_d_swtchs = MALLOC(sizeof(char *));
-   e_d_nrwtchs = MALLOC(sizeof(int));
-  }
-  else
-  {
-   e_d_swtchs = REALLOC(e_d_swtchs, e_d_nwtchs * sizeof(char *));
-   e_d_nrwtchs = REALLOC(e_d_nrwtchs, e_d_nwtchs * sizeof(int));
-  }
-  
-  /*
-    move watch number y and following up one position so that we can insert 
-    at position y 
-  */
-  for (i = e_d_nwtchs - 1; i > y; i--)
-  {
-   e_d_swtchs[i] = e_d_swtchs[i-1];
-   
-   /* The following instruction is pointless as e_d_nrwtchs[i] is invalidated
-      by inserting the new watch and has to be recomputed by e_d_p_watches()
-   */
-   e_d_nrwtchs[i] = e_d_nrwtchs[i-1];
-  }
-  e_d_swtchs[y] = MALLOC(strlen(str) + 1); /* insert...                    */
-  strcpy(e_d_swtchs[y], str);              /*       ... new watch at pos y */
-  e_d_p_watches(f, 1);
+  if (e_d_key_typed_watch(E_D_KEY_WATCH_ADD, f, y, "", str))
+   return(0);
+  e_d_watch_add_apply(f, y, str);
   return(0);
  }
  return(-1);
@@ -5008,18 +5168,23 @@ int e_edit_watches(FENSTER *f)
  char str[128];
  int l;
 
- if (e_d_ga_refused(f) || e_window_pane(f) != WPE_PANE_WATCHES)
+ if (e_window_pane(f) != WPE_PANE_WATCHES)
   return(0);
  for (l = 0; l < e_d_nwtchs && e_d_nrwtchs[l] <= b->b.y; l++)
   ;
  if (l == e_d_nwtchs && wpe_row_len(b, b->b.y) == 0)
   return(e_make_watches(f));
+ if (l == 0 || e_d_key_preflight(f, E_D_KEY_WATCH_EDIT))
+  return(0);
  snprintf(str, sizeof str, "%s", e_d_swtchs[l - 1]);
  if (e_d_add_watch(str, sizeof str, f) && e_d_sendable(f, str, E_D_NOT_SENT_WATCH))
  {
-  e_d_swtchs[l - 1] = REALLOC(e_d_swtchs[l - 1], strlen(str) + 1);
-  strcpy(e_d_swtchs[l - 1], str);
-  e_d_p_watches(f, 0);
+  /* The box leaves the list as it was, so the expression the place holds
+     is still the one the key was typed on. */
+  if (e_d_key_typed_watch(E_D_KEY_WATCH_EDIT, f, l - 1, e_d_swtchs[l - 1],
+                          str))
+   return(0);
+  e_d_watch_edit_apply(f, l - 1, e_d_swtchs[l - 1], str);
   return(0);
  }
  return(-1);
@@ -5435,21 +5600,224 @@ int e_p_show_watches(FENSTER *f)
  return(0);
 }
 
+/* The watches of a project opened while the debugger's answers still read
+   the watch list wait in the kept keys' queue (e_d_kept) until nothing reads
+   it: one load at a time, a later one takes the place of the one waiting. */
+
+/**
+ * e_d_watch_exprs_free - Give back expressions a project load read.
+ * @exprs: the array, or NULL; @n: how many strings it holds.
+ */
+static void e_d_watch_exprs_free(char **exprs, int n)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  FREE(exprs[i]);
+ FREE(exprs);
+}
+
+/**
+ * e_d_watch_list_insert - Put expression @expr at place @at of the watch
+ * list (at the end when @at is past it).
+ *
+ * One of the functions that write the list.  The arrays are grown when they
+ * exist and made when they do not, so a list that a project load left empty
+ * (its arrays allocated, no watch in them) is grown, not replaced.
+ * Return: 1 when it is in, 0 when no memory was left.
+ */
+static int e_d_watch_list_insert(int at, const char *expr)
+{
+ char **swtchs;
+ int *nrwtchs;
+ char *copy;
+ int i;
+
+ if (at < 0 || at > e_d_nwtchs)
+  at = e_d_nwtchs;
+ copy = MALLOC(strlen(expr) + 1);
+ swtchs = REALLOC(e_d_swtchs, (e_d_nwtchs + 1) * sizeof(char *));
+ nrwtchs = REALLOC(e_d_nrwtchs, (e_d_nwtchs + 2) * sizeof(int));
+ if (copy == NULL || swtchs == NULL || nrwtchs == NULL)
+ {
+  FREE(copy);
+  if (swtchs != NULL)
+   e_d_swtchs = swtchs;
+  if (nrwtchs != NULL)
+   e_d_nrwtchs = nrwtchs;
+  return(0);
+ }
+ memcpy(copy, expr, strlen(expr) + 1);
+ e_d_swtchs = swtchs;
+ e_d_nrwtchs = nrwtchs;
+ for (i = e_d_nwtchs; i > at; i--)
+ {
+  e_d_swtchs[i] = e_d_swtchs[i - 1];
+  e_d_nrwtchs[i] = e_d_nrwtchs[i - 1];
+ }
+ e_d_swtchs[at] = copy;
+ e_d_nwtchs++;
+ return(1);
+}
+
+/**
+ * e_d_watch_list_remove - Take the watch at place @at out of the list.
+ *
+ * One of the functions that write the list.  The last watch leaves the list
+ * with no arrays at all.
+ */
+static void e_d_watch_list_remove(int at)
+{
+ int i;
+
+ if (at < 0 || at >= e_d_nwtchs)
+  return;
+ FREE(e_d_swtchs[at]);
+ for (i = at + 1; i < e_d_nwtchs; i++)
+ {
+  e_d_swtchs[i - 1] = e_d_swtchs[i];
+  e_d_nrwtchs[i - 1] = e_d_nrwtchs[i];
+ }
+ e_d_nwtchs--;
+ if (e_d_nwtchs == 0)
+  e_d_watch_list_clear();
+}
+
+/**
+ * e_d_watch_list_replace - Give the watch at place @at the expression @expr.
+ *
+ * One of the functions that write the list.
+ * Return: 1 when it is in, 0 when no memory was left (the old one stays).
+ */
+static int e_d_watch_list_replace(int at, const char *expr)
+{
+ char *copy;
+
+ if (at < 0 || at >= e_d_nwtchs)
+  return(0);
+ copy = MALLOC(strlen(expr) + 1);
+ if (copy == NULL)
+  return(0);
+ memcpy(copy, expr, strlen(expr) + 1);
+ FREE(e_d_swtchs[at]);
+ e_d_swtchs[at] = copy;
+ return(1);
+}
+
+/**
+ * e_d_watch_list_set - Make @exprs the watch list.
+ * @exprs: the expressions, taken over (an array of room for at least @n
+ * pointers); @n: how many.
+ *
+ * One of the functions that write the list.  The row table is made here;
+ * the Watches window fills it when it is drawn.
+ */
+static void e_d_watch_list_set(char **exprs, int n)
+{
+ e_d_swtchs = exprs;
+ e_d_nrwtchs = MALLOC((n + 1) * sizeof(int));
+ e_d_nwtchs = n;
+}
+
+/**
+ * e_d_watch_list_apply - Replace the watch list with a project's and show
+ * it.
+ * @f: the window the Watches window is drawn from, or NULL to draw none;
+ * @cn: the editor; @exprs, @n: the project's watches, taken over.
+ *
+ * The caller has seen to it that nothing reads the old list
+ * (e_d_lists_held).  The old list is freed whether a Watches window is
+ * open or not, and the new one is drawn at once: at a stop the debugger is
+ * asked their values.  No window is closed here: @f may be the Watches
+ * window itself, and the caller goes on using it; the drawing empties the
+ * window's text and writes the new list into it.
+ */
+static void e_d_watch_list_apply(ECNT *cn, FENSTER *f, char **exprs, int n)
+{
+ (void)cn;
+ e_d_watch_list_clear();
+ e_d_watch_list_set(exprs, n);
+ if (f != NULL)
+  e_d_p_watches(f, 1);
+}
+
+/**
+ * e_d_watch_list_load - A project was opened: its watches replace the
+ * list, now or as soon as nothing reads it.
+ * @f: the window the project was opened from; @exprs, @n: the project's
+ * watches, taken over.
+ *
+ * The debugger's answers about a stop read the list by position until the
+ * stop is drawn, so a list that changed under them would be read past its
+ * end.  The project's watches are therefore kept while that is so, and
+ * replace the list from the editor's loop (e_d_watch_load_replay), or when
+ * the session ends.  The user loses nothing: the Watches window shows the
+ * project's watches a moment after the stop that was being answered.
+ */
+static void e_d_watch_list_load(FENSTER *f, char **exprs, int n)
+{
+ if (!e_d_lists_held())
+ {
+  char **old;
+  void *old_owner;
+  int old_n;
+
+  /* A load that waited is replaced by this one, and given back. */
+  if (e_d_keys_take_load(&e_d_kept, &old_owner, &old, &old_n))
+   e_d_watch_exprs_free(old, old_n);
+  e_d_watch_list_apply(f->ed, f, exprs, n);
+  return;
+ }
+ e_d_keys_park_load(&e_d_kept, f->ed, exprs, n);
+}
+
+/**
+ * e_d_watch_load_waits - Is a project's watch list kept for later?
+ * Return: 1 when one is.
+ */
+static int e_d_watch_load_waits(void)
+{
+ return(e_d_keys_load_waits(&e_d_kept));
+}
+
+/**
+ * e_d_watch_load_replay - Put a kept project load of watches in place when
+ * nothing reads the list any more.
+ * @ended: 1 at the end of a session, when no answer is read any more;
+ * else 0.
+ *
+ * Runs from the editor's loop, never from inside an answer: showing the
+ * list at a stop asks the debugger for the values.
+ * Return: 1 when a load was put in place.
+ */
+static int e_d_watch_load_replay(int ended)
+{
+ void *owner;
+ ECNT *cn;
+ char **exprs;
+ int n;
+
+ if (!e_d_keys_load_waits(&e_d_kept))
+  return(0);
+ if (!ended && e_d_lists_held())
+  return(0);
+ e_d_keys_take_load(&e_d_kept, &owner, &exprs, &n);
+ cn = owner;
+ if (cn->mxedt > 0)
+  e_d_watch_list_apply(cn, cn->f[cn->mxedt], exprs, n);
+ else
+  e_d_watch_list_apply(cn, NULL, exprs, n);
+ return(1);
+}
+
 /***************************************/
 /***  reinitialize watches from prj  ***/
 int e_d_reinit_watches(FENSTER * f,char * prj)
 {
- int i,e,g,q,y,r;
+ int e,g,q,y,r;
  char * prj2;
+ char **exprs;
 
- for(i = f->ed->mxedt; i > 0; i--)
- {
-  if (e_window_pane(f->ed->f[i]) == WPE_PANE_WATCHES)
-  {  
-   e_remove_all_watches(f->ed->f[f->ed->edt[i]]);
-   break; 
-  }
- }
  g=strlen(prj);
  prj2=MALLOC(sizeof(char)*(g+1));
  strcpy(prj2,prj);
@@ -5464,8 +5832,7 @@ int e_d_reinit_watches(FENSTER * f,char * prj)
   q=e+1;
   r++;
  } 
- e_d_swtchs = (char **) MALLOC(r * sizeof(char *));
- e_d_nrwtchs =(int *) MALLOC(r * sizeof(int));
+ exprs = (char **) MALLOC((r + 1) * sizeof(char *));
 
  /* A watch the project file gives with a line break in it would reach the
     debugger as a command of its own: it is not taken. */
@@ -5473,15 +5840,14 @@ int e_d_reinit_watches(FENSTER * f,char * prj)
  {
   if (e_d_sendable(f, prj2+q, E_D_NOT_SENT_WATCH))
   {
-   e_d_swtchs[y] = MALLOC(strlen(prj2+q)+1);
-   strcpy(e_d_swtchs[y], prj2+q);
+   exprs[y] = MALLOC(strlen(prj2+q)+1);
+   strcpy(exprs[y], prj2+q);
    y++;
   }
   q+=strlen(prj2+q)+1;
  }
- e_d_nwtchs=y;
  FREE(prj2);
- e_d_p_watches(f, 1);   
+ e_d_watch_list_load(f, exprs, y);
  return 0;
 }
 /***************************************/
@@ -5491,17 +5857,18 @@ int e_d_reinit_watches(FENSTER * f,char * prj)
  * @f: the window on top.
  *
  * With no session the status row says so, as the other commands that need
- * one do, instead of a box that has to be dismissed.
+ * one do, instead of a box that has to be dismissed.  Typed while gdb
+ * answers, it is kept and the window opens once gdb is ready; while the
+ * program runs it says so, as every key that needs the program stopped.
  * Return: 0, or what the listing returns.
  */
 int e_deb_stack(FENSTER *f)
 {
  if (e_d_say_no_session(f))
   return(0);
- if (e_d_refuse_while_running(f))
+ if (e_d_key_typed(E_D_KEY_STACK, f, 0))
   return(0);
- e_d_switch_out(0);
- return(e_d_p_stack(f, 1));
+ return(e_d_stack_apply(f));
 }
 
 /* The rows of the last stack listing, whole, each with the Stack window line
@@ -5990,15 +6357,21 @@ static const char *e_make_stack_kept_frame(BUFFER *b, int *frame)
  return(row);
 }
 
-int e_make_stack(FENSTER *f)
+/**
+ * e_d_frame_follow - Go to the frame the cursor of the Stack window @f's
+ * text @b is on.
+ * @f: a window of the editor; @b: the Stack window's text.
+ *
+ * The frame becomes the selected one, the watches show its variables and the
+ * source window shows its line.  A row that names no source line says so.
+ * Return: 0, or what the follow returns.
+ */
+static int e_d_frame_follow(FENSTER *f, BUFFER *b)
 {
    char file[E_D_LINE_MAX], *tmpstr;
    int i, line = 0, dif;
-   BUFFER *b = e_window_text(f->ed->f[f->ed->mxedt]);
-   if (e_d_refuse_while_running(f))
-      return(0);
    if (e_d_frames_backend())
-      return(e_d_frame_show(f));
+      return(e_d_frame_show(f, b));
    tmpstr = MALLOC(1);
    if(!tmpstr)
       return(e_error(e_msg[ERR_LOWMEM], 0, f->fb));
@@ -6047,6 +6420,105 @@ int e_make_stack(FENSTER *f)
    e_d_goto_source(file, line, f);   /* Enter in the Stack window: the user asked */
    return(0);
 }
+
+/* What a kept Enter on a frame tells when the frame it was typed on is not
+   there any more. */
+#define E_D_FRAME_NO_WINDOW \
+ " The Stack window was closed: the frame was not followed"
+#define E_D_FRAME_CHANGED \
+ " The stack changed while gdb answered: the frame was not followed"
+
+/**
+ * e_d_stack_row_text - The text of window row @row of the Stack window's
+ * text @b, as a key keeps it to know the row again.
+ * @out, @n: where it goes; empty for a row the window does not have.
+ */
+static void e_d_stack_row_text(BUFFER *b, int row, char *out, size_t n)
+{
+ int len;
+
+ if (n == 0)
+  return;
+ len = wpe_row_copy(b, row, 0, out, (int)n - 1);
+ out[len] = '\0';
+}
+
+/**
+ * e_d_stack_window_of - The Stack window of the editor @cn, or NULL when
+ * none is open.
+ */
+static FENSTER *e_d_stack_window_of(ECNT *cn)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_window_pane(cn->f[i]) == WPE_PANE_STACK)
+   return(cn->f[i]);
+ return(NULL);
+}
+
+/**
+ * e_d_stack_apply - Open the Stack window: Debug > Show stack, once the
+ * debugger is ready for it.
+ * @f: the window on top.
+ * Return: what the listing returns.
+ */
+static int e_d_stack_apply(FENSTER *f)
+{
+ e_d_switch_out(0);
+ return(e_d_p_stack(f, 1));
+}
+
+/**
+ * e_d_frame_apply - Follow the frame a kept Enter was typed on.
+ * @f: a window of the editor; @row: the row of the Stack window it was typed
+ * on; @old: that row's text.
+ *
+ * The frame is found again by its row and its text.  A Stack window closed
+ * meanwhile, or a stack that gdb has since listed otherwise, is said and no
+ * other frame is followed.
+ */
+static void e_d_frame_apply(FENSTER *f, int row, const char *old)
+{
+ FENSTER *sw = e_d_stack_window_of(f->ed);
+ char now[E_D_KEY_TEXT_MAX];
+ BUFFER *b;
+
+ if (sw == NULL)
+ {
+  e_d_key_stale_say(f, E_D_FRAME_NO_WINDOW);
+  return;
+ }
+ b = e_window_text(sw);
+ e_d_stack_row_text(b, row, now, sizeof now);
+ if (strcmp(now, old))
+ {
+  e_d_key_stale_say(f, E_D_FRAME_CHANGED);
+  return;
+ }
+ e_buffer_cursor_set(b, row, b->b.x);
+ e_d_frame_follow(sw, b);
+}
+
+/**
+ * e_make_stack - Enter in the Stack window: go to the frame under the cursor.
+ * @f: the Stack window.
+ *
+ * Typed while gdb answers, the frame is kept with its row and its text and
+ * followed when gdb is ready, if the stack still has it there.  While the
+ * program runs the status row says so.
+ * Return: 0, or what the follow returns.
+ */
+int e_make_stack(FENSTER *f)
+{
+   BUFFER *b = e_window_text(f->ed->f[f->ed->mxedt]);
+   char row[E_D_KEY_TEXT_MAX];
+
+   e_d_stack_row_text(b, b->b.y, row, sizeof row);
+   if (e_d_key_typed_watch(E_D_KEY_FRAME, f, b->b.y, row, ""))
+      return(0);
+   return(e_d_frame_follow(f, b));
+}
 /*******************************************************/
 /** resyncing schirm - screen output with breakpoints **/
 
@@ -6080,11 +6552,11 @@ int e_brk_schirm(FENSTER *f)
 /***  reinitialize breakpoints from prj  ***/
 int e_d_reinit_brks(FENSTER * f,char * prj)
 {
-   int line,e,g,q,r;
+   int line,e,g,q,r,n;
    char * p,*name,*prj2;
-/***  remove breakpoints, schirms will be synced later  ***/
+   char **files;
+   int *rows;
 
-   e_remove_breakpoints(f);
    g=strlen(prj);
    prj2=MALLOC(sizeof(char)*(g+1));
    strcpy(prj2,prj);
@@ -6098,14 +6570,10 @@ int e_d_reinit_brks(FENSTER * f,char * prj)
      q=e+1;
      r++;
    } 
-/**** for sure ****/   
-   e_d_nbrpts=0;
-   
-/**** allocate memory for breakpoints ****/   
-   e_d_sbrpts = MALLOC(sizeof(char *) * r);
-   e_d_ybrpts = MALLOC(sizeof(int) * r);
-   e_d_nrbrpts = MALLOC(sizeof(int) * r);
-   e_d_brk_state_reserve(r);
+/**** the project's breakpoints, until the list takes them over ****/
+   files = MALLOC(sizeof(char *) * (r + 1));
+   rows = MALLOC(sizeof(int) * (r + 1));
+   n = 0;
 
    name=prj2;
    for(q=0;q<r;q++)
@@ -6122,27 +6590,17 @@ int e_d_reinit_brks(FENSTER * f,char * prj)
             command of its own: that breakpoint is not taken */
          if(line>0 && e_d_sendable(f, name, E_D_NOT_SENT_FILE)) {
 /**** hopefully we have filename and line number ****/
-
-	   e_d_ybrpts[e_d_nbrpts]=line;
-	   e_d_sbrpts[e_d_nbrpts]=MALLOC(sizeof(char)*(strlen(name)+1));
-	   strcpy(e_d_sbrpts[e_d_nbrpts],name);
-	   e_d_nrbrpts[e_d_nbrpts] = 0;
-	   e_d_brk_state[e_d_nbrpts] = E_D_BRK_PENDING;
-	   e_d_brk_msg[e_d_nbrpts][0] = '\0';
-	   e_d_nbrpts++;
-	   
-/**** needed to keep schirm in sync ****/
-	   
-	   for(g = f->ed->mxedt; g > 0; g--)
-            if(e_window_title_is(f->ed->f[g], name))
-            {  
-              e_brk_schirm(f->ed->f[g]);
-            }
+           files[n]=name;
+           rows[n]=line;
+           n++;
          }
        }
      }
      name+=e+1;
    }
+   e_d_brk_list_replace(f->ed, files, rows, n);
+   FREE(files);
+   FREE(rows);
    FREE(prj2);
    return 0;
 }
@@ -6200,29 +6658,23 @@ static int e_d_brk_is_start_entry(int i)
 }
 
 /**
- * e_d_brk_state_reserve - Give the state and the message of the breakpoint
- * list room for @n entries.
- * @n: the entries the list will hold.
+ * e_d_brk_start_entry - Find the breakpoint the editor set for itself on
+ * the program's start symbol.
  *
- * The state lives beside the list, so every place that makes the list room
- * makes it here too; the new entries are not told to the debugger yet.
+ * A stop that owes that breakpoint its removal finds it here by what it is
+ * (an entry with no file name), never by the position it had when it was
+ * made: a project load or a line change may have moved or dropped entries
+ * in between, and a stale position would delete the user's breakpoint.
+ * Return: the entry's index, or -1 when the list has none.
  */
-static void e_d_brk_state_reserve(int n)
+static int e_d_brk_start_entry(void)
 {
- int old = e_d_nbrpts;
  int i;
 
- if (e_d_brk_state)
-  FREE(e_d_brk_state);
- if (e_d_brk_msg)
-  FREE(e_d_brk_msg);
- e_d_brk_state = MALLOC(sizeof(int) * n);
- e_d_brk_msg = MALLOC(sizeof(*e_d_brk_msg) * n);
- for (i = old; i < n; i++)
- {
-  e_d_brk_state[i] = E_D_BRK_PENDING;
-  e_d_brk_msg[i][0] = '\0';
- }
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (e_d_brk_is_start_entry(i))
+   return(i);
+ return(-1);
 }
 
 /**
@@ -6711,23 +7163,41 @@ int e_breakpoint(FENSTER *f)
  return(e_make_breakpoint(f, 0));
 }
 
-int e_remove_breakpoints(FENSTER *f)
+/**
+ * e_d_brk_margins_clear - Take every breakpoint mark off the margins of the
+ * open windows.
+ * @cn: the editor.
+ *
+ * The list is the caller's to change; the margin must not keep showing a
+ * breakpoint the program no longer stops on.
+ */
+static void e_d_brk_margins_clear(ECNT *cn)
 {
- ECNT *cn = f->ed;
  int i;
 
- if (e_d_start_refused(f) || e_d_refuse_while_running(f))
-  return(0);
- if (e_d_swtch)
-  e_d_brk_disarm_all(cn);
- /* Opening a project clears the list before it reads the project's own, so
-    only a list that had breakpoints is a change the project has to keep. */
- if (e_d_nbrpts > 0)
-  e_d_breakpoints_changed(cn);
  for (i = cn->mxedt; i >= 0; i--)
   if (DTMD_ISTEXT(cn->f[i]->dtmd))
    e_window_screen(cn->f[i])->brp[0] = 0;
- e_d_brk_list_free();
+}
+
+/**
+ * e_remove_breakpoints - Debug > Remove all breakpoints.
+ * @f: the window the key was pressed in.
+ *
+ * Every mark goes at the key, in whatever the debugger is doing: while the
+ * program runs or gdb answers the run goes on and stops on none of them, and
+ * the debugger hears of it as soon as it can take a command.  The only
+ * thing refused is the debugger's own start.  A run the editor began with
+ * its own stop at main still stops there once.
+ */
+int e_remove_breakpoints(FENSTER *f)
+{
+ ECNT *cn = f->ed;
+
+ if (e_d_start_refused(f))
+  return(0);
+ e_d_brk_clear_user(cn);
+ e_d_brk_route(cn);
  e_rep_win_tree(cn);
  return(0);
 }
@@ -6799,8 +7269,11 @@ int e_mk_brk_main(FENSTER *f, int sw)
 {
  if (sw)
  {
-  /* Remove all may already have taken the entry out of the list. */
-  if (sw > e_d_nbrpts || !e_d_brk_is_start_entry(sw-1))
+  /* Remove all may already have taken the entry out of the list, and a
+     project load or a line change may have moved it. */
+  int start = e_d_brk_start_entry();
+
+  if (start < 0)
    return(0);
   if (e_d_run_going())
   {
@@ -6811,10 +7284,10 @@ int e_mk_brk_main(FENSTER *f, int sw)
    return(0);
   if (e_d_ga_backend_of(e_deb_type))
   {
-   e_d_ga_drop_start_entry(sw-1);
+   e_d_ga_drop_start_entry(start);
    return(0);
   }
-  e_d_brk_list_drop(sw-1);   /* an adapter stops at the start by itself */
+  e_d_brk_list_drop(start);   /* an adapter stops at the start by itself */
  }
  else
  {
@@ -6860,32 +7333,27 @@ static int e_d_brk_list_add(const char *file, int line)
  * debugger.
  *
  * The next run then goes past that line with every debugger, and nothing is
- * waited for that was not asked.  While the program runs the removal is
- * kept and handed to the run controller, which tells the debugger as soon
- * as it can take it (e_d_run_breakpoints_changed).
+ * waited for that was not asked.  The mark goes at the key whatever the
+ * debugger is doing: while the program runs, or gdb answers, the removal is
+ * kept and told as soon as the debugger can take a command (e_d_brk_route).
  * Return: 0, or -1 when the debugger could not be told.
  */
 static int e_d_brk_toggle_off(FENSTER *f, int line)
 {
  int i = e_d_brk_index_of(f->datnam, line);
- int on_loop = e_d_ga_at_stop();
+ int tells = e_d_swtch && e_d_brk_route_tells();
  int id;
 
  if (i < 0)
   return(0);                   /* only the margin had it */
- if (e_d_swtch && (e_d_brk_must_wait() || on_loop))
+ if (tells)
   e_d_brk_gone_add(i);
  id = e_d_nrbrpts[i];
  e_d_brk_list_drop(i);
  if (!e_d_swtch)
   return(0);
- if (e_d_brk_must_wait())
- {
-  e_d_run_breakpoints_changed(f->ed);
-  return(0);
- }
- if (on_loop)
-  return(e_d_ga_brk_sync(f->ed));
+ if (tells)
+  return(e_d_brk_route(f->ed));
  return(e_d_brk_disarm(f->ed, f->datnam, line, id));
 }
 
@@ -6894,9 +7362,10 @@ static int e_d_brk_toggle_off(FENSTER *f, int line)
  * file: add it to the list and, while a session runs, to the debugger.
  *
  * The next run stops there with every debugger, the one already running
- * included.  While the program runs the entry is drawn hollow and handed to
- * the run controller, which tells the debugger as soon as it can take it
- * (e_d_run_breakpoints_changed); it turns solid on the debugger's word.
+ * included.  The mark is on the line at the key whatever the debugger is
+ * doing.  While the program runs, or gdb answers, the entry is drawn hollow
+ * and told as soon as the debugger can take a command (e_d_brk_route); it
+ * turns solid on the debugger's word.
  * Return: 0, or -1 when the debugger could not be told.
  */
 static int e_d_brk_toggle_on(FENSTER *f, int line)
@@ -6908,14 +7377,11 @@ static int e_d_brk_toggle_on(FENSTER *f, int line)
  }
  if (!e_d_swtch)
   return(0);
- if (e_d_brk_must_wait())
+ if (e_d_brk_route_tells())
  {
   e_d_brk_gone_revive(e_d_nbrpts - 1);
-  e_d_run_breakpoints_changed(f->ed);
-  return(0);
+  return(e_d_brk_route(f->ed));
  }
- if (e_d_ga_at_stop())
-  return(e_d_ga_brk_sync(f->ed));
  if (e_d_brk_arm(f->ed, e_d_nbrpts - 1) == -1)
   return(-1);
  e_d_brk_say_refusal(f, e_d_nbrpts - 1);
@@ -7092,32 +7558,133 @@ static int e_d_brk_lines_added(BUFFER *b, const char *file, const int *rows,
  * does then; while the debugger answers it is kept and told once the answer
  * is in, never refused and never lost; at a stop it is told at once.  With
  * no session there is nothing to tell: the next start sets the list.
+ * Return: 0, or -1 when the debugger, at a stop, could not be told.
  */
-static void e_d_brk_route(ECNT *cn)
+static int e_d_brk_route(ECNT *cn)
 {
  if (!e_d_swtch || !e_d_brk_changed_while_running())
-  return;
+  return(0);
  if (e_d_brk_must_wait())
  {
   e_d_run_breakpoints_changed(cn);
-  return;
+  return(0);
  }
- if (e_d_ga_answering())
+ if (e_d_ga_answering() || e_d_lists_held())
  {
   e_d_brk_owe_sync();
-  return;
+  return(0);
  }
  if (e_d_ga_at_stop())
- {
-  e_d_ga_brk_sync(cn);
-  return;
- }
+  return(e_d_ga_brk_sync(cn));
  if (e_deb_type == DEB_DAP && e_d_dap_active() && !e_d_run_going())
  {
   e_d_dap_brk_sync_at_stop(cn);
-  return;
+  return(0);
  }
  e_d_brk_owe_sync();
+ return(0);
+}
+
+/**
+ * e_d_brk_route_tells - Is a breakpoint change told to the debugger through
+ * e_d_brk_route, because the debugger cannot take it from the key?
+ *
+ * True while the program runs, while the debugger answers (or the stop it
+ * answered waits to be drawn) and at a stop of the engine's debuggers.  A
+ * debugger the route cannot tell (the old line debuggers, an adapter at a
+ * stop) is sent the change directly, as before.  With this the toggle and
+ * Remove all change the list and the margin at the key in every state, and
+ * owe the debugger the rest.
+ * Return: 1 when the route tells it.
+ */
+static int e_d_brk_route_tells(void)
+{
+ return(e_d_brk_route_holds() || e_d_ga_at_stop());
+}
+
+/**
+ * e_d_brk_route_holds - Can the debugger not take a command now, so that a
+ * change to the breakpoints waits for it?
+ *
+ * True while the program runs, while the debugger answers and until the stop
+ * it answered is drawn.  Remove all keeps the removals of such a time as
+ * records, one per entry, for the route to tell; at a stop it sends the
+ * debugger one command for them all.
+ * Return: 1 when a change waits.
+ */
+static int e_d_brk_route_holds(void)
+{
+ return(e_d_brk_must_wait() || e_d_ga_answering() || e_d_lists_held());
+}
+
+/**
+ * e_d_brk_clear_user - Take the user's breakpoints out of the list.
+ * @cn: the editor.
+ *
+ * The editor's own start breakpoint stays: a stop that is still to take it
+ * out finds it by what it is (e_d_brk_start_entry).  While the program runs
+ * or the debugger answers, each removal is kept for the debugger as the line
+ * edits keep theirs, so it stops on none of them; the caller then tells it
+ * once (e_d_brk_route).  At a stop, or with no session, the debugger is
+ * told to drop them all and the list is emptied, as Remove all does.
+ */
+static void e_d_brk_clear_user(ECNT *cn)
+{
+ int i;
+
+ /* A list that had breakpoints is a change the open project has to keep. */
+ if (e_d_nbrpts > 0)
+  e_d_breakpoints_changed(cn);
+ e_d_brk_margins_clear(cn);
+ if (e_d_swtch && e_d_brk_route_holds())
+ {
+  for (i = e_d_nbrpts - 1; i >= 0; i--)
+  {
+   if (e_d_brk_is_start_entry(i))
+    continue;
+   e_d_brk_gone_add(i);
+   e_d_brk_list_drop(i);
+  }
+  return;
+ }
+ if (e_d_swtch)
+  e_d_brk_disarm_all(cn);
+ e_d_brk_list_free();
+}
+
+/**
+ * e_d_brk_list_replace - A project was opened: its breakpoints take the
+ * place of the user's.
+ * @cn: the editor; @files, @rows: the project's breakpoints (@n of them,
+ * @rows are 1-based lines); the names are copied.
+ *
+ * The project's marks are in the margins when its window opens, and the
+ * debugger is told as soon as it can take it, whatever it is doing: a
+ * running program stops on the project's lines and on none of the old ones,
+ * and a debugger that is answering hears of them once it has.  An entry the
+ * user already had and the project keeps is left as it was.
+ */
+static void e_d_brk_list_replace(ECNT *cn, char **files, int *rows, int n)
+{
+ int k, g, i;
+
+ e_d_brk_clear_user(cn);
+ for (k = 0; k < n; k++)
+ {
+  i = e_d_brk_list_add(files[k], rows[k]);
+  if (i < 0)
+  {
+   if (cn->mxedt > 0)
+    e_error(e_msg[ERR_LOWMEM], 0, cn->f[cn->mxedt]->fb);
+   continue;
+  }
+  if (e_d_swtch)
+   e_d_brk_gone_revive(i);
+  for (g = cn->mxedt; g > 0; g--)
+   if (e_window_title_is(cn->f[g], files[k]))
+    e_brk_schirm(cn->f[g]);
+ }
+ e_d_brk_route(cn);
 }
 
 /**
@@ -7159,9 +7726,10 @@ void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
 
  if (b == NULL || b->f == NULL || e_window_file_name(b->f) == NULL)
   return;
+ file = e_window_file_name(b->f);
+ e_d_keys_lines_moved(&e_d_kept, NULL, file, y + n_del, n_ins - n_del);
  if (e_d_nbrpts == 0 && n_added == 0)
   return;
- file = e_window_file_name(b->f);
  changed = e_d_lines_kept_in_place(n_del, n_ins);
  touched = e_d_brk_lines_dropped(file, y + changed, y + n_del, rows_removed,
                                  n_removed);
@@ -7179,9 +7747,7 @@ void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
  * @f: the window; @s: its screen, whose margin marks the breakpoints.
  * Return: 1 when done, 0 when the line cannot be sent, -1 on failure.
  *
- * The one place a Toggle Breakpoint is carried out, for the key as typed and
- * for the key kept while gdb answered (it is then done on the row it was
- * typed on, wherever the cursor is by then).
+ * The one place a Toggle Breakpoint is carried out.
  */
 static int e_d_brk_flip_row(FENSTER *f, SCHIRM *s, int row)
 {
@@ -7213,24 +7779,15 @@ static int e_d_brk_flip_row(FENSTER *f, SCHIRM *s, int row)
 }
 
 /**
- * e_d_brk_typed_while_answering - Ctrl-G B was typed while gdb answers.
- * @f: the window it was typed in; @sw: 0 for the user's toggle.
- * Return: 1 when the key was kept to run once gdb is ready (or refused),
- * 0 when gdb is not answering.
+ * e_make_breakpoint - Debug > Toggle breakpoint.
+ * @f: the window the key was pressed in; @sw: 0 for the user's toggle.
  *
- * The toggle is kept with the line it was typed on, in order with the other
- * kept debugger keys, so a breakpoint set or taken off just as the program
- * stops is never lost.
+ * The mark changes on the cursor's line at the key, in every state after
+ * the debugger's start: while gdb answers or the program runs it is hollow
+ * until the debugger confirms it, and the debugger is told as soon as it
+ * can take a command.  A Run typed after the key stops on the new line.
+ * Return: 1 when done, 0 when nothing was done, -1 on failure.
  */
-static int e_d_brk_typed_while_answering(FENSTER *f, int sw)
-{
- ECNT *cn = f->ed;
-
- if (sw)
-  return(e_d_ga_refused(f));
- return(e_d_act_deferred(E_D_ACT_TOGGLE, f, e_window_text(cn->f[cn->mxedt])->b.y + 1));
-}
-
 int e_make_breakpoint(FENSTER *f, int sw)
 {
  ECNT *cn = f->ed;
@@ -7239,8 +7796,6 @@ int e_make_breakpoint(FENSTER *f, int sw)
  int done;
 
  if (e_d_start_refused(f))
-  return(0);
- if (!e_d_ga_sync_runs() && e_d_brk_typed_while_answering(f, sw))
   return(0);
  if (!sw)
  {
@@ -12149,7 +12704,9 @@ static void e_d_after_build(FENSTER *f, int result, void *data)
  if (result || !cmd)
   return;
  e_d_build_done = 1;
+ e_d_key_applying = 1;      /* the key was asked what it gets when pressed */
  cmd(f->ed->f[f->ed->mxedt], e_d_resume_arg);
+ e_d_key_applying = 0;
  e_d_build_done = 0;
 }
 
@@ -12418,15 +12975,12 @@ static void e_d_running_refusal_forget(void)
  * debugger reads the command only at the next stop, so it would be answered
  * out of turn and the session would lose its place.  The status row says
  * what to do instead:
- * type the program's input, or end the session with Debug > Quit.  While
- * gdb answers at a stop the command is refused the same way, with the
- * waiting line (e_d_ga_refused).
+ * type the program's input, or end the session with Debug > Quit.  A key
+ * typed while gdb answers never gets here: its door keeps it.
  * Return: 1 when the command must not run.
  */
 static int e_d_refuse_while_running(FENSTER *f)
 {
- if (e_d_ga_refused(f))
-  return(1);
  if (!e_d_async_pending)
   return(0);
  e_d_running_refusal_say(f);
@@ -12926,10 +13480,16 @@ static void e_d_start_check_deadline(void)
  * debugger's prompt arrives, where no such refresh follows, so the first
  * stop (pdb's breakpoint, for one) would stay painted off screen, unmarked,
  * until the next key.  The asynchronous gdb stop ends with the same refresh.
+ *
+ * The key was asked what it gets when it was pressed: it is run now, not
+ * put behind the keys typed while the session started (they wait for the
+ * stop it makes).
  */
 static void e_d_start_run_pressed(e_d_resume_fn cmd, FENSTER *f, int arg)
 {
+ e_d_key_applying = 1;
  cmd(f, arg);
+ e_d_key_applying = 0;
  e_refresh();
 }
 
@@ -14962,7 +15522,7 @@ int e_deb_run(FENSTER *f)
  const char *args;
  int ret, prsw = 0, main_brk = 0;
 
- if (e_d_act_deferred(E_D_ACT_RUN, f, 0))
+ if (e_d_key_typed(E_D_KEY_RUN, f, 0))
   return(0);
  if (e_d_refuse_while_running(f))
   return(0);
@@ -17821,9 +18381,8 @@ static void e_d_dap_frame_select(int index)
 
 /**
  * e_d_frame_follow_refused - Enter on a row of the Stack window under gdb,
- * pdb, jdb or a68g when the debugger cannot be asked now: while it answers,
- * the waiting line says which answer the editor waits for, as for every
- * other debugger key; while a session starts, the start's line.
+ * pdb, jdb or a68g when the debugger cannot be asked now: while a session
+ * starts, the start's line.  (While it answers the key is kept by its door.)
  * @f: the Stack window.
  *
  * Nothing is sent: a frame move sent now would be answered out of turn.
@@ -17831,8 +18390,7 @@ static void e_d_dap_frame_select(int index)
  */
 static int e_d_frame_follow_refused(FENSTER *f)
 {
- if (!e_d_ga_refused(f))
-  e_d_start_refused(f);
+ e_d_start_refused(f);
  return(0);
 }
 
@@ -17910,15 +18468,14 @@ static int e_d_frame_line(const e_d_frame *fr)
 /**
  * e_d_frame_show - Enter in the Stack window: go to the frame under the
  * cursor.
- * @f: the Stack window.
+ * @f: a window of the editor; @b: the Stack window's text.
  *
  * The frame becomes the selected one, the watches show its variables, and
  * the source window shows its line with the stop marker, as under gdb.
  * Return: 0, 1 when the cursor is on no frame, -1 when the debugger ended.
  */
-static int e_d_frame_show(FENSTER *f)
+static int e_d_frame_show(FENSTER *f, BUFFER *b)
 {
- BUFFER *b = e_window_text(f->ed->f[f->ed->mxedt]);
  int index = e_d_stack_listed_frame(b);
  e_d_frame fr;
 
@@ -18162,9 +18719,9 @@ int e_d_step_next(FENSTER *f, int sw)
 {
  int ret, main_brk = 0;
 
- if (sw && e_d_act_deferred(E_D_ACT_NEXT, f, 0))
+ if (sw && e_d_key_typed(E_D_KEY_NEXT, f, 0))
   return(0);
- if (!sw && e_d_act_deferred(E_D_ACT_STEP, f, 0))
+ if (!sw && e_d_key_typed(E_D_KEY_STEP, f, 0))
   return(0);
  if (e_d_refuse_while_running(f))
   return(0);
@@ -18880,9 +19437,10 @@ static void e_d_dap_clear_every_file(ECNT *cn)
  *
  * After Remove all breakpoints the next run goes to the end of the program
  * whichever debugger runs it.  The line debuggers are told at a stop on the
- * fd loop, in the way each takes it (e_d_ga_remove_all); Remove all is
- * refused while they run or answer.  A debug adapter is given an empty
- * list for each file.
+ * fd loop, in the way each takes it (e_d_ga_remove_all); while they run or
+ * answer the removals are kept for the route instead
+ * (e_d_brk_clear_user).  A debug adapter is given an empty list for each
+ * file.
  */
 static void e_d_brk_disarm_all(ECNT *cn)
 {
@@ -19182,6 +19740,8 @@ static int e_d_goto_run(FENSTER *f, int flag, int line)
  */
 static int e_d_goto_cursor_line(FENSTER *f, int line)
 {
+ if (e_d_key_typed(E_D_KEY_GOTO, f, line))
+  return(0);
  return(e_d_goto_run(f, E_D_GOTO_CURSOR, line));
 }
 
@@ -19202,9 +19762,9 @@ int e_d_goto_func(FENSTER *f, int flag)
  FENSTER *top = cn->f[cn->mxedt];
 
  if (flag == E_D_GOTO_CURSOR &&
-     e_d_act_deferred(E_D_ACT_GOTO, top, e_window_text(top)->b.y + 1))
+     e_d_key_typed(E_D_KEY_GOTO, top, e_window_text(top)->b.y + 1))
   return(0);
- if (flag == E_D_GOTO_FINISH && e_d_act_deferred(E_D_ACT_FINISH, top, 0))
+ if (flag == E_D_GOTO_FINISH && e_d_key_typed(E_D_KEY_FINISH, top, 0))
   return(0);
  if (flag == E_D_GOTO_CURSOR && !e_d_file_sendable(top))
   return(0);
@@ -19592,7 +20152,6 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 #define E_D_GDB_CONTINUE    "c\n"
 #define E_D_GDB_UP_FMT      "up %d"
 #define E_D_GDB_DOWN_FMT    "down %d"
-#define E_D_GA_ACT_MAX      8      /* debugger keys kept while gdb answers */
 #define E_D_GA_MARKER_MAX   E_D_REQ_MARKER_MAX   /* a marker with its number */
 #define E_D_GA_MARKER_FMT   "%s-%d"   /* the marker, numbered */
 /* How many characters of gdb's report words are compared, as the stop
@@ -19602,16 +20161,6 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 #define E_D_GDB_SIGNAL_LEAD   23
 #define E_D_GDB_BREAK_LEAD    10
 #define E_D_GDB_NOSTACK_LEAD  9
-
-/* A debugger key kept while gdb answers: its kind, and for Go to cursor
-   the file and line it was pressed on. */
-typedef struct
-{
- int kind;
- int line;
- char file[WPE_PATH_SIZE];
- char dirct[WPE_PATH_SIZE];
-} E_D_ACT;
 
 typedef struct e_d_ga_ctx E_D_GA_CTX;     /* what a chain's steps learn */
 typedef struct e_d_ga_go E_D_GA_GO;       /* what a start or resume does */
@@ -19747,8 +20296,6 @@ static struct
  int set_up_owed;            /* the start's set-up was given up on: the next
                                 debugger command sets gdb up again */
  ECNT *cn;
- E_D_ACT act[E_D_GA_ACT_MAX];
- int nact;
  int brk_owed;               /* a line change moved breakpoints while the
                                 debugger answered: tell it once it is done */
  int act_timer;
@@ -20036,6 +20583,47 @@ static void e_d_ga_arm_timer(int which, long ms, void *io)
   e_d_ga.timer[which] = E_D_GA_NO_TIMER;
 }
 
+#define E_D_KEYS_TAIL_MAX 96   /* "; kept: " with a key's name and a count */
+
+#define E_D_WAIT_CMD_MIN  3    /* the least of the command a cut line keeps */
+
+/**
+ * e_d_waiting_compose - The waiting line of @name for @cmd, ending with the
+ * keys that wait for the answer.
+ * @line, @n: where it goes; @name: the debugger; @cmd: what it was asked;
+ * @secs: the seconds so far.
+ *
+ * The user sees which keys will run when the debugger is ready, newest
+ * named.  The line is one row: when the tail does not fit beside the whole
+ * command, the command is cut (and marked) so the words that say what is
+ * waited for and how to leave stay in view.
+ */
+static void e_d_waiting_compose(char *line, size_t n, const char *name,
+                                const char *cmd, long secs)
+{
+ char tail[E_D_KEYS_TAIL_MAX];
+ char cut[E_D_GA_LINE_MAX];
+ WpeFmtText text;
+ size_t width = (size_t)e_status_room();
+ size_t over, keep;
+
+ e_d_keys_tail(&e_d_kept, tail, sizeof tail);
+ if (wpe_fmt_whole(line, n, E_D_GA_WAIT_FMT, name, cmd, secs) != WPE_FMT_OK)
+  return;
+ over = strlen(line) + strlen(tail);
+ if (tail[0] && over > width && strlen(cmd) > E_D_WAIT_CMD_MIN)
+ {
+  keep = strlen(cmd) - (over - width);
+  if (over - width >= strlen(cmd) || keep < E_D_WAIT_CMD_MIN)
+   keep = E_D_WAIT_CMD_MIN;
+  wpe_fmt_shown(cut, keep + 1, "%s", cmd);
+  if (wpe_fmt_whole(line, n, E_D_GA_WAIT_FMT, name, cut, secs) != WPE_FMT_OK)
+   return;
+ }
+ wpe_fmt_resume_shown(&text, line, n);
+ wpe_fmt_add(&text, "%s", tail);
+}
+
 /**
  * e_d_ga_waiting_line - "waiting for gdb to answer `where` ... 3s (Esc
  * cancels)": what the editor waits for, for how long, and how to stop it.
@@ -20044,7 +20632,7 @@ static void e_d_ga_arm_timer(int which, long ms, void *io)
 static void e_d_ga_waiting_line(char *line, size_t n, const char *cmd,
                                 long secs)
 {
- snprintf(line, n, E_D_GA_WAIT_FMT, e_d_ga.io.name, cmd, secs);
+ e_d_waiting_compose(line, n, e_d_ga.io.name, cmd, secs);
 }
 
 /**
@@ -20058,8 +20646,8 @@ static void e_d_ga_waiting(const char *cmd, long secs, void *io)
  char line[E_D_GA_LINE_MAX];
 
  (void)io;
- if (e_d_ga.running_said)
-  return;
+ if (e_d_ga.running_said || e_status_holds())
+  return;                  /* a sentence waits for its key: not wiped */
  if (e_d_wait_line_keep(&e_d_ga.kept, cmd, secs, e_d_ga_waiting_show_kept))
   return;                  /* a box or a command has the screen */
  e_d_ga_waiting_line(line, sizeof line, cmd, secs);
@@ -20113,6 +20701,7 @@ static void e_d_ga_notice(const char *msg, void *io)
  wpe_ui_trace("debugger said %s", msg);     /* the whole sentence: the row crops it */
  e_d_wait_line_forget(&e_d_ga.kept);
  snprintf(line, sizeof line, " %s", msg);
+ e_d_keys_append_unsaid(line, sizeof line);
  if (e_status_keep_until_free(line))
   return;                  /* drawn when the screen is the editor's */
  e_status_say_until_key(e_d_ga_window(), line);
@@ -20404,7 +20993,7 @@ static void e_d_ga_begin(ECNT *cn)
   e_d_ga.timer[i] = E_D_GA_NO_TIMER;
  e_d_ga.act_timer = E_D_GA_NO_TIMER;
  e_d_ga.chain = E_D_GA_NONE;
- e_d_ga.nact = 0;
+ e_d_keys_reset(&e_d_kept);
  e_d_ga.brk_owed = 0;
  e_d_ga.owed = 0;
  e_d_gs_settle_forget();
@@ -20415,19 +21004,82 @@ static void e_d_ga_begin(ECNT *cn)
  e_d_ga.live = 1;
 }
 
+/* The names of the keys dropped whose sentence is not said yet: the
+   give-up line of a cancel carries them, any other drop says them itself. */
+static char e_d_keys_unsaid[E_D_GA_LINE_MAX];
+
 /**
- * e_d_ga_actions_drop - Forget the debugger keys kept while gdb answered.
- *
- * After a cancel or at the end of the session they have nothing left to
- * act on.
+ * e_d_keys_append_unsaid - End the give-up line @line (room @n) with the
+ * keys that were dropped, so one sentence says what was given up and what
+ * did not run.
  */
-static void e_d_ga_actions_drop(void)
+static void e_d_keys_append_unsaid(char *line, size_t n)
 {
- e_d_ga.nact = 0;
- if (e_d_ga.act_timer == E_D_GA_NO_TIMER)
+ WpeFmtText text;
+
+ if (!e_d_keys_unsaid[0])
   return;
- wpe_timer_del(e_d_ga.act_timer);
- e_d_ga.act_timer = E_D_GA_NO_TIMER;
+ wpe_fmt_resume_shown(&text, line, n);
+ wpe_fmt_add(&text, "%s%s", E_D_KEYS_NOT_APPLIED_LEAD, e_d_keys_unsaid);
+ e_d_keys_unsaid[0] = '\0';
+}
+
+/**
+ * e_d_keys_say_unsaid - Say the keys that were dropped and are not named
+ * yet, until the next key.
+ *
+ * The user reads which keys did not run, so the next one is typed knowing
+ * the program was not stepped or run on by them.
+ */
+static void e_d_keys_say_unsaid(void)
+{
+ char line[E_D_GA_LINE_MAX + sizeof(E_D_KEYS_NOT_APPLIED_SAID)];
+ FENSTER *f;
+
+ if (!e_d_keys_unsaid[0])
+  return;
+ WPE_FMT_SHOWN(line, "%s%s", E_D_KEYS_NOT_APPLIED_SAID, e_d_keys_unsaid);
+ e_d_keys_unsaid[0] = '\0';
+ wpe_ui_trace("debugger said%s", line);
+ f = e_d_ga_window();
+ if (f && f->fb)
+  e_status_say_until_key(f, line);
+}
+
+/**
+ * e_d_keys_drop_say - Forget the debugger keys kept while gdb answered, and
+ * say which they were.
+ * @why: the user cancelled, a chain failed, or the session ended.
+ *
+ * No kept key is dropped in silence.  A cancel leaves the names for the line
+ * that says the answer was given up (e_d_ga_notice); the other two say them
+ * at once.  A change to the breakpoints is no key: the list and the margin
+ * already hold it, so what gdb is owed of it stays owed (brk_owed) and is
+ * paid from the loop, whatever happened to the answer.
+ *
+ * An empty queue drops nothing and leaves the names an earlier drop (Esc)
+ * kept for the give-up line, which a later drop at the end of a chain would
+ * otherwise blank.  Every ordering of the Esc and the chain's end that a row
+ * can make says the names before that later drop, so no row fails without the
+ * guard; it holds the order for the paths a row cannot reach.
+ */
+static void e_d_keys_drop_say(E_D_KEYS_DROP_WHY why)
+{
+ if (e_d_ga.act_timer != E_D_GA_NO_TIMER)
+ {
+  wpe_timer_del(e_d_ga.act_timer);
+  e_d_ga.act_timer = E_D_GA_NO_TIMER;
+ }
+ /* An empty queue drops nothing and must not blank the names an earlier
+    drop (Esc) left to be said. */
+ if (e_d_keys_count(&e_d_kept) > 0 &&
+     e_d_keys_drop(&e_d_kept, e_d_keys_unsaid, sizeof e_d_keys_unsaid) > 0 &&
+     why != E_D_KEYS_DROP_CANCEL)
+  e_d_keys_say_unsaid();
+ /* A project's watches waiting for the answer are not dropped with the
+    keys: the answer is over, so they are put in place from the loop. */
+ if (e_d_watch_load_waits() || e_d_ga.brk_owed)
+  e_d_act_schedule();
 }
 
 /**
@@ -20444,7 +21096,7 @@ static void e_d_ga_forget(void)
  if (!e_d_ga.live)
   return;
  e_d_ga.live = 0;
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_END);
  e_d_ga.brk_owed = 0;
  e_d_req_cancel(&e_d_ga.rq, &e_d_ga.io, E_D_REQ_GONE);
  e_d_ga_unwatch_answer();
@@ -20562,7 +21214,7 @@ static void e_d_ga_refusal_line(char *line, size_t n)
  * program runs for the user, and the key is refused as while it runs.
  * Return: 1 when the command must not run.
  */
-static int e_d_ga_refused(FENSTER *f)
+static int e_d_key_refuse(FENSTER *f)
 {
  char line[E_D_GA_LINE_MAX + E_D_REQ_MSG_MAX];
 
@@ -20634,8 +21286,9 @@ void e_d_answer_cancel(void)
  }
  if (!e_d_ga.live)
   return;
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_CANCEL);
  e_d_req_cancel(&e_d_ga.rq, &e_d_ga.io, E_D_REQ_CANCELLED);
+ e_d_keys_say_unsaid();       /* the give-up line carried them, or not */
  if (!was_resync)
   e_d_ga_note_given_up();
  e_d_ga_after_engine();
@@ -20722,7 +21375,7 @@ static struct
 static void e_d_dr_waiting_line(char *line, size_t n, const char *cmd,
                                 long secs)
 {
- snprintf(line, n, E_D_GA_WAIT_FMT, g_dap_adapter_name, cmd, secs);
+ e_d_waiting_compose(line, n, g_dap_adapter_name, cmd, secs);
 }
 
 /**
@@ -20734,6 +21387,8 @@ static void e_d_dr_waiting(const char *cmd, long secs, void *io)
  char line[E_D_GA_LINE_MAX];
 
  (void)io;
+ if (e_status_holds())
+  return;                  /* a sentence waits for its key: not wiped */
  e_d_dr_waiting_line(line, sizeof line, cmd, secs);
  e_status_say(e_d_ga_window(), line);
  e_d_ga.waiting_painted = 1;
@@ -20811,6 +21466,11 @@ static void e_d_dr_begin(void)
  e_d_dr.forgetting = 0;
  e_d_dr.watched = 0;
  e_d_dr.fd = E_D_DR_NO_FD;
+ /* The kept keys' timer is the line debuggers' too: its first value is "no
+    timer", not the 0 of memory nobody set, which scheduled nothing. */
+ e_d_ga.act_timer = E_D_GA_NO_TIMER;
+ e_d_keys_reset(&e_d_kept);
+ e_d_ga.brk_owed = 0;
  e_dap_requests_init(g_dap, &e_d_dr.io, getenv(E_D_REQ_TIMEOUT_ENV));
 }
 
@@ -20894,8 +21554,12 @@ static void e_d_dr_after_engine(void)
   return;
  }
  e_d_dr_show_breakpoint_answers();
- if (!e_dap_answers_owed(g_dap))
-  e_d_dr_unwatch();
+ if (e_dap_answers_owed(g_dap))
+  return;
+ e_d_dr_unwatch();
+ /* The adapter owes nothing more: the keys kept behind its answer, and the
+    breakpoints owed to it, go on (a resume sends no breakpoints itself). */
+ e_d_act_schedule();
 }
 
 /**
@@ -20972,12 +21636,13 @@ static void e_d_dr_cancel(void)
  char msg[E_D_REQ_MSG_MAX];
  const char *cmd = e_dap_request_waited(g_dap, NULL);
 
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_CANCEL);
  if (cmd)
  {
   snprintf(msg, sizeof msg, E_D_REQ_CANCEL_FMT, g_dap_adapter_name, cmd);
   e_d_ga_notice(msg, NULL);
  }
+ e_d_keys_say_unsaid();       /* the give-up line carried them, or not */
  e_dap_requests_cancel(g_dap, E_D_REQ_CANCELLED);
  e_d_dr_after_engine();
 }
@@ -20991,7 +21656,7 @@ static void e_d_dr_forget(void)
  int i;
 
  e_d_dr.forgetting = 1;
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_END);
  if (g_dap)
   e_dap_requests_cancel(g_dap, E_D_REQ_GONE);
  e_d_dr_unwatch();
@@ -21163,7 +21828,7 @@ static int e_d_dc_watch_cmd(char *cmd, size_t n, void *ctx)
  if (st->stop && !e_d_dap_stop_has_place())
   return(0);
  if (st->watch >= st->nvalues || st->watch >= e_d_nwtchs)
-  return(0);           /* a project reload took watches away meanwhile */
+  return(0);           /* the list is held while this runs: a guard only */
  return(e_dap_stage_evaluate(g_dap, e_d_swtchs[st->watch], cmd, n));
 }
 
@@ -21245,7 +21910,7 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
  }
  if (!end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_dc_free(st);
   e_d_dap_stop_tail(cn, 0);
   return;
@@ -21257,7 +21922,7 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
  /* Too many paints wait: the stop is not drawn, and the keys kept for
     it are dropped as for a stop that was given up on. */
  e_d_stop_forget(E_D_STOP_KEPT_DAP);
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
  e_d_dc_free(st);
 }
 
@@ -21328,7 +21993,7 @@ static void e_d_dc_watches_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_dr_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_dc_free(st);
   return;
  }
@@ -21761,28 +22426,14 @@ static void e_d_act_on_timer(void *data);   /* (below) */
  */
 static void e_d_act_schedule(void)
 {
- if (e_d_ga.nact == 0 && !e_d_ga.brk_owed)
+ if (e_d_keys_count(&e_d_kept) == 0 && !e_d_ga.brk_owed &&
+     !e_d_watch_load_waits())
   return;
  if (e_d_ga.act_timer != E_D_GA_NO_TIMER)
   return;
  e_d_ga.act_timer = wpe_timer_add(0, 0, e_d_act_on_timer, NULL);
  if (e_d_ga.act_timer <= 0)
   e_d_ga.act_timer = E_D_GA_NO_TIMER;
-}
-
-/**
- * e_d_act_push - Keep a debugger key typed while gdb answers.
- * @kind: E_D_ACT_*; @f: the window it was pressed in; @line: Go to cursor's
- * line there.
- */
-static void e_d_act_push(int kind, FENSTER *f, int line)
-{
- E_D_ACT *a = &e_d_ga.act[e_d_ga.nact++];
-
- a->kind = kind;
- a->line = line;
- snprintf(a->file, sizeof a->file, "%s", f->datnam ? f->datnam : "");
- snprintf(a->dirct, sizeof a->dirct, "%s", f->dirct ? f->dirct : "");
 }
 
 /**
@@ -21815,115 +22466,203 @@ static int e_d_brk_pay_sync(void)
 }
 
 /**
- * e_d_act_pop - Take the oldest kept key off the list.
- * @a: receives it.
+ * e_d_keys_state - What the debugger is doing, as the keys' table reads it.
+ *
+ * The one reader of the engine's flags for a key.  A stop whose drawing
+ * waits (behind a box) counts as an answer in flight: the keys typed then
+ * wait for the stop to be drawn, as they wait for gdb.
  */
-static void e_d_act_pop(E_D_ACT *a)
+static E_D_KEYS_STATE e_d_keys_state(void)
 {
- int i;
-
- *a = e_d_ga.act[0];
- for (i = 1; i < e_d_ga.nact; i++)
-  e_d_ga.act[i - 1] = e_d_ga.act[i];
- e_d_ga.nact--;
+ if (e_d_ga_answering())
+ {
+  if (e_d_ga.rq.resync)
+   return(E_D_KEYS_RESYNC);
+  if (e_d_ga.rq.stranded)
+   return(E_D_KEYS_STRANDED);
+  if (e_d_ga.chain == E_D_GA_SYNC)
+   return(E_D_KEYS_SYNC);
+  return(E_D_KEYS_ANSWERING);
+ }
+ if (e_d_lists_held())
+  return(E_D_KEYS_ANSWERING);
+ if (e_d_brk_must_wait())
+  return(E_D_KEYS_RUNNING);
+ return(E_D_KEYS_READY);
 }
 
 /**
- * e_d_act_deferred - Keep a step, a run, Finish, Go to cursor or Toggle
- * breakpoint typed while gdb answers at a stop, to run once it is done.
- * @kind: E_D_ACT_*; @f: the window the key was pressed in; @line: Go to
- * cursor's or the toggled line.
+ * e_d_key_said - Say what a key that was not applied was told.
+ * @f: the window the key was pressed in.
+ *
+ * A kept key shows nothing new but the waiting line's tail, repainted at
+ * once when that line is on the status row.
+ */
+static void e_d_key_kept_say(FENSTER *f)
+{
+ char line[E_D_GA_LINE_MAX + E_D_REQ_MSG_MAX];
+
+ if (!e_d_ga.waiting_painted || e_d_ga.running_said)
+  return;
+ e_d_ga_refusal_line(line, sizeof line);
+ if (!line[1])
+  return;
+ e_status_say(f, line);
+}
+
+/**
+ * e_d_key_not_kept_say - The queue is full: say that this key was not kept.
+ * @f: the window; @kind: the key.
+ */
+static void e_d_key_not_kept_say(FENSTER *f, E_D_KEY_KIND kind)
+{
+ char line[E_D_GA_LINE_MAX];
+
+ e_d_keys_full_line(line, sizeof line, e_d_input_name(), kind);
+ wpe_ui_trace("debugger said%s", line);
+ e_status_say_until_key(f, line);
+}
+
+/**
+ * e_d_key_door - The door of a debugger key: what it gets now (asked through
+ * e_d_key_typed, and e_d_key_typed_watch for the watch keys).
+ * @kind: the key; @f: the window it was pressed in; @line: Go to cursor's
+ * line there; @pos, @old, @text: a watch key's place and expressions.
  *
  * F8 F8 typed while the watches of a stop are read steps twice, in order,
- * as the user meant.  While gdb is told of a breakpoint change the program
- * runs for the user, and the key is refused as while it runs, never kept.
- * A ninth key, one typed while gdb still answers a command given up on, or
- * one typed while the debugger is left at a prompt nobody speaks (it would
- * never run), is refused with the line that says so.
- * Return: 1 when the key was kept or refused here.
+ * as the user meant.  The breakpoints the user changed meanwhile, or whose
+ * answer was given up with Esc, are told to the debugger first: a key that
+ * would run the program on never runs it on a list gdb has not heard, so
+ * the key waits for that sync as for any other answer.  While gdb is told
+ * of a breakpoint change the program runs for the user, and a key typed
+ * then is refused as while it runs, never kept.  A ninth key says it was not
+ * kept, and a key typed while gdb still answers a command given up on, or
+ * while the debugger is left at a prompt nobody speaks (it would never run),
+ * is refused with the line that says so.
+ * Return: 1 when the key was kept or refused here, 0 when the caller applies
+ * it now.
  */
-static int e_d_act_deferred(int kind, FENSTER *f, int line)
+static int e_d_key_door(E_D_KEY_KIND kind, FENSTER *f, int line,
+                        int pos, const char *old, const char *text)
 {
- if (!e_d_ga_answering())
+ E_D_KEY_VERDICT verdict;
+ E_D_KEYS_STATE state;
+
+ if (e_d_key_applying)
+  return(0);             /* the kept key itself, run in its turn */
+ state = e_d_keys_state();
+ if (state == E_D_KEYS_READY || state == E_D_KEYS_RUNNING)
+ {
+  e_d_brk_pay_sync();
+  state = e_d_keys_state();
+ }
+ verdict = e_d_keys_decide(&e_d_kept, kind, state);
+ if (verdict == E_D_KEY_NOW)
   return(0);
- if (e_d_ga.chain == E_D_GA_SYNC || e_d_ga.rq.resync || e_d_ga.rq.stranded ||
-     e_d_ga.nact >= E_D_GA_ACT_MAX)
-  return(e_d_ga_refused(f));
- e_d_act_push(kind, f, line);
+ if (verdict == E_D_KEY_AS_RUNNING)
+ {
+  if (state == E_D_KEYS_SYNC)
+   e_d_ga.running_said = 1;
+  e_d_running_refusal_say(f);
+  return(1);
+ }
+ if (verdict == E_D_KEY_BUSY)
+  return(e_d_key_refuse(f));
+ if (verdict == E_D_KEY_FULL)
+ {
+  e_d_key_not_kept_say(f, kind);
+  return(1);
+ }
+ if (e_d_key_class(kind) == E_D_KEY_CLASS_EDIT || kind == E_D_KEY_FRAME)
+  e_d_keys_push_watch(&e_d_kept, kind, pos, old, text);
+ else
+  e_d_keys_push(&e_d_kept, kind, f->datnam, f->dirct, line);
+ e_d_key_kept_say(f);
  return(1);
+}
+
+static int e_d_key_typed(E_D_KEY_KIND kind, FENSTER *f, int line)
+{
+ return(e_d_key_door(kind, f, line, 0, "", ""));
+}
+
+/**
+ * e_d_key_typed_watch - The door of a watch key: what it gets now.
+ * @kind: the key; @f: the window it was pressed in; @pos: the place in the
+ * list it was typed on; @old: the expression the place held; @text: the one
+ * typed for it.
+ *
+ * The watch list is read by position while gdb answers a stop, so a change
+ * to it waits for the answer, kept with the place and the expression it was
+ * typed on (it is found again by them when it runs).  While the program runs
+ * or gdb is told of a breakpoint change nothing reads the list, and the key
+ * is applied at once.
+ * Return: 1 when the key was kept or refused here, 0 when the caller applies
+ * it now.
+ */
+static int e_d_key_typed_watch(E_D_KEY_KIND kind, FENSTER *f, int pos,
+                               const char *old, const char *text)
+{
+ return(e_d_key_door(kind, f, 0, pos, old, text));
 }
 
 /**
  * e_d_act_goto - Go to cursor, kept while gdb answered, on its own line.
- * @f: the window on top; @a: the kept key.
+ * @f: the window on top; @k: the kept key.
  */
-static int e_d_act_goto(FENSTER *f, const E_D_ACT *a)
+static int e_d_act_goto(FENSTER *f, const E_D_KEY *k)
 {
- snprintf(e_d_goto_target.file, sizeof e_d_goto_target.file, "%s", a->file);
+ snprintf(e_d_goto_target.file, sizeof e_d_goto_target.file, "%s", k->file);
  snprintf(e_d_goto_target.dirct, sizeof e_d_goto_target.dirct, "%s",
-          a->dirct);
- return(e_d_goto_run(f, E_D_GOTO_CURSOR, a->line));
-}
-
-/**
- * e_d_act_window_of - The open window of the file a kept key was typed in.
- * @a: the kept key.
- * Return: the window, or NULL when it was closed meanwhile.
- */
-static FENSTER *e_d_act_window_of(const E_D_ACT *a)
-{
- ECNT *cn = e_d_ga.cn ? e_d_ga.cn : WpeEditor;
- int i;
-
- for (i = cn->mxedt; i >= 0; i--)
-  if (cn->f[i] && e_window_is_file(cn->f[i], a->dirct, a->file))
-   return(cn->f[i]);
- return(NULL);
-}
-
-/**
- * e_d_act_toggle - Toggle breakpoint, kept while gdb answered, on the line
- * it was typed on.
- * @a: the kept key.
- */
-static void e_d_act_toggle(const E_D_ACT *a)
-{
- FENSTER *f = e_d_act_window_of(a);
-
- if (f == NULL)
-  return;
- if (e_d_brk_flip_row(f, e_window_screen(f), a->line - 1) > 0)
-  e_schirm(f, 1);
+          k->dirct);
+ return(e_d_goto_run(f, E_D_GOTO_CURSOR, k->line));
 }
 
 /**
  * e_d_act_run - Do what a kept key asks, now that gdb is done.
- * @a: the kept key.
+ * @k: the kept key.
  */
-static void e_d_act_run(const E_D_ACT *a)
+static void e_d_act_run(const E_D_KEY *k)
 {
  FENSTER *f = e_d_ga_window();
 
- switch (a->kind)
+ switch (k->kind)
  {
-  case E_D_ACT_STEP:
+  case E_D_KEY_STEP:
    e_d_step_next(f, 0);
    break;
-  case E_D_ACT_NEXT:
+  case E_D_KEY_NEXT:
    e_d_step_next(f, 1);
    break;
-  case E_D_ACT_RUN:
+  case E_D_KEY_RUN:
    e_deb_run(f);
    break;
-  case E_D_ACT_FINISH:
+  case E_D_KEY_FINISH:
    e_d_goto_run(f, E_D_GOTO_FINISH, 0);
    break;
-  case E_D_ACT_GOTO:
-   e_d_act_goto(f, a);
+  case E_D_KEY_GOTO:
+   e_d_act_goto(f, k);
    break;
-  case E_D_ACT_TOGGLE:
-   e_d_act_toggle(a);
+  case E_D_KEY_WATCH_ADD:
+   e_d_watch_add_apply(f, k->pos, k->text);
    break;
+  case E_D_KEY_WATCH_EDIT:
+   e_d_watch_edit_apply(f, k->pos, k->old, k->text);
+   break;
+  case E_D_KEY_WATCH_DELETE:
+   e_d_watch_delete_apply(f, k->pos, k->old);
+   break;
+  case E_D_KEY_WATCH_CLEAR:
+   e_d_watch_clear_apply(f->ed);
+   break;
+  case E_D_KEY_STACK:
+   e_d_stack_apply(f);
+   break;
+  case E_D_KEY_FRAME:
+   e_d_frame_apply(f, k->pos, k->old);
+   break;
+  default:
+   break;                     /* the other kinds are not kept yet */
  }
 }
 
@@ -21939,24 +22678,33 @@ static void e_d_act_run(const E_D_ACT *a)
  */
 static void e_d_act_run_next(void *data)
 {
- E_D_ACT a;
+ E_D_KEY k;
 
  (void)data;
  if ((!e_d_ga.live && !e_d_dap_active()) || !e_d_session_runs())
  {
-  e_d_ga.nact = 0;
+  e_d_keys_reset(&e_d_kept);
   e_d_ga.brk_owed = 0;
+  (void)e_d_watch_load_replay(1);   /* the answers are over: nothing reads */
   return;
  }
  if (e_d_ga_answering())
   return;
+ if (e_d_watch_load_replay(0) && e_d_ga_answering())
+  return;                       /* the keys wait for the values in turn */
  if (e_d_brk_pay_sync() && e_d_ga_answering())
   return;                       /* the keys wait for that answer in turn */
- if (e_d_ga.nact == 0 || e_d_run_going())
+ if (!e_d_keys_head_ready(&e_d_kept, e_d_keys_state()))
   return;
- e_d_act_pop(&a);
- e_d_act_run(&a);
- if (!e_d_run_going() && !e_d_ga_answering())
+ if (e_d_run_going() &&
+     e_d_keys_head_class(&e_d_kept) != (int)E_D_KEY_CLASS_EDIT)
+  return;                       /* a motion key waits for the stop */
+ e_d_keys_pop(&e_d_kept, &k);
+ e_d_key_applying = 1;
+ e_d_act_run(&k);
+ e_d_key_applying = 0;
+ if (e_d_keys_head_ready(&e_d_kept, e_d_keys_state()) &&
+     !e_d_ga_answering())
   e_d_act_schedule();
 }
 
@@ -22024,6 +22772,37 @@ struct e_d_ga_ctx
 static E_D_GA_CTX e_d_gs;
 
 /**
+ * e_d_lists_held - Does something still read the watch and breakpoint
+ * lists by position?
+ *
+ * The answers of a stop name a watch by its place in the list, and are
+ * written to the screen only when the screen's owner draws the stop and
+ * the windows.  So the lists are held while a chain of the debugger's
+ * answers is in flight (gdb's, gdb's MI, a debug adapter's) and after it,
+ * until the stop or the windows it answered are drawn, which can wait a
+ * long time behind a box.  A list that changed meanwhile would be read
+ * past its end, or the stop forgotten.
+ *
+ * Whoever replaces the lists asks this first and keeps its change for
+ * later while it is true (e_d_watch_list_load).
+ * Return: 1 while the lists are held.
+ */
+static int e_d_lists_held(void)
+{
+ if (e_d_ga.chain != E_D_GA_NONE || e_d_dr.chain != E_D_GA_NONE)
+  return(1);
+ /* What an ended session kept is never drawn, so it holds nothing. */
+ if (e_d_stop_kept.kind != E_D_STOP_KEPT_NONE &&
+     e_d_stop_kept.serial == e_d_session_serial)
+  return(1);
+ if (e_d_gs.windows_held != E_D_WINDOWS_NONE &&
+     e_d_gs.windows_serial == e_d_session_serial)
+  return(1);
+ return(e_d_dc.windows_held != E_D_WINDOWS_NONE &&
+        e_d_dc.windows_serial == e_d_session_serial);
+}
+
+/**
  * e_d_gs_free - Give back what a stop's steps kept.
  * @st: the context.
  */
@@ -22057,7 +22836,7 @@ static void e_d_gs_free(E_D_GA_CTX *st)
 static void e_d_gs_stop_refused(int kind)
 {
  e_d_stop_forget(kind);
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
  e_d_gs_free(&e_d_gs);
 }
 
@@ -22865,11 +23644,9 @@ static int e_d_gu_add_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  */
 static int e_d_gb_start_entry_of(const E_D_GA_CTX *st)
 {
- int sw = st->start_brk;
-
- if (sw <= 0 || sw > e_d_nbrpts || !e_d_brk_is_start_entry(sw - 1))
-  return(-1);
- return(sw - 1);
+ if (st->start_brk <= 0)
+  return(-1);              /* no start entry is owed its removal */
+ return(e_d_brk_start_entry());
 }
 
 static int e_d_gb_start_cmd(char *cmd, size_t n, void *ctx)
@@ -22885,10 +23662,12 @@ static int e_d_gb_start_cmd(char *cmd, size_t n, void *ctx)
 static int e_d_gb_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
  E_D_GA_CTX *st = ctx;
+ int i = e_d_gb_start_entry_of(st);
 
  (void)how;
  (void)ans;
- e_d_brk_list_drop(st->start_brk - 1);
+ if (i >= 0)
+  e_d_brk_list_drop(i);      /* the entry may have moved or gone meanwhile */
  st->start_brk = 0;
  return(E_D_STEP_NEXT);
 }
@@ -23220,7 +23999,7 @@ static void e_d_gs_stop_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -23363,7 +24142,7 @@ static void e_d_gs_ask_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  if (!end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   return;
  }
  e_d_run_repaint_margin(cn);
@@ -23468,7 +24247,7 @@ static void e_d_gs_windows_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -23553,7 +24332,7 @@ static void e_d_gs_stack_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -23657,7 +24436,7 @@ static void e_d_gs_follow_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -23717,7 +24496,7 @@ static void e_d_gs_below_finished(const E_D_CHAIN_END *end, void *ctx)
  e_d_gs_free(st);
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   return;
  }
  e_d_gdb_finish_out_of_pause(e_d_ga_window(), step_over);
@@ -23768,7 +24547,7 @@ static void e_d_gs_leave_finished(const E_D_CHAIN_END *end, void *ctx)
  e_d_gs_free(st);
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   return;
  }
  e_d_ga_go_on(E_D_GDB_CONTINUE);
@@ -23965,7 +24744,7 @@ static int e_d_gu_add_failed(const E_D_STEP_END *end, void *ctx)
  */
 static void e_d_gu_set_up_failed(const E_D_CHAIN_END *end)
 {
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
  if (e_d_gu_session_is_over(end))
   return;
  if (e_d_cl.stop_words[0])
@@ -24353,7 +25132,7 @@ static void e_d_gg_bars_show(void *data)
  */
 static void e_d_gg_given_up(E_D_GA_GO *go)
 {
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
  if (go->how == E_D_GO_START)
   e_d_gg_drop_start_brk();
  if (go->how != E_D_GO_ON)
@@ -24369,6 +25148,14 @@ static void e_d_gg_given_up(E_D_GA_GO *go)
  * resume command now.  Pause pressed meanwhile, at a stop the user was not
  * shown, keeps the program stopped and shows the stop instead.
  * @ok: 0 when an answer was given up on; @ctx: the context.
+ *
+ * A key kept behind the resume (a watch edit, which may be made while the
+ * program runs) waits for the editor's loop to be told: the kept keys are
+ * scheduled once the resume has gone out, so the edit is made now and not at
+ * the next stop.  The resume asks gdb first only when something is owed to
+ * it (an interrupt's prompt, a breakpoint gdb has no number for, the start
+ * breakpoint); a headless row cannot put gdb in that state on a program that
+ * then keeps running, so no row fails without this call.
  */
 static void e_d_gg_finished(const E_D_CHAIN_END *end, void *ctx)
 {
@@ -24387,6 +25174,9 @@ static void e_d_gg_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  }
  e_d_gg_hand_over(go);
+ /* A kept watch edit behind a kept motion key may run while the program
+    does: it does not wait for the next stop. */
+ e_d_act_schedule();
 }
 
 /**
@@ -24837,7 +25627,7 @@ static void e_d_gp_stop_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -25055,7 +25845,7 @@ static void e_d_gp_pause_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  if (!end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   return;
  }
  e_d_gp_pause_shown(cn, how, file, line);
@@ -26207,7 +26997,7 @@ static void e_d_gj_stop_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);      /* gives back the stop line it holds */
   return;
  }
@@ -26501,7 +27291,7 @@ static void e_d_gj_pause_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -26882,14 +27672,14 @@ static void e_d_ga68_stop_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended())
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
  if (!end->ok)
  {
   e_d_ga68_cursor_brk_goes();
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -28200,12 +28990,13 @@ static int e_d_gc_stop_ended(FENSTER *f)
  */
 static void e_d_gc_start_brk_goes(void)
 {
- int sw = e_d_run.start_brk;
+ int owed = e_d_run.start_brk;
+ int start = e_d_brk_start_entry();
 
  e_d_run.start_brk = 0;
- if (sw <= 0 || sw > e_d_nbrpts || !e_d_brk_is_start_entry(sw - 1))
+ if (owed <= 0 || start < 0)
   return;
- e_d_ga_drop_start_entry(sw - 1);
+ e_d_ga_drop_start_entry(start);
 }
 
 /**

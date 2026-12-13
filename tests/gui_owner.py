@@ -1067,6 +1067,20 @@ def elapsed_within(start, bound_s, what="the operation"):
     return took
 
 
+class Stopwatch:
+    """The real seconds since it was made, for a row that must say how long
+    something took (a floor on a wait the editor makes itself, the CPU it
+    used per second).  The clock is the owner's, so the row states the event
+    and reads the time here; the time is real and is not stretched."""
+
+    def __init__(self):
+        self.mark = time.monotonic()
+
+    def took(self):
+        """The seconds gone by since the stopwatch was made."""
+        return time.monotonic() - self.mark
+
+
 class RealDelay:
     """A delay in real seconds that the wait scale must not stretch, for a row
     whose stand-in must act a set time after a mark while the editor's own
