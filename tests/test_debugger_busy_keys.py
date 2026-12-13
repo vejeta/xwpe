@@ -800,6 +800,70 @@ def test_e_a_frame_kept_while_a_steps_stop_is_answered_says_the_stack_changed(
             % (dbg._mark_line(w), dbg._screen(w))
 
 
+# @scenario SC-debug-69
+@pytest.mark.parametrize("adapter", dbg.DAP_ADAPTERS)
+def test_a_breakpoint_removed_while_the_adapter_answers_is_told_before_the_resume(
+        tmp_path, adapter):
+    """Stopped on the first line with a breakpoint on the second, the adapter
+    is held with SIGSTOP so a watch's value is owed, the second breakpoint is
+    taken off and Run is typed.  A resume sends no breakpoints, so the debt
+    must be paid first: once the adapter is let go the program runs past the
+    second line to its end instead of stopping there on a breakpoint the
+    user removed."""
+    run = dbg.DapRun(tmp_path, adapter, how="hold")
+    pid = None
+    try:
+        with run.session as w:
+            run.stop_on_ready(w, also_done=True)
+            pid = dbg._dap_adapter_pid(w, run)
+            os.kill(pid, signal.SIGSTOP)
+            dbg._add_watch(w, dbg.DAP_HELD_WATCH)
+            w.key(dbg.ALT_1, delay=0.4)
+            dbg._go_to_line(w, run.done)
+            w.key(CTRL_G, "b", delay=0.5)           # takes it off
+            w.key(CTRL_G, "r", delay=0.5)           # kept behind the answer
+            dbg._dap_let_go(pid)
+            assert run.gate.arrived(w, 1), \
+                "the kept Run should resume the program once the adapter " \
+                "answers:\n%s" % dbg._screen(w)
+            run.gate.open(1)
+            assert dbg._wait_for(
+                w, lambda: not dbg._children(w, run.case["child"]),
+                dbg.DAP_FAR_RUN_S), \
+                "the program should run out past line %d, the breakpoint " \
+                "taken off (mark on %s):\n%s" \
+                % (run.done, dbg._mark_line(w), dbg._screen(w))
+    finally:
+        dbg._dap_let_go(pid)
+        dbg._kill_program_if_left(run)
+
+
+LONG_FOLDER = "a-folder-whose-name-is-long-enough-to-wrap-a-frame-row-at-eighty-columns"
+
+
+# @scenario SC-debug-49
+@pytest.mark.parametrize("interface", ["cli", "mi"])
+def test_enter_on_a_frame_whose_path_is_longer_than_a_screen_row_follows_it(
+        tmp_path, interface):
+    """The program lives in a folder whose name is longer than gdb's idea of
+    a terminal's width: the caller's frame row is one row all the same (gdb
+    is told not to break rows, over the line interface and over MI), and
+    Enter on it puts the mark on the call."""
+    dbg._need("gcc", "gdb")
+    work = tmp_path / LONG_FOLDER
+    work.mkdir()
+    with WpeSession(str(work), BUSY_PROG, filename="p.c", wait=1.5,
+                    cols=dbg.STACK_COLS,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        _stopped(w, stack=True)
+        w.key(DOWN, delay=0.4)
+        w.key("\r", delay=0.5)
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == CALL_LINE,
+                             dbg.STEP_TIMEOUT_S), \
+            "Enter on frame #1 should put the mark on line %d (on %s):\n%s" \
+            % (CALL_LINE, dbg._mark_line(w), dbg._screen(w))
+
+
 # ---- E6: a box opened while gdb answers ----
 
 DEBUG_OPTIONS_BOX = "Debug"

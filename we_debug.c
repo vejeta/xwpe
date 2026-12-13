@@ -21064,7 +21064,10 @@ static void e_d_keys_drop_say(E_D_KEYS_DROP_WHY why)
   wpe_timer_del(e_d_ga.act_timer);
   e_d_ga.act_timer = E_D_GA_NO_TIMER;
  }
- if (e_d_keys_drop(&e_d_kept, e_d_keys_unsaid, sizeof e_d_keys_unsaid) > 0 &&
+ /* An empty queue drops nothing and must not blank the names an earlier
+    drop (Esc) left to be said. */
+ if (e_d_keys_count(&e_d_kept) > 0 &&
+     e_d_keys_drop(&e_d_kept, e_d_keys_unsaid, sizeof e_d_keys_unsaid) > 0 &&
      why != E_D_KEYS_DROP_CANCEL)
   e_d_keys_say_unsaid();
  /* A project's watches waiting for the answer are not dropped with the
@@ -21457,6 +21460,11 @@ static void e_d_dr_begin(void)
  e_d_dr.forgetting = 0;
  e_d_dr.watched = 0;
  e_d_dr.fd = E_D_DR_NO_FD;
+ /* The kept keys' timer is the line debuggers' too: its first value is "no
+    timer", not the 0 of memory nobody set, which scheduled nothing. */
+ e_d_ga.act_timer = E_D_GA_NO_TIMER;
+ e_d_keys_reset(&e_d_kept);
+ e_d_ga.brk_owed = 0;
  e_dap_requests_init(g_dap, &e_d_dr.io, getenv(E_D_REQ_TIMEOUT_ENV));
 }
 
@@ -21540,8 +21548,12 @@ static void e_d_dr_after_engine(void)
   return;
  }
  e_d_dr_show_breakpoint_answers();
- if (!e_dap_answers_owed(g_dap))
-  e_d_dr_unwatch();
+ if (e_dap_answers_owed(g_dap))
+  return;
+ e_d_dr_unwatch();
+ /* The adapter owes nothing more: the keys kept behind its answer, and the
+    breakpoints owed to it, go on (a resume sends no breakpoints itself). */
+ e_d_act_schedule();
 }
 
 /**
@@ -25148,6 +25160,9 @@ static void e_d_gg_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  }
  e_d_gg_hand_over(go);
+ /* A kept watch edit behind a kept motion key may run while the program
+    does: it does not wait for the next stop. */
+ e_d_act_schedule();
 }
 
 /**

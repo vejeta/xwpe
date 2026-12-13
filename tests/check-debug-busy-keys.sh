@@ -41,10 +41,12 @@
 #      the door (e_d_key_door, e_d_key_preflight) and by the functions the allow file lists
 #      with their counts: the keys not moved onto the door yet.  The old name
 #      e_d_ga_refused( is in no source.
-#  B2. The watch and stack keys pass the door.  Remove all watches and Show
-#      stack ask e_d_key_typed; Delete, Make and Edit watch and Enter on a
-#      frame ask e_d_key_typed_watch.  A key that acts on its own is named,
-#      and L1 names a list write that is not in the list functions.
+#  B2. Every key passes the door.  Remove all watches, Show stack and the
+#      motion entries (Run, Step and Next, Go to cursor, Finish) ask
+#      e_d_key_typed; Delete, Make and Edit watch and Enter on a frame ask
+#      e_d_key_typed_watch.  A key that acts on its own is named, a function
+#      that asks the door and also reads the debugger's state is named, and
+#      L1 names a list write that is not in the list functions.
 #  B4. No silent drop.  The kept keys' queue is we_debkeys.c's: no source
 #      names its fields (e_d_ga.nact, e_d_ga.act, e_d_kept.), and
 #      e_d_ga_actions_drop is gone, so every drop goes through the one that
@@ -392,6 +394,21 @@ scan_keys() {
   b2_door e_edit_watches 'e_d_key_typed_watch('
   b2_door e_deb_stack 'e_d_key_typed('
   b2_door e_make_stack 'e_d_key_typed_watch('
+  b2_door e_deb_run 'e_d_key_typed('
+  b2_door e_d_step_next 'e_d_key_typed('
+  b2_door e_d_goto_func 'e_d_key_typed('
+  b2_door e_d_goto_cursor_line 'e_d_key_typed('
+  # A function that asks the door does not read the debugger's state itself:
+  # the verdict is the door's.
+  callers "$src" 'e_d_key_typed(_watch)?[(]' | cut -d'|' -f1 | sort -u |
+    while IFS= read -r fn; do
+      for call in $STATE_READS; do
+        res=$(finds "$src" "$fn" "$call")
+        case $res in
+          *found*) echo "B2: $fn asks the door and reads the debugger's state with $call): the door decides" >> "$out" ;;
+        esac
+      done
+    done
 
   # B4. no silent drop: the queue is we_debkeys.c's, and the debt of a
   # breakpoint change is written in the places that owe and pay it
@@ -405,7 +422,7 @@ scan_keys() {
       done >> "$out"
   done
   only_in "$src" 'brk_owed[ 	]*=[^=]' B4 "writes the breakpoint debt" \
-    e_d_brk_owe_sync e_d_brk_pay_sync e_d_ga_forget e_d_ga_begin \
+    e_d_brk_owe_sync e_d_brk_pay_sync e_d_ga_forget e_d_ga_begin e_d_dr_begin \
     e_d_act_run_next >> "$out"
   callers "$src" 'brk_owed[ 	]*=[^=]' | grep -q '^e_d_brk_owe_sync|' ||
     echo "B4: e_d_brk_owe_sync writes no debt (the scan is blind or the owner is gone)" >> "$out"
@@ -463,6 +480,19 @@ canary_watch_without_door() {
   scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allowed"
   grep -q "^B2: e_delete_watches does not make the call" "$WORK/canary.out" ||
     problem "canary B2: a source in which the watch keys skip the door was not named (the rule is blind)"
+}
+
+# canary_run_without_door - a copy in which Run never asks the door must make
+# B2 name e_deb_run.
+canary_run_without_door() {
+  rm -rf "$WORK/copy"
+  copy_tree "$WORK/copy"
+  rm -f "$WORK/copy/$SOURCE"
+  awk '{ gsub(/e_d_key_typed\(E_D_KEY_RUN/, "no_such_call_(E_D_KEY_RUN"); print }' \
+    "$SRCDIR/$SOURCE" > "$WORK/copy/$SOURCE"
+  scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allowed"
+  grep -q "^B2: e_deb_run does not make the call" "$WORK/canary.out" ||
+    problem "canary B2: a source in which Run skips the door was not named (the rule is blind)"
 }
 
 # canary_extra_kind - a copy in which the enum has a kind the table has no row
@@ -595,6 +625,13 @@ else
  e_d_ga.brk_owed = 1;
 }'
   canary_watch_without_door
+  canary_run_without_door
+  canary B2 $SOURCE 'static int planted_door_reader(FENSTER *f)
+{
+ if (e_d_ga_answering())
+  return(1);
+ return(e_d_key_typed(E_D_KEY_RUN, f, 0));
+}'
   canary_extra_kind
   canary L3 $SOURCE 'static int planted_held_reader(void)
 {
@@ -613,5 +650,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-debug-busy-keys: ok ($(wc -l < "$WORK/real.out.found" | tr -d ' ') allowed watch writer(s), 9 rules, 17 canaries)"
+echo "check-debug-busy-keys: ok ($(wc -l < "$WORK/real.out.found" | tr -d ' ') allowed watch writer(s), 9 rules, 19 canaries)"
 exit 0

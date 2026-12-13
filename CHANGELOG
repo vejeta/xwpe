@@ -35,6 +35,10 @@ Bugs fixed in 1.6.x:
   over") instead of dropping them in silence, a Go to cursor that waits
   follows a line put above it, and a key typed while a stop waits behind a
   box waits for the stop to be drawn.
+* Debugger keys typed while a debug adapter (dlv, lldb-dap, gdb-dap) answers
+  now run once it has answered; before, they stayed kept until the session
+  ended.  A breakpoint taken off meanwhile is told to the adapter before the
+  program is resumed.
 * Show stack (Ctrl-G K) and Enter on a row of the Stack window typed while gdb
   answers a stop are no longer refused: they wait for gdb and then open the
   window, or follow the frame the Enter was typed on.  A frame that is no
