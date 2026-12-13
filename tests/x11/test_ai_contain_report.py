@@ -136,7 +136,7 @@ INFO_LINES = 6
 
 
 # @scenario SC-ai-contain-p9-x11-partial
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @needs("fact:namespaces")
 @pytest.mark.parametrize("xwpe", [UNSUPERVISED_ENV], indirect=True)
 def test_a_sandbox_without_its_helper_says_partial_under_x11(xwpe):
@@ -146,7 +146,7 @@ def test_a_sandbox_without_its_helper_says_partial_under_x11(xwpe):
 
 
 # @scenario SC-ai-contain-p9-x11-info
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [PLAIN_ENV], indirect=True)
 def test_the_info_row_prints_the_report_into_the_pane_under_x11(xwpe):
     before = xwpe.screenshot()
