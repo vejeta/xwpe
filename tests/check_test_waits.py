@@ -75,20 +75,27 @@ is counted too.  A call outside a wait loop (a settle read after a key) is
 not WT.
 
 Rule WU: no call of an owner wait that ends by returning a false value
-(RETURNING_WAITS: wait_until, wait_screen, wait_trace, holds_within) drops
+(RETURNING_WAITS: wait_until, wait_screen, wait_trace, holds_within,
+end_paste_until) drops
 its value.  A wait that runs out returns False and the row goes on as if the
 event had happened: it passes while the editor never did the thing.  A call
 is a site when it stands alone as a statement (also behind `and` / `or` or
 a conditional expression whose value is the statement's), is bound to a name
-that nothing reads afterwards in that function, or is bound to `_`.  A call of
+that nothing reads afterwards in that function or that a plain assignment of
+the same block binds again before any read, or is bound to `_`.  A list, set
+or dict of waits (a comprehension) is the value of its elements' waits.  A call of
 a row's own function that returns one of these waits' value (`def _seen(s, n):
-return wait_screen(s, n)`, to a fixed point) is one too, by its plain name.  A call
+return wait_screen(s, n)`, to a fixed point), of a name bound to a lambda that
+does, of an import alias (`from wpe_driver import wait_until as wu`) or a name
+bound to a wait, or of `getattr(m, "wait_until")`, is one too, by its plain
+name.  A call
 in an assert, an if or while test, a return, an argument, an operand or a
 name that is read later is read.  The waits that raise at the deadline
 (wait_for, wait_box_keys, wait_text) cannot be dropped silently and are not
 in the list; the self-test reads the two owners and fails unless the list is
-their module-level wait_* and holds_* functions that return False, or another
-such wait's value, at their deadline.  The match is by name or
+their module-level wait_*, holds_* and *_until functions that return False,
+or another such wait's value, or a computed value after a True, at their
+deadline.  The match is by name or
 attribute name, so `s.wait_screen(...)` is counted too.  It is swept.
 
 Rule WL: outside the two owners no loop waits.  The loop is the unit, whatever
@@ -169,7 +176,8 @@ RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
 # The owner waits that return a false value when their time runs out, instead
 # of raising (rule WU).  The self-test fails unless this tuple is what the two
 # owners' source does.
-RETURNING_WAITS = ("holds_within", "wait_screen", "wait_trace", "wait_until")
+RETURNING_WAITS = ("end_paste_until", "holds_within", "wait_screen",
+                   "wait_trace", "wait_until")
 # The private methods of WpeSession that read the editor's terminal: the
 # session's own turn of a wait.  A loop of a row's own that calls one of them
 # reads the terminal, but takes its turn by hand (rule WT).  The self-test
@@ -1038,6 +1046,60 @@ WAIT_VALUE_CANARIES = {
                              '    return wait_screen(s, n)\n'
                              'def f(s):\n'
                              '    assert _seen(s, "x")\n', None),
+    # The ways a call can go by another spelling than the wait's own name.
+    "wu_import_alias.py": ('from wpe_driver import wait_until as wu\n'
+                           'def f(s):\n'
+                           '    wu(s, lambda: True)\n', RULE_WAIT_VALUE),
+    "wu_bound_alias.py": ('import wpe_driver\n'
+                          'w = wpe_driver.wait_until\n'
+                          'def f(s):\n'
+                          '    w(s, lambda: True)\n', RULE_WAIT_VALUE),
+    "wu_comprehension.py": ('def f(s, needles):\n'
+                            '    [wait_screen(s, n) for n in needles]\n',
+                            RULE_WAIT_VALUE),
+    "wu_comprehension_bound.py": ('def f(s, needles):\n'
+                                  '    shown = [wait_screen(s, n) for n in needles]\n'
+                                  '    s.key("y")\n', RULE_WAIT_VALUE),
+    "wu_getattr.py": ('import wpe_driver\n'
+                      'def f(s):\n'
+                      '    getattr(wpe_driver, "wait_until")(s, lambda: True)\n',
+                      RULE_WAIT_VALUE),
+    "wu_stored_lambda.py": ('def f(s):\n'
+                            '    ready = lambda: wait_screen(s, "x")\n'
+                            '    ready()\n', RULE_WAIT_VALUE),
+    "wu_rebound.py": ('def f(s):\n'
+                      '    ok = wait_screen(s, "x")\n'
+                      '    ok = True\n'
+                      '    assert ok\n', RULE_WAIT_VALUE),
+    "wu_end_paste.py": ('from wpe_driver import end_paste_until\n'
+                        'def f(s, counted):\n'
+                        '    end_paste_until(s, counted, 5)\n', RULE_WAIT_VALUE),
+    "nowu_import_alias.py": ('from wpe_driver import wait_until as wu\n'
+                             'def f(s):\n'
+                             '    assert wu(s, lambda: True)\n', None),
+    "nowu_comprehension.py": ('def f(s, needles):\n'
+                              '    shown = [wait_screen(s, n) for n in needles]\n'
+                              '    assert all(shown)\n'
+                              '    assert all([wait_screen(s, n) for n in needles])\n',
+                              None),
+    "nowu_getattr.py": ('import wpe_driver\n'
+                        'def f(s):\n'
+                        '    assert getattr(wpe_driver, "wait_until")(s, lambda: True)\n',
+                        None),
+    "nowu_stored_lambda.py": ('def f(s):\n'
+                              '    ready = lambda: wait_screen(s, "x")\n'
+                              '    assert ready()\n', None),
+    "nowu_rebound_read.py": ('def f(s, go):\n'
+                             '    ok = wait_screen(s, "x")\n'
+                             '    assert ok\n'
+                             '    ok = True\n'
+                             '    done = wait_screen(s, "y")\n'
+                             '    if go:\n'
+                             '        done = True\n'
+                             '    assert done\n', None),
+    "nowu_end_paste.py": ('from wpe_driver import end_paste_until\n'
+                          'def f(s, counted):\n'
+                          '    assert end_paste_until(s, counted, 5)\n', None),
 }
 
 
@@ -2091,35 +2153,71 @@ def _is_returning_wait_call(node, wrappers=frozenset()):
     own `_wait_for` never matches gui_owner.wait_for."""
     if not isinstance(node, ast.Call):
         return False
-    if _called_name(node) in RETURNING_WAITS:
+    name = _wait_name_of_call(node)
+    if name in RETURNING_WAITS or name in wrappers:
         return True
-    return isinstance(node.func, ast.Name) and node.func.id in wrappers
+    return False
+
+
+def _wait_name_of_call(node):
+    """The name a call goes by: `f(...)` and `m.f(...)` are f, and
+    `getattr(m, "f")(...)` is f too, so a wait fetched by name is the wait."""
+    func = node.func
+    if (isinstance(func, ast.Call) and _called_name(func) == "getattr"
+            and len(func.args) >= 2 and isinstance(func.args[1], ast.Constant)
+            and isinstance(func.args[1].value, str)):
+        return func.args[1].value
+    return _called_name(node)
+
+
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+
+
+def _comprehension_holds(parent, node):
+    """True when @node is what the comprehension @parent collects: a
+    list or a set of waits is a list or a set of the values."""
+    if isinstance(parent, ast.DictComp):
+        return parent.value is node
+    return isinstance(parent, _COMPREHENSIONS) and parent.elt is node
+
+
+def _climb_to_the_value(node, parents):
+    """The outermost expression whose value is @node's: through the last
+    operand of a BoolOp, the branches of an IfExp and the element of a
+    comprehension (rule WU: what the statement does with that one decides)."""
+    parent = parents.get(id(node))
+    while True:
+        if isinstance(parent, ast.BoolOp) and parent.values[-1] is node:
+            pass
+        elif isinstance(parent, ast.IfExp) and node is not parent.test:
+            pass
+        elif _comprehension_holds(parent, node):
+            pass
+        else:
+            return node
+        node, parent = parent, parents.get(id(parent))
 
 
 def _value_goes_unused(node, parents):
     """True when the value of the expression @node is the value of a
     statement that drops it: an expression statement, reached through the last
-    operand of a BoolOp and the branches of an IfExp."""
-    parent = parents.get(id(node))
-    while True:
-        if isinstance(parent, ast.Expr):
-            return True
-        if isinstance(parent, ast.BoolOp) and parent.values[-1] is node:
-            pass
-        elif isinstance(parent, ast.IfExp) and node is not parent.test:
-            pass
-        else:
-            return False
-        node, parent = parent, parents.get(id(parent))
+    operand of a BoolOp, the branches of an IfExp and the element of a
+    comprehension."""
+    top = _climb_to_the_value(node, parents)
+    return isinstance(parents.get(id(top)), ast.Expr)
 
 
 def _bound_names(call, parents):
-    """The names a call's value is bound to when the call is the whole value
-    of an assignment whose targets are all plain names, else None."""
-    parent = parents.get(id(call))
-    if isinstance(parent, ast.Assign) and parent.value is call:
+    """The names a call's value is bound to when the call (or the
+    comprehension that collects it) is the whole value of an assignment whose
+    targets are all plain names, else None."""
+    top = call
+    while _comprehension_holds(parents.get(id(top)), top):
+        top = parents.get(id(top))
+    parent = parents.get(id(top))
+    if isinstance(parent, ast.Assign) and parent.value is top:
         targets = parent.targets
-    elif isinstance(parent, (ast.AnnAssign, ast.AugAssign)) and parent.value is call:
+    elif isinstance(parent, (ast.AnnAssign, ast.AugAssign)) and parent.value is top:
         targets = [parent.target]
     else:
         return None
@@ -2128,11 +2226,55 @@ def _bound_names(call, parents):
     return {t.id for t in targets}
 
 
-def _is_read_after(scope, names, line):
-    """True when one of @names is read (a Load) after @line in @scope."""
+def _loads(node, name):
+    """True when @node holds a read of @name (a Load, at any depth)."""
     return any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
-               and n.id in names and n.lineno > line
-               for n in ast.walk(scope))
+               and n.id == name for n in ast.walk(node))
+
+
+def _rebinds(statement, name):
+    """True when @statement is a plain assignment whose targets are names
+    and one of them is @name."""
+    return (isinstance(statement, ast.Assign)
+            and all(isinstance(t, ast.Name) for t in statement.targets)
+            and any(t.id == name for t in statement.targets))
+
+
+def _is_rebound_before_read(call, name, parents):
+    """True when the statement that binds @name to the wait's value is
+    followed, in the same block, by a plain assignment of @name that comes
+    before any read of it: the wait's value is thrown away by the second
+    binding, so a later read reads the other one (rule WU)."""
+    statement = parents.get(id(call))
+    while statement is not None and not isinstance(statement, ast.stmt):
+        statement = parents.get(id(statement))
+    block = None
+    holder = parents.get(id(statement))
+    for field in ("body", "orelse", "finalbody"):
+        group = getattr(holder, field, None)
+        if isinstance(group, list) and any(s is statement for s in group):
+            block = group
+    if block is None:
+        return False
+    for later in block[[s is statement for s in block].index(True) + 1:]:
+        if _loads(later, name):
+            return False
+        if _rebinds(later, name):
+            return True
+    return False
+
+
+def _is_read_after(scope, names, call, parents):
+    """True when one of @names is read (a Load) after the line of @call in
+    @scope, and not first thrown away by a second binding."""
+    for name in names:
+        if _is_rebound_before_read(call, name, parents):
+            continue
+        if any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+               and n.id == name and n.lineno > call.lineno
+               for n in ast.walk(scope)):
+            return True
+    return False
 
 
 def _returns_a_wait(func, waits):
@@ -2141,27 +2283,60 @@ def _returns_a_wait(func, waits):
     for node in _own_nodes(func):
         if not isinstance(node, ast.Return) or node.value is None:
             continue
-        value = node.value
-        operands = value.values if isinstance(value, ast.BoolOp) else [value]
-        if any(isinstance(o, ast.Call) and _called_name(o) in waits
-               for o in operands):
+        if _hands_a_wait_back(node.value, waits):
             return True
     return False
 
 
+def _hands_a_wait_back(value, waits):
+    """True when the expression @value is a call of @waits, or an operand of
+    an `and` / `or` is."""
+    operands = value.values if isinstance(value, ast.BoolOp) else [value]
+    return any(isinstance(o, ast.Call) and _wait_name_of_call(o) in waits
+               for o in operands)
+
+
+def _alias_names_of_waits(tree):
+    """The local names a wait of RETURNING_WAITS goes by in @tree besides its
+    own: `from wpe_driver import wait_until as wu`, and a name bound to the
+    function (`w = wpe_driver.wait_until`)."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names.update(a.asname for a in node.names
+                         if a.asname and a.name in RETURNING_WAITS)
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                and isinstance(node.targets[0], ast.Name):
+            value = node.value
+            held = value.attr if isinstance(value, ast.Attribute) \
+                else getattr(value, "id", "")
+            if held in RETURNING_WAITS:
+                names.add(node.targets[0].id)
+    return names
+
+
 def _wrapping_waits(tree):
-    """The names of the functions of @tree that hand a wait's value back: a
-    row's own `_seen(s, n)` that returns wait_screen(...), to a fixed point
-    (a function that returns one's value is one too)."""
+    """The names, in @tree, of what hands a wait's value back besides the
+    waits themselves: an alias of a wait, a row's own `_seen(s, n)` that
+    returns wait_screen(...), and a name bound to a lambda that does, to a
+    fixed point (what returns one's value is one too)."""
     funcs = [n for n in ast.walk(tree)
              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    waits = set(RETURNING_WAITS)
+    lambdas = [(n.targets[0].id, n.value) for n in ast.walk(tree)
+               if isinstance(n, ast.Assign) and len(n.targets) == 1
+               and isinstance(n.targets[0], ast.Name)
+               and isinstance(n.value, ast.Lambda)]
+    waits = set(RETURNING_WAITS) | _alias_names_of_waits(tree)
     changed = True
     while changed:
         changed = False
         for func in funcs:
             if func.name not in waits and _returns_a_wait(func, waits):
                 waits.add(func.name)
+                changed = True
+        for name, lam in lambdas:
+            if name not in waits and _hands_a_wait_back(lam.body, waits):
+                waits.add(name)
                 changed = True
     return waits - set(RETURNING_WAITS)
 
@@ -2180,21 +2355,27 @@ def _unread_waits(facts):
             if names is None:
                 if _value_goes_unused(node, facts.parents):
                     lines.append(node.lineno)
-            elif names == {"_"} or not _is_read_after(scope, names, node.lineno):
+            elif names == {"_"} or not _is_read_after(scope, names, node,
+                                                      facts.parents):
                 lines.append(node.lineno)
     return lines
 
 
 def _returns_false_value(func, known):
     """True when @func hands a false value back at its deadline: it returns a
-    constant False, or returns the call of a wait of @known."""
-    for node in _own_nodes(func):
-        if not isinstance(node, ast.Return) or node.value is None:
-            continue
-        value = node.value
+    constant False, or returns the call of a wait of @known, or returns True
+    when the event came and a computed value (the last look at it) when the
+    time ran out."""
+    returned = [n.value for n in _own_nodes(func)
+                if isinstance(n, ast.Return) and n.value is not None]
+    says_true = any(isinstance(v, ast.Constant) and v.value is True
+                    for v in returned)
+    for value in returned:
         if isinstance(value, ast.Constant) and value.value is False:
             return True
         if isinstance(value, ast.Call) and _called_name(value) in known:
+            return True
+        if says_true and isinstance(value, ast.Call):
             return True
     return False
 
@@ -2209,11 +2390,13 @@ def _waits_in(func, waits):
 
 def _returning_waits(source):
     """The module-level waits of the owner @source that return a false value
-    at their deadline: a function named wait_* or holds_* that waits and
-    returns False, or returns the call of one that does, to a fixed point."""
+    at their deadline: a function named wait_*, holds_* or *_until that waits
+    and returns False, or returns the call of one that does, or returns True
+    and else a computed value, to a fixed point."""
     funcs = [f for f in ast.parse(source).body
              if isinstance(f, ast.FunctionDef)
-             and f.name.startswith(("wait_", "holds_"))]
+             and (f.name.startswith(("wait_", "holds_"))
+                  or f.name.endswith("_until"))]
     waiting = set()
     changed = True
     while changed:

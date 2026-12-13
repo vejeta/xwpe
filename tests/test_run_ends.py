@@ -12,11 +12,10 @@ from a C source; the ones that start helpers write their PIDs, so every
 check is on an exact process.
 """
 import os
-import time
 
 import gui_owner
 import program_gate
-from wpe_driver import WpeSession, WAIT_SCALE, wait_until
+from wpe_driver import WpeSession, wait_until, watch_for
 
 CTRL_F9 = "\033[20;5~"            # Run
 CTRL_C = "\x03"
@@ -122,15 +121,31 @@ def _type(w, data, timeout):
     """Write @data to the editor's terminal without ever blocking the test:
     an editor that stopped reading its keys leaves the write refused.
     Return True when every byte went in within @timeout seconds."""
-    deadline = time.time() + timeout * WAIT_SCALE
-    while data and time.time() < deadline:
+    left = {"data": data}
+    return wait_until(w, lambda: _write_what_the_terminal_takes(w, left),
+                      timeout, what="the typed bytes to go in",
+                      turn_s=gui_owner.DEFAULT_POLL_S)
+
+
+def _type_for(w, data, seconds):
+    """Keep writing @data for @seconds, as far as the terminal takes it.
+    The window is the point: a deaf program leaves the queue full, so the
+    bytes never all go in and the row goes on after the time."""
+    left = {"data": data}
+    watch_for(w, seconds, lambda: _write_what_the_terminal_takes(w, left),
+              turn_s=gui_owner.DEFAULT_POLL_S)
+
+
+def _write_what_the_terminal_takes(w, left):
+    """Write the rest of left["data"] until the terminal refuses; True when
+    nothing is left."""
+    while left["data"]:
         try:
-            sent = os.write(w.master_fd, data[:CHUNK])
-            data = data[sent:]
+            sent = os.write(w.master_fd, left["data"][:CHUNK])
         except BlockingIOError:
-            pass
-        w._drain(0.02)
-    return not data
+            break
+        left["data"] = left["data"][sent:]
+    return not left["data"]
 
 
 # @scenario SC-debug-83
@@ -186,7 +201,7 @@ def test_typing_goes_on_when_the_running_program_stops_reading(tmp_path):
         assert _wait_for(w, lambda: READY in _screen(w), RUN_END_S), \
             _screen(w)
         os.set_blocking(w.master_fd, False)
-        _type(w, b"a" * TYPED_BYTES, TYPE_S)
+        _type_for(w, b"a" * TYPED_BYTES, TYPE_S)
         assert _type(w, CTRL_C.encode(), TYPE_S), \
             "the editor stopped taking keys while the program was deaf"
         assert _wait_for(w, lambda: RETURN_LINE % SIGINT_CODE in _screen(w),

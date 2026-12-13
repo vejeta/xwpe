@@ -9,10 +9,14 @@ long, varied runs (boxes, a reload, a denial, the dial flash, and a full
 auto review), not just at the end, because a one-frame glitch between two
 screens the test never samples is a bug the test would otherwise miss.
 """
+import os
+import subprocess
 import time
 
+import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, pane_text_with_history
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
+                        wait_until, watch_for)
 
 WROTE_LINE = "[agent] wrote t.c - Ctrl-U to undo (buffer only)"
 
@@ -175,21 +179,42 @@ def _note_editor_change(s, rows, state, label, found, allowed_new_line, step):
     found.append((["%s: an editor row outside the pane changed" % label], list(rows)))
 
 
-def _watch_invariant(s, seconds, label, found, editor_state=None, allowed_new_line=None, step=0.1):
-    """Drain for `seconds`, checking the oracle after every drain; append
-    any violations (with the screen that showed them) to `found`.  When
+def _look_at_the_invariant(s, label, found, editor_state, allowed_new_line, step):
+    """One look at the screen as it stands: append any violations of the
+    oracle (with the screen that showed them) to `found`.  When
     `editor_state` is given, also check the third clause (the editor rows
     outside the pane hold, modulo one named reload) via
-    `_note_editor_change`."""
-    end = time.time() + seconds
-    while time.time() < end:
-        s._drain(step)
-        rows = s.display(drain=0)
-        v = screen_invariant_violations(rows, label)
-        if v:
-            found.append((v, list(rows)))
-        if editor_state is not None:
-            _note_editor_change(s, rows, editor_state, label, found, allowed_new_line, step)
+    `_note_editor_change`.  Called once per drain, so a one-frame glitch
+    between two looks is the only thing it can miss."""
+    rows = s.display(drain=0)
+    v = screen_invariant_violations(rows, label)
+    if v:
+        found.append((v, list(rows)))
+    if editor_state is not None:
+        _note_editor_change(s, rows, editor_state, label, found, allowed_new_line, step)
+
+
+def _watch_invariant(s, seconds, label, found, editor_state=None, allowed_new_line=None, step=0.1):
+    """Drain for `seconds`, checking the oracle after every drain; append
+    any violations (with the screen that showed them) to `found`.  The
+    window and its grain (`step`, a look every 0.1 s) belong to the
+    owner's watch_for."""
+    def look():
+        _look_at_the_invariant(s, label, found, editor_state, allowed_new_line, step)
+    watch_for(s, seconds, look, turn_s=step)
+
+
+def _watch_until_shown(s, needle, tmo, label, found, editor_state=None,
+                       allowed_new_line=None, step=0.1):
+    """Check the oracle after every drain until `needle` is on the screen;
+    the row fails, naming the screen, when it never shows within `tmo`
+    seconds.  Used while an agent run goes through its boxes: the screens
+    that matter are the ones between the moments the row waits for."""
+    def shown():
+        _look_at_the_invariant(s, label, found, editor_state, allowed_new_line, step)
+        return needle in _screen(s, 0)
+    assert wait_until(s, shown, tmo, what="%r on the screen" % needle, turn_s=step), \
+        "%r never showed (%s):\n%s" % (needle, label, _screen(s, 0))
 
 
 # @scenario SC-ai-agent-48
@@ -217,24 +242,16 @@ def test_invariant_holds_under_ask_with_boxes_reload_denial_and_flash(tmp_path):
         s.key("\033[B", delay=0.3)
         _watch_invariant(s, 0.3, "after flash", found, editor_state, RELOAD)
         s.key(ALT.AI); s.key("g"); s.key("varied run"); s.key("\r", delay=0.1)
-        end = time.time() + 15
-        while time.time() < end and " Write " not in _screen(s, 0):
-            _watch_invariant(s, 0.1, "turns 1-3", found, editor_state, RELOAD)
+        _watch_until_shown(s, " Write ", 15, "turns 1-3", found, editor_state, RELOAD)
         _watch_invariant(s, 0.5, "write box", found, editor_state, RELOAD)
         s.key("y", delay=0.1)
-        end = time.time() + 15
-        while time.time() < end and "APPROVE?" not in _screen(s, 0):
-            _watch_invariant(s, 0.1, "after write t.c", found, editor_state, RELOAD)
+        _watch_until_shown(s, "APPROVE?", 15, "after write t.c", found, editor_state, RELOAD)
         _watch_invariant(s, 0.5, "command box", found, editor_state, RELOAD)
         s.key("n", delay=0.1)
-        end = time.time() + 15
-        while time.time() < end and " Write " not in _screen(s, 0):
-            _watch_invariant(s, 0.1, "after deny", found, editor_state, RELOAD)
+        _watch_until_shown(s, " Write ", 15, "after deny", found, editor_state, RELOAD)
         _watch_invariant(s, 0.3, "write box new.txt", found, editor_state, RELOAD)
         s.key("y", delay=0.1)
-        end = time.time() + 20
-        while time.time() < end and "type a follow-up" not in _screen(s, 0):
-            _watch_invariant(s, 0.1, "to the end", found, editor_state, RELOAD)
+        _watch_until_shown(s, "type a follow-up", 20, "to the end", found, editor_state, RELOAD)
         _watch_invariant(s, 1.0, "at the end", found, editor_state, RELOAD)
         rows = s.display()
         # The approval box for the command quotes a path that fills several
@@ -285,14 +302,10 @@ def test_invariant_holds_under_auto_with_a_plan_and_full_review(tmp_path):
     # expected to change at all in this run: no allowed_new_line is passed.
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("g"); s.key("auto run"); s.key("\r", delay=0.1)
-        end = time.time() + 25
-        while time.time() < end and "a = keep all" not in _screen(s, 0):
-            _watch_invariant(s, 0.1, "auto turns", found, editor_state)
+        _watch_until_shown(s, "a = keep all", 25, "auto turns", found, editor_state)
         _watch_invariant(s, 0.5, "review open", found, editor_state)
         s.key("a", delay=0.1)
-        end = time.time() + 10
-        while time.time() < end and "type a follow-up" not in _screen(s, 0):
-            _watch_invariant(s, 0.1, "review closing", found, editor_state)
+        _watch_until_shown(s, "type a follow-up", 10, "review closing", found, editor_state)
         _watch_invariant(s, 1.0, "end", found, editor_state)
     assert (tmp_path / "a.txt").read_text() == "BBB\n"
     assert not found, "%d screen-invariant violations, first: %s" % (len(found), found[0][0])

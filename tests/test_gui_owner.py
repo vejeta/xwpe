@@ -43,7 +43,6 @@ FAKE_X_DISPLAY = ":4242"
 FAKE_SOCKET = "wl-standin"
 # The stand-ins announce themselves in their log; a row waits for that.
 READY_S = 10.0
-GO_POLL_S = 0.05
 SLOW_EXIT_S = 0.8
 GRANDCHILD_LINE = "grandchild "
 READY_LINE = "ready"
@@ -72,6 +71,40 @@ def _wait_forever():
     """Sleep until a signal ends the process."""
     while True:
         signal.pause()
+
+
+def _block_until_released(path):
+    """Block in the read of the named pipe at @path until the row writes its
+    release byte (a _GoPipe): the stand-in asks the kernel, so no clock runs
+    in it and it ends the moment the row says so."""
+    with open(path, "rb") as pipe:
+        pipe.read(1)
+
+
+class _GoPipe:
+    """A named pipe that makes a stand-in go on when the row releases it.
+
+    The row holds the pipe open for writing from the start, so the byte it
+    writes is kept for a stand-in that has not opened its end yet and the
+    release is never lost.  Closed when the row ends."""
+
+    def __init__(self, path, request):
+        os.mkfifo(str(path))
+        self.path = str(path)
+        self._fd = os.open(self.path, os.O_RDWR)
+        request.addfinalizer(self.close)
+
+    def __str__(self):
+        return self.path
+
+    def release(self):
+        """Let the stand-in that blocks on this pipe go on."""
+        os.write(self._fd, b"x")
+
+    def close(self):
+        if self._fd is not None:
+            os.close(self._fd)
+            self._fd = None
 
 
 def _standin_leaker(comm, folder=None):
@@ -225,8 +258,7 @@ def _standin_crasher_apart(comm, go):
         _set_comm(comm)
         _say(GRANDCHILD_LINE + str(os.getpid()))
         _wait_forever()
-    while not os.path.exists(go):
-        time.sleep(GO_POLL_S)
+    _block_until_released(go)
     os._exit(0)
 
 
@@ -248,11 +280,9 @@ def _standin_orphan_maker(seen, go):
     if os.fork() == 0:
         if os.fork() == 0:
             _say(GRANDCHILD_LINE + str(os.getpid()))
-            while not os.path.exists(go):
-                time.sleep(GO_POLL_S)
+            _block_until_released(go)
             os._exit(0)
-        while not os.path.exists(seen):
-            time.sleep(GO_POLL_S)
+        _block_until_released(seen)
         os._exit(0)
     _wait_forever()
 
@@ -914,7 +944,7 @@ def test_an_editor_that_ended_on_its_own_is_still_swept(owner, tmp_path, request
 def _start_apart(owner, tmp_path, request):
     """A stand-in editor with a child in a session of its own, and the
     file that makes it end on its own."""
-    go = tmp_path / "go"
+    go = _GoPipe(tmp_path / "go", request)
     editor = _start_standin(owner, tmp_path, request,
                             ["--crasher-apart", LEAK_COMM, str(go)])
     return editor, go, _wait_grandchild(editor)
@@ -922,7 +952,7 @@ def _start_apart(owner, tmp_path, request):
 
 def _crash(editor, go):
     """Make the stand-in editor end on its own and wait until it has."""
-    go.write_text("")
+    go.release()
     gui_owner.wait_for(lambda: not editor.running(),
                        "the stand-in editor to end on its own", READY_S,
                        state_fn=editor.log_text)
@@ -966,7 +996,7 @@ def test_a_child_in_its_own_session_is_known_only_from_the_refresh(
 def _orphan_zombie(owner, tmp_path, request):
     """An editor stand-in whose orphan B, known to the snapshot, has ended
     and is a zombie of pytest.  Returns (editor, B's pid)."""
-    seen, go = tmp_path / "seen", tmp_path / "go"
+    seen, go = _GoPipe(tmp_path / "seen", request), _GoPipe(tmp_path / "go", request)
     display = _fake_x_display(owner, tmp_path)
     editor = gui_owner.Editor.start(
         owner, sys.executable,
@@ -975,11 +1005,11 @@ def _orphan_zombie(owner, tmp_path, request):
         request=request)
     orphan = _wait_grandchild(editor)
     editor.refresh_tree()
-    seen.write_text("")
+    seen.release()
     gui_owner.wait_for(lambda: procinfo.run_state(orphan) is not None
                        and _parent_of(orphan) == os.getpid(),
                        "the orphan to come to pytest", READY_S)
-    go.write_text("")
+    go.release()
     gui_owner.wait_for(lambda: procinfo.run_state(orphan) == procinfo.ZOMBIE,
                        "the orphan to end", READY_S)
     return editor, orphan
@@ -2164,21 +2194,26 @@ def _release_stand_in(real_wait, fifo):
     blocking and trying again while the process runs (real_wait is the
     watch's own wait, which says when it ended) keeps a stand-in that died
     early from hanging the row in the open."""
-    deadline = time.monotonic() + gui_owner.scaled(READY_S)
-    while not real_wait(0) and time.monotonic() < deadline:
+    sent = {"done": False}
+
+    def try_to_release_once():
+        if real_wait(0):
+            return True
         try:
             fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
         except OSError as error:
             if error.errno != errno.ENXIO:      # no reader yet
                 raise
-            time.sleep(gui_owner.DEFAULT_POLL_S)
-            continue
+            return False
         try:
             os.write(fd, b"x")
         finally:
             os.close(fd)
+        sent["done"] = True
         return True
-    return False
+    return gui_owner.holds_within(
+        try_to_release_once, "the stand-in to open the release pipe or end",
+        READY_S) and sent["done"]
 
 
 # @scenario SC-harness-owner-78

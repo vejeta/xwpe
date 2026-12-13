@@ -11,7 +11,9 @@ import urllib.request
 import pytest
 from build_config import requires
 from live_gate import require_live_gate
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
+
+INVESTIGATE_WAIT_S = 80       # the chat reads the file and answers (idle machine)
 
 require_live_gate()
 
@@ -49,10 +51,6 @@ def test_chat_reads_another_file(tmp_path):
         s.key(ALT.AI); s.key("a", delay=0.8)
         s.key("Read the file notes.md and tell me the value of SECRETWORD.")
         s.key("\r", delay=2.0)
-        found = False
-        for _ in range(40):
-            s._drain(2.0)
-            if "BANANA42" in "\n".join(s.display()):
-                found = True
-                break
+        found = wait_until(s, lambda: "BANANA42" in "\n".join(s.display(drain=0)),
+                           INVESTIGATE_WAIT_S, what="the secret in the chat")
     assert found, "chat could not read the other file / find its secret"

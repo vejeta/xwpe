@@ -29,7 +29,7 @@ pytestmark = [
 
 
 def _wait_for(trace, needle, session, budget):
-    return live_ai.wait_for_trace(trace, needle, session, budget, step=3.0)
+    return live_ai.wait_for_trace(trace, needle, session, budget)
 
 
 def test_ai_plan_live_fixes_cross_file_bug(tmp_path):
