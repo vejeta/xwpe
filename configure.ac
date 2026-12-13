@@ -376,7 +376,7 @@ PKG_CHECK_MODULES([JSONC], [json-c], [],
 # version and whether the JIT is there, measured by running it (a cross build
 # says unknown): Find answers the same either way.
 PKG_CHECK_MODULES([PCRE2], [libpcre2-8 >= 10.42], [],
-  [AC_MSG_ERROR([PCRE2 10.42 or later is required for Find. Install libpcre2-dev.])])
+  [AC_MSG_ERROR([PCRE2 10.42 or later is required for Find. Install libpcre2-dev (Debian, Ubuntu), pcre2-devel (Fedora, openSUSE) or pcre2 (Arch, Homebrew, FreeBSD, OpenBSD, NetBSD).])])
 xwpe_pcre2_version=`$PKG_CONFIG --modversion libpcre2-8`
 xwpe_save_CFLAGS="$CFLAGS"; xwpe_save_LIBS="$LIBS"
 CFLAGS="$CFLAGS $PCRE2_CFLAGS"; LIBS="$LIBS $PCRE2_LIBS"
