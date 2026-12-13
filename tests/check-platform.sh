@@ -351,11 +351,29 @@ if [ "$(regex_names_in "$WORK/regexfixture.c")" != 1 ] || [ "$(regex_names_in "$
    [ "$(grep -cE "$REGEX_CALLS" "$WORK/regexfixture.ac")" != 1 ]; then
 	fail "row 10: the rule that looks for the regex facts does not name exactly the planted lines in its fixtures (a name in code, a name in configure, a regcomp( call; not a comment or a string): the rule is blind or too wide"
 fi
+regex_names_in_scripts() { # root: the scripts, tests, workflows and packaging files under @root that name such a fact
+	(cd "$1" && {
+		grep -lE "$REGEX_NAMES" configure.ac Makefile.am tests/*.sh tests/*.py .github/workflows/*.yml contrib/*.sh 2>/dev/null
+		grep -rlE "$REGEX_NAMES" tests/x11 tests/wayland tests/harness contrib 2>/dev/null
+	} | sort -u | grep -v '^tests/check-platform.sh$')
+}
+# The planted offenders: one in each of the directories the scan reads beyond
+# the top level of tests/ (the graphical tests, the harness, the packaging).
+mkdir -p "$WORK/regexroot/tests/x11" "$WORK/regexroot/tests/wayland" "$WORK/regexroot/tests/harness" \
+	"$WORK/regexroot/contrib/distro-packaging/deb"
+echo "WPE_HAS_REGEX_MULTIBYTE" > "$WORK/regexroot/tests/x11/planted.py"
+echo "WPE_HAS_REGEX_MULTIBYTE" > "$WORK/regexroot/tests/wayland/planted.py"
+echo "xwpe_cv_regex_gnu_escapes" > "$WORK/regexroot/tests/harness/planted.json"
+echo "WPE_REGEX_WORD_ESCAPES" > "$WORK/regexroot/contrib/distro-packaging/deb/planted.rules"
+echo "nothing" > "$WORK/regexroot/tests/x11/clean.py"
+if [ "$(regex_names_in_scripts "$WORK/regexroot" | wc -l | tr -d ' ')" != 4 ]; then
+	fail "row 10: the scan of the graphical tests, the harness and the packaging does not name exactly the four planted files: the rule is blind or too wide"
+fi
 HITS=$(cd "$SRCDIR" && for f in ./*.c ./*.h tests/*.c tests/*.h tools/*.c tools/*.h; do
 	[ -f "$f" ] && [ "$(regex_names_in "$f")" != 0 ] && echo "$f"
 done)
 HITS="$HITS
-$(cd "$SRCDIR" && grep -lE "$REGEX_NAMES" configure.ac Makefile.am tests/*.sh tests/*.py .github/workflows/*.yml contrib/*.sh 2>/dev/null | grep -v '^tests/check-platform.sh$')"
+$(regex_names_in_scripts "$SRCDIR")"
 HITS=$(printf '%s\n' "$HITS" | sed '/^$/d')
 if [ -n "$HITS" ]; then
 	fail "a file names a fact about the system's regex engine, which Find no longer reads:"
