@@ -169,17 +169,20 @@ static int egress_v4_public(unsigned long a)
 /**
  * egress_v6_embedded - The IPv4 address an IPv6 one carries, when it carries one.
  * @a: the 16 bytes; @v4: receives it (host order).
- * Return: 1 for a mapped (::ffff:a.b.c.d), NAT64 (64:ff9b::/96), 6to4 (2002::/16)
- * or deprecated compatible (::a.b.c.d) address, else 0.
+ * Return: 1 for a mapped (::ffff:a.b.c.d), SIIT (::ffff:0:a.b.c.d), NAT64
+ * (64:ff9b::/96), 6to4 (2002::/16) or deprecated compatible (::a.b.c.d)
+ * address, else 0.
  */
 static int egress_v6_embedded(const unsigned char *a, unsigned long *v4)
 {
  static const unsigned char mapped[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
  static const unsigned char nat64[12]  = { 0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0 };
+ static const unsigned char siit[12]   = { 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0 };
  static const unsigned char zeros[12]  = { 0 };
  int off = -1;
 
- if (!memcmp(a, mapped, 12) || !memcmp(a, nat64, 12) || !memcmp(a, zeros, 12))
+ if (!memcmp(a, mapped, 12) || !memcmp(a, nat64, 12) || !memcmp(a, siit, 12) ||
+     !memcmp(a, zeros, 12))
   off = 12;
  else if (a[0] == 0x20 && a[1] == 0x02)
   off = 2;
@@ -188,6 +191,50 @@ static int egress_v6_embedded(const unsigned char *a, unsigned long *v4)
  *v4 = ((unsigned long)a[off] << 24) | ((unsigned long)a[off + 1] << 16) |
        ((unsigned long)a[off + 2] << 8) | (unsigned long)a[off + 3];
  return 1;
+}
+
+/** One IPv6 prefix a tunnel never goes to: its leading bytes and its length in bits. */
+struct egress_v6_prefix
+{
+ unsigned char bytes[8];
+ int bits;
+};
+
+/* Special-use ranges that no public host answers from: local-use NAT64
+   (64:ff9b:1::/48), the discard-only block (100::/64), and the IETF protocol
+   block (2001::/23), which holds Teredo (2001::/32), benchmarking
+   (2001:2::/48) and the other protocol anycast ranges. */
+static const struct egress_v6_prefix egress_v6_special[] = {
+ { { 0x00, 0x64, 0xff, 0x9b, 0x00, 0x01, 0, 0 }, 48 },
+ { { 0x01, 0, 0, 0, 0, 0, 0, 0 }, 64 },
+ { { 0x20, 0x01, 0, 0, 0, 0, 0, 0 }, 23 },
+ { { 0x20, 0x01, 0x00, 0x02, 0, 0, 0, 0 }, 48 }
+};
+
+/**
+ * egress_v6_in_prefix - Does an IPv6 address begin with a prefix?
+ * @a: the 16 bytes; @p: the prefix (at most 64 bits long).
+ */
+static int egress_v6_in_prefix(const unsigned char *a, const struct egress_v6_prefix *p)
+{
+ int whole = p->bits / 8, rest = p->bits % 8;
+
+ if (memcmp(a, p->bytes, (size_t)whole))
+  return 0;
+ if (rest == 0)
+  return 1;
+ return ((a[whole] ^ p->bytes[whole]) >> (8 - rest)) == 0;
+}
+
+/** egress_v6_is_special - Is an IPv6 address in one of the special-use ranges above? */
+static int egress_v6_is_special(const unsigned char *a)
+{
+ size_t i;
+
+ for (i = 0; i < sizeof egress_v6_special / sizeof egress_v6_special[0]; i++)
+  if (egress_v6_in_prefix(a, &egress_v6_special[i]))
+   return 1;
+ return 0;
 }
 
 /**
@@ -200,6 +247,8 @@ static int egress_v6_public(const unsigned char *a)
 
  if (egress_v6_embedded(a, &v4))
   return egress_v4_public(v4);
+ if (egress_v6_is_special(a))
+  return 0;
  if ((a[0] & 0xfe) == 0xfc)                       /* fc00::/7 unique-local */
   return 0;
  if (a[0] == 0xfe && (a[1] & 0xc0) >= 0x80)       /* fe80::/10 link-local, fec0::/10 site-local */
