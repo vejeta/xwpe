@@ -171,6 +171,24 @@ def test_set_marker_by_name_asks_which_marker_and_sets_it(xwpe):
 
 # @scenario SC-palette-40
 @pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_cancelling_set_marker_sets_no_marker(xwpe):
+    """'>set marker' on line 3, then Esc: marker 0 was never set, so after
+    Ctrl-Home ':m0' leaves the cursor on line 1 and the letter lands there."""
+    xwpe.key("Down", "Down")
+    _palette_command(xwpe, "set marker")
+    xwpe.key("Escape")
+    xwpe.key("ctrl+Home")
+    xwpe.key("ctrl+p")
+    xwpe.type(":m0")
+    xwpe.key("Return")
+    xwpe.type("X")
+    xwpe.key("ctrl+s")
+    gui_owner.wait_for(lambda: _file_starts_with(xwpe.srcfile, "Xint main(){\n"),
+                       "the letter to land on line 1", WAIT_S)
+
+
+# @scenario SC-palette-40
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
 def test_colon_m_and_a_digit_goes_to_the_marker(xwpe):
     """Ctrl-K 3 sets marker 3 on line 3; after Ctrl-Home, ':m3' goes back."""
     xwpe.key("Down", "Down", "ctrl+k")

@@ -47,7 +47,7 @@ int e_num_kst(char *s, int num, const WpeNumberType *type, FENSTER *f, int n, in
    e_add_bttstr(2 * btn_w / 3 - 1, 5, -1, WPE_ESC, "Cancel", NULL, o);
  }
  ret = e_opt_kst(o);
- num = (ret != WPE_ESC) ? o->nstr[0]->num : -1;
+ num = (ret == AltO) ? o->nstr[0]->num : -1;   /* only Ok is a number; Cancel, Esc and a box that did not open are not */
  freeostr(o);
  return(num);
 }
