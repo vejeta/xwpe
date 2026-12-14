@@ -28,6 +28,7 @@ import time
 
 from build_config import requires
 import gui_owner
+import procinfo
 import program_gate
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
                         wait_screen, wait_trace, wait_until)
@@ -74,9 +75,22 @@ def _wait_file(s, path, limit):
     return wait_until(s, holds_text, limit, what="%s to hold text" % path.name)
 
 
-def _pids_from(path):
-    """The numbers a stand-in wrote: its PID, and its group when it wrote one."""
-    return [int(w) for w in path.read_text().split()]
+HOST_STAND_IN_FILE = "host_stand_in.py"
+
+
+def _host_engine(editor_pid):
+    """The host PID and host group of the hosted stand-in, read from the host
+    side: the descendant of the editor whose command line names the stand-in's
+    file.  (None, None) when there is none.
+
+    The stand-in's own `os.getpid()`, written to its PID file, is a number of
+    the PID namespace it runs in (its group there is 1): a test that signals
+    it signals another process, and killpg(1, ...) is kill(-1, ...).  The
+    file only tells the row that the stand-in has started."""
+    for pid in procinfo.descendants(editor_pid):
+        if HOST_STAND_IN_FILE in (procinfo.command_line(pid) or ""):
+            return pid, os.getpgid(pid)
+    return None, None
 
 
 def _tool_pid(path):
@@ -126,12 +140,11 @@ def _gone_within(s, pid, limit):
 
 
 def _end_group(pgid):
-    """Clean up after a red run: SIGKILL to the group the stand-in leads."""
+    """Clean up after a red run: SIGKILL to the group the stand-in leads.  The
+    PGID must be a host one (the editor's trace, or the process table); the
+    owner refuses one that is not a group this run started."""
     if _group_alive(pgid):
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except OSError:
-            pass
+        procinfo.end_group(pgid, why="test_ai_tool_children cleanup")
 
 
 def _seconds_until_menu(s):
@@ -404,8 +417,10 @@ HOST_STAND_IN = '''\
 import json, os, signal, sys, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 signal.signal(signal.SIGHUP, signal.SIG_IGN)
+with open(%r + ".self", "w") as fh:
+    fh.write("%%d %%d\\n" %% (os.getpid(), os.getpgid(0)))   # the namespace's numbers
 with open(%r, "w") as fh:
-    fh.write("%%d %%d\\n" %% (os.getpid(), os.getpgid(0)))
+    fh.write("started\\n")   # the row's signal that the stand-in runs
 for line in sys.stdin:
     sys.stdout.write(json.dumps({"type": "result", "subtype": "success",
                                  "is_error": False, "result": "HOST-ANSWERED"}) + "\\n")
@@ -419,7 +434,7 @@ stay()
 
 def _host_env(tmp_path, pidf, gate):
     stand = tmp_path / "host_stand_in.py"
-    stand.write_text(gate.fill_markers(HOST_STAND_IN % str(pidf), "py"))
+    stand.write_text(gate.fill_markers(HOST_STAND_IN % (str(pidf), str(pidf)), "py"))
     return {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code",
             "XWPE_AI_HOST_CMD": "exec python3 %s" % stand,
             "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
@@ -445,13 +460,14 @@ def test_the_editors_end_leaves_no_hosted_engine(tmp_path):
                         filename="t.c") as s:
             started = _start_host_turn(s, pidf)
             if started:
-                pid, pgid = _pids_from(pidf)
+                pid, pgid = _host_engine(s.proc.pid)
             os.kill(s.proc.pid, signal.SIGTERM)        # the editor, by its own PID
             gone = pid is not None and _gone_within(s, pgid, GONE_LIMIT_S)
     finally:
         if pgid:
             _end_group(pgid)
     assert started, "the hosted engine never started"
+    assert pid is not None, "no descendant of the editor ran the hosted stand-in"
     assert gone, "the hosted engine (pid %d) outlived the editor" % pid
 
 
@@ -468,7 +484,7 @@ def test_ending_a_hosted_session_ends_an_engine_deaf_to_sigterm(tmp_path):
                         filename="t.c") as s:
             started = _start_host_turn(s, pidf)
             if started:
-                pid, pgid = _pids_from(pidf)
+                pid, pgid = _host_engine(s.proc.pid)
             answered = wait_screen(s, "turn complete", 8)
             s.key(ALT.AI); s.key("g", delay=0.8)
             s.key("\r", delay=0.8)                     # an empty task ends the session
@@ -480,6 +496,38 @@ def test_ending_a_hosted_session_ends_an_engine_deaf_to_sigterm(tmp_path):
         if pgid:
             _end_group(pgid)
     assert started, "the hosted engine never started"
+    assert pid is not None, "no descendant of the editor ran the hosted stand-in"
     assert answered, "the engine's turn never completed:\n" + txt
     assert ended, "the pane never said the session ended:\n" + txt
     assert gone, "an engine deaf to SIGTERM (pid %d) outlived its session" % pid
+
+
+@requires("enable-ai-agent-host")
+def test_the_hosted_engine_is_named_from_the_host_side(tmp_path):
+    """The pid and group a row signals come from the process table, never from
+    the numbers the stand-in reports from inside its PID namespace (group 1
+    there: killpg(1, ...) is kill(-1, ...))."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf = tmp_path / "host.pid"
+    pid = pgid = None
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_host_env(tmp_path, pidf, gate),
+                        filename="t.c") as s:
+            started = _start_host_turn(s, pidf)
+            if started:
+                pid, pgid = _host_engine(s.proc.pid)
+                told_pid, told_pgid = [int(w) for w in
+                                       (tmp_path / "host.pid.self").read_text().split()]
+                below = procinfo.descendants(s.proc.pid)
+    finally:
+        if pgid:
+            _end_group(pgid)
+    assert started, "the hosted engine never started"
+    assert pid is not None, "no descendant of the editor ran the hosted stand-in"
+    assert pid in below, "pid %d is no descendant of the editor" % pid
+    assert pgid >= procinfo.FIRST_USER_PID, \
+        "the group %d the row would signal is not a user group" % pgid
+    if told_pgid < procinfo.FIRST_USER_PID:
+        assert pgid != told_pgid, \
+            "the row took the stand-in's own group %d, a namespace number" % told_pgid

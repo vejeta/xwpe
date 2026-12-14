@@ -6,3 +6,5 @@ tests/gui_owner.py HB 1 MQ2 (command_name reports a leftover process; a report, 
 tests/wayland/test_clipboard.py DAEMON 3 the clipboard daemon of the Wayland clipboard rows (wl-copy/wl-paste)
 tests/harness/harness.py HC 1 a collection-only run started with cwd at the top of the repository, where tests/conftest.py loads without --rootdir
 tests/x11/test_session_owner.py HC 1 a nested run started with cwd at the top of the repository (TOP), where tests/conftest.py loads without --rootdir
+tests/contain_floor_probe.py HD 1 a probe that runs inside the sandbox under test and sends SIGCONT to a pid the row names, to see that the sandbox refuses it; it never ends anything
+tests/contain_lock_probe.py HD 1 the same probe for the lock rows: SIGCONT to a pid outside the sandbox, which must be refused

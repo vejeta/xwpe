@@ -894,6 +894,113 @@ def parent_of(pid):
     return int(fields[1])
 
 
+# ---------------------------------------------- ending a process or group
+
+FIRST_USER_PID = 2      # pid 0 is the caller's group, 1 init (or a namespace's)
+
+
+class RefusedEnd(RuntimeError):
+    """end_group or end_pid refused: the target is not provably a process this
+    run started.  Nothing was sent."""
+
+
+def _group_pids(pgid):
+    """The pids of every process in group pgid, zombies included."""
+    if has_procfs():
+        found = []
+        for entry in os.listdir(PROC_ROOT):
+            if not entry.isdigit():
+                continue
+            fields = _proc_stat_fields(int(entry))
+            if fields is not None and int(fields[PROC_STAT_PGRP]) == pgid:
+                found.append(int(entry))
+        return found
+    result = _ps_run(["ps", "-A", "-o", "pid=", "-o", "pgid="])
+    if result.returncode != 0:
+        raise RuntimeError("ps failed with status %d: %s"
+                           % (result.returncode, result.stderr.strip()))
+    found = []
+    for line in result.stdout.splitlines():
+        words = line.split()
+        if len(words) >= 2 and words[0].isdigit() and words[1].isdigit() \
+                and int(words[1]) == pgid:
+            found.append(int(words[0]))
+    return found
+
+
+def _is_below(pid, root, table):
+    """True when root is an ancestor of pid in the process table @table
+    ({pid: (ppid, state)}); the walk stops at pid 1, at a loop and at a pid
+    the table does not hold."""
+    seen = set()
+    while pid in table and pid not in seen and pid >= FIRST_USER_PID:
+        seen.add(pid)
+        pid = table[pid][0]
+        if pid == root:
+            return True
+    return False
+
+
+def _refuse(why, what):
+    """Raise RefusedEnd naming the row (@why) and the target (@what)."""
+    raise RefusedEnd("%s: refused to end %s" % (why, what))
+
+
+def end_group(pgid, *, why, below=None, vouched=(), sig=signal.SIGKILL):
+    """Send @sig to the process group @pgid, only when it is provably one
+    this run started; True when it was signalled, False when it has no member.
+
+    The one place the tests signal a group.  A pgid read from a file, a pane
+    or a record is a number a process wrote, and one written from inside a
+    PID namespace is the namespace's (1 there): killpg(1, ...) is
+    kill(-1, ...) and ends every process of the user, the desktop included.
+    So it raises RefusedEnd, naming @why (the row), and sends nothing for:
+    a pgid below FIRST_USER_PID, the caller's own group or session, and a
+    group none of whose members is a descendant of @below (this pytest
+    process by default; pass the row's editor to be narrower) or one of the
+    @vouched pids (pids the caller took from a process-table snapshot below
+    @below, for a system without a subreaper where orphans leave the tree)."""
+    if not isinstance(pgid, int) or pgid < FIRST_USER_PID:
+        _refuse(why, "process group %r: not a group this run started" % (pgid,))
+    if pgid in (os.getpgid(0), os.getsid(0)):
+        _refuse(why, "process group %d: the caller's own group or session" % pgid)
+    members = _group_pids(pgid)
+    if not members:
+        return False
+    root = os.getpid() if below is None else below
+    table = process_table()
+    if not any(m in vouched or _is_below(m, root, table) for m in members):
+        _refuse(why, "process group %d: no member descends from pid %d"
+                % (pgid, root))
+    try:
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def end_pid(pid, *, why, below=None, vouched=(), sig=signal.SIGKILL):
+    """Send @sig to the single process @pid, under the rules of end_group:
+    RefusedEnd for a pid below FIRST_USER_PID, this process, or one that
+    descends from neither @below (this pytest process by default) nor the
+    @vouched list.  True when signalled, False when it is already gone."""
+    if not isinstance(pid, int) or pid < FIRST_USER_PID:
+        _refuse(why, "process %r: not a process this run started" % (pid,))
+    if pid == os.getpid():
+        _refuse(why, "process %d: the caller itself" % pid)
+    table = process_table()
+    if pid not in table:
+        return False
+    root = os.getpid() if below is None else below
+    if pid not in vouched and not _is_below(pid, root, table):
+        _refuse(why, "process %d: it does not descend from pid %d" % (pid, root))
+    try:
+        os.kill(pid, sig)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 def _proc_cwd(pid):
     """The working directory of pid (from /proc), or None when it is gone
     or not readable."""

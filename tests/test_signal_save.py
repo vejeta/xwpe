@@ -16,6 +16,7 @@ import subprocess
 import pytest
 
 import gui_owner
+import procinfo
 import program_gate
 from host_tools import require
 from wpe_driver import ALT, WpeSession, wait_until
@@ -327,10 +328,7 @@ def end_leftover_adapter(tmp_path):
         return
     for line in log.read_text().split("\n"):
         if line.startswith("pid "):
-            try:
-                os.kill(int(line.split()[1]), signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            procinfo.end_pid(int(line.split()[1]), why="the leftover adapter")
 
 
 # @scenario SC-signal-save-08

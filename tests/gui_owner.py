@@ -2815,7 +2815,8 @@ def _sweep_ppid_walk(owner, tree, daemons):
         try:
             pgid = tree.groups[pid][0]
             if pgid is not None and pgid != os.getpgid(0):
-                os.killpg(pgid, signal.SIGKILL)
+                procinfo.end_group(pgid, why="the sweep of %s" % tree.label,
+                                   vouched=(pid,))
             watch.signal(signal.SIGKILL)
             if not watch.wait(scaled(KILL_WAIT_S)):
                 raise EndFailed("pid %d (%s) left by %s survived SIGKILL"

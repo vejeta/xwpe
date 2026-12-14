@@ -23,6 +23,7 @@ import re
 import signal
 
 import gui_owner
+import procinfo
 import pytest
 from build_config import requires
 from contain_support import (agent_env, read_text, SEED,
@@ -114,7 +115,7 @@ def _editor_killed_ends_the_command(tmp_path, env_extra):
             s, lambda: not gui_owner.process_running(pid) and not gui_owner.group_running(pid),
             GONE_TIMEOUT_S, what="the sandbox to end after its editor was killed")
         if pid is not None and not gone:
-            os.killpg(pid, signal.SIGKILL)           # the group this row's editor started
+            procinfo.end_group(pid, why="the end ladder row's tool group")  # a host pid from the editor's trace
         return pid, gone
 
     trace, (pid, gone) = _run_one(tmp_path, command, until=lambda: started.exists(),

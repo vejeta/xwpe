@@ -379,15 +379,9 @@ def kill_the_group(job):
     end = deadline_in(KILL_BOUND_S)
     while True:
         left = procinfo.descendants(os.getpid())
-        try:
-            os.killpg(job.proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
+        procinfo.end_group(job.proc.pid, why="the cut job's group")
         for pid in left:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
+            procinfo.end_pid(pid, why="a descendant of the cut job")
         reap_children()
         if not left:
             return

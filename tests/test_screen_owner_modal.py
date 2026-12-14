@@ -227,10 +227,8 @@ def _end_under_the_box_then_answer(tmp_path, stub_env, continue_dies=False):
             return under, traced, legacy._messages(w), _screen(w)
     finally:
         if holder.exists() and holder.read_text().strip().isdigit():
-            try:
-                os.kill(int(holder.read_text().strip()), signal.SIGKILL)
-            except OSError:
-                pass
+            procinfo.end_pid(int(holder.read_text().strip()),
+                             why="the screen owner's holder")
 
 
 def _said_once(messages, line):

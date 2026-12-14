@@ -30,6 +30,13 @@ tests/conftest.py, so the nested session loses the row's begin, the owner's
 session fixture, the row clock and the engine guard's verdict.  Only
 tests/test_gui_owner.py runs a graphical suite from outside the repository.
 
+Rule HD: no signal to a group or a number read from outside.  Outside
+tests/procinfo.py (end_group, end_pid) no file calls os.killpg, calls kill
+with a negative first argument (kill(-1, ...) ends every process of the user)
+or calls kill with a first argument parsed on the spot (int(...), a read, a
+split): a number a process wrote may be one from another PID namespace, and
+1 there is a group of its own.
+
 The sites that remain are counted per file and rule in
 tests/test-processes.allow (`file rule count pass`); a count may only fall,
 and a line above the measurement is stale and fails.  The files of
@@ -54,8 +61,12 @@ import tempfile
 RULE_PS_ARGV = "HA"
 RULE_NAME_RULE = "HB"
 RULE_NESTED_ROOT = "HC"
-RULES = (RULE_PS_ARGV, RULE_NAME_RULE, RULE_NESTED_ROOT)
+RULE_SIGNAL = "HD"
+RULES = (RULE_PS_ARGV, RULE_NAME_RULE, RULE_NESTED_ROOT, RULE_SIGNAL)
 RULE_ADVICE = {
+    RULE_SIGNAL: "end it through procinfo.end_group or procinfo.end_pid, "
+                 "which refuse pid 1, the caller's own group and a process "
+                 "this run did not start",
     RULE_PS_ARGV: "ask tests/procinfo.py (Program.runs, run_state, "
                   "cpu_seconds, child_facts) instead",
     RULE_NESTED_ROOT: "add --rootdir <repository root> so the nested session "
@@ -72,6 +83,8 @@ NAME_RULE_WORDS = ("children_named", "_live_and_named", "_ps_command_run",
                    "RUN_NAMES", "_python3_run_name", "processes_in",
                    "children_in", "command_run")
 LAUNCHER_WORD = "__PYVENV_LAUNCHER__"
+PARSING_CALLS = ("int", "read", "read_text", "split", "strip", "readline",
+                 "loads", "load")
 
 # One offence per rule and a clean file, planted by the self-test.  The text
 # is a string, so this file holds no offence itself.
@@ -101,6 +114,24 @@ CANARIES = {
                         '        os.path.join(HERE, suite, "t.py")]\n'
                         'PLAIN = [sys.executable, "-m", "pytest", "tests/t.py"]\n',
                         None),
+    "signal_killpg.py": ('import os\n'
+                         'os.killpg(pgid, 9)\n', RULE_SIGNAL),
+    "signal_negative.py": ('import os\n'
+                           'os.kill(-pgid, 9)\n', RULE_SIGNAL),
+    "signal_minus_one.py": ('import os\n'
+                            'os.kill(-1, 9)\n', RULE_SIGNAL),
+    "signal_parsed.py": ('import os\n'
+                         'os.kill(int(open(f).read()), 9)\n', RULE_SIGNAL),
+    "procinfo.py": ('import os\n'
+                    'os.killpg(pgid, 9)\n'
+                    'os.kill(int(pid), 9)\n', None),
+    "signal_clean.py": ('import os\n'
+                        'os.kill(proc.pid, 15)\n'
+                        'os.kill(os.getpid(), 11)\n'
+                        'proc.kill()\n'
+                        '"""os.killpg(1, 9) in a docstring"""\n'
+                        'x = "os.kill(-1, 9)"\n'
+                        'os.kill = lambda *a: None\n', None),
     "clean.py": ('"""children_named and ps -o comm= in a docstring."""\n'
                  'import sys\n'
                  '# children_named in a comment\n'
@@ -140,6 +171,37 @@ def _nested_root_hit(node):
     named = [ast.unparse(e) for e in node.elts if not isinstance(e, ast.Constant)]
     named += [w for w in words if w not in ("-m", "pytest")]
     return any(word in text for text in named for word in GRAPHICAL_WORDS)
+
+
+def _called_name(node):
+    """The name a Call calls (kill for os.kill and for kill), or ''."""
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return getattr(func, "id", "")
+
+
+def _is_parsed_number(node):
+    """True when @node holds a negation or a call that parses a number on
+    the spot (int, a read, a split)."""
+    for part in ast.walk(node):
+        if isinstance(part, ast.UnaryOp) and isinstance(part.op, ast.USub):
+            return True
+        if isinstance(part, ast.Call) and _called_name(part) in PARSING_CALLS:
+            return True
+    return False
+
+
+def _signal_hit(node):
+    """True for os.killpg(...) and for kill(x, ...) where x is negative or is
+    parsed on the spot.  kill() with no argument (proc.kill()) is a method of
+    a process object and is not a hit."""
+    if not isinstance(node, ast.Call):
+        return False
+    name = _called_name(node)
+    if name == "killpg":
+        return True
+    return name == "kill" and bool(node.args) and _is_parsed_number(node.args[0])
 
 
 def _docstring_nodes(tree):
@@ -201,6 +263,8 @@ def offences(source, name="<source>"):
             found[RULE_NAME_RULE].append(line)
         if _nested_root_hit(node):
             found[RULE_NESTED_ROOT].append(line)
+        if _signal_hit(node):
+            found[RULE_SIGNAL].append(line)
     return found
 
 

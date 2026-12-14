@@ -507,7 +507,7 @@ def test_children_running_leaves_out_a_grandchild_that_runs_the_program(tmp_path
                        bool, GRANDCHILD_WAIT_S)
         direct = procinfo.children_running(os.getpid(), prog)
     finally:
-        os.killpg(child.pid, signal.SIGKILL)
+        procinfo.end_group(child.pid, why="the grandchild row's shell")
         child.wait()
     assert below, "the shell started no program"
     assert child.pid not in below
@@ -612,7 +612,7 @@ def test_running_below_the_editor_leaves_out_what_is_not_below_it(tmp_path):
         below = _until(lambda: asker.running_below("sleep"), bool)
         direct = asker.running("sleep")
     finally:
-        os.killpg(child.pid, signal.SIGKILL)
+        procinfo.end_group(child.pid, why="the asker row's shell")
         child.wait()
     assert below and child.pid not in below
     assert direct == []
@@ -642,3 +642,133 @@ def test_a_cwd_keeps_only_the_processes_working_in_that_folder(tmp_path):
     assert {near.pid, far.pid} <= set(both)
     assert in_here == [near.pid]
     assert anywhere == [far.pid]
+
+
+# ------------------------------------------------ ending a process or group
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Record every signal end_group and end_pid would send, and send none."""
+    calls = []
+    monkeypatch.setattr(procinfo.os, "killpg", lambda *a: calls.append(("killpg",) + a))
+    monkeypatch.setattr(procinfo.os, "kill", lambda *a: calls.append(("kill",) + a))
+    return calls
+
+
+def _fake_group(monkeypatch, pgid, member, parent):
+    """A group @pgid with one member @member whose parent is @parent, in a
+    process table that holds only that and pid 1."""
+    monkeypatch.setattr(procinfo, "_group_pids",
+                        lambda g: [member] if g == pgid else [])
+    monkeypatch.setattr(procinfo, "process_table",
+                        lambda: {1: (0, "S"), member: (parent, "S")})
+
+
+@pytest.mark.parametrize("pgid", [1, 0, -1])
+def test_end_group_refuses_a_group_below_the_first_user_pid(sent, pgid):
+    with pytest.raises(procinfo.RefusedEnd, match="the row"):
+        procinfo.end_group(pgid, why="the row")
+    assert sent == []
+
+
+@pytest.mark.parametrize("pgid", [1, 0])
+def test_end_group_refuses_group_one_even_when_a_descendant_is_in_it(sent, monkeypatch, pgid):
+    """A stand-in in a PID namespace reports group 1, and its host process is
+    below this one: the descendant test alone would let killpg(1, ...) go."""
+    _fake_group(monkeypatch, pgid, 4243, os.getpid())
+    with pytest.raises(procinfo.RefusedEnd, match="the row"):
+        procinfo.end_group(pgid, why="the row")
+    assert sent == []
+
+
+def test_end_group_refuses_the_callers_own_group_and_session(sent):
+    for own in (os.getpgid(0), os.getsid(0)):
+        with pytest.raises(procinfo.RefusedEnd, match="the row"):
+            procinfo.end_group(own, why="the row")
+    assert sent == []
+
+
+def test_end_group_refuses_a_group_that_is_not_below_this_process(sent, monkeypatch):
+    _fake_group(monkeypatch, 4242, 4243, 1)
+    with pytest.raises(procinfo.RefusedEnd, match="the row"):
+        procinfo.end_group(4242, why="the row")
+    assert sent == []
+
+
+def test_end_group_refuses_a_group_that_is_not_below_the_named_root(sent, monkeypatch):
+    _fake_group(monkeypatch, 4242, 4243, os.getpid())
+    with pytest.raises(procinfo.RefusedEnd, match="the row"):
+        procinfo.end_group(4242, why="the row", below=4000)
+    assert sent == []
+
+
+def test_end_group_signals_a_group_below_this_process(sent, monkeypatch):
+    _fake_group(monkeypatch, 4242, 4243, os.getpid())
+    assert procinfo.end_group(4242, why="the row") is True
+    assert sent == [("killpg", 4242, signal.SIGKILL)]
+
+
+def test_end_group_signals_a_vouched_orphan(sent, monkeypatch):
+    _fake_group(monkeypatch, 4242, 4243, 1)
+    assert procinfo.end_group(4242, why="the row", vouched=(4243,)) is True
+    assert sent == [("killpg", 4242, signal.SIGKILL)]
+
+
+def test_end_group_leaves_a_group_with_no_member_alone(sent, monkeypatch):
+    _fake_group(monkeypatch, 4242, 4243, os.getpid())
+    assert procinfo.end_group(4244, why="the row") is False
+    assert sent == []
+
+
+@pytest.mark.parametrize("pid", [0, 1, -1])
+def test_end_pid_refuses_a_pid_below_the_first_user_pid(sent, pid):
+    with pytest.raises(procinfo.RefusedEnd, match="the row"):
+        procinfo.end_pid(pid, why="the row")
+    with pytest.raises(procinfo.RefusedEnd, match="the row"):
+        procinfo.end_pid(os.getpid(), why="the row")
+    assert sent == []
+
+
+def test_end_pid_refuses_a_process_that_is_not_below_this_one(sent, monkeypatch):
+    _fake_group(monkeypatch, 4242, 4243, 1)
+    with pytest.raises(procinfo.RefusedEnd, match="the row"):
+        procinfo.end_pid(4243, why="the row")
+    assert sent == []
+
+
+@pytest.mark.parametrize("procfs", [True, False], ids=["procfs", "ps"])
+def test_end_group_ends_a_real_group_below_this_process(monkeypatch, procfs):
+    if not procfs:
+        monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
+    child = subprocess.Popen(["sleep", str(SLEEP_S)], start_new_session=True)
+    try:
+        assert procinfo.end_group(child.pid, why="the row") is True
+        assert child.wait(timeout=10) == -signal.SIGKILL
+    finally:
+        _end(child)
+
+
+@pytest.mark.parametrize("procfs", [True, False], ids=["procfs", "ps"])
+def test_end_group_refuses_a_real_group_of_another_tree(sent, monkeypatch, procfs):
+    """A real group none of whose members descends from this process: the
+    first group of the process table that is not ours."""
+    if not procfs:
+        monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
+    table = procinfo.process_table()
+    own = {os.getpgid(0), os.getsid(0)}
+    foreign = None
+    for pid in sorted(table):
+        try:
+            group = os.getpgid(pid)
+        except OSError:
+            continue
+        members = procinfo._group_pids(group)
+        if group >= procinfo.FIRST_USER_PID and group not in own and not any(
+                procinfo._is_below(m, os.getpid(), table) for m in members):
+            foreign = group
+            break
+    if foreign is None:
+        pytest.skip("every group of this process table descends from the test")
+    with pytest.raises(procinfo.RefusedEnd):
+        procinfo.end_group(foreign, why="the row")
+    assert sent == []
