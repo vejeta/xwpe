@@ -540,6 +540,64 @@ static void test_the_list_matches_names_exactly(void)
  check(!wpe_egress_host_listed("", ""), "an empty host is not listed");
 }
 
+/* @scenario SC-ai-contain-p4c-unit-own-list */
+static void test_the_users_own_list_has_no_built_in_hosts(void)
+{
+ test_watchdog_case("own list", CASE_SECS);
+ check(!wpe_egress_host_in_list(NULL, "api.anthropic.com"), "no list names nothing, not even the Claude host");
+ check(!wpe_egress_host_in_list("a.test", "api.anthropic.com"), "the Claude engines' host is not on the user's own list");
+ check(wpe_egress_host_in_list("a.test, B.test", "b.TEST."), "a name of the list, case and a trailing dot of the host ignored");
+ check(!wpe_egress_host_in_list("a.test", ""), "an empty host is not on it");
+}
+
+/** clean_row - Clean @in and compare the kept list and the dropped text with what the row expects. */
+static void clean_row(const char *in, int want_kept, const char *want_list, const char *want_drop_part)
+{
+ char out[256], dropped[512], msg[200];
+ int kept = wpe_egress_hosts_clean(in, out, sizeof out, dropped, sizeof dropped);
+
+ snprintf(msg, sizeof msg, "\"%s\": kept %d (want %d), list \"%s\" (want \"%s\")", in, kept, want_kept, out, want_list);
+ check(kept == want_kept && strcmp(out, want_list) == 0, msg);
+ snprintf(msg, sizeof msg, "\"%s\": dropped text \"%s\" has \"%s\"", in, dropped, want_drop_part);
+ check(want_drop_part[0] ? strstr(dropped, want_drop_part) != NULL : dropped[0] == '\0', msg);
+}
+
+/* @scenario SC-ai-contain-p4c-unit-clean */
+static void test_the_users_list_keeps_host_names_and_says_why_it_drops_the_rest(void)
+{
+ test_watchdog_case("clean list", CASE_SECS);
+ clean_row("", 0, "", "");
+ clean_row("a.test", 1, "a.test", "");
+ clean_row("A.Test., b.test  c.test,,a.test", 3, "a.test,b.test,c.test", "");
+ clean_row("*.a.test", 0, "", "*.a.test (wildcard)");
+ clean_row("a.test:8443", 0, "", "a.test:8443 (port)");
+ clean_row("a.test:443", 0, "", "a.test:443 (port)");
+ clean_row("10.0.0.1", 0, "", "10.0.0.1 (private address)");
+ clean_row("127.0.0.1,169.254.169.254,192.168.1.1", 0, "", "169.254.169.254 (private address)");
+ clean_row("[::1]", 0, "", "[::1] (private address)");
+ clean_row("::1", 0, "", "::1 (private address)");
+ clean_row("fd00::1", 0, "", "fd00::1 (private address)");
+ clean_row("8.8.8.8", 1, "8.8.8.8", "");
+ clean_row("bad_name.test", 0, "", "bad_name.test (not a host name)");
+ clean_row("-a.test,a-.test,a..test,.a.test", 0, "", "-a.test (not a host name)");
+ clean_row("a b.test", 2, "a,b.test", "");
+ clean_row("http://a.test", 0, "", "http://a.test (not a host name)");
+ clean_row("a.test/path", 0, "", "a.test/path (not a host name)");
+ clean_row("*.a.test, b.test, 10.0.0.1", 1, "b.test", "10.0.0.1 (private address)");
+}
+
+/* @scenario SC-ai-contain-p4c-unit-room */
+static void test_a_list_that_does_not_fit_drops_the_entries_that_do_not_fit_whole(void)
+{
+ char out[20], dropped[200];
+ int kept;
+
+ test_watchdog_case("list room", CASE_SECS);
+ kept = wpe_egress_hosts_clean("aaaa.test,bbbb.test,cccc.test", out, sizeof out, dropped, sizeof dropped);
+ check(kept == 2 && strcmp(out, "aaaa.test,bbbb.test") == 0, "the entries that fit stay, whole");
+ check(strstr(dropped, "cccc.test (list too long)") != NULL, "the one that does not is named, with the reason");
+}
+
 int main(void)
 {
  test_a_listed_host_on_443_with_the_credential_is_tunnelled();
@@ -555,6 +613,9 @@ int main(void)
  test_a_large_body_goes_through_whole_and_in_order();
  test_the_address_judge_names_every_class();
  test_the_list_matches_names_exactly();
+ test_the_users_own_list_has_no_built_in_hosts();
+ test_the_users_list_keeps_host_names_and_says_why_it_drops_the_rest();
+ test_a_list_that_does_not_fit_drops_the_entries_that_do_not_fit_whole();
  test_watchdog_disarm();
  printf(fail ? "FAIL\n" : "ALL OK\n");
  return fail;

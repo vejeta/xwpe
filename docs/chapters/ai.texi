@@ -1434,8 +1434,13 @@ runs as it did before and the report says @samp{net=uncontrolled}.  This does
 not yet hide your credentials from the engine (its login files are where they
 were), so the header says @samp{contained (partial)} while one of them is in
 use, and @code{AIContain : strict} still refuses them.  Your own hosted
-command (@code{AIHostCommand}) is not in a network of its own yet, and the
-hosts you could add to the proxy's list come later.  On Linux with the
+command (@code{AIHostCommand}) is in the same kind of network, with a proxy of
+its own, and the editor cannot know its hosts: it reaches only the ones you
+name in @code{AIEgressHosts}, and with none named it has no network and the
+pane says @samp{[AI] no hosts named for this engine: set AIEgressHosts}.
+@code{AIEgressHosts} also adds hosts to the Claude engines' list, for example
+the connectors' host @samp{mcp-proxy.anthropic.com}, which is refused until you
+list it (see the @code{AIEgressHosts} key below).  On Linux with the
 helper, a system that has neither the sandbox nor the floor of the step
 without bubblewrap does not run the assistant's commands at all (the row says
 what is missing).  Where there is no helper (a system without Linux's Landlock
@@ -1992,8 +1997,8 @@ the dial or the web switch: @code{AIBackend}, @code{AIEndpoint},
 @code{AIProvider}, @code{AIProviderName}, @code{AICAFile}, @code{AISearchURL},
 @code{AIEditHook}, @code{AIHostCommand}, @code{AIHostAdapter},
 @code{AIAgentEngine}, @code{AIReadRoots}, @code{AIPolicy}, @code{AIWeb},
-@code{AIContain}, @code{AIContainEnv}, @code{AIContainPathAllow} and
-@code{AIHostEnv}.  They
+@code{AIContain}, @code{AIContainEnv}, @code{AIContainPathAllow},
+@code{AIHostEnv} and @code{AIEgressHosts}.  They
 come from your own file and the @env{XWPE_AI_*} variables in every folder, and
 the status line names any the folder's file tried to set
 (@pxref{Folder xwperc}).  The print command, compilers and debugger it sets
@@ -2205,6 +2210,18 @@ Names of environment variables the hosted command of your own
 (@code{AIHostCommand}) keeps besides @env{OPENAI_*}, comma separated.  No
 other profile keeps them.  Only your own file may set it;
 @env{XWPE_AI_HOST_ENV} overrides it for one session.
+@item AIEgressHosts
+Host names added to what the engines' proxy tunnels to, separated by commas or
+spaces (@code{mcp-proxy.anthropic.com, api.example.com}).  For the Claude engines
+they are added to the built-in list; for the hosted command of your own
+(@code{AIHostCommand}) they are the whole list, and with none the command has no
+network.  Port 443 only, and a name that points at a private address is refused
+whoever lists it.  An entry that would let through more than one host is dropped
+and the pane says which and why: a wildcard, a port, an address of your machine
+or network, anything that is not a host name.  Editable in @samp{Options},
+@samp{AI}, @samp{Advanced@dots{}}, field @samp{Allowed hosts} (@key{Alt-L}).
+Only your own file may set it; @env{XWPE_AI_EGRESS_HOSTS} overrides it for one
+session.
 @item AIModelFallback
 A model retried once, automatically, when the primary fails a turn (unavailable,
 or too slow / timed out); xwpe says @samp{primary model failed @dots{} retrying

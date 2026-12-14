@@ -3518,6 +3518,44 @@ static void ai_contain_dns_once(FENSTER *f)
 }
 
 /**
+ * ai_egress_profile - How the engine in use is held, for what its network reaches.
+ * Return: the profile of the hosted engine or of the claude CLI backend, or NULL when the
+ * assistant starts no engine.
+ */
+static const WpeContainProfile *ai_egress_profile(void)
+{
+#ifdef WPE_AI_AGENT_HOST
+ if (e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST)
+  return wpe_host_profile_now();
+#endif
+ if (e_ai_backend == WPE_AI_CLAUDECLI)
+  return &wpe_contain_cli_text;
+ return NULL;
+}
+
+/**
+ * ai_contain_egress_once - Say, when it changes, what the engine's hosts are not.
+ * @f: the window whose pane shows it.
+ *
+ * A hosted command of the user's own reaches only the hosts he names (AIEgressHosts): with none
+ * named it has no network, and the pane says so before the first turn rather than leaving a
+ * connection error to explain it.  An entry of the list that was dropped (a wildcard, a port,
+ * a private address) is named with its reason.  The same words are not said twice.
+ */
+static void ai_contain_egress_once(FENSTER *f)
+{
+ static char said[AI_CONTAIN_NOTICE_MAX];
+ char note[AI_CONTAIN_NOTICE_MAX], line[AI_CONTAIN_NOTICE_MAX];
+
+ if (!wpe_contain_egress_note(ai_egress_profile(), note, sizeof note) || strcmp(note, said) == 0)
+  return;
+ (void) WPE_FMT_SHOWN(said, "%s", note);
+ (void) WPE_FMT_SHOWN(line, "[AI] %s", note);
+ ai_pane(f, line, AI_ROLE_ERROR, 1);
+ wpe_ai_trace("agent containment egress note: %s", note);
+}
+
+/**
  * ai_contain_notice_once - Tell the user, once per session, what the
  * assistant's commands can still reach.
  * @f: the window whose pane shows it.
@@ -3534,6 +3572,7 @@ static void ai_contain_notice_once(FENSTER *f)
 
  ai_contain_flash_once(f);
  ai_contain_dns_once(f);
+ ai_contain_egress_once(f);
  if (!wpe_contain_notice_once(line, sizeof line, ai_engine_in_use()))
   return;
  ai_pane(f, line, AI_ROLE_ERROR, 1);
@@ -13893,12 +13932,20 @@ static int e_ai_opt_pick_provider(FENSTER *f)
 }
 
 /* Advanced AI settings (the "Advanced..." button in the AI dialog): the less
- * common knobs -- the fallback model, the post-edit hook, and (host builds) the
- * agent-host command -- kept in their own dialog so the main one stays within a
+ * common knobs -- the fallback model, the post-edit hook, (host builds) the
+ * agent-host command, and the hosts an engine may reach -- kept in their own dialog so the main one stays within a
  * 24-line terminal.  Each is also a plain xwperc key; this is discoverability.
  * Returns -1 whichever way it closes: the sub-dialog's own close repaints the
  * desktop under the main dialog, so the engine must paint the main box again
  * in place (its pending edits intact), as it does after a picker. */
+/* The room the Allowed hosts field has, and which of the dialog's fields it is (after the model
+   fallback, the hook and, in a host build, the host command). */
+#define AI_OPT_HOSTS_MAX 511
+#ifdef WPE_AI_AGENT_HOST
+# define AI_ADV_HOSTS_WSTR 3
+#else
+# define AI_ADV_HOSTS_WSTR 2
+#endif
 static int e_ai_opt_advanced(FENSTER *f)
 {
  W_OPTSTR *o = e_init_opt_kst(f);
@@ -13906,7 +13953,7 @@ static int e_ai_opt_advanced(FENSTER *f)
     the engine draws a line only when it fits inside the frame) and for the
     23-cell field labels to end before their fields start.  Still inside an
     80-column terminal. */
- int ret, w = 72, h = 12;
+ int ret, w = 72, h = 15;
  const char *v;
  if (!o) return 0;
  o->xa = (MAXSCOL - w) / 2; if (o->xa < 1) o->xa = 1; o->xe = o->xa + w;
@@ -13921,10 +13968,13 @@ static int e_ai_opt_advanced(FENSTER *f)
  e_add_wrstr(3, 6, 27, 6, 38, 511, -1, AltD, "Host command (Alt-D):",
              e_ai_host_command ? e_ai_host_command : "", NULL, o);       /* wstr[2] */
 #endif
- e_add_txtstr(3, 8, "Fallback: a model retried once when the primary fails a turn.", o);
- e_add_txtstr(3, 9, "Edit hook: a command run on a file after an AI edit (clang-format).", o);
- e_add_bttstr(24, 11, 1, AltO, "  Ok  ", NULL, o);
- e_add_bttstr(40, 11, -1, WPE_ESC, "Cancel", NULL, o);
+ e_add_wrstr(3, 8, 27, 8, 38, AI_OPT_HOSTS_MAX, -1, AltL, "Allowed hosts (Alt-L):",
+             wpe_contain_egress_hosts_file() ? wpe_contain_egress_hosts_file() : "", NULL, o);   /* wstr[AI_ADV_HOSTS_WSTR] */
+ e_add_txtstr(3, 10, "Fallback: a model retried once when the primary fails a turn.", o);
+ e_add_txtstr(3, 11, "Edit hook: a command run on a file after an AI edit (clang-format).", o);
+ e_add_txtstr(3, 12, "Allowed hosts: names the engine may reach, port 443 only, no wildcard.", o);
+ e_add_bttstr(24, 14, 1, AltO, "  Ok  ", NULL, o);
+ e_add_bttstr(40, 14, -1, WPE_ESC, "Cancel", NULL, o);
  ret = e_opt_kst(o);
  if (ret == WPE_ESC) { freeostr(o); return -1; }
  v = o->wstr[0]->txt; while (v && (*v == ' ' || *v == '\t')) v++;
@@ -13935,6 +13985,8 @@ static int e_ai_opt_advanced(FENSTER *f)
  v = o->wstr[2]->txt; while (v && (*v == ' ' || *v == '\t')) v++;
  free(e_ai_host_command); e_ai_host_command = (v && *v) ? strdup(v) : NULL;
 #endif
+ v = o->wstr[AI_ADV_HOSTS_WSTR]->txt; while (v && (*v == ' ' || *v == '\t')) v++;
+ wpe_contain_egress_hosts_set(v);
  e_save_opt(f);
  freeostr(o);
  return -1;

@@ -62,6 +62,11 @@ wpe_host   *wpe_host_start(const char *model, const char *resume, int policy,
    rather than reading the setting, which the environment may be shadowing. */
 const char *wpe_host_command(void);
 
+/* How the next spawn will be held: the user's own command's profile, or the built-in engine's.
+   Ask it what the engine's network reaches before the first turn. */
+struct WpeContainProfile;
+const struct WpeContainProfile *wpe_host_profile_now(void);
+
 /* The child's stdout fd, to register with wpe_fd_add. */
 int         wpe_host_fd(wpe_host *h);
 

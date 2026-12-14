@@ -204,6 +204,18 @@ def case_unlisted():
         log(**{tag: status})
 
 
+def case_targets():
+    """One CONNECT to each host:port of XWPE_STUB_TARGETS; the status of each, and the
+    answer of one that was let through."""
+    for i, target in enumerate(os.environ["XWPE_STUB_TARGETS"].split(",")):
+        sock, status = via_proxy(target)
+        log(**{"target%d" % i: status})
+        if status == 200:
+            sock.sendall(b"ping\n")
+            log(**{"reply%d" % i: sock.recv(64).decode().strip()})
+    log(direct_listener=direct("127.0.0.1", LISTENER))
+
+
 def case_idle():
     sock, status = via_proxy(PROVIDER + ":443")
     log(status=status)
@@ -268,6 +280,7 @@ CASES = {
     "tunnel": case_tunnel,
     "nocred": lambda: case_status(PROVIDER + ":443", False),
     "unlisted": case_unlisted,
+    "targets": case_targets,
     "port": lambda: case_status(PROVIDER + ":8443"),
     "idle": case_idle,
     "malformed": case_malformed,
@@ -290,9 +303,10 @@ print('{"type":"result","subtype":"success","is_error":false,"result":"engine ra
 '''
 
 
-def _stub_session_env(tmp_path, case, listener, **extra):
+def _stub_session_env(tmp_path, case, listener, seam_host=PROVIDER, **extra):
     """The editor's environment for one row: the claude backend, the stand-in
-    on PATH, the seam that sends the provider's name to the listener."""
+    on PATH, the seam that sends @seam_host (the provider's name unless a row
+    names its own) to the listener."""
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     stub = bindir / "claude"
@@ -309,7 +323,7 @@ def _stub_session_env(tmp_path, case, listener, **extra):
         "XWPE_STUB_CASE": case,
         "XWPE_STUB_OUT": str(tmp_path / "stub.out"),
         "XWPE_STUB_LISTENER": str(listener.port),
-        "XWPE_AI_EGRESS_TEST_UPSTREAM": "%s=127.0.0.1:%d" % (PROVIDER, listener.port),
+        "XWPE_AI_EGRESS_TEST_UPSTREAM": "%s=127.0.0.1:%d" % (seam_host, listener.port),
         "ALL_PROXY": "http://evil.invalid:9",      # the user's own proxy: not reachable in the sandbox
     }
     env.update(extra)
@@ -330,11 +344,13 @@ def _results(tmp_path):
     return found
 
 
-def _ask_once(tmp_path, case, listener, settle=0.0, **extra):
-    """Run one chat turn whose engine is the stand-in of @case; what it wrote."""
-    env = _stub_session_env(tmp_path, case, listener, **extra)
+def _ask_once(tmp_path, case, listener, settle=0.0, workdir=None, seam_host=PROVIDER, **extra):
+    """Run one chat turn whose engine is the stand-in of @case; what it wrote.
+    @workdir is the folder the editor starts in (the scratch folder unless a row
+    names one)."""
+    env = _stub_session_env(tmp_path, case, listener, seam_host=seam_host, **extra)
     out = tmp_path / "stub.out"
-    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+    with WpeSession(str(workdir or tmp_path), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("a")
         s.key("look something up"); s.key("\r", delay=1.0)
         ended = wait_until(s, lambda: "done=1" in _read(out), LIMIT_S, what="the stand-in engine's end")

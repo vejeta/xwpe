@@ -2667,8 +2667,8 @@ static void test_the_engines_have_the_endpoint_and_the_web_gives_them_the_open_n
 	chk_true("the same engine and the same login as without it",
 	         wpe_contain_cli_text_web.engine == wpe_contain_cli_text.engine &&
 	         wpe_contain_host_claude_web.engine == wpe_contain_host_claude.engine);
-	chk_true("the user's own hosted command waits for its own list of hosts: no network of its own yet",
-	         wpe_contain_host_command.view == WPE_CONTAIN_VIEW_NONE && wpe_contain_host_command.net == WPE_CONTAIN_NET_NONE);
+	chk_true("the user's own hosted command: the host's files and the endpoint network, with the user's own list of hosts",
+	         wpe_contain_host_command.view == WPE_CONTAIN_VIEW_HOST && wpe_contain_host_command.net == WPE_CONTAIN_NET_ENDPOINT);
 }
 
 /* @scenario SC-ai-contain-p4b-unit-seam */
@@ -2739,11 +2739,11 @@ static int egress_ask(const char *target)
 
 	memset(&a, 0, sizeof a);
 	a.sin_family = AF_INET;
-	a.sin_port = htons((unsigned short)wpe_contain_egress_port());
+	a.sin_port = htons((unsigned short)wpe_contain_egress_port(&wpe_contain_cli_text));
 	a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 	connect(fd, (struct sockaddr *)&a, sizeof a);
 	fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
-	egress_auth(wpe_contain_egress_credential(), auth, sizeof auth);
+	egress_auth(wpe_contain_egress_credential(&wpe_contain_cli_text), auth, sizeof auth);
 	snprintf(req, sizeof req, "CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Authorization: Basic %s\r\n\r\n",
 	         target, target, auth);
 	if (write(fd, req, strlen(req)) < 0)
@@ -2780,20 +2780,72 @@ static void test_the_proxy_the_editor_starts_never_tunnels_to_a_private_or_speci
 	wpe_contain_egress_stop();
 	traced[0] = '\0';
 	wpe_contain_egress_hosts_set(EGRESS_LISTED);
-	chk("the proxy starts on the editor's loop", wpe_contain_egress_start(), 0);
+	chk("the proxy starts on the editor's loop", wpe_contain_egress_start(&wpe_contain_cli_text), 0);
 	chk_true("it has a port and a credential of its own",
-	         wpe_contain_egress_port() > 0 && strlen(wpe_contain_egress_credential()) == WPE_EGRESS_CRED_LEN);
+	         wpe_contain_egress_port(&wpe_contain_cli_text) > 0 && strlen(wpe_contain_egress_credential(&wpe_contain_cli_text)) == WPE_EGRESS_CRED_LEN);
 	for (i = 0; targets[i]; i++)
 		if (egress_ask(targets[i]) == 403)
 			refused++;
-	chk("every listed name that is an address inside, in any of its spellings, is refused", refused, i);
-	chk_true("and traced as the private-address refusal, in the child owner's trace",
-	         strstr(traced, "egress refuse host=10.1.2.3 port=443 reason=private-address") != NULL &&
-	         strstr(traced, "reason=private-address") != NULL);
-	chk("nothing is left open", wpe_contain_egress_open(), 0);
+	chk("every address inside, in any of its spellings, is refused", refused, i);
+	chk_true("the user's list never held them (the proxy's own private-address refusal is test_ai_egress's row)",
+	         strstr(traced, "egress refuse host=10.1.2.3 port=443 reason=not-listed") != NULL);
+	chk("nothing is left open", wpe_contain_egress_open(&wpe_contain_cli_text), 0);
 	wpe_contain_egress_stop();
 	chk_true("a stopped proxy has no port and no credential",
-	         wpe_contain_egress_port() == 0 && wpe_contain_egress_credential()[0] == '\0');
+	         wpe_contain_egress_port(&wpe_contain_cli_text) == 0 && wpe_contain_egress_credential(&wpe_contain_cli_text)[0] == '\0');
+	wpe_contain_egress_hosts_set(NULL);
+}
+
+/* @scenario SC-ai-contain-p4c-unit-note */
+static void test_the_user_is_told_when_the_hosted_command_has_no_hosts_and_what_was_dropped(void)
+{
+	char note[400];
+
+	clear_settings();
+	unsetenv(WPE_CONTAIN_ENV_EGRESS_HOSTS);
+	wpe_contain_egress_hosts_set(NULL);
+	chk_true("the hosted command with no hosts named is told so",
+	         wpe_contain_egress_note(&wpe_contain_host_command, note, sizeof note) != NULL &&
+	         strstr(note, "no hosts named for this engine: set AIEgressHosts") != NULL);
+	chk_true("the Claude engines have their own hosts: nothing to say",
+	         wpe_contain_egress_note(&wpe_contain_cli_text, note, sizeof note) == NULL);
+	chk_true("a profile with no endpoint network has nothing to say",
+	         wpe_contain_egress_note(&wpe_contain_tool, note, sizeof note) == NULL);
+	wpe_contain_egress_hosts_set("a.example.test");
+	chk_true("a host named: nothing to say for the hosted command",
+	         wpe_contain_egress_note(&wpe_contain_host_command, note, sizeof note) == NULL);
+	wpe_contain_egress_hosts_set("*.example.test, a.example.test");
+	chk_true("a dropped entry is named with its reason, for both kinds of engine",
+	         wpe_contain_egress_note(&wpe_contain_host_command, note, sizeof note) != NULL &&
+	         strstr(note, "*.example.test (wildcard)") != NULL &&
+	         wpe_contain_egress_note(&wpe_contain_cli_text, note, sizeof note) != NULL &&
+	         strstr(note, "*.example.test (wildcard)") != NULL);
+	wpe_contain_egress_hosts_set(NULL);
+	setenv(WPE_CONTAIN_ENV_EGRESS_HOSTS, "b.example.test", 1);
+	chk_true("the environment's list counts as naming a host",
+	         wpe_contain_egress_note(&wpe_contain_host_command, note, sizeof note) == NULL);
+	unsetenv(WPE_CONTAIN_ENV_EGRESS_HOSTS);
+}
+
+/* @scenario SC-ai-contain-p4c-unit-slots */
+static void test_the_hosted_command_has_a_proxy_of_its_own_with_its_own_credential(void)
+{
+	test_watchdog_case("two proxies", EGRESS_CASE_SECS);
+	wpe_contain_egress_stop();
+	wpe_contain_egress_hosts_set("a.example.test");
+	chk("the Claude engines' proxy starts", wpe_contain_egress_start(&wpe_contain_cli_text), 0);
+	chk("the hosted command's proxy starts", wpe_contain_egress_start(&wpe_contain_host_command), 0);
+	chk_true("they are two proxies, two ports",
+	         wpe_contain_egress_port(&wpe_contain_cli_text) != wpe_contain_egress_port(&wpe_contain_host_command) &&
+	         wpe_contain_egress_port(&wpe_contain_host_command) > 0);
+	chk_true("and two credentials: one engine's cannot open the other's list",
+	         strcmp(wpe_contain_egress_credential(&wpe_contain_cli_text),
+	                wpe_contain_egress_credential(&wpe_contain_host_command)) != 0);
+	chk("the host profile of the user's own command is the endpoint network",
+	     wpe_contain_host_command.net, WPE_CONTAIN_NET_ENDPOINT);
+	wpe_contain_egress_stop();
+	chk_true("stopping ends both",
+	         wpe_contain_egress_port(&wpe_contain_cli_text) == 0 && wpe_contain_egress_port(&wpe_contain_host_command) == 0);
 	wpe_contain_egress_hosts_set(NULL);
 }
 
@@ -2805,9 +2857,9 @@ static void test_a_limit_that_is_not_a_positive_number_is_ignored_by_the_proxy(v
 	wpe_contain_egress_stop();
 	setenv(WPE_CONTAIN_ENV_EGRESS_IDLE_MS, "0", 1);
 	setenv(WPE_CONTAIN_ENV_EGRESS_SETUP_MS, "-5", 1);
-	started = wpe_contain_egress_start();
+	started = wpe_contain_egress_start(&wpe_contain_cli_text);
 	chk("the proxy still starts, with the real limits", started, 0);
-	chk_true("and serves", wpe_contain_egress_port() > 0);
+	chk_true("and serves", wpe_contain_egress_port(&wpe_contain_cli_text) > 0);
 	wpe_contain_egress_stop();
 	unsetenv(WPE_CONTAIN_ENV_EGRESS_IDLE_MS);
 	unsetenv(WPE_CONTAIN_ENV_EGRESS_SETUP_MS);
@@ -5496,6 +5548,8 @@ int main(int argc, char **argv)
 	test_the_engines_have_the_endpoint_and_the_web_gives_them_the_open_network();
 	test_the_report_names_the_egress_seams_that_are_set();
 	test_the_proxy_the_editor_starts_never_tunnels_to_a_private_or_special_use_address();
+	test_the_user_is_told_when_the_hosted_command_has_no_hosts_and_what_was_dropped();
+	test_the_hosted_command_has_a_proxy_of_its_own_with_its_own_credential();
 	test_a_limit_that_is_not_a_positive_number_is_ignored_by_the_proxy();
 	test_the_system_answers_for_the_seam_and_keeps_its_answer();
 	test_the_header_word_flash_and_notice_follow_what_is_held();

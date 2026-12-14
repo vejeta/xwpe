@@ -191,7 +191,7 @@ const WpeContainProfile wpe_contain_host_claude_web = {
  .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 const WpeContainProfile wpe_contain_host_command = {
  .name = "host-command", .engine = WPE_CONTAIN_ENGINE_COMMAND, .path_skips_workspace = 1,
- .view = WPE_CONTAIN_VIEW_NONE, .net = WPE_CONTAIN_NET_NONE, .signing = WPE_CONTAIN_SIGN_NONE,
+ .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_ENDPOINT, .signing = WPE_CONTAIN_SIGN_NONE,
  .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 
 /* ---- the lists the environment is built from ------------------------------ */
@@ -3956,7 +3956,7 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
  v->net = contain_net_in_force(p, sys);
  pasta = contain_net_uses_pasta(v->net);
  if (v->net == WPE_CONTAIN_NET_ENDPOINT)
-  v->forward_port = wpe_contain_egress_port();
+  v->forward_port = wpe_contain_egress_port(p);
  v->bwrap = sys->bwrap;
  v->pasta = pasta ? sys->pasta_path : NULL;
  v->ip = pasta ? sys->ip_path : NULL;
@@ -4753,9 +4753,40 @@ static const char *const contain_proxy_names[] = {
 static const char *const contain_proxy_url_names[] = { "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", NULL };
 static const char *const contain_proxy_empty_names[] = { "NO_PROXY", "no_proxy", NULL };
 
-static WpeEgress *contain_egress;          /* the editor's one proxy, made at the first endpoint start */
-static char *contain_egress_hosts;         /* the user's hosts for the next proxy (AIEgressHosts), or NULL */
+/* The proxies, one per kind of engine (contain_egress_slot): the Claude engines' reaches the built-in
+   hosts and the user's, the hosted command's the user's alone. */
+#define CONTAIN_EGRESS_SLOT_CLAUDE  0
+#define CONTAIN_EGRESS_SLOT_COMMAND 1
+#define CONTAIN_EGRESS_SLOTS        2
+static WpeEgress *contain_egress[CONTAIN_EGRESS_SLOTS];   /* each made at the first start that needs it */
+static char *contain_egress_hosts;         /* what the file said for AIEgressHosts, or NULL */
 static int contain_egress_exit_set;
+
+/* The words the user reads about the list (wpe_contain_egress_note). */
+#define CONTAIN_EGRESS_NOTE_NO_HOSTS "no hosts named for this engine: set AIEgressHosts"
+#define CONTAIN_EGRESS_NOTE_DROPPED  "AIEgressHosts: dropped %s"
+
+/**
+ * contain_egress_slot - Which proxy a profile reaches its hosts through.
+ * @p: the profile.  Return: CONTAIN_EGRESS_SLOT_*.
+ */
+static int contain_egress_slot(const WpeContainProfile *p)
+{
+ return p->engine == WPE_CONTAIN_ENGINE_COMMAND ? CONTAIN_EGRESS_SLOT_COMMAND : CONTAIN_EGRESS_SLOT_CLAUDE;
+}
+
+/**
+ * contain_egress_user_list - The user's hosts in force, cleaned.
+ * @list, @n: receive the list (WPE_EGRESS_HOSTS_MAX is room enough); @dropped, @dn: receive what was dropped, or "".
+ *
+ * The environment (XWPE_AI_EGRESS_HOSTS) wins over the file for the session.
+ */
+static void contain_egress_user_list(char *list, size_t n, char *dropped, size_t dn)
+{
+ const char *raw = contain_names_in_force(WPE_CONTAIN_ENV_EGRESS_HOSTS, contain_egress_hosts);
+
+ wpe_egress_hosts_clean(raw, list, n, dropped, dn);
+}
 
 /** contain_egress_trace - One line of the proxy, in the child owner's trace beside the start it belongs to. */
 static void contain_egress_trace(const char *line, void *ud)
@@ -4770,6 +4801,22 @@ static void contain_egress_at_exit(void)
  wpe_contain_egress_stop();
 }
 
+/**
+ * contain_egress_hosts_refresh - Give the running proxies the user's list in force.
+ *
+ * A host the user adds in Options is reachable from the next request on, without ending the
+ * engine's tunnels; one he takes away is refused from the next request on.
+ */
+static void contain_egress_hosts_refresh(void)
+{
+ char list[WPE_EGRESS_HOSTS_MAX], dropped[WPE_EGRESS_HOSTS_MAX];
+ int i;
+
+ contain_egress_user_list(list, sizeof list, dropped, sizeof dropped);
+ for (i = 0; i < CONTAIN_EGRESS_SLOTS; i++)
+  wpe_egress_set_hosts(contain_egress[i], list);
+}
+
 /** wpe_contain_egress_hosts_set - See we_contain.h. */
 void wpe_contain_egress_hosts_set(const char *list)
 {
@@ -4777,6 +4824,35 @@ void wpe_contain_egress_hosts_set(const char *list)
  contain_egress_hosts = NULL;
  if (list && *list)
   contain_egress_hosts = strdup(list);
+ contain_egress_hosts_refresh();
+}
+
+/** wpe_contain_egress_hosts_file - See we_contain.h. */
+const char *wpe_contain_egress_hosts_file(void)
+{
+ return contain_egress_hosts;
+}
+
+/** wpe_contain_egress_note - See we_contain.h. */
+const char *wpe_contain_egress_note(const WpeContainProfile *p, char *buf, size_t n)
+{
+ char list[WPE_EGRESS_HOSTS_MAX], dropped[WPE_EGRESS_HOSTS_MAX];
+ WpeFmtText text;
+
+ if (!p || p->net != WPE_CONTAIN_NET_ENDPOINT)
+  return NULL;
+ contain_egress_user_list(list, sizeof list, dropped, sizeof dropped);
+ wpe_fmt_begin_shown(&text, buf, n);
+ if (contain_egress_slot(p) == CONTAIN_EGRESS_SLOT_COMMAND && !list[0])
+  wpe_fmt_add(&text, "%s", CONTAIN_EGRESS_NOTE_NO_HOSTS);
+ if (dropped[0]) {
+  if (wpe_fmt_len(&text) > 0)
+   wpe_fmt_add(&text, "; ");
+  wpe_fmt_add(&text, CONTAIN_EGRESS_NOTE_DROPPED, dropped);
+ }
+ if (wpe_fmt_len(&text) == 0)
+  return NULL;
+ return wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED ? NULL : buf;
 }
 
 /**
@@ -4799,20 +4875,24 @@ static long contain_env_ms(const char *name)
 }
 
 /** wpe_contain_egress_start - See we_contain.h. */
-int wpe_contain_egress_start(void)
+int wpe_contain_egress_start(const WpeContainProfile *p)
 {
+ char list[WPE_EGRESS_HOSTS_MAX], dropped[WPE_EGRESS_HOSTS_MAX];
  WpeEgressOpts opts;
+ int slot = contain_egress_slot(p);
 
- if (contain_egress)
-  return 0;
+ contain_egress_user_list(list, sizeof list, dropped, sizeof dropped);
+ if (contain_egress[slot])
+  return wpe_egress_set_hosts(contain_egress[slot], list);   /* the environment may have changed since */
  memset(&opts, 0, sizeof opts);
- opts.hosts = contain_egress_hosts;
+ opts.hosts = list;
+ opts.own_list_only = slot == CONTAIN_EGRESS_SLOT_COMMAND;
  opts.test_upstream = getenv(WPE_CONTAIN_ENV_EGRESS_SEAM);
  opts.idle_ms = contain_env_ms(WPE_CONTAIN_ENV_EGRESS_IDLE_MS);
  opts.setup_ms = contain_env_ms(WPE_CONTAIN_ENV_EGRESS_SETUP_MS);
  opts.trace = contain_egress_trace;
- contain_egress = wpe_egress_start(&opts);
- if (!contain_egress)
+ contain_egress[slot] = wpe_egress_start(&opts);
+ if (!contain_egress[slot])
   return -1;
  if (!contain_egress_exit_set) {
   contain_egress_exit_set = 1;
@@ -4824,26 +4904,30 @@ int wpe_contain_egress_start(void)
 /** wpe_contain_egress_stop - See we_contain.h. */
 void wpe_contain_egress_stop(void)
 {
- wpe_egress_stop(contain_egress);
- contain_egress = NULL;
+ int i;
+
+ for (i = 0; i < CONTAIN_EGRESS_SLOTS; i++) {
+  wpe_egress_stop(contain_egress[i]);
+  contain_egress[i] = NULL;
+ }
 }
 
 /** wpe_contain_egress_port - See we_contain.h. */
-int wpe_contain_egress_port(void)
+int wpe_contain_egress_port(const WpeContainProfile *p)
 {
- return wpe_egress_port(contain_egress);
+ return wpe_egress_port(contain_egress[contain_egress_slot(p)]);
 }
 
 /** wpe_contain_egress_credential - See we_contain.h. */
-const char *wpe_contain_egress_credential(void)
+const char *wpe_contain_egress_credential(const WpeContainProfile *p)
 {
- return wpe_egress_credential(contain_egress);
+ return wpe_egress_credential(contain_egress[contain_egress_slot(p)]);
 }
 
 /** wpe_contain_egress_open - See we_contain.h. */
-int wpe_contain_egress_open(void)
+int wpe_contain_egress_open(const WpeContainProfile *p)
 {
- return wpe_egress_open_count(contain_egress);
+ return wpe_egress_open_count(contain_egress[contain_egress_slot(p)]);
 }
 
 /**
@@ -4867,16 +4951,17 @@ static void contain_plan_env_drop(WpeContainPlan *plan, const char *const *names
 
 /**
  * contain_plan_env_url_add - Set each of @names to the proxy's address, with the session's credential.
- * @plan: the plan; @names: the variables.  Return: 0, or -1 out of memory or an address that does not fit.
+ * @plan: the plan; @p: its profile, which says which proxy; @names: the variables.
+ * Return: 0, or -1 out of memory or an address that does not fit.
  */
-static int contain_plan_env_url_add(WpeContainPlan *plan, const char *const *names)
+static int contain_plan_env_url_add(WpeContainPlan *plan, const WpeContainProfile *p, const char *const *names)
 {
  char entry[CONTAIN_EGRESS_URL_MAX];
  size_t i;
 
  for (i = 0; names[i]; i++) {
-  if (WPE_FMT_WHOLE(entry, CONTAIN_EGRESS_URL_FMT, names[i], wpe_contain_egress_credential(),
-                    wpe_contain_egress_port()) != WPE_FMT_OK ||
+  if (WPE_FMT_WHOLE(entry, CONTAIN_EGRESS_URL_FMT, names[i], wpe_contain_egress_credential(p),
+                    wpe_contain_egress_port(p)) != WPE_FMT_OK ||
       contain_plan_env_add(plan, entry) != 0)
    return -1;
  }
@@ -4897,17 +4982,17 @@ static int contain_plan_env_empty_add(WpeContainPlan *plan, const char *const *n
 
 /**
  * contain_plan_env_proxy - Tell an engine in the endpoint network where its way out is.
- * @plan: the plan, its environment made and the proxy running.
+ * @plan: the plan, its environment made and the proxy running; @p: its profile.
  * Return: 0, or -1 out of memory.
  *
  * What the user gets: an engine that reads HTTPS_PROXY reaches its provider through the editor's
  * proxy with the session's credential, and nothing else; a proxy of the user's own is replaced in
  * the sandbox (it is not reachable there), and NO_PROXY is empty so no name goes around it.
  */
-static int contain_plan_env_proxy(WpeContainPlan *plan)
+static int contain_plan_env_proxy(WpeContainPlan *plan, const WpeContainProfile *p)
 {
  contain_plan_env_drop(plan, contain_proxy_names);
- return contain_plan_env_url_add(plan, contain_proxy_url_names) ||
+ return contain_plan_env_url_add(plan, p, contain_proxy_url_names) ||
         contain_plan_env_empty_add(plan, contain_proxy_empty_names);
 }
 
@@ -4938,18 +5023,23 @@ static int contain_plan_env_quiet(WpeContainPlan *plan)
 
 /**
  * contain_plan_egress - Open the proxy for a start whose network is the endpoint, and name it in the environment.
- * @plan: the plan, its environment made.
+ * @plan: the plan, its environment made; @p: its profile.
  * Return: CONTAIN_EGRESS_READY, _REFUSED when the proxy could not be opened (the plan then carries the
  * refusal and no wrapper) or _MEMORY.
+ *
+ * The request not to make non-essential calls is the Claude engines' own setting, so the user's
+ * command is not given it.
  */
-static int contain_plan_egress(WpeContainPlan *plan)
+static int contain_plan_egress(WpeContainPlan *plan, const WpeContainProfile *p)
 {
- if (wpe_contain_egress_start() != 0) {
+ if (wpe_contain_egress_start(p) != 0) {
   WPE_FMT_SHOWN(plan->refusal, "%s", CONTAIN_EGRESS_REFUSAL);
   plan->child.refusal = plan->refusal;
   return CONTAIN_EGRESS_REFUSED;
  }
- if (contain_plan_env_proxy(plan) != 0 || contain_plan_env_quiet(plan) != 0)
+ if (contain_plan_env_proxy(plan, p) != 0)
+  return CONTAIN_EGRESS_MEMORY;
+ if (p->engine == WPE_CONTAIN_ENGINE_CLAUDE && contain_plan_env_quiet(plan) != 0)
   return CONTAIN_EGRESS_MEMORY;
  return CONTAIN_EGRESS_READY;
 }
@@ -6633,7 +6723,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  plan->child.envp = plan->vec;
  contain_plan_limits(plan);
  if (in_sandbox && contain_net_in_force(p, &sys) == WPE_CONTAIN_NET_ENDPOINT)
-  egress = contain_plan_egress(plan);
+  egress = contain_plan_egress(plan, p);
  if (egress == CONTAIN_EGRESS_MEMORY) {
   wpe_contain_plan_free(plan);
   errno = ENOMEM;

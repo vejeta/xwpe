@@ -69,6 +69,22 @@ int wpe_egress_address_public(const struct sockaddr *sa);
    example.com itself).  Case is ignored and one trailing dot is. */
 int wpe_egress_host_listed(const char *extra, const char *host);
 
+/* 1 when @host is a name of @list alone (comma separated), with no built-in host: the list
+   of an engine whose hosts only the user knows.  Case and one trailing dot are ignored. */
+int wpe_egress_host_in_list(const char *list, const char *host);
+
+/* How many entries of AIEgressHosts one proxy keeps, in bytes of the cleaned list. */
+#define WPE_EGRESS_HOSTS_MAX 1024
+
+/* Read the user's AIEgressHosts (@in: names separated by commas or spaces) into @out as a
+   cleaned list: lower case, no trailing dot, no duplicate, comma separated.  An entry that
+   would let through more than one host name is dropped, never repaired: a wildcard, a
+   port, an address that is not public (loopback, private, link-local, shared, ...) or
+   anything that is not a host name.  @dropped receives "entry (reason), entry (reason)"
+   for what was dropped (empty when nothing was), so the user can be told.
+   Return: how many entries were kept.  @out and @dropped are always NUL ended. */
+int wpe_egress_hosts_clean(const char *in, char *out, size_t outsz, char *dropped, size_t dropsz);
+
 /* What a request is, read from the bytes the client sent. */
 typedef struct {
  char host[256];
@@ -89,7 +105,8 @@ int wpe_egress_parse(const char *buf, size_t n, const char *credential,
 typedef void (*wpe_egress_trace_fn)(const char *line, void *ud);
 
 typedef struct {
- const char *hosts;          /* the user's list (AIEgressHosts), or NULL */
+ const char *hosts;          /* the user's list (AIEgressHosts, cleaned), or NULL */
+ int         own_list_only;  /* 1: no built-in host, only @hosts (an engine whose hosts only the user knows) */
  const char *test_upstream;  /* "<host>=127.0.0.1:<port>", tests only: that one name goes there */
  long        idle_ms;        /* 0 for WPE_EGRESS_IDLE_MS */
  long        setup_ms;       /* 0 for WPE_EGRESS_SETUP_MS */
@@ -105,6 +122,9 @@ typedef struct wpe_egress WpeEgress;
 WpeEgress *wpe_egress_start(const WpeEgressOpts *opts);
 /* End it: every tunnel is closed.  @e may be NULL. */
 void wpe_egress_stop(WpeEgress *e);
+/* Replace the user's list of a running proxy (tunnels already open stay).  Return: 0, or -1
+   when the list does not fit (the old one then stays).  @e may be NULL (nothing to do). */
+int wpe_egress_set_hosts(WpeEgress *e, const char *hosts);
 int         wpe_egress_port(const WpeEgress *e);
 const char *wpe_egress_credential(const WpeEgress *e);
 /* The tunnels and requests in progress. */

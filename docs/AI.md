@@ -1251,9 +1251,11 @@ project that leads out counts as outside) and judges where a path really lands:
   `net=uncontrolled`. This does not yet hide your credentials from the engine
   (its login files are where they were), so the header says
   `contained (partial)` while one of them is in use, and `AIContain : strict`
-  still refuses them. The user's own hosted command and the hosts you could add
-  to the list come later (your own hosted command, `AIHostCommand`, is not
-  in a network of its own yet). On Linux with the
+  still refuses them. Your own hosted command (`AIHostCommand`) is in the
+  same kind of network, with a proxy of its own, and the editor cannot know
+  its hosts: it reaches only the ones you name in `AIEgressHosts` (below), and
+  with none named it has no network and the pane says `[AI] no hosts named for
+  this engine: set AIEgressHosts`. On Linux with the
   helper, a system that has neither the sandbox nor the floor of the step
   without bubblewrap does not run the assistant's commands at all (the row
   says what is missing). Where there is no helper (a system without Linux's
@@ -1404,6 +1406,7 @@ fixed setup:
 | `XWPE_AI_CONTAIN_ENV` | names of environment variables every assistant command keeps (`AIContainEnv`, comma separated) |
 | `XWPE_AI_CONTAIN_PATH_ALLOW` | folders (colon separated) an engine's `PATH` may keep although they lie inside the workspace (`AIContainPathAllow`) |
 | `XWPE_AI_HOST_ENV` | names the hosted command of your own keeps (`AIHostEnv`, comma separated) |
+| `XWPE_AI_EGRESS_HOSTS` | host names added to what the engines' proxy tunnels to (`AIEgressHosts`, comma or space separated; for the hosted command of your own it is the whole list) |
 | `XWPE_AI_CONTAIN_FSIZE` | the file-size limit of an assistant command, in bytes (K, M or G allowed); default 8 GiB, 0 for none |
 | `XWPE_AI_TIMEOUT` | seconds a request waits for the server's first byte: connect, TLS handshake and that byte (`AIAnswerTimeout`, default 600). Once the answer streams, `XWPE_AI_STALL_LIMIT` is the only bound |
 | `XWPE_AI_AGENT_MAX_STEPS` | tool calls an agent run may make before it stops (`AIAgentMaxSteps`, 1 to 1000, default 40; a plan run gets four more) |
@@ -1426,8 +1429,8 @@ compilers), but not the ones that start a program, decide what the assistant
 reads, where its requests go, the dial or the web switch: `AIBackend`,
 `AIEndpoint`, `AIProvider`, `AIProviderName`, `AICAFile`, `AISearchURL`,
 `AIEditHook`, `AIHostCommand`, `AIHostAdapter`, `AIAgentEngine`, `AIReadRoots`,
-`AIPolicy`, `AIWeb`, `AIContain`, `AIContainEnv`, `AIContainPathAllow` and
-`AIHostEnv`. Those come
+`AIPolicy`, `AIWeb`, `AIContain`, `AIContainEnv`, `AIContainPathAllow`,
+`AIHostEnv` and `AIEgressHosts`. Those come
 from your own `~/.config/xwpe/xwperc` and
 the `XWPE_AI_*` variables, in every folder. When the folder's file names one,
 the status line says so at start:
@@ -1442,6 +1445,21 @@ but the first time one differs from yours the editor shows it and asks Run it
 / Use mine / Cancel, remembering the answer in
 `~/.local/state/xwpe/start-commands`; see "Commands a folder names are asked
 about first" in the manual.
+
+**Hosts an engine may reach.** `AIEgressHosts` in the `[Programming]` section
+of your own `xwperc` (or `XWPE_AI_EGRESS_HOSTS` for one session) adds host names
+to what the engines' proxy tunnels to: names separated by commas or spaces, for
+example `AIEgressHosts : mcp-proxy.anthropic.com, api.example.com`. For the
+Claude engines the names are added to the built-in list (`api.anthropic.com` and
+`platform.claude.com`); `mcp-proxy.anthropic.com`, the connectors' host, is
+refused until you list it. For your own hosted command the list is the only one
+it has, because the editor cannot know its hosts. Port 443 only and the refusal
+of private addresses hold for your hosts too. An entry that would let through
+more than one host is dropped, and the pane says which and why
+(`AIEgressHosts: dropped *.example.com (wildcard), 10.0.0.5 (private address)`):
+a wildcard, a port (`host:8443`), an address of your machine, your network or a
+special range, anything that is not a host name. The field is **Allowed hosts
+(Alt-L)** in Options > AI > Advanced. A start folder's `xwperc` cannot set it.
 
 **Post-edit hook.** `AIEditHook` in the `[Programming]` section of `xwperc`
 (e.g. `clang-format -i`) runs on every file the assistant wrote, patched or

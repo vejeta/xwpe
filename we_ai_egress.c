@@ -43,7 +43,9 @@
 #define EGRESS_LINE_MAX      200
 #define EGRESS_ANSWER_MAX    256
 #define EGRESS_SEAM_ADDR     "127.0.0.1"
-#define EGRESS_LIST_MAX      1024
+#define EGRESS_LIST_MAX      WPE_EGRESS_HOSTS_MAX
+#define EGRESS_HOST_LEN_MAX  253     /* the longest host name */
+#define EGRESS_LABEL_MAX     63      /* the longest part of a host name between dots */
 
 /* How a request ended, what the client is told. */
 #define EGRESS_OK_LINE   "HTTP/1.1 200 Connection established\r\n\r\n"
@@ -98,6 +100,7 @@ struct wpe_egress {
  int          port;
  char         cred[WPE_EGRESS_CRED_LEN + 1];
  char         hosts[EGRESS_LIST_MAX];
+ int          own_list_only;   /* the built-in hosts do not apply to this proxy */
  char         seam_host[256];
  struct sockaddr_in seam_addr;
  int          seam_set;
@@ -323,8 +326,8 @@ static int egress_list_has(const char *list, const char *host, size_t hn)
  return 0;
 }
 
-/** wpe_egress_host_listed - See we_ai_egress.h. */
-int wpe_egress_host_listed(const char *extra, const char *host)
+/** egress_host_length - The length of @host without one trailing dot; 0 for no host. */
+static size_t egress_host_length(const char *host)
 {
  size_t hn;
 
@@ -333,7 +336,235 @@ int wpe_egress_host_listed(const char *extra, const char *host)
  hn = strlen(host);
  if (hn > 1 && host[hn - 1] == '.')
   hn--;
+ return hn;
+}
+
+/** wpe_egress_host_listed - See we_ai_egress.h. */
+int wpe_egress_host_listed(const char *extra, const char *host)
+{
+ size_t hn = egress_host_length(host);
+
+ if (!hn)
+  return 0;
  return egress_list_has(WPE_EGRESS_DEFAULT_HOSTS, host, hn) || egress_list_has(extra, host, hn);
+}
+
+/** wpe_egress_host_in_list - See we_ai_egress.h. */
+int wpe_egress_host_in_list(const char *list, const char *host)
+{
+ size_t hn = egress_host_length(host);
+
+ return hn && egress_list_has(list, host, hn);
+}
+
+/* ---- the user's list: what an entry may be ------------------------------------------ */
+
+/* Why an entry of the user's list is dropped, as the user reads it. */
+#define EGRESS_WHY_WILDCARD "wildcard"
+#define EGRESS_WHY_PORT     "port"
+#define EGRESS_WHY_ADDRESS  "private address"
+#define EGRESS_WHY_NAME     "not a host name"
+#define EGRESS_WHY_ROOM     "list too long"
+/* What separates the entries of the list. */
+#define EGRESS_ENTRY_SEPARATORS ", \t\r\n"
+/* The longest entry looked at; a longer one is not a host name whatever it says. */
+#define EGRESS_ENTRY_MAX 300
+
+/** egress_label_char - May @ch stand in a label of a host name: an ASCII letter, a digit or a hyphen? */
+static int egress_label_char(char ch)
+{
+ return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-';
+}
+
+/**
+ * egress_label_ok -Is the part of a host name from @s (@n bytes) a label?
+ * @s: its first byte; @n: its length.
+ * Return: 1 for letters, digits and hyphens, not starting or ending with a hyphen,
+ * not empty and not over EGRESS_LABEL_MAX.
+ */
+static int egress_label_ok(const char *s, size_t n)
+{
+ size_t i;
+
+ if (n == 0 || n > EGRESS_LABEL_MAX || s[0] == '-' || s[n - 1] == '-')
+  return 0;
+ for (i = 0; i < n; i++)
+  if (!egress_label_char(s[i]))
+   return 0;
+ return 1;
+}
+
+/**
+ * egress_name_ok - Is @name (@n bytes, no trailing dot) a host name?
+ * Return: 1 when every dot separated part is a label and the whole is not over EGRESS_HOST_LEN_MAX.
+ */
+static int egress_name_ok(const char *name, size_t n)
+{
+ size_t start = 0, i;
+
+ if (n == 0 || n > EGRESS_HOST_LEN_MAX)
+  return 0;
+ for (i = 0; i <= n; i++) {
+  if (i < n && name[i] != '.')
+   continue;
+  if (!egress_label_ok(name + start, i - start))
+   return 0;
+  start = i + 1;
+ }
+ return 1;
+}
+
+/**
+ * egress_literal_public - Is @text an IP address, and is it one a tunnel may go to?
+ * @text: the entry without brackets.
+ * Return: -1 when @text is not an address, else 1 when it is public and 0 when it is not.
+ */
+static int egress_literal_public(const char *text)
+{
+ struct sockaddr_in a4;
+ struct sockaddr_in6 a6;
+
+ memset(&a4, 0, sizeof a4);
+ memset(&a6, 0, sizeof a6);
+ if (inet_pton(AF_INET, text, &a4.sin_addr) == 1) {
+  a4.sin_family = AF_INET;
+  return wpe_egress_address_public((struct sockaddr *)&a4) ? 1 : 0;
+ }
+ if (inet_pton(AF_INET6, text, &a6.sin6_addr) == 1) {
+  a6.sin6_family = AF_INET6;
+  return wpe_egress_address_public((struct sockaddr *)&a6) ? 1 : 0;
+ }
+ return -1;
+}
+
+/**
+ * egress_name_has_port - Is @entry a host name followed by ":<digits>"?
+ * Return: 1 when it is (the user wrote a port, which the proxy never takes from a list).
+ */
+static int egress_name_has_port(const char *entry)
+{
+ const char *colon = strchr(entry, ':');
+
+ if (!colon || colon[1] == '\0' || strchr(colon + 1, ':'))
+  return 0;
+ if (colon[1 + strspn(colon + 1, "0123456789")] != '\0')
+  return 0;
+ return egress_name_ok(entry, (size_t)(colon - entry));
+}
+
+/**
+ * egress_entry_refusal - Why an entry of the user's list cannot be kept.
+ * @entry: the entry, lower case, no trailing dot.
+ * Return: NULL when it is a host name or a public address, else the reason in the user's words.
+ *
+ * A wildcard names hosts the user never saw, a port is not the proxy's to widen (443 only),
+ * and an address of the machine, the LAN or a special range is refused whoever lists it.
+ */
+static const char *egress_entry_refusal(const char *entry)
+{
+ char bare[EGRESS_ENTRY_MAX + 1];
+ size_t n = strlen(entry);
+ int pub, filled;
+
+ if (strchr(entry, '*'))
+  return EGRESS_WHY_WILDCARD;
+ if (entry[0] == '[' && n > 2 && entry[n - 1] == ']')
+  filled = WPE_FMT_WHOLE(bare, "%.*s", (int)(n - 2), entry + 1);   /* [v6] as the brackets of a URL write it */
+ else
+  filled = WPE_FMT_WHOLE(bare, "%s", entry);
+ if (filled != WPE_FMT_OK)
+  return EGRESS_WHY_NAME;
+ pub = egress_literal_public(bare);
+ if (pub == 0)
+  return EGRESS_WHY_ADDRESS;
+ if (pub == 1)
+  return NULL;
+ if (egress_name_has_port(entry))
+  return EGRESS_WHY_PORT;
+ return egress_name_ok(entry, n) ? NULL : EGRESS_WHY_NAME;
+}
+
+/**
+ * egress_dropped_add - Say that @entry was dropped, and why, in the text for the user.
+ * Return: 0, or -1 when the text could not be written (the user then hears less, never a wrong entry).
+ */
+static int egress_dropped_add(char *dropped, size_t dropsz, const char *entry, const char *why)
+{
+ WpeFmtText text;
+
+ wpe_fmt_resume_shown(&text, dropped, dropsz);   /* a long list ends in "...", never a half entry */
+ if (wpe_fmt_len(&text) > 0)
+  wpe_fmt_add(&text, ", ");
+ wpe_fmt_add(&text, "%s (%s)", entry, why);
+ return wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED ? -1 : 0;
+}
+
+/**
+ * egress_list_add - Add @entry to the cleaned list, whole, unless it is there or does not fit.
+ * @out, @outsz: the list; @entry: the entry.
+ * Return: 1 added, 0 already there, -1 no room.
+ */
+static int egress_list_add(char *out, size_t outsz, const char *entry)
+{
+ char next[EGRESS_LIST_MAX + EGRESS_ENTRY_MAX + 2];
+
+ if (egress_list_has(out, entry, strlen(entry)))
+  return 0;
+ if (WPE_FMT_WHOLE(next, "%s%s%s", out, out[0] ? "," : "", entry) != WPE_FMT_OK || strlen(next) >= outsz)
+  return -1;                  /* the list stays as it was: an entry is added whole or not at all */
+ return wpe_fmt_whole(out, outsz, "%s", next) == WPE_FMT_OK ? 1 : -1;
+}
+
+/**
+ * egress_entry_take - Read one entry of the user's list: lower case, one trailing dot gone.
+ * @p: its first byte; @n: its length; @entry, @entrysz: receive it (one too long ends in "...").
+ * Return: 0, or -1 when it could not be written.
+ */
+static int egress_entry_take(const char *p, size_t n, char *entry, size_t entrysz)
+{
+ WpeFmtText text;
+ size_t i;
+
+ if (n > 1 && p[n - 1] == '.')
+  n--;
+ wpe_fmt_begin_shown(&text, entry, entrysz);
+ for (i = 0; i < n; i++)
+  wpe_fmt_add(&text, "%c", tolower((unsigned char)p[i]));
+ return wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED ? -1 : 0;
+}
+
+/** wpe_egress_hosts_clean - See we_ai_egress.h. */
+int wpe_egress_hosts_clean(const char *in, char *out, size_t outsz, char *dropped, size_t dropsz)
+{
+ const char *p = in;
+ char entry[EGRESS_ENTRY_MAX + 1];
+ int kept = 0;
+
+ if (wpe_fmt_whole(out, outsz, "%s", "") != WPE_FMT_OK || wpe_fmt_whole(dropped, dropsz, "%s", "") != WPE_FMT_OK)
+  return 0;
+ while (p && *p) {
+  const char *why;
+  size_t n;
+  int added;
+
+  p += strspn(p, EGRESS_ENTRY_SEPARATORS);
+  n = strcspn(p, EGRESS_ENTRY_SEPARATORS);
+  if (n == 0)
+   break;
+  if (egress_entry_take(p, n, entry, sizeof entry) != 0)
+   return kept;
+  p += n;
+  why = n > EGRESS_ENTRY_MAX ? EGRESS_WHY_NAME : egress_entry_refusal(entry);
+  if (why) {
+   egress_dropped_add(dropped, dropsz, entry, why);
+   continue;
+  }
+  added = egress_list_add(out, outsz, entry);
+  if (added < 0)
+   egress_dropped_add(dropped, dropsz, entry, EGRESS_WHY_ROOM);
+  kept += added > 0;
+ }
+ return kept;
 }
 
 /* ---- the request ----------------------------------------------------------------- */
@@ -923,6 +1154,19 @@ static int egress_host_is_seam(const struct wpe_egress *e, const char *host)
 }
 
 /**
+ * egress_host_allowed - Is @host one this proxy tunnels to?
+ * @e: the proxy; @host: the name asked for.
+ * Return: 1 for a built-in host or a host of the user's list; for a proxy of an engine whose hosts
+ * only the user knows, a host of the user's list alone.
+ */
+static int egress_host_allowed(const struct wpe_egress *e, const char *host)
+{
+ if (e->own_list_only)
+  return wpe_egress_host_in_list(e->hosts, host);
+ return wpe_egress_host_listed(e->hosts, host);
+}
+
+/**
  * egress_decide - Judge a request before any name is looked up.
  * @e: the proxy; @req: what was read; @method_ok: 0 for a method other than CONNECT.
  * Return: WPE_EGRESS_ALLOW, or the first reason that fails, in this order:
@@ -936,7 +1180,7 @@ static int egress_decide(const struct wpe_egress *e, const WpeEgressRequest *req
   return WPE_EGRESS_METHOD;
  if (req->port != WPE_EGRESS_TUNNEL_PORT)
   return WPE_EGRESS_PORT;
- if (!wpe_egress_host_listed(e->hosts, req->host))
+ if (!egress_host_allowed(e, req->host))
   return WPE_EGRESS_NOT_LISTED;
  return WPE_EGRESS_ALLOW;
 }
@@ -1407,6 +1651,7 @@ WpeEgress *wpe_egress_start(const WpeEgressOpts *o)
    free(e);                 /* a list that does not fit is refused, never cut to a shorter one */
    return NULL;
   }
+  e->own_list_only = o->own_list_only;
   egress_seam_read(e, o->test_upstream);
  }
  if (egress_credential_make(e->cred) != 0 || egress_listen(e) != 0 ||
@@ -1417,6 +1662,16 @@ WpeEgress *wpe_egress_start(const WpeEgressOpts *o)
   return NULL;
  }
  return e;
+}
+
+/** wpe_egress_set_hosts - See we_ai_egress.h. */
+int wpe_egress_set_hosts(WpeEgress *e, const char *hosts)
+{
+ if (!e)
+  return 0;
+ if (hosts && strlen(hosts) >= sizeof e->hosts)
+  return -1;                      /* the old list stays: never a shorter one cut from the new */
+ return WPE_FMT_WHOLE(e->hosts, "%s", hosts ? hosts : "") == WPE_FMT_OK ? 0 : -1;
 }
 
 /** wpe_egress_stop - See we_ai_egress.h. */

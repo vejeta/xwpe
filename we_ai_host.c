@@ -389,6 +389,12 @@ static const WpeContainProfile *host_profile(const char *hostcmd)
  return &wpe_contain_host_claude;
 }
 
+/** wpe_host_profile_now - See we_ai_host.h. */
+const struct WpeContainProfile *wpe_host_profile_now(void)
+{
+ return host_profile(wpe_host_command());
+}
+
 /**
  * host_start_failure_text - Why the engine did not start, in the user's words.
  * @hostcmd: the configured command, or NULL for the built-in `claude`;

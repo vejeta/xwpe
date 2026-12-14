@@ -38,6 +38,17 @@ Bugs fixed in 1.6.x:
   installed the engine runs as before and the report says so.  The engine still
   sees your files, so the header stays `contained (partial)`.  Rows:
   tests/test_ai_contain_egress.py, tests/test_ai_egress_fuzz.c.
+* AIEgressHosts, a key only your own config file may set (and the field
+  Allowed hosts, Alt-L, in Options > AI > Advanced), names the hosts an engine
+  may reach through that proxy.  For the Claude engines the names are added to
+  the built-in list, so the connectors' host (mcp-proxy.anthropic.com), which
+  is refused by default, can be allowed.  Your own hosted command now runs in
+  the same kind of network, with a proxy of its own whose only list is yours:
+  with no host named it has no network and the pane says so.  Port 443 only
+  and the refusal of private addresses hold for your hosts too; a wildcard, a
+  port, a private address or anything that is not a host name is dropped and
+  the pane says which and why.  Rows: tests/test_ai_contain_egress_hosts.py,
+  tests/test_ai_egress.c.
 * Typing ь, э, ю, я or ё, and other letters whose numbers matched the
   editor's own keys, now inserts them.  They used to run a command (я was
   Ctrl-D, ѩ was Esc) in the text, in Find and the other dialog fields, in the

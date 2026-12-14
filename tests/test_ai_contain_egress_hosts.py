@@ -1,0 +1,271 @@
+"""AIEgressHosts: the hosts the user adds to what an engine may reach.
+
+The editor's proxy knows the hosts of the Claude engines.  An engine whose
+hosts it cannot know (the user's own hosted command) and a connector the user
+wants for the Claude CLI (mcp-proxy.anthropic.com) reach their hosts only when
+the user names them, once, in his own config file (key AIEgressHosts, field
+"Allowed hosts (Alt-L)" in Options > AI > Advanced).  A project folder cannot
+name them.  An entry that would let more through than a host name does (a
+wildcard, a port, a private address) is dropped, and the editor says why.
+
+Each row runs the editor with a stand-in engine and a listener of the test's
+own on the machine's loopback (see test_ai_contain_egress.py); the proxy's test
+seam sends the one listed name to that listener, so nothing leaves the machine.
+"""
+import os
+import sys
+import textwrap
+
+import pytest
+from build_config import requires
+from host_tools import needs
+from wpe_driver import WpeSession, ALT, wait_until, pane_text_with_history
+
+import test_ai_contain_egress as base
+
+pytestmark = [requires("enable-ai"), needs("fact:namespaces", "fact:open-network")]
+
+LISTED = "files.example.test"
+OTHER = "other.example.test"
+CONNECTORS = "mcp-proxy.anthropic.com"
+NO_HOSTS_LINE = "no hosts named for this engine: set AIEgressHosts"
+IGNORED_LINE = "./xwperc may not set"
+KEY = "AIEgressHosts"
+NET_WAIT_S = 25
+SEED = base.SEED
+
+
+def _write_config(home, lines):
+    """The user's own config file under @home."""
+    cfg = home / ".config" / "xwpe"
+    cfg.mkdir(parents=True, exist_ok=True)
+    (cfg / "xwperc").write_text("[Programming]\n" + "".join(l + "\n" for l in lines))
+
+
+def _targets(*names):
+    return ",".join("%s:443" % n for n in names)
+
+
+def _trace(tmp_path):
+    return base._read(tmp_path / "ui.trace")
+
+
+def _ai_trace(tmp_path):
+    return base._read(tmp_path / "ai.trace")
+
+
+# ---------------------------------------------------------------- claude CLI --
+
+# @scenario SC-ai-contain-p4c-listed
+def test_a_host_the_user_lists_is_tunnelled_and_an_unlisted_one_is_refused(tmp_path):
+    _write_config(tmp_path, ["%s : %s" % (KEY, LISTED)])
+    listener = base.Listener()
+    try:
+        got = base._ask_once(tmp_path, "targets", listener, seam_host=LISTED,
+                             XWPE_STUB_TARGETS=_targets(LISTED, OTHER))
+    finally:
+        listener.close()
+    assert got.get("target0") == "200" and got.get("reply0") == base.REPLY, \
+        "a host the user listed was not tunnelled: %s" % got
+    assert got.get("target1") == "403", "a host nobody listed was not refused: %s" % got
+    assert listener.accepted == 1, "the listener took %d connections" % listener.accepted
+    trace = _trace(tmp_path)
+    assert "egress allow host=%s port=443" % LISTED in trace
+    assert "egress refuse host=%s port=443 reason=not-listed" % OTHER in trace
+
+
+# @scenario SC-ai-contain-p4c-connectors
+def test_the_connectors_host_is_reached_only_when_the_user_lists_it(tmp_path):
+    """Without the key the connectors' host is refused (test_ai_contain_egress.py,
+    the unlisted row); with it, the Claude engine reaches it."""
+    _write_config(tmp_path, ["%s : %s" % (KEY, CONNECTORS)])
+    listener = base.Listener()
+    try:
+        got = base._ask_once(tmp_path, "targets", listener, seam_host=CONNECTORS,
+                             XWPE_STUB_TARGETS=_targets(CONNECTORS))
+    finally:
+        listener.close()
+    assert got.get("target0") == "200" and got.get("reply0") == base.REPLY, \
+        "the connectors' host the user listed was not tunnelled: %s" % got
+    assert "egress allow host=%s port=443" % CONNECTORS in _trace(tmp_path)
+
+
+# @scenario SC-ai-contain-p4c-user-only
+def test_a_start_folder_xwperc_cannot_name_hosts_and_the_line_says_so(tmp_path):
+    ws = tmp_path            # the stand-in writes its notes in the workspace, the only folder it may write
+    home = tmp_path / "home"
+    home.mkdir()
+    (ws / "xwperc").write_text("[Programming]\n%s : %s\n" % (KEY, LISTED))
+    listener = base.Listener()
+    try:
+        env = base._stub_session_env(tmp_path, "targets", listener, seam_host=LISTED,
+                                     XWPE_STUB_TARGETS=_targets(LISTED), HOME=str(home))
+        out = tmp_path / "stub.out"
+        with WpeSession(str(ws), SEED, env_extra=env) as s:
+            first = "\n".join(s.display())
+            s.key(ALT.AI); s.key("a")
+            s.key("look something up"); s.key("\r", delay=1.0)
+            ended = wait_until(s, lambda: "done=1" in base._read(out), base.LIMIT_S,
+                               what="the stand-in engine's end")
+    finally:
+        listener.close()
+    got = base._results(tmp_path)
+    assert ended, "the stand-in engine never finished"
+    bottom = first.splitlines()[-1]
+    assert IGNORED_LINE in bottom and KEY in bottom, \
+        "no status line names the key the folder could not set:\n" + first
+    assert got.get("target0") == "403", "a host named by the start folder's file was tunnelled: %s" % got
+    assert listener.accepted == 0
+    assert "reason=not-listed" in _trace(tmp_path)
+
+
+# @scenario SC-ai-contain-p4c-invalid
+def test_an_entry_that_is_not_a_host_name_is_dropped_and_the_editor_says_why(tmp_path):
+    _write_config(tmp_path, ["%s : *.example.test, 10.0.0.1, bad.example.test:8443, %s" % (KEY, LISTED)])
+    listener = base.Listener()
+    try:
+        got = base._ask_once(tmp_path, "targets", listener, seam_host=LISTED,
+                             XWPE_STUB_TARGETS=_targets(LISTED, "sub.example.test"))
+    finally:
+        listener.close()
+    assert got.get("target0") == "200", "the good entry beside the bad ones was lost: %s" % got
+    assert got.get("target1") == "403", "a wildcard entry listed the hosts under it: %s" % got
+    said = _ai_trace(tmp_path)
+    line = next((l for l in said.splitlines() if "egress note" in l and "dropped" in l), "")
+    assert line, "the editor did not say it dropped entries:\n" + said
+    for entry, why in (("*.example.test", "wildcard"), ("10.0.0.1", "private address"),
+                       ("bad.example.test:8443", "port")):
+        assert "%s (%s)" % (entry, why) in line, "no reason for %s: %s" % (entry, line)
+    assert LISTED not in line, "the good entry was reported as dropped: " + line
+
+
+# ------------------------------------------------------------ hosted command --
+
+HOST_STUB = base.STUB.replace(
+    "log(stdin_bytes=len(sys.stdin.read()))     # the prompt the editor wrote must arrive",
+    "log(stdin_bytes=len(sys.stdin.readline()))").replace(
+    """print('{"type":"result","subtype":"success","is_error":false,"result":"engine ran"}')""",
+    textwrap.dedent('''\
+        import json
+        for event in ({"type": "system", "subtype": "init", "session_id": "m"},
+                      {"type": "assistant", "message": {"content": [{"type": "text", "text": "ran"}]}},
+                      {"type": "result", "subtype": "success", "is_error": False, "result": "ran"}):
+            sys.stdout.write(json.dumps(event) + "\\n")
+            sys.stdout.flush()
+        '''))
+assert "readline()" in HOST_STUB and "json.dumps" in HOST_STUB
+
+
+def _host_command_run(tmp_path, listener, hosts, targets):
+    """One task for the user's hosted command (the stand-in); what it wrote, and the pane's text."""
+    stub = tmp_path / "host_engine.py"
+    stub.write_text(HOST_STUB)
+    if hosts:
+        _write_config(tmp_path, ["%s : %s" % (KEY, hosts)])
+    env = base._stub_session_env(tmp_path, "targets", listener, seam_host=LISTED,
+                                 XWPE_STUB_TARGETS=targets,
+                                 XWPE_AI_AGENT_ENGINE="claude-code",
+                                 XWPE_AI_HOST_CMD="%s %s" % (sys.executable, stub))
+    for name in ("XWPE_AI_BACKEND", "XWPE_AI_MODEL"):
+        env.pop(name, None)
+    out = tmp_path / "stub.out"
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("look something up"); s.key("\r", delay=1.0)
+        ended = wait_until(s, lambda: "done=1" in base._read(out), NET_WAIT_S,
+                           what="the hosted command's end")
+        s._drain(0.5)
+        pane = "\n".join(pane_text_with_history(s, [NO_HOSTS_LINE]))   # the line scrolled up as the turn went on
+    assert ended, "the hosted command never finished:\n%s\n%s" % (base._read(out), _ai_trace(tmp_path))
+    return base._results(tmp_path), pane
+
+
+# @scenario SC-ai-contain-p4c-command-empty
+@requires("enable-ai-agent-host")
+def test_a_hosted_command_with_no_hosts_named_has_no_network_and_the_pane_says_so(tmp_path):
+    listener = base.Listener()
+    try:
+        got, pane = _host_command_run(tmp_path, listener, "", _targets(LISTED))
+    finally:
+        listener.close()
+    assert got.get("no_proxy") != "1", "the hosted command was given no proxy to go through: %s" % got
+    assert got.get("target0") == "403", "a host nobody listed was tunnelled for the command: %s" % got
+    assert got.get("direct_listener") == "fail", "the hosted command reached the machine's loopback: %s" % got
+    assert listener.accepted == 0
+    assert "egress refuse host=%s port=443 reason=not-listed" % LISTED in _trace(tmp_path)
+    assert NO_HOSTS_LINE in _ai_trace(tmp_path), "the editor did not say no hosts were named:\n" + _ai_trace(tmp_path)
+    assert NO_HOSTS_LINE in pane, "the pane never said no hosts were named:\n" + pane
+
+
+# @scenario SC-ai-contain-p4c-command-listed
+@requires("enable-ai-agent-host")
+def test_a_hosted_command_reaches_the_hosts_the_user_named_and_no_other(tmp_path):
+    listener = base.Listener()
+    try:
+        got, _ = _host_command_run(tmp_path, listener, LISTED, _targets(LISTED, "api.anthropic.com"))
+    finally:
+        listener.close()
+    assert got.get("target0") == "200" and got.get("reply0") == base.REPLY, \
+        "a host the user named was not tunnelled for the command: %s" % got
+    assert got.get("target1") == "403", \
+        "the Claude engines' own host was open to the user's command: %s" % got
+    assert got.get("direct_listener") == "fail", got
+    assert NO_HOSTS_LINE not in _ai_trace(tmp_path)
+
+
+# ------------------------------------------------------------------- Options --
+
+ADVANCED_KEY = "\033a"
+FIELD_KEY = "\033l"
+TYPED = "typed.example.test"
+
+
+def _open_advanced(s):
+    s.key("\033o", delay=0.5); s.key("i", delay=0.7)     # Options > AI
+    s.key(ADVANCED_KEY, delay=0.7)
+    assert "Advanced AI settings" in "\n".join(s.display()), \
+        "the Advanced dialog did not open:\n" + "\n".join(s.display())
+
+
+def _type_hosts_and_confirm(s, text):
+    s.key(FIELD_KEY, delay=0.4)
+    for ch in text:
+        s.key(ch, delay=0.03)
+    s.key("\033o", delay=0.7)                            # Ok (advanced) -> apply + save
+    s.key("\033", delay=0.4)                             # leave the main dialog
+
+
+def _env_for_options(home):
+    return {"XWPE_AI_ENABLE": "1", "HOME": str(home)}
+
+
+# @scenario SC-ai-contain-p4c-field
+def test_the_allowed_hosts_field_shows_the_key_and_saves_what_is_typed(tmp_path):
+    cfg = tmp_path / ".config" / "xwpe"
+    _write_config(tmp_path, ["AIBackend : 4", "%s : %s" % (KEY, LISTED)])
+    with WpeSession(str(tmp_path), SEED, env_extra=_env_for_options(tmp_path), filename="t.c") as s:
+        _open_advanced(s)
+        shown = "\n".join(s.display())
+        assert "Allowed hosts (Alt-L)" in shown and LISTED in shown, \
+            "the field is not on the dialog with the listed host:\n" + shown
+        _type_hosts_and_confirm(s, TYPED)       # the first key replaces what the field held
+    text = (cfg / "xwperc").read_text()
+    assert "%s : %s\n" % (KEY, TYPED) in text, "the typed hosts were not saved:\n" + text
+
+
+# @scenario SC-ai-contain-p4c-save-user-only
+def test_a_save_from_a_start_folder_puts_the_hosts_in_the_users_file(tmp_path):
+    ws = tmp_path / "ws"
+    home = tmp_path / "home"
+    ws.mkdir()
+    home.mkdir()
+    (ws / "xwperc").write_text("[General]\nTab : 3\n")
+    _write_config(home, ["AIBackend : 4"])
+    with WpeSession(str(ws), SEED, env_extra=_env_for_options(home), filename="t.c") as s:
+        _open_advanced(s)
+        _type_hosts_and_confirm(s, TYPED)
+    folder = (ws / "xwperc").read_text()
+    own = (home / ".config" / "xwpe" / "xwperc").read_text()
+    assert KEY not in folder, "the hosts were written into the project's file:\n" + folder
+    assert "%s : %s" % (KEY, TYPED) in own, "the hosts did not reach the user's file:\n" + own

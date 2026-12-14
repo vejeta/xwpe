@@ -136,6 +136,7 @@ extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, 
 #define WPE_CONTAIN_ENV_HOST     "XWPE_AI_HOST_ENV"           /* names the host command keeps */
 #define WPE_CONTAIN_ENV_FSIZE    "XWPE_AI_CONTAIN_FSIZE"      /* the file-size limit in bytes (K, M, G) */
 #define WPE_CONTAIN_ENV_READ     "XWPE_AI_CONTAIN_READ"       /* AIContainRead: folders every namespace shows read-only */
+#define WPE_CONTAIN_ENV_EGRESS_HOSTS "XWPE_AI_EGRESS_HOSTS"   /* AIEgressHosts: the hosts the user adds to what an engine may reach */
 /* The test seam of the egress proxy, read from the environment only (never from a config
    file): "<host>=127.0.0.1:<port>" sends that one listed name to a listener of the test's own,
    the only exception to the refusal of local addresses.  The report names it when set. */
@@ -310,14 +311,24 @@ const char *wpe_contain_dns_line(char *buf, size_t n);
    credential, and nothing else.  Start returns 0, or -1 when the proxy could not be opened.  The
    port is 0 and the credential "" while it is not running.  Open is how many tunnels and requests
    are in progress. */
-int wpe_contain_egress_start(void);
+/* There are two proxies, because the two kinds of engine have different lists: the Claude engines'
+   (the built-in hosts and the user's) and the user's own hosted command's (the user's alone, since
+   the editor cannot know its hosts).  @p names the profile the proxy is for. */
+int wpe_contain_egress_start(const WpeContainProfile *p);
 void wpe_contain_egress_stop(void);
-/* The hosts the user adds to the proxy's own list (AIEgressHosts: names, comma separated; NULL for
-   none), copied.  It is read when the proxy starts, so it takes effect for the next one. */
+/* The hosts the user adds (AIEgressHosts: names, comma separated; NULL for none), copied as the
+   file said them.  A proxy that is running takes the new list at once; XWPE_AI_EGRESS_HOSTS
+   (WPE_CONTAIN_ENV_EGRESS_HOSTS) shadows it for the session.  Entries that are not host names
+   are dropped when the list is used (wpe_egress_hosts_clean) and wpe_contain_egress_note says so. */
 void wpe_contain_egress_hosts_set(const char *list);
-int wpe_contain_egress_port(void);
-const char *wpe_contain_egress_credential(void);
-int wpe_contain_egress_open(void);
+const char *wpe_contain_egress_hosts_file(void);   /* what the file said, for saving */
+/* What the user needs to hear before an engine of profile @p runs: that no host is named for the
+   hosted command (it then has no network), and which entries of AIEgressHosts were dropped and why.
+   Return: @buf, or NULL when there is nothing to say. */
+const char *wpe_contain_egress_note(const WpeContainProfile *p, char *buf, size_t n);
+int wpe_contain_egress_port(const WpeContainProfile *p);
+const char *wpe_contain_egress_credential(const WpeContainProfile *p);
+int wpe_contain_egress_open(const WpeContainProfile *p);
 
 void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r);
 void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);

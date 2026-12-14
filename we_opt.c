@@ -70,8 +70,8 @@ typedef struct {
 
 /* The keys that start a program, choose a command line, name a file or a
    folder the assistant reads, choose where the assistant's requests go and
-   which certificates it trusts, or set the permission dial and the web
-   switch.  A project folder anyone can clone (or the assistant itself can
+   which certificates it trusts, name the hosts an engine may reach, or set
+   the permission dial and the web switch.  A project folder anyone can clone (or the assistant itself can
    write) must not choose them, so they are honoured only from the user's
    own config file and from the environment.  Keys added later with the same
    reach belong here too. */
@@ -92,6 +92,7 @@ static const e_opt_user_only e_opt_user_only_keys[] = {
  {OPT_SECTION_PROGRAMMING, "AIContain"},
  {OPT_SECTION_PROGRAMMING, "AIContainEnv"},
  {OPT_SECTION_PROGRAMMING, "AIHostEnv"},
+ {OPT_SECTION_PROGRAMMING, "AIEgressHosts"},
  {OPT_SECTION_PROGRAMMING, "AIContainPathAllow"},
  {OPT_SECTION_PROGRAMMING, "AIContainRead"},
  {NULL, NULL}
@@ -1924,6 +1925,8 @@ static void e_opt_write_contain(FILE *opt_file)
   fprintf(opt_file, "AIContainRead : %s\n", wpe_contain_read_file());
  if (wpe_contain_host_names_file())
   fprintf(opt_file, "AIHostEnv : %s\n", wpe_contain_host_names_file());
+ if (wpe_contain_egress_hosts_file())
+  fprintf(opt_file, "AIEgressHosts : %s\n", wpe_contain_egress_hosts_file());
 }
 #endif
 
@@ -1965,6 +1968,8 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
   wpe_contain_keep_names_set(value);
  } else if (WpeStrccmp("AIHostEnv", option) == 0) {
   wpe_contain_host_names_set(value);
+ } else if (WpeStrccmp("AIEgressHosts", option) == 0) {
+  wpe_contain_egress_hosts_set(value);
  } else if (WpeStrccmp("AIContainPathAllow", option) == 0) {
   wpe_contain_path_allow_set(value);
  } else if (WpeStrccmp("AIContainRead", option) == 0) {
