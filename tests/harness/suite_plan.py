@@ -135,7 +135,7 @@ DISPLAY_TARGET_MIN = 45
 # the target moves the cut with it and the headroom between the two never
 # changes by accident.
 DISPLAY_CUT_MIN = DISPLAY_TARGET_MIN * SHARD_CUT_MIN // SHARD_TARGET_MIN
-DISPLAY_JOBS_MAX = 4
+DISPLAY_JOBS_MAX = 6
 # The margins above a cut: the grace of the cut and the steps after it (the
 # log copy, the upload) fit in the first, and the job keeps the second to end
 # its own steps.  Both are what the ncurses layer's limits already are.
@@ -167,8 +167,8 @@ UNMEASURED_SEED_FACTOR = 3.0
 # XWPE_TEST_WAIT_SCALE=3 on rdaneel with one pytest process:
 #   x11      104 runner min /  96.8 seed min = 1.08, rounded up to 1.5
 #   wayland  110 runner min / 100.9 seed min = 1.09, rounded up to 1.5
-# so the two layers plan about 145 and 151 min of runner work: four shards of
-# their 45 min target each, which is the most a display layer may have.
+# so the two layers plan about 145 and 151 min of runner work: six shards of
+# their 45 min target each, which gives the display layers room to grow without a cut.
 X11_RUNNER_MIN = 104
 WAYLAND_RUNNER_MIN = 110
 HOST_SEED = "seed"
