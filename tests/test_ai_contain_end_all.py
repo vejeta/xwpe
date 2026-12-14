@@ -27,6 +27,8 @@ import sys
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)              # the inner program runs under python -I, without the tests folder
+import procinfo                       # noqa: E402
 ROOT = os.path.dirname(HERE)
 PYTHON = shutil.which("python3") or "/usr/bin/python3"
 SYSTEM_VIEW = ["/usr", "/etc", "/lib", "/lib64", "/bin", "/sbin"]
