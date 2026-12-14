@@ -4065,6 +4065,55 @@ static int contain_view_show_folder(WpeContainView *v, const char *dir)
  return wpe_contain_list_add(&v->ro, real) != 0 ? -1 : 0;
 }
 
+/* What ends a word of the user's command line when its paths are looked for. */
+#define CONTAIN_COMMAND_WORD_SEPARATORS " \t\r\n\"'`;|&()<>="
+
+/**
+ * contain_view_show_command_path - Show the folder of one absolute path the user's command names.
+ * @v: the view; @word: the path, as written; @n: its length.  Return: 0, or -1 out of memory.
+ */
+static int contain_view_show_command_path(WpeContainView *v, const char *word, size_t n)
+{
+ char path[WPE_PATH_SIZE], *slash;
+
+ if (n == 0 || n >= sizeof path)
+  return 0;
+ memcpy(path, word, n);
+ path[n] = '\0';
+ if (!contain_is_folder(path)) {
+  slash = strrchr(path, '/');
+  if (slash == path)
+   return 0;
+  *slash = '\0';
+ }
+ return contain_view_show_folder(v, path);
+}
+
+/**
+ * contain_view_show_command - Keep the files the user's own command names reachable.
+ * @v: the view; @argv: the command's arguments (the shell line of the hosted command among them).
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a hosted command such as `python3 /tmp/engine/run.py` finds its script
+ * although /tmp is empty for it: the folder of every absolute path the command line names is shown
+ * read-only when it lies below /tmp, /var/tmp or /run, as the folders of the program and the PATH are.
+ */
+static int contain_view_show_command(WpeContainView *v, char *const *argv)
+{
+ size_t i, n;
+ const char *p;
+
+ for (i = 0; argv && argv[i]; i++) {
+  for (p = argv[i]; *p; p += n) {
+   p += strspn(p, CONTAIN_COMMAND_WORD_SEPARATORS);
+   n = strcspn(p, CONTAIN_COMMAND_WORD_SEPARATORS);
+   if (n && p[0] == '/' && contain_view_show_command_path(v, p, n))
+    return -1;
+  }
+ }
+ return 0;
+}
+
 /**
  * contain_view_show_programs - Keep the folders an engine finds its programs in reachable.
  * @v: the view; @prog: the engine as the owner resolved it; @path: the PATH it is given (or NULL).
@@ -4103,6 +4152,17 @@ static int contain_view_show_programs(WpeContainView *v, const char *prog, const
    p++;
  }
  return 0;
+}
+
+/**
+ * contain_view_show_user_command - Show what the user's own hosted command names, when @p is that engine.
+ * @v: the view; @p: the profile; @spec: the start.  Return: 0, or -1 out of memory.
+ */
+static int contain_view_show_user_command(WpeContainView *v, const WpeContainProfile *p, const WpeChildSpec *spec)
+{
+ if (!v->host_files || p->engine != WPE_CONTAIN_ENGINE_COMMAND)
+  return 0;
+ return contain_view_show_command(v, spec->argv);
 }
 
 /**
@@ -6256,7 +6316,8 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
 
  if (!program)
   return -1;
- if (contain_view_make(&v, p, sys, spec) == 0 && contain_view_show_programs(&v, plan->prog, contain_env_value(plan->vec, "PATH")) == 0) {
+ if (contain_view_make(&v, p, sys, spec) == 0 && contain_view_show_programs(&v, plan->prog, contain_env_value(plan->vec, "PATH")) == 0 &&
+     contain_view_show_user_command(&v, p, spec) == 0) {
   plan->wrap = wpe_contain_ns_argv(&v, program);
   plan->wrapper = strdup(contain_wrapper_program(&v, sys));
   rc = (plan->wrap && plan->wrapper) ? 0 : -1;

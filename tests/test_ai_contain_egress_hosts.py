@@ -14,6 +14,7 @@ seam sends the one listed name to that listener, so nothing leaves the machine.
 """
 import os
 import sys
+import tempfile
 import textwrap
 
 import pytest
@@ -215,6 +216,45 @@ def test_a_hosted_command_reaches_the_hosts_the_user_named_and_no_other(tmp_path
 
 
 # ------------------------------------------------------------------- Options --
+
+TMP_ENGINE = textwrap.dedent('''\
+    import json, sys
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    sys.stdin.readline()
+    open("written-by-engine", "w").write("ok")
+    emit({"type": "system", "subtype": "init", "session_id": "m"})
+    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "REPLYFROMTMP"}]}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "REPLYFROMTMP"})
+''')
+TMP_REPLY = "REPLYFROMTMP"
+
+
+# @scenario SC-ai-contain-p4c-command-in-tmp
+@requires("enable-ai-agent-host")
+def test_a_hosted_command_and_workspace_under_tmp_get_a_reply():
+    """The hosted command's view has an empty /tmp of its own, but the command the user configured and
+    the workspace stay where they are, whatever folder they live in."""
+    with tempfile.TemporaryDirectory(dir="/tmp") as ws, tempfile.TemporaryDirectory(dir="/tmp") as engine:
+        script = os.path.join(engine, "engine.py")
+        with open(script, "w") as fh:
+            fh.write(TMP_ENGINE)
+        env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code",
+               "XWPE_AI_HOST_CMD": "%s %s" % (sys.executable, script),
+               "XWPE_AI_TRACE": os.path.join(ws, "ai.trace"), "HOME": os.path.join(ws, "home")}
+        os.makedirs(env["HOME"])
+        with WpeSession(ws, SEED, env_extra=env) as s:
+            s._drain(0.5)
+            s.key(ALT.AI); s.key("g"); s._drain(0.5)
+            s.key("say something"); s.key("\r", delay=1.0)
+            wait_until(s, lambda: os.path.exists(os.path.join(ws, "written-by-engine")), NET_WAIT_S,
+                       what="the engine's file in the workspace")
+            s._drain(0.5)
+            pane = "\n".join(pane_text_with_history(s, [TMP_REPLY]))
+        written = os.path.exists(os.path.join(ws, "written-by-engine"))
+    assert written, "the engine never ran: its script or the workspace under /tmp was hidden from it"
+    assert TMP_REPLY in pane, "the reply never reached the pane:\n" + pane
+
 
 ADVANCED_KEY = "\033a"
 FIELD_KEY = "\033l"
