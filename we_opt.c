@@ -10,7 +10,7 @@
 #include "WeExpArr.h"
 #include "we_ai.h"        /* AI backend config keys (guarded by WPE_AI) */
 #ifdef WPE_AI
-#include "we_contain.h"   /* AIContain, AIContainEnv, AIHostEnv */
+#include "we_contain.h"   /* AIContain, AIContainEnv, AIHostEnv, AIHostRead, AIHostWrite */
 #endif
 #include "we_lineend.h"
 #include "we_testdump.h"
@@ -20,6 +20,7 @@
 #include "we_layout.h"
 #include "we_menus.h"
 #include "we_fmt.h"       /* the owner of a sentence written into storage */
+#include "we_optkeys.h"   /* the keys a start folder may not set; OPT_SECTION_PROGRAMMING */
 #include <ctype.h>
 #include <limits.h>
 #include <sys/types.h>
@@ -47,7 +48,6 @@ extern FARBE *u_fb, *x_fb;
 #define OPTION_SECTIONS 4
 #define OPT_SECTION_GENERAL     "General"
 #define OPT_SECTION_COLOR       "Color"
-#define OPT_SECTION_PROGRAMMING "Programming"
 #define OPT_SECTION_LANGUAGE    "Language"
 
 WpeOptionSection WpeSectionRead[] = {
@@ -61,42 +61,6 @@ WpeOptionSection WpeSectionRead[] = {
 #define E_OPT_READ_ALL       0   /* every key: the user's own file, or one named by -sf */
 #define E_OPT_READ_SHARED    1   /* a start-folder xwperc: every key but the user-only ones */
 #define E_OPT_READ_USER_ONLY 2   /* the user's own file, for the user-only keys only        */
-
-/* One key a start-folder xwperc may not set. */
-typedef struct {
- const char *section;
- const char *key;
-} e_opt_user_only;
-
-/* The keys that start a program, choose a command line, name a file or a
-   folder the assistant reads, choose where the assistant's requests go and
-   which certificates it trusts, name the hosts an engine may reach, or set
-   the permission dial and the web switch.  A project folder anyone can clone (or the assistant itself can
-   write) must not choose them, so they are honoured only from the user's
-   own config file and from the environment.  Keys added later with the same
-   reach belong here too. */
-static const e_opt_user_only e_opt_user_only_keys[] = {
- {OPT_SECTION_PROGRAMMING, "AIBackend"},
- {OPT_SECTION_PROGRAMMING, "AIEndpoint"},
- {OPT_SECTION_PROGRAMMING, "AIProvider"},
- {OPT_SECTION_PROGRAMMING, "AIProviderName"},
- {OPT_SECTION_PROGRAMMING, "AICAFile"},
- {OPT_SECTION_PROGRAMMING, "AISearchURL"},
- {OPT_SECTION_PROGRAMMING, "AIEditHook"},
- {OPT_SECTION_PROGRAMMING, "AIHostCommand"},
- {OPT_SECTION_PROGRAMMING, "AIHostAdapter"},
- {OPT_SECTION_PROGRAMMING, "AIAgentEngine"},
- {OPT_SECTION_PROGRAMMING, "AIReadRoots"},
- {OPT_SECTION_PROGRAMMING, "AIPolicy"},
- {OPT_SECTION_PROGRAMMING, "AIWeb"},
- {OPT_SECTION_PROGRAMMING, "AIContain"},
- {OPT_SECTION_PROGRAMMING, "AIContainEnv"},
- {OPT_SECTION_PROGRAMMING, "AIHostEnv"},
- {OPT_SECTION_PROGRAMMING, "AIEgressHosts"},
- {OPT_SECTION_PROGRAMMING, "AIContainPathAllow"},
- {OPT_SECTION_PROGRAMMING, "AIContainRead"},
- {NULL, NULL}
-};
 
 /* Room for the names of the keys a start-folder xwperc tried to set. */
 #define E_OPT_IGNORED_MAX 400
@@ -1925,6 +1889,10 @@ static void e_opt_write_contain(FILE *opt_file)
   fprintf(opt_file, "AIContainRead : %s\n", wpe_contain_read_file());
  if (wpe_contain_host_names_file())
   fprintf(opt_file, "AIHostEnv : %s\n", wpe_contain_host_names_file());
+ if (wpe_contain_host_read_file())
+  fprintf(opt_file, "AIHostRead : %s\n", wpe_contain_host_read_file());
+ if (wpe_contain_host_write_file())
+  fprintf(opt_file, "AIHostWrite : %s\n", wpe_contain_host_write_file());
  if (wpe_contain_egress_hosts_file())
   fprintf(opt_file, "AIEgressHosts : %s\n", wpe_contain_egress_hosts_file());
 }
@@ -1968,6 +1936,10 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
   wpe_contain_keep_names_set(value);
  } else if (WpeStrccmp("AIHostEnv", option) == 0) {
   wpe_contain_host_names_set(value);
+ } else if (WpeStrccmp("AIHostRead", option) == 0) {
+  wpe_contain_host_read_set(value);
+ } else if (WpeStrccmp("AIHostWrite", option) == 0) {
+  wpe_contain_host_write_set(value);
  } else if (WpeStrccmp("AIEgressHosts", option) == 0) {
   wpe_contain_egress_hosts_set(value);
  } else if (WpeStrccmp("AIContainPathAllow", option) == 0) {
@@ -2412,26 +2384,6 @@ int e_save_opt(FENSTER *f)
  }
  e_opt_move_user_only_keys(cn);
  e_opt_bad_forgive();
- return 0;
-}
-
-/**
- * e_opt_key_is_user_only - Is this a key only the user's own config may set?
- * @section: the section the key is in; @option: the key's name.
- * Return: 1 when the key is in e_opt_user_only_keys.
- */
-static int e_opt_key_is_user_only(const char *section, const char *option)
-{
- int i;
- if (!section || !option) return 0;
- for (i = 0; e_opt_user_only_keys[i].key; i++)
- {
-  if (strncmp(e_opt_user_only_keys[i].section, section,
-              strlen(e_opt_user_only_keys[i].section)) != 0)
-   continue;
-  if (WpeStrccmp(e_opt_user_only_keys[i].key, option) == 0)
-   return 1;
- }
  return 0;
 }
 

@@ -117,6 +117,7 @@ we_SOURCES = \
   we_fmt.c \
   we_errpat.c \
   we_optval.c \
+  we_optkeys.c \
   we_wind.c \
   we_prog.c \
   we_progn.c \
@@ -339,6 +340,7 @@ noinst_HEADERS = \
   we_numtext.h \
   we_errpat.h \
   we_optval.h \
+  we_optkeys.h \
   we_fieldtake.h \
   we_manpat.h \
   we_wayland.h \
@@ -1995,7 +1997,7 @@ test_ai_ownnames_CFLAGS = $(TEST_CFLAGS)
 # the limits and the report, and, through the owner of children (we_child.c,
 # with the refusal of an assistant start that names no profile on), what a
 # started child really gets.
-test_ai_contain_SOURCES = tests/test_ai_contain.c we_contain.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c
+test_ai_contain_SOURCES = tests/test_ai_contain.c we_optkeys.c we_contain.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c
 test_ai_contain_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
