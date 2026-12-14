@@ -68,9 +68,9 @@ done
 # newest there, and python-3.14.7 is the only python-3, spelled python%3.14.
 echo "=== installing build deps (pkg_add) ==="
 pkg_add -I gmake metaauto autoconf%2.73 automake%1.19 pkgconf \
-  cairo pango json-c libvterm python%3.14 xdotool || \
+  cairo pango json-c pcre2 libvterm python%3.14 xdotool || \
 pkg_add -I gmake metaauto autoconf%2.72 automake%1.18 pkgconf \
-  cairo pango json-c libvterm python%3.13 xdotool || true
+  cairo pango json-c pcre2 libvterm python%3.13 xdotool || true
 
 # The terminal-UI tests (tests/*.py) need pytest and pyte.  OpenBSD spells
 # pytest 'py3-test'; there is no py3-pytest, only py3-pytest-subtests.  pyte is

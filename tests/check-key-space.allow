@@ -25,7 +25,6 @@ we_fl_unix.c | r7 | if(!(sw & 512)) | sw is the file finder's flag word (bit 512
 we_hfkt.c | r4 | else if (c >= 0xe0 && c <= 0xfe) | a byte of a help file: a Latin-1 or UTF-8 lead byte
 we_lsp.c | r4 | if (j < n && code > 0 && code < 128) | a server's error code, not a key
 we_opt.c | r6 | return toupper(c) == header[nc]; | a byte of a header name, not a key
-we_rowfind.c | r6 | return(isalnum(c) || c == '' || c >= WORD_BYTE_HIGH); | a byte of a row, not a key
 we_symbols.c | r4 | return isalnum(c) || c == '' || c >= 0x80; | a byte of a symbol name, not a key
 we_symbols.c | r6 | return isalnum(c) || c == '' || c >= 0x80; | a byte of a symbol name, not a key
 we_synrow.c | r6 | c = toupper(c); | a byte of the text being coloured, not a key

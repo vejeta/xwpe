@@ -21,25 +21,7 @@ pytest.importorskip("pyte")
 from edit_model.oracle import (DOWN, END, ENTER, F2, RIGHT, SHIFT_RIGHT, UP,  # noqa: E402
                                EditSession, alt, ctrl)
 from wpe_driver import ALT, WpeSession  # noqa: E402
-import procinfo  # noqa: E402
 import gui_owner  # noqa: E402
-
-# \w \b \< \> are GNU regex escapes: the system's regular expression engine
-# either has them (glibc, macOS with REG_ENHANCED) or does not (FreeBSD,
-# OpenBSD), and configure's summary says which ("regex word escapes").
-needs_word_escapes = pytest.mark.skipif(
-    procinfo.build_has("WPE_HAS_REGEX_WORD_ESCAPES") is False,
-    reason="this system's regex has no word escapes (configure: "
-           "'regex word escapes: no'); a \\w \\b or \\< in Find matches nothing")
-
-# Where configure measured the engine unsafe for a word-boundary escape
-# (NetBSD has the escapes and both safety facts 0) Find refuses the
-# expression by design, so a row about what a \b sees has nothing to say
-# there.  macOS must not be in that group: its job expects the fact to be 1.
-needs_safe_boundary = pytest.mark.skipif(
-    procinfo.build_has("WPE_HAS_REGEX_SAFE_BOUNDARY") is False,
-    reason="this system's regex is measured unsafe for \\b \\B \\< \\> (configure: "
-           "'regex boundary escapes: no'); Find refuses them by design")
 
 ALT_R = alt("r")     # Regular expression
 ALT_B = alt("b")     # Backward
@@ -80,7 +62,6 @@ def _screen(s):
 # ---- what the engine sees: the whole row, the case of the text ----
 
 # @scenario SC-edit-model-56
-@needs_word_escapes
 def test_w_survives_a_case_insensitive_search(tmp_path):
     """`\\w+` with Case sensitive off is still a word: it used to turn into
     `\\W+` and find the space."""
@@ -90,8 +71,6 @@ def test_w_survives_a_case_insensitive_search(tmp_path):
 
 
 # @scenario SC-edit-model-56
-@needs_word_escapes
-@needs_safe_boundary
 def test_a_word_boundary_sees_the_text_before_where_the_search_starts(tmp_path):
     """The cursor is in the middle of "xab": `\\ba` has no word start at it."""
     with EditSession(str(tmp_path), "xab\n") as s:
@@ -102,8 +81,6 @@ def test_a_word_boundary_sees_the_text_before_where_the_search_starts(tmp_path):
 
 
 # @scenario SC-edit-model-56
-@needs_word_escapes
-@needs_safe_boundary
 def test_a_non_boundary_is_found_at_the_place_the_search_starts(tmp_path):
     """The other direction: with the cursor between the letters of "ab",
     `\\Bb` is a hit at the cursor, one an engine that forgets the text before
@@ -265,7 +242,6 @@ def test_one_undo_takes_back_a_change_all_of_an_empty_hit(tmp_path, prompt):
 
 
 # @scenario SC-edit-model-56
-@needs_word_escapes
 def test_change_all_reads_the_text_it_has_made(tmp_path):
     """Change All looks on the rows as the replacements leave them, as
     Replace does one at a time: after the first `a` is gone the next one
@@ -400,25 +376,86 @@ def test_a_text_that_is_no_expression_says_why(tmp_path):
         assert "Message" in screen and NOT_FOUND not in screen, screen
 
 
+# ---- a row the search refuses: a sentence, never "not found" ----
+
+# The message box wraps the sentence ("... search" and "stopped" on two lines),
+# so the rows look for the part that stays on one line.
+REFUSED_STEPS = "expression needs too many steps on this line"
+LONG_COLUMNS_RC = "[General]\nMaxColumn : 9999\n"
+RUNAWAY = "a+a+b"          # two runs of a before a b: a long row of a's with no b runs for minutes
+RUNAWAY_ROW = "a" * 9997 + "cb"
+
+
+# @scenario SC-edit-model-56
+def test_find_says_a_row_needs_too_many_steps_and_does_not_say_not_found(tmp_path):
+    with EditSession(str(tmp_path), RUNAWAY_ROW + "\n", xwperc=LONG_COLUMNS_RC) as s:
+        _find(s, RUNAWAY, ALT_R, ALT_C)
+        screen = _screen(s)
+        assert REFUSED_STEPS in screen and NOT_FOUND not in screen, screen
+
+
+# @scenario SC-edit-model-56
+def test_change_all_keeps_what_it_changed_and_says_it_stopped_at_a_refused_row(tmp_path):
+    """The first row has a hit and the second needs too many steps: the first
+    is replaced, and the second is not taken for a row with no occurrence."""
+    seed = "xaab\n" + RUNAWAY_ROW + "\n"
+    with EditSession(str(tmp_path), seed, xwperc=LONG_COLUMNS_RC) as s:
+        s.send([alt("s"), "r"] + list(RUNAWAY) + [ALT_R, ALT_C, ALT_N, "Z", ALT_P, ALT_A], timeout=60)
+        assert REFUSED_STEPS not in _screen(s), "the report comes first"
+        s.send([ENTER], timeout=60)
+        screen = _screen(s)
+        assert REFUSED_STEPS in screen, screen
+        s.send([ENTER, F2])
+        assert s.disk() == b"xZ\n" + RUNAWAY_ROW.encode() + b"\n"
+
+
+# @scenario SC-edit-model-56
+def test_replace_with_prompt_says_it_stopped_at_a_refused_row(tmp_path):
+    """Replace with Prompt on: Y on the first hit replaces it, the next row
+    needs too many steps, and after the summary the sentence says the work
+    stopped there instead of letting the rest read as having no occurrence."""
+    seed = "xaab\n" + RUNAWAY_ROW + "\n"
+    with EditSession(str(tmp_path), seed, xwperc=LONG_COLUMNS_RC) as s:
+        s.send([alt("s"), "r"] + list(RUNAWAY) + [ALT_R, ALT_C, ALT_N, "Z", ENTER], timeout=60)
+        assert "Replace this occurrence" in _screen(s), _screen(s)
+        s.send(["Y"], timeout=60)
+        assert REFUSED_STEPS not in _screen(s), "the report comes first"
+        s.send([ENTER], timeout=60)
+        screen = _screen(s)
+        assert REFUSED_STEPS in screen, screen
+        s.send([ENTER, F2])
+        assert s.disk() == b"xZ\n" + RUNAWAY_ROW.encode() + b"\n"
+
+
+# @scenario SC-edit-model-56
+def test_find_of_an_interval_after_an_empty_group_back_reference_answers(tmp_path):
+    """The C library's engine died on `()\\1{1,2}+` after eleven seconds, and
+    took the editor with it."""
+    with EditSession(str(tmp_path), "ab\n") as s:
+        w = _find(s, "()\\1{1,2}+", ALT_R, ALT_C)
+        assert s.alive() and w.cursor == (0, 0), "cursor %s" % (w.cursor,)
+        w = _find(s, "b", ALT_R, ALT_C)
+        assert s.alive() and w.cursor == (0, 2), "cursor %s" % (w.cursor,)
+
+
 # ---- Grep ----
 
-NO_ENTRY = "No entry in this list"
-
-
 def _grep(tmp_path, seed, text, *opts):
-    """File > Grep for @text with the dialog's @opts; the screen after Enter
-    on the list, and whether the list held the file (Enter on it opens it,
-    on nothing says so)."""
+    """File > Grep for @text with the dialog's @opts; the screen after the
+    Enter that runs it, and whether the list holds the file.  A file in the
+    list is a line with its path (the only text of the screen with a slash);
+    a search that found nothing, or was refused, leaves the list without one,
+    and a box that says why.  No second Enter: it would close that box."""
     with WpeSession(str(tmp_path), seed, filename="t.c", wait=2.0) as w:
         w.key(ALT.FILE, "g", delay=1.2)
         w.key(text, delay=0.8)
         for o in opts:
             w.key(o, delay=0.3)
         w.key("\r", delay=1.5)
-        w.key("\r", delay=1.5)
-        screen = "\n".join(w.display())
+        lines = w.display()
+        screen = "\n".join(lines)
         assert w.alive(), "Grep ended the editor"
-        return screen, NO_ENTRY not in screen
+        return screen, any("/" in line for line in lines)
 
 
 # @scenario SC-edit-model-56
@@ -442,6 +479,53 @@ def test_grep_of_a_text_that_is_no_expression_says_why(tmp_path):
         w.key("\r", delay=1.5)
         screen = "\n".join(w.display())
         assert "Message" in screen, screen
+
+
+# @scenario SC-edit-model-56
+def test_grep_says_a_line_needed_too_many_steps_and_the_file_was_left_out(tmp_path):
+    """A file whose line the search refuses is not taken for a file with no
+    occurrence: the list is empty and the sentence says why."""
+    with WpeSession(str(tmp_path), RUNAWAY_ROW + "\n", filename="t.c", wait=2.0) as w:
+        w.key(ALT.FILE, "g", delay=1.2)
+        w.key(RUNAWAY, delay=0.8)
+        w.key("\033r", delay=0.3)
+        w.key("\033c", delay=0.3)
+        w.key("\r", delay=4.0)
+        screen = "\n".join(w.display())
+        assert w.alive(), "Grep ended the editor"
+        assert REFUSED_STEPS in screen, screen
+
+
+# @scenario SC-edit-model-56
+def test_grep_lists_a_file_whose_line_is_a_megabyte_long(tmp_path):
+    """The longest line an honest search needs is a hit, not a refusal: a
+    megabyte of `ab` repeated, ended by `by`, is found by `(a|b)*y`."""
+    seed = "ab" * ((1 << 19) - 1) + "by\n"
+    screen, found = _grep(tmp_path, seed, "(a|b)*y", "\033r", "\033c")
+    assert found, screen
+    assert REFUSED_STEPS not in screen and "too much memory" not in screen, screen
+
+
+# @scenario SC-edit-model-56
+def test_grep_whole_words_lists_a_file_whose_line_has_a_long_run_before_the_word(tmp_path):
+    """60000 letters that touch a `b`, then the word `a`: Whole Words is
+    decided in one search, so the line is a hit and not "too many steps"."""
+    seed = "a" * 60000 + "b a\n"
+    screen, found = _grep(tmp_path, seed, "a+", "\033r", "\033c", "\033w")
+    assert found, screen
+    assert REFUSED_STEPS not in screen, screen
+
+
+# @scenario SC-edit-model-56
+@pytest.mark.parametrize("locale", ["C", "en_US.UTF-8"])
+def test_a_range_is_by_character_number_in_every_locale(tmp_path, locale):
+    """`[а-ж]` holds ж and not Б, whatever the locale's collation says.  The
+    range ends at ж and not at я because the editor folds a typed U+044C to
+    U+0479 into keys it does not take as characters (a fault of the editor's
+    key table, not of the driver).  The range goes back to `[а-я]` when that
+    fault is closed."""
+    with EditSession(str(tmp_path), "Бж\n", env_extra={"LC_ALL": locale}) as s:
+        assert _change_all(s, "[а-ж]", "Z", ALT_R, ALT_C) == "БZ\n".encode()
 
 
 # ---- speed ----

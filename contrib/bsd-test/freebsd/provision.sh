@@ -21,7 +21,7 @@ pkg upgrade -y
 # Deliberately NOT installing git: same aged-box skew makes pkg's git need a
 # newer libpcre2 than base; fetch(1) is in the base system, so we use that.
 pkg install -y autoconf automake libtool gmake pkgconf ncurses \
-  libX11 libXft cairo pango libvterm json-c texinfo
+  libX11 libXft cairo pango libvterm json-c pcre2 texinfo
 # Runtime-test tooling: Xvfb + a tiny WM (twm, in base xorg) + xdpyinfo drive the
 # headless X11 smoke (contrib/bsd-test/xvfb_smoke.sh); python3 checks the frame.
 # Non-fatal: if any is unavailable the smoke skips cleanly rather than aborting.

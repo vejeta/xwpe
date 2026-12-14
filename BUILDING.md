@@ -11,7 +11,8 @@ For the per-platform dependency commands, see the install guides:
 ## What xwpe needs
 
 xwpe needs a C compiler, autotools and pkg-config, plus **ncursesw** (required),
-**libvterm** and **json-c**. **X11 + Xft + Cairo + Pango** are optional -- only
+**libvterm**, **json-c** and **PCRE2** (`libpcre2-8`, 10.42 or later; Find's
+regular expressions run on it, `configure` stops when it is missing). **X11 + Xft + Cairo + Pango** are optional -- only
 the graphical `xwpe` uses them; the terminal `wpe` builds without them
 (`--without-x`). `--without-xft` and `--without-cairo` leave those two out
 of a graphical build: the X11 window then draws with the core font (the
@@ -77,8 +78,9 @@ is a system facility configure looked for, and a "no" says what turns off:
   unlinked file, or the Wayland backend is not built.
 - `linux console`: no means no console keyboard probe and no GPM console check.
 - `backtrace`: no means the crash file names the signal only.
-- `regex word escapes`: no means `\<`, `\>` and `\b` in Find match nothing
-  (FreeBSD, OpenBSD).
+- `Find engine`: the PCRE2 version configure found and whether its JIT works
+  here. A missing JIT is not an error: Find answers the same, only faster
+  with it.
 - `library feature macros`: a library's own flags that carry feature macros;
   a WARNING there means they hide declarations on this system.
 

@@ -60,7 +60,7 @@ jobs:
           sw_vers || true
 
       - name: Install deps
-        run: brew install autoconf automake pkgconf ncurses json-c libvterm texinfo openssl@3
+        run: brew install autoconf automake pkgconf ncurses json-c pcre2 libvterm texinfo openssl@3
 
       - name: Build (--enable-ai --enable-ai-agent-host --without-x)
         # The same build the Linux job tests: the assistant and its agent host
@@ -110,12 +110,6 @@ jobs:
           WPE_EXPECT_BUILT: >-
             enable-ai=yes enable-ai-agent-host=yes enable-ai-tls=yes
             with-x=no with-wayland=no with-gpm=no
-          # What configure must measure of this system's regex: its word
-          # escapes work and survive the safety probe, so Find does not refuse
-          # \b \B \< \> here.  A probe that starts failing is a red job by
-          # name, not a row that skips.
-          WPE_EXPECT_FACTS: >-
-            REGEX_WORD_ESCAPES=1 REGEX_SAFE_BOUNDARY=1 REGEX_SAFE_BOUNDARY_GROUP=1
         run: >-
           make check
           LOG_COMPILER="$PWD/tests/with-deadline.sh 600"
@@ -124,7 +118,7 @@ jobs:
           test_bsp_close test_lsp_requests test_startplan test_clipboard
           test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor
           test_fileop test_write_owner test_childfds test_childfds_loop
-          test_rowfind test_rowfind_copy test_rowfind_macsim tests/check-platform.sh"
+          test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_dialect tests/check-platform.sh"
           || { cat test-suite.log; exit 1; }
 
       - name: Print the session-end measurement (closed pipe, socketpair and TCP peer)
@@ -548,7 +542,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install deps
-        run: brew install autoconf automake pkgconf ncurses json-c libvterm texinfo openssl@3
+        run: brew install autoconf automake pkgconf ncurses json-c pcre2 libvterm texinfo openssl@3
 
       - name: Build (--enable-ai --enable-ai-agent-host --without-x)
         run: |

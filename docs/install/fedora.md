@@ -10,7 +10,7 @@ from source.
 ```sh
 sudo dnf install gcc make autoconf automake pkgconf-pkg-config texinfo \
   ncurses-devel libX11-devel libXft-devel cairo-devel pango-devel \
-  libvterm-devel json-c-devel gpm-devel zlib-devel
+  libvterm-devel json-c-devel pcre2-devel gpm-devel zlib-devel
 autoreconf -fi && ./configure && make && sudo make install
 ```
 

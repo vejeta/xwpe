@@ -148,11 +148,11 @@ if [ -n "$WPE_EXPECT_BUILT" ]; then
 fi
 
 # --- the system facts the job expects of config.h
-#     WPE_EXPECT_FACTS ("REGEX_SAFE_BOUNDARY=1 REGEX_WORD_ESCAPES=1") names
-#     WPE_HAS_ facts that configure measured by running the system.  A job
-#     whose system must pass a measurement (macOS must not make Find refuse
-#     the word-boundary escapes) sets it, so a probe that starts failing is a
-#     red job by name and not a row that quietly skips.
+#     WPE_EXPECT_FACTS ("CLOSE_RANGE=1 MEMFD_CREATE=1") names WPE_HAS_ facts
+#     that configure measured by running the system.  A job whose system must
+#     pass a measurement (a Linux job must have memfd_create) sets it, so a
+#     probe that starts failing is a red job by name and not a row that
+#     quietly skips.
 expect_facts() {
   [ -n "$WPE_EXPECT_FACTS" ] || return 0
   if [ ! -f "$CONFIG_H" ]; then

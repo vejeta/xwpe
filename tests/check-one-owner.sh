@@ -89,7 +89,7 @@ XCopyArea|XCreatePixmap|XFreePixmap we_xbackbuf.o
 e_add_undo we_buffer.o we_edit.o
 wpe_child_start we_child.o we_startplan.o we_contain.o
 wpe_child_capture|wpe_child_probe|wpe_child_run_to_file|wpe_child_capture_plan|wpe_child_probe_plan|wpe_child_run_to_file_plan we_child.o we_startplan.o
-regcomp|regexec|regfree|regerror we_rowfind.o
+regcomp|regexec|regfree|regerror
 wpe_rowfind_row we_block.o we_fl_unix.o
 setlocale we_unix.o
 e_strstr|e_ustrstr|e_rstrstr|e_urstrstr
@@ -143,6 +143,7 @@ cairo_xlib_ we_render_cairo.o
 e_x_ we_xterm.o WeXterm.o we_render_cairo.o we_xbackbuf.o we_xim.o
 e_lsp_file_symbols_ we_symbols.o
 wpe_symbols_(open|count|at|names|cut|unlisted|jump|close) we_cmdpal.o
+pcre2_ we_rowfind.o
 EOF
 
 # The source scan: "word-regex  source files allowed to contain it".
@@ -210,14 +211,19 @@ e_redo_sw
 lsp_units_field we_lsp_pos.c
 e_lsp_units_make we_lsp_pos.c
 lsp_char_key we_lsp_pos.c
-REG_NOTEOL we_rowfind.c
-isalnum we_rowfind.c we_fl_fkt.c we_prog.c we_progn.c we_synrow.c we_symbols.c we_errpat.c
-uselocale we_rowfind.c
-newlocale we_rowfind.c
-c_locale_name
+PCRE2_NOTEOL we_rowfind.c
+ROWFIND_WORD_CHAR we_rowfind.c
+isalnum we_fl_fkt.c we_prog.c we_progn.c we_synrow.c we_symbols.c we_errpat.c
+uselocale
+newlocale
 WPE_ROWFIND_STANDIN_BASE we_rowfind.c
 WPE_ROWFIND_STANDIN_BAD_GLYPH we_rowfind.c
 wpe_rowfind_fold we_rowfind.c
+PCRE2_CASELESS
+PCRE2_MATCH_UNSET_BACKREF
+pcre2_dfa_match
+pcre2_maketables
+pcre2_set_character_tables
 REG_ICASE
 EOF
 
@@ -748,6 +754,66 @@ sync_layer_name() {
   esac
 }
 
+# apply_symbol_rules BASE SYMS FOUND IMPORTS - read the undefined names in the
+# file SYMS as those of the object BASE: every name a rule lists is noted in
+# IMPORTS, and one the object is not allowed to import is a line of FOUND with
+# its number of call sites.  The scan of every object and the planted
+# offenders of the self-test below go through this one function.
+apply_symbol_rules() {
+  base=$1
+  syms=$2
+  found_out=$3
+  imports_out=$4
+  while read -r re allowed; do
+    for sym in $(printf '%s\n' "$re" | tr '|' ' '); do
+      grep -qx "$sym" "$syms" || continue
+      echo "$base $sym" >> "$imports_out"
+      case " $allowed " in *" $base "*) continue ;; esac
+      pat=$(call_pattern "$sym")
+      count=1
+      if file=$(stripped_source "$base"); then
+        case $sym in
+          WpeXInfo) count=$(count_words "$pat" "$file") ;;   # data: uses, not calls
+          *) count=$(count_uses "$pat" "$file") ;;
+        esac
+        [ "$count" -gt 0 ] || count=1   # reached through a macro: at least one
+      fi
+      echo "$base $sym $count" >> "$found_out"
+    done
+  done < "$WORK/rules"
+  # the names a prefix rule covers, but not those an exact rule listed
+  while read -r prefix allowed; do
+    for sym in $(grep -E "^($prefix)" "$syms"); do
+      grep -qx "$base $sym" "$imports_out" && continue
+      echo "$base $sym" >> "$imports_out"
+      case " $allowed " in *" $base "*) continue ;; esac
+      count=1
+      if file=$(stripped_source "$base"); then
+        count=$(count_uses "$sym" "$file")
+        [ "$count" -gt 0 ] || count=1   # a function pointer's value, not a call
+      fi
+      echo "$base $sym $count" >> "$found_out"
+    done
+  done < "$WORK/prefixrules"
+}
+
+# The planted offenders of the search owner's symbol rules: an object that is
+# not the owner importing a PCRE2 name, the C library's regex, or the case
+# mapping is named; the owner importing PCRE2 is not, and importing regcomp
+# is.  The rule tables above are read as they are, so a table that lost the
+# lines fails here and not only when a real object offends.
+cat > "$WORK/planted.syms" <<'EOF'
+pcre2_compile_8
+regcomp
+towlower
+EOF
+: > "$WORK/planted.found"
+: > "$WORK/planted.imports"
+apply_symbol_rules we_planted.o "$WORK/planted.syms" "$WORK/planted.found" "$WORK/planted.imports"
+apply_symbol_rules we_rowfind.o "$WORK/planted.syms" "$WORK/planted.found" "$WORK/planted.imports"
+[ "$(sort "$WORK/planted.found" | tr '\n' ';')" = "we_planted.o pcre2_compile_8 1;we_planted.o regcomp 1;we_planted.o towlower 1;we_rowfind.o regcomp 1;we_rowfind.o towlower 1;" ] ||
+  problem "canary: the owner's symbol rules name $(sort "$WORK/planted.found" | tr '\n' ';') for the planted objects (pcre2_ only in we_rowfind.o, no regcomp and no towlower anywhere)"
+
 # --- 1. the symbol scan
 : > "$WORK/waits"       # sync layer objects whose imports were read and that wait on the loop
 for obj in $OBJECTS $WAIT_OBJECTS; do
@@ -760,37 +826,7 @@ for obj in $OBJECTS $WAIT_OBJECTS; do
   if grep -qxE "wpe_fd_wait_for|wpe_fd_poll" "$WORK/syms"; then
     echo "$base" >> "$WORK/waits"
   fi
-  while read -r re allowed; do
-    for sym in $(printf '%s\n' "$re" | tr '|' ' '); do
-      grep -qx "$sym" "$WORK/syms" || continue
-      echo "$base $sym" >> "$WORK/imports"
-      case " $allowed " in *" $base "*) continue ;; esac
-      pat=$(call_pattern "$sym")
-      count=1
-      if file=$(stripped_source "$base"); then
-        case $sym in
-          WpeXInfo) count=$(count_words "$pat" "$file") ;;   # data: uses, not calls
-          *) count=$(count_uses "$pat" "$file") ;;
-        esac
-        [ "$count" -gt 0 ] || count=1   # reached through a macro: at least one
-      fi
-      echo "$base $sym $count" >> "$WORK/found"
-    done
-  done < "$WORK/rules"
-  # the names a prefix rule covers, but not those an exact rule listed
-  while read -r prefix allowed; do
-    for sym in $(grep -E "^($prefix)" "$WORK/syms"); do
-      grep -qx "$base $sym" "$WORK/imports" && continue
-      echo "$base $sym" >> "$WORK/imports"
-      case " $allowed " in *" $base "*) continue ;; esac
-      count=1
-      if file=$(stripped_source "$base"); then
-        count=$(count_uses "$sym" "$file")
-        [ "$count" -gt 0 ] || count=1   # a function pointer's value, not a call
-      fi
-      echo "$base $sym $count" >> "$WORK/found"
-    done
-  done < "$WORK/prefixrules"
+  apply_symbol_rules "$base" "$WORK/syms" "$WORK/found" "$WORK/imports"
 done
 
 # --- the canary: a scanner that sees nothing must fail, not pass
@@ -1174,54 +1210,89 @@ else
   problem "canary: we_lsp_pos.c not found under $SRCDIR"
 fi
 
-# The search over a row has one owner (we_rowfind.c): the regular expression
-# engine is run only there (the symbol rule), so no caller decides what the
-# engine sees, what a character, a word or an empty hit is; REG_NOTEOL, the
-# flag that keeps $ for the end of a line and not of a wrapped row, and the
-# word-byte test (isalnum) are the owner's, as are the locale calls that give
-# the engine a UTF-8 ctype.  The canaries: the symbol scan must see regexec
-# imported by the owner's object, and the source scan must see the flag in
-# its source, or a blind scanner would pass for a clean tree.
+# The search over a row has one owner (we_rowfind.c): PCRE2 is called only
+# there (the symbol rule: every pcre2_ name is imported by we_rowfind.o
+# alone), and the C library's own engine (regcomp, regexec, regfree, regerror)
+# is imported by no object at all, so no caller decides what the engine sees,
+# what a character, a word or an empty hit is, and no second engine comes back
+# beside the one.  PCRE2_NOTEOL, the flag that keeps $ for the end of a line
+# and not of a wrapped row, and the word character of Whole Words
+# (ROWFIND_WORD_CHAR) are the owner's.
+# The canaries: the symbol scan must see a pcre2_ name imported by the owner's
+# object, and the source scan must see the flag in its source, or a blind
+# scanner would pass for a clean tree.
 #
 # The case of a search is the owner's too, and the engine never folds: Case
 # sensitive off is the fold the owner writes into the Find text and the row
 # (wpe_rowfind_fold, the carried table), so the engine is compiled without
-# REG_ICASE (named in no source, and pinned out of WPE_ROWFIND_CFLAGS by the
-# compile of we_rowfind.c), and the C library's case mapping (towlower,
+# PCRE2_CASELESS (named in no source of the product, and the options are one
+# constant, pinned below), and the C library's case mapping (towlower,
 # towupper, towctrans and their _l forms) is imported by no object at all, so
 # a second fold, which would give other hits on another system, cannot come in
 # beside the table.  The table's function is named in we_rowfind.c alone.  The
 # canary: the source scan must see that function in the owner's source.
-grep -qx "we_rowfind.o regexec" "$WORK/imports" ||
-  problem "canary: regexec not seen in we_rowfind.o (the search owner is not built, or the symbol scan is blind)"
+grep -q "^we_rowfind.o pcre2_" "$WORK/imports" ||
+  problem "canary: no pcre2_ name seen in we_rowfind.o (the search owner is not built, or the symbol scan is blind)"
 if rowfind=$(stripped_source we_rowfind.o); then
-  [ "$(count_words REG_NOTEOL "$rowfind")" -gt 0 ] ||
-    problem "canary: the source scan sees no REG_NOTEOL in we_rowfind.c (the source rules of the search owner are blind)"
-  [ "$(count_words isalnum "$rowfind")" -gt 0 ] ||
-    problem "canary: the source scan sees no isalnum in we_rowfind.c (the word rule of the search owner is blind)"
+  [ "$(count_words PCRE2_NOTEOL "$rowfind")" -gt 0 ] ||
+    problem "canary: the source scan sees no PCRE2_NOTEOL in we_rowfind.c (the source rules of the search owner are blind)"
+  [ "$(count_words ROWFIND_WORD_CHAR "$rowfind")" -gt 0 ] ||
+    problem "canary: the source scan sees no ROWFIND_WORD_CHAR in we_rowfind.c (the word rule of the search owner is blind)"
   [ "$(count_words wpe_rowfind_fold "$rowfind")" -gt 0 ] ||
     problem "canary: the source scan sees no wpe_rowfind_fold in we_rowfind.c (the case rule of the search owner is blind)"
 else
   problem "canary: we_rowfind.c not found under $SRCDIR"
 fi
 
-# The search owner decides how many groups a call of the engine asks for in
-# one place, engine_groups(): glibc answers "no match" for a back-reference
-# \k when a call asks for 2 <= nmatch <= k groups, so a count picked at a
-# call site (or a new call with its own) is a wrong answer waiting for the
-# text that has such a back-reference.  The rules, on the comment-stripped
-# source read as one statement stream: every regexec( call has
-# engine_groups(lead) as its third argument, and no name nmatch is left
-# (engine_regexec and engine_exec take no count).  What this still cannot
-# see: a function pointer to regexec, or a macro standing for the count.  The
-# canaries: a fixture with planted counts (a literal, the name nmatch, a
-# split call) is judged exactly, and the real source holds regexec calls.
-loose_group_count() {
+# The owner and its dialect read nothing of the process's locale: the
+# answer to a Find is the same under every locale, so neither file names
+# setlocale or nl_langinfo (uselocale, newlocale and the case mapping are
+# refused above for every file).  The canary: a fixture with two planted
+# names, a comment and a string that only talk of them is counted exactly,
+# and each owner file is found.
+ROWFIND_LOCALE_RE='setlocale|nl_langinfo'
+cat > "$WORK/localefixture.c" <<'EOF'
+ setlocale(LC_ALL, "");
+ cs = nl_langinfo(CODESET);
+ /* setlocale( in a comment */
+ puts("nl_langinfo in a string");
+ my_setlocale_name = 1;
+EOF
+strip_c "$WORK/localefixture.c" > "$WORK/localefixture.stripped"
+[ "$(count_words "$ROWFIND_LOCALE_RE" "$WORK/localefixture.stripped")" -eq 2 ] ||
+  problem "canary: the owner's locale rule counts $(count_words "$ROWFIND_LOCALE_RE" "$WORK/localefixture.stripped") names in its fixture, not 2 (the rule is blind or too wide)"
+for owner_file in we_rowfind.o we_rowfind_dialect.o; do
+  if owner_source=$(stripped_source "$owner_file"); then
+    [ "$(count_words "$ROWFIND_LOCALE_RE" "$owner_source")" -eq 0 ] ||
+      problem "${owner_file%.o}.c names setlocale or nl_langinfo (Find means the same in every locale)"
+  else
+    problem "canary: ${owner_file%.o}.c not found under $SRCDIR"
+  fi
+done
+
+# The options every search is compiled with are one constant, pinned here to
+# its text, and every pcre2_compile( call takes that constant as its options:
+# a literal, another expression or the constant with a flag ORed on (a
+# caseless one, above all) is a second reading of the text.  The scan reads
+# the comment-stripped source as one statement stream, so a call split over
+# lines is read whole.  What this still cannot see: a function pointer to
+# pcre2_compile, or a macro that stands for the call.  The canaries: a
+# fixture with a wrong constant, a literal, a split call with other flags and
+# a comment is judged exactly, and the owner's source holds a call.
+ROWFIND_OPTIONS_PINNED='(PCRE2_UTF | PCRE2_UCP | PCRE2_DOTALL | PCRE2_DOLLAR_ENDONLY)'
+options_define_text() {
+  awk '$1 == "#define" && $2 == "ROWFIND_PCRE2_OPTIONS" {
+         sub(/^#define[ \t]+ROWFIND_PCRE2_OPTIONS[ \t]+/, "")
+         sub(/[ \t]+$/, "")
+         print; exit
+       }' "$1"
+}
+loose_compile_options() {
   awk '
     { all = all " " $0 }
     END {
       s = all
-      while (match(s, /(^|[^A-Za-z0-9_])regexec[ \t]*[(]/)) {
+      while (match(s, /(^|[^A-Za-z0-9_])pcre2_compile[ \t]*[(]/)) {
         rest = substr(s, RSTART + RLENGTH)
         n = length(rest)
         depth = 1
@@ -1235,132 +1306,109 @@ loose_group_count() {
           if (arg == 3) third = third c
         }
         gsub(/^[ \t]+|[ \t]+$/, "", third)
-        if (third != "engine_groups(lead)") print "call " ++calls ": regexec asks for \"" third "\" groups"
+        if (third != "ROWFIND_PCRE2_OPTIONS") print "call " ++calls ": pcre2_compile takes \"" third "\" as its options"
         s = rest
       }
     }' "$1"
 }
-cat > "$WORK/groupsfixture.c" <<'EOF'
- rc = regexec(re, text, engine_groups(lead), m, flags);
- rc = regexec(re, text, 1, m, flags);
- /* regexec(re, text, 3, m, 0) in a comment */
- rc = engine_regexec(re, x, start, flags, lead, 2, m, base);
- rc = regexec(re, (const char *)x->eng,
-              nmatch, m, flags | REG_STARTEND);
- rc = mock_regexec(re, text, 5, m, 0);
+cat > "$WORK/optionsfixture.c" <<'EOF'
+#define ROWFIND_PCRE2_OPTIONS (PCRE2_UTF | PCRE2_UCP | PCRE2_CASELESS)
+ code = pcre2_compile(text, n, ROWFIND_PCRE2_OPTIONS, &e, &o, NULL);
+ code = pcre2_compile(text, n, 0, &e, &o, NULL);
+ /* pcre2_compile(text, n, 0, &e, &o, NULL) in a comment */
+ code = pcre2_compile((PCRE2_SPTR)text, n,
+                      PCRE2_UTF | PCRE2_CASELESS, &e, &o, NULL);
 EOF
-strip_c "$WORK/groupsfixture.c" > "$WORK/groupsfixture.stripped"
-loose_group_count "$WORK/groupsfixture.stripped" > "$WORK/groupsfixture.named"
-[ "$(wc -l < "$WORK/groupsfixture.named" | tr -d ' ')" -eq 2 ] &&
-  grep -q 'asks for "1" groups' "$WORK/groupsfixture.named" &&
-  grep -q 'asks for "nmatch" groups' "$WORK/groupsfixture.named" ||
-  problem "canary: the group-count rule does not name exactly the two planted calls (a literal, the name nmatch) in its fixture (the rule is blind or too wide)"
+strip_c "$WORK/optionsfixture.c" > "$WORK/optionsfixture.stripped"
+loose_compile_options "$WORK/optionsfixture.stripped" > "$WORK/optionsfixture.named"
+[ "$(wc -l < "$WORK/optionsfixture.named" | tr -d ' ')" -eq 2 ] &&
+  grep -q 'takes "0" as its options' "$WORK/optionsfixture.named" &&
+  grep -q 'takes "PCRE2_UTF | PCRE2_CASELESS" as its options' "$WORK/optionsfixture.named" ||
+  problem "canary: the options rule does not name exactly the two planted calls (a literal, a split call with other flags) in its fixture (the rule is blind or too wide)"
+[ "$(options_define_text "$WORK/optionsfixture.stripped")" != "$ROWFIND_OPTIONS_PINNED" ] ||
+  problem "canary: the options rule takes the planted wrong constant for the pinned one (the rule is blind)"
 if [ -n "${rowfind:-}" ]; then
-  [ "$(count_words regexec "$rowfind")" -gt 0 ] ||
-    problem "canary: the source scan sees no regexec in we_rowfind.c (the group-count rule is blind)"
-  loose_group_count "$rowfind" | while IFS= read -r hit; do
-    problem "we_rowfind.c $hit (the count is engine_groups(lead), decided in one place)"
+  [ "$(options_define_text "$rowfind")" = "$ROWFIND_OPTIONS_PINNED" ] ||
+    problem "we_rowfind.c: ROWFIND_PCRE2_OPTIONS is \"$(options_define_text "$rowfind")\", not $ROWFIND_OPTIONS_PINNED"
+  [ "$(count_uses pcre2_compile "$rowfind")" -gt 0 ] ||
+    problem "canary: the source scan sees no pcre2_compile( in we_rowfind.c (the options rule is blind)"
+  loose_compile_options "$rowfind" | while IFS= read -r hit; do
+    problem "we_rowfind.c $hit (the options are ROWFIND_PCRE2_OPTIONS, pinned in one place)"
   done
-  [ "$(count_words nmatch "$rowfind")" -eq 0 ] ||
-    problem "we_rowfind.c names nmatch: the engine's callers take no group count of their own"
 fi
 
-# The search owner's test compiles its reference with the owner's own flags
-# (WPE_ROWFIND_CFLAGS, in we_rowfind.h) and with no flags of its own: a
-# reference that re-states REG_EXTENDED | REG_ICASE drifts from the owner
-# on the system whose engine needs a flag for \w (REG_GNU on NetBSD), and
-# every differential row then fails there and nowhere else.  The comment-
-# stripped file is read as one statement stream, so a call split over lines
-# (or with a space before its "(") is read whole, and each regcomp call must
-# hold exactly one WPE_ROWFIND_CFLAGS( among its arguments.  What this still
-# cannot see: a macro or a variable that stands for the flags, a function
-# pointer to regcomp, and extra flags ORed on beside WPE_ROWFIND_CFLAGS(.
-# The canaries: a fixture with planted literals, a split call and a split
-# name is judged right, and the file really holds regcomp calls.
-unflagged_regcomp() {
+# The JIT stack is never growable: every pcre2_jit_stack_create( call takes
+# the same expression for its start size and its maximum, so a row that needs
+# more stack than the bound allows is refused with a sentence and the library
+# never grows the stack in a call (the growth path is where a stack overflow
+# of the library's own lay).  The scan reads the comment-stripped source as one
+# statement stream, so a call split over lines is read whole.  The canaries: a
+# fixture with a growable stack, a fixed one, a split call and a comment is
+# judged exactly, and the owner's source holds a call.
+loose_jit_stacks() {
   awk '
     { all = all " " $0 }
     END {
       s = all
-      while (match(s, /(^|[^A-Za-z0-9_])regcomp[ \t]*[(]/)) {
+      while (match(s, /(^|[^A-Za-z0-9_])pcre2_jit_stack_create[ \t]*[(]/)) {
         rest = substr(s, RSTART + RLENGTH)
         n = length(rest)
         depth = 1
-        args = ""
+        arg = 1
+        first = ""
+        second = ""
         for (i = 1; i <= n; i++) {
           c = substr(rest, i, 1)
           if (c == "(") depth++
           else if (c == ")" && --depth == 0) break
-          args = args c
+          if (c == "," && depth == 1) { arg++; continue }
+          if (arg == 1) first = first c
+          else if (arg == 2) second = second c
         }
-        k = 0
-        t = args
-        while (match(t, /WPE_ROWFIND_CFLAGS[ \t]*[(]/)) { k++; t = substr(t, RSTART + RLENGTH) }
-        if (k != 1) print "call " ++calls ": regcomp(" substr(args, 1, 60) " has " k " WPE_ROWFIND_CFLAGS( where it needs 1"
+        gsub(/^[ \t]+|[ \t]+$/, "", first)
+        gsub(/^[ \t]+|[ \t]+$/, "", second)
+        calls++
+        if (first != second) print "call " calls ": pcre2_jit_stack_create starts at \"" first "\" and may grow to \"" second "\""
         s = rest
       }
     }' "$1"
 }
-cat > "$WORK/regcompfixture.c" <<'EOF'
- rc = regcomp(&re, pat, WPE_ROWFIND_CFLAGS(sw));
- rc = regcomp(&re, pat, REG_EXTENDED | REG_ICASE);
- /* regcomp(&re, pat, 0) in a comment */
- rc = regcomp(&re, pat, cflags);
- rc = regcomp(&re,
-              pat,
-              WPE_ROWFIND_CFLAGS(sw));
- rc = regcomp
-        (&re, pat, REG_EXTENDED);
- rc = ref_regcomp(&re, pat, sw, loc);
- rc = regcomp(&re, pat, WPE_ROWFIND_CFLAGS(sw) | REG_ICASE);
+cat > "$WORK/jitfixture.c" <<'EOF'
+ stack = pcre2_jit_stack_create((size_t)size, (size_t)size, NULL);
+ stack = pcre2_jit_stack_create(32 * 1024, size, NULL);
+ /* pcre2_jit_stack_create(1, 2, NULL) in a comment */
+ stack = pcre2_jit_stack_create(size,
+                                2 * size, NULL);
 EOF
-strip_c "$WORK/regcompfixture.c" > "$WORK/regcompfixture.stripped"
-unflagged_regcomp "$WORK/regcompfixture.stripped" > "$WORK/regcompfixture.named"
-[ "$(wc -l < "$WORK/regcompfixture.named" | tr -d ' ')" -eq 3 ] &&
-  grep -q 'REG_EXTENDED | REG_ICASE has 0' "$WORK/regcompfixture.named" &&
-  grep -q 'pat, cflags has 0' "$WORK/regcompfixture.named" &&
-  grep -q 'pat, REG_EXTENDED has 0' "$WORK/regcompfixture.named" ||
-  problem "canary: the test-reference rule does not name exactly the three planted calls (literal flags, a variable, the split name) in its fixture (the rule is blind or too wide)"
-# The engine never folds, so no reference or mock of the owner's test asks it
-# to: REG_ICASE is in none of them, which also closes the way round the rule
-# above that the flags ORed on beside WPE_ROWFIND_CFLAGS( took.  The canary:
-# the fixture holds two planted words (one of them beside the owner's flags),
-# both counted.  tests/regex-start-probe.c is not read: it is a standalone
-# measurement of what the C library's engine does with its own flag, evidence
-# for the configure probe, and the owner never runs it.
-[ "$(count_words REG_ICASE "$WORK/regcompfixture.stripped")" -eq 2 ] ||
-  problem "canary: the REG_ICASE rule counts $(count_words REG_ICASE "$WORK/regcompfixture.stripped") words in its fixture, not 2 (the rule is blind or too wide)"
-for icase_file in tests/test_rowfind.c tests/mock_*.c tests/mock_*.h; do
-  [ -f "$SRCDIR/$icase_file" ] || continue
-  strip_c "$SRCDIR/$icase_file" > "$WORK/icase.stripped"
-  [ "$(count_words REG_ICASE "$WORK/icase.stripped")" -eq 0 ] ||
-    problem "$icase_file names REG_ICASE (the engine never folds case: the owner's reference reads the owner's own fold)"
-done
-# The search owner keeps no reading of a row of its own beside the UTF-8 one:
-# it never names the C locale, whether to make a ctype of it (newlocale), to
-# switch to it (setlocale), or to compile a second engine under it, so a bytes
-# engine cannot come back through a locale the symbol rules above allow
-# (uselocale and newlocale are the owner's, for its one UTF-8 ctype).  The
-# rule is the strings "C" and "POSIX" in its source, comments blanked.  The
-# canary: a fixture with two planted names (and a comment, and "C.UTF-8",
-# which are not names of the C locale) is counted exactly.
-C_LOCALE_NAME_RE='"(C|POSIX)"'
-cat > "$WORK/clocalefixture.c" <<'EOF'
- loc = newlocale(LC_CTYPE_MASK, "C", (locale_t)0);
- setlocale(LC_CTYPE, "POSIX");
- /* "C" in a comment */
- loc = newlocale(LC_CTYPE_MASK, "C.UTF-8", (locale_t)0);
-EOF
-strip_comments "$WORK/clocalefixture.c" > "$WORK/clocalefixture.stripped"
-[ "$(count_uses_re "$C_LOCALE_NAME_RE" "$WORK/clocalefixture.stripped")" -eq 2 ] ||
-  problem "canary: the C-locale rule counts $(count_uses_re "$C_LOCALE_NAME_RE" "$WORK/clocalefixture.stripped") names in its fixture, not 2 (the rule is blind or too wide)"
+strip_c "$WORK/jitfixture.c" > "$WORK/jitfixture.stripped"
+loose_jit_stacks "$WORK/jitfixture.stripped" > "$WORK/jitfixture.named"
+[ "$(wc -l < "$WORK/jitfixture.named" | tr -d ' ')" -eq 2 ] &&
+  grep -q 'starts at "32 \* 1024" and may grow to "size"' "$WORK/jitfixture.named" &&
+  grep -q 'starts at "size" and may grow to "2 \* size"' "$WORK/jitfixture.named" ||
+  problem "canary: the JIT stack rule does not name exactly the two planted growable calls in its fixture (the rule is blind or too wide)"
+if [ -n "${rowfind:-}" ]; then
+  [ "$(count_uses pcre2_jit_stack_create "$rowfind")" -gt 0 ] ||
+    problem "canary: the source scan sees no pcre2_jit_stack_create( in we_rowfind.c (the JIT stack rule is blind)"
+  loose_jit_stacks "$rowfind" | while IFS= read -r hit; do
+    problem "we_rowfind.c $hit (the JIT stack is fixed: its start size is its maximum)"
+  done
+fi
+
+# The search owner's test reads PCRE2 with the same pinned options as the
+# owner (REF_OPTIONS, written again there on purpose, so a drift of either is
+# a failing row) and never asks it to fold: PCRE2_CASELESS is named in no
+# product source (the rule above) and in no line of the test.
 if [ -f "$SRCDIR/tests/test_rowfind.c" ]; then
   strip_c "$SRCDIR/tests/test_rowfind.c" > "$WORK/rowfindtest.stripped"
-  [ "$(count_words regcomp "$WORK/rowfindtest.stripped")" -gt 0 ] ||
-    problem "canary: the source scan sees no regcomp in tests/test_rowfind.c (the test-reference rule is blind)"
-  unflagged_regcomp "$WORK/rowfindtest.stripped" | while IFS= read -r hit; do
-    problem "tests/test_rowfind.c $hit (the reference must compile with the owner's flags)"
-  done
+  [ "$(count_uses pcre2_compile "$WORK/rowfindtest.stripped")" -gt 0 ] ||
+    problem "canary: the source scan sees no pcre2_compile( in tests/test_rowfind.c (the test-reference rule is blind)"
+  [ "$(count_words PCRE2_CASELESS "$WORK/rowfindtest.stripped")" -eq 0 ] ||
+    problem "tests/test_rowfind.c names PCRE2_CASELESS (the engine never folds case: the reference reads the owner's own fold)"
+  [ "$(count_words REF_OPTIONS "$WORK/rowfindtest.stripped")" -gt 0 ] ||
+    problem "canary: the source scan sees no REF_OPTIONS in tests/test_rowfind.c (the test-reference rule is blind)"
+  ref_options=$(awk '$1 == "#define" && $2 == "REF_OPTIONS" { sub(/^#define[ \t]+REF_OPTIONS[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit }' "$WORK/rowfindtest.stripped")
+  [ "$ref_options" = "$ROWFIND_OPTIONS_PINNED" ] ||
+    problem "tests/test_rowfind.c: REF_OPTIONS is \"$ref_options\", not $ROWFIND_OPTIONS_PINNED"
 else
   problem "canary: tests/test_rowfind.c not found under $SRCDIR"
 fi
@@ -1399,9 +1447,6 @@ for obj in $OBJECTS; do
       term_output)
         [ "$c" = we_term.c ] || continue
         n=$(count_term_output "$file") ;;
-      c_locale_name)
-        [ "$c" = we_rowfind.c ] || continue
-        n=$(count_uses_re "$C_LOCALE_NAME_RE" "$(commented_source "$c")") ;;
       ris_literal) n=$(count_uses_re "$RIS_LITERAL_RE" "$(commented_source "$c")") ;;
       mouse_mode_call) n=$(count_mouse_mode_calls "$file") ;;
       *) n=$(count_words "$word" "$file") ;;
