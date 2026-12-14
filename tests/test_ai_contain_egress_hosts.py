@@ -249,11 +249,10 @@ def test_a_hosted_command_and_workspace_under_tmp_get_a_reply():
             s._drain(0.5)
             s.key(ALT.AI); s.key("g"); s._drain(0.5)
             s.key("say something"); s.key("\r", delay=1.0)
-            wait_until(s, lambda: os.path.exists(os.path.join(ws, "written-by-engine")), NET_WAIT_S,
-                       what="the engine's file in the workspace")
+            written = wait_until(s, lambda: os.path.exists(os.path.join(ws, "written-by-engine")),
+                                 NET_WAIT_S, what="the engine's file in the workspace")
             s._drain(0.5)
             pane = "\n".join(pane_text_with_history(s, [TMP_REPLY]))
-        written = os.path.exists(os.path.join(ws, "written-by-engine"))
     assert written, "the engine never ran: its script or the workspace under /tmp was hidden from it"
     assert TMP_REPLY in pane, "the reply never reached the pane:\n" + pane
 

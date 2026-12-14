@@ -14,6 +14,7 @@ tests/test_ai_contain_stage2_editor.py 4 2 io_uring and 32-bit system calls: the
 tests/test_ai_contain_host_services.py 4 1 the machine has no address but loopback for the listener
 tests/test_ai_contain_desktop.py 4 1 the machine has no XDG_RUNTIME_DIR to look for
 tests/test_ai_contain_egress.py 4 1 the machine has no /run/user/UID to put a runtime-folder socket in
+tests/test_ai_contain_egress_hosts.py 4 1 the machine has no /run/user/UID with entries to hide from the hosted command
 tests/test_ai_contain_path_sockets.py 4 1 the machine has no writable XDG_RUNTIME_DIR for the socket
 tests/test_terminfo.py 4 1 this host's rmcup has no title-stack pop
 tests/test_procinfo.py 4 1 this system has no /proc/self/mem
