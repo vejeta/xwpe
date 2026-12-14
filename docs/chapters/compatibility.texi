@@ -1361,8 +1361,8 @@ it and the next Search Again steps past it, so no search stands on one
 place for ever.  Change All writes once at each line start.  @code{_} is a
 word character for Whole Words and for @code{\<} and @code{\>}.  Plain text
 and a regular expression follow the same rules.  Grep reads each file line
-by line through that owner, and a bad expression is reported in the
-compiler's own words in Find, Replace and Grep alike.  Replacing an empty
+by line through that owner, and a bad expression is refused with a
+sentence in Find, Replace and Grep alike.  Replacing an empty
 hit with nothing changes nothing and leaves no undo step.  The reason: five
 searchers that disagree make five different editors, and one owner settles
 what a word, a character, a case and an empty hit are.
@@ -1371,6 +1371,27 @@ One difference is kept for now: Change All searches the text as its own
 replacements leave it, so @code{\<a} replaced by nothing turns @samp{aaa b}
 into @samp{ b}, while VS Code, Vim and sed, which find every hit on the
 line before they replace, give @samp{aa b}.
+
+@item Regular expressions on one library
+@cindex regular expressions, PCRE2
+@cindex alternation, first match
+@cindex digit and tab escapes, Find
+The original handed the expression to the C library of the system, so
+the same text meant different things on Linux, macOS and the BSDs: some
+refused @code{\b}, @code{\w} and @code{\s}, one read them as the letters,
+and a range such as @code{[а-я]} followed the locale's collation.  xwpe
+now gives every system the same engine, the PCRE2 library, behind a
+translator that keeps the dialect of the manual.  Three things are new or
+changed on every system.  @code{\d} is a digit, @code{\t} is a tab and
+@code{\x@{41@}} is the character with that number.  With alternation the
+first alternative that matches is taken, as in Vim, Perl and VS Code, so
+@code{foo|foobar} on @samp{foobar} finds @samp{foo}; put the longer one
+first (with Whole Words on, Find tries the other alternatives too, so it
+finds @samp{foobar}, and an empty match counts only between two characters
+that are no part of a word).  And a search that needs too many steps or too much memory says so
+and stops, where the C library could hold the editor for minutes.  The
+reason: a search should mean one thing, whatever system the file is
+opened on, and should never hang the editor.
 @end table
 
 @section Colours on an X display

@@ -103,7 +103,7 @@ echo "repository: ${REPO:-none answered}"
 
 # Names that pkgsrc keeps across releases go in one transaction; the ones it
 # renames go through pkgin_any below.  Wide-char ncurses is 'ncurses'.
-pkgin -y install gmake autoconf automake pkgconf cairo pango json-c ncurses \
+pkgin -y install gmake autoconf automake pkgconf cairo pango json-c pcre2 ncurses \
   twm xdotool || true
 # libvterm is 'libvterm03' on NetBSD 11 (libvterm 0.3, the version the other
 # systems build with); it was 'libvterm01' on NetBSD 10.

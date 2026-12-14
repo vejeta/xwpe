@@ -17,6 +17,7 @@ IUSE="X gpm"
 
 RDEPEND="
 	dev-libs/json-c:=
+	>=dev-libs/libpcre2-10.42:=
 	dev-libs/libvterm
 	dev-libs/wayland
 	sys-libs/ncurses:=

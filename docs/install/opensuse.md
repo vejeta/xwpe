@@ -9,7 +9,7 @@ will install it directly. Until then (and on Leap), build from source.
 ```sh
 sudo zypper install gcc make autoconf automake pkg-config texinfo \
   ncurses-devel libX11-devel libXft-devel cairo-devel pango-devel \
-  libvterm-devel libjson-c-devel gpm-devel zlib-devel
+  libvterm-devel libjson-c-devel pcre2-devel gpm-devel zlib-devel
 autoreconf -fi && ./configure && make && sudo make install
 ```
 

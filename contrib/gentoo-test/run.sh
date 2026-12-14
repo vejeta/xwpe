@@ -30,7 +30,7 @@ docker run --rm -v "${DIST}":/dist.tar.gz:ro gentoo/stage3:latest bash -eu -c '
 
   echo "=== install the console build deps (prefer binary packages) ==="
   emerge --getbinpkg --quiet-build=y --jobs=4 --noreplace \
-    dev-libs/json-c dev-libs/libvterm sys-libs/ncurses sys-libs/zlib virtual/pkgconfig
+    dev-libs/json-c dev-libs/libpcre2 dev-libs/libvterm sys-libs/ncurses sys-libs/zlib virtual/pkgconfig
 
   echo "=== build console-only from the make-dist tarball (as the ebuild does) ==="
   mkdir /b && tar xzf /dist.tar.gz -C /b --strip-components=1

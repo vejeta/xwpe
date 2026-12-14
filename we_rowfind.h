@@ -5,52 +5,22 @@
 
    Find, Replace, Change All and Grep ask this owner where the Find text
    occurs on a row; none of them runs a regular expression engine or decides
-   what a word, a character, a case or an empty hit is.  The owner needs
-   only libc and the UTF-8 rule of we_utf8.h, so its C test links it alone.
+   what a word, a character, a case or an empty hit is.
 
-   Where the C library has no REG_STARTEND (musl) the engine matches a copy
-   of the row from where each call starts, and some engines that have it
-   (macOS) lose the text before the start as well.  A \b, \B, \< or \> at a
-   start would then read as the start of the text, so the owner
-   hands such an engine that character itself (see
-   WPE_ROWFIND_START_CONTEXT below): the answer at a start is the answer the
-   engine gives reading the row from its first column. */
+   The engine is PCRE2 (libpcre2-8), read through the dialect translator of
+   we_rowfind_dialect.h: one engine, one set of Unicode tables and one
+   meaning of every escape on every system and in every locale.  It looks at
+   the text before a start, so a \b at a start inside a row is judged by the
+   character beside it, and it reads code points, so a range such as [а-я]
+   is the characters between those two.  The owner counts the work of a
+   search itself (a budget for one call, the same number under the JIT and
+   under the interpreter), so a text that would run for minutes is refused
+   with a sentence instead of being searched. */
 
 #ifndef WE_ROWFIND_H
 #define WE_ROWFIND_H
 
 #include "edit.h"
-
-/* The engine runs REG_STARTEND (the row, whole, with the range to look in)
-   where the C library has it.  WPE_ROWFIND_NO_STARTEND forces the copy path
-   that a C library without it (musl) needs, so the test can build it. */
-#if defined(HAVE_DECL_REG_STARTEND) && HAVE_DECL_REG_STARTEND && \
-    !defined(WPE_ROWFIND_NO_STARTEND)
-#define WPE_ROWFIND_STARTEND 1
-#endif
-
-/* Whether the engine, called at a start inside the row, still sees the text
-   before it (so a \b at the start is judged by the character beside it): 1
-   only where configure measured it with REG_STARTEND
-   (WPE_HAS_REGEX_START_CONTEXT) and this build uses REG_STARTEND.  Where it
-   is 0 the owner reads one character before each start with a second
-   expression, so the answer is the same on every system.  The owner and its
-   test read this one decision and never the WPE_HAS_ name.
-   WPE_ROWFIND_NO_START_CONTEXT forces 0, so a test can build the engine that
-   takes a start for the beginning on a system whose engine is not that.
-   WPE_ROWFIND_ENGINE_START_CONTEXT is the measure alone, whatever is forced:
-   what the C library's own engine does, for a test whose reference asks it. */
-#if WPE_HAS_REGEX_START_CONTEXT
-#define WPE_ROWFIND_ENGINE_START_CONTEXT 1
-#else
-#define WPE_ROWFIND_ENGINE_START_CONTEXT 0
-#endif
-#if WPE_ROWFIND_ENGINE_START_CONTEXT && defined(WPE_ROWFIND_STARTEND) && \
-    !defined(WPE_ROWFIND_NO_START_CONTEXT)
-#define WPE_ROWFIND_START_CONTEXT 1
-#else
-#define WPE_ROWFIND_START_CONTEXT 0
-#endif
 
 /** A hit on a row: byte columns of the row, both on a character start or at
  *  the row's length.  eo == so is a zero-width hit: a position. */
@@ -58,74 +28,6 @@ typedef struct {
  int so;
  int eo;
 } WpeRowHit;
-
-/* Whether the owner can run the engine under a UTF-8 ctype of its own
-   (newlocale and uselocale, POSIX 2008; NetBSD has no uselocale).  0 or 1.
-   The owner and its test read this one decision and never the HAVE_ names.
-   WPE_ROWFIND_NO_LOCALES forces 0, so a test can build the NetBSD
-   configuration on a system that has both calls. */
-#if defined(HAVE_NEWLOCALE) && defined(HAVE_USELOCALE) && !defined(WPE_ROWFIND_NO_LOCALES)
-#define WPE_ROWFIND_HAS_LOCALES 1
-#else
-#define WPE_ROWFIND_HAS_LOCALES 0
-#endif
-
-/* Whether this system's regular expression engine survives a word-boundary
-   escape (\b \B \< \>) beside an alternation (WPE_HAS_REGEX_SAFE_BOUNDARY_GROUP)
-   and beside anything at all (WPE_HAS_REGEX_SAFE_BOUNDARY), as configure
-   measured by running the shapes in a child: NetBSD 10's faults in mbrtowc on
-   `\B(a|b)[ab]` over a row with a multibyte character.  Where the engine is
-   not safe the owner refuses the expression and says so, so Find never hands
-   it to the engine.  WPE_ROWFIND_UNSAFE_BOUNDARY_GROUP and
-   WPE_ROWFIND_UNSAFE_BOUNDARY force the refusal (the second forces both, as
-   a failed control of the probe does), so a test can build it on a system
-   whose engine is safe.  The owner and its test read these two
-   decisions and never the WPE_HAS_ names. */
-#if WPE_HAS_REGEX_SAFE_BOUNDARY_GROUP && !defined(WPE_ROWFIND_UNSAFE_BOUNDARY_GROUP) && \
-    !defined(WPE_ROWFIND_UNSAFE_BOUNDARY)
-#define WPE_ROWFIND_BOUNDARY_GROUP_SAFE 1
-#else
-#define WPE_ROWFIND_BOUNDARY_GROUP_SAFE 0
-#endif
-#if WPE_HAS_REGEX_SAFE_BOUNDARY && !defined(WPE_ROWFIND_UNSAFE_BOUNDARY)
-#define WPE_ROWFIND_BOUNDARY_SAFE 1
-#else
-#define WPE_ROWFIND_BOUNDARY_SAFE 0
-#endif
-
-/* Whether this system's engine does a back-reference (\1 to \9) in an
-   extended expression, as configure measured by matching `(a)(b)\2` against
-   "abb".  FreeBSD's and OpenBSD's engines read the `\2` as something else and
-   find nothing; their basic expressions do back-references, but a Find text
-   is an extended one, so the owner refuses the text and says so.
-   WPE_ROWFIND_NO_BACKREF forces the refusal, so a test can build it on a
-   system whose engine does them.  The owner and its test read this decision
-   and never the WPE_HAS_ name. */
-#if WPE_HAS_REGEX_ERE_BACKREF && !defined(WPE_ROWFIND_NO_BACKREF)
-#define WPE_ROWFIND_BACKREF_SAFE 1
-#else
-#define WPE_ROWFIND_BACKREF_SAFE 0
-#endif
-
-/* Whether this system's engine understands the class escapes \w \W \s \S
-   (WPE_ROWFIND_CLASS_ESCAPES_OK) and the word-boundary escapes \b \B
-   (WPE_ROWFIND_BOUND_ESCAPES_OK), as configure measured.  FreeBSD's refuses
-   all of them and OpenBSD's takes each for its letter.  Where the classes are
-   missing the owner says them as POSIX brackets (wpe_rowfind_ere_expand_classes);
-   where \b \B are missing Find refuses the text with a sentence.
-   WPE_ROWFIND_NO_CLASS_ESCAPES and WPE_ROWFIND_NO_BOUND_ESCAPES force the
-   missing case, so a test can build it on a system that has the escapes.  The
-   owner and its test read these two decisions and never the WPE_HAS_ names. */
-#if WPE_HAS_REGEX_CLASS_ESCAPES && !defined(WPE_ROWFIND_NO_CLASS_ESCAPES)
-#define WPE_ROWFIND_CLASS_ESCAPES_OK 1
-#else
-#define WPE_ROWFIND_CLASS_ESCAPES_OK 0
-#endif
-#if WPE_HAS_REGEX_BOUND_ESCAPES && !defined(WPE_ROWFIND_NO_BOUND_ESCAPES)
-#define WPE_ROWFIND_BOUND_ESCAPES_OK 1
-#else
-#define WPE_ROWFIND_BOUND_ESCAPES_OK 0
-#endif
 
 /* The engine never sees a byte that is not UTF-8.  A glyph the editor shows
    as no character (a stray byte, a bad-scalar sequence: we_utf8.h,
@@ -136,36 +38,16 @@ typedef struct {
    no scalar (an overlong form, a surrogate, a lead above F4) are all
    BAD_GLYPH, U+10FE7F, so a Find text that holds one finds any other.  The
    range stays clear of the plane's last code points (U+10FFFE and U+10FFFF
-   are noncharacters, and the end of some engines' range).  A file that holds
-   these code points itself reads the same as the byte it stands for. */
+   are noncharacters).  A file that holds these code points itself reads the
+   same as the byte it stands for. */
 #define WPE_ROWFIND_STANDIN_BASE      0x10FE00
 #define WPE_ROWFIND_STANDIN_BAD_GLYPH 0x10FE7F
-
-/* What wpe_rowfind_refuses answers: 0 the text may go to the engine. */
-#define WPE_ROWFIND_REFUSES_GROUP  1   /* an escape beside an alternation */
-#define WPE_ROWFIND_REFUSES_ESCAPE 2   /* any word-boundary escape */
-#define WPE_ROWFIND_REFUSES_BACKREF 3  /* \1 to \9 where the engine does not do them */
-#define WPE_ROWFIND_REFUSES_NOBOUND 4  /* \b or \B where the engine has neither and no word edge is safe */
-#define WPE_ROWFIND_REFUSES_NOEDGE  5  /* \b or \B where the word edges cannot say this text */
 
 /* The option bits of FIND.sw that decide how a search is compiled. */
 #define FIND_CASE_SENSITIVE 128
 #define FIND_WHOLE_WORDS     64
 #define FIND_REGULAR         32
 #define FIND_COMPILE_BITS (FIND_CASE_SENSITIVE | FIND_WHOLE_WORDS | FIND_REGULAR)
-
-/** WPE_ROWFIND_CFLAGS - The regcomp flags the owner compiles a search with.
- * @bits: FIND.sw (only the compile bits are read).
- *
- * The engine never folds case: Find with Case sensitive off writes the fold
- * of every character into the Find text and the row it reads (we_rowfind.c),
- * so the flags do not depend on the case bit.  A regular expression gets the
- * library's flag for the word escapes where configure names one (REG_GNU on
- * NetBSD, REG_ENHANCED on macOS).  The owner compiles with this and so does
- * anything that must compile the same search, so that a test's reference
- * cannot drift from what Find runs.  Needs <regex.h> and config.h. */
-#define WPE_ROWFIND_CFLAGS(bits) \
- (REG_EXTENDED | (((bits) & FIND_REGULAR) ? WPE_REGEX_WORD_ESCAPES : 0))
 
 /* What a row is in its line (a line longer than Max. Columns is several
    rows, and ^ and $ belong to the line, not to the row). */
@@ -176,68 +58,40 @@ typedef struct {
 #define WPE_ROWFIND_BACKWARD   4u /* the hit that starts last, with eo <= to */
 #define WPE_ROWFIND_AFTER_HIT  8u /* the search goes on from a hit: no zero-width hit where it starts */
 
+/* The work and the memory one call of wpe_rowfind_row may spend, as the
+   owner counts them (we_rowfind.c, section "the bound"). */
+#define WPE_ROWFIND_WORK_FIXED     1000000000ULL  /* steps, for any row */
+#define WPE_ROWFIND_WORK_PER_BYTE  512ULL         /* steps more for each byte of the engine's text */
+#define WPE_ROWFIND_MEMORY_FIXED   (64ULL << 20)  /* bytes, for any row */
+#define WPE_ROWFIND_MEMORY_PER_BYTE 512ULL        /* bytes more for each byte of the engine's text */
+#define WPE_ROWFIND_MEMORY_MAX     (1ULL << 30)   /* never more than this */
+
 /* The caller's contract for @row: the byte at row[row_len] must exist and be
-   readable.  The C library's engine may look at the byte behind the range it
-   is given (NetBSD 10 does), and the owner never reads past it.  The editor's
-   rows have one (the line break after them), Grep's line buffer a zero. */
+   readable.  The editor's rows have one (the line break after them), Grep's
+   line buffer a zero. */
+
+/**
+ * wpe_rowfind_row - Find the Find text of @fd on one row.
+ * @row, @row_len: the row's bytes, without its line break.
+ * @kind: WPE_ROW_STARTS_LINE and WPE_ROW_ENDS_LINE as they hold for this row.
+ * @from, @to: the byte columns a hit must lie in (the cursor and the block's
+ * edges); a hit starts at or after @from and ends at or before @to.
+ * @how: WPE_ROWFIND_BACKWARD for the hit that starts last, and
+ * WPE_ROWFIND_AFTER_HIT when the search goes on from a hit.
+ * @hit: receives the columns of the hit.
+ *
+ * Return: 1 a hit, 0 none on this row, -1 the search cannot be done:
+ * the Find text is no expression, or the row needs more work or memory than
+ * the owner allows.  wpe_rowfind_error says why.  A row is never skipped in
+ * silence: "no hit" always means the row was searched.
+ */
 int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
                     unsigned kind, int from, int to, unsigned how,
                     WpeRowHit *hit);
+
+/** wpe_rowfind_error - The sentence that says why the last call answered -1
+ *  (or why the Find text does not compile), NULL when it did not. */
 const char *wpe_rowfind_error(void);
-
-/* Would the owner refuse this Find text for the engine's measured safety?
-   0, WPE_ROWFIND_REFUSES_GROUP or WPE_ROWFIND_REFUSES_ESCAPE.  The test's
-   reference asks the same function, so it cannot restate the rule.  The
-   second form takes the two decisions, for a test that checks the rule on a
-   system where both are safe. */
-int wpe_rowfind_refuses(const char *text, unsigned sw);
-int wpe_rowfind_refuses_when(const char *text, unsigned sw, int group_safe, int boundary_safe);
-int wpe_rowfind_refuses_backref_when(const char *text, unsigned sw, int backref_safe);
-
-/* The basic expression that means what an extended one does, for the engines
-   that do back-references only in a basic one.  0 done; the refused code when
-   a basic expression cannot say it; -1 when @out is too small. */
-int wpe_rowfind_refuses_nobound_when(const char *text, unsigned sw, int bound_ok, int edges_ok);
-
-/* The extended expression with \b and \B said as the word edges \< and \>,
-   where that means exactly the same.  0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED
-   when no word edge says it, -1 when @out is too small. */
-int wpe_rowfind_ere_b_to_edges(const char *ere, char *out, size_t cap);
-
-/* The extended expression with \w \W \s \S said as POSIX brackets, for the
-   engines that lack those escapes.  0 done, -1 when @out is too small. */
-int wpe_rowfind_ere_expand_classes(const char *ere, char *out, size_t cap);
-#define WPE_ROWFIND_ERE_TO_BRE_REFUSED 1
-int wpe_rowfind_ere_to_bre(const char *ere, char *out, size_t cap);
-void wpe_rowfind_release(void);
-
-/** wpe_rowfind_context_builds - How many second expressions (the ones that
- * give the engine the character before a start) the owner has compiled since
- * the process began.
- *
- * Find on a system whose engine keeps the text before a start never compiles
- * one, and a Find text with no word-boundary escape never does either; the
- * test reads this to show that the fast path stayed the fast path. */
-int wpe_rowfind_context_builds(void);
-
-/** The ways the owner says a Find text for an engine that lacks a plain form
- * of it; each is one function of the owner's compile. */
-typedef enum
-{
- WPE_ROWFIND_PATH_CLASSES,   /* \w \W \s \S said as POSIX brackets */
- WPE_ROWFIND_PATH_BASIC,     /* the text said as the basic expression, for a back-reference */
- WPE_ROWFIND_PATH_EDGES,     /* \b said as \< or \> */
- WPE_ROWFIND_PATH_COUNT
-} WpeRowfindPath;
-
-/** wpe_rowfind_path_builds - How many times the owner took @path to compile a
- * Find text since the process began.
- *
- * These are the compile paths of the BSD engines (FreeBSD, OpenBSD), which
- * glibc never takes by itself; the forced builds of the test read this to
- * prove a Linux run walked them, so deleting one turns a row red here and not
- * only on a BSD machine. */
-int wpe_rowfind_path_builds(WpeRowfindPath path);
 
 /** wpe_rowfind_engine_pattern - The text the engine is compiled from for the
  * Find text of @fd (escaped, with its stand-ins and, with Case sensitive off,
@@ -246,11 +100,49 @@ int wpe_rowfind_path_builds(WpeRowfindPath path);
  * text is valid until the next call of the owner. */
 const char *wpe_rowfind_engine_pattern(const FIND *fd);
 
+/** wpe_rowfind_release - Free what the owner keeps.  The editor calls it
+ *  once when it ends. */
+void wpe_rowfind_release(void);
+
 /* Where the last search left the cursor, so that the next one knows it goes
    on from a hit (zero-width hits are found once per place). */
 void wpe_rowfind_text_place(int *y, int *x, int row_len, unsigned kind);
 void wpe_rowfind_note_resume(int y, int x, int backward);
 int  wpe_rowfind_resumes_at(int y, int x, int backward);
 void wpe_rowfind_forget_resume(void);
+
+#ifdef WPE_ROWFIND_TEST_HOOKS
+/* What the tests read of the owner and no product code does. */
+
+/** The work counted by the last wpe_rowfind_row, in the owner's units. */
+unsigned long long wpe_rowfind_test_cost(void);
+
+/** Lower a limit of the engine so the row that hits it fits a test: the heap
+ *  in KiB, the depth, the JIT stack in bytes; 0 puts the owner's own back. */
+void wpe_rowfind_test_limits(unsigned heap_kib, unsigned depth, unsigned long jit_stack_bytes);
+
+/** 1 when the last compiled search runs in the JIT, 0 in the interpreter. */
+int wpe_rowfind_test_jit(void);
+
+/** The text given to PCRE2 for the Find text of @fd (after the translator and
+ *  the split of wide brackets), or NULL. */
+const char *wpe_rowfind_test_pcre2_text(const FIND *fd);
+
+/** 1 when the owner writes a class of wide and narrow members as two for the
+ *  PCRE2 library that runs (older than 10.48, or a test build that forces it). */
+int wpe_rowfind_test_splits_wide(void);
+
+/** Whether the owner still holds, after the last call, the engine's match
+ *  data and its JIT stack (1 held, 0 given back).  A call on a long text
+ *  gives both back; a short one keeps them for the next. */
+void wpe_rowfind_test_held(int *match_data, int *jit_stack);
+
+/** How many answers of the engine fell where the owner's text has no column
+ *  of the row, or were UTF errors, since the process began.  Always 0. */
+int wpe_rowfind_test_violations(void);
+
+/** The words Find says for the PCRE2 return code @rc of a match. */
+const char *wpe_rowfind_test_sentence_of(int rc);
+#endif
 
 #endif

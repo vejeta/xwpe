@@ -101,7 +101,7 @@ jobs:
           prepare: |
             uname -a
             pkg install -y autoconf automake libtool gmake pkgconf ncurses \
-              libX11 libXft cairo pango libvterm json-c texinfo openssl \
+              libX11 libXft cairo pango libvterm json-c pcre2 texinfo openssl \
               xorg-vfbserver twm xdpyinfo python3 dejavu \
               py312-pytest py312-pyte py312-wcwidth
             # FreeBSD's default Python is still 3.12: the py312- flavours are
@@ -187,7 +187,7 @@ jobs:
             # OpenBSD has no ncurses package (wide curses is in base) and its
             # TLS is libtls in base, so openssl is not installed.
             pkg_add -I gmake metaauto autoconf%2.73 automake%1.19 pkgconf \
-              cairo pango json-c libvterm python%3.14 \
+              cairo pango json-c pcre2 libvterm python%3.14 \
               py3-test py3-pyte py3-wcwidth
             # twm, Xvfb and xdpyinfo are in OpenBSD's base X sets, not packages.
           run: |
@@ -270,7 +270,7 @@ jobs:
               PKG_PATH="https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/$(uname -r)/All" \
               /usr/sbin/pkg_add pkgin
             pkgin -y update
-            pkgin -y install gmake autoconf automake pkgconf cairo pango json-c \
+            pkgin -y install gmake autoconf automake pkgconf cairo pango json-c pcre2 \
               ncurses openssl python314 py314-test py314-pyte py314-wcwidth \
               libvterm03
             # libvterm03 is libvterm 0.3, the version the other systems build with.

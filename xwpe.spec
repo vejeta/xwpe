@@ -26,6 +26,8 @@ BuildRequires:  libxkbcommon-devel
 BuildRequires:  gpm-devel
 BuildRequires:  libvterm-devel
 BuildRequires:  json-c-devel
+# Find's regular expressions run on PCRE2; configure asks for 10.42 or later.
+BuildRequires:  pkgconfig(libpcre2-8) >= 10.42
 BuildRequires:  zlib-devel
 BuildRequires:  texinfo
 BuildRequires:  desktop-file-utils

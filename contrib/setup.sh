@@ -64,28 +64,28 @@ case "$os" in
     if command -v apt-get >/dev/null 2>&1; then
       deps="$priv apt-get install -y build-essential autoconf automake pkg-config
             texinfo libncurses-dev libx11-dev libxft-dev libcairo2-dev
-            libpango1.0-dev libvterm-dev libjson-c-dev libgpm-dev zlib1g-dev
+            libpango1.0-dev libvterm-dev libjson-c-dev libpcre2-dev libgpm-dev zlib1g-dev
             librsvg2-bin"
     elif command -v dnf >/dev/null 2>&1; then
       deps="$priv dnf install -y gcc make autoconf automake pkgconf-pkg-config
             texinfo ncurses-devel libX11-devel libXft-devel cairo-devel
-            pango-devel libvterm-devel json-c-devel gpm-devel zlib-devel"
+            pango-devel libvterm-devel json-c-devel pcre2-devel gpm-devel zlib-devel"
     elif command -v zypper >/dev/null 2>&1; then
       deps="$priv zypper install -y gcc make autoconf automake pkgconf-pkg-config
             texinfo ncurses-devel libX11-devel libXft-devel cairo-devel
-            pango-devel libvterm-devel libjson-c-devel gpm-devel zlib-devel"
+            pango-devel libvterm-devel libjson-c-devel pcre2-devel gpm-devel zlib-devel"
     elif command -v pacman >/dev/null 2>&1; then
       deps="$priv pacman -S --needed --noconfirm base-devel autoconf automake
             pkgconf texinfo ncurses libx11 libxft cairo pango libvterm json-c
-            gpm zlib"
+            pcre2 gpm zlib"
     elif command -v emerge >/dev/null 2>&1; then
       # @system already provides autoconf/automake/pkgconf; pull the libraries
       # (and texinfo). --noreplace is a no-op for anything already merged.
       deps="$priv emerge --noreplace --quiet sys-apps/texinfo sys-libs/ncurses
             x11-libs/libX11 x11-libs/libXft x11-libs/cairo x11-libs/pango
-            dev-libs/libvterm dev-libs/json-c sys-libs/gpm sys-libs/zlib"
+            dev-libs/libvterm dev-libs/json-c dev-libs/libpcre2 sys-libs/gpm sys-libs/zlib"
     else
-      deps_hint='install a C toolchain + autoconf, automake, pkg-config, texinfo and the -devel packages for ncursesw, X11, Xft, cairo, pango, libvterm, json-c, gpm, zlib (see the README per-distro lists)'
+      deps_hint='install a C toolchain + autoconf, automake, pkg-config, texinfo and the -devel packages for ncursesw, X11, Xft, cairo, pango, libvterm, json-c, pcre2 (10.42 or later), gpm, zlib (see the README per-distro lists)'
     fi
     cfg_flags=''
     do_install="$priv make install"
@@ -101,7 +101,7 @@ case "$os" in
     if   [ -d /opt/X11/include/X11 ]; then x11_root=/opt/X11
     elif [ -d /usr/X11/include/X11  ]; then x11_root=/usr/X11
     fi
-    deps='brew install autoconf automake pkg-config ncurses libvterm json-c texinfo'
+    deps='brew install autoconf automake pkg-config ncurses libvterm json-c pcre2 texinfo'
     if [ -n "$x11_root" ]; then
       # XQuartz ships libX11/libXext/libXft; Homebrew provides the higher-level
       # cairo/pango stack that links on top of them.
@@ -147,17 +147,17 @@ case "$os" in
     do_install='make install'
     ;;
   FreeBSD)
-    deps="$priv pkg install -y autoconf automake pkgconf cairo pango json-c libvterm"
+    deps="$priv pkg install -y autoconf automake pkgconf cairo pango json-c pcre2 libvterm"
     cfg_flags='--without-gpm'        # GPM is Linux-only; X11 is in the base system
     do_install="$priv make install"
     ;;
   OpenBSD)
-    deps="$priv pkg_add autoconf automake cairo pango json-c libvterm"   # curses is base
+    deps="$priv pkg_add autoconf automake cairo pango json-c pcre2 libvterm"   # curses is base
     cfg_flags='--without-gpm'
     do_install="$priv make install"
     ;;
   NetBSD)
-    deps="$priv pkgin -y install autoconf automake pkgconf cairo pango json-c libvterm03 ncurses"
+    deps="$priv pkgin -y install autoconf automake pkgconf cairo pango json-c pcre2 libvterm03 ncurses"
     cfg_flags='--without-gpm'
     do_install="$priv make install"
     ;;

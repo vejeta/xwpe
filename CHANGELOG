@@ -1092,25 +1092,39 @@ Bugs fixed in 1.6.x:
   gives the same hits on Linux, macOS and the BSDs, the doubled word
   `(\w+) \1` finds "The the", and `İ` and `ı` find `i` and `I` in any locale.
   Three answers change: `[Z-a]` is a valid range, `[A-z]` finds `_`, and
-  `[[:upper:]]` finds a letter with another case and no longer a letter that
-  has none.  A bytes-only engine (OpenBSD, NetBSD under an 8-bit locale) no
-  longer takes half of an accented letter for another letter, and a search
-  there goes on past a letter whose fold changes length.  Change All over
+  with Case sensitive off `[[:upper:]]` and `[[:lower:]]` both find every
+  letter the library calls capital or small, the kra that has no capital
+  included, and `[^[:upper:]]` leaves all of them out; a letter with no
+  case, such as a Chinese character, is in neither.  Change All over
   a hundred thousand rows with Case sensitive off is two to three times
   faster.  Rows: tests/test_rowfind.c (casefold), tests/test_rowfind_fold.c.
-* Find no longer crashes on NetBSD and FreeBSD with a word-boundary search
-  (\B, \b, \<, \>, [[:<:]], [[:>:]]) over a row with a UTF-8 character
-  before the match.  Their libc regexec reads the character before the
-  search start as one byte and can then read past the row
-  (https://gnats.netbsd.org/61017; reported to FreeBSD).  configure runs
-  the faulty shapes in a child process and, where the engine crashes,
-  hangs or answers wrongly, Find refuses those searches with a sentence
-  that says why; every engine answer is also checked against the row
-  before it is used.
-* configure now says whether this system's regular expressions understand
-  \b, \B, \w and \s and whether they read UTF-8 characters, and the Find
-  chapter of the manual names what each system does (FreeBSD refuses the
-  escapes, OpenBSD reads them as letters and reads bytes).
+* Find runs on one regular expression engine on every system: PCRE2
+  (libpcre2-8, 10.42 or later, now required to build), reached through a
+  translator that keeps the dialect the manual describes.  Before, each
+  system's C library answered: FreeBSD refused \b, \w and \s, OpenBSD read
+  them as the letters b and w, a range such as [a-z] or [а-я] followed the
+  locale's collation, Linux and macOS disagreed about what a class holds, and
+  NetBSD and FreeBSD could read past the row on a word-boundary search
+  (https://gnats.netbsd.org/61017).  Now a range is by character number,
+  \b \B \w \s and the classes are PCRE2's Unicode tables, and \d, \t and
+  \x{41} work everywhere.  Three answers change.  With alternation the first
+  alternative that matches is taken, so `foo|foobar` on "foobar" finds
+  "foo" (put the longer one first); (?i) is refused with a sentence that
+  points to Case Sensitive; and a letter that is titlecase (such as U+01C5)
+  is in neither [[:upper:]] nor [[:lower:]] with Case Sensitive on.  With
+  Whole Words on, Find looks for a match with no word character beside it
+  among all the ways the expression can match, so `foo|foobar` on "foobar"
+  finds "foobar", a long Grep line of one letter before a whole word is no
+  longer refused, and an empty match counts only between two characters that
+  are no part of a word.  A search
+  that needs too many steps or too much memory on a row now stops with a
+  sentence, in Find, Change All (which keeps what it changed, as one undo
+  step) and Grep, where a text such as `(x+x+)+y` or `a+a+b` used to hold the
+  editor for minutes.  Find of `()\1{1,2}+` crashed the editor in the glibc
+  regex library and now answers.  A text Find cannot read is refused with a
+  sentence that says what to type instead, where the C library's own words
+  were shown before.  The configure summary says the PCRE2 version and
+  whether its JIT is in use.
 * The box that refuses an over-long path names the system's limit, not 4096
   on every system.
 * A word of 4096 bytes or more in ~/.xwpe/syntax_def ended the editor at
@@ -1243,7 +1257,7 @@ Bugs fixed in 1.6.x:
   Change All writes once at each line start; _ counts as a word character
   for Whole Words and for \< and \>; plain text follows the same rules as a
   regular expression; Grep reads each file line by line through the same
-  engine; and a bad expression shows the compiler's own words in Find,
+  engine; and a bad expression is refused with a sentence in Find,
   Replace and Grep.  Replacing an empty hit with nothing changes nothing
   and leaves no undo step.  Change All still searches the text it has
   already changed, so \<a replaced by nothing on "aaa b" gives " b", where
@@ -1461,19 +1475,6 @@ Bugs fixed in 1.6.x:
 Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
-
-* A Find with a back-reference, such as `(a)(b)\2` or `(\w+) \1`, now finds
-  its match on FreeBSD and OpenBSD; before, it found nothing and said nothing.
-  On those systems a back-reference beside `|` is refused with a sentence
-  instead of a silent "not found".
-
-* A Find with \w, \W, \s or \S now works on FreeBSD and OpenBSD: FreeBSD
-  said "bad expression" and OpenBSD looked for the letter itself.  Those
-  systems' regex has no \b or \B.  On OpenBSD, Find says \b as the word edge
-  \< or \> when a word character must be next to it (`\bfoo\b`, `\b\w+\b`),
-  so those searches work; a \b without one (`\b(`), and any \B, is refused
-  with a sentence.  FreeBSD's word edges are unreliable, so there every \b and
-  \B is refused with a sentence instead of finding nothing.
 
 * An editor that is asked to end now ends.  A "kill PID", a closed terminal
   or a lost display ends the editor in its next wait, with the windows that
@@ -1886,23 +1887,9 @@ Changes
 * Find with a word boundary (\b, \B, \<, \>) now judges the place where the
   search starts by the character before it on every system.  Searching
   \ba from the middle of "xab" found the second letter as a word start on
-  an engine that takes the start of a call for the start of the text or
-  reads a copy of the row (a C library without REG_STARTEND); the same
-  happened after each rejected hit and at each step of a backward search,
-  so a backward \b could answer differently for a short row and a long
-  one.  configure now measures whether the engine keeps the text before a
-  start ("regex start context" in its summary).  Where it does not, Find
-  hands the engine the character before the start and takes the hit after
-  it; glibc keeps the text itself and pays nothing.  On such a system a
-  text with a ) that has no ( before it, or with \9, is refused with a
-  sentence, because it could change its meaning once wrapped.
-* configure's safety probe for \b, \B, \< and \> no longer takes an
-  engine's refusal (REG_ILLSEQ) of a search that starts inside a character
-  for a crash.  Find never starts there, and the probe had turned the
-  escapes off on macOS with "can crash this system's regex".  It now
-  excuses that one answer to that one call, and asks the same expression
-  from the next character start.  The macOS test job fails if configure
-  reports "regex boundary escapes" as anything but yes.
+  some systems; the same happened after each rejected hit and at each step
+  of a backward search, so a backward \b could answer differently for a
+  short row and a long one.
 
 * The copies xwpe keeps beside your file (the autosave's .ASV, the
   emergency save's .ESV, the copy the post-edit command works on) are never

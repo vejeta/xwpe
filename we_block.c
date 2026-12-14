@@ -2919,6 +2919,10 @@ static void e_rep_search_on_after(BUFFER *b, SCHIRM *s, int backwards, int y, in
 /* Change All, in the words of the status row when it was not made. */
 #define E_CHANGE_ALL_WHAT "Change All"
 
+/* The room for the sentence a search says when it refuses a row (the search
+   owner's own are under 70 columns; its error buffer is 160 bytes). */
+#define E_SEARCH_REFUSAL_MAX 160
+
 /* What Search > Replace did, for the box it ends with. */
 typedef struct {
  int found;          /* occurrences found */
@@ -2926,6 +2930,7 @@ typedef struct {
  int read_only;      /* occurrences a read-only window kept */
  int out_of_memory;  /* 1: a replacement was refused for memory, and the command stopped */
  int not_made;       /* 1: Change All was not made at all; the status row says why */
+ char refusal[E_SEARCH_REFUSAL_MAX]; /* Change All stopped at a row the search refused: its sentence, else empty */
 } EReplaceReport;
 
 /* What one replacement, or Change All on the owner's copy, works with. */
@@ -2935,7 +2940,26 @@ typedef struct {
  int found;          /* Change All: occurrences found on the copy */
  int replaced;       /* Change All: occurrences replaced there */
  int last_y;         /* Change All: the row of the last occurrence, on the user's rows */
+ char refusal[E_SEARCH_REFUSAL_MAX]; /* Change All: the sentence of the row the search refused, else empty */
 } EReplacePlan;
+
+/**
+ * e_search_note_refusal - Keep, in @to, the sentence of the row the last
+ * search refused, or nothing when it refused none.
+ * @to, @size: where the sentence goes.
+ *
+ * A row that needs too many steps or too much memory is not "no more
+ * occurrences": what was replaced before it stays, and the user is told that
+ * the work stopped there and why, never left to think the rest has none.
+ */
+static void e_search_note_refusal(char *to, size_t size)
+{
+ const char *why = wpe_rowfind_error();
+
+ to[0] = '\0';
+ if (why != NULL)
+  wpe_fmt_shown(to, size, "%s", why);
+}
 
 /**
  * e_replace_show_hit - Show the occurrence found on row @y of @f.
@@ -3049,6 +3073,7 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
   }
   e_schirm(f, 1);
  }
+ e_search_note_refusal(r->refusal, sizeof r->refusal);
  e_buffer_step_end(b);
  e_buffer_test_fault_leave(fault);
 }
@@ -3084,6 +3109,7 @@ static int e_change_all_starved(BUFFER *copy)
  return(copy->refusals > 0);
 }
 
+
 /**
  * e_change_all_pieces - Replace the occurrence the cursor of the copy @b
  * stands on and every later one in the scope, as Change All does.
@@ -3110,6 +3136,7 @@ static void e_change_all_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
    e_rep_search_on_after(b, s, fd->sw & E_FIND_BACKWARDS, y, hit_x);
   }
  } while (!e_change_all_starved(b) && e_find_next(b, s, fd));
+ e_search_note_refusal(p->refusal, sizeof p->refusal);
 }
 
 /**
@@ -3138,6 +3165,7 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r)
  p.fd = fd;
  p.found = 0;
  p.replaced = 0;
+ p.refusal[0] = '\0';
  p.last_y = b->b.y;
  made = e_edit_action_run(b, y0, y1, E_BUFFER_FAULT_CHANGE_ALL, E_CHANGE_ALL_WHAT,
                           e_change_all_pieces, &p);
@@ -3151,6 +3179,7 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r)
  }
  r->found = p.found;
  r->replaced = p.replaced;
+ WPE_FMT_SHOWN(r->refusal, "%s", p.refusal);
  e_replace_show_hit(f, p.last_y);
 }
 
@@ -3185,6 +3214,8 @@ static void e_replace_report(FENSTER *f, const EReplaceReport *r)
  if (built != WPE_FMT_OK)
   return;
  e_message(0, line, f);
+ if (r->refusal[0] != '\0')
+  e_message(0, (char *)r->refusal, f);
 }
 
 int e_replace(FENSTER *f)

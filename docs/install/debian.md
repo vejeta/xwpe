@@ -14,9 +14,13 @@ to track the latest), build from source -- it is four lines.
 ```sh
 sudo apt install build-essential autoconf automake pkg-config texinfo \
   libncurses-dev libx11-dev libxft-dev libcairo2-dev libpango1.0-dev \
-  libvterm-dev libjson-c-dev libgpm-dev zlib1g-dev librsvg2-bin
+  libvterm-dev libjson-c-dev libpcre2-dev libgpm-dev zlib1g-dev librsvg2-bin
 autoreconf -fi && ./configure && make && sudo make install
 ```
+
+Find's regular expressions run on PCRE2, 10.42 or later (Debian 12 and
+Ubuntu 24.04 have it). On an older system, such as Ubuntu 22.04, `configure`
+stops and says so.
 
 An assistant build (`./configure --enable-ai`) also uses `libseccomp-dev`, when
 installed, for the system call filter of its sandbox helper; without it the

@@ -16,9 +16,9 @@ Build it like any autotools project, with the platform's package manager for the
 deps and `--without-gpm` (GPM is Linux-only); X is in the base system:
 
 ```sh
-# FreeBSD:  pkg install autoconf automake pkgconf cairo pango json-c libvterm
-# OpenBSD:  pkg_add  autoconf automake cairo pango json-c libvterm   (curses is base)
-# NetBSD:   pkgin install autoconf automake pkgconf cairo pango json-c libvterm03 ncurses
+# FreeBSD:  pkg install autoconf automake pkgconf cairo pango json-c pcre2 libvterm
+# OpenBSD:  pkg_add  autoconf automake cairo pango json-c pcre2 libvterm   (curses is base)
+# NetBSD:   pkgin install autoconf automake pkgconf cairo pango json-c pcre2 libvterm03 ncurses
 autoreconf -fi
 ./configure --without-gpm      # add --without-x for the terminal-only wpe
 make

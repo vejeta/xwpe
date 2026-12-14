@@ -39,6 +39,7 @@ BuildRequires:  /usr/bin/appstream-util
 BuildRequires:  gpm-devel
 BuildRequires:  pkgconfig(cairo)
 BuildRequires:  pkgconfig(json-c)
+BuildRequires:  pkgconfig(libpcre2-8) >= 10.42
 BuildRequires:  pkgconfig(openssl)
 BuildRequires:  pkgconfig(ncursesw)
 BuildRequires:  pkgconfig(pango)

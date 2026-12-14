@@ -5,7 +5,8 @@
 # manual gate before release work, not a weekly job.
 #
 # Four container jobs on ubuntu-latest, each using the distribution's official
-# container image. Each job:
+# container image, and a fifth, pcre2-floor, which only builds and runs the
+# search engine on the oldest PCRE2 the editor accepts. Each of the four:
 #   1) Installs git (needed by actions/checkout) and build dependencies.
 #   2) Runs autoreconf -fi && ./configure && make && make check with
 #      LOG_COMPILER="tests/with-deadline.sh 300" and per-job WPE_EXPECT_BUILT.
@@ -66,7 +67,7 @@ jobs:
           # --force-resolution takes the real gawk.
           zypper --non-interactive install -y --force-resolution \
             gcc make autoconf automake libtool pkg-config texinfo \
-            ncurses-devel libjson-c-devel libvterm-devel zlib-devel \
+            ncurses-devel libjson-c-devel pcre2-devel libvterm-devel zlib-devel \
             cairo-devel pango-devel libX11-devel libXft-devel freetype-devel \
             wayland-devel wayland-protocols-devel libxkbcommon-devel \
             gpm-devel libopenssl-devel \
@@ -173,7 +174,7 @@ jobs:
           emerge --verbose --getbinpkg --noreplace \
             dev-build/autoconf dev-build/automake dev-build/libtool \
             virtual/pkgconfig sys-apps/texinfo \
-            sys-libs/ncurses dev-libs/json-c dev-libs/libvterm sys-libs/zlib \
+            sys-libs/ncurses dev-libs/json-c dev-libs/libpcre2 dev-libs/libvterm sys-libs/zlib \
             x11-libs/cairo x11-libs/pango x11-libs/libX11 x11-libs/libXft media-libs/freetype \
             dev-libs/wayland dev-libs/wayland-protocols dev-util/wayland-scanner \
             x11-libs/libxkbcommon \
@@ -269,7 +270,7 @@ jobs:
         run: |
           dnf install -y \
             gcc make autoconf automake libtool pkgconfig texinfo \
-            ncurses-devel json-c-devel libvterm-devel zlib-devel \
+            ncurses-devel json-c-devel pcre2-devel libvterm-devel zlib-devel \
             cairo-devel pango-devel libX11-devel libXft-devel freetype-devel \
             wayland-devel wayland-protocols-devel libxkbcommon-devel \
             gpm-devel openssl-devel \
@@ -342,7 +343,7 @@ jobs:
         run: |
           pacman -Sy --noconfirm \
             base-devel git \
-            ncurses json-c libvterm zlib \
+            ncurses json-c pcre2 libvterm zlib \
             cairo pango libx11 libxft freetype2 wayland wayland-protocols libxkbcommon \
             gpm openssl \
             python python-pytest python-pyte python-wcwidth
@@ -411,4 +412,78 @@ jobs:
           path: |
             test-suite.log
             test_*.log
+          if-no-files-found: ignore
+
+  # The floor job.  The editor asks for PCRE2 10.42 or later (configure.ac);
+  # every other job runs a newer library, so none of them proves the floor.
+  # Debian 12 ships 10.42.  The job builds the search owner there and runs the
+  # two programs that read the library's answers: test_rowfind (which prints
+  # the digest of its fixed table under seven locales and carries the
+  # row of a class that holds U+0100: U+00AF-U+036C with four members from
+  # U+8000 up, which PCRE2 10.46 compiles wrongly and the owner therefore
+  # splits on any library before 10.48) and test_rowfind_dialect.  The wrong
+  # class was measured on 10.46 and does not show on 10.42, so on this floor
+  # the job proves that the split path gives the same answers as the single
+  # bracket of newer libraries, not that the split is needed.
+  pcre2-floor:
+    name: PCRE2 floor (Debian 12, 10.42)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    container:
+      image: debian:12
+      options: --user root --init
+    steps:
+      - name: Install git (required by actions/checkout) and build dependencies
+        timeout-minutes: 10
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git ca-certificates build-essential autoconf automake autopoint \
+            libtool pkg-config texinfo libncurses-dev libjson-c-dev \
+            libpcre2-dev zlib1g-dev locales
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: The library is the floor
+        timeout-minutes: 2
+        run: |
+          # A newer image would make this job prove nothing: stop if it moved.
+          version=$(pkg-config --modversion libpcre2-8)
+          echo "PCRE2 $version"
+          test "$version" = 10.42
+
+      - name: Make the locales the digest reads
+        timeout-minutes: 5
+        run: |
+          localedef -i en_US -f UTF-8 en_US.UTF-8
+          localedef -i en_US -f ISO-8859-15 en_US.ISO-8859-15
+          localedef -i tr_TR -f UTF-8 tr_TR.UTF-8
+          localedef -i ko_KR -f UTF-8 ko_KR.UTF-8
+          localedef -i zh_CN -f UTF-8 zh_CN.UTF-8
+
+      - name: Build the Find engine and run its two programs
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          autoreconf -fi
+          ./configure --without-x
+          make -j"$(nproc)" test_rowfind test_rowfind_dialect
+          tests/with-deadline.sh 300 ./test_rowfind | tee rowfind.log
+          tests/with-deadline.sh 300 ./test_rowfind_dialect | tee rowfind-dialect.log
+          # The digest is printed once per locale that is installed: seven.
+          test "$(grep -c '^digest \[' rowfind.log)" = 7
+
+      - name: Upload logs
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distros-pcre2-floor-logs
+          path: |
+            rowfind.log
+            rowfind-dialect.log
+            config.log
           if-no-files-found: ignore
