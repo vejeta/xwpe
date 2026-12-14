@@ -1405,7 +1405,8 @@ hold the floor in another way; install bubblewrap or allow user namespaces.
 their own, in processes of their own, and see your files as they are (their
 login is among them): the system is read-only, and your home folder (shell
 files, @file{~/.config/xwpe} and the state folder included) and the workspace
-are the only places they can write.  @file{/run}, @file{/tmp} and
+are the only places they can write (your own hosted command has an empty home
+instead, see below).  @file{/run}, @file{/tmp} and
 @file{/var/tmp} are empty folders of their own (apart from a folder there that
 holds the engine's program or is on its @env{PATH}, shown read-only; for the
 hosted command of your own (@code{AIHostCommand}) also every folder its command
@@ -1416,7 +1417,27 @@ only when it lies strictly below @file{/run}, @file{/tmp} or @file{/var/tmp}: a
 file directly in @file{/tmp} or @file{/var/tmp} is not shown, and neither is
 the folder.  A socket in a folder that is shown stays connectable, read-only
 does not stop a connection.  Your runtime folder is never shown, nor a folder
-that holds it or lies in it, whatever the command line names.  A socket inside your home folder (an ssh ControlMaster
+that holds it or lies in it, whatever the command line names.  The name the
+command line uses is the name the folder is shown at: through a link, with a
+@samp{..}, in quotes with spaces, or inside a colon separated value
+(@samp{A=/tmp/a:/tmp/b}) it is found where it was written.
+
+@strong{Your own hosted command starts with an empty home}, as the assistant's
+commands do (the other engines keep your home, for their login): your login,
+settings and history are not there to read or send, and the home is not
+writable beyond the empty folder the command gets.  The programs under your
+home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
+@file{~/.rustup}, @file{~/.sdkman}, @file{~/.nvm}, @file{~/.local/bin},
+@file{~/.local/share/pipx}, @file{~/.pyenv}, @file{~/go}), are shown read-only,
+so its tools still run.  Anything else it needs from your home, a script or a
+data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
+(it may also change them): the fields @strong{Host reads (Alt-R)} and
+@strong{Host writes (Alt-T)} in Options > AI > Advanced.  A folder listed is
+checked as @code{AIContainRead} is: @file{/}, your home or a folder above it,
+@file{/tmp}, @file{/var/tmp}, @file{/run} or a folder that holds them, and your
+runtime folder are refused, and the start is refused with a pane line that names
+the key, the folder and the reason.  What your credential places hold stays
+hidden, over any folder you list.  A socket inside your home folder (an ssh ControlMaster
 socket, say) stays reachable until the engines get views of their own.  What
 they can reach is
 the @emph{endpoint}: one port of your machine's loopback that the editor
@@ -2047,7 +2068,8 @@ the dial or the web switch: @code{AIBackend}, @code{AIEndpoint},
 @code{AIEditHook}, @code{AIHostCommand}, @code{AIHostAdapter},
 @code{AIAgentEngine}, @code{AIReadRoots}, @code{AIPolicy}, @code{AIWeb},
 @code{AIContain}, @code{AIContainEnv}, @code{AIContainPathAllow},
-@code{AIHostEnv} and @code{AIEgressHosts}.  They
+@code{AIContainRead}, @code{AIHostEnv}, @code{AIHostRead}, @code{AIHostWrite}
+and @code{AIEgressHosts}.  They
 come from your own file and the @env{XWPE_AI_*} variables in every folder, and
 the status line names any the folder's file tried to set
 (@pxref{Folder xwperc}).  The print command, compilers and debugger it sets
@@ -2259,6 +2281,17 @@ Names of environment variables the hosted command of your own
 (@code{AIHostCommand}) keeps besides @env{OPENAI_*}, comma separated.  No
 other profile keeps them.  Only your own file may set it;
 @env{XWPE_AI_HOST_ENV} overrides it for one session.
+@item AIHostRead
+Folders, colon separated, the hosted command of your own
+(@code{AIHostCommand}) may read, shown read-only beside the workspace.  The
+command starts with an empty home, so this is where a script or a data folder it
+needs is named.  A folder the place check refuses (@file{/}, your home or a
+folder above it, the folders the sandbox keeps empty, your runtime folder) stops
+the start and the pane says which and why.  Only your own file may set it;
+@env{XWPE_AI_HOST_READ} overrides it for one session.
+@item AIHostWrite
+The same for folders the command may also change.  Only your own file may set
+it; @env{XWPE_AI_HOST_WRITE} overrides it for one session.
 @item AIEgressHosts
 Host names added to what the engines' proxy tunnels to, separated by commas or
 spaces (@code{mcp-proxy.anthropic.com, api.example.com}).  For the Claude engines

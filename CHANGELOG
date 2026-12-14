@@ -53,6 +53,20 @@ Bugs fixed in 1.6.x:
   port, a private address or anything that is not a host name is dropped and
   the pane says which and why.  Rows: tests/test_ai_contain_egress_hosts.py,
   tests/test_ai_egress.c.
+* Your own hosted command (AIHostCommand) now starts with an empty home, as
+  the assistant's commands do, so your login, settings and history are not
+  there for it to read or send.  The programs under your home that its PATH
+  names and the toolchain folders (~/.cargo, ~/.local/bin and the like) are
+  shown read-only, so its tools still run.  What else it needs, you list:
+  AIHostRead (read-only) and AIHostWrite (read-write), folders separated by
+  colons, in your own config file only, as the fields Host reads (Alt-R) and
+  Host writes (Alt-T) in Options > AI > Advanced, or XWPE_AI_HOST_READ and
+  XWPE_AI_HOST_WRITE for one session.  A folder that is "/", your home or above
+  it, or one of the folders the sandbox keeps empty is refused, and the pane
+  says which and why.  A name the command line spells through a link, with
+  "..", in quotes with spaces, or inside a colon separated value is now found
+  where it was written.  Rows: tests/test_ai_contain_host_home.py,
+  tests/test_ai_contain.c.
 * An engine that talks to a model on your own machine can reach only the
   model's inference paths.  Its one way out is a small filter the editor runs
   in front of your Ollama server: it passes chat, completions, models,

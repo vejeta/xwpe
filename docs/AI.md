@@ -1223,7 +1223,8 @@ project that leads out counts as outside) and judges where a path really lands:
   processes of their own, and see your files as they are (their login is among
   them): the system is read-only, and your home folder (shell files,
   `~/.config/xwpe` and the state folder included) and the workspace are the
-  only places they can write. `/run`, `/tmp` and `/var/tmp` are empty folders
+  only places they can write (your own hosted command has an empty home
+  instead, see below). `/run`, `/tmp` and `/var/tmp` are empty folders
   of their own (apart from a folder there that holds the engine's program or
   is on its `PATH`, shown read-only; for the hosted command of your own
   (`AIHostCommand`) also every folder its command line names by an absolute
@@ -1234,7 +1235,26 @@ project that leads out counts as outside) and judges where a path really lands:
   directly in `/tmp` or `/var/tmp` is not shown, and neither is the folder. A
   socket in a folder that is shown stays connectable (read-only does not stop
   a connection). Your runtime folder is never shown, nor a folder that holds
-  it or lies in it, whatever the command line names. A socket
+  it or lies in it, whatever the command line names. The name the command
+  line uses is the name the folder is shown at: through a link, with a `..`,
+  in quotes with spaces, or inside a colon separated value
+  (`A=/tmp/a:/tmp/b`) it is found where it was written. **Your own hosted
+  command (`AIHostCommand`) starts with an empty home**, as the assistant's
+  commands do: your login, settings and history are not there to read or send.
+  The programs under your home that its `PATH` names, and the toolchain folders
+  (`~/.cargo`, `~/.rustup`, `~/.sdkman`, `~/.nvm`, `~/.local/bin`,
+  `~/.local/share/pipx`, `~/.pyenv`, `~/go`), are shown read-only, so its
+  tools still run. Anything else it needs from your home, a script or a data
+  folder, you list: `AIHostRead` (folders, colon separated, read-only) and
+  `AIHostWrite` (folders it may also change), in your own config file, as the
+  fields **Host reads (Alt-R)** and **Host writes (Alt-T)** in Options > AI >
+  Advanced, or as `XWPE_AI_HOST_READ` and `XWPE_AI_HOST_WRITE` for one session.
+  They are checked as `AIContainRead` is: `/`, your home or a folder above it,
+  `/tmp`, `/var/tmp`, `/run` or a folder that holds them, and your runtime
+  folder are refused, and the start is refused with a line that names the key,
+  the folder and the reason in the pane. What your credential places hold
+  stays hidden, over any folder you list. A start folder's `xwperc` cannot set
+  either key. A socket
   inside your home folder (an ssh ControlMaster socket, say) stays reachable
   until the engines get views of their own. What they can reach is the
   *endpoint*: one port of your machine's loopback that the editor forwards to
@@ -1449,6 +1469,8 @@ fixed setup:
 | `XWPE_AI_CONTAIN_ENV` | names of environment variables every assistant command keeps (`AIContainEnv`, comma separated) |
 | `XWPE_AI_CONTAIN_PATH_ALLOW` | folders (colon separated) an engine's `PATH` may keep although they lie inside the workspace (`AIContainPathAllow`) |
 | `XWPE_AI_HOST_ENV` | names the hosted command of your own keeps (`AIHostEnv`, comma separated) |
+| `XWPE_AI_HOST_READ` | folders (colon separated) the hosted command of your own may read (`AIHostRead`) |
+| `XWPE_AI_HOST_WRITE` | folders (colon separated) the hosted command of your own may read and change (`AIHostWrite`) |
 | `XWPE_AI_EGRESS_HOSTS` | host names added to what the engines' proxy tunnels to (`AIEgressHosts`, comma or space separated; for the hosted command of your own it is the whole list) |
 | `XWPE_AI_CONTAIN_FSIZE` | the file-size limit of an assistant command, in bytes (K, M or G allowed); default 8 GiB, 0 for none |
 | `XWPE_AI_TIMEOUT` | seconds a request waits for the server's first byte: connect, TLS handshake and that byte (`AIAnswerTimeout`, default 600). Once the answer streams, `XWPE_AI_STALL_LIMIT` is the only bound |
@@ -1473,7 +1495,7 @@ reads, where its requests go, the dial or the web switch: `AIBackend`,
 `AIEndpoint`, `AIProvider`, `AIProviderName`, `AICAFile`, `AISearchURL`,
 `AIEditHook`, `AIHostCommand`, `AIHostAdapter`, `AIAgentEngine`, `AIReadRoots`,
 `AIPolicy`, `AIWeb`, `AIContain`, `AIContainEnv`, `AIContainPathAllow`,
-`AIHostEnv` and `AIEgressHosts`. Those come
+`AIContainRead`, `AIHostEnv`, `AIHostRead`, `AIHostWrite` and `AIEgressHosts`. Those come
 from your own `~/.config/xwpe/xwperc` and
 the `XWPE_AI_*` variables, in every folder. When the folder's file names one,
 the status line says so at start:
