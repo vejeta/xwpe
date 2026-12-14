@@ -99,7 +99,9 @@ typedef struct egress_conn {
  size_t           req_len;
  char             host[256];
  int              port;
- int              exempt;       /* the test seam: this host goes to its address, once */
+ int              exempt;       /* the address is one the proxy chose itself, so the public-address judge does not
+                                  apply: the test seam's host (egress_host_is_seam) or the user's local model
+                                  server (wpe_ollama_endpoint_local) */
  EgressResolve   *resolve;
  struct addrinfo *addrs, *next;
  EgressDir        up, down;    /* client -> host, host -> client */
@@ -437,7 +439,8 @@ static int egress_name_ok(const char *name, size_t n)
 
 /**
  * egress_literal_public - Is @text an IP address, and is it one a tunnel may go to?
- * @text: the entry without brackets.
+ * @text: the entry without brackets.  An IPv4 address may be written in any form inet_aton reads
+ * (fewer than four parts, hexadecimal, octal, one number), so none of them passes as a name.
  * Return: -1 when @text is not an address, else 1 when it is public and 0 when it is not.
  */
 static int egress_literal_public(const char *text)
@@ -447,7 +450,7 @@ static int egress_literal_public(const char *text)
 
  memset(&a4, 0, sizeof a4);
  memset(&a6, 0, sizeof a6);
- if (inet_pton(AF_INET, text, &a4.sin_addr) == 1) {
+ if (inet_aton(text, &a4.sin_addr) != 0) {          /* every spelling a resolver reads as an address: 127.1, 0x7f000001, 017700000001 */
   a4.sin_family = AF_INET;
   return wpe_egress_address_public((struct sockaddr *)&a4) ? 1 : 0;
  }
@@ -2401,8 +2404,15 @@ static int egress_open_listener(struct wpe_egress *e)
  return -1;
 }
 
-/** wpe_egress_start - See we_ai_egress.h. */
-WpeEgress *wpe_egress_start(const WpeEgressOpts *o)
+/**
+ * egress_new - A server record with no connection open, ready for its listener.
+ * @kind: EGRESS_KIND_*; @idle_ms, @setup_ms: the limits asked for (0 or less: the default of the kind).
+ * Return: the record, or NULL out of memory.
+ *
+ * The proxy and the Ollama filter start from the same state, so the engine's tunnels and the
+ * model server's relays obey the same descriptor and timer rules; only the defaults differ.
+ */
+static struct wpe_egress *egress_new(int kind, long idle_ms, long idle_default, long setup_ms)
 {
  struct wpe_egress *e = calloc(1, sizeof *e);
  int i;
@@ -2410,10 +2420,22 @@ WpeEgress *wpe_egress_start(const WpeEgressOpts *o)
  if (!e)
   return NULL;
  e->listen_fd = -1;
+ e->kind = kind;
  for (i = 0; i < WPE_EGRESS_CONN_MAX; i++)
   e->conns[i].cfd = e->conns[i].ufd = e->conns[i].rfd = -1;
- e->idle_ms = (o && o->idle_ms > 0) ? o->idle_ms : WPE_EGRESS_IDLE_MS;
- e->setup_ms = (o && o->setup_ms > 0) ? o->setup_ms : WPE_EGRESS_SETUP_MS;
+ e->idle_ms = idle_ms > 0 ? idle_ms : idle_default;
+ e->setup_ms = setup_ms > 0 ? setup_ms : WPE_EGRESS_SETUP_MS;
+ return e;
+}
+
+/** wpe_egress_start - See we_ai_egress.h. */
+WpeEgress *wpe_egress_start(const WpeEgressOpts *o)
+{
+ struct wpe_egress *e = egress_new(EGRESS_KIND_TUNNEL,o ? o->idle_ms : 0, WPE_EGRESS_IDLE_MS,
+                                   o ? o->setup_ms : 0);
+
+ if (!e)
+  return NULL;
  if (o) {
   e->trace = o->trace;
   e->trace_ud = o->trace_ud;
@@ -2440,17 +2462,11 @@ WpeEgress *wpe_egress_start(const WpeEgressOpts *o)
  */
 WpeEgress *wpe_ollama_filter_start(const WpeOllamaOpts *o)
 {
- struct wpe_egress *e = calloc(1, sizeof *e);
- int i;
+ struct wpe_egress *e = egress_new(EGRESS_KIND_OLLAMA, o ? o->idle_ms : 0, WPE_OLLAMA_IDLE_MS,
+                                   o ? o->setup_ms : 0);
 
  if (!e)
   return NULL;
- e->listen_fd = -1;
- e->kind = EGRESS_KIND_OLLAMA;
- for (i = 0; i < WPE_EGRESS_CONN_MAX; i++)
-  e->conns[i].cfd = e->conns[i].ufd = e->conns[i].rfd = -1;
- e->idle_ms = (o && o->idle_ms > 0) ? o->idle_ms : WPE_OLLAMA_IDLE_MS;
- e->setup_ms = (o && o->setup_ms > 0) ? o->setup_ms : WPE_EGRESS_SETUP_MS;
  e->body_max = (o && o->body_max > 0) ? o->body_max : WPE_OLLAMA_BODY_MAX;
  if (o) {
   e->endpoint = o->endpoint;

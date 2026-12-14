@@ -751,7 +751,7 @@ static void test_the_report_says_what_is_held_and_the_header_word_follows(void)
 /* ---- the start gate and real children ------------------------------------- */
 
 static char said[WPE_CONTAIN_NOTE_MAX];
-static char traced[LINE_MAX_TRACE * 4];
+static char traced[LINE_MAX_TRACE * 16];
 
 static void on_say(const char *line)
 {
@@ -2703,7 +2703,7 @@ static void test_the_report_names_the_egress_seams_that_are_set(void)
 #define EGRESS_CASE_SECS    60
 #define EGRESS_LISTED \
 	"10.1.2.3,127.0.0.1,169.254.169.254,100.64.1.1,::1,fd00:ec2::254,::ffff:127.0.0.1," \
-	"64:ff9b:1::1,100::1,2001:1::1,::ffff:0:10.0.0.1"
+	"64:ff9b:1::1,100::1,2001:1::1,::ffff:0:10.0.0.1,localhost,127.1"
 
 static const char egress_b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -2772,7 +2772,7 @@ static void test_the_proxy_the_editor_starts_never_tunnels_to_a_private_or_speci
 	static const char *const targets[] = {
 		"10.1.2.3:443", "127.0.0.1:443", "169.254.169.254:443", "100.64.1.1:443", "[::1]:443",
 		"[fd00:ec2::254]:443", "[::ffff:127.0.0.1]:443", "[64:ff9b:1::1]:443", "[100::1]:443",
-		"[2001:1::1]:443", "[::ffff:0:10.0.0.1]:443", NULL
+		"[2001:1::1]:443", "[::ffff:0:10.0.0.1]:443", "localhost:443", "127.1:443", NULL
 	};
 	int i, refused = 0;
 
@@ -2789,6 +2789,11 @@ static void test_the_proxy_the_editor_starts_never_tunnels_to_a_private_or_speci
 	chk("every address inside, in any of its spellings, is refused", refused, i);
 	chk_true("the user's list never held them (the proxy's own private-address refusal is test_ai_egress's row)",
 	         strstr(traced, "egress refuse host=10.1.2.3 port=443 reason=not-listed") != NULL);
+	/* "localhost" is a name the cleaner keeps (it is not an address), so only the proxy's judge on the
+	   addresses it resolved to stops it: this is the editor-level proof of the connect-time judge.  "127.1"
+	   is an address spelling the cleaner drops, so it is refused as not listed. */
+	chk_true("a listed name that resolves inside is refused by the address judge at connect time",
+	         strstr(traced, "egress refuse host=localhost port=443 reason=private-address") != NULL);
 	chk("nothing is left open", wpe_contain_egress_open(&wpe_contain_cli_text), 0);
 	wpe_contain_egress_stop();
 	chk_true("a stopped proxy has no port and no credential",

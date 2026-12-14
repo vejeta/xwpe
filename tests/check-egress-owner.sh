@@ -24,6 +24,10 @@
 #     waits on the loop and on its timers.
 #  E5 one owner of the credential.  The text Proxy-Authorization occurs in no
 #     product source but we_ai_egress.c.
+#  E6 exemptions are guarded.  `exempt = 1` (the connection skips the public-address
+#     judge) is set only in a function that has already called egress_host_is_seam
+#     (the test seam's host) or wpe_ollama_endpoint_local (the user's local model
+#     server): no other path may choose an address for the proxy.
 #
 # --selftest runs only the canaries: a clean fixture that must pass and one
 # fixture per clause that must be named, so a scan gone blind fails.
@@ -78,6 +82,8 @@ scan() {
         if (line ~ /egress_addrs_public[ \t]*\(/ && !judged) judged = i
         if (line ~ /egress_connect_next[ \t]*\(/ && !called) called = i
       }
+      if (line ~ /(egress_host_is_seam|wpe_ollama_endpoint_local)[ \t]*\(/) guarded[fn] = 1
+      if (line ~ /exempt[ \t]*=[ \t]*1/ && !guarded[fn]) print "E6 exempt = 1 in " fn " (line " i ") without egress_host_is_seam or wpe_ollama_endpoint_local before it"
       if (fn == "egress_addrs_public" && line ~ /wpe_egress_address_public[ \t]*\(/) judge_used = 1
       if (line ~ /(^|[^A-Za-z0-9_])(sleep|usleep|nanosleep)[ \t]*\(/) print "E4 a sleep in " fn " (line " i ")"
     }
@@ -116,6 +122,8 @@ static void egress_on_upstream(int fd, void *d)
 }
 static void egress_begin_tunnel(EgressConn *c)
 {
+ if (egress_host_is_seam(c->srv, c->host))
+  c->exempt = 1;
  getaddrinfo(c->host, 0, 0, 0);
 }
 static void *egress_resolve_thread(void *a)
@@ -143,6 +151,7 @@ selftest() {
   fixture "$FIX"; printf 'static void y(void) { getaddrinfo(0, 0, 0, 0); }\n' >> "$FIX/we_ai_egress.c"; expect "a lookup elsewhere" E2
   fixture "$FIX"; printf 'static void z(void) { egress_connect_next(0); }\n' >> "$FIX/we_ai_egress.c"; expect "a connect from elsewhere" E3
   fixture "$FIX"; printf 'static void w(void) { usleep(5); }\n' >> "$FIX/we_ai_egress.c"; expect "a sleep" E4
+  fixture "$FIX"; printf 'static void v(EgressConn *c) { c->exempt = 1; }\n' >> "$FIX/we_ai_egress.c"; expect "an exemption with no guard" E6
   fixture "$FIX"; printf 'const char *h = "Proxy-Authorization";\n' > "$FIX/we_other.c"; expect "a second reader of the credential" E5
   fixture "$FIX"
   awk '/^ if \(!egress_addrs_public/ { skip = 2 } skip > 0 { skip--; next } { print }' "$FIX/we_ai_egress.c" > "$FIX/t.c" && mv "$FIX/t.c" "$FIX/we_ai_egress.c"

@@ -578,6 +578,13 @@ static void test_the_users_list_keeps_host_names_and_says_why_it_drops_the_rest(
  clean_row("::1", 0, "", "::1 (private address)");
  clean_row("fd00::1", 0, "", "fd00::1 (private address)");
  clean_row("8.8.8.8", 1, "8.8.8.8", "");
+ clean_row("127.1", 0, "", "127.1 (private address)");
+ clean_row("10.1", 0, "", "10.1 (private address)");
+ clean_row("0", 0, "", "0 (private address)");
+ clean_row("2130706433", 0, "", "2130706433 (private address)");
+ clean_row("0x7f000001", 0, "", "0x7f000001 (private address)");
+ clean_row("0177.0.0.1", 0, "", "0177.0.0.1 (private address)");
+ clean_row("localhost", 1, "localhost", "");
  clean_row("bad_name.test", 0, "", "bad_name.test (not a host name)");
  clean_row("-a.test,a-.test,a..test,.a.test", 0, "", "-a.test (not a host name)");
  clean_row("a b.test", 2, "a,b.test", "");

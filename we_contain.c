@@ -5675,7 +5675,7 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
   r->privs = "nonewprivs";
 #endif
  r->credentials = (p->engine == WPE_CONTAIN_ENGINE_NONE) ? "reachable(files)" : "inside(env)";
- if (p->endpoint == WPE_CONTAIN_ENDPOINT_OLLAMA)
+ if (contain_endpoint_of(p) == WPE_CONTAIN_ENDPOINT_OLLAMA)
   r->credentials = "none(local model)";
  if (contain_in_namespaces(p, &sys) && p->view == WPE_CONTAIN_VIEW_HOST) {
   contain_report_host_files(p, &sys, r);
