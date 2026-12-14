@@ -7,6 +7,7 @@ stand-in for the editor (tests/test_gui_owner.py run as a program) and read
 what it records, so they need no display and no built editor.
 """
 import os
+import re
 import shlex
 import sys
 
@@ -200,6 +201,12 @@ def test_a_session_that_left_something_does_not_hide_the_rows_own_failure(
                 raise AssertionError("the row's own failure")
         with pytest.raises(gui_owner.LeakedProcesses) as raised:
             owner.end_since(before)
-        assert owner_rows.LEAK_COMM in str(raised.value)
+        if gui_owner.IS_LINUX:
+            assert owner_rows.LEAK_COMM in str(raised.value)
+        else:
+            # A system with no prctl keeps the interpreter's name for the
+            # stand-in: the report still names the leaked process by its pid.
+            assert re.search(r"pid \d+ comm ", str(raised.value)), \
+                str(raised.value)
     finally:
         gui_owner.install(previous)

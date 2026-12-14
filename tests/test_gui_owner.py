@@ -59,7 +59,13 @@ pytestmark = pytest.mark.skipif(
 
 
 def _set_comm(name):
-    """Give this process the kernel command name the rows look for."""
+    """Give this process the kernel command name the rows look for, where the
+    system lets a process name itself (Linux's prctl).  A system with no such
+    call (macOS, the BSDs) keeps the interpreter's name: the stand-in goes on
+    and the rows that read the name ask gui_owner.IS_LINUX first, so the
+    stand-in never dies of a missing prctl before it writes its record."""
+    if not gui_owner.IS_LINUX:
+        return
     ctypes.CDLL(None).prctl(PR_SET_NAME, name.encode(), 0, 0, 0)
 
 
@@ -319,7 +325,6 @@ def _standin_env_names():
 RECORD_SHOWN = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "HOME",
                 "XWPE_BACKEND", "XDG_CONFIG_HOME", "TERM",
                 "XWPE_GDB_INTERFACE", "XWPE_KEYS", "TMPDIR", "XWPE_TEST_SEAMS")
-STAT_TTY_NR = 4         # field of /proc/<pid>/stat after the state: tty_nr
 WINCH_LINE = "winch"
 
 
@@ -335,13 +340,32 @@ def _stdio_size():
     return None
 
 
+CONTROLLING_TERMINAL = "/dev/tty"
+
+
+def _controlling_terminal_number():
+    """A number that is not 0 when this process has a controlling terminal and
+    0 when it has none, asked of the process itself with POSIX calls: opening
+    /dev/tty works only for a process that has one.  It is the device number
+    of that node (the same for every process), so a row compares it with 0
+    and with nothing else; /proc's tty_nr is Linux's and holds the terminal's
+    own number."""
+    try:
+        fd = os.open(CONTROLLING_TERMINAL, os.O_RDONLY | os.O_NOCTTY)
+    except OSError:
+        return 0
+    try:
+        return os.fstat(fd).st_rdev
+    finally:
+        os.close(fd)
+
+
 def _record_header(args):
     """The facts a recording stand-in writes about how it was started."""
-    fields = gui_owner._stat_fields(os.getpid())
     size = _stdio_size()
     lines = ["pid %d ppid %d sid %d pgid %d" % (os.getpid(), os.getppid(),
                                                 os.getsid(0), os.getpgid(0)),
-             "tty_nr %s" % fields[STAT_TTY_NR],
+             "tty_nr %d" % _controlling_terminal_number(),
              "stdin_tty %d" % os.isatty(0),
              "size %s" % ("none" if size is None else "%dx%d" % size),
              "argv %r" % (args,)]
