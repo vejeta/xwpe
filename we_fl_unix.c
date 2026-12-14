@@ -1152,7 +1152,7 @@ int WpeHandleFileManager(ECNT * cn)
         if(c == -1)
           c = WpeMngMouseInFileManager(f);
 #endif
-        if((c >= Alt1 && c <= Alt9) || (c >= 1024 && c <= 1049))
+        if(wpe_binding_window_number(c) != 0)
         {
           /* window changing, make the entry unhighlighted */
           e_schr_nchar_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, 0, b->xfd + 1,

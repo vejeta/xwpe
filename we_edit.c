@@ -63,14 +63,11 @@ typedef struct {
 #define E_PTY_F_KEYS    12
 /* A letter-ended key with a modifier carries this number: "ESC [ 1 ; 5 D". */
 #define E_PTY_LETTER_KEY_NUMBER 1
-/* keys.h: a shifted key's code is the plain code plus this. */
-#define WPE_KEY_SHIFT_OFFSET_CODE 512
-
 /* The cursor and editing keys, plain and with Shift or Ctrl.  Shift is the
-   plain code plus 512 (keys.h). */
+   plain code plus WPE_KEY_SHIFT_OFFSET (we_keycode.h). */
 #define E_PTY_CURSOR_ROWS(c, num, fin) \
  { (c), (num), (fin), E_PTY_MOD_NONE }, \
- { (c) + 512, (num), (fin), E_PTY_MOD_SHIFT }
+ { (c) + WPE_KEY_SHIFT_OFFSET, (num), (fin), E_PTY_MOD_SHIFT }
 static const EPtyKeySeq e_pty_cursor_keys[] = {
  E_PTY_CURSOR_ROWS(CUP,   0, 'A'), E_PTY_CURSOR_ROWS(CDO,  0, 'B'),
  E_PTY_CURSOR_ROWS(CRI,   0, 'C'), E_PTY_CURSOR_ROWS(CLE,  0, 'D'),
@@ -158,7 +155,7 @@ static int e_pty_function_key_bytes(int key, unsigned char *buf)
  {
   if (key == e_pty_f_plain[i])
    mod = E_PTY_MOD_NONE;
-  else if (key == e_pty_f_plain[i] + WPE_KEY_SHIFT_OFFSET_CODE)
+  else if (key == e_pty_f_plain[i] + WPE_KEY_SHIFT_OFFSET)
    mod = E_PTY_MOD_SHIFT;
   else if (key == e_pty_f_ctrl[i])
    mod = E_PTY_MOD_CTRL;
@@ -227,7 +224,7 @@ int e_pty_key_bytes(int key, unsigned char *buf)
   buf[0] = (unsigned char)key;       /* Ctrl-D is the byte that ends input */
   return 1;
  }
- if (key >= E_PTY_FIRST_TEXT_KEY && (key < E_PTY_TEXT_KEY_LIMIT || e_input_was_char))
+ if (wpe_code_is_text(key))
   return e_codepoint_to_utf8(key, buf);
  return e_pty_special_key_bytes(key, buf);
 }
@@ -253,23 +250,14 @@ void e_pty_send_key(int fd, int key)
   wpe_fd_write(fd, buf, (size_t)len, E_PTY_RUN_WHAT, E_PTY_RUN_ENDS);
 }
 
-/* Key codes below this are always text; from here up a key is text only when
-   the backend flagged it as a decoded character, because xwpe's own key codes
-   (Alt-letters, F-keys) live in the same numeric range as Unicode.  One bound
-   for the editor's character insertion and for the debugger's console. */
-#define E_KEY_TEXT_LIMIT 255
-/* The first key code that is a printable character, not a control key. */
-#define E_KEY_FIRST_PRINTABLE 32
-
 #ifdef DEBUGGER
 /** e_key_is_program_text - Is this key text the user typed for the program?
  *
  * While a debugged program runs, what the user types belongs to the program
  * but the editor's own keys (Alt-letter menus, F-keys, Ctrl-F2, ...) must
  * still reach the editor, so Debug > Quit and the other menus keep working.
- * Same rule as character insertion in the edit loop: a code below 255 is
- * text, a larger one only when the backend flagged it as a decoded
- * character (typed Unicode); otherwise it is an xwpe key code.
+ * The same rule as character insertion in the edit loop: a typed character
+ * is text, an editor key lies in the key space and is not.
  *
  * @c: key as returned by the backend reader.
  * Return: non-zero for Enter, Backspace and typed characters.
@@ -278,9 +266,7 @@ static int e_key_is_program_text(int c)
 {
  if (c == WPE_CR || c == WPE_DC)
   return 1;
- if (c < E_KEY_FIRST_PRINTABLE)
-  return 0;
- return (c < E_KEY_TEXT_LIMIT || e_input_was_char);
+ return wpe_code_is_text(c);
 }
 
 static int e_debug_console_input(int c, FENSTER *f)
@@ -295,28 +281,6 @@ static int e_debug_console_input(int c, FENSTER *f)
  return 0;
 }
 #endif
-
-/* "The last getch returned a decoded text character" -- see edit.h.  Defined
-   here because we_edit.c is always compiled (the backend that read the key sets
-   it); character insertion below reads it to admit typed Unicode >= 256 that
-   would otherwise look like an xwpe key code. */
-int e_input_was_char = 0;
-
-/**
- * e_key_is_display_notice - Is this code a display's own notice, not a key?
- * @c: what the key reader returned; @notice: the notice to compare with.
- *
- * The editor's own codes share their numeric range with Unicode: U+07D2 is
- * WPE_RESIZE's 2002 and U+07D8 is WPE_TOP_CHANGED's 2008.  The reader that
- * returned the code also says whether it decoded a typed character, so a
- * letter the user typed is inserted and never swallowed as a notice he was
- * never given.
- * Return: non-zero when @c is that notice and not a character.
- */
-static int e_key_is_display_notice(int c, int notice)
-{
- return(c == notice && !e_input_was_char);
-}
 
 int e_del_a_ind();
 int e_tab_a_ind();
@@ -1613,12 +1577,10 @@ static int e_key_given_back(int *c)
   end = e_key_paste_back(WPE_PASTE_BACK_END);
   if (end)
   {
-   e_input_was_char = 0;
    *c = end;
    return(1);
   }
  }
- e_input_was_char = k.was_char;
  e_key_set_click(&k);
  if (k.pasted)
   e_key_paste_back(WPE_PASTE_BACK_PASTED);
@@ -1920,7 +1882,6 @@ static int e_paint_typed_take(WpeTypedKey *out)
  if (kind != WPE_TYPED_KEY && kind != WPE_TYPED_WHEEL)
   return(kind);
  out->key = key;
- out->was_char = e_input_was_char != 0;
  out->pasted = e_t_paste_decoding() != 0;
  e_key_note_click(out);
  return(kind);
@@ -2203,6 +2164,27 @@ static int e_key_other_job(FENSTER *f, int c)
 }
 
 /**
+ * e_key_inserts_text - Does this key put a character into the window's text?
+ * @f: the window whose typing mode decides; @c: the key.
+ *
+ * What the user gets: a letter he types is inserted as that letter, whatever
+ * its number; an editor key never is.  Tab inserts in a window that takes
+ * tabs, and a control key inserts as itself while the window is in the raw
+ * insertion mode (Ctrl-P).
+ * Return: non-zero when the edit loop inserts @c.
+ */
+static int e_key_inserts_text(FENSTER *f, int c)
+{
+ if (wpe_code_is_text(c))
+  return 1;
+ if (c == WPE_TAB && !(f->flg & 1))
+  return 1;
+ if (f->ins > 1 && f->ins != WPE_INS_READONLY)
+  return wpe_code_is_control(c);
+ return 0;
+}
+
+/**
  * e_key_edits_text - Recognize typing and the raw insertion and deletion keys,
  * so a closed window gives the user one explanation before any edit is tried.
  * @c: the key; @f: the window whose typing mode decides whether controls insert.
@@ -2210,10 +2192,7 @@ static int e_key_other_job(FENSTER *f, int c)
  */
 static int e_key_edits_text(int c, FENSTER *f)
 {
- int inserts_text = (c >= E_KEY_FIRST_PRINTABLE ||
-   (c == WPE_TAB && !(f->flg & 1)) ||
-   (f->ins > 1 && f->ins != WPE_INS_READONLY)) &&
-   (c < E_KEY_TEXT_LIMIT || e_input_was_char);
+ int inserts_text = e_key_inserts_text(f, c);
 
  return(inserts_text || c == WPE_DC || c == ENTF || c == WPE_CR ||
    c == WPE_TAB || e_key_is_delete_char_letter(c, f->ed->edopt));
@@ -2273,9 +2252,8 @@ int e_eingabe(ECNT *e)
    /* A build that ended while the editor waited for this key may have put
       another window on top.  The display says so with a code of its own and
       no physical key was consumed, so the loop simply goes round: its entry
-      check is then asked of the window the user now sees.  A typed U+07D8 is
-      that character and not this notice, so the reader's own answer decides. */
-   if (e_key_is_display_notice(c, WPE_TOP_CHANGED))
+      check is then asked of the window the user now sees. */
+   if (c == WPE_TOP_CHANGED)
    {
     if (e->mxedt >= 1)
      f = e->f[e->mxedt];
@@ -2305,9 +2283,8 @@ int e_eingabe(ECNT *e)
   wpe_ai_flash_clear(f);          /* any key clears a one-shot status-line flash */
 #endif
   /* A new size is the display's notice and not a key: the loop goes round and
-     lays the desk out again.  A typed U+07D2 is that character, so the
-     reader's own answer tells the two apart. */
-  if (e_key_is_display_notice(c, WPE_RESIZE))
+     lays the desk out again. */
+  if (c == WPE_RESIZE)
    continue;
   if (c == WPE_SCROLL_UP || c == WPE_SCROLL_DOWN)
   {
@@ -2354,13 +2331,9 @@ int e_eingabe(ECNT *e)
 #endif
   if (e_key_other_job(f, c)) goto weiter;
   if (e_key_edits_text(c, f) && wpe_window_refuses_edit(f)) continue;
-  /* xwpe's own key codes (Alt-<letter> 271..305, synthetics 2000..2006) share
-     the numeric range of real Unicode codepoints, so a value >= 255 is inserted
-     as text only when the backend flagged it as a decoded character; a key code
-     leaves e_input_was_char 0 and falls through to its handler below.  ASCII and
-     Latin-1 (< 255) are always text. */
-  if ((c >= E_KEY_FIRST_PRINTABLE || (c == WPE_TAB && !(f->flg & 1)) ||
-    (f->ins > 1 && f->ins != WPE_INS_READONLY)) && (c < E_KEY_TEXT_LIMIT || e_input_was_char))
+  /* A typed character is inserted as that character.  The editor's own key
+     codes lie above Unicode, so a key falls through to its handler below. */
+  if (e_key_inserts_text(f, c))
   {
    if (e_window_full(f, e_key_text_bytes(c))) continue;
    if (e_selection_takes_char(f, c))
@@ -5530,16 +5503,7 @@ int e_ins_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa, int ya,
 
 int e_codepoint_to_utf8(int cp, unsigned char *out)
 {
- if (cp < 0x80)
-  { out[0] = cp; return 1; }
- if (cp < 0x800)
-  { out[0] = 0xC0 | (cp >> 6); out[1] = 0x80 | (cp & 0x3F); return 2; }
- if (cp < 0x10000)
-  { out[0] = 0xE0 | (cp >> 12); out[1] = 0x80 | ((cp >> 6) & 0x3F);
-    out[2] = 0x80 | (cp & 0x3F); return 3; }
- out[0] = 0xF0 | (cp >> 18); out[1] = 0x80 | ((cp >> 12) & 0x3F);
- out[2] = 0x80 | ((cp >> 6) & 0x3F); out[3] = 0x80 | (cp & 0x3F);
- return 4;
+ return(wpe_codepoint_utf8(cp, out));
 }
 
 int e_utf8_visual_len(unsigned char *s, int bytes)

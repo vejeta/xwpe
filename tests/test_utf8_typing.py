@@ -4,14 +4,12 @@ test_utf8_border.py covers DISPLAY -- it opens files that already contain
 accented / Cyrillic / CJK / emoji text and checks the screen.  This covers the
 other half: characters TYPED (and pasted) at the keyboard.
 
-xwpe's own key codes share the numeric range of Unicode codepoints -- the
-Alt-<letter> codes are 271..305, the synthetics 2000..2006 -- so a typed
-character whose codepoint lands there cannot be told from a key by value alone.
-The backend that read the key now flags whether it decoded a character
-(e_input_was_char), and character insertion trusts that flag for codepoints
->= 255 instead of guessing from the value.  These type one character of each
-script -- including U+0130, whose codepoint (304) is exactly Alt-N's key code --
-and assert the bytes reached disk.
+xwpe's own key codes lie above Unicode (the Alt-<letter> keys were once the
+numbers 271..305 and the synthetic notices 2000..2006, the same as letters), so
+a typed character never has the number of a key and character insertion reads
+a code as text by its number alone.  These type one character of each script --
+including U+0130, whose codepoint (304) was exactly Alt-N's key number -- and
+assert the bytes reached disk.
 """
 import pytest
 from wpe_driver import WpeSession

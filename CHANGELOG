@@ -38,6 +38,16 @@ Bugs fixed in 1.6.x:
   installed the engine runs as before and the report says so.  The engine still
   sees your files, so the header stays `contained (partial)`.  Rows:
   tests/test_ai_contain_egress.py, tests/test_ai_egress_fuzz.c.
+* Typing ь, э, ю, я or ё, and other letters whose numbers matched the
+  editor's own keys, now inserts them.  They used to run a command (я was
+  Ctrl-D, ѩ was Esc) in the text, in Find and the other dialog fields, in the
+  command palette, in the assistant's input, in a program run from the editor
+  and in a letter typed in a number field.  The editor's keys are numbered
+  above every character now, so no letter can have a key's number.  A
+  malformed UTF-8 spelling (an overlong Esc, a number past Unicode) is one
+  replacement character and never a key, a resize arriving in the middle of
+  a letter is applied, and Alt with a letter beyond ASCII is one unused key
+  instead of half a letter in the text.
 * Opening a project that has BREAKPOINTS or WATCHES while the debugger is
   still answering a stop no longer reads past the end of the watch list
   (a crash under a sanitizer), no longer leaves gdb with breakpoints the

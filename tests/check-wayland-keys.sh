@@ -181,7 +181,7 @@ OWNER_OK='static void wlkeys_refuse(void)
 {
  n_refused++;
 }
-void wpe_wlkeys_add(int code, int is_char)
+void wpe_wlkeys_add(int code)
 {
  if (code == 0)
   return;
@@ -205,10 +205,10 @@ canary we_wayland.c 'static int f(void) { return WpeWl
 canary we_wayland.c 'static void f(void) { key_char_q[0] = 1; key_tail++; }' ' r1 f key_char_q' || blind=1
 canary c.c 'static void f(void) { wlkeys_grow(); }' ' r1 f wlkeys_grow' || blind=1
 # rule 2: an add from a function that does not decode a key
-canary we_wayland.c 'static void other(void) { wpe_wlkeys_add(1, 0); }' ' r2 other wpe_wlkeys_add' || blind=1
+canary we_wayland.c 'static void other(void) { wpe_wlkeys_add(1); }' ' r2 other wpe_wlkeys_add' || blind=1
 canary c.c 'int (*g)(void) = wpe_wlkeys_add;' ' r2 - wpe_wlkeys_add' || blind=1
 # rule 3: the owner's add and its one refusal
-canary we_wlkeys.c 'void wpe_wlkeys_add(int code, int is_char)
+canary we_wlkeys.c 'void wpe_wlkeys_add(int code)
 {
  if (code == 0)
   return;
@@ -224,7 +224,7 @@ static void wlkeys_refuse(void)
 {
  n_refused++;
 }' ' r3 wpe_wlkeys_add 3-returns' || blind=1
-canary we_wlkeys.c 'void wpe_wlkeys_add(int code, int is_char)
+canary we_wlkeys.c 'void wpe_wlkeys_add(int code)
 {
  if (code == 0)
   return;
@@ -236,7 +236,7 @@ static void wlkeys_refuse(void)
 {
  n_refused++;
 }' ' r3 wpe_wlkeys_add 2-calls-of-wlkeys_refuse' || blind=1
-canary we_wlkeys.c 'void wpe_wlkeys_add(int code, int is_char)
+canary we_wlkeys.c 'void wpe_wlkeys_add(int code)
 {
  if (code == 0)
   return;
@@ -246,7 +246,7 @@ static void wlkeys_refuse(void)
 {
  n_refused++;
 }' ' r3 wpe_wlkeys_add n_refused-outside-the-refusal' || blind=1
-canary we_wlkeys.c 'void wpe_wlkeys_add(int code, int is_char)
+canary we_wlkeys.c 'void wpe_wlkeys_add(int code)
 {
  if (code == 0)
   return;
@@ -255,7 +255,7 @@ static void wlkeys_refuse(void)
 {
  n_refused++;
 }' ' r3 wpe_wlkeys_add 0-calls-of-wlkeys_refuse' || blind=1
-canary we_wlkeys.c 'void wpe_wlkeys_add(int code, int is_char)
+canary we_wlkeys.c 'void wpe_wlkeys_add(int code)
 {
  if (code == 0)
   return;
@@ -270,7 +270,7 @@ static void wlkeys_refuse_again(void)
  wlkeys_refuse();
 }' ' r3 wlkeys_refuse 3-names-wanted-2' || blind=1
 # rule 4: a reader outside the reader's faces
-canary we_wayland.c 'static int other(void) { return wpe_wlkeys_next(0); }' ' r4 other wpe_wlkeys_next' || blind=1
+canary we_wayland.c 'static int other(void) { return wpe_wlkeys_next(); }' ' r4 other wpe_wlkeys_next' || blind=1
 canary we_wayland.c 'static int other(void) { return wpe_wlkeys_take(is_it,
    &want); }' ' r4 other wpe_wlkeys_take' || blind=1
 # rule 5: a test entry called from the editor, on one line and split
@@ -285,7 +285,7 @@ static void f(void) { }' ' r6 - ##' || blind=1
 canary c.c '#define PICK(x) x##keys_next
 static void f(void) { }' ' r6 - ##' || blind=1
 # a macro alias of a reader is named like the reader
-canary we_wayland.c '#define TAKE() wpe_wlkeys_next(0)
+canary we_wayland.c '#define TAKE() wpe_wlkeys_next()
 static void f(void) { }' ' r4 - wpe_wlkeys_next' || blind=1
 # clean uses: nothing named
 canary we_wlkeys.c "$OWNER_OK" none || blind=1
@@ -295,12 +295,12 @@ void wpe_wlkeys_refuse_growths_from_for_test(int nth);
 canary c.c '#define JOIN(a, b) a##b
 #include "we_wlkeys.h"
 static void f(void) { }' none || blind=1
-canary we_wayland.c 'static void kbd_key(void) { wpe_wlkeys_add(1, 0); }
-static void wl_repeat_fire(int fd, void *data) { wpe_wlkeys_add(2, 0); }
-static int e_w_getch(void) { return wpe_wlkeys_next(0); }
-static int e_w_take_next(int *key) { return wpe_wlkeys_next(key); }
+canary we_wayland.c 'static void kbd_key(void) { wpe_wlkeys_add(1); }
+static void wl_repeat_fire(int fd, void *data) { wpe_wlkeys_add(2); }
+static int e_w_getch(void) { return wpe_wlkeys_next(); }
+static int e_w_take_next(int *key) { return wpe_wlkeys_next(); }
 static int wl_key_take(int w) { return wpe_wlkeys_take(is_it, &w); }' none || blind=1
-canary c.c 'void f(void) { /* key_head wlkeys_grow wpe_wlkeys_add(1, 0) */ }' none || blind=1
+canary c.c 'void f(void) { /* key_head wlkeys_grow wpe_wlkeys_add(1) */ }' none || blind=1
 canary c.c 'void f(void) { trace("key_head wlkeys_grow wpe_wlkeys_next"); }' none || blind=1
 canary c.c 'void f(void) { int my_key_head = 0; my_key_q(); wpe_wlkeys_waiting(); wpe_wlkeys_drop_all(); }' none || blind=1
 canary c.c 'void f(void) { monkey_tail = 1; }' none || blind=1

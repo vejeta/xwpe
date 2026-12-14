@@ -23,6 +23,9 @@
 
 static int fails;
 
+/* Alt-Shift-A is window 10; Alt-1 to Alt-9 are windows 1 to 9. */
+#define FIRST_LETTER_WINDOW 10
+
 static void fail(const char *what, int code, const char *got, const char *want)
 {
 	if (fails < 60)
@@ -41,8 +44,9 @@ static const char *oracle_window(int c, int cua)
 		snprintf(buf, sizeof buf, "e_switch_window(%d)", c - Alt1 + 1);
 		return buf;
 	}
-	if (c >= 1024 && c <= 1049) {
-		snprintf(buf, sizeof buf, "e_switch_window(%d)", c - 1014);
+	if (c >= WPE_ALT_SHIFT_FIRST && c <= WPE_ALT_SHIFT_LAST) {
+		snprintf(buf, sizeof buf, "e_switch_window(%d)",
+		         c - WPE_ALT_SHIFT_FIRST + FIRST_LETTER_WINDOW);
 		return buf;
 	}
 	switch (c) {
@@ -680,6 +684,17 @@ static void same(const char *what, int c, const char *got, const char *want)
 
 #define CODE_LOW (-2)
 #define CODE_HIGH 2100
+/* The numbers every key had before the key space: the dispatchers are
+   compared over them as plain numbers (where a typed letter lives, so no row
+   may bind one) and again as keys (where each constant lives). */
+#define CODE_END WPE_KEY(CODE_HIGH)
+
+static int next_code(int c)
+{
+	if (c == CODE_HIGH - 1)
+		return WPE_KEY(0);
+	return c + 1;
+}
 
 static void test_dispatch(void)
 {
@@ -695,32 +710,32 @@ static void test_dispatch(void)
 			continue;
 		for (prog = 0; prog <= 1; prog++) {
 			snprintf(what, sizeof what, "editor style %d prog %d", style, prog);
-			for (c = CODE_LOW; c < CODE_HIGH; c++)
+			for (c = CODE_LOW; c != CODE_END; c = next_code(c))
 				same(what, c, table_editor(c, style, prog),
 				     oracle_editor(c, 0, prog));
 		}
 		snprintf(what, sizeof what, "Ctrl-K style %d", style);
-		for (c = CODE_LOW; c < CODE_HIGH; c++)
+		for (c = CODE_LOW; c != CODE_END; c = next_code(c))
 			same(what, c, table_ctrl_k(c, style), oracle_ctrl_k(c));
 		snprintf(what, sizeof what, "Ctrl-O style %d", style);
-		for (c = CODE_LOW; c < CODE_HIGH; c++)
+		for (c = CODE_LOW; c != CODE_END; c = next_code(c))
 			same(what, c, table_ctrl_o(c, style), oracle_ctrl_o(c));
 		snprintf(what, sizeof what, "Ctrl-G style %d", style);
-		for (c = CODE_LOW; c < CODE_HIGH; c++)
+		for (c = CODE_LOW; c != CODE_END; c = next_code(c))
 			same(what, c, table_ctrl_g(c, style), oracle_ctrl_g(c));
 		snprintf(what, sizeof what, "Alt-Q style %d", style);
-		for (c = CODE_LOW; c < CODE_HIGH; c++)
+		for (c = CODE_LOW; c != CODE_END; c = next_code(c))
 			same(what, c, table_prefix_q(c, style), oracle_prefix_q(c));
 		snprintf(what, sizeof what, "Alt-G style %d", style);
-		for (c = CODE_LOW; c < CODE_HIGH; c++)
+		for (c = CODE_LOW; c != CODE_END; c = next_code(c))
 			same(what, c, table_prefix_ai(c, style), oracle_prefix_ai(c));
 		snprintf(what, sizeof what, "Watches style %d", style);
-		for (c = CODE_LOW; c < CODE_HIGH; c++)
+		for (c = CODE_LOW; c != CODE_END; c = next_code(c))
 			same(what, c, table_watches(c, style), oracle_watches(c));
 		snprintf(what, sizeof what, "help style %d", style);
-		for (c = CODE_LOW; c < CODE_HIGH; c++)
+		for (c = CODE_LOW; c != CODE_END; c = next_code(c))
 			same(what, c, table_help(c, style), oracle_help(c));
-		for (c = CODE_LOW; c < CODE_HIGH; c++) {
+		for (c = CODE_LOW; c != CODE_END; c = next_code(c)) {
 			int list = wpe_binding_action(c, style, WPE_CTX_LIST) == WPE_ACT_CLOSE_LIST;
 			int move = wpe_binding_action(c, style, WPE_CTX_DIALOG_MOVE) == WPE_ACT_SIZE_MOVE;
 

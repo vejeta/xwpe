@@ -1995,3 +1995,39 @@ dialog field pastes the system selection, as Alt does alone.  The reason: the
 two readers disagreed with each other and with the Wayland reader, and a
 modifier you hold must not be ignored.
 @end table
+
+@section Typed letters and the editor's keys
+
+@table @asis
+@item A letter whose number was a key's number
+@cindex typed letters, numbers of keys
+Kruse's 1.4.2 and Payne's 1.5.30a gave every key a number
+(@file{keys.h}) and told a typed character from a key by whether the number
+was below 255.  When 1.6.0 began to read UTF-8, the numbers of the keys were
+the numbers of letters of other alphabets: the Ctrl and Shift chords were
+the Cyrillic letters @samp{ь} to @samp{ѹ}, the wheel and the paste markers
+were letters of the N'Ko script.  Typing @samp{я} ran Ctrl-D and @samp{ѩ}
+ran Esc, in the text, in a dialog field, in the command palette and in the
+assistant's input.  Now the keys are numbered above every character
+(@file{we_keycode.h}), so a typed letter is always inserted as that letter.
+The numbers the reference chapters print for the keys do not change.
+
+@item A malformed character, a stray byte and Alt with a letter beyond ASCII
+A terminal in 1.5.30a took any byte above 0x7f as a Latin-1 character, and
+the first 1.6 releases took a two-byte spelling of Esc (@samp{C0 9B}) as Esc
+and a terminal's resize in the middle of a character as part of it.  Now a
+spelling that is not the shortest for its character, a number past the last
+character, and a surrogate each give one replacement character
+(@samp{U+FFFD}) and never a key; a byte 0xFF is dropped; a resize that
+arrives between the bytes of a character is applied; and Alt with a letter
+beyond ASCII (@samp{ESC} and its two bytes) is one key the editor has no use
+for, where it typed half the letter.  On an X display in a locale that is not
+UTF-8, a key that gives the byte 0xFF (@samp{ÿ} in Latin-1) now types that
+letter, as every other Latin-1 letter did.  The reason: a malformed spelling
+must not run a command, and a letter must not be lost or half typed.
+
+@item A letter typed in a number field
+A letter in a number field (Tabstops, Max. Columns, Go to Line) used to end
+the field when its number was a key's; it is now dropped like every other
+letter, and the field keeps its focus.
+@end table

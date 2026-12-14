@@ -652,15 +652,11 @@ static const struct wl_registry_listener registry_listener = {
   Keyboard (wl_keyboard + xkbcommon)
 \* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
-/* Set by keysym_to_xwpe for the code it just produced: 1 when it decoded a
-   character (a Unicode codepoint), 0 for a key code.  Captured into the key
-   queue (we_wlkeys.c) when the key is added so e_w_getch can restore
-   e_input_was_char when the code is later taken -- the code alone cannot say,
-   since xwpe key codes overlap the Unicode range.  A key is decoded when the
-   compositor delivers it, not when it is read: the xkb state moves with every
-   modifier event and libwayland keeps no raw event to look at later, which
-   X11 does not need (Xlib keeps the event). */
-static int g_wl_last_was_char = 0;
+/* A key is decoded when the compositor delivers it, not when it is read: the
+   xkb state moves with every modifier event and libwayland keeps no raw
+   event to look at later, which X11 does not need (Xlib keeps the event).
+   The code put in the key queue (we_wlkeys.c) says by its number whether it
+   is a character or a key. */
 
 /* The keysym and modifiers of the last key the compositor delivered, for the
    key-codes view. */
@@ -715,17 +711,17 @@ static int wl_fold_key(int code)
 
 /**
  * wl_key_is_wanted - Whether a queued key is the one a loop asked for.
- * @code: @is_char: the queued key.
+ * @code: the queued key.
  * @arg: points to the wanted key code (an int).
  *
  * The queue holds what the decoder gave (Ctrl+[ is a code of its own); the
  * key the user asked for is the one the editor reads after the fold.
  */
-static int wl_key_is_wanted(int code, int is_char, void *arg)
+static int wl_key_is_wanted(int code, void *arg)
 {
  int want = *(int *)arg;
 
- return !is_char && wl_fold_key(code) == want;
+ return wl_fold_key(code) == want;
 }
 
 static int wl_key_take(int want)
@@ -822,8 +818,6 @@ int keysym_to_xwpe(xkb_keysym_t sym, const char *utf8, int u8len,
  unsigned mods = wl_mods(ctrl, shift, alt);
  int c;
 
- g_wl_last_was_char = 0;             /* a key code unless the decoder says otherwise */
-
  /* A chord with Ctrl or Alt is decided by the key's place on the keyboard
     (chord_cp: the physical key's Latin letter, from wl_chord_codepoint), by
     the chord key owner, so Ctrl-Shift-P and Alt-Shift-S are the same codes
@@ -861,10 +855,7 @@ int keysym_to_xwpe(xkb_keysym_t sym, const char *utf8, int u8len,
  {
   int cp = e_utf8_to_codepoint((unsigned char *)utf8, u8len);
   if (cp > 0)
-  {
-   g_wl_last_was_char = 1;           /* a decoded character, not a key code */
-   return cp;
-  }
+   return wpe_text_code(cp);
  }
  return 0;
 }
@@ -887,7 +878,6 @@ static void wl_active_mods(int *ctrl, int *shift, int *alt)
    release (or a different key, or losing focus) disarms it. */
 static int g_repeat_fd    = -1;
 static int g_repeat_code  = 0;      /* xwpe key code currently repeating         */
-static int g_repeat_was_char = 0;   /* is that repeating code a decoded character */
 static int g_repeat_rate  = 25;     /* keys/second (0 = repeat disabled)         */
 static int g_repeat_delay = 600;    /* ms before the first repeat                */
 
@@ -906,7 +896,6 @@ static void wl_repeat_arm(int xwc)
  if (g_repeat_fd < 0 || g_repeat_rate <= 0)
   return;
  g_repeat_code = xwc;
- g_repeat_was_char = g_wl_last_was_char;   /* still valid from this key's decode */
  its.it_value.tv_sec     = g_repeat_delay / 1000;
  its.it_value.tv_nsec    = (long)(g_repeat_delay % 1000) * 1000000L;
  its.it_interval.tv_sec  = 0;
@@ -926,7 +915,7 @@ static void wl_repeat_fire(int fd, void *data)
     events), and after a stall the timer's backlog added all at once would
     outlast the release the compositor sent in the same burst: the cursor
     would run on after the user let go. */
- wpe_wlkeys_add(g_repeat_code, g_repeat_was_char);
+ wpe_wlkeys_add(g_repeat_code);
 }
 
 /* How many keymaps the compositor has sent this run, for the trace. */
@@ -1004,7 +993,7 @@ static void kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
                            wl_chord_codepoint(code));
   WPE_TRACE("wayland", "kbd_key sym=0x%x u8len=%d ctrl=%d shift=%d alt=%d -> %d\n",
             (unsigned)sym, u8len, ctrl, shift, alt, xwc);
-  wpe_wlkeys_add(xwc, g_wl_last_was_char);
+  wpe_wlkeys_add(xwc);
   /* Hold-to-repeat: arm for keys xkb marks repeatable (arrows, letters, ...),
      never for modifiers/locks.  A new repeatable key replaces the previous. */
   if (xwc && WpeWl.xkb_keymap && xkb_keymap_key_repeats(WpeWl.xkb_keymap, code))
@@ -2147,19 +2136,16 @@ static int e_w_refresh(void)
  */
 static int e_w_take_next(int *key)
 {
- int is_char = 0;
  int code = 0;
  WlPtrEvent pointer;
 
  if (!wl_ptr_fifo_due())           /* a click made before a key is read before it */
-  code = wpe_wlkeys_next(&is_char);
+  code = wpe_wlkeys_next();
  if (code != 0)
  {
-  e_input_was_char = is_char;
   *key = code;
   return WPE_TYPED_KEY;
  }
- e_input_was_char = 0;
  if (!wl_ptr_fifo_pop(&pointer))
   return WPE_TYPED_NONE;
  code = pointer.code;
@@ -2400,20 +2386,15 @@ static int e_w_getch(void)
      the loops that read no keys (a run, a drag); it too is never called
      inside a paint or a callback (wpe_paint_loop_resized). */
   if (wl_take_pending_size())
-  {
-   e_input_was_char = 0;
    return WPE_RESIZE;
-  }
 
   wl_tell_refused_keys();
 
   if (!wl_ptr_fifo_due())          /* a click made before a key is read before it */
   {
-   int is_char = 0;
-   code = wpe_wlkeys_next(&is_char);
+   code = wpe_wlkeys_next();
    if (code != 0)
    {
-    e_input_was_char = is_char;     /* character vs key code, decided at decode */
     g_wl_keys_seen++;
     return code;
    }
@@ -2422,7 +2403,6 @@ static int e_w_getch(void)
   if (wl_ptr_fifo_pop(&pointer))   /* a button press (-bit) or wheel step */
   {
    code = pointer.code;
-   e_input_was_char = 0;          /* a mouse event is never a typed character */
    if (g_wl_mousetest)             /* headless mouse-path verification */
    {
     fprintf(stderr, "WL_MOUSE code=%d cell=%d,%d mods=%d\n",
@@ -2450,10 +2430,7 @@ static int e_w_getch(void)
      editor's own loops, at depth 0, are told. */
   notice = wpe_paint_wait_notice(&wait_mark);
   if (notice)
-  {
-   e_input_was_char = 0;
    return notice;
-  }
  }
 }
 
@@ -2750,7 +2727,7 @@ static void wl_keytest(void)
    { 's', 1,0,0, CtrlS,                "Ctrl+S"           },
    { 'p', 1,1,0, CtrlP,                "Ctrl+Shift+P is Ctrl+P" },
    { 'h', 1,0,0, CtrlH,                "Ctrl+H is Backspace" },
-   { 's', 0,1,1, 1024 + 'S' - 'A',     "Alt+Shift+S"      },
+   { 's', 0,1,1, WPE_ALT_SHIFT_FIRST + 'S' - 'A', "Alt+Shift+S"      },
    { 'x', 0,0,1, AltX,                 "Alt+X"            },
    { '\\', 1,0,0, WPE_CTRL_BACKSLASH,  "Ctrl+\\ is not Shift+Tab" }
   };
@@ -2771,17 +2748,21 @@ static void wl_keytest(void)
   }
  }
 
- /* Typed multibyte characters: the codepoint must come back AND be flagged as a
-    character (g_wl_last_was_char), so insertion admits it even when it equals an
-    xwpe key code by value (U+0130 == 304 == Alt-N).  A key code leaves the flag
-    0.  This is the Wayland peer of the ncurses/X11 typing tests, which the GUI
-    harness cannot reach: xdotool's remapped Unicode keysyms do not survive
-    weston's own xkb keymap (they arrive as sym 0 / u8len 0). */
+ /* Typed multibyte characters: the codepoint must come back as text, which
+    its number says (wpe_code_is_text), even when it once equalled an xwpe key
+    code by value (U+0130 was 304, Alt-N; U+044F was 1103, Ctrl-Shift-D).  A
+    key code is in the key space.  This is the Wayland peer of the
+    ncurses/X11 typing tests, which the GUI harness cannot reach: xdotool's
+    remapped Unicode keysyms do not survive weston's own xkb keymap (they
+    arrive as sym 0 / u8len 0). */
  {
   static const struct { const char *u8; int len, want; const char *name; } cc[] = {
    { "\xc4\x81",     2, 0x0101, "a-macron U+0101"       },
    { "\xc4\xb0",     2, 0x0130, "I-dot U+0130 (=Alt-N)" },
    { "\xd0\xb4",     2, 0x0434, "Cyrillic-de U+0434"    },
+   { "\xd1\x8f",     2, 0x044F, "Cyrillic-ya U+044F"    },
+   { "\xd1\xa9",     2, 0x0469, "Cyrillic-yat U+0469"   },
+   { "\xdf\x92",     2, 0x07D2, "Nko U+07D2 (=resize)"  },
    { "\xe6\x97\xa5", 3, 0x65E5, "CJK U+65E5"            }
   };
   int m = (int)(sizeof cc / sizeof cc[0]), k;
@@ -2790,17 +2771,17 @@ static void wl_keytest(void)
   for (k = 0; k < m; k++)
   {
    got = keysym_to_xwpe(0, cc[k].u8, cc[k].len, 0, 0, 0, 0);
-   int ok = (got == cc[k].want && g_wl_last_was_char == 1);
+   int ok = (got == cc[k].want && wpe_code_is_text(got));
    if (!ok) fails++;
-   fprintf(stderr, "  %-22s want=%d/char got=%d/%d %s\n",
-           cc[k].name, cc[k].want, got, g_wl_last_was_char, ok ? "OK" : "FAIL");
+   fprintf(stderr, "  %-22s want=%d/text got=%d %s\n",
+           cc[k].name, cc[k].want, got, ok ? "OK" : "FAIL");
   }
   got = keysym_to_xwpe(XKB_KEY_n, "n", 1, 0, 0, 1, 0);   /* Alt+n: a key code */
   {
-   int ok = (g_wl_last_was_char == 0);
+   int ok = wpe_code_is_key(got);
    if (!ok) fails++;
-   fprintf(stderr, "  %-22s got=%d char=%d %s\n",
-           "Alt+n is not a char", got, g_wl_last_was_char, ok ? "OK" : "FAIL");
+   fprintf(stderr, "  %-22s got=%d %s\n",
+           "Alt+n is not a char", wpe_key_number(got), ok ? "OK" : "FAIL");
   }
  }
 

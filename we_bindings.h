@@ -360,6 +360,18 @@ int wpe_binding_first_code(WpeAction action, int style, int context);
 int wpe_binding_window_number(int code);
 
 /**
+ * wpe_window_switch_code - The key that brings window number @n up.
+ * @n: the window's number on the desk, 1 and up.
+ *
+ * What the user gets: a click on a window behind a list or the file manager
+ * raises it exactly as pressing its own number key does.  The inverse of
+ * wpe_binding_window_number: Alt-1 to Alt-9 for windows 1 to 9, Alt-Shift-A
+ * onward for the windows after them.
+ * Return: the code, in the key space.
+ */
+int wpe_window_switch_code(int n);
+
+/**
  * wpe_binding_fold - The code every reader of keys should see.
  * @code: what the display gave; @style, @context: where it is read.
  *

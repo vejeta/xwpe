@@ -36438,7 +36438,8 @@ int e_lsp_ui_key(FENSTER *f)
 {
  int c = wpe_paint_letter_getch();
 
- e_lsp_ui_trace("e_lsp_ui_key c=%d '%c'", c, (c >= 32 && c < 127) ? c : '?');
+ e_lsp_ui_trace("e_lsp_ui_key c=%d '%c'", wpe_key_number(c),
+                (c >= 32 && c < 127) ? c : '?');
  return(e_lsp_ui_dispatch(f, c));
 }
 
