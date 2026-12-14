@@ -13,6 +13,7 @@ own on the machine's loopback (see test_ai_contain_egress.py); the proxy's test
 seam sends the one listed name to that listener, so nothing leaves the machine.
 """
 import os
+import socket
 import sys
 import tempfile
 import textwrap
@@ -272,6 +273,88 @@ LIST_ENGINE = textwrap.dedent('''\
     emit({"type": "system", "subtype": "init", "session_id": "m"})
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "listed"})
 ''')
+
+
+PROBE_ENGINE = textwrap.dedent('''\
+    import json, os, sys
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    sys.stdin.readline()
+    home = os.environ["HOME"]
+    with open(os.path.join(home, "probe.txt"), "w") as out:
+        for path in open(os.path.join(home, "targets.txt")).read().split():
+            out.write("%s\\t%s\\n" % (path, "present" if os.path.exists(path) else "absent"))
+    emit({"type": "system", "subtype": "init", "session_id": "m"})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "probed"})
+''')
+
+
+def _what_the_engine_sees(tmp_path, command_paths, targets, env_more=None):
+    """Run a hosted command whose line names @command_paths; it reports, for each of @targets,
+    whether the path exists in its view.  Returns {path: "present" | "absent"}."""
+    home = tmp_path / "home"
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    home.mkdir()
+    (home / "targets.txt").write_text("\n".join(targets) + "\n")
+    engine = tmp_path / "probe_engine.py"
+    engine.write_text(PROBE_ENGINE)
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "HOME": str(home),
+           "XWPE_AI_HOST_CMD": "%s %s %s" % (sys.executable, engine, " ".join(command_paths))}
+    env.update(env_more or {})
+    with WpeSession(str(ws), SEED, env_extra=env) as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("probe"); s.key("\r", delay=1.0)
+        done = wait_until(s, lambda: (home / "probe.txt").exists(), NET_WAIT_S, what="the engine's probe")
+        s._drain(0.5)
+    assert done, "the engine never ran"
+    return dict(line.split("\t") for line in (home / "probe.txt").read_text().splitlines())
+
+
+def _a_socket_in(folder):
+    """A listening AF_UNIX socket named `s` in @folder; the socket, which keeps it open."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.bind(os.path.join(folder, "s"))
+    sock.listen(1)
+    return sock
+
+
+# @scenario SC-ai-contain-p4c-below-only
+@requires("enable-ai-agent-host")
+def test_a_file_directly_in_tmp_or_var_tmp_does_not_show_the_whole_folder(tmp_path):
+    """A command that names a file directly in /tmp or /var/tmp must not make that folder visible:
+    only a folder strictly below them is shown again.  A socket a sibling folder holds stays absent."""
+    socks = []
+    try:
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as var_sibling, \
+                tempfile.TemporaryDirectory(dir="/tmp") as tmp_sibling, \
+                tempfile.NamedTemporaryFile(dir="/var/tmp") as var_file, \
+                tempfile.NamedTemporaryFile(dir="/tmp") as tmp_file:
+            socks = [_a_socket_in(var_sibling), _a_socket_in(tmp_sibling)]
+            targets = [os.path.join(var_sibling, "s"), os.path.join(tmp_sibling, "s")]
+            seen = _what_the_engine_sees(tmp_path, [var_file.name, tmp_file.name], targets)
+    finally:
+        for sock in socks:
+            sock.close()
+    for path in targets:
+        assert seen.get(path) == "absent", "%s was visible: naming a file in its parent showed the whole folder: %s" % (path, seen)
+
+
+# @scenario SC-ai-contain-p4c-runtime-parent
+@requires("enable-ai-agent-host")
+def test_a_command_that_names_the_parent_of_the_runtime_folder_does_not_see_beside_it(tmp_path):
+    """The folder that holds XDG_RUNTIME_DIR is never shown, so nothing beside the runtime folder
+    shows either."""
+    runtime = gui_owner.current().make_runtime_dir()
+    parent = os.path.dirname(runtime)
+    marker = os.path.join(parent, "beside-the-runtime-folder")
+    open(marker, "w").close()
+    try:
+        seen = _what_the_engine_sees(tmp_path, [parent], [marker], {"XDG_RUNTIME_DIR": runtime})
+    finally:
+        os.unlink(marker)
+    assert seen.get(marker) == "absent", "a file beside the runtime folder was visible: %s" % seen
 
 
 def _names_the_engine_lists(tmp_path, command_words, env_more):

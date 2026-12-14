@@ -1219,8 +1219,16 @@ project that leads out counts as outside) and judges where a path really lands:
   `~/.config/xwpe` and the state folder included) and the workspace are the
   only places they can write. `/run`, `/tmp` and `/var/tmp` are empty folders
   of their own (apart from a folder there that holds the engine's program or
-  is on its `PATH`, shown read-only), and your runtime folder is hidden, so the sockets of the
-  session bus, your user's systemd and an X server are not reachable. A socket
+  is on its `PATH`, shown read-only; for the hosted command of your own
+  (`AIHostCommand`) also every folder its command line names by an absolute
+  path, such as the folder of its script), and your runtime folder is hidden,
+  so the sockets of the session bus, your user's systemd and an X server are
+  not reachable. A folder shown that way is the whole folder, read-only, and
+  only when it lies strictly below `/run`, `/tmp` or `/var/tmp`: a file
+  directly in `/tmp` or `/var/tmp` is not shown, and neither is the folder. A
+  socket in a folder that is shown stays connectable (read-only does not stop
+  a connection). Your runtime folder is never shown, nor a folder that holds
+  it or lies in it, whatever the command line names. A socket
   inside your home folder (an ssh ControlMaster socket, say) stays reachable
   until the engines get views of their own. What they can reach is the
   *endpoint*: one port of your machine's loopback that the editor forwards to

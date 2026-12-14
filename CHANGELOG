@@ -33,7 +33,11 @@ Bugs fixed in 1.6.x:
   inside the sandbox.  /run, /tmp and /var/tmp are empty folders of its own
   and your runtime folder is hidden, so it cannot reach the session bus, your
   user's systemd or an X server; only your home folder and the workspace are
-  writable.  While the web switch is on the engine gets the open
+  writable.  A hosted command of your own also sees, read-only, every folder
+  its command line names by an absolute path when that folder lies strictly
+  below /run, /tmp or /var/tmp (a socket in it stays connectable; a file
+  directly in /tmp or /var/tmp shows nothing); your runtime folder, and the
+  folders that hold it, are never shown.  While the web switch is on the engine gets the open
   network instead (your machine and LAN stay blocked).  Where pasta is not
   installed the engine runs as before and the report says so.  The engine still
   sees your files, so the header stays `contained (partial)`.  Rows:

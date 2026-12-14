@@ -2607,6 +2607,49 @@ static void test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_r
 	wpe_contain_view_free(&v);
 }
 
+/** list_has - Does the list hold exactly @path? */
+static int list_has(const WpeContainList *l, const char *path)
+{
+	size_t i;
+
+	for (i = 0; i < l->n; i++)
+		if (strcmp(l->v[i], path) == 0)
+			return 1;
+	return 0;
+}
+
+/* @scenario SC-ai-contain-p4c-unit-runtime-masks */
+static void test_both_runtime_folders_are_masked_with_or_without_the_environment(void)
+{
+	WpeContainView v;
+	char system[64];
+	char *saved = getenv("XDG_RUNTIME_DIR") ? strdup(getenv("XDG_RUNTIME_DIR")) : NULL;
+	struct stat st;
+
+	snprintf(system, sizeof system, "/run/user/%lu", (unsigned long)getuid());
+	if (stat(system, &st) != 0 || !S_ISDIR(st.st_mode)) {
+		printf("note: no %s on this host, the system runtime folder row is skipped\n", system);
+		free(saved);
+		return;
+	}
+	unsetenv("XDG_RUNTIME_DIR");
+	a_view(&v, WPE_CONTAIN_NET_ENDPOINT, 1);
+	chk("the mask is made", wpe_contain_view_host_runtime(&v), 0);
+	chk_true("with no XDG_RUNTIME_DIR the system's runtime folder is masked", list_has(&v.mask_dirs, system));
+	wpe_contain_view_free(&v);
+	setenv("XDG_RUNTIME_DIR", "/usr/lib", 1);
+	a_view(&v, WPE_CONTAIN_NET_ENDPOINT, 1);
+	chk("the mask is made again", wpe_contain_view_host_runtime(&v), 0);
+	chk_true("with XDG_RUNTIME_DIR elsewhere both the named folder and the system's are masked",
+	         list_has(&v.mask_dirs, "/usr/lib") && list_has(&v.mask_dirs, system));
+	wpe_contain_view_free(&v);
+	if (saved)
+		setenv("XDG_RUNTIME_DIR", saved, 1);
+	else
+		unsetenv("XDG_RUNTIME_DIR");
+	free(saved);
+}
+
 /* @scenario SC-ai-contain-p4b-unit-files */
 static void test_an_engines_files_are_the_hosts_own_read_only_with_its_places_writable(void)
 {
@@ -5549,6 +5592,7 @@ int main(int argc, char **argv)
 	test_the_hash_record_judges_a_file_by_what_is_in_it();
 	test_the_open_network_runs_bwrap_inside_pasta_with_the_blackholes();
 	test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_route();
+	test_both_runtime_folders_are_masked_with_or_without_the_environment();
 	test_an_engines_files_are_the_hosts_own_read_only_with_its_places_writable();
 	test_the_engines_have_the_endpoint_and_the_web_gives_them_the_open_network();
 	test_the_report_names_the_egress_seams_that_are_set();

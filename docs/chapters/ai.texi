@@ -1400,9 +1400,16 @@ login is among them): the system is read-only, and your home folder (shell
 files, @file{~/.config/xwpe} and the state folder included) and the workspace
 are the only places they can write.  @file{/run}, @file{/tmp} and
 @file{/var/tmp} are empty folders of their own (apart from a folder there that
-holds the engine's program or is on its @env{PATH}, shown read-only), and your
+holds the engine's program or is on its @env{PATH}, shown read-only; for the
+hosted command of your own (@code{AIHostCommand}) also every folder its command
+line names by an absolute path, such as the folder of its script), and your
 runtime folder is hidden, so the sockets of the session bus, your user's systemd and an X server
-are not reachable.  A socket inside your home folder (an ssh ControlMaster
+are not reachable.  A folder shown that way is the whole folder, read-only, and
+only when it lies strictly below @file{/run}, @file{/tmp} or @file{/var/tmp}: a
+file directly in @file{/tmp} or @file{/var/tmp} is not shown, and neither is
+the folder.  A socket in a folder that is shown stays connectable, read-only
+does not stop a connection.  Your runtime folder is never shown, nor a folder
+that holds it or lies in it, whatever the command line names.  A socket inside your home folder (an ssh ControlMaster
 socket, say) stays reachable until the engines get views of their own.  What
 they can reach is
 the @emph{endpoint}: one port of your machine's loopback that the editor

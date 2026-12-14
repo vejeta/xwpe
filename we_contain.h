@@ -464,6 +464,9 @@ typedef struct WpeContainView {
 #define WPE_CONTAIN_LOCK_NS   1   /* the places as the command sees them inside the namespaces */
 #define WPE_CONTAIN_LOCK_HOST 2   /* the places on the host: there is no namespace (no bubblewrap) */
 void wpe_contain_view_free(WpeContainView *v);
+/* Add the user's runtime folders that exist (the one XDG_RUNTIME_DIR names and /run/user/<uid>) to
+   the view's masks, so an engine's view never shows the session bus.  Return: 0, or -1 out of memory. */
+int wpe_contain_view_host_runtime(WpeContainView *v);
 
 /* The vector that runs @program inside @v: NULL-terminated, each string
    malloc'd (free with wpe_contain_env_free).  The order is the one the masks

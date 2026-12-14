@@ -4003,7 +4003,7 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
 
 /**
  * contain_runtime_folder - One of the user's runtime folders, as a real path.
- * @which: CONTAIN_RUNTIME_*; @out, @n: receive it.
+ * @which: CONTAIN_RUNTIME_KIND_*; @out, @n: receive it.
  * Return: 1 when that folder exists, else 0.
  *
  * The one place the editor reads them from, for the mask that hides them and for the views that
@@ -4011,16 +4011,16 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
  * makes for the user, /run/user/<uid>, which a session that does not set the variable (an ssh
  * login, a service) or sets it elsewhere still has.
  */
-#define CONTAIN_RUNTIME_ENV    0
-#define CONTAIN_RUNTIME_SYSTEM 1
-#define CONTAIN_RUNTIME_KINDS  2
+#define CONTAIN_RUNTIME_KIND_ENV    0
+#define CONTAIN_RUNTIME_KIND_SYSTEM 1
+#define CONTAIN_RUNTIME_KINDS       2
 static int contain_runtime_folder(int which, char *out, size_t n)
 {
  const char *dir = NULL;
  char own[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
 
- if (which == CONTAIN_RUNTIME_ENV)
-  dir = getenv("XDG_RUNTIME_DIR");
+ if (which == CONTAIN_RUNTIME_KIND_ENV)
+  dir = getenv(CONTAIN_RUNTIME_ENV);
  else if (WPE_FMT_WHOLE(own, "/run/user/%lu", (unsigned long)getuid()) == WPE_FMT_OK)
   dir = own;
  if (!dir || dir[0] != '/' || !contain_is_folder(dir) || !realpath(dir, real))
@@ -4045,14 +4045,14 @@ static int contain_runtime_touches(const char *real)
 }
 
 /**
- * contain_view_host_runtime - Hide the user's runtime folder (XDG_RUNTIME_DIR) wherever it is.
+ * wpe_contain_view_host_runtime - Hide the user's runtime folders (XDG_RUNTIME_DIR and /run/user/<uid>) wherever they are.
  * @v: the view.  Return: 0, or -1 out of memory.
  *
  * The folder holds the session bus and the user's systemd socket; one a program of the engine
  * reached could start anything outside the sandbox.  The one under /run is emptied with /run; a
  * folder anywhere else is hidden last, as a mask, so a bind over it cannot show it again.
  */
-static int contain_view_host_runtime(WpeContainView *v)
+int wpe_contain_view_host_runtime(WpeContainView *v)
 {
  char real[WPE_PATH_SIZE];
  int k;
@@ -4081,7 +4081,7 @@ static int contain_view_host_files(WpeContainView *v, const WpeChildSpec *spec)
   return -1;
  if (wpe_user_home(home, sizeof home) == 0 && contain_list_add_existing(&v->rw, home))
   return -1;
- return contain_view_host_runtime(v);
+ return wpe_contain_view_host_runtime(v);
 }
 
 /**
@@ -4100,7 +4100,7 @@ static int contain_view_show_folder(WpeContainView *v, const char *dir)
  if (dir[0] != '/' || !realpath(dir, real) || !contain_is_folder(real))
   return 0;
  if (contain_runtime_touches(real))
-  return 0;          /* a runtime folder (session bus, user's systemd) is never shown, nor a folder that holds one */
+  return 0;         /* a runtime folder (session bus, user's systemd) is never shown, nor a folder that holds one */
  for (i = 0; contain_host_private[i]; i++)
   if (strcmp(real, contain_host_private[i]) != 0 && contain_inside(real, contain_host_private[i]))
    break;

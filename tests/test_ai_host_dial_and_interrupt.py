@@ -294,7 +294,8 @@ def test_host_esc_ignored_ends_session_at_tool_timeout(tmp_path):
         # The session ends as at the prompt: the changeset review runs first
         # (its Messages window says "no files changed" here), then the pane
         # comes to the front with the session-ended line.
-        assert wait_screen(s, "session ended", tmo=TOOL_TIMEOUT_S + 6), \
+        assert wait_until(s, lambda: _pane_says(s, "session ended"), TOOL_TIMEOUT_S + 6,
+                          what="the session-ended line in the pane"), \
             "the deaf engine was not ended at AIToolTimeout:\n" + "\n".join(s.display())
         took = time.time() - t0
         disp = "\n".join(s.display())
