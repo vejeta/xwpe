@@ -383,6 +383,13 @@ def test_the_signal_fact_is_what_the_launching_shell_ignores_not_the_interpreter
     assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
     line = [l for l in done.stdout.decode("utf-8", "replace").splitlines()
             if l.startswith("inherited-signals: ")][0]
+    import host_tools
+    if line.endswith(host_tools.INHERITED_SIGNALS_UNKNOWN):
+        # The fact says it cannot read the sets here (no /proc status); the
+        # row names that answer instead of reading bits that are not there.
+        assert not sys.platform.startswith("linux"), line
+        pytest.skip("the inherited-signals fact answers: "
+                    + host_tools.INHERITED_SIGNALS_UNKNOWN)
     ignored = int(re.search(r"SigIgn=([0-9a-fA-F]+)", line).group(1), 16)
     assert not ignored & (1 << 12), line   # SIGPIPE
     assert not ignored & (1 << 24), line   # SIGXFSZ

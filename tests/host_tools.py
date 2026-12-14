@@ -690,6 +690,9 @@ def _ask_git_guessed_identity():
     return "guessed" if status == 0 else "refused"
 
 
+INHERITED_SIGNALS_UNKNOWN = "unknown (no /proc status here)"
+
+
 def _ask_inherited_signals():
     """The ignored and blocked signal sets of the process that started this one, as hex.
 
@@ -698,7 +701,13 @@ def _ask_inherited_signals():
     parent is the step's shell under --facts and the launching shell under
     pytest, which is the state a row's child inherits."""
     found = {}
-    with open(os.path.join(PROC_ROOT, str(os.getppid()), "status")) as fh:
+    status = os.path.join(PROC_ROOT, str(os.getppid()), "status")
+    if not os.path.exists(status):
+        # No /proc status: the system has no signal sets to read by this
+        # route, and its own ps(1) spelling is not recorded here.  The fact
+        # says so; a row that needs the sets reads "unknown".
+        return INHERITED_SIGNALS_UNKNOWN
+    with open(status) as fh:
         for line in fh:
             key, _, value = line.partition(":")
             if key in ("SigIgn", "SigBlk") and re.fullmatch(r"[0-9a-fA-F]+", value.strip()):

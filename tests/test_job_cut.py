@@ -19,6 +19,7 @@ import types
 import pytest
 
 import gui_owner
+import procinfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HARNESS = os.path.join(HERE, "harness")
@@ -216,6 +217,14 @@ def test_a_run_that_ignores_the_cut_is_killed_at_the_grace_and_the_report_names_
     command = pids_in(ready)[0]
     stuck = {entry["pid"]: entry for entry in report["stuck"]}
     assert command in stuck, "the report does not name the run's process: %s" % report
+    if "SigIgn" not in stuck[command]:
+        # The report says so itself where no /proc status gives the sets: the
+        # run is still named (above) and killed, the one fact this row cannot
+        # read is the ignored set, and that is said, not passed over.
+        assert stuck[command].get("note") == job_cut.SETS_UNREADABLE \
+            and not procinfo.has_procfs(), stuck[command]
+        pytest.skip("%s (the report's own note: %s)"
+                    % (job_cut.SETS_UNREADABLE, stuck[command]["note"]))
     assert int(stuck[command]["SigIgn"], 16) & SIGINT_BIT, stuck[command]
 
 
