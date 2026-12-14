@@ -2891,6 +2891,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_d185_hooks_trust.py \
   tests/test_ai_contain_d186_refused.py \
   tests/test_ai_contain_desktop.py \
+  tests/test_ai_contain_egress.py \
   tests/test_ai_contain_end_ladder.py \
   tests/test_ai_contain_git_escapes.py \
   tests/test_ai_contain_git.py \

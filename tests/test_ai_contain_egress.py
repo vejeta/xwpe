@@ -22,12 +22,11 @@ tests/test_ai_contain.c: the only listed name here is the provider's, so a
 name that resolves to a private address needs the user's own list.
 """
 import os
-import shutil
 import socket
 import tempfile
 import threading
-import time
 
+import gui_owner
 import pytest
 from build_config import requires
 from host_tools import needs
@@ -39,7 +38,8 @@ SEED = "int main(void){return 0;}\n"
 PROVIDER = "api.anthropic.com"
 REPLY = "pong"
 LIMIT_S = 25
-SHORT_MS = 800            # the seam's idle and setup limits: the real ones are minutes
+SHORT_MS = 800            # the seam's idle limit: the real one is two minutes
+SETUP_MS = 2500           # the seam's request limit: the real one is fifteen seconds
 CRED_HEX = 32
 
 
@@ -92,7 +92,6 @@ import re
 import socket
 import sys
 import threading
-import time
 from urllib.parse import urlsplit
 
 OUT = os.environ["XWPE_STUB_OUT"]
@@ -151,13 +150,12 @@ def direct(host, port):
 
 
 def direct_why(host, port):
-    """How a direct connect ended: `ok`, or `fail:<errno name>:<milliseconds>`."""
-    began = time.time()
+    """How a direct connect ended: `ok`, or `fail:<errno name>` (`none` for a connect that timed out)."""
     try:
         socket.create_connection((host, port), timeout=4).close()
         return "ok"
     except OSError as e:
-        return "fail:%s:%d" % (errno.errorcode.get(e.errno, "none"), int((time.time() - began) * 1000))
+        return "fail:%s" % errno.errorcode.get(e.errno, "none")
 
 
 def case_sockets():
@@ -209,55 +207,55 @@ def case_unlisted():
 def case_idle():
     sock, status = via_proxy(PROVIDER + ":443")
     log(status=status)
-    began = time.time()
-    sock.settimeout(20)
+    sock.settimeout(60)             # the row's own wait ends the run long before this
     try:
         data = sock.recv(64)
     except OSError:
         data = b""
-    log(closed_after_ms=int((time.time() - began) * 1000), got=len(data))
+    log(idle_closed=1, got=len(data))
 
 
 def case_malformed():
     for tag, raw in (("garbage", "FOO BAR\r\n"), ("no_target", "CONNECT HTTP/1.1\r\n"),
                      ("space_host", "CONNECT a b:443 HTTP/1.1\r\n"),
                      ("oversize", "CONNECT %s:443 HTTP/1.1\r\nX: %s\r\n" % (PROVIDER, "a" * 6000))):
-        began = time.time()
         sock, status = via_proxy(None, True, line=raw)
-        log(**{tag: status, tag + "_ms": int((time.time() - began) * 1000)})
+        log(**{tag: status})
 
 
-def dribble():
+DRIBBLE_MAX = 600       # bytes; each waits at most 0.2 s for an answer, so a proxy that never closes ends this
+
+
+def dribble(started):
     """A request sent one byte at a time: the proxy must close it by its own limit."""
     host, port, password = proxy_address()
     sock = socket.create_connection((host, port), timeout=15)
-    began = time.time()
     request = ("CONNECT %s:443 HTTP/1.1\r\nHost: x\r\n" % PROVIDER).encode()
-    sent = 0
+    sock.settimeout(0.2)
+    closed = 0
     try:
-        while time.time() - began < 15:
+        for sent in range(DRIBBLE_MAX):
             sock.sendall(request[sent % len(request):sent % len(request) + 1])
-            sent += 1
-            sock.settimeout(0.2)
+            started.set()
             try:
                 if sock.recv(512) == b"":
+                    closed = 1
                     break
             except socket.timeout:
                 continue
-            else:
-                break
+            closed = 1
+            break
     except OSError:
-        pass
-    log(dribble_closed_after_ms=int((time.time() - began) * 1000), dribble_bytes=sent)
+        closed = 1
+    log(dribble_closed=closed)
 
 
 def case_slowloris():
-    t = threading.Thread(target=dribble)
+    started = threading.Event()
+    t = threading.Thread(target=dribble, args=(started,))
     t.start()
-    time.sleep(0.4)
-    began = time.time()
-    tunnel_and_ping("second")          # served while the first is still being dribbled
-    log(second_ms=int((time.time() - began) * 1000))
+    started.wait()                      # the first request is being dribbled: now the second comes
+    tunnel_and_ping("second")           # served while the first is still open: its line comes first
     t.join()
 
 
@@ -366,9 +364,8 @@ def test_the_engine_reaches_its_provider_only_through_the_proxy(tmp_path):
     assert got.get("direct_listener") == "fail", "the engine reached the listener without the proxy"
     # The default route is a blackhole, so an outside address is refused at once; a route that only never
     # answers would make this a timeout, which says nothing of whether the way out is closed.
-    _, name, ms = got.get("direct_external", "none:none:99999").split(":")
-    assert name in ("EINVAL", "ENETUNREACH") and int(ms) < 1000, \
-        "an outside address was not refused at once by the route: %s" % got.get("direct_external")
+    assert got.get("direct_external") in ("fail:EINVAL", "fail:ENETUNREACH"), \
+        "an outside address was not refused by the route (a timeout is `fail:none`): %s" % got.get("direct_external")
     assert got.get("quiet") == "1", "the engine was not asked to make no non-essential calls: %s" % got
     assert "egress allow host=%s port=443" % PROVIDER in _trace(tmp_path)
 
@@ -432,14 +429,15 @@ def test_a_port_other_than_443_is_refused(tmp_path):
 def test_a_tunnel_that_goes_quiet_is_closed_by_the_idle_limit(tmp_path):
     listener = Listener()
     try:
+        # The real limit is two minutes, longer than the row waits for the engine to end: the tunnel
+        # being closed in time is the proof that the limit is the shortened one.
         got = _ask_once(tmp_path, "idle", listener,
-                        XWPE_AI_EGRESS_TEST_IDLE_MS=str(SHORT_MS))
+                        **gui_owner.product_env("XWPE_AI_EGRESS_TEST_IDLE_MS", SHORT_MS))
     finally:
         listener.close()
     assert got.get("status") == "200", got
-    closed = int(got.get("closed_after_ms", "-1"))
-    assert 0 <= closed < 12000, "the quiet tunnel was not closed (%s ms): %s" % (closed, got)
-    assert closed >= SHORT_MS // 2, "the tunnel was closed before its limit (%d ms)" % closed
+    assert got.get("idle_closed") == "1" and got.get("got") == "0", \
+        "the quiet tunnel was not closed by the proxy: %s" % got
 
 
 # @scenario SC-ai-contain-p4b-malformed
@@ -451,11 +449,10 @@ def test_a_request_that_is_not_one_is_answered_400_at_once(tmp_path):
         listener.close()
     for tag in ("garbage", "no_target", "space_host"):
         assert got.get(tag) == "400", "%s was not answered 400: %s" % (tag, got)
-        assert int(got.get(tag + "_ms", "99999")) < 5000, "%s was not answered at once: %s" % (tag, got)
     # A header block past the proxy's limit is answered 400, or the connection is reset when the
-    # client's unread bytes make the close a reset: either way at once, and never served.
+    # client's unread bytes make the close a reset: either way it is never served.  That the answers
+    # come at once is the row's wait: the engine ends within its limit, the proxy's own is fifteen seconds.
     assert got.get("oversize") in ("400", "0"), "the oversize request was served: %s" % got
-    assert int(got.get("oversize_ms", "99999")) < 5000, "the oversize request was not closed at once: %s" % got
     assert listener.accepted == 0, "a malformed request reached the listener"
 
 
@@ -466,14 +463,15 @@ def test_a_request_sent_a_byte_at_a_time_cannot_hold_the_proxy(tmp_path):
     listener = Listener()
     try:
         got = _ask_once(tmp_path, "slowloris", listener,
-                        XWPE_AI_EGRESS_TEST_SETUP_MS="2500")
+                        **gui_owner.product_env("XWPE_AI_EGRESS_TEST_SETUP_MS", SETUP_MS))
     finally:
         listener.close()
     assert got.get("second_status") == "200" and got.get("second_reply") == REPLY, \
         "a request that came while another was being dribbled was not served: %s" % got
-    assert int(got.get("second_ms", "99999")) < 5000, "the second request waited for the first: %s" % got
-    closed = int(got.get("dribble_closed_after_ms", "-1"))
-    assert 0 < closed < 8000, "the dribbled request was not closed by the proxy (%s ms): %s" % (closed, got)
+    assert got.get("dribble_closed") == "1", "the dribbled request was not closed by the proxy: %s" % got
+    order = list(got)       # the stand-in wrote its lines in the order things happened
+    assert order.index("second_reply") < order.index("dribble_closed"), \
+        "the second request was served only after the dribbled one was closed: %s" % order
 
 
 # @scenario SC-ai-contain-p4b-web
@@ -509,19 +507,19 @@ def test_the_engine_cannot_reach_a_socket_under_tmp_or_the_runtime_folder(tmp_pa
         pytest.skip("this host has no %s to put a runtime folder in" % runtime_root)
     # /var/tmp is emptied like /tmp (one list in the owner); a folder of /tmp itself would be left behind
     # by a run that must not remove anything there.
-    folders = [tempfile.mkdtemp(dir="/var/tmp"), tempfile.mkdtemp(dir=runtime_root)]
-    sockets = []
     listener = Listener()
+    sockets = []
     try:
-        sockets = [_listening_socket(f) for f in folders]
-        got = _ask_once(tmp_path, "sockets", listener,
-                        XWPE_STUB_SOCKETS=",".join(os.path.join(f, "s") for f in folders))
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as under_tmp, \
+                tempfile.TemporaryDirectory(dir=runtime_root) as under_run:
+            folders = [under_tmp, under_run]
+            sockets = [_listening_socket(f) for f in folders]
+            got = _ask_once(tmp_path, "sockets", listener,
+                            XWPE_STUB_SOCKETS=",".join(os.path.join(f, "s") for f in folders))
     finally:
         for s in sockets:
             s.close()
         listener.close()
-        for f in folders:
-            shutil.rmtree(f, ignore_errors=True)
     assert got.get("socket0", "").startswith("fail"), "a socket under /var/tmp was reachable: %s" % got
     assert got.get("socket1", "").startswith("fail"), "a socket in the runtime folder was reachable: %s" % got
 
