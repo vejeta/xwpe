@@ -21,6 +21,14 @@ Python, or calls command_run (a report of what a process is, never a
 decision).  An identifier, an attribute, an import, a definition or a string
 literal counts; comments and docstrings do not.
 
+Rule HP: no /proc path outside tests/procinfo.py.  A string literal of code
+(not a docstring, not a comment) that holds "/proc" is a row reading the
+process table by hand: it works on Linux and finds nothing on macOS or a BSD.
+The owner reads /proc where the system has it and asks the system's own tool
+elsewhere, so a row asks the owner.  Rule HA saw only a ps argv, which is how
+a row could read /proc/<pid>/stat beside an owner that already had the ps
+fallback.  The sites that remain are counted in the allow file.
+
 Rule HC: a nested pytest of a graphical suite names its root.  An argument
 vector that starts `-m pytest` and names a file of tests/x11 or tests/wayland
 (an element whose text holds "x11", "wayland" or the name `suite`) must also
@@ -70,13 +78,19 @@ RULE_PS_ARGV = "HA"
 RULE_NAME_RULE = "HB"
 RULE_NESTED_ROOT = "HC"
 RULE_SIGNAL = "HD"
-RULES = (RULE_PS_ARGV, RULE_NAME_RULE, RULE_NESTED_ROOT, RULE_SIGNAL)
+RULE_PROC_PATH = "HP"
+RULES = (RULE_PS_ARGV, RULE_NAME_RULE, RULE_NESTED_ROOT, RULE_SIGNAL,
+         RULE_PROC_PATH)
 RULE_ADVICE = {
     RULE_SIGNAL: "end it through procinfo.end_group or procinfo.end_pid, "
                  "which refuse pid 1, the caller's own group and a process "
                  "this run did not start",
     RULE_PS_ARGV: "ask tests/procinfo.py (Program.runs, run_state, "
                   "cpu_seconds, child_facts) instead",
+    RULE_PROC_PATH: "ask tests/procinfo.py (cpu_ticks, run_state, "
+                    "descriptor_targets, inet_sockets, ...): it reads /proc "
+                    "where the system has one and the system's own tool "
+                    "elsewhere",
     RULE_NESTED_ROOT: "add --rootdir <repository root> so the nested session "
                       "loads tests/conftest.py",
 }
@@ -94,6 +108,7 @@ LAUNCHER_WORD = "__PYVENV_LAUNCHER__"
 COMMAND_CALLS = ("run", "call", "Popen", "check_call", "check_output", "system")
 PARSING_CALLS = ("int", "read", "read_text", "split", "strip", "readline",
                  "loads", "load")
+PROC_WORD = "/proc"
 
 # One offence per rule and a clean file, planted by the self-test.  The text
 # is a string, so this file holds no offence itself.
@@ -192,6 +207,14 @@ CANARIES = {
                         '"""os.killpg(1, 9) in a docstring"""\n'
                         'x = "os.kill(-1, 9)"\n'
                         'os.kill = lambda *a: None\n', None),
+    "proc_open.py": ('def ticks(pid):\n'
+                     '    return open("/proc/%d/stat" % pid).read()\n',
+                     RULE_PROC_PATH),
+    "proc_fstring.py": ('def fds(pid):\n'
+                        '    return f"/proc/{pid}/fd"\n', RULE_PROC_PATH),
+    "proc_clean.py": ('"""Reads /proc on Linux."""\n'
+                      '# the /proc folder of the process\n'
+                      'x = 1\n', None),
     "clean.py": ('"""children_named and ps -o comm= in a docstring."""\n'
                  'import sys\n'
                  '# children_named in a comment\n'
@@ -356,6 +379,14 @@ def _docstring_nodes(tree):
     return ids
 
 
+def _proc_path_hit(node, docstrings):
+    """True for a string literal of code that names /proc: a row reading the
+    process table by hand.  A docstring does not count, and a comment is not
+    in the tree."""
+    return (isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and id(node) not in docstrings and PROC_WORD in node.value)
+
+
 def _is_executable_basename(node):
     """True for basename(sys.executable), by either spelling of basename."""
     if not isinstance(node, ast.Call) or len(node.args) != 1:
@@ -401,6 +432,8 @@ def offences(source, name="<source>"):
             found[RULE_NAME_RULE].append(line)
         if _nested_root_hit(node):
             found[RULE_NESTED_ROOT].append(line)
+        if _proc_path_hit(node, docstrings):
+            found[RULE_PROC_PATH].append(line)
     found[RULE_SIGNAL] = _signal_lines(tree)
     return found
 

@@ -4,6 +4,43 @@
 tests/test_macos_smoke.py HA 1 MQ5 (a %cpu probe of the smoke run; no procinfo face answers a percentage)
 tests/gui_owner.py HB 1 MQ2 (command_name reports a leftover process; a report, not a decision)
 tests/wayland/test_clipboard.py DAEMON 3 the clipboard daemon of the Wayland clipboard rows (wl-copy/wl-paste)
+# Rule HP: a code string that names /proc.  The existing sites are counted,
+# not routed, in this pass; each moves onto tests/procinfo.py with its own pass
+# and its count falls.
+tests/check_child_state.py HP 9 the scanner's own patterns for an existence test of /proc/<pid>
+tests/check_host_assumptions.py HP 5 the scanner's own patterns and planted offences
+tests/contain_probe.py HP 1 the probe reads /proc/self/status of the process it runs in: the restriction under test
+tests/git_standin.py HP 3 the git stand-in lists processes, descriptors and parent pid of a git run, counted and not routed in this pass
+tests/gui_owner.py HP 1the process owner of the graphical suites reads its own /proc folder root
+tests/harness/evidence_overlay_depth.py HP 1 evidence script of the overlay mount depth on Linux
+tests/harness/job_cut.py HP 1 the signal sets of a stuck run, which say so where /proc is missing
+tests/harness_tmp.py HP 1 the harness folder owner reads the start time of a pid
+tests/hold_rows.py HP 4 wchan and descriptor reads of a held editor, which degrade to False elsewhere
+tests/host_tools.py HP 5 the host facts owner reads /proc paths of the machine (signal sets, mounts, user-namespace switches)
+tests/test_ai_contain_credentials.py HP 2 reads NoNewPrivs and the descriptors of a contained process
+tests/test_ai_contain_d185.py HP 9 reads /proc of the hooks and stand-ins of the d185 rows
+tests/test_ai_contain_egress.py HP 1 reads a /proc entry of a contained process
+tests/test_ai_contain_floor.py HP 1 reads a /proc entry of a contained process
+tests/test_ai_contain_round5.py HP 1 reads a /proc entry of a contained process
+tests/test_ai_contain_words.py HP 1 names /proc in the words of a containment case
+tests/test_ai_workspace_protected.py HP 2 reads /proc of the editor's descriptors
+tests/test_box_layout.py HP 1 reads a /proc entry of the editor
+tests/test_child_exec.py HP 3 thread names of a child, a Linux-only question
+tests/test_child_fds.py HP 2 descriptors of a child
+tests/test_child_signals.py HP 1 signal sets of a child
+tests/test_debugger_integration.py HP 4 signal masks printed by the debuggee and a /proc read of the debugger
+tests/test_file_manager_copy.py HP 3 the file manager copies /proc files as its subject
+tests/test_gui_owner_log.py HP 2 core-file limit of a stand-in
+tests/test_host_tools.py HP 1 the plant of a fake /proc file for the signal fact
+tests/test_procinfo.py HP 3 the owner's own rows plant a fake /proc
+tests/test_procwitness.py HP 1 the witness program's /proc report
+tests/test_scala_dap.py HP 4 working folder of the Scala debug adapter
+tests/wpe_driver.py HP 1 a /proc read of the session's editor
+tests/x11/test_box_layout.py HP 1 reads a /proc entry of the editor
+tests/x11/test_child_exec.py HP 2 thread names of a child, a Linux-only question
+tests/x11/test_child_fds.py HP 2 descriptors of a child
+tests/x11/test_font_query.py HP 1 a /proc read of the X client
+tests/x11/test_signal_threads.py HP 4 thread signal masks of the editor, not answerable from outside
 tests/harness/harness.py HC 1 a collection-only run started with cwd at the top of the repository, where tests/conftest.py loads without --rootdir
 tests/x11/test_session_owner.py HC 1 a nested run started with cwd at the top of the repository (TOP), where tests/conftest.py loads without --rootdir
 tests/contain_floor_probe.py HD 1 a probe that runs inside the sandbox under test and sends SIGCONT to a pid the row names, to see that the sandbox refuses it; it never ends anything
