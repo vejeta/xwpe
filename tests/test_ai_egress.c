@@ -325,6 +325,26 @@ static void test_a_host_the_list_does_not_name_is_refused(void)
  upstream_stop();
 }
 
+static void test_the_login_host_is_tunnelled_and_the_connectors_and_telemetry_hosts_are_not(void)
+{
+ WpeEgress *e;
+ test_watchdog_case("login host", CASE_SECS);
+ upstream_start();
+ e = proxy(NULL, "platform.claude.com", 0);
+ check(ask(e, "platform.claude.com:443", wpe_egress_credential(e), 1, NULL) == 200,
+       "the login and token renewal host is tunnelled with no list of the user's");
+ check(up.accepted == 1, "and reached the host");
+ check(ask(e, "mcp-proxy.anthropic.com:443", wpe_egress_credential(e), 1, NULL) == 403,
+       "the connectors' host is refused");
+ check(ask(e, "http-intake.logs.us5.datadoghq.com:443", wpe_egress_credential(e), 1, NULL) == 403,
+       "the telemetry host is refused");
+ check(up.accepted == 1, "neither reached any host");
+ check(traced("egress refuse host=mcp-proxy.anthropic.com port=443 reason=not-listed"),
+       "the connectors' refusal is traced with its reason");
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
 static void test_a_listed_name_that_points_inside_is_refused(void)
 {
  WpeEgress *e;
@@ -503,7 +523,13 @@ static void test_the_list_matches_names_exactly(void)
  check(wpe_egress_host_listed(NULL, "api.anthropic.com"), "the default host is listed");
  check(wpe_egress_host_listed(NULL, "API.Anthropic.COM."), "case and one trailing dot are ignored");
  check(!wpe_egress_host_listed(NULL, "anthropic.com"), "the parent of a listed name is not");
- check(!wpe_egress_host_listed(NULL, "sentry.io"), "the telemetry host is not on the default list");
+ check(wpe_egress_host_listed(NULL, "platform.claude.com"), "the login and token renewal host is listed");
+ check(!wpe_egress_host_listed(NULL, "claude.com") && !wpe_egress_host_listed(NULL, "x.platform.claude.com"),
+       "neither its parent nor a name under it is");
+ check(!wpe_egress_host_listed(NULL, "mcp-proxy.anthropic.com"), "the connectors' host is not on the default list");
+ check(!wpe_egress_host_listed(NULL, "http-intake.logs.us5.datadoghq.com"), "the telemetry host is not on the default list");
+ check(!wpe_egress_host_listed(NULL, "sentry.io"), "nor is the error-report host");
+ check(wpe_egress_host_listed("mcp-proxy.anthropic.com", "mcp-proxy.anthropic.com"), "a user who lists the connectors' host gets it");
  check(wpe_egress_host_listed("a.test, b.test", "b.test"), "a name of the user's list, after a space");
  check(wpe_egress_host_listed("a.test, b.test", "a.test"), "a name that is not the last of the list");
  check(wpe_egress_host_listed("*.b.test,c.test", "x.b.test"), "a wildcard that is not the last of the list");
@@ -520,6 +546,7 @@ int main(void)
  test_no_credential_or_a_wrong_one_gets_407_and_connects_nothing();
  test_a_port_other_than_443_is_refused();
  test_a_host_the_list_does_not_name_is_refused();
+ test_the_login_host_is_tunnelled_and_the_connectors_and_telemetry_hosts_are_not();
  test_a_listed_name_that_points_inside_is_refused();
  test_a_name_that_does_not_answer_ends_in_502();
  test_a_request_the_proxy_does_not_read_is_refused();

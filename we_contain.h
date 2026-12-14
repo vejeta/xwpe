@@ -50,11 +50,14 @@
 #define WPE_CONTAIN_VIEW_TOOL 1   /* the system, the workspace, what the user granted; an empty home */
 #define WPE_CONTAIN_VIEW_HOOK 2   /* the same, and the formatter settings of the config folder */
 #define WPE_CONTAIN_VIEW_GIT  3   /* the same, and the repository's own folders and a scratch folder */
+#define WPE_CONTAIN_VIEW_HOST 4   /* an engine until its own view: the user's files as they are (its login is among them),
+                                     in processes and a network of its own; only the network is held */
 
 /* What its network looks like from inside. */
 #define WPE_CONTAIN_NET_NONE  0   /* not held (no namespaces) */
 #define WPE_CONTAIN_NET_OFF   1   /* only loopback, in a network namespace of its own */
 #define WPE_CONTAIN_NET_OPEN  2   /* the outside world through pasta; the host, the LAN and the link-local ranges blackholed */
+#define WPE_CONTAIN_NET_ENDPOINT 3 /* one port of the host's loopback, the editor's egress proxy; every other route is a blackhole */
 
 /* Which agent a signed commit reaches. */
 #define WPE_CONTAIN_SIGN_NONE 0
@@ -114,6 +117,8 @@ extern const WpeContainProfile wpe_contain_git_facts_user;/* the same outside on
 extern const WpeContainProfile wpe_contain_probe;       /* the editor's own question to the system, never a user's command */
 extern const WpeContainProfile wpe_contain_cli_text;      /* the `claude -p` backend */
 extern const WpeContainProfile wpe_contain_host_claude;   /* the hosted engine, built-in argv */
+extern const WpeContainProfile wpe_contain_cli_text_web;  /* the `claude -p` backend while the web switch is on: the open network */
+extern const WpeContainProfile wpe_contain_host_claude_web; /* the hosted engine while the web switch is on */
 extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, the user's command */
 
 /* The names of the environment variables every profile drops, whatever the
@@ -131,6 +136,16 @@ extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, 
 #define WPE_CONTAIN_ENV_HOST     "XWPE_AI_HOST_ENV"           /* names the host command keeps */
 #define WPE_CONTAIN_ENV_FSIZE    "XWPE_AI_CONTAIN_FSIZE"      /* the file-size limit in bytes (K, M, G) */
 #define WPE_CONTAIN_ENV_READ     "XWPE_AI_CONTAIN_READ"       /* AIContainRead: folders every namespace shows read-only */
+/* The test seam of the egress proxy, read from the environment only (never from a config
+   file): "<host>=127.0.0.1:<port>" sends that one listed name to a listener of the test's own,
+   the only exception to the refusal of local addresses.  The report names it when set. */
+#define WPE_CONTAIN_ENV_EGRESS_SEAM "XWPE_AI_EGRESS_TEST_UPSTREAM"
+/* Two more of the same kind, in milliseconds: how long a tunnel may be silent, and how long a
+   request may take to arrive or a host to answer, so a test does not wait for the real limits
+   (two minutes and fifteen seconds).  They only shorten; a value that is not a positive number
+   is ignored.  The report names them when set. */
+#define WPE_CONTAIN_ENV_EGRESS_IDLE_MS  "XWPE_AI_EGRESS_TEST_IDLE_MS"
+#define WPE_CONTAIN_ENV_EGRESS_SETUP_MS "XWPE_AI_EGRESS_TEST_SETUP_MS"
 /* The test seam that makes the system answer with less than it has, read from
    the environment only.  "none": no namespaces (the environment and limits
    only), "no-pasta": no way to open the network, "naive-pid1": the sandbox
@@ -199,6 +214,7 @@ typedef struct {
  char pass[96];                  /* the PASS_ENV prefixes in force, or "" */
  char refused[96];               /* the PASS_ENV prefixes the builder refused, or "" */
  char forced[32];                /* the test seam's word when set, or "" */
+ char egress_seam[256];          /* the egress proxy's test seams (WPE_CONTAIN_ENV_EGRESS_*) that are set, as "NAME=value ...", or "" */
  char why[320];                  /* why the files are not held on this system (the
                                     sysctl, the missing package), or "" */
  int held;                       /* 1 when the files and the network are both held */
@@ -288,6 +304,21 @@ void  wpe_contain_finish_runs(void);
 /* The pane sentence for it, or NULL when names resolve. */
 const char *wpe_contain_dns_line(char *buf, size_t n);
 
+/* The egress proxy the endpoint network reaches (we_ai_egress.c), one per editor: made at the first
+   start that needs it, on the editor's own loop, and closed at the editor's end.  A command in the
+   endpoint network reaches the provider's hosts through it, on port 443, with the session's
+   credential, and nothing else.  Start returns 0, or -1 when the proxy could not be opened.  The
+   port is 0 and the credential "" while it is not running.  Open is how many tunnels and requests
+   are in progress. */
+int wpe_contain_egress_start(void);
+void wpe_contain_egress_stop(void);
+/* The hosts the user adds to the proxy's own list (AIEgressHosts: names, comma separated; NULL for
+   none), copied.  It is read when the proxy starts, so it takes effect for the next one. */
+void wpe_contain_egress_hosts_set(const char *list);
+int wpe_contain_egress_port(void);
+const char *wpe_contain_egress_credential(void);
+int wpe_contain_egress_open(void);
+
 void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r);
 void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
 /* The pane header's word: "contained" when every command the assistant starts
@@ -346,7 +377,10 @@ typedef struct WpeContainView {
                                     init of bwrap's own between it and the editor's orders */
  char home[WPE_PATH_SIZE];      /* the user's home folder, emptied inside, or "" */
  char chdir[WPE_PATH_SIZE];      /* where the command starts, or "" */
- int net;                        /* WPE_CONTAIN_NET_OFF or _OPEN */
+ int net;                        /* WPE_CONTAIN_NET_OFF, _OPEN or _ENDPOINT */
+ int forward_port;               /* ENDPOINT: the one port of the host's loopback the command reaches (the egress proxy's) */
+ int host_files;                 /* the files are the host's own, shown as they are (an engine until its own view): no
+                                    system, home or place lists, only the processes, the devices and the network held */
  WpeContainList system;          /* the system folders shown read-only */
  WpeContainList roots;           /* the workspace: shown read-write */
  WpeContainList grants;          /* folders the user granted for reading: read-only */

@@ -238,12 +238,14 @@ def _fake_claude(bindir, env_out, argv_out=None):
     fake.chmod(0o755)
 
 
-def _next_claude(tmp_path_factory):
+def _next_claude(tmp_path_factory, out_dir):
     """A stand-in `claude` in a folder outside the workspace: the next one on
     PATH once the workspace's own folder is dropped.  Returns the file its run
-    writes and its folder."""
+    writes and its folder.  The file is in @out_dir (the workspace): an engine
+    writes only the user's home and the workspace, never a folder of /var/tmp,
+    so a file beside its program would never reach the test."""
     elsewhere = tmp_path_factory.mktemp("elsewhere")
-    seen = elsewhere / "claude.env"
+    seen = out_dir / "next-claude.env"
     _fake_claude(elsewhere / "bin", seen)
     return seen, elsewhere / "bin"
 
@@ -283,7 +285,7 @@ def test_the_claude_backend_keeps_its_login_variables_and_no_others(tmp_path):
 def test_a_program_the_workspace_planted_is_never_the_engine(tmp_path, tmp_path_factory):
     seen = tmp_path / "claude.env"
     _fake_claude(tmp_path / "bin", seen)
-    next_seen, next_bin = _next_claude(tmp_path_factory)
+    next_seen, next_bin = _next_claude(tmp_path_factory, tmp_path)
     env = _claude_env(tmp_path, tmp_path / "bin")
     del env["XWPE_AI_CONTAIN_PATH_ALLOW"]          # no seam: the workspace's bin is not trusted
     env["PATH"] = "%s:%s:/usr/bin:/bin" % (tmp_path / "bin", next_bin)

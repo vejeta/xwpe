@@ -500,8 +500,8 @@ ctx: <window> | policy: <dial>]} (the @samp{ctx:} field, for instance
 @samp{ctx: 32k}, names the window every request is sized for; it is shown for
 Ollama, and for another backend once @code{AIContextTokens} is set; @samp{| web} is appended while web access is on, and
 ending with @samp{| contained} while the commands run in a sandbox,
-@samp{| contained (partial)} while the engine in use is not in one yet or the
-helper that ends the commands as they should is missing, and
+@samp{| contained (partial)} while the engine in use is not fully held yet (its
+network is, its files are not) or the helper that ends the commands as they should is missing, and
 @samp{| UNCONTAINED}, in the error colour, while the commands are not held or
 @code{AIContain} is @code{off},
 @pxref{Containment}), and
@@ -1393,9 +1393,49 @@ for that start: the command is not run and the row says
 kernel older than 6.12 can still have bubblewrap and user namespaces, which
 hold the floor in another way; install bubblewrap or allow user namespaces.
 
-@strong{Not contained yet:} the engines.  The @command{claude} backend and the
-hosted engines still run with your files and your network, and the header says
-@samp{contained (partial)} while one of them is in use.  On Linux with the
+@strong{The engines are held by their network only, for now.}  The
+@command{claude} backend and the built-in hosted engine run in a network of
+their own, in processes of their own, and see your files as they are (their
+login is among them): the system is read-only, and your home folder (shell
+files, @file{~/.config/xwpe} and the state folder included) and the workspace
+are the only places they can write.  @file{/run}, @file{/tmp} and
+@file{/var/tmp} are empty folders of their own (apart from a folder there that
+holds the engine's program or is on its @env{PATH}, shown read-only), and your
+runtime folder is hidden, so the sockets of the session bus, your user's systemd and an X server
+are not reachable.  A socket inside your home folder (an ssh ControlMaster
+socket, say) stays reachable until the engines get views of their own.  What
+they can reach is
+the @emph{endpoint}: one port of your machine's loopback that the editor
+forwards to a small proxy it runs itself.  The proxy tunnels
+@code{CONNECT @var{host}:443} and nothing else, only for the hosts it lists
+(@samp{api.anthropic.com}, the model host, and @samp{platform.claude.com}, the
+host of the login and of the renewal of a subscription's token; the claude.ai
+connectors' host, which reaches your mail and drive, and every telemetry host
+are not on it), only with the credential the editor gave the engine
+in @env{HTTPS_PROXY} and @env{HTTP_PROXY} for this session (a request without
+it gets 407), and never to an address that is not public: loopback, private,
+shared, link-local, unique-local, multicast and the IPv6 special-use ranges
+are refused whatever name leads to them.  It reads nothing of what it carries
+(the tunnel is the engine's own TLS), closes a request that does not arrive in
+fifteen seconds and a tunnel that is silent for two minutes, and serves at
+most six at once.  It runs on the editor's own loop, so a slow or hostile
+client cannot hold the editor.  Every request is a line in the trace
+(@samp{egress allow host=@dots{} port=443}, or @samp{egress refuse
+host=@dots{} reason=@dots{}}).  A program of the engine that ignores the proxy
+variables has no other way out: every other route in its network is a
+blackhole.  A proxy you set yourself (@env{ALL_PROXY}, a corporate
+@env{HTTPS_PROXY}) is replaced inside the sandbox, where it would not be
+reachable, @env{NO_PROXY} is empty, and
+@env{CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC}=1 asks the Claude engines to
+make no call besides their provider's (telemetry, update checks).  While the web switch is on the
+engine's own web tools need the web, so it gets the open network (the machine
+and your LAN stay blackholed) and no proxy.  Where pasta is missing the engine
+runs as it did before and the report says @samp{net=uncontrolled}.  This does
+not yet hide your credentials from the engine (its login files are where they
+were), so the header says @samp{contained (partial)} while one of them is in
+use, and @code{AIContain : strict} still refuses them.  Your own hosted
+command (@code{AIHostCommand}) is not in a network of its own yet, and the
+hosts you could add to the proxy's list come later.  On Linux with the
 helper, a system that has neither the sandbox nor the floor of the step
 without bubblewrap does not run the assistant's commands at all (the row says
 what is missing).  Where there is no helper (a system without Linux's Landlock
@@ -1427,6 +1467,12 @@ start only, not to the helper's probe of the system), @samp{no-pasta},
 @samp{naive-pid1}, @samp{helper-word} (the helper writes one fixed line of
 its own before the command; @samp{helper-word=@var{n}} writes @var{n}), which
 shows that the sandbox's words stay out of the result.
+@env{XWPE_AI_EGRESS_TEST_UPSTREAM}=@var{host}=127.0.0.1:@var{port} (tests only,
+the environment and never a configuration file) sends that one listed host name
+of the engine's proxy to a listener of the test's own, the only exception to
+the refusal of local addresses, and @env{XWPE_AI_EGRESS_TEST_IDLE_MS} and
+@env{XWPE_AI_EGRESS_TEST_SETUP_MS} shorten the proxy's two limits; the
+containment report names each that is set (@samp{egress-seam=@dots{}}).
 
 @strong{What a sandboxed command still can do, and what the limits cost.}  It
 can use the workspace and what you granted, the network when the web switch is

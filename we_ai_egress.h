@@ -23,9 +23,13 @@
 
 /* The one port the proxy tunnels to. */
 #define WPE_EGRESS_TUNNEL_PORT   443
-/* The host every session may reach: the provider of the Claude engines.  The
-   user's own list (AIEgressHosts) is added to it, never replaces it. */
-#define WPE_EGRESS_DEFAULT_HOSTS "api.anthropic.com"
+/* The hosts every session may reach: the model host of the Claude engines and the one host
+   of their login and token renewal (a subscription session stops working when its token
+   renews without it).  Not the connectors' host (mcp-proxy.anthropic.com, which would let
+   a contained engine reach the user's mail and drive) and no telemetry host: a user who
+   wants more lists it.  The user's own list (AIEgressHosts) is added to this one, never
+   replaces it. */
+#define WPE_EGRESS_DEFAULT_HOSTS "api.anthropic.com,platform.claude.com"
 /* How many tunnels are open at once; more are refused.  Each holds two
    descriptors of the editor's loop, which has 32 for everything. */
 #define WPE_EGRESS_CONN_MAX      6

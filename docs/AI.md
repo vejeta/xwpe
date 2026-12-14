@@ -296,7 +296,8 @@ names the window every request is sized for; it shows for Ollama, and for
 another backend once `AIContextTokens` is set; `| web` is appended
 while web access is on, and the line ends with `| contained` while the
 commands run in a sandbox, `| contained (partial)` while the engine in use (the
-`claude` backend, a hosted engine) is not in one yet or the helper that ends
+`claude` backend, a hosted engine) is not fully held yet (its network is, its
+files are not) or the helper that ends
 the commands as they should is missing, and `| UNCONTAINED`, in the error
 colour, while the commands are not held or `AIContain` is `off`, see Permission
 policy), and two hint lines; when
@@ -1211,9 +1212,48 @@ project that leads out counts as outside) and judges where a path really lands:
   command is not run and the row says `[AI] not started: without bubblewrap
   this system cannot hold ...`. A kernel older than 6.12 can still have
   bubblewrap and user namespaces, which hold the floor another way.
-- **Not contained yet:** the engines. The `claude` backend and the hosted
-  engines still run with your files and your network, and the header says
-  `contained (partial)` while one of them is in use. On Linux with the
+- **The engines are held by their network only, for now.** The `claude`
+  backend and the built-in hosted engine run in a network of their own, in
+  processes of their own, and see your files as they are (their login is among
+  them): the system is read-only, and your home folder (shell files,
+  `~/.config/xwpe` and the state folder included) and the workspace are the
+  only places they can write. `/run`, `/tmp` and `/var/tmp` are empty folders
+  of their own (apart from a folder there that holds the engine's program or
+  is on its `PATH`, shown read-only), and your runtime folder is hidden, so the sockets of the
+  session bus, your user's systemd and an X server are not reachable. A socket
+  inside your home folder (an ssh ControlMaster socket, say) stays reachable
+  until the engines get views of their own. What they can reach is the
+  *endpoint*: one port of your machine's loopback that the editor forwards to
+  a small proxy it runs itself. The proxy tunnels `CONNECT <host>:443` and
+  nothing else, only for the hosts it lists (`api.anthropic.com`, the model host, and
+  `platform.claude.com`, the host of the login and of the renewal of a
+  subscription's token; the claude.ai connectors' host, which reaches your
+  mail and drive, and every telemetry host are not on it), only with the
+  credential the editor gave the engine in `HTTPS_PROXY` and `HTTP_PROXY` for
+  this session (a request without it gets 407), and never to an address that is
+  not public: loopback, private, shared, link-local, unique-local, multicast and
+  the IPv6 special-use ranges are refused whatever name leads to them. It reads
+  nothing of what it carries (the tunnel is the engine's own TLS), closes a
+  request that does not arrive in fifteen seconds and a tunnel that is silent
+  for two minutes, and serves at most six at once; it runs on the editor's own
+  loop, so a slow or hostile client cannot hold the editor. Every request is a
+  line in the trace (`egress allow host=... port=443`, or `egress refuse
+  host=... reason=<not-listed|port|private-address|no-credential|...>`). A
+  program of the engine that ignores the proxy variables has no other way out:
+  every other route in its network is a blackhole. The proxy variables you set
+  yourself (`ALL_PROXY`, a corporate `HTTPS_PROXY`) are replaced inside the
+  sandbox, where they would not be reachable, `NO_PROXY` is empty, and
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` asks the Claude engines to make
+  no call besides their provider's (telemetry, update checks). While
+  the web switch is on the engine's own web tools need the web, so it gets the
+  open network (the machine and your LAN stay blackholed) and no proxy. Where
+  pasta is missing the engine runs as it did before and the report says
+  `net=uncontrolled`. This does not yet hide your credentials from the engine
+  (its login files are where they were), so the header says
+  `contained (partial)` while one of them is in use, and `AIContain : strict`
+  still refuses them. The user's own hosted command and the hosts you could add
+  to the list come later (your own hosted command, `AIHostCommand`, is not
+  in a network of its own yet). On Linux with the
   helper, a system that has neither the sandbox nor the floor of the step
   without bubblewrap does not run the assistant's commands at all (the row
   says what is missing). Where there is no helper (a system without Linux's
@@ -1242,6 +1282,12 @@ project that leads out counts as outside) and judges where a path really lands:
   the helper's probe), `no-pasta`, `naive-pid1`, `helper-word` (the helper
   writes one fixed line of its own before the command, `helper-word=N` writes
   N; it shows that the sandbox's words stay out of the result).
+  `XWPE_AI_EGRESS_TEST_UPSTREAM=<host>=127.0.0.1:<port>` (tests only, the
+  environment and never a config file) sends that one listed host name of the
+  engine's proxy to a listener of the test's own, the only exception to the
+  refusal of local addresses, and `XWPE_AI_EGRESS_TEST_IDLE_MS` and
+  `XWPE_AI_EGRESS_TEST_SETUP_MS` shorten the proxy's two limits; the
+  containment report names each that is set (`egress-seam=...`).
   The scope judges the paths tools name, not what is inside a command line.
 - **What a sandboxed command still can do, and what the limits cost.** It can
   use the workspace and what you granted, the network when the web switch is
@@ -1480,8 +1526,10 @@ connections") does not make the model refuse the editor's own web search.
   processes and no network (or the open network behind the blackholed private
   ranges while the web switch is on), and its environment carries none of your
   provider keys, agent sockets or desktop variables. The pane header says
-  `contained`. The `claude` backend and the hosted engines are not in the
-  sandbox yet (the header then says `contained (partial)`). Without
+  `contained`. The `claude` backend and the built-in hosted engine run in a
+  network of their own that reaches only their provider through the editor's
+  proxy (see Containment below), but still see your files, so the header says
+  `contained (partial)` while one of them is in use. Without
   bubblewrap, a kernel with Landlock still holds a tool's command and the
   hook (files, network, sockets, signals; not the git of the checkpoint), and
   where neither can be had the commands have your files and your network and
