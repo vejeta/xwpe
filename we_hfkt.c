@@ -241,6 +241,19 @@ void e_status_say_when_free(const char *text)
 }
 
 /**
+ * e_status_holds - Is a status line kept on the bottom row until the next key?
+ *
+ * A painter that repaints its own line every second (the waiting line) asks
+ * first, so a sentence the user has to read, such as "the ninth key was not
+ * kept", is not wiped by the next tick before it can be read.
+ * Return: 1 when a line waits for the next key.
+ */
+int e_status_holds(void)
+{
+ return(e_status_held_line != NULL);
+}
+
+/**
  * e_status_drop_held - Forget the status line kept until the next key.
  *
  * A newer status line takes the row, so an older one must not come back
