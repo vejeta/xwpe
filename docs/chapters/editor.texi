@@ -599,8 +599,10 @@ leaves a cursor that is not on those lines where it is.
 @item @kbd{Ctrl-PgDn}, @kbd{Ctrl-PgUp} @tab Bring the next window, or the
 previous one, to the front.  The two keys walk the same ring of windows in
 opposite directions, so one undoes the other, as the next and previous editor
-do in VS Code.  (GNOME Terminal and xfce4-terminal keep these keys to switch
-their own tabs: use @kbd{F6} or @kbd{Alt-N}.)
+do in VS Code.  @kbd{Ctrl-Shift-Tab} is the previous window as well, the
+inverse of @kbd{Ctrl-Tab}, where the terminal or display reports it.  (GNOME
+Terminal and xfce4-terminal keep these keys to switch their own tabs: use
+@kbd{F6} or @kbd{Alt-N}.)
 @end multitable
 
 With the Borland keys @kbd{Ctrl-PgUp} and @kbd{Ctrl-PgDn} go to the start and

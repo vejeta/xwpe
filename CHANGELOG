@@ -2100,7 +2100,10 @@ Changes
   takes a step of indent off the selected lines or the cursor's line.
   Ctrl-PgDn and Ctrl-PgUp bring the next and the previous window to the
   front (they went to the start and the end of the text; Ctrl-Home and
-  Ctrl-End do that in the Modern style).  Each is one change for Ctrl-Z.  The
+  Ctrl-End do that in the Modern style).  Ctrl-Shift-Tab is the previous
+  window too, the inverse of Ctrl-Tab, in a terminal that reports the key
+  and on X11 and Wayland; in the Borland and old styles, and where a terminal
+  sends only Shift-Tab, it stays Shift-Tab.  Each is one change for Ctrl-Z.  The
   Borland keys are as they were: Alt-Up and Alt-Down still page.  The
   "^Q Quit" entry of the Modern programming bar is no longer cut at 80
   columns.  A line command run from the palette with the block elsewhere

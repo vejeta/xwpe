@@ -285,7 +285,7 @@ static void test_an_unbound_key_gives_zero_not_a_letter(void)
 	chk("F11 is a key", wpe_key_code(WPE_KEY_F11, WPE_MOD_NONE), F11);
 	chk("Ctrl-Up has no binding", wpe_key_code(WPE_KEY_UP, WPE_MOD_CTRL), 0);
 	chk("Shift-Backspace has no binding", wpe_key_code(WPE_KEY_BACKSPACE, WPE_MOD_SHIFT), 0);
-	chk("Ctrl-Shift-Tab has no binding", wpe_key_code(WPE_KEY_TAB, WPE_MOD_CTRL | WPE_MOD_SHIFT), 0);
+	chk("Alt-Shift-Tab has no binding", wpe_key_code(WPE_KEY_TAB, WPE_MOD_ALT | WPE_MOD_SHIFT), 0);
 	chk("the none key", wpe_key_code(WPE_KEY_NONE, WPE_MOD_NONE), 0);
 	chk("a letter is not a key", via_keysym('a', 0), 0);
 	chk("Pause alone is not Break", via_keysym(0xff13, 0), 0);
@@ -336,9 +336,14 @@ static void test_shift_tab_is_btab_from_every_delivery(void)
 	/* the keysym that comes with no modifier reported */
 	chk("ISO_Left_Tab alone", via_keysym(0xfe20, 0), WPE_BTAB);
 	chk("ISO_Left_Tab with Shift", via_keysym(0xfe20, WPE_MOD_SHIFT), WPE_BTAB);
-	/* the displays always gave back-tab for it whatever else was held */
-	chk("ISO_Left_Tab with Ctrl and Shift", via_keysym(0xfe20, WPE_MOD_CTRL | WPE_MOD_SHIFT), WPE_BTAB);
+	/* the displays gave back-tab for it whatever Alt was held; with Ctrl it
+	   is Ctrl-Shift-Tab, which a key set that binds nothing to it folds back */
+	chk("ISO_Left_Tab with Ctrl and Shift", via_keysym(0xfe20, WPE_MOD_CTRL | WPE_MOD_SHIFT), WPE_CTRL_BTAB);
 	chk("ISO_Left_Tab with Alt and Shift", via_keysym(0xfe20, WPE_MOD_ALT | WPE_MOD_SHIFT), WPE_BTAB);
+	chk("ISO_Left_Tab with Ctrl", via_keysym(0xfe20, WPE_MOD_CTRL), WPE_CTRL_BTAB);
+	chk("Ctrl-Shift-Tab by its row", wpe_key_code(WPE_KEY_TAB, WPE_MOD_CTRL | WPE_MOD_SHIFT), WPE_CTRL_BTAB);
+	chk("Ctrl-Shift-Tab as a character", wpe_key_code_char(9, WPE_MOD_CTRL | WPE_MOD_SHIFT), WPE_CTRL_BTAB);
+	chk("Ctrl-Shift-Tab folds to Shift-Tab by the fold itself", wpe_key_fold_legacy(WPE_CTRL_BTAB), WPE_BTAB);
 	chk("Shift and a Tab character", wpe_key_code(WPE_KEY_TAB, WPE_MOD_SHIFT), WPE_BTAB);
 	chk("a Tab character", wpe_key_code(WPE_KEY_TAB, WPE_MOD_NONE), WPE_TAB);
 	chk("CSI Z", via_csi("Z"), WPE_BTAB);
@@ -665,6 +670,10 @@ static void test_every_protocol_spelling_gives_the_legacy_code(void)
 	chk("mok Ctrl-Tab", via_report("27;5;9~"), WPE_CTRL_TAB);
 	chk("Ctrl-Tab folds to Tab, as a legacy terminal sends it", via_decode("9;5u"), WPE_TAB);
 	chk("mok Ctrl-Tab folds to Tab", via_decode("27;5;9~"), WPE_TAB);
+	chk("kitty Ctrl-Shift-Tab", via_report("9;6u"), WPE_CTRL_BTAB);
+	chk("mok Ctrl-Shift-Tab", via_report("27;6;9~"), WPE_CTRL_BTAB);
+	chk("Ctrl-Shift-Tab folds to Shift-Tab, as a legacy terminal sends it", via_decode("9;6u"), WPE_BTAB);
+	chk("mok Ctrl-Shift-Tab folds to Shift-Tab", via_decode("27;6;9~"), WPE_BTAB);
 	chk("kitty Shift-Tab", via_report("9;2u"), WPE_BTAB);
 	chk("mok Shift-Tab (xterm's own example)", via_report("27;2;9~"), WPE_BTAB);
 	chk("kitty Tab", via_report("9u"), WPE_TAB);

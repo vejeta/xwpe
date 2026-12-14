@@ -341,13 +341,13 @@ we_edit.c:-:* 54 compose
 we_edit.c:e_key_is_program_text:* 2 compose
 we_edit.c:e_pty_key_bytes:* 5 compose
 we_edit.c:e_pty_sequence_bytes:* 1 compose
-we_keymap.c:-:* 83 compose
+we_keymap.c:-:* 84 compose
 we_keymap.c:wpe_alt_key_code:* 62 compose
 we_keymap.c:wpe_ctrl_alt_code:* 1 compose
 we_keymap.c:wpe_ctrl_letter_code:* 3 compose
 we_keymap.c:wpe_key_code_char:* 2 compose
 we_keymap.c:wpe_key_code_ctrl:* 2 compose
-we_keymap.c:wpe_key_code_tab:* 3 compose
+we_keymap.c:wpe_key_code_tab:* 4 compose
 we_prog.c:e_run_program_key:* 1 compose
 we_prog.c:e_run_serve_key:* 1 compose
 we_prog.c:e_run_text_serve_key:* 1 compose

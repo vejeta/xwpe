@@ -36,6 +36,7 @@ CTRL_SHIFT_LAST = 1125
 SPECIAL = {
     "Ctrl-H": "\x1b[27;5;104~",       # the key of its own, not Backspace
     "Ctrl-Tab": "\x1b[27;5;9~",
+    "Ctrl-Shift-Tab": "\x1b[27;6;9~",
     "Ctrl-Space": "\x1b[27;5;32~",
     "Ctrl-`": "\x1b[27;5;96~",
     "Ctrl-Shift-Space": "\x1b[27;6;32~",

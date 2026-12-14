@@ -74,6 +74,7 @@ const WpeKeyRow wpe_key_table[] = {
  { WPE_KEY_BACKSPACE, ALT | SHFT, SABS }, { WPE_KEY_BACKSPACE, CTRL, WPE_CTRL_BACKSPACE },
 
  { WPE_KEY_TAB, NONE, WPE_TAB }, { WPE_KEY_TAB, SHFT, WPE_BTAB },
+ { WPE_KEY_TAB, CTRL | SHFT, WPE_CTRL_BTAB },
 
  { WPE_KEY_HELP, NONE, HELP }, { WPE_KEY_HELP, ALT, AF1 },
  { WPE_KEY_BREAK, NONE, CtrlBrk },
@@ -399,8 +400,8 @@ int wpe_key_from_keysym(unsigned long keysym, unsigned *mods, WpeBaseKey *base)
 
  if (keysym == WPE_KSYM_ISO_LEFT_TAB)
  {
-  *base = WPE_KEY_TAB;               /* back-tab, with Ctrl or Alt held too */
-  *mods = WPE_MOD_SHIFT;
+  *base = WPE_KEY_TAB;               /* back-tab; Ctrl held makes it Ctrl-Shift-Tab, Alt is dropped */
+  *mods = (*mods & WPE_MOD_CTRL) | WPE_MOD_SHIFT;
   return(1);
  }
  if (keysym == WPE_KSYM_BREAK || (keysym == WPE_KSYM_PAUSE && (*mods & WPE_MOD_CTRL)))
@@ -909,7 +910,7 @@ static int wpe_key_code_alt(int cp, unsigned mods)
 /**
  * wpe_key_code_tab - Tab with the modifiers held.
  * @mods: the modifiers.
- * Return: Tab, Shift-Tab or Ctrl-Tab; 0 for any other chord.
+ * Return: Tab, Shift-Tab, Ctrl-Tab or Ctrl-Shift-Tab; 0 for any other chord.
  */
 static int wpe_key_code_tab(unsigned mods)
 {
@@ -917,6 +918,8 @@ static int wpe_key_code_tab(unsigned mods)
   return(WPE_TAB);
  if (mods == WPE_MOD_SHIFT)
   return(WPE_BTAB);
+ if (mods == (WPE_MOD_CTRL | WPE_MOD_SHIFT))
+  return(WPE_CTRL_BTAB);
  if (mods == WPE_MOD_CTRL)
   return(WPE_CTRL_TAB);
  return(0);

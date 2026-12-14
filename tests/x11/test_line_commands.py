@@ -103,6 +103,21 @@ def test_ctrl_page_up_twice_from_the_third_window_reaches_the_file(xwpe):
     _save_and_wait(xwpe, "Y" + FIRST)
 
 
+# @scenario SC-modern-keymap-17
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_ctrl_shift_tab_walks_the_ring_back_as_ctrl_page_up_does(xwpe):
+    """Two new windows make a ring of three, the file first.  Ctrl-Shift-Tab
+    twice from the third window reaches the file, as Ctrl-PgUp twice does;
+    the display reports it as ISO_Left_Tab with Ctrl held, which was read as
+    Shift-Tab."""
+    xwpe.key("ctrl+n")
+    xwpe.key("ctrl+n")
+    xwpe.key("ctrl+shift+Tab")
+    xwpe.key("ctrl+shift+Tab")
+    xwpe.type("Y")
+    _save_and_wait(xwpe, "Y" + FIRST)
+
+
 # @scenario SC-modern-keymap-16
 @pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
 def test_a_command_only_the_palette_has_duplicates_the_line(xwpe):

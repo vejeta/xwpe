@@ -792,6 +792,7 @@ static const ModernRow modern_rows[] = {
 	{ AltX, WPE_CTX_WINDOW, WPE_ACT_QUIT, -1 },
 	{ F6, WPE_CTX_WINDOW, WPE_ACT_NEXT_WINDOW, -1 },
 	{ WPE_CTRL_TAB, WPE_CTX_WINDOW, WPE_ACT_NEXT_WINDOW, -1 },
+	{ WPE_CTRL_BTAB, WPE_CTX_WINDOW, WPE_ACT_PREV_WINDOW, -1 },
 	{ F10, WPE_CTX_WINDOW, WPE_ACT_MENU_BAR, 0 },
 	{ F10, WPE_CTX_DEBUG, WPE_ACT_DEBUG_STEP, 1 },
 	{ F5, WPE_CTX_DEBUG, WPE_ACT_DEBUG_RUN, -1 },
@@ -913,6 +914,10 @@ static void test_modern_table(void)
 	    wpe_binding_fold(WPE_CTRL_TAB, WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_CTRL_TAB ||
 	    wpe_binding_fold(WPE_CS_FIRST + 'B' - 'A', WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_CS_FIRST + 'B' - 'A')
 		fail("a list window keeps the window and program keys", 0, "folded", "kept");
+	if (wpe_binding_fold(WPE_CTRL_BTAB, WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_CTRL_BTAB ||
+	    wpe_binding_fold(WPE_CTRL_BTAB, WPE_STYLE_MODERN, WPE_CTX_BOX) != WPE_BTAB ||
+	    wpe_binding_fold(WPE_CTRL_BTAB, WPE_STYLE_BORLAND, WPE_CTX_LIST) != WPE_BTAB)
+		fail("Ctrl-Shift-Tab is the previous window in Modern and Shift-Tab elsewhere", 0, "kept", "Shift-Tab");
 	if (wpe_binding_fold(WPE_CTRL_LBRACKET, WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_ESC ||
 	    wpe_binding_fold(WPE_CTRL_H, WPE_STYLE_MODERN, WPE_CTX_LIST) != CtrlH ||
 	    wpe_binding_fold(WPE_CTRL_BACKSPACE, WPE_STYLE_MODERN, WPE_CTX_LIST) != CtrlH ||

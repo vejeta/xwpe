@@ -25,6 +25,8 @@ ALT_SHIFT_UP = "\x1b[1;4A"
 CTRL_SHIFT_ALT_UP, CTRL_SHIFT_ALT_DOWN = "\x1b[1;8A", "\x1b[1;8B"
 CTRL_PGUP, CTRL_PGDN = "\x1b[5;5~", "\x1b[6;5~"
 SHIFT_TAB, TAB = "\x1b[Z", "\t"
+CTRL_TAB = "\x1b[27;5;9~"
+CTRL_SHIFT_TAB_MOK, CTRL_SHIFT_TAB_KITTY = "\x1b[27;6;9~", "\x1b[9;6u"
 SHIFT_DOWN, SHIFT_UP = "\x1b[1;2B", "\x1b[1;2A"
 DOWN, UP, END = "\x1b[B", "\x1b[A", "\x1b[F"
 CTRL_K, CTRL_C_BYTE, CTRL_U_BYTE, CTRL_Z, CTRL_A, CTRL_N = "\x0b", "\x03", "\x15", "\x1a", "\x01", "\x0e"
@@ -830,6 +832,41 @@ def test_ctrl_page_up_undoes_ctrl_page_down_in_a_ring_of_three(tmp_path):
     keys = [CTRL_N, CTRL_N, CTRL_PGDN, CTRL_PGUP, CTRL_PGUP, CTRL_PGDN, CTRL_PGDN, "Y"]
     got = _text(tmp_path, "abc\n", keys)
     assert got == "Yabc\n", got
+
+
+# @scenario SC-modern-keymap-17
+@pytest.mark.parametrize("report", [
+    pytest.param(CTRL_SHIFT_TAB_MOK, id="modifyOtherKeys"),
+    pytest.param(CTRL_SHIFT_TAB_KITTY, id="kitty"),
+])
+def test_ctrl_shift_tab_walks_the_ring_back_as_ctrl_page_up_does(tmp_path, report):
+    """Three windows, the file first.  Ctrl-Shift-Tab twice from the third
+    reaches the file, as Ctrl-PgUp twice does; it was Shift-Tab, which
+    unindented the third window."""
+    got = _text(tmp_path, "abc\n", [CTRL_N, CTRL_N, report, report, "Y"])
+    assert got == "Yabc\n", got
+
+
+# @scenario SC-modern-keymap-17
+def test_ctrl_shift_tab_undoes_ctrl_tab_in_a_ring_of_three(tmp_path):
+    """Ctrl-Tab goes to the next window and Ctrl-Shift-Tab back: from the
+    third window of three, two forward reach the second and one back reaches
+    the file, where the next letter goes."""
+    keys = [CTRL_N, CTRL_N, CTRL_TAB, CTRL_TAB, CTRL_SHIFT_TAB_MOK, "Y"]
+    got = _text(tmp_path, "abc\n", keys)
+    assert got == "Yabc\n", got
+
+
+# @scenario SC-modern-keymap-17
+def test_ctrl_shift_tab_unindents_in_borland_as_shift_tab_does(tmp_path):
+    """The Borland style binds nothing to Ctrl-Shift-Tab, and a legacy
+    terminal sends Shift-Tab's sequence for it, so it does what Shift-Tab
+    does there and the key is not lost."""
+    seed = "    a\n"
+    (tmp_path / "ref").mkdir()
+    want = _text(tmp_path / "ref", seed, [SHIFT_TAB, "X"], extra=BORLAND)
+    got = _text(tmp_path, seed, [CTRL_SHIFT_TAB_MOK, "X"], extra=BORLAND)
+    assert got == want, (got, want)
 
 
 def _front_window_number(rows):
