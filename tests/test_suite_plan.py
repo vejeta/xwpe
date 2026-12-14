@@ -834,7 +834,8 @@ def test_a_display_args_file_reaches_pytest_as_options_and_not_as_ini_keys(tmp_p
     assert all(" " not in line for line in lines), "an option and its value share a line"
     status, seen, text = run_the_args_file(tmp_path, plan_path, plan)
     assert status == 0, text[-1500:]
-    assert seen["faulthandler_timeout"] == str(suite_plan.FAULTHANDLER_TIMEOUT_S), seen
+    # pytest 9 reads the ini key as a number (300.0), older ones as text ("300").
+    assert float(seen["faulthandler_timeout"]) == suite_plan.FAULTHANDLER_TIMEOUT_S, seen
     # A display shard runs one pytest process and every row once.
     assert seen["workers"] is None, seen
     assert seen["reruns"] is None, seen
