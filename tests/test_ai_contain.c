@@ -2745,18 +2745,15 @@ static void test_a_hosted_commands_home_is_emptied_before_its_places_and_its_nam
 	WpeContainView v;
 	char *prog[] = { "/bin/true", NULL };
 	char **a;
-	int tmp, home, ws, dir, alias, mask;
+	int tmp, home, ws, dir, link, mask;
 
 	a_view(&v, WPE_CONTAIN_NET_ENDPOINT, 1);
 	v.forward_port = 43211;
 	v.host_files = 1;
 	wpe_contain_list_free(&v.system);
-	wpe_contain_list_add(&v.aliases, "/tmp/x/link");           /* a name the command uses for a folder ... */
-	wpe_contain_list_add(&v.alias_sources, "/tmp/x/real");
-	wpe_contain_list_add(&v.alias_modes, "ro");
-	wpe_contain_list_add(&v.aliases, "/tmp/x/side");           /* ... and a folder a ".." in a name climbs */
-	wpe_contain_list_add(&v.alias_sources, "");
-	wpe_contain_list_add(&v.alias_modes, "dir");
+	wpe_contain_list_add(&v.links, "/tmp/x/link");             /* a name the command uses for a folder ... */
+	wpe_contain_list_add(&v.link_targets, "/tmp/x/real");
+	wpe_contain_list_add(&v.name_dirs, "/tmp/x/side");         /* ... and a folder a ".." in a name climbs */
 	a = wpe_contain_ns_argv(&v, prog);
 	chk_true("a vector is made", a != NULL);
 	if (!a) {
@@ -2767,14 +2764,593 @@ static void test_a_hosted_commands_home_is_emptied_before_its_places_and_its_nam
 	home = at_pair(a, "--tmpfs", "/home/u");
 	ws = at_bind(a, "--bind", "/home/u/ws");
 	dir = at_pair(a, "--dir", "/tmp/x/side");
-	alias = at_alias(a, "--ro-bind", "/tmp/x/real", "/tmp/x/link");
+	link = at_alias(a, "--symlink", "/tmp/x/real", "/tmp/x/link");
 	mask = at_pair(a, "--tmpfs", "/home/u/ws/.ssh");
 	chk_true("the home is emptied after the emptied /tmp and before any place", home > tmp && ws > home);
-	chk_true("the empty folder of a '..' is made before any bind, so a bind over it still shows", dir > tmp && dir < ws);
-	chk_true("a name is bound after the places, at the name the command uses", alias > ws);
-	chk_true("the masks stay last, over the places and the names", mask > alias && mask > ws);
+	chk_true("the empty folder of a '..' is made after the masks", dir > mask && mask > ws);
+	chk_true("a name is a link laid after the places and the masks, never a second bind of the folder",
+	         link > mask && at_alias(a, "--ro-bind", "/tmp/x/real", "/tmp/x/link") < 0 &&
+	         at_alias(a, "--bind", "/tmp/x/real", "/tmp/x/link") < 0);
 	wpe_contain_env_free(a);
 	wpe_contain_view_free(&v);
+}
+
+/* ---- the names of the host view: one owner ------------------------------------------------ */
+
+/** hv_path - @root/@rel into @out. */
+static void hv_path(char *out, size_t n, const char *root, const char *rel)
+{
+	snprintf(out, n, "%s/%s", root, rel);
+}
+
+/** hv_dirs - Make @root/@rel and every folder above it below @root. */
+static void hv_dirs(const char *root, const char *rel)
+{
+	char p[PATH_MAX], *s;
+
+	hv_path(p, sizeof p, root, rel);
+	for (s = p + strlen(root) + 1; *s; s++)
+		if (*s == '/') {
+			*s = '\0';
+			mkdir(p, 0755);
+			*s = '/';
+		}
+	mkdir(p, 0755);
+}
+
+/** hv_link - Make @root/@link a link to @target (a path, taken as written). */
+static void hv_link(const char *root, const char *target, const char *link)
+{
+	char p[PATH_MAX];
+
+	hv_path(p, sizeof p, root, link);
+	if (symlink(target, p) != 0)
+		printf("FAIL: symlink %s: %s\n", p, strerror(errno));
+}
+
+/** hv_link_in - As hv_link, the target being @root/@rel too. */
+static void hv_link_in(const char *root, const char *rel, const char *link)
+{
+	char t[PATH_MAX];
+
+	hv_path(t, sizeof t, root, rel);
+	hv_link(root, t, link);
+}
+
+/** hv_tree - The folder the rows of the names owner work in: a workspace, a home with credential places and
+ * a toolchain folder, folders a name leads to, and links to them.  Under /var/tmp, which the host view empties. */
+static int hv_tree(char *root, size_t n)
+{
+	static const char *const dirs[] = {
+		"ws", "home/.ssh", "home/.config/gh", "home/.config/xwpe", "home/.config/other", "home/.local/bin",
+		"home/.local/state/xwpe", "data", "bin2", "T/sub", "T/x", "real", "real2", "run", NULL
+	};
+	char tmpl[] = "/var/tmp/xwpe-hv-XXXXXX", p[PATH_MAX], real[PATH_MAX];
+	int i;
+
+	if (!mkdtemp(tmpl)) {
+		printf("FAIL: mkdtemp: %s\n", strerror(errno));
+		return -1;
+	}
+	if (!realpath(tmpl, real) || strlen(real) >= n)
+		return -1;
+	snprintf(root, n, "%s", real);
+	for (i = 0; dirs[i]; i++)
+		hv_dirs(root, dirs[i]);
+	hv_path(p, sizeof p, root, "home/.ssh/id");
+	mk_file(p, "SSH-KEY");
+	hv_path(p, sizeof p, root, "home/.config/gh/hosts.yml");
+	mk_file(p, "GH-TOKEN");
+	hv_path(p, sizeof p, root, "home/.config/other/o.txt");
+	mk_file(p, "other");
+	hv_link_in(root, "home/.config", "cfglink");
+	hv_link_in(root, "home", "homelink");
+	hv_link_in(root, "data", "home/datalink");
+	hv_link_in(root, "bin2", "home/mybin");
+	hv_link_in(root, "T", "l");
+	hv_link_in(root, "ws", "wslink");
+	hv_link_in(root, "real", "lnk");
+	return 0;
+}
+
+/** hv_environment - Point the editor's own places at the tree's home for one row; hv_restore puts them back. */
+static char hv_saved_home[PATH_MAX];
+static int hv_had_home;
+
+static void hv_environment(const char *root)
+{
+	char home[PATH_MAX], state[PATH_MAX];
+	const char *old = getenv("HOME");
+
+	hv_had_home = old != NULL;
+	snprintf(hv_saved_home, sizeof hv_saved_home, "%s", old ? old : "");
+	hv_path(home, sizeof home, root, "home");
+	hv_path(state, sizeof state, root, "home/.local/state/xwpe");
+	setenv("HOME", home, 1);
+	unsetenv("XDG_CONFIG_HOME");
+	unsetenv("XDG_STATE_HOME");
+	unsetenv("XDG_RUNTIME_DIR");
+	unsetenv(WPE_CONTAIN_ENV_HOST_READ);
+	unsetenv(WPE_CONTAIN_ENV_HOST_WRITE);
+	wpe_contain_state_set(state);
+}
+
+static void hv_restore(const char *root)
+{
+	if (hv_had_home)
+		setenv("HOME", hv_saved_home, 1);
+	else
+		unsetenv("HOME");
+	wpe_contain_state_set(NULL);
+	wpe_contain_host_read_set(NULL);
+	wpe_contain_host_write_set(NULL);
+	rm_tree(root);
+}
+
+/** hv_view - A host view built by hand over the tree: the workspace and the home, as the maker makes them. */
+static void hv_view(WpeContainView *v, const char *root)
+{
+	char ws[PATH_MAX], home[PATH_MAX];
+
+	memset(v, 0, sizeof *v);
+	hv_path(ws, sizeof ws, root, "ws");
+	hv_path(home, sizeof home, root, "home");
+	v->host_files = 1;
+	v->net = WPE_CONTAIN_NET_OFF;
+	v->bwrap = "/usr/bin/bwrap";
+	snprintf(v->home, sizeof v->home, "%s", home);
+	snprintf(v->chdir, sizeof v->chdir, "%s", ws);
+	wpe_contain_list_add(&v->roots, ws);
+}
+
+/** hv_has_link - Does the view lay a link at @root/@spot to @root/@target? */
+static int hv_has_link(const WpeContainView *v, const char *root, const char *spot, const char *target)
+{
+	char s[PATH_MAX], t[PATH_MAX];
+	size_t i;
+
+	hv_path(s, sizeof s, root, spot);
+	hv_path(t, sizeof t, root, target);
+	for (i = 0; i < v->links.n && i < v->link_targets.n; i++)
+		if (strcmp(v->links.v[i], s) == 0 && strcmp(v->link_targets.v[i], t) == 0)
+			return 1;
+	return 0;
+}
+
+/** hv_has_dir - Does the view lay an empty folder at @root/@spot? */
+static int hv_has_dir(const WpeContainView *v, const char *root, const char *spot)
+{
+	char s[PATH_MAX];
+	size_t i;
+
+	hv_path(s, sizeof s, root, spot);
+	for (i = 0; i < v->name_dirs.n; i++)
+		if (strcmp(v->name_dirs.v[i], s) == 0)
+			return 1;
+	return 0;
+}
+
+/** hv_walk - Ask @root/@rel as a word of the command line, lay the names, say how many links and folders came. */
+static void hv_walk(WpeContainView *v, const char *root, const char *rel)
+{
+	char p[PATH_MAX];
+
+	hv_path(p, sizeof p, root, rel);
+	wpe_contain_test_name_ask(v, p, WPE_CONTAIN_NAME_WORD, NULL);
+	wpe_contain_test_names_lay(v);
+}
+
+/** hv_row - One row of the walk table: a fresh view, one name, then what was laid. */
+static void hv_row(const char *what, const char *root, const char *rel, int links, int dirs, int dropped)
+{
+	WpeContainView v;
+	char label[256];
+
+	hv_view(&v, root);
+	hv_walk(&v, root, rel);
+	snprintf(label, sizeof label, "%s: links laid", what);
+	chk(label, (long)v.links.n, links);
+	snprintf(label, sizeof label, "%s: empty folders laid", what);
+	chk(label, (long)v.name_dirs.n, dirs);
+	snprintf(label, sizeof label, "%s: names dropped", what);
+	chk(label, v.names_dropped, dropped);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-hv-walk */
+static void test_a_name_is_walked_as_the_kernel_walks_it(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], p[PATH_MAX], q[PATH_MAX], name[64];
+	int i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_row("a name that is its own real path", root, "real", 0, 0, 0);
+	hv_row("a final link", root, "lnk", 1, 0, 0);
+	hv_row("a middle link", root, "l/sub", 1, 0, 0);
+	hv_view(&v, root);
+	hv_walk(&v, root, "l/sub");
+	chk_true("a middle link is laid at the link, not at the folder under it", hv_has_link(&v, root, "l", "T"));
+	wpe_contain_view_free(&v);
+	hv_link_in(root, "lnk", "l1");                 /* a link to a link, both hidden */
+	hv_link_in(root, "l1", "l2");
+	hv_view(&v, root);
+	hv_walk(&v, root, "l2");
+	chk_true("a link to a link is one link to the real folder", hv_has_link(&v, root, "l2", "real") && v.links.n == 1);
+	wpe_contain_view_free(&v);
+	hv_dirs(root, "side");
+	hv_view(&v, root);
+	hv_walk(&v, root, "side/../real");
+	chk_true("dir/.. climbs an empty folder, laid so the climb finds it", hv_has_dir(&v, root, "side") && v.links.n == 0);
+	wpe_contain_view_free(&v);
+	hv_link_in(root, "T/sub", "l3");               /* a link, then .., physically: the link's own parent */
+	hv_view(&v, root);
+	hv_walk(&v, root, "l3/../x");
+	chk_true("link/.. is taken from the link's target, never lexically",
+	         hv_has_link(&v, root, "l3", "T/sub") && hv_has_dir(&v, root, "T/sub") && v.names_dropped == 0);
+	wpe_contain_view_free(&v);
+	hv_link(root, "../lnk2", "ws/sl");               /* a shown link (in the workspace) that leads through a hidden one */
+	hv_link_in(root, "real", "lnk2");
+	hv_view(&v, root);
+	hv_walk(&v, root, "ws/sl");
+	chk_true("a shown link serves where it is and its text is walked on: the hidden link behind it is laid",
+	         hv_has_link(&v, root, "lnk2", "real") && v.links.n == 1);
+	wpe_contain_view_free(&v);
+	hv_path(p, sizeof p, root, "");
+	p[strlen(p) - 1] = '\0';
+	snprintf(q, sizeof q, "%s//./lnk", p);
+	hv_view(&v, root);
+	wpe_contain_test_name_ask(&v, q, WPE_CONTAIN_NAME_WORD, NULL);
+	wpe_contain_test_names_lay(&v);
+	chk_true(". and // in a name lay the clean spot", hv_has_link(&v, root, "lnk", "real") && v.links.n == 1);
+	wpe_contain_view_free(&v);
+	hv_path(p, sizeof p, root, "ws/c40");            /* 41 links, all shown: past the kernel's own bound */
+	if (symlink("../real", p) != 0)
+		printf("FAIL: symlink: %s\n", strerror(errno));
+	for (i = 39; i >= 0; i--) {
+		snprintf(name, sizeof name, "ws/c%d", i);
+		hv_path(p, sizeof p, root, name);
+		snprintf(name, sizeof name, "c%d", i + 1);
+		if (symlink(name, p) != 0)
+			printf("FAIL: symlink: %s\n", strerror(errno));
+	}
+	hv_row("41 links (the kernel's own bound: the name does not resolve, so it is never kept)", root, "ws/c0", 0, 0, 0);
+	hv_path(p, sizeof p, root, "ws/c1");
+	{
+		WpeContainView w;
+
+		hv_view(&w, root);
+		wpe_contain_test_name_ask(&w, p, WPE_CONTAIN_NAME_WORD, NULL);
+		wpe_contain_test_names_lay(&w);
+		chk("40 links are still walked", w.names_dropped, 0);
+		wpe_contain_view_free(&w);
+	}
+	{
+		char deep[PATH_MAX + 64];
+		size_t len = 0;
+
+		hv_view(&v, root);
+		while (len + 2 < sizeof deep) {
+			deep[len++] = '/';
+			deep[len++] = 'a';
+		}
+		deep[len] = '\0';
+		chk("a name that does not fit is not asked at all", wpe_contain_test_name_ask(&v, deep, WPE_CONTAIN_NAME_WORD, NULL), 0);
+		chk("and nothing of it is kept", (long)v.names.n, 0);
+		wpe_contain_view_free(&v);
+	}
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-hv-retarget */
+static void test_a_link_moved_between_the_ask_and_the_lay_is_dropped_with_its_name(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], p[PATH_MAX], real[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_view(&v, root);
+	hv_path(p, sizeof p, root, "lnk");
+	hv_path(real, sizeof real, root, "real");
+	chk("the name is asked", wpe_contain_test_name_ask(&v, p, WPE_CONTAIN_NAME_WORD, NULL), 0);
+	chk_true("and its folder is mounted at its real path", v.ro.n == 1 && strcmp(v.ro.v[0], real) == 0);
+	unlink(p);
+	hv_link_in(root, "real2", "lnk");                 /* the link now leads elsewhere */
+	wpe_contain_test_names_lay(&v);
+	chk("no entry is laid for that name", (long)(v.links.n + v.name_dirs.n), 0);
+	chk("it is counted as dropped", v.names_dropped, 1);
+	chk_true("the place stays at the gated real path", v.ro.n == 1 && strcmp(v.ro.v[0], real) == 0);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-hv-unsafe-spot */
+static void test_no_name_is_laid_inside_a_credential_place_or_the_runtime_folder(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], p[PATH_MAX], run[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_link_in(root, "data", "home/.ssh/lk");          /* a link inside a credential place, to a folder that is fine */
+	hv_path(run, sizeof run, root, "run");
+	setenv("XDG_RUNTIME_DIR", run, 1);
+	hv_link_in(root, "data", "run/lk");                /* and one inside the runtime folder */
+	hv_view(&v, root);
+	hv_path(p, sizeof p, root, "home/.ssh/lk");
+	wpe_contain_test_name_ask(&v, p, WPE_CONTAIN_NAME_LISTED_RO, "AIHostRead");
+	hv_path(p, sizeof p, root, "run/lk");
+	wpe_contain_test_name_ask(&v, p, WPE_CONTAIN_NAME_WORD, NULL);
+	wpe_contain_test_names_lay(&v);
+	chk("no link is laid in a credential place or the runtime folder", (long)v.links.n, 0);
+	chk("both names are dropped", v.names_dropped, 2);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/** hv_mask_names - Make every place the masks hide in the tree's home, as a folder with a file inside. */
+static void hv_make_masked_places(const char *root)
+{
+	const char *const *h = wpe_contain_test_mask_home(), *const *c = wpe_contain_test_mask_config();
+	char rel[PATH_MAX];
+	int i;
+
+	for (i = 0; h[i]; i++) {
+		snprintf(rel, sizeof rel, "home/%s", h[i]);
+		hv_dirs(root, rel);
+	}
+	for (i = 0; c[i]; i++) {
+		snprintf(rel, sizeof rel, "home/.config/%s", c[i]);
+		hv_dirs(root, rel);
+	}
+	hv_dirs(root, "home/.claude");
+}
+
+/** hv_refused_as_credential - Is @place, and a folder inside it, refused with the credential words? */
+static int hv_refused_as_credential(WpeContainView *v, const char *place)
+{
+	char inner[PATH_MAX];
+	const char *why;
+
+	snprintf(inner, sizeof inner, "%s/inner", place);
+	mkdir(inner, 0755);
+	why = wpe_contain_test_name_why_not(v, place, WPE_CONTAIN_NAME_LISTED_RO);
+	if (!why || !strstr(why, "credentials")) {
+		printf("FAIL: %s is not refused as a credential place\n", place);
+		return 0;
+	}
+	why = wpe_contain_test_name_why_not(v, inner, WPE_CONTAIN_NAME_LISTED_RO);
+	if (!why || !strstr(why, "credentials")) {
+		printf("FAIL: %s is not refused as a credential place\n", inner);
+		return 0;
+	}
+	return 1;
+}
+
+/* @scenario SC-ai-contain-hv-credentials */
+static void test_the_gate_refuses_every_place_the_masks_hide_and_not_the_folder_that_holds_it(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], cfg[PATH_MAX];
+	size_t i;
+	int all = 1;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_make_masked_places(root);
+	hv_view(&v, root);
+	hv_path(cfg, sizeof cfg, root, "home");
+	wpe_contain_list_add(&v.roots, cfg);                 /* the workspace is the home: every existing place is masked */
+	wpe_contain_test_masks_make(&v, &wpe_contain_host_command);
+	chk_true("the masks found the places", v.mask_dirs.n + v.mask_files.n > 10);
+	for (i = 0; i < v.mask_dirs.n; i++)
+		all = hv_refused_as_credential(&v, v.mask_dirs.v[i]) && all;
+	for (i = 0; i < v.mask_files.n; i++)
+		all = hv_refused_as_credential(&v, v.mask_files.v[i]) && all;
+	chk_true("every place a mask hides is refused, and a folder inside it", all);
+	hv_path(cfg, sizeof cfg, root, "home/.config");
+	chk_true("the folder that holds a credential place is allowed (the place is masked inside it)",
+	         wpe_contain_test_name_why_not(&v, cfg, WPE_CONTAIN_NAME_LISTED_RO) == NULL);
+	hv_path(cfg, sizeof cfg, root, "home/.config/other");
+	chk_true("and so is a folder beside it", wpe_contain_test_name_why_not(&v, cfg, WPE_CONTAIN_NAME_LISTED_RO) == NULL);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/** hv_home_listed - AIHostRead holds @list with the workspace at @ws: what refuses it, or NULL. */
+static const char *hv_why_home_listed(const char *root, const char *ws, const char *list)
+{
+	static char why[256];
+	WpeContainView v;
+	char w[PATH_MAX];
+	const char *got;
+
+	hv_view(&v, root);
+	wpe_contain_list_free(&v.roots);
+	hv_path(w, sizeof w, root, ws);
+	mkdir(w, 0755);
+	wpe_contain_list_add(&v.roots, w);
+	wpe_contain_test_name_ask(&v, list, WPE_CONTAIN_NAME_LISTED_RO, "AIHostRead");
+	got = v.refused_why;
+	snprintf(why, sizeof why, "%s", got ? got : "");
+	chk_true("the home is not mounted when it was refused", got == NULL || v.ro.n == 0);
+	wpe_contain_view_free(&v);
+	return got ? why : NULL;
+}
+
+/* @scenario SC-ai-contain-hv-home-listed */
+static void test_the_home_is_refused_when_the_workspace_lies_inside_it(void)
+{
+	char root[PATH_MAX], home[PATH_MAX];
+	const char *why;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_path(home, sizeof home, root, "home");
+	why = hv_why_home_listed(root, "home/proj", home);
+	chk_true("the home listed with the workspace inside it is refused", why && strstr(why, "home or holds it"));
+	why = hv_why_home_listed(root, "ws", home);
+	chk_true("the home listed with the workspace beside it is refused", why && strstr(why, "home or holds it"));
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-hv-lay-once */
+static void test_a_link_is_laid_once_however_often_it_is_asked(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], s[PATH_MAX], t[PATH_MAX], other[PATH_MAX], under[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_view(&v, root);
+	hv_path(s, sizeof s, root, "x/a");
+	hv_path(t, sizeof t, root, "real");
+	hv_path(other, sizeof other, root, "real2");
+	hv_path(under, sizeof under, root, "x/a/b");
+	chk("a link is laid", wpe_contain_test_lay_link(&v, s, t), 0);
+	chk("the same link again is accepted", wpe_contain_test_lay_link(&v, s, t), 0);
+	chk_true("and the lists stay in step, one entry each", v.links.n == 1 && v.link_targets.n == 1);
+	chk("another target at the same spot is refused", wpe_contain_test_lay_link(&v, s, other), 1);
+	chk("a spot under a laid link is refused", wpe_contain_test_lay_link(&v, under, t), 1);
+	chk_true("nothing was added by the refusals", v.links.n == 1 && v.link_targets.n == 1);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/** hv_vector_ok - The one-owner rules over a wrapper vector: a bind has one name, no destination twice, the
+ * names after every bind and every tmpfs, and none at or under a bind.  Return: 1 when they hold. */
+static int hv_vector_ok(const char *what, char **a)
+{
+	const char *dest[512], *binds[512], *names[512];
+	int nd = 0, nb = 0, nn = 0, last = -1, i, k, ok = 1, first_name = -1;
+
+	for (i = 0; a[i] && strcmp(a[i], "--") != 0; i++) {
+		const char *o = a[i];
+
+		if (strcmp(o, "--bind") == 0 || strcmp(o, "--ro-bind") == 0) {
+			if (strcmp(a[i + 1], a[i + 2]) != 0 && strcmp(a[i + 1], "/dev/null") != 0) {
+				printf("FAIL: %s: a bind with two names: %s %s\n", what, a[i + 1], a[i + 2]);
+				ok = 0;
+			}
+			dest[nd++] = a[i + 2];
+			if (strcmp(a[i + 2], "/") != 0)
+				binds[nb++] = a[i + 2];
+			last = i;
+			i += 2;
+		} else if (strcmp(o, "--symlink") == 0) {
+			dest[nd++] = a[i + 2];
+			names[nn++] = a[i + 2];
+			if (first_name < 0)
+				first_name = i;
+			i += 2;
+		} else if (strcmp(o, "--dir") == 0) {
+			dest[nd++] = a[i + 1];
+			names[nn++] = a[i + 1];
+			if (first_name < 0)
+				first_name = i;
+			i += 1;
+		} else if (strcmp(o, "--tmpfs") == 0) {
+			last = i;
+			i += 1;
+		}
+	}
+	for (i = 0; i < nd; i++)
+		for (k = i + 1; k < nd; k++)
+			if (strcmp(dest[i], dest[k]) == 0 && strcmp(dest[i], "/dev/null") != 0) {
+				printf("FAIL: %s: destination twice: %s\n", what, dest[i]);
+				ok = 0;
+			}
+	if (first_name >= 0 && first_name < last) {
+		printf("FAIL: %s: a name is laid before the last bind or tmpfs\n", what);
+		ok = 0;
+	}
+	for (i = 0; i < nn; i++)
+		for (k = 0; k < nb; k++) {
+			size_t n = strlen(binds[k]);
+
+			if (strncmp(names[i], binds[k], n) == 0 && (names[i][n] == '\0' || names[i][n] == '/')) {
+				printf("FAIL: %s: the name %s lies at or under the bind %s\n", what, names[i], binds[k]);
+				ok = 0;
+			}
+		}
+	return ok;
+}
+
+/** hv_case_vector - The vector the real view maker makes for one row of the table; NULL on failure. */
+static char **hv_case_vector(const char *root, const char *cwd_rel, const char *path_rel, const char *line,
+                             WpeContainView *v)
+{
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	WpeContainNamesIn in;
+	char cwd[PATH_MAX], path[PATH_MAX * 2], *argv[] = { "/bin/sh", "-c", NULL, NULL };
+	char *prog[] = { "/bin/true", NULL };
+
+	memset(&spec, 0, sizeof spec);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	hv_path(cwd, sizeof cwd, root, cwd_rel);
+	argv[2] = (char *)line;
+	spec.cwd = cwd;
+	spec.argv = argv;
+	snprintf(path, sizeof path, "%s", path_rel);
+	in.prog = "/bin/sh";
+	in.path = path;
+	if (wpe_contain_test_view_make(v, &wpe_contain_host_command, &sys, &spec, &in) != 0)
+		return NULL;
+	return wpe_contain_ns_argv(v, prog);
+}
+
+/* @scenario SC-ai-contain-hv-vector */
+static void test_the_vector_of_every_kind_of_name_has_the_one_owner_shape(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], list[PATH_MAX * 2], path[PATH_MAX * 2], line[PATH_MAX * 2], p[PATH_MAX], q[PATH_MAX];
+	char **a;
+	int row;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	for (row = 0; row < 6; row++) {
+		list[0] = '\0';
+		snprintf(path, sizeof path, "/usr/bin");
+		snprintf(line, sizeof line, "true");
+		hv_path(p, sizeof p, root, row == 4 ? "wslink" : "ws");
+		if (row == 0) {
+			hv_path(list, sizeof list, root, "cfglink");
+		} else if (row == 1) {
+			hv_path(q, sizeof q, root, "homelink");
+			snprintf(line, sizeof line, "ls %s", q);
+		} else if (row == 2) {
+			hv_path(list, sizeof list, root, "home/datalink");
+		} else if (row == 3) {
+			hv_path(q, sizeof q, root, "home/mybin");
+			snprintf(path, sizeof path, "%s:/usr/bin", q);
+		} else if (row == 5) {
+			hv_path(q, sizeof q, root, "l");
+			hv_path(p, sizeof p, root, "ws");
+			snprintf(path, sizeof path, "%s:%s/sub", q, q);
+		}
+		wpe_contain_host_read_set(list[0] ? list : NULL);
+		a = hv_case_vector(root, row == 4 ? "wslink" : "ws", path, line, &v);
+		chk_true("a vector is made", a != NULL);
+		if (a) {
+			snprintf(q, sizeof q, "row %d", row);
+			chk_true("the vector keeps the one owner shape", hv_vector_ok(q, a));
+			wpe_contain_env_free(a);
+		}
+		wpe_contain_view_free(&v);
+	}
+	hv_restore(root);
 }
 
 /** user_only_read_source - The text of @file in the source folder, or NULL. */
@@ -5813,6 +6389,14 @@ int main(int argc, char **argv)
 	test_a_long_line_of_the_sandbox_keeps_its_start_and_its_last_words();
 	test_a_refusal_that_the_credentials_gave_is_not_taken_for_the_scope();
 	test_the_end_of_everything_needs_the_witness_the_holds_and_a_living_parent();
+	/* the names rows change HOME and the state folder, which they put back as far as the owner lets them */
+	test_a_name_is_walked_as_the_kernel_walks_it();
+	test_a_link_moved_between_the_ask_and_the_lay_is_dropped_with_its_name();
+	test_no_name_is_laid_inside_a_credential_place_or_the_runtime_folder();
+	test_the_gate_refuses_every_place_the_masks_hide_and_not_the_folder_that_holds_it();
+	test_the_home_is_refused_when_the_workspace_lies_inside_it();
+	test_a_link_is_laid_once_however_often_it_is_asked();
+	test_the_vector_of_every_kind_of_name_has_the_one_owner_shape();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

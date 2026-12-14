@@ -209,7 +209,9 @@ const char *wpe_contain_read_file(void);              /* what the file said, for
 void wpe_contain_host_read_set(const char *folders);  /* AIHostRead, colon separated, or NULL */
 const char *wpe_contain_host_read_file(void);         /* what the file said, for saving */
 void wpe_contain_host_write_set(const char *folders); /* AIHostWrite, colon separated, or NULL */
-const char *wpe_contain_host_write_file(void);        /* what the file said, for saving *//* Why an engine's program was not found when it sits in a workspace folder
+const char *wpe_contain_host_write_file(void);        /* what the file said, for saving */
+
+/* Why an engine's program was not found when it sits in a workspace folder
    its PATH drops: 1 and the sentence in @buf, else 0. */
 int  wpe_contain_engine_note(const WpeContainProfile *p, const char *name,
                              const char *workspace, char *buf, size_t n);
@@ -437,9 +439,10 @@ typedef struct WpeContainView {
  char home_name[WPE_PATH_SIZE];  /* the home as the process names it, when that is a link to v->home */
  WpeContainList mask_probe;     /* the real paths the masks hide, read once for the place gate */
  int mask_probe_made;
- WpeContainList aliases;         /* host files: names the command uses for a folder, bound after the places ... */
- WpeContainList alias_sources;   /* ... to these folders (their real paths), in the same order */
- WpeContainList alias_modes;     /* ... each "ro", "rw", or "dir" (an empty folder made so a ".." in a name climbs it) */
+ WpeContainList names;           /* host files: every name the command may use for a folder, as written ... */
+ WpeContainList name_reals;      /* ... and the real path each leads to, in the same order */
+ WpeContainList name_dirs;       /* host files: empty folders laid so a ".." in a name climbs them */
+ int names_dropped;              /* names the view did not keep (the gate said no, or the disk changed under the walk) */
  char refused_place[WPE_PATH_SIZE]; /* host command: the first listed folder the place gate refused ("" for none) ... */
  const char *refused_why;        /* ... the words that say why, and */
  const char *refused_key;        /* ... the key that listed it */
@@ -478,6 +481,24 @@ void wpe_contain_view_free(WpeContainView *v);
 /* Add the user's runtime folders that exist (the one XDG_RUNTIME_DIR names and /run/user/<uid>) to
    the view's masks, so an engine's view never shows the session bus.  Return: 0, or -1 out of memory. */
 int wpe_contain_view_host_runtime(WpeContainView *v);
+
+/* How a name reached the owner of the host view's names: it decides the gate and what a refusal does. */
+typedef enum {
+ WPE_CONTAIN_NAME_LISTED_RO,   /* AIHostRead: mounted read-only; a refusal refuses the start */
+ WPE_CONTAIN_NAME_LISTED_RW,   /* AIHostWrite: mounted read-write; a refusal refuses the start */
+ WPE_CONTAIN_NAME_PATH,        /* a PATH entry: read-only; refused means not shown */
+ WPE_CONTAIN_NAME_TOOLCHAIN,   /* a toolchain home: read-only; only the first four reasons apply */
+ WPE_CONTAIN_NAME_WORD,        /* a word of the command line, the program's folder: read-only; refused means not shown */
+ WPE_CONTAIN_NAME_EDITOR       /* the workspace's or the home's own name: never a mount, a name only */
+} WpeContainNameHow;
+
+/* What the view maker is told that the profile alone does not say: the program as resolved and the PATH
+   the child is given (both may be NULL). */
+typedef struct WpeContainNamesIn {
+ const char *prog;
+ const char *path;
+} WpeContainNamesIn;
+
 
 /* The vector that runs @program inside @v: NULL-terminated, each string
    malloc'd (free with wpe_contain_env_free).  The order is the one the masks
@@ -519,6 +540,17 @@ typedef struct WpeContainSystem {
  char why[200];                  /* what is missing, as a sentence, or "" */
 } WpeContainSystem;
 void wpe_contain_system(WpeContainSystem *s);
+
+/* Seams for the unit tests of the names owner (the functions behind them are static). */
+int wpe_contain_test_view_make(WpeContainView *v, const WpeContainProfile *p, const WpeContainSystem *sys,
+                               const WpeChildSpec *spec, const WpeContainNamesIn *in);
+int wpe_contain_test_name_ask(WpeContainView *v, const char *raw, WpeContainNameHow how, const char *key);
+int wpe_contain_test_names_lay(WpeContainView *v);
+const char *wpe_contain_test_name_why_not(WpeContainView *v, const char *real, WpeContainNameHow how);
+int wpe_contain_test_masks_make(WpeContainView *v, const WpeContainProfile *p);
+int wpe_contain_test_lay_link(WpeContainView *v, const char *spot, const char *target);
+const char *const *wpe_contain_test_mask_home(void);
+const char *const *wpe_contain_test_mask_config(void);
 /* The probe line of a system the caller gives, and @os, its name from uname (for "none (<os>)"). */
 void wpe_contain_probe_text(const WpeContainSystem *sys, const char *os, char *buf, size_t n);
 void wpe_contain_system_forget(void);     /* the tests: probe again */
