@@ -1342,7 +1342,14 @@ started outlives it: the helper ends every process of the command's own when
 it ends, even one that started a session of its own).  @samp{xwpe-contain
 --probe} prints the ones it measured (@samp{held=}) and @samp{--probe
 --canaries} lists each attempt with what it gave with nothing on it and with
-the restrictions on.
+the restrictions on.  The @samp{signal} hold is shown with a @emph{witness}: a
+process of your own user that the helper makes before it restricts itself and
+that stays outside.  A signal to it must work before and be refused after.  A
+refusal that was already there before (a parent that belongs to root, as an
+orphan's does) is not taken for the hold.  The helper that ends everything
+at the end of a command shows this on itself too, and does it only while its
+editor is still its parent: a helper left without one ends its command's group
+and no other process.
 
 The places are the same as on the host (the system read-only, the workspace
 writable, the folders you granted read-only), but the devices are five files

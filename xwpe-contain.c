@@ -567,10 +567,27 @@ static int helper_give_up(unsigned missing)
 }
 
 /**
+ * helper_may_end_everything - May this helper signal every process it can reach?
+ * @step: the profile's step; @held: what apply proved on this helper.
+ * Return: 1 or 0.  Asked at the command's end, so a parent that went away
+ * while the command ran is seen.
+ *
+ * Protects the user's other programs and their desktop: kill(-1) goes to
+ * everything the sender may signal, so it is sent only when this very helper
+ * showed, with a witness made before its restrictions, that a signal to a
+ * process outside is refused to it, and never from a helper whose parent is
+ * gone (its parent is then the first process, root's).
+ */
+static int helper_may_end_everything(int step, const WpeLockResult *held)
+{
+ return wpe_contain_end_all_allowed(step, held->held, held->witnessed, (int)getppid());
+}
+
+/**
  * helper_end_everything - End every process of this helper's domain but itself.
  *
- * Only for the step without namespaces, and only once the signal scope was
- * measured: the signal reaches the command's own processes (and nothing the
+ * Only for the step without namespaces, and only where helper_may_end_everything
+ * says so: the signal reaches the command's own processes (and nothing the
  * user runs outside, which the scope hides), so a command that started its own
  * session and kept running does not outlive the command's end and the user's
  * look at what it changed.  The helper is their subreaper: each one that dies
@@ -595,7 +612,7 @@ int main(int argc, char **argv)
  WpeLockResult held;
  HelperStreams streams;
  pid_t command;
- int status, first = 0, end_all, err, report[2];
+ int status, first = 0, step, err, report[2];
 
 #ifdef WPE_CONTAIN_FACE
  if (wpe_face_wanted(argc, argv))
@@ -614,7 +631,7 @@ int main(int argc, char **argv)
  wpe_platform_not_dumpable();
  if (helper_restrict(&lock, &held) != 0)
   return helper_give_up(held.missing);
- end_all = lock.step == WPE_STEP_NOBWRAP && (held.held & WPE_HOLD_SIGNAL) && (held.held & WPE_HOLD_LIFETIME);
+ step = lock.step;
  signal(SIGPIPE, SIG_IGN);   /* an editor that is gone must not end the report half-written */
  helper_say_marks(streams.marks);
  memset(&sa, 0, sizeof sa);
@@ -636,7 +653,7 @@ int main(int argc, char **argv)
  }
  helper_tell(WPE_CONTAIN_STARTED_FLAG);
  status = helper_wait(command, &orig);
- if (end_all)
+ if (helper_may_end_everything(step, &held))
   helper_end_everything();
  helper_tell(status);
  return helper_exit_code(status);

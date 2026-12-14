@@ -24,6 +24,9 @@
 # Rule 3: the helper applies the restrictions before it forks the command: in
 # xwpe-contain.c the call helper_restrict( comes before fork(.
 #
+# Rule 4: kill(-1, ...) is written once, in xwpe-contain.c's helper_end_everything,
+# and that function is called once, directly under `if (helper_may_end_everything(`.
+#
 # Canaries: the same scan over planted offenders must name each, and must not
 # name a planted comment; a scan that fails either is wrong and fails the
 # script.
@@ -98,6 +101,50 @@ RESTRICT=$(grep -n 'helper_restrict(&lock,' "$HELPER" | head -1 | cut -d: -f1)
 FORK=$(grep -nE '= fork\(\)' "$HELPER" | head -1 | cut -d: -f1)
 if [ -z "$RESTRICT" ] || [ -z "$FORK" ] || [ "$RESTRICT" -ge "$FORK" ]; then
   echo "check-contain-lock: the helper does not restrict itself before it forks the command" >&2
+  exit 1
+fi
+
+# Rule 4: a signal to every process (kill(-1, ...)) is sent from one place, and
+# that place is reached only through the named check that asks for the proof of
+# the signal scope and for a parent that is still there.
+KILL_ALL='kill(pg)?\([[:space:]]*-1[[:space:]]*,'
+scan_kill_all() {
+  grep -HnE "$KILL_ALL" "$@" 2>/dev/null |
+    grep -vE '^[^:]*:[0-9]+:[[:space:]]*(/\*|\*|//)'
+}
+printf ' kill(-1, SIGKILL);\n' > "$TMP/kill-all.c"
+if [ -z "$(scan_kill_all "$TMP/kill-all.c")" ]; then
+  echo "check-contain-lock: the kill(-1) scan does not see a planted offender (blind)" >&2
+  exit 1
+fi
+printf ' * kill(-1, SIGKILL) is only sent where helper_may_end_everything says so\n' > "$TMP/kill-quiet.c"
+if [ -n "$(scan_kill_all "$TMP/kill-quiet.c")" ]; then
+  echo "check-contain-lock: the kill(-1) scan names a comment" >&2
+  exit 1
+fi
+KILLS=$(cd "$SRCDIR" && for f in *.c; do scan_kill_all "$f"; done)
+KILL_COUNT=$(printf '%s\n' "$KILLS" | grep -c . || true)
+KILL_FILE=$(printf '%s\n' "$KILLS" | head -1 | cut -d: -f1)
+KILL_LINE=$(printf '%s\n' "$KILLS" | head -1 | cut -d: -f2)
+FN_START=$(grep -n '^static void helper_end_everything(void)' "$HELPER" | head -1 | cut -d: -f1)
+FN_END=$(awk -v s="${FN_START:-0}" 'NR > s && /^}/ { print NR; exit }' "$HELPER")
+if [ "$KILL_COUNT" -ne 1 ] || [ "$KILL_FILE" != xwpe-contain.c ] || [ -z "$FN_START" ] ||
+   [ "$KILL_LINE" -le "$FN_START" ] || [ "$KILL_LINE" -ge "$FN_END" ]; then
+  echo "check-contain-lock: kill(-1, ...) must appear once, inside helper_end_everything:" >&2
+  printf '%s\n' "$KILLS" >&2
+  exit 1
+fi
+CALLS=$(grep -nE '^[[:space:]]*helper_end_everything\(\);' "$HELPER" | cut -d: -f1)
+if [ "$(printf '%s\n' "$CALLS" | grep -c .)" -ne 1 ]; then
+  echo "check-contain-lock: helper_end_everything must be called from exactly one place" >&2
+  exit 1
+fi
+if ! sed -n "$((CALLS - 1))p" "$HELPER" | grep -qE '^[[:space:]]*if \(helper_may_end_everything\('; then
+  echo "check-contain-lock: the call of helper_end_everything is not guarded by helper_may_end_everything" >&2
+  exit 1
+fi
+if ! grep -qE 'wpe_contain_end_all_allowed\(' "$HELPER"; then
+  echo "check-contain-lock: helper_may_end_everything does not ask wpe_contain_end_all_allowed" >&2
   exit 1
 fi
 echo "check-contain-lock: ok"

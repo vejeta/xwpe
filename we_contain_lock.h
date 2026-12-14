@@ -120,6 +120,7 @@ typedef struct WpeLockResult {
  int unix_seccomp;            /* unix sockets are refused by seccomp */
  const char *seccomp;         /* WPE_LOCK_SECCOMP_* the filter was built with */
  char lost[WPE_LOCK_LOST_MAX];/* the rights the ABI lacks, "refer,truncate", or "" */
+ int witnessed;               /* this process showed on itself, by a witness, that a signal outside is refused */
  unsigned held;               /* the holds (we_contain_proto.h) this start measured */
  unsigned asked;              /* the holds the floor and the profile require */
  unsigned missing;            /* asked and not held: a start with any is not run */
@@ -157,7 +158,10 @@ void wpe_lock_lost_text(const WpeLockProfile *p, int abi, char *out, size_t n);
  * For the step without bubblewrap (@p->step) this is "hold exactly what the
  * floor and the profile ask, or fail": the holds are measured on a child of
  * this process (wpe_lock_measure) and the judge (wpe_contain_floor_missing)
- * decides; a right the kernel lacks is then a missing hold, not a note.  For
+ * decides; a right the kernel lacks is then a missing hold, not a note.  The
+ * signal hold is then also shown on this very process by a witness (a process
+ * of the same user that is made before the restrictions and stays outside
+ * them): @r->witnessed says so, and without it the hold is not held.  For
  * the namespaces step the walls are the namespaces and this is a second wall
  * that holds what it can and says what it held.
  * Return: 0; -1 when a layer that the kernel has failed to load; or
