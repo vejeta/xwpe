@@ -17,6 +17,7 @@ import sys
 import tempfile
 import textwrap
 
+import gui_owner
 import pytest
 from build_config import requires
 from host_tools import needs
@@ -254,6 +255,71 @@ def test_a_hosted_command_and_workspace_under_tmp_get_a_reply():
         written = os.path.exists(os.path.join(ws, "written-by-engine"))
     assert written, "the engine never ran: its script or the workspace under /tmp was hidden from it"
     assert TMP_REPLY in pane, "the reply never reached the pane:\n" + pane
+
+
+LIST_ENGINE = textwrap.dedent('''\
+    import json, os, sys
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    sys.stdin.readline()
+    with open(os.path.join(os.environ["HOME"], "listing.txt"), "w") as out:
+        for d in sys.argv[1:]:
+            try:
+                for name in sorted(os.listdir(d)):
+                    out.write("%s\\t%s\\n" % (d, name))
+            except OSError as e:
+                out.write("%s\\tERR\\n" % d)
+    emit({"type": "system", "subtype": "init", "session_id": "m"})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "listed"})
+''')
+
+
+def _names_the_engine_lists(tmp_path, command_words, env_more):
+    """Run the hosted command that lists the folders of @command_words; the entry names it saw."""
+    home = tmp_path / "home"
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    home.mkdir()
+    engine = tmp_path / "list_engine.py"
+    engine.write_text(LIST_ENGINE)
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "HOME": str(home),
+           "XWPE_AI_HOST_CMD": "%s %s %s" % (sys.executable, engine, " ".join(command_words))}
+    env.update(env_more)
+    with WpeSession(str(ws), SEED, env_extra=env) as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("list it"); s.key("\r", delay=1.0)
+        done = wait_until(s, lambda: (home / "listing.txt").exists(), NET_WAIT_S, what="the engine's listing")
+        s._drain(0.5)
+    assert done, "the engine never ran"
+    return {line.split("\t")[1] for line in (home / "listing.txt").read_text().splitlines()}
+
+
+# @scenario SC-ai-contain-p4c-runtime-hidden
+@requires("enable-ai-agent-host")
+def test_a_command_that_names_the_runtime_folder_set_in_the_environment_does_not_see_it(tmp_path):
+    """XDG_RUNTIME_DIR names the user's runtime folder (the session bus, the user's systemd): the view
+    hides it wherever it is, and a command line that names it or a file in it brings nothing back.  (A row
+    can only name a runtime folder the suite's owner made, so this one is under the owner's tree.)"""
+    runtime = gui_owner.current().make_runtime_dir()
+    real_names = {"bus", "systemd-private"}
+    for name in real_names:
+        open(os.path.join(runtime, name), "w").close()
+    seen = _names_the_engine_lists(tmp_path, [runtime, runtime + "/bus"], {"XDG_RUNTIME_DIR": runtime})
+    assert not (seen & real_names), "the runtime folder's entries were visible: %s" % sorted(seen & real_names)
+
+
+# @scenario SC-ai-contain-p4c-runtime-default
+@requires("enable-ai-agent-host")
+def test_a_command_that_names_run_user_does_not_see_the_runtime_folder_when_the_environment_has_none(tmp_path):
+    """A session with no XDG_RUNTIME_DIR (a login over ssh, a service) still has /run/user/<uid>.  A
+    hosted command that names it, or /run/user which holds it, does not make it visible."""
+    runtime = "/run/user/%d" % os.getuid()
+    if not os.path.isdir(runtime) or not os.listdir(runtime):
+        pytest.skip("this host has no runtime folder with entries")
+    seen = _names_the_engine_lists(tmp_path, [runtime, "/run/user"], {})
+    leaked = seen & set(os.listdir(runtime))
+    assert not leaked, "the runtime folder's entries were visible to the hosted command: %s" % sorted(leaked)
 
 
 ADVANCED_KEY = "\033a"

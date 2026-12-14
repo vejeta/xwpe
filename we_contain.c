@@ -4002,6 +4002,49 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
 }
 
 /**
+ * contain_runtime_folder - One of the user's runtime folders, as a real path.
+ * @which: CONTAIN_RUNTIME_*; @out, @n: receive it.
+ * Return: 1 when that folder exists, else 0.
+ *
+ * The one place the editor reads them from, for the mask that hides them and for the views that
+ * must never show them again.  There are two: the one XDG_RUNTIME_DIR names, and the one the system
+ * makes for the user, /run/user/<uid>, which a session that does not set the variable (an ssh
+ * login, a service) or sets it elsewhere still has.
+ */
+#define CONTAIN_RUNTIME_ENV    0
+#define CONTAIN_RUNTIME_SYSTEM 1
+#define CONTAIN_RUNTIME_KINDS  2
+static int contain_runtime_folder(int which, char *out, size_t n)
+{
+ const char *dir = NULL;
+ char own[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (which == CONTAIN_RUNTIME_ENV)
+  dir = getenv("XDG_RUNTIME_DIR");
+ else if (WPE_FMT_WHOLE(own, "/run/user/%lu", (unsigned long)getuid()) == WPE_FMT_OK)
+  dir = own;
+ if (!dir || dir[0] != '/' || !contain_is_folder(dir) || !realpath(dir, real))
+  return 0;
+ return wpe_path_copy(out, n, real) == 0;
+}
+
+/**
+ * contain_runtime_touches - Is @real a runtime folder, one inside it, or a folder that holds one?
+ * @real: a real path.  Return: 1 when showing it would show a runtime folder.
+ */
+static int contain_runtime_touches(const char *real)
+{
+ char runtime[WPE_PATH_SIZE];
+ int k;
+
+ for (k = 0; k < CONTAIN_RUNTIME_KINDS; k++)
+  if (contain_runtime_folder(k, runtime, sizeof runtime) &&
+      (contain_inside(real, runtime) || contain_inside(runtime, real)))
+   return 1;
+ return 0;
+}
+
+/**
  * contain_view_host_runtime - Hide the user's runtime folder (XDG_RUNTIME_DIR) wherever it is.
  * @v: the view.  Return: 0, or -1 out of memory.
  *
@@ -4011,12 +4054,13 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
  */
 static int contain_view_host_runtime(WpeContainView *v)
 {
- const char *dir = getenv("XDG_RUNTIME_DIR");
  char real[WPE_PATH_SIZE];
+ int k;
 
- if (!dir || dir[0] != '/' || !contain_is_folder(dir) || !realpath(dir, real))
-  return 0;
- return wpe_contain_list_add(&v->mask_dirs, real) != 0 ? -1 : 0;
+ for (k = 0; k < CONTAIN_RUNTIME_KINDS; k++)
+  if (contain_runtime_folder(k, real, sizeof real) && wpe_contain_list_add(&v->mask_dirs, real) != 0)
+   return -1;
+ return 0;
 }
 
 /**
@@ -4055,6 +4099,8 @@ static int contain_view_show_folder(WpeContainView *v, const char *dir)
 
  if (dir[0] != '/' || !realpath(dir, real) || !contain_is_folder(real))
   return 0;
+ if (contain_runtime_touches(real))
+  return 0;          /* a runtime folder (session bus, user's systemd) is never shown, nor a folder that holds one */
  for (i = 0; contain_host_private[i]; i++)
   if (strcmp(real, contain_host_private[i]) != 0 && contain_inside(real, contain_host_private[i]))
    break;
