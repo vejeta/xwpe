@@ -2276,13 +2276,29 @@ static int e_t_utf8_is_continuation(int c)
  return(c >= 0 && c <= E_T_BYTE_MAX && (c & 0xC0) == 0x80);
 }
 
+/* The most curses key codes kept aside while one letter is read. */
+#define E_T_ASIDE_MAX 4
+
+/**
+ * e_t_push_back_aside - Give the codes kept aside back, in the order they came.
+ * @aside: the tagged codes; @n: how many.
+ */
+static void e_t_push_back_aside(const int *aside, int n)
+{
+ int k;
+
+ for (k = n - 1; k >= 0; k--)
+  e_t_push_back(aside[k]);
+}
+
 /**
  * e_t_utf8_assemble - Join a UTF-8 lead byte with its continuation bytes.
  * @first: a lead byte, 0xC0 to 0xF7.
  *
- * What the user gets: a typed letter arrives whole; a key the terminal sent
- * in the middle of it (a resize) is kept for the next read and not eaten by
- * the letter; a malformed form (an overlong spelling) is one replacement
+ * What the user gets: a typed letter arrives whole even when a key the
+ * terminal sent in the middle of it (a resize) came between its bytes: the
+ * key is kept aside while the letter is read and handed back after it, so
+ * it is applied and the letter is not split; a malformed form (an overlong spelling) is one replacement
  * character and never a control or another letter.
  * Return: the code point (the caller gives it to wpe_text_code), the lead
  * byte itself when the sequence stalls or is broken off, or U+FFFD for an
@@ -2292,6 +2308,8 @@ static int e_t_utf8_assemble(int first)
 {
  int cp, i, expect, minimum;
  int cont;
+ int aside[E_T_ASIDE_MAX];
+ int n_aside = 0;
 
  if ((first & 0xE0) == 0xC0)
   { cp = first & 0x1F; expect = 1; minimum = E_T_UTF8_MIN_2; }
@@ -2305,15 +2323,27 @@ static int e_t_utf8_assemble(int first)
  {
   cont = e_t_next_byte(INPUT_POLL_MS);
   if (cont == E_T_NO_BYTE)
+  {
+   e_t_push_back_aside(aside, n_aside);
    return first;            /* sequence stalled: emit the lead byte as-is */
+  }
+  if (e_t_is_curses(cont) && n_aside < E_T_ASIDE_MAX)
+  {
+   aside[n_aside++] = cont; /* a resize or a mouse report between the bytes:
+                               kept until the letter is whole */
+   i--;
+   continue;
+  }
   if (!e_t_utf8_is_continuation(cont))
   {
    e_t_push_back(cont);     /* not a continuation byte: requeue it so the
                                next read sees it instead of dropping it */
+   e_t_push_back_aside(aside, n_aside);
    return first;
   }
   cp = (cp << 6) | (cont & 0x3F);
  }
+ e_t_push_back_aside(aside, n_aside);
  if (cp < minimum)
   return WPE_TEXT_REPLACEMENT;
  return cp;

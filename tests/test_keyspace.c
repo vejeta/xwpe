@@ -6,6 +6,7 @@
  * row, chord or fold can turn one into a key.
  */
 #include <stdio.h>
+#include "linebuf.h"
 #include <string.h>
 
 #include "../we_keymap.h"

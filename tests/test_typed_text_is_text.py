@@ -17,16 +17,13 @@ key that used to see the collision, and the rows that keep a key a key.
 The Linux console and a non-UTF-8 locale cannot be driven here.
 """
 import os
-import pty
-import select
-import time
 
 import pytest
 
 pytest.importorskip("pyte")
 
 from build_config import requires  # noqa: E402
-from wpe_driver import ALT, WpeSession, wait_screen  # noqa: E402
+from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
 
 ENTER = "\r"
 ESC = "\033"
@@ -93,50 +90,13 @@ def _typed_through_own_pty(tmp_path, ch):
 
 
 def _bytes_through_own_pty(tmp_path, data):
-    """The bytes @data, whatever they spell, typed through a pty opened here:
-    wpe, an Alt-F S save, the file's bytes."""
-    path = os.path.join(str(tmp_path), "t.c")
-    open(path, "w").close()
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-    env.update(TERM="xterm-256color", LANG="C.UTF-8", LC_ALL="C.UTF-8",
-               HOME=str(tmp_path), XDG_STATE_HOME=str(tmp_path))
-    wpe = os.path.join(os.environ.get("WPE_BIN_DIR", os.getcwd()), "wpe")
-    wpe = os.environ.get("WPE_BIN", wpe)
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.chdir(str(tmp_path))
-        os.execve(wpe, ["wpe", "t.c"], env)
-    try:
-        _pump(fd, 1.5)
-        os.write(fd, data)
-        _pump(fd, 0.6)
-        os.write(fd, b"\033f")
-        _pump(fd, 0.4)
-        os.write(fd, b"s")
-        _pump(fd, 1.0)
-        with open(path, "rb") as fh:
-            return fh.read()
-    finally:
-        os.write(fd, b"\033x")
-        _pump(fd, 0.3)
-        os.close(fd)
-        try:
-            os.waitpid(pid, os.WNOHANG)
-        except ChildProcessError:
-            pass
-
-
-def _pump(fd, seconds):
-    """Read and drop what the editor draws for @seconds."""
-    end = time.time() + seconds
-    while time.time() < end:
-        ready, _, _ = select.select([fd], [], [], 0.1)
-        if ready:
-            try:
-                os.read(fd, 65536)
-            except OSError:
-                return
+    """The bytes @data, whatever they spell, written to the editor's terminal
+    as they are, then a save: the file's bytes."""
+    with WpeSession(str(tmp_path), "") as w:
+        os.write(w.input_fd, data)
+        w._drain(0.6)
+        w.save()
+        return w.disk()
 
 
 # @scenario SC-typed-text-01
@@ -422,13 +382,12 @@ RUN_KEY = "\033[20;5~"            # Ctrl-F9: build and run
 RUN_LETTERS = "яθߒ"               # was Ctrl-D, Ctrl-Break, a resize notice
 
 
-def _wait_file(path, ready, seconds=60):
-    end = time.time() + seconds
-    while time.time() < end:
-        if os.path.exists(path) and ready(open(path, "rb").read()):
-            return True
-        time.sleep(0.3)
-    return False
+def _file_is(path, ready):
+    """Does the file exist and hold what @ready accepts?"""
+    if not os.path.exists(path):
+        return False
+    with open(path, "rb") as fh:
+        return ready(fh.read())
 
 
 # @scenario SC-typed-text-17
@@ -439,10 +398,14 @@ def test_a_program_that_runs_gets_the_typed_letters_as_bytes(tmp_path):
     got = os.path.join(str(tmp_path), "got.bin")
     with WpeSession(str(tmp_path), ECHO_PROGRAM, filename="p.c", wait=1.5) as w:
         w.key(RUN_KEY, delay=3.0)
-        assert _wait_file(got, lambda data: True), "the program did not start:\n" + "\n".join(w.display())
+        assert wait_until(w, lambda: _file_is(got, lambda data: True), 60,
+                          what="the program to start"), \
+            "the program did not start:\n" + "\n".join(w.display())
         w.key(RUN_LETTERS, delay=0.5)
         w.key("\r", delay=0.5)
-        assert _wait_file(got, lambda data: data == RUN_LETTERS.encode("utf-8"), 20), \
+        want = RUN_LETTERS.encode("utf-8")
+        assert wait_until(w, lambda: _file_is(got, lambda data: data == want), 20,
+                          what="the program to take the letters"), \
             "the program got %r:\n%s" % (open(got, "rb").read(), "\n".join(w.display()))
 
 
@@ -503,18 +466,30 @@ def test_a_stray_byte_ff_is_dropped(tmp_path):
 # @scenario SC-typed-text-22
 def test_a_resize_between_the_bytes_of_a_letter_is_not_eaten_by_it(tmp_path):
     """The lead byte of a letter, then the terminal's new size, then the rest
-    of the letter: the editor lays the screen out at the new size.  The
-    resize used to be taken for a continuation byte and lost."""
+    of the letter: the editor lays the screen out at the new size and the
+    letter arrives whole.  The resize used to be taken for a continuation
+    byte and lost, and then for a break in the letter, which split it.
+
+    The editor waits 50 ms for the next byte of a letter, so the resize has
+    to land in that window.  The row sends the letter many times, the gap
+    between its two bytes stepping through the window, so some of them meet
+    it on any machine; every one must come out whole."""
+    gaps = [0.002 * step for step in range(24)]
+    sizes = [(100, 40), (90, 36)]
     with WpeSession(str(tmp_path), "") as w:
-        os.write(w.input_fd, b"\xd1")
-        w.resize(100, 40, delay=1.0)
-        os.write(w.input_fd, b"\x8f")
-        w._drain(0.6)
+        for step, gap in enumerate(gaps):
+            os.write(w.input_fd, b"\xd1")
+            w._drain(gap)
+            cols, rows = sizes[step % 2]
+            w.resize(cols, rows, delay=0)
+            os.write(w.input_fd, b"\x8f")
+        os.write(w.input_fd, b"Q")
+        w._drain(1.0)
         frame = w.display()[1].rstrip()
-        assert len(frame) == 100, "the window kept its old width:\n" + "\n".join(w.display())
-        w.key("Q")
+        assert len(frame) == sizes[(len(gaps) - 1) % 2][0], \
+            "the window kept its old width:\n" + "\n".join(w.display())
         w.save()
-        assert w.disk().endswith(b"Q\n")
+        assert w.disk() == b"\xd1\x8f" * len(gaps) + b"Q\n"
 
 
 # ---- ALT-NONASCII-SPLIT: evidence ------------------------------------------

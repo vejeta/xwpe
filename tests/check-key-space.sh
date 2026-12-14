@@ -79,7 +79,7 @@ work_dir key-space $BAD
 LC_ALL=C
 export LC_ALL
 BLANK_C=$(cat "$HERE/blank-c.awk")
-CC=${CC:-cc}
+. "$HERE/compiler.sh"
 
 # constants HEADER... - "header NAME" for each macro of the headers whose
 # body is a number, a parenthesised number, a macro or an arithmetic of them
@@ -116,7 +116,7 @@ measure() {
       printf "printf(\"%s %s %%ld\\n\", (long)(%s));\n", $1, $2, $2 }'
     echo 'return 0; }'
   } > "$dir/measure.c"
-  "$CC" -I"$SRCDIR" -I"$dir" -w -o "$dir/measure" "$dir/measure.c" 2> "$dir/measure.err" ||
+  test_cc -I"$SRCDIR" -I"$dir" -w -o "$dir/measure" "$dir/measure.c" 2> "$dir/measure.err" ||
     { cat "$dir/measure.err"; return 1; }
   "$dir/measure"
 }
