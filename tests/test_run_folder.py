@@ -82,7 +82,8 @@ def test_the_editor_says_where_its_run_folder_is(tmp_path):
         assert os.path.isdir(folder)
         assert stat.S_IMODE(os.stat(folder).st_mode) == RUN_FOLDER_MODE
         assert ("run folder %s" % folder) in trace_text(trace).splitlines()
-        assert os.path.dirname(folder) == w.owned.env["TMPDIR"], (
+        assert os.path.realpath(os.path.dirname(folder)) \
+            == os.path.realpath(w.owned.env["TMPDIR"]), (
             "the folder is not below the editor's TMPDIR: " + folder)
 
 
@@ -92,7 +93,7 @@ def test_the_run_folder_is_made_under_TMPDIR(tmp_path, tmp_path_factory):
     with editor(tmp_path, {"TMPDIR": str(tm)}) as (w, trace):
         folder = wait_for_run_folder(w)
         assert folder, "the editor said no run folder:\n" + trace_text(trace)
-        assert os.path.dirname(folder) == str(tm)
+        assert os.path.realpath(os.path.dirname(folder)) == os.path.realpath(str(tm))
         assert [p.name for p in tm.iterdir() if p.name.startswith("xwpe_")]
 
 
@@ -243,5 +244,7 @@ def test_a_trace_shared_with_other_editors_does_not_name_another_editors_folder(
         wait_until(first, first.run_folder, FOLDER_DEADLINE_S, what="the first editor's run folder")
         with WpeSession(str(second_dir), SEED, filename="t.c") as second:
             wait_until(second, second.run_folder, FOLDER_DEADLINE_S, what="the second editor's run folder")
-            assert os.path.dirname(first.run_folder()) == first.owned.env["TMPDIR"], first.run_folder()
-            assert os.path.dirname(second.run_folder()) == second.owned.env["TMPDIR"], second.run_folder()
+            assert os.path.realpath(os.path.dirname(first.run_folder())) \
+                == os.path.realpath(first.owned.env["TMPDIR"]), first.run_folder()
+            assert os.path.realpath(os.path.dirname(second.run_folder())) \
+                == os.path.realpath(second.owned.env["TMPDIR"]), second.run_folder()
