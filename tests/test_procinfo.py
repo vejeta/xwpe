@@ -681,11 +681,31 @@ def test_end_group_refuses_group_one_even_when_a_descendant_is_in_it(sent, monke
     assert sent == []
 
 
-def test_end_group_refuses_the_callers_own_group_and_session(sent):
-    for own in (os.getpgid(0), os.getsid(0)):
+NOT_A_GROUP = 999999      # a number that is no group of this machine
+
+
+@pytest.mark.parametrize("which", ["group", "session"])
+def test_end_group_refuses_the_callers_own_group_and_session(sent, monkeypatch, which):
+    """A child in a group of its own is below this process, so the descendant
+    rule would let it go; the caller (made to be that group or session) is the
+    only reason it is refused.  Red when the own-group refusal is removed."""
+    child = subprocess.Popen(["sleep", str(SLEEP_S)], start_new_session=True)
+    try:
+        mine = child.pid
+        monkeypatch.setattr(procinfo.os, "getpgid", lambda pid: mine if which == "group" else NOT_A_GROUP)
+        monkeypatch.setattr(procinfo.os, "getsid", lambda pid: mine if which == "session" else NOT_A_GROUP)
         with pytest.raises(procinfo.RefusedEnd, match="the row"):
-            procinfo.end_group(own, why="the row")
-    assert sent == []
+            procinfo.end_group(child.pid, why="the row")
+        assert sent == []
+    finally:
+        monkeypatch.undo()
+        _end(child)
+
+
+def test_end_pid_passes_the_signal_it_was_given(sent, monkeypatch):
+    _fake_group(monkeypatch, 4242, 4243, os.getpid())
+    assert procinfo.end_pid(4243, why="the row", sig=signal.SIGUSR1) is True
+    assert sent == [("kill", 4243, signal.SIGUSR1)]
 
 
 def test_end_group_refuses_a_group_that_is_not_below_this_process(sent, monkeypatch):

@@ -11352,7 +11352,7 @@ def _fill_the_stubs_pipe(w, tmp_path, pid_name, log_name):
     says so."""
     pid = _stub_pid(tmp_path, pid_name)
     assert pid > 0, "the stub did not write its pid"
-    os.kill(pid, signal.SIGUSR1)
+    procinfo.end_pid(pid, why="the stub's full pipe", sig=signal.SIGUSR1)
     assert _wait_for(w, lambda: "FULL " in _stub_log(tmp_path, log_name),
                      FULL_WAIT_S), \
         "the stub should have filled its pipe:\n%s" \
@@ -11798,7 +11798,8 @@ def _stand_in_pid(tmp_path):
 def _stand_in_owes_its_quit(w, tmp_path):
     """Tell the stand-in to write the answer it owes to the interrupt that
     met the stop: "Quit" and one more prompt, read by nobody yet."""
-    os.kill(_stand_in_pid(tmp_path), signal.SIGUSR1)
+    procinfo.end_pid(_stand_in_pid(tmp_path), why="the stand-in gdb's late quit",
+                     sig=signal.SIGUSR1)
     assert _wait_for(w, lambda: "late quit written" in
                      _stand_in_log(tmp_path), STEP_TIMEOUT_S), \
         _stand_in_log(tmp_path)

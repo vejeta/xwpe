@@ -682,8 +682,8 @@ static void kill_known(pid_t pid)
 
 static void kill_group_known(pid_t id)
 {
-	chk_true("a group was read to be killed", id > 0);
-	if (id > 0)
+	chk_true("a group was read to be killed", id > 1);
+	if (id > 1)
 		kill(-id, SIGKILL);
 }
 

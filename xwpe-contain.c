@@ -576,7 +576,8 @@ static int helper_give_up(unsigned missing)
  * everything the sender may signal, so it is sent only when this very helper
  * showed, with a witness made before its restrictions, that a signal to a
  * process outside is refused to it, and never from a helper whose parent is
- * gone (its parent is then the first process, root's).
+ * gone and adopted by the first process, root's.  Under a user subreaper the
+ * adopter is that subreaper, not process 1, and the parent test cannot see it.
  */
 static int helper_may_end_everything(int step, const WpeLockResult *held)
 {

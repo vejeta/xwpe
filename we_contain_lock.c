@@ -1049,7 +1049,10 @@ static int lock_enforce(const WpeLockProfile *p, WpeLockResult *r)
 /* The folders a canary target is made in, the first that the profile does not give. */
 static const char *const lock_canary_dirs[] = { "/var/tmp", "/tmp", "/dev/shm", NULL };
 
-#define LOCK_WITNESS_FD_MAX 1024     /* the descriptors a witness closes: it needs only the end of its pipe */
+#define LOCK_TEST_NO_WITNESS_ENV "XWPE_CONTAIN_TEST_NO_WITNESS"   /* set by a test: no witness is made, so the signal hold is not shown */
+#define LOCK_TEST_SITE_MEASURE "measure"   /* the witness of the measuring child's canary */
+#define LOCK_TEST_SITE_APPLY "apply"       /* the witness of the helper's own proof */
+#define LOCK_WITNESS_FD_MAX 1024    /* the descriptors a witness closes: it needs only the end of its pipe */
 
 /**
  * LockWitness - A process of the same user that stays outside the restrictions.
@@ -1096,17 +1099,35 @@ static void lock_witness_wait(int rd, pid_t parent)
 }
 
 /**
+ * lock_test_witness_fails - Does a test ask that the witness of @site is not made?
+ * @site: LOCK_TEST_SITE_MEASURE or LOCK_TEST_SITE_APPLY.  Return: 1 or 0.
+ *
+ * Lets a row prove each witness is needed on its own: XWPE_CONTAIN_TEST_NO_WITNESS
+ * holds a site's name, or "all".  A witness that is not made only takes the
+ * signal hold away (the helper then refuses to start), so the seam can make
+ * the helper stricter, never looser.
+ */
+static int lock_test_witness_fails(const char *site)
+{
+ const char *which = getenv(LOCK_TEST_NO_WITNESS_ENV);
+
+ return which != NULL && (strcmp(which, site) == 0 || strcmp(which, "all") == 0);
+}
+
+/**
  * lock_witness_start - Make a witness before the restrictions go on.
  * @w: receives it.  Return: 0, or -1 when none could be made (nothing is then
  * shown by it, and the signal hold is not read as held).
  */
-static int lock_witness_start(LockWitness *w)
+static int lock_witness_start(LockWitness *w, const char *site)
 {
  int fds[2];
  pid_t parent = getpid();
 
  w->pid = 0;
  w->hold = -1;
+ if (lock_test_witness_fails(site))
+  return -1;
  if (pipe(fds) != 0)
   return -1;
  w->pid = fork();
@@ -1310,7 +1331,7 @@ static int lock_ctx_make(LockCtx *c, const WpeLockProfile *p, int tag)
  c->p = p;
  c->tag = tag;
  c->sock_fd = c->abstract_fd = -1;
- lock_witness_start(&c->witness);   /* a witness that is not made shows nothing: the signal canary then fails */
+ lock_witness_start(&c->witness, LOCK_TEST_SITE_MEASURE);   /* a witness that is not made shows nothing: the signal canary then fails */
  if (lock_ctx_dir(c) != 0) {
   lock_witness_end(&c->witness);
   return -1;
@@ -1847,7 +1868,7 @@ static int lock_enforce_witnessed(const WpeLockProfile *p, WpeLockResult *r)
  LockWitness w;
  int control, rc;
 
- lock_witness_start(&w);
+ lock_witness_start(&w, LOCK_TEST_SITE_APPLY);
  control = lock_witness_signal(&w);
  rc = lock_enforce(p, r);
  r->witnessed = rc == 0 && wpe_contain_witness_proved(control, lock_witness_signal(&w));

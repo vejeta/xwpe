@@ -277,5 +277,5 @@ def test_ctrl_c_stops_the_program_ctrl_f9_runs(tmp_path):
                                FILE_TIMEOUT_S, what="the program to end",
                                turn_s=POLL_S)
         if alive:
-            os.kill(pid, signal.SIGKILL)
+            procinfo.end_pid(pid, why="the program Ctrl-C did not stop")
     assert not alive, "Ctrl-C did not stop the program (pid %d)" % pid

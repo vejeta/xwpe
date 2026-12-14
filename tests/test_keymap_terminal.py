@@ -23,6 +23,7 @@ import time
 import pytest
 
 import gui_owner
+import procinfo
 import program_gate
 import terminfo
 from wpe_driver import WpeSession, incoherence, wait_screen, wait_until
@@ -723,7 +724,7 @@ def test_ctrl_c_in_a_protocol_form_stops_the_program_run_runs(tmp_path, ctrl_c):
         gone = _drain_until(w, lambda: not gui_owner.process_running(pid),
                             RUN_WAIT_S)
         if not gone:
-            os.kill(pid, 9)            # the pid the program wrote, nobody else's
+            procinfo.end_pid(pid, why="the program Ctrl-C did not stop")
     assert gone, "Ctrl-C as %r did not stop the program (pid %d)" % (ctrl_c, pid)
 
 

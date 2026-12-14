@@ -16,6 +16,7 @@ import sys
 import time
 
 
+import procinfo
 import program_gate
 from host_tools import require
 from build_config import requires
@@ -666,10 +667,7 @@ def _end_the_stand_in(tmp_path):
     except ValueError:
         return
     if pid > 0:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+        procinfo.end_pid(pid, why="the screen owner's stand-in")
 
 
 def _box_rows(rows):

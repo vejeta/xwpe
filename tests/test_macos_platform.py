@@ -192,10 +192,7 @@ def _end_flood(pid_file):
     if procinfo.run_state(pid) in (procinfo.GONE, procinfo.ZOMBIE):
         return
     if pid_file.name in (procinfo.command_line(pid) or ""):
-        try:
-            os.kill(pid, 9)
-        except OSError:
-            pass
+        procinfo.end_pid(pid, why="the recipe's shell")
 
 
 # @scenario SC-macos-09

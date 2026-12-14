@@ -2797,6 +2797,22 @@ def _still_same(tree, pid):
     return (group_of(pid), session_of(pid)) == tree.groups.get(pid)
 
 
+def _sweep_end_group(tree, pid):
+    """End the group of the snapshot's @pid through the process owner.
+
+    False when the owner refused (the group is not provably this run's); the
+    sweep then reports the process as a leak and signals nothing to it, so a
+    wrong group number can never end the caller's own tree."""
+    pgid = tree.groups[pid][0]
+    if pgid is None or pgid == os.getpgid(0):
+        return True
+    try:
+        procinfo.end_group(pgid, why="the sweep of %s" % tree.label, vouched=(pid,))
+    except procinfo.RefusedEnd:
+        return False
+    return True
+
+
 def _sweep_ppid_walk(owner, tree, daemons):
     """Without a subreaper (macOS): end the snapshot's survivors by group.
 
@@ -2813,10 +2829,10 @@ def _sweep_ppid_walk(owner, tree, daemons):
         state = procinfo.run_state(pid)
         watch = watch_process(pid)
         try:
-            pgid = tree.groups[pid][0]
-            if pgid is not None and pgid != os.getpgid(0):
-                procinfo.end_group(pgid, why="the sweep of %s" % tree.label,
-                                   vouched=(pid,))
+            if not _sweep_end_group(tree, pid):
+                # the owner refused the group: the process is a leak left alive
+                found.append(Leak(pid, comm, None, state, tree.label, comm in daemons))
+                continue
             watch.signal(signal.SIGKILL)
             if not watch.wait(scaled(KILL_WAIT_S)):
                 raise EndFailed("pid %d (%s) left by %s survived SIGKILL"

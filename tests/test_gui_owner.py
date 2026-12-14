@@ -506,6 +506,19 @@ def _end_leftover(pidfd):
         os.close(pidfd)
 
 
+def test_a_refused_group_end_is_a_leak_not_a_crash_of_the_sweep(monkeypatch):
+    """The process owner refuses the group of a snapshot pid: the sweep says
+    so (False) and signals nothing, so the process is reported as a leak."""
+    def refuse(pgid, *, why, **_kw):
+        raise procinfo.RefusedEnd("%s: refused to end process group %d" % (why, pgid))
+
+    tree = types.SimpleNamespace(label="a row", groups={4243: (4242, 4241)})
+    monkeypatch.setattr(procinfo, "end_group", refuse)
+    assert gui_owner._sweep_end_group(tree, 4243) is False
+    tree.groups[4243] = (None, None)
+    assert gui_owner._sweep_end_group(tree, 4243) is True      # no group known: nothing to end
+
+
 # ---------------------------------------------------------------------------
 # The rows
 

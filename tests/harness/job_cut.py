@@ -365,6 +365,15 @@ def reap_children():
             return
 
 
+def report_refused_end(job, refusal, left):
+    """The owner refused to end a process of the job: keep what was still there
+    as unkilled and say why, so the run's report shows a leak and the tool
+    ends normally instead of crashing."""
+    job.unkilled = left
+    sys.stderr.write("job_cut: refused to end a process: %s; still there: %s\n"
+                     % (refusal, left))
+
+
 def kill_the_group(job):
     """End the whole run: its process group, then every descendant of this
     tool found in the process table, again and again until none is left, and
@@ -379,9 +388,13 @@ def kill_the_group(job):
     end = deadline_in(KILL_BOUND_S)
     while True:
         left = procinfo.descendants(os.getpid())
-        procinfo.end_group(job.proc.pid, why="the cut job's group")
-        for pid in left:
-            procinfo.end_pid(pid, why="a descendant of the cut job")
+        try:
+            procinfo.end_group(job.proc.pid, why="the cut job's group")
+            for pid in left:
+                procinfo.end_pid(pid, why="a descendant of the cut job")
+        except procinfo.RefusedEnd as refusal:
+            report_refused_end(job, refusal, left)
+            return
         reap_children()
         if not left:
             return

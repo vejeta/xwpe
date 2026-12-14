@@ -143,8 +143,26 @@ if ! sed -n "$((CALLS - 1))p" "$HELPER" | grep -qE '^[[:space:]]*if \(helper_may
   echo "check-contain-lock: the call of helper_end_everything is not guarded by helper_may_end_everything" >&2
   exit 1
 fi
-if ! grep -qE 'wpe_contain_end_all_allowed\(' "$HELPER"; then
-  echo "check-contain-lock: helper_may_end_everything does not ask wpe_contain_end_all_allowed" >&2
+# The guard must ask the witness flag and the parent, not only exist.
+may_end_body() {
+  awk '/^static int helper_may_end_everything\(/ { on = 1 } on { print } on && /^}/ { exit }' "$1"
+}
+guard_asks() {
+  may_end_body "$1" | grep -E 'wpe_contain_end_all_allowed\(' | grep -qE 'witnessed' &&
+    may_end_body "$1" | grep -E 'wpe_contain_end_all_allowed\(' | grep -qE 'getppid\(\)'
+}
+if ! guard_asks "$HELPER"; then
+  echo "check-contain-lock: helper_may_end_everything must ask wpe_contain_end_all_allowed with the witness flag and getppid()" >&2
+  exit 1
+fi
+printf '%s\n' 'static int helper_may_end_everything(int step, const WpeLockResult *held)' '{' \
+  ' return wpe_contain_end_all_allowed(step, held->held, held->witnessed, 2);' '}' > "$TMP/no-parent.c"
+printf '%s\n' 'static int helper_may_end_everything(int step, const WpeLockResult *held)' '{' \
+  ' return wpe_contain_end_all_allowed(step, held->held, 1, (int)getppid());' '}' > "$TMP/no-witness.c"
+printf '%s\n' 'static int helper_may_end_everything(int step, const WpeLockResult *held)' '{' \
+  ' return wpe_contain_end_all_allowed(step, held->held, held->witnessed, (int)getppid());' '}' > "$TMP/both.c"
+if guard_asks "$TMP/no-parent.c" || guard_asks "$TMP/no-witness.c" || ! guard_asks "$TMP/both.c"; then
+  echo "check-contain-lock: the guard scan does not name a guard without the parent or the witness flag" >&2
   exit 1
 fi
 echo "check-contain-lock: ok"

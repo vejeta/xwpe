@@ -30,12 +30,19 @@ tests/conftest.py, so the nested session loses the row's begin, the owner's
 session fixture, the row clock and the engine guard's verdict.  Only
 tests/test_gui_owner.py runs a graphical suite from outside the repository.
 
-Rule HD: no signal to a group or a number read from outside.  Outside
-tests/procinfo.py (end_group, end_pid) no file calls os.killpg, calls kill
-with a negative first argument (kill(-1, ...) ends every process of the user)
-or calls kill with a first argument parsed on the spot (int(...), a read, a
-split): a number a process wrote may be one from another PID namespace, and
-1 there is a group of its own.
+Rule HD: no signal to a group, to all, or to a number parsed from outside.
+Outside tests/procinfo.py (end_group, end_pid) no .py file calls os.killpg;
+calls kill with the literal 0, a negative first argument, an argument parsed
+on the spot (int(...), a read, a split), or a name the same function assigned
+from a negation or such a parse on an earlier line; or runs subprocess or
+os.system with a kill command whose target is 0, negative or after "--"; no
+.sh file runs `kill -<sig> -<n>`, `kill -- -<n>` or `kill -<sig> 0`; no .c or
+.h file calls kill(-x, ...) without a `> 1` test in the three lines before.
+A number a process wrote may be one from another PID namespace, and 1 there is
+a group of its own.  NOT caught: a pid that reaches kill through a name bound
+in another way (a tuple, a regexp group, a parameter, an attribute) or a kill
+built in a string for a shell; those need a reviewer, and the owner's
+refusal of 0, 1 and the caller's own group is the last line.
 
 The sites that remain are counted per file and rule in
 tests/test-processes.allow (`file rule count pass`); a count may only fall,
@@ -55,6 +62,7 @@ Exit: 0 clean, 1 offenders or a blind scanner.
 import argparse
 import ast
 import os
+import re
 import sys
 import tempfile
 
@@ -83,6 +91,7 @@ NAME_RULE_WORDS = ("children_named", "_live_and_named", "_ps_command_run",
                    "RUN_NAMES", "_python3_run_name", "processes_in",
                    "children_in", "command_run")
 LAUNCHER_WORD = "__PYVENV_LAUNCHER__"
+COMMAND_CALLS = ("run", "call", "Popen", "check_call", "check_output", "system")
 PARSING_CALLS = ("int", "read", "read_text", "split", "strip", "readline",
                  "loads", "load")
 
@@ -122,6 +131,57 @@ CANARIES = {
                             'os.kill(-1, 9)\n', RULE_SIGNAL),
     "signal_parsed.py": ('import os\n'
                          'os.kill(int(open(f).read()), 9)\n', RULE_SIGNAL),
+    "signal_assigned.py": ('import os\n'
+                           'def end():\n'
+                           '    pid = int(open(f).read())\n'
+                           '    os.kill(pid, 9)\n', RULE_SIGNAL),
+    "signal_zero.py": ('import os\n'
+                       'os.kill(0, 9)\n', RULE_SIGNAL),
+    "signal_negated_name.py": ('import os\n'
+                               'def end(pid):\n'
+                               '    g = -pid\n'
+                               '    os.kill(g, 9)\n', RULE_SIGNAL),
+    "signal_lambda.py": ('import os\n'
+                         'go = lambda pid: os.kill(int(pid), 9)\n', RULE_SIGNAL),
+    "signal_argv.py": ('import subprocess\n'
+                       'subprocess.run(["kill", "-9", "-1"])\n', RULE_SIGNAL),
+    "signal_argv_dashes.py": ('import subprocess\n'
+                              'subprocess.call(["kill", "--", "-1"])\n', RULE_SIGNAL),
+    "signal_argv_zero.py": ('import subprocess\n'
+                            'subprocess.Popen(["kill", "-TERM", "0"])\n', RULE_SIGNAL),
+    "signal_system.py": ('import os\n'
+                         'os.system("kill -9 -1")\n', RULE_SIGNAL),
+    "signal_shell.sh": ('#!/bin/sh\n'
+                        'kill -9 -1\n', RULE_SIGNAL),
+    "signal_shell_dashes.sh": ('#!/bin/sh\n'
+                               'echo x; kill -- -1\n', RULE_SIGNAL),
+    "signal_shell_zero.sh": ('#!/bin/sh\n'
+                             'kill -TERM 0\n', RULE_SIGNAL),
+    "signal_c.c": ('#include <signal.h>\n'
+                   'static void f(int id)\n'
+                   '{\n'
+                   ' kill(-id, SIGKILL);\n'
+                   '}\n', RULE_SIGNAL),
+    "signal_c_clean.c": ('#include <signal.h>\n'
+                         '/* kill(-1, SIGKILL) in a comment */\n'
+                         'static const char *s = "kill(-1, 9)";\n'
+                         'static void f(int id)\n'
+                         '{\n'
+                         ' if (id > 1)\n'
+                         '  kill(-id, SIGKILL);\n'
+                         '}\n', None),
+    "signal_shell_clean.sh": ('#!/bin/sh\n'
+                              '# kill -9 -1 in a comment\n'
+                              'kill -9 $pid\n'
+                              'kill -1 123\n'
+                              'kill -TERM "$pid"\n', None),
+    "signal_argv_clean.py": ('import os, subprocess\n'
+                             'subprocess.run(["kill", "-9", str(pid)])\n'
+                             'subprocess.run(["kill", "-TERM", "123"])\n'
+                             'os.system("kill -1 123")\n'
+                             'def end(proc):\n'
+                             '    pid = proc.pid\n'
+                             '    os.kill(pid, 9)\n', None),
     "procinfo.py": ('import os\n'
                     'os.killpg(pgid, 9)\n'
                     'os.kill(int(pid), 9)\n', None),
@@ -192,16 +252,94 @@ def _is_parsed_number(node):
     return False
 
 
-def _signal_hit(node):
-    """True for os.killpg(...) and for kill(x, ...) where x is negative or is
-    parsed on the spot.  kill() with no argument (proc.kill()) is a method of
-    a process object and is not a hit."""
+def _own_nodes(scope):
+    """Every node of @scope (a module or a function) that is not inside a
+    function nested in it."""
+    pending = list(ast.iter_child_nodes(scope))
+    while pending:
+        node = pending.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            pending.extend(ast.iter_child_nodes(node))
+
+
+def _tainted_names(scope):
+    """{name: first line} of the names @scope assigns a negation or a number
+    parsed on the spot (pid = int(...), g = -pid)."""
+    tainted = {}
+    for node in _own_nodes(scope):
+        if isinstance(node, ast.Assign) and _is_parsed_number(node.value):
+            targets = node.targets
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and \
+                node.value is not None and _is_parsed_number(node.value):
+            targets = [node.target]
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                tainted[target.id] = min(node.lineno, tainted.get(target.id, node.lineno))
+    return tainted
+
+
+def _is_group_number(node, tainted, line):
+    """True when @node, the first argument of a kill, is zero (the caller's own
+    group), negative, parsed on the spot, or a name assigned so on an earlier
+    line."""
+    if isinstance(node, ast.Constant) and node.value == 0 and not isinstance(node.value, bool):
+        return True
+    if isinstance(node, ast.Name):
+        return node.id in tainted and tainted[node.id] < line
+    return _is_parsed_number(node)
+
+
+def _kill_words(node):
+    """The words of a command that @node holds as a list of strings or a
+    string ([] when it is neither): argv of subprocess, or os.system's text."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value.split()
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return [e.value if isinstance(e, ast.Constant) and isinstance(e.value, str)
+                else None for e in node.elts]
+    return []
+
+
+def _words_kill_everything(words):
+    """True for the words of a kill command whose target is zero, negative or
+    follows "--": `kill -9 -1`, `kill -- -1`, `kill -TERM 0`."""
+    if not words or words[0] not in ("kill", "/bin/kill", "/usr/bin/kill"):
+        return False
+    rest = [w for w in words[1:] if w is not None]
+    if rest[:1] == ["-s"]:
+        rest = rest[2:]
+    elif rest and rest[0].startswith("-") and rest[0] != "--":
+        rest = rest[1:]
+    return any(w == "--" or w == "0" or (w.startswith("-") and w[1:].isdigit())
+               for w in rest)
+
+
+def _kill_command_hit(node):
+    """True for subprocess.run/call/Popen/... or os.system of a kill command
+    that targets zero or a negative number."""
+    if not isinstance(node, ast.Call) or not node.args:
+        return False
+    if _called_name(node) not in COMMAND_CALLS:
+        return False
+    return _words_kill_everything(_kill_words(node.args[0]))
+
+
+def _signal_hit(node, tainted=None, line=0):
+    """True for os.killpg(...) and for kill(x, ...) where x is zero, negative,
+    parsed on the spot or a name assigned so on an earlier line of the same
+    function.  kill() with no argument (proc.kill()) is a method of a process
+    object and is not a hit."""
     if not isinstance(node, ast.Call):
         return False
     name = _called_name(node)
     if name == "killpg":
         return True
-    return name == "kill" and bool(node.args) and _is_parsed_number(node.args[0])
+    if name == "kill" and node.args:
+        return _is_group_number(node.args[0], tainted or {}, line)
+    return _kill_command_hit(node)
 
 
 def _docstring_nodes(tree):
@@ -263,31 +401,94 @@ def offences(source, name="<source>"):
             found[RULE_NAME_RULE].append(line)
         if _nested_root_hit(node):
             found[RULE_NESTED_ROOT].append(line)
-        if _signal_hit(node):
-            found[RULE_SIGNAL].append(line)
+    found[RULE_SIGNAL] = _signal_lines(tree)
     return found
 
 
-def _python_files(root):
-    """Every .py file below @root/tests, skipping the folders of
-    SKIPPED_FOLDERS, as paths relative to @root."""
+def _signal_lines(tree):
+    """The lines of the signal offences of rule HD, scope by scope, so that a
+    name assigned from a parse or a negation is followed to its kill."""
+    lines = set()
+    scopes = [tree] + [n for n in ast.walk(tree)
+                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    for scope in scopes:
+        tainted = _tainted_names(scope)
+        for node in _own_nodes(scope):
+            if isinstance(node, ast.Call) and _signal_hit(node, tainted, node.lineno):
+                lines.add(node.lineno)
+    return sorted(lines)
+
+
+SCANNED_SUFFIXES = (".py", ".sh", ".c", ".h")
+SHELL_KILL_ALL_AFTER_SIGNAL = re.compile(
+    r"(?:^|[;&|(`]|\s)kill\s+(?:-[A-Za-z0-9]+|-s\s+\S+)\s+(?:--\s+)?(?:-[0-9]+|0)(?:\s|$|[;&|)])")
+SHELL_KILL_DASHDASH = re.compile(r"(?:^|[;&|(`]|\s)kill\s+--\s+-[0-9]+")
+C_KILL_NEGATIVE = re.compile(r"\bkill\s*\(\s*-")
+C_GUARD_LOOKBACK = 3
+C_GUARD = re.compile(r">\s*1\b")
+
+
+def shell_offences(text):
+    """The lines of a shell file that send a signal to a group or to all
+    (`kill -9 -1`, `kill -- -1`, `kill -TERM 0`).  A signal option alone is
+    not a hit: `kill -1 123` sends HUP to 123.  Comment lines are skipped."""
+    lines = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        if SHELL_KILL_DASHDASH.search(line) or SHELL_KILL_ALL_AFTER_SIGNAL.search(line):
+            lines.append(number)
+    return lines
+
+
+def c_offences(text):
+    """The lines of a C file with kill(-x, ...) that no `> 1` test guards
+    within the C_GUARD_LOOKBACK lines before it.  Comments and strings are
+    not read."""
+    lines = []
+    rows = text.splitlines()
+    for number, line in enumerate(rows, 1):
+        code = line.split("//", 1)[0]
+        hit = C_KILL_NEGATIVE.search(code)
+        if code.lstrip().startswith(("*", "/*")) or hit is None:
+            continue
+        if code[:hit.start()].count('"') % 2 == 1:     # inside a string
+            continue
+        before = rows[max(0, number - 1 - C_GUARD_LOOKBACK):number]
+        if not any(C_GUARD.search(r) for r in before):
+            lines.append(number)
+    return lines
+
+
+def _scanned_files(root):
+    """Every .py, .sh, .c and .h file below @root/tests, skipping the folders
+    of SKIPPED_FOLDERS, as paths relative to @root."""
     base = os.path.join(root, "tests")
     for folder, names, files in os.walk(base):
         names[:] = [n for n in names if n not in SKIPPED_FOLDERS]
         for name in files:
-            if name.endswith(".py"):
+            if name.endswith(SCANNED_SUFFIXES):
                 yield os.path.relpath(os.path.join(folder, name), root)
+
+
+def _file_offences(rel, text):
+    """{rule: [line, ...]} for one file, by its suffix."""
+    if rel.endswith(".py"):
+        return offences(text, rel)
+    if rel.endswith(".sh"):
+        return {RULE_SIGNAL: shell_offences(text)}
+    return {RULE_SIGNAL: c_offences(text)}
 
 
 def scan(root):
     """{(file, rule): [line, ...]} of the offences outside the owner."""
     found = {}
-    for rel in sorted(_python_files(root)):
+    for rel in sorted(_scanned_files(root)):
         if rel in (OWNER_FILE, SELF_FILE):
             continue
         with open(os.path.join(root, rel), encoding="utf-8",
                   errors="replace") as fh:
-            hits = offences(fh.read(), rel)
+            hits = _file_offences(rel, fh.read())
         for rule, lines in hits.items():
             if lines:
                 found[(rel, rule)] = sorted(set(lines))

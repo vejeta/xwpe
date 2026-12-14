@@ -632,6 +632,7 @@ def test_the_named_process_is_found_by_its_name_and_outlives_ignored_signals():
     import signal
     import shutil
     import host_tools
+    import procinfo
     if not shutil.which("unshare"):
         pytest.skip("no unshare on this host")
     why = host_tools.fact_reason("plain-userns")
@@ -652,7 +653,7 @@ def test_the_named_process_is_found_by_its_name_and_outlives_ignored_signals():
         assert str(pid) in found, (pid, found)
         assert ignored_signal_names(pid) == ["HUP", "INT", "TERM"], ignored_signal_names(pid)
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            os.kill(pid, sig)
+            procinfo.end_pid(pid, why="the named process room", sig=sig)
         room.stdin.write("go\n")
         room.stdin.flush()
         assert room.stdout.readline().strip() == "alive", "the named process ended on an ignored signal"

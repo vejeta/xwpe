@@ -13,6 +13,7 @@ import sys
 import pytest
 
 import gui_owner as owner_api
+import procinfo
 from build_config import requires_gui
 from conftest import (SCREEN, WL_HEIGHT, WL_WIDTH, serve_display, wait_for)
 
@@ -92,4 +93,4 @@ def test_the_compositor_going_away_ends_a_kept_job(xserver, xwpe):
                  "the kept job to end with the editor", GONE_S)
     finally:
         if owner_api.process_running(job):
-            os.kill(job, 9)
+            procinfo.end_pid(job, why="the kept job")

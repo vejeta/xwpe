@@ -14,6 +14,7 @@ import json
 import os
 import signal
 import sys
+import types
 
 import pytest
 
@@ -360,3 +361,18 @@ def test_the_cut_of_a_run_holding_an_editor_ends_the_editor(tmp_path):
     text = done.stdout.decode("utf-8", "replace")
     assert done.returncode == STATUS_CUT, text[-1500:]
     assert " error" not in text.splitlines()[-1], "the editor was left behind:\n" + text[-1500:]
+
+
+def test_a_refused_end_is_reported_as_unkilled_and_does_not_crash_the_cut(monkeypatch, capsys):
+    """The owner refuses the job's group: the cut keeps what was there as the
+    report's "unkilled" and returns, instead of raising out of the tool."""
+    def refuse(pgid, *, why, **_kw):
+        raise job_cut.procinfo.RefusedEnd("%s: refused to end process group %d" % (why, pgid))
+
+    job = job_cut.Job(["none"], signal.SIGINT)
+    job.proc = types.SimpleNamespace(pid=4242)
+    monkeypatch.setattr(job_cut.procinfo, "descendants", lambda _pid: [4243])
+    monkeypatch.setattr(job_cut.procinfo, "end_group", refuse)
+    job_cut.kill_the_group(job)
+    assert job.unkilled == [4243]
+    assert "refused to end" in capsys.readouterr().err

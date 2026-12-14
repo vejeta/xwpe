@@ -24,6 +24,8 @@ import socket
 import subprocess
 import sys
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PYTHON = shutil.which("python3") or "/usr/bin/python3"
@@ -32,6 +34,11 @@ NAMESPACE = ["unshare", "-Urp", "--fork", "--mount-proc"]
 RUN_TIMEOUT_S = 90
 LEFTOVER_S = 60                       # a leftover daemon ends by itself soon after the row
 LANDLOCK_SCOPE_ABI = 6
+NO_WITNESS_ENV = "XWPE_CONTAIN_TEST_NO_WITNESS"   # the helper's test seam: no witness is made
+CHANNEL_WORD_BYTES = 4
+CHANNEL_WAIT_S = 15                # the helper's word comes at once; no word means it went on
+REFUSED_FLAG = 0x40000000          # we_contain_proto.h WPE_CONTAIN_REFUSED_FLAG
+HOLD_SIGNAL = 1 << 4               # we_contain_proto.h WPE_HOLD_SIGNAL
 
 # What the sandboxed command does: wait for the inner program's go, leave a
 # daemon of its own session that has written its number, and end.
@@ -99,8 +106,35 @@ def is_alive(pid):
         return False
 
 
+def inner_without_witness(helper, work, site):
+    """In the namespace: start the helper with the witness of @site made to
+    fail and print what it said on its channel and whether the sibling sleeper
+    is alive.  The command is never let go: a helper that cannot show the
+    signal hold must refuse to run it."""
+    os.environ[NO_WITNESS_ENV] = site
+    sleeper = subprocess.Popen(["sleep", "120"])
+    helper_pid, middle, channel = start_helper(helper, work, False)
+    channel.settimeout(CHANNEL_WAIT_S)
+    try:
+        word = int.from_bytes(channel.recv(CHANNEL_WORD_BYTES), "little")
+    except socket.timeout:
+        word = 0                                   # the helper went on to run the command: no refusal
+    if not word & REFUSED_FLAG:
+        os.kill(helper_pid, signal.SIGKILL)        # it did not refuse: end it, the row is red
+    os.waitpid(middle, 0)
+    print("refused=%s" % ("yes" if word & REFUSED_FLAG else "no"))
+    print("signal_missing=%s" % ("yes" if word & HOLD_SIGNAL else "no"))
+    print("sleeper=%s" % ("alive" if is_alive(sleeper.pid) else "dead"))
+    print("daemon=never_started")
+    sleeper.kill()
+    sleeper.wait()
+    channel.close()
+
+
 def inner(helper, mode, work):
     """In the namespace: run one start and print what is still alive."""
+    if mode.startswith("nowitness-"):
+        return inner_without_witness(helper, work, mode.split("-", 1)[1])
     orphan = mode == "orphan"
     sleeper = subprocess.Popen(["sleep", "120"])
     helper_pid, middle, channel = start_helper(helper, work, orphan)
@@ -176,6 +210,19 @@ def test_a_helper_with_its_parent_ends_what_its_command_left(tmp_path):
     answers = run_in_namespace(tmp_path, "parent")
     assert answers["sleeper"] == "alive", answers
     assert answers["daemon"] == "dead", answers
+
+
+@pytest.mark.parametrize("site", ["measure", "apply", "all"])
+def test_a_helper_that_cannot_show_the_signal_hold_runs_no_command_and_ends_nothing(tmp_path, site):
+    """A witness fails (the seam, per site): the signal hold is not shown, so
+    the helper refuses the start, naming that hold, and sends no kill(-1): the
+    sibling sleeper of the same user lives.  The "apply" site is the helper's
+    own proof: red when lock_enforce_witnessed stops proving the scope, or
+    wpe_lock_apply keeps a hold that was not shown on the helper itself."""
+    answers = run_in_namespace(tmp_path, "nowitness-" + site)
+    assert answers["refused"] == "yes", answers
+    assert answers["signal_missing"] == "yes", answers
+    assert answers["sleeper"] == "alive", answers
 
 
 if __name__ == "__main__" and len(sys.argv) == 5 and sys.argv[1] == "inner":
