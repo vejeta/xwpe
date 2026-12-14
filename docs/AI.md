@@ -1170,7 +1170,13 @@ project that leads out counts as outside) and judges where a path really lands:
   own), `terminal` (none can be opened, none is held), `filter`, `nnp`, and
   `lifetime` (the helper ends every process of the command's own when it ends,
   even one that started a session of its own). `xwpe-contain --probe` prints
-  what it measured (`held=`); `--probe --canaries` lists each attempt.
+  what it measured (`held=`); `--probe --canaries` lists each attempt. The
+  `signal` hold is shown with a witness, a process of your own user that the
+  helper makes before it restricts itself: a signal to it must work before and
+  be refused after, so a refusal that was already there (a parent that belongs
+  to root, as an orphan's does) is not taken for the hold. The helper ends
+  everything at the end of a command only while its editor is still its parent;
+  a helper left without one ends its command's group and no other process.
   The places are the host's (the system read-only, the workspace writable,
   your granted folders read-only), but the devices are five files (`null`,
   `zero`, `full`, `random`, `urandom`) and not the folder, so none of your
