@@ -18,7 +18,15 @@ Needs a build with --enable-ai-agent-host; skips otherwise.
 import time
 import textwrap
 from build_config import requires
-from wpe_driver import WpeSession, ALT,wait_screen
+from wpe_driver import WpeSession, ALT,wait_screen, wait_until, pane_frame_drawn, pane_rows, pane_logical_lines
+
+
+def _pane_says(session, phrase):
+    """True when the assistant's pane holds @phrase in one of the lines it wrote, whatever width it
+    wrapped them to (the session-ended line carries the engine's whole command, which is as long
+    as the folder the row runs in)."""
+    disp = session.display(drain=0)
+    return pane_frame_drawn(disp) and phrase in "\n".join(pane_logical_lines(pane_rows(disp)))
 
 
 pytestmark = requires("enable-ai-agent-host")
@@ -364,7 +372,8 @@ def test_host_deadline_under_permission_modal_waits_for_the_answer(tmp_path):
         assert not record.exists(), "the engine got an answer nobody gave"
         # The box still reads its key, and the answer ends the turn once.
         s.key("y", delay=0.8)
-        assert wait_screen(s, "session ended", tmo=TOOL_TIMEOUT_S + 6), \
+        assert wait_until(s, lambda: _pane_says(s, "session ended"), TOOL_TIMEOUT_S + 6,
+                          what="the session-ended line in the pane"), \
             "the turn did not end once the box was answered:\n" + "\n".join(s.display())
         s._drain(1.0)
     txt = trace.read_text()
