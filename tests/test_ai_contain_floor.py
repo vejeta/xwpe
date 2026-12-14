@@ -517,7 +517,7 @@ def test_mutation_the_judge_that_misses_nothing_turns_the_refusal_rows_red(tmp_p
 
 
 def test_mutation_no_subreaper_turns_the_outliving_process_row_red(tmp_path):
-    mutant = build_mutant(tmp_path, [("xwpe-contain.c", " if (helper_may_end_everything(step, &held))\n  helper_end_everything();\n", "")])
+    mutant = build_mutant(tmp_path, [("xwpe-contain.c", " if (helper_may_end_everything(step, &held, start_parent))\n  helper_end_everything();\n", "")])
     place, options = step_view(tmp_path)
     need_floor_kernel(mutant)
     pidfile = tmp_path / "daemon.pid"
