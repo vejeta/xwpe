@@ -57,6 +57,13 @@ typedef struct {
     type, so the highlighting can update.  Same contract as on_inlay_refresh
     (set a flag, refetch at a safe point).  May be NULL. */
  void (*on_semantic_refresh)(void *ud);
+ /* The server asks the client to re-query code lenses
+    (workspace/codeLens/refresh) -- Metals sends this once the build is
+    imported and the main class resolved, so the run/debug lens can appear.
+    Same contract as on_inlay_refresh (set a flag, refetch at a safe point).
+    May be NULL.  The session also counts every such request, whatever the
+    callback, for e_lsp_code_lens_refreshes(). */
+ void (*on_code_lens_refresh)(void *ud);
  void *ud;
  /* 1 when the server may start a build server other editors share (Metals
     and Bloop, which stays in the session of whoever started it): ending the
@@ -186,6 +193,12 @@ int e_lsp_did_change(e_lsp_session *s, const char *path, const char *text);
  * file's diagnostics arrived, 0 on timeout/EOF.  Waits: we_lsp_sync.c, the C
  * tests only. */
 int e_lsp_wait_diagnostics(e_lsp_session *s, const char *path, int timeout_ms);
+
+/* Run the loop until the server has sent more codeLens/refresh requests than
+ * @seen (a value of e_lsp_code_lens_refreshes() taken earlier), or the server
+ * is gone, or @timeout_ms passes.  Returns 1 when a new refresh arrived.
+ * Same loop and users as e_lsp_wait_diagnostics. */
+int e_lsp_wait_code_lens_refresh(e_lsp_session *s, int seen, int timeout_ms);
 
 /* Non-blocking: dispatch any messages already waiting from the server
  * (diagnostics -> host, server requests answered) and return immediately.
@@ -380,6 +393,10 @@ int e_lsp_rename_async(e_lsp_session *s, const char *path, int line,
    tests' "has it compiled?"): e_lsp_diagnostics_seen() says how many. */
 void e_lsp_diagnostics_watch(e_lsp_session *s, const char *path);
 int  e_lsp_diagnostics_seen(const e_lsp_session *s);
+
+/* How many workspace/codeLens/refresh requests the server has sent so far.
+   A client that got no lenses yet waits for this to grow, then asks again. */
+int  e_lsp_code_lens_refreshes(const e_lsp_session *s);
 
 /* ---- the synchronous calls (we_lsp_sync.c, linked into the C tests only;
  * each waits for its answer, so the editor never calls them) ------------- */

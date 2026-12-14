@@ -70,7 +70,9 @@
 #define FAKE_TOGETHER    "together"
 #define FAKE_HOLDER      "holder"
 #define FAKE_COMMAND     "command"
-#define FAKE_LATE_APPLY_ID 902       /* the applyEdit after the command ended */
+#define FAKE_REFRESH     "refresh"   /* sends workspace/codeLens/refresh      */
+#define FAKE_REFRESH_ID  903
+#define FAKE_LATE_APPLY_ID 902      /* the applyEdit after the command ended */
 #define FAKE_HINT        "HINT"      /* the label of the canned inlay hint     */
 #define FAKE_CMD_EDIT    "X"         /* what the command inserts at 0:0        */
 #define FAKE_HOLDER_LIFETIME_S 15
@@ -258,6 +260,33 @@ static void fake_command_take(int id, const char *method, struct json_object *m)
 }
 
 /**
+ * fake_send_code_lens_refresh - Tell the editor to ask for its code lenses
+ * again, as a server does once its build is imported.
+ */
+static void fake_send_code_lens_refresh(void)
+{
+ char body[FAKE_FRAME_MAX / 4];
+
+ snprintf(body, sizeof body, "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":"
+          "\"workspace/codeLens/refresh\",\"params\":null}",
+          FAKE_REFRESH_ID);
+ fake_send(body);
+}
+
+/**
+ * fake_note_code_lens_support - Note whether `initialize` said the editor
+ * takes workspace/codeLens/refresh: a server sends none to a client that
+ * did not.
+ */
+static void fake_note_code_lens_support(struct json_object *m)
+{
+ const char *json = json_object_to_json_string_ext(m, JSON_C_TO_STRING_PLAIN);
+
+ if (strstr(json, "\"codeLens\":{\"refreshSupport\":true}"))
+  fake_note("CAP", "codeLens.refreshSupport");
+}
+
+/**
  * fake_second_request - Count a request read after `initialize`.
  * Return: 1 when it is the second, the one that ends the "die-second" fake,
  * so both of the editor's writes have landed before the server exits.
@@ -304,7 +333,10 @@ static int fake_take(const char *mode, struct json_object *m, fake_req *held,
  fake_note("REQ", method);
  if (!strcmp(method, "initialize"))
  {
+  fake_note_code_lens_support(m);
   fake_answer(id, method);
+  if (!strcmp(mode, FAKE_REFRESH))
+   fake_send_code_lens_refresh();
   return 1;
  }
  if (!strcmp(mode, FAKE_DIE))
@@ -954,6 +986,30 @@ static void test_a_command_edit_reaches_the_text_it_was_run_on(void)
  fake_log_wait_for("EOF", log, sizeof log);
 }
 
+/*
+ * A server that asks for the code lenses to be fetched again
+ * (workspace/codeLens/refresh) reaches a client that said it takes it: the
+ * request is answered, counted, and the wait for it ends at once.
+ */
+static void test_a_code_lens_refresh_is_answered_and_counted(void)
+{
+ e_lsp_session *s = open_fake(FAKE_REFRESH);
+ char log[4096];
+
+ check(s != NULL, "the session starts on the stand-in");
+ if (!s)
+  return;
+ check(e_lsp_wait_code_lens_refresh(s, 0, ANSWER_WAIT_MS),
+       "the wait ends when the server sends codeLens/refresh");
+ check(e_lsp_code_lens_refreshes(s) == 1, "the refresh is counted once");
+ loop_until_logged(s, "REPLY null", log, sizeof log);
+ check(strstr(log, "REPLY null") != NULL, "the refresh is answered with null");
+ check(strstr(log, "CAP codeLens.refreshSupport") != NULL,
+       "initialize says the editor takes codeLens/refresh");
+ e_lsp_close(s);
+ fake_log_wait_for("EOF", log, sizeof log);
+}
+
 /** holder_pid - The PID the holder noted in @log, or 0. */
 static pid_t holder_pid(const char *log)
 {
@@ -1042,6 +1098,7 @@ int main(int argc, char **argv)
  RUN(test_an_answer_read_by_a_waited_request_reaches_its_owner);
  RUN(test_a_newer_overlay_fetch_replaces_the_older);
  RUN(test_a_command_edit_reaches_the_text_it_was_run_on);
+ RUN(test_a_code_lens_refresh_is_answered_and_counted);
  RUN(test_a_closed_output_held_open_is_let_go);
  RUN(test_close_asks_on_the_pipe_and_returns_at_once);
  test_watchdog_disarm();

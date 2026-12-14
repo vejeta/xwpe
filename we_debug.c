@@ -34459,6 +34459,8 @@ static int e_lsp_ensure(FENSTER *f)
  host.on_status = e_lsp_on_status;
  host.on_inlay_refresh = e_lsp_on_inlay_refresh;
  host.on_semantic_refresh = e_lsp_on_semantic_refresh;
+ /* no on_code_lens_refresh: lenses are listed on request (Alt-Q L), never
+    kept on screen, so a refresh has nothing to redraw */
  host.ud = NULL;
  host.server_shares_daemon = srv->shares_daemon;
  g_inlay_stale = 0;

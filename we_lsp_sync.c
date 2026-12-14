@@ -111,6 +111,12 @@ static int lsp_sync_diagnostics_came(e_lsp_session *s, void *arg)
  return e_lsp_diagnostics_seen(s) > 0;
 }
 
+/** lsp_sync_code_lens_refreshed - Did a refresh come after the count @arg holds? */
+static int lsp_sync_code_lens_refreshed(e_lsp_session *s, void *arg)
+{
+ return e_lsp_code_lens_refreshes(s) > *(int *)arg;
+}
+
 /**
  * lsp_sync_answer - Wait for the request whose continuation is @w's; a
  * request not answered in time is given up, so its continuation is told.
@@ -146,6 +152,13 @@ int e_lsp_wait_diagnostics(e_lsp_session *s, const char *path, int timeout_ms)
   return 0;
  e_lsp_diagnostics_watch(s, path);
  return lsp_sync_until(s, lsp_sync_diagnostics_came, NULL, timeout_ms);
+}
+
+int e_lsp_wait_code_lens_refresh(e_lsp_session *s, int seen, int timeout_ms)
+{
+ if (!s)
+  return 0;
+ return lsp_sync_until(s, lsp_sync_code_lens_refreshed, &seen, timeout_ms);
 }
 
 /** lsp_sync_text_told - A hover or a format answered: keep its text. */

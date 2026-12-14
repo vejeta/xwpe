@@ -103,6 +103,7 @@ struct e_lsp_session {
  /* The C tests' "has this file compiled?": batches published for one path. */
  char         diag_watch[WPE_PATH_SIZE + 8];
  int          diag_watch_hits;
+ int          code_lens_refreshes;  /* workspace/codeLens/refresh received    */
 };
 
 /* ---- transport --------------------------------------------------------- */
@@ -367,6 +368,11 @@ int e_lsp_diagnostics_seen(const e_lsp_session *s)
  return s ? s->diag_watch_hits : 0;
 }
 
+int e_lsp_code_lens_refreshes(const e_lsp_session *s)
+{
+ return s ? s->code_lens_refreshes : 0;
+}
+
 /* Answer a server->client request so the server never blocks.  We advertise no
    UI providers, so the safe reply is null / an array of nulls. */
 /* The configuration we report for a pulled section (workspace/configuration).
@@ -478,6 +484,16 @@ static void lsp_answer_request(e_lsp_session *s, struct json_object *m)
   lsp_reply(s, id, NULL);
   if (s->host.on_inlay_refresh)
    s->host.on_inlay_refresh(s->host.ud);
+ }
+ else if (meth && !strcmp(meth, "workspace/codeLens/refresh"))
+ {
+  /* "re-query your code lenses": ack, count it, then let the editor refetch
+     (the server sends this once the build is imported and the main class is
+     known, which is when the run/debug lens first exists). */
+  lsp_reply(s, id, NULL);
+  s->code_lens_refreshes++;
+  if (s->host.on_code_lens_refresh)
+   s->host.on_code_lens_refresh(s->host.ud);
  }
  else if (meth && !strcmp(meth, "workspace/semanticTokens/refresh"))
  {
@@ -1313,6 +1329,11 @@ static struct json_object *lsp_client_caps(void)
    struct json_object *sh = json_object_new_object();
    json_object_object_add(sh, "refreshSupport", json_object_new_boolean(1));
    json_object_object_add(ws, "semanticTokens", sh);
+  }
+  {
+   struct json_object *cl = json_object_new_object();
+   json_object_object_add(cl, "refreshSupport", json_object_new_boolean(1));
+   json_object_object_add(ws, "codeLens", cl);
   }
   json_object_object_add(caps, "workspace", ws);
  }
