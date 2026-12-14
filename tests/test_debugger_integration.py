@@ -11073,7 +11073,13 @@ GDB_STEPS_AFTER_TWO = 6           # two more F8s from line 4
 
 def _gdb_stub_env(stall, nth=1, extra=None):
     """PATH with the holding gdb first, holding the @nth command that starts
-    with @stall."""
+    with @stall.
+
+    The stub stands in front of a real gdb and passes every other command to
+    it, so a host with no usable gdb (missing, broken, or switched off by the
+    job) skips the row by the tool declaration, naming gdb, instead of
+    starting an editor whose debugger ends with "gdb ended unexpectedly"."""
+    _need("gdb")
     env = {"PATH": STUBS_DIR + ":" + os.environ.get("PATH", ""),
            "XWPE_STUB_REAL_GDB": shutil.which("gdb") or "",
            "XWPE_STUB_STALL": stall,
