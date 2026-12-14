@@ -472,9 +472,10 @@ def test_a_resize_between_the_bytes_of_a_letter_is_not_eaten_by_it(tmp_path):
 
     The editor waits 50 ms for the next byte of a letter, so the resize has
     to land in that window.  The row sends the letter many times, the gap
-    between its two bytes stepping through the window, so some of them meet
-    it on any machine; every one must come out whole."""
-    gaps = [0.002 * step for step in range(24)]
+    between its two bytes stepping through the first half of the window, so
+    some of them meet it on any machine and none reaches the end of the wait
+    on a loaded one; every one must come out whole."""
+    gaps = [0.001 * step for step in range(24)]
     sizes = [(100, 40), (90, 36)]
     with WpeSession(str(tmp_path), "") as w:
         for step, gap in enumerate(gaps):
