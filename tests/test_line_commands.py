@@ -858,15 +858,24 @@ def test_ctrl_shift_tab_undoes_ctrl_tab_in_a_ring_of_three(tmp_path):
 
 
 # @scenario SC-modern-keymap-17
-def test_ctrl_shift_tab_unindents_in_borland_as_shift_tab_does(tmp_path):
-    """The Borland style binds nothing to Ctrl-Shift-Tab, and a legacy
-    terminal sends Shift-Tab's sequence for it, so it does what Shift-Tab
-    does there and the key is not lost."""
-    seed = "    a\n"
-    (tmp_path / "ref").mkdir()
-    want = _text(tmp_path / "ref", seed, [SHIFT_TAB, "X"], extra=BORLAND)
-    got = _text(tmp_path, seed, [CTRL_SHIFT_TAB_MOK, "X"], extra=BORLAND)
-    assert got == want, (got, want)
+@pytest.mark.parametrize("style,open_replace", [
+    pytest.param(BORLAND, "\x1b[1;3S", id="borland-alt-f4"),
+    pytest.param(MODERN, "\x12", id="modern-ctrl-r"),
+])
+def test_ctrl_shift_tab_moves_the_focus_back_in_a_box_as_shift_tab_does(tmp_path, style,
+                                                                       open_replace):
+    """In a box nothing binds Ctrl-Shift-Tab, and a legacy terminal sends
+    Shift-Tab's sequence for it, so it moves the focus back as Shift-Tab
+    does.  In the Replace box: type A, Tab to New Text and type B, then the key
+    and C: the C goes into Text to Find, where it replaces the A.  A key that
+    was lost would leave the focus in New Text and put the C there."""
+    rows = _screen_after(tmp_path, "abc\n",
+                         [open_replace, "A", "\t", "B", CTRL_SHIFT_TAB_MOK, "C"],
+                         extra=style).splitlines()
+    find = [r for r in rows if "Text to Find:" in r]
+    new = [r for r in rows if "New Text:" in r]
+    assert find and "Text to Find:  C" in find[0], "\n".join(rows)
+    assert new and "New Text:      B" in new[0], "\n".join(rows)
 
 
 def _front_window_number(rows):
