@@ -401,6 +401,27 @@ def test_up_and_down_through_a_blank_row_come_back_to_the_column_the_user_chose(
         assert _after(s, up) == (0, STICKY_COLUMN)
 
 
+# Letters whose code point is the number of a vertical key (327, 328, 335,
+# 336, and the same plus 512 or 1024 for the Shift forms): typed, each is a
+# letter like any other and sets the column that Down comes back to.
+VERTICAL_NUMBER_LETTERS = ["é", "Ň", "ň", "ŏ", "Ő", "͇", "͈", "͏", "͐",
+                           "Շ"]
+
+
+# @scenario SC-edit-model-68
+@pytest.mark.parametrize("letter", VERTICAL_NUMBER_LETTERS)
+def test_a_typed_letter_sets_the_column_down_comes_back_to(tmp_path, letter):
+    """A letter whose code point equals the number of Up, Down, Page Up or
+    Page Down (or their Shift forms) is text: after it, Down twice over a
+    blank row lands on the column just after the letter, not on column 0."""
+    seed = "abcdefgh\n\nabcdefgh\n"
+    with oracle.EditSession(str(tmp_path), seed, filename="t.c") as s:
+        s.send([letter])
+        s.send(keymap.keys_for(keymap.STYLE_CUA, "down"))
+        s.send(keymap.keys_for(keymap.STYLE_CUA, "down"))
+        assert s.last.win.cursor == (2, 1), s.last.win.cursor
+
+
 ROWS = {r.name: r for r in covering.load()}
 # A read-only Modern row of the array: its window cannot change.
 READ_ONLY_ROW = "r043"

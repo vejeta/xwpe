@@ -2048,10 +2048,10 @@ static int e_window_full(FENSTER *f, int n)
  */
 static int e_key_is_vertical_move(int c)
 {
- int key = wpe_key_number(c) % WPE_KEY_SHIFT_OFFSET;
+ int key = wpe_key_unshifted(c);
 
- return(key == wpe_key_number(CUP) || key == wpe_key_number(CDO) ||
-        key == wpe_key_number(BUP) || key == wpe_key_number(BDO));
+ return(key >= 0 && (key == wpe_key_unshifted(CUP) || key == wpe_key_unshifted(CDO) ||
+                     key == wpe_key_unshifted(BUP) || key == wpe_key_unshifted(BDO)));
 }
 
 /**

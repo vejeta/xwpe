@@ -42,6 +42,14 @@
 #      function must be a byte, and a key is no byte.  A text scanner whose
 #      variable is a byte is in the allow file.
 #
+#  r7. No key variable (c, c2, key, code or sw) is masked or reduced with & or
+#      % by a number from 256 up or by WPE_KEY_SHIFT_OFFSET or
+#      WPE_KEY_CTRL_OFFSET, and no wpe_key_number() result is reduced with %,
+#      &, / or >>.  A key's plain form comes from wpe_key_unshifted, which
+#      answers -1 for a typed letter; a mask on the code itself reads a letter
+#      whose code point lies near a key number as that key.  A flag word that
+#      is no key is in the allow file.
+#
 # The allow file holds one line per place: FILE | RULE | CODE | REASON.  CODE
 # is the line of code with its white space squeezed to single blanks (the name
 # of the constant for r1).  An allowed place that the scan no longer finds
@@ -159,6 +167,15 @@ scan() {
     function decoder_file(f) {
       return (f == "we_term.c" || f == "we_xterm.c" || f == "we_wayland.c")
     }
+    # r7: a key variable masked or reduced by a number from 256 up or by a
+    # Shift or Ctrl offset, or a wpe_key_number result reduced at all
+    function key_reduced(line,   big, op) {
+      big = "(25[6-9]|2[6-9][0-9]|[3-9][0-9][0-9]|[0-9][0-9][0-9][0-9]+|0[xX]0*[1-9a-fA-F][0-9a-fA-F][0-9a-fA-F]+|WPE_KEY_SHIFT_OFFSET|WPE_KEY_CTRL_OFFSET)([^A-Za-z0-9_]|$)"
+      op = "[ \t]*(%|&)=?[ \t]*\\(?[ \t]*"
+      if (line ~ ("(^|[^A-Za-z0-9_>.])(c|c2|key|code|sw)" op big)) return 1
+      if (line ~ /wpe_key_number[ \t]*\(.*\)[ \t]*([%\/]|&[^&]|>>)/) return 1
+      return 0
+    }
     function note(rule, line) {
       print file ":" FNR ": " rule " " squeeze(line)
     }
@@ -195,6 +212,7 @@ scan() {
           line !~ /wpe_text_code[ \t]*\([^;]*(e_t_utf8_assemble|e_utf8_to_codepoint)/) note("r5", line)
       if (line ~ /(^|[^A-Za-z0-9_])(E_KEY_TEXT_LIMIT|E_FIELD_TEXT_LIMIT|E_PTY_TEXT_KEY_LIMIT|AI_PRINTABLE_END|E_KEY_FIRST_PRINTABLE|E_PTY_FIRST_TEXT_KEY)([^A-Za-z0-9_]|$)/) note("r3", line)
       if (line ~ /(^|[^A-Za-z0-9_])(isalpha|isdigit|isalnum|isprint|isspace|isupper|islower|ispunct|isgraph|iscntrl|isxdigit|toupper|tolower)[ \t]*\([ \t]*(c|c2|key|code|sw)[ \t]*\)/) note("r6", line)
+      if (file != "we_keycode.h" && key_reduced(line)) note("r7", line)
     }' "$@"
 }
 
@@ -289,6 +307,23 @@ canary we_x.c 'static int f(int c) { return wpe_code_is_text(c) && MY_E_KEY_TEXT
 # r6: a ctype function on a key
 canary we_x.c 'static int f(int c) { return isalpha(c); }' ' r6 ' || blind=1
 canary we_x.c 'static int f(int key) { return toupper( key ); }' ' r6 ' || blind=1
+# r7: a key reduced by a mask or a modulus from 256 up, or a key number reduced
+canary we_x.c 'static int f(int c) { int key = c & 511; return key; }' ' r7 ' || blind=1
+canary we_x.c 'static int f(int code) { return code & 0x1ff; }' ' r7 ' || blind=1
+canary we_x.c 'static int f(int key) { return key % 512; }' ' r7 ' || blind=1
+canary we_x.c 'static int f(int c) { return c%WPE_KEY_SHIFT_OFFSET; }' ' r7 ' || blind=1
+canary we_x.c 'static int f(int c) { return c & WPE_KEY_CTRL_OFFSET; }' ' r7 ' || blind=1
+canary we_x.c 'static int f(int c) { return wpe_key_number(c) % WPE_KEY_SHIFT_OFFSET; }' ' r7 ' || blind=1
+canary we_x.c 'static int f(int c) { return wpe_key_number(c) & 255; }' ' r7 ' || blind=1
+canary we_x.c 'static int f(int c) { return wpe_key_number(c) >> 4; }' ' r7 ' || blind=1
+canary we_x.c 'static int f(int c) { return wpe_key_number(c) / 2; }' ' r7 ' || blind=1
+canary we_x.c 'static int f(int c) { return c & 127; }' none || blind=1
+canary we_x.c 'static int f(int c) { return c >> 4; }' none || blind=1
+canary we_x.c 'static int f(int c) { return c && 1024; }' none || blind=1
+canary we_x.c 'static int f(int c) { return wpe_key_unshifted(c); }' none || blind=1
+canary we_x.c 'static int f(int c) { return wpe_key_number(c) == 314; }' none || blind=1
+canary we_x.c 'static int f(int n) { return n & 512; }' none || blind=1
+canary we_keycode.h 'static int f(int c) { return (c - WPE_KEY_BASE) % WPE_KEY_SHIFT_OFFSET; }' none || blind=1
 # clean uses
 canary we_x.c 'static int f(int c) { return c == CRI || c == 27 || c > 127 || c < 100; }' none || blind=1
 canary we_x.c 'static char b[1024]; static int f(int n) { return n + 375; }' none || blind=1
