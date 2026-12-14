@@ -38,6 +38,17 @@ Bugs fixed in 1.6.x:
   installed the engine runs as before and the report says so.  The engine still
   sees your files, so the header stays `contained (partial)`.  Rows:
   tests/test_ai_contain_egress.py, tests/test_ai_egress_fuzz.c.
+* An engine that talks to a model on your own machine can reach only the
+  model's inference paths.  Its one way out is a small filter the editor runs
+  in front of your Ollama server: it passes chat, completions, models,
+  generate, tags and show, and refuses everything else (pull, push, create,
+  delete, copy, a path written to look like another one, a request for another
+  host, a body that is too big or of no known length) with a line in the
+  trace, and only when your `AIEndpoint` is plain http on this machine.  A
+  second request behind the first on one connection never reaches the server,
+  and a streamed reply arrives piece by piece.  The engine needs no secret.
+  The Qwen engine that uses it comes next.  Rows:
+  tests/test_ai_contain_ollama_filter.py, tests/test_ai_ollama_fuzz.c.
 * Typing ь, э, ю, я or ё, and other letters whose numbers matched the
   editor's own keys, now inserts them.  They used to run a command (я was
   Ctrl-D, ѩ was Esc) in the text, in Find and the other dialog fields, in the

@@ -33,6 +33,9 @@ T3|we_ai_ckrec.c|ckrec_spell|out|2|open|unclassified
 T3|we_ai_ckrec.c|ck_say|out|1|open|unclassified
 T3|we_ai_ckrec.c|wpe_ckrec_sentence|out|3|open|unclassified
 T2|we_ai_ckrec.c|wpe_ckrec_unreached|reason|1|open|unclassified
+T3|we_ai_egress.c|ollama_split_authority|host|2|checked|a host as long as the room is refused (hn >= hostsz), never cut
+T2|we_ai_egress.c|ollama_split_authority|num|2|checked|a port of eight digits or more is refused (pn >= sizeof num), never cut
+T2|we_ai_egress.c|ollama_stage_body|buf|1|checked|a body that does not fit the way up is refused (take > room), never cut
 T2|we_ai_egress.c|egress_seam_read|seam_host|2|checked|a name as long as the room is refused (hn >= sizeof), never cut
 T3|we_ai_egress.c|egress_split_target|host|2|checked|a host as long as the room is refused (hn >= hostsz), never cut
 T2|we_ai_egress.c|egress_split_target|num|2|checked|a port of eight digits or more is refused (n >= sizeof num), never cut
