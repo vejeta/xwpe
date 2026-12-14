@@ -63,6 +63,7 @@ tests/eval/out/
 __pycache__/
 *.pyc
 tests/.pytest_cache/
+tests/_host_home/
 tests/fixtures/
 .pytest_cache/
 

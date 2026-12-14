@@ -2183,6 +2183,8 @@ EXTRA_DIST = \
   tests/test_ai_contain_floor_review.py \
   tests/test_ai_contain_words.py \
   tests/test_ai_contain_names.py \
+  tests/test_ai_contain_host_home.py \
+  tests/test_ai_contain_host_names.py \
   tests/stub_resolver.py \
   tests/check-ai-tool-step.sh \
   tests/ai-tool-step.allow \

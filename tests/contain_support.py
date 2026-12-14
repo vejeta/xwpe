@@ -196,6 +196,38 @@ def probe_lines(text):
     return answers
 
 
+EMPTIED_FOLDERS = ("/tmp", "/var/tmp", "/run", "/dev")   # what the hosted command's view empties
+HOME_BASE_ENV = "XWPE_TEST_HOME_BASE"
+HOME_BASE_BELOW_TREE = "_host_home"                          # below tests/, ignored by git, not shipped
+NO_HOME_OUTSIDE = "no home outside the folders the sandbox empties (set XWPE_TEST_HOME_BASE)"
+
+
+def _in_emptied(path):
+    real = os.path.realpath(path)
+    return any(real == f or real.startswith(f + "/") for f in EMPTIED_FOLDERS)
+
+
+def home_outside_emptied(request):
+    """A fresh folder for a row's HOME that the hosted command's view does not empty.
+
+    The view empties /tmp, /var/tmp and /run, so a home made by tmp_path is hidden
+    anyway and a row about the empty home passes without the home being emptied.
+    The base is $XWPE_TEST_HOME_BASE, else tests/_host_home in the build tree; a base
+    inside an emptied folder skips the row with one fixed reason.  The folder is
+    removed by its exact path when the row ends.
+    """
+    import tempfile
+    import pytest
+
+    base = os.environ.get(HOME_BASE_ENV) or os.path.join(HERE, HOME_BASE_BELOW_TREE)
+    os.makedirs(base, exist_ok=True)
+    if _in_emptied(base):
+        pytest.skip(NO_HOME_OUTSIDE)
+    path = tempfile.mkdtemp(prefix="home-", dir=base)
+    request.addfinalizer(lambda: shutil.rmtree(path, ignore_errors=True))
+    return path
+
+
 def python_command(workspace, *args):
     """The shell command that runs one probe."""
     quoted = " ".join("'%s'" % a for a in args)

@@ -102,12 +102,12 @@ class Run:
     """One task for the stand-in hosted command, and what came of it."""
 
     def __init__(self, tmp_path, probes=None, command_args="", env_more=None, config=None,
-                 ws_files=None, wait_for_report=True, prefix=""):
+                 ws_files=None, wait_for_report=True, prefix="", home=None, ws=None, open_as=None):
         self.tmp_path = tmp_path
-        self.ws = tmp_path / "ws"
-        self.home = tmp_path / "home"
-        self.ws.mkdir()
-        self.home.mkdir()
+        self.ws = Path(ws) if ws else tmp_path / "ws"
+        self.home = Path(home) if home else tmp_path / "home"
+        self.ws.mkdir(parents=True)
+        self.home.mkdir(exist_ok=True)
         self.bin_dir = _make_tool(self.home)
         (self.home / "secret.txt").write_text("the user's login\n")
         engine = self.ws / "engine.py"
@@ -118,6 +118,7 @@ class Run:
         if config:
             _write_config(self.home, config)
         env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "HOME": str(self.home),
+               "XDG_CONFIG_HOME": str(self.home / ".config"),
                "PATH": "%s:%s" % (self.bin_dir, os.environ.get("PATH", "/usr/bin:/bin")),
                "XWPE_AI_EGRESS_HOSTS": "files.example.test",
                "XWPE_AI_TRACE": str(self.ws / "ai.trace"),
@@ -125,7 +126,7 @@ class Run:
         env.update(env_more or {})
         self.report = None
         self.status = ""
-        with WpeSession(str(self.ws), SEED, env_extra=env) as s:
+        with WpeSession(str(open_as or self.ws), SEED, env_extra=env) as s:
             s._drain(0.5)
             self.status = "\n".join(s.display())
             s.key(ALT.AI); s.key("g"); s._drain(0.5)
