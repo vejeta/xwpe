@@ -27,6 +27,7 @@ we_child.c|wpe_child_channel_status|1|child||the children's owner reads its supe
 we_child.c|wpe_child_report_serve|1|child||the children's owner reads the helper's report records and retries on EINTR
 we_child.c|wpe_child_helper_stream_take|1|child||the children's owner reads the sandbox programs' stream (made private and non-blocking by wpe_child_keep_end) once the child ended, retries on EINTR, stops on "nothing" and at a fixed bound
 
+we_contain_lock.c|lock_witness_wait|1|handshake||the witness process waits for end of file on the pipe its helper made: it reads no line and keeps no byte, and ends when the helper closes its end or dies
 we_contain_lock.c|lock_measure_twin|1|handshake||the helper reads the one answer of its own measuring child from a pipe it made, after the child is made; the child writes it whole and ends, and the read is not asked again
 we_ai.c|ai_capture_read_ready|1|loop|wpe_child_fd_private|a child's output pipe, made private and non-blocking by the children's owner
 we_ai.c|wpe_ai_stream_pump|1|loop|wpe_child_fd_private|a child's output pipe, as above

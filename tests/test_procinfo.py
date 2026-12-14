@@ -173,8 +173,18 @@ def test_cpu_seconds_of_a_process_that_is_gone_is_none():
 
 def _state_of_a_program_started_as(prog, ignoring=(), blocking=()):
     """What the sigstate program prints when it is started with @ignoring
-    ignored and @blocking blocked, as the editor would hand them on."""
+    ignored and @blocking blocked, as the editor would hand them on.  Every
+    other signal is put back to its default and unblocked first: what pytest
+    inherited from the job that ran it (SIGINT and SIGQUIT are ignored under a
+    background or nohup job) is not what the row asks about."""
     def prepare():
+        for number in signal.valid_signals():
+            if number not in (signal.SIGKILL, signal.SIGSTOP) and number < signal.NSIG:
+                try:
+                    signal.signal(number, signal.SIG_DFL)
+                except (OSError, ValueError):
+                    pass
+        signal.pthread_sigmask(signal.SIG_SETMASK, [])
         for number in ignoring:
             signal.signal(number, signal.SIG_IGN)
         signal.pthread_sigmask(signal.SIG_BLOCK, blocking)

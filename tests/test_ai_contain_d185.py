@@ -85,7 +85,8 @@ def _env(tmp_path, commands, more=None):
     reply = "@@TURN@@".join(sum([["TOOL run_command %s" % c, "DONE ran it"] for c in commands], []))
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
            "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace),
-           "XDG_STATE_HOME": str(tmp_path / "state")}
+           "XDG_STATE_HOME": str(tmp_path / "state"),
+           "XWPE_UI_TRACE": str(tmp_path / "ui.txt")}   # the editor says its own run folder here
     env.update(IDENT_ENV)
     env.update(more or {})
     return env, trace

@@ -1052,7 +1052,8 @@ static const char *const lock_canary_dirs[] = { "/var/tmp", "/tmp", "/dev/shm", 
 #define LOCK_TEST_NO_WITNESS_ENV "XWPE_CONTAIN_TEST_NO_WITNESS"   /* set by a test: no witness is made, so the signal hold is not shown */
 #define LOCK_TEST_SITE_MEASURE "measure"   /* the witness of the measuring child's canary */
 #define LOCK_TEST_SITE_APPLY "apply"       /* the witness of the helper's own proof */
-#define LOCK_WITNESS_FD_MAX 1024    /* the descriptors a witness closes: it needs only the end of its pipe */
+#define LOCK_WITNESS_DRAIN 64        /* the bytes a witness takes off its pipe at a time (it waits for the end of file, not for a line) */
+#define LOCK_WITNESS_FD_MAX 1024   /* the descriptors a witness closes: it needs only the end of its pipe */
 
 /**
  * LockWitness - A process of the same user that stays outside the restrictions.
@@ -1085,7 +1086,7 @@ static void lock_witness_close_others(int keep)
  */
 static void lock_witness_wait(int rd, pid_t parent)
 {
- char byte;
+ char drain[LOCK_WITNESS_DRAIN];            /* anything the helper writes is dropped: only the end of file matters */
  ssize_t n;
 
  wpe_platform_die_with_parent(SIGKILL);
@@ -1093,7 +1094,7 @@ static void lock_witness_wait(int rd, pid_t parent)
   _exit(0);
  lock_witness_close_others(rd);
  do
-  n = read(rd, &byte, 1);
+  n = read(rd, drain, sizeof drain);
  while (n > 0 || (n < 0 && errno == EINTR));
  _exit(0);
 }

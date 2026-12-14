@@ -25,5 +25,5 @@ C9|we_term.c|3|terminal start-up (965, 997) runs before the folder is made; e_ex
 C9|WeXterm.c|5|X start-up (display not opened, no memory for the first grid, colours) runs inside WpeXInit, before the folder is made|none
 C9|we_wayland.c|6|self-test branches (1548, 1580, 1667, 2297) and the self-test key loop (1941, 1983) end the process of a test run, not an editing session|a row that runs one of them after the folder exists and leaves it
 C9|we_child.c|4|a child forked by the editor that could not run its program: it never owns the folder (only the maker removes it)|none
-C9|we_contain_lock.c|2|a forked helper of the lock, which never owns the folder|none
+C9|we_contain_lock.c|4|forked helpers of the lock that never own the run folder: the measuring child's two ends and the witness process's two (it waits for its pipe to close, then ends)|none
 C9|xwpe-contain.c|1|the sandbox helper is a separate program, not the editor|none

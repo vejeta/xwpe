@@ -2855,6 +2855,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_desktop.py \
   tests/test_ai_contain_egress.py \
   tests/test_ai_contain_egress_hosts.py \
+  tests/test_ai_contain_end_all.py \
   tests/test_ai_contain_end_ladder.py \
   tests/test_ai_contain_ollama_filter.py \
   tests/test_ai_contain_git_escapes.py \
