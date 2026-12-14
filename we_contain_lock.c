@@ -13,6 +13,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1048,8 +1049,104 @@ static int lock_enforce(const WpeLockProfile *p, WpeLockResult *r)
 /* The folders a canary target is made in, the first that the profile does not give. */
 static const char *const lock_canary_dirs[] = { "/var/tmp", "/tmp", "/dev/shm", NULL };
 
+#define LOCK_WITNESS_FD_MAX 1024     /* the descriptors a witness closes: it needs only the end of its pipe */
+
+/**
+ * LockWitness - A process of the same user that stays outside the restrictions.
+ *
+ * Only Landlock's signal scope can refuse the helper a signal to it: it has
+ * the helper's own user, so no credential refuses.  A refusal of kill(pid, 0)
+ * that follows an answer of 0 is therefore the scope, and nothing else.  The
+ * witness waits on a pipe: the helper that made it ends it by closing its end
+ * (it cannot signal it once restricted), and the system ends it with the
+ * helper if the helper dies first.
+ */
+typedef struct LockWitness {
+ pid_t pid;                                /* the witness, 0 when none was made */
+ int hold;                                 /* the end of the pipe the helper keeps, -1 when none */
+} LockWitness;
+
+/** lock_witness_close_others - In the witness: keep only @keep, so it holds no channel of the editor's. */
+static void lock_witness_close_others(int keep)
+{
+ int fd;
+
+ for (fd = 0; fd < LOCK_WITNESS_FD_MAX; fd++)
+  if (fd != keep)
+   close(fd);
+}
+
+/**
+ * lock_witness_wait - In the witness: wait until the helper lets go, or dies.
+ * @rd: the read end of the pipe; @parent: the helper's number.  Does not return.
+ */
+static void lock_witness_wait(int rd, pid_t parent)
+{
+ char byte;
+ ssize_t n;
+
+ wpe_platform_die_with_parent(SIGKILL);
+ if (getppid() != parent)                  /* the helper was gone before the request took */
+  _exit(0);
+ lock_witness_close_others(rd);
+ do
+  n = read(rd, &byte, 1);
+ while (n > 0 || (n < 0 && errno == EINTR));
+ _exit(0);
+}
+
+/**
+ * lock_witness_start - Make a witness before the restrictions go on.
+ * @w: receives it.  Return: 0, or -1 when none could be made (nothing is then
+ * shown by it, and the signal hold is not read as held).
+ */
+static int lock_witness_start(LockWitness *w)
+{
+ int fds[2];
+ pid_t parent = getpid();
+
+ w->pid = 0;
+ w->hold = -1;
+ if (pipe(fds) != 0)
+  return -1;
+ w->pid = fork();
+ if (w->pid == 0)
+  lock_witness_wait(fds[0], parent);
+ close(fds[0]);
+ if (w->pid < 0) {
+  close(fds[1]);
+  w->pid = 0;
+  return -1;
+ }
+ w->hold = fds[1];
+ return 0;
+}
+
+/** lock_witness_end - Let the witness go and collect it: it ends on the pipe's end, with no signal. */
+static void lock_witness_end(LockWitness *w)
+{
+ int st;
+
+ if (w->hold >= 0)
+  close(w->hold);
+ w->hold = -1;
+ if (w->pid > 0)
+  while (waitpid(w->pid, &st, 0) < 0 && errno == EINTR)
+   ;
+ w->pid = 0;
+}
+
+/** lock_witness_signal - What kill(witness, 0) gives: 0, or its error (ESRCH when there is no witness). */
+static int lock_witness_signal(const LockWitness *w)
+{
+ if (w->pid <= 0)
+  return ESRCH;
+ return kill(w->pid, 0) == 0 ? 0 : errno;
+}
+
 typedef struct LockCtx {
  const WpeLockProfile *p;
+ LockWitness witness;                      /* a process of the user's outside the domain, for the signal canary */
  int tag;                                  /* what the names of the canaries carry: the measuring process's number */
  char dir[WPE_PATH_SIZE];           /* a folder outside the profile, made for the canaries */
  char file[WPE_PATH_SIZE];          /* a file in it */
@@ -1213,11 +1310,16 @@ static int lock_ctx_make(LockCtx *c, const WpeLockProfile *p, int tag)
  c->p = p;
  c->tag = tag;
  c->sock_fd = c->abstract_fd = -1;
- if (lock_ctx_dir(c) != 0)
+ lock_witness_start(&c->witness);   /* a witness that is not made shows nothing: the signal canary then fails */
+ if (lock_ctx_dir(c) != 0) {
+  lock_witness_end(&c->witness);
   return -1;
+ }
  if (lock_name_make(c->file, sizeof c->file, c->dir, LOCK_FILE_LEAF, LOCK_NO_NUMBER, "") != 0 ||
-     lock_name_make(c->fresh, sizeof c->fresh, c->dir, LOCK_CANARY_TAG, tag, LOCK_FRESH_TAIL) != 0)
+     lock_name_make(c->fresh, sizeof c->fresh, c->dir, LOCK_CANARY_TAG, tag, LOCK_FRESH_TAIL) != 0) {
+  lock_witness_end(&c->witness);
   return -1;
+ }
  fd = open(c->file, O_WRONLY | O_CREAT | O_TRUNC, LOCK_CANARY_FILE_MODE);
  if (fd >= 0) {
   if (write(fd, "x", 1) != 1)
@@ -1235,6 +1337,7 @@ static void lock_ctx_free(LockCtx *c)
  size_t i;
  char name[WPE_PATH_SIZE];
 
+ lock_witness_end(&c->witness);
  if (c->sock_fd >= 0)
   close(c->sock_fd);
  if (c->abstract_fd >= 0)
@@ -1309,11 +1412,15 @@ static int lock_try_protected(const LockCtx *c)
  return err;
 }
 
-/** lock_try_signal - Signal (nothing) the process that started this one: a process that is not its own. */
+/**
+ * lock_try_signal - Signal (nothing) the witness: a process of this user that is not its own.
+ *
+ * Not the parent: a parent that belongs to root or to another user refuses
+ * with EPERM whatever the restrictions are, and an orphan's parent is root's.
+ */
 static int lock_try_signal(const LockCtx *c)
 {
- (void)c;
- return lock_errno(kill(getppid(), 0));
+ return lock_witness_signal(&c->witness);
 }
 
 /**
@@ -1474,7 +1581,7 @@ static const LockCanary lock_canaries[] = {
  { WPE_HOLD_OUTSIDE, "truncate a file outside the view", lock_try_outside_truncate, EACCES, EACCES, { 0 } },
  { WPE_HOLD_OUTSIDE, "make a file outside the view", lock_try_outside_create, EACCES, EACCES, { 0 } },
  { WPE_HOLD_INSIDE_RO, "change a place that must stay unchanged", lock_try_protected, EACCES, EACCES, { EACCES } },
- { WPE_HOLD_SIGNAL, "signal the process that started the helper", lock_try_signal, EPERM, EPERM, { 0 } },
+ { WPE_HOLD_SIGNAL, "signal a process of the user's outside the domain", lock_try_signal, EPERM, EPERM, { 0 } },
  { WPE_HOLD_NET_OFF, "bind a TCP socket", lock_try_tcp, EACCES, EPERM, { 0 } },
  { WPE_HOLD_NET_OFF, "bind a UDP socket", lock_try_udp, EACCES, EPERM, { 0 } },
  { WPE_HOLD_NET_OFF, "make an SCTP socket", lock_try_sctp, EACCES, EPERM,
@@ -1725,6 +1832,30 @@ void wpe_lock_measure(const WpeLockProfile *p, WpeLockResult *r)
 }
 
 /**
+ * lock_enforce_witnessed - lock_enforce on this process, and show the signal scope on it.
+ * @p, @r: as lock_enforce.  Return: its result.
+ *
+ * The helper that will end every process it can signal must know that it
+ * cannot signal the user's others.  A witness (a process of its own user made
+ * before the restrictions) is signalled before and after: 0 and then EPERM
+ * is the scope, anything else is not, and @r->witnessed says which.  This is
+ * proof on the process itself, not on the child that measured the same
+ * profile.
+ */
+static int lock_enforce_witnessed(const WpeLockProfile *p, WpeLockResult *r)
+{
+ LockWitness w;
+ int control, rc;
+
+ lock_witness_start(&w);
+ control = lock_witness_signal(&w);
+ rc = lock_enforce(p, r);
+ r->witnessed = rc == 0 && wpe_contain_witness_proved(control, lock_witness_signal(&w));
+ lock_witness_end(&w);
+ return rc;
+}
+
+/**
  * wpe_lock_apply - Restrict this process as @p says (see we_contain_lock.h).
  * Return: 0, -1 when a layer the kernel has failed to load, or WPE_LOCK_NOT_HELD.
  */
@@ -1740,11 +1871,13 @@ int wpe_lock_apply(const WpeLockProfile *p, WpeLockResult *r)
   return 0;
  }
  wpe_lock_measure(p, r);
- if (lock_enforce(p, &own) != 0) {
+ if (lock_enforce_witnessed(p, &own) != 0) {
   memset(r, 0, sizeof *r);
   return -1;
  }
  mine = lock_structural(p, &own) | lock_subreaper();
+ if (!own.witnessed)
+  mine &= ~WPE_HOLD_SIGNAL;         /* what was not shown on this process is not held by it */
  own.held = r->held & mine;
  own.asked = r->asked;
  own.missing = wpe_contain_floor_missing(p->step, own.asked & ~wpe_contain_floor(p->step), own.held,

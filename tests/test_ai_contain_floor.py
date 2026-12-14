@@ -437,7 +437,7 @@ def test_a_protected_place_inside_a_granted_one_is_refused_on_the_channel(helper
 CANARIES = {
     "outside": ["truncate a file outside the view", "make a file outside the view"],
     "inside-ro": ["change a place that must stay unchanged"],
-    "signal": ["signal the process that started the helper"],
+    "signal": ["signal a process of the user's outside the domain"],
     "net-off": ["bind a TCP socket", "bind a UDP socket", "make an SCTP socket", "make an ICMP ping socket",
                 "make a VSOCK socket"],
     "host-ipc": ["connect to an abstract unix socket", "connect to a unix socket by its file name",
@@ -517,7 +517,7 @@ def test_mutation_the_judge_that_misses_nothing_turns_the_refusal_rows_red(tmp_p
 
 
 def test_mutation_no_subreaper_turns_the_outliving_process_row_red(tmp_path):
-    mutant = build_mutant(tmp_path, [("xwpe-contain.c", " if (end_all)\n  helper_end_everything();\n", "")])
+    mutant = build_mutant(tmp_path, [("xwpe-contain.c", " if (helper_may_end_everything(step, &held))\n  helper_end_everything();\n", "")])
     place, options = step_view(tmp_path)
     need_floor_kernel(mutant)
     pidfile = tmp_path / "daemon.pid"
@@ -570,9 +570,9 @@ def test_mutation_no_unix_filter_below_version_9_is_caught_by_the_path_socket_ca
 
 
 def test_mutation_a_dropped_canary_is_seen_in_the_listing(tmp_path):
-    mutant = build_mutant(tmp_path, [("we_contain_lock.c", ' { WPE_HOLD_SIGNAL, "signal the process that started the helper", lock_try_signal, EPERM, EPERM, { 0 } },\n', "")])
+    mutant = build_mutant(tmp_path, [("we_contain_lock.c", ' { WPE_HOLD_SIGNAL, "signal a process of the user\'s outside the domain", lock_try_signal, EPERM, EPERM, { 0 } },\n', "")])
     lines = canary_lines(mutant)
-    assert "signal the process that started the helper" not in lines, lines
+    assert "signal a process of the user's outside the domain" not in lines, lines
 
 
 def test_mutation_a_device_folder_grant_is_caught_by_the_canaries(helper, tmp_path):

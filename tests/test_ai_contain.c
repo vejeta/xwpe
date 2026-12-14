@@ -1520,6 +1520,35 @@ static void test_a_workspace_no_system_could_open_refuses_the_start(void)
 	clear_settings();
 }
 
+/* @scenario SC-ai-contain-end-all-witness */
+static void test_a_refusal_that_the_credentials_gave_is_not_taken_for_the_scope(void)
+{
+	chk_true("a witness signalled before and refused after shows the scope", wpe_contain_witness_proved(0, EPERM));
+	chk_true("a target refused before as well (root's or another user's) shows nothing",
+	         !wpe_contain_witness_proved(EPERM, EPERM));
+	chk_true("a signal that got through shows no scope", !wpe_contain_witness_proved(0, 0));
+	chk_true("a witness that is gone shows no scope", !wpe_contain_witness_proved(0, ESRCH));
+	chk_true("a witness that was never made shows no scope", !wpe_contain_witness_proved(ESRCH, EPERM));
+}
+
+/* @scenario SC-ai-contain-end-all-gate */
+static void test_the_end_of_everything_needs_the_witness_the_holds_and_a_living_parent(void)
+{
+	const unsigned both = WPE_HOLD_SIGNAL | WPE_HOLD_LIFETIME;
+	const int parent = 4242;
+
+	chk_true("all four conditions allow it", wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, parent));
+	chk_true("a parent that is the first process does not",
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, WPE_CONTAIN_INIT_PID));
+	chk_true("no parent at all does not", !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, 0));
+	chk_true("no witness does not", !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 0, parent));
+	chk_true("no signal hold does not",
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, WPE_HOLD_LIFETIME, 1, parent));
+	chk_true("no lifetime hold does not",
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, WPE_HOLD_SIGNAL, 1, parent));
+	chk_true("the namespaces step never does", !wpe_contain_end_all_allowed(WPE_STEP_NAMESPACES, both, 1, parent));
+}
+
 /* @scenario SC-ai-contain-16 */
 static void test_a_lower_inherited_hard_limit_is_kept_not_raised(void)
 {
@@ -5652,6 +5681,8 @@ int main(int argc, char **argv)
 	test_a_program_the_helper_cannot_execute_is_told_as_not_run_with_its_errno();
 	test_an_overlay_whose_options_fill_the_page_is_not_made();
 	test_a_long_line_of_the_sandbox_keeps_its_start_and_its_last_words();
+	test_a_refusal_that_the_credentials_gave_is_not_taken_for_the_scope();
+	test_the_end_of_everything_needs_the_witness_the_holds_and_a_living_parent();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

@@ -28,6 +28,7 @@
 #ifndef WE_CONTAIN_PROTO_H
 #define WE_CONTAIN_PROTO_H
 
+#include <errno.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -215,6 +216,51 @@ static inline unsigned wpe_contain_floor(int step)
  if (step < 0 || step >= WPE_STEP_COUNT)
   return ~0u;
  return floor_of[step];
+}
+
+/** The first process of a process namespace, and of a machine: nothing of the user's is its child's sibling. */
+#define WPE_CONTAIN_INIT_PID 1
+
+/**
+ * wpe_contain_witness_proved - Did a witness show that the signal scope is on?
+ * @control: what kill(witness, 0) gave before the restrictions went on (0 or
+ * an errno); @after: what it gave once they were on.
+ * Return: 1 only when the witness could be signalled before and was refused
+ * with EPERM after.
+ *
+ * The witness is a process of the same user that stays outside the helper's
+ * domain.  Only the signal scope of Landlock can refuse the helper a signal to
+ * it, so the refusal proves the scope.  An EPERM that was already there before
+ * (the target belonged to root or to another user) proves nothing and is not
+ * taken for it: that mistake is what let a "signal held" be measured against
+ * a parent that was root's.
+ */
+static inline int wpe_contain_witness_proved(int control, int after)
+{
+ return control == 0 && after == EPERM;
+}
+
+/**
+ * wpe_contain_end_all_allowed - May the helper end every process it can signal?
+ * @step: the step; @held: the holds this very helper proved on itself;
+ * @witnessed: the witness proof of wpe_contain_witness_proved, made by this
+ * helper on itself; @ppid: its parent's number now.
+ * Return: 1 only for the step without namespaces, with the signal scope shown
+ * by the witness, the lifetime hold, and a parent that is not the first
+ * process.
+ *
+ * What it protects the user from: kill(-1) reaches every process the sender
+ * may signal, and without the scope that is all of the user's programs, the
+ * desktop included.  A helper whose parent has gone (it is adopted by the
+ * first process) has lost the editor that would show the command's end to the
+ * user, so it ends its command's group only and leaves the rest of the
+ * processes alone.
+ */
+static inline int wpe_contain_end_all_allowed(int step, unsigned held, int witnessed, int ppid)
+{
+ const unsigned need = WPE_HOLD_SIGNAL | WPE_HOLD_LIFETIME;
+
+ return step == WPE_STEP_NOBWRAP && (held & need) == need && witnessed && ppid > WPE_CONTAIN_INIT_PID;
 }
 
 static const struct { unsigned bit; const char *name; } wpe_contain_hold_names[] = {
