@@ -218,6 +218,17 @@ def _host_env(mock, trace):
             "XWPE_AI_HOST_CMD": "python3 %s" % mock, "XWPE_AI_TRACE": str(trace)}
 
 
+def _engine_home(tmp_path, lines):
+    """A HOME of its own, beside the workspace, holding the configuration.  The
+    hosted engine may write in its home (and in the workspace, which is the
+    editor's to watch), so a side-channel file the engine writes goes here:
+    the workspace's checkpoint never lists it and nothing outside the places the
+    engine may write is needed.  Returns the folder."""
+    home = tmp_path.parent / (tmp_path.name + ".home")
+    _seed_xwperc(home, lines)
+    return home
+
+
 # @scenario SC-ai-agent-53b
 def test_host_esc_interrupts_turn_and_session_continues(tmp_path):
     mock = tmp_path / "mock_interrupt.py"
@@ -258,12 +269,14 @@ def test_host_esc_interrupts_turn_and_session_continues(tmp_path):
 # @scenario SC-ai-agent-53b
 def test_host_esc_ignored_ends_session_at_tool_timeout(tmp_path):
     mock = tmp_path / "mock_ignore.py"
-    ignored = tmp_path.parent / (tmp_path.name + ".ignored.txt")   # beside, not inside
+    home = _engine_home(tmp_path, ["AIToolTimeout : %d" % TOOL_TIMEOUT_S])
+    ignored = home / "ignored.txt"                                 # in the engine's home, not the workspace
     mock.write_text(MOCK_IGNORE % {"record": str(ignored)})
     trace = tmp_path / "h.trace"
-    _seed_xwperc(tmp_path, ["AIToolTimeout : %d" % TOOL_TIMEOUT_S])
+    env = _host_env(mock, trace)
+    env["HOME"] = str(home)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
-                    env_extra=_host_env(mock, trace), filename="t.c") as s:
+                    env_extra=env, filename="t.c") as s:
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("think for a while"); s.key("\r", delay=0.8)
@@ -320,11 +333,12 @@ MOCK_ASK_AFTER_INTERRUPT = textwrap.dedent('''\
 # @scenario SC-ai-agent-53b
 def test_host_deadline_under_permission_modal_waits_for_the_answer(tmp_path):
     mock = tmp_path / "mock_modal.py"
-    record = tmp_path.parent / (tmp_path.name + ".modal.txt")      # beside, not inside
+    home = _engine_home(tmp_path, ["AIToolTimeout : %d" % TOOL_TIMEOUT_S])
+    record = home / "modal.txt"                                    # in the engine's home, not the workspace
     mock.write_text(MOCK_ASK_AFTER_INTERRUPT % {"record": str(record)})
     trace = tmp_path / "h.trace"
-    _seed_xwperc(tmp_path, ["AIToolTimeout : %d" % TOOL_TIMEOUT_S])
     env = _host_env(mock, trace)
+    env["HOME"] = str(home)
     env["XWPE_AI_POLICY"] = "edits"
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env, filename="t.c") as s:
