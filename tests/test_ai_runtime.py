@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 import gui_owner
+import procinfo
 from gui_owner import trace_line
 from build_config import requires
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
@@ -165,23 +166,10 @@ def openai_env(endpoint, **extra):
 
 
 def inet_sockets(pid):
-    """TCP/UDP sockets the process holds: its socket fds matched by inode
-    against /proc/<pid>/net/{tcp,tcp6,udp,udp6} (unix sockets do not count)."""
-    inodes = set()
-    for fd in os.listdir("/proc/%d/fd" % pid):
-        try:
-            link = os.readlink("/proc/%d/fd/%s" % (pid, fd))
-        except OSError:
-            continue
-        if link.startswith("socket:["):
-            inodes.add(link[len("socket:["):-1])
-    found = []
-    for table in ("tcp", "tcp6", "udp", "udp6"):
-        with open("/proc/%d/net/%s" % (pid, table)) as fh:
-            for line in fh.readlines()[1:]:
-                fields = line.split()
-                if fields[9] in inodes:
-                    found.append((table, fields[1], fields[2]))
+    """TCP/UDP sockets the process holds (unix sockets do not count), asked
+    of the process-information owner: /proc on Linux, lsof -i elsewhere."""
+    found = procinfo.inet_sockets(pid)
+    assert found is not None, "process %d is gone: no sockets to list" % pid
     return found
 
 
@@ -1162,15 +1150,9 @@ def test_a_down_typed_while_the_models_list_moves_the_picker_when_they_come(tmp_
 
 
 def editor_children(pid):
-    """The pids whose parent is the editor (its own threads' children lists)."""
-    kids = set()
-    for tid in os.listdir("/proc/%d/task" % pid):
-        try:
-            with open("/proc/%d/task/%s/children" % (pid, tid)) as fh:
-                kids.update(int(k) for k in fh.read().split())
-        except OSError:
-            pass
-    return kids
+    """The pids the editor has started and that have not ended: its children
+    and theirs, from the process-information owner's table."""
+    return set(procinfo.descendants(pid))
 
 
 # @scenario SC-ai-runtime-21

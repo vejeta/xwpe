@@ -1123,6 +1123,121 @@ def open_descriptors(pid):
     return None
 
 
+class Unanswerable(RuntimeError):
+    """This system has no tool that answers a question about another
+    process.  A row that does not catch it fails with the system's name in
+    the message: a host that cannot say is a defect of its setup, and a skip
+    would hide it."""
+
+
+LSOF_NAME_FIELD = "n"       # lsof -F n: the file's name, or "local->remote"
+LSOF_PROTOCOL_FIELD = "P"   # lsof -F P: TCP or UDP
+
+
+def _lsof_lines(pid, *options):
+    """The field lines of `lsof -nP -p pid options`, [] when pid holds
+    nothing of the kind.  Raises Unanswerable where lsof is not installed."""
+    argv = ["lsof", "-nP", "-p", str(pid)] + list(options)
+    out = _tool_output(argv)
+    if out is None:
+        raise Unanswerable("%s: this system (%s) has no lsof to ask which "
+                           "files and sockets pid %d holds"
+                           % (" ".join(argv), sys.platform, pid))
+    return out.splitlines()
+
+
+def _proc_descriptor_targets(pid):
+    """What each descriptor of pid points at, read from /proc, or None once
+    the process is gone."""
+    folder = os.path.join(PROC_ROOT, str(pid), "fd")
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return None
+    targets = []
+    for name in names:
+        try:
+            targets.append(os.readlink(os.path.join(folder, name)))
+        except OSError:
+            continue                  # a descriptor that closed while listing
+    return targets
+
+
+def _lsof_descriptor_targets(pid):
+    """The names of the files behind the numbered descriptors of pid, from
+    lsof(8): an "f" line starts a descriptor, the "n" line after it names it.
+    The working folder, the program and the mapped files have no number and
+    are left out."""
+    targets = []
+    numbered = False
+    for line in _lsof_lines(pid, "-F", LSOF_NUMBER_FIELD + LSOF_NAME_FIELD):
+        if line.startswith(LSOF_NUMBER_FIELD):
+            numbered = line[1:].isdigit()
+        elif line.startswith(LSOF_NAME_FIELD) and numbered:
+            targets.append(line[1:])
+    return targets
+
+
+def descriptor_targets(pid):
+    """What the descriptors pid holds open point at (a path, "pipe:[N]",
+    "socket:[N]"), or None once pid is gone.
+
+    A test that shows the editor keeps a folder open (so nobody can remove it
+    and make it again with the same inode number) looks for the folder's path
+    among them.  Linux answers from /proc; elsewhere lsof(8), which names a
+    descriptor of a folder by its path."""
+    if has_procfs():
+        return _proc_descriptor_targets(pid)
+    return _lsof_descriptor_targets(pid)
+
+
+def _proc_inet_sockets(pid):
+    """(table, local, remote) of the TCP and UDP sockets pid holds, read from
+    /proc: its socket descriptors matched by inode against the net tables.
+    None once pid is gone."""
+    targets = _proc_descriptor_targets(pid)
+    if targets is None:
+        return None
+    inodes = {t[len("socket:["):-1] for t in targets if t.startswith("socket:[")}
+    found = []
+    for table in ("tcp", "tcp6", "udp", "udp6"):
+        with open(os.path.join(PROC_ROOT, str(pid), "net", table)) as fh:
+            for line in fh.readlines()[1:]:
+                fields = line.split()
+                if fields[9] in inodes:
+                    found.append((table, fields[1], fields[2]))
+    return found
+
+
+def _lsof_inet_sockets(pid):
+    """(protocol, local, remote) of the TCP and UDP sockets pid holds, from
+    `lsof -i`: a "P" line names the protocol, the "n" line after it
+    "local->remote" (or only "local" for a listener).  Unix sockets are not
+    selected by -i."""
+    found = []
+    protocol = ""
+    for line in _lsof_lines(pid, "-a", "-i", "-F",
+                            LSOF_PROTOCOL_FIELD + LSOF_NAME_FIELD):
+        if line.startswith(LSOF_PROTOCOL_FIELD):
+            protocol = line[1:]
+        elif line.startswith(LSOF_NAME_FIELD):
+            local, _, remote = line[1:].partition("->")
+            found.append((protocol, local, remote))
+    return found
+
+
+def inet_sockets(pid):
+    """The TCP and UDP sockets pid holds, as a list (empty when it holds
+    none; unix sockets do not count), or None once pid is gone.
+
+    A test that shows the editor opened no network socket while the
+    assistant is off, or that a request in flight holds one, asks it.  Linux
+    answers from /proc; elsewhere lsof -i."""
+    if has_procfs():
+        return _proc_inet_sockets(pid)
+    return _lsof_inet_sockets(pid)
+
+
 def cpu_seconds(pid):
     """User plus system CPU time of pid in seconds, or None once it is gone
     or this system cannot say.
@@ -1238,6 +1353,28 @@ def self_memory_file():
     instead of spinning."""
     path = os.path.join(PROC_ROOT, "self", "mem")
     return path if has_procfs() and os.path.exists(path) else None
+
+
+# What a stub says about its own descriptors.  A stand-in program the row
+# wrote asks itself, with POSIX calls, so the same words come out on every
+# system and nothing reads /proc: "pipe:[N]", "socket:[N]", the path of
+# /dev/null or of a terminal, "file:[N]", or "ERR ..." for a closed one.  The
+# text defines kind(fd) after `import os, stat, sys`, holds no single quote
+# and no percent sign, so it goes between single quotes of a shell script
+# (python3 -c '...') and through a %-format of the script around it.
+DESCRIPTOR_KIND_PY = (
+    'import os, stat, sys\n'
+    'def kind(fd):\n'
+    '    try: st = os.fstat(fd)\n'
+    '    except OSError as e: return "ERR " + str(e)\n'
+    '    if stat.S_ISFIFO(st.st_mode): return "pipe:[" + str(st.st_ino) + "]"\n'
+    '    if stat.S_ISSOCK(st.st_mode): return "socket:[" + str(st.st_ino) + "]"\n'
+    '    if stat.S_ISCHR(st.st_mode):\n'
+    '        if st.st_rdev == os.stat(os.devnull).st_rdev: return os.devnull\n'
+    '        try: return os.ttyname(fd)\n'
+    '        except OSError: return "chr:" + str(st.st_rdev)\n'
+    '    return "file:[" + str(st.st_ino) + "]"\n'
+)
 
 
 # ------------------------------------------------------------ the pty name

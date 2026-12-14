@@ -22,6 +22,7 @@ import shutil
 import time
 
 import pytest
+import procinfo
 from host_tools import needs
 import deep_folder
 from wpe_driver import (ALT, COMPILER_LINE_TAIL, WpeSession, cols_for,
@@ -638,7 +639,8 @@ DEFAULT_BODY = ('while [ $# -gt 0 ]; do\n'
                 '  if [ "$1" = -o ]; then : > "$2"; fi\n'
                 '  shift\n'
                 'done\n')
-FAILING_BODY = ('readlink /proc/self/fd/2 > "@TMP@/fd2.log"\n'
+FAILING_BODY = ("python3 -c '" + procinfo.DESCRIPTOR_KIND_PY +
+                'print(kind(2))\' > "@TMP@/fd2.log"\n'
                 'echo "error: planted" >&2\n'
                 'exit 1\n')
 FLOODING_BODY = ('i=0\n'

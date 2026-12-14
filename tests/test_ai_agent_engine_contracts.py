@@ -25,6 +25,7 @@ import os
 import textwrap
 import time
 
+import procinfo
 from build_config import requires
 from wpe_driver import (WpeSession, ALT, pane_text_with_history,
                         wait_screen, wait_until)
@@ -40,14 +41,24 @@ TURN_POLL_S = 20
 WIDE_COLS = 160
 WIDE_ROWS = 30
 
+# A stub's own process facts, written by python3 for the shell that runs it:
+# the shell's pid, its session (getsid), its parent and the kind of its three
+# descriptors, which the python child inherits.  ps(1) names its session
+# column differently on every system, and /proc exists on one.
 PROCFACTS = (
-    'echo "pid=$$ sid=$(ps -o sid= -p $$ | tr -d \' \') ppid=$PPID" >> "%(out)s"\n'
-    'for fd in 0 1 2; do echo "fd$fd=$(readlink /proc/$$/fd/$fd)" >> "%(out)s"; done\n'
-    'echo "tty=$(tty 2>&1)" >> "%(out)s"\n'
-    'echo "argv=$*" >> "%(out)s"\n'
+    "python3 -c '" + procinfo.DESCRIPTOR_KIND_PY +
+    'out, pid, ppid = sys.argv[1:4]\n'
+    'try: tty = os.ttyname(0)\n'
+    'except OSError: tty = "not a tty"\n'
+    'fh = open(out, "a")\n'
+    'fh.write("pid=" + pid + " sid=" + str(os.getsid(int(pid))) + " ppid=" + ppid + "\\n")\n'
+    'for fd in (0, 1, 2): fh.write("fd" + str(fd) + "=" + kind(fd) + "\\n")\n'
+    'fh.write("tty=" + tty + "\\n")\n'
+    'fh.write("argv=" + " ".join(sys.argv[4:]) + "\\n")\n'
+    "' \"%(out)s\" $$ $PPID \"$@\"\n"
 )
 
-HOST_MOCK = textwrap.dedent('''\
+HOST_MOCK = procinfo.DESCRIPTOR_KIND_PY +textwrap.dedent('''\
     import sys, json, os
     facts = os.environ.get("XWPE_STUB_HOST_FACTS")
     if facts:
@@ -59,8 +70,7 @@ HOST_MOCK = textwrap.dedent('''\
             except OSError:
                 fh.write("ctty=none\\n")
             for fd in (0, 1, 2):
-                try: fh.write("fd%d=%s\\n" % (fd, os.readlink("/proc/self/fd/%d" % fd)))
-                except OSError as e: fh.write("fd%d=ERR %s\\n" % (fd, e))
+                fh.write("fd%d=%s\\n" % (fd, kind(fd)))
             fh.write("argv=%s\\n" % " ".join(sys.argv[1:]))
     def emit(o):
         sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()

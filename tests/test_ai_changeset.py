@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import pytest
+import procinfo
 from build_config import requires
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_text_with_history, \
@@ -470,15 +471,11 @@ def test_ai_checkpoint_without_a_before_image_offers_no_revert(tmp_path):
 
 def _holds_folder_open(s, folder):
     """Does the editor the session started have a descriptor on `folder`?
-    Read from the editor's own /proc entry: the session started it."""
-    fds = "/proc/%d/fd" % s.proc.pid
-    for name in os.listdir(fds):
-        try:
-            if os.readlink(os.path.join(fds, name)) == str(folder):
-                return True
-        except OSError:
-            continue                  # a descriptor that closed while listing
-    return False
+    Asked of the process-information owner about the editor the session
+    started: /proc on Linux, lsof elsewhere."""
+    targets = procinfo.descriptor_targets(s.proc.pid)
+    assert targets is not None, "the editor is gone: no descriptors to list"
+    return str(folder) in targets
 
 
 # @scenario SC-name-identity-29
