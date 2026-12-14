@@ -1,0 +1,182 @@
+"""The helper ends every process of its domain only when it can prove it is safe to.
+
+At the end of a command in the step without namespaces the helper sends
+SIGKILL to every process it may signal (kill(-1)), so that a command that
+started its own session does not outlive it.  That is safe only while
+Landlock's signal scope keeps the user's other programs out of its reach, and
+only for a helper that still has its editor.  A helper whose parent is gone is
+adopted by the first process, which is root's on a real machine: it must end
+its command's group only, and leave every other process alone.
+
+Every row that can reach that call runs inside a fresh user and process
+namespace (`unshare -Urp --fork --mount-proc`): there kill(-1) can reach only
+the namespace.  The row's own process list is the namespace's, and a sibling
+sleeper that the row starts, outside the helper's tree and of the same user, is
+the thing that must still be alive at the end.  This file is its own inner
+program too: the row runs `python3 test_ai_contain_end_all.py inner ...` in
+the namespace and reads what it printed.  Nothing here ever starts the helper
+on the host.
+"""
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+PYTHON = shutil.which("python3") or "/usr/bin/python3"
+SYSTEM_VIEW = ["/usr", "/etc", "/lib", "/lib64", "/bin", "/sbin"]
+NAMESPACE = ["unshare", "-Urp", "--fork", "--mount-proc"]
+RUN_TIMEOUT_S = 90
+LEFTOVER_S = 60                       # a leftover daemon ends by itself soon after the row
+LANDLOCK_SCOPE_ABI = 6
+
+# What the sandboxed command does: wait for the inner program's go, leave a
+# daemon of its own session that has written its number, and end.
+COMMAND = (
+    "import os, signal, sys\n"
+    "work = sys.argv[1]\n"
+    "open(work + '/go').read()\n"
+    "r, w = os.pipe()\n"
+    "if os.fork() == 0:\n"
+    "    os.setsid()\n"
+    "    with open(work + '/daemon.pid', 'w') as f:\n"
+    "        f.write(str(os.getpid()))\n"
+    "    os.write(w, b'1')\n"
+    "    signal.alarm(%d)\n"
+    "    signal.pause()\n"
+    "else:\n"
+    "    os.read(r, 1)\n" % LEFTOVER_S)
+
+
+def helper_path():
+    """The built helper, or None."""
+    built = os.environ.get("XWPE_CONTAIN_BIN") or os.path.join(ROOT, "xwpe-contain")
+    return built if os.access(built, os.X_OK) else None
+
+
+def inner_options(work):
+    """The helper's options: the system read-only, the work folder read-write, the floor of the step."""
+    options = ["--stage2", "--step", "no-bwrap", "--fs", "--net-off"]
+    for path in SYSTEM_VIEW:
+        if os.path.exists(path):
+            options += ["--ro", path]
+    return options + ["--rw", work, "--", PYTHON, "-I", os.path.join(work, "cmd.py"), work]
+
+
+def start_helper(helper, work, orphan):
+    """Start the helper through a middle process; return (helper pid, middle pid or 0).
+
+    The middle process ends at once in the orphan mode, so the helper's parent is
+    gone before the command is allowed to go.
+    """
+    channel, theirs = socket.socketpair()
+    reader, writer = os.pipe()
+    middle = os.fork()
+    if middle == 0:
+        pid = os.fork()
+        if pid == 0:
+            os.dup2(theirs.fileno(), 0)
+            os.execv(helper, [helper] + inner_options(work))
+        os.write(writer, str(pid).encode())
+        if orphan:
+            os._exit(0)
+        os.waitpid(pid, 0)
+        os._exit(0)
+    pid = int(os.read(reader, 32))
+    theirs.close()
+    return pid, middle, channel
+
+
+def is_alive(pid):
+    """Is @pid a process that has not ended (a zombie of a reaped-by-nobody child counts as ended)?"""
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def inner(helper, mode, work):
+    """In the namespace: run one start and print what is still alive."""
+    orphan = mode == "orphan"
+    sleeper = subprocess.Popen(["sleep", "120"])
+    helper_pid, middle, channel = start_helper(helper, work, orphan)
+    if orphan:
+        os.waitpid(middle, 0)                      # the helper's parent is gone now
+    with open(os.path.join(work, "go"), "w") as go:
+        go.write("go")
+    if orphan:
+        os.waitpid(helper_pid, 0)                  # the namespace's first process adopted it
+    else:
+        os.waitpid(middle, 0)
+    with open(os.path.join(work, "daemon.pid")) as f:
+        daemon = int(f.read())
+    print("sleeper=%s" % ("alive" if is_alive(sleeper.pid) else "dead"))
+    print("daemon=%s" % ("alive" if is_alive(daemon) else "dead"))
+    for pid in (daemon, sleeper.pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    channel.close()
+    sleeper.wait()
+
+
+def namespaces_work():
+    """Can this test make a user and process namespace?"""
+    if shutil.which("unshare") is None:
+        return False
+    done = subprocess.run(NAMESPACE + ["true"], capture_output=True, timeout=30)
+    return done.returncode == 0
+
+
+def run_in_namespace(tmp_path, mode):
+    """Run the inner program in a fresh namespace; return its two answers as a dict."""
+    import pytest
+
+    helper = helper_path()
+    if helper is None:
+        pytest.skip("xwpe-contain is not built (configure --enable-ai)")
+    if sys.platform != "linux" or not namespaces_work():
+        pytest.skip("a user and process namespace is needed: kill(-1) must never run on the host")
+    probe = subprocess.run([helper, "--probe"], capture_output=True, text=True, timeout=30).stdout
+    abi = [int(w.split("=")[1]) for w in probe.split() if w.startswith("landlock=")]
+    if not abi or abi[0] < LANDLOCK_SCOPE_ABI:
+        pytest.skip("Landlock ABI %d needed" % LANDLOCK_SCOPE_ABI)
+    work = tmp_path / "work"
+    work.mkdir()
+    os.mkfifo(str(work / "go"))
+    (work / "cmd.py").write_text(COMMAND)
+    done = subprocess.run(NAMESPACE + [PYTHON, "-I", os.path.abspath(__file__), "inner", helper, mode, str(work)],
+                          capture_output=True, text=True, timeout=RUN_TIMEOUT_S)
+    answers = dict(l.split("=", 1) for l in done.stdout.split() if "=" in l)
+    assert "daemon" in answers, "the inner program did not finish:\n%s\n%s" % (done.stdout, done.stderr)
+    return answers
+
+
+# @scenario SC-ai-contain-end-all-orphan
+def test_a_helper_whose_parent_is_gone_ends_no_process_but_its_commands_group(tmp_path):
+    """The helper is adopted by the first process before its command ends: no kill(-1).
+
+    The sibling sleeper of the same user must be alive, and so is the command's
+    leftover daemon, which only the end of everything would have ended.
+    """
+    answers = run_in_namespace(tmp_path, "orphan")
+    assert answers["sleeper"] == "alive", answers
+    assert answers["daemon"] == "alive", \
+        "an orphaned helper still sent the end to every process it could reach: %s" % answers
+
+
+# @scenario SC-ai-contain-end-all-parent
+def test_a_helper_with_its_parent_ends_what_its_command_left(tmp_path):
+    """The usual start: the leftover daemon ends with the command, the sibling sleeper does not."""
+    answers = run_in_namespace(tmp_path, "parent")
+    assert answers["sleeper"] == "alive", answers
+    assert answers["daemon"] == "dead", answers
+
+
+if __name__ == "__main__" and len(sys.argv) == 5 and sys.argv[1] == "inner":
+    inner(sys.argv[2], sys.argv[3], sys.argv[4])
