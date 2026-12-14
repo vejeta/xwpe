@@ -38,6 +38,7 @@ import sys
 
 import pytest
 
+import host_tools
 import wpe_driver
 from wpe_driver import WpeSession
 
@@ -199,8 +200,11 @@ def test_a_terminal_wider_than_the_ceiling_starts_on_the_ceiling(tmp_path):
 def _limited_binary(workdir):
     """A launcher that runs the editor under an address-space limit: the
     plain binary needs the limit from its first instruction, and the row's
-    own process must not be limited."""
-    path = os.path.join(workdir, "limited-wpe")
+    own process must not be limited.  `ulimit -v` does nothing on a system
+    that does not enforce an address-space limit, and the row would then keep
+    its 3000 x 3000 grid: it skips by the host fact, naming it."""
+    host_tools.require("fact:address-space-limit")
+    path =os.path.join(workdir, "limited-wpe")
     with open(path, "w") as fh:
         fh.write("#!/bin/sh\nulimit -v %d\nexec \"$XWPE_REAL_BIN\" \"$@\"\n"
                  % (START_ADDRESS_SPACE // 1024))

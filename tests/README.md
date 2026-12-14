@@ -109,7 +109,8 @@ usable.
 `needs()` also declares a fact of the host that is not a program:
 `needs("git", "fact:namespaces")`.  The facts a row may declare are the keys of
 `host_tools.DECLARABLE` (`namespaces`: the editor's bubblewrap starts here;
-`open-network`: pasta and ip are installed; `plain-userns`; `stub-host`).  The
+`open-network`: pasta and ip are installed; `plain-userns`; `address-space-limit`: a limit set with setrlimit(RLIMIT_AS) is
+enforced, measured by mapping past it; `stub-host`).  The
 skip reads `fact:namespaces: this host gives no namespaces: <why>`, a job
 switches a fact off with `XWPE_TEST_TOOLS_OFF=fact:namespaces`, and
 `python3 tests/host_tools.py --facts` prints every fact of the machine.  A row

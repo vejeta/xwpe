@@ -63,7 +63,9 @@ def short_dir():
 def address_space_limit(nbytes):
     """The editor started inside this block cannot map more than nbytes.  The
     limit is on this process only while the block runs; the editor keeps the
-    one it started with."""
+    one it started with.  A system that does not enforce the limit (or will
+    not let a process set it) skips the row by the host fact, naming it."""
+    require("fact:address-space-limit")
     soft, hard = resource.getrlimit(resource.RLIMIT_AS)
     resource.setrlimit(resource.RLIMIT_AS, (nbytes, hard))
     try:

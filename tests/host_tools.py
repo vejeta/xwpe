@@ -526,6 +526,53 @@ def _ask_landlock_abi():
     return found.group(0) if found else UNKNOWN_FORMAT % "unexpected output"
 
 
+# The probe of the address-space fact: a program that sets the soft limit the
+# way a row does (the hard one kept), then asks for more memory than the limit
+# leaves.  It first maps the same size with no limit, so a machine that refuses
+# the map for another reason answers "unknown", not "no".
+ADDRESS_SPACE_LIMIT_BYTES = 1 << 30
+ADDRESS_SPACE_TRY_BYTES = 2 << 30
+ADDRESS_SPACE_PROBE = (
+    "import mmap, resource, sys\n"
+    "limit, want = int(sys.argv[1]), int(sys.argv[2])\n"
+    "try:\n"
+    "    mmap.mmap(-1, want).close()\n"
+    "except (OSError, ValueError, OverflowError):\n"
+    "    print('control'); sys.exit(0)\n"
+    "soft, hard = resource.getrlimit(resource.RLIMIT_AS)\n"
+    "try:\n"
+    "    resource.setrlimit(resource.RLIMIT_AS, (limit, hard))\n"
+    "except (OSError, ValueError):\n"
+    "    print('refused'); sys.exit(0)\n"
+    "try:\n"
+    "    mmap.mmap(-1, want).close()\n"
+    "except (OSError, ValueError, OverflowError, MemoryError):\n"
+    "    print('enforced'); sys.exit(0)\n"
+    "print('ignored')\n"
+)
+ADDRESS_SPACE_ANSWERS = {
+    "enforced": YES,
+    "refused": "no (the limit cannot be set here)",
+    "ignored": "no (the limit is set and a bigger map still succeeds)",
+    "control": "unknown (the control map failed with no limit)",
+}
+
+
+def _ask_address_space_limit():
+    """`yes` when RLIMIT_AS is enforced: a process that sets it can no longer
+    map more than it, measured by trying, never read off the system's name."""
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", ADDRESS_SPACE_PROBE,
+             str(ADDRESS_SPACE_LIMIT_BYTES), str(ADDRESS_SPACE_TRY_BYTES)],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, timeout=FACT_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError):
+        return UNKNOWN_FORMAT % "the probe did not run"
+    word = done.stdout.decode("utf-8", "replace").strip()
+    return ADDRESS_SPACE_ANSWERS.get(word, UNKNOWN_FORMAT % "the probe said nothing")
+
+
 def _ask_plain_userns():
     """`yes` or `no`: `unshare -Ur true`, which a runner may refuse while bubblewrap works."""
     unshare = shutil.which("unshare")
@@ -772,6 +819,7 @@ FACTS = collections.OrderedDict([
     ("open-network", Fact(_ask_open_network, "pasta and ip are installed for a network-open sandbox")),
     ("landlock-abi", Fact(_ask_landlock_abi, "the Landlock level the built helper measures")),
     ("plain-userns", Fact(_ask_plain_userns, "an unprivileged `unshare -Ur` runs")),
+    ("address-space-limit", Fact(_ask_address_space_limit, "this system enforces an address-space limit (RLIMIT_AS)")),
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
     ("resolver", Fact(_ask_resolver, "the shape of the resolver file")),
@@ -787,6 +835,7 @@ DECLARABLE = {
     "namespaces": "this host gives no namespaces: %s",
     "open-network": "this host gives no open network: %s",
     "plain-userns": "this host refuses a plain user namespace (unshare -Ur): %s",
+    "address-space-limit": "this system does not enforce an address-space limit: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
 }
 
