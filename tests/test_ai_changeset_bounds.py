@@ -15,6 +15,7 @@ import re
 import subprocess
 
 import pytest
+from build_config import requires
 from host_tools import needs
 from wpe_driver import (ALT, FRAME_HLINE_RUN, WPE_BIN, WpeSession, pane_rows,
                         pane_text_with_history, title_row, wait_box_keys,
@@ -25,17 +26,8 @@ from test_ai_changeset import (CHANGED_LINE, ORIG, TEN_CHANGED, TWENTY, U_ORIG,
                                _git_commit, _git_repo, _trace_text)
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AI changeset" in out
-    except Exception:
-        return False
-
-
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git"),
 ]
 

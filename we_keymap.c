@@ -714,9 +714,9 @@ static int wpe_csi_legacy_key(int intro, const char *tail, size_t n,
 #define WPE_CP_TEXT_FIRST       32
 #define WPE_CP_BACKSPACE        127
 #define WPE_CP_MAX              0x10ffff
-/* Alt with a capital letter, and Alt-Shift with a letter, is this plus the
-   letter's index: the window-switch codes (Alt-Shift-S is window 28). */
-#define WPE_ALT_SHIFT_FIRST     1024
+/* Alt with a capital letter, and Alt-Shift with a letter, is
+   WPE_ALT_SHIFT_FIRST (keys.h) plus the letter's index: the window-switch
+   codes (Alt-Shift-S is window 28). */
 #define WPE_LETTERS             26
 
 /**
@@ -956,7 +956,7 @@ int wpe_key_code_char(int cp, unsigned mods)
   return(wpe_key_code_ctrl(cp, mods));
  if (mods & WPE_MOD_ALT)
   return(wpe_key_code_alt(cp, mods));
- return(cp);
+ return(wpe_text_code(cp));
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1278,22 +1278,17 @@ int wpe_key_from_csi(int intro, const char *tail, size_t n, WpeBaseKey *base,
  return(wpe_key_from_csi_cp(intro, tail, n, base, mods, &codepoint));
 }
 
-int wpe_key_decode_csi(int intro, const char *tail, size_t n, int *is_text)
+int wpe_key_decode_csi(int intro, const char *tail, size_t n)
 {
  WpeBaseKey base;
  unsigned mods;
- int codepoint, code;
+ int codepoint;
 
- *is_text = 0;
  if (!wpe_key_from_csi_cp(intro, tail, n, &base, &mods, &codepoint))
   return(0);
  if (base != WPE_KEY_CHAR)
   return(wpe_key_code(base, mods));
- code = wpe_key_code_char(codepoint, mods);
- if (code != 0 && code == codepoint && codepoint >= WPE_CP_TEXT_FIRST &&
-     !(mods & (WPE_MOD_CTRL | WPE_MOD_ALT)))
-  *is_text = 1;
- return(code);
+ return(wpe_key_code_char(codepoint, mods));
 }
 
 /* ESC and the introducer come before a sequence's tail. */

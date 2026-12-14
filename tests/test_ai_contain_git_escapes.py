@@ -22,6 +22,10 @@ from host_tools import needs
 pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 IDENT = ["-c", "user.name=p", "-c", "user.email=p@x", "-c", "commit.gpgsign=false"]
+# The identity of the sandboxed git commits of these rows.  A runner whose hostname has no domain gives git no
+# address to guess, so a commit without one fails there ("Author identity unknown") and not on a desktop.
+GIT_IDENTITY_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 EDIT_TO_STOP = ("#!/usr/bin/env python3\nimport sys\np = sys.argv[1]\n"
                 "lines = open(p).read().split('\\n')\nlines[0] = lines[0].replace('pick', 'edit', 1)\n"
                 "open(p, 'w').write('\\n'.join(lines))\n")
@@ -61,6 +65,7 @@ def _run(tmp_path, ws, cmds, env_extra=None):
     """Run @cmds in @ws through the pane; (outputs, trace, ledger of what was held)."""
     state = tmp_path / "state"
     env = {"XDG_STATE_HOME": str(state)}
+    env.update(GIT_IDENTITY_ENV)
     env.update(env_extra or {})
     outs, trace, _ = run_commands(tmp_path, cmds, workspace=ws, env_extra=env)
     ledger = ""

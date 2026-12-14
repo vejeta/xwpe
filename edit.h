@@ -65,13 +65,6 @@ void wpe_file_looks_free(WpeFileLooks *looks);
 extern int MENOPT;
 #define MAXEDT 35
 
-/* Set by the active backend's getch when the value it just returned is a text
-   character it decoded (UTF-8 / a text keysym), cleared when it returned a key
-   code, mouse event or synthetic code.  Character insertion consults this for
-   codepoints >= 256, because xwpe's own key codes (the Alt-<letter> codes are
-   271..305, synthetics 2000..2006) share the numeric range of Unicode
-   codepoints and cannot be told apart from a typed character by value alone. */
-extern int e_input_was_char;
 #endif
 
 #define MAXLINES 10
@@ -895,6 +888,7 @@ void e_status_hold(const char *text);
 int e_status_room(void);
 int e_status_keep_until_free(const char *text);
 void e_status_say_when_free(const char *text);
+int e_status_holds(void);
 int e_status_drop_held(void);
 int e_status_drop_held_line(const char *text);
 void e_status_key_pressed(FENSTER *f);
@@ -983,14 +977,9 @@ void e_mouse_flush(void);
 /* The most bytes one key typed for a program becomes (the longest xterm
    sequence, "ESC [ 2 4 ; 5 ~", is seven). */
 #define E_PTY_KEY_BYTES_MAX 8
-/* Keys below this are control keys, not text for the program. */
-#define E_PTY_FIRST_TEXT_KEY 32
 /* Ctrl-A to Ctrl-Z are their control bytes. */
 #define E_PTY_CTRL_FIRST 1
 #define E_PTY_CTRL_LAST 26
-/* From here up a key is text only when the display said it was a typed
-   character (the editor's own key codes live in the same range). */
-#define E_PTY_TEXT_KEY_LIMIT 255
 int e_pty_key_bytes(int key, unsigned char *buf);
 void e_pty_send_key(int fd, int key);
 int e_d_pty_type(int key);
@@ -1245,6 +1234,7 @@ void e_err_save(void);
 int e_emergency_save_running(void);
 int wpe_end_requested(void);
 int wpe_end_wake_fd(void);
+void wpe_test_deaf_wait(void);
 void e_display_lost(const char *what, const char *why);
 void e_display_lost_unapplied(int keys);
 void e_display_lost_exit(void);
@@ -1363,8 +1353,8 @@ extern int (*e_u_type_ahead_drop)(int *pasted);
 /* The display's part of a waiting box that keeps what was typed before it
    (wpe_paint_keys_hold): let what the editor sent finish, and take the next
    thing typed, without waiting, as one of the WPE_TYPED_* kinds (we_paint.h);
-   for a key *key is its code, e_input_was_char and a click's e_mouse are as
-   the display's own reader leaves them.  Called only by the screen owner's
+   for a key *key is its code, and a click's e_mouse is as the display's own
+   reader leaves it.  Called only by the screen owner's
    desk entries (e_paint_settle_typed, e_paint_typed_take); every display
    assigns both. */
 extern void (*e_u_type_ahead_settle)(void);

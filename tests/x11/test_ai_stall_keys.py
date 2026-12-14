@@ -4,7 +4,7 @@ The terminal rows are in tests/test_ai_stall_keys.py; this is their twin for the
 module runs under the native Wayland backend through tests/wayland/test_ai_stall_keys.py.
 
 A graphical row cannot read the screen, so what the terminal rows read from the menu is read here from the
-editor's trace: "menu open n=N" says how many rows the Alt-G menu was opened with (10 without a notice, 11
+editor's trace: "menu open n=N" says how many rows the Alt-G menu was opened with (11 without a notice, 12
 while a notice stands: Keep waiting joins), and "agent wait keep=1 by=key" is what Alt-G W did.  The late
 first byte is the deterministic backend's own (XWPE_AI_MOCK_DELAY_MS), so no server is needed.
 
@@ -23,8 +23,8 @@ WAIT_S = 60
 NOTICE_S = 8                     # the notice time at scale 1; the editor is handed it scaled (the native Wayland
                                  # rig takes seconds to deliver a key, so the menu before it needs the room)
 LATE_MS = 24000                  # the first byte comes this late: after the key and the notice it brings back
-MENU_ROWS_QUIET = 10             # the Alt-G menu with no notice standing
-MENU_ROWS_NOTICE = 11            # ... and with Keep waiting among the rows
+MENU_ROWS_QUIET = 11             # the Alt-G menu with no notice standing (Containment info is one of its rows)
+MENU_ROWS_NOTICE = 12            # ... and with Keep waiting among the rows
 STATE_TAIL = 1500
 MENUS_AFTER_FIRST = 2            # the launch's own Alt-G is the first "menu open"; the row's Alt-G is the second
 
@@ -83,7 +83,7 @@ def _menu_rows(rig):
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_param()], indirect=True)
 def test_the_menu_gains_keep_waiting_while_a_notice_stands_and_alt_g_w_acts_under_x11(xwpe, request):
-    """Before the notice the menu has its ten rows; while the notice stands it has Keep waiting too; Alt-G W
+    """Before the notice the menu has its quiet rows; while the notice stands it has Keep waiting too; Alt-G W
     keeps waiting (the chat is not touched), and the next notice comes one notice time later."""
     rig = _rig_of(request)
     _launch(xwpe)

@@ -12,6 +12,7 @@ import os
 import subprocess
 
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, WPE_BIN, wait_screen
 
 SEED = "int main(void){return 0;}\n"
@@ -27,16 +28,7 @@ ABOVE_PANE_BYTES = 620
 HIDDEN_TAIL_BYTES = 802
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _command(size, seen, tail):

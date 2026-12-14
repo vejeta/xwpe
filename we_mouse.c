@@ -159,9 +159,7 @@ void e_mouse_flush(void)
  */
 static int e_window_key(ECNT *cn, int i)
 {
- if (cn->edt[i] < 10)
-  return(Alt1 - 1 + cn->edt[i]);
- return(1014 + cn->edt[i]);
+ return(wpe_window_switch_code(cn->edt[i]));
 }
 
 /**
@@ -521,7 +519,7 @@ int WpeMouseInFileDirList(int k, int sw, FENSTER * f)
     b->fw->ja = b->fw->srcha;
     e_pr_file_window(b->fw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
   }
-  return(cn->edt[i] < 10 ? Alt1 - 1 + cn->edt[i] : 1014 + cn->edt[i]);
+  return(e_window_key(cn, i));
 }
 
 
@@ -1199,8 +1197,7 @@ int e_lst_mouse(x, y, n, sw, max, nf)
       else if(e_mouse.y == y+n-1) nret= (nf >= max-1) ? nf : nf+1;
       else
       {  nret = (int) ((e_mouse.y-y-1)*d);
-	 if(e_gt_char(e_mouse.x, e_mouse.y) == MCA
-	    || wpe_chrome_hit_vthumb(e_mouse.x, e_mouse.y))
+	 if(e_gt_char(e_mouse.x, e_mouse.y) == MCA)
 	 {  nret = e_lst_thumb_drag(x, y, n, 0, max, d, nf);
 	 }
 	 else if(nf < nret)
@@ -1566,7 +1563,7 @@ int e_edt_mouse(int c, FENSTER *f)
   else if (e_mouse.x == f->e.x &&
     e_mouse.y > f->a.y+1 && e_mouse.y < f->e.y-1)
   {
-   if (wpe_chrome_hit_vthumb(e_mouse.x, e_mouse.y)
+   if (wpe_chrome_hit_vthumb_of(f, e_mouse.x, e_mouse.y)
        || e_gt_char(e_mouse.x, e_mouse.y) == MCA)
     e_scroll_drag_v(f);
    else
@@ -1584,7 +1581,7 @@ int e_edt_mouse(int c, FENSTER *f)
   else if (e_mouse.y == f->e.y &&
     e_mouse.x > f->a.x+19 && e_mouse.x < f->e.x-2)
   {
-   if (wpe_chrome_hit_hthumb(e_mouse.x, e_mouse.y)
+   if (wpe_chrome_hit_hthumb_of(f, e_mouse.x, e_mouse.y)
        || e_gt_char(e_mouse.x, e_mouse.y) == MCA)
     e_scroll_drag_h(f);
    else
@@ -1607,7 +1604,7 @@ int e_edt_mouse(int c, FENSTER *f)
     if (WpeIsProg())
      e_d_note_messages_focus_click(cn->f[i]);
 #endif
-    ret = cn->edt[i] < 10 ? Alt1-1+cn->edt[i] : 1014+cn->edt[i];
+    ret = e_window_key(cn, i);
     break;
    }
   }
@@ -1807,6 +1804,35 @@ void e_cur_mouse(f)
    e_selection_follow(b, s, f);
 }
 
+/** Width in screen columns of one colour cell of the colour picker. */
+#define E_COLOR_CELL_WIDTH 3
+/**
+ * e_mouse_color_cell_code - The code of a click on a cell of the colour picker.
+ * @row: the cell's row in the picker; @column: its column, from the click's
+ * screen column in cell widths.
+ *
+ * What the user gets: a click on a colour picks that colour.  The code is in
+ * the key space, in a band no key and no typed letter shares.
+ * Return: WPE_COLOR_CELL_FIRST plus the cell's number.
+ */
+static int e_mouse_color_cell_code(int row, int column)
+{
+ return(WPE_COLOR_CELL_FIRST + row * WPE_COLOR_CELLS_PER_ROW + column);
+}
+
+/**
+ * e_mouse_color_entry_code - The code of a click on an entry of the colour list.
+ * @entry: the entry's place in the list, from 0.
+ *
+ * What the user gets: a click on a name in the colour list selects it.  The
+ * code is in the key space, in a band of its own.
+ * Return: WPE_COLOR_ENTRY_FIRST plus @entry.
+ */
+static int e_mouse_color_entry_code(int entry)
+{
+ return(WPE_COLOR_ENTRY_FIRST + entry);
+}
+
 int e_opt_ck_mouse(xa, ya, md)
      int xa;
      int ya;
@@ -1817,7 +1843,8 @@ int e_opt_ck_mouse(xa, ya, md)
 			|| e_mouse.y < ya-1 || e_mouse.y > ya+18) return(WPE_CR);
    if(e_mouse.x >= xa && e_mouse.x < xa+24
 			&& e_mouse.y > ya && e_mouse.y < ya+17)
-   return(1000+(e_mouse.y-ya-1)*16 + (e_mouse.x - xa)/3);
+   return(e_mouse_color_cell_code(e_mouse.y - ya - 1,
+                                  (e_mouse.x - xa) / E_COLOR_CELL_WIDTH));
    else
    return(0);
 }
@@ -1842,14 +1869,14 @@ int e_opt_cw_mouse(xa, ya, md)
    }
    if(e_mouse.x > xa && e_mouse.x < xa+12
 			&& e_mouse.y > ya && e_mouse.y < ya+20)
-   return(374+e_mouse.y-ya);
+   return(e_mouse_color_entry_code(e_mouse.y - ya - 1));
    else
    return(0);
 }
 
 int e_opt_bs_mouse_1()
 {
-   extern struct mouse e_mouse;  /*  return = sw + 375;  */
+   extern struct mouse e_mouse;  /*  return = the entry sw's click code  */
    int sw = 0;
    if(e_mouse.y < 2 || e_mouse.y > 21 ||
 	   e_mouse.x < 2 || e_mouse.x > 33) return(0);
@@ -1863,12 +1890,12 @@ int e_opt_bs_mouse_1()
    else if(e_mouse.y == 4 && e_mouse.x == 20) sw = 1;
    else if(e_mouse.y == 4 && e_mouse.x > 18 && e_mouse.x < 27) sw = 2;
    else sw = 4;
-   return(sw + 375);
+   return(e_mouse_color_entry_code(sw));
 }
 
 int e_opt_bs_mouse_2()
 {
-   extern struct mouse e_mouse;  /*  return = sw + 375;  */
+   extern struct mouse e_mouse;  /*  return = the entry sw's click code  */
    int sw = 0;
    if(e_mouse.y < 2 || e_mouse.y > 21 ||
 	   e_mouse.x < 1 || e_mouse.x > 32) return(0);
@@ -1891,12 +1918,12 @@ int e_opt_bs_mouse_2()
    else if(e_mouse.y == 19 && e_mouse.x >= 6 && e_mouse.x <= 13 ) sw = 12;
    else if(e_mouse.y == 19 && e_mouse.x >= 19 && e_mouse.x <= 26 ) sw = 14;
    else sw = 2;
-   return(sw + 375);
+   return(e_mouse_color_entry_code(sw));
 }
 
 int e_opt_bs_mouse_3()
 {
-   extern struct mouse e_mouse;  /*  return = sw + 375;  */
+   extern struct mouse e_mouse;  /*  return = the entry sw's click code  */
    int sw = 0;
    if(e_mouse.y < 2 || e_mouse.y > 21 ||
 	   e_mouse.x < 1 || e_mouse.x > 32) return(0);
@@ -1904,7 +1931,7 @@ int e_opt_bs_mouse_3()
    else if(e_mouse.y == 9) sw = 1;
    else if(e_mouse.y == 11) sw = 2;
    else if(e_mouse.y == 13) sw = 4;
-   return(sw+375);
+   return(e_mouse_color_entry_code(sw));
 }
 
 /**
@@ -1917,7 +1944,7 @@ int e_opt_bs_mouse_3()
  */
 int e_opt_bs_mouse_ai()
 {
-   extern struct mouse e_mouse;  /*  return = sw + 375;  */
+   extern struct mouse e_mouse;  /*  return = the entry sw's click code  */
    int sw = -1;
    if(e_mouse.y < 2 || e_mouse.y > 21 ||
 	   e_mouse.x < 1 || e_mouse.x > 32) return(0);
@@ -1926,7 +1953,7 @@ int e_opt_bs_mouse_ai()
    else if(e_mouse.y == OPT_AI_EXAMPLE_ATTENTION_ROW) sw = 2;
    else if(e_mouse.y == OPT_AI_EXAMPLE_ERROR_ROW) sw = 3;
    if (sw < 0) return(0);
-   return(sw+375);
+   return(e_mouse_color_entry_code(sw));
 }
 
 int e_opt_bs_mouse()
@@ -1948,7 +1975,7 @@ int e_opt_bs_mouse()
    else if(e_mouse.y == 16 && e_mouse.x >= 4 && e_mouse.x <= 25 ) sw = 9;
    else if(e_mouse.y == 17 && e_mouse.x >= 4 && e_mouse.x <= 23 ) sw = 10;
    else sw = 2;
-   return(sw+375);
+   return(e_mouse_color_entry_code(sw));
 }
 
 int e_data_ein_mouse(f)

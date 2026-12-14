@@ -21,9 +21,10 @@ import os
 
 import pytest
 from wpe_driver import WpeSession, ALT, pane_text_with_history, wait_trace
-from test_ai_agent_tool_safety import _ai_build, _env, _trace, _wait_for, OUTSIDE_WORD
+from build_config import requires
+from test_ai_agent_tool_safety import _env, _trace, _wait_for, OUTSIDE_WORD
 
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 LANDS_WORD = "lands at"
 RUN_DONE = "agent done"

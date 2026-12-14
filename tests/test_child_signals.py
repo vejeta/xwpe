@@ -22,14 +22,14 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
 
 import pytest
+from build_config import requires
 
 import gui_owner
 import procinfo
 import program_gate
-from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 from test_debugger_integration import (C_PROG, JAVA_PROG, _children, _need,
                                        _start_c_session, _start_java_session,
                                        _vm_children)
@@ -63,12 +63,8 @@ def _assert_sigchld_clear(what, state_text):
 
 def _wait_for_file(w, path, timeout):
     """Drain the editor until `path` exists and is not empty."""
-    deadline = time.time() + timeout * WAIT_SCALE
-    while time.time() < deadline:
-        w._drain(POLL_S)
-        if os.path.exists(path) and os.path.getsize(path) > 0:
-            return True
-    return False
+    return wait_until(w, lambda: os.path.exists(path) and os.path.getsize(path) > 0,
+                      timeout, what="%s to hold something" % path, turn_s=POLL_S)
 
 
 def _only_child(w, name):
@@ -180,17 +176,8 @@ def test_run_program_starts_with_sigchld_unblocked(tmp_path):
     _assert_sigchld_clear("the program Run started", masks.read_text())
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
 # @scenario SC-ai-agent-40
-@pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+@requires("enable-ai")
 def test_ai_command_starts_with_sigchld_unblocked(tmp_path):
     """A command the assistant runs (the editor holds SIGCHLD while it forks
     and reaps it) starts with SIGCHLD neither blocked nor ignored."""
@@ -286,10 +273,9 @@ def test_ctrl_c_stops_the_program_ctrl_f9_runs(tmp_path):
             "Run never started the program"
         pid = int(pidfile.read_text())
         w.key("\x03", delay=0.5)
-        deadline = time.time() + FILE_TIMEOUT_S * WAIT_SCALE
-        while time.time() < deadline and gui_owner.process_running(pid):
-            w._drain(POLL_S)
-        alive = gui_owner.process_running(pid)
+        alive = not wait_until(w, lambda: not gui_owner.process_running(pid),
+                               FILE_TIMEOUT_S, what="the program to end",
+                               turn_s=POLL_S)
         if alive:
             os.kill(pid, signal.SIGKILL)
     assert not alive, "Ctrl-C did not stop the program (pid %d)" % pid

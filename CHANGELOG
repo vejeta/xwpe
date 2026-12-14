@@ -20,6 +20,75 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The `claude` backend and the built-in hosted engine can no longer reach the
+  network except through a proxy the editor runs.  They used to have your
+  whole network, so anything they ran could send data anywhere.  Now they run
+  in a network of their own with a single way out: a local proxy that opens a
+  tunnel only to the provider's model host and its login and token renewal
+  host (not the connectors' host), on port 443, for a request that carries
+  the session's credential, and never to a local, private or special-use
+  address.  A request without the credential is answered 407, a request that
+  is slow or malformed is closed on a timer without holding the editor, and
+  every request is a line in the trace.  A proxy you set yourself is replaced
+  inside the sandbox.  /run, /tmp and /var/tmp are empty folders of its own
+  and your runtime folder is hidden, so it cannot reach the session bus, your
+  user's systemd or an X server; only your home folder and the workspace are
+  writable.  While the web switch is on the engine gets the open
+  network instead (your machine and LAN stay blocked).  Where pasta is not
+  installed the engine runs as before and the report says so.  The engine still
+  sees your files, so the header stays `contained (partial)`.  Rows:
+  tests/test_ai_contain_egress.py, tests/test_ai_egress_fuzz.c.
+* Typing ь, э, ю, я or ё, and other letters whose numbers matched the
+  editor's own keys, now inserts them.  They used to run a command (я was
+  Ctrl-D, ѩ was Esc) in the text, in Find and the other dialog fields, in the
+  command palette, in the assistant's input, in a program run from the editor
+  and in a letter typed in a number field.  The editor's keys are numbered
+  above every character now, so no letter can have a key's number.  A
+  malformed UTF-8 spelling (an overlong Esc, a number past Unicode) is one
+  replacement character and never a key, a resize arriving in the middle of
+  a letter is applied, and Alt with a letter beyond ASCII is one unused key
+  instead of half a letter in the text.
+* Opening a project that has BREAKPOINTS or WATCHES while the debugger is
+  still answering a stop no longer reads past the end of the watch list
+  (a crash under a sanitizer), no longer leaves gdb with breakpoints the
+  margin does not show (it stopped on lines nobody marked), and no longer
+  leaks the lists it replaces (also with no Watches window open).  The
+  project's breakpoints are marked at once and told to the debugger when it
+  can take them; the project's watches replace the old ones as soon as the
+  stop that was being answered is drawn, and are then read at that stop.
+* The debugger keys typed while gdb answers (F7, F8, Run, Go to cursor,
+  Finish function) have one owner.  The waiting line ends with the keys that
+  wait ("; kept: Step over (+1)"), a ninth key says it was not kept, Esc or a
+  failed answer names the keys it dropped ("; not applied: Step over, Step
+  over") instead of dropping them in silence, a Go to cursor that waits
+  follows a line put above it, and a key typed while a stop waits behind a
+  box waits for the stop to be drawn.
+* Debugger keys typed while a debug adapter (dlv, lldb-dap, gdb-dap) answers
+  now run once it has answered; before, they stayed kept until the session
+  ended.  A breakpoint taken off meanwhile is told to the adapter before the
+  program is resumed.
+* Show stack (Ctrl-G K) and Enter on a row of the Stack window typed while gdb
+  answers a stop are no longer refused: they wait for gdb and then open the
+  window, or follow the frame the Enter was typed on.  A frame that is no
+  longer there (the Stack window was closed, or gdb listed another stack)
+  says so and no other frame is followed.  While the program runs they are
+  still refused, as it has no stack to show.
+* Make watch, Edit watch, Delete watch and Remove all watches (Ctrl-G W, E, D,
+  A) typed while gdb answers a stop are no longer refused and lost: the two
+  boxes open at once, and the change is made when gdb has answered, on the
+  watch it was typed on (a watch that is gone says so, and no other is
+  touched).  A project whose WATCHES line is empty no longer leaks the two
+  arrays of its empty list when a watch is added.  A key typed while a
+  stop waits to be drawn behind a box waits for the stop.
+* Toggle breakpoint (Ctrl-G B) and Remove all breakpoints (Ctrl-G M) typed
+  while gdb is still answering a stop, or while the program runs, change the
+  margin at the key and gdb is told when it can take a command (a new mark
+  is hollow until then).  A Run typed after a Toggle stops on the new line;
+  an Esc that gives the wait up no longer loses the mark; Remove all while
+  the program runs is no longer refused, and a run the editor began with its
+  own stop at the program's start still stops there.  They used to be
+  refused, or kept and done on a line that had moved, so the next toggle
+  undid what the first one meant.
 * A preprocessor directive is coloured as the compiler reads it.  A string or
   character constant in a directive hides a comment marker (`#define X "a /*
   b"` opens no comment); a comment opened in a directive and closed on a later
@@ -70,8 +139,14 @@ Bugs fixed in 1.6.x:
   ahead, and no longer swallows the key that answers the box.
 * The X11 window tells its input method when the window gains or loses the
   keyboard, also while a mouse button is held, so an accent typed in another
-  window never lands in the editor and a half typed accent is left to the
-  input method when the window comes back.
+  window never lands in the editor.  A dead key still half typed when the
+  window loses the keyboard is dropped, as in other Mac and GTK programs, so
+  it is not glued onto the first letter typed when the window comes back.
+* On XQuartz, where the Option key is not Alt until XQuartz is told so, and
+  the server binds no Alt key, the first press of Option says once on the
+  status row how to turn it on: `defaults write org.xquartz.X11
+  option_sends_alt -bool true`, then restart XQuartz.  The install guide and
+  the manual give the same command.
 * On a Mac (the libx11-compat build) the left Option key is Alt and the right
   one types what the layout gives it, so Option-F opens the File menu while
   the right Option key still types accents and characters such as @, [ and {.
@@ -183,7 +258,10 @@ Bugs fixed in 1.6.x:
   longer hides it (a Java `enum` and its constants are listed too), a name
   with a star after a comma (`char *a, *b;`) is read, and Enter on `Box::put`
   puts the cursor on the B of `Box`.  The limits of the list are in the
-  chapter on bugs and limits.
+  chapter on bugs and limits.  Show Definition follows the #include lines
+  that the colours show as code: a `/*` inside a `//` comment or a string
+  no longer hides the #include lines below it (in a plain C file `//` is
+  no comment, as the colours show).
 * A checkpoint that git could not be asked for now says why in the pane.  When
   git did not answer whether it keeps the workspace, or did not give the list
   of its files, the checkpoint took copies of the open files and said nothing,
@@ -232,6 +310,19 @@ Bugs fixed in 1.6.x:
 * A new Tabstops number in Options > Editor now redraws the open windows
   at once; before, the old indents stayed on screen until each line was
   edited or the screen was redrawn.
+* How far the assistant's commands are held can now be read and chosen
+  without editing the config file.  Options > AI has a Containment radio
+  (Strict, Standard, Off) with a line under it that says what this machine can
+  hold (for example "this system: namespaces, landlock 6, seccomp
+  (libseccomp), pasta", or "none (FreeBSD): environment and limits only", and
+  "install bubblewrap" or "install passt" when that tool is missing).  The
+  radio shows the mode in force, and Ok keeps only a mode you changed, so a
+  session started with XWPE_AI_CONTAIN does not write it into xwperc.  A new
+  row, Containment info (Alt-G i), prints the mode, the system, what each kind
+  of command is held in and the test seam into the pane.  The pane header
+  says "contained (partial)" when the sandbox has no helper to end its
+  commands, where it said "contained", and "UNCONTAINED" is written in the
+  error colour.  The AI settings box is a little wider and taller.
 * A local model that can think is now asked to think for a chat and a
   Multi-file edit and not for an agent turn, an Edit or a completion, where
   thinking first only made each step slower.  The new key AIThink (auto, on,
@@ -1358,6 +1449,39 @@ Bugs fixed in 1.6.x:
 Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
+
+* An editor that is asked to end now ends.  A "kill PID", a closed terminal
+  or a lost display ends the editor in its next wait, with the windows that
+  had unsaved changes written to .ESV files.  If a loop with a bug never got
+  back to that wait the editor used to stay alive, deaf to the signal and
+  often at full speed, after its terminal, its display or the test run that
+  started it was gone (two such editors were found running for four days).
+  The end now has a deadline of five seconds: an end that nothing served in
+  that time ends the editor as a second signal does, without the save the
+  loop would have made.
+
+* Native Wayland now draws the same pixel scrollbar as X11: arrows, a groove
+  and a thumb whose length is the part of the text in view and that moves by
+  pixels with the view, not a one-cell thumb that jumps a row at a time.  The
+  press that takes the thumb now lands where the thumb is drawn (it used to
+  start a drag on a thumb that was not there).  The drawing is shared by the
+  two displays.  A press on the visible thumb of a window under another also
+  starts the drag after windows were raised.
+
+* Native Wayland keeps every click and wheel step it hears, in order.  Two
+  gestures that reached the editor together (two wheel steps, or a click and
+  a wheel step) used to leave only the last one; now each is acted on, the
+  click at the cell where it was made, as under X11.  Up to 16 are kept; a
+  17th heard before the editor has taken the earlier ones is dropped.  A
+  press of another button or a wheel step that is waiting when a held button
+  is waited on is dropped, as under X11, and a click heard while the screen
+  repaints is no longer lost.  A wheel notch is one step however many scroll
+  events it sends (the compositor's frame, discrete and value120 amounts are
+  gathered), a touchpad scroll gives a step for each stretch of travel, and
+  a seat too old to send frames gives a step for each event.  A high
+  resolution wheel counts one step for each notch, not again for its partial
+  values.  A letter typed behind a click is typed where the click put the
+  cursor, as under X11: keys and clicks are read in the order they were made.
 
 * The command palette lists the symbols of the file in front.  Ctrl-P and "@"
   show its functions, classes, structs, macros and other definitions in file

@@ -12,21 +12,35 @@ import subprocess
 import pytest
 from build_config import requires_gui
 from conftest import wait_for
+import gui_owner
 
-# Outside the workspace: the hooks see the live work tree, so a trace the editor keeps writing there while they
-# run would be a change in the files they started from.
-TRACE = "../ai.trace"
 IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": TRACE,
+TRACE_SUFFIX = ".ai.trace"
+HOME_SUFFIX = ".hosthome"
+
+
+def _env_for(tmp_path):
+    """The trace sits outside the workspace (the hooks see the live work tree, so a trace the editor keeps
+    writing there while they run would be a change in the files they started from) and beside this row's
+    folder, so no other row's trace is read as this one's."""
+    return {"XWPE_AI_TRACE": gui_owner.beside_row(tmp_path, TRACE_SUFFIX)}
+
+
+ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_TEST_ENV_FOR": _env_for,
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
 ENV.update(IDENT)
+
+
+def _host_home(folder):
+    """The home git runs with: this row's own, beside its folder."""
+    return gui_owner.beside_row(folder, HOME_SUFFIX)
 
 
 def _git(folder, *args):
     """Run git in @folder as the row's author, with its own home, and return what it printed."""
     env = dict(os.environ)
     env.update(IDENT)
-    env["HOME"] = str(folder.parent / "hosthome")
+    env["HOME"] = _host_home(folder)
     env.pop("GIT_DIR", None)
     return subprocess.run(["git", "-C", str(folder), *args], env=env, check=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
@@ -34,7 +48,7 @@ def _git(folder, *args):
 
 def _trace(folder):
     """The editor's trace so far, or nothing."""
-    p = folder / TRACE
+    p = pathlib.Path(gui_owner.beside_row(folder, TRACE_SUFFIX))
     return p.read_text() if p.exists() else ""
 
 
@@ -51,7 +65,7 @@ def test_v12_the_review_comes_back_under_x11(xwpe):
     """Esc at the message, a refused `c` with typed words, then `c` and Enter commits the rebuilt
     rows with the kept words."""
     folder = pathlib.Path(os.path.dirname(xwpe.srcfile))
-    (folder.parent / "hosthome").mkdir(exist_ok=True)
+    pathlib.Path(_host_home(folder)).mkdir(exist_ok=True)
     _git(folder, "init", "-q")
     _git(folder, "add", "t.c")
     _git(folder, "commit", "-q", "-m", "seed")

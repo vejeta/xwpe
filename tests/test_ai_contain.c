@@ -25,14 +25,18 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #if HAVE_DECL_PROC_NO_NEW_PRIVS_CTL
 # include <sys/procctl.h>
 #endif
 
 #include "../edit.h"
+#include "../we_ai_egress.h"
 #include "../we_child.h"
 #include "../we_contain.h"
 #include "../we_contain_lock.h"
@@ -1588,8 +1592,8 @@ static void a_view(WpeContainView *v, int net, int helper)
 {
 	memset(v, 0, sizeof *v);
 	v->bwrap = "/usr/bin/bwrap";
-	v->pasta = net == WPE_CONTAIN_NET_OPEN ? "/usr/bin/pasta" : NULL;
-	v->ip = net == WPE_CONTAIN_NET_OPEN ? "/usr/sbin/ip" : NULL;
+	v->pasta = (net == WPE_CONTAIN_NET_OPEN || net == WPE_CONTAIN_NET_ENDPOINT) ? "/usr/bin/pasta" : NULL;
+	v->ip = (net == WPE_CONTAIN_NET_OPEN || net == WPE_CONTAIN_NET_ENDPOINT) ? "/usr/sbin/ip" : NULL;
 	v->helper = helper ? "/opt/xwpe/xwpe-contain" : NULL;
 	v->as_pid1 = helper;
 	v->net = net;
@@ -2550,6 +2554,265 @@ static void test_the_open_network_runs_bwrap_inside_pasta_with_the_blackholes(vo
 	wpe_contain_view_free(&v);
 }
 
+/* @scenario SC-ai-contain-p4b-unit-argv */
+static void test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_route(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	int sh, script;
+
+	a_view(&v, WPE_CONTAIN_NET_ENDPOINT, 1);
+	v.forward_port = 43211;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a vector is made", a != NULL);
+	if (!a) {
+		wpe_contain_view_free(&v);
+		return;
+	}
+	chk_true("it starts with pasta, like the open network", strcmp(a[0], "/usr/bin/pasta") == 0);
+	chk("exactly one forwarded port, and it is the proxy's", count_of(a, "-T"), 1);
+	chk_true("the namespace's -T names the proxy's port, not none", at_pair(a, "-T", "43211") > 0);
+	chk_true("nothing else is forwarded in either direction",
+	         at_pair(a, "-t", "none") > 0 && at_pair(a, "-u", "none") > 0 && at_pair(a, "-U", "none") > 0);
+	chk_true("the host's loopback and gateway are not mapped in either",
+	         at_pair(a, "--map-host-loopback", "none") > 0 && at_pair(a, "--map-guest-addr", "none") > 0 &&
+	         at(a, "--no-map-gw", 0) > 0);
+	chk("bwrap makes no network namespace of its own: pasta's is the one", count_of(a, "--unshare-net"), 0);
+	sh = at(a, "/bin/sh", 0);
+	script = sh + 2;
+	chk_true("the script blackholes the default route, so the one way out is the forwarded port",
+	         sh > 0 && a[script] && strstr(a[script], "route replace blackhole default") != NULL);
+	chk_true("and the private, link-local, shared and loopback ranges too",
+	         a[script] && strstr(a[script], "blackhole 10.0.0.0/8") && strstr(a[script], "blackhole 169.254.0.0/16") &&
+	         strstr(a[script], "blackhole 100.64.0.0/10") && strstr(a[script], "blackhole 127.0.0.0/8"));
+	wpe_contain_env_free(a);
+	v.forward_port = 0;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("an endpoint with no port to forward is no vector at all, never a forward of port none", a == NULL);
+	wpe_contain_env_free(a);
+	v.forward_port = 70000;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("nor is a port that is not one", a == NULL);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+
+	a_view(&v, WPE_CONTAIN_NET_OPEN, 1);
+	v.forward_port = 43211;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("the open network forwards nothing whatever port it is handed",
+	         a && count_of(a, "43211") == 0 && at_pair(a, "-T", "none") > 0 &&
+	         strstr(a[at(a, "/bin/sh", 0) + 2], "route replace blackhole default") == NULL);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-p4b-unit-files */
+static void test_an_engines_files_are_the_hosts_own_read_only_with_its_places_writable(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	int root, dev, proc, home, ws, sep, stage;
+
+	a_view(&v, WPE_CONTAIN_NET_ENDPOINT, 1);
+	v.forward_port = 43211;
+	v.host_files = 1;
+	wpe_contain_list_free(&v.system);                    /* the engine's view lists no system folder: the host's own is shown */
+	wpe_contain_list_add(&v.rw, "/home/u");
+	wpe_contain_list_free(&v.mask_dirs);
+	wpe_contain_list_add(&v.mask_dirs, "/srv/runtime");   /* the runtime folder, outside /run */
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a vector is made", a != NULL);
+	if (!a) {
+		wpe_contain_view_free(&v);
+		return;
+	}
+	root = at_pair(a, "--ro-bind", "/");
+	dev = at_pair(a, "--dev", "/dev");
+	proc = at_pair(a, "--proc", "/proc");
+	home = at_bind(a, "--bind", "/home/u");
+	ws = at_bind(a, "--bind", "/home/u/ws");
+	sep = at(a, "--", at(a, "--", 0) + 1);               /* the first is pasta's own: bwrap's follows */
+	stage = at(a, "--stage2", sep > 0 ? sep : 0);
+	chk_true("the host's files are shown as they are, and read-only: no profile binds / writable",
+	         root > 0 && at_pair(a, "--bind", "/") < 0);
+	chk_true("a /dev and a /proc of the sandbox's own come with them", dev > root && proc > root);
+	chk_true("the user's home and the workspace are the only writable places, parents first",
+	         home > proc && ws > home &&
+	         at_bind(a, "--bind", "/tmp") < 0 && at_bind(a, "--bind", "/var/tmp") < 0);
+	chk_true("/run, /tmp and /var/tmp are empty folders of the sandbox's own, before any bind (so a bind inside one stays)",
+	         at_pair(a, "--tmpfs", "/run") > proc && at_pair(a, "--tmpfs", "/tmp") > proc &&
+	         at_pair(a, "--tmpfs", "/var/tmp") > proc && at_pair(a, "--tmpfs", "/run") < home &&
+	         at_pair(a, "--tmpfs", "/tmp") < home && at_pair(a, "--tmpfs", "/var/tmp") < home);
+	chk_true("the runtime folder, wherever it is, is hidden after every bind",
+	         at_pair(a, "--tmpfs", "/srv/runtime") > ws);
+	chk_true("the home itself is not emptied", at_pair(a, "--tmpfs", "/home/u") < 0);
+	chk_true("the command starts in the workspace, behind the helper's second stage",
+	         at_pair(a, "--chdir", "/home/u/ws") > 0 && sep > ws && stage > sep);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-p4b-unit-profiles */
+static void test_the_engines_have_the_endpoint_and_the_web_gives_them_the_open_network(void)
+{
+	chk_true("the Claude CLI backend: the host's files, the endpoint network",
+	         wpe_contain_cli_text.view == WPE_CONTAIN_VIEW_HOST && wpe_contain_cli_text.net == WPE_CONTAIN_NET_ENDPOINT);
+	chk_true("the built-in hosted engine the same",
+	         wpe_contain_host_claude.view == WPE_CONTAIN_VIEW_HOST && wpe_contain_host_claude.net == WPE_CONTAIN_NET_ENDPOINT);
+	chk_true("with the web switch on both have the open network",
+	         wpe_contain_cli_text_web.net == WPE_CONTAIN_NET_OPEN && wpe_contain_host_claude_web.net == WPE_CONTAIN_NET_OPEN &&
+	         wpe_contain_cli_text_web.view == WPE_CONTAIN_VIEW_HOST && wpe_contain_host_claude_web.view == WPE_CONTAIN_VIEW_HOST);
+	chk_true("the same engine and the same login as without it",
+	         wpe_contain_cli_text_web.engine == wpe_contain_cli_text.engine &&
+	         wpe_contain_host_claude_web.engine == wpe_contain_host_claude.engine);
+	chk_true("the user's own hosted command waits for its own list of hosts: no network of its own yet",
+	         wpe_contain_host_command.view == WPE_CONTAIN_VIEW_NONE && wpe_contain_host_command.net == WPE_CONTAIN_NET_NONE);
+}
+
+/* @scenario SC-ai-contain-p4b-unit-seam */
+static void test_the_report_names_the_egress_seams_that_are_set(void)
+{
+	char line[1024];
+	WpeContainReport r;
+
+	unsetenv(WPE_CONTAIN_ENV_EGRESS_SEAM);
+	unsetenv(WPE_CONTAIN_ENV_EGRESS_IDLE_MS);
+	unsetenv(WPE_CONTAIN_ENV_EGRESS_SETUP_MS);
+	wpe_contain_report_line(&wpe_contain_cli_text, line, sizeof line);
+	chk_true("no seam, no word of one", strstr(line, "egress-seam") == NULL);
+	setenv(WPE_CONTAIN_ENV_EGRESS_SEAM, "api.anthropic.com=127.0.0.1:9", 1);
+	wpe_contain_report_line(&wpe_contain_cli_text, line, sizeof line);
+	chk_true("the seam that sends the provider's name to a listener of the test is named in the report",
+	         strstr(line, "egress-seam=" WPE_CONTAIN_ENV_EGRESS_SEAM "=api.anthropic.com=127.0.0.1:9") != NULL);
+	setenv(WPE_CONTAIN_ENV_EGRESS_IDLE_MS, "300", 1);
+	setenv(WPE_CONTAIN_ENV_EGRESS_SETUP_MS, "400", 1);
+	wpe_contain_report(&wpe_contain_cli_text, &r);
+	chk_true("so are the shortened limits",
+	         strstr(r.egress_seam, WPE_CONTAIN_ENV_EGRESS_IDLE_MS "=300") != NULL &&
+	         strstr(r.egress_seam, WPE_CONTAIN_ENV_EGRESS_SETUP_MS "=400") != NULL);
+	unsetenv(WPE_CONTAIN_ENV_EGRESS_SEAM);
+	unsetenv(WPE_CONTAIN_ENV_EGRESS_IDLE_MS);
+	unsetenv(WPE_CONTAIN_ENV_EGRESS_SETUP_MS);
+}
+
+/* ---- the egress proxy as the editor starts it ---- */
+
+#define EGRESS_ANSWER_MAX   512
+#define EGRESS_CASE_SECS    60
+#define EGRESS_LISTED \
+	"10.1.2.3,127.0.0.1,169.254.169.254,100.64.1.1,::1,fd00:ec2::254,::ffff:127.0.0.1," \
+	"64:ff9b:1::1,100::1,2001:1::1,::ffff:0:10.0.0.1"
+
+static const char egress_b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/** egress_auth - Base64 of "x:<credential>", written here and not borrowed from the proxy. */
+static void egress_auth(const char *cred, char *out, size_t sz)
+{
+	char pair[64];
+	size_t n, i, o = 0;
+
+	snprintf(pair, sizeof pair, "x:%s", cred);
+	n = strlen(pair);
+	for (i = 0; i < n && o + 5 < sz; i += 3) {
+		unsigned long x = (unsigned long)(unsigned char)pair[i] << 16;
+
+		if (i + 1 < n) x |= (unsigned long)(unsigned char)pair[i + 1] << 8;
+		if (i + 2 < n) x |= (unsigned char)pair[i + 2];
+		out[o++] = egress_b64[(x >> 18) & 63];
+		out[o++] = egress_b64[(x >> 12) & 63];
+		out[o++] = (i + 1 < n) ? egress_b64[(x >> 6) & 63] : '=';
+		out[o++] = (i + 2 < n) ? egress_b64[x & 63] : '=';
+	}
+	out[o] = '\0';
+}
+
+/** egress_ask - One CONNECT to the editor's proxy for @target; the status it answered, 0 for none. */
+static int egress_ask(const char *target)
+{
+	struct sockaddr_in a;
+	char req[400], auth[96], ans[EGRESS_ANSWER_MAX];
+	size_t have = 0;
+	long left;
+	int fd = socket(AF_INET, SOCK_STREAM, 0), st;
+
+	memset(&a, 0, sizeof a);
+	a.sin_family = AF_INET;
+	a.sin_port = htons((unsigned short)wpe_contain_egress_port());
+	a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	connect(fd, (struct sockaddr *)&a, sizeof a);
+	fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+	egress_auth(wpe_contain_egress_credential(), auth, sizeof auth);
+	snprintf(req, sizeof req, "CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Authorization: Basic %s\r\n\r\n",
+	         target, target, auth);
+	if (write(fd, req, strlen(req)) < 0)
+		return 0;
+	ans[0] = '\0';
+	for (left = test_scaled_ms(8000); left > 0 && !strstr(ans, "\r\n\r\n"); left -= 10) {
+		ssize_t n;
+
+		wpe_fd_poll(10);
+		n = read(fd, ans + have, sizeof ans - have - 1);
+		if (n > 0) {
+			have += (size_t)n;
+			ans[have] = '\0';
+		} else if (n == 0) {
+			break;
+		}
+	}
+	close(fd);
+	st = strncmp(ans, "HTTP/1.1 ", 9) == 0 ? atoi(ans + 9) : 0;
+	return st;
+}
+
+/* @scenario SC-ai-contain-p4b-unit-private */
+static void test_the_proxy_the_editor_starts_never_tunnels_to_a_private_or_special_use_address(void)
+{
+	static const char *const targets[] = {
+		"10.1.2.3:443", "127.0.0.1:443", "169.254.169.254:443", "100.64.1.1:443", "[::1]:443",
+		"[fd00:ec2::254]:443", "[::ffff:127.0.0.1]:443", "[64:ff9b:1::1]:443", "[100::1]:443",
+		"[2001:1::1]:443", "[::ffff:0:10.0.0.1]:443", NULL
+	};
+	int i, refused = 0;
+
+	test_watchdog_case("the proxy the editor starts", EGRESS_CASE_SECS);
+	wpe_contain_egress_stop();
+	traced[0] = '\0';
+	wpe_contain_egress_hosts_set(EGRESS_LISTED);
+	chk("the proxy starts on the editor's loop", wpe_contain_egress_start(), 0);
+	chk_true("it has a port and a credential of its own",
+	         wpe_contain_egress_port() > 0 && strlen(wpe_contain_egress_credential()) == WPE_EGRESS_CRED_LEN);
+	for (i = 0; targets[i]; i++)
+		if (egress_ask(targets[i]) == 403)
+			refused++;
+	chk("every listed name that is an address inside, in any of its spellings, is refused", refused, i);
+	chk_true("and traced as the private-address refusal, in the child owner's trace",
+	         strstr(traced, "egress refuse host=10.1.2.3 port=443 reason=private-address") != NULL &&
+	         strstr(traced, "reason=private-address") != NULL);
+	chk("nothing is left open", wpe_contain_egress_open(), 0);
+	wpe_contain_egress_stop();
+	chk_true("a stopped proxy has no port and no credential",
+	         wpe_contain_egress_port() == 0 && wpe_contain_egress_credential()[0] == '\0');
+	wpe_contain_egress_hosts_set(NULL);
+}
+
+/* @scenario SC-ai-contain-p4b-unit-seam */
+static void test_a_limit_that_is_not_a_positive_number_is_ignored_by_the_proxy(void)
+{
+	int started;
+
+	wpe_contain_egress_stop();
+	setenv(WPE_CONTAIN_ENV_EGRESS_IDLE_MS, "0", 1);
+	setenv(WPE_CONTAIN_ENV_EGRESS_SETUP_MS, "-5", 1);
+	started = wpe_contain_egress_start();
+	chk("the proxy still starts, with the real limits", started, 0);
+	chk_true("and serves", wpe_contain_egress_port() > 0);
+	wpe_contain_egress_stop();
+	unsetenv(WPE_CONTAIN_ENV_EGRESS_IDLE_MS);
+	unsetenv(WPE_CONTAIN_ENV_EGRESS_SETUP_MS);
+}
+
 /* @scenario SC-ai-contain-85 */
 static void test_the_system_answers_for_the_seam_and_keeps_its_answer(void)
 {
@@ -2614,14 +2877,154 @@ static void test_the_header_word_flash_and_notice_follow_what_is_held(void)
 	chk_true("but names the engine that is not held yet",
 	         wpe_contain_notice_once(notice, sizeof notice, 1) != NULL &&
 	         strstr(notice, "engine itself") && strstr(notice, "NOT held yet"));
+	if (sys.pasta)
+		chk_true("and says its network is the editor's proxy, not yours",
+		         strstr(notice, "through the editor's proxy") != NULL && strstr(notice, "and your network") == NULL);
+	else
+		chk_true("and, with no network of its own to give, that it has yours",
+		         strstr(notice, "and your network") != NULL);
 	wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
 	chk_true("the report says namespaces, off, ns, none credentials", strstr(line, "fs=namespaces") &&
 	         strstr(line, "net=off") && strstr(line, "pid=ns") && strstr(line, "credentials=none"));
 	wpe_contain_notice_reset();
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NAIVE_PID1, 1);
+	chk_true("a sandbox without its helper is only partly contained",
+	         strcmp(wpe_contain_word(0), "contained (partial)") == 0);
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 	chk_true("a system that cannot hold them says UNCONTAINED", strcmp(wpe_contain_word(0), "UNCONTAINED") == 0);
 	chk_true("and no flash", wpe_contain_flash_line(line, sizeof line, 0) == NULL);
 	wpe_contain_notice_reset();
+}
+
+/* A system as the probe would measure it, for the rows of the probe line. */
+static void probe_system(WpeContainSystem *s, int namespaces, int pasta, int supervised, const char *landlock)
+{
+	memset(s, 0, sizeof *s);
+	s->namespaces = namespaces;
+	s->pasta = pasta;
+	s->supervised = supervised;
+	s->lock = landlock != NULL;
+	if (landlock) {
+		snprintf(s->lock_landlock, sizeof s->lock_landlock, "%s", landlock);
+		snprintf(s->lock_seccomp, sizeof s->lock_seccomp, "%s", "libseccomp");
+	}
+	snprintf(s->bwrap, sizeof s->bwrap, "%s", "/usr/bin/bwrap");
+	snprintf(s->pasta_path, sizeof s->pasta_path, "%s", "/usr/bin/pasta");
+}
+
+/* @scenario SC-ai-contain-p9-probe-text */
+static void test_the_probe_line_names_what_the_system_gives_and_the_package_it_lacks(void)
+{
+	WpeContainSystem s;
+	char line[CONTAIN_PROBE_LINE_MAX];
+
+	probe_system(&s, 1, 1, 1, "6");
+	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
+	chk_true("a full Linux system says all four", !strcmp(line, "this system: namespaces, landlock 6, seccomp (libseccomp), pasta"));
+	probe_system(&s, 1, 0, 1, "6");
+	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
+	chk_true("no pasta, with pasta installed but unusable: no hint", !strcmp(line, "this system: namespaces, landlock 6, seccomp (libseccomp)"));
+	s.pasta_path[0] = '\0';
+	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
+	chk_true("pasta missing names its package", !strcmp(line, "this system: namespaces, landlock 6, seccomp (libseccomp); install passt"));
+	probe_system(&s, 0, 0, 1, "6");
+	s.bwrap[0] = '\0';
+	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
+	chk_true("bwrap missing names its package and the helper alone is said",
+	         !strcmp(line, "this system: landlock 6, seccomp (libseccomp); install bubblewrap"));
+	probe_system(&s, 0, 0, 1, NULL);
+	wpe_contain_probe_text(&s, "FreeBSD", line, sizeof line);
+	chk_true("a system that holds nothing says so with its name",
+	         strstr(line, "this system: none (FreeBSD): environment and limits only") == line);
+	probe_system(&s, 1, 1, 0, "6");
+	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
+	chk_true("a helper that is missing is said", strstr(line, "; no helper") != NULL);
+	probe_system(&s, 1, 1, 1, "6");
+	wpe_contain_probe_text(&s, "Linux", line, 30);
+	chk_true("a line too long for its row is cut and says so", strlen(line) == 29 && !strcmp(line + 26, "..."));
+	probe_system(&s, 1, 1, 1, "0");
+	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
+	chk_true("a kernel with no Landlock names no version", strstr(line, "landlock") == NULL);
+}
+
+/* @scenario SC-ai-contain-p9-probe-os */
+static void test_the_probe_line_names_packages_only_on_linux(void)
+{
+	static const char *const systems[] = { "FreeBSD", "NetBSD", "OpenBSD", "Darwin" };
+	WpeContainSystem s;
+	char line[CONTAIN_PROBE_LINE_MAX];
+	char want[CONTAIN_PROBE_LINE_MAX];
+	size_t i;
+
+	for (i = 0; i < sizeof systems / sizeof systems[0]; i++) {
+		probe_system(&s, 0, 0, 0, NULL);
+		s.bwrap[0] = '\0';
+		s.pasta_path[0] = '\0';
+		wpe_contain_probe_text(&s, systems[i], line, sizeof line);
+		snprintf(want, sizeof want, "this system: none (%s): environment and limits only", systems[i]);
+		chk_true("a system with no bubblewrap and no helper says nothing to install", !strcmp(line, want));
+	}
+}
+
+/* @scenario SC-ai-contain-p9-probe-width */
+static void test_the_probe_line_keeps_its_hint_at_the_dialogs_width(void)
+{
+	WpeContainSystem s;
+	char line[CONTAIN_PROBE_DIALOG_MAX];
+	size_t i;
+
+	probe_system(&s, 0, 0, 0, NULL);
+	s.bwrap[0] = '\0';
+	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
+	chk_true("nothing held, no bubblewrap, no helper: both hints and the whole line fit",
+	         strstr(line, "; install bubblewrap; no helper") != NULL && strstr(line, "...") == NULL);
+	probe_system(&s, 1, 0, 0, "6");
+	s.pasta_path[0] = '\0';
+	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
+	chk_true("everything held but pasta and the helper: both hints, whole line",
+	         strstr(line, "; install passt; no helper") != NULL && strlen(line) < sizeof line);
+	probe_system(&s, 1, 0, 0, "6");
+	s.pasta_path[0] = '\0';
+	for (i = 0; i < 4; i++) {
+		char small[CONTAIN_PROBE_DIALOG_MAX - 20 + 6 * 5];
+
+		wpe_contain_probe_text(&s, "Linux", small, sizeof small - i * 6);
+		chk_true("a row too short for the words cuts them and keeps the hint",
+		         strstr(small, "; install passt; no helper") != NULL);
+	}
+}
+
+/* @scenario SC-ai-contain-p9-info-lines */
+static void test_the_info_lines_say_the_mode_the_system_and_the_seam(void)
+{
+	char line[800];
+	int n = 0;
+
+	clear_settings();
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	chk_true("line 0 is the mode and where it came from",
+	         wpe_contain_info_line(0, line, sizeof line) &&
+	         !strcmp(line, "[AI] containment: standard (Options > AI, AIContain)"));
+	setenv(WPE_CONTAIN_ENV_MODE, "strict", 1);
+	chk_true("an environment mode says it set it",
+	         wpe_contain_info_line(0, line, sizeof line) &&
+	         !strcmp(line, "[AI] containment: strict (set by XWPE_AI_CONTAIN)"));
+	chk_true("line 1 is the system",
+	         wpe_contain_info_line(1, line, sizeof line) && strstr(line, "[AI] this system: ") == line);
+	chk_true("line 2 is the commands' report",
+	         wpe_contain_info_line(2, line, sizeof line) && strstr(line, "[AI] commands: fs=none") == line);
+	while (wpe_contain_info_line(n, line, sizeof line))
+		n++;
+	chk("with the seam set there are six lines", n, 6);
+	chk_true("the last line names the seam",
+	         wpe_contain_info_line(5, line, sizeof line) &&
+	         !strcmp(line, "[AI] test seam: XWPE_AI_CONTAIN_FORCE=none"));
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	for (n = 0; wpe_contain_info_line(n, line, sizeof line); n++)
+		;
+	chk("without the seam there are five", n, 5);
+	clear_settings();
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 }
 
 /* @scenario SC-ai-contain-87 */
@@ -5088,8 +5491,18 @@ int main(int argc, char **argv)
 	test_the_names_the_edit_tool_asks_about_are_entries_of_the_review_table();
 	test_the_hash_record_judges_a_file_by_what_is_in_it();
 	test_the_open_network_runs_bwrap_inside_pasta_with_the_blackholes();
+	test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_route();
+	test_an_engines_files_are_the_hosts_own_read_only_with_its_places_writable();
+	test_the_engines_have_the_endpoint_and_the_web_gives_them_the_open_network();
+	test_the_report_names_the_egress_seams_that_are_set();
+	test_the_proxy_the_editor_starts_never_tunnels_to_a_private_or_special_use_address();
+	test_a_limit_that_is_not_a_positive_number_is_ignored_by_the_proxy();
 	test_the_system_answers_for_the_seam_and_keeps_its_answer();
 	test_the_header_word_flash_and_notice_follow_what_is_held();
+	test_the_probe_line_names_what_the_system_gives_and_the_package_it_lacks();
+	test_the_probe_line_names_packages_only_on_linux();
+	test_the_probe_line_keeps_its_hint_at_the_dialogs_width();
+	test_the_info_lines_say_the_mode_the_system_and_the_seam();
 	test_git_is_told_no_hook_and_where_its_repository_is();
 	test_a_command_in_a_sandbox_ends_as_it_did_without_one();
 	test_one_writable_view_runs_at_a_time();

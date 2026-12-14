@@ -107,6 +107,17 @@ static void e_t_truecolor_detect(void);
 /* What e_t_next_byte returns when no byte came. */
 #define E_T_NO_BYTE      ERR
 #define E_T_NUL_BYTE     0       /* the byte a terminal sends for Ctrl-Space */
+#define E_T_BYTE_MAX     0xff    /* the largest value of a byte of input */
+/* The bytes that start a UTF-8 character of two to four bytes. */
+#define E_T_UTF8_LEAD_FIRST 0xC0
+#define E_T_UTF8_LEAD_LAST  0xF7
+/* The first number past a byte.  Curses reports a function key as a number
+   above KEY_CODE_YES, which collides with the code points of text (U+0199 is
+   KEY_RESIZE), so e_t_next_byte tags such a number into this private band
+   and every reader in this file asks e_t_is_curses.  No tagged number ever
+   leaves e_t_decode_key: each becomes a key of the key space, -1 or 0. */
+#define E_T_CURSES_BASE  0x400000
+#define E_T_CURSES(k)    (E_T_CURSES_BASE + (k))
 /* "unknown": a reply the terminal has not given. */
 #define E_T_KEYS_UNKNOWN (-1)
 
@@ -2009,11 +2020,9 @@ int e_t_sys_end()
 static int e_t_input_is_gone(void);
 
 /* One decoded key that was read and then not used (the drag poll met a key
-   where it looked for the mouse): the next read returns it first, with the
-   character flag it was read with. */
+   where it looked for the mouse): the next read returns it first. */
 static int e_t_unread_valid = 0;
 static int e_t_unread_key_code = 0;
-static int e_t_unread_was_char = 0;
 
 /* The bytes of the last key, as e_t_next_byte took them, kept for the
    key-codes view.  The next byte that arrives after a key was returned starts
@@ -2041,6 +2050,40 @@ static void e_t_sequence_note(int c)
   e_t_sequence[e_t_sequence_len++] = c;
 }
 
+#ifdef NCURSES
+/**
+ * e_t_is_curses - Is this a curses key code, tagged by e_t_next_byte?
+ * @c: what e_t_next_byte or e_t_read_raw returned.
+ * Return: non-zero for a function key curses reported, not a byte or text.
+ */
+static int e_t_is_curses(int c)
+{
+ return(c > E_T_CURSES(KEY_CODE_YES));
+}
+
+/**
+ * e_t_curses_value - The number curses itself gave for a tagged key code.
+ * @c: a code for which e_t_is_curses holds.
+ * Return: the value getch returned (KEY_RESIZE, KEY_F(5), ...).
+ */
+static int e_t_curses_value(int c)
+{
+ return(c - E_T_CURSES_BASE);
+}
+
+/**
+ * e_t_curses_tag - Put a curses key code into the private band.
+ * @c: what getch returned.
+ * Return: @c for a byte or no byte, the tagged code for a function key.
+ */
+static int e_t_curses_tag(int c)
+{
+ if (c > KEY_CODE_YES)
+  return(E_T_CURSES(c));
+ return(c);
+}
+#endif
+
 /**
  * e_t_next_byte - Take the next byte, or curses key code, off the keyboard.
  * @wait_ms: E_T_WAIT_BLOCK to wait for it, 0 to take only what is already
@@ -2048,8 +2091,9 @@ static void e_t_sequence_note(int c)
  *
  * The one call of this file that reads the keyboard: the decoder, the tail
  * readers and the drag poll all take their bytes here, so what was read
- * and what was left is decided in one place.
- * Return: the byte or key code, or E_T_NO_BYTE when none came.
+ * and what was left is decided in one place.  A curses key code is tagged
+ * here, and only here, so it is never taken for a byte or a letter.
+ * Return: the byte or tagged key code, or E_T_NO_BYTE when none came.
  */
 static int e_t_next_byte(int wait_ms)
 {
@@ -2059,12 +2103,14 @@ static int e_t_next_byte(int wait_ms)
  timeout(wait_ms);
  c = getch();
  timeout(-1);
+ e_t_sequence_note(c);
+ return(e_t_curses_tag(c));
 #else
  (void)wait_ms;
  c = fk_getch();
-#endif
  e_t_sequence_note(c);
  return(c);
+#endif
 }
 
 /**
@@ -2101,15 +2147,18 @@ static void e_t_key_facts(WpeKeyFacts *facts)
 
 /**
  * e_t_push_back - Put a byte back so the next read takes it first.
- * @c: a byte e_t_next_byte returned.
+ * @c: a byte or tagged key code e_t_next_byte returned.
  *
  * For the one place that reads a byte before knowing whether it belongs to
  * what it is assembling (a UTF-8 character met a byte that is not a
- * continuation).
+ * continuation).  Curses takes its own number back, and e_t_next_byte tags
+ * it again when it is read, so a code is tagged once.
  */
 static void e_t_push_back(int c)
 {
 #ifdef NCURSES
+ if (e_t_is_curses(c))
+  c = e_t_curses_value(c);
  ungetch(c);
 #else
  (void)c;
@@ -2207,33 +2256,113 @@ static int e_t_key_take(int want)
 }
 
 #ifdef NCURSES
+/* The smallest code point each UTF-8 length may spell.  A shorter spelling
+   (C0 9B for Esc, C1 81 for A) is an overlong form: a control or a letter
+   smuggled past the places that look at bytes. */
+#define E_T_UTF8_MIN_2 0x80
+#define E_T_UTF8_MIN_3 0x800
+#define E_T_UTF8_MIN_4 0x10000
+
+/**
+ * e_t_utf8_is_continuation - Is this a continuation byte of UTF-8?
+ * @c: what e_t_next_byte returned.
+ *
+ * A key curses reported between the bytes of a character (a resize, a mouse
+ * report) is no continuation, whatever its number looks like in binary.
+ * Return: non-zero for 0x80 to 0xBF.
+ */
+static int e_t_utf8_is_continuation(int c)
+{
+ return(c >= 0 && c <= E_T_BYTE_MAX && (c & 0xC0) == 0x80);
+}
+
+/* The most curses key codes kept aside while one letter is read. */
+#define E_T_ASIDE_MAX 4
+
+/**
+ * e_t_push_back_aside - Give the codes kept aside back, in the order they came.
+ * @aside: the tagged codes; @n: how many.
+ */
+static void e_t_push_back_aside(const int *aside, int n)
+{
+ int k;
+
+ for (k = n - 1; k >= 0; k--)
+  e_t_push_back(aside[k]);
+}
+
+/**
+ * e_t_utf8_assemble - Join a UTF-8 lead byte with its continuation bytes.
+ * @first: a lead byte, 0xC0 to 0xF7.
+ *
+ * What the user gets: a typed letter arrives whole even when a key the
+ * terminal sent in the middle of it (a resize) came between its bytes: the
+ * key is kept aside while the letter is read and handed back after it, so
+ * it is applied and the letter is not split; a malformed form (an overlong spelling) is one replacement
+ * character and never a control or another letter.
+ * Return: the code point (the caller gives it to wpe_text_code), the lead
+ * byte itself when the sequence stalls or is broken off, or U+FFFD for an
+ * overlong form.
+ */
 static int e_t_utf8_assemble(int first)
 {
- int cp, i, expect;
+ int cp, i, expect, minimum;
  int cont;
+ int aside[E_T_ASIDE_MAX];
+ int n_aside = 0;
 
  if ((first & 0xE0) == 0xC0)
-  { cp = first & 0x1F; expect = 1; }
+  { cp = first & 0x1F; expect = 1; minimum = E_T_UTF8_MIN_2; }
  else if ((first & 0xF0) == 0xE0)
-  { cp = first & 0x0F; expect = 2; }
+  { cp = first & 0x0F; expect = 2; minimum = E_T_UTF8_MIN_3; }
  else if ((first & 0xF8) == 0xF0)
-  { cp = first & 0x07; expect = 3; }
+  { cp = first & 0x07; expect = 3; minimum = E_T_UTF8_MIN_4; }
  else
   return first;
  for (i = 0; i < expect; i++)
  {
   cont = e_t_next_byte(INPUT_POLL_MS);
   if (cont == E_T_NO_BYTE)
+  {
+   e_t_push_back_aside(aside, n_aside);
    return first;            /* sequence stalled: emit the lead byte as-is */
-  if ((cont & 0xC0) != 0x80)
+  }
+  if (e_t_is_curses(cont) && n_aside < E_T_ASIDE_MAX)
+  {
+   aside[n_aside++] = cont; /* a resize or a mouse report between the bytes:
+                               kept until the letter is whole */
+   i--;
+   continue;
+  }
+  if (!e_t_utf8_is_continuation(cont))
   {
    e_t_push_back(cont);     /* not a continuation byte: requeue it so the
                                next read sees it instead of dropping it */
+   e_t_push_back_aside(aside, n_aside);
    return first;
   }
   cp = (cp << 6) | (cont & 0x3F);
  }
+ e_t_push_back_aside(aside, n_aside);
+ if (cp < minimum)
+  return WPE_TEXT_REPLACEMENT;
  return cp;
+}
+
+/**
+ * e_t_alt_character_key - The key for ESC followed by a character beyond ASCII.
+ * @first: the character's UTF-8 lead byte, already read.
+ *
+ * What the user gets: Alt with a letter of another alphabet is one key the
+ * editor has no use for, not Esc followed by half a letter typed into the
+ * text.
+ * Return: the Alt chord's code, 0 when the editor has none for it.
+ */
+static int e_t_alt_character_key(int first)
+{
+ int cp = wpe_text_code(e_t_utf8_assemble(first));
+
+ return(wpe_key_code_char(cp, WPE_MOD_ALT));
 }
 
 static int e_t_read_key(int mode);
@@ -2259,7 +2388,7 @@ static int e_t_press_counts(int key, int held_before)
   return (g_mouse_buttons & ~held_before) != 0;
  if (key == 0)
   return 0;
- if (wpe_key_is_notice(key) && !e_input_was_char)
+ if (wpe_key_is_notice(key))
   return 0;
  return 1;
 }
@@ -2276,7 +2405,7 @@ static int e_t_drop_one_byte(int c, int *pasted, int *resized)
  int held_before = g_mouse_buttons;
  int key = e_t_decode_key(c, E_T_READ_NO_WAIT);
 
- if (key == WPE_RESIZE && !e_input_was_char)
+ if (key == WPE_RESIZE)
  {
   *resized = 1;
   return 0;
@@ -2325,14 +2454,12 @@ static int e_t_key_is_wheel(int key)
  * e_t_decoded_is_wheel - Did the decoder give a wheel step?
  * @decoded: what e_t_decode_key returned.
  *
- * A wheel step is the editor's own scroll code, never a typed character that
- * happens to have the same number.
+ * A wheel step is the editor's own scroll code in the key space, never a
+ * typed character.
  * Return: non-zero for a step up or down.
  */
 static int e_t_decoded_is_wheel(int decoded)
 {
- if (e_input_was_char)
-  return 0;
  return e_t_key_is_wheel(decoded);
 }
 
@@ -2345,7 +2472,7 @@ static int e_t_decoded_is_wheel(int decoded)
  */
 static int e_t_typed_kind(int decoded, int held_before, int *key)
 {
- if (decoded == WPE_RESIZE && !e_input_was_char)
+ if (decoded == WPE_RESIZE)
   return WPE_TYPED_RESIZED;
  if (e_t_decoded_is_wheel(decoded))
  {
@@ -2437,7 +2564,7 @@ static int e_t_type_ahead_drop(int *pasted)
  e_t_settle_output();
  if (e_t_take_unread_key(&key))
  {
-  if (key == WPE_RESIZE && !e_input_was_char)
+  if (key == WPE_RESIZE)
    resized = 1;
   else
    dropped++;
@@ -2445,19 +2572,9 @@ static int e_t_type_ahead_drop(int *pasted)
  while ((c = e_t_read_raw(INPUT_NO_WAIT_MS)) != E_T_NO_BYTE)
   dropped += e_t_drop_one_byte(c, pasted, &resized);
  if (resized)
- {
-  e_input_was_char = 0;      /* the resize is the editor's own code */
   e_t_unread_key(WPE_RESIZE);
- }
  return dropped;
 }
-
-/* e_t_getch_poll maintains the shared e_input_was_char signal (declared in
-   edit.h, defined in we_edit.c): it sets the flag when it decodes a UTF-8
-   character, so e_t_getch does not mistake a Unicode codepoint >= 256 for an
-   ncurses KEY_ code and swallow it through the function-key switch, and
-   character insertion trusts it for codepoints that collide with xwpe key
-   codes. */
 
 /* Exit code of an editor whose terminal input ended (nano and vim also exit
    non-zero then).  Non-zero is what makes e_exit save the open buffers. */
@@ -2523,9 +2640,9 @@ static int e_t_key_read_wait_ms(int keyboard_watched)
  * @wait_ms: as for e_t_next_byte.
  *
  * A UTF-8 lead byte is joined with its continuation bytes into one code
- * point, and e_input_was_char says so, so a typed letter above 255 is not
- * taken for one of the editor's key codes.
- * Return: the byte, key code or code point, or E_T_NO_BYTE.
+ * point, which goes through wpe_text_code: a character is text or U+FFFD,
+ * never a key.  The byte 0xFF is no character of UTF-8 and is dropped.
+ * Return: the byte, tagged key code or code point, or E_T_NO_BYTE.
  */
 static int e_t_read_raw(int wait_ms)
 {
@@ -2533,13 +2650,10 @@ static int e_t_read_raw(int wait_ms)
 
  if (c == E_T_NO_BYTE)
   return(c);
- if ((unsigned int)c >= 0xC0 && (unsigned int)c <= 0xF7)
- {
-  c = e_t_utf8_assemble(c);
-  e_input_was_char = 1;
- }
- else
-  e_input_was_char = 0;
+ if (c == E_T_BYTE_MAX)
+  return(E_T_NO_BYTE);
+ if (c >= E_T_UTF8_LEAD_FIRST && c <= E_T_UTF8_LEAD_LAST)
+  return(wpe_text_code(e_t_utf8_assemble(c)));
  return(c);
 }
 
@@ -2622,10 +2736,7 @@ static int e_t_hold_poll(void)
  int c;
 
  if (e_t_hold_walk_ran())
- {
-  e_input_was_char = 0;
   return(WPE_RESIZE);
- }
  c = e_t_read_raw(INPUT_NO_WAIT_MS);
  if (c != E_T_NO_BYTE)
   return(c);
@@ -2633,10 +2744,7 @@ static int e_t_hold_poll(void)
   e_t_input_ended();
  e_fd_hold_wait(s_t_stdin_registered, s_t_hold_bound_ms);
  if (e_t_hold_walk_ran())
- {
-  e_input_was_char = 0;
   return(WPE_RESIZE);
- }
  return(e_t_read_raw(INPUT_NO_WAIT_MS));
 }
 
@@ -2669,10 +2777,7 @@ static int e_t_getch_poll(void)
  for (;;)
  {
   if (e_t_pending_walk_ran())
-  {
-   e_input_was_char = 0;          /* a notice, never a typed character */
    return(WPE_RESIZE);
-  }
   c = e_t_read_raw(e_t_key_read_wait_ms(s_t_stdin_registered));
   if (c != E_T_NO_BYTE)
    return c;
@@ -2690,17 +2795,11 @@ static int e_t_getch_poll(void)
      itself, so only the editor's own loops, at depth 0, are told. */
   notice = wpe_paint_wait_notice(&wait_mark);
   if (notice)
-  {
-   e_input_was_char = 0;          /* the editor's own code is never a typed character */
    return(notice);
-  }
   /* A callback that ran during the wait noted a resize or a lost screen:
      the walk runs here, between two callbacks, as X11's reader does. */
   if (e_t_pending_walk_ran())
-  {
-   e_input_was_char = 0;
    return(WPE_RESIZE);
-  }
 #ifdef HAVE_LIBGPM
   if (g_gpm_click_pending)
   {
@@ -2836,7 +2935,6 @@ static int e_t_sgr_mouse(void)
 #define E_T_CSI_INTERMEDIATE_FIRST 0x20
 #define E_T_CSI_FINAL_FIRST        0x40
 #define E_T_CSI_FINAL_LAST         0x7e
-#define E_T_BYTE_MAX               0xff
 
 /**
  * e_t_csi_read_tail - Read the rest of an escape sequence the keyboard sent.
@@ -2911,17 +3009,12 @@ static int e_t_csi_paste_marker(const char *tail, size_t n)
  * of the terminal knows it.
  * The report forms of modifyOtherKeys and the kitty protocol are read
  * here too, by the same table, so Ctrl-Shift-P, Ctrl-H and Esc arrive as the
- * keys they are.  Typed text in a report is flagged as a character.
+ * keys they are.  Typed text in a report is the character itself.
  * Return: the key code, or 0 when the tail is not a bound key.
  */
 static int e_t_csi_tail_key(int intro, const char *tail, size_t n)
 {
- int is_text;
- int code = wpe_key_decode_csi(intro, tail, n, &is_text);
-
- if (code != 0 && is_text)
-  e_input_was_char = 1;
- return(code);
+ return(wpe_key_decode_csi(intro, tail, n));
 }
 
 /* The replies a terminal gives to the keyboard questions e_t_keyboard_
@@ -3144,7 +3237,7 @@ static void e_t_drain_resizes(void)
 {
  int next;
 
- while ((next = e_t_next_byte(INPUT_NO_WAIT_MS)) == KEY_RESIZE)
+ while ((next = e_t_next_byte(INPUT_NO_WAIT_MS)) == E_T_CURSES(KEY_RESIZE))
   ;
  if (next != E_T_NO_BYTE)
   e_t_push_back(next);
@@ -3221,19 +3314,18 @@ static int e_t_decode_key(int c, int mode)
  s_t_mouse_report_dropped = 0;
  /* The reader above curses' range makes these itself: looking one up in the
     key table finds no binding and would answer "no key at all", so a wait
-    that has something to say says nothing.  A character the user typed keeps
-    the flag the reader set for it, which is what tells U+07D2 and U+07D8
-    from the resize and the top-window notice that share their numbers. */
+    that has something to say says nothing.  They lie in the key space, so a
+    typed character never has their numbers. */
  if (wpe_key_is_synthetic(c))
   return(c);
  /* A terminal sends NUL for Ctrl-Space (and for Ctrl-` and Ctrl-@, which
     it cannot tell apart).  It is the key Ctrl-Space, not a character to
     type and not "no key". */
- if (c == E_T_NUL_BYTE && !e_input_was_char)
+ if (c == E_T_NUL_BYTE)
   return(WPE_CTRL_SPACE);
- if (c > KEY_CODE_YES && !e_input_was_char)
+ if (e_t_is_curses(c))
  {
-  switch (c)
+  switch (e_t_curses_value(c))
   {
    case KEY_RESIZE:
     e_t_take_resize();
@@ -3256,7 +3348,7 @@ static int e_t_decode_key(int c, int mode)
    }
 #endif
    case KEY_ENTER:  c = WPE_CR; break;   /* the keypad's Enter */
-   default:  c = e_t_curses_key(c, WPE_MOD_NONE); break;
+   default:  c = e_t_curses_key(e_t_curses_value(c), WPE_MOD_NONE); break;
   }
  }
  else if ( c == WPE_TAB )
@@ -3278,10 +3370,12 @@ static int e_t_decode_key(int c, int mode)
   c = e_t_next_byte(ESC_ALT_DELAY_MS);
   if (c == E_T_NO_BYTE)
    return(WPE_ESC);
-  if (c > KEY_CODE_YES)
-   c = e_t_curses_key(c, WPE_MOD_ALT);   /* ESC then a key is that key with Alt */
+  if (e_t_is_curses(c))
+   c = e_t_curses_key(e_t_curses_value(c), WPE_MOD_ALT);   /* ESC then a key is that key with Alt */
   else if (c == 127)
    c = AltBS;
+  else if (c >= E_T_UTF8_LEAD_FIRST && c <= E_T_UTF8_LEAD_LAST)
+   c = e_t_alt_character_key(c);
   else if (c == '[' || c == 'O')
   {
    /* ESC '[' / ESC 'O' that ncurses did not fold into a KEY_ code: decode the
@@ -3340,7 +3434,6 @@ static void e_t_unread_key(int key)
 {
  e_t_unread_valid = 1;
  e_t_unread_key_code = key;
- e_t_unread_was_char = e_input_was_char;
 }
 
 /**
@@ -3354,7 +3447,6 @@ static int e_t_take_unread_key(int *key)
   return(0);
  e_t_unread_valid = 0;
  *key = e_t_unread_key_code;
- e_input_was_char = e_t_unread_was_char;
  return(1);
 }
 
@@ -3485,9 +3577,9 @@ int e_t_getch()
   return(WPE_ESC);
  bk = bioskey();
  if (bk & 3)
-  pshift = 512;
+  pshift = WPE_KEY_SHIFT_OFFSET;
  else if (bk & 4)
-  pshift = 514;
+  pshift = WPE_KEY_CTRL_OFFSET;
  if (c == WPE_ESC)
  {
   if ((c = fk_getch()) == WPE_ESC)
@@ -3537,14 +3629,14 @@ int e_find_key(int c, int j, int sw)
 	       case 20:  return(AltBS);
 	       case 21:  return(AF1);
 	       case 22:  return(CEND);
-	       case 33:  return(BUP+512);
-	       case 34:  return(BDO+512);
-	       case 35:  return(CCLE+512);
-	       case 36:  return(CCRI+512);
-	       case 37:  return(CPS1+512);
-	       case 38:  return(CBUP+512);
-	       case 39:  return(CEND+512);
-	       case 40:  return(CBDO+512);
+	       case 33:  return(BUP+WPE_KEY_SHIFT_OFFSET);
+	       case 34:  return(BDO+WPE_KEY_SHIFT_OFFSET);
+	       case 35:  return(CCLE+WPE_KEY_SHIFT_OFFSET);
+	       case 36:  return(CCRI+WPE_KEY_SHIFT_OFFSET);
+	       case 37:  return(CPS1+WPE_KEY_SHIFT_OFFSET);
+	       case 38:  return(CBUP+WPE_KEY_SHIFT_OFFSET);
+	       case 39:  return(CEND+WPE_KEY_SHIFT_OFFSET);
+	       case 40:  return(CBDO+WPE_KEY_SHIFT_OFFSET);
 	       case 41:  return(CEND);
 	       default:  return(0);
 	    }
@@ -3584,14 +3676,14 @@ int e_find_key(int c, int j, int sw)
 	       case 30:  return(SF8);
 	       case 31:  return(SF9);
 	       case 32:  return(SF10);
-	       case 33:  return(CUP+512);
-	       case 34:  return(CDO+512);
-	       case 35:  return(CLE+512);
-	       case 36:  return(CRI+512);
-	       case 37:  return(POS1+512);
-	       case 38:  return(BUP+512);
-	       case 39:  return(ENDE+512);
-	       case 40:  return(BDO+512);
+	       case 33:  return(CUP+WPE_KEY_SHIFT_OFFSET);
+	       case 34:  return(CDO+WPE_KEY_SHIFT_OFFSET);
+	       case 35:  return(CLE+WPE_KEY_SHIFT_OFFSET);
+	       case 36:  return(CRI+WPE_KEY_SHIFT_OFFSET);
+	       case 37:  return(POS1+WPE_KEY_SHIFT_OFFSET);
+	       case 38:  return(BUP+WPE_KEY_SHIFT_OFFSET);
+	       case 39:  return(ENDE+WPE_KEY_SHIFT_OFFSET);
+	       case 40:  return(BDO+WPE_KEY_SHIFT_OFFSET);
 	       case 41:  return(ENDE);
 	       default:  return(0);
 	    }

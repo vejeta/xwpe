@@ -43,7 +43,8 @@ SYMBOLS_LIST = "pc+us+inet(evdev)+" + SYMBOLS
 
 # The characters of the layout, one spare key each.  It holds what the rows
 # type today (U+011F, U+00E9, U+20AC, U+0101, U+0130, U+0434, U+65E5,
-# U+1D11E, the one above the Basic Multilingual Plane) and the
+# U+1D11E, the one above the Basic Multilingual Plane, and four letters
+# whose numbers were once the numbers of the editor's keys) and the
 # letters a test of text handling most likely types next: the Turkish
 # letters, the Latin-1 letters of the western languages, the pound sign,
 # a few Greek and Cyrillic letters and Japanese characters.  A row that
@@ -56,7 +57,12 @@ TYPED_CHARACTERS = (
     "αβγλ"
     "дДжЖ"
     "日本語"
-    "\U0001d11e")
+    "\U0001d11e"
+    # Letters whose numbers were once the numbers of the editor's own keys:
+    # ya (Ctrl-D), the old Cyrillic yat (Esc), a Nko letter (a resize notice)
+    # theta (Ctrl-Break) and l with a stroke (F9).  Each must arrive as the
+    # letter it is.
+    "яѩߒθł")
 
 # The dead keys of the layout, by their key symbol names: a key that makes
 # no character of its own and combines with the next one (the input method

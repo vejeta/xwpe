@@ -19,10 +19,10 @@ import pytest
 
 import gui_owner
 import program_gate
-from wpe_driver import WpeSession, ALT, assistant_build, wait_box_keys, wait_until, wait_screen
+from build_config import requires
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until, wait_screen
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 ESC = "\033"
 CTRL_U = "\x15"

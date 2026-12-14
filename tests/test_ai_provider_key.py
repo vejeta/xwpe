@@ -11,12 +11,11 @@ switches to "provb", and asserts the key was written to prova's file.
 """
 import os
 
-import pytest
 
-from wpe_driver import WpeSession, assistant_build
+from build_config import requires
+from wpe_driver import WpeSession
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _read_key_file(cfg, provider):

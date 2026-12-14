@@ -5,11 +5,10 @@ keep working while a turn streams, and the "Alt-G AI" entry sits in a fixed
 bottom-bar slot.  The mock backend answers every turn; XDG_STATE_HOME points
 into the test's directory so the session file can be seen.
 """
-import pytest
-from wpe_driver import WpeSession, ALT, WAIT_SCALE, assistant_build, wait_screen
+from build_config import requires
+from wpe_driver import WpeSession, ALT, WAIT_SCALE, wait_screen
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
 ALT_C = "\033c"

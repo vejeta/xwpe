@@ -17,7 +17,7 @@ import subprocess
 import pytest
 import gui_owner
 from host_tools import needs
-from test_ai_changeset import _ai_build
+from build_config import requires
 from test_ai_changeset import ORIG, _trace_text
 from test_ai_contain_d185_commit import RUN_EDIT, _env, _press_c, _session
 from test_ai_contain_git_escapes import _git, _repo, SEED
@@ -25,7 +25,7 @@ from wpe_driver import ALT, WpeSession, wait_trace, wait_until
 from git_questions import refused, unanswered
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git"),
     needs("fact:namespaces"),
 ]
@@ -123,6 +123,23 @@ def test_a_question_that_got_no_answer_is_one_trace_line_naming_it(tmp_path):
     assert CHECKPOINT_IS_GIT in trace, "the other questions were refused too:\n" + trace[-800:]
 
 
+GIT_SAYS = "fatal: stand-in write-tree failure"
+
+
+# @scenario SC-ai-agent-99
+def test_a_checkpoint_git_that_fails_leaves_its_first_line_in_the_trace(tmp_path):
+    """A git that exits 128 with a message: the trace line of the question carries the first line it said.
+
+    Red before this pass: the line held the status only, and a red CI run named neither the verb nor the cause.
+    """
+    stand_in = _failing_git(tmp_path, "write-tree", says=GIT_SAYS)
+    path = "%s:%s" % (stand_in, os.environ.get("PATH", "/usr/bin:/bin"))
+    _, trace = _pane_after_checkpoint(tmp_path, "says", {"PATH": path})
+    lines = _lines_naming(trace, "checkpoint")
+    assert lines, "no line names the question:\n" + trace[-800:]
+    assert any("reply=unanswered status=128 said=" + GIT_SAYS in l for l in lines), lines
+
+
 # @scenario SC-ai-agent-99
 def test_a_row_from_the_second_start_leaves_the_first_alone(tmp_path):
     """git-unanswered:where@2 lets the first start of the question about HEAD answer and fails the rest.
@@ -209,13 +226,15 @@ def _line_macros():
     return defines
 
 
-def _failing_git(folder, verb):
-    """A folder with a `git` that fails (exit 128) when @verb is among its words and is git otherwise."""
+def _failing_git(folder, verb, says=""):
+    """A folder with a `git` that fails (exit 128) when @verb is among its words and is git otherwise.
+
+    @says, when given, is the line it prints on its error output first, as git does when it fails."""
     bin_dir = folder / "failing-git"
     bin_dir.mkdir()
     script = bin_dir / "git"
-    script.write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = "%s" ] && exit 128; done\nexec %s "$@"\n'
-                      % (verb, shutil.which("git")))
+    script.write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = "%s" ] && { %s exit 128; }; done\nexec %s "$@"\n'
+                      % (verb, ("echo '%s' >&2;" % says) if says else "", shutil.which("git")))
     script.chmod(0o755)
     return bin_dir
 

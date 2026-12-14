@@ -9,6 +9,7 @@ not start is refused; a wait that runs out names its event and its scale.
 import ctypes
 import errno
 import fcntl
+import json
 import os
 import pty
 import re
@@ -28,6 +29,7 @@ import types
 import pytest
 
 import gui_owner
+import harness_tmp
 import procinfo
 from host_tools import needs
 
@@ -43,7 +45,6 @@ FAKE_X_DISPLAY = ":4242"
 FAKE_SOCKET = "wl-standin"
 # The stand-ins announce themselves in their log; a row waits for that.
 READY_S = 10.0
-GO_POLL_S = 0.05
 SLOW_EXIT_S = 0.8
 GRANDCHILD_LINE = "grandchild "
 READY_LINE = "ready"
@@ -72,6 +73,40 @@ def _wait_forever():
     """Sleep until a signal ends the process."""
     while True:
         signal.pause()
+
+
+def _block_until_released(path):
+    """Block in the read of the named pipe at @path until the row writes its
+    release byte (a _GoPipe): the stand-in asks the kernel, so no clock runs
+    in it and it ends the moment the row says so."""
+    with open(path, "rb") as pipe:
+        pipe.read(1)
+
+
+class _GoPipe:
+    """A named pipe that makes a stand-in go on when the row releases it.
+
+    The row holds the pipe open for writing from the start, so the byte it
+    writes is kept for a stand-in that has not opened its end yet and the
+    release is never lost.  Closed when the row ends."""
+
+    def __init__(self, path, request):
+        os.mkfifo(str(path))
+        self.path = str(path)
+        self._fd = os.open(self.path, os.O_RDWR)
+        request.addfinalizer(self.close)
+
+    def __str__(self):
+        return self.path
+
+    def release(self):
+        """Let the stand-in that blocks on this pipe go on."""
+        os.write(self._fd, b"x")
+
+    def close(self):
+        if self._fd is not None:
+            os.close(self._fd)
+            self._fd = None
 
 
 def _standin_leaker(comm, folder=None):
@@ -225,8 +260,7 @@ def _standin_crasher_apart(comm, go):
         _set_comm(comm)
         _say(GRANDCHILD_LINE + str(os.getpid()))
         _wait_forever()
-    while not os.path.exists(go):
-        time.sleep(GO_POLL_S)
+    _block_until_released(go)
     os._exit(0)
 
 
@@ -248,11 +282,9 @@ def _standin_orphan_maker(seen, go):
     if os.fork() == 0:
         if os.fork() == 0:
             _say(GRANDCHILD_LINE + str(os.getpid()))
-            while not os.path.exists(go):
-                time.sleep(GO_POLL_S)
+            _block_until_released(go)
             os._exit(0)
-        while not os.path.exists(seen):
-            time.sleep(GO_POLL_S)
+        _block_until_released(seen)
         os._exit(0)
     _wait_forever()
 
@@ -914,7 +946,7 @@ def test_an_editor_that_ended_on_its_own_is_still_swept(owner, tmp_path, request
 def _start_apart(owner, tmp_path, request):
     """A stand-in editor with a child in a session of its own, and the
     file that makes it end on its own."""
-    go = tmp_path / "go"
+    go = _GoPipe(tmp_path / "go", request)
     editor = _start_standin(owner, tmp_path, request,
                             ["--crasher-apart", LEAK_COMM, str(go)])
     return editor, go, _wait_grandchild(editor)
@@ -922,7 +954,7 @@ def _start_apart(owner, tmp_path, request):
 
 def _crash(editor, go):
     """Make the stand-in editor end on its own and wait until it has."""
-    go.write_text("")
+    go.release()
     gui_owner.wait_for(lambda: not editor.running(),
                        "the stand-in editor to end on its own", READY_S,
                        state_fn=editor.log_text)
@@ -966,7 +998,7 @@ def test_a_child_in_its_own_session_is_known_only_from_the_refresh(
 def _orphan_zombie(owner, tmp_path, request):
     """An editor stand-in whose orphan B, known to the snapshot, has ended
     and is a zombie of pytest.  Returns (editor, B's pid)."""
-    seen, go = tmp_path / "seen", tmp_path / "go"
+    seen, go = _GoPipe(tmp_path / "seen", request), _GoPipe(tmp_path / "go", request)
     display = _fake_x_display(owner, tmp_path)
     editor = gui_owner.Editor.start(
         owner, sys.executable,
@@ -975,11 +1007,11 @@ def _orphan_zombie(owner, tmp_path, request):
         request=request)
     orphan = _wait_grandchild(editor)
     editor.refresh_tree()
-    seen.write_text("")
+    seen.release()
     gui_owner.wait_for(lambda: procinfo.run_state(orphan) is not None
                        and _parent_of(orphan) == os.getpid(),
                        "the orphan to come to pytest", READY_S)
-    go.write_text("")
+    go.release()
     gui_owner.wait_for(lambda: procinfo.run_state(orphan) == procinfo.ZOMBIE,
                        "the orphan to end", READY_S)
     return editor, orphan
@@ -1115,7 +1147,14 @@ INNER_END_S = 120.0
 SETTLE_S = 8.0
 SERVER_FILES = ("/tmp/.X%d-lock", "/tmp/.X11-unix/X%d")
 INNER_ROW = "test_block_marking.py"
-RUNTIME_PREFIX = "xwpe-wl-"
+# The probe rows of tests/x11/test_session_hooks_probe.py: they write what
+# the nested session's hooks did to the file this variable names, and skip
+# themselves when it is not set.
+PROBE_ROW = "test_session_hooks_probe.py"
+PROBE_RECORD_VAR = "INNER_PROBE_RECORD"
+PROBE_HOOKS = "test_the_session_hooks_ran"
+PROBE_ENGINE = "test_a_denied_program_ends_the_row_in_an_error"
+REPO_ROOT = os.path.dirname(gui_owner.HERE)
 
 
 def _write_launcher(folder, record_dir):
@@ -1217,22 +1256,37 @@ class _InnerRun:
     some keys in its environment.  The row ends what a red run leaves by the
     pids it finds, so a red run of the row itself leaves nothing."""
 
-    def __init__(self, root, suite):
+    def __init__(self, root, suite, row=INNER_ROW, probe=None):
         self.suite = suite
         self.work = os.path.join(str(root), "work")
         self.records = os.path.join(str(root), "records")
-        for folder in (self.work, self.records, os.path.join(str(root), "home")):
+        # The inner session's TMPDIR: its root (and with a path this long its
+        # short root in /tmp) belongs to the inner pid, which end() sweeps.
+        self.tmpdir = os.path.join(str(root), "tmp")
+        for folder in (self.work, self.records, self.tmpdir,
+                       os.path.join(str(root), "home")):
             os.makedirs(folder)
         self.exit_code = None
         env = {"PATH": os.environ.get("PATH", ""),
                "HOME": os.path.join(str(root), "home"), "TERM": "xterm",
+               "TMPDIR": self.tmpdir,
                "XWPE_BIN": _write_launcher(root, self.records)}
         env["WPE_BIN"] = env["XWPE_BIN"]
         env.update(CANARY_VALUES)
+        self.probe_record = os.path.join(str(root), "probe.json")
+        if probe is not None:
+            env[PROBE_RECORD_VAR] = self.probe_record
         self.log = os.path.join(str(root), "inner.log")
+        # --rootdir: started from a folder outside the repository, pytest
+        # would take the suite's own folder as its root and never load
+        # tests/conftest.py, which holds the row's begin, the owner's session
+        # fixture, the row clock and the engine guard's verdict.
         argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                "--rootdir", REPO_ROOT,
                 "--basetemp", os.path.join(self.work, "base"), "-x",
-                os.path.join(gui_owner.HERE, suite, INNER_ROW)]
+                os.path.join(gui_owner.HERE, suite, row)]
+        if probe is not None:
+            argv += ["-k", probe]
         with open(self.log, "wb") as log:
             self.proc = subprocess.Popen(argv, cwd=self.work, env=env,
                                          stdin=subprocess.DEVNULL, stdout=log,
@@ -1295,9 +1349,10 @@ class _InnerRun:
 
     def end(self):
         """End what the run left: the inner pytest, then every process still
-        under its folder, each by its pid, then the files its servers and
-        its runtime folder left on a hard kill."""
-        rec = _read_record(self.records)
+        under its folder, each by its pid, then the files its servers left on
+        a hard kill, then the roots of the inner pid in its TMPDIR and in the
+        short folder (a sweep narrowed to that pid: the lock decides, and the
+        sweep touches no other session's root)."""
         if self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -1309,9 +1364,8 @@ class _InnerRun:
             _kill_by_pid(pid, self.work)
         for path in self.server_files():
             os.unlink(path)
-        runtime = (rec or {"values": {}})["values"].get("XDG_RUNTIME_DIR", "")
-        if os.path.basename(runtime).startswith(RUNTIME_PREFIX) and os.path.isdir(runtime):
-            gui_owner._remove_tree(runtime)
+        for parent in (self.tmpdir, harness_tmp.SHORT_PARENT):
+            harness_tmp.sweep(parent, maker_pid=self.proc.pid)
 
 
 class _InnerRuns:
@@ -1345,6 +1399,94 @@ def inner_runs(tmp_path_factory):
     runs = _InnerRuns(tmp_path_factory.mktemp("inner"))
     yield runs
     runs.end()
+
+
+class _ProbeRuns:
+    """The finished nested runs of the probe rows, one per suite and row,
+    made once for the rows that read what they wrote."""
+
+    def __init__(self, root):
+        self.root = root
+        self.runs = {}
+
+    def get(self, suite, probe):
+        """The run of the probe row @probe in @suite, ended, with its facts
+        (the record it wrote, None when it wrote none)."""
+        key = (suite, probe)
+        if key not in self.runs:
+            run = _InnerRun(self.root / ("%s-%s" % key), suite, PROBE_ROW, probe)
+            run.wait_exit()
+            run.facts = None
+            if os.path.exists(run.probe_record):
+                with open(run.probe_record, encoding="utf-8") as handle:
+                    run.facts = json.load(handle)
+            self.runs[key] = run
+        return self.runs[key]
+
+    def end(self):
+        """End everything the runs left."""
+        for run in self.runs.values():
+            run.end()
+
+
+@pytest.fixture(scope="module")
+def probe_runs(tmp_path_factory):
+    """The nested probe runs, for the session-hook rows below."""
+    runs = _ProbeRuns(tmp_path_factory.mktemp("probe"))
+    yield runs
+    runs.end()
+
+
+def _hook_facts(probe_runs, suite):
+    """What the nested session's hooks did, or a failure naming the run."""
+    run = probe_runs.get(suite, PROBE_HOOKS)
+    assert run.facts, "the probe row wrote nothing: " + run.text()
+    # The row's id is repo-relative only when --rootdir is the repository:
+    # without it pytest takes another folder as the root, in every layout.
+    assert run.facts["node"].startswith("tests/%s/" % suite), run.facts["node"]
+    return run.facts
+
+
+# @scenario SC-harness-tmp-P2C
+@pytest.mark.parametrize("suite", SUITES)
+def test_a_nested_session_begins_the_row_in_the_owner(suite, probe_runs):
+    """Started from outside the repository the nested session still runs the
+    row's begin: the owner knows which row runs."""
+    facts = _hook_facts(probe_runs, suite)
+    assert facts["row_node"] == facts["node"], facts
+
+
+# @scenario SC-harness-tmp-P2C
+@pytest.mark.parametrize("suite", SUITES)
+def test_a_nested_session_has_the_owners_session_fixture(suite, probe_runs):
+    facts = _hook_facts(probe_runs, suite)
+    assert facts["process_owner_fixture"], facts
+
+
+# @scenario SC-harness-tmp-P2C
+@pytest.mark.parametrize("suite", SUITES)
+def test_a_nested_session_runs_the_row_under_its_clock(suite, probe_runs):
+    """The row clock is armed with the row's own id and a budget."""
+    facts = _hook_facts(probe_runs, suite)
+    assert facts["clock_armed"] and facts["clock_row"] == facts["node"], facts
+    assert facts["clock_budget_s"] > 0, facts
+
+
+# @scenario SC-harness-tmp-P2C
+@pytest.mark.parametrize("suite", SUITES)
+def test_a_nested_session_notes_its_basetemp(suite, probe_runs):
+    facts = _hook_facts(probe_runs, suite)
+    assert facts["noted_basetemp"] == facts["basetemp"], facts
+
+
+# @scenario SC-harness-tmp-P2C
+@pytest.mark.parametrize("suite", SUITES)
+def test_a_denied_program_fails_the_row_of_a_nested_session(suite, probe_runs):
+    """The engine guard's verdict reaches the nested row: the row ends in an
+    error that names EngineReached, so the outer run sees a failure."""
+    _hook_facts(probe_runs, suite)      # the session is the repository's
+    run = probe_runs.get(suite, PROBE_ENGINE)
+    assert run.exit_code != 0 and "EngineReached" in run.text(), run.text()
 
 
 def _signalled_run(tmp_path, request, suite, sig):
@@ -1404,6 +1546,13 @@ def test_a_killed_run_leaves_no_server_and_no_editor(suite, tmp_path, request):
     run = _signalled_run(tmp_path, request, suite, signal.SIGKILL)
     assert not run.after["editor_alive"] and not run.after["leftovers"] \
         and not run.after["server_files"], _describe_after(run)
+    values = run.record["values"]
+    tmpdir, runtime = values["TMPDIR"], values["XDG_RUNTIME_DIR"]
+    assert os.path.isdir(tmpdir) and os.path.isdir(runtime), \
+        "the kill ended nothing, so the editor's folders are still there"
+    run.end()
+    assert not os.path.exists(tmpdir), "the editor's TMPDIR outlived the run"
+    assert not os.path.exists(runtime), "the compositor's runtime folder outlived the run"
 
 
 # @scenario SC-harness-owner-36
@@ -1724,21 +1873,15 @@ class _EndRemovals:
         self.called.append("editor tmps")
         raise OSError("a folder that cannot be removed")
 
-    def _remove_farm(self):
-        self.called.append("farm")
-
-    def _remove_runtime_dirs(self):
-        self.called.append("runtime dirs")
-
-    def _remove_tool_home(self):
-        self.called.append("tool home")
+    def _remove_group(self):
+        self.called.append("group")
 
 
 # @scenario SC-run-folder-32
 def test_one_failed_removal_at_the_sessions_end_does_not_stop_the_others():
     ends = _EndRemovals()
     error = gui_owner.Owner._remove_everything_made(ends)
-    assert ends.called == ["editor tmps", "farm", "runtime dirs", "tool home"]
+    assert ends.called == ["editor tmps", "group"]
     assert isinstance(error, OSError)
 
 
@@ -2164,21 +2307,26 @@ def _release_stand_in(real_wait, fifo):
     blocking and trying again while the process runs (real_wait is the
     watch's own wait, which says when it ended) keeps a stand-in that died
     early from hanging the row in the open."""
-    deadline = time.monotonic() + gui_owner.scaled(READY_S)
-    while not real_wait(0) and time.monotonic() < deadline:
+    sent = {"done": False}
+
+    def try_to_release_once():
+        if real_wait(0):
+            return True
         try:
             fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
         except OSError as error:
             if error.errno != errno.ENXIO:      # no reader yet
                 raise
-            time.sleep(gui_owner.DEFAULT_POLL_S)
-            continue
+            return False
         try:
             os.write(fd, b"x")
         finally:
             os.close(fd)
+        sent["done"] = True
         return True
-    return False
+    return gui_owner.holds_within(
+        try_to_release_once, "the stand-in to open the release pipe or end",
+        READY_S) and sent["done"]
 
 
 # @scenario SC-harness-owner-78
@@ -2787,6 +2935,7 @@ class _TakesFewKeys:
     def __init__(self, takes):
         read_fd, self.write_fd = os.pipe()
         self.owned = types.SimpleNamespace(state=gui_owner.StateDump(read_fd))
+        self.owned.state.start_drain()
         self.takes = takes
         self.keys = 0
         self.typed = ""
@@ -2868,6 +3017,203 @@ def test_seed_text_refuses_an_editor_started_without_the_state_dump(owner):
     editor = types.SimpleNamespace(owned=types.SimpleNamespace(state=None))
     with pytest.raises(gui_owner.OwnerRefused, match="XWPE_TEST_STATE_DUMP"):
         gui_owner.seed_text(editor, SEED_TEXT)
+
+
+ONE_PIPE_PAGE = 4096
+DRAIN_TOTAL_BYTES = 1 << 20
+DRAIN_FILLER_BYTES = 400
+DRAIN_WAIT_S = 20.0
+DRAIN_SMALL_LIMIT = 1000
+
+
+def _numbered_dump(number):
+    """The bytes of one whole dump that says the editor has taken @number
+    keys, about DRAIN_FILLER_BYTES long, as the editor writes it."""
+    return (b"S %d ctx=edit top=1 autosaved=0 says=0\n"
+            b"L 1 H %s\nE %d\n" % (number, b"x" * DRAIN_FILLER_BYTES, number))
+
+
+class _DumpWriter:
+    """The editor's end of a dump pipe of one page, written without ever
+    waiting (a full pipe is the thing the reader must prevent): each call of
+    `write_more` puts as many whole numbered dumps as fit and says whether
+    the wanted bytes are all written."""
+
+    def __init__(self, total):
+        read_fd, self.write_fd = gui_owner._open_state_pipe(ONE_PIPE_PAGE)
+        os.set_blocking(self.write_fd, False)
+        self.state = gui_owner.StateDump(read_fd)
+        self.total = total
+        self.written = 0
+        self.count = 0
+        self.rest = b""
+
+    def write_more(self):
+        """Write until the pipe is full; true once `total` bytes are in."""
+        while self.written < self.total or self.rest:
+            if not self.rest:
+                self.count += 1
+                self.rest = _numbered_dump(self.count)
+            try:
+                put = os.write(self.write_fd, self.rest)
+            except BlockingIOError:
+                return False
+            self.rest = self.rest[put:]
+            self.written += put
+        return True
+
+    def report(self):
+        return "%d of %d bytes written (%d dumps)" % (
+            self.written, self.total, self.count)
+
+    def end_writing(self):
+        """Close the writer's end, as an editor that ended does."""
+        if self.write_fd is not None:
+            os.close(self.write_fd)
+            self.write_fd = None
+
+
+@pytest.fixture
+def dump_writer(owner):
+    """A factory of _DumpWriter whose reader and writer end with the row."""
+    made = []
+
+    def make(total):
+        writer = _DumpWriter(total)
+        made.append(writer)
+        return writer
+    yield make
+    for writer in made:
+        writer.end_writing()
+        writer.state.close()
+
+
+def _live_drain_threads():
+    """The reader threads of a state dump that are still running."""
+    return [t for t in threading.enumerate()
+            if t.name == gui_owner.DRAIN_THREAD_NAME and t.is_alive()]
+
+
+# @scenario SC-harness-owner-04
+def test_a_started_state_dump_reader_never_lets_the_writer_block(dump_writer):
+    """A megabyte of whole dumps goes through a pipe of one page with no call
+    of the row that takes them, the writer never waiting, and one pump gives
+    the count of the last dump."""
+    writer = dump_writer(DRAIN_TOTAL_BYTES)
+    writer.state.start_drain()
+    gui_owner.wait_for(writer.write_more, "the writer to put %d bytes through "
+                       "a pipe of one page" % DRAIN_TOTAL_BYTES, DRAIN_WAIT_S,
+                       state_fn=writer.report)
+    last = writer.count
+
+    def counted():
+        writer.state.pump()
+        return writer.state.keys == last
+
+    gui_owner.wait_for(counted, "the reader to hand over the last dump",
+                       DRAIN_WAIT_S, state_fn=lambda: "the count is %d, wanted %d"
+                       % (writer.state.keys, last))
+
+
+# @scenario SC-harness-owner-04
+def test_a_state_dump_that_is_never_taken_fails_the_row_and_not_the_writer(
+        dump_writer, monkeypatch):
+    """Past the limit the reader keeps reading and keeps nothing: the writer
+    still finishes, the next pump raises with the bytes kept, dropped and the
+    limit, and the end of a row that never pumps again reports it too."""
+    monkeypatch.setattr(gui_owner, "DRAIN_BUFFER_MAX", DRAIN_SMALL_LIMIT)
+    writer = dump_writer(10 * DRAIN_SMALL_LIMIT)
+    writer.state.start_drain()
+    gui_owner.wait_for(writer.write_more, "the writer to finish with no reader "
+                       "call", DRAIN_WAIT_S, state_fn=writer.report)
+    gui_owner.wait_for(lambda: writer.state.drained_bytes == writer.written,
+                       "the reader to take every written byte", DRAIN_WAIT_S,
+                       state_fn=lambda: "%d of %d bytes taken"
+                       % (writer.state.drained_bytes, writer.written))
+    with pytest.raises(gui_owner.OwnerFailure) as raised:
+        writer.state.pump()
+    message = str(raised.value)
+    assert "dropped" in message and str(DRAIN_SMALL_LIMIT) in message, message
+    writer.end_writing()
+    errors = writer.state.close()
+    assert any("dropped" in str(error) for error in errors), errors
+
+
+# @scenario SC-harness-owner-04
+def test_closing_a_state_dump_hands_over_the_last_dump_and_ends_the_reader(dump_writer):
+    """The last dump an editor wrote before it ended is the state after
+    close, with no pump; no reader thread and no descriptor is left, and a
+    second close does nothing.  A writer that is still open does not hold
+    the close."""
+    writer = dump_writer(0)
+    writer.state.start_drain()
+    # Stop the reader first, so the dump stays in the pipe and only the
+    # close's own last read can deliver it.
+    writer.state._stop_reader()
+    os.write(writer.write_fd, _numbered_dump(7))
+    writer.end_writing()
+    assert writer.state.close() == []
+    assert (writer.state.keys, writer.state.dumps) == (7, 1)
+    assert writer.state.fd is None and not _live_drain_threads()
+    assert writer.state.close() == []
+    open_writer = dump_writer(0)
+    open_writer.state.start_drain()
+    assert open_writer.state.close() == []
+    assert not _live_drain_threads()
+
+
+# @scenario SC-harness-owner-04
+def test_a_state_dump_reader_has_every_signal_blocked(dump_writer):
+    """A signal the row clock or a child's end raises is taken by the main
+    thread's own call and never by the reader: the reader thread has them
+    blocked, and the thread that started it has its own mask back."""
+    watched = {signal.SIGALRM, signal.SIGCHLD, signal.SIGTERM, signal.SIGINT}
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    writer = dump_writer(0)
+    writer.state.start_drain()
+    gui_owner.wait_for(lambda: writer.state.reader_signal_mask is not None,
+                       "the reader to record its signal mask", DRAIN_WAIT_S)
+    assert watched <= writer.state.reader_signal_mask, writer.state.reader_signal_mask
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == before
+
+
+# @scenario SC-harness-owner-04
+def test_only_the_state_dump_reader_reads_the_dump_pipe():
+    """Inside StateDump the pipe is read in the reader thread's loop and in
+    the one last read of close; a method that reads it for the row would be a
+    second reader, and the editor's end must not drain it as a source."""
+    import inspect
+    readers = {name for name, method in inspect.getmembers(
+        gui_owner.StateDump, inspect.isfunction)
+        if "os.read(" in inspect.getsource(method)}
+    assert readers == {"_drain_loop", "_read_rest"}, readers
+    assert "add_drain_source" not in inspect.getsource(gui_owner.Editor.start)
+
+
+# @scenario SC-harness-owner-04
+def test_a_state_dump_reader_that_cannot_read_is_raised_by_the_pump(tmp_path):
+    """A reader that dies of an error is never silent, as the editor would
+    block again: the next pump raises with the error, and a second start of
+    one reader is refused."""
+    folder_fd = os.open(str(tmp_path), os.O_RDONLY)
+    state = gui_owner.StateDump(folder_fd)
+    try:
+        state.start_drain()
+        with pytest.raises(gui_owner.OwnerRefused):
+            state.start_drain()
+
+        def failed():
+            try:
+                state.pump()
+            except gui_owner.OwnerFailure as error:
+                return str(error)
+            return None
+
+        message = gui_owner.wait_for(failed, "the pump to name the reader's error",
+                                     DRAIN_WAIT_S)
+        assert "reader" in message and "Is a directory" in message, message
+    finally:
+        state.close()
 
 
 # @scenario SC-harness-owner-04

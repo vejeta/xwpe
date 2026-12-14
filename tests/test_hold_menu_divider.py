@@ -9,11 +9,10 @@ X11 and Wayland rows are in tests/x11/test_hold_menu_divider.py.
 The press, the motion and the release are raw SGR reports, the way a terminal
 reports a button.
 """
-import pytest
-from wpe_driver import WpeSession, ALT, assistant_build
+from build_config import requires
+from wpe_driver import WpeSession, ALT
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
 DROPDOWN_MARK = "Ask (chat)"

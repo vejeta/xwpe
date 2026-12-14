@@ -57,14 +57,13 @@ tests/harness/job_cut.py WS=5
 # let it reach the hold's wait before they send the signal; the sites are the
 # new rows' own, named here as a raise of this pass.
 tests/hold_rows.py WS=3
-tests/live_ai.py WS=2
 tests/test_ai_agent_dial_contracts.py WD=1
 tests/test_ai_agent_gaps.py WD=2 WS=3
 tests/test_ai_agent_project_instructions.py WD=2
 tests/test_ai_agent_reply_modal.py WD=1
-tests/test_ai_agent_run_contracts.py WD=1 WS=2
+tests/test_ai_agent_run_contracts.py WD=1 WS=1
 tests/test_ai_agent_run_visibility.py WD=1
-tests/test_ai_agent_screen_oracle.py WS=14
+tests/test_ai_agent_screen_oracle.py WS=10
 tests/test_ai_agent_tool_contracts.py WS=3
 tests/test_ai_agent_write.py WD=2
 tests/test_ai_approval_in_view.py WD=1
@@ -74,7 +73,7 @@ tests/test_ai_capabilities_prompt.py WS=1
 tests/test_ai_chat_error.py WS=2
 tests/test_ai_chat_pane_contracts.py WD=2
 tests/test_ai_chat_tool_preamble.py WS=1
-tests/test_ai_chat_turn_contracts.py WD=5 WS=2
+tests/test_ai_chat_turn_contracts.py WD=5 WS=1
 tests/test_ai_complete_preview.py WD=1
 tests/test_ai_contain_credentials.py WD=1
 tests/test_ai_contain_d185.py WF=1
@@ -103,24 +102,21 @@ tests/test_ai_pending_lock.py WD=1
 tests/test_ai_project_memory.py WS=11
 tests/test_ai_prompt_popup_contracts.py WD=1
 tests/test_ai_queue.py WD=2
-tests/test_ai_read_scope.py WS=6
 tests/test_ai_runtime.py WD=6 WS=17
 tests/test_ai_slash.py WS=1
 tests/test_ai_tool_children.py WD=1 WS=8
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_tool_line.py WD=1 WF=1
 tests/test_algol68.py WS=1
-tests/test_autosave_copy.py WS=2
-tests/test_buffer_owner.py WS=4
+tests/test_buffer_owner.py WS=2
 tests/test_child_ends.py WE=3 WS=3
-tests/test_child_signals.py WS=4
 tests/test_clangd_blanklines.py WS=2
 tests/test_clangd_lsp.py WS=20
-tests/test_compile_and_messages.py WS=4
+tests/test_compile_and_messages.py WS=3
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1
 tests/test_debugger_ends.py WS=2
-tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=7
+tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=2
 tests/test_debugger_watchdog.py WE=2
 tests/test_file_manager_copy.py WS=22
 tests/test_file_manager_folder.py WS=20
@@ -129,7 +125,7 @@ tests/test_ga68.py WS=2
 tests/test_ga68_debug.py WS=3
 tests/test_go_dap.py WS=5
 tests/test_gopls_lsp.py WS=4
-tests/test_gui_owner.py WS=15
+tests/test_gui_owner.py WS=9
 tests/test_hold_drag_ends.py WS=1
 tests/test_hold_end.py WS=5
 tests/test_hold_follow.py WS=1
@@ -143,12 +139,12 @@ tests/test_keymap_terminal.py WS=3
 tests/test_keys_modified.py WS=11
 tests/test_legacy_debuggers.py WD=2
 tests/test_macos_platform.py WS=4
-tests/test_macos_smoke.py WS=12
+tests/test_macos_smoke.py WS=3
 tests/test_menu_debug.py WS=5
 tests/test_menu_file.py WS=1
 tests/test_menu_project.py WS=1
 tests/test_menu_status_bar.py WS=4
-tests/test_modern_keys.py WE=1 WS=2
+tests/test_modern_keys.py WE=1
 tests/test_mouse_sgr_raw.py WS=1
 tests/test_opt_dialog_place.py WD=1
 tests/test_overwrite_question.py WS=17
@@ -157,7 +153,6 @@ tests/test_position_writers.py WS=1
 tests/test_program_name.py WS=5
 tests/test_project_windows.py WE=1
 tests/test_python_lsp.py WS=4
-tests/test_run_ends.py WS=2
 tests/test_run_kind.py WS=1
 tests/test_rust_dap.py WS=1
 tests/test_rust_lsp.py WS=2
@@ -165,11 +160,12 @@ tests/test_save_identity.py WS=1
 tests/test_scala_dap.py WS=1
 tests/test_scala_lsp.py WS=1
 tests/test_scala_lsp_complete.py WS=1
-tests/test_screen_owner_boxes.py WD=1 WS=2
+tests/test_run_ends.py WS=2
+tests/test_screen_owner_boxes.py WD=1
 tests/test_screen_owner_callbacks.py WD=1
 tests/test_scrollbar_glyphs.py WS=1
 tests/test_short_commands.py WE=2
-tests/test_signal_save.py WE=1 WS=8
+tests/test_signal_save.py WE=1
 tests/test_startplan.py WS=2
 tests/test_syntax_algol68.py WS=3
 tests/test_terminal_owner.py WE=4
@@ -253,30 +249,16 @@ tests/x11/test_user_screen.py WS=9
 tests/x11/test_window_kind.py WS=4
 tests/x11/test_window_zoom_redraw.py WS=13
 tests/x11/test_write_owner.py WS=1
-# Rule WR, measured on the tree.  What stays, and why:
-#   tests/test_gui_owner.py: the stand-ins the owner's own tests wait on, which
-#     are the owner's subject and read nothing by design.
-#   tests/wayland/ and tests/x11/: none.  Their waits have moved onto the
-#     owner's (wait_for, holds_within, ended_within), so no file there holds
-#     a WR site any more and the file below is the whole count.
-tests/test_gui_owner.py WR=4
+# Rule WR, measured on the tree: none.  The stand-ins of tests/test_gui_owner.py
+# block on a named pipe, and the waits of tests/wayland/ and tests/x11/ moved
+# onto the owner's (wait_for, holds_within, ended_within).
 # Rule WT, measured on the tree.  A loop of the row's own that reads by hand
 # (the private copies of _wait_trace, _seen_within and _wait_for) moves onto
 # the owner's waits; what is left is counted here.
-tests/live_ai.py WT=1
-tests/test_ai_chat_investigate_live.py WT=1
-tests/test_ai_claudecli_live.py WT=2
 tests/test_ai_host_nudge.py WT=1
-tests/test_ai_read_scope.py WT=3
 tests/test_ai_scroll.py WT=1
-tests/test_autosave_copy.py WT=1
-tests/test_child_signals.py WT=2
-tests/test_debugger_integration.py WT=1
-tests/test_debugger_watchdog.py WT=1
 tests/test_go_dap.py WT=2
-tests/test_run_ends.py WT=1
 tests/test_run_kind.py WT=1
-tests/test_signal_save.py WT=4
 # Rule WU, measured on the tree.  Each site calls an owner wait that returns
 # False when its time runs out (wait_until, wait_screen, wait_trace,
 # holds_within), or a row's own function that returns one, and drops the
@@ -287,9 +269,7 @@ tests/test_signal_save.py WT=4
 # the rule.  The counts of this pass name a raise over the first measurement
 # (141 sites in 56 files, now 159 in 62): the rule's reach grew to the row's
 # own functions that return a wait's value, and the new sites are counted, not
-# moved.  tests/wpe_driver.py is the owner's stop_waits_behind_notice, which
-# drops its last wait and returns the mark line; its four callers drop that
-# too and assert the mark line themselves.
+# moved.
 tests/test_ai_agent_engine_contracts.py WU=2
 tests/test_ai_agent_gaps.py WU=2
 tests/test_ai_agent_local_options.py WU=9
@@ -348,28 +328,7 @@ tests/test_short_commands.py WU=1
 tests/test_window_life_position.py WU=2
 tests/test_window_no_file.py WU=1
 tests/wayland/test_display_lost.py WU=1
-tests/wpe_driver.py WU=1
 tests/x11/test_debugger_ends.py WU=1
 tests/x11/test_display_lost.py WU=1
 tests/x11/test_font_query.py WU=1
-# Rule WL, measured on the tree: 39 loops in 20 files.
-tests/live_ai.py WL=1
-tests/test_ai_agent_gaps.py WL=1
-tests/test_ai_agent_run_contracts.py WL=1
-tests/test_ai_agent_screen_oracle.py WL=7
-tests/test_ai_chat_investigate_live.py WL=1
-tests/test_ai_chat_turn_contracts.py WL=1
-tests/test_ai_claudecli_live.py WL=2
-tests/test_ai_read_scope.py WL=3
-tests/test_autosave_copy.py WL=1
-tests/test_buffer_owner.py WL=1
-tests/test_child_signals.py WL=2
-tests/test_compile_and_messages.py WL=1
-tests/test_debugger_integration.py WL=1
-tests/test_debugger_watchdog.py WL=1
-tests/test_gui_owner.py WL=4
-tests/test_macos_smoke.py WL=4
-tests/test_modern_keys.py WL=1
-tests/test_run_ends.py WL=1
-tests/test_screen_owner_boxes.py WL=1
-tests/test_signal_save.py WL=4
+# Rule WL, measured on the tree: no loop left.

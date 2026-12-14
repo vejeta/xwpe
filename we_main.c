@@ -329,8 +329,8 @@ static void e_binding_trace(int code, int style, int context, int action)
  tf = fopen(path, "a");
  if (!tf)
   return;
- fprintf(tf, "binding context=%s code=%d action=%s\n", wpe_context_name(context), code,
-         wpe_action_name((WpeAction)action));
+ fprintf(tf, "binding context=%s code=%d action=%s\n", wpe_context_name(context),
+         wpe_key_number(code), wpe_action_name((WpeAction)action));
  fclose(tf);
 }
 

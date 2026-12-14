@@ -30,6 +30,7 @@ import subprocess
 import time
 
 import pytest
+from build_config import requires
 import gui_owner
 from host_tools import needs
 from wpe_driver import (
@@ -54,16 +55,7 @@ LONG_TEST_ENV_VAR = "XWPE_TEST_LONG"
 WAIT_SCALE = gui_owner.wait_scale()
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _env(tmp_path, reply, **more):

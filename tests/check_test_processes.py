@@ -21,6 +21,15 @@ Python, or calls command_run (a report of what a process is, never a
 decision).  An identifier, an attribute, an import, a definition or a string
 literal counts; comments and docstrings do not.
 
+Rule HC: a nested pytest of a graphical suite names its root.  An argument
+vector that starts `-m pytest` and names a file of tests/x11 or tests/wayland
+(an element whose text holds "x11", "wayland" or the name `suite`) must also
+hold "--rootdir".  Started from a folder outside the repository without it,
+pytest takes the suite's own folder as its root and never loads
+tests/conftest.py, so the nested session loses the row's begin, the owner's
+session fixture, the row clock and the engine guard's verdict.  Only
+tests/test_gui_owner.py runs a graphical suite from outside the repository.
+
 The sites that remain are counted per file and rule in
 tests/test-processes.allow (`file rule count pass`); a count may only fall,
 and a line above the measurement is stale and fails.  The files of
@@ -44,7 +53,16 @@ import tempfile
 
 RULE_PS_ARGV = "HA"
 RULE_NAME_RULE = "HB"
-RULES = (RULE_PS_ARGV, RULE_NAME_RULE)
+RULE_NESTED_ROOT = "HC"
+RULES = (RULE_PS_ARGV, RULE_NAME_RULE, RULE_NESTED_ROOT)
+RULE_ADVICE = {
+    RULE_PS_ARGV: "ask tests/procinfo.py (Program.runs, run_state, "
+                  "cpu_seconds, child_facts) instead",
+    RULE_NESTED_ROOT: "add --rootdir <repository root> so the nested session "
+                      "loads tests/conftest.py",
+}
+GRAPHICAL_WORDS = ("x11", "wayland", "suite")
+ROOTDIR_FLAG = "--rootdir"
 PS_PROGRAM = "ps"
 OWNER_FILE = os.path.join("tests", "procinfo.py")
 SELF_FILE = os.path.join("tests", "check_test_processes.py")
@@ -71,6 +89,18 @@ CANARIES = {
     "name_launcher.py": ('V = "__PYVENV_LAUNCHER__"\n', RULE_NAME_RULE),
     "name_exe.py": ('import os, sys\n'
                     'n = os.path.basename(sys.executable)\n', RULE_NAME_RULE),
+    "nested_join.py": ('import os, sys\n'
+                       'ARGV = [sys.executable, "-m", "pytest", "-q",\n'
+                       '        os.path.join(HERE, suite, "t.py")]\n',
+                       RULE_NESTED_ROOT),
+    "nested_literal.py": ('import sys\n'
+                          'ARGV = [sys.executable, "-m", "pytest", "tests/x11/t.py"]\n',
+                          RULE_NESTED_ROOT),
+    "nested_clean.py": ('import os, sys\n'
+                        'ARGV = [sys.executable, "-m", "pytest", "--rootdir", R,\n'
+                        '        os.path.join(HERE, suite, "t.py")]\n'
+                        'PLAIN = [sys.executable, "-m", "pytest", "tests/t.py"]\n',
+                        None),
     "clean.py": ('"""children_named and ps -o comm= in a docstring."""\n'
                  'import sys\n'
                  '# children_named in a comment\n'
@@ -86,6 +116,30 @@ def _is_ps_argv(node):
         return False
     first = node.elts[0]
     return isinstance(first, ast.Constant) and first.value == PS_PROGRAM
+
+
+def _is_pytest_argv(node):
+    """True for a list literal that holds the strings "-m" and "pytest" one
+    after the other."""
+    if not isinstance(node, ast.List):
+        return False
+    words = [e.value if isinstance(e, ast.Constant) else None for e in node.elts]
+    return any(words[i] == "-m" and words[i + 1] == "pytest"
+               for i in range(len(words) - 1))
+
+
+def _nested_root_hit(node):
+    """True for a `-m pytest` argv that names a graphical suite and holds no
+    --rootdir."""
+    if not _is_pytest_argv(node):
+        return False
+    words = [e.value for e in node.elts
+             if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+    if ROOTDIR_FLAG in words:
+        return False
+    named = [ast.unparse(e) for e in node.elts if not isinstance(e, ast.Constant)]
+    named += [w for w in words if w not in ("-m", "pytest")]
+    return any(word in text for text in named for word in GRAPHICAL_WORDS)
 
 
 def _docstring_nodes(tree):
@@ -145,6 +199,8 @@ def offences(source, name="<source>"):
             found[RULE_PS_ARGV].append(line)
         if _name_rule_hit(node, docstrings):
             found[RULE_NAME_RULE].append(line)
+        if _nested_root_hit(node):
+            found[RULE_NESTED_ROOT].append(line)
     return found
 
 
@@ -198,11 +254,10 @@ def judge(found, allowed):
         allowance = allowed.get((rel, rule), 0)
         if len(lines) > allowance:
             problems.append(
-                "%s: %s: %d offence(s) at line(s) %s, allowed %d; ask "
-                "tests/procinfo.py (Program.runs, run_state, cpu_seconds, "
-                "child_facts) instead"
+                "%s: %s: %d offence(s) at line(s) %s, allowed %d; %s"
                 % (rel, rule, len(lines),
-                   ", ".join(str(n) for n in lines), allowance))
+                   ", ".join(str(n) for n in lines), allowance,
+                   RULE_ADVICE.get(rule, RULE_ADVICE[RULE_PS_ARGV])))
     for (rel, rule), count in sorted(allowed.items()):
         have = len(found.get((rel, rule), []))
         if rule in RULES and have < count:

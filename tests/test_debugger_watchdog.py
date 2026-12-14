@@ -17,7 +17,7 @@ import signal
 
 import gui_owner
 import procinfo
-from wpe_driver import WpeSession, WAIT_SCALE, wait_until
+from wpe_driver import TURN_S, WpeSession, wait_until
 
 A68 = (
     "PROC factorial = (INT n) INT:\n"
@@ -48,6 +48,10 @@ def _run_state(pid):
 FAKE_PIDS = "fake-a68g.pids"
 ALT_X = "\033x"                 # quit the editor
 QUIT_TIMEOUT_S = 10
+RECOVERY_WAIT_S = 20       # how long the editor may take to leave the flood, idle machine
+# Under 0.2 s of CPU per wall second is "back in the input loop"; the wait
+# asks once per turn, so the bound is that rate over one turn (clock ticks).
+RECOVERED_TICKS_PER_TURN = int(20 * TURN_S)
 LOOK_TURN_S = 0.2          # how often the fake's and the editor's end are looked for
 
 
@@ -179,25 +183,29 @@ def _drive_the_flood(tmp_path, env_extra):
         w.key(CTRL_G, "r", delay=1.0)     # run -> launches the flooding fake a68g
         # Give the watchdog time to trip, then confirm xwpe is NOT spinning:
         # sample CPU over a 1s window once it should have recovered.
-        responsive = False
         # The watchdog trips after a fixed number of lines, so the time it
         # takes grows with the build's speed (about 1 s plain, about 17 s
-        # under the sanitizer): the window scales like every other wait.
-        for _ in range(int(20 * WAIT_SCALE)):
-            c0 = _cpu_ticks(pid)
-            # One real second, reading the editor's terminal throughout: an
-            # editor blocked in its own write to a terminal nobody reads
-            # looks idle, which is the stall and not the recovery.
-            w._read_for(1.0, 0)
-            c1 = _cpu_ticks(pid)
-            if w.proc.poll() is not None:
-                responsive = True            # exited cleanly -- not hung
-                break
-            # < ~0.2s of CPU per wall second and sleeping == back in the input
-            # loop, i.e. the watchdog tripped instead of busy-looping.  macOS
-            # ps reports state 'S'/'Ss'/'I'/... -- treat any non-R as sleeping.
-            if _run_state(pid) != procinfo.RUNNING and (c1 - c0) < 20:
-                responsive = True
-                break
-        assert responsive, \
+        # under the sanitizer): the owner stretches the window like every
+        # other wait.
+        assert wait_until(w, _recovery_probe(w, pid), RECOVERY_WAIT_S,
+                          what="the editor back in its input loop"), \
             "xwpe busy-looped on a flooding debugger instead of recovering"
+
+
+def _recovery_probe(w, pid):
+    """The question "is the editor back in its input loop?", asked once per
+    turn of the wait that reads its terminal: an editor blocked in its own
+    write to a terminal nobody reads looks idle, which is the stall and not
+    the recovery, so the wait reads it between the questions.  True when the
+    editor exited cleanly (not hung), or when it sleeps and used less than
+    RECOVERED_TICKS_PER_TURN of CPU since the question before."""
+    last = {"ticks": _cpu_ticks(pid)}
+
+    def recovered():
+        if w.proc.poll() is not None:
+            return True
+        ticks = _cpu_ticks(pid)
+        used, last["ticks"] = ticks - last["ticks"], ticks
+        # macOS ps reports state 'S'/'Ss'/'I'/... -- treat any non-R as sleeping.
+        return _run_state(pid) != procinfo.RUNNING and used < RECOVERED_TICKS_PER_TURN
+    return recovered

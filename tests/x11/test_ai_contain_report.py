@@ -127,3 +127,33 @@ def test_a_held_header_and_the_bar_flash_are_said_once_under_x11(xwpe):
         "the held line was flashed again in the same session"
     assert "agent containment notice said" not in trace, \
         "a held system said the honesty line, which is for a weaker one"
+
+
+# The sandbox without its helper: the commands are held, but not ended as they should.
+UNSUPERVISED_ENV = _env("DONE nothing to run", XWPE_AI_CONTAIN_FORCE="naive-pid1")
+# What the info row prints under the seam above: mode, system, three reports, the seam.
+INFO_LINES = 6
+
+
+# @scenario SC-ai-contain-p9-x11-partial
+@requires_gui("enable-ai")
+@needs("fact:namespaces")
+@pytest.mark.parametrize("xwpe", [UNSUPERVISED_ENV], indirect=True)
+def test_a_sandbox_without_its_helper_says_partial_under_x11(xwpe):
+    _ask_the_agent(xwpe, "first task")
+    _wait_trace(xwpe, TRACE_NAME, "agent containment=contained (partial)")
+    assert xwpe.proc.poll() is None, "xwpe died saying its commands are partly held"
+
+
+# @scenario SC-ai-contain-p9-x11-info
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [PLAIN_ENV], indirect=True)
+def test_the_info_row_prints_the_report_into_the_pane_under_x11(xwpe):
+    before = xwpe.screenshot()
+    xwpe.key("alt+g")
+    xwpe.key("i", delay=1.0)
+    _wait_trace(xwpe, TRACE_NAME, "agent containment info lines=%d" % INFO_LINES)
+    painted = xwpe.screenshot()
+    assert xwpe.proc.poll() is None, "xwpe died printing the containment report"
+    assert changed_pixels(before, painted) > PANE_MIN_PIXELS, \
+        "the pane with the containment report did not paint under X11/Xft"

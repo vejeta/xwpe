@@ -14,20 +14,19 @@ import os
 import re
 import shutil
 import stat
-import subprocess
 
-import pytest
 from host_tools import needs
 import gui_owner
 from wpe_driver import WpeSession, ALT, wait_until, wait_box_keys, pane_logical_lines, pane_rows
-from test_ai_changeset import _ai_build, _trace_text, _messages_rows, ORIG
+from build_config import requires
+from test_ai_changeset import _trace_text, _messages_rows, ORIG
 from test_ai_contain_git_escapes import _repo, _host, _git
 
 from test_ai_contain_round11 import IDENT_ENV
 from test_ai_contain_round13 import _head
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git", "fact:namespaces"),
 ]
 
@@ -611,13 +610,8 @@ HOST_STUB = "import sys\nsys.exit(0)\n"          # an engine that is gone as soo
 HOST_ENDED = "session ended"
 
 
-def _host_build():
-    from test_ai_host_dial_and_interrupt import _host_build as built
-    return built()
-
-
 # @scenario SC-ai-capture-wait-18
-@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+@requires("enable-ai-agent-host")
 def test_a_hosted_engine_that_exits_while_the_checkpoint_is_held_ends_the_session_after_it(tmp_path):
     """The hosted engine exits while the session's first checkpoint git is held: the editor goes on waiting for
     git, takes the checkpoint, and only then reads the engine's end and ends the session with its notice (a
@@ -932,7 +926,7 @@ HOST_WAITS_STUB = "import sys\nsys.stdin.read()\n"          # an engine that sta
 
 
 # @scenario SC-ai-capture-wait-6
-@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+@requires("enable-ai-agent-host")
 def test_esc_in_the_checkpoint_of_a_hosted_sessions_start_ends_the_session_unstarted(tmp_path):
     """Esc in the box of the checkpoint a hosted session takes at its start: the session is ended with the
     sentence that says it was not started, and nothing is sent to the engine."""

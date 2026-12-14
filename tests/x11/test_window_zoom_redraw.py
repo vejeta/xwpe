@@ -89,7 +89,7 @@ def _size_move(xwpe, *seq):
     xwpe.key("ctrl+F5", delay=0.3)
     for k, n in seq:
         for _ in range(n):
-            xwpe.key(k, delay=0.04)
+            xwpe.key_now(k)
     xwpe.key("Return", delay=0.3)
 
 

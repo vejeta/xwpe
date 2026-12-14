@@ -1485,6 +1485,24 @@ static unsigned int x_alt_mask_from_resource(XrmDatabase xresdb,
 }
 
 /**
+ * x_option_hint_arm - Say to the input owner whether the Option hint is due.
+ * @how: how the Alt modifier was chosen.
+ *
+ * What the user gets: on XQuartz, where no resource and no server modifier
+ * names Alt (the Option key is not Alt until XQuartz is told so), the editor
+ * explains it once.  The decision is the owner's (e_x_im_option_hint_arm).
+ */
+static void x_option_hint_arm(const char *how)
+{
+ int alt_bound = strcmp(how, E_X_ALT_HOW_DEFAULT) != 0;
+
+ e_x_im_option_hint_arm(ServerVendor(WpeXInfo.display),
+                        DisplayString(WpeXInfo.display), alt_bound);
+ wpe_ui_trace("x11 option hint %s",
+              e_x_im_option_hint_armed() ? "armed" : "off");
+}
+
+/**
  * x_alt_mask_choose - Settle the modifier the editor takes as Alt.
  * @xresdb: the X resource database.
  * @name_list: name quarks, second element free for this call.
@@ -1513,6 +1531,7 @@ static void x_alt_mask_choose(XrmDatabase xresdb, XrmQuark *name_list,
  }
  WpeXInfo.altmask = mask;
  wpe_ui_trace("x11 alt mask %s (%s)", x_alt_mask_name(mask), how);
+ x_option_hint_arm(how);
 }
 
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - *\

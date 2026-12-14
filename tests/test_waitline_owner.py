@@ -18,9 +18,10 @@ import shutil
 import pytest
 
 import gui_owner
+from build_config import requires
 from host_tools import needs
 from wpe_driver import (ALT, WpeSession, wait_screen, wait_until)
-from test_ai_plan_checklist import (_ai_build, _checklists, _evidence,
+from test_ai_plan_checklist import (_checklists, _evidence,
                                     _run_plan, LAID_OUT)
 from test_ai_plan_checklist import _env as _plan_env
 from test_ai_plan_checklist import _start_agent
@@ -381,7 +382,7 @@ def test_the_compile_for_debug_line_goes_when_its_wait_is_cancelled(tmp_path):
 
 
 # @scenario SC-waitline-08
-@pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+@requires("enable-ai")
 def test_a_checklist_with_a_wrapped_step_is_one_checklist_after_a_tick(tmp_path):
     """A step wider than the window takes two rows; a tick redraws the
     checklist and the old drawing, the wrapped rest of the step included, is
@@ -459,7 +460,7 @@ PLAN_REPLY = "@@TURN@@".join(["TOOL plan\n- first\n- second\n@@END", "DONE finis
 
 
 # @scenario SC-waitline-11
-@pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+@requires("enable-ai")
 def test_an_assistant_run_that_empties_messages_leaves_the_waiting_line(tmp_path):
     """The debugger's start still waits when an assistant run empties Messages
     for its checklist.  Emptying goes through the owner, which puts the line

@@ -19,6 +19,7 @@ import stat
 from pathlib import Path
 import subprocess
 import pytest
+from build_config import requires
 import gui_owner
 from deep_folder import folder_of_length, held
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
@@ -40,16 +41,7 @@ EDIT_NEW = "int a = 1;\nint b = 22;\nint c = 3;\n"
 REVIEW_BOX = "Proposed change"
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _hook_script(tmp_path, body):

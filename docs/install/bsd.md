@@ -27,6 +27,11 @@ make
 See [BUILDING.md](../../BUILDING.md) for install prefixes and running from the
 build tree, and [docs/ide-setup.md](../ide-setup.md) for the `Alt-Q` IDE layer.
 
+An assistant build (`./configure --enable-ai`) has no sandbox for the
+assistant's commands on the BSDs: the header says `UNCONTAINED`, Options > AI
+shows `none (<system>): environment and limits only` under its Containment
+radio, and the mode Strict refuses to start them.
+
 ## Ports
 
 All three BSDs already package xwpe (at the old 1.5.30a):

@@ -17,7 +17,8 @@ import gui_owner
 from host_tools import needs, named_process_lines
 from wpe_driver import WpeSession, wait_until
 from procinfo import cpu_seconds
-from test_ai_changeset import _ai_build, _trace_text, ORIG
+from build_config import requires
+from test_ai_changeset import _trace_text, ORIG
 from test_ai_contain_round13 import _hooks, _show, _head
 from test_ai_contain_d185_commit import RUN_EDIT, _env, _open_review, _session, _press_c, _end_of_commit
 from test_ai_contain_d185_commit_fixes import _flat
@@ -25,7 +26,7 @@ from test_ai_contain_d185_hooks import ESC, HANG, _wait_box
 from test_ai_contain_d185 import _rooms_of, _journal_folder
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git", "fact:namespaces"),
 ]
 
@@ -103,8 +104,21 @@ def test_h_a_closed_terminal_input_does_not_spin(tmp_path):
         os.close(s.input_fd)
         s.input_fd = -1
         before = cpu_seconds(s.proc.pid)
-        assert wait_until(s, lambda: gui_owner.box_closed_line(gui_owner.HOOKS_BOX) in _trace_text(trace), 60, what="the wait to end")
-        spent = cpu_seconds(s.proc.pid) - before          # the wait alone, not what the editor does after it
+
+        def editor_ended():
+            return s.proc.poll() is not None
+
+        def wait_is_over():
+            return editor_ended() or gui_owner.box_closed_line(gui_owner.HOOKS_BOX) in _trace_text(trace)
+
+        assert wait_until(s, wait_is_over, 60, what="the wait to end or the editor to end")
+        if editor_ended():
+            # An editor that ends on its closed input within the bound is the other way of not spinning: it
+            # is gone, so there is no CPU to sample and no commit left to finish.
+            return
+        after = cpu_seconds(s.proc.pid)
+        assert before is not None and after is not None, "this system cannot say how much CPU the live editor used"
+        spent = after - before                            # the wait alone, not what the editor does after it
         _end_of_commit(s, trace)
     assert "changeset commit verify same" in _trace_text(trace), _trace_text(trace)[-400:]
     assert spent < CPU_LIMIT_S, "the editor spent %.2f s of CPU waiting with its input closed" % spent

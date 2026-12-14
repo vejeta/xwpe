@@ -24,13 +24,14 @@ sent.  Every home is the test's own workdir: nothing here reads the real one.
 """
 import json
 import os
-import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, box_text, incoherence, wait_screen
+from build_config import requires
+from wpe_driver import (WpeSession, ALT, WPE_BIN, box_text, incoherence,
+                        wait_screen, wait_until)
 
 # The picker draws each folder in a row as wide as its box (e_ai_pick keeps
 # the box to the width of its hint line, 51 columns, so a longer path is cut
@@ -51,29 +52,11 @@ DENIED_RESULT = "the user did not allow reading"
 SKIPPED_NOTE = "leading outside the folder searched"
 DIALS = ["ask", "edits", "auto"]
 RUN_POLL_S = 25
+RUN_TURN_S = 0.3                   # how often a run's box and end are looked for
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
-needs_host = pytest.mark.skipif(not _host_build(),
-                                reason="built without --enable-ai-agent-host")
+pytestmark = requires("enable-ai")
+needs_host = requires("enable-ai-agent-host")
 
 
 class Tree:
@@ -180,26 +163,32 @@ def _answer_boxes(s, server, answers, poll=RUN_POLL_S):
     until the server has seen every turn.  A box with no answer left is
     denied and counted.  Returns the screens the box was seen on."""
     boxes = []
-    end = time.time() + poll
-    while time.time() < end:
-        s._drain(0.3)
+
+    def answer_a_box_or_see_the_end():
         scr = "\n".join(s.display(drain=0))
         if BOX_TITLE in scr:
             boxes.append(scr)
             s.key(answers.pop(0) if answers else "n", delay=0.8)
-        elif server.done():
-            break
+            return False
+        return server.done()
+    assert wait_until(s, answer_a_box_or_see_the_end, poll,
+                      what="the server to see every turn", turn_s=RUN_TURN_S), \
+        "the run never reached its last turn:\n" + _screen(s)
     s._drain(1.0)
     return boxes
 
 
 def _agent_run(tree, replies, policy, answers, extra_lines=(), filename="t.c",
-               goal="inspect", then=None, env_extra=None):
+               goal="inspect", then=None, env_extra=None, first_run_turns=None):
     """One agent run (Alt-G g) against the capturing server.  Returns the
     server, the boxes seen, the final screen and the trace.  `then(s, server)`
     may drive more of the same session before it closes; `env_extra` adds to
-    the editor's environment (a test hook)."""
+    the editor's environment (a test hook).  `first_run_turns` is how many
+    requests the first run makes when `replies` holds those of a second run
+    too (the wait for the run's end counts to that, not to all the replies)."""
     server = Server(replies)
+    if first_run_turns is not None:
+        server.expected = first_run_turns
     try:
         _config(tree, server, policy, extra_lines)
         with WpeSession(str(tree.ws), SEED, env_extra=_env(tree, env_extra),
@@ -298,6 +287,10 @@ def test_yes_for_this_folder_opens_it_and_the_menu_withdraws_it(tmp_path):
     assert "agent read folder withdrawn %s" % tree.out in tree.trace()
 
 
+FIRST_RUN_TURNS = 2        # a read and its DONE
+SECOND_RUN_TURNS = 2       # the read of the other file and its DONE
+
+
 # @scenario SC-ai-agent-80
 def test_a_withdrawn_folder_asks_again(tmp_path):
     tree = Tree(tmp_path)
@@ -305,7 +298,7 @@ def test_a_withdrawn_folder_asks_again(tmp_path):
 
     def withdraw_then_read(s, server):
         s.key(ALT.AI, delay=0.6); s.key("r", delay=0.8); s.key("\r", delay=0.8)
-        server.expected += 2
+        server.expected = len(server.captured) + SECOND_RUN_TURNS
         s.key(ALT.AI, delay=0.6); s.key("g", delay=0.6)
         s.key("again", delay=0.1); s.key("\r", delay=1.0)
         boxes = _answer_boxes(s, server, ["n"])
@@ -313,7 +306,7 @@ def test_a_withdrawn_folder_asks_again(tmp_path):
 
     server, boxes, screen, trace, results = _agent_run(
         tree, ["TOOL read_file %s" % a, "DONE first", "TOOL read_file %s" % b, "DONE second"],
-        "ask", ["f"], then=withdraw_then_read)
+        "ask", ["f"], then=withdraw_then_read, first_run_turns=FIRST_RUN_TURNS)
     assert len(boxes) == 1, boxes
     assert getattr(withdraw_then_read, "boxes", []), \
         "after the folder was withdrawn a read in it did not ask:\n" + screen
@@ -557,18 +550,19 @@ def _patch_run(tree, path, search, policy, answers, extra_lines=()):
         with WpeSession(str(tree.ws), SEED, env_extra=_env(tree), filename="t.c") as s:
             s.key(ALT.AI, delay=0.6); s.key("g", delay=0.6)
             s.key("patch", delay=0.1); s.key("\r", delay=1.0)
-            end = time.time() + RUN_POLL_S
-            while time.time() < end:
-                s._drain(0.3)
+            def answer_a_box_or_see_the_end():
                 scr = "\n".join(s.display(drain=0))
                 if BOX_TITLE in scr:
                     events.append("read")
-                    s.key(pending.pop(0) if pending else "n", delay=0.8)
                 elif WRITE_BOX_MARK in scr:
                     events.append("write")
-                    s.key(pending.pop(0) if pending else "n", delay=0.8)
-                elif server.done():
-                    break
+                else:
+                    return server.done()
+                s.key(pending.pop(0) if pending else "n", delay=0.8)
+                return False
+            assert wait_until(s, answer_a_box_or_see_the_end, RUN_POLL_S,
+                              what="the server to see every turn", turn_s=RUN_TURN_S), \
+                "the run never reached its last turn:\n" + _screen(s)
             s._drain(1.0)
             screen = _screen(s)
         results = server.results() if server.captured else []
@@ -665,16 +659,18 @@ def _host_perm(tree, tool, tool_input, policy, answers, filename="t.c", resp_dir
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("use the tool"); s.key("\r", delay=0.8)
         pending = list(answers)
-        end = time.time() + 15
-        while time.time() < end:
-            s._drain(0.4)
+        def answer_a_box_or_see_the_verdict():
             scr = "\n".join(s.display(drain=0))
             if "PATH" in scr and ("ALLOWEDPATH" in scr or "DENIEDPATH" in scr):
-                break
+                return True
             if BOX_TITLE in scr or " Write " in scr or "APPROVE" in scr or \
                "outside the workspace:" in scr:
                 screens.append(scr)
                 s.key(pending.pop(0) if pending else "n", delay=0.6)
+            return False
+        assert wait_until(s, answer_a_box_or_see_the_verdict, 15,
+                          what="the engine's tool verdict on the screen"), \
+            "no verdict reached the screen:\n" + _screen(s)
         screen = _screen(s)
     return screens, screen, (resp.read_text() if resp.exists() else ""), tree.trace()
 

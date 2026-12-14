@@ -729,12 +729,54 @@ static WpeBoxDrawn e_color_after_picker(WpeBox *box)
  return wpe_box_redraw(box);
 }
 
+/**
+ * e_color_entry_of_code - Which entry of the colour list a key or a click picks.
+ * @c: what the key reader or the mouse reader returned.
+ *
+ * What the user gets: Alt with a digit, or a click on a name, selects that
+ * entry of the list.  A typed letter never does: the codes are keys or
+ * clicks of the key space.
+ * Return: the entry's place in the list from 0, or -1 when @c picks none.
+ */
+static int e_color_entry_of_code(int c)
+{
+ if (c >= Alt1 && c < Alt1 + WPE_COLOR_ENTRY_COUNT)
+  return(c - Alt1);
+ if (c >= WPE_COLOR_ENTRY_FIRST &&
+     c < WPE_COLOR_ENTRY_FIRST + WPE_COLOR_ENTRY_COUNT)
+  return(c - WPE_COLOR_ENTRY_FIRST);
+ return(-1);
+}
+
+/**
+ * e_color_cell_of_code - Which cell of the colour picker a click picks.
+ * @c: what the key reader or the mouse reader returned.
+ * @x, @y: receive the picker's column and row of the cell, as the picker
+ * keeps them.
+ *
+ * What the user gets: a click on a colour picks it.  A typed letter never
+ * does, whatever its number.
+ * Return: 1 when @c is a click on a cell, 0 otherwise.
+ */
+static int e_color_cell_of_code(int c, int *x, int *y)
+{
+ int cell;
+
+ if (c < WPE_COLOR_CELL_FIRST ||
+     c >= WPE_COLOR_CELL_FIRST + WPE_COLOR_CELL_COUNT)
+  return(0);
+ cell = c - WPE_COLOR_CELL_FIRST;
+ *x = cell / WPE_COLOR_CELLS_PER_ROW;
+ *y = cell % WPE_COLOR_CELLS_PER_ROW;
+ return(1);
+}
+
 /*   install/execute color adjustments */
 static int e_dif_colors(WpeBox *box)
 {
  E_COLOR_BOX *s = box->self;
  COLOR *frb = &s->f->fb->er;
- int c = 0, xa, ya;
+ int c = 0, xa, ya, entry;
 
  while (c != WPE_ESC && c > -2)
  {
@@ -753,22 +795,23 @@ static int e_dif_colors(WpeBox *box)
 #endif
   if (c == WPE_RESIZE)
    continue;
+  entry = e_color_entry_of_code(c);
   if (box->open == WPE_BOX_GONE_OPEN)
    c = WPE_ESC;
-  else if (c >= 375 && c <= 393)
+  else if (entry >= 0)
   {
-   s->sw = c-375;
+   s->sw = entry;
    if (s->sw >= s->num) s->sw = s->num - 1;
   }
-  else if (c == 326)
+  else if (c == POS1)
    s->sw = 0;
-  else if (c == 334)
+  else if (c == ENDE)
    s->sw = s->num-1;
-  else if (c == 327)
+  else if (c == CUP)
    s->sw = (s->sw == 0) ? s->num-1 : s->sw-1;
-  else if (c == 335)
+  else if (c == CDO)
    s->sw = (s->sw == s->num-1) ? 0 : s->sw+1;
-  else if (c == WPE_CR || c == 285 || c == 330)
+  else if (c == WPE_CR || c == AltA || c == CLE)
   {
    e_pr_dif_colors(s->sw, xa, ya, s->f, 0, s->md);
    *(frb+s->sw+s->bg) = e_n_clr(e_frb_menue(s->sw, box, s->f, s->md));
@@ -994,11 +1037,8 @@ int e_frb_x_menue(int sw, struct WpeBox *parent, FENSTER *f, int md)
   else if (c == CLE && s.y > 0) s.y--;
   else if (c == CUP && s.x > 0) s.x--;
   else if (c == CDO && s.x < 15) s.x++;
-  else if (c >= 1000 && c < 1256)
-  {
-   s.x = (c-1000)/16;
-   s.y = (c-1000)%16;
-  }
+  else
+   (void)e_color_cell_of_code(c, &s.x, &s.y);
   frb[sw] = e_s_clr(s.x, s.y);
   e_color_picker_paint(&box);
 #if  MOUSE
@@ -1867,10 +1907,10 @@ static void e_ai_read_provider(const char *value)
  * the options are saved.
  * @opt_file: the file being written.
  *
- * The editor has no dialog for these keys yet, so a save from Options must not
- * drop the strict mode or the names a user chose: they are written only when
- * the file set them, and an environment override of the session never lands in
- * the file.
+ * Options > AI has a radio for the mode (AIContain) and no field for the other
+ * keys, so a save must not drop the names a user wrote by hand: they are
+ * written only when the file set them, and an environment override of the
+ * session never lands in the file.
  */
 static void e_opt_write_contain(FILE *opt_file)
 {

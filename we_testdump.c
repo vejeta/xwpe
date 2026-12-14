@@ -507,15 +507,13 @@ void wpe_test_dump_idle(void)
  * was typed.
  *
  * The rule is the terminal reader's own (we_term.c, e_t_press_counts): a code
- * of the editor's is not a key unless the reader says it decoded a typed
- * character.  That second half matters because these codes share their
- * numeric range with Unicode (U+07D2 is WPE_RESIZE, U+07D8 is
- * WPE_TOP_CHANGED), so a character the user really typed there still counts.
+ * of the editor's own in the key space is no key the test sent.  A character
+ * the user really typed never has such a number, so it still counts.
  * Return: non-zero when @c counts as a key the test sent.
  */
 static int dump_return_is_sent_key(int c)
 {
- if (wpe_key_is_notice(c) && !e_input_was_char)
+ if (wpe_key_is_notice(c))
   return 0;
  return 1;
 }
@@ -591,7 +589,7 @@ static int dump_typed_take(int *key)
 
 /**
  * wpe_test_dump_key_given_back - A key a waiting box kept is given to a reader.
- * @c: the key; e_input_was_char is as the reader will see it.
+ * @c: the key.
  *
  * It did not pass the display's reader, which is where a key the test sent
  * is counted, so it is counted here, once.

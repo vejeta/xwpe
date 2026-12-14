@@ -99,5 +99,10 @@ int wpe_render_wayland_probe_cell(int *cw, int *ch);
    slot (e_u_palette_rgb).  Returns 1, or 0 for an index out of range. */
 int wpe_render_wayland_palette_rgb(int idx, unsigned char rgb[3]);
 
+/* Implemented in we_render_wayland.c: paint the pixel scrollbars of every text
+   window over the cells just painted (the chrome owner's drawing, we_chrome.c).
+   Called after the cells and before the cursor, on every refresh. */
+void wpe_render_wayland_chrome(void);
+
 #endif /* HAVE_WAYLAND */
 #endif /* WE_WAYLAND_H */

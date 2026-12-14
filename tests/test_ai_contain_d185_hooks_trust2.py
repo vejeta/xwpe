@@ -10,7 +10,7 @@ Red on 35fb3f4 (measured by the verifier): y16, y17 (4 runs of 4).  Green there:
 """
 import pytest
 from host_tools import needs
-from test_ai_changeset import _ai_build
+from build_config import requires
 from test_ai_contain_git_escapes import _git
 from test_ai_contain_round13 import _hooks, _head
 from test_ai_contain_d185_commit import RUN_EDIT, _out
@@ -19,7 +19,7 @@ from test_ai_contain_d185_box import _hook_session
 from test_ai_contain_d185_apply import _answer_the_question
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git", "fact:namespaces"),
 ]
 

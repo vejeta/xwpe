@@ -169,7 +169,7 @@ scan_bind_sites() {
   awk -F: '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
     line ~ /^(static|int|void)[^;]*\(/ && line !~ /;[[:space:]]*$/ { fn = line }
     line ~ /CONTAIN_BW_(BIND|RO)/ && line !~ /#define/ {
-      if (fn !~ /contain_(argv_system|argv_masks|bind_take|argv_binds|argv_places|argv_program)\(/)
+      if (fn !~ /contain_(argv_system|argv_host_files|argv_masks|bind_take|argv_binds|argv_places|argv_program)\(/)
         print $0
     }'
 }
@@ -415,9 +415,10 @@ scan_outside_unit() {
 # Rule 31: a writable place is added to a view of the editor's git only where a room's out/ or a git
 # folder's data names are (contain_git_room_make, contain_git_form, contain_git_entry, contain_signing_make),
 # and where a lane's own command line names a folder (contain_lane_places: the folders of --rw, which the
-# place gate judges like any other).
+# place gate judges like any other), and where an engine's view names the user's home and the
+# temporary folders it writes (contain_view_host_files).
 scan_rw_adds() {
-  scan_outside 'list_add[a-z_]*[[:space:]]*[(][[:space:]]*&v->rw' 'contain_(git_room_make|git_form|git_entry|git_way_down|signing_make|lane_places)[(]'
+  scan_outside 'list_add[a-z_]*[[:space:]]*[(][[:space:]]*&v->rw' 'contain_(git_room_make|git_form|git_entry|git_way_down|signing_make|lane_places|view_host_files)[(]'
 }
 # Rule 32 (over the text with its literals kept): the old scratch folder is spelled nowhere.
 scan_scratch() {

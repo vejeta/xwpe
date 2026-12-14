@@ -97,6 +97,13 @@ BASELINE_TOOLS = (
     "ranlib", "make", "gmake", "pkg-config", "cpp", "indent", "ctags",
     "cscope", "git", "rg", "cobc", "scalac", "scala-cli", "javac", "go",
     "cargo", "rustc", "ghc", "ocaml",
+    # what a compiler runs by name on macOS: rustc and the C driver ask xcrun
+    # and xcode-select for the SDK, and rustc runs dsymutil on every binary it
+    # links with -g.  A denied dsymutil leaves the binary's debug map pointing
+    # at object files rustc then deletes, so the debugger finds no line table
+    # and no breakpoint is ever verified.  Linux hosts have none of the three
+    # and the farm skips a name the machine does not have.
+    "dsymutil", "xcrun", "xcode-select",
     # the compilers and runtimes of the Run menu's other languages (the rows
     # of test_ga68, test_run_kind and the Compile menu run them), and the
     # option and system probes of the debugger stand-ins
@@ -389,9 +396,8 @@ class ToolFarm:
     def _gone(self):
         """The error for a farm whose folder is not there any more."""
         return FarmGone(
-            "the tool farm %s is gone: another pytest session was started on "
-            "the same --basetemp, which pytest empties at its start"
-            % self.root)
+            "the tool farm %s is gone: the folder was removed from outside "
+            "the session" % self.root)
 
     def _read_bytes(self, start, end=None):
         """The log's bytes from @start to @end (to its end when None).

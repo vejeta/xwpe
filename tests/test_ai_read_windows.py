@@ -17,12 +17,13 @@ import stat
 
 import pytest
 
-from test_ai_read_scope import (Tree, Server, _agent_run, _ai_build, _config, _env,
+from build_config import requires
+from test_ai_read_scope import (Tree, Server, _agent_run, _config, _env,
                                 _screen, SEED, SECRET, BOX_MARK)
 from test_ai_changeset import _auto_run, _trace_text, WRITE_REPLY, WORKSPACES
 from wpe_driver import WpeSession, ALT, wait_until
 
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 CHAT_POLL_S = 25
 LONG_LINES = 500

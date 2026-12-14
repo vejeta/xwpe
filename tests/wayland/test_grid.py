@@ -75,6 +75,9 @@ TAKEN_GRID = re.compile(r"grid (\d+)x(\d+) taken")
 KEPT_GRID = re.compile(r"grid kept (\d+)x(\d+), refused (\d+)x(\d+)")
 NOTICE_REFUSED = re.compile(
     r"grid notice Not Enough Memory for (\d+) x (\d+), keeping (\d+) x (\d+)")
+# The editor's own word that the error box is up and its typeahead dropped: a
+# key sent after it is the box's answer.
+ASK_ERROR_BOX_READY = re.compile(r"ask error box dropped=")
 # The grid the owner falls back to when the first take is refused, and the
 # floor a window below one cell keeps.
 FALLBACK_GRID = "grid 80x24 taken"
@@ -184,6 +187,20 @@ def _said_without_a_key(tmp_path):
     never delivers and this same wait timed out."""
     wait_for(lambda: NOTICE_REFUSED.search(_trace(tmp_path)),
              "the reader to say the refusal without a key press", TRACE_S,
+             state_fn=lambda: _trace(tmp_path))
+    _wait_box_ready_for_an_answer(tmp_path)
+
+
+def _wait_box_ready_for_an_answer(tmp_path):
+    """Wait for the error box's own `ask error box dropped=` line, written
+    after the notice.  The notice line comes before the box is drawn; the
+    editor drops a key typed before that line as typeahead (it is not the
+    answer), so a key sent earlier can vanish under a slow run."""
+    def ready():
+        trace = _trace(tmp_path)
+        notice = NOTICE_REFUSED.search(trace)
+        return notice and ASK_ERROR_BOX_READY.search(trace, notice.end())
+    wait_for(ready, "the error box to be ready for its answer", TRACE_S,
              state_fn=lambda: _trace(tmp_path))
 
 

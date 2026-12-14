@@ -10,13 +10,14 @@ The row asserts on the HOST (the trace file is not committed or reported, the fo
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession
-from test_ai_changeset import _ai_build, _trace_text, ORIG
+from build_config import requires
+from test_ai_changeset import _trace_text, ORIG
 from test_ai_contain_round13 import _hooks
 from test_ai_contain_d185_commit import _env, _open_review, _press_c, _end_of_commit, RUN_EDIT, FORMAT_T
 from test_ai_contain_d185_apply import _answer_the_question, KEY_APPLY, FORMATTED_T
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git", "fact:namespaces"),
 ]
 

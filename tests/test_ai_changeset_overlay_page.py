@@ -20,14 +20,15 @@ import deep_folder
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
 from gui_owner import REVIEW_SETTLED
-from test_ai_changeset import (_ai_build, _git, _git_commit, _trace_text, _messages_rows,
+from build_config import requires
+from test_ai_changeset import (_git, _git_commit, _trace_text, _messages_rows,
                                TWENTY, CHANGED_LINE, WIDE_COLS, WIDE_ROWS)
 from test_ai_changeset_scope import _edit_reply
 from test_ai_contain_d185_commit import RUN_EDIT, _end_of_commit, _press_c, _session
 from test_ai_contain_git_escapes import _repo
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git"),
     needs("fact:namespaces"),
 ]

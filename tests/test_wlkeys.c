@@ -60,18 +60,16 @@ static void check_invariant(const char *when)
 
 static void test_order(void)
 {
- int is_char = -1;
-
  wpe_wlkeys_end();
- wpe_wlkeys_add(10, 0);
- wpe_wlkeys_add(0, 0);        /* no key: ignored */
- wpe_wlkeys_add(20, 1);
- wpe_wlkeys_add(30, 0);
+ wpe_wlkeys_add(10);
+ wpe_wlkeys_add(0);        /* no key: ignored */
+ wpe_wlkeys_add(20);
+ wpe_wlkeys_add(30);
  check(wpe_wlkeys_waiting() == 3, "order: 3 wait (code 0 is no key)");
- check(wpe_wlkeys_next(&is_char) == 10 && is_char == 0, "order: first key and flag");
- check(wpe_wlkeys_next(&is_char) == 20 && is_char == 1, "order: second key and flag");
- check(wpe_wlkeys_next(NULL) == 30, "order: third key, no flag asked");
- check(wpe_wlkeys_next(&is_char) == 0, "order: empty queue gives 0");
+ check(wpe_wlkeys_next() == 10, "order: first key");
+ check(wpe_wlkeys_next() == 20, "order: second key");
+ check(wpe_wlkeys_next() == 30, "order: third key");
+ check(wpe_wlkeys_next() == 0, "order: empty queue gives 0");
  check_invariant("order");
  wpe_wlkeys_end();
 }
@@ -83,13 +81,11 @@ static void test_growth(void)
 
  wpe_wlkeys_end();
  for (i = 1; i <= 200; i++)
-  wpe_wlkeys_add(i, i & 1);
+  wpe_wlkeys_add(i);
  check(wpe_wlkeys_waiting() == 200, "growth: 200 keys kept, none dropped at 63");
  for (i = 1; i <= 200; i++)
  {
-  int is_char = -1;
-
-  if (wpe_wlkeys_next(&is_char) != i || is_char != (i & 1))
+  if (wpe_wlkeys_next() != i)
    in_order = 0;
  }
  check(in_order, "growth: 200 keys back in order");
@@ -99,23 +95,22 @@ static void test_growth(void)
     the end of the block, then force a growth. */
  wpe_wlkeys_end();
  for (i = 1; i <= 60; i++)
-  wpe_wlkeys_add(i, 0);
+  wpe_wlkeys_add(i);
  for (i = 1; i <= 50; i++)
-  wpe_wlkeys_next(NULL);
+  wpe_wlkeys_next();
  for (i = 61; i <= 150; i++)
-  wpe_wlkeys_add(i, 0);
+  wpe_wlkeys_add(i);
  in_order = 1;
  for (i = 51; i <= 150; i++)
-  if (wpe_wlkeys_next(NULL) != i)
+  if (wpe_wlkeys_next() != i)
    in_order = 0;
  check(in_order, "growth: order kept across the wrap point");
  check_invariant("growth wrap");
  wpe_wlkeys_end();
 }
 
-static int is_code(int code, int is_char, void *arg)
+static int is_code(int code, void *arg)
 {
- (void)is_char;
  return code == *(int *)arg;
 }
 
@@ -127,7 +122,7 @@ static void test_take(void)
 
  wpe_wlkeys_end();
  for (i = 1; i <= 9; i++)
-  wpe_wlkeys_add(i, 0);
+  wpe_wlkeys_add(i);
  check(wpe_wlkeys_take(is_code, &want) == 5, "take: the wanted key is returned");
  check(wpe_wlkeys_waiting() == 8, "take: one key less waits");
  check(wpe_wlkeys_take(is_code, &want) == 0, "take: a key already taken is not there");
@@ -135,7 +130,7 @@ static void test_take(void)
  {
   if (i == 5)
    continue;
-  if (wpe_wlkeys_next(NULL) != i)
+  if (wpe_wlkeys_next() != i)
    in_order = 0;
  }
  check(in_order, "take: the other keys keep their order");
@@ -154,18 +149,18 @@ static void test_take_across_the_wrap(void)
 
  wpe_wlkeys_end();
  for (i = 1; i <= 60; i++)
-  wpe_wlkeys_add(i, 0);
+  wpe_wlkeys_add(i);
  for (i = 1; i <= 50; i++)
-  wpe_wlkeys_next(NULL);
+  wpe_wlkeys_next();
  for (i = 61; i <= 100; i++)    /* the block holds 64: 61..100 wrap past its end */
-  wpe_wlkeys_add(i, 0);
+  wpe_wlkeys_add(i);
  check(wpe_wlkeys_take(is_code, &want) == 80, "wrap take: the key past the wrap is returned");
  check(wpe_wlkeys_waiting() == 49, "wrap take: one key less waits");
  for (i = 51; i <= 100; i++)
  {
   if (i == 80)
    continue;
-  if (wpe_wlkeys_next(NULL) != i)
+  if (wpe_wlkeys_next() != i)
    in_order = 0;
  }
  check(in_order, "wrap take: the other keys keep their order");
@@ -179,12 +174,12 @@ static void test_drop(void)
 
  wpe_wlkeys_end();
  for (i = 1; i <= 70; i++)
-  wpe_wlkeys_add(i, 0);
+  wpe_wlkeys_add(i);
  check(wpe_wlkeys_drop_all() == 70, "drop: all 70 reported");
- check(wpe_wlkeys_waiting() == 0 && wpe_wlkeys_next(NULL) == 0, "drop: nothing waits");
+ check(wpe_wlkeys_waiting() == 0 && wpe_wlkeys_next() == 0, "drop: nothing waits");
  check_invariant("drop");
- wpe_wlkeys_add(7, 0);
- check(wpe_wlkeys_next(NULL) == 7, "drop: the queue works after a drop");
+ wpe_wlkeys_add(7);
+ check(wpe_wlkeys_next() == 7, "drop: the queue works after a drop");
  check_invariant("after drop");
  wpe_wlkeys_end();
 }
@@ -196,13 +191,13 @@ static void test_ceiling(void)
 
  wpe_wlkeys_end();
  for (i = 1; i <= WPE_WLKEYS_MAX + 10; i++)
-  wpe_wlkeys_add(i, 0);
+  wpe_wlkeys_add(i);
  wpe_wlkeys_counts(&added, &taken, &refused, &dropped);
  check(wpe_wlkeys_waiting() == WPE_WLKEYS_MAX, "ceiling: the ceiling's worth of keys wait");
  check(refused == 10, "ceiling: 10 keys past it are counted as refused");
  check(wpe_wlkeys_refused_take() == 10, "ceiling: the refusal is told with its count");
  check(wpe_wlkeys_refused_take() == 0, "ceiling: and told once");
- check(wpe_wlkeys_next(NULL) == 1, "ceiling: the oldest key is still the first");
+ check(wpe_wlkeys_next() == 1, "ceiling: the oldest key is still the first");
  check_invariant("ceiling");
  wpe_wlkeys_end();
 }
@@ -215,13 +210,13 @@ static void test_refused_growth(void)
  wpe_wlkeys_end();
  wpe_wlkeys_refuse_growths_from_for_test(2);   /* the doubling to 128 is refused */
  for (i = 1; i <= 100; i++)
-  wpe_wlkeys_add(i, 0);
+  wpe_wlkeys_add(i);
  wpe_wlkeys_counts(&added, &taken, &refused, &dropped);
  check(wpe_wlkeys_waiting() == WPE_WLKEYS_START, "refused: the first block's keys wait");
  check(refused == 100 - WPE_WLKEYS_START, "refused: every key past it is counted");
  check(wpe_wlkeys_refused_take() == 100 - WPE_WLKEYS_START, "refused: told with its count");
  for (i = 1; i <= WPE_WLKEYS_START; i++)
-  if (wpe_wlkeys_next(NULL) != i)
+  if (wpe_wlkeys_next() != i)
    break;
  check(i == WPE_WLKEYS_START + 1, "refused: the keys kept are read in order");
  check_invariant("refused growth");
@@ -241,12 +236,12 @@ static void test_interleave(void)
  {
   seed = seed * 1103515245u + 12345u;
   if ((seed >> 16) % 3 != 0)
-   wpe_wlkeys_add(next_in++, 0);
-  else if (wpe_wlkeys_waiting() > 0 && wpe_wlkeys_next(NULL) != next_out++)
+   wpe_wlkeys_add(next_in++);
+  else if (wpe_wlkeys_waiting() > 0 && wpe_wlkeys_next() != next_out++)
    in_order = 0;
  }
  while (wpe_wlkeys_waiting() > 0)
-  if (wpe_wlkeys_next(NULL) != next_out++)
+  if (wpe_wlkeys_next() != next_out++)
    in_order = 0;
  check(in_order, "interleave: 100000 steps, every key once and in order");
  check(next_in == next_out, "interleave: as many out as in");

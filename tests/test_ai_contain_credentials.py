@@ -23,13 +23,13 @@ import subprocess
 import textwrap
 
 import pytest
+from build_config import requires
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, WPE_BIN, assistant_build, wait_screen, \
+from wpe_driver import WpeSession, ALT, wait_screen, \
     pane_text_with_history, pane_frame_drawn, wait_until, wait_box_keys
 from gui_owner import REVIEW_SETTLED
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 SEED = "int main(void){return 0;}\n"
 MARKER = "xwpe-contain-marker-4c1e"
@@ -238,12 +238,14 @@ def _fake_claude(bindir, env_out, argv_out=None):
     fake.chmod(0o755)
 
 
-def _next_claude(tmp_path_factory):
+def _next_claude(tmp_path_factory, out_dir):
     """A stand-in `claude` in a folder outside the workspace: the next one on
     PATH once the workspace's own folder is dropped.  Returns the file its run
-    writes and its folder."""
+    writes and its folder.  The file is in @out_dir (the workspace): an engine
+    writes only the user's home and the workspace, never a folder of /var/tmp,
+    so a file beside its program would never reach the test."""
     elsewhere = tmp_path_factory.mktemp("elsewhere")
-    seen = elsewhere / "claude.env"
+    seen = out_dir / "next-claude.env"
     _fake_claude(elsewhere / "bin", seen)
     return seen, elsewhere / "bin"
 
@@ -283,7 +285,7 @@ def test_the_claude_backend_keeps_its_login_variables_and_no_others(tmp_path):
 def test_a_program_the_workspace_planted_is_never_the_engine(tmp_path, tmp_path_factory):
     seen = tmp_path / "claude.env"
     _fake_claude(tmp_path / "bin", seen)
-    next_seen, next_bin = _next_claude(tmp_path_factory)
+    next_seen, next_bin = _next_claude(tmp_path_factory, tmp_path)
     env = _claude_env(tmp_path, tmp_path / "bin")
     del env["XWPE_AI_CONTAIN_PATH_ALLOW"]          # no seam: the workspace's bin is not trusted
     env["PATH"] = "%s:%s:/usr/bin:/bin" % (tmp_path / "bin", next_bin)
@@ -310,17 +312,8 @@ HOST_MOCK = textwrap.dedent('''\
 ''')
 
 
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
 # @scenario SC-ai-contain-29
-@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+@requires("enable-ai-agent-host")
 def test_a_hosted_command_keeps_its_openai_login_and_the_names_the_user_lists(tmp_path):
     seen = tmp_path / "host.env"
     mock = tmp_path / "mock_host.py"
@@ -377,8 +370,11 @@ def test_the_header_says_uncontained_and_the_line_is_said_once(tmp_path):
         col = rows[notice].index("[AI] containment")
         notice_cell = s.screen.buffer[notice][col]
         header_cell = s.screen.buffer[header][rows[header].index("[AI:")]
-        assert (notice_cell.fg, notice_cell.bg) != (header_cell.fg, header_cell.bg), \
+        task_cell = s.screen.buffer[task][rows[task].index("[agent] task:")]
+        assert (notice_cell.fg, notice_cell.bg) != (task_cell.fg, task_cell.bg), \
             "the notice is not in the error colour"
+        assert (header_cell.fg, header_cell.bg) == (notice_cell.fg, notice_cell.bg), \
+            "the UNCONTAINED header is not in the error colour"
         # The frame is read whole: the notice is on screen before the title
         # row is painted to its right corner.
         assert wait_until(s, lambda: pane_frame_drawn(s.display(drain=0)), 8,

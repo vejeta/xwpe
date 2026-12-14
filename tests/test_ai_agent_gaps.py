@@ -36,18 +36,16 @@ OpenAI-compatible server on the loopback and read the editor's requests, as
 the run-visibility tests do.
 """
 import json
-import os
 import socket
-import subprocess
 import textwrap
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-import pytest
 import gui_owner
+from build_config import requires
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_rows, pane_logical_lines,
-                        wait_screen, wait_trace, wait_until)
+                        wait_screen, wait_trace, wait_until, watch_for)
 
 SEED = "int main(void){return 0;}\n"
 CTRL_W = "\x17"
@@ -82,25 +80,7 @@ TIMELINE_S = 11
 APPLY_NOTHING_DELAY_MS = int(5000 * WAIT_SCALE)
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _env(tmp_path, reply, policy="ask", **more):
@@ -435,13 +415,14 @@ def test_window_closed_during_run_repaints_at_once(tmp_path):
         _start_agent(s, "slow", delay=0.5)
         t0 = time.time()
         s.key(CTRL_W, delay=0.2)
-        while time.time() - t0 < TIMELINE_S:
-            s._drain(0.2)
+
+        def sample_the_screen():
             rows = s.display(drain=0)
             timeline.append((round(time.time() - t0, 1),
                              "t.c" in rows[1],
                              DROP_LINE in "\n".join(rows),
                              "agent target gone" in _trace(tmp_path)))
+        watch_for(s, TIMELINE_S, sample_the_screen, turn_s=0.2)
     gone_at = next((t for t, title, _, _ in timeline if not title), None)
     drop_at = next((t for t, _, dropped, _ in timeline if dropped), None)
     assert timeline[0][3], "the trace does not record the drop at Ctrl-W time"
@@ -485,7 +466,7 @@ HOST_MOCK = textwrap.dedent('''\
 
 
 # @scenario SC-ai-agent-49
-@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+@requires("enable-ai-agent-host")
 def test_hosted_session_announces_its_checkpoint(tmp_path):
     mock = tmp_path / "mock_host.py"
     mock.write_text(HOST_MOCK)

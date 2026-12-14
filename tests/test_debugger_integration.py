@@ -2885,7 +2885,7 @@ def test_keys_reach_the_editor_while_the_program_runs_under_every_adapter(
 # A watch asked at a stop while the adapter is held with SIGSTOP: any
 # expression does, the adapter cannot answer until it is let go.
 DAP_HELD_WATCH = "1+1"
-DAP_WAITING_FOR_EVALUATE = "to answer `evaluate`"
+DAP_WAITING_FOR_EVALUATE = "to answer `"
 DAP_QUIT_LATE = "did not answer `disconnect`"
 # What the editor's trace holds for each letter typed into the source.
 DAP_TYPED_RECORD = "replay=none change=a"
@@ -2911,12 +2911,16 @@ def _dap_let_go(pid):
 
 
 def _keys_reach_the_editor_while_the_watch_is_owed(w):
-    """The adapter owes a watch's value: Ctrl-G K is refused with the
-    waiting line that names `evaluate`, no Stack window opens, and the
-    letters typed in the source window go into the file."""
+    """The adapter owes a watch's value: Ctrl-G K is kept behind the waiting
+    line (which names what is waited for and the kept Show stack), no Stack
+    window opens meanwhile, and the letters typed in the source window go
+    into the file."""
     w.key(CTRL_G, "k", delay=0.5)
     assert _status_row_says(w, DAP_WAITING_FOR_EVALUATE, STEP_TIMEOUT_S), \
-        "Ctrl-G K should be refused with the waiting line:\n%s" % _screen(w)
+        "the waiting line should be on the status row:\n%s" % _screen(w)
+    assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
+        "the waiting line should end with the kept Show stack:\n%s" \
+        % _screen(w)
     assert " Stack " not in _screen(w), \
         "Ctrl-G K must wait for the adapter's answer:\n%s" % _screen(w)
     w.key(ALT_1, delay=0.4)
@@ -3043,18 +3047,24 @@ def _type_until_the_editor_ends(w):
     """Type a key every DAP_END_KEY_EVERY_S until the editor has ended;
     returns the seconds it took and the clock ticks it used meanwhile."""
     editor = w.proc.pid
-    first = last = _cpu_ticks(editor)
-    start = time.time()
-    while w.proc.poll() is None and time.time() - start < DAP_END_BOUND_S:
+    ticks = {"first": _cpu_ticks(editor)}
+    ticks["last"] = ticks["first"]
+    watch = gui_owner.Stopwatch()
+
+    def type_a_key_and_see_if_it_ended():
         try:
             os.write(w.master_fd, b"x")
         except OSError:
             pass
-        w._drain(DAP_END_KEY_EVERY_S)
         now = _cpu_ticks(editor)
         if now is not None:
-            last = now
-    return time.time() - start, last - first
+            ticks["last"] = now
+        return w.proc.poll() is not None
+
+    assert wait_until(w, type_a_key_and_see_if_it_ended, DAP_END_BOUND_S,
+                      what="the editor to end while keys are typed",
+                      turn_s=DAP_END_KEY_EVERY_S), "the editor did not end"
+    return watch.took(), ticks["last"] - ticks["first"]
 
 
 # @scenario SC-debug-70
@@ -5185,6 +5195,27 @@ def _status_row_says(w, text, timeout):
     it goes on working stays there until the next key, so the ordinary wait
     sees it."""
     return _wait_for(w, lambda: text in _bottom_bar(w), timeout)
+
+
+# A waiting line that the kept keys end is one row: the command is cut to
+# make room for the tail, so a row looks for the words before the command and
+# for the tail.
+KEPT_STACK_TAIL = "kept: Show stack"
+
+
+def _the_kept_stack_opens(w):
+    """A Ctrl-G K kept while the debugger answered opens the Stack window
+    once it is ready; the source window is then put back on top, where the
+    rows read and save the file."""
+    assert _wait_for(w, lambda: " Stack " in _screen(w), STEP_TIMEOUT_S), \
+        "the kept Ctrl-G K should open the Stack window:\n%s" % _screen(w)
+    _source_window_on_top(w)
+
+
+def _waiting_head(words):
+    """The part of the waiting line @words that stays whole when the kept
+    keys end the line: up to the command's opening quote."""
+    return words.split("`")[0] + "`"
 
 
 def _sgr(button, col, row, press=True):
@@ -9586,19 +9617,60 @@ def _race_round(w, rnd, delay):
     return "run"
 
 
-GDB_RACE_FROZEN_S = 0.5           # the program reaches its breakpoint
 GDB_RACE_FROZEN_ROUNDS = 3
 
 
-def _race_round_frozen(w, rnd):
-    """Continue, then hold the editor still while the program reaches its
-    breakpoint, so gdb's stop and the toggle wait unread together.  The
-    stop is the user's whichever is read first: it is shown, the removal
-    is applied, the program advanced one pass and stays there."""
-    w.key(CTRL_G + "r", delay=0.1)
+GDB_RACE_FROZEN_POLL_S = 0.002    # the program's run is only tens of ms long
+GDB_RACE_TRACED_STOP = "t"        # run state of a program gdb has stopped
+
+
+def _gdb_program_pid(w, tmp_path):
+    """The pid of the program gdb runs: the editor's descendant whose
+    executable lives in the row's folder, or None when there is none."""
+    root = os.path.realpath(str(tmp_path)) + os.sep
+    for pid in procinfo.descendants(w.proc.pid):
+        facts = procinfo.child_facts(pid)
+        if facts is not None and facts.exe and facts.exe.startswith(root):
+            return pid
+    return None
+
+
+def _wait_for_program_state(pid, stopped, what):
+    """Wait until the program @pid is stopped (@stopped) or runs (not
+    @stopped), looking every GDB_RACE_FROZEN_POLL_S."""
+    return gui_owner.holds_within(
+        lambda: (procinfo.run_state(pid) == GDB_RACE_TRACED_STOP) == stopped,
+        what, STEP_TIMEOUT_S, poll=GDB_RACE_FROZEN_POLL_S)
+
+
+def _freeze_while_the_program_runs(w, pid, rnd):
+    """Continue and hold the editor the moment the program runs, so the
+    program's stop can only be reached, not read, while it is held."""
+    assert _wait_for_program_state(pid, True, "the program stopped"), \
+        "frozen round %d: the program should be stopped before Continue " \
+        "(state %s)" % (rnd, procinfo.run_state(pid))
+    os.write(w.master_fd, (CTRL_G + "r").encode())
+    assert _wait_for_program_state(pid, False, "the program runs"), \
+        "frozen round %d: Continue should run the program:\n%s" \
+        % (rnd, _screen(w))
     os.kill(w.proc.pid, signal.SIGSTOP)
+
+
+def _frozen_toggle_applied(w, rnd, tmp_path):
+    """Continue, hold the editor still while the program reaches its
+    breakpoint, type Toggle breakpoint into the held
+    editor, and return once the stop is shown and the loop's breakpoint is
+    off.  The toggle is applied whichever of the stop and the key is read
+    first."""
+    pid = _gdb_program_pid(w, tmp_path)
+    assert pid is not None, "frozen round %d: no program:\n%s" \
+        % (rnd, _screen(w))
+    _freeze_while_the_program_runs(w, pid, rnd)
     try:
-        time.sleep(GDB_RACE_FROZEN_S)
+        assert _wait_for_program_state(pid, True, "the program stopped"), \
+            "frozen round %d: the program should reach its breakpoint " \
+            "while the editor is held (state %s)" \
+            % (rnd, procinfo.run_state(pid))
         os.write(w.master_fd, (CTRL_G + "b").encode())
     finally:
         os.kill(w.proc.pid, signal.SIGCONT)
@@ -9606,10 +9678,75 @@ def _race_round_frozen(w, rnd):
     assert _wait_for(w, lambda: _mark_line(w) == line, LIVE_STOP_TIMEOUT_S), \
         "frozen round %d: the breakpoint's stop should be shown:\n%s" \
         % (rnd, _screen(w))
-    _assert_stays_stopped(w, rnd)
-    assert line not in _breakpoint_lines(w) + _unconfirmed_lines(w), \
+    assert _wait_for(w, lambda: line not in _breakpoint_lines(w) +
+                     _unconfirmed_lines(w), STEP_TIMEOUT_S), \
         "frozen round %d: the line was unmarked:\n%s" % (rnd, _screen(w))
+    _assert_stays_stopped(w, rnd)
+
+
+def _race_round_frozen(w, rnd, tmp_path):
+    """Continue, then hold the editor still while the program reaches its
+    breakpoint, so gdb's stop and the toggle wait unread together.  The
+    stop is the user's whichever is read first: it is shown, the removal
+    is applied, the program advanced one pass and stays there."""
+    _frozen_toggle_applied(w, rnd, tmp_path)
     w.key(CTRL_G, "b", delay=0.6)              # set it again, stopped
+
+
+# gdb's `where` made slow, and a file made when it starts: the editor is
+# answering for as long as the row needs to type into it.
+GDB_WHERE_MARKER = "where-started"
+GDB_SLOW_WHERE_S = 3
+GDB_SLOW_WHERE_INIT = (
+    "set confirm off\n"
+    "define where\n"
+    "shell touch %s\n"
+    "shell sleep %d\n"
+    "backtrace\n"
+    "end\n"
+)
+
+
+# @scenario SC-debug-07
+def test_a_toggle_typed_while_gdb_answers_is_applied_to_its_own_line(
+        tmp_path):
+    """The cursor goes one line down while gdb answers the stop's
+    questions and Toggle breakpoint is typed there.  The stop then moves the
+    cursor back to the marked line, so the toggle is applied while the
+    cursor is on another line than the one it was typed on.  It is kept and
+    applied to its own line: the breakpoint is set on the line it was typed
+    on and Continue stops there."""
+    _need("gcc", "gdb")
+    marker = tmp_path / GDB_WHERE_MARKER
+    (tmp_path / ".gdbinit").write_text(
+        GDB_LOG_INIT % (tmp_path / GDB_LOG_NAME) +
+        GDB_SLOW_WHERE_INIT % (marker, GDB_SLOW_WHERE_S))
+    line = GDB_RACE_BODY_LINE
+    typed_on = line + 1               # the for line: it has code to stop on
+    with WpeSession(str(tmp_path), GDB_RACE_PROG, filename="p.c",
+                    wait=1.5) as w:
+        _stop_on_a_breakpoint_at(w, line, START_TIMEOUT_S)
+        assert _wait_for(w, lambda: "^Brk Pause" not in _bottom_bar(w),
+                         STEP_TIMEOUT_S), _screen(w)
+        marker.unlink(missing_ok=True)
+        os.write(w.master_fd, (CTRL_G + "r").encode())
+        assert gui_owner.holds_within(marker.exists, "gdb asked where",
+                                      STEP_TIMEOUT_S, poll=POLL_S), \
+            _screen(w)
+        os.write(w.master_fd, DOWN.encode())
+        os.write(w.master_fd, (CTRL_G + "b").encode())
+        assert _wait_for(w, lambda: _mark_line(w) == line, STEP_TIMEOUT_S), \
+            "the stop should be shown once gdb has answered:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: typed_on in _breakpoint_lines(w) +
+                         _unconfirmed_lines(w), STEP_TIMEOUT_S), \
+            "the toggle should set a breakpoint on line %d, where it was " \
+            "typed:\n%s" % (typed_on, _screen(w))
+        w.key(CTRL_G, "r", delay=0.3)
+        assert _wait_for(w, lambda: _mark_line(w) == typed_on,
+                         LIVE_STOP_TIMEOUT_S), \
+            "Continue should stop on the line the toggle was typed on:\n%s" \
+            % _screen(w)
+        _quit_and_see_the_session_gone(w)
 
 
 # @scenario SC-debug-07
@@ -9638,7 +9775,7 @@ def test_a_toggle_racing_a_breakpoint_stop_leaves_the_stop_to_the_user(
                 % (rnd, _screen(w))
         for rnd in range(GDB_RACE_FROZEN_ROUNDS):
             n = _watch_number(w, "n")
-            _race_round_frozen(w, rnd)
+            _race_round_frozen(w, rnd, tmp_path)
             assert _wait_for(w, lambda: _watch_number(w, "n") == n + 1,
                              STEP_TIMEOUT_S), \
                 "frozen round %d: one pass, the watch should read %d:\n%s" \
@@ -10990,7 +11127,7 @@ def test_gdb_keys_reach_the_editor_while_it_answers(tmp_path):
         _where_held_at_the_first_stop(w, tmp_path)
         w.key(CTRL_G, "k", delay=0.5)
         assert _status_row_says(w, WAITING_FOR_WHERE, STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+            "the waiting line should be on the status row:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for gdb's answer, not ask it:\n%s" \
@@ -11588,15 +11725,21 @@ def _start_held_at_its_first_command(w, tmp_path, line):
 def test_gdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
     """While gdb has not answered the first command of the start, F8 is kept
     and steps once the start has stopped on the breakpoint, and Ctrl-G K is
-    refused with the waiting line, its letter not typed into the file."""
+    kept behind it: the waiting line names it, gdb is not asked for the stack
+    meanwhile, its letter is not typed into the file, and the Stack window
+    opens once the step's stop is drawn."""
     _need("gcc", "gdb")
     with WpeSession(str(tmp_path), GDB_STEPS_PROG, filename="p.c", wait=1.5,
                     env_extra=_gdb_stub_env(GDB_SET_UP_FIRST)) as w:
         _start_held_at_its_first_command(w, tmp_path, GDB_STEPS_BREAK_LINE)
         w.key(F8, delay=0.3)
         w.key(CTRL_G, "k", delay=0.5)
-        assert _status_row_says(w, WAITING_FOR_SET_UP, STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+        assert _status_row_says(w, _waiting_head(WAITING_FOR_SET_UP),
+                                STEP_TIMEOUT_S), \
+            "the waiting line should be on the status row:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for gdb's answer, not ask it:\n%s" \
@@ -11606,6 +11749,7 @@ def test_gdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
                          START_TIMEOUT_S), \
             "the F8 typed during the start should step once the start " \
             "stopped (mark on %s):\n%s" % (_mark_line(w), _screen(w))
+        _the_kept_stack_opens(w)
         w._drain(NOTHING_MORE_S)
         assert _mark_line(w) == GDB_STEPS_NEXT_LINE, \
             "only the F8 typed should step (mark on %s):\n%s" \
@@ -11923,7 +12067,6 @@ PDB_DID_NOT_ANSWER_WATCH = "pdb did not answer `p g`"
 PDB_BREAK_ASKED = "b "            # pdb's command that sets a breakpoint
 # pdb is given a breakpoint by its full path, so on 80 columns the status
 # row keeps only the end of these lines: the file, the line, and the rest.
-WAITING_FOR_PDB_BREAK = "p.py:%d` ... "
 PDB_DID_NOT_ANSWER_BREAK = "p.py:%d`: Debug > Quit ends the session"
 PDB_LATE_WATCH = "g * 2"          # its value is not g's
 PDB_LATE_VALUE = "84"
@@ -11993,9 +12136,9 @@ def _pdb_watch_held_at_a_step(w, tmp_path):
 # @scenario SC-debug-49
 def test_pdb_keys_reach_the_editor_while_it_answers(tmp_path):
     """While pdb has not answered a breakpoint set at a stop, Ctrl-G K
-    reaches the editor and is refused with the waiting line, which names the
-    command; no Stack window opens and its letter is not typed into the
-    file.  Once pdb answers, the new breakpoint is drawn solid."""
+    reaches the editor and is kept behind the waiting line, which names the
+    kept key; no Stack window opens meanwhile and its letter is not typed
+    into the file.  Once pdb answers, the new breakpoint is drawn solid."""
     _need("python3")
     with WpeSession(str(tmp_path), PDB_STEPS_PROG, filename="p.py",
                     wait=1.5, env_extra=_pdb_stub_env(PDB_BREAK_ASKED,
@@ -12005,9 +12148,13 @@ def test_pdb_keys_reach_the_editor_while_it_answers(tmp_path):
         w.key(CTRL_G, "b", delay=0.4)
         _pdb_stub_holds(w, tmp_path, PDB_BREAK_ASKED)
         w.key(CTRL_G, "k", delay=0.5)
-        assert _status_row_says(w, WAITING_FOR_PDB_BREAK % PDB_TOGGLE_LINE,
-                                STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+        assert _status_row_says(
+            w, _waiting_head("waiting for pdb to answer `"),
+            STEP_TIMEOUT_S), \
+            "the waiting line should be on the status row:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for pdb's answer, not ask it:\n%s" \
@@ -12018,6 +12165,61 @@ def test_pdb_keys_reach_the_editor_while_it_answers(tmp_path):
             % _screen(w)
         _pdb_stub_release(tmp_path)
         _assert_solid(w, PDB_TOGGLE_LINE, "set while pdb was held")
+
+
+# @scenario SC-debug-49
+def test_pdb_remove_all_typed_while_it_answers_is_applied(tmp_path):
+    """Ctrl-G M typed while pdb has not answered a watch at a step's stop is
+    not refused: the margin loses its breakpoint at the key, and once pdb has
+    answered the next Run goes on past the line it had on 4."""
+    _need("python3")
+    with WpeSession(str(tmp_path), PDB_STEPS_PROG, filename="p.py",
+                    wait=1.5,
+                    env_extra=_pdb_stub_env(PDB_WATCH_ASKED, nth=2)) as w:
+        _stop_on(w, PDB_STEPS_BREAK_LINE)
+        _go_to_line(w, PDB_TOGGLE_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        _add_watch(w, PDB_WATCH)
+        assert _wait_for(w, lambda: _watch_value(w, PDB_WATCH) == 42,
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key(F8, delay=0.3)
+        _pdb_stub_holds(w, tmp_path, PDB_WATCH_ASKED)
+        w.key(CTRL_G, "m", delay=0.5)
+        assert PDB_TOGGLE_LINE not in (_breakpoint_lines(w) +
+                                       _unconfirmed_lines(w)), \
+            "Remove all was typed and the margin still marks line %d:\n%s" \
+            % (PDB_TOGGLE_LINE, _screen(w))
+        _pdb_stub_release(tmp_path)
+        assert _wait_for(w, lambda: _mark_line(w) == PDB_STEPS_NEXT_LINE,
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=0.3)
+        assert not _wait_for(w, lambda: _mark_line(w) == PDB_TOGGLE_LINE,
+                             GDB_RACE_RUNS_S), \
+            "Remove all was typed and the program stopped on its line %d " \
+            "again (status row: %r):\n%s" \
+            % (PDB_TOGGLE_LINE, _bottom_bar(w), _screen(w))
+
+
+# @scenario SC-debug-49
+def test_pdb_delete_watch_typed_while_it_answers_is_applied(tmp_path):
+    """Del on the watch `g` typed while pdb has not answered the watch at a
+    step's stop is kept, not refused: once pdb has answered, the stop is
+    marked and the Watches window no longer lists the watch."""
+    _need("python3")
+    with WpeSession(str(tmp_path), PDB_STEPS_PROG, filename="p.py",
+                    wait=1.5,
+                    env_extra=_pdb_stub_env(PDB_WATCH_ASKED, nth=2)) as w:
+        _pdb_watch_held_at_a_step(w, tmp_path)
+        w.key(RAW_DELETE, delay=0.5)
+        assert _watch_row(w, PDB_WATCH) is not None, \
+            "the watch stays listed until pdb has answered:\n%s" % _screen(w)
+        _pdb_stub_release(tmp_path)
+        assert _wait_for(w, lambda: _mark_line(w) == PDB_STEPS_NEXT_LINE,
+                         STEP_TIMEOUT_S), _screen(w)
+        assert _wait_for(w, lambda: _watch_row(w, PDB_WATCH) is None,
+                         STEP_TIMEOUT_S), \
+            "Del was typed on the watch and the Watches window still shows " \
+            "it:\n%s" % _screen(w)
 
 
 PDB_ANSWER_ENDS = {
@@ -12118,10 +12320,13 @@ def test_pdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         _pdb_stub_holds(w, tmp_path, PDB_BREAK_ASKED)
         w.key(F8, delay=0.3)
         w.key(CTRL_G, "k", delay=0.5)
-        assert _status_row_says(w,
-                                WAITING_FOR_PDB_BREAK % PDB_STEPS_BREAK_LINE,
-                                STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+        assert _status_row_says(
+            w, _waiting_head("waiting for pdb to answer `" + PDB_BREAK_ASKED),
+            STEP_TIMEOUT_S), \
+            "the waiting line should be on the status row:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for pdb's answer, not ask it:\n%s" \
@@ -12131,6 +12336,7 @@ def test_pdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
                          START_TIMEOUT_S), \
             "the F8 typed during the start should step once the start " \
             "stopped (mark on %s):\n%s" % (_mark_line(w), _screen(w))
+        _the_kept_stack_opens(w)
         w._drain(NOTHING_MORE_S)
         assert _mark_line(w) == PDB_STEPS_NEXT_LINE, \
             "only the F8 typed should step (mark on %s):\n%s" \
@@ -12471,9 +12677,10 @@ def test_pdb_pause_during_a_sync_shows_the_pause(tmp_path):
 
 # @scenario SC-debug-49
 def test_pdb_finish_while_pdb_answers_keeps_the_keys(tmp_path):
-    """While pdb has not listed its stack for Finish, F8 is kept and Ctrl-G
-    K is refused with the waiting line: Finish marks the caller, the kept
-    F8 then steps once, and nothing lands in the file."""
+    """While pdb has not listed its stack for Finish, F8 and Ctrl-G K are
+    kept behind the waiting line: Finish marks the caller, the kept F8 then
+    steps once, the kept K opens the Stack window, and nothing lands in the
+    file."""
     _need("python3")
     with WpeSession(str(tmp_path), GOTO_PY, filename="p.py", wait=1.5,
                     env_extra=_pdb_stub_env(PDB_FRAMES_ASKED)) as w:
@@ -12483,13 +12690,17 @@ def test_pdb_finish_while_pdb_answers_keeps_the_keys(tmp_path):
         w.key(F8, delay=0.3)
         w.key(CTRL_G, "k", delay=0.5)
         assert _status_row_says(w, WAITING_FOR_PDB, STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+            "the waiting line should be on the status row:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
         _pdb_stub_release(tmp_path)
         assert _wait_for(w, lambda: _mark_line(w) == PDB_FINISH_THEN_F8_LINE,
                          GOTO_TIMEOUT_S), \
             "Finish and then the kept F8 should mark line %d (mark on " \
             "%s):\n%s" % (PDB_FINISH_THEN_F8_LINE, _mark_line(w), _screen(w))
+        _the_kept_stack_opens(w)
         w._drain(NOTHING_MORE_S)
         assert _mark_line(w) == PDB_FINISH_THEN_F8_LINE, \
             "only the F8 typed should step (mark on %s):\n%s" \
@@ -12612,7 +12823,7 @@ def test_jdb_keys_reach_the_editor_while_it_answers(tmp_path):
         _jdb_watch_held_at_a_step(w, tmp_path)
         w.key(CTRL_G, "k", delay=0.5)
         assert _status_row_says(w, WAITING_FOR_JDB_WATCH, STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+            "the waiting line should be on the status row:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for jdb's answer, not ask it:\n%s" \
@@ -12732,8 +12943,11 @@ def test_jdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         w.key(F8, delay=0.3)
         w.key(CTRL_G, "k", delay=0.5)
         waiting = WAITING_FOR_JDB_START_BREAK % JDB_STEPS_BREAK_LINE
-        assert _status_row_says(w, waiting, STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+        assert _status_row_says(w, _waiting_head(waiting), STEP_TIMEOUT_S), \
+            "the waiting line should be on the status row:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for jdb's answer, not ask it:\n%s" \
@@ -12743,6 +12957,7 @@ def test_jdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
                          JDB_START_TIMEOUT_S), \
             "the F8 typed during the start should step once the start " \
             "stopped (mark on %s):\n%s" % (_mark_line(w), _screen(w))
+        _the_kept_stack_opens(w)
         w._drain(NOTHING_MORE_S)
         assert _mark_line(w) == JDB_STEPS_NEXT_LINE, \
             "only the F8 typed should step (mark on %s):\n%s" \
@@ -13144,17 +13359,21 @@ def _a68g_watch_held_at_a_step(w, tmp_path):
 # @scenario SC-debug-49
 def test_a68g_keys_reach_the_editor_while_it_answers(tmp_path):
     """While a68g has not answered a watch at a step's stop, Ctrl-G K
-    reaches the editor and is refused with the waiting line, which names
-    the command; no Stack window opens and its letter is not typed into the
-    file.  Once a68g answers, the stop is marked."""
+    reaches the editor and is kept behind the waiting line, which names the
+    kept key; no Stack window opens meanwhile and its letter is not typed
+    into the file.  Once a68g answers, the stop is marked."""
     _need("a68g")
     with WpeSession(str(tmp_path), A68G_STEPS_PROG, filename="p.a68",
                     wait=1.5,
                     env_extra=_a68g_stub_env(A68G_WATCH_ASKED, nth=2)) as w:
         _a68g_watch_held_at_a_step(w, tmp_path)
         w.key(CTRL_G, "k", delay=0.5)
-        assert _status_row_says(w, WAITING_FOR_A68G_WATCH, STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+        assert _status_row_says(w, _waiting_head(WAITING_FOR_A68G_WATCH),
+                                STEP_TIMEOUT_S), \
+            "the waiting line should be on the status row:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for a68g's answer, not ask it:\n%s" \
@@ -13275,8 +13494,11 @@ def test_a68g_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         w.key(F8, delay=0.3)
         w.key(CTRL_G, "k", delay=0.5)
         waiting = WAITING_FOR_A68G_START_BREAK % A68G_STEPS_BREAK_LINE
-        assert _status_row_says(w, waiting, STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+        assert _status_row_says(w, _waiting_head(waiting), STEP_TIMEOUT_S), \
+            "the waiting line should be on the status row:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for a68g's answer, not ask it:\n%s" \
@@ -13286,6 +13508,7 @@ def test_a68g_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
                          START_TIMEOUT_S), \
             "the F8 typed during the start should step once the start " \
             "stopped (mark on %s):\n%s" % (_mark_line(w), _screen(w))
+        _the_kept_stack_opens(w)
         w._drain(NOTHING_MORE_S)
         assert _mark_line(w) == A68G_STEPS_NEXT_LINE, \
             "only the F8 typed should step (mark on %s):\n%s" \
@@ -13354,12 +13577,14 @@ A68G_SQ_LINE = 3                  # INT r = v * v;  inside sq
 
 
 # @scenario SC-debug-49
-def test_a68g_stack_enter_while_it_answers_is_refused(tmp_path):
+def test_a68g_stack_enter_while_it_answers_is_kept_and_followed(tmp_path):
     """Stopped in sq with the Stack window listing its frames, Ctrl-G K asks
     a68g's stack again and a68g does not answer.  Enter on a row of the
-    Stack window is refused with the waiting line and asks a68g nothing,
-    and the mark stays on the stop.  Once a68g answers, the Stack window
-    lists the frames again and Debug > Quit ends the session."""
+    Stack window is kept with the waiting line and asks a68g nothing, and
+    the mark stays on the stop meanwhile.  Once a68g answers, the Stack
+    window lists the frames again, the kept Enter follows the frame it was
+    typed on (here the main program, which has no source and says so) and
+    Debug > Quit ends the session."""
     _need("a68g")
     with WpeSession(str(tmp_path), GOTO_A68, filename="p.a68", wait=1.5,
                     cols=STACK_COLS,
@@ -13374,9 +13599,13 @@ def test_a68g_stack_enter_while_it_answers_is_refused(tmp_path):
         asked = _a68g_stub_log(tmp_path)
         w.key(DOWN, delay=0.3)
         w.key("\r", delay=0.5)
-        assert _status_row_says(w, WAITING_FOR_A68G_CALLS, STEP_TIMEOUT_S), \
-            "Enter in the Stack window should be refused with the waiting " \
-            "line:\n%s" % _screen(w)
+        assert _status_row_says(w, _waiting_head(WAITING_FOR_A68G_CALLS),
+                                STEP_TIMEOUT_S), \
+            "the waiting line should be on the status row:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, "kept: Follow frame", STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Enter:\n%s" \
+            % _screen(w)
         assert _a68g_stub_log(tmp_path) == asked, \
             "Enter while a68g answers must ask it nothing:\n%s" \
             % _a68g_stub_log(tmp_path)
@@ -13388,6 +13617,14 @@ def test_a68g_stack_enter_while_it_answers_is_refused(tmp_path):
                          STEP_TIMEOUT_S), \
             "once a68g answers the Stack window should list the frames:\n%s" \
             % _screen(w)
+        # The row Enter was typed on is "(main program)", which has no
+        # source: following it is answered with that box, which shows the
+        # kept Enter was applied to the row it was typed on.
+        assert _wait_for(w, lambda: "No Source-Code" in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "the kept Enter should follow the row it was typed on:\n%s" \
+            % _screen(w)
+        w.key("\r", delay=0.4)
         _quit_and_see_the_session_gone(w)
 
 

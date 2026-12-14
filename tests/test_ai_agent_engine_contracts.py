@@ -21,12 +21,11 @@ The mock backend cannot show argv or process facts, so these tests put a
 fake `claude`/`git`/hook on PATH and read what reached them.
 """
 import os
-import subprocess
 import textwrap
 import time
 
-import pytest
-from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
+from build_config import requires
+from wpe_driver import (WpeSession, ALT, pane_text_with_history,
                         wait_screen)
 
 SEED = "int main(void){return 0;}\n"
@@ -72,25 +71,7 @@ HOST_MOCK = textwrap.dedent('''\
 ''')
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _trace(tmp_path):
@@ -315,9 +296,8 @@ def _rows_with_history(s):
 
 
 # @scenario SC-ai-agent-23
+@requires("enable-ai-agent-host")
 def test_claudecli_text_only_under_auto_with_tip(tmp_path):
-    if not _host_build():
-        pytest.skip("built without --enable-ai-agent-host")
     rows, argv, facts = _claudecli_agent(tmp_path, "auto")
     text = "\n".join(rows)
     assert "--disallowedTools" in argv and "Bash" in argv and "Write" in argv, argv
@@ -426,18 +406,16 @@ def _host_run(tmp_path, policy, end_session=False, web=None):
 
 
 # @scenario SC-ai-agent-47
+@requires("enable-ai-agent-host")
 def test_hosted_engine_spawn_is_its_own_session_with_no_terminal(tmp_path):
-    if not _host_build():
-        pytest.skip("built without --enable-ai-agent-host")
     rows, argv, hf, _, _ = _host_run(tmp_path, "ask")
     probs = _host_facts_ok(hf, "pipe")
     assert not probs, probs
 
 
 # @scenario SC-ai-agent-50
+@requires("enable-ai-agent-host")
 def test_hosted_engine_argv_under_ask(tmp_path):
-    if not _host_build():
-        pytest.skip("built without --enable-ai-agent-host")
     rows, argv, hf, _, _ = _host_run(tmp_path, "ask")
     # The installed CLI has no "default" mode; its modes are acceptEdits, auto,
     # bypassPermissions, manual, dontAsk and plan, and manual is the one that
@@ -450,9 +428,8 @@ def test_hosted_engine_argv_under_ask(tmp_path):
 
 
 # @scenario SC-ai-agent-50
+@requires("enable-ai-agent-host")
 def test_hosted_engine_argv_under_edits(tmp_path):
-    if not _host_build():
-        pytest.skip("built without --enable-ai-agent-host")
     rows, argv, hf, _, _ = _host_run(tmp_path, "edits")
     # The CLI asks about every edit, so the editor can copy the file before it says yes.
     assert argv[argv.index("--permission-mode") + 1] == "manual", argv
@@ -463,9 +440,8 @@ def test_hosted_engine_argv_under_edits(tmp_path):
 
 
 # @scenario SC-ai-agent-50
+@requires("enable-ai-agent-host")
 def test_hosted_engine_argv_under_auto(tmp_path):
-    if not _host_build():
-        pytest.skip("built without --enable-ai-agent-host")
     rows, argv, hf, _, _ = _host_run(tmp_path, "auto")
     # Auto does not ask the CLI to skip its checks: the CLI asks about every
     # tool (manual) with its prompts routed to the editor, which answers what
@@ -478,21 +454,19 @@ def test_hosted_engine_argv_under_auto(tmp_path):
 
 
 # @scenario SC-ai-agent-50
+@requires("enable-ai-agent-host")
 def test_hosted_engine_argv_opens_the_web_once_the_switch_is_on(tmp_path):
     """The other side of the switch: with it answered on, the hosted CLI is
     launched with no web denial, and the dial alone decides whether the editor
     is asked first."""
-    if not _host_build():
-        pytest.skip("built without --enable-ai-agent-host")
     rows, argv, hf, _, _ = _host_run(tmp_path, "auto", web="1")
     assert "--disallowedTools" not in argv and "WebFetch" not in argv, \
         "the web stayed denied with the switch on:\n" + " ".join(argv)
 
 
 # @scenario SC-ai-agent-53
+@requires("enable-ai-agent-host")
 def test_hosted_session_end_at_the_prompt_reviews_then_says_so(tmp_path):
-    if not _host_build():
-        pytest.skip("built without --enable-ai-agent-host")
     rows, argv, hf, review, ended = _host_run(tmp_path, "ask", end_session=True)
     assert review is not None, "no review although the engine wrote t.c"
     # the row names the file by its path under the workspace root, so a
@@ -502,9 +476,8 @@ def test_hosted_session_end_at_the_prompt_reviews_then_says_so(tmp_path):
 
 
 # @scenario SC-ai-agent-53
+@requires("enable-ai-agent-host")
 def test_hosted_unexecutable_command_reports_send_failed(tmp_path):
-    if not _host_build():
-        pytest.skip("built without --enable-ai-agent-host")
     # An absolute path that names no program, inside the row's own scratch:
     # the tool farm accepts a path there and nothing outside it.
     missing_program = str(tmp_path / "no-such-dir" / "agent-binary")

@@ -29,7 +29,7 @@
 #ifndef WE_WLKEYS_H
 #define WE_WLKEYS_H
 
-/* The most keys that may wait.  A slot is 8 bytes, so the ceiling is 512 KB;
+/* The most keys that may wait.  A slot is 4 bytes, so the ceiling is 256 KB;
    a held key repeating at 25 a second needs 44 minutes of an editor that
    reads nothing to reach it. */
 #define WPE_WLKEYS_MAX 65536
@@ -37,17 +37,16 @@
 /* Where the queue starts; it doubles up to WPE_WLKEYS_MAX. */
 #define WPE_WLKEYS_START 64
 
-/** A decoded key arrived.  @code 0 is no key and is ignored; @is_char says
-    the code is a character, not a key code. */
-void wpe_wlkeys_add(int code, int is_char);
+/** A decoded key arrived.  @code 0 is no key and is ignored.  Whether the
+    code is a character or a key is in its number (we_keycode.h). */
+void wpe_wlkeys_add(int code);
 
-/** The oldest key, taken; 0 when none waits.  @is_char (may be NULL) gets
-    the flag the key was added with. */
-int wpe_wlkeys_next(int *is_char);
+/** The oldest key, taken; 0 when none waits. */
+int wpe_wlkeys_next(void);
 
 /** The oldest key that @is_it accepts, taken, the others kept in order.
     Return: its code, or 0 when none is accepted. */
-int wpe_wlkeys_take(int (*is_it)(int code, int is_char, void *arg), void *arg);
+int wpe_wlkeys_take(int (*is_it)(int code, void *arg), void *arg);
 
 /** How many keys wait. */
 int wpe_wlkeys_waiting(void);

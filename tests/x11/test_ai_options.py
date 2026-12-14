@@ -39,11 +39,11 @@ AI_ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
           "XDG_CONFIG_HOME": ""}
 
 # --- the dialog layout, as e_ai_options (we_ai_ui.c) builds it -----------------
-# The box is 64 wide (xa..xe inclusive = 65 cells) and 20 rows tall (21 cells),
+# The box is 72 wide (xa..xe inclusive = 73 cells) and 20 rows tall (21 cells),
 # one row more in a build with the Agent engine radio.  Widget x/y below are
 # dialog-relative cells; a radio's label is drawn OPT_GLYPH_WIDTH cells past its
 # "( )" glyph column.
-DIALOG_COLS = 65
+DIALOG_COLS = 73
 DIALOG_ROWS_PLAIN = 21
 DIALOG_ROWS_WITH_AGENT = 22
 GLYPH_WIDTH = 4
@@ -59,10 +59,18 @@ POLICY_GLYPH_X, POLICY_FIRST_ROW = 38, 5          # 3 items, one per row
 POLICY_LABELS = ["Ask each action", "Auto-accept edits", "Auto (skip asks)"]
 POLICY_NAMES = ["ask", "edits", "auto"]           # wpe_ai_policy_name
 
-AGENT_ROW = 17
+AGENT_ROW = 16
 AGENT_CLAUDE_CODE_GLYPH_X = 35
 AGENT_CLAUDE_CODE_LABEL = "Claude Code"
 AGENT_ROW_MARKER = "Agent (Alt-G g):"             # only in an agent-host build
+
+# The Containment radio lies in one row of three: Strict, Standard, Off, 14
+# cells apart, on the row under the Agent engine's (the one after Advanced in a
+# build without it).
+CONTAIN_OFF_GLYPH_X = 45
+CONTAIN_ROW_WITH_AGENT = 17
+CONTAIN_ROW_PLAIN = 16
+CONTAIN_OFF_LABEL = "Off"
 
 # The frame is this many rows/columns tall once the dialog has been found; a
 # band of changed pixels shorter than this is menu-bar or status-line noise.
@@ -72,17 +80,21 @@ MIN_BAND_PIXELS = 100
 CELL_SIZE_TOLERANCE = 0.25
 
 
-def _agent_radio_built():
-    """True when the xwpe under test has the Agent engine radio in the AI
-    dialog, which the dialog's height depends on (the build says so)."""
-    try:
-        return build_config.built("enable-ai-agent-host", build_config.gui_binary())
-    except build_config.BuildUnknown:
-        return False
+def dialog_rows():
+    """The height of the AI dialog in cells: one row taller when the xwpe
+    under test has the Agent engine radio (the build says so).  A build that
+    cannot say is an error of the row that asks, never a plain dialog."""
+    if build_config.built("enable-ai-agent-host", build_config.gui_binary()):
+        return DIALOG_ROWS_WITH_AGENT
+    return DIALOG_ROWS_PLAIN
 
 
-HAS_AGENT_RADIO = _agent_radio_built()
-DIALOG_ROWS = DIALOG_ROWS_WITH_AGENT if HAS_AGENT_RADIO else DIALOG_ROWS_PLAIN
+def contain_row():
+    """The dialog row of the Containment radio: one row lower when the build
+    has the Agent engine radio above it (the build says so)."""
+    if build_config.built("enable-ai-agent-host", build_config.gui_binary()):
+        return CONTAIN_ROW_WITH_AGENT
+    return CONTAIN_ROW_PLAIN
 
 needs_ai_build = requires_gui("enable-ai")
 ai_session = pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
@@ -143,7 +155,7 @@ def _whole_cells(pixels, cells, what):
     assert abs(size - rounded) <= CELL_SIZE_TOLERANCE, (
         "%s: %d px is not a whole number of %d cells (%.2f px per cell) -- "
         "the dialog was not located, or the row count assumed for this build "
-        "(%d) is wrong" % (what, pixels, cells, size, DIALOG_ROWS))
+        "(%d) is wrong" % (what, pixels, cells, size, dialog_rows()))
     return rounded
 
 
@@ -151,7 +163,7 @@ def locate_dialog(before, after):
     """Geometry of the dialog that appeared between the two screenshots.
 
     The dialog is the largest block of pixels that changed when it opened; its
-    width is DIALOG_COLS cells and its height DIALOG_ROWS cells, which gives the
+    width is DIALOG_COLS cells and its height dialog_rows() cells, which gives the
     cell size without assuming any font metric."""
     mask = _changed_mask(before, after)
     cols = _longest_run(_band_counts(mask, "x"), MIN_BAND_PIXELS)
@@ -160,7 +172,7 @@ def locate_dialog(before, after):
     width = cols[1] - cols[0] + 1
     height = rows[1] - rows[0] + 1
     cell_w = _whole_cells(width, DIALOG_COLS, "dialog width")
-    cell_h = _whole_cells(height, DIALOG_ROWS, "dialog height")
+    cell_h = _whole_cells(height, dialog_rows(), "dialog height")
     return DialogGeometry(cols[0], rows[0], cell_w, cell_h)
 
 
@@ -282,3 +294,18 @@ def test_agent_engine_label_click_applies_on_ok(xwpe):
     press_ok(xwpe)
     assert xwpe.proc.poll() is None, "xwpe died in the AI settings dialog"
     assert_xwperc_has(xwpe, "AIAgentEngine", "claude-code", clicked_at, geometry)
+
+
+# @scenario SC-ai-contain-p9-click
+@needs_ai_build
+@ai_session
+def test_containment_label_click_applies_on_ok(xwpe):
+    """Click the end of the "Off" label of the Containment radio, Ok: xwperc
+    says AIContain : off (the session starts on Standard, which the file
+    never names)."""
+    geometry = open_ai_options(xwpe)
+    row = contain_row()
+    clicked_at = click_label_end(xwpe, geometry, CONTAIN_OFF_GLYPH_X, row, CONTAIN_OFF_LABEL)
+    press_ok(xwpe)
+    assert xwpe.proc.poll() is None, "xwpe died in the AI settings dialog"
+    assert_xwperc_has(xwpe, "AIContain", "off", clicked_at, geometry)

@@ -10,11 +10,10 @@ just as it does from the editor.  Each test asserts what the user sees: the
 screen, the cell colours, and the XWPE_AI_TRACE log.  The mock backend
 answers every turn, so nothing here reaches a network.
 """
-import pytest
-from wpe_driver import WpeSession, ALT, assistant_build
+from build_config import requires
+from wpe_driver import WpeSession, ALT
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
 DOWN = "\033[B"

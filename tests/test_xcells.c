@@ -221,7 +221,6 @@ char *ctree[5];
 int wpe_run_path(char *buf, size_t n, const char *leaf) { (void)buf; (void)n; (void)leaf; return -1; }
 PIC *e_X_l_pic;
 int cur_x, cur_y;
-int e_input_was_char;
 int e_d_async_pending;
 char MCI, MCA, RD1, RD2, RD3, RD4, RD5, RD6;
 char RE1, RE2, RE3, RE4, RE5, RE6, WBT;
@@ -329,6 +328,7 @@ void e_pr_x_col_kasten(int xa, int ya, int x, int y, FENSTER *f, int sw)
 	(void)xa; (void)ya; (void)x; (void)y; (void)f; (void)sw;
 }
 int e_quit(FENSTER *f) { (void)f; return 0; }
+void e_status_say_until_key(FENSTER *f, const char *text) { (void)f; (void)text; }
 int e_schirm(FENSTER *f, int sw) { (void)f; (void)sw; return 0; }
 void e_screen_say_pending(void) { }
 WpeGridTake e_screen_take(int cols, int rows, int *old_cols, int *old_rows)

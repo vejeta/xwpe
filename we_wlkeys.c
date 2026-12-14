@@ -8,7 +8,7 @@
  * counted and told.
  *
  * The queue is a ring over one block.  The block never shrinks: at most
- * 512 KB for the life of the editor.
+ * 256 KB for the life of the editor.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -16,13 +16,9 @@
 #include "we_testseam.h"
 #include "we_wlkeys.h"
 
-typedef struct
-{
- int code;
- int is_char;
-} WlKey;
-
-static WlKey *keys;
+/* A key is its code alone: text and keys do not share a number (we_keycode.h),
+   so nothing more has to be remembered about it. */
+static int *keys;
 static int capacity;
 static int head;
 static int count;
@@ -86,7 +82,7 @@ static int wlkeys_next_capacity(void)
  */
 static int wlkeys_grow(void)
 {
- WlKey *bigger;
+ int *bigger;
  int want = wlkeys_next_capacity();
  int i;
 
@@ -118,7 +114,7 @@ static void wlkeys_refuse(void)
  n_refused++;
 }
 
-void wpe_wlkeys_add(int code, int is_char)
+void wpe_wlkeys_add(int code)
 {
  if (code == 0)
   return;
@@ -128,20 +124,17 @@ void wpe_wlkeys_add(int code, int is_char)
   wlkeys_refuse();
   return;
  }
- keys[(head + count) % capacity].code = code;
- keys[(head + count) % capacity].is_char = is_char;
+ keys[(head + count) % capacity] = code;
  count++;
 }
 
-int wpe_wlkeys_next(int *is_char)
+int wpe_wlkeys_next(void)
 {
  int code;
 
  if (count == 0)
   return 0;
- code = keys[head].code;
- if (is_char)
-  *is_char = keys[head].is_char;
+ code = keys[head];
  head = (head + 1) % capacity;
  count--;
  n_taken++;
@@ -161,18 +154,18 @@ static void wlkeys_remove_at(int at)
  count--;
 }
 
-int wpe_wlkeys_take(int (*is_it)(int code, int is_char, void *arg), void *arg)
+int wpe_wlkeys_take(int (*is_it)(int code, void *arg), void *arg)
 {
  int i;
  int code;
 
  for (i = 0; i < count; i++)
  {
-  WlKey *k = &keys[(head + i) % capacity];
+  int k = keys[(head + i) % capacity];
 
-  if (is_it(k->code, k->is_char, arg))
+  if (is_it(k, arg))
   {
-   code = k->code;
+   code = k;
    wlkeys_remove_at(i);
    n_taken++;
    return code;

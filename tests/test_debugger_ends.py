@@ -40,7 +40,7 @@ from test_signal_save import (
 
 CTRL_G = "\x07"            # the debugger's prefix
 DOWN = "\033OB"
-EXIT_DEADLINE_S = 10 * WAIT_SCALE
+EXIT_DEADLINE_S = 10              # wait_for_exit stretches it by the wait scale
 GONE_S = 6                 # the owner's grace and kill grace, and slack
 STUB_PID_FILE = "stub.pid"
 HOLDER_PID_FILE = "holder.pid"

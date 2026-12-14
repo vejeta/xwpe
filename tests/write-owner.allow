@@ -250,6 +250,7 @@ we_write.c|r25i:write_user_words|1|keep|getpwuid of the owner's uid, for the nam
 # be the system's own /tmp and not the user's TMPDIR.  r25k has no line: getenv("TMPDIR")
 # is never allowed outside we_places.c.
 we_contain.c|r25j:contain_argv_places|1|keep|the sandbox's own tmpfs: a command in namespaces has a /tmp of its own, whatever TMPDIR the editor has
+we_contain.c|r25j:contain_argv_pasta|1|keep|the folders an engine's view empties (/run, /tmp, /var/tmp): the sandbox's own tmpfs over the system's folders, whatever TMPDIR the editor has; nothing is written there by the editor
 we_contain.c|r25j:contain_argv_system|1|keep|the scratch folders of a command in namespaces: its own tmpfs
 we_contain_lock.c|r25j:lock_enforce|1|keep|the canary folder must lie outside every profile, so it is the system's /tmp and never below the run folder
 we_unix.c|r25j:(preprocessor)|1|keep|the crash file must outlive the editor: it goes to the system's /tmp when there is no state folder, never into a folder the editor removes

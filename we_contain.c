@@ -22,7 +22,9 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 
+#include "we_ai_egress.h"
 #include "we_fdloop.h"
 #include "we_fmt.h"
 #include "we_gitfacts.h"
@@ -101,9 +103,11 @@ static int contain_hook_cache_host(const ContainHookCache *c, char *out, size_t 
    engines it works through, keep a background job until the editor ends (and
    an asked end ends it); the editor's own helpers (the hook, git, the probe)
    leave nothing behind.
-   The engines (the claude CLI, the hosted engine) keep the environment and the
-   limits only: their login, their settings and their proxy need views of their
-   own, which come with their profiles. */
+   The engines (the claude CLI, the hosted engine) are held by their network and
+   their processes only: the host's own files are shown as they are (their login
+   and settings are among them and need views of their own, which come with their
+   profiles), and the network is the endpoint, one forwarded port to the editor's
+   egress proxy, or the open network while the web switch is on. */
 const WpeContainProfile wpe_contain_tool = {
  .name = "tool", .engine = WPE_CONTAIN_ENGINE_NONE,
  .view = WPE_CONTAIN_VIEW_TOOL, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
@@ -170,11 +174,20 @@ const WpeContainProfile wpe_contain_probe = {
  .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
 const WpeContainProfile wpe_contain_cli_text = {
  .name = "cli-text", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
- .view = WPE_CONTAIN_VIEW_NONE, .net = WPE_CONTAIN_NET_NONE, .signing = WPE_CONTAIN_SIGN_NONE,
+ .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_ENDPOINT, .signing = WPE_CONTAIN_SIGN_NONE,
  .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 const WpeContainProfile wpe_contain_host_claude = {
  .name = "host-claude", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
- .view = WPE_CONTAIN_VIEW_NONE, .net = WPE_CONTAIN_NET_NONE, .signing = WPE_CONTAIN_SIGN_NONE,
+ .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_ENDPOINT, .signing = WPE_CONTAIN_SIGN_NONE,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+/* While the web switch is on an engine's own WebFetch and WebSearch need the web: its network is the open one. */
+const WpeContainProfile wpe_contain_cli_text_web = {
+ .name = "cli-text", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_OPEN, .signing = WPE_CONTAIN_SIGN_NONE,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+const WpeContainProfile wpe_contain_host_claude_web = {
+ .name = "host-claude", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_OPEN, .signing = WPE_CONTAIN_SIGN_NONE,
  .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 const WpeContainProfile wpe_contain_host_command = {
  .name = "host-command", .engine = WPE_CONTAIN_ENGINE_COMMAND, .path_skips_workspace = 1,
@@ -1400,13 +1413,18 @@ static const char *const contain_system_folders[] = {
 /* pasta's options: its own addresses (a documentation range no real network
    uses, so no real host or LAN address is on-link inside), IPv4 only, no
    mapping of the host's loopback or gateway into the namespace, no forwarded
-   ports. */
+   ports (the one port of an endpoint is added after these: -T <port>). */
 static const char *const contain_pasta_flags[] = {
  "--config-net", "--quiet", "--foreground", "--no-map-gw",
  "--map-host-loopback", "none", "--map-guest-addr", "none", "-4",
  "-a", "192.0.2.2", "-n", "24", "-g", "192.0.2.1",
- "-t", "none", "-u", "none", "-U", "none", "-T", "none", NULL
+ "-t", "none", "-u", "none", "-U", "none", NULL
 };
+#define CONTAIN_PASTA_OUT_PORTS "-T"     /* ports of the namespace's loopback that reach the host's loopback */
+#define CONTAIN_PASTA_NO_PORT   "none"
+#define CONTAIN_ROUTE_DEFAULT   "default"
+#define CONTAIN_PORT_TEXT       8        /* a port number as text, with its end */
+#define CONTAIN_PORT_MAX        65535
 
 /* The ranges nothing inside the open network may reach: this host's own
    (0/8, loopback), the private ranges, carrier-grade NAT, link-local (the
@@ -1992,6 +2010,15 @@ char **wpe_contain_host_argv(const WpeContainView *v, char *const *program)
 }
 
 /**
+ * contain_net_uses_pasta - Is @net a network pasta makes (the open one or the endpoint)?
+ * @net: WPE_CONTAIN_NET_*.
+ */
+static int contain_net_uses_pasta(int net)
+{
+ return net == WPE_CONTAIN_NET_OPEN || net == WPE_CONTAIN_NET_ENDPOINT;
+}
+
+/**
  * contain_script_add_hosts - The host's own IPv4 addresses, one blackhole each.
  * @script: the text being built.
  *
@@ -2036,8 +2063,27 @@ static int contain_blackhole_script(const WpeContainView *v, char *script)
  for (i = 0; contain_blackhole_ranges[i]; i++)
   wpe_fmt_add(&text, " \"$IP\" route replace blackhole %s || exit 1;", contain_blackhole_ranges[i]);
  contain_script_add_hosts(&text);
+ if (v->net == WPE_CONTAIN_NET_ENDPOINT)
+  wpe_fmt_add(&text, " \"$IP\" route replace blackhole %s || exit 1;", CONTAIN_ROUTE_DEFAULT);
  wpe_fmt_add(&text, " exec \"$@\"");
  return wpe_fmt_end(&text, NULL) == WPE_FMT_OK ? 0 : -1;
+}
+
+/**
+ * contain_argv_pasta_port - The forwarded port of a pasta network: the proxy's for an endpoint, none otherwise.
+ * @a: the vector; @v: the view.
+ * Return: 0, or -1 out of memory or for an endpoint with no port.
+ */
+static int contain_argv_pasta_port(ContainVec *a, const WpeContainView *v)
+{
+ char port[CONTAIN_PORT_TEXT];
+
+ if (v->net != WPE_CONTAIN_NET_ENDPOINT)
+  return contain_vec_add2(a, CONTAIN_PASTA_OUT_PORTS, CONTAIN_PASTA_NO_PORT);
+ if (v->forward_port < 1 || v->forward_port > CONTAIN_PORT_MAX ||
+     WPE_FMT_WHOLE(port, "%d", v->forward_port) != WPE_FMT_OK)
+  return -1;
+ return contain_vec_add2(a, CONTAIN_PASTA_OUT_PORTS, port);
 }
 
 /**
@@ -2057,10 +2103,52 @@ static int contain_argv_pasta(ContainVec *a, const WpeContainView *v)
  for (i = 0; contain_pasta_flags[i]; i++)
   if (contain_vec_add(a, contain_pasta_flags[i]))
    return -1;
+ if (contain_argv_pasta_port(a, v))
+  return -1;
  if (contain_vec_add(a, CONTAIN_BW_END) || contain_vec_add(a, CONTAIN_SHELL) ||
      contain_vec_add(a, "-c") || contain_vec_add(a, script) || contain_vec_add(a, "sh"))
   return -1;
  return 0;
+}
+
+/* The folders an engine's view empties: where the user's sockets and the system's live, and the temporary
+   folders, whose sockets (an X server's, a program's own) are as reachable as any other. */
+static const char *const contain_host_private[] = { "/run", "/tmp", "/var/tmp", NULL };
+
+/**
+ * contain_argv_host_files - The host's own files as they are, read-only, with the places an engine writes
+ * bound writable over them, a minimal /dev and a /proc of the sandbox's own.
+ * @a: the vector; @v: the view (its roots and writable places).
+ * Return: 0, or -1 out of memory.
+ *
+ * What an engine gets until it has a view of its own: its login, its settings and the programs it
+ * runs are where they were, so it works as before; what changes is the network, the processes it can
+ * see (the sandbox's /proc shows only its own) and that nothing outside the user's home and the
+ * workspace can be written.  /run (and /var/run with it), /tmp and /var/tmp are empty folders of its
+ * own, so the sockets that live there (the session bus, the user's systemd, the X server) are not
+ * reachable, and the runtime folder is hidden wherever it is, after every bind.
+ */
+static int contain_argv_host_files(ContainVec *a, const WpeContainView *v)
+{
+ size_t i;
+
+ if (contain_vec_add3(a, CONTAIN_BW_RO, "/", "/") || contain_vec_add2(a, CONTAIN_BW_DEV, "/dev") ||
+     contain_vec_add2(a, CONTAIN_BW_PROC, "/proc"))
+  return -1;
+ for (i = 0; contain_host_private[i]; i++)
+  if (contain_vec_add2(a, CONTAIN_BW_TMPFS, contain_host_private[i]))
+   return -1;
+ if (contain_argv_binds(a, v))
+  return -1;
+ return contain_argv_masks(a, v);
+}
+
+/** contain_argv_files - What the command is shown of the files: the host's own, or the system, the places and the masks. */
+static int contain_argv_files(ContainVec *a, const WpeContainView *v)
+{
+ if (v->host_files)
+  return contain_argv_host_files(a, v);
+ return contain_argv_system(a, v) || contain_argv_places(a, v);
 }
 
 /**
@@ -2072,9 +2160,11 @@ static int contain_argv_pasta(ContainVec *a, const WpeContainView *v)
  * a private /tmp, /var/tmp and /run, an empty home, the workspace, the granted
  * folders, the read-write and read-only places, the sockets, and last every
  * mask, so a workspace that is the home folder or a grant that holds ~/.ssh
- * still hides what the table hides.  With the network open the vector starts
- * with pasta and its blackhole script; with it off, bwrap's own network
- * namespace leaves only loopback.
+ * still hides what the table hides.  With the network open, or the endpoint (one
+ * forwarded port to the editor's proxy), the vector starts with pasta and its
+ * blackhole script; with it off, bwrap's own network namespace leaves only
+ * loopback.  A view of the host's own files (an engine) has the files read-only
+ * with its writable places over them, and no masks.
  * Return: the NULL-terminated vector of malloc'd strings (contain_env_free's
  * kind), NULL on out of memory.
  */
@@ -2082,11 +2172,10 @@ char **wpe_contain_ns_argv(const WpeContainView *v, char *const *program)
 {
  ContainVec a = { NULL, 0, 0 };
 
- if (v->net == WPE_CONTAIN_NET_OPEN && contain_argv_pasta(&a, v) != 0)
+ if (contain_net_uses_pasta(v->net) && contain_argv_pasta(&a, v) != 0)
   goto fail;
  if (contain_vec_add(&a, v->bwrap) || contain_argv_flags(&a, v) ||
-     contain_argv_system(&a, v) || contain_argv_places(&a, v) ||
-     contain_argv_program(&a, v, program))
+     contain_argv_files(&a, v) || contain_argv_program(&a, v, program))
   goto fail;
  return a.v;
 fail:
@@ -3854,6 +3943,136 @@ static long contain_seam_marks(void)
 }
 
 /**
+ * contain_view_begin - The part of every view that does not depend on what is shown of the files:
+ * the wrappers, the network, the helper and the command's standard error.
+ * @v: receives the view; @p: the profile; @sys: what the system gives; @spec: the start.
+ */
+static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
+                               const WpeContainSystem *sys, const WpeChildSpec *spec)
+{
+ int pasta;
+
+ memset(v, 0, sizeof *v);
+ v->net = contain_net_in_force(p, sys);
+ pasta = contain_net_uses_pasta(v->net);
+ if (v->net == WPE_CONTAIN_NET_ENDPOINT)
+  v->forward_port = wpe_contain_egress_port();
+ v->bwrap = sys->bwrap;
+ v->pasta = pasta ? sys->pasta_path : NULL;
+ v->ip = pasta ? sys->ip_path : NULL;
+ if (p->view != WPE_CONTAIN_VIEW_HOST) {
+  v->helper = sys->supervised ? sys->helper : NULL;
+  v->as_pid1 = sys->supervised || sys->naive_pid1;
+ }
+ v->streams = contain_spec_streams(spec);
+ v->marks = contain_seam_marks();
+}
+
+/**
+ * contain_view_host_runtime - Hide the user's runtime folder (XDG_RUNTIME_DIR) wherever it is.
+ * @v: the view.  Return: 0, or -1 out of memory.
+ *
+ * The folder holds the session bus and the user's systemd socket; one a program of the engine
+ * reached could start anything outside the sandbox.  The one under /run is emptied with /run; a
+ * folder anywhere else is hidden last, as a mask, so a bind over it cannot show it again.
+ */
+static int contain_view_host_runtime(WpeContainView *v)
+{
+ const char *dir = getenv("XDG_RUNTIME_DIR");
+ char real[WPE_PATH_SIZE];
+
+ if (!dir || dir[0] != '/' || !contain_is_folder(dir) || !realpath(dir, real))
+  return 0;
+ return wpe_contain_list_add(&v->mask_dirs, real) != 0 ? -1 : 0;
+}
+
+/**
+ * contain_view_host_files - Show the command the host's own files, writable where an engine works.
+ * @v: the view, begun; @spec: the start.
+ * Return: 0, or -1 out of memory.
+ *
+ * The workspace and the user's home (the engine's login, settings, caches and shell files live
+ * there) are the writable places; /run, /tmp and /var/tmp are empty folders of its own and the
+ * runtime folder is hidden.  The command starts where the start asks.
+ */
+static int contain_view_host_files(WpeContainView *v, const WpeChildSpec *spec)
+{
+ char home[WPE_PATH_SIZE];
+
+ v->host_files = 1;
+ if (contain_roots_make(v, spec))
+  return -1;
+ if (wpe_user_home(home, sizeof home) == 0 && contain_list_add_existing(&v->rw, home))
+  return -1;
+ return contain_view_host_runtime(v);
+}
+
+/**
+ * contain_view_show_folder - Show one folder read-only when it lies inside an emptied one.
+ * @v: the view; @dir: an absolute folder.  Return: 0, or -1 out of memory.
+ *
+ * A folder strictly below /tmp, /var/tmp or /run would vanish with the emptying; it is shown as it
+ * is, read-only, and nothing else of the emptied folder with it.  The emptied folders themselves,
+ * a folder elsewhere and one inside a place bound back already are left as they are.
+ */
+static int contain_view_show_folder(WpeContainView *v, const char *dir)
+{
+ char real[WPE_PATH_SIZE];
+ size_t i;
+
+ if (dir[0] != '/' || !realpath(dir, real) || !contain_is_folder(real))
+  return 0;
+ for (i = 0; contain_host_private[i]; i++)
+  if (strcmp(real, contain_host_private[i]) != 0 && contain_inside(real, contain_host_private[i]))
+   break;
+ if (!contain_host_private[i])
+  return 0;
+ if (contain_under_any(&v->roots, real) || contain_under_any(&v->rw, real))
+  return 0;
+ return wpe_contain_list_add(&v->ro, real) != 0 ? -1 : 0;
+}
+
+/**
+ * contain_view_show_programs - Keep the folders an engine finds its programs in reachable.
+ * @v: the view; @prog: the engine as the owner resolved it; @path: the PATH it is given (or NULL).
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: an engine installed under /tmp, or a PATH that names folders there (a
+ * test suite's tool folders), still finds its programs although /tmp is empty for it.  Only the
+ * folders the program and the PATH name are shown, read-only.  Any other view is left alone.
+ */
+static int contain_view_show_programs(WpeContainView *v, const char *prog, const char *path)
+{
+ char dir[WPE_PATH_SIZE], *slash;
+ const char *p = path;
+ size_t n;
+
+ if (!v->host_files)
+  return 0;
+ if (prog && wpe_path_copy(dir, sizeof dir, prog) == 0) {
+  slash = strrchr(dir, '/');
+  if (slash && slash != dir) {
+   *slash = '\0';
+   if (contain_view_show_folder(v, dir))
+    return -1;
+  }
+ }
+ while (p && *p) {
+  n = strcspn(p, ":");
+  if (n && n < sizeof dir) {
+   memcpy(dir, p, n);
+   dir[n] = '\0';
+   if (contain_view_show_folder(v, dir))
+    return -1;
+  }
+  p += n;
+  if (*p == ':')
+   p++;
+ }
+ return 0;
+}
+
+/**
  * contain_view_make -What a profile's command is shown on this system.
  * @v: receives the view (free it with wpe_contain_view_free); @p: the profile;
  * @sys: what the system gives; @spec: the start.
@@ -3864,15 +4083,9 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
 {
  int made;
 
- memset(v, 0, sizeof *v);
- v->net = contain_net_in_force(p, sys);
- v->bwrap = sys->bwrap;
- v->pasta = v->net == WPE_CONTAIN_NET_OPEN ? sys->pasta_path : NULL;
- v->ip = v->net == WPE_CONTAIN_NET_OPEN ? sys->ip_path : NULL;
- v->helper = sys->supervised ? sys->helper : NULL;
- v->as_pid1 = sys->supervised || sys->naive_pid1;
- v->streams = contain_spec_streams(spec);
- v->marks = contain_seam_marks();
+ contain_view_begin(v, p, sys, spec);
+ if (p->view == WPE_CONTAIN_VIEW_HOST)
+  return contain_view_host_files(v, spec);
  contain_view_lock(v, p, sys);
  if (wpe_user_home(v->home, sizeof v->home) != 0)
   v->home[0] = '\0';
@@ -4525,6 +4738,222 @@ static int contain_plan_env_hook_caches(WpeContainPlan *plan, const WpeContainVi
  return 0;
 }
 
+/* ---- the egress endpoint: the one way out of an engine's network ------------------------------ */
+
+/* The proxy's address as an engine reads it: the user name is a placeholder, the password the session's. */
+#define CONTAIN_EGRESS_USER    "x"
+#define CONTAIN_EGRESS_URL_FMT "%s=http://" CONTAIN_EGRESS_USER ":%s@127.0.0.1:%d"
+#define CONTAIN_EGRESS_URL_MAX 112
+#define CONTAIN_EGRESS_EMPTY   "%s="
+/* The variables an engine reads its way out from: the user's own are replaced, never added to. */
+static const char *const contain_proxy_names[] = {
+ "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
+ "https_proxy", "http_proxy", "all_proxy", "no_proxy", NULL
+};
+static const char *const contain_proxy_url_names[] = { "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", NULL };
+static const char *const contain_proxy_empty_names[] = { "NO_PROXY", "no_proxy", NULL };
+
+static WpeEgress *contain_egress;          /* the editor's one proxy, made at the first endpoint start */
+static char *contain_egress_hosts;         /* the user's hosts for the next proxy (AIEgressHosts), or NULL */
+static int contain_egress_exit_set;
+
+/** contain_egress_trace - One line of the proxy, in the child owner's trace beside the start it belongs to. */
+static void contain_egress_trace(const char *line, void *ud)
+{
+ (void)ud;
+ wpe_child_trace_note(line);
+}
+
+/** contain_egress_at_exit - The editor's end: close the proxy and every tunnel. */
+static void contain_egress_at_exit(void)
+{
+ wpe_contain_egress_stop();
+}
+
+/** wpe_contain_egress_hosts_set - See we_contain.h. */
+void wpe_contain_egress_hosts_set(const char *list)
+{
+ free(contain_egress_hosts);
+ contain_egress_hosts = NULL;
+ if (list && *list)
+  contain_egress_hosts = strdup(list);
+}
+
+/**
+ * contain_env_ms - A number of milliseconds a test seam gives, from the environment.
+ * @name: the variable.
+ * Return: the number, or 0 when it is not set or not a positive number (the real limit then holds).
+ */
+static long contain_env_ms(const char *name)
+{
+ const char *text = getenv(name);
+ char *end = NULL;
+ long ms;
+
+ if (!text || !*text)
+  return 0;
+ ms = strtol(text, &end, 10);
+ if (*end != '\0' || ms <= 0)
+  return 0;
+ return ms;
+}
+
+/** wpe_contain_egress_start - See we_contain.h. */
+int wpe_contain_egress_start(void)
+{
+ WpeEgressOpts opts;
+
+ if (contain_egress)
+  return 0;
+ memset(&opts, 0, sizeof opts);
+ opts.hosts = contain_egress_hosts;
+ opts.test_upstream = getenv(WPE_CONTAIN_ENV_EGRESS_SEAM);
+ opts.idle_ms = contain_env_ms(WPE_CONTAIN_ENV_EGRESS_IDLE_MS);
+ opts.setup_ms = contain_env_ms(WPE_CONTAIN_ENV_EGRESS_SETUP_MS);
+ opts.trace = contain_egress_trace;
+ contain_egress = wpe_egress_start(&opts);
+ if (!contain_egress)
+  return -1;
+ if (!contain_egress_exit_set) {
+  contain_egress_exit_set = 1;
+  atexit(contain_egress_at_exit);
+ }
+ return 0;
+}
+
+/** wpe_contain_egress_stop - See we_contain.h. */
+void wpe_contain_egress_stop(void)
+{
+ wpe_egress_stop(contain_egress);
+ contain_egress = NULL;
+}
+
+/** wpe_contain_egress_port - See we_contain.h. */
+int wpe_contain_egress_port(void)
+{
+ return wpe_egress_port(contain_egress);
+}
+
+/** wpe_contain_egress_credential - See we_contain.h. */
+const char *wpe_contain_egress_credential(void)
+{
+ return wpe_egress_credential(contain_egress);
+}
+
+/** wpe_contain_egress_open - See we_contain.h. */
+int wpe_contain_egress_open(void)
+{
+ return wpe_egress_open_count(contain_egress);
+}
+
+/**
+ * contain_plan_env_drop - Take every entry named in @names out of a plan's environment.
+ * @plan: the plan, its vector made; @names: NULL-terminated variable names.
+ */
+static void contain_plan_env_drop(WpeContainPlan *plan, const char *const *names)
+{
+ char name[CONTAIN_VARNAME_LIMIT];
+ size_t from, to = 0;
+
+ for (from = 0; plan->vec[from]; from++) {
+  if (contain_name_of(plan->vec[from], name, sizeof name) && contain_in_array(names, name)) {
+   free(plan->vec[from]);
+   continue;
+  }
+  plan->vec[to++] = plan->vec[from];
+ }
+ plan->vec[to] = NULL;
+}
+
+/**
+ * contain_plan_env_url_add - Set each of @names to the proxy's address, with the session's credential.
+ * @plan: the plan; @names: the variables.  Return: 0, or -1 out of memory or an address that does not fit.
+ */
+static int contain_plan_env_url_add(WpeContainPlan *plan, const char *const *names)
+{
+ char entry[CONTAIN_EGRESS_URL_MAX];
+ size_t i;
+
+ for (i = 0; names[i]; i++) {
+  if (WPE_FMT_WHOLE(entry, CONTAIN_EGRESS_URL_FMT, names[i], wpe_contain_egress_credential(),
+                    wpe_contain_egress_port()) != WPE_FMT_OK ||
+      contain_plan_env_add(plan, entry) != 0)
+   return -1;
+ }
+ return 0;
+}
+
+/** contain_plan_env_empty_add - Add each of @names with an empty value. */
+static int contain_plan_env_empty_add(WpeContainPlan *plan, const char *const *names)
+{
+ char entry[CONTAIN_VARNAME_LIMIT + 2];
+ size_t i;
+
+ for (i = 0; names[i]; i++)
+  if (WPE_FMT_WHOLE(entry, CONTAIN_EGRESS_EMPTY, names[i]) != WPE_FMT_OK || contain_plan_env_add(plan, entry) != 0)
+   return -1;
+ return 0;
+}
+
+/**
+ * contain_plan_env_proxy - Tell an engine in the endpoint network where its way out is.
+ * @plan: the plan, its environment made and the proxy running.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: an engine that reads HTTPS_PROXY reaches its provider through the editor's
+ * proxy with the session's credential, and nothing else; a proxy of the user's own is replaced in
+ * the sandbox (it is not reachable there), and NO_PROXY is empty so no name goes around it.
+ */
+static int contain_plan_env_proxy(WpeContainPlan *plan)
+{
+ contain_plan_env_drop(plan, contain_proxy_names);
+ return contain_plan_env_url_add(plan, contain_proxy_url_names) ||
+        contain_plan_env_empty_add(plan, contain_proxy_empty_names);
+}
+
+/* The setting that keeps the Claude engines from calling hosts besides their provider (telemetry, error
+   reports, update checks): the proxy would refuse them, and this keeps them from trying. */
+#define CONTAIN_QUIET_NAME  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+#define CONTAIN_QUIET_ENTRY CONTAIN_QUIET_NAME "=1"
+static const char *const contain_quiet_names[] = { CONTAIN_QUIET_NAME, NULL };
+
+/**
+ * contain_plan_env_quiet - Tell a Claude engine in the endpoint network not to make non-essential calls.
+ * @plan: the plan, its environment made.  Return: 0, or -1 out of memory.
+ */
+static int contain_plan_env_quiet(WpeContainPlan *plan)
+{
+ contain_plan_env_drop(plan, contain_quiet_names);
+ return contain_plan_env_add(plan, CONTAIN_QUIET_ENTRY);
+}
+
+/* What contain_plan_egress says. */
+#define CONTAIN_EGRESS_READY   0
+#define CONTAIN_EGRESS_REFUSED 1
+#define CONTAIN_EGRESS_MEMORY  (-1)
+
+/** The sentence for an engine that cannot be started because the editor cannot open its proxy. */
+#define CONTAIN_EGRESS_REFUSAL \
+ "[AI] not started: the editor could not open the local proxy the engine reaches its provider through."
+
+/**
+ * contain_plan_egress - Open the proxy for a start whose network is the endpoint, and name it in the environment.
+ * @plan: the plan, its environment made.
+ * Return: CONTAIN_EGRESS_READY, _REFUSED when the proxy could not be opened (the plan then carries the
+ * refusal and no wrapper) or _MEMORY.
+ */
+static int contain_plan_egress(WpeContainPlan *plan)
+{
+ if (wpe_contain_egress_start() != 0) {
+  WPE_FMT_SHOWN(plan->refusal, "%s", CONTAIN_EGRESS_REFUSAL);
+  plan->child.refusal = plan->refusal;
+  return CONTAIN_EGRESS_REFUSED;
+ }
+ if (contain_plan_env_proxy(plan) != 0 || contain_plan_env_quiet(plan) != 0)
+  return CONTAIN_EGRESS_MEMORY;
+ return CONTAIN_EGRESS_READY;
+}
+
 /**
  * contain_env_add_extras - The entries the owner makes up for a profile.
  * @vec, @n: the vector under construction; @p: the profile; @workspace: where
@@ -4592,6 +5021,21 @@ static void contain_collect_pass(WpeContainReport *r)
 }
 
 /**
+ * contain_pasta_ready - Can this system give @p a network of its own that reaches something?
+ * @p: the profile; @sys: what the system gives.
+ * Return: 1 when pasta is there and, for a command of the assistant's tools, the helper
+ * (which sets no_new_privs on the command, as pasta cannot start one that has it) is too.
+ * An engine runs without the helper: its prompt is its standard input, which the helper's
+ * channel takes, and bubblewrap sets no_new_privs on it itself.
+ */
+static int contain_pasta_ready(const WpeContainProfile *p, const WpeContainSystem *sys)
+{
+ if (p->view == WPE_CONTAIN_VIEW_HOST)
+  return sys->pasta;
+ return sys->pasta && sys->supervised;
+}
+
+/**
  * contain_in_namespaces - Does @p's command run in namespaces on this system?
  * @p: the profile; @sys: what the system gives.
  * Return: 1 when the profile has a view, the mode allows it and bwrap works.
@@ -4599,21 +5043,26 @@ static void contain_collect_pass(WpeContainReport *r)
  */
 static int contain_in_namespaces(const WpeContainProfile *p, const WpeContainSystem *sys)
 {
- return p->view != WPE_CONTAIN_VIEW_NONE && wpe_contain_mode() != WPE_CONTAIN_MODE_OFF &&
-        sys->namespaces;
+ if (p->view == WPE_CONTAIN_VIEW_NONE || wpe_contain_mode() == WPE_CONTAIN_MODE_OFF || !sys->namespaces)
+  return 0;
+ if (p->view == WPE_CONTAIN_VIEW_HOST)
+  return contain_pasta_ready(p, sys);   /* an engine whose network cannot be made (no pasta) runs as it did, and the report says so: with none it would have no network at all */
+ return 1;
 }
 
 /**
  * contain_net_in_force - The network a profile really gets: the open network
- * needs pasta and the helper (pasta cannot start its command once
- * no_new_privs is set on it, so the helper sets the flag on the command
+ * and the endpoint need pasta and the helper (pasta cannot start its command
+ * once no_new_privs is set on it, so the helper sets the flag on the command
  * instead), and without them the command gets none (loopback only), never the
  * host's.
  */
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys)
 {
- if (p->net == WPE_CONTAIN_NET_OPEN && sys->pasta && sys->supervised)
+ if (p->net == WPE_CONTAIN_NET_OPEN && contain_pasta_ready(p, sys))
   return WPE_CONTAIN_NET_OPEN;
+ if (p->net == WPE_CONTAIN_NET_ENDPOINT && contain_pasta_ready(p, sys))
+  return WPE_CONTAIN_NET_ENDPOINT;
  return WPE_CONTAIN_NET_OFF;
 }
 
@@ -4772,7 +5221,7 @@ static void contain_report_namespaces(const WpeContainProfile *p, const WpeConta
  r->ipc = "netns";
  r->signal = "ns";
  r->dev = "own";
- r->pid = sys->supervised ? "ns" : "ns(unsupervised)";
+ r->pid = sys->supervised ? "ns" : WPE_CONTAIN_PID_UNSUPERVISED;
  r->credentials = "none";
  r->held = 1;
  contain_report_git(p, r);
@@ -4782,6 +5231,63 @@ static void contain_report_namespaces(const WpeContainProfile *p, const WpeConta
   if (wpe_contain_dns_blocked(server, sizeof server))
    WPE_FMT_SHOWN(r->dns, "blocked(%s)", server);
  }
+}
+
+/**
+ * contain_report_host_files - The report of an engine in a network of its own, its files as they are.
+ * @p: the profile; @sys: the system; @r: the report.
+ *
+ * Says what is held (the network, the processes it sees, the devices) and what is not: the files are
+ * the user's own, and the engine's login is among them, so `held` stays 0 and a Strict start is
+ * refused until the engine has a view of its own.  The network is the endpoint (the editor's proxy
+ * and nothing else), or the open one while the web switch is on.
+ */
+static void contain_report_host_files(const WpeContainProfile *p, const WpeContainSystem *sys, WpeContainReport *r)
+{
+ r->fs = "none";
+ if (contain_net_in_force(p, sys) == WPE_CONTAIN_NET_OPEN)
+  r->net = "open";
+ else
+  r->net = "endpoint";
+ r->ipc = "netns";
+ r->signal = "ns";
+ r->dev = "own";
+ r->pid = WPE_CONTAIN_PID_UNSUPERVISED;      /* no helper: bubblewrap's own first process */
+ r->held = 0;
+}
+
+/**
+ * contain_seam_add - Add one seam that is set to the text of the report.
+ * @text: the text being built; @name: the variable.
+ */
+static void contain_seam_add(WpeFmtText *text, const char *name)
+{
+ const char *value = getenv(name);
+
+ if (!value || !*value)
+  return;
+ if (wpe_fmt_len(text) > 0)
+  wpe_fmt_add(text, " ");
+ wpe_fmt_add(text, "%s=%s", name, value);
+}
+
+/**
+ * contain_collect_egress_seam - Say in the report which test seams of the egress proxy are in force.
+ * @r: the report.
+ *
+ * What the user gets: a run that sends a listed host to a listener of the test's own, or shortens
+ * the proxy's limits, says so in its report, so nobody reads such a run as the real network.
+ */
+static void contain_collect_egress_seam(WpeContainReport *r)
+{
+ WpeFmtText text;
+
+ wpe_fmt_begin_shown(&text, r->egress_seam, sizeof r->egress_seam);
+ contain_seam_add(&text, WPE_CONTAIN_ENV_EGRESS_SEAM);
+ contain_seam_add(&text, WPE_CONTAIN_ENV_EGRESS_IDLE_MS);
+ contain_seam_add(&text, WPE_CONTAIN_ENV_EGRESS_SETUP_MS);
+ if (wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED)
+  r->egress_seam[0] = '\0';
 }
 
 /**
@@ -4934,7 +5440,9 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
   r->privs = "nonewprivs";
 #endif
  r->credentials = (p->engine == WPE_CONTAIN_ENGINE_NONE) ? "reachable(files)" : "inside(env)";
- if (contain_in_namespaces(p, &sys)) {
+ if (contain_in_namespaces(p, &sys) && p->view == WPE_CONTAIN_VIEW_HOST) {
+  contain_report_host_files(p, &sys, r);
+ } else if (contain_in_namespaces(p, &sys)) {
   contain_report_namespaces(p, &sys, r);
   contain_report_lock(&sys, 0, r);
  } else if (contain_in_landlock(p, &sys))
@@ -4943,6 +5451,7 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
   WPE_FMT_SHOWN(r->why, "%s", sys.why);
  if (forced && *forced)
   WPE_FMT_SHOWN(r->forced, "%s", forced);
+ contain_collect_egress_seam(r);
  contain_collect_pass(r);
 }
 
@@ -4958,10 +5467,11 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n)
  wpe_contain_report(p, &r);
  snprintf(env, sizeof env, "whitelist%s%s%s%s%s", r.pass[0] ? "+pass:" : "", r.pass,
           r.refused[0] ? " (refused:" : "", r.refused, r.refused[0] ? ")" : "");
- snprintf(buf, n, "fs=%s net=%s ipc=%s pid=%s signal=%s dev=%s env=%s privs=%s landlock=%s seccomp=%s credentials=%s%s%s%s%s%s%s",
+ snprintf(buf, n, "fs=%s net=%s ipc=%s pid=%s signal=%s dev=%s env=%s privs=%s landlock=%s seccomp=%s credentials=%s%s%s%s%s%s%s%s%s",
           r.fs, r.net, r.ipc, r.pid, r.signal, r.dev, env, r.privs, r.landlock, r.seccomp, r.credentials,
           r.git && r.git[0] ? " git=" : "", r.git ? r.git : "",
-          r.dns[0] ? " dns=" : "", r.dns, r.forced[0] ? " forced=" : "", r.forced);
+          r.dns[0] ? " dns=" : "", r.dns, r.forced[0] ? " forced=" : "", r.forced,
+          r.egress_seam[0] ? " egress-seam=" : "", r.egress_seam);
 }
 
 /**
@@ -4970,8 +5480,10 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n)
  * hosted engine), whose profile is not held in namespaces yet.
  *
  * "UNCONTAINED" while the commands the assistant runs can still read the
- * user's files and use the network; "contained (partial)" when they are held
- * and the engine in use is not; "contained" when everything in use is held.
+ * user's files and use the network (and under the mode Off); "contained
+ * (partial)" when they are held but the helper that ends them as they should
+ * is missing, or the engine in use is not held; "contained" when everything
+ * in use is held.
  */
 const char *wpe_contain_word(int engine)
 {
@@ -4980,10 +5492,262 @@ const char *wpe_contain_word(int engine)
  wpe_contain_report(&wpe_contain_tool, &r);
  if (!r.held)
   return "UNCONTAINED";
+ if (strcmp(r.pid, WPE_CONTAIN_PID_UNSUPERVISED) == 0)
+  return "contained (partial)";
  if (!engine)
   return "contained";
  wpe_contain_report(&wpe_contain_cli_text, &r);
  return r.held ? "contained" : "contained (partial)";
+}
+
+/* The words of the line Options > AI shows under the Containment radio. */
+#define CONTAIN_PROBE_LEAD      "this system: "
+#define CONTAIN_PROBE_NONE      "none (%s): environment and limits only"
+#define CONTAIN_PROBE_SEP       ", "
+#define CONTAIN_PROBE_HINT_BWRAP "; install bubblewrap"
+#define CONTAIN_PROBE_HINT_PASTA "; install passt"
+#define CONTAIN_PROBE_HINT_HELPER "; no helper"
+#define CONTAIN_PROBE_OS_UNKNOWN "this system"
+#define CONTAIN_PROBE_WORD_MAX   48     /* one word: "seccomp (libseccomp)", "landlock 6" */
+#define CONTAIN_PROBE_PART_MAX   160    /* the held words, or the hints, of one line */
+/* The shorter form the line takes when the full one does not fit its row. */
+#define CONTAIN_PROBE_LEAD_COMPACT "system: "
+#define CONTAIN_PROBE_NONE_COMPACT "none (%s)"
+/* The system whose missing tools and helper the line names (bubblewrap, passt
+   and the helper are Linux's; nothing is said of them elsewhere). */
+#define CONTAIN_PROBE_OS_LINUX     "Linux"
+
+/**
+ * contain_probe_add - Add one held thing to the probe line, comma separated.
+ * @t: the line being built; @first: 1 until a word is in; @word: the word.
+ */
+static void contain_probe_add(WpeFmtText *t, int *first, const char *word)
+{
+ if (!*first)
+  wpe_fmt_add(t, "%s", CONTAIN_PROBE_SEP);
+ wpe_fmt_add(t, "%s", word);
+ *first = 0;
+}
+
+/**
+ * contain_probe_held_words - Say what this system gives, one word each.
+ * @sys: what the probe measured; @t: the line being built; @compact: 1 to
+ * leave out where the seccomp filter comes from.
+ * Return: 1 when at least one word went in.
+ */
+static int contain_probe_held_words(const WpeContainSystem *sys, WpeFmtText *t, int compact)
+{
+ int first = 1;
+ char word[CONTAIN_PROBE_WORD_MAX];
+
+ if (sys->namespaces)
+  contain_probe_add(t, &first, "namespaces");
+ if (sys->lock && sys->lock_landlock[0] && strcmp(sys->lock_landlock, CONTAIN_NO_LANDLOCK) != 0) {
+  (void) WPE_FMT_SHOWN(word, "landlock %s", sys->lock_landlock);
+  contain_probe_add(t, &first, word);
+ }
+ if (sys->lock && (strcmp(sys->lock_seccomp, WPE_LOCK_SECCOMP_LIB) == 0 ||
+                   strcmp(sys->lock_seccomp, WPE_LOCK_SECCOMP_TABLE) == 0)) {
+  if (compact)
+   (void) WPE_FMT_SHOWN(word, "seccomp");
+  else
+   (void) WPE_FMT_SHOWN(word, "seccomp (%s)", sys->lock_seccomp);
+  contain_probe_add(t, &first, word);
+ }
+ if (sys->pasta)
+  contain_probe_add(t, &first, "pasta");
+ return !first;
+}
+
+/**
+ * contain_probe_hints - Name the package that would give the user more.
+ * @sys: what the probe measured; @os: the system's name; @t: the part being built.
+ *
+ * A tool the system lacks is named by the package that has it, and a helper
+ * that is not there is said, so the user reads what to install and not only
+ * what is missing.  Only Linux has these tools; on another system nothing is
+ * said of them, since there is nothing to install.
+ */
+static void contain_probe_hints(const WpeContainSystem *sys, const char *os, WpeFmtText *t)
+{
+ if (!os || strcmp(os, CONTAIN_PROBE_OS_LINUX) != 0)
+  return;
+ if (!sys->namespaces && !sys->bwrap[0])
+  wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_BWRAP);
+ else if (sys->namespaces && !sys->pasta && !sys->pasta_path[0])
+  wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_PASTA);
+ if (!sys->supervised)
+  wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_HELPER);
+}
+
+/**
+ * contain_probe_words_text - What the system holds, as the words of the line.
+ * @sys: what the probe measured; @os: the system's name; @compact: the short form;
+ * @out, @n: where the words go ("none (<os>)..." when nothing is held).
+ */
+static void contain_probe_words_text(const WpeContainSystem *sys, const char *os, int compact,
+                                     char *out, size_t n)
+{
+ WpeFmtText t;
+
+ wpe_fmt_begin_shown(&t, out, n);
+ if (!contain_probe_held_words(sys, &t, compact))
+  wpe_fmt_add(&t, compact ? CONTAIN_PROBE_NONE_COMPACT : CONTAIN_PROBE_NONE,
+              (os && *os) ? os : CONTAIN_PROBE_OS_UNKNOWN);
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED)
+  out[0] = '\0';
+}
+
+/**
+ * contain_probe_hints_text - The package to install and the helper, as the end of the line.
+ * @sys: what the probe measured; @os: the system's name; @out, @n: where they go
+ * (empty when there is nothing to say).
+ */
+static void contain_probe_hints_text(const WpeContainSystem *sys, const char *os, char *out, size_t n)
+{
+ WpeFmtText t;
+
+ wpe_fmt_begin_shown(&t, out, n);
+ contain_probe_hints(sys, os, &t);
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED)
+  out[0] = '\0';
+}
+
+/**
+ * wpe_contain_probe_text - The line Options > AI shows under the Containment radio.
+ * @sys: what the system gave (wpe_contain_system); @os: the system's name
+ * (uname), for a system that gives nothing; @buf, @n: where the line goes.
+ *
+ * Before choosing Strict, Standard or Off the user reads what this machine can
+ * hold: "this system: namespaces, landlock 6, seccomp (libseccomp), pasta", or
+ * "this system: none (FreeBSD): environment and limits only", with the package
+ * to install after a semicolon when a tool is missing.  It reports the
+ * probe's answer and starts nothing.  A line too long for its row first takes
+ * its shorter form ("system: ...", no seccomp source), and then loses the end
+ * of what is held and not the package to install: the hint is what the user
+ * has to act on, so it is never the part that is cut.
+ */
+void wpe_contain_probe_text(const WpeContainSystem *sys, const char *os, char *buf, size_t n)
+{
+ char words[CONTAIN_PROBE_PART_MAX], hints[CONTAIN_PROBE_PART_MAX];
+ const char *lead;
+ size_t room;
+ int compact;
+
+ if (!n)
+  return;
+ for (compact = 0; compact <= 1; compact++) {
+  lead = compact ? CONTAIN_PROBE_LEAD_COMPACT : CONTAIN_PROBE_LEAD;
+  contain_probe_words_text(sys, os, compact, words, sizeof words);
+  contain_probe_hints_text(sys, os, hints, sizeof hints);
+  if (strlen(lead) + strlen(words) + strlen(hints) < n)
+   break;
+ }
+ if (strlen(lead) + strlen(words) + strlen(hints) < n) {
+  (void) wpe_fmt_shown(buf, n, "%s%s%s", lead, words, hints);
+  return;
+ }
+ room = n - 1;
+ if (strlen(lead) + strlen(hints) + strlen(WPE_FMT_CUT_MARK) >= room) {
+  (void) wpe_fmt_shown(buf, n, "%s%s%s", lead, words, hints);
+  return;
+ }
+ room -= strlen(lead) + strlen(hints) + strlen(WPE_FMT_CUT_MARK);
+ words[room] = '\0';
+ (void) wpe_fmt_shown(buf, n, "%s%s%s%s", lead, words, WPE_FMT_CUT_MARK, hints);
+}
+
+/**
+ * wpe_contain_probe_line - The probe line of the machine the editor runs on.
+ * @buf, @n: where the line goes.
+ *
+ * It starts no assistant command, but the first call of a session runs the
+ * system probe (bwrap and pasta are started to see that they work, each
+ * bounded by CONTAIN_PROBE_MS), and the answer is kept.  Opening Options > AI
+ * does this synchronously, also with the assistant disabled, so the dialog can
+ * wait for it once.
+ */
+void wpe_contain_probe_line(char *buf, size_t n)
+{
+ WpeContainSystem sys;
+ struct utsname un;
+
+ wpe_contain_system(&sys);
+ if (uname(&un) != 0)
+  un.sysname[0] = '\0';
+ wpe_contain_probe_text(&sys, un.sysname, buf, n);
+}
+
+/* The lines of the report the Containment info row prints, in order. */
+enum {
+ CONTAIN_INFO_MODE,
+ CONTAIN_INFO_SYSTEM,
+ CONTAIN_INFO_COMMANDS,
+ CONTAIN_INFO_COMMANDS_WEB,
+ CONTAIN_INFO_ENGINES,
+ CONTAIN_INFO_SEAM,
+ CONTAIN_INFO_LINES
+};
+
+/**
+ * contain_info_profile_line - One profile's report as a labelled line.
+ * @label: what the profile is for; @p: the profile; @buf, @n: where it goes.
+ */
+static void contain_info_profile_line(const char *label, const WpeContainProfile *p, char *buf, size_t n)
+{
+ char report[400];
+
+ wpe_contain_report_line(p, report, sizeof report);
+ wpe_fmt_shown(buf, n, "[AI] %s: %s", label, report);
+}
+
+/**
+ * wpe_contain_info_line - One line of what the Containment info row prints.
+ * @index: 0, 1, 2 ... until the call returns 0; @buf, @n: where the line goes.
+ * Return: 1 when @index is a line (written into @buf), 0 past the last one.
+ *
+ * What the user gets from the row: the mode in force and where it came from,
+ * what this system can hold, what each kind of command is held in (with the
+ * web off and on) and the engines, and the test seam when one is set, all as
+ * the words the manual uses.
+ */
+int wpe_contain_info_line(int index, char *buf, size_t n)
+{
+ const char *env = getenv(WPE_CONTAIN_ENV_MODE);
+ const char *forced = getenv(WPE_CONTAIN_ENV_FORCE);
+ char probe[CONTAIN_PROBE_LINE_MAX];
+
+ buf[0] = '\0';
+ switch (index) {
+ case CONTAIN_INFO_MODE:
+  if (env && *env)
+   wpe_fmt_shown(buf, n, "[AI] containment: %s (set by %s)",
+                 wpe_contain_mode_name(wpe_contain_mode()), WPE_CONTAIN_ENV_MODE);
+  else
+   wpe_fmt_shown(buf, n, "[AI] containment: %s (Options > AI, AIContain)",
+                 wpe_contain_mode_name(wpe_contain_mode()));
+  return 1;
+ case CONTAIN_INFO_SYSTEM:
+  wpe_contain_probe_line(probe, sizeof probe);
+  wpe_fmt_shown(buf, n, "[AI] %s", probe);
+  return 1;
+ case CONTAIN_INFO_COMMANDS:
+  contain_info_profile_line("commands", &wpe_contain_tool, buf, n);
+  return 1;
+ case CONTAIN_INFO_COMMANDS_WEB:
+  contain_info_profile_line("commands, web on", &wpe_contain_tool_web, buf, n);
+  return 1;
+ case CONTAIN_INFO_ENGINES:
+  contain_info_profile_line("engines", &wpe_contain_cli_text, buf, n);
+  return 1;
+ case CONTAIN_INFO_SEAM:
+  if (!forced || !*forced)
+   return 0;
+  wpe_fmt_shown(buf, n, "[AI] test seam: %s=%s", WPE_CONTAIN_ENV_FORCE, forced);
+  return 1;
+ default:
+  return 0;
+ }
 }
 
 /* The honest sentence for a system whose commands are not held: what is held
@@ -4996,8 +5760,25 @@ const char *wpe_contain_word(int engine)
 /* The sentence for an engine on a system whose commands are held. */
 #define CONTAIN_NOTICE_ENGINE \
  "[AI] containment on this system: your commands run in a sandbox (%s); the engine itself " \
- "(the claude CLI or the hosted engine) is NOT held yet: it runs with the files you can read " \
- "and your network"
+ "(the claude CLI or the hosted engine) is NOT held yet: it runs with the files you can read%s"
+/* What the engine's network is, said after that. */
+#define CONTAIN_NOTICE_ENGINE_NET_FREE     " and your network"
+#define CONTAIN_NOTICE_ENGINE_NET_ENDPOINT ", but its network reaches only its provider, through the editor's proxy"
+#define CONTAIN_NOTICE_ENGINE_NET_OPEN     ", and the web (the web switch is on; your machine and LAN stay blocked)"
+
+/**
+ * contain_notice_engine_net - How the engine's network is said in the notice.
+ * @cli: the report of the engine's profile.
+ * Return: the words that follow "the files you can read".
+ */
+static const char *contain_notice_engine_net(const WpeContainReport *cli)
+{
+ if (strcmp(cli->net, "endpoint") == 0)
+  return CONTAIN_NOTICE_ENGINE_NET_ENDPOINT;
+ if (strcmp(cli->net, "open") == 0)
+  return CONTAIN_NOTICE_ENGINE_NET_OPEN;
+ return CONTAIN_NOTICE_ENGINE_NET_FREE;
+}
 
 /**
  * contain_notice_for_commands - The honest line for commands that are not held.
@@ -5046,7 +5827,7 @@ const char *wpe_contain_notice_once(char *buf, size_t n, int engine)
   return buf;
  }
  wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
- snprintf(buf, n, CONTAIN_NOTICE_ENGINE, line);
+ snprintf(buf, n, CONTAIN_NOTICE_ENGINE, line, contain_notice_engine_net(&cli));
  return buf;
 }
 
@@ -5210,6 +5991,14 @@ static char **contain_program_vector(const WpeContainPlan *plan, const WpeChildS
  return program;
 }
 
+/** contain_wrapper_program - The program the child is exec'd as: pasta when the network is one pasta makes, else bubblewrap. */
+static const char *contain_wrapper_program(const WpeContainView *v, const WpeContainSystem *sys)
+{
+ if (contain_net_uses_pasta(v->net))
+  return sys->pasta_path;
+ return sys->bwrap;
+}
+
 /**
  * contain_plan_wrap - Have the child run inside its sandbox.
  * @plan: the plan being made; @p: the profile; @sys: what the system gives;
@@ -5230,9 +6019,9 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
 
  if (!program)
   return -1;
- if (contain_view_make(&v, p, sys, spec) == 0) {
+ if (contain_view_make(&v, p, sys, spec) == 0 && contain_view_show_programs(&v, plan->prog, contain_env_value(plan->vec, "PATH")) == 0) {
   plan->wrap = wpe_contain_ns_argv(&v, program);
-  plan->wrapper = strdup(v.net == WPE_CONTAIN_NET_OPEN ? sys->pasta_path : sys->bwrap);
+  plan->wrapper = strdup(contain_wrapper_program(&v, sys));
   rc = (plan->wrap && plan->wrapper) ? 0 : -1;
   plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
   plan->child.unstarted_note = v.overlay_deep ? WPE_CHILD_NOTE_OVERLAY_DEEP : WPE_CHILD_NOTE_NONE;
@@ -5245,8 +6034,8 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   return -1;
  plan->child.prog = plan->wrapper;
  plan->child.argv = plan->wrap;
- plan->child.supervised = sys->supervised;
- if (contain_net_in_force(p, sys) == WPE_CONTAIN_NET_OPEN)
+ plan->child.supervised = sys->supervised && p->view != WPE_CONTAIN_VIEW_HOST;
+ if (contain_net_uses_pasta(contain_net_in_force(p, sys)))
   plan->child.no_new_privs = 0;   /* pasta cannot start its command with it; the helper sets it on the command */
  return 0;
 }
@@ -5822,12 +6611,13 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  char here[WPE_PATH_SIZE];
  const char *workspace = contain_workspace_of(spec, here, sizeof here);
  WpeContainSystem sys;
- int in_sandbox;
+ int in_sandbox, private_tmp, egress = CONTAIN_EGRESS_READY;
 
  memset(plan, 0, sizeof *plan);
  wpe_contain_system(&sys);
  in_sandbox = contain_in_namespaces(p, &sys);
- plan->vec = contain_env_build(p, environ, workspace, in_sandbox);
+ private_tmp = in_sandbox && p->view != WPE_CONTAIN_VIEW_HOST;
+ plan->vec = contain_env_build(p, environ, workspace, private_tmp);
  if (!plan->vec) {
   errno = ENOMEM;
   return -1;
@@ -5842,7 +6632,14 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  plan->child.prog = plan->prog;
  plan->child.envp = plan->vec;
  contain_plan_limits(plan);
- if (in_sandbox && plan->prog[0] && contain_plan_wrap(plan, p, &sys, spec) != 0) {
+ if (in_sandbox && contain_net_in_force(p, &sys) == WPE_CONTAIN_NET_ENDPOINT)
+  egress = contain_plan_egress(plan);
+ if (egress == CONTAIN_EGRESS_MEMORY) {
+  wpe_contain_plan_free(plan);
+  errno = ENOMEM;
+  return -1;
+ }
+ if (in_sandbox && egress != CONTAIN_EGRESS_REFUSED && plan->prog[0] && contain_plan_wrap(plan, p, &sys, spec) != 0) {
   wpe_contain_plan_free(plan);
   errno = ENOMEM;
   return -1;
@@ -7083,12 +7880,13 @@ static int contain_run_slot(void)
  * @p: the profile.
  *
  * The tool, hook and git views all show the workspace writable; only the
- * engines (no view yet) and a run with the sandbox off do not.  Every command
+ * engines (no view of the files yet) and a run with the sandbox off do not.  Every command
  * that has one takes the lease, so no two of them are in the workspace at once.
  */
 static int contain_has_writable_view(const WpeContainProfile *p)
 {
- return p && p->view != WPE_CONTAIN_VIEW_NONE && wpe_contain_mode() != WPE_CONTAIN_MODE_OFF;
+ return p && p->view != WPE_CONTAIN_VIEW_NONE && p->view != WPE_CONTAIN_VIEW_HOST &&
+        wpe_contain_mode() != WPE_CONTAIN_MODE_OFF;
 }
 
 /**
@@ -7463,6 +8261,13 @@ void wpe_contain_lane_free(WpeContainLane *lane)
  wpe_contain_list_free(&lane->env);
 }
 
+/* The cli shape of a lane: the engine's environment and limits, with no network of its own until the
+   lanes adopt the endpoint (they have no editor loop to serve the proxy on). */
+static const WpeContainProfile contain_cli_lane = {
+ .name = "cli-text", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_NONE, .net = WPE_CONTAIN_NET_NONE, .signing = WPE_CONTAIN_SIGN_NONE,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+
 /**
  * wpe_contain_lane_profile - The profile a lane's command is held as.
  * @lane: what the lane asked for.
@@ -7473,7 +8278,7 @@ void wpe_contain_lane_free(WpeContainLane *lane)
 const WpeContainProfile *wpe_contain_lane_profile(const WpeContainLane *lane)
 {
  if (lane->shape == WPE_CONTAIN_SHAPE_CLI)
-  return &wpe_contain_cli_text;
+  return &contain_cli_lane;
  return lane->net == WPE_CONTAIN_LANE_NET_OPEN ? &wpe_contain_tool_web : &wpe_contain_tool;
 }
 

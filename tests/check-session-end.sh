@@ -716,7 +716,7 @@ END { print "exits " base_name " " exits }
 # The functions of we_unix.c that run in a signal handler or in a display
 # library's error handler, and end the editor without the orderly end: each
 # must take away an empty run folder.
-C9_HANDLER_ENDS="WpeSignalUnknown wpe_end_now e_display_lost e_display_lost_exit"
+C9_HANDLER_ENDS="WpeSignalUnknown wpe_end_now WpeEndDeadline e_display_lost e_display_lost_exit"
 
 # The C9 allow lines of $ALLOW: FILE COUNT, one per line.
 c9_allowed() { awk -F'|' '$1 == "C9" { print $2, $3 }' "${C9_ALLOW:-$ALLOW}"; }
@@ -1523,6 +1523,10 @@ emit_c9_unix() {
   echo 'static void wpe_end_now(int sig)'
   echo '{'
   [ "$variant" = nohandler ] || echo ' wpe_run_folder_end_from_handler();'
+  echo '}'
+  echo 'static void WpeEndDeadline(int sig)'
+  echo '{'
+  echo ' wpe_run_folder_end_from_handler();'
   echo '}'
   echo 'void e_display_lost(const char *what, const char *why)'
   echo '{'

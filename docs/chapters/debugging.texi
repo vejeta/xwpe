@@ -244,7 +244,10 @@ A breakpoint can be set or removed while the program runs, not only at a
 stop.  The margin and the breakpoint list change at once, and the
 debugger is told at once too, so the program stops on a line you mark
 the next time it gets there, and no longer on a line you unmark, without
-a Pause first:
+a Pause first.  Remove all breakpoints (@kbd{Ctrl-G M}) works the same
+way: every mark goes at once and the program stops on none of them, except
+that a run you began with no breakpoint still makes its one stop at the
+program's start:
 @itemize @bullet
 @item
 gdb, pdb and a68g read no command while the program runs.  xwpe
@@ -495,18 +498,56 @@ keep typing.  The line names the debugger and its own command:
 waiting for dbx to answer `print x` ... 3s  (Esc cancels)
 @end example
 
-A debugger command that needs gdb, such as @kbd{Ctrl-G K} or @key{Enter}
-on a row of the Stack window, does nothing meanwhile and shows this line.  @kbd{F7}, @kbd{F8}, Run, Go to cursor and
-Finish function are kept instead, up to eight of them, and run in the
+@kbd{F7}, @kbd{F8}, Run, Go to cursor, Finish function, Show stack
+(@kbd{Ctrl-G K}) and @key{Enter} on a row of the Stack window are kept, up
+to eight of them, and run in the
 order you typed them once gdb has answered: @kbd{F8 F8} typed while the
-watches are read steps twice.  While xwpe tells gdb of a breakpoint you
-set as the program runs, the program is running for you, and these keys
-are refused as while it runs.
+watches are read steps twice.  The waiting line ends with the keys that
+wait, the newest named and the others counted:
+
+@example
+waiting for gdb to answer `where` ... 3s  (Esc cancels); kept: Step over (+1)
+@end example
+
+@noindent
+A ninth key says @samp{8 debugger keys already wait for gdb: Step over was
+not kept} and is not kept.  A Go to cursor that waits follows its code: a
+line put in front of it moves the target with it.  A kept Enter on a frame
+remembers the row and its text: if the Stack window was closed meanwhile, or
+gdb listed another stack, the status row says so (@samp{The stack changed
+while gdb answered: the frame was not followed}) and no other frame is
+followed.  While xwpe tells gdb of a breakpoint you set as the program runs,
+the program is running for you, and these keys are refused as while it runs;
+Show stack and Enter on a frame are refused the same way while the program
+runs, since it has no stack to show.
+
+The four watch keys (Make watch, Edit watch, Delete watch and Remove all
+watches) are kept the same way, because the answers of a stop read the watch
+list by place until the stop is drawn.  Make watch and Edit watch open
+their box at once, as the box asks you and not gdb, and the watch is added
+or changed when gdb is ready.  A kept Delete or Edit remembers the watch it
+was typed on: if that watch is gone by then, the status row says @samp{The
+watch `n` is no longer in the list: not deleted}, and no other watch is
+touched.  While the program runs they are applied at once.  A stop that
+waits to be drawn behind a box counts as an answer in flight: a key typed
+then waits for the stop to be drawn.
+
+Toggle breakpoint (@kbd{Ctrl-G B}) and Remove all breakpoints
+(@kbd{Ctrl-G M}) are not kept: the mark changes in the margin at the key,
+a new mark hollow until gdb confirms it, and gdb is told as soon as its
+answer is in, before the first key kept meanwhile runs.  @kbd{Ctrl-G R}
+and then @kbd{Ctrl-G B} on a line ahead, both typed while gdb answers, run
+the program to that line.  A line put in front of the mark moves the mark
+with its code.
 
 Press @key{Esc} or @kbd{Ctrl-C} to stop waiting.  The status row then
 says @samp{gdb did not answer `where`: Debug > Quit ends the session},
 the stop is not marked, and the keys kept for after the answer are
-dropped.  An answer that has not come within 30 seconds ends the same
+dropped and named at the end of that line (@samp{; not applied: Step over,
+Step over}), so the next key is typed knowing they did not run.  The
+breakpoints you set or removed meanwhile stay as the margin shows them,
+and gdb is told of them before it is next asked to run.  An answer that
+has not come within 30 seconds ends the same
 way, with the seconds in the line.  To give gdb more time, set the
 environment variable @env{XWPE_DEBUG_ANSWER_TIMEOUT} to a number of
 seconds before you start xwpe.  Debug > Quit ends the session at any
@@ -799,8 +840,8 @@ and Show stack say ``The program is
 running'' on the status row and do nothing until it stops.  The line
 stays while the program prints, until your next key or the stop.  Making,
 editing, deleting or removing all watches is not refused: the list
-changes at once and the values come at the next stop.  Setting or
-removing a breakpoint is not refused: the debugger is told at once, or
+changes at once and the values come at the next stop.  Setting,
+removing or removing all breakpoints is not refused: the debugger is told at once, or
 at the next stop under sdb, dbx and xdb, the line hollow until it
 confirms.  Under gdb,
 jdb, sdb, dbx and xdb, @key{Enter} is text for the program from any

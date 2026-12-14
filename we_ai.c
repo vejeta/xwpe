@@ -4123,6 +4123,10 @@ static int ai_claudecli_spawn(struct wpe_ai_stream *st, char **argv)
  spec.side_pty_slave = WPE_CHILD_NO_FD;
  spec.tty_fd = WPE_CHILD_NO_FD;
  spec.what = AI_CLI_WHAT;
+ /* The CLI's own WebFetch and WebSearch need the web while the switch is on: its network is then
+    the open one, and the endpoint (its provider through the editor's proxy) otherwise. */
+ if (wpe_ai_web_state() == WPE_AI_WEB_ON)
+  return wpe_contain_start(&wpe_contain_cli_text_web, &spec, &st->child, ai_claudecli_on_ended, st);
  return wpe_contain_start(&wpe_contain_cli_text, &spec, &st->child, ai_claudecli_on_ended, st);
 }
 

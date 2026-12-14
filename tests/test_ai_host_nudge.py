@@ -6,27 +6,16 @@ autonomy there -- that is the Claude Code agent engine. When a user picks
 claudecli + Auto and runs the Agent, a one-time tip points them at it.
 """
 import os
-import subprocess
 
-import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from build_config import requires
+from wpe_driver import WpeSession, ALT
 
 PGUP = "\033[5~"
 PGUP_PAGES = 4        # pages back at most while looking for the tip
 TIP_TEXT = "full autonomy"
 
 
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out and b"For full autonomy" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(
-    not _host_build(), reason="wpe built without --enable-ai-agent-host")
+pytestmark = requires("enable-ai-agent-host")
 
 
 def test_agent_nudges_to_host_engine(tmp_path):
