@@ -262,7 +262,7 @@ LIST_ENGINE = textwrap.dedent('''\
     def emit(o):
         sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
     sys.stdin.readline()
-    with open(os.path.join(os.environ["HOME"], "listing.txt"), "w") as out:
+    with open(os.path.join(os.getcwd(), "listing.txt"), "w") as out:
         for d in sys.argv[1:]:
             try:
                 for name in sorted(os.listdir(d)):
@@ -279,7 +279,7 @@ PROBE_ENGINE = textwrap.dedent('''\
     def emit(o):
         sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
     sys.stdin.readline()
-    home = os.environ["HOME"]
+    home = os.getcwd()          # the workspace: the one folder the command may write (its home is empty)
     with open(os.path.join(home, "probe.txt"), "w") as out:
         for path in open(os.path.join(home, "targets.txt")).read().split():
             out.write("%s\\t%s\\n" % (path, "present" if os.path.exists(path) else "absent"))
@@ -295,7 +295,7 @@ def _what_the_engine_sees(tmp_path, command_paths, targets, env_more=None):
     ws = tmp_path / "ws"
     ws.mkdir()
     home.mkdir()
-    (home / "targets.txt").write_text("\n".join(targets) + "\n")
+    (ws / "targets.txt").write_text("\n".join(targets) + "\n")
     engine = tmp_path / "probe_engine.py"
     engine.write_text(PROBE_ENGINE)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "HOME": str(home),
@@ -305,10 +305,10 @@ def _what_the_engine_sees(tmp_path, command_paths, targets, env_more=None):
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("probe"); s.key("\r", delay=1.0)
-        done = wait_until(s, lambda: (home / "probe.txt").exists(), NET_WAIT_S, what="the engine's probe")
+        done = wait_until(s, lambda: (ws / "probe.txt").exists(), NET_WAIT_S, what="the engine's probe")
         s._drain(0.5)
     assert done, "the engine never ran"
-    return dict(line.split("\t") for line in (home / "probe.txt").read_text().splitlines())
+    return dict(line.split("\t") for line in (ws / "probe.txt").read_text().splitlines())
 
 
 def _a_socket_in(folder):
@@ -371,10 +371,10 @@ def _names_the_engine_lists(tmp_path, command_words, env_more):
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("list it"); s.key("\r", delay=1.0)
-        done = wait_until(s, lambda: (home / "listing.txt").exists(), NET_WAIT_S, what="the engine's listing")
+        done = wait_until(s, lambda: (ws / "listing.txt").exists(), NET_WAIT_S, what="the engine's listing")
         s._drain(0.5)
     assert done, "the engine never ran"
-    return {line.split("\t")[1] for line in (home / "listing.txt").read_text().splitlines()}
+    return {line.split("\t")[1] for line in (ws / "listing.txt").read_text().splitlines()}
 
 
 # @scenario SC-ai-contain-p4c-runtime-hidden

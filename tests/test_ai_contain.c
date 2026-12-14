@@ -45,6 +45,7 @@
 #include "../we_gitfacts.h"
 #include "../we_gitwatch.h"
 #include "../we_journal.h"
+#include "../we_optkeys.h"
 #include "../we_places.h"
 #include "../we_runmark.h"
 #include "../we_runhash.h"
@@ -2691,6 +2692,7 @@ static void test_an_engines_files_are_the_hosts_own_read_only_with_its_places_wr
 	v.forward_port = 43211;
 	v.host_files = 1;
 	wpe_contain_list_free(&v.system);                    /* the engine's view lists no system folder: the host's own is shown */
+	v.home[0] = '\0';                                    /* and carries no home to empty: its login lives there */
 	wpe_contain_list_add(&v.rw, "/home/u");
 	wpe_contain_list_free(&v.mask_dirs);
 	wpe_contain_list_add(&v.mask_dirs, "/srv/runtime");   /* the runtime folder, outside /run */
@@ -2724,6 +2726,132 @@ static void test_an_engines_files_are_the_hosts_own_read_only_with_its_places_wr
 	         at_pair(a, "--chdir", "/home/u/ws") > 0 && sep > ws && stage > sep);
 	wpe_contain_env_free(a);
 	wpe_contain_view_free(&v);
+}
+
+/** at_alias - The index of a bind of @source at @name with @opt, or -1. */
+static int at_alias(char **v, const char *opt, const char *source, const char *name)
+{
+	int i;
+
+	for (i = 0; v && v[i] && v[i + 1] && v[i + 2]; i++)
+		if (strcmp(v[i], opt) == 0 && strcmp(v[i + 1], source) == 0 && strcmp(v[i + 2], name) == 0)
+			return i;
+	return -1;
+}
+
+/* @scenario SC-ai-contain-p5a-unit-home */
+static void test_a_hosted_commands_home_is_emptied_before_its_places_and_its_names_are_bound(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	int tmp, home, ws, dir, alias, mask;
+
+	a_view(&v, WPE_CONTAIN_NET_ENDPOINT, 1);
+	v.forward_port = 43211;
+	v.host_files = 1;
+	wpe_contain_list_free(&v.system);
+	wpe_contain_list_add(&v.aliases, "/tmp/x/link");           /* a name the command uses for a folder ... */
+	wpe_contain_list_add(&v.alias_sources, "/tmp/x/real");
+	wpe_contain_list_add(&v.alias_modes, "ro");
+	wpe_contain_list_add(&v.aliases, "/tmp/x/side");           /* ... and a folder a ".." in a name climbs */
+	wpe_contain_list_add(&v.alias_sources, "");
+	wpe_contain_list_add(&v.alias_modes, "dir");
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a vector is made", a != NULL);
+	if (!a) {
+		wpe_contain_view_free(&v);
+		return;
+	}
+	tmp = at_pair(a, "--tmpfs", "/tmp");
+	home = at_pair(a, "--tmpfs", "/home/u");
+	ws = at_bind(a, "--bind", "/home/u/ws");
+	dir = at_pair(a, "--dir", "/tmp/x/side");
+	alias = at_alias(a, "--ro-bind", "/tmp/x/real", "/tmp/x/link");
+	mask = at_pair(a, "--tmpfs", "/home/u/ws/.ssh");
+	chk_true("the home is emptied after the emptied /tmp and before any place", home > tmp && ws > home);
+	chk_true("the empty folder of a '..' is made before any bind, so a bind over it still shows", dir > tmp && dir < ws);
+	chk_true("a name is bound after the places, at the name the command uses", alias > ws);
+	chk_true("the masks stay last, over the places and the names", mask > alias && mask > ws);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+/** user_only_read_source - The text of @file in the source folder, or NULL. */
+static char *user_only_read_source(const char *file)
+{
+	const char *dir = getenv("srcdir");
+	char path[PATH_MAX];
+	char *text;
+	FILE *fp;
+	long n;
+
+	snprintf(path, sizeof path, "%s/%s", dir && *dir ? dir : ".", file);
+	fp = fopen(path, "r");
+	if (!fp) {
+		snprintf(path, sizeof path, "../%s", file);
+		fp = fopen(path, "r");
+	}
+	if (!fp)
+		return NULL;
+	fseek(fp, 0, SEEK_END);
+	n = ftell(fp);
+	rewind(fp);
+	text = malloc((size_t)n + 1);
+	if (text && fread(text, 1, (size_t)n, fp) != (size_t)n) {
+		free(text);
+		text = NULL;
+	} else if (text) {
+		text[n] = '\0';
+	}
+	fclose(fp);
+	return text;
+}
+
+/** user_only_key_is_containment - Does a key's name say it chooses what a sandbox shows, runs or reaches? */
+static int user_only_key_is_containment(const char *key)
+{
+	return strncmp(key, "AIContain", 9) == 0 || strncmp(key, "AIHost", 6) == 0 || strncmp(key, "AIEgress", 8) == 0;
+}
+
+/* @scenario SC-ai-contain-p5a-unit-user-only */
+static void test_every_containment_key_with_a_reader_is_user_only(void)
+{
+	static const char marker[] = "WpeStrccmp(\"";
+	char *text = user_only_read_source("we_opt.c"), *p;
+	int found = 0, i;
+	static const char *const named[] = { "AIContain", "AIContainEnv", "AIContainRead", "AIContainPathAllow",
+	                                     "AIEgressHosts", "AIHostEnv", "AIHostRead", "AIHostWrite",
+	                                     "AIHostCommand", "AIHostAdapter", NULL };
+
+	chk_true("the option reader's source is found", text != NULL);
+	if (!text)
+		return;
+	for (p = strstr(text, marker); p; p = strstr(p, marker)) {
+		char key[64];
+		size_t n;
+
+		p += sizeof marker - 1;
+		n = strcspn(p, "\"");
+		if (n == 0 || n >= sizeof key)
+			continue;
+		memcpy(key, p, n);
+		key[n] = '\0';
+		if (!user_only_key_is_containment(key))
+			continue;
+		found++;
+		if (!e_opt_key_is_user_only(OPT_SECTION_PROGRAMMING, key)) {
+			printf("FAIL: the key %s has a reader in we_opt.c and a start folder may set it\n", key);
+			fails++;
+		}
+	}
+	chk_true("the scan found every containment key of the reader (it is not vacuous)", found >= 10);
+	for (i = 0; named[i]; i++)
+		if (!e_opt_key_is_user_only(OPT_SECTION_PROGRAMMING, named[i])) {
+			printf("FAIL: %s is not user-only\n", named[i]);
+			fails++;
+		}
+	free(text);
 }
 
 /* @scenario SC-ai-contain-p4b-unit-profiles */
@@ -5623,6 +5751,8 @@ int main(int argc, char **argv)
 	test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_route();
 	test_both_runtime_folders_are_masked_with_or_without_the_environment();
 	test_an_engines_files_are_the_hosts_own_read_only_with_its_places_writable();
+	test_a_hosted_commands_home_is_emptied_before_its_places_and_its_names_are_bound();
+	test_every_containment_key_with_a_reader_is_user_only();
 	test_the_engines_have_the_endpoint_and_the_web_gives_them_the_open_network();
 	test_the_report_names_the_egress_seams_that_are_set();
 	test_the_proxy_the_editor_starts_never_tunnels_to_a_private_or_special_use_address();

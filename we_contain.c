@@ -48,6 +48,7 @@ extern char **environ;
 static const char *contain_workspace_of(const WpeChildSpec *spec, char *buf, size_t n);
 static int contain_components(const char *path);
 static int contain_view_check(const WpeContainView *v, const WpeContainProfile *p);
+static const char *contain_place_why_not(const WpeContainView *v, const char *place, int shown);
 static int contain_lane_places(WpeContainView *v);
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
 static int contain_in_landlock(const WpeContainProfile *p, const WpeContainSystem *sys);
@@ -1311,6 +1312,9 @@ void wpe_contain_view_free(WpeContainView *v)
  wpe_contain_list_free(&v->mask_dirs);
  wpe_contain_list_free(&v->mask_files);
  wpe_contain_list_free(&v->mask_probe);
+ wpe_contain_list_free(&v->aliases);
+ wpe_contain_list_free(&v->alias_sources);
+ wpe_contain_list_free(&v->alias_modes);
  wpe_contain_list_free(&v->links);
  wpe_contain_list_free(&v->link_targets);
  wpe_contain_list_free(&v->rooms_ro);
@@ -1326,6 +1330,8 @@ static WpeContainGrantsFn contain_grants_fn;
 static char contain_state[WPE_PATH_SIZE];      /* the editor's own state folder: the saved conversations */
 static int contain_journals_replayed;          /* the journals left by dead editors were looked at, for this state folder */
 static char *contain_read_folders;             /* AIContainRead */
+static char *contain_host_read_folders;        /* AIHostRead */
+static char *contain_host_write_folders;       /* AIHostWrite */
 static WpeContainList contain_facts_files;     /* the user's git config files, shown to a git-facts run */
 
 /** wpe_contain_grants_set - Where the folders the user granted for reading come from. */
@@ -1380,6 +1386,30 @@ void wpe_contain_read_set(const char *folders)
 const char *wpe_contain_read_file(void)
 {
  return contain_read_folders;
+}
+
+/** wpe_contain_host_read_set - AIHostRead: folders the user's own hosted command may read. */
+void wpe_contain_host_read_set(const char *folders)
+{
+ contain_names_replace(&contain_host_read_folders, folders);
+}
+
+/** wpe_contain_host_read_file - What the file said for AIHostRead, for saving. */
+const char *wpe_contain_host_read_file(void)
+{
+ return contain_host_read_folders;
+}
+
+/** wpe_contain_host_write_set - AIHostWrite: folders the user's own hosted command may read and write. */
+void wpe_contain_host_write_set(const char *folders)
+{
+ contain_names_replace(&contain_host_write_folders, folders);
+}
+
+/** wpe_contain_host_write_file - What the file said for AIHostWrite, for saving. */
+const char *wpe_contain_host_write_file(void)
+{
+ return contain_host_write_folders;
 }
 
 /* ---- the sandbox's argument vector -------------------------------------------- */
@@ -2118,6 +2148,46 @@ static int contain_argv_pasta(ContainVec *a, const WpeContainView *v)
  return 0;
 }
 
+#define CONTAIN_ALIAS_RO  "ro"
+#define CONTAIN_ALIAS_RW  "rw"
+#define CONTAIN_ALIAS_DIR "dir"
+#define CONTAIN_BW_DIR    "--dir"
+
+/** contain_argv_alias_bind - Bind @source at @name, writable for an "rw" alias and read-only for the rest. */
+static int contain_argv_alias_bind(ContainVec *a, const char *mode, const char *source, const char *name)
+{
+ if (strcmp(mode, CONTAIN_ALIAS_RW) == 0)
+  return contain_vec_add3(a, CONTAIN_BW_BIND, source, name);
+ return contain_vec_add3(a, CONTAIN_BW_RO, source, name);
+}
+
+/**
+ * contain_argv_aliases - Show a folder under the name the hosted command uses for it.
+ * @a: the vector; @v: the view (its aliases, their sources and modes); @dirs: 1 to make the empty
+ * folders a ".." climbs, 0 to bind the folders themselves.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a command that names a folder through a link, with a `..`, or spelled with a
+ * double slash finds it there although the emptied /tmp, /var/tmp and /run have no such name.  The
+ * empty folders are made before any bind (a folder bound over them shows through), the binds after.
+ */
+static int contain_argv_aliases(ContainVec *a, const WpeContainView *v, int dirs)
+{
+ size_t i;
+
+ for (i = 0; i < v->aliases.n && i < v->alias_sources.n && i < v->alias_modes.n; i++) {
+  const char *mode = v->alias_modes.v[i];
+
+  if (strcmp(mode, CONTAIN_ALIAS_DIR) == 0) {
+   if (dirs && contain_vec_add2(a, CONTAIN_BW_DIR, v->aliases.v[i]))
+    return -1;
+  } else if (!dirs && contain_argv_alias_bind(a, mode, v->alias_sources.v[i], v->aliases.v[i])) {
+   return -1;
+  }
+ }
+ return 0;
+}
+
 /* The folders an engine's view empties: where the user's sockets and the system's live, and the temporary
    folders, whose sockets (an X server's, a program's own) are as reachable as any other. */
 static const char *const contain_host_private[] = { "/run", "/tmp", "/var/tmp", NULL };
@@ -2145,7 +2215,9 @@ static int contain_argv_host_files(ContainVec *a, const WpeContainView *v)
  for (i = 0; contain_host_private[i]; i++)
   if (contain_vec_add2(a, CONTAIN_BW_TMPFS, contain_host_private[i]))
    return -1;
- if (contain_argv_binds(a, v))
+ if (v->home[0] && contain_vec_add2(a, CONTAIN_BW_TMPFS, v->home))
+  return -1;
+ if (contain_argv_aliases(a, v, 1) || contain_argv_binds(a, v) || contain_argv_aliases(a, v, 0))
   return -1;
  return contain_argv_masks(a, v);
 }
@@ -3160,6 +3232,19 @@ static int contain_path_folder_add(WpeContainView *v, const char *folder)
 }
 
 /**
+ * contain_path_entry_hidden - Would the view hide this PATH folder unless it is shown again?
+ * @v: the view; @entry: a folder of the PATH.
+ * Return: 1 for every folder of a view that lists its system folders; for the host's own files (the
+ * whole file system is shown) only the folders inside the emptied home.
+ */
+static int contain_path_entry_hidden(const WpeContainView *v, const char *entry)
+{
+ if (!v->host_files)
+  return 1;
+ return v->home[0] && contain_inside(entry, v->home);
+}
+
+/**
  * contain_path_folders_make - Show the folders of the user's PATH that the
  * system folders and the workspace do not already show, read-only.
  * @path_env: the PATH.
@@ -3177,7 +3262,7 @@ static int contain_path_folders_make(WpeContainView *v, const char *path_env)
  for (entry = copy ? strtok_r(copy, ":", &save) : NULL; entry && rc == 0;
       entry = strtok_r(NULL, ":", &save))
   if (entry[0] == '/' && !contain_under_any(&v->system, entry) &&
-      !contain_under_any(&v->roots, entry))
+      !contain_under_any(&v->roots, entry) && contain_path_entry_hidden(v, entry))
    rc = contain_path_folder_add(v, entry);
  free(copy);
  return rc;
@@ -4063,21 +4148,253 @@ int wpe_contain_view_host_runtime(WpeContainView *v)
  return 0;
 }
 
+/* Why a folder the user listed for the hosted command is refused, besides the place gate's own reasons. */
+#define CONTAIN_WHY_PLACE_PRIVATE "is, or holds, a folder the sandbox keeps empty (/tmp, /var/tmp, /run)"
+#define CONTAIN_WHY_PLACE_RUNTIME "is, holds or lies inside your runtime folder"
+
+/* The keys that list the hosted command's folders, as the refusal names them. */
+#define CONTAIN_KEY_HOST_READ  "AIHostRead"
+#define CONTAIN_KEY_HOST_WRITE "AIHostWrite"
+
+/** contain_name_in_private - Is @name strictly inside /run, /tmp or /var/tmp (a folder the host view empties)? */
+static int contain_name_in_private(const char *name)
+{
+ size_t i;
+
+ for (i = 0; contain_host_private[i]; i++)
+  if (strcmp(name, contain_host_private[i]) != 0 && contain_inside(name, contain_host_private[i]))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_alias_add - Remember a name the hosted command uses for a folder.
+ * @v: the view; @name: the name; @source: the folder shown there ("" for an empty one);
+ * @mode: CONTAIN_ALIAS_RO, _RW or _DIR.  Return: 0, or -1 out of memory.
+ */
+static int contain_alias_add(WpeContainView *v, const char *name, const char *source, const char *mode)
+{
+ size_t i;
+
+ for (i = 0; i < v->aliases.n && i < v->alias_modes.n; i++)
+  if (strcmp(v->aliases.v[i], name) == 0 && strcmp(v->alias_modes.v[i], mode) == 0)
+   return 0;
+ if (contain_list_push(&v->aliases, name) || contain_list_push(&v->alias_sources, source) ||
+     contain_list_push(&v->alias_modes, mode))
+  return -1;
+ return 0;
+}
+
+/**
+ * contain_name_clean - The name as the command's line spells it, with "." and doubled slashes
+ * taken out and ".." climbing one folder.
+ * @v: the view, which keeps an empty folder for each folder inside an emptied one that a ".." leaves
+ * (the command's own resolution then finds it); @raw: an absolute path; @out, @n: receive the name.
+ * Return: 0, 1 when the name does not fit, or -1 out of memory.
+ *
+ * A name is cleaned as the sandbox's own file system will resolve it, so the real path (kept for
+ * every check) and the name (bound for the command) are told apart.
+ */
+static int contain_name_clean(WpeContainView *v, const char *raw, char *out, size_t n)
+{
+ char cur[WPE_PATH_SIZE], *slash;
+ size_t len, k;
+ const char *p = raw;
+
+ cur[0] = '\0';
+ while (*p) {
+  p += strspn(p, "/");
+  k = strcspn(p, "/");
+  if (k == 0)
+   break;
+  if (k == 2 && p[0] == '.' && p[1] == '.') {
+   if (cur[0] && contain_name_in_private(cur) && contain_alias_add(v, cur, "", CONTAIN_ALIAS_DIR))
+    return -1;
+   slash = strrchr(cur, '/');
+   if (slash)
+    *slash = '\0';
+  } else if (k != 1 || p[0] != '.') {
+   len = strlen(cur);
+   if (len + 1 + k >= sizeof cur)
+    return 1;
+   cur[len] = '/';
+   memcpy(cur + len + 1, p, k);
+   cur[len + 1 + k] = '\0';
+  }
+  p += k;
+ }
+ if (!cur[0])
+  cur[0] = '/', cur[1] = '\0';
+ return wpe_path_copy(out, n, cur) == 0 ? 0 : 1;
+}
+
+/**
+ * contain_alias_show - Show a folder at the name the command uses when that name lies in an emptied folder.
+ * @v: the view; @raw: the name as written; @real: the folder's real path; @mode: CONTAIN_ALIAS_RO or _RW.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: the command's own spelling works (`/tmp/link/file`, `/tmp/a/../b`, a path that
+ * lies under /run, such as NixOS's /run/current-system) although the folder it leads to is elsewhere.
+ * Every check is made on @real; only the place the folder is shown at follows the name.
+ */
+static int contain_alias_show(WpeContainView *v, const char *raw, const char *real, const char *mode)
+{
+ char name[WPE_PATH_SIZE];
+ int rc = contain_name_clean(v, raw, name, sizeof name);
+
+ if (rc < 0)
+  return -1;
+ if (rc > 0 || strcmp(name, real) == 0 || !contain_name_in_private(name) || contain_runtime_touches(name))
+  return 0;
+ if (contain_under_any(&v->roots, name) || contain_under_any(&v->rw, name))
+  return 0;
+ return contain_alias_add(v, name, real, mode);
+}
+
+/**
+ * contain_view_workspace_name - Show the workspace at the name the start gives it.
+ * @v: the view, its roots made; @spec: the start.  Return: 0, or -1 out of memory.
+ *
+ * The command starts in the folder the editor names; when that name is a link inside an emptied
+ * folder the command would start nowhere, so the workspace is shown there too, writable.
+ */
+static int contain_view_workspace_name(WpeContainView *v, const WpeChildSpec *spec)
+{
+ char here[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ const char *start = contain_workspace_of(spec, here, sizeof here);
+
+ if (!start || start[0] != '/' || !realpath(start, real))
+  return 0;
+ return contain_alias_show(v, start, real, CONTAIN_ALIAS_RW);
+}
+
+/**
+ * contain_host_why_not - Why a folder the user listed for the hosted command may not be shown.
+ * @v: the view; @real: the folder's real path.
+ * Return: NULL when it may, else the words (the place gate's, or the host view's own).
+ */
+static const char *contain_host_why_not(const WpeContainView *v, const char *real)
+{
+ const char *why = contain_place_why_not(v, real, 1);
+ size_t i;
+
+ if (why)
+  return why;
+ if (contain_runtime_touches(real))
+  return CONTAIN_WHY_PLACE_RUNTIME;
+ for (i = 0; contain_host_private[i]; i++)
+  if (contain_inside(contain_host_private[i], real))
+   return CONTAIN_WHY_PLACE_PRIVATE;
+ return NULL;
+}
+
+/** contain_host_refuse - Remember the first folder the gate refused, and the key that listed it. */
+static void contain_host_refuse(WpeContainView *v, const char *real, const char *why, const char *key)
+{
+ if (v->refused_why)
+  return;
+ contain_path_set(v->refused_place, sizeof v->refused_place, real);
+ v->refused_why = why;
+ v->refused_key = key;
+}
+
+/**
+ * contain_host_grant - Show one folder the user listed for the hosted command.
+ * @v: the view; @name: the folder as listed; @writable: 1 for AIHostWrite, 0 for AIHostRead;
+ * @key: the key's name, for the refusal.  Return: 0, or -1 out of memory.
+ *
+ * The gate looks at the real path.  A refused folder is not shown and the view remembers it, so
+ * the start is refused with its name and the reason rather than run with less than the user listed.
+ */
+static int contain_host_grant(WpeContainView *v, const char *name, int writable, const char *key)
+{
+ char real[WPE_PATH_SIZE];
+ const char *why, *mode = writable ? CONTAIN_ALIAS_RW : CONTAIN_ALIAS_RO;
+ WpeContainList *list = writable ? &v->rw : &v->ro;
+
+ if (!realpath(name, real))
+  return 0;
+ why = contain_host_why_not(v, real);
+ if (why) {
+  contain_host_refuse(v, real, why, key);
+  return 0;
+ }
+ if (contain_list_add_existing(list, real))
+  return -1;
+ return contain_alias_show(v, name, real, mode);
+}
+
+/**
+ * contain_host_grants_from - Show every folder of one colon separated list.
+ * @v: the view; @list: the list (NULL for none); @writable, @key: as contain_host_grant.
+ * Return: 0, or -1 out of memory.  A word that is not an absolute folder is skipped.
+ */
+static int contain_host_grants_from(WpeContainView *v, const char *list, int writable, const char *key)
+{
+ char tok[WPE_PATH_SIZE];
+ const char *c = list;
+ int rc;
+
+ while (c && (rc = contain_folder_next(&c, tok, sizeof tok)) != CONTAIN_WORD_END) {
+  if (rc != CONTAIN_WORD_READ || tok[0] != '/' || !contain_is_folder(tok))
+   continue;
+  if (contain_host_grant(v, tok, writable, key))
+   return -1;
+ }
+ return 0;
+}
+
+/** contain_host_grants_make - The folders the user listed in AIHostRead (read-only) and AIHostWrite (read-write). */
+static int contain_host_grants_make(WpeContainView *v)
+{
+ const char *reads = contain_names_in_force(WPE_CONTAIN_ENV_HOST_READ, contain_host_read_folders);
+ const char *writes = contain_names_in_force(WPE_CONTAIN_ENV_HOST_WRITE, contain_host_write_folders);
+
+ if (contain_host_grants_from(v, reads, 0, CONTAIN_KEY_HOST_READ))
+  return -1;
+ return contain_host_grants_from(v, writes, 1, CONTAIN_KEY_HOST_WRITE);
+}
+
+/**
+ * contain_view_host_command - The files of the user's own hosted command: an empty home.
+ * @v: the view, begun; @p: the profile; @spec: the start.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: the command starts with an empty home, as every other profile does, so
+ * its login, settings and history are not there to be read or sent; the toolchains under the
+ * home and the PATH's folders in it are shown read-only so its programs still run, and the folders
+ * the user listed (AIHostRead, AIHostWrite) are shown beside the workspace.  The masks come last,
+ * over any of them.
+ */
+static int contain_view_host_command(WpeContainView *v, const WpeContainProfile *p, const WpeChildSpec *spec)
+{
+ if (wpe_user_home(v->home, sizeof v->home) != 0 || contain_components(v->home) < 1)
+  v->home[0] = '\0';
+ contain_home_resolve(v);
+ if (contain_roots_make(v, spec) || contain_view_workspace_name(v, spec) ||
+     contain_toolchains_make(v, getenv("PATH")) || contain_host_grants_make(v) ||
+     contain_masks_make(v, p))
+  return -1;
+ return wpe_contain_view_host_runtime(v);
+}
+
 /**
  * contain_view_host_files - Show the command the host's own files, writable where an engine works.
- * @v: the view, begun; @spec: the start.
+ * @v: the view, begun; @p: the profile; @spec: the start.
  * Return: 0, or -1 out of memory.
  *
  * The workspace and the user's home (the engine's login, settings, caches and shell files live
  * there) are the writable places; /run, /tmp and /var/tmp are empty folders of its own and the
- * runtime folder is hidden.  The command starts where the start asks.
+ * runtime folder is hidden.  The command starts where the start asks.  The user's own hosted
+ * command gets an empty home instead (contain_view_host_command).
  */
-static int contain_view_host_files(WpeContainView *v, const WpeChildSpec *spec)
+static int contain_view_host_files(WpeContainView *v, const WpeContainProfile *p, const WpeChildSpec *spec)
 {
  char home[WPE_PATH_SIZE];
 
  v->host_files = 1;
- if (contain_roots_make(v, spec))
+ if (p->engine == WPE_CONTAIN_ENGINE_COMMAND)
+  return contain_view_host_command(v, p, spec);
+ if (contain_roots_make(v, spec) || contain_view_workspace_name(v, spec))
   return -1;
  if (wpe_user_home(home, sizeof home) == 0 && contain_list_add_existing(&v->rw, home))
   return -1;
@@ -4086,33 +4403,72 @@ static int contain_view_host_files(WpeContainView *v, const WpeChildSpec *spec)
 
 /**
  * contain_view_show_folder - Show one folder read-only when it lies inside an emptied one.
- * @v: the view; @dir: an absolute folder.  Return: 0, or -1 out of memory.
+ * @v: the view; @dir: an absolute folder, as the command names it.  Return: 0, or -1 out of memory.
  *
  * A folder strictly below /tmp, /var/tmp or /run would vanish with the emptying; it is shown as it
- * is, read-only, and nothing else of the emptied folder with it.  The emptied folders themselves,
- * a folder elsewhere and one inside a place bound back already are left as they are.
+ * is, read-only, and nothing else of the emptied folder with it.  A name the command uses for it
+ * (through a link, with a "..", or a path in /run that leads elsewhere) is shown too, bound at that
+ * name.  The emptied folders themselves, a folder elsewhere and one inside a place bound back
+ * already are left as they are.
  */
 static int contain_view_show_folder(WpeContainView *v, const char *dir)
 {
  char real[WPE_PATH_SIZE];
- size_t i;
 
  if (dir[0] != '/' || !realpath(dir, real) || !contain_is_folder(real))
   return 0;
  if (contain_runtime_touches(real))
   return 0;         /* a runtime folder (session bus, user's systemd) is never shown, nor a folder that holds one */
- for (i = 0; contain_host_private[i]; i++)
-  if (strcmp(real, contain_host_private[i]) != 0 && contain_inside(real, contain_host_private[i]))
-   break;
- if (!contain_host_private[i])
-  return 0;
- if (contain_under_any(&v->roots, real) || contain_under_any(&v->rw, real))
-  return 0;
- return wpe_contain_list_add(&v->ro, real) != 0 ? -1 : 0;
+ if (contain_name_in_private(real) && !contain_under_any(&v->roots, real) && !contain_under_any(&v->rw, real) &&
+     wpe_contain_list_add(&v->ro, real) != 0)
+  return -1;
+ return contain_alias_show(v, dir, real, CONTAIN_ALIAS_RO);
 }
 
-/* What ends a word of the user's command line when its paths are looked for. */
+/* What ends a word of the user's command line when its paths are looked for, and what quotes one. */
 #define CONTAIN_COMMAND_WORD_SEPARATORS " \t\r\n\"'`;|&()<>="
+#define CONTAIN_COMMAND_QUOTES          "\"'"
+
+/**
+ * contain_command_word_next - The next word of a command line, quotes taken off.
+ * @cursor: where the line is read; @out, @n: receive the word.
+ * Return: CONTAIN_WORD_READ, CONTAIN_WORD_END or CONTAIN_WORD_TOO_LONG (the word is skipped, never cut).
+ *
+ * A quoted word is one word whatever it holds ("/tmp/my dir/run.py"); in a bare word a backslash
+ * keeps the next character in it (/tmp/my\ dir/run.py).
+ */
+static int contain_command_word_next(const char **cursor, char *out, size_t n)
+{
+ const char *p = *cursor;
+ size_t len = 0;
+ char quote = '\0';
+
+ while (*p && strchr(CONTAIN_COMMAND_WORD_SEPARATORS, *p) && !strchr(CONTAIN_COMMAND_QUOTES, *p))
+  p++;
+ if (!*p) {
+  *cursor = p;
+  return CONTAIN_WORD_END;
+ }
+ if (strchr(CONTAIN_COMMAND_QUOTES, *p))
+  quote = *p++;
+ while (*p && (quote ? *p != quote : !strchr(CONTAIN_COMMAND_WORD_SEPARATORS, *p))) {
+  if (!quote && *p == '\\' && p[1])
+   p++;
+  if (len + 1 < n)
+   out[len] = *p;
+  len++;
+  p++;
+ }
+ if (quote && *p)
+  p++;
+ *cursor = p;
+ if (len + 1 > n) {
+  out[0] = '\0';
+  return CONTAIN_WORD_TOO_LONG;
+ }
+ out[len] = '\0';
+ return CONTAIN_WORD_READ;
+}
 
 /**
  * contain_view_show_command_path - Show the folder of one absolute path the user's command names.
@@ -4136,26 +4492,54 @@ static int contain_view_show_command_path(WpeContainView *v, const char *word, s
 }
 
 /**
+ * contain_view_show_command_word - Show the folders one word of the command line names.
+ * @v: the view; @word: a word, quotes off.  Return: 0, or -1 out of memory.
+ *
+ * A word such as `A=/tmp/a:/tmp/b` (after its name) names every colon separated folder in it; a
+ * folder whose own name holds a colon is tried whole as well.
+ */
+static int contain_view_show_command_word(WpeContainView *v, const char *word)
+{
+ const char *c = word;
+ size_t n;
+
+ if (word[0] == '/' && strchr(word, ':') && contain_view_show_command_path(v, word, strlen(word)))
+  return -1;
+ while (*c) {
+  n = strcspn(c, ":");
+  if (n && c[0] == '/' && contain_view_show_command_path(v, c, n))
+   return -1;
+  c += n;
+  if (*c == ':')
+   c++;
+ }
+ return 0;
+}
+
+/**
  * contain_view_show_command - Keep the files the user's own command names reachable.
  * @v: the view; @argv: the command's arguments (the shell line of the hosted command among them).
  * Return: 0, or -1 out of memory.
  *
  * What the user gets: a hosted command such as `python3 /tmp/engine/run.py` finds its script
- * although /tmp is empty for it: the folder of every absolute path the command line names is shown
- * read-only when it lies below /tmp, /var/tmp or /run, as the folders of the program and the PATH are.
+ * although /tmp is empty for it: the folder of every absolute path the command line names, quoted
+ * with spaces, through a link, with a "..", or inside a colon separated value, is shown read-only
+ * when it lies below /tmp, /var/tmp or /run, as the folders of the program and the PATH are.
  */
 static int contain_view_show_command(WpeContainView *v, char *const *argv)
 {
- size_t i, n;
- const char *p;
+ char word[WPE_PATH_SIZE];
+ const char *cursor;
+ size_t i;
+ int rc;
 
  for (i = 0; argv && argv[i]; i++) {
-  for (p = argv[i]; *p; p += n) {
-   p += strspn(p, CONTAIN_COMMAND_WORD_SEPARATORS);
-   n = strcspn(p, CONTAIN_COMMAND_WORD_SEPARATORS);
-   if (n && p[0] == '/' && contain_view_show_command_path(v, p, n))
+  if (argv[i][0] == '/' && contain_view_show_command_path(v, argv[i], strlen(argv[i])))
+   return -1;
+  cursor = argv[i];
+  while ((rc = contain_command_word_next(&cursor, word, sizeof word)) != CONTAIN_WORD_END)
+   if (rc == CONTAIN_WORD_READ && contain_view_show_command_word(v, word))
     return -1;
-  }
  }
  return 0;
 }
@@ -4224,7 +4608,7 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
 
  contain_view_begin(v, p, sys, spec);
  if (p->view == WPE_CONTAIN_VIEW_HOST)
-  return contain_view_host_files(v, spec);
+  return contain_view_host_files(v, p, spec);
  contain_view_lock(v, p, sys);
  if (wpe_user_home(v->home, sizeof v->home) != 0)
   v->home[0] = '\0';
@@ -4238,24 +4622,43 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
  return made ? made : contain_view_check(v, p);
 }
 
+/* Why the place gate refuses a place, in the words the pane shows after the folder's name. */
+#define CONTAIN_WHY_PLACE_ROOT "is the whole file system"
+#define CONTAIN_WHY_PLACE_HOME "is your home or holds it"
+#define CONTAIN_WHY_PLACE_LINK "is a link, and a link cannot be shown"
+
+/**
+ * contain_place_why_not - The one place gate: may a folder be shown as a place of a view?
+ * @v: the view (its home and workspace); @place: the folder; @shown: 1 for a place the command is
+ * granted (read-only, read-write or the workspace), 0 for a socket, which only has to be itself.
+ * Return: NULL when it may, else the words that say why not (CONTAIN_WHY_PLACE_*).
+ *
+ * What the user gets: AIContainRead, AIHostRead and AIHostWrite refuse "/", the home and a folder
+ * above it, and a link, by the same rule, so a grant never shows what the empty home hides.
+ */
+static const char *contain_place_why_not(const WpeContainView *v, const char *place, int shown)
+{
+ struct stat st;
+
+ if (shown && contain_components(place) < 1)
+  return CONTAIN_WHY_PLACE_ROOT;
+ if (shown && v->home[0] && contain_inside(v->home, place) && !contain_any_under(&v->roots, v->home))
+  return CONTAIN_WHY_PLACE_HOME;
+ if (lstat(place, &st) == 0 && S_ISLNK(st.st_mode))
+  return CONTAIN_WHY_PLACE_LINK;     /* bwrap cannot bind over a link: it must be the place itself */
+ return NULL;
+}
+
 /** contain_check_place_names - No place is "/" or the home or above it, and no bind destination is a link. */
 static int contain_check_place_names(const WpeContainView *v)
 {
  const WpeContainList *lists[5] = { &v->ro, &v->rw, &v->grants, &v->roots, &v->sockets };
- struct stat st;
  size_t i, k;
 
  for (i = 0; i < 5; i++)
-  for (k = 0; k < lists[i]->n; k++) {
-   const char *place = lists[i]->v[k];
-
-   if (i < 3 && contain_components(place) < 1)
+  for (k = 0; k < lists[i]->n; k++)
+   if (contain_place_why_not(v, lists[i]->v[k], i < 3))
     return -1;
-   if (i < 3 && v->home[0] && contain_inside(v->home, place) && !contain_any_under(&v->roots, v->home))
-    return -1;
-   if (lstat(place, &st) == 0 && S_ISLNK(st.st_mode))
-    return -1;     /* bwrap cannot bind over a link: it must be the place itself */
-  }
  return 0;
 }
 
@@ -6342,6 +6745,23 @@ static const char *contain_wrapper_program(const WpeContainView *v, const WpeCon
  return sys->bwrap;
 }
 
+/** The sentence for a folder the user listed for the hosted command that the place gate refuses. */
+#define CONTAIN_PLACE_REFUSAL_FMT "[AI] not started: %s lists %s, which %s."
+
+/**
+ * contain_plan_refuse_place - Refuse the start because a folder the user listed may not be shown.
+ * @plan: the plan being made; @v: the view, which names the folder, the reason and the key.
+ *
+ * What the user gets: the pane says which key lists which folder and why it is not allowed (it is
+ * the home, a folder above it, or one of the folders the sandbox keeps empty), instead of the
+ * command starting without what was listed, or not starting and saying nothing.
+ */
+static void contain_plan_refuse_place(WpeContainPlan *plan, const WpeContainView *v)
+{
+ WPE_FMT_SHOWN(plan->refusal, CONTAIN_PLACE_REFUSAL_FMT, v->refused_key, v->refused_place, v->refused_why);
+ plan->child.refusal = plan->refusal;
+}
+
 /**
  * contain_plan_wrap - Have the child run inside its sandbox.
  * @plan: the plan being made; @p: the profile; @sys: what the system gives;
@@ -6364,6 +6784,12 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   return -1;
  if (contain_view_make(&v, p, sys, spec) == 0 && contain_view_show_programs(&v, plan->prog, contain_env_value(plan->vec, "PATH")) == 0 &&
      contain_view_show_user_command(&v, p, spec) == 0) {
+  if (v.refused_why) {
+   contain_plan_refuse_place(plan, &v);      /* a folder the user listed that the gate refuses: no start, and the words say why */
+   wpe_contain_view_free(&v);
+   free(program);
+   return 0;
+  }
   plan->wrap = wpe_contain_ns_argv(&v, program);
   plan->wrapper = strdup(contain_wrapper_program(&v, sys));
   rc = (plan->wrap && plan->wrapper) ? 0 : -1;
@@ -8432,6 +8858,29 @@ WpeContainNotMade wpe_contain_start_not_made(void)
  return contain_not_made;
 }
 
+/* The words of the plan's refusal for the last start that was refused by one, "" for none. */
+static char contain_not_made_words[WPE_CONTAIN_NOTE_MAX];
+
+/** wpe_contain_start_refusal - See we_contain.h. */
+int wpe_contain_start_refusal(char *buf, size_t n)
+{
+ if (!contain_not_made_words[0])
+  return 0;
+ snprintf(buf, n, "%s", contain_not_made_words);
+ return 1;
+}
+
+/**
+ * contain_not_made_words_keep - Remember the sentence a refused start carried, for the caller that says why.
+ * @plan: the plan of the start, or NULL; @rc: what the start returned.
+ */
+static void contain_not_made_words_keep(const WpeContainPlan *plan, int rc)
+{
+ contain_not_made_words[0] = '\0';
+ if (rc != 0 && plan && plan->child.refusal)
+  snprintf(contain_not_made_words, sizeof contain_not_made_words, "%s", plan->child.refusal);
+}
+
 /**
  * contain_start_refused - The start did not start: what it was given is forgotten.
  * @kind: the reason, recorded for wpe_contain_start_not_made so no refusal is made without naming one;
@@ -8541,6 +8990,7 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
   contain_run_drop(run);       /* it did not start: nothing to look at */
  }
  contain_not_made = contain_not_made_of_plan(p ? &plan : NULL, rc);   /* before the plan is freed; set after the replay's own starts, which set it too */
+ contain_not_made_words_keep(p ? &plan : NULL, rc);
  if (p)
   wpe_contain_plan_free(&plan);
  spec->contain = NULL;

@@ -13943,9 +13943,77 @@ static int e_ai_opt_pick_provider(FENSTER *f)
 #define AI_OPT_HOSTS_MAX 511
 #ifdef WPE_AI_AGENT_HOST
 # define AI_ADV_HOSTS_WSTR 3
+# define AI_ADV_HOST_READ_WSTR  4      /* the folders the host command reads (AIHostRead) */
+# define AI_ADV_HOST_WRITE_WSTR 5      /* and the folders it writes (AIHostWrite) */
+# define AI_ADV_HEIGHT 19
 #else
 # define AI_ADV_HOSTS_WSTR 2
+# define AI_ADV_HEIGHT 15
 #endif
+/**
+ * ai_adv_take_text - The text of one field of the Advanced dialog, leading blanks off.
+ * @o: the dialog; @which: the field's number.  Return: the text, "" for none.
+ */
+static const char *ai_adv_take_text(const W_OPTSTR *o, int which)
+{
+ const char *v = o->wstr[which]->txt;
+
+ while (v && (*v == ' ' || *v == '\t'))
+  v++;
+ return v ? v : "";
+}
+
+#ifdef WPE_AI_AGENT_HOST
+/** ai_adv_initial_text - What a field of the Advanced dialog opens with: the kept text, "" for none (the dialog copies it). */
+static char *ai_adv_initial_text(const char *kept)
+{
+ return (char *)(kept ? kept : "");
+}
+
+/**
+ * ai_adv_add_host_folders - The two fields of the folders the user's hosted command may use.
+ * @o: the dialog.
+ *
+ * What the user gets: Host reads lists folders the command may read, Host writes folders it may read and
+ * change, both beside the workspace; the command starts with an empty home, so this is where a
+ * script or a data folder it needs is named.  Colon separated, as the keys are.
+ */
+static void ai_adv_add_host_folders(W_OPTSTR *o)
+{
+ e_add_wrstr(3, 10, 27, 10, 38, AI_OPT_HOSTS_MAX, -1, AltR, "Host reads (Alt-R):",
+             ai_adv_initial_text(wpe_contain_host_read_file()), NULL, o);     /* wstr[AI_ADV_HOST_READ_WSTR] */
+ e_add_wrstr(3, 12, 27, 12, 38, AI_OPT_HOSTS_MAX, -1, AltT, "Host writes (Alt-T):",
+             ai_adv_initial_text(wpe_contain_host_write_file()), NULL, o);   /* wstr[AI_ADV_HOST_WRITE_WSTR] */
+}
+
+/** ai_adv_apply_host_folders - Keep what the two host-folder fields say. */
+static void ai_adv_apply_host_folders(const W_OPTSTR *o)
+{
+ wpe_contain_host_read_set(ai_adv_take_text(o, AI_ADV_HOST_READ_WSTR));
+ wpe_contain_host_write_set(ai_adv_take_text(o, AI_ADV_HOST_WRITE_WSTR));
+}
+#endif
+
+/**
+ * ai_adv_add_help_lines - The lines under the Advanced dialog's fields that say what each is for.
+ * @o: the dialog.  They follow the last field, so the host build's two extra fields push them down.
+ */
+static void ai_adv_add_help_lines(W_OPTSTR *o)
+{
+#ifdef WPE_AI_AGENT_HOST
+ const int first = 14;
+#else
+ const int first = 10;
+#endif
+
+ e_add_txtstr(3, first, "Fallback: a model retried once when the primary fails a turn.", o);
+ e_add_txtstr(3, first + 1, "Edit hook: a command run on a file after an AI edit (clang-format).", o);
+ e_add_txtstr(3, first + 2, "Allowed hosts: names the engine may reach, port 443 only, no wildcard.", o);
+#ifdef WPE_AI_AGENT_HOST
+ e_add_txtstr(3, first + 3, "Host reads, writes: folders (colon separated) the command may use.", o);
+#endif
+}
+
 static int e_ai_opt_advanced(FENSTER *f)
 {
  W_OPTSTR *o = e_init_opt_kst(f);
@@ -13953,7 +14021,7 @@ static int e_ai_opt_advanced(FENSTER *f)
     the engine draws a line only when it fits inside the frame) and for the
     23-cell field labels to end before their fields start.  Still inside an
     80-column terminal. */
- int ret, w = 72, h = 15;
+ int ret, w = 72, h = AI_ADV_HEIGHT;
  const char *v;
  if (!o) return 0;
  o->xa = (MAXSCOL - w) / 2; if (o->xa < 1) o->xa = 1; o->xe = o->xa + w;
@@ -13970,11 +14038,12 @@ static int e_ai_opt_advanced(FENSTER *f)
 #endif
  e_add_wrstr(3, 8, 27, 8, 38, AI_OPT_HOSTS_MAX, -1, AltL, "Allowed hosts (Alt-L):",
              wpe_contain_egress_hosts_file() ? wpe_contain_egress_hosts_file() : "", NULL, o);   /* wstr[AI_ADV_HOSTS_WSTR] */
- e_add_txtstr(3, 10, "Fallback: a model retried once when the primary fails a turn.", o);
- e_add_txtstr(3, 11, "Edit hook: a command run on a file after an AI edit (clang-format).", o);
- e_add_txtstr(3, 12, "Allowed hosts: names the engine may reach, port 443 only, no wildcard.", o);
- e_add_bttstr(24, 14, 1, AltO, "  Ok  ", NULL, o);
- e_add_bttstr(40, 14, -1, WPE_ESC, "Cancel", NULL, o);
+#ifdef WPE_AI_AGENT_HOST
+ ai_adv_add_host_folders(o);
+#endif
+ ai_adv_add_help_lines(o);
+ e_add_bttstr(24, AI_ADV_HEIGHT - 1, 1, AltO, "  Ok  ", NULL, o);
+ e_add_bttstr(40, AI_ADV_HEIGHT - 1, -1, WPE_ESC, "Cancel", NULL, o);
  ret = e_opt_kst(o);
  if (ret == WPE_ESC) { freeostr(o); return -1; }
  v = o->wstr[0]->txt; while (v && (*v == ' ' || *v == '\t')) v++;
@@ -13987,6 +14056,9 @@ static int e_ai_opt_advanced(FENSTER *f)
 #endif
  v = o->wstr[AI_ADV_HOSTS_WSTR]->txt; while (v && (*v == ' ' || *v == '\t')) v++;
  wpe_contain_egress_hosts_set(v);
+#ifdef WPE_AI_AGENT_HOST
+ ai_adv_apply_host_folders(o);
+#endif
  e_save_opt(f);
  freeostr(o);
  return -1;

@@ -237,6 +237,14 @@ def _engine_home(tmp_path, lines):
     return home
 
 
+def _engine_side_folder(tmp_path):
+    """A folder beside the workspace that the engine may write, listed for it in AIHostWrite (its home
+    is empty, so a side-channel file goes here).  Returns the folder."""
+    side = tmp_path.parent / (tmp_path.name + ".side")
+    side.mkdir()
+    return side
+
+
 # @scenario SC-ai-agent-53b
 def test_host_esc_interrupts_turn_and_session_continues(tmp_path):
     mock = tmp_path / "mock_interrupt.py"
@@ -278,11 +286,13 @@ def test_host_esc_interrupts_turn_and_session_continues(tmp_path):
 def test_host_esc_ignored_ends_session_at_tool_timeout(tmp_path):
     mock = tmp_path / "mock_ignore.py"
     home = _engine_home(tmp_path, ["AIToolTimeout : %d" % TOOL_TIMEOUT_S])
-    ignored = home / "ignored.txt"                                 # in the engine's home, not the workspace
+    side = _engine_side_folder(tmp_path)
+    ignored = side / "ignored.txt"                                 # in a folder the engine may write, not the workspace
     mock.write_text(MOCK_IGNORE % {"record": str(ignored)})
     trace = tmp_path / "h.trace"
     env = _host_env(mock, trace)
     env["HOME"] = str(home)
+    env["XWPE_AI_HOST_WRITE"] = str(side)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env, filename="t.c") as s:
         s._drain(0.5)
@@ -343,11 +353,13 @@ MOCK_ASK_AFTER_INTERRUPT = textwrap.dedent('''\
 def test_host_deadline_under_permission_modal_waits_for_the_answer(tmp_path):
     mock = tmp_path / "mock_modal.py"
     home = _engine_home(tmp_path, ["AIToolTimeout : %d" % TOOL_TIMEOUT_S])
-    record = home / "modal.txt"                                    # in the engine's home, not the workspace
+    side = _engine_side_folder(tmp_path)
+    record = side / "modal.txt"                                    # in a folder the engine may write, not the workspace
     mock.write_text(MOCK_ASK_AFTER_INTERRUPT % {"record": str(record)})
     trace = tmp_path / "h.trace"
     env = _host_env(mock, trace)
     env["HOME"] = str(home)
+    env["XWPE_AI_HOST_WRITE"] = str(side)
     env["XWPE_AI_POLICY"] = "edits"
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env, filename="t.c") as s:

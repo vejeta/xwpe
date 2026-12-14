@@ -142,6 +142,8 @@ extern const WpeContainProfile wpe_contain_local_model;   /* an engine that talk
 #define WPE_CONTAIN_ENV_HOST     "XWPE_AI_HOST_ENV"           /* names the host command keeps */
 #define WPE_CONTAIN_ENV_FSIZE    "XWPE_AI_CONTAIN_FSIZE"      /* the file-size limit in bytes (K, M, G) */
 #define WPE_CONTAIN_ENV_READ     "XWPE_AI_CONTAIN_READ"       /* AIContainRead: folders every namespace shows read-only */
+#define WPE_CONTAIN_ENV_HOST_READ  "XWPE_AI_HOST_READ"        /* AIHostRead: folders the host command reads (read-only) */
+#define WPE_CONTAIN_ENV_HOST_WRITE "XWPE_AI_HOST_WRITE"       /* AIHostWrite: folders the host command reads and writes */
 #define WPE_CONTAIN_ENV_EGRESS_HOSTS "XWPE_AI_EGRESS_HOSTS"   /* AIEgressHosts: the hosts the user adds to what an engine may reach */
 /* The test seam of the egress proxy, read from the environment only (never from a config
    file): "<host>=127.0.0.1:<port>" sends that one listed name to a listener of the test's own,
@@ -204,7 +206,10 @@ void wpe_contain_path_allow_set(const char *folders); /* AIContainPathAllow, col
 const char *wpe_contain_path_allow_file(void);
 void wpe_contain_read_set(const char *folders);       /* AIContainRead, colon separated, or NULL */
 const char *wpe_contain_read_file(void);              /* what the file said, for saving */
-/* Why an engine's program was not found when it sits in a workspace folder
+void wpe_contain_host_read_set(const char *folders);  /* AIHostRead, colon separated, or NULL */
+const char *wpe_contain_host_read_file(void);         /* what the file said, for saving */
+void wpe_contain_host_write_set(const char *folders); /* AIHostWrite, colon separated, or NULL */
+const char *wpe_contain_host_write_file(void);        /* what the file said, for saving *//* Why an engine's program was not found when it sits in a workspace folder
    its PATH drops: 1 and the sentence in @buf, else 0. */
 int  wpe_contain_engine_note(const WpeContainProfile *p, const char *name,
                              const char *workspace, char *buf, size_t n);
@@ -432,6 +437,12 @@ typedef struct WpeContainView {
  char home_name[WPE_PATH_SIZE];  /* the home as the process names it, when that is a link to v->home */
  WpeContainList mask_probe;     /* the real paths the masks hide, read once for the place gate */
  int mask_probe_made;
+ WpeContainList aliases;         /* host files: names the command uses for a folder, bound after the places ... */
+ WpeContainList alias_sources;   /* ... to these folders (their real paths), in the same order */
+ WpeContainList alias_modes;     /* ... each "ro", "rw", or "dir" (an empty folder made so a ".." in a name climbs it) */
+ char refused_place[WPE_PATH_SIZE]; /* host command: the first listed folder the place gate refused ("" for none) ... */
+ const char *refused_why;        /* ... the words that say why, and */
+ const char *refused_key;        /* ... the key that listed it */
  WpeContainList links;           /* names recreated as links after the masks ... */
  WpeContainList link_targets;    /* ... to these places, in the same order */
  unsigned uid, gid;              /* the user's own numbers inside (0: not asked for) */
@@ -706,6 +717,11 @@ typedef enum {
 
 /* The reason the last wpe_contain_start did not make its start (NONE when it did). */
 WpeContainNotMade wpe_contain_start_not_made(void);
+
+/* The words the plan's refusal gave the last start that it refused (a folder the gate does not allow, a
+   proxy that did not open): 1 with @buf filled, 0 when that start carried none.  What the pane says
+   when it cannot say more than "could not start". */
+int wpe_contain_start_refusal(char *buf, size_t n);
 
 /* The sentence for a start whose command was not run (the helper could not
    execute it, would not hold it, or never answered): the whole result of that

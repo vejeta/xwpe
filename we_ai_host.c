@@ -411,7 +411,9 @@ static void host_start_failure_text(const char *hostcmd, const char *cwd, char *
  int why = errno;
  char note[WPE_CONTAIN_NOTE_MAX];
 
- if (!(hostcmd && hostcmd[0]) &&
+ if (wpe_contain_start_refusal(note, sizeof note))
+  snprintf(err, errsz, "%s", note);          /* the plan said why in its own words: the folder and the reason */
+ else if (!(hostcmd && hostcmd[0]) &&
      wpe_contain_engine_note(&wpe_contain_host_claude, "claude", cwd, note, sizeof note))
   snprintf(err, errsz, "start: %s", note);
  else
