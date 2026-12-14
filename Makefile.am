@@ -126,6 +126,7 @@ we_SOURCES = \
   we_debpath.c \
   we_debsess.c \
   we_debreq.c \
+  we_debkeys.c \
   we_gdbmi.c \
   WeString.c \
   WeSyntax.c \
@@ -291,6 +292,7 @@ noinst_HEADERS = \
   we_debpath.h \
   we_debsess.h \
   we_debreq.h \
+  we_debkeys.h \
   we_gdbmi.h \
   we_menurows.h \
   we_menus.h \
@@ -482,7 +484,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_synrow test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_nobackref test_rowfind_noescapes test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
+check_PROGRAMS = test_synrow test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_nobackref test_rowfind_noescapes test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -1063,6 +1065,13 @@ test_gdbmi_CFLAGS = $(TEST_CFLAGS)
 test_debreq_SOURCES = tests/test_debreq.c we_debreq.c we_fmt.c
 test_debreq_CFLAGS = $(TEST_CFLAGS)
 
+# Debugger keys unit test: we_debkeys.c only, no editor, always runs.  What
+# every kind of key gets in every state of the session, the queue's order,
+# its bound, what a drop names and what a line put above a kept Go to cursor
+# does to it.
+test_debkeys_SOURCES = tests/test_debkeys.c we_debkeys.c we_fmt.c
+test_debkeys_CFLAGS = $(TEST_CFLAGS)
+
 # Dropdown highlight unit test: we_menurows.c only, no editor, always runs.
 # Wrap at both ends, step over dividers, the open/Home/End rows, the edge
 # menus no editor menu has today -- in microseconds, where the pyte suite
@@ -1232,7 +1241,7 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 # every write to the window stack is counted by the owner.
 TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
-  test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease \
+  test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease \
   test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_nobackref test_rowfind_noescapes test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
@@ -1472,6 +1481,14 @@ TESTS += test_rowread tests/check-brk-bounds.sh
 # debugger command by a number of its own; the caps that are not debugger
 # lines are in tests/debug-command.allow, each with its reason.
 TESTS += tests/check-debug-command.sh
+
+# One writer for each of the debugger's lists: the watch list is written only
+# by e_d_watch_list_*, the breakpoint list only by e_d_brk_list_* and
+# e_d_brk_grow, and the editor's start breakpoint is found by
+# e_d_brk_start_entry, never by a position kept from when it was made.
+# tests/check-debug-busy-keys.sh fails on any other writer; the watch keys
+# that still edit the list in place are in tests/debug-busy-keys.allow.
+TESTS += tests/check-debug-busy-keys.sh
 
 # One owner of a file name in a command to a debugger: e_d_cmd_place
 # (we_debpath.c).  tests/check-debug-place.sh fails when a source that sends to
@@ -2301,6 +2318,9 @@ EXTRA_DIST = \
   tests/test_ai_session.c \
   tests/test_fileop.c \
   tests/check-debug-command.sh \
+  tests/check-debug-busy-keys.sh \
+  tests/debug-busy-keys.allow \
+  tests/test_debugger_busy_keys.py \
   tests/check-debug-place.sh \
   tests/debug-place.allow \
   tests/test_debugger_command_path.py \

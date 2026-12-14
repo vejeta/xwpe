@@ -42,6 +42,7 @@ from wpe_driver import (WpeSession, ALT, WAIT_SCALE, wait_until,
 CTRL_G = "\x07"         # debugger command prefix
 DOWN = "\033OB"
 ALT_X = "\033x"         # quit the editor
+ALT_1 = "\0331"         # window 1, the source
 
 POLL_S = 0.2
 START_TIMEOUT_S = 20    # build + debugger start, before scaling
@@ -913,14 +914,23 @@ def _watch_held_at_a_step(w, tmp_path, backend):
 READ_ONLY_NOTICE = "Watches is read-only"
 
 
+def _waiting_words(waiting):
+    """The part of the waiting line @waiting that stays whole when the kept
+    keys end the line: up to the command's opening quote."""
+    return waiting.split("`")[0] + "`"
+
+
 def _keys_reach_the_editor_while_it_answers(tmp_path, backend):
     with _session(tmp_path, backend, stall=WATCH_ASKED[backend],
                   stall_nth=2) as w:
         _watch_held_at_a_step(w, tmp_path, backend)
         w.key(CTRL_G, "k", delay=0.5)
         waiting = WAITING_FMT % (backend, WATCH_ASKED[backend])
-        assert _status_row_says(w, waiting, STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+        assert _status_row_says(w, _waiting_words(waiting), STEP_TIMEOUT_S), \
+            "the waiting line should be on the status row:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, "kept: Show stack", STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for %s's answer, not ask it:\n%s" \
@@ -971,6 +981,49 @@ def test_xdb_keys_reach_the_editor_while_it_answers(tmp_path):
 
     Limit: the stub proves xwpe's half of the protocol, not a real xdb."""
     _keys_reach_the_editor_while_it_answers(tmp_path, "xdb")
+
+
+def _remove_all_typed_while_it_answers(tmp_path, backend):
+    """A second breakpoint on line 11, the watch held at a step's stop, then
+    Ctrl-G M: the margin is empty at the key and, once the backend answers,
+    the next Run goes on past line 11."""
+    with _session(tmp_path, backend, stall=WATCH_ASKED[backend],
+                  stall_nth=2) as w:
+        _start_session(w, tmp_path, backend)
+        _move_down(w, C_CURSOR_LINE - C_BREAK_LINE)
+        w.key(CTRL_G, "b", delay=0.6)
+        assert C_CURSOR_LINE in (w.breakpoint_lines() or []), _screen(w)
+        _add_watch_keys(w, WATCH_NAME)
+        assert _wait_for(w, lambda: _watch_text_shown(w, WATCH_FILLED_WORDS),
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key(F8, delay=0.3)
+        _stub_holds(w, tmp_path, backend, WATCH_ASKED[backend])
+        w.key(CTRL_G, "m", delay=0.6)
+        assert C_CURSOR_LINE not in (w.breakpoint_lines() or []), \
+            "Remove all was typed and the margin still marks line %d:\n%s" \
+            % (C_CURSOR_LINE, _screen(w))
+        _release(tmp_path, backend)
+        assert _wait_for(w, lambda: _mark_line(w) == C_LATER_LINE,
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=0.6)
+        assert not _wait_for(w, lambda: _mark_line(w) == C_CURSOR_LINE,
+                             NOTHING_MORE_S), \
+            "Remove all was typed and %s stopped on line %d again (it was " \
+            "sent %r):\n%s" % (backend, C_CURSOR_LINE,
+                               _sent(tmp_path, backend), _screen(w))
+
+
+# @scenario SC-debug-49
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_remove_all_typed_while_the_backend_answers_is_applied(tmp_path,
+                                                               backend):
+    """Ctrl-G M typed while sdb, dbx or xdb has not answered a watch at a
+    step's stop is not refused and takes effect (the sdb stand-in's twin of
+    the gdb and pdb rows).
+
+    Limit: the stub proves xwpe's half of the protocol, not a real %s.""" \
+        % backend
+    _remove_all_typed_while_it_answers(tmp_path, backend)
 
 
 ANSWER_ENDS = {
@@ -1150,8 +1203,14 @@ def _keys_typed_during_the_start(tmp_path, backend):
         w.key(F8, delay=0.3)
         w.key(CTRL_G, "k", delay=0.5)
         waiting = WAITING_FMT % (backend, BREAK_ASKED[backend])
-        assert _status_row_says(w, waiting, STEP_TIMEOUT_S), \
-            "Ctrl-G K should be refused with the waiting line:\n%s" \
+        # The kept F8 ends the waiting line, which is one row: the command
+        # is cut to make room, so the row looks for the words before it.
+        assert _status_row_says(w, waiting.split("`")[0] + "`",
+                                STEP_TIMEOUT_S), \
+            "the waiting line should be on the status row:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, "kept: Show stack", STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for %s's answer, not ask it:\n%s" \
@@ -1162,6 +1221,11 @@ def _keys_typed_during_the_start(tmp_path, backend):
             "the F8 typed during the start should step once the start " \
             "stopped (mark on %s); %s was sent %r:\n%s" \
             % (_mark_line(w), backend, _sent(tmp_path, backend), _screen(w))
+        assert _wait_for(w, lambda: " Stack " in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "the kept Ctrl-G K should open the Stack window:\n%s" \
+            % _screen(w)
+        w.key(ALT_1, delay=0.4)
         w._drain(NOTHING_MORE_S)
         assert _mark_line(w) == C_LATER_LINE, \
             "only the F8 typed should step (mark on %s):\n%s" \

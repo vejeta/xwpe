@@ -116,7 +116,7 @@ tests/test_compile_and_messages.py WS=3
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1
 tests/test_debugger_ends.py WS=2
-tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=5
+tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=2
 tests/test_debugger_watchdog.py WE=2
 tests/test_file_manager_copy.py WS=22
 tests/test_file_manager_folder.py WS=20
@@ -257,7 +257,6 @@ tests/x11/test_write_owner.py WS=1
 # the owner's waits; what is left is counted here.
 tests/test_ai_host_nudge.py WT=1
 tests/test_ai_scroll.py WT=1
-tests/test_debugger_integration.py WT=1
 tests/test_go_dap.py WT=2
 tests/test_run_kind.py WT=1
 # Rule WU, measured on the tree.  Each site calls an owner wait that returns
@@ -332,5 +331,4 @@ tests/wayland/test_display_lost.py WU=1
 tests/x11/test_debugger_ends.py WU=1
 tests/x11/test_display_lost.py WU=1
 tests/x11/test_font_query.py WU=1
-# Rule WL, measured on the tree: 1 loop in 1 file.
-tests/test_debugger_integration.py WL=1
+# Rule WL, measured on the tree: no loop left.

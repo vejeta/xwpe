@@ -5,7 +5,7 @@ tests/stubs/gdb stands in front of the real gdb and holds back its `where`
 until the test writes to its release pipe, so the editor waits for gdb's
 answer at the first stop exactly as long as the test needs.  Meanwhile the
 display's own event loop must hand every key to the editor: Ctrl-G K is
-refused instead of being read behind the editor's back, typed text goes
+kept instead of being read behind the editor's back, typed text goes
 into the file and File > Save writes it, all before gdb has answered.  The
 terminal rows of the same scenario are in tests/test_debugger_integration.py.
 
@@ -17,9 +17,10 @@ import shutil
 import sys
 
 import pytest
+import gui_owner
 from host_tools import needs
 
-from conftest import wait_for
+from conftest import changed_pixels, wait_for
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUBS_DIR = os.path.join(HERE, "..", "stubs")
@@ -121,6 +122,118 @@ def test_gdb_keys_reach_the_editor_while_it_answers(xwpe):
           STOP_TIMEOUT_S)
 
 
+TOGGLE_LINE = 6               # return g;
+# The margin of TOGGLE_LINE in the source window, at the fixture's pinned
+# font size, one line below BREAK_LINE_Y.  The waiting line and the cursor
+# change pixels elsewhere while gdb is held; only the mark changes these.
+MARGIN_BOX = (0, BREAK_LINE_Y + 5, 40, BREAK_LINE_Y + 40)
+MARK_MIN_PIXELS = 20
+
+
+def _margin_of_the_toggled_line(img):
+    """The part of @img where TOGGLE_LINE's breakpoint mark is drawn."""
+    return img.crop(MARGIN_BOX)
+BREAK_SET_SENT = "CMD b t.c:%d\n" % TOGGLE_LINE
+
+
+def _release_gdb(home):
+    with open(os.path.join(home, STUB_RELEASE), "w") as fh:
+        fh.write("go\n")
+
+
+def _deletes_sent(home):
+    """The breakpoint deletions gdb was sent, from the stand-in's log."""
+    return [row for row in _stub_log(home).splitlines()
+            if row.startswith("CMD d ") or row.startswith("CMD delete")]
+
+
+def _stop_held_on_where(xwpe, home):
+    """A breakpoint on BREAK_LINE, Run, and the source on top while the
+    stand-in holds gdb's `where`: the editor is waiting for gdb's answer."""
+    _go_to_line(xwpe, BREAK_LINE)
+    xwpe.key("ctrl+g", "b", delay=0.6)
+    xwpe.key("ctrl+g", "r", delay=1.0)
+    _wait(lambda: "STALL where" in _stub_log(home),
+          "the editor to ask gdb `where` at the stop", HOLD_TIMEOUT_S,
+          state_fn=lambda: _stub_log(home))
+    xwpe.click(BREAK_LINE_X, BREAK_LINE_Y, delay=0.6)
+
+
+# @scenario SC-debug-49
+@needs("gdb", "gcc")
+@pytest.mark.parametrize("xwpe", [STUB_ENV], indirect=True)
+def test_gdb_toggle_typed_while_it_answers_marks_its_line_at_the_key(xwpe):
+    """Ctrl-G B typed while gdb has not answered marks its line at the key,
+    not once gdb is ready, and gdb is told of it after its answer."""
+    home = os.path.dirname(xwpe.srcfile)
+    _stop_held_on_where(xwpe, home)
+    _go_to_line(xwpe, TOGGLE_LINE)
+    before = xwpe.screenshot()
+    xwpe.key("ctrl+g", "b", delay=0.6)
+    _wait(lambda: changed_pixels(_margin_of_the_toggled_line(before),
+                                 _margin_of_the_toggled_line(
+                                     xwpe.screenshot())) >= MARK_MIN_PIXELS,
+          "the toggled line to be marked while gdb has not answered",
+          STOP_TIMEOUT_S)
+    assert BREAK_SET_SENT not in _stub_log(home), \
+        "gdb is held, it cannot have been told yet:\n%s" % _stub_log(home)
+    _release_gdb(home)
+    _wait(lambda: BREAK_SET_SENT in _stub_log(home),
+          "gdb to be told of the breakpoint once it has answered",
+          STOP_TIMEOUT_S, state_fn=lambda: _stub_log(home))
+
+
+# @scenario SC-debug-49
+@needs("gdb", "gcc")
+@pytest.mark.parametrize("xwpe", [STUB_ENV], indirect=True)
+def test_gdb_remove_all_typed_while_it_answers_is_told_after_the_answer(xwpe):
+    """Ctrl-G M typed while gdb has not answered is not refused: once gdb
+    answers it is told to delete the breakpoint, so the next Run goes on
+    past the line."""
+    home = os.path.dirname(xwpe.srcfile)
+    _stop_held_on_where(xwpe, home)
+    xwpe.key("ctrl+g", "m", delay=0.6)
+    assert not _deletes_sent(home), \
+        "gdb is held, it cannot have been told yet:\n%s" % _stub_log(home)
+    _release_gdb(home)
+    _wait(lambda: _deletes_sent(home),
+          "gdb to be told to delete the breakpoint once it has answered",
+          STOP_TIMEOUT_S, state_fn=lambda: _stub_log(home))
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "the stop to be drawn as the green bar once gdb answers",
+          STOP_TIMEOUT_S)
+
+
+NOT_APPLIED = "not applied: Step over, Step over"
+
+
+# @scenario SC-debug-49
+@needs("gdb", "gcc")
+@pytest.mark.parametrize(
+    "xwpe", [dict(STUB_ENV, XWPE_TEST_UI_TRACE=True)], indirect=True)
+def test_gdb_esc_names_the_kept_steps_it_drops(xwpe):
+    """Step, Step typed while gdb has not answered, then Esc gives the wait
+    up: the editor says which two keys were not applied, and the next Step
+    typed after the answer steps once, not three times."""
+    home = os.path.dirname(xwpe.srcfile)
+    _stop_held_on_where(xwpe, home)
+    xwpe.key("F8", delay=0.4)
+    xwpe.key("F8", delay=0.4)
+    xwpe.key("Escape", delay=0.6)
+    _wait(lambda: NOT_APPLIED in gui_owner.trace_text(xwpe.ui_trace),
+          "the editor to name the two Steps Esc dropped", STOP_TIMEOUT_S,
+          state_fn=lambda: gui_owner.trace_text(xwpe.ui_trace))
+    _release_gdb(home)
+    xwpe.key("F8", delay=0.6)
+    _wait(lambda: STEP_SENT in _stub_log(home),
+          "the Step typed after the answer to be sent", STOP_TIMEOUT_S,
+          state_fn=lambda: _stub_log(home))
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "the stop of that Step to be drawn", STOP_TIMEOUT_S)
+    assert _stub_log(home).count(STEP_SENT) == 1, \
+        "the dropped Steps ran after all:\n%s" % _stub_log(home)
+
+
 # Four steps in a row: F8 kept during the start has a line to land on.
 STEPS_PROG = (
     "int main(void)\n"
@@ -144,8 +257,8 @@ START_STUB_ENV = dict(STUB_ENV, XWPE_STUB_STALL=SET_UP_FIRST,
 def test_gdb_keys_typed_during_the_start_are_kept_or_refused(xwpe):
     """gdb holds back its answer to the first command of the start.  F8
     typed meanwhile reaches the editor and is kept: once the start has
-    stopped on the breakpoint it steps.  Ctrl-G K is refused, never asked
-    of gdb."""
+    stopped on the breakpoint it steps.  Ctrl-G K is kept too: gdb is not
+    asked for the stack until the start has answered, and then it is."""
     home = os.path.dirname(xwpe.srcfile)
     _go_to_line(xwpe, STEPS_BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
@@ -155,14 +268,84 @@ def test_gdb_keys_typed_during_the_start_are_kept_or_refused(xwpe):
           state_fn=lambda: _stub_log(home))
     xwpe.key("F8", delay=0.6)
     xwpe.key("ctrl+g", "k", delay=0.6)
+    assert STACK_ASKED not in _stub_log(home), \
+        "Ctrl-G K during the start should be kept, not asked:\n%s" \
+        % _stub_log(home)
     with open(os.path.join(home, STUB_RELEASE), "w") as fh:
         fh.write("go\n")
     _wait(lambda: STEP_SENT in _stub_log(home),
           "the F8 typed during the start to step after the first stop",
           STOP_TIMEOUT_S, state_fn=lambda: _stub_log(home))
-    assert STACK_ASKED not in _stub_log(home), \
-        "Ctrl-G K during the start should be refused, not asked:\n%s" \
-        % _stub_log(home)
+    _wait(lambda: STACK_ASKED in _stub_log(home),
+          "the kept Ctrl-G K to ask gdb for the stack once the start "
+          "has answered", STOP_TIMEOUT_S, state_fn=lambda: _stub_log(home))
+
+
+# Two calls deep, so the Stack window lists two frames and Enter on the
+# second one follows it to the caller's line.
+FRAMES_PROG = (
+    "int leaf(int v)\n"
+    "{\n"
+    "  return v * v;\n"
+    "}\n"
+    "int main(void)\n"
+    "{\n"
+    "  return leaf(3);\n"
+    "}\n"
+)
+FRAMES_BREAK_LINE = 3                 # return v * v;  in leaf
+FRAMES_STACK_COMMAND = "bt"           # gdb's command for the stack
+FRAMES_SECOND_STACK = "2"             # the first Show stack's passes, held
+FRAMES_TRACE = "ui.trace"
+CURSOR_ROW = "cursor-row "
+HINTS_ROW = "-"                       # the source window is on top again
+FRAMES_STUB_ENV = dict(STUB_ENV, XWPE_STUB_STALL=FRAMES_STACK_COMMAND,
+                       XWPE_STUB_STALL_NTH=FRAMES_SECOND_STACK,
+                       XWPE_TEST_SOURCE=FRAMES_PROG,
+                       XWPE_UI_TRACE=FRAMES_TRACE)
+
+
+def _traced_rows(home):
+    """The texts after "cursor-row " the editor traced, in order."""
+    try:
+        with open(os.path.join(home, FRAMES_TRACE)) as fh:
+            return [line.rstrip("\n")[len(CURSOR_ROW):] for line in fh
+                    if line.startswith(CURSOR_ROW)]
+    except OSError:
+        return []
+
+
+# @scenario SC-debug-49
+@needs("gdb", "gcc")
+@pytest.mark.parametrize("xwpe", [FRAMES_STUB_ENV], indirect=True)
+def test_gdb_enter_on_a_frame_typed_while_it_answers_follows_the_frame(xwpe):
+    """The Stack window lists two frames and gdb holds back its answer to the
+    stack asked again.  Enter on the caller's frame, typed meanwhile, is
+    kept: the Stack window stays on top while gdb is held (the bottom row
+    still names the frame's path) and, once gdb answers, the frame is
+    followed and the source window is on top again."""
+    home = os.path.dirname(xwpe.srcfile)
+    _go_to_line(xwpe, FRAMES_BREAK_LINE)
+    xwpe.key("ctrl+g", "b", delay=0.6)
+    xwpe.key("ctrl+g", "r", delay=1.0)
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "the stop drawn as the green bar", STOP_TIMEOUT_S)
+    xwpe.key("ctrl+g", "k", delay=0.8)
+    xwpe.key("Down", delay=0.6)
+    xwpe.key("ctrl+g", "k", delay=0.6)
+    _wait(lambda: ("STALL " + FRAMES_STACK_COMMAND) in _stub_log(home),
+          "the second Show stack to ask gdb for the stack", HOLD_TIMEOUT_S,
+          state_fn=lambda: _stub_log(home))
+    rows = len(_traced_rows(home))
+    xwpe.key("Return", delay=0.8)
+    assert len(_traced_rows(home)) == rows, \
+        "Enter while gdb answers must not follow the frame yet: %s" \
+        % _traced_rows(home)
+    with open(os.path.join(home, STUB_RELEASE), "w") as fh:
+        fh.write("go\n")
+    _wait(lambda: _traced_rows(home)[-1:] == [HINTS_ROW],
+          "the kept Enter to follow the frame and bring the source window "
+          "on top", STOP_TIMEOUT_S, state_fn=lambda: _traced_rows(home))
 
 
 # pdb: tests/stubs/pdb/python3 stands in front of the real python3 when it
@@ -235,7 +418,7 @@ def test_pdb_keys_reach_the_editor_while_it_answers(xwpe):
           "to type nothing", STOP_TIMEOUT_S,
           state_fn=lambda: "file on disk: %r" % xwpe.saved_text())
     assert PDB_STACK_ASKED not in _pdb_stub_log(home), \
-        "Ctrl-G K while pdb answers should be refused, not asked:\n%s" \
+        "Ctrl-G K while pdb answers should be kept, not asked:\n%s" \
         % _pdb_stub_log(home)
     with open(os.path.join(home, PDB_STUB_RELEASE), "w") as fh:
         fh.write("go\n")
@@ -317,7 +500,7 @@ def test_jdb_keys_reach_the_editor_while_it_answers(xwpe):
           "to type nothing", STOP_TIMEOUT_S,
           state_fn=lambda: "file on disk: %r" % xwpe.saved_text())
     assert JDB_STACK_ASKED not in _jdb_stub_log(home), \
-        "Ctrl-G K while jdb answers should be refused, not asked:\n%s" \
+        "Ctrl-G K while jdb answers should be kept, not asked:\n%s" \
         % _jdb_stub_log(home)
     with open(os.path.join(home, JDB_STUB_RELEASE), "w") as fh:
         fh.write("go\n")
@@ -395,7 +578,7 @@ def test_a68g_keys_reach_the_editor_while_it_answers(xwpe):
           "to type nothing", STOP_TIMEOUT_S,
           state_fn=lambda: "file on disk: %r" % xwpe.saved_text())
     assert A68G_STACK_ASKED not in _a68g_stub_log(home), \
-        "Ctrl-G K while a68g answers should be refused, not asked:\n%s" \
+        "Ctrl-G K while a68g answers should be kept, not asked:\n%s" \
         % _a68g_stub_log(home)
     with open(os.path.join(home, A68G_STUB_RELEASE), "w") as fh:
         fh.write("go\n")
@@ -495,7 +678,7 @@ def test_dbx_keys_reach_the_editor_while_it_answers(dbx_stub, xwpe):
           "to type nothing", STOP_TIMEOUT_S,
           state_fn=lambda: "file on disk: %r" % xwpe.saved_text())
     assert DBX_STACK_ASKED not in _dbx_stub_log(home), \
-        "Ctrl-G K while dbx answers should be refused, not asked:\n%s" \
+        "Ctrl-G K while dbx answers should be kept, not asked:\n%s" \
         % _dbx_stub_log(home)
     with open(os.path.join(home, DBX_STUB_RELEASE), "w") as fh:
         fh.write("go\n")

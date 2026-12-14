@@ -1023,6 +1023,16 @@ def product_env(name, amount):
     return {name: product_duration(name, amount)}
 
 
+def beside_row(folder, suffix):
+    """A path beside a row's workspace folder that only that row owns: the
+    folder's own name plus @suffix, in the folder's parent.
+
+    A row that keeps a trace or a home outside its workspace must not name
+    the parent itself (`../ai.trace`): every row of a run shares that parent,
+    so a row would read the trace the row before it left there."""
+    return os.path.join(os.path.dirname(str(folder)), os.path.basename(str(folder)) + suffix)
+
+
 def product_option_line(name, amount):
     """The xwperc line `<name> : <seconds>` for an option that holds a
     duration (AIToolTimeout, AIAnswerTimeout), stretched by the wait scale
@@ -1055,6 +1065,20 @@ def elapsed_within(start, bound_s, what="the operation"):
         raise OwnerTimeout("%s took %.1f s, over %.1f s (%.1f s at scale %.1f)"
                            % (what, took, limit, bound_s, wait_scale()))
     return took
+
+
+class Stopwatch:
+    """The real seconds since it was made, for a row that must say how long
+    something took (a floor on a wait the editor makes itself, the CPU it
+    used per second).  The clock is the owner's, so the row states the event
+    and reads the time here; the time is real and is not stretched."""
+
+    def __init__(self):
+        self.mark = time.monotonic()
+
+    def took(self):
+        """The seconds gone by since the stopwatch was made."""
+        return time.monotonic() - self.mark
 
 
 class RealDelay:
