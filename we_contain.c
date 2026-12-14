@@ -4422,14 +4422,14 @@ static int contain_name_ask(WpeContainView *v, const char *raw, WpeContainNameHo
 
 /** One spot a walk wants laid: links (spot, target) and empty folders. */
 typedef struct {
- WpeContainList link_spots, link_targets, dir_spots;
+ WpeContainList spots, targets, dir_spots;
 } ContainLaid;
 
 /** contain_laid_free - Free what a walk collected. */
 static void contain_laid_free(ContainLaid *laid)
 {
- wpe_contain_list_free(&laid->link_spots);
- wpe_contain_list_free(&laid->link_targets);
+ wpe_contain_list_free(&laid->spots);
+ wpe_contain_list_free(&laid->targets);
  wpe_contain_list_free(&laid->dir_spots);
 }
 
@@ -4510,7 +4510,7 @@ static int contain_walk_lay_link(ContainWalk *w, const char *spot, ContainLaid *
 
  if (!realpath(spot, real))
   return 1;
- if (contain_list_push(&laid->link_spots, spot) || contain_list_push(&laid->link_targets, real))
+ if (contain_list_push(&laid->spots, spot) || contain_list_push(&laid->targets, real))
   return -1;
  return wpe_path_copy(w->at, sizeof w->at, real) == 0 ? 0 : 1;
 }
@@ -4656,8 +4656,8 @@ static int contain_laid_acceptable(WpeContainView *v, const ContainLaid *laid)
  for (i = 0; i < laid->dir_spots.n; i++)
   if (contain_name_spot_state(v, laid->dir_spots.v[i], NULL) == CONTAIN_SPOT_REFUSED)
    return 0;
- for (i = 0; i < laid->link_spots.n; i++)
-  if (contain_name_spot_state(v, laid->link_spots.v[i], laid->link_targets.v[i]) == CONTAIN_SPOT_REFUSED)
+ for (i = 0; i < laid->spots.n; i++)
+  if (contain_name_spot_state(v, laid->spots.v[i], laid->targets.v[i]) == CONTAIN_SPOT_REFUSED)
    return 0;
  return 1;
 }
@@ -4670,8 +4670,8 @@ static int contain_laid_commit(WpeContainView *v, const ContainLaid *laid)
  for (i = 0; i < laid->dir_spots.n; i++)
   if (contain_name_lay_dir(v, laid->dir_spots.v[i]) < 0)
    return -1;
- for (i = 0; i < laid->link_spots.n; i++)
-  if (contain_name_lay_link(v, laid->link_spots.v[i], laid->link_targets.v[i]) < 0)
+ for (i = 0; i < laid->spots.n; i++)
+  if (contain_name_lay_link(v, laid->spots.v[i], laid->targets.v[i]) < 0)
    return -1;
  return 0;
 }

@@ -8,8 +8,8 @@ we_ai_ws.c|define|WS_ATTRIBUTES_FILE|the attributes file a run may change (D175)
 we_gitscan.c|define|GS_DOTGIT|the enumerator's own name for a git entry
 we_ai_ckrec.c|function|ck_listed_is_hidden|the folder "." for a path with no slash
 we_contain.c|walker|contain_mask_claude|the tool's own configuration folder, to hide credentials from a command
-we_contain.c|walker|contain_mask_probe_make|the tool's own configuration folder, to make a private probe copy
-we_contain.c|walker|contain_path_folder_add|one listed folder, to add its entries to a contained view
+we_contain.c|walker|contain_mask_probe_home|the tool's own configuration folder, to make a private probe copy
+we_contain.c|walker|contain_path_links_add|one listed folder, to add its entries to a contained view
 we_contain.c|walker|contain_git_deny_unknown|the editor's private git folder, to deny names not explicitly allowed
 we_contain.c|walker|contain_hook_make|the hook's private copy, to prepare its files
 we_contain.c|walker|contain_additive_dir|a folder of the workspace with a place to protect below it, to give each of its other entries to the helper by identity: it hides nothing and lists no name to a user

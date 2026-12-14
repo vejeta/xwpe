@@ -173,6 +173,61 @@ scan_bind_sites() {
         print $0
     }'
 }
+# Rule 13b (over the text with its literals kept): a bind has one name.  Every contain_vec_add3 of
+# a bind option has the same text as its third and fourth argument (the null device and a link are
+# the two other shapes), and no bind option is added alone or with one argument, so a folder can
+# never be bound at a second name and then escape the masks.
+scan_bind_names() {
+  awk -F: '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
+    line ~ /^(static|int|void)[^;]*\(/ { next }
+    line ~ /contain_vec_add3[[:space:]]*\(/ {
+      s = line; sub(/.*contain_vec_add3[[:space:]]*\(/, "", s)
+      split(s, p, ",")
+      opt = p[2]; x = p[3]; y = p[4]
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", opt); gsub(/^[[:space:]]+|[[:space:]]+$/, "", x)
+      sub(/\).*/, "", y); gsub(/^[[:space:]]+|[[:space:]]+$/, "", y)
+      if (opt == "CONTAIN_BW_SYMLINK" || x == "CONTAIN_NULL_DEVICE") next
+      if (x != y) print $0
+    }
+    line ~ /contain_vec_add2?[[:space:]]*\([^,]*,[[:space:]]*CONTAIN_BW_(BIND|RO)[[:space:]]*[,)]/ { print $0 }'
+}
+# Rule 13c (over the text with its literals kept): the bubblewrap words that bind or lay a name are
+# spelled only in their #define lines, so a call cannot sidestep rule 13 by writing the word out.
+scan_bind_words() {
+  grep -E '"--(bind|ro-bind|symlink|dir)"' | grep -v '#define'
+}
+# Rule 55: the names have one emitter.  A link or an empty folder is added to the vector only by
+# contain_argv_names, and by contain_argv_system for the /var/run link.
+scan_name_emitters() {
+  scan_outside 'CONTAIN_BW_(SYMLINK|DIR)' 'contain_(argv_names|argv_system)[(]' | grep -v '#define'
+}
+# Rule 56: the lists of names have one writer each.  Links and empty folders are added only by the
+# two lay helpers, the remembered names only by contain_name_remember, whatever the view is called.
+scan_name_lists_laid() {
+  scan_outside '(contain_list_push|wpe_contain_list_add)[[:space:]]*[(][[:space:]]*&[A-Za-z_][A-Za-z0-9_]*(->|[.])(links|link_targets|name_dirs)[[:space:]]*,|(->|[.])(links|link_targets|name_dirs)[.](n|v|cap)[[:space:]]*([+][+]|--|[+]=|=[^=])' \
+    'contain_name_(lay_link|lay_dir)[(]'
+}
+scan_name_lists_asked() {
+  scan_outside '(contain_list_push|wpe_contain_list_add)[[:space:]]*[(][[:space:]]*&[A-Za-z_][A-Za-z0-9_]*(->|[.])(names|name_reals)[[:space:]]*,|(->|[.])(names|name_reals)[.](n|v|cap)[[:space:]]*([+][+]|--|[+]=|=[^=])' \
+    'contain_name_remember[(]'
+}
+# Rule 57 (a shape rule: it cannot see a door that calls the owner and also calls a helper that adds
+# to a place list; the rows of the owner catch that bypass): each function that takes a name from the
+# user or the command calls contain_name_ask and holds no realpath, no place list of its own.
+# contain_links_make is the one door not yet moved (the system view keeps its own names).
+check_name_doors() {
+  for fn in contain_host_grants_from contain_view_show_command_path contain_view_show_path \
+            contain_view_show_toolchains contain_view_show_programs contain_view_workspace_name; do
+    body=$(blank we_contain.c | sed -e 's/^[^:]*:[0-9]*://' |
+           awk -v f="$fn" '$0 ~ "^static int " f "\\(" { on = 1 } on { print } on && /^}/ { exit }')
+    case $body in
+      *contain_name_ask*) ;;
+      *) echo "we_contain.c: $fn does not ask the owner of names (contain_name_ask)"; continue ;;
+    esac
+    printf '%s\n' "$body" | grep -E 'realpath[[:space:]]*\(|&v->(ro|rw|roots)([^A-Za-z0-9_]|$)' |
+      sed -e "s/^/we_contain.c: $fn: /"
+  done
+}
 # scan_outside PATTERN ALLOWED : the lines of a blanked file that match the
 # pattern inside a function whose header does not match ALLOWED.  A function's
 # own header line is never a use of it.  A one-line definition (header and
@@ -652,6 +707,72 @@ blank_keep() {
   done
 }
 
+# selftest_one_scan LABEL FILTER SCAN TEXT WANT : TEXT as a planted we_contain.c, read with FILTER
+# (blank or blank_keep) and SCAN; WANT is "named" or "clean".  Prints a line and fails when wrong.
+selftest_one_scan() {
+  printf '%s\n' "$4" > "$1/c.c"
+  got=$($2 "$1/c.c" | $3)
+  if [ "$5" = named ] && [ -z "$got" ]; then
+    echo "check-contain-sites: the $6 scan does not name a planted offender (blind): $4" >&2
+    return 1
+  fi
+  if [ "$5" = clean ] && [ -n "$got" ]; then
+    echo "check-contain-sites: the $6 scan names a line that is fine: $4" >&2
+    return 1
+  fi
+  return 0
+}
+
+# selftest_name_rules: the canaries of rules 13b, 13c and 55 to 57, the names of the host view.
+selftest_name_rules() {
+  td=$1; nbad=0
+  FN='static int rogue(ContainVec *a)\n{\n%s\n}'
+  while IFS='|' read -r want scan filter text; do
+    selftest_one_scan "$td" "$filter" "$scan" "$(printf "$FN" "$text")" "$want" "$scan" || nbad=1
+  done <<EOF
+named|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_BIND, src, name);
+named|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, "/tmp/x", "/tmp/y");
+named|scan_bind_names|blank_keep| return contain_vec_add(a, CONTAIN_BW_BIND);
+clean|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, "/", "/");
+clean|scan_bind_names|blank_keep| rc = contain_vec_add3(a, b[i].opt, b[i].path, b[i].path);
+clean|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, CONTAIN_NULL_DEVICE, v->mask_files.v[i]);
+clean|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_SYMLINK, target, name);
+named|scan_bind_words|blank_keep| return contain_vec_add3(a, "--bind", src, name);
+named|scan_bind_words|blank_keep| return contain_vec_add3(a, "--symlink", src, name);
+clean|scan_bind_words|blank_keep| #define CONTAIN_BW_BIND     "--bind"
+named|scan_name_emitters|blank| return contain_vec_add3(a, CONTAIN_BW_SYMLINK, x, y);
+named|scan_name_emitters|blank| return contain_vec_add2(a, CONTAIN_BW_DIR, x);
+named|scan_name_lists_laid|blank| return contain_list_push(&v->links, x);
+named|scan_name_lists_laid|blank| return wpe_contain_list_add(&view->name_dirs, x);
+named|scan_name_lists_laid|blank| v->link_targets.n = 0;
+clean|scan_name_lists_laid|blank| wpe_contain_list_free(&v->links);
+named|scan_name_lists_asked|blank| return contain_list_push(&other->name_reals, x);
+EOF
+  # The two emitters and the writers are clean in their own functions.
+  printf 'static int contain_argv_names(ContainVec *a)\n{\n return contain_vec_add3(a, CONTAIN_BW_SYMLINK, x, y);\n}\n' > "$td/c.c"
+  if [ -n "$(blank "$td/c.c" | scan_name_emitters)" ]; then
+    echo "check-contain-sites: the name-emitter scan names contain_argv_names" >&2
+    nbad=1
+  fi
+  printf 'static int contain_name_lay_link(WpeContainView *v)\n{\n return contain_list_push(&v->links, x);\n}\nstatic int contain_name_remember(WpeContainView *v)\n{\n return contain_list_push(&v->names, x);\n}\n' > "$td/c.c"
+  if [ -n "$(blank "$td/c.c" | scan_name_lists_laid)$(blank "$td/c.c" | scan_name_lists_asked)" ]; then
+    echo "check-contain-sites: the name-list scans name the lay helpers or contain_name_remember" >&2
+    nbad=1
+  fi
+  mkdir -p "$td/d"
+  printf 'static int contain_host_grants_from(WpeContainView *v)\n{\n if (realpath(x, y))\n  return contain_name_ask(v, x, 1, 0);\n return 0;\n}\n' > "$td/d/we_contain.c"
+  if [ -z "$(cd "$td/d" && check_name_doors)" ]; then
+    echo "check-contain-sites: the door scan does not see a realpath in a door (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int contain_host_grants_from(WpeContainView *v)\n{\n return wpe_contain_list_add(&v->ro, x);\n}\n' > "$td/d/we_contain.c"
+  if [ -z "$(cd "$td/d" && check_name_doors)" ]; then
+    echo "check-contain-sites: the door scan does not see a door that never asks the owner (blind)" >&2
+    nbad=1
+  fi
+  return $nbad
+}
+
 # selftest_dot_structure: exercise definition-scoped exemptions and the walker list.
 selftest_dot_structure() {
   t=$1
@@ -997,6 +1118,7 @@ EOF
     echo "check-contain-sites: the bind-site scan names the ordered bind" >&2
     bad=1
   fi
+  selftest_name_rules "$T" || bad=1
   mkdir "$T/g"
   printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return 0;\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n return 0;\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return 0;\n}\n' > "$T/g/we_contain.c"
   if [ -z "$(cd "$T/g" && check_derived_gate)" ] || [ -z "$(cd "$T/g" && check_view_checked)" ]; then
@@ -1408,6 +1530,15 @@ report 12 "git's own names spelled in the sandbox's owner (ask we_gitscan.c):" \
   "$(blank_keep we_contain.c | scan_git_names)"
 report 13 "a place bound outside the one ordered, once-only bind:" \
   "$(blank we_contain.c | scan_bind_sites)"
+report "13b" "a bind with two names, or a bind option added alone (a folder is bound once, at its real path):" \
+  "$(blank_keep we_contain.c | scan_bind_names)"
+report "13c" "a bubblewrap word that binds or lays a name written out (use the CONTAIN_BW_ word):" \
+  "$(blank_keep we_contain.c | scan_bind_words)"
+report 55 "a link or an empty folder added to the vector outside contain_argv_names:" \
+  "$(blank we_contain.c | scan_name_emitters)"
+report 56 "a list of names written outside its one writer (contain_name_lay_link, contain_name_lay_dir, contain_name_remember):" \
+  "$({ blank we_contain.c | scan_name_lists_laid; blank we_contain.c | scan_name_lists_asked; })"
+report 57 "a door of the host view's names that does not ask the owner, or reads a place itself:" "$(check_name_doors)"
 report 14 "a derived place shown without the gate:" "$(check_derived_gate)"
 report 15 "the view is not checked after it is made:" "$(check_view_checked)"
 report 16 "the one way to start skips the lease or the watch:" "$(check_start_leases)"
