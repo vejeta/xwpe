@@ -9,7 +9,16 @@
 #include "we_fdloop.h"
 #include "we_fmt.h"
 
-/*   numbers box (numbers input/edit)     */
+/**
+ * e_num_kst - A box with one number field and Ok and Cancel.
+ * @s: the box's name and the field's label; @num: the number shown first;
+ * @type: the range and places of the number; @f: the window it opens over;
+ * @n, @sw: the field's own @nc and Alt key, as e_add_numstr takes them.
+ *
+ * What the user gets: the number he typed when he chose Ok, and -1 when he
+ * cancelled, so a caller that acts only on a number from 0 up changes nothing
+ * on Cancel.
+ */
 int e_num_kst(char *s, int num, const WpeNumberType *type, FENSTER *f, int n, int sw)
 {
  int ret, nz = WpeNumberOfPlaces(type->max);
@@ -38,8 +47,7 @@ int e_num_kst(char *s, int num, const WpeNumberType *type, FENSTER *f, int n, in
    e_add_bttstr(2 * btn_w / 3 - 1, 5, -1, WPE_ESC, "Cancel", NULL, o);
  }
  ret = e_opt_kst(o);
- if (ret != WPE_ESC)
-  num = o->nstr[0]->num;
+ num = (ret != WPE_ESC) ? o->nstr[0]->num : -1;
  freeostr(o);
  return(num);
 }

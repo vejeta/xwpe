@@ -53,6 +53,7 @@ const WpeNumberType WPE_NUM_TYPES[WPE_NUM_KINDS] = {
  { WPE_NUM_NUMUNDO,    "Num. Undo",        "NumUndo",    0,   99,       10, WPE_NUM_REFUSE },
  { WPE_NUM_AUTOINDENT, "Auto Ind. Col.",   "AutoIndent", 0,   99,        3, WPE_NUM_REFUSE },
  { WPE_NUM_LINE,       "Goto Line Number", NULL,         0, INT_MAX,     0, WPE_NUM_SATURATE },
+ { WPE_NUM_MARKER,     "Marker Number",    NULL,         0,       9,     0, WPE_NUM_REFUSE },
 };
 
 /**

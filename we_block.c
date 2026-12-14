@@ -2800,6 +2800,33 @@ int e_goto_line(FENSTER *f)
 }
 
 /**
+ * e_marker_set_command - Set marker: ask which marker, 0 to 9, and set it
+ * where the cursor is.
+ * @f: a window.
+ *
+ * What the user gets: the Modern style's Ctrl-K digit by name from the
+ * palette, for a terminal that keeps Ctrl-K or a user who does not know the
+ * chord.  Marker N is then reached with ":mN" in the palette.  Cancel sets
+ * nothing; a window that holds no text says so.
+ */
+int e_marker_set_command(FENSTER *f)
+{
+ int marker;
+
+ f = e_blk_text_window(f, wpe_action_name(WPE_ACT_MARKER_SET));
+ if (f == NULL)
+  return(0);
+ marker = e_num_kst("Set Marker", 0, WPE_NUM(WPE_NUM_MARKER), f, 0, AltM);
+ if (marker >= 0)
+ {
+  e_buffer_marker_set(e_window_text(f), marker);
+  e_schirm(f, 1);
+ }
+ e_cursor(f, 1);
+ return(0);
+}
+
+/**
  * e_find_to_scope_start - Put the cursor where a search over its whole scope
  * begins: the start of the text or of the block going forward, the end of
  * the text or of the block going backward.

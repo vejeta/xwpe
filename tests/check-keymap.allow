@@ -74,6 +74,7 @@ we_block.c:e_blck_read:* 1 dialog field editing
 we_block.c:e_changecase_dialog:* 9 dialog field editing
 we_block.c:e_find:* 17 dialog field editing
 we_block.c:e_goto_line:* 1 dialog field editing
+we_block.c:e_marker_set_command:* 1 dialog field editing
 we_block.c:e_replace:* 19 dialog field editing
 we_block.c:e_replace_each:* 2 dialog field editing
 we_buffer.c:e_buffer_pos_set_col:* 1 dialog field editing

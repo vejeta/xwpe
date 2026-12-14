@@ -581,6 +581,7 @@ int e_find(FENSTER *f);
 int e_replace(FENSTER *f);
 int e_goto_line(FENSTER *f);
 void e_goto_place(FENSTER *f, int line, int col);
+int e_marker_set_command(FENSTER *f);
 int e_changecase_dialog(FENSTER *f);
 int e_blck_to_left(FENSTER *f);
 int e_unindent(FENSTER *f);

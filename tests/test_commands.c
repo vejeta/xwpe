@@ -171,6 +171,14 @@ static int key_token_is_the_tables(const char *token, size_t len, int action, in
 				if (t[i].action == action && (t[i].styles & WPE_STYLE_BIT(style)) &&
 				    t[i].name == NULL && toupper(t[i].code) == toupper((unsigned char)token[pl]))
 					return 1;
+		/* a range of letters or digits after a prefix ("Ctrl-K 0..9") */
+		if (len == pl + 4 && strncmp(token, prefixes[p], pl) == 0 &&
+		    token[pl + 1] == '.' && token[pl + 2] == '.')
+			for (i = 0; i < nb; i++)
+				if (t[i].action == action && (t[i].styles & WPE_STYLE_BIT(style)) &&
+				    t[i].name == NULL && t[i].code == token[pl] &&
+				    t[i].code_last == token[pl + 3])
+					return 1;
 	}
 	return 0;
 }
@@ -282,7 +290,8 @@ static void test_the_palette_only_commands(void)
 		"Edit: Cursor to Top of Window", "Edit: Cursor to Bottom of Window",
 		"Edit: Help File Mark Button", "Edit: Help File Mark Highlight",
 		"Edit: Help File Mark Header", "Edit: Help File Page End",
-		"Edit: Help File Delete Marks", "Edit: Help File Check", "Window: Previous",
+		"Edit: Help File Delete Marks", "Edit: Help File Check", "Edit: Set Marker",
+		"Window: Previous",
 		"Options: Keys: Modern", "Options: Keys: Borland", "Options: Blocks: Selection",
 		"Options: Blocks: Anchor", "Options: Blocks: Wordstar", NULL
 	};
@@ -313,8 +322,11 @@ static void test_the_palette_only_commands(void)
 	if (strcmp(k, "Ctrl-Shift-K") != 0)
 		failstr("Delete Line in Modern", k, "Ctrl-Shift-K");
 	k = key_of("Window: Previous", WPE_STYLE_MODERN, 1);
-	if (strcmp(k, "Ctrl-PgUp") != 0)
-		failstr("Previous window in Modern", k, "Ctrl-PgUp");
+	if (strcmp(k, "Ctrl-PgUp / Ctrl-Shift-Tab") != 0)
+		failstr("Previous window in Modern", k, "Ctrl-PgUp / Ctrl-Shift-Tab");
+	k = key_of("Edit: Set Marker", WPE_STYLE_MODERN, 1);
+	if (strcmp(k, "Ctrl-K 0..9") != 0)
+		failstr("Set Marker in Modern", k, "Ctrl-K 0..9");
 	k = key_of("Options: Keys: Modern", WPE_STYLE_MODERN, 1);
 	if (k[0] != '\0')
 		failstr("a switch has no key", k, "");
