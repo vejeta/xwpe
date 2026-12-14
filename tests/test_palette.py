@@ -571,6 +571,46 @@ def test_colon_m_and_a_digit_jumps_to_the_marker(tmp_path):
 
 
 # @scenario SC-palette-40
+def test_set_marker_is_a_command_by_name_and_asks_which_marker(tmp_path):
+    """'>set marker' names the command, asks for 0 to 9, and marker 3 is then
+    where the cursor was: after Ctrl-Home, ':m3' goes back to the third line.
+    Cancel sets nothing: ':m4' after it leaves the cursor where it is."""
+    with _session(tmp_path, seed="a\nb\nc\nd\n", extra=MODERN) as w:
+        w.key("\x1b[B", "\x1b[B", delay=0.5)
+        w.key(CTRL_P, delay=0.5)
+        w.key(">set marker", delay=0.6)
+        assert _row_with(w, "Edit: Set Marker") is not None, _screen(w)
+        w.key(ENTER, delay=0.8)
+        expect_screen(w, "Set Marker")
+        w.key("\x08" * 3, "3", ENTER, delay=0.6)       # the field holds a number: replace it
+        w.key("\x1b[1;5H", delay=0.5)
+        w.key(CTRL_P, delay=0.5)
+        w.key(":m3", delay=0.5)
+        w.key(ENTER, delay=0.8)
+        w.key("X", delay=0.4)
+        w.save()
+        assert w.text() == "a\nb\nXc\nd\n", w.text()
+
+
+# @scenario SC-palette-40
+def test_cancelling_set_marker_sets_no_marker(tmp_path):
+    with _session(tmp_path, seed="a\nb\nc\nd\n", extra=MODERN) as w:
+        w.key("\x1b[B", "\x1b[B", delay=0.5)
+        w.key(CTRL_P, delay=0.5)
+        w.key(">set marker", delay=0.6)
+        w.key(ENTER, delay=0.8)
+        expect_screen(w, "Set Marker")
+        w.key(ESC, delay=0.6)
+        w.key("\x1b[1;5H", delay=0.5)             # Ctrl-Home: the first line
+        w.key(CTRL_P, delay=0.5)
+        w.key(":m0", delay=0.5)                   # marker 0 was never set
+        w.key(ENTER, delay=0.8)
+        w.key("X", delay=0.4)
+        w.save()
+        assert w.text() == "Xa\nb\nc\nd\n", w.text()
+
+
+# @scenario SC-palette-40
 def test_colon_and_a_number_still_goes_to_a_line(tmp_path):
     with _session(tmp_path, seed="a\nb\nc\n", extra=MODERN) as w:
         w.key(CTRL_P, delay=0.5)

@@ -103,6 +103,23 @@ def test_ctrl_page_up_twice_from_the_third_window_reaches_the_file(xwpe):
     _save_and_wait(xwpe, "Y" + FIRST)
 
 
+# @scenario SC-modern-keymap-17
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_ctrl_shift_tab_walks_the_ring_back_as_ctrl_page_up_does(xwpe):
+    """Two new windows make a ring of three, the file first.  Ctrl-Shift-Tab
+    twice from the third window reaches the file, as Ctrl-PgUp twice does.
+    The display decides a Ctrl chord by the key's place on the keyboard
+    (e_x_chord_code on X11, chord_cp on Wayland) and asks wpe_key_code_tab
+    for Tab with Ctrl and Shift; before it had a code the chord gave no key
+    and the keysym table read the key as Shift-Tab."""
+    xwpe.key("ctrl+n")
+    xwpe.key("ctrl+n")
+    xwpe.key("ctrl+shift+Tab")
+    xwpe.key("ctrl+shift+Tab")
+    xwpe.type("Y")
+    _save_and_wait(xwpe, "Y" + FIRST)
+
+
 # @scenario SC-modern-keymap-16
 @pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
 def test_a_command_only_the_palette_has_duplicates_the_line(xwpe):

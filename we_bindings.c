@@ -79,6 +79,7 @@ static const WpeBinding wpe_bindings[] = {
  KEYF(NEXT_WINDOW, WPE_CTRL_TAB, MO, WPE_CTX_WINDOW, 0, "Ctrl-Tab", "F6 or Alt-N"),
  KEY(NEXT_WINDOW, CBDO, MO, WPE_CTX_WINDOW, 0, "Ctrl-PgDn"),
  KEYF(PREV_WINDOW, CBUP, MO, WPE_CTX_WINDOW, 0, "Ctrl-PgUp", "Ctrl-P, then >previous window"),
+ KEYF(PREV_WINDOW, WPE_CTRL_BTAB, MO, WPE_CTX_WINDOW, 0, "Ctrl-Shift-Tab", "Ctrl-PgUp"),
  KEY(QUIT, STOP, MO, WPE_CTX_WINDOW, 0, "Sun Stop"),
  KEY(QUIT, CtrlQ, MO, WPE_CTX_WINDOW, B | M, "Ctrl-Q"),
  KEY(QUIT, AltX, MO, WPE_CTX_WINDOW, M, "Alt-X"),
@@ -607,6 +608,7 @@ static int wpe_legacy_key(int code)
  case WPE_CTRL_M:        return(CtrlM);
  case WPE_CTRL_LBRACKET: return(WPE_ESC);
  case WPE_CTRL_TAB:      return(WPE_TAB);   /* a legacy terminal sends Tab */
+ case WPE_CTRL_BTAB:     return(WPE_BTAB);  /* and Shift-Tab's sequence for Ctrl-Shift-Tab */
  case WPE_CTRL_BACKSPACE: return(CtrlH);    /* a legacy terminal sends Backspace */
  case WPE_ALT_UP:        return(BUP);       /* the console always paged with them */
  case WPE_ALT_DOWN:      return(BDO);
@@ -705,6 +707,8 @@ static const WpeDelivery wpe_deliveries[] = {
    "documented: find in GNOME Terminal" },
  { WPE_CTRL_TAB, WPE_CTRL_TAB, WPE_DELIVER_PROTOCOL, EMU(WPE_EMU_KONSOLE) | EMU(WPE_EMU_KITTY) | EMU(WPE_EMU_VTE),
    "measured in Konsole: next tab; documented in kitty and GNOME Terminal" },
+ { WPE_CTRL_BTAB, WPE_CTRL_BTAB, WPE_DELIVER_PROTOCOL, EMU(WPE_EMU_KONSOLE) | EMU(WPE_EMU_KITTY) | EMU(WPE_EMU_VTE),
+   "documented: previous tab, as Ctrl-Tab is the next one" },
  { WPE_CTRL_BACKQUOTE, WPE_CTRL_BACKQUOTE, WPE_DELIVER_PROTOCOL, 0,
    "measured: a legacy terminal sends NUL for Ctrl-`, which the editor reads as Ctrl-Space, so only a protocol tells the two apart" },
  { WPE_CTRL_H, WPE_CTRL_H, WPE_DELIVER_PROTOCOL, 0,

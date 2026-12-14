@@ -74,6 +74,7 @@ const WpeKeyRow wpe_key_table[] = {
  { WPE_KEY_BACKSPACE, ALT | SHFT, SABS }, { WPE_KEY_BACKSPACE, CTRL, WPE_CTRL_BACKSPACE },
 
  { WPE_KEY_TAB, NONE, WPE_TAB }, { WPE_KEY_TAB, SHFT, WPE_BTAB },
+ { WPE_KEY_TAB, CTRL | SHFT, WPE_CTRL_BTAB },
 
  { WPE_KEY_HELP, NONE, HELP }, { WPE_KEY_HELP, ALT, AF1 },
  { WPE_KEY_BREAK, NONE, CtrlBrk },
@@ -125,11 +126,30 @@ static int wpe_key_shift_adds_offset(WpeBaseKey base)
         base != WPE_KEY_BREAK);
 }
 
+/**
+ * wpe_tab_chord_mods - The modifiers Tab is read with.
+ * @mods: the modifiers held.
+ *
+ * Alt held with Shift is dropped, whichever way the key arrived: Alt-Shift-Tab
+ * reads as Shift-Tab and Ctrl-Alt-Shift-Tab as Ctrl-Shift-Tab, as the
+ * displays always read them.  Alt-Tab alone is the window manager's and stays
+ * a chord with no key.
+ * Return: the modifiers to look the chord up with.
+ */
+static unsigned wpe_tab_chord_mods(unsigned mods)
+{
+ if ((mods & WPE_MOD_SHIFT) && (mods & WPE_MOD_ALT))
+  return(mods & ~(unsigned)WPE_MOD_ALT);
+ return(mods);
+}
+
 int wpe_key_code(WpeBaseKey base, unsigned mods)
 {
  int code, plain;
 
- code = wpe_key_row_code(base, mods);       /* a chord with a row of its own, all three held too */
+ if (base == WPE_KEY_TAB)
+  mods = wpe_tab_chord_mods(mods);
+ code =wpe_key_row_code(base, mods);       /* a chord with a row of its own, all three held too */
  if (code != 0)
   return(code);
  if (mods & WPE_MOD_CTRL)
@@ -399,8 +419,12 @@ int wpe_key_from_keysym(unsigned long keysym, unsigned *mods, WpeBaseKey *base)
 
  if (keysym == WPE_KSYM_ISO_LEFT_TAB)
  {
-  *base = WPE_KEY_TAB;               /* back-tab, with Ctrl or Alt held too */
-  *mods = WPE_MOD_SHIFT;
+  /* back-tab is Tab with Shift.  X11 and Wayland decide a Ctrl or Alt chord
+     before the keysym (e_x_chord_code, chord_cp), so this line serves the
+     plain Shift-Tab of a keysym alone; what Ctrl and Alt then make of Tab is
+     wpe_key_code_tab's, as for every other delivery. */
+  *base = WPE_KEY_TAB;
+  *mods |= WPE_MOD_SHIFT;
   return(1);
  }
  if (keysym == WPE_KSYM_BREAK || (keysym == WPE_KSYM_PAUSE && (*mods & WPE_MOD_CTRL)))
@@ -909,14 +933,17 @@ static int wpe_key_code_alt(int cp, unsigned mods)
 /**
  * wpe_key_code_tab - Tab with the modifiers held.
  * @mods: the modifiers.
- * Return: Tab, Shift-Tab or Ctrl-Tab; 0 for any other chord.
+ * Return: Tab, Shift-Tab, Ctrl-Tab or Ctrl-Shift-Tab; 0 for any other chord.
  */
 static int wpe_key_code_tab(unsigned mods)
 {
+ mods = wpe_tab_chord_mods(mods);
  if (mods == WPE_MOD_NONE)
   return(WPE_TAB);
  if (mods == WPE_MOD_SHIFT)
   return(WPE_BTAB);
+ if (mods == (WPE_MOD_CTRL | WPE_MOD_SHIFT))
+  return(WPE_CTRL_BTAB);
  if (mods == WPE_MOD_CTRL)
   return(WPE_CTRL_TAB);
  return(0);

@@ -516,8 +516,9 @@ is needed.  @kbd{Alt-Q O} and, in the Modern keys, @kbd{Ctrl-Shift-O} open the
 box here.  A kind of file that defines nothing (a text file, markup) says
 so; a list over 2000 names says @samp{list cut} in the title.
 @item @samp{:} @tab A line number: @key{Enter} goes there.  @samp{:m3} goes to
-marker 3 (set with @kbd{Ctrl-K 3}), which the Modern keys, with no
-@kbd{Ctrl-O} prefix, have no other key for.
+marker 3 (set with @kbd{Ctrl-K 3}, or with @samp{>set marker}, which asks
+for the number 0 to 9 and sets it where the cursor is), which the Modern
+keys, with no @kbd{Ctrl-O} prefix, have no other key for.
 @item @samp{#} @tab The open windows: @key{Enter} brings one to the front.
 @end multitable
 
@@ -601,8 +602,10 @@ leaves a cursor that is not on those lines where it is.
 @item @kbd{Ctrl-PgDn}, @kbd{Ctrl-PgUp} @tab Bring the next window, or the
 previous one, to the front.  The two keys walk the same ring of windows in
 opposite directions, so one undoes the other, as the next and previous editor
-do in VS Code.  (GNOME Terminal and xfce4-terminal keep these keys to switch
-their own tabs: use @kbd{F6} or @kbd{Alt-N}.)
+do in VS Code.  @kbd{Ctrl-Shift-Tab} is the previous window as well, the
+inverse of @kbd{Ctrl-Tab}, where the terminal or display reports it.  (GNOME
+Terminal and xfce4-terminal keep these keys to switch their own tabs: use
+@kbd{F6} or @kbd{Alt-N}.)
 @end multitable
 
 With the Borland keys @kbd{Ctrl-PgUp} and @kbd{Ctrl-PgDn} go to the start and

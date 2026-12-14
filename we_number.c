@@ -44,7 +44,8 @@
    The one table.  The range is what the editor can work with: Tabstops is a
    divisor, Max. Columns sizes every row (maxcol + 2 bytes, so 9999 costs
    1 GB for a 100 000 line file), Max. Changes is added to one, Auto Ind.
-   Col. is a count of blanks, and Go to Line is a row number of an int.
+   Col. is a count of blanks, Go to Line is a row number of an int, and a
+   marker number is one of the E_MARKERS a window keeps.
 */
 const WpeNumberType WPE_NUM_TYPES[WPE_NUM_KINDS] = {
  { WPE_NUM_MAXCOL,     "Max. Columns",     "MaxColumn",  4, 9999, MAXCOLUM, WPE_NUM_REFUSE },
@@ -53,6 +54,7 @@ const WpeNumberType WPE_NUM_TYPES[WPE_NUM_KINDS] = {
  { WPE_NUM_NUMUNDO,    "Num. Undo",        "NumUndo",    0,   99,       10, WPE_NUM_REFUSE },
  { WPE_NUM_AUTOINDENT, "Auto Ind. Col.",   "AutoIndent", 0,   99,        3, WPE_NUM_REFUSE },
  { WPE_NUM_LINE,       "Goto Line Number", NULL,         0, INT_MAX,     0, WPE_NUM_SATURATE },
+ { WPE_NUM_MARKER,     "Marker Number",    NULL,         0, E_MARKERS - 1, 0, WPE_NUM_REFUSE },
 };
 
 /**

@@ -181,4 +181,22 @@ static inline int wpe_key_number(int c)
  return(c);
 }
 
+/**
+ * wpe_key_unshifted - The number a key has without its Shift offset.
+ * @c: what a key reader returned.
+ *
+ * What the user gains: a code that decides what a key does by its plain
+ * form (F1 and Shift-F1, Down and Shift-Down) never takes a typed letter for
+ * a key, however its code point lies against the key numbers.  The one place
+ * that reduces a key by the Shift offset is here.
+ * Return: -1 when @c is not one of the editor's keys, else its number
+ * (WPE_KEY(n) gives n) with WPE_KEY_SHIFT_OFFSET taken off a shifted key.
+ */
+static inline int wpe_key_unshifted(int c)
+{
+ if (!wpe_code_is_key(c))
+  return(-1);
+ return((c - WPE_KEY_BASE) % WPE_KEY_SHIFT_OFFSET);
+}
+
 #endif

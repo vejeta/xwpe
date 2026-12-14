@@ -204,6 +204,10 @@
 #define WPE_ALT_DOWN WPE_KEY(1143)
 #define WPE_CSA_UP WPE_KEY(1144)
 #define WPE_CSA_DOWN WPE_KEY(1145)
+/* Ctrl-Shift-Tab: the previous window, the inverse of Ctrl-Tab.  A legacy
+   terminal sends Shift-Tab's sequence for it, so a key set that binds
+   nothing to it folds it back to Shift-Tab (wpe_binding_fold). */
+#define WPE_CTRL_BTAB WPE_KEY(1146)
 /* The control byte 0x1f, which every terminal sends for Ctrl-/ and Ctrl-_. */
 #define WPE_CTRL_UNDERSCORE 31
 #define WPE_CA_FIRST WPE_KEY(1160)

@@ -25,7 +25,7 @@
 
 typedef enum {
  WPE_NUM_MAXCOL, WPE_NUM_TAB, WPE_NUM_MAXCHG, WPE_NUM_NUMUNDO,
- WPE_NUM_AUTOINDENT, WPE_NUM_LINE, WPE_NUM_KINDS
+ WPE_NUM_AUTOINDENT, WPE_NUM_LINE, WPE_NUM_MARKER, WPE_NUM_KINDS
 } WpeNumberKind;
 
 #define WPE_NUM_REFUSE   0   /* a typed value above max is refused and said */

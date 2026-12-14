@@ -87,6 +87,36 @@ def test_an_uppercase_letter_is_not_held_by_the_x11_editor(xwpe):
     assert ses.last.win.lines[0][1].decode() == UPPERCASE_KEYS
 
 
+# The twin of the terminal row of tests/test_edit_model_lines.py: a trip
+# through a blank row ends on the column the user chose.
+STICKY_SEED = b"    int a = 1;\n\n    return a;\n"
+STICKY_COLUMN = 6
+STICKY_ROW = {"XWPE_KEYS": None, "XWPE_TEST_SOURCE": STICKY_SEED, "XWPE_TEST_FILE": "t.c",
+              "XWPE_TEST_XWPERC": "[General]\nMaxColumn : 300\n",
+              "XWPE_TEST_STATE_DUMP": True}
+
+
+def _cursor_after(ses, *keys):
+    """The cursor (row, column) after the terminal @keys, one press each."""
+    ses.send(list(keys))
+    return ses.last.win.cursor
+
+
+# @scenario SC-edit-model-68
+@pytest.mark.parametrize("xwpe", [STICKY_ROW], indirect=True)
+@pytest.mark.parametrize("down,up", [("\x1b[B", "\x1b[A"), ("\x1b[1;2B", "\x1b[1;2A")])
+def test_up_and_down_through_a_blank_row_come_back_to_the_chosen_column_on_the_display(
+        xwpe, down, up):
+    """Down and Shift-Down over a blank row, then Up and Shift-Up, bring the
+    cursor of the graphical editor back to the column chosen before."""
+    ses = gui_session.GuiEditSession(xwpe, "t.c")
+    assert _cursor_after(ses, *["\x1b[C"] * STICKY_COLUMN) == (0, STICKY_COLUMN)
+    assert _cursor_after(ses, down) == (1, 0)
+    assert _cursor_after(ses, down) == (2, STICKY_COLUMN)
+    assert _cursor_after(ses, up) == (1, 0)
+    assert _cursor_after(ses, up) == (0, STICKY_COLUMN)
+
+
 # @scenario SC-edit-model-58
 @pytest.mark.parametrize("xwpe,row,seed", [(_params(r), r, s) for r, s in CASES],
                          indirect=["xwpe"], ids=CASE_IDS)

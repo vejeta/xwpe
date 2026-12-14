@@ -310,6 +310,7 @@ static const WpeMenuRow wpe_palette_only[] = {
  ONLY(WPE_MENU_EDIT, "Help File Page End", HELP_MARK_END, e_help_page_end_command),
  ONLY(WPE_MENU_EDIT, "Help File Delete Marks", HELP_MARKS_DELETE, e_help_marks_delete_command),
  ONLY(WPE_MENU_EDIT, "Help File Check", HELP_CHECK, e_help_comp),
+ ONLY(WPE_MENU_EDIT, "Set Marker", MARKER_SET, e_marker_set_command),
  ONLY(WPE_MENU_WINDOW, "Previous", PREV_WINDOW, e_ed_prev),
  ONLY_NO_KEY(WPE_MENU_OPTIONS, "Keys: Modern", e_keys_use_modern),
  ONLY_NO_KEY(WPE_MENU_OPTIONS, "Keys: Borland", e_keys_use_borland),

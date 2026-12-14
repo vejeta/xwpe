@@ -74,6 +74,7 @@ we_block.c:e_blck_read:* 1 dialog field editing
 we_block.c:e_changecase_dialog:* 9 dialog field editing
 we_block.c:e_find:* 17 dialog field editing
 we_block.c:e_goto_line:* 1 dialog field editing
+we_block.c:e_marker_set_command:* 1 dialog field editing
 we_block.c:e_replace:* 19 dialog field editing
 we_block.c:e_replace_each:* 2 dialog field editing
 we_buffer.c:e_buffer_pos_set_col:* 1 dialog field editing
@@ -341,13 +342,13 @@ we_edit.c:-:* 54 compose
 we_edit.c:e_key_is_program_text:* 2 compose
 we_edit.c:e_pty_key_bytes:* 5 compose
 we_edit.c:e_pty_sequence_bytes:* 1 compose
-we_keymap.c:-:* 83 compose
+we_keymap.c:-:* 84 compose
 we_keymap.c:wpe_alt_key_code:* 62 compose
 we_keymap.c:wpe_ctrl_alt_code:* 1 compose
 we_keymap.c:wpe_ctrl_letter_code:* 3 compose
 we_keymap.c:wpe_key_code_char:* 2 compose
 we_keymap.c:wpe_key_code_ctrl:* 2 compose
-we_keymap.c:wpe_key_code_tab:* 3 compose
+we_keymap.c:wpe_key_code_tab:* 4 compose
 we_prog.c:e_run_program_key:* 1 compose
 we_prog.c:e_run_serve_key:* 1 compose
 we_prog.c:e_run_text_serve_key:* 1 compose

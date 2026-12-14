@@ -14,7 +14,7 @@ import pytest
 pytest.importorskip("pyte")   # the key tables share the session's key names
 
 from edit_model import covering, gui_session, keymap, lockstep, model  # noqa: E402
-from edit_model import lines  # noqa: E402
+from edit_model import lines, oracle  # noqa: E402
 
 A = model.Action
 H = model.HARD
@@ -371,6 +371,55 @@ def test_each_line_command_is_one_step_and_the_model_agrees_with_the_editor(tmp_
     w.run()
     assert w.steps_run == len(queue) and not w.lost, (w.steps_run, w.lost)
     assert w.disagreements == [], w.disagreements
+
+
+# Two indented rows with a blank one between them: the cursor chosen at
+# column 6 of the first goes through the blank row (column 0) and must come
+# back to column 6, as Up and Down always did.
+STICKY_SEED = "    int a = 1;\n\n    return a;\n"
+STICKY_COLUMN = 6
+
+
+def _after(session, *names):
+    """The cursor (row, column) after the keys of the model actions @names."""
+    for name in names:
+        session.send(keymap.keys_for(keymap.STYLE_CUA, name))
+    return session.last.win.cursor
+
+
+# @scenario SC-edit-model-68
+@pytest.mark.parametrize("down,up", [("down", "up"), ("shift_down", "shift_up")])
+def test_up_and_down_through_a_blank_row_come_back_to_the_column_the_user_chose(tmp_path, down, up):
+    """Down and Shift-Down over a blank row put the cursor on the column
+    chosen before it, and Up and Shift-Up back again: a trip through a short
+    row ends where it started, whatever the key that makes it."""
+    with oracle.EditSession(str(tmp_path), STICKY_SEED, filename="t.c") as s:
+        assert _after(s, *["right"] * STICKY_COLUMN) == (0, STICKY_COLUMN)
+        assert _after(s, down) == (1, 0)
+        assert _after(s, down) == (2, STICKY_COLUMN)
+        assert _after(s, up) == (1, 0)
+        assert _after(s, up) == (0, STICKY_COLUMN)
+
+
+# Letters whose code point is the number of a vertical key (327, 328, 335,
+# 336, and the same plus 512 or 1024 for the Shift forms): typed, each is a
+# letter like any other and sets the column that Down comes back to.
+VERTICAL_NUMBER_LETTERS = ["é", "Ň", "ň", "ŏ", "Ő", "͇", "͈", "͏", "͐",
+                           "Շ"]
+
+
+# @scenario SC-edit-model-68
+@pytest.mark.parametrize("letter", VERTICAL_NUMBER_LETTERS)
+def test_a_typed_letter_sets_the_column_down_comes_back_to(tmp_path, letter):
+    """A letter whose code point equals the number of Up, Down, Page Up or
+    Page Down (or their Shift forms) is text: after it, Down twice over a
+    blank row lands on the column just after the letter, not on column 0."""
+    seed = "abcdefgh\n\nabcdefgh\n"
+    with oracle.EditSession(str(tmp_path), seed, filename="t.c") as s:
+        s.send([letter])
+        s.send(keymap.keys_for(keymap.STYLE_CUA, "down"))
+        s.send(keymap.keys_for(keymap.STYLE_CUA, "down"))
+        assert s.last.win.cursor == (2, 1), s.last.win.cursor
 
 
 ROWS = {r.name: r for r in covering.load()}
