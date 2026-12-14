@@ -1854,8 +1854,19 @@ int wpe_ai_project_max_from_text(const char *text)
  return (int)bytes;
 }
 
+/**
+ * ai_endpoint_now - The user's model server as it is set now (the dialog changes it while the editor runs).
+ *
+ * Handed to the Ollama filter, which relays an engine's requests to that server and nowhere else.
+ */
+static const char *ai_endpoint_now(void)
+{
+ return e_ai_endpoint;
+}
+
 void wpe_ai_config_init(void)
 {
+ wpe_contain_ollama_endpoint_set(ai_endpoint_now);
  ai_config_bake_defaults();
  ai_file_remember_all();
  ai_config_apply_env();

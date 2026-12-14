@@ -1479,6 +1479,41 @@ the refusal of local addresses, and @env{XWPE_AI_EGRESS_TEST_IDLE_MS} and
 @env{XWPE_AI_EGRESS_TEST_SETUP_MS} shorten the proxy's two limits; the
 containment report names each that is set (@samp{egress-seam=@dots{}}).
 
+An engine that talks to a model server on your machine (Ollama, or one that
+speaks its API) has a second kind of endpoint: its one port leads to an
+@dfn{Ollama filter} the editor runs, not to the server.  The filter is a plain
+HTTP proxy on the editor's own loop, with the proxy's limits: a request that
+does not arrive in fifteen seconds is closed, at most six connections are
+served, and a connection may be silent for ten minutes, because a model that is
+loading says nothing.  It relays only @samp{POST /v1/chat/completions},
+@samp{GET /v1/models}, @samp{POST /api/chat}, @samp{POST /api/generate},
+@samp{GET /api/tags} and @samp{POST /api/show} (a query may follow the path) to
+the server named by @code{AIEndpoint}, and only when that server is plain
+@samp{http://} on this machine: @samp{localhost}, a @samp{127.x.x.x} address or
+@samp{[::1]}.  Everything else is answered and never reaches the server.
+@samp{/api/pull}, @samp{/api/push}, @samp{/api/create}, @samp{/api/delete} and
+@samp{/api/copy}, which would let code inside reach the network through the
+server or destroy your models, and every other path get 403; a wrong method
+gets 405; a path written to look like another one (@samp{..}, @samp{%},
+@samp{\}, @samp{;}, @samp{//}), a whole URL, or a @code{Host} that is not the
+filter's own address get 403; a body of no known length gets 411 and a body of
+more than 16 MiB gets 413.  The filter writes its own request to the server,
+with @samp{Connection: close} and exactly the @code{Content-Length} bytes of the
+body, so a second request behind the first never reaches the server, and it
+relays the answer as it arrives, so a streamed chat reply is not held back.  The
+engine is given @env{OPENAI_BASE_URL} for the filter and
+@env{OPENAI_API_KEY}=@samp{local}: it has no secret, and the filter asks for
+none.  Every request is a line in the trace (@samp{ollama-filter allow
+path=/api/chat}, or @samp{ollama-filter refuse path=@dots{} reason=@dots{}}
+with one of @samp{not-allowed}, @samp{method}, @samp{path-trick},
+@samp{absolute-uri}, @samp{host-header}, @samp{length}, @samp{too-large} and
+@samp{endpoint-not-local}).  Only the filter is in this step: the Qwen engine
+that selects it comes with its own profile, and
+@env{XWPE_AI_CONTAIN_TEST_ENDPOINT}=@samp{ollama} (tests only, the environment
+and never a configuration file) gives the @command{claude} backend's profile the
+filter instead of the proxy so that the filter can be tried; the report names it
+when it is set.
+
 @strong{What a sandboxed command still can do, and what the limits cost.}  It
 can use the workspace and what you granted, the network when the web switch is
 on, and a socket inside the workspace.  @code{no_new_privs}

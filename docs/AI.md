@@ -1290,6 +1290,35 @@ project that leads out counts as outside) and judges where a path really lands:
   refusal of local addresses, and `XWPE_AI_EGRESS_TEST_IDLE_MS` and
   `XWPE_AI_EGRESS_TEST_SETUP_MS` shorten the proxy's two limits; the
   containment report names each that is set (`egress-seam=...`).
+  An engine that talks to a model server on your machine (Ollama, or one that
+  speaks its API) has a second kind of endpoint: its one port leads to an
+  **Ollama filter** the editor runs, not to the server. The filter is a plain
+  HTTP proxy on the editor's own loop, with the proxy's limits (a request that
+  does not arrive in fifteen seconds is closed, at most six connections, a
+  connection may be silent for ten minutes because a model that is loading says
+  nothing). It relays only `POST /v1/chat/completions`, `GET /v1/models`, `POST
+  /api/chat`, `POST /api/generate`, `GET /api/tags` and `POST /api/show` to the
+  server named by `AIEndpoint` (a query is allowed after the path), and only
+  when that server is plain `http://` on this machine (`localhost`, a
+  `127.x.x.x` address or `[::1]`). Everything else is answered and never
+  reaches the server: `/api/pull`, `/api/push`, `/api/create`, `/api/delete`
+  and `/api/copy` (which would let code inside reach the network through the
+  server, or destroy your models) and every other path get 403, a wrong method
+  405, a path written to look like another one (`..`, `%`, `\`, `;`, `//`) or
+  a whole URL or a `Host` that is not the filter's own get 403, a body of no
+  known length 411 and a body over 16 MiB 413. The filter writes its own
+  request to the server, with `Connection: close` and exactly the
+  `Content-Length` bytes of the body, so a second request behind the first
+  never reaches it, and answers are relayed as they arrive (a streamed chat
+  reply is not held back). The engine is given `OPENAI_BASE_URL` for the filter
+  and `OPENAI_API_KEY=local`: it has no secret, and the filter asks for none.
+  Every request is a line in the trace (`ollama-filter allow path=/api/chat`, or
+  `ollama-filter refuse path=... reason=<not-allowed|method|path-trick|absolute-uri|host-header|length|too-large|endpoint-not-local>`).
+  Only the filter is in this step: the Qwen engine that selects it comes with
+  its own profile, and `XWPE_AI_CONTAIN_TEST_ENDPOINT=ollama` (tests only, the
+  environment and never a config file) gives the claude backend's profile the
+  filter instead of the proxy so the filter can be tried; the report names it
+  when set.
   The scope judges the paths tools name, not what is inside a command line.
 - **What a sandboxed command still can do, and what the limits cost.** It can
   use the workspace and what you granted, the network when the web switch is

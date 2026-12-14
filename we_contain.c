@@ -193,6 +193,13 @@ const WpeContainProfile wpe_contain_host_command = {
  .name = "host-command", .engine = WPE_CONTAIN_ENGINE_COMMAND, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_ENDPOINT, .signing = WPE_CONTAIN_SIGN_NONE,
  .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+/* An engine that talks to a model server on this machine: no login variable at all (it has no secret), and
+   a network whose one port leads to the Ollama filter, not to the server. */
+const WpeContainProfile wpe_contain_local_model = {
+ .name = "local-model", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_ENDPOINT, .endpoint = WPE_CONTAIN_ENDPOINT_OLLAMA,
+ .signing = WPE_CONTAIN_SIGN_NONE,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 
 /* ---- the lists the environment is built from ------------------------------ */
 
@@ -3943,6 +3950,32 @@ static long contain_seam_marks(void)
 }
 
 /**
+ * contain_endpoint_of - What the forwarded port of a profile's endpoint network leads to.
+ * @p: the profile.  Return: WPE_CONTAIN_ENDPOINT_PROXY or WPE_CONTAIN_ENDPOINT_OLLAMA.
+ *
+ * The profile says; the test seam (WPE_CONTAIN_ENV_ENDPOINT, environment only) says "ollama" for
+ * every endpoint profile, so the filter is tried by the engines that exist today.
+ */
+static int contain_endpoint_of(const WpeContainProfile *p)
+{
+ const char *seam = getenv(WPE_CONTAIN_ENV_ENDPOINT);
+
+ if (p->net != WPE_CONTAIN_NET_ENDPOINT)
+  return p->endpoint;
+ if (seam && strcmp(seam, WPE_CONTAIN_ENDPOINT_NAME_OLLAMA) == 0)
+  return WPE_CONTAIN_ENDPOINT_OLLAMA;
+ return p->endpoint;
+}
+
+/** contain_endpoint_port - The editor's port the sandbox of @p is forwarded to: the proxy's or the filter's. */
+static int contain_endpoint_port(const WpeContainProfile *p)
+{
+ if (contain_endpoint_of(p) == WPE_CONTAIN_ENDPOINT_OLLAMA)
+  return wpe_contain_ollama_port();
+ return wpe_contain_egress_port(p);
+}
+
+/**
  * contain_view_begin - The part of every view that does not depend on what is shown of the files:
  * the wrappers, the network, the helper and the command's standard error.
  * @v: receives the view; @p: the profile; @sys: what the system gives; @spec: the start.
@@ -3956,7 +3989,7 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
  v->net = contain_net_in_force(p, sys);
  pasta = contain_net_uses_pasta(v->net);
  if (v->net == WPE_CONTAIN_NET_ENDPOINT)
-  v->forward_port = wpe_contain_egress_port(p);
+  v->forward_port = contain_endpoint_port(p);
  v->bwrap = sys->bwrap;
  v->pasta = pasta ? sys->pasta_path : NULL;
  v->ip = pasta ? sys->ip_path : NULL;
@@ -4874,6 +4907,66 @@ static long contain_env_ms(const char *name)
  return ms;
 }
 
+/* ---- the Ollama filter: the other endpoint ---- */
+
+static WpeEgress *contain_ollama;          /* the editor's one filter, made at the first local-model start */
+static const char *(*contain_ollama_endpoint)(void);   /* the user's model server now (AIEndpoint), or NULL */
+static int contain_ollama_exit_set;
+
+/** contain_ollama_endpoint_text - The filter's question "which model server?", answered by the editor's setting. */
+static const char *contain_ollama_endpoint_text(void *ud)
+{
+ (void)ud;
+ return contain_ollama_endpoint ? contain_ollama_endpoint() : NULL;
+}
+
+/** contain_ollama_at_exit - The editor's end: close the filter and every connection. */
+static void contain_ollama_at_exit(void)
+{
+ wpe_contain_ollama_stop();
+}
+
+/** wpe_contain_ollama_endpoint_set - See we_contain.h. */
+void wpe_contain_ollama_endpoint_set(const char *(*fn)(void))
+{
+ contain_ollama_endpoint = fn;
+}
+
+/** wpe_contain_ollama_start - See we_contain.h. */
+int wpe_contain_ollama_start(void)
+{
+ WpeOllamaOpts opts;
+
+ if (contain_ollama)
+  return 0;
+ memset(&opts, 0, sizeof opts);
+ opts.endpoint = contain_ollama_endpoint_text;
+ opts.idle_ms = contain_env_ms(WPE_CONTAIN_ENV_EGRESS_IDLE_MS);
+ opts.setup_ms = contain_env_ms(WPE_CONTAIN_ENV_EGRESS_SETUP_MS);
+ opts.trace = contain_egress_trace;
+ contain_ollama = wpe_ollama_filter_start(&opts);
+ if (!contain_ollama)
+  return -1;
+ if (!contain_ollama_exit_set) {
+  contain_ollama_exit_set = 1;
+  atexit(contain_ollama_at_exit);
+ }
+ return 0;
+}
+
+/** wpe_contain_ollama_stop - See we_contain.h. */
+void wpe_contain_ollama_stop(void)
+{
+ wpe_egress_stop(contain_ollama);
+ contain_ollama = NULL;
+}
+
+/** wpe_contain_ollama_port - See we_contain.h. */
+int wpe_contain_ollama_port(void)
+{
+ return wpe_egress_port(contain_ollama);
+}
+
 /** wpe_contain_egress_start - See we_contain.h. */
 int wpe_contain_egress_start(const WpeContainProfile *p)
 {
@@ -5042,6 +5135,57 @@ static int contain_plan_egress(WpeContainPlan *plan, const WpeContainProfile *p)
  if (p->engine == WPE_CONTAIN_ENGINE_CLAUDE && contain_plan_env_quiet(plan) != 0)
   return CONTAIN_EGRESS_MEMORY;
  return CONTAIN_EGRESS_READY;
+}
+
+/* What an engine of the local-model endpoint reads its server's address and key from.  The key is a
+   fixed word: the filter asks for no secret, and a real key of the user's must not be shown to code
+   that cannot use it. */
+#define CONTAIN_OLLAMA_BASE_FMT "OPENAI_BASE_URL=http://127.0.0.1:%d/v1"
+#define CONTAIN_OLLAMA_KEY      "OPENAI_API_KEY=local"
+#define CONTAIN_OLLAMA_BASE_MAX 64
+static const char *const contain_ollama_names[] = { "OPENAI_BASE_URL", "OPENAI_API_KEY", NULL };
+
+/** The sentence for an engine that cannot be started because the editor cannot open its filter. */
+#define CONTAIN_OLLAMA_REFUSAL \
+ "[AI] not started: the editor could not open the local filter the engine reaches its model server through."
+
+/**
+ * contain_plan_ollama - Open the Ollama filter for a start whose network is the local-model endpoint,
+ * and name it in the environment.
+ * @plan: the plan, its environment made.
+ * Return: CONTAIN_EGRESS_READY, _REFUSED when the filter could not be opened, or _MEMORY.
+ *
+ * What the user gets: an engine that reads OPENAI_BASE_URL talks to its local model through the
+ * editor's filter, which passes only the inference requests; a proxy or a key of the user's own is
+ * replaced in the sandbox, where neither is reachable or needed.
+ */
+static int contain_plan_ollama(WpeContainPlan *plan)
+{
+ char entry[CONTAIN_OLLAMA_BASE_MAX];
+
+ if (wpe_contain_ollama_start() != 0) {
+  WPE_FMT_SHOWN(plan->refusal, "%s", CONTAIN_OLLAMA_REFUSAL);
+  plan->child.refusal = plan->refusal;
+  return CONTAIN_EGRESS_REFUSED;
+ }
+ contain_plan_env_drop(plan, contain_proxy_names);
+ contain_plan_env_drop(plan, contain_ollama_names);
+ if (WPE_FMT_WHOLE(entry, CONTAIN_OLLAMA_BASE_FMT, wpe_contain_ollama_port()) != WPE_FMT_OK ||
+     contain_plan_env_add(plan, entry) != 0 || contain_plan_env_add(plan, CONTAIN_OLLAMA_KEY) != 0)
+  return CONTAIN_EGRESS_MEMORY;
+ return CONTAIN_EGRESS_READY;
+}
+
+/**
+ * contain_plan_endpoint - Open what a start whose network is the endpoint reaches, and name it in the environment.
+ * @plan: the plan, its environment made; @p: the profile.
+ * Return: CONTAIN_EGRESS_READY, _REFUSED or _MEMORY.
+ */
+static int contain_plan_endpoint(WpeContainPlan *plan, const WpeContainProfile *p)
+{
+ if (contain_endpoint_of(p) == WPE_CONTAIN_ENDPOINT_OLLAMA)
+  return contain_plan_ollama(plan);
+ return contain_plan_egress(plan, p);
 }
 
 /**
@@ -5376,6 +5520,7 @@ static void contain_collect_egress_seam(WpeContainReport *r)
  contain_seam_add(&text, WPE_CONTAIN_ENV_EGRESS_SEAM);
  contain_seam_add(&text, WPE_CONTAIN_ENV_EGRESS_IDLE_MS);
  contain_seam_add(&text, WPE_CONTAIN_ENV_EGRESS_SETUP_MS);
+ contain_seam_add(&text, WPE_CONTAIN_ENV_ENDPOINT);
  if (wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED)
   r->egress_seam[0] = '\0';
 }
@@ -5530,6 +5675,8 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
   r->privs = "nonewprivs";
 #endif
  r->credentials = (p->engine == WPE_CONTAIN_ENGINE_NONE) ? "reachable(files)" : "inside(env)";
+ if (p->endpoint == WPE_CONTAIN_ENDPOINT_OLLAMA)
+  r->credentials = "none(local model)";
  if (contain_in_namespaces(p, &sys) && p->view == WPE_CONTAIN_VIEW_HOST) {
   contain_report_host_files(p, &sys, r);
  } else if (contain_in_namespaces(p, &sys)) {
@@ -6723,7 +6870,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  plan->child.envp = plan->vec;
  contain_plan_limits(plan);
  if (in_sandbox && contain_net_in_force(p, &sys) == WPE_CONTAIN_NET_ENDPOINT)
-  egress = contain_plan_egress(plan, p);
+  egress = contain_plan_endpoint(plan, p);
  if (egress == CONTAIN_EGRESS_MEMORY) {
   wpe_contain_plan_free(plan);
   errno = ENOMEM;

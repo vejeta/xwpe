@@ -64,7 +64,17 @@ typedef struct {
  size_t len, off;
  int    eof;         /* the source said it has no more */
  int    shut;        /* the destination was told */
+ int    bounded;     /* only @left more bytes are read from the source (a request body) */
+ long long left;
+ int    keep_open;   /* the end of this direction is not sent on: a server that sees the
+                        request side close may take the request for abandoned */
 } EgressDir;
+
+/* What a listener serves. */
+enum {
+ EGRESS_KIND_TUNNEL,   /* the CONNECT proxy */
+ EGRESS_KIND_OLLAMA    /* the filter in front of the user's model server */
+};
 
 /* What the resolver thread and the loop share.  Whoever lets go second frees it. */
 typedef struct {
@@ -104,6 +114,10 @@ struct wpe_egress {
  char         seam_host[256];
  struct sockaddr_in seam_addr;
  int          seam_set;
+ int          kind;                 /* EGRESS_KIND_* */
+ wpe_ollama_endpoint_fn endpoint;   /* the filter's: the model server now */
+ void        *endpoint_ud;
+ long long    body_max;
  long         idle_ms, setup_ms;
  wpe_egress_trace_fn trace;
  void        *trace_ud;
@@ -129,6 +143,13 @@ const char *wpe_egress_reason_name(int reason)
  case WPE_EGRESS_NOT_LISTED:    return "not-listed";
  case WPE_EGRESS_PRIVATE:       return "private-address";
  case WPE_EGRESS_BUSY:          return "busy";
+ case WPE_EGRESS_PATH_TRICK:    return "path-trick";
+ case WPE_EGRESS_ABSOLUTE:      return "absolute-uri";
+ case WPE_EGRESS_HOST_HEADER:   return "host-header";
+ case WPE_EGRESS_NOT_ALLOWED:   return "not-allowed";
+ case WPE_EGRESS_LENGTH:        return "length";
+ case WPE_EGRESS_TOO_LARGE:     return "too-large";
+ case WPE_EGRESS_ENDPOINT:      return "endpoint-not-local";
  default:                       return "unreachable";
  }
 }
@@ -792,23 +813,51 @@ static void egress_trace_add_host(WpeFmtText *text, const char *host)
 }
 
 /**
- * egress_trace - Say one allowed or refused request.
- * @e: the proxy; @c: the request's connection; @reason: WPE_EGRESS_*.
+ * egress_trace_add_path - Add the path of a request to a trace line, safe to show.
+ * @text: the line being built; @path: the path as the client sent it.
  *
- * The host comes from a program that may be hostile, so only the characters a
- * host name has are shown and the rest is cut.
+ * At most EGRESS_HOST_SHOWN characters, each one a character a path of the
+ * filter's six requests has (letters, digits, '/', '.', '-', '_', ':'), or "?".
+ */
+static void egress_trace_add_path(WpeFmtText *text, const char *path)
+{
+ size_t i;
+
+ for (i = 0; path[i] && i < EGRESS_HOST_SHOWN; i++) {
+  unsigned char ch = (unsigned char)path[i];
+
+  wpe_fmt_add(text, "%c", (egress_host_char(ch) || ch == '/') ? (char)ch : '?');
+ }
+}
+
+/**
+ * egress_trace - Say one allowed or refused request.
+ * @e: the proxy or the filter; @c: the request's connection; @reason: WPE_EGRESS_*.
+ *
+ * The host (or, for the filter, the path) comes from a program that may be
+ * hostile, so only the characters a host name or a path has are shown and the
+ * rest is cut.  The proxy says `egress allow host=H port=P`, the filter
+ * `ollama-filter allow path=P`, and both add `reason=R` to a refusal.
  */
 static void egress_trace(struct wpe_egress *e, const EgressConn *c, int reason)
 {
  char line[EGRESS_LINE_MAX];
  WpeFmtText text;
+ int filter = e->kind == EGRESS_KIND_OLLAMA;
 
  if (!e->trace)
   return;
  wpe_fmt_begin_shown(&text, line, sizeof line);
- wpe_fmt_add(&text, reason == WPE_EGRESS_ALLOW ? "egress allow host=" : "egress refuse host=");
- egress_trace_add_host(&text, c->host);
- wpe_fmt_add(&text, " port=%d", c->port);
+ if (filter)
+  wpe_fmt_add(&text, reason == WPE_EGRESS_ALLOW ? "ollama-filter allow path=" : "ollama-filter refuse path=");
+ else
+  wpe_fmt_add(&text, reason == WPE_EGRESS_ALLOW ? "egress allow host=" : "egress refuse host=");
+ if (filter)
+  egress_trace_add_path(&text, c->host);
+ else
+  egress_trace_add_host(&text, c->host);
+ if (!filter)
+  wpe_fmt_add(&text, " port=%d", c->port);
  if (reason != WPE_EGRESS_ALLOW)
   wpe_fmt_add(&text, " reason=%s", wpe_egress_reason_name(reason));
  if (wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED)
@@ -840,6 +889,12 @@ static void egress_answer(const EgressConn *c, int reason)
  } else if (reason == WPE_EGRESS_METHOD) {
   status = 405;
   text = "Method Not Allowed";
+ } else if (reason == WPE_EGRESS_LENGTH) {
+  status = 411;
+  text = "Length Required";
+ } else if (reason == WPE_EGRESS_TOO_LARGE) {
+  status = 413;
+  text = "Payload Too Large";
  } else if (reason == WPE_EGRESS_BUSY) {
   status = 503;
   text = "Service Unavailable";
@@ -1112,15 +1167,18 @@ static struct addrinfo *egress_seam_addrs(const struct wpe_egress *e)
 }
 
 /**
- * egress_free_seam_addrs - Free what egress_seam_addrs made.
+ * egress_free_seam_addrs - Free what egress_seam_addrs or ollama_endpoint_addrs made.
  * @a: the list.  Its records are not the resolver's, so freeaddrinfo is not used.
  */
 static void egress_free_seam_addrs(struct addrinfo *a)
 {
- if (!a)
-  return;
- free(a->ai_addr);
- free(a);
+ while (a) {
+  struct addrinfo *next = a->ai_next;
+
+  free(a->ai_addr);
+  free(a);
+  a = next;
+ }
 }
 
 /**
@@ -1257,15 +1315,27 @@ static int egress_fill(EgressDir *d, int from)
 {
  ssize_t n;
 
+ size_t want = sizeof d->buf;
+
  if (d->eof || d->len > 0)
   return 0;                        /* nothing more until what is held is written */
- n = read(from, d->buf, sizeof d->buf);
+ if (d->bounded && d->left <= 0) {
+  d->eof = 1;                      /* the whole body was read: nothing behind it is */
+  return 0;
+ }
+ if (d->bounded && (long long)want > d->left)
+  want = (size_t)d->left;
+ n = read(from, d->buf, want);
  if (n > 0) {
   d->len = (size_t)n;
   d->off = 0;
+  if (d->bounded)
+   d->left -= n;
   return 1;
  }
  if (n == 0) {
+  if (d->bounded && d->left > 0)
+   return -1;                      /* the client ended before its body did */
   d->eof = 1;
   return 0;
  }
@@ -1322,7 +1392,8 @@ static int egress_pump_dir(EgressConn *c, EgressDir *d, int from, int to)
    break;
  }
  if (d->eof && d->len == 0 && !d->shut) {
-  shutdown(to, SHUT_WR);
+  if (!d->keep_open)
+   shutdown(to, SHUT_WR);
   d->shut = 1;
  }
  return 0;
@@ -1392,11 +1463,14 @@ static void egress_relay_step(EgressConn *c)
  */
 static void egress_tunnel_open(EgressConn *c)
 {
- ssize_t w = send(c->cfd, EGRESS_OK_LINE, sizeof EGRESS_OK_LINE - 1, MSG_NOSIGNAL);
+ ssize_t w;
 
- if (w != (ssize_t)(sizeof EGRESS_OK_LINE - 1)) {
-  egress_conn_close(c);
-  return;
+ if (c->srv->kind == EGRESS_KIND_TUNNEL) {
+  w = send(c->cfd, EGRESS_OK_LINE, sizeof EGRESS_OK_LINE - 1, MSG_NOSIGNAL);
+  if (w != (ssize_t)(sizeof EGRESS_OK_LINE - 1)) {
+   egress_conn_close(c);
+   return;
+  }
  }
  c->state = EGRESS_RELAYING;
  egress_timer_arm(c, c->srv->idle_ms);
@@ -1429,6 +1503,684 @@ static void egress_on_upstream(int fd, void *data)
  egress_relay_step(c);
 }
 
+/* ---- the Ollama filter ------------------------------------------------------------------------- */
+
+#define OLLAMA_SCHEME        "http://"
+#define OLLAMA_LOCALHOST     "localhost"
+#define OLLAMA_PORT_DEFAULT  80
+#define OLLAMA_HOST_MAX      64
+#define OLLAMA_LENGTH_DIGITS 18       /* a Content-Length longer than this does not fit a long long */
+#define OLLAMA_VERSION       "HTTP/1.1"
+#define OLLAMA_HEAD_FMT      "%s %.*s " OLLAMA_VERSION "\r\nHost: %s\r\nConnection: close\r\n"
+
+/** One inference request the filter relays: an exact path, and the one method it takes. */
+struct ollama_route {
+ const char *path;
+ const char *method;
+};
+
+/* The six requests of an engine that talks to a model.  Everything else (pull, push, create,
+   delete, copy, blobs, version, embeddings) is refused by being absent: the list is the only
+   way in, so a request nobody thought of is refused too. */
+static const struct ollama_route ollama_routes[] = {
+ { "/v1/chat/completions", "POST" },
+ { "/v1/models",           "GET"  },
+ { "/api/chat",            "POST" },
+ { "/api/generate",        "POST" },
+ { "/api/tags",            "GET"  },
+ { "/api/show",            "POST" }
+};
+
+/* The request headers the model server is given.  The others (credentials, cookies, a proxy's
+   own, anything that changes how the connection is framed) stay with the filter. */
+static const char *const ollama_forwarded[] = {
+ "content-type", "accept", "accept-encoding", "user-agent", NULL
+};
+
+/** One header line of a request: where its name and its value lie, trimmed. */
+typedef struct {
+ const char *name;  size_t name_len;
+ const char *value; size_t value_len;
+} OllamaHeader;
+
+/** What the headers of a request said that the verdict needs. */
+typedef struct {
+ int       hosts;        /* how many Host headers */
+ int       host_ok;      /* the Host is the filter's own address */
+ int       lengths;      /* how many Content-Length headers */
+ int       length_bad;   /* one of them is not a plain number */
+ long long length;
+ int       framed;       /* a Transfer-Encoding header: the body has no length the filter reads */
+} OllamaHeaders;
+
+/** ollama_token_char - Is @ch a character a header name has (RFC 9110 token)? */
+static int ollama_token_char(unsigned char ch)
+{
+ return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+        (ch && strchr("!#$%&'*+-.^_`|~", ch) != NULL);
+}
+
+/** ollama_head_end - The length of the request line and headers in @n bytes, or 0 while the blank line has not come. */
+static size_t ollama_head_end(const char *buf, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i + 3 < n; i++)
+  if (buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n')
+   return i + 4;
+ return 0;
+}
+
+/**
+ * ollama_target_char - Is @ch allowed in a request target?
+ * Return: 1 for a visible ASCII character that is not '#' (a fragment is never sent).
+ */
+static int ollama_target_char(unsigned char ch)
+{
+ return ch > ' ' && ch < 0x7f && ch != '#';
+}
+
+/**
+ * ollama_read_line - Read the request line: "METHOD target HTTP/1.1".
+ * @buf: the bytes; @head_len: the head's length; @req: receives method and target.
+ * Return: the offset of the first header line, or 0 when the line is not one.
+ */
+static size_t ollama_read_line(const char *buf, size_t head_len, WpeOllamaRequest *req)
+{
+ const char *eol = memchr(buf, '\r', head_len);
+ const char *sp1, *sp2;
+ size_t mlen, i;
+
+ if (!eol || eol + 1 >= buf + head_len || eol[1] != '\n')
+  return 0;                        /* the line ends with CR LF, never a CR alone */
+ sp1 = memchr(buf, ' ', (size_t)(eol - buf));
+ if (!sp1)
+  return 0;
+ sp2 = memchr(sp1 + 1, ' ', (size_t)(eol - sp1 - 1));
+ if (!sp2 || (size_t)(eol - sp2 - 1) != sizeof OLLAMA_VERSION - 1 ||
+     memcmp(sp2 + 1, OLLAMA_VERSION, sizeof OLLAMA_VERSION - 1) != 0)
+  return 0;
+ mlen = (size_t)(sp1 - buf);
+ if (mlen == 0 || mlen >= sizeof req->method || sp2 == sp1 + 1)
+  return 0;
+ for (i = 0; i < mlen; i++)
+  if (!isupper((unsigned char)buf[i]))
+   return 0;
+ for (i = 1; sp1 + i < sp2; i++)
+  if (!ollama_target_char((unsigned char)sp1[i]))
+   return 0;
+ memcpy(req->method, buf, mlen);
+ req->method[mlen] = '\0';
+ req->target_off = (size_t)(sp1 + 1 - buf);
+ req->target_len = (size_t)(sp2 - sp1 - 1);
+ return (size_t)(eol - buf) + 2;
+}
+
+/**
+ * ollama_next_header - Read the next header line of a request head.
+ * @p: where the line starts, moved past it; @end: the end of the header lines; @h: receives it.
+ * Return: 1 for a header, 0 at the end, -1 for a line that is not one: a folded line, a bare
+ * CR or LF, a name that is not a token (a space before the colon is one), or a control character
+ * in the value.  Two readers that differ on any of these read one request as two.
+ */
+static int ollama_next_header(const char **p, const char *end, OllamaHeader *h)
+{
+ const char *line = *p, *colon, *eol = line, *vs, *ve;
+ size_t i;
+
+ if (line >= end)
+  return 0;
+ while (eol < end && !(eol[0] == '\r' && eol[1] == '\n')) {
+  if (*eol == '\n' || *eol == '\r' || *eol == '\0')
+   return -1;
+  eol++;
+ }
+ if (eol >= end)
+  return -1;
+ if (line[0] == ' ' || line[0] == '\t')
+  return -1;
+ colon = memchr(line, ':', (size_t)(eol - line));
+ if (!colon || colon == line)
+  return -1;
+ for (i = 0; line + i < colon; i++)
+  if (!ollama_token_char((unsigned char)line[i]))
+   return -1;
+ vs = colon + 1;
+ ve = eol;
+ while (vs < ve && (*vs == ' ' || *vs == '\t'))
+  vs++;
+ while (ve > vs && (ve[-1] == ' ' || ve[-1] == '\t'))
+  ve--;
+ for (i = 0; vs + i < ve; i++)
+  if (((unsigned char)vs[i] < ' ' && vs[i] != '\t') || vs[i] == 0x7f)
+   return -1;
+ h->name = line;
+ h->name_len = (size_t)(colon - line);
+ h->value = vs;
+ h->value_len = (size_t)(ve - vs);
+ *p = eol + 2;
+ return 1;
+}
+
+/** ollama_name_is - Does the header's name equal @name (lower case), ignoring case? */
+static int ollama_name_is(const OllamaHeader *h, const char *name)
+{
+ return egress_name_eq(h->name, h->name_len, name, strlen(name));
+}
+
+/**
+ * ollama_host_is_ours - Is a Host header value the filter's own address?
+ * @h: the header; @port: the filter's port.
+ *
+ * The only names a program inside the sandbox has for the filter are the loopback ones, with
+ * its port.  Any other Host is a request meant for somebody else (or a name made to point
+ * here), and is refused.
+ */
+static int ollama_host_is_ours(const OllamaHeader *h, int port)
+{
+ char want[OLLAMA_HOST_MAX];
+ static const char *const names[] = { "127.0.0.1", OLLAMA_LOCALHOST, "[::1]", NULL };
+ size_t i;
+
+ for (i = 0; names[i]; i++)
+  if (WPE_FMT_WHOLE(want, "%s:%d", names[i], port) == WPE_FMT_OK &&
+      egress_name_eq(h->value, h->value_len, want, strlen(want)))
+   return 1;
+ return 0;
+}
+
+/**
+ * ollama_read_length - Read a Content-Length value into the headers' record.
+ * @h: the header; @out: the record.
+ */
+static void ollama_read_length(const OllamaHeader *h, OllamaHeaders *out)
+{
+ long long v = 0;
+ size_t i;
+
+ out->lengths++;
+ if (h->value_len == 0 || h->value_len > OLLAMA_LENGTH_DIGITS) {
+  out->length_bad = 1;
+  return;
+ }
+ for (i = 0; i < h->value_len; i++) {
+  if (!isdigit((unsigned char)h->value[i])) {
+   out->length_bad = 1;
+   return;
+  }
+  v = v * 10 + (h->value[i] - '0');
+ }
+ out->length = v;
+}
+
+/**
+ * ollama_read_headers - Read the header lines the verdict depends on.
+ * @buf: the bytes; @from: where the header lines start; @head_len: the head's length;
+ * @port: the filter's port; @out: receives what they said.
+ * Return: 0, or -1 for a head that two readers could read differently (see ollama_next_header,
+ * and a second Content-Length).
+ */
+static int ollama_read_headers(const char *buf, size_t from, size_t head_len, int port, OllamaHeaders *out)
+{
+ const char *p = buf + from, *end = buf + head_len - 2;
+ OllamaHeader h;
+ int rc;
+
+ memset(out, 0, sizeof *out);
+ out->length = -1;
+ while ((rc = ollama_next_header(&p, end, &h)) > 0) {
+  if (ollama_name_is(&h, "host")) {
+   out->hosts++;
+   out->host_ok = ollama_host_is_ours(&h, port);
+  } else if (ollama_name_is(&h, "content-length")) {
+   ollama_read_length(&h, out);
+  } else if (ollama_name_is(&h, "transfer-encoding")) {
+   out->framed = 1;
+  }
+ }
+ return (rc < 0 || out->lengths > 1) ? -1 : 0;
+}
+
+/** ollama_path_tricked - Is a path written to look like another one? */
+static int ollama_path_tricked(const char *path, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i < n; i++) {
+  if (path[i] == '%' || path[i] == '\\' || path[i] == ';')
+   return 1;
+  if (path[i] == '.' && i + 1 < n && path[i + 1] == '.')
+   return 1;
+  if (path[i] == '/' && i + 1 < n && path[i + 1] == '/')
+   return 1;
+ }
+ return 0;
+}
+
+/** ollama_path_len - The length of the path in a target of @n bytes: what comes before its query. */
+static size_t ollama_path_len(const char *target, size_t n)
+{
+ const char *query = memchr(target, '?', n);
+
+ return query ? (size_t)(query - target) : n;
+}
+
+/** ollama_target_is_url - Does a target name a whole URL (http://host/...) rather than a path? */
+static int ollama_target_is_url(const char *t, size_t n)
+{
+ size_t i;
+
+ if (n >= 2 && t[0] == '/' && t[1] == '/')
+  return 1;
+ if (n == 0 || t[0] == '/')
+  return 0;
+ for (i = 0; i + 2 < n; i++)
+  if (t[i] == ':' && t[i + 1] == '/' && t[i + 2] == '/')
+   return 1;
+ return 0;
+}
+
+/**
+ * ollama_route_of - The inference request whose path is @path (@n bytes), or NULL.
+ * The match is the whole path and nothing less: no prefix, no case folding, no trailing slash.
+ */
+static const struct ollama_route *ollama_route_of(const char *path, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i < sizeof ollama_routes / sizeof ollama_routes[0]; i++)
+  if (strlen(ollama_routes[i].path) == n && memcmp(ollama_routes[i].path, path, n) == 0)
+   return &ollama_routes[i];
+ return NULL;
+}
+
+/**
+ * ollama_body_verdict - Is the body of a request one the filter relays?
+ * @req: the request with its method; @hdr: its headers; @body_max: the bound.
+ * Return: WPE_EGRESS_ALLOW, WPE_EGRESS_LENGTH or WPE_EGRESS_TOO_LARGE.
+ *
+ * A body is relayed only when its length is known before it is read, so the filter writes
+ * exactly that many bytes and nothing behind them reaches the server.
+ */
+static int ollama_body_verdict(const WpeOllamaRequest *req, const OllamaHeaders *hdr, long long body_max)
+{
+ int posts = strcmp(req->method, "POST") == 0;
+
+ if (hdr->framed || hdr->length_bad)
+  return WPE_EGRESS_LENGTH;
+ if (posts && hdr->length < 0)
+  return WPE_EGRESS_LENGTH;
+ if (!posts && hdr->length > 0)
+  return WPE_EGRESS_LENGTH;
+ if (hdr->length > body_max)
+  return WPE_EGRESS_TOO_LARGE;
+ return WPE_EGRESS_ALLOW;
+}
+
+/**
+ * ollama_verdict - Decide a parsed request, before anything is connected.
+ * @buf: the bytes; @req: the request line read; @hdr: the headers read; @body_max: the bound.
+ * Return: WPE_EGRESS_ALLOW, or the first reason that fails, in this order: a whole URL, the
+ * Host, a path trick, the path, the method, the body.
+ */
+static int ollama_verdict(const char *buf, const WpeOllamaRequest *req, const OllamaHeaders *hdr,
+                          long long body_max)
+{
+ const char *t = buf + req->target_off;
+ const struct ollama_route *route;
+ size_t path_len;
+
+ if (ollama_target_is_url(t, req->target_len))
+  return WPE_EGRESS_ABSOLUTE;
+ if (t[0] != '/')
+  return WPE_EGRESS_BAD_REQUEST;
+ if (hdr->hosts != 1 || !hdr->host_ok)
+  return WPE_EGRESS_HOST_HEADER;
+ path_len = ollama_path_len(t, req->target_len);
+ if (ollama_path_tricked(t, path_len))
+  return WPE_EGRESS_PATH_TRICK;
+ route = ollama_route_of(t, path_len);
+ if (!route)
+  return WPE_EGRESS_NOT_ALLOWED;
+ if (strcmp(route->method, req->method) != 0)
+  return WPE_EGRESS_METHOD;
+ return ollama_body_verdict(req, hdr, body_max);
+}
+
+/** ollama_note_path - Keep the path of a request (cut when long) for the trace line. */
+static void ollama_note_path(const char *buf, WpeOllamaRequest *req)
+{
+ const char *t = buf + req->target_off;
+ size_t n = ollama_path_len(t, req->target_len);
+
+ if (n >= sizeof req->path)
+  n = sizeof req->path - 1;
+ memcpy(req->path, t, n);
+ req->path[n] = '\0';
+}
+
+/** wpe_ollama_parse - See we_ai_egress.h. */
+int wpe_ollama_parse(const char *buf, size_t n, int listen_port, long long body_max,
+                     WpeOllamaRequest *req)
+{
+ OllamaHeaders hdr;
+ size_t head_len, from;
+
+ memset(req, 0, sizeof *req);
+ req->length = -1;
+ head_len = ollama_head_end(buf, n);
+ if (!head_len)
+  return n >= WPE_EGRESS_REQUEST_MAX ? WPE_EGRESS_PARSE_BAD : WPE_EGRESS_PARSE_MORE;
+ req->head_len = head_len;
+ from = ollama_read_line(buf, head_len, req);
+ if (!from || ollama_read_headers(buf, from, head_len, listen_port, &hdr) != 0)
+  return WPE_EGRESS_PARSE_BAD;
+ req->length = hdr.length;
+ ollama_note_path(buf, req);
+ req->reason = ollama_verdict(buf, req, &hdr, body_max);
+ return WPE_EGRESS_PARSE_DONE;
+}
+
+/* ---- the model server the filter relays to ---- */
+
+/**
+ * ollama_split_authority - Cut the host and port out of the endpoint's "host[:port]".
+ * @a: the authority; @n: its length; @host, @hostsz: receive the host (no brackets); @port: the port.
+ * Return: 0, or -1 when it is not one.
+ */
+static int ollama_split_authority(const char *a, size_t n, char *host, size_t hostsz, int *port)
+{
+ const char *colon, *h = a;
+ size_t hn, pn, i;
+ char num[8];
+
+ if (n && a[0] == '[') {
+  const char *close = memchr(a, ']', n);
+
+  if (!close)
+   return -1;
+  h = a + 1;
+  hn = (size_t)(close - h);
+  colon = (close + 1 < a + n) ? close + 1 : NULL;
+  if (colon && *colon != ':')
+   return -1;
+ } else {
+  colon = memchr(a, ':', n);
+  hn = colon ? (size_t)(colon - a) : n;
+ }
+ if (!hn || hn >= hostsz)
+  return -1;
+ memcpy(host, h, hn);
+ host[hn] = '\0';
+ *port = OLLAMA_PORT_DEFAULT;
+ if (!colon)
+  return 0;
+ pn = (size_t)(a + n - colon - 1);
+ if (!pn || pn >= sizeof num)
+  return -1;
+ memcpy(num, colon + 1, pn);
+ num[pn] = '\0';
+ for (i = 0; i < pn; i++)
+  if (!isdigit((unsigned char)num[i]))
+   return -1;
+ *port = atoi(num);
+ return (*port >= 1 && *port <= 65535) ? 0 : -1;
+}
+
+/** ollama_host_is_local - Is @host this machine: "localhost", a 127.x.x.x address or ::1? */
+static int ollama_host_is_local(const char *host)
+{
+ struct in_addr v4;
+ struct in6_addr v6;
+
+ if (strcasecmp(host, OLLAMA_LOCALHOST) == 0)
+  return 1;
+ if (inet_pton(AF_INET, host, &v4) == 1)
+  return (ntohl(v4.s_addr) >> 24) == 127;
+ if (inet_pton(AF_INET6, host, &v6) == 1)
+  return memcmp(&v6, &in6addr_loopback, sizeof v6) == 0;
+ return 0;
+}
+
+/** wpe_ollama_endpoint_local - See we_ai_egress.h. */
+int wpe_ollama_endpoint_local(const char *url, char *host, size_t hostsz, int *port)
+{
+ const char *auth;
+ size_t n;
+
+ if (!url || strncasecmp(url, OLLAMA_SCHEME, sizeof OLLAMA_SCHEME - 1) != 0)
+  return 0;
+ auth = url + sizeof OLLAMA_SCHEME - 1;
+ n = strcspn(auth, "/?#");
+ if (memchr(auth, '@', n))
+  return 0;
+ if (ollama_split_authority(auth, n, host, hostsz, port) != 0)
+  return 0;
+ return ollama_host_is_local(host);
+}
+
+/**
+ * ollama_addr_node - A one-address list node of the filter's own making.
+ * @family: AF_INET or AF_INET6; @addr: its address (struct in_addr or struct in6_addr); @port: the port.
+ * Return: the node (freed by egress_free_seam_addrs), or NULL out of memory.
+ */
+static struct addrinfo *ollama_addr_node(int family, const void *addr, int port)
+{
+ struct addrinfo *a = calloc(1, sizeof *a);
+ struct sockaddr_in *s4 = NULL;
+ struct sockaddr_in6 *s6 = NULL;
+
+ if (!a)
+  return NULL;
+ a->ai_family = family;
+ a->ai_socktype = SOCK_STREAM;
+ if (family == AF_INET) {
+  s4 = calloc(1, sizeof *s4);
+  if (!s4)
+   goto fail;
+  s4->sin_family = AF_INET;
+  s4->sin_port = htons((unsigned short)port);
+  memcpy(&s4->sin_addr, addr, sizeof s4->sin_addr);
+  a->ai_addr = (struct sockaddr *)s4;
+  a->ai_addrlen = sizeof *s4;
+  return a;
+ }
+ s6 = calloc(1, sizeof *s6);
+ if (!s6)
+  goto fail;
+ s6->sin6_family = AF_INET6;
+ s6->sin6_port = htons((unsigned short)port);
+ memcpy(&s6->sin6_addr, addr, sizeof s6->sin6_addr);
+ a->ai_addr = (struct sockaddr *)s6;
+ a->ai_addrlen = sizeof *s6;
+ return a;
+fail:
+ free(a);
+ return NULL;
+}
+
+/**
+ * ollama_endpoint_addrs - The addresses to try for a local endpoint, with no lookup.
+ * @host: "localhost", a 127.x.x.x address or "::1"; @port: its port.
+ * Return: the list (127.0.0.1 then ::1 for "localhost"), or NULL out of memory.
+ *
+ * Nothing here asks a resolver: a name that is not literally this machine was refused before.
+ */
+static struct addrinfo *ollama_endpoint_addrs(const char *host, int port)
+{
+ struct in_addr v4;
+ struct in6_addr v6;
+ struct addrinfo *first, *second;
+
+ if (strcasecmp(host, OLLAMA_LOCALHOST) == 0) {
+  v4.s_addr = htonl(INADDR_LOOPBACK);
+  first = ollama_addr_node(AF_INET, &v4, port);
+  second = ollama_addr_node(AF_INET6, &in6addr_loopback, port);
+  if (first)
+   first->ai_next = second;
+  else
+   egress_free_seam_addrs(second);
+  return first;
+ }
+ if (inet_pton(AF_INET, host, &v4) == 1)
+  return ollama_addr_node(AF_INET, &v4, port);
+ if (inet_pton(AF_INET6, host, &v6) == 1)
+  return ollama_addr_node(AF_INET6, &v6, port);
+ return NULL;
+}
+
+/**
+ * ollama_endpoint_of - The user's model server now.
+ * @e: the filter.  Return: its address, or the default when none is configured.
+ */
+static const char *ollama_endpoint_of(const struct wpe_egress *e)
+{
+ const char *url = e->endpoint ? e->endpoint(e->endpoint_ud) : NULL;
+
+ return (url && *url) ? url : WPE_OLLAMA_DEFAULT_ENDPOINT;
+}
+
+/* ---- the request the model server is sent ---- */
+
+/**
+ * ollama_add_authority - Add "host:port" of the model server to a text, brackets around an IPv6 host.
+ */
+static void ollama_add_authority(WpeFmtText *text, const char *host, int port)
+{
+ if (strchr(host, ':'))
+  wpe_fmt_add(text, "[%s]:%d", host, port);
+ else
+  wpe_fmt_add(text, "%s:%d", host, port);
+}
+
+/** ollama_is_forwarded - Is this one of the headers the model server is given? */
+static int ollama_is_forwarded(const OllamaHeader *h)
+{
+ size_t i;
+
+ for (i = 0; ollama_forwarded[i]; i++)
+  if (ollama_name_is(h, ollama_forwarded[i]))
+   return 1;
+ return 0;
+}
+
+/**
+ * ollama_stage_head - Build the request the model server is sent, in the buffer of the way up.
+ * @c: the connection; @req: the request read; @host, @port: the model server.
+ * Return: 0, or -1 when it does not fit.
+ *
+ * The request line as the client wrote it, a Host of the model server's own, Connection: close,
+ * the few headers of ollama_forwarded and the Content-Length.  The client's other headers, and
+ * its idea of how the connection goes on, do not reach the server.
+ */
+static int ollama_stage_head(EgressConn *c, const WpeOllamaRequest *req, const char *host, int port)
+{
+ const char *p, *end = c->req + req->head_len - 2;
+ char authority[OLLAMA_HOST_MAX + 8];
+ WpeFmtText auth, text;
+ OllamaHeader h;
+ size_t len;
+
+ wpe_fmt_begin_whole(&auth, authority, sizeof authority);
+ ollama_add_authority(&auth, host, port);
+ if (wpe_fmt_end(&auth, NULL) != WPE_FMT_OK)
+  return -1;
+ wpe_fmt_begin_whole(&text, c->up.buf, sizeof c->up.buf);
+ wpe_fmt_add(&text, OLLAMA_HEAD_FMT, req->method, (int)req->target_len, c->req + req->target_off, authority);
+ p = (const char *)memchr(c->req, '\r', req->head_len) + 2;
+ while (ollama_next_header(&p, end, &h) > 0)
+  if (ollama_is_forwarded(&h))
+   wpe_fmt_add(&text, "%.*s: %.*s\r\n", (int)h.name_len, h.name, (int)h.value_len, h.value);
+ if (req->length >= 0)
+  wpe_fmt_add(&text, "Content-Length: %lld\r\n", req->length);
+ wpe_fmt_add(&text, "\r\n");
+ if (wpe_fmt_end(&text, &len) != WPE_FMT_OK)
+  return -1;
+ c->up.len = len;
+ return 0;
+}
+
+/**
+ * ollama_stage_body - Put the body bytes that came with the head after it, and bound the rest.
+ * @c: the connection, its head staged; @req: the request read.
+ *
+ * The way up then carries exactly the Content-Length bytes; what the client sent beyond them,
+ * here or later, is never read.
+ * Return: 0, or -1 when the bytes do not fit the way up (never cut: the request is refused).
+ */
+static int ollama_stage_body(EgressConn *c, const WpeOllamaRequest *req)
+{
+ size_t have = c->req_len - req->head_len;
+ long long want = req->length > 0 ? req->length : 0;
+ size_t take = (long long)have > want ? (size_t)want : have;
+
+ if (take > sizeof c->up.buf - c->up.len)
+  return -1;
+ memcpy(c->up.buf + c->up.len, c->req + req->head_len, take);
+ c->up.len += take;
+ c->up.bounded = 1;
+ c->up.left = want - (long long)take;
+ c->up.keep_open = 1;
+ return 0;
+}
+
+/**
+ * ollama_begin - A request was read: decide it, then connect to the model server.
+ * @c: the connection; @req: what was read.
+ *
+ * A refused request is answered and traced and goes no further: nothing is connected for it.
+ * An allowed one goes to the user's configured server only when that is plain HTTP on this
+ * machine, whatever the editor's setting says.
+ */
+static void ollama_begin(EgressConn *c, const WpeOllamaRequest *req)
+{
+ char host[OLLAMA_HOST_MAX];
+ struct addrinfo *list;
+ int port;
+
+ WPE_FMT_SHOWN(c->host, "%s", req->path);
+ if (req->reason != WPE_EGRESS_ALLOW) {
+  egress_refuse(c, req->reason);
+  return;
+ }
+ if (!wpe_ollama_endpoint_local(ollama_endpoint_of(c->srv), host, sizeof host, &port)) {
+  egress_refuse(c, WPE_EGRESS_ENDPOINT);
+  return;
+ }
+ list = ollama_endpoint_addrs(host, port);
+ if (!list) {
+  egress_refuse(c, WPE_EGRESS_UNREACHABLE);
+  return;
+ }
+ if (ollama_stage_head(c, req, host, port) != 0 || ollama_stage_body(c, req) != 0) {
+  egress_free_seam_addrs(list);
+  egress_refuse(c, WPE_EGRESS_BAD_REQUEST);
+  return;
+ }
+ egress_trace(c->srv, c, WPE_EGRESS_ALLOW);
+ c->exempt = 1;
+ egress_have_addresses(c, list);
+}
+
+/**
+ * ollama_request_bytes - The filter's client sent more of its request: act when it is whole.
+ * @c: the connection, with the bytes read so far in its request buffer.
+ */
+static void ollama_request_bytes(EgressConn *c)
+{
+ WpeOllamaRequest req;
+ int st = wpe_ollama_parse(c->req, c->req_len, c->srv->port, c->srv->body_max, &req);
+
+ if (st == WPE_EGRESS_PARSE_MORE)
+  return;
+ if (st == WPE_EGRESS_PARSE_BAD) {
+  egress_refuse(c, WPE_EGRESS_BAD_REQUEST);
+  return;
+ }
+ wpe_fd_del(c->cfd);                  /* nothing more is read until the model server answers */
+ ollama_begin(c, &req);
+}
+
 /**
  * egress_read_request - Read more of the client's request and act when it is whole.
  * @c: the connection.
@@ -1446,6 +2198,10 @@ static void egress_read_request(EgressConn *c)
  if (n < 0)
   return;
  c->req_len += (size_t)n;
+ if (c->srv->kind == EGRESS_KIND_OLLAMA) {
+  ollama_request_bytes(c);
+  return;
+ }
  st = wpe_egress_parse(c->req, c->req_len, c->srv->cred, &req, &method_ok);
  if (st == WPE_EGRESS_PARSE_MORE)
   return;
@@ -1631,6 +2387,20 @@ static int egress_listen(struct wpe_egress *e)
  return 0;
 }
 
+/**
+ * egress_open_listener - Open the listener and put it on the editor's loop.
+ * @e: the proxy or the filter.  Return: 0, or -1 with no descriptor left open.
+ */
+static int egress_open_listener(struct wpe_egress *e)
+{
+ if (egress_listen(e) == 0 && wpe_fd_add(e->listen_fd, POLLIN, egress_on_accept, e) == 0)
+  return 0;
+ if (e->listen_fd >= 0)
+  close(e->listen_fd);
+ e->listen_fd = -1;
+ return -1;
+}
+
 /** wpe_egress_start - See we_ai_egress.h. */
 WpeEgress *wpe_egress_start(const WpeEgressOpts *o)
 {
@@ -1654,10 +2424,41 @@ WpeEgress *wpe_egress_start(const WpeEgressOpts *o)
   e->own_list_only = o->own_list_only;
   egress_seam_read(e, o->test_upstream);
  }
- if (egress_credential_make(e->cred) != 0 || egress_listen(e) != 0 ||
-     wpe_fd_add(e->listen_fd, POLLIN, egress_on_accept, e) != 0) {
-  if (e->listen_fd >= 0)
-   close(e->listen_fd);
+ if (egress_credential_make(e->cred) != 0 || egress_open_listener(e) != 0) {
+  free(e);
+  return NULL;
+ }
+ return e;
+}
+
+/**
+ * wpe_ollama_filter_start - See we_ai_egress.h.
+ *
+ * The same listener, connection records, limits and relay as the proxy, serving
+ * EGRESS_KIND_OLLAMA: no credential (the engine has no secret to carry), and a
+ * longer silence allowed, because a model that is loading says nothing for a while.
+ */
+WpeEgress *wpe_ollama_filter_start(const WpeOllamaOpts *o)
+{
+ struct wpe_egress *e = calloc(1, sizeof *e);
+ int i;
+
+ if (!e)
+  return NULL;
+ e->listen_fd = -1;
+ e->kind = EGRESS_KIND_OLLAMA;
+ for (i = 0; i < WPE_EGRESS_CONN_MAX; i++)
+  e->conns[i].cfd = e->conns[i].ufd = e->conns[i].rfd = -1;
+ e->idle_ms = (o && o->idle_ms > 0) ? o->idle_ms : WPE_OLLAMA_IDLE_MS;
+ e->setup_ms = (o && o->setup_ms > 0) ? o->setup_ms : WPE_EGRESS_SETUP_MS;
+ e->body_max = (o && o->body_max > 0) ? o->body_max : WPE_OLLAMA_BODY_MAX;
+ if (o) {
+  e->endpoint = o->endpoint;
+  e->endpoint_ud = o->endpoint_ud;
+  e->trace = o->trace;
+  e->trace_ud = o->trace_ud;
+ }
+ if (egress_open_listener(e) != 0) {
   free(e);
   return NULL;
  }

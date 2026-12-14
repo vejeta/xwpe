@@ -86,7 +86,12 @@ typedef struct WpeContainProfile {
                                     the editor's own GIT_CONFIG_* variables and no override of the hooks
                                     folder, so its answer is the user's git's */
  int git_form;                   /* WPE_CONTAIN_FORM_*: how the editor's own git sees the repository */
+ int endpoint;                   /* WPE_CONTAIN_ENDPOINT_*: what a network of kind ENDPOINT reaches */
 } WpeContainProfile;
+
+/* What the one forwarded port of an ENDPOINT network leads to. */
+#define WPE_CONTAIN_ENDPOINT_PROXY  0   /* the egress proxy: the provider's hosts on 443, with the session's credential */
+#define WPE_CONTAIN_ENDPOINT_OLLAMA 1   /* the Ollama filter: the inference requests of the user's local model server, no secret */
 
 /* The forms of the editor's own git (design 1.11).  In every form but the
    hooks form the work tree is read-only, and no form has a real writable git
@@ -120,6 +125,7 @@ extern const WpeContainProfile wpe_contain_host_claude;   /* the hosted engine, 
 extern const WpeContainProfile wpe_contain_cli_text_web;  /* the `claude -p` backend while the web switch is on: the open network */
 extern const WpeContainProfile wpe_contain_host_claude_web; /* the hosted engine while the web switch is on */
 extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, the user's command */
+extern const WpeContainProfile wpe_contain_local_model;   /* an engine that talks to a model server on this machine: its network reaches only the Ollama filter */
 
 /* The names of the environment variables every profile drops, whatever the
    lists say, are in we_contain.c; the engines keep their own login. */
@@ -147,6 +153,12 @@ extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, 
    is ignored.  The report names them when set. */
 #define WPE_CONTAIN_ENV_EGRESS_IDLE_MS  "XWPE_AI_EGRESS_TEST_IDLE_MS"
 #define WPE_CONTAIN_ENV_EGRESS_SETUP_MS "XWPE_AI_EGRESS_TEST_SETUP_MS"
+/* The test seam that gives the claude backend's profile the local-model endpoint (the Ollama
+   filter instead of the proxy), so the filter is exercised before an engine that selects it
+   exists.  The one value is "ollama"; read from the environment only, and the report names it
+   when set. */
+#define WPE_CONTAIN_ENV_ENDPOINT        "XWPE_AI_CONTAIN_TEST_ENDPOINT"
+#define WPE_CONTAIN_ENDPOINT_NAME_OLLAMA "ollama"
 /* The test seam that makes the system answer with less than it has, read from
    the environment only.  "none": no namespaces (the environment and limits
    only), "no-pasta": no way to open the network, "naive-pid1": the sandbox
@@ -329,6 +341,17 @@ const char *wpe_contain_egress_note(const WpeContainProfile *p, char *buf, size_
 int wpe_contain_egress_port(const WpeContainProfile *p);
 const char *wpe_contain_egress_credential(const WpeContainProfile *p);
 int wpe_contain_egress_open(const WpeContainProfile *p);
+
+/* The Ollama filter the endpoint network of a local-model engine reaches (we_ai_egress.c), one per
+   editor, made at the first start that needs it and closed at the editor's end.  It relays only
+   the inference requests (chat, completions, models, generate, tags, show) to the user's model
+   server, and needs no credential.  @fn gives that server's address now (the editor's AIEndpoint);
+   without it the default http://localhost:11434 is used.  Start returns 0, or -1 when the filter
+   could not be opened.  The port is 0 while it is not running. */
+void wpe_contain_ollama_endpoint_set(const char *(*fn)(void));
+int wpe_contain_ollama_start(void);
+void wpe_contain_ollama_stop(void);
+int wpe_contain_ollama_port(void);
 
 void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r);
 void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
