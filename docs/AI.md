@@ -1243,8 +1243,12 @@ project that leads out counts as outside) and judges where a path really lands:
   (`A=/tmp/a:/tmp/b`) still works where it was written: the name is made a
   link to the folder. A name never shows more than the folder itself would.
   **Your own hosted
-  command (`AIHostCommand`) starts with an empty home**, as the assistant's
-  commands do: your login, settings and history are not there to read or send.
+  command (`AIHostCommand`) starts with an empty home when it is contained
+  (Linux with bwrap and passt)**, as the assistant's commands do: your login,
+  settings and history are not there to read or send. Where it cannot be
+  contained it runs as it would in a terminal and the status line says
+  UNCONTAINED; nothing is refused for a missing tool, and then the empty home,
+  the hidden credential places and the names below do not apply.
   The programs under your home that its `PATH` names, and the toolchain folders
   (`~/.cargo`, `~/.rustup`, `~/.sdkman`, `~/.nvm`, `~/.local/bin`,
   `~/.local/share/pipx`, `~/.pyenv`, `~/go`), are shown read-only, so its

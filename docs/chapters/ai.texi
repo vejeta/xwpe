@@ -1425,10 +1425,13 @@ or inside a colon separated value (@samp{A=/tmp/a:/tmp/b}) still works where it
 was written: the name is made a link to the folder.  A name never shows more
 than the folder itself would.
 
-@strong{Your own hosted command starts with an empty home}, as the assistant's
-commands do (the other engines keep your home, for their login): your login,
-settings and history are not there to read or send, and the home is not
-writable beyond the empty folder the command gets.  The programs under your
+@strong{Your own hosted command starts with an empty home when it is contained
+(Linux with bwrap and passt)}, as the assistant's commands do (the other engines
+keep your home, for their login): your login, settings and history are not there
+to read or send, and the home is not writable beyond the empty folder the command
+gets.  Where it cannot be contained it runs as it would in a terminal and the
+status line says UNCONTAINED; nothing is refused for a missing tool, and then the
+empty home, the hidden credential places and the names below do not apply.  The programs under your
 home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
 @file{~/.rustup}, @file{~/.sdkman}, @file{~/.nvm}, @file{~/.local/bin},
 @file{~/.local/share/pipx}, @file{~/.pyenv}, @file{~/go}), are shown read-only,
@@ -2292,8 +2295,8 @@ other profile keeps them.  Only your own file may set it;
 @item AIHostRead
 Folders, colon separated, the hosted command of your own
 (@code{AIHostCommand}) may read, shown read-only beside the workspace.  The
-command starts with an empty home, so this is where a script or a data folder it
-needs is named.  A folder the place check refuses (@file{/}, your home or a
+command starts with an empty home when it is contained (Linux with bwrap and
+passt), so this is where a script or a data folder it needs is named.  A folder the place check refuses (@file{/}, your home or a
 folder above it unless your workspace is the home or holds it, a credential
 place or a folder inside one, the folders the sandbox keeps empty, your runtime
 folder) stops the start and the pane says which and why.  Only your own file may set it;
