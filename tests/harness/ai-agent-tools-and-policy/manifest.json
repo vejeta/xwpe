@@ -987,9 +987,8 @@
    "id": "SC-ai-agent-53",
    "requirement": "The hosted engine",
    "layer": "ncurses",
-   "test": null,
-   "status": "blocked",
-   "reason": "the fork/pipe \"could not start\" branch (we_ai_ui.c:7450) is not provokable headlessly: an unexecutable XWPE_AI_HOST_CMD (verified, tests/test_ai_agent_engine_contracts.py::test_hosted_unexecutable_command_reports_send_failed) reaches wpe_host_start() successfully (fork/pipe succeed) and only fails at the first send, so it is reported as \"[agent] send failed - session ended\", not \"could not start\"; forcing fork() or pipe() itself to fail needs a fault-injection point the engine does not have"
+   "test": "tests/test_ai_agent_engine_contracts.py::test_hosted_unexecutable_command_is_reported_as_not_run_whichever_the_editor_learns_first",
+   "status": "new"
   },
   {
    "id": "SC-ai-agent-53b",

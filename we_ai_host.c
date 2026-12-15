@@ -28,6 +28,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <json-c/json.h>
 
 #define HOST_MAX_EDITS 32
@@ -81,6 +82,11 @@ struct wpe_host {
  int             announced_cap;
  int             announce_calls;        /* edits announced so far, for the test seam */
  int             announce_lost;        /* an edit could not be held this turn (no memory) */
+ int             heard;                 /* the engine wrote anything at all on stdout */
+ int             exit_known;            /* the children's owner reported its end ... */
+ int             exit_status;           /* ... with this wait status */
+ wpe_host_end_fn on_end;                /* told when that report comes, or NULL */
+ void           *on_end_ud;
  int             text_seen;             /* assistant text streamed this turn */
  int             adapter;               /* WPE_AI_HOST_ADAPTER_* : how to read stdout */
  int             interrupts;            /* interrupt requests sent, for fresh ids */
@@ -371,8 +377,16 @@ static void host_argv(char **argv, const char *hostcmd, const char *model,
 /** host_on_ended - The engine's end: the session sees it as its output's end. */
 static void host_on_ended(WpeChild *c, int status, int how, void *data)
 {
- (void)c; (void)data;
+ wpe_host *h = data;
+
+ (void)c;
  wpe_ai_trace("host ended how=%d status=%d", how, status);
+ if (!h || how != WPE_CHILD_ENDED)
+  return;
+ h->exit_status = status;
+ h->exit_known = 1;
+ if (h->on_end)
+  h->on_end(h->on_end_ud);               /* last: the hook may end the session and free @h */
 }
 
 /**
@@ -818,6 +832,7 @@ void wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
  for (;;) {
   ssize_t rd = read(h->out_fd, buf, sizeof buf);
   if (rd > 0) {
+   h->heard = 1;
    h->last_output_ms = wpe_http_now_ms();   /* the engine spoke: any silence starts again */
    wpe_http_stream_push(&h->hs, buf, (size_t)rd);
   }
@@ -830,6 +845,42 @@ void wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
  }
  while (wpe_http_stream_next_line(&h->hs, &line, &llen))
   host_handle_line(h, line, ev, ud, turn_done);
+}
+
+/* The statuses a shell leaves for a command it could not run. */
+#define HOST_EXIT_NOT_EXECUTABLE 126
+#define HOST_EXIT_NOT_FOUND      127
+
+/** wpe_host_end_awaited - See we_ai_host.h. */
+int wpe_host_end_awaited(wpe_host *h)
+{
+ return h && !h->heard && !h->exit_known;
+}
+
+/** wpe_host_on_end - See we_ai_host.h. */
+void wpe_host_on_end(wpe_host *h, wpe_host_end_fn fn, void *ud)
+{
+ if (!h)
+  return;
+ h->on_end = fn;
+ h->on_end_ud = ud;
+}
+
+/** wpe_host_run_failure - See we_ai_host.h. */
+int wpe_host_run_failure(wpe_host *h, char *why, size_t n)
+{
+ int status;
+
+ if (!h || h->heard || !h->exit_known || !WIFEXITED(h->exit_status))
+  return 0;
+ status = h->exit_status;
+ if (WEXITSTATUS(status) == HOST_EXIT_NOT_FOUND)
+  wpe_fmt_shown(why, n, "the program was not found (exit %d)", HOST_EXIT_NOT_FOUND);
+ else if (WEXITSTATUS(status) == HOST_EXIT_NOT_EXECUTABLE)
+  wpe_fmt_shown(why, n, "the program cannot be run (exit %d)", HOST_EXIT_NOT_EXECUTABLE);
+ else
+  return 0;
+ return 1;
 }
 
 /* ------------------------------------------------------------------ teardown */

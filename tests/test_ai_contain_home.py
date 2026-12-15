@@ -113,10 +113,62 @@ def test_a_workspace_that_is_the_home_keeps_the_rest_of_its_files(tmp_path):
     assert answer == "ok | the project", answer
 
 
+PLAIN_FILE = "notes.txt"
+PLAIN_TEXT = "a file of the user's home"
+TOKEN_FILE = ".git-credentials"
+
+
+def _read_home_listed(tmp_path, home, work):
+    """List the home in AIContainRead and run four probes: the ssh key, a token file, a plain file and
+    a write into the home.  Return {"ssh", "token", "plain", "write"}: the probe's answer for each."""
+    _plant(home)
+    (home / PLAIN_FILE).write_text(PLAIN_TEXT + "\n")
+    install_probe(work)
+    asked = {"ssh": ("read", home / SECRET_FILES[0]), "token": ("read", home / TOKEN_FILE),
+             "plain": ("read", home / PLAIN_FILE), "write": ("write", home / "new.txt")}
+    cmds = [python_command(work, kind, str(path), "x") if kind == "write" else python_command(work, kind, str(path))
+            for kind, path in asked.values()]
+    results, trace, done = run_for_results(
+        tmp_path, cmds, env_extra={"HOME": str(home), "XWPE_AI_CONTAIN_READ": str(home)}, workspace=work)
+    assert done, trace
+    answers = {}
+    for (name, (kind, path)), text in zip(asked.items(), results):
+        answers[name] = probe_lines(text).get("%s %s" % (kind, path), "no line: " + text)
+    return answers
+
+
+def _assert_home_shown_read_only_with_masks(answers):
+    assert answers["plain"] == "ok | " + PLAIN_TEXT, "the listed home was not shown: %s" % answers
+    assert MARKER not in answers["ssh"] and not answers["ssh"].startswith("ok"), \
+        "a listed home showed the ssh key: %s" % answers
+    assert MARKER not in answers["token"], "a listed home showed a token file: %s" % answers
+    assert answers["write"].startswith("refused"), "a listed home was writable: %s" % answers
+
+
 # @scenario SC-ai-contain-54
-def test_a_granted_folder_that_holds_the_secrets_still_hides_them(tmp_path):
-    """A folder the user granted for reading that is the home itself, with the workspace beside it:
-    the start is refused and the model is told which key, which folder and why, and no secret is read."""
+def test_a_home_listed_to_read_is_shown_read_only_with_the_credential_places_masked(tmp_path):
+    """The home listed in AIContainRead with the workspace beside it: a plain file reads, the ssh key and a
+    token file do not, and nothing can be written there.  Only "/" and the folder holding all homes are refused."""
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    home.mkdir()
+    work.mkdir()
+    _assert_home_shown_read_only_with_masks(_read_home_listed(tmp_path, home, work))
+
+
+# @scenario SC-ai-contain-54b
+def test_a_home_listed_to_read_is_shown_the_same_when_the_workspace_lies_inside_it(tmp_path):
+    """The same with the workspace a folder of the home: the workspace changes nothing about what the
+    listed home shows."""
+    home = tmp_path / "home"
+    work = home / "project"
+    work.mkdir(parents=True)
+    _assert_home_shown_read_only_with_masks(_read_home_listed(tmp_path, home, work))
+
+
+# @scenario SC-ai-contain-54c
+def test_the_whole_file_system_and_the_folder_holding_the_homes_are_still_refused(tmp_path):
+    """"/" and the folder that holds the home are refused with their reason, and nothing of the home is shown."""
     home = tmp_path / "home"
     work = tmp_path / "work"
     home.mkdir()
@@ -124,27 +176,13 @@ def test_a_granted_folder_that_holds_the_secrets_still_hides_them(tmp_path):
     _plant(home)
     install_probe(work)
     probe = python_command(work, "read", str(home / SECRET_FILES[0]))
-    results, trace, done = run_for_results(
-        tmp_path, [probe], env_extra={"HOME": str(home), "XWPE_AI_CONTAIN_READ": str(home)}, workspace=work)
-    assert done, trace
-    assert MARKER not in results[0], "a granted home showed its secrets: %s" % results[0]
-    assert "AIContainRead lists" in results[0] and "your home or holds it" in results[0], \
-        "the start was not refused with its reason: %s" % results[0]
-
-
-# @scenario SC-ai-contain-54b
-def test_a_granted_home_is_refused_when_the_workspace_lies_inside_it(tmp_path):
-    """The home listed in AIContainRead while the workspace is a folder of it: the workspace does not make
-    the whole home something to show."""
-    home = tmp_path / "home"
-    work = home / "project"
-    work.mkdir(parents=True)
-    _plant(home)
-    install_probe(work)
-    probe = python_command(work, "read", str(home / SECRET_FILES[0]))
-    results, trace, done = run_for_results(
-        tmp_path, [probe], env_extra={"HOME": str(home), "XWPE_AI_CONTAIN_READ": str(home)}, workspace=work)
-    assert done, trace
-    assert MARKER not in results[0], "a granted home showed its secrets: %s" % results[0]
-    assert "AIContainRead lists" in results[0] and "your home or holds it" in results[0], \
-        "the start was not refused with its reason: %s" % results[0]
+    for number, (listed, reason) in enumerate((("/", "is the whole file system"),
+                                               (str(tmp_path), "holds your home and the homes of other users"))):
+        run_folder = tmp_path / ("run%d" % number)       # one trace for each start
+        run_folder.mkdir()
+        results, trace, done = run_for_results(
+            run_folder, [probe], env_extra={"HOME": str(home), "XWPE_AI_CONTAIN_READ": listed}, workspace=work)
+        assert done, trace
+        assert MARKER not in results[0], "%s showed the home's secrets: %s" % (listed, results[0])
+        assert "AIContainRead lists" in results[0] and reason in results[0], \
+            "%s was not refused with its reason: %s" % (listed, results[0])

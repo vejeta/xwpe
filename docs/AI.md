@@ -298,8 +298,10 @@ while web access is on, and the line ends with `| contained` while the
 commands run in a sandbox, `| contained (partial)` while the engine in use (the
 `claude` backend, a hosted engine) is not fully held yet (its network is, its
 files are not) or the helper that ends
-the commands as they should is missing, and `| UNCONTAINED`, in the error
-colour, while the commands are not held or `AIContain` is `off`, see Permission
+the commands as they should is missing, `| UNCONTAINED`, in the error
+colour, while the commands are not held or `AIContain` is `off`, and
+`| not sandboxed`, in plain colour, for your own hosted command on a system
+that cannot sandbox it; see Permission
 policy), and two hint lines; when
 the backend, the model or the permission dial change while the chat is open, a
 new header line with the current values precedes the next turn. Ok in
@@ -900,9 +902,11 @@ project that leads out counts as outside) and judges where a path really lands:
     and the folders of your `PATH` and the toolchain folders under your home
     (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`, ...)
     read-only; `AIContainRead` (colon separated folders, your own config file
-    only; `XWPE_AI_CONTAIN_READ` for one session) adds more, and one that is `/`,
-    your home or a folder above it (unless your workspace is the home or holds
-    it) stops the start with a pane line that names the key, the folder and why;
+    only; `XWPE_AI_CONTAIN_READ` for one session) adds more.  Your home itself
+    may be listed: it is shown read-only, whatever the workspace, with every
+    credential place hidden (the list below), and the pane says once what stays
+    hidden.  One that is `/` or the folder that holds your home and other homes
+    stops the start with a pane line that names the key, the folder and why;
   - none of the places where a home keeps credentials, even when something
     bound over them holds them (a workspace that is your home, a granted
     folder that holds `~/.ssh`): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`,
@@ -1247,10 +1251,13 @@ project that leads out counts as outside) and judges where a path really lands:
   (Linux with bwrap and passt)**, as the assistant's commands do: your login,
   settings and history are not there to read or send. Where it cannot be
   contained it runs as it would in a terminal and the status line says
-  UNCONTAINED; nothing is refused for a missing tool, and then the empty home,
+  `not sandboxed` (plain colour, not the red of `UNCONTAINED`, which stays for
+  the assistant's own commands running unheld); nothing is refused for a
+  missing tool, and then the empty home,
   the hidden credential places and the names below do not apply. The pane
   says so once per session, and on Linux says to install bubblewrap and passt
-  to sandbox it. `AIContain: off` in your own config file lets a hosted
+  to sandbox it. The empty home covers the home at its own path only: a second
+  mount of the home (a bind of it at another path) is not masked yet. `AIContain: off` in your own config file lets a hosted
   program go; `XWPE_AI_CONTAIN=off` in the environment does not, it only
   switches off the assistant's own commands.
   The programs under your home that its `PATH` names, and the toolchain folders
@@ -1261,8 +1268,9 @@ project that leads out counts as outside) and judges where a path really lands:
   `AIHostWrite` (folders it may also change), in your own config file, as the
   fields **Host reads (Alt-R)** and **Host writes (Alt-T)** in Options > AI >
   Advanced, or as `XWPE_AI_HOST_READ` and `XWPE_AI_HOST_WRITE` for one session.
-  They are checked as `AIContainRead` is: `/`, your home or a folder above it
-  (unless your workspace is the home or holds it), `/tmp`, `/var/tmp`, `/run`
+  They are checked as `AIContainRead` is: `/`, the folder that holds your home
+  and other homes (your home itself is shown read-only with the credential
+  places hidden), `/tmp`, `/var/tmp`, `/run`
   or a folder that holds them, and your runtime folder are refused, and the
   start is refused with a line that names the key, the folder and the reason
   in the pane. A folder that is one of your credential places, or lies inside
@@ -1326,8 +1334,9 @@ project that leads out counts as outside) and judges where a path really lands:
   labels the row `Containment (env):`, and Ok on a radio you did not touch
   keeps the file as it was, so the environment never becomes configuration. A
   value in `AIContain` that is none of the three words is read as `standard`,
-  never as `off`. `XWPE_AI_CONTAIN_FORCE` (tests only; words separated by
-  commas) makes the system answer with less: `none` (no sandbox and no
+  never as `off`. `XWPE_AI_CONTAIN_FORCE` (tests only, honoured for a hosted
+  program only when the test guard `XWPE_TEST_SEAMS=1` is also set; words
+  separated by commas) makes the system answer with less: `none` (no sandbox and no
   helper restrictions), `no-bwrap` (the helper alone), `abi=N` (Landlock no
   newer than version N: it masks what the kernel has, it is not an older
   kernel), `landlock=none` and `seccomp=none` (the helper loads no Landlock

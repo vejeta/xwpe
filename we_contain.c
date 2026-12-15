@@ -38,6 +38,7 @@
 #include "we_platform.h"
 #include "we_seen.h"
 #include "we_startplan.h"
+#include "we_testseam.h"
 #include "we_treedrop.h"
 #include "we_contain.h"
 #include "we_contain_lock.h"
@@ -2679,22 +2680,13 @@ static void contain_system_keep(void)
 }
 
 /**
- * wpe_contain_system - What this system can give the assistant's commands.
- * @s: receives it.
+ * contain_system_force - Make an answer smaller, as XWPE_AI_CONTAIN_FORCE asks.
+ * @s: the system's answer, changed in place.
  *
- * Probed at the first assistant command of the session and kept; asked again
- * when bwrap, pasta or the helper changed on disk.  XWPE_AI_CONTAIN_FORCE
- * (tests only) makes the answer smaller than the system's.
+ * The one place the test seam lowers what the system gives.
  */
-void wpe_contain_system(WpeContainSystem *s)
+static void contain_system_force(WpeContainSystem *s)
 {
- if (!contain_system_current()) {
-  contain_system_probe(&contain_sys);
-  contain_system_keep();
- }
- if (contain_sys.supervised && contain_sys.lock_probe_key != contain_probe_key())
-  contain_lock_probe(&contain_sys);
- *s = contain_sys;
  if (contain_force_is(WPE_CONTAIN_FORCE_NONE)) {
   s->namespaces = 0;
   s->pasta = 0;
@@ -2719,6 +2711,50 @@ void wpe_contain_system(WpeContainSystem *s)
   s->supervised = 0;
   s->naive_pid1 = 1;
  }
+}
+
+/** contain_system_probed - Make the kept answer the system's current one. */
+static void contain_system_probed(void)
+{
+ if (!contain_system_current()) {
+  contain_system_probe(&contain_sys);
+  contain_system_keep();
+ }
+}
+
+/**
+ * wpe_contain_system - What this system can give the assistant's commands.
+ * @s: receives it.
+ *
+ * Probed at the first assistant command of the session and kept; asked again
+ * when bwrap, pasta or the helper changed on disk.  XWPE_AI_CONTAIN_FORCE
+ * (tests only) makes the answer smaller than the system's.
+ */
+void wpe_contain_system(WpeContainSystem *s)
+{
+ contain_system_probed();
+ if (contain_sys.supervised && contain_sys.lock_probe_key != contain_probe_key())
+  contain_lock_probe(&contain_sys);
+ *s = contain_sys;
+ contain_system_force(s);
+}
+
+/**
+ * contain_system_for - What this system gives the profile @p.
+ * @p: the profile; @s: receives it.
+ *
+ * Same as wpe_contain_system, except that the test seam never lowers what a hosted program (a profile
+ * with the host view) is given outside a test run: a variable left in an environment cannot take away
+ * the empty home of a program that holds a login, as Off in the environment cannot (contain_mode_of).
+ */
+static void contain_system_for(const WpeContainProfile *p, WpeContainSystem *s)
+{
+ if (p && p->view == WPE_CONTAIN_VIEW_HOST && !wpe_test_seams_on()) {
+  contain_system_probed();
+  *s = contain_sys;
+  return;
+ }
+ wpe_contain_system(s);
 }
 
 /* ---- what each profile is shown ------------------------------------------------ */
@@ -3003,9 +3039,9 @@ static int contain_roots_make(WpeContainView *v, const WpeChildSpec *spec)
  * @v: the view; @list: where the folder goes (read-only places or grants); @path: the folder as chosen;
  * @key: how it was chosen, for the refusal.  Return: 0, or -1 out of memory.
  *
- * What the user gets: a folder that is "/", the home or one that holds it is never shown, whatever
- * the workspace; the start is refused with the key, the folder and the reason, not with a bare
- * failure.  The home is allowed only when the workspace is the home or holds it.
+ * What the user gets: the home, listed to read, is shown read-only with every credential place masked,
+ * whatever the workspace.  A folder that is "/" or holds the home and other homes is never shown; the
+ * start is refused with the key, the folder and the reason, not with a bare failure.
  */
 static int contain_read_folder_add(WpeContainView *v, WpeContainList *list, const char *path, const char *key)
 {
@@ -4307,7 +4343,7 @@ static void contain_host_refuse(WpeContainView *v, const char *real, const char 
 
 /* Why a name or a folder is refused, in the words the pane shows after the folder's name. */
 #define CONTAIN_WHY_PLACE_ROOT       "is the whole file system"
-#define CONTAIN_WHY_PLACE_HOME       "is your home or holds it"
+#define CONTAIN_WHY_PLACE_HOMES      "holds your home and the homes of other users"
 #define CONTAIN_WHY_PLACE_LINK       "is a link, and a link cannot be shown"
 #define CONTAIN_WHY_PLACE_CREDENTIAL "is, or lies inside, a place your credentials are kept in"
 #define CONTAIN_WHY_PLACE_GATE       "is a place the sandbox does not show (a wide folder, or one that holds your settings)"
@@ -4375,17 +4411,18 @@ static int contain_name_holds_emptied(const char *real)
 }
 
 /**
- * contain_name_why_place - The first reason: "/", the home or a folder that holds it.
+ * contain_name_why_place - The first reason: "/", or a folder that holds the home and other homes.
  * @v: the view; @real: a real path.
- * Return: NULL, or the words.  The home is allowed only when the workspace is the home or holds it
- * (the user chose to work there); a workspace that lies inside the home does not allow it.
+ * Return: NULL, or the words.  The home itself is a folder the user may list to read: it is shown
+ * read-only with every credential place masked (contain_masks_make), whatever the workspace.  "/" and
+ * the folder above the home hold more than the masks cover, so they are never shown.
  */
 static const char *contain_name_why_place(const WpeContainView *v, const char *real)
 {
  if (contain_components(real) < 1)
   return CONTAIN_WHY_PLACE_ROOT;
- if (v->home[0] && contain_inside(v->home, real) && !contain_under_any(&v->roots, v->home))
-  return CONTAIN_WHY_PLACE_HOME;
+ if (v->home[0] && strcmp(real, v->home) != 0 && contain_inside(v->home, real))
+  return CONTAIN_WHY_PLACE_HOMES;
  return NULL;
 }
 
@@ -5101,6 +5138,18 @@ static void contain_view_host_failed(WpeContainView *v)
 }
 
 /**
+ * contain_view_host_verify - Run the owner's assertions over a host view just made, and refuse when one fails.
+ * @v: the view; @command: 1 for the user's own command (its place names are checked too).
+ * Return: 1 when the view was refused (by an earlier reason or by this check), else 0.
+ */
+static int contain_view_host_verify(WpeContainView *v, int command)
+{
+ if (!v->refused_why && contain_view_host_check(v, command))
+  contain_view_host_failed(v);
+ return v->refused_why != NULL;
+}
+
+/**
  * contain_view_host_command - The files of the user's own hosted command: an empty home.
  * @v: the view, begun; @p: the profile; @spec: the start; @in: the program and PATH, or NULL.
  * Return: 0, or -1 out of memory.
@@ -5124,8 +5173,7 @@ static int contain_view_host_command(WpeContainView *v, const WpeContainProfile 
      contain_view_show_command(v, spec->argv) || contain_masks_make(v, p) ||
      wpe_contain_view_host_runtime(v) || contain_names_lay(v))
   return -1;
- if (!v->refused_why && contain_view_host_check(v, 1))
-  contain_view_host_failed(v);
+ contain_view_host_verify(v, 1);
  return 0;
 }
 
@@ -5153,8 +5201,7 @@ static int contain_view_host_files(WpeContainView *v, const WpeContainProfile *p
   return -1;
  if (contain_view_show_programs(v, in) || wpe_contain_view_host_runtime(v) || contain_names_lay(v))
   return -1;
- if (contain_view_host_check(v, 0))
-  contain_view_host_failed(v);
+ contain_view_host_verify(v, 0);
  return 0;
 }
 
@@ -5204,6 +5251,18 @@ int wpe_contain_test_name_ask(WpeContainView *v, const char *raw, WpeContainName
 int wpe_contain_test_names_lay(WpeContainView *v)
 {
  return contain_names_lay(v) ? -1 : contain_check_names(v);
+}
+
+/** wpe_contain_test_check_names - contain_check_names for the unit tests: 0, or -1 when the view is not safe. */
+int wpe_contain_test_check_names(WpeContainView *v)
+{
+ return contain_check_names(v);
+}
+
+/** wpe_contain_test_view_verify - contain_view_host_verify for the unit tests: 1 when the view was refused. */
+int wpe_contain_test_view_verify(WpeContainView *v)
+{
+ return contain_view_host_verify(v, 1);
 }
 
 /** wpe_contain_test_name_why_not - contain_name_why_not for the unit tests. */
@@ -5263,10 +5322,9 @@ int wpe_contain_test_lay_link(WpeContainView *v, const char *spot, const char *t
  * granted (read-only, read-write or the workspace), 0 for a socket, which only has to be itself.
  * Return: NULL when it may, else the words that say why not (CONTAIN_WHY_PLACE_*).
  *
- * What the user gets: AIContainRead, AIHostRead and AIHostWrite refuse "/", the home and a folder
- * above it, and a link, by the same rule, so a grant never shows what the empty home hides.  The
- * home is allowed only when the workspace is the home or holds it (contain_name_why_place): a
- * workspace beside it or inside it does not make the whole home something to show.
+ * What the user gets: AIContainRead, AIHostRead and AIHostWrite refuse "/", a folder above the home,
+ * and a link, by the same rule.  The home itself is shown with its credential places masked
+ * (contain_name_why_place), so a grant never shows what the masks hide.
  */
 static const char *contain_place_why_not(const WpeContainView *v, const char *place, int shown)
 {
@@ -6801,7 +6859,7 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
  const char *forced = getenv(WPE_CONTAIN_ENV_FORCE);
 
  memset(r, 0, sizeof *r);
- wpe_contain_system(&sys);
+ contain_system_for(p, &sys);
  r->fs = "none";
  r->net = "uncontrolled";
  r->ipc = "none";
@@ -6827,7 +6885,7 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
   contain_report_landlock(&sys, r);
  else if (p->view != WPE_CONTAIN_VIEW_NONE && contain_mode_of(p) != WPE_CONTAIN_MODE_OFF)
   WPE_FMT_SHOWN(r->why, "%s", sys.why);
- if (forced && *forced)
+ if (forced && *forced && (p->view != WPE_CONTAIN_VIEW_HOST || wpe_test_seams_on()))
   WPE_FMT_SHOWN(r->forced, "%s", forced);
  contain_collect_egress_seam(r);
  contain_collect_pass(r);
@@ -6862,21 +6920,43 @@ static const WpeContainProfile *contain_engine_profile(int engine)
 }
 
 /**
+ * contain_hosted_bare - Does the hosted command in use run with no sandbox here?
+ * @engine: as for wpe_contain_word.
+ *
+ * Judged by the hosted profile alone: the commands xwpe runs for a model are not what a hosted program
+ * runs, so their containment says nothing of it.
+ * Return: 1 for the user's own hosted command when its report says it is not held.
+ */
+static int contain_hosted_bare(int engine)
+{
+ WpeContainReport r;
+
+ if (engine != WPE_CONTAIN_IN_USE_COMMAND)
+  return 0;
+ wpe_contain_report(&wpe_contain_host_command, &r);
+ return !r.held;
+}
+
+/**
  * wpe_contain_word - The word the pane header carries for the containment.
  * @engine: WPE_CONTAIN_IN_USE_ENGINE when the backend in use starts an engine with its login in the
  * user's home (the claude CLI or the hosted claude), whose files are not held; WPE_CONTAIN_IN_USE_COMMAND
  * for the user's own hosted command, held where it is sandboxed.
  *
- * "UNCONTAINED" while the commands the assistant runs can still read the
- * user's files and use the network (and under the mode Off); "contained
- * (partial)" when they are held but the helper that ends them as they should
- * is missing, or the engine in use is not held; "contained" when everything
- * in use is held.
+ * "not sandboxed" for the user's own hosted command where this system cannot
+ * sandbox it: it runs as it would in a terminal, which is what the user asked
+ * for, so the word is plain and not the alarm.  "UNCONTAINED" while the
+ * commands the assistant runs can still read the user's files and use the
+ * network (and under the mode Off); "contained (partial)" when they are held
+ * but the helper that ends them as they should is missing, or the engine in
+ * use is not held; "contained" when everything in use is held.
  */
 const char *wpe_contain_word(int engine)
 {
  WpeContainReport r;
 
+ if (contain_hosted_bare(engine))
+  return WPE_CONTAIN_WORD_BARE;
  wpe_contain_report(&wpe_contain_tool, &r);
  if (!r.held)
   return "UNCONTAINED";
@@ -7223,13 +7303,19 @@ const char *wpe_contain_notice_once(char *buf, size_t n, int engine)
  * wpe_contain_flash_line - What the status row says at the first command of a
  * session whose commands are held.
  * @buf, @n: where it goes; @web: the web switch is on, so the commands get the
- * open network.
- * Return: @buf ("contained: namespaces, net off"), or NULL when they are not held.
+ * open network; @engine: as for wpe_contain_word.
+ * Return: @buf ("contained: namespaces, net off"), or NULL when they are not held.  A hosted command
+ * that runs bare is not said to be contained because the commands of the assistant are: the bar says
+ * "not sandboxed", the same plain word the header carries.
  */
-const char *wpe_contain_flash_line(char *buf, size_t n, int web)
+const char *wpe_contain_flash_line(char *buf, size_t n, int web, int engine)
 {
  WpeContainReport r;
 
+ if (contain_hosted_bare(engine)) {
+  wpe_fmt_shown(buf, n, "%s", WPE_CONTAIN_WORD_BARE);
+  return buf;
+ }
  wpe_contain_report(web ? &wpe_contain_tool_web : &wpe_contain_tool, &r);
  if (!r.held)
   return NULL;
@@ -7289,7 +7375,7 @@ int wpe_contain_hosted_note_once(const WpeContainProfile *p, char *buf, size_t n
  if (contain_hosted_said || !p || p->view != WPE_CONTAIN_VIEW_HOST || p->engine == WPE_CONTAIN_ENGINE_NONE ||
      contain_mode_of(p) == WPE_CONTAIN_MODE_OFF)
   return 0;
- wpe_contain_system(&sys);
+ contain_system_for(p, &sys);
  if (uname(&un) != 0)
   un.sysname[0] = '\0';
  if (!wpe_contain_hosted_note_text(&sys, un.sysname, buf, n))
@@ -7298,11 +7384,90 @@ int wpe_contain_hosted_note_once(const WpeContainProfile *p, char *buf, size_t n
  return 1;
 }
 
+/* The note for a home the user listed to read: what is shown, and what is not. */
+#define CONTAIN_HOME_NOTE_HEAD "[AI] your home is shown read-only; the places that keep credentials stay hidden: "
+#define CONTAIN_HOME_NOTE_TAIL ", and the editor's own settings"
+
+static int contain_home_said;         /* the note was said in this session */
+
+/**
+ * contain_list_names_home - Does one colon separated folder list name the home?
+ * @list: the list (NULL for none); @home: the home's real path.
+ */
+static int contain_list_names_home(const char *list, const char *home)
+{
+ char tok[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ const char *c = list;
+ int rc;
+
+ while (c && (rc = contain_folder_next(&c, tok, sizeof tok)) != CONTAIN_WORD_END)
+  if (rc == CONTAIN_WORD_READ && tok[0] == '/' && realpath(tok, real) && strcmp(real, home) == 0)
+   return 1;
+ return 0;
+}
+
+/** contain_grants_name_home - Is the home among the folders the user granted for reading? */
+static int contain_grants_name_home(const char *home)
+{
+ char **dirs = NULL, real[WPE_PATH_SIZE];
+ int n, i, found = 0;
+
+ if (!contain_grants_fn)
+  return 0;
+ n = contain_grants_fn(&dirs);
+ for (i = 0; i < n; i++) {
+  if (realpath(dirs[i], real) && strcmp(real, home) == 0)
+   found = 1;
+  free(dirs[i]);
+ }
+ free(dirs);
+ return found;
+}
+
+/**
+ * contain_home_note_text - The note's words: the places the masks keep hidden in a shown home.
+ * @buf, @n: where they go.
+ */
+static void contain_home_note_text(char *buf, size_t n)
+{
+ WpeFmtText t;
+ int i;
+
+ wpe_fmt_begin_shown(&t, buf, n);
+ wpe_fmt_add(&t, "%s", CONTAIN_HOME_NOTE_HEAD);
+ for (i = 0; contain_mask_home[i]; i++)
+  wpe_fmt_add(&t, "%s~/%s", i ? CONTAIN_PROBE_SEP : "", contain_mask_home[i]);
+ wpe_fmt_add(&t, "%s", CONTAIN_HOME_NOTE_TAIL);
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED)
+  buf[0] = '\0';
+}
+
+/** wpe_contain_home_note_once - See we_contain.h. */
+int wpe_contain_home_note_once(int engine, char *buf, size_t n)
+{
+ char home[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ int named;
+
+ if (contain_home_said || wpe_user_home(home, sizeof home) != 0 || !realpath(home, real))
+  return 0;
+ if (engine == WPE_CONTAIN_IN_USE_COMMAND)
+  named = contain_list_names_home(contain_names_in_force(WPE_CONTAIN_ENV_HOST_READ, contain_host_read_folders), real);
+ else
+  named = contain_list_names_home(contain_names_in_force(WPE_CONTAIN_ENV_READ, contain_read_folders), real) ||
+          contain_grants_name_home(real);
+ if (!named)
+  return 0;
+ contain_home_note_text(buf, n);
+ contain_home_said = 1;
+ return buf[0] != '\0';
+}
+
 /** wpe_contain_notice_reset - Let the notice be said again (the tests). */
 void wpe_contain_notice_reset(void)
 {
  contain_notice_said = 0;
  contain_hosted_said = 0;
+ contain_home_said = 0;
 }
 
 /* ---- the plan, and the one way to start ------------------------------------ */
@@ -8091,7 +8256,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  int in_sandbox, private_tmp, egress = CONTAIN_EGRESS_READY;
 
  memset(plan, 0, sizeof *plan);
- wpe_contain_system(&sys);
+ contain_system_for(p, &sys);
  in_sandbox = contain_in_namespaces(p, &sys);
  private_tmp = in_sandbox && p->view != WPE_CONTAIN_VIEW_HOST;
  plan->vec = contain_env_build(p, environ, workspace, private_tmp);
@@ -9867,7 +10032,7 @@ static int contain_lane_check_view(const WpeContainLane *lane, char *why, size_t
  WpeContainSystem sys;
  const char *named = NULL;
 
- wpe_contain_system(&sys);
+ contain_system_for(wpe_contain_lane_profile(lane), &sys);
  if (contain_in_namespaces(wpe_contain_lane_profile(lane), &sys)) {
   named = contain_lane_hides_workspace(lane);
   if (named)

@@ -159,6 +159,23 @@ def test_the_same_folder_in_both_keys_stays_read_only(tmp_path, request):
     assert run.report["write"][str(folder)] == "ERR:EROFS", run.report["write"]
 
 
+# @scenario SC-ai-contain-hv-r6-word
+def test_a_path_in_the_home_on_the_command_line_is_not_shown_unless_listed(tmp_path, request):
+    home = Path(home_outside_emptied(request))
+    _plant(home, {"proj/run.py": "print('run')"})
+    script = home / "proj" / "run.py"
+    run = Run(tmp_path, home=home, command_args=base._quote(script),
+              probes={"read": [str(script), str(script.parent)]},
+              env_more={"XWPE_UI_TRACE": str(tmp_path / "ui.trace"), **_config_env(home)})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert _read(run, script).startswith(ERR), "a path in the home named on the command line was shown: %s" % run.report["read"]
+    assert _read(run, script.parent) == "ERR:ENOENT", \
+        "the folder of a path in the home was shown: %s" % run.report["read"]
+    trace = (tmp_path / "ui.trace").read_text()
+    assert "contain name not shown: %s is in your home and is not listed" % script.parent in trace, \
+        "the owner did not say why the name was not shown:\n" + trace
+
+
 # @scenario SC-ai-contain-hv-r7
 def test_two_path_entries_through_one_link_both_start_the_command(tmp_path, request):
     home = Path(home_outside_emptied(request))
@@ -205,14 +222,20 @@ def test_a_workspace_the_command_names_through_a_link_is_the_same_folder(tmp_pat
 
 
 # @scenario SC-ai-contain-hv-r14
-def test_the_home_is_refused_when_the_workspace_is_inside_it(tmp_path, request):
+def test_the_home_listed_is_shown_read_only_with_the_credential_places_masked(tmp_path, request):
     home = Path(home_outside_emptied(request))
     _credentials(home)
-    run = Run(tmp_path, home=home, ws=home / "proj", wait_for_report=False,
+    probes = {"read": [str(home / "secret.txt"), str(home / ".ssh" / "id"), str(home / ".config" / "gh" / "hosts.yml"),
+                       str(home / ".config" / "other.txt")],
+              "write": [str(home)]}
+    run = Run(tmp_path, home=home, ws=home / "proj", probes=probes,
               env_more={"XWPE_AI_HOST_READ": str(home), **_config_env(home)})
-    assert run.report is None, "the hosted command started with the whole home listed"
-    assert "AIHostRead lists" in run.pane and "home or holds it" in run.pane, run.pane
-    assert not (home / "proj" / "written.txt").exists()
+    assert run.report, "the hosted command never started with the home listed:\n" + run.pane
+    assert _read(run, home / "secret.txt").strip() == "the user's login", "the listed home was not shown: %s" % run.report["read"]
+    assert _read(run, home / ".config" / "other.txt") == "other", run.report["read"]
+    assert _read(run, home / ".ssh" / "id").startswith(ERR), "the ssh key was shown: %s" % run.report["read"]
+    assert _read(run, home / ".config" / "gh" / "hosts.yml").startswith(ERR), "a token file was shown: %s" % run.report["read"]
+    assert run.report["write"][str(home)] == "ERR:EROFS", "the listed home was writable: %s" % run.report["write"]
 
 
 # @scenario SC-ai-contain-hv-r15

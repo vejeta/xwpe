@@ -30,6 +30,7 @@ from contain_support import home_outside_emptied
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
 SEED = base.SEED
+HOME_NOTE = "your home is shown read-only"
 NET_WAIT_S = 25
 REPORT = "report.json"
 IGNORED_LINE = "./xwperc may not set"
@@ -219,11 +220,28 @@ def test_the_environment_twin_of_aihostread_lists_a_folder(tmp_path, home):
 
 # @scenario SC-ai-contain-p5a-refused
 def test_a_listed_folder_the_gate_refuses_is_said_in_the_pane_and_nothing_starts(tmp_path, home):
-    run = Run(tmp_path, home=home, env_more={"XWPE_AI_HOST_READ": str(home)}, wait_for_report=False,
-              needles=["AIHostRead lists", "your home or holds it"])
+    run = Run(tmp_path, home=home, env_more={"XWPE_AI_HOST_READ": "/"}, wait_for_report=False,
+              needles=["AIHostRead lists", "is the whole file system"])
     assert run.report is None, "the hosted command started with a folder the gate refuses"
-    assert "AIHostRead lists" in run.pane and "your home or holds it" in run.pane, \
+    assert "AIHostRead lists" in run.pane and "is the whole file system" in run.pane, \
         "the pane never said why the start was refused:\n" + run.pane
+
+
+# @scenario SC-ai-contain-p5a-refused-homes
+def test_the_folder_that_holds_the_homes_is_refused_with_its_reason_and_nothing_starts(tmp_path, home):
+    run = Run(tmp_path, home=home, env_more={"XWPE_AI_HOST_READ": str(home.parent)}, wait_for_report=False,
+              needles=["AIHostRead lists", "holds your home and the homes of other users"])
+    assert run.report is None, "the hosted command started with the folder that holds the homes listed"
+    assert "AIHostRead lists" in run.pane and "holds your home and the homes of other users" in run.pane, \
+        "the pane never said why the start was refused:\n" + run.pane
+
+
+# @scenario SC-ai-contain-p5a-home-note
+def test_a_listed_home_is_said_once_with_what_stays_hidden(tmp_path, home):
+    run = Run(tmp_path, home=home, env_more={"XWPE_AI_HOST_READ": str(home)}, needles=[HOME_NOTE, "~/.ssh"], turns=2)
+    assert run.report, "the hosted command never ran with the home listed:\n" + run.pane
+    assert run.pane.count(HOME_NOTE) == 1, "the home note was said %d times, wanted once:\n%s" % (run.pane.count(HOME_NOTE), run.pane)
+    assert "~/.ssh" in run.pane, run.pane
 
 
 # @scenario SC-ai-contain-p5a-refused-private

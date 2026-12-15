@@ -92,6 +92,20 @@ void        wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
    the write failed. */
 int         wpe_host_interrupt(wpe_host *h);
 
+/* Did the engine end without ever writing, because its command could not be run (the shell's 126 or 127)?
+   Said in the same words whichever the editor learns first, the hang-up or the failed send.  Return: 1 with
+   the reason in @why (a phrase that follows "could not run <engine>:"), else 0; never waits. */
+int         wpe_host_run_failure(wpe_host *h, char *why, size_t n);
+
+/* Has the engine said nothing so far and its end not been reported yet?  Then a hang-up or a failed send
+   cannot tell yet why it ended: the owner asks again when the end is reported (wpe_host_on_end). */
+int         wpe_host_end_awaited(wpe_host *h);
+
+/* Called, from the loop, when the children's owner reports the engine's end.  The hook may end the session
+   (and so free @h): nothing of @h is touched after it returns. */
+typedef void (*wpe_host_end_fn)(void *ud);
+void        wpe_host_on_end(wpe_host *h, wpe_host_end_fn fn, void *ud);
+
 /* The session id the CLI reported (for --resume), or "" if none yet. */
 const char *wpe_host_session_id(wpe_host *h);
 

@@ -3581,6 +3581,23 @@ static void ai_contain_hosted_once(FENSTER *f)
 }
 
 /**
+ * ai_contain_home_once - Say once per session what stays hidden when the user listed the home to read.
+ * @f: the window whose pane shows it.
+ *
+ * The home is shown read-only; the pane names the credential places that are not in it, so the user
+ * reads what the model cannot see before it asks for a file that is not there.
+ */
+static void ai_contain_home_once(FENSTER *f)
+{
+ char line[AI_CONTAIN_NOTICE_MAX];
+
+ if (!wpe_contain_home_note_once(ai_engine_in_use(), line, sizeof line))
+  return;
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ wpe_ai_trace("agent containment home note said");
+}
+
+/**
  * ai_contain_notice_once - Tell the user, once per session, what the
  * assistant's commands can still reach.
  * @f: the window whose pane shows it.
@@ -3599,6 +3616,7 @@ static void ai_contain_notice_once(FENSTER *f)
  ai_contain_dns_once(f);
  ai_contain_egress_once(f);
  ai_contain_hosted_once(f);
+ ai_contain_home_once(f);
  if (!wpe_contain_notice_once(line, sizeof line, ai_engine_in_use()))
   return;
  ai_pane(f, line, AI_ROLE_ERROR, 1);
@@ -3613,15 +3631,16 @@ static void ai_contain_notice_once(FENSTER *f)
  * What the user gains: the moment the assistant first runs something, the
  * bar says its commands run in a sandbox and what its network is, so a
  * dial set to auto is read as the sandboxed thing it is.  Nothing is said
- * where the commands are not held (the notice in the pane says that), and
- * not again in the same session.
+ * where the commands are not held (the notice in the pane says that), the
+ * bar says "not sandboxed" for a hosted command that runs bare, and nothing
+ * is said again in the same session.
  */
 static void ai_contain_flash_once(FENSTER *f)
 {
  static int said;
  char line[AI_CONTAIN_NOTICE_MAX];
 
- if (said || !wpe_contain_flash_line(line, sizeof line, wpe_ai_web_state() == WPE_AI_WEB_ON))
+ if (said || !wpe_contain_flash_line(line, sizeof line, wpe_ai_web_state() == WPE_AI_WEB_ON, ai_engine_in_use()))
   return;
  said = 1;
  wpe_ai_flash(f, line);
@@ -20457,8 +20476,11 @@ static void host_bring_pane_later(ECNT *cn)
  wpe_paint_show(host_front_show, NULL, "the agent's pane");
 }
 
+static void host_end_deferred_clear(void);
+
 static void e_ai_host_end(const char *why)
 {
+ host_end_deferred_clear();
  host_deadline_disarm();
  host_live_end();
  g_host_interrupting = 0;
@@ -20485,6 +20507,107 @@ static void host_end_session_notice(void)
  char l[120];
  snprintf(l, sizeof l, "[agent] %.80s session ended", host_engine_name());
  e_ai_host_end(l);
+}
+
+/* How long the end of an engine that said nothing is waited for, at most, once its stream closed. */
+#define HOST_END_REPORT_MS 500L
+#define HOST_END_FALLBACK_MAX 160
+
+static int  g_host_end_deferred;       /* the session's end waits for the report of the engine's exit */
+static int  g_host_end_timer = WPE_TIMER_NONE;      /* the bound of that wait */
+static char g_host_end_fallback[HOST_END_FALLBACK_MAX];  /* what is said when the exit is not what explains it */
+
+/**
+ * host_end_judged - End the session, saying why when the engine's command could not be run.
+ * @fallback: the line to say when the engine ended in the ordinary way.
+ */
+static void host_end_judged(const char *fallback)
+{
+ char why[HOST_END_FALLBACK_MAX], line[360];
+
+ g_host_end_deferred = 0;
+ if (!g_host)
+  return;
+ if (wpe_host_run_failure(g_host, why, sizeof why)) {
+  WPE_FMT_SHOWN(line, "[agent] could not run %.80s: %.160s", host_engine_name(), why);
+  e_ai_host_end(line);
+  return;
+ }
+ e_ai_host_end(fallback);
+}
+
+/** host_end_deferred_clear - Drop a wait for the engine's exit: the session ended by another way. */
+static void host_end_deferred_clear(void)
+{
+ wpe_timer_del(g_host_end_timer);
+ g_host_end_timer = WPE_TIMER_NONE;
+ g_host_end_deferred = 0;
+}
+
+/** host_end_reported - The children's owner reported the engine's exit: the wait for it is over. */
+static void host_end_reported(void *ud)
+{
+ (void)ud;
+ if (!g_host_end_deferred)
+  return;
+ host_end_deferred_clear();
+ host_end_judged(g_host_end_fallback);
+}
+
+/** host_end_report_late - The exit was not reported within the bound: the session ends in the ordinary words. */
+static void host_end_report_late(void *data)
+{
+ (void)data;
+ g_host_end_timer = WPE_TIMER_NONE;      /* a one-shot is gone once it has run */
+ if (g_host_end_deferred)
+  host_end_judged(g_host_end_fallback);
+}
+
+/**
+ * host_end_defer - Wait, event driven and bounded, for the report of the engine's exit before saying why the session ended.
+ * @fallback: the line to say if the exit explains nothing.
+ *
+ * The stream's hang-up can reach the editor a moment before the report of the exit does; the stream is
+ * not watched meanwhile (it would wake the loop again and again), and the report ends the session.
+ */
+static void host_end_defer(const char *fallback)
+{
+ WPE_FMT_SHOWN(g_host_end_fallback, "%s", fallback);
+ if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
+ g_host_end_deferred = 1;
+ wpe_host_on_end(g_host, host_end_reported, NULL);
+ g_host_end_timer = wpe_timer_add(HOST_END_REPORT_MS, 0, host_end_report_late, NULL);
+ if (g_host_end_timer < 0)
+  g_host_end_timer = WPE_TIMER_NONE;
+}
+
+/**
+ * host_end_after_exit - The engine is gone (its stdout closed, or a message could not be sent): end the session.
+ * @fallback: the line to say when the engine ended in the ordinary way.
+ *
+ * What the user gets: a hosted command that names no program, or one that cannot be run, is told so
+ * ("could not run ...: the program was not found") whichever the editor learns first, the hang-up or
+ * the failed send; they are two ways of seeing the same exit.
+ */
+static void host_end_after_exit(const char *fallback)
+{
+ if (!g_host)
+  return;
+ if (g_host_end_deferred)
+  return;
+ if (wpe_host_end_awaited(g_host))
+  host_end_defer(fallback);
+ else
+  host_end_judged(fallback);
+}
+
+/** host_end_hung_up - The engine closed its stdout: end the session, in the words the cause deserves. */
+static void host_end_hung_up(void)
+{
+ char l[120];
+
+ WPE_FMT_SHOWN(l, "[agent] %.80s session ended", host_engine_name());
+ host_end_after_exit(l);
 }
 
 /**
@@ -21062,7 +21185,7 @@ static void host_fd_cb(int fd, void *data)
  if (!g_host || g_host_in_prompt) return;   /* not while a permission modal is up */
  if (!e_window_is_open(g_host_cn, g_host_win)) { e_ai_host_end(NULL); return; }
  wpe_host_pump(g_host, &g_host_ev, g_host_win, &turn_done, &hup);
- if (hup) host_end_session_notice();
+ if (hup) host_end_hung_up();
  host_deadline_run_due();
 }
 
@@ -21178,8 +21301,7 @@ int e_ai_host(FENSTER *f)
    char l[360];
    snprintf(l, sizeof l, "[agent] could not start %.80s: %.240s",
             host_engine_name(), err[0] ? err : "?");
-   ai_pane(f, l, AI_ROLE_ERROR, 1);
-   return 0;
+   ai_pane(f, l, AI_ROLE_ERROR, 1);   return 0;
   }
   g_host_win = f; g_host_cn = f->ed;
   g_host_fd = wpe_host_fd(g_host);
@@ -21202,7 +21324,7 @@ int e_ai_host(FENSTER *f)
  }
  host_echo_task(f, task);
  if (wpe_host_send(g_host, task) != 0) {
-  e_ai_host_end("[agent] send failed - session ended");
+  host_end_after_exit("[agent] send failed - session ended");
   return 0;
  }
  g_host_turn = 1;

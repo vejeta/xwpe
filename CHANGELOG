@@ -56,24 +56,34 @@ Bugs fixed in 1.6.x:
 * Your own hosted command (AIHostCommand) now starts with an empty home when
   it is contained (Linux with bwrap and passt), as the assistant's commands
   do, so your login, settings and history are not there for it to read or
-  send.  Where it cannot be contained it runs as in a terminal and the status
-  line says UNCONTAINED.  The programs under your home that its PATH
+  send.  Where it cannot be contained (no bubblewrap or no passt) it runs as
+  in a terminal and the status line says "not sandboxed" in plain colour, not
+  "contained"; the pane says so once and, on Linux, what to install.  The
+  programs under your home that its PATH
   names and the toolchain folders (~/.cargo, ~/.local/bin and the like) are
   shown read-only, so its tools still run.  What else it needs, you list:
   AIHostRead (read-only) and AIHostWrite (read-write), folders separated by
   colons, in your own config file only, as the fields Host reads (Alt-R) and
   Host writes (Alt-T) in Options > AI > Advanced, or XWPE_AI_HOST_READ and
-  XWPE_AI_HOST_WRITE for one session.  A folder that is "/", your home or above
-  it (unless your workspace is the home or holds it), one of your credential
-  places or a folder inside one, or one of the folders the sandbox keeps empty
-  is refused, and the pane says which and why; a path on the command line in
+  XWPE_AI_HOST_WRITE for one session.  A folder that is "/" or the folder
+  that holds your home and other homes, one of your credential places or a
+  folder inside one, or one of the folders the sandbox keeps empty is refused,
+  and the pane says which and why; a path on the command line in
   your home is not shown by naming it, list its folder.  A name the command
   line spells through a link, with "..", in quotes with spaces, inside a
   colon separated value, or inside your home is found where it was written,
   and shows no more than its folder does.  The same refusal now applies to
   AIContainRead and to a folder you granted for reading, and the model is told
-  why a command did not start.  Rows: tests/test_ai_contain_host_home.py,
-  tests/test_ai_contain_host_names.py, tests/test_ai_contain_home.py,
+  why a command did not start.  Your home itself, listed in AIContainRead, in
+  AIHostRead or granted for reading, is shown read-only whatever the workspace,
+  with every credential place hidden, and the pane says once what stays hidden.
+  A second mount of the home's file system (a bind of the home at another
+  path) is not masked yet.  XWPE_AI_CONTAIN_FORCE no longer lowers a hosted
+  program outside a test run, and a hosted command that is not there is told
+  as "could not run ... the program was not found", whether the program's
+  hang-up or the failed send reaches the editor first.  Rows:
+  tests/test_ai_contain_host_home.py, tests/test_ai_contain_host_names.py,
+  tests/test_ai_contain_host_note.py, tests/test_ai_contain_home.py,
   tests/test_ai_contain.c.
 * An engine that talks to a model on your own machine can reach only the
   model's inference paths.  Its one way out is a small filter the editor runs

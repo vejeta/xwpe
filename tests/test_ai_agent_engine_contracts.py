@@ -13,9 +13,10 @@ terminal: its own session, no controlling tty, stdin/stdout piped (stderr
 piped or /dev/null). The hosted engine (XWPE_AI_AGENT_ENGINE=claude-code)
 maps the permission dial onto the CLI's own flags at spawn time; ending the
 session reviews whatever it wrote and then says so, and a command that
-cannot even be executed is reported through the same send-failure path a
-dead pipe takes, not a fork/pipe "could not start" (that needs the pipe
-setup itself to fail, which an unexecutable path never provokes).
+cannot even be executed is told in its own words ("could not run", the
+program was not found), whichever of its hang-up and the failed first send
+the editor learns first; neither is a fork/pipe "could not start" (that needs
+the pipe setup itself to fail, which an unexecutable path never provokes).
 
 The mock backend cannot show argv or process facts, so these tests put a
 fake `claude`/`git`/hook on PATH and read what reached them.
@@ -26,9 +27,10 @@ import time
 
 from build_config import requires
 from wpe_driver import (WpeSession, ALT, pane_text_with_history,
-                        wait_screen)
+                        wait_screen, wait_until)
 
 SEED = "int main(void){return 0;}\n"
+NOT_RUNNABLE = "the program was not found (exit 127)"
 FOLLOWUP_LINE = "type a follow-up"
 REVIEW_PROMPT = "a = keep all"
 TIP_LINE = "[tip] For full autonomy"
@@ -489,7 +491,7 @@ def test_hosted_session_end_at_the_prompt_reviews_then_says_so(tmp_path):
 
 # @scenario SC-ai-agent-53
 @requires("enable-ai-agent-host")
-def test_hosted_unexecutable_command_reports_send_failed(tmp_path):
+def test_hosted_unexecutable_command_is_reported_as_not_run_whichever_the_editor_learns_first(tmp_path):
     # An absolute path that names no program, inside the row's own scratch:
     # the tool farm accepts a path there and nothing outside it.
     missing_program = str(tmp_path / "no-such-dir" / "agent-binary")
@@ -499,12 +501,13 @@ def test_hosted_unexecutable_command_reports_send_failed(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
-        s.key("hello"); s.key("\r", delay=1.5)
-        s._drain(2.0)
-        rows = s.display()
-    text = "\n".join(rows)
-    # An exec() failure inside the already-forked child surfaces at the first
-    # send, not as a spawn failure: fork()/pipe() themselves did not fail, so
-    # "[agent] could not start ..." (which needs THAT) never shows here.
-    assert "[agent] send failed - session ended" in text, \
-        "an unexecutable host command was not reported as a send failure:\n" + text
+        s.key("hello"); s.key("\r", delay=0.5)
+        reported = wait_until(s, lambda: "host end notice=" in _trace(tmp_path), 20,
+                              what="the end of the session to be reported")
+        text = "\n".join(pane_text_with_history(s, [NOT_RUNNABLE]))
+    # The hang-up of the program and the failed send are two ways of seeing
+    # the same exit, so both are told in the same words, whichever comes first.
+    assert reported, "the end of the session was never reported:\n" + _trace(tmp_path)
+    assert NOT_RUNNABLE in text, "the pane never said the program was not found:\n" + text
+    assert "send failed" not in text and "session ended" not in text, \
+        "the exit of a program that is not there was told as an ordinary end:\n" + text

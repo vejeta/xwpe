@@ -47,6 +47,7 @@
 #include "../we_journal.h"
 #include "../we_optkeys.h"
 #include "../we_places.h"
+#include "../we_testseam.h"
 #include "../we_runmark.h"
 #include "../we_runhash.h"
 #include "test_watchdog.h"
@@ -3187,8 +3188,29 @@ static const char *hv_why_home_listed(const char *root, const char *ws, const ch
 	return got ? why : NULL;
 }
 
+/** hv_home_is_shown - Is the home among the read-only places once @list is asked with the workspace at @ws? */
+static int hv_home_is_shown(const char *root, const char *ws, const char *list)
+{
+	WpeContainView v;
+	char w[PATH_MAX];
+	size_t i;
+	int shown = 0;
+
+	hv_view(&v, root);
+	wpe_contain_list_free(&v.roots);
+	hv_path(w, sizeof w, root, ws);
+	mkdir(w, 0755);
+	wpe_contain_list_add(&v.roots, w);
+	wpe_contain_test_name_ask(&v, list, WPE_CONTAIN_NAME_LISTED_RO, "AIHostRead");
+	for (i = 0; i < v.ro.n; i++)
+		if (strcmp(v.ro.v[i], v.home) == 0)
+			shown = 1;
+	wpe_contain_view_free(&v);
+	return shown;
+}
+
 /* @scenario SC-ai-contain-hv-home-listed */
-static void test_the_home_is_refused_when_the_workspace_lies_inside_it(void)
+static void test_the_home_listed_is_shown_whatever_the_workspace_and_the_folders_above_are_refused(void)
 {
 	char root[PATH_MAX], home[PATH_MAX];
 	const char *why;
@@ -3197,10 +3219,17 @@ static void test_the_home_is_refused_when_the_workspace_lies_inside_it(void)
 		return;
 	hv_environment(root);
 	hv_path(home, sizeof home, root, "home");
-	why = hv_why_home_listed(root, "home/proj", home);
-	chk_true("the home listed with the workspace inside it is refused", why && strstr(why, "home or holds it"));
-	why = hv_why_home_listed(root, "ws", home);
-	chk_true("the home listed with the workspace beside it is refused", why && strstr(why, "home or holds it"));
+	chk_true("the home listed with the workspace inside it has no refusal",
+	         hv_why_home_listed(root, "home/proj", home) == NULL);
+	chk_true("and is shown", hv_home_is_shown(root, "home/proj", home));
+	chk_true("the home listed with the workspace beside it has no refusal",
+	         hv_why_home_listed(root, "ws", home) == NULL);
+	chk_true("and is shown", hv_home_is_shown(root, "ws", home));
+	why = hv_why_home_listed(root, "ws", "/");
+	chk_true("the whole file system is refused", why && strstr(why, "whole file system"));
+	why = hv_why_home_listed(root, "ws", root);
+	chk_true("the folder that holds the home and other homes is refused", why && strstr(why, "holds your home"));
+	chk_true("and is not shown", !hv_home_is_shown(root, "ws", root));
 	hv_restore(root);
 }
 
@@ -3224,6 +3253,87 @@ static void test_a_link_is_laid_once_however_often_it_is_asked(void)
 	chk("another target at the same spot is refused", wpe_contain_test_lay_link(&v, s, other), 1);
 	chk("a spot under a laid link is refused", wpe_contain_test_lay_link(&v, under, t), 1);
 	chk_true("nothing was added by the refusals", v.links.n == 1 && v.link_targets.n == 1);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/** hv_view_refused_as_unsafe - Is the host view @v refused by the owner's own check, as "the sandbox view"? */
+static int hv_view_refused_as_unsafe(WpeContainView *v)
+{
+	return wpe_contain_test_view_verify(v) == 1 && v->refused_key && strcmp(v->refused_key, "the sandbox view") == 0 &&
+	       v->refused_why && strstr(v->refused_why, "overlaps a place");
+}
+
+/** hv_lay_by_hand - Put a link in the lists of @v without the layer's own gates, as a bug would. */
+static void hv_lay_by_hand(WpeContainView *v, const char *root, const char *spot, const char *target)
+{
+	char s[PATH_MAX], t[PATH_MAX];
+
+	hv_path(s, sizeof s, root, spot);
+	hv_path(t, sizeof t, root, target);
+	wpe_contain_list_add(&v->links, s);
+	wpe_contain_list_add(&v->link_targets, t);
+}
+
+/* @scenario SC-ai-contain-hv-check-names */
+static void test_the_owners_check_refuses_a_view_with_a_name_where_it_must_not_be(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], place[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_view(&v, root);
+	hv_lay_by_hand(&v, root, "x/a", "real");
+	chk("a link in a hidden spot passes the check", wpe_contain_test_check_names(&v), 0);
+	chk_true("and the view is not refused", wpe_contain_test_view_verify(&v) == 0);
+	wpe_contain_view_free(&v);
+	hv_view(&v, root);
+	hv_path(place, sizeof place, root, "data");
+	wpe_contain_list_add(&v.ro, place);
+	hv_lay_by_hand(&v, root, "data/lnk", "real");
+	chk("a link laid at a spot a place shows is refused", wpe_contain_test_check_names(&v), -1);
+	chk_true("and the start is refused with the sandbox view", hv_view_refused_as_unsafe(&v));
+	wpe_contain_view_free(&v);
+	hv_view(&v, root);
+	hv_lay_by_hand(&v, root, "x/a", "real");
+	hv_lay_by_hand(&v, root, "x/a/b", "real2");
+	chk("a link under a link is refused", wpe_contain_test_check_names(&v), -1);
+	chk_true("and the start is refused with the sandbox view", hv_view_refused_as_unsafe(&v));
+	wpe_contain_view_free(&v);
+	hv_view(&v, root);
+	hv_lay_by_hand(&v, root, "home/.ssh/lnk", "real");
+	chk("a link inside a credential place is refused", wpe_contain_test_check_names(&v), -1);
+	chk_true("and the start is refused with the sandbox view", hv_view_refused_as_unsafe(&v));
+	wpe_contain_view_free(&v);
+	hv_view(&v, root);
+	hv_lay_by_hand(&v, root, "x/a", "home/.config/gh");
+	chk("a link that leads into a credential place is refused", wpe_contain_test_check_names(&v), -1);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-hv-name-unlisted */
+static void test_a_word_of_the_command_line_in_the_home_is_not_shown_unless_listed(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], inside[PATH_MAX], outside[PATH_MAX];
+	const char *why;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_view(&v, root);
+	hv_path(inside, sizeof inside, root, "home/.config/other");
+	hv_path(outside, sizeof outside, root, "data");
+	why = wpe_contain_test_name_why_not(&v, inside, WPE_CONTAIN_NAME_WORD);
+	chk_true("a word of the command line in the home is refused: it is not listed",
+	         why && strstr(why, "is in your home and is not listed"));
+	chk_true("the same folder, listed, is allowed",
+	         wpe_contain_test_name_why_not(&v, inside, WPE_CONTAIN_NAME_LISTED_RO) == NULL);
+	chk_true("a word outside the home is allowed",
+	         wpe_contain_test_name_why_not(&v, outside, WPE_CONTAIN_NAME_WORD) == NULL);
 	wpe_contain_view_free(&v);
 	hv_restore(root);
 }
@@ -3518,6 +3628,66 @@ static void test_the_engine_notice_is_true_for_each_engine_where_the_program_is_
 	chk("where it cannot be sandboxed the hosted command is not held", command.held, 0);
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 	wpe_contain_notice_reset();
+}
+
+/* @scenario SC-ai-contain-hosted-bare-word */
+static void test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_contained(void)
+{
+	WpeContainSystem sys;
+	char line[300];
+
+	clear_settings();
+	wpe_contain_notice_reset();
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NO_BWRAP, 1);
+	chk_true("no sandbox for it: the word is plain, not the alarm",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), WPE_CONTAIN_WORD_BARE) == 0);
+	chk_true("and the bar says the same word, not that it is contained",
+	         wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_COMMAND) &&
+	         strcmp(line, WPE_CONTAIN_WORD_BARE) == 0);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	chk_true("the assistant's own commands that run unheld keep the alarm",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_NONE), "UNCONTAINED") == 0);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NO_PASTA, 1);
+	wpe_contain_system_forget();
+	wpe_contain_system(&sys);
+	if (sys.namespaces) {
+		chk_true("bubblewrap without passt: the program is not sandboxed either",
+		         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), WPE_CONTAIN_WORD_BARE) == 0);
+		chk_true("and the bar does not flash the tool profile's words for it",
+		         wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_COMMAND) &&
+		         strcmp(line, WPE_CONTAIN_WORD_BARE) == 0);
+		chk_true("while the assistant's own commands are still said to be held",
+		         wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_NONE) != NULL);
+	}
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_contain_system_forget();
+	wpe_contain_notice_reset();
+}
+
+/* @scenario SC-ai-contain-force-host */
+static void test_the_seam_cannot_unhold_a_hosted_program_outside_a_test_run(void)
+{
+	WpeContainReport plain, forced;
+	static const char *const words[] = {
+		WPE_CONTAIN_FORCE_NONE, WPE_CONTAIN_FORCE_NO_BWRAP, WPE_CONTAIN_FORCE_NO_PASTA, NULL
+	};
+	int i;
+
+	clear_settings();
+	wpe_test_seams_begin_from("test_ai_contain", NULL, NULL, NULL);
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	wpe_contain_system_forget();
+	wpe_contain_report(&wpe_contain_host_command, &plain);
+	for (i = 0; words[i]; i++) {
+		setenv(WPE_CONTAIN_ENV_FORCE, words[i], 1);
+		wpe_contain_report(&wpe_contain_host_command, &forced);
+		chk_true(words[i], forced.held == plain.held && strcmp(forced.fs, plain.fs) == 0 && forced.forced[0] == '\0');
+	}
+	wpe_test_seams_begin_from("test_ai_contain", "1", NULL, NULL);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_contain_report(&wpe_contain_host_command, &forced);
+	chk("in a test run the seam still lowers it", forced.held, 0);
+	wpe_contain_system_forget();
 }
 
 /** user_only_read_source - The text of @file in the source folder, or NULL. */
@@ -3861,15 +4031,15 @@ static void test_the_header_word_flash_and_notice_follow_what_is_held(void)
 	chk_true("with an engine in use that is not held: partial",
 	         strcmp(wpe_contain_word(1), "contained (partial)") == 0);
 	chk_true("the bar says the namespaces and the network",
-	         wpe_contain_flash_line(line, sizeof line, 0) &&
+	         wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_NONE) &&
 	         strcmp(line, "contained: namespaces, net off") == 0);
 	if (sys.pasta)
 		chk_true("with the web on and pasta, the network is open",
-		         wpe_contain_flash_line(line, sizeof line, 1) &&
+		         wpe_contain_flash_line(line, sizeof line, 1, WPE_CONTAIN_IN_USE_NONE) &&
 		         strcmp(line, "contained: namespaces, net open") == 0);
 	else
 		chk_true("with the web on and no pasta, the network stays off",
-		         wpe_contain_flash_line(line, sizeof line, 1) &&
+		         wpe_contain_flash_line(line, sizeof line, 1, WPE_CONTAIN_IN_USE_NONE) &&
 		         strcmp(line, "contained: namespaces, net off") == 0);
 	wpe_contain_notice_reset();
 	chk_true("a held system says no honesty line for commands",
@@ -3892,7 +4062,7 @@ static void test_the_header_word_flash_and_notice_follow_what_is_held(void)
 	         strcmp(wpe_contain_word(0), "contained (partial)") == 0);
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 	chk_true("a system that cannot hold them says UNCONTAINED", strcmp(wpe_contain_word(0), "UNCONTAINED") == 0);
-	chk_true("and no flash", wpe_contain_flash_line(line, sizeof line, 0) == NULL);
+	chk_true("and no flash", wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_NONE) == NULL);
 	wpe_contain_notice_reset();
 }
 
@@ -6426,6 +6596,7 @@ int main(int argc, char **argv)
 	   namespaces, so they hold on a host that can and on one that cannot.  The
 	   rows of the sandbox itself lift the seam. */
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_test_seams_begin_from("test_ai_contain", "1", NULL, NULL);   /* a test run: the seam may lower a hosted program too */
 	make_root();
 	{
 		char ws[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], prog[PATH_MAX];
@@ -6561,14 +6732,18 @@ int main(int argc, char **argv)
 	test_a_link_moved_between_the_ask_and_the_lay_is_dropped_with_its_name();
 	test_no_name_is_laid_inside_a_credential_place_or_the_runtime_folder();
 	test_the_gate_refuses_every_place_the_masks_hide_and_not_the_folder_that_holds_it();
-	test_the_home_is_refused_when_the_workspace_lies_inside_it();
+	test_the_home_listed_is_shown_whatever_the_workspace_and_the_folders_above_are_refused();
 	test_a_link_is_laid_once_however_often_it_is_asked();
+	test_the_owners_check_refuses_a_view_with_a_name_where_it_must_not_be();
+	test_a_word_of_the_command_line_in_the_home_is_not_shown_unless_listed();
 	test_the_vector_of_every_kind_of_name_has_the_one_owner_shape();
 	test_a_path_folder_of_thousands_of_links_is_judged_once_for_each_folder_it_leads_into();
 	test_the_note_for_a_hosted_program_names_what_to_install_on_linux_only();
 	test_the_note_is_said_once_per_session_and_not_for_a_program_that_is_held_or_let_go();
 	test_off_in_the_environment_holds_a_hosted_program_and_off_in_the_file_lets_it_go();
 	test_the_engine_notice_is_true_for_each_engine_where_the_program_is_held_or_not();
+	test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_contained();
+	test_the_seam_cannot_unhold_a_hosted_program_outside_a_test_run();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

@@ -366,7 +366,9 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
    is held, "contained (partial)" when the tools, hook and git are held and the
    engine in use is not (@engine: 0 for none, 1 for an engine with its login in
    the user's home, 2 for the user's own hosted command, which is held where it
-   is sandboxed), "UNCONTAINED" when the commands are not held. */
+   is sandboxed), "UNCONTAINED" when the commands are not held.  The hosted command on a system that
+   cannot sandbox it (no bubblewrap or no passt) runs as in a terminal: "not sandboxed". */
+#define WPE_CONTAIN_WORD_BARE      "not sandboxed"
 #define WPE_CONTAIN_IN_USE_NONE    0
 #define WPE_CONTAIN_IN_USE_ENGINE  1
 #define WPE_CONTAIN_IN_USE_COMMAND 2
@@ -392,14 +394,18 @@ int  wpe_contain_info_line(int index, char *buf, size_t n);
 const char *wpe_contain_notice_once(char *buf, size_t n, int engine);   /* @engine as for wpe_contain_word */
 /* The line the status row flashes at the first command of a session whose
    profile is held: "contained: namespaces, net off".  @buf, or NULL when the
-   tool profile is not held. */
-const char *wpe_contain_flash_line(char *buf, size_t n, int web);
+   tool profile is not held; "not sandboxed" when @engine is the hosted command and it runs bare. */
+const char *wpe_contain_flash_line(char *buf, size_t n, int web, int engine);
 void wpe_contain_notice_reset(void);      /* the tests: say it again */
 /* The note for the profile @p of a hosted program (the claude CLI, the hosted engine, AIHostCommand) that
    starts with no sandbox because this system cannot give one: it runs as it would in a terminal, and on
    Linux the note names what to install.  Said once per session: 0 afterwards, for a profile that is held,
    and when the user's own file says Off. */
 int wpe_contain_hosted_note_once(const WpeContainProfile *p, char *buf, size_t n);
+/* The note for a home the user listed to read (AIContainRead or a granted folder, or AIHostRead when
+   @engine is WPE_CONTAIN_IN_USE_COMMAND): it is shown read-only and the credential places stay hidden,
+   and the note names them.  Said once per session: 1 with the text in @buf, then 0. */
+int wpe_contain_home_note_once(int engine, char *buf, size_t n);
 /* Do the mount options of an overlay of these folders fit in one page?  Bubblewrap before
    0.12 passes them in one page (the editor then shows a git folder read-only past it);
    0.13 has no such limit.  1 when they fit, else 0. */
@@ -563,6 +569,8 @@ int wpe_contain_test_names_lay(WpeContainView *v);
 const char *wpe_contain_test_name_why_not(WpeContainView *v, const char *real, WpeContainNameHow how);
 int wpe_contain_test_masks_make(WpeContainView *v, const WpeContainProfile *p);
 int wpe_contain_test_lay_link(WpeContainView *v, const char *spot, const char *target);
+int wpe_contain_test_check_names(WpeContainView *v);
+int wpe_contain_test_view_verify(WpeContainView *v);
 void wpe_contain_test_gate_counts(unsigned *lookups, unsigned *calls);
 void wpe_contain_test_gate_counts_reset(void);
 int wpe_contain_test_path_folder_add(WpeContainView *v, const char *folder);

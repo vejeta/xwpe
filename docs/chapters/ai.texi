@@ -503,7 +503,8 @@ ending with @samp{| contained} while the commands run in a sandbox,
 @samp{| contained (partial)} while the engine in use is not fully held yet (its
 network is, its files are not) or the helper that ends the commands as they should is missing, and
 @samp{| UNCONTAINED}, in the error colour, while the commands are not held or
-@code{AIContain} is @code{off},
+@code{AIContain} is @code{off}, and @samp{| not sandboxed}, in plain colour,
+for your own hosted command on a system that cannot sandbox it,
 @pxref{Containment}), and
 two hint lines naming the input keys and the slash
 shortcuts; they appear the first time the chat is opened in a session, even
@@ -1065,9 +1066,11 @@ read-write, the folders you granted for reading read-only, and the folders of
 your @env{PATH} and the toolchain folders under your home (@file{~/.cargo},
 @file{~/.rustup}, @file{~/.local/bin}, @file{~/go}, @file{~/.pyenv}, @dots{})
 read-only; @code{AIContainRead} (colon separated folders, your own file only;
-@env{XWPE_AI_CONTAIN_READ} for one session) adds more.  One that is @file{/},
-your home or a folder above it (unless your workspace is the home or holds it)
-stops the start with a pane line that names the key, the folder and why.
+@env{XWPE_AI_CONTAIN_READ} for one session) adds more.  Your home itself may
+be listed: it is shown read-only, whatever the workspace, with every credential
+place hidden (the list below), and the pane says once what stays hidden.  One
+that is @file{/} or the folder that holds your home and other homes stops the
+start with a pane line that names the key, the folder and why.
 
 The places where a home keeps credentials are hidden even when something bound
 over them holds them, as when the workspace is your home or a granted folder
@@ -1430,10 +1433,13 @@ than the folder itself would.
 keep your home, for their login): your login, settings and history are not there
 to read or send, and the home is not writable beyond the empty folder the command
 gets.  Where it cannot be contained it runs as it would in a terminal and the
-status line says UNCONTAINED; nothing is refused for a missing tool, and then the
+status line says @samp{not sandboxed} (plain colour, not the red of
+@samp{UNCONTAINED}, which stays for the assistant's own commands running
+unheld); nothing is refused for a missing tool, and then the
 empty home, the hidden credential places and the names below do not apply.  The
 pane says so once per session, and on Linux says to install bubblewrap and passt
-to sandbox it.  @code{AIContain: off} in your own config file lets a hosted
+to sandbox it.  The empty home covers the home at its own path only: a second
+mount of the home (a bind of it at another path) is not masked yet.  @code{AIContain: off} in your own config file lets a hosted
 program go; @env{XWPE_AI_CONTAIN=off} in the environment does not, it only
 switches off the assistant's own commands.  The programs under your
 home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
@@ -1443,8 +1449,9 @@ so its tools still run.  Anything else it needs from your home, a script or a
 data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
 (it may also change them): the fields @strong{Host reads (Alt-R)} and
 @strong{Host writes (Alt-T)} in Options > AI > Advanced.  A folder listed is
-checked as @code{AIContainRead} is: @file{/}, your home or a folder above it
-(unless your workspace is the home or holds it), @file{/tmp}, @file{/var/tmp},
+checked as @code{AIContainRead} is: @file{/}, the folder that holds your home and
+other homes (your home itself is shown read-only with the credential places
+hidden), @file{/tmp}, @file{/var/tmp},
 @file{/run} or a folder that holds them, and your runtime folder are refused,
 and the start is refused with a pane line that names the key, the folder and the
 reason.  A folder that is one of your credential places, or lies inside one
@@ -1512,7 +1519,8 @@ session started with @env{XWPE_AI_CONTAIN} shows it and labels the row
 it was, so the environment never becomes configuration.  A value of
 @code{AIContain} that is none of the three words is read as @code{standard},
 never as @code{off}.  @kbd{Alt-G i} prints the report into the pane.
-@env{XWPE_AI_CONTAIN_FORCE} (tests only; words separated by
+@env{XWPE_AI_CONTAIN_FORCE} (tests only, honoured for a hosted program only
+when the test guard @env{XWPE_TEST_SEAMS}=1 is also set; words separated by
 commas) makes the system answer with less: @samp{none} (no sandbox and no
 helper restrictions), @samp{no-bwrap} (the helper alone), @samp{abi=N}
 (Landlock no newer than version N: it masks what the kernel has, it is not an
@@ -2300,8 +2308,8 @@ other profile keeps them.  Only your own file may set it;
 Folders, colon separated, the hosted command of your own
 (@code{AIHostCommand}) may read, shown read-only beside the workspace.  The
 command starts with an empty home when it is contained (Linux with bwrap and
-passt), so this is where a script or a data folder it needs is named.  A folder the place check refuses (@file{/}, your home or a
-folder above it unless your workspace is the home or holds it, a credential
+passt), so this is where a script or a data folder it needs is named.  A folder the place check refuses (@file{/}, the folder
+that holds your home and other homes, a credential
 place or a folder inside one, the folders the sandbox keeps empty, your runtime
 folder) stops the start and the pane says which and why.  Only your own file may set it;
 @env{XWPE_AI_HOST_READ} overrides it for one session.
