@@ -31,6 +31,12 @@ Bugs fixed in 1.6.x:
   hosted engine's file edits get the same treatment at its permission step:
   the copy is made before the yes goes back, and a refusal reaches the engine
   with its reason.
+* A line your program prints in two parts, before and after a stop, a step or
+  a continue, stays one row in Messages under gdb.  It used to be cut in two
+  rows at every step, and a line from the debugger or the language server
+  that arrived meanwhile could be typed into it.  Now that line is written
+  above the unfinished row, the cursor waits at the row's end, and "Program
+  exited" and "End of Debugging" come below it.
 * Keys: Alt-G is Go to Line in every mode, wpe and xwpe included; the
   assistant's menu opens on Alt-A (it was on Alt-G, which hid Go to Line in
   the programming editor), and Execute Make moved from Alt-A to Alt-K.  The

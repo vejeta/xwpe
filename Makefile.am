@@ -77,6 +77,7 @@ we_SOURCES = \
   we_edit.c \
   we_cancel.c \
   we_waitline.c \
+  we_progrow.c \
   we_pmsg.c \
   we_buffer.c \
   we_closed.c \
@@ -358,6 +359,7 @@ noinst_HEADERS = \
   we_testdump.h \
   we_buffer.h \
   we_waitline.h \
+  we_progrow.h \
   we_winkind.h \
   we_synrow.h \
   we_cancel.h \
@@ -689,8 +691,16 @@ test_lineend_CFLAGS = $(TEST_CFLAGS)
 # Esc ends them, output above the foot, a clear that keeps the lines, a row
 # the user rewrote left alone.
 check_PROGRAMS += test_waitline
-test_waitline_SOURCES = tests/test_waitline.c we_waitline.c we_buffer.c we_testseam.c we_lineend.c we_winkind.c we_fmt.c tests/stub_write_window.c
+test_waitline_SOURCES = tests/test_waitline.c we_waitline.c we_progrow.c we_buffer.c we_testseam.c we_lineend.c we_winkind.c we_fmt.c tests/stub_write_window.c
 test_waitline_CFLAGS = $(TEST_CFLAGS)
+
+# The owner of the program's unfinished line in Messages (we_progrow.c) with
+# the waiting lines' owner and the buffer's owner, the editor's side played by
+# stubs: a half line continued across reads, another writer's line above it,
+# a clear, a wrap, a backspace over a whole character.
+check_PROGRAMS += test_progrow
+test_progrow_SOURCES = tests/test_progrow.c we_progrow.c we_waitline.c we_buffer.c we_testseam.c we_lineend.c we_winkind.c we_fmt.c tests/stub_write_window.c
+test_progrow_CFLAGS = $(TEST_CFLAGS)
 
 # The lines kept behind a box until it closes (we_pmsg.c), the editor's side
 # played by recorders: the order they come out in, the count of the ones
@@ -1509,6 +1519,16 @@ TESTS += tests/check-hosted-net.sh
 # deleted function comes back or when a waiter names no claim.
 TESTS += test_waitline tests/check-waitline-owner.sh test_pmsg
 
+# One owner of the program's unfinished line in Messages (we_progrow.c): a
+# program that prints half a line and goes on after a stop or another
+# writer's line keeps one row.  tests/check-program-row.sh fails when the
+# owner's hooks or its writer are called from outside their places, when the
+# owner's state is reachable from another file, when a function of the old
+# assemblers comes back above its ceiling in tests/program-row.allow, or when
+# that ceiling is above what the sources hold, when a run begin names the
+# owner, or when a debugger backend has no row in tests/program-row.backends.
+TESTS += test_progrow tests/check-program-row.sh
+
 # One owner of a blocking read of a line or a name (wpe_fd_read_line in
 # we_fdloop.c): tests/check-fd-reads.sh fails when a function reads a
 # descriptor and tests/fd-reads.allow does not classify it, when a loop line
@@ -2314,6 +2334,10 @@ EXTRA_DIST = \
   tests/check-fd-reads.sh \
   tests/fd-reads.allow \
   tests/waitline-owner.allow \
+  tests/check-program-row.sh \
+  tests/program-row.allow \
+  tests/program-row.backends \
+  tests/test_progrow.c \
   tests/test_waitline.c \
   tests/test_pmsg.c \
   tests/check-path-buffers.sh \

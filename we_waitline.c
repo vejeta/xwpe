@@ -29,6 +29,7 @@
 #include "we_fmt.h"
 #include "we_paint.h"
 #include "we_waitline.h"
+#include "we_progrow.h"
 
 extern BUFFER *e_p_m_buffer;
 
@@ -339,19 +340,24 @@ int wpe_wait_shown(const WpeWait *w)
  * @b: the buffer the writer appends to.
  *
  * A writer of output calls this before it appends and wpe_wait_lay after, so
- * the last row is output again for the time between (which keeps a program's
- * half line a half line), and the output lands above the foot.  Another
+ * the last row is output again for the time between, and the output lands
+ * above the foot.  The program's unfinished row (we_progrow.c) is taken out
+ * too, so the output lands above it and the row stays the last one.  Another
  * buffer is not Messages and is left alone.
  * Return: the rows taken out.
  */
 int wpe_wait_lift(BUFFER *b)
 {
+ int taken;
+
  if (b == NULL || b != e_p_m_buffer)
   return(0);
  g_lift_depth++;
  if (g_lift_depth > 1)
   return(0);
- return(wait_take_out(b));
+ taken = wait_take_out(b);
+ wpe_progrow_aside(b);
+ return(taken);
 }
 
 /**
@@ -365,6 +371,7 @@ void wpe_wait_lay(BUFFER *b)
  g_lift_depth--;
  if (g_lift_depth > 0)
   return;
+ wpe_progrow_back(b);
  wait_put_back(b);
 }
 
@@ -406,6 +413,7 @@ int wpe_wait_messages_clear(BUFFER *b)
  r = e_buffer_clear(b);
  if (b != e_p_m_buffer)
   return(r);
+ wpe_progrow_cleared();
  for (i = 0; i < g_nwaiters; i++)
   g_waiters[i]->laid = 0;
  if (r == E_BUFFER_OK && g_lift_depth == 0)

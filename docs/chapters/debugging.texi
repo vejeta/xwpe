@@ -770,6 +770,12 @@ Press @kbd{Ctrl-G P} (or @samp{Debug @result{} Program output}) to
 view the Messages buffer with full scroll.  The output accumulates
 across steps, so you can see the complete program output at any time.
 
+A line the program has printed only in part (a prompt such as
+@samp{x = }) stays one row in Messages across a stop, a step and a
+continue, and the cursor waits at its end.  A line from the debugger or
+the language server that arrives meanwhile is written above that row,
+and the program's exit line comes below it.
+
 If you close Messages while the program runs, its output is still read:
 under gdb, jdb, sdb, dbx and xdb what it prints while Messages is closed
 goes to the User Screen (@kbd{Alt-F5}) only.  Under a68g and the debug

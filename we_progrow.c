@@ -1,0 +1,470 @@
+/* we_progrow.c -- the one owner of the program's unfinished line in Messages. */
+/* Copyright (C) 2026 Juan Manuel Mendez Rey                    */
+/* This is free software; you can redistribute it and/or        */
+/* modify it under the terms of the                             */
+/* GNU General Public License, see the file COPYING.            */
+/*
+   What the user gets: a program that prints "x = ", is stopped, stepped or
+   continued, and then prints "5\n", shows one row "x = 5" in Messages, and
+   news from the debugger or the language server that arrives in between is a
+   row of its own above it, never typed into it and never cutting it.
+
+   The rule that keeps it so (the rule of we_waitline.c, for one more row):
+   the line is kept here as text, and the buffer is believed only while its
+   last row reads exactly as that text.  There is no flag that a reset, a
+   clear or another writer can leave wrong: a row that does not read as the
+   line is not the program's, and the line is forgotten instead of typed onto
+   it.  Every other writer of Messages brackets its append with wpe_wait_lift
+   and wpe_wait_lay, and those two call wpe_progrow_aside and wpe_progrow_back,
+   so the unfinished row leaves the buffer for the time of the other writer's
+   append and comes back as the last row of output after it. */
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "edit.h"
+#include "we_buffer.h"
+#include "we_rowread.h"
+#include "we_waitline.h"
+#include "we_progrow.h"
+
+/* The first size of the line's text, in bytes. */
+#define PROGROW_FIRST_CAP 256
+
+/* The most bytes of one UTF-8 character that starts with a given lead byte. */
+#define PROGROW_LEAD_2 0xC0
+#define PROGROW_LEAD_3 0xE0
+#define PROGROW_LEAD_4 0xF0
+
+/* The columns a row of Messages keeps free at its end, as the debugger's
+   text always did, and the least room a row may be given. */
+#define PROGROW_ROW_MARGIN 1
+#define PROGROW_ROW_MIN 1
+
+#define PROGROW_DEL 0x7F
+
+/* The unfinished line: its text exactly as its row reads, how many bytes it
+   has (0 = the program has no unfinished line), whether its row is out of the
+   buffer inside another writer's bracket, whether the program's own write is
+   in progress (the brackets it makes itself take nothing aside), and whether
+   the program ended while the row was aside (it is laid, then forgotten). */
+static struct
+{
+ char *text;
+ int len;
+ int cap;
+ int aside;
+ int ending;
+ int writing;
+} g_progrow;
+
+/**
+ * progrow_forget - The program has no unfinished line any more.
+ *
+ * What the user gets: the program's next byte starts a row of its own.
+ */
+static void progrow_forget(void)
+{
+ g_progrow.len = 0;
+ g_progrow.aside = 0;
+ g_progrow.ending = 0;
+}
+
+/**
+ * progrow_reserve - Make room for one more byte in the line's text.
+ * Return: 0, or -1 when memory is short and the text is as it was.
+ */
+static int progrow_reserve(void)
+{
+ char *grown;
+ int cap;
+
+ if (g_progrow.len < g_progrow.cap)
+  return(0);
+ cap = g_progrow.cap ? g_progrow.cap * 2 : PROGROW_FIRST_CAP;
+ grown = realloc(g_progrow.text, (size_t)cap);
+ if (grown == NULL)
+  return(-1);
+ g_progrow.text = grown;
+ g_progrow.cap = cap;
+ return(0);
+}
+
+/**
+ * progrow_limit - The most bytes the program's row may hold in @b.
+ * Return: the width of a row of Messages less its margin, at least one.
+ */
+static int progrow_limit(const BUFFER *b)
+{
+ int limit = b->mx.x - PROGROW_ROW_MARGIN;
+
+ if (limit < PROGROW_ROW_MIN)
+  return(PROGROW_ROW_MIN);
+ return(limit);
+}
+
+/**
+ * progrow_char_need - The bytes a byte brings into the row's width.
+ * @c: the byte the program printed.
+ * Return: the length of the whole character when @c is a UTF-8 lead byte,
+ * else 1.
+ *
+ * What the user gets: a character is never cut between two rows.
+ */
+static int progrow_char_need(unsigned char c)
+{
+ if (c >= PROGROW_LEAD_4)
+  return(4);
+ if (c >= PROGROW_LEAD_3)
+  return(3);
+ if (c >= PROGROW_LEAD_2)
+  return(2);
+ return(1);
+}
+
+/**
+ * progrow_row_reads_text - Does row @y of @b read exactly as the line?
+ * @b: the Messages text; @y: a row.
+ *
+ * Compared by length first and then byte for byte.  The line never holds a
+ * NUL byte (the byte step drops it), so the C comparison reads all of it.
+ */
+static int progrow_row_reads_text(const BUFFER *b, int y)
+{
+ if (!wpe_row_stored(b, y) || wpe_row_len(b, y) != g_progrow.len)
+  return(0);
+ return(strncmp(wpe_row_text(b, y, 0), g_progrow.text, (size_t)g_progrow.len) == 0);
+}
+
+/**
+ * progrow_refuse - A row could not be written: say so and forget the line.
+ * @b: the Messages text.
+ *
+ * Output never goes missing in silence: the status row says memory is short.
+ */
+static void progrow_refuse(BUFFER *b)
+{
+ wpe_buffer_say_nomem(b, "the program's output");
+ progrow_forget();
+}
+
+/**
+ * progrow_add_row - Put an empty row at the end of @b.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ */
+static int progrow_add_row(BUFFER *b)
+{
+ return(e_buffer_insert_blank(b, b->mxlines, E_BUFFER_STEP_NEW));
+}
+
+/**
+ * progrow_store_last_row - Make the last row of @b read as the line.
+ * @b: the Messages text.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ */
+static int progrow_store_last_row(BUFFER *b)
+{
+ return(e_buffer_set_line(b, b->mxlines - 1, g_progrow.text, g_progrow.len));
+}
+
+/**
+ * progrow_append_line_row - Add the line as one row at the end of @b, byte for
+ * byte.
+ * @b: the Messages text.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ *
+ * It does not wrap, skip an empty row or normalise a line break: the row must
+ * read exactly as the line so that the next write finds it again.
+ */
+static int progrow_append_line_row(BUFFER *b)
+{
+ int r = progrow_add_row(b);
+
+ if (r != E_BUFFER_OK || g_progrow.len == 0)
+  return(r);
+ return(progrow_store_last_row(b));
+}
+
+/**
+ * progrow_finish_row - End the program's row and start the next one.
+ * @b: the Messages text; @dirty: the row has changed since it was stored.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ *
+ * With the row out of the buffer the finished line is appended as a row of
+ * its own, in order, and the line starts again empty.
+ */
+static int progrow_finish_row(BUFFER *b, int *dirty)
+{
+ int r;
+
+ if (g_progrow.aside)
+  r = progrow_append_line_row(b);
+ else
+ {
+  r = E_BUFFER_OK;
+  if (*dirty)
+   r = progrow_store_last_row(b);
+  if (r == E_BUFFER_OK)
+   r = progrow_add_row(b);
+ }
+ g_progrow.len = 0;
+ *dirty = 0;
+ return(r);
+}
+
+/**
+ * progrow_erase_char - Backspace: take one whole character off the line.
+ *
+ * What the user gets: a program that erases with backspace removes a whole
+ * UTF-8 character, never half of one.
+ */
+static void progrow_erase_char(void)
+{
+ if (g_progrow.len > 0)
+  g_progrow.len = e_utf8_char_before((const unsigned char *)g_progrow.text,
+                                     g_progrow.len, g_progrow.len);
+}
+
+/**
+ * progrow_needs_wrap - Would this byte pass the width of the row?
+ * @b: the Messages text; @c: the byte.
+ *
+ * A continuation byte follows its lead byte, which was fitted whole, so only
+ * a lead byte or a plain byte asks.  A row with nothing in it never wraps.
+ */
+static int progrow_needs_wrap(const BUFFER *b, unsigned char c)
+{
+ if (g_progrow.len == 0)
+  return(0);
+ return(g_progrow.len +progrow_char_need(c) > progrow_limit(b));
+}
+
+/**
+ * progrow_type_byte - Type one byte at the end of the line.
+ * @b: the Messages text; @c: the byte; @dirty: set when the row changed.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ *
+ * What the user gets: a long line is shown whole, in rows, and nothing the
+ * program printed is cut off at the width of the window.
+ */
+static int progrow_type_byte(BUFFER *b, unsigned char c, int *dirty)
+{
+ int r = E_BUFFER_OK;
+
+ if (progrow_needs_wrap(b, c))
+  r = progrow_finish_row(b, dirty);
+ if (r != E_BUFFER_OK)
+  return(r);
+ if (progrow_reserve() != 0)
+  return(E_BUFFER_NOMEM);
+ g_progrow.text[g_progrow.len++] = (char)c;
+ *dirty = 1;
+ return(E_BUFFER_OK);
+}
+
+/**
+ * progrow_apply_byte - One byte the program printed.
+ * @b: the Messages text; @c: the byte; @dirty: set when the row changed.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ *
+ * The one byte step of the program's text, whatever debugger it came from.
+ * A carriage return and a NUL byte are dropped: a row of Messages is read as
+ * a C string, so a NUL would cut the row where the line goes on, and the
+ * row would no longer read as the line.
+ */
+static int progrow_apply_byte(BUFFER *b, unsigned char c, int *dirty)
+{
+ if (c == '\r' || c == '\0')
+  return(E_BUFFER_OK);
+ if (c == '\n')
+  return(progrow_finish_row(b, dirty));
+ if (c == '\b' || c == PROGROW_DEL)
+ {
+  progrow_erase_char();
+  *dirty = 1;
+  return(E_BUFFER_OK);
+ }
+ return(progrow_type_byte(b, c, dirty));
+}
+
+/**
+ * progrow_claim_row - Find the row the program's next byte goes on.
+ * @b: the Messages text, its waiting lines out.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ *
+ * With an unfinished line the last row must read as it, or the line is
+ * forgotten (something wrote around the owner, or Messages is another text).
+ * With no line the program starts a row of its own unless the last row is
+ * empty already.  With the row aside there is nothing in the buffer to find.
+ */
+static int progrow_claim_row(BUFFER *b)
+{
+ int last = b->mxlines - 1;
+
+ if (g_progrow.aside)
+  return(E_BUFFER_OK);
+ if (g_progrow.len > 0 && !progrow_row_reads_text(b, last))
+  progrow_forget();
+ if (g_progrow.len > 0)
+  return(E_BUFFER_OK);
+ if (b->mxlines == 0 || wpe_row_len(b, last) > 0)
+  return(progrow_add_row(b));
+ return(E_BUFFER_OK);
+}
+
+/**
+ * progrow_apply_bytes - Apply every byte of one piece to the row and the line.
+ * @b: the Messages text; @bytes, @n: the piece.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ *
+ * The row is written when it ends and once at the end of the piece, not for
+ * each byte.
+ */
+static int progrow_apply_bytes(BUFFER *b, const char *bytes, int n)
+{
+ int i, r, dirty = 0;
+
+ for (i = 0; i < n; i++)
+ {
+  r = progrow_apply_byte(b, (unsigned char)bytes[i], &dirty);
+  if (r != E_BUFFER_OK)
+   return(r);
+ }
+ if (!dirty || g_progrow.aside)
+  return(E_BUFFER_OK);
+ return(progrow_store_last_row(b));
+}
+
+/**
+ * progrow_put_cursor - Put the cursor at the end of the program's row.
+ * @b: the Messages text.
+ *
+ * Where what the user types is echoed.
+ */
+static void progrow_put_cursor(BUFFER *b)
+{
+ if (g_progrow.aside || b->mxlines < 1)
+  return;
+ e_buffer_cursor_set(b, b->mxlines - 1, wpe_row_len(b, b->mxlines - 1));
+}
+
+/**
+ * wpe_progrow_write - The program printed.
+ * @b: the Messages text; @bytes, @n: what it printed.
+ *
+ * What the user sees: the program's text at the end of its output in
+ * Messages, a half line continued where it was left, the waiting lines below
+ * it.
+ */
+void wpe_progrow_write(BUFFER *b, const char *bytes, int n)
+{
+ int was_writing = g_progrow.writing;
+ int r;
+
+ if (b == NULL || bytes == NULL || n <= 0)
+  return;
+ g_progrow.writing = 1;
+ wpe_wait_lift(b);
+ r = progrow_claim_row(b);
+ if (r == E_BUFFER_OK)
+  r = progrow_apply_bytes(b, bytes, n);
+ if (r == E_BUFFER_OK)
+  progrow_put_cursor(b);
+ else
+  progrow_refuse(b);
+ wpe_wait_lay(b);
+ g_progrow.writing = was_writing;
+}
+
+/**
+ * wpe_progrow_end - The program can print no more.
+ *
+ * What the user sees: the row stays as it is and the next line, the program's
+ * exit, comes below it.  A row that is out of the buffer at that moment is
+ * laid first, then forgotten.
+ */
+void wpe_progrow_end(void)
+{
+ if (g_progrow.aside)
+  g_progrow.ending = 1;
+ else
+  progrow_forget();
+}
+
+/**
+ * wpe_progrow_cursor - Where typed input is echoed.
+ * @b: the Messages text; @row, @len: receive the row and its length.
+ * Return: 1 when the program has an unfinished row in @b, else 0.
+ */
+int wpe_progrow_cursor(const BUFFER *b, int *row, int *len)
+{
+ int y;
+
+ if (b == NULL || g_progrow.len == 0 || g_progrow.aside)
+  return(0);
+ y = b->mxlines - 1 - wpe_wait_foot_rows(b);
+ if (!progrow_row_reads_text(b, y))
+  return(0);
+ *row = y;
+ *len = g_progrow.len;
+ return(1);
+}
+
+/**
+ * wpe_progrow_aside - Another writer is about to append to Messages.
+ * @b: the Messages text, its waiting lines already out.
+ *
+ * What the user gets: the writer's line lands above the unfinished row, not
+ * on it.  A last row that is not the line means the line is forgotten.
+ */
+void wpe_progrow_aside(BUFFER *b)
+{
+ int last;
+
+ if (g_progrow.writing || g_progrow.len == 0 || g_progrow.aside || b == NULL)
+  return;
+ last = b->mxlines - 1;
+ if (!progrow_row_reads_text(b, last))
+ {
+  progrow_forget();
+  return;
+ }
+ if (e_buffer_delete_lines(b, last, 1, E_BUFFER_STEP_NEW) != E_BUFFER_OK)
+ {
+  progrow_refuse(b);
+  return;
+ }
+ g_progrow.aside = 1;
+}
+
+/**
+ * wpe_progrow_back - The other writer has appended; the row comes back.
+ * @b: the Messages text, its waiting lines still out.
+ *
+ * What the user gets: the unfinished row is the last row of output again, so
+ * the program's next bytes and the echo of the user's typing continue it.
+ */
+void wpe_progrow_back(BUFFER *b)
+{
+ if (!g_progrow.aside)
+  return;
+ g_progrow.aside = 0;
+ if (g_progrow.len > 0 && progrow_append_line_row(b) != E_BUFFER_OK)
+ {
+  progrow_refuse(b);
+  return;
+ }
+ if (g_progrow.ending)
+  progrow_forget();
+}
+
+/**
+ * wpe_progrow_cleared - Messages was emptied.
+ *
+ * What the user gets: the program's next byte starts a row in the empty
+ * Messages, never a row typed over a stranger's text.
+ */
+void wpe_progrow_cleared(void)
+{
+ progrow_forget();
+}

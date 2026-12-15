@@ -1,0 +1,17 @@
+# program-row.allow -- the assemblers of the program's text that the owner of
+# its unfinished line (we_progrow.c) replaces, and how many times the sources
+# still name each.
+#
+# name|count|reason
+#
+# count is how many whole-word mentions the top-level sources hold now.  It
+# may only fall: each pass that moves a writer onto the owner lowers it, and
+# a name that is back above its ceiling fails the check.  A ceiling above
+# what the sources hold fails too, so no slack is left behind.
+pty_line_buf|8|the stop's second assembler, until the flush goes
+pty_line_len|10|the stop's second assembler, until the flush goes
+e_d_pty_flush_line|3|the stop's second assembler, until the flush goes
+e_d_pty_flush_to_messages|3|the stop's second assembler, until the flush goes
+e_d_a68g_show_in_messages|2|a68g's piece writer, until it moves onto the door
+g_dap_shown|7|DAP's shown index, until it becomes the door's
+e_run_pty_apply_byte|2|the Run path's byte step, until it moves onto the owner
