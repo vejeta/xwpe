@@ -138,7 +138,7 @@ things the emulated pipeline does not cover:
       and run tests/x11/test_display_lost.py with XWPE_BIN pointing at that
       build: every row must pass.  Then, under a debugger stop, send SIGTERM to
       xwpe and end the X server at once: the debugged program must be gone.
-  [ ] Approval of a command (also under X11): Alt-G g, the ask dial, a
+  [ ] Approval of a command (also under X11): Alt-A g, the ask dial, a
       command long enough to fill the assistant pane exactly (the trace line
       "approval fit rows=N room=N" says so).  Type keys while the run is at
       the question (tests/x11/test_ai_approval_in_view.py cannot read the

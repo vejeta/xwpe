@@ -84,9 +84,8 @@ A few notes on the tables.  @kbd{Alt-F9}, @kbd{Alt-F8} and @kbd{Alt-F7}
 (Compile, Next error, Previous error) work where they reach the editor
 (the X11 and Wayland windows, the Linux console); terminal emulators keep
 them, so the menus show only the @kbd{Alt}-letter keys.  In the
-programming editor @kbd{Alt-G} opens the assistant instead of Go to line,
-so Go to line is reached from the Search menu there and the menu does not
-offer the key it cannot honour.  @kbd{Alt-F5} (User screen) replays the
+programming editor @kbd{Alt-G} is Go to line, as in the plain editor, and
+@kbd{Alt-A} opens the assistant.  @kbd{Alt-F5} (User screen) replays the
 program's own full screen, for programs that paint (ANSI colour, cursor
 positioning): the console (wpe) hands the terminal back, and xwpe (X11 and
 Wayland) paints it in its own window.  @kbd{Ctrl-G P} focuses the Messages

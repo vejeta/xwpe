@@ -662,8 +662,7 @@
           Ctrl-F4
           Ctrl L         Repeat the last search or replace
 
-          Alt G          Goto line (plain editor, we; in wpe and xwpe
-                         Alt G is the assistant: use Search, Go to Line)
+          Alt G          Goto line (we, wpe and xwpe)
 
 
 
@@ -743,7 +742,9 @@
 
           Alt L     Install a project (see also project-file)
 
-          Alt A     Start make(1)
+          Alt K     Start make(1)
+
+          Alt A     Open the assistant's menu (wpe and xwpe)
 
           Alt V     Jump to the previous error
                     (see also Message-Window)

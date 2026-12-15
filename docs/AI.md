@@ -1,6 +1,6 @@
 # The AI assistant in xwpe (experimental)
 
-xwpe can host a local-first **AI assistant** behind the **`Alt-G`** prefix, the
+xwpe can host a local-first **AI assistant** behind the **`Alt-A`** prefix, the
 same way the `Alt-Q` prefix drives the [language server](LSP.md). It is
 **opt-in and off by default** -- a stock build contains none of it, so a distro
 (or anyone who does not want AI in their editor) gets the exact classic editor.
@@ -18,34 +18,34 @@ ollama pull qwen2.5-coder      # or deepseek-coder, codellama, ...
 ./configure --enable-ai && make
 
 # 3. run it, enable the assistant once (Options > AI, "Enable AI assistant"),
-#    then use the Alt-G prefix
+#    then use the Alt-A prefix
 ./wpe
 ```
 
 That is all: with Ollama as the backend and no model chosen, xwpe auto-selects a
-code model (preferring a larger one you have installed), so the first `Alt-G a`
+code model (preferring a larger one you have installed), so the first `Alt-A a`
 just works. Point it elsewhere with `XWPE_AI_BACKEND` / `XWPE_AI_ENDPOINT` /
 `XWPE_AI_MODEL` or in **Options > AI** (Alt-M lists the backend's models). Every
 mode is handed the files you have open as context, so you never have to tell it
 what you are working on.
 
-`Alt-G` and the `Alt-G AI` entry on the bottom bar belong to programming mode
-(`wpe`, `xwpe`): under `we` Alt-G is Go to Line and the bar keeps its classic
-slot. Options > AI exists in both modes. The first time you open the menu, by
+`Alt-A` and the `Alt-A AI` entry on the bottom bar belong to programming mode
+(`wpe`, `xwpe`): under `we` Alt-A is not bound and the bar keeps its classic
+slot. Alt-G is Go to Line in every mode. Options > AI exists in both modes. The first time you open the menu, by
 key or by a click on the bar entry, a one-time notice states the trust model;
 Enter or `y` accepts, `n` or Esc declines, and a menu letter both accepts and
 runs that action. The acceptance is kept in `$XDG_CONFIG_HOME/xwpe/ai_consented`
 (else `~/.config/xwpe/ai_consented`); `XWPE_AI_ENABLE` or `XWPE_AI_CONSENTED=1`
 skips the notice. With no home folder known nothing is remembered and the
 notice comes back at every start; a marker in the folder you started in never
-counts. With the menu open, a second `Alt-G` changes nothing, a main
+counts. With the menu open, a second `Alt-A` changes nothing, a main
 menu's own letter (`Alt-F`, `Alt-E`, ...) opens that menu, and the arrow keys
 step over the divider.
 
 It has six main actions, all streaming and non-blocking (the editor stays live while
 the model works):
 
-- **Ask** (`Alt-G a`) -- a **chat** pane docked at the bottom. It can read files
+- **Ask** (`Alt-A a`) -- a **chat** pane docked at the bottom. It can read files
   in the workspace to answer, and keeps context across the conversation.
   The pane takes the bottom half under the file windows; when the Messages
   window is open too (a build, a changeset review) the two share the bottom
@@ -56,7 +56,7 @@ the model works):
   beside it or closing, a resize), so a long reply reads whole over more rows
   instead of ending cut at the border, and a reply that wraps over several
   rows copies as the one line it is.
-- **Edit** (`Alt-G e`) -- rewrite code from an instruction. It sends a marked
+- **Edit** (`Alt-A e`) -- rewrite code from an instruction. It sends a marked
   block when one is active, the whole file when it fits the context limit, or a
   consecutive window around the cursor when the file is larger. For that large
   file case, the pane reports the sent range, for example
@@ -94,12 +94,12 @@ the model works):
   open lays it out again for the new size, next to the same hunk. Accepted
   hunks apply as **one** edit that a single **`Ctrl-U`** undoes, and the cursor
   rests on the first accepted hunk so it is on screen.
-- **Multi-file edit** (`Alt-G f`) -- studies the workspace read-only, then
+- **Multi-file edit** (`Alt-A f`) -- studies the workspace read-only, then
   proposes one coordinated change across several files. It has one name
   wherever you meet it: the menu row, the prompt (`Multi-file edit: task`),
   its status lines in the assistant pane, prefixed `[Multi-file edit]`, and the
   approval dialog's title.
-- **Agent (tools)** (`Alt-G g`) -- a tool-using agent: it lists/reads/greps files
+- **Agent (tools)** (`Alt-A g`) -- a tool-using agent: it lists/reads/greps files
   and proposes `write_file` / `run_command` steps **one at a time**, each shown
   for approval (a write is previewed as a diff; a command or web request too
   long for the pane to show whole is asked in a paging box titled with its
@@ -116,12 +116,12 @@ the model works):
   you can type a **follow-up** right in the pane.  (Multi-file edit vs Agent:
   Multi-file proposes one coordinated change and asks once; the Agent works
   step-by-step, reading and acting as it goes.)
-- **Build & fix (agent)** (`Alt-G b`) -- a specialized agent: runs the build
+- **Build & fix (agent)** (`Alt-A b`) -- a specialized agent: runs the build
   (`make` when a makefile is present, otherwise a syntax-only compile of the
   current C or C++ file) and, if it fails, loops -- read the errors, edit the sources,
   re-build -- until it passes. Same tools and permission level as the agent.
 
-- **Complete at cursor** (`Alt-G c`) -- fills in code where the cursor is, at
+- **Complete at cursor** (`Alt-A c`) -- fills in code where the cursor is, at
   once: it opens no prompt. It
   sends the nearby context, the last 2000 characters before the cursor and the
   first 800 after it. The reply is shown first, in a one-hunk **Proposed
@@ -193,10 +193,10 @@ for another project) is not resumed. With no home folder known the editor has
 no state folder, says once that the conversation is not kept, and the
 assistant works as usual.
 
-The `Alt-G` menu groups the **actions** above and, below a divider, the quick
+The `Alt-A` menu groups the **actions** above and, below a divider, the quick
 **settings**: *Permissions* (shows and cycles ask/edits/auto), *Clear
 conversation* (refused while a reply streams or a task runs: the bar says to
-press Esc first), *Containment info* (`Alt-G i`: prints into the pane the mode
+press Esc first), *Containment info* (`Alt-A i`: prints into the pane the mode
 in force and where it came from, what this system can hold, what the
 assistant's commands and engines are held in with the web off and on, and the
 test seam when one is set), and *AI settings...* which opens **Options > AI** (the model,
@@ -222,9 +222,9 @@ The **Agent** can run on one of two **engines** (choose in Options > AI, only in
 a `--enable-ai-agent-host` build): *Built-in* (the editor's own tool loop, works
 with any backend) or *Claude Code* (runs the real `claude` CLI as a persistent
 session using **its own** tools, with xwpe as the front-end). With the Claude
-Code engine, `Alt-G g` streams the agent's answer and tool activity into the
+Code engine, `Alt-A g` streams the agent's answer and tool activity into the
 pane, reloads any file it edits into that file's window (one `Ctrl-U` reverts),
-and keeps the session live across turns -- `Alt-G g` feeds the next turn, an
+and keeps the session live across turns -- `Alt-A g` feeds the next turn, an
 empty prompt (or `Esc` at that prompt) ends it and offers the changeset
 review. `Esc` while a turn is streaming interrupts that turn instead, as it
 cancels a built-in run: the pane says `[agent] interrupting ...`, the engine gets
@@ -260,7 +260,7 @@ passed to the CLI as `--add-dir`. (A checkpoint is taken either way, announced w
 built as a generic "host an agent CLI that speaks stream-json" (Claude Code
 first; others as adapters later).
 
-`Alt-G f` runs a **Multi-file edit**: it studies the workspace read-only, then
+`Alt-A f` runs a **Multi-file edit**: it studies the workspace read-only, then
 proposes a coordinated change across several files and shows it as a **modal
 approval dialog** titled `Multi-file edit - N files`. Each file is listed with
 its `(+added -removed)` counts taken
@@ -282,7 +282,7 @@ not let the editor read (closed to reading, a folder) is skipped, not
 applied, and the pane names it with the reason
 (`[Multi-file edit] could not open other.c: Permission denied`); the other
 files go on.
-`Alt-G m` opens the scrollable **model picker**.
+`Alt-A m` opens the scrollable **model picker**.
 
 The pane keeps its `> ` prompt docked at the bottom while you type. To read back a
 long conversation, **PgUp/PgDn** page through the transcript, the **arrow keys**
@@ -340,7 +340,7 @@ builds, and the per-tool question that CLI sends back. The Claude CLI backend
 gets the list only, since `claude -p` cannot be asked anything once it runs:
 `WebSearch` and `WebFetch` are pre-approved while the web is on and denied
 while it is off. The hosted `claude-code` engine (`AIAgentEngine : claude-code`,
-Alt-G g) gets both: the list while the web is off, and the question at the
+Alt-A g) gets both: the list while the web is off, and the question at the
 *ask* and *edits* dials, so with the web on you still see a box for a fetch.
 At the *auto* dial the editor answers the question itself: a web tool passes
 while the switch is on and is refused while it is off. The CLI is no longer
@@ -383,7 +383,7 @@ The assistant is a configure-time option, **off by default**:
 ```sh
 ./configure --enable-ai            # Chat/Edit/Agent, local + Claude-CLI backends
 ./configure --enable-ai --enable-ai-tls   # + HTTPS backends (Claude API, remote OpenAI)
-./configure --enable-ai --enable-ai-agent-host  # + host the Claude Code CLI (Alt-G g, engine setting)
+./configure --enable-ai --enable-ai-agent-host  # + host the Claude Code CLI (Alt-A g, engine setting)
 ```
 
 `--enable-ai-tls` links libtls (LibreSSL) or OpenSSL and is only needed to reach
@@ -402,7 +402,7 @@ which (`seccomp=libseccomp` or `seccomp=table`).
 Enable it at runtime in **Options > AI** (tick "Enable AI assistant"), or set
 `XWPE_AI_ENABLE=1`. The same dialog picks the **backend**, the **model** (via the
 scrollable picker), and the **permission policy**. "Save Options" persists them.
-Pressing Alt-G while the assistant is off writes a line in the AI pane that
+Pressing Alt-A while the assistant is off writes a line in the AI pane that
 names this dialog.
 
 The AI pane colours each line by who wrote it, from the colour scheme: your
@@ -460,9 +460,9 @@ prompt. After 15 s of silence before the first byte, or 10 s inside an answer
 `1m` is ignored), a wrapped
 row names the silence (`no answer for 48s`, `stream stopped for 12s`), what the
 server reports, the usual time, when `AIAnswerTimeout` would end the request,
-and the keys. The keys are two rows of the `Alt-G` menu that exist only while the
-notice stands: **Keep waiting** (`Alt-G W`) puts the notice away for one more
-notice time and touches nothing, and **Retry with less context** (`Alt-G L`),
+and the keys. The keys are two rows of the `Alt-A` menu that exist only while the
+notice stands: **Keep waiting** (`Alt-A W`) puts the notice away for one more
+notice time and touches nothing, and **Retry with less context** (`Alt-A L`),
 offered only for an agent or Multi-file run that has a step to fold, gives the
 held turn up and sends it again with the oldest step folded into the ledger (the
 system message and the goal stay as they were), saying `[agent] retrying with a
@@ -473,7 +473,7 @@ watching can choose by itself with `AIStallPolicy` (`xwperc`, or
 `XWPE_AI_STALL_POLICY` for one session): `ask` (the default) leaves the choice to
 you, `wait` keeps waiting at every notice, `cancel` ends the request at the first
 notice (`agent end reason=stall`, the line names `AIStallPolicy`), and `retry`
-does what `Alt-G L` does while it can help and ends the run with
+does what `Alt-A L` does while it can help and ends the run with
 `reason=stall` once the three retries are used. `retry` never retries a model
 that is loading or busy with another one (a shorter prompt does not make a load
 faster), and before the first byte it waits until the editor has measured how long
@@ -490,9 +490,9 @@ asks the system to check an idle peer (TCP keepalive: after 30 s of silence, the
 every 10 s, three times; OpenBSD keeps its own system-wide values), so a server that
 disappears without a word, a machine switched off or a cable pulled, ends the wait
 as a transport error within about a minute instead of at the answer deadline (when the request has been acknowledged and the line is idle; the system does not bound unacknowledged data). The claude CLI says `the claude CLI is working
-(process alive)`. A hosted engine (Alt-G g) that has been silent that long says
-`the agent engine is working (process alive)`, offers Alt-G W (keep waiting, never
-Alt-G L); Esc still interrupts its turn and
+(process alive)`. A hosted engine (Alt-A g) that has been silent that long says
+`the agent engine is working (process alive)`, offers Alt-A W (keep waiting, never
+Alt-A L); Esc still interrupts its turn and
 any output from it starts the silence again. The notice ends nothing by itself. A server that lets the
 deadline pass ends the
 request with `no answer from host:port within N s (AIAnswerTimeout)`, naming the
@@ -562,7 +562,7 @@ first. The fallback model is used only when the server itself told its window
 trusted. A server that answers that the prompt is too long (Ollama and
 OpenAI-compatible servers do, as an error mentioning the context length) gets
 the conversation folded to half and asked again once; the next such answer ends
-the run the same way. The chat's investigation (Alt-G a) is cut to the same
+the run the same way. The chat's investigation (Alt-A a) is cut to the same
 room: the newest messages that fit are sent, and the newest question you typed
 always goes with them. An agent run carries earlier chat in at most a quarter
 of it. A cut reply never raises the answer room past the window less the 1024
@@ -748,7 +748,7 @@ listed, and a revert writes nothing into it. The folder stays open until the
 next checkpoint or until the editor ends, so a workspace on a removable or
 network disk cannot be unmounted before then.
 
-The dial is read live. Raising it with `Alt-G y` while a run waits for the
+The dial is read live. Raising it with `Alt-A y` while a run waits for the
 model applies to the next tool, and the first write that follows takes the
 checkpoint the launch would have taken (the pane shows the same
 `[agent] checkpoint taken` line), so a run started under *ask* and raised to
@@ -859,7 +859,7 @@ project that leads out counts as outside) and judges where a path really lands:
   every dial, *auto* included, because a read followed by a web fetch is a way to
   send a file out. The box offers `y` (this read), `f` (this folder, until the
   session ends) and `n`/`Esc` (the model reads an error naming the folder). The
-  pane header shows `reads: N folder(s)` while one is open and `Alt-G r` lists
+  pane header shows `reads: N folder(s)` while one is open and `Alt-A r` lists
   them; Enter withdraws one. Grants end with *Clear conversation* and never
   allow a write. The root folder `/` is never a grant, from the box, the include
   path or `AIReadRoots`: it would switch the scope off.
@@ -1503,7 +1503,7 @@ fixed setup:
 | `XWPE_AI_TIMEOUT` | seconds a request waits for the server's first byte: connect, TLS handshake and that byte (`AIAnswerTimeout`, default 600). Once the answer streams, `XWPE_AI_STALL_LIMIT` is the only bound |
 | `XWPE_AI_AGENT_MAX_STEPS` | tool calls an agent run may make before it stops (`AIAgentMaxSteps`, 1 to 1000, default 40; a plan run gets four more) |
 | `XWPE_AI_STALL_NOTICE` | whole seconds of silence before a long wait is explained in a notice row (`AIStallNotice`; default: 15 before the first byte, 10 inside an answer; a value that is not all digits keeps the default). Only the notice depends on it; nothing ends |
-| `XWPE_AI_STALL_POLICY` | what a notice nobody answers does (`AIStallPolicy`): `ask` (default, the user chooses with `Alt-G W` / `Alt-G L` / Esc), `wait`, `retry` (send the held turn again with less context, three times a run, then stop with `reason=stall`; never for a model that is loading) or `cancel`; anything else is `ask` |
+| `XWPE_AI_STALL_POLICY` | what a notice nobody answers does (`AIStallPolicy`): `ask` (default, the user chooses with `Alt-A W` / `Alt-A L` / Esc), `wait`, `retry` (send the held turn again with less context, three times a run, then stop with `reason=stall`; never for a model that is loading) or `cancel`; anything else is `ask` |
 | `XWPE_AI_STALL_LIMIT` | whole seconds a reply that has begun may go without a byte before the request ends, naming `AIStallLimit` (`AIStallLimit`, default 0 = never; HTTP backends only) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS` | where the project instructions file is folded in: `agent` (default), `all` or `off` (`AIProjectInstructions`) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS_MAX` | bytes of the project instructions file the prompt carries (`AIProjectInstructionsMax`, default 4095, at most 65536) |
@@ -1527,7 +1527,7 @@ from your own `~/.config/xwpe/xwperc` and
 the `XWPE_AI_*` variables, in every folder. When the folder's file names one,
 the status line says so at start:
 `./xwperc may not set (only your own config may): AIEditHook`. Saving the
-options in such a folder (Options > AI Ok, `Alt-G y`, Save Options) writes
+options in such a folder (Options > AI Ok, `Alt-A y`, Save Options) writes
 these keys to your own file and the rest to the folder's file, so your hook or
 engine command never lands in a project you may share; they leave the folder's
 file even when your own cannot be written, and the status line says so. The
@@ -1581,7 +1581,7 @@ ends with `(current file cut at line N of M)` and the pane says
 `[AI] <file>: N of M lines sent`.
 
 **Build & fix without a build command.** With no makefile and no syntax check
-for the file's type (C and C++ have one), Alt-G b says
+for the file's type (C and C++ have one), Alt-A b says
 `[fix-build] no build command for <file>: no makefile here, and only C and C++
 have a syntax check` and runs nothing.
 
@@ -1644,4 +1644,4 @@ connections") does not make the model refuse the editor's own web search.
   hook (files, network, sockets, signals; not the git of the checkpoint), and
   where neither can be had the commands have your files and your network and
   the header says `UNCONTAINED` in the error colour. Options > AI shows
-  and sets the mode (Containment radio), and `Alt-G i` prints the report.
+  and sets the mode (Containment radio), and `Alt-A i` prints the report.

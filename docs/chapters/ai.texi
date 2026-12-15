@@ -19,22 +19,22 @@ keyboard like everything else.
 @subheading Which mode do I use?
 
 @table @asis
-@item @kbd{Alt-G a} Ask
+@item @kbd{Alt-A a} Ask
 A read-only conversation.  Best for ``what does this do?'', ``how would I@dots{}?''
 -- it never changes a file.
-@item @kbd{Alt-G e} Edit
+@item @kbd{Alt-A e} Edit
 Rewrite @emph{one} file (or a @emph{marked block}) from an instruction, reviewed
 as a diff.  Best for a focused change in the file you are in.
-@item @kbd{Alt-G f} Multi-file edit
+@item @kbd{Alt-A f} Multi-file edit
 Study the workspace, then propose a coordinated change across @emph{several}
 files, approved together.  Best for a change that touches more than one file.
 (Some tools call this a ``workspace edit''; note it is @emph{not} the ``plan
 mode'' of an agent, which merely drafts steps.)
-@item @kbd{Alt-G g} Agent
+@item @kbd{Alt-A g} Agent
 An autonomous loop that reads, greps, writes files and runs commands under a
 permission dial, step by step.  Best for an open-ended task (``add a test for
 @code{foo} and make it pass'').
-@item @kbd{Alt-G b} Build & fix (agent)
+@item @kbd{Alt-A b} Build & fix (agent)
 A canned agent that builds, reads the errors, edits, and rebuilds until it
 passes.
 @end table
@@ -92,56 +92,56 @@ cursor.  Ask has no box: the question is typed in the pane's own input row
 
 Then turn it on at run time in one of two ways: tick @samp{Enable AI assistant}
 under @samp{Options}, @samp{AI}, or start with @env{XWPE_AI_ENABLE=1}.  That
-dialog exists in both modes of the editor.  @key{Alt-G} and the bar entry
+dialog exists in both modes of the editor.  @key{Alt-A} and the bar entry
 belong to programming mode (run as @command{wpe} or @command{xwpe}): under
-@command{we} @key{Alt-G} is Go to Line and the bottom bar keeps its classic
-Search Again slot.  Pressing
-@key{Alt-G} while the assistant is off writes a line in the @samp{AI} pane that
+@command{we} @key{Alt-A} is not bound and the bottom bar keeps its classic
+Search Again slot.  @key{Alt-G} is Go to Line in every mode.  Pressing
+@key{Alt-A} while the assistant is off writes a line in the @samp{AI} pane that
 names that dialog.  With it on
-a clickable @samp{Alt-G AI} entry appears on the bottom status bar and
-@key{Alt-G} opens the assistant's action menu -- the same way @key{Alt-F} opens
+a clickable @samp{Alt-A AI} entry appears on the bottom status bar and
+@key{Alt-A} opens the assistant's action menu -- the same way @key{Alt-F} opens
 the @samp{File} menu.  Pick an entry with the arrow keys and @key{Enter}, or
-press its letter; the letter also works as type-ahead, so @kbd{Alt-G a} jumps
-straight to Ask.  While the menu is open a second @key{Alt-G} changes nothing
+press its letter; the letter also works as type-ahead, so @kbd{Alt-A a} jumps
+straight to Ask.  While the menu is open a second @key{Alt-A} changes nothing
 (the rows' letters are plain letters, not @kbd{Alt} shortcuts), a main menu's
 own letter such as @kbd{Alt-F} opens that menu instead, and the arrow keys
 step over the divider:
 
 @table @kbd
-@item Alt-G a
+@item Alt-A a
 Ask -- chat.
-@item Alt-G e
+@item Alt-A e
 Edit the current file (or a marked block).
-@item Alt-G c
+@item Alt-A c
 Complete at cursor -- fills in code where the cursor is, at once, with no
 prompt.
-@item Alt-G f
+@item Alt-A f
 Multi-file edit -- change several files together.
-@item Alt-G g
+@item Alt-A g
 Agent -- an autonomous loop.
-@item Alt-G b
+@item Alt-A b
 Build & fix -- an agent that builds until it passes.
-@item Alt-G y
+@item Alt-A y
 cycle the permission level (ask @result{} edits @result{} auto).  It does not
 open a window: it @dfn{flashes} a one-line confirmation across the bottom status
 bar showing all three levels with the active one highlighted, so you see which
 is selected and what it does; the next keystroke restores the key hints.  The
 choice is remembered automatically across sessions.
-@item Alt-G n
+@item Alt-A n
 Clear conversation -- forget the workspace's history.  Also a status-bar flash,
 not a window.  While a reply streams or a task runs it is refused, and the
 flash says so: press @key{Esc} to cancel the turn first, then clear.
-@item Alt-G i
+@item Alt-A i
 Containment info -- print into the pane the containment mode in force and where
 it came from, what this system can hold, what the assistant's commands and
 engines are held in with the web off and on, and the test seam when one is set.
-@item Alt-G s
+@item Alt-A s
 AI settings -- open @samp{Options}, @samp{AI} (backend, model, permission level,
 containment, enable toggle).
-@item Alt-G w
+@item Alt-A w
 Keep waiting -- only while a long wait's notice stands: put the notice away for
 one more notice time.  The row is not in the menu otherwise.
-@item Alt-G l
+@item Alt-A l
 Retry with less context -- only while the notice stands for an agent or
 Multi-file run that has a step to fold: send the held turn again, folded
 shorter.
@@ -153,14 +153,14 @@ above a divider, then the quick permission toggle,
 @samp{AI settings@dots{}}.  While the notice of a
 long wait stands the menu also lists @samp{Keep waiting} and, where it can
 help, @samp{Retry with less context}.  The backend, model and
-enable toggle live in @samp{Options}, @samp{AI}, reached with @kbd{Alt-G s}.
+enable toggle live in @samp{Options}, @samp{AI}, reached with @kbd{Alt-A s}.
 
-The very first time you open the menu, with @key{Alt-G} or with a click on the
-@samp{Alt-G AI} bar entry, a one-time notice states the trust model (local by
+The very first time you open the menu, with @key{Alt-A} or with a click on the
+@samp{Alt-A AI} bar entry, a one-time notice states the trust model (local by
 default, opt-in, every edit previewed and undoable in its window with @kbd{Ctrl-U}) and
 asks you to confirm with @key{Enter} or @kbd{y} (or decline with @kbd{n} or
 @key{Esc}).  Answering it with a menu letter both accepts and runs that action,
-so a habitual @kbd{Alt-G a} still lands straight in Ask on the first use, as
+so a habitual @kbd{Alt-A a} still lands straight in Ask on the first use, as
 long as the letter is pressed after the notice is shown: a key typed before it
 is ignored, as for every question.  The acceptance is remembered in a marker file,
 @file{$XDG_CONFIG_HOME/xwpe/ai_consented} or, with that variable unset,
@@ -180,7 +180,7 @@ chat / edit / multi-file / agent interface works with all of them.
 @table @asis
 @item @code{ollama} (default)
 Ollama's HTTP API on @code{http://localhost:11434}.  Local, free, no key.  The
-model list comes from the server; @kbd{Alt-G s} (@samp{Options}, @samp{AI})
+model list comes from the server; @kbd{Alt-A s} (@samp{Options}, @samp{AI})
 picks one with @key{Alt-M}.
 @item @code{openai}
 Any OpenAI-compatible server -- @command{llama.cpp}, LM Studio, vLLM, Groq,
@@ -313,8 +313,8 @@ in whole seconds; a value with a unit
 such as @samp{1m} keeps the built-in times), a row of its own, wrapped like any
 other, names the silence (@samp{no answer for 48s}, @samp{stream stopped for
 12s}), what the server reports, the usual time, when
-@code{AIAnswerTimeout} would end the request, and the keys: @kbd{Alt-G w} keeps
-waiting and @kbd{Alt-G l} retries with less context (see below), and @key{Esc}
+@code{AIAnswerTimeout} would end the request, and the keys: @kbd{Alt-A w} keeps
+waiting and @kbd{Alt-A l} retries with less context (see below), and @key{Esc}
 cancels.  For Ollama the editor asks the server's list of loaded models
 on its loop, at the notice and every 15 seconds while it stands: the model
 loaded and the share of it on the GPU (@samp{m loaded, 100% GPU}, or
@@ -332,18 +332,18 @@ the request has been acknowledged and the line is idle; the system does not
 bound unacknowledged data).  The
 claude CLI at work says
 @samp{the claude CLI is working (process alive)}.  A hosted engine
-(@kbd{Alt-G g}) that has said nothing for as long says
-@samp{the agent engine is working (process alive)} and offers @kbd{Alt-G W}
-(keep waiting, never @kbd{Alt-G L}); @key{Esc} still
+(@kbd{Alt-A g}) that has said nothing for as long says
+@samp{the agent engine is working (process alive)} and offers @kbd{Alt-A W}
+(keep waiting, never @kbd{Alt-A L}); @key{Esc} still
 interrupts its turn, and any output from it starts the silence again.  The
 notice never ends a request.
 
 @cindex AI, keep waiting
 @cindex AI, retry with less context
-The two keys of the notice are rows of the @kbd{Alt-G} menu that exist only
-while the notice stands.  @samp{Keep waiting} (@kbd{Alt-G w}) puts the notice
+The two keys of the notice are rows of the @kbd{Alt-A} menu that exist only
+while the notice stands.  @samp{Keep waiting} (@kbd{Alt-A w}) puts the notice
 away for one more notice time and touches nothing.  @samp{Retry with less
-context} (@kbd{Alt-G l}) is offered only for an agent or Multi-file run that has
+context} (@kbd{Alt-A l}) is offered only for an agent or Multi-file run that has
 a step to fold: it gives the held turn up and sends it again with the oldest
 step folded into the ledger, the system message and the goal as they were, and
 says @samp{[agent] retrying with a shorter context (27k -> 18k tokens)}
@@ -356,7 +356,7 @@ A run nobody watches chooses by itself with @code{AIStallPolicy} (or
 @env{XWPE_AI_STALL_POLICY} for a session): @code{ask}, the default, leaves the
 choice to you; @code{wait} keeps waiting at every notice; @code{cancel} ends the
 request at the first notice, naming @code{AIStallPolicy}
-(@samp{agent end reason=stall}); @code{retry} does what @kbd{Alt-G l} does while
+(@samp{agent end reason=stall}); @code{retry} does what @kbd{Alt-A l} does while
 that can help and ends the run with @samp{reason=stall} when the three retries
 are used.  @code{retry} never retries a model that is loading or busy with
 another one, since a shorter prompt does not make a load faster, and before the
@@ -407,7 +407,7 @@ switching to Claude) is not sent; one line says @samp{[AI] model @var{x} is not
 @section Chat
 
 @cindex AI, chat
-@kbd{Alt-G a} opens the @samp{AI} pane with its input row (@samp{> }) at the
+@kbd{Alt-A a} opens the @samp{AI} pane with its input row (@samp{> }) at the
 bottom; type the question there and press @key{Enter}, @kbd{Ctrl-J} breaks the
 line, and the reply streams into the pane above the row.
 The file the chat was opened from (and the selection marked in it, if any) is
@@ -510,7 +510,7 @@ two hint lines naming the input keys and the slash
 shortcuts; they appear the first time the chat is opened in a session, even
 when another action had already written to the pane.  When the backend, the
 model or the permission dial change while the chat is open (Options > AI
-closed with Ok, @kbd{Alt-G y}, a provider switch), a new header line with
+closed with Ok, @kbd{Alt-A y}, a provider switch), a new header line with
 the current values precedes the next turn; the transcript above it is kept.
 Ok changes only what you touched: when the session runs on a backend the
 Backend radio does not list (one set by @env{XWPE_AI_BACKEND}), the radio marks
@@ -618,7 +618,7 @@ and it starts by itself when the running one ends, on its own window.
 @section Edit
 
 @cindex AI, edit
-@kbd{Alt-G e} asks for an instruction (``add error handling'', ``fix the compile
+@kbd{Alt-A e} asks for an instruction (``add error handling'', ``fix the compile
 error'') and sends exactly one of these scopes: the marked block when one is
 active, the whole file when it fits the context limit, or one consecutive window
 of lines around the cursor when the file is larger.  For that window case the
@@ -700,7 +700,7 @@ pasting the message.
 
 @cindex AI, multi-file edit
 @cindex AI, workspace edit
-@kbd{Alt-G f} tackles a change that spans several files (what some tools call a
+@kbd{Alt-A f} tackles a change that spans several files (what some tools call a
 @dfn{workspace edit}; it is @emph{not} an agent ``plan mode'' that only drafts
 steps).  The assistant first @dfn{studies} the workspace -- the files you have
 open, plus the members of the open project (@pxref{Projects}) and, if asked, the
@@ -754,7 +754,7 @@ or revert step as after an agent run: the edits live in the open buffers, and
 
 @cindex AI, agent
 @cindex AI, permissions
-@kbd{Alt-G g} runs the model as an autonomous agent with a small, bounded set of
+@kbd{Alt-A g} runs the model as an autonomous agent with a small, bounded set of
 tools: @code{read_file}, @code{read_files}, @code{read_result}, @code{list_dir},
 @code{grep}, @code{grep_in} and @code{glob} (find files
 by name) run on their own inside the workspace and ask outside it (see
@@ -816,9 +816,9 @@ every position, @code{auto} included.  The same holds for a write to a file
 inside the workspace that git, the editor or the hosted engine runs or obeys
 (see @ref{AI workspace scope}).
 
-Set the dial from the @samp{AI} menu, with @kbd{Alt-G y}, or with @code{AIPolicy}
+Set the dial from the @samp{AI} menu, with @kbd{Alt-A y}, or with @code{AIPolicy}
 / @env{XWPE_AI_POLICY}.  @code{edits} and @code{auto} always take a checkpoint
-first.  The dial is read live: raised with @kbd{Alt-G y} while a run waits for
+first.  The dial is read live: raised with @kbd{Alt-A y} while a run waits for
 the model, it applies to the next tool, and the first write that follows takes
 the checkpoint the launch would have taken, with the same @samp{[agent]
 checkpoint taken} line, so the review at the end covers a run that started
@@ -998,8 +998,8 @@ the file exists; the write box then follows as for @code{write_file}.
 @end table
 
 A grant is shown, not hidden: the pane header says @samp{reads: 1 folder}
-while one is open, and @kbd{Alt-G} then has a @samp{Read folders} row (also
-@kbd{Alt-G r}) that lists them; @key{Enter} on one takes it back.  Grants end
+while one is open, and @kbd{Alt-A} then has a @samp{Read folders} row (also
+@kbd{Alt-A r}) that lists them; @key{Enter} on one takes it back.  Grants end
 with the conversation (@samp{Clear conversation}) and when you leave the
 editor, and a grant never allows a write.  The root folder @file{/} is never a
 grant, whether from the box, the include path or @code{AIReadRoots}: it holds
@@ -1518,7 +1518,7 @@ session started with @env{XWPE_AI_CONTAIN} shows it and labels the row
 @samp{Containment (env):}, and Ok on a radio you did not touch keeps the file as
 it was, so the environment never becomes configuration.  A value of
 @code{AIContain} that is none of the three words is read as @code{standard},
-never as @code{off}.  @kbd{Alt-G i} prints the report into the pane.
+never as @code{off}.  @kbd{Alt-A i} prints the report into the pane.
 @env{XWPE_AI_CONTAIN_FORCE} (tests only, honoured for a hosted program only
 when the test guard @env{XWPE_TEST_SEAMS}=1 is also set; words separated by
 commas) makes the system answer with less: @samp{none} (no sandbox and no
@@ -1713,13 +1713,13 @@ leaves the window as it found it.
 @section Build & fix
 
 @cindex AI, build and fix
-@kbd{Alt-G b}, @samp{Build & fix (agent)}, is a canned agent for the commonest
+@kbd{Alt-A b}, @samp{Build & fix (agent)}, is a canned agent for the commonest
 loop.  It picks the build
 command -- @command{make} when a makefile is present, otherwise a syntax-only
 compile of the current file by its language (C and C++) -- shows it, and if the build fails
 hands the agent a loop: run the build, read the compiler errors, edit the
 sources, build again, repeat until it passes.  It uses the same tools and
-permission dial as @kbd{Alt-G g}, so you approve edits and commands exactly as in
+permission dial as @kbd{Alt-A g}, so you approve edits and commands exactly as in
 a normal agent run.  With no makefile and no such check for the file's type, the
 pane says @samp{[fix-build] no build command for @var{file}: no makefile here,
 and only C and C++ have a syntax check} and nothing runs.
@@ -1733,7 +1733,7 @@ put in a command; nothing ran}.
 @section Complete at cursor
 
 @cindex AI, completion
-@kbd{Alt-G c}, @samp{Complete at cursor}, fills in code where the cursor is: xwpe
+@kbd{Alt-A c}, @samp{Complete at cursor}, fills in code where the cursor is: xwpe
 sends the nearby context to the model (the last 2000 characters before the cursor
 and the first 800 after it).  When the reply arrives it is not written into the
 file yet: a one-hunk box titled @samp{Proposed completion} shows the suggestion
@@ -1765,7 +1765,7 @@ runs @emph{its own} tools, with xwpe as the front-end.
 
 Choose the engine in @samp{Options}, @samp{AI} (the @samp{Agent engine} radio:
 @samp{Built-in} or @samp{Claude Code}).  With @samp{Claude Code} selected,
-@kbd{Alt-G g} starts a persistent @command{claude} session (a bidirectional
+@kbd{Alt-A g} starts a persistent @command{claude} session (a bidirectional
 stream-json subprocess on the fd-loop).  Its answer text and tool activity stream
 into the pane; when one of its tools writes a file, xwpe reloads that file into
 its open window as one undo step, so @kbd{Ctrl-U} reverts the agent's edit.  The
@@ -1809,13 +1809,13 @@ CLI ``Denied by the user'' and the pane shows @samp{[agent] denied: <tool>
 <arg>}, as for a built-in tool.  Either way xwpe takes a checkpoint at the start
 of the session and says so with the same @samp{[agent] checkpoint taken} line as
 the built-in loop, so the run ends in the changeset review.  The
-session stays live across turns: @kbd{Alt-G g} feeds the next turn, and an empty
+session stays live across turns: @kbd{Alt-A g} feeds the next turn, and an empty
 prompt (or @key{Esc} at that prompt) ends it and offers the changeset review.
 
 @key{Esc} while a turn is streaming interrupts that turn, as it cancels a
 built-in run: the pane says @samp{[agent] interrupting ...}, the editor sends the
 engine its interrupt request on the session's channel, and when the engine ends
-the turn the pane shows @samp{[agent] turn interrupted - Alt-G g continues, Esc
+the turn the pane shows @samp{[agent] turn interrupted - Alt-A g continues, Esc
 there ends} with the session still alive.  An engine that has not ended the turn
 within @code{AIToolTimeout} seconds (default 60) is ended as if it had exited:
 the review opens for anything written and the pane says @samp{[agent] <engine>
@@ -2072,7 +2072,7 @@ with a turn that is not yours or the assistant's, a resume word that is not a
 session id, or a file kept for another project or folder is left alone and the
 talk starts fresh.  With no home folder known the editor has no state folder,
 says once that the conversation is not kept, and the assistant works as usual.
-@kbd{Alt-G n}, @samp{Clear conversation}, forgets the current session and
+@kbd{Alt-A n}, @samp{Clear conversation}, forgets the current session and
 starts fresh.
 
 @section Configuration
@@ -2362,7 +2362,7 @@ status 127 in the Messages window means the sandbox did not show it the
 program.
 @item AIAgentEngine
 @code{builtin} (the editor's own tool loop) or @code{claude-code} (host the
-external agent for @kbd{Alt-G g}; see @emph{Hosting an external agent}, above);
+external agent for @kbd{Alt-A g}; see @emph{Hosting an external agent}, above);
 the latter needs a build configured with @option{--enable-ai-agent-host}.
 @item AIHostCommand
 The agent CLI to host when @code{AIAgentEngine} is @code{claude-code}; empty runs

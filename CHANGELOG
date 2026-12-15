@@ -23,6 +23,10 @@ Bugs fixed in 1.6.x:
 * A file the assistant writes no longer leaves a .bak beside it when the
   checkpoint holds the old text (r restores it).  A file the checkpoint
   cannot copy, such as one over 4 MB, keeps its .bak and the pane says so.
+* Keys: Alt-G is Go to Line in every mode, wpe and xwpe included; the
+  assistant's menu opens on Alt-A (it was on Alt-G, which hid Go to Line in
+  the programming editor), and Execute Make moved from Alt-A to Alt-K.  The
+  menus, the bottom bar and the manual show the new keys.
 * The `claude` backend and the built-in hosted engine can no longer reach the
   network except through a proxy the editor runs.  They used to have your
   whole network, so anything they ran could send data anywhere.  Now they run

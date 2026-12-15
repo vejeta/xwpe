@@ -42,8 +42,8 @@ is the key of the style in use, read from the key table, so a Modern user
 sees @kbd{^S} beside Save where a Borland user sees @kbd{F2}.  One item
 depends on the mode: Block > Mark Word is there with the Modern keys and in
 the Selection block mode, and not in the Borland keys with anchor or WordStar
-blocks.  Where a key is the assistant's in the programming editor (Alt-G),
-the Go to Line item shows no key there.  The tables below list every item
+blocks.  An item shows the keys the editor honours in the mode it runs in.
+The tables below list every item
 with the keys of both styles; they are generated from the menu table, so they
 cannot differ from the menus.  An item that finds nothing to act on says so
 on the status row (@samp{Nothing is marked}, @samp{The clipboard is empty},
@@ -143,9 +143,9 @@ Search and replace.
 Repeat the last search.
 @item G -- Go to Line
 Jump to a specific line number; a number past the last line, however many
-digits it has, goes to the last line.  In the programming mode (@command{wpe},
-@command{xwpe}) @kbd{Alt-G} is the assistant, so Go to Line is reached here,
-from the Search menu; only @command{we} also has it on @kbd{Alt-G}.
+digits it has, goes to the last line.  @kbd{Alt-G} runs it in every mode
+(@command{we}, @command{wpe} and @command{xwpe}); the assistant's key is
+@kbd{Alt-A}.
 @end table
 
 @subsection Block menu (@kbd{Alt-B})
