@@ -686,6 +686,23 @@ def test_hosted_esc_at_the_door_s_question_to_git_refuses_the_write_and_the_engi
     assert re.search(r"checkpoint door \S*/p\.txt cover=\d+ old=\d+ from=\d+ stopped=1", text), text[-800:]
 
 
+# @scenario SC-bak-owner-H9
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_hosted_the_engine_never_writes_onto_a_copy_the_run_kept(tmp_path, workspace):
+    """The user's edit of u.c is kept in u.c.bak at the engine's first write; the engine then writes u.c.bak
+    itself.  That write is refused: the copy is as it was, and the engine reads which file's text it holds, not
+    "Denied by the user"."""
+    edits = [dict(_edit("u.c"), before=USER_EDIT), _edit("u.c.bak", text="ENGINE TEXT OVER THE COPY\n")]
+    seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG})
+    with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed, said=True) as (s, trace):
+        pane = _pane(s, ["holds your text of"])
+        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+    told = " ".join(_engine_was_told(tmp_path))
+    assert kept == USER_EDIT, "the engine wrote over the copy that holds the user's edit: %r" % kept
+    assert "holds your text of" in told and "Denied by the user" not in told, "the engine was told: %r" % told
+    assert "is not overwritten" in pane.replace("\n", ""), pane
+
+
 def _engine_said(path):
     """The answers the stand-in engine has been given so far, one line each."""
     return path.read_text().splitlines() if path.exists() else []

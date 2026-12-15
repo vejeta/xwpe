@@ -2901,6 +2901,21 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
 }
 
 /**
+ * ws_unkept_refusal - The words of a write refused because the copy of its old text could not be made.
+ * @real: the file; @o: the outcome (the cause is its backup_err, else its err); @out/@n: receive the sentence.
+ * Return: the bytes written.
+ *
+ * What the user gets: the line names the copy that could not be made and what to do for that cause.
+ */
+static int ws_unkept_refusal(const char *real, const WpeWriteOutcome *o, char *out, size_t n)
+{
+ char bak[WPE_PATH_SIZE];
+ int why = o->backup_err ? o->backup_err : o->err;
+ if (wpe_write_backup_name(real, WPE_WRITE_BACKUP_WHOLE_NAME, bak, sizeof bak) != 0) WPE_FMT_SHOWN(bak, "%s", real);
+ return wpe_ckrec_unkept_sentence(out, n, real, bak, strerror(why), why);
+}
+
+/**
  * wpe_ai_write_refused_words - The words of a refusal that the checkpoint's record owns.
  * @real: the file the write named; @o: the outcome of the write that failed; @out/@n: receive the
  * sentence.
@@ -2911,19 +2926,11 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
  */
 int wpe_ai_write_refused_words(const char *real, const WpeWriteOutcome *o, char *out, size_t n)
 {
- const char *of;
- char bak[WPE_PATH_SIZE];
  if (!ck_mode || !ck_rec) return 0;
- if (o->kept_copy_target) {
-  of = wpe_ckrec_kept_file(ck_rec, real);
-  return wpe_ckrec_kept_target_sentence(out, n, real, of);
- }
+ if (o->kept_copy_target)
+  return wpe_ckrec_kept_target_sentence(out, n, real, wpe_ckrec_kept_file(ck_rec, real));
  if (!o->copy_required_unmade) return 0;
- if (wpe_write_backup_name(real, WPE_WRITE_BACKUP_WHOLE_NAME, bak, sizeof bak) != 0) WPE_FMT_SHOWN(bak, "%s", real);
- {
-  int why = o->backup_err ? o->backup_err : o->err;
-  return wpe_ckrec_unkept_sentence(out, n, real, bak, strerror(why), why);
- }
+ return ws_unkept_refusal(real, o, out, n);
 }
 
 /**
@@ -3065,12 +3072,8 @@ static int ws_is_run_backup(const char *path)
  */
 static const char *ws_row_text(const char *path, const char *text, char *out, size_t n)
 {
- const char *bak = ck_rec ? wpe_ckrec_kept_copy_of(ck_rec, path) : NULL;
- const char *leaf = bak ? strrchr(bak, '/') : NULL;
  char note[WPE_PATH_SIZE + 40];
- if (!bak) return text;
- if (leaf) bak = leaf + 1;                      /* the copy is beside the file: its own name says where */
- if (wpe_ckrec_kept_row_note(note, sizeof note, bak) <= 0) return text;
+ if (!ck_rec || wpe_ckrec_kept_row_note_of(ck_rec, path, note, sizeof note) <= 0) return text;
  if (wpe_fmt_whole(out, n, "%s%s", text, note) != WPE_FMT_OK) return text;
  return out;
 }

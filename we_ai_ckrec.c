@@ -1434,6 +1434,42 @@ static CkKept *ck_kept_make(WpeCkRecord *r)
 }
 
 /**
+ * wpe_ckrec_kept_row_note_of - The words a review row adds for every copy kept of a file's old text.
+ * @r: the record; @path: a file as the review names it; @out/@n: receive " (kept: u.c.bak, u.c.bak.1)".
+ * Return: the bytes written, 0 (and @out empty) when no copy was kept of the file.
+ *
+ * What the user gets: at the moment of pressing `r` the row names EVERY copy of text of that file the
+ * run kept (two edits of yours in one run are in two copies), each by its own name beside the file.
+ */
+int wpe_ckrec_kept_row_note_of(WpeCkRecord *r, const char *path, char *out, size_t n)
+{
+ char p[WPE_PATH_SIZE];
+ WpeFmtText t;
+ size_t len = 0;
+ int i, found = 0;
+ if (n == 0) return 0;
+ if (!path || ckrec_spell(path, p, sizeof p) != 0) {
+  (void)wpe_fmt_shown(out, n, "%s", "");
+  return 0;
+ }
+ wpe_fmt_begin_shown(&t, out, n);
+ wpe_fmt_add(&t, " (kept: ");
+ for (i = 0; i < r->nkept; i++) {
+  const char *leaf;
+  if (strcmp(r->kept[i].of, p) != 0) continue;
+  leaf = strrchr(r->kept[i].bak, '/');
+  wpe_fmt_add(&t, "%s%s", found ? ", " : "", leaf ? leaf + 1 : r->kept[i].bak);
+  found++;
+ }
+ wpe_fmt_add(&t, ")");
+ if (wpe_fmt_end(&t, &len) == WPE_FMT_FAILED || !found) {
+  (void)wpe_fmt_shown(out, n, "%s", "");
+  return 0;
+ }
+ return (int)len;
+}
+
+/**
  * wpe_ckrec_kept - Keep that a write of the run left a copy of a file's old text beside it.
  * @r: the record; @bak: the copy; @of_path: the file it is the old text of; @why/@from: what the
  * old-text question answered; @reason: the words of NOT_CHECKED, or NULL.
@@ -2892,30 +2928,45 @@ int wpe_ckrec_kept_row_note(char *out, size_t n, const char *bak)
 }
 
 /**
+ * ck_unkept_advice - What to do about the cause a copy could not be made, as the end of a sentence.
+ * @out/@n: receive " <advice>" or "" for a cause with none; @err: the errno; @bak: the copy's name;
+ * @folder: the folder it goes into.
+ *
+ * What the user gets: room is asked for only when the disk is full (ENOSPC, EDQUOT, EFBIG), never
+ * for a taken name, a closed folder or a name too long for the folder.
+ */
+static void ck_unkept_advice(char *out, size_t n, int err, const char *bak, const char *folder)
+{
+ (void)ck_say(out, n, "%s", "");
+ if (err == ENOSPC || err == EDQUOT || err == EFBIG)
+  (void)ck_say(out, n, " Free space in %s, then ask again.", folder);
+ else if (err == EEXIST)
+  (void)ck_say(out, n, " Move what is at %s aside, then ask again.", bak);
+ else if (err == EACCES || err == EPERM || err == EROFS)
+  (void)ck_say(out, n, " The folder %s takes no new file: make it writable, then ask again.", folder);
+ else if (err == ENAMETOOLONG)
+  (void)ck_say(out, n, " The name %s is too long for the folder: shorten the file's name, then ask again.", bak);
+}
+
+/**
  * wpe_ckrec_unkept_sentence - The pane line for a write refused because its old text has no copy.
  * @path: the file; @bak: the copy that could not be made; @reason: why in words; @err: the errno.
  *
  * What the user gets: nothing is written over a text that is in no file, and the line says what
  * failed and what to do for THAT cause: make room when the disk is full, move the file aside when
- * the name is taken, make the folder writable when it takes no new file.
+ * the name is taken, make the folder writable when it takes no new file, shorten the name when it
+ * is too long.  A cause with no advice of its own gets none, never advice for another cause.
  */
 int wpe_ckrec_unkept_sentence(char *out, size_t n, const char *path, const char *bak,
                               const char *reason, int err)
 {
- char folder[WPE_PATH_SIZE];
+ char folder[WPE_PATH_SIZE], advice[WPE_PATH_SIZE * 2];
  if (WPE_FMT_WHOLE(folder, "%s", bak) != WPE_FMT_OK || !ckrec_parent(folder))
   WPE_FMT_SHOWN(folder, "%s", "the folder of the file");
- if (err == EEXIST)
-  return ck_say(out, n, "Cannot write %s: its text is in no copy and %s could not be made (%s). "
-                "Nothing was written. Move what is at %s aside, then ask again.",
-                path, bak, reason ? reason : "no reason given", bak);
- if (err == EACCES || err == EPERM || err == EROFS)
-  return ck_say(out, n, "Cannot write %s: its text is in no copy and %s could not be made (%s). "
-                "Nothing was written. The folder %s takes no new file: make it writable, then ask again.",
-                path, bak, reason ? reason : "no reason given", folder);
+ ck_unkept_advice(advice, sizeof advice, err, bak, folder);
  return ck_say(out, n, "Cannot write %s: its text is in no copy and %s could not be made (%s). "
-               "Nothing was written. Free space in %s, then ask again.",
-               path, bak, reason ? reason : "no reason given", folder);
+               "Nothing was written.%s",
+               path, bak, reason ? reason : "no reason given", advice);
 }
 
 /** ck_quiet_add_names - Add the first names of the quiet list to a sentence; a cut list ends in " ...". */

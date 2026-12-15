@@ -293,6 +293,9 @@ int wpe_ckrec_kept_sentence(char *out, size_t n, WpeCkOld why, WpeCkSource from,
                             const char *bak, const char *reason);
 /* The refusal of a write that names a copy the run kept (@path) of the text of @of. */
 int wpe_ckrec_kept_target_sentence(char *out, size_t n, const char *path, const char *of);
+/* What a review row adds for every copy kept of @path's old text: " (kept: u.c.bak, u.c.bak.1)", each
+ * by its own name; 0 and "" when none was kept. */
+int wpe_ckrec_kept_row_note_of(WpeCkRecord *r, const char *path, char *out, size_t n);
 /* What a review row adds when a copy of the file's old text was kept in @bak: " (kept: <bak>)". */
 int wpe_ckrec_kept_row_note(char *out, size_t n, const char *bak);
 /* The refusal: the old text is held nowhere and the copy could not be made.  The advice follows

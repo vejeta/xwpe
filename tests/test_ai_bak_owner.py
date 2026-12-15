@@ -27,7 +27,7 @@ from test_ai_door_facts import (_write, _turns, _command, _doors, _asks_git, OLD
 from test_ai_agent_write import (OLD, NEW_REPLY, REPLACEMENT, REPLACED_BOX, _agent_env, _trace_of, _ask,
                                  _answer_and_finish, _replace_on_disk)
 from test_ai_door_facts import OLD_HELD
-from wpe_driver import WpeSession, wait_screen, wait_trace
+from wpe_driver import WpeSession, wait_screen, wait_trace, wait_until
 
 pytestmark = [
     requires("enable-ai"),
@@ -417,3 +417,38 @@ def test_a_git_that_gives_no_text_keeps_a_copy_of_the_text_the_write_replaces(tm
     assert written == NEW_TEXT_WROTE
     assert kept == "one\ntwo\n", "the old text of p.txt is in no file: p.txt.bak is %r" % kept
     assert "could not be compared with the checkpoint" in pane.replace("\n", ""), pane
+
+
+HOLD2_FILE = "hold-two"
+HOLD2 = "TOOL run_command until [ -e %s ]; do :; done" % HOLD2_FILE
+USER_EDIT_2 = "int main(void){return 7; /* the user's second edit */}\n"
+
+
+# @scenario SC-bak-owner-T25
+@pytest.mark.parametrize("workspace", WORKSPACES)
+def test_two_edits_of_the_user_in_one_run_are_in_two_copies_and_the_review_row_names_both(tmp_path, workspace):
+    """The user edits u.c, the run writes it, the user edits it again, the run writes it again: two texts that
+    nothing else holds, so two copies (u.c.bak, u.c.bak.1).  The review row names both, `r` leaves both, and the
+    review lists neither.
+
+    Red before this round: the row named only the first copy."""
+    u = tmp_path / "u.c"
+
+    def during(trace, s):
+        assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
+        u.write_text(USER_EDIT)
+        (tmp_path / HOLD_FILE).write_text("")
+        assert wait_until(s, lambda: _trace_text(trace).count("agent tool=run_command") >= 2, 60,
+                          what="the second command"), _trace_text(trace)[-800:]
+        u.write_text(USER_EDIT_2)
+        (tmp_path / HOLD2_FILE).write_text("")
+    with _auto_run(tmp_path, workspace, _turns(HOLD, _write("u.c", FIRST_TEXT), HOLD2, _write("u.c", SECOND_TEXT)),
+                   prepare=_seed(tmp_path, workspace, {"u.c": ORIG}), during=during) as (s, t, trace):
+        rows = _messages(s)
+        _revert_all(s, trace)
+        after = _messages(s)
+        found = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
+    assert found == {"u.c.bak": USER_EDIT, "u.c.bak.1": USER_EDIT_2}, found
+    # the Messages window is 80 columns wide: the row shows "(kept: u.c.bak, u.c." and the cut hides ".bak.1)"
+    assert "(kept: u.c.bak, u.c." in rows, "the review row does not name both copies:\n" + rows
+    assert "u.c.bak:" not in after and "u.c.bak.1:" not in after, after

@@ -1657,9 +1657,10 @@ static int write_copy_is_required(const WriteCopyPlan *plan)
  * Return: @r, or STOPPED for a write that needs its copy and could not make it.
  *
  * A Save goes on without its .bak and says so.  A write that holds its old
- * text elsewhere cannot go on: without the copy the old bytes cannot be
- * compared with the text the caller judged, and nothing is written over an
- * unchecked text.  A write whose caller said the copy is the only file that
+ * text elsewhere does not need the copy to go on: write_backup_held_unchecked
+ * compares the old bytes with the text the caller judged from the file opened,
+ * and only a file that cannot be read at all stops it here (nothing is written
+ * over an unchecked text).  A write whose caller said the copy is the only file that
  * will hold the old text (WPE_WRITE_BACKUP_REQUIRED) cannot go on either:
  * nothing is written over a text that would then be in no file.
  */
@@ -1763,6 +1764,7 @@ static BackupResult write_backup_held_unchecked(const char *path, const struct s
  if (write_copy_text_refused(plan, &sum, "", -1, o))
   return(BACKUP_CHANGED);
  o->backup_err = 0;
+ o->held_no_copy = 1;
  return(BACKUP_NONE);
 }
 
@@ -5363,6 +5365,13 @@ static void write_failed_head(char *out, size_t n, const WpeWriteOutcome *o)
  else if (o->restore_err != 0 && o->bak_path[0] != '\0')
   snprintf(out, n, "Cannot write %s: %s.  The file on disk may be cut short; its previous "
            "content is in %s.", path, strerror(o->err), o->bak_path);
+ else if (o->restore_err != 0 && o->held_no_copy)
+ {
+  write_bits_off_clause(off, sizeof off, o->file_off);
+  (void)wpe_fmt_shown(out, n, "Cannot write %s: %s.  The file on disk may be cut short; no backup "
+                      "copy was needed, since the checkpoint holds its previous text and r puts it "
+                      "back%s.", path, strerror(o->err), off);
+ }
  else if (o->restore_err != 0)
  {
   write_bits_off_clause(off, sizeof off, o->file_off);

@@ -2761,6 +2761,16 @@ static void row_kept_sentences(void)
  (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "Permission denied", EACCES);
  expect_has("refusal, folder closed", line, "The folder /w takes no new file: make it writable, then ask again");
  if (strstr(line, "Free space")) say_fail("refusal, folder closed", "advises room for a closed folder: %s", line);
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "File too large", EFBIG);
+ expect_has("refusal, size limit", line, "Free space in /w, then ask again");
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "File name too long", ENAMETOOLONG);
+ expect_has("refusal, name too long", line, "The name /w/u.c.bak is too long for the folder: shorten the file's name");
+ if (strstr(line, "Free space")) say_fail("refusal, name too long", "advises room for a long name: %s", line);
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c~/x", "Not a directory", ENOTDIR);
+ expect_has("refusal, other cause", line, "Not a directory");
+ expect_has("refusal, other cause", line, "Nothing was written.");
+ if (strstr(line, "Free space") || strstr(line, "make it writable") || strstr(line, "aside"))
+  say_fail("refusal, other cause", "gives advice for another cause: %s", line);
 }
 
 /** U11: the words a tool gave for not answering stay with the path, so a later write says the same cause. */
@@ -2806,6 +2816,7 @@ static void row_old_too_large_is_no_copy(void)
 static void row_kept_copy_of_a_file(void)
 {
  char w[NAME_MAX_TEST], bak[NAME_MAX_TEST], file[NAME_MAX_TEST], other[NAME_MAX_TEST], line[WPE_CK_SENTENCE_MAX];
+ char second[NAME_MAX_TEST];
  WpeCkRecord *r = new_record(BOUND_BIG);
  const char *got;
  row_folder(w, sizeof w);
@@ -2828,6 +2839,18 @@ static void row_kept_copy_of_a_file(void)
  expect_has("kept target", line, "Nothing was written");
  (void)wpe_ckrec_kept_row_note(line, sizeof line, "/w/u.c.bak");
  expect_has("row note", line, "(kept: /w/u.c.bak)");
+ /* @scenario SC-bak-owner-U14: the row names every copy kept of the file, each by its own name. */
+ (void)wpe_ckrec_kept_row_note_of(r, file, line, sizeof line);
+ rows++;
+ if (strcmp(line, " (kept: u.c.bak)") != 0) say_fail("row note of", "one copy: %s", line);
+ path_of(second, sizeof second, w, "u.c.bak.1");
+ wpe_ckrec_kept(r, second, file, WPE_CK_OLD_EDITED, WPE_CK_FROM_IMAGE, NULL);
+ (void)wpe_ckrec_kept_row_note_of(r, file, line, sizeof line);
+ rows++;
+ if (strcmp(line, " (kept: u.c.bak, u.c.bak.1)") != 0) say_fail("row note of", "two copies: %s", line);
+ rows++;
+ if (wpe_ckrec_kept_row_note_of(r, other, line, sizeof line) != 0 || line[0] != '\0')
+  say_fail("row note of", "another file has a note: %s", line);
  wpe_ckrec_then_begin(r);
  rows++;
  if (wpe_ckrec_kept_copy_of(r, file)) say_fail("kept of", "a new checkpoint kept the copy");

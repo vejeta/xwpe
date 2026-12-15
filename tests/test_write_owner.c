@@ -7078,6 +7078,32 @@ static void test_a_held_write_in_a_folder_that_refuses_a_copy_checks_the_text_an
  chk_int("no safety copy is left", held_copies_in_dir(), 0);
 }
 
+/* @scenario SC-bak-owner-W2e: a held write that goes on with no copy and is cut short says that the
+   checkpoint holds the text and `r` puts it back, not only that no copy was made. */
+static void test_a_held_write_cut_short_with_no_copy_says_where_the_text_is(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ char p[512], s[WPE_PATH_SIZE + 400];
+
+ make_dir();
+ if (!test_premise(test_premise_folder_refuses_new_files(dir), "a held write needs its copy",
+                   "this user can create files in a 0500 folder (root, or a capability that overrides file modes)"))
+  return;
+ put_file("t.c", "the old text of the file\n", 0644);
+ held = held_text("the old text of the file\n");
+ path_of(p, sizeof p, "t.c");
+ chmod(dir, 0500);
+ limit_file_size(8);
+ chk_int("cut short", wpe_write_save_text(p, "a new text that is longer than the limit\n", NULL,
+                                          WPE_WRITE_OLD_TEXT_HELD, &held, &o), -1);
+ no_file_size_limit();
+ chmod(dir, 0700);
+ chk_int("no copy was needed", o.held_no_copy, 1);
+ wpe_write_sentence(s, sizeof s, &o, WPE_WRITE_THEN_NO_OPTIONS);
+ chk_has("says where the text is", s, "the checkpoint holds its previous text and r puts it back");
+}
+
 /* @scenario SC-bak-owner-W2d: a file at the editor's own copy name is never
    removed; the held text is checked from the file opened and the write goes on. */
 static void test_a_file_at_the_own_copy_name_is_never_removed(void)
@@ -7669,6 +7695,7 @@ int main(void)
  test_a_held_write_over_another_text_writes_nothing();
  test_a_held_write_with_no_digest_is_refused();
  test_a_held_write_in_a_folder_that_refuses_a_copy_checks_the_text_and_goes_on();
+ test_a_held_write_cut_short_with_no_copy_says_where_the_text_is();
  test_a_file_at_the_own_copy_name_is_never_removed();
  test_a_whole_name_copy_takes_the_first_free_number();
  test_a_held_write_that_fails_halfway_leaves_no_copy();

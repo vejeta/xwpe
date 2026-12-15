@@ -208,6 +208,10 @@ typedef struct {
                                     written and no copy is left */
  int copy_required_unmade;       /* with WPE_WRITE_BACKUP_REQUIRED: the copy could not be
                                     made (backup_err says why): nothing was written */
+ int held_no_copy;              /* with WPE_WRITE_OLD_TEXT_HELD: no safety copy could be made, the
+                                    old text was proven to be the one judged held and the write
+                                    went on without a copy: a failure after the cut cannot put
+                                    the file back, and its sentence says where the text is */
  int kept_copy_target;           /* the caller said this name is a copy it kept: nothing was
                                     opened or written */
  WpeWriteDigest wrote;           /* a text written by wpe_write_save_text: the digest of the
