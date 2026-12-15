@@ -210,12 +210,19 @@ def test_a_click_on_a_vertical_arrow_moves_one_line(xwpe):
 
 
 # @scenario SC-hold-repeat-09
-@pytest.mark.parametrize("xwpe", [COUNTED], indirect=True)
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
 def test_a_click_on_a_horizontal_arrow_moves_one_column(xwpe):
-    """A click on the right arrow: exactly one column."""
+    """A click on the right arrow: exactly one column.  The cursor is read
+    only once the editor's trace says it has ended the hold of the click, so
+    the read cannot come before the click's step."""
     start = _column(xwpe)
     _click(xwpe, RIGHT_ARROW)
-    assert _column(xwpe) == start + 2    # the click's, and the key that asked
+    gui_owner.wait_for(lambda: last_repeat_hold(_trace_text(xwpe)) is not None,
+                       "the editor to trace the hold of the click", DUMP_WAIT_S)
+    column = _column(xwpe)
+    assert column == start + 2, \
+        "column %d after the click on the right arrow, from column %d (the click's step and the key that asked make %d)" % (
+            column, start, start + 2)
 
 
 # @scenario SC-hold-repeat-10
