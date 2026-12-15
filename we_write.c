@@ -3467,7 +3467,7 @@ int wpe_write_keep_old_text(const char *path, int flags, const WpeWriteExpect *e
   o->status = WPE_WRITE_WRITTEN;
   return(0);
  }
- plan.flags = (flags & WPE_WRITE_BACKUP_WHOLE_NAME);
+ plan.flags = (flags & (WPE_WRITE_BACKUP_WHOLE_NAME | WPE_WRITE_BACKUP_REQUIRED));
  plan.expected = NULL;
  bk.held = 0;
  bk.fd = -1;

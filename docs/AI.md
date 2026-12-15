@@ -708,9 +708,12 @@ file names it: `u.c:1: [AI] +1 -1 (kept: u.c.bak)`. The run never writes onto a
 copy it kept, and a write that cannot make the copy (no room, a folder where
 the name should be) is refused with nothing written. `SIMPLE_BACKUP_SUFFIX`
 replaces `.bak` in that name, as it does for `F2`. This covers the assistant's
-own file tools. A command the run starts, an edit the hosted engine makes
-itself, a window with unsaved text and another editor working on the same tree
-are not covered: the review lists what they changed. The file
+own file tools and the file edits of the hosted engine: the editor asks the same
+question at the engine's permission step, keeps the copy before it says yes,
+and tells the engine why when it says no. A command the run starts, a hosted
+tool the editor does not know as a file edit, an edit the engine's own settings
+allow without asking, a window with unsaved text and another editor working on
+the same tree are not covered: the review lists what they changed. The file
 keeps its inode, its other names and its setuid, setgid and sticky bits, and a
 bit the system would not keep is named in the pane and in what the model
 reads: `(written, but the setgid bit was not kept: ...)`. A failed write gives

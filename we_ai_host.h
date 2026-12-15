@@ -25,6 +25,9 @@
 /* Opaque handle to one hosted agent session. */
 typedef struct wpe_host wpe_host;
 
+/* The most bytes of the reason a refused permission carries back to the engine. */
+#define HOST_DENY_WHY_MAX 1200
+
 /* Callbacks invoked by wpe_host_pump as stream-json events arrive.  `ud` is
    passed through opaquely.  Any callback may be NULL. */
 typedef struct {
@@ -35,8 +38,11 @@ typedef struct {
  void (*on_result)(const char *summary, int is_error, void *ud); /* end of a turn */
  /* The agent asks to use a tool; return 1 to allow, 0 to deny.  NULL denies.
     `path` is the file or folder the tool is about (its file_path, path or
-    notebook_path), NULL when the tool names none. */
- int  (*on_permission)(const char *tool, const char *arg, const char *path, void *ud);
+    notebook_path), NULL when the tool names none.  A refusal may leave a
+    sentence in `why` (`whysz` bytes, empty on entry): the engine reads it as
+    the reason of the denial instead of "Denied by the user". */
+ int  (*on_permission)(const char *tool, const char *arg, const char *path,
+                       char *why, size_t whysz, void *ud);
  /* An edit tool's result came back without an error: the file is on disk now.
     Called once per edit as its result arrives, whether or not the CLI asked
     first, so the editor learns of every edit with no limit on how many a turn

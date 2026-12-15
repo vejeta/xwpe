@@ -522,8 +522,10 @@ WPE_WRITE_RESULT int wpe_write_save_text_ask(const char *path, const char *text,
 int wpe_write_backup_name(const char *path, int flags, char *out, size_t n);
 
 /** wpe_write_keep_old_text - Copy a file to its `.bak` and write nothing.
-    @path: the file; @flags: WPE_WRITE_BACKUP_WHOLE_NAME or 0 (WPE_WRITE_NOFOLLOW
-    as for a write); @expect: what the caller saw at the name, or NULL; @o:
+    @path: the file; @flags: WPE_WRITE_BACKUP_WHOLE_NAME and
+    WPE_WRITE_BACKUP_REQUIRED or 0 (WPE_WRITE_NOFOLLOW as for a write; with
+    REQUIRED a copy that cannot be made is o->copy_required_unmade, as for a
+    write); @expect: what the caller saw at the name, or NULL; @o:
     receives the outcome.  Return: 0 when the copy was made (o->bak_path is its
     name) or there was nothing to copy (no file, o->bak_path ""), else -1 with
     the outcome saying why (o->backup_err, o->backup_stopped, o->swapped,

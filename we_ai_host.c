@@ -659,7 +659,7 @@ int wpe_host_interrupt(wpe_host *h)
      "response":{"behavior":"allow","updatedInput":<input>}}}  (or deny + message).
    The CLI blocks until this arrives. */
 static void host_answer_permission(wpe_host *h, const char *request_id,
-                                   int allow, struct json_object *input)
+                                   int allow, struct json_object *input, const char *why)
 {
  struct json_object *o, *outer, *inner;
 
@@ -669,7 +669,7 @@ static void host_answer_permission(wpe_host *h, const char *request_id,
  if (allow) {
   if (input) json_object_object_add(inner, "updatedInput", json_object_get(input));
  } else {
-  json_object_object_add(inner, "message", json_object_new_string("Denied by the user"));
+  json_object_object_add(inner, "message", json_object_new_string(why && why[0] ? why : "Denied by the user"));
  }
  outer = json_object_new_object();
  json_object_object_add(outer, "subtype", json_object_new_string("success"));
@@ -806,10 +806,12 @@ static void host_handle_line(wpe_host *h, const char *line,
    json_object_object_get_ex(req, "input", &inp);
   }
   if (!strcmp(subt, "can_use_tool")) {
-   int allow = ev->on_permission
-     ? ev->on_permission(tool, host_tool_arg(tool, inp), host_tool_path(inp), ud) : 0;
+   char why[HOST_DENY_WHY_MAX] = "";
+   int allow;
+   allow = ev->on_permission
+     ? ev->on_permission(tool, host_tool_arg(tool, inp), host_tool_path(inp), why, sizeof why, ud) : 0;
    if (!allow && host_is_edit_tool(tool)) host_announced_denied(h, host_tool_path(inp));
-   host_answer_permission(h, reqid, allow, inp);
+   host_answer_permission(h, reqid, allow, inp, why);
   }
  }
  /* "stream_event" (partials) is ignored; full assistant messages carry the

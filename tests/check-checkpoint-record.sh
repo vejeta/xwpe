@@ -63,19 +63,28 @@
 #     ck_is_quiet (a file git ignores, unless the editor was told of a write to it,
 #     which makes it a row), and both must name ck_is_quiet.
 #  k1 The door.  In the we_ai*.c files wpe_ai_checkpoint_before_write( is named only by
-#     wpe_ai_write_judged_file and by host_cover_allowed_write (the hosted engine's
-#     permission step), and wpe_ai_write_judged_file names it before its first
+#     wpe_ai_write_judged_file and by wpe_ai_hosted_write_allowed (the hosted engine's
+#     permission step, which keeps the old text as the write owner does and refuses
+#     what it cannot keep), and wpe_ai_write_judged_file names it before its first
 #     wpe_write_save_text.  With the one place the write owner saves (check-write-owner.sh)
 #     no tool of the assistant can write a user's file around the door.
 #  w  The write acts on the door's answer in one place.  wpe_ai_write_judged_file names
 #     ws_write_plan and no write flag of its own (WPE_WRITE_NOFOLLOW, _OLD_TEXT_HELD,
 #     _BACKUP_WHOLE_NAME, _BACKUP_REQUIRED); ws_write_plan names all of them and asks the
 #     record whether the name is a copy the run kept (wpe_ckrec_kept_is).
-#  k2 A yes to a hosted request.  host_ev_permission hands back 0 or what
-#     host_cover_allowed_write gives, so no yes leaves without the copy; that function names
-#     the door and hands back the answer it was given; the event table (wpe_host_events) has
-#     host_ev_permission as its permission member; host_answer_permission( is named once
-#     outside its own definition in we_ai_host.c.
+#  k2 A yes to a hosted request.  host_ev_permission takes its answer from
+#     host_permission_answer (`ok = host_permission_answer(`) before it ends the guard
+#     (`g_host_in_prompt = 0`: git's question at the permission step runs the loop, and the
+#     timers of the turn must not touch the session meanwhile) and hands back only 0 or ok,
+#     never an ok before that call; host_permission_answer hands back 0 or what
+#     host_cover_allowed_write gives, so no yes leaves without the copy;
+#     host_cover_allowed_write hands back ok (0 only after a refusal) and takes the answer of
+#     wpe_ai_hosted_write_allowed into a condition, never as a bare statement;
+#     wpe_ai_hosted_write_allowed names the door, reads whether it was stopped, asks
+#     ws_write_plan, and keeps the text through ws_hosted_keep, which names
+#     wpe_write_keep_old_text; the event table (wpe_host_events) has host_ev_permission as its
+#     permission member; host_answer_permission( is named once outside its own definition in
+#     we_ai_host.c.
 #  k3 The told-after call.  wpe_ai_checkpoint_wrote( is named only by host_ev_written, which
 #     must name it and is the event table's last member: the engine's edit, told when its
 #     result comes back, with no limit on how many a turn holds.
@@ -469,8 +478,22 @@ function check_door_calls(fn, t,   door, save) {
       hit("w", fn, "does not name every flag of the write owner (held text, whole name, required copy)")
     if (word_at(t, "wpe_ckrec_kept_is") == 0) hit("w", fn, "does not ask the record whether the name is a copy it kept")
   }
+  if (fn == "wpe_ai_hosted_write_allowed") {
+    door = call_at(t, "wpe_ai_checkpoint_before_write")
+    save = call_at(t, "ws_hosted_keep")
+    if (door == 0) hit("k2", fn, "does not name wpe_ai_checkpoint_before_write")
+    else if (save > 0 && door > save) hit("k2", fn, "keeps the text before it names wpe_ai_checkpoint_before_write")
+    if (save == 0) hit("k2", fn, "does not name ws_hosted_keep: the old text is not kept")
+    if (call_at(t, "ws_write_plan") == 0) hit("w", fn, "does not name ws_write_plan: the copy does not act on the answer of the door")
+    if (word_at(t, "stopped") == 0) hit("k2", fn, "does not read whether the user stopped the question put to git")
+    if (word_at(t, "WPE_WRITE_NOFOLLOW") > 0 || word_at(t, "WPE_WRITE_OLD_TEXT_HELD") > 0 ||
+        word_at(t, "WPE_WRITE_BACKUP_WHOLE_NAME") > 0 || word_at(t, "WPE_WRITE_BACKUP_REQUIRED") > 0)
+      hit("w", fn, "names a write flag of its own: the flags come from ws_write_plan")
+  }
+  if (fn == "ws_hosted_keep" && call_at(t, "wpe_write_keep_old_text") == 0)
+    hit("k2", fn, "does not name wpe_write_keep_old_text")
   if (names_call(t, "wpe_ai_checkpoint_before_write") && fn != "wpe_ai_checkpoint_before_write" &&
-      fn != "wpe_ai_write_judged_file" && fn != "host_cover_allowed_write")
+      fn != "wpe_ai_write_judged_file" && fn != "wpe_ai_hosted_write_allowed")
     hit("k1", fn, "names the door outside the write owner and the hosted cover")
   if (names_call(t, "wpe_ai_checkpoint_wrote") && fn != "wpe_ai_checkpoint_wrote" &&
       fn != "host_ev_written")
@@ -523,8 +546,24 @@ function count_returns(t, ok_re,   rest, r) {
 # gives (so every yes passes the copy); host_cover_allowed_write names the door and hands back the
 # answer it was given; the event table has host_ev_permission as its permission member and
 # host_ev_written as its last (k3); the answer goes out from one place.
-function check_hosted_yes(fn, t,   table, items, n, rest) {
+function check_hosted_yes(fn, t,   table, items, n, rest, off, pos, asked, guard) {
   if (fn == "host_ev_permission") {
+    asked = 0; guard = 0
+    if (match(t, /=[ \t]*host_permission_answer[ \t]*\(/)) asked = RSTART
+    if (match(t, /g_host_in_prompt[ \t]*=[ \t]*0/)) guard = RSTART
+    if (asked == 0) hit("k2", fn, "never takes its answer from host_permission_answer")
+    else if (guard > 0 && guard < asked) hit("k2", fn, "ends the guard (g_host_in_prompt = 0) before the answer and its copy")
+    count_returns(t, "^return[ \t]+(0|ok)[ \t]*;")
+    if (bad_returns > 0) hit("k2", fn, "returns an answer that is not 0 or ok")
+    rest = t; off = 0
+    while (match(rest, /(^|[^A-Za-z0-9_])return[ \t]+ok[ \t]*;/)) {
+      pos = off + RSTART
+      off += RSTART + RLENGTH - 1
+      rest = substr(rest, RSTART + RLENGTH)
+      if (asked > 0 && pos < asked) hit("k2", fn, "returns ok before it asks host_permission_answer")
+    }
+  }
+  if (fn == "host_permission_answer") {
     count_returns(t, "^return[ \t]+(0|host_cover_allowed_write[ \t]*\\()")
     if (bad_returns > 0) hit("k2", fn, "returns an answer that did not pass through host_cover_allowed_write")
     if (all_returns - bad_returns == 0 || t !~ /return[ \t]+host_cover_allowed_write[ \t]*\(/)
@@ -533,7 +572,9 @@ function check_hosted_yes(fn, t,   table, items, n, rest) {
   if (fn == "host_cover_allowed_write") {
     count_returns(t, "^return[ \t]+ok[ \t]*;")
     if (bad_returns > 0 || all_returns == 0) hit("k2", fn, "does not hand back the answer it was given (return ok)")
-    if (!names_call(t, "wpe_ai_checkpoint_before_write")) hit("k2", fn, "does not name the door")
+    if (!names_call(t, "wpe_ai_hosted_write_allowed")) hit("k2", fn, "does not name wpe_ai_hosted_write_allowed")
+    else if (t !~ /(=|!|\(|,|&&|\|\||return)[ \t]*wpe_ai_hosted_write_allowed[ \t]*\(/)
+      hit("k2", fn, "throws the answer of wpe_ai_hosted_write_allowed away")
   }
   if (match(t, /wpe_host_events[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*\{[^}]*\}/)) {
     table = substr(t, RSTART, RLENGTH)
@@ -684,7 +725,7 @@ scan_file() {
   is_hdr=0; is_ai=0
   need_here=
   case $file in
-    we_ai_ui.c) need_here="host_ev_permission host_cover_allowed_write host_ev_written" ;;
+    we_ai_ui.c) need_here="host_ev_permission host_permission_answer host_cover_allowed_write host_ev_written" ;;
     we_ai_host.c) need_here="host_argv host_answer_permission" ;;
   esac
   case $file in *.h) is_hdr=1 ;; esac
@@ -696,7 +737,7 @@ scan_file() {
       -v git_verbs="$GIT_VERBS" -v row_callers="$ROW_CALLERS" -v cmp_callers="$CMP_CALLERS" \
       -v file_scope_ok="$FILE_SCOPE_ALLOWED" -v words="$WORDS" -v ws_struct="$WS_STRUCT" \
       -v t_names="$T_NAMES" -v t_deciders="$T_DECIDERS" -v t_banned="$T_DECIDER_BANNED" \
-      -v need_ws="ws_add_change ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit wpe_ai_write_judged_file ws_revert_path ws_door_copy ws_checkpoint_snapshot ws_restore_git ws_git_restored_text" \
+      -v need_ws="ws_add_change ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit wpe_ai_write_judged_file wpe_ai_hosted_write_allowed ws_hosted_keep ws_revert_path ws_door_copy ws_checkpoint_snapshot ws_restore_git ws_git_restored_text" \
       -v need_ck="ck_emit_present ck_emit_then_names ck_is_quiet ck_is_own_name wpe_ckrec_old_text" \
       -v need_here="$need_here" \
       "$BLANK_C$SCAN_AWK" "$path"
@@ -1056,6 +1097,19 @@ int wpe_ai_write_judged_file(void)
  ws_write_plan();   /*PLANT:plan_call*/
  return wpe_write_save_text();
 }
+static int ws_hosted_keep(void)
+{
+ return wpe_write_keep_old_text(0, 0, 0, 0);   /*PLANT:keep_call*/
+}
+int wpe_ai_hosted_write_allowed(void)
+{
+ WpeAiDoor door;
+ /*PLANT:hosted_first*/
+ wpe_ai_checkpoint_before_write();   /*PLANT:hosted_door*/
+ if (door.stopped) return 0;   /*PLANT:hosted_stop*/
+ ws_write_plan();   /*PLANT:hosted_plan*/
+ return ws_hosted_keep();   /*PLANT:hosted_keep*/
+}
 static void ws_write_plan(void)
 {
  int f = WPE_WRITE_OLD_TEXT_HELD | WPE_WRITE_BACKUP_WHOLE_NAME | WPE_WRITE_BACKUP_REQUIRED;   /*PLANT:plan_flags*/
@@ -1105,16 +1159,27 @@ static void host_ev_file(void)
 static int host_cover_allowed_write(void)
 {
  int ok = 1;
- wpe_ai_checkpoint_before_write();   /*PLANT:cover_door*/
+ if (ok && !wpe_ai_hosted_write_allowed(0, 0, 0, 0))   /*PLANT:cover_door*/
+  ok = 0;
  /*PLANT:cover_body*/
  return ok;
+}
+static int host_permission_answer(void)
+{
+ int ok = 1;
+ /*PLANT:answer_body*/
+ if (ok < 0) return 0;
+ return host_cover_allowed_write(0, 0, 0, 0, ok);   /*PLANT:answer_return*/
 }
 static int host_ev_permission(void)
 {
  int ok = 1;
  /*PLANT:perm_body*/
  if (ok < 0) return 0;
- return host_cover_allowed_write(0, 0, 0, 0, ok);   /*PLANT:perm_return*/
+ g_host_in_prompt = 1;
+ ok = host_permission_answer(0, 0, 0, 0, 0);   /*PLANT:perm_answer*/
+ g_host_in_prompt = 0;
+ return ok;   /*PLANT:perm_return*/
 }
 static void host_ev_written(void)
 {
@@ -1576,11 +1641,23 @@ selftest() {
   canary k1-other-caller body ' wpe_ai_checkpoint_before_write();' "names the door outside"
   canary k1-other-caller-split body ' wpe_ai_checkpoint_before_write\n  (f, real, 0);' "names the door outside"
   # k2: a yes to a hosted request passes the copy, and the answer goes out from one place.
-  canary k2-return-ok perm_body ' return ok;' "did not pass through host_cover_allowed_write"
-  canary k2-return-one perm_return ' return 1;' "did not pass through host_cover_allowed_write"
-  canary k2-return-split perm_body ' if (ok) return\n  ok;' "did not pass through host_cover_allowed_write"
+  canary k2-return-ok perm_body ' return ok;' "returns ok before it asks host_permission_answer"
+  canary k2-return-one perm_return ' return 1;' "returns an answer that is not 0 or ok"
+  canary k2-return-split perm_body ' if (ok) return\n  ok;' "returns ok before it asks host_permission_answer"
+  canary k2-answer-dropped perm_answer '' "never takes its answer from host_permission_answer"
+  canary k2-guard-early perm_body ' g_host_in_prompt = 0;' "ends the guard"
+  canary k2-answer-return-ok answer_body ' return ok;' "did not pass through host_cover_allowed_write"
+  canary k2-answer-return-one answer_return ' return 1;' "did not pass through host_cover_allowed_write"
   canary k2-cover-changes-answer cover_body ' return 1;' "does not hand back the answer"
-  canary k2-cover-no-door cover_door '' "does not name the door"
+  canary k2-cover-no-door cover_door '' "does not name wpe_ai_hosted_write_allowed"
+  canary k2-cover-bare-statement cover_door ' wpe_ai_hosted_write_allowed(0, 0, 0, 0);' "throws the answer of wpe_ai_hosted_write_allowed away"
+  canary k2-hosted-no-door hosted_door '' "does not name wpe_ai_checkpoint_before_write"
+  canary k2-hosted-keeps-first hosted_first ' ws_hosted_keep();' "keeps the text before it names"
+  canary k2-hosted-no-stop hosted_stop '' "does not read whether the user stopped"
+  canary w-hosted-no-plan hosted_plan '' "does not name ws_write_plan: the copy"
+  canary k2-hosted-no-keep hosted_keep '' "does not name ws_hosted_keep"
+  canary w-hosted-flag-literal hosted_first ' int fl = WPE_WRITE_BACKUP_REQUIRED;' "names a write flag of its own"
+  canary k2-keep-no-owner keep_call '' "does not name wpe_write_keep_old_text"
   canary k2-table-permission events ' host_ev_other, host_ev_written' "permission member of the event table is not host_ev_permission"
   canary k2-answer-twice answer ' host_answer_permission();\n host_answer_permission();' "more than one place"
   # k3: the told-after call has only the hosted place.

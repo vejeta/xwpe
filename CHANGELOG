@@ -24,7 +24,10 @@ Bugs fixed in 1.6.x:
   checkpoint holds its old text (r puts it back), and your own t.bak is never
   touched.  Text nothing else holds, such as your edit made during the run, is
   kept in <file>.bak (t.c becomes t.c.bak, not t.bak): the pane says where, the
-  review row names it, and a write that cannot keep it is refused.
+  review row names it, and a write that cannot keep it is refused.  The
+  hosted engine's file edits get the same treatment at its permission step:
+  the copy is made before the yes goes back, and a refusal reaches the engine
+  with its reason.
 * Keys: Alt-G is Go to Line in every mode, wpe and xwpe included; the
   assistant's menu opens on Alt-A (it was on Alt-G, which hid Go to Line in
   the programming editor), and Execute Make moved from Alt-A to Alt-K.  The

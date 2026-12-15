@@ -18,6 +18,7 @@
 #define OWN_NAME_GIT       ".git"
 #define OWN_PREFIX_HOOK    ".ai-hook-"
 #define OWN_PREFIX_HELD    ".xwpe-held."
+#define OWN_PREFIX_OLD     ".xwpe-old."
 #define OWN_MADE_MAX       512          /* the most paths the editor notes for one run */
 #define OWN_PATH_ROOM      WPE_PATH_SIZE
 
@@ -114,21 +115,49 @@ void wpe_own_begin(const char *workspace)
  if (realpath(workspace, own_repo_root) == NULL) own_repo_root[0] = '\0';
 }
 
-/** wpe_own_made - See we_ai_ownnames.h. */
-void wpe_own_made(const char *path)
+/**
+ * own_full_of - The name a noted path is kept under: its folder resolved, then its last name.
+ * @path: the path as the editor wrote it; @full/@sz: receive the name.
+ * Return: 0, or -1 when the path has no folder part, is too long or its folder cannot be resolved.
+ */
+static int own_full_of(const char *path, char *full, size_t sz)
 {
- char dir[OWN_PATH_ROOM], full[OWN_PATH_ROOM];
+ char dir[OWN_PATH_ROOM];
  const char *slash = path ? strrchr(path, '/') : NULL;
  size_t dl;
 
- if (!slash || own_nmade >= OWN_MADE_MAX) return;
+ if (!slash) return -1;
  dl = slash == path ? 1 : (size_t)(slash - path);
- if (dl >= sizeof dir) return;
+ if (dl >= sizeof dir) return -1;
  memcpy(dir, path, dl);
  dir[dl] = '\0';
- if (own_resolved_name(dir, slash + 1, full, sizeof full) != 0) return;
+ return own_resolved_name(dir, slash + 1, full, sz);
+}
+
+/** wpe_own_made - See we_ai_ownnames.h. */
+void wpe_own_made(const char *path)
+{
+ char full[OWN_PATH_ROOM];
+
+ if (own_nmade >= OWN_MADE_MAX || own_full_of(path, full, sizeof full) != 0) return;
  own_made[own_nmade] = strdup(full);
  if (own_made[own_nmade]) own_nmade++;
+}
+
+/** wpe_own_unmade - See we_ai_ownnames.h. */
+void wpe_own_unmade(const char *path)
+{
+ char full[OWN_PATH_ROOM];
+ int i;
+
+ if (own_full_of(path, full, sizeof full) != 0) return;
+ for (i = 0; i < own_nmade; i++) {
+  if (strcmp(own_made[i], full) != 0) continue;
+  free(own_made[i]);
+  own_made[i] = own_made[--own_nmade];
+  own_made[own_nmade] = NULL;
+  i--;
+ }
 }
 
 /** wpe_own_place - See we_ai_ownnames.h. */
@@ -182,7 +211,8 @@ static int own_is_made(const char *dir, const char *name)
  char full[OWN_PATH_ROOM];
  int i;
 
- if (!own_has_prefix(name, OWN_PREFIX_HOOK) && !own_has_prefix(name, OWN_PREFIX_HELD)) return 0;
+ if (!own_has_prefix(name, OWN_PREFIX_HOOK) && !own_has_prefix(name, OWN_PREFIX_HELD) &&
+     !own_has_prefix(name, OWN_PREFIX_OLD)) return 0;
  if (own_resolved_name(dir, name, full, sizeof full) != 0) return 0;
  for (i = 0; i < own_nmade; i++)
   if (strcmp(own_made[i], full) == 0) return 1;

@@ -23,8 +23,9 @@ from host_tools import needs
 from wpe_driver import (WpeSession, ALT, wait_review_answerable, wait_trace, wait_until,
                         wait_screen)
 from build_config import requires
-from test_ai_changeset import _revert_all, _trace_text, _git_repo, ORIG
+from test_ai_changeset import _revert_all, _trace_text, _git_repo, _commit_all, ORIG
 from test_ai_changeset_record import _messages, _pane, _user_file, ALL_REVERTED, USER_DATA
+from test_ai_bak_owner import _leftovers, USER_EDIT, USERS_OWN_BAK, FIRST_TEXT, SECOND_TEXT
 
 pytestmark = [
     requires("enable-ai"),
@@ -48,7 +49,7 @@ HOST_TURN_ENDED = "host result is_error=0"
 # then every write, then every result, with no request, the way an engine that does not ask
 # edits.  The stub never writes outside its own folder, the workspace.
 STUB = textwrap.dedent('''\
-    import sys, json
+    import os, sys, json
     PLAN = json.loads(%(plan)r)
     def emit(o):
         sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
@@ -62,7 +63,21 @@ STUB = textwrap.dedent('''\
         emit({"type": "control_request", "request_id": "r%%d" %% n, "request": {
               "subtype": "can_use_tool", "tool_name": e["tool"],
               "input": {"file_path": e["path"], "content": e["text"]}}})
-        return '"behavior":"allow"' in sys.stdin.readline().replace(" ", "")
+        line = sys.stdin.readline()
+        if PLAN.get("said"):                     # what the editor told the engine, for a row to read
+            try:
+                said = json.loads(line)["response"]["response"].get("message", "")
+            except Exception:
+                said = ""
+            with open(PLAN["said"], "a") as fh:
+                fh.write(said + "\\n")
+        return '"behavior":"allow"' in line.replace(" ", "")
+    def pre(e):                                  # what someone else does to the files while the run goes on
+        if e.get("mkdir"):
+            os.makedirs(e["mkdir"], exist_ok=True)
+        if e.get("before") is not None:
+            with open(e["path"], "w") as fh:
+                fh.write(e["before"])
     def write(e):
         with open(e["path"], "w") as fh:
             fh.write(e["text"])
@@ -81,6 +96,7 @@ STUB = textwrap.dedent('''\
         for n, e in enumerate(edits):
             if e.get("early"): use(n, e)         # announced before any is asked about
         for n, e in enumerate(edits):
+            pre(e)
             if not e.get("early"): use(n, e)
             ok = ask(n, e) if e["ask"] else True
             if ok: write(e)
@@ -94,6 +110,12 @@ STUB = textwrap.dedent('''\
 
 def _edit(path, tool="Write", text=NEW_TEXT, ask=True):
     return {"tool": tool, "path": path, "text": text, "ask": ask}
+
+
+def _said_path(tmp_path):
+    """The file the stand-in engine writes the editor's answers to: in the workspace, the one place
+    the engine may write, and no name a row looks for."""
+    return tmp_path / "engine.said"
 
 
 def _git_in(ws, *args):
@@ -116,7 +138,7 @@ def _changed_row(name, rows):
 
 @contextmanager
 def _hosted_run(tmp_path, workspace, policy, edits, batch=False, prepare=None, answer=None, ws=None,
-                more_env=None):
+                more_env=None, said=False):
     """A hosted turn in which the stand-in engine makes @edits, then the review's prompt.
 
     @workspace is "git" (t.c committed, so the checkpoint is git's) or "snapshot".  @answer is
@@ -125,7 +147,8 @@ def _hosted_run(tmp_path, workspace, policy, edits, batch=False, prepare=None, a
     Yields (session, trace)."""
     folder = ws or tmp_path
     stub = tmp_path / "engine_stub.py"
-    stub.write_text(STUB % {"plan": json.dumps({"edits": edits, "batch": batch})})
+    plan = {"edits": edits, "batch": batch, "said": str(_said_path(tmp_path)) if said else ""}
+    stub.write_text(STUB % {"plan": json.dumps(plan)})
     trace = tmp_path.parent / (tmp_path.name + ".trace")
     state = tmp_path.parent / (tmp_path.name + ".state")
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": policy,
@@ -433,3 +456,140 @@ def test_a_denial_drops_one_held_edit_not_every_edit_of_the_file(tmp_path):
         text = _full_trace(trace)
     assert "host permission tool=Write allow=0" in text, text
     assert len(re.findall(r"checkpoint wrote", text)) == 1, "the checkpoint was not told exactly once:\n" + text
+
+
+# --- the .bak of a hosted write: the same door answer and the same write owner as the tool's ------
+
+WORKSPACES_HOSTED = [pytest.param("snapshot"), pytest.param("git", marks=NEEDS_GIT)]
+OLD_HELD, OLD_OWN = 1, 2          # WpeCkOld, as the door's trace line numbers it
+
+
+def _hosted_seed(tmp_path, workspace, files):
+    """The files the run starts with: written, and committed in a git workspace."""
+    def prepare():
+        for name, text in files.items():
+            (tmp_path / name).write_text(text)
+        if workspace == "git":
+            _commit_all(tmp_path, "seed")
+    return prepare
+
+
+def _door_olds(trace, name):
+    """The door's answers (WpeCkOld numbers) for the file called @name, in order."""
+    return [int(n) for n in re.findall(r"checkpoint door \S*/%s cover=\d+ old=(\d+)" % re.escape(name),
+                                       _full_trace(trace))]
+
+
+def _engine_was_told(tmp_path):
+    """What the editor answered the stand-in engine at each request, one line each."""
+    path = _said_path(tmp_path)
+    return path.read_text().splitlines() if path.exists() else []
+
+
+# @scenario SC-bak-owner-H1
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_hosted_a_user_edit_made_during_the_run_is_kept_in_u_c_bak_and_the_users_own_bak_stays(tmp_path, workspace):
+    """u.c is edited on disk after the run began, then the engine asks to write it.  The text nobody else holds
+    is in u.c.bak before the yes goes back, and the user's own u.bak is as it was.  The pane says where the text
+    is, the review row of u.c names the copy, `r` leaves the copy alone and the review does not list it.
+
+    Red on 52765fbb: the door's answer is thrown away, so the edit is in no file."""
+    u = tmp_path / "u.c"
+    edits = [dict(_edit("u.c"), before=USER_EDIT)]
+    seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG, "u.bak": USERS_OWN_BAK})
+    with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed) as (s, trace):
+        written = u.read_text()
+        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+        own = (tmp_path / "u.bak").read_text() if (tmp_path / "u.bak").exists() else None
+        pane = _pane(s, ["u.c.bak"])
+        rows = _messages(s)
+        _revert_all(s, trace)
+        after = _messages(s)
+    assert written == NEW_TEXT, "the engine's write did not land"
+    assert kept == USER_EDIT, "the user's edit is in no file: u.c.bak is %r" % kept
+    assert own == USERS_OWN_BAK, "the user's own u.bak was changed: %r" % own
+    assert "u.c.bak" in pane.replace("\n", ""), "the pane does not say where the edit is:\n" + pane
+    assert "(kept: u.c.bak)" in rows, "the review row names no copy:\n" + rows
+    assert (tmp_path / "u.c.bak").read_text() == USER_EDIT, "r changed the kept copy"
+    assert "u.c.bak:" not in after, "the review lists the copy as a file of the run:\n" + after
+
+
+# @scenario SC-bak-owner-H2
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_hosted_edit_then_write_then_write_keeps_the_edit(tmp_path, workspace):
+    """The user's edit goes to u.c.bak at the engine's first write.  The engine's second write is over the text its
+    own first write left (the file as its result came back), so it keeps nothing more and the edit stays in a file.
+
+    Red on 52765fbb: no copy is made at the first write."""
+    u = tmp_path / "u.c"
+    edits = [dict(_edit("u.c", text=FIRST_TEXT), before=USER_EDIT), _edit("u.c", text=SECOND_TEXT)]
+    seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG})
+    with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed) as (s, trace):
+        written = u.read_text()
+        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+        left = _leftovers(tmp_path)
+        olds = _door_olds(trace, "u.c")
+    assert written == SECOND_TEXT, "the engine did not write u.c twice"
+    assert kept == USER_EDIT, "the user's edit is in no file after the second write: u.c.bak is %r" % kept
+    assert left == ["u.c.bak"], "the second write left another copy: %r" % left
+    assert olds[-1] == OLD_OWN, "the second write was not known as over the engine's own text: %r" % olds
+
+
+# @scenario SC-bak-owner-H3
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_hosted_a_write_the_checkpoint_holds_leaves_the_users_own_bak_as_it_was(tmp_path, workspace):
+    """The user's own t.bak is there before the run.  The engine writes t.c, which nobody edited: the door says the
+    checkpoint holds the text, no copy is made, t.bak is byte for byte what it was and `r` gives t.c back.
+
+    Red on 52765fbb: the hosted door's line carries no answer (no `old=`)."""
+    seed = _hosted_seed(tmp_path, workspace, {"t.bak": USERS_OWN_BAK})
+    with _hosted_run(tmp_path, workspace, "auto", [_edit("t.c")], prepare=seed) as (s, trace):
+        left = _leftovers(tmp_path)
+        own = (tmp_path / "t.bak").read_text() if (tmp_path / "t.bak").exists() else None
+        olds = _door_olds(trace, "t.c")
+        _revert_all(s, trace)
+    assert olds == [OLD_HELD], "the door did not say the checkpoint holds the text: %r" % olds
+    assert own == USERS_OWN_BAK, "the user's own t.bak was changed or removed: %r" % own
+    assert left == ["t.bak"], "a copy was left beside a file the checkpoint holds: %r" % left
+    assert (tmp_path / "t.c").read_text() == ORIG, "r did not put the text back"
+
+
+# @scenario SC-bak-owner-H4
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_hosted_writing_twice_with_nobody_editing_leaves_no_copy_at_all(tmp_path, workspace):
+    """The second write is over the engine's own first text and the first over a text the checkpoint holds: the door
+    says so each time, no copy of either exists in any style of name, and `r` gives back the text from the start.
+
+    Red on 52765fbb: the hosted door's line carries no answer."""
+    edits = [_edit("t.c", text=FIRST_TEXT), _edit("t.c", text=SECOND_TEXT)]
+    with _hosted_run(tmp_path, workspace, "auto", edits) as (s, trace):
+        left = _leftovers(tmp_path)
+        olds = _door_olds(trace, "t.c")
+        _revert_all(s, trace)
+    assert olds == [OLD_HELD, OLD_OWN], "the door's answers are %r" % olds
+    assert not left, "a copy is left though the checkpoint and the engine's own text hold every old text: %r" % left
+    assert (tmp_path / "t.c").read_text() == ORIG, "r did not put the text from the start back"
+
+
+# @scenario SC-bak-owner-H5
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_hosted_a_write_that_cannot_keep_the_only_copy_of_a_text_is_refused_and_the_engine_is_told_why(tmp_path, workspace):
+    """The user edits u.c after the run began and a folder sits where u.c.bak would go, so the copy of their text
+    cannot be made.  The answer to the engine is no: u.c still holds the edit, the pane says nothing was written and
+    what to do, and the engine reads that sentence, not "Denied by the user".
+
+    Red on 52765fbb: the yes goes back, the engine writes and the edit is gone."""
+    u = tmp_path / "u.c"
+    edits = [dict(_edit("u.c"), before=USER_EDIT, mkdir="u.c.bak")]
+    seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG})
+    with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed, said=True) as (s, trace):
+        pane = _pane(s, ["Nothing was written"])
+        held = u.read_text()
+        text = _full_trace(trace)
+    told = " ".join(_engine_was_told(tmp_path))
+    flat = pane.replace("\n", "")
+    assert held == USER_EDIT, "the engine wrote over the user's text with no copy of it:\n" + held
+    assert "Nothing was written" in flat and "could not be made" in flat and "then ask again" in flat, pane
+    assert "Nothing was written" in told and "Denied by the user" not in told, "the engine was told: %r" % told
+    assert "host permission tool=Write allow=0" in text, text
+    assert "checkpoint wrote" not in text, "a refused write was told to the checkpoint as written:\n" + text

@@ -2393,15 +2393,27 @@ WpeAiCover wpe_ai_checkpoint_before_write(FENSTER *f, const char *real, WpeAiWri
  if (!ck_mode || !ck_rec) return d->cover;
  ws_door_facts(real, &x);
  d->cover = ws_door_cover(f, real, &x);
- if (who == WPE_AI_WRITER_HOSTED) {   /* the hosted engine's permission step does not ask where the old text is held yet: git's wait there needs the guard the step is moved under */
-  wpe_ai_trace("checkpoint door %s cover=%d writer=%d", real, (int)d->cover, (int)who);
-  return d->cover;
- }
  ws_door_old_text(real, &x, d);
  wpe_ai_trace("checkpoint door %s cover=%d old=%d from=%d stopped=%d writer=%d", real, (int)d->cover,
               (int)d->old, (int)d->from, d->stopped, (int)who);
  if (d->reason[0]) wpe_ai_trace("checkpoint door %s reason: %s", real, d->reason);
  return d->cover;
+}
+
+/**
+ * ws_note_file_as_written - Keep the file as it is now as the text the run's own write left.
+ * @path: the file the writer says it wrote.
+ *
+ * What the user gets: for a writer the editor does not write for (the hosted engine), the next
+ * write over this very text keeps no copy of it; a file that cannot be read now forgets the
+ * old note, so a stale text is never taken for the file's.
+ */
+static void ws_note_file_as_written(const char *path)
+{
+ WpeCkText t;
+ size_t size;
+ ws_door_text(path, &t, &size);
+ wpe_ckrec_wrote(ck_rec, path, &t);
 }
 
 /**
@@ -2411,13 +2423,16 @@ WpeAiCover wpe_ai_checkpoint_before_write(FENSTER *f, const char *real, WpeAiWri
  * What the user gets: a file written by someone the editor could not copy it before (a hosted
  * engine's own edit) is said in the pane once, and the review lists it as changed with no copy,
  * where it used to be silent.  A file the checkpoint holds a copy of, or that git holds, needs
- * nothing.  Copies nothing: the bytes are already new.
+ * nothing.  Copies nothing: the bytes are already new.  The file as it is now is also kept as the
+ * text the engine's own write left, so the engine's next edit of it keeps no copy of that text,
+ * and a file the user changed between two edits is told apart by its bytes and is kept.
  */
 void wpe_ai_checkpoint_wrote(FENSTER *f, const char *path, WpeAiWriter who)
 {
  WsDoorFacts x;
  char line[WPE_AI_REFUSAL_LINE_MAX];
  if (!ck_mode || !ck_rec) return;
+ ws_note_file_as_written(path);
  ws_door_facts(path, &x);
  if (x.then == WPE_CK_THEN_HELD || x.then == WPE_CK_THEN_ABSENT) return;
  if (wpe_ckrec_declared(ck_rec, path)) return;
@@ -2722,17 +2737,46 @@ static void ws_note_written(const char *real, const WpeWriteOutcome *o)
 }
 
 /**
+ * ws_own_copy_name - The name the write will give its own safety copy.
+ * @real: the file; @p: the plan; @own/@n: receive the name.
+ * Return: 0 when the write makes such a copy (it holds its old text elsewhere), else -1.
+ */
+static int ws_own_copy_name(const char *real, const WsWritePlan *p, char *own, size_t n)
+{
+ if (!(p->flags & WPE_WRITE_OLD_TEXT_HELD)) return -1;
+ return wpe_write_backup_name(real, p->flags, own, n);
+}
+
+/**
  * ws_note_own_copy - Tell the review which safety copy a held-text write is about to make.
  * @real: the file; @p: the plan.
  *
  * What the user gets: the editor's own copy beside a file, which exists only while a write is
- * going on (or when it could not be taken away), is never a row of the review.
+ * going on, is not a row of the review.  Only a name with nothing at it is noted: a file already
+ * there is a leftover of an editor that was killed in the middle of a write, and it stays a row
+ * the user sees, never hidden by this note.
  */
 static void ws_note_own_copy(const char *real, const WsWritePlan *p)
 {
  char own[WPE_PATH_SIZE];
- if (!(p->flags & WPE_WRITE_OLD_TEXT_HELD)) return;
- if (wpe_write_backup_name(real, p->flags, own, sizeof own) == 0) wpe_own_made(own);
+ WpeSeen there;
+ if (ws_own_copy_name(real, p, own, sizeof own) != 0) return;
+ if (wpe_seen_look_name(own, 0, &there) == 0) return;
+ wpe_own_made(own);
+}
+
+/**
+ * ws_forget_own_copy - The write is over: the safety copy's name is hidden no longer.
+ * @real: the file; @p: the plan.
+ *
+ * What the user gets: a copy that could not be taken away (a put-back that failed) and anything a
+ * later step puts at that name are seen by the review as what they are, never hidden by a note that
+ * was made for the length of the write.
+ */
+static void ws_forget_own_copy(const char *real, const WsWritePlan *p)
+{
+ char own[WPE_PATH_SIZE];
+ if (ws_own_copy_name(real, p, own, sizeof own) == 0) wpe_own_unmade(own);
 }
 
 /**
@@ -2839,6 +2883,7 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
   rc = wpe_write_save_text_ask(real, text, &w->file_id, plan.flags, asked, &plan.expect, o);
  else
   rc = wpe_write_save_text(real, text, NULL, plan.flags, &plan.expect, o);
+ ws_forget_own_copy(real, &plan);
  ws_kept_copy_note(f, real, o, &plan, &door, rc == 0);
  if (rc == 0) ws_note_written(real, o);
  if (rc == 0 && w) wpe_write_identity_set(&w->file_id, &o->written);
@@ -2866,6 +2911,74 @@ int wpe_ai_write_refused_words(const char *real, const WpeWriteOutcome *o, char 
  if (!o->copy_required_unmade) return 0;
  if (wpe_write_backup_name(real, WPE_WRITE_BACKUP_WHOLE_NAME, bak, sizeof bak) != 0) WPE_FMT_SHOWN(bak, "%s", real);
  return wpe_ckrec_unkept_sentence(out, n, real, bak, strerror(o->backup_err ? o->backup_err : o->err));
+}
+
+/**
+ * ws_hosted_refused - The words of a hosted write the editor will not allow.
+ * @real: the file; @o: the outcome of the copy that failed; @out/@n: receive the sentence.
+ *
+ * What the user gets: the engine and the pane read the same line, which says nothing was written
+ * and what to do, instead of "Denied by the user" for a refusal the user never made.
+ */
+static void ws_hosted_refused(const char *real, const WpeWriteOutcome *o, char *out, size_t n)
+{
+ if (wpe_ai_write_refused_words(real, o, out, n) > 0) return;
+ if (n == 0) return;
+ (void)wpe_fmt_shown(out, n, "Cannot write %s: the text it has now could not be kept (%s).  Nothing was written.",
+                     real, strerror(o->err));
+}
+
+/**
+ * ws_hosted_keep - Keep the old text of a file the hosted engine is about to write, in its copy.
+ * @f: any window of the editor; @real: the file; @plan: how the door's answer says it is kept;
+ * @d: the door's answer; @words: receives the refusal.
+ * Return: 1 when the copy is made, 0 when the engine's write must be refused (@words says why).
+ */
+static int ws_hosted_keep(FENSTER *f, const char *real, const WsWritePlan *plan, const WpeAiDoor *d,
+                          char *words, size_t n)
+{
+ WpeWriteOutcome o;
+ int rc = wpe_write_keep_old_text(real, plan->flags, NULL, &o);
+ ws_kept_copy_note(f, real, &o, plan, d, rc == 0);
+ if (rc == 0) return 1;
+ ws_hosted_refused(real, &o, words, n);
+ return 0;
+}
+
+/**
+ * wpe_ai_hosted_write_allowed - The hosted engine asks to write a file: keep its old text, or refuse.
+ * @f: any window of the editor; @real: the file about to be written, the place its look resolved;
+ * @words: receives the sentence of a refusal (the caller starts it empty and it is left alone when
+ * the write is allowed); @n: its size.
+ * Return: 1 when the engine may write (the old text is held by the checkpoint, by the engine's own
+ * last write, or now by a copy), 0 when it may not (@words says why and nothing was touched).
+ *
+ * What the user gets: the same promise as for the editor's own tools.  A text the checkpoint or
+ * the engine's own last write holds leaves no `.bak` and touches none; a text nothing else holds
+ * (an edit of yours during the run, a file too large to copy) is kept in `<file>.bak` before the
+ * engine writes, and the pane says where once.  The engine never writes onto a copy the run kept,
+ * and when the copy cannot be made, or the user stops the question to git (Esc), it is told no with
+ * the reason, not "Denied by the user".  Called inside the permission step, under its guard: git's
+ * wait runs the loop, and the guard keeps the timers of the hosted turn from ending it meanwhile.
+ */
+int wpe_ai_hosted_write_allowed(FENSTER *f, const char *real, char *words, size_t n)
+{
+ WpeAiDoor door;
+ WsWritePlan plan;
+ wpe_ai_checkpoint_before_write(f, real, WPE_AI_WRITER_HOSTED, &door);
+ if (door.stopped) {
+  if (n > 0)
+   (void)wpe_fmt_shown(words, n, "Cannot write %s: the run was stopped while the file was checked "
+                       "against the checkpoint.  Nothing was written.", real);
+  return 0;
+ }
+ ws_write_plan(real, NULL, &door, &plan);
+ if (plan.expect.target_is_kept_copy) {
+  wpe_ckrec_kept_target_sentence(words, n, real, wpe_ckrec_kept_file(ck_rec, real));
+  return 0;
+ }
+ if (!plan.keeps) return 1;
+ return ws_hosted_keep(f, real, &plan, &door, words, n);
 }
 
 /* ===================== changeset ========================================= */

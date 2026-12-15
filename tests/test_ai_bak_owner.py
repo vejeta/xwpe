@@ -23,7 +23,10 @@ from test_ai_changeset import _auto_run, _revert_all, _trace_text, _commit_all, 
 from test_ai_changeset_record import _messages, _pane
 from test_ai_door_facts import (_write, _turns, _command, _doors, _asks_git, OLD_NOT_CHECKED, OLD_NO_COPY,
                                 TOO_LARGE_BYTES)
-from wpe_driver import wait_trace
+from test_ai_agent_write import (OLD, NEW_REPLY, REPLACEMENT, REPLACED_BOX, _agent_env, _trace_of, _ask,
+                                 _answer_and_finish, _replace_on_disk)
+from test_ai_door_facts import OLD_HELD
+from wpe_driver import WpeSession, wait_screen, wait_trace
 
 pytestmark = [
     requires("enable-ai"),
@@ -257,3 +260,51 @@ def test_a_write_that_cannot_keep_the_only_copy_of_a_text_is_refused(tmp_path, w
     assert u.read_text() == USER_EDIT, "the write went on without keeping the user's text:\n" + u.read_text()
     flat = pane.replace("\n", "")
     assert "Nothing was written" in flat and "could not be made" in flat and "then ask again" in flat, pane
+
+
+# @scenario SC-bak-owner-T18
+def test_the_asked_overwrite_path_with_a_held_text_makes_no_copy_and_leaves_the_users_own_bak(tmp_path):
+    """The window read t.c, then a program replaced the file before the run.  The checkpoint holds the text now
+    there, so the write that follows the user's yes is over a held text: the door says HELD at the first pass and
+    at the second, no copy is made in any style of name, and the user's own t.bak is byte for byte as it was.
+
+    Guards the asked-overwrite path (wpe_write_save_text_ask) honouring the held flag.  Mutation: that function
+    drops WPE_WRITE_OLD_TEXT_HELD from its flags: the write is a plain Save and replaces t.bak."""
+    trace = _trace_of(tmp_path)
+    (tmp_path / "t.bak").write_text(USERS_OWN_BAK)
+    with WpeSession(str(tmp_path), OLD, env_extra=_agent_env(trace, NEW_REPLY), filename="t.c") as s:
+        _replace_on_disk(tmp_path, "t.c", REPLACEMENT)
+        _ask(s, "change the return value in t.c")
+        assert wait_screen(s, REPLACED_BOX, tmo=15), "no question for a replaced file:\n" + _trace_text(trace)
+        _answer_and_finish(s, trace, "y")
+        left = _leftovers(tmp_path)
+        own = (tmp_path / "t.bak").read_text() if (tmp_path / "t.bak").exists() else None
+        olds = [d[1] for d in _doors(trace, "t.c")]
+    assert "return 7" in (tmp_path / "t.c").read_text(), "the text was not written"
+    assert olds == [OLD_HELD, OLD_HELD], "the door did not say HELD at both passes: %r" % olds
+    assert own == USERS_OWN_BAK, "the user's own t.bak was changed or removed: %r" % own
+    assert left == ["t.bak"], "a copy was left beside a file the checkpoint holds: %r" % left
+
+
+# @scenario SC-bak-owner-T19
+def test_a_folder_at_the_own_copy_name_before_the_write_is_a_row_of_the_review(tmp_path):
+    """A folder already stands at the name the write would give its own safety copy (`.xwpe-old.<pid>-t.c`, made
+    here by the run's command).  The write is refused, since the copy is never made over a folder (which proves the
+    name is the editor's own), and the review lists what is in the folder as a change of the run: the editor's note
+    that hides its own copy is made only for a name with nothing at it.
+
+    Mutation: ws_note_own_copy notes the name without looking: the folder is hidden from the review."""
+    left_name = [None]
+
+    def during(trace, s):
+        assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
+        left_name[0] = ".xwpe-old.%d-t.c" % s.proc.pid
+        (tmp_path / left_name[0]).mkdir()
+        (tmp_path / left_name[0] / "inner").write_text("what a killed write left\n")
+        (tmp_path / HOLD_FILE).write_text("")
+    with _auto_run(tmp_path, "snapshot", _turns(HOLD, _write("t.c")), during=during) as (s, t, trace):
+        rows = _messages(s)
+        text = _trace_text(trace)
+    assert t.read_text() == ORIG, "the write went on over a name it could not make its copy under:\n" + text[-800:]
+    assert "inner:1" in rows, "the leftover %s is not a row of the review:\n%s\n%s" % (left_name[0], rows, text[-800:])
+    assert (tmp_path / left_name[0] / "inner").read_text() == "what a killed write left\n", "the leftover was touched"

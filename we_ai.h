@@ -858,6 +858,10 @@ int   wpe_ai_write_judged_file(struct FNST *f, const char *real, const char *tex
 /* The words of a refusal the checkpoint's record owns (a write that names a copy the run kept,
  * or one that needs its copy and could not make it); 0 when the outcome @o is the write owner's own. */
 int   wpe_ai_write_refused_words(const char *real, const WpeWriteOutcome *o, char *out, size_t n);
+/* The hosted engine asks to write @real: ask the door where the old text is held and, when nothing
+ * else holds it, keep it in its copy before the yes goes back.  1 to allow; 0 to refuse, with the
+ * sentence in @words (the engine and the pane read it).  See we_ai_ws.c. */
+int   wpe_ai_hosted_write_allowed(struct FNST *f, const char *real, char *words, size_t n);
 /* Checkpoint before an edits/auto run: a git ref (stash create / HEAD) when
  * the workspace is a git tree, else snapshot copies of the scope files.
  * Returns WPE_AI_CK_TAKEN when the checkpoint is active, WPE_AI_CK_NOT_TAKEN
