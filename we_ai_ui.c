@@ -1436,14 +1436,20 @@ static void ai_pane_caret_to_input(FENSTER *wf)
  * @wf: the pane, focused with no chat armed.
  *
  * The pane is then an ordinary output window and the caret rests where the
- * next line would go, as it does in Messages.
+ * next line would go, as it does in Messages.  A row that fills the width
+ * keeps its break space one column past the margin; the caret stops at the
+ * margin instead, because a caret past the view makes the window scroll
+ * sideways and hides the start of every row, a refusal's first words
+ * among them.
  */
 static void ai_pane_caret_to_end(FENSTER *wf)
 {
  int y = e_window_text(wf)->mxlines - 1;
- if (y >= 0 && wpe_row_stored(e_window_text(wf), y))
-  e_buffer_cursor_set(e_window_text(wf), y, wpe_row_len(e_window_text(wf), y));
- else
+ if (y >= 0 && wpe_row_stored(e_window_text(wf), y)) {
+  int x = wpe_row_len(e_window_text(wf), y);
+  if (x > ai_pane_width(wf)) x = ai_pane_width(wf);
+  e_buffer_cursor_set(e_window_text(wf), y, x);
+ } else
   e_buffer_cursor_set(e_window_text(wf), y, 0);
 }
 
