@@ -701,7 +701,9 @@ An agent write is a Save, the same as `F2`. The checkpoint holds the old text
 and `r` puts it back, so no `.bak` is left beside the file; only a file the
 checkpoint cannot copy (over 4 MB, unreadable) keeps its `.bak` (`t.c` becomes
 `t.bak`), and the pane says once that the old text is there and that `r`
-cannot restore the file. The file keeps its inode, its other names and its setuid, setgid and sticky bits, and a
+cannot restore the file. The same holds for a file you edited on disk during the
+run: the text it had just before the write is in its `.bak`, and `r` puts back
+the older text the checkpoint holds. The file keeps its inode, its other names and its setuid, setgid and sticky bits, and a
 bit the system would not keep is named in the pane and in what the model
 reads: `(written, but the setgid bit was not kept: ...)`. A failed write gives
 the model the same sentence the editor shows for its own Save. A pipe, a
@@ -904,8 +906,8 @@ project that leads out counts as outside) and judges where a path really lands:
     (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`, ...)
     read-only; `AIContainRead` (colon separated folders, your own config file
     only; `XWPE_AI_CONTAIN_READ` for one session) adds more.  Your home itself
-    may be listed: it is shown read-only, whatever the workspace, with every
-    credential place hidden (the list below), and the pane says once what stays
+    may be listed: it is shown read-only, whatever the workspace, with these
+    places hidden (the list below), and the pane says once what stays
     hidden.  One that is `/` or the folder that holds your home and other homes
     stops the start with a pane line that names the key, the folder and why;
   - none of the places where a home keeps credentials, even when something

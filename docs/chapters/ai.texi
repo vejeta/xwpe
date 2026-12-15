@@ -1067,8 +1067,8 @@ your @env{PATH} and the toolchain folders under your home (@file{~/.cargo},
 @file{~/.rustup}, @file{~/.local/bin}, @file{~/go}, @file{~/.pyenv}, @dots{})
 read-only; @code{AIContainRead} (colon separated folders, your own file only;
 @env{XWPE_AI_CONTAIN_READ} for one session) adds more.  Your home itself may
-be listed: it is shown read-only, whatever the workspace, with every credential
-place hidden (the list below), and the pane says once what stays hidden.  One
+be listed: it is shown read-only, whatever the workspace, with these
+places hidden (the list below), and the pane says once what stays hidden.  One
 that is @file{/} or the folder that holds your home and other homes stops the
 start with a pane line that names the key, the folder and why.
 
@@ -1998,7 +1998,9 @@ the same as @kbd{F2}: the old text is held by the checkpoint and @kbd{r} puts it
 back, and no @file{.bak} is left beside the file; only a file the checkpoint
 cannot copy (over 4 MB, unreadable) keeps its @file{.bak} (@file{t.c} becomes
 @file{t.bak}) and the pane says once that the old text is there and that
-@kbd{r} cannot restore the file.  The file keeps its inode, its other names and its setuid,
+@kbd{r} cannot restore the file.  The same holds for a file you edited on disk
+during the run: the text it had just before the write is in its @file{.bak},
+and @kbd{r} puts back the older text the checkpoint holds.  The file keeps its inode, its other names and its setuid,
 setgid and sticky bits, and a bit the system would not keep is named in the
 pane and in what the model reads.  A pipe, a device or a socket is never
 written, and a file that is not the one that was checked when the write began

@@ -21301,7 +21301,8 @@ int e_ai_host(FENSTER *f)
    char l[360];
    snprintf(l, sizeof l, "[agent] could not start %.80s: %.240s",
             host_engine_name(), err[0] ? err : "?");
-   ai_pane(f, l, AI_ROLE_ERROR, 1);   return 0;
+   ai_pane(f, l, AI_ROLE_ERROR, 1);
+   return 0;
   }
   g_host_win = f; g_host_cn = f->ed;
   g_host_fd = wpe_host_fd(g_host);
