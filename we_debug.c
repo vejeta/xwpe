@@ -1413,7 +1413,9 @@ static int e_d_pty_hung_up(int n, int err)
  * The piece lands above the waiting lines of a build or a starting debugger:
  * they are taken out for its bytes and put back after, so a half line the
  * program printed is never written into a waiting line, and a waiting line
- * is never deleted with the program's output.
+ * is never deleted with the program's output.  A line the program has not
+ * finished stays its own, so the next piece, however the terminal cut the
+ * output, continues it on the same row.
  */
 static void e_d_pty_append_to_messages(FENSTER *mf, const char *buf, int n)
 {
@@ -1424,8 +1426,8 @@ static void e_d_pty_append_to_messages(FENSTER *mf, const char *buf, int n)
  e_d_pty_ensure_own_line(mf);
  for (i = 0; i < n; i++)
  {
-  if (buf[i] == '\n')
-   e_d_async.pty_owns_last_line = 0;
+  if (buf[i] != '\r')
+   e_d_async.pty_owns_last_line = (buf[i] != '\n');
   e_d_messages_append_char(mf, (unsigned char)buf[i]);
  }
  wpe_wait_lay(b);

@@ -13770,6 +13770,26 @@ RECORD_LOOKALIKE_WATCH = "x"
 RECORD_LOOKALIKE_VALUE = "x: 7"
 
 
+ZOOM_KEY = "\033[15~"            # F5, Window > Zoom
+FILE_START_KEY = "\033[5;5~"     # Ctrl-PgUp, the start of the text
+MESSAGES_ZOOM_TURN_S = 0.8
+
+
+def _messages_whole(w):
+    """Every line Messages holds, not the six rows its window shows: zoom
+    Messages to the whole desktop, read its rows, zoom it back and return to
+    the source window.  At a stop the window shows the foot of the output
+    below blank margin rows, so a line printed earlier can sit above the
+    view while it is in Messages' text."""
+    w.key(ALT_2, delay=MESSAGES_ZOOM_TURN_S)
+    w.key(ZOOM_KEY, delay=MESSAGES_ZOOM_TURN_S)
+    w.key(FILE_START_KEY, delay=MESSAGES_ZOOM_TURN_S)
+    lines = _messages_lines(w)
+    w.key(ZOOM_KEY, delay=MESSAGES_ZOOM_TURN_S)
+    w.key(ALT_1, delay=MESSAGES_ZOOM_TURN_S)
+    return lines
+
+
 # @scenario SC-debug-66
 def test_gdb_program_output_like_a_record_does_not_end_an_answer(
         tmp_path, gdb_interface):
@@ -13796,6 +13816,83 @@ def test_gdb_program_output_like_a_record_does_not_end_an_answer(
                          STEP_TIMEOUT_S), \
             "the watch should show the program's own value %r:\n%s" \
             % (RECORD_LOOKALIKE_VALUE, _screen(w))
+
+
+# A program that prints in two parts, held between them (tests/program_gate.py):
+# the editor's loop reads the first part while the program runs, and the stop
+# takes the rest.  The row decides when the second part is printed, so the
+# split does not depend on the clock or on the load.
+SPLIT_OUTPUT_PROG = (
+    "#include <stdio.h>\n"
+    "#include <unistd.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  int x = 7;\n"
+    "  printf(\"@@FIRST@@\"); fflush(stdout);\n"
+    + program_gate.MARKER + "\n"
+    "  printf(\"@@SECOND@@\"); fflush(stdout);\n"
+    "  x = x + 1;\n"
+    "  return x;\n"
+    "}\n"
+)
+SPLIT_OUTPUT_BREAK = 9            # x = x + 1;
+SPLIT_OUTPUT_START = "Starting program"
+# (first part, second part, the rows Messages holds for them).
+SPLIT_OUTPUT_CASES = {
+    "inside-a-line": ("AAA", "BBB\\nCCC\\n", ["AAABBB", "CCC"]),
+    "between-lines": ("AAA\\n", "BBB\\nCCC\\n", ["AAA", "BBB", "CCC"]),
+    # The first read ends inside a line that follows a line break: the row
+    # of the first part is the editor's own to continue, not to close.
+    "after-a-break": ("AAA\\nBB", "B\\nCCC\\n", ["AAA", "BBB", "CCC"]),
+}
+
+
+def _output_rows_after_start(lines):
+    """The rows of Messages after the debugger's "Starting program" line,
+    without the empty row that ends the text: the program's own output."""
+    at = [i for i, line in enumerate(lines)
+          if line.startswith(SPLIT_OUTPUT_START)]
+    rows = lines[at[-1] + 1:] if at else lines
+    while rows and rows[-1] == "":
+        rows = rows[:-1]
+    return rows
+
+
+# @scenario SC-debug-66
+@pytest.mark.parametrize("case", sorted(SPLIT_OUTPUT_CASES))
+def test_gdb_program_output_read_in_two_parts_keeps_its_lines_whole(
+        tmp_path, gdb_interface, case):
+    """The program prints a first part, waits at the row's gate, then prints
+    the rest and reaches the breakpoint.  The editor reads the first part
+    while the program runs and the rest at the stop.  Messages holds the
+    program's lines as it printed them: a line split between the two reads
+    is one line, and no empty row the program never printed lies between
+    them."""
+    _need("gcc", "gdb")
+    first, second, expected = SPLIT_OUTPUT_CASES[case]
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = SPLIT_OUTPUT_PROG.replace("@@FIRST@@", first) \
+                            .replace("@@SECOND@@", second)
+    prog = gate.fill_with(prog, gate.line("c", fixed_pass=1))
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
+        _go_to_line(w, SPLIT_OUTPUT_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert gate.arrived(w, 1), \
+            "the program should be held at the gate:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: _messages_hold(w, first.split("\\n")[-1]
+                                                   or "AAA"),
+                         STEP_TIMEOUT_S), \
+            "the editor should have read the first part:\n%s" % _screen(w)
+        gate.open(1)
+        assert _wait_for(w, lambda: _mark_line(w) == SPLIT_OUTPUT_BREAK,
+                         START_TIMEOUT_S), \
+            "the run should stop, marked, on line %d (mark on %s):\n%s" \
+            % (SPLIT_OUTPUT_BREAK, _mark_line(w), _screen(w))
+        rows = _output_rows_after_start(_messages_whole(w))
+        assert rows == expected, \
+            "Messages should hold the program's rows %r, not %r" \
+            % (expected, rows)
 
 
 OLD_GDB_STUB_DIR = os.path.join(STUBS_DIR, "old-gdb")
