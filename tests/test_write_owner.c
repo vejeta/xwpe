@@ -11,6 +11,7 @@
  * ignored signal.
  */
 /* @scenario SC-unsaved-text-19 */
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -30,6 +31,7 @@
 
 #include "../edit.h"
 #include "../we_write.h"
+#include "../we_runhash.h"
 #include "testdir.h"
 #include "seen_rows.h"
 #include "interpose.h"
@@ -1239,6 +1241,33 @@ static char open_fail_at[512];    /* the next open of this name, after any swap 
                                      the refusal of a link or a socket (EMLINK, EFTYPE,
                                      EOPNOTSUPP) */
 static int  open_fail_with;
+static char open_append_at[512];  /* the file gains a byte just before its next read-only open:
+                                     the moment between the owner opening the file it will
+                                     overwrite and reading it for its safety copy, in which
+                                     the text under the name can change */
+
+/**
+ * open_append_one_byte - Put one byte at the end of a file, as an editor that
+ * saved in the meantime would.
+ * @path: the file.
+ */
+static void open_append_one_byte(const char *path)
+{
+ static open_fn real;
+ int fd;
+
+ if (real == NULL)
+  real = WPE_REAL(open);
+ fd = real(path, O_WRONLY | O_APPEND, 0);
+ if (fd < 0)
+ {
+  perror("append");
+  return;
+ }
+ if (write(fd, "x", 1) != 1)
+  perror("append write");
+ close(fd);
+}
 
 /**
  * open_hooked - The one open of this program, with every row's swap and failure.
@@ -1262,6 +1291,11 @@ static int open_hooked(const char *path, int flags, mode_t mode)
    unlink(path);
   else if (rename(open_swap_from, path) != 0)
    perror("rename");
+ }
+ if (open_append_at[0] != '\0' && (flags & O_ACCMODE) == O_RDONLY && strcmp(path, open_append_at) == 0)
+ {
+  open_append_at[0] = '\0';
+  open_append_one_byte(path);
  }
  if (open_link_at[0] != '\0' && strcmp(path, open_link_at) == 0)
  {
@@ -6853,6 +6887,504 @@ static void test_the_legacy_folder_takes_a_new_private_note_and_no_link(void)
  env_restore_all();
 }
 
+/* ---- an old text the caller holds elsewhere, and the copy a write keeps ---- */
+
+/** The prefix of the safety copy the owner makes of a held text. */
+#define HELD_COPY_PREFIX ".xwpe-old."
+
+/* How many safety copies of a held text are in the test folder. */
+static int held_copies_in_dir(void)
+{
+ DIR *d = opendir(dir);
+ struct dirent *e;
+ int n = 0;
+
+ if (d == NULL)
+  return(-1);
+ while ((e = readdir(d)) != NULL)
+  if (strncmp(e->d_name, HELD_COPY_PREFIX, strlen(HELD_COPY_PREFIX)) == 0)
+   n++;
+ closedir(d);
+ return(n);
+}
+
+/* What a caller that holds @text elsewhere tells the owner: its digest. */
+static WpeWriteExpect held_text(const char *text)
+{
+ WpeWriteExpect x;
+
+ memset(&x, 0, sizeof x);
+ x.old_text.known = 1;
+ wpe_runhash_sha256_hex(text, strlen(text), x.old_text.hex);
+ return(x);
+}
+
+/* @scenario SC-bak-owner-W1: a write whose old text is held elsewhere leaves
+   the `.bak` the user already had byte for byte, the file's own copy name
+   too, and no safety copy behind it. */
+static void test_a_held_write_leaves_the_users_bak_and_makes_no_copy(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ char p[512], buf[256];
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ put_file("t.bak", "the user's own last Save\n", 0644);
+ put_file("t.c.bak", "kept earlier\n", 0644);
+ held = held_text("old\n");
+ path_of(p, sizeof p, "t.c");
+ chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_NOFOLLOW | WPE_WRITE_OLD_TEXT_HELD,
+                                        &held, &o), 0);
+ chk_int("status", o.status, WPE_WRITE_WRITTEN);
+ chk_has("the new text is on disk", get_file("t.c", buf, sizeof buf), "new\n");
+ chk_int("t.bak is the user's, byte for byte",
+         strcmp(get_file("t.bak", buf, sizeof buf), "the user's own last Save\n"), 0);
+ chk_int("t.c.bak is as it was",
+         strcmp(get_file("t.c.bak", buf, sizeof buf), "kept earlier\n"), 0);
+ chk_int("no safety copy is left", held_copies_in_dir(), 0);
+ chk_int("the outcome names no copy", o.bak_path[0], 0);
+ chk_int("no refusal", o.old_text_changed, 0);
+}
+
+/* @scenario SC-bak-owner-W1b: with the held flag the copy never takes the
+   whole-name `.bak` either: the held flag decides, whatever else is asked. */
+static void test_a_held_write_with_the_whole_name_flag_still_leaves_both_names(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ char p[512], buf[256];
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ put_file("t.c.bak", "kept earlier\n", 0644);
+ held = held_text("old\n");
+ path_of(p, sizeof p, "t.c");
+ chk_int("written", wpe_write_save_text(p, "new\n", NULL,
+                                        WPE_WRITE_OLD_TEXT_HELD | WPE_WRITE_BACKUP_WHOLE_NAME,
+                                        &held, &o), 0);
+ chk_int("t.c.bak is as it was",
+         strcmp(get_file("t.c.bak", buf, sizeof buf), "kept earlier\n"), 0);
+ chk_int("t.bak was not made", mode_of("t.bak"), -1);
+ chk_int("no safety copy is left", held_copies_in_dir(), 0);
+}
+
+/* @scenario SC-bak-owner-W1c: the safety copy of a held text exists while the
+   write runs, under the editor's own name in the file's folder (never the
+   `.bak` name), holding the old bytes. */
+static void test_the_safety_copy_of_a_held_text_has_the_editors_own_name(void)
+{
+ char p[512], name[512], want[512], leaf[256];
+
+ make_dir();
+ path_of(p, sizeof p, "t.c");
+ chk_int("the name of a held write", wpe_write_backup_name(p, WPE_WRITE_OLD_TEXT_HELD, name, sizeof name), 0);
+ snprintf(leaf, sizeof leaf, ".xwpe-old.%ld-t.c", (long)getpid());
+ path_of(want, sizeof want, leaf);
+ chk_int("it is the editor's own, in the file's folder", strcmp(name, want), 0);
+ chk_int("the name of a Save", wpe_write_backup_name(p, 0, name, sizeof name), 0);
+ path_of(want, sizeof want, "t.bak");
+ chk_int("a Save keeps t.bak", strcmp(name, want), 0);
+ chk_int("the whole name", wpe_write_backup_name(p, WPE_WRITE_BACKUP_WHOLE_NAME, name, sizeof name), 0);
+ path_of(want, sizeof want, "t.c.bak");
+ chk_int("t.c becomes t.c.bak", strcmp(name, want), 0);
+ setenv("SIMPLE_BACKUP_SUFFIX", "~", 1);
+ chk_int("the whole name with a suffix", wpe_write_backup_name(p, WPE_WRITE_BACKUP_WHOLE_NAME, name, sizeof name), 0);
+ unsetenv("SIMPLE_BACKUP_SUFFIX");
+ path_of(want, sizeof want, "t.c~");
+ chk_int("SIMPLE_BACKUP_SUFFIX is honoured", strcmp(name, want), 0);
+ chk_int("a name that cannot fit is refused",
+         wpe_write_backup_name(p, WPE_WRITE_BACKUP_WHOLE_NAME, name, 8), ENAMETOOLONG);
+ chk_int("and the buffer is empty then", name[0], 0);
+}
+
+/* @scenario SC-bak-owner-W2: the old bytes are hashed as they are copied.  A
+   file that gained a byte after the caller judged it is another text:
+   nothing is written and no copy is left. */
+static void test_a_held_write_over_another_text_writes_nothing(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ char p[512], buf[256], say[WPE_WRITE_SENTENCE_MAX];
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ put_file("t.bak", "the user's own last Save\n", 0644);
+ held = held_text("old\n");
+ path_of(p, sizeof p, "t.c");
+ snprintf(open_append_at, sizeof open_append_at, "%s", p);
+ chk_int("refused", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_OLD_TEXT_HELD, &held, &o), -1);
+ chk_int("FAILED", o.status, WPE_WRITE_FAILED);
+ chk_int("says the old text is not the judged one", o.old_text_changed, 1);
+ chk_int("the file is as the other editor left it", strcmp(get_file("t.c", buf, sizeof buf), "old\nx"), 0);
+ chk_int("t.bak is untouched",
+         strcmp(get_file("t.bak", buf, sizeof buf), "the user's own last Save\n"), 0);
+ chk_int("no safety copy is left", held_copies_in_dir(), 0);
+ chk_int("nothing was written, so no digest", o.wrote.known, 0);
+ save_sentence(&o, say, sizeof say);
+ chk_has("the sentence says nothing was written", say, "Nothing was written.");
+}
+
+/* @scenario SC-bak-owner-W2b: a held write with no digest to compare is
+   refused the same way, never taken as held. */
+static void test_a_held_write_with_no_digest_is_refused(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect none;
+ char p[512], buf[256];
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ memset(&none, 0, sizeof none);
+ path_of(p, sizeof p, "t.c");
+ chk_int("refused with a digest of nothing",
+         wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_OLD_TEXT_HELD, &none, &o), -1);
+ chk_int("old_text_changed", o.old_text_changed, 1);
+ chk_int("refused with no expectation at all",
+         wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_OLD_TEXT_HELD, NULL, &o), -1);
+ chk_int("old_text_changed again", o.old_text_changed, 1);
+ chk_int("the file is as it was", strcmp(get_file("t.c", buf, sizeof buf), "old\n"), 0);
+ chk_int("no safety copy is left", held_copies_in_dir(), 0);
+}
+
+/* @scenario SC-bak-owner-W2c: a folder that takes no new file cannot hold the
+   safety copy, so the held text cannot be checked: nothing is written. */
+static void test_a_held_write_in_a_folder_that_refuses_a_copy_writes_nothing(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ char p[512], buf[256];
+
+ make_dir();
+ if (!test_premise(test_premise_folder_refuses_new_files(dir), "a held write needs its copy",
+                   "this user can create files in a 0500 folder (root, or a capability that overrides file modes)"))
+  return;
+ put_file("t.c", "old\n", 0644);
+ held = held_text("old\n");
+ path_of(p, sizeof p, "t.c");
+ chmod(dir, 0500);
+ chk_int("refused", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_OLD_TEXT_HELD, &held, &o), -1);
+ chmod(dir, 0700);
+ chk_int("the copy stopped", o.backup_stopped, 1);
+ chk_int("err is the reason", o.err, EACCES);
+ chk_int("the file is as it was", strcmp(get_file("t.c", buf, sizeof buf), "old\n"), 0);
+}
+
+/* @scenario SC-bak-owner-W3: a held write that fails halfway leaves the file
+   as it was and no copy behind. */
+static void test_a_held_write_that_fails_halfway_leaves_no_copy(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ char *old = big(1024, 'o'), *text = big(4096, 'n'), p[512], buf[8192];
+
+ make_dir();
+ put_file("t.c", old, 0644);
+ put_file("t.bak", "the user's own last Save\n", 0644);
+ held = held_text(old);
+ path_of(p, sizeof p, "t.c");
+ limit_file_size(2048);
+ chk_int("the write fails", wpe_write_save_text(p, text, NULL, WPE_WRITE_OLD_TEXT_HELD, &held, &o), -1);
+ no_file_size_limit();
+ chk_int("err is EFBIG", o.err, EFBIG);
+ chk_int("the file is put back", o.restore_err, 0);
+ chk_int("the file holds its old text", strcmp(get_file("t.c", buf, sizeof buf), old), 0);
+ chk_int("no safety copy is left", held_copies_in_dir(), 0);
+ chk_int("the outcome names no copy", o.bak_path[0], 0);
+ chk_int("no digest of a text that did not go", o.wrote.known, 0);
+ chk_int("t.bak is untouched",
+         strcmp(get_file("t.bak", buf, sizeof buf), "the user's own last Save\n"), 0);
+}
+
+/* @scenario SC-bak-owner-W3c: the file has a second name, so the old text is
+   written back through the file and the copy is not renamed into place: the
+   copy is then taken away, by the descriptor that made it. */
+static void test_a_held_write_put_back_by_writing_leaves_no_copy(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ char *old = big(1024, 'o'), *text = big(4096, 'n'), p[512], other[512], buf[8192];
+
+ make_dir();
+ put_file("t.c", old, 0644);
+ path_of(p, sizeof p, "t.c");
+ path_of(other, sizeof other, "other");
+ if (link(p, other) != 0)
+  perror("link");
+ held = held_text(old);
+ limit_file_size(2048);
+ chk_int("the write fails", wpe_write_save_text(p, text, NULL, WPE_WRITE_OLD_TEXT_HELD, &held, &o), -1);
+ no_file_size_limit();
+ chk_int("the file is put back", o.restore_err, 0);
+ chk_int("t.c holds its old text", strcmp(get_file("t.c", buf, sizeof buf), old), 0);
+ chk_int("the other name holds it too", strcmp(get_file("other", buf, sizeof buf), old), 0);
+ chk_int("no safety copy is left", held_copies_in_dir(), 0);
+ chk_int("the outcome names no copy", o.bak_path[0], 0);
+}
+
+/* @scenario SC-bak-owner-W3d: the copy is taken away only when the name still
+   leads to the very file the write made: a file another user put under the
+   copy's name is never removed. */
+static void test_a_held_copy_name_taken_by_another_file_is_not_removed(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ char *old = big(1024, 'o'), *text = big(4096, 'n'), p[512], name[512], swap[512], buf[8192];
+
+ make_dir();
+ put_file("t.c", old, 0644);
+ path_of(p, sizeof p, "t.c");
+ chk_int("the copy's name", wpe_write_backup_name(p, WPE_WRITE_OLD_TEXT_HELD, name, sizeof name), 0);
+ snprintf(swap, sizeof swap, "%s.swap", name);
+ test_put_mode(dir, strrchr(swap, '/') + 1, "another user's file\n", 0644);
+ held = held_text(old);
+ fault_lane_hold("swap-bak");
+ limit_file_size(2048);
+ chk_int("the write fails", wpe_write_save_text(p, text, NULL, WPE_WRITE_OLD_TEXT_HELD, &held, &o), -1);
+ no_file_size_limit();
+ fault_lane_give_back();
+ chk_int("the file is put back by writing", o.restore_err, 0);
+ chk_int("t.c holds its old text", strcmp(get_file("t.c", buf, sizeof buf), old), 0);
+ chk_int("the other file stays at the copy's name",
+         strcmp(get_file(strrchr(name, '/') + 1, buf, sizeof buf), "another user's file\n"), 0);
+ chk_int("the outcome still names it", strcmp(o.bak_path, name), 0);
+}
+
+/* @scenario SC-bak-owner-W3b: when the put-back itself fails the safety copy
+   stays and the sentence names it: the old text is in a file. */
+static void test_a_held_write_that_cannot_put_the_file_back_names_the_copy(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ char *old = big(1024, 'o'), *text = big(4096, 'n'), p[512], buf[8192], say[WPE_WRITE_SENTENCE_MAX];
+
+ make_dir();
+ put_file("t.c", old, 0644);
+ held = held_text(old);
+ path_of(p, sizeof p, "t.c");
+ fault_lane_hold("restore");
+ limit_file_size(2048);
+ chk_int("the write fails", wpe_write_save_text(p, text, NULL, WPE_WRITE_OLD_TEXT_HELD, &held, &o), -1);
+ no_file_size_limit();
+ fault_lane_give_back();
+ chk_int("the restore failed", o.restore_err, EIO);
+ chk_int("one safety copy stays", held_copies_in_dir(), 1);
+ chk_has("the outcome names it", o.bak_path, HELD_COPY_PREFIX);
+ chk_int("it holds the old text", strcmp(get_file(strrchr(o.bak_path, '/') + 1, buf, sizeof buf), old), 0);
+ save_sentence(&o, say, sizeof say);
+ chk_has("the sentence names it", say, HELD_COPY_PREFIX);
+}
+
+/* @scenario SC-bak-owner-W4: wpe_write_keep_old_text copies the file to its
+   .bak and writes nothing. */
+static void test_keeping_the_old_text_copies_the_file_and_changes_nothing_else(void)
+{
+ WpeWriteOutcome o;
+ char p[512], buf[256];
+
+ make_dir();
+ put_file("t.c", "old\n", 0640);
+ put_file("t.bak", "the user's own last Save\n", 0644);
+ path_of(p, sizeof p, "t.c");
+ chk_int("kept under the whole name", wpe_write_keep_old_text(p, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
+ chk_int("status", o.status, WPE_WRITE_WRITTEN);
+ chk_has("the copy is named", o.bak_path, "t.c.bak");
+ chk_int("t.c.bak holds the file", strcmp(get_file("t.c.bak", buf, sizeof buf), "old\n"), 0);
+ chk_int("it has the file's mode", mode_of("t.c.bak"), 0640);
+ chk_int("t.c is unchanged", strcmp(get_file("t.c", buf, sizeof buf), "old\n"), 0);
+ chk_int("t.bak is untouched",
+         strcmp(get_file("t.bak", buf, sizeof buf), "the user's own last Save\n"), 0);
+ put_file("t.c", "newer\n", 0640);
+ chk_int("kept under a Save's name", wpe_write_keep_old_text(p, 0, NULL, &o), 0);
+ chk_int("t.bak is replaced, as a Save does", strcmp(get_file("t.bak", buf, sizeof buf), "newer\n"), 0);
+ chk_int("no safety copy", held_copies_in_dir(), 0);
+}
+
+/* @scenario SC-bak-owner-W4b: nothing to copy is not a failure and makes no
+   file; a file that is not the one the caller saw is refused. */
+static void test_keeping_the_old_text_of_nothing_or_of_another_file(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect look;
+ char p[512], q[512], buf[256];
+
+ make_dir();
+ path_of(p, sizeof p, "t.c");
+ chk_int("no file: nothing to keep", wpe_write_keep_old_text(p, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
+ chk_int("status", o.status, WPE_WRITE_WRITTEN);
+ chk_int("no copy named", o.bak_path[0], 0);
+ chk_int("no copy made", mode_of("t.c.bak"), -1);
+ chk_int("and the file was not made", mode_of("t.c"), -1);
+ put_file("t.c", "old\n", 0644);
+ look = look_at("t.c");
+ put_file("other", "swapped in\n", 0644);
+ path_of(q, sizeof q, "other");
+ if (rename(q, p) != 0)
+  perror("rename");
+ chk_int("a file that took the name since the look is refused",
+         wpe_write_keep_old_text(p, WPE_WRITE_BACKUP_WHOLE_NAME, &look, &o), -1);
+ chk_int("swapped", o.swapped, 1);
+ chk_int("no copy of the other file", mode_of("t.c.bak"), -1);
+ chk_has("it is as it was", get_file("t.c", buf, sizeof buf), "swapped in\n");
+}
+
+/* @scenario SC-bak-owner-N1: the copy an assistant's write keeps is
+   `<file>.bak` (the file's whole name) and never the Save's name. */
+static void test_a_kept_copy_takes_the_whole_name_and_leaves_the_users_bak(void)
+{
+ WpeWriteOutcome o;
+ char p[512], buf[256];
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ put_file("t.bak", "the user's own last Save\n", 0644);
+ path_of(p, sizeof p, "t.c");
+ chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
+ chk_int("t.c.bak holds the old text", strcmp(get_file("t.c.bak", buf, sizeof buf), "old\n"), 0);
+ chk_int("the outcome names it", strcmp(o.bak_path + strlen(o.bak_path) - 7, "t.c.bak"), 0);
+ chk_int("t.bak is the user's", strcmp(get_file("t.bak", buf, sizeof buf), "the user's own last Save\n"), 0);
+ chk_int("the copy stays", held_copies_in_dir(), 0);
+}
+
+/* @scenario SC-bak-owner-N2: a file whose name already is a copy's name still
+   gets its copy under the whole name (x.bak becomes x.bak.bak), where a Save
+   makes none. */
+static void test_a_file_named_like_a_copy_gets_a_whole_name_copy(void)
+{
+ WpeWriteOutcome o;
+ char p[512], buf[256];
+
+ make_dir();
+ put_file("x.bak", "old\n", 0644);
+ path_of(p, sizeof p, "x.bak");
+ chk_int("a Save of it makes no copy", wpe_write_save_text(p, "new\n", NULL, 0, NULL, &o), 0);
+ chk_int("no copy", o.bak_path[0], 0);
+ put_file("x.bak", "old\n", 0644);
+ chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
+ chk_int("x.bak.bak holds the old text", strcmp(get_file("x.bak.bak", buf, sizeof buf), "old\n"), 0);
+}
+
+/* @scenario SC-bak-owner-N3: SIMPLE_BACKUP_SUFFIX is honoured by the whole name. */
+static void test_the_whole_name_honours_the_backup_suffix(void)
+{
+ WpeWriteOutcome o;
+ char p[512], buf[256];
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ path_of(p, sizeof p, "t.c");
+ setenv("SIMPLE_BACKUP_SUFFIX", "~", 1);
+ chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
+ unsetenv("SIMPLE_BACKUP_SUFFIX");
+ chk_int("t.c~ holds the old text", strcmp(get_file("t.c~", buf, sizeof buf), "old\n"), 0);
+ chk_int("there is no t.c.bak", mode_of("t.c.bak"), -1);
+}
+
+/* @scenario SC-bak-owner-C6: a name the caller's record says holds a copy it
+   kept is never opened or written. */
+static void test_a_write_to_a_kept_copy_is_refused(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ char p[512], buf[256], say[WPE_WRITE_SENTENCE_MAX];
+
+ make_dir();
+ put_file("t.c.bak", "the user's edit\n", 0644);
+ path_of(p, sizeof p, "t.c.bak");
+ held = held_text("");
+ held.target_is_kept_copy = 1;
+ chk_int("refused", wpe_write_save_text(p, "model text\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, &held, &o), -1);
+ chk_int("FAILED", o.status, WPE_WRITE_FAILED);
+ chk_int("says it is a kept copy", o.kept_copy_target, 1);
+ chk_int("the copy is as it was", strcmp(get_file("t.c.bak", buf, sizeof buf), "the user's edit\n"), 0);
+ chk_int("no copy of a copy", mode_of("t.c.bak.bak"), -1);
+ save_sentence(&o, say, sizeof say);
+ chk_has("the sentence says so", say, "is a copy kept of your text and is not overwritten");
+ held.target_is_kept_copy = 0;
+ chk_int("a name that is not a kept copy is written",
+         wpe_write_save_text(p, "model text\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, &held, &o), 0);
+}
+
+/* The digest of the file DIR/NAME as it is on disk, read here and not asked of the owner. */
+static void file_digest(const char *name, char *hex)
+{
+ WpeRunHashStream sum;
+ char p[512], chunk[4096];
+ FILE *fp;
+ size_t got;
+
+ path_of(p, sizeof p, name);
+ wpe_runhash_stream_begin(&sum);
+ fp = fopen(p, "r");
+ while (fp != NULL && (got = fread(chunk, 1, sizeof chunk, fp)) > 0)
+  wpe_runhash_stream_add(&sum, chunk, got);
+ if (fp != NULL)
+  fclose(fp);
+ wpe_runhash_stream_hex(&sum, hex);
+}
+
+/* @scenario SC-bak-owner-C14: the write owner gives back the digest of the
+   bytes that went to the file, and nothing when the write failed. */
+static void test_the_owner_gives_back_the_digest_of_what_it_wrote(void)
+{
+ WpeWriteOutcome o;
+ char p[512], hex[WPE_RUNHASH_HEX], disk[WPE_RUNHASH_HEX];
+ char *big_text = big(70000, 'z');
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ path_of(p, sizeof p, "t.c");
+ chk_int("written", wpe_write_save_text(p, "new\n", NULL, 0, NULL, &o), 0);
+ wpe_runhash_sha256_hex("new\n", 4, hex);
+ chk_int("the digest is known", o.wrote.known, 1);
+ chk_int("it is the digest of the text written", strcmp(o.wrote.hex, hex), 0);
+ chk_int("a text over several pieces", wpe_write_save_text(p, big_text, NULL, 0, NULL, &o), 0);
+ wpe_runhash_sha256_hex(big_text, strlen(big_text), hex);
+ chk_int("its digest is the whole text's", strcmp(o.wrote.hex, hex), 0);
+ file_digest("t.c", disk);
+ chk_int("and it is the digest of the file on disk", strcmp(o.wrote.hex, disk), 0);
+ chk_int("an empty text", wpe_write_save_text(p, "", NULL, 0, NULL, &o), 0);
+ wpe_runhash_sha256_hex("", 0, hex);
+ chk_int("has the digest of nothing", strcmp(o.wrote.hex, hex), 0);
+ limit_file_size(1024);
+ chk_int("a write that fails", wpe_write_save_text(p, big_text, NULL, 0, NULL, &o), -1);
+ no_file_size_limit();
+ chk_int("gives no digest", o.wrote.known, 0);
+}
+
+/* @scenario SC-bak-owner-C14b: the asked-overwrite path hands back the digest
+   and honours the held flag as the plain one does. */
+static void test_the_asked_overwrite_path_gives_the_digest_and_honours_the_held_flag(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ WpeFileIdentity id;
+ WpeFileIdentity asked;
+ char p[512], q[512], hex[WPE_RUNHASH_HEX], buf[256];
+
+ make_dir();
+ put_file("t.c", "the window's file\n", 0644);
+ id = identity_of("t.c");
+ put_file("t.bak", "the user's own last Save\n", 0644);
+ put_file("other", "another file took the name\n", 0644);
+ path_of(p, sizeof p, "t.c");
+ path_of(q, sizeof q, "other");
+ if (rename(q, p) != 0)
+  perror("rename");
+ held = held_text("another file took the name\n");
+ chk_int("first pass asks", wpe_write_save_text_ask(p, "new\n", &id, WPE_WRITE_OLD_TEXT_HELD, NULL, &held, &o), -1);
+ chk_int("nothing asked is nothing written", o.ask_overwrite, 1);
+ chk_int("no digest of a text not written", o.wrote.known, 0);
+ asked = o.asked;
+ chk_int("after a Yes it is written",
+         wpe_write_save_text_ask(p, "new\n", &id, WPE_WRITE_OLD_TEXT_HELD, &asked, &held, &o), 0);
+ chk_has("the new text is on disk", get_file("t.c", buf, sizeof buf), "new\n");
+ wpe_runhash_sha256_hex("new\n", 4, hex);
+ chk_int("the digest is given back", o.wrote.known && strcmp(o.wrote.hex, hex) == 0, 1);
+ chk_int("t.bak is the user's", strcmp(get_file("t.bak", buf, sizeof buf), "the user's own last Save\n"), 0);
+ chk_int("no safety copy is left", held_copies_in_dir(), 0);
+}
+
 int main(void)
 {
  WpeMouseChangeShape = stub_mouse_shape;
@@ -7037,6 +7569,24 @@ int main(void)
  test_a_look_is_not_met_by_a_touched_file_without_a_birth_time();
  test_the_unsure_sentences_of_a_caller_with_no_text();
  test_a_save_with_no_second_descriptor_keeps_the_window_its_file();
+ test_a_held_write_leaves_the_users_bak_and_makes_no_copy();
+ test_a_held_write_with_the_whole_name_flag_still_leaves_both_names();
+ test_the_safety_copy_of_a_held_text_has_the_editors_own_name();
+ test_a_held_write_over_another_text_writes_nothing();
+ test_a_held_write_with_no_digest_is_refused();
+ test_a_held_write_in_a_folder_that_refuses_a_copy_writes_nothing();
+ test_a_held_write_that_fails_halfway_leaves_no_copy();
+ test_a_held_write_put_back_by_writing_leaves_no_copy();
+ test_a_held_copy_name_taken_by_another_file_is_not_removed();
+ test_a_held_write_that_cannot_put_the_file_back_names_the_copy();
+ test_keeping_the_old_text_copies_the_file_and_changes_nothing_else();
+ test_keeping_the_old_text_of_nothing_or_of_another_file();
+ test_a_kept_copy_takes_the_whole_name_and_leaves_the_users_bak();
+ test_a_file_named_like_a_copy_gets_a_whole_name_copy();
+ test_the_whole_name_honours_the_backup_suffix();
+ test_a_write_to_a_kept_copy_is_refused();
+ test_the_owner_gives_back_the_digest_of_what_it_wrote();
+ test_the_asked_overwrite_path_gives_the_digest_and_honours_the_held_flag();
  free_garbage();
  remove_made_dirs();
  fails += test_dir_failures;

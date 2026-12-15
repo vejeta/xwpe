@@ -24,10 +24,12 @@
 
 #include "messages.h"
 #include "edit.h"
+#include "we_ai_ownnames.h"
 #include "we_buffer.h"
 #include "we_lineend.h"
 #include "we_path.h"
 #include "we_places.h"
+#include "we_runhash.h"
 #include "we_write.h"
 
 /** The bytes the backup copy and the restore move at a time. */
@@ -129,17 +131,17 @@ static int write_error_number(int err)
 }
 
 /**
- * wpe_write_copy_fd - Copy what is left of one descriptor to another.
- * @from, @to: open descriptors; @read_failed: receives 1 when the error
- * was the read's, 0 when it was the write's, or NULL when the caller does
- * not care.
+ * write_copy_fd_sum - Copy what is left of one descriptor to another, and
+ * add the bytes to a digest as they go.
+ * @from, @to, @read_failed: as for wpe_write_copy_fd; @sum: the digest the
+ * copied bytes are added to, or NULL for none.
  * Return: 0, or the errno of the read or the write that failed.
  *
- * The one byte loop of the editor's copies: the backup, the restore and
- * the File Manager's Copy and Move all go through it, so a read error, a
- * full disk and a size limit end the loop at once and say which.
+ * What the user gets: the digest of an old text is the digest of the very
+ * bytes the safety copy holds, never of a second read that could see another
+ * text.
  */
-int wpe_write_copy_fd(int from, int to, int *read_failed)
+static int write_copy_fd_sum(int from, int to, int *read_failed, WpeRunHashStream *sum)
 {
  char buf[WPE_WRITE_COPY_CHUNK];
  ssize_t got, put;
@@ -160,6 +162,8 @@ int wpe_write_copy_fd(int from, int to, int *read_failed)
   }
   if (got == 0)
    return(0);
+  if (sum != NULL)
+   wpe_runhash_stream_add(sum, buf, (size_t)got);
   for (done = 0; done < (size_t)got; done += (size_t)put)
   {
    put = write(to, buf + done, (size_t)got - done);
@@ -174,6 +178,22 @@ int wpe_write_copy_fd(int from, int to, int *read_failed)
     return(EIO);
   }
  }
+}
+
+/**
+ * wpe_write_copy_fd - Copy what is left of one descriptor to another.
+ * @from, @to: open descriptors; @read_failed: receives 1 when the error
+ * was the read's, 0 when it was the write's, or NULL when the caller does
+ * not care.
+ * Return: 0, or the errno of the read or the write that failed.
+ *
+ * The one byte loop of the editor's copies: the backup, the restore and
+ * the File Manager's Copy and Move all go through it, so a read error, a
+ * full disk and a size limit end the loop at once and say which.
+ */
+int wpe_write_copy_fd(int from, int to, int *read_failed)
+{
+ return(write_copy_fd_sum(from, to, read_failed, NULL));
 }
 
 /* --- the mode of a file: the one owner of chmod ----------------------------- */
@@ -1255,8 +1275,155 @@ typedef enum {
  BACKUP_SKIPPED,   /* it could not be made; the write goes on (backup_err) */
  BACKUP_REPLACED,  /* the name leads to another file than the one the write opened:
                       the save is refused before anything is written */
- BACKUP_STOPPED    /* it was begun and not finished: the save is refused */
+ BACKUP_STOPPED,   /* it was begun and not finished: the save is refused */
+ BACKUP_CHANGED    /* the old text read for the copy is not the text the caller
+                      judged held elsewhere: the save is refused, no copy is left */
 } BackupResult;
+
+/** The copy flags a write may carry (the bits of the flags argument that
+    are not about links). */
+#define WRITE_COPY_FLAGS (WPE_WRITE_OLD_TEXT_HELD | WPE_WRITE_BACKUP_WHOLE_NAME)
+
+/** The suffix a whole-name copy gets when SIMPLE_BACKUP_SUFFIX is not set. */
+#define WRITE_WHOLE_NAME_SUFFIX ".bak"
+
+/**
+ * write_backup_suffix - The suffix of a whole-name copy.
+ * Return: SIMPLE_BACKUP_SUFFIX when it is set and not empty, else ".bak".
+ *
+ * What the user gets: `t.c` is kept as `t.c.bak` (or `t.c~` for a user who
+ * set the suffix to `~`), never as `t.bak`, which belongs to a Save.
+ */
+static const char *write_backup_suffix(void)
+{
+ const char *env = getenv("SIMPLE_BACKUP_SUFFIX");
+
+ if (env != NULL && env[0] != '\0')
+  return(env);
+ return(WRITE_WHOLE_NAME_SUFFIX);
+}
+
+/**
+ * write_backup_name_whole - `<file>` and the suffix, in @out.
+ * Return: 0, or ENAMETOOLONG.
+ */
+static int write_backup_name_whole(const char *path, char *out, size_t n)
+{
+ if (wpe_fmt_whole(out, n, "%s%s", path, write_backup_suffix()) != WPE_FMT_OK)
+  return(ENAMETOOLONG);
+ return(0);
+}
+
+/**
+ * write_backup_name_own - The editor's own name for the safety copy of a
+ * text held elsewhere: in the file's folder, from WPE_OWN_FMT_OLD.
+ * Return: 0, or ENAMETOOLONG.
+ *
+ * The only place that spells it, so the review hides exactly the names this
+ * makes and no look-alike.
+ */
+static int write_backup_name_own(const char *path, char *out, size_t n)
+{
+ const char *leaf = strrchr(path, '/');
+ char name[WPE_PATH_SIZE];
+ size_t folder;
+
+ leaf = (leaf != NULL ? leaf + 1 : path);
+ folder = (size_t)(leaf - path);
+ if (WPE_FMT_WHOLE(name, WPE_OWN_FMT_OLD, (long)getpid(), leaf) != WPE_FMT_OK)
+  return(ENAMETOOLONG);
+ if (wpe_fmt_whole(out, n, "%.*s%s", (int)folder, path, name) != WPE_FMT_OK)
+  return(ENAMETOOLONG);
+ return(0);
+}
+
+/**
+ * write_backup_name_save - A Save's name for the copy (t.c becomes t.bak).
+ * Return: 0, ENOMEM or ENAMETOOLONG.
+ */
+static int write_backup_name_save(const char *path, char *out, size_t n)
+{
+ char *bak = e_bakfilename((char *)path);
+ int err = 0;
+
+ if (bak == NULL)
+  return(ENOMEM);
+ if (wpe_fmt_whole(out, n, "%s", bak) != WPE_FMT_OK)
+  err = ENAMETOOLONG;
+ FREE(bak);
+ return(err);
+}
+
+/**
+ * wpe_write_backup_name - See we_write.h.
+ */
+int wpe_write_backup_name(const char *path, int flags, char *out, size_t n)
+{
+ int err;
+
+ if (flags & WPE_WRITE_OLD_TEXT_HELD)
+  err = write_backup_name_own(path, out, n);
+ else if (flags & WPE_WRITE_BACKUP_WHOLE_NAME)
+  err = write_backup_name_whole(path, out, n);
+ else
+  err = write_backup_name_save(path, out, n);
+ if (err != 0 && n > 0)
+  out[0] = '\0';
+ return(err);
+}
+
+/**
+ * write_bak_is_ours - Is the name still the .bak this write made?
+ * @bak: the .bak's name; @bak_fd: the descriptor the backup kept; @named:
+ * receives lstat of the name.
+ * Return: 1 when the name and the descriptor are one regular file, owned by
+ * this user, with one link; 0 for anything else, a failed lstat or fstat
+ * included.
+ *
+ * Decides whether a rename may put the .bak over the user's file.  A "no" is
+ * never a refusal to restore: the restore then writes the old text back
+ * through the file, which needs no name.  Where the answer is unreliable
+ * (a mount that reports another owner, a file system with no stable inode
+ * numbers) the cost is only that the slower way is taken.
+ */
+static int write_bak_is_ours(const char *bak, int bak_fd, struct stat *named)
+{
+ struct stat held;
+
+ if (lstat(bak, named) != 0 || fstat(bak_fd, &held) != 0)
+  return(0);
+ if (!S_ISREG(named->st_mode) || named->st_dev != held.st_dev || named->st_ino != held.st_ino)
+  return(0);
+ return(named->st_uid == geteuid() && named->st_nlink == 1);
+}
+
+/**
+ * write_held_copy_remove - Take the safety copy of a held text away.
+ * @bak: its name; @bak_fd: the descriptor that made it; @o: receives bak_path
+ * cleared when it is gone.
+ *
+ * Only the very file the write made is removed (write_bak_is_ours compares the
+ * name with the descriptor), so a file another user put at the name since is
+ * never deleted.  What the user gets: the safety copy lives only while the
+ * write does, and no `.xwpe-old` file is left beside a file the checkpoint
+ * can restore.
+ */
+static void write_held_copy_remove(const char *bak, int bak_fd, WpeWriteOutcome *o)
+{
+ struct stat named;
+
+ if (bak_fd < 0)
+  return;
+ if (!write_bak_is_ours(bak, bak_fd, &named))
+ {
+  /* gone (a restore renamed it over the file) is no leftover; another file there stays */
+  if (lstat(bak, &named) != 0 && errno == ENOENT)
+   o->bak_path[0] = '\0';
+  return;
+ }
+ if (unlink(bak) == 0)
+  o->bak_path[0] = '\0';
+}
 
 /**
  * write_chosen_clear_old - Make room for a new file under a name the editor
@@ -1390,10 +1557,72 @@ static BackupResult write_backup_open(const char *path, const char *bak, const s
  return(BACKUP_MADE);
 }
 
+/** What a write asks of its copy: the flags (WRITE_COPY_FLAGS) and, under
+    WPE_WRITE_OLD_TEXT_HELD, the digest the old text must have. */
+typedef struct {
+ int                   flags;
+ const WpeWriteDigest *expected;
+} WriteCopyPlan;
+
+/** write_copy_is_held - Does this write hold its old text elsewhere? */
+static int write_copy_is_held(const WriteCopyPlan *plan)
+{
+ return((plan->flags & WPE_WRITE_OLD_TEXT_HELD) != 0);
+}
+
+/**
+ * write_backup_unmade - What a copy that could not be made means for this write.
+ * @plan: what the write asked; @r: what the copy did (not MADE); @o: receives
+ * the refusal.
+ * Return: @r, or STOPPED for a held text whose copy could not be made.
+ *
+ * A Save goes on without its .bak and says so.  A write that holds its old
+ * text elsewhere cannot go on: without the copy the old bytes cannot be
+ * compared with the text the caller judged, and nothing is written over an
+ * unchecked text.
+ */
+static BackupResult write_backup_unmade(const WriteCopyPlan *plan, BackupResult r,
+                                        WpeWriteOutcome *o)
+{
+ if (r != BACKUP_SKIPPED || !write_copy_is_held(plan))
+  return(r);
+ o->err = write_error_number(o->backup_err);
+ o->backup_stopped = 1;
+ return(BACKUP_STOPPED);
+}
+
+/**
+ * write_copy_text_refused - Is the text the copy holds another than the one
+ * the caller judged held elsewhere?
+ * @plan: what the write asked; @sum: the digest of the bytes copied; @bak:
+ * the copy's name; @bak_fd: the descriptor that made it; @o: receives
+ * old_text_changed and err.
+ * Return: 1 when the write is refused (the copy is taken away), else 0.
+ *
+ * What the user gets: a file that changed between the checkpoint's look and
+ * the write is never overwritten on the strength of a text it no longer has.
+ */
+static int write_copy_text_refused(const WriteCopyPlan *plan, WpeRunHashStream *sum,
+                                   const char *bak, int bak_fd, WpeWriteOutcome *o)
+{
+ char hex[WPE_RUNHASH_HEX];
+
+ if (!write_copy_is_held(plan))
+  return(0);
+ wpe_runhash_stream_hex(sum, hex);
+ if (plan->expected != NULL && plan->expected->known && strcmp(hex, plan->expected->hex) == 0)
+  return(0);
+ write_held_copy_remove(bak, bak_fd, o);
+ o->old_text_changed = 1;
+ o->err = WPE_WRITE_REPLACED_ERR;
+ return(1);
+}
+
 /**
  * write_backup - Copy the file to its .bak before the write truncates it.
  * @path: the file; @target: fstat of the descriptor the write opened, so the
- * copy is of that inode; @bak_fd: receives a descriptor of the .bak, open
+ * copy is of that inode; @plan: the copy's name style and, for a held text,
+ * the digest it must have; @bak_fd: receives a descriptor of the .bak, open
  * for reading, or -1 unless the result is BACKUP_MADE; @o: receives
  * bak_path, backup_err and backup_stopped.
  * Return: the BackupResult.
@@ -1408,37 +1637,28 @@ static BackupResult write_backup_open(const char *path, const char *bak, const s
  * reads the very file made here, never whatever the name leads to later; the
  * caller closes it.
  */
-static BackupResult write_backup(const char *path, const struct stat *target, int *bak_fd,
-                                 WpeWriteOutcome *o)
+static BackupResult write_backup(const char *path, const struct stat *target,
+                                 const WriteCopyPlan *plan, int *bak_fd, WpeWriteOutcome *o)
 {
- char *bak = e_bakfilename((char *)path);
+ char bak[WPE_PATH_SIZE];
+ WpeRunHashStream sum;
  int src = -1, dst = -1, kept = -1, err;
  BackupResult r;
 
  *bak_fd = -1;
- if (!bak)
+ err = wpe_write_backup_name(path, plan->flags, bak, sizeof bak);
+ if (err != 0)
  {
-  o->backup_err = ENOMEM;
-  return(BACKUP_SKIPPED);
+  o->backup_err = err;
+  return(write_backup_unmade(plan, BACKUP_SKIPPED, o));
  }
  if (strcmp(bak, path) == 0)
- {
-  FREE(bak);
   return(BACKUP_NONE);
- }
- if (strlen(bak) >= sizeof o->bak_path)
- {
-  FREE(bak);
-  o->backup_err = ENAMETOOLONG;
-  return(BACKUP_SKIPPED);
- }
  r = write_backup_open(path, bak, target, &src, &dst, o);
  if (r != BACKUP_MADE)
- {
-  FREE(bak);
-  return(r);
- }
- err = wpe_write_copy_fd(src, dst, NULL);
+  return(write_backup_unmade(plan, r, o));
+ wpe_runhash_stream_begin(&sum);
+ err = write_copy_fd_sum(src, dst, NULL, &sum);
  if (err == 0)
  {
   kept = fcntl(dst, F_DUPFD_CLOEXEC, 0);
@@ -1453,13 +1673,16 @@ static BackupResult write_backup(const char *path, const struct stat *target, in
   if (kept >= 0)
    close(kept);
   unlink(bak);
-  FREE(bak);
   o->err = err;
   o->backup_stopped = 1;
   return(BACKUP_STOPPED);
  }
+ if (write_copy_text_refused(plan, &sum, bak, kept, o))
+ {
+  close(kept);
+  return(BACKUP_CHANGED);
+ }
  snprintf(o->bak_path, sizeof o->bak_path, "%s", bak);
- FREE(bak);
  *bak_fd = kept;
  return(BACKUP_MADE);
 }
@@ -1542,31 +1765,6 @@ static int write_back_through_fd(int to, int from, mode_t keep, WpeModeKept *res
  if (close(to) != 0 && err == 0)
   err = errno;
  return(err);
-}
-
-/**
- * write_bak_is_ours - Is the name still the .bak this write made?
- * @bak: the .bak's name; @bak_fd: the descriptor the backup kept; @named:
- * receives lstat of the name.
- * Return: 1 when the name and the descriptor are one regular file, owned by
- * this user, with one link; 0 for anything else, a failed lstat or fstat
- * included.
- *
- * Decides whether a rename may put the .bak over the user's file.  A "no" is
- * never a refusal to restore: the restore then writes the old text back
- * through the file, which needs no name.  Where the answer is unreliable
- * (a mount that reports another owner, a file system with no stable inode
- * numbers) the cost is only that the slower way is taken.
- */
-static int write_bak_is_ours(const char *bak, int bak_fd, struct stat *named)
-{
- struct stat held;
-
- if (lstat(bak, named) != 0 || fstat(bak_fd, &held) != 0)
-  return(0);
- if (!S_ISREG(named->st_mode) || named->st_dev != held.st_dev || named->st_ino != held.st_ino)
-  return(0);
- return(named->st_uid == geteuid() && named->st_nlink == 1);
 }
 
 /**
@@ -1722,6 +1920,8 @@ typedef struct {
  WriteRange  r;
  const char *text;
  size_t      len;     /* the bytes of @text; a before image may hold NUL bytes */
+ WpeWriteDigest *wrote; /* receives the digest of the bytes put into the file (a text
+                           source only), or NULL when the caller does not ask */
 } WriteSource;
 
 /** How the file's name is opened. */
@@ -1779,19 +1979,43 @@ typedef struct {
  const WpeWriteExpect *expect;   /* what the caller saw at the name, or NULL: the file
                                     opened must be that file (write_target_expected) */
  int                   dirfd;    /* the open folder the name is in, or AT_FDCWD: the name is a path */
+ int                   copy_flags; /* WRITE_COPY_FLAGS: the name of the copy, and whether the old
+                                    text is held elsewhere (then expect->old_text is its digest) */
 } WriteAim;
 
 /**
  * write_text_put - Put a text into an open stream.
- * @text: the bytes; @len: how many; @fp: the stream.
+ * @s: the source (text and length); @fp: the stream.
  * Return: 1 when it did not all go (errno says why, or is 0), else 0.
  *
  * The length is the caller's, so a before image that holds NUL bytes goes
- * back whole.
+ * back whole.  The digest of the text is taken from the very pieces handed to
+ * the stream, so what the caller is told was written is what went to the file
+ * and not a second reading of its buffer.  It counts as known (s->wrote) only
+ * once every piece went; the caller clears it when the write fails later.
  */
-static int write_text_put(const char *text, size_t len, FILE *fp)
+static int write_text_put(const WriteSource *s, FILE *fp)
 {
- return(len > 0 && fwrite(text, 1, len, fp) != len);
+ WpeRunHashStream sum;
+ size_t done = 0, piece;
+
+ wpe_runhash_stream_begin(&sum);
+ while (done < s->len)
+ {
+  piece = s->len - done;
+  if (piece > WPE_WRITE_COPY_CHUNK)
+   piece = WPE_WRITE_COPY_CHUNK;
+  if (fwrite(s->text + done, 1, piece, fp) != piece)
+   return(1);
+  wpe_runhash_stream_add(&sum, s->text + done, piece);
+  done += piece;
+ }
+ if (s->wrote != NULL)
+ {
+  wpe_runhash_stream_hex(&sum, s->wrote->hex);
+  s->wrote->known = 1;
+ }
+ return(0);
 }
 
 /**
@@ -1809,7 +2033,7 @@ static int write_source_fill(const WriteSource *s, FILE *fp)
  int xa = s->r.xa, ya = s->r.ya, xe = s->r.xe, ye = s->r.ye;
 
  if (s->text != NULL)
-  return(write_text_put(s->text, s->len, fp));
+  return(write_text_put(s, fp));
  b = e_window_text(f);
  return(e_eol_write(fp, b, ya, xa, ye, xe, write_keeps_file_ending(f, b, xa, ya, xe, ye)) != 0);
 }
@@ -1956,6 +2180,8 @@ typedef struct {
 typedef struct {
  BackupResult result;
  int          fd;
+ int          held;  /* the copy is the safety copy of a text held elsewhere: it is taken
+                        away once the write is done (write_held_copy_remove) */
 } WriteBackup;
 
 /** write_backup_release - Close the .bak's descriptor once nothing can need it. */
@@ -1983,7 +2209,7 @@ static int write_backup_refuses_save(const WriteBackup *bk, WpeWriteOutcome *o)
   o->err = WPE_WRITE_REPLACED_ERR;
   return(1);
  }
- return(bk->result == BACKUP_STOPPED);
+ return(bk->result == BACKUP_STOPPED || bk->result == BACKUP_CHANGED);
 }
 
 /**
@@ -2691,6 +2917,17 @@ static void write_test_emergency_hang(const WriteAim *aim)
 }
 
 /**
+ * write_copy_plan_of - What this write asks of its copy.
+ * @aim: what the write is for; @plan: receives the copy's flags and the
+ * digest the old text must have (NULL when the caller gave none).
+ */
+static void write_copy_plan_of(const WriteAim *aim, WriteCopyPlan *plan)
+{
+ plan->flags = aim->copy_flags;
+ plan->expected = (aim->expect != NULL ? &aim->expect->old_text : NULL);
+}
+
+/**
  * write_run_open - Open the file a write goes to and make it ready for text.
  * @s: the source; @path: the file; @backup: 1 to copy an existing file to its
  * .bak; @aim: what the write is for, which file it is allowed to be and what
@@ -2711,10 +2948,12 @@ static void write_test_emergency_hang(const WriteAim *aim)
 static int write_run_open(const WriteSource *s, const char *path, int backup, const WriteAim *aim,
                           WriteTarget *t, WriteBackup *bk, WpeWriteOutcome *o)
 {
+ WriteCopyPlan plan;
  int err = write_target_open(path, aim, t, o);
 
  bk->result = BACKUP_NONE;
  bk->fd = -1;
+ bk->held = 0;
  if (err != 0)
  {
   o->err = write_open_failure(path, aim, err, o);
@@ -2727,7 +2966,11 @@ static int write_run_open(const WriteSource *s, const char *path, int backup, co
   return(-1);
  }
  if (backup && !t->created && S_ISREG(t->st.st_mode))
-  bk->result = write_backup(path, &t->st, &bk->fd, o);
+ {
+  write_copy_plan_of(aim, &plan);
+  bk->held = write_copy_is_held(&plan);
+  bk->result = write_backup(path, &t->st, &plan, &bk->fd, o);
+ }
  if (write_backup_refuses_save(bk, o))
  {
   fclose(t->fp);
@@ -2737,6 +2980,8 @@ static int write_run_open(const WriteSource *s, const char *path, int backup, co
  if (err != 0)
  {
   o->err = write_error_number(err);
+  if (bk->held)
+   write_held_copy_remove(o->bak_path, bk->fd, o);
   write_backup_release(bk);
   fclose(t->fp);
   return(-1);
@@ -2773,6 +3018,24 @@ static void write_look_after_text(WpeFileIdentity *id, int again, const WpeSeen 
 }
 
 /**
+ * write_held_copy_settle - After a failed write, take the safety copy of a
+ * held text away when the old text is back in the file.
+ * @o: the outcome (restore_err says whether the file was put back); @copy_id:
+ * a descriptor of the copy kept for this, or -1 (closed here).
+ *
+ * What the user gets: a failed write that put the file back leaves nothing
+ * beside it, and one that could not put it back leaves the copy and names it.
+ */
+static void write_held_copy_settle(WpeWriteOutcome *o, int copy_id)
+{
+ if (copy_id < 0)
+  return;
+ if (o->restore_err == 0)
+  write_held_copy_remove(o->bak_path, copy_id, o);
+ close(copy_id);
+}
+
+/**
  * write_run_finish - Put the source into the open target, then give a Save's
  * file its special bits back, or put the old content back when it failed.
  * @s: the source; @path: the file; @t: the open target, closed here; @bk:
@@ -2791,19 +3054,22 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
 {
  struct stat written;
  WpeSeen final;
- int have_written = 0, err, again, again_err;
+ int have_written = 0, err, again, again_err, copy_id;
 
  again = fcntl(t->fd, F_DUPFD_CLOEXEC, 0);
  again_err = errno;
+ copy_id = (bk->held && bk->fd >= 0 ? fcntl(bk->fd, F_DUPFD_CLOEXEC, 0) : -1);
  err = write_source_put(s, t->fp, &written, &have_written, &final);
  if (err == 0 && again >= 0)
   err = wpe_write_sync_before_bits(again, t->keep, 0);
  if (err != 0)
  {
   o->err = write_error_number(err);
+  o->wrote.known = 0;
   write_after_failure(o, path, bk->result, bk->fd, &written, have_written, again,
                       write_restore_mode(t));
   bk->fd = -1;
+  write_held_copy_settle(o, copy_id);
   return;
  }
  write_keep_special_bits(again, again_err, t, &written, have_written, &o->file_kept);
@@ -2811,8 +3077,27 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
  write_look_after_text(&o->written, again, &final);
  if (again >= 0)
   close(again);
+ if (bk->held)
+  write_held_copy_remove(o->bak_path, bk->fd, o);
  write_backup_release(bk);
+ if (copy_id >= 0)
+  close(copy_id);
  o->status = WPE_WRITE_WRITTEN;
+}
+
+/**
+ * write_target_is_kept_copy - Did the caller say this name holds a copy it kept?
+ * @aim: what the write is for.
+ * Return: 1 when expect says so.
+ *
+ * What the user gets: the copy of their own text that a run kept beside a
+ * file is never overwritten by the assistant, so the text it holds cannot be
+ * lost to a write that names the copy itself.  The caller's record knows
+ * which names are kept copies; the owner only refuses what it is told.
+ */
+static int write_target_is_kept_copy(const WriteAim *aim)
+{
+ return(aim->expect != NULL && aim->expect->target_is_kept_copy);
 }
 
 /**
@@ -2841,6 +3126,12 @@ static void write_run(const WriteSource *s, const char *path, int backup, const 
  {
   o->err = EACCES;
   o->read_only = 1;
+  return;
+ }
+ if (write_target_is_kept_copy(aim))
+ {
+  o->err = WPE_WRITE_REPLACED_ERR;
+  o->kept_copy_target = 1;
   return;
  }
  wpe_write_guard_enter();
@@ -3024,8 +3315,10 @@ static int write_text_run(const char *path, const char *text, const WpeFileIdent
  WriteAim aim;
 
  write_source_text(&s, text, strlen(text));
+ s.wrote = &o->wrote;
  write_aim_make(&aim, write_text_kind(own), own, policy, write_open_how_of(flags));
  aim.expect = expect;
+ aim.copy_flags = (flags & WRITE_COPY_FLAGS);
  write_run(&s, path, 1, &aim, o);
  return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);
 }
@@ -3088,6 +3381,99 @@ int wpe_write_save_text_ask(const char *path, const char *text, const WpeFileIde
   policy.asked = *asked;
  }
  return(write_text_run(path, text, own, flags, &policy, expect, o));
+}
+
+/**
+ * write_keep_open - Open the file whose text is to be kept, for reading only.
+ * @path: the file; @flags: WPE_WRITE_NOFOLLOW or 0; @expect: what the caller
+ * saw at the name, or NULL; @t: receives the descriptor, fstat and look;
+ * @o: receives the refusal.
+ * Return: 1 when there is a regular file to copy (@t holds it open), 0 when
+ * there is nothing to copy (no file, or not a regular file), -1 when the
+ * file is refused (the outcome says why; nothing stays open).
+ *
+ * Never creates anything and never waits on a pipe: the file is opened for
+ * reading without waiting, and the caller's look at the name is held to the
+ * file opened, as a write holds it.
+ */
+static int write_keep_open(const char *path, int flags, const WpeWriteExpect *expect,
+                           WriteTarget *t, WpeWriteOutcome *o)
+{
+ int follow = ((flags & WPE_WRITE_NOFOLLOW) ? O_NOFOLLOW : 0);
+ int err;
+
+ memset(t, 0, sizeof *t);
+ t->fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | follow);
+ if (t->fd < 0 && errno == ENOENT)
+ {
+  if (expect == NULL || !expect->judged || !expect->exists)
+   return(0);
+  o->vanished = 1;
+  o->err = WPE_WRITE_REPLACED_ERR;
+  return(-1);
+ }
+ if (t->fd < 0)
+ {
+  o->err = write_error_number(errno);
+  return(-1);
+ }
+ err = (fstat(t->fd, &t->st) == 0 ? 0 : errno);
+ if (err == 0 && wpe_seen_look_fd(t->fd, &t->seen) != 0)
+  err = errno;
+ if (err == 0 && S_ISREG(t->st.st_mode))
+  err = write_target_expected(t, expect, o);
+ if (err != 0)
+ {
+  o->err = write_error_number(err);
+  close(t->fd);
+  return(-1);
+ }
+ if (S_ISREG(t->st.st_mode))
+  return(1);
+ close(t->fd);
+ return(0);
+}
+
+/**
+ * wpe_write_keep_old_text - See we_write.h.
+ */
+int wpe_write_keep_old_text(const char *path, int flags, const WpeWriteExpect *expect,
+                            WpeWriteOutcome *o)
+{
+ WriteTarget t;
+ WriteBackup bk;
+ WriteCopyPlan plan;
+ int found;
+
+ memset(o, 0, sizeof *o);
+ o->status = WPE_WRITE_FAILED;
+ write_set_path(o, path);
+ found = write_keep_open(path, flags, expect, &t, o);
+ if (found < 0)
+  return(-1);
+ if (found == 0)
+ {
+  o->status = WPE_WRITE_WRITTEN;
+  return(0);
+ }
+ plan.flags = (flags & WPE_WRITE_BACKUP_WHOLE_NAME);
+ plan.expected = NULL;
+ bk.held = 0;
+ bk.fd = -1;
+ wpe_write_guard_enter();
+ bk.result = write_backup(path, &t.st, &plan, &bk.fd, o);
+ wpe_write_guard_leave();
+ close(t.fd);
+ if (write_backup_refuses_save(&bk, o))
+  return(-1);
+ if (bk.result == BACKUP_SKIPPED)
+ {
+  o->err = write_error_number(o->backup_err);
+  return(-1);
+ }
+ write_backup_release(&bk);
+ o->status = WPE_WRITE_WRITTEN;
+ return(0);
 }
 
 /**
@@ -4802,6 +5188,12 @@ static void write_failed_head(char *out, size_t n, const WpeWriteOutcome *o)
   snprintf(out, n, "Cannot write %s: the name leads to a different file than the one this window "
            "read.  Nothing was written.  Use Save As to write your text over that file.",
            path);
+ else if (o->kept_copy_target)
+  snprintf(out, n, "Cannot write %s: it is a copy kept of your text and is not overwritten.  "
+           "Nothing was written.", path);
+ else if (o->old_text_changed)
+  snprintf(out, n, "Cannot write %s: the file changed while it was checked.  Nothing was "
+           "written.", path);
  else if (o->replaced)
   snprintf(out, n, "Cannot write %s: it was replaced by another file while it was being saved.  "
            "Nothing was written.", path);
