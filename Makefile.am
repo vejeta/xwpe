@@ -2957,6 +2957,7 @@ EXTRA_DIST = \
   tests/test_ai_plan_multiline.py \
   tests/test_ai_plan.py \
   tests/test_ai_policy.py \
+  tests/test_ai_prefix_key.py \
   tests/test_ai_project_memory.py \
   tests/test_ai_prompt_accelerators.py \
   tests/test_ai_prompt_popup_contracts.py \
@@ -3158,6 +3159,7 @@ EXTRA_DIST = \
   tests/wayland/test_ai_options.py \
   tests/wayland/test_ai_pane.py \
   tests/wayland/test_ai_picker.py \
+  tests/wayland/test_ai_prefix_key.py \
   tests/wayland/test_ai_resize.py \
   tests/wayland/test_ai_tool_line_asked.py \
   tests/wayland/test_bounded_end.py \
@@ -3261,6 +3263,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_options.py \
   tests/x11/test_ai_pane.py \
   tests/x11/test_ai_picker.py \
+  tests/x11/test_ai_prefix_key.py \
   tests/x11/test_ai_resize.py \
   tests/x11/test_ai_tool_line_asked.py \
   tests/x11/test_bounded_end.py \

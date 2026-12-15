@@ -7,11 +7,10 @@ programming layer on) with the assistant on and off, and pin the three keys
 and the retired one.
 """
 import os
-import time
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT
+from wpe_driver import WpeSession, ALT, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -23,7 +22,6 @@ ALT_K = "\033k"                 # Run > Execute Make
 GOTO_BOX = "Goto Line Number"
 AI_MENU_ROW = "Ask (chat)"
 MAKE_WAIT_S = 20.0
-MAKE_POLL_S = 0.2
 FIRST_USE_NOTICE = "Enable AI assistant"
 
 
@@ -34,12 +32,8 @@ def _screen(s):
 def _make_ran(s, workdir, wait_s=MAKE_WAIT_S):
     """True when the Makefile's target made its file within @wait_s."""
     made = os.path.join(workdir, "made")
-    deadline = time.time() + wait_s
-    while time.time() < deadline:
-        s._drain(MAKE_POLL_S)
-        if os.path.exists(made):
-            return True
-    return False
+    return wait_until(s, lambda: os.path.exists(made), tmo=wait_s,
+                      what="the Makefile's target to make its file")
 
 
 # @scenario SC-ai-menu-02
