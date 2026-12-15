@@ -79,6 +79,7 @@ def test_git_untracked_existing_file_written_by_write_file_is_diffed_and_restore
     assert _diff_row("notes.txt", rows), "notes.txt has no diff row:\n" + rows
     assert not _changed_row("notes.txt", rows), "notes.txt is listed with no copy:\n" + rows
     assert (tmp_path / "notes.txt").read_text() == USER_DATA, "r did not put the old text back"
+    assert not (tmp_path / "notes.bak").exists(), "the checkpoint holds the text, yet a .bak is left"
 
 
 # @scenario SC-ai-checkpoint-door-02
@@ -190,8 +191,10 @@ def test_snapshot_existing_file_outside_the_workspace_approved_gets_a_copy_and_a
         assert LATE_COPY_WORDS in pane, "the pane does not say the copy is late:\n" + pane
         assert real.read_text() == USER_DATA, "r did not restore the outside file"
         assert ALL_REVERTED not in after + pane_after, "r claimed everything was reverted:\n" + after
+        assert not real.with_suffix(".bak").exists(), "the checkpoint holds the text, yet a .bak is left"
     finally:
         real.unlink(missing_ok=True)
+        real.with_suffix(".bak").unlink(missing_ok=True)
 
 
 # @scenario SC-ai-checkpoint-door-06
