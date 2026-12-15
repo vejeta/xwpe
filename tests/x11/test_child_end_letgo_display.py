@@ -13,6 +13,7 @@ Stand-ins only: the mock backend, a script the row writes, a job that holds
 at the row's gate (tests/program_gate.py).
 """
 import ctypes
+import ctypes.util
 import os
 import sys
 
@@ -101,10 +102,21 @@ class _Event(ctypes.Union):
     _fields_ = [("client", _ClientMessage), ("pad", ctypes.c_long * 24)]
 
 
+def _xlib_or_skip():
+    """Load libX11, or skip the row where it is not installed.
+
+    The user of a machine without libX11 sees the row skipped, not failed:
+    the row needs the library to send the close message."""
+    lib_name = ctypes.util.find_library("X11")
+    if not lib_name:
+        pytest.skip("libX11 not found")
+    return ctypes.CDLL(lib_name)
+
+
 def _close_as_the_window_manager(display_name, window):
     """Send the window the message a window manager sends when the user
     closes it: WM_PROTOCOLS with WM_DELETE_WINDOW."""
-    xlib = ctypes.CDLL("libX11.so.6")
+    xlib = _xlib_or_skip()
     xlib.XOpenDisplay.restype = ctypes.c_void_p
     xlib.XOpenDisplay.argtypes = [ctypes.c_char_p]
     xlib.XInternAtom.restype = ctypes.c_ulong

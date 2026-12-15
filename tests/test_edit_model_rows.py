@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("pyte")
 
-from edit_model.oracle import BACKSPACE, DOWN, END, ESC, HOME, RIGHT, ctrl  # noqa: E402
+from edit_model.oracle import BACKSPACE, DOWN, END, ESC, HOME, RIGHT, UP, ctrl  # noqa: E402
 from edit_model.oracle import EditSession  # noqa: E402
 from edit_model.render import render_disk  # noqa: E402
 
@@ -78,6 +78,24 @@ def test_backspace_in_the_empty_last_row_of_three_rows_types_at_the_end_of_the_r
         assert w.lines == [("H", b"first"), ("H", b"second")] and w.cursor == (1, 6)
         w = s.send(["Z"]).win
     assert w.disk() == b"first\nsecondZ\n"
+
+
+# @scenario SC-edit-model-70
+def test_a_block_end_on_the_row_pulled_up_by_a_deletion_goes_up_with_its_text(tmp_path):
+    """Ctrl-T from inside the last word of a row removes the rest of the
+    word and the line break, and the next row comes up to join it.  A block
+    that ends at the end of that next row ends at the end of the joined row,
+    not where the cursor is."""
+    with EditSession(str(tmp_path), "one-two three\nlast line", filename="t.txt") as s:
+        s.send([ESC + ctrl("e")])
+        s.send([ctrl("k"), "b"])
+        s.send([ctrl("k"), "k"])
+        s.send([UP])
+        s.send([HOME] + [RIGHT] * 9)
+        assert s.last.win.cursor == (0, 9), s.last.win.cursor
+        w = s.send([ctrl("t")]).win
+    assert w.lines == [("H", b"one-two tlast line")], w.lines
+    assert (w.mb, w.me) == ((0, 18), (0, 18)), (w.mb, w.me)
 
 
 # @scenario SC-edit-model-41

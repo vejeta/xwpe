@@ -371,7 +371,10 @@ _rule("undo_marks_live", SOURCE_CODE,
 _rule("undo_marks_span", SOURCE_CODE, "we_buffer.c replay of 'a' and 'r' records",
       "Undo of a deletion marks the text it brings back (a line break it "
       "brings back ends the block at the start of the next row, never past "
-      "a row's end); Redo of an insertion marks it; else the marks from before.",
+      "a row's end); Redo of an insertion marks it; Redo of a deletion keeps the "
+      "block where it is, moved by the bytes taken out (e_del_nchar, "
+      "e_buffer_text_removed in we_buffer.c); a run among equal bytes is "
+      "the one at the cursor the key acted at; else the marks from before.",
       (F_MARKS,))
 _rule("one_step_per_action", SOURCE_DESIGN, DESIGN_ONE_STEP,
       "One user action is one undo step, where no text says otherwise.", (F_STEPS,))
@@ -2003,8 +2006,27 @@ def _backspace(st, rows):
     st.fired.extend(["backspace_joins", "backspace_cursor_rows"])
     st.y = y - 1
     _cursor_to_row_end_or_last_glyph(st, rows)
+    if autoindent and _indent_through_cursor(st, rows):
+        _backspace_reindent(st, rows, st.x)
+        return False
     rows.del_nchar(st.x, st.y, rows._char_bytes_at(st.x, st.y))
     return False
+
+
+def _indent_through_cursor(st, rows):
+    """Backspace at a row start with auto-indent: after the cursor went to
+    the end of the row above, is that row blank up to and including the
+    byte under the cursor (its line break counts as one)?  Then the key is
+    a Backspace inside an indent, the line goes back to the indent of the
+    last line above, and the join is part of it (e_backspace_at_row_start
+    runs e_del_a_ind_plan there: see e_backspace_at_row_start and
+    e_del_a_ind_plan in we_edit.c)."""
+    if st.y <= 0:
+        return False
+    data = rows.content(st.y)
+    if not all(_isspace(c) for c in data[:st.x]):
+        return False
+    return st.x >= len(data) or _isspace(data[st.x])
 
 
 def _backspace_reindent(st, rows, x0):
@@ -2155,9 +2177,15 @@ def _offset_point(rows, starts, off):
     return (0, 0)
 
 
-def _span(short_rows, long_rows):
+def _span(short_rows, long_rows, at=None):
     """Where the longer text holds bytes the shorter one lacks, if it is one
-    contiguous insertion: (start, end) offsets in the longer text."""
+    contiguous insertion: (start, end) offsets in the longer text.
+
+    When the run sits among equal bytes (a second line break after one, a
+    space in a run of spaces) it can start anywhere in that run; @at, the
+    offset where the key acted, picks the start the editor's record names:
+    @at itself (Delete, typing) or the run's length before it (Backspace).
+    Without @at, or when neither fits, the latest start."""
     a, _ = _text_offsets(short_rows)
     b, _ = _text_offsets(long_rows)
     if len(b) <= len(a):
@@ -2166,16 +2194,48 @@ def _span(short_rows, long_rows):
     while p < len(a) and a[p] == b[p]:
         p += 1
     q = 0
-    while q < len(a) - p and a[len(a) - 1 - q] == b[len(b) - 1 - q]:
+    while q < len(a) and a[len(a) - 1 - q] == b[len(b) - 1 - q]:
         q += 1
-    if p + q < len(a):
+    first = len(a) - q
+    if first > p:
         return None
-    return (p, len(b) - q)
+    run = len(b) - len(a)
+    start = p
+    if at is not None:
+        for cand in (at, at - run):
+            if first <= cand <= p:
+                start = cand
+                break
+    return (start, start + run)
 
 
-def _marks_on_inserted(st, short_rows, long_rows, fallback):
+# The keys whose change is one character record, which a replay puts back
+# or takes out at the place the record names (the cursor the key acted at).
+SINGLE_RECORD_KEYS = ("type", "backspace", "delete", "delete_word", "kill_to_eol")
+
+
+def _acted_at(step):
+    """The offset in the text before @step where its key acted: the cursor
+    it started from, and for Backspace the start of the bytes it took out
+    (they stand before the cursor).  None for an action of several pieces
+    (Enter or Tab with auto-indent, a block operation): its Undo and Redo
+    mark the run from the first byte that differs
+    (buffer_step_inserted_span), whatever the cursor was."""
+    if step.action.name not in SINGLE_RECORD_KEYS:
+        return None
+    y, x = step.before.cursor
+    before, starts = _text_offsets(step.before.rows)
+    if not 0 <= y < len(starts):
+        return None
+    at = starts[y] + x
+    if step.action.name == "backspace":
+        at -= max(0, len(before) - len(_text_offsets(step.after.rows)[0]))
+    return at
+
+
+def _marks_on_inserted(st, short_rows, long_rows, fallback, at=None):
     """The marks after a replay that inserted text: that text; else @fallback."""
-    sp = _span(short_rows, long_rows)
+    sp = _span(short_rows, long_rows, at)
     if sp is None:
         st.mb, st.me = fallback
         return
@@ -2227,6 +2287,34 @@ def _marks_moved_by_replay(st, step, cur_rows, new_rows):
         if off > at:
             off = off - n if off - n > at else at
         points.append(_offset_point(new_rows, new_starts, off))
+    st.mb, st.me = points
+
+
+def _is_deletion(step):
+    """Did the step take one run of bytes out of the text: the replay a Redo
+    makes is then the deletion again (e_del_nchar), which moves the live
+    block instead of marking anything."""
+    return _span(step.after.rows, step.before.rows) is not None
+
+
+def _marks_moved_by_removal(st, step, live_rows, live_marks):
+    """The live block after the Redo of a deletion: moved only by the bytes
+    the replay takes out, as e_buffer_text_removed moves it (a mark inside
+    them goes to their start, one after them moves back by their length)."""
+    start, end = _span(step.after.rows, step.before.rows, _acted_at(step))
+    cur, cur_starts = _text_offsets(live_rows)
+    new_starts = _text_offsets(step.after.rows)[1]
+    points = []
+    for point in live_marks:
+        if not 0 <= point[0] < len(cur_starts):
+            points.append(point)
+            continue
+        off = cur_starts[point[0]] + point[1]
+        if off >= end:
+            off -= end - start
+        elif off > start:
+            off = start
+        points.append(_offset_point(step.after.rows, new_starts, off))
     st.mb, st.me = points
 
 
@@ -2288,7 +2376,7 @@ def _undo(st):
     else:
         st.fired.extend(["undo_cursor_snapshot", "undo_marks_span"])
         _marks_on_inserted(st, step.after.rows, step.before.rows,
-                           (step.before.mb, step.before.me))
+                           (step.before.mb, step.before.me), _acted_at(step))
 
 
 def _redo(st):
@@ -2311,6 +2399,8 @@ def _redo(st):
     step = st.redo.pop()
     st.undo.append(step)
     where = (st.y, st.x)
+    live_rows = st.rows
+    live_marks = (st.mb, st.me)
     _restore(st, step.after)
     if step.redo_keeps_cursor:
         _keep_cursor(st, where)
@@ -2322,9 +2412,11 @@ def _redo(st):
     st.fired.extend(["undo_cursor_snapshot", "undo_marks_span"])
     if step.undo_marks is not None or step.line_record:
         st.mb, st.me = step.after.mb, step.after.me
+    elif _is_deletion(step):
+        _marks_moved_by_removal(st, step, live_rows, live_marks)
     else:
         _marks_on_inserted(st, step.before.rows, step.after.rows,
-                           (step.after.mb, step.after.me))
+                           (step.after.mb, step.after.me), _acted_at(step))
 
 
 # -- save and breakpoints

@@ -380,6 +380,9 @@ Bugs fixed in 1.6.x:
   The notice's usual time is now learned in the measure it is used in (the
   whole request over the time the server took to read it), and the server's
   durations are read without wrapping on a machine with a 32-bit long.
+* A block on the line below now moves up with its text when Delete or
+  Ctrl-T at the end of a line, or Backspace at the start of the next one,
+  joins the two lines; before, its marks fell back to the cursor.
 * A new Tabstops number in Options > Editor now redraws the open windows
   at once; before, the old indents stayed on screen until each line was
   edited or the screen was redrawn.

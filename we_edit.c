@@ -4996,6 +4996,10 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
    for (j = 0; j < i; ++j)
     *(b->bf[y].s+len-n+j) = wpe_row_byte(b, y+1, j);
    *(b->bf[y].s+len-n+i) = '\0';
+   /* Row y has its new length before the row below is taken out: the
+      deletion of that row pulls marks that stand past a row's length back
+      inside it, and a block end carried up here must keep its place. */
+   e_row_remeasure(b, y);
    e_buffer_row_head_joined(b, y, len - n, i);
    e_del_nchar(b, s, 0, y+1, i);
   }

@@ -990,6 +990,27 @@
    "layer": "ncurses",
    "test": "tests/test_edit_model_tab_width.py::test_a_new_tab_width_redraws_every_row_without_another_key",
    "status": "new"
+  },
+  {
+   "id": "SC-edit-model-70",
+   "requirement": "A block end on a row pulled up by a deletion goes up with its text",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_rows.py::test_a_block_end_on_the_row_pulled_up_by_a_deletion_goes_up_with_its_text",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-70",
+   "requirement": "A block end on a row pulled up by a deletion goes up with its text, on the X11 editor",
+   "layer": "x11",
+   "test": "tests/x11/test_edit_model.py::test_a_block_end_on_the_row_pulled_up_by_a_deletion_goes_up_with_its_text_on_the_display",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-71",
+   "requirement": "The model and the editor agree on the marks after Undo and Redo of a single deletion, a run among equal bytes, and Backspace at the start of a blank row with auto-indent",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_lockstep.py::test_the_undo_marks_sequences_the_walks_found_have_no_disagreement",
+   "status": "new"
   }
  ]
 }
