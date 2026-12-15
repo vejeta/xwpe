@@ -88,6 +88,17 @@ int wpe_ai_wait_scope_over(void);
 /** wpe_ai_wait_start_refused - wpe_ai_wait_scope_over, traced: asked at the doors that start a command. */
 int wpe_ai_wait_start_refused(void);
 
+/**
+ * wpe_ai_wait_start_family - The family a command started now belongs to, as the test hold names it.
+ * @waited: 1 when the caller waits for the command in the one wait, 0 for a command nobody waits for.
+ *
+ * What a test reads in the trace before each start: the hold word of the level the start belongs to
+ * ("round-wait"), "kept-wait" for a waited start outside every level, and "unscoped" for a start nobody
+ * waits for and no level owns (the assistant's own tool command).  The same judge as the door's.
+ * Return: the word, never NULL.
+ */
+const char *wpe_ai_wait_start_family(int waited);
+
 /** wpe_ai_wait_depth - The waits on the stack now. */
 int wpe_ai_wait_depth(void);
 

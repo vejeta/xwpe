@@ -194,6 +194,12 @@ typedef struct {
  const WpeChildContain *contain; /* how an assistant child is held (we_contain.c),
                                     or NULL: required for WPE_CHILD_ORIGIN_AI,
                                     never set for a user's start */
+ void (*about_to_start)(void *ud); /* an assistant start (wpe_contain_start): called
+                                    once, at the last point before the fork, after
+                                    every look the start asked for has run, so
+                                    what it writes belongs to this start alone;
+                                    NULL says nothing */
+ void *about_to_start_ud;        /* its argument */
 } WpeChildSpec;
 
 /* Who asked for a child.  0 is "not said", so a site that forgot the field
