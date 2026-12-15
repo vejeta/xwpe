@@ -44,6 +44,11 @@ revert on REVERT_ALL_DONE, and for the box itself through gui_owner's
 box_*_line functions.  The lines are derived from the product (we_ai_ws.c,
 we_ai_wait.c, we_paint.c); the self-test fails when that finds nothing or
 misses a family.  It is not swept: no site is allowed.
+A wait_trace whose needle is also the shared start of more than one longer
+trace format of the product ("changeset commit" starts "... verify same",
+"... applied hook changes n=" and "... end") is a site too: the row reads
+the result of the action on the first of those lines.  It waits for the last
+line of the action instead.
 
 Rule WP: the C side has one reader of the scale in the product and one in
 the tests.  we_dap_sync.c stretches a wait for an adapter's answer and
@@ -2811,6 +2816,63 @@ def _box_needle_sites(facts, known, lines):
     return sites
 
 
+# Rule WN, the second kind of site: a wait_trace whose needle is the shared
+# start of more than one line of the product.  The editor writes the lines of
+# one action under one word ("changeset commit verify same", "... applied hook
+# changes n=1", "... end"); a row that waits for the word reads the result of
+# the action on the first of them, long before the last.  The needle must be
+# one full trace format, or the start of at most one.
+# The needles kept: each is one line per way an event can end, and the row
+# waits for whichever comes, so the lines are alternatives and not steps.
+PREFIX_ALTERNATIVES = {
+    "checkpoint refused": "one line per reason a checkpoint is refused",
+}
+_TRACE_CALL = re.compile(
+    r'wpe_(?:ai|paint)_trace\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)')
+
+
+def product_trace_formats(root):
+    """The sorted distinct trace formats of the top-level *.c of @root, every
+    conversion written "@" and adjacent literals joined."""
+    formats = set()
+    for name in sorted(os.listdir(root)):
+        if not name.endswith(".c"):
+            continue
+        text = C_COMMENT.sub(_blank, _read_text(root, name))
+        for call in _TRACE_CALL.finditer(text):
+            parts = re.findall(r'"((?:[^"\\]|\\.)*)"', call.group(1))
+            formats.add(_FORMAT_ARG.sub("@", "".join(parts)))
+    return sorted(formats)
+
+
+def _shared_prefix(needle, formats):
+    """True when @needle starts more than one of @formats and is the whole of
+    none of them but possibly one: it is the shared start of a run of lines."""
+    if len(needle) < WAIT_NEEDLE_MIN or needle in PREFIX_ALTERNATIVES:
+        return False
+    longer = [f for f in formats if f.startswith(needle) and f != needle]
+    return len(longer) > 1
+
+
+def _prefix_needle_sites(facts, known, formats):
+    """The lines of the wait_trace calls of @facts whose needle is the shared
+    start of more than one trace format of the product (rule WN)."""
+    sites = []
+    for node in ast.walk(facts.tree):
+        if not (isinstance(node, ast.Call) and _called_name(node) == "wait_trace"):
+            continue
+        needle = None
+        if len(node.args) > 2:
+            needle = node.args[2]
+        for keyword in node.keywords:
+            if keyword.arg == "needle":
+                needle = keyword.value
+        if needle is not None and any(
+                _shared_prefix(s, formats) for s in _strings_in(needle, known)):
+            sites.append(node.lineno)
+    return sites
+
+
 BOX_FAMILY_FIELDS = ("trace", "hold")
 
 
@@ -2953,6 +3015,19 @@ NEEDLE_CANARIES = {
     "wn_while.py": ('def f(s, trace):\n'
                     '    while "changeset" not in text(trace):\n'
                     '        pass\n', RULE_WAIT_NEEDLE),
+    "wn_shared_start.py": ('def f(s, trace):\n'
+                           '    assert wait_trace(s, trace, "changeset commit", 30)\n',
+                           RULE_WAIT_NEEDLE),
+    "wn_shared_start_name.py": ('ENDS = "changeset commit"\n'
+                                'def f(s, trace):\n'
+                                '    assert wait_trace(s, trace, needle=ENDS, tmo=30)\n',
+                                RULE_WAIT_NEEDLE),
+    "nown_last_line.py": ('def f(s, trace):\n'
+                          '    assert wait_trace(s, trace, "changeset commit end", 30)\n'
+                          '    assert wait_trace(s, trace, "changeset commit applied hook changes n=", 30)\n'
+                          '    assert wait_trace(s, trace, "changeset empty", 30)\n'
+                          '    assert wait_trace(s, trace, "checkpoint refused", 30)\n',
+                          None),
     "nown_loop_append.py": ('def f(s, events):\n'
                             '    while s.alive():\n'
                             '        events.append("changeset")\n'
@@ -3926,19 +4001,23 @@ def _extra_offences(tree, rel, found, durations, helpers=((), {})):
 
 
 def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
-             wait_index=None, needle_lines=None, loop_index=None):
+             wait_index=None, needle_lines=None, loop_index=None,
+             trace_formats=None):
     """{rule: [line, ...]} for the Python @source of the file @rel.
 
     @tree_helpers is helper_index's answer for the whole tree, @box_index
     _box_index's and @wait_index the pair (wait_helper_index's, the file's
     stretched_index entry); without them the file is read alone, so only its
     own delay helpers, constants, key functions and wait helpers are known.
-    @needle_lines are the lines a waiting box writes (box_lines); without
-    them they are read from the product this file belongs to."""
+    @needle_lines are the lines a waiting box writes (box_lines) and
+    @trace_formats every trace format of the product (product_trace_formats);
+    without them they are read from the product this file belongs to."""
     facts = _parse_facts(source, rel, name)
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     if needle_lines is None:
-        needle_lines = box_lines(os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), ".."))
+        needle_lines = box_lines(here)
+    if trace_formats is None:
+        trace_formats = product_trace_formats(here)
     tree = facts.tree
     if wait_index is None:
         wait_index = (wait_helper_index({rel: facts}),
@@ -3965,6 +4044,8 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
         known = _imported_constants(facts, box_index[0], tree_helpers[1])
         found[RULE_WAIT_NEEDLE].extend(
             _box_needle_sites(facts, known, needle_lines))
+        found[RULE_WAIT_NEEDLE].extend(
+            _prefix_needle_sites(facts, known, trace_formats))
     aliases = _import_aliases(tree)
     wait_helpers, stretched = wait_index
     wait_helpers = file_wait_helpers(facts, wait_helpers)
@@ -4067,10 +4148,13 @@ def scan(root):
     stretched = stretched_index(files)
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     needle_lines = box_lines(root if _read_text(root, FAMILY_SOURCE) else here)
+    trace_formats = product_trace_formats(
+        root if _read_text(root, FAMILY_SOURCE) else here)
     loop_index = build_loop_index(files, tree_helpers)
     for rel, text in sorted(sources.items()):
         hits = offences(text, rel, rel, tree_helpers, box_index,
-                        (wait_helpers, stretched[rel]), needle_lines, loop_index)
+                        (wait_helpers, stretched[rel]), needle_lines, loop_index,
+                        trace_formats)
         for rule, lines in hits.items():
             if lines:
                 found[(rel, rule)] = sorted(set(lines))

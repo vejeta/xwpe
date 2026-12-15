@@ -35,6 +35,11 @@ pytestmark = [
 
 ORIG = "int main(void){return 0;}\n"
 
+# The last trace line of a commit.  "changeset commit" alone is the start of
+# the lines the commit writes while it verifies and runs the hooks, so a row
+# that reads git on it reads before the commit exists.
+COMMIT_ENDS = "changeset commit end"
+
 
 def _git_repo(tmp_path):
     def g(*a):
@@ -871,7 +876,7 @@ def test_ai_changeset_commit_covers_the_reviewed_files_only(tmp_path):
         wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=0.8)                # commit, then take the default message
         s.key("\r", delay=1.0)
-        made = wait_trace(s, trace, "changeset commit", 30)
+        made = wait_trace(s, trace, COMMIT_ENDS, 30)
         messages = _messages_rows(s.display(drain=0))
         alive = s.alive()
 
@@ -928,7 +933,7 @@ def test_ai_changeset_commit_leaves_the_users_staged_edit_in_the_index(tmp_path)
         wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
-        made = wait_trace(s, trace, "changeset commit", 30)
+        made = wait_trace(s, trace, COMMIT_ENDS, 30)
         messages = _messages_rows(s.display(drain=0))
         alive = s.alive()
 
