@@ -56,7 +56,7 @@ from test_lsp_on_the_loop import (
 
 
 WPE_BIN = os.environ.get("WPE_BIN") or os.path.join(os.path.dirname(__file__), "..", "wpe")
-ALT_A = "\033a"
+ALT_K = "\033k"                  # Execute Make
 ALT_Q = "\033q"
 CTRL_G = "\x07"
 F6 = "\033[17~"
@@ -327,7 +327,7 @@ def test_G1_build_cancel(tmp_path):
     (tmp_path / "Makefile").write_text(slow_make)
     with WpeSession(str(tmp_path), src, filename="t.c",
                     env_extra={"XWPE_UI_TRACE": trace}) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10), "waiting line not shown"
         w.key(ESC, delay=0.8)
         assert wait_screen(w, "build cancelled", tmo=10), "build not cancelled"
@@ -366,7 +366,7 @@ def test_G1b_taken_key_stays_in_the_loop(tmp_path):
     env = _ai_env(tmp_path, trace)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="t.c", env_extra=env) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10), "the build did not start"
         w.key(ALT_1, delay=0.4)
         w.key(ALT.AI, delay=0.5)
@@ -681,7 +681,7 @@ def test_G11b_ctrl_c_ends_nothing_else(tmp_path):
     (tmp_path / "Makefile").write_text(slow_make)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="t.c", env_extra={"XWPE_UI_TRACE": trace}) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10), "the build did not start"
         w.key(CTRL_C, delay=1.0)
         assert _trace_cancel_lines(trace) == [], \
@@ -769,7 +769,7 @@ def test_G13_dialog_over_build(tmp_path):
     (tmp_path / "Makefile").write_text(slow_make)
     with WpeSession(str(tmp_path), src, filename="t.c",
                     env_extra={"XWPE_UI_TRACE": trace}) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10)
         w.key(ALT.OPTIONS); w.key("c", delay=0.5)  # Options -> Compiler
         assert wait_screen(w, "Compiler", tmo=5), "dialog not open"
@@ -809,7 +809,7 @@ def test_G14_build_then_ai_task(tmp_path):
     env = _ai_env(tmp_path, trace)
     env["XWPE_AI_TRACE"] = ai_trace
     with WpeSession(str(tmp_path), src, filename="t.c", env_extra=env) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10)
         w.key(ALT_1, delay=0.4)  # back to source window
         w.key(ALT.AI); w.key("e", delay=1.0)
@@ -873,7 +873,7 @@ def test_G16_click_bottom_row_cancels_build(tmp_path):
     (tmp_path / "Makefile").write_text(slow_make)
     with WpeSession(str(tmp_path), src, filename="t.c",
                     env_extra={"XWPE_UI_TRACE": trace}) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10)
         # SGR 1006: press past last hint on row MAXSLNS (30 in 1-based).
         # The bar's last hint ends around col 76 (0-based), so click at col 78 (1-based).
@@ -907,7 +907,7 @@ def test_G17_build_and_hosted_turn(tmp_path):
     (tmp_path / "Makefile").write_text(slow_make)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="t.c", env_extra=_host_env(mock, trace)) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10), "the build did not start"
         w.key(ALT_1, delay=0.4)
         _start_hosted_turn(w)
@@ -1000,9 +1000,9 @@ def test_G18_build_during_adapter_start(tmp_path):
         w.key(CTRL_G, "r", delay=1.5)
         # Wait for the "starting dlv ... Ns (Esc cancels)" line
         assert wait_screen(w, "starting dlv", tmo=15), "DAP adapter start waiting line not shown"
-        # NOW start the build (Alt-A) while the adapter is still waiting; the
+        # NOW start the build (Alt-K) while the adapter is still waiting; the
         # fifo holds make, so the build runs until the first Esc
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "BUILD_START", tmo=10), "build not started"
         assert wait_until(w, lambda: _waiting_lines_foot(w) is not None, tmo=10,
                           what="both waiting lines at the foot of Messages"), \
@@ -1136,7 +1136,7 @@ def test_P1_file_window_build_and_altq_wait(tmp_path):
     env = _lsp_server_env(tmp_path, ["textDocument/hover"])
     env["XWPE_UI_TRACE"] = trace
     with WpeSession(str(tmp_path), src, filename="a.c", wait=1.5, env_extra=env) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10)
         w.key(ALT_Q, delay=0.4)
         w.key("h", delay=0.1)
@@ -1185,7 +1185,7 @@ def test_P3_pane_focused_task_and_build(tmp_path):
     (tmp_path / "Makefile").write_text(slow_make)
     env = _ai_env(tmp_path, trace)
     with WpeSession(str(tmp_path), src, filename="t.c", env_extra=env) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10)
         w.key(ALT.AI); w.key("e", delay=1.0)
         w.key("append a line"); w.key("\r", delay=1.5)
@@ -1206,7 +1206,7 @@ def test_P4_locked_window_task_and_build(tmp_path):
     (tmp_path / "Makefile").write_text(slow_make)
     env = _ai_env(tmp_path, trace)
     with WpeSession(str(tmp_path), src, filename="t.c", env_extra=env) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10)
         w.key(ALT.AI); w.key("e", delay=1.0)
         w.key("append a line"); w.key("\r", delay=1.5)
@@ -1231,7 +1231,7 @@ def test_P5_agent_task_not_locked_build_wins(tmp_path):
     (tmp_path / "Makefile").write_text(slow_make)
     env = _ai_env(tmp_path, trace)
     with WpeSession(str(tmp_path), src, filename="t.c", env_extra=env) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10)
         w.key(ALT.AI); w.key("a", delay=1.0)  # Agent
         w.key("do something"); w.key("\r", delay=1.5)
@@ -1254,7 +1254,7 @@ def test_P6_idle_pane_build_runs(tmp_path):
            "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
            "XWPE_AI_MOCK_REPLY": "done"}
     with WpeSession(str(tmp_path), src, filename="t.c", env_extra=env) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10)
         w.key(ALT.AI); w.key("e", delay=1.0)
         assert wait_screen(w, "Esc leaves", tmo=5)
@@ -1279,7 +1279,7 @@ def test_P7_build_and_answer_wait_refusal(tmp_path):
     (tmp_path / "Makefile").write_text(slow_make)
     with WpeSession(str(tmp_path), src, filename="p.c",
                     env_extra={"XWPE_UI_TRACE": trace}) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10)
         w.key(F9, delay=2.0)
         assert wait_screen(w, "waiting for gdb to answer", tmo=15)
@@ -1315,7 +1315,7 @@ def test_P10_messages_on_top_build_and_altq_wait(tmp_path):
     env = _lsp_server_env(tmp_path, ["textDocument/hover"])
     env["XWPE_UI_TRACE"] = trace
     with WpeSession(str(tmp_path), src, filename="a.c", wait=1.5, env_extra=env) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10)
         w.key(ALT_Q, delay=0.4)
         w.key("h", delay=0.1)
@@ -1364,7 +1364,7 @@ def test_P12_click_bottom_row_during_build(tmp_path):
     (tmp_path / "Makefile").write_text(slow_make)
     with WpeSession(str(tmp_path), src, filename="t.c",
                     env_extra={"XWPE_UI_TRACE": trace}) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "building ...", tmo=10)
         # SGR 1006: click past last hint on row MAXSLNS (30 in 1-based)
         w.key(_sgr(0, 78, 30, press=True), delay=0.3)
