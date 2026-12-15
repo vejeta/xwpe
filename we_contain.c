@@ -1317,6 +1317,9 @@ void wpe_contain_view_free(WpeContainView *v)
  wpe_contain_list_free(&v->mask_dirs);
  wpe_contain_list_free(&v->mask_files);
  wpe_contain_list_free(&v->mask_probe);
+ wpe_contain_list_free(&v->gate_homes);
+ wpe_contain_list_free(&v->gate_bases);
+ wpe_contain_list_free(&v->gate_refused);
  wpe_contain_list_free(&v->names);
  wpe_contain_list_free(&v->name_reals);
  wpe_contain_list_free(&v->name_dirs);
@@ -3060,39 +3063,67 @@ static int contain_is_toolchain_home(const char *home, const char *path)
  return 0;
 }
 
-/** contain_xdg_base_hit - Is @path the folder @base, or above it (as named, and as it really is)? */
-static int contain_xdg_base_hit(const char *base, const char *path)
+/** contain_gate_base_add - Remember an XDG base as named and as it really is (a place that holds either is refused). */
+static void contain_gate_base_add(WpeContainView *v, const char *base)
 {
  char real[WPE_PATH_SIZE];
 
- if (contain_inside(base, path))
-  return 1;
- return realpath(base, real) != NULL && contain_inside(real, path);
+ wpe_contain_list_add(&v->gate_bases, base);
+ if (realpath(base, real))
+  wpe_contain_list_add(&v->gate_bases, real);
 }
 
 /**
- * contain_xdg_hit - Is @path a folder where the user keeps the XDG data (the
- * configuration, data, state and cache bases), or above one?
- * @home: a home; @path: a place the editor derived.
+ * contain_gate_bases_of - Remember the folders where @home keeps the XDG data (the configuration, data, state
+ * and cache bases), from their variables (the process's own home) and from their defaults below @home.
  *
- * Those folders hold what the user's programs keep for themselves: a shell's
- * history, an application's tokens, a keyring.  A derived place that holds
- * one shows all of it, whether or not a keyring folder is named.  The bases
- * come from the one resolver of the editor's places: from their variables (the
- * process's own home) and from their defaults below @home.
+ * Those folders hold what the user's programs keep for themselves: a shell's history, an application's
+ * tokens, a keyring.  A derived place that holds one shows all of it, whether or not a keyring folder is
+ * named.  The bases come from the one resolver of the editor's places.
  */
-static int contain_xdg_hit(const char *home, const char *path)
+static void contain_gate_bases_of(WpeContainView *v, const char *home)
 {
  char base[WPE_PATH_SIZE];
  int which;
 
  for (which = 0; which < WPE_XDG_BASES; which++) {
-  if (wpe_xdg_base(which, home, 1, base, sizeof base) == 0 && contain_xdg_base_hit(base, path))
-   return 1;
-  if (wpe_xdg_base(which, home, 0, base, sizeof base) == 0 && contain_xdg_base_hit(base, path))
-   return 1;
+  if (wpe_xdg_base(which, home, 1, base, sizeof base) == 0)
+   contain_gate_base_add(v, base);
+  if (wpe_xdg_base(which, home, 0, base, sizeof base) == 0)
+   contain_gate_base_add(v, base);
  }
- return 0;
+}
+
+static unsigned contain_gate_lookups;   /* times a view read the homes and bases for its place gate (a test counts them) */
+
+/**
+ * contain_gate_prepare - Read, once for a view, what the place gate compares a place with.
+ * @v: the view.
+ *
+ * What the user gets: a PATH folder with thousands of links does not make the editor resolve the homes, the
+ * XDG bases and the configuration home again for each link, which froze it for seconds on every start.
+ */
+static void contain_gate_prepare(WpeContainView *v)
+{
+ char pw[WPE_PATH_SIZE], real[WPE_PATH_SIZE], *copy;
+ size_t i, n;
+
+ if (v->gate_made)
+  return;
+ v->gate_made = 1;
+ contain_gate_lookups++;
+ if (v->home[0])
+  wpe_contain_list_add(&v->gate_homes, v->home);
+ if (wpe_user_database_home(pw, sizeof pw) == 0 && realpath(pw, real))
+  wpe_contain_list_add(&v->gate_homes, real);
+ for (i = 0, n = v->gate_homes.n; i < n; i++) {
+  copy = strdup(v->gate_homes.v[i]);
+  if (copy)
+   contain_gate_bases_of(v, copy);
+  free(copy);
+ }
+ if (!contain_config_home(v->gate_config, sizeof v->gate_config))
+  v->gate_config[0] = '\0';
 }
 
 /** contain_mask_probe_add - Remember the real path of @path when something is there. */
@@ -3180,27 +3211,23 @@ static int contain_mask_hit(WpeContainView *v, const char *home, const char *pat
  */
 static int contain_place_gate(WpeContainView *v, const char *path, int path_folder)
 {
- char pw[WPE_PATH_SIZE], real[WPE_PATH_SIZE], cfg[WPE_PATH_SIZE];
- const char *homes[2];
- int i;
+ size_t i;
 
  if (contain_components(path) < 2)
   return 0;
- homes[0] = v->home[0] ? v->home : NULL;
- homes[1] = NULL;
- if (wpe_user_database_home(pw, sizeof pw) == 0 && realpath(pw, real))
-  homes[1] = real;
- for (i = 0; i < 2; i++) {
-  if (!homes[i])
-   continue;
-  if (contain_inside(homes[i], path) || contain_dirname_is(path, homes[i]))
+ contain_gate_prepare(v);
+ for (i = 0; i < v->gate_homes.n; i++) {
+  const char *home = v->gate_homes.v[i];
+
+  if (contain_inside(home, path) || contain_dirname_is(path, home))
    return 0;
-  if (!path_folder && contain_parent_is(path, homes[i]) && !contain_is_toolchain_home(homes[i], path))
-   return 0;
-  if (contain_xdg_hit(homes[i], path))
+  if (!path_folder && contain_parent_is(path, home) && !contain_is_toolchain_home(home, path))
    return 0;
  }
- if (contain_config_home(cfg, sizeof cfg) && (contain_inside(cfg, path)))
+ for (i = 0; i < v->gate_bases.n; i++)
+  if (contain_inside(v->gate_bases.v[i], path))
+   return 0;
+ if (v->gate_config[0] && contain_inside(v->gate_config, path))
   return 0;
  if (v->home[0] && contain_mask_hit(v, v->home, path))
   return 0;
@@ -3221,6 +3248,30 @@ static int contain_target_shown(const WpeContainView *v, const char *real)
  return contain_under_any(&v->system, real);
 }
 
+static unsigned contain_gate_calls;     /* times the gate judged a PATH link's target folder (a test counts them) */
+
+/**
+ * contain_link_gate - Ask the place gate about the folder a PATH link leads to, once per folder.
+ * @v: the view; @dir: the folder.  Return: 1 when it may be shown.
+ *
+ * What the user gets: a PATH folder of thousands of links that lead into a few folders is judged once
+ * for each of those folders, so the editor does not stop for seconds on every tool start.  A folder the
+ * gate refused is remembered; one it allowed is in the view's places and is skipped before this call.
+ */
+static int contain_link_gate(WpeContainView *v, const char *dir)
+{
+ size_t i;
+
+ for (i = 0; i < v->gate_refused.n; i++)
+  if (strcmp(v->gate_refused.v[i], dir) == 0)
+   return 0;
+ contain_gate_calls++;
+ if (contain_place_gate(v, dir, 0))
+  return 1;
+ wpe_contain_list_add(&v->gate_refused, dir);
+ return 0;
+}
+
 /**
  * contain_link_target_add - Show what a link on the PATH leads to, as little
  * as the gate allows.
@@ -3236,7 +3287,8 @@ static int contain_link_target_add(WpeContainView *v, const char *link, const ch
 {
  char real[WPE_PATH_SIZE], dir[WPE_PATH_SIZE], up[WPE_PATH_SIZE], *slash, *base;
 
- if (!realpath(link, real) || contain_inside(real, folder) || contain_target_shown(v, real))
+ if (!realpath(link, real) || contain_inside(real, folder) || contain_target_shown(v, real) ||
+     contain_under_any(&v->ro, real))
   return 0;
  contain_path_set(dir, sizeof dir, real);
  slash = strrchr(dir, '/');
@@ -3247,10 +3299,10 @@ static int contain_link_target_add(WpeContainView *v, const char *link, const ch
  if (base && base != dir && strcmp(base + 1, "bin") == 0) {
   contain_path_set(up, sizeof up, dir);
   *strrchr(up, '/') = '\0';
-  if (up[0] && contain_place_gate(v, up, 0))
+  if (up[0] && contain_link_gate(v, up))
    return contain_list_add_existing(&v->ro, up);
  }
- if (contain_place_gate(v, dir, 0))
+ if (contain_link_gate(v, dir))
   return contain_list_add_existing(&v->ro, dir);
  if (v->home[0] && contain_mask_hit(v, v->home, real))
   return 0;     /* the program itself lies in a place that is hidden: not shown at all */
@@ -5143,6 +5195,26 @@ const char *wpe_contain_test_name_why_not(WpeContainView *v, const char *real, W
 int wpe_contain_test_masks_make(WpeContainView *v, const WpeContainProfile *p)
 {
  return contain_masks_make(v, p);
+}
+
+/** wpe_contain_test_gate_counts - How many times the place gate read its homes and bases, and judged a PATH link's folder. */
+void wpe_contain_test_gate_counts(unsigned *lookups, unsigned *calls)
+{
+ *lookups = contain_gate_lookups;
+ *calls = contain_gate_calls;
+}
+
+/** wpe_contain_test_gate_counts_reset - Start the two counts again. */
+void wpe_contain_test_gate_counts_reset(void)
+{
+ contain_gate_lookups = 0;
+ contain_gate_calls = 0;
+}
+
+/** wpe_contain_test_path_folder_add - contain_path_folder_add for the unit tests (a PATH folder and its links). */
+int wpe_contain_test_path_folder_add(WpeContainView *v, const char *folder)
+{
+ return contain_path_folder_add(v, folder);
 }
 
 /** wpe_contain_test_mask_home - The credential places below a home, as the masks hide them (NULL ended). */

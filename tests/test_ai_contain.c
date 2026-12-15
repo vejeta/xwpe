@@ -3353,6 +3353,63 @@ static void test_the_vector_of_every_kind_of_name_has_the_one_owner_shape(void)
 	hv_restore(root);
 }
 
+#define SC_DIRS_ALLOWED   50       /* folders the links of the big PATH folder lead into, the gate allows them */
+#define SC_LINKS_PER_DIR  60       /* links into each of them */
+#define SC_LINKS_REFUSED  20       /* links into the home itself, which the gate refuses */
+
+/** sc_fill - Make the PATH folder of @root/path: SC_LINKS_PER_DIR links into each of SC_DIRS_ALLOWED folders
+ * and SC_LINKS_REFUSED links into the home. */
+static void sc_fill(const char *root)
+{
+	char rel[PATH_MAX], target[PATH_MAX], name[PATH_MAX];
+	int d, k;
+
+	hv_dirs(root, "tools/path");
+	for (d = 0; d < SC_DIRS_ALLOWED; d++) {
+		snprintf(rel, sizeof rel, "dirs/d%02d", d);
+		hv_dirs(root, rel);
+		for (k = 0; k < SC_LINKS_PER_DIR; k++) {
+			snprintf(rel, sizeof rel, "dirs/d%02d/f%02d", d, k);
+			hv_path(target, sizeof target, root, rel);
+			mk_file(target, "x");
+			snprintf(name, sizeof name, "tools/path/l%02d-%02d", d, k);
+			hv_link(root, target, name);
+		}
+	}
+	for (k = 0; k < SC_LINKS_REFUSED; k++) {
+		snprintf(rel, sizeof rel, "home/h%02d", k);
+		hv_path(target, sizeof target, root, rel);
+		mk_file(target, "x");
+		snprintf(name, sizeof name, "tools/path/h%02d", k);
+		hv_link(root, target, name);
+	}
+}
+
+/* @scenario SC-ai-contain-start-cost */
+static void test_a_path_folder_of_thousands_of_links_is_judged_once_for_each_folder_it_leads_into(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], folder[PATH_MAX];
+	unsigned lookups, calls;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	sc_fill(root);
+	hv_view(&v, root);
+	v.host_files = 0;
+	hv_path(folder, sizeof folder, root, "tools/path");
+	wpe_contain_test_gate_counts_reset();
+	chk("the folder is shown", wpe_contain_test_path_folder_add(&v, folder), 0);
+	wpe_contain_test_gate_counts(&lookups, &calls);
+	chk("the homes, the XDG bases and the configuration home are read once for the view", (long)lookups, 1);
+	chk("each folder the links lead into is judged once, the refused one once too", (long)calls,
+	    SC_DIRS_ALLOWED + 1);
+	chk_true("and what the gate allowed is shown", v.ro.n >= SC_DIRS_ALLOWED + 1);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
 /** user_only_read_source - The text of @file in the source folder, or NULL. */
 static char *user_only_read_source(const char *file)
 {
@@ -6397,6 +6454,7 @@ int main(int argc, char **argv)
 	test_the_home_is_refused_when_the_workspace_lies_inside_it();
 	test_a_link_is_laid_once_however_often_it_is_asked();
 	test_the_vector_of_every_kind_of_name_has_the_one_owner_shape();
+	test_a_path_folder_of_thousands_of_links_is_judged_once_for_each_folder_it_leads_into();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

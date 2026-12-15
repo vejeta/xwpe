@@ -439,6 +439,11 @@ typedef struct WpeContainView {
  char home_name[WPE_PATH_SIZE];  /* the home as the process names it, when that is a link to v->home */
  WpeContainList mask_probe;     /* the real paths the masks hide, read once for the place gate */
  int mask_probe_made;
+ WpeContainList gate_homes;      /* the homes the place gate keeps out (the view's and the password file's), read once */
+ WpeContainList gate_bases;      /* ... the XDG bases of those homes, as named and as they really are, read once */
+ char gate_config[WPE_PATH_SIZE]; /* ... and the configuration home, "" for none */
+ int gate_made;
+ WpeContainList gate_refused;    /* target folders of PATH links the gate already said no to (asked once each) */
  WpeContainList names;           /* host files: every name the command may use for a folder, as written ... */
  WpeContainList name_reals;      /* ... and the real path each leads to, in the same order */
  WpeContainList name_dirs;       /* host files: empty folders laid so a ".." in a name climbs them */
@@ -549,6 +554,9 @@ int wpe_contain_test_names_lay(WpeContainView *v);
 const char *wpe_contain_test_name_why_not(WpeContainView *v, const char *real, WpeContainNameHow how);
 int wpe_contain_test_masks_make(WpeContainView *v, const WpeContainProfile *p);
 int wpe_contain_test_lay_link(WpeContainView *v, const char *spot, const char *target);
+void wpe_contain_test_gate_counts(unsigned *lookups, unsigned *calls);
+void wpe_contain_test_gate_counts_reset(void);
+int wpe_contain_test_path_folder_add(WpeContainView *v, const char *folder);
 const char *const *wpe_contain_test_mask_home(void);
 const char *const *wpe_contain_test_mask_config(void);
 /* The probe line of a system the caller gives, and @os, its name from uname (for "none (<os>)"). */

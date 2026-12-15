@@ -289,8 +289,10 @@ scan_git_place() {
 }
 # Rule 14: the functions that show a place the editor derived call the gate.
 check_derived_gate() {
-  for fn in contain_path_folder_add contain_link_target_add; do
+  for fn in contain_path_folder_add contain_link_target_add contain_link_gate; do
     body=$(awk -v f="$fn" '$0 ~ "^static int " f "\\(" { on = 1 } on { print } on && /^}/ { exit }' we_contain.c)
+    # a link's target goes through contain_link_gate, which asks contain_place_gate once for each folder
+    [ "$fn" = contain_link_target_add ] && body=$(printf '%s\n' "$body" | sed -e 's/contain_link_gate/contain_place_gate/g')
     case $body in
       *contain_place_gate*) ;;
       *) echo "we_contain.c: $fn shows a derived place without contain_place_gate" ;;
@@ -1156,7 +1158,7 @@ EOF
     echo "check-contain-sites: the look-bracket scan names a bracketed look" >&2
     bad=1
   fi
-  printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return contain_view_check(v);\n}\n' > "$T/g/we_contain.c"
+  printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n return contain_link_gate(v);\n}\nstatic int contain_link_gate(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return contain_view_check(v);\n}\n' > "$T/g/we_contain.c"
   if [ -n "$(cd "$T/g" && check_derived_gate)" ] || [ -n "$(cd "$T/g" && check_view_checked)" ]; then
     echo "check-contain-sites: the gate or view-check scan names a function that calls it" >&2
     bad=1
