@@ -26,7 +26,7 @@ Bugs fixed in 1.6.x:
   kept in <file>.bak (t.c becomes t.c.bak, not t.bak), or in <file>.bak.1 and
   on when a file of yours already stands there, which is never replaced: the
   pane says where, the review row names it, and a write that cannot keep it is
-  refused with advice that fits the cause.  A write over a text the checkpoint
+  refused with the cause and, where there is a fix, what to do.  A write over a text the checkpoint
   holds goes on in a folder that takes no new file.  The
   hosted engine's file edits get the same treatment at its permission step:
   the copy is made before the yes goes back, and a refusal reaches the engine

@@ -709,7 +709,8 @@ that name is never replaced or removed: the copy takes the first free number
 (`u.c.bak.1`, `u.c.bak.2`, ...), and the pane and the review row name the copy
 actually made. The run never writes onto a copy it kept, and a write that
 cannot make the copy (no room, a folder that takes no new file) is refused with
-nothing written; the line says what to do for that cause. A write over a text
+nothing written; the line gives the cause and, where there is a fix (a full disk,
+a taken name, a closed folder, a name too long), what to do. A write over a text
 the checkpoint holds needs no copy, so it goes on in a folder that takes no new
 file, as `F2` does. `SIMPLE_BACKUP_SUFFIX`
 replaces `.bak` in that name, as it does for `F2`. This covers the assistant's

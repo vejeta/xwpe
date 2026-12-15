@@ -2764,8 +2764,9 @@ static void row_kept_sentences(void)
  (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "File too large", EFBIG);
  expect_has("refusal, size limit", line, "Free space in /w, then ask again");
  (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "File name too long", ENAMETOOLONG);
- expect_has("refusal, name too long", line, "The name /w/u.c.bak is too long for the folder: shorten the file's name");
+ expect_has("refusal, name too long", line, "The name of its copy is too long for the folder /w: shorten the file's name");
  if (strstr(line, "Free space")) say_fail("refusal, name too long", "advises room for a long name: %s", line);
+ if (strstr(line, "/w/u.c.bak is too long")) say_fail("refusal, name too long", "calls the name tried too long: %s", line);
  (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c~/x", "Not a directory", ENOTDIR);
  expect_has("refusal, other cause", line, "Not a directory");
  expect_has("refusal, other cause", line, "Nothing was written.");
@@ -2818,27 +2819,21 @@ static void row_kept_copy_of_a_file(void)
  char w[NAME_MAX_TEST], bak[NAME_MAX_TEST], file[NAME_MAX_TEST], other[NAME_MAX_TEST], line[WPE_CK_SENTENCE_MAX];
  char second[NAME_MAX_TEST];
  WpeCkRecord *r = new_record(BOUND_BIG);
- const char *got;
  row_folder(w, sizeof w);
  path_of(bak, sizeof bak, w, "u.c.bak");
  path_of(file, sizeof file, w, "u.c");
  path_of(other, sizeof other, w, "v.c");
  rows++;
- if (wpe_ckrec_kept_copy_of(r, file)) say_fail("kept of", "a file nobody kept a copy of has one");
+ if (wpe_ckrec_kept_row_note_of(r, file, line, sizeof line) != 0 || line[0] != '\0')
+  say_fail("row note of", "a file nobody kept a copy of has a note: %s", line);
  wpe_ckrec_kept(r, bak, file, WPE_CK_OLD_EDITED, WPE_CK_FROM_IMAGE, NULL);
- got = wpe_ckrec_kept_copy_of(r, file);
  rows++;
- if (!got || strcmp(got, bak) != 0) say_fail("kept of", "the copy of u.c is %s", got ? got : "none");
- rows++;
- if (wpe_ckrec_kept_copy_of(r, other)) say_fail("kept of", "another file has u.c's copy");
- rows++;
- if (wpe_ckrec_kept_copy_of(r, bak)) say_fail("kept of", "the copy itself has a copy");
+ if (wpe_ckrec_kept_row_note_of(r, bak, line, sizeof line) != 0)
+  say_fail("row note of", "the copy itself has a note: %s", line);
  (void)wpe_ckrec_kept_target_sentence(line, sizeof line, "/w/u.c.bak", "/w/u.c");
  expect_has("kept target", line, "Cannot write /w/u.c.bak");
  expect_has("kept target", line, "holds your text of /w/u.c and is not overwritten");
  expect_has("kept target", line, "Nothing was written");
- (void)wpe_ckrec_kept_row_note(line, sizeof line, "/w/u.c.bak");
- expect_has("row note", line, "(kept: /w/u.c.bak)");
  /* @scenario SC-bak-owner-U14: the row names every copy kept of the file, each by its own name. */
  (void)wpe_ckrec_kept_row_note_of(r, file, line, sizeof line);
  rows++;
@@ -2853,7 +2848,8 @@ static void row_kept_copy_of_a_file(void)
   say_fail("row note of", "another file has a note: %s", line);
  wpe_ckrec_then_begin(r);
  rows++;
- if (wpe_ckrec_kept_copy_of(r, file)) say_fail("kept of", "a new checkpoint kept the copy");
+ if (wpe_ckrec_kept_row_note_of(r, file, line, sizeof line) != 0)
+  say_fail("row note of", "a new checkpoint kept the copies: %s", line);
  wpe_ckrec_free(r);
 }
 

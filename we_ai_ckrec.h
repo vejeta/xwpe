@@ -211,8 +211,6 @@ WPE_CK_RESULT WpeCkOld wpe_ckrec_old_text(WpeCkRecord *r, const char *path, cons
    words of NOT_CHECKED (NULL otherwise).  A copy listed twice is one entry, the newer answer. */
 void wpe_ckrec_kept(WpeCkRecord *r, const char *bak, const char *of_path, WpeCkOld why,
                     WpeCkSource from, const char *reason);
-/* The copy a write of this run kept of a file's old text, or NULL: the review row names it. */
-WPE_CK_RESULT const char *wpe_ckrec_kept_copy_of(WpeCkRecord *r, const char *path);
 /* Is this name a copy that a write of this run kept?  The review and the revert skip it. */
 WPE_CK_RESULT int wpe_ckrec_kept_is(WpeCkRecord *r, const char *name);
 /* The file a kept copy is the old text of, or NULL when @bak is not a kept copy. */
@@ -296,8 +294,6 @@ int wpe_ckrec_kept_target_sentence(char *out, size_t n, const char *path, const 
 /* What a review row adds for every copy kept of @path's old text: " (kept: u.c.bak, u.c.bak.1)", each
  * by its own name; 0 and "" when none was kept. */
 int wpe_ckrec_kept_row_note_of(WpeCkRecord *r, const char *path, char *out, size_t n);
-/* What a review row adds when a copy of the file's old text was kept in @bak: " (kept: <bak>)". */
-int wpe_ckrec_kept_row_note(char *out, size_t n, const char *bak);
 /* The refusal: the old text is held nowhere and the copy could not be made.  The advice follows
  * the cause @err: room for a full disk, the name moved aside when it is taken, a writable folder. */
 int wpe_ckrec_unkept_sentence(char *out, size_t n, const char *path, const char *bak,

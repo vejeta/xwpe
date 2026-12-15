@@ -7101,7 +7101,35 @@ static void test_a_held_write_cut_short_with_no_copy_says_where_the_text_is(void
  chmod(dir, 0700);
  chk_int("no copy was needed", o.held_no_copy, 1);
  wpe_write_sentence(s, sizeof s, &o, WPE_WRITE_THEN_NO_OPTIONS);
- chk_has("says where the text is", s, "the checkpoint holds its previous text and r puts it back");
+ chk_has("says where the text is", s, "the checkpoint holds the text the file had when the run began and r puts it back");
+ chk_int("does not promise the text just before this write", strstr(s, "its previous text") == NULL, 1);
+}
+
+/* @scenario SC-bak-owner-W2f: the same when the text replaced is the run's own last write (the owner
+   cannot tell it from a text the checkpoint holds): the sentence promises only what `r` does, the text
+   the file had when the run began. */
+static void test_a_held_write_over_the_runs_own_text_cut_short_promises_only_the_start_text(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect own;
+ char p[512], s[WPE_PATH_SIZE + 400];
+
+ make_dir();
+ if (!test_premise(test_premise_folder_refuses_new_files(dir), "a held write needs its copy",
+                   "this user can create files in a 0500 folder (root, or a capability that overrides file modes)"))
+  return;
+ put_file("t.c", "the text the run itself wrote\n", 0644);
+ own = held_text("the text the run itself wrote\n");
+ path_of(p, sizeof p, "t.c");
+ chmod(dir, 0500);
+ limit_file_size(8);
+ chk_int("cut short", wpe_write_save_text(p, "a new text that is longer than the limit\n", NULL,
+                                          WPE_WRITE_OLD_TEXT_HELD, &own, &o), -1);
+ no_file_size_limit();
+ chmod(dir, 0700);
+ wpe_write_sentence(s, sizeof s, &o, WPE_WRITE_THEN_NO_OPTIONS);
+ chk_has("names the start text", s, "holds the text the file had when the run began and r puts it back");
+ chk_int("does not call it the previous text", strstr(s, "its previous text") == NULL, 1);
 }
 
 /* @scenario SC-bak-owner-W2d: a file at the editor's own copy name is never
@@ -7696,6 +7724,7 @@ int main(void)
  test_a_held_write_with_no_digest_is_refused();
  test_a_held_write_in_a_folder_that_refuses_a_copy_checks_the_text_and_goes_on();
  test_a_held_write_cut_short_with_no_copy_says_where_the_text_is();
+ test_a_held_write_over_the_runs_own_text_cut_short_promises_only_the_start_text();
  test_a_file_at_the_own_copy_name_is_never_removed();
  test_a_whole_name_copy_takes_the_first_free_number();
  test_a_held_write_that_fails_halfway_leaves_no_copy();

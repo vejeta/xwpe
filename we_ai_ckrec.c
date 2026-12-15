@@ -1408,15 +1408,6 @@ static CkKept *ck_kept_find(WpeCkRecord *r, const char *bak)
  return NULL;
 }
 
-/** ck_kept_find_of - The kept list's entry of a spelled file whose old text a copy holds, or NULL. */
-static const CkKept *ck_kept_find_of(const WpeCkRecord *r, const char *of)
-{
- int i;
- for (i = 0; i < r->nkept; i++)
-  if (strcmp(r->kept[i].of, of) == 0) return &r->kept[i];
- return NULL;
-}
-
 /** ck_kept_make - A new, empty entry at the end of the kept list; NULL when memory ran out. */
 static CkKept *ck_kept_make(WpeCkRecord *r)
 {
@@ -1514,23 +1505,6 @@ const char *wpe_ckrec_kept_file(WpeCkRecord *r, const char *bak)
  if (!bak || ckrec_spell(bak, p, sizeof p) != 0) return NULL;
  k = ck_kept_find(r, p);
  return k ? k->of : NULL;
-}
-
-/**
- * wpe_ckrec_kept_copy_of - The copy a write of the run kept of a file's old text.
- * @r: the record; @path: a file as the review names it.
- * Return: the copy's name (the record's own string), NULL when no copy was kept of this file.
- *
- * What the user gets: the review row of a file says where its old text is, at the moment the user
- * decides whether to press `r`.
- */
-const char *wpe_ckrec_kept_copy_of(WpeCkRecord *r, const char *path)
-{
- char p[WPE_PATH_SIZE];
- const CkKept *k;
- if (!path || ckrec_spell(path, p, sizeof p) != 0) return NULL;
- k = ck_kept_find_of(r, p);
- return k ? k->bak : NULL;
 }
 
 /**
@@ -2916,18 +2890,6 @@ int wpe_ckrec_kept_target_sentence(char *out, size_t n, const char *path, const 
 }
 
 /**
- * wpe_ckrec_kept_row_note - The words a review row adds when a copy of the file's old text was kept.
- * @bak: the copy.
- *
- * What the user gets: where the text is, in the row, when `r` would bring back the checkpoint's
- * text and the copy holds the text the file had just before the assistant's write.
- */
-int wpe_ckrec_kept_row_note(char *out, size_t n, const char *bak)
-{
- return ck_say(out, n, " (kept: %s)", bak);
-}
-
-/**
  * ck_unkept_advice - What to do about the cause a copy could not be made, as the end of a sentence.
  * @out/@n: receive " <advice>" or "" for a cause with none; @err: the errno; @bak: the copy's name;
  * @folder: the folder it goes into.
@@ -2945,7 +2907,7 @@ static void ck_unkept_advice(char *out, size_t n, int err, const char *bak, cons
  else if (err == EACCES || err == EPERM || err == EROFS)
   (void)ck_say(out, n, " The folder %s takes no new file: make it writable, then ask again.", folder);
  else if (err == ENAMETOOLONG)
-  (void)ck_say(out, n, " The name %s is too long for the folder: shorten the file's name, then ask again.", bak);
+  (void)ck_say(out, n, " The name of its copy is too long for the folder %s: shorten the file's name, then ask again.", folder);
 }
 
 /**
@@ -2954,8 +2916,9 @@ static void ck_unkept_advice(char *out, size_t n, int err, const char *bak, cons
  *
  * What the user gets: nothing is written over a text that is in no file, and the line says what
  * failed and what to do for THAT cause: make room when the disk is full, move the file aside when
- * the name is taken, make the folder writable when it takes no new file, shorten the name when it
- * is too long.  A cause with no advice of its own gets none, never advice for another cause.
+ * the name is taken, make the folder writable when it takes no new file, shorten the name when the
+ * copy's name is too long (never naming a file that exists as the one too long: the name tried may
+ * be a numbered one).  A cause with no advice of its own gets none, never advice for another cause.
  */
 int wpe_ckrec_unkept_sentence(char *out, size_t n, const char *path, const char *bak,
                               const char *reason, int err)

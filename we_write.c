@@ -5369,8 +5369,8 @@ static void write_failed_head(char *out, size_t n, const WpeWriteOutcome *o)
  {
   write_bits_off_clause(off, sizeof off, o->file_off);
   (void)wpe_fmt_shown(out, n, "Cannot write %s: %s.  The file on disk may be cut short; no backup "
-                      "copy was needed, since the checkpoint holds its previous text and r puts it "
-                      "back%s.", path, strerror(o->err), off);
+                      "copy was needed, since the checkpoint holds the text the file had when the run "
+                      "began and r puts it back%s.", path, strerror(o->err), off);
  }
  else if (o->restore_err != 0)
  {

@@ -172,7 +172,7 @@ E_NAMES="readdir opendir fdopendir scandir nftw ftw fts_open glob wpe_read_folde
 C_NAMES="is_new ck_before ck_met ck_listed ck_unwatched ck_untracked ck_ignored ck_files"
 GIT_VERBS="ls-files ls-tree show checkout diff stash add commit rev-parse check-ignore update-index"
 ROW_CALLERS="ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit ws_hash_rows_add ws_add_change"
-CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of ck_note_is_kept ck_same_text ck_texts_find ck_kept_find ck_kept_find_of wpe_ckrec_kept_row_note_of ck_in_tool_root"
+CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of ck_note_is_kept ck_same_text ck_texts_find ck_kept_find wpe_ckrec_kept_row_note_of ck_in_tool_root"
 # Clause c, default deny.  A file-scope object of we_ai_ws.c that is a pointer, a table, a struct or a
 # type that is not a plain number, character or 1-D array of them may hold names, paths or texts of its
 # own, and so can be a second record.  Each one allowed is named here with its reason; a new one is an
