@@ -1994,10 +1994,11 @@ the view shows the diff of the fixes with keys @samp{ a apply all  f each
 Esc nothing }; they can be applied to the project without a commit; the review
 is built again and another @kbd{c} reviews and commits.  Nothing is committed
 in that mode, and a failed write puts every written file back.  An agent write is a Save,
-the same as @kbd{F2}: the text the file had goes to its @file{.bak} beside it
-(@file{t.c} becomes @file{t.bak}; @file{t.c} and @file{t.h} share
-@file{t.bak}, and an earlier @file{t.bak} is replaced without notice, as
-@kbd{F2} does), the file keeps its inode, its other names and its setuid,
+the same as @kbd{F2}: the old text is held by the checkpoint and @kbd{r} puts it
+back, and no @file{.bak} is left beside the file; only a file the checkpoint
+cannot copy (over 4 MB, unreadable) keeps its @file{.bak} (@file{t.c} becomes
+@file{t.bak}) and the pane says once that the old text is there and that
+@kbd{r} cannot restore the file.  The file keeps its inode, its other names and its setuid,
 setgid and sticky bits, and a bit the system would not keep is named in the
 pane and in what the model reads.  A pipe, a device or a socket is never
 written, and a file that is not the one that was checked when the write began

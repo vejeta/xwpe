@@ -697,10 +697,11 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   reviewed after, in that changeset, and stays one `Ctrl-U` away from undone in
   the window that shows the file.
 
-An agent write is a Save, the same as `F2`. The text the file had goes to the
-file's `.bak` beside it (`t.c` becomes `t.bak`; `t.c` and `t.h` share `t.bak`,
-and an earlier `t.bak` is replaced without notice, as `F2` does), the file
-keeps its inode, its other names and its setuid, setgid and sticky bits, and a
+An agent write is a Save, the same as `F2`. The checkpoint holds the old text
+and `r` puts it back, so no `.bak` is left beside the file; only a file the
+checkpoint cannot copy (over 4 MB, unreadable) keeps its `.bak` (`t.c` becomes
+`t.bak`), and the pane says once that the old text is there and that `r`
+cannot restore the file. The file keeps its inode, its other names and its setuid, setgid and sticky bits, and a
 bit the system would not keep is named in the pane and in what the model
 reads: `(written, but the setgid bit was not kept: ...)`. A failed write gives
 the model the same sentence the editor shows for its own Save. A pipe, a
