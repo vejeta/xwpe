@@ -606,7 +606,7 @@ int wpe_host_send(wpe_host *h, const char *user_text)
  /* Text adapter: a plain prompt-in/text-out CLI.  Write the prompt as-is, then
     close its stdin so it gets EOF, processes, and exits -- its stdout streams
     back as the answer and the turn ends when it closes stdout.  (One-shot: the
-    session ends after the turn; a fresh Alt-G g starts the next.) */
+    session ends after the turn; a fresh Alt-A g starts the next.) */
  if (h->adapter == WPE_AI_HOST_ADAPTER_TEXT)
   return host_send_text_and_close(h, user_text ? user_text : "");
 

@@ -52,7 +52,7 @@ items that are not always there.
 @item Find @tab @kbd{F} @tab @kbd{F4}, @kbd{Ctrl-O F} @tab @kbd{Ctrl-F} @tab 
 @item Replace @tab @kbd{R} @tab @kbd{Alt-F4}, @kbd{Ctrl-O A} @tab @kbd{Ctrl-R} @tab 
 @item Search again @tab @kbd{S} @tab @kbd{Ctrl-L} @tab @kbd{F3} @tab 
-@item Go to Line @tab @kbd{G} @tab  (@kbd{Alt-G} in the plain editor) @tab @kbd{Ctrl-G} (@kbd{Alt-G}, @kbd{Ctrl-G} in the plain editor) @tab 
+@item Go to Line @tab @kbd{G} @tab @kbd{Alt-G} @tab @kbd{Alt-G}, @kbd{Ctrl-G} @tab 
 @end multitable
 
 @subheading Block menu
@@ -83,7 +83,7 @@ items that are not always there.
 @item Make @tab @kbd{M} @tab @kbd{F9}, @kbd{Alt-M} @tab @kbd{Alt-M} @tab 
 @item Run @tab @kbd{R} @tab @kbd{Ctrl-F9}, @kbd{Alt-U} @tab @kbd{Ctrl-F5}, @kbd{Ctrl-F9}, @kbd{Alt-U} @tab 
 @item Install @tab @kbd{I} @tab @kbd{Alt-L} @tab @kbd{Alt-L} @tab 
-@item Execute Make @tab @kbd{E} @tab @kbd{Alt-A} @tab @kbd{Alt-A} @tab 
+@item Execute Make @tab @kbd{E} @tab @kbd{Alt-K} @tab @kbd{Alt-K} @tab 
 @item Next Error @tab @kbd{N} @tab @kbd{Alt-T} @tab @kbd{F8}, @kbd{Alt-T} @tab 
 @item Previous Error @tab @kbd{P} @tab @kbd{Alt-V} @tab @kbd{Shift-F8}, @kbd{Alt-V} @tab 
 @item Show Definition @tab @kbd{S} @tab @kbd{Ctrl-O S} @tab  @tab 

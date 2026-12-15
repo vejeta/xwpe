@@ -901,7 +901,7 @@ int e_d_stack_cursor_says(FENSTER *f, char *out, size_t n);
 #endif
 
 /*   we_menue.c   */
-/* The `nm` of a dropdown that hangs from no menu-bar entry (the Alt-G
+/* The `nm` of a dropdown that hangs from no menu-bar entry (the Alt-A
    assistant menu).  Such a dropdown has no neighbours for Left and Right to
    move to, and its rows advertise a prefix plus a letter rather than an
    Alt-letter, so the Alt form of a row letter is not one of its shortcuts. */

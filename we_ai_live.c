@@ -227,7 +227,7 @@ void wpe_ai_live_probe_cancelled(wpe_ai_live *l)
  * wpe_ai_live_keep_waiting - The user (or the policy) chooses to wait on.
  * @l: the request's state.
  *
- * What the user gets: Alt-G W puts the notice away for one more notice time.
+ * What the user gets: Alt-A W puts the notice away for one more notice time.
  * The request is not touched and nothing ends; the server is asked again and
  * the notice returns, with what it now reports, if the silence still lasts.
  */
@@ -243,7 +243,7 @@ void wpe_ai_live_keep_waiting(wpe_ai_live *l)
  * wpe_ai_live_notice_stands - Is the user being told about a long wait?
  * @l: the request's state.
  *
- * The keys of the notice (Alt-G W, Alt-G L) are offered exactly while its row
+ * The keys of the notice (Alt-A W, Alt-A L) are offered exactly while its row
  * is the last word on the pane.
  * Return: 1 while a notice row stands.
  */
@@ -643,7 +643,7 @@ static void lv_limit_words(const wpe_ai_live_view *v, char *buf, size_t n)
 }
 
 /**
- * lv_key_words - The keys after Alt-G the user has while the notice stands.
+ * lv_key_words - The keys after Alt-A the user has while the notice stands.
  * @v: the view; @buf, @n: the text ("" when none is on offer).
  *
  * The keys are named as the key table spells them (the caller reads them

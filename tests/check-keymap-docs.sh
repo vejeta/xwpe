@@ -6,14 +6,15 @@
 # did to the keys of the 1.6 CUA style, computed from the frozen dump
 # docs/chapters/keys-cua-1.6.txt (never regenerated: it is the record of what
 # 1.6 did); docs/chapters/keys-borland-1.6.txt is the Borland dump: it gains
-# rows for new actions, and no existing row ever changes, which is what the
-# Borland style must still equal.  This script runs the tool and fails when
+# rows for new actions, and no existing row ever changes, except the ones
+# docs/chapters/keys-since-1.6.txt lists as changed in every style.  That is
+# what the Borland style must still equal.  This script runs the tool and fails when
 # a file differs, so a binding cannot change without the reference changing in
 # the same diff.  To update (the tool writes the file itself):
 #
 #   tools/keymap-texi -o docs/chapters/keys-generated.texi
 #   tools/keymap-texi -o docs/chapters/keys-modern-changes.texi \
-#       --changes docs/chapters/keys-cua-1.6.txt
+#       --changes docs/chapters/keys-cua-1.6.txt docs/chapters/keys-since-1.6.txt
 #   tools/keymap-texi -o docs/chapters/menus-generated.texi --menus
 #
 # Environment (set by `make check`): KEYMAP_TEXI, srcdir.
@@ -48,9 +49,20 @@ fi
 # that appears, and any existing row that goes or changes, fails here.
 "$TOOL" --dump borland > "$WORK/borland-all.txt" || exit $BAD
 grep -v -e '^Cursor keys | ' -e '^Move mode | ' "$WORK/borland-all.txt" > "$WORK/borland-old.txt"
-if ! diff -u "$SRCDIR/docs/chapters/keys-borland-1.6.txt" "$WORK/borland-old.txt" > "$WORK/borland.diff"; then
-  echo "check-keymap-docs: FAIL, the Borland column differs from the frozen 1.6 dump:"
+# The rows every style changed after 1.6 are the one list
+# docs/chapters/keys-since-1.6.txt: the frozen dump with that list applied is
+# what the table must print.  The canary applies an empty list and must differ,
+# so a list that stopped being read cannot pass for a table that did not change.
+SINCE="$SRCDIR/docs/chapters/keys-since-1.6.txt"
+"$TOOL" --dump-1.6 "$SRCDIR/docs/chapters/keys-borland-1.6.txt" "$SINCE" > "$WORK/borland-expected.txt" || exit $BAD
+if ! diff -u "$WORK/borland-expected.txt" "$WORK/borland-old.txt" > "$WORK/borland.diff"; then
+  echo "check-keymap-docs: FAIL, the Borland column differs from the frozen 1.6 dump plus keys-since-1.6.txt:"
   cat "$WORK/borland.diff"
+  status=$BAD
+fi
+"$TOOL" --dump-1.6 "$SRCDIR/docs/chapters/keys-borland-1.6.txt" /dev/null > "$WORK/borland-canary.txt" || exit $BAD
+if diff -q "$WORK/borland-canary.txt" "$WORK/borland-old.txt" > /dev/null; then
+  echo "check-keymap-docs: FAIL, canary: keys-since-1.6.txt changes nothing, so the check does not read it"
   status=$BAD
 fi
 # The control-letter rows themselves are what the editor did in 1.6 with
@@ -132,7 +144,7 @@ fi
 
 # The lists of what Modern did to the 1.6 CUA keys are computed from the frozen
 # CUA dump (docs/chapters/keys-cua-1.6.txt, never regenerated) and the table.
-"$TOOL" --changes "$SRCDIR/docs/chapters/keys-cua-1.6.txt" > "$WORK/keys-modern-changes.texi" || exit $BAD
+"$TOOL" --changes "$SRCDIR/docs/chapters/keys-cua-1.6.txt" "$SINCE" >"$WORK/keys-modern-changes.texi" || exit $BAD
 if ! diff -u "$SRCDIR/docs/chapters/keys-modern-changes.texi" "$WORK/keys-modern-changes.texi" > "$WORK/changes.diff"; then
   echo "check-keymap-docs: FAIL, docs/chapters/keys-modern-changes.texi is not the table's output:"
   cat "$WORK/changes.diff"

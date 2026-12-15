@@ -348,7 +348,7 @@ static int ws_is_real_file_window(FENSTER *w)
  * What the user gains: the assistant edits files and nothing else.  The AI
  * pane, the Messages window and every other tool pane are text windows to the
  * editor (they are buffers with a name), and the pane is where the focus rests
- * after a chat reply or a cancelled task; without this question the next Alt-G
+ * after a chat reply or a cancelled task; without this question the next Alt-A
  * e diffed the pane's own transcript and "y" overwrote it with a file.  A
  * window is editable here when it is a real file window (ws_is_real_file_window:
  * a text buffer backed by a path, not one of the editor's named panes) whose

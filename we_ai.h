@@ -53,7 +53,7 @@ int         wpe_ai_web_state(void);    /* effective: XWPE_AI_WEB, else e_ai_web 
 enum { WPE_AI_CLI_TEXTONLY = 0, WPE_AI_CLI_EDITS = 1, WPE_AI_CLI_AUTO = 2 };
 extern int   e_ai_cli_mode;
 
-/* Which engine runs the Agent (Alt-G g): the built-in tool loop (works with any
+/* Which engine runs the Agent (Alt-A g): the built-in tool loop (works with any
    completion backend), or a hosted external agent CLI -- Claude Code -- that runs
    its own tools (only usable in a --enable-ai-agent-host build).  Persisted as
    AIAgentEngine; overridable with XWPE_AI_AGENT_ENGINE=builtin|claude-code. */
@@ -689,7 +689,7 @@ void wpe_ai_cancel(void);           /* tear down the running background task    
  * spinner, or a window an Edit or a Complete locked and said so in?  Asked by
  * the owner of the key (we_cancel.c). */
 int  wpe_ai_task_in_front(const struct FNST *top);
-/* The hosted agent engine (Alt-G g on an external CLI) is streaming a turn.
+/* The hosted agent engine (Alt-A g on an external CLI) is streaming a turn.
  * Esc then asks the engine to stop that turn and keeps the session alive, the
  * same key the built-in loop cancels with; all three are 0 / a no-op in a
  * build without the agent host. */

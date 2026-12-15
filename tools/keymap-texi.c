@@ -298,16 +298,56 @@ static int dump_context_is_direct(const char *title)
 	return(0);
 }
 
+#define SINCE_SEPARATOR " ==> "
+
+/**
+ * apply_since - Bring a row of the frozen 1.6 dump up to what every style
+ * did after 1.6.
+ * @since: docs/chapters/keys-since-1.6.txt, or NULL for none.
+ * @line: a dump line, replaced in place when the list has a newer row for it.
+ * @size: the room in @line.
+ *
+ * What the user gets: a key moved in all styles at once, such as the
+ * assistant's, is not listed as something the Modern style did.
+ */
+static void apply_since(const char *since, char *line, size_t size)
+{
+	FILE *in;
+	char row[DUMP_LINE_LEN];
+	size_t len = strlen(line);
+
+	if (!since || !(in = fopen(since, "r")))
+		return;
+	while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+		len--;
+	while (fgets(row, sizeof row, in)) {
+		char *sep = strstr(row, SINCE_SEPARATOR);
+		char *now;
+
+		if (row[0] == '#' || !sep)
+			continue;
+		*sep = '\0';
+		now = sep + strlen(SINCE_SEPARATOR);
+		if (strlen(row) == len && strncmp(row, line, len) == 0) {
+			snprintf(line, size, "%s", now);
+			break;
+		}
+	}
+	fclose(in);
+}
+
 /**
  * print_changes - The two lists of what the Modern style did to the keys of
  * the 1.6 CUA style: reassigned (the same key, another command) and lost
  * (the key does nothing now), from the frozen dump of that style.
  * @frozen: the file docs/chapters/keys-cua-1.6.txt.
+ * @since: docs/chapters/keys-since-1.6.txt, the rows every style changed
+ *         after 1.6 (NULL for none).
  *
  * A reassigned key is the worse change, because the hand does something
  * else, so it is listed first.
  */
-static int print_changes(FILE *out, const char *frozen)
+static int print_changes(FILE *out, const char *frozen, const char *since)
 {
 	size_t n;
 	const WpeBinding *t = wpe_binding_table(&n);
@@ -333,6 +373,7 @@ static int print_changes(FILE *out, const char *frozen)
 			const WpeBinding *m;
 			int same;
 
+			apply_since(since, line, sizeof line);
 			if (!parse_dump_line(line, &d) || !dump_context_is_direct(d.context) ||
 			    strcmp(d.key, "(click)") == 0)
 				continue;
@@ -556,11 +597,29 @@ int main(int argc, char **argv)
 		}
 	}
 	if (argc == 3 && strcmp(argv[1], "--changes") == 0)
-		return(print_changes(stdout, argv[2]));
+		return(print_changes(stdout, argv[2], NULL));
+	if (argc == 4 && strcmp(argv[1], "--changes") == 0)
+		return(print_changes(stdout, argv[2], argv[3]));
+	if (argc == 4 && strcmp(argv[1], "--dump-1.6") == 0) {
+		/* a frozen dump with the rows every style changed since (for the check) */
+		FILE *in = fopen(argv[2], "r");
+		char row[DUMP_LINE_LEN];
+
+		if (!in)
+			return 1;
+		while (fgets(row, sizeof row, in)) {
+			apply_since(argv[3], row, sizeof row);
+			fputs(row, stdout);
+			if (strchr(row, '\n') == NULL)
+				fputc('\n', stdout);
+		}
+		fclose(in);
+		return 0;
+	}
 	if (argc == 2 && strcmp(argv[1], "--menus") == 0) {
 		print_menus(stdout);
 		return 0;
 	}
-	fprintf(stderr, "usage: keymap-texi [-o FILE] [--dump borland|modern | --changes FROZEN-DUMP | --menus]\n");
+	fprintf(stderr, "usage: keymap-texi [-o FILE] [--dump borland|modern | --changes FROZEN-DUMP [SINCE] | --dump-1.6 FROZEN-DUMP SINCE | --menus]\n");
 	return 2;
 }

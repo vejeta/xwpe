@@ -168,8 +168,8 @@ static const WpeMenuRow wpe_rows[] = {
  BOUND(WPE_MENU_EDIT, "Delete", 0, 'D', e_blck_del, BLOCK_DELETE, WPE_CTXM_DIRECT),
  BOUND(WPE_MENU_EDIT, "Undo", 0, 'U', e_make_undo, EDIT_UNDO, WPE_CTXM_DIRECT),
  BOUND(WPE_MENU_EDIT, "Redo", 0, 'R', e_make_redo, EDIT_REDO, WPE_CTXM_DIRECT),
- /* Search.  Go to Line is one row: its Alt-G is the assistant's key in the
-    programming editor, and the key table leaves a shadowed key out of the text. */
+ /* Search.  Go to Line is one row; the key table leaves a shadowed key out
+    of the text. */
  BOUND(WPE_MENU_SEARCH, "Find", 0, 'F', e_find, FIND, WPE_CTXM_MENU),
  BOUND(WPE_MENU_SEARCH, "Replace", 0, 'R', e_replace, REPLACE, WPE_CTXM_MENU),
  BOUND(WPE_MENU_SEARCH, "Search again", 0, 'S', e_rep_search, SEARCH_AGAIN, WPE_CTXM_MENU),

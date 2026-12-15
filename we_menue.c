@@ -295,7 +295,7 @@ int WpeHandleMainmenu(int n, FENSTER *f)
  *
  * The top File/Edit/... menus do: Left and Right move to the neighbouring
  * menu and the Alt form of a row letter is the row's advertised shortcut
- * ("Go to Line  Alt G").  The assistant's Alt-G dropdown does not, and the
+ * ("Go to Line  Alt G").  The assistant's Alt-A dropdown does not, and the
  * engine must not borrow either behaviour for it.
  */
 static int WpeSubmenuHangsFromBar(int nm)
@@ -372,7 +372,7 @@ static int WpeSubmenuAltFormOf(int hk)
  *
  * A bar menu's row advertises its Alt form ("Go to Line  Alt G"), so Alt-G
  * runs it with the menu open.  A dropdown with no bar menu advertises a
- * prefix and a letter ("Alt-G g"), so its Alt form is no shortcut: 0 here.
+ * prefix and a letter ("Alt-A g"), so its Alt form is no shortcut: 0 here.
  */
 static int WpeSubmenuRowAltShortcut(int nm, int hk)
 {
@@ -385,8 +385,8 @@ static int WpeSubmenuRowAltShortcut(int nm, int hk)
  * WpeSubmenuKeyIsRowAltForm - Is @c the Alt form of one of this dropdown's letters?
  * @fopt: the rows; @count: how many; @c: the key read.
  *
- * Used for a dropdown with no bar menu: such a key (Alt-G while the Alt-G
- * menu is open, Alt-A, Alt-C, ...) is neither a row's shortcut nor an
+ * Used for a dropdown with no bar menu: such a key (Alt-A while the Alt-A
+ * menu is open, Alt-C, Alt-G, ...) is neither a row's shortcut nor an
  * editor command the user meant, so the dropdown keeps the keyboard and
  * stays as it is instead of running the prefix handler a second time.
  */
@@ -495,7 +495,7 @@ static WpeBoxDrawn WpeSubmenuDraw(WpeBox *box)
  * corners, bar index (or WPE_SUBMENU_NO_BAR_MENU), prefix, rows and window.
  *
  * A real bar menu hangs from row one and moves left at the right edge.  A
- * prefix menu keeps its supplied corner with HINTED: Alt-G and Alt-Q open
+ * prefix menu keeps its supplied corner with HINTED: Alt-A and Alt-Q open
  * upward, and forcing those menus under the bar would hide their context.
  */
 static void WpeSubmenuBoxInit(WpeSubmenuBox *menu, int xa, int ya, int xe, int ye,
@@ -1136,13 +1136,13 @@ int WpeHandleSubmenu(int xa, int ya, int xe, int ye, int nm, OPTK * fopt, FENSTE
 
 /**
  * WpeHandleSubmenuFromPrefix - Run a dropdown opened by a key prefix.
- * @xa, @ya, @xe, @ye: the box; @prefix: the key that opened it (AltG, AltQ);
+ * @xa, @ya, @xe, @ye: the box; @prefix: the key that opened it (AltA, AltQ);
  * @fopt: the rows; @f: the current window.
  * Return: a menu-bar index when the user pressed that menu's Alt letter
  * (the caller then opens that menu), anything else when a row ran or the
  * box was dismissed.
  *
- * Used by the assistant's Alt-G menu and the language server's Alt-Q menu.
+ * Used by the assistant's Alt-A menu and the language server's Alt-Q menu.
  * Their rows advertise "<prefix> <letter>", so pressing the prefix again,
  * or the Alt form of a row letter, leaves the dropdown as it is, and Left
  * and Right have no neighbouring menu to move to.

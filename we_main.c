@@ -723,11 +723,11 @@ extern const char *e_lsp_server_label(FENSTER *);  /* non-NULL => file has a ser
 extern int wpe_ai_enabled(void);                   /* runtime AI toggle (ED_AI_ENABLE bit) */
 
 /**
- * e_ai_bar_wanted - Should an editor file window show the "Alt-G AI" bar entry?
+ * e_ai_bar_wanted - Should an editor file window show the "Alt-A AI" bar entry?
  *
  * Only when the assistant is enabled AND the editor runs in programming mode
- * (wpe, xwpe).  Under we Alt-G is Go to Line and a click on the entry would
- * open nothing, so the plain editor keeps its classic bar and the user is not
+ * (wpe, xwpe).  Under we the assistant's key is not bound and a click on the
+ * entry would open nothing, so the plain editor keeps its classic bar and the user is not
  * shown a key that does something else.
  */
 int e_ai_bar_wanted(void)

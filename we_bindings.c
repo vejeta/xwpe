@@ -112,8 +112,8 @@ static const WpeBinding wpe_bindings[] = {
  KEY(COMPILE, AltC, BOTH, WPE_CTX_PROGRAM, M, "Alt-C"),
  KEY(COMPILE, AF9, BOTH, WPE_CTX_PROGRAM, 0, "Alt-F9"),
  KEY(INSTALL, AltL, BOTH, WPE_CTX_PROGRAM, M, "Alt-L"),
- KEY(EXEC_MAKE, AltA, BOTH, WPE_CTX_PROGRAM, M, "Alt-A"),
- KEY(AI_PREFIX, AltG, BOTH, WPE_CTX_PROGRAM, 0, "Alt-G"),
+ KEY(EXEC_MAKE, AltK, BOTH, WPE_CTX_PROGRAM, M, "Alt-K"),
+ KEY(AI_PREFIX, AltA, BOTH, WPE_CTX_PROGRAM, 0, "Alt-A"),
  KEY(AI_MENU, WPE_AI_MENU, BOTH, WPE_CTX_PROGRAM, H, NULL),
  KEY(NEXT_ERROR, F8, MO, WPE_CTX_PROGRAM, NOS | M, "F8"),
  KEY(NEXT_ERROR, AltT, BOTH, WPE_CTX_PROGRAM, M, "Alt-T"),
@@ -316,7 +316,7 @@ static const WpeBinding wpe_bindings[] = {
  LETTER(LSP_PREV_PROBLEM, ',', WPE_CTX_PREFIX_LSP, 0),
  KEY(LSP_CANCEL, WPE_ESC, BOTH, WPE_CTX_PREFIX_LSP, 0, "Alt-Q Esc"),
 
- /* ---- WPE_CTX_PREFIX_AI: the letter after Alt-G, upper case ---- */
+ /* ---- WPE_CTX_PREFIX_AI: the letter after Alt-A, upper case ---- */
  LETTER(AI_ASK, 'A', WPE_CTX_PREFIX_AI, M),
  LETTER(AI_EDIT, 'E', WPE_CTX_PREFIX_AI, M),
  LETTER(AI_COMPLETE, 'C', WPE_CTX_PREFIX_AI, M),
@@ -451,7 +451,7 @@ static const char *const wpe_context_names[WPE_CTX_COUNT] = {
  "After Ctrl-O",
  "After Ctrl-G",
  "After Alt-Q",
- "After Alt-G",
+ "After Alt-A",
  "Watches window",
  "Help viewer",
  "File manager lists",
@@ -462,7 +462,7 @@ static const char *const wpe_context_names[WPE_CTX_COUNT] = {
 };
 
 static const char *const wpe_context_prefixes[WPE_CTX_COUNT] = {
- NULL, NULL, NULL, NULL, "Ctrl-K", "Ctrl-O", "Ctrl-G", "Alt-Q", "Alt-G",
+ NULL, NULL, NULL, NULL, "Ctrl-K", "Ctrl-O", "Ctrl-G", "Alt-Q", "Alt-A",
  NULL, NULL, NULL, NULL, NULL, NULL, NULL
 };
 
@@ -905,7 +905,8 @@ static int wpe_context_is_read_in(int ctx, int prog)
  * Return: 1 when the key does another action; always 0 for a letter after a
  * prefix, which no other context reads.
  */
-static int wpe_row_is_shadowed(const WpeBinding *row, int style, int prog)
+int wpe_binding_shadowed_in(const WpeBinding *table, size_t count,
+                            const WpeBinding *row, int style, int prog)
 {
  size_t i;
  int ctx;
@@ -915,12 +916,18 @@ static int wpe_row_is_shadowed(const WpeBinding *row, int style, int prog)
  for (ctx = WPE_CTX_WINDOW; ctx < row->context; ctx++) {
   if (!wpe_context_is_read_in(ctx, prog))
    continue;
-  for (i = 0; i < WPE_BINDING_COUNT; i++)
-   if (wpe_bindings[i].action != row->action &&
-       wpe_row_matches(&wpe_bindings[i], row->code, style, ctx))
+  for (i = 0; i < count; i++)
+   if (table[i].action != row->action &&
+       wpe_row_matches(&table[i], row->code, style, ctx))
     return(1);
  }
  return(0);
+}
+
+/** Does an earlier context of the editor's table take this row's key? */
+static int wpe_row_is_shadowed(const WpeBinding *row, int style, int prog)
+{
+ return(wpe_binding_shadowed_in(wpe_bindings, WPE_BINDING_COUNT, row, style, prog));
 }
 
 /**

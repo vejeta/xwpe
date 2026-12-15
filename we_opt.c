@@ -3573,7 +3573,7 @@ static void e_opt_say_keys_stay(ECNT *cn, const WpeWriteOutcome *o)
  * e_opt_move_user_only_keys - After a save into a start-folder xwperc, put the user-only keys in the user's own file.
  * @cn: the editor.
  *
- * Saving the options (Options > Save, Ok in Options > AI, Alt-G y) writes
+ * Saving the options (Options > Save, Ok in Options > AI, Alt-A y) writes
  * every key to the file the options came from.  When that is a project's
  * xwperc, the user's own hook, engine command, endpoints and dial would land
  * in a file he may commit and push, and would not apply there anyway.  So

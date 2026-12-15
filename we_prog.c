@@ -267,13 +267,13 @@ int e_prog_switch(FENSTER *f, int c)
    e_exec_make(f);
    break;
 #ifdef WPE_AI
-  case WPE_ACT_AI_PREFIX:    /*  AI assistant prefix (Alt-B is the Block menu; Alt-G is a
-                                 free Alt-letter, chosen like the LSP's Alt-Q so the assistant
-                                 never shadows an existing key).  The bar entry reads "Alt-G AI". */
+  case WPE_ACT_AI_PREFIX:    /*  AI assistant prefix (Alt-A, the Assistant's letter; Alt-G
+                                 stays Go to Line in every mode, so the assistant never
+                                 shadows an editing key).  The bar entry reads "Alt-A AI". */
    e_ai_ui_key(f);
    break;
-  case WPE_ACT_AI_MENU:      /*  click on the "Alt-G AI" bottom-bar entry: the same door as
-                                 Alt-G, so the first-use notice is shown once, whichever
+  case WPE_ACT_AI_MENU:      /*  click on the "Alt-A AI" bottom-bar entry: the same door as
+                                 Alt-A, so the first-use notice is shown once, whichever
                                  way the user came in */
    e_ai_ui_key(f);
    break;
@@ -3395,7 +3395,7 @@ static FENSTER *e_find_or_create_messages(ECNT *cn)
    fails (typically "undefined symbols" because the program spans several .c/.cpp
    files), and the file's directory has a Makefile but no project is open, tell
    the user the two ways to build it for real: open a Project (.prj) listing all
-   sources, or use Run -> Execute Make (Alt-A) to run the Makefile. */
+   sources, or use Run -> Execute Make (Alt-K) to run the Makefile. */
 static void e_make_multifile_hint(FENSTER *f)
 {
  char path[WPE_PATH_SIZE];
@@ -3418,7 +3418,7 @@ static void e_make_multifile_hint(FENSTER *f)
  e_message(0,
    "Linking this file alone failed -- it looks like a multi-file program.\n\n"
    "Open a Project (.prj) that lists every source, or use\n"
-   "Run -> Execute Make (Alt-A) to build with the Makefile.", f);
+   "Run -> Execute Make (Alt-K) to build with the Makefile.", f);
 }
 
 /**
@@ -10990,7 +10990,7 @@ int e_p_mess_win(char *header, int argc, char **argv, PIC **pic, FENSTER *f)
 /**
  * e_new_message - Start Messages afresh for a new build.
  * @f: the window the build was asked from; it may be Messages itself (F6 to
- * Messages, then Alt-A).
+ * Messages, then Alt-K).
  *
  * The old Messages window is closed and a new one opened.  The desktop is
  * taken before the close: when @f is the Messages window, closing it frees

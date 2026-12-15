@@ -144,7 +144,7 @@ static ai_chat_session *g_ai_chat = NULL;
 /* The line every entry point writes when the assistant is switched off: the
    box that turns it on lives in Options > AI. */
 #define AI_OFF_LINE "AI assistant is off - enable it in Options > AI " \
-                    "(the \"Enable AI assistant\" box), then press Alt-G again."
+                    "(the \"Enable AI assistant\" box), then press Alt-A again."
 
 /* ----- who wrote each pane line ----------------------------------------------
  * The pane tells who wrote a line by its colour, from the colour scheme, with
@@ -3649,7 +3649,7 @@ static void ai_contain_flash_once(FENSTER *f)
 
 /* ----- the pane header follows the configuration ---------------------------
  * The header is a transcript line, so it cannot be repainted when Options > AI
- * is closed with Ok, Alt-G y cycles the dial or the provider switches.  What
+ * is closed with Ok, Alt-A y cycles the dial or the provider switches.  What
  * the last header said is remembered instead, and the next time the chat is
  * armed or a turn starts, a header is written only if the values changed. */
 #define AI_HEADER_MAX 200
@@ -4139,7 +4139,7 @@ static const char *ai_diag_block(char *buf, size_t sz)
  * @cn: the desktop.
  *
  * The chat's questions come through the pane, but the file the user asked
- * about is the window they pressed Alt-G a in; when that window has been
+ * about is the window they pressed Alt-A a in; when that window has been
  * closed, or the chat was armed from the pane itself, there is no file.
  * Return: the window, or NULL.
  */
@@ -4223,11 +4223,11 @@ static void ai_append_selection(WpeFmtText *t, FENSTER *ctx)
    "Autonomous Agent (the read tools above PLUS web_search and web_fetch -- " \
    "the Agent's tools, not the chat's: the chat has no web tool while web " \
    "access is off in Options > AI -- plus run_command and write_file, gated " \
-   "by the permission dial ask/edits/auto): Alt-G g."
+   "by the permission dial ask/edits/auto): Alt-A g."
 #define AI_CAPS_AGENT_WEB_ON \
    "Autonomous Agent (the read tools above PLUS web_search and web_fetch, " \
    "which the chat has too, run_command and write_file, gated by the " \
-   "permission dial ask/edits/auto): Alt-G g."
+   "permission dial ask/edits/auto): Alt-A g."
 
 /**
  * ai_append_tool_list - Open the system prompt with the tools the chat runs.
@@ -4248,7 +4248,7 @@ static void ai_append_tool_list(WpeFmtText *t)
  * ai_agent_capability_sentence - The manifest's Agent sentence for this session.
  *
  * Names the web tools as the Agent's while the web is off, so the model
- * points the user to Alt-G g or Options > AI instead of asking the chat.
+ * points the user to Alt-A g or Options > AI instead of asking the chat.
  * Return: the sentence to place in the capability manifest.
  */
 static const char *ai_agent_capability_sentence(void)
@@ -4420,11 +4420,11 @@ static char *ai_build_system(FENSTER *f, FENSTER *ctx)
  const char *caps_open =
    "XWPE AI CAPABILITIES that already exist -- do NOT propose these as new; when "
    "the user would benefit, point them to the shortcut:\n"
-   "- Edit the current file or selection: Alt-G e (applies your instruction; the "
+   "- Edit the current file or selection: Alt-A e (applies your instruction; the "
    "change previews as a diff and Ctrl-U reverts it as one undo step).\n"
-   "- Multi-file edit: Alt-G f.  ";
+   "- Multi-file edit: Alt-A f.  ";
  const char *caps_rest =
-   "  Build & fix until the compile passes: Alt-G b.\n"
+   "  Build & fix until the compile passes: Alt-A b.\n"
    "- Replies stream token by token; Esc cancels a run mid-generation.\n"
    "- Proposed edits are reviewed as a diff changeset (Alt-T / Alt-V) and are "
    "revertible; a checkpoint is taken before a non-interactive run.\n"
@@ -4433,8 +4433,8 @@ static char *ai_build_system(FENSTER *f, FENSTER *ctx)
    "file (.xwpe-ai.md or AGENTS.md) when one is folded in (all below).\n"
    "- Backend and model are user-selectable (Ollama, OpenAI-compatible, Claude) "
    "in Options > AI.\n"
-   "So when the user asks to CHANGE code, tell them to use Edit (Alt-G e) or the "
-   "Agent (Alt-G g) rather than printing code for them to retype.\n\n";
+   "So when the user asks to CHANGE code, tell them to use Edit (Alt-A e) or the "
+   "Agent (Alt-A g) rather than printing code for them to retype.\n\n";
  if (!sys) { free(ctx_text); return NULL; }
  wpe_fmt_begin_block(&t, sys, cap);
  ai_append_tool_list(&t);
@@ -5374,7 +5374,7 @@ static char *ai_compose_run(ECNT *cn, FENSTER *w)
  return text;
 }
 
-/* Alt-G: prompt for a question and start an asynchronous streaming reply. */
+/* Alt-A: prompt for a question and start an asynchronous streaming reply. */
 /* Multi-line composer: open a scratch editor window so the user writes the
  * prompt with the FULL editor (many lines, cut/paste, arrows, ...), finish with
  * @key{Esc}, and confirm Send.  Reuses the editor itself as the text area.
@@ -5535,7 +5535,7 @@ static int ai_slash_expand(const char *text, char *out, size_t n)
  * ai_chat_refresh_header - Precede the turn with a header if the setup changed.
  * @f: the window the pane belongs to.
  *
- * Options > AI closed with Ok, Alt-G y, or a provider switch since the last
+ * Options > AI closed with Ok, Alt-A y, or a provider switch since the last
  * header: the user reads the backend, model and dial this turn runs under,
  * right above their question, and the transcript above stays as it was.
  */
@@ -6408,7 +6408,7 @@ int e_ai_chat_key(FENSTER *f, int c)
 }
 
 /**
- * e_ai_chat - Alt-G: open the chat, or bring the open one to the front.
+ * e_ai_chat - Alt-A: open the chat, or bring the open one to the front.
  * @f: the window the request came from.
  *
  * The assistant must be reachable and a model set; otherwise the pane says
@@ -8620,7 +8620,7 @@ static int ai_diff_review_hunk(FENSTER *f, wpe_ai_seg *segs, int nseg,
 /* The most rows the warnings of one box take: each has three. */
 #define AI_WRITE_WARN_ROWS      6
 
-/* The Multi-file edit (Alt-G f) has one name wherever the user meets it: the
+/* The Multi-file edit (Alt-A f) has one name wherever the user meets it: the
    menu row, the prompt, every pane line and the approval box's title all say
    "Multi-file edit", so a line in the pane is read as belonging to the action
    the menu offered and not to some other "plan". */
@@ -9399,7 +9399,7 @@ struct ai_async_op {
  int      cut_turn, cut_run; /* times the turn in flight, and the run, asked again
                                after a cut reply                                */
  int      stall_retries;    /* times the run sent a held turn again with less
-                               context (Alt-G L or AIStallPolicy), at most
+                               context (Alt-A L or AIStallPolicy), at most
                                WPE_AI_STALL_RETRIES_RUN; its own count, a cut
                                retry never spends it                            */
  /* The in-run window budget (ai_budget_*): what was composed at launch is
@@ -9613,7 +9613,7 @@ static int  ai_live_apply_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_a
 /* Room for host:port in the words, and for the line that says a server is gone. */
 #define AI_LIVE_PEER_MAX 160
 #define AI_LIVE_WHY_MAX  320
-/* Room for a key as the table spells it ("Alt-G W"). */
+/* Room for a key as the table spells it ("Alt-A W"). */
 #define AI_KEY_LABEL_MAX 24
 /* Milliseconds in a second, for the wait's figures. */
 #define AI_LIVE_MS_PER_S  1000L
@@ -11506,7 +11506,7 @@ static size_t *ai_budget_exchange_sizes(const ai_async_op *op, const int *start,
  * room the ledger may take.
  *
  * Changes nothing, so a caller can ask whether a fold would free anything
- * before it commits to one (Alt-G L offers a retry only when it would).
+ * before it commits to one (Alt-A L offers a retry only when it would).
  * Return: the exchanges to fold, 0 when none can be.
  */
 static int ai_budget_plan_fold(const ai_async_op *op, size_t limit, int **start_out, int *lead_out,
@@ -11749,7 +11749,7 @@ static int ai_live_kind_can_fold(const ai_async_op *op)
  * @op: the task.
  *
  * Asks the fold's own plan (the newest exchange and the launch messages are
- * never folded), so Alt-G L is offered only when it can do something.
+ * never folded), so Alt-A L is offered only when it can do something.
  */
 static int ai_live_fold_would_shrink(const ai_async_op *op)
 {
@@ -11799,7 +11799,7 @@ static int ai_live_task_notice_stands(void)
 }
 
 /**
- * ai_live_keep_offered - Does the Alt-G menu offer Keep waiting?
+ * ai_live_keep_offered - Does the Alt-A menu offer Keep waiting?
  *
  * While a notice stands for the running task, whatever its kind, or for a
  * hosted engine's turn.
@@ -11810,7 +11810,7 @@ static int ai_live_keep_offered(void)
 }
 
 /**
- * ai_live_retry_offered - Does the Alt-G menu offer Retry with less context?
+ * ai_live_retry_offered - Does the Alt-A menu offer Retry with less context?
  *
  * While a notice stands for a task whose turn can be sent again shorter.
  */
@@ -11992,7 +11992,7 @@ static int ai_live_apply_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_ai
 #define AI_NO_NOTICE_LINE " AI: nothing is waiting for a choice"
 
 /**
- * e_ai_menu_keep_waiting - Alt-G W: keep waiting for the model.
+ * e_ai_menu_keep_waiting - Alt-A W: keep waiting for the model.
  * @f: the current window.
  *
  * The row is in the menu only while a notice stands.  Pressed, it puts the
@@ -12012,7 +12012,7 @@ static int e_ai_menu_keep_waiting(FENSTER *f)
 }
 
 /**
- * e_ai_menu_retry_shorter - Alt-G L: send the held turn again with less context.
+ * e_ai_menu_retry_shorter - Alt-A L: send the held turn again with less context.
  * @f: the current window.
  *
  * The row is in the menu only while a notice stands for a run that can be
@@ -12220,7 +12220,7 @@ static void ai_conv_after_process(ai_async_op *op, int r)
   if (op->iter >= op->max_iter && r == 0) {
    op->end_reason = AI_END_STEP_LIMIT;
    if (e_window_is_open(op->cn, op->f))
-    ai_pane(op->f, "[AI] reached the step limit - Alt-G g to continue the task",
+    ai_pane(op->f, "[AI] reached the step limit - Alt-A g to continue the task",
             AI_ROLE_MACHINERY, 0);
   }
   ai_conv_finish(op);
@@ -12309,7 +12309,7 @@ static void ai_conv_start(ai_async_op *op, const char *label)
  * ai_edit_launch - Send an Edit instruction and leave the editor live.
  * @f: the file window the change belongs to; @instr: what the user asked for.
  *
- * Split from the prompt so the same launch serves Alt-G e and a request that
+ * Split from the prompt so the same launch serves Alt-A e and a request that
  * was queued behind a running task: the user types the instruction once, and
  * it starts here either immediately or when the queue reaches it.
  */
@@ -12416,11 +12416,11 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
 
 /**
  * ai_refuse_non_file_window - Stop an editing action asked from a non-file window.
- * @f: the window Alt-G e, c or f was pressed in.
+ * @f: the window Alt-A e, c or f was pressed in.
  *
  * What the user gains: the assistant never diffs or overwrites its own pane,
  * the Messages window or a read-only viewer.  After a chat reply or a cancelled
- * task the focus rests on the pane, and the next Alt-G e used to open its
+ * task the focus rests on the pane, and the next Alt-A e used to open its
  * prompt there, diff the transcript and let "y" replace it with the file.  Now
  * nothing is sent, no prompt opens, and the pane says AI_NO_FILE_LINE; the
  * transcript is untouched.  The same question gates the three actions, through
@@ -12438,7 +12438,7 @@ static int ai_refuse_non_file_window(FENSTER *f)
 }
 
 /**
- * e_ai_edit - Change the current file by instruction (Alt-G e).
+ * e_ai_edit - Change the current file by instruction (Alt-A e).
  * @f: the file window.  Return: 0, the editor-action convention.
  *
  * Asks for the instruction first and only then looks at what is running, so a
@@ -12467,7 +12467,7 @@ static int e_ai_edit(FENSTER *f)
  return 0;
 }
 
-/* ================= inline completion at the cursor (Alt-G c) ============= */
+/* ================= inline completion at the cursor (Alt-A c) ============= */
 
 /* Payload for a completion op: the file text on each side of the cursor, kept so
    the reply can be spliced back in exactly where it was requested. */
@@ -12781,7 +12781,7 @@ static void ai_complete_fd_cb(int fd, void *data)
 }
 
 /**
- * e_ai_complete - Fill in code at the cursor (Alt-G c).
+ * e_ai_complete - Fill in code at the cursor (Alt-A c).
  * Sends the code around the cursor to the model; when the reply arrives the
  * suggestion is shown at its place in the review box, and y or Enter inserts
  * it exactly at the cursor as one undo step (Ctrl-U reverts) -- a local,
@@ -12950,7 +12950,7 @@ static int e_ai_complete(FENSTER *f)
  * @f: the window the user asked to complete in; @goal: unused, Complete takes
  * no instruction.
  *
- * What the user gains: Alt-G c pressed during another task is not lost; the
+ * What the user gains: Alt-A c pressed during another task is not lost; the
  * suggestion arrives at the cursor as soon as the running task is done.
  */
 static void ai_launch_complete(FENSTER *f, const char *goal)
@@ -13115,7 +13115,7 @@ static int e_ai_pick(FENSTER *f, const char *title, const char *const *labels,
 
 /* Choose a model for the current backend from the scrollable picker.  When
    `announce` is set the choice is echoed into the pane; the Options dialog, its
-   only caller (no Alt-G menu row lists models), passes 0 and refreshes its own
+   only caller (no Alt-A menu row lists models), passes 0 and refreshes its own
    Model button instead, so it is not disturbed. */
 /**
  * ai_listing_goes_online - Does listing this backend's models ask a server?
@@ -14333,7 +14333,7 @@ int e_ai_options(FENSTER *f)
  o->name = "AI settings";
 
  /* The box shows the EFFECTIVE state (XWPE_AI_ENABLE=1 keeps the assistant on
-    whatever the saved bit says), so it never contradicts what Alt-G does; Ok
+    whatever the saved bit says), so it never contradicts what Alt-A does; Ok
     writes the saved bit from the box. */
  e_add_sswstr(3, 2, 0, AltE, wpe_ai_enabled() ? 1 : 0, "Enable AI assistant", o);
  /* The web switch sits beside the assistant's own, on the row a user reads
@@ -14381,7 +14381,7 @@ int e_ai_options(FENSTER *f)
 
 #ifdef WPE_AI_AGENT_HOST
  /* --- Agent engine: the editor's own tool loop, or the Claude Code CLI. */
- e_add_txtstr(3, 16, "Agent (Alt-G g):", o);
+ e_add_txtstr(3, 16, "Agent (Alt-A g):", o);
  e_add_pswstr(2, 20, 16, 0, 4300, 0, "Built-in", o);
  e_add_pswstr(2, 35, 16, 1, 4301, e_ai_agent_engine, "Claude Code", o);
  contain_group = 3;                     /* after Backend, Permission and Agent */
@@ -14558,7 +14558,7 @@ static void ai_consent_remember(void)
 
 /* Shared with the AI action menu below (defined next to e_ai_menu_items):
    whether a letter is an AI menu shortcut, so the consent gate can accept a
-   habitual "Alt-G a" as both the go-ahead and the action to run. */
+   habitual "Alt-A a" as both the go-ahead and the action to run. */
 static int ai_menu_has_key(int key);
 static int ai_menu_dispatch_key(FENSTER *f, int key);
 
@@ -14575,7 +14575,7 @@ static int ai_menu_dispatch_key(FENSTER *f, int key);
  * itself is plain text, so the panel does not look like an error.  Pressing a
  * menu shortcut (a Ask, e Edit, g Agent, s Settings...) counts as the
  * go-ahead AND is reported back so the caller runs that action straight away --
- * so the very first "Alt-G a" reaches Ask instead of appearing to hang.  That
+ * so the very first "Alt-A a" reaches Ask instead of appearing to hang.  That
  * holds when the letter is pressed after the notice is shown: a letter typed
  * before it is dropped, as every key typed ahead of a question is.
  */
@@ -14591,21 +14591,21 @@ static int ai_consent_gate(FENSTER *f, int *pass_key)
  ai_pane(f, "remote backend.  It is opt-in, every edit is previewed, and one",
          AI_ROLE_MACHINERY, 1);
  ai_pane(f, "Ctrl-U reverts it.", AI_ROLE_MACHINERY, 1);
- ai_pane(f, "After enabling, Alt-G opens a menu: a Ask  e Edit  g Agent  s Settings.",
+ ai_pane(f, "After enabling, Alt-A opens a menu: a Ask  e Edit  g Agent  s Settings.",
          AI_ROLE_MACHINERY, 1);
  ai_pane_attn(f, "Enter / y = enable and continue      n / Esc = not now");
  ai_pane_ask_settle(f, &ask);
  for (;;) {
   int c = wpe_paint_ask_key(&ask);
   if (c == WPE_ESC || e_toupper(c) == 'N') {
-   ai_pane(f, "[AI] not enabled - press Alt-G again when you want it", AI_ROLE_MACHINERY, 0);
+   ai_pane(f, "[AI] not enabled - press Alt-A again when you want it", AI_ROLE_MACHINERY, 0);
    return 0;
   }
   if (e_toupper(c) == 'Y' || c == 13 || c == '\r' || c == '\n') {
    ai_consent_remember();
    return 1;
   }
-  if (ai_menu_has_key(c)) {          /* habitual Alt-G <letter>: enable + do it */
+  if (ai_menu_has_key(c)) {          /* habitual Alt-A <letter>: enable + do it */
    ai_consent_remember();
    if (pass_key) *pass_key = c;
    return 1;
@@ -14641,7 +14641,7 @@ static void ai_say_journal_replay(FENSTER *f)
  free(notes);
 }
 
-/* ======================= Alt-G prefix dispatch ========================== */
+/* ======================= Alt-A prefix dispatch ========================== */
 int e_ai_ui_key(FENSTER *f)
 {
  if (!wpe_ai_enabled()) {
@@ -14649,8 +14649,8 @@ int e_ai_ui_key(FENSTER *f)
   return 0;
  }
  ai_say_journal_replay(f);
- /* Alt-G no longer cancels a running task (that surprised users): Esc cancels
-    it, and a second action is QUEUED to run after the current one.  Alt-G just
+ /* Alt-A no longer cancels a running task (that surprised users): Esc cancels
+    it, and a second action is QUEUED to run after the current one.  Alt-A just
     opens the menu, even while a task runs. */
  /* First use: state the trust model and get an explicit go-ahead once.  If the
     user answered the notice with a menu shortcut, run that action directly. */
@@ -14661,10 +14661,10 @@ int e_ai_ui_key(FENSTER *f)
   if (pass && ai_menu_dispatch_key(f, pass))
    return 0;
  }
- /* Alt-G shows the action menu straight away -- the way Alt-F shows the File
+ /* Alt-A shows the action menu straight away -- the way Alt-F shows the File
     menu -- instead of an invisible "press another key" prefix.  The menu takes
     the item's letter as a shortcut (a=Ask e=Edit f=multi-File g=Agent b=Build
-    y=policY n=New s=Settings), so a quick Alt-G a still jumps straight to Ask;
+    y=policY n=New s=Settings), so a quick Alt-A a still jumps straight to Ask;
     pausing just leaves the menu on screen to pick from. */
  return e_ai_menu(f);
 }
@@ -14988,7 +14988,7 @@ static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg)
  * @is_run: 1 for a command or a web tool, 0 for a write.
  *
  * auto passes everything, edits passes writes but asks for commands, ask
- * passes nothing.  The dial is read live, so Alt-G y during a run changes the
+ * passes nothing.  The dial is read live, so Alt-A y during a run changes the
  * answer for the next tool.
  * Return: 1 when the tool runs unasked.
  */
@@ -15910,7 +15910,7 @@ static void ai_policy_advance(void)
  * the bar's normal and highlight colours.
  *
  * All three are shown so the user sees where the dial stands among its
- * positions and watches the highlight move as Alt-G y cycles.
+ * positions and watches the highlight move as Alt-A y cycles.
  * Return: the column after the last word.
  */
 static int ai_policy_bar_words(int col, int act, int base, int hi)
@@ -15952,7 +15952,7 @@ static void ai_policy_flash_bar(FENSTER *f)
 }
 
 /**
- * e_ai_cycle_policy - Alt-G y: turn the permission dial and confirm it on the bar.
+ * e_ai_cycle_policy - Alt-A y: turn the permission dial and confirm it on the bar.
  * @f: the window the key was pressed in.
  *
  * The new position is shown at once with what it means, and saved, so the
@@ -16851,7 +16851,7 @@ static void ai_checkpoint_say_stop(FENSTER *f, int how, const char *sentence)
  * A run that may write without asking (dial at edits or auto) is covered by a
  * checkpoint, so the review at the end can show and revert what it wrote.  The
  * launch takes it when the dial is already raised; the dial is read live at
- * each approval and Alt-G y can raise it while a turn is out, so the write path
+ * each approval and Alt-A y can raise it while a turn is out, so the write path
  * asks the same question again and takes the checkpoint before the first write
  * that follows.  Under ask every write is approved in its own box and nothing
  * is taken; a run never takes two.
@@ -19031,7 +19031,7 @@ static void ai_agent_page_done(ai_async_op *op, char *result,
  *
  * A finished run arms the chat input on the pane (the transcript stays in
  * view) so the user types the follow-up right there instead of re-opening
- * Alt-G; the workspace session carries the context forward and Esc leaves.
+ * Alt-A; the workspace session carries the context forward and Esc leaves.
  * A run that ended because the connection died offers none of this: its last
  * line stays "[AI] transport error", so the user reads a failure, never a
  * task that looks done and asks what to do next.
@@ -19230,7 +19230,7 @@ static void ai_agent_launch_stopped(ai_async_op *op)
  * system message after the identity, NULL for none; @resume: how the run is
  * started again once a model is chosen, when one has to be.
  *
- * Shared by Alt-G g (prompted) and Build & fix, so both runs open, prompt
+ * Shared by Alt-A g (prompted) and Build & fix, so both runs open, prompt
  * and checkpoint the same way.  The external CLI is held to text only: the
  * agent drives its own tool protocol and runs each tool under the dial, so
  * the CLI's own tools, which would bypass that review, are never enabled.
@@ -19265,7 +19265,7 @@ int e_ai_agent(FENSTER *f)
 {
  static char goal[AI_PROMPT_BUF];
 #ifdef WPE_AI_AGENT_HOST
- /* When the Agent engine is set to Claude Code (Options > AI), Alt-G g runs the
+ /* When the Agent engine is set to Claude Code (Options > AI), Alt-A g runs the
     hosted CLI with its own tools instead of the built-in tool loop. */
  if (e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST)
   return e_ai_host(f);
@@ -20137,7 +20137,7 @@ static char *ai_plan_request_text(FENSTER *f, const char *task, const ai_plan_da
  * ai_plan_launch - Start a multi-file study-and-propose run on `task`.
  * @f: the window it was asked from; @task: what the user wants changed.
  *
- * Split from the prompt so Alt-G f and a queued request share one launch: the
+ * Split from the prompt so Alt-A f and a queued request share one launch: the
  * task is typed once and runs either now or when the running task ends.
  */
 static void ai_plan_launch(FENSTER *f, const char *task)
@@ -20197,7 +20197,7 @@ static void ai_plan_launch(FENSTER *f, const char *task)
 }
 
 /**
- * e_ai_plan - Change several files at once (Alt-G f, "Multi-file edit").
+ * e_ai_plan - Change several files at once (Alt-A f, "Multi-file edit").
  * @f: the window it was asked from.  Return: 0, the editor-action convention.
  *
  * Asks for the task first and only then looks at what is running, so the task
@@ -20227,8 +20227,8 @@ static int e_ai_plan(FENSTER *f)
  * Runs the real `claude` agent as a persistent stream-json session and renders
  * it in the docked pane: its assistant text and tool activity stream in, and a
  * file it edits on disk is reloaded into its open window (one Ctrl-U reverts).
- * The session stays live across turns; Alt-G g feeds the next turn, Esc during
- * a turn asks the engine to stop that turn, and Alt-G g with an empty prompt
+ * The session stays live across turns; Alt-A g feeds the next turn, Esc during
+ * a turn asks the engine to stop that turn, and Alt-A g with an empty prompt
  * (or Esc there) ends the session. */
 
 static wpe_host *g_host;                /* the live session, or NULL */
@@ -20363,7 +20363,7 @@ static void host_live_write_notice(const wpe_ai_live_in *in)
  * host_live_notice_stands - Is the user being told the hosted engine is quiet?
  *
  * True from the notice until the engine speaks or the turn ends; it is what
- * puts Keep waiting in the Alt-G menu during a hosted turn.
+ * puts Keep waiting in the Alt-A menu during a hosted turn.
  */
 static int host_live_notice_stands(void)
 {
@@ -20371,7 +20371,7 @@ static int host_live_notice_stands(void)
 }
 
 /**
- * host_live_keep_waiting - Alt-G W during a hosted turn: put the notice away.
+ * host_live_keep_waiting - Alt-A W during a hosted turn: put the notice away.
  *
  * The engine is not touched and the turn goes on; the notice returns one
  * notice time later if the silence still lasts.
@@ -20616,7 +20616,7 @@ static void host_end_hung_up(void)
  *
  * The hosted engine edits files on disk with its own tools, so the checkpoint
  * is taken at session start, whatever the dial, and the whole session is
- * reviewable and revertible when it ends (Alt-G g, then Esc).  It used to be
+ * reviewable and revertible when it ends (Alt-A g, then Esc).  It used to be
  * taken silently; the pane now shows the same "[agent] checkpoint taken" line
  * the built-in loop shows, so the user knows the safety net is there before
  * the first turn goes out.  It is shown only when the checkpoint is real, so a
@@ -20690,7 +20690,7 @@ static void host_ev_notice(const char *text, void *ud)
  * The assistant text already streamed, so the result field is not repeated on
  * success.  An error is named; a turn the user interrupted with Esc says so,
  * so the shorter answer is not mistaken for the engine's own ending; a normal
- * end says how to continue.  All three name Alt-G g as the way on.
+ * end says how to continue.  All three name Alt-A g as the way on.
  */
 static void host_turn_end_notice(FENSTER *f, const char *summary, int is_error)
 {
@@ -20698,9 +20698,9 @@ static void host_turn_end_notice(FENSTER *f, const char *summary, int is_error)
  if (is_error)
   snprintf(l, sizeof l, "[agent] error: %.640s", (summary && summary[0]) ? summary : "run failed");
  else if (g_host_interrupting)
-  snprintf(l, sizeof l, "[agent] turn interrupted - Alt-G g continues, Esc there ends");
+  snprintf(l, sizeof l, "[agent] turn interrupted - Alt-A g continues, Esc there ends");
  else
-  snprintf(l, sizeof l, "[agent] turn complete - Alt-G g continues, Esc there ends");
+  snprintf(l, sizeof l, "[agent] turn complete - Alt-A g continues, Esc there ends");
  ai_pane(f, l, AI_ROLE_MACHINERY, 0);
 }
 
@@ -21223,7 +21223,7 @@ int wpe_ai_host_interrupt_pending(void)
  * The pane says "[agent] interrupting ..." at once, the request goes out on the
  * stream-json channel, and the engine gets AIToolTimeout seconds to end the
  * turn; when it does, the pane shows "turn interrupted" and the session stays
- * alive for the next Alt-G g.  A second Esc while the first is pending changes
+ * alive for the next Alt-A g.  A second Esc while the first is pending changes
  * nothing.  A write failure (the CLI's stdin gone) is left to the same bound,
  * so the user is never stuck either way.
  */
@@ -21340,15 +21340,15 @@ void wpe_ai_host_interrupt(void) { }
 #endif /* WPE_AI_AGENT_HOST */
 
 /* ======================= Bottom-bar action menu ========================= */
-/* The "Alt-G AI" entry on the editor's bottom bar (mouse-clickable) and any
- * unrecognised Alt-G letter open this popup so every AI action is discoverable
+/* The "Alt-A AI" entry on the editor's bottom bar (mouse-clickable) and any
+ * unrecognised Alt-A letter open this popup so every AI action is discoverable
  * without memorising the prefix letters -- the same role e_lsp_ui_menu plays
  * for the language server. */
 
 #define AI_MENU_TEXTW 30
 /* The widest a row may be made by a longer name; and the room one row's text takes. */
 #define AI_MENU_TEXTW_MAX 40
-/* "Alt-G X": the key text at the right of a row, and the blank before it. */
+/* "Alt-A X": the key text at the right of a row, and the blank before it. */
 #define AI_MENU_CODE_LEN 7
 
 /* Cycle the permission level (ask -> edits -> auto) from the menu.  The menu row
@@ -21452,7 +21452,7 @@ static int e_ai_menu_contain_info(FENSTER *f)
  return 0;
 }
 
-/* Fill `it` with the menu rows (name left, "Alt-G <key>" right-aligned so the
+/* Fill `it` with the menu rows (name left, "Alt-A <key>" right-aligned so the
  * keyboard shortcut lines up like the LSP menu).  The Model and Permissions rows
  * show the CURRENT value so the active setup is visible; a blank separator
  * divides the actions from the settings.  Returns the row count. */
@@ -21489,7 +21489,7 @@ static int ai_menu_style(void)
 }
 
 /**
- * ai_menu_row_key - The letter after Alt-G that runs a menu row.
+ * ai_menu_row_key - The letter after Alt-A that runs a menu row.
  * @r: a row of ai_menu_rows.
  * Return: the upper-case letter the key table binds to the row's action, 0
  * for the divider.
@@ -21561,7 +21561,7 @@ static int ai_menu_has_key(int key)
  * @key: a letter the user typed (case-insensitive), e.g. 'a' for Ask.
  * Return: 1 if a menu action matched and ran, 0 if no action uses that letter.
  *
- * Lets a habitual "Alt-G a" reach Ask directly -- including right after the
+ * Lets a habitual "Alt-A a" reach Ask directly -- including right after the
  * one-time consent notice, where the letter would otherwise be swallowed.
  */
 static int ai_menu_dispatch_key(FENSTER *f, int key)
@@ -21601,12 +21601,12 @@ static int e_ai_menu_items(OPTK *it)
    name = perm_row;
   if (ai_menu_rows[i].fkt == e_ai_menu_read_folders)
    name = grants_row;
-  snprintf(code, sizeof code, "Alt-G %c", ai_menu_row_key(&ai_menu_rows[i]));   /* 7 chars */
+  snprintf(code, sizeof code, "Alt-A %c", ai_menu_row_key(&ai_menu_rows[i]));   /* 7 chars */
   pad = textw - (int)strlen(name) - (int)strlen(code);
   if (pad < 1)
    pad = 1;
   snprintf(label[k], sizeof label[k], "%s%*s%s", name, pad, "", code);
-  hl = (int)strlen(label[k]) - 1;               /* the letter in "Alt-G X" */
+  hl = (int)strlen(label[k]) - 1;               /* the letter in "Alt-A X" */
   it[k] = WpeFillSubmenuItem(label[k], hl, (char)ai_menu_row_key(&ai_menu_rows[i]), ai_menu_rows[i].fkt);
   k++;
  }
@@ -21620,14 +21620,14 @@ static int e_ai_menu_items(OPTK *it)
  * menu's Alt letter, anything else when a row ran or the box was dismissed.
  *
  * The dropdown hangs from no menu-bar entry, and the engine is told so, which
- * keeps a second Alt-G (and Alt-A, Alt-C, ...) from running a row and leaves
+ * keeps a second Alt-A (and Alt-K, Alt-C, ...) from running a row and leaves
  * Left and Right without effect.  The AI heartbeat's repaint is suppressed
  * while the menu owns the input (a task may be running underneath): otherwise
  * it steals the caret and drops keystrokes.
  */
 static int ai_menu_run_dropdown(OPTK *items, int xa, int ya, int xe, int ye, FENSTER *f)
 {
- return WpeHandleSubmenuFromPrefix(xa, ya, xe, ye, AltG, items, f);
+ return WpeHandleSubmenuFromPrefix(xa, ya, xe, ye, AltA, items, f);
 }
 
 /**
@@ -21656,7 +21656,7 @@ int e_ai_menu(FENSTER *f)
  n = e_ai_menu_items(items);
  wpe_ai_trace("menu open n=%d", n);
  w = ai_menu_text_width() + 5;            /* box width incl. frame + margins   */
- xa = 54;                                 /* roughly under the "Alt-G AI" entry */
+ xa = 54;                                 /* roughly under the "Alt-A AI" entry */
  if (xa + w > MAXSCOL - 1)                /* keep it on screen                  */
   xa = MAXSCOL - 1 - w;
  if (xa < 1)

@@ -1107,14 +1107,14 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
   f->blst = eblst_lsp;
 #endif
 #ifdef WPE_AI
- /* AI enabled: a plain editor file shows the "Alt-G AI" bottom-bar entry so the
+ /* AI enabled: a plain editor file shows the "Alt-A AI" bottom-bar entry so the
     assistant is discoverable and mouse-clickable.  On a language-server file the
-    COMBINED bar is used instead, so BOTH the "Alt-Q ? LSP" and "Alt-G AI" hints
+    COMBINED bar is used instead, so BOTH the "Alt-Q ? LSP" and "Alt-A AI" hints
     are shown -- LSP and AI are usable at the same time and neither loses its
     on-screen hint (Alt-Q keeps working regardless).  The bar is re-selected here
     on every open AND refreshed live by e_ai_refresh_bars when the runtime toggle
-    flips in Options > AI.  Programming mode only (wpe, xwpe): under we Alt-G is
-    Go to Line and a click on the entry would open nothing, so the plain editor
+    flips in Options > AI.  Programming mode only (wpe, xwpe): under we the
+    assistant's key is not bound and a click on the entry would open nothing, so the plain editor
     keeps its classic bar. */
  if (spec->plain == E_EDIT_PLAIN && e_ai_bar_wanted()) {
 #ifdef DEBUGGER

@@ -284,8 +284,8 @@
    in e_prog_switch.  Not a keyboard key -- the Alt-Q prefix is the keyboard path. */
 #define WPE_LSP_MENU    WPE_KEY(2003)
 /* Synthetic action code: open the AI-assistant action menu.  Carried by the
-   "Alt-G AI" entry on the editor's bottom shortcut bar (mouse-clickable),
-   handled in e_prog_switch.  Not a keyboard key -- the Alt-G prefix is the
+   "Alt-A AI" entry on the editor's bottom shortcut bar (mouse-clickable),
+   handled in e_prog_switch.  Not a keyboard key -- the Alt-A prefix is the
    keyboard path. */
 #define WPE_AI_MENU     WPE_KEY(2004)
 

@@ -44,8 +44,8 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Make @tab Run make @tab @kbd{F9}, @kbd{Alt-M} @tab @kbd{Alt-M}, @kbd{Ctrl-Shift-B} @tab Alt-M
 @item Compile @tab Compile the file @tab @kbd{Alt-C}, @kbd{Alt-F9} @tab @kbd{Alt-C}, @kbd{Alt-F9} @tab
 @item Install @tab Run make install @tab @kbd{Alt-L} @tab @kbd{Alt-L} @tab
-@item Execute make @tab Run a make target @tab @kbd{Alt-A} @tab @kbd{Alt-A} @tab
-@item Assistant @tab Alt-G opens the assistant menu @tab @kbd{Alt-G} @tab @kbd{Alt-G} @tab
+@item Execute make @tab Run a make target @tab @kbd{Alt-K} @tab @kbd{Alt-K} @tab
+@item Assistant @tab Alt-A opens the assistant menu @tab @kbd{Alt-A} @tab @kbd{Alt-A} @tab
 @item Next error @tab Go to the next error @tab @kbd{Alt-T}, @kbd{Alt-F8} @tab @kbd{F8}, @kbd{Alt-T}, @kbd{Alt-F8} @tab
 @item Previous error @tab Go to the previous error @tab @kbd{Alt-V}, @kbd{Alt-F7} @tab @kbd{Shift-F8}, @kbd{Alt-V}, @kbd{Alt-F7} @tab
 @item Debugger @tab Ctrl-G starts a debugger command @tab @kbd{Ctrl-G} @tab @tab
@@ -220,25 +220,25 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Cancel @tab Leave the language-server prefix @tab @kbd{Alt-Q Esc} @tab @kbd{Alt-Q Esc} @tab
 @end multitable
 
-@subsection After Alt-G
+@subsection After Alt-A
 
 These keys work in wpe and xwpe, the programming modes, and not in we.
 
 @multitable @columnfractions .16 .26 .18 .18 .22
 @headitem Action @tab What it does @tab Borland style @tab Modern style @tab Where a terminal keeps the Modern key
-@item Ask (chat) @tab Ask the assistant @tab @kbd{Alt-G A} @tab @kbd{Alt-G A} @tab
-@item Edit current file @tab Have the assistant edit the file @tab @kbd{Alt-G E} @tab @kbd{Alt-G E} @tab
-@item Complete at cursor @tab Have the assistant complete at the cursor @tab @kbd{Alt-G C} @tab @kbd{Alt-G C} @tab
-@item Multi-file edit @tab Plan an edit over several files @tab @kbd{Alt-G F} @tab @kbd{Alt-G F} @tab
-@item Agent (tools) @tab Let the assistant use its tools @tab @kbd{Alt-G G} @tab @kbd{Alt-G G} @tab
-@item Build and fix (agent) @tab Let the assistant build and fix the errors @tab @kbd{Alt-G B} @tab @kbd{Alt-G B} @tab
-@item Permissions @tab Change what the assistant may do @tab @kbd{Alt-G Y} @tab @kbd{Alt-G Y} @tab
-@item Read folders @tab Withdraw a folder the assistant may read @tab @kbd{Alt-G R} @tab @kbd{Alt-G R} @tab
-@item Containment info @tab Show how far the assistant's commands are contained @tab @kbd{Alt-G I} @tab @kbd{Alt-G I} @tab
-@item Clear conversation @tab Start a new conversation @tab @kbd{Alt-G N} @tab @kbd{Alt-G N} @tab
-@item AI settings @tab Open the assistant's settings @tab @kbd{Alt-G S} @tab @kbd{Alt-G S} @tab
-@item Keep waiting @tab While the assistant's notice stands, wait on for the model @tab @kbd{Alt-G W} @tab @kbd{Alt-G W} @tab
-@item Retry with less context @tab While the assistant's notice stands, send the turn again folded shorter @tab @kbd{Alt-G L} @tab @kbd{Alt-G L} @tab
+@item Ask (chat) @tab Ask the assistant @tab @kbd{Alt-A A} @tab @kbd{Alt-A A} @tab
+@item Edit current file @tab Have the assistant edit the file @tab @kbd{Alt-A E} @tab @kbd{Alt-A E} @tab
+@item Complete at cursor @tab Have the assistant complete at the cursor @tab @kbd{Alt-A C} @tab @kbd{Alt-A C} @tab
+@item Multi-file edit @tab Plan an edit over several files @tab @kbd{Alt-A F} @tab @kbd{Alt-A F} @tab
+@item Agent (tools) @tab Let the assistant use its tools @tab @kbd{Alt-A G} @tab @kbd{Alt-A G} @tab
+@item Build and fix (agent) @tab Let the assistant build and fix the errors @tab @kbd{Alt-A B} @tab @kbd{Alt-A B} @tab
+@item Permissions @tab Change what the assistant may do @tab @kbd{Alt-A Y} @tab @kbd{Alt-A Y} @tab
+@item Read folders @tab Withdraw a folder the assistant may read @tab @kbd{Alt-A R} @tab @kbd{Alt-A R} @tab
+@item Containment info @tab Show how far the assistant's commands are contained @tab @kbd{Alt-A I} @tab @kbd{Alt-A I} @tab
+@item Clear conversation @tab Start a new conversation @tab @kbd{Alt-A N} @tab @kbd{Alt-A N} @tab
+@item AI settings @tab Open the assistant's settings @tab @kbd{Alt-A S} @tab @kbd{Alt-A S} @tab
+@item Keep waiting @tab While the assistant's notice stands, wait on for the model @tab @kbd{Alt-A W} @tab @kbd{Alt-A W} @tab
+@item Retry with less context @tab While the assistant's notice stands, send the turn again folded shorter @tab @kbd{Alt-A L} @tab @kbd{Alt-A L} @tab
 @end multitable
 
 @subsection Watches window

@@ -37,7 +37,7 @@ typedef enum {
  WPE_CTX_PREFIX_O,      /* the letter after Ctrl-O: editing commands */
  WPE_CTX_PREFIX_DEBUG,  /* the letter after Ctrl-G: the debugger */
  WPE_CTX_PREFIX_LSP,    /* the letter after Alt-Q: the language server */
- WPE_CTX_PREFIX_AI,     /* the letter after Alt-G: the assistant */
+ WPE_CTX_PREFIX_AI,     /* the letter after Alt-A: the assistant */
  WPE_CTX_WATCHES,       /* the Watches window's own keys */
  WPE_CTX_HELP,          /* the Help viewer's page keys */
  WPE_CTX_LIST,          /* a list window (Project, Window list): the key that closes one,
@@ -90,7 +90,7 @@ typedef enum {
  X(COMPILE, "Compile", "Compile the file") \
  X(INSTALL, "Install", "Run make install") \
  X(EXEC_MAKE, "Execute make", "Run a make target") \
- X(AI_PREFIX, "Assistant", "Alt-G opens the assistant menu") \
+ X(AI_PREFIX, "Assistant", "Alt-A opens the assistant menu") \
  X(AI_MENU, "Assistant menu", "Open the assistant menu (bottom bar)") \
  X(NEXT_ERROR, "Next error", "Go to the next error") \
  X(PREV_ERROR, "Previous error", "Go to the previous error") \
@@ -440,12 +440,27 @@ const char *wpe_binding_row_name(const WpeBinding *row, int form, char *buf, siz
  *
  * What a bar or a menu prints beside an item, so the text cannot name a key
  * the table does not bind, nor one that an earlier context binds to another
- * action in this mode: Go to Line's Alt-G is the assistant's key in the
- * programming editor, so its item shows no key there.
+ * action in this mode: an item whose key a context read earlier gives to
+ * another action shows no key.
  */
 int wpe_binding_key_text(char *buf, size_t n, WpeAction action, int style,
                          unsigned contexts, unsigned flag, int form,
                          const char *sep, int prog);
+
+/**
+ * wpe_binding_shadowed_in - Does an earlier context of @table take @row's key?
+ * @table: the rows to read, @count of them; @row: the row asked about;
+ * @style: the key style; @prog: 1 in the programming editor.
+ *
+ * The rule that keeps a menu from printing a key that does something else:
+ * the editor's own table is asked through wpe_binding_key_text, and a test
+ * asks a table of its own, so the rule stays held when the real table has no
+ * row that it applies to.
+ * Return: 1 when a row of an earlier, direct context binds the key to another
+ * action; always 0 for a letter after a prefix.
+ */
+int wpe_binding_shadowed_in(const WpeBinding *table, size_t count,
+                            const WpeBinding *row, int style, int prog);
 
 /**
  * wpe_binding_key_name - The key that names an action in a style.

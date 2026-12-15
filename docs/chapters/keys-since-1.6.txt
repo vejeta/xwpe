@@ -1,0 +1,23 @@
+# Rows of the frozen 1.6 dumps (keys-borland-1.6.txt, keys-cua-1.6.txt) that
+# changed after 1.6 in every key style, as "1.6 row ==> row now".  The frozen
+# dumps stay what 1.6 shipped; tools/keymap-texi --changes and
+# tests/check-keymap-docs.sh read this list, so a change made to all styles is
+# not listed as something the Modern style did.  A row that is not in a dump
+# is skipped.
+#
+# The assistant moved from Alt-G to Alt-A, and Execute make from Alt-A to Alt-K.
+Programming | 285 | Alt-A | Execute make ==> Programming | 292 | Alt-K | Execute make
+Programming | 289 | Alt-G | Assistant ==> Programming | 285 | Alt-A | Assistant
+After Alt-G | 65 | Alt-G A | Ask (chat) ==> After Alt-A | 65 | Alt-A A | Ask (chat)
+After Alt-G | 69 | Alt-G E | Edit current file ==> After Alt-A | 69 | Alt-A E | Edit current file
+After Alt-G | 67 | Alt-G C | Complete at cursor ==> After Alt-A | 67 | Alt-A C | Complete at cursor
+After Alt-G | 70 | Alt-G F | Multi-file edit ==> After Alt-A | 70 | Alt-A F | Multi-file edit
+After Alt-G | 71 | Alt-G G | Agent (tools) ==> After Alt-A | 71 | Alt-A G | Agent (tools)
+After Alt-G | 66 | Alt-G B | Build and fix (agent) ==> After Alt-A | 66 | Alt-A B | Build and fix (agent)
+After Alt-G | 89 | Alt-G Y | Permissions ==> After Alt-A | 89 | Alt-A Y | Permissions
+After Alt-G | 82 | Alt-G R | Read folders ==> After Alt-A | 82 | Alt-A R | Read folders
+After Alt-G | 73 | Alt-G I | Containment info ==> After Alt-A | 73 | Alt-A I | Containment info
+After Alt-G | 78 | Alt-G N | Clear conversation ==> After Alt-A | 78 | Alt-A N | Clear conversation
+After Alt-G | 83 | Alt-G S | AI settings ==> After Alt-A | 83 | Alt-A S | AI settings
+After Alt-G | 87 | Alt-G W | Keep waiting ==> After Alt-A | 87 | Alt-A W | Keep waiting
+After Alt-G | 76 | Alt-G L | Retry with less context ==> After Alt-A | 76 | Alt-A L | Retry with less context

@@ -16,7 +16,7 @@
 
 /** One entry of a bar, in the styles of @styles.  An entry bound to an action
     takes its key and the code a click sends from the key table; a fixed entry
-    (a mnemonic such as "Edit", the Alt-Q and Alt-G doors, the Help viewer's
+    (a mnemonic such as "Edit", the Alt-Q and Alt-A doors, the Help viewer's
     Backspace and Enter) carries its own highlight and click code.  The words
     and the column may differ by style. */
 typedef struct {
@@ -109,9 +109,9 @@ static const WpeBarSpec eblst_lsp_spec[] = {
 #ifdef WPE_AI
 /* Editor bottom bar shown while the AI assistant is enabled and the active
    window holds a plain file that did NOT already get the contextual LSP bar.
-   It swaps the "Search Again" hint for an "Alt-G AI" entry: the highlighted
-   "Alt-G" (n=5) shows the keyboard prefix, and a click on the entry opens the
-   AI action menu (handled as WPE_AI_MENU in e_prog_switch).  "Alt-G AI" keeps
+   It swaps the "Search Again" hint for an "Alt-A AI" entry: the highlighted
+   "Alt-A" (n=5) shows the keyboard prefix, and a click on the entry opens the
+   AI action menu (handled as WPE_AI_MENU in e_prog_switch).  "Alt-A AI" keeps
    the column of the "Search Again" slot it replaces in the plain editor bar;
    "F9 Build" sits right before it (the CUA style has no room for it). */
 static const WpeBarSpec eblst_ai_spec[] = {
@@ -120,17 +120,17 @@ static const WpeBarSpec eblst_ai_spec[] = {
  BAR2(CLOSE_WINDOW, "Close", 28, "Close", 32),
  BAR2(FIND, "Search", 37, "Find", 44),
  BAR_B(MAKE, "Build", 47),
- FIX2("Alt-G AI", 56, 57, 0, 5, WPE_AI_MENU),
+ FIX2("Alt-A AI", 56, 57, 0, 5, WPE_AI_MENU),
  BAR2(QUIT, "Quit", 66, "Quit", 67)
 };
 
 /* Combined editor bottom bar for a file that has BOTH a language server AND the
    AI assistant enabled: it must show BOTH prefixes so neither feature loses its
    discoverability -- "Alt-Q ? LSP" opens the language-server action menu (the
-   "Alt-Q ?" in red shows the keyboard prefix) and "Alt-G AI" opens the AI menu.
+   "Alt-Q ?" in red shows the keyboard prefix) and "Alt-A AI" opens the AI menu.
    To fit both in 80 columns the "Search Again" and "Search" hints are dropped
    (F4/^L still work); the server name is shown generically as "LSP" since the
-   slot is shared.  Alt-Q and Alt-G both keep working regardless -- this only
+   slot is shared.  Alt-Q and Alt-A both keep working regardless -- this only
    restores their on-screen hints.  The entry at index 4 is the one
    e_lsp_bar_label renames. */
 static const WpeBarSpec eblst_lspai_spec[] = {
@@ -138,7 +138,7 @@ static const WpeBarSpec eblst_lspai_spec[] = {
  BAR2(FILE_MANAGER, "Files", 16, "Open", 20),
  BAR2(CLOSE_WINDOW, "Close", 25, "Close", 30),
  FIX2("Alt-Q ? LSP", 34, 40, 0, 7, WPE_LSP_MENU),
- FIX2("Alt-G AI", 46, 54, 0, 5, WPE_AI_MENU),
+ FIX2("Alt-A AI", 46, 54, 0, 5, WPE_AI_MENU),
  BAR_B(MAKE, "Build", 55),
  BAR2(QUIT, "Quit", 64, "Quit", 67)
 };
