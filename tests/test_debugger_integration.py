@@ -13844,6 +13844,10 @@ SPLIT_OUTPUT_CASES = {
     # The first read ends inside a line that follows a line break: the row
     # of the first part is the editor's own to continue, not to close.
     "after-a-break": ("AAA\\nBB", "B\\nCCC\\n", ["AAA", "BBB", "CCC"]),
+    # A carriage return ends no line: the terminal's own "\r\n" can be cut
+    # between the two bytes, and a lone one (a progress line) is dropped.
+    "cr-at-edge": ("AAA\\r", "\\nBBB\\n", ["AAA", "BBB"]),
+    "lone-cr": ("AAA\\nX50%\\r", "60%\\nCCC\\n", ["AAA", "X50%60%", "CCC"]),
 }
 
 
@@ -13880,8 +13884,8 @@ def test_gdb_program_output_read_in_two_parts_keeps_its_lines_whole(
         w.key(CTRL_G, "r", delay=1.0)
         assert gate.arrived(w, 1), \
             "the program should be held at the gate:\n%s" % _screen(w)
-        assert _wait_for(w, lambda: _messages_hold(w, first.split("\\n")[-1]
-                                                   or "AAA"),
+        needle = first.replace("\\r", "").split("\\n")[-1] or "AAA"
+        assert _wait_for(w, lambda: _messages_hold(w, needle),
                          STEP_TIMEOUT_S), \
             "the editor should have read the first part:\n%s" % _screen(w)
         gate.open(1)
