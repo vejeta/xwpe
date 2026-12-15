@@ -40,6 +40,10 @@ ORIG = "int main(void){return 0;}\n"
 # that reads git on it reads before the commit exists.
 COMMIT_ENDS = "changeset commit end"
 
+# The "changeset revert ..." trace lines that do not name a file: the revert
+# box's wait lines and the summary of a revert of everything.
+REVERT_NOT_A_FILE = ("changeset revert wait ", "changeset revert all ")
+
 
 def _git_repo(tmp_path):
     def g(*a):
@@ -228,9 +232,16 @@ def _pane_lines_with(pane, needle):
 
 
 def _lying_revert_lines(txt):
-    """Trace lines that claim one file went back, with no failure on them."""
+    """Trace lines that claim one file went back, with no failure on them.
+
+    Only the per-file line "changeset revert <path>" is a claim.  The revert
+    box writes "changeset revert wait open ..." and "... wait ignored=..."
+    when the revert takes over a second, and the summary writes "changeset
+    revert all ...": none of these says a file went back."""
     return [l for l in txt.splitlines()
-            if l.startswith("changeset revert ") and "failed" not in l]
+            if l.startswith("changeset revert ")
+            and not l.startswith(REVERT_NOT_A_FILE)
+            and "failed" not in l]
 
 
 def test_ai_changeset_revert_reports_a_git_restore_the_workspace_refused(tmp_path):
