@@ -13,6 +13,8 @@
                          takes it away;
      .ai-hook-<pid>-<n>  the copy the post-edit hook works on, removed after;
      .xwpe-held.<n>      a folder the git watch set aside beside its place;
+     .xwpe-old.<pid>-<f> the safety copy a write makes of a text the checkpoint
+                         holds, removed when the write is done;
      the trace files     the targets of XWPE_AI_TRACE, XWPE_UI_TRACE,
                          XWPE_LSP_TRACE and XWPE_WL_FRAME_TRACE, by the path
                          each resolved to when the run began
@@ -51,6 +53,10 @@
    these two, so no other file spells them. */
 #define WPE_OWN_FMT_HOOK  ".ai-hook-%ld-%s"
 #define WPE_OWN_FMT_HELD  ".xwpe-held.%d"
+/* The safety copy the write owner makes of a text the checkpoint already
+   holds (pid, then the file's own name), made beside the file and taken away
+   when the write is done. */
+#define WPE_OWN_FMT_OLD   ".xwpe-old.%ld-%s"
 
 /**
  * wpe_own_begin - A new run starts: forget what the last one made.

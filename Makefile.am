@@ -630,7 +630,7 @@ test_fieldtake_CFLAGS = $(TEST_CFLAGS)
 # /tmp) and how it is made and named: the owner's rows, the editor's trace and
 # the debug folders' owner played by stand-ins.
 check_PROGRAMS += test_rundir
-test_rundir_SOURCES = tests/test_rundir.c we_rundir.c we_treedrop.c we_write.c we_seen.c we_winkind.c we_places.c we_path.c we_fmt.c
+test_rundir_SOURCES = tests/test_rundir.c we_rundir.c we_treedrop.c we_write.c we_seen.c we_winkind.c we_places.c we_path.c we_fmt.c we_runhash.c we_read.c
 test_rundir_CFLAGS = $(TEST_CFLAGS)
 
 # The walk that removes a folder of the editor's own with the folders a
@@ -704,7 +704,7 @@ test_pmsg_CFLAGS = $(TEST_CFLAGS)
 # (private, counted as made only when whole), the restore after a write
 # that fails half way (by rename, through a link, with a hard link, one that
 # fails), the size limit as an outcome and SIGXFSZ put back.
-test_write_owner_SOURCES = tests/test_write_owner.c tests/seen_rows.h tests/testdir.h we_write.c we_places.c we_path.c we_seen.c we_fmt.c we_winkind.c
+test_write_owner_SOURCES = tests/test_write_owner.c tests/seen_rows.h tests/testdir.h we_write.c we_places.c we_path.c we_seen.c we_fmt.c we_winkind.c we_runhash.c we_read.c
 test_write_owner_CFLAGS = $(TEST_CFLAGS)
 test_write_owner_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 
@@ -713,7 +713,7 @@ test_write_owner_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 # stubs: the atom (a copy is new, private, whole or absent, and one rename
 # puts it in place), the name that is not replaced, the sentence per step,
 # the wastebasket.
-test_fileop_SOURCES = tests/test_fileop.c we_fileop.c we_write.c we_path.c we_places.c we_read.c we_seen.c we_fmt.c we_winkind.c
+test_fileop_SOURCES = tests/test_fileop.c we_fileop.c we_write.c we_path.c we_places.c we_read.c we_seen.c we_fmt.c we_winkind.c we_runhash.c
 test_fileop_CFLAGS = $(TEST_CFLAGS)
 test_fileop_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 
@@ -2017,7 +2017,7 @@ test_ai_contain_face_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 # The records of an editor that ends without its end (we_journal.c): the head
 # and the owner line, the write that is whole or absent, the strict read, who
 # is still running, and the replay of each kind, on real files the test makes.
-test_journal_SOURCES = tests/test_journal.c we_journal.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c
+test_journal_SOURCES = tests/test_journal.c we_journal.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_runhash.c
 test_journal_CFLAGS = $(TEST_CFLAGS)
 test_journal_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_journal_LDADD = $(UTIL_LIBS)
