@@ -17,8 +17,8 @@ import re
 import signal
 import time
 
-from hold_rows import (CPU_BOUND, check_click_steps, cpu_fraction as _cpu_fraction,
-                       last_repeat_hold)
+from hold_rows import (CPU_BOUND, check_click_steps, check_repeat_pace,
+                       cpu_fraction as _cpu_fraction, last_repeat_hold)
 from wpe_driver import WpeSession, wait_until
 
 LINES = 120
@@ -182,19 +182,19 @@ def test_the_repeat_pace_does_not_follow_the_pointer_reports(tmp_path):
     first after the delay, then one per repeat.  A hold that stepped for
     every report would go down a hundred."""
     other_cell = (DOWN_ARROW[0], DOWN_ARROW[1] - 1)
-    with WpeSession(str(tmp_path), BIG_SEED) as w:
-        start = time.monotonic()
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), BIG_SEED, env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         _press(w, DOWN_ARROW)
         for i in range(MOTION_REPORTS):
             cell = DOWN_ARROW if i % 2 == 0 else other_cell
             w.key(_sgr(32, cell[0], cell[1]), delay=0)
         w.key(_sgr(32, DOWN_ARROW[0], DOWN_ARROW[1]), delay=HOLD_S)
-        held = time.monotonic() - start
         _release(w, DOWN_ARROW)
-        repeats = _position(w)[0] - 2        # the click's own step is the first line
-        expected = (held - REPEAT_DELAY_S) / REPEAT_PACE_S
-        assert expected * PACE_LOW <= repeats <= expected * PACE_HIGH + PACE_SLACK, \
-            "%d repeats in %.1f s, the pace is %.0f" % (repeats, held, expected)
+        moved = _position(w)[0] - 1          # the click's own step is the first line
+        assert wait_until(w, lambda: last_repeat_hold(_trace_text(trace)) is not None,
+                          5, what="the editor to trace the hold")
+        check_repeat_pace(_trace_text(trace), REPEAT_DELAY_S * 1000,
+                          REPEAT_PACE_S * 1000, moved, PACE_LOW, PACE_HIGH, PACE_SLACK)
 
 
 # @scenario SC-hold-repeat-05

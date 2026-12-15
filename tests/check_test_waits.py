@@ -50,6 +50,18 @@ trace format of the product ("changeset commit" starts "... verify same",
 the result of the action on the first of those lines.  It waits for the last
 line of the action instead.
 
+Rule WQ: a row does not derive a count or a lower bound from its own clock
+against a limit, delay, pace or grace of the product.  In a function, a name
+bound to a span of the row's clock (`held = time.monotonic() - began`) may not
+feed an expected count (`expected = (held - REPEAT_DELAY_S) / REPEAT_PACE_S`),
+and an assert may not hold such a span from below against an UPPER_CASE
+constant that names a limit (`elapsed >= TOOL_TIMEOUT_S + CHILD_GRACE_S`).  A
+host that starts the editor or its command late stretches the span but not the
+product's own limit, so the row fails on the host and not on the product.  The
+row reads the editor's trace (tests/hold_rows.py check_repeat_pace) or the limit
+it handed the editor (gui_owner.product_option_seconds).  A ceiling is not a
+site.  Sites that are left are counted in the allow file.
+
 Rule WP: the C side has one reader of the scale in the product and one in
 the tests.  we_dap_sync.c stretches a wait for an adapter's answer and
 tests/test_watchdog.h every bound a C test arms; each is its owner's.  The
@@ -167,6 +179,11 @@ RULE_WAIT_TURN = "WT"
 RULE_WAIT_VALUE = "WU"
 RULE_WAIT_NEEDLE = "WN"
 RULE_LOOP_WAIT = "WL"
+# Rule WQ: a count or a bound derived from a span of the row's own clock
+# against a limit or delay of the product (see _derived_from_the_clock_sites).
+RULE_DERIVED = "WQ"
+# The words of a product's limit or delay in an UPPER_CASE constant of a row.
+PRODUCT_BOUND_NAME = re.compile(r"TIMEOUT|LIMIT|GRACE|DELAY|DEADLINE|PACE|BOUND")
 # A stretched time handed to a method that some classes of the tree stretch and
 # some do not, with a receiver the file does not name (see rule WH).
 RULE_AMBIGUOUS = "WH"
@@ -177,7 +194,7 @@ RULE_LOOP_KEEP = "WLK"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
          RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS,
          RULE_WAIT_TURN, RULE_WAIT_VALUE, RULE_WAIT_NEEDLE, RULE_LOOP_WAIT,
-         RULE_AMBIGUOUS, RULE_LOOP_KEEP)
+         RULE_AMBIGUOUS, RULE_LOOP_KEEP, RULE_DERIVED)
 # The owner waits that return a false value when their time runs out, instead
 # of raising (rule WU).  The self-test fails unless this tuple is what the two
 # owners' source does.
@@ -503,6 +520,27 @@ CANARIES = {
                             'name = f"XWPE_{kind}_TIMEOUT"\n', RULE_DURATION),
     "duration_concat.py": ('kind = "AI"\n'
                            'name = "XWPE_" + kind + "_MS"\n', RULE_DURATION),
+    # Rule WQ: a count or a lower bound derived from the row's own clock
+    # against the product's pace, limit or grace.
+    "derived_expected.py": ('import time\n'
+                            'def row():\n'
+                            '    began = time.monotonic()\n'
+                            '    held = time.monotonic() - began\n'
+                            '    expected = (held - REPEAT_DELAY_S) / REPEAT_PACE_S\n', RULE_DERIVED),
+    "derived_lower_bound.py": ('import time\n'
+                               'def row():\n'
+                               '    t0 = time.time()\n'
+                               '    elapsed = time.time() - t0\n'
+                               '    assert elapsed >= TOOL_TIMEOUT_S + CHILD_GRACE_S - 0.5\n',
+                               RULE_DERIVED),
+    "derived_bound_on_the_left.py": ('import time\n'
+                                     'def row():\n'
+                                     '    t0 = time.time()\n'
+                                     '    spent = time.time() - t0\n'
+                                     '    assert KILL_BOUND_S <= spent\n', RULE_DERIVED),
+    "clean_editor_span.py": ('def row(trace):\n'
+                             '    held_ms = release - press\n'
+                             '    expected = (held_ms - DELAY_MS) / PACE_MS\n', None),
     "program_percent.py": ('PROG = "while True:\\n    time.sleep(%d)\\n" % 2\n', RULE_PROGRAM),
     "program_fstring.py": ('n = 2\n'
                            'PROG = f"  Thread.sleep({n});"\n', RULE_PROGRAM),
@@ -613,6 +651,7 @@ CANARIES = {
                      'o = product_option_line("AIToolTimeout", 2)\n'
                      'n = product_env("XWPE_AI_STALL_NOTICE", 2)\n'
                      'l = product_option_line("AIStallNotice", 2)\n'
+                     's = product_option_seconds("AIToolTimeout", 2)\n'
                      '"""a docstring that says time.sleep(1) and XWPE_AI_TIMEOUT"""\n',
                      None),
     "clean.py": ('"""XWPE_TEST_WAIT_SCALE and _wait_screen in a docstring."""\n'
@@ -1764,11 +1803,12 @@ def _duration_names():
 
 def _is_duration_api_argument(node, parents):
     """True when @node is the first argument of product_duration,
-    product_env or product_option_line."""
+    product_env, product_option_line or product_option_seconds."""
     parent = parents.get(id(node))
     return (isinstance(parent, ast.Call) and parent.args and parent.args[0] is node
             and _called_name(parent) in ("product_duration", "product_env",
                                          "product_option_line",
+                                         "product_option_seconds",
                                          "product_option_malformed"))
 
 
@@ -3967,6 +4007,91 @@ def _parse_facts(source, rel, name):
     return _Facts(rel, ast.parse(source, filename=name))
 
 
+def _mentions_a_name_of(node, wanted):
+    """True when @node holds a Name whose id is in @wanted."""
+    return any(isinstance(sub, ast.Name) and sub.id in wanted
+               for sub in ast.walk(node))
+
+
+def _is_product_bound_name(node):
+    """True for an UPPER_CASE name that spells a limit or a delay of the
+    product (`TOOL_TIMEOUT_S`, `CHILD_GRACE_S`, `REPEAT_DELAY_S`)."""
+    return (isinstance(node, ast.Name) and node.id.isupper()
+            and PRODUCT_BOUND_NAME.search(node.id) is not None)
+
+
+def _clock_derived_names(func, modules, names, selects):
+    """The names @func binds to a time span of the row's own clock
+    (`held = time.monotonic() - began`), and to arithmetic on one."""
+    spans = set()
+    assigns = [node for node in _own_nodes(func)
+               if isinstance(node, ast.Assign) and len(node.targets) == 1
+               and isinstance(node.targets[0], ast.Name)
+               and isinstance(node.value, ast.BinOp)]
+    grew = True
+    while grew:
+        grew = False
+        for node in assigns:
+            target = node.targets[0].id
+            if target in spans:
+                continue
+            reads_clock = any(_is_clock_reference(sub, modules, names, selects)
+                              for sub in ast.walk(node.value))
+            if reads_clock or _mentions_a_name_of(node.value, spans):
+                spans.add(target)
+                grew = True
+    return spans
+
+
+def _bounds_a_product_limit_by_the_clock(node, spans):
+    """True for an assert comparison that holds a span of the row's clock from
+    below against a limit or delay of the product (`elapsed >= TOOL_TIMEOUT_S
+    + CHILD_GRACE_S`, `KILL_BOUND_S <= elapsed`).  A ceiling is not one: the
+    row's own wait ends it, stretched by the owner."""
+    if not isinstance(node, ast.Compare) or len(node.ops) != 1:
+        return False
+    if isinstance(node.ops[0], (ast.Gt, ast.GtE)):
+        greater, lesser = node.left, node.comparators[0]
+    elif isinstance(node.ops[0], (ast.Lt, ast.LtE)):
+        greater, lesser = node.comparators[0], node.left
+    else:
+        return False
+    return (_mentions_a_name_of(greater, spans)
+            and any(_is_product_bound_name(sub) for sub in ast.walk(lesser)))
+
+
+def _expected_from_the_clock(node, spans):
+    """True for an assignment that computes a count or a duration of the
+    product's pace from a span of the row's clock (`expected = (held - DELAY)
+    / PACE`): the editor's own trace says how long the hold was."""
+    if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.BinOp)):
+        return False
+    scaled_span = any(isinstance(sub, ast.BinOp) and isinstance(sub.op, (ast.Div, ast.Mult))
+                      for sub in ast.walk(node.value))
+    return scaled_span and _mentions_a_name_of(node.value, spans)
+
+
+def _derived_from_the_clock_sites(tree, modules, names, selects):
+    """The lines of rule WQ in @tree: in each function, an expected count
+    computed from a span of the row's own clock, and an assert that holds such
+    a span from below against a limit or delay of the product."""
+    lines = []
+    for func in ast.walk(tree):
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        spans = _clock_derived_names(func, modules, names, selects)
+        if not spans:
+            continue
+        for node in _own_nodes(func):
+            if _expected_from_the_clock(node, spans):
+                lines.append(node.lineno)
+            if isinstance(node, ast.Assert) and any(
+                    _bounds_a_product_limit_by_the_clock(sub, spans)
+                    for sub in ast.walk(node.test)):
+                lines.append(node.lineno)
+    return lines
+
+
 def _extra_offences(tree, rel, found, durations, helpers=((), {})):
     """Rules WS, WD, WE and WF over @tree, added to @found.  @helpers is
     what the file calls as delay helpers (_helper_names)."""
@@ -3977,6 +4102,9 @@ def _extra_offences(tree, rel, found, durations, helpers=((), {})):
     parents = {id(child): parent for parent in ast.walk(tree)
                for child in ast.iter_child_nodes(parent)}
     owns_clock = rel in CLOCK_OWNERS
+    if not owns_clock:
+        found[RULE_DERIVED].extend(
+            _derived_from_the_clock_sites(tree, modules, names, selects))
     for node in ast.walk(tree):
         line = getattr(node, "lineno", None)
         if line is None:
@@ -4186,7 +4314,7 @@ def report(found):
 # in the allow file and the count may only fall.
 SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM,
                RULE_WAIT_READS, RULE_BOX_KEYS, RULE_WAIT_TURN, RULE_WAIT_VALUE,
-               RULE_LOOP_WAIT)
+               RULE_LOOP_WAIT, RULE_DERIVED)
 
 
 def read_allow(root):
