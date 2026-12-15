@@ -248,6 +248,8 @@ typedef struct {
    ranges the open network blackholes (names then do not resolve in a
    command); "" when a name server is reachable or none is configured. */
 int wpe_contain_dns_blocked(char *server, size_t n);
+/* The same for a resolver file and machine facts the caller names (NULL facts: read the machine); the test seam. */
+int wpe_contain_dns_blocked_in(const char *resolv, const WpeNetFacts *facts, char *server, size_t n);
 /* What the watch after a command set aside since the last call, as lines
    (malloc'd; NULL when nothing), and the look at commands that ended without
    being reported (let go, time limit, the editor leaving). */

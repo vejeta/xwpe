@@ -33,7 +33,8 @@ typedef struct {
 typedef struct {
  WpeNetList addrs;                   /* every address of every interface, as a prefix of its whole length */
  WpeNetList nets;                    /* the same addresses with their masks: the network each one sits on */
- WpeNetList routes;                  /* every route of the main table that is not the default one */
+ WpeNetList routes;                  /* every route of every table but the local one that is not a default route and
+                                        does not go through its table's default gateway */
 } WpeNetFacts;
 
 /** wpe_net_list_add - Append a copy of @p.  Return: 0, or -1 out of memory. */
@@ -51,10 +52,54 @@ void wpe_net_facts_free(WpeNetFacts *f);
  * machine has now, not from a list that went out of date.  A machine whose
  * routes cannot be read is an error and never a shorter list, so a network
  * that was not listed is never taken for one that is not there.
- * Return: 0, or -1 with errno ENOMEM (out of memory) or EIO (the system
- * would not say).
+ * Return: 0, or -1 with errno ENOMEM (out of memory), E2BIG (more routes
+ * than any table could list) or EIO (the system would not say).
  */
 int wpe_net_facts_read(WpeNetFacts *f, int with_ipv6);
+
+/* ---- the routing table's dump, with its seams ---------------------------------
+   The editor reads the routes of every table but the local one in one netlink dump
+   (RTM_GETROUTE), keeps each one that is not a default route, and leaves out a route
+   that goes through the same gateway and interface as the default route of its table
+   (it leads where the internet leads).  The parts below are public so a test can feed
+   them messages no kernel would send. */
+#define WPE_NET_DUMP_MEMORY (-1)     /* out of memory */
+#define WPE_NET_DUMP_BAD    (-2)     /* a message that is malformed, an error answer, or no answer */
+#define WPE_NET_DUMP_BIG    (-3)     /* more routes than a dump may hold */
+
+typedef struct WpeNetDump WpeNetDump;
+
+/** wpe_net_dump_new - A dump with no route in it; NULL out of memory. */
+WpeNetDump *wpe_net_dump_new(void);
+void wpe_net_dump_free(WpeNetDump *d);
+
+/**
+ * wpe_net_dump_feed - Take the routes out of one datagram of a dump.
+ * @d: the dump; @buf, @len: what was received (every byte of it is bounds-checked: a message
+ * shorter than its own header, a length that lies and a last message cut in two are errors);
+ * @family: AF_INET or AF_INET6; @done: set when the dump's last message was in the datagram;
+ * @changed: set when the kernel says the table changed while it was read.
+ * Return: 0, or a WPE_NET_DUMP_* failure.
+ */
+int wpe_net_dump_feed(WpeNetDump *d, const void *buf, int len, int family, int *done, int *changed);
+
+/** wpe_net_dump_take - Append the routes of @d that lead beside the machine (not through a default gateway). */
+int wpe_net_dump_take(const WpeNetDump *d, WpeNetList *routes);
+
+/** How a dump is sent and received: the socket in the editor, canned answers in a test. */
+typedef struct {
+ int (*send)(void *ctx, int family);          /* 0, or -1 */
+ long (*recv)(void *ctx, void *buf, size_t n);/* the bytes of one datagram, or -1 (a datagram longer than @n is -1) */
+ void *ctx;
+} WpeNetDumpIo;
+
+/**
+ * wpe_net_dump_family - Read every route of @family into @routes, asking again when the table changed.
+ * A dump that changed three times, an error answer and a malformed message are errors, never an
+ * empty or a shorter list.
+ * Return: 0, or -1 with errno ENOMEM, E2BIG or EIO.
+ */
+int wpe_net_dump_family(WpeNetList *routes, int family, const WpeNetDumpIo *io);
 
 /**
  * wpe_net_prefix_parse - Read "a.b.c.d/n" or "x::y/n" into @p (host bits cleared).

@@ -2099,11 +2099,25 @@ static int contain_in_link_range(const WpeNetPrefix *p)
  return wpe_net_prefix_overlaps(&link, p);
 }
 
+/** contain_table_drop_covered - Remove the prefixes @wide already refuses, keeping the order of the rest. */
+static void contain_table_drop_covered(ContainTable *t, const WpeNetPrefix *wide)
+{
+ size_t i, kept = 0;
+
+ for (i = 0; i < t->n; i++)
+  if (!wpe_net_prefix_covers(wide, &t->v[i].prefix))
+   t->v[kept++] = t->v[i];
+ t->n = kept;
+}
+
 /**
  * contain_table_add - Put one prefix in the table, once.
  * @t: the table; @p: the prefix; @cls: CONTAIN_REFUSED_*.
  *
- * A prefix already there is left as it was (the first word that named it stays).
+ * A prefix that a wider one already in the table refuses (a container network inside 172.16/12,
+ * a link-local /128 inside fe80::/10, the same prefix twice) takes no slot and no script line, so
+ * a machine with hundreds of such networks still starts.  A prefix that is wider than some already
+ * there takes their places.
  * Return: CONTAIN_TABLE_OK, CONTAIN_TABLE_LINK for a prefix inside the sandbox's own link,
  * CONTAIN_TABLE_FULL when there is no room for one more.
  */
@@ -2114,9 +2128,9 @@ static int contain_table_add(ContainTable *t, const WpeNetPrefix *p, int cls)
  if (contain_in_link_range(p))
   return CONTAIN_TABLE_LINK;
  for (i = 0; i < t->n; i++)
-  if (t->v[i].prefix.family == p->family && t->v[i].prefix.plen == p->plen &&
-      wpe_net_prefix_covers(&t->v[i].prefix, p))
+  if (wpe_net_prefix_covers(&t->v[i].prefix, p))
    return CONTAIN_TABLE_OK;
+ contain_table_drop_covered(t, p);
  if (t->n >= CONTAIN_TABLE_MAX)
   return CONTAIN_TABLE_FULL;
  t->v[t->n].prefix = *p;
@@ -2213,20 +2227,22 @@ static int contain_table_add_nat64(ContainTable *t)
 {
  unsigned char base[WPE_NET_ADDR_BYTES];
  WpeNetPrefix twin;
- size_t i, seen = t->n;
+ ContainRefused v4[CONTAIN_TABLE_MAX];     /* the IPv4 entries as they were: adding a twin may move the table's */
+ size_t i, count = 0;
  int rc;
 
  if (inet_pton(AF_INET6, contain_nat64_prefix, base) != 1)
   return CONTAIN_TABLE_UNREAD;
- for (i = 0; i < seen; i++) {
-  if (t->v[i].prefix.family != AF_INET)
-   continue;
+ for (i = 0; i < t->n; i++)
+  if (t->v[i].prefix.family == AF_INET)
+   v4[count++] = t->v[i];
+ for (i = 0; i < count; i++) {
   memset(&twin, 0, sizeof twin);
   twin.family = AF_INET6;
   memcpy(twin.addr, base, sizeof base);
-  memcpy(twin.addr + CONTAIN_NAT64_V4_AT, t->v[i].prefix.addr, sizeof(struct in_addr));
-  twin.plen = CONTAIN_NAT64_BASE_BITS + t->v[i].prefix.plen;
-  rc = contain_table_add(t, &twin, t->v[i].cls);
+  memcpy(twin.addr + CONTAIN_NAT64_V4_AT, v4[i].prefix.addr, sizeof(struct in_addr));
+  twin.plen = CONTAIN_NAT64_BASE_BITS + v4[i].prefix.plen;
+  rc = contain_table_add(t, &twin, v4[i].cls);
   if (rc != CONTAIN_TABLE_OK)
    return rc;
  }
@@ -2246,10 +2262,10 @@ static int contain_table_add_nat64(ContainTable *t)
  */
 static int contain_refused_table(ContainTable *t, const WpeNetFacts *f, int with_ipv6)
 {
- int rc = contain_table_add_machine(t, f, with_ipv6);
+ int rc = contain_table_add_fixed(t, with_ipv6);
 
  if (rc == CONTAIN_TABLE_OK)
-  rc = contain_table_add_fixed(t, with_ipv6);
+  rc = contain_table_add_machine(t, f, with_ipv6);
  if (rc == CONTAIN_TABLE_OK && with_ipv6)
   rc = contain_table_add_nat64(t);
  return rc;
@@ -2262,20 +2278,23 @@ static int contain_refused_table(ContainTable *t, const WpeNetFacts *f, int with
  * What the user gets: a program that connects to a refused address is told "Permission denied" at
  * once, the kernel's answer at the route lookup, with no wait and nothing sent.  A line that cannot
  * be applied ends the start (`|| exit 1`), so a network is never left half refused.
+ * Return: CONTAIN_TABLE_OK, or CONTAIN_TABLE_UNREAD for a prefix that cannot be written (a prefix is
+ * never left out of the script in silence).
  */
-static void contain_script_add_refused(WpeFmtText *text, const ContainTable *t)
+static int contain_script_add_refused(WpeFmtText *text, const ContainTable *t)
 {
  char prefix[CONTAIN_PREFIX_TEXT];
  size_t i;
 
  for (i = 0; i < t->n; i++) {
   if (wpe_net_prefix_text(&t->v[i].prefix, prefix, sizeof prefix) != 0)
-   continue;
+   return CONTAIN_TABLE_UNREAD;
   if (t->v[i].prefix.family == AF_INET6)
    wpe_fmt_add(text, " \"$IP\" -6 route replace prohibit %s || exit 1;", prefix);
   else
    wpe_fmt_add(text, " \"$IP\" route replace prohibit %s || exit 1;", prefix);
  }
+ return CONTAIN_TABLE_OK;
 }
 
 /**
@@ -2292,10 +2311,15 @@ static int contain_route_script(const WpeContainView *v, const ContainTable *t, 
 {
  WpeFmtText text;
  size_t len = 0;
+ int rc;
 
  wpe_fmt_begin_heap(&text);
  wpe_fmt_add(&text, "IP='%s';", v->ip ? v->ip : CONTAIN_IP_NAME);
- contain_script_add_refused(&text, t);
+ rc = contain_script_add_refused(&text, t);
+ if (rc != CONTAIN_TABLE_OK) {
+  free(wpe_fmt_end_heap(&text, &len));
+  return rc;
+ }
  if (v->net == WPE_CONTAIN_NET_ENDPOINT) {
   wpe_fmt_add(&text, " \"$IP\" route replace prohibit %s || exit 1;", CONTAIN_ROUTE_DEFAULT);
   if (v->net_ipv6)
@@ -2311,6 +2335,16 @@ static int contain_route_script(const WpeContainView *v, const ContainTable *t, 
   return CONTAIN_TABLE_FULL;
  }
  return CONTAIN_TABLE_OK;
+}
+
+/** contain_facts_failure - The table failure for the errno wpe_net_facts_read left. */
+static int contain_facts_failure(int err)
+{
+ if (err == ENOMEM)
+  return CONTAIN_TABLE_MEMORY;
+ if (err == E2BIG)
+  return CONTAIN_TABLE_FULL;
+ return CONTAIN_TABLE_UNREAD;
 }
 
 /**
@@ -2330,7 +2364,7 @@ static int contain_make_script(const WpeContainView *v, char **script)
  memset(&own, 0, sizeof own);
  if (!facts) {
   if (wpe_net_facts_read(&own, v->net_ipv6) != 0)
-   return errno == ENOMEM ? CONTAIN_TABLE_MEMORY : CONTAIN_TABLE_UNREAD;
+   return contain_facts_failure(errno);
   facts = &own;
  }
  rc = contain_table_begin(&table);
@@ -5728,42 +5762,77 @@ static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSyst
 #define CONTAIN_RESOLV_KEY  "nameserver"
 
 /**
- * contain_in_refused_range - Is the IPv4 address @text inside a range the open network refuses whatever the machine is?
- * Read from the fixed table the routes are made from, so the two cannot differ.
+ * contain_table_refuses - Does the table refuse the IPv4 address @text?
+ * @t: the table (IPv4 prefixes are what is asked); @text: "a.b.c.d".
  */
-static int contain_in_refused_range(const char *text)
+static int contain_table_refuses(const ContainTable *t, const char *text)
 {
- WpeNetPrefix range, host;
+ WpeNetPrefix host;
  char whole[CONTAIN_PREFIX_TEXT];
  size_t i;
 
  if (WPE_FMT_WHOLE(whole, "%s/32", text) != WPE_FMT_OK || wpe_net_prefix_parse(&host, whole) != 0 ||
      host.family != AF_INET)
   return 0;
- for (i = 0; contain_refused_v4[i]; i++)
-  if (wpe_net_prefix_parse(&range, contain_refused_v4[i]) == 0 && wpe_net_prefix_covers(&range, &host))
+ for (i = 0; i < t->n; i++)
+  if (wpe_net_prefix_covers(&t->v[i].prefix, &host))
    return 1;
  return 0;
 }
 
 /**
- * wpe_contain_dns_blocked - Would a lookup fail inside a command on the open network?
- * @server, @n: receive the first name server when so.
+ * contain_dns_table - The table the name servers are judged by: the one the open network is made from.
+ * @t: receives it (free it with contain_table_free); @facts: what the machine is, or NULL to read it now.
  *
- * Names resolve only when some name server of the system lies outside the
- * refused ranges.  systemd-resolved (127.0.0.53), a router on the LAN and
- * a Tailscale resolver (100.100.100.100) are all inside them.  A name server
- * that is not IPv4 is not counted (the sandbox has only IPv4).
- * Return: 1 when every IPv4 name server is blocked (and there is one).
+ * Judged by the same table as the routes, so a name server on the machine's own public network or
+ * behind a VPN route counts as refused.  A machine whose facts cannot be read, or whose table does not
+ * fit, is judged by the fixed ranges alone: the sentence this serves explains a failure, it does not
+ * decide a start.
+ * Return: 0, or -1 out of memory.
  */
-int wpe_contain_dns_blocked(char *server, size_t n)
+static int contain_dns_table(ContainTable *t, const WpeNetFacts *facts)
 {
- FILE *fp = fopen(CONTAIN_RESOLV_FILE, "r");
+ WpeNetFacts own, none;
+ int rc;
+
+ memset(&own, 0, sizeof own);
+ memset(&none, 0, sizeof none);
+ if (!facts && wpe_net_facts_read(&own, 0) == 0)
+  facts = &own;
+ if (!facts)
+  facts = &none;
+ if (contain_table_begin(t) != CONTAIN_TABLE_OK) {
+  wpe_net_facts_free(&own);
+  return -1;
+ }
+ rc = contain_refused_table(t, facts, 0);
+ if (rc != CONTAIN_TABLE_OK) {
+  t->n = 0;
+  rc = contain_refused_table(t, &none, 0);
+ }
+ wpe_net_facts_free(&own);
+ return rc == CONTAIN_TABLE_OK ? 0 : -1;
+}
+
+/**
+ * wpe_contain_dns_blocked_in - wpe_contain_dns_blocked for a resolver file and facts the caller names
+ * (a test's own, so no machine is read).
+ * @resolv: the file of "nameserver" lines; @facts: what the machine is, or NULL to read it now;
+ * @server, @n: receive the first name server when blocked.
+ */
+int wpe_contain_dns_blocked_in(const char *resolv, const WpeNetFacts *facts, char *server, size_t n)
+{
+ FILE *fp = fopen(resolv, "r");
  char line[256], first[64] = "";
  int total = 0, blocked = 0;
+ ContainTable table;
 
  if (!fp)
   return 0;
+ if (contain_dns_table(&table, facts) != 0) {
+  fclose(fp);
+  return 0;
+ }
  while (fgets(line, sizeof line, fp)) {
   char key[32], addr[64];
 
@@ -5772,18 +5841,35 @@ int wpe_contain_dns_blocked(char *server, size_t n)
   if (strchr(addr, ':'))
    continue;
   total++;
-  if (contain_in_refused_range(addr)) {
+  if (contain_table_refuses(&table, addr)) {
    blocked++;
    if (!first[0])
     contain_path_set(first, sizeof first, addr);
   }
  }
  fclose(fp);
+ contain_table_free(&table);
  if (total == 0 || blocked != total)
   return 0;
  if (server && n)
   contain_path_set(server, n, first);
  return 1;
+}
+
+/**
+ * wpe_contain_dns_blocked - Would a lookup fail inside a command on the open network?
+ * @server, @n: receive the first name server when so.
+ *
+ * Names resolve only when some name server of the system lies outside what the open network
+ * refuses: the fixed ranges, this machine's own addresses and networks and every route it has.
+ * systemd-resolved (127.0.0.53), a router on the LAN, a resolver behind a VPN route and a
+ * Tailscale resolver (100.100.100.100) are all inside it.  A name server that is not IPv4 is not
+ * counted (the sandbox has only IPv4).
+ * Return: 1 when every IPv4 name server is blocked (and there is one).
+ */
+int wpe_contain_dns_blocked(char *server, size_t n)
+{
+ return wpe_contain_dns_blocked_in(CONTAIN_RESOLV_FILE, NULL, server, n);
 }
 
 /** ContainGitFacts - What one scan of the workspace says about git work there. */

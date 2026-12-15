@@ -23,7 +23,7 @@ we_contain.c|r22c:contain_additive_dir|1|keep|lists a folder of the workspace on
 we_contain.c|r22a:contain_sysctl_text|1|keep|a fixed system file under /proc/sys, read to name the setting that refused a namespace
 we_contain.c|r22c:contain_mask_probe_make|1|keep|lists the user's home for ~/.claude* names to find what the masks hide; opens no file
 we_gitscan.c|r22a:gs_first_line|1|keep|a `.git` or `commondir` file of a workspace, read only after lstat says it is a regular file (a pipe or device is never opened), one short line
-we_contain.c|r22a:wpe_contain_dns_blocked|1|keep|the system's resolver file, a fixed file under /etc, read line by line to name the name servers
+we_contain.c|r22a:wpe_contain_dns_blocked_in|1|keep|the system's resolver file, a fixed file under /etc (a test names its own), read line by line to name the name servers
 we_gitwatch.c|r22b:gw_copy_out|1|keep|a file of git's data being moved aside, opened without following a link and not blocking, bounded
 we_gitwatch.c|r22b:gw_slurp|1|keep|a file of git's data copied for the compare, opened without following a link and not blocking, bounded to 8 MiB
 we_gitwatch.c|r22c:gw_names|1|keep|lists a git folder or a workspace folder for names and kinds; opens no file by them

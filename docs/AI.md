@@ -914,13 +914,20 @@ project that leads out counts as outside) and judges where a path really lands:
   The network is off: a network namespace of its own with only a loopback. With
   the web switch on it is the open network through `pasta` (and `ip`, from
   iproute2): IPv4, with this machine's own addresses, the networks they sit
-  on (whatever their addresses are), every other route of its routing table
-  (a VPN's, a container bridge's) and the private, link-local, shared
+  on (whatever their addresses are), every route to a network in any of its
+  routing tables except the local one (a VPN's, a container bridge's,
+  Tailscale's table) and the private, link-local, shared
   (100.64/10), benchmarking and loopback ranges refused: a connection there
   fails at once with "Permission denied", so a service on your machine or
   your LAN is not reachable. A machine with more than 256 such addresses and
   networks gets no sandboxed start and a sentence that says why; the list is
-  never shortened to fit. Without `pasta`
+  never shortened to fit. Default routes are not read as networks, and a
+  route that goes through the same gateway and interface as the default route
+  of its table (a VPN's list of hosts kept outside the tunnel) leads where the
+  internet leads, so it is not refused. Two limits: when a VPN sends all
+  traffic through the tunnel the internet is the tunnel, and nothing tells it
+  from your network; and a VPN that comes up after a long-lived engine started
+  is not in that engine's list until its next start. Without `pasta`
   the network stays off. The open network is on for every command for as long
   as the web switch is on, not only for the command that needed it. Names
   resolve inside a command only when the system's name server is outside the
