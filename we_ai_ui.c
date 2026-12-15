@@ -18003,6 +18003,7 @@ static enum ai_tool_step ai_tool_command_refused(char **text)
 {
  int why = wpe_ai_capture_start_errno();
  char *notes = wpe_contain_notes_take();       /* the layer's own reason: said now, as no end will carry it */
+ char refusal[WPE_CONTAIN_NOTE_MAX];
 
  if (notes) {
   ai_say_watch_notes(g_ai_page.op, notes);
@@ -18010,6 +18011,10 @@ static enum ai_tool_step ai_tool_command_refused(char **text)
  }
  if (why == ECANCELED) return ai_tool_command_stopped(text);
  if (why == ETIMEDOUT) return ai_step_result(text, strdup(AI_TOOL_LOOK_LATE_RESULT));
+ if (wpe_contain_start_refusal(refusal, sizeof refusal)) {
+  ai_say_watch_notes(g_ai_page.op, refusal);      /* the key, the folder and the reason, for the user and the model */
+  return ai_step_result(text, strdup(refusal));
+ }
  return ai_step_result(text, strdup(AI_TOOL_NOT_STARTED_RESULT));
 }
 

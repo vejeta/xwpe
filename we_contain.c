@@ -49,6 +49,7 @@ static const char *contain_workspace_of(const WpeChildSpec *spec, char *buf, siz
 static int contain_components(const char *path);
 static int contain_view_check(const WpeContainView *v, const WpeContainProfile *p);
 static int contain_name_lay_link(WpeContainView *v, const char *spot, const char *target);
+static void contain_host_refuse(WpeContainView *v, const char *real, const char *why, const char *key);
 static int contain_view_hides(const WpeContainView *v, const char *spot);
 static int contain_check_once(const WpeContainView *v);
 static int contain_check_place_names(const WpeContainView *v);
@@ -2969,6 +2970,34 @@ static int contain_roots_make(WpeContainView *v, const WpeChildSpec *spec)
  return 0;
 }
 
+/* The ways a user chooses a folder to read, as the refusal names them. */
+#define CONTAIN_KEY_READ  "AIContainRead"
+#define CONTAIN_KEY_GRANT "Read access"
+
+/**
+ * contain_read_folder_add - Show a folder the user chose to read, or remember why it may not be shown.
+ * @v: the view; @list: where the folder goes (read-only places or grants); @path: the folder as chosen;
+ * @key: how it was chosen, for the refusal.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a folder that is "/", the home or one that holds it is never shown, whatever
+ * the workspace; the start is refused with the key, the folder and the reason, not with a bare
+ * failure.  The home is allowed only when the workspace is the home or holds it.
+ */
+static int contain_read_folder_add(WpeContainView *v, WpeContainList *list, const char *path, const char *key)
+{
+ char real[WPE_PATH_SIZE];
+ const char *why;
+
+ if (!path[0] || !realpath(path, real))
+  return 0;
+ why = contain_place_why_not(v, real, 1);
+ if (why) {
+  contain_host_refuse(v, real, why, key);
+  return 0;
+ }
+ return contain_list_add_existing(list, real) ? -1 : 0;
+}
+
 /** contain_grants_make - The folders the user granted for reading, shown read-only. */
 static int contain_grants_make(WpeContainView *v)
 {
@@ -2980,7 +3009,7 @@ static int contain_grants_make(WpeContainView *v)
  n = contain_grants_fn(&dirs);
  for (i = 0; i < n && rc == 0; i++)
   if (!contain_under_any(&v->roots, dirs[i]))
-   rc = contain_list_add_existing(&v->grants, dirs[i]);
+   rc = contain_read_folder_add(v, &v->grants, dirs[i], CONTAIN_KEY_GRANT);
  for (i = 0; i < n; i++)
   free(dirs[i]);
  free(dirs);
@@ -3321,7 +3350,7 @@ static int contain_user_reads_make(WpeContainView *v)
 
  while (c && (rc = contain_folder_next(&c, tok, sizeof tok)) != CONTAIN_WORD_END)
   if (rc == CONTAIN_WORD_READ && tok[0] == '/' && contain_is_folder(tok) &&
-      contain_list_add_existing(&v->ro, tok))
+      contain_read_folder_add(v, &v->ro, tok, CONTAIN_KEY_READ))
    return -1;
  return 0;
 }
@@ -5142,16 +5171,17 @@ int wpe_contain_test_lay_link(WpeContainView *v, const char *spot, const char *t
  * Return: NULL when it may, else the words that say why not (CONTAIN_WHY_PLACE_*).
  *
  * What the user gets: AIContainRead, AIHostRead and AIHostWrite refuse "/", the home and a folder
- * above it, and a link, by the same rule, so a grant never shows what the empty home hides.
+ * above it, and a link, by the same rule, so a grant never shows what the empty home hides.  The
+ * home is allowed only when the workspace is the home or holds it (contain_name_why_place): a
+ * workspace beside it or inside it does not make the whole home something to show.
  */
 static const char *contain_place_why_not(const WpeContainView *v, const char *place, int shown)
 {
  struct stat st;
+ const char *why = shown ? contain_name_why_place(v, place) : NULL;
 
- if (shown && contain_components(place) < 1)
-  return CONTAIN_WHY_PLACE_ROOT;
- if (shown && v->home[0] && contain_inside(v->home, place) && !contain_any_under(&v->roots, v->home))
-  return CONTAIN_WHY_PLACE_HOME;
+ if (why)
+  return why;
  if (lstat(place, &st) == 0 && S_ISLNK(st.st_mode))
   return CONTAIN_WHY_PLACE_LINK;     /* bwrap cannot bind over a link: it must be the place itself */
  return NULL;

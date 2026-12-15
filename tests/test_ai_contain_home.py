@@ -15,7 +15,7 @@ sandbox every file reads and the rows are red.
 import os
 
 import pytest
-from contain_support import (python_command, install_probe, run_commands, probe_lines,
+from contain_support import (python_command, install_probe, run_commands, run_for_results, probe_lines,
                              MARKER)
 from build_config import requires
 from host_tools import needs
@@ -115,17 +115,36 @@ def test_a_workspace_that_is_the_home_keeps_the_rest_of_its_files(tmp_path):
 
 # @scenario SC-ai-contain-54
 def test_a_granted_folder_that_holds_the_secrets_still_hides_them(tmp_path):
-    """A folder the user granted for reading that is the home itself."""
+    """A folder the user granted for reading that is the home itself, with the workspace beside it:
+    the start is refused and the model is told which key, which folder and why, and no secret is read."""
     home = tmp_path / "home"
     work = tmp_path / "work"
     home.mkdir()
     work.mkdir()
     _plant(home)
-    cmds = _read_all(home, work)
-    outs, trace, done = run_commands(
-        tmp_path, cmds, env_extra={"HOME": str(home), "XWPE_AI_CONTAIN_READ": str(home)},
-        workspace=work)
+    install_probe(work)
+    probe = python_command(work, "read", str(home / SECRET_FILES[0]))
+    results, trace, done = run_for_results(
+        tmp_path, [probe], env_extra={"HOME": str(home), "XWPE_AI_CONTAIN_READ": str(home)}, workspace=work)
     assert done, trace
-    for rel, answer in _answers(outs, home).items():
-        assert MARKER not in answer and not answer.startswith("ok"), \
-            "a granted home showed %s: %s" % (rel, answer)
+    assert MARKER not in results[0], "a granted home showed its secrets: %s" % results[0]
+    assert "AIContainRead lists" in results[0] and "your home or holds it" in results[0], \
+        "the start was not refused with its reason: %s" % results[0]
+
+
+# @scenario SC-ai-contain-54b
+def test_a_granted_home_is_refused_when_the_workspace_lies_inside_it(tmp_path):
+    """The home listed in AIContainRead while the workspace is a folder of it: the workspace does not make
+    the whole home something to show."""
+    home = tmp_path / "home"
+    work = home / "project"
+    work.mkdir(parents=True)
+    _plant(home)
+    install_probe(work)
+    probe = python_command(work, "read", str(home / SECRET_FILES[0]))
+    results, trace, done = run_for_results(
+        tmp_path, [probe], env_extra={"HOME": str(home), "XWPE_AI_CONTAIN_READ": str(home)}, workspace=work)
+    assert done, trace
+    assert MARKER not in results[0], "a granted home showed its secrets: %s" % results[0]
+    assert "AIContainRead lists" in results[0] and "your home or holds it" in results[0], \
+        "the start was not refused with its reason: %s" % results[0]
