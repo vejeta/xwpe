@@ -645,7 +645,8 @@ def _host_perm(tree, tool, tool_input, policy, answers, filename="t.c", resp_dir
     answer is read back from what the stub received, in the folder the stub
     ran in (`resp_dir`, the workspace by default)."""
     from test_ai_host_dial_and_interrupt import MOCK_PERM
-    mock = tree.root / "mock_perm.py"
+    # In the engine's own folder: a script in a folder that holds the home is refused.
+    mock = (resp_dir or tree.ws) / "mock_perm.py"
     mock.write_text(MOCK_PERM % {"tool": tool, "input": tool_input})
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code",
            "XWPE_AI_POLICY": policy, "XWPE_AI_HOST_CMD": "python3 %s" % mock,
