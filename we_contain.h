@@ -364,8 +364,12 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r);
 void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
 /* The pane header's word: "contained" when every command the assistant starts
    is held, "contained (partial)" when the tools, hook and git are held and the
-   engine in use (@engine: the claude CLI or a hosted engine) is not yet,
-   "UNCONTAINED" when the commands are not held. */
+   engine in use is not (@engine: 0 for none, 1 for an engine with its login in
+   the user's home, 2 for the user's own hosted command, which is held where it
+   is sandboxed), "UNCONTAINED" when the commands are not held. */
+#define WPE_CONTAIN_IN_USE_NONE    0
+#define WPE_CONTAIN_IN_USE_ENGINE  1
+#define WPE_CONTAIN_IN_USE_COMMAND 2
 const char *wpe_contain_word(int engine);
 /* What the report's "pid" says of a sandbox whose first process is not the helper. */
 #define WPE_CONTAIN_PID_UNSUPERVISED "ns(unsupervised)"
@@ -385,7 +389,7 @@ int  wpe_contain_info_line(int index, char *buf, size_t n);
    command of a session: what is held and what is not.  Returned once; NULL
    afterwards (and for a session that already said it), and NULL when
    everything @engine needs is held (the status flash says it then). */
-const char *wpe_contain_notice_once(char *buf, size_t n, int engine);
+const char *wpe_contain_notice_once(char *buf, size_t n, int engine);   /* @engine as for wpe_contain_word */
 /* The line the status row flashes at the first command of a session whose
    profile is held: "contained: namespaces, net off".  @buf, or NULL when the
    tool profile is not held. */

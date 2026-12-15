@@ -6611,14 +6611,15 @@ static void contain_report_namespaces(const WpeContainProfile *p, const WpeConta
  * contain_report_host_files - The report of an engine in a network of its own, its files as they are.
  * @p: the profile; @sys: the system; @r: the report.
  *
- * Says what is held (the network, the processes it sees, the devices) and what is not: the files are
- * the user's own, and the engine's login is among them, so `held` stays 0 and a Strict start is
- * refused until the engine has a view of its own.  The network is the endpoint (the editor's proxy
+ * Says what is held (the network, the processes it sees, the devices) and what is not.  The user's own
+ * hosted command has an empty home and its names laid by the owner, so its files are held: `held` is 1.
+ * An engine with its login in the user's home has the user's own files, so `held` stays 0 and a Strict
+ * start is refused until it has a view of its own.  The network is the endpoint (the editor's proxy
  * and nothing else), or the open one while the web switch is on.
  */
 static void contain_report_host_files(const WpeContainProfile *p, const WpeContainSystem *sys, WpeContainReport *r)
 {
- r->fs = "none";
+ r->fs = p->engine == WPE_CONTAIN_ENGINE_COMMAND ? "namespaces" : "none";
  if (contain_net_in_force(p, sys) == WPE_CONTAIN_NET_OPEN)
   r->net = "open";
  else
@@ -6627,7 +6628,7 @@ static void contain_report_host_files(const WpeContainProfile *p, const WpeConta
  r->signal = "ns";
  r->dev = "own";
  r->pid = WPE_CONTAIN_PID_UNSUPERVISED;      /* no helper: bubblewrap's own first process */
- r->held = 0;
+ r->held = p->engine == WPE_CONTAIN_ENGINE_COMMAND;
 }
 
 /**
@@ -6852,9 +6853,19 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n)
 }
 
 /**
+ * contain_engine_profile - The profile of the engine in use, for what the header and the notice say of it.
+ * @engine: WPE_CONTAIN_IN_USE_ENGINE or WPE_CONTAIN_IN_USE_COMMAND.
+ */
+static const WpeContainProfile *contain_engine_profile(int engine)
+{
+ return engine == WPE_CONTAIN_IN_USE_COMMAND ? &wpe_contain_host_command : &wpe_contain_cli_text;
+}
+
+/**
  * wpe_contain_word - The word the pane header carries for the containment.
- * @engine: 1 when the backend in use starts an engine (the claude CLI or a
- * hosted engine), whose profile is not held in namespaces yet.
+ * @engine: WPE_CONTAIN_IN_USE_ENGINE when the backend in use starts an engine with its login in the
+ * user's home (the claude CLI or the hosted claude), whose files are not held; WPE_CONTAIN_IN_USE_COMMAND
+ * for the user's own hosted command, held where it is sandboxed.
  *
  * "UNCONTAINED" while the commands the assistant runs can still read the
  * user's files and use the network (and under the mode Off); "contained
@@ -6873,7 +6884,7 @@ const char *wpe_contain_word(int engine)
   return "contained (partial)";
  if (!engine)
   return "contained";
- wpe_contain_report(&wpe_contain_cli_text, &r);
+ wpe_contain_report(contain_engine_profile(engine), &r);
  return r.held ? "contained" : "contained (partial)";
 }
 
@@ -7195,9 +7206,9 @@ const char *wpe_contain_notice_once(char *buf, size_t n, int engine)
  if (contain_notice_said)
   return NULL;
  wpe_contain_report(&wpe_contain_tool, &tool);
- wpe_contain_report(&wpe_contain_cli_text, &cli);
- if (tool.held && (!engine || cli.held))
-  return NULL;
+ wpe_contain_report(contain_engine_profile(engine), &cli);
+ if (tool.held && (!engine || cli.held || engine == WPE_CONTAIN_IN_USE_COMMAND))
+  return NULL;                 /* the user's own command not held is said by the note for a hosted program */
  contain_notice_said = 1;
  if (!tool.held) {
   contain_notice_for_commands(buf, n);

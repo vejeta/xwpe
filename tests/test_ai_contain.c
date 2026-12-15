@@ -3478,6 +3478,45 @@ static void test_off_in_the_environment_holds_a_hosted_program_and_off_in_the_fi
 	wpe_contain_mode_set(WPE_CONTAIN_MODE_STANDARD);
 }
 
+/* @scenario SC-ai-contain-engine-notice */
+static void test_the_engine_notice_is_true_for_each_engine_where_the_program_is_held_or_not(void)
+{
+	WpeContainSystem sys;
+	WpeContainReport command, claude;
+	char notice[800];
+
+	clear_settings();
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	wpe_contain_system_forget();
+	wpe_contain_system(&sys);
+	if (!sys.namespaces || !sys.pasta) {
+		printf("SKIP: the notice of a hosted program that is held: %s\n", sys.why);
+		setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+		return;
+	}
+	wpe_contain_report(&wpe_contain_host_command, &command);
+	wpe_contain_report(&wpe_contain_cli_text, &claude);
+	chk("the user's own hosted command is held where it is sandboxed", command.held, 1);
+	chk("an engine with its login in the home is not", claude.held, 0);
+	chk_true("the header says contained for the first",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), "contained") == 0);
+	chk_true("and partial for the second",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_ENGINE), "contained (partial)") == 0);
+	wpe_contain_notice_reset();
+	chk_true("a held hosted command gets no 'not held yet' notice",
+	         wpe_contain_notice_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_COMMAND) == NULL);
+	wpe_contain_notice_reset();
+	chk_true("an engine with its login in the home still does, and it is true",
+	         wpe_contain_notice_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_ENGINE) != NULL &&
+	         strstr(notice, "NOT held yet") != NULL);
+	wpe_contain_notice_reset();
+	setenv(WPE_CONTAIN_ENV_FORCE, "no-bwrap", 1);
+	wpe_contain_report(&wpe_contain_host_command, &command);
+	chk("where it cannot be sandboxed the hosted command is not held", command.held, 0);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_contain_notice_reset();
+}
+
 /** user_only_read_source - The text of @file in the source folder, or NULL. */
 static char *user_only_read_source(const char *file)
 {
@@ -6526,6 +6565,7 @@ int main(int argc, char **argv)
 	test_the_note_for_a_hosted_program_names_what_to_install_on_linux_only();
 	test_the_note_is_said_once_per_session_and_not_for_a_program_that_is_held_or_let_go();
 	test_off_in_the_environment_holds_a_hosted_program_and_off_in_the_file_lets_it_go();
+	test_the_engine_notice_is_true_for_each_engine_where_the_program_is_held_or_not();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();
