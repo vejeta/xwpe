@@ -1,0 +1,405 @@
+/* test_progrow.c -- unit test for the owner of the program's unfinished line in
+ * Messages (we_progrow.c), with the owner of the waiting lines (we_waitline.c)
+ * and the buffer's owner (we_buffer.c) under it.  The editor's side is played
+ * by the recorders below.  Always runs.
+ *
+ * What the user would see go wrong if a rule broke: a program's half line cut
+ * in two rows by a stop or by another writer's line, the program's next bytes
+ * typed onto a row that is not its own, a half line that survives the
+ * emptying of Messages, a character cut in half by backspace or by the width
+ * of the row, text lost at the width of the window.
+ */
+#include <stdio.h>
+#include "linebuf.h"
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+
+#include "../we_buffer.h"
+#include "../we_lineend.h"
+#include "../we_cancel.h"
+#include "../we_waitline.h"
+#include "../we_progrow.h"
+
+#define WIDTH 80
+#define ROW_LIMIT (WIDTH - 1)
+
+static int fails;
+
+/* ---- the editor's side, as recorders ---- */
+
+BUFFER *e_p_m_buffer;
+struct CNT *WpeEditor;
+
+void e_messages_show_tail(ECNT *cn) { (void) cn; }
+
+int e_cancel_rank(const char *what)
+{
+ if (strcmp(what, "the build") == 0)
+  return(0);
+ return(WPE_CANCEL_NO_RANK);
+}
+
+void wpe_ui_trace(const char *fmt, ...) { (void) fmt; }
+
+void wpe_buffer_syntax_changed(BUFFER *b, int y) { (void) b; (void) y; }
+
+void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
+                            const int *rows_removed, int n_removed,
+                            const int *rows_added, int n_added)
+{
+ (void) b; (void) y; (void) n_del; (void) n_ins; (void) rows_removed;
+ (void) n_removed; (void) rows_added; (void) n_added;
+}
+
+void wpe_buffer_say_nomem(BUFFER *b, const char *what)
+{
+ (void) b;
+ printf("FAIL: refused for memory: %s\n", what);
+ fails++;
+}
+
+void wpe_buffer_say_shape(BUFFER *b, const char *what) { (void) b; (void) what; }
+void wpe_buffer_say_undo(BUFFER *b, int why) { (void) b; (void) why; }
+void wpe_buffer_say_partial(BUFFER *b) { (void) b; }
+void wpe_buffer_say_read_only(BUFFER *b) { (void) b; }
+int wpe_buffer_replay_kind(BUFFER *b, SCHIRM *s, Undo *rec)
+{
+ (void) b; (void) s; (void) rec;
+ return(E_BUFFER_OK);
+}
+void wpe_buffer_replay_on_shell(BUFFER *shell, SCHIRM *s, const Undo *rec, int y0)
+{
+ (void) shell; (void) s; (void) rec; (void) y0;
+}
+void wpe_buffer_trace(const char *fmt, ...) { (void) fmt; }
+
+/* ---- helpers ---- */
+
+static void chk(const char *what, int got, int want)
+{
+ if (got != want) {
+  printf("FAIL: %s: got %d want %d\n", what, got, want);
+  fails++;
+ }
+}
+
+/* Row @y reads exactly @want, @n bytes (a NUL byte may be one of them). */
+static void chk_bytes(const char *what, BUFFER *b, int y, const char *want, int n)
+{
+ if (y < 0 || y >= b->mxlines || b->bf[y].len != n ||
+     memcmp(b->bf[y].s, want, (size_t) n) != 0) {
+  printf("FAIL: %s: row %d is not the expected %d bytes (rows %d, it holds %d: \"%.20s\")\n",
+         what, y, n, b->mxlines,
+         (y >= 0 && y < b->mxlines) ? b->bf[y].len : -1,
+         (y >= 0 && y < b->mxlines) ? (const char *) b->bf[y].s : "");
+  fails++;
+ }
+}
+
+static void chk_row(const char *what, BUFFER *b, int y, const char *want)
+{
+ chk_bytes(what, b, y, want, (int) strlen(want));
+}
+
+static BUFFER *fresh_messages(void)
+{
+ BUFFER *b = calloc(1, sizeof(BUFFER));
+
+ e_buffer_init(b, NULL, NULL, WIDTH, E_BUFFER_NO_HISTORY);
+ e_buffer_clear(b);
+ e_p_m_buffer = b;
+ wpe_progrow_cleared();
+ return(b);
+}
+
+static void free_buffer(BUFFER *b)
+{
+ e_buffer_lines_free(b->bf, b->mxlines);
+ free(b);
+ e_p_m_buffer = NULL;
+ wpe_progrow_cleared();
+}
+
+/* The program printed @s. */
+static void prog(BUFFER *b, const char *s)
+{
+ wpe_progrow_write(b, s, (int) strlen(s));
+}
+
+/* Another writer of output, as the output primitives are. */
+static void output(BUFFER *b, const char *text)
+{
+ wpe_wait_lift(b);
+ e_eol_append_rows(b, text, E_EOL_NORMALIZE);
+ wpe_wait_lay(b);
+}
+
+/* ---- the rows ---- */
+
+/* R7: another writer's line lands above the unfinished row, which goes on. */
+static void test_another_writers_line_goes_above_the_half_line(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "AAA\nBB");
+ output(b, "news");
+ prog(b, "B\nCCC\n");
+ chk_row("first row", b, 0, "AAA");
+ chk_row("the news is above the half line", b, 1, "news");
+ chk_row("the half line went on", b, 2, "BBB");
+ chk_row("the next line", b, 3, "CCC");
+ chk("no row is lost or doubled", b->mxlines, 5);
+ free_buffer(b);
+}
+
+/* R8: the same with a waiting line laid. */
+static void test_a_waiting_line_stays_below_the_half_line(void)
+{
+ BUFFER *b = fresh_messages();
+ WpeWait build = WPE_WAIT("the build");
+
+ wpe_wait_begin(&build);
+ wpe_wait_say(&build, "building ... 1s");
+ prog(b, "AAA\nBB");
+ output(b, "news");
+ chk_row("the half line is the last row of output", b, 2, "BB");
+ chk_row("the waiting line is below it", b, 3, "building ... 1s");
+ prog(b, "B\nCCC\n");
+ chk_row("news", b, 1, "news");
+ chk_row("the half line went on", b, 2, "BBB");
+ chk_row("CCC", b, 3, "CCC");
+ chk_row("an empty row for the next line", b, 4, "");
+ chk_row("the waiting line is the bottom", b, 5, "building ... 1s");
+ wpe_wait_end(&build);
+ free_buffer(b);
+}
+
+/* R9: a row written around the bracket is never typed onto. */
+static void test_a_row_written_around_the_owner_is_not_typed_onto(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "BB");
+ e_buffer_insert_blank(b, b->mxlines, E_BUFFER_STEP_NEW);
+ e_buffer_set_line(b, b->mxlines - 1, "stranger", 8);
+ prog(b, "B\n");
+ chk_row("the program's row is as it was", b, 0, "BB");
+ chk_row("the stranger's row is untouched", b, 1, "stranger");
+ chk_row("the program goes on in a row of its own", b, 2, "B");
+ free_buffer(b);
+}
+
+/* R10: Messages emptied between two writes; the empty Messages gets B alone. */
+static void test_messages_cleared_between_writes_forgets_the_line(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "BB");
+ wpe_wait_messages_clear(b);
+ prog(b, "B\n");
+ chk_row("B alone", b, 0, "B");
+ chk("nothing else", b->mxlines, 2);
+ free_buffer(b);
+}
+
+/* R11: Messages emptied inside another writer's bracket. */
+static void test_messages_cleared_inside_a_bracket_loses_the_line(void)
+{
+ BUFFER *b = fresh_messages();
+ int y;
+
+ prog(b, "AAA\nBB");
+ wpe_wait_lift(b);
+ wpe_wait_messages_clear(b);
+ wpe_wait_lay(b);
+ for (y = 0; y < b->mxlines; y++)
+  chk("no row holds BB", b->bf[y].len == 2 && b->bf[y].s[0] == 'B', 0);
+ chk("only the empty row", b->mxlines, 1);
+ prog(b, "X\n");
+ chk_row("the next bytes start fresh", b, 0, "X");
+ free_buffer(b);
+}
+
+/* R12: after the end the row is an ordinary row. */
+static void test_after_the_end_the_row_is_ordinary(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "BB");
+ wpe_progrow_end();
+ output(b, "news");
+ prog(b, "X\n");
+ chk_row("the ended row", b, 0, "BB");
+ chk_row("the news below it", b, 1, "news");
+ chk_row("the next program's bytes", b, 2, "X");
+ free_buffer(b);
+}
+
+/* The end inside another writer's bracket lays the row, then forgets it. */
+static void test_the_end_inside_a_bracket_lays_the_row_first(void)
+{
+ BUFFER *b = fresh_messages();
+ int row, len;
+
+ prog(b, "BB");
+ wpe_wait_lift(b);
+ wpe_progrow_end();
+ e_eol_append_rows(b, "news", E_EOL_NORMALIZE);
+ wpe_wait_lay(b);
+ chk_row("the news (above the empty row the buffer keeps)", b, 1, "news");
+ chk_row("the row is laid", b, 2, "BB");
+ chk("and forgotten", wpe_progrow_cursor(b, &row, &len), 0);
+ free_buffer(b);
+}
+
+/* R13: backspace over a two-byte character takes the whole character. */
+static void test_backspace_takes_a_whole_character(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "a\xc3\xa9\b");
+ chk_row("the character is gone", b, 0, "a");
+ prog(b, "\x7f");
+ chk_row("DEL too", b, 0, "");
+ free_buffer(b);
+}
+
+/* R13: a long line is shown whole, in rows of the window's width. */
+static void test_a_long_line_wraps_and_loses_nothing(void)
+{
+ BUFFER *b = fresh_messages();
+ char line[301];
+ int i, rows = 0, total = 0;
+
+ for (i = 0; i < 300; i++)
+  line[i] = (char)('a' + i % 26);
+ line[300] = '\0';
+ prog(b, line);
+ for (i = 0; i < b->mxlines; i++) {
+  if (b->bf[i].len > ROW_LIMIT) {
+   printf("FAIL: row %d holds %d bytes, the limit is %d\n", i, b->bf[i].len, ROW_LIMIT);
+   fails++;
+  }
+  total += b->bf[i].len;
+  rows++;
+ }
+ chk("all 300 bytes are kept", total, 300);
+ chk("in four rows", rows, 4);
+ chk_bytes("the first row is the first bytes", b, 0, line, ROW_LIMIT);
+ chk_bytes("the second continues it", b, 1, line + ROW_LIMIT, ROW_LIMIT);
+ free_buffer(b);
+}
+
+/* R13: a character that does not fit whole starts the next row. */
+static void test_a_character_is_not_cut_between_rows(void)
+{
+ BUFFER *b = fresh_messages();
+ char line[ROW_LIMIT + 4];
+
+ memset(line, 'x', ROW_LIMIT - 1);
+ memcpy(line + ROW_LIMIT - 1, "\xc3\xa9z", 3);
+ line[ROW_LIMIT + 2] = '\0';
+ prog(b, line);
+ chk("the first row stops before the character", b->bf[0].len, ROW_LIMIT - 1);
+ chk_bytes("the character starts the next row", b, 1, "\xc3\xa9z", 3);
+ free_buffer(b);
+}
+
+/* R13: a line feed cut from its carriage return between two writes is one
+   row; a lone carriage return ends nothing. */
+static void test_carriage_return_ends_no_line(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "AAA\r");
+ prog(b, "\nBBB");
+ chk_row("one row for AAA", b, 0, "AAA");
+ chk_row("then BBB", b, 1, "BBB");
+ prog(b, "\rX50%\r60%\n");
+ chk_row("a lone CR is dropped", b, 1, "BBBX50%60%");
+ free_buffer(b);
+}
+
+/* The row comes back byte for byte: a tab and an ESC stay; a NUL is dropped,
+   as a row is read as a C string. */
+static void test_the_row_comes_back_exactly(void)
+{
+ BUFFER *b = fresh_messages();
+ static const char sent[] = { 'A', '\t', 0x1b, '[', 0, 'Z' };
+ static const char odd[] = { 'A', '\t', 0x1b, '[', 'Z' };
+
+ wpe_progrow_write(b, "top\n", 4);
+ wpe_progrow_write(b, sent, (int) sizeof sent);
+ output(b, "news");
+ chk_row("the news", b, 1, "news");
+ chk_bytes("the row reads exactly as it did", b, 2, odd, (int) sizeof odd);
+ wpe_progrow_write(b, "!\n", 2);
+ chk("it was found again, not split", b->mxlines, 4);
+ chk("its last byte", b->bf[2].s[sizeof odd], '!');
+ free_buffer(b);
+}
+
+/* The program writes inside another writer's open bracket: its text is kept,
+   the check is not run, and the rows come out in order. */
+static void test_a_write_inside_a_bracket_keeps_its_order(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "AAA\nBB");
+ wpe_wait_lift(b);
+ e_eol_append_rows(b, "news", E_EOL_NORMALIZE);
+ prog(b, "B\nCC");
+ wpe_wait_lay(b);
+ chk_row("AAA", b, 0, "AAA");
+ chk_row("news", b, 1, "news");
+ chk_row("the finished line", b, 2, "BBB");
+ chk_row("the new half line", b, 3, "CC");
+ prog(b, "C\n");
+ chk_row("it goes on", b, 3, "CCC");
+ free_buffer(b);
+}
+
+/* Where typed input is echoed: the end of the unfinished row. */
+static void test_the_cursor_is_at_the_end_of_the_half_line(void)
+{
+ BUFFER *b = fresh_messages();
+ WpeWait build = WPE_WAIT("the build");
+ int row = -1, len = -1;
+
+ chk("no line, no cursor", wpe_progrow_cursor(b, &row, &len), 0);
+ wpe_wait_begin(&build);
+ wpe_wait_say(&build, "building ... 1s");
+ prog(b, "AAA\nBB");
+ chk("a half line has one", wpe_progrow_cursor(b, &row, &len), 1);
+ chk("its row is above the waiting line", row, 1);
+ chk("its length", len, 2);
+ prog(b, "\n");
+ chk("a finished line has none", wpe_progrow_cursor(b, &row, &len), 0);
+ wpe_wait_end(&build);
+ free_buffer(b);
+}
+
+int main(void)
+{
+ test_another_writers_line_goes_above_the_half_line();
+ test_a_waiting_line_stays_below_the_half_line();
+ test_a_row_written_around_the_owner_is_not_typed_onto();
+ test_messages_cleared_between_writes_forgets_the_line();
+ test_messages_cleared_inside_a_bracket_loses_the_line();
+ test_after_the_end_the_row_is_ordinary();
+ test_the_end_inside_a_bracket_lays_the_row_first();
+ test_backspace_takes_a_whole_character();
+ test_a_long_line_wraps_and_loses_nothing();
+ test_a_character_is_not_cut_between_rows();
+ test_carriage_return_ends_no_line();
+ test_the_row_comes_back_exactly();
+ test_a_write_inside_a_bracket_keeps_its_order();
+ test_the_cursor_is_at_the_end_of_the_half_line();
+ if (fails) {
+  printf("%d failure(s)\n", fails);
+  return(1);
+ }
+ printf("test_progrow: ok\n");
+ return(0);
+}
