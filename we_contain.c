@@ -9376,7 +9376,7 @@ int wpe_contain_start_refusal(char *buf, size_t n)
 {
  if (!contain_not_made_words[0])
   return 0;
- snprintf(buf, n, "%s", contain_not_made_words);
+ wpe_fmt_shown(buf, n, "%s", contain_not_made_words);
  return 1;
 }
 
@@ -9388,7 +9388,7 @@ static void contain_not_made_words_keep(const WpeContainPlan *plan, int rc)
 {
  contain_not_made_words[0] = '\0';
  if (rc != 0 && plan && plan->child.refusal)
-  snprintf(contain_not_made_words, sizeof contain_not_made_words, "%s", plan->child.refusal);
+  WPE_FMT_SHOWN(contain_not_made_words, "%s", plan->child.refusal);
 }
 
 /**

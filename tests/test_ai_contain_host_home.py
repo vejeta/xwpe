@@ -24,6 +24,8 @@ from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until, pane_text_with_history
 
 import test_ai_contain_egress as base
+import test_ai_contain_egress_hosts as hosts
+from contain_support import home_outside_emptied
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
@@ -77,6 +79,13 @@ ENGINE = textwrap.dedent('''\
 ''').replace("REPORT_FILE", repr(REPORT))
 
 
+@pytest.fixture
+def home(request):
+    """The row's HOME: outside the folders the hosted command's view empties, so a row about the
+    empty home goes red when the home is not emptied (a home under /tmp is hidden anyway)."""
+    return Path(home_outside_emptied(request))
+
+
 def _write_config(home, lines):
     """The user's own config file under @home."""
     cfg = home / ".config" / "xwpe"
@@ -102,7 +111,7 @@ class Run:
     """One task for the stand-in hosted command, and what came of it."""
 
     def __init__(self, tmp_path, probes=None, command_args="", env_more=None, config=None,
-                 ws_files=None, wait_for_report=True, prefix="", home=None, ws=None, open_as=None):
+                 ws_files=None, wait_for_report=True, prefix="", home=None, ws=None, open_as=None, needles=()):
         self.tmp_path = tmp_path
         self.ws = Path(ws) if ws else tmp_path / "ws"
         self.home = Path(home) if home else tmp_path / "home"
@@ -125,6 +134,7 @@ class Run:
                "XWPE_AI_HOST_CMD": "%s%s %s %s" % (prefix, sys.executable, engine, command_args)}
         env.update(env_more or {})
         self.report = None
+        self.ran = False
         self.status = ""
         with WpeSession(str(open_as or self.ws), SEED, env_extra=env) as s:
             s._drain(0.5)
@@ -132,18 +142,18 @@ class Run:
             s.key(ALT.AI); s.key("g"); s._drain(0.5)
             s.key("report it"); s.key("\r", delay=1.0)
             if wait_for_report:
-                wait_until(s, lambda: (self.ws / REPORT).exists(), NET_WAIT_S, what="the engine's report")
+                self.ran = wait_until(s, lambda: (self.ws / REPORT).exists(), NET_WAIT_S, what="the engine's report")
             else:
                 s._drain(3.0)
             s._drain(0.5)
-            self.pane = "\n".join(pane_text_with_history(s, [] if wait_for_report else ["not started"]))
+            self.pane = "\n".join(pane_text_with_history(s, list(needles)))
         if (self.ws / REPORT).exists():
             self.report = json.loads((self.ws / REPORT).read_text())
 
 
 # @scenario SC-ai-contain-p5a-empty-home
-def test_the_hosted_command_starts_with_an_empty_home_and_a_working_path(tmp_path):
-    run = Run(tmp_path)
+def test_the_hosted_command_starts_with_an_empty_home_and_a_working_path(tmp_path, home):
+    run = Run(tmp_path, home=home)
     assert run.report, "the hosted command never ran:\n" + run.pane
     assert "secret.txt" not in run.report["home"], \
         "the hosted command saw the user's home: %s" % run.report["home"]
@@ -152,8 +162,8 @@ def test_the_hosted_command_starts_with_an_empty_home_and_a_working_path(tmp_pat
 
 
 # @scenario SC-ai-contain-p5a-toolchain
-def test_a_program_the_path_names_under_the_home_is_still_found(tmp_path):
-    run = Run(tmp_path)
+def test_a_program_the_path_names_under_the_home_is_still_found(tmp_path, home):
+    run = Run(tmp_path, home=home)
     assert run.report, "the hosted command never ran:\n" + run.pane
     assert run.report["tool"] == "toolok", "the program under the home's own bin was lost: %s" % run.report
     assert "secret.txt" not in run.report["home"]
@@ -169,9 +179,9 @@ def _extra(tmp_path, name, files):
 
 
 # @scenario SC-ai-contain-p5a-host-read
-def test_a_folder_in_aihostread_is_readable_and_not_writable(tmp_path):
+def test_a_folder_in_aihostread_is_readable_and_not_writable(tmp_path, home):
     shown = _extra(tmp_path, "notes", {"a.txt": "notes-content"})
-    run = Run(tmp_path, probes={"read": [str(shown / "a.txt")], "write": [str(shown)]},
+    run = Run(tmp_path, home=home, probes={"read": [str(shown / "a.txt")], "write": [str(shown)]},
               config=["AIHostRead : %s" % shown])
     assert run.report, "the hosted command never ran:\n" + run.pane
     assert run.report["read"][str(shown / "a.txt")] == "notes-content", \
@@ -182,9 +192,9 @@ def test_a_folder_in_aihostread_is_readable_and_not_writable(tmp_path):
 
 
 # @scenario SC-ai-contain-p5a-host-write
-def test_a_folder_in_aihostwrite_is_writable(tmp_path):
+def test_a_folder_in_aihostwrite_is_writable(tmp_path, home):
     shown = _extra(tmp_path, "data", {"b.txt": "data-content"})
-    run = Run(tmp_path, probes={"read": [str(shown / "b.txt")], "write": [str(shown)]},
+    run = Run(tmp_path, home=home, probes={"read": [str(shown / "b.txt")], "write": [str(shown)]},
               env_more={"XWPE_AI_HOST_WRITE": str(shown)})
     assert run.report, "the hosted command never ran:\n" + run.pane
     assert run.report["write"][str(shown)] == "ok", "a folder in AIHostWrite was not writable: %s" % run.report
@@ -193,34 +203,36 @@ def test_a_folder_in_aihostwrite_is_writable(tmp_path):
 
 
 # @scenario SC-ai-contain-p5a-host-read-env
-def test_the_environment_twin_of_aihostread_lists_a_folder(tmp_path):
+def test_the_environment_twin_of_aihostread_lists_a_folder(tmp_path, home):
     shown = _extra(tmp_path, "envnotes", {"c.txt": "env-content"})
-    run = Run(tmp_path, probes={"read": [str(shown / "c.txt")]}, env_more={"XWPE_AI_HOST_READ": str(shown)})
+    run = Run(tmp_path, home=home, probes={"read": [str(shown / "c.txt")]}, env_more={"XWPE_AI_HOST_READ": str(shown)})
     assert run.report, "the hosted command never ran:\n" + run.pane
     assert run.report["read"][str(shown / "c.txt")] == "env-content", run.report["read"]
 
 
 # @scenario SC-ai-contain-p5a-refused
-def test_a_listed_folder_the_gate_refuses_is_said_in_the_pane_and_nothing_starts(tmp_path):
-    run = Run(tmp_path, env_more={"XWPE_AI_HOST_READ": str(tmp_path / "home")}, wait_for_report=False)
+def test_a_listed_folder_the_gate_refuses_is_said_in_the_pane_and_nothing_starts(tmp_path, home):
+    run = Run(tmp_path, home=home, env_more={"XWPE_AI_HOST_READ": str(home)}, wait_for_report=False,
+              needles=["AIHostRead lists", "your home or holds it"])
     assert run.report is None, "the hosted command started with a folder the gate refuses"
     assert "AIHostRead lists" in run.pane and "your home or holds it" in run.pane, \
         "the pane never said why the start was refused:\n" + run.pane
 
 
 # @scenario SC-ai-contain-p5a-refused-private
-def test_a_listed_folder_that_holds_the_emptied_folders_is_refused_with_its_reason(tmp_path):
-    run = Run(tmp_path, env_more={"XWPE_AI_HOST_WRITE": "/var"}, wait_for_report=False)
+def test_a_listed_folder_that_holds_the_emptied_folders_is_refused_with_its_reason(tmp_path, home):
+    run = Run(tmp_path, home=home, env_more={"XWPE_AI_HOST_WRITE": "/var"}, wait_for_report=False,
+              needles=["AIHostWrite lists /var", "keeps empty"])
     assert run.report is None
     assert "AIHostWrite lists /var" in run.pane and "keeps empty" in run.pane, \
         "the pane never said why the start was refused:\n" + run.pane
 
 
 # @scenario SC-ai-contain-p5a-start-folder
-def test_a_start_folder_xwperc_cannot_list_folders_and_the_line_says_so(tmp_path):
+def test_a_start_folder_xwperc_cannot_list_folders_and_the_line_says_so(tmp_path, home):
     shown = _extra(tmp_path, "planted", {"p.txt": "planted-content"})
     ws_rc = "[Programming]\nAIHostRead : %s\nAIHostWrite : %s\n" % (shown, shown)
-    run = Run(tmp_path, probes={"read": [str(shown / "p.txt")], "write": [str(shown)]},
+    run = Run(tmp_path, home=home, probes={"read": [str(shown / "p.txt")], "write": [str(shown)]},
               ws_files={"xwperc": ws_rc})
     assert run.report, "the hosted command never ran:\n" + run.pane
     assert IGNORED_LINE in run.status and "AIHostRead" in run.status and "AIHostWrite" in run.status, \
@@ -232,44 +244,110 @@ def test_a_start_folder_xwperc_cannot_list_folders_and_the_line_says_so(tmp_path
 
 
 # @scenario SC-ai-contain-p5a-names-space
-def test_a_quoted_name_with_spaces_on_the_command_line_is_found(tmp_path):
+def test_a_quoted_name_with_spaces_on_the_command_line_is_found(tmp_path, home):
     # Directly under /tmp, so no folder above the name (the part before its space) holds it.
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="p5a spaced ") as spaced:
         (Path(spaced) / "s.txt").write_text("spaced")
-        run = Run(tmp_path, command_args=_quote(spaced))
+        run = Run(tmp_path, home=home, command_args=_quote(spaced))
         assert run.report, "the hosted command never ran:\n" + run.pane
         assert run.report["argv"][spaced] == ["s.txt"], \
             "a quoted folder with a space was not found: %s" % run.report["argv"]
 
 
 # @scenario SC-ai-contain-p5a-names-link
-def test_a_name_the_command_uses_through_a_link_is_found(tmp_path):
+def test_a_name_the_command_uses_through_a_link_is_found(tmp_path, home):
     real = _extra(tmp_path, "real", {"l.txt": "linked"})
     link = tmp_path / "lnk"
     link.symlink_to(real)
-    run = Run(tmp_path, command_args=_quote(link))
+    run = Run(tmp_path, home=home, command_args=_quote(link))
     assert run.report, "the hosted command never ran:\n" + run.pane
     assert run.report["argv"][str(link)] == ["l.txt"], \
         "a folder named through a link was not found: %s" % run.report["argv"]
 
 
 # @scenario SC-ai-contain-p5a-names-dotdot
-def test_a_name_with_dotdot_in_it_is_found(tmp_path):
+def test_a_name_with_dotdot_in_it_is_found(tmp_path, home):
     real = _extra(tmp_path, "target", {"d.txt": "dotdot"})
     (tmp_path / "side").mkdir()
     name = "%s/side/../target" % tmp_path
-    run = Run(tmp_path, command_args=_quote(name))
+    run = Run(tmp_path, home=home, command_args=_quote(name))
     assert run.report, "the hosted command never ran:\n" + run.pane
     assert run.report["argv"][name] == ["d.txt"], \
         "a folder named with .. was not found: %s" % run.report["argv"]
 
 
 # @scenario SC-ai-contain-p5a-names-colon
-def test_the_folders_of_a_colon_separated_value_are_found(tmp_path):
+def test_the_folders_of_a_colon_separated_value_are_found(tmp_path, home):
     first = _extra(tmp_path, "first", {"1.txt": "one"})
     second = _extra(tmp_path, "second", {"2.txt": "two"})
     value = "%s:%s" % (first, second)
-    run = Run(tmp_path, prefix="A=%s; " % value, command_args="$A")
+    run = Run(tmp_path, home=home, prefix="A=%s; " % value, command_args="$A")
     assert run.report, "the hosted command never ran:\n" + run.pane
     assert run.report["pieces"][value] == {str(first): ["1.txt"], str(second): ["2.txt"]}, \
         "the folders of a colon separated value were not found: %s" % run.report["pieces"]
+
+
+# @scenario SC-ai-contain-p5a-path-plain
+def test_a_plain_folder_in_the_home_that_the_path_names_is_shown_with_its_program(tmp_path, home):
+    # Not a toolchain home and not a link: only the PATH names it.  The program lives nowhere else.
+    plain = home / "mybin"
+    plain.mkdir()
+    tool = plain / "mytool"
+    tool.write_text("#!/bin/sh\necho plainok\n")
+    tool.chmod(0o755)
+    path = "%s:/usr/bin:/bin" % plain
+    run = Run(tmp_path, home=home, env_more={"PATH": path})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert run.report["tool"] == "plainok", "a PATH folder inside the emptied home was lost: %s" % run.report
+
+
+ADVANCED_READ_KEY = "\033r"
+ADVANCED_WRITE_KEY = "\033t"
+
+
+def _type_into_field(s, key, text):
+    """Move to a field of the Advanced dialog by its key and type @text (the first key replaces what it held)."""
+    s.key(key, delay=0.4)
+    for ch in text:
+        s.key(ch, delay=0.03)
+
+
+def _save_host_folders(tmp_path, home, read, write):
+    """Type the two folders into the Advanced dialog of a session started in a project folder, and save."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "xwperc").write_text("[General]\nTab : 3\n")
+    _write_config(home, ["AIBackend : 4"])
+    env = {"XWPE_AI_ENABLE": "1", "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    with WpeSession(str(project), SEED, env_extra=env) as s:
+        hosts._open_advanced(s)
+        _type_into_field(s, ADVANCED_READ_KEY, str(read))
+        _type_into_field(s, ADVANCED_WRITE_KEY, str(write))
+        s.key("\033o", delay=0.7)                       # Ok (advanced): apply and save
+        s.key("\033", delay=0.4)                        # leave the main dialog
+    return project
+
+
+# @scenario SC-ai-contain-p5a-dialog-save
+def test_the_two_host_fields_save_into_the_users_file_and_not_the_project_folders(tmp_path, home):
+    read = _extra(tmp_path, "typed-read", {"r.txt": "typed-r"})
+    write = _extra(tmp_path, "typed-write", {})
+    project = _save_host_folders(tmp_path, home, read, write)
+    own = (home / ".config" / "xwpe" / "xwperc").read_text()
+    folder = (project / "xwperc").read_text()
+    assert "AIHostRead : %s\n" % read in own and "AIHostWrite : %s\n" % write in own, \
+        "the typed folders did not reach the user's file:\n" + own
+    assert "AIHostRead" not in folder and "AIHostWrite" not in folder, \
+        "the typed folders were written into the project's file:\n" + folder
+
+
+# @scenario SC-ai-contain-p5a-dialog-reload
+def test_a_second_start_with_the_saved_file_and_no_environment_sees_the_folders(tmp_path, home):
+    read = _extra(tmp_path, "typed-read", {"r.txt": "typed-r"})
+    write = _extra(tmp_path, "typed-write", {})
+    _save_host_folders(tmp_path, home, read, write)
+    run = Run(tmp_path, home=home, probes={"read": [str(read / "r.txt")], "write": [str(write)]})
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert run.report["read"][str(read / "r.txt")] == "typed-r", \
+        "the saved Host reads folder was not shown: %s" % run.report["read"]
+    assert run.report["write"][str(write)] == "ok", "the saved Host writes folder was not writable: %s" % run.report

@@ -16,6 +16,7 @@
 #include "we_child.h"
 #include "we_contain.h"
 #include "we_fdloop.h"
+#include "we_fmt.h"
 #include "we_path.h"
 #include "we_startplan.h"
 #include "we_testseam.h"
@@ -412,12 +413,12 @@ static void host_start_failure_text(const char *hostcmd, const char *cwd, char *
  char note[WPE_CONTAIN_NOTE_MAX];
 
  if (wpe_contain_start_refusal(note, sizeof note))
-  snprintf(err, errsz, "%s", note);          /* the plan said why in its own words: the folder and the reason */
+  wpe_fmt_shown(err, errsz, "%s", note);     /* the plan said why in its own words: the folder and the reason */
  else if (!(hostcmd && hostcmd[0]) &&
      wpe_contain_engine_note(&wpe_contain_host_claude, "claude", cwd, note, sizeof note))
-  snprintf(err, errsz, "start: %s", note);
+  wpe_fmt_shown(err, errsz, "start: %s", note);
  else
-  snprintf(err, errsz, "start: %s", strerror(why));
+  wpe_fmt_shown(err, errsz, "start: %s", strerror(why));
 }
 
 /**

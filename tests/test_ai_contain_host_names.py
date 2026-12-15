@@ -101,7 +101,8 @@ def test_a_listed_credential_folder_refuses_the_start_with_its_reason(tmp_path, 
     home = Path(home_outside_emptied(request))
     _credentials(home)
     run = Run(tmp_path, probes={"read": [str(home / ".ssh" / "id")]}, home=home,
-              env_more={"XWPE_AI_HOST_READ": str(home / ".ssh"), **_config_env(home)}, wait_for_report=False)
+              env_more={"XWPE_AI_HOST_READ": str(home / ".ssh"), **_config_env(home)}, wait_for_report=False,
+              needles=["AIHostRead lists", "credentials"])
     assert run.report is None, "the hosted command started with a credential folder listed"
     assert "AIHostRead lists" in run.pane and "credentials" in run.pane and str(home / ".ssh") in run.pane, \
         "the pane never said which key, which folder and why:\n" + run.pane

@@ -33,7 +33,6 @@ FMT|we_ai.c|wpe_ai_tool_result_mark_cut|1|move
 FMT|we_ai.c|wpe_ai_web_fetch_start|3|move
 FMT|we_ai_diff.c|wpe_ai_diff|1|move
 FMT|we_ai_host.c|host_handle_line|2|move
-FMT|we_ai_host.c|host_start_failure_text|2|move
 FMT|we_ai_host.c|wpe_host_interrupt|1|move
 FMT|we_ai_host.c|wpe_host_start|2|move
 FMT|we_ai_http.c|ai_http_get_fail|1|move

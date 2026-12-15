@@ -52,6 +52,7 @@ we_ai_ui.c:ai_opt_save_provider_as:* 1 dialog field editing
 we_ai_ui.c:ai_opt_sync_widgets:* 2 dialog field editing
 we_ai_ui.c:ai_web_notice:* 2 dialog field editing
 we_ai_ui.c:e_ai_opt_advanced:* 12 dialog field editing
+we_ai_ui.c:ai_adv_add_host_folders:* 4 dialog field editing
 we_ai_ui.c:e_ai_options:* 23 dialog field editing
 we_ai_ui.c:e_ai_opt_pick_model:* 1 dialog field editing
 we_ai_ui.c:e_ai_pick:* 5 dialog field editing

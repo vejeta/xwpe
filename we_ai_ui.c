@@ -13964,10 +13964,18 @@ static const char *ai_adv_take_text(const W_OPTSTR *o, int which)
 }
 
 #ifdef WPE_AI_AGENT_HOST
-/** ai_adv_initial_text - What a field of the Advanced dialog opens with: the kept text, "" for none (the dialog copies it). */
-static char *ai_adv_initial_text(const char *kept)
+/**
+ * ai_adv_add_folder_field - One field of folders in the Advanced dialog, opened with what the file kept.
+ * @o: the dialog; @y: its row; @key: the key that reaches it; @header: its label; @kept: the kept text or NULL.
+ *
+ * What the user gets: the field shows the folders already saved, and an empty field when there are none.
+ */
+static void ai_adv_add_folder_field(W_OPTSTR *o, int y, int key, char *header, const char *kept)
 {
- return (char *)(kept ? kept : "");
+ if (kept)
+  e_add_wrstr(3, y, 27, y, 38, AI_OPT_HOSTS_MAX, -1, key, header, (char *)kept, NULL, o);
+ else
+  e_add_wrstr(3, y, 27, y, 38, AI_OPT_HOSTS_MAX, -1, key, header, "", NULL, o);
 }
 
 /**
@@ -13980,10 +13988,8 @@ static char *ai_adv_initial_text(const char *kept)
  */
 static void ai_adv_add_host_folders(W_OPTSTR *o)
 {
- e_add_wrstr(3, 10, 27, 10, 38, AI_OPT_HOSTS_MAX, -1, AltR, "Host reads (Alt-R):",
-             ai_adv_initial_text(wpe_contain_host_read_file()), NULL, o);     /* wstr[AI_ADV_HOST_READ_WSTR] */
- e_add_wrstr(3, 12, 27, 12, 38, AI_OPT_HOSTS_MAX, -1, AltT, "Host writes (Alt-T):",
-             ai_adv_initial_text(wpe_contain_host_write_file()), NULL, o);   /* wstr[AI_ADV_HOST_WRITE_WSTR] */
+ ai_adv_add_folder_field(o, 10, AltR, "Host reads (Alt-R):", wpe_contain_host_read_file());     /* wstr[AI_ADV_HOST_READ_WSTR] */
+ ai_adv_add_folder_field(o, 12, AltT, "Host writes (Alt-T):", wpe_contain_host_write_file());   /* wstr[AI_ADV_HOST_WRITE_WSTR] */
 }
 
 /** ai_adv_apply_host_folders - Keep what the two host-folder fields say. */
