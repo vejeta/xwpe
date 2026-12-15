@@ -13,6 +13,8 @@ import time
 
 import pytest
 
+from procinfo import cpu_ticks
+
 F_GETPIPE_SZ = getattr(fcntl, "F_GETPIPE_SZ", 1032)   # Linux's F_SETPIPE_SZ + 1
 
 CPU_BOUND = 0.05                  # of one core: a hold with nothing to do
@@ -62,13 +64,6 @@ def check_click_steps(trace_text, delay_ms, moved):
     assert steps == 1, \
         "the editor stepped %d times inside the repeat delay (read the " \
         "press at %d ms and the release at %d ms)" % (steps, press, release)
-
-
-def ticks(pid):
-    """The CPU time (user + system) the process has used, in clock ticks."""
-    with open("/proc/%d/stat" % pid) as fh:
-        fields = fh.read().rsplit(")", 1)[1].split()
-    return int(fields[11]) + int(fields[12])
 
 
 def blocked_writing_to_a_pipe(pid):
@@ -150,11 +145,18 @@ def cpu_fraction(pid, seconds):
 
     Fails when the editor ends the window asleep in a pipe write (see
     blocked_writing_to_a_pipe): a low CPU figure then hides a spin that a
-    full dump pipe holds still."""
-    first = ticks(pid)
+    full dump pipe holds still.
+
+    The CPU time comes from procinfo, which reads /proc where there is one
+    and ps elsewhere; a reading that cannot be taken means the editor is
+    gone, which fails the row instead of passing as an idle editor."""
+    first = cpu_ticks(pid)
+    assert first is not None, "the editor ended before its CPU time was read"
     start = time.monotonic()
     time.sleep(seconds)
-    used = (ticks(pid) - first) / os.sysconf("SC_CLK_TCK")
+    last = cpu_ticks(pid)
+    assert last is not None, "the editor ended while its CPU time was measured"
+    used = (last - first) / os.sysconf("SC_CLK_TCK")
     fraction = used / (time.monotonic() - start)
     assert not blocked_writing_to_a_pipe(pid), \
         "the editor sleeps in a write to a full pipe: a spin that reads as %.0f%% of a core" \
