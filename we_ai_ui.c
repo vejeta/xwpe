@@ -791,7 +791,10 @@ static int ai_pane_row_bytes(FENSTER *wf)
  * Return: 0 when all of `p` fits on one row (`cut` is then its length), else
  * 1 and `cut` is the row: up to and including the last space that fits (the
  * space stays on the row, so the rows joined again read exactly as written),
- * or a hard cut at the width inside a word longer than the row.  Columns
+ * or a hard cut at the width inside a word longer than the row.  A row is
+ * never wider than `width`, a break space included: a row one column wider
+ * would put the caret past the view and scroll the pane sideways, hiding
+ * the start of every row.  Columns
  * are counted as the screen draws them: a character takes the columns the
  * screen gives it (a wide one takes two), never fewer, so a row never runs
  * past the pane and the rows counted are the rows shown.  Every row of the
@@ -813,7 +816,6 @@ static int ai_wrap_cut(const char *p, int width, int max_bytes, int *cut)
  }
  if (!p[i]) { *cut = i; return 0; }             /* the rest fits */
  if (i == 0) i = e_utf8_seq_len((const unsigned char *)p, E_UTF8_MAX_BYTES);   /* a glyph wider than the row */
- if (p[i] == ' ') { *cut = i + 1; return 1; }   /* the break space hangs past the margin */
  if (lastspace > 0) { *cut = lastspace + 1; return 1; }   /* break after a space */
  *cut = i;                                      /* a hard cut inside a long word */
  return 1;

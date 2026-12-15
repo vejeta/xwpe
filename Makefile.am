@@ -2966,6 +2966,7 @@ EXTRA_DIST = \
   tests/test_ai_pane_scroll_lock.py \
   tests/test_ai_pane_wrap_agent.py \
   tests/test_ai_pane_wrap.py \
+  tests/test_ai_pane_wrap_refusal.py \
   tests/test_ai_pending_lock.py \
   tests/test_ai_persist.py \
   tests/test_ai_plan_approval.py \
