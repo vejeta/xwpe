@@ -1619,10 +1619,41 @@ static int count_of(char **v, const char *word)
 	return n;
 }
 
+/** net_facts_add - Put the prefix @text ("a.b.c.d/n" or "x::y/n") in @l; the test fails on a text that is not one. */
+static void net_facts_add(WpeNetList *l, const char *text)
+{
+	WpeNetPrefix p;
+
+	chk_true("the test's own prefix reads", wpe_net_prefix_parse(&p, text) == 0);
+	chk_true("and is added", wpe_net_list_add(l, &p) == 0);
+}
+
+/** facts_machine - What a made-up machine's network is: a public LAN, a VPN's split tunnel, a bridge, two halves of a default route. */
+static void facts_machine(WpeNetFacts *f)
+{
+	memset(f, 0, sizeof *f);
+	net_facts_add(&f->addrs, "198.51.100.7/32");
+	net_facts_add(&f->nets, "198.51.100.0/24");
+	net_facts_add(&f->routes, "198.51.100.0/24");
+	net_facts_add(&f->routes, "203.0.113.128/25");
+	net_facts_add(&f->routes, "10.88.0.0/24");
+	net_facts_add(&f->routes, "0.0.0.0/1");
+	net_facts_add(&f->routes, "128.0.0.0/1");
+	net_facts_add(&f->addrs, "2001:db8:77::2/128");
+	net_facts_add(&f->nets, "2001:db8:77::/64");
+	net_facts_add(&f->routes, "fd12:3456::/48");
+	net_facts_add(&f->routes, "8000::/1");
+}
+
+static WpeNetFacts a_machine;   /* what a_view gives every view that is not about the table itself */
+
 /** a_view - A view of a made-up machine: every list holds one place. */
 static void a_view(WpeContainView *v, int net, int helper)
 {
 	memset(v, 0, sizeof *v);
+	if (!a_machine.addrs.n)
+		facts_machine(&a_machine);
+	v->net_facts = &a_machine;
 	v->bwrap = "/usr/bin/bwrap";
 	v->pasta = (net == WPE_CONTAIN_NET_OPEN || net == WPE_CONTAIN_NET_ENDPOINT) ? "/usr/bin/pasta" : NULL;
 	v->ip = (net == WPE_CONTAIN_NET_OPEN || net == WPE_CONTAIN_NET_ENDPOINT) ? "/usr/sbin/ip" : NULL;
@@ -2573,18 +2604,208 @@ static void test_the_open_network_runs_bwrap_inside_pasta_with_the_blackholes(vo
 	sh = at(a, "/bin/sh", 0);
 	chk_true("a shell runs first, with a script", sh > 0 && strcmp(a[sh + 1], "-c") == 0);
 	script = sh + 2;
-	chk_true("the script blackholes the private ranges", sh > 0 && a[script] &&
-	         strstr(a[script], "blackhole 10.0.0.0/8") && strstr(a[script], "blackhole 172.16.0.0/12") &&
-	         strstr(a[script], "blackhole 192.168.0.0/16"));
+	chk_true("the script refuses the private ranges", sh > 0 && a[script] &&
+	         strstr(a[script], "prohibit 10.0.0.0/8") && strstr(a[script], "prohibit 172.16.0.0/12") &&
+	         strstr(a[script], "prohibit 192.168.0.0/16"));
 	chk_true("and link-local, shared and loopback ranges", a[script] &&
-	         strstr(a[script], "blackhole 169.254.0.0/16") && strstr(a[script], "blackhole 100.64.0.0/10") &&
-	         strstr(a[script], "blackhole 127.0.0.0/8"));
+	         strstr(a[script], "prohibit 169.254.0.0/16") && strstr(a[script], "prohibit 100.64.0.0/10") &&
+	         strstr(a[script], "prohibit 127.0.0.0/8"));
 	chk_true("and ends by running the rest", a[script] && strstr(a[script], "exec \"$@\"") != NULL);
 	bw = at(a, "/usr/bin/bwrap", 1);
 	chk_true("bwrap follows, as the script's program", bw > script);
 	wpe_contain_env_free(a);
 	wpe_contain_view_free(&v);
 }
+
+/** script_of - The route script of a pasta vector (the argument after the shell's -c), or NULL. */
+static const char *script_of(char **a)
+{
+	int sh = at(a, "/bin/sh", 0);
+
+	return (sh > 0 && a[sh + 1] && a[sh + 2]) ? a[sh + 2] : NULL;
+}
+
+/** occurrences - How many times @word appears in @text. */
+static int occurrences(const char *text, const char *word)
+{
+	int n = 0;
+
+	for (; text && (text = strstr(text, word)) != NULL; text += strlen(word))
+		n++;
+	return n;
+}
+
+/* @scenario SC-ai-hosted-net-unit-table */
+static void test_the_route_table_holds_the_addresses_networks_and_routes_of_the_machine(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	const char *s;
+
+	a_view(&v, WPE_CONTAIN_NET_OPEN, 1);
+	a = wpe_contain_ns_argv(&v, prog);
+	s = a ? script_of(a) : NULL;
+	chk_true("a script is made", s != NULL);
+	if (!s) {
+		wpe_contain_env_free(a);
+		wpe_contain_view_free(&v);
+		return;
+	}
+	chk_true("the machine's own address is refused",
+	         strstr(s, "route replace prohibit 198.51.100.7/32 || exit 1;") != NULL);
+	chk_true("and the public network it sits on", strstr(s, "prohibit 198.51.100.0/24 || exit 1;") != NULL);
+	chk_true("and a route a VPN adds, which no address covers",
+	         strstr(s, "prohibit 203.0.113.128/25 || exit 1;") != NULL);
+	chk_true("and a bridge's network", strstr(s, "prohibit 10.88.0.0/24 || exit 1;") != NULL);
+	chk("a network that is both an on-link network and a route is said once",
+	    occurrences(s, "prohibit 198.51.100.0/24 ||"), 1);
+	chk_true("the two halves of a default route are not networks",
+	         strstr(s, "prohibit 0.0.0.0/1 ||") == NULL && strstr(s, "prohibit 128.0.0.0/1 ||") == NULL);
+	chk_true("a network is refused with the type that answers 'Permission denied' at once, never a blackhole",
+	         strstr(s, "blackhole") == NULL && strstr(s, "unreachable") == NULL);
+	chk_true("every route line fails the start when it fails",
+	         occurrences(s, "route replace") > 0 &&
+	         occurrences(s, "route replace") == occurrences(s, "|| exit 1;"));
+	chk_true("the sandbox has no IPv6, so no IPv6 line is in the script",
+	         strstr(s, " -6 ") == NULL && strstr(s, "2001:db8") == NULL);
+	chk_true("the sandbox's own link is never refused", strstr(s, "192.0.2.") == NULL);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-hosted-net-unit-table-v6 */
+static void test_the_route_table_lists_both_families_when_the_network_has_ipv6(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	const char *s;
+
+	a_view(&v, WPE_CONTAIN_NET_ENDPOINT, 1);
+	v.forward_port = 43211;
+	v.net_ipv6 = 1;
+	a = wpe_contain_ns_argv(&v, prog);
+	s = a ? script_of(a) : NULL;
+	chk_true("a script is made", s != NULL);
+	if (!s) {
+		wpe_contain_env_free(a);
+		wpe_contain_view_free(&v);
+		return;
+	}
+	chk_true("the machine's IPv6 address and network are refused with the IPv6 form of the command",
+	         strstr(s, " \"$IP\" -6 route replace prohibit 2001:db8:77::2/128 || exit 1;") != NULL &&
+	         strstr(s, "-6 route replace prohibit 2001:db8:77::/64 || exit 1;") != NULL);
+	chk_true("and a routed IPv6 network", strstr(s, "-6 route replace prohibit fd12:3456::/48 || exit 1;") != NULL);
+	chk_true("and the unique-local, link-local, old site-local and local-use NAT64 ranges",
+	         strstr(s, "prohibit fc00::/7 ||") && strstr(s, "prohibit fe80::/10 ||") &&
+	         strstr(s, "prohibit fec0::/10 ||") && strstr(s, "prohibit 64:ff9b:1::/48 ||"));
+	chk_true("the half of a default route is not a network", strstr(s, "prohibit 8000::/1 ||") == NULL);
+	chk_true("the private range behind the NAT64 translator is refused as the IPv4 range is",
+	         strstr(s, "-6 route replace prohibit 64:ff9b::a00:0/104 || exit 1;") != NULL);
+	chk_true("and so is the machine's own public network behind it",
+	         strstr(s, "-6 route replace prohibit 64:ff9b::c633:6400/120 || exit 1;") != NULL);
+	chk_true("the listed network refuses its default route in both families",
+	         strstr(s, "\"$IP\" route replace prohibit default || exit 1;") != NULL &&
+	         strstr(s, "\"$IP\" -6 route replace prohibit default || exit 1;") != NULL);
+	chk_true("every route line fails the start when it fails",
+	         occurrences(s, "route replace") == occurrences(s, "|| exit 1;"));
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+#define TABLE_CAP     256   /* the prefixes the refused table holds: one more is no shorter table but no start */
+#define FIXED_IPV4    11    /* the IPv4 ranges refused whatever the machine is */
+
+/** facts_hosts - @n distinct host addresses of a made-up network, one /32 each. */
+static void facts_hosts(WpeNetFacts *f, int n)
+{
+	char text[32];
+	int i;
+
+	memset(f, 0, sizeof *f);
+	for (i = 1; i <= n; i++) {
+		snprintf(text, sizeof text, "203.0.113.%d/32", i);
+		net_facts_add(&f->addrs, text);
+	}
+}
+
+/* @scenario SC-ai-hosted-net-unit-table-full */
+static void test_a_table_that_does_not_fit_is_no_start_and_never_a_shorter_table(void)
+{
+	WpeContainView v;
+	WpeNetFacts f;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	const char *s;
+	char last[64];
+
+	a_view(&v, WPE_CONTAIN_NET_OPEN, 1);
+	facts_hosts(&f, TABLE_CAP - FIXED_IPV4);
+	v.net_facts = &f;
+	a = wpe_contain_ns_argv(&v, prog);
+	s = a ? script_of(a) : NULL;
+	snprintf(last, sizeof last, "prohibit 203.0.113.%d/32 || exit 1;", TABLE_CAP - FIXED_IPV4);
+	chk_true("a table of exactly the cap makes a start", s != NULL);
+	chk_true("and every address of it is in the script, the last one too", s && strstr(s, last) != NULL &&
+	         strstr(s, "prohibit 203.0.113.1/32 || exit 1;") != NULL);
+	wpe_contain_env_free(a);
+	wpe_net_facts_free(&f);
+
+	facts_hosts(&f, TABLE_CAP - FIXED_IPV4 + 1);
+	v.net_facts = &f;
+	errno = 0;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("one more than the cap is no vector at all", a == NULL);
+	chk("and the reason is the table's size", errno, E2BIG);
+	wpe_contain_env_free(a);
+	wpe_net_facts_free(&f);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-hosted-net-unit-table-link */
+static void test_a_network_inside_the_sandboxs_own_link_range_is_no_start(void)
+{
+	WpeContainView v;
+	WpeNetFacts f;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+
+	a_view(&v, WPE_CONTAIN_NET_OPEN, 1);
+	memset(&f, 0, sizeof f);
+	net_facts_add(&f.routes, "192.0.2.128/25");
+	v.net_facts = &f;
+	errno = 0;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a machine that uses the range the sandbox's link needs gets no vector", a == NULL);
+	chk("and the reason is that range", errno, EADDRINUSE);
+	wpe_contain_env_free(a);
+	wpe_net_facts_free(&f);
+	wpe_contain_view_free(&v);
+}
+
+#if WPE_HAS_NETLINK_ROUTES
+/* @scenario SC-ai-hosted-net-unit-read */
+static void test_the_machine_is_read_whole_or_not_at_all(void)
+{
+	WpeNetFacts f;
+	size_t i;
+	int whole_prefixes = 1, no_default = 1;
+
+	memset(&f, 0, sizeof f);
+	chk_true("this machine's addresses and routes are read", wpe_net_facts_read(&f, 1) == 0);
+	chk_true("it has at least one address", f.addrs.n >= 1);
+	for (i = 0; i < f.addrs.n; i++)
+		if (f.addrs.v[i].plen != (f.addrs.v[i].family == AF_INET ? 32 : 128))
+			whole_prefixes = 0;
+	chk_true("an address is read as a prefix of its whole length", whole_prefixes);
+	for (i = 0; i < f.routes.n; i++)
+		if (f.routes.v[i].plen <= 0)
+			no_default = 0;
+	chk_true("a route read is never the default one", no_default);
+	wpe_net_facts_free(&f);
+}
+#endif
 
 /* @scenario SC-ai-contain-p4b-unit-argv */
 static void test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_route(void)
@@ -2613,11 +2834,11 @@ static void test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_r
 	chk("bwrap makes no network namespace of its own: pasta's is the one", count_of(a, "--unshare-net"), 0);
 	sh = at(a, "/bin/sh", 0);
 	script = sh + 2;
-	chk_true("the script blackholes the default route, so the one way out is the forwarded port",
-	         sh > 0 && a[script] && strstr(a[script], "route replace blackhole default") != NULL);
+	chk_true("the script refuses the default route, so the one way out is the forwarded port",
+	         sh > 0 && a[script] && strstr(a[script], "route replace prohibit default || exit 1;") != NULL);
 	chk_true("and the private, link-local, shared and loopback ranges too",
-	         a[script] && strstr(a[script], "blackhole 10.0.0.0/8") && strstr(a[script], "blackhole 169.254.0.0/16") &&
-	         strstr(a[script], "blackhole 100.64.0.0/10") && strstr(a[script], "blackhole 127.0.0.0/8"));
+	         a[script] && strstr(a[script], "prohibit 10.0.0.0/8") && strstr(a[script], "prohibit 169.254.0.0/16") &&
+	         strstr(a[script], "prohibit 100.64.0.0/10") && strstr(a[script], "prohibit 127.0.0.0/8"));
 	wpe_contain_env_free(a);
 	v.forward_port = 0;
 	a = wpe_contain_ns_argv(&v, prog);
@@ -2634,7 +2855,7 @@ static void test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_r
 	a = wpe_contain_ns_argv(&v, prog);
 	chk_true("the open network forwards nothing whatever port it is handed",
 	         a && count_of(a, "43211") == 0 && at_pair(a, "-T", "none") > 0 &&
-	         strstr(a[at(a, "/bin/sh", 0) + 2], "route replace blackhole default") == NULL);
+	         strstr(a[at(a, "/bin/sh", 0) + 2], "route replace prohibit default") == NULL);
 	wpe_contain_env_free(a);
 	wpe_contain_view_free(&v);
 }
@@ -5624,6 +5845,13 @@ int main(int argc, char **argv)
 	test_the_hash_record_judges_a_file_by_what_is_in_it();
 	test_the_open_network_runs_bwrap_inside_pasta_with_the_blackholes();
 	test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_route();
+	test_the_route_table_holds_the_addresses_networks_and_routes_of_the_machine();
+	test_the_route_table_lists_both_families_when_the_network_has_ipv6();
+	test_a_table_that_does_not_fit_is_no_start_and_never_a_shorter_table();
+	test_a_network_inside_the_sandboxs_own_link_range_is_no_start();
+#if WPE_HAS_NETLINK_ROUTES
+	test_the_machine_is_read_whole_or_not_at_all();
+#endif
 	test_both_runtime_folders_are_masked_with_or_without_the_environment();
 	test_an_engines_files_are_the_hosts_own_read_only_with_its_places_writable();
 	test_the_engines_have_the_endpoint_and_the_web_gives_them_the_open_network();

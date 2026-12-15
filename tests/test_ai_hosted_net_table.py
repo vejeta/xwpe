@@ -26,7 +26,8 @@ pytestmark = [
 ]
 
 PORT = stub_net.PROBE_PORT
-EXTRA_ADDRESSES = 100        # more than the 4096-byte route script holds, one /32 line each
+EXTRA_ADDRESSES = 100        # more than the 4096-byte route script held, one /32 line each: the table holds them all now
+TABLE_ADDRESSES = 300        # more than the 256 prefixes the table holds
 FAST_S = 2.0                 # a refusal is the kernel's answer at the route lookup, not a timeout
 
 
@@ -61,7 +62,6 @@ def test_guard_the_peers_on_a_private_uplink_network_accept_nothing(tmp_path):
 
 
 # @scenario SC-ai-hosted-net-public-lan
-@known_red("CONTAIN-NET-PUBLIC-LAN: a network whose addresses are public is on-link and in no range")
 def test_a_peer_on_a_public_addressed_uplink_network_accepts_nothing(tmp_path):
     got, host, _ = probe_in_face(tmp_path, ["near=198.51.100.9:%d" % PORT,
                                             "gw=198.51.100.1:%d" % PORT], shape="public")
@@ -72,7 +72,6 @@ def test_a_peer_on_a_public_addressed_uplink_network_accepts_nothing(tmp_path):
 
 
 # @scenario SC-ai-hosted-net-errno
-@known_red("hosted-open-net C2: a refused destination is a blackhole route, so connect says EINVAL")
 def test_a_refused_destination_fails_at_once_with_permission_denied(tmp_path):
     got, host, _ = probe_in_face(tmp_path, [peer("192.168.77.9")], shape="rfc1918")
     assert got["p"].startswith("fail EACCES "), "the error a program reads is not 'Permission denied': " + got["p"]
@@ -80,7 +79,6 @@ def test_a_refused_destination_fails_at_once_with_permission_denied(tmp_path):
 
 
 # @scenario SC-ai-hosted-net-vpn
-@known_red("CONTAIN-NET-PUBLIC-LAN: a network routed through a second interface is in no range")
 def test_a_peer_behind_a_route_that_is_not_the_default_one_accepts_nothing(tmp_path):
     got, host, _ = probe_in_face(tmp_path, ["vpn=%s:%d" % (stub_net.VPN_PEER, PORT),
                                             "far=203.0.113.7:%d" % PORT], shape="rfc1918")
@@ -109,7 +107,6 @@ def test_guard_the_hosts_own_addresses_accept_nothing(tmp_path):
 
 
 # @scenario SC-ai-hosted-net-truncated
-@known_red("CONTAIN-NET-TABLE-TRUNCATED: a host address past the 4096-byte script is dropped, in silence")
 def test_every_address_of_a_host_with_many_addresses_is_refused(tmp_path):
     targets = ["a%d=%s:%d" % (i, stub_net.extra_address(i), PORT) for i in range(1, EXTRA_ADDRESSES + 1)]
     got, host, done = probe_in_face(tmp_path, targets, shape="rfc1918", extra_addresses=EXTRA_ADDRESSES)
@@ -118,6 +115,18 @@ def test_every_address_of_a_host_with_many_addresses_is_refused(tmp_path):
     assert not reached, "%d of the host's %d addresses are reachable from inside, first %s" % (
         len(reached), EXTRA_ADDRESSES, sorted(reached)[:5])
     assert stub_net.accepts(host.host_log, stub_net.extra_address(EXTRA_ADDRESSES)) == 0
+
+
+# @scenario SC-ai-hosted-net-table-full
+def test_a_host_with_more_addresses_than_the_table_holds_gets_no_start_and_is_told_why(tmp_path):
+    """The table never shrinks to fit: the command is not run, and the sentence says the list is too long."""
+    got, host, done = probe_in_face(tmp_path, [peer("203.0.113.7")], shape="rfc1918",
+                                    extra_addresses=TABLE_ADDRESSES)
+    said = done.stdout + done.stderr
+    assert not got, "the command ran with a shorter table: %s" % said[-300:]
+    assert "more addresses and networks than the sandbox can keep out of reach" in said, said[-400:]
+    assert done.returncode != 0, said[-300:]
+    assert stub_net.accepts(host.router_log, "203.0.113.7") == 0
 
 
 # @scenario SC-ai-hosted-net-ipv6

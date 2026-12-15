@@ -10,7 +10,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ifaddrs.h>
 #include <limits.h>
 #include <netinet/in.h>
 #include <signal.h>
@@ -1433,16 +1432,34 @@ static const char *const contain_pasta_flags[] = {
 #define CONTAIN_PORT_TEXT       8        /* a port number as text, with its end */
 #define CONTAIN_PORT_MAX        65535
 
-/* The ranges nothing inside the open network may reach: this host's own
-   (0/8, loopback), the private ranges, carrier-grade NAT, link-local (the
-   cloud metadata address is here), the benchmarking range, multicast and
-   the reserved block.  The host's own addresses are added one by one. */
-static const char *const contain_blackhole_ranges[] = {
+/* The ranges nothing inside the open network may reach whatever this machine
+   is: this host's own (0/8, loopback), the private ranges, carrier-grade NAT,
+   link-local (the cloud metadata address is here), the benchmarking range,
+   multicast and the reserved block.  The machine's own addresses, networks and
+   routes are added to them (contain_refused_table). */
+static const char *const contain_refused_v4[] = {
  "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
  "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15",
  "224.0.0.0/4", "240.0.0.0/4", NULL
 };
-#define CONTAIN_SCRIPT_MAX 4096
+/* The same for IPv6: unique-local (the cloud metadata address fd00:ec2::254 is
+   here), link-local, the old site-local range, multicast, IPv4-mapped, 6to4,
+   Teredo and the local-use NAT64 block.  The NAT64 prefix that carries IPv4
+   (64:ff9b::/96) is refused range by range, from the IPv4 table. */
+static const char *const contain_refused_v6[] = {
+ "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8", "::ffff:0:0/96", "2002::/16",
+ "2001::/32", "64:ff9b:1::/48", NULL
+};
+/* The well-known NAT64 prefix: an IPv4 address behind it is reached through a translator. */
+static const char contain_nat64_prefix[] = "64:ff9b::";
+#define CONTAIN_NAT64_V4_AT    12            /* the byte where the IPv4 address starts inside it */
+#define CONTAIN_NAT64_BASE_BITS 96
+#define CONTAIN_WIDE_PLEN_V4    8             /* a network shorter than this is a default route in two halves, not a network */
+#define CONTAIN_WIDE_PLEN_V6    16
+#define CONTAIN_TABLE_MAX       256           /* prefixes the table holds; more is a start that fails, never a shorter table */
+/* One sh -c argument is at most 128 KiB; the script stays well under it. */
+#define CONTAIN_SCRIPT_MAX      (100 * 1024)
+#define CONTAIN_PREFIX_TEXT     56            /* "address/length" of either family, with its end */
 
 /* A vector under construction (unlike a WpeContainList it keeps repeats: an option appears many times). */
 typedef struct {
@@ -2025,55 +2042,321 @@ static int contain_net_uses_pasta(int net)
  return net == WPE_CONTAIN_NET_OPEN || net == WPE_CONTAIN_NET_ENDPOINT;
 }
 
-/**
- * contain_script_add_hosts - The host's own IPv4 addresses, one blackhole each.
- * @script: the text being built.
- *
- * The private ranges do not cover an address the host has on a public
- * interface; a service bound to every address of the host would be reachable
- * through it.  A host address that is already inside one of the ranges is
- * said again harmlessly (route replace).
- */
-static void contain_script_add_hosts(WpeFmtText *script)
-{
- struct ifaddrs *list, *it;
- char text[INET_ADDRSTRLEN];
- struct sockaddr_in *sin;
+/* What a refused table or its script can fail with.  The first is memory; the others
+   are a start that does not happen, each with its own sentence (contain_plan_refuse_net). */
+#define CONTAIN_TABLE_OK      0
+#define CONTAIN_TABLE_MEMORY  (-1)
+#define CONTAIN_TABLE_FULL    (-2)    /* more prefixes than the table holds */
+#define CONTAIN_TABLE_LINK    (-3)    /* a network of the machine is the range the sandbox's own link uses */
+#define CONTAIN_TABLE_UNREAD  (-4)    /* the system would not say what the machine's network is */
 
- if (getifaddrs(&list) != 0)
-  return;
- for (it = list; it; it = it->ifa_next) {
-  if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET)
-   continue;
-  sin = (struct sockaddr_in *)it->ifa_addr;
-  if (!inet_ntop(AF_INET, &sin->sin_addr, text, sizeof text))
-   continue;
-  if (!wpe_fmt_add_block(script, " \"$IP\" route replace blackhole %s/32;", text))
-   break;
- }
- freeifaddrs(list);
+/* What a refused prefix is, for the words that name it to the user. */
+#define CONTAIN_REFUSED_MACHINE  0    /* an address of this machine */
+#define CONTAIN_REFUSED_NETWORK  1    /* a network around it: on-link or routed */
+#define CONTAIN_REFUSED_RESERVED 2    /* a range nobody may reach, whatever this machine is */
+
+/* The range pasta gives the sandbox for its own link (flags above): never refused, or nothing could leave. */
+static const unsigned char contain_link_addr[] = { 192, 0, 2, 0 };
+#define CONTAIN_LINK_PLEN 24
+
+/** One refused prefix and what it is. */
+typedef struct {
+ WpeNetPrefix prefix;
+ int cls;                    /* CONTAIN_REFUSED_* */
+} ContainRefused;
+
+/** The table: every prefix the open network refuses, on the heap and never more than CONTAIN_TABLE_MAX. */
+typedef struct {
+ ContainRefused *v;
+ size_t n;
+} ContainTable;
+
+/** contain_table_begin - Make room for a full table.  Return: 0, or CONTAIN_TABLE_MEMORY. */
+static int contain_table_begin(ContainTable *t)
+{
+ t->n = 0;
+ t->v = malloc(CONTAIN_TABLE_MAX * sizeof *t->v);
+ return t->v ? CONTAIN_TABLE_OK : CONTAIN_TABLE_MEMORY;
+}
+
+/** contain_table_free - Free the table. */
+static void contain_table_free(ContainTable *t)
+{
+ free(t->v);
+ t->v = NULL;
+ t->n = 0;
+}
+
+/** contain_in_link_range - Does @p share an address with the range the sandbox's own link uses? */
+static int contain_in_link_range(const WpeNetPrefix *p)
+{
+ WpeNetPrefix link;
+
+ memset(&link, 0, sizeof link);
+ link.family = AF_INET;
+ memcpy(link.addr, contain_link_addr, sizeof contain_link_addr);
+ link.plen = CONTAIN_LINK_PLEN;
+ return wpe_net_prefix_overlaps(&link, p);
 }
 
 /**
- * contain_blackhole_script - The shell text that makes the open network
- * reach the outside world only, run inside pasta's namespace before bwrap.
- * @v: the view (its ip program); @script: receives it.
- * Return: 0, or -1 when it does not fit.
+ * contain_table_add - Put one prefix in the table, once.
+ * @t: the table; @p: the prefix; @cls: CONTAIN_REFUSED_*.
+ *
+ * A prefix already there is left as it was (the first word that named it stays).
+ * Return: CONTAIN_TABLE_OK, CONTAIN_TABLE_LINK for a prefix inside the sandbox's own link,
+ * CONTAIN_TABLE_FULL when there is no room for one more.
  */
-static int contain_blackhole_script(const WpeContainView *v, char *script)
+static int contain_table_add(ContainTable *t, const WpeNetPrefix *p, int cls)
 {
- WpeFmtText text;
  size_t i;
 
- wpe_fmt_begin_whole(&text, script, CONTAIN_SCRIPT_MAX);
+ if (contain_in_link_range(p))
+  return CONTAIN_TABLE_LINK;
+ for (i = 0; i < t->n; i++)
+  if (t->v[i].prefix.family == p->family && t->v[i].prefix.plen == p->plen &&
+      wpe_net_prefix_covers(&t->v[i].prefix, p))
+   return CONTAIN_TABLE_OK;
+ if (t->n >= CONTAIN_TABLE_MAX)
+  return CONTAIN_TABLE_FULL;
+ t->v[t->n].prefix = *p;
+ t->v[t->n].cls = cls;
+ t->n++;
+ return CONTAIN_TABLE_OK;
+}
+
+/** contain_prefix_is_wide - Is @p so short that it is half of a default route (OpenVPN's 0.0.0.0/1 and 128.0.0.0/1), not a network? */
+static int contain_prefix_is_wide(const WpeNetPrefix *p)
+{
+ return p->plen < (p->family == AF_INET ? CONTAIN_WIDE_PLEN_V4 : CONTAIN_WIDE_PLEN_V6);
+}
+
+/**
+ * contain_table_add_list - Put a list of the machine's prefixes in the table.
+ * @t: the table; @l: the list; @cls: their class; @with_ipv6: take the IPv6 ones;
+ * @skip_wide: leave out the prefixes contain_prefix_is_wide names.
+ * Return: CONTAIN_TABLE_OK or the failure of contain_table_add.
+ */
+static int contain_table_add_list(ContainTable *t, const WpeNetList *l, int cls, int with_ipv6, int skip_wide)
+{
+ size_t i;
+ int rc;
+
+ for (i = 0; i < l->n; i++) {
+  if (l->v[i].family == AF_INET6 && !with_ipv6)
+   continue;
+  if (skip_wide && contain_prefix_is_wide(&l->v[i]))
+   continue;
+  rc = contain_table_add(t, &l->v[i], cls);
+  if (rc != CONTAIN_TABLE_OK)
+   return rc;
+ }
+ return CONTAIN_TABLE_OK;
+}
+
+/**
+ * contain_table_add_machine - The machine's own addresses, the networks they sit on and every other
+ * route of its main table.
+ * @t: the table; @f: what the machine is; @with_ipv6: take the IPv6 ones.
+ *
+ * What the user gets: a service bound to every address of the machine, a printer on the home
+ * network, a company network a VPN routes to a tunnel whose own address is one host: none of them
+ * is reachable from a hosted program, whether the network uses public or private addresses.
+ */
+static int contain_table_add_machine(ContainTable *t, const WpeNetFacts *f, int with_ipv6)
+{
+ int rc = contain_table_add_list(t, &f->addrs, CONTAIN_REFUSED_MACHINE, with_ipv6, 0);
+
+ if (rc == CONTAIN_TABLE_OK)
+  rc = contain_table_add_list(t, &f->nets, CONTAIN_REFUSED_NETWORK, with_ipv6, 1);
+ if (rc == CONTAIN_TABLE_OK)
+  rc = contain_table_add_list(t, &f->routes, CONTAIN_REFUSED_NETWORK, with_ipv6, 1);
+ return rc;
+}
+
+/**
+ * contain_table_add_fixed - The ranges that are refused whatever the machine is.
+ * @t: the table; @with_ipv6: the IPv6 ranges too.
+ */
+static int contain_table_add_fixed(ContainTable *t, int with_ipv6)
+{
+ WpeNetPrefix p;
+ size_t i;
+ int rc;
+
+ for (i = 0; contain_refused_v4[i]; i++) {
+  if (wpe_net_prefix_parse(&p, contain_refused_v4[i]) != 0)
+   return CONTAIN_TABLE_UNREAD;
+  rc = contain_table_add(t, &p, CONTAIN_REFUSED_RESERVED);
+  if (rc != CONTAIN_TABLE_OK)
+   return rc;
+ }
+ for (i = 0; with_ipv6 && contain_refused_v6[i]; i++) {
+  if (wpe_net_prefix_parse(&p, contain_refused_v6[i]) != 0)
+   return CONTAIN_TABLE_UNREAD;
+  rc = contain_table_add(t, &p, CONTAIN_REFUSED_RESERVED);
+  if (rc != CONTAIN_TABLE_OK)
+   return rc;
+ }
+ return CONTAIN_TABLE_OK;
+}
+
+/**
+ * contain_table_add_nat64 - For every IPv4 prefix of the table, the same prefix behind the NAT64 translator.
+ * @t: the table.
+ *
+ * A network with a translator reaches an IPv4 address through 64:ff9b::<address>; refused only
+ * by its IPv4 form, the local network would be one prefix away.  The twins are made from the
+ * IPv4 table, so the two cannot differ.
+ */
+static int contain_table_add_nat64(ContainTable *t)
+{
+ unsigned char base[WPE_NET_ADDR_BYTES];
+ WpeNetPrefix twin;
+ size_t i, seen = t->n;
+ int rc;
+
+ if (inet_pton(AF_INET6, contain_nat64_prefix, base) != 1)
+  return CONTAIN_TABLE_UNREAD;
+ for (i = 0; i < seen; i++) {
+  if (t->v[i].prefix.family != AF_INET)
+   continue;
+  memset(&twin, 0, sizeof twin);
+  twin.family = AF_INET6;
+  memcpy(twin.addr, base, sizeof base);
+  memcpy(twin.addr + CONTAIN_NAT64_V4_AT, t->v[i].prefix.addr, sizeof(struct in_addr));
+  twin.plen = CONTAIN_NAT64_BASE_BITS + t->v[i].prefix.plen;
+  rc = contain_table_add(t, &twin, t->v[i].cls);
+  if (rc != CONTAIN_TABLE_OK)
+   return rc;
+ }
+ return CONTAIN_TABLE_OK;
+}
+
+/**
+ * contain_refused_table - Every prefix a hosted program's open network must not reach.
+ * @t: receives the table (begin it first, free it after); @f: what the machine is; @with_ipv6:
+ * the sandbox has IPv6, so both families are listed.
+ *
+ * The one place the refused set is made, for the assistant's tool commands and the hosted programs
+ * alike: the machine's own addresses, the networks they sit on, every route of the main table that
+ * is not the default one, and the fixed ranges.  What does not fit is a failure and never a shorter
+ * table, because a prefix left out is a network left reachable.
+ * Return: CONTAIN_TABLE_OK or a failure.
+ */
+static int contain_refused_table(ContainTable *t, const WpeNetFacts *f, int with_ipv6)
+{
+ int rc = contain_table_add_machine(t, f, with_ipv6);
+
+ if (rc == CONTAIN_TABLE_OK)
+  rc = contain_table_add_fixed(t, with_ipv6);
+ if (rc == CONTAIN_TABLE_OK && with_ipv6)
+  rc = contain_table_add_nat64(t);
+ return rc;
+}
+
+/**
+ * contain_script_add_refused - One route line for each prefix of the table, each failing the start.
+ * @text: the heap text being built; @t: the table.
+ *
+ * What the user gets: a program that connects to a refused address is told "Permission denied" at
+ * once, the kernel's answer at the route lookup, with no wait and nothing sent.  A line that cannot
+ * be applied ends the start (`|| exit 1`), so a network is never left half refused.
+ */
+static void contain_script_add_refused(WpeFmtText *text, const ContainTable *t)
+{
+ char prefix[CONTAIN_PREFIX_TEXT];
+ size_t i;
+
+ for (i = 0; i < t->n; i++) {
+  if (wpe_net_prefix_text(&t->v[i].prefix, prefix, sizeof prefix) != 0)
+   continue;
+  if (t->v[i].prefix.family == AF_INET6)
+   wpe_fmt_add(text, " \"$IP\" -6 route replace prohibit %s || exit 1;", prefix);
+  else
+   wpe_fmt_add(text, " \"$IP\" route replace prohibit %s || exit 1;", prefix);
+ }
+}
+
+/**
+ * contain_route_script - The shell text that makes the open network reach the outside world
+ * only, run inside pasta's namespace before bwrap.
+ * @v: the view (its ip program, its network, its facts); @t: the table; @script: receives the text
+ * on the heap (free it).
+ *
+ * The listed network (the endpoint) also refuses its default route, so the one way out is the
+ * port the editor forwards.
+ * Return: CONTAIN_TABLE_OK, CONTAIN_TABLE_MEMORY, or CONTAIN_TABLE_FULL for a script past its bound.
+ */
+static int contain_route_script(const WpeContainView *v, const ContainTable *t, char **script)
+{
+ WpeFmtText text;
+ size_t len = 0;
+
+ wpe_fmt_begin_heap(&text);
  wpe_fmt_add(&text, "IP='%s';", v->ip ? v->ip : CONTAIN_IP_NAME);
- for (i = 0; contain_blackhole_ranges[i]; i++)
-  wpe_fmt_add(&text, " \"$IP\" route replace blackhole %s || exit 1;", contain_blackhole_ranges[i]);
- contain_script_add_hosts(&text);
- if (v->net == WPE_CONTAIN_NET_ENDPOINT)
-  wpe_fmt_add(&text, " \"$IP\" route replace blackhole %s || exit 1;", CONTAIN_ROUTE_DEFAULT);
+ contain_script_add_refused(&text, t);
+ if (v->net == WPE_CONTAIN_NET_ENDPOINT) {
+  wpe_fmt_add(&text, " \"$IP\" route replace prohibit %s || exit 1;", CONTAIN_ROUTE_DEFAULT);
+  if (v->net_ipv6)
+   wpe_fmt_add(&text, " \"$IP\" -6 route replace prohibit %s || exit 1;", CONTAIN_ROUTE_DEFAULT);
+ }
  wpe_fmt_add(&text, " exec \"$@\"");
- return wpe_fmt_end(&text, NULL) == WPE_FMT_OK ? 0 : -1;
+ *script = wpe_fmt_end_heap(&text, &len);
+ if (!*script)
+  return CONTAIN_TABLE_MEMORY;
+ if (len > CONTAIN_SCRIPT_MAX) {
+  free(*script);
+  *script = NULL;
+  return CONTAIN_TABLE_FULL;
+ }
+ return CONTAIN_TABLE_OK;
+}
+
+/**
+ * contain_make_script - The route script of a view: the machine's facts, the table, the text.
+ * @v: the view; @script: receives the text on the heap (free it).
+ *
+ * The facts are the view's own when it carries them (a test), else read from the machine now.
+ * Return: CONTAIN_TABLE_OK or a failure; nothing is allocated for a failure.
+ */
+static int contain_make_script(const WpeContainView *v, char **script)
+{
+ WpeNetFacts own;
+ const WpeNetFacts *facts = v->net_facts;
+ ContainTable table;
+ int rc;
+
+ memset(&own, 0, sizeof own);
+ if (!facts) {
+  if (wpe_net_facts_read(&own, v->net_ipv6) != 0)
+   return errno == ENOMEM ? CONTAIN_TABLE_MEMORY : CONTAIN_TABLE_UNREAD;
+  facts = &own;
+ }
+ rc = contain_table_begin(&table);
+ if (rc == CONTAIN_TABLE_OK) {
+  rc = contain_refused_table(&table, facts, v->net_ipv6);
+  if (rc == CONTAIN_TABLE_OK)
+   rc = contain_route_script(v, &table, script);
+ }
+ contain_table_free(&table);
+ wpe_net_facts_free(&own);
+ return rc;
+}
+
+/** contain_table_errno - The errno a failed table leaves on the vector that was to hold it. */
+static int contain_table_errno(int rc)
+{
+ switch (rc) {
+ case CONTAIN_TABLE_FULL:
+  return E2BIG;
+ case CONTAIN_TABLE_LINK:
+  return EADDRINUSE;
+ case CONTAIN_TABLE_UNREAD:
+  return EIO;
+ default:
+  return ENOMEM;
+ }
 }
 
 /**
@@ -2094,17 +2377,15 @@ static int contain_argv_pasta_port(ContainVec *a, const WpeContainView *v)
 }
 
 /**
- * contain_argv_pasta - What goes before bwrap when the network is open:
- * pasta, its options, and the shell that blackholes the routes and then runs
- * the rest.
+ * contain_argv_pasta_words - pasta, its options, its forwarded port and the shell that
+ * runs @script and then the rest.
+ * @a: the vector; @v: the view; @script: the route script.
+ * Return: 0, or -1 out of memory or for an endpoint with no port.
  */
-static int contain_argv_pasta(ContainVec *a, const WpeContainView *v)
+static int contain_argv_pasta_words(ContainVec *a, const WpeContainView *v, const char *script)
 {
- char script[CONTAIN_SCRIPT_MAX];
  int i;
 
- if (contain_blackhole_script(v, script) != 0)
-  return -1;
  if (contain_vec_add(a, v->pasta))
   return -1;
  for (i = 0; contain_pasta_flags[i]; i++)
@@ -2116,6 +2397,27 @@ static int contain_argv_pasta(ContainVec *a, const WpeContainView *v)
      contain_vec_add(a, "-c") || contain_vec_add(a, script) || contain_vec_add(a, "sh"))
   return -1;
  return 0;
+}
+
+/**
+ * contain_argv_pasta - What goes before bwrap when the network is open:
+ * pasta, its options, and the shell that refuses the routes and then runs
+ * the rest.
+ * @a: the vector; @v: the view.
+ * Return: CONTAIN_TABLE_OK, CONTAIN_TABLE_MEMORY, or the failure of the table (the start does not
+ * happen, and the user is told why).
+ */
+static int contain_argv_pasta(ContainVec *a, const WpeContainView *v)
+{
+ char *script = NULL;
+ int rc = contain_make_script(v, &script);
+
+ if (rc != CONTAIN_TABLE_OK)
+  return rc;
+ if (contain_argv_pasta_words(a, v, script) != 0)
+  rc = CONTAIN_TABLE_MEMORY;
+ free(script);
+ return rc;
 }
 
 /* The folders an engine's view empties: where the user's sockets and the system's live, and the temporary
@@ -2169,24 +2471,33 @@ static int contain_argv_files(ContainVec *a, const WpeContainView *v)
  * mask, so a workspace that is the home folder or a grant that holds ~/.ssh
  * still hides what the table hides.  With the network open, or the endpoint (one
  * forwarded port to the editor's proxy), the vector starts with pasta and its
- * blackhole script; with it off, bwrap's own network namespace leaves only
+ * route script; with it off, bwrap's own network namespace leaves only
  * loopback.  A view of the host's own files (an engine) has the files read-only
  * with its writable places over them, and no masks.
  * Return: the NULL-terminated vector of malloc'd strings (contain_env_free's
- * kind), NULL on out of memory.
+ * kind), NULL on failure with errno ENOMEM (out of memory), E2BIG (the machine
+ * has more networks than the refused table holds), EADDRINUSE (a network of the
+ * machine is the range of the sandbox's own link) or EIO (the machine would not
+ * say what its network is).  A refused table never gives a shorter vector.
  */
 char **wpe_contain_ns_argv(const WpeContainView *v, char *const *program)
 {
  ContainVec a = { NULL, 0, 0 };
+ int failure = CONTAIN_TABLE_MEMORY;
 
- if (contain_net_uses_pasta(v->net) && contain_argv_pasta(&a, v) != 0)
-  goto fail;
+ if (contain_net_uses_pasta(v->net)) {
+  failure = contain_argv_pasta(&a, v);
+  if (failure != CONTAIN_TABLE_OK)
+   goto fail;
+  failure = CONTAIN_TABLE_MEMORY;
+ }
  if (contain_vec_add(&a, v->bwrap) || contain_argv_flags(&a, v) ||
      contain_argv_files(&a, v) || contain_argv_program(&a, v, program))
   goto fail;
  return a.v;
 fail:
  wpe_contain_env_free(a.v);
+ errno = contain_table_errno(failure);
  return NULL;
 }
 
@@ -2345,6 +2656,11 @@ static void contain_userns_note(char *out, size_t n)
  wpe_fmt_shown(out, n, "%s", CONTAIN_WHY_USERNS);
 }
 
+/* What the probe's network is made from: no machine at all, only the fixed ranges.  The probe asks
+   whether pasta and ip work here, not what this machine's network is, so a machine with a long
+   route table is not mistaken for one without a sandbox. */
+static const WpeNetFacts contain_probe_facts;
+
 /** contain_probe_view - The smallest view a probe runs in: the system folders and nothing else. */
 static int contain_probe_view(WpeContainView *v, const char *bwrap, const char *pasta,
                               const char *ip)
@@ -2353,6 +2669,7 @@ static int contain_probe_view(WpeContainView *v, const char *bwrap, const char *
  v->bwrap = bwrap;
  v->pasta = pasta;
  v->ip = ip;
+ v->net_facts = &contain_probe_facts;
  v->net = pasta ? WPE_CONTAIN_NET_OPEN : WPE_CONTAIN_NET_OFF;
  v->streams = WPE_CONTAIN_STREAMS_OUT;      /* all the probe's output is the sandbox's own words: the trace has them */
  return contain_view_system(v);
@@ -5410,17 +5727,23 @@ static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSyst
 #define CONTAIN_RESOLV_FILE "/etc/resolv.conf"
 #define CONTAIN_RESOLV_KEY  "nameserver"
 
-/** contain_in_blackholed_range - Is the IPv4 address @text inside a range the open network blackholes? */
-static int contain_in_blackholed_range(const char *text)
+/**
+ * contain_in_refused_range - Is the IPv4 address @text inside a range the open network refuses whatever the machine is?
+ * Read from the fixed table the routes are made from, so the two cannot differ.
+ */
+static int contain_in_refused_range(const char *text)
 {
- unsigned a, b, c, d;
+ WpeNetPrefix range, host;
+ char whole[CONTAIN_PREFIX_TEXT];
+ size_t i;
 
- if (sscanf(text, "%u.%u.%u.%u", &a, &b, &c, &d) != 4 || a > 255 || b > 255)
+ if (WPE_FMT_WHOLE(whole, "%s/32", text) != WPE_FMT_OK || wpe_net_prefix_parse(&host, whole) != 0 ||
+     host.family != AF_INET)
   return 0;
- return a == 0 || a == 10 || a == 127 || (a == 100 && b >= 64 && b <= 127) ||
-        (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) ||
-        (a == 192 && b == 168) || (a == 198 && (b == 18 || b == 19)) ||
-        (a == 192 && b == 0 && c == 0);
+ for (i = 0; contain_refused_v4[i]; i++)
+  if (wpe_net_prefix_parse(&range, contain_refused_v4[i]) == 0 && wpe_net_prefix_covers(&range, &host))
+   return 1;
+ return 0;
 }
 
 /**
@@ -5428,7 +5751,7 @@ static int contain_in_blackholed_range(const char *text)
  * @server, @n: receive the first name server when so.
  *
  * Names resolve only when some name server of the system lies outside the
- * blackholed ranges.  systemd-resolved (127.0.0.53), a router on the LAN and
+ * refused ranges.  systemd-resolved (127.0.0.53), a router on the LAN and
  * a Tailscale resolver (100.100.100.100) are all inside them.  A name server
  * that is not IPv4 is not counted (the sandbox has only IPv4).
  * Return: 1 when every IPv4 name server is blocked (and there is one).
@@ -5449,7 +5772,7 @@ int wpe_contain_dns_blocked(char *server, size_t n)
   if (strchr(addr, ':'))
    continue;
   total++;
-  if (contain_in_blackholed_range(addr)) {
+  if (contain_in_refused_range(addr)) {
    blocked++;
    if (!first[0])
     contain_path_set(first, sizeof first, addr);
@@ -5756,7 +6079,7 @@ static void contain_report_landlock(const WpeContainSystem *sys, WpeContainRepor
  * A tool, hook or git command in namespaces: its files are the system, the
  * workspace and what the user granted, its home is empty, its processes and
  * its sockets are its own, and its network is off or the open one with the
- * host and the LAN blackholed.  Anything else (an engine, a system without
+ * host and the LAN refused.  Anything else (an engine, a system without
  * bwrap, the mode Off) holds the environment, the file-size limit and, where
  * the system has it, no_new_privs, and the report says what is not held.
  */
@@ -6342,6 +6665,42 @@ static const char *contain_wrapper_program(const WpeContainView *v, const WpeCon
  return sys->bwrap;
 }
 
+/* The sentences of a start that does not happen because the refused table cannot be made. */
+#define CONTAIN_SAY_TABLE_FULL \
+ "[AI] not started: this computer has more addresses and networks than the sandbox can keep out of reach " \
+ "(the limit is 256), and a shorter list would leave some of them open."
+#define CONTAIN_SAY_TABLE_LINK \
+ "[AI] not started: a network of this computer lies in 192.0.2.0/24, the range the sandbox uses for its own link."
+#define CONTAIN_SAY_TABLE_UNREAD \
+ "[AI] not started: the editor could not read this computer's addresses and routes, so it cannot tell what to keep out of reach."
+
+/**
+ * contain_plan_refuse_net - Turn a failed route table into a refused start with its reason.
+ * @plan: the plan being made; @err: the errno wpe_contain_ns_argv left.
+ *
+ * What the user gets: a computer with too many networks (a host full of container bridges) or one
+ * whose routes cannot be read gets a sentence that says why the command did not run, and never a
+ * command that runs with part of the network left open.
+ * Return: 1 when @err names a table failure and the plan now refuses the start, 0 otherwise
+ * (out of memory: the caller fails the plan).
+ */
+static int contain_plan_refuse_net(WpeContainPlan *plan, int err)
+{
+ const char *say;
+
+ if (err == E2BIG)
+  say = CONTAIN_SAY_TABLE_FULL;
+ else if (err == EADDRINUSE)
+  say = CONTAIN_SAY_TABLE_LINK;
+ else if (err == EIO)
+  say = CONTAIN_SAY_TABLE_UNREAD;
+ else
+  return 0;
+ WPE_FMT_SHOWN(plan->refusal, "%s", say);
+ plan->child.refusal = plan->refusal;
+ return 1;
+}
+
 /**
  * contain_plan_wrap - Have the child run inside its sandbox.
  * @plan: the plan being made; @p: the profile; @sys: what the system gives;
@@ -6350,7 +6709,8 @@ static const char *contain_wrapper_program(const WpeContainView *v, const WpeCon
  * The program the wrapper execs is pasta (the open network) or bwrap; the
  * command is the end of its vector.  A child with a helper as its first
  * process is supervised: its polite end and its exact status travel over the
- * channel the owner of the child makes.
+ * channel the owner of the child makes.  A machine whose refused table cannot
+ * be made leaves a plan that refuses the start (contain_plan_refuse_net).
  * Return: 0, or -1 out of memory.
  */
 static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
@@ -6358,13 +6718,14 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
 {
  WpeContainView v;
  char **program = contain_program_vector(plan, spec);
- int rc = -1;
+ int rc = -1, wrap_err = ENOMEM;
 
  if (!program)
   return -1;
  if (contain_view_make(&v, p, sys, spec) == 0 && contain_view_show_programs(&v, plan->prog, contain_env_value(plan->vec, "PATH")) == 0 &&
      contain_view_show_user_command(&v, p, spec) == 0) {
   plan->wrap = wpe_contain_ns_argv(&v, program);
+  wrap_err = plan->wrap ? 0 : errno;
   plan->wrapper = strdup(contain_wrapper_program(&v, sys));
   rc = (plan->wrap && plan->wrapper) ? 0 : -1;
   plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
@@ -6374,6 +6735,8 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
  }
  wpe_contain_view_free(&v);
  free(program);
+ if (rc != 0 && !plan->wrap && contain_plan_refuse_net(plan, wrap_err))
+  return 0;
  if (rc != 0)
   return -1;
  plan->child.prog = plan->wrapper;

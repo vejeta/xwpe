@@ -26,6 +26,7 @@
 #include <stddef.h>
 #include "we_child.h"
 #include "we_contain_lock.h"
+#include "we_netroutes.h"
 #include "we_path.h"
 #include "we_treedrop.h"
 
@@ -405,7 +406,11 @@ int  wpe_contain_list_add(WpeContainList *l, const char *path);
 typedef struct WpeContainView {
  const char *bwrap;              /* the wrapper's program */
  const char *pasta;              /* the network wrapper's program, or NULL when the network is off */
- const char *ip;                 /* the program that blackholes routes inside pasta's namespace (OPEN) */
+ const char *ip;                 /* the program that refuses routes inside pasta's namespace (OPEN) */
+ const WpeNetFacts *net_facts;   /* the machine's addresses and routes the refused table is built from; NULL: read
+                                    them from the machine at the start (a view the tests build sets it) */
+ int net_ipv6;                   /* the pasta network carries IPv6, so the table lists both families (0 until the
+                                    network gets an IPv6 address of its own) */
  const char *helper;             /* xwpe-contain, the sandbox's first process, or NULL for none */
  int as_pid1;                    /* the command (or the helper) is the sandbox's first process: no
                                     init of bwrap's own between it and the editor's orders */

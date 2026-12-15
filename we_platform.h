@@ -74,6 +74,14 @@
 # include <linux/vt.h>
 #endif
 
+/* The Linux routing table's netlink interface (RTM_GETROUTE and its attributes).
+ * A file that reads the routes asks by defining WPE_PLATFORM_WANTS_NETLINK. */
+#if WPE_HAS_NETLINK_ROUTES && defined(WPE_PLATFORM_WANTS_NETLINK)
+# include <sys/socket.h>
+# include <linux/netlink.h>
+# include <linux/rtnetlink.h>
+#endif
+
 /* The longest path the system takes is WPE_PLATFORM_PATH_MAX, in we_path.h:
    the path owner holds every number of a path's length. */
 

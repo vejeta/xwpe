@@ -15,5 +15,4 @@ C3|we_ai.c:ai_claudecli_spawn	HOSTCMD-NO-NETWORK: the caller picks the network b
 C3|we_ai.c:wpe_contain_cli_text_web	HOSTCMD-NO-NETWORK: the caller picks the network by the web switch
 C3|we_ai_host.c:host_profile	HOSTCMD-NO-NETWORK: the caller picks the network by the web switch
 C3|we_ai_host.c:wpe_contain_host_claude_web	HOSTCMD-NO-NETWORK: the caller picks the network by the web switch
-C4|contain_script_add_hosts	CONTAIN-NET-TABLE-TRUNCATED: a route line that cannot fail the start
 C10|HTTPS_PROXY	hosted-open-net C9: three lists spell the proxy variables

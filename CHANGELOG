@@ -1476,6 +1476,15 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* The sandbox's open network now keeps out every network around your
+  machine, not only the private address ranges.  A local network with
+  public addresses, a company range a VPN routes to a tunnel, a container
+  bridge and every address of the machine are refused as the private ranges
+  are, and a connection there fails at once with "Permission denied".  The
+  list used to stop silently at 4096 bytes on a machine with many addresses,
+  leaving the rest reachable; it now holds 256 entries and a machine with
+  more gets no sandboxed start and a sentence that says why.
+
 * An editor that is asked to end now ends.  A "kill PID", a closed terminal
   or a lost display ends the editor in its next wait, with the windows that
   had unsaved changes written to .ESV files.  If a loop with a bug never got

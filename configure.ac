@@ -253,6 +253,20 @@ xwpe_say_console=$xwpe_cv_linux_console
 AS_IF([test "x$xwpe_cv_linux_console" != xyes],
   [xwpe_say_console="no (no console keyboard probe, no GPM console check)"])
 
+# The Linux routing table's own interface: one netlink dump lists every route
+# of the main table, the VPN's and the bridges' included, which the sandbox's
+# route table must refuse as it refuses the machine's own network.
+AC_CACHE_CHECK([for netlink route dumps], [xwpe_cv_netlink_routes],
+  [AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <sys/socket.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>]], [[struct rtmsg r; struct nlmsghdr n; (void) r; (void) n;
+ return AF_NETLINK + NETLINK_ROUTE + RTM_GETROUTE + RTA_DST + RTA_TABLE;]])],
+    [xwpe_cv_netlink_routes=yes], [xwpe_cv_netlink_routes=no])])
+WPE_FACT([NETLINK_ROUTES], [test "x$xwpe_cv_netlink_routes" = xyes], [the system has netlink route dumps])
+xwpe_say_netlink_routes=$xwpe_cv_netlink_routes
+AS_IF([test "x$xwpe_cv_netlink_routes" != xyes],
+  [xwpe_say_netlink_routes="no (no sandbox network: the routes of this machine cannot be listed to be refused)"])
+
 # The time fields of struct stat: POSIX 2008 names them st_mtim and st_ctim,
 # macOS st_mtimespec and st_ctimespec.  The built-outputs store keeps the
 # nanoseconds; where neither exists it keeps whole seconds.
@@ -1083,6 +1097,7 @@ AC_MSG_RESULT([
       closefrom:         $xwpe_say_closefrom
       timerfd:           $xwpe_say_timerfd
       linux console:     $xwpe_say_console
+      netlink routes:    $xwpe_say_netlink_routes
       openpty header:    $xwpe_say_pty
       backtrace:         $xwpe_say_backtrace
       stat times:        $xwpe_say_stat

@@ -913,9 +913,14 @@ project that leads out counts as outside) and judges where a path really lands:
     offline build whose modules are missing fails with the tool's own message.
   The network is off: a network namespace of its own with only a loopback. With
   the web switch on it is the open network through `pasta` (and `ip`, from
-  iproute2): IPv4, with this machine's own addresses and the private,
-  link-local, shared (100.64/10), benchmarking and loopback ranges blackholed,
-  so a service on your machine or your LAN is not reachable. Without `pasta`
+  iproute2): IPv4, with this machine's own addresses, the networks they sit
+  on (whatever their addresses are), every other route of its routing table
+  (a VPN's, a container bridge's) and the private, link-local, shared
+  (100.64/10), benchmarking and loopback ranges refused: a connection there
+  fails at once with "Permission denied", so a service on your machine or
+  your LAN is not reachable. A machine with more than 256 such addresses and
+  networks gets no sandboxed start and a sentence that says why; the list is
+  never shortened to fit. Without `pasta`
   the network stays off. The open network is on for every command for as long
   as the web switch is on, not only for the command that needed it. Names
   resolve inside a command only when the system's name server is outside the
@@ -1254,13 +1259,13 @@ project that leads out counts as outside) and judges where a path really lands:
   line in the trace (`egress allow host=... port=443`, or `egress refuse
   host=... reason=<not-listed|port|private-address|no-credential|...>`). A
   program of the engine that ignores the proxy variables has no other way out:
-  every other route in its network is a blackhole. The proxy variables you set
+  every other route in its network is refused. The proxy variables you set
   yourself (`ALL_PROXY`, a corporate `HTTPS_PROXY`) are replaced inside the
   sandbox, where they would not be reachable, `NO_PROXY` is empty, and
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` asks the Claude engines to make
   no call besides their provider's (telemetry, update checks). While
   the web switch is on the engine's own web tools need the web, so it gets the
-  open network (the machine and your LAN stay blackholed) and no proxy. Where
+  open network (the machine and your LAN stay refused) and no proxy. Where
   pasta is missing the engine runs as it did before and the report says
   `net=uncontrolled`. This does not yet hide your credentials from the engine
   (its login files are where they were), so the header says
@@ -1584,8 +1589,8 @@ connections") does not make the model refuse the editor's own web search.
 - **Under *auto* a command the assistant runs is held in a sandbox where the
   system gives one (Linux with bubblewrap).** It sees the system, your
   workspace and what you granted, an empty home with no credentials, its own
-  processes and no network (or the open network behind the blackholed private
-  ranges while the web switch is on), and its environment carries none of your
+  processes and no network (or the open network with your machine and your
+  networks refused while the web switch is on), and its environment carries none of your
   provider keys, agent sockets or desktop variables. The pane header says
   `contained`. The `claude` backend and the built-in hosted engine run in a
   network of their own that reaches only their provider through the editor's
