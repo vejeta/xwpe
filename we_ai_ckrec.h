@@ -188,7 +188,13 @@ typedef enum { WPE_CK_FROM_IMAGE, WPE_CK_FROM_TOOL } WpeCkSource;
 void wpe_ckrec_then_text(WpeCkRecord *r, const char *path, const WpeCkText *t);
 /* The tool was asked and gave no text: @why WPE_CK_WHY_NONE is "its commit has no such file", any
    other cause is "it did not answer". */
-void wpe_ckrec_then_no_text(WpeCkRecord *r, const char *path, WpeCkWhy why);
+void wpe_ckrec_then_no_text(WpeCkRecord *r, const char *path, WpeCkWhy why, const char *reason);
+/* The tool's text of this path is over what the editor copies, so `r` cannot put it back either:
+   every later question about the path is NO_COPY, and the tool is not asked again. */
+void wpe_ckrec_then_too_large(WpeCkRecord *r, const char *path);
+/* The words the tool gave when it did not answer for this path ("" when none): a later write
+   served from the record says the same cause as the first. */
+const char *wpe_ckrec_old_reason(WpeCkRecord *r, const char *path);
 /* The run's own write left this text at the path (the bytes the editor wrote, or for the hosted
    engine the file as it was when the engine's result came back).  @after not known: forget it. */
 void wpe_ckrec_wrote(WpeCkRecord *r, const char *path, const WpeCkText *after);
@@ -205,6 +211,8 @@ WPE_CK_RESULT WpeCkOld wpe_ckrec_old_text(WpeCkRecord *r, const char *path, cons
    words of NOT_CHECKED (NULL otherwise).  A copy listed twice is one entry, the newer answer. */
 void wpe_ckrec_kept(WpeCkRecord *r, const char *bak, const char *of_path, WpeCkOld why,
                     WpeCkSource from, const char *reason);
+/* The copy a write of this run kept of a file's old text, or NULL: the review row names it. */
+WPE_CK_RESULT const char *wpe_ckrec_kept_copy_of(WpeCkRecord *r, const char *path);
 /* Is this name a copy that a write of this run kept?  The review and the revert skip it. */
 WPE_CK_RESULT int wpe_ckrec_kept_is(WpeCkRecord *r, const char *name);
 /* The file a kept copy is the old text of, or NULL when @bak is not a kept copy. */
@@ -283,6 +291,10 @@ int wpe_ckrec_wrote_sentence(char *out, size_t n, const char *path);
    NOT_CHECKED's cause; @from picks the words of EDITED (an image, or git's form of the file). */
 int wpe_ckrec_kept_sentence(char *out, size_t n, WpeCkOld why, WpeCkSource from, const char *path,
                             const char *bak, const char *reason);
+/* The refusal of a write that names a copy the run kept (@path) of the text of @of. */
+int wpe_ckrec_kept_target_sentence(char *out, size_t n, const char *path, const char *of);
+/* What a review row adds when a copy of the file's old text was kept in @bak: " (kept: <bak>)". */
+int wpe_ckrec_kept_row_note(char *out, size_t n, const char *bak);
 /* The refusal: the old text is held nowhere and the copy could not be made. */
 int wpe_ckrec_unkept_sentence(char *out, size_t n, const char *path, const char *bak,
                               const char *reason);

@@ -2547,10 +2547,10 @@ static void row_old_asks_the_tool(void)
  expect_old("tool: its text, another", r, w, "u1.c", &b, WPE_CK_OLD_EDITED);
  expect_from("tool: held by the tool", r, w, "u1.c", &a, WPE_CK_FROM_TOOL);
  path_of(p, sizeof p, w, "u2.c");
- wpe_ckrec_then_no_text(r, p, WPE_CK_WHY_NONE);
+ wpe_ckrec_then_no_text(r, p, WPE_CK_WHY_NONE, NULL);
  expect_old("tool: no such file in its commit", r, w, "u2.c", &a, WPE_CK_OLD_MADE);
  path_of(p, sizeof p, w, "u3.c");
- wpe_ckrec_then_no_text(r, p, WPE_CK_WHY_TOOL);
+ wpe_ckrec_then_no_text(r, p, WPE_CK_WHY_TOOL, "git took too long");
  expect_old("tool: it did not answer", r, w, "u3.c", &a, WPE_CK_OLD_NOT_CHECKED);
  {
   WpeCkText none = text_unreadable();
@@ -2666,7 +2666,7 @@ static void row_old_texts_change_no_verdict(void)
  path_of(p, sizeof p, w, "n.c");
  wpe_ckrec_wrote(r, p, &a);
  wpe_ckrec_then_text(r, p, &a);
- wpe_ckrec_then_no_text(r, p, WPE_CK_WHY_NONE);
+ wpe_ckrec_then_no_text(r, p, WPE_CK_WHY_NONE, NULL);
  walk_side(r, WPE_CK_NOW, w);
  expect_kind("texts: a file the run made", r, w, "n.c", WPE_CK_CREATED);
  expect_kind("texts: a file nobody touched", r, w, "u.c", ROW_NO_VERDICT);
@@ -2757,6 +2757,77 @@ static void row_kept_sentences(void)
  expect_has("refusal", line, "Free space in /w, then ask again");
 }
 
+/** U11: the words a tool gave for not answering stay with the path, so a later write says the same cause. */
+static void row_old_reason_is_kept(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST], q[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ old_tool_workspace(w, sizeof w, r);
+ path_of(p, sizeof p, w, "u3.c");
+ path_of(q, sizeof q, w, "u4.c");
+ rows++;
+ if (strcmp(wpe_ckrec_old_reason(r, p), "") != 0) say_fail("reason", "a path nobody asked about has a reason");
+ wpe_ckrec_then_no_text(r, p, WPE_CK_WHY_TOOL, "the question ran past the time limit");
+ rows++;
+ if (strcmp(wpe_ckrec_old_reason(r, p), "the question ran past the time limit") != 0)
+  say_fail("reason", "the reason is %s", wpe_ckrec_old_reason(r, p));
+ wpe_ckrec_then_no_text(r, q, WPE_CK_WHY_NONE, "not a reason of a missing file");
+ rows++;
+ if (strcmp(wpe_ckrec_old_reason(r, q), "") != 0) say_fail("reason", "a file the tool does not hold has a reason");
+ wpe_ckrec_then_begin(r);
+ rows++;
+ if (strcmp(wpe_ckrec_old_reason(r, p), "") != 0) say_fail("reason", "a new checkpoint kept the reason");
+ wpe_ckrec_free(r);
+}
+
+/** U12: a text the tool holds over what the editor copies is NO_COPY from then on, with the tool never asked again. */
+static void row_old_too_large_is_no_copy(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText a = text_of('a');
+ old_tool_workspace(w, sizeof w, r);
+ put_file(w, "big.c", "X\n");
+ expect_old("too large: not asked yet", r, w, "big.c", &a, WPE_CK_OLD_ASK_TOOL);
+ path_of(p, sizeof p, w, "big.c");
+ wpe_ckrec_then_too_large(r, p);
+ expect_old("too large: no copy", r, w, "big.c", &a, WPE_CK_OLD_NO_COPY);
+ expect_from("too large: the tool's", r, w, "big.c", &a, WPE_CK_FROM_TOOL);
+ wpe_ckrec_free(r);
+}
+
+/** U13: the copy kept of a file is found by the file, and a new checkpoint forgets it. */
+static void row_kept_copy_of_a_file(void)
+{
+ char w[NAME_MAX_TEST], bak[NAME_MAX_TEST], file[NAME_MAX_TEST], other[NAME_MAX_TEST], line[WPE_CK_SENTENCE_MAX];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ const char *got;
+ row_folder(w, sizeof w);
+ path_of(bak, sizeof bak, w, "u.c.bak");
+ path_of(file, sizeof file, w, "u.c");
+ path_of(other, sizeof other, w, "v.c");
+ rows++;
+ if (wpe_ckrec_kept_copy_of(r, file)) say_fail("kept of", "a file nobody kept a copy of has one");
+ wpe_ckrec_kept(r, bak, file, WPE_CK_OLD_EDITED, WPE_CK_FROM_IMAGE, NULL);
+ got = wpe_ckrec_kept_copy_of(r, file);
+ rows++;
+ if (!got || strcmp(got, bak) != 0) say_fail("kept of", "the copy of u.c is %s", got ? got : "none");
+ rows++;
+ if (wpe_ckrec_kept_copy_of(r, other)) say_fail("kept of", "another file has u.c's copy");
+ rows++;
+ if (wpe_ckrec_kept_copy_of(r, bak)) say_fail("kept of", "the copy itself has a copy");
+ (void)wpe_ckrec_kept_target_sentence(line, sizeof line, "/w/u.c.bak", "/w/u.c");
+ expect_has("kept target", line, "Cannot write /w/u.c.bak");
+ expect_has("kept target", line, "holds your text of /w/u.c and is not overwritten");
+ expect_has("kept target", line, "Nothing was written");
+ (void)wpe_ckrec_kept_row_note(line, sizeof line, "/w/u.c.bak");
+ expect_has("row note", line, "(kept: /w/u.c.bak)");
+ wpe_ckrec_then_begin(r);
+ rows++;
+ if (wpe_ckrec_kept_copy_of(r, file)) say_fail("kept of", "a new checkpoint kept the copy");
+ wpe_ckrec_free(r);
+}
+
 int main(void)
 {
  if (test_dir_make(dir, sizeof dir, "ckrec") != 0) {
@@ -2825,6 +2896,9 @@ int main(void)
  row_old_texts_change_no_verdict();
  row_kept_copies();
  row_kept_sentences();
+ row_old_reason_is_kept();
+ row_old_too_large_is_no_copy();
+ row_kept_copy_of_a_file();
  remove_test_folder();
  fails += test_dir_failures;
  printf("test_ai_ckrec: %d checks, %d failed\n", rows, fails);

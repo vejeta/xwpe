@@ -92,10 +92,18 @@ def _setgid_or_skip(path):
     os.chmod(path, 0o2755)
 
 
+def _revert_review(s, trace):
+    """Press `r` at the run's review and wait until the revert has run."""
+    s.key("r", delay=1.0)
+    assert _wait_trace(s, trace, gui_owner.REVERT_ALL_DONE), \
+        "the revert never ran:\n" + _trace_text(trace)
+    s._drain(1.0)
+
+
 # @scenario SC-write-owner-A-06
 def test_agent_write_keeps_the_files_setgid_bit(tmp_path):
     """An approved write is a Save: the program is still a program afterwards,
-    and the text it had is in the .bak beside it (t.c becomes t.bak, as for F2).
+    and no .bak is left beside it, because the checkpoint holds the old text.
 
     Where the system keeps no birth time the file, made setgid after the window
     read it, is not proven to be the window's own: the write is refused with the
@@ -110,14 +118,16 @@ def test_agent_write_keeps_the_files_setgid_bit(tmp_path):
         _setgid_or_skip(t)
         _ask(s, "change the return value in t.c")
         _wait_review(s, trace)
-        s.key("a", delay=0.5)
-    assert "return 7" in t.read_text(), "the write did not happen:\n" + t.read_text()
+        written = t.read_text()
+        written_mode = stat.S_IMODE(t.stat().st_mode)
+        left = sorted(n for n in os.listdir(tmp_path) if "bak" in n or n.startswith(".xwpe-old"))
+        _revert_review(s, trace)
+    assert "return 7" in written, "the write did not happen:\n" + written
+    assert written_mode == 0o2755, "the write took the setgid bit off: %o" % written_mode
+    assert not left, "the checkpoint holds the old text, yet a copy was left: %r" % left
+    assert t.read_text() == OLD, "r did not put the old text back:\n" + t.read_text()
     assert stat.S_IMODE(t.stat().st_mode) == 0o2755, \
-        "the write took the setgid bit off: %o" % stat.S_IMODE(t.stat().st_mode)
-    bak = tmp_path / "t.bak"
-    assert bak.exists(), "the old text was not kept in a .bak: %r" % sorted(os.listdir(tmp_path))
-    assert bak.read_text() == OLD, "the .bak does not hold the old text:\n" + bak.read_text()
-    assert stat.S_IMODE(bak.stat().st_mode) & 0o7000 == 0, "the .bak is a program too"
+        "r did not keep the setgid bit: %o" % stat.S_IMODE(t.stat().st_mode)
 
 
 # @scenario SC-write-owner-H2a-08
@@ -279,21 +289,28 @@ def _answer_and_finish(s, trace, answer):
 # @scenario SC-write-owner-H2b-06
 def test_yes_to_a_linked_write_keeps_the_inode(tmp_path):
     """y writes the file itself: both names hold the new text, the old text is
-    in x.bak, and the inode is the same, so the user who said yes got a Save."""
+    in the checkpoint (no copy beside the file), and the inode is the same, so
+    the user who said yes got a Save."""
     secret, x = _linked_pair(tmp_path)
     trace = _trace_of(tmp_path)
     ino = os.stat(x).st_ino
+    mode = stat.S_IMODE(os.stat(x).st_mode)
     with WpeSession(str(tmp_path), OLD, env_extra=_agent_env(trace, WRITE_X + "@@TURN@@DONE ok"),
                     filename="t.c") as s:
         _ask(s, "write x")
         assert _wait_screen(s, LINKED_BOX), _trace_text(trace)
-        _answer_and_finish(s, trace, "y")
-    assert x.read_text() == PLANTED and secret.read_text() == PLANTED, \
-        "a name of the file did not get the new text"
-    assert os.stat(x).st_ino == ino and os.stat(secret).st_ino == ino, "the write made a new file"
-    bak = tmp_path / "x.bak"
-    assert bak.exists() and bak.read_text() == SECRET, \
-        "the old text is not in x.bak: %r" % sorted(os.listdir(tmp_path))
+        s.key("y", delay=0.8)
+        _wait_review(s, trace)
+        written = (x.read_text(), secret.read_text())
+        same_inode = os.stat(x).st_ino == ino and os.stat(secret).st_ino == ino
+        left = sorted(n for n in os.listdir(tmp_path) if "bak" in n or n.startswith(".xwpe-old"))
+        _revert_review(s, trace)
+    assert written == (PLANTED, PLANTED), "a name of the file did not get the new text"
+    assert same_inode, "the write made a new file"
+    assert not left, "the checkpoint holds the old text, yet a copy was left: %r" % left
+    assert x.read_text() == SECRET and secret.read_text() == SECRET, "r did not put the old text back"
+    assert stat.S_IMODE(os.stat(x).st_mode) == mode, "r changed the file's mode"
+    assert os.stat(x).st_ino == ino, "r made a new file"
 
 
 # The system the editor runs on has a birth time for its files, or plays one
@@ -554,11 +571,13 @@ def test_write_after_the_file_was_replaced_asks_and_yes_writes_a_copy(tmp_path):
         assert _wait_screen(s, REPLACED_BOX), "no question for a replaced file:\n" + \
             "\n".join(s.display()) + "\n" + _trace_text(trace)
         _answer_and_finish(s, trace, "y")
+        left = sorted(n for n in os.listdir(tmp_path) if "bak" in n or n.startswith(".xwpe-old"))
         s.key("\033", delay=0.8)               # Esc leaves the pane for the window
         s.key("Z"); s.key(F2, delay=1.0)
         screen = "\n".join(s.display())
         s._drain(0.5)
     assert "return 7" in t.read_text(), "the text was not written:\n" + t.read_text()
+    assert not left, "the checkpoint holds the replacement's text, yet a copy was left: %r" % left
     assert os.stat(t).st_ino == ino, "the text went into another file than the one asked about"
     assert stat.S_IMODE(t.stat().st_mode) & 0o7000 == 0, "a copy got a special bit"
     assert "Z" in t.read_text(), "F2 from the window did not write (it asked again?):\n" + screen

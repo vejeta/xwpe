@@ -17068,7 +17068,8 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  if (put == AI_WRITE_CHANGED) return ai_agent_report_write_changed(f, path);
  if (put == AI_WRITE_STOPPED) return ai_agent_write_stopped(op, AI_TOOL_DOOR_STOPPED_RESULT);
  if (put != AI_WRITE_PUT) {
-  ai_agent_write_failed_sentence(&o, sentence, sizeof sentence);
+  if (wpe_ai_write_refused_words(real, &o, sentence, sizeof sentence) <= 0)
+   ai_agent_write_failed_sentence(&o, sentence, sizeof sentence);
   return ai_agent_report_write_failed(f, path, sentence);
  }
  ai_linked_yes_refresh(op, &look, &o.written);

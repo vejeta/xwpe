@@ -855,6 +855,9 @@ WpeAiWindowFile wpe_ai_window_file_state(struct FNST *f, const char *real, const
 int   wpe_ai_write_judged_file(struct FNST *f, const char *real, const char *text,
                                const WpeWriteExpect *x, const WpeFileIdentity *asked,
                                WpeWriteOutcome *o);
+/* The words of a refusal the checkpoint's record owns (a write that names a copy the run kept,
+ * or one that needs its copy and could not make it); 0 when the outcome @o is the write owner's own. */
+int   wpe_ai_write_refused_words(const char *real, const WpeWriteOutcome *o, char *out, size_t n);
 /* Checkpoint before an edits/auto run: a git ref (stash create / HEAD) when
  * the workspace is a git tree, else snapshot copies of the scope files.
  * Returns WPE_AI_CK_TAKEN when the checkpoint is active, WPE_AI_CK_NOT_TAKEN

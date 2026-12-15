@@ -2295,6 +2295,43 @@ static void ws_door_reason(WpeAiDoor *d, const char *words)
 #define WS_DOOR_TOO_LARGE "the file is too large to copy"
 
 /**
+ * ws_door_ask_tool - Put the question of a file git holds to git, once, and ask the record again.
+ * @real: the file; @size: its size now; @d: the door's answer; @look: the file's look now.
+ *
+ * What the user gets: a file over the image limit that no image holds is said as "no copy" at once
+ * and for every later write of it, and git is not asked: `r` could not put it back either, and
+ * the question would only be slow.  Any other file is asked once, in a wait the user can stop.
+ */
+static void ws_door_ask_tool(const char *real, size_t size, WpeAiDoor *d, const WpeSeen *look)
+{
+ if (size > WPE_AI_BEFORE_IMAGE_MAX) {
+  wpe_ckrec_then_too_large(ck_rec, real);
+  d->old = WPE_CK_OLD_NO_COPY;
+  ws_door_reason(d, WS_DOOR_TOO_LARGE);
+  return;
+ }
+ wpe_ai_trace("checkpoint door %s asks git", real);
+ ws_door_ask_git(real, d);
+ if (d->old == WPE_CK_OLD_ASK_TOOL && !d->stopped)
+  d->old = wpe_ckrec_old_text(ck_rec, real, look, &d->now, &d->from);
+}
+
+/**
+ * ws_door_reason_from_record - Take the cause of a "not compared" answer from the record.
+ * @real: the file; @d: the door's answer.
+ *
+ * What the user gets: a second write of a file git could not be asked about says the same cause
+ * as the first one, though git is not asked again.
+ */
+static void ws_door_reason_from_record(const char *real, WpeAiDoor *d)
+{
+ const char *why;
+ if (d->reason[0] || d->old != WPE_CK_OLD_NOT_CHECKED) return;
+ why = wpe_ckrec_old_reason(ck_rec, real);
+ if (why[0]) ws_door_reason(d, why);
+}
+
+/**
  * ws_door_old_text - Say where the text a write is about to replace is held.
  * @real: the file; @x: what ws_door_facts found; @d: receives the answer.
  *
@@ -2310,16 +2347,8 @@ static void ws_door_old_text(const char *real, const WsDoorFacts *x, WpeAiDoor *
  ws_door_text(real, &d->now, &size);
  d->asked = 1;
  d->old = wpe_ckrec_old_text(ck_rec, real, &x->now, &d->now, &d->from);
- if (d->old != WPE_CK_OLD_ASK_TOOL) return;
- if (size > WPE_AI_BEFORE_IMAGE_MAX) {
-  d->old = WPE_CK_OLD_NO_COPY;
-  ws_door_reason(d, WS_DOOR_TOO_LARGE);
-  return;
- }
- wpe_ai_trace("checkpoint door %s asks git", real);
- ws_door_ask_git(real, d);
- if (d->old == WPE_CK_OLD_ASK_TOOL && !d->stopped)
-  d->old = wpe_ckrec_old_text(ck_rec, real, &x->now, &d->now, &d->from);
+ if (d->old == WPE_CK_OLD_ASK_TOOL) ws_door_ask_tool(real, size, d, &x->now);
+ ws_door_reason_from_record(real, d);
 }
 
 /**
@@ -2584,18 +2613,126 @@ static mode_t ws_mode_recorded(const char *real)
 }
 
 /**
- * ws_backup_note - Remember a .bak that an assistant write made.
- * @bak: the .bak's path as the write owner reported it ("" when none); @of: the file written.
- *
- * The review, the created-file detection and the revert skip exactly the
- * files noted here (ws_is_run_backup).  Only a run with a checkpoint notes.
- * The door does not judge the old text yet, so every copy is noted as one nothing compared
- * with the checkpoint.
+ * ws_write_keeps_copy - Does this answer of the door leave the old text in no file but a copy?
+ * @old: where the door found the old text.
+ * Return: 1 when the write must keep the text in a `.bak` of its own.
  */
-static void ws_backup_note(const char *bak, const char *of)
+static int ws_write_keeps_copy(WpeCkOld old)
 {
- if (!ck_mode || !ck_rec || !bak[0]) return;
- wpe_ckrec_kept(ck_rec, bak, of, WPE_CK_OLD_NOT_CHECKED, WPE_CK_FROM_IMAGE, NULL);
+ switch (old) {
+ case WPE_CK_OLD_NOTHING:
+ case WPE_CK_OLD_HELD:
+ case WPE_CK_OLD_OWN:
+  return 0;
+ case WPE_CK_OLD_EDITED:
+ case WPE_CK_OLD_MADE:
+ case WPE_CK_OLD_NO_COPY:
+ case WPE_CK_OLD_NOT_CHECKED:
+ case WPE_CK_OLD_ASK_TOOL:
+  return 1;
+ }
+ return 1;
+}
+
+/** ws_write_is_held - Is the old text held by the checkpoint or by the run's own last write? */
+static int ws_write_is_held(WpeCkOld old)
+{
+ return old == WPE_CK_OLD_HELD || old == WPE_CK_OLD_OWN;
+}
+
+/** What the door's answer makes of one assistant write: how it is made and what it must check. */
+typedef struct {
+ int            flags;     /* for wpe_write_save_text */
+ WpeWriteExpect expect;    /* what the caller saw, with the held text's digest and the kept-copy mark */
+ int            keeps;     /* the write leaves the old text in a copy of its own */
+ WpeCkOld       old;       /* the answer the copy is named after (ASK_TOOL is NOT_CHECKED here) */
+} WsWritePlan;
+
+/**
+ * ws_write_plan - Decide how a write is made from where its old text is held.
+ * @real: the file; @x: what the look saw (NULL: nothing is compared); @d: the door's answer;
+ * @p: receives the plan.
+ *
+ * What the user gets: a write over a text the checkpoint or the run's own last write holds leaves
+ * no `.bak` and touches none; a write over a text nothing else holds is a Save that must keep it
+ * in `<file>.bak`, never in the `t.bak` of F2, and is refused when that copy cannot be made.  A
+ * write that names a copy the run kept is refused.  A run with no checkpoint writes as a Save.
+ */
+static void ws_write_plan(const char *real, const WpeWriteExpect *x, const WpeAiDoor *d, WsWritePlan *p)
+{
+ memset(p, 0, sizeof *p);
+ if (x) p->expect = *x;
+ p->flags = WPE_WRITE_NOFOLLOW;
+ p->old = d->old == WPE_CK_OLD_ASK_TOOL ? WPE_CK_OLD_NOT_CHECKED : d->old;
+ if (ck_mode && ck_rec) p->expect.target_is_kept_copy = wpe_ckrec_kept_is(ck_rec, real);
+ if (!d->asked) return;
+ if (ws_write_is_held(d->old)) {
+  p->flags |= WPE_WRITE_OLD_TEXT_HELD;
+  p->expect.old_text.known = d->now.known;
+  WPE_FMT_SHOWN(p->expect.old_text.hex, "%s", d->now.hex);
+  return;
+ }
+ p->keeps = ws_write_keeps_copy(d->old);
+ if (p->keeps) p->flags |= WPE_WRITE_BACKUP_WHOLE_NAME | WPE_WRITE_BACKUP_REQUIRED;
+}
+
+/**
+ * ws_say_kept_copy - Say once in the pane where the old text of a file went.
+ * @f: any window of the editor; @real: the file; @bak: the copy; @d: the door's answer.
+ */
+static void ws_say_kept_copy(FENSTER *f, const char *real, const char *bak, const WpeAiDoor *d)
+{
+ char line[WPE_CK_SENTENCE_MAX];
+ if (wpe_ckrec_kept_sentence(line, sizeof line, d->old, d->from, real, bak, d->reason) > 0)
+  wpe_ai_pane_error(f, line);
+}
+
+/**
+ * ws_kept_copy_note - Remember a copy that an assistant write left beside a file.
+ * @f: any window of the editor; @real: the file written; @o: the write's outcome; @p: the plan;
+ * @d: the door's answer; @say: 1 to tell the pane where the old text went.
+ *
+ * The review, the created-file detection and the revert skip exactly the copies noted here
+ * (ws_is_run_backup), and the review row of the file names its copy.  Only a run with a checkpoint
+ * notes.  A copy that stays after a write that failed is noted too, so the review never lists it.
+ */
+static void ws_kept_copy_note(FENSTER *f, const char *real, const WpeWriteOutcome *o, const WsWritePlan *p,
+                              const WpeAiDoor *d, int say)
+{
+ if (!ck_mode || !ck_rec || !o->bak_path[0]) return;
+ wpe_ckrec_kept(ck_rec, o->bak_path, real, p->old, d->from, d->reason);
+ if (say && p->keeps) ws_say_kept_copy(f, real, o->bak_path, d);
+}
+
+/**
+ * ws_note_written - Keep the digest of the text the run's own write left in the file.
+ * @real: the file; @o: the write's outcome (WRITTEN).
+ *
+ * What the user gets: the run's next write over its own text keeps no copy of it, and a file
+ * somebody changed since is told apart by its bytes.
+ */
+static void ws_note_written(const char *real, const WpeWriteOutcome *o)
+{
+ WpeCkText t;
+ if (!ck_mode || !ck_rec) return;
+ memset(&t, 0, sizeof t);
+ t.known = o->wrote.known;
+ WPE_FMT_SHOWN(t.hex, "%s", o->wrote.hex);
+ wpe_ckrec_wrote(ck_rec, real, &t);
+}
+
+/**
+ * ws_note_own_copy - Tell the review which safety copy a held-text write is about to make.
+ * @real: the file; @p: the plan.
+ *
+ * What the user gets: the editor's own copy beside a file, which exists only while a write is
+ * going on (or when it could not be taken away), is never a row of the review.
+ */
+static void ws_note_own_copy(const char *real, const WsWritePlan *p)
+{
+ char own[WPE_PATH_SIZE];
+ if (!(p->flags & WPE_WRITE_OLD_TEXT_HELD)) return;
+ if (wpe_write_backup_name(real, p->flags, own, sizeof own) == 0) wpe_own_made(own);
 }
 
 /**
@@ -2655,8 +2792,12 @@ WpeAiWindowFile wpe_ai_window_file_state(FENSTER *f, const char *real, const Wpe
  * exactly as it is and never resolved again; @text: the file's whole new
  * content; @x: what the look saw there; @o: receives the outcome.
  *
- * What the user gains: an approved write is a Save, as the editor's own.  The
- * old text is kept in the file's .bak, the file keeps its inode, its other
+ * What the user gains: an approved write is a Save, as the editor's own.  When
+ * the checkpoint (or the run's own last write) holds the text the write
+ * replaces, no .bak is left beside the file and none is touched; when nothing
+ * else holds it, it is kept in `<file>.bak` (t.c becomes t.c.bak, never the
+ * t.bak of F2), the pane says where once, and a write that cannot keep it is
+ * refused.  The file keeps its inode, its other
  * names and its setuid, setgid and sticky bits, and a bit the system would not
  * keep is named.  It goes where the box said it would, into the file the box
  * was about: a link put in the last place, another file swapped in, or a name
@@ -2665,8 +2806,9 @@ WpeAiWindowFile wpe_ai_window_file_state(FENSTER *f, const char *real, const Wpe
  * file that is not the one the window read is refused as a Save refuses it.
  * Before the run's first write to a file its permission bits are recorded for
  * the revert, the file is copied when the checkpoint holds no copy of it (the
- * door, wpe_ai_checkpoint_before_write: git's checkpoint too), and the .bak is
- * noted, so the review never lists it and the revert never removes it.  When the
+ * door, wpe_ai_checkpoint_before_write: git's checkpoint too), and a copy kept
+ * is noted, so the review never lists it and the revert never removes it.  A name
+ * that is a copy the run kept is never written.  When the
  * user stops the door's question to git (Esc), nothing is written and the result
  * is WPE_AI_WRITE_STOPPED, so the run ends where the user stopped it.
  *
@@ -2686,17 +2828,44 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
 {
  FENSTER *w = ws_window_of_file(f, real, x);
  WpeAiDoor door;
+ WsWritePlan plan;
  int rc;
  ws_mode_record(f, real);
  wpe_ai_checkpoint_before_write(f, real, WPE_AI_WRITER_TOOL, &door);
  if (door.stopped) return WPE_AI_WRITE_STOPPED;
+ ws_write_plan(real, x, &door, &plan);
+ ws_note_own_copy(real, &plan);
  if (w)
-  rc = wpe_write_save_text_ask(real, text, &w->file_id, WPE_WRITE_NOFOLLOW, asked, x, o);
+  rc = wpe_write_save_text_ask(real, text, &w->file_id, plan.flags, asked, &plan.expect, o);
  else
-  rc = wpe_write_save_text(real, text, NULL, WPE_WRITE_NOFOLLOW, x, o);
- ws_backup_note(o->bak_path, real);
+  rc = wpe_write_save_text(real, text, NULL, plan.flags, &plan.expect, o);
+ ws_kept_copy_note(f, real, o, &plan, &door, rc == 0);
+ if (rc == 0) ws_note_written(real, o);
  if (rc == 0 && w) wpe_write_identity_set(&w->file_id, &o->written);
  return rc;
+}
+
+/**
+ * wpe_ai_write_refused_words - The words of a refusal that the checkpoint's record owns.
+ * @real: the file the write named; @o: the outcome of the write that failed; @out/@n: receive the
+ * sentence.
+ * Return: the bytes written, 0 when the refusal is the write owner's own (use its words).
+ *
+ * What the user gets: a write over your text is refused with a line that says which file holds
+ * your text, or that its copy could not be made and what to do, instead of a general failure.
+ */
+int wpe_ai_write_refused_words(const char *real, const WpeWriteOutcome *o, char *out, size_t n)
+{
+ const char *of;
+ char bak[WPE_PATH_SIZE];
+ if (!ck_mode || !ck_rec) return 0;
+ if (o->kept_copy_target) {
+  of = wpe_ckrec_kept_file(ck_rec, real);
+  return wpe_ckrec_kept_target_sentence(out, n, real, of);
+ }
+ if (!o->copy_required_unmade) return 0;
+ if (wpe_write_backup_name(real, WPE_WRITE_BACKUP_WHOLE_NAME, bak, sizeof bak) != 0) WPE_FMT_SHOWN(bak, "%s", real);
+ return wpe_ckrec_unkept_sentence(out, n, real, bak, strerror(o->backup_err ? o->backup_err : o->err));
 }
 
 /* ===================== changeset ========================================= */
@@ -2759,12 +2928,35 @@ static int ws_is_run_backup(const char *path)
  return wpe_ckrec_kept_is(ck_rec, real);
 }
 
+/**
+ * ws_row_text - The words of a review row, with where the old text of the file was kept, if it was.
+ * @path: the file; @text: the row's own words; @out/@n: receive the row.
+ * Return: @out.
+ *
+ * What the user gets: at the moment of pressing `r` the row says that a copy of the text the file
+ * had just before an assistant write is beside it, so the one text `r` does not bring back is not
+ * forgotten.
+ */
+static const char *ws_row_text(const char *path, const char *text, char *out, size_t n)
+{
+ const char *bak = ck_rec ? wpe_ckrec_kept_copy_of(ck_rec, path) : NULL;
+ const char *leaf = bak ? strrchr(bak, '/') : NULL;
+ char note[WPE_PATH_SIZE + 40];
+ if (!bak) return text;
+ if (leaf) bak = leaf + 1;                      /* the copy is beside the file: its own name says where */
+ if (wpe_ckrec_kept_row_note(note, sizeof note, bak) <= 0) return text;
+ if (wpe_fmt_whole(out, n, "%s%s", text, note) != WPE_FMT_OK) return text;
+ return out;
+}
+
 static void ws_add_change(ws_change **c, int *n, int *cap, const char *path,
                           int line, const char *text, WpeCkVerdictKind kind)
 {
  char *np = ws_strdup(path);
+ char row[WPE_PATH_SIZE * 2 + 80];
  int i;
  if (ws_is_run_backup(path)) { free(np); return; }
+ text = ws_row_text(path, text, row, sizeof row);
  if (np) ws_path_norm(np);
  for (i = 0; i < *n; i++)                       /* drop a duplicate for the same spot */
   if ((*c)[i].line == line && np && (*c)[i].path && !strcmp((*c)[i].path, np))
@@ -4956,7 +5148,7 @@ static int ws_restore_git(FENSTER *f, const char *path, const char *rel)
  */
 static void ws_door_unanswered(const char *real, WpeAiDoor *d, const char *words)
 {
- wpe_ckrec_then_no_text(ck_rec, real, WPE_CK_WHY_TOOL);
+ wpe_ckrec_then_no_text(ck_rec, real, WPE_CK_WHY_TOOL, words);
  ws_door_reason(d, words);
 }
 
@@ -4972,10 +5164,11 @@ static void ws_door_unanswered(const char *real, WpeAiDoor *d, const char *words
 static void ws_door_took_failure(const char *real, WpeAiDoor *d, const WsRestoredText *rt)
 {
  if (rt->shown == WS_SHOW_NO_PATH) {
-  wpe_ckrec_then_no_text(ck_rec, real, WPE_CK_WHY_NONE);
+  wpe_ckrec_then_no_text(ck_rec, real, WPE_CK_WHY_NONE, NULL);
   return;
  }
  if (rt->shown == WS_SHOW_TOO_BIG) {
+  wpe_ckrec_then_too_large(ck_rec, real);
   d->old = WPE_CK_OLD_NO_COPY;
   ws_door_reason(d, WS_DOOR_TOO_LARGE);
   return;

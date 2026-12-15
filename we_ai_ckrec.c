@@ -57,7 +57,8 @@ typedef struct {
 } CkEntry;
 
 /** What a tool (git) said of the text the checkpoint holds for one path. */
-typedef enum { CK_TOOL_NOT_ASKED, CK_TOOL_HAS_TEXT, CK_TOOL_NO_FILE, CK_TOOL_NO_ANSWER } CkToolSaid;
+typedef enum { CK_TOOL_NOT_ASKED, CK_TOOL_HAS_TEXT, CK_TOOL_NO_FILE, CK_TOOL_NO_ANSWER,
+               CK_TOOL_TOO_LARGE } CkToolSaid;
 
 /** The texts known of one path, apart from the entries of the two sides: a path with texts and
     no entry is still judged as before, so this table never changes a verdict. */
@@ -66,6 +67,7 @@ typedef struct {
  CkToolSaid  tool;
  WpeCkText   then;       /* tool == CK_TOOL_HAS_TEXT: the text the tool holds */
  WpeCkText   wrote;      /* the text the run's own last write left */
+ char        reason[WPE_PATH_MSG_MAX]; /* CK_TOOL_NO_ANSWER: why the tool did not answer */
 } CkTexts;
 
 /** One copy a write of the run kept beside a file. */
@@ -1210,7 +1212,7 @@ void wpe_ckrec_then_text(WpeCkRecord *r, const char *path, const WpeCkText *t)
  * What the user gets: a file git does not hold is said as "not there when the run began", and a
  * question git never answered is said as "could not be compared", each with its own words.
  */
-void wpe_ckrec_then_no_text(WpeCkRecord *r, const char *path, WpeCkWhy why)
+void wpe_ckrec_then_no_text(WpeCkRecord *r, const char *path, WpeCkWhy why, const char *reason)
 {
  char p[WPE_PATH_SIZE];
  CkTexts *x;
@@ -1219,6 +1221,43 @@ void wpe_ckrec_then_no_text(WpeCkRecord *r, const char *path, WpeCkWhy why)
  if (!x) return;
  x->tool = why == WPE_CK_WHY_NONE ? CK_TOOL_NO_FILE : CK_TOOL_NO_ANSWER;
  memset(&x->then, 0, sizeof x->then);
+ WPE_FMT_SHOWN(x->reason, "%s", why == WPE_CK_WHY_NONE || !reason ? "" : reason);
+}
+
+/**
+ * wpe_ckrec_then_too_large - Keep that the tool's text of a path is over what the editor copies.
+ * @r: the record; @path: the file.
+ *
+ * What the user gets: a file git holds that is too large for `r` to put back is said as "no copy"
+ * at every later write of it, and git is not asked about it again.
+ */
+void wpe_ckrec_then_too_large(WpeCkRecord *r, const char *path)
+{
+ char p[WPE_PATH_SIZE];
+ CkTexts *x;
+ if (ckrec_spell(path, p, sizeof p) != 0) return;
+ x = ck_texts_put(r, p);
+ if (!x) return;
+ x->tool = CK_TOOL_TOO_LARGE;
+ memset(&x->then, 0, sizeof x->then);
+ WPE_FMT_SHOWN(x->reason, "%s", "");
+}
+
+/**
+ * wpe_ckrec_old_reason - The words the tool gave for not answering about a path.
+ * @r: the record; @path: the file.
+ * Return: the reason, "" when there is none (the record's own string, valid until it changes).
+ *
+ * What the user gets: a later write of a file git could not be asked about says the same cause as
+ * the first one, from the record, and does not ask git again.
+ */
+const char *wpe_ckrec_old_reason(WpeCkRecord *r, const char *path)
+{
+ char p[WPE_PATH_SIZE];
+ const CkTexts *x;
+ if (ckrec_spell(path, p, sizeof p) != 0) return "";
+ x = ck_texts_find(r, p);
+ return x ? x->reason : "";
 }
 
 /**
@@ -1295,6 +1334,7 @@ static int ck_old_tool_said_none(CkOld *q)
 {
  if (!q->texts) return 0;
  if (q->texts->tool == CK_TOOL_NO_FILE) return ck_old_say(q, WPE_CK_OLD_MADE, WPE_CK_FROM_TOOL);
+ if (q->texts->tool == CK_TOOL_TOO_LARGE) return ck_old_say(q, WPE_CK_OLD_NO_COPY, WPE_CK_FROM_TOOL);
  if (q->texts->tool == CK_TOOL_NO_ANSWER) return ck_old_say(q, WPE_CK_OLD_NOT_CHECKED, WPE_CK_FROM_TOOL);
  return 0;
 }
@@ -1368,6 +1408,15 @@ static CkKept *ck_kept_find(WpeCkRecord *r, const char *bak)
  return NULL;
 }
 
+/** ck_kept_find_of - The kept list's entry of a spelled file whose old text a copy holds, or NULL. */
+static const CkKept *ck_kept_find_of(const WpeCkRecord *r, const char *of)
+{
+ int i;
+ for (i = 0; i < r->nkept; i++)
+  if (strcmp(r->kept[i].of, of) == 0) return &r->kept[i];
+ return NULL;
+}
+
 /** ck_kept_make - A new, empty entry at the end of the kept list; NULL when memory ran out. */
 static CkKept *ck_kept_make(WpeCkRecord *r)
 {
@@ -1429,6 +1478,23 @@ const char *wpe_ckrec_kept_file(WpeCkRecord *r, const char *bak)
  if (!bak || ckrec_spell(bak, p, sizeof p) != 0) return NULL;
  k = ck_kept_find(r, p);
  return k ? k->of : NULL;
+}
+
+/**
+ * wpe_ckrec_kept_copy_of - The copy a write of the run kept of a file's old text.
+ * @r: the record; @path: a file as the review names it.
+ * Return: the copy's name (the record's own string), NULL when no copy was kept of this file.
+ *
+ * What the user gets: the review row of a file says where its old text is, at the moment the user
+ * decides whether to press `r`.
+ */
+const char *wpe_ckrec_kept_copy_of(WpeCkRecord *r, const char *path)
+{
+ char p[WPE_PATH_SIZE];
+ const CkKept *k;
+ if (!path || ckrec_spell(path, p, sizeof p) != 0) return NULL;
+ k = ck_kept_find_of(r, p);
+ return k ? k->bak : NULL;
 }
 
 /**
@@ -2798,6 +2864,31 @@ int wpe_ckrec_kept_sentence(char *out, size_t n, WpeCkOld why, WpeCkSource from,
                 "this write is in %s.", path, reason ? reason : "no reason given", bak);
  }
  return 0;
+}
+
+/**
+ * wpe_ckrec_kept_target_sentence - The refusal of a write that names a copy the run kept.
+ * @path: the name the write named (the copy); @of: the file the copy is the old text of.
+ *
+ * What the user gets: the assistant cannot write over the one file that holds your text, and the
+ * line says which file's text it holds.
+ */
+int wpe_ckrec_kept_target_sentence(char *out, size_t n, const char *path, const char *of)
+{
+ return ck_say(out, n, "Cannot write %s: it holds your text of %s and is not overwritten.  "
+               "Nothing was written.", path, of ? of : "a file");
+}
+
+/**
+ * wpe_ckrec_kept_row_note - The words a review row adds when a copy of the file's old text was kept.
+ * @bak: the copy.
+ *
+ * What the user gets: where the text is, in the row, when `r` would bring back the checkpoint's
+ * text and the copy holds the text the file had just before the assistant's write.
+ */
+int wpe_ckrec_kept_row_note(char *out, size_t n, const char *bak)
+{
+ return ck_say(out, n, " (kept: %s)", bak);
 }
 
 /**

@@ -2267,6 +2267,7 @@ EXTRA_DIST = \
   tests/test_ai_changeset_door.py \
   tests/test_ai_ckrec_restore_text.py \
   tests/test_ai_door_facts.py \
+  tests/test_ai_bak_owner.py \
   tests/test_ai_changeset_hosted.py \
   tests/test_ai_changeset_record.py \
   tests/test_read_owner.c \

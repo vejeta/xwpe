@@ -206,6 +206,8 @@ typedef struct {
  int old_text_changed;           /* with WPE_WRITE_OLD_TEXT_HELD: the old text read for the
                                     copy is not the text the caller judged: nothing was
                                     written and no copy is left */
+ int copy_required_unmade;       /* with WPE_WRITE_BACKUP_REQUIRED: the copy could not be
+                                    made (backup_err says why): nothing was written */
  int kept_copy_target;           /* the caller said this name is a copy it kept: nothing was
                                     opened or written */
  WpeWriteDigest wrote;           /* a text written by wpe_write_save_text: the digest of the
@@ -464,6 +466,14 @@ int wpe_write_unlink_at(int dirfd, const char *leaf);
     keeps because nothing else holds the text: no two files share it, and the
     user's own t.bak is left alone. */
 #define WPE_WRITE_BACKUP_WHOLE_NAME 4
+
+/** wpe_write_save_text flag: the copy is the only file that will hold the old
+    text, so a write that cannot make it is refused (o->backup_stopped, o->err
+    and o->backup_err say why) and nothing is written.  Without it a Save goes
+    on when its .bak cannot be created and says so.  For the assistant's write
+    over a text no checkpoint holds: it never replaces your text with a text
+    that leaves yours in no file. */
+#define WPE_WRITE_BACKUP_REQUIRED 8
 
 /* A whole text written into a file of the user's, in every respect as a Save
    writes it: the old file is copied to its .bak first, the write never

@@ -7305,6 +7305,50 @@ static void test_a_write_to_a_kept_copy_is_refused(void)
          wpe_write_save_text(p, "model text\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, &held, &o), 0);
 }
 
+/* @scenario SC-bak-owner-R1: a write whose copy is the only file that will hold the old
+   text is refused when the copy cannot be made, and nothing is written; a Save goes on. */
+static void test_a_required_copy_that_cannot_be_made_refuses_the_write(void)
+{
+ WpeWriteOutcome o;
+ char p[512], buf[256];
+
+ make_dir();
+ if (!test_premise(test_premise_folder_refuses_new_files(dir), "a required copy is not made in a folder that refuses",
+                   "this user can create files in a 0500 folder (root, or a capability that overrides file modes)"))
+  return;
+ put_file("t.c", "old\n", 0644);
+ path_of(p, sizeof p, "t.c");
+ chmod(dir, 0500);
+ chk_int("refused", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME | WPE_WRITE_BACKUP_REQUIRED,
+                                        NULL, &o), -1);
+ chk_int("says the copy could not be made", o.copy_required_unmade, 1);
+ chk_int("the reason is kept", o.backup_err, EACCES);
+ chk_int("FAILED", o.status, WPE_WRITE_FAILED);
+ chmod(dir, 0700);
+ chk_int("the file is as it was", strcmp(get_file("t.c", buf, sizeof buf), "old\n"), 0);
+ chmod(dir, 0500);
+ chk_int("a plain Save goes on without its copy",
+         wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
+ chk_int("and does not say it was refused", o.copy_required_unmade, 0);
+ chmod(dir, 0700);
+ chk_int("the file holds the new text", strcmp(get_file("t.c", buf, sizeof buf), "new\n"), 0);
+}
+
+/* @scenario SC-bak-owner-R2: a required copy that can be made is made, and the write goes on. */
+static void test_a_required_copy_that_can_be_made_is_made(void)
+{
+ WpeWriteOutcome o;
+ char p[512], buf[256];
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ path_of(p, sizeof p, "t.c");
+ chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME | WPE_WRITE_BACKUP_REQUIRED,
+                                        NULL, &o), 0);
+ chk_int("t.c.bak holds the old text", strcmp(get_file("t.c.bak", buf, sizeof buf), "old\n"), 0);
+ chk_int("nothing was refused", o.copy_required_unmade, 0);
+}
+
 /* The digest of the file DIR/NAME as it is on disk, read here and not asked of the owner. */
 static void file_digest(const char *name, char *hex)
 {
@@ -7585,6 +7629,8 @@ int main(void)
  test_a_file_named_like_a_copy_gets_a_whole_name_copy();
  test_the_whole_name_honours_the_backup_suffix();
  test_a_write_to_a_kept_copy_is_refused();
+ test_a_required_copy_that_cannot_be_made_refuses_the_write();
+ test_a_required_copy_that_can_be_made_is_made();
  test_the_owner_gives_back_the_digest_of_what_it_wrote();
  test_the_asked_overwrite_path_gives_the_digest_and_honours_the_held_flag();
  free_garbage();

@@ -1282,7 +1282,8 @@ typedef enum {
 
 /** The copy flags a write may carry (the bits of the flags argument that
     are not about links). */
-#define WRITE_COPY_FLAGS (WPE_WRITE_OLD_TEXT_HELD | WPE_WRITE_BACKUP_WHOLE_NAME)
+#define WRITE_COPY_FLAGS (WPE_WRITE_OLD_TEXT_HELD | WPE_WRITE_BACKUP_WHOLE_NAME | \
+                          WPE_WRITE_BACKUP_REQUIRED)
 
 /** The suffix a whole-name copy gets when SIMPLE_BACKUP_SUFFIX is not set. */
 #define WRITE_WHOLE_NAME_SUFFIX ".bak"
@@ -1570,24 +1571,33 @@ static int write_copy_is_held(const WriteCopyPlan *plan)
  return((plan->flags & WPE_WRITE_OLD_TEXT_HELD) != 0);
 }
 
+/** write_copy_is_required - Must this write be refused when its copy cannot be made? */
+static int write_copy_is_required(const WriteCopyPlan *plan)
+{
+ return((plan->flags & WPE_WRITE_BACKUP_REQUIRED) != 0);
+}
+
 /**
  * write_backup_unmade - What a copy that could not be made means for this write.
  * @plan: what the write asked; @r: what the copy did (not MADE); @o: receives
  * the refusal.
- * Return: @r, or STOPPED for a held text whose copy could not be made.
+ * Return: @r, or STOPPED for a write that needs its copy and could not make it.
  *
  * A Save goes on without its .bak and says so.  A write that holds its old
  * text elsewhere cannot go on: without the copy the old bytes cannot be
  * compared with the text the caller judged, and nothing is written over an
- * unchecked text.
+ * unchecked text.  A write whose caller said the copy is the only file that
+ * will hold the old text (WPE_WRITE_BACKUP_REQUIRED) cannot go on either:
+ * nothing is written over a text that would then be in no file.
  */
 static BackupResult write_backup_unmade(const WriteCopyPlan *plan, BackupResult r,
                                         WpeWriteOutcome *o)
 {
- if (r != BACKUP_SKIPPED || !write_copy_is_held(plan))
+ if (r != BACKUP_SKIPPED || !(write_copy_is_held(plan) || write_copy_is_required(plan)))
   return(r);
  o->err = write_error_number(o->backup_err);
  o->backup_stopped = 1;
+ o->copy_required_unmade = write_copy_is_required(plan);
  return(BACKUP_STOPPED);
 }
 
@@ -1675,6 +1685,7 @@ static BackupResult write_backup(const char *path, const struct stat *target,
   unlink(bak);
   o->err = err;
   o->backup_stopped = 1;
+  o->copy_required_unmade = write_copy_is_required(plan);
   return(BACKUP_STOPPED);
  }
  if (write_copy_text_refused(plan, &sum, bak, kept, o))

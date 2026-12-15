@@ -67,6 +67,10 @@
 #     permission step), and wpe_ai_write_judged_file names it before its first
 #     wpe_write_save_text.  With the one place the write owner saves (check-write-owner.sh)
 #     no tool of the assistant can write a user's file around the door.
+#  w  The write acts on the door's answer in one place.  wpe_ai_write_judged_file names
+#     ws_write_plan and no write flag of its own (WPE_WRITE_NOFOLLOW, _OLD_TEXT_HELD,
+#     _BACKUP_WHOLE_NAME, _BACKUP_REQUIRED); ws_write_plan names all of them and asks the
+#     record whether the name is a copy the run kept (wpe_ckrec_kept_is).
 #  k2 A yes to a hosted request.  host_ev_permission hands back 0 or what
 #     host_cover_allowed_write gives, so no yes leaves without the copy; that function names
 #     the door and hands back the answer it was given; the event table (wpe_host_events) has
@@ -159,7 +163,7 @@ E_NAMES="readdir opendir fdopendir scandir nftw ftw fts_open glob wpe_read_folde
 C_NAMES="is_new ck_before ck_met ck_listed ck_unwatched ck_untracked ck_ignored ck_files"
 GIT_VERBS="ls-files ls-tree show checkout diff stash add commit rev-parse check-ignore update-index"
 ROW_CALLERS="ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit ws_hash_rows_add ws_add_change"
-CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of ck_note_is_kept ck_same_text ck_texts_find ck_kept_find ck_in_tool_root"
+CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of ck_note_is_kept ck_same_text ck_texts_find ck_kept_find ck_kept_find_of ck_in_tool_root"
 # Clause c, default deny.  A file-scope object of we_ai_ws.c that is a pointer, a table, a struct or a
 # type that is not a plain number, character or 1-D array of them may hold names, paths or texts of its
 # own, and so can be a second record.  Each one allowed is named here with its reason; a new one is an
@@ -452,6 +456,18 @@ function check_door_calls(fn, t,   door, save) {
     save = call_at(t, "wpe_write_save_text")
     if (door == 0) hit("k1", fn, "does not name wpe_ai_checkpoint_before_write before its first save")
     else if (save > 0 && door > save) hit("k1", fn, "saves before it names wpe_ai_checkpoint_before_write")
+    # w: the answer of the door shapes the write in one place, ws_write_plan; the flags of the write
+    # owner are the plan flags, never a literal of its own, so no answer is read at the save.
+    if (call_at(t, "ws_write_plan") == 0) hit("w", fn, "does not name ws_write_plan: the write does not act on the answer of the door")
+    if (word_at(t, "WPE_WRITE_NOFOLLOW") > 0 || word_at(t, "WPE_WRITE_OLD_TEXT_HELD") > 0 ||
+        word_at(t, "WPE_WRITE_BACKUP_WHOLE_NAME") > 0 || word_at(t, "WPE_WRITE_BACKUP_REQUIRED") > 0)
+      hit("w", fn, "names a write flag of its own: the flags come from ws_write_plan")
+  }
+  if (fn == "ws_write_plan") {
+    if (word_at(t, "WPE_WRITE_OLD_TEXT_HELD") == 0 || word_at(t, "WPE_WRITE_BACKUP_WHOLE_NAME") == 0 ||
+        word_at(t, "WPE_WRITE_BACKUP_REQUIRED") == 0)
+      hit("w", fn, "does not name every flag of the write owner (held text, whole name, required copy)")
+    if (word_at(t, "wpe_ckrec_kept_is") == 0) hit("w", fn, "does not ask the record whether the name is a copy it kept")
   }
   if (names_call(t, "wpe_ai_checkpoint_before_write") && fn != "wpe_ai_checkpoint_before_write" &&
       fn != "wpe_ai_write_judged_file" && fn != "host_cover_allowed_write")
@@ -1037,7 +1053,13 @@ int wpe_ai_write_judged_file(void)
 {
  /*PLANT:before_door*/
  wpe_ai_checkpoint_before_write();   /*PLANT:door_call*/
+ ws_write_plan();   /*PLANT:plan_call*/
  return wpe_write_save_text();
+}
+static void ws_write_plan(void)
+{
+ int f = WPE_WRITE_OLD_TEXT_HELD | WPE_WRITE_BACKUP_WHOLE_NAME | WPE_WRITE_BACKUP_REQUIRED;   /*PLANT:plan_flags*/
+ wpe_ckrec_kept_is();   /*PLANT:plan_kept*/
 }
 static int ws_revert_path(void)
 {
@@ -1545,6 +1567,12 @@ selftest() {
   # (the hosted cover, which the hosted pass adds, is the one other place).
   canary k1-door-dropped door_call '' "does not name wpe_ai_checkpoint_before_write before"
   canary k1-save-first before_door ' wpe_write_save_text();' "saves before it names wpe_ai_checkpoint_before_write"
+  # w: the door's answer shapes the write in ws_write_plan, and the write owner's flags are its own.
+  canary w-plan-dropped plan_call '' "does not name ws_write_plan"
+  canary w-flag-literal before_door ' int fl = WPE_WRITE_NOFOLLOW;' "names a write flag of its own"
+  canary w-flag-literal-held before_door ' int fl = WPE_WRITE_OLD_TEXT_HELD;' "names a write flag of its own"
+  canary w-plan-flags-dropped plan_flags '' "does not name every flag of the write owner"
+  canary w-plan-kept-dropped plan_kept '' "does not ask the record whether the name is a copy it kept"
   canary k1-other-caller body ' wpe_ai_checkpoint_before_write();' "names the door outside"
   canary k1-other-caller-split body ' wpe_ai_checkpoint_before_write\n  (f, real, 0);' "names the door outside"
   # k2: a yes to a hosted request passes the copy, and the answer goes out from one place.
