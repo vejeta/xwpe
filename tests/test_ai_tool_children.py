@@ -43,7 +43,6 @@ FROZEN_LIMIT_S = 1.5           # longer than this without the menu reads as a fr
 MENU_ROW = "Ask (chat)"        # a row of the Alt-A menu
 MENU_WAIT_S = 12               # seconds the menu has to appear, idle machine
 MENU_LOOK_S = 0.1              # how often the wait looks: the menu's time is measured
-TIMEOUT_RESULT = "TOOL ERROR: timed out after %d s" % TOOL_TIMEOUT_S
 # The trace line of the pane's "timed out" report: the pane itself is halved
 # by the end-of-run review and wraps the line, the trace does not.
 TIMED_OUT_TRACE = "agent tool timed out:"
@@ -169,8 +168,21 @@ def _seed_xwperc(tmp_path, lines):
 
 
 def _tool_limit_line():
-    """The xwperc line that gives a tool command TOOL_TIMEOUT_S seconds."""
-    return "AIToolTimeout : %d" % TOOL_TIMEOUT_S
+    """The xwperc line that gives a tool command TOOL_TIMEOUT_S seconds of a
+    machine at scale 1, stretched by the owner (a slow runner starts the
+    command later, and the same limit would end it before it ran)."""
+    return gui_owner.product_option_line("AIToolTimeout", TOOL_TIMEOUT_S).strip()
+
+
+def _tool_limit_s():
+    """The whole seconds the editor is given by _tool_limit_line: what it
+    traces and tells the model, and what the command's end is measured from."""
+    return gui_owner.product_option_seconds("AIToolTimeout", TOOL_TIMEOUT_S)
+
+
+def _timeout_result():
+    """The words the model is told when the command outlives its limit."""
+    return "TOOL ERROR: timed out after %d s" % _tool_limit_s()
 
 
 def _agent_env(tmp_path, reply):
@@ -202,10 +214,12 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
         with WpeSession(str(tmp_path), SEED, env_extra=_agent_env(tmp_path, reply)) as s:
             s.key(ALT.AI); s.key("g")
             s.key("wait for it")
-            # The trace carries no times, so the clock starts before the key
-            # that starts the task: the editor's deadline begins after it, and
-            # polling for the PID file later cannot shorten what is measured.
-            t0 = time.time()
+            # The editor's trace carries no times, so the clock starts before
+            # the key that starts the task: the editor's deadline begins after
+            # it, and polling for the PID file later cannot shorten what is
+            # measured.  The bound is the limit the editor was handed (scaled
+            # by the owner) plus the children's own grace, which is not.
+            t0 = time.monotonic()
             s.key("\r", delay=0.2)
             started = _wait_file(s, pidf, START_LIMIT_S)
             pid = _tool_pid(trace) if started else None
@@ -213,7 +227,7 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
             s.key(ESC, delay=0.4)                      # closes the menu, not the run
             told = _wait_trace(s, trace, TIMED_OUT_TRACE,
                                TOOL_TIMEOUT_S + CHILD_GRACE_S + 10)
-            elapsed = time.time() - t0
+            elapsed = time.monotonic() - t0
             gone = pid is not None and _gone_within(s, pid, 1.0)
             s._drain(1.0)
             txt = _trace(trace)
@@ -224,9 +238,9 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
     assert menu_s < FROZEN_LIMIT_S, \
         "Alt-A took %.1fs to open while the tool command ran" % menu_s
     assert told, "the command was never reported timed out:\n" + txt
-    assert elapsed >= TOOL_TIMEOUT_S + CHILD_GRACE_S - 0.5, \
+    assert elapsed >= _tool_limit_s() + CHILD_GRACE_S - 0.5, \
         "the command was given no grace after SIGTERM (%.1fs)" % elapsed
-    assert TIMEOUT_RESULT in txt, "the model was not told:\n" + txt
+    assert _timeout_result() in txt, "the model was not told:\n" + txt
     assert "agent done" in txt, "the run did not go on after the timeout:\n" + txt
     assert gone, "the command (pid %d) or its group outlived the deadline" % pid
 

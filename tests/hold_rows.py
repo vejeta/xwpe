@@ -64,6 +64,39 @@ def check_click_steps(trace_text, delay_ms, moved):
         "press at %d ms and the release at %d ms)" % (steps, press, release)
 
 
+def check_repeat_pace(trace_text, delay_ms, pace_ms, moved, low, high, slack):
+    """A hold's repeats judged by the editor's clock and not the row's.
+
+    The pace is the steps the editor took over the time it says the button
+    was down: the click's own step, then one per @pace_ms after @delay_ms.
+    The row's own stopwatch around its pointer moves is not that time (sixty
+    moves can end before the delay, and a loaded host stretches them), so
+    the count the row expects comes from the editor's press and release
+    readings, as the click rows' does.  @moved is the lines the cursor went;
+    the editor must say it took as many steps.  @low, @high and @slack are
+    the fraction of the pace accepted below, above, and the few steps over
+    allowed for a timer a turn early.  The rows hold the button longer than
+    the repeat delay on purpose, and load only lengthens the editor's reading
+    of the hold, so a reading inside the delay is an editor defect and fails,
+    naming the times."""
+    hold = last_repeat_hold(trace_text)
+    assert hold is not None, "the editor traced no repeating hold:\n" + trace_text
+    press, release, steps = hold
+    assert release >= 0, "the editor did not read the release"
+    assert moved == steps, \
+        "the cursor moved %d, the editor took %d steps" % (moved, steps)
+    held_ms = release - press
+    assert held_ms > delay_ms, \
+        "the editor read the release %d ms after the press, inside the %d ms " \
+        "repeat delay, though the row held the button longer (press-read %d, " \
+        "release-read %d)" % (held_ms, delay_ms, press, release)
+    repeats = steps - 1                 # the click's own step is the first
+    expected = (held_ms - delay_ms) / pace_ms
+    assert expected * low <= repeats <= expected * high + slack, \
+        "%d repeats in %.1f s of the editor's clock, the pace is %.0f" % (
+            repeats, held_ms / 1000.0, expected)
+
+
 def ticks(pid):
     """The CPU time (user + system) the process has used, in clock ticks."""
     with open("/proc/%d/stat" % pid) as fh:

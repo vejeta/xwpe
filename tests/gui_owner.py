@@ -1033,14 +1033,25 @@ def beside_row(folder, suffix):
     return os.path.join(os.path.dirname(str(folder)), os.path.basename(str(folder)) + suffix)
 
 
+def product_option_seconds(name, amount):
+    """The whole seconds product_option_line gives the editor for @amount
+    seconds of a machine at scale 1.
+
+    A row that reads the editor's words about the limit (`timed out after 6
+    s`, `no answer within 9 s`) or bounds its own wait by it asks here, so the
+    number it expects is the one the editor was handed and not the unscaled
+    amount."""
+    if not name.endswith(PRODUCT_OPTION_SUFFIXES):
+        raise ValueError("%s is not a duration option (its name ends in %s)"
+                         % (name, " or ".join(PRODUCT_OPTION_SUFFIXES)))
+    return int(-(-scaled(amount) // 1))
+
+
 def product_option_line(name, amount):
     """The xwperc line `<name> : <seconds>` for an option that holds a
     duration (AIToolTimeout, AIAnswerTimeout), stretched by the wait scale
     and rounded up to whole seconds, with its newline."""
-    if not name.endswith(PRODUCT_OPTION_SUFFIXES):
-        raise ValueError("%s is not a duration option (its name ends in %s)"
-                         % (name, " or ".join(PRODUCT_OPTION_SUFFIXES)))
-    return "%s : %d\n" % (name, int(-(-scaled(amount) // 1)))
+    return "%s : %d\n" % (name, product_option_seconds(name, amount))
 
 
 def product_option_malformed(name, text):

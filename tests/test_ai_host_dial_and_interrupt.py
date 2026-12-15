@@ -18,6 +18,7 @@ Needs a build with --enable-ai-agent-host; skips otherwise.
 import time
 import textwrap
 from build_config import requires
+import gui_owner
 from wpe_driver import WpeSession, ALT,wait_screen, wait_until, pane_frame_drawn, pane_rows, pane_logical_lines
 
 
@@ -211,6 +212,7 @@ MOCK_IGNORE = textwrap.dedent('''\
 ''')
 
 TOOL_TIMEOUT_S = 2
+TOOL_LIMIT_LINE = gui_owner.product_option_line("AIToolTimeout", TOOL_TIMEOUT_S).strip()
 
 
 def _seed_xwperc(tmp_path, lines):
@@ -285,7 +287,7 @@ def test_host_esc_interrupts_turn_and_session_continues(tmp_path):
 # @scenario SC-ai-agent-53b
 def test_host_esc_ignored_ends_session_at_tool_timeout(tmp_path):
     mock = tmp_path / "mock_ignore.py"
-    home = _engine_home(tmp_path, ["AIToolTimeout : %d" % TOOL_TIMEOUT_S])
+    home = _engine_home(tmp_path, [TOOL_LIMIT_LINE])
     side = _engine_side_folder(tmp_path)
     ignored = side / "ignored.txt"                                 # in a folder the engine may write, not the workspace
     mock.write_text(MOCK_IGNORE % {"record": str(ignored)})
@@ -318,7 +320,7 @@ def test_host_esc_ignored_ends_session_at_tool_timeout(tmp_path):
         s.key("\033", delay=0.5)
     txt = trace.read_text()
     assert "host interrupt sent" in txt, "the interrupt was not traced:\n" + txt
-    assert took < TOOL_TIMEOUT_S + 6, "the bound took %.1fs" % took
+    assert took < gui_owner.scaled(TOOL_TIMEOUT_S + 6), "the bound took %.1fs" % took
     assert "host interrupt deadline" in txt, "the bound did not end the session:\n" + txt
     assert ignored.exists() and "interrupt" in ignored.read_text(), \
         "the fake never received the interrupt request"
@@ -352,7 +354,7 @@ MOCK_ASK_AFTER_INTERRUPT = textwrap.dedent('''\
 # @scenario SC-ai-agent-53b
 def test_host_deadline_under_permission_modal_waits_for_the_answer(tmp_path):
     mock = tmp_path / "mock_modal.py"
-    home = _engine_home(tmp_path, ["AIToolTimeout : %d" % TOOL_TIMEOUT_S])
+    home = _engine_home(tmp_path, [TOOL_LIMIT_LINE])
     side = _engine_side_folder(tmp_path)
     record = side / "modal.txt"                                    # in a folder the engine may write, not the workspace
     mock.write_text(MOCK_ASK_AFTER_INTERRUPT % {"record": str(record)})

@@ -30,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from build_config import requires
+import gui_owner
 import procinfo
 from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, pane_rows,
                         pane_logical_lines, pane_text_with_history,
@@ -43,8 +44,11 @@ TYPED_AFTER = "Z9"
 
 TOOL_TIMEOUT_S = 2
 RUNNING_LINE = "[agent] running run_command ... (result follows)"
-TIMEOUT_RESULT = "TOOL ERROR: timed out after %d s" % TOOL_TIMEOUT_S
-TIMEOUT_PANE = "timed out after %d s" % TOOL_TIMEOUT_S
+# What the editor tells the model and the pane: the limit it was handed, which
+# the owner stretches by the wait scale.
+TOOL_LIMIT_S = gui_owner.product_option_seconds("AIToolTimeout", TOOL_TIMEOUT_S)
+TIMEOUT_RESULT = "TOOL ERROR: timed out after %d s" % TOOL_LIMIT_S
+TIMEOUT_PANE = "timed out after %d s" % TOOL_LIMIT_S
 CUT_NOTE = "(output cut at 6000 bytes)"
 RESULT_MAX = 6000
 OVERSIZE = 7000
@@ -125,7 +129,7 @@ def _traced_tool_pid(txt):
 
 # @scenario SC-ai-agent-40
 def test_agent_slow_command_shows_running_line_and_times_out(tmp_path):
-    _seed_xwperc(tmp_path, ["AIToolTimeout : %d" % TOOL_TIMEOUT_S])
+    _seed_xwperc(tmp_path, [gui_owner.product_option_line("AIToolTimeout", TOOL_TIMEOUT_S).strip()])
     reply = "TOOL run_command sleep 30@@TURN@@DONE gave up waiting"
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, reply, "auto")) as s:
         s.key(ALT.AI); s.key("g")

@@ -16,6 +16,7 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+import gui_owner
 from gui_owner import trace_line
 from build_config import requires
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
@@ -189,7 +190,9 @@ WAIT_SECONDS = re.compile(r"\(gathering the answer\.\.\.\) (\S)\s+(\d+)s")
 FROZEN_LIMIT_S = 1.5         # longer than this without a painted byte reads as a frozen editor
 LISTING_DEADLINE_S = 5       # the model listing's deadline: connect, handshake and first byte
 ANSWER_DEADLINE_S = 3        # XWPE_AI_TIMEOUT given to a chat that must end by itself
-ANSWER_KEY_S = 3             # the same wait, set by AIAnswerTimeout in xwperc
+ANSWER_KEY_BASE_S = 3        # the same wait, set by AIAnswerTimeout in xwperc: seconds at scale 1
+# What the editor says it waited: the limit it was handed, stretched by the owner.
+ANSWER_KEY_S = gui_owner.product_option_seconds("AIAnswerTimeout", ANSWER_KEY_BASE_S)
 
 
 FIRST_PAINT_LOOK_S = 0.05    # how often the first-paint wait looks: its time is measured
@@ -585,8 +588,8 @@ def test_answer_timeout_comes_from_xwperc_and_names_the_key(tmp_path):
     model is still thinking learns from the message itself what to raise."""
     cfg = tmp_path / ".config" / "xwpe"
     cfg.mkdir(parents=True)
-    (cfg / "xwperc").write_text("[Programming]\nAIAnswerTimeout : %d\n"
-                                % ANSWER_KEY_S)
+    (cfg / "xwperc").write_text("[Programming]\n" + gui_owner.product_option_line(
+        "AIAnswerTimeout", ANSWER_KEY_BASE_S))
     srv = SilentServer()
     host = "127.0.0.1:%d" % srv.port
     try:
@@ -594,7 +597,7 @@ def test_answer_timeout_comes_from_xwperc_and_names_the_key(tmp_path):
         with WpeSession(str(tmp_path), SEED, env_extra=env, cols=160) as s:
             open_chat_and_send(s, "hi")
             ended = wait_screen(s, "within %d s" % ANSWER_KEY_S,
-                                ANSWER_KEY_S + 10)
+                                ANSWER_KEY_BASE_S + 10)
             disp = screen(s)
     finally:
         srv.stop()

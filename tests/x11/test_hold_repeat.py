@@ -19,8 +19,8 @@ import pytest
 import gui_owner
 from conftest import changed_pixels
 from edit_model.oracle import Dump
-from hold_rows import (CPU_BOUND, check_click_steps, cpu_fraction as _cpu_fraction,
-                       last_repeat_hold)
+from hold_rows import (CPU_BOUND, check_click_steps, check_repeat_pace,
+                       cpu_fraction as _cpu_fraction, last_repeat_hold)
 from test_box_layout import _door, _window
 
 LINES = 120
@@ -29,8 +29,8 @@ SEEDED = {"XWPE_TEST_SOURCE": SOURCE}   # no state dump: a spin must show
 COUNTED = {"XWPE_TEST_SOURCE": SOURCE, "XWPE_TEST_STATE_DUMP": True}   # the editor says where its cursor is
 TRACED = {"XWPE_TEST_SOURCE": SOURCE, "XWPE_TEST_STATE_DUMP": True,
           "XWPE_TEST_UI_TRACE": True}   # ... and its own trace of the hold
-BIG = {"XWPE_TEST_SOURCE": "".join("L%04dxxxx\n" % i for i in range(1000)),
-       "XWPE_TEST_STATE_DUMP": True}
+BIG_TRACED = {"XWPE_TEST_SOURCE": "".join("L%04dxxxx\n" % i for i in range(1000)),
+              "XWPE_TEST_STATE_DUMP": True, "XWPE_TEST_UI_TRACE": True}
 SHORT = {"XWPE_TEST_SOURCE": "one\ntwo\n"}
 WIDE = {"XWPE_TEST_SOURCE": ("x" * 300 + "\n") * 5,   # a long line to walk along
         "XWPE_TEST_STATE_DUMP": True}
@@ -181,23 +181,25 @@ def test_held_horizontal_arrows_repeat_and_stop_at_the_release(xwpe):
 
 
 # @scenario SC-hold-repeat-04
-@pytest.mark.parametrize("xwpe", [BIG], indirect=True)
+@pytest.mark.parametrize("xwpe", [BIG_TRACED], indirect=True)
 def test_the_repeat_pace_does_not_follow_the_pointer_moves(xwpe):
     """The down arrow is held while the pointer is moved sixty times, one
-    move after the other over two cells.  The lines the cursor went down are
-    those of the pace over the time the button was down: the click's own,
-    then one per repeat after the delay.  A hold that stepped for every move
-    would go down once per move, many more than the pace gives."""
+    move after the other over two cells, and the button stays down after
+    the last one for HOLD_S.  The lines the cursor went down are those of the
+    pace over the time the editor says the button was down (its trace names
+    when it read the press and the release): the click's own, then one per
+    repeat after the delay.  A hold that stepped for every move would go
+    down once per move, many more than the pace gives."""
     start = _line(xwpe)
-    began = time.monotonic()
     with _hold_on(xwpe, DOWN_ARROW):
         for i in range(WANDER_REPORTS):
             _point(xwpe, (DOWN_ARROW[0] - (i % 2) * CELL_PX, DOWN_ARROW[1]))
-        held = time.monotonic() - began
-    repeats = _line(xwpe) - start - 1       # the click's own step is the first line
-    expected = (held - REPEAT_DELAY_S) / REPEAT_PACE_S
-    assert expected * PACE_LOW <= repeats <= expected * PACE_HIGH + PACE_SLACK, \
-        "%d repeats in %.1f s, the pace is %.0f" % (repeats, held, expected)
+        time.sleep(HOLD_S)
+    moved = _line(xwpe) - start
+    gui_owner.wait_for(lambda: last_repeat_hold(_trace_text(xwpe)) is not None,
+                       "the editor to trace the hold", DUMP_WAIT_S)
+    check_repeat_pace(_trace_text(xwpe), REPEAT_DELAY_S * 1000,
+                      REPEAT_PACE_S * 1000, moved, PACE_LOW, PACE_HIGH, PACE_SLACK)
 
 
 # @scenario SC-hold-repeat-08

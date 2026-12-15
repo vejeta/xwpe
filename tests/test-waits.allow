@@ -38,6 +38,11 @@
 #       goes on as if the event had happened and passes while the editor never
 #       did the thing.  The row asserts the value.  The WU counts are the last
 #       block.
+#   WM  a count or a lower bound derived from a span of the row's own clock
+#       against a limit, delay, pace or grace of the product (`expected = (held
+#       - REPEAT_DELAY_S) / REPEAT_PACE_S`, `assert elapsed >= LIMIT_S + GRACE_S`):
+#       the row reads the editor's own record of the span (its hold trace), or
+#       the limit it handed the editor through the owner, and does not time it.
 #   WL  a loop of the row's own that waits: its test or an exit reads a clock,
 #       or it leaves on a state and lets time pass (a read, a select, a sleep,
 #       a call with a timeout, a driver call whose default drains).  The owner
@@ -63,7 +68,6 @@ tests/test_ai_agent_gaps.py WD=2 WS=3
 tests/test_ai_agent_project_instructions.py WD=2
 tests/test_ai_agent_reply_modal.py WD=1
 tests/test_ai_agent_run_contracts.py WD=1 WS=1
-tests/test_ai_agent_run_visibility.py WD=1
 tests/test_ai_agent_screen_oracle.py WS=10
 tests/test_ai_agent_tool_contracts.py WS=3
 tests/test_ai_agent_write.py WD=2
@@ -90,7 +94,7 @@ tests/test_ai_edit_pending_window.py WD=1
 tests/test_ai_edit_reply_modal.py WD=1
 tests/test_ai_edit_waiting_line.py WD=1
 tests/test_ai_glob.py WS=1
-tests/test_ai_host_dial_and_interrupt.py WD=2 WS=2
+tests/test_ai_host_dial_and_interrupt.py WS=2
 tests/test_ai_input_utf8.py WS=1
 tests/test_ai_journeys.py WD=2
 tests/test_ai_menu_door_contracts.py WD=1
@@ -103,9 +107,12 @@ tests/test_ai_pending_lock.py WD=1
 tests/test_ai_project_memory.py WS=11
 tests/test_ai_prompt_popup_contracts.py WD=1
 tests/test_ai_queue.py WD=2
-tests/test_ai_runtime.py WD=6 WS=17
+# The models listing's delay runs on the stand-in's clock, which the row waits out.
+tests/test_ai_runtime.py WD=5 WM=1 WS=17
 tests/test_ai_slash.py WS=1
-tests/test_ai_tool_children.py WD=1 WS=8
+# The grace of a tool command's end is measured on the row's clock: the
+# editor's trace names no time for the SIGKILL.  Goes with a trace line there.
+tests/test_ai_tool_children.py WM=1 WS=8
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_tool_line.py WD=1 WF=1
 tests/test_algol68.py WS=1
@@ -133,9 +140,9 @@ tests/test_hold_follow.py WS=1
 tests/test_hold_geometry.py WS=2
 # The thumb rows measure the editor's CPU over a fixed time: the time is the row.
 tests/test_hold_thumb.py WS=2
-# The repeat rows (here and in tests/x11/test_hold_repeat.py) keep their own
-# clock: how long a button is held is the thing a row measures against the pace.
-tests/test_hold_repeat.py WS=3
+# The repeat rows (here and in tests/x11/test_hold_repeat.py) keep the sleep
+# that holds a button down; the pace they judge is read from the editor's trace.
+tests/test_hold_repeat.py WS=1
 tests/test_keymap_terminal.py WS=3
 tests/test_keys_modified.py WS=11
 tests/test_legacy_debuggers.py WD=2
@@ -211,7 +218,7 @@ tests/x11/test_hold_end_key.py WS=17
 tests/x11/test_hold_follow.py WS=12
 tests/x11/test_hold_geometry.py WS=24
 tests/x11/test_hold_thumb.py WS=4
-tests/x11/test_hold_repeat.py WS=13
+tests/x11/test_hold_repeat.py WS=12
 tests/x11/test_hold_reentry.py WS=8
 tests/x11/test_keymap.py WS=2
 tests/x11/test_legacy_debuggers.py WS=2
