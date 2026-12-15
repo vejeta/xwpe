@@ -2241,17 +2241,16 @@ static void ws_door_facts(const char *real, WsDoorFacts *x)
 /* The files the assistant's own writes made, and the look of each right after its last write
    (the list position pairs the two): a file still in that look is one the run wrote last, so
    the checkpoint's copy or git is the only older text there is. */
-typedef struct { char *path; WpeSeen seen; } WsWrote;
-static WsWrote  *ck_wrote;
+static char    **ck_wrote_paths;
+static WpeSeen  *ck_wrote_seen;
 static int       ck_wrote_n, ck_wrote_cap;
 
 /** ws_wrote_free - Forget the files the run wrote, with the checkpoint they belong to. */
 static void ws_wrote_free(void)
 {
- int i;
- for (i = 0; i < ck_wrote_n; i++) free(ck_wrote[i].path);
- free(ck_wrote);
- ck_wrote = NULL; ck_wrote_n = ck_wrote_cap = 0;
+ wpe_ai_free_list(ck_wrote_paths, ck_wrote_n);
+ free(ck_wrote_seen);
+ ck_wrote_paths = NULL; ck_wrote_seen = NULL; ck_wrote_n = ck_wrote_cap = 0;
 }
 
 /**
@@ -2262,17 +2261,16 @@ static void ws_wrote_note(const char *path, const WpeSeen *after)
 {
  int i;
  for (i = 0; i < ck_wrote_n; i++)
-  if (!strcmp(ck_wrote[i].path, path)) { ck_wrote[i].seen = *after; return; }
+  if (!strcmp(ck_wrote_paths[i], path)) { ck_wrote_seen[i] = *after; return; }
  if (ck_wrote_n == ck_wrote_cap) {
   int cap = ck_wrote_cap ? ck_wrote_cap * 2 : 8;
-  WsWrote *grown = realloc(ck_wrote, (size_t)cap * sizeof *grown);
-  if (!grown) return;
-  ck_wrote = grown;
+  WpeSeen *seen = realloc(ck_wrote_seen, (size_t)cap * sizeof *seen);
+  if (!seen) return;
+  ck_wrote_seen = seen;
   ck_wrote_cap = cap;
  }
- ck_wrote[ck_wrote_n].path = ws_strdup(path);
- ck_wrote[ck_wrote_n].seen = *after;
- ck_wrote_n++;
+ ck_wrote_seen[ck_wrote_n] = *after;
+ ws_list_push(&ck_wrote_paths, &ck_wrote_n, &ck_wrote_cap, ws_strdup(path));
 }
 
 /** ws_wrote_note_now - Look at a file the assistant has just written and remember how it is. */
@@ -2288,22 +2286,9 @@ static int ws_wrote_last(const char *path, const WpeSeen *now)
 {
  int i;
  for (i = 0; i < ck_wrote_n; i++)
-  if (!strcmp(ck_wrote[i].path, path))
-   return wpe_seen_judge_untouched(&ck_wrote[i].seen, now) == WPE_SEEN_SAME;
+  if (!strcmp(ck_wrote_paths[i], path))
+   return wpe_seen_judge_untouched(&ck_wrote_seen[i], now) == WPE_SEEN_SAME;
  return 0;
-}
-
-/* When the checkpoint began: a file whose status changed after this moment was touched during the run. */
-static struct timespec ck_began;
-
-/** ws_file_untouched_since_checkpoint - Has nobody changed this file since the checkpoint began?
- *  1 when its status-change time is not after that moment, so what git or the copy holds is it. */
-static int ws_file_untouched_since_checkpoint(const char *real)
-{
- struct stat st;
- if (lstat(real, &st) != 0) return 0;
- if (st.st_ctim.tv_sec != ck_began.tv_sec) return st.st_ctim.tv_sec < ck_began.tv_sec;
- return st.st_ctim.tv_nsec <= ck_began.tv_nsec;
 }
 
 /**
@@ -2324,7 +2309,6 @@ static WpeAiCover ws_door_cover_if_unedited(const char *real, const WsDoorFacts 
  if (!wpe_seen_known(&x->now)) return cover;       /* nothing there for the write to replace */
  if (then && wpe_seen_judge_untouched(then, &x->now) == WPE_SEEN_SAME) return cover;
  if (ws_wrote_last(real, &x->now)) return cover;
- if (!then && ws_file_untouched_since_checkpoint(real)) return cover;   /* git holds it: nothing changed it since */
  return WPE_AI_COVER_STALE;
 }
 
@@ -2502,7 +2486,6 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
  int built, how;
 
  ck_clear();
- clock_gettime(CLOCK_REALTIME, &ck_began);      /* before git or any copy looks at the workspace */
  wpe_ai_wait_scope_enter(&wait, &ws_words_checkpoint, 0);
  built = ws_checkpoint_build(f, scope, nscope);
  how = wpe_ai_wait_scope_leave(&wait);
@@ -2651,7 +2634,9 @@ static void ws_backup_note_stale(FENSTER *f, const char *bak)
  char line[WPE_AI_REFUSAL_LINE_MAX];
  if (!ck_mode || !bak[0] || ws_list_has(ck_baks, ck_baks_n, bak)) return;
  ws_backup_list(bak);
- if (wpe_ckrec_edited_sentence(line, sizeof line, bak) > 0) wpe_ai_pane_error(f, line);
+ WPE_FMT_SHOWN(line, "the file changed during the run; the text it had before this write is in %s; "
+               "r puts back the older text the checkpoint holds", bak);
+ wpe_ai_pane_error(f, line);
 }
 
 /**

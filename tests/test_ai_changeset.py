@@ -1376,10 +1376,10 @@ def test_a_user_edit_made_during_the_run_is_kept_in_a_bak(tmp_path, workspace):
         assert "return 99" in u.read_text(), "the run did not write u.c"
         bak = tmp_path / "u.bak"
         kept = bak.read_text() if bak.exists() else None
-        pane = " ".join(pane_text_with_history(s, ["edited while the run"]))
+        pane = " ".join(pane_text_with_history(s, ["the old text is in"]))
         _revert_all(s, trace)
     assert kept == USER_EDIT, "the user's edit is in no file: u.bak is %r" % kept
-    assert "edited while the run" in pane, "the pane does not say the file was edited:\n" + pane
+    assert "the old text is in" in pane, "the pane does not say where the edit is:\n" + pane
 
 
 # @scenario SC-write-owner-H2a-10
