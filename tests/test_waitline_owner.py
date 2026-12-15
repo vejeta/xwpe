@@ -506,7 +506,7 @@ def test_the_vm_words_of_a_starting_jdb_land_above_its_waiting_line(tmp_path):
     would leave it behind: no row would read as its text any more, and the
     line would stay for good.  The row reads Messages once the start ended,
     as the user does; it is red when the bracket is taken out of
-    e_d_pty_append_to_messages."""
+    wpe_progrow_write."""
     env = {**gui_owner.product_env("XWPE_DEBUG_START_TIMEOUT", 600),
            "JDK_JAVA_OPTIONS": "-Dwaitline=1",
            "XWPE_UI_TRACE": str(tmp_path / "ui.trace")}

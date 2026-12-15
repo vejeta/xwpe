@@ -21,7 +21,7 @@ Cannot reproduce:
 
 Bugs fixed in 1.6.x:
 * A line your program prints in two parts, before and after a stop, a step or
-  a continue, stays one row in Messages under gdb.  It used to be cut in two
+  a continue, stays one row in Messages under gdb and jdb.  It used to be cut in two
   rows at every step, and a line from the debugger or the language server
   that arrived meanwhile could be typed into it.  Now that line is written
   above the unfinished row, the cursor waits at the row's end, and "Program
