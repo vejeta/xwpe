@@ -267,10 +267,15 @@ def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is
 # @scenario SC-ai-capture-wait-3w-esc
 def test_an_esc_typed_before_a_rounds_box_stops_it_and_is_not_passed_on(tmp_path):
     """abc and an Esc typed before the box: Esc always means stop, so the round is stopped; the three other
-    keys are kept and given back."""
-    with Held(tmp_path) as h:
+    keys are kept and given back.  The quiet second is held by the test (the editor's loop watches a fifo), so
+    the keys are typed in it by the order of events, under any load."""
+    with Held(tmp_path, quiet_hold=True) as h:
         h.round_started()
+        assert wait_until(h.s, lambda: QUIET_HELD in _trace_text(h.trace), 30, what="the quiet second to be held"), \
+            _trace_text(h.trace)[-400:]
         h.s.burst("a", "b", "c", ESC, delay=0.1)
+        assert "changeset round wait open" not in _trace_text(h.trace), "the box opened while its quiet second was held"
+        quiet_release(h.quiet_fifo)
         assert wait_until(h.s, lambda: _ui(tmp_path, ROUND_HOLD), 15, what="the box's hold")
         assert wait_until(h.s, lambda: ROUND_CLOSED in _trace_text(h.trace), GONE_S,
                           what="the round to be stopped")
