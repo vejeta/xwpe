@@ -697,17 +697,45 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   reviewed after, in that changeset, and stays one `Ctrl-U` away from undone in
   the window that shows the file.
 
-An agent write is a Save, the same as `F2`. The text the file had goes to the
-file's `.bak` beside it (`t.c` becomes `t.bak`; `t.c` and `t.h` share `t.bak`,
-and an earlier `t.bak` is replaced without notice, as `F2` does), the file
+An agent write is a Save, the same as `F2`. When the checkpoint holds the text
+the file had (or the run's own earlier write left it), `r` puts it back and no
+`.bak` is left beside the file; your own `t.bak` is never touched. When nothing
+else holds that text (you edited the file during the run, the run made the file
+under that name, the checkpoint has no copy of it, or git could not be asked),
+it goes to `<file>.bak` (`t.c` becomes `t.c.bak`, never the `t.bak` of `F2`, so
+no two files share a copy), the pane says where once, and the review row of the
+file names it: `u.c:1: [AI] +1 -1 (kept: u.c.bak)`. A file of yours already at
+that name is never replaced or removed: the copy takes the first free number
+(`u.c.bak.1`, `u.c.bak.2`, ...), and the pane and the review row name the copy
+actually made. The run never writes onto a copy it kept, and a write that
+cannot make the copy (no room, a folder that takes no new file) is refused with
+nothing written; the line gives the cause and, where there is a fix (a full disk,
+a taken name, a closed folder, a name too long), what to do. A write over a text
+the checkpoint holds needs no copy, so it goes on in a folder that takes no new
+file, as `F2` does. `SIMPLE_BACKUP_SUFFIX`
+replaces `.bak` in that name, as it does for `F2`. This covers the assistant's
+own file tools and the file edits of the hosted engine: the editor asks the same
+question at the engine's permission step, keeps the copy before it says yes,
+and tells the engine why when it says no. A command the run starts, a hosted
+tool the editor does not know as a file edit, an edit the engine's own settings
+allow without asking, a window with unsaved text and another editor working on
+the same tree are not covered: the review lists what they changed. A change of
+yours made between the engine's yes (when the copy is taken) and the engine's own
+write is overwritten by that write, and no copy holds it. Another window
+stays open for the hosted engine: between its yes and the moment the editor reads
+the engine's result (for an edit that gave no tool id, until the turn ends) a
+change of yours is told from the engine's own text only when the engine wrote
+with its Write tool; after an Edit the file as it then is stands for the
+engine's text, and a change of yours in that window is not kept at the next
+write. The file
 keeps its inode, its other names and its setuid, setgid and sticky bits, and a
 bit the system would not keep is named in the pane and in what the model
 reads: `(written, but the setgid bit was not kept: ...)`. A failed write gives
 the model the same sentence the editor shows for its own Save. A pipe, a
 device or a socket is never written, whatever its name, and a file that is not
 the one that was checked when the write began (another file put under the
-name, or a new hard link made to it) is refused with nothing written. The
-`.bak` is the price of the write and not the run's work: the review never
+name, or a new hard link made to it) is refused with nothing written. A copy
+a write kept is the price of the write and not the run's work: the review never
 lists it and `r` never removes it. A file with several names on disk asks at
 every dial, `auto` included: the box says `This file has 3 names on disk; one
 may lie outside the workspace`, then the whole path on a row of its own, and

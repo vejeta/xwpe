@@ -1333,21 +1333,19 @@ def test_revert_of_a_window_file_touched_since_the_read_is_refused_without_a_bir
 
 # @scenario SC-write-owner-A-07
 @pytest.mark.parametrize("workspace", WORKSPACES)
-def test_the_backup_of_an_agent_write_is_not_reviewed_and_survives_a_revert(tmp_path, workspace):
-    """The .bak a write makes (t.c becomes t.bak) is the price of a write being
-    a Save, not the run's work: the review lists one change (t.c) and never
-    t.bak, and a revert neither removes it nor restores it."""
+def test_an_agent_write_leaves_no_bak_and_the_revert_restores_the_text(tmp_path, workspace):
+    """The checkpoint holds the old text of t.c (git's, or a copy), so the write leaves no
+    .bak beside the file (neither t.bak nor t.c.bak), the review lists one change (t.c),
+    and `r` puts the old text back from the checkpoint."""
     with _auto_run(tmp_path, workspace, WRITE_REPLY % (tmp_path / "t.c")) as (s, t, trace):
-        bak = tmp_path / "t.bak"
-        assert bak.read_text() == ORIG, "the write kept no .bak of the old text"
+        assert t.read_text() != ORIG, "the run did not write t.c"
+        left = sorted(n for n in os.listdir(tmp_path) if "bak" in n or n.startswith(".xwpe-old"))
+        assert not left, "a copy is left beside a file the checkpoint holds: %r" % left
         txt = _trace_text(trace)
         assert "changeset n=1" in txt, "the review lists more than the one file:\n" + txt
-        shown = "\n".join(s.display(drain=0))
-        assert "t.bak" not in shown, "the review lists the .bak:\n" + shown
         _revert_all(s, trace)
-    assert t.read_text() == ORIG
-    assert bak.exists(), "the revert removed the .bak"
-    assert bak.read_text() == ORIG, "the revert changed the .bak:\n" + bak.read_text()
+    assert t.read_text() == ORIG, "r did not restore the old text"
+    assert not (tmp_path / "t.bak").exists() and not (tmp_path / "t.c.bak").exists(), "the revert left a .bak"
 
 
 # @scenario SC-write-owner-H2a-10

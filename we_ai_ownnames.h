@@ -13,6 +13,10 @@
                          takes it away;
      .ai-hook-<pid>-<n>  the copy the post-edit hook works on, removed after;
      .xwpe-held.<n>      a folder the git watch set aside beside its place;
+     .xwpe-old.<pid>-<f> the safety copy a write makes of a text the checkpoint
+                         holds, removed when the write is done; hidden only by
+                         the exact path noted for the length of that write, and
+                         only when nothing was at the name before it;
      the trace files     the targets of XWPE_AI_TRACE, XWPE_UI_TRACE,
                          XWPE_LSP_TRACE and XWPE_WL_FRAME_TRACE, by the path
                          each resolved to when the run began
@@ -51,6 +55,10 @@
    these two, so no other file spells them. */
 #define WPE_OWN_FMT_HOOK  ".ai-hook-%ld-%s"
 #define WPE_OWN_FMT_HELD  ".xwpe-held.%d"
+/* The safety copy the write owner makes of a text the checkpoint already
+   holds (pid, then the file's own name), made beside the file and taken away
+   when the write is done. */
+#define WPE_OWN_FMT_OLD   ".xwpe-old.%ld-%s"
 
 /**
  * wpe_own_begin - A new run starts: forget what the last one made.
@@ -98,6 +106,17 @@ int wpe_own_place_holds(const char *rpath);
  * hidden by this.
  */
 void wpe_own_made(const char *path);
+
+/**
+ * wpe_own_unmade - Withdraw a path noted with wpe_own_made.
+ * @path: the absolute path, as it was noted.
+ *
+ * What the user gets: a copy the editor made only for the length of one write is hidden only
+ * while that write goes on.  Whatever is at the name afterwards (a copy that could not be taken
+ * away, a file of a run that took the same name) is a normal row, never hidden by an old note.
+ * A path that was not noted is left alone.
+ */
+void wpe_own_unmade(const char *path);
 
 /**
  * wpe_own_is_hidden - Is this name, in this folder, one the editor made?

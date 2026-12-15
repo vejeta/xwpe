@@ -248,6 +248,22 @@
 #     Limit, said plainly: a scan cannot tell that a caller asked the right
 #     question; the rows of tests/test_write_owner.c and
 #     tests/test_pipe_window.py hold the behaviour.
+# 28. The safety copy of a text the caller holds elsewhere
+#     (WPE_WRITE_OLD_TEXT_HELD) is named, made and taken away by the write
+#     owner and nowhere else.  Strings are blanked, names bounded by word.
+#     Each clause has its own tag and no allow line:
+#     a. WPE_OWN_FMT_OLD, the editor's own name for that copy, is spelt only in
+#        write_backup_name_own (we_write.c), a macro naming it included.
+#     b. write_held_copy_remove is named only in write_copy_text_refused,
+#        write_held_copy_settle, write_run_open and write_run_finish.
+#     c. in write_held_copy_remove nothing is unlinked, removed or renamed
+#        before write_bak_is_ours has been asked: only the very file the write
+#        made is taken away.
+#     d. WPE_WRITE_DROP_BACKUP is not a name in the sources or the tests (the
+#        flag made the copy at the .bak name and deleted it afterwards, which
+#        deleted a .bak the user already had).
+#     Limit, said plainly: a scan cannot tell that the copy is removed on every
+#     way out; rows W1 to W3d of tests/test_write_owner.c hold that.
 # Rule 3 (the companion names) and rule 7 (the crash handler's order) come
 # with the pass that moves them.
 #
@@ -368,7 +384,7 @@ scan() {
       # variable is not set)
       if (fn_getenv && fn_dotfmt > 0) cnt["r25c"] += fn_dotfmt
       if (fn_getenv && fn_dotternary > 0) cnt["r25c"] += fn_dotternary
-      fn_getenv = 0; fn_dotfmt = 0; fn_dotternary = 0
+      fn_getenv = 0; fn_dotfmt = 0; fn_dotternary = 0; ours28 = 0
       for (r in cnt) if (cnt[r] > 0) print r, file, fn, cnt[r]
       delete cnt; delete taken; bound17 = 0
     }
@@ -652,6 +668,38 @@ scan() {
         if (ppmode || okfile == "" || file != okfile || fn != okfn || after !~ /^[ \t]*[(]/) note(rule, 1)
       }
     }
+    # rule 28 (the safety copy of a text held elsewhere), for the code of one
+    # statement, strings blanked, in every file.  r28a: the editor own name
+    # for that copy (WPE_OWN_FMT_OLD) is spelt only in write_backup_name_own
+    # of we_write.c; r28b: write_held_copy_remove is named only in the
+    # functions that settle a write; r28c: inside write_held_copy_remove
+    # nothing is unlinked before write_bak_is_ours has been asked, so only the
+    # very file the write made is taken away.
+    function note28(m,   off, p, t) {
+      off = 1
+      while ((p = index(substr(m, off), "WPE_OWN_FMT_OLD")) > 0) {
+        p += off - 1; off = p + 15
+        if (p > 1 && substr(m, p - 1, 1) ~ /[A-Za-z0-9_]/) continue
+        if (substr(m, off, 1) ~ /[A-Za-z0-9_]/) continue
+        if (ppmode || file != "we_write.c" || fn != "write_backup_name_own") note("r28a", 1)
+      }
+      off = 1
+      while ((p = index(substr(m, off), "write_held_copy_remove")) > 0) {
+        p += off - 1; off = p + 22
+        if (p > 1 && substr(m, p - 1, 1) ~ /[A-Za-z0-9_]/) continue
+        if (substr(m, off, 1) ~ /[A-Za-z0-9_]/) continue
+        if (ppmode || file != "we_write.c" ||
+            (fn != "write_held_copy_remove" && fn != "write_copy_text_refused" &&
+             fn != "write_held_copy_settle" && fn != "write_run_open" && fn != "write_run_finish")) note("r28b", 1)
+      }
+      if (ppmode || file != "we_write.c" || fn != "write_held_copy_remove") return
+      if (m ~ /(^|[^A-Za-z0-9_.>])write_bak_is_ours[ \t]*[(]/) ours28 = 1
+      t = m
+      while (match(t, /(^|[^A-Za-z0-9_.>])(unlink|unlinkat|remove|rename)[ \t]*[(]/)) {
+        if (!ours28) note("r28c", 1)
+        t = substr(t, RSTART + RLENGTH)
+      }
+    }
     # rule 25 (the editors own places and the names it chooses), for one
     # statement: S has its strings kept and M has them blanked.  Clauses, each
     # its own tag:
@@ -806,6 +854,8 @@ scan() {
       note26(m)
       # rule 27: whether a window has a file behind it is said by the write owner
       note27(m)
+      # rule 28: the safety copy of a held text is named, made and taken away in one place
+      note28(m)
       # rule 24 (clauses a to d, f and g; e scans the tests): the identity of an object is judged in we_seen.c
       note24_inside(m)
       note24_everywhere(m)
@@ -911,7 +961,7 @@ scan() {
         if (tests == 1) next
         while (match(pp, /(^|[^A-Za-z0-9_])filemode([^A-Za-z0-9_]|$)/)) { pp15++; pp = substr(pp, RSTART + RLENGTH - 1) }
         # rule 24: a macro may carry an inode, a stamp or a statx call too
-        ppmode = 1; note24_inside(pp); note24_everywhere(pp); note25_pp(out); note27(pp27); ppmode = 0
+        ppmode = 1; note24_inside(pp); note24_everywhere(pp); note25_pp(out); note27(pp27); note28(pp27); ppmode = 0
         next
       }
       # a table of strings at file scope is named by its array, not by the
@@ -1702,6 +1752,50 @@ EOF
   scan "$WORK/we_fake_r27.c" >> "$WORK/fake.found"
   scan "$WORK/r27e/we_edit.c" >> "$WORK/fake.found"
   scan "$WORK/r27w/we_write.c" >> "$WORK/fake.found"
+  # rule 28: the editor own name of the safety copy outside write_backup_name_own
+  # (a), a call of the remover outside the functions that settle a write (b),
+  # and an unlink in the remover before it asked whether the name is still the
+  # copy it made (c); the owner own spelling and the asked-first remover are no offence
+  cat > "$WORK/we_fake_r28.c" <<'EOF'
+void fake_name(char *n)
+{
+ snprintf(n, 64, WPE_OWN_FMT_OLD, 1L, "x");
+}
+#define OWN_OLD WPE_OWN_FMT_OLD
+void fake_remove(WpeWriteOutcome *o)
+{
+ write_held_copy_remove(o->bak_path, 3, o);
+}
+EOF
+  mkdir "$WORK/r28b" "$WORK/r28g" || exit $BAD
+  cat > "$WORK/r28b/we_write.c" <<'EOF'
+static void write_held_copy_remove(const char *bak, int bak_fd, WpeWriteOutcome *o)
+{
+ unlink(bak);
+ if (!write_bak_is_ours(bak, bak_fd, &named))
+  return;
+}
+EOF
+  cat > "$WORK/r28g/we_write.c" <<'EOF'
+static int write_backup_name_own(const char *path, char *out, size_t n)
+{
+ return(WPE_FMT_WHOLE(name, WPE_OWN_FMT_OLD, (long)getpid(), leaf));
+}
+static void write_held_copy_remove(const char *bak, int bak_fd, WpeWriteOutcome *o)
+{
+ if (!write_bak_is_ours(bak, bak_fd, &named))
+  return;
+ if (unlink(bak) == 0)
+  o->bak_path[0] = 0;
+}
+static void write_copy_text_refused(const char *bak)
+{
+ write_held_copy_remove(bak, 3, o);
+}
+EOF
+  scan "$WORK/we_fake_r28.c" >> "$WORK/fake.found"
+  scan "$WORK/r28b/we_write.c" >> "$WORK/fake.found"
+  scan "$WORK/r28g/we_write.c" > "$WORK/fake.r28good"
   scan "$WORK/we_fake_r25.c" >> "$WORK/fake.found"
   scan "$WORK/r25/we_places.c" >> "$WORK/fake.found"
   scan "$WORK/r25w/we_write.c" >> "$WORK/fake.found"
@@ -1794,7 +1888,9 @@ EOF
               "r26c we_prog.c e_prj_hold_other 2" \
               "r27a we_fake_r27.c fake_state 2" "r27b we_fake_r27.c fake_state 1" \
               "r27a we_fake_r27.c (preprocessor) 4" "r27b we_fake_r27.c (preprocessor) 1" \
-              "r27b we_fake_r27.c fake_pointer 2" "r27c we_fake_r27.c fake_pointer 1"; do
+              "r27b we_fake_r27.c fake_pointer 2" "r27c we_fake_r27.c fake_pointer 1" \
+              "r28a we_fake_r28.c fake_name 1" "r28a we_fake_r28.c (preprocessor) 1" \
+              "r28b we_fake_r28.c fake_remove 1" "r28c we_write.c write_held_copy_remove 1"; do
     grep -qx "$want" "$WORK/fake.found" || {
       echo "check-write-owner: FAIL (selftest: the scan does not name \"$want\"; it found:)"
       cat "$WORK/fake.found"
@@ -1838,6 +1934,12 @@ EOF
   if grep -Eq "^r26[abc] we_prog.c e_prj_write_open " "$WORK/fake.found"; then
     echo "check-write-owner: FAIL (selftest: e_prj_write_open was counted by rule 26; it found:)"
     cat "$WORK/fake.found"
+    exit $BAD
+  fi
+  # rule 28: the owner's own spelling, the settling functions and a remover that asks first are no offence
+  if grep -q "^r28" "$WORK/fake.r28good"; then
+    echo "check-write-owner: FAIL (selftest: the owner's own copy name, a settling function or the asked-first remover was counted by rule 28; it found:)"
+    cat "$WORK/fake.r28good"
     exit $BAD
   fi
   # rule 27: the owner's own file, e_edit_open and the owner's questions are no offence
@@ -1953,7 +2055,7 @@ for f in "$SRCDIR"/we_*.c "$SRCDIR"/We*.c; do
   # makes and moves names and copies bytes, and the line endings owner
   # (we_lineend.c) walks rows, so each is exempt from the rule it is the owner of
   case ${f##*/} in
-    we_write.c) scan "$f" | awk '$1 == "r12" || $1 == "r15" || $1 == "r16" || $1 == "r20" || $1 ~ /^r24/ || $1 ~ /^r25/' >> "$WORK/srcfound"; continue ;;
+    we_write.c) scan "$f" | awk '$1 == "r12" || $1 == "r15" || $1 == "r16" || $1 == "r20" || $1 ~ /^r24/ || $1 ~ /^r25/ || $1 ~ /^r28/' >> "$WORK/srcfound"; continue ;;
     we_fileop.c) scan "$f" | awk '$1 != "r8" && $1 != "r9" && $1 != "r10" && $1 != "r15"' >> "$WORK/srcfound"; continue ;;
     we_lineend.c) scan "$f" | awk '$1 != "r9" && $1 != "r11" && $1 != "r12" && $1 != "r15"' >> "$WORK/srcfound"; continue ;;
   esac
@@ -1970,6 +2072,14 @@ done
 for f in "$SRCDIR"/tests/*.c "$SRCDIR"/tests/*.h; do
   [ -f "$f" ] || continue
   scan_tests "$f" >> "$WORK/srcfound"
+done
+# rule 28d: the flag that made the copy at the .bak name and deleted it
+# afterwards is not a name in the tree (it deleted a .bak the user already had)
+for f in "$SRCDIR"/we_*.c "$SRCDIR"/*.h "$SRCDIR"/tests/*.c "$SRCDIR"/tests/*.h "$SRCDIR"/tests/*.py; do
+  [ -f "$f" ] || continue
+  if grep -q 'WPE_WRITE_DROP_BACKUP' "$f"; then
+    problem "r28d ${f##*/}: WPE_WRITE_DROP_BACKUP is a name in the tree.  A write whose old text is held elsewhere makes its safety copy under the editor's own name and never touches the .bak name.  A flag that made the copy at the .bak name and deleted it afterwards lost the user's own .bak.  No allow line"
+  fi
 done
 {
   awk '{ print $2 "|" $1 ":" $3 "|" $4 }' "$WORK/srcfound"
@@ -2075,6 +2185,12 @@ awk -F'|' '
         print "offender: " $1 " " $2 ": wpe_write_window_set_from_pipe or the test seam wpe_write_window_test_from_pipe is named outside a call in e_edit_open (a pointer to it, a macro, a call elsewhere).  The window the text goes into is made in one place, and that place says where the text came from.  No allow line"
       else if (rule == "r27c")
         print "offender: " $1 " " $2 ": wpe_write_window_set_pipe_mark is named outside we_write.c.  No caller outside the owner exists yet; the pass that adds the reader names its one caller here.  No allow line"
+      else if (rule == "r28a")
+        print "offender: " $1 " " $2 ": WPE_OWN_FMT_OLD (the editor'"'"'s own name for the safety copy of a held text) is spelt outside write_backup_name_own.  One function makes that name, so the review hides exactly the names it makes and no look-alike.  No allow line"
+      else if (rule == "r28b")
+        print "offender: " $1 " " $2 ": write_held_copy_remove is named outside the functions that settle a write (write_copy_text_refused, write_held_copy_settle, write_run_open, write_run_finish).  The safety copy is taken away where the write is judged, by the descriptor that made it.  No allow line"
+      else if (rule == "r28c")
+        print "offender: " $1 " " $2 ": write_held_copy_remove removes a name before it asked write_bak_is_ours.  Only the very file the write made may be taken away, never a file another user put under the name.  No allow line"
       else if (rule == "r14")
         print "offender: " $1 " " $2 ": e_prog.project is written outside the one place that switches the project: go through e_select_project, or list the function with its reason"
       else

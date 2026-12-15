@@ -16793,6 +16793,8 @@ static void ai_say_checkpoint_state(FENSTER *f)
 #define AI_CK_WINDOW_GONE    (-100)   /* the checkpoint was taken (or not) and the window it belongs to closed meanwhile */
 /* What the model reads for a write that was not made because the checkpoint it needs was stopped. */
 #define AI_TOOL_CK_STOPPED_RESULT "(not written: the run was stopped while its checkpoint was taken)"
+/* The same, for a write whose file was being checked against the checkpoint when the user pressed Esc. */
+#define AI_TOOL_DOOR_STOPPED_RESULT "(not written: the run was stopped while the file was checked against the checkpoint)"
 
 /**
  * ai_checkpoint_take - Take the checkpoint for a task, whichever engine asks.
@@ -16948,6 +16950,7 @@ static char *ai_agent_report_write_changed(FENSTER *f, const char *path)
 #define AI_WRITE_REFUSED  1    /* the owner refused or the write failed      */
 #define AI_WRITE_DECLINED 2    /* the user said no to the replaced question  */
 #define AI_WRITE_CHANGED  3    /* the file changed after the check that skipped the box */
+#define AI_WRITE_STOPPED  4    /* the user stopped the check of the file against the checkpoint: nothing written */
 
 /**
  * ai_agent_write_asking - Write the text, asking the replaced question when the owner says to.
@@ -16960,8 +16963,8 @@ static char *ai_agent_report_write_changed(FENSTER *f, const char *path)
  * after all, the file changed in between and nothing is asked: the other
  * questions (outside, protected, names) were skipped with the box, so the
  * result is AI_WRITE_CHANGED and nothing is written.
- * Return: AI_WRITE_PUT, AI_WRITE_REFUSED (@o says why), AI_WRITE_DECLINED or
- * AI_WRITE_CHANGED.
+ * Return: AI_WRITE_PUT, AI_WRITE_REFUSED (@o says why), AI_WRITE_DECLINED,
+ * AI_WRITE_CHANGED or AI_WRITE_STOPPED (Esc at the check against the checkpoint).
  *
  * What the user gets: a file replaced on disk under an open window is not
  * written behind the user's back and not refused out of hand; the user is
@@ -16973,29 +16976,33 @@ static int ai_agent_write_asking(FENSTER *f, const char *path, const char *real,
                                  int box_skipped, WpeWriteOutcome *o)
 {
  WpeFileIdentity asked;
- if (wpe_ai_write_judged_file(f, real, content, look, NULL, o) == 0) return AI_WRITE_PUT;
+ int rc = wpe_ai_write_judged_file(f, real, content, look, NULL, o);
+ if (rc == WPE_AI_WRITE_STOPPED) return AI_WRITE_STOPPED;
+ if (rc == 0) return AI_WRITE_PUT;
  if (!o->ask_overwrite) return AI_WRITE_REFUSED;
  if (box_skipped) return AI_WRITE_CHANGED;
  asked = o->asked;
  if (!asked_in_box && !ai_agent_ask_replaced_write(f, path, content, o->unsure))
   return AI_WRITE_DECLINED;
- if (wpe_ai_write_judged_file(f, real, content, look, &asked, o) == 0) return AI_WRITE_PUT;
+ rc = wpe_ai_write_judged_file(f, real, content, look, &asked, o);
+ if (rc == WPE_AI_WRITE_STOPPED) return AI_WRITE_STOPPED;
+ if (rc == 0) return AI_WRITE_PUT;
  return AI_WRITE_REFUSED;
 }
 
 /**
  * ai_agent_write_stopped - The result of a write whose checkpoint was stopped: nothing is written, the run ends.
- * @op: the running task.
+ * @op: the running task; @result: what the model reads (AI_TOOL_CK_STOPPED_RESULT or AI_TOOL_DOOR_STOPPED_RESULT).
  *
  * The task is cancelled by its driver once this step is over (ai_conv_end_if_stop_asked), never from inside
  * the step: the step's frames are still on the stack and the task's memory must not go under them.
  * Return: the malloc'd result the model would read.
  */
-static char *ai_agent_write_stopped(ai_async_op *op)
+static char *ai_agent_write_stopped(ai_async_op *op, const char *result)
 {
  op->stop_asked = 1;
  wpe_ai_trace("agent step stopped");
- return strdup(AI_TOOL_CK_STOPPED_RESULT);
+ return strdup(result);
 }
 
 /**
@@ -17038,7 +17045,7 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  WpeAiWindowFile window = WPE_AI_WINDOW_FILE_UNCHANGED;
  *waits = 0;
  if (!content) return strdup("(no content)");
- if (!ai_agent_ensure_checkpoint(op, AI_CK_TAIL_WRITE)) return ai_agent_write_stopped(op);
+ if (!ai_agent_ensure_checkpoint(op, AI_CK_TAIL_WRITE)) return ai_agent_write_stopped(op, AI_TOOL_CK_STOPPED_RESULT);
  looked = wpe_path_look_write(path, real, sizeof real, &look);
  look_err = errno;
  ai_test_swap_after_look();
@@ -17059,8 +17066,10 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
                              refused && e_ai_policy == WPE_AI_POLICY_ASK, &o);
  if (put == AI_WRITE_DECLINED) return ai_agent_deny(f, tool, path);
  if (put == AI_WRITE_CHANGED) return ai_agent_report_write_changed(f, path);
+ if (put == AI_WRITE_STOPPED) return ai_agent_write_stopped(op, AI_TOOL_DOOR_STOPPED_RESULT);
  if (put != AI_WRITE_PUT) {
-  ai_agent_write_failed_sentence(&o, sentence, sizeof sentence);
+  if (wpe_ai_write_refused_words(real, &o, sentence, sizeof sentence) <= 0)
+   ai_agent_write_failed_sentence(&o, sentence, sizeof sentence);
   return ai_agent_report_write_failed(f, path, sentence);
  }
  ai_linked_yes_refresh(op, &look, &o.written);
@@ -20993,25 +21002,50 @@ static const char *host_write_place(FENSTER *f, const char *name, const char *pa
 /**
  * host_cover_allowed_write - Copy the file of a write the editor is about to allow, then give the answer.
  * @f: the window the pane belongs to; @cls/@name/@path: the request; @ok: the answer the scope,
- * the dial and the user gave.
+ * the dial and the user gave; @why/@whysz: receive the sentence of a refusal.
  *
- * What the user gets: when the answer is yes to a write, the file's old text is kept by the
- * checkpoint (in a git checkpoint too, for a file git does not track) before the answer goes
- * back to the engine, so the review shows the diff and `r` restores it; one the copy cannot
- * keep is said in the pane and listed as changed, no copy.  The answer itself is never changed
- * here: a copy that fails does not turn a yes into a no, and nothing is granted that the dial
- * would not grant.  The trace line comes after the copy.
- * Return: @ok.
+ * What the user gets: when the answer is yes to a write, the file's old text is kept before the
+ * answer goes back to the engine, exactly as for the editor's own tools (wpe_ai_hosted_write_allowed):
+ * by the checkpoint or the engine's own last write, or else in `<file>.bak`, so the review shows
+ * the diff, `r` restores the checkpoint's text and the text of yours that nothing else holds is in
+ * a file.  A write whose old text cannot be kept is refused: the pane says nothing was written and
+ * what to do, and the engine reads the same sentence.  Nothing is granted that the dial would not
+ * grant: only a yes can become a no.  The trace line comes after the copy.
+ * Return: @ok, or 0 when the copy of a text held nowhere could not be made.
  */
 static int host_cover_allowed_write(FENSTER *f, enum host_tool_class cls, const char *name,
-                                    const char *path, int ok)
+                                    const char *path, int ok, char *why, size_t whysz)
 {
  char place[WPE_PATH_RESOLVED_MAX];
  if (ok && host_tool_judged_as_write(cls, path) &&
-     host_write_place(f, name, path, place, sizeof place))
-  wpe_ai_checkpoint_before_write(f, place, WPE_AI_WRITER_HOSTED);
+     host_write_place(f, name, path, place, sizeof place) &&
+     !wpe_ai_hosted_write_allowed(f, place, why, whysz)) {
+  wpe_ai_pane_error(f, why);
+  ok = 0;
+ }
  wpe_ai_trace("host permission tool=%s allow=%d", name, ok);
  return ok;
+}
+
+/**
+ * host_permission_answer - The answer to a permission request: the scope and the dial, then the copy.
+ * @f: the window the pane belongs to; @cls/@name/@shown/@path: the request; @unshown: set to 1
+ * when the dial already said the denial; @why/@whysz: receive the sentence of a refusal.
+ * Return: 1 to allow, 0 to deny.
+ *
+ * What the user gets: one place decides, and no yes leaves it without the copy of the file's old
+ * text (host_cover_allowed_write), so the engine can never write a file the editor did not cover.
+ */
+static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const char *name, const char *shown,
+                                  const char *path, int *unshown, char *why, size_t whysz)
+{
+ enum host_scope_answer scope = host_scope_decide(f, name, cls, path);
+ int ok;
+ if (scope == HOST_SCOPE_DIAL)
+  ok = host_dial_decides(f, cls, name, shown, unshown);
+ else
+  ok = (scope == HOST_SCOPE_ALLOW);
+ return host_cover_allowed_write(f, cls, name, path, ok, why, whysz);
 }
 
 /**
@@ -21026,16 +21060,20 @@ static int host_cover_allowed_write(FENSTER *f, enum host_tool_class cls, const 
  * (auto passes everything with the auto-approved line, edits passes writes
  * and asks for the rest, ask asks every time) and its denial record, so a refused WebFetch
  * shows "[agent] denied: WebFetch <url>" exactly as a refused web_fetch does.
- * g_host_in_prompt stops the fd pump from re-entering while the box reads a key.
- * Return: 1 allow, 0 deny (the CLI then reads "Denied by the user").
+ * g_host_in_prompt stays up for the whole answer, the box AND the copy of a write's old text:
+ * git's question runs the loop, and the deadline and heartbeat timers of the turn must not end
+ * or touch the session while the pump of this very request is on the stack (the fd pump is
+ * already kept out, since the slot whose callback runs is not polled).
+ * Return: 1 allow, 0 deny (the CLI then reads "Denied by the user", or the sentence in @why
+ * when the copy of the old text could not be made).
  */
-static int host_ev_permission(const char *tool, const char *arg, const char *path, void *ud)
+static int host_ev_permission(const char *tool, const char *arg, const char *path,
+                              char *why, size_t whysz, void *ud)
 {
  FENSTER *f = ud;
  const char *name = tool ? tool : "tool";
  const char *shown = arg ? arg : "";
  enum host_tool_class cls = ai_host_tool_class(tool);
- enum host_scope_answer scope;
  int ok, unshown = 0;
  /* The web switch decides before the dial does.  The dial asks at two of its
     three positions, so at `auto` a host task would have reached the network
@@ -21046,15 +21084,11 @@ static int host_ev_permission(const char *tool, const char *arg, const char *pat
   return 0;
  }
  g_host_in_prompt = 1;
- scope = host_scope_decide(f, name, cls, path);
- if (scope == HOST_SCOPE_DIAL)
-  ok = host_dial_decides(f, cls, name, shown, &unshown);
- else
-  ok = (scope == HOST_SCOPE_ALLOW);
+ ok = host_permission_answer(f, cls, name, shown, path, &unshown, why, whysz);
  g_host_in_prompt = 0;
- wpe_host_restart_silence(g_host);      /* the time the box was up was the user's reading, not the engine's quiet */
- if (!ok && !unshown) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
- return host_cover_allowed_write(f, cls, name, path, ok);
+ wpe_host_restart_silence(g_host);      /* the time the box and the check were up was the user's, not the engine's quiet */
+ if (!ok && !unshown && !why[0]) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
+ return ok;
 }
 
 /**
@@ -21066,12 +21100,12 @@ static int host_ev_permission(const char *tool, const char *arg, const char *pat
  * the editor copied before it said yes needs nothing here.  Called once per edit as its result
  * arrives, so a turn with any number of edits is told in full.
  */
-static void host_ev_written(const char *path, void *ud)
+static void host_ev_written(const char *path, const char *sha, void *ud)
 {
  FENSTER *f = ud;
  char place[WPE_PATH_RESOLVED_MAX];
  if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) return;
- wpe_ai_checkpoint_wrote(f, place, WPE_AI_WRITER_HOSTED);
+ wpe_ai_checkpoint_wrote(f, place, WPE_AI_WRITER_HOSTED, sha);
 }
 
 static const wpe_host_events g_host_ev = {

@@ -28,10 +28,12 @@
 #     calls the revert actions will make are listed per function in the allow
 #     file when they land).
 #  c  No list of names of its own.  The token is_new; the names ck_before, ck_met,
-#     ck_listed, ck_unwatched, ck_untracked, ck_ignored, ck_files; a file-scope
-#     "char **" in we_ai_ws.c other than the four it holds; a struct ws_change
+#     ck_listed, ck_unwatched, ck_untracked, ck_ignored, ck_files; a struct ws_change
 #     with other members than its four; the member kind written anywhere but
-#     ws_add_change.
+#     ws_add_change.  And, default deny, in we_ai_ws.c: a file-scope object that is a
+#     pointer, an array of more than one dimension, or of a type that is not a plain
+#     number or character (a struct scalar, an enum, a typedef, an anonymous struct
+#     object) is an offender unless FILE_SCOPE_ALLOWED names it with its reason.
 #  d  One place a row is made.  ws_add_change is called only by ws_rows_of_verdict,
 #     ws_rows_of_edit, ws_changes_from_gitdiff and ws_row_of_unread_git_edit, and
 #     is never named without a call or aliased by a #define.
@@ -47,7 +49,9 @@
 #  h  A state with no words or no test.  Every enumerator of WpeCkVerdictKind has
 #     a case in wpe_ckrec_row_text, wpe_ckrec_sentence and wpe_ckrec_kind_is_kept;
 #     every enumerator of WpeCkWhy has one in ck_why_words, ck_why_word and
-#     wpe_ckrec_note_sentence; none of the six has a default:; every enumerator
+#     wpe_ckrec_note_sentence; every enumerator of WpeCkOld has one in wpe_ckrec_kept_sentence
+#     (the answers that keep no copy return no words, but have their case); none of the
+#     seven has a default:; every enumerator
 #     is named in tests/test_ai_ckrec.c (WPE_CK_WHY_NONE excepted: it is "reached");
 #     we_ai_ckrec.c compiles with -Wswitch-enum.
 #  i  Identity is not decided here.  In we_ai_ckrec.c a comparison of two strings
@@ -59,15 +63,28 @@
 #     ck_is_quiet (a file git ignores, unless the editor was told of a write to it,
 #     which makes it a row), and both must name ck_is_quiet.
 #  k1 The door.  In the we_ai*.c files wpe_ai_checkpoint_before_write( is named only by
-#     wpe_ai_write_judged_file and by host_cover_allowed_write (the hosted engine's
-#     permission step), and wpe_ai_write_judged_file names it before its first
+#     wpe_ai_write_judged_file and by wpe_ai_hosted_write_allowed (the hosted engine's
+#     permission step, which keeps the old text as the write owner does and refuses
+#     what it cannot keep), and wpe_ai_write_judged_file names it before its first
 #     wpe_write_save_text.  With the one place the write owner saves (check-write-owner.sh)
 #     no tool of the assistant can write a user's file around the door.
-#  k2 A yes to a hosted request.  host_ev_permission hands back 0 or what
-#     host_cover_allowed_write gives, so no yes leaves without the copy; that function names
-#     the door and hands back the answer it was given; the event table (wpe_host_events) has
-#     host_ev_permission as its permission member; host_answer_permission( is named once
-#     outside its own definition in we_ai_host.c.
+#  w  The write acts on the door's answer in one place.  wpe_ai_write_judged_file names
+#     ws_write_plan and no write flag of its own (WPE_WRITE_NOFOLLOW, _OLD_TEXT_HELD,
+#     _BACKUP_WHOLE_NAME, _BACKUP_REQUIRED); ws_write_plan names all of them and asks the
+#     record whether the name is a copy the run kept (wpe_ckrec_kept_is).
+#  k2 A yes to a hosted request.  host_ev_permission takes its answer from
+#     host_permission_answer (`ok = host_permission_answer(`) before it ends the guard
+#     (`g_host_in_prompt = 0`: git's question at the permission step runs the loop, and the
+#     timers of the turn must not touch the session meanwhile) and hands back only 0 or ok,
+#     never an ok before that call; host_permission_answer hands back 0 or what
+#     host_cover_allowed_write gives, so no yes leaves without the copy;
+#     host_cover_allowed_write hands back ok (0 only after a refusal) and takes the answer of
+#     wpe_ai_hosted_write_allowed into a condition, never as a bare statement;
+#     wpe_ai_hosted_write_allowed names the door, reads whether it was stopped, asks
+#     ws_write_plan, and keeps the text through ws_hosted_keep, which names
+#     wpe_write_keep_old_text; the event table (wpe_host_events) has host_ev_permission as its
+#     permission member; host_answer_permission( is named once outside its own definition in
+#     we_ai_host.c.
 #  k3 The told-after call.  wpe_ai_checkpoint_wrote( is named only by host_ev_written, which
 #     must name it and is the event table's last member: the engine's edit, told when its
 #     result comes back, with no limit on how many a turn holds.
@@ -82,6 +99,16 @@
 #     ws_revert_path asks wpe_ckrec_may_restore before it reads ck_mode.
 #  m  The copy is decided by the record.  ws_take_before_image is named only by
 #     ws_checkpoint_snapshot and ws_door_copy; wpe_ckrec_then_image_late only by ws_door_copy.
+#  t  No time in the decision.  we_ai_ws.c and we_ai_ckrec.c name none of st_ctim, st_mtim,
+#     st_ctime, st_mtime, CLOCK_REALTIME, CLOCK_REALTIME_COARSE (CLOCK_MONOTONIC is the wait's
+#     own); and the functions that decide where a text is held (wpe_ckrec_old_text, every
+#     ck_old_ function, ws_door_text, ws_door_old_text, ws_door_ask_git where they exist) name no
+#     wpe_seen_judge*, wpe_seen_mtime, wpe_seen_ctime, seen_ctime, seen_mtime, WPE_STAT_CTIM or
+#     WPE_STAT_MTIM: which copy holds a text is a question of its bytes.
+#  p  The text r writes back has one owner.  ws_restore_git asks ws_git_restored_text and names
+#     none of the questions it asks (ws_git_names_filter, ws_git_entry_is_link,
+#     ws_git_show_checked, ws_folders_stay_in_tree, ws_name_is_link, ws_remove_name), so a second
+#     asker of that text gets the bytes the restore writes.
 #  o  Object half (read with $(NM) through tests/objsyms.sh): we_ai_ckrec.o imports
 #     none of the removing or renaming calls; we_ai_ws.o imports them only where
 #     the allow file lists a use.
@@ -145,9 +172,34 @@ E_NAMES="readdir opendir fdopendir scandir nftw ftw fts_open glob wpe_read_folde
 C_NAMES="is_new ck_before ck_met ck_listed ck_unwatched ck_untracked ck_ignored ck_files"
 GIT_VERBS="ls-files ls-tree show checkout diff stash add commit rev-parse check-ignore update-index"
 ROW_CALLERS="ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit ws_hash_rows_add ws_add_change"
-CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of ck_note_is_kept"
-CHAR_PP_ALLOWED="ck_dirs ck_mode_paths ck_baks ws_sentences ws_session_grants"
-WORDS="[AI] new file|[AI] removed|[AI] moved|[AI] second name|[AI] new, kept|[AI] replaced|[AI] changed, no copy|[AI] not readable|not watched:|not seen after|is unseen|the snapshot watches|removed by the run|moved by the run|changed during the run|was written with no copy|the checkpoint did not look at|files the review does not list|ALL changes reverted|no files changed|not seen (the pane|kept the change|is new, and it is as large|cannot say what the run did|the review saw|git could not list"
+CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of ck_note_is_kept ck_same_text ck_texts_find ck_kept_find wpe_ckrec_kept_row_note_of ck_in_tool_root"
+# Clause c, default deny.  A file-scope object of we_ai_ws.c that is a pointer, a table, a struct or a
+# type that is not a plain number, character or 1-D array of them may hold names, paths or texts of its
+# own, and so can be a second record.  Each one allowed is named here with its reason; a new one is an
+# offender until it is argued here, in a review of the owner.
+#   ck_rec              the record itself (the one owner)
+#   ck_dirs             the folders the snapshot watches: the walk's input, not a state of a path
+#   ck_mode_paths       the files whose permission bits were recorded: the numbers of the mode files
+#   ws_sentences        the pane's sentences already said, so one is said once
+#   ws_session_grants   the commands the user allowed for the session
+#   ws_ids              the review's identity rows (digest and kind of a file), a review of `c`
+#   ck_hash_rows        what the review found changed among ignored files (the hash record's rows)
+#   ck_hash_then        the checkpoint's hash record of ignored files (we_runhash.c's own table)
+#   ck_facts_now        the review's git facts, taken once
+#   ck_hash_unread      why git could not be asked for the hash record (an answer, not a list)
+#   ws_review_where     where the review's commit goes (a struct of numbers and one name)
+#   ws_review_where_reply  what git answered when the review asked (an answer)
+#   ws_looks            the nesting of the assistant's waits (levels, not paths)
+#   ck_root             the workspace folder held open (one handle)
+#   ws_store            the state folder's room (one handle)
+#   sess                the assistant's one session (its conversation, not a path)
+FILE_SCOPE_ALLOWED="ck_rec ck_dirs ck_mode_paths ws_sentences ws_session_grants ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ws_review_where ws_review_where_reply ws_looks ck_root ws_store sess"
+# Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
+# decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
+T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"
+T_DECIDERS="wpe_ckrec_old_text ws_door_text ws_door_old_text ws_door_ask_git"
+T_DECIDER_BANNED="wpe_seen_mtime wpe_seen_ctime seen_ctime seen_mtime WPE_STAT_CTIM WPE_STAT_MTIM"
+WORDS="was changed during the run, not by|is not as git\047s checkpoint holds it|was not there under this name|the checkpoint has no copy of|could not be compared with the checkpoint|its text is in no copy and|[AI] new file|[AI] removed|[AI] moved|[AI] second name|[AI] new, kept|[AI] replaced|[AI] changed, no copy|[AI] not readable|not watched:|not seen after|is unseen|the snapshot watches|removed by the run|moved by the run|changed during the run|was written with no copy|the checkpoint did not look at|files the review does not list|ALL changes reverted|no files changed|not seen (the pane|kept the change|is new, and it is as large|cannot say what the run did|the review saw|git could not list"
 WS_STRUCT='typedef struct { char *path; int line; char *text; WpeCkVerdictKind kind; } ws_change;'
 
 # ---- the scanner ------------------------------------------------------------
@@ -215,6 +267,10 @@ function name_seen(fn, tok, kind,   body) {
     if (is_ws) hit("e", fn, kind " of " tok)
   }
   if (tok in C_SET) hit("c", fn, "the name " tok)
+  if ((is_ws || is_ck) && (tok in T_SET))
+    hit("t", fn, "the name " tok ": a decision of the checkpoint is made by content, never by a time")
+  if ((is_ws || is_ck) && ((fn in TD_SET) || fn ~ /^ck_old_/) && ((tok in TB_SET) || tok ~ /^wpe_seen_judge/))
+    hit("t", fn, "the name " tok " in a function that decides where a text is held: no stat or time judgment")
   if (tok == "ws_add_change" && !(fn in RC_SET))
     hit("d", fn, kind " of ws_add_change outside the places a row is made")
   if (is_ck && (tok in CMP_SET) && !(fn in CC_SET))
@@ -283,6 +339,81 @@ function check_literals(fn, text,   t, rest, verb, parts, n, i) {
       if (index(t, parts[i]) > 0) hit("f", fn, "the words " parts[i] " are the owner" "\047" "s")
   }
 }
+# Clause c: the file scope of we_ai_ws.c, default deny.  A "static" object that is a pointer, an array of
+# more than one dimension, or of a type that is not a plain number or character (a struct, an enum, a
+# typedef) can hold names, paths or texts of its own, so it is an offender unless the allow list names it.
+function scope_hit(nm, ty, stars, dims) {
+  if (listed(nm, file_scope_ok)) return
+  if (ty == "char" && stars >= 2 && dims == 0) hit("c", "-", "a list of names of its own: char **" nm)
+  else if (ty == "char" && stars == 1 && dims >= 1) hit("c", "-", "a list of names of its own: an array of char pointers " nm)
+  else hit("c", "-", "a file-scope object that can hold a table of its own: " nm " (" ty ")")
+}
+# The type of the first declarator of a declaration: its words without the name, the stars and the dimensions.
+function scope_type_of(first,   ty) {
+  ty = first
+  sub(/\[.*$/, "", ty)
+  sub(/[ \t]*[A-Za-z0-9_]+[ \t]*$/, "", ty)
+  gsub(/\*/, " ", ty); gsub(/[ \t]+/, " ", ty)
+  sub(/^ /, "", ty); sub(/ $/, "", ty)
+  return ty
+}
+function scope_is_plain(ty,   n, parts, i) {
+  n = split(ty, parts, " ")
+  if (n == 0) return 0
+  for (i = 1; i <= n; i++) if (!(parts[i] in SCALAR_SET)) return 0
+  return 1
+}
+# One declaration ("static TYPE a, *b[3]") of the file scope.
+function check_scope_segment(seg,   body, parts, n, i, ty, nm, stars, dims, work) {
+  body = seg
+  sub(/^[ \t]*static[ \t]+/, "", body)
+  if (body ~ /^(const|enum)[ \t]/) return
+  sub(/[ \t]*(=|\{).*$/, "", body)
+  if (body ~ /\(/ || body ~ /^[ \t]*$/) return
+  n = split(body, parts, ",")
+  ty = scope_type_of(parts[1])
+  if (ty == "") return
+  for (i = 1; i <= n; i++) {
+    work = parts[i]
+    stars = gsub(/\*/, "*", work)
+    dims = gsub(/\[/, "[", work)
+    work = parts[i]; sub(/\[.*$/, "", work); sub(/[ \t]+$/, "", work)
+    nm = work; sub(/^.*[^A-Za-z0-9_]/, "", nm)
+    if (nm == "") continue
+    if (stars > 0 || dims > 1 || !scope_is_plain(ty)) scope_hit(nm, ty, stars, dims)
+  }
+}
+# One column-0 line: a "static" declaration (several on a line are split at the ";"), or the
+# opening and the closing of a "static struct { ... } name;" object.
+function check_file_scope(line,   n, segs, i, s) {
+  if (anon_open) {
+    if (line ~ /^\}/) {
+      anon_open = 0
+      s = line
+      sub(/^\}[ \t]*/, "", s); sub(/[ \t]*;.*$/, "", s); sub(/\[.*$/, "", s); gsub(/\*/, "", s)
+      if (s != "") scope_hit(s, "struct", 0, 0)
+    }
+    return
+  }
+  if (line ~ /^static[ \t]+(struct|union)[ \t]*[A-Za-z_0-9]*[ \t]*\{[ \t]*$/) { anon_open = 1; return }
+  if (line ~ /^static[ \t]+(struct|union)[^;{]*\{.*\}[ \t]*\**[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*(\[[^]]*\])*[ \t]*;[ \t]*$/) {
+    s = line
+    sub(/^.*\}[ \t]*/, "", s); sub(/[ \t]*;.*$/, "", s); sub(/\[.*$/, "", s); gsub(/\*/, "", s)
+    scope_hit(s, "struct", 0, 0)
+    return
+  }
+  if (line !~ /^static[ \t]/) {
+    # a declaration that is not static: a column-0 line of words that ends in ";" and holds no call or brace
+    if (line !~ /^[A-Za-z_]/ || line !~ /;[ \t]*$/ || line ~ /[{(]/) return
+    if (line ~ /^(typedef|extern|enum|return|goto|break|continue|else|do)[ \t;]/) return
+  }
+  n = split(line, segs, ";")
+  for (i = 1; i <= n; i++) {
+    s = segs[i]
+    if (i > 1 && s !~ /^[ \t]*static[ \t]/) continue
+    check_scope_segment(s)
+  }
+}
 # A #define: a macro with code, or one that names a call this clause forbids.
 function check_define(body, lineno,   probe, name, rest, tok, after) {
   name = body
@@ -334,15 +465,51 @@ function check_door_calls(fn, t,   door, save) {
     save = call_at(t, "wpe_write_save_text")
     if (door == 0) hit("k1", fn, "does not name wpe_ai_checkpoint_before_write before its first save")
     else if (save > 0 && door > save) hit("k1", fn, "saves before it names wpe_ai_checkpoint_before_write")
+    # w: the answer of the door shapes the write in one place, ws_write_plan; the flags of the write
+    # owner are the plan flags, never a literal of its own, so no answer is read at the save.
+    if (call_at(t, "ws_write_plan") == 0) hit("w", fn, "does not name ws_write_plan: the write does not act on the answer of the door")
+    if (word_at(t, "WPE_WRITE_NOFOLLOW") > 0 || word_at(t, "WPE_WRITE_OLD_TEXT_HELD") > 0 ||
+        word_at(t, "WPE_WRITE_BACKUP_WHOLE_NAME") > 0 || word_at(t, "WPE_WRITE_BACKUP_REQUIRED") > 0)
+      hit("w", fn, "names a write flag of its own: the flags come from ws_write_plan")
   }
+  if (fn == "ws_write_plan") {
+    if (word_at(t, "WPE_WRITE_OLD_TEXT_HELD") == 0 || word_at(t, "WPE_WRITE_BACKUP_WHOLE_NAME") == 0 ||
+        word_at(t, "WPE_WRITE_BACKUP_REQUIRED") == 0)
+      hit("w", fn, "does not name every flag of the write owner (held text, whole name, required copy)")
+    if (word_at(t, "wpe_ckrec_kept_is") == 0) hit("w", fn, "does not ask the record whether the name is a copy it kept")
+  }
+  if (fn == "wpe_ai_hosted_write_allowed") {
+    door = call_at(t, "wpe_ai_checkpoint_before_write")
+    save = call_at(t, "ws_hosted_keep")
+    if (door == 0) hit("k2", fn, "does not name wpe_ai_checkpoint_before_write")
+    else if (save > 0 && door > save) hit("k2", fn, "keeps the text before it names wpe_ai_checkpoint_before_write")
+    if (save == 0) hit("k2", fn, "does not name ws_hosted_keep: the old text is not kept")
+    if (call_at(t, "ws_write_plan") == 0) hit("w", fn, "does not name ws_write_plan: the copy does not act on the answer of the door")
+    if (word_at(t, "stopped") == 0) hit("k2", fn, "does not read whether the user stopped the question put to git")
+    if (word_at(t, "WPE_WRITE_NOFOLLOW") > 0 || word_at(t, "WPE_WRITE_OLD_TEXT_HELD") > 0 ||
+        word_at(t, "WPE_WRITE_BACKUP_WHOLE_NAME") > 0 || word_at(t, "WPE_WRITE_BACKUP_REQUIRED") > 0)
+      hit("w", fn, "names a write flag of its own: the flags come from ws_write_plan")
+  }
+  if (fn == "ws_hosted_keep" && call_at(t, "wpe_write_keep_old_text") == 0)
+    hit("k2", fn, "does not name wpe_write_keep_old_text")
   if (names_call(t, "wpe_ai_checkpoint_before_write") && fn != "wpe_ai_checkpoint_before_write" &&
-      fn != "wpe_ai_write_judged_file" && fn != "host_cover_allowed_write")
+      fn != "wpe_ai_write_judged_file" && fn != "wpe_ai_hosted_write_allowed")
     hit("k1", fn, "names the door outside the write owner and the hosted cover")
   if (names_call(t, "wpe_ai_checkpoint_wrote") && fn != "wpe_ai_checkpoint_wrote" &&
       fn != "host_ev_written")
     hit("k3", fn, "names the told-after call outside the hosted events")
   if (fn == "host_ev_written" && !names_call(t, "wpe_ai_checkpoint_wrote"))
     hit("k3", fn, "host_ev_written does not name the told-after call")
+}
+# p: the text `r` writes back for a tracked file has one owner, ws_git_restored_text.  The restore asks
+# it and names none of the questions it asks (the link, the filter, the stored bytes, the folders on
+# the way), so a second asker of that text takes the same bytes the restore writes.
+function check_restored_text(fn, t,   k, n, names) {
+  if (fn != "ws_restore_git") return
+  if (!names_call(t, "ws_git_restored_text")) hit("p", fn, "does not ask ws_git_restored_text")
+  n = split("ws_git_names_filter ws_git_entry_is_link ws_git_show_checked ws_folders_stay_in_tree ws_name_is_link ws_remove_name", names, " ")
+  for (k = 1; k <= n; k++)
+    if (word_at(t, names[k]) > 0) hit("p", fn, "names " names[k] ": the choice of the text r writes belongs to ws_git_restored_text")
 }
 # l and m: an image is never guarded by the mode, and the copy is decided by the record.
 function check_image_owners(fn, t,   u, ask, mode) {
@@ -379,8 +546,24 @@ function count_returns(t, ok_re,   rest, r) {
 # gives (so every yes passes the copy); host_cover_allowed_write names the door and hands back the
 # answer it was given; the event table has host_ev_permission as its permission member and
 # host_ev_written as its last (k3); the answer goes out from one place.
-function check_hosted_yes(fn, t,   table, items, n, rest) {
+function check_hosted_yes(fn, t,   table, items, n, rest, off, pos, asked, guard) {
   if (fn == "host_ev_permission") {
+    asked = 0; guard = 0
+    if (match(t, /=[ \t]*host_permission_answer[ \t]*\(/)) asked = RSTART
+    if (match(t, /g_host_in_prompt[ \t]*=[ \t]*0/)) guard = RSTART
+    if (asked == 0) hit("k2", fn, "never takes its answer from host_permission_answer")
+    else if (guard > 0 && guard < asked) hit("k2", fn, "ends the guard (g_host_in_prompt = 0) before the answer and its copy")
+    count_returns(t, "^return[ \t]+(0|ok)[ \t]*;")
+    if (bad_returns > 0) hit("k2", fn, "returns an answer that is not 0 or ok")
+    rest = t; off = 0
+    while (match(rest, /(^|[^A-Za-z0-9_])return[ \t]+ok[ \t]*;/)) {
+      pos = off + RSTART
+      off += RSTART + RLENGTH - 1
+      rest = substr(rest, RSTART + RLENGTH)
+      if (asked > 0 && pos < asked) hit("k2", fn, "returns ok before it asks host_permission_answer")
+    }
+  }
+  if (fn == "host_permission_answer") {
     count_returns(t, "^return[ \t]+(0|host_cover_allowed_write[ \t]*\\()")
     if (bad_returns > 0) hit("k2", fn, "returns an answer that did not pass through host_cover_allowed_write")
     if (all_returns - bad_returns == 0 || t !~ /return[ \t]+host_cover_allowed_write[ \t]*\(/)
@@ -389,7 +572,9 @@ function check_hosted_yes(fn, t,   table, items, n, rest) {
   if (fn == "host_cover_allowed_write") {
     count_returns(t, "^return[ \t]+ok[ \t]*;")
     if (bad_returns > 0 || all_returns == 0) hit("k2", fn, "does not hand back the answer it was given (return ok)")
-    if (!names_call(t, "wpe_ai_checkpoint_before_write")) hit("k2", fn, "does not name the door")
+    if (!names_call(t, "wpe_ai_hosted_write_allowed")) hit("k2", fn, "does not name wpe_ai_hosted_write_allowed")
+    else if (t !~ /(=|!|\(|,|&&|\|\||return)[ \t]*wpe_ai_hosted_write_allowed[ \t]*\(/)
+      hit("k2", fn, "throws the answer of wpe_ai_hosted_write_allowed away")
   }
   if (match(t, /wpe_host_events[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*\{[^}]*\}/)) {
     table = substr(t, RSTART, RLENGTH)
@@ -441,6 +626,8 @@ BEGIN {
   fill_set(X_SET, x_names); fill_set(KC_SET, kind_callers)
   is_ck_or_ws = (is_ws + 0) || (is_ck + 0) || (is_hdr + 0)
   fill_set(EL_SET,"readdir opendir fdopendir scandir nftw ftw fts_open glob wpe_read_folder")
+  fill_set(T_SET, t_names); fill_set(TD_SET, t_deciders); fill_set(TB_SET, t_banned)
+  fill_set(SCALAR_SET, "unsigned signed int long short char size_t ssize_t time_t mode_t pid_t uid_t gid_t off_t double float volatile sig_atomic_t uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t")
 }
 {
   total++
@@ -472,18 +659,7 @@ END {
     if (is_header(line)) { fname = header_name(line); defined[fname] = 1 }
     ftext[fname] = ftext[fname] " " line
     flit[fname] = flit[fname] " " lit[i]
-    if (is_ws && line ~ /^(static[ \t]+)?char[ \t]*\*[ \t]*\*[ \t]*[A-Za-z_]/ && line !~ /\(/) {
-      nm = line
-      sub(/^(static[ \t]+)?char[ \t]*\*[ \t]*\*[ \t]*/, "", nm)
-      sub(/[^A-Za-z0-9_].*/, "", nm)
-      if (!listed(nm, char_pp)) hit("c", "-", "a list of names of its own: char **" nm)
-    }
-    if (is_ws && line ~ /^(static[ \t]+)?char[ \t]*\*[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*\[/ && line !~ /\(/) {
-      nm = line
-      sub(/^(static[ \t]+)?char[ \t]*\*[ \t]*/, "", nm)
-      sub(/[^A-Za-z0-9_].*/, "", nm)
-      if (!listed(nm, char_pp)) hit("c", "-", "a list of names of its own: an array of char pointers " nm)
-    }
+    if (is_ws) check_file_scope(line)
     if (is_ws && line ~ /typedef[ \t]+struct/ && line ~ /ws_change[ \t]*;/) {
       norm = line
       gsub(/[ \t]+/, " ", norm)
@@ -509,6 +685,7 @@ END {
       check_hosted_yes(fn, ftext[fn])
       check_cli_mode(fn, ftext[fn])
     }
+    if (is_ws) check_restored_text(fn, ftext[fn])
     if (is_ck && (fn == "ck_emit_present" || fn == "ck_emit_then_names")) {
       if (ftext[fn] ~ /(->|\.)[ \t]*(ignored|hidden)([^A-Za-z0-9_]|$)/)
         hit("n", fn, "reads the member ignored or hidden: ask ck_is_own_name and ck_is_quiet")
@@ -548,7 +725,7 @@ scan_file() {
   is_hdr=0; is_ai=0
   need_here=
   case $file in
-    we_ai_ui.c) need_here="host_ev_permission host_cover_allowed_write host_ev_written" ;;
+    we_ai_ui.c) need_here="host_ev_permission host_permission_answer host_cover_allowed_write host_ev_written" ;;
     we_ai_host.c) need_here="host_argv host_answer_permission" ;;
   esac
   case $file in *.h) is_hdr=1 ;; esac
@@ -558,9 +735,10 @@ scan_file() {
       -v is_any_c=$is_ai \
       -v a_names="$A_NAMES" -v e_names="$E_NAMES" -v c_names="$C_NAMES" \
       -v git_verbs="$GIT_VERBS" -v row_callers="$ROW_CALLERS" -v cmp_callers="$CMP_CALLERS" \
-      -v char_pp="$CHAR_PP_ALLOWED" -v words="$WORDS" -v ws_struct="$WS_STRUCT" \
-      -v need_ws="ws_add_change ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit wpe_ai_write_judged_file ws_revert_path ws_door_copy ws_checkpoint_snapshot" \
-      -v need_ck="ck_emit_present ck_emit_then_names ck_is_quiet ck_is_own_name" \
+      -v file_scope_ok="$FILE_SCOPE_ALLOWED" -v words="$WORDS" -v ws_struct="$WS_STRUCT" \
+      -v t_names="$T_NAMES" -v t_deciders="$T_DECIDERS" -v t_banned="$T_DECIDER_BANNED" \
+      -v need_ws="ws_add_change ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit wpe_ai_write_judged_file wpe_ai_hosted_write_allowed ws_hosted_keep ws_revert_path ws_door_copy ws_checkpoint_snapshot ws_restore_git ws_git_restored_text" \
+      -v need_ck="ck_emit_present ck_emit_then_names ck_is_quiet ck_is_own_name wpe_ckrec_old_text" \
       -v need_here="$need_here" \
       "$BLANK_C$SCAN_AWK" "$path"
 }
@@ -761,15 +939,18 @@ enum_scan() {
   [ -f "$dir/we_ai_ckrec.h" ] && [ -f "$dir/we_ai_ckrec.c" ] || return 0
   kinds=$(enum_names "$dir/we_ai_ckrec.h" WpeCkVerdictKind)
   whys=$(enum_names "$dir/we_ai_ckrec.h" WpeCkWhy)
-  [ -n "$kinds" ] && [ -n "$whys" ] || { echo "H: we_ai_ckrec.h: WpeCkVerdictKind or WpeCkWhy not found: the clause is blind"; return 0; }
+  olds=$(enum_names "$dir/we_ai_ckrec.h" WpeCkOld)
+  [ -n "$kinds" ] && [ -n "$whys" ] && [ -n "$olds" ] ||
+    { echo "H: we_ai_ckrec.h: WpeCkVerdictKind, WpeCkWhy or WpeCkOld not found: the clause is blind"; return 0; }
   switch_check "$dir/we_ai_ckrec.c" "$kinds" wpe_ckrec_row_text wpe_ckrec_sentence wpe_ckrec_kind_is_kept wpe_ckrec_kind_is_gone
   switch_check "$dir/we_ai_ckrec.c" "$whys" ck_why_words ck_why_word wpe_ckrec_note_sentence
+  switch_check "$dir/we_ai_ckrec.c" "$olds" wpe_ckrec_kept_sentence
   if [ ! -f "$testc" ]; then
     echo "H: $testc is not there: no state has a test"
     return 0
   fi
   awk "$BLANK_C"'{ print blank_c($0, 2) }' "$testc" > "$WORK/test.code"
-  for en in $kinds $whys; do
+  for en in $kinds $whys $olds; do
     [ "$en" = WPE_CK_WHY_NONE ] && continue
     grep -q -w "$en" "$WORK/test.code" || echo "H: $(basename "$testc"): $en is not in a row: a state with no test"
   done
@@ -840,7 +1021,32 @@ emit_ws_clean() {
 typedef struct { char *path; int line; char *text; WpeCkVerdictKind kind; } ws_change;
 static char **ck_dirs;    static int ck_dirs_n;
 static char **ck_mode_paths;
+static WpeCkRecord *ck_rec;
+static int ck_n;
+static char ck_leaf[96];
+static int ws_gitq_started[4];
+static const char *ws_names[] = { "a", "b" };
+/* static WpeCkRecord *ck_in_a_comment;  a declaration in a comment is no declaration */
 /*PLANT:fs*/
+static long ws_now_ms(void)
+{
+ return CLOCK_MONOTONIC;
+}
+static int ws_door_old_text(void)
+{
+ /*PLANT:door_old*/
+ return 0;
+}
+static int ws_git_restored_text(void)
+{
+ return 0;
+}
+static int ws_restore_git(void)
+{
+ ws_git_restored_text();   /*PLANT:restore_ask*/
+ /*PLANT:restore_body*/
+ return 0;
+}
 static void ws_add_change(ws_change **c, int *n, int *cap, const char *path, int line, const char *text, WpeCkVerdictKind kind)
 {
  (*c)[*n].kind = kind;
@@ -888,7 +1094,26 @@ int wpe_ai_write_judged_file(void)
 {
  /*PLANT:before_door*/
  wpe_ai_checkpoint_before_write();   /*PLANT:door_call*/
+ ws_write_plan();   /*PLANT:plan_call*/
  return wpe_write_save_text();
+}
+static int ws_hosted_keep(void)
+{
+ return wpe_write_keep_old_text(0, 0, 0, 0);   /*PLANT:keep_call*/
+}
+int wpe_ai_hosted_write_allowed(void)
+{
+ WpeAiDoor door;
+ /*PLANT:hosted_first*/
+ wpe_ai_checkpoint_before_write();   /*PLANT:hosted_door*/
+ if (door.stopped) return 0;   /*PLANT:hosted_stop*/
+ ws_write_plan();   /*PLANT:hosted_plan*/
+ return ws_hosted_keep();   /*PLANT:hosted_keep*/
+}
+static void ws_write_plan(void)
+{
+ int f = WPE_WRITE_OLD_TEXT_HELD | WPE_WRITE_BACKUP_WHOLE_NAME | WPE_WRITE_BACKUP_REQUIRED;   /*PLANT:plan_flags*/
+ wpe_ckrec_kept_is();   /*PLANT:plan_kept*/
 }
 static int ws_revert_path(void)
 {
@@ -934,16 +1159,27 @@ static void host_ev_file(void)
 static int host_cover_allowed_write(void)
 {
  int ok = 1;
- wpe_ai_checkpoint_before_write();   /*PLANT:cover_door*/
+ if (ok && !wpe_ai_hosted_write_allowed(0, 0, 0, 0))   /*PLANT:cover_door*/
+  ok = 0;
  /*PLANT:cover_body*/
  return ok;
+}
+static int host_permission_answer(void)
+{
+ int ok = 1;
+ /*PLANT:answer_body*/
+ if (ok < 0) return 0;
+ return host_cover_allowed_write(0, 0, 0, 0, ok);   /*PLANT:answer_return*/
 }
 static int host_ev_permission(void)
 {
  int ok = 1;
  /*PLANT:perm_body*/
  if (ok < 0) return 0;
- return host_cover_allowed_write(0, 0, 0, 0, ok);   /*PLANT:perm_return*/
+ g_host_in_prompt = 1;
+ ok = host_permission_answer(0, 0, 0, 0, 0);   /*PLANT:perm_answer*/
+ g_host_in_prompt = 0;
+ return ok;   /*PLANT:perm_return*/
 }
 static void host_ev_written(void)
 {
@@ -1000,6 +1236,25 @@ static int ck_maybe_copy(const WpeSeen *s)
 static int ck_other(void)
 {
  /*PLANT:ck_body*/
+ return 0;
+}
+static int ck_old_by_own(void)
+{
+ /*PLANT:ck_old*/
+ return 0;
+}
+int wpe_ckrec_old_text(void)
+{
+ /*PLANT:old_text*/
+ return 0;
+}
+int wpe_ckrec_kept_sentence(WpeCkOld why)
+{
+ switch (why) {
+ case WPE_CK_OLD_NOTHING: return 0;
+ case WPE_CK_OLD_HELD: return 1;    /*PLANT:case_old*/
+ }
+ /*PLANT:switch_old_tail*/
  return 0;
 }
 static int ck_is_own_name(const CkEntry *e)
@@ -1091,6 +1346,10 @@ typedef enum {
  WPE_CK_MOVED
 } WpeCkVerdictKind;
 typedef enum { WPE_CK_WHY_NONE, WPE_CK_WHY_BOUND } WpeCkWhy;
+typedef enum {
+ WPE_CK_OLD_NOTHING,       /* a comment */
+ WPE_CK_OLD_HELD
+} WpeCkOld;
 /*PLANT:hdr*/
 EOF
 }
@@ -1106,6 +1365,8 @@ emit_test_clean() {
   cat <<'EOF'
 int kinds[] = { WPE_CK_STAYED, WPE_CK_CREATED, WPE_CK_WHY_BOUND };
 int moved = WPE_CK_MOVED;    /*PLANT:tst_moved*/
+int olds[] = { WPE_CK_OLD_NOTHING };
+int old_held_row = WPE_CK_OLD_HELD;    /*PLANT:tst_old*/
 EOF
 }
 
@@ -1247,6 +1508,37 @@ selftest() {
 
   canary c-char-array fs 'static char *seen_names[64];' "array of char pointers seen_names"
   canary c-char-array-plain fs 'char *seen_names[WS_MAX];' "array of char pointers seen_names"
+  canary c-not-static-struct fs 'WsIdRow ws_wrote_plain[WS_MAX];' "ws_wrote_plain"
+  # c, default deny: a table of any other shape is an offender until the allow list argues it.
+  canary c-struct-pointer fs 'static WsIdRow *ws_wrote_list;' "ws_wrote_list"
+  canary c-struct-pointer-two-spaces fs 'static WsIdRow  *ws_wrote_spaced;' "ws_wrote_spaced"
+  canary c-struct-pointer-star-by-type fs 'static WsIdRow* ws_wrote_glued;' "ws_wrote_glued"
+  canary c-typedef-pointer fs 'static ws_name_t *ws_wrote_typedef;' "ws_wrote_typedef"
+  canary c-struct-array fs 'static WpeAiWaitScope ws_wrote_levels[8];' "ws_wrote_levels"
+  canary c-struct-scalar fs 'static WpeRunHashes ws_wrote_hashes;' "ws_wrote_hashes"
+  canary c-two-dimensions fs 'static char ws_wrote_names[8][64];' "ws_wrote_names"
+  canary c-int-two-dimensions fs 'static int ws_wrote_grid[8][8];' "ws_wrote_grid"
+  canary c-single-char-pointer fs 'static char *ws_wrote_one;' "ws_wrote_one"
+  canary c-second-on-the-line fs 'static int ws_wrote_n; static char **ws_wrote_second;' "ws_wrote_second"
+  canary c-comma-list fs 'static int ws_wrote_a, *ws_wrote_b;' "ws_wrote_b"
+  canary c-anonymous-struct fs 'static struct {\n int n;\n} ws_wrote_anon;' "ws_wrote_anon"
+  canary c-union-object fs 'static union {\n int i;\n} ws_wrote_union;' "ws_wrote_union"
+  canary c-one-line-struct fs 'static struct { char *a; } ws_wrote_oneline;' "ws_wrote_oneline"
+  canary c-enum-scalar fs 'static WsGitReply ws_wrote_reply;' "ws_wrote_reply"
+
+  # t: no time in the decision.
+  canary t-ctim body ' x = st.st_ctim;' "st_ctim"
+  canary t-mtim body ' x = st.st_mtim;' "st_mtim"
+  canary t-ctime body ' x = st.st_ctime;' "st_ctime"
+  canary t-mtime body ' x = st.st_mtime;' "st_mtime"
+  canary t-realtime body ' clock_gettime(CLOCK_REALTIME, &ts);' "CLOCK_REALTIME"
+  canary t-realtime-coarse body ' clock_gettime(CLOCK_REALTIME_COARSE, &ts);' "CLOCK_REALTIME_COARSE"
+  canary t-in-the-record ck_body ' x = st.st_ctim;' "st_ctim"
+  canary t-clock-in-the-record ck_body ' clock_gettime(CLOCK_REALTIME, &ts);' "CLOCK_REALTIME"
+  canary t-judge-in-the-door door_old ' wpe_seen_judge_untouched(a, b);' "wpe_seen_judge_untouched"
+  canary t-seen-time-in-the-door door_old ' x = a->seen_ctime;' "seen_ctime"
+  canary t-judge-in-the-record ck_old ' wpe_seen_judge(a, b);' "wpe_seen_judge"
+  canary t-mtime-call-in-the-record old_text ' wpe_seen_mtime(s);' "wpe_seen_mtime"
 
   # d: where a row is made.
   canary d-call body ' ws_add_change(c, n, cap, "p", 1, "t", WPE_CK_CREATED);' "outside the places a row is made"
@@ -1287,6 +1579,13 @@ selftest() {
   canary f-in-header hdr2 '#define WS_ALL "ALL changes reverted"' "words ALL changes reverted"
   canary f-in-header-table hdr2 'static const char *words_row[] = { "[AI] moved here" };' "words [AI] moved"
   canary f-define-in-ws fs '#define WS_LAST "kept the change"' "words kept the change"
+  canary f-edited body ' say("x was changed during the run, not by the assistant");' "words was changed during the run, not by"
+  canary f-edited-git body ' say("x is not as git'"'"'s checkpoint holds it");' "words is not as git"
+  canary f-made body ' say("x was not there under this name when");' "words was not there under this name"
+  canary f-no-copy body ' say("the checkpoint has no copy of x");' "words the checkpoint has no copy of"
+  canary f-not-checked body ' say("x could not be compared with the checkpoint (y)");' "words could not be compared with the checkpoint"
+  canary f-refusal body ' say("Cannot write x: its text is in no copy and y");' "words its text is in no copy and"
+  canary f-edited-in-header hdr2 '#define WS_EDITED "was not there under this name"' "words was not there under this name"
 
   # g: no result of the owner thrown away.
   canary g-void-cast body ' (void)wpe_ckrec_judge_all(r, &v);' "thrown away"
@@ -1298,6 +1597,18 @@ selftest() {
   canary h-missing-test tst_moved '' "WPE_CK_MOVED is not in a row"
   canary h-new-enumerator hdr 'typedef enum { WPE_CK_WHY_EXTRA } WpeCkWhy;' "WPE_CK_WHY_EXTRA"
   canary h-new-kind-no-case hdr 'typedef enum { WPE_CK_NEWKIND } WpeCkVerdictKind;' "WPE_CK_NEWKIND"
+  canary h-old-missing-case case_old '' "wpe_ckrec_kept_sentence has no case for WPE_CK_OLD_HELD"
+  canary h-old-default switch_old_tail ' default: return 0;' "wpe_ckrec_kept_sentence has a default"
+  canary h-old-missing-test tst_old '' "WPE_CK_OLD_HELD is not in a row"
+  canary h-old-new-enumerator hdr 'typedef enum { WPE_CK_OLD_EXTRA } WpeCkOld;' "WPE_CK_OLD_EXTRA"
+
+  # p: the text r writes back has one owner.
+  canary p-restore-stops-asking restore_ask '' "does not ask ws_git_restored_text"
+  canary p-restore-asks-git-itself restore_body ' ws_git_show_checked(rel, 1, &t, &n, r, 9);' "names ws_git_show_checked"
+  canary p-restore-asks-the-filter restore_body ' ws_git_names_filter(rel);' "names ws_git_names_filter"
+  canary p-restore-asks-the-link restore_body ' ws_git_entry_is_link(rel);' "names ws_git_entry_is_link"
+  canary p-restore-checks-folders restore_body ' ws_folders_stay_in_tree(path);' "names ws_folders_stay_in_tree"
+  canary p-restore-removes-the-link restore_body ' ws_remove_name(path);' "names ws_remove_name"
 
   # i: identity is not decided here.
   canary i-strcmp ck_body ' strcmp(a, b);' "call of strcmp"
@@ -1321,14 +1632,32 @@ selftest() {
   # (the hosted cover, which the hosted pass adds, is the one other place).
   canary k1-door-dropped door_call '' "does not name wpe_ai_checkpoint_before_write before"
   canary k1-save-first before_door ' wpe_write_save_text();' "saves before it names wpe_ai_checkpoint_before_write"
+  # w: the door's answer shapes the write in ws_write_plan, and the write owner's flags are its own.
+  canary w-plan-dropped plan_call '' "does not name ws_write_plan"
+  canary w-flag-literal before_door ' int fl = WPE_WRITE_NOFOLLOW;' "names a write flag of its own"
+  canary w-flag-literal-held before_door ' int fl = WPE_WRITE_OLD_TEXT_HELD;' "names a write flag of its own"
+  canary w-plan-flags-dropped plan_flags '' "does not name every flag of the write owner"
+  canary w-plan-kept-dropped plan_kept '' "does not ask the record whether the name is a copy it kept"
   canary k1-other-caller body ' wpe_ai_checkpoint_before_write();' "names the door outside"
   canary k1-other-caller-split body ' wpe_ai_checkpoint_before_write\n  (f, real, 0);' "names the door outside"
   # k2: a yes to a hosted request passes the copy, and the answer goes out from one place.
-  canary k2-return-ok perm_body ' return ok;' "did not pass through host_cover_allowed_write"
-  canary k2-return-one perm_return ' return 1;' "did not pass through host_cover_allowed_write"
-  canary k2-return-split perm_body ' if (ok) return\n  ok;' "did not pass through host_cover_allowed_write"
+  canary k2-return-ok perm_body ' return ok;' "returns ok before it asks host_permission_answer"
+  canary k2-return-one perm_return ' return 1;' "returns an answer that is not 0 or ok"
+  canary k2-return-split perm_body ' if (ok) return\n  ok;' "returns ok before it asks host_permission_answer"
+  canary k2-answer-dropped perm_answer '' "never takes its answer from host_permission_answer"
+  canary k2-guard-early perm_body ' g_host_in_prompt = 0;' "ends the guard"
+  canary k2-answer-return-ok answer_body ' return ok;' "did not pass through host_cover_allowed_write"
+  canary k2-answer-return-one answer_return ' return 1;' "did not pass through host_cover_allowed_write"
   canary k2-cover-changes-answer cover_body ' return 1;' "does not hand back the answer"
-  canary k2-cover-no-door cover_door '' "does not name the door"
+  canary k2-cover-no-door cover_door '' "does not name wpe_ai_hosted_write_allowed"
+  canary k2-cover-bare-statement cover_door ' wpe_ai_hosted_write_allowed(0, 0, 0, 0);' "throws the answer of wpe_ai_hosted_write_allowed away"
+  canary k2-hosted-no-door hosted_door '' "does not name wpe_ai_checkpoint_before_write"
+  canary k2-hosted-keeps-first hosted_first ' ws_hosted_keep();' "keeps the text before it names"
+  canary k2-hosted-no-stop hosted_stop '' "does not read whether the user stopped"
+  canary w-hosted-no-plan hosted_plan '' "does not name ws_write_plan: the copy"
+  canary k2-hosted-no-keep hosted_keep '' "does not name ws_hosted_keep"
+  canary w-hosted-flag-literal hosted_first ' int fl = WPE_WRITE_BACKUP_REQUIRED;' "names a write flag of its own"
+  canary k2-keep-no-owner keep_call '' "does not name wpe_write_keep_old_text"
   canary k2-table-permission events ' host_ev_other, host_ev_written' "permission member of the event table is not host_ev_permission"
   canary k2-answer-twice answer ' host_answer_permission();\n host_answer_permission();' "more than one place"
   # k3: the told-after call has only the hosted place.
@@ -1505,5 +1834,5 @@ if [ -n "$SKIPPED" ]; then
   echo "check-checkpoint-record: SKIP,$SKIPPED the source halves and their canaries passed"
   exit $SKIP
 fi
-echo "check-checkpoint-record: ok (a, b, c, d, e, f, g, h, i, k1, k2, k3, k4, l, m, n, o; $canaries_run canaries)"
+echo "check-checkpoint-record: ok (a, b, c, d, e, f, g, h, i, k1, k2, k3, k4, l, m, n, o, p, t; $canaries_run canaries)"
 exit 0

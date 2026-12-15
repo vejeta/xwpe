@@ -189,7 +189,7 @@ static void hold_image(WpeCkRecord *r, const char *w, const char *rel, int image
  WpeSeen seen;
  path_of(p, sizeof p, w, rel);
  if (wpe_seen_look_name(p, 0, &seen) != 0) { say_fail("setup", "look %s", p); return; }
- wpe_ckrec_then_image(r, p, image, &seen);
+ wpe_ckrec_then_image(r, p, image, &seen, NULL);
 }
 
 static void walk_side(WpeCkRecord *r, WpeCkSide side, const char *w)
@@ -1815,7 +1815,7 @@ static void row_spelling(void)
   WpeSeen seen;
   path_of(p, sizeof p, w, "d/f.c");
   if (wpe_seen_look_name(p, 0, &seen) != 0) say_fail("spelling", "look");
-  wpe_ckrec_then_image(r, odd, 7, &seen);
+  wpe_ckrec_then_image(r, odd, 7, &seen, NULL);
  }
  rows++;
  if (!wpe_ckrec_may_restore(r, p, &image) || image != 7) say_fail("spelling", "one spelling does not find the image of the other");
@@ -2107,8 +2107,8 @@ static void row_late_copy(void)
  walk_side(r, WPE_CK_THEN, w);
  look_of(out, "lc", &look);
  path_of(p, sizeof p, out, "lc");
- wpe_ckrec_then_image_late(r, p, 7, &look, WPE_CK_WHY_NOT_LISTED);
- wpe_ckrec_then_image_late(r, p, 7, &look, WPE_CK_WHY_NOT_LISTED);
+ wpe_ckrec_then_image_late(r, p, 7, &look, NULL, WPE_CK_WHY_NOT_LISTED);
+ wpe_ckrec_then_image_late(r, p, 7, &look, NULL, WPE_CK_WHY_NOT_LISTED);
  rows++;
  if (wpe_ckrec_then_of(r, p, NULL, &look, &why) != WPE_CK_THEN_HELD) say_fail("late copy", "the path is not held");
  expect_count("late copy", "one THEN note", wpe_ckrec_notes(r, WPE_CK_THEN, &notes), 1);
@@ -2370,6 +2370,489 @@ static void remove_test_folder(void)
  (void)nftw(dir, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
 }
 
+/* ---- where the text a write replaces is held (rows U1 to U10) --------------- */
+
+/** A text of the given digit: sixty-four of one character stand for a SHA-256 the row never computes. */
+static WpeCkText text_of(char c)
+{
+ WpeCkText t;
+ memset(&t, 0, sizeof t);
+ t.known = 1;
+ memset(t.hex, c, WPE_CK_TEXT_HEX - 1);
+ return t;
+}
+
+/** A text nobody could read. */
+static WpeCkText text_unreadable(void)
+{
+ WpeCkText t;
+ memset(&t, 0, sizeof t);
+ return t;
+}
+
+static const char *old_name(WpeCkOld old)
+{
+ static const char *names[] = { "NOTHING", "HELD", "OWN", "EDITED", "MADE", "NO_COPY", "NOT_CHECKED", "ASK_TOOL" };
+ return names[old];
+}
+
+/** The old-text answer for @rel of folder @w, the file's look taken as it stands now (no file: a look that is not known). */
+static WpeCkOld old_at(WpeCkRecord *r, const char *w, const char *rel, const WpeCkText *now, WpeCkSource *from)
+{
+ char p[NAME_MAX_TEST];
+ WpeSeen look;
+ path_of(p, sizeof p, w, rel);
+ if (wpe_seen_look_name(p, 0, &look) != 0) memset(&look, 0, sizeof look);
+ return wpe_ckrec_old_text(r, p, &look, now, from);
+}
+
+static void expect_old(const char *row, WpeCkRecord *r, const char *w, const char *rel, const WpeCkText *now,
+                       WpeCkOld want)
+{
+ WpeCkOld got = old_at(r, w, rel, now, NULL);
+ rows++;
+ if (got != want) say_fail(row, "%s is %s, wanted %s", rel, old_name(got), old_name(want));
+}
+
+static void expect_from(const char *row, WpeCkRecord *r, const char *w, const char *rel, const WpeCkText *now,
+                        WpeCkSource want)
+{
+ WpeCkSource got = WPE_CK_FROM_IMAGE;
+ (void)old_at(r, w, rel, now, &got);
+ rows++;
+ if (got != want) say_fail(row, "%s: the checkpoint's text is held by %d, wanted %d", rel, (int)got, (int)want);
+}
+
+/** U1: the file is the text the run's own last write left: OWN, for a file the checkpoint holds and for one it never had. */
+static void row_old_own_text(void)
+{
+ char w[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText a = text_of('a'), t = text_of('t');
+ char p[NAME_MAX_TEST];
+ WpeSeen look;
+ row_folder(w, sizeof w);
+ put_file(w, "u.c", "ORIGINAL\n");
+ walk_side(r, WPE_CK_THEN, w);
+ path_of(p, sizeof p, w, "u.c");
+ look_of(w, "u.c", &look);
+ wpe_ckrec_then_image(r, p, 0, &look, &t);
+ put_file(w, "u.c", "RUN TEXT\n");
+ wpe_ckrec_wrote(r, p, &a);
+ expect_old("own text, a held file", r, w, "u.c", &a, WPE_CK_OLD_OWN);
+ put_file(w, "n.c", "MADE BY THE RUN\n");
+ path_of(p, sizeof p, w, "n.c");
+ wpe_ckrec_wrote(r, p, &a);
+ expect_old("own text, a file the run made", r, w, "n.c", &a, WPE_CK_OLD_OWN);
+ wpe_ckrec_free(r);
+}
+
+/** U2: another text of any size, even the very same, is never the run's own: the bytes decide, not a stat. */
+static void row_old_other_text_is_not_own(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST], q[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText a = text_of('a'), b = text_of('b'), t = text_of('t');
+ row_folder(w, sizeof w);
+ put_file(w, "u.c", "ORIGINAL\n");
+ walk_side(r, WPE_CK_THEN, w);
+ path_of(p, sizeof p, w, "u.c");
+ {
+  WpeSeen look;
+  look_of(w, "u.c", &look);
+  wpe_ckrec_then_image(r, p, 0, &look, &t);
+ }
+ put_file(w, "u.c", "RUN TEXT\n");
+ wpe_ckrec_wrote(r, p, &a);
+ put_file(w, "u.c", "USER TEXT\n");        /* the same size as the run's text, in the same tick */
+ expect_old("not own: a same-size text, a held file", r, w, "u.c", &b, WPE_CK_OLD_EDITED);
+ put_file(w, "n.c", "MADE BY THE RUN\n");
+ path_of(q, sizeof q, w, "n.c");
+ wpe_ckrec_wrote(r, q, &a);
+ put_file(w, "n.c", "USER TEXT OVER IT\n");
+ expect_old("not own: a same-size text, a file the run made", r, w, "n.c", &b, WPE_CK_OLD_MADE);
+ {
+  WpeCkText gone = text_unreadable();
+  wpe_ckrec_wrote(r, q, &gone);               /* a write whose text is not known is forgotten */
+ }
+ expect_old("not own: a forgotten write", r, w, "n.c", &a, WPE_CK_OLD_MADE);
+ wpe_ckrec_free(r);
+}
+
+/** U3: the checkpoint's own image: this very text is HELD, any other EDITED, an image with no digest never HELD. */
+static void row_old_image_text(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST], q[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText a = text_of('a'), b = text_of('b');
+ WpeSeen look;
+ row_folder(w, sizeof w);
+ put_file(w, "u.c", "ORIGINAL\n");
+ put_file(w, "v.c", "ORIGINAL TOO\n");
+ walk_side(r, WPE_CK_THEN, w);
+ path_of(p, sizeof p, w, "u.c");
+ path_of(q, sizeof q, w, "v.c");
+ look_of(w, "u.c", &look);
+ wpe_ckrec_then_image(r, p, 0, &look, &a);
+ look_of(w, "v.c", &look);
+ wpe_ckrec_then_image(r, q, 1, &look, NULL);
+ expect_old("image text, the same", r, w, "u.c", &a, WPE_CK_OLD_HELD);
+ expect_old("image text, another", r, w, "u.c", &b, WPE_CK_OLD_EDITED);
+ expect_from("image text is held by an image", r, w, "u.c", &a, WPE_CK_FROM_IMAGE);
+ expect_old("image with no digest", r, w, "v.c", &a, WPE_CK_OLD_EDITED);
+ wpe_ckrec_free(r);
+}
+
+/** U4: a file the run moved and then writes is found by its object, and its image's text is the one compared. */
+static void row_old_moved_file_by_object(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText a = text_of('a'), b = text_of('b');
+ WpeSeen look;
+ row_folder(w, sizeof w);
+ put_file(w, "h.c", "HELD\n");
+ walk_side(r, WPE_CK_THEN, w);
+ path_of(p, sizeof p, w, "h.c");
+ look_of(w, "h.c", &look);
+ wpe_ckrec_then_image(r, p, 0, &look, &a);
+ rename_to(w, "h.c", "i.c");
+ expect_old("moved file, its own text", r, w, "i.c", &a, WPE_CK_OLD_HELD);
+ expect_old("moved file, another text", r, w, "i.c", &b, WPE_CK_OLD_EDITED);
+ wpe_ckrec_free(r);
+}
+
+/** The checkpoint's side by a tool's list of the workspace (as git's list fills it), and files the rows write below. */
+static void old_tool_workspace(char *w, size_t n, WpeCkRecord *r)
+{
+ place_workspace(w, n);
+ place_then_by_tool(r, w);
+}
+
+/** U5: where a tool's list covers the folder, the tool is asked, and what it says is kept. */
+static void row_old_asks_the_tool(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText a = text_of('a'), b = text_of('b');
+ old_tool_workspace(w, sizeof w, r);
+ put_file(w, "u1.c", "X\n");
+ put_file(w, "u2.c", "X\n");
+ put_file(w, "u3.c", "X\n");
+ expect_old("tool: nothing asked yet", r, w, "u1.c", &a, WPE_CK_OLD_ASK_TOOL);
+ expect_from("tool: the text is the tool's", r, w, "u1.c", &a, WPE_CK_FROM_TOOL);
+ path_of(p, sizeof p, w, "u1.c");
+ wpe_ckrec_then_text(r, p, &a);
+ expect_old("tool: its text, the same", r, w, "u1.c", &a, WPE_CK_OLD_HELD);
+ expect_old("tool: its text, another", r, w, "u1.c", &b, WPE_CK_OLD_EDITED);
+ expect_from("tool: held by the tool", r, w, "u1.c", &a, WPE_CK_FROM_TOOL);
+ path_of(p, sizeof p, w, "u2.c");
+ wpe_ckrec_then_no_text(r, p, WPE_CK_WHY_NONE, NULL);
+ expect_old("tool: no such file in its commit", r, w, "u2.c", &a, WPE_CK_OLD_MADE);
+ path_of(p, sizeof p, w, "u3.c");
+ wpe_ckrec_then_no_text(r, p, WPE_CK_WHY_TOOL, "git took too long");
+ expect_old("tool: it did not answer", r, w, "u3.c", &a, WPE_CK_OLD_NOT_CHECKED);
+ {
+  WpeCkText none = text_unreadable();
+  wpe_ckrec_then_text(r, p, &none);           /* a text that is not known records nothing */
+ }
+ expect_old("tool: an unknown text changes no answer", r, w, "u3.c", &a, WPE_CK_OLD_NOT_CHECKED);
+ wpe_ckrec_free(r);
+}
+
+/** U5b: the tool is asked only below the folder it listed; a walked folder beside it says "not there" itself. */
+static void row_old_asks_the_tool_only_below_its_folder(void)
+{
+ char w[NAME_MAX_TEST], d[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText e = text_of('e');
+ row_folder(w, sizeof w);
+ make_folder(w, "d");
+ put_file(w, "d/f.c", "X\n");
+ walk_side(r, WPE_CK_THEN, w);
+ path_of(d, sizeof d, w, "d");
+ wpe_ckrec_tool_begin(r, WPE_CK_THEN, d);
+ wpe_ckrec_complete(r, WPE_CK_THEN, d);
+ put_file(w, "n.c", "X\n");
+ put_file(w, "d/x.c", "X\n");
+ expect_old("tool folder: a name below it", r, w, "d/x.c", &e, WPE_CK_OLD_ASK_TOOL);
+ expect_old("tool folder: a sibling name of the walked folder", r, w, "n.c", &e, WPE_CK_OLD_MADE);
+ wpe_ckrec_free(r);
+}
+
+/** U6: a folder the walk read to its end says a name that is not in it was not there, and nobody asks a tool. */
+static void row_old_walked_folder_says_made(void)
+{
+ char w[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText a = text_of('a');
+ row_folder(w, sizeof w);
+ put_file(w, "u.c", "X\n");
+ walk_side(r, WPE_CK_THEN, w);
+ put_file(w, "n.c", "MADE LATER\n");
+ expect_old("walked folder, no entry", r, w, "n.c", &a, WPE_CK_OLD_MADE);
+ expect_from("walked folder, held by no tool", r, w, "n.c", &a, WPE_CK_FROM_IMAGE);
+ wpe_ckrec_free(r);
+}
+
+/** U6b: a git checkpoint that fell back to copies starts the record again: no folder is a tool's any more. */
+static void row_old_fallback_to_copies_asks_no_tool(void)
+{
+ char w[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText a = text_of('a');
+ old_tool_workspace(w, sizeof w, r);
+ put_file(w, "u.c", "X\n");
+ expect_old("before the fallback", r, w, "u.c", &a, WPE_CK_OLD_ASK_TOOL);
+ wpe_ckrec_then_begin(r);
+ walk_side(r, WPE_CK_THEN, w);
+ put_file(w, "v.c", "X\n");
+ expect_old("after the fallback", r, w, "v.c", &a, WPE_CK_OLD_MADE);
+ wpe_ckrec_free(r);
+}
+
+/** U7: a file the checkpoint looked at and has no copy of, a place nobody read, and a declared write: NO_COPY. */
+static void row_old_no_copy(void)
+{
+ char w[NAME_MAX_TEST], out[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText a = text_of('a');
+ WpeSeen look;
+ old_tool_workspace(w, sizeof w, r);
+ expect_old("no copy: a name the tool listed", r, w, "t.c", &a, WPE_CK_OLD_NO_COPY);
+ outside_folder(out, sizeof out);
+ put_file(out, "oc", "X\n");
+ expect_old("no copy: a place the checkpoint never read", r, out, "oc", &a, WPE_CK_OLD_NO_COPY);
+ path_of(p, sizeof p, out, "oc");
+ look_of(out, "oc", &look);
+ wpe_ckrec_declare(r, p, &look);
+ expect_old("no copy: a declared write", r, out, "oc", &a, WPE_CK_OLD_NO_COPY);
+ wpe_ckrec_free(r);
+}
+
+/** U8: the file's bytes could not be read, or there is no file: NO_COPY when it is there, NOTHING when it is not. */
+static void row_old_unreadable_now(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText none = text_unreadable(), a = text_of('a');
+ WpeSeen look, nothing;
+ row_folder(w, sizeof w);
+ put_file(w, "u.c", "X\n");
+ walk_side(r, WPE_CK_THEN, w);
+ path_of(p, sizeof p, w, "u.c");
+ look_of(w, "u.c", &look);
+ memset(&nothing, 0, sizeof nothing);
+ expect_old("unreadable: the file is there", r, w, "u.c", &none, WPE_CK_OLD_NO_COPY);
+ rows++;
+ if (wpe_ckrec_old_text(r, p, &look, NULL, NULL) != WPE_CK_OLD_NO_COPY) say_fail("unreadable", "no digest at all is not NO_COPY");
+ rows++;
+ if (wpe_ckrec_old_text(r, p, &nothing, &none, NULL) != WPE_CK_OLD_NOTHING) say_fail("unreadable", "no file is not NOTHING");
+ rows++;
+ if (wpe_ckrec_old_text(r, p, &nothing, &a, NULL) == WPE_CK_OLD_NOTHING) say_fail("unreadable", "a digest of a file that is there said NOTHING");
+ wpe_ckrec_free(r);
+}
+
+/** U9: texts of a path never make a verdict: a file the run made is still CREATED, and a later review is unchanged. */
+static void row_old_texts_change_no_verdict(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText a = text_of('a');
+ row_folder(w, sizeof w);
+ put_file(w, "u.c", "X\n");
+ walk_side(r, WPE_CK_THEN, w);
+ put_file(w, "n.c", "MADE\n");
+ path_of(p, sizeof p, w, "n.c");
+ wpe_ckrec_wrote(r, p, &a);
+ wpe_ckrec_then_text(r, p, &a);
+ wpe_ckrec_then_no_text(r, p, WPE_CK_WHY_NONE, NULL);
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind("texts: a file the run made", r, w, "n.c", WPE_CK_CREATED);
+ expect_kind("texts: a file nobody touched", r, w, "u.c", ROW_NO_VERDICT);
+ wpe_ckrec_free(r);
+}
+
+/** U10: the kept copies are found by the spelling the write owner used, "//" folded, and only the listed ones. */
+static void row_kept_copies(void)
+{
+ char w[NAME_MAX_TEST], bak[NAME_MAX_TEST], file[NAME_MAX_TEST], spelled[NAME_MAX_TEST], other[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ const char *of;
+ row_folder(w, sizeof w);
+ path_of(bak, sizeof bak, w, "u.c.bak");
+ path_of(file, sizeof file, w, "u.c");
+ path_of(other, sizeof other, w, "v.c.bak");
+ snprintf(spelled, sizeof spelled, "%s//u.c.bak", w);
+ rows++;
+ if (wpe_ckrec_kept_is(r, bak)) say_fail("kept", "a copy nobody listed is kept");
+ wpe_ckrec_kept(r, bak, file, WPE_CK_OLD_EDITED, WPE_CK_FROM_IMAGE, NULL);
+ wpe_ckrec_kept(r, bak, file, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, NULL);   /* listed again: one entry */
+ rows++;
+ if (!wpe_ckrec_kept_is(r, bak)) say_fail("kept", "a listed copy is not kept");
+ rows++;
+ if (!wpe_ckrec_kept_is(r, spelled)) say_fail("kept", "the same copy with a doubled slash is not kept");
+ rows++;
+ if (wpe_ckrec_kept_is(r, other)) say_fail("kept", "a name that only ends in .bak is kept");
+ rows++;
+ if (wpe_ckrec_kept_is(r, file)) say_fail("kept", "the file itself is a kept copy");
+ of = wpe_ckrec_kept_file(r, bak);
+ rows++;
+ if (!of || strcmp(of, file) != 0) say_fail("kept", "the file of a kept copy is %s", of ? of : "none");
+ {
+  WpeCkText a = text_of('a');
+  wpe_ckrec_wrote(r, file, &a);
+ }
+ wpe_ckrec_then_begin(r);
+ rows++;
+ if (wpe_ckrec_kept_is(r, bak)) say_fail("kept", "the checkpoint started again and still keeps the copy");
+ {
+  WpeCkText a = text_of('a');
+  put_file(w, "u.c", "X\n");
+  expect_old("the checkpoint started again forgets the run's own text", r, w, "u.c", &a, WPE_CK_OLD_NO_COPY);
+ }
+ wpe_ckrec_free(r);
+}
+
+/** Does a sentence hold a word?  The row says which. */
+static void expect_has(const char *row, const char *line, const char *word)
+{
+ rows++;
+ if (!strstr(line, word)) say_fail(row, "\"%s\" is not in: %s", word, line);
+}
+
+/** The words of the five answers that keep a copy, of the four that keep none, and of the refusal. */
+static void row_kept_sentences(void)
+{
+ char line[WPE_CK_SENTENCE_MAX];
+ static const WpeCkOld wordless[] = { WPE_CK_OLD_NOTHING, WPE_CK_OLD_HELD, WPE_CK_OLD_OWN, WPE_CK_OLD_ASK_TOOL };
+ size_t i;
+ for (i = 0; i < sizeof wordless / sizeof wordless[0]; i++) {
+  rows++;
+  if (wpe_ckrec_kept_sentence(line, sizeof line, wordless[i], WPE_CK_FROM_IMAGE, "/w/u.c", "/w/u.c.bak", NULL) != 0 || line[0])
+   say_fail("kept words", "%s says something", old_name(wordless[i]));
+ }
+ (void)wpe_ckrec_kept_sentence(line, sizeof line, WPE_CK_OLD_EDITED, WPE_CK_FROM_IMAGE, "/w/u.c", "/w/u.c.bak", NULL);
+ expect_has("edited, an image", line, "/w/u.c was changed during the run");
+ expect_has("edited, an image", line, "is in /w/u.c.bak");
+ expect_has("edited, an image", line, "from the start of the run");
+ (void)wpe_ckrec_kept_sentence(line, sizeof line, WPE_CK_OLD_EDITED, WPE_CK_FROM_TOOL, "/w/u.c", "/w/u.c.bak", NULL);
+ expect_has("edited, git's form", line, "not as git's checkpoint holds it");
+ expect_has("edited, git's form", line, "r puts back git's copy");
+ rows++;
+ if (strstr(line, "not by the assistant")) say_fail("edited, git's form", "claims who changed it: %s", line);
+ (void)wpe_ckrec_kept_sentence(line, sizeof line, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, "/w/u.c", "/w/u.c.bak", NULL);
+ expect_has("made", line, "was not there under this name when the run began");
+ rows++;
+ if (strstr(line, "did not make")) say_fail("made", "claims who made it: %s", line);
+ (void)wpe_ckrec_kept_sentence(line, sizeof line, WPE_CK_OLD_NO_COPY, WPE_CK_FROM_IMAGE, "/w/u.c", "/w/u.c.bak", NULL);
+ expect_has("no copy", line, "the checkpoint has no copy of /w/u.c");
+ expect_has("no copy", line, "r cannot restore this file");
+ (void)wpe_ckrec_kept_sentence(line, sizeof line, WPE_CK_OLD_NOT_CHECKED, WPE_CK_FROM_TOOL, "/w/u.c", "/w/u.c.bak", "git did not answer");
+ expect_has("not checked", line, "could not be compared with the checkpoint (git did not answer)");
+ expect_has("not checked", line, "is in /w/u.c.bak");
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "No space left on device", ENOSPC);
+ expect_has("refusal", line, "Cannot write /w/u.c");
+ expect_has("refusal", line, "Nothing was written");
+ expect_has("refusal", line, "Free space in /w, then ask again");
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "File exists", EEXIST);
+ expect_has("refusal, name taken", line, "Move what is at /w/u.c.bak aside, then ask again");
+ if (strstr(line, "Free space")) say_fail("refusal, name taken", "advises room for a taken name: %s", line);
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "Permission denied", EACCES);
+ expect_has("refusal, folder closed", line, "The folder /w takes no new file: make it writable, then ask again");
+ if (strstr(line, "Free space")) say_fail("refusal, folder closed", "advises room for a closed folder: %s", line);
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "File too large", EFBIG);
+ expect_has("refusal, size limit", line, "Free space in /w, then ask again");
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "File name too long", ENAMETOOLONG);
+ expect_has("refusal, name too long", line, "The name of its copy is too long for the folder /w: shorten the file's name");
+ if (strstr(line, "Free space")) say_fail("refusal, name too long", "advises room for a long name: %s", line);
+ if (strstr(line, "/w/u.c.bak is too long")) say_fail("refusal, name too long", "calls the name tried too long: %s", line);
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c~/x", "Not a directory", ENOTDIR);
+ expect_has("refusal, other cause", line, "Not a directory");
+ expect_has("refusal, other cause", line, "Nothing was written.");
+ if (strstr(line, "Free space") || strstr(line, "make it writable") || strstr(line, "aside"))
+  say_fail("refusal, other cause", "gives advice for another cause: %s", line);
+}
+
+/** U11: the words a tool gave for not answering stay with the path, so a later write says the same cause. */
+static void row_old_reason_is_kept(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST], q[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ old_tool_workspace(w, sizeof w, r);
+ path_of(p, sizeof p, w, "u3.c");
+ path_of(q, sizeof q, w, "u4.c");
+ rows++;
+ if (strcmp(wpe_ckrec_old_reason(r, p), "") != 0) say_fail("reason", "a path nobody asked about has a reason");
+ wpe_ckrec_then_no_text(r, p, WPE_CK_WHY_TOOL, "the question ran past the time limit");
+ rows++;
+ if (strcmp(wpe_ckrec_old_reason(r, p), "the question ran past the time limit") != 0)
+  say_fail("reason", "the reason is %s", wpe_ckrec_old_reason(r, p));
+ wpe_ckrec_then_no_text(r, q, WPE_CK_WHY_NONE, "not a reason of a missing file");
+ rows++;
+ if (strcmp(wpe_ckrec_old_reason(r, q), "") != 0) say_fail("reason", "a file the tool does not hold has a reason");
+ wpe_ckrec_then_begin(r);
+ rows++;
+ if (strcmp(wpe_ckrec_old_reason(r, p), "") != 0) say_fail("reason", "a new checkpoint kept the reason");
+ wpe_ckrec_free(r);
+}
+
+/** U12: a text the tool holds over what the editor copies is NO_COPY from then on, with the tool never asked again. */
+static void row_old_too_large_is_no_copy(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkText a = text_of('a');
+ old_tool_workspace(w, sizeof w, r);
+ put_file(w, "big.c", "X\n");
+ expect_old("too large: not asked yet", r, w, "big.c", &a, WPE_CK_OLD_ASK_TOOL);
+ path_of(p, sizeof p, w, "big.c");
+ wpe_ckrec_then_too_large(r, p);
+ expect_old("too large: no copy", r, w, "big.c", &a, WPE_CK_OLD_NO_COPY);
+ expect_from("too large: the tool's", r, w, "big.c", &a, WPE_CK_FROM_TOOL);
+ wpe_ckrec_free(r);
+}
+
+/** U13: the copy kept of a file is found by the file, and a new checkpoint forgets it. */
+static void row_kept_copy_of_a_file(void)
+{
+ char w[NAME_MAX_TEST], bak[NAME_MAX_TEST], file[NAME_MAX_TEST], other[NAME_MAX_TEST], line[WPE_CK_SENTENCE_MAX];
+ char second[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ row_folder(w, sizeof w);
+ path_of(bak, sizeof bak, w, "u.c.bak");
+ path_of(file, sizeof file, w, "u.c");
+ path_of(other, sizeof other, w, "v.c");
+ rows++;
+ if (wpe_ckrec_kept_row_note_of(r, file, line, sizeof line) != 0 || line[0] != '\0')
+  say_fail("row note of", "a file nobody kept a copy of has a note: %s", line);
+ wpe_ckrec_kept(r, bak, file, WPE_CK_OLD_EDITED, WPE_CK_FROM_IMAGE, NULL);
+ rows++;
+ if (wpe_ckrec_kept_row_note_of(r, bak, line, sizeof line) != 0)
+  say_fail("row note of", "the copy itself has a note: %s", line);
+ (void)wpe_ckrec_kept_target_sentence(line, sizeof line, "/w/u.c.bak", "/w/u.c");
+ expect_has("kept target", line, "Cannot write /w/u.c.bak");
+ expect_has("kept target", line, "holds your text of /w/u.c and is not overwritten");
+ expect_has("kept target", line, "Nothing was written");
+ /* @scenario SC-bak-owner-U14: the row names every copy kept of the file, each by its own name. */
+ (void)wpe_ckrec_kept_row_note_of(r, file, line, sizeof line);
+ rows++;
+ if (strcmp(line, " (kept: u.c.bak)") != 0) say_fail("row note of", "one copy: %s", line);
+ path_of(second, sizeof second, w, "u.c.bak.1");
+ wpe_ckrec_kept(r, second, file, WPE_CK_OLD_EDITED, WPE_CK_FROM_IMAGE, NULL);
+ (void)wpe_ckrec_kept_row_note_of(r, file, line, sizeof line);
+ rows++;
+ if (strcmp(line, " (kept: u.c.bak, u.c.bak.1)") != 0) say_fail("row note of", "two copies: %s", line);
+ rows++;
+ if (wpe_ckrec_kept_row_note_of(r, other, line, sizeof line) != 0 || line[0] != '\0')
+  say_fail("row note of", "another file has a note: %s", line);
+ wpe_ckrec_then_begin(r);
+ rows++;
+ if (wpe_ckrec_kept_row_note_of(r, file, line, sizeof line) != 0)
+  say_fail("row note of", "a new checkpoint kept the copies: %s", line);
+ wpe_ckrec_free(r);
+}
+
 int main(void)
 {
  if (test_dir_make(dir, sizeof dir, "ckrec") != 0) {
@@ -2425,6 +2908,22 @@ int main(void)
  row_quiet_sentence_is_bounded();
  row_words();
  row_sandbox_note();
+ row_old_own_text();
+ row_old_other_text_is_not_own();
+ row_old_image_text();
+ row_old_moved_file_by_object();
+ row_old_asks_the_tool();
+ row_old_asks_the_tool_only_below_its_folder();
+ row_old_walked_folder_says_made();
+ row_old_fallback_to_copies_asks_no_tool();
+ row_old_no_copy();
+ row_old_unreadable_now();
+ row_old_texts_change_no_verdict();
+ row_kept_copies();
+ row_kept_sentences();
+ row_old_reason_is_kept();
+ row_old_too_large_is_no_copy();
+ row_kept_copy_of_a_file();
  remove_test_folder();
  fails += test_dir_failures;
  printf("test_ai_ckrec: %d checks, %d failed\n", rows, fails);

@@ -20,6 +20,17 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A file the assistant writes no longer leaves a .bak beside it when the
+  checkpoint holds its old text (r puts it back), and your own t.bak is never
+  touched.  Text nothing else holds, such as your edit made during the run, is
+  kept in <file>.bak (t.c becomes t.c.bak, not t.bak), or in <file>.bak.1 and
+  on when a file of yours already stands there, which is never replaced: the
+  pane says where, the review row names it, and a write that cannot keep it is
+  refused with the cause and, where there is a fix, what to do.  A write over a text the checkpoint
+  holds goes on in a folder that takes no new file.  The
+  hosted engine's file edits get the same treatment at its permission step:
+  the copy is made before the yes goes back, and a refusal reaches the engine
+  with its reason.
 * Keys: Alt-G is Go to Line in every mode, wpe and xwpe included; the
   assistant's menu opens on Alt-A (it was on Alt-G, which hid Go to Line in
   the programming editor), and Execute Make moved from Alt-A to Alt-K.  The

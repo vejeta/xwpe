@@ -70,7 +70,8 @@ we_runhash.c|rh_hash_file|1|file||a regular file hashed in blocks
 we_netroutes.c|net_socket_recv|1|file||the kernel's answer to a route dump asked for on a netlink socket the reader of the dump made and closes: it is made from kernel memory, no writer can hold it back
 we_startplan.c|startplan_starts_with|1|file||the first bytes of a file the plan looks at
 we_startplan.c|startplan_elf_read|1|file||a pread of a file's header
-we_write.c|wpe_write_copy_fd|1|file||a regular file copied for a backup
+we_write.c|write_copy_fd_sum|1|file||a regular file copied for a backup
+we_write.c|write_sum_fd|1|file||a regular file digested when no safety copy can be made
 
 # --- the keyboard ---
 we_term.c|e_t_kbhit|1|keyboard||the terminal's key, one byte, non-blocking while it asks

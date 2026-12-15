@@ -200,6 +200,38 @@ static void own_made_battery(void)
  }
 }
 
+/**
+ * own_unmade_battery - A name noted for the length of a write is a row again once it is withdrawn.
+ *
+ * @scenario SC-bak-owner-C20: wpe_own_unmade drops exactly the path that was noted; a path that was
+ * never noted, and the other names that were, are left alone.
+ */
+static void own_unmade_battery(void)
+{
+ char workspace[OWN_TEST_PATH];
+ const char *copy = ".xwpe-old.7-t.c";
+ const char *hook = ".ai-hook-7-t.c";
+ char path[OWN_TEST_PATH];
+
+ own_folder(workspace, sizeof workspace);
+ wpe_own_begin(workspace);
+ own_put_file(workspace, copy);
+ own_put_file(workspace, hook);
+ own_note_made(workspace, copy);
+ own_note_made(workspace, hook);
+ own_expect_answers(workspace, copy, 0, 0, 1, 1);
+ own_path(path, sizeof path, workspace, copy);
+ wpe_own_unmade(path);
+ own_expect_answers(workspace, copy, 0, 0, 1, 0);
+ own_expect_answers(workspace, hook, 0, 0, 1, 1);
+ own_path(path, sizeof path, workspace, ".xwpe-old.8-t.c");
+ wpe_own_unmade(path);
+ own_expect_answers(workspace, hook, 0, 0, 1, 1);
+ wpe_own_unmade(NULL);
+ wpe_own_unmade("no-slash");
+ own_expect_answers(workspace, hook, 0, 0, 1, 1);
+}
+
 /** own_entry_predicates - Dot entries and leading-dot scope are separate decisions from review hiding. */
 static void own_entry_predicates(void)
 {
@@ -590,6 +622,7 @@ int main(void)
  }
  own_name_battery();
  own_made_battery();
+ own_unmade_battery();
  own_entry_predicates();
  own_trace_battery();
  own_trace_hostile_battery();

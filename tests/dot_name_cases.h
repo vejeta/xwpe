@@ -23,6 +23,9 @@ static const WpeDotNameCase wpe_dot_name_cases[] = {
  { ".git ", 0 },
  { ".ai-hook-1-x", 1 },
  { ".xwpe-held.1", 1 },
+ { ".xwpe-old.1-t.c", 1 },
+ { ".xwpe-old", 0 },
+ { ".xwpe-older.1-t.c", 0 },
  { ".github/workflows/.ai-hook-x.yml", 1 }
 };
 

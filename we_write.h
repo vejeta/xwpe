@@ -106,6 +106,14 @@ typedef enum {
  WPE_UNSURE_NOT_REGULAR      /* it is not a regular file */
 } WpeUnsureWhy;
 
+/** A text by its SHA-256, as 64 lower-case hexadecimal digits and an end.
+    known 0: no one could read the text, and nothing is compared. */
+#define WPE_WRITE_DIGEST_HEX 65
+typedef struct {
+ int  known;
+ char hex[WPE_WRITE_DIGEST_HEX];
+} WpeWriteDigest;
+
 /** What a caller saw at a name before it asked the user or decided to write:
     whether a file was there and, if so, which one (device and inode), how many
     names it had and whether it was a regular file.  The write owner holds the
@@ -120,6 +128,10 @@ typedef struct {
  WpeSeen seen;       /* the look at the name itself, judged against the opened file */
  nlink_t nlink;
  int     regular;
+ WpeWriteDigest old_text;  /* with WPE_WRITE_OLD_TEXT_HELD: the text the caller judged held
+                              elsewhere, by its digest */
+ int     target_is_kept_copy; /* the caller's record says this very name is a copy it kept of
+                              someone's text: nothing is opened (o->kept_copy_target) */
 } WpeWriteExpect;
 
 typedef struct {
@@ -186,7 +198,26 @@ typedef struct {
                                     the sentence points to Save As */
  int kept;                       /* a copy went elsewhere: kept_path */
  char kept_path[WPE_PATH_SIZE];
- char bak_path[WPE_PATH_SIZE];   /* the .bak made in this call, else "" */
+ char bak_path[WPE_PATH_SIZE];   /* the .bak made in this call, else "".  With
+                                    WPE_WRITE_OLD_TEXT_HELD it is the safety copy under the
+                                    editor's own name: "" once the write is done, and set
+                                    only when that copy could not be taken away or holds
+                                    the text a failed write could not put back */
+ int old_text_changed;           /* with WPE_WRITE_OLD_TEXT_HELD: the old text read for the
+                                    copy is not the text the caller judged: nothing was
+                                    written and no copy is left */
+ int copy_required_unmade;       /* with WPE_WRITE_BACKUP_REQUIRED: the copy could not be
+                                    made (backup_err says why): nothing was written */
+ int held_no_copy;              /* with WPE_WRITE_OLD_TEXT_HELD: no safety copy could be made, the
+                                    old text was proven to be the one judged held and the write
+                                    went on without a copy: a failure after the cut cannot put
+                                    the file back, and its sentence says where the text is: the
+                                    checkpoint's, which `r` puts back (the text just before this
+                                    write may be the run's own last write, which `r` does not) */
+ int kept_copy_target;           /* the caller said this name is a copy it kept: nothing was
+                                    opened or written */
+ WpeWriteDigest wrote;           /* a text written by wpe_write_save_text: the digest of the
+                                    bytes that went to the file, known only when WRITTEN */
  char keep_name[WPE_PATH_SIZE];  /* the name the window keeps (Save As), else "" */
  WpeModeKept file_kept;          /* the special bits the saved file did not keep
                                     (lost == 0: all kept, or it had none).  The
@@ -423,6 +454,36 @@ int wpe_write_unlink_at(int dirfd, const char *leaf);
     afterwards cannot lead the write elsewhere. */
 #define WPE_WRITE_NOFOLLOW 1
 
+/** wpe_write_save_text flag: the caller holds the text this write replaces
+    somewhere else (the checkpoint can put it back), and says which text in
+    expect->old_text.  What the user gets: no `.bak` appears beside a file the
+    checkpoint can restore, and a `.bak` that is already there is never
+    touched.  The safety copy that protects the write itself is made under a
+    name of the editor's own (WPE_OWN_FMT_OLD), the old bytes are hashed as
+    they are copied, and when they are not the text the caller judged nothing
+    is written (o->old_text_changed).  The copy is taken away, by the
+    descriptor that made it, once the text is on disk or put back.  Without a
+    known digest in expect->old_text the write is refused the same way. */
+#define WPE_WRITE_OLD_TEXT_HELD 2
+
+/** wpe_write_save_text flag: the old text is copied to `<file>.bak` (t.c
+    becomes t.c.bak), or `<file>` and SIMPLE_BACKUP_SUFFIX when that is set,
+    and never to a Save's name (t.bak).  A file already at that name (anything:
+    a file of the user's, a folder, a link) is never removed or replaced: the
+    copy takes the first free `<name>.1`, `<name>.2` ... and o->bak_path names
+    the copy made.  For the copy an assistant's write
+    keeps because nothing else holds the text: no two files share it, and the
+    user's own t.bak is left alone. */
+#define WPE_WRITE_BACKUP_WHOLE_NAME 4
+
+/** wpe_write_save_text flag: the copy is the only file that will hold the old
+    text, so a write that cannot make it is refused (o->backup_stopped, o->err
+    and o->backup_err say why) and nothing is written.  Without it a Save goes
+    on when its .bak cannot be created and says so.  For the assistant's write
+    over a text no checkpoint holds: it never replaces your text with a text
+    that leaves yours in no file. */
+#define WPE_WRITE_BACKUP_REQUIRED 8
+
 /* A whole text written into a file of the user's, in every respect as a Save
    writes it: the old file is copied to its .bak first, the write never
    truncates before the old bits are read, the file's own setuid, setgid and
@@ -456,6 +517,34 @@ WPE_WRITE_RESULT int wpe_write_save_text(const char *path, const char *text,
 WPE_WRITE_RESULT int wpe_write_save_text_ask(const char *path, const char *text,
                                              const WpeFileIdentity *own, int flags,
                                              const WpeFileIdentity *asked,
+                                             const WpeWriteExpect *expect, WpeWriteOutcome *o);
+/** wpe_write_backup_name - The name a write with these flags gives its copy.
+    @path: the file; @flags: as for wpe_write_save_text; @out, @n: receive
+    the name.  Return: 0, or ENAMETOOLONG or ENOMEM (out is then "").
+    What the user gets: the caller can ask, before a write, whether that name
+    holds a text that must not be replaced, and can note the editor's own copy
+    so the review never lists it.  Under WPE_WRITE_OLD_TEXT_HELD the name is
+    the editor's own (WPE_OWN_FMT_OLD, pid and the file's own name, in the
+    file's folder); under WPE_WRITE_BACKUP_WHOLE_NAME `<file>.bak`, or
+    `<file>` and SIMPLE_BACKUP_SUFFIX; otherwise a Save's `.bak`.  A Save's
+    name can be @path itself (a file called t.bak): that write makes no copy. */
+int wpe_write_backup_name(const char *path, int flags, char *out, size_t n);
+
+/** wpe_write_keep_old_text - Copy a file to its `.bak` and write nothing.
+    @path: the file; @flags: WPE_WRITE_BACKUP_WHOLE_NAME and
+    WPE_WRITE_BACKUP_REQUIRED or 0 (WPE_WRITE_NOFOLLOW as for a write; with
+    REQUIRED a copy that cannot be made is o->copy_required_unmade, as for a
+    write); @expect: what the caller saw at the name, or NULL; @o:
+    receives the outcome.  Return: 0 when the copy was made (o->bak_path is its
+    name) or there was nothing to copy (no file, o->bak_path ""), else -1 with
+    the outcome saying why (o->backup_err, o->backup_stopped, o->swapped,
+    o->replaced ...).
+    What the user gets: for a writer the editor does not write for (the
+    hosted engine writes by itself), the old text is in its copy before the
+    engine's write starts.  It is the first half of a Save and nothing else:
+    the same refusals, the same private mode, the copy counted as made only
+    when every byte reached the disk, and the file itself untouched. */
+WPE_WRITE_RESULT int wpe_write_keep_old_text(const char *path, int flags,
                                              const WpeWriteExpect *expect, WpeWriteOutcome *o);
 /** WPE_WRITE_NO_RECORDED_MODE as @recorded: no mode was recorded for the
     before image, so the file keeps the bits it has now. */
