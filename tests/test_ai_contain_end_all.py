@@ -38,7 +38,8 @@ NO_WITNESS_ENV = "XWPE_CONTAIN_TEST_NO_WITNESS"   # the helper's test seam: no w
 CHANNEL_WORD_BYTES = 4
 CHANNEL_WAIT_S = 15                # the helper's word comes at once; no word means it went on
 REFUSED_FLAG = 0x40000000          # we_contain_proto.h WPE_CONTAIN_REFUSED_FLAG
-HOLD_SIGNAL = 1 << 4               # we_contain_proto.h WPE_HOLD_SIGNAL
+STARTED_FLAG = 0x10000000          # we_contain_proto.h WPE_CONTAIN_STARTED_FLAG
+HOLD_SIGNAL = 1 << 4              # we_contain_proto.h WPE_HOLD_SIGNAL
 
 # What the sandboxed command does: wait for the inner program's go, leave a
 # daemon of its own session that has written its number, and end.
@@ -74,13 +75,16 @@ def inner_options(work):
 
 
 def start_helper(helper, work, orphan):
-    """Start the helper through a middle process; return (helper pid, middle pid or 0).
+    """Start the helper through a middle process; return (helper pid, middle pid, channel, release).
 
-    The middle process ends at once in the orphan mode, so the helper's parent is
-    gone before the command is allowed to go.
+    In the orphan mode the middle process ends when the caller writes to
+    @release, which it does once the helper has said it started, so the
+    helper's parent is gone before the command is allowed to go but not
+    before the helper has begun and seen its own parent.
     """
     channel, theirs = socket.socketpair()
     reader, writer = os.pipe()
+    release_read, release = os.pipe()
     middle = os.fork()
     if middle == 0:
         pid = os.fork()
@@ -89,12 +93,20 @@ def start_helper(helper, work, orphan):
             os.execv(helper, [helper] + inner_options(work))
         os.write(writer, str(pid).encode())
         if orphan:
+            os.read(release_read, 1)
             os._exit(0)
         os.waitpid(pid, 0)
         os._exit(0)
     pid = int(os.read(reader, 32))
     theirs.close()
-    return pid, middle, channel
+    return pid, middle, channel, release
+
+
+def wait_started(channel):
+    """Wait for the helper's word that its command is started (the command then waits for the go)."""
+    channel.settimeout(CHANNEL_WAIT_S)
+    word = int.from_bytes(channel.recv(CHANNEL_WORD_BYTES), "little")
+    assert word & STARTED_FLAG, "the helper did not start its command: %#x" % word
 
 
 def is_alive(pid):
@@ -113,7 +125,7 @@ def inner_without_witness(helper, work, site):
     signal hold must refuse to run it."""
     os.environ[NO_WITNESS_ENV] = site
     sleeper = subprocess.Popen(["sleep", "120"])
-    helper_pid, middle, channel = start_helper(helper, work, False)
+    helper_pid, middle, channel, _release = start_helper(helper, work, False)
     channel.settimeout(CHANNEL_WAIT_S)
     try:
         word = int.from_bytes(channel.recv(CHANNEL_WORD_BYTES), "little")
@@ -131,15 +143,39 @@ def inner_without_witness(helper, work, site):
     channel.close()
 
 
+def inner_under_subreaper(helper, work):
+    """In the namespace: the orphan row, but the adopter is a user subreaper
+    (a process that is not the first one), as under a desktop session.
+
+    The subreaper is a child of this program that asks the kernel to adopt the
+    orphans of its descendants; it then runs the orphan row, so the helper's
+    new parent has a number above 1.
+    """
+    import ctypes
+
+    pr_set_child_subreaper = 36
+    subreaper = os.fork()
+    if subreaper == 0:
+        ctypes.CDLL(None, use_errno=True).prctl(pr_set_child_subreaper, 1, 0, 0, 0)
+        inner(helper, "orphan", work)
+        sys.stdout.flush()
+        os._exit(0)
+    os.waitpid(subreaper, 0)
+
+
 def inner(helper, mode, work):
     """In the namespace: run one start and print what is still alive."""
+    if mode == "subreaper":
+        return inner_under_subreaper(helper, work)
     if mode.startswith("nowitness-"):
         return inner_without_witness(helper, work, mode.split("-", 1)[1])
     orphan = mode == "orphan"
     sleeper = subprocess.Popen(["sleep", "120"])
-    helper_pid, middle, channel = start_helper(helper, work, orphan)
+    helper_pid, middle, channel, release = start_helper(helper, work, orphan)
     if orphan:
-        os.waitpid(middle, 0)                      # the helper's parent is gone now
+        wait_started(channel)                      # the helper has seen the parent it starts with
+        os.write(release, b"1")
+        os.waitpid(middle, 0)                     # the helper's parent is gone now
     with open(os.path.join(work, "go"), "w") as go:
         go.write("go")
     if orphan:
@@ -202,6 +238,20 @@ def test_a_helper_whose_parent_is_gone_ends_no_process_but_its_commands_group(tm
     assert answers["sleeper"] == "alive", answers
     assert answers["daemon"] == "alive", \
         "an orphaned helper still sent the end to every process it could reach: %s" % answers
+
+
+# @scenario SC-ai-contain-end-all-subreaper
+def test_a_helper_adopted_by_a_user_subreaper_ends_no_process_but_its_commands_group(tmp_path):
+    """The helper's parent is gone and a subreaper above process 1 adopted it.
+
+    Its parent number is above 1 but it is not the editor that started it, so
+    there is no kill(-1): the sibling sleeper and the command's leftover daemon
+    must both be alive.
+    """
+    answers = run_in_namespace(tmp_path, "subreaper")
+    assert answers["sleeper"] == "alive", answers
+    assert answers["daemon"] == "alive", \
+        "a helper adopted by a subreaper still sent the end to every process it could reach: %s" % answers
 
 
 # @scenario SC-ai-contain-end-all-parent

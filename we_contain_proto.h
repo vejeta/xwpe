@@ -244,23 +244,26 @@ static inline int wpe_contain_witness_proved(int control, int after)
  * wpe_contain_end_all_allowed - May the helper end every process it can signal?
  * @step: the step; @held: the holds this very helper proved on itself;
  * @witnessed: the witness proof of wpe_contain_witness_proved, made by this
- * helper on itself; @ppid: its parent's number now.
+ * helper on itself; @ppid: its parent's number now; @start_ppid: its parent's
+ * number when it started.
  * Return: 1 only for the step without namespaces, with the signal scope shown
- * by the witness, the lifetime hold, and a parent that is not the first
- * process.
+ * by the witness, the lifetime hold, and the same parent it started with
+ * (which is not the first process).
  *
  * What it protects the user from: kill(-1) reaches every process the sender
  * may signal, and without the scope that is all of the user's programs, the
- * desktop included.  A helper whose parent has gone (it is adopted by the
- * first process) has lost the editor that would show the command's end to the
- * user, so it ends its command's group only and leaves the rest of the
- * processes alone.
+ * desktop included.  A helper whose parent has gone has lost the editor that
+ * would show the command's end to the user, so it ends its command's group
+ * only and leaves the rest of the processes alone.  The parent is compared
+ * with the one the helper started with: the adopter of an orphan is the first
+ * process, or a user subreaper (a desktop session) whose number is above 1.
  */
-static inline int wpe_contain_end_all_allowed(int step, unsigned held, int witnessed, int ppid)
+static inline int wpe_contain_end_all_allowed(int step, unsigned held, int witnessed, int ppid, int start_ppid)
 {
  const unsigned need = WPE_HOLD_SIGNAL | WPE_HOLD_LIFETIME;
 
- return step == WPE_STEP_NOBWRAP && (held & need) == need && witnessed && ppid > WPE_CONTAIN_INIT_PID;
+ return step == WPE_STEP_NOBWRAP && (held & need) == need && witnessed && ppid > WPE_CONTAIN_INIT_PID &&
+        ppid == start_ppid;
 }
 
 static const struct { unsigned bit; const char *name; } wpe_contain_hold_names[] = {

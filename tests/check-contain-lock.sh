@@ -149,19 +149,23 @@ may_end_body() {
 }
 guard_asks() {
   may_end_body "$1" | grep -E 'wpe_contain_end_all_allowed\(' | grep -qE 'witnessed' &&
-    may_end_body "$1" | grep -E 'wpe_contain_end_all_allowed\(' | grep -qE 'getppid\(\)'
+    may_end_body "$1" | grep -E 'wpe_contain_end_all_allowed\(' | grep -qE 'getppid\(\)' &&
+    may_end_body "$1" | grep -E 'wpe_contain_end_all_allowed\(' | grep -qE 'start_parent'
 }
 if ! guard_asks "$HELPER"; then
-  echo "check-contain-lock: helper_may_end_everything must ask wpe_contain_end_all_allowed with the witness flag and getppid()" >&2
+  echo "check-contain-lock: helper_may_end_everything must ask wpe_contain_end_all_allowed with the witness flag, getppid() and the recorded start_parent" >&2
   exit 1
 fi
-printf '%s\n' 'static int helper_may_end_everything(int step, const WpeLockResult *held)' '{' \
-  ' return wpe_contain_end_all_allowed(step, held->held, held->witnessed, 2);' '}' > "$TMP/no-parent.c"
-printf '%s\n' 'static int helper_may_end_everything(int step, const WpeLockResult *held)' '{' \
-  ' return wpe_contain_end_all_allowed(step, held->held, 1, (int)getppid());' '}' > "$TMP/no-witness.c"
-printf '%s\n' 'static int helper_may_end_everything(int step, const WpeLockResult *held)' '{' \
-  ' return wpe_contain_end_all_allowed(step, held->held, held->witnessed, (int)getppid());' '}' > "$TMP/both.c"
-if guard_asks "$TMP/no-parent.c" || guard_asks "$TMP/no-witness.c" || ! guard_asks "$TMP/both.c"; then
+printf '%s\n' 'static int helper_may_end_everything(int step, const WpeLockResult *held, pid_t start_parent)' '{' \
+  ' return wpe_contain_end_all_allowed(step, held->held, held->witnessed, 2, (int)start_parent);' '}' > "$TMP/no-parent.c"
+printf '%s\n' 'static int helper_may_end_everything(int step, const WpeLockResult *held, pid_t start_parent)' '{' \
+  ' return wpe_contain_end_all_allowed(step, held->held, 1, (int)getppid(), (int)start_parent);' '}' > "$TMP/no-witness.c"
+printf '%s\n' 'static int helper_may_end_everything(int step, const WpeLockResult *held, pid_t start_parent)' '{' \
+  ' return wpe_contain_end_all_allowed(step, held->held, held->witnessed, (int)getppid(), 2);' '}' > "$TMP/no-recorded.c"
+printf '%s\n' 'static int helper_may_end_everything(int step, const WpeLockResult *held, pid_t start_parent)' '{' \
+  ' return wpe_contain_end_all_allowed(step, held->held, held->witnessed, (int)getppid(), (int)start_parent);' '}' > "$TMP/both.c"
+if guard_asks "$TMP/no-parent.c" || guard_asks "$TMP/no-witness.c" || guard_asks "$TMP/no-recorded.c" ||
+   ! guard_asks "$TMP/both.c"; then
   echo "check-contain-lock: the guard scan does not name a guard without the parent or the witness flag" >&2
   exit 1
 fi

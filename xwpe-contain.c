@@ -568,20 +568,22 @@ static int helper_give_up(unsigned missing)
 
 /**
  * helper_may_end_everything - May this helper signal every process it can reach?
- * @step: the profile's step; @held: what apply proved on this helper.
+ * @step: the profile's step; @held: what apply proved on this helper;
+ * @start_parent: the parent's number recorded when the helper started.
  * Return: 1 or 0.  Asked at the command's end, so a parent that went away
  * while the command ran is seen.
  *
  * Protects the user's other programs and their desktop: kill(-1) goes to
  * everything the sender may signal, so it is sent only when this very helper
  * showed, with a witness made before its restrictions, that a signal to a
- * process outside is refused to it, and never from a helper whose parent is
- * gone and adopted by the first process, root's.  Under a user subreaper the
- * adopter is that subreaper, not process 1, and the parent test cannot see it.
+ * process outside is refused to it, and never from a helper that has lost the
+ * parent it started with.  An orphan is adopted by the first process or by a
+ * user subreaper (a desktop session), so the test is that the parent is still
+ * the recorded one, not that its number is above 1.
  */
-static int helper_may_end_everything(int step, const WpeLockResult *held)
+static int helper_may_end_everything(int step, const WpeLockResult *held, pid_t start_parent)
 {
- return wpe_contain_end_all_allowed(step, held->held, held->witnessed, (int)getppid());
+ return wpe_contain_end_all_allowed(step, held->held, held->witnessed, (int)getppid(), (int)start_parent);
 }
 
 /**
@@ -613,6 +615,7 @@ int main(int argc, char **argv)
  WpeLockResult held;
  HelperStreams streams;
  pid_t command;
+ const pid_t start_parent = getppid();   /* before anything can orphan this helper */
  int status, first = 0, step, err, report[2];
 
 #ifdef WPE_CONTAIN_FACE
@@ -654,7 +657,7 @@ int main(int argc, char **argv)
  }
  helper_tell(WPE_CONTAIN_STARTED_FLAG);
  status = helper_wait(command, &orig);
- if (helper_may_end_everything(step, &held))
+ if (helper_may_end_everything(step, &held, start_parent))
   helper_end_everything();
  helper_tell(status);
  return helper_exit_code(status);

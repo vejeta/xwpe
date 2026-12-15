@@ -1538,16 +1538,19 @@ static void test_the_end_of_everything_needs_the_witness_the_holds_and_a_living_
 	const unsigned both = WPE_HOLD_SIGNAL | WPE_HOLD_LIFETIME;
 	const int parent = 4242;
 
-	chk_true("all four conditions allow it", wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, parent));
+	chk_true("all conditions allow it", wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, parent, parent));
 	chk_true("a parent that is the first process does not",
-	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, WPE_CONTAIN_INIT_PID));
-	chk_true("no parent at all does not", !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, 0));
-	chk_true("no witness does not", !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 0, parent));
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, WPE_CONTAIN_INIT_PID, WPE_CONTAIN_INIT_PID));
+	chk_true("no parent at all does not", !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, 0, 0));
+	chk_true("a parent that is not the one it started with (a subreaper adopted it) does not",
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 1, parent + 1, parent));
+	chk_true("no witness does not", !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, both, 0, parent, parent));
 	chk_true("no signal hold does not",
-	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, WPE_HOLD_LIFETIME, 1, parent));
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, WPE_HOLD_LIFETIME, 1, parent, parent));
 	chk_true("no lifetime hold does not",
-	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, WPE_HOLD_SIGNAL, 1, parent));
-	chk_true("the namespaces step never does", !wpe_contain_end_all_allowed(WPE_STEP_NAMESPACES, both, 1, parent));
+	         !wpe_contain_end_all_allowed(WPE_STEP_NOBWRAP, WPE_HOLD_SIGNAL, 1, parent, parent));
+	chk_true("the namespaces step never does",
+	         !wpe_contain_end_all_allowed(WPE_STEP_NAMESPACES, both, 1, parent, parent));
 }
 
 /* @scenario SC-ai-contain-16 */
