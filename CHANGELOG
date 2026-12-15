@@ -62,10 +62,16 @@ Bugs fixed in 1.6.x:
   colons, in your own config file only, as the fields Host reads (Alt-R) and
   Host writes (Alt-T) in Options > AI > Advanced, or XWPE_AI_HOST_READ and
   XWPE_AI_HOST_WRITE for one session.  A folder that is "/", your home or above
-  it, or one of the folders the sandbox keeps empty is refused, and the pane
-  says which and why.  A name the command line spells through a link, with
-  "..", in quotes with spaces, or inside a colon separated value is now found
-  where it was written.  Rows: tests/test_ai_contain_host_home.py,
+  it (unless your workspace is the home or holds it), one of your credential
+  places or a folder inside one, or one of the folders the sandbox keeps empty
+  is refused, and the pane says which and why; a path on the command line in
+  your home is not shown by naming it, list its folder.  A name the command
+  line spells through a link, with "..", in quotes with spaces, inside a
+  colon separated value, or inside your home is found where it was written,
+  and shows no more than its folder does.  The same refusal now applies to
+  AIContainRead and to a folder you granted for reading, and the model is told
+  why a command did not start.  Rows: tests/test_ai_contain_host_home.py,
+  tests/test_ai_contain_host_names.py, tests/test_ai_contain_home.py,
   tests/test_ai_contain.c.
 * An engine that talks to a model on your own machine can reach only the
   model's inference paths.  Its one way out is a small filter the editor runs

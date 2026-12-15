@@ -1065,7 +1065,9 @@ read-write, the folders you granted for reading read-only, and the folders of
 your @env{PATH} and the toolchain folders under your home (@file{~/.cargo},
 @file{~/.rustup}, @file{~/.local/bin}, @file{~/go}, @file{~/.pyenv}, @dots{})
 read-only; @code{AIContainRead} (colon separated folders, your own file only;
-@env{XWPE_AI_CONTAIN_READ} for one session) adds more.
+@env{XWPE_AI_CONTAIN_READ} for one session) adds more.  One that is @file{/},
+your home or a folder above it (unless your workspace is the home or holds it)
+stops the start with a pane line that names the key, the folder and why.
 
 The places where a home keeps credentials are hidden even when something bound
 over them holds them, as when the workspace is your home or a granted folder
@@ -1417,10 +1419,11 @@ only when it lies strictly below @file{/run}, @file{/tmp} or @file{/var/tmp}: a
 file directly in @file{/tmp} or @file{/var/tmp} is not shown, and neither is
 the folder.  A socket in a folder that is shown stays connectable, read-only
 does not stop a connection.  Your runtime folder is never shown, nor a folder
-that holds it or lies in it, whatever the command line names.  The name the
-command line uses is the name the folder is shown at: through a link, with a
-@samp{..}, in quotes with spaces, or inside a colon separated value
-(@samp{A=/tmp/a:/tmp/b}) it is found where it was written.
+that holds it or lies in it, whatever the command line names.  A folder is shown once, where it really is.
+A name that reaches it through a link, with a @samp{..}, in quotes with spaces,
+or inside a colon separated value (@samp{A=/tmp/a:/tmp/b}) still works where it
+was written: the name is made a link to the folder.  A name never shows more
+than the folder itself would.
 
 @strong{Your own hosted command starts with an empty home}, as the assistant's
 commands do (the other engines keep your home, for their login): your login,
@@ -1433,11 +1436,16 @@ so its tools still run.  Anything else it needs from your home, a script or a
 data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
 (it may also change them): the fields @strong{Host reads (Alt-R)} and
 @strong{Host writes (Alt-T)} in Options > AI > Advanced.  A folder listed is
-checked as @code{AIContainRead} is: @file{/}, your home or a folder above it,
-@file{/tmp}, @file{/var/tmp}, @file{/run} or a folder that holds them, and your
-runtime folder are refused, and the start is refused with a pane line that names
-the key, the folder and the reason.  What your credential places hold stays
-hidden, over any folder you list.  A socket inside your home folder (an ssh ControlMaster
+checked as @code{AIContainRead} is: @file{/}, your home or a folder above it
+(unless your workspace is the home or holds it), @file{/tmp}, @file{/var/tmp},
+@file{/run} or a folder that holds them, and your runtime folder are refused,
+and the start is refused with a pane line that names the key, the folder and the
+reason.  A folder that is one of your credential places, or lies inside one
+(@file{~/.ssh}, @file{~/.gnupg}, @file{~/.aws}, @file{~/.config/gh}, the
+editor's own configuration), is refused in the same way.  A folder that holds
+one is shown with that place hidden: what your credential places hold stays
+hidden, over any folder you list.  A path on the command line that lies in your
+home is not shown by naming it: list its folder in @code{AIHostRead}.  A socket inside your home folder (an ssh ControlMaster
 socket, say) stays reachable until the engines get views of their own.  What
 they can reach is
 the @emph{endpoint}: one port of your machine's loopback that the editor
@@ -2286,8 +2294,9 @@ Folders, colon separated, the hosted command of your own
 (@code{AIHostCommand}) may read, shown read-only beside the workspace.  The
 command starts with an empty home, so this is where a script or a data folder it
 needs is named.  A folder the place check refuses (@file{/}, your home or a
-folder above it, the folders the sandbox keeps empty, your runtime folder) stops
-the start and the pane says which and why.  Only your own file may set it;
+folder above it unless your workspace is the home or holds it, a credential
+place or a folder inside one, the folders the sandbox keeps empty, your runtime
+folder) stops the start and the pane says which and why.  Only your own file may set it;
 @env{XWPE_AI_HOST_READ} overrides it for one session.
 @item AIHostWrite
 The same for folders the command may also change.  Only your own file may set

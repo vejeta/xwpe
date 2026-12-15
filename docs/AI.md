@@ -900,7 +900,9 @@ project that leads out counts as outside) and judges where a path really lands:
     and the folders of your `PATH` and the toolchain folders under your home
     (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`, ...)
     read-only; `AIContainRead` (colon separated folders, your own config file
-    only; `XWPE_AI_CONTAIN_READ` for one session) adds more;
+    only; `XWPE_AI_CONTAIN_READ` for one session) adds more, and one that is `/`,
+    your home or a folder above it (unless your workspace is the home or holds
+    it) stops the start with a pane line that names the key, the folder and why;
   - none of the places where a home keeps credentials, even when something
     bound over them holds them (a workspace that is your home, a granted
     folder that holds `~/.ssh`): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`,
@@ -1235,10 +1237,12 @@ project that leads out counts as outside) and judges where a path really lands:
   directly in `/tmp` or `/var/tmp` is not shown, and neither is the folder. A
   socket in a folder that is shown stays connectable (read-only does not stop
   a connection). Your runtime folder is never shown, nor a folder that holds
-  it or lies in it, whatever the command line names. The name the command
-  line uses is the name the folder is shown at: through a link, with a `..`,
+  it or lies in it, whatever the command line names. A folder is shown once,
+  where it really is. A name that reaches it through a link, with a `..`,
   in quotes with spaces, or inside a colon separated value
-  (`A=/tmp/a:/tmp/b`) it is found where it was written. **Your own hosted
+  (`A=/tmp/a:/tmp/b`) still works where it was written: the name is made a
+  link to the folder. A name never shows more than the folder itself would.
+  **Your own hosted
   command (`AIHostCommand`) starts with an empty home**, as the assistant's
   commands do: your login, settings and history are not there to read or send.
   The programs under your home that its `PATH` names, and the toolchain folders
@@ -1249,12 +1253,17 @@ project that leads out counts as outside) and judges where a path really lands:
   `AIHostWrite` (folders it may also change), in your own config file, as the
   fields **Host reads (Alt-R)** and **Host writes (Alt-T)** in Options > AI >
   Advanced, or as `XWPE_AI_HOST_READ` and `XWPE_AI_HOST_WRITE` for one session.
-  They are checked as `AIContainRead` is: `/`, your home or a folder above it,
-  `/tmp`, `/var/tmp`, `/run` or a folder that holds them, and your runtime
-  folder are refused, and the start is refused with a line that names the key,
-  the folder and the reason in the pane. What your credential places hold
-  stays hidden, over any folder you list. A start folder's `xwperc` cannot set
-  either key. A socket
+  They are checked as `AIContainRead` is: `/`, your home or a folder above it
+  (unless your workspace is the home or holds it), `/tmp`, `/var/tmp`, `/run`
+  or a folder that holds them, and your runtime folder are refused, and the
+  start is refused with a line that names the key, the folder and the reason
+  in the pane. A folder that is one of your credential places, or lies inside
+  one (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, the editor's own
+  configuration; the places are listed above), is refused in the same way. A
+  folder that holds one is shown with that place hidden: what your credential
+  places hold stays hidden, over any folder you list. A path on the command
+  line that lies in your home is not shown by naming it: list its folder in
+  `AIHostRead`. A start folder's `xwperc` cannot set either key. A socket
   inside your home folder (an ssh ControlMaster socket, say) stays reachable
   until the engines get views of their own. What they can reach is the
   *endpoint*: one port of your machine's loopback that the editor forwards to
