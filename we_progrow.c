@@ -226,6 +226,17 @@ static void progrow_erase_char(void)
 }
 
 /**
+ * progrow_erase_changes_row - Does a backspace have a character to take?
+ *
+ * What the user gets: a backspace on an empty line leaves the row alone, so
+ * nothing is rewritten for it.
+ */
+static int progrow_erase_changes_row(void)
+{
+ return(g_progrow.len > 0);
+}
+
+/**
  * progrow_needs_wrap - Would this byte pass the width of the row?
  * @b: the Messages text; @c: the byte.
  *
@@ -280,8 +291,9 @@ static int progrow_apply_byte(BUFFER *b, unsigned char c, int *dirty)
   return(progrow_finish_row(b, dirty));
  if (c == '\b' || c == PROGROW_DEL)
  {
+  if (progrow_erase_changes_row())
+   *dirty = 1;
   progrow_erase_char();
-  *dirty = 1;
   return(E_BUFFER_OK);
  }
  return(progrow_type_byte(b, c, dirty));

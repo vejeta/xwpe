@@ -265,6 +265,17 @@ static void test_backspace_takes_a_whole_character(void)
  free_buffer(b);
 }
 
+/* A backspace as the first byte erases nothing: no row text exists yet, and
+ * the line end must not store a NULL text (undefined under the sanitizer). */
+static void test_a_first_backspace_erases_nothing_and_stores_no_null(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "\b\n");
+ chk_row("the row stays empty", b, 0, "");
+ free_buffer(b);
+}
+
 /* R13: a long line is shown whole, in rows of the window's width. */
 static void test_a_long_line_wraps_and_loses_nothing(void)
 {
@@ -382,6 +393,7 @@ static void test_the_cursor_is_at_the_end_of_the_half_line(void)
 
 int main(void)
 {
+ test_a_first_backspace_erases_nothing_and_stores_no_null();
  test_another_writers_line_goes_above_the_half_line();
  test_a_waiting_line_stays_below_the_half_line();
  test_a_row_written_around_the_owner_is_not_typed_onto();
