@@ -34,8 +34,6 @@ A|we_lineend.c|eol_rows_from_text|1|rows built from text for the owner
 A|we_lineend.c|(file scope)|1|the rows a sink has made so far
 # writers of a row in place
 W|we_ai_ui.c|ai_pane_row_continues_below|2|ends the row without a line break
-W|we_debug.c|e_d_messages_erase_char|2|the Messages row loses a typed byte
-W|we_debug.c|e_d_messages_insert_char|4|the Messages row takes a typed byte
 W|we_debug.c|e_d_stack_put_row|11|the Stack window row is filled in place
 W|we_edit.c|e_del_nchar|3|moves the rest of a row left
 W|we_edit.c|e_ins_bytes_at|2|moves the rest of a row right and puts the bytes in

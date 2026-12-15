@@ -1525,7 +1525,8 @@ TESTS += test_waitline tests/check-waitline-owner.sh test_pmsg
 # owner's hooks or its writer are called from outside their places, when the
 # owner's state is reachable from another file, when a function of the old
 # assemblers comes back above its ceiling in tests/program-row.allow, or when
-# that ceiling is above what the sources hold.
+# that ceiling is above what the sources hold, when a run begin names the
+# owner, or when a debugger backend has no row in tests/program-row.backends.
 TESTS += test_progrow tests/check-program-row.sh
 
 # One owner of a blocking read of a line or a name (wpe_fd_read_line in
@@ -2332,6 +2333,7 @@ EXTRA_DIST = \
   tests/waitline-owner.allow \
   tests/check-program-row.sh \
   tests/program-row.allow \
+  tests/program-row.backends \
   tests/test_progrow.c \
   tests/test_waitline.c \
   tests/test_pmsg.c \

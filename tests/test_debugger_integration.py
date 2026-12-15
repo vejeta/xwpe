@@ -13899,6 +13899,154 @@ def test_gdb_program_output_read_in_two_parts_keeps_its_lines_whole(
             % (expected, rows)
 
 
+# A line the program starts before a stop and ends after it.
+ACROSS_STOP_PROG = (
+    "#include <stdio.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  int x = 7;\n"
+    "  printf(\"AAA\\nBB\"); fflush(stdout);\n"
+    "  x = x + 1;\n"
+    "  printf(\"B\\nCCC\\n\"); fflush(stdout);\n"
+    "  x = x + 1;\n"
+    "  return x;\n"
+    "}\n"
+)
+ACROSS_STOP_BREAK = 6             # x = x + 1; after the half line
+ACROSS_STOP_PRINT = 7             # the line that ends it
+ACROSS_STOP_SECOND_BREAK = 8      # x = x + 1; after the line is ended
+
+
+# @scenario SC-debug-66
+def test_gdb_program_line_started_before_a_stop_ends_on_its_own_row(
+        tmp_path, gdb_interface):
+    """The program prints "AAA\\nBB", the run stops, a step runs and a second
+    step runs the print of "B\\nCCC\\n".  The editor reads the end of the line
+    after two steps, and Messages holds the program's lines as it printed
+    them, not the half line closed by the step."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), ACROSS_STOP_PROG, filename="p.c",
+                    wait=1.5) as w:
+        _go_to_line(w, ACROSS_STOP_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == ACROSS_STOP_BREAK,
+                         START_TIMEOUT_S), _screen(w)
+        assert _step(w, F8, ACROSS_STOP_PRINT), _screen(w)
+        assert _step(w, F8, ACROSS_STOP_PRINT + 1), _screen(w)
+        rows = _output_rows_after_start(_messages_whole(w))
+        assert rows == ["AAA", "BBB", "CCC"], \
+            "Messages should hold the program's rows, not %r" % (rows,)
+
+
+# @scenario SC-debug-66
+def test_gdb_program_line_started_before_a_stop_ends_after_a_continue(
+        tmp_path, gdb_interface):
+    """The program prints "AAA\\nBB", the run stops on a breakpoint, goes on
+    to a second breakpoint and prints "B\\nCCC\\n" on the way.  The run that
+    begins again at Continue does not cut the line the program left open:
+    Messages holds its three lines."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), ACROSS_STOP_PROG, filename="p.c",
+                    wait=1.5) as w:
+        _go_to_line(w, ACROSS_STOP_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        _go_to_line(w, ACROSS_STOP_SECOND_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == ACROSS_STOP_BREAK,
+                         START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w,
+                         lambda: _mark_line(w) == ACROSS_STOP_SECOND_BREAK,
+                         START_TIMEOUT_S), _screen(w)
+        rows = _output_rows_after_start(_messages_whole(w))
+        assert rows == ["AAA", "BBB", "CCC"], \
+            "Messages should hold the program's rows, not %r" % (rows,)
+
+
+# A program that prints half a line and ends with a code.
+HALF_LINE_EXIT_PROG = (
+    "#include <stdio.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  int x = 3;\n"
+    "  printf(\"AAA\\nBB\"); fflush(stdout);\n"
+    "  return x;\n"
+    "}\n"
+)
+HALF_LINE_EXIT_BREAK = 6          # return x;
+HALF_LINE_EXIT_ROWS = ["AAA", "BB", "Program exited with code 3",
+                       "End of Debugging"]
+
+
+# @scenario SC-debug-66
+def test_gdb_program_exit_line_comes_below_its_unfinished_row(
+        tmp_path, gdb_interface):
+    """The program prints "AAA\\nBB" and the run stops before it returns 3.
+    At Continue the program ends: "Program exited with code 3" and the end of
+    the session come below the program's last row, not above it."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), HALF_LINE_EXIT_PROG, filename="p.c",
+                    wait=1.5) as w:
+        _go_to_line(w, HALF_LINE_EXIT_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == HALF_LINE_EXIT_BREAK,
+                         START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _messages_hold(w, "End of Debugging"),
+                         START_TIMEOUT_S), _screen(w)
+        rows = _output_rows_after_start(_messages_whole(w))
+        assert rows == HALF_LINE_EXIT_ROWS, \
+            "Messages should read %r, not %r" % (HALF_LINE_EXIT_ROWS, rows)
+
+
+# A program that prints half a line, stops at a breakpoint and then waits at a
+# gate that the row decides when to open.
+CURSOR_PROG = (
+    "#include <stdio.h>\n"
+    "#include <unistd.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  int x = 7;\n"
+    "  printf(\"AAA\\nBB\"); fflush(stdout);\n"
+    "  x = x + 1;\n"
+    + program_gate.MARKER + "\n"
+    "  x = x + 1;\n"
+    "  return x;\n"
+    "}\n"
+)
+CURSOR_BREAK = 7                  # x = x + 1; after the half line
+
+
+# @scenario SC-debug-66
+def test_gdb_cursor_sits_after_the_program_row_while_it_runs_on(
+        tmp_path, gdb_interface):
+    """The program printed "AAA\\nBB" and is stopped; at Continue it runs on
+    and waits.  Where the user's typed input is echoed, the cursor, is at the
+    end of the program's row "BB" in Messages, not on the row below it."""
+    _need("gcc", "gdb")
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(CURSOR_PROG, gate.line("c", fixed_pass=1))
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
+        _go_to_line(w, CURSOR_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == CURSOR_BREAK,
+                         START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert gate.arrived(w, 1), \
+            "the program should be held at the gate:\n%s" % _screen(w)
+        row = w.display(drain=0)[w.screen.cursor.y]
+        assert "BB" in row, \
+            "the cursor should be on the program's row BB:\n%s" % _screen(w)
+        end = row.index("BB") + len("BB")
+        assert w.screen.cursor.x == end, \
+            "the cursor should sit right after BB (column %d), not at %d:\n%s" \
+            % (end, w.screen.cursor.x, _screen(w))
+
+
 OLD_GDB_STUB_DIR = os.path.join(STUBS_DIR, "old-gdb")
 OLD_GDB_BANNER = "GNU gdb 7.5"
 OLD_GDB_SAYS = "older than 7.6"

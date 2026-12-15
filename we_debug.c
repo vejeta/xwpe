@@ -24,6 +24,7 @@
 #include "we_rundir.h"
 #include "we_startplan.h"
 #include "we_waitline.h"
+#include "we_progrow.h"
 
 #ifdef DEBUGGER
 
@@ -877,7 +878,6 @@ static struct {
  int  nb_dropping;          /* the rest of a line handed out cut is dropped */
  char pty_line_buf[1024];   /* pty -> Messages: line being assembled */
  int  pty_line_len;
- int  pty_owns_last_line;   /* pty output left the current line unterminated */
 } e_d_async;
 
 static void e_d_async_reset(void)
@@ -886,7 +886,6 @@ static void e_d_async_reset(void)
  e_d_async.nb_scanned = 0;
  e_d_async.nb_dropping = 0;
  e_d_async.pty_line_len = 0;
- e_d_async.pty_owns_last_line = 0;
 }
 
 /* A cut line on the error stream.  e_e_line_read keeps the start of a line
@@ -1262,66 +1261,6 @@ static void e_d_messages_place_cursor(FENSTER *mf);
 
 int _messages_activated = 0;
 
-static void e_d_messages_erase_char(BUFFER *b, int last)
-{
- int len = wpe_row_len(b, last);
-
- if (len > 0)
- {
-  b->bf[last].len = len - 1;
-  b->bf[last].s[len - 1] = '\0';
-  e_buffer_cursor_set(b, last, len - 1);
- }
-}
-
-static void e_d_messages_insert_char(BUFFER *b, int last, int c)
-{
- int len = wpe_row_len(b, last);
-
- if (len < b->mx.x - 1)
- {
-  b->bf[last].s = REALLOC(b->bf[last].s, len + 2);
-  b->bf[last].s[len] = c;
-  b->bf[last].s[len + 1] = '\0';
-  b->bf[last].len = len + 1;
-  e_buffer_cursor_set(b, last, len + 1);
- }
-}
-
-static void e_d_messages_append_char(FENSTER *mf, int c)
-{
- BUFFER *b = e_window_text(mf);
- int last = b->mxlines - 1;
-
- if (c == '\r')
-  return;
- if (c == '\n' || last < 0)
- {
-  e_view_add_row(b);
-  e_buffer_cursor_set(b, b->mxlines - 1, 0);
-  return;
- }
- if (c == '\b' || c == 0x7F)
- {
-  e_d_messages_erase_char(b, last);
-  return;
- }
- e_buffer_cursor_set(b, last, b->b.x);
- e_d_messages_insert_char(b, last, c);
-}
-
-static void e_d_pty_ensure_own_line(FENSTER *mf)
-{
- BUFFER *b = e_window_text(mf);
- int last = b->mxlines - 1;
-
- if (e_d_async.pty_owns_last_line)
-  return;
- if (last >= 0 && wpe_row_len(b, last) > 0)
-  e_d_messages_append_char(mf, '\n');
- e_d_async.pty_owns_last_line = 1;
-}
-
 /* Ensure the capture buffer has room for `extra` more bytes beyond the current
    length.  Returns 0 on success, -1 if the buffer could not be grown -- in
    which case the existing allocation is preserved intact and the caller must
@@ -1406,36 +1345,10 @@ static int e_d_pty_hung_up(int n, int err)
 #define E_D_PTY_READS_ALL      0
 
 /**
- * e_d_pty_append_to_messages - Write a piece the program printed at the end
- * of Messages.
- * @mf: the Messages window; @buf, @n: the piece.
- *
- * The piece lands above the waiting lines of a build or a starting debugger:
- * they are taken out for its bytes and put back after, so a half line the
- * program printed is never written into a waiting line, and a waiting line
- * is never deleted with the program's output.  A line the program has not
- * finished stays its own, so the next piece, however the terminal cut the
- * output, continues it on the same row.
- */
-static void e_d_pty_append_to_messages(FENSTER *mf, const char *buf, int n)
-{
- BUFFER *b = e_window_text(mf);
- int i;
-
- wpe_wait_lift(b);
- e_d_pty_ensure_own_line(mf);
- for (i = 0; i < n; i++)
- {
-  if (buf[i] != '\r')
-   e_d_async.pty_owns_last_line = (buf[i] != '\n');
-  e_d_messages_append_char(mf, (unsigned char)buf[i]);
- }
- wpe_wait_lay(b);
-}
-
-/**
  * e_d_pty_read_to_messages - Take what the program printed: into Messages
- * when it is open, and always onto the User Screen.
+ * when it is open, and always onto the User Screen.  The text goes through
+ * the owner of the program's unfinished line (we_progrow.c), so a line cut
+ * between two reads, by a stop or by another writer's line stays one row.
  * @mf: the Messages window, or NULL when the user closed it;
  * @max_reads: at most this many reads, or E_D_PTY_READS_ALL.
  *
@@ -1456,7 +1369,7 @@ static int e_d_pty_read_to_messages(FENSTER *mf, int max_reads)
  {
   e_d_prog_output_append(buf, n);
   if (mf)
-   e_d_pty_append_to_messages(mf, buf, n);
+   wpe_progrow_write(e_window_text(mf), buf, n);
   total += n;
  }
  err = errno;
@@ -1932,6 +1845,23 @@ static void e_d_exit_line_add_hint(char *msg, size_t n)
 }
 
 /**
+ * e_d_say_after_output - Say a line that comes after everything the program
+ * printed: its exit, the end of the session.
+ * @line: the line; @f: the window on top; @sw: as e_d_p_message takes it.
+ *
+ * What the user sees: the program's last bytes, still in its terminal when
+ * the debugger reports the end, come first; the program's unfinished row is
+ * an ordinary row from then on, and the line is written below it, never
+ * above the last thing the program printed.
+ */
+static void e_d_say_after_output(char *line, FENSTER *f, int sw)
+{
+ e_d_pty_read_to_messages(e_d_find_messages_window(), E_D_PTY_READS_ALL);
+ wpe_progrow_end();
+ e_d_p_message(line, f, sw);
+}
+
+/**
  * e_d_say_program_exited - Write in Messages that the program ended.
  * @line: the debugger's line that said so, or NULL for a debug adapter
  * (its code comes with an event); @f: the window on top.
@@ -1954,7 +1884,7 @@ static void e_d_say_program_exited(const char *line, FENSTER *f)
   snprintf(msg, sizeof msg, "%s", E_D_EXIT_PLAIN);
  if (e_d_output_only_on_user_screen())
   e_d_exit_line_add_hint(msg, sizeof msg);
- e_d_p_message(msg, f, 0);
+ e_d_say_after_output(msg, f, 0);
 }
 
 /**
@@ -3391,27 +3321,49 @@ static void e_d_activate_messages_window(void)
  _messages_activated = 1;
 }
 
+/**
+ * e_d_cursor_at_row_end - Put the screen position of the end of row @y of
+ * Messages in @row and @col.
+ * @mf: the Messages window; @y: a row of its text; @row, @col: the result.
+ */
+static void e_d_cursor_at_row_end(FENSTER *mf, int y, int *row, int *col)
+{
+ BUFFER *b = e_window_text(mf);
+ SCHIRM *s = e_window_screen(mf);
+ extern int e_utf8_visual_len(unsigned char *, int);
+
+ *row = mf->a.y + 1 + (y - s->c.y);
+ *col = mf->a.x + 1 +
+  e_utf8_visual_len((unsigned char *)wpe_row_bytes(b, y, NULL), wpe_row_len(b, y));
+}
+
+/**
+ * e_d_messages_place_cursor - Put the cursor where the user's typed input is
+ * echoed.
+ * @mf: the Messages window.
+ *
+ * What the user sees: with a program that printed half a line ("x = ") the
+ * cursor is at the end of that row, where the answer will appear; the owner
+ * of the line says where it is.  Without one it is at the end of the last
+ * row, or at the start of the row below a row that is not empty.
+ */
 static void e_d_messages_place_cursor(FENSTER *mf)
 {
  BUFFER *b = e_window_text(mf);
  SCHIRM *s = e_window_screen(mf);
  int last = b->mxlines - 1;
- int row, col;
+ int row, col, y, len;
 
  if (last < 0) return;
- if (!e_d_async.pty_owns_last_line && wpe_row_len(b, last) > 0)
+ if (wpe_progrow_cursor(b, &y, &len))
+  e_d_cursor_at_row_end(mf, y, &row, &col);
+ else if (wpe_row_len(b, last) > 0)
  {
   row = mf->a.y + 1 + (last + 1 - s->c.y);
   col = mf->a.x + 1;
  }
  else
- {
-  row = mf->a.y + 1 + (last - s->c.y);
-  { extern int e_utf8_visual_len(unsigned char *, int);
-    col = mf->a.x + 1 +
-     e_utf8_visual_len((unsigned char *)wpe_row_bytes(b, last, NULL), wpe_row_len(b, last));
-  }
- }
+  e_d_cursor_at_row_end(mf, last, &row, &col);
  if (row > mf->e.y - 1) row = mf->e.y - 1;
  if (col > mf->e.x - 1) col = mf->e.x - 1;
  fk_locate(col, row);
@@ -4297,6 +4249,7 @@ static int e_d_quit_state(FENSTER *f)
  e_d_close_fd(&rfildes[0]);
  e_d_close_fd(&wfildes[1]);
  e_d_pty_close();
+ wpe_progrow_end();
  e_d_async_reset();
  e_d_cut_reset();
  _messages_activated = 0;
@@ -4543,7 +4496,7 @@ static void e_d_debugger_say_died(void)
 
  e_d_dbg.say_later = 0;
  e_d_debugger_died_words(line, sizeof line);
- e_d_p_message(line, top, 1);
+ e_d_say_after_output(line, top, 1);
  e_status_say(top, line);
 }
 
@@ -4596,9 +4549,9 @@ static int e_d_session_opened(void)
 static void e_d_say_session_end(const char *died, FENSTER *f)
 {
  if (died[0])
-  e_d_p_message((char *)died, f, 1);
+  e_d_say_after_output((char *)died, f, 1);
  else
-  e_d_p_message(e_d_msg[ERR_ENDDEBUG], f, 1);
+  e_d_say_after_output(e_d_msg[ERR_ENDDEBUG], f, 1);
 }
 
 /* How the owner of the screen names the end's show in its trace and on the
@@ -14179,6 +14132,7 @@ static int e_d_start_watch_fd(int fd, wpe_fd_callback cb)
 static void e_d_start_watch(FENSTER *f)
 {
  e_d_start_begin(f, 0);
+ wpe_progrow_end();
  e_d_async_reset();
  e_d_start_show();
  e_d_start.out_fd = wfildes[0];
@@ -16156,7 +16110,7 @@ static void e_d_jdb_end_session(FENSTER *f)
  if (e_d_jdb_vm_await_end())
   return;
  e_d_jdb_exit_line(line, sizeof line);
- e_d_p_message(line, f, 0);
+ e_d_say_after_output(line, f, 0);
  e_d_quit(f);
 }
 
@@ -30416,7 +30370,7 @@ static int e_d_gm_stop_ended(FENSTER *f)
   return(1);
  }
  snprintf(msg, sizeof msg, E_D_EXIT_CODE_FMT, (long)e_d_session.exit_code);
- e_d_p_message(msg, f, 0);
+ e_d_say_after_output(msg, f, 0);
  e_d_quit(f);
  return(1);
 }

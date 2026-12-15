@@ -21,7 +21,8 @@
 # last header seen at column 0), never at a line number.
 #
 #  P3 One door to the owner.  wpe_progrow_aside, _back and _cleared are named
-#     by we_waitline.c only; wpe_progrow_write by e_d_output_show and
+#     by we_waitline.c only; wpe_progrow_write by e_d_pty_read_to_messages
+#     (until the debugger's one door replaces it), e_d_output_show and
 #     e_run_drain_pty only; wpe_progrow_end by e_d_quit_state,
 #     e_d_start_watch, e_d_say_after_output, e_run_with_pty and
 #     e_run_drain_pty only.
@@ -32,17 +33,23 @@
 #     replaces (GONE below) are named by no more sources than the ceiling in
 #     tests/program-row.allow says; each pass that removes one lowers it, and
 #     a name that is back above its ceiling fails.
+#  P7 A run begin forgets nothing of the program's.  e_d_run_begin and
+#     e_d_async_reset name no wpe_progrow_ function: a continue or a step is
+#     not the end of the program's line.
+#  P8 Every debugger has its row.  Each DEB_ constant of the debugger-type
+#     enum in we_debug.c has a line in tests/program-row.backends, the name of
+#     a row that exists under tests/ or "none: <reason>".  A new backend fails
+#     the build until it has a row or a reason.
 #  P9 An allow line is alive.  Its ceiling is what the sources hold now, to the
 #     count, so a line that is too high, or whose name is gone, fails until it
 #     is lowered or deleted.
 #
 # Not here yet, and in the pass that makes them true: P1 one reader of the
 # program's terminal, P2 one door to the capture and P4 program text is not
-# said as a line (they need the door of we_debug.c); P7 a run begin forgets
-# nothing of the program's and P8 every debugger has its row (they need the
-# callers moved).
+# said as a line (they need the door of we_debug.c).
 #
 # The allow file, tests/program-row.allow, has lines  name|count|reason.
+# The backends file, tests/program-row.backends, has lines  DEB_NAME|row.
 #
 # Limit, said plainly: a backend that receives program text and neither
 # captures it nor shows it through the owner is not seen by a scan; the rows
@@ -70,11 +77,17 @@ done
 OWNER=we_progrow.c
 HOOKS='wpe_progrow_aside wpe_progrow_back wpe_progrow_cleared'
 HOOK_FILE=we_waitline.c
-WRITERS='e_d_output_show e_run_drain_pty'
+WRITERS='e_d_pty_read_to_messages e_d_output_show e_run_drain_pty'
 ENDERS='e_d_quit_state e_d_start_watch e_d_say_after_output e_run_with_pty e_run_drain_pty'
 STATE=g_progrow
+# P7: the functions that must name no function of the owner, and the names of
+# the owner's functions they must not name.
+KEEPERS='e_d_run_begin e_d_async_reset'
+OWNER_CALLS='wpe_progrow_write wpe_progrow_end wpe_progrow_cursor wpe_progrow_aside wpe_progrow_back wpe_progrow_cleared'
+BACKENDS_FILE=$HERE/program-row.backends
+BACKENDS_SRC=we_debug.c
 GONE='pty_owns_last_line pty_line_buf pty_line_len e_d_pty_flush_line e_d_pty_flush_to_messages e_d_pty_ensure_own_line e_d_pty_append_to_messages e_d_messages_append_char e_d_messages_insert_char e_d_messages_erase_char e_d_a68g_show_in_messages g_dap_shown e_run_pty_apply_byte'
-WATCH="$HOOKS wpe_progrow_write wpe_progrow_end $STATE $GONE"
+WATCH="$OWNER_CALLS $STATE $GONE"
 
 . "$(dirname "$0")/workdir.sh"
 work_dir program-row $BAD
@@ -160,7 +173,8 @@ aggregate() {
     [ -n "$agg_facts" ] && cat "$agg_facts"
   } | awk -F'\t' -v allowed="$agg_allow" -v owner="$OWNER" -v hooks="$HOOKS" \
         -v hook_file="$HOOK_FILE" -v writers="$WRITERS" -v enders="$ENDERS" \
-        -v state="$STATE" -v gone="$GONE" '
+        -v state="$STATE" -v gone="$GONE" -v keepers="$KEEPERS" \
+        -v owner_calls="$OWNER_CALLS" '
     function add(rule, text) { out[rule, ++count[rule]] = text }
     function in_list(list, word,   n, i, parts) {
       n = split(list, parts, " ")
@@ -183,6 +197,8 @@ aggregate() {
         add("P3", "P3: " file ":" fn " calls wpe_progrow_write; only " writers " may")
       if (name == "wpe_progrow_end" && file != owner && file != "we_progrow.h" && !in_list(enders, fn))
         add("P3", "P3: " file ":" fn " calls wpe_progrow_end; only " enders " may")
+      if (in_list(keepers, fn) && in_list(owner_calls, name))
+        add("P7", "P7: " file ":" fn " calls " name "; a run begin forgets nothing of the program'"'"'s line")
       if (name == state && file != owner)
         add("P5", "P5: " file ":" fn " names " state ", the owner'"'"'s own state")
       next
@@ -201,7 +217,7 @@ aggregate() {
       for (k = 1; k <= nallow; k++)
         if (!in_list(gone, allow_name[k]))
           add("P9", "P9: stale allow line, " allow_name[k] " is not a name of the gone list")
-      nrules = split("P3 P5 P6 P9", ord, " ")
+      nrules = split("P3 P5 P6 P7 P9", ord, " ")
       for (r = 1; r <= nrules; r++)
         for (k = 1; k <= count[ord[r]]; k++) print out[ord[r], k]
     }' >> "$agg_out"
@@ -226,6 +242,43 @@ check_object() {
   [ -n "$co_obj" ] || return 0
   command -v nm >/dev/null 2>&1 || return 0
   nm "$co_obj" 2>/dev/null | awk '$2 ~ /^[BCDGRSV]$/ { print "P5: " $3 " is a global data symbol of the owner" }' >> "$WORK/problems"
+}
+
+# check_backends SOURCE BACKENDS OUT - rule P8: every DEB_ constant of the
+# debugger-type enum in SOURCE has a line in BACKENDS naming a row that exists
+# under tests/ or giving a reason ("none: ..."), and no line is left for a
+# constant that is gone.  Offences, and "blind:" when no constant is found, go
+# to OUT.
+check_backends() {
+  cb_names=$(awk '/^ DEB_[A-Z0-9_]+[ \t]*=[ \t]*E_DS_/ { print $1 }' "$1" 2>/dev/null)
+  : > "$3"
+  if [ -z "$cb_names" ]; then
+    echo "blind: no DEB_ constant found in $1 (rule P8)" >> "$3"
+    return
+  fi
+  if [ ! -f "$2" ]; then
+    echo "P8: no backends file at $2" >> "$3"
+    return
+  fi
+  for cb_n in $cb_names; do
+    cb_line=$(grep "^$cb_n|" "$2" | head -n 1)
+    if [ -z "$cb_line" ]; then
+      echo "P8: $cb_n has no line in $2" >> "$3"
+      continue
+    fi
+    cb_what=$(echo "$cb_line" | cut -d'|' -f2-)
+    case $cb_what in
+      "none: "?*) ;;
+      *)
+        if ! find "$SRCDIR/tests" -name '*.py' -exec grep -lE "^def $cb_what\\(" {} + 2>/dev/null | grep -q .; then
+          echo "P8: $cb_n names the row $cb_what, which no file under tests/ defines" >> "$3"
+        fi ;;
+    esac
+  done
+  grep -v '^#' "$2" | awk -F'|' 'NF >= 2 && $1 != "" { print $1 }' | while read -r cb_old; do
+    echo "$cb_names" | grep -qx "$cb_old" ||
+      echo "P8: $2 has a line for $cb_old, which is not a backend of $1" >> "$3"
+  done
 }
 
 # plant_text FILE TEXT - FILE copied to the work folder with TEXT appended.
@@ -284,8 +337,9 @@ if [ ! -f "$SRCDIR/$OWNER" ]; then
 else
   scan_tree "$SRCDIR" "$WORK/facts"
   aggregate "$WORK/facts" "" "" "$WORK/allow.tsv" "$WORK/real.out"
+  check_backends "$SRCDIR/$BACKENDS_SRC" "$BACKENDS_FILE" "$WORK/backends.out"
   if [ "$SELFTEST" = 0 ]; then
-    cat "$WORK/real.out" >> "$WORK/problems"
+    cat "$WORK/real.out" "$WORK/backends.out" >> "$WORK/problems"
     check_object
   fi
   canary P3 we_debug.c 'static void planted_aside(BUFFER *b)\n{\n wpe_progrow_aside(b);\n}'
@@ -298,6 +352,34 @@ else
   canary P5 we_debug.c 'static void planted_state(void)\n{\n g_progrow.len = 0;\n}'
   canary P6 we_debug.c 'static void planted_gone(void)\n{\n pty_line_buf[0] = 0;\n}'
   canary P6 we_prog.c 'static int pty_owns_last_line;'
+  canary P7 we_debug.c 'static void e_d_run_begin(void)\n{\n wpe_progrow_end();\n}'
+  canary P7 we_debug.c 'static void e_d_async_reset(void)\n{\n wpe_progrow_cursor(0, 0, 0);\n}'
+  # P8: a backend without a line, a line naming no row, a line for no backend.
+  grep -v '^DEB_PDB|' "$BACKENDS_FILE" > "$WORK/backends.nopdb"
+  check_backends "$SRCDIR/$BACKENDS_SRC" "$WORK/backends.nopdb" "$WORK/p8.a"
+  grep -q '^P8: DEB_PDB has no line' "$WORK/p8.a" ||
+    problem "canary P8: a backend without a line was not named"
+  { cat "$BACKENDS_FILE"; echo 'DEB_GDB|test_no_such_row_anywhere'; } > "$WORK/backends.norow"
+  grep -v '^DEB_GDB|test_gdb' "$WORK/backends.norow" > "$WORK/backends.norow2"
+  check_backends "$SRCDIR/$BACKENDS_SRC" "$WORK/backends.norow2" "$WORK/p8.b"
+  grep -q '^P8: DEB_GDB names the row' "$WORK/p8.b" ||
+    problem "canary P8: a line naming no row was not named"
+  { cat "$BACKENDS_FILE"; echo 'DEB_NOPE|none: planted'; } > "$WORK/backends.stale"
+  check_backends "$SRCDIR/$BACKENDS_SRC" "$WORK/backends.stale" "$WORK/p8.c"
+  grep -q '^P8: .*DEB_NOPE' "$WORK/p8.c" ||
+    problem "canary P8: a line for no backend was not named"
+  plant_text "$BACKENDS_SRC" ' DEB_PLANTED = E_DS_PLANTED,'
+  check_backends "$WORK/plant/$BACKENDS_SRC" "$BACKENDS_FILE" "$WORK/p8.d"
+  grep -q '^P8: DEB_PLANTED has no line' "$WORK/p8.d" ||
+    problem "canary P8: a new backend without a row was not named"
+  printf 'int unrelated;\n' > "$WORK/plant/blind.c"
+  check_backends "$WORK/plant/blind.c" "$BACKENDS_FILE" "$WORK/p8.e"
+  grep -q '^blind:' "$WORK/p8.e" ||
+    problem "canary P8: a source without a backend was not called blind"
+  if [ "$SELFTEST" = 1 ] && [ -s "$WORK/backends.out" ]; then
+    problem "the clean copy has a backend without a row:"
+    cat "$WORK/backends.out" >> "$WORK/problems"
+  fi
   # A ceiling above what the sources hold is named, so it falls.
   cp "$WORK/allow.tsv" "$WORK/allow.high"
   printf 'e_d_pty_flush_line\t99\n' >> "$WORK/allow.high"
@@ -326,5 +408,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-program-row: ok (4 rules, 12 canaries)"
+echo "check-program-row: ok (6 rules, every one with canaries)"
 exit 0

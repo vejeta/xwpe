@@ -8,16 +8,10 @@
 # may only fall: each pass that moves a writer onto the owner lowers it, and
 # a name that is back above its ceiling fails the check.  A ceiling above
 # what the sources hold fails too, so no slack is left behind.
-pty_owns_last_line|6|the flag the owner replaces, until the loop reader moves
 pty_line_buf|8|the stop's second assembler, until the flush goes
 pty_line_len|10|the stop's second assembler, until the flush goes
 e_d_pty_flush_line|3|the stop's second assembler, until the flush goes
 e_d_pty_flush_to_messages|3|the stop's second assembler, until the flush goes
-e_d_pty_ensure_own_line|2|the loop reader's row claim, until it moves
-e_d_pty_append_to_messages|2|the loop reader's bracket, until it moves
-e_d_messages_append_char|3|a byte step, until the owner's step takes over
-e_d_messages_insert_char|2|a byte step, until the owner's step takes over
-e_d_messages_erase_char|2|a byte step, until the owner's step takes over
 e_d_a68g_show_in_messages|2|a68g's piece writer, until it moves onto the door
 g_dap_shown|7|DAP's shown index, until it becomes the door's
 e_run_pty_apply_byte|2|the Run path's byte step, until it moves onto the owner

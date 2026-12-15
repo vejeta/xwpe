@@ -1,0 +1,14 @@
+# program-row.backends -- the row that drives each debugger's program text
+# into Messages, so that a new debugger backend cannot be added without one.
+#
+# DEB_NAME|name of a row defined under tests/   or   DEB_NAME|none: reason
+#
+# Checked by tests/check-program-row.sh (rule P8).
+DEB_GDB|test_gdb_program_line_started_before_a_stop_ends_on_its_own_row
+DEB_SDB|none: no sdb exists on a test host, so no row can run it
+DEB_DBX|none: no dbx exists on a test host, so no row can run it
+DEB_XDB|none: no xdb exists on a test host, so no row can run it
+DEB_JDB|test_jdb_text_typed_while_the_program_runs_reaches_it
+DEB_PDB|none: pdb's program text is kept for the User Screen only and never reaches Messages
+DEB_A68G|test_a68g_run_to_completion_captures_output
+DEB_DAP|test_go_dap_program_output_in_messages
