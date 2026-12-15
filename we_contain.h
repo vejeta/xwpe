@@ -391,6 +391,11 @@ const char *wpe_contain_notice_once(char *buf, size_t n, int engine);
    tool profile is not held. */
 const char *wpe_contain_flash_line(char *buf, size_t n, int web);
 void wpe_contain_notice_reset(void);      /* the tests: say it again */
+/* The note for the profile @p of a hosted program (the claude CLI, the hosted engine, AIHostCommand) that
+   starts with no sandbox because this system cannot give one: it runs as it would in a terminal, and on
+   Linux the note names what to install.  Said once per session: 0 afterwards, for a profile that is held,
+   and when the user's own file says Off. */
+int wpe_contain_hosted_note_once(const WpeContainProfile *p, char *buf, size_t n);
 /* Do the mount options of an overlay of these folders fit in one page?  Bubblewrap before
    0.12 passes them in one page (the editor then shows a git folder read-only past it);
    0.13 has no such limit.  1 when they fit, else 0. */
@@ -561,6 +566,9 @@ const char *const *wpe_contain_test_mask_home(void);
 const char *const *wpe_contain_test_mask_config(void);
 /* The probe line of a system the caller gives, and @os, its name from uname (for "none (<os>)"). */
 void wpe_contain_probe_text(const WpeContainSystem *sys, const char *os, char *buf, size_t n);
+/* The text of the hosted-program note for what @sys measured on the system called @os (uname's name).
+   Return: 1 when this system cannot sandbox a hosted program, with the note in @buf. */
+int wpe_contain_hosted_note_text(const WpeContainSystem *sys, const char *os, char *buf, size_t n);
 void wpe_contain_system_forget(void);     /* the tests: probe again */
 
 /* The folders the assistant is working in and the read-only ones the user

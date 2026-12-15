@@ -1248,7 +1248,11 @@ project that leads out counts as outside) and judges where a path really lands:
   settings and history are not there to read or send. Where it cannot be
   contained it runs as it would in a terminal and the status line says
   UNCONTAINED; nothing is refused for a missing tool, and then the empty home,
-  the hidden credential places and the names below do not apply.
+  the hidden credential places and the names below do not apply. The pane
+  says so once per session, and on Linux says to install bubblewrap and passt
+  to sandbox it. `AIContain: off` in your own config file lets a hosted
+  program go; `XWPE_AI_CONTAIN=off` in the environment does not, it only
+  switches off the assistant's own commands.
   The programs under your home that its `PATH` names, and the toolchain folders
   (`~/.cargo`, `~/.rustup`, `~/.sdkman`, `~/.nvm`, `~/.local/bin`,
   `~/.local/share/pipx`, `~/.pyenv`, `~/go`), are shown read-only, so its

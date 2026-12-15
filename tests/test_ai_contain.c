@@ -3410,6 +3410,74 @@ static void test_a_path_folder_of_thousands_of_links_is_judged_once_for_each_fol
 	hv_restore(root);
 }
 
+/* @scenario SC-ai-contain-note-text */
+static void test_the_note_for_a_hosted_program_names_what_to_install_on_linux_only(void)
+{
+	WpeContainSystem s;
+	char line[512];
+
+	memset(&s, 0, sizeof s);
+	chk("a system with nothing has a note", wpe_contain_hosted_note_text(&s, "Linux", line, sizeof line), 1);
+	chk_true("Linux with neither tool names both packages",
+	         strstr(line, "install bubblewrap and passt to sandbox it") != NULL);
+	chk_true("and says it runs as in a terminal", strstr(line, "as it would in a terminal") != NULL);
+	s.namespaces = 1;
+	snprintf(s.bwrap, sizeof s.bwrap, "/usr/bin/bwrap");
+	wpe_contain_hosted_note_text(&s, "Linux", line, sizeof line);
+	chk_true("with bubblewrap working and no passt, only passt is named",
+	         strstr(line, "install passt to sandbox it") != NULL && strstr(line, "bubblewrap") == NULL);
+	s.namespaces = 0;
+	wpe_contain_hosted_note_text(&s, "Linux", line, sizeof line);
+	chk_true("a bubblewrap the system refuses is not a package to install", strstr(line, "install") == NULL);
+	memset(&s, 0, sizeof s);
+	chk("FreeBSD has a note", wpe_contain_hosted_note_text(&s, "FreeBSD", line, sizeof line), 1);
+	chk_true("and no install hint, since there is nothing to install", strstr(line, "install") == NULL);
+	s.namespaces = 1;
+	s.pasta = 1;
+	chk("a system that holds it has no note", wpe_contain_hosted_note_text(&s, "Linux", line, sizeof line), 0);
+}
+
+/* @scenario SC-ai-contain-note-once-unit */
+static void test_the_note_is_said_once_per_session_and_not_for_a_program_that_is_held_or_let_go(void)
+{
+	char line[512];
+
+	setenv(WPE_CONTAIN_ENV_FORCE, "no-bwrap", 1);
+	unsetenv(WPE_CONTAIN_ENV_MODE);
+	wpe_contain_mode_set(WPE_CONTAIN_MODE_STANDARD);
+	wpe_contain_notice_reset();
+	chk("the first start says it", wpe_contain_hosted_note_once(&wpe_contain_host_command, line, sizeof line), 1);
+	chk("the next start does not", wpe_contain_hosted_note_once(&wpe_contain_host_command, line, sizeof line), 0);
+	chk("not even for another hosted profile", wpe_contain_hosted_note_once(&wpe_contain_cli_text, line, sizeof line), 0);
+	wpe_contain_notice_reset();
+	chk("the assistant's own commands are not a hosted program",
+	    wpe_contain_hosted_note_once(&wpe_contain_tool, line, sizeof line), 0);
+	wpe_contain_mode_set(WPE_CONTAIN_MODE_OFF);
+	chk("Off in the user's own file is a choice, said nowhere",
+	    wpe_contain_hosted_note_once(&wpe_contain_host_command, line, sizeof line), 0);
+	wpe_contain_mode_set(WPE_CONTAIN_MODE_STANDARD);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_contain_notice_reset();
+}
+
+/* @scenario SC-ai-contain-env-off-unit */
+static void test_off_in_the_environment_holds_a_hosted_program_and_off_in_the_file_lets_it_go(void)
+{
+	WpeContainReport tool, host;
+
+	setenv(WPE_CONTAIN_ENV_MODE, "off", 1);
+	wpe_contain_mode_set(WPE_CONTAIN_MODE_STANDARD);
+	wpe_contain_report(&wpe_contain_tool, &tool);
+	wpe_contain_report(&wpe_contain_host_command, &host);
+	chk_true("Off in the environment lets the assistant's own commands go", strcmp(tool.privs, "none") == 0);
+	chk_true("but not a hosted program", strcmp(host.privs, "nonewprivs") == 0);
+	unsetenv(WPE_CONTAIN_ENV_MODE);
+	wpe_contain_mode_set(WPE_CONTAIN_MODE_OFF);
+	wpe_contain_report(&wpe_contain_host_command, &host);
+	chk_true("Off in the user's own file lets the hosted program go", strcmp(host.privs, "none") == 0);
+	wpe_contain_mode_set(WPE_CONTAIN_MODE_STANDARD);
+}
+
 /** user_only_read_source - The text of @file in the source folder, or NULL. */
 static char *user_only_read_source(const char *file)
 {
@@ -6455,6 +6523,9 @@ int main(int argc, char **argv)
 	test_a_link_is_laid_once_however_often_it_is_asked();
 	test_the_vector_of_every_kind_of_name_has_the_one_owner_shape();
 	test_a_path_folder_of_thousands_of_links_is_judged_once_for_each_folder_it_leads_into();
+	test_the_note_for_a_hosted_program_names_what_to_install_on_linux_only();
+	test_the_note_is_said_once_per_session_and_not_for_a_program_that_is_held_or_let_go();
+	test_off_in_the_environment_holds_a_hosted_program_and_off_in_the_file_lets_it_go();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

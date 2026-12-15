@@ -353,6 +353,23 @@ int wpe_contain_mode(void)
  return contain_mode;
 }
 
+/**
+ * contain_mode_of - The mode in force for one profile.
+ * @p: the profile.
+ *
+ * XWPE_AI_CONTAIN=off shuts the assistant's own commands off for one session, but it never unholds a
+ * hosted program (a profile with the host view): that one is let go only by Off in the user's own config
+ * file, so a variable left in an environment cannot take away the empty home of a program that holds a login.
+ */
+static int contain_mode_of(const WpeContainProfile *p)
+{
+ int mode = wpe_contain_mode();
+
+ if (p && p->view == WPE_CONTAIN_VIEW_HOST && mode == WPE_CONTAIN_MODE_OFF)
+  return contain_mode;
+ return mode;
+}
+
 /** wpe_contain_mode_file - The mode the config file chose, for saving it back. */
 int wpe_contain_mode_file(void)
 {
@@ -2258,9 +2275,16 @@ static const char *const contain_wrapper_dirs[] = { "/usr/bin", "/bin", "/usr/sb
 #define CONTAIN_SYSCTL_ROOM 16
 
 /* The package a missing wrapper is named by. */
+#if defined(__linux__)
 #define CONTAIN_WHY_NO_BWRAP "bubblewrap is not installed (install bubblewrap)"
 #define CONTAIN_WHY_NO_PASTA "pasta is not installed (install passt): the network can only be off"
 #define CONTAIN_WHY_NO_IP    "ip is not installed (install iproute2): the network can only be off"
+#else
+/* Only Linux has these tools: on another system there is nothing to install, and the line says so. */
+#define CONTAIN_WHY_NO_BWRAP "this system has no bubblewrap sandbox"
+#define CONTAIN_WHY_NO_PASTA "this system has no passt: the network can only be off"
+#define CONTAIN_WHY_NO_IP    "this system has no ip tool: the network can only be off"
+#endif
 #define CONTAIN_WHY_FORCED   "forced off by XWPE_AI_CONTAIN_FORCE"
 #define CONTAIN_WHY_NO_BWRAP_FORCED "no namespaces (forced by XWPE_AI_CONTAIN_FORCE): the helper's own restrictions alone"
 #define CONTAIN_FORCE_WORD_MAX 32
@@ -2686,6 +2710,8 @@ void wpe_contain_system(WpeContainSystem *s)
  if (contain_force_is(WPE_CONTAIN_FORCE_NO_BWRAP)) {
   s->namespaces = 0;
   s->pasta = 0;
+  s->bwrap[0] = '\0';                 /* a system with no bubblewrap has none to find, and passt is never looked for */
+  s->pasta_path[0] = '\0';
   WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_NO_BWRAP_FORCED);
  }
  s->lock_abi_cap = contain_force_abi();
@@ -6396,7 +6422,7 @@ static int contain_pasta_ready(const WpeContainProfile *p, const WpeContainSyste
  */
 static int contain_in_namespaces(const WpeContainProfile *p, const WpeContainSystem *sys)
 {
- if (p->view == WPE_CONTAIN_VIEW_NONE || wpe_contain_mode() == WPE_CONTAIN_MODE_OFF || !sys->namespaces)
+ if (p->view == WPE_CONTAIN_VIEW_NONE || contain_mode_of(p) == WPE_CONTAIN_MODE_OFF || !sys->namespaces)
   return 0;
  if (p->view == WPE_CONTAIN_VIEW_HOST)
   return contain_pasta_ready(p, sys);   /* an engine whose network cannot be made (no pasta) runs as it did, and the report says so: with none it would have no network at all */
@@ -6790,7 +6816,7 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
  r->seccomp = "none";
  r->privs = "none";
 #if WPE_HAS_NO_NEW_PRIVS
- if (wpe_contain_mode() != WPE_CONTAIN_MODE_OFF)
+ if (contain_mode_of(p) != WPE_CONTAIN_MODE_OFF)
   r->privs = "nonewprivs";
 #endif
  r->credentials = (p->engine == WPE_CONTAIN_ENGINE_NONE) ? "reachable(files)" : "inside(env)";
@@ -6803,7 +6829,7 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
   contain_report_lock(&sys, 0, r);
  } else if (contain_in_landlock(p, &sys))
   contain_report_landlock(&sys, r);
- else if (p->view != WPE_CONTAIN_VIEW_NONE && wpe_contain_mode() != WPE_CONTAIN_MODE_OFF)
+ else if (p->view != WPE_CONTAIN_VIEW_NONE && contain_mode_of(p) != WPE_CONTAIN_MODE_OFF)
   WPE_FMT_SHOWN(r->why, "%s", sys.why);
  if (forced && *forced)
   WPE_FMT_SHOWN(r->forced, "%s", forced);
@@ -7205,10 +7231,72 @@ const char *wpe_contain_flash_line(char *buf, size_t n, int web)
  return buf;
 }
 
+/* The note for a hosted program that no sandbox holds here (see wpe_contain_hosted_note_text). */
+#define CONTAIN_HOSTED_NOTE \
+ "[AI] the hosted program is NOT sandboxed here: it runs as it would in a terminal, with your files and your network"
+#define CONTAIN_HOSTED_INSTALL "%s; install %s to sandbox it"
+#define CONTAIN_HOSTED_BOTH    "bubblewrap and passt"
+#define CONTAIN_HOSTED_BWRAP   "bubblewrap"
+#define CONTAIN_HOSTED_PASTA   "passt"
+
+static int contain_hosted_said;       /* the note was said in this session */
+
+/**
+ * contain_hosted_missing - Which package would give a hosted program a sandbox on this system.
+ * @sys: what the probe measured.
+ * Return: the words that name it, or NULL when nothing the user can install would help (the system
+ * refused a user namespace, say).  bubblewrap is the first need; passt is asked after it works.
+ */
+static const char *contain_hosted_missing(const WpeContainSystem *sys)
+{
+ int no_bwrap = !sys->namespaces && !sys->bwrap[0];
+ int no_pasta = sys->namespaces && !sys->pasta && !sys->pasta_path[0];
+
+ if (no_bwrap)
+  return CONTAIN_HOSTED_BOTH;           /* passt is only looked for once bubblewrap works: both are wanted */
+ if (no_pasta)
+  return CONTAIN_HOSTED_PASTA;
+ return NULL;
+}
+
+/** wpe_contain_hosted_note_text - See we_contain.h. */
+int wpe_contain_hosted_note_text(const WpeContainSystem *sys, const char *os, char *buf, size_t n)
+{
+ const char *missing;
+
+ if (sys->namespaces && sys->pasta)
+  return 0;
+ missing = (os && strcmp(os, CONTAIN_PROBE_OS_LINUX) == 0) ? contain_hosted_missing(sys) : NULL;
+ if (missing)
+  wpe_fmt_shown(buf, n, CONTAIN_HOSTED_INSTALL, CONTAIN_HOSTED_NOTE, missing);
+ else
+  wpe_fmt_shown(buf, n, "%s", CONTAIN_HOSTED_NOTE);
+ return 1;
+}
+
+/** wpe_contain_hosted_note_once - See we_contain.h. */
+int wpe_contain_hosted_note_once(const WpeContainProfile *p, char *buf, size_t n)
+{
+ WpeContainSystem sys;
+ struct utsname un;
+
+ if (contain_hosted_said || !p || p->view != WPE_CONTAIN_VIEW_HOST || p->engine == WPE_CONTAIN_ENGINE_NONE ||
+     contain_mode_of(p) == WPE_CONTAIN_MODE_OFF)
+  return 0;
+ wpe_contain_system(&sys);
+ if (uname(&un) != 0)
+  un.sysname[0] = '\0';
+ if (!wpe_contain_hosted_note_text(&sys, un.sysname, buf, n))
+  return 0;
+ contain_hosted_said = 1;
+ return 1;
+}
+
 /** wpe_contain_notice_reset - Let the notice be said again (the tests). */
 void wpe_contain_notice_reset(void)
 {
  contain_notice_said = 0;
+ contain_hosted_said = 0;
 }
 
 /* ---- the plan, and the one way to start ------------------------------------ */
@@ -7289,13 +7377,14 @@ static unsigned long long contain_fsize_clamped(unsigned long long wanted);
 
 /**
  * contain_plan_limits - Set the limits the mode allows.
- * @plan: the plan being made.
+ * @plan: the plan being made; @p: the profile (a hosted program keeps its limits when only the
+ * environment says Off).
  *
  * Off is the environment alone.
  */
-static void contain_plan_limits(WpeContainPlan *plan)
+static void contain_plan_limits(WpeContainPlan *plan, const WpeContainProfile *p)
 {
- if (wpe_contain_mode() == WPE_CONTAIN_MODE_OFF)
+ if (contain_mode_of(p) == WPE_CONTAIN_MODE_OFF)
   return;
  plan->child.core_zero = 1;
  plan->child.no_new_privs = 1;
@@ -8013,7 +8102,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  plan->child.name = p->name;
  plan->child.prog = plan->prog;
  plan->child.envp = plan->vec;
- contain_plan_limits(plan);
+ contain_plan_limits(plan, p);
  if (in_sandbox && contain_net_in_force(p, &sys) == WPE_CONTAIN_NET_ENDPOINT)
   egress = contain_plan_endpoint(plan, p);
  if (egress == CONTAIN_EGRESS_MEMORY) {

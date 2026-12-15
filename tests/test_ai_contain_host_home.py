@@ -111,7 +111,7 @@ class Run:
     """One task for the stand-in hosted command, and what came of it."""
 
     def __init__(self, tmp_path, probes=None, command_args="", env_more=None, config=None,
-                 ws_files=None, wait_for_report=True, prefix="", home=None, ws=None, open_as=None, needles=()):
+                 ws_files=None, wait_for_report=True, prefix="", home=None, ws=None, open_as=None, needles=(), turns=1):
         self.tmp_path = tmp_path
         self.ws = Path(ws) if ws else tmp_path / "ws"
         self.home = Path(home) if home else tmp_path / "home"
@@ -145,6 +145,13 @@ class Run:
                 self.ran = wait_until(s, lambda: (self.ws / REPORT).exists(), NET_WAIT_S, what="the engine's report")
             else:
                 s._drain(3.0)
+            for _ in range(turns - 1):                  # a later start of the same session
+                s._drain(0.5)
+                (self.ws / REPORT).unlink(missing_ok=True)
+                s.key(ALT.AI); s.key("g"); s._drain(0.5)
+                s.key("and again"); s.key("\r", delay=1.0)
+                self.ran = wait_until(s, lambda: (self.ws / REPORT).exists(), NET_WAIT_S,
+                                      what="the engine's second report")
             s._drain(0.5)
             self.pane = "\n".join(pane_text_with_history(s, list(needles)))
         if (self.ws / REPORT).exists():

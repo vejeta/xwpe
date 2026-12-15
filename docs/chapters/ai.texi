@@ -1431,7 +1431,11 @@ keep your home, for their login): your login, settings and history are not there
 to read or send, and the home is not writable beyond the empty folder the command
 gets.  Where it cannot be contained it runs as it would in a terminal and the
 status line says UNCONTAINED; nothing is refused for a missing tool, and then the
-empty home, the hidden credential places and the names below do not apply.  The programs under your
+empty home, the hidden credential places and the names below do not apply.  The
+pane says so once per session, and on Linux says to install bubblewrap and passt
+to sandbox it.  @code{AIContain: off} in your own config file lets a hosted
+program go; @env{XWPE_AI_CONTAIN=off} in the environment does not, it only
+switches off the assistant's own commands.  The programs under your
 home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
 @file{~/.rustup}, @file{~/.sdkman}, @file{~/.nvm}, @file{~/.local/bin},
 @file{~/.local/share/pipx}, @file{~/.pyenv}, @file{~/go}), are shown read-only,

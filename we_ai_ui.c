@@ -3556,6 +3556,24 @@ static void ai_contain_egress_once(FENSTER *f)
 }
 
 /**
+ * ai_contain_hosted_once - Say once per session that a hosted program is not sandboxed here.
+ * @f: the window whose pane shows it.
+ *
+ * A hosted program (the claude CLI, the hosted engine, AIHostCommand) always starts: where this system
+ * cannot sandbox it, it runs as it would in a terminal.  The pane says so before its first turn, and on
+ * Linux names what to install; it is not said again at the next start.
+ */
+static void ai_contain_hosted_once(FENSTER *f)
+{
+ char line[AI_CONTAIN_NOTICE_MAX];
+
+ if (!wpe_contain_hosted_note_once(ai_egress_profile(), line, sizeof line))
+  return;
+ ai_pane(f, line, AI_ROLE_ERROR, 1);
+ wpe_ai_trace("agent containment hosted note said");
+}
+
+/**
  * ai_contain_notice_once - Tell the user, once per session, what the
  * assistant's commands can still reach.
  * @f: the window whose pane shows it.
@@ -3573,6 +3591,7 @@ static void ai_contain_notice_once(FENSTER *f)
  ai_contain_flash_once(f);
  ai_contain_dns_once(f);
  ai_contain_egress_once(f);
+ ai_contain_hosted_once(f);
  if (!wpe_contain_notice_once(line, sizeof line, ai_engine_in_use()))
   return;
  ai_pane(f, line, AI_ROLE_ERROR, 1);
