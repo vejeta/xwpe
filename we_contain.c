@@ -2275,16 +2275,11 @@ static const char *const contain_wrapper_dirs[] = { "/usr/bin", "/bin", "/usr/sb
 #define CONTAIN_SYSCTL_ROOM 16
 
 /* The package a missing wrapper is named by. */
-#if defined(__linux__)
-#define CONTAIN_WHY_NO_BWRAP "bubblewrap is not installed (install bubblewrap)"
-#define CONTAIN_WHY_NO_PASTA "pasta is not installed (install passt): the network can only be off"
-#define CONTAIN_WHY_NO_IP    "ip is not installed (install iproute2): the network can only be off"
-#else
-/* Only Linux has these tools: on another system there is nothing to install, and the line says so. */
-#define CONTAIN_WHY_NO_BWRAP "this system has no bubblewrap sandbox"
-#define CONTAIN_WHY_NO_PASTA "this system has no passt: the network can only be off"
-#define CONTAIN_WHY_NO_IP    "this system has no ip tool: the network can only be off"
-#endif
+/* They say what is missing and never what to install: only Linux can have these tools, and the lines that
+   name a package (the probe's hints, the note for a hosted program) are the ones that know the system. */
+#define CONTAIN_WHY_NO_BWRAP "bubblewrap was not found"
+#define CONTAIN_WHY_NO_PASTA "passt (pasta) was not found: the network can only be off"
+#define CONTAIN_WHY_NO_IP    "ip was not found: the network can only be off"
 #define CONTAIN_WHY_FORCED   "forced off by XWPE_AI_CONTAIN_FORCE"
 #define CONTAIN_WHY_NO_BWRAP_FORCED "no namespaces (forced by XWPE_AI_CONTAIN_FORCE): the helper's own restrictions alone"
 #define CONTAIN_FORCE_WORD_MAX 32
