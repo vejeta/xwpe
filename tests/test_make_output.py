@@ -1,4 +1,4 @@
-"""Run -> Execute Make (Alt-A) shows make's real STDOUT in Messages.
+"""Run -> Execute Make (Alt-K) shows make's real STDOUT in Messages.
 
 This is the macOS-found bug (latent on Linux): the old temp-file + wait-then-read
 capture lost make's block-buffered stdout, so Messages showed only the echoed
@@ -7,14 +7,14 @@ output appears.  A unique marker printed by the Makefile makes the assert exact.
 """
 from wpe_driver import WpeSession
 
-ALT_A = "\033a"   # Execute Make (programming mode)
+ALT_K = "\033k"   # Execute Make (programming mode)
 
 
 def test_execute_make_shows_stdout(tmp_path):
     (tmp_path / "Makefile").write_text("all:\n\t@echo MAKE_STDOUT_MARKER_OK\n")
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="t.c", wait=1.5) as w:
-        w.key(ALT_A, delay=3.0)        # Alt-A -> make runs, output drained live
+        w.key(ALT_K, delay=3.0)        # Alt-K -> make runs, output drained live
         screen = "\n".join(w.display())
     assert "MAKE_STDOUT_MARKER_OK" in screen, \
         "Execute Make should show make's stdout in Messages, got:\n" + screen
@@ -23,7 +23,7 @@ def test_execute_make_shows_stdout(tmp_path):
 def test_execute_make_runs_in_file_dir(tmp_path):
     """Make runs in the active file's directory, not wpe's launch CWD.
 
-    macOS repro: `cd xwpe-root; ./wpe docs/examples/c-lsp/main.cpp; Alt-A` used
+    macOS repro: `cd xwpe-root; ./wpe docs/examples/c-lsp/main.cpp; Alt-K` used
     to build xwpe's own Makefile (the inherited CWD) instead of the example's.
     We put a DECOY Makefile in the launch dir and the real one in the file's
     subdir; only the subdir's marker may appear.
@@ -35,7 +35,7 @@ def test_execute_make_runs_in_file_dir(tmp_path):
     # workdir (= launch CWD = HOME) is tmp_path; the file lives in sub/.
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="sub/t.c", wait=1.5) as w:
-        w.key(ALT_A, delay=3.0)
+        w.key(ALT_K, delay=3.0)
         screen = "\n".join(w.display())
     assert "RIGHT_DIR_MARKER" in screen, \
         "make should run in the file's dir (sub/), got:\n" + screen

@@ -1,6 +1,6 @@
 """AI chat -- the fixed input row at the bottom of the pane (Cursor/Copilot-style).
 
-Alt-G a opens the pane straight into a focused chat: the pane keeps a "> "
+Alt-A a opens the pane straight into a focused chat: the pane keeps a "> "
 input row pinned at the bottom and the reply streams in ABOVE it.  Questions
 and follow-ups are typed straight into the row (there is no prompt box for
 Ask) and the whole conversation accumulates in the transcript.  Esc leaves

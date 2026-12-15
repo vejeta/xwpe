@@ -1,9 +1,9 @@
 """An AI reply that lands while a dialog is open waits for the dialog to close.
 
-Alt-G e starts an edit that finishes from the fd-loop.  That loop is pumped
+Alt-A e starts an edit that finishes from the fd-loop.  That loop is pumped
 from inside the key read of every dialog, prompt, picker and the file manager,
 so a reply that arrived while one of those was open used to run its hunk
-review right there: the " Proposed change " box stacked over the Alt-G task
+review right there: the " Proposed change " box stacked over the Alt-A task
 prompt or the File-Manager, and the next letter the user typed into the
 dialog ("a" of "add a comment") was read as the review key and applied the
 whole edit unseen.
@@ -33,7 +33,7 @@ MOCK_DELAY_BASE_S = 3    # unscaled: _drain scales the wait that rides on it
 MOCK_DELAY_MS = int(MOCK_DELAY_BASE_S * 1000 * WAIT_SCALE)
 F3 = "\033OR"                 # File -> File-Manager
 BOX = "Proposed change"       # the hunk review box title
-PROMPT = "AI agent task"      # the Alt-G g task prompt title
+PROMPT = "AI agent task"      # the Alt-A g task prompt title
 FILE_MANAGER = "File-Manager"
 
 
@@ -84,7 +84,7 @@ def test_reply_behind_task_prompt_waits_for_it(tmp_path):
     with WpeSession(str(tmp_path), ORIG, env_extra=_env(trace), filename="t.c") as s:
         _start_edit(s, trace)
 
-        # Open the Alt-G task prompt before the reply lands, then outlive it.
+        # Open the Alt-A task prompt before the reply lands, then outlive it.
         s.key(ALT.AI, delay=0.3); s.key("g", delay=0.3)
         assert _on_screen(s, PROMPT), "the task prompt did not open:\n" + _screen(s)
         _outlive_the_reply(s)

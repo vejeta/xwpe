@@ -26,7 +26,7 @@ pytest.importorskip("pyte")
 import gui_owner                                    # noqa: E402
 from edit_model.oracle import EditSession           # noqa: E402
 
-EXECUTE_MAKE = "\033a"       # Alt-A: run make in the file's folder
+EXECUTE_MAKE = "\033k"       # Alt-K: run make in the file's folder
 DOWN = "\033[B"              # the cursor down, as a terminal sends it
 SEED = b"one\ntwo\nthree\nfour\nfive\n"
 BUILD_ROWS = [b"NOTICE_ONE", b"NOTICE_TWO"]

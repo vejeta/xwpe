@@ -1,7 +1,7 @@
-"""The quick rows of the Alt-G dropdown (Permissions, Clear, Settings) and the bar entry.
+"""The quick rows of the Alt-A dropdown (Permissions, Clear, Settings) and the bar entry.
 
 Clear removes the workspace session file from disk, Permissions and Settings
-keep working while a turn streams, and the "Alt-G AI" entry sits in a fixed
+keep working while a turn streams, and the "Alt-A AI" entry sits in a fixed
 bottom-bar slot.  The mock backend answers every turn; XDG_STATE_HOME points
 into the test's directory so the session file can be seen.
 """
@@ -12,9 +12,9 @@ pytestmark = requires("enable-ai")
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
 ALT_C = "\033c"
-PLAIN_BAR_SLOT_COLUMN = 57          # "Alt-G AI" in the slot of "^L S.Again"
+PLAIN_BAR_SLOT_COLUMN = 57          # "Alt-A AI" in the slot of "^L S.Again"
 CUA_BAR_SLOT_COLUMN = 58            # ... and in the slot of "F3 S.Ag."
-BAR_ENTRY = "Alt-G AI"
+BAR_ENTRY = "Alt-A AI"
 
 
 def _env(tmp_path, **extra):
@@ -38,7 +38,7 @@ def _session_files(tmp_path):
 
 # @scenario SC-ai-menu-44
 def test_clear_removes_the_session_file_flashes_and_resets(tmp_path):
-    """After one answered turn the workspace session file exists; Alt-G n
+    """After one answered turn the workspace session file exists; Alt-A n
     removes it, flashes the confirmation and records the reset."""
     env = _env(tmp_path, XWPE_AI_MOCK_REPLY="FIRSTREPLY")
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=env) as s:
@@ -56,14 +56,14 @@ def test_clear_removes_the_session_file_flashes_and_resets(tmp_path):
         trace = _trace(tmp_path)
     assert answered, "the first turn was not answered"
     assert written, "no session file was written after the first turn"
-    assert not left, "the session file survived Alt-G n: %r" % left
+    assert not left, "the session file survived Alt-A n: %r" % left
     assert "cleared" in bar, "no confirmation flash on the bar: %r" % bar
     assert "session reset" in trace, "the in-memory session was not reset (trace):\n" + trace
 
 
 # @scenario SC-ai-menu-46
 def test_permissions_and_settings_work_while_a_turn_streams(tmp_path):
-    """Alt-G y changes the level and Alt-G s opens Options > AI over the
+    """Alt-A y changes the level and Alt-A s opens Options > AI over the
     running turn; the reply still arrives afterwards."""
     env = _env(tmp_path, XWPE_AI_MOCK_REPLY="LATE46", XWPE_AI_MOCK_DELAY_MS="5000")
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=env) as s:
@@ -83,7 +83,7 @@ def test_permissions_and_settings_work_while_a_turn_streams(tmp_path):
     assert "Permissions:" in flash, "no permission flash during the turn: %r" % flash
     assert level_set, "the level did not change during the turn (trace):\n" + _trace(tmp_path)
     assert "AI settings" in settings and "Backend" in settings, \
-        "Alt-G s did not open Options > AI during the turn:\n" + settings
+        "Alt-A s did not open Options > AI during the turn:\n" + settings
     assert arrived, "the turn did not continue after the dialog closed"
 
 
@@ -93,7 +93,7 @@ def _bar_entry_column(s):
 
 # @scenario SC-ai-menu-47
 def test_bar_entry_sits_in_the_slot_of_the_plain_and_the_cua_bar(tmp_path):
-    """"Alt-G AI" is at screen column 57 on the plain bar and, after Options >
+    """"Alt-A AI" is at screen column 57 on the plain bar and, after Options >
     Editor > CUA-Style, at column 58 on the CUA bar."""
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=_env(tmp_path)) as s:
         plain = _bar_entry_column(s)

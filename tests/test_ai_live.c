@@ -277,8 +277,8 @@ static void test_words(void)
  check(strstr(buf, "expected ~40s") != NULL, "and the usual time");
  check(strstr(buf, "ends at 600s (AIAnswerTimeout)") != NULL, "and when the editor itself would end it");
  check(strstr(buf, "Esc cancel") != NULL, "and the key");
- check(strstr(buf, "Alt-G") == NULL, "no key that is not bound yet");
- check(strstr(buf, "Alt-G L") == NULL, "retry is not offered");
+ check(strstr(buf, "Alt-A") == NULL, "no key that is not bound yet");
+ check(strstr(buf, "Alt-A L") == NULL, "retry is not offered");
  v.found.pct = 48;
  wpe_ai_live_notice_text(&v, buf, sizeof buf);
  check(strstr(buf, "48% GPU: slow") != NULL, "a model partly on the CPU is called slow");
@@ -302,7 +302,7 @@ static void test_words(void)
  v.is_process = 1;
  wpe_ai_live_notice_text(&v, buf, sizeof buf);
  check(strstr(buf, "the claude CLI is working (process alive) 12s") != NULL, "a command-line backend");
- check(strstr(buf, "stream stopped") == NULL && strstr(buf, "Alt-G L") == NULL,
+ check(strstr(buf, "stream stopped") == NULL && strstr(buf, "Alt-A L") == NULL,
        "no stream words and no retry for a child");
  v = view(WPE_AI_LIVE_PHASE_AWAITING);
  v.tokens = 31000;
@@ -332,24 +332,24 @@ static void test_the_keys_are_named_only_when_on_offer(void)
 {
  char buf[WPE_AI_LIVE_LINE_MAX];
  wpe_ai_live_view v = view(WPE_AI_LIVE_PHASE_AWAITING);
- v.keep_key = "Alt-G W";
+ v.keep_key = "Alt-A W";
  wpe_ai_live_notice_text(&v, buf, sizeof buf);
- check(strstr(buf, "Alt-G W keep waiting") != NULL, "Keep waiting is named as the table spells the key");
- check(strstr(buf, "Alt-G L") == NULL, "Retry is not named when it is not on offer");
- v.retry_key = "Alt-G L";
+ check(strstr(buf, "Alt-A W keep waiting") != NULL, "Keep waiting is named as the table spells the key");
+ check(strstr(buf, "Alt-A L") == NULL, "Retry is not named when it is not on offer");
+ v.retry_key = "Alt-A L";
  wpe_ai_live_notice_text(&v, buf, sizeof buf);
- check(strstr(buf, "Alt-G L retry with less context") != NULL, "Retry is named when it is on offer");
- check(strstr(buf, "Alt-G W keep waiting | Alt-G L retry with less context | Esc cancel") != NULL,
+ check(strstr(buf, "Alt-A L retry with less context") != NULL, "Retry is named when it is on offer");
+ check(strstr(buf, "Alt-A W keep waiting | Alt-A L retry with less context | Esc cancel") != NULL,
        "the keys come before Esc, in order");
  v.keep_key = "Ctrl-K";
  wpe_ai_live_notice_text(&v, buf, sizeof buf);
- check(strstr(buf, "Ctrl-K keep waiting") != NULL && strstr(buf, "Alt-G W") == NULL,
+ check(strstr(buf, "Ctrl-K keep waiting") != NULL && strstr(buf, "Alt-A W") == NULL,
        "a rebound key is named as bound");
  v = view(WPE_AI_LIVE_PHASE_PROCESS);
  v.is_process = 1;
- v.keep_key = "Alt-G W";
+ v.keep_key = "Alt-A W";
  wpe_ai_live_notice_text(&v, buf, sizeof buf);
- check(strstr(buf, "Alt-G W keep waiting") != NULL && strstr(buf, "Alt-G L") == NULL,
+ check(strstr(buf, "Alt-A W keep waiting") != NULL && strstr(buf, "Alt-A L") == NULL,
        "a command-line backend gets Keep waiting and no retry");
 }
 

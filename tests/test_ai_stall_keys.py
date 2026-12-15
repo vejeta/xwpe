@@ -1,7 +1,7 @@
-"""The choices of a long wait: Alt-G W, Alt-G L, AIStallPolicy and AIStallNotice.
+"""The choices of a long wait: Alt-A W, Alt-A L, AIStallPolicy and AIStallNotice.
 
 A notice tells the user that the model has been silent, and what the server says.  Its keys are two
-rows of the Alt-G menu that exist only while the notice stands: Keep waiting (W, always) and Retry with
+rows of the Alt-A menu that exist only while the notice stands: Keep waiting (W, always) and Retry with
 less context (L, only for an agent or multi-file run whose turn can be folded shorter).  W puts the
 notice away for one more notice time; L gives the held turn up and sends it again with the oldest step
 folded, bounded by three a run, never a step of the run and never a cancel.  AIStallPolicy chooses for a
@@ -189,7 +189,7 @@ def _held_agent(turns_before, hold_s, rest=None):
 
 # @scenario SC-ai-runtime-52
 def test_the_menu_offers_the_keys_of_a_notice_only_while_it_stands(tmp_path):
-    """Before the notice the Alt-G menu has neither row; while it stands, a held fifth turn offers
+    """Before the notice the Alt-A menu has neither row; while it stands, a held fifth turn offers
     both; the notice names both keys; an Edit's notice offers Keep waiting and not Retry."""
     _seed_big(tmp_path)
     srv = _Script(_held_agent(4, 14, [("DONE ok", 0)]))
@@ -202,8 +202,8 @@ def test_the_menu_offers_the_keys_of_a_notice_only_while_it_stands(tmp_path):
             s.key(ALT.AI, delay=0.6)
             before = _screen(s)
             s.key("\x1b", delay=0.5)
-            assert _wait_screen_has(s, "Alt-G W keep waiting"), _screen(s)
-            assert "Alt-G L retry with less context" in _flat(s), _flat(s)
+            assert _wait_screen_has(s, "Alt-A W keep waiting"), _screen(s)
+            assert "Alt-A L retry with less context" in _flat(s), _flat(s)
             s.key(ALT.AI, delay=0.6)
             during = _screen(s)
             s.key("\x1b", delay=0.5)
@@ -221,14 +221,14 @@ def test_an_edits_notice_offers_keep_waiting_and_no_retry(tmp_path):
         with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=_env(tmp_path, srv)) as s:
             s.key(ALT.AI); s.key("e", delay=0.8)
             s.key("rename it"); s.key("\r", delay=0.8)
-            assert _wait_screen_has(s, "Alt-G W keep waiting"), _screen(s)
+            assert _wait_screen_has(s, "Alt-A W keep waiting"), _screen(s)
             notice = _flat(s)
             s.key(ALT.AI, delay=0.6)
             menu = _screen(s)
             s.key("\x1b", delay=0.5)
     finally:
         srv.stop()
-    assert "Alt-G L" not in notice, notice
+    assert "Alt-A L" not in notice, notice
     assert "Keep waiting" in menu and "Retry with less context" not in menu, menu
 
 
@@ -303,7 +303,7 @@ def test_the_notice_key_in_the_options_file_is_read_strictly(tmp_path):
 
 # @scenario SC-ai-runtime-54
 def test_two_alt_g_l_typed_ahead_spend_one_retry(tmp_path):
-    """The notice is over once the turn is sent again: the second Alt-G L, already in the input, finds
+    """The notice is over once the turn is sent again: the second Alt-A L, already in the input, finds
     no notice and no row to act on."""
     _seed_big(tmp_path)
     srv = _Script(_held_agent(3, 12))
@@ -312,7 +312,7 @@ def test_two_alt_g_l_typed_ahead_spend_one_retry(tmp_path):
         env = _env(tmp_path, srv, XWPE_AI_AGENT_MAX_STEPS="5")
         with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
             _agent(s, "go")
-            assert _wait_screen_has(s, "Alt-G L retry with less context"), _screen(s)
+            assert _wait_screen_has(s, "Alt-A L retry with less context"), _screen(s)
             s.key(ALT.AI + "l" + ALT.AI + "l", delay=0.8)
             s.key("\x1b", delay=0.5)            # a letter the menu has no row for opens the menu: close it
             assert _wait_trace(s, tmp_path, "agent end reason=step-limit"), _trace(tmp_path)
@@ -324,14 +324,14 @@ def test_two_alt_g_l_typed_ahead_spend_one_retry(tmp_path):
 # @scenario SC-ai-runtime-54
 def test_a_fold_that_frees_nothing_withdraws_retry_from_the_next_notice(tmp_path):
     """Exchanges as small as the line a fold leaves in their place: the first retry shrinks nothing, so
-    the notice of the turn sent again does not offer Alt-G L again."""
+    the notice of the turn sent again does not offer Alt-A L again."""
     quick = [("TOOL glob %s" % name, 0) for name in "xyz"]
     srv = _Script(quick + [("TOOL glob w", gui_owner.scaled(14))], usage=False)
     srv.start()
     try:
         with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=_env(tmp_path, srv)) as s:
             _agent(s, "go")
-            assert _wait_screen_has(s, "Alt-G L retry with less context"), _screen(s)
+            assert _wait_screen_has(s, "Alt-A L retry with less context"), _screen(s)
             s.key(ALT.AI); s.key("l", delay=0.8)
             assert _wait_trace(s, tmp_path, "agent wait notice=1", count=2), _trace(tmp_path)
             flat = _flat(s)
@@ -339,7 +339,7 @@ def test_a_fold_that_frees_nothing_withdraws_retry_from_the_next_notice(tmp_path
         srv.stop()
     m = re.search(r"agent stall retry=1 est_before=(\d+) est_after=(\d+)", _trace(tmp_path))
     assert m and int(m.group(2)) >= int(m.group(1)), "the fold shrank the request, so the premise fails: %s" % _trace(tmp_path)
-    assert flat.count("Alt-G L retry with less context") == 1, "the second notice offered Alt-G L again:\n" + flat
+    assert flat.count("Alt-A L retry with less context") == 1, "the second notice offered Alt-A L again:\n" + flat
 
 
 # @scenario SC-ai-runtime-46
@@ -363,7 +363,7 @@ def test_a_warm_cached_turn_keeps_the_expected_time_right(tmp_path):
 
 # @scenario SC-ai-runtime-54
 def test_alt_g_l_sends_a_shorter_body_with_the_anchors_and_no_new_step(tmp_path):
-    """Turn 4 of an agent run is held; Alt-G L sends it again with the oldest step folded: fewer
+    """Turn 4 of an agent run is held; Alt-A L sends it again with the oldest step folded: fewer
     messages, the system message and the goal byte for byte, the trace and the pane line with both
     sizes, and the step limit still comes after the same number of tool calls."""
     _seed_big(tmp_path)
@@ -373,7 +373,7 @@ def test_alt_g_l_sends_a_shorter_body_with_the_anchors_and_no_new_step(tmp_path)
         env = _env(tmp_path, srv, XWPE_AI_AGENT_MAX_STEPS="5")
         with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
             _agent(s, "go")
-            assert _wait_screen_has(s, "Alt-G L retry with less context"), _screen(s)
+            assert _wait_screen_has(s, "Alt-A L retry with less context"), _screen(s)
             s.key(ALT.AI); s.key("l", delay=0.8)
             assert _wait_trace(s, tmp_path, "agent end reason=step-limit"), _trace(tmp_path)
             assert _wait_screen_has(s, "retrying with a shorter context ("), _screen(s)

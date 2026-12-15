@@ -19,7 +19,7 @@
 # The X11 GUI tests honour $XWPE_BIN (default ../xwpe).
 #
 # Whatever binary runs, its NAME must begin with "wpe": the editor turns its
-# programming layer (the Run, Debug and AI menus, Alt-G) on only when the name
+# programming layer (the Run, Debug and AI menus, Alt-A) on only when the name
 # it was started under does, so a build started as "we" or "we-asan" is a
 # plain text editor and every programming-mode scenario fails for a reason
 # that has nothing to do with the code under test.  The sanitizer build is

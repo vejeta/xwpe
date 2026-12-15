@@ -6,7 +6,7 @@ left a clause of the spec asserted by nobody: the Enable box reading the SAVED
 bit (not an environment override), the environment beating the file for the
 backend and model, every radio label on screen, the "(backend default)" model
 caption, the picker's hint and highlight, the dialog staying put under the
-picker, text fields surviving a model pick, the Alt-G menu having no Model row,
+picker, text fields surviving a model pick, the Alt-A menu having no Model row,
 the key field pre-filled from the key file, the key file's 0600 mode, a
 provider pick moving the Backend radio, and the Advanced dialog's fields.
 This file holds exactly those, one small test per clause.
@@ -328,7 +328,7 @@ def test_model_pick_keeps_text_fields(tmp_path):
 
 # @scenario SC-ai-options-28
 def test_ai_menu_has_no_model_row(tmp_path):
-    # The Alt-G menu offers "AI settings..." and no row of its own for the
+    # The Alt-A menu offers "AI settings..." and no row of its own for the
     # model: the picker is reached only through the dialog's Alt-M.
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock"}
     with WpeSession(str(tmp_path), "hello\n", filename="notes.txt", env_extra=env) as s:
@@ -337,11 +337,11 @@ def test_ai_menu_has_no_model_row(tmp_path):
         s.key(ESC, delay=0.3)
     first = next((i for i, ln in enumerate(disp) if "Ask (chat)" in ln), -1)
     last = next((i for i, ln in enumerate(disp) if "AI settings..." in ln), -1)
-    assert 0 <= first < last, "the Alt-G menu did not open:\n" + "\n".join(disp)
+    assert 0 <= first < last, "the Alt-A menu did not open:\n" + "\n".join(disp)
     menu = disp[first:last + 1]
     assert any("Permissions:" in ln for ln in menu), "no Permissions row:\n" + "\n".join(menu)
     assert not any("Model" in ln or "model" in ln for ln in menu), \
-        "the Alt-G menu still has a Model row:\n" + "\n".join(menu)
+        "the Alt-A menu still has a Model row:\n" + "\n".join(menu)
 
 
 # @scenario SC-ai-options-32

@@ -75,7 +75,7 @@ def test_a_build_streaming_under_a_dialog_paints_nothing_under_it_and_shows_when
     gate = program_gate.ProgramGate(os.path.dirname(xwpe.srcfile))
     with open(_in_dir(xwpe, "Makefile"), "w") as fh:
         fh.write(slow_makefile(gate))
-    xwpe.key("alt+a", delay=0.8)
+    xwpe.key("alt+k", delay=0.8)
     assert _wait(lambda: _screen_moves(xwpe), SHOW_TIMEOUT_S), \
         "the build's output should be drawn in Messages"
     xwpe.menu("s", "f", delay=0.8)

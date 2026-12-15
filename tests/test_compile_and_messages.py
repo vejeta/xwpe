@@ -415,7 +415,7 @@ def test_f9_saves_an_unsaved_buffer_before_compiling(tmp_path):
 # What a build prints, how it runs, and how its rows are walked.
 # ---------------------------------------------------------------------------
 
-ALT_A = "\033a"            # Run > Execute Make
+ALT_K = "\033k"           # Run > Execute Make
 PGUP = "\033[5~"
 CTRL_PGDN = "\033[6;5~"    # end of the buffer
 FLOOD_LINES = 1000
@@ -446,7 +446,7 @@ def test_every_line_of_a_large_build_output_reaches_messages_in_order(tmp_path):
     (tmp_path / "Makefile").write_text(makefile)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="t.c", cols=wide_for(tmp_path), rows=30) as w:
-        w.key(ALT_A, delay=BUILD_WAIT)
+        w.key(ALT_K, delay=BUILD_WAIT)
         if active_title(w) != "Messages":
             w.key(F6, delay=0.8)
         w.key(CTRL_PGDN, delay=0.8)
@@ -513,7 +513,7 @@ def test_a_long_build_keeps_the_editor_and_esc_cancels_it(tmp_path):
     slow_build_dir(tmp_path)
     with WpeSession(str(tmp_path), src, filename="t.c", cols=wide_for(tmp_path)) as w:
         start = time.time()
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, WAITING_LINE, tmo=FIND_TIMEOUT), \
             "no waiting line while the build runs:\n" + screen_text(w)
         assert active_title(w) == "Messages", screen_text(w)
@@ -544,7 +544,7 @@ def test_a_long_build_left_alone_ends_with_the_count_row(tmp_path):
     slow_build_dir(tmp_path)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="t.c", cols=wide_for(tmp_path)) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, WAITING_LINE, tmo=FIND_TIMEOUT), screen_text(w)
         assert wait_screen(w, "BUILD_DONE",
                            tmo=SLOW_BUILD_SECONDS + FIND_TIMEOUT), screen_text(w)
@@ -581,7 +581,7 @@ def test_the_waiting_line_counts_seconds_while_the_build_is_silent(tmp_path):
     seen = []
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="t.c", cols=wide_for(tmp_path)) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "BUILD_START", tmo=FIND_TIMEOUT), screen_text(w)
         def sample_the_waiting_line():
             secs = waiting_seconds(w)
@@ -871,7 +871,7 @@ def test_a_row_naming_a_missing_file_says_so_and_creates_nothing(tmp_path):
     nothing named gone.c appears on disk."""
     (tmp_path / "Makefile").write_text(MISSING_FILE_MAKEFILE)
     with session(tmp_path, "int main(void){return 0;}\n", "t.c") as w:
-        w.key(ALT_A, delay=BUILD_WAIT)
+        w.key(ALT_K, delay=BUILD_WAIT)
         assert wait_screen(w, "cannot find gone.c", tmo=FIND_TIMEOUT), \
             "the missing file was not named:\n" + screen_text(w)
         status = hint_row(w)
@@ -900,7 +900,7 @@ def test_alt_t_opens_the_second_file_of_a_build_run_in_another_directory(tmp_pat
     (sub / "u.c").write_text(U_UNDEF_AT_2_C)
     with WpeSession(str(tmp_path), UNDEF_AT_3_C, filename="sub/t.c",
                     cols=wide_for(tmp_path, "sub/t.c")) as w:
-        w.key(ALT_A, delay=BUILD_WAIT)
+        w.key(ALT_K, delay=BUILD_WAIT)
         # Messages scrolls to the first error row, so that row is what is on
         # screen when the build has ended (the count row may sit below the view).
         assert wait_screen(w, "t.c:3:13: error", tmo=FIND_TIMEOUT), screen_text(w)
@@ -932,7 +932,7 @@ def test_alt_t_reaches_a_file_named_by_a_path_wider_than_the_window(tmp_path):
     (deep / "u.c").write_text(U_UNDEF_AT_2_C)
     with WpeSession(str(deep), UNDEF_AT_3_C, filename="t.c", rows=40,
                     cols=wide_for(deep)) as w:
-        w.key(ALT_A, delay=BUILD_WAIT)
+        w.key(ALT_K, delay=BUILD_WAIT)
         assert wait_screen(w, "2 errors, 0 warnings", tmo=FIND_TIMEOUT), \
             screen_text(w)
         first = (active_title(w), active_position(w)[0])
@@ -1052,7 +1052,7 @@ def test_makes_own_error_line_is_not_counted_and_the_count_is_on_the_status_row(
     (tmp_path / "Makefile").write_text(MAKE_ONE_ERROR)
     with WpeSession(str(tmp_path), UNDEF_AT_3_C, filename="t.c", cols=wide_for(tmp_path),
                     rows=24) as w:
-        w.key(ALT_A, delay=BUILD_WAIT)
+        w.key(ALT_K, delay=BUILD_WAIT)
         # Messages is four rows high here and scrolled to the error row: make's
         # own line and the count row sit below the view, which is why the count
         # is on the status row.
@@ -1160,7 +1160,7 @@ def run_menu_rows(w):
 
 # @scenario SC-compile-22
 def test_the_run_menu_shows_no_key_a_terminal_swallows(tmp_path):
-    """The Run menu names Alt C, F9, Alt M, ^F9, Alt U, Alt A, Alt T and
+    """The Run menu names Alt C, F9, Alt M, ^F9, Alt U, Alt K, Alt T and
     Alt V; Alt-F9, Alt-F8 and Alt-F7, which terminal emulators keep for
     themselves, are not shown."""
     with session(tmp_path, "int main(void){return 0;}\n", "t.c") as w:
@@ -1170,14 +1170,14 @@ def test_the_run_menu_shows_no_key_a_terminal_swallows(tmp_path):
     assert "Execute Make" in menu, menu
     for legacy in LEGACY_ALIASES:
         assert legacy not in menu, "the Run menu still shows %s:\n%s" % (legacy, menu)
-    for key in ("Alt C", "F9", "Alt M", "^F9", "Alt U", "Alt A", "Alt T", "Alt V"):
+    for key in ("Alt C", "F9", "Alt M", "^F9", "Alt U", "Alt K", "Alt T", "Alt V"):
         assert key in menu, "the Run menu does not show %s:\n%s" % (key, menu)
 
 
 # @scenario SC-compile-22
 def test_every_build_key_the_run_menu_shows_does_what_it_says(tmp_path):
     """Alt C compiles (t.o), Alt M and F9 make (t.e), ^F9 and Alt U run the
-    program (its output and return code in Messages), Alt A runs make."""
+    program (its output and return code in Messages), Alt K runs make."""
     need("gcc")
     src = "#include <stdio.h>\nint main(void){printf(\"RANOK\\n\"); return 0;}\n"
     (tmp_path / "Makefile").write_text("all:\n\t@echo MAKE_RAN\n")
@@ -1199,7 +1199,7 @@ def test_every_build_key_the_run_menu_shows_does_what_it_says(tmp_path):
         w.key(ALT_U, delay=BUILD_WAIT)
         ran_by_alt_u = wait_screen(w, "Return-Code: 0", tmo=FIND_TIMEOUT)
         w.key(F6, delay=0.5)
-        w.key(ALT_A, delay=BUILD_WAIT)
+        w.key(ALT_K, delay=BUILD_WAIT)
         made_by_alt_a = wait_screen(w, "MAKE_RAN", tmo=FIND_TIMEOUT)
         assert w.alive()
     assert compiled and not linked_early, "Alt C did not compile without linking"
@@ -1207,7 +1207,7 @@ def test_every_build_key_the_run_menu_shows_does_what_it_says(tmp_path):
     assert made_by_f9, "F9 did not make the program"
     assert ran_by_ctrl_f9, "^F9 did not run the program"
     assert ran_by_alt_u, "Alt U did not run the program"
-    assert made_by_alt_a, "Alt A did not run make"
+    assert made_by_alt_a, "Alt K did not run make"
 
 
 # @scenario SC-compile-25

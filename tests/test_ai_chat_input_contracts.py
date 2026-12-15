@@ -3,7 +3,7 @@
 Three behaviours of the chat input row that the rest of the suite never
 exercises, each pinned to the code that implements it:
 
-* SC-ai-chat-05  a second Alt-G a while the pane is already open only
+* SC-ai-chat-05  a second Alt-A a while the pane is already open only
   refocuses it: the pane keeps exactly the lines it had -- no new header
   line, no new "You:" line -- and the trace shows the one stream the
   first send started, not a second one.  (we_ai_ui.c: e_ai_chat,
@@ -64,14 +64,14 @@ def _seen_within(s, needle, timeout):
 
 
 def _arm_chat(s):
-    """Open the chat pane straight into its input row (Alt-G, a)."""
+    """Open the chat pane straight into its input row (Alt-A, a)."""
     s.key(ALT.AI)
     s.key("a", delay=0.6)
 
 
 # @scenario SC-ai-chat-05
 def test_second_alt_g_a_refocuses_without_appending(tmp_path):
-    """With the pane already open, Alt-G a refocuses it.
+    """With the pane already open, Alt-A a refocuses it.
 
     The pane keeps exactly the lines it had: no second header line, no
     new "You:" line, and the trace shows the one stream the first send

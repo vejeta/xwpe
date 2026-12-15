@@ -415,7 +415,7 @@ def test_a_help_file_with_crlf_breaks_shows_no_carriage_returns(tmp_path):
     assert not [r for r in rows if r.endswith(b"\r")], rows[:5]
 
 
-EXECUTE_MAKE = "\033a"
+EXECUTE_MAKE = "\033k"
 UP = "\033[A"
 
 

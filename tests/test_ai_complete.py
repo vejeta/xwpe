@@ -1,4 +1,4 @@
-"""Inline completion (Alt-G c): the model's suggestion is inserted at the cursor.
+"""Inline completion (Alt-A c): the model's suggestion is inserted at the cursor.
 
 A low-ceremony alternative to chat/edit for "finish this": xwpe sends the code
 around the cursor to the model, shows the reply in the " Proposed completion "

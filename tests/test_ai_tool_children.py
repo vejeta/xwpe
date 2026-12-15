@@ -40,7 +40,7 @@ ESC = "\033"
 TOOL_TIMEOUT_S = 2
 CHILD_GRACE_S = 2              # the children's owner: SIGTERM, then SIGKILL after this
 FROZEN_LIMIT_S = 1.5           # longer than this without the menu reads as a frozen editor
-MENU_ROW = "Ask (chat)"        # a row of the Alt-G menu
+MENU_ROW = "Ask (chat)"        # a row of the Alt-A menu
 MENU_WAIT_S = 12               # seconds the menu has to appear, idle machine
 MENU_LOOK_S = 0.1              # how often the wait looks: the menu's time is measured
 TIMEOUT_RESULT = "TOOL ERROR: timed out after %d s" % TOOL_TIMEOUT_S
@@ -148,7 +148,7 @@ def _end_group(pgid):
 
 
 def _seconds_until_menu(s):
-    """Type Alt-G; the seconds until its menu is on the screen."""
+    """Type Alt-A; the seconds until its menu is on the screen."""
     s._drain(0.1)
     t0 = time.time()
     os.write(s.master_fd, ALT.AI.encode())
@@ -156,7 +156,7 @@ def _seconds_until_menu(s):
         return MENU_ROW in "\n".join(s.display(drain=0))
 
     shown = wait_until(s, menu_is_shown, MENU_WAIT_S,
-                       what="the Alt-G menu", turn_s=MENU_LOOK_S)
+                       what="the Alt-A menu", turn_s=MENU_LOOK_S)
     if shown:
         return time.time() - t0
     return MENU_WAIT_S
@@ -222,7 +222,7 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
             _end_group(pid)
     assert started, "the command never ran:\n" + _trace(trace)
     assert menu_s < FROZEN_LIMIT_S, \
-        "Alt-G took %.1fs to open while the tool command ran" % menu_s
+        "Alt-A took %.1fs to open while the tool command ran" % menu_s
     assert told, "the command was never reported timed out:\n" + txt
     assert elapsed >= TOOL_TIMEOUT_S + CHILD_GRACE_S - 0.5, \
         "the command was given no grace after SIGTERM (%.1fs)" % elapsed
@@ -262,7 +262,7 @@ def test_esc_during_a_tool_command_ends_it_and_the_turn(tmp_path):
             _end_group(pid)
     assert started, "the command never ran:\n" + _trace(trace)
     assert menu_s < FROZEN_LIMIT_S, \
-        "Alt-G took %.1fs to open while the tool command ran" % menu_s
+        "Alt-A took %.1fs to open while the tool command ran" % menu_s
     assert cancelled and cancel_s < FROZEN_LIMIT_S + 1, \
         "Esc did not end the run while its command ran (%.1fs)" % cancel_s
     assert gone, "the command (pid %d) or its group outlived Esc" % pid
@@ -293,7 +293,7 @@ def _after_flood_approval(trace):
 
 
 def _flood_menu_before_end(s, trace):
-    """Open the Alt-G menu as the flood runs; True when the menu is on the
+    """Open the Alt-A menu as the flood runs; True when the menu is on the
     screen while the flood's own run has no "agent tool done" yet."""
     os.write(s.master_fd, ALT.AI.encode())
 
@@ -401,7 +401,7 @@ def test_a_long_prompt_reaches_the_cli_whole(tmp_path):
     m = re.search(r"claudecli prompt bytes=(\d+)", txt)
     assert held, "the CLI never waited at the gate"
     assert menu_s < FROZEN_LIMIT_S, \
-        "Alt-G took %.1fs to open while the CLI was slow to read its prompt" % menu_s
+        "Alt-A took %.1fs to open while the CLI was slow to read its prompt" % menu_s
     assert written, "the trace never showed the prompt bytes written"
     assert answered, "the CLI's answer never reached the pane"
     assert PROMPT_END_MARK in got, \

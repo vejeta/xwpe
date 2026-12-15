@@ -55,7 +55,7 @@ def _wait_done(s, tmp_path, count, timeout=20):
 
 
 def _arm_chat(s):
-    """Open the chat pane straight into its input row (Alt-G, a)."""
+    """Open the chat pane straight into its input row (Alt-A, a)."""
     s.key(ALT.AI)
     s.key("a", delay=0.6)
 

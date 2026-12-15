@@ -336,7 +336,7 @@ class ALT:
     OPTIONS = "\033o"
     WINDOW = "\033w"
     HELP = "\033h"
-    AI = "\033g"        # Alt-G: the AI assistant prefix (not a menu)
+    AI = "\033a"        # Alt-A: the AI assistant prefix (not a menu)
 
 
 # The start of the reason of an incoherence: the text the harness reads

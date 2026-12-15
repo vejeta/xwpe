@@ -1,6 +1,6 @@
 """Hosted engine: permission requests classed like the built-in tools, Esc interrupts.
 
-Alt-G g with the external engine runs an agent CLI as a persistent stream-json
+Alt-A g with the external engine runs an agent CLI as a persistent stream-json
 session.  The CLI is replaced here by a deterministic fake (XWPE_AI_HOST_CMD)
 that asks for a tool through a can_use_tool control request, or streams a first
 text block and then waits inside its turn so the test can press Esc.

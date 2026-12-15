@@ -100,7 +100,7 @@ def test_agent_glob_argument_is_one_word(tmp_path):
 
 # @scenario SC-ai-agent-12
 def test_chat_list_dir_argument_is_one_word(tmp_path):
-    # The chat loop (Alt-G a) runs the same read tools with no dial at all, so
+    # The chat loop (Alt-A a) runs the same read tools with no dial at all, so
     # it is the easier target for a planted line.
     marker = tmp_path / "marker-chat"
     arg = _injection_arg(marker)

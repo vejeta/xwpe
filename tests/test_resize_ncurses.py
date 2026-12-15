@@ -15,7 +15,7 @@ the status line and the borders at the old size.
 """
 from wpe_driver import WpeSession
 
-ALT_A = "\033a"   # Execute Make (programming mode) -> opens Messages
+ALT_K = "\033k"  # Execute Make (programming mode) -> opens Messages
 MARK = "MSG_RESIZE_MARKER_OK"
 STATUS_TEXT = "F1 Help"
 MESSAGES_TITLE = "Messages"
@@ -66,7 +66,7 @@ def test_ncurses_resize_keeps_messages(tmp_path):
     (tmp_path / "Makefile").write_text("all:\n\t@echo %s\n" % MARK)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="t.c", wait=1.5) as w:
-        w.key(ALT_A, delay=3.0)
+        w.key(ALT_K, delay=3.0)
         assert MESSAGES_TITLE in "\n".join(w.display()), "Messages window did not open"
 
         # A few shrink/grow cycles through modest sizes, driving KEY_RESIZE each

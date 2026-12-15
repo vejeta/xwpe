@@ -90,7 +90,7 @@ def _text(folder, name):
 
 
 def _to_the_question(xwpe, folder):
-    xwpe.key("alt+g")
+    xwpe.key("alt+a")
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)

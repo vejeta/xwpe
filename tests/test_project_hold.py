@@ -499,7 +499,7 @@ def test_h6_the_conversation_follows_the_file_the_editor_read(tmp_path):
         s.key(KEY_ESC)                    # the project window closes, the project stays open
         _screen_without(s, PROJECT_WINDOW)
         _swap_by_link(work)
-        s.key("\033g", "a")
+        s.key("\033a", "a")
         wait_until(s, lambda: pane_frame_drawn(s.display(drain=0)), BOX_S,
                    what="the assistant's pane to be drawn")
         s.key("hello")

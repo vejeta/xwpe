@@ -56,7 +56,7 @@ def _wait_trace(xwpe, needle):
 
 
 def _ask_the_agent(xwpe, request_text):
-    xwpe.key("alt+g")                 # AI prefix
+    xwpe.key("alt+a")                 # AI prefix
     xwpe.key("g", delay=0.6)          # g = Agent -> prompt dialog
     xwpe.type(request_text)
     xwpe.key("Return", delay=1.0)

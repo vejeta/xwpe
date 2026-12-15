@@ -1,6 +1,6 @@
 """Cancelling a running AI task leaves a usable pane and centred dialogs.
 
-Pressing Alt-G while a task runs cancels it (a one-key escape).  After that:
+Pressing Alt-A while a task runs cancels it (a one-key escape).  After that:
   - re-opening an AI action shows its prompt centred on the SCREEN, not squashed
     onto the small AI pane that happened to be the active window;
   - the pane is armed for input, so you can keep working (type a follow-up) right

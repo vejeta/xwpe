@@ -2,7 +2,7 @@
 them: opening the pane, sharing the strip with Messages, reply formatting,
 where the caret parks, Esc leaving to the home window, and a long session.
 
-* SC-ai-chat-01  Alt-G a opens straight into the input row, no popup, and
+* SC-ai-chat-01  Alt-A a opens straight into the input row, no popup, and
   Ctrl-J inserts a newline in the row.  (we_ai_ui.c: e_ai_chat, "Open
   straight into the pane's input row -- no popup"; e_ai_chat_key, the
   WPE_WR branch.)
@@ -17,7 +17,7 @@ where the caret parks, Esc leaving to the home window, and a long session.
   Edit runs in the background.  (we_ai_ui.c: ai_pane_place_view,
   ai_pane_is_focused.)
 * SC-ai-chat-20  Esc closes the input and hands focus back to the window
-  the chat was armed from, which Alt-G e then acts on.  (we_ai_ui.c:
+  the chat was armed from, which Alt-A e then acts on.  (we_ai_ui.c:
   e_ai_chat_key's WPE_ESC branch, e_ai_chat_close.)
 * SC-ai-chat-48  A long session (300 turns) drops no transcript line; it is
   gated behind XWPE_TEST_LONG so the default suite stays fast.
@@ -97,14 +97,14 @@ def _exact_row(rows, text):
 
 
 def _arm_chat(s):
-    """Open the chat pane straight into its input row (Alt-G, a)."""
+    """Open the chat pane straight into its input row (Alt-A, a)."""
     s.key(ALT.AI)
     s.key("a", delay=0.6)
 
 
 # @scenario SC-ai-chat-01
 def test_alt_g_a_opens_input_row_with_no_popup_and_ctrl_j_inserts_newline(tmp_path):
-    """Alt-G a drops straight into the pane's "> " input row: no popup box
+    """Alt-A a drops straight into the pane's "> " input row: no popup box
     opens (the old wide prompt with a Multi-line button is gone), and a
     Ctrl-J in the row inserts a newline rather than sending.
     """
@@ -117,13 +117,13 @@ def test_alt_g_a_opens_input_row_with_no_popup_and_ctrl_j_inserts_newline(tmp_pa
         after_cj = s.display()
 
     assert title_row(fresh, "AI") >= 0, \
-        "Alt-G a did not open the AI pane:\n" + "\n".join(fresh)
+        "Alt-A a did not open the AI pane:\n" + "\n".join(fresh)
     assert not any("Multi-line" in r for r in fresh), \
         "a popup box opened instead of the input row:\n" + "\n".join(fresh)
     assert not any("Alt-S=Send" in r for r in fresh), \
         "a popup box opened instead of the input row:\n" + "\n".join(fresh)
     assert _exact_row(pane_rows(fresh), ">") >= 0, \
-        "the empty input row is not ready after Alt-G a:\n" + "\n".join(fresh)
+        "the empty input row is not ready after Alt-A a:\n" + "\n".join(fresh)
 
     cj_rows = pane_rows(after_cj)
     idx = _exact_row(cj_rows, "> ab")
@@ -167,7 +167,7 @@ def test_the_pane_opens_whatever_the_work_folder_holds_under_its_name(tmp_path, 
 @needs("gcc")
 def test_messages_already_open_shares_the_strip_with_the_pane(tmp_path):
     """When Messages is already docked (a compile ran first), opening the
-    pane with Alt-G a splits the strip with it -- Messages on the left half,
+    pane with Alt-A a splits the strip with it -- Messages on the left half,
     the pane on the right -- instead of one covering the other.
     """
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, "SPLITREPLY"),
@@ -270,7 +270,7 @@ def test_caret_parks_in_the_input_row_after_a_focused_reply(tmp_path):
 
 # @scenario SC-ai-chat-17
 def test_caret_stays_in_the_file_window_while_a_background_edit_finishes(tmp_path):
-    """While an Edit (Alt-G e) streams and lands, the user's file window
+    """While an Edit (Alt-A e) streams and lands, the user's file window
     keeps the focus and the caret throughout -- the pane spins in the
     background, but typing after it lands in the file, not the pane.
 
@@ -310,7 +310,7 @@ def test_caret_stays_in_the_file_window_while_a_background_edit_finishes(tmp_pat
 # @scenario SC-ai-chat-20
 def test_esc_returns_the_caret_to_the_home_window(tmp_path):
     """Esc in the armed input closes the input region and hands the caret
-    back to the window the chat was armed from; the next Alt-G e then acts
+    back to the window the chat was armed from; the next Alt-A e then acts
     on that file, not on "no file here".
     """
     reply = "int main(void){return 1;}\n"
@@ -347,9 +347,9 @@ def test_esc_returns_the_caret_to_the_home_window(tmp_path):
     assert file_y >= 0 and cur == (file_y + 1, 1), \
         "after Esc the caret should be back on the file's one line (row %d, col 1), got %r:\n%s" \
         % (file_y + 1, cur, "\n".join(disp))
-    assert edit_seen, "Alt-G e after Esc did not act on the file:\n" + "\n".join(after_edit)
+    assert edit_seen, "Alt-A e after Esc did not act on the file:\n" + "\n".join(after_edit)
     assert "no file here" not in "\n".join(after_edit), \
-        "Alt-G e after Esc refused the file:\n" + "\n".join(after_edit)
+        "Alt-A e after Esc refused the file:\n" + "\n".join(after_edit)
 
 
 # @scenario SC-ai-chat-48

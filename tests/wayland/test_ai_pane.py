@@ -23,7 +23,7 @@ AI_ENV = {
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_ai_pane_paints_under_wayland(xwpe):
     before = xwpe.screenshot()
-    xwpe.key("alt+g")                 # AI prefix
+    xwpe.key("alt+a")                 # AI prefix
     xwpe.key("a", delay=0.6)          # a = Ask -> prompt dialog
     xwpe.type("what does this do")    # a prompt
     xwpe.key("Return", delay=1.6)     # submit -> the AI pane paints the reply

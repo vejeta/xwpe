@@ -1,6 +1,6 @@
 """The agent's basic run contracts with the deterministic mock backend.
 
-Alt-G g starts a run with a header naming the backend/model/dial and a task
+Alt-A g starts a run with a header naming the backend/model/dial and a task
 line right under it; Esc or an empty prompt sends nothing; a reply with no
 DONE/TOOL marker is shown as the answer, not run as a tool; a model that
 keeps asking for tools is stopped after 24 turns with a named line; a dial
@@ -27,7 +27,7 @@ ESC = "\033"
 
 FOLLOWUP_LINE = "type a follow-up"
 WRITE_BOX = " Write "
-STEP_LIMIT_LINE = "[AI] reached the step limit - Alt-G g to continue the task"
+STEP_LIMIT_LINE = "[AI] reached the step limit - Alt-A g to continue the task"
 CHECKPOINT_LINE = "[agent] checkpoint taken - changes are listed at the end; r restores what it holds a copy of"
 LIST_DIR_LINE = "[agent] list_dir ."
 TURN_POLL_S = 15

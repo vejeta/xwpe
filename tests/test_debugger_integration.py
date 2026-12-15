@@ -2178,7 +2178,7 @@ def test_a_refused_step_stays_said_while_the_program_prints(tmp_path):
 F9 = "\033[20~"                   # Make
 ALT_C = "\033c"                   # Compile
 ALT_U = "\033u"                   # Run (Ctrl-F9)
-ALT_A = "\033a"                   # Execute Make
+ALT_K = "\033k"                   # Execute Make
 QUIT_DEBUGGING_QUESTION = "Quit Debugging"
 
 
@@ -2214,7 +2214,7 @@ def test_a_build_declined_while_the_program_runs_keeps_the_session(tmp_path):
 
 # @scenario SC-debug-37
 @pytest.mark.parametrize("key,answer", [
-    (F9, "n"), (F9, ESC), (ALT_C, "n"), (ALT_U, "n"), (ALT_A, "n"),
+    (F9, "n"), (F9, ESC), (ALT_C, "n"), (ALT_U, "n"), (ALT_K, "n"),
 ], ids=["f9-no", "f9-esc", "alt-c-no", "alt-u-no", "alt-a-no"])
 def test_a_build_declined_at_a_stop_keeps_the_session(tmp_path, key, answer):
     """A build key at a stop, answered No or Esc: the mark stays and F8

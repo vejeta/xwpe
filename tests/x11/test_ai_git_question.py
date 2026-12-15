@@ -65,7 +65,7 @@ def test_a_refused_ignored_question_is_said_under_x11(xwpe):
     _git(folder, "add", "t.c")
     _git(folder, "commit", "-q", "-m", "seed")
     before = xwpe.screenshot()
-    xwpe.key("alt+g")
+    xwpe.key("alt+a")
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)

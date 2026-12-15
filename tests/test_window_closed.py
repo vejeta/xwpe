@@ -63,7 +63,7 @@ def test_a_typed_letter_in_a_window_waiting_for_the_assistant_says_so_once(tmp_p
     seed = "int a = 1;\nint b = 2;\n"
     with EditSession(str(tmp_path), seed, filename="t.c",
                      env_extra=_assistant_env()) as s:
-        s.send([alt("g"), "e"])
+        s.send([alt("a"), "e"])
         s.send(list("do it"))
         s.send([ENTER])
         before = _window_named(s.last, "t.c").text_rows()
@@ -83,7 +83,7 @@ def test_each_refused_letter_in_a_waiting_window_says_its_line(tmp_path):
     seed = "int a = 1;\nint b = 2;\n"
     with EditSession(str(tmp_path), seed, filename="t.c",
                      env_extra=_assistant_env()) as s:
-        s.send([alt("g"), "e"])
+        s.send([alt("a"), "e"])
         s.send(list("do it"))
         s.send([ENTER])
         assert s.send(["Q"]).says == 1, s.last.raw
@@ -104,7 +104,7 @@ def test_the_assistant_line_goes_when_the_reply_lands(tmp_path):
     env["XWPE_AI_MOCK_REPLY"] = "int a = 1;\nint b = 3;\n"
     env["XWPE_AI_MOCK_DELAY_MS"] = "3000"
     with EditSession(str(tmp_path), seed, filename="t.c", env_extra=env) as s:
-        s.send([alt("g"), "e"])
+        s.send([alt("a"), "e"])
         s.send(list("do it"))
         s.send([ENTER])
         s.send(["Q"])
@@ -130,7 +130,7 @@ def test_a_paste_after_a_refused_letter_in_a_waiting_window_says_so(tmp_path):
     seed = "int a = 1;\nint b = 2;\n"
     with EditSession(str(tmp_path), seed, filename="t.c",
                      env_extra=_assistant_env()) as s:
-        s.send([alt("g"), "e"])
+        s.send([alt("a"), "e"])
         s.send(list("do it"))
         s.send([ENTER])
         before = _window_named(s.last, "t.c").text_rows()
@@ -150,7 +150,7 @@ def test_a_paste_after_a_refused_letter_says_its_own_line_once(tmp_path):
     seed = "int a = 1;\nint b = 2;\n"
     with EditSession(str(tmp_path), seed, filename="t.c",
                      env_extra=_assistant_env()) as s:
-        s.send([alt("g"), "e"])
+        s.send([alt("a"), "e"])
         s.send(list("do it"))
         s.send([ENTER])
         assert s.send(["Q"]).says == 1, s.last.raw
@@ -169,7 +169,7 @@ def test_a_typed_letter_in_the_same_window_after_esc_changes_the_text(tmp_path):
     seed = "int a = 1;\nint b = 2;\n"
     with EditSession(str(tmp_path), seed, filename="t.c",
                      env_extra=_assistant_env()) as s:
-        s.send([alt("g"), "e"])
+        s.send([alt("a"), "e"])
         s.send(list("do it"))
         s.send([ENTER])
         s.send([ESC])
@@ -521,7 +521,7 @@ def test_the_same_commands_in_a_writable_window_stay_silent(tmp_path, keys):
 def _waiting_for_the_assistant(s):
     """Mark a line and leave its window waiting for a deterministic reply."""
     s.send([ctrl("k"), "l"])
-    s.send([alt("g"), "e"])
+    s.send([alt("a"), "e"])
     s.send(list("do it"))
     s.send([ENTER])
 

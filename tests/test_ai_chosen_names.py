@@ -442,7 +442,7 @@ def test_a_relative_xdg_config_home_is_not_where_the_key_is_read_from(tmp_path):
 
 
 def _consent_session(home, work):
-    """Alt-G a with the assistant switched on by the user's own config and no
+    """Alt-A a with the assistant switched on by the user's own config and no
     consent given yet: the first-use notice, answered with Enter."""
     env = _home_env(home, {"XWPE_AI_ENABLE": None, "XWPE_AI_CONSENTED": None,
                            "XWPE_AI_BACKEND": "mock"})

@@ -21,7 +21,7 @@ ALT_C = "\033c"
 
 
 def _open_agent_prompt(s):
-    # Alt-G g == Agent; with the mock backend preflight passes and the
+    # Alt-A g == Agent; with the mock backend preflight passes and the
     # "AI agent task" prompt popup opens.
     s.key(ALT.AI, delay=0.5)
     s.key("g", delay=0.7)

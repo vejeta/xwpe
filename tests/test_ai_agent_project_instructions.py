@@ -25,7 +25,7 @@ can still give this editor its own instructions.  The bound is
 AIProjectInstructionsMax (environment XWPE_AI_PROJECT_INSTRUCTIONS_MAX,
 default 4095), and the cut line names the key.
 
-The permission dial is read live at each approval and Alt-G y cycles it while
+The permission dial is read live at each approval and Alt-A y cycles it while
 a run waits for the model, but the checkpoint was decided once at launch, so a
 run started under ask and raised to auto wrote freely and ended with no
 review.  The first write under a raised dial now takes the checkpoint the
@@ -97,7 +97,7 @@ FIRST_LINE_PAST_BOUND = "%04d" % (BOUND_SMALL // 5)
 # sanitizer build runs at 2, the Debian autopkgtest at 3), but a fixed
 # XWPE_AI_MOCK_DELAY_MS does not: the mock's reply lands at the same
 # wall-clock time regardless of that factor.  A slow first turn leaves room
-# to press Alt-G y twice while the run waits for the model; the two presses
+# to press Alt-A y twice while the run waits for the model; the two presses
 # take about four seconds at the sanitizer's wait scale, so the reply must be
 # held back for longer than that at every scale, and the poll bounds that
 # wait on the dial switch and the final review must grow with it too.
@@ -290,11 +290,11 @@ def test_dial_raised_mid_run_takes_checkpoint_before_the_write(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("g")
         s.key("write a file"); s.key("\r", delay=0.3)      # the first turn is slow
-        # Alt-G y twice while the run waits: ask -> edits -> auto.
+        # Alt-A y twice while the run waits: ask -> edits -> auto.
         s.key(ALT.AI); s.key("y")
         s.key(ALT.AI); s.key("y")
         assert _traced_within(s, tmp_path, "policy set auto", TRACE_IDLE_S), \
-            "Alt-G y did not reach the dial during the turn:\n" + _trace(tmp_path)
+            "Alt-A y did not reach the dial during the turn:\n" + _trace(tmp_path)
         assert _seen_within(s, REVIEW_PROMPT, TURN_POLL_S), \
             "no review at the end of a run raised to auto:\n" + "\n".join(s.display())
         s.resize(WIDE_COLS, WIDE_ROWS)       # the listed path fits the wider Messages
@@ -334,7 +334,7 @@ def test_dial_raised_mid_run_takes_checkpoint_before_the_write(tmp_path):
 # @scenario SC-ai-agent-22
 def test_dial_raised_mid_run_shows_the_new_header_only_after_the_done_line(tmp_path):
     """During a run the pane shows the agent's lines only.  The dial raised
-    with Alt-G y mid-run changes the setup the header describes, but the
+    with Alt-A y mid-run changes the setup the header describes, but the
     header for that setup, the hint lines and the input row are written at
     the run's end, after the done line, never between the agent's lines."""
     reply = "TOOL write_file out.txt\nhello agent\n@@END@@TURN@@DONE wrote it"

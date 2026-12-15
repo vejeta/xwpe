@@ -1,6 +1,6 @@
 """External agent host (Claude Code native): stream + on-disk edit -> buffer.
 
-Alt-G g, with the external engine selected, runs an agent CLI as a persistent
+Alt-A g, with the external engine selected, runs an agent CLI as a persistent
 stream-json session.  The CLI
 is replaced here by a deterministic mock (XWPE_AI_HOST_CMD) that, for each user
 turn, writes the open file on disk and emits stream-json events (assistant text,
@@ -50,7 +50,7 @@ def test_host_streams_and_reloads_edited_buffer(tmp_path):
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env, filename="t.c") as s:
         s._drain(0.5)
-        s.key(ALT.AI); s.key("g"); s._drain(0.5)      # Alt-G g -> host engine
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)      # Alt-A g -> host engine
         s.key("please edit t.c"); s.key("\r", delay=1.0)
         assert wait_trace(s, trace, "host result", 12), \
             "the turn never completed:\n" + (trace.read_text() if trace.exists() else "")

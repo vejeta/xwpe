@@ -76,5 +76,5 @@ def test_manifest_in_system_prompt(tmp_path):
     assert "XWPE AI CAPABILITIES" in body, \
         "the capability manifest was not in the system prompt:\n" + body[:2000]
     # the mode shortcuts the model should point users to
-    for needle in ("Alt-G e", "Alt-G g", "Alt-G b"):
+    for needle in ("Alt-A e", "Alt-A g", "Alt-A b"):
         assert needle in body, "manifest missing shortcut %r" % needle

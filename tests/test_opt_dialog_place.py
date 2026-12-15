@@ -47,7 +47,7 @@ def _open_ai_settings(s):
 
 
 def _open_chat_pane(s):
-    """Alt-G a, one prompt: the docked AI pane opens and keeps the focus."""
+    """Alt-A a, one prompt: the docked AI pane opens and keeps the focus."""
     s.key(ALT.AI)
     s.key("a")
     s._drain(0.4)

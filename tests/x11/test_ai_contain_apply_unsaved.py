@@ -79,7 +79,7 @@ def _run_to_the_question(xwpe, folder, edit_window):
     """Ask the agent for the run, press c, answer the message prompt, and wait for the hooks' box."""
     if edit_window:
         xwpe.type("z")
-    xwpe.key("alt+g")
+    xwpe.key("alt+a")
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)

@@ -567,7 +567,7 @@
   },
   {
    "id": "SC-menus-07",
-   "requirement": "Go to Line shows no key in the Borland programming editor, Alt G in the plain one and Ctrl-G with Modern keys",
+   "requirement": "Go to Line shows Alt G in the Borland programming editor and in the plain one, and Alt G and Ctrl-G with Modern keys",
    "layer": "ncurses",
    "test": "tests/test_menu_golden.py::test_go_to_line_key_follows_the_mode_and_the_style",
    "status": "covered"

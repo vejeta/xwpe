@@ -1,6 +1,6 @@
 """AI working mode persists automatically, and the quick toggle is discreet.
 
-Cycling the permission level (Alt-G y) must:
+Cycling the permission level (Alt-A y) must:
   - flash a one-shot status-line confirmation that shows all three levels
     (ask / edits / auto) with the ACTIVE one highlighted in a distinct colour
     (so you can see which is selected, and the highlight moves as you cycle),

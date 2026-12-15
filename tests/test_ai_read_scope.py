@@ -10,7 +10,7 @@ scope is:
   (AIReadRoots) and below folders the user opened in this session;
 * anywhere else they ask with a box, at every dial, auto included: "y" lets
   that read through, "f" lets it through and opens the folder for the session
-  (the Alt-G header shows it and the menu withdraws it), "n" gives the model an
+  (the Alt-A header shows it and the menu withdraws it), "n" gives the model an
   error that names the folder;
 * a search never follows a link that leads out of the folder it started in,
   and its result says how many it left alone;
@@ -180,7 +180,7 @@ def _answer_boxes(s, server, answers, poll=RUN_POLL_S):
 
 def _agent_run(tree, replies, policy, answers, extra_lines=(), filename="t.c",
                goal="inspect", then=None, env_extra=None, first_run_turns=None):
-    """One agent run (Alt-G g) against the capturing server.  Returns the
+    """One agent run (Alt-A g) against the capturing server.  Returns the
     server, the boxes seen, the final screen and the trace.  `then(s, server)`
     may drive more of the same session before it closes; `env_extra` adds to
     the editor's environment (a test hook).  `first_run_turns` is how many
@@ -239,7 +239,7 @@ def test_yes_once_does_not_open_the_next_file(tmp_path):
 def _withdraw_run(tmp_path):
     """The run of the two rows below: the agent reads two files of a folder
     outside the workspace, the user opens the folder with "this folder", then
-    withdraws it through Alt-G > Read folders.  Returns the tree, the first
+    withdraws it through Alt-A > Read folders.  Returns the tree, the first
     file, what the screens showed (state), the boxes, the final screen, the
     trace and what the model read."""
     tree = Tree(tmp_path)

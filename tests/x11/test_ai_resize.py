@@ -23,7 +23,7 @@ AI_ENV = {
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_ai_pane_survives_resize_x11(xwpe):
-    xwpe.key("alt+g")                 # open the AI chat pane
+    xwpe.key("alt+a")                 # open the AI chat pane
     xwpe.key("a", delay=0.6)
     xwpe.type("hello")
     xwpe.key("Return", delay=1.5)     # pane docked at the bottom with a reply

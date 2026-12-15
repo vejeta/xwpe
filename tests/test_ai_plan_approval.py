@@ -1,4 +1,4 @@
-"""Contract tests for the AI multi-file approval box (Alt-G f)."""
+"""Contract tests for the AI multi-file approval box (Alt-A f)."""
 import os
 import subprocess
 import pytest

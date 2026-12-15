@@ -186,10 +186,10 @@ static const char *oracle_program(int c, int cua)
 		return "e_compile";
 	case AltL:
 		return "e_install";
-	case AltA:
+	case AltK:
 		return "e_exec_make";
 #if WPE_BUILT_AI
-	case AltG:
+	case AltA:
 		return "e_ai_ui_key";
 	case WPE_AI_MENU:
 		return "e_ai_ui_key";
@@ -726,7 +726,7 @@ static void test_dispatch(void)
 		snprintf(what, sizeof what, "Alt-Q style %d", style);
 		for (c = CODE_LOW; c != CODE_END; c = next_code(c))
 			same(what, c, table_prefix_q(c, style), oracle_prefix_q(c));
-		snprintf(what, sizeof what, "Alt-G style %d", style);
+		snprintf(what, sizeof what, "Alt-A style %d", style);
 		for (c = CODE_LOW; c != CODE_END; c = next_code(c))
 			same(what, c, table_prefix_ai(c, style), oracle_prefix_ai(c));
 		snprintf(what, sizeof what, "Watches style %d", style);
@@ -811,7 +811,7 @@ static const ModernRow modern_rows[] = {
 	{ F2, WPE_CTX_PROGRAM, WPE_ACT_LSP_RENAME, -1 },
 	{ WPE_CTRL_SPACE, WPE_CTX_PROGRAM, WPE_ACT_LSP_COMPLETE, -1 },
 	{ AltQ, WPE_CTX_PROGRAM, WPE_ACT_LSP_PREFIX, -1 },
-	{ AltG, WPE_CTX_PROGRAM, WPE_ACT_AI_PREFIX, -1 }
+	{ AltA, WPE_CTX_PROGRAM, WPE_ACT_AI_PREFIX, -1 }
 };
 
 /** Keys the Modern style gives up, so they are bound to nothing in it. */
@@ -1056,20 +1056,20 @@ static const OldEntry old_eblst_lsp_u[] = {
 static const OldEntry old_eblst_ai_o[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("F2 Save", 9, 0, 2, F2), ROW("F3 Files", 18, 0, 2, F3),
 	ROW("^W Close", 28, 0, 2, CtrlW), ROW("F4 Search", 37, 0, 2, F4), ROW("F9 Build", 47, 0, 2, F9),
-	ROW("Alt-G AI", 56, 0, 5, WPE_AI_MENU), ROW("Alt-X Quit", 66, 0, 5, AltX) };
+	ROW("Alt-A AI", 56, 0, 5, WPE_AI_MENU), ROW("Alt-X Quit", 66, 0, 5, AltX) };
 static const OldEntry old_eblst_ai_u[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("^S Save", 9, 0, 2, CtrlS), ROW("^O Open", 22, 0, 2, CtrlO),
 	ROW("^W Close", 32, 0, 2, CtrlW), ROW("^F Find", 44, 0, 2, CtrlF),
-	ROW("Alt-G AI", 57, 0, 5, WPE_AI_MENU), ROW("^Q Quit", 67, 0, 2, CtrlQ) };
+	ROW("Alt-A AI", 57, 0, 5, WPE_AI_MENU), ROW("^Q Quit", 67, 0, 2, CtrlQ) };
 static const OldEntry old_eblst_lspai_o[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("F2 Save", 8, 0, 2, F2), ROW("F3 Files", 16, 0, 2, F3),
 	ROW("^W Close", 25, 0, 2, CtrlW), ROW("Alt-Q ? LSP", 34, 0, 7, WPE_LSP_MENU),
-	ROW("Alt-G AI", 46, 0, 5, WPE_AI_MENU), ROW("F9 Build", 55, 0, 2, F9),
+	ROW("Alt-A AI", 46, 0, 5, WPE_AI_MENU), ROW("F9 Build", 55, 0, 2, F9),
 	ROW("Alt-X Quit", 64, 0, 5, AltX) };
 static const OldEntry old_eblst_lspai_u[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("^S Save", 8, 0, 2, CtrlS), ROW("^O Open", 20, 0, 2, CtrlO),
 	ROW("^W Close", 30, 0, 2, CtrlW), ROW("Alt-Q ? LSP", 40, 0, 7, WPE_LSP_MENU),
-	ROW("Alt-G AI", 54, 0, 5, WPE_AI_MENU), ROW("^Q Quit", 67, 0, 2, CtrlQ) };
+	ROW("Alt-A AI", 54, 0, 5, WPE_AI_MENU), ROW("^Q Quit", 67, 0, 2, CtrlQ) };
 #endif
 static const OldEntry old_fblst_o[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("Edit", 10, 0, 1, AltE), ROW("Attributes", 17, 0, 1, AltA),
@@ -1459,9 +1459,8 @@ static void test_table_rules(void)
 }
 
 /* The key beside Go to Line: a key that an earlier context binds to another
- * action in this mode is not printed.  Alt-G is the assistant's door in the
- * programming editor, so Borland's item shows no key there and Alt G in the
- * plain one; Modern's Ctrl-G is bound by nobody earlier and shows in both. */
+ * action in this mode is not printed.  Alt-G is Go to Line in every mode, so
+ * the item shows its keys in both: Borland's Alt G, Modern's Alt G and ^G. */
 static void test_menu_key_shadowing(void)
 {
 	char b[96];
@@ -1469,13 +1468,13 @@ static void test_menu_key_shadowing(void)
 
 	wpe_menu_item_text(b, sizeof b, "Go to Line", WPE_ACT_GOTO_LINE, WPE_STYLE_MODERN,
 			   WPE_CTXM_MENU, 23, NULL, 1);
-	same("Modern Go to Line key in wpe", 1, b, "Go to Line           ^G");
+	same("Modern Go to Line keys in wpe", 1, b, "Go to Line   Alt G / ^G");
 	wpe_menu_item_text(b, sizeof b, "Go to Line", WPE_ACT_GOTO_LINE, WPE_STYLE_MODERN,
 			   WPE_CTXM_MENU, 23, NULL, 0);
 	same("Modern Go to Line keys in we", 0, b, "Go to Line   Alt G / ^G");
 	wpe_menu_item_text(b, sizeof b, "Go to Line", WPE_ACT_GOTO_LINE, WPE_STYLE_BORLAND,
 			   WPE_CTXM_MENU, 23, NULL, 1);
-	same("Borland Go to Line key in wpe", 1, b, "Go to Line");
+	same("Borland Go to Line key in wpe", 1, b, "Go to Line        Alt G");
 	wpe_menu_item_text(b, sizeof b, "Go to Line", WPE_ACT_GOTO_LINE, WPE_STYLE_BORLAND,
 			   WPE_CTXM_MENU, 23, NULL, 0);
 	same("Borland Go to Line key in we", 0, b, "Go to Line        Alt G");
@@ -1485,6 +1484,56 @@ static void test_menu_key_shadowing(void)
 				   WPE_CTXM_MENU, 19, NULL, prog);
 		same("Save key in both modes", prog, b, "Save             F2");
 	}
+}
+
+/** A table of three rows that bind one key in three contexts, the rule asked
+    of it directly.  The real table has no row that an earlier context takes
+    in every state, so this is what keeps the rule held: a menu must not print
+    a key that an earlier context gives to another action. */
+/* @scenario SC-config-13 */
+static void test_shadowing_in_a_table_of_its_own(void)
+{
+	const int key = 1234;
+	WpeBinding rows[4];
+	size_t n = sizeof rows / sizeof rows[0];
+
+	memset(rows, 0, sizeof rows);
+	rows[0].action = WPE_ACT_SAVE;       rows[0].context = WPE_CTX_WINDOW;
+	rows[1].action = WPE_ACT_FIND;       rows[1].context = WPE_CTX_PROGRAM;
+	rows[2].action = WPE_ACT_GOTO_LINE;  rows[2].context = WPE_CTX_EDIT;
+	rows[3].action = WPE_ACT_SAVE;       rows[3].context = WPE_CTX_PREFIX_K;
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		rows[i].code = rows[i].code_last = key;
+		rows[i].styles = WPE_STYLES_BOTH;
+	}
+	if (wpe_binding_shadowed_in(rows, n, &rows[0], WPE_STYLE_BORLAND, 1))
+		fail("the first context is shadowed", key, "1", "0");
+	if (!wpe_binding_shadowed_in(rows, n, &rows[2], WPE_STYLE_BORLAND, 1))
+		fail("a key an earlier context binds to another action is not shadowed", key, "0", "1");
+	if (!wpe_binding_shadowed_in(rows, n, &rows[1], WPE_STYLE_MODERN, 1))
+		fail("the window context does not shadow the programming row", key, "0", "1");
+	if (wpe_binding_shadowed_in(rows, n, &rows[3], WPE_STYLE_BORLAND, 1))
+		fail("a letter after a prefix is shadowed", key, "1", "0");
+
+	/* the programming context takes a key only where the editor reads it */
+	rows[0].styles = 0;
+	if (!wpe_binding_shadowed_in(rows, n, &rows[2], WPE_STYLE_BORLAND, 1))
+		fail("the programming row does not shadow in wpe", key, "0", "1");
+	if (wpe_binding_shadowed_in(rows, n, &rows[2], WPE_STYLE_BORLAND, 0))
+		fail("the programming row shadows in the plain editor", key, "1", "0");
+
+	/* a row of another style, or of the same action, takes nothing */
+	rows[0].styles = WPE_STYLE_BIT(WPE_STYLE_MODERN);
+	rows[1].styles = WPE_STYLE_BIT(WPE_STYLE_MODERN);
+	if (wpe_binding_shadowed_in(rows, n, &rows[2], WPE_STYLE_BORLAND, 1))
+		fail("a row of another style shadows", key, "1", "0");
+	rows[0].styles = WPE_STYLES_BOTH;
+	rows[0].action = WPE_ACT_GOTO_LINE;
+	rows[1].action = WPE_ACT_GOTO_LINE;
+	if (wpe_binding_shadowed_in(rows, n, &rows[2], WPE_STYLE_BORLAND, 1))
+		fail("a row of the same action shadows", key, "1", "0");
 }
 
 /** Say which bars this build could not check.  A build without the
@@ -1503,6 +1552,7 @@ int main(void)
 {
 	report_unbuilt_bars();
 	test_menu_key_shadowing();
+	test_shadowing_in_a_table_of_its_own();
 	test_dispatch();
 	test_modern_table();
 	test_delivery();

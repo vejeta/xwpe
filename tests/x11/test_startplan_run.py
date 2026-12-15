@@ -5,7 +5,7 @@ the original built that terminal's command line as shell text with the
 script's name in it, so a script named "a;touch pwned;.sh" also ran "touch
 pwned".  The name now reaches the terminal as one word.  And the box that
 asks before make gets a folder's Arguments is the dialog the terminal, X11
-and Wayland share: Alt-A draws it, Escape runs nothing.  The Wayland twin
+and Wayland share: Alt-K draws it, Escape runs nothing.  The Wayland twin
 (tests/wayland/test_startplan_run.py) runs these same bodies; the terminal
 rows are in tests/test_startplan_run.py.
 """
@@ -127,11 +127,11 @@ def folder_make_arguments(tmp_path):
 @needs("make")
 @pytest.mark.parametrize("xwpe", [SESSION], indirect=True)
 def test_startplan_make_arguments_from_the_folder_ask(folder_make_arguments, xwpe):
-    """Alt-A: the box is drawn, with the folder's Arguments and the line
+    """Alt-K: the box is drawn, with the folder's Arguments and the line
     that make runs the folder's own Makefile; Escape runs nothing."""
     _sleep(SETTLE_S)
     before = xwpe.screenshot()
-    xwpe.key("alt+a", delay=0.6)
+    xwpe.key("alt+k", delay=0.6)
     assert _wait(lambda: "startcmd ask make/make" in _trace(folder_make_arguments),
                  ASK_WAIT_S), _trace(folder_make_arguments)
     _sleep(SETTLE_S)

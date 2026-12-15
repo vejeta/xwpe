@@ -150,9 +150,9 @@ def _ask(s, question):
 
 # @scenario SC-ai-menu-45
 def test_clear_is_refused_while_a_turn_runs_and_works_after_it(tmp_path):
-    """Alt-G n during a streaming reply changes nothing on disk or in memory
+    """Alt-A n during a streaming reply changes nothing on disk or in memory
     and the bar says a turn is running and Esc cancels it first; after the
-    reply, Alt-G n clears and no session file holds a reply with no question."""
+    reply, Alt-A n clears and no session file holds a reply with no question."""
     state = tmp_path / "state"
     env = _env(tmp_path, XWPE_AI_MOCK_REPLY=REPLY_MARK, XWPE_AI_MOCK_DELAY_MS=SLOW_REPLY_MS,
                XDG_STATE_HOME=str(state))
@@ -177,13 +177,13 @@ def test_clear_is_refused_while_a_turn_runs_and_works_after_it(tmp_path):
         trace_after = _trace(tmp_path)
     bar_during = during[-1]
     assert files_before, "no session file after the first turn (nothing to protect)"
-    assert "cleared" not in bar_during, "Alt-G n cleared during a stream: %r" % bar_during
+    assert "cleared" not in bar_during, "Alt-A n cleared during a stream: %r" % bar_during
     assert "running" in bar_during and "Esc" in bar_during, \
         "the bar did not say a turn is running and Esc cancels it: %r" % bar_during
     assert files_during == files_before, \
-        "Alt-G n during a stream touched the session file: %r -> %r" % (files_before, files_during)
+        "Alt-A n during a stream touched the session file: %r -> %r" % (files_before, files_during)
     assert "session reset" not in trace_during, "the session was reset during a stream (trace):\n" + trace_during
-    assert "cleared" in after[-1], "Alt-G n after the turn did not clear: %r" % after[-1]
+    assert "cleared" in after[-1], "Alt-A n after the turn did not clear: %r" % after[-1]
     assert "session reset" in trace_after, "no session reset after the turn (trace):\n" + trace_after
     assert not orphans, "a session file holds a reply with no question: %r" % orphans
     assert not files_after, "Clear left a session file behind: %r" % files_after
@@ -191,12 +191,12 @@ def test_clear_is_refused_while_a_turn_runs_and_works_after_it(tmp_path):
 
 # @scenario SC-ai-menu-23
 def test_the_bar_click_shows_the_first_use_notice_and_y_then_opens_the_dropdown(tmp_path):
-    """Without consent, a click on "Alt-G AI" shows the first-use notice and
+    """Without consent, a click on "Alt-A AI" shows the first-use notice and
     no dropdown; y then opens the dropdown."""
     env = _env(tmp_path, XWPE_AI_CONSENTED="0", XWPE_AI_CONSENT_FILE=str(tmp_path / "marker"))
     with WpeSession(str(tmp_path), "hello\n", filename="notes.txt", env_extra=env) as s:
         disp = s.display()
-        pos = _find(disp, "Alt-G AI")
+        pos = _find(disp, "Alt-A AI")
         assert pos, "no bar entry:\n" + _screen(disp)
         col, row = pos
         s.key(_sgr(0, col, row, True), _sgr(0, col, row, False), delay=0.8)

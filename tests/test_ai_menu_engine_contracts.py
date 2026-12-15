@@ -1,8 +1,8 @@
-"""The dropdown engine under the Alt-G menu: a repeated prefix, bar letters, the divider.
+"""The dropdown engine under the Alt-A menu: a repeated prefix, bar letters, the divider.
 
-The Alt-G dropdown hangs from no bar menu, so three things the top File/Edit
+The Alt-A dropdown hangs from no bar menu, so three things the top File/Edit
 menus do must not happen here: the Alt form of a row letter is not a shortcut
-(the rows advertise "Alt-G <letter>", a prefix and a letter), Left and Right
+(the rows advertise "Alt-A <letter>", a prefix and a letter), Left and Right
 have no neighbouring menu to move to, and the blank divider between the
 actions and the settings is never a row the highlight can rest on.  A main
 menu's own Alt letter, on the other hand, opens that menu from the dropdown
@@ -91,12 +91,12 @@ def _ups_from_last_row_to_build(disp):
 def _open_dropdown(s, delay=0.6):
     s.key(ALT.AI, delay=delay)
     assert DROPDOWN_MARK in _screen(s.display()), \
-        "Alt-G did not open the dropdown:\n" + _screen(s.display())
+        "Alt-A did not open the dropdown:\n" + _screen(s.display())
 
 
 # @scenario SC-ai-menu-14
 def test_a_second_alt_g_leaves_the_one_dropdown_as_it_is(tmp_path):
-    """Alt-G with the dropdown open runs no row and opens no second box: the
+    """Alt-A with the dropdown open runs no row and opens no second box: the
     trace holds one open line, the dropdown is still up with Ask highlighted,
     and one Esc then closes it."""
     with WpeSession(str(tmp_path), "hello\n", filename="notes.txt", env_extra=_env(tmp_path)) as s:
@@ -110,11 +110,11 @@ def test_a_second_alt_g_leaves_the_one_dropdown_as_it_is(tmp_path):
         s.key("\033", delay=0.4)
         closed = s.display()
     assert AGENT_POPUP not in _screen(second), \
-        "the second Alt-G ran the Agent row (its letter is G):\n" + _screen(second)
+        "the second Alt-A ran the Agent row (its letter is G):\n" + _screen(second)
     assert DROPDOWN_MARK in _screen(second), \
-        "the dropdown is gone after the second Alt-G:\n" + _screen(second)
+        "the dropdown is gone after the second Alt-A:\n" + _screen(second)
     assert trace.count("menu open") == 1, "the dropdown was opened twice (trace):\n" + trace
-    assert ask_after == lit, "the highlight left Ask after the second Alt-G: %r -> %r" % (lit, ask_after)
+    assert ask_after == lit, "the highlight left Ask after the second Alt-A: %r -> %r" % (lit, ask_after)
     assert DROPDOWN_MARK not in _screen(closed), "one Esc did not close the dropdown:\n" + _screen(closed)
 
 

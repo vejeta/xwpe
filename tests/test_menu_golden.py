@@ -204,13 +204,14 @@ def test_modern_menus_differ_from_borland_only_by_key_text():
 
 # @scenario SC-menus-07
 def test_go_to_line_key_follows_the_mode_and_the_style():
-    """Borland `wpe` shows no key (Alt-G is the assistant there), `we` shows
-    Alt G, and Modern shows ^G in both."""
+    """Borland shows Alt G in `wpe` and in `we` (Alt-G is Go to Line in every
+    mode), and Modern shows Alt G and ^G in both."""
     def go_to_line(style, mode):
         rows = [l for l in _lines(style, mode, "search") if "Go to Line" in l]
         assert len(rows) == 1
         return rows[0]
-    assert "Alt G" not in go_to_line("borland", "anchor")
+    assert "Alt G" in go_to_line("borland", "anchor")
     assert "Alt G" in go_to_line("borland", "we")
+    assert "Alt G" in go_to_line("modern", "anchor")
     assert "^G" in go_to_line("modern", "anchor")
     assert "^G" in go_to_line("modern", "we")

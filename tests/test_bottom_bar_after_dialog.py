@@ -77,7 +77,7 @@ def assert_one_bar(s, border_before, label):
 
 
 def arm_pane(s):
-    """Alt-G a: open the chat pane, docked under the file and focused."""
+    """Alt-A a: open the chat pane, docked under the file and focused."""
     s.key(ALT.AI)
     s.key("a", delay=0.6)
 

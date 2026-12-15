@@ -470,7 +470,7 @@ def composer_env(workdir, trace):
 
 
 def open_composer(w):
-    """Alt-G g, some text, Alt-M: the multi-line composer is on top."""
+    """Alt-A g, some text, Alt-M: the multi-line composer is on top."""
     w.key(ALT.AI, delay=0.6)
     w.key(AGENT_KEY, delay=1.0)
     assert wait_screen(w, AGENT_PROMPT, tmo=OPEN_WAIT_S), screen_text(w)

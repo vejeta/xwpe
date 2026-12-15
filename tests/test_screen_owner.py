@@ -432,7 +432,7 @@ def test_stop_under_the_window_list_is_shown_when_it_closes(tmp_path):
 # gate's hold, so the build waits for the row instead of for a clock of its
 # own, and the row says when the build's end comes under the menu bar.
 BUILD_SRC = "int main(void)\n{\n    undef_x = 1;\n    return 0;\n}\n"
-ALT_A = "\033a"               # Run > Execute Make
+ALT_K = "\033k"              # Run > Execute Make
 DEFERRED_BUILD = "paint deferred the build's end"
 BUILD_STATUS_RE = re.compile(r"^m+q[A-Z][* ]q\s+(\d+):(\d+)\s+q")
 BUILD_END_S = 15
@@ -468,7 +468,7 @@ def test_a_build_that_ends_under_the_f10_bar_jumps_to_its_error_when_it_closes(
     trace = tmp_path / TRACE
     with WpeSession(str(tmp_path), BUILD_SRC, filename="b.c", cols=160,
                     wait=1.5, env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert _wait_for(w, lambda: "BUILD_START" in _screen(w), OUTPUT_TIMEOUT_S), \
             "the make should start:\n%s" % _screen(w)
         w.key(F10, delay=0.3)

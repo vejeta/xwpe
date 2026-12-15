@@ -307,7 +307,7 @@ def _trace_text(path):
 
 
 def _start_hosted_turn(w, task="think for a while"):
-    """Ask the hosted engine for @task: Alt-G g, then the task and Enter."""
+    """Ask the hosted engine for @task: Alt-A g, then the task and Enter."""
     w.key(ALT.AI)
     w.key("g", delay=0.5)
     w.key(task)
@@ -629,7 +629,7 @@ def test_G10_idle_pane_closes(tmp_path):
            "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
            "XWPE_AI_MOCK_REPLY": "done"}
     with WpeSession(str(tmp_path), src, filename="t.c", env_extra=env) as w:
-        w.key(ALT.AI); w.key("a", delay=1.0)  # Alt-G a -> open chat pane
+        w.key(ALT.AI); w.key("a", delay=1.0)  # Alt-A a -> open chat pane
         assert wait_screen(w, "Esc leaves", tmo=5), "pane not open"
         assert active_title(w) == "AI", "the pane is not focused: %r" % active_title(w)
         w.key(ESC, delay=0.5)
@@ -850,7 +850,7 @@ def test_G15_ai_pane_behind_file_window(tmp_path):
            "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
            "XWPE_AI_MOCK_REPLY": "done"}
     with WpeSession(str(tmp_path), src, filename="t.c", env_extra=env) as w:
-        w.key(ALT.AI); w.key("a", delay=1.0)  # Alt-G a -> open chat pane
+        w.key(ALT.AI); w.key("a", delay=1.0)  # Alt-A a -> open chat pane
         assert wait_screen(w, "Esc leaves", tmo=5)
         w.key(F6, delay=0.5)  # F6 = next window -> file window focused
         assert wait_until(w, lambda: "t.c" in "\n".join(w.display()), tmo=5,

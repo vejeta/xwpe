@@ -18,14 +18,14 @@ def test_text_adapter_streams_cli_output(tmp_path):
     # answer and exits -- exactly the shape of a one-shot text CLI.
     env = {
         "XWPE_AI_ENABLE": "1",
-        "XWPE_AI_AGENT_ENGINE": "claude-code",       # Agent (Alt-G g) uses the host
+        "XWPE_AI_AGENT_ENGINE": "claude-code",       # Agent (Alt-A g) uses the host
         "XWPE_AI_HOST_ADAPTER": "text",              # ... via the plain-text adapter
         "XWPE_AI_HOST_CMD": "cat >/dev/null; printf 'TEXTADAPTER_OK line one\\nand line two\\n'",
         "XWPE_AI_TRACE": str(tmp_path / "h.trace"),
     }
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env, filename="t.c") as s:
-        s.key(ALT.AI); s.key("g"); s._drain(0.5)     # Alt-G g -> host engine
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)     # Alt-A g -> host engine
         s.key("say hello"); s.key("\r", delay=1.0)
         assert wait_screen(s, "TEXTADAPTER_OK", 12), \
             "the text adapter's output never reached the pane:\n" + "\n".join(s.display())

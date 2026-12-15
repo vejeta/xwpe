@@ -328,7 +328,7 @@ def _between_keep_and_next_notice(ai):
 @requires("enable-ai")
 def test_a_notice_answered_in_the_gap_is_not_acted_on_at_the_turn(tmp_path):
     """The assistant's stall policy ("wait") asks for the turn while the
-    Alt-Q prefix is up.  One write closes the prefix and types Alt-G W (keep
+    Alt-Q prefix is up.  One write closes the prefix and types Alt-A W (keep
     waiting), which is handled first.  The turn then finds the notice gone
     and does nothing: no second keep by the policy at that turn."""
     srv = A._Script([("DONE ok", gui_owner.scaled(60))])
@@ -352,7 +352,7 @@ def test_a_notice_answered_in_the_gap_is_not_acted_on_at_the_turn(tmp_path):
             w._drain(L.SETTLE_S)
             ai = A._trace(tmp_path)
             assert KEPT_BY_KEY in ai, \
-                "the typed Alt-G W should be handled first:\n%s" % ai
+                "the typed Alt-A W should be handled first:\n%s" % ai
             assert POLICY_AT_TURN not in _between_keep_and_next_notice(ai), \
                 "the turn must not act on a notice the user answered:\n%s" % ai
             assert w.alive(), "the editor ended"

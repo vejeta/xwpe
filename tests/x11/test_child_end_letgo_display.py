@@ -77,7 +77,7 @@ def _start_kept_job(xwpe):
         fh.write(STANDIN % {"stay": gate.stay_line("sh"),
                             "pidfile": os.path.join(folder, JOB_PID_FILE)})
     os.chmod(standin, 0o755)
-    xwpe.key("alt+g")
+    xwpe.key("alt+a")
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)

@@ -1,7 +1,7 @@
 """Five contracts of the Edit review that were written down but not kept.
 
 - The assistant edits files, not its own transcript: with the AI pane focused,
-  Alt-G e, c and f send nothing and the pane says there is no file here.
+  Alt-A e, c and f send nothing and the pane says there is no file here.
 - An accepted edit that was saved and then undone leaves the window modified,
   so the status row carries its mark and Alt-X asks before the reverted text
   is lost; the disk keeps the saved edit until the next save.
@@ -113,7 +113,7 @@ def _chat_once(s, prompt="hello"):
 
 
 def _refusal_on_the_pane(s, tmp_path, letter, instr):
-    """Alt-G <letter> with the pane focused: nothing is sent, the pane says
+    """Alt-A <letter> with the pane focused: nothing is sent, the pane says
     there is no file, and the transcript is still there.  An Edit prompt that
     opens anyway is answered, so the unfixed editor shows what it does next."""
     seen = len(_trace(tmp_path))        # the chat's own lines end here
@@ -126,15 +126,15 @@ def _refusal_on_the_pane(s, tmp_path, letter, instr):
     shown = _screen(s)
     txt = _trace(tmp_path)[seen:]
     assert "edit instr=" not in txt, \
-        "Alt-G %s on the pane sent an edit:\n%s" % (letter, txt)
+        "Alt-A %s on the pane sent an edit:\n%s" % (letter, txt)
     assert "stream start" not in txt and "plan task=" not in txt, \
-        "Alt-G %s on the pane opened a stream:\n%s" % (letter, txt)
+        "Alt-A %s on the pane opened a stream:\n%s" % (letter, txt)
     assert BOX not in shown and "Proposed completion" not in shown, \
-        "Alt-G %s on the pane opened a review box over the transcript:\n%s" % (letter, shown)
+        "Alt-A %s on the pane opened a review box over the transcript:\n%s" % (letter, shown)
     assert NO_FILE_LINE in shown, \
-        "the pane does not say there is no file to edit after Alt-G %s:\n%s" % (letter, shown)
+        "the pane does not say there is no file to edit after Alt-A %s:\n%s" % (letter, shown)
     assert CHAT_REPLY in shown, \
-        "the transcript was lost after Alt-G %s on the pane:\n%s" % (letter, shown)
+        "the transcript was lost after Alt-A %s on the pane:\n%s" % (letter, shown)
 
 
 # @scenario SC-ai-edit-01b

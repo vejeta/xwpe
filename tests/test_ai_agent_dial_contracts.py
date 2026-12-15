@@ -2,7 +2,7 @@
 
 Under "edits" a write is auto-approved and a command or web tool still asks;
 under "auto" a web tool is auto-approved too, and the search actually reaches
-the server. Alt-G y cycles the dial with a flash that replaces the status
+the server. Alt-A y cycles the dial with a flash that replaces the status
 bar for one key, the choice is written to xwperc and shown in the next
 header. Lowering the dial mid-run (auto -> ask) makes the very next write
 ask, and the run is still checkpointed and reviewable at the end. In the

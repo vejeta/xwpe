@@ -154,7 +154,7 @@ def _seed_repo(xwpe):
 
 def _launch(xwpe):
     """Ask the assistant for the run."""
-    xwpe.key("alt+g")
+    xwpe.key("alt+a")
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=0.8)

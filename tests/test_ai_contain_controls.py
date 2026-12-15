@@ -1,11 +1,11 @@
 """The user's controls over the containment: the Options > AI radio and its
-probe line, the Containment info row of the Alt-G menu, and the pane header's
+probe line, the Containment info row of the Alt-A menu, and the pane header's
 words.
 
 Options > AI has a Containment radio (Strict, Standard, Off) with one line
 under it that says what this machine can hold.  The radio shows the mode in
 force and Ok keeps only a mode the user changed, so a session started with
-XWPE_AI_CONTAIN never turns the environment into configuration.  Alt-G I
+XWPE_AI_CONTAIN never turns the environment into configuration.  Alt-A I
 prints the full report into the pane.  The header ends with a word: a sandbox
 whose helper is missing is "contained (partial)", and UNCONTAINED (the system
 holds nothing, or the mode is Off) is written in the error colour.
@@ -182,7 +182,7 @@ def test_the_menu_row_prints_the_report_into_the_pane(tmp_path):
             "[AI] this system: none (Linux): environment and limits only",
             "[AI] commands: fs=none net=uncontrolled",
             "[AI] test seam: XWPE_AI_CONTAIN_FORCE=none"]))
-    assert "Containment info" in menu and "Alt-G I" in menu, menu
+    assert "Containment info" in menu and "Alt-A I" in menu, menu
     assert "[AI] containment: standard (Options > AI, AIContain)" in text, text
     assert "[AI] this system: none (Linux): environment and limits only" in text, text
     assert "[AI] commands: fs=none net=uncontrolled" in text, text

@@ -3,7 +3,7 @@ it under the default (old) key style, and the places keys are read.
 
 The list is the one the state channel must answer for: a kind whose keys
 get no dump back is a key path the channel misses.  No assistant key and
-no programming-layer key (Alt-G, Ctrl-G, Alt-Q) is here: the session runs
+no programming-layer key (Alt-A, Ctrl-G, Alt-Q) is here: the session runs
 with the assistant off and those keys belong to other layers.
 """
 from .oracle import (ALT_BACKSPACE, BACKSPACE, CTRL_DEL, CTRL_END, CTRL_HOME,

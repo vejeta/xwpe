@@ -1,6 +1,6 @@
 """A second AI request while one runs is QUEUED, not a cancel.
 
-Alt-G no longer cancels a running task; it opens the menu, and starting another
+Alt-A no longer cancels a running task; it opens the menu, and starting another
 action queues it (depth 1) to run when the current one finishes.  Esc is the
 explicit cancel, and it also clears the queue.
 """

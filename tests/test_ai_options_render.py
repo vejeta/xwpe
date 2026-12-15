@@ -109,7 +109,7 @@ def bottom_border_row(rows, left, right, below):
 
 def menu_lists_ai(rows):
     """True if the open Options menu has an "AI" item (a cell of its box that
-    reads exactly AI, so the bottom bar's "Alt-G AI" cannot stand in)."""
+    reads exactly AI, so the bottom bar's "Alt-A AI" cannot stand in)."""
     return any(p.strip() == "AI" for ln in rows for p in ln.split("x"))
 
 

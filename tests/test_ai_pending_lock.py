@@ -21,7 +21,7 @@ progress indicator does not overwrite, and launched when the running task ends.
 
 Red/green: on the unfixed tree the typed characters reach the buffer (the review
 then offers 2 hunks instead of 1, and the typed text is on screen), and a second
-Alt-G e answers "a task is already running" with no queued notice and never runs;
+Alt-A e answers "a task is already running" with no queued notice and never runs;
 with the fix the buffer is untouched, the status row explains why, and the second
 request is announced as queued and runs after the first.
 """

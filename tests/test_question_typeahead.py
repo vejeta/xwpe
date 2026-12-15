@@ -161,7 +161,7 @@ class Held:
     # -- driving -------------------------------------------------------------
     def start_run(self, request):
         """Ask the agent; the editor is held at the point when it gets there."""
-        self.s.send([alt("g")])
+        self.s.send([alt("a")])
         self.s.send(["g"])
         self.s.send(list(request))
         os.write(self.s.master_fd, b"\r")

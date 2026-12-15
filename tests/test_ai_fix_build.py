@@ -1,4 +1,4 @@
-"""Alt-G B: the "fix the build" loop.
+"""Alt-A B: the "fix the build" loop.
 
 Fix-build launches the agent with NO prompt: it detects the build command
 (here `make`, because a Makefile is present), then runs it, reads the errors,
@@ -39,7 +39,7 @@ def test_fix_build_loop(tmp_path):
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env, filename="t.c") as s:
         s._drain(0.5)
-        s.key(ALT.AI); s.key("b"); s._drain(0.5)     # Alt-G B: fix the build
+        s.key(ALT.AI); s.key("b"); s._drain(0.5)     # Alt-A B: fix the build
         def build_fix_ended():
             t = trace.read_text() if trace.exists() else ""
             return "conv error" in t or "agent done" in t or (tmp_path / "ok.flag").exists()

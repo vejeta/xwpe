@@ -22,7 +22,7 @@ from host_tools import require
 from wpe_driver import WpeSession, WAIT_SCALE, ALT, wait_until
 
 DEL = "\x7f"                 # what Terminal.app, iTerm2 and kitty send for Backspace
-ALT_A = "\033a"              # Run > Execute Make
+ALT_K = "\033k"             # Run > Execute Make
 
 
 def _backspace_is_ctrl_h(source):
@@ -164,7 +164,7 @@ def test_a_child_that_floods_past_the_cap_is_killed(tmp_path):
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="t.c", wait=1.5) as w:
         pid = w.proc.pid
-        w.key(ALT_A, delay=1.0)
+        w.key(ALT_K, delay=1.0)
         child_pid_file = tmp_path / "flood.pid"
         try:
             ended = _wait_for(

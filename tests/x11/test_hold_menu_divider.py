@@ -1,6 +1,6 @@
 """A button let go inside an open dropdown acts where it is let go (X11).
 
-The Alt-G dropdown is opened by a key and has a divider between its actions
+The Alt-A dropdown is opened by a key and has a divider between its actions
 and its settings.  A press on a row followed by a drag onto the divider and a
 release there runs nothing and leaves the dropdown open; a release off the
 menu closes it and runs nothing.  Native Wayland runs the same rows
@@ -59,8 +59,8 @@ def _move(xwpe, where):
 
 
 def _open_the_dropdown(xwpe):
-    """Alt-G, and the pixel of the Ask row and of the divider."""
-    xwpe.key("alt+g", delay=1.0)
+    """Alt-A, and the pixel of the Ask row and of the divider."""
+    xwpe.key("alt+a", delay=1.0)
     return _row_point(xwpe, ASK_ROW), _row_point(xwpe, DIVIDER_ROW)
 
 

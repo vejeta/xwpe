@@ -1,6 +1,6 @@
 """A pending AI edit must survive its target window being closed.
 
-Alt-G e starts an edit that finishes from the fd-loop; until the reply lands,
+Alt-A e starts an edit that finishes from the fd-loop; until the reply lands,
 a heartbeat repaints the "[AI edit] working" spinner through the target window
 every ~120 ms.  Closing that window (Ctrl-W) while the edit is in flight used
 to leave the spinner holding a freed window: SIGSEGV on a normal build, a

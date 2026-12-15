@@ -44,7 +44,7 @@ def _screen(s):
 # @scenario SC-ai-menu-28
 def test_accepting_writes_the_marker_and_the_notice_does_not_return(tmp_path):
     """After y the marker holds "1" and a newline in a 0700 directory under
-    XDG_CONFIG_HOME, and the next Alt-G opens the dropdown with no notice."""
+    XDG_CONFIG_HOME, and the next Alt-A opens the dropdown with no notice."""
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=_env(tmp_path)) as s:
         _enable_in_options(s)
         s.key(ALT.AI, delay=0.8)
@@ -57,19 +57,19 @@ def test_accepting_writes_the_marker_and_the_notice_does_not_return(tmp_path):
         s.key("\033", delay=0.4)
     marker = _marker(tmp_path)
     assert "first use" in notice and DROPDOWN_MARK not in notice, \
-        "the first Alt-G did not show the notice alone:\n" + notice
+        "the first Alt-A did not show the notice alone:\n" + notice
     assert DROPDOWN_MARK in accepted, "y did not open the dropdown:\n" + accepted
     assert marker.exists(), "no marker at %s" % marker
     assert marker.read_text() == MARKER_CONTENT, "marker content %r" % marker.read_text()
     mode = stat.S_IMODE(os.stat(str(marker.parent)).st_mode)
     assert mode == PRIVATE_DIR_MODE, "marker directory mode %o, expected %o" % (mode, PRIVATE_DIR_MODE)
-    assert DROPDOWN_MARK in again, "the second Alt-G did not open the dropdown at once:\n" + again
+    assert DROPDOWN_MARK in again, "the second Alt-A did not open the dropdown at once:\n" + again
 
 
 # @scenario SC-ai-menu-29
 def test_declining_says_so_writes_nothing_and_the_notice_comes_back(tmp_path):
     """After n the pane reports "not enabled" and no marker exists; the next
-    Alt-G waits on the notice again (no dropdown) until y answers it."""
+    Alt-A waits on the notice again (no dropdown) until y answers it."""
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=_env(tmp_path)) as s:
         _enable_in_options(s)
         s.key(ALT.AI, delay=0.8)
@@ -81,18 +81,18 @@ def test_declining_says_so_writes_nothing_and_the_notice_comes_back(tmp_path):
         s.key("y", delay=0.8)
         answered = _screen(s)
         s.key("\033", delay=0.4)
-    assert "[AI] not enabled - press Alt-G again when you want it" in declined, \
+    assert "[AI] not enabled - press Alt-A again when you want it" in declined, \
         "declining did not report it:\n" + declined
     assert not marker_after_n, "declining wrote a marker"
     assert DROPDOWN_MARK not in asked_again, \
-        "the second Alt-G opened the dropdown without asking again:\n" + asked_again
+        "the second Alt-A opened the dropdown without asking again:\n" + asked_again
     assert DROPDOWN_MARK in answered, "y did not answer the second notice:\n" + answered
     assert _marker(tmp_path).exists(), "accepting the second notice wrote no marker"
 
 
 # @scenario SC-ai-menu-31
 def test_consented_environment_skips_the_notice_and_writes_no_marker(tmp_path):
-    """With XWPE_AI_CONSENTED=1 and no marker, Alt-G opens the dropdown at once
+    """With XWPE_AI_CONSENTED=1 and no marker, Alt-A opens the dropdown at once
     and no marker is written."""
     env = _env(tmp_path, XWPE_AI_CONSENTED="1")
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=env) as s:

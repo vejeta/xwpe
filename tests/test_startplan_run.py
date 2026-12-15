@@ -1,7 +1,7 @@
 """Run, Make, Execute and the language servers start from a start plan.
 
 A start-folder xwperc can set the Arguments that Run (Ctrl-F9) and Execute
-Make (Alt-A) hand to the program and to make.  The original spliced them,
+Make (Alt-K) hand to the program and to make.  The original spliced them,
 and the program's and the file's names, into a shell line, so a folder's
 "; touch ran" ran, and so did a file named "a;touch pwned;.c" at Ctrl-F9 or
 at the file manager's Execute.  Now the program and every file name are
@@ -23,7 +23,7 @@ from wpe_driver import ALT, WpeSession, wait_screen
 from test_startplan import Folder, _screen, _wait
 
 CTRL_F9 = "\033[20;5~"     # Run: build, then run
-ALT_A = "\033a"            # Execute Make
+ALT_K = "\033k"           # Execute Make
 ALT_Q = "\033q"            # the language server prefix
 ALT_E = "\033e"            # the file manager's Execute button
 ESC = "\033"
@@ -220,13 +220,13 @@ MAKE_ARGS = "--eval=x:=$(shell\ttouch\tran)"
 @needs_make
 def test_startplan_make_arguments_from_the_folder_ask(tmp_path):
     """The folder's xwperc hands make an --eval that would touch a file:
-    Alt-A shows it and that make runs the folder's own Makefile, and Esc
+    Alt-K shows it and that make runs the folder's own Makefile, and Esc
     runs nothing (the original ran make with it unasked)."""
     folder = Folder(tmp_path)
     (folder.ws / "Makefile").write_text(MAKEFILE)
     folder.xwperc("[Programming]\nArguments : %s\n" % MAKE_ARGS)
     with folder.session() as s:
-        s.key(ALT_A, delay=0.8)
+        s.key(ALT_K, delay=0.8)
         asked = wait_screen(s, "Command from ./xwperc", tmo=BOX_WAIT)
         box = _screen(s)
         s.key(ESC, delay=0.8)
@@ -247,7 +247,7 @@ def test_startplan_make_with_the_users_own_arguments_is_silent(tmp_path):
     folder = Folder(tmp_path)
     (folder.ws / "Makefile").write_text(MAKEFILE)
     with folder.session() as s:
-        s.key(ALT_A, delay=0.8)
+        s.key(ALT_K, delay=0.8)
         done = _wait(s, lambda: (folder.ws / "made.out").exists(), RUN_WAIT)
         screen = _screen(s)
         s._drain(SETTLE)

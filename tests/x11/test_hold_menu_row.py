@@ -1,6 +1,6 @@
 """A click on a row of a dropdown opened by a key runs that row (X11).
 
-Every menu opened by a key (here the Alt-G dropdown, which goes through the
+Every menu opened by a key (here the Alt-A dropdown, which goes through the
 same code as F10 and Alt-F) takes a press on one of its rows as a click: the
 button is pressed and let go on the row, and the row runs.  Native Wayland runs
 the same row (tests/wayland/test_hold_menu_row.py); the terminal's twin is
@@ -51,13 +51,13 @@ def _row_point(xwpe, row):
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_a_quick_click_on_a_row_of_a_key_opened_dropdown_runs_the_row(xwpe):
-    """The Alt-G dropdown opened by its key, the Ask row pressed and let go
+    """The Alt-A dropdown opened by its key, the Ask row pressed and let go
     on at once: the row ran (the trace says the assistant's pane opened).
 
     The editor is stopped while the click is sent, so the press and the
     release are both queued before it reads the press: a press that is read
     as the start of a drag would find the button already up."""
-    xwpe.key("alt+g", delay=1.0)
+    xwpe.key("alt+a", delay=1.0)
     ask = _row_point(xwpe, ASK_ROW)
     _door(xwpe).pointer(ask[0], ask[1], window=_window(xwpe))
     os.kill(xwpe.proc.pid, signal.SIGSTOP)

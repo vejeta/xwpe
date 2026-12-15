@@ -14,7 +14,7 @@
 #
 # What the table decides is not here: windows, menus, help, quit, the
 # programming and debugger keys, undo, the clipboard, search, the letters after
-# Ctrl-K, Ctrl-O, Ctrl-G, Alt-Q and Alt-G, and the Watches window's keys.
+# Ctrl-K, Ctrl-O, Ctrl-G, Alt-Q and Alt-A, and the Watches window's keys.
 #
 # "dialog field editing" is a box's own keys (Esc, Enter, Tab, the cursor, the
 # letters of its fields).  "compose" is the decoders and what re-encodes a key

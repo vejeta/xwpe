@@ -60,7 +60,7 @@ def _trace(tmp_path):
 
 
 def _start(s, task="go"):
-    s.key("\033g"); s.key("g")
+    s.key("\033a"); s.key("g")
     s.key(task); s.key("\r", delay=1.0)
 
 
@@ -127,7 +127,7 @@ def test_a_browsed_chat_pane_is_brought_back_to_a_question(tmp_path):
     env["XWPE_AI_WEB"] = "1"
     env["XWPE_AI_MOCK_DELAY_MS"] = str(int(MOCK_DELAY_MS * gui_owner.wait_scale()))
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-        s.key("\033g"); s.key("a")
+        s.key("\033a"); s.key("a")
         s.key("first"); s.key("\r", delay=0.5)
         assert wait_screen(s, "answer line 39", tmo=TURN_S + 8), "\n".join(s.display(drain=0))
         s.key("next"); s.key("\r", delay=0.5)
@@ -254,7 +254,7 @@ def test_text_in_a_script_of_long_characters_keeps_its_rows_across_a_resize(tmp_
     reply = " ".join([CYRILLIC_WORD] * 60)
     env = _env(tmp_path, reply)
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-        s.key("\033g"); s.key("a")
+        s.key("\033a"); s.key("a")
         s.key("hi"); s.key("\r", delay=0.5)
         assert wait_screen(s, CYRILLIC_WORD, tmo=TURN_S), "\n".join(s.display(drain=0))
         s._drain(1.5)
@@ -277,7 +277,7 @@ def test_a_streamed_row_of_wide_characters_never_ends_inside_one(tmp_path):
     character, so no row holds half of one."""
     reply = "中" * 120
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, reply)) as s:
-        s.key("\033g"); s.key("a")
+        s.key("\033a"); s.key("a")
         s.key("hi"); s.key("\r", delay=0.5)
         assert wait_screen(s, "中", tmo=TURN_S), "\n".join(s.display(drain=0))
         s._drain(1.5)

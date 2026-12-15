@@ -1,4 +1,4 @@
-"""AI assistant -- LIVE Multi-file edit (Alt-G f, the plan) against a real local Ollama model.
+"""AI assistant -- LIVE Multi-file edit (Alt-A f, the plan) against a real local Ollama model.
 
 A bug that spans files: main.c prints add(2,3), add.h declares it, add.c
 returns a - b.  The model must STUDY the workspace (read the other files),

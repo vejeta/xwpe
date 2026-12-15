@@ -62,7 +62,7 @@ POLICY_NAMES = ["ask", "edits", "auto"]           # wpe_ai_policy_name
 AGENT_ROW = 16
 AGENT_CLAUDE_CODE_GLYPH_X = 35
 AGENT_CLAUDE_CODE_LABEL = "Claude Code"
-AGENT_ROW_MARKER = "Agent (Alt-G g):"             # only in an agent-host build
+AGENT_ROW_MARKER = "Agent (Alt-A g):"             # only in an agent-host build
 
 # The Containment radio lies in one row of three: Strict, Standard, Off, 14
 # cells apart, on the row under the Agent engine's (the one after Advanced in a

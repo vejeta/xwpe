@@ -14,7 +14,7 @@
 # the sources and fails when the rule does not name it.
 #
 #  1. WpeFillSubmenuItem and WpeFillBoundItem are called only in we_menus.c
-#     and in the two prefix dropdown builders (the assistant's Alt-G menu in
+#     and in the two prefix dropdown builders (the assistant's Alt-A menu in
 #     we_ai_ui.c, the language server's Alt-Q menu in we_debug.c), which hang
 #     from no bar entry.  Their counts, and the definition, the prototype and
 #     the extern, are named in tests/check-menus.allow (`file count reason`);

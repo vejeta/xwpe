@@ -1,8 +1,8 @@
 """AI assistant -- the bottom-bar entry and its action menu.
 
 Parity with the LSP bottom bar: when the assistant is enabled the editor's
-status bar gains a mouse-clickable "Alt-G AI" entry, and opening it (a click,
-or Alt-G followed by any unbound key) pops up a menu listing every AI action.
+status bar gains a mouse-clickable "Alt-A AI" entry, and opening it (a click,
+or Alt-A followed by any unbound key) pops up a menu listing every AI action.
 When the assistant is off the entry is absent -- the classic bar is untouched.
 
 A plain .txt file is used on purpose: a .c file gets the contextual LSP bar
@@ -28,7 +28,7 @@ def test_ai_bar_entry_shown_when_enabled(tmp_path):
                     env_extra=env) as s:
         s._drain(0.6)
         disp = "\n".join(s.display())
-    assert "Alt-G AI" in disp, "AI bar entry not shown when enabled:\n" + disp
+    assert "Alt-A AI" in disp, "AI bar entry not shown when enabled:\n" + disp
 
 
 # @scenario SC-ai-menu-24
@@ -39,20 +39,20 @@ def test_ai_bar_entry_absent_when_disabled(tmp_path):
                     env_extra=env) as s:
         s._drain(0.6)
         disp = "\n".join(s.display())
-    assert "Alt-G AI" not in disp, "AI bar entry leaked while disabled:\n" + disp
+    assert "Alt-A AI" not in disp, "AI bar entry leaked while disabled:\n" + disp
 
 
 # @scenario SC-ai-menu-48
 def test_ai_bar_entry_on_code_file(tmp_path):
     # On a .c file (which gets the contextual LSP bar) enabling AI shows the
-    # COMBINED bar: the "Alt-Q ? <server>" LSP hint stays AND the "Alt-G AI"
+    # COMBINED bar: the "Alt-Q ? <server>" LSP hint stays AND the "Alt-A AI"
     # entry is added -- both features are usable at once, neither hint is lost.
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock"}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="prog.c", env_extra=env) as s:
         s._drain(0.6)
         disp = "\n".join(s.display())
-    assert "Alt-G AI" in disp, "AI bar entry missing on a code file:\n" + disp
+    assert "Alt-A AI" in disp, "AI bar entry missing on a code file:\n" + disp
     assert "Alt-Q" in disp, "LSP hint lost on a code file when AI is on:\n" + disp
 
 
@@ -72,8 +72,8 @@ def test_ai_bar_refreshes_when_toggled_in_options(tmp_path):
         s.key("\033o", delay=1.0)                              # Ok
         s._drain(0.8)
         after = "\n".join(s.display())
-    assert "Alt-G AI" not in before, "entry shown before enabling:\n" + before
-    assert "Alt-G AI" in after, "bar did not refresh after enabling:\n" + after
+    assert "Alt-A AI" not in before, "entry shown before enabling:\n" + before
+    assert "Alt-A AI" in after, "bar did not refresh after enabling:\n" + after
 
 
 # @scenario SC-ai-menu-01
@@ -87,7 +87,7 @@ def test_ai_menu_opens_and_lists_actions(tmp_path):
     }
     with WpeSession(str(tmp_path), SEED, filename="notes.txt",
                     env_extra=env) as s:
-        s.key(ALT.AI)                 # Alt-G opens the menu directly
+        s.key(ALT.AI)                 # Alt-A opens the menu directly
         s._drain(0.8)
         disp = "\n".join(s.display())
     txt = trace.read_text() if trace.exists() else ""
@@ -116,7 +116,7 @@ def test_menu_shows_clear_labels_and_state(tmp_path):
 
 
 def test_menu_settings_entry_opens_options(tmp_path):
-    # "AI settings..." (Alt-G s) opens the Options > AI dialog.
+    # "AI settings..." (Alt-A s) opens the Options > AI dialog.
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock"}
     with WpeSession(str(tmp_path), SEED, filename="notes.txt",
                     env_extra=env) as s:
@@ -130,7 +130,7 @@ def test_menu_settings_entry_opens_options(tmp_path):
 # @scenario SC-ai-chat-46
 # @scenario SC-ai-menu-44
 def test_clear_conversation_flashes_without_opening_pane(tmp_path):
-    # "Clear conversation" (Alt-G n) confirms with a status-line flash and must
+    # "Clear conversation" (Alt-A n) confirms with a status-line flash and must
     # not open the AI pane just to report it.
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock"}
     with WpeSession(str(tmp_path), SEED, filename="notes.txt",

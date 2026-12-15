@@ -52,7 +52,7 @@ def _red_green(img):
 def test_ai_diff_overlay_colours_under_wayland(xwpe):
     before = xwpe.screenshot()
     rb, gb = _red_green(before)
-    xwpe.key("alt+g")                 # AI prefix
+    xwpe.key("alt+a")                 # AI prefix
     xwpe.key("e", delay=0.6)          # e = Edit -> instruction dialog
     xwpe.type("rewrite the file")
     xwpe.key("Return", delay=2.2)     # stream (mock) then the diff overlay opens

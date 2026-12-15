@@ -118,7 +118,7 @@ def _run_kept_command(xwpe, folder, template, **extra):
         fh.write(template % dict(extra, stay=gate.stay_line("sh"),
                                  pidfile=os.path.join(folder, JOB_PID_FILE)))
     os.chmod(standin, 0o755)
-    xwpe.key("alt+g")
+    xwpe.key("alt+a")
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)

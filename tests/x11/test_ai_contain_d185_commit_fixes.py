@@ -70,7 +70,7 @@ def test_v12_the_review_comes_back_under_x11(xwpe):
     _git(folder, "add", "t.c")
     _git(folder, "commit", "-q", "-m", "seed")
     head = _git(folder, "rev-parse", "HEAD").strip()
-    xwpe.key("alt+g")
+    xwpe.key("alt+a")
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)

@@ -1,6 +1,6 @@
 """A window the editor writes itself has no file behind it.
 
-The assistant's multi-line composer (Alt-G g, then Alt-M in the prompt) and its
+The assistant's multi-line composer (Alt-A g, then Alt-M in the prompt) and its
 pane are windows named like files, but the name is a label: nothing is read
 from the disk for them and nothing is ever written under it.  F2 says in one
 sentence that the window is not a file and points to Save As; a file that has
@@ -44,7 +44,7 @@ def _session(tmp_path):
 
 
 def _open_composer(w, text="hello"):
-    """Alt-G g, the text, Alt-M: the multi-line composer window, changed."""
+    """Alt-A g, the text, Alt-M: the multi-line composer window, changed."""
     w.key(ALT.AI)
     w.key("g", delay=1.0)
     w.key(text, delay=0.5)

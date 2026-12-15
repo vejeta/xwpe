@@ -19,7 +19,7 @@
 # Honours WPE_BIN / XWPE_BIN like the rest of the suite; the asan layer builds
 # we-asan through tests/run-tests.sh --asan when it is missing, and runs it
 # through the name wpe-asan: the editor turns its programming layer (the Run,
-# Debug and AI menus, Alt-G) on only when the name it was started under begins
+# Debug and AI menus, Alt-A) on only when the name it was started under begins
 # with "wpe", so a sanitizer binary started as we-asan is a plain text editor
 # and every programming-mode scenario fails for a reason that has nothing to
 # do with memory.  Sanitizer builds run about twice as slow, so the waits are

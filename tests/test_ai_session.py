@@ -2,7 +2,7 @@
 
 claudecli: the session_id from the CLI's JSON is persisted and passed back as
 `--resume <id>` on the next run (a fake `claude` on PATH records its argv);
-Alt-G n forgets it.  mock: the transcript (user/assistant turns) is persisted.
+Alt-A n forgets it.  mock: the transcript (user/assistant turns) is persisted.
 
 With no project open the session goes to the runtime state directory, the way
 ws_session_path() builds it: $XDG_STATE_HOME/xwpe/ai/<hash>.session, or
@@ -108,7 +108,7 @@ def test_ai_session_claudecli_resume(tmp_path):
     txt = _chat(tmp_path, env, "again")
     assert "--resume " + SESSION_ID in log.read_text(), log.read_text()
 
-    # Alt-G n forgets the workspace session
+    # Alt-A n forgets the workspace session
     trace = tmp_path / "ai.trace"
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=_run_env(env, trace)) as s:

@@ -48,14 +48,14 @@ def write_xwperc(config_home, lines):
     return cfg
 
 
-CHAT_MENU_ROW = "Ask (chat)"     # a row of the Alt-G menu
+CHAT_MENU_ROW = "Ask (chat)"     # a row of the Alt-A menu
 CHAT_HEADER = " AI q"             # the chat pane's frame title once it is open
-                                  # (the status line's "Alt-G AI" has no q after it)
+                                  # (the status line's "Alt-A AI" has no q after it)
 CHAT_OPEN_WAIT_S = 8
 
 
 def open_chat_and_send(s, prompt):
-    """Open the chat from the Alt-G menu and send @prompt, each key only once
+    """Open the chat from the Alt-A menu and send @prompt, each key only once
     the editor shows what it answers: a menu typed into before it is drawn
     sends the prompt into the file instead."""
     open_ai_pane(s, "a")
@@ -63,11 +63,11 @@ def open_chat_and_send(s, prompt):
 
 
 def open_ai_pane(s, action_key, shown=CHAT_HEADER):
-    """Open the Alt-G menu, press @action_key (a chat, e edit) and return once
+    """Open the Alt-A menu, press @action_key (a chat, e edit) and return once
     @shown (the pane's or the dialog's title) is drawn."""
     s.key(ALT.AI, delay=0)
     assert wait_screen(s, CHAT_MENU_ROW, CHAT_OPEN_WAIT_S), \
-        "the Alt-G menu never opened:\n" + screen(s, 0.5)
+        "the Alt-A menu never opened:\n" + screen(s, 0.5)
     s.key(action_key, delay=0)
     assert wait_screen(s, shown, CHAT_OPEN_WAIT_S), \
         "the pane never opened:\n" + screen(s, 0.5)
@@ -264,7 +264,7 @@ def test_ollama_refused_names_the_endpoint_and_editor_stays_usable(tmp_path):
         "the refusal does not name the endpoint:\n" + disp
     assert "ollama serve" in disp, "the refusal does not say what to do:\n" + disp
     assert alive and "Ask (chat)" in menu, \
-        "the editor did not take Alt-G after the refusal:\n" + menu
+        "the editor did not take Alt-A after the refusal:\n" + menu
 
 
 # @scenario SC-ai-runtime-02
@@ -312,7 +312,7 @@ def test_edit_on_silent_endpoint_keeps_editor_live_and_esc_cancels(tmp_path):
     assert started and "working" in busy, "the Edit did not start:\n" + busy
     assert "cancelled" in after, "Esc did not cancel the hung Edit:\n" + after
     assert esc_s < 3 * WAIT_SCALE, "Esc took %.1fs to be handled" % esc_s
-    assert "Ask (chat)" in menu, "the editor did not take Alt-G after the cancel:\n" + menu
+    assert "Ask (chat)" in menu, "the editor did not take Alt-A after the cancel:\n" + menu
 
 
 # @scenario SC-ai-runtime-03
@@ -413,7 +413,7 @@ def test_no_network_socket_while_assistant_is_off(tmp_path):
         after_altg = inet_sockets(s.proc.pid)
     assert "AI assistant is off" in disp, "the assistant was not off:\n" + disp
     assert at_start == [], "a network socket was open at startup: %r" % at_start
-    assert after_altg == [], "Alt-G opened a network socket: %r" % after_altg
+    assert after_altg == [], "Alt-A opened a network socket: %r" % after_altg
 
 
 # @scenario SC-ai-runtime-13
@@ -1072,7 +1072,7 @@ def test_model_listing_before_an_edit_takes_keys_and_the_edit_then_runs(tmp_path
     finally:
         srv.stop()
     assert menu_s < FROZEN_LIMIT_S, \
-        "Alt-G took %.1fs to open while the models were listed" % menu_s
+        "Alt-A took %.1fs to open while the models were listed" % menu_s
     assert srv.chats and '"model":"m1"' in srv.chats[0].replace(" ", ""), \
         "the Edit did not go out with the model the listing chose: %r" % srv.chats
     assert shown, "the Edit's review did not open once the model was chosen"
@@ -1235,7 +1235,7 @@ def test_an_agent_web_page_is_read_while_the_editor_takes_keys(tmp_path):
         srv.stop()
     assert running < 6, "the agent never asked for the page"
     assert menu_s < FROZEN_LIMIT_S, \
-        "Alt-G took %.1fs to open while the agent read a web page" % menu_s
+        "Alt-A took %.1fs to open while the agent read a web page" % menu_s
     assert len(srv.chats) >= 2 and PAGE_WORDS in srv.chats[1], \
         "the page did not reach the model's next turn: %r" % srv.chats[1:]
 

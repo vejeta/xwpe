@@ -42,7 +42,7 @@ def _chat(tmp_path, backend, endpoint, model):
     }
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env, inherit=_key_names(backend)) as s:
-        s.key(ALT.AI)                 # Alt-G
+        s.key(ALT.AI)                 # Alt-A
         s.key("a")                       # Ask
         s.key(PROMPT)
         s.key("\r", delay=2.0)           # submit -> real streaming reply

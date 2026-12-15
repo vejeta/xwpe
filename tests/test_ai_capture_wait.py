@@ -684,7 +684,7 @@ def test_sigterm_in_the_look_after_a_command_keeps_its_record_and_the_next_edito
             "the record was kept after the check was done: %r" % _watch_records(tmp_path)
 
 
-ALT_A = "\033a"               # Make: runs the folder's makefile
+ALT_K = "\033k"              # Make: runs the folder's makefile
 BUILD_SEEN_S = 5
 BUILD_FLOOD_LINES = 131072        # 64-byte lines: some eight megabytes
 MAKEFILE_FLOOD = ("all:\n\t@echo $$$$ > build.pid\n\t@read _ < go\n"
@@ -705,7 +705,7 @@ def test_a_build_started_before_goes_on_while_the_checkpoints_git_is_held(tmp_pa
     standin = Standin(tmp_path)
     env, trace = _env(tmp_path, standin, RUN_EDIT)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
-        s.key(ALT_A, delay=0.5)
+        s.key(ALT_K, delay=0.5)
         assert wait_until(s, lambda: (ws / "build.pid").exists(), 30, what="the build to start")
         n0 = len(_starts(trace))
         standin.hold()

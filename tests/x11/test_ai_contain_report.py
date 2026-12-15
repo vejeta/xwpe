@@ -66,7 +66,7 @@ def _wait_trace(xwpe, name, needle):
 
 
 def _ask_the_agent(xwpe, request_text):
-    xwpe.key("alt+g")                 # AI prefix
+    xwpe.key("alt+a")                 # AI prefix
     xwpe.key("g", delay=0.6)          # g = Agent -> prompt dialog
     xwpe.type(request_text)
     xwpe.key("Return", delay=1.0)
@@ -150,7 +150,7 @@ def test_a_sandbox_without_its_helper_says_partial_under_x11(xwpe):
 @pytest.mark.parametrize("xwpe", [PLAIN_ENV], indirect=True)
 def test_the_info_row_prints_the_report_into_the_pane_under_x11(xwpe):
     before = xwpe.screenshot()
-    xwpe.key("alt+g")
+    xwpe.key("alt+a")
     xwpe.key("i", delay=1.0)
     _wait_trace(xwpe, TRACE_NAME, "agent containment info lines=%d" % INFO_LINES)
     painted = xwpe.screenshot()

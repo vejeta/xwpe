@@ -58,7 +58,7 @@ def test_the_review_box_is_placed_again_after_a_resize(xwpe):
     _let_the_window_be_sized(xwpe)
     try:
         _size(xwpe, START_W, START_H)
-        xwpe.key("alt+g", delay=0.4)
+        xwpe.key("alt+a", delay=0.4)
         xwpe.key("e", delay=0.4)
         xwpe.type("do it", delay=0.3)
         xwpe.key("Return", delay=1.5)

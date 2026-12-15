@@ -4,7 +4,7 @@ Uses the mock backend's XWPE_AI_MOCK_DELAY_MS knob to make the reply arrive
 after a delay (a slow real model, faked deterministically), so the anti-clunky
 contract can be checked in CI without a live model: while a background Edit
 generates, the editor keeps accepting keystrokes, the spinner animates, and
-Alt-G cancels the task.
+Alt-A cancels the task.
 """
 import os
 import re
@@ -30,7 +30,7 @@ def _spin_secs(disp):
 
 
 def _start_edit(s):
-    s.key(ALT.AI); s.key("e", delay=0.8)   # Alt-G e -> prompt
+    s.key(ALT.AI); s.key("e", delay=0.8)   # Alt-A e -> prompt
     s.key("append a line")
     s.key("\r", delay=1.5)                     # submit -> async edit (delayed reply)
 
@@ -76,6 +76,6 @@ def test_esc_cancels_a_running_task(tmp_path):
                     env_extra=env) as s:
         _start_edit(s)
         s._drain(1.0)                          # task is running (reply not in yet)
-        s.key("\033"); s._drain(1.0)           # Esc cancels it (Alt-G no longer does)
+        s.key("\033"); s._drain(1.0)           # Esc cancels it (Alt-A no longer does)
         disp = "\n".join(s.display())
     assert "cancelled" in disp, "Esc did not cancel the running task:\n" + disp

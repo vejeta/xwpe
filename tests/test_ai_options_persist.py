@@ -240,7 +240,7 @@ def test_enable_sets_options2_bit(tmp_path):
 # @scenario SC-ai-runtime-09
 def test_env_force_enable_overrides_file(tmp_path):
     # Options2 bit clear in the file, XWPE_AI_ENABLE=1 in the environment: the
-    # assistant answers Alt-G (no "is off" refusal) and the dialog shows [X].
+    # assistant answers Alt-A (no "is off" refusal) and the dialog shows [X].
     home = str(tmp_path / "home")
     write_xwperc(home, ["AIBackend : 4", "AIPolicy : ask"], general=["Options2 : 152"])
     with session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_BACKEND="mock") as s:
@@ -251,8 +251,8 @@ def test_env_force_enable_overrides_file(tmp_path):
         press_cancel(s)
     joined = "\n".join(menu)
     assert "AI assistant is off" not in joined, \
-        "Alt-G refused although XWPE_AI_ENABLE=1:\n" + joined
-    assert "AI settings..." in joined, "Alt-G did not open the AI menu:\n" + joined
+        "Alt-A refused although XWPE_AI_ENABLE=1:\n" + joined
+    assert "AI settings..." in joined, "Alt-A did not open the AI menu:\n" + joined
     row = enable_row(disp)
     assert "[X]" in row, \
         "the dialog shows Enable unticked while XWPE_AI_ENABLE=1 forces it on: " + row

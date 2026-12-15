@@ -1,6 +1,6 @@
 """A hosted engine that goes quiet says its process is alive, and Esc still stops it.
 
-Alt-G g with an external engine runs an agent CLI as a persistent stream-json
+Alt-A g with an external engine runs an agent CLI as a persistent stream-json
 session.  A turn can be silent for a long while (the engine reads a large
 tree, waits on a slow tool) and be well.  After AIStallNotice seconds
 (XWPE_AI_STALL_NOTICE=2 here) without a byte from the engine the pane gets one
@@ -121,8 +121,8 @@ def test_a_silent_hosted_turn_says_its_process_is_alive_and_esc_interrupts_it(tm
         s.key("\033"); s._drain(0.8)
         assert wait_screen(s, "turn interrupted", tmo=8), _screen(s)
     assert "[agent]" in screen and "Esc" in screen, screen
-    assert "Alt-G W keep waiting" in screen, screen
-    assert "Alt-G L" not in screen and "stream stopped" not in screen, screen
+    assert "Alt-A W keep waiting" in screen, screen
+    assert "Alt-A L" not in screen and "stream stopped" not in screen, screen
     assert "interrupt" in (tmp_path / "interrupt.txt").read_text(), "the engine never got the interrupt"
     assert "host wait notice=1" in _trace(trace), _trace(trace)
 

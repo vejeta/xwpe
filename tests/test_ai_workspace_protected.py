@@ -115,7 +115,7 @@ def test_the_users_own_hook_still_runs_in_a_folder_with_its_own_xwperc(tmp_path)
 
 # @scenario SC-ai-agent-104
 def test_a_dial_change_in_a_folder_with_its_own_xwperc_goes_to_the_users_file(tmp_path):
-    """Alt-G y saves the options at once.  In a folder whose xwperc is the
+    """Alt-A y saves the options at once.  In a folder whose xwperc is the
     option file, the new dial goes to the user's own file, where the next
     start reads it, and the user's own hook is not copied into the project's
     file; the folder's own tab width stays in the folder's file."""
@@ -140,7 +140,7 @@ def test_a_dial_change_in_a_folder_with_its_own_xwperc_goes_to_the_users_file(tm
 
 # @scenario SC-ai-agent-104
 def test_a_save_leaves_the_users_keys_out_of_the_folders_file_when_his_own_cannot_be_written(tmp_path):
-    """The user's own config cannot be written (read-only).  Alt-G y saves
+    """The user's own config cannot be written (read-only).  Alt-A y saves
     the options: the dial and his hook still leave the project's xwperc,
     and the status line says they were not saved."""
     marker = tmp_path / "ownhook"

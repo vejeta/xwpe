@@ -51,7 +51,7 @@ def _first_row(s):
 
 # @scenario SC-ai-chat-57
 def test_chat_pane_opens_with_the_header_on_its_first_row(tmp_path):
-    """Alt-G a: the header is the pane's first row, with no blank above it."""
+    """Alt-A a: the header is the pane's first row, with no blank above it."""
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path)) as s:
         s.key(ALT.AI)
         s.key("a", delay=0.8)
@@ -64,7 +64,7 @@ def test_chat_pane_opens_with_the_header_on_its_first_row(tmp_path):
 
 # @scenario SC-ai-chat-58
 def test_edit_pane_opens_with_its_first_line_on_the_first_row(tmp_path):
-    """Alt-G e: the task's first line is the pane's first row, no blank above."""
+    """Alt-A e: the task's first line is the pane's first row, no blank above."""
     env = _env(tmp_path, XWPE_AI_MOCK_REPLY=SEED,
                XWPE_AI_MOCK_DELAY_MS=str(int(2500 * WAIT_SCALE)))
     with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:

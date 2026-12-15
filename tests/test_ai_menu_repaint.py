@@ -7,13 +7,13 @@ the cursor animation.  The pane paint now defers while a menu/dialog is up
 (the screen owner's modal depth), the guard every async painter uses.
 
 Reproduction: start a slow (delayed-mock) Edit so the spinner is live, click the
-bottom-bar "Alt-G AI" entry to open the action menu (that click opens the menu
+bottom-bar "Alt-A AI" entry to open the action menu (that click opens the menu
 even while busy), then wait past a spinner tick and assert the menu items are
 still on screen.
 
 Since the pending-window lock, an Edit announces itself on the bottom row the
 moment it starts: "The assistant is working on this window (Esc cancels)"
-takes the place of the key hints, so the "Alt-G AI" entry is not on screen to
+takes the place of the key hints, so the "Alt-A AI" entry is not on screen to
 click.  That status-row text is one-shot -- the next keystroke restores the
 hints -- so the test first sends a cursor move, a key the lock does not
 refuse, and then clicks the entry as before.  The lock's own text is pinned by
@@ -39,7 +39,7 @@ def _sgr(button, col, row, press=True):
 
 def _find_ai_entry(disp):
     for r, line in enumerate(disp):
-        i = line.find("Alt-G AI")
+        i = line.find("Alt-A AI")
         if i >= 0:
             return i + 1, r + 1
     return None
@@ -61,7 +61,7 @@ def test_spinner_does_not_repaint_over_menu(tmp_path):
         # the key hints; a cursor move (allowed while locked) brings them back.
         s.key("\033[B", delay=0.6)
         pos = _find_ai_entry(s.display())
-        assert pos, "'Alt-G AI' bottom-bar entry not found:\n" + "\n".join(s.display())
+        assert pos, "'Alt-A AI' bottom-bar entry not found:\n" + "\n".join(s.display())
         col, row = pos
         s.key(_sgr(0, col, row, True), _sgr(0, col, row, False), delay=0.6)
         assert "Ask" in "\n".join(s.display()), \

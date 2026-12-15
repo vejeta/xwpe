@@ -1,6 +1,6 @@
 """The screen invariant that must hold at every drain of an agent run.
 
-Whatever the pane is doing -- a tool box, a review, the Alt-G y dial flash --
+Whatever the pane is doing -- a tool box, a review, the Alt-A y dial flash --
 the chrome around it must not come apart: row 0 stays the menu bar, and the
 bottom key-hint bar ("F1 Help ...") appears on exactly one row, the last
 one. A second copy of it anywhere else means some repaint left stale rows
@@ -70,7 +70,7 @@ def screen_invariant_violations(rows, label):
     if not rows[0].startswith(MENU_BAR):
         out.append("%s: row 0 is not the menu bar: %r" % (label, rows[0]))
     bar_rows = [i for i, r in enumerate(rows) if BAR_WORD in r]
-    # During the Alt-G y flash the bottom row reads "Permissions: ask edits
+    # During the Alt-A y flash the bottom row reads "Permissions: ask edits
     # auto" instead of the key hints by design; that is not a violation, it
     # is the ABSENCE of a second copy that the oracle actually hunts for.
     if bar_rows == [] and rows[-1].startswith(" Permissions:"):
@@ -235,7 +235,7 @@ def test_invariant_holds_under_ask_with_boxes_reload_denial_and_flash(tmp_path):
     editor_state = {}
     RELOAD = "AGENTEDIT"          # unique to the approved write's new text
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-        # a status flash from Alt-G y, three times round the dial back to ask
+        # a status flash from Alt-A y, three times round the dial back to ask
         for _ in range(3):
             s.key(ALT.AI); s.key("y", delay=0.3)
             _watch_invariant(s, 0.4, "flash", found, editor_state, RELOAD)

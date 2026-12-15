@@ -83,7 +83,7 @@ def _repo_with_hook(xwpe, hook):
     _git(row.folder, "add", "t.c", ".husky")        # not xwpe.log: the harness writes it while the row runs
     _git(row.folder, "commit", "-q", "--no-verify", "-m", "seed")
     _git(row.folder, "config", "core.hooksPath", ".husky")
-    xwpe.key("alt+g")
+    xwpe.key("alt+a")
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)

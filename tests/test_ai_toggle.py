@@ -1,7 +1,7 @@
 """AI assistant -- the runtime toggle and prefix discoverability.
 
-Proves the anti-AI contract at runtime: with the assistant disabled, Alt-G says
-only how to enable it; when enabled, Alt-G opens the action menu.  Alt-G is a
+Proves the anti-AI contract at runtime: with the assistant disabled, Alt-A says
+only how to enable it; when enabled, Alt-A opens the action menu.  Alt-A is a
 free Alt-letter (the menu-bar Block accelerator stays Alt-B), so the assistant
 never shadows an existing key.
 """
@@ -17,11 +17,11 @@ pytestmark = requires("enable-ai")
 
 # @scenario SC-ai-menu-22
 def test_ai_disabled_shows_hint(tmp_path):
-    # No XWPE_AI_ENABLE -> the assistant is OFF.  Alt-G explains how to enable it.
+    # No XWPE_AI_ENABLE -> the assistant is OFF.  Alt-A explains how to enable it.
     env = {"XWPE_AI_BACKEND": "mock"}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env) as s:
-        s.key(ALT.AI)                    # Alt-G with AI disabled
+        s.key(ALT.AI)                    # Alt-A with AI disabled
         s._drain(0.6)
         disp = "\n".join(s.display())
     assert "is off" in disp, "disabled hint not shown:\n" + disp
@@ -29,7 +29,7 @@ def test_ai_disabled_shows_hint(tmp_path):
 
 # @scenario SC-ai-menu-03
 def test_altb_is_still_the_block_menu(tmp_path):
-    # The assistant lives on Alt-G, so Alt-B must remain the Block menu whether
+    # The assistant lives on Alt-A, so Alt-B must remain the Block menu whether
     # the assistant is on or off -- it is never shadowed.
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock"}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
@@ -44,11 +44,11 @@ def test_altb_is_still_the_block_menu(tmp_path):
 # @scenario SC-ai-menu-01
 # @scenario SC-ai-menu-26
 def test_ai_prefix_opens_menu(tmp_path):
-    # Alt-G opens the action menu straight away (like Alt-F opens File).
+    # Alt-A opens the action menu straight away (like Alt-F opens File).
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock"}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env) as s:
         s.key(ALT.AI)
         s._drain(0.6)
         disp = "\n".join(s.display())
-    assert "Ask" in disp and "Edit" in disp, "Alt-G did not open the menu:\n" + disp
+    assert "Ask" in disp and "Edit" in disp, "Alt-A did not open the menu:\n" + disp

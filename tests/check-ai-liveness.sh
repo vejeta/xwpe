@@ -22,7 +22,7 @@
 #     silence_ms) are read outside we_ai.c from one function of we_ai_ui.c at
 #     most, and by no other file.
 #  c. The retry counter (stall_retries) is assigned in one function at most.
-#  d. The words of the notice ("Alt-G W", "Alt-G L", "keep waiting", "retry with
+#  d. The words of the notice ("Alt-A W", "Alt-A L", "keep waiting", "retry with
 #     less context", "stream stopped for", "no answer for", "process alive")
 #     are written in we_ai_live.c only.  The keys themselves are spelled by the
 #     key table: the caller reads them there and hands the owner the labels.
@@ -99,7 +99,7 @@ FNR == 1 { blank_incom = 0; fn = ""; hdr = ""; file = FILENAME; sub(/.*\//, "", 
       print file ":" FNR ": rule c: stall_retries is assigned in one function (" retry_first "), not also " fn
   }
   if (file != "we_ai_live.c" &&
-      line ~ /Alt-G W|Alt-G L|stream stopped for|no answer for|process alive|keep waiting|retry with less context/)
+      line ~ /Alt-A W|Alt-A L|stream stopped for|no answer for|process alive|keep waiting|retry with less context/)
     print file ":" FNR ": rule d: the words of the notice are written in we_ai_live.c only"
   if (line ~ /(^|[^A-Za-z0-9_])e_ai_stall_policy([^A-Za-z0-9_]|$)/ &&
       file != "we_ai.c" && file != "we_opt.c") {
@@ -159,7 +159,7 @@ int wpe_ai_stream_phase(int st)
 }
 EOF
   cat > "$clean/we_ai_ui.c" <<'EOF'
-/* a comment that says /api/ps and Alt-G W is blanked */
+/* a comment that says /api/ps and Alt-A W is blanked */
 static void ai_live_tick(int op)
 {
  int p = wpe_ai_stream_phase(op);
@@ -234,7 +234,7 @@ EOF
   fixture_file "$bad/d" we_ai.c <<'EOF'
 static void second(int op)
 {
- say("Alt-G L retry");
+ say("Alt-A L retry");
 }
 EOF
   fixture_file "$bad/d2" we_ai_ui.c <<'EOF'

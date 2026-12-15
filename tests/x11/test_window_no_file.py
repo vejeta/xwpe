@@ -26,7 +26,7 @@ def test_f2_in_the_composer_writes_nothing_under_its_title(xwpe):
     mine = os.path.join(_folder(xwpe), TITLE)
     with open(mine, "w") as fh:
         fh.write("my own text\n")
-    xwpe.key("alt+g", delay=0.6)
+    xwpe.key("alt+a", delay=0.6)
     xwpe.key("g", delay=0.8)
     xwpe.type("hello")
     xwpe.key("alt+m", delay=1.0)

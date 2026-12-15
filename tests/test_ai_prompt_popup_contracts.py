@@ -1,6 +1,6 @@
 """The prompt popup and the multi-line composer behind Edit, Multi-file and Agent.
 
-The popup is opened from the Alt-G dropdown.  Each test reads the screen, the
+The popup is opened from the Alt-A dropdown.  Each test reads the screen, the
 XWPE_AI_TRACE log or the disk, with the mock backend answering every turn.
 The Agent popup ("AI agent task") is used where the action does not matter;
 the Edit popup where a turn must be streaming underneath it.

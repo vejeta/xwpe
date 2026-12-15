@@ -31,7 +31,7 @@ def test_chat_tool_after_preamble(tmp_path):
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
            "XWPE_AI_MOCK_REPLY": reply}
     with WpeSession(str(tmp_path), seed, env_extra=env, filename="t.c") as s:
-        s.key(ALT.AI); s.key("a", delay=0.6)      # Alt-G a: Ask
+        s.key(ALT.AI); s.key("a", delay=0.6)      # Alt-A a: Ask
         s.key("what does this do", delay=0.1)
         s.key("\r", delay=1.0)
         time.sleep(3)

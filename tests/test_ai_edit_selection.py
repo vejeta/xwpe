@@ -1,6 +1,6 @@
 """AI Edit scopes to the marked block: only the selection is sent and changed.
 
-Mark lines 2-3 (Begin Mark, move down, End Mark), then Alt-G e.  The mock backend
+Mark lines 2-3 (Begin Mark, move down, End Mark), then Alt-A e.  The mock backend
 replies with the modified REGION only (two lines) -- the way a real model answers a
 selection edit.  The change must be spliced back into just those lines: the rest of
 the file (lines 1, 4, 5) must survive verbatim.

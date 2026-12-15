@@ -1,9 +1,9 @@
-"""AI assistant -- the Alt-G dropdown and the prompt popup paint under the X11/Xft backend.
+"""AI assistant -- the Alt-A dropdown and the prompt popup paint under the X11/Xft backend.
 
 Backend parity: the dropdown and the popup are ordinary windows
 of the editor, so they must paint under xwpe's real Xft path and not only under
 ncurses.  This drives a real xwpe under the headless X server with the mock
-backend: Alt-G paints the dropdown, the letter g runs the Agent row and opens
+backend: Alt-A paints the dropdown, the letter g runs the Agent row and opens
 the "AI agent task" popup with its three buttons, and Esc restores the screen.
 The buttons are found by their colour: one pixel row holds exactly three runs
 of the button colour.  Self-skips if the X11 harness or --enable-ai is missing.
@@ -50,7 +50,7 @@ def _button_runs_per_row(img):
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_alt_g_dropdown_and_prompt_popup_paint_under_x11(xwpe):
     before = xwpe.screenshot()
-    xwpe.key("alt+g", delay=1.0)
+    xwpe.key("alt+a", delay=1.0)
     menu = xwpe.screenshot()
     xwpe.key("g", delay=1.2)                  # the Agent row: its prompt popup opens
     popup = xwpe.screenshot()
@@ -58,7 +58,7 @@ def test_alt_g_dropdown_and_prompt_popup_paint_under_x11(xwpe):
     after = xwpe.screenshot()
     assert xwpe.proc.poll() is None, "xwpe died"
     assert changed_pixels(before, menu) > PAINTED_PIXELS, \
-        "Alt-G did not paint the dropdown (screen barely changed)"
+        "Alt-A did not paint the dropdown (screen barely changed)"
     assert changed_pixels(menu, popup) > PAINTED_PIXELS, \
         "the letter g did not open the prompt popup (screen barely changed)"
     assert _button_runs_per_row(popup) == BUTTONS_IN_POPUP, \

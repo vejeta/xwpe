@@ -63,7 +63,7 @@ def _run_command_turn(tmp_path, size, answer):
     assert len(cmd) == size
     env = _env(tmp_path, "TOOL run_command %s@@TURN@@DONE ok" % cmd)
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-        s.key("\033g"); s.key("g")
+        s.key("\033a"); s.key("g")
         s.key("go"); s.key("\r", delay=1.0)
         asked = wait_screen(s, ASKED, tmo=TURN_S)
         if asked and answer:
@@ -92,7 +92,7 @@ def _asked_in_box(tmp_path, size, answer):
     cmd = _command(size, "seen", "tail")
     env = _env(tmp_path, "TOOL run_command %s@@TURN@@DONE ok" % cmd)
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-        s.key("\033g"); s.key("g")
+        s.key("\033a"); s.key("g")
         s.key("go"); s.key("\r", delay=1.0)
         assert wait_screen(s, BOX_TITLE, tmo=TURN_S), "\n".join(s.display(drain=0))
         screen = "\n".join(s.display(drain=0))
@@ -134,7 +134,7 @@ def test_a_write_under_ask_still_shows_its_box_not_the_refusal(tmp_path):
     long_name = "d" * 150 + ".txt"
     env = _env(tmp_path, "TOOL write_file %s\nalpha\n@@END@@TURN@@DONE ok" % long_name)
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-        s.key("\033g"); s.key("g")
+        s.key("\033a"); s.key("g")
         s.key("go"); s.key("\r", delay=1.0)
         shown = wait_screen(s, "alpha", tmo=TURN_S)
         screen = "\n".join(s.display(drain=0))

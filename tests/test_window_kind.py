@@ -56,7 +56,7 @@ ENTER = "\r"
 ALT_0 = "\0330"              # the window list
 ALT_1 = "\0331"              # bring window 1 to the front
 ALT_2 = "\0332"              # bring window 2 to the front
-ALT_A = "\033a"              # Run > Execute make
+ALT_K = "\033k"             # Run > Execute make
 ALT_C = "\033c"              # Compile
 ALT_F = "\033f"              # the File menu
 ALT_L = "\033l"              # Install
@@ -522,7 +522,7 @@ def slow_build_folder(tmp_path):
 def build_under_a_box(w, trace, window, opener):
     """Start the slow make, put @window on top before it ends, and wait for
     the trace to say the build's end is waiting for that box."""
-    w.key(ALT_A, delay=0.8)
+    w.key(ALT_K, delay=0.8)
     assert wait_screen(w, BUILD_START, tmo=BUILD_WAIT_S), screen_text(w)
     opener(w)
     assert wait_until(w, lambda: DEFERRED_BUILD in trace_text(trace),
@@ -1031,7 +1031,7 @@ def test_a_box_reading_its_keys_never_sees_the_window_on_top_change(tmp_path):
     slow_build_folder(tmp_path)
     with session_in(tmp_path, filename="b.c", seed=BUILD_SRC,
                     env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, BUILD_START, tmo=BUILD_WAIT_S), screen_text(w)
         open_file_manager(w)
         # The box reads on: its next read is the one the build's end lands in.
@@ -1080,7 +1080,7 @@ def test_a_build_that_ends_while_the_composer_is_open_returns_to_the_composer(
            "XWPE_AI_MOCK_REPLY": "ok"}
     with session_in(tmp_path, filename="b.c", seed=BUILD_SRC,
                     env_extra=env) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, BUILD_START, tmo=BUILD_WAIT_S), screen_text(w)
         w.key(ALT.AI, delay=0.6)         # the assistant's prefix
         w.key("g", delay=1.0)            # Ask: the prompt box
@@ -1613,7 +1613,7 @@ def test_a_file_saved_as_messages_stays_the_users_file_through_a_build(tmp_path)
 # K34
 @requires("enable-ai")
 def test_a_second_composer_opened_in_the_first_is_a_window_of_its_own(tmp_path):
-    """The multi-line composer is open and Alt-G g asks for another: the
+    """The multi-line composer is open and Alt-A g asks for another: the
     second is its own window, Esc and N close it and the first is still open
     with its text.  On the base the request finds the open composer by its
     title, the second loop runs on the same window and closes it, and the

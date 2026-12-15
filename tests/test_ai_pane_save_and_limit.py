@@ -510,7 +510,7 @@ def test_esc_on_the_over_limit_question_goes_back_to_the_text(tmp_path):
 
 # @scenario SC-ai-chat-64
 def test_a_multi_line_paste_into_the_prompt_field_opens_the_composer(tmp_path):
-    """A paste with line breaks into Alt-G e lands in the composer whole.
+    """A paste with line breaks into Alt-A e lands in the composer whole.
 
     The one-line field cannot hold lines, so the paste opens the composer
     with the pasted text as its content; Esc and Y then send every line,
@@ -533,7 +533,7 @@ def test_a_multi_line_paste_into_the_prompt_field_opens_the_composer(tmp_path):
 
 # @scenario SC-ai-chat-64
 def test_a_one_line_paste_past_the_field_cap_says_the_limit(tmp_path):
-    """A one-line paste past 32768 bytes into Alt-G e says the limit words."""
+    """A one-line paste past 32768 bytes into Alt-A e says the limit words."""
     text = "f" * PROMPT_MAX + "Z"
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path)) as s:
         _open_edit_prompt(s)

@@ -602,7 +602,7 @@ def test_prefix_and_bar_letters_inside_the_action_dropdown(tmp_path):
     <letter>", a prefix and a letter, so the Alt form of a row letter is no
     shortcut there.  A second Alt-Q, or Alt-G (the letter of an action row),
     leaves the one dropdown as it is instead of running that row; Alt-F opens
-    the File menu, as it does from the Alt-G menu; Esc closes the dropdown
+    the File menu, as it does from the Alt-A menu; Esc closes the dropdown
     and the editor is alive."""
     w = _Wpe(str(tmp_path), [("Demo.scala", "object Demo\n")])
     try:

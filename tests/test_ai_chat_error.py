@@ -71,7 +71,7 @@ def test_chat_shows_backend_error(tmp_path):
         env = {"XWPE_AI_ENABLE": "1", "HOME": home, "OPENAI_API_KEY": "x"}
         with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                         env_extra=dict(env), filename="t.c") as s:
-            s.key("\033g", delay=0.6); s.key("a", delay=0.8)   # Alt-G a: Ask
+            s.key("\033a", delay=0.6); s.key("a", delay=0.8)   # Alt-A a: Ask
             for ch in "what model":
                 s.key(ch, delay=0.02)
             s.key("\r", delay=0.5)
@@ -131,7 +131,7 @@ def test_chat_shows_in_stream_error(tmp_path):
         env = {"XWPE_AI_ENABLE": "1", "HOME": home, "OPENAI_API_KEY": "x"}
         with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                         env_extra=dict(env), filename="t.c") as s:
-            s.key("\033g", delay=0.6); s.key("a", delay=0.8)
+            s.key("\033a", delay=0.6); s.key("a", delay=0.8)
             for ch in "hi":
                 s.key(ch, delay=0.03)
             s.key("\r", delay=0.5)

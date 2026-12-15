@@ -1,4 +1,4 @@
-"""The Alt-G dropdown: row letters, closing, movement, clicks, geometry, titles.
+"""The Alt-A dropdown: row letters, closing, movement, clicks, geometry, titles.
 
 Each test pins one scenario of the ai-menu-and-popups capability and asserts
 what the user sees: the screen, the XWPE_AI_TRACE log or the saved file.  The
@@ -75,7 +75,7 @@ def _cell(s, y, x):
 def _open_dropdown(s, delay=0.6):
     s.key(ALT.AI, delay=delay)
     assert DROPDOWN_MARK in _screen(s.display()), \
-        "Alt-G did not open the dropdown:\n" + _screen(s.display())
+        "Alt-A did not open the dropdown:\n" + _screen(s.display())
 
 
 def _box_geometry(disp):
@@ -86,7 +86,7 @@ def _box_geometry(disp):
         return None
     ask = disp[top]
     left = ask.rfind(FRAME_VERTICAL, 0, ask.index(DROPDOWN_MARK))
-    right = ask.index(FRAME_VERTICAL, ask.index("Alt-G A"))
+    right = ask.index(FRAME_VERTICAL, ask.index("Alt-A A"))
     rows = [i for i, r in enumerate(disp)
             if len(r) > left and r[left] == FRAME_VERTICAL and r[right:right + 1] == FRAME_VERTICAL]
     return top - 1, rows[-1] + 1, left, right
@@ -94,7 +94,7 @@ def _box_geometry(disp):
 
 # @scenario SC-ai-menu-13
 def test_letter_y_cycles_the_permission_level_and_flashes_it(tmp_path):
-    """Alt-G y runs the Permissions row: the bar flashes the level and the
+    """Alt-A y runs the Permissions row: the bar flashes the level and the
     trace records the new policy."""
     with WpeSession(str(tmp_path), C_SRC, filename="a.c", env_extra=_env(tmp_path)) as s:
         _open_dropdown(s)
@@ -122,7 +122,7 @@ def test_upper_case_letter_f_opens_the_multi_file_prompt(tmp_path):
 # @scenario SC-ai-menu-13
 # @scenario SC-ai-menu-21
 def test_letter_b_runs_build_and_fix_with_no_prompt_and_a_pane_line(tmp_path):
-    """Alt-G b starts the agent on its fixed goal: no popup opens, the trace
+    """Alt-A b starts the agent on its fixed goal: no popup opens, the trace
     names the build command and the pane says which command it will run."""
     env = _env(tmp_path, XWPE_AI_MOCK_REPLY="done")
     with WpeSession(str(tmp_path), C_SRC, filename="a.c", env_extra=env) as s:
@@ -144,7 +144,7 @@ def test_letter_b_runs_build_and_fix_with_no_prompt_and_a_pane_line(tmp_path):
 # @scenario SC-ai-menu-13
 # @scenario SC-ai-menu-21
 def test_letter_c_runs_complete_at_once_with_no_prompt(tmp_path):
-    """Alt-G c completes at the cursor straight away: no prompt popup opens
+    """Alt-A c completes at the cursor straight away: no prompt popup opens
     and the trace shows the completion request."""
     with WpeSession(str(tmp_path), C_SRC, filename="a.c",
                     env_extra=_env(tmp_path, XWPE_AI_MOCK_REPLY="done")) as s:
@@ -337,7 +337,7 @@ def test_edit_popup_titles_plain_and_over_a_marked_block(tmp_path):
 
 # @scenario SC-ai-menu-07
 def test_pane_focused_alt_g_opens_the_dropdown_and_edit_is_refused(tmp_path):
-    """With the AI pane focused, Alt-G still opens the dropdown; Edit then
+    """With the AI pane focused, Alt-A still opens the dropdown; Edit then
     gives the one pane line instead of a popup."""
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=_env(tmp_path)) as s:
         _open_dropdown(s, delay=0.5)
@@ -355,42 +355,49 @@ def test_pane_focused_alt_g_opens_the_dropdown_and_edit_is_refused(tmp_path):
 
 
 # @scenario SC-ai-menu-08
-def test_alt_g_in_the_options_ai_dialog_is_ignored(tmp_path):
-    """While Options > AI owns the keyboard, Alt-G opens no dropdown and the
-    dialog stays as it was."""
+def test_alt_a_in_the_options_ai_dialog_is_the_dialogs_own_advanced_key(tmp_path):
+    """While Options > AI owns the keyboard, Alt-A is the dialog's Advanced
+    button and opens no assistant dropdown; Alt-G, the key that used to open
+    the dropdown, is ignored there and the dialog stays as it was."""
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=_env(tmp_path)) as s:
         s.key(ALT.OPTIONS, delay=0.7)
         s.key("i", delay=1.0)
         before = _screen(s.display())
+        s.key("\033g", delay=0.9)
+        after_alt_g = _screen(s.display())
         s.key(ALT.AI, delay=0.9)
-        after = _screen(s.display())
+        after_alt_a = _screen(s.display())
+        s.key("\033", delay=0.6)
         s.key("\033", delay=0.6)
         closed = _screen(s.display())
         trace = _trace(tmp_path)
     assert "AI settings" in before, "Options > AI did not open:\n" + before
-    assert DROPDOWN_MARK not in after, "Alt-G opened the dropdown over the dialog:\n" + after
-    assert "AI settings" in after, "Alt-G closed the dialog:\n" + after
+    assert DROPDOWN_MARK not in after_alt_g and "AI settings" in after_alt_g, \
+        "Alt-G did something over the dialog:\n" + after_alt_g
+    assert "Advanced AI settings" in after_alt_a, "Alt-A did not open Advanced:\n" + after_alt_a
+    assert DROPDOWN_MARK not in after_alt_a, "Alt-A opened the dropdown over the dialog:\n" + after_alt_a
     assert "menu open" not in trace, "the dropdown was opened (trace):\n" + trace
     assert "AI settings" not in closed, "Esc did not close the dialog"
 
 
 # @scenario SC-ai-menu-08
-def test_alt_g_in_the_file_manager_opens_the_dropdown_and_esc_leaves_it_intact(tmp_path):
-    """With the File Manager open, Alt-G opens the dropdown over it; Esc
-    closes only the dropdown and the File Manager and the file are intact."""
+def test_alt_a_in_the_file_manager_is_the_managers_own_key_and_opens_no_dropdown(tmp_path):
+    """With the File Manager open, Alt-A is the manager's own Attributes key,
+    as it was for Execute Make: it opens no assistant dropdown over the manager
+    and the file is intact once the manager is closed.  (Alt-G used to open the
+    dropdown over the manager; the assistant is reached from the editor.)"""
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=_env(tmp_path)) as s:
         s.key(F3_FILES, delay=1.0)
         manager = _screen(s.display())
         s.key(ALT.AI, delay=0.9)
         opened = _screen(s.display())
         s.key("\033", delay=0.6)
-        after = _screen(s.display())
+        s.key("\033", delay=0.4)
         s.key("\033", delay=0.4)
         s.save()
         text = s.text()
+        trace = _trace(tmp_path)
     assert "File-Manager" in manager, "the File Manager did not open:\n" + manager
-    assert DROPDOWN_MARK in opened, "Alt-G did not open the dropdown over the File Manager:\n" + opened
-    assert DROPDOWN_MARK not in after, "Esc did not close the dropdown"
-    assert "File-Manager" in after and "Files:" in after, \
-        "Esc closed the File Manager too:\n" + after
+    assert DROPDOWN_MARK not in opened, "Alt-A opened the dropdown over the File Manager:\n" + opened
+    assert "menu open" not in trace, "the dropdown was opened (trace):\n" + trace
     assert text == "hello\n", "the buffer changed: %r" % text

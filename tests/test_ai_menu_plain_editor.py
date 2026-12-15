@@ -1,9 +1,9 @@
-"""The plain editor (`we`) keeps Go to Line on Alt-G and still offers Options > AI.
+"""The plain editor (`we`) has Go to Line on Alt-G, no assistant key, and still offers Options > AI.
 
 The one executable picks its mode from the name it is started under.  Under
-`we` the programming layer, and with it the Alt-G prefix, is off; under `wpe`
-Alt-G opens the assistant's dropdown.  These two tests start `we` on purpose,
-through WPE_BIN, to pin what the plain editor shows.
+`we` the programming layer, and with it the Alt-A prefix, is off; under `wpe`
+Alt-A opens the assistant's dropdown.  Go to Line is Alt-G in both.  These
+tests start `we` on purpose, through WPE_BIN, to pin what the plain editor shows.
 """
 import os
 import pytest
@@ -15,6 +15,7 @@ pytestmark = requires("enable-ai")
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
 GO_TO_LINE_ROW_WITH_KEY = "Go to Line        Alt G"
+ALT_G = "\033g"                 # Go to Line in every mode
 
 
 def _plain_editor_binary():
@@ -32,8 +33,8 @@ def _row_with(disp, needle):
 
 # @scenario SC-ai-menu-02
 def test_we_alt_g_is_go_to_line_and_the_search_row_advertises_it(tmp_path, monkeypatch):
-    """Under `we`, Alt-G opens the "Goto Line Number" box and the Search row
-    reads "Go to Line        Alt G"; under `wpe` the same row shows no key."""
+    """Under `we`, Alt-G opens the "Goto Line Number" box and Alt-A opens
+    nothing; the Search row reads "Go to Line        Alt G" under `wpe` too."""
     with WpeSession(str(tmp_path), "L1\nL2\nL3\n", filename="p.txt", env_extra=dict(ENV)) as s:
         s.key(ALT.SEARCH, delay=0.6)
         wpe_row = _row_with(s.display(), "Go to Line")
@@ -43,21 +44,24 @@ def test_we_alt_g_is_go_to_line_and_the_search_row_advertises_it(tmp_path, monke
         s.key(ALT.SEARCH, delay=0.6)
         we_row = _row_with(s.display(), "Go to Line")
         s.key("\033", delay=0.3)
-        s.key(ALT.AI, delay=0.6)
+        s.key(ALT_G, delay=0.6)
         after_alt_g = "\n".join(s.display())
         s.key("\033", delay=0.3)
+        s.key(ALT.AI, delay=0.6)
+        after_alt_a = "\n".join(s.display())
     assert "Goto Line Number" in after_alt_g, \
         "under we, Alt-G did not open the Goto Line box:\n" + after_alt_g
     assert "Ask (chat)" not in after_alt_g, "under we, Alt-G opened the assistant dropdown"
+    assert "Ask (chat)" not in after_alt_a, "under we, Alt-A opened the assistant dropdown"
     assert GO_TO_LINE_ROW_WITH_KEY in we_row, "we: the Search row does not read Alt G: %r" % we_row
-    assert "Alt G" not in wpe_row, "wpe: the Search row still advertises Alt G: %r" % wpe_row
+    assert GO_TO_LINE_ROW_WITH_KEY in wpe_row, "wpe: the Search row does not read Alt G: %r" % wpe_row
 
 
 # @scenario SC-ai-menu-06
 def test_we_bar_keeps_the_classic_slot_and_wpe_shows_the_ai_entry(tmp_path, monkeypatch):
     """Under `we` with the assistant on, the bottom bar reads the classic
-    Search Again slot and never "Alt-G AI"; under `wpe` the same file shows
-    "Alt-G AI"."""
+    Search Again slot and never "Alt-A AI"; under `wpe` the same file shows
+    "Alt-A AI"."""
     with WpeSession(str(tmp_path), "hello world\n", filename="p.txt", env_extra=dict(ENV)) as s:
         s._drain(0.6)
         wpe_bar = s.display()[-1]
@@ -65,8 +69,8 @@ def test_we_bar_keeps_the_classic_slot_and_wpe_shows_the_ai_entry(tmp_path, monk
     with WpeSession(str(tmp_path), "hello world\n", filename="q.txt", env_extra=dict(ENV)) as s:
         s._drain(0.6)
         we_bar = s.display()[-1]
-    assert "Alt-G AI" in wpe_bar, "wpe: the bar does not show the AI entry: %r" % wpe_bar
-    assert "Alt-G AI" not in we_bar, "we: the bar shows the AI entry: %r" % we_bar
+    assert "Alt-A AI" in wpe_bar, "wpe: the bar does not show the AI entry: %r" % wpe_bar
+    assert "Alt-A AI" not in we_bar, "we: the bar shows the AI entry: %r" % we_bar
     assert "S.Again" in we_bar or "S.Ag." in we_bar, \
         "we: the classic Search Again slot is missing: %r" % we_bar
 

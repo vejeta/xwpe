@@ -1,6 +1,6 @@
 """First-use consent: state the trust model once before any AI action.
 
-Before the first Alt-G action, xwpe shows a one-time notice (local by default,
+Before the first Alt-A action, xwpe shows a one-time notice (local by default,
 opt-in, edits previewed and revertible) and requires an explicit go-ahead.
 Declining does nothing; accepting proceeds and is remembered.
 
@@ -52,7 +52,7 @@ def test_first_use_accept_proceeds(tmp_path):
 # @scenario SC-ai-chat-44
 # @scenario SC-ai-menu-30
 def test_first_use_shortcut_runs_action(tmp_path):
-    # A habitual "Alt-G a" on the very first use must not appear to hang: the
+    # A habitual "Alt-A a" on the very first use must not appear to hang: the
     # letter both accepts the notice AND runs Ask, straight into the chat input
     # (it must NOT drop the user on the menu waiting for a second keystroke).
     env = dict(ENV)
@@ -63,10 +63,10 @@ def test_first_use_shortcut_runs_action(tmp_path):
         s.key("a", delay=0.5)                     # habitual shortcut = accept + Ask
         menu = "\n".join(s.display())
         assert "Agent (tools)" not in menu, \
-            "Alt-G a stopped on the menu instead of opening Ask:\n" + menu
+            "Alt-A a stopped on the menu instead of opening Ask:\n" + menu
         s.key("hello", delay=0.1)
         s.key("\r", delay=1.0)
         s._drain(1.2)
         after = "\n".join(s.display())
     assert "PONGCONSENT42" in after, \
-        "Alt-G a on first use did not reach a working chat:\n" + after
+        "Alt-A a on first use did not reach a working chat:\n" + after

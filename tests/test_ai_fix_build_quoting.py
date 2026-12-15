@@ -1,4 +1,4 @@
-"""Alt-G B on a file with no makefile: the file's name reaches /bin/sh as one word.
+"""Alt-A B on a file with no makefile: the file's name reaches /bin/sh as one word.
 
 With no makefile, Build & fix checks the current C file with
 `gcc -fsyntax-only -Wall <file>`, shows that line in the pane and hands it to

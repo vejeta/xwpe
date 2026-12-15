@@ -1,6 +1,6 @@
 """A completion is shown before it lands, and it lands exactly where the cursor is.
 
-Alt-G c asks the model for the text to insert at the cursor.  Two contracts of
+Alt-A c asks the model for the text to insert at the cursor.  Two contracts of
 that path are pinned here.
 
 The suggestion is reviewed first: when the reply arrives a one-hunk box titled
@@ -26,7 +26,7 @@ from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE, wait_screen, wait_trace
 
 BOX = "Proposed completion"       # the completion review box title
-PROMPT = "AI agent task"          # the Alt-G g task prompt title
+PROMPT = "AI agent task"          # the Alt-A g task prompt title
 DISCARDED = "[AI complete] discarded"
 LANDED = "completed at cursor"
 # The reply lands while the dialog is still open.  Scaled like every wait of
@@ -168,7 +168,7 @@ def test_completion_behind_task_prompt_waits_and_opens_its_box_after_esc(tmp_pat
     with WpeSession(str(tmp_path), seed, env_extra=env, filename="t.c") as s:
         _start_complete(s, tmp_path)
 
-        # Open the Alt-G task prompt before the reply lands, then outlive it.
+        # Open the Alt-A task prompt before the reply lands, then outlive it.
         s.key(ALT.AI, delay=0.3); s.key("g", delay=0.3)
         assert _on_screen(s, PROMPT), "the task prompt did not open:\n" + _screen(s)
         s._drain(MOCK_DELAY_BASE_S + 1.0)

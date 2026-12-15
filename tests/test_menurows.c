@@ -25,7 +25,7 @@ static void chk(const char *what, int got, int want)
 }
 
 /* A menu written as a string: '-' is a divider, any other character a row
-   the user can pick.  The Alt-G menu is "AECFGB-YNS". */
+   the user can pick.  The Alt-A menu is "AECFGB-YNS". */
 static int pick(const void *rows, int i)
 {
 	return ((const char *)rows)[i] != '-';

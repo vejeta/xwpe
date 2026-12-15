@@ -89,7 +89,7 @@ class Held:
         return os.path.exists(os.path.join(self.folder, name))
 
     def start_run(self, request, point):
-        self.x.key("alt+g")
+        self.x.key("alt+a")
         self.x.key("g", delay=0.6)
         self.x.type(request)
         self.x.key("Return", delay=0.2)

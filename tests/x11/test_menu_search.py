@@ -59,15 +59,14 @@ def test_replace_all_changes_every_occurrence(xwpe):
 
 
 # --- shortcut path (#159): Search accelerators in the X11 input path ---
-# Go to Line (through the Search menu: Alt-G is the assistant's prefix under
-# xwpe) and F4 (Find) are both asserted here.  F4 is a bare
+# Go to Line (through the Search menu) and F4 (Find) are both asserted here.  F4 is a bare
 # function key: it reaches xwpe only because conftest injects function keys BY
 # KEYCODE (xdotool bug #491 would otherwise deliver Alt-F4) -- see the README
 # "Function keys are injected by keycode" note.
 
 def test_goto_line_via_the_search_menu_letter(xwpe):
     """Alt-S then the item's letter G opens Go to Line; line 3 then typing
-    edits line 3.  Alt-G is the assistant's prefix under xwpe."""
+    edits line 3."""
     xwpe.key("alt+s")                    # Search menu
     xwpe.key("g")                        # Go to Line
     xwpe.type("3"); xwpe.key("Return")

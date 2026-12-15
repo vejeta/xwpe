@@ -317,7 +317,7 @@ def test_x11_a_chat_turn_leaves_a_file_named_ai_to_its_user(xwpe):
     takes a letter.  Red on the base, where the pane request takes the user's
     window, locks it and writes the transcript into it."""
     before = xwpe.screenshot()
-    xwpe.key("alt+g", delay=0.8)
+    xwpe.key("alt+a", delay=0.8)
     xwpe.key("a", delay=1.0)
     xwpe.key("h", "i", delay=0.4)
     xwpe.key("Return", delay=1.5)

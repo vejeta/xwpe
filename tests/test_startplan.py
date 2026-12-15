@@ -468,7 +468,7 @@ def test_startplan_box_lists_folder_values(tmp_path):
         assert line in box, box
 
 
-ALT_A = "\033a"            # Run > Execute Make
+ALT_K = "\033k"           # Run > Execute Make
 
 
 # @scenario SC-compile-29
@@ -481,7 +481,7 @@ def test_startplan_make_starts_from_its_plan(tmp_path):
     folder = Folder(tmp_path)
     (folder.ws / "Makefile").write_text("all:\n\ttouch made\n")
     with folder.session() as s:
-        s.key(ALT_A, delay=0.8)
+        s.key(ALT_K, delay=0.8)
         made = _wait(s, lambda: (folder.ws / "made").exists(), BUILD_WAIT)
     assert made, "make did not run"
     assert "startplan judge make/make" in folder.traced(), folder.traced()

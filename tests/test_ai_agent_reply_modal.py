@@ -1,9 +1,9 @@
 """An agent reply that lands while a dialog is open waits for the dialog to
 close, exactly as the Edit kind does (see test_ai_edit_reply_modal.py).
 
-Alt-G g starts an agent run; its tool loop is driven from the fd-loop, which
+Alt-A g starts an agent run; its tool loop is driven from the fd-loop, which
 is pumped from inside the key read of every dialog and prompt.  A reply that
-arrives while the Alt-G g task prompt is open for a second, unrelated request
+arrives while the Alt-A g task prompt is open for a second, unrelated request
 is held rather than acted on there: the tool it calls for ("list_dir") must
 not run behind the modal prompt, where its result could be mistaken for
 something the prompt itself produced.  The hold is generic across every AI
@@ -85,7 +85,7 @@ def test_reply_behind_task_prompt_waits_for_it(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=_env(trace), filename="t.c") as s:
         _start_agent(s, "list the directory then finish", trace)
 
-        # Open the Alt-G g task prompt before the first (slow) reply lands,
+        # Open the Alt-A g task prompt before the first (slow) reply lands,
         # as a second, unrelated request would; the reply then arrives while
         # the editor is not idle.
         s.key(ALT.AI, delay=0.3); s.key("g", delay=0.3)

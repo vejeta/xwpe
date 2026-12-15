@@ -38,7 +38,7 @@ def test_a_letter_after_the_composers_close_key_goes_to_the_window_under_it(xwpe
     """Ctrl-W in the composer: the editor lives, nothing is sent, and the next
     letter is typed into the file window under the composer."""
     before = read_source(xwpe)
-    xwpe.key("alt+g", delay=0.6)                 # the assistant's prefix
+    xwpe.key("alt+a", delay=0.6)                 # the assistant's prefix
     xwpe.key("g", delay=1.0)                     # the agent task prompt
     xwpe.type(COMPOSER_TEXT, delay=0.6)
     xwpe.key("alt+m", delay=1.5)                 # Multi-line: the composer

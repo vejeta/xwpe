@@ -1,6 +1,6 @@
 """A button let go inside an open dropdown acts where it is let go (terminal).
 
-The Alt-G dropdown is opened by a key and has a divider between its actions and
+The Alt-A dropdown is opened by a key and has a divider between its actions and
 its settings.  A press on a row followed by a drag onto the divider and a
 release there runs nothing and leaves the dropdown open; a release off the
 menu closes it and runs nothing.  The bar menus take the same path, and the

@@ -2,7 +2,7 @@
 
 The user presses Ctrl-G R (Continue) and, at once, the prefix of another
 command: Ctrl-G I (Pause), Ctrl-G K (Stack), Alt-Q (language server) or
-Alt-G (assistant).  The program ends while the keys are in flight.  The
+Alt-A (assistant).  The program ends while the keys are in flight.  The
 editor's own waits for the debugger must leave the prefix byte for the
 editor, so the pair is handled as a command with no session; if the waiting
 loop took the first byte, the letter would be typed into the source.
@@ -22,7 +22,7 @@ import time
 
 CTRL_G = "\x07"
 ALT_Q = "\033q"
-ALT_G = "\033g"
+ALT_A = "\033a"
 DOWN = "\033OB"
 POLL_S = 0.2
 END_TIMEOUT_S = 25
@@ -160,13 +160,13 @@ def test_gdb_alt_q_after_continue_is_a_prefix(tmp_path):
 
 @requires("enable-ai")
 def test_gdb_alt_g_after_continue_is_a_prefix(tmp_path):
-    """Alt-G right after Ctrl-G R: the assistant prefix arrives whole."""
+    """Alt-A right after Ctrl-G R: the assistant prefix arrives whole."""
     _need("gcc", "gdb")
     with WpeSession(str(tmp_path), C_PROG, filename="p.c", wait=1.5,
                     env_extra=ASSISTANT_ENV) as w:
         _stop_on(w, PRINT_LINE)
-        _continue_then(w, ALT_G, UNUSED_LETTER)
-        _assert_untouched(w, C_PROG, "the key after Alt-G")
+        _continue_then(w, ALT_A, UNUSED_LETTER)
+        _assert_untouched(w, C_PROG, "the key after Alt-A")
 
 
 @pytest.mark.parametrize("name", sorted(EDITOR_SEQUENCES))

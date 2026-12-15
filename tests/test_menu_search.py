@@ -11,7 +11,7 @@ typing a marker at the new cursor position and asserting on the saved file.
 Replace changes the file directly.  Search/Replace is historically buggy
 (amagnasco) so incoherences get @incoherence(...) for manual review.
 """
-from wpe_driver import WpeSession, ALT, incoherence, wait_screen, wait_until
+from wpe_driver import WpeSession, ALT, incoherence
 
 
 def test_goto_line_moves_cursor(tmp_path):
@@ -134,52 +134,40 @@ def test_replace_all_changes_every_occurrence(tmp_path):
 # --- shortcut path (#159): Search accelerators, advertised in we_menue.c ---
 
 F4 = "\033OS"            # kf4  -> Find
-GOTO = "\033g"           # Alt-G: Go to Line in `we`, the assistant in `wpe`
+GOTO = "\033g"           # Alt-G: Go to Line in every mode
 SEARCH_AGAIN = "\x0c"    # ^L   -> Search again
 
 
 # @scenario SC-ai-menu-02
-def test_goto_line_does_not_advertise_alt_g_in_programming_mode(tmp_path):
-    """The programming editor gives Alt-G to the assistant, so the Search menu
-    must not offer it for Go to Line here.
+def test_goto_line_advertises_alt_g_in_programming_mode(tmp_path):
+    """Alt-G is Go to Line in every mode, so the Search menu offers it for
+    Go to Line under `wpe` as it does under `we`.
 
-    The whole defect was that it did: the item read "Go to Line        Alt G"
-    in both modes, and under `wpe` the key reached the assistant instead, so
-    the editor answered an advertised shortcut with nothing at all.  The item
-    is still reachable by its letter with the menu open, which the test above
-    drives.  The plain editor keeps the accelerator and still honours it; this
-    module cannot assert that, because the driver takes one binary for the
-    whole file and that binary is `wpe`.
+    The item used to show no key here, because the assistant held Alt-G; the
+    assistant is on Alt-A now and the advertised shortcut is honoured.
     """
     with WpeSession(str(tmp_path), "L1\nL2\nL3\nL4\nL5\n") as w:
         w.key(ALT.SEARCH)                    # open the menu, do not pick
         rows = [r for r in w.display() if "Go to Line" in r]
         assert w.alive(), "wpe died opening the Search menu"
         assert rows, "the Search menu has no Go to Line item:\n%s" % "\n".join(w.display())
-        assert "Alt G" not in rows[0], \
-            "the item still offers a key this mode cannot honour: %r" % rows[0]
+        assert "Alt G" in rows[0], \
+            "the item does not offer the key that runs it: %r" % rows[0]
 
 
 # @scenario SC-ai-menu-02
-def test_alt_g_leaves_the_buffer_alone_in_programming_mode(tmp_path):
-    """Alt-G belongs to the assistant here, so it must not reach the file.
-
-    A swallowed accelerator is one failure; a swallowed accelerator that types
-    its letter into the buffer is a worse one, and that is what the old
-    per-mode confusion risked.
-    """
+def test_alt_g_goes_to_the_line_in_programming_mode(tmp_path):
+    """Alt-G opens the Goto Line box under `wpe`, and the line typed in it
+    takes the next typed letter."""
     with WpeSession(str(tmp_path), "L1\nL2\nL3\nL4\nL5\n") as w:
-        w.key(GOTO)                          # Alt-G: the assistant's prefix
-        # The assistant answers with a window of its own, which takes the
-        # front: a Save sent now would be that window's Save, not the file's.
-        assert wait_screen(w, "AI assistant is off"), "\n".join(w.display())
-        w.key("\x17")                        # Ctrl-W: close it, the file is in front
-        assert wait_until(w, lambda: "AI assistant is off" not in "\n".join(w.display()),
-                          what="the assistant's window to close"), "\n".join(w.display())
+        w.key(GOTO)                          # Alt-G: Go to Line
+        w.key("3")
+        w.key("\r")
+        w.key("X")                           # marker at the cursor
         w.save()
         assert w.alive(), "wpe died on Alt-G"
-        assert w.text().splitlines()[:5] == ["L1", "L2", "L3", "L4", "L5"], \
-            "Alt-G changed the buffer: %r" % w.text()
+        assert w.text().splitlines()[:5] == ["L1", "L2", "XL3", "L4", "L5"], \
+            "Alt-G did not go to line 3: %r" % w.text()
 
 
 def test_find_via_f4(tmp_path):

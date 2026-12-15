@@ -188,7 +188,7 @@ def _chat_env(tmp_path):
 @requires("enable-ai")
 @pytest.mark.parametrize("label,ch", CHAT_LETTERS, ids=[c[0] for c in CHAT_LETTERS])
 def test_the_assistant_chat_input_takes_the_typed_letter(tmp_path, label, ch):
-    """Alt-G a opens the chat input; a letter whose number was a key's lands
+    """Alt-A a opens the chat input; a letter whose number was a key's lands
     in the input row, which keeps focus."""
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=_chat_env(tmp_path)) as w:

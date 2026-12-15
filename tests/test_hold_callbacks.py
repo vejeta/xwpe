@@ -42,7 +42,7 @@ QUEUE_HELD_S = 7.0                # the button is held past that
 
 
 def _start_agent(w, task):
-    """Alt-G g, the task, Enter: an assistant request (queued when busy)."""
+    """Alt-A g, the task, Enter: an assistant request (queued when busy)."""
     w.key(ALT.AI, delay=0.5)
     w.key("g", delay=0.6)
     w.key(task, delay=0.3)

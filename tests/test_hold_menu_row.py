@@ -1,6 +1,6 @@
 """A click on a row of a dropdown opened by a key runs that row (terminal).
 
-Every menu opened by a key (here the Alt-G dropdown, which goes through the
+Every menu opened by a key (here the Alt-A dropdown, which goes through the
 same code as F10 and Alt-F) takes a press on one of its rows as a click: the
 button is pressed and let go on the row, and the row runs.  The X11 and Wayland
 rows are in tests/x11/test_hold_menu_row.py.
@@ -37,7 +37,7 @@ def _where(w, needle):
 
 # @scenario SC-hold-menu-row-01
 def test_a_quick_click_on_a_row_of_a_key_opened_dropdown_runs_the_row(tmp_path):
-    """The Alt-G dropdown opened by its key, a row pressed and let go on at
+    """The Alt-A dropdown opened by its key, a row pressed and let go on at
     once: the row ran (the assistant's pane is open) and the dropdown is
     closed."""
     with WpeSession(str(tmp_path), "hello\n", filename="notes.txt", env_extra=ENV) as w:

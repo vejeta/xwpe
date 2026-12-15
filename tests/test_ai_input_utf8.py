@@ -7,7 +7,7 @@ input caret must therefore be a byte offset too.  Returning a glyph count put
 the caret on the trailing byte of an e-acute, so e_cursor drew it one column too
 far left -- the cursor "stuck" on top of the accented character while typing.
 
-Runs only against a --enable-ai build (Alt-G is compiled out otherwise).
+Runs only against a --enable-ai build (Alt-A is compiled out otherwise).
 """
 import os
 import subprocess

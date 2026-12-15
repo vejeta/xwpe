@@ -155,7 +155,7 @@ static void test_unlisted_rows_are_the_help_viewers(void)
  * the letter of a row after it ("Ctrl-K B"). */
 static int key_token_is_the_tables(const char *token, size_t len, int action, int style)
 {
-	static const char *const prefixes[] = { "Ctrl-K ", "Ctrl-O ", "Ctrl-G ", "Alt-Q ", "Alt-G " };
+	static const char *const prefixes[] = { "Ctrl-K ", "Ctrl-O ", "Ctrl-G ", "Alt-Q ", "Alt-A " };
 	size_t nb, i, p;
 	const WpeBinding *t = wpe_binding_table(&nb);
 

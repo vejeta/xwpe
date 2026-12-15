@@ -109,7 +109,7 @@ def end_under_a_waiting_task(xwpe, open_window, close_key):
     assert changed_pixels(editor, opened) > PROJECT_LIST_PIXELS, \
         "the window did not open"
     wanted = SERVER.taken + SERVER_TAKEN
-    xwpe.key("alt+g", delay=0.6)                 # the assistant's prefix
+    xwpe.key("alt+a", delay=0.6)                 # the assistant's prefix
     xwpe.key("a", delay=1.0)                     # a task, from that window
     wait_for(lambda: SERVER.taken >= wanted,
              "the task's model listing to be out on the wire", TASK_WAIT_S)

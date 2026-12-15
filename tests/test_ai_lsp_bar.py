@@ -1,6 +1,6 @@
 """The AI assistant must NOT hide the LSP bottom-bar hint.
 
-Before the fix, enabling AI made the "Alt-G AI" bar replace the "Alt-Q ? <server>"
+Before the fix, enabling AI made the "Alt-A AI" bar replace the "Alt-Q ? <server>"
 LSP bar on every language-server file, so the LSP action menu lost its on-screen
 hint (Alt-Q still worked, but was undiscoverable).  LSP and AI are meant to be
 usable at the same time, so a file that has BOTH a language server AND AI enabled
@@ -34,17 +34,17 @@ def test_lsp_file_with_ai_shows_both_hints(tmp_path):
     # A C file (clangd configured) with AI on: the LSP hint is NOT lost.
     bar = _bottom(tmp_path, ai_on=True, ext="c")
     assert "Alt-Q" in bar, "LSP hint lost when AI is on:\n" + bar
-    assert "Alt-G" in bar, "AI hint missing on a combined bar:\n" + bar
+    assert "Alt-A" in bar, "AI hint missing on a combined bar:\n" + bar
 
 
 def test_lsp_file_without_ai_shows_lsp_only(tmp_path):
     bar = _bottom(tmp_path, ai_on=False, ext="c")
     assert "Alt-Q" in bar, "LSP hint missing on an LSP file:\n" + bar
-    assert "Alt-G" not in bar, "AI hint shown while AI is off:\n" + bar
+    assert "Alt-A" not in bar, "AI hint shown while AI is off:\n" + bar
 
 
 def test_plain_file_with_ai_shows_ai_only(tmp_path):
     # No language server for .txt: AI hint only, no phantom LSP hint.
     bar = _bottom(tmp_path, ai_on=True, ext="txt")
-    assert "Alt-G" in bar, "AI hint missing on a plain file:\n" + bar
+    assert "Alt-A" in bar, "AI hint missing on a plain file:\n" + bar
     assert "Alt-Q" not in bar, "LSP hint shown for a non-LSP file:\n" + bar

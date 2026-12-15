@@ -37,7 +37,7 @@ def _numbered_file(tree, name="big.txt", lines=LONG_LINES):
 
 
 def _chat_run(tree, replies, question="look"):
-    """One chat investigation (Alt-G a) against the capturing server; returns
+    """One chat investigation (Alt-A a) against the capturing server; returns
     the TOOL RESULT messages the model was given."""
     server = Server(replies)
     try:

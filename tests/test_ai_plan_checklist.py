@@ -507,7 +507,7 @@ def test_a_run_keeps_its_checklist_and_review_together_and_the_next_run_starts_c
 
     Under auto a first run lays out a plan, ticks a step and writes a file, so
     the review's rows land below the checklist: one record of that run, and
-    the rows Alt-T steps.  A second run (Alt-G g) lays out a new plan.  The
+    the rows Alt-T steps.  A second run (Alt-A g) lays out a new plan.  The
     first run's checklist and review are gone and the second run's checklist
     is the window's first content, as the Messages window after F9 holds the
     last compile only.  Runs used to pile up: the first review's rows stayed
@@ -527,7 +527,7 @@ def test_a_run_keeps_its_checklist_and_review_together_and_the_next_run_starts_c
         wait_box_keys(s, trace, REVIEW_SETTLED, 90)
         first = _messages_rows(_screen(s))      # the review is waiting
         s.key("a", delay=1.0)                   # keep
-        _start_agent(s, "lay out another plan")  # a second run, Alt-G g
+        _start_agent(s, "lay out another plan")  # a second run, Alt-A g
         assert wait_trace(s, trace, "agent done", 90, count=2), \
             "the second run never finished:\n" + _trace_text(trace)
         s._drain(1.5)
