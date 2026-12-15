@@ -4173,6 +4173,10 @@ def c_offences(root):
 # (a literal, a regular expression holding one, a name bound to one that another
 # file imports or reads off the owner) is a site.  It is swept: the sites left
 # are counted in the allow file and the count may only fall.
+# What WG cannot see: a line's words built from pieces ("agent tool " + "pid="),
+# and a name bound to a literal in one file that another file only happens to
+# use for something else (the name is flagged wherever it is imported or read
+# off the owner, so such a file is named and answers by renaming).
 START_LINE_OWNERS = (os.path.join("tests", "gui_owner.py"),
                      os.path.join("tests", "git_standin.py"))
 START_LINE_LITERALS = ("agent tool pid=", "agent tool start")
@@ -4234,6 +4238,70 @@ def _owner_constant(root, rel, name):
     return None
 
 
+def _start_line_writer(root, start):
+    """The top-level C file of @root whose code (comments dropped) writes the
+    start line @start, or None."""
+    for name in sorted(os.listdir(root)):
+        if name.endswith(".c") and '"%s' % start in C_COMMENT.sub(_blank, _read_text(root, name)):
+            return name
+    return None
+
+
+def _function_body(text, name):
+    """The text between the braces of the C function @name defined in @text, or None."""
+    head = re.search(r"^[^\n;]*\b%s\s*\([^;{]*\)\s*\{" % re.escape(name), text, re.M)
+    if head is None:
+        return None
+    depth, at = 0, head.end() - 1
+    for i in range(at, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[at:i + 1]
+    return None
+
+
+def start_line_placement_problems(source, start):
+    """What is wrong with where the C @source writes the family line @start:
+    it must be written only inside the function assigned to
+    `spec.about_to_start`, which the containment layer calls at the last point
+    before the fork.  A line written after the start returns lands after the
+    fork and the stand-in may read an older one (rule WG)."""
+    text = C_COMMENT.sub(_blank, source)
+    hook = re.search(r"\babout_to_start\s*=\s*(\w+)\s*;", text)
+    if hook is None:
+        return ["no function is assigned to about_to_start"]
+    body = _function_body(text, hook.group(1))
+    if body is None:
+        return ["%s, assigned to about_to_start, is not defined here" % hook.group(1)]
+    if '"%s' % start not in body or text.count('"%s' % start) != body.count('"%s' % start):
+        return ["the `%s` line is written outside %s, the function assigned to about_to_start"
+                % (start, hook.group(1))]
+    return []
+
+
+# Rule WG, where the family line is written: inside the hook, not after the start.
+START_PLACEMENT_CANARIES = (
+    ('static void announce(void *ud)\n{\n trace("agent tool start n=%d", 1);\n}\n'
+     'static int spawn(void)\n{\n spec.about_to_start = announce;\n start(&spec);\n return 0;\n}\n', False),
+    ('static void announce(void *ud)\n{\n (void)ud;\n}\n'
+     'static int spawn(void)\n{\n spec.about_to_start = announce;\n start(&spec);\n'
+     ' trace("agent tool start n=%d", 1);\n return 0;\n}\n', True),
+    ('static int spawn(void)\n{\n start(&spec);\n trace("agent tool start n=%d", 1);\n return 0;\n}\n', True),
+)
+
+
+def _start_placement_canaries_ok():
+    """True when START_PLACEMENT_CANARIES are named or not as listed."""
+    ok = True
+    for text, red in START_PLACEMENT_CANARIES:
+        named = bool(start_line_placement_problems(text, "agent tool start n="))
+        if named != red:
+            sys.stderr.write("check_test_waits: start placement canary %r %s\n"
+                             % (text[:40], "not named" if red else "named"))
+            ok = False
+    return ok
+
+
 def _start_line_problems(root):
     """What is wrong with the two ends of the start lines at @root: the
     product no longer writes a format the owner reads (a scanner gone blind),
@@ -4243,10 +4311,15 @@ def _start_line_problems(root):
     owner = os.path.join("tests", "gui_owner.py")
     start = _owner_constant(root, owner, "START_FAMILY_LINE")
     pid = _owner_constant(root, owner, "START_PID_LINE")
+    where = "the top-level *.c of the product"
     if not start or not any(f.startswith(start) and "family=" in f for f in formats):
-        problems.append("%s writes no `%s<n> family=<word>` line" % (START_LINE_PRODUCT, start))
+        problems.append("%s write no `%s<n> family=<word>` line" % (where, start))
     if not pid or not any(f.startswith(pid) and " n=" in f for f in formats):
-        problems.append("%s writes no `%s<pid> n=<n>` line" % (START_LINE_PRODUCT, pid))
+        problems.append("%s write no `%s<pid> n=<n>` line" % (where, pid))
+    writer = _start_line_writer(root, start) if start else None
+    if writer:
+        problems.extend("%s: %s" % (writer, p) for p in
+                        start_line_placement_problems(_read_text(root, writer), start))
     wait = _read_text(root, OUTSIDE_FAMILY_SOURCE)
     for name, found in (("OUTSIDE_FAMILY", re.search(r'ai_wait_outside_words\s*=\s*\{[^}]*"([^"]*)"\s*\}', wait)),
                         ("UNSCOPED_FAMILY", re.search(r'#define\s+AI_WAIT_UNSCOPED_FAMILY\s+"([^"]*)"', wait))):
@@ -4516,6 +4589,7 @@ def selftest():
     ok = _returning_waits_ok() and ok
     ok = _needle_vocabulary_ok() and ok
     ok = _start_line_product_ok() and ok
+    ok = _start_placement_canaries_ok() and ok
     ok = _owner_family_canaries_ok() and ok
     ok = _loop_tables_ok() and ok
     ok = _keeps_ok() and ok

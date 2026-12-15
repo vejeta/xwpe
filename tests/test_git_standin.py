@@ -74,6 +74,7 @@ def test_a_pid_line_with_no_start_line_is_named_and_never_guessed(tmp_path):
 
 # @scenario SC-ai-capture-wait-start-lines
 def test_a_serial_said_twice_is_named(tmp_path):
+    """Two start lines with one serial cannot both own a pid line: the owner raises instead of choosing."""
     path = _write_trace(tmp_path, _start(1, "round-wait"), _start(1, "look-before"))
     with pytest.raises(StartLinesUnpaired):
         tool_starts(path)
