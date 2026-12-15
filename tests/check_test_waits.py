@@ -563,6 +563,16 @@ CANARIES = {
                             'def row(began):\n'
                             '    held, other = time.monotonic() - began, 1\n'
                             '    steps = held / REPEAT_PACE_S\n', RULE_DERIVED),
+    "derived_lowercase_limit.py": ('import time\n'
+                                   'def row(t0):\n'
+                                   '    limit = TOOL_TIMEOUT_S + CHILD_GRACE_S\n'
+                                   '    elapsed = time.time() - t0\n'
+                                   '    assert elapsed >= limit - 0.5\n', RULE_DERIVED),
+    "derived_lowercase_pace.py": ('import time\n'
+                                  'def row(began):\n'
+                                  '    pace = REPEAT_PACE_S\n'
+                                  '    held = time.monotonic() - began\n'
+                                  '    expected = held / pace\n', RULE_DERIVED),
     "derived_module_level.py": ('import time\n'
                                 'began = time.monotonic()\n'
                                 'held = time.monotonic() - began\n'
@@ -4106,6 +4116,33 @@ def _clock_tainted_names(scope, modules, names, selects):
     return tainted
 
 
+def _bound_aliases(scope):
+    """The names @scope binds to a limit or delay of the product, or to
+    arithmetic on one (`limit = TOOL_TIMEOUT_S + CHILD_GRACE_S`, `pace =
+    REPEAT_PACE_S`): such a name stands for the bound where the row uses it."""
+    bindings = [_binding_targets(node) for node in _own_nodes(scope)]
+    bindings = [(bound, value) for bound, value in bindings if value is not None]
+    aliases = set()
+    grew = True
+    while grew:
+        grew = False
+        for bound, value in bindings:
+            if set(bound) <= aliases:
+                continue
+            if _names_a_bound(value, aliases):
+                aliases.update(bound)
+                grew = True
+    return aliases
+
+
+def _names_a_bound(node, aliases):
+    """True when @node holds an UPPER_CASE limit or delay of the product, or a
+    local name bound to one (see _bound_aliases)."""
+    return any(_is_product_bound_name(sub)
+               or (isinstance(sub, ast.Name) and sub.id in aliases)
+               for sub in ast.walk(node))
+
+
 def _greater_and_lesser_sides(compare, negated):
     """[(greater, lesser)] for each adjacent pair of a (chained) comparison
     that orders its sides; @negated reads `not a < b` as `a >= b`."""
@@ -4120,7 +4157,7 @@ def _greater_and_lesser_sides(compare, negated):
     return pairs
 
 
-def _clock_bounds_a_product_limit(assertion, tainted, modules, names, selects):
+def _clock_bounds_a_product_limit(assertion, tainted, aliases, modules, names, selects):
     """True for an assert that holds a span of the row's clock from below
     against a limit or delay of the product (`elapsed >= TOOL_TIMEOUT_S +
     CHILD_GRACE_S`, `KILL_BOUND_S <= elapsed < X`, `time.time() - t0 >=
@@ -4133,7 +4170,7 @@ def _clock_bounds_a_product_limit(assertion, tainted, modules, names, selects):
             continue
         for greater, lesser in _greater_and_lesser_sides(sub, id(sub) in negated_ids):
             if _reads_the_row_clock(greater, tainted, modules, names, selects) \
-                    and any(_is_product_bound_name(n) for n in ast.walk(lesser)):
+                    and _names_a_bound(lesser, aliases):
                 return True
     return False
 
@@ -4141,7 +4178,7 @@ def _clock_bounds_a_product_limit(assertion, tainted, modules, names, selects):
 _PACE_OPERATORS = (ast.Div, ast.FloorDiv, ast.Mult)
 
 
-def _pace_from_the_clock(node, tainted, modules, names, selects):
+def _pace_from_the_clock(node, tainted, aliases, modules, names, selects):
     """True for a statement that computes a count or a duration of the
     product's pace from the row's clock (`expected = (held - DELAY) / PACE`,
     `int(held / PACE)`, `ended - began - DELAY) // PACE`): the editor's own
@@ -4152,7 +4189,7 @@ def _pace_from_the_clock(node, tainted, modules, names, selects):
     scaled = any(isinstance(sub, ast.BinOp) and isinstance(sub.op, _PACE_OPERATORS)
                  for sub in ast.walk(value))
     return (scaled and _reads_the_row_clock(value, tainted, modules, names, selects)
-            and any(_is_product_bound_name(n) for n in ast.walk(value)))
+            and _names_a_bound(value, aliases))
 
 
 def _derived_from_the_clock_sites(tree, modules, names, selects):
@@ -4165,11 +4202,12 @@ def _derived_from_the_clock_sites(tree, modules, names, selects):
                        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
     for scope in scopes:
         tainted = _clock_tainted_names(scope, modules, names, selects)
+        aliases = _bound_aliases(scope)
         for node in _own_nodes(scope):
-            if _pace_from_the_clock(node, tainted, modules, names, selects):
+            if _pace_from_the_clock(node, tainted, aliases, modules, names, selects):
                 lines.append(node.lineno)
             if isinstance(node, ast.Assert) and _clock_bounds_a_product_limit(
-                    node, tainted, modules, names, selects):
+                    node, tainted, aliases, modules, names, selects):
                 lines.append(node.lineno)
     return lines
 
