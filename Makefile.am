@@ -1489,6 +1489,13 @@ TESTS += tests/check-esc-owner.sh
 # no sleeps; the credential read nowhere else.
 TESTS += tests/check-egress-owner.sh
 
+# One owner of what network a hosted program gets (we_contain.c), and one route
+# table builder whose every line fails the start: a profile that names its own
+# network, a caller that picks a twin by the web switch or a route line that
+# cannot fail is named.  The head's offenders are in tests/hosted-net.red until
+# the owner lands.
+TESTS += tests/check-hosted-net.sh
+
 # One owner of the waiting lines at the foot of Messages (we_waitline.c): a
 # build, a starting debugger, a compile for debug and a scala-cli setup each
 # show one, and no other code may rewrite, delete or empty a row of Messages.
@@ -2182,6 +2189,15 @@ EXTRA_DIST = \
   tests/test_ai_contain_words.py \
   tests/test_ai_contain_names.py \
   tests/stub_resolver.py \
+  tests/stub_net.py \
+  tests/peer_server.py \
+  tests/net_probe.py \
+  tests/hosted_net_support.py \
+  tests/test_ai_hosted_net.py \
+  tests/test_ai_hosted_net_table.py \
+  tests/test_ai_hosted_net_options.py \
+  tests/check-hosted-net.sh \
+  tests/hosted-net.red \
   tests/check-ai-tool-step.sh \
   tests/ai-tool-step.allow \
   tests/test_ai_tool_step.c \

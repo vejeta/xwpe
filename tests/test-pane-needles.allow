@@ -5,6 +5,7 @@
 # time, a format of the test's folder) and an asserted phrase that is computed
 # (a path, a variable).  Each line says why it is sound; a line that matches
 # no site is stale and fails.
+tests/hosted_net_support.py run_session the needles are the caller's list, each row passes the phrases it asserts
 tests/test_ai_agent_tool_contracts.py _run_openai the needles are the caller's pane_needles, each row passes the phrases it asserts
 tests/test_ai_chat_web.py _chat the needles are the caller's list, each row passes the phrases it asserts
 tests/test_ai_pane_reflow.py test_reply_written_at_full_width_is_whole_after_messages_opens the needles are LONG_WORDS, the words the row counts in the rows it reads

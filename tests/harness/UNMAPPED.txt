@@ -9,3 +9,6 @@
 # maps from this list.  A file that stays here is a file whose behaviour is
 # still undocumented.
 tests/test_ai_host_text.py
+tests/test_ai_hosted_net.py
+tests/test_ai_hosted_net_options.py
+tests/test_ai_hosted_net_table.py
