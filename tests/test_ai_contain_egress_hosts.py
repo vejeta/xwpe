@@ -296,7 +296,7 @@ def _what_the_engine_sees(tmp_path, command_paths, targets, env_more=None):
     ws.mkdir()
     home.mkdir()
     (ws / "targets.txt").write_text("\n".join(targets) + "\n")
-    engine = tmp_path / "probe_engine.py"
+    engine = ws / "probe_engine.py"      # in the workspace: a script's folder that holds the home is refused
     engine.write_text(PROBE_ENGINE)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "HOME": str(home),
            "XWPE_AI_HOST_CMD": "%s %s %s" % (sys.executable, engine, " ".join(command_paths))}
@@ -362,7 +362,7 @@ def _names_the_engine_lists(tmp_path, command_words, env_more):
     ws = tmp_path / "ws"
     ws.mkdir()
     home.mkdir()
-    engine = tmp_path / "list_engine.py"
+    engine = ws / "list_engine.py"       # in the workspace: a script's folder that holds the home is refused
     engine.write_text(LIST_ENGINE)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "HOME": str(home),
            "XWPE_AI_HOST_CMD": "%s %s %s" % (sys.executable, engine, " ".join(command_words))}
