@@ -51,7 +51,7 @@ def target(label, address, port=PORT):
 
 
 # @scenario SC-ai-hosted-net-command-internet
-@known_red("HOSTCMD-NO-NETWORK-VS-D257: the user's command with no hosts named has no network")
+@known_red("HOSTCMD-NO-NETWORK: the user's command with no hosts named has no network")
 def test_the_users_command_with_no_hosts_named_reaches_the_internet(tmp_path, monkeypatch):
     net_host_for(tmp_path, monkeypatch)
     got, _ = run_hosted(tmp_path, XWPE_STUB_NET=target("far", FAR))
@@ -59,7 +59,7 @@ def test_the_users_command_with_no_hosts_named_reaches_the_internet(tmp_path, mo
 
 
 # @scenario SC-ai-hosted-net-engine-internet
-@known_red("HOSTCMD-NO-NETWORK-VS-D257: the built-in engine reaches only its provider, through the proxy")
+@known_red("HOSTCMD-NO-NETWORK: the built-in engine reaches only its provider, through the proxy")
 def test_the_claude_engine_reaches_a_host_of_its_own_choosing_with_no_proxy_set(tmp_path, monkeypatch):
     """An engine with a remote tool server (an MCP host) needs the open internet on the first
     request, with the proxy variables as the user's terminal has them."""
