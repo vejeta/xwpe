@@ -2385,6 +2385,19 @@ int wpe_ckrec_wrote_sentence(char *out, size_t n, const char *path)
  return ck_say(out, n,"%s was written with no copy in the checkpoint", path);
 }
 
+/**
+ * wpe_ckrec_edited_sentence - The pane line for a file the user changed while the run was going.
+ * @bak: the .bak that keeps the text the file had just before the assistant's write.
+ *
+ * What the user gets: the text typed into a file during a run is never lost under the write;
+ * the line says where it is and that r puts back the older text the checkpoint holds.
+ */
+int wpe_ckrec_edited_sentence(char *out, size_t n, const char *bak)
+{
+ return ck_say(out, n, "edited while the run was going: the text it had before this write is in %s; "
+               "r puts back the older text the checkpoint holds", bak);
+}
+
 /** ck_quiet_add_names - Add the first names of the quiet list to a sentence; a cut list ends in " ...". */
 static void ck_quiet_add_names(WpeFmtText *t, const char *const *names, int count)
 {

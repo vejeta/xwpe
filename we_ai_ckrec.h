@@ -226,6 +226,7 @@ int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen);
 int wpe_ckrec_kept_question(char *out, size_t n, WpeCkVerdictKind kind, const char *shown);
 /* The pane line for a write the editor learned of after it happened, with no copy of the file. */
 int wpe_ckrec_wrote_sentence(char *out, size_t n, const char *path);
+int wpe_ckrec_edited_sentence(char *out, size_t n, const char *bak);
 /* The one sentence for the files the review does not list and the run changed. */
 int wpe_ckrec_quiet_sentence(char *out, size_t n, const char *const *names, int count);
 
