@@ -68,6 +68,26 @@ def _row_cell(s, disp, needle):
     return _cell(s, row - 1, col - 1)
 
 
+MENU_BORDER = "x"          # the vertical border of the dropdown, as the terminal draws it
+MENU_TEXT_INDENT = 2       # border and one blank before a row's text
+
+
+def _ups_from_last_row_to_build(disp):
+    """How many Up presses take the highlight from the last row of the
+    dropdown to Build & fix, as the screen shows the menu: the rows under
+    Build & fix, the divider not counted (Up skips it).  Read from the
+    screen so a row added to the menu does not make the row stale."""
+    col, row = _find(disp, BUILD_ROW)
+    border = col - 1 - MENU_TEXT_INDENT
+    ups = 0
+    for line in disp[row:]:
+        if line[border:border + 1] != MENU_BORDER:
+            break
+        if DIVIDER_MARK not in line:
+            ups += 1
+    return ups
+
+
 def _open_dropdown(s, delay=0.6):
     s.key(ALT.AI, delay=delay)
     assert DROPDOWN_MARK in _screen(s.display()), \
@@ -120,7 +140,8 @@ def test_a_main_menu_alt_letter_opens_that_menu_from_the_dropdown(tmp_path):
 # @scenario SC-ai-menu-12
 def test_the_divider_is_never_highlighted(tmp_path):
     """Down from Ask six times lands on Permissions, not on the divider; Up from
-    Permissions lands on Build & fix; End then Up three times lands on Build &
+    Permissions lands on Build & fix; End then Up once per row under Build &
+    fix (counted from the screen, the divider not counted) lands on Build &
     fix again."""
     with WpeSession(str(tmp_path), "hello\n", filename="notes.txt", env_extra=_env(tmp_path)) as s:
         _open_dropdown(s, delay=0.8)
@@ -132,8 +153,10 @@ def test_the_divider_is_never_highlighted(tmp_path):
         after_downs = (_row_cell(s, disp, DIVIDER_MARK), _row_cell(s, disp, PERMISSIONS_ROW))
         s.key(UP, delay=0.3)
         after_up = (_row_cell(s, disp, DIVIDER_MARK), _row_cell(s, disp, BUILD_ROW))
+        ups_to_build = _ups_from_last_row_to_build(disp)
+        assert ups_to_build >= 2, "the menu has no row under the divider:\n" + _screen(disp)
         s.key(END, delay=0.3)
-        for _ in range(3):
+        for _ in range(ups_to_build):
             s.key(UP, delay=0.25)
         after_end_ups = (_row_cell(s, disp, DIVIDER_MARK), _row_cell(s, disp, BUILD_ROW))
         s.key("\033", delay=0.4)
@@ -143,4 +166,4 @@ def test_the_divider_is_never_highlighted(tmp_path):
     assert after_up[0] != lit and after_up[1] == lit, \
         "Up from Permissions did not skip the divider onto Build & fix: divider %r, Build %r" % after_up
     assert after_end_ups[0] != lit and after_end_ups[1] == lit, \
-        "End then three Up did not land on Build & fix: divider %r, Build %r" % after_end_ups
+        "End then %d Up did not land on Build & fix: divider %r, Build %r" % ((ups_to_build,) + after_end_ups)
