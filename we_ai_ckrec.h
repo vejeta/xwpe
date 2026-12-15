@@ -44,6 +44,8 @@
 #define WPE_CK_SENTENCE_MAX 1800
 /** The image number of a verdict that has no before image. */
 #define WPE_CK_NO_IMAGE (-1)
+/** The room for a text's digest: 64 hexadecimal digits and the end (the size of WPE_RUNHASH_HEX). */
+#define WPE_CK_TEXT_HEX 65
 
 typedef struct WpeCkRecord WpeCkRecord;
 
@@ -130,8 +132,17 @@ void         wpe_ckrec_free(WpeCkRecord *r);
 /* Fill one side: every watched folder is given to the walk. */
 void wpe_ckrec_walk(WpeCkRecord *r, WpeCkSide side, const char *folder);
 
-/* The checkpoint's before image of a file, read whole. */
-void wpe_ckrec_then_image(WpeCkRecord *r, const char *path, int image, const WpeSeen *seen);
+/** A text by its SHA-256.  @known 0: nobody could read it.  The record never reads a file: the
+    caller hashes the bytes it holds and hands the digest over. */
+typedef struct {
+ int  known;
+ char hex[WPE_CK_TEXT_HEX];
+} WpeCkText;
+
+/* The checkpoint's before image of a file, read whole.  @text is the digest of the image's bytes,
+   or NULL when the caller has none (the text is then not known, and a comparison keeps a copy). */
+void wpe_ckrec_then_image(WpeCkRecord *r, const char *path, int image, const WpeSeen *seen,
+                          const WpeCkText *text);
 
 /** What the checkpoint knows of one path, for a write that is about to happen. */
 typedef enum {
@@ -156,7 +167,48 @@ int  wpe_ckrec_declared(WpeCkRecord *r, const char *path);
 /* An image taken at the first write of a path the checkpoint never looked at.  @why is the cause
    of that, for the note the review says. */
 void wpe_ckrec_then_image_late(WpeCkRecord *r, const char *path, int image, const WpeSeen *seen,
-                               WpeCkWhy why);
+                               const WpeCkText *text, WpeCkWhy why);
+
+/** Where the text a write is about to replace is held. */
+typedef enum {
+ WPE_CK_OLD_NOTHING,     /* no file at the name: nothing is replaced */
+ WPE_CK_OLD_HELD,        /* the checkpoint holds this very text: r puts it back */
+ WPE_CK_OLD_OWN,         /* it is what the run's own last write left */
+ WPE_CK_OLD_EDITED,      /* the checkpoint holds an older text; this one is in no copy */
+ WPE_CK_OLD_MADE,        /* not there at the checkpoint, and not the run's write */
+ WPE_CK_OLD_NO_COPY,     /* the checkpoint has no copy of the file (too large, unreadable, refused) */
+ WPE_CK_OLD_NOT_CHECKED, /* the tool that holds the copy did not answer */
+ WPE_CK_OLD_ASK_TOOL     /* a tool's list covers the folder: its text must be asked first */
+} WpeCkOld;
+
+/** Who holds the text the checkpoint can put back: an image the editor kept, or a tool (git). */
+typedef enum { WPE_CK_FROM_IMAGE, WPE_CK_FROM_TOOL } WpeCkSource;
+
+/* The text the tool (git) holds for a path, in the form `r` writes back.  Asked once per path. */
+void wpe_ckrec_then_text(WpeCkRecord *r, const char *path, const WpeCkText *t);
+/* The tool was asked and gave no text: @why WPE_CK_WHY_NONE is "its commit has no such file", any
+   other cause is "it did not answer". */
+void wpe_ckrec_then_no_text(WpeCkRecord *r, const char *path, WpeCkWhy why);
+/* The run's own write left this text at the path (the bytes the editor wrote, or for the hosted
+   engine the file as it was when the engine's result came back).  @after not known: forget it. */
+void wpe_ckrec_wrote(WpeCkRecord *r, const char *path, const WpeCkText *after);
+/* THE question: where is the text that a write to @path is about to replace?  @look is the look of
+   the file as it is now (as for wpe_ckrec_then_of: a file the run moved is found by its object,
+   and a look that is not known says no file is there), @now the digest of its bytes (not known:
+   they could not be read), @from receives who holds the text the checkpoint can put back (NULL
+   when the caller does not need it).  Decided by content, never by time. */
+WPE_CK_RESULT WpeCkOld wpe_ckrec_old_text(WpeCkRecord *r, const char *path, const WpeSeen *look,
+                                          const WpeCkText *now, WpeCkSource *from);
+
+/* The copies kept beside files, because nothing else holds their text.  @bak is the copy,
+   @of_path the file it is the old text of, @why/@from what the question answered, @reason the
+   words of NOT_CHECKED (NULL otherwise).  A copy listed twice is one entry, the newer answer. */
+void wpe_ckrec_kept(WpeCkRecord *r, const char *bak, const char *of_path, WpeCkOld why,
+                    WpeCkSource from, const char *reason);
+/* Is this name a copy that a write of this run kept?  The review and the revert skip it. */
+WPE_CK_RESULT int wpe_ckrec_kept_is(WpeCkRecord *r, const char *name);
+/* The file a kept copy is the old text of, or NULL when @bak is not a kept copy. */
+WPE_CK_RESULT const char *wpe_ckrec_kept_file(WpeCkRecord *r, const char *bak);
 /* The names git ignores that existed at the checkpoint, are the same object and were written, or
    are another object now, and have no row (the array is the caller's, the names the record's).
    Returns how many, -1 when memory ran out.  The editor's own names are never among them. */
@@ -226,6 +278,14 @@ int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen);
 int wpe_ckrec_kept_question(char *out, size_t n, WpeCkVerdictKind kind, const char *shown);
 /* The pane line for a write the editor learned of after it happened, with no copy of the file. */
 int wpe_ckrec_wrote_sentence(char *out, size_t n, const char *path);
+/* The pane line for a text a write kept in a .bak: one sentence per answer, said once per kept
+   copy.  Returns 0 for the answers that keep nothing (NOTHING, HELD, OWN, ASK_TOOL).  @reason is
+   NOT_CHECKED's cause; @from picks the words of EDITED (an image, or git's form of the file). */
+int wpe_ckrec_kept_sentence(char *out, size_t n, WpeCkOld why, WpeCkSource from, const char *path,
+                            const char *bak, const char *reason);
+/* The refusal: the old text is held nowhere and the copy could not be made. */
+int wpe_ckrec_unkept_sentence(char *out, size_t n, const char *path, const char *bak,
+                              const char *reason);
 /* The one sentence for the files the review does not list and the run changed. */
 int wpe_ckrec_quiet_sentence(char *out, size_t n, const char *const *names, int count);
 

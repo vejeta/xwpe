@@ -587,14 +587,13 @@ static WpeCkRecord *ck_rec;
 /* The checkpoint's folder below the state folder ("checkpoints/<time>": the
    before images, and the modes recorded for them), and what the assistant's
    own writes leave behind: the files whose permission bits were recorded
-   before its first write to them (the list position is the record's number),
-   and the .bak copies those writes made.  The copies are the price of a write
-   being a Save, not the run's work: the review never lists them and a revert
-   never removes them. */
+   before its first write to them (the list position is the record's number).
+   The .bak copies those writes made are the record's (wpe_ckrec_kept): they
+   are the price of a write being a Save, not the run's work, so the review
+   never lists them and a revert never removes them. */
 #define WS_LEAF_MAX 96
 static char   ck_leaf[WS_LEAF_MAX];
 static char **ck_mode_paths; static int ck_mode_n, ck_mode_cap;
-static char **ck_baks;       static int ck_baks_n,  ck_baks_cap;
 
 /** The two names a checkpoint's folder gets: a snapshot's, made at the checkpoint, and a git
     checkpoint's, made at its first before image or recorded mode.  Both hold the same things. */
@@ -653,9 +652,7 @@ static void ck_clear(void)
  ws_store_drop();
  wpe_ai_free_list(ck_dirs, ck_dirs_n);
  wpe_ai_free_list(ck_mode_paths, ck_mode_n);
- wpe_ai_free_list(ck_baks, ck_baks_n);
  ck_mode_paths = NULL; ck_mode_n = ck_mode_cap = 0;
- ck_baks = NULL; ck_baks_n = ck_baks_cap = 0;
  ck_leaf[0] = '\0';
  ck_n = 0;
  ck_dirs = NULL; ck_dirs_n = 0;
@@ -2100,6 +2097,14 @@ static void ws_say_changed_since_start(FENSTER *f, const char *path)
  wpe_ai_pane_error(f, line);
 }
 
+/** ws_text_of_bytes - The digest of bytes the editor holds, in the form the checkpoint's record keeps a text. */
+typedef char ws_text_hex_fits_runhash[WPE_CK_TEXT_HEX == WPE_RUNHASH_HEX ? 1 : -1];
+static void ws_text_of_bytes(WpeCkText *t, const char *bytes, size_t len)
+{
+ wpe_runhash_sha256_hex(bytes, len, t->hex);
+ t->known = 1;
+}
+
 /** When a before image is asked for: by the checkpoint as it is taken, or by the door at a write. */
 enum { WS_IMAGE_AT_CHECKPOINT, WS_IMAGE_AT_WRITE };
 
@@ -2109,7 +2114,8 @@ enum { WS_IMAGE_AT_CHECKPOINT, WS_IMAGE_AT_WRITE };
  * has said that a copy could not be written; @then: the look the checkpoint
  * took of the file when the run began, or NULL when it took none; @when:
  * WS_IMAGE_AT_CHECKPOINT or WS_IMAGE_AT_WRITE; @taken: receives the look the
- * copy was read under (NULL when the caller does not need it).
+ * copy was read under (NULL when the caller does not need it); @taken_text: receives the digest
+ * of the copy's bytes (NULL when the caller does not need it).
  * Return: WS_IMAGE_SAVED, WS_IMAGE_UNREADABLE (it is left out and said, and
  * at the checkpoint the record keeps why), WS_IMAGE_NOT_SAVED (the state
  * folder refused it) or WS_IMAGE_CHANGED (@then is not the file now: said,
@@ -2124,13 +2130,14 @@ enum { WS_IMAGE_AT_CHECKPOINT, WS_IMAGE_AT_WRITE };
  * write instead, and a name that was not there is not said at all.
  */
 static int ws_take_before_image(FENSTER *f, const char *path, int *told, const WpeSeen *then,
-                                int when, WpeSeen *taken)
+                                int when, WpeSeen *taken, WpeCkText *taken_text)
 {
  size_t tlen = 0;
  WpeReadOutcome ro;
  WpeWriteOutcome wo;
  char dst[WS_LEAF_MAX];
  char *text = ws_read_before_image(path, &tlen, &ro);
+ WpeCkText digest;
  int err;
  if (!text) {
   ws_say_left_out(f, path, &ro);
@@ -2145,8 +2152,10 @@ static int ws_take_before_image(FENSTER *f, const char *path, int *told, const W
  if (WPE_FMT_WHOLE(dst, "%d", ck_n) != WPE_FMT_OK)
   errno = ENAMETOOLONG;
  else if (ws_write_state_bytes(ck_leaf, dst, text, tlen, &wo) == 0) {
-  wpe_ckrec_then_image(ck_rec, path, ck_n, &ro.seen);
+  ws_text_of_bytes(&digest, text, tlen);
+  wpe_ckrec_then_image(ck_rec, path, ck_n, &ro.seen, &digest);
   if (taken) *taken = ro.seen;
+  if (taken_text) *taken_text = digest;
   ck_n++;
   free(text);
   return WS_IMAGE_SAVED;
@@ -2181,7 +2190,7 @@ static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
  have_dir = ws_state_folder_make(f, ck_leaf, ck_snapdir, sizeof ck_snapdir) == 0;
  if (!have_dir) failed = nscope;
  for (i = 0; have_dir && i < nscope; i++) {
-  int how = ws_take_before_image(f, scope[i], &told, NULL, WS_IMAGE_AT_CHECKPOINT, NULL);
+  int how = ws_take_before_image(f, scope[i], &told, NULL, WS_IMAGE_AT_CHECKPOINT, NULL, NULL);
   if (how != WS_IMAGE_UNREADABLE) readable++;
   if (how == WS_IMAGE_NOT_SAVED) failed++;
  }
@@ -2253,17 +2262,19 @@ static WpeAiCover ws_door_copy(FENSTER *f, const char *real, const WsDoorFacts *
 {
  const WpeSeen *checkpoint_look = x->then == WPE_CK_THEN_LISTED ? &x->seen : NULL;
  WpeSeen taken;
+ WpeCkText taken_text;
  int told = 0;
  memset(&taken, 0, sizeof taken);
+ memset(&taken_text, 0, sizeof taken_text);
  if (!wpe_seen_known(&x->now) || ws_image_store_ready(f) != 0) {
   wpe_ckrec_declare(ck_rec, real, &x->now);
   return WPE_AI_COVER_NO_COPY;
  }
- if (ws_take_before_image(f, real, &told, checkpoint_look, WS_IMAGE_AT_WRITE, &taken) != WS_IMAGE_SAVED) {
+ if (ws_take_before_image(f, real, &told, checkpoint_look, WS_IMAGE_AT_WRITE, &taken, &taken_text) != WS_IMAGE_SAVED) {
   wpe_ckrec_declare(ck_rec, real, &x->now);
   return WPE_AI_COVER_NO_COPY;
  }
- if (x->then == WPE_CK_THEN_UNREAD) wpe_ckrec_then_image_late(ck_rec, real, ck_n - 1, &taken, x->why);
+ if (x->then == WPE_CK_THEN_UNREAD) wpe_ckrec_then_image_late(ck_rec, real, ck_n - 1, &taken, &taken_text, x->why);
  return WPE_AI_COVER_HELD;
 }
 
@@ -2507,15 +2518,17 @@ static mode_t ws_mode_recorded(const char *real)
 
 /**
  * ws_backup_note - Remember a .bak that an assistant write made.
- * @bak: the .bak's path as the write owner reported it ("" when none).
+ * @bak: the .bak's path as the write owner reported it ("" when none); @of: the file written.
  *
  * The review, the created-file detection and the revert skip exactly the
  * files noted here (ws_is_run_backup).  Only a run with a checkpoint notes.
+ * The door does not judge the old text yet, so every copy is noted as one nothing compared
+ * with the checkpoint.
  */
-static void ws_backup_note(const char *bak)
+static void ws_backup_note(const char *bak, const char *of)
 {
- if (!ck_mode || !bak[0] || ws_list_has(ck_baks, ck_baks_n, bak)) return;
- ws_list_push(&ck_baks, &ck_baks_n, &ck_baks_cap, ws_strdup(bak));
+ if (!ck_mode || !ck_rec || !bak[0]) return;
+ wpe_ckrec_kept(ck_rec, bak, of, WPE_CK_OLD_NOT_CHECKED, WPE_CK_FROM_IMAGE, NULL);
 }
 
 /**
@@ -2610,7 +2623,7 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
   rc = wpe_write_save_text_ask(real, text, &w->file_id, WPE_WRITE_NOFOLLOW, asked, x, o);
  else
   rc = wpe_write_save_text(real, text, NULL, WPE_WRITE_NOFOLLOW, x, o);
- ws_backup_note(o->bak_path);
+ ws_backup_note(o->bak_path, real);
  if (rc == 0 && w) wpe_write_identity_set(&w->file_id, &o->written);
  return rc;
 }
@@ -2669,10 +2682,10 @@ static void ws_path_norm(char *p)
 static int ws_is_run_backup(const char *path)
 {
  char real[WPE_PATH_RESOLVED_MAX];
- if (ck_baks_n == 0 || !path) return 0;
- if (ws_list_has(ck_baks, ck_baks_n, path)) return 1;
+ if (!ck_rec || !path) return 0;
+ if (wpe_ckrec_kept_is(ck_rec, path)) return 1;
  if (wpe_path_resolve(path, real, sizeof real) != WPE_PATH_RESOLVED) return 0;
- return ws_list_has(ck_baks, ck_baks_n, real);
+ return wpe_ckrec_kept_is(ck_rec, real);
 }
 
 static void ws_add_change(ws_change **c, int *n, int *cap, const char *path,
@@ -4709,6 +4722,71 @@ static int ws_restore_unasked(FENSTER *f, const char *path, WsGitReply reply)
  return ws_revert_failed(f, "restore", path, reason);
 }
 
+/** What `r` writes back for a tracked file of a git checkpoint. */
+typedef enum {
+ WS_RTEXT_BYTES,    /* @text and @len are the bytes r writes (@stored_as_is: git's stored bytes, a filter is named) */
+ WS_RTEXT_LINK,     /* git holds a link: r puts it back by its target, there is no text */
+ WS_RTEXT_REFUSED,  /* a folder on the way leads outside the tree: nothing is written */
+ WS_RTEXT_UNASKED,  /* git did not answer a question about the file: @reply says which */
+ WS_RTEXT_FAILED    /* git's copy could not be given, or a link could not be taken away: @reason */
+} WsRText;
+typedef struct {
+ WsRText     what;
+ int         stored_as_is;   /* a filter is named: git's stored bytes, no conversion */
+ char       *text;      /* BYTES: malloc'd, the caller frees it */
+ size_t      len;
+ WsGitReply  reply;
+ char        reason[600];
+} WsRestoredText;
+
+/**
+ * ws_git_restored_text - The text `r` writes back for a tracked file: the one owner of that choice.
+ * @path: the file; @rel: relative to the workspace; @may_unlink: 1 when a link at the name now
+ * is taken away before the text is read (the restore does that, a question about the text does
+ * not); @rt: receives the answer.
+ *
+ * What the user gets: whoever asks what `r` would put back (the restore itself, and the write
+ * that must know if the text it replaces is the one `r` gives) gets the same bytes: a file git
+ * stores through a filter comes back as git stores it, a line-end conversion is applied, a link
+ * is a link and no text, and a file over WPE_AI_BEFORE_IMAGE_MAX is not given at all (FAILED:
+ * `r` cannot put it back either).
+ */
+static void ws_git_restored_text(const char *path, const char *rel, int may_unlink, WsRestoredText *rt)
+{
+ WsGitReply reply;
+ memset(rt, 0, sizeof *rt);
+ if (!ws_folders_stay_in_tree(path)) {
+  rt->what = WS_RTEXT_REFUSED;
+  return;
+ }
+ reply = ws_git_entry_is_link(rel);
+ rt->reply = reply;
+ if (ws_git_reply_is_none(reply)) {
+  rt->what = WS_RTEXT_UNASKED;
+  return;
+ }
+ if (reply == WS_GIT_YES) {
+  rt->what = WS_RTEXT_LINK;
+  return;
+ }
+ if (may_unlink && ws_name_is_link(path) && ws_remove_name(path) != 0) {   /* a link where a file was: the link goes, never what it leads to */
+  rt->what = WS_RTEXT_FAILED;
+  WPE_FMT_SHOWN(rt->reason, "%s", strerror(errno));
+  return;
+ }
+ reply = ws_git_names_filter(rel);
+ rt->reply = reply;
+ if (ws_git_reply_is_none(reply)) {
+  rt->what = WS_RTEXT_UNASKED;
+  return;
+ }
+ rt->stored_as_is = reply == WS_GIT_YES;
+ if (ws_git_show_checked(rel, rt->stored_as_is, &rt->text, &rt->len, rt->reason, sizeof rt->reason) != 0)
+  rt->what = WS_RTEXT_FAILED;
+ else
+  rt->what = WS_RTEXT_BYTES;
+}
+
 /**
  * ws_restore_git - Put one tracked file back from git's copy of it.
  * @f: any window of the editor; @path: the file; @rel: relative to the workspace.
@@ -4721,28 +4799,24 @@ static int ws_restore_unasked(FENSTER *f, const char *path, WsGitReply reply)
  */
 static int ws_restore_git(FENSTER *f, const char *path, const char *rel)
 {
- char reason[600], *text;
- size_t len;
- int rc, raw;
- WsGitReply reply;
- if (!ws_folders_stay_in_tree(path))
+ WsRestoredText rt;
+ int rc;
+ ws_git_restored_text(path, rel, 1, &rt);
+ switch (rt.what) {
+ case WS_RTEXT_REFUSED:
   return ws_revert_failed(f, "restore", path, WS_FOLDER_LINK);
- reply = ws_git_entry_is_link(rel);
- if (ws_git_reply_is_none(reply))
-  return ws_restore_unasked(f, path, reply);
- if (reply == WS_GIT_YES)
+ case WS_RTEXT_UNASKED:
+  return ws_restore_unasked(f, path, rt.reply);
+ case WS_RTEXT_LINK:
   return ws_restore_link(f, path, rel);
- if (ws_name_is_link(path) && ws_remove_name(path) != 0)       /* a link where a file was: the link goes, never what it leads to */
-  return ws_revert_failed(f, "restore", path, strerror(errno));
- reply = ws_git_names_filter(rel);
- if (ws_git_reply_is_none(reply))
-  return ws_restore_unasked(f, path, reply);
- raw = reply == WS_GIT_YES;
- if (ws_git_show_checked(rel, raw, &text, &len, reason, sizeof reason) != 0)
-  return ws_revert_failed(f, "restore", path, reason);
- rc = ws_restore_before_image(f, path, text, len);
- if (rc == 0 && raw) ws_say_restored_raw(f, path);
- free(text);
+ case WS_RTEXT_FAILED:
+  return ws_revert_failed(f, "restore", path, rt.reason);
+ case WS_RTEXT_BYTES:
+  break;
+ }
+ rc = ws_restore_before_image(f, path, rt.text, rt.len);
+ if (rc == 0 && rt.stored_as_is) ws_say_restored_raw(f, path);
+ free(rt.text);
  return rc;
 }
 
