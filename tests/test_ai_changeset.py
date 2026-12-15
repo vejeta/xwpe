@@ -1348,40 +1348,6 @@ def test_an_agent_write_leaves_no_bak_and_the_revert_restores_the_text(tmp_path,
     assert not bak.exists(), "the revert left a .bak"
 
 
-USER_EDIT = "int main(void){return 5; /* the user's own edit */}\n"
-
-
-# @scenario SC-write-owner-A-08
-@pytest.mark.parametrize("workspace", WORKSPACES)
-def test_a_user_edit_made_during_the_run_is_kept_in_a_bak(tmp_path, workspace):
-    """u.c is in the checkpoint; the user then edits it on disk while the run's command
-    waits, and the assistant writes it.  The checkpoint holds the text from before the edit,
-    so the write's safety copy is the only file with the user's text: it is kept, and the
-    pane says where it is."""
-    u = tmp_path / "u.c"
-
-    def prepare(t):
-        u.write_text(ORIG)
-        if workspace == "git":
-            _commit_all(tmp_path, "u")
-
-    def during(trace, s):
-        assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
-        u.write_text(USER_EDIT)
-        (tmp_path / HOLD_FILE).write_text("")
-
-    reply = ("TOOL run_command until [ -e %s ]; do :; done@@TURN@@"
-             "TOOL write_file %s\nint main(void){return 99;}\n@@END@@TURN@@DONE ok") % (HOLD_FILE, u)
-    with _auto_run(tmp_path, workspace, reply, prepare=prepare, during=during) as (s, t, trace):
-        assert "return 99" in u.read_text(), "the run did not write u.c"
-        bak = tmp_path / "u.bak"
-        kept = bak.read_text() if bak.exists() else None
-        pane = " ".join(pane_text_with_history(s, ["the old text is in"]))
-        _revert_all(s, trace)
-    assert kept == USER_EDIT, "the user's edit is in no file: u.bak is %r" % kept
-    assert "the old text is in" in pane, "the pane does not say where the edit is:\n" + pane
-
-
 # @scenario SC-write-owner-H2a-10
 def test_snapshot_revert_puts_back_a_before_image_that_holds_a_nul_byte(tmp_path):
     """A before image with a NUL byte comes back whole: the checkpoint copied it

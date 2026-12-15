@@ -3010,27 +3010,6 @@ static WriteAimKind write_text_kind(const WpeFileIdentity *own)
 }
 
 /**
- * write_backup_discard - Remove the .bak a finished write made, for a caller that holds the old text.
- * @o: the outcome of a write that succeeded; its bak_path names the .bak made in that call.
- *
- * What the user gets: a write whose old text is kept somewhere else (the assistant's checkpoint)
- * leaves no .bak beside the file.  The .bak served the write while it ran (it is what puts the
- * old file back when a write fails halfway); once the write is done it is only a stray file.
- * Only a regular file of this user is removed, never a link or another user's file that took
- * the name since.  bak_path is cleared when the name is free afterwards.
- */
-static void write_backup_discard(WpeWriteOutcome *o)
-{
- struct stat st;
-
- if (!o->bak_path[0]) return;
- if (lstat(o->bak_path, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid()
-     && unlink(o->bak_path) != 0)
-  return;
- o->bak_path[0] = '\0';
-}
-
-/**
  * write_text_run - Write a whole text into a user's file under a policy for
  * a name that leads to another file than the window read.
  * @path, @text, @own, @flags, @expect, @o: as for wpe_write_save_text;
@@ -3048,9 +3027,28 @@ static int write_text_run(const char *path, const char *text, const WpeFileIdent
  write_aim_make(&aim, write_text_kind(own), own, policy, write_open_how_of(flags));
  aim.expect = expect;
  write_run(&s, path, 1, &aim, o);
- if (o->status == WPE_WRITE_WRITTEN && (flags & WPE_WRITE_DROP_BACKUP))
-  write_backup_discard(o);
  return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);
+}
+
+/**
+ * wpe_write_discard_backup - Remove the .bak a finished write made, when the caller holds the old text.
+ * @o: the outcome of a write that returned 0; its bak_path names the .bak made in that call.
+ *
+ * What the user gets: a write whose old text is kept somewhere else (the assistant's checkpoint)
+ * leaves no .bak beside the file.  The .bak served the write while it ran (it is what puts the
+ * old file back when a write fails halfway); once the write is done it is only a stray file.
+ * Only a regular file of this user is removed, never a link or another user's file that took
+ * the name since.  bak_path is cleared when the name is free afterwards.
+ */
+void wpe_write_discard_backup(WpeWriteOutcome *o)
+{
+ struct stat st;
+
+ if (!o->bak_path[0]) return;
+ if (lstat(o->bak_path, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid()
+     && unlink(o->bak_path) != 0)
+  return;
+ o->bak_path[0] = '\0';
 }
 
 /**

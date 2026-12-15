@@ -637,7 +637,6 @@ static void ws_sentences_forget(void);
 static void ws_store_drop(void);
 static void ws_hash_forget(void);
 static void ws_hash_record_then(void);
-static void ws_wrote_free(void);
 
 /* The commit message `c` asks for.  It lives as long as the checkpoint, so the words a user typed
    are still there when a `c` that made no commit shows the review again. */
@@ -652,7 +651,6 @@ static void ck_clear(void)
  ws_sentences_forget();
  ws_hash_forget();
  ws_store_drop();
- ws_wrote_free();
  wpe_ai_free_list(ck_dirs, ck_dirs_n);
  wpe_ai_free_list(ck_mode_paths, ck_mode_n);
  wpe_ai_free_list(ck_baks, ck_baks_n);
@@ -2238,80 +2236,6 @@ static void ws_door_facts(const char *real, WsDoorFacts *x)
  x->then = wpe_ckrec_then_of(ck_rec, real, wpe_seen_known(&x->now) ? &x->now : NULL, &x->seen, &x->why);
 }
 
-/* The files the assistant's own writes made, and the look of each right after its last write
-   (the list position pairs the two): a file still in that look is one the run wrote last, so
-   the checkpoint's copy or git is the only older text there is. */
-static char    **ck_wrote_paths;
-static WpeSeen  *ck_wrote_seen;
-static int       ck_wrote_n, ck_wrote_cap;
-
-/** ws_wrote_free - Forget the files the run wrote, with the checkpoint they belong to. */
-static void ws_wrote_free(void)
-{
- wpe_ai_free_list(ck_wrote_paths, ck_wrote_n);
- free(ck_wrote_seen);
- ck_wrote_paths = NULL; ck_wrote_seen = NULL; ck_wrote_n = ck_wrote_cap = 0;
-}
-
-/**
- * ws_wrote_note - Remember the file as it is right after an assistant write.
- * @path: the file written; @after: its look once the write is done.
- */
-static void ws_wrote_note(const char *path, const WpeSeen *after)
-{
- int i;
- for (i = 0; i < ck_wrote_n; i++)
-  if (!strcmp(ck_wrote_paths[i], path)) { ck_wrote_seen[i] = *after; return; }
- if (ck_wrote_n == ck_wrote_cap) {
-  int cap = ck_wrote_cap ? ck_wrote_cap * 2 : 8;
-  WpeSeen *seen = realloc(ck_wrote_seen, (size_t)cap * sizeof *seen);
-  if (!seen) return;
-  ck_wrote_seen = seen;
-  ck_wrote_cap = cap;
- }
- ck_wrote_seen[ck_wrote_n] = *after;
- ws_list_push(&ck_wrote_paths, &ck_wrote_n, &ck_wrote_cap, ws_strdup(path));
-}
-
-/** ws_wrote_note_now - Look at a file the assistant has just written and remember how it is. */
-static void ws_wrote_note_now(const char *path)
-{
- WpeSeen after;
- if (!ck_mode) return;
- if (wpe_seen_look_name(path, 0, &after) == 0 && wpe_seen_known(&after)) ws_wrote_note(path, &after);
-}
-
-/** ws_wrote_last - Is the file as the run's last write left it?  1 when @now is that look. */
-static int ws_wrote_last(const char *path, const WpeSeen *now)
-{
- int i;
- for (i = 0; i < ck_wrote_n; i++)
-  if (!strcmp(ck_wrote_paths[i], path))
-   return wpe_seen_judge_untouched(&ck_wrote_seen[i], now) == WPE_SEEN_SAME;
- return 0;
-}
-
-/**
- * ws_door_cover_if_unedited - Say the checkpoint covers a file only if nobody edited it since.
- * @real: the file about to be written; @x: what ws_door_facts found; @then: the look the
- * checkpoint's copy was read under, NULL when the checkpoint saw no such file; @cover: the
- * answer when the file is as the checkpoint or the run's last write left it.
- * Return: @cover, or WPE_AI_COVER_STALE when the file on disk is neither (the user or another
- * program edited it during the run).
- *
- * What the user gets: the text you typed into a file during a run is never lost.  The checkpoint
- * holds the file as it was when the run began, so a write over your edit would leave your text in
- * no copy; the write's own .bak is kept for it instead (ws_backup_settle).
- */
-static WpeAiCover ws_door_cover_if_unedited(const char *real, const WsDoorFacts *x, const WpeSeen *then,
-                                            WpeAiCover cover)
-{
- if (!wpe_seen_known(&x->now)) return cover;       /* nothing there for the write to replace */
- if (then && wpe_seen_judge_untouched(then, &x->now) == WPE_SEEN_SAME) return cover;
- if (ws_wrote_last(real, &x->now)) return cover;
- return WPE_AI_COVER_STALE;
-}
-
 /**
  * ws_door_copy - Copy the file about to be written, or declare that it has no copy.
  * @f: any window of the editor; @real: the file; @x: what ws_door_facts found.
@@ -2362,8 +2286,8 @@ WpeAiCover wpe_ai_checkpoint_before_write(FENSTER *f, const char *real, WpeAiWri
  if (!ck_mode || !ck_rec) return WPE_AI_COVER_NONE;
  ws_door_facts(real, &x);
  switch (x.then) {
- case WPE_CK_THEN_HELD:   return ws_door_cover_if_unedited(real, &x, &x.seen, WPE_AI_COVER_HELD);
- case WPE_CK_THEN_ABSENT: return ws_door_cover_if_unedited(real, &x, NULL, WPE_AI_COVER_ELSEWHERE);
+ case WPE_CK_THEN_HELD:   return WPE_AI_COVER_HELD;
+ case WPE_CK_THEN_ABSENT: return WPE_AI_COVER_ELSEWHERE;
  case WPE_CK_THEN_LISTED:
  case WPE_CK_THEN_UNREAD: break;
  }
@@ -2610,49 +2534,21 @@ static void ws_backup_note(FENSTER *f, const char *bak)
 }
 
 /**
- * ws_cover_holds_text - Does the checkpoint hold the text the file has right now?
- * @cover: what the door said before the write.
- * Return: 1 for a copy or git that is the file's current text (the write's own .bak is then
- * only a stray file, which the write owner drops), 0 for no checkpoint, no copy, or a file
- * edited since the checkpoint (the .bak is then the only copy of its text).
- */
-static int ws_cover_holds_text(WpeAiCover cover)
-{
- return cover == WPE_AI_COVER_HELD || cover == WPE_AI_COVER_ELSEWHERE;
-}
-
-/**
- * ws_backup_note_stale - Keep the .bak of a file edited during the run, and say so once.
- * @f: any window of the editor; @bak: the .bak's path as the write owner reported it.
- *
- * What the user gets: text you typed into a file while the run was going is in `<file>.bak`
- * after the assistant's write, the pane says so once, and `r` still puts back the older text
- * the checkpoint holds.
- */
-static void ws_backup_note_stale(FENSTER *f, const char *bak)
-{
- char line[WPE_AI_REFUSAL_LINE_MAX];
- if (!ck_mode || !bak[0] || ws_list_has(ck_baks, ck_baks_n, bak)) return;
- ws_backup_list(bak);
- WPE_FMT_SHOWN(line, "the file changed during the run; the text it had before this write is in %s; "
-               "r puts back the older text the checkpoint holds", bak);
- wpe_ai_pane_error(f, line);
-}
-
-/**
  * ws_backup_settle - After a write, keep the .bak only when nothing else holds the old text.
  * @f: any window of the editor; @cover: what the door said before the write; @o: the write's outcome.
  *
- * What the user gets: a file the checkpoint or git holds, unedited since, leaves no .bak beside
- * it, and `r` restores it; a file nobody could copy, or that was edited during the run, keeps
- * its .bak and the pane says where the old text is.
+ * What the user gets: a file the checkpoint or git holds leaves no .bak beside it, and `r`
+ * restores it; a file nobody could copy keeps its .bak and the pane says where the old text is.
  * With no checkpoint the .bak stays as it always was.
  */
 static void ws_backup_settle(FENSTER *f, WpeAiCover cover, WpeWriteOutcome *o)
 {
- if (!o->bak_path[0]) return;          /* none made, or the write owner dropped it (WPE_WRITE_DROP_BACKUP) */
+ if (!o->bak_path[0]) return;
+ if (cover == WPE_AI_COVER_HELD || cover == WPE_AI_COVER_ELSEWHERE) {
+  wpe_write_discard_backup(o);
+  return;
+ }
  if (cover == WPE_AI_COVER_NO_COPY) ws_backup_note(f, o->bak_path);
- if (cover == WPE_AI_COVER_STALE) ws_backup_note_stale(f, o->bak_path);
 }
 
 /**
@@ -2742,17 +2638,15 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
 {
  FENSTER *w = ws_window_of_file(f, real, x);
  WpeAiCover cover;
- int rc, flags;
+ int rc;
  ws_mode_record(f, real);
  cover = wpe_ai_checkpoint_before_write(f, real, WPE_AI_WRITER_TOOL);
- flags = ws_cover_holds_text(cover) ? WPE_WRITE_NOFOLLOW | WPE_WRITE_DROP_BACKUP : WPE_WRITE_NOFOLLOW;
  if (w)
-  rc = wpe_write_save_text_ask(real, text, &w->file_id, flags, asked, x, o);
+  rc = wpe_write_save_text_ask(real, text, &w->file_id, WPE_WRITE_NOFOLLOW, asked, x, o);
  else
-  rc = wpe_write_save_text(real, text, NULL, flags, x, o);
+  rc = wpe_write_save_text(real, text, NULL, WPE_WRITE_NOFOLLOW, x, o);
  if (rc == 0) ws_backup_settle(f, cover, o);
  else ws_backup_list(o->bak_path);
- if (rc == 0) ws_wrote_note_now(real);
  if (rc == 0 && w) wpe_write_identity_set(&w->file_id, &o->written);
  return rc;
 }

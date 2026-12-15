@@ -872,9 +872,7 @@ typedef enum {
  WPE_AI_COVER_NONE,       /* no checkpoint is active */
  WPE_AI_COVER_HELD,       /* a copy is kept (taken now or earlier): r restores it */
  WPE_AI_COVER_ELSEWHERE,  /* nothing to copy: git holds the file, or the run made it */
- WPE_AI_COVER_NO_COPY,    /* no copy could be kept: the review lists it as changed, no copy */
- WPE_AI_COVER_STALE       /* the checkpoint holds an older text than the file has now (someone
-                             edited it during the run): the text about to be replaced is in no copy */
+ WPE_AI_COVER_NO_COPY     /* no copy could be kept: the review lists it as changed, no copy */
 } WpeAiCover;
 /* Who writes the file: the assistant's own tools, or the hosted engine. */
 typedef enum { WPE_AI_WRITER_TOOL, WPE_AI_WRITER_HOSTED } WpeAiWriter;
