@@ -2828,12 +2828,16 @@ PREFIX_ALTERNATIVES = {
     "checkpoint refused": "one line per reason a checkpoint is refused",
 }
 _TRACE_CALL = re.compile(
-    r'wpe_(?:ai|paint)_trace\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)')
+    r'wpe_(?:ai|paint|ui|buffer)_trace\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)')
 
 
 def product_trace_formats(root):
-    """The sorted distinct trace formats of the top-level *.c of @root, every
-    conversion written "@" and adjacent literals joined."""
+    """The sorted distinct trace formats of the top-level *.c of @root that
+    are written through wpe_ai_trace, wpe_paint_trace, wpe_ui_trace and
+    wpe_buffer_trace (the writers of the one trace file the rows read), every
+    conversion written "@" and adjacent literals joined.  Other writers of
+    that file (a module's own trace function) and the box's wait lines
+    ("%s wait open after=") are not read."""
     formats = set()
     for name in sorted(os.listdir(root)):
         if not name.endswith(".c"):
