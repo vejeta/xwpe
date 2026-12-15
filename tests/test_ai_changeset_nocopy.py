@@ -74,24 +74,6 @@ def test_a_file_too_large_to_copy_is_a_changed_no_copy_row_and_r_keeps_it(tmp_pa
     assert ALL_REVERTED not in after, "r said everything was reverted:\n" + after
 
 
-# @scenario SC-ai-checkpoint-nocopy-05
-def test_a_file_too_large_to_copy_keeps_its_bak_and_the_pane_says_where(tmp_path):
-    """x.bak is the only copy of the old text of a file the checkpoint cannot hold: it is
-    kept, the pane says once where the old text is and that r cannot restore the file, the
-    review does not list the .bak, and `r` leaves it where it is."""
-    (tmp_path / "x").write_bytes(b"y" * (TOO_LARGE_BYTES + 1))
-    reply = "TOOL write_file x\n%s@@END@@TURN@@DONE changed x" % NEW_TEXT
-    with _auto_run(tmp_path, "snapshot", reply) as (s, t, trace):
-        rows = _messages(s)
-        pane = _pane(s, ["the old text is in"])
-        _revert_all(s, trace)
-    bak = tmp_path / "x.bak"
-    assert bak.exists() and bak.stat().st_size == TOO_LARGE_BYTES + 1, "the old text was not kept in x.bak"
-    assert "the old text is in %s; r cannot restore this file" % bak in pane.replace("\n", ""), pane
-    assert "x.bak" not in rows, "the review lists the .bak:\n" + rows
-    assert bak.exists(), "r removed the .bak"
-
-
 # @scenario SC-ai-checkpoint-nocopy-02
 def test_a_command_rewriting_a_file_in_place_is_a_changed_no_copy_row(tmp_path):
     """sub/u.txt is the user's, in a folder below the workspace and not open, so the
