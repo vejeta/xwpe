@@ -1512,10 +1512,88 @@ static int write_backup_source(const char *path, const struct stat *target, int 
  return(result);
 }
 
+/** How the copy's name is taken: a Save replaces an old regular .bak of the user's (as the original
+    did); a whole-name copy and the editor's own safety copy never remove a file they did not make. */
+typedef enum {
+ COPY_NAMING_SAVE,       /* the Save's name; an old regular file of this user there is replaced */
+ COPY_NAMING_NUMBERED,   /* `<file>.bak`, then `<file>.bak.1`, `.2` ...: the first name nothing holds */
+ COPY_NAMING_OWN         /* the editor's own name: made with O_EXCL, a file there is never touched */
+} CopyNaming;
+
+/** The most numbered names tried for one copy before it is refused. */
+#define WRITE_NUMBERED_MAX 1000
+
+/** write_backup_create_new - Make the copy file at @name, private, and fail if anything is there. */
+static int write_backup_create_new(const char *name)
+{
+ return(open(name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, WPE_WRITE_COPY_MODE));
+}
+
+/**
+ * write_backup_create_numbered - Make a copy under the first name nothing holds.
+ * @bak: in, the whole name; out, the name made; @n: its room; @o: receives backup_err.
+ * Return: the descriptor, or -1.
+ *
+ * What the user gets: a `u.c.bak` of your own (a hand copy, a `cp -b`, an `~` copy) is never
+ * removed or replaced by the copy of your text a write keeps: that copy goes to `u.c.bak.1`, or
+ * the next free number, and the pane names the one made.  Anything at a name (a file, a folder, a
+ * link, even one that leads nowhere) is "held": O_EXCL tells them all apart from a free name.
+ */
+static int write_backup_create_numbered(char *bak, size_t n, WpeWriteOutcome *o)
+{
+ char base[WPE_PATH_SIZE];
+ int i, fd;
+
+ if (WPE_FMT_WHOLE(base, "%s", bak) != WPE_FMT_OK)
+ {
+  o->backup_err = ENAMETOOLONG;
+  return(-1);
+ }
+ for (i = 0; i < WRITE_NUMBERED_MAX; i++)
+ {
+  if (i > 0 && wpe_fmt_whole(bak, n, "%s.%d", base, i) != WPE_FMT_OK)
+  {
+   o->backup_err = ENAMETOOLONG;
+   return(-1);
+  }
+  fd = write_backup_create_new(bak);
+  if (fd >= 0)
+   return(fd);
+  if (errno != EEXIST)
+  {
+   o->backup_err = errno;
+   return(-1);
+  }
+ }
+ o->backup_err = EEXIST;
+ return(-1);
+}
+
+/**
+ * write_backup_create - Make the file the copy goes into, by the way its name is taken.
+ * @bak/@n: the name (changed for a numbered copy); @naming: see CopyNaming; @o: receives backup_err.
+ * Return: the descriptor, or -1.
+ */
+static int write_backup_create(char *bak, size_t n, CopyNaming naming, WpeWriteOutcome *o)
+{
+ int fd;
+
+ if (naming == COPY_NAMING_NUMBERED)
+  return(write_backup_create_numbered(bak, n, o));
+ if (naming == COPY_NAMING_SAVE && write_backup_clear_old(bak, o) != 0)
+  return(-1);
+ fd = write_backup_create_new(bak);
+ if (fd < 0)
+  o->backup_err = errno;
+ return(fd);
+}
+
 /**
  * write_backup_open - Open the source and create the .bak, private.
- * @path: the file; @bak: the .bak's name; @target: fstat of the descriptor
- * the write opened; @src, @dst: receive the descriptors; @o: receives backup_err.
+ * @path: the file; @bak/@bak_size: the .bak's name (changed to the name made
+ * for a numbered copy); @naming: how the name is taken; @target: fstat of the
+ * descriptor the write opened; @src, @dst: receive the descriptors; @o:
+ * receives backup_err.
  * Return: BACKUP_REPLACED (the name leads to another file than the one being
  * written), BACKUP_SKIPPED (the source cannot be read, or the .bak cannot be
  * created) or BACKUP_MADE (both are open).
@@ -1528,23 +1606,18 @@ static int write_backup_source(const char *path, const struct stat *target, int 
  * program with the old text must not be a program that runs with another
  * user's rights.
  */
-static BackupResult write_backup_open(const char *path, const char *bak, const struct stat *target,
-                                      int *src, int *dst, WpeWriteOutcome *o)
+static BackupResult write_backup_open(const char *path, char *bak, size_t bak_size, CopyNaming naming,
+                                      const struct stat *target, int *src, int *dst,
+                                      WpeWriteOutcome *o)
 {
  WpeModeKept kept;
  int refused = write_backup_source(path, target, src, o);
 
  if (refused != 0)
   return((BackupResult)refused);
- if (write_backup_clear_old(bak, o) != 0)
- {
-  close(*src);
-  return(BACKUP_SKIPPED);
- }
- *dst = open(bak, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, WPE_WRITE_COPY_MODE);
+ *dst = write_backup_create(bak, bak_size, naming, o);
  if (*dst < 0)
  {
-  o->backup_err = errno;
   close(*src);
   return(BACKUP_SKIPPED);
  }
@@ -1628,6 +1701,80 @@ static int write_copy_text_refused(const WriteCopyPlan *plan, WpeRunHashStream *
  return(1);
 }
 
+/** write_copy_naming - How this write's copy takes its name. */
+static CopyNaming write_copy_naming(const WriteCopyPlan *plan)
+{
+ if (write_copy_is_held(plan))
+  return(COPY_NAMING_OWN);
+ if (plan->flags & WPE_WRITE_BACKUP_WHOLE_NAME)
+  return(COPY_NAMING_NUMBERED);
+ return(COPY_NAMING_SAVE);
+}
+
+/** write_sum_fd - Add every byte left in a descriptor to a digest.  Return: 0 or the errno of the read. */
+static int write_sum_fd(int from, WpeRunHashStream *sum)
+{
+ char buf[WPE_WRITE_COPY_CHUNK];
+ ssize_t got;
+
+ for (;;)
+ {
+  got = read(from, buf, sizeof buf);
+  if (got < 0 && errno == EINTR)
+   continue;
+  if (got < 0)
+   return(errno);
+  if (got == 0)
+   return(0);
+  wpe_runhash_stream_add(sum, buf, (size_t)got);
+ }
+}
+
+/**
+ * write_backup_held_unchecked - A write over a held text that makes no safety copy.
+ * @path/@target/@plan/@o: as for write_backup.
+ * Return: BACKUP_NONE when the file opened holds the text the caller judged held, so the write
+ * goes on with no copy; BACKUP_CHANGED when it holds another text (nothing is written); else the
+ * refusal of write_backup_unmade.
+ *
+ * What the user gets: a write the checkpoint covers does not need the folder to take a new file.  A
+ * folder with no write right, a read-only file system or a leftover at the copy's name does not
+ * stop a text that is already safe elsewhere from being replaced, as a Save is not stopped; the old
+ * text is read once from the file the write opened and compared before anything is cut, so a file
+ * that changed since it was judged is still refused.
+ */
+static BackupResult write_backup_held_unchecked(const char *path, const struct stat *target,
+                                                const WriteCopyPlan *plan, WpeWriteOutcome *o)
+{
+ WpeRunHashStream sum;
+ int src, err;
+ int refused = write_backup_source(path, target, &src, o);
+
+ if (refused != 0)
+  return(write_backup_unmade(plan, (BackupResult)refused, o));
+ wpe_runhash_stream_begin(&sum);
+ err = write_sum_fd(src, &sum);
+ close(src);
+ if (err != 0)
+ {
+  o->backup_err = err;
+  return(write_backup_unmade(plan, BACKUP_SKIPPED, o));
+ }
+ if (write_copy_text_refused(plan, &sum, "", -1, o))
+  return(BACKUP_CHANGED);
+ o->backup_err = 0;
+ return(BACKUP_NONE);
+}
+
+/** write_backup_unnamed - The copy's name cannot be made: a held text goes on unchecked, any other is write_backup_unmade's. */
+static BackupResult write_backup_unnamed(const char *path, const struct stat *target,
+                                         const WriteCopyPlan *plan, WpeWriteOutcome *o)
+{
+ if (write_copy_is_held(plan))
+  return(write_backup_held_unchecked(path, target, plan, o));
+ return(write_backup_unmade(plan, BACKUP_SKIPPED, o));
+}
+
 /**
  * write_backup - Copy the file to its .bak before the write truncates it.
  * @path: the file; @target: fstat of the descriptor the write opened, so the
@@ -1660,11 +1807,13 @@ static BackupResult write_backup(const char *path, const struct stat *target,
  if (err != 0)
  {
   o->backup_err = err;
-  return(write_backup_unmade(plan, BACKUP_SKIPPED, o));
+  return(write_backup_unnamed(path, target, plan, o));
  }
  if (strcmp(bak, path) == 0)
   return(BACKUP_NONE);
- r = write_backup_open(path, bak, target, &src, &dst, o);
+ r = write_backup_open(path, bak, sizeof bak, write_copy_naming(plan), target, &src, &dst, o);
+ if (r == BACKUP_SKIPPED && write_copy_is_held(plan))
+  return(write_backup_held_unchecked(path, target, plan, o));
  if (r != BACKUP_MADE)
   return(write_backup_unmade(plan, r, o));
  wpe_runhash_stream_begin(&sum);

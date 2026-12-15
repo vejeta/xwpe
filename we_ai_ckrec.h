@@ -295,9 +295,10 @@ int wpe_ckrec_kept_sentence(char *out, size_t n, WpeCkOld why, WpeCkSource from,
 int wpe_ckrec_kept_target_sentence(char *out, size_t n, const char *path, const char *of);
 /* What a review row adds when a copy of the file's old text was kept in @bak: " (kept: <bak>)". */
 int wpe_ckrec_kept_row_note(char *out, size_t n, const char *bak);
-/* The refusal: the old text is held nowhere and the copy could not be made. */
+/* The refusal: the old text is held nowhere and the copy could not be made.  The advice follows
+ * the cause @err: room for a full disk, the name moved aside when it is taken, a writable folder. */
 int wpe_ckrec_unkept_sentence(char *out, size_t n, const char *path, const char *bak,
-                              const char *reason);
+                              const char *reason, int err);
 /* The one sentence for the files the review does not list and the run changed. */
 int wpe_ckrec_quiet_sentence(char *out, size_t n, const char *const *names, int count);
 

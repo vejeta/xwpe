@@ -18,6 +18,7 @@
 #include "we_fdloop.h"
 #include "we_fmt.h"
 #include "we_path.h"
+#include "we_runhash.h"
 #include "we_startplan.h"
 #include "we_testseam.h"
 
@@ -77,7 +78,7 @@ struct wpe_host {
  /* Edit tools announced and not yet answered: the tool_use id (NULL when the
     tool gave none) and the file, until the CLI's tool_result for that id says
     how it ended.  The list grows with the turn, so no edit is left out. */
- struct host_announced { char *id; char *path; } *announced;
+ struct host_announced { char *id; char *path; char sha[WPE_RUNHASH_HEX]; } *announced;
  int             nannounced;
  int             announced_cap;
  int             announce_calls;        /* edits announced so far, for the test seam */
@@ -142,6 +143,25 @@ static const char *host_tool_arg(const char *tool, struct json_object *input)
  return "";
 }
 
+/**
+ * host_write_digest - The digest of the whole text a Write tool is about to put in its file.
+ * @tool: the tool's name; @input: its input object; @sha: receives 64 hex digits; the caller
+ * starts it as "" and it is left so when the tool is not Write or its input carries no text.
+ *
+ * What the user gets: the editor knows what the engine's own write left without reading the disk
+ * when the result arrives, so a change of yours made in between is told from the engine's text.
+ * Edit and MultiEdit carry pieces, not the file, so they have no digest here and stay as read from
+ * the disk (a change of yours made before the result of such an edit is read is taken for the
+ * engine's text).
+ */
+static void host_write_digest(const char *tool, struct json_object *input, char *sha)
+{
+ struct json_object *c;
+ if (strcmp(tool, "Write") || !input || !json_object_object_get_ex(input, "content", &c)) return;
+ if (!json_object_is_type(c, json_type_string)) return;
+ wpe_runhash_sha256_hex(json_object_get_string(c), (size_t)json_object_get_string_len(c), sha);
+}
+
 static int host_is_edit_tool(const char *tool)
 {
  return !strcmp(tool, "Write") || !strcmp(tool, "Edit") ||
@@ -165,7 +185,8 @@ static int host_announce_refused(wpe_host *h)
 
 /**
  * host_announce_edit - Hold an edit tool until its result says the file was written.
- * @h: the session; @id: the tool_use id; @path: the file the tool names.
+ * @h: the session; @id: the tool_use id; @path: the file the tool names; @sha: the digest of the
+ * whole text a Write tool carries, or NULL for a tool whose input is not the file's text.
  *
  * An edit that cannot be held (no memory) sets announce_lost, which the turn's end says in the pane.
  * The editor learns of a write when it has happened, not when the engine says it will
@@ -174,7 +195,7 @@ static int host_announce_refused(wpe_host *h)
  * gets a result for its id (no id was given) is told when the turn's result line arrives,
  * after every permission of the turn has been answered, never at the tool_use.
  */
-static void host_announce_edit(wpe_host *h, const char *id, const char *path)
+static void host_announce_edit(wpe_host *h, const char *id, const char *path, const char *sha)
 {
  struct host_announced *grown;
  char *idcopy = NULL, *pathcopy;
@@ -197,6 +218,7 @@ static void host_announce_edit(wpe_host *h, const char *id, const char *path)
  }
  h->announced[h->nannounced].id = idcopy;
  h->announced[h->nannounced].path = pathcopy;
+ WPE_FMT_SHOWN(h->announced[h->nannounced].sha, "%s", sha ? sha : "");
  h->nannounced++;
 }
 
@@ -247,7 +269,7 @@ static void host_announced_end_turn(wpe_host *h, const wpe_host_events *ev, void
 {
  while (h->nannounced > 0) {
   struct host_announced *last = &h->announced[h->nannounced - 1];
-  if (!last->id && ev->on_file_written) ev->on_file_written(last->path, ud);
+  if (!last->id && ev->on_file_written) ev->on_file_written(last->path, last->sha[0] ? last->sha : NULL, ud);
   host_announced_drop(h, h->nannounced - 1);
  }
  if (h->announce_lost && ev->on_notice) ev->on_notice(HOST_EDIT_LOST_LINE, ud);
@@ -268,7 +290,7 @@ static void host_resolve_edit(wpe_host *h, const char *id, int is_error,
  int i;
  for (i = 0; id && i < h->nannounced; i++) {
   if (!h->announced[i].id || strcmp(h->announced[i].id, id)) continue;
-  if (!is_error && ev->on_file_written) ev->on_file_written(h->announced[i].path, ud);
+  if (!is_error && ev->on_file_written) ev->on_file_written(h->announced[i].path, h->announced[i].sha[0] ? h->announced[i].sha : NULL, ud);
   host_announced_drop(h, i);
   return;
  }
@@ -693,13 +715,15 @@ static void host_handle_tool_use(wpe_host *h, struct json_object *blk,
 {
  struct json_object *nm, *in = NULL, *id;
  const char *tool = "tool";
+ char sha[WPE_RUNHASH_HEX] = "";
  if (json_object_object_get_ex(blk, "name", &nm)) tool = json_object_get_string(nm);
  json_object_object_get_ex(blk, "input", &in);
  if (ev->on_tool) ev->on_tool(tool, host_tool_arg(tool, in), ud);
  if (!host_is_edit_tool(tool)) return;
  host_note_edit(h, host_tool_path(in));
+ host_write_digest(tool, in, sha);
  host_announce_edit(h, json_object_object_get_ex(blk, "id", &id) ? json_object_get_string(id) : NULL,
-                    host_tool_path(in));
+                    host_tool_path(in), sha[0] ? sha : NULL);
 }
 
 /* Dispatch one assistant message's content blocks. */

@@ -462,7 +462,10 @@ int wpe_write_unlink_at(int dirfd, const char *leaf);
 
 /** wpe_write_save_text flag: the old text is copied to `<file>.bak` (t.c
     becomes t.c.bak), or `<file>` and SIMPLE_BACKUP_SUFFIX when that is set,
-    and never to a Save's name (t.bak).  For the copy an assistant's write
+    and never to a Save's name (t.bak).  A file already at that name (anything:
+    a file of the user's, a folder, a link) is never removed or replaced: the
+    copy takes the first free `<name>.1`, `<name>.2` ... and o->bak_path names
+    the copy made.  For the copy an assistant's write
     keeps because nothing else holds the text: no two files share it, and the
     user's own t.bak is left alone. */
 #define WPE_WRITE_BACKUP_WHOLE_NAME 4

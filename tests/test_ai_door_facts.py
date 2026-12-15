@@ -326,15 +326,19 @@ def test_esc_at_the_door_s_question_to_git_writes_nothing_and_stops_the_run(tmp_
 # @scenario SC-ai-door-facts-14
 def test_a_git_that_runs_past_the_tool_limit_is_not_checked_and_the_write_goes_on_with_a_copy_due(tmp_path):
     """Only the time limit makes the door answer NOT_CHECKED when git is slow: the user did not stop anything.
-    Pass 3a leaves what the write does with the answer alone, so the file is written as before.
+    The write then goes on, and since nothing is known to hold the old text it is kept in p.txt.bak.
 
-    Red on 1a04d3bb: no `old=` in the door's line."""
+    Red on 1a04d3bb: no `old=` in the door's line.  Red under the mutation "NOT_CHECKED keeps no copy"."""
     ws, env, trace, standin = _held_door_run(tmp_path, gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", 3))
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
         _hold_the_door_question(s, trace, standin)
         assert wait_until(s, lambda: _doors(trace, "p.txt"), 60, what="the door's answer after the limit"), \
             _trace_text(trace)[-800:]
+        assert wait_until(s, lambda: (ws / "p.txt").read_text() != "one\ntwo\n", 30, what="the write after the limit"), \
+            _trace_text(trace)[-800:]
         standin.release()
         door = _doors(trace, "p.txt")[0]
+        kept = (ws / "p.txt.bak").read_text() if (ws / "p.txt.bak").exists() else None
     assert door[1] == OLD_NOT_CHECKED and door[3] == 0, door
+    assert kept == "one\ntwo\n", "the old text of p.txt is in no file: p.txt.bak is %r" % kept

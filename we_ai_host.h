@@ -47,7 +47,9 @@ typedef struct {
     Called once per edit as its result arrives, whether or not the CLI asked
     first, so the editor learns of every edit with no limit on how many a turn
     holds.  An edit the user denied reports an error and is not announced. */
- void (*on_file_written)(const char *path, void *ud);
+ void (*on_file_written)(const char *path, const char *sha, void *ud);
+ /* `sha` is the digest (64 hex digits) of the whole text a Write tool carried, NULL for any other
+    edit tool: the text the engine's own write left, known without reading the disk. */
 } wpe_host_events;
 
 /* Spawn the agent CLI.  `model` and `resume` may be NULL or "".  `policy` is a

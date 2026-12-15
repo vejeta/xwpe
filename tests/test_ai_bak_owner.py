@@ -13,6 +13,7 @@ Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_bak_owner.py (as wpe).
 """
 import os
 import re
+import stat
 
 import pytest
 
@@ -243,8 +244,9 @@ def test_a_file_git_holds_over_the_limit_is_no_copy_and_git_is_asked_once(tmp_pa
 # @scenario SC-bak-owner-T10
 @pytest.mark.parametrize("workspace", WORKSPACES)
 def test_a_write_that_cannot_keep_the_only_copy_of_a_text_is_refused(tmp_path, workspace):
-    """The user edits u.c during the run and a folder sits where u.c.bak would go, so the copy of their text cannot
-    be made.  The write is refused: u.c still holds the edit, and the pane says nothing was written and what to do.
+    """The user edits u.c during the run and the folder takes no new file, so the copy of their text cannot be
+    made.  The write is refused: u.c still holds the edit, and the pane says nothing was written and, for this
+    cause, that the folder must be made writable (not that room must be freed).
 
     Red on 796a4514: the write goes on without a copy and the edit is gone."""
     u = tmp_path / "u.c"
@@ -252,14 +254,18 @@ def test_a_write_that_cannot_keep_the_only_copy_of_a_text_is_refused(tmp_path, w
     def during(trace, s):
         assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
         u.write_text(USER_EDIT)
-        (tmp_path / "u.c.bak").mkdir()
         (tmp_path / HOLD_FILE).write_text("")
-    with _auto_run(tmp_path, workspace, _turns(HOLD, _write("u.c")), prepare=_seed(tmp_path, workspace, {"u.c": ORIG}),
-                   during=during) as (s, t, trace):
-        pane = _pane(s, ["Nothing was written"])
+        os.chmod(tmp_path, stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        with _auto_run(tmp_path, workspace, _turns(HOLD, _write("u.c")), prepare=_seed(tmp_path, workspace, {"u.c": ORIG}),
+                       during=during) as (s, t, trace):
+            pane = _pane(s, ["Nothing was written"])
+    finally:
+        os.chmod(tmp_path, stat.S_IRWXU)
     assert u.read_text() == USER_EDIT, "the write went on without keeping the user's text:\n" + u.read_text()
     flat = pane.replace("\n", "")
-    assert "Nothing was written" in flat and "could not be made" in flat and "then ask again" in flat, pane
+    assert "Nothing was written" in flat and "could not be made" in flat and "make it writable, then ask again" in flat, pane
+    assert "Free space" not in flat, "the advice does not follow the cause:\n" + pane
 
 
 # @scenario SC-bak-owner-T18
@@ -289,9 +295,9 @@ def test_the_asked_overwrite_path_with_a_held_text_makes_no_copy_and_leaves_the_
 # @scenario SC-bak-owner-T19
 def test_a_folder_at_the_own_copy_name_before_the_write_is_a_row_of_the_review(tmp_path):
     """A folder already stands at the name the write would give its own safety copy (`.xwpe-old.<pid>-t.c`, made
-    here by the run's command).  The write is refused, since the copy is never made over a folder (which proves the
-    name is the editor's own), and the review lists what is in the folder as a change of the run: the editor's note
-    that hides its own copy is made only for a name with nothing at it.
+    here by the run's command).  The copy cannot be made over a folder, the checkpoint holds the text, so the write
+    goes on, and the review lists what is in the folder as a change of the run: the editor's note that hides its
+    own copy is made only for a name with nothing at it.
 
     Mutation: ws_note_own_copy notes the name without looking: the folder is hidden from the review."""
     left_name = [None]
@@ -305,6 +311,109 @@ def test_a_folder_at_the_own_copy_name_before_the_write_is_a_row_of_the_review(t
     with _auto_run(tmp_path, "snapshot", _turns(HOLD, _write("t.c")), during=during) as (s, t, trace):
         rows = _messages(s)
         text = _trace_text(trace)
-    assert t.read_text() == ORIG, "the write went on over a name it could not make its copy under:\n" + text[-800:]
+    assert t.read_text() == NEW_TEXT_WROTE, "the write was refused: a text the checkpoint holds needs no copy:\n" + text[-800:]
     assert "inner:1" in rows, "the leftover %s is not a row of the review:\n%s\n%s" % (left_name[0], rows, text[-800:])
     assert (tmp_path / left_name[0] / "inner").read_text() == "what a killed write left\n", "the leftover was touched"
+
+
+NEW_TEXT_WROTE = "TEXT THE ASSISTANT WROTE\n"
+USERS_OWN_WHOLE = "the user's own hand copy, cp u.c u.c.bak\n"
+
+
+# @scenario SC-bak-owner-T20
+@pytest.mark.parametrize("workspace", WORKSPACES)
+@pytest.mark.parametrize("suffix", [".bak", "~"])
+def test_the_users_own_whole_name_copy_is_never_replaced_the_edit_goes_to_the_numbered_copy(tmp_path, workspace, suffix):
+    """A file of the user's already stands at `u.c.bak` (or `u.c~` when SIMPLE_BACKUP_SUFFIX is `~`).  The user edits
+    u.c during the run and the run writes it: the edit is kept in the first free number (`u.c.bak.1`), the user's
+    own file is byte for byte as it was, the pane and the review row name the copy that was made, and `r` leaves
+    both alone.
+
+    Red on 916c4ed2: the user's file is deleted and the edit takes its name (data loss, in every cell)."""
+    u = tmp_path / "u.c"
+    own, numbered = "u.c" + suffix, "u.c" + suffix + ".1"
+    with _auto_run(tmp_path, workspace, _turns(HOLD, _write("u.c")),
+                   prepare=_seed(tmp_path, workspace, {"u.c": ORIG, own: USERS_OWN_WHOLE}),
+                   env_extra={"SIMPLE_BACKUP_SUFFIX": suffix}, during=_edit_during([(u, USER_EDIT)])) as (s, t, trace):
+        pane = _pane(s, [numbered])
+        rows = _messages(s)
+        _revert_all(s, trace)
+        after = _messages(s)
+        found = {n: (tmp_path / n).read_text() for n in sorted(os.listdir(tmp_path)) if n.startswith("u.c") and n != "u.c"}
+    assert found == {own: USERS_OWN_WHOLE, numbered: USER_EDIT}, "the copies are %r" % found
+    assert numbered in pane.replace("\n", ""), "the pane does not name the copy made:\n" + pane
+    assert "(kept: %s)" % numbered in rows, "the review row names another copy:\n" + rows
+    assert numbered + ":" not in after and own + ":" not in after, "the review lists a copy as a file of the run:\n" + after
+
+
+# @scenario SC-bak-owner-T21
+def test_a_held_write_in_a_folder_that_takes_no_new_file_goes_on(tmp_path):
+    """Nobody edits t.c, so the checkpoint holds its text and no copy is needed.  The folder takes no new file:
+    the write goes on as a Save does there, and r gives the text back.
+
+    Red on 916c4ed2: the safety copy cannot be made, so the write is refused."""
+    def during(trace, s):
+        assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
+        (tmp_path / HOLD_FILE).write_text("")
+        os.chmod(tmp_path, stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        with _auto_run(tmp_path, "snapshot", _turns(HOLD, _write("t.c")), during=during) as (s, t, trace):
+            written = t.read_text()
+    finally:
+        os.chmod(tmp_path, stat.S_IRWXU)
+    assert written == NEW_TEXT_WROTE, "a write over a held text was refused in a folder that takes no new file"
+
+
+# @scenario SC-bak-owner-T22
+def test_a_file_at_the_own_copy_name_is_never_removed_and_the_write_goes_on(tmp_path):
+    """A regular file of the user's stands at `.xwpe-old.<pid>-t.c` (made by the run's command).  The held write
+    does not remove it: the copy cannot be made there, the text is held by the checkpoint, the write goes on.
+
+    Red on 916c4ed2: the write deletes the file at that name."""
+    name = [None]
+
+    def during(trace, s):
+        assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
+        name[0] = ".xwpe-old.%d-t.c" % s.proc.pid
+        (tmp_path / name[0]).write_text("A FILE OF THE USER'S\n")
+        (tmp_path / HOLD_FILE).write_text("")
+    with _auto_run(tmp_path, "snapshot", _turns(HOLD, _write("t.c")), during=during) as (s, t, trace):
+        written = t.read_text()
+    there = (tmp_path / name[0]).read_text() if (tmp_path / name[0]).exists() else None
+    assert written == NEW_TEXT_WROTE, "the write was refused over a held text"
+    assert there == "A FILE OF THE USER'S\n", "the file at the own-copy name was removed or replaced"
+
+
+# @scenario SC-bak-owner-T23
+@pytest.mark.parametrize("workspace", WORKSPACES)
+def test_write_then_edit_then_write_keeps_the_edit(tmp_path, workspace):
+    """The run writes u.c, the user edits it, the run writes it again: the second write is over a text nobody else
+    holds, so the edit is kept in u.c.bak.
+
+    Red on 1a04d3bb (the second write replaced the copy with the run's own text)."""
+    u = tmp_path / "u.c"
+    with _auto_run(tmp_path, workspace, _turns(_write("u.c", FIRST_TEXT), HOLD, _write("u.c", SECOND_TEXT)),
+                   prepare=_seed(tmp_path, workspace, {"u.c": ORIG}),
+                   during=_edit_during([(u, USER_EDIT)])) as (s, t, trace):
+        left = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
+        written = u.read_text()
+    assert written == SECOND_TEXT
+    assert left == {"u.c.bak": USER_EDIT}, left
+
+
+# @scenario SC-bak-owner-T24
+def test_a_git_that_gives_no_text_keeps_a_copy_of_the_text_the_write_replaces(tmp_path):
+    """git gives no text for p.txt (NOT_CHECKED): nothing is known to hold the old text, so the write keeps it in
+    p.txt.bak and the pane says the file could not be compared with the checkpoint.
+
+    Red under the mutation "NOT_CHECKED keeps no copy" (ws_write_keeps_copy)."""
+    def prepare(t):
+        (tmp_path / "p.txt").write_text("one\ntwo\n")
+        _commit_all(tmp_path, "plain")
+    with _auto_run(tmp_path, "git", _turns(_write("p.txt")), prepare=prepare, env_extra=unanswered("show")) as (s, t, trace):
+        pane = _pane(s, ["could not be compared"])
+        kept = (tmp_path / "p.txt.bak").read_text() if (tmp_path / "p.txt.bak").exists() else None
+        written = (tmp_path / "p.txt").read_text()
+    assert written == NEW_TEXT_WROTE
+    assert kept == "one\ntwo\n", "the old text of p.txt is in no file: p.txt.bak is %r" % kept
+    assert "could not be compared with the checkpoint" in pane.replace("\n", ""), pane

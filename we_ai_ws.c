@@ -2402,23 +2402,33 @@ WpeAiCover wpe_ai_checkpoint_before_write(FENSTER *f, const char *real, WpeAiWri
 
 /**
  * ws_note_file_as_written - Keep the file as it is now as the text the run's own write left.
- * @path: the file the writer says it wrote.
+ * @path: the file the writer says it wrote; @sha: the digest of the text the writer put there when
+ * it is known without reading the disk (a Write tool's own text), else NULL.
  *
  * What the user gets: for a writer the editor does not write for (the hosted engine), the next
- * write over this very text keeps no copy of it; a file that cannot be read now forgets the
- * old note, so a stale text is never taken for the file's.
+ * write over this very text keeps no copy of it.  With the digest of the text the engine sent, a
+ * change of yours made between its write and the moment its result is read is not taken for the
+ * engine's text, and is kept at the next write; with none, the file as it is now stands for it.  A
+ * file that cannot be read now forgets the old note, so a stale text is never taken for the file's.
  */
-static void ws_note_file_as_written(const char *path)
+static void ws_note_file_as_written(const char *path, const char *sha)
 {
  WpeCkText t;
  size_t size;
- ws_door_text(path, &t, &size);
+ if (sha && sha[0]) {
+  memset(&t, 0, sizeof t);
+  WPE_FMT_SHOWN(t.hex, "%s", sha);
+  t.known = 1;
+ } else {
+  ws_door_text(path, &t, &size);
+ }
  wpe_ckrec_wrote(ck_rec, path, &t);
 }
 
 /**
  * wpe_ai_checkpoint_wrote - A write the editor learned of after it happened.
- * @f: any window of the editor; @path: the file written; @who: the writer (a trace word).
+ * @f: any window of the editor; @path: the file written; @who: the writer (a trace word); @sha:
+ * the digest of the text the writer sent, or NULL (see ws_note_file_as_written).
  *
  * What the user gets: a file written by someone the editor could not copy it before (a hosted
  * engine's own edit) is said in the pane once, and the review lists it as changed with no copy,
@@ -2427,12 +2437,12 @@ static void ws_note_file_as_written(const char *path)
  * text the engine's own write left, so the engine's next edit of it keeps no copy of that text,
  * and a file the user changed between two edits is told apart by its bytes and is kept.
  */
-void wpe_ai_checkpoint_wrote(FENSTER *f, const char *path, WpeAiWriter who)
+void wpe_ai_checkpoint_wrote(FENSTER *f, const char *path, WpeAiWriter who, const char *sha)
 {
  WsDoorFacts x;
  char line[WPE_AI_REFUSAL_LINE_MAX];
  if (!ck_mode || !ck_rec) return;
- ws_note_file_as_written(path);
+ ws_note_file_as_written(path, sha);
  ws_door_facts(path, &x);
  if (x.then == WPE_CK_THEN_HELD || x.then == WPE_CK_THEN_ABSENT) return;
  if (wpe_ckrec_declared(ck_rec, path)) return;
@@ -2910,7 +2920,10 @@ int wpe_ai_write_refused_words(const char *real, const WpeWriteOutcome *o, char 
  }
  if (!o->copy_required_unmade) return 0;
  if (wpe_write_backup_name(real, WPE_WRITE_BACKUP_WHOLE_NAME, bak, sizeof bak) != 0) WPE_FMT_SHOWN(bak, "%s", real);
- return wpe_ckrec_unkept_sentence(out, n, real, bak, strerror(o->backup_err ? o->backup_err : o->err));
+ {
+  int why = o->backup_err ? o->backup_err : o->err;
+  return wpe_ckrec_unkept_sentence(out, n, real, bak, strerror(why), why);
+ }
 }
 
 /**

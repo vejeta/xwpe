@@ -2751,10 +2751,16 @@ static void row_kept_sentences(void)
  (void)wpe_ckrec_kept_sentence(line, sizeof line, WPE_CK_OLD_NOT_CHECKED, WPE_CK_FROM_TOOL, "/w/u.c", "/w/u.c.bak", "git did not answer");
  expect_has("not checked", line, "could not be compared with the checkpoint (git did not answer)");
  expect_has("not checked", line, "is in /w/u.c.bak");
- (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "No space left on device");
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "No space left on device", ENOSPC);
  expect_has("refusal", line, "Cannot write /w/u.c");
  expect_has("refusal", line, "Nothing was written");
  expect_has("refusal", line, "Free space in /w, then ask again");
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "File exists", EEXIST);
+ expect_has("refusal, name taken", line, "Move what is at /w/u.c.bak aside, then ask again");
+ if (strstr(line, "Free space")) say_fail("refusal, name taken", "advises room for a taken name: %s", line);
+ (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "Permission denied", EACCES);
+ expect_has("refusal, folder closed", line, "The folder /w takes no new file: make it writable, then ask again");
+ if (strstr(line, "Free space")) say_fail("refusal, folder closed", "advises room for a closed folder: %s", line);
 }
 
 /** U11: the words a tool gave for not answering stay with the path, so a later write says the same cause. */

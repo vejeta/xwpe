@@ -21100,12 +21100,12 @@ static int host_ev_permission(const char *tool, const char *arg, const char *pat
  * the editor copied before it said yes needs nothing here.  Called once per edit as its result
  * arrives, so a turn with any number of edits is told in full.
  */
-static void host_ev_written(const char *path, void *ud)
+static void host_ev_written(const char *path, const char *sha, void *ud)
 {
  FENSTER *f = ud;
  char place[WPE_PATH_RESOLVED_MAX];
  if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) return;
- wpe_ai_checkpoint_wrote(f, place, WPE_AI_WRITER_HOSTED);
+ wpe_ai_checkpoint_wrote(f, place, WPE_AI_WRITER_HOSTED, sha);
 }
 
 static const wpe_host_events g_host_ev = {

@@ -2893,17 +2893,26 @@ int wpe_ckrec_kept_row_note(char *out, size_t n, const char *bak)
 
 /**
  * wpe_ckrec_unkept_sentence - The pane line for a write refused because its old text has no copy.
- * @path: the file; @bak: the copy that could not be made; @reason: why.
+ * @path: the file; @bak: the copy that could not be made; @reason: why in words; @err: the errno.
  *
  * What the user gets: nothing is written over a text that is in no file, and the line says what
- * failed and what to do: make room in the folder, then ask again.
+ * failed and what to do for THAT cause: make room when the disk is full, move the file aside when
+ * the name is taken, make the folder writable when it takes no new file.
  */
 int wpe_ckrec_unkept_sentence(char *out, size_t n, const char *path, const char *bak,
-                              const char *reason)
+                              const char *reason, int err)
 {
  char folder[WPE_PATH_SIZE];
  if (WPE_FMT_WHOLE(folder, "%s", bak) != WPE_FMT_OK || !ckrec_parent(folder))
   WPE_FMT_SHOWN(folder, "%s", "the folder of the file");
+ if (err == EEXIST)
+  return ck_say(out, n, "Cannot write %s: its text is in no copy and %s could not be made (%s). "
+                "Nothing was written. Move what is at %s aside, then ask again.",
+                path, bak, reason ? reason : "no reason given", bak);
+ if (err == EACCES || err == EPERM || err == EROFS)
+  return ck_say(out, n, "Cannot write %s: its text is in no copy and %s could not be made (%s). "
+                "Nothing was written. The folder %s takes no new file: make it writable, then ask again.",
+                path, bak, reason ? reason : "no reason given", folder);
  return ck_say(out, n, "Cannot write %s: its text is in no copy and %s could not be made (%s). "
                "Nothing was written. Free space in %s, then ask again.",
                path, bak, reason ? reason : "no reason given", folder);

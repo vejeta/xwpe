@@ -13,6 +13,7 @@ real CLI: a tool_use, a can_use_tool request, the editor's answer, the write, th
 Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_changeset_hosted.py (as wpe, built with --enable-ai-agent-host).
 """
 import json
+import os
 import re
 import subprocess
 import textwrap
@@ -73,8 +74,10 @@ STUB = textwrap.dedent('''\
                 fh.write(said + "\\n")
         return '"behavior":"allow"' in line.replace(" ", "")
     def pre(e):                                  # what someone else does to the files while the run goes on
-        if e.get("mkdir"):
-            os.makedirs(e["mkdir"], exist_ok=True)
+        if e.get("wait_for"):
+            open(e["wait_for"]).close()          # a fifo: the open waits until the row has set its trap
+        if e.get("chmod"):
+            os.chmod(e["chmod"][0], e["chmod"][1])
         if e.get("before") is not None:
             with open(e["path"], "w") as fh:
                 fh.write(e["before"])
@@ -468,6 +471,7 @@ def _hosted_seed(tmp_path, workspace, files):
     """The files the run starts with: written, and committed in a git workspace."""
     def prepare():
         for name, text in files.items():
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / name).write_text(text)
         if workspace == "git":
             _commit_all(tmp_path, "seed")
@@ -574,22 +578,114 @@ def test_hosted_writing_twice_with_nobody_editing_leaves_no_copy_at_all(tmp_path
 # @scenario SC-bak-owner-H5
 @pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
 def test_hosted_a_write_that_cannot_keep_the_only_copy_of_a_text_is_refused_and_the_engine_is_told_why(tmp_path, workspace):
-    """The user edits u.c after the run began and a folder sits where u.c.bak would go, so the copy of their text
-    cannot be made.  The answer to the engine is no: u.c still holds the edit, the pane says nothing was written and
-    what to do, and the engine reads that sentence, not "Denied by the user".
+    """The user edits sub/u.c after the run began and sub takes no new file, so the copy of their text cannot be
+    made.  The answer to the engine is no: u.c still holds the edit, the pane says nothing was written and, for this
+    cause, that the folder must be made writable, and the engine reads that sentence, not "Denied by the user".
 
     Red on 52765fbb: the yes goes back, the engine writes and the edit is gone."""
-    u = tmp_path / "u.c"
-    edits = [dict(_edit("u.c"), before=USER_EDIT, mkdir="u.c.bak")]
-    seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG})
-    with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed, said=True) as (s, trace):
-        pane = _pane(s, ["Nothing was written"])
-        held = u.read_text()
-        text = _full_trace(trace)
+    u = tmp_path / "sub" / "u.c"
+    edits = [dict(_edit("sub/u.c"), before=USER_EDIT, chmod=["sub", 0o500])]
+    seed = _hosted_seed(tmp_path, workspace, {"sub/u.c": ORIG})
+    try:
+        with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed, said=True) as (s, trace):
+            pane = _pane(s, ["Nothing was written"])
+            held = u.read_text()
+            text = _full_trace(trace)
+    finally:
+        os.chmod(tmp_path / "sub", 0o700)
     told = " ".join(_engine_was_told(tmp_path))
     flat = pane.replace("\n", "")
     assert held == USER_EDIT, "the engine wrote over the user's text with no copy of it:\n" + held
-    assert "Nothing was written" in flat and "could not be made" in flat and "then ask again" in flat, pane
+    assert "Nothing was written" in flat and "could not be made" in flat and "make it writable, then ask again" in flat, pane
+    assert "Free space" not in flat and "Free space" not in told, "the advice does not follow the cause: %r" % told
     assert "Nothing was written" in told and "Denied by the user" not in told, "the engine was told: %r" % told
     assert "host permission tool=Write allow=0" in text, text
     assert "checkpoint wrote" not in text, "a refused write was told to the checkpoint as written:\n" + text
+
+
+USERS_OWN_WHOLE = "the user's own hand copy, cp u.c u.c.bak\n"
+
+
+# @scenario SC-bak-owner-H6
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_hosted_the_users_own_whole_name_copy_is_never_replaced_the_edit_goes_to_the_numbered_copy(tmp_path, workspace):
+    """A file of the user's stands at `u.c.bak`; they edit u.c after the run began; the engine writes it.  The edit
+    is kept in `u.c.bak.1`, the user's own file is as it was, and the pane names the copy made.
+
+    Red on 916c4ed2: the user's file is deleted and the edit takes its name."""
+    u = tmp_path / "u.c"
+    edits = [dict(_edit("u.c"), before=USER_EDIT)]
+    seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG, "u.c.bak": USERS_OWN_WHOLE})
+    with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed) as (s, trace):
+        pane = _pane(s, ["u.c.bak.1"])
+        found = {n: (tmp_path / n).read_text() for n in sorted(os.listdir(tmp_path)) if n.startswith("u.c") and n != "u.c"}
+        written = u.read_text()
+    assert written == NEW_TEXT, "the engine's write did not land"
+    assert found == {"u.c.bak": USERS_OWN_WHOLE, "u.c.bak.1": USER_EDIT}, "the copies are %r" % found
+    assert "u.c.bak.1" in pane.replace("\n", ""), "the pane does not name the copy made:\n" + pane
+
+
+# @scenario SC-bak-owner-H7
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_hosted_write_then_a_users_edit_before_the_result_is_read_then_write_keeps_the_edit(tmp_path, workspace):
+    """The engine writes u.c and sends its result; at once the user's edit lands, before the editor has read that
+    result; then the engine writes again.  The editor takes what the first write left from the Write request's own
+    text, not from the disk, so the second write sees the user's edit as nobody's and keeps it in u.c.bak.
+
+    Red on 916c4ed2: in git mode the edit is taken for the engine's text and no copy is kept.  Only a Write
+    request carries the file's whole text: an Edit's result read late is still taken from the disk."""
+    u = tmp_path / "u.c"
+    edits = [_edit("u.c", text=FIRST_TEXT), dict(_edit("u.c", text=SECOND_TEXT), before=USER_EDIT)]
+    with _hosted_run(tmp_path, workspace, "auto", edits, prepare=_hosted_seed(tmp_path, workspace, {"u.c": ORIG})) as (s, trace):
+        left = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
+        written = u.read_text()
+    assert written == SECOND_TEXT
+    assert left == {"u.c.bak": USER_EDIT}, left
+
+
+# @scenario SC-bak-owner-H8
+def test_hosted_esc_at_the_door_s_question_to_git_refuses_the_write_and_the_engine_reads_why(tmp_path):
+    """git is held while the hosted door asks it about p.txt.  After a second the box names the file, Esc stops the
+    check: the file is untouched and the engine is told the run was stopped, not "Denied by the user".
+
+    Red under the mutation "door.stopped ignored in wpe_ai_hosted_write_allowed"."""
+    from test_ai_capture_wait import Standin, ESC, GONE_S
+    import gui_owner
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _git_repo(ws)
+    (ws / "p.txt").write_text("one\ntwo\n")
+    _git_in(ws, "add", "p.txt")
+    _git_in(ws, "commit", "-q", "-m", "plain")
+    standin = Standin(tmp_path)
+    go = ws / "go"
+    os.mkfifo(go)
+    stub = ws / "engine_stub.py"
+    said = ws / "engine.said"
+    plan = {"edits": [dict(_edit("p.txt"), wait_for=str(go))], "batch": False, "said": str(said)}
+    stub.write_text(STUB % {"plan": json.dumps(plan)})
+    trace = tmp_path / "host.trace"
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": "auto",
+           "XWPE_AI_HOST_CMD": "python3 %s" % stub, "XWPE_AI_WEB": "1", "XWPE_AI_TRACE": str(trace),
+           "XDG_STATE_HOME": str(tmp_path / "state")}
+    env.update(standin.env())
+    with WpeSession(str(ws), ORIG, env_extra=env, filename="t.c", cols=200, rows=40) as s:
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("edit the files"); s.key("\r", delay=1.0)
+        standin.hold("ls-tree")
+        letgo = os.open(go, os.O_RDWR)          # the engine's open of the fifo returns: it asks now
+        assert wait_screen(s, "checking p.txt against the checkpoint", tmo=20), "\n".join(s.display())
+        s.key(ESC, delay=1.0)
+        assert wait_until(s, lambda: _engine_said(said), 30, what="the answer to the engine"), _trace_text(trace)[-800:]
+        standin.release()
+        os.close(letgo)
+        told = " ".join(_engine_said(said))
+        text = _full_trace(trace)
+    assert (ws / "p.txt").read_text() == "one\ntwo\n", "the file was written after the user stopped the check"
+    assert "was stopped while the file was checked" in told and "Denied by the user" not in told, "the engine was told: %r" % told
+    assert re.search(r"checkpoint door \S*/p\.txt cover=\d+ old=\d+ from=\d+ stopped=1", text), text[-800:]
+
+
+def _engine_said(path):
+    """The answers the stand-in engine has been given so far, one line each."""
+    return path.read_text().splitlines() if path.exists() else []

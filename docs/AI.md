@@ -704,16 +704,27 @@ else holds that text (you edited the file during the run, the run made the file
 under that name, the checkpoint has no copy of it, or git could not be asked),
 it goes to `<file>.bak` (`t.c` becomes `t.c.bak`, never the `t.bak` of `F2`, so
 no two files share a copy), the pane says where once, and the review row of the
-file names it: `u.c:1: [AI] +1 -1 (kept: u.c.bak)`. The run never writes onto a
-copy it kept, and a write that cannot make the copy (no room, a folder where
-the name should be) is refused with nothing written. `SIMPLE_BACKUP_SUFFIX`
+file names it: `u.c:1: [AI] +1 -1 (kept: u.c.bak)`. A file of yours already at
+that name is never replaced or removed: the copy takes the first free number
+(`u.c.bak.1`, `u.c.bak.2`, ...), and the pane and the review row name the copy
+actually made. The run never writes onto a copy it kept, and a write that
+cannot make the copy (no room, a folder that takes no new file) is refused with
+nothing written; the line says what to do for that cause. A write over a text
+the checkpoint holds needs no copy, so it goes on in a folder that takes no new
+file, as `F2` does. `SIMPLE_BACKUP_SUFFIX`
 replaces `.bak` in that name, as it does for `F2`. This covers the assistant's
 own file tools and the file edits of the hosted engine: the editor asks the same
 question at the engine's permission step, keeps the copy before it says yes,
 and tells the engine why when it says no. A command the run starts, a hosted
 tool the editor does not know as a file edit, an edit the engine's own settings
 allow without asking, a window with unsaved text and another editor working on
-the same tree are not covered: the review lists what they changed. The file
+the same tree are not covered: the review lists what they changed. One window
+stays open for the hosted engine: between its yes and the moment the editor reads
+the engine's result (for an edit that gave no tool id, until the turn ends) a
+change of yours is told from the engine's own text only when the engine wrote
+with its Write tool; after an Edit the file as it then is stands for the
+engine's text, and a change of yours in that window is not kept at the next
+write. The file
 keeps its inode, its other names and its setuid, setgid and sticky bits, and a
 bit the system would not keep is named in the pane and in what the model
 reads: `(written, but the setgid bit was not kept: ...)`. A failed write gives

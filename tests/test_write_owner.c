@@ -7048,11 +7048,12 @@ static void test_a_held_write_with_no_digest_is_refused(void)
 }
 
 /* @scenario SC-bak-owner-W2c: a folder that takes no new file cannot hold the
-   safety copy, so the held text cannot be checked: nothing is written. */
-static void test_a_held_write_in_a_folder_that_refuses_a_copy_writes_nothing(void)
+   safety copy, so the old text is digested from the file opened: the text that
+   is the one judged held is replaced, as a Save is; another text is refused. */
+static void test_a_held_write_in_a_folder_that_refuses_a_copy_checks_the_text_and_goes_on(void)
 {
  WpeWriteOutcome o;
- WpeWriteExpect held;
+ WpeWriteExpect held, other;
  char p[512], buf[256];
 
  make_dir();
@@ -7061,13 +7062,62 @@ static void test_a_held_write_in_a_folder_that_refuses_a_copy_writes_nothing(voi
   return;
  put_file("t.c", "old\n", 0644);
  held = held_text("old\n");
+ other = held_text("another text\n");
  path_of(p, sizeof p, "t.c");
  chmod(dir, 0500);
- chk_int("refused", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_OLD_TEXT_HELD, &held, &o), -1);
- chmod(dir, 0700);
- chk_int("the copy stopped", o.backup_stopped, 1);
- chk_int("err is the reason", o.err, EACCES);
+ chk_int("a text that is not the held one is refused",
+         wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_OLD_TEXT_HELD, &other, &o), -1);
+ chk_int("old_text_changed", o.old_text_changed, 1);
  chk_int("the file is as it was", strcmp(get_file("t.c", buf, sizeof buf), "old\n"), 0);
+ chk_int("the held text is replaced with no copy",
+         wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_OLD_TEXT_HELD, &held, &o), 0);
+ chmod(dir, 0700);
+ chk_int("no copy was made", o.bak_path[0], 0);
+ chk_int("no copy is reported as unmade", o.backup_err, 0);
+ chk_int("the text is written", strcmp(get_file("t.c", buf, sizeof buf), "new\n"), 0);
+ chk_int("no safety copy is left", held_copies_in_dir(), 0);
+}
+
+/* @scenario SC-bak-owner-W2d: a file at the editor's own copy name is never
+   removed; the held text is checked from the file opened and the write goes on. */
+static void test_a_file_at_the_own_copy_name_is_never_removed(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect held;
+ char p[512], leaf[128], buf[256];
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ snprintf(leaf, sizeof leaf, ".xwpe-old.%ld-t.c", (long)getpid());
+ put_file(leaf, "a file of the user's\n", 0644);
+ held = held_text("old\n");
+ path_of(p, sizeof p, "t.c");
+ chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_OLD_TEXT_HELD, &held, &o), 0);
+ chk_int("the file at the copy's name is as it was",
+         strcmp(get_file(leaf, buf, sizeof buf), "a file of the user's\n"), 0);
+ chk_int("the text is written", strcmp(get_file("t.c", buf, sizeof buf), "new\n"), 0);
+}
+
+/* @scenario SC-bak-owner-W5: a whole-name copy never removes a file at its name: it takes the first free
+   number, and the outcome names the copy made. */
+static void test_a_whole_name_copy_takes_the_first_free_number(void)
+{
+ WpeWriteOutcome o;
+ char p[512], q[512], buf[256];
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ put_file("t.c.bak", "the user's own\n", 0644);
+ path_of(p, sizeof p, "t.c");
+ chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
+ chk_int("the user's file is as it was", strcmp(get_file("t.c.bak", buf, sizeof buf), "the user's own\n"), 0);
+ chk_int("the copy is the first number", strcmp(get_file("t.c.bak.1", buf, sizeof buf), "old\n"), 0);
+ path_of(q, sizeof q, "t.c.bak.1");
+ chk_int("the outcome names it", strcmp(o.bak_path, q), 0);
+ put_file("t.c", "older\n", 0644);
+ chk_int("written again", wpe_write_save_text(p, "newer\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
+ chk_int("the first copy is as it was", strcmp(get_file("t.c.bak.1", buf, sizeof buf), "old\n"), 0);
+ chk_int("the next copy is the next number", strcmp(get_file("t.c.bak.2", buf, sizeof buf), "older\n"), 0);
 }
 
 /* @scenario SC-bak-owner-W3: a held write that fails halfway leaves the file
@@ -7618,7 +7668,9 @@ int main(void)
  test_the_safety_copy_of_a_held_text_has_the_editors_own_name();
  test_a_held_write_over_another_text_writes_nothing();
  test_a_held_write_with_no_digest_is_refused();
- test_a_held_write_in_a_folder_that_refuses_a_copy_writes_nothing();
+ test_a_held_write_in_a_folder_that_refuses_a_copy_checks_the_text_and_goes_on();
+ test_a_file_at_the_own_copy_name_is_never_removed();
+ test_a_whole_name_copy_takes_the_first_free_number();
  test_a_held_write_that_fails_halfway_leaves_no_copy();
  test_a_held_write_put_back_by_writing_leaves_no_copy();
  test_a_held_copy_name_taken_by_another_file_is_not_removed();

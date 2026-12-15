@@ -909,7 +909,7 @@ typedef struct {
  * writes the file itself.  Returns d->cover. */
 WpeAiCover wpe_ai_checkpoint_before_write(struct FNST *f, const char *real, WpeAiWriter who, WpeAiDoor *d);
 /* A write the editor learns of after it happened: the review lists it as changed, no copy. */
-void  wpe_ai_checkpoint_wrote(struct FNST *f, const char *path, WpeAiWriter who);
+void  wpe_ai_checkpoint_wrote(struct FNST *f, const char *path, WpeAiWriter who, const char *sha);
 /* After the run: compute what changed on disk, write it to Messages as
  * `path:line: [AI] ...` lines registered for Alt-T / Alt-V, and run the
  * review loop (a = keep all, r = revert all, f = file by file, c = commit). */
