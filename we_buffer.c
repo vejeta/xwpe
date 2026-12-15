@@ -1567,9 +1567,12 @@ void e_buffer_row_cut(BUFFER *b, int y, int c)
  * onto row @y at column @at: the marks and the anchor in those bytes go up
  * with them.
  *
- * Only the move is done here: the caller measures row @y and sets the
- * positions on it again (e_buffer_row_positions_snap) once its length is
- * right.
+ * Only the move is done here.  The caller measures row @y (e_row_remeasure)
+ * BEFORE the row below is taken out: the splice that takes it out settles
+ * every mark against the stored row lengths, and a mark carried up to
+ * row @y would be pulled back to the old length of that row.  Once the
+ * splice is done the caller sets the positions on row @y again
+ * (e_buffer_row_positions_snap).
  */
 void e_buffer_row_head_joined(BUFFER *b, int y, int at, int n)
 {

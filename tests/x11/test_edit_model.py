@@ -30,6 +30,7 @@ from conftest import XWPE_BIN  # noqa: F401  (the layer's binary)
 pytest.importorskip("pyte", reason="the terminal walk the twins are compared with needs pyte")
 
 from edit_model import covering, golden, gui_session, lockstep, walk  # noqa: E402
+from edit_model.oracle import ESC, HOME, RIGHT, UP, ctrl  # noqa: E402
 
 ROWS = covering.load()
 # The graphical short budget: one walk of 40 steps on one row of each key
@@ -115,6 +116,32 @@ def test_up_and_down_through_a_blank_row_come_back_to_the_chosen_column_on_the_d
     assert _cursor_after(ses, down) == (2, STICKY_COLUMN)
     assert _cursor_after(ses, up) == (1, 0)
     assert _cursor_after(ses, up) == (0, STICKY_COLUMN)
+
+
+# The twin of the terminal row of tests/test_edit_model_rows.py: the next row
+# comes up under a block end when Ctrl-T joins it to the cursor's row.
+JOIN_SEED = b"one-two three\nlast line"
+JOIN_ROW = {"XWPE_KEYS": None, "XWPE_TEST_SOURCE": JOIN_SEED, "XWPE_TEST_FILE": "t.txt",
+            "XWPE_TEST_XWPERC": "[General]\nMaxColumn : 300\n",
+            "XWPE_TEST_STATE_DUMP": True}
+
+
+# @scenario SC-edit-model-70
+@pytest.mark.parametrize("xwpe", [JOIN_ROW], indirect=True)
+def test_a_block_end_on_the_row_pulled_up_by_a_deletion_goes_up_with_its_text_on_the_display(xwpe):
+    """The same keys as the terminal row: a block that ends at the end of
+    the second row ends at the end of the joined row after Ctrl-T, not where
+    the cursor is."""
+    ses = gui_session.GuiEditSession(xwpe, "t.txt")
+    ses.send([ESC + ctrl("e")])
+    ses.send([ctrl("k"), "b"])
+    ses.send([ctrl("k"), "k"])
+    ses.send([UP])
+    ses.send([HOME] + [RIGHT] * 9)
+    assert ses.last.win.cursor == (0, 9), ses.last.win.cursor
+    w = ses.send([ctrl("t")]).win
+    assert w.lines == [("H", b"one-two tlast line")], w.lines
+    assert (w.mb, w.me) == ((0, 18), (0, 18)), (w.mb, w.me)
 
 
 # @scenario SC-edit-model-58

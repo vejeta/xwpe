@@ -318,3 +318,38 @@ def test_a_known_bug_tag_names_only_what_that_bug_does():
     act = model.Action("delete_word", None)
     assert tag(act, model.F_TEXT, before, before, _dump([], 0, 0)) is None
     assert tag(act, lockstep.FIELD_INSIDE, before, before, _dump([], 0, 0)) is None
+
+
+# The shortest key sequences the seeded walks showed a disagreement on, each
+# with the style it ran under: Redo of a deletion that left the block live,
+# a deleted run among equal bytes (a space in a run of spaces, a second line
+# break), a Delete or Ctrl-T that pulls the next row up under a block end,
+# and Backspace at the start of a row below a blank one with auto-indent.
+UNDO_MARKS_SEQUENCES = [
+    ("cua", [("shift_down", None), ("delete", None), ("undo", None), ("redo", None)]),
+    ("old", [("tab", None), ("window_top_primary", None), ("tab", None),
+             ("backspace", None), ("undo", None)]),
+    ("cua", [("end", None), ("page_down", None), ("enter", None), ("word_left", None),
+             ("delete", None), ("undo", None)]),
+    ("old", [("file_end_primary", None), ("up", None), ("delete_word", None)]),
+    ("cua", [("file_end", None), ("backspace", None), ("undo", None), ("tab", None),
+             ("up", None), ("delete", None)]),
+    ("old", [("file_end", None), ("enter", None), ("type", b"#"), ("backspace", None),
+             ("type", b" "), ("enter", None), ("home", None), ("backspace", None)]),
+]
+
+
+# @scenario SC-edit-model-71
+@pytest.mark.parametrize("style,keys", UNDO_MARKS_SEQUENCES,
+                         ids=["%s-%d" % (s, i) for i, (s, _k) in enumerate(UNDO_MARKS_SEQUENCES)])
+def test_the_undo_marks_sequences_the_walks_found_have_no_disagreement(tmp_path, style, keys):
+    """Each sequence the walks showed a model/editor disagreement on runs
+    again, forced, and every disagreement left is one the user has not
+    decided yet (where Ctrl-U leaves the cursor), never the marks or the
+    text."""
+    w = lockstep.Walk(str(tmp_path), style, 1, len(keys))
+    w.drawer.queue = list(keys)
+    w.run()
+    assert not w.new_losses(), w.new_losses()
+    left = [x for x in w.disagreements if not x["expected"]]
+    assert left == [], [(x["step"], x["field"], x["model"], x["editor"]) for x in left]
