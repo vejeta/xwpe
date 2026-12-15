@@ -382,15 +382,21 @@ needs_ai = requires("enable-ai")
 # @scenario SC-box-07
 @needs_ai
 def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize_centres_it(tmp_path):
-    """The dialog is moved four columns left; a picker floats over it and is
+    """The dialog is moved left (by four columns, or by what its margin
+    allows); a picker floats over it and is
     closed, and the dialog is drawn again where the user left it (not
     centred anew); then the terminal is resized and the owner centres it by
     its rule again.  The rows for the second half have always held; the
     first half is the owner's `redraw in place`."""
     with _open_ai_settings(tmp_path) as w:
         _, _, opened_left, opened_right = _titled_frame(w.display(), AI_TITLE)
+        # The box opens near the left edge of 80 columns: a move wider than
+        # its margin would be cut at column 0 and prove nothing about the
+        # amount, so the move stays inside the margin the box opened with.
+        move_by = min(MOVE_LEFT_BY, opened_left - 1)
+        assert move_by >= 1, "the dialog opened at column %d: no room to move it left" % opened_left
         w.key(ALT_F2, delay=0.6)
-        w.key(LEFT * MOVE_LEFT_BY, delay=1.0)
+        w.key(LEFT * move_by, delay=1.0)
         w.key(ENTER, delay=0.6)
         moved = _titled_frame(w.display(), AI_TITLE)
         w.key(ALT_V, delay=0.8)
@@ -399,7 +405,9 @@ def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize_centres_it(
         kept = _titled_frame(w.display(), AI_TITLE)
         w.resize(100, 30, delay=1.0)
         centred = _titled_frame(w.display(), AI_TITLE)
-    assert moved[2] == opened_left - MOVE_LEFT_BY, "the keyboard move did not move the dialog"
+    assert moved[2] == opened_left - move_by, \
+        "the keyboard move of %d did not move the dialog from column %d (now %d)" % (
+            move_by, opened_left, moved[2])
     assert kept == moved, "the dialog was drawn at %r after the picker, not where it was left, %r" % (
         kept, moved)
     width = centred[3] - centred[2] + 1
