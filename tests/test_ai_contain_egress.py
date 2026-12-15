@@ -378,9 +378,10 @@ def test_the_engine_reaches_its_provider_only_through_the_proxy(tmp_path):
     assert listener.received == b"ping\n", "the listener got %r" % listener.received
     assert listener.accepted == 1, "the listener took a connection that did not come through the proxy"
     assert got.get("direct_listener") == "fail", "the engine reached the listener without the proxy"
-    # The default route is a blackhole, so an outside address is refused at once; a route that only never
-    # answers would make this a timeout, which says nothing of whether the way out is closed.
-    assert got.get("direct_external") in ("fail:EINVAL", "fail:ENETUNREACH"), \
+    # The default route is a prohibit route, so an outside address is refused at once, with "Permission
+    # denied"; a route that only never answers would make this a timeout, which says nothing of whether
+    # the way out is closed.
+    assert got.get("direct_external") == "fail:EACCES", \
         "an outside address was not refused by the route (a timeout is `fail:none`): %s" % got.get("direct_external")
     assert got.get("quiet") == "1", "the engine was not asked to make no non-essential calls: %s" % got
     assert "egress allow host=%s port=443" % PROVIDER in _trace(tmp_path)

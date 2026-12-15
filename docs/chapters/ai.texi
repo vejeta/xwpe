@@ -1086,9 +1086,21 @@ tool's own message.
 
 The network is off: a network namespace of its own with only a loopback.
 With the web switch on it is the open network through @command{pasta} (and
-@command{ip}, from iproute2): IPv4, with this machine's own addresses and the
-private, link-local, shared (100.64/10), benchmarking and loopback ranges
-blackholed, so a service on your machine or your LAN is not reachable.
+@command{ip}, from iproute2): IPv4, with this machine's own addresses, the
+networks they sit on (whatever their addresses are), every route to a network
+in any of its routing tables except the local one (a VPN's, a container
+bridge's, Tailscale's table) and the private, link-local,
+shared (100.64/10), benchmarking and loopback ranges refused: a connection
+there fails at once with ``Permission denied'', so a service on your machine
+or your LAN is not reachable.  A machine with more than 256 such addresses
+and networks gets no sandboxed start and a sentence that says why; the list is
+never shortened to fit.  Default routes are not read as networks, and a route
+that goes through the same gateway and interface as the default route of its
+table (a VPN's list of hosts kept outside the tunnel) leads where the internet
+leads, so it is not refused.  Two limits: when a VPN sends all traffic through
+the tunnel the internet is the tunnel, and nothing tells it from your network;
+and a VPN that comes up after a long-lived engine started is not in that
+engine's list until its next start.
 Without @command{pasta} the network stays off.  The open network is on for
 every command for as long as the web switch is on, not only for the command
 that needed it.  Names resolve inside a command only when the system's name
@@ -1479,14 +1491,13 @@ most six at once.  It runs on the editor's own loop, so a slow or hostile
 client cannot hold the editor.  Every request is a line in the trace
 (@samp{egress allow host=@dots{} port=443}, or @samp{egress refuse
 host=@dots{} reason=@dots{}}).  A program of the engine that ignores the proxy
-variables has no other way out: every other route in its network is a
-blackhole.  A proxy you set yourself (@env{ALL_PROXY}, a corporate
+variables has no other way out: every other route in its network is refused.  A proxy you set yourself (@env{ALL_PROXY}, a corporate
 @env{HTTPS_PROXY}) is replaced inside the sandbox, where it would not be
 reachable, @env{NO_PROXY} is empty, and
 @env{CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC}=1 asks the Claude engines to
 make no call besides their provider's (telemetry, update checks).  While the web switch is on the
 engine's own web tools need the web, so it gets the open network (the machine
-and your LAN stay blackholed) and no proxy.  Where pasta is missing the engine
+and your LAN stay refused) and no proxy.  Where pasta is missing the engine
 runs as it did before and the report says @samp{net=uncontrolled}.  This does
 not yet hide your credentials from the engine (its login files are where they
 were), so the header says @samp{contained (partial)} while one of them is in

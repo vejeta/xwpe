@@ -52,6 +52,10 @@
 #include "../we_runhash.h"
 #include "test_watchdog.h"
 #include "testdir.h"
+#if WPE_HAS_NETLINK_ROUTES
+# include <linux/netlink.h>
+# include <linux/rtnetlink.h>
+#endif
 
 /* The editor's side of the write owner (we_write.c, which holds the journal's
    files), as stubs: the journal never reaches a window, a message or a mouse. */
@@ -1621,10 +1625,43 @@ static int count_of(char **v, const char *word)
 	return n;
 }
 
+/** net_facts_add - Put the prefix @text ("a.b.c.d/n" or "x::y/n") in @l; the test fails on a text that is not one. */
+static void net_facts_add(WpeNetList *l, const char *text)
+{
+	WpeNetPrefix p;
+
+	chk_true("the test's own prefix reads", wpe_net_prefix_parse(&p, text) == 0);
+	chk_true("and is added", wpe_net_list_add(l, &p) == 0);
+}
+
+/** facts_machine - What a made-up machine's network is: a public LAN, a VPN's split tunnel, a bridge, two halves of a default route. */
+static void facts_machine(WpeNetFacts *f)
+{
+	memset(f, 0, sizeof *f);
+	net_facts_add(&f->addrs, "198.51.100.7/32");
+	net_facts_add(&f->nets, "198.51.100.0/24");
+	net_facts_add(&f->routes, "198.51.100.0/24");
+	net_facts_add(&f->routes, "203.0.113.128/25");
+	net_facts_add(&f->routes, "203.0.114.0/24");
+	net_facts_add(&f->routes, "10.88.0.0/24");        /* inside 10/8: said once, by the range */
+	net_facts_add(&f->routes, "0.0.0.0/1");
+	net_facts_add(&f->routes, "128.0.0.0/1");
+	net_facts_add(&f->addrs, "2001:db8:77::2/128");
+	net_facts_add(&f->nets, "2001:db8:77::/64");
+	net_facts_add(&f->routes, "2a0c:1::/32");
+	net_facts_add(&f->routes, "fd12:3456::/48");      /* inside fc00::/7: said once, by the range */
+	net_facts_add(&f->routes, "8000::/1");
+}
+
+static WpeNetFacts a_machine;   /* what a_view gives every view that is not about the table itself */
+
 /** a_view - A view of a made-up machine: every list holds one place. */
 static void a_view(WpeContainView *v, int net, int helper)
 {
 	memset(v, 0, sizeof *v);
+	if (!a_machine.addrs.n)
+		facts_machine(&a_machine);
+	v->net_facts = &a_machine;
 	v->bwrap = "/usr/bin/bwrap";
 	v->pasta = (net == WPE_CONTAIN_NET_OPEN || net == WPE_CONTAIN_NET_ENDPOINT) ? "/usr/bin/pasta" : NULL;
 	v->ip = (net == WPE_CONTAIN_NET_OPEN || net == WPE_CONTAIN_NET_ENDPOINT) ? "/usr/sbin/ip" : NULL;
@@ -2575,18 +2612,721 @@ static void test_the_open_network_runs_bwrap_inside_pasta_with_the_blackholes(vo
 	sh = at(a, "/bin/sh", 0);
 	chk_true("a shell runs first, with a script", sh > 0 && strcmp(a[sh + 1], "-c") == 0);
 	script = sh + 2;
-	chk_true("the script blackholes the private ranges", sh > 0 && a[script] &&
-	         strstr(a[script], "blackhole 10.0.0.0/8") && strstr(a[script], "blackhole 172.16.0.0/12") &&
-	         strstr(a[script], "blackhole 192.168.0.0/16"));
+	chk_true("the script refuses the private ranges", sh > 0 && a[script] &&
+	         strstr(a[script], "prohibit 10.0.0.0/8") && strstr(a[script], "prohibit 172.16.0.0/12") &&
+	         strstr(a[script], "prohibit 192.168.0.0/16"));
 	chk_true("and link-local, shared and loopback ranges", a[script] &&
-	         strstr(a[script], "blackhole 169.254.0.0/16") && strstr(a[script], "blackhole 100.64.0.0/10") &&
-	         strstr(a[script], "blackhole 127.0.0.0/8"));
+	         strstr(a[script], "prohibit 169.254.0.0/16") && strstr(a[script], "prohibit 100.64.0.0/10") &&
+	         strstr(a[script], "prohibit 127.0.0.0/8"));
 	chk_true("and ends by running the rest", a[script] && strstr(a[script], "exec \"$@\"") != NULL);
 	bw = at(a, "/usr/bin/bwrap", 1);
 	chk_true("bwrap follows, as the script's program", bw > script);
 	wpe_contain_env_free(a);
 	wpe_contain_view_free(&v);
 }
+
+/** script_of - The route script of a pasta vector (the argument after the shell's -c), or NULL. */
+static const char *script_of(char **a)
+{
+	int sh = at(a, "/bin/sh", 0);
+
+	return (sh > 0 && a[sh + 1] && a[sh + 2]) ? a[sh + 2] : NULL;
+}
+
+/** occurrences - How many times @word appears in @text. */
+static int occurrences(const char *text, const char *word)
+{
+	int n = 0;
+
+	for (; text && (text = strstr(text, word)) != NULL; text += strlen(word))
+		n++;
+	return n;
+}
+
+/* @scenario SC-ai-hosted-net-unit-table */
+static void test_the_route_table_holds_the_addresses_networks_and_routes_of_the_machine(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	const char *s;
+
+	a_view(&v, WPE_CONTAIN_NET_OPEN, 1);
+	a = wpe_contain_ns_argv(&v, prog);
+	s = a ? script_of(a) : NULL;
+	chk_true("a script is made", s != NULL);
+	if (!s) {
+		wpe_contain_env_free(a);
+		wpe_contain_view_free(&v);
+		return;
+	}
+	chk_true("the public network the machine sits on is refused",
+	         strstr(s, "route replace prohibit 198.51.100.0/24 || exit 1;") != NULL);
+	chk_true("and the machine's own address inside it takes no line of its own",
+	         strstr(s, "198.51.100.7/32") == NULL);
+	chk_true("and a route a VPN adds, which no address covers",
+	         strstr(s, "prohibit 203.0.113.128/25 || exit 1;") != NULL);
+	chk_true("and a bridge's network", strstr(s, "prohibit 203.0.114.0/24 || exit 1;") != NULL);
+	chk_true("a bridge inside a private range is not said again", strstr(s, "10.88.0.0/24") == NULL);
+	chk("a network that is both an on-link network and a route is said once",
+	    occurrences(s, "prohibit 198.51.100.0/24 ||"), 1);
+	chk_true("the two halves of a default route are not networks",
+	         strstr(s, "prohibit 0.0.0.0/1 ||") == NULL && strstr(s, "prohibit 128.0.0.0/1 ||") == NULL);
+	chk_true("a network is refused with the type that answers 'Permission denied' at once, never a blackhole",
+	         strstr(s, "blackhole") == NULL && strstr(s, "unreachable") == NULL);
+	chk_true("every route line fails the start when it fails",
+	         occurrences(s, "route replace") > 0 &&
+	         occurrences(s, "route replace") == occurrences(s, "|| exit 1;"));
+	chk_true("the sandbox has no IPv6, so no IPv6 line is in the script",
+	         strstr(s, " -6 ") == NULL && strstr(s, "2001:db8") == NULL);
+	chk_true("the sandbox's own link is never refused", strstr(s, "192.0.2.") == NULL);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-hosted-net-unit-table-v6 */
+static void test_the_route_table_lists_both_families_when_the_network_has_ipv6(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	const char *s;
+
+	a_view(&v, WPE_CONTAIN_NET_ENDPOINT, 1);
+	v.forward_port = 43211;
+	v.net_ipv6 = 1;
+	a = wpe_contain_ns_argv(&v, prog);
+	s = a ? script_of(a) : NULL;
+	chk_true("a script is made", s != NULL);
+	if (!s) {
+		wpe_contain_env_free(a);
+		wpe_contain_view_free(&v);
+		return;
+	}
+	chk_true("the machine's IPv6 network is refused with the IPv6 form of the command",
+	         strstr(s, " \"$IP\" -6 route replace prohibit 2001:db8:77::/64 || exit 1;") != NULL);
+	chk_true("and its address inside the network takes no line of its own", strstr(s, "2001:db8:77::2/128") == NULL);
+	chk_true("and a routed IPv6 network", strstr(s, "-6 route replace prohibit 2a0c:1::/32 || exit 1;") != NULL);
+	chk_true("and the unique-local, link-local, old site-local and local-use NAT64 ranges",
+	         strstr(s, "prohibit fc00::/7 ||") && strstr(s, "prohibit fe80::/10 ||") &&
+	         strstr(s, "prohibit fec0::/10 ||") && strstr(s, "prohibit 64:ff9b:1::/48 ||"));
+	chk_true("the half of a default route is not a network", strstr(s, "prohibit 8000::/1 ||") == NULL);
+	chk_true("the private range behind the NAT64 translator is refused as the IPv4 range is",
+	         strstr(s, "-6 route replace prohibit 64:ff9b::a00:0/104 || exit 1;") != NULL);
+	chk_true("and so is the machine's own public network behind it",
+	         strstr(s, "-6 route replace prohibit 64:ff9b::c633:6400/120 || exit 1;") != NULL);
+	chk_true("the listed network refuses its default route in both families",
+	         strstr(s, "\"$IP\" route replace prohibit default || exit 1;") != NULL &&
+	         strstr(s, "\"$IP\" -6 route replace prohibit default || exit 1;") != NULL);
+	chk_true("every route line fails the start when it fails",
+	         occurrences(s, "route replace") == occurrences(s, "|| exit 1;"));
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+#define TABLE_CAP     256   /* the prefixes the refused table holds: one more is no shorter table but no start */
+#define FIXED_IPV4    11    /* the IPv4 ranges refused whatever the machine is */
+
+/** facts_hosts - @n distinct host addresses of a made-up network, one /32 each. */
+static void facts_hosts(WpeNetFacts *f, int n)
+{
+	char text[32];
+	int i;
+
+	memset(f, 0, sizeof *f);
+	for (i = 1; i <= n; i++) {
+		snprintf(text, sizeof text, "203.0.113.%d/32", i);
+		net_facts_add(&f->addrs, text);
+	}
+}
+
+/* @scenario SC-ai-hosted-net-unit-table-full */
+static void test_a_table_that_does_not_fit_is_no_start_and_never_a_shorter_table(void)
+{
+	WpeContainView v;
+	WpeNetFacts f;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	const char *s;
+	char last[64];
+
+	a_view(&v, WPE_CONTAIN_NET_OPEN, 1);
+	facts_hosts(&f, TABLE_CAP - FIXED_IPV4);
+	v.net_facts = &f;
+	a = wpe_contain_ns_argv(&v, prog);
+	s = a ? script_of(a) : NULL;
+	snprintf(last, sizeof last, "prohibit 203.0.113.%d/32 || exit 1;", TABLE_CAP - FIXED_IPV4);
+	chk_true("a table of exactly the cap makes a start", s != NULL);
+	chk_true("and every address of it is in the script, the last one too", s && strstr(s, last) != NULL &&
+	         strstr(s, "prohibit 203.0.113.1/32 || exit 1;") != NULL);
+	wpe_contain_env_free(a);
+	wpe_net_facts_free(&f);
+
+	facts_hosts(&f, TABLE_CAP - FIXED_IPV4 + 1);
+	v.net_facts = &f;
+	errno = 0;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("one more than the cap is no vector at all", a == NULL);
+	chk("and the reason is the table's size", errno, E2BIG);
+	wpe_contain_env_free(a);
+	wpe_net_facts_free(&f);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-hosted-net-unit-table-link */
+static void test_a_network_inside_the_sandboxs_own_link_range_is_no_start(void)
+{
+	WpeContainView v;
+	WpeNetFacts f;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+
+	a_view(&v, WPE_CONTAIN_NET_OPEN, 1);
+	memset(&f, 0, sizeof f);
+	net_facts_add(&f.routes, "192.0.2.128/25");
+	v.net_facts = &f;
+	errno = 0;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a machine that uses the range the sandbox's link needs gets no vector", a == NULL);
+	chk("and the reason is that range", errno, EADDRINUSE);
+	wpe_contain_env_free(a);
+	wpe_net_facts_free(&f);
+	wpe_contain_view_free(&v);
+}
+
+#if WPE_HAS_NETLINK_ROUTES
+/* @scenario SC-ai-hosted-net-unit-read */
+static void test_the_machine_is_read_whole_or_not_at_all(void)
+{
+	WpeNetFacts f;
+	size_t i;
+	int whole_prefixes = 1, no_default = 1;
+
+	memset(&f, 0, sizeof f);
+	chk_true("this machine's addresses and routes are read", wpe_net_facts_read(&f, 1) == 0);
+	for (i = 0; i < f.addrs.n; i++)
+		if (f.addrs.v[i].plen != (f.addrs.v[i].family == AF_INET ? 32 : 128))
+			whole_prefixes = 0;
+	chk_true("an address is read as a prefix of its whole length", whole_prefixes);
+	for (i = 0; i < f.routes.n; i++)
+		if (f.routes.v[i].plen <= 0)
+			no_default = 0;
+	chk_true("a route read is never the default one", no_default);
+	wpe_net_facts_free(&f);
+}
+#endif
+
+/** vector_for - The pasta vector of an open (or listed) network over @f, with IPv6 when @ipv6; NULL when none is made. */
+static char **vector_for(WpeContainView *v, WpeNetFacts *f, int net, int ipv6)
+{
+	char *prog[] = { "/bin/true", NULL };
+
+	a_view(v, net, 1);
+	if (net == WPE_CONTAIN_NET_ENDPOINT)
+		v->forward_port = 43211;
+	v->net_facts = f;
+	v->net_ipv6 = ipv6;
+	return wpe_contain_ns_argv(v, prog);
+}
+
+/* @scenario SC-ai-hosted-net-unit-covered */
+static void test_a_prefix_a_wider_one_refuses_takes_no_slot_and_no_line(void)
+{
+	WpeContainView v;
+	WpeNetFacts f;
+	char text[40], **a;
+	const char *s;
+	int i;
+
+	memset(&f, 0, sizeof f);
+	for (i = 0; i < 300; i++) {
+		snprintf(text, sizeof text, "10.%d.%d.1/32", i / 250, i % 250 + 1);
+		net_facts_add(&f.addrs, text);
+		snprintf(text, sizeof text, "fe80::%x/128", i + 1);
+		net_facts_add(&f.addrs, text);
+	}
+	net_facts_add(&f.addrs, "203.0.113.5/32");
+	net_facts_add(&f.nets, "203.0.113.0/24");
+	a = vector_for(&v, &f, WPE_CONTAIN_NET_OPEN, 1);
+	s = a ? script_of(a) : NULL;
+	chk_true("300 addresses inside 10/8 and 300 inside fe80::/10 still make a start", s != NULL);
+	chk_true("none of them has a line", s && strstr(s, "10.0.1.1/32") == NULL && strstr(s, "fe80::1/128") == NULL &&
+	         strstr(s, "fe80::12c/128") == NULL);
+	chk_true("the fixed ranges that cover them are there", s && strstr(s, "prohibit 10.0.0.0/8 ||") &&
+	         strstr(s, "prohibit fe80::/10 ||"));
+	chk_true("an address the network refuses takes no line, and the network does", s &&
+	         strstr(s, "203.0.113.5/32") == NULL && strstr(s, "prohibit 203.0.113.0/24 ||") != NULL);
+	wpe_contain_env_free(a);
+	wpe_net_facts_free(&f);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-hosted-net-unit-floor */
+static void test_the_default_route_halves_floor_is_eight_bits_for_ipv4_and_sixteen_for_ipv6(void)
+{
+	WpeContainView v;
+	WpeNetFacts f;
+	char **a;
+	const char *s;
+
+	memset(&f, 0, sizeof f);
+	net_facts_add(&f.routes, "12.0.0.0/8");
+	net_facts_add(&f.routes, "14.0.0.0/7");
+	net_facts_add(&f.routes, "2a00::/16");
+	net_facts_add(&f.routes, "2a02::/15");
+	a = vector_for(&v, &f, WPE_CONTAIN_NET_OPEN, 1);
+	s = a ? script_of(a) : NULL;
+	chk_true("a script is made", s != NULL);
+	chk_true("a /8 route is a network and is refused", s && strstr(s, "prohibit 12.0.0.0/8 || exit 1;") != NULL);
+	chk_true("a /7 route is half a default route and is not", s && strstr(s, "prohibit 14.0.0.0/7 ||") == NULL);
+	chk_true("a /16 IPv6 route is a network and is refused", s && strstr(s, "prohibit 2a00::/16 || exit 1;") != NULL);
+	chk_true("a /15 IPv6 route is not", s && strstr(s, "prohibit 2a02::/15 ||") == NULL);
+	wpe_contain_env_free(a);
+	wpe_net_facts_free(&f);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-hosted-net-unit-noroute */
+static void test_a_network_with_no_route_of_its_own_is_still_refused(void)
+{
+	WpeContainView v;
+	WpeNetFacts f;
+	char **a;
+	const char *s;
+
+	memset(&f, 0, sizeof f);
+	net_facts_add(&f.addrs, "203.0.113.5/32");
+	net_facts_add(&f.nets, "203.0.113.0/24");
+	a = vector_for(&v, &f, WPE_CONTAIN_NET_OPEN, 0);
+	s = a ? script_of(a) : NULL;
+	chk_true("the network an address sits on is refused though the routing table has no line for it",
+	         s && strstr(s, "prohibit 203.0.113.0/24 || exit 1;") != NULL);
+	wpe_contain_env_free(a);
+	wpe_net_facts_free(&f);
+	wpe_contain_view_free(&v);
+}
+
+/** resolv_with - Write a resolver file with the given name servers into the test folder; returns its path in @path. */
+static void resolv_with(char *path, size_t n, const char *first, const char *second)
+{
+	FILE *fp;
+
+	snprintf(path, n, "%s/resolv.conf", root);
+	fp = fopen(path, "w");
+	if (!fp) {
+		printf("FAIL: the resolver file cannot be made: %s\n", strerror(errno));
+		fails++;
+		return;
+	}
+	fprintf(fp, "nameserver %s\n", first);
+	if (second)
+		fprintf(fp, "nameserver %s\n", second);
+	fclose(fp);
+}
+
+/* @scenario SC-ai-hosted-net-unit-dns */
+static void test_a_name_server_the_table_refuses_is_a_blocked_lookup(void)
+{
+	WpeNetFacts f;
+	char path[PATH_MAX], server[64] = "";
+
+	memset(&f, 0, sizeof f);
+	net_facts_add(&f.nets, "198.51.100.0/24");
+	net_facts_add(&f.routes, "203.0.113.128/25");
+	resolv_with(path, sizeof path, "198.51.100.1", NULL);
+	chk_true("a resolver on the machine's own public network is blocked, and named",
+	         wpe_contain_dns_blocked_in(path, &f, server, sizeof server) == 1 && strcmp(server, "198.51.100.1") == 0);
+	resolv_with(path, sizeof path, "203.0.113.200", NULL);
+	chk_true("so is one behind a route a VPN added", wpe_contain_dns_blocked_in(path, &f, NULL, 0) == 1);
+	resolv_with(path, sizeof path, "203.0.113.9", NULL);
+	chk_true("a resolver on the internet is not", wpe_contain_dns_blocked_in(path, &f, NULL, 0) == 0);
+	resolv_with(path, sizeof path, "198.51.100.1", "203.0.113.9");
+	chk_true("one reachable name server among refused ones is enough", wpe_contain_dns_blocked_in(path, &f, NULL, 0) == 0);
+	resolv_with(path, sizeof path, "192.168.1.1", NULL);
+	chk_true("the fixed ranges still count", wpe_contain_dns_blocked_in(path, &f, NULL, 0) == 1);
+	unlink(path);
+	wpe_net_facts_free(&f);
+}
+
+#if WPE_HAS_NETLINK_ROUTES
+/* Messages of a route dump, as the kernel writes them, for the parser's own rows. */
+#define NL_BUF 4096
+#define NL_TABLE_MAIN 254
+#define NL_TABLE_LOCAL 255
+#define NL_TABLE_VPN 52
+
+/** NlBuild - A datagram being built in a buffer of its own. */
+typedef struct {
+	unsigned char b[NL_BUF];
+	size_t len;
+} NlBuild;
+
+/** nl_attr - Append one route attribute of @n bytes. */
+static void nl_attr(NlBuild *m, size_t msg_at, int type, const void *data, size_t n)
+{
+	struct rtattr *rta = (struct rtattr *)(void *)(m->b + m->len);
+	struct nlmsghdr *nh = (struct nlmsghdr *)(void *)(m->b + msg_at);
+
+	rta->rta_type = (unsigned short)type;
+	rta->rta_len = (unsigned short)RTA_LENGTH(n);
+	memcpy(RTA_DATA(rta), data, n);
+	m->len += RTA_ALIGN(rta->rta_len);
+	nh->nlmsg_len = (unsigned)(m->len - msg_at);
+}
+
+/**
+ * nl_route - Append one IPv4 route message.
+ * @dst: the destination's four bytes; @plen: its length (0: a default route, no destination attribute);
+ * @gw: the gateway's four bytes or NULL; @oif: the interface number; @table: its table; @type: RTN_*.
+ */
+static void nl_route(NlBuild *m, const unsigned char *dst, int plen, const unsigned char *gw, int oif,
+                     unsigned table, int type)
+{
+	size_t at = m->len;
+	struct nlmsghdr *nh = (struct nlmsghdr *)(void *)(m->b + at);
+	struct rtmsg *rtm;
+
+	memset(nh, 0, NLMSG_LENGTH(sizeof *rtm));
+	nh->nlmsg_type = RTM_NEWROUTE;
+	nh->nlmsg_flags = NLM_F_MULTI;
+	rtm = NLMSG_DATA(nh);
+	rtm->rtm_family = AF_INET;
+	rtm->rtm_dst_len = (unsigned char)plen;
+	rtm->rtm_table = (unsigned char)(table > 255 ? RT_TABLE_COMPAT : table);
+	rtm->rtm_type = (unsigned char)type;
+	m->len += NLMSG_LENGTH(sizeof *rtm);
+	nh->nlmsg_len = (unsigned)(m->len - at);
+	if (dst && plen)
+		nl_attr(m, at, RTA_DST, dst, 4);
+	if (gw)
+		nl_attr(m, at, RTA_GATEWAY, gw, 4);
+	if (oif)
+		nl_attr(m, at, RTA_OIF, &oif, sizeof oif);
+	nl_attr(m, at, RTA_TABLE, &table, sizeof table);
+}
+
+/** nl_done - Append the message that ends a dump. */
+static void nl_done(NlBuild *m)
+{
+	struct nlmsghdr *nh = (struct nlmsghdr *)(void *)(m->b + m->len);
+
+	memset(nh, 0, NLMSG_LENGTH(sizeof(int)));
+	nh->nlmsg_type = NLMSG_DONE;
+	nh->nlmsg_flags = NLM_F_MULTI;
+	nh->nlmsg_len = NLMSG_LENGTH(sizeof(int));
+	m->len += NLMSG_ALIGN(nh->nlmsg_len);
+}
+
+/** nl_has - Is the prefix @text among the routes of @l? */
+static int nl_has(const WpeNetList *l, const char *text)
+{
+	WpeNetPrefix p;
+	size_t i;
+
+	if (wpe_net_prefix_parse(&p, text) != 0)
+		return 0;
+	for (i = 0; i < l->n; i++)
+		if (l->v[i].family == p.family && l->v[i].plen == p.plen && memcmp(l->v[i].addr, p.addr, 4) == 0)
+			return 1;
+	return 0;
+}
+
+/** nl_read - Feed one built datagram to a fresh dump and take its routes into @out; returns feed's result. */
+static int nl_read(const NlBuild *m, WpeNetList *out)
+{
+	WpeNetDump *d = wpe_net_dump_new();
+	unsigned char *exact = malloc(m->len ? m->len : 1);
+	int done = 0, changed = 0, rc;
+
+	memcpy(exact, m->b, m->len);
+	rc = wpe_net_dump_feed(d, exact, (int)m->len, AF_INET, &done, &changed);
+	if (rc == 0)
+		rc = wpe_net_dump_take(d, out);
+	free(exact);
+	wpe_net_dump_free(d);
+	return rc;
+}
+
+/* @scenario SC-ai-hosted-net-unit-tables */
+static void test_the_dump_takes_every_table_but_the_local_one_and_no_default_route(void)
+{
+	static const unsigned char public_net[4] = { 198, 51, 100, 0 }, other_net[4] = { 203, 0, 113, 0 };
+	static const unsigned char gw[4] = { 192, 168, 1, 1 };
+	NlBuild m = { { 0 }, 0 };
+	WpeNetList got = { NULL, 0, 0 };
+
+	nl_route(&m, NULL, 0, gw, 2, NL_TABLE_MAIN, RTN_UNICAST);
+	nl_route(&m, public_net, 24, NULL, 2, NL_TABLE_MAIN, RTN_UNICAST);
+	nl_route(&m, other_net, 24, NULL, 5, NL_TABLE_VPN, RTN_UNICAST);
+	nl_route(&m, other_net, 25, NULL, 2, NL_TABLE_LOCAL, RTN_UNICAST);
+	nl_route(&m, other_net, 26, NULL, 2, NL_TABLE_MAIN, RTN_BLACKHOLE);
+	nl_done(&m);
+	chk("the dump is read", nl_read(&m, &got), 0);
+	chk_true("a route of the main table is taken", nl_has(&got, "198.51.100.0/24"));
+	chk_true("so is one of another table (a tunnel's own)", nl_has(&got, "203.0.113.0/24"));
+	chk_true("one of the local table is not", !nl_has(&got, "203.0.113.0/25"));
+	chk_true("nor a route that is no unicast one", !nl_has(&got, "203.0.113.0/26"));
+	chk("and the default route is not a network", (int)got.n, 2);
+	free(got.v);
+}
+
+/* @scenario SC-ai-hosted-net-unit-gateway */
+static void test_a_route_through_the_default_gateway_is_not_a_network_beside_the_machine(void)
+{
+	static const unsigned char gw[4] = { 192, 168, 1, 1 }, gw2[4] = { 192, 168, 1, 2 };
+	static const unsigned char a24[4] = { 198, 51, 100, 0 }, b24[4] = { 203, 0, 113, 0 };
+	static const unsigned char c24[4] = { 100, 100, 1, 0 }, d24[4] = { 8, 8, 8, 0 };
+	NlBuild m = { { 0 }, 0 };
+	WpeNetList got = { NULL, 0, 0 };
+
+	nl_route(&m, NULL, 0, gw, 2, NL_TABLE_MAIN, RTN_UNICAST);
+	nl_route(&m, a24, 24, gw, 2, NL_TABLE_MAIN, RTN_UNICAST);      /* same gateway, same interface */
+	nl_route(&m, b24, 24, gw, 3, NL_TABLE_MAIN, RTN_UNICAST);      /* same gateway, another interface */
+	nl_route(&m, c24, 24, gw2, 2, NL_TABLE_MAIN, RTN_UNICAST);     /* another gateway */
+	nl_route(&m, d24, 24, NULL, 2, NL_TABLE_MAIN, RTN_UNICAST);    /* on-link: no gateway */
+	nl_done(&m);
+	chk("the dump is read", nl_read(&m, &got), 0);
+	chk_true("a route through the default route's gateway and interface is left out", !nl_has(&got, "198.51.100.0/24"));
+	chk_true("through the same gateway on another interface it is a network", nl_has(&got, "203.0.113.0/24"));
+	chk_true("through another gateway it is a network", nl_has(&got, "100.100.1.0/24"));
+	chk_true("a connected network (no gateway) is a network", nl_has(&got, "8.8.8.0/24"));
+	free(got.v);
+}
+
+/* @scenario SC-ai-hosted-net-unit-short */
+static void test_a_message_shorter_than_its_header_is_an_error_and_never_read(void)
+{
+	WpeNetDump *d = wpe_net_dump_new();
+	unsigned char *exact;
+	struct nlmsghdr *nh;
+	int done = 0, changed = 0;
+
+	exact = calloc(1, NLMSG_HDRLEN + 2);       /* a route message with two bytes where its header goes */
+	nh = (struct nlmsghdr *)(void *)exact;
+	nh->nlmsg_type = RTM_NEWROUTE;
+	nh->nlmsg_len = NLMSG_HDRLEN + 2;
+	chk("a route message cut inside its header is an error",
+	    wpe_net_dump_feed(d, exact, NLMSG_HDRLEN + 2, AF_INET, &done, &changed), WPE_NET_DUMP_BAD);
+	free(exact);
+	wpe_net_dump_free(d);
+}
+
+/* @scenario SC-ai-hosted-net-unit-misaligned */
+static void test_a_last_message_cut_off_by_the_datagram_is_never_read_past_its_end(void)
+{
+	static const unsigned char net[4] = { 198, 51, 100, 0 };
+	NlBuild m = { { 0 }, 0 };
+	WpeNetDump *d = wpe_net_dump_new();
+	unsigned char *exact;
+	size_t first;
+	int done = 0, changed = 0;
+
+	nl_route(&m, net, 24, NULL, 2, NL_TABLE_MAIN, RTN_UNICAST);
+	first = m.len;
+	nl_route(&m, net, 25, NULL, 2, NL_TABLE_MAIN, RTN_UNICAST);
+	/* the second message ends three bytes short of its aligned size: the datagram ends where the
+	   message says, and the next header is looked for past it */
+	exact = malloc(m.len - 1);
+	memcpy(exact, m.b, m.len - 1);
+	((struct nlmsghdr *)(void *)(exact + first))->nlmsg_len = (unsigned)(m.len - 1 - first);
+	chk_true("a message that ends off the alignment is read as far as it goes and no further",
+	         wpe_net_dump_feed(d, exact, (int)(m.len - 1), AF_INET, &done, &changed) <= 0);
+	free(exact);
+	wpe_net_dump_free(d);
+}
+
+/* @scenario SC-ai-hosted-net-unit-lying */
+static void test_an_attribute_that_says_it_is_longer_than_its_message_is_not_followed(void)
+{
+	static const unsigned char net[4] = { 198, 51, 100, 0 };
+	NlBuild m = { { 0 }, 0 };
+	WpeNetDump *d = wpe_net_dump_new();
+	unsigned char *exact;
+	struct nlmsghdr *nh;
+	struct rtattr *rta;
+	int done = 0, changed = 0;
+
+	nl_route(&m, net, 24, NULL, 2, NL_TABLE_MAIN, RTN_UNICAST);
+	exact = malloc(m.len);
+	memcpy(exact, m.b, m.len);
+	nh = (struct nlmsghdr *)(void *)exact;
+	rta = (struct rtattr *)(void *)(exact + NLMSG_LENGTH(sizeof(struct rtmsg)));
+	rta->rta_len = 4000;
+	chk_true("an attribute longer than the message ends the attributes, not the buffer",
+	         wpe_net_dump_feed(d, exact, (int)nh->nlmsg_len, AF_INET, &done, &changed) <= 0);
+	free(exact);
+	wpe_net_dump_free(d);
+}
+
+/* @scenario SC-ai-hosted-net-unit-fuzz */
+static void test_no_bytes_make_the_dump_read_outside_the_datagram(void)
+{
+	static const unsigned char net[4] = { 198, 51, 100, 0 };
+	NlBuild m = { { 0 }, 0 };
+	unsigned long seed = 12345UL;
+	size_t n, i, copy;
+	unsigned char *exact;
+	int round, done, changed;
+	WpeNetDump *d;
+
+	nl_route(&m, net, 24, NULL, 2, NL_TABLE_MAIN, RTN_UNICAST);
+	nl_done(&m);
+	for (round = 0; round < 20000; round++) {
+		seed = seed * 6364136223846793005UL + 1442695040888963407UL;
+		n = (size_t)((seed >> 33) % (m.len + 8));
+		exact = malloc(n ? n : 1);
+		copy = n < m.len ? n : m.len;
+		memcpy(exact, m.b, copy);
+		for (i = copy; i < n; i++)
+			exact[i] = (unsigned char)(seed >> (i % 40));
+		for (i = 0; i < 3; i++) {   /* flip a few bytes */
+			seed = seed * 6364136223846793005UL + 1442695040888963407UL;
+			if (n)
+				exact[(seed >> 33) % n] = (unsigned char)(seed >> 20);
+		}
+		d = wpe_net_dump_new();
+		done = changed = 0;
+		(void)wpe_net_dump_feed(d, exact, (int)n, AF_INET, &done, &changed);
+		wpe_net_dump_free(d);
+		free(exact);
+	}
+	chk_true("20000 mangled datagrams were read inside their own bytes (the sanitizer says the rest)", 1);
+}
+
+/* @scenario SC-ai-hosted-net-unit-error */
+static void test_an_error_answer_is_an_error_and_never_an_empty_list(void)
+{
+	NlBuild m = { { 0 }, 0 };
+	WpeNetList got = { NULL, 0, 0 };
+	struct nlmsghdr *nh = (struct nlmsghdr *)(void *)m.b;
+
+	memset(nh, 0, NLMSG_LENGTH(sizeof(struct nlmsgerr)));
+	nh->nlmsg_type = NLMSG_ERROR;
+	nh->nlmsg_len = NLMSG_LENGTH(sizeof(struct nlmsgerr));
+	m.len = NLMSG_ALIGN(nh->nlmsg_len);
+	chk("the answer is an error", nl_read(&m, &got), WPE_NET_DUMP_BAD);
+	free(got.v);
+}
+
+/** NlScript - What a test's fake netlink gives, one datagram per attempt. */
+typedef struct {
+	const NlBuild *answer[4];     /* the datagram of each attempt */
+	int attempts;                 /* sends made */
+	int send_fails;               /* the send fails */
+	int cut;                      /* the datagram is longer than the buffer: recv fails */
+} NlScript;
+
+static int nl_fake_send(void *ctx, int family)
+{
+	NlScript *s = ctx;
+
+	(void)family;
+	s->attempts++;
+	return s->send_fails ? -1 : 0;
+}
+
+static long nl_fake_recv(void *ctx, void *buf, size_t n)
+{
+	NlScript *s = ctx;
+	const NlBuild *m = s->answer[s->attempts > 0 ? s->attempts - 1 : 0];
+
+	if (s->cut || !m || m->len > n)
+		return -1;
+	memcpy(buf, m->b, m->len);
+	return (long)m->len;
+}
+
+/** nl_family - Run the whole dump over a script; returns the result and sets errno as the read does. */
+static int nl_family(NlScript *s, WpeNetList *out)
+{
+	WpeNetDumpIo io;
+
+	io.send = nl_fake_send;
+	io.recv = nl_fake_recv;
+	io.ctx = s;
+	errno = 0;
+	return wpe_net_dump_family(out, AF_INET, &io);
+}
+
+/* @scenario SC-ai-hosted-net-unit-retry */
+static void test_a_dump_that_changed_is_read_again_three_times_and_then_is_an_error(void)
+{
+	static const unsigned char net[4] = { 198, 51, 100, 0 };
+	NlBuild good = { { 0 }, 0 }, changed = { { 0 }, 0 };
+	NlScript s;
+	WpeNetList got = { NULL, 0, 0 };
+
+	nl_route(&good, net, 24, NULL, 2, NL_TABLE_MAIN, RTN_UNICAST);
+	nl_done(&good);
+	nl_route(&changed, net, 24, NULL, 2, NL_TABLE_MAIN, RTN_UNICAST);
+	nl_done(&changed);
+	((struct nlmsghdr *)(void *)changed.b)->nlmsg_flags |= NLM_F_DUMP_INTR;
+
+	memset(&s, 0, sizeof s);
+	s.answer[0] = &changed;
+	s.answer[1] = &good;
+	chk("one changed answer and then a whole one is read", nl_family(&s, &got), 0);
+	chk("... after two asks", s.attempts, 2);
+	chk_true("... with the route in it", nl_has(&got, "198.51.100.0/24"));
+	free(got.v);
+	got.v = NULL;
+	got.n = got.cap = 0;
+
+	memset(&s, 0, sizeof s);
+	s.answer[0] = s.answer[1] = s.answer[2] = &changed;
+	chk("three changed answers are an error", nl_family(&s, &got), -1);
+	chk("... of kind 'the system would not say'", errno, EIO);
+	chk("... after three asks and no more", s.attempts, 3);
+	chk("... and no route was taken", (int)got.n, 0);
+
+	memset(&s, 0, sizeof s);
+	s.answer[0] = &good;
+	s.send_fails = 1;
+	chk("a request that cannot be sent is an error", nl_family(&s, &got), -1);
+	chk("... of the same kind", errno, EIO);
+
+	memset(&s, 0, sizeof s);
+	s.answer[0] = &good;
+	s.cut = 1;
+	chk("a datagram cut by the system is an error and never half a list", nl_family(&s, &got), -1);
+	chk("... of the same kind", errno, EIO);
+	free(got.v);
+}
+
+/* @scenario SC-ai-hosted-net-unit-unread */
+static void test_a_machine_that_cannot_be_read_gets_no_start_and_never_an_empty_table(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	struct rlimit old, low;
+	int spare, ok, err = 0;
+
+	a_view(&v, WPE_CONTAIN_NET_OPEN, 1);
+	v.net_facts = NULL;                      /* read this machine */
+	spare = dup(0);
+	chk_true("a descriptor to measure with", spare >= 0);
+	if (spare < 0)
+		goto out;
+	close(spare);
+	ok = getrlimit(RLIMIT_NOFILE, &old) == 0;
+	low = old;
+	low.rlim_cur = (rlim_t)spare;             /* no descriptor is free: the system cannot be asked */
+	if (ok)
+		ok = setrlimit(RLIMIT_NOFILE, &low) == 0;
+	chk_true("the descriptor limit is lowered", ok);
+	errno = 0;
+	a = ok ? wpe_contain_ns_argv(&v, prog) : NULL;
+	err = errno;
+	if (ok)
+		setrlimit(RLIMIT_NOFILE, &old);
+	chk_true("a machine that cannot say what its network is gets no vector", ok && a == NULL);
+	chk("... of kind 'the system would not say'", err, EIO);
+	wpe_contain_env_free(a);
+out:
+	wpe_contain_view_free(&v);
+}
+#endif
 
 /* @scenario SC-ai-contain-p4b-unit-argv */
 static void test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_route(void)
@@ -2615,11 +3355,11 @@ static void test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_r
 	chk("bwrap makes no network namespace of its own: pasta's is the one", count_of(a, "--unshare-net"), 0);
 	sh = at(a, "/bin/sh", 0);
 	script = sh + 2;
-	chk_true("the script blackholes the default route, so the one way out is the forwarded port",
-	         sh > 0 && a[script] && strstr(a[script], "route replace blackhole default") != NULL);
+	chk_true("the script refuses the default route, so the one way out is the forwarded port",
+	         sh > 0 && a[script] && strstr(a[script], "route replace prohibit default || exit 1;") != NULL);
 	chk_true("and the private, link-local, shared and loopback ranges too",
-	         a[script] && strstr(a[script], "blackhole 10.0.0.0/8") && strstr(a[script], "blackhole 169.254.0.0/16") &&
-	         strstr(a[script], "blackhole 100.64.0.0/10") && strstr(a[script], "blackhole 127.0.0.0/8"));
+	         a[script] && strstr(a[script], "prohibit 10.0.0.0/8") && strstr(a[script], "prohibit 169.254.0.0/16") &&
+	         strstr(a[script], "prohibit 100.64.0.0/10") && strstr(a[script], "prohibit 127.0.0.0/8"));
 	wpe_contain_env_free(a);
 	v.forward_port = 0;
 	a = wpe_contain_ns_argv(&v, prog);
@@ -2636,7 +3376,7 @@ static void test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_r
 	a = wpe_contain_ns_argv(&v, prog);
 	chk_true("the open network forwards nothing whatever port it is handed",
 	         a && count_of(a, "43211") == 0 && at_pair(a, "-T", "none") > 0 &&
-	         strstr(a[at(a, "/bin/sh", 0) + 2], "route replace blackhole default") == NULL);
+	         strstr(a[at(a, "/bin/sh", 0) + 2], "route replace prohibit default") == NULL);
 	wpe_contain_env_free(a);
 	wpe_contain_view_free(&v);
 }
@@ -6663,6 +7403,26 @@ int main(int argc, char **argv)
 	test_the_hash_record_judges_a_file_by_what_is_in_it();
 	test_the_open_network_runs_bwrap_inside_pasta_with_the_blackholes();
 	test_the_endpoint_forwards_the_one_port_and_blackholes_every_other_route();
+	test_the_route_table_holds_the_addresses_networks_and_routes_of_the_machine();
+	test_the_route_table_lists_both_families_when_the_network_has_ipv6();
+	test_a_table_that_does_not_fit_is_no_start_and_never_a_shorter_table();
+	test_a_network_inside_the_sandboxs_own_link_range_is_no_start();
+	test_a_prefix_a_wider_one_refuses_takes_no_slot_and_no_line();
+	test_the_default_route_halves_floor_is_eight_bits_for_ipv4_and_sixteen_for_ipv6();
+	test_a_network_with_no_route_of_its_own_is_still_refused();
+	test_a_name_server_the_table_refuses_is_a_blocked_lookup();
+#if WPE_HAS_NETLINK_ROUTES
+	test_the_machine_is_read_whole_or_not_at_all();
+	test_the_dump_takes_every_table_but_the_local_one_and_no_default_route();
+	test_a_route_through_the_default_gateway_is_not_a_network_beside_the_machine();
+	test_a_message_shorter_than_its_header_is_an_error_and_never_read();
+	test_a_last_message_cut_off_by_the_datagram_is_never_read_past_its_end();
+	test_an_attribute_that_says_it_is_longer_than_its_message_is_not_followed();
+	test_no_bytes_make_the_dump_read_outside_the_datagram();
+	test_an_error_answer_is_an_error_and_never_an_empty_list();
+	test_a_dump_that_changed_is_read_again_three_times_and_then_is_an_error();
+	test_a_machine_that_cannot_be_read_gets_no_start_and_never_an_empty_table();
+#endif
 	test_both_runtime_folders_are_masked_with_or_without_the_environment();
 	test_an_engines_files_are_the_hosts_own_read_only_with_its_places_writable();
 	test_a_hosted_commands_home_is_emptied_before_its_places_and_its_names_are_bound();

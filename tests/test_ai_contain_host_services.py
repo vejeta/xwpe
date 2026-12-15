@@ -146,4 +146,4 @@ def test_the_open_network_has_its_own_address_and_blackholes_the_private_ranges(
     assert OWN_ADDRESS in addrs, addrs
     for rng in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
                 "100.64.0.0/10"):
-        assert "blackhole %s" % rng in routes, "%s is not blackholed:\n%s" % (rng, routes)
+        assert "prohibit %s" % rng in routes, "%s is not refused:\n%s" % (rng, routes)
