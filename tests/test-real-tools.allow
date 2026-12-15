@@ -23,6 +23,7 @@ tests/test_ai_contain_words.py T1 1 the sandbox helper under test, started by ha
 tests/test_ai_fix_build_quoting.py T1 1 sh -c with PATH "fakebin:/usr/bin:/bin"; no engine in /usr/bin here, other machines may differ (a later pass moves it onto run_tool)
 tests/test_ai_plan_live.py T1 1 runs the program the live row's own build made
 tests/test_debugger_command_length.py T1 1 runs a program the row compiled
+tests/test_git_standin.py T1 3 the stand-in git script under test, started with the row's environment while a fifo holds it (run_tool waits for the end of the tool, and the row is proving that the script waits), once under a /bin/sh parent to prove who the held git descends from, and a `cat` waiting on its pipe as the unrelated process; no engine and no tool of the farm
 tests/test_gui_owner.py T1 8 the owner's own canaries start stand-ins of their own
 tests/test_gui_owner.py T4 1 canary path /nonexistent/agent, a file that does not exist
 tests/test_harness_tmp.py T1 5 the rows' own python (no editor, no tool of the farm): as the process that makes a root and is killed, kept alive or forked, as the one-line probe that asks whether a lock is held by another process, and as the pytest or script session of its own that makes an Owner, is killed or ended, and is met by the next session (it launches only `/bin/sh -c true`, through the owner)

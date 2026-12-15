@@ -87,7 +87,7 @@ class Standin:
 
 
 def _starts(trace):
-    return [l.split("=", 1)[1].strip() for l in _trace_text(trace).splitlines() if l.startswith(PID)]
+    return [l.split("=", 1)[1].split()[0] for l in _trace_text(trace).splitlines() if l.startswith(PID)]
 
 
 def _env(tmp_path, standin, command, more=None, late=False):

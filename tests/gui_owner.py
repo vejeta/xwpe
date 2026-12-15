@@ -722,6 +722,144 @@ LOOK_BEFORE_BOX = BoxFamily("look before", "look-before")
 LOOK_AFTER_BOX = BoxFamily("look after", "look-after")
 LOOK_REPLAY_BOX = BoxFamily("look replay", "look-replay")
 WRITE_FACTS_BOX = BoxFamily("write facts", "write-facts-wait")
+REVERT_BOX = BoxFamily("changeset revert", "revert-wait")
+STAGE_BOX = BoxFamily("changeset stage", "stage-wait")
+APPLY_BOX = BoxFamily("changeset apply", "apply-wait")
+APPLY_REPLAY_BOX = BoxFamily("apply replay", "apply-replay-wait")
+LOOK_LEAVING_BOX = BoxFamily("look leaving", "look-leaving")
+
+# The two families a start can have without a box of its own: a waited run
+# outside every level ("kept-wait") and a run nobody waits for, the assistant's
+# own tool command ("unscoped").  The editor names them in the start line
+# (we_ai_wait.c, wpe_ai_wait_start_family); the static check reads them there.
+OUTSIDE_FAMILY = "kept-wait"
+UNSCOPED_FAMILY = "unscoped"
+
+
+# ---------------------------------------------------------------------------
+# Where the editor is: the lines of a start
+#
+# Before each command the assistant starts, the editor writes
+# `agent tool start n=<serial> family=<hold word>` at the last point before
+# the fork, and `agent tool pid=<pid> n=<serial>` when it ran.  A row that
+# needs "the round's first git" or "a start after Esc" reads these through
+# the functions below and never counts the lines itself: the pairing is by
+# the serial, so a look that starts its own git inside another start is
+# paired right.  The literals of the two lines live here and in
+# tests/git_standin.py only (rule WG of tests/check_test_waits.py).
+
+START_FAMILY_LINE = "agent tool start n="
+START_PID_LINE = "agent tool pid="
+_START_LINE = re.compile(r"agent tool start n=(\d+) family=(\S+)$")
+_PID_LINE = re.compile(r"agent tool pid=(\d+) n=(\d+)$")
+
+ToolStart = collections.namedtuple("ToolStart", ("serial", "family", "pid", "at", "pid_at"))
+ToolStart.__doc__ = """One command the assistant started: its serial, the family the editor said it
+belongs to, the pid of its leader (None when the start did not run), the index of its start line in the
+trace and the index of its pid line (None when it did not run)."""
+
+
+def start_line(serial, family):
+    """The line the editor writes before start @serial of @family (a hold word): for a row that writes a
+    trace of its own to feed the readers below."""
+    return "%s%d family=%s" % (START_FAMILY_LINE, serial, family)
+
+
+def pid_line(pid, serial):
+    """The line the editor writes when start @serial ran as @pid."""
+    return "%s%d n=%d" % (START_PID_LINE, pid, serial)
+
+
+class StartLinesUnpaired(OwnerFailure):
+    """A pid line with no start line of its serial, or two lines of one serial:
+    the editor's trace does not pair, so no row may say which start is which."""
+
+
+def _pair_start_lines(lines):
+    """The ToolStart of every start line of @lines (the trace's lines) in trace
+    order; raises StartLinesUnpaired for a pid line no start line owns and for
+    a serial said twice."""
+    starts = {}
+    for at, line in enumerate(lines):
+        found = _START_LINE.search(line)
+        if found is None:
+            continue
+        serial = int(found.group(1))
+        if serial in starts:
+            raise StartLinesUnpaired("start n=%d is said twice (lines %d and %d)"
+                                     % (serial, starts[serial][2] + 1, at + 1))
+        starts[serial] = [serial, found.group(2), at, None, None]
+    for at, line in enumerate(lines):
+        found = _PID_LINE.search(line)
+        if found is None:
+            continue
+        serial = int(found.group(2))
+        if serial not in starts:
+            raise StartLinesUnpaired("line %d (%s) has no start line n=%d before it"
+                                     % (at + 1, line, serial))
+        if starts[serial][2] > at:
+            raise StartLinesUnpaired("line %d (%s) comes before its start line (line %d)"
+                                     % (at + 1, line, starts[serial][2] + 1))
+        if starts[serial][3] is not None:
+            raise StartLinesUnpaired("start n=%d has two pid lines (lines %d and %d)"
+                                     % (serial, starts[serial][4] + 1, at + 1))
+        starts[serial][3] = int(found.group(1))
+        starts[serial][4] = at
+    return [ToolStart(serial, family, pid, at, pid_at)
+            for serial, family, at, pid, pid_at in sorted(starts.values(), key=lambda s: s[2])]
+
+
+def tool_starts(path):
+    """The commands the editor's trace at @path says it started, in trace order.
+
+    A start with no pid line did not run (the fork failed or a refusal came
+    first).  Raises StartLinesUnpaired when the lines do not pair."""
+    return _pair_start_lines(_trace_lines(path))
+
+
+def family_starts(path, family):
+    """The pids of the starts of @family (a BoxFamily, or OUTSIDE_FAMILY and
+    UNSCOPED_FAMILY as words) that ran, in order."""
+    hold = getattr(family, "hold", family)
+    return [s.pid for s in tool_starts(path) if s.family == hold and s.pid is not None]
+
+
+def starts_after(path, pid):
+    """The starts that came after the start whose leader is @pid: what was
+    started after the one a row held or stopped.  Raises ValueError when no
+    start has that pid."""
+    starts = tool_starts(path)
+    for i, start in enumerate(starts):
+        if start.pid == pid:
+            return starts[i + 1:]
+    raise ValueError("no start with pid %d in %s" % (pid, path))
+
+
+def first_start_after(path, needle):
+    """The first start whose start line comes after the first trace line that
+    holds @needle, or None while there is none."""
+    lines = _trace_lines(path)
+    seen = next((i for i, line in enumerate(lines) if needle in line), None)
+    if seen is None:
+        return None
+    return next((s for s in _pair_start_lines(lines) if s.at > seen), None)
+
+
+def family_started(path, family, tmo, nth=1):
+    """Wait until the @nth command of @family has started (its pid line is in
+    the trace) and return its leader's pid.
+
+    The wait is the owner's: stretched by the scale, reading the editor's
+    terminal meanwhile, and it fails at the deadline with the tail of the
+    trace.  It is the event a row holds or acts at; no row counts starts."""
+    hold = getattr(family, "hold", family)
+
+    def started():
+        pids = family_starts(path, family)
+        return pids[nth - 1] if len(pids) >= nth else 0
+
+    return wait_for(started, "start %d of the %s family" % (nth, hold), tmo,
+                    state_fn=lambda: "\n".join(_trace_lines(path)[-20:]))
 
 
 def box_open_line(family):

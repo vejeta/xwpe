@@ -10300,6 +10300,8 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
   run->ended = ended;
   run->data = data;
  }
+ if (spec->about_to_start)
+  spec->about_to_start(spec->about_to_start_ud);     /* after the looks above, which may have started commands of their own */
  rc = wpe_child_start(spec, c, run ? contain_on_ended : ended, run ? (void *)run : data);
  err = errno;
  if (run && rc == 0) {

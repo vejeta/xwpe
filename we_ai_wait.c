@@ -26,6 +26,7 @@
 #define AI_WAIT_KEYS_HELD      " Esc is held until this is done "   /* the key row while a level holds Esc off */
 #define AI_WAIT_OUTSIDE_TRACE  "kept wait outside a scope"
 #define AI_WAIT_NO_BOX_WORDS   "waiting"
+#define AI_WAIT_UNSCOPED_FAMILY "unscoped"   /* the family of a start nobody waits for and no level owns: the assistant's own command */
 
 /** The words of a wait that belongs to no level: it speaks nowhere, they only name it for the loop and the trace. */
 static const WpeAiWaitWords ai_wait_outside_words = {
@@ -178,6 +179,14 @@ int wpe_ai_wait_start_refused(void)
  if (!wpe_ai_wait_scope_over()) return 0;
  wpe_ai_trace("kept wait start refused");
  return 1;
+}
+
+const char *wpe_ai_wait_start_family(int waited)
+{
+ WpeAiWaitScope *s = ai_level_matching();
+
+ if (s) return s->words->hold;
+ return waited ? ai_wait_outside_words.hold : AI_WAIT_UNSCOPED_FAMILY;
 }
 
 int wpe_ai_wait_depth(void)

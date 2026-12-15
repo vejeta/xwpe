@@ -365,6 +365,7 @@ struct wpe_ai_capture {
  size_t dropped;           /* tail mode: bytes pushed out of the ring           */
  int    typed_refusal;     /* a start the sandbox would not hold or begin ends with WPE_FACE_EXIT_REFUSED (the git runs) */
  int    waited;            /* the caller waits for it in the one wait: a limit finishes it at once */
+ int    start_serial;      /* the number its start was given in the trace (ai_capture_announce_start) */
  int    deadline_owed;     /* the limit passed while the shell's end was known but not yet reported */
  wpe_ai_captured_fn done;  /* the continuation                                  */
  void  *ud;
@@ -1018,6 +1019,26 @@ static const char *ai_capture_what(const WpeContainProfile *profile)
  return AI_CAPTURE_WHAT;
 }
 
+/** The starts the editor has announced, the serial of the next trace line pair. */
+static int ai_start_serial;
+
+/**
+ * ai_capture_announce_start - Say in the trace which family the start about to be made belongs to.
+ * @ud: the run.
+ *
+ * What a test reads to know where the editor is: `agent tool start n=<serial> family=<word>`, written at the
+ * last point before the fork (the containment layer calls it after every look the start asked for, which
+ * may have started commands of its own), so the line is the last start line when this command starts and
+ * its pid line follows it.  Free when no trace is on.
+ */
+static void ai_capture_announce_start(void *ud)
+{
+ struct wpe_ai_capture *c = ud;
+
+ c->start_serial = ++ai_start_serial;
+ wpe_ai_trace("agent tool start n=%d family=%s", c->start_serial, wpe_ai_wait_start_family(c->waited));
+}
+
 /**
  * ai_capture_spawn - Start the command in a session of its own.
  * @c: the run; @cmd: the command line, handed to `/bin/sh -c` as written;
@@ -1051,6 +1072,8 @@ static int ai_capture_spawn(struct wpe_ai_capture *c, const char *cmd,
  spec.side_pty_slave = WPE_CHILD_NO_FD;
  spec.tty_fd = WPE_CHILD_NO_FD;
  spec.what = ai_capture_what(profile);
+ spec.about_to_start = ai_capture_announce_start;
+ spec.about_to_start_ud = c;
  wpe_ai_contain_places_register();   /* the sandbox shows what the user granted, and never the state folder */
  if (wpe_contain_start(profile, &spec, &c->child, ai_capture_on_ended, c) != 0) {
   ai_last_start_errno = errno;       /* the frees that follow a failed start may not keep it */
@@ -1058,7 +1081,7 @@ static int ai_capture_spawn(struct wpe_ai_capture *c, const char *cmd,
  }
  c->leader = c->child.pid;
  c->out_open = 1;
- wpe_ai_trace("agent tool pid=%d", c->leader);
+ wpe_ai_trace("agent tool pid=%d n=%d", c->leader, c->start_serial);
  return 0;
 }
 

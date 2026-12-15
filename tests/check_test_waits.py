@@ -65,6 +65,17 @@ row reads the editor's trace (tests/hold_rows.py check_repeat_pace) or the limit
 it handed the editor (gui_owner.product_option_seconds).  A ceiling is not a
 site.  Sites that are left are counted in the allow file.
 
+Rule WG: no file but tests/gui_owner.py and tests/git_standin.py names the lines
+the editor writes before each command the assistant starts (`agent tool start
+n=<serial> family=<word>`, `agent tool pid=<pid> n=<serial>`): a string that holds
+one (a literal, a regular expression), an import of a name bound to one, or a read
+of the owner's name for one off its module.  A row that needs "the round's first
+git" or "a start after Esc" asks the owner (tool_starts, family_started,
+starts_after) and holds a family with the stand-in; it never counts the lines.
+Swept: the sites left are counted in the allow file and the count may only fall.
+The self-test fails when the product (we_ai.c) no longer writes the two formats or
+the owner's words for the families that have no box are not the product's.
+
 Rule WP: the C side has one reader of the scale in the product and one in
 the tests.  we_dap_sync.c stretches a wait for an adapter's answer and
 tests/test_watchdog.h every bound a C test arms; each is its owner's.  The
@@ -194,10 +205,12 @@ RULE_AMBIGUOUS = "WH"
 AMBIGUOUS_NOTES = {}
 # Not a rule of a row: a name of WL_KEEPS that no longer holds a loop.
 RULE_LOOP_KEEP = "WLK"
+# Where the editor is is said by its start lines, read by one owner (see rule WG).
+RULE_START_LINE = "WG"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
          RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS,
          RULE_WAIT_TURN, RULE_WAIT_VALUE, RULE_WAIT_NEEDLE, RULE_LOOP_WAIT,
-         RULE_AMBIGUOUS, RULE_LOOP_KEEP, RULE_DERIVED)
+         RULE_AMBIGUOUS, RULE_LOOP_KEEP, RULE_DERIVED, RULE_START_LINE)
 # The owner waits that return a false value when their time runs out, instead
 # of raising (rule WU).  The self-test fails unless this tuple is what the two
 # owners' source does.
@@ -3012,6 +3025,9 @@ def _owner_family_problems_of(text, families):
         if (trace, hold) not in known:
             problems.append("gui_owner.py BoxFamily(%r, %r) is no family of %s"
                             % (trace, hold, FAMILY_SOURCE))
+    for trace, hold in sorted(known - set(named)):
+        problems.append("the family (%r, %r) of %s is no BoxFamily of gui_owner.py"
+                        % (trace, hold, FAMILY_SOURCE))
     return problems
 
 
@@ -3042,6 +3058,17 @@ def _owner_family_canaries_ok():
         if named != red:
             sys.stderr.write("check_test_waits: owner family canary %r %s\n"
                              % (text.strip(), "not named" if red else "named"))
+            ok = False
+    # A family of the product that the owner has no BoxFamily for is named (a
+    # row could not hold it); the owner that has both is not.
+    two = families + [("revert", "changeset revert", "revert-wait")]
+    for text, red in ((OWNER_FAMILY_CANARIES[-1][0], True),
+                      (OWNER_FAMILY_CANARIES[-1][0]
+                       + 'Y = BoxFamily("changeset revert", "revert-wait")\n', False)):
+        named = bool(_owner_family_problems_of(text, two))
+        if named != red:
+            sys.stderr.write("check_test_waits: owner missing-family canary %s\n"
+                             % ("not named" if red else "named"))
             ok = False
     return ok
 
@@ -4383,6 +4410,204 @@ def c_offences(root):
     return found
 
 
+# ---- Rule WG: one owner says where the editor is ------------------------
+#
+# The editor writes `agent tool start n=<serial> family=<hold word>` before
+# each command the assistant starts and `agent tool pid=<pid> n=<serial>` when it
+# ran.  A row that needs "the round's first git", "a start after Esc" or a hold
+# reads them through tests/gui_owner.py (tool_starts, family_started, ...) and
+# holds them through tests/git_standin.py; it never counts the lines or writes
+# the words.  A file of the tree that is not one of those two names either line
+# (a literal, a regular expression holding one, a name bound to one that another
+# file imports or reads off the owner) is a site.  It is swept: the sites left
+# are counted in the allow file and the count may only fall.
+# What WG cannot see: a line's words built from pieces ("agent tool " + "pid="),
+# and a name bound to a literal in one file that another file only happens to
+# use for something else (the name is flagged wherever it is imported or read
+# off the owner, so such a file is named and answers by renaming).
+START_LINE_OWNERS = (os.path.join("tests", "gui_owner.py"),
+                     os.path.join("tests", "git_standin.py"))
+START_LINE_LITERALS = ("agent tool pid=", "agent tool start")
+# The names the owner binds to the lines (rows must not read them off it).
+START_LINE_OWNER_NAMES = ("START_FAMILY_LINE", "START_PID_LINE")
+START_LINE_PRODUCT = "we_ai.c"
+OUTSIDE_FAMILY_SOURCE = "we_ai_wait.c"
+
+
+def _holds_start_literal(text):
+    """True when the string @text holds one of the start lines' words."""
+    return any(lit in text for lit in START_LINE_LITERALS)
+
+
+def _start_literal_names(files):
+    """The names a module of the tree binds to a string that holds a start
+    line's words, plus the owner's own names for them."""
+    names = set(START_LINE_OWNER_NAMES)
+    for facts in files.values():
+        for node in facts.tree.body:
+            if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)
+                    and _holds_start_literal(node.value.value)):
+                names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    return names
+
+
+def start_line_sites(files):
+    """{file: [line, ...]} of the sites of rule WG in the parsed @files
+    ({rel: _Facts}): a string that holds a start line's words outside a
+    docstring, an import of a name bound to one, and a read of an owner's name
+    for one off its module."""
+    names = _start_literal_names(files)
+    found = {}
+    for rel, facts in sorted(files.items()):
+        if rel in START_LINE_OWNERS:
+            continue
+        docs = _docstring_nodes(facts.tree)
+        lines = []
+        for node in ast.walk(facts.tree):
+            if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                    and id(node) not in docs and _holds_start_literal(node.value)):
+                lines.append(node.lineno)
+            elif isinstance(node, ast.ImportFrom):
+                lines.extend(node.lineno for alias in node.names if alias.name in names)
+            elif isinstance(node, ast.Attribute) and node.attr in names:
+                lines.append(node.lineno)
+        if lines:
+            found[rel] = sorted(set(lines))
+    return found
+
+
+def _owner_constant(root, rel, name):
+    """The string constant @name is bound to in the Python file @rel at @root, or None."""
+    for node in ast.parse(_read_text(root, rel)).body:
+        if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)):
+            return node.value.value
+    return None
+
+
+def _start_line_writer(root, start):
+    """The top-level C file of @root whose code (comments dropped) writes the
+    start line @start, or None."""
+    for name in sorted(os.listdir(root)):
+        if name.endswith(".c") and '"%s' % start in C_COMMENT.sub(_blank, _read_text(root, name)):
+            return name
+    return None
+
+
+def _function_body(text, name):
+    """The text between the braces of the C function @name defined in @text, or None."""
+    head = re.search(r"^[^\n;]*\b%s\s*\([^;{]*\)\s*\{" % re.escape(name), text, re.M)
+    if head is None:
+        return None
+    depth, at = 0, head.end() - 1
+    for i in range(at, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[at:i + 1]
+    return None
+
+
+def start_line_placement_problems(source, start):
+    """What is wrong with where the C @source writes the family line @start:
+    it must be written only inside the function assigned to
+    `spec.about_to_start`, which the containment layer calls at the last point
+    before the fork.  A line written after the start returns lands after the
+    fork and the stand-in may read an older one (rule WG)."""
+    text = C_COMMENT.sub(_blank, source)
+    hook = re.search(r"\babout_to_start\s*=\s*(\w+)\s*;", text)
+    if hook is None:
+        return ["no function is assigned to about_to_start"]
+    body = _function_body(text, hook.group(1))
+    if body is None:
+        return ["%s, assigned to about_to_start, is not defined here" % hook.group(1)]
+    if '"%s' % start not in body or text.count('"%s' % start) != body.count('"%s' % start):
+        return ["the `%s` line is written outside %s, the function assigned to about_to_start"
+                % (start, hook.group(1))]
+    return []
+
+
+# Rule WG, where the family line is written: inside the hook, not after the start.
+START_PLACEMENT_CANARIES = (
+    ('static void announce(void *ud)\n{\n trace("agent tool start n=%d", 1);\n}\n'
+     'static int spawn(void)\n{\n spec.about_to_start = announce;\n start(&spec);\n return 0;\n}\n', False),
+    ('static void announce(void *ud)\n{\n (void)ud;\n}\n'
+     'static int spawn(void)\n{\n spec.about_to_start = announce;\n start(&spec);\n'
+     ' trace("agent tool start n=%d", 1);\n return 0;\n}\n', True),
+    ('static int spawn(void)\n{\n start(&spec);\n trace("agent tool start n=%d", 1);\n return 0;\n}\n', True),
+)
+
+
+def _start_placement_canaries_ok():
+    """True when START_PLACEMENT_CANARIES are named or not as listed."""
+    ok = True
+    for text, red in START_PLACEMENT_CANARIES:
+        named = bool(start_line_placement_problems(text, "agent tool start n="))
+        if named != red:
+            sys.stderr.write("check_test_waits: start placement canary %r %s\n"
+                             % (text[:40], "not named" if red else "named"))
+            ok = False
+    return ok
+
+
+def _start_line_problems(root):
+    """What is wrong with the two ends of the start lines at @root: the
+    product no longer writes a format the owner reads (a scanner gone blind),
+    or the owner's words are not the product's."""
+    problems = []
+    formats = [f for f in product_trace_formats(root)]
+    owner = os.path.join("tests", "gui_owner.py")
+    start = _owner_constant(root, owner, "START_FAMILY_LINE")
+    pid = _owner_constant(root, owner, "START_PID_LINE")
+    where = "the top-level *.c of the product"
+    if not start or not any(f.startswith(start) and "family=" in f for f in formats):
+        problems.append("%s write no `%s<n> family=<word>` line" % (where, start))
+    if not pid or not any(f.startswith(pid) and " n=" in f for f in formats):
+        problems.append("%s write no `%s<pid> n=<n>` line" % (where, pid))
+    writer = _start_line_writer(root, start) if start else None
+    if writer:
+        problems.extend("%s: %s" % (writer, p) for p in
+                        start_line_placement_problems(_read_text(root, writer), start))
+    wait = _read_text(root, OUTSIDE_FAMILY_SOURCE)
+    for name, found in (("OUTSIDE_FAMILY", re.search(r'ai_wait_outside_words\s*=\s*\{[^}]*"([^"]*)"\s*\}', wait)),
+                        ("UNSCOPED_FAMILY", re.search(r'#define\s+AI_WAIT_UNSCOPED_FAMILY\s+"([^"]*)"', wait))):
+        word = _owner_constant(root, owner, name)
+        if not found or not word or found.group(1) != word:
+            problems.append("gui_owner.%s is %r, %s says %r" % (
+                name, word, OUTSIDE_FAMILY_SOURCE, found.group(1) if found else None))
+    return problems
+
+
+def _start_line_product_ok():
+    """True when the product writes the start lines the owner reads."""
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    problems = _start_line_problems(root)
+    for text in problems:
+        sys.stderr.write("check_test_waits: rule %s: %s\n" % (RULE_START_LINE, text))
+    return not problems
+
+
+# Rule WG: the first group is named; the clean one is not.  A name another
+# file imports, and the owner's name read off its module, are named too.
+START_LINE_CANARIES = {
+    "wg_literal.py": ('def f(lines):\n'
+                      '    return [l for l in lines if l.startswith("agent tool pid=")]\n',
+                      RULE_START_LINE),
+    "wg_regex.py": ('import re\n'
+                    'PAT = re.compile(r"agent tool pid=(\\d+)")\n', RULE_START_LINE),
+    "wg_start.py": ('def f(text):\n'
+                    '    return text.count("agent tool start n=")\n', RULE_START_LINE),
+    "wg_bound.py": ('LINE = "agent tool pid="\n', RULE_START_LINE),
+    "wg_import.py": ('from wg_bound import LINE\n', RULE_START_LINE),
+    "wg_attr.py": ('import gui_owner\n'
+                   'X = gui_owner.START_PID_LINE\n', RULE_START_LINE),
+    "nown_wg_owner_calls.py": ('"""The lines `agent tool pid=` are read through the owner."""\n'
+                               'import gui_owner\n'
+                               'def f(trace):\n'
+                               '    return gui_owner.family_started(trace, gui_owner.ROUND_BOX, 5)\n', None),
+}
+
+
 def scan(root):
     """{(file, rule): [line, ...]} of the offences in the tree at @root."""
     found = {}
@@ -4413,6 +4638,8 @@ def scan(root):
     for rel in sorted(WL_KEEPS):
         if rel not in sources:
             found[(rel, RULE_LOOP_KEEP)] = [1]
+    for rel, lines in start_line_sites(files).items():
+        found[(rel, RULE_START_LINE)] = lines
     found.update(c_offences(root))
     return found
 
@@ -4434,7 +4661,7 @@ def report(found):
 # in the allow file and the count may only fall.
 SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM,
                RULE_WAIT_READS, RULE_BOX_KEYS, RULE_WAIT_TURN, RULE_WAIT_VALUE,
-               RULE_LOOP_WAIT, RULE_DERIVED)
+               RULE_LOOP_WAIT, RULE_DERIVED, RULE_START_LINE)
 
 
 def read_allow(root):
@@ -4503,6 +4730,8 @@ def _canaries():
                     for name, (text, _lines) in HELPER_CANARIES.items()})
     planted.update({os.path.join("tests", name): canary
                     for name, canary in WAIT_LOOP_CANARIES.items()})
+    planted.update({os.path.join("tests", name): canary
+                    for name, canary in START_LINE_CANARIES.items()})
     return planted
 
 
@@ -4607,6 +4836,8 @@ def selftest():
     ok = _read_primitives_ok() and ok
     ok = _returning_waits_ok() and ok
     ok = _needle_vocabulary_ok() and ok
+    ok = _start_line_product_ok() and ok
+    ok = _start_placement_canaries_ok() and ok
     ok = _owner_family_canaries_ok() and ok
     ok = _loop_tables_ok() and ok
     ok = _keeps_ok() and ok

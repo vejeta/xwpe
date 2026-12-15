@@ -2748,6 +2748,7 @@ EXTRA_DIST = \
   tests/eval/run.py \
   tests/eval/score.py \
   tests/eval/selfcheck.py \
+  tests/git_standin.py \
   tests/gui_owner.py \
   tests/harness/ai-agent-tools-and-policy/manifest.json \
   tests/harness/ai-capture-wait/manifest.json \
@@ -3075,6 +3076,7 @@ EXTRA_DIST = \
   tests/test_find_stray_bytes.py \
   tests/test_first_run.py \
   tests/test_gdbmi_probe.py \
+  tests/test_git_standin.py \
   tests/test_gui_owner_log.py \
   tests/test_display_state.py \
   tests/test_gui_owner.py \

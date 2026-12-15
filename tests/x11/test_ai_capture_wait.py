@@ -101,7 +101,7 @@ class Rig:
         return [line for line in text.splitlines() if needle in line]
 
     def starts(self):
-        return [line.split("=", 1)[1].strip() for line in self.ai().splitlines() if line.startswith(PID)]
+        return [line.split("=", 1)[1].split()[0] for line in self.ai().splitlines() if line.startswith(PID)]
 
     def round_starts(self):
         """The gits the editor started after the run ended (its "agent end" line): the review round's.  The
@@ -111,7 +111,7 @@ class Rig:
         ends = [i for i, line in enumerate(lines) if line.startswith(RUN_END)]
         if not ends:
             return []
-        return [line.split("=", 1)[1].strip() for line in lines[ends[0]:] if line.startswith(PID)]
+        return [line.split("=", 1)[1].split()[0] for line in lines[ends[0]:] if line.startswith(PID)]
 
     def dialog_after_review_question(self):
         """True once the editor placed a dialog after the review's question settled: the commit message's."""

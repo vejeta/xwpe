@@ -936,6 +936,59 @@ static void test_one_writable_view_runs_at_a_time(void)
 	read_all(&second, out, sizeof out);
 }
 
+/** The start the announcement was made for: what it saw of the child, and that it was called at all. */
+typedef struct {
+	Run *run;
+	int called;
+	int child_existed;
+	int marker_made;
+	const char *marker;
+} Announced;
+
+/** announce_by_marker - The start's announcement: note whether the child exists yet and make the marker file. */
+static void announce_by_marker(void *ud)
+{
+	Announced *a = ud;
+	int fd = open(a->marker, O_WRONLY | O_CREAT, 0600);
+
+	a->called++;
+	a->child_existed = a->run->c.pid > 0;
+	a->marker_made = fd >= 0;
+	if (fd >= 0)
+		close(fd);
+}
+
+/* @scenario SC-ai-capture-wait-start-lines-before-fork */
+static void test_a_start_is_announced_before_the_child_exists(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], marker[PATH_MAX], out[OUT_MAX];
+	Run r;
+	Announced a;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(marker, sizeof marker, "%s/announced.marker", ws);
+	unlink(marker);
+	memset(&r, 0, sizeof r);
+	memset(&a, 0, sizeof a);
+	a.run = &r;
+	a.marker = marker;
+	spec_sh(&spec, argv, "if test -e announced.marker; then echo ANNOUNCED; else echo SILENT; fi", ws);
+	spec.about_to_start = announce_by_marker;
+	spec.about_to_start_ud = &a;
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	chk("the start is made", rc, 0);
+	chk("the announcement was made once", a.called, 1);
+	chk("with no child yet (a line written after the fork may lose the race to the child)", a.child_existed, 0);
+	wait_for_end(&r, "the announced test child's end");
+	read_all(&r, out, sizeof out);
+	chk_true("what it made is there when the child looks", strstr(out, "ANNOUNCED") != NULL);
+	unlink(marker);
+}
+
 /* @scenario SC-ai-contain-10 */
 static void test_a_start_that_names_no_profile_is_refused_before_the_fork(void)
 {
@@ -7442,6 +7495,7 @@ int main(int argc, char **argv)
 	test_git_is_told_no_hook_and_where_its_repository_is();
 	test_a_command_in_a_sandbox_ends_as_it_did_without_one();
 	test_one_writable_view_runs_at_a_time();
+	test_a_start_is_announced_before_the_child_exists();
 	test_the_watchs_own_git_run_starts_inside_the_look_and_the_look_runs_once();
 	test_the_commit_form_is_never_covered_by_the_watchs_token();
 	test_a_start_that_is_no_question_of_the_open_look_is_refused();

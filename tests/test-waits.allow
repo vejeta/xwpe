@@ -52,6 +52,13 @@
 #       loops whose ends come through gui_owner.scaled.  The WL
 #       counts are the block after WU's, and go to 0 with the passes of
 #       DESIGN-wait-owner-deadlines.
+#   WG  a file that is not tests/gui_owner.py or tests/git_standin.py names a line
+#       the editor writes before each command it starts (`agent tool start
+#       n=`, `agent tool pid=`), or imports or reads off the owner a name bound to
+#       one.  A row reads where the editor is through gui_owner (tool_starts,
+#       family_started, starts_after) and holds a family through git_standin;
+#       it never counts the lines.  The WG counts are the last block, and go
+#       to 0 with the passes that move the rows onto the owner.
 # A count may only fall; a count above the measurement fails as stale.  The
 # check prints the current list with --list.
 tests/edit_model/oracle.py WS=11
@@ -339,4 +346,11 @@ tests/wayland/test_display_lost.py WU=1
 tests/x11/test_debugger_ends.py WU=1
 tests/x11/test_display_lost.py WU=1
 tests/x11/test_font_query.py WU=1
+# Rule WG, measured on the tree: the rows not moved onto the start lines yet.
+tests/test_ai_agent_run_visibility.py WG=2
+tests/test_ai_capture_wait.py WG=2
+tests/test_ai_contain_end_ladder.py WG=1
+tests/test_ai_git_question_write.py WG=1
+tests/test_ai_tool_children.py WG=1
+tests/x11/test_ai_capture_wait.py WG=1
 # Rule WL, measured on the tree: no loop left.
