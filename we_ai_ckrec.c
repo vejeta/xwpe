@@ -766,7 +766,7 @@ static WpeCkWhy ck_unread_why(const CkEntry *e)
 static WpeCkThen ck_then_of_entry(const CkEntry *e, WpeSeen *seen, WpeCkWhy *why)
 {
  switch (e->state) {
- case CK_HELD:    return WPE_CK_THEN_HELD;
+ case CK_HELD:    *seen = e->seen; return WPE_CK_THEN_HELD;   /* the look the copy was read under */
  case CK_LISTED:  *seen = e->seen; return WPE_CK_THEN_LISTED;
  case CK_ABSENT:  return WPE_CK_THEN_ABSENT;
  case CK_UNKNOWN: break;

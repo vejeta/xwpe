@@ -422,6 +422,9 @@ int wpe_write_unlink_at(int dirfd, const char *leaf);
     the caller has already resolved and judged, so that a link put there
     afterwards cannot lead the write elsewhere. */
 #define WPE_WRITE_NOFOLLOW 1
+/* The caller holds the old text elsewhere (the assistant's checkpoint): the .bak the write makes
+   serves the write itself, and is removed once the write succeeded (o->bak_path is then ""). */
+#define WPE_WRITE_DROP_BACKUP 2
 
 /* A whole text written into a file of the user's, in every respect as a Save
    writes it: the old file is copied to its .bak first, the write never
@@ -445,9 +448,6 @@ int wpe_write_unlink_at(int dirfd, const char *leaf);
 WPE_WRITE_RESULT int wpe_write_save_text(const char *path, const char *text,
                                          const WpeFileIdentity *own, int flags,
                                          const WpeWriteExpect *expect, WpeWriteOutcome *o);
-/* Remove the .bak that a write which returned 0 made (o->bak_path), for a caller that keeps the old
-   text elsewhere.  Only a regular file of this user; bak_path is cleared once the name is free. */
-void wpe_write_discard_backup(WpeWriteOutcome *o);
 /* The same Save of a text, for a caller that can ask the user when the file
    the window read was replaced on disk by another plain file of the user's
    own (no setuid, setgid or sticky bit).  @asked NULL: the first pass, which
