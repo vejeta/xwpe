@@ -1513,10 +1513,10 @@ Changes
 1.7.0 (AI assistant -- experimental, opt-in)
 
 * The assistant pane no longer scrolls sideways when a line breaks at a
-  row that is exactly as wide as the pane.  The break space used to hang
-  one column past the edge, the caret followed it and the start of every
-  row, a refusal's first words among them, was off the left edge.  Rows
-  are now never wider than the pane.
+  row that is exactly as wide as the pane.  The break space hangs one
+  column past the edge, the caret followed it and the start of every
+  row, a refusal's first words among them, was off the left edge.  The
+  caret now stops at the edge.
 
 * The sandbox's open network now keeps out every network around your
   machine, not only the private address ranges.  A local network with

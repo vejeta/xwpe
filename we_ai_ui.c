@@ -791,10 +791,7 @@ static int ai_pane_row_bytes(FENSTER *wf)
  * Return: 0 when all of `p` fits on one row (`cut` is then its length), else
  * 1 and `cut` is the row: up to and including the last space that fits (the
  * space stays on the row, so the rows joined again read exactly as written),
- * or a hard cut at the width inside a word longer than the row.  A row is
- * never wider than `width`, a break space included: a row one column wider
- * would put the caret past the view and scroll the pane sideways, hiding
- * the start of every row.  Columns
+ * or a hard cut at the width inside a word longer than the row.  Columns
  * are counted as the screen draws them: a character takes the columns the
  * screen gives it (a wide one takes two), never fewer, so a row never runs
  * past the pane and the rows counted are the rows shown.  Every row of the
@@ -816,6 +813,7 @@ static int ai_wrap_cut(const char *p, int width, int max_bytes, int *cut)
  }
  if (!p[i]) { *cut = i; return 0; }             /* the rest fits */
  if (i == 0) i = e_utf8_seq_len((const unsigned char *)p, E_UTF8_MAX_BYTES);   /* a glyph wider than the row */
+ if (p[i] == ' ') { *cut = i + 1; return 1; }   /* the break space hangs past the margin */
  if (lastspace > 0) { *cut = lastspace + 1; return 1; }   /* break after a space */
  *cut = i;                                      /* a hard cut inside a long word */
  return 1;
@@ -1438,14 +1436,20 @@ static void ai_pane_caret_to_input(FENSTER *wf)
  * @wf: the pane, focused with no chat armed.
  *
  * The pane is then an ordinary output window and the caret rests where the
- * next line would go, as it does in Messages.
+ * next line would go, as it does in Messages.  A row that fills the width
+ * keeps its break space one column past the margin; the caret stops at the
+ * margin instead, because a caret past the view makes the window scroll
+ * sideways and hides the start of every row, a refusal's first words
+ * among them.
  */
 static void ai_pane_caret_to_end(FENSTER *wf)
 {
  int y = e_window_text(wf)->mxlines - 1;
- if (y >= 0 && wpe_row_stored(e_window_text(wf), y))
-  e_buffer_cursor_set(e_window_text(wf), y, wpe_row_len(e_window_text(wf), y));
- else
+ if (y >= 0 && wpe_row_stored(e_window_text(wf), y)) {
+  int x = wpe_row_len(e_window_text(wf), y);
+  if (x > ai_pane_width(wf)) x = ai_pane_width(wf);
+  e_buffer_cursor_set(e_window_text(wf), y, x);
+ } else
   e_buffer_cursor_set(e_window_text(wf), y, 0);
 }
 

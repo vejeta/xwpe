@@ -15,6 +15,7 @@ from host_tools import needs
 
 from contain_support import home_outside_emptied
 from test_ai_contain_host_home import Run
+from wpe_driver import WpeSession, ALT, pane_rows, wait_trace
 from test_ai_contain_host_names import _config_env, _credentials
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
@@ -82,3 +83,28 @@ def test_a_refusal_with_a_row_filled_to_the_width_is_read_from_its_first_column(
     assert any(line.startswith("[agent] could not start") for line in lines), \
         "the start of the refusal is scrolled off the left edge:\n" + run.pane
     assert not any(line.startswith(" ") for line in lines), "a row starts with a break space:\n" + run.pane
+
+
+WIDE_TERMINAL_COLS = 160
+CAPPED_ROW_COLS = 80    # the readable measure a row is wrapped to in a wide pane
+END_TRACE = "agent end reason=done"
+
+
+# @scenario SC-ai-chat-72
+def test_a_wide_pane_keeps_a_row_of_the_full_measure_and_its_break_space_together(tmp_path):
+    first = "a" * 39
+    second = "b" * (CAPPED_ROW_COLS - len(first) - 1)
+    trace = tmp_path / "w.trace"
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_TRACE": str(trace),
+           "XWPE_AI_MOCK_REPLY": "%s %s tail" % (first, second)}
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", env_extra=env, cols=WIDE_TERMINAL_COLS) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s._drain(0.5)
+        s.key("hi")
+        s.key("\r", delay=1.0)
+        assert wait_trace(s, trace, END_TRACE, 12), trace.read_text() if trace.exists() else ""
+        s._drain(0.5)
+        rows = pane_rows(s.display())
+    assert any("%s %s" % (first, second) in r for r in rows), \
+        "a row of exactly the measure was broken before its last word:\n" + "\n".join(rows)
