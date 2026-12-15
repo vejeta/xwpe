@@ -16793,6 +16793,8 @@ static void ai_say_checkpoint_state(FENSTER *f)
 #define AI_CK_WINDOW_GONE    (-100)   /* the checkpoint was taken (or not) and the window it belongs to closed meanwhile */
 /* What the model reads for a write that was not made because the checkpoint it needs was stopped. */
 #define AI_TOOL_CK_STOPPED_RESULT "(not written: the run was stopped while its checkpoint was taken)"
+/* The same, for a write whose file was being checked against the checkpoint when the user pressed Esc. */
+#define AI_TOOL_DOOR_STOPPED_RESULT "(not written: the run was stopped while the file was checked against the checkpoint)"
 
 /**
  * ai_checkpoint_take - Take the checkpoint for a task, whichever engine asks.
@@ -16948,6 +16950,7 @@ static char *ai_agent_report_write_changed(FENSTER *f, const char *path)
 #define AI_WRITE_REFUSED  1    /* the owner refused or the write failed      */
 #define AI_WRITE_DECLINED 2    /* the user said no to the replaced question  */
 #define AI_WRITE_CHANGED  3    /* the file changed after the check that skipped the box */
+#define AI_WRITE_STOPPED  4    /* the user stopped the check of the file against the checkpoint: nothing written */
 
 /**
  * ai_agent_write_asking - Write the text, asking the replaced question when the owner says to.
@@ -16960,8 +16963,8 @@ static char *ai_agent_report_write_changed(FENSTER *f, const char *path)
  * after all, the file changed in between and nothing is asked: the other
  * questions (outside, protected, names) were skipped with the box, so the
  * result is AI_WRITE_CHANGED and nothing is written.
- * Return: AI_WRITE_PUT, AI_WRITE_REFUSED (@o says why), AI_WRITE_DECLINED or
- * AI_WRITE_CHANGED.
+ * Return: AI_WRITE_PUT, AI_WRITE_REFUSED (@o says why), AI_WRITE_DECLINED,
+ * AI_WRITE_CHANGED or AI_WRITE_STOPPED (Esc at the check against the checkpoint).
  *
  * What the user gets: a file replaced on disk under an open window is not
  * written behind the user's back and not refused out of hand; the user is
@@ -16973,29 +16976,33 @@ static int ai_agent_write_asking(FENSTER *f, const char *path, const char *real,
                                  int box_skipped, WpeWriteOutcome *o)
 {
  WpeFileIdentity asked;
- if (wpe_ai_write_judged_file(f, real, content, look, NULL, o) == 0) return AI_WRITE_PUT;
+ int rc = wpe_ai_write_judged_file(f, real, content, look, NULL, o);
+ if (rc == WPE_AI_WRITE_STOPPED) return AI_WRITE_STOPPED;
+ if (rc == 0) return AI_WRITE_PUT;
  if (!o->ask_overwrite) return AI_WRITE_REFUSED;
  if (box_skipped) return AI_WRITE_CHANGED;
  asked = o->asked;
  if (!asked_in_box && !ai_agent_ask_replaced_write(f, path, content, o->unsure))
   return AI_WRITE_DECLINED;
- if (wpe_ai_write_judged_file(f, real, content, look, &asked, o) == 0) return AI_WRITE_PUT;
+ rc = wpe_ai_write_judged_file(f, real, content, look, &asked, o);
+ if (rc == WPE_AI_WRITE_STOPPED) return AI_WRITE_STOPPED;
+ if (rc == 0) return AI_WRITE_PUT;
  return AI_WRITE_REFUSED;
 }
 
 /**
  * ai_agent_write_stopped - The result of a write whose checkpoint was stopped: nothing is written, the run ends.
- * @op: the running task.
+ * @op: the running task; @result: what the model reads (AI_TOOL_CK_STOPPED_RESULT or AI_TOOL_DOOR_STOPPED_RESULT).
  *
  * The task is cancelled by its driver once this step is over (ai_conv_end_if_stop_asked), never from inside
  * the step: the step's frames are still on the stack and the task's memory must not go under them.
  * Return: the malloc'd result the model would read.
  */
-static char *ai_agent_write_stopped(ai_async_op *op)
+static char *ai_agent_write_stopped(ai_async_op *op, const char *result)
 {
  op->stop_asked = 1;
  wpe_ai_trace("agent step stopped");
- return strdup(AI_TOOL_CK_STOPPED_RESULT);
+ return strdup(result);
 }
 
 /**
@@ -17038,7 +17045,7 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  WpeAiWindowFile window = WPE_AI_WINDOW_FILE_UNCHANGED;
  *waits = 0;
  if (!content) return strdup("(no content)");
- if (!ai_agent_ensure_checkpoint(op, AI_CK_TAIL_WRITE)) return ai_agent_write_stopped(op);
+ if (!ai_agent_ensure_checkpoint(op, AI_CK_TAIL_WRITE)) return ai_agent_write_stopped(op, AI_TOOL_CK_STOPPED_RESULT);
  looked = wpe_path_look_write(path, real, sizeof real, &look);
  look_err = errno;
  ai_test_swap_after_look();
@@ -17059,6 +17066,7 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
                              refused && e_ai_policy == WPE_AI_POLICY_ASK, &o);
  if (put == AI_WRITE_DECLINED) return ai_agent_deny(f, tool, path);
  if (put == AI_WRITE_CHANGED) return ai_agent_report_write_changed(f, path);
+ if (put == AI_WRITE_STOPPED) return ai_agent_write_stopped(op, AI_TOOL_DOOR_STOPPED_RESULT);
  if (put != AI_WRITE_PUT) {
   ai_agent_write_failed_sentence(&o, sentence, sizeof sentence);
   return ai_agent_report_write_failed(f, path, sentence);
@@ -21007,9 +21015,10 @@ static int host_cover_allowed_write(FENSTER *f, enum host_tool_class cls, const 
                                     const char *path, int ok)
 {
  char place[WPE_PATH_RESOLVED_MAX];
+ WpeAiDoor door;
  if (ok && host_tool_judged_as_write(cls, path) &&
      host_write_place(f, name, path, place, sizeof place))
-  wpe_ai_checkpoint_before_write(f, place, WPE_AI_WRITER_HOSTED);
+  wpe_ai_checkpoint_before_write(f, place, WPE_AI_WRITER_HOSTED, &door);
  wpe_ai_trace("host permission tool=%s allow=%d", name, ok);
  return ok;
 }

@@ -49,6 +49,9 @@ we_ai_ws.c|e:wpe_ai_apply_replay|2|keep|the replay of an apply as a level of the
 we_ai_ws.c|a:wpe_ai_checkpoint_create|2|keep|the checkpoint's own level of the one wait (box and stop); the checkpoint itself is ws_checkpoint_build
 we_ai_ws.c|b:wpe_ai_checkpoint_create|2|keep|the checkpoint's own level of the one wait (box and stop); the checkpoint itself is ws_checkpoint_build
 we_ai_ws.c|e:wpe_ai_checkpoint_create|2|keep|the checkpoint's own level of the one wait (box and stop); the checkpoint itself is ws_checkpoint_build
+we_ai_ws.c|a:ws_door_ask_git|2|keep|the door's question to git (is the file as the checkpoint holds it?) as a level of the one wait (box and stop); it writes nothing
+we_ai_ws.c|b:ws_door_ask_git|2|keep|the door's question to git (is the file as the checkpoint holds it?) as a level of the one wait (box and stop); it writes nothing
+we_ai_ws.c|e:ws_door_ask_git|2|keep|the door's question to git (is the file as the checkpoint holds it?) as a level of the one wait (box and stop); it writes nothing
 we_ai_ws.c|a:ws_facts_ask_for_write|2|keep|the question a write asks git as a level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|b:ws_facts_ask_for_write|2|keep|the question a write asks git as a level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|e:ws_facts_ask_for_write|2|keep|the question a write asks git as a level of the one wait (box and stop); it writes no checkpoint

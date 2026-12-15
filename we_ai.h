@@ -16,6 +16,7 @@
 #include "we_ai_live.h"      /* the phases and verdicts of a wait */
 #include "we_ai_session.h"   /* wpe_ai_turn_role, wpe_ai_session_id_valid */
 #include "we_write.h" /* WpeWriteExpect, WpeWriteOutcome: what an assistant write is held to */
+#include "we_ai_ckrec.h" /* WpeCkOld, WpeCkText: where the text a write replaces is held */
 
 /* ----- backend selection ------------------------------------------------- */
 enum {
@@ -849,7 +850,8 @@ WpeAiWindowFile wpe_ai_window_file_state(struct FNST *f, const char *real, const
 /* Write a whole file the assistant's way: a Save, at the place the look
  * resolved (@real, written as it is, the last link not followed) and into
  * the file the look saw (@x).  0 when the file holds @text, -1 with the
- * outcome @o saying why.  See we_ai_ws.c. */
+ * outcome @o saying why, WPE_AI_WRITE_STOPPED when the user stopped the
+ * check against the checkpoint (nothing written).  See we_ai_ws.c. */
 int   wpe_ai_write_judged_file(struct FNST *f, const char *real, const char *text,
                                const WpeWriteExpect *x, const WpeFileIdentity *asked,
                                WpeWriteOutcome *o);
@@ -876,10 +878,29 @@ typedef enum {
 } WpeAiCover;
 /* Who writes the file: the assistant's own tools, or the hosted engine. */
 typedef enum { WPE_AI_WRITER_TOOL, WPE_AI_WRITER_HOSTED } WpeAiWriter;
+/* What the door found out about the text a write is about to replace, besides its cover.
+ * @asked is 0 when no checkpoint is active (nothing below it is then meant).  @old says where
+ * that text is held (WPE_CK_OLD_*), @from who holds the checkpoint's copy, @now the digest of the
+ * file as it is, @reason the words of NOT_CHECKED and NO_COPY.  @stopped is 1 when the user's Esc
+ * (or the editor's end) stopped the question put to git: the caller writes nothing. */
+#define WPE_AI_DOOR_REASON_MAX 200
+typedef struct {
+ WpeAiCover   cover;
+ int          asked;
+ WpeCkOld     old;
+ WpeCkSource  from;
+ WpeCkText    now;
+ int          stopped;
+ char         reason[WPE_AI_DOOR_REASON_MAX];
+} WpeAiDoor;
+/* The result of wpe_ai_write_judged_file when the door's question to git was stopped: nothing was
+ * written and @o is empty.  A write that failed is -1 with @o saying why. */
+#define WPE_AI_WRITE_STOPPED (-2)
 /* Before a file is written: copy it, whatever the checkpoint's mode, as the checkpoint
- * knows it.  The one door (wpe_ai_write_judged_file and the hosted engine's permission
- * answer call it); it never writes the file itself. */
-WpeAiCover wpe_ai_checkpoint_before_write(struct FNST *f, const char *real, WpeAiWriter who);
+ * knows it, and say where the text it replaces is held (@d).  The one door
+ * (wpe_ai_write_judged_file and the hosted engine's permission answer call it); it never
+ * writes the file itself.  Returns d->cover. */
+WpeAiCover wpe_ai_checkpoint_before_write(struct FNST *f, const char *real, WpeAiWriter who, WpeAiDoor *d);
 /* A write the editor learns of after it happened: the review lists it as changed, no copy. */
 void  wpe_ai_checkpoint_wrote(struct FNST *f, const char *path, WpeAiWriter who);
 /* After the run: compute what changed on disk, write it to Messages as

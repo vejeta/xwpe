@@ -1043,6 +1043,8 @@ static void ws_parse_nul_list(const char *buf, size_t len, char ***l, int *n)
 #define WS_ROOM_OBJECTS  "obj"      /* where a read's own git writes an object, in its `out/` */
 #define WS_GIT_ROOM_REFUSED 127     /* the status of a start that could not be made: no room, no line */
 #define WS_STORE_DAMAGED     97     /* the status of a restore line whose stored bytes are not their name's */
+#define WS_STORE_NO_PATH     98     /* the status of a restore line whose commit has no such path */
+#define WS_STORE_IN_SUBMODULE 96    /* the status of a restore line whose path lies inside a submodule */
 #define WS_STORE_FLIP_ENV   "XWPE_TEST_STORE_FLIP"   /* the test seam: flip one stored byte before it is checked */
 
 /** One file the editor writes into `in/` of the room before the start. */
@@ -2278,34 +2280,99 @@ static WpeAiCover ws_door_copy(FENSTER *f, const char *real, const WsDoorFacts *
  return WPE_AI_COVER_HELD;
 }
 
+/* The two halves of the door's question that need what is defined further down: the digest of the
+   file as it is (with the review's identities) and the question put to git (with the restore's text). */
+static void ws_door_text(const char *real, WpeCkText *now, size_t *size);
+static void ws_door_ask_git(const char *real, WpeAiDoor *d);
+
+/** ws_door_reason - Keep the words that say why a text could not be compared, for the sentence the caller makes. */
+static void ws_door_reason(WpeAiDoor *d, const char *words)
+{
+ WPE_FMT_SHOWN(d->reason, "%s", words);
+}
+
+/** The words of an old text the editor holds no copy of because the file is too large. */
+#define WS_DOOR_TOO_LARGE "the file is too large to copy"
+
 /**
- * wpe_ai_checkpoint_before_write - The door: copy a file before the assistant writes it.
- * @f: any window of the editor; @real: the file about to be written, the place its look resolved;
- * @who: the writer (a trace word).
+ * ws_door_old_text - Say where the text a write is about to replace is held.
+ * @real: the file; @x: what ws_door_facts found; @d: receives the answer.
+ *
+ * What the user gets: the write that follows knows if `r` can put the file's text back, if it is
+ * the text the run itself left, or if nothing holds it, by the bytes and never by a clock.  A file
+ * git holds is compared with the very bytes `r` would write, and git is asked once per file, in a
+ * wait the user can stop with Esc.  A file over the image limit that no image holds is not sent to
+ * git: `r` could not put it back either, and the question would only be slow.
+ */
+static void ws_door_old_text(const char *real, const WsDoorFacts *x, WpeAiDoor *d)
+{
+ size_t size = 0;
+ ws_door_text(real, &d->now, &size);
+ d->asked = 1;
+ d->old = wpe_ckrec_old_text(ck_rec, real, &x->now, &d->now, &d->from);
+ if (d->old != WPE_CK_OLD_ASK_TOOL) return;
+ if (size > WPE_AI_BEFORE_IMAGE_MAX) {
+  d->old = WPE_CK_OLD_NO_COPY;
+  ws_door_reason(d, WS_DOOR_TOO_LARGE);
+  return;
+ }
+ wpe_ai_trace("checkpoint door %s asks git", real);
+ ws_door_ask_git(real, d);
+ if (d->old == WPE_CK_OLD_ASK_TOOL && !d->stopped)
+  d->old = wpe_ckrec_old_text(ck_rec, real, &x->now, &d->now, &d->from);
+}
+
+/**
+ * ws_door_cover - Copy the file about to be written when the checkpoint holds no copy of it.
+ * @f: any window of the editor; @real: the file; @x: what ws_door_facts found.
  * Return: what the checkpoint does for the file (WPE_AI_COVER_*).
  *
- * What the user gets: an existing file the assistant is about to overwrite has its old text kept
- * whatever kind of checkpoint the run has, so the review lists it with its diff and `r` restores
- * it; a file the run made stays new; a file that cannot be copied is named in the pane once and
- * listed as changed with no copy.  It never writes the file and never asks the mode of the
- * checkpoint: the record decides.  Called by the write owner just before the bytes go down.
+ * What the user gets: see wpe_ai_checkpoint_before_write.
  */
-WpeAiCover wpe_ai_checkpoint_before_write(FENSTER *f, const char *real, WpeAiWriter who)
+static WpeAiCover ws_door_cover(FENSTER *f, const char *real, const WsDoorFacts *x)
 {
- WsDoorFacts x;
- WpeAiCover cover;
- if (!ck_mode || !ck_rec) return WPE_AI_COVER_NONE;
- ws_door_facts(real, &x);
- switch (x.then) {
+ switch (x->then) {
  case WPE_CK_THEN_HELD:   return WPE_AI_COVER_HELD;
  case WPE_CK_THEN_ABSENT: return WPE_AI_COVER_ELSEWHERE;
  case WPE_CK_THEN_LISTED:
  case WPE_CK_THEN_UNREAD: break;
  }
  if (wpe_ckrec_declared(ck_rec, real)) return WPE_AI_COVER_NO_COPY;
- cover = ws_door_copy(f, real, &x);
- wpe_ai_trace("checkpoint door %s cover=%d writer=%d", real, (int)cover, (int)who);
- return cover;
+ return ws_door_copy(f, real, x);
+}
+
+/**
+ * wpe_ai_checkpoint_before_write - The door: copy a file before the assistant writes it.
+ * @f: any window of the editor; @real: the file about to be written, the place its look resolved;
+ * @who: the writer (a trace word); @d: receives what the door found (cover, where the old text is
+ * held, whether the user stopped the question to git).
+ * Return: what the checkpoint does for the file (WPE_AI_COVER_*), the same as @d->cover.
+ *
+ * What the user gets: an existing file the assistant is about to overwrite has its old text kept
+ * whatever kind of checkpoint the run has, so the review lists it with its diff and `r` restores
+ * it; a file the run made stays new; a file that cannot be copied is named in the pane once and
+ * listed as changed with no copy.  The door also says where the text the write replaces is held
+ * (the checkpoint, the run's own last write, or nowhere), so a later step can leave no copy
+ * beside a file `r` can restore.  It never writes the file and never asks the mode of the
+ * checkpoint: the record decides.  Called by the write owner just before the bytes go down.
+ */
+WpeAiCover wpe_ai_checkpoint_before_write(FENSTER *f, const char *real, WpeAiWriter who, WpeAiDoor *d)
+{
+ WsDoorFacts x;
+ memset(d, 0, sizeof *d);
+ d->cover = WPE_AI_COVER_NONE;
+ if (!ck_mode || !ck_rec) return d->cover;
+ ws_door_facts(real, &x);
+ d->cover = ws_door_cover(f, real, &x);
+ if (who == WPE_AI_WRITER_HOSTED) {   /* the hosted engine's permission step does not ask where the old text is held yet: git's wait there needs the guard the step is moved under */
+  wpe_ai_trace("checkpoint door %s cover=%d writer=%d", real, (int)d->cover, (int)who);
+  return d->cover;
+ }
+ ws_door_old_text(real, &x, d);
+ wpe_ai_trace("checkpoint door %s cover=%d old=%d from=%d stopped=%d writer=%d", real, (int)d->cover,
+              (int)d->old, (int)d->from, d->stopped, (int)who);
+ if (d->reason[0]) wpe_ai_trace("checkpoint door %s reason: %s", real, d->reason);
+ return d->cover;
 }
 
 /**
@@ -2599,7 +2666,9 @@ WpeAiWindowFile wpe_ai_window_file_state(FENSTER *f, const char *real, const Wpe
  * Before the run's first write to a file its permission bits are recorded for
  * the revert, the file is copied when the checkpoint holds no copy of it (the
  * door, wpe_ai_checkpoint_before_write: git's checkpoint too), and the .bak is
- * noted, so the review never lists it and the revert never removes it.
+ * noted, so the review never lists it and the revert never removes it.  When the
+ * user stops the door's question to git (Esc), nothing is written and the result
+ * is WPE_AI_WRITE_STOPPED, so the run ends where the user stopped it.
  *
  * When the window's file was replaced on disk by another plain file of the
  * user's own, the first pass (@asked NULL) writes nothing and sets
@@ -2616,9 +2685,11 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
                              WpeWriteOutcome *o)
 {
  FENSTER *w = ws_window_of_file(f, real, x);
+ WpeAiDoor door;
  int rc;
  ws_mode_record(f, real);
- wpe_ai_checkpoint_before_write(f, real, WPE_AI_WRITER_TOOL);
+ wpe_ai_checkpoint_before_write(f, real, WPE_AI_WRITER_TOOL, &door);
+ if (door.stopped) return WPE_AI_WRITE_STOPPED;
  if (w)
   rc = wpe_write_save_text_ask(real, text, &w->file_id, WPE_WRITE_NOFOLLOW, asked, x, o);
  else
@@ -3268,6 +3339,25 @@ static void ws_ident_take(const char *full, WsIdent *id, size_t *size)
  else id->what = WS_ID_OTHER;
 }
 
+/**
+ * ws_door_text - The digest of a file as it is, for the door, whatever its size.
+ * @real: the file; @now: receives its digest (not known when the name is not a regular file now,
+ * is gone, or changed while it was read); @size: receives the size.
+ *
+ * What the user gets: the door compares the file with what the checkpoint holds by its bytes, a
+ * file of any size read a block at a time and never held whole.
+ */
+static void ws_door_text(const char *real, WpeCkText *now, size_t *size)
+{
+ WsIdent id;
+
+ memset(now, 0, sizeof *now);
+ ws_ident_take(real, &id, size);
+ if (id.what != WS_ID_FILE) return;
+ WPE_FMT_SHOWN(now->hex, "%s", id.sha);
+ now->known = 1;
+}
+
 /** ws_ident_same - Is this the identity the review recorded? */
 static int ws_ident_same(const WsIdent *a, const WsIdent *b)
 {
@@ -3753,6 +3843,13 @@ static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t le
 #define WS_WAIT_KEYS " Esc stops it "
 static const WpeAiWaitWords ws_words_checkpoint = {
  "the checkpoint", " Checkpoint ", "taking the checkpoint", WS_WAIT_KEYS, "checkpoint", "checkpoint-wait"
+};
+/* The door's own question to git (is the file as the checkpoint holds it?) names the file in the box, so its
+   words are written into this buffer before the level opens.  One level at a time uses it. */
+#define WS_DOOR_WORDS_MAX 300
+static char ws_door_words_text[WS_DOOR_WORDS_MAX];
+static const WpeAiWaitWords ws_words_door = {
+ "the file", " Checking ", ws_door_words_text, WS_WAIT_KEYS, "door check", "door-check-wait"
 };
 static const WpeAiWaitWords ws_words_round = {
  "the changes", " Reading the changes ", "reading the changes", WS_WAIT_KEYS, "changeset round", "round-wait"
@@ -4419,8 +4516,18 @@ static int ws_filter_named_or_unknown(const char *rel)
 #define WS_STORE_DAMAGED_FMT "the editor's copy of %s from before the run is damaged. Nothing was written."
 #define WS_STORE_FLIP_FRAGMENT \
  "printf '\\377' | dd of=\"$" WS_ROOM_OUT_VAR "/" WS_STORE_BEFORE "\" bs=1 count=1 conv=notrunc 2>/dev/null && "
+/* A name the checkpoint's commit does not hold ends the line with a number of its own, so the door can tell "the
+   file was not there" from "git did not answer": 98 when no ancestor of the name is a submodule, 96 when one is
+   (its files are not in this commit, and the editor cannot say what they held), 1 when the commit itself is
+   missing.  The two arguments are the ref and the quoted name. */
+#define WS_SHOW_NO_PATH_FRAGMENT \
+ "{ " WS_GIT_WORD " rev-parse --verify %s^{commit} >/dev/null 2>&1 || exit 1; P=%s; " \
+ "while case \"$P\" in *[/]*) true;; *) false;; esac; do P=${P%%[/]*}; " \
+ "T=$(" WS_GIT_WORD " --literal-pathspecs ls-tree %s -- \"./$P\" 2>/dev/null); " \
+ "case \"$T\" in 160000*) exit 96;; esac; done; exit 98; }"
 #define WS_SHOW_LINE_RAW \
- "cd %s && ID=$(" WS_GIT_WORD " rev-parse --verify %s 2>/dev/null) && [ -n \"$ID\" ] && " \
+ "cd %s && { ID=$(" WS_GIT_WORD " rev-parse --verify %s 2>/dev/null); " \
+ "[ -n \"$ID\" ] || " WS_SHOW_NO_PATH_FRAGMENT "; } && " \
  WS_GIT_WORD " cat-file blob \"$ID\" 2>&1 >\"$" WS_ROOM_OUT_VAR "/" WS_STORE_BEFORE "\" && %s" \
  "H=$(" WS_GIT_WORD " hash-object --no-filters -t blob -- \"$" WS_ROOM_OUT_VAR "/" WS_STORE_BEFORE "\") && " \
  "{ [ \"$H\" = \"$ID\" ] || exit 97; }"
@@ -4434,24 +4541,34 @@ static int ws_filter_named_or_unknown(const char *rel)
  */
 static int ws_git_show_line(char *cmd, size_t n, const char *rel, int raw)
 {
- char q[WS_QUOTED_PATH_SIZE], spec[WS_REF_SPEC_SIZE], qs[WS_QUOTED_PATH_SIZE];
+ char q[WS_QUOTED_PATH_SIZE], spec[WS_REF_SPEC_SIZE], qs[WS_QUOTED_PATH_SIZE], qr[WS_QUOTED_PATH_SIZE];
  const char *flip = getenv(WS_STORE_FLIP_ENV) ? WS_STORE_FLIP_FRAGMENT : "";
 
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || WPE_FMT_WHOLE(spec, "%s:./%s", ck_ref, rel) != WPE_FMT_OK ||
-     ws_quote_whole(qs, sizeof qs, spec) != 0)
+     ws_quote_whole(qs, sizeof qs, spec) != 0 || ws_quote_whole(qr, sizeof qr, rel) != 0)
   return -1;
  if (raw)
-  return ws_git_fmt(cmd, n, WS_SHOW_LINE_RAW, q, qs, flip) == WPE_FMT_OK ? 0 : -1;
- return ws_git_fmt(cmd, n, WS_SHOW_LINE_CONVERTED, q, qs, flip, qs) == WPE_FMT_OK ? 0 : -1;
+  return ws_git_fmt(cmd, n, WS_SHOW_LINE_RAW, q, qs, ck_ref, qr, ck_ref, flip) == WPE_FMT_OK ? 0 : -1;
+ return ws_git_fmt(cmd, n, WS_SHOW_LINE_CONVERTED, q, qs, ck_ref, qr, ck_ref, flip, qs) == WPE_FMT_OK ? 0 : -1;
 }
+
+/** How a fetch of the checkpoint's copy of a file ended, when it did not give the bytes. */
+enum {
+ WS_SHOW_OK = 0,              /* the bytes are in the buffer */
+ WS_SHOW_FAILED = -1,         /* git refused, did not answer, or the stored bytes are damaged */
+ WS_SHOW_NO_PATH = -2,        /* the checkpoint's commit has no such file */
+ WS_SHOW_IN_SUBMODULE = -3,   /* the name lies inside a submodule: its files are not in the commit */
+ WS_SHOW_TOO_BIG = -4         /* git holds the file and it is over WPE_AI_BEFORE_IMAGE_MAX: r cannot put it back either */
+};
 
 /**
  * ws_git_show_checked - Fetch a file's content as the checkpoint's git ref holds it, after checking the stored bytes.
  * @rel: the file, relative to the workspace; @raw: 1 for the stored bytes as
  * they are, 0 through the file's conversions; @buf/@len: receive the malloc'd
  * bytes and their count; @reason/@rsz: receive git's own sentence on failure.
- * Return: 0 with the content, -1 when git refused, the stored bytes are not
- * the bytes of their name, or the content could not be read.
+ * Return: WS_SHOW_OK with the content, else WS_SHOW_FAILED (git refused or did not answer, or the
+ * stored bytes are not the bytes of their name), WS_SHOW_NO_PATH, WS_SHOW_IN_SUBMODULE or
+ * WS_SHOW_TOO_BIG; @reason holds git's own words in every case.
  *
  * What the user gains: the before image comes from git, byte for byte, and
  * goes back into the very file through the write owner, so the file keeps its
@@ -4462,7 +4579,7 @@ static int ws_git_show_line(char *cmd, size_t n, const char *rel, int raw)
  */
 static int ws_git_show_checked(const char *rel, int raw, char **buf, size_t *len, char *reason, size_t rsz)
 {
- char cmd[WS_GIT_COMMAND_SIZE(3)], *out;
+ char cmd[WS_GIT_COMMAND_SIZE(5)], *out;
  WsGitRoom use;
  WsRoomAnswer ans;
  WsGitReply reply;
@@ -4484,7 +4601,11 @@ static int ws_git_show_checked(const char *rel, int raw, char **buf, size_t *len
  else ws_output_reason(out, status, reason, rsz);
  free(out);
  if (reply == WS_GIT_YES && !*buf) snprintf(reason, rsz, "%s", "git's copy could not be read");
- return *buf ? 0 : -1;
+ if (*buf) return WS_SHOW_OK;
+ if (reply == WS_GIT_YES) return WS_SHOW_TOO_BIG;
+ if (status == WS_STORE_NO_PATH) return WS_SHOW_NO_PATH;
+ if (status == WS_STORE_IN_SUBMODULE) return WS_SHOW_IN_SUBMODULE;
+ return WS_SHOW_FAILED;
 }
 
 /* Why a revert refused a path whose folders now lead outside the tree.  Git
@@ -4736,6 +4857,7 @@ typedef struct {
  char       *text;      /* BYTES: malloc'd, the caller frees it */
  size_t      len;
  WsGitReply  reply;
+ int         shown;     /* FAILED after a fetch of git's copy: how it ended (WS_SHOW_*), else WS_SHOW_OK */
  char        reason[600];
 } WsRestoredText;
 
@@ -4781,7 +4903,8 @@ static void ws_git_restored_text(const char *path, const char *rel, int may_unli
   return;
  }
  rt->stored_as_is = reply == WS_GIT_YES;
- if (ws_git_show_checked(rel, rt->stored_as_is, &rt->text, &rt->len, rt->reason, sizeof rt->reason) != 0)
+ rt->shown = ws_git_show_checked(rel, rt->stored_as_is, &rt->text, &rt->len, rt->reason, sizeof rt->reason);
+ if (rt->shown != WS_SHOW_OK)
   rt->what = WS_RTEXT_FAILED;
  else
   rt->what = WS_RTEXT_BYTES;
@@ -4818,6 +4941,112 @@ static int ws_restore_git(FENSTER *f, const char *path, const char *rel)
  if (rc == 0 && rt.stored_as_is) ws_say_restored_raw(f, path);
  free(rt.text);
  return rc;
+}
+
+/* The words of what could not be compared, as the door's sentence gives them in its brackets. */
+#define WS_DOOR_LINK_WORDS      "the checkpoint holds a link under this name"
+#define WS_DOOR_OUTSIDE_WORDS   "a link leads out of the workspace"
+#define WS_DOOR_SUBMODULE_WORDS "the file is inside a submodule"
+#define WS_DOOR_LATE_WORDS      "the question ran past the time limit"
+#define WS_DOOR_NO_TREE_WORDS   "the file is not below the workspace"
+
+/**
+ * ws_door_unanswered - Keep that git was asked about a file and gave no text to compare.
+ * @real: the file; @d: the door's answer; @words: why, for the sentence the caller makes.
+ */
+static void ws_door_unanswered(const char *real, WpeAiDoor *d, const char *words)
+{
+ wpe_ckrec_then_no_text(ck_rec, real, WPE_CK_WHY_TOOL);
+ ws_door_reason(d, words);
+}
+
+/**
+ * ws_door_took_failure - Keep what a failed fetch of git's copy says about the file.
+ * @real: the file; @d: the door's answer; @rt: what ws_git_restored_text gave.
+ *
+ * What the user gets: a file git has no copy of is said as not there when the run began; a file
+ * inside a submodule is said as not compared; a file git holds over the image limit is said as
+ * not copied, since `r` cannot put it back; any other failure is said as not compared with git's
+ * own words.
+ */
+static void ws_door_took_failure(const char *real, WpeAiDoor *d, const WsRestoredText *rt)
+{
+ if (rt->shown == WS_SHOW_NO_PATH) {
+  wpe_ckrec_then_no_text(ck_rec, real, WPE_CK_WHY_NONE);
+  return;
+ }
+ if (rt->shown == WS_SHOW_TOO_BIG) {
+  d->old = WPE_CK_OLD_NO_COPY;
+  ws_door_reason(d, WS_DOOR_TOO_LARGE);
+  return;
+ }
+ if (rt->shown == WS_SHOW_IN_SUBMODULE) {
+  ws_door_unanswered(real, d, WS_DOOR_SUBMODULE_WORDS);
+  return;
+ }
+ ws_door_unanswered(real, d, rt->reason);
+}
+
+/**
+ * ws_door_took_text - Keep what git gave for a file's checkpoint text, as the record's facts.
+ * @real: the file; @d: the door's answer; @rt: what ws_git_restored_text gave.
+ */
+static void ws_door_took_text(const char *real, WpeAiDoor *d, const WsRestoredText *rt)
+{
+ WpeCkText t;
+
+ switch (rt->what) {
+ case WS_RTEXT_BYTES:
+  ws_text_of_bytes(&t, rt->text, rt->len);
+  wpe_ckrec_then_text(ck_rec, real, &t);
+  return;
+ case WS_RTEXT_LINK:
+  ws_door_unanswered(real, d, WS_DOOR_LINK_WORDS);
+  return;
+ case WS_RTEXT_REFUSED:
+  ws_door_unanswered(real, d, WS_DOOR_OUTSIDE_WORDS);
+  return;
+ case WS_RTEXT_UNASKED:
+  ws_door_unanswered(real, d, ws_git_reply_words(rt->reply));
+  return;
+ case WS_RTEXT_FAILED:
+  ws_door_took_failure(real, d, rt);
+  return;
+ }
+}
+
+/**
+ * ws_door_ask_git - Ask git for the text `r` would write back for a file, and keep the answer in the record.
+ * @real: the file about to be written; @d: the door's answer (@d->stopped is set when the user stopped it).
+ *
+ * What the user gets: the first write to a file git holds is compared with the very bytes `r`
+ * would put back (a filtered file as git stores it, a converted file through its conversion).
+ * When git is slow a box says which file is being checked and one Esc stops it: the file is then
+ * not written and the run stops.  A git that runs past the tool limit, or that cannot answer,
+ * leaves the file compared as "not checked", which keeps a copy.
+ */
+static void ws_door_ask_git(const char *real, WpeAiDoor *d)
+{
+ WpeAiWaitScope scope;
+ WsRestoredText rt;
+ const char *rel = ws_workspace_rel(real);
+ int how;
+
+ if (!rel) {
+  ws_door_unanswered(real, d, WS_DOOR_NO_TREE_WORDS);
+  return;
+ }
+ WPE_FMT_SHOWN(ws_door_words_text, "checking %s against the checkpoint", rel);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_door, 0);
+ ws_git_restored_text(real, rel, 0, &rt);
+ how = wpe_ai_wait_scope_leave(&scope);
+ if (how == WPE_AI_WAIT_STOPPED || how == WPE_AI_WAIT_ENDING)
+  d->stopped = 1;
+ else if (how == WPE_AI_WAIT_LATE)
+  ws_door_unanswered(real, d, WS_DOOR_LATE_WORDS);
+ else
+  ws_door_took_text(real, d, &rt);
+ free(rt.text);
 }
 
 /**
