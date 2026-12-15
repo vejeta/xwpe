@@ -38,7 +38,7 @@
 #       goes on as if the event had happened and passes while the editor never
 #       did the thing.  The row asserts the value.  The WU counts are the last
 #       block.
-#   WQ  a count or a lower bound derived from a span of the row's own clock
+#   WM  a count or a lower bound derived from a span of the row's own clock
 #       against a limit, delay, pace or grace of the product (`expected = (held
 #       - REPEAT_DELAY_S) / REPEAT_PACE_S`, `assert elapsed >= LIMIT_S + GRACE_S`):
 #       the row reads the editor's own record of the span (its hold trace), or
@@ -107,11 +107,12 @@ tests/test_ai_pending_lock.py WD=1
 tests/test_ai_project_memory.py WS=11
 tests/test_ai_prompt_popup_contracts.py WD=1
 tests/test_ai_queue.py WD=2
-tests/test_ai_runtime.py WD=5 WS=17
+# The models listing's delay runs on the stand-in's clock, which the row waits out.
+tests/test_ai_runtime.py WD=5 WM=1 WS=17
 tests/test_ai_slash.py WS=1
 # The grace of a tool command's end is measured on the row's clock: the
 # editor's trace names no time for the SIGKILL.  Goes with a trace line there.
-tests/test_ai_tool_children.py WQ=1 WS=8
+tests/test_ai_tool_children.py WM=1 WS=8
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_tool_line.py WD=1 WF=1
 tests/test_algol68.py WS=1

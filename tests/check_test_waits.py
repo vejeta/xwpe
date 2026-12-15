@@ -50,12 +50,15 @@ trace format of the product ("changeset commit" starts "... verify same",
 the result of the action on the first of those lines.  It waits for the last
 line of the action instead.
 
-Rule WQ: a row does not derive a count or a lower bound from its own clock
-against a limit, delay, pace or grace of the product.  In a function, a name
-bound to a span of the row's clock (`held = time.monotonic() - began`) may not
-feed an expected count (`expected = (held - REPEAT_DELAY_S) / REPEAT_PACE_S`),
-and an assert may not hold such a span from below against an UPPER_CASE
-constant that names a limit (`elapsed >= TOOL_TIMEOUT_S + CHILD_GRACE_S`).  A
+Rule WM: a row does not derive a count or a lower bound from its own clock
+against a limit, delay, pace or grace of the product.  In a function or at
+module level, a name bound to a clock reading or to a span of two (by
+assignment, tuple unpacking, annotated or augmented assignment) may not feed
+a count (`expected = (held - REPEAT_DELAY_S) / REPEAT_PACE_S`, `int(held //
+PACE_S)`, a clock call inline), and an assert may not hold such a span, a
+clock call inline included, from below against an UPPER_CASE constant that
+names a limit (`elapsed >= TOOL_TIMEOUT_S + CHILD_GRACE_S`, `LIMIT_S <=
+elapsed < X`, `not elapsed < LIMIT_S`).  A
 host that starts the editor or its command late stretches the span but not the
 product's own limit, so the row fails on the host and not on the product.  The
 row reads the editor's trace (tests/hold_rows.py check_repeat_pace) or the limit
@@ -179,9 +182,9 @@ RULE_WAIT_TURN = "WT"
 RULE_WAIT_VALUE = "WU"
 RULE_WAIT_NEEDLE = "WN"
 RULE_LOOP_WAIT = "WL"
-# Rule WQ: a count or a bound derived from a span of the row's own clock
+# Rule WM: a count or a bound derived from a span of the row's own clock
 # against a limit or delay of the product (see _derived_from_the_clock_sites).
-RULE_DERIVED = "WQ"
+RULE_DERIVED = "WM"
 # The words of a product's limit or delay in an UPPER_CASE constant of a row.
 PRODUCT_BOUND_NAME = re.compile(r"TIMEOUT|LIMIT|GRACE|DELAY|DEADLINE|PACE|BOUND")
 # A stretched time handed to a method that some classes of the tree stretch and
@@ -520,8 +523,50 @@ CANARIES = {
                             'name = f"XWPE_{kind}_TIMEOUT"\n', RULE_DURATION),
     "duration_concat.py": ('kind = "AI"\n'
                            'name = "XWPE_" + kind + "_MS"\n', RULE_DURATION),
-    # Rule WQ: a count or a lower bound derived from the row's own clock
-    # against the product's pace, limit or grace.
+    # Rule WM: a count or a lower bound derived from the row's own clock
+    # against the product's pace, limit or grace, in every spelling of it.
+    "derived_two_reads.py": ('import time\n'
+                             'def row():\n'
+                             '    began = time.monotonic()\n'
+                             '    ended = time.monotonic()\n'
+                             '    expected = (ended - began - REPEAT_DELAY_S) / REPEAT_PACE_S\n',
+                             RULE_DERIVED),
+    "derived_inline_clock.py": ('import time\n'
+                                'def row(began):\n'
+                                '    expected = (time.monotonic() - began - REPEAT_DELAY_S) / REPEAT_PACE_S\n',
+                                RULE_DERIVED),
+    "derived_inline_assert.py": ('import time\n'
+                                 'def row(t0):\n'
+                                 '    assert time.time() - t0 >= TOOL_TIMEOUT_S\n', RULE_DERIVED),
+    "derived_chained.py": ('import time\n'
+                           'def row(t0):\n'
+                           '    elapsed = time.time() - t0\n'
+                           '    assert TOOL_TIMEOUT_S <= elapsed < 99\n', RULE_DERIVED),
+    "derived_not_less.py": ('import time\n'
+                            'def row(t0):\n'
+                            '    elapsed = time.time() - t0\n'
+                            '    assert not elapsed < TOOL_TIMEOUT_S\n', RULE_DERIVED),
+    "derived_int_wrap.py": ('import time\n'
+                            'def row(began):\n'
+                            '    held = time.monotonic() - began\n'
+                            '    steps = int(held // REPEAT_PACE_S)\n', RULE_DERIVED),
+    "derived_annotated.py": ('import time\n'
+                             'def row(began):\n'
+                             '    held: float = time.monotonic() - began\n'
+                             '    steps = held / REPEAT_PACE_S\n', RULE_DERIVED),
+    "derived_augmented.py": ('import time\n'
+                             'def row(began):\n'
+                             '    held = 0.0\n'
+                             '    held += time.monotonic() - began\n'
+                             '    steps = held / REPEAT_PACE_S\n', RULE_DERIVED),
+    "derived_unpacked.py": ('import time\n'
+                            'def row(began):\n'
+                            '    held, other = time.monotonic() - began, 1\n'
+                            '    steps = held / REPEAT_PACE_S\n', RULE_DERIVED),
+    "derived_module_level.py": ('import time\n'
+                                'began = time.monotonic()\n'
+                                'held = time.monotonic() - began\n'
+                                'steps = held / REPEAT_PACE_S\n', RULE_DERIVED),
     "derived_expected.py": ('import time\n'
                             'def row():\n'
                             '    began = time.monotonic()\n'
@@ -4020,74 +4065,111 @@ def _is_product_bound_name(node):
             and PRODUCT_BOUND_NAME.search(node.id) is not None)
 
 
-def _clock_derived_names(func, modules, names, selects):
-    """The names @func binds to a time span of the row's own clock
-    (`held = time.monotonic() - began`), and to arithmetic on one."""
-    spans = set()
-    assigns = [node for node in _own_nodes(func)
-               if isinstance(node, ast.Assign) and len(node.targets) == 1
-               and isinstance(node.targets[0], ast.Name)
-               and isinstance(node.value, ast.BinOp)]
+def _binding_targets(node):
+    """(target names, value) of a statement that binds names: Assign (tuple
+    targets included), AnnAssign and AugAssign; ([], None) for any other."""
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and node.value is not None:
+        targets = [node.target]
+    else:
+        return [], None
+    bound = [sub.id for target in targets for sub in ast.walk(target)
+             if isinstance(sub, ast.Name)]
+    return bound, node.value
+
+
+def _reads_the_row_clock(node, tainted, modules, names, selects):
+    """True when @node reads a clock of the row (a call or a name of the time
+    module) or a name that holds a clock reading or a span made of them."""
+    return (_mentions_a_name_of(node, tainted)
+            or any(_is_clock_reference(sub, modules, names, selects)
+                   for sub in ast.walk(node)))
+
+
+def _clock_tainted_names(scope, modules, names, selects):
+    """The names @scope binds to a clock reading, to a span of two readings
+    (`held = time.monotonic() - began`) or to arithmetic on one, by any form
+    of binding: Assign, tuple unpacking, annotated and augmented assignment."""
+    bindings = [_binding_targets(node) for node in _own_nodes(scope)]
+    bindings = [(bound, value) for bound, value in bindings if value is not None]
+    tainted = set()
     grew = True
     while grew:
         grew = False
-        for node in assigns:
-            target = node.targets[0].id
-            if target in spans:
+        for bound, value in bindings:
+            if set(bound) <= tainted:
                 continue
-            reads_clock = any(_is_clock_reference(sub, modules, names, selects)
-                              for sub in ast.walk(node.value))
-            if reads_clock or _mentions_a_name_of(node.value, spans):
-                spans.add(target)
+            if _reads_the_row_clock(value, tainted, modules, names, selects):
+                tainted.update(bound)
                 grew = True
-    return spans
+    return tainted
 
 
-def _bounds_a_product_limit_by_the_clock(node, spans):
-    """True for an assert comparison that holds a span of the row's clock from
-    below against a limit or delay of the product (`elapsed >= TOOL_TIMEOUT_S
-    + CHILD_GRACE_S`, `KILL_BOUND_S <= elapsed`).  A ceiling is not one: the
-    row's own wait ends it, stretched by the owner."""
-    if not isinstance(node, ast.Compare) or len(node.ops) != 1:
+def _greater_and_lesser_sides(compare, negated):
+    """[(greater, lesser)] for each adjacent pair of a (chained) comparison
+    that orders its sides; @negated reads `not a < b` as `a >= b`."""
+    pairs = []
+    sides = [compare.left] + list(compare.comparators)
+    for i, op in enumerate(compare.ops):
+        before, after = sides[i], sides[i + 1]
+        if not isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
+            continue
+        after_is_greater = isinstance(op, (ast.Lt, ast.LtE)) != negated
+        pairs.append((after, before) if after_is_greater else (before, after))
+    return pairs
+
+
+def _clock_bounds_a_product_limit(assertion, tainted, modules, names, selects):
+    """True for an assert that holds a span of the row's clock from below
+    against a limit or delay of the product (`elapsed >= TOOL_TIMEOUT_S +
+    CHILD_GRACE_S`, `KILL_BOUND_S <= elapsed < X`, `time.time() - t0 >=
+    LIMIT_S`).  A ceiling is not one: the row's own wait ends it, stretched
+    by the owner."""
+    negated_ids = {id(sub.operand) for sub in ast.walk(assertion.test)
+                   if isinstance(sub, ast.UnaryOp) and isinstance(sub.op, ast.Not)}
+    for sub in ast.walk(assertion.test):
+        if not isinstance(sub, ast.Compare):
+            continue
+        for greater, lesser in _greater_and_lesser_sides(sub, id(sub) in negated_ids):
+            if _reads_the_row_clock(greater, tainted, modules, names, selects) \
+                    and any(_is_product_bound_name(n) for n in ast.walk(lesser)):
+                return True
+    return False
+
+
+_PACE_OPERATORS = (ast.Div, ast.FloorDiv, ast.Mult)
+
+
+def _pace_from_the_clock(node, tainted, modules, names, selects):
+    """True for a statement that computes a count or a duration of the
+    product's pace from the row's clock (`expected = (held - DELAY) / PACE`,
+    `int(held / PACE)`, `ended - began - DELAY) // PACE`): the editor's own
+    trace says how long the hold was."""
+    bound, value = _binding_targets(node)
+    if value is None:
         return False
-    if isinstance(node.ops[0], (ast.Gt, ast.GtE)):
-        greater, lesser = node.left, node.comparators[0]
-    elif isinstance(node.ops[0], (ast.Lt, ast.LtE)):
-        greater, lesser = node.comparators[0], node.left
-    else:
-        return False
-    return (_mentions_a_name_of(greater, spans)
-            and any(_is_product_bound_name(sub) for sub in ast.walk(lesser)))
-
-
-def _expected_from_the_clock(node, spans):
-    """True for an assignment that computes a count or a duration of the
-    product's pace from a span of the row's clock (`expected = (held - DELAY)
-    / PACE`): the editor's own trace says how long the hold was."""
-    if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.BinOp)):
-        return False
-    scaled_span = any(isinstance(sub, ast.BinOp) and isinstance(sub.op, (ast.Div, ast.Mult))
-                      for sub in ast.walk(node.value))
-    return scaled_span and _mentions_a_name_of(node.value, spans)
+    scaled = any(isinstance(sub, ast.BinOp) and isinstance(sub.op, _PACE_OPERATORS)
+                 for sub in ast.walk(value))
+    return (scaled and _reads_the_row_clock(value, tainted, modules, names, selects)
+            and any(_is_product_bound_name(n) for n in ast.walk(value)))
 
 
 def _derived_from_the_clock_sites(tree, modules, names, selects):
-    """The lines of rule WQ in @tree: in each function, an expected count
-    computed from a span of the row's own clock, and an assert that holds such
-    a span from below against a limit or delay of the product."""
+    """The lines of rule WM in @tree, in every function and at module level: a
+    count computed from the row's own clock against the product's pace, and
+    an assert that holds a span of the row's clock from below against a limit
+    or delay of the product."""
     lines = []
-    for func in ast.walk(tree):
-        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        spans = _clock_derived_names(func, modules, names, selects)
-        if not spans:
-            continue
-        for node in _own_nodes(func):
-            if _expected_from_the_clock(node, spans):
+    scopes = [tree] + [node for node in ast.walk(tree)
+                       if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    for scope in scopes:
+        tainted = _clock_tainted_names(scope, modules, names, selects)
+        for node in _own_nodes(scope):
+            if _pace_from_the_clock(node, tainted, modules, names, selects):
                 lines.append(node.lineno)
-            if isinstance(node, ast.Assert) and any(
-                    _bounds_a_product_limit_by_the_clock(sub, spans)
-                    for sub in ast.walk(node.test)):
+            if isinstance(node, ast.Assert) and _clock_bounds_a_product_limit(
+                    node, tainted, modules, names, selects):
                 lines.append(node.lineno)
     return lines
 

@@ -219,7 +219,7 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
             # it, and polling for the PID file later cannot shorten what is
             # measured.  The bound is the limit the editor was handed (scaled
             # by the owner) plus the children's own grace, which is not.
-            t0 = time.time()
+            t0 = time.monotonic()
             s.key("\r", delay=0.2)
             started = _wait_file(s, pidf, START_LIMIT_S)
             pid = _tool_pid(trace) if started else None
@@ -227,7 +227,7 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
             s.key(ESC, delay=0.4)                      # closes the menu, not the run
             told = _wait_trace(s, trace, TIMED_OUT_TRACE,
                                TOOL_TIMEOUT_S + CHILD_GRACE_S + 10)
-            elapsed = time.time() - t0
+            elapsed = time.monotonic() - t0
             gone = pid is not None and _gone_within(s, pid, 1.0)
             s._drain(1.0)
             txt = _trace(trace)

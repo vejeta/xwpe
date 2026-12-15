@@ -75,8 +75,10 @@ def check_repeat_pace(trace_text, delay_ms, pace_ms, moved, low, high, slack):
     readings, as the click rows' does.  @moved is the lines the cursor went;
     the editor must say it took as many steps.  @low, @high and @slack are
     the fraction of the pace accepted below, above, and the few steps over
-    allowed for a timer a turn early.  A hold the editor read as shorter than
-    its repeat delay judges nothing about the pace: a skip names the times."""
+    allowed for a timer a turn early.  The rows hold the button longer than
+    the repeat delay on purpose, and load only lengthens the editor's reading
+    of the hold, so a reading inside the delay is an editor defect and fails,
+    naming the times."""
     hold = last_repeat_hold(trace_text)
     assert hold is not None, "the editor traced no repeating hold:\n" + trace_text
     press, release, steps = hold
@@ -84,11 +86,10 @@ def check_repeat_pace(trace_text, delay_ms, pace_ms, moved, low, high, slack):
     assert moved == steps, \
         "the cursor moved %d, the editor took %d steps" % (moved, steps)
     held_ms = release - press
-    if held_ms <= delay_ms:
-        pytest.skip("the editor read the release %d ms after the press, "
-                    "inside the %d ms repeat delay: no pace to judge "
-                    "(press-read %d, release-read %d)"
-                    % (held_ms, delay_ms, press, release))
+    assert held_ms > delay_ms, \
+        "the editor read the release %d ms after the press, inside the %d ms " \
+        "repeat delay, though the row held the button longer (press-read %d, " \
+        "release-read %d)" % (held_ms, delay_ms, press, release)
     repeats = steps - 1                 # the click's own step is the first
     expected = (held_ms - delay_ms) / pace_ms
     assert expected * low <= repeats <= expected * high + slack, \
