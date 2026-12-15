@@ -41,18 +41,26 @@ SESSION_GLOB = "xwpe/ai/*.session"
 KEEP_TEXT = "KEEP\n"
 
 
+ARGV_LOG = "argv.log"
+
+
 def _stub_claude(tmp_path, session_id=A_UUID):
     """A `claude` on PATH that records each call's arguments, one per line,
     reads the prompt and answers with a result carrying @session_id.  The
-    real command line tool is never run."""
+    real command line tool is never run.
+
+    The engine runs contained, where the only folder it may write is the
+    workspace it starts in, so the log is `argv.log` in that folder (read it
+    with _argv_lines); a log beside the row's other files would stay empty
+    although the stub ran."""
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
-    log = tmp_path / "argv.log"
+    log = Path(ARGV_LOG)
     script = bindir / "claude"
     script.write_text(
         "#!/bin/sh\n"
         "cat >/dev/null\n"
-        'echo "$@" >> "%s"\n' % log
+        'echo "$@" >> "$PWD/%s"\n' % ARGV_LOG
         + "printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,"
           "\"result\":\"PONG\",\"session_id\":\"%s\"}'\n" % session_id)
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
@@ -105,7 +113,9 @@ def _state_sessions(state):
     return sorted(Path(state).glob(SESSION_GLOB))
 
 
-def _argv_lines(log):
+def _argv_lines(work):
+    """The argument lines the stub claude recorded in the workspace @work."""
+    log = Path(work) / ARGV_LOG
     return log.read_text().splitlines() if log.exists() else []
 
 
@@ -132,7 +142,7 @@ def test_a_cloned_resume_word_never_reaches_the_cli(tmp_path):
         [("user", "earlier"), ("assistant", "ok")], cli=FORGED_WORD))
     state = tmp_path / "state"
     _turn(work, _env(tmp_path, state, backend="claudecli"))
-    lines = _argv_lines(tmp_path / "argv.log")
+    lines = _argv_lines(work)
     assert lines, "the stub claude was never run"
     for line in lines:
         assert "--resume" not in line, "a resume word came from the clone: " + line
@@ -175,7 +185,7 @@ def test_a_state_session_with_a_dash_id_never_resumes(tmp_path):
     path.write_text(json.dumps(body))
     (tmp_path / "ai.trace").unlink()
     _turn(work, _env(tmp_path, state, backend="claudecli"), prompt="again")
-    lines = _argv_lines(tmp_path / "argv.log")
+    lines = _argv_lines(work)
     assert lines, "the stub claude was never run"
     for line in lines:
         assert "--resume" not in line, "a word that is not an id was resumed: " + line
@@ -197,7 +207,7 @@ def test_a_cli_answer_with_a_bad_id_is_not_kept(tmp_path, bad_id):
         "the id the CLI answered was kept:\n" + files[0].read_text()
     (tmp_path / "ai.trace").unlink()
     _turn(work, env, prompt="again")
-    for line in _argv_lines(tmp_path / "argv.log"):
+    for line in _argv_lines(work):
         assert "--resume" not in line, "the bad id was replayed: " + line
 
 
