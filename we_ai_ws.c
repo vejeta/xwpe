@@ -588,9 +588,9 @@ static WpeCkRecord *ck_rec;
    before images, and the modes recorded for them), and what the assistant's
    own writes leave behind: the files whose permission bits were recorded
    before its first write to them (the list position is the record's number),
-   and the .bak copies kept for files the checkpoint could not copy.  They are
-   not the run's work: the review never lists them and a revert never removes
-   them. */
+   and the .bak copies those writes made.  The copies are the price of a write
+   being a Save, not the run's work: the review never lists them and a revert
+   never removes them. */
 #define WS_LEAF_MAX 96
 static char   ck_leaf[WS_LEAF_MAX];
 static char **ck_mode_paths; static int ck_mode_n, ck_mode_cap;
@@ -2506,49 +2506,16 @@ static mode_t ws_mode_recorded(const char *real)
 }
 
 /**
- * ws_backup_list - Make the review and the revert skip a .bak the run left, without saying anything.
- * @bak: the .bak's path ("" when none).  Only a run with a checkpoint lists.
+ * ws_backup_note - Remember a .bak that an assistant write made.
+ * @bak: the .bak's path as the write owner reported it ("" when none).
+ *
+ * The review, the created-file detection and the revert skip exactly the
+ * files noted here (ws_is_run_backup).  Only a run with a checkpoint notes.
  */
-static void ws_backup_list(const char *bak)
+static void ws_backup_note(const char *bak)
 {
  if (!ck_mode || !bak[0] || ws_list_has(ck_baks, ck_baks_n, bak)) return;
  ws_list_push(&ck_baks, &ck_baks_n, &ck_baks_cap, ws_strdup(bak));
-}
-
-/**
- * ws_backup_note - Remember a .bak kept because the checkpoint holds no copy, and say so once.
- * @f: any window of the editor; @bak: the .bak's path as the write owner reported it ("" when none).
- *
- * What the user gets: a file too large (or otherwise unable) to be copied by the checkpoint keeps
- * its old text in `<file>.bak`, and the pane says once for that file where it is and that `r`
- * cannot restore it.  The review, the created-file detection and the revert skip exactly the
- * files noted here (ws_is_run_backup).  Only a run with a checkpoint notes.
- */
-static void ws_backup_note(FENSTER *f, const char *bak)
-{
- char line[WPE_AI_REFUSAL_LINE_MAX];
- if (!ck_mode || !bak[0] || ws_list_has(ck_baks, ck_baks_n, bak)) return;
- ws_backup_list(bak);
- WPE_FMT_SHOWN(line, "the old text is in %s; r cannot restore this file", bak);
- wpe_ai_pane_error(f, line);
-}
-
-/**
- * ws_backup_settle - After a write, keep the .bak only when nothing else holds the old text.
- * @f: any window of the editor; @cover: what the door said before the write; @o: the write's outcome.
- *
- * What the user gets: a file the checkpoint or git holds leaves no .bak beside it, and `r`
- * restores it; a file nobody could copy keeps its .bak and the pane says where the old text is.
- * With no checkpoint the .bak stays as it always was.
- */
-static void ws_backup_settle(FENSTER *f, WpeAiCover cover, WpeWriteOutcome *o)
-{
- if (!o->bak_path[0]) return;
- if (cover == WPE_AI_COVER_HELD || cover == WPE_AI_COVER_ELSEWHERE) {
-  wpe_write_discard_backup(o);
-  return;
- }
- if (cover == WPE_AI_COVER_NO_COPY) ws_backup_note(f, o->bak_path);
 }
 
 /**
@@ -2609,8 +2576,7 @@ WpeAiWindowFile wpe_ai_window_file_state(FENSTER *f, const char *real, const Wpe
  * content; @x: what the look saw there; @o: receives the outcome.
  *
  * What the user gains: an approved write is a Save, as the editor's own.  The
- * old text is held by the checkpoint (the write's own .bak is removed once it is done; a file the
- * checkpoint could not copy keeps it, said once in the pane), the file keeps its inode, its other
+ * old text is kept in the file's .bak, the file keeps its inode, its other
  * names and its setuid, setgid and sticky bits, and a bit the system would not
  * keep is named.  It goes where the box said it would, into the file the box
  * was about: a link put in the last place, another file swapped in, or a name
@@ -2619,7 +2585,7 @@ WpeAiWindowFile wpe_ai_window_file_state(FENSTER *f, const char *real, const Wpe
  * file that is not the one the window read is refused as a Save refuses it.
  * Before the run's first write to a file its permission bits are recorded for
  * the revert, the file is copied when the checkpoint holds no copy of it (the
- * door, wpe_ai_checkpoint_before_write: git's checkpoint too), and a .bak that stays is
+ * door, wpe_ai_checkpoint_before_write: git's checkpoint too), and the .bak is
  * noted, so the review never lists it and the revert never removes it.
  *
  * When the window's file was replaced on disk by another plain file of the
@@ -2637,16 +2603,14 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
                              WpeWriteOutcome *o)
 {
  FENSTER *w = ws_window_of_file(f, real, x);
- WpeAiCover cover;
  int rc;
  ws_mode_record(f, real);
- cover = wpe_ai_checkpoint_before_write(f, real, WPE_AI_WRITER_TOOL);
+ wpe_ai_checkpoint_before_write(f, real, WPE_AI_WRITER_TOOL);
  if (w)
   rc = wpe_write_save_text_ask(real, text, &w->file_id, WPE_WRITE_NOFOLLOW, asked, x, o);
  else
   rc = wpe_write_save_text(real, text, NULL, WPE_WRITE_NOFOLLOW, x, o);
- if (rc == 0) ws_backup_settle(f, cover, o);
- else ws_backup_list(o->bak_path);
+ ws_backup_note(o->bak_path);
  if (rc == 0 && w) wpe_write_identity_set(&w->file_id, &o->written);
  return rc;
 }
