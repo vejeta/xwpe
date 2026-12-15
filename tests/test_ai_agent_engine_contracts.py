@@ -51,6 +51,11 @@ HOST_MOCK = textwrap.dedent('''\
     if facts:
         with open(facts, "a") as fh:
             fh.write("pid=%d sid=%d\\n" % (os.getpid(), os.getsid(0)))
+            try:
+                os.close(os.open("/dev/tty", os.O_RDWR))
+                fh.write("ctty=open\\n")
+            except OSError:
+                fh.write("ctty=none\\n")
             for fd in (0, 1, 2):
                 try: fh.write("fd%d=%s\\n" % (fd, os.readlink("/proc/self/fd/%d" % fd)))
                 except OSError as e: fh.write("fd%d=ERR %s\\n" % (fd, e))
@@ -209,16 +214,23 @@ def _sandboxed_facts_ok(facts):
 
 
 def _host_facts_ok(facts, want_fd0):
-    """Like _command_facts_ok but for HOST_MOCK's own facts format
-    ("pid=X sid=Y", no ppid token and no tty line): the hosted engine is a
-    python child, not a shell script, so its facts dump differs."""
+    """What a user needs of the hosted engine: the editor's terminal signals
+    (Ctrl-C, hangup on close) and job control never reach it, and it has no
+    controlling terminal.  For HOST_MOCK's facts format ("pid=X sid=Y", a
+    "ctty=" line, no ppid token): the engine runs in a pid namespace whose
+    first process leads a new session, so it reports a session that is
+    inside that namespace (its own init's, or its own).  A sid of 0 means the
+    session was not made inside the sandbox: its leader is outside the pid
+    namespace, whoever made it (the spawner's own setsid reads 0 too)."""
     d = _facts_fields(facts)
     pid_sid = next(l for l in facts.splitlines() if l.startswith("pid="))
     pid = int(pid_sid.split()[0].split("=")[1])
     sid = int(pid_sid.split()[1].split("=")[1])
     probs = []
-    if sid != pid:
-        probs.append("not its own session: pid=%d sid=%d" % (pid, sid))
+    if sid <= 0:
+        probs.append("session not made inside the sandbox: pid=%d sid=%d" % (pid, sid))
+    if d.get("ctty", "").strip() != "none":
+        probs.append("has a controlling terminal: ctty=%s" % d.get("ctty"))
     if want_fd0 not in d.get("fd0", ""):
         probs.append("fd0=%s" % d.get("fd0"))
     if "pipe" not in d.get("fd1", ""):
