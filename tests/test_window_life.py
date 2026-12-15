@@ -799,16 +799,19 @@ def task_is_waiting(w, server):
 
 # L7
 @pytest.mark.parametrize("kind", [FILE_MANAGER, PROJECT_LIST])
-def test_a_window_ended_under_a_waiting_assistant_task(tmp_path, kind):
-    """An assistant task asked from a File Manager, or from a project's file
-    list, waits for the backend's models; the user ends that window with its
-    own close key: the window is gone, the file window under it is still open,
-    the editor takes keys and nothing reports.
+def test_a_window_ended_over_a_waiting_assistant_task_leaves_the_task_running(
+        tmp_path, kind):
+    """An assistant task asked from the editor window waits for the backend's
+    models; the user opens a File Manager, or a project's file list, over it
+    and ends that window with its own close key: the window is gone, the file
+    window is still open, the editor takes keys, nothing reports, and the task
+    is still waiting with its line repainted, not dropped.
 
-    The task keeps the window it was asked from and repaints its waiting line
-    through it several times a second.  The end of every kind of window tells
-    the assistant to let go, so the next heartbeat paints through nothing that
-    is gone."""
+    The task keeps the editor window it was asked from and repaints its
+    waiting line through it several times a second.  The end of another window
+    tells the assistant to let go of that window only, so the heartbeat
+    neither paints through anything gone nor loses a task that is not the
+    ended window's."""
     workdir = str(tmp_path)
     trace = os.path.join(workdir, "ai.trace")
     filename = project_folder(tmp_path, "main.c") if kind == PROJECT_LIST \
@@ -819,16 +822,19 @@ def test_a_window_ended_under_a_waiting_assistant_task(tmp_path, kind):
         with WpeSession(workdir, SOURCE, filename=filename,
                         env_extra=assistant_env(workdir, server.url, trace),
                         wait=2.0) as w:
-            markers = open_the_window_of(kind, w)
             w.key(ALT.AI, delay=0.6)
             w.key("a", delay=1.0)
             assert wait_until(w, lambda: task_is_waiting(w, server),
                               tmo=OPEN_WAIT_S,
                               what="the task's waiting line, with its model "
                                    "listing out on the wire"), screen_text(w)
+            markers = open_the_window_of(kind, w)
             w.key(CLOSE_KEYS[kind], delay=1.0)
             w._drain(HEARTBEAT_WATCH_S)
             gone = not markers_up(w, markers)
+            still_waiting = wait_until(
+                w, lambda: WAITING_LINE in screen_text(w), tmo=OPEN_WAIT_S,
+                what="the task's waiting line after the window ended")
             report = sanitizer_report(workdir)
             alive = w.alive()
             code = w.exit_code()
@@ -845,6 +851,8 @@ def test_a_window_ended_under_a_waiting_assistant_task(tmp_path, kind):
         "the editor died after the %s closed under the waiting task " \
         "(exit %r):\n%s" % (kind, code, screen)
     assert gone, "the close key did not end the %s:\n%s" % (kind, screen)
+    assert still_waiting, \
+        "the task did not keep waiting after the %s ended:\n%s" % (kind, screen)
     assert windows == 1, \
         "the window list names %d windows for %s:\n%s" % (windows, filename,
                                                           screen)
