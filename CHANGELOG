@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* `xwpe-contain` no longer misses a stop signal (Ctrl-C, a timeout) that
+  arrives just before it goes to sleep to wait for the command or for room in
+  a full output pipe: the lane now ends at once instead of staying blocked
+  until the reader takes more.
 * Block > Write of a block that starts and ends inside one line now writes
   only the marked part ("world" out of "hello world"), not the whole line from
   its first column.

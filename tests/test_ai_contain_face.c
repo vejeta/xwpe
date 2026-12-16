@@ -5,17 +5,73 @@
  * case here is a command line and the sentence or the fields it must give;
  * nothing looks at the file system and nothing is started.
  *
+ * The last two cases are about a stop signal that lands between the face's look
+ * at its stop flag and the sleep that follows, the one moment a signal used to
+ * be lost.  They need that moment on demand, so this file includes the face's
+ * source and puts a hook in front of the two sleeps (poll, and the loop's
+ * wait): the hook raises SIGTERM after the look at the flag and before the
+ * sleep.  The first sleep is the wait for room in a full output pipe, the
+ * second is the wait for the command's end; each must end at once.
+ *
  * @scenario SC-ai-contain-face-parse
  * @scenario SC-ai-contain-face-strict
  * @scenario SC-ai-contain-face-env
+ * @scenario SC-ai-contain-face-stop-before-sleep
  */
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
+#include "../we_child.h"
 #include "../we_contain.h"
 #include "../we_contain_face.h"
+#include "../we_fdloop.h"
 #include "test_watchdog.h"
+
+/* What the hooks do on their next call: raise one SIGTERM, once. */
+static int raise_before_output_wait;
+static int raise_before_loop_sleep;
+static wpe_wait_pred loop_pred;
+
+/** hooked_poll - poll(), after a stop signal that lands just before the wait for room on the output. */
+static int hooked_poll(struct pollfd *fds, nfds_t n, int timeout)
+{
+	if (raise_before_output_wait && n >= 1 && fds[0].fd == STDOUT_FILENO && (fds[0].events & POLLOUT)) {
+		raise_before_output_wait = 0;
+		raise(SIGTERM);
+	}
+	return poll(fds, n, timeout);
+}
+
+/** raising_pred - The face's condition, then one SIGTERM when it does not hold yet: the loop sleeps next. */
+static int raising_pred(void)
+{
+	int held = loop_pred();
+
+	if (!held && raise_before_loop_sleep) {
+		raise_before_loop_sleep = 0;
+		raise(SIGTERM);
+	}
+	return held;
+}
+
+/** hooked_wait_for - wpe_fd_wait_for() whose condition raises the stop signal after it was looked at. */
+static int hooked_wait_for(wpe_wait_pred pred, long deadline_ms, const char *what)
+{
+	loop_pred = pred;
+	return wpe_fd_wait_for(raising_pred, deadline_ms, what);
+}
+
+#define poll hooked_poll
+#define wpe_fd_wait_for hooked_wait_for
+#include "../we_contain_face.c"
+#undef poll
+#undef wpe_fd_wait_for
 
 #define LINE_MAX_WORDS 40
 #define SENTENCE_MAX   512
@@ -230,6 +286,92 @@ static void test_the_helpers_own_forms_are_not_the_faces(void)
 		fail("dispatch", "a lane's line was not taken for the face's");
 }
 
+#define STOP_CASE_SECONDS test_scaled_seconds(10)
+#define FILL_CHUNK        4096
+
+/** fill_pipe - Write into the non-blocking @fd until the pipe has no room: a reader that never reads. */
+static void fill_pipe(int fd)
+{
+	char chunk[FILL_CHUNK];
+
+	memset(chunk, 'x', sizeof chunk);
+	while (write(fd, chunk, sizeof chunk) > 0)
+		;
+}
+
+/** full_output_pipe - Put a full non-blocking pipe in place of the standard output; return the saved one. */
+static int full_output_pipe(int fds[2])
+{
+	int saved;
+
+	if (pipe(fds) < 0 || fcntl(fds[1], F_SETFL, O_NONBLOCK) < 0)
+		return -1;
+	fill_pipe(fds[1]);
+	fflush(stdout);
+	saved = dup(STDOUT_FILENO);
+	dup2(fds[1], STDOUT_FILENO);
+	return saved;
+}
+
+/* @scenario SC-ai-contain-face-stop-before-sleep */
+static void test_a_stop_before_the_wait_for_room_ends_the_wait(void)
+{
+	int fds[2], saved, put;
+
+	test_watchdog_arm("test_ai_contain_face: a stop that landed before the wait for room is lost", STOP_CASE_SECONDS);
+	saved = full_output_pipe(fds);
+	if (saved < 0) {
+		fail("full output", "no pipe could be made");
+		return;
+	}
+	face_interrupted = 0;
+	raise_before_output_wait = 1;
+	put = face_put("y", 1);
+	dup2(saved, STDOUT_FILENO);
+	close(saved);
+	close(fds[0]);
+	close(fds[1]);
+	if (put == 0)
+		fail("write", "a byte was written into a pipe nobody reads");
+	if (!face_interrupted)
+		fail("flag", "the stop was not seen");
+	test_watchdog_rearm_case();
+}
+
+/** ignore_bytes - The loop's callback for a descriptor whose bytes the case does not need. */
+static void ignore_bytes(int fd, void *data)
+{
+	(void)fd;
+	(void)data;
+}
+
+/* @scenario SC-ai-contain-face-stop-before-sleep */
+static void test_a_stop_before_the_loops_sleep_ends_the_wait(void)
+{
+	FaceRun run;
+	int quiet[2], waited;
+
+	test_watchdog_arm("test_ai_contain_face: a stop that landed before the loop's sleep is lost", STOP_CASE_SECONDS);
+	face_interrupted = 0;
+	memset(&run, 0, sizeof run);
+	face_waited = &run;
+	if (pipe(quiet) < 0) {
+		fail("quiet pipe", "no pipe could be made");
+		return;
+	}
+	wpe_fd_add(quiet[0], POLLIN, ignore_bytes, NULL);	/* the command's output: it says nothing */
+	raise_before_loop_sleep = 1;
+	waited = hooked_wait_for(face_over, WPE_WAIT_FOREVER, "the lane's command");
+	wpe_fd_del(quiet[0]);
+	close(quiet[0]);
+	close(quiet[1]);
+	if (!face_interrupted)
+		fail("flag", "the stop was not seen");
+	if (waited != WPE_WAIT_DONE)
+		fail("wait", "the wait did not end on the stop");
+	test_watchdog_rearm_case();
+}
+
 int main(void)
 {
 	test_watchdog_case("test_ai_contain_face (the lane's command line): a parse never ends", HANG_SECONDS);
@@ -240,6 +382,9 @@ int main(void)
 	test_a_variable_the_loader_or_a_shell_would_run_is_refused();
 	test_help_asks_for_the_usage_and_nothing_else_is_read();
 	test_the_helpers_own_forms_are_not_the_faces();
+	face_install_signals();
+	test_a_stop_before_the_loops_sleep_ends_the_wait();
+	test_a_stop_before_the_wait_for_room_ends_the_wait();
 	if (failures)
 		return 1;
 	printf("test_ai_contain_face: all cases hold\n");
