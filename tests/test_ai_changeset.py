@@ -16,15 +16,14 @@ import os
 import re
 import shutil
 import subprocess
-import time
 import pytest
 from build_config import requires
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_screen, wait_trace, wait_until, \
     without_own_paths
-from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, trace_text, wait_for, \
-    wait_scale
+from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, trace_text, \
+    wait_for, wait_scale
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
@@ -1846,15 +1845,15 @@ def _review_has_settled_or_stalled(trace):
     write to a full terminal is silent.  So a wait built on this fails for
     the block and not for the load."""
     quiet_s = FULL_PTY_QUIET_S * wait_scale()
-    seen = {"size": -1, "at": time.monotonic()}
+    seen = {"size": -1, "since": Stopwatch()}
 
     def settled_or_stalled():
         text = trace_text(trace)
         if "changeset n=" in text:
             return True
         if len(text) != seen["size"]:
-            seen["size"], seen["at"] = len(text), time.monotonic()
-        elif time.monotonic() - seen["at"] >= quiet_s:
+            seen["size"], seen["since"] = len(text), Stopwatch()
+        elif seen["since"].took() >= quiet_s:
             raise OwnerTimeout(
                 "the review wrote nothing to the trace for %d s (%d bytes) "
                 "and has not reached `changeset n=`" % (quiet_s, len(text)))
