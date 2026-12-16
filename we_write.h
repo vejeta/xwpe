@@ -294,6 +294,7 @@ WPE_WRITE_RESULT int wpe_write_range(struct FNST *f, const char *path,
    NULL for a plain Save.  A plain Save writes into the file the window read
    (f->file_id); when the name now leads to another file it asks or refuses. */
 int wpe_write_save(struct FNST *f, WpeWriteThen then, const char *keep_name);
+void wpe_write_set_saved_hook(void (*fn)(struct FNST *f));
 /* A window the editor writes itself (the assistant's composer and pane, a
    named report) has no file behind it: its title is a label, never a name.
    The owner refuses to write it under that title (a Save, a copy for the

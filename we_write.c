@@ -3991,6 +3991,23 @@ static void write_window_after_question(FENSTER *f, const char *path, WpeWriteOu
  write_window_pass(f, path, &accepted, o);
 }
 
+/** Who is told that a window's file was written (the editor sets it; the
+    programs that only link this owner leave it NULL). */
+static void (*write_saved_hook)(struct FNST *f);
+
+/**
+ * wpe_write_set_saved_hook - Name who is told when a window's file has been
+ * written.
+ * @fn: called with the window after every successful Save; NULL for none.
+ *
+ * The editor names its language client here, so a server that builds on a
+ * save hears of it from the one place a window's file is written.
+ */
+void wpe_write_set_saved_hook(void (*fn)(struct FNST *f))
+{
+ write_saved_hook = fn;
+}
+
 /**
  * write_window_file - Write the whole window to the file its name says.
  * @f: the window; @plain_save: a Save onto the window's own name, which asks
@@ -4044,6 +4061,8 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
   f->save = 0;
   write_final_break_after(f, e_window_text(f));
   e_window_text(f)->nul_dropped = 0;                /* the user knew, and the file is written */
+  if (write_saved_hook)
+   write_saved_hook(f);              /* a language server rebuilds on a save */
  }
  WpeMouseRestoreShape();
  return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);

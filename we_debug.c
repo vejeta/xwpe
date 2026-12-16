@@ -36091,6 +36091,28 @@ void e_lsp_after_bulk_edit(FENSTER *f)
  e_lsp_on_edit(f, WPE_CR);          /* WPE_CR path = poll + sync + refresh inlays */
 }
 
+/**
+ * e_lsp_after_save - A window's file was written: tell the language server.
+ * @f: the window whose file is now on disk.
+ *
+ * Sends the server the window's latest text first, so what it builds is
+ * what the user saved, then the save itself.  With Metals the save makes
+ * the file's project build again, and the run and debug lenses come back
+ * after a first build that finished too late.  Does nothing for a file the
+ * server is not open for.
+ */
+void e_lsp_after_save(FENSTER *f)
+{
+ char path[WPE_PATH_SIZE];
+
+ if (!g_lsp || !e_lsp_started(g_lsp))
+  return;
+ if (!e_lsp_path_of(f, path, sizeof path) || strcmp(path, g_lsp_file) != 0)
+  return;
+ e_lsp_sync(f);
+ e_lsp_did_save(g_lsp, g_lsp_file, g_lsp_synced_text);
+}
+
 /* Disconnect the language server (called on editor exit). */
 void e_lsp_ui_shutdown(void)
 {

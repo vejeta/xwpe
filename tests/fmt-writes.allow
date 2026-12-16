@@ -487,9 +487,6 @@ FMT|we_fl_unix.c|WpeOverwriteQuestion|1|move
 FMT|we_fl_unix.c|WpePrintFile|1|move
 FMT|we_lineend.c|e_eol_nul_sentence|2|move
 FMT|we_lsp.c|e_lsp_diagnostics_watch|2|move
-FMT|we_lsp.c|e_lsp_did_change|2|move
-FMT|we_lsp.c|e_lsp_did_focus|2|move
-FMT|we_lsp.c|e_lsp_did_open|2|move
 FMT|we_lsp.c|e_lsp_open_async|1|move
 FMT|we_lsp.c|lsp_abspath|1|move
 FMT|we_lsp.c|lsp_action_execute|1|move
