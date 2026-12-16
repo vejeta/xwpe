@@ -27,7 +27,14 @@
 #     e_d_program_wrote (and the capture's own helper) only;
 #     e_d_prog_output_append, _append_line and e_d_prog_output_add by the
 #     capture's own helpers and the writers that keep the program's text for
-#     the User Screen alone or show it themselves (CAPTURE_OK below).
+#     the User Screen alone (CAPTURE_OK below).  DAP and a68g hand their text
+#     to e_d_program_wrote like every other backend.
+#  P4 Program text is not said as a line.  A function that names the capture
+#     of the program's text (e_d_prog_output, or a call into it) or hands text
+#     to its door (e_d_program_wrote) does not also
+#     call e_d_p_message, e_view_append or e_view_append_line: a piece that
+#     ends inside a line would become a row of its own, and the program's
+#     empty lines would be dropped.  The door shows it on the program's row.
 #  P3 One door to the owner.  wpe_progrow_aside, _back and _cleared are named
 #     by we_waitline.c only; wpe_progrow_write by e_d_output_show and
 #     e_run_drain_pty only; wpe_progrow_end by e_d_quit_state,
@@ -50,9 +57,6 @@
 #  P9 An allow line is alive.  Its ceiling is what the sources hold now, to the
 #     count, so a line that is too high, or whose name is gone, fails until it
 #     is lowered or deleted.
-#
-# Not here yet, and in the pass that makes it true: P4 program text is not
-# said as a line (it needs DAP and a68g on the door).
 #
 # The allow file, tests/program-row.allow, has lines  name|count|reason.
 # The backends file, tests/program-row.backends, has lines  DEB_NAME|row.
@@ -92,7 +96,7 @@ KEEPERS='e_d_run_begin e_d_async_reset'
 OWNER_CALLS='wpe_progrow_write wpe_progrow_end wpe_progrow_cursor wpe_progrow_aside wpe_progrow_back wpe_progrow_cleared'
 BACKENDS_FILE=$HERE/program-row.backends
 BACKENDS_SRC=we_debug.c
-GONE='pty_owns_last_line pty_line_buf pty_line_len e_d_pty_flush_line e_d_pty_flush_to_messages e_d_pty_ensure_own_line e_d_pty_append_to_messages e_d_pty_read_to_messages e_d_messages_append_char e_d_messages_insert_char e_d_messages_erase_char e_d_a68g_show_in_messages g_dap_shown e_run_pty_apply_byte'
+GONE='pty_owns_last_line pty_line_buf pty_line_len e_d_pty_flush_line e_d_pty_flush_to_messages e_d_pty_ensure_own_line e_d_pty_append_to_messages e_d_pty_read_to_messages e_d_messages_append_char e_d_messages_insert_char e_d_messages_erase_char e_d_a68g_show_in_messages g_dap_shown e_d_dap_drop_line_cr e_d_dap_show_new_output e_run_pty_apply_byte'
 # P1: the one function that reads the program's terminal, and the names that
 # say a function holds that terminal.
 READER=e_d_pty_take
@@ -101,14 +105,18 @@ TERMINAL_NAMES='e_d_pty_master pty_fd'
 # P2: the functions that put bytes into the capture of the program's text.
 # TAKE_OK name e_d_prog_output_take: the door and the capture's own helper.
 # CAPTURE_OK name the other three: the capture's own helpers, pdb (its text is
-# kept for the User Screen only, never shown in Messages), the Ctrl-F9 run
-# (it is no debug session and feeds the User Screen), and, until the program
-# text of DAP and a68g goes through the door, the two that show it themselves.
+# kept for the User Screen only, never shown in Messages) and the Ctrl-F9 run
+# (it is no debug session and feeds the User Screen).
 CAPTURE_TAKE=e_d_prog_output_take
 CAPTURE_NAMES='e_d_prog_output_append e_d_prog_output_append_line e_d_prog_output_add'
 TAKE_OK='e_d_program_wrote e_d_prog_output_take e_d_prog_output_append'
-CAPTURE_OK='e_d_prog_output_append e_d_prog_output_append_line e_d_prog_output_add e_d_pdb_capture_output e_run_drain_pty e_d_dap_on_output e_d_a68g_scan'
-WATCH="$OWNER_CALLS $STATE $GONE $TERMINAL_NAMES read $CAPTURE_TAKE $CAPTURE_NAMES"
+CAPTURE_OK='e_d_prog_output_append e_d_prog_output_append_line e_d_prog_output_add e_d_pdb_capture_output e_run_drain_pty'
+# P4: the capture's own name, and the writers of a line that must not be
+# called by a function that handles the program's text.
+CAPTURE_VAR=e_d_prog_output
+DOOR=e_d_program_wrote
+SAY_NAMES='e_d_p_message e_view_append e_view_append_line'
+WATCH="$OWNER_CALLS $STATE $GONE $TERMINAL_NAMES read $CAPTURE_TAKE $CAPTURE_NAMES $CAPTURE_VAR $DOOR $SAY_NAMES"
 
 . "$(dirname "$0")/workdir.sh"
 work_dir program-row $BAD
@@ -203,7 +211,9 @@ aggregate() {
         -v owner_calls="$OWNER_CALLS" -v reader="$READER" \
         -v reader_file="$READER_FILE" -v terminal="$TERMINAL_NAMES" \
         -v take_name="$CAPTURE_TAKE" -v capture_names="$CAPTURE_NAMES" \
-        -v take_ok="$TAKE_OK" -v capture_ok="$CAPTURE_OK" '
+        -v take_ok="$TAKE_OK" -v capture_ok="$CAPTURE_OK" \
+        -v capture_var="$CAPTURE_VAR" -v door="$DOOR" \
+        -v say_names="$SAY_NAMES" '
     function add(rule, text) { out[rule, ++count[rule]] = text }
     function in_list(list, word,   n, i, parts) {
       n = split(list, parts, " ")
@@ -258,8 +268,23 @@ aggregate() {
         if (held[key, cn[i]] > 0 && !in_list(capture_ok, fn))
           add("P2", "P2: " file ":" fn " calls " cn[i] "; only " capture_ok " may")
     }
+    # P4: a function that handles the capture of the program'"'"'s text does not
+    # also say a line: the door shows the text on the program'"'"'s own row.
+    function rule_p4(key,   parts, file, fn, i, nc, cn, ns, sn, takes, says) {
+      split(key, parts, "\t"); file = parts[1]; fn = parts[2]
+      if (fn == "(declaration)") return
+      takes = (held[key, capture_var] > 0 || held[key, take_name] > 0 ||
+               held[key, door] > 0)
+      nc = split(capture_names, cn, " ")
+      for (i = 1; i <= nc; i++) if (held[key, cn[i]] > 0) takes = 1
+      says = 0
+      ns = split(say_names, sn, " ")
+      for (i = 1; i <= ns; i++) if (held[key, sn[i]] > 0) says = 1
+      if (takes && says && !in_list(take_ok, fn) && !in_list(capture_ok, fn))
+        add("P4", "P4: " file ":" fn " handles the program'"'"'s text and says a line; the text goes through e_d_program_wrote")
+    }
     END {
-      for (k = 1; k <= nkeys; k++) { rule_p1(order[k]); rule_p2(order[k]) }
+      for (k = 1; k <= nkeys; k++) { rule_p1(order[k]); rule_p2(order[k]); rule_p4(order[k]) }
       ngone = split(gone, g, " ")
       for (i = 1; i <= ngone; i++) {
         have = total[g[i]] + 0
@@ -272,7 +297,7 @@ aggregate() {
       for (k = 1; k <= nallow; k++)
         if (!in_list(gone, allow_name[k]))
           add("P9", "P9: stale allow line, " allow_name[k] " is not a name of the gone list")
-      nrules = split("P1 P2 P3 P5 P6 P7 P9", ord, " ")
+      nrules = split("P1 P2 P3 P4 P5 P6 P7 P9", ord, " ")
       for (r = 1; r <= nrules; r++)
         for (k = 1; k <= count[ord[r]]; k++) print out[ord[r], k]
     }' >> "$agg_out"
@@ -370,7 +395,7 @@ canary_quiet() {
   file=$1; text=$2
   plant_text "$file" "$text"
   scan_changed "$file"
-  if grep -q '^P[123]:' "$WORK/canary.out"; then
+  if grep -q '^P[1234]:' "$WORK/canary.out"; then
     problem "canary quiet: a call inside an allowed function in $file was named"
   fi
 }
@@ -409,6 +434,9 @@ else
   canary P2 we_debug.c 'static void planted_capture(void)\n{\n e_d_prog_output_take("x", 1);\n}'
   canary P2 we_debug.c 'static void planted_append(void)\n{\n e_d_prog_output_append("x", 1);\n}'
   canary P2 we_prog.c 'static void planted_add(void)\n{\n e_d_prog_output_add("x", 1);\n}'
+  # P4: the program's text said as a line, by the capture's call or its name.
+  canary P4 we_debug.c 'static void planted_say(char *t, FENSTER *f)\n{\n e_d_program_wrote(t, 1);\n e_d_prog_output_take(t, 1);\n e_d_p_message(t, f, 0);\n}'
+  canary P4 we_debug.c 'static void planted_say_name(char *t, FENSTER *f)\n{\n e_view_append_line(e_d_prog_output);\n}'
   canary P5 we_progrow.c 'int g_planted_leak;'
   canary P5 we_progrow.c 'char *g_planted_text = "x";'
   canary P5 we_debug.c 'static void planted_state(void)\n{\n g_progrow.len = 0;\n}'
@@ -470,5 +498,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-program-row: ok (8 rules, every one with canaries)"
+echo "check-program-row: ok (9 rules, every one with canaries)"
 exit 0

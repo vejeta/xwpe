@@ -14574,3 +14574,211 @@ def test_a_stop_whose_file_is_not_here_and_frames_past_the_bound_is_said(
                     if "Program exited" in row and "with code" not in row], \
             "frames that were not read are no end of the program:\n%s" \
             % _screen(w)
+
+
+def _close_messages(w):
+    """Messages on top, then closed."""
+    w.key(ALT_2, delay=0.3)
+    w.key(CTRL_W, delay=0.3)
+    assert " Messages " not in _screen(w), \
+        "Ctrl-W should have closed Messages:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-66
+def test_gdb_a_frame_picked_with_messages_closed_does_not_open_it(
+        tmp_path, gdb_interface):
+    """A child of the program prints "AAA\\nBB" while the run is stopped and
+    Messages is closed.  Picking a frame in the Stack window is the user's
+    own jump: Messages stays closed.  The next step is a stop, and it opens
+    Messages with the text in it."""
+    _need("gcc", "gdb")
+    gate, prog = _child_print_session(tmp_path, "  x = 7;", "AAA\\nBB",
+                                      "B\\nCCC\\n")
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
+        _stopped_after_the_fork(w)
+        _close_messages(w)
+        _child_printed(w, gate, 1)
+        w.key(CTRL_G, "k", delay=0.5)
+        assert _wait_for(w, lambda: len(_stack_frames(w)) >= 1, STEP_TIMEOUT_S), \
+            "Ctrl-G K should list the frames:\n%s" % _screen(w)
+        w.key("\r", delay=0.8)
+        assert " Messages " not in _screen(w), \
+            "a frame picked by the user should not open Messages:\n%s" \
+            % _screen(w)
+        assert _step(w, F8, CHILD_PRINT_AFTER), _screen(w)
+        assert " Messages " in _screen(w), \
+            "the stop should open the Messages the child printed in:\n%s" \
+            % _screen(w)
+        assert _messages_hold(w, "AAA") and _messages_hold(w, "BB"), \
+            "Messages should hold what the child printed:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-66
+def test_gdb_a_stop_does_not_open_the_messages_the_user_has_seen(
+        tmp_path, gdb_interface):
+    """The child prints "AAA\\nBB" while Messages is closed and a frame is
+    picked.  The user opens Messages, reads it and closes it again.  The next
+    step prints nothing new, so its stop leaves Messages closed."""
+    _need("gcc", "gdb")
+    gate, prog = _child_print_session(tmp_path, "  x = 7;", "AAA\\nBB",
+                                      "B\\nCCC\\n")
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
+        _stopped_after_the_fork(w)
+        _close_messages(w)
+        _child_printed(w, gate, 1)
+        w.key(CTRL_G, "k", delay=0.5)
+        assert _wait_for(w, lambda: len(_stack_frames(w)) >= 1, STEP_TIMEOUT_S), \
+            "Ctrl-G K should list the frames:\n%s" % _screen(w)
+        w.key("\r", delay=0.8)
+        w.key(CTRL_G, "p", delay=0.8)    # the user opens Messages
+        assert _messages_hold(w, "BB"), \
+            "Messages should open and hold the child's text:\n%s" % _screen(w)
+        w.key(CTRL_W, delay=0.3)         # Messages is on top: close it
+        assert " Messages " not in _screen(w), \
+            "Ctrl-W should have closed Messages:\n%s" % _screen(w)
+        assert _step(w, F8, CHILD_PRINT_AFTER), _screen(w)
+        assert " Messages " not in _screen(w), \
+            "a stop with nothing new should not open Messages:\n%s" \
+            % _screen(w)
+
+
+# What a debug adapter's program prints in two parts with a stop between, as
+# source text in the language of the adapter, and the lines of its three
+# breakpoints: one before anything is printed (a stdio adapter forwards the
+# program's text only once the program runs on from its first stop), one
+# after the first part and one after the second.
+DAP_SPLIT_PROGRAMS = {
+    "go": ("package main\n\nimport \"fmt\"\n\nfunc main() {\n"
+           "\tx := 1\n"
+           "\tfmt.Print(\"@@FIRST@@\")\n"
+           "\tx++\n"
+           "\tfmt.Print(\"@@SECOND@@\")\n"
+           "\tx++\n"
+           "\t_ = x\n"
+           "}\n", (6, 8, 10)),
+    "rust": ("use std::io::Write;\n"
+             "fn main() {\n"
+             "    let mut x = 1;\n"
+             "    print!(\"@@FIRST@@\");\n"
+             "    std::io::stdout().flush().unwrap();\n"
+             "    x += 1;\n"
+             "    print!(\"@@SECOND@@\");\n"
+             "    std::io::stdout().flush().unwrap();\n"
+             "    x += 1;\n"
+             "    std::hint::black_box(x);\n"
+             "}\n", (3, 6, 9)),
+}
+# (first part, second part, the rows Messages holds for them).
+DAP_SPLIT_CASES = {
+    "line-across-a-continue": ("AAA\\nBB", "B\\nCCC\\n", ["AAA", "BBB", "CCC"]),
+    "empty-line-kept": ("A\\n\\n", "B\\n", ["A", "", "B"]),
+}
+
+
+# @scenario SC-debug-66
+@pytest.mark.parametrize("case", sorted(DAP_SPLIT_CASES))
+@pytest.mark.parametrize("adapter", DAP_ADAPTERS)
+def test_a_dap_program_line_started_before_a_stop_ends_on_its_own_row(
+        tmp_path, adapter, case):
+    """The program prints a first part and the run stops on a breakpoint;
+    Continue runs on to a third one, printing the rest on the way.  Messages
+    holds the program's rows as it printed them: a line left open at the
+    stop goes on in its own row, and an empty line the program printed is an
+    empty row."""
+    spec = DAP_CASES[adapter]
+    _need(*spec["need"])
+    first, second, expected = DAP_SPLIT_CASES[case]
+    text, stops = DAP_SPLIT_PROGRAMS[spec["lang"]]
+    if spec["lang"] == "go":
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    prog = text.replace("@@FIRST@@", first).replace("@@SECOND@@", second)
+    with WpeSession(str(tmp_path), prog, filename=spec["file"], wait=2.0,
+                    env_extra=dict(spec["env"]) or None) as w:
+        for line in stops:
+            _go_to_line(w, line)
+            w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == stops[0],
+                         spec["start_s"]), _screen(w)
+        for line in stops[1:]:
+            w.key(CTRL_G, "r", delay=1.0)
+            assert _wait_for(w, lambda: _mark_line(w) == line,
+                             DAP_FAR_RUN_S), _screen(w)
+        _assert_program_rows(w, expected)
+
+
+# An Algol 68 program that prints one line longer than the monitor's answer
+# buffer, which the editor reads in pieces, then stops on the next line.
+A68_LONG_LINE_LENGTH = 9000
+A68_LONG_LINE_PROG = (
+    "INT y := 0;\n"
+    "STRING s := \"\";\n"
+    "TO %d DO s +:= \"x\" OD;\n"
+    "print ((s, new line));\n"
+    "y := 1;\n"
+    "print ((y, new line))\n" % A68_LONG_LINE_LENGTH
+)
+A68_LONG_LINE_STOP = 5            # y := 1;
+A68_LONG_LINE_COLS = 140          # wider than a row of Messages
+A68_LONG_LINE_ROWS = 100          # tall enough for every row of the line
+
+
+# @scenario SC-debug-05
+def test_a68g_line_read_in_pieces_is_one_line_in_messages(tmp_path):
+    """A line of 9000 characters comes to the editor in more than one read.
+    Messages holds all of it, in rows as wide as the window allows and no
+    other: no piece ends a row of its own, no character is lost."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), A68_LONG_LINE_PROG, filename="p.a68",
+                    cols=A68_LONG_LINE_COLS, rows=A68_LONG_LINE_ROWS,
+                    wait=1.5) as w:
+        _go_to_line(w, A68_LONG_LINE_STOP)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == A68_LONG_LINE_STOP,
+                         A68_LONG_RUN_S), _screen(w)
+        rows = [r for r in _messages_whole(w) if r and set(r) == {"x"}]
+        width = len(rows[0]) if rows else 0
+        assert width and "".join(rows) == "x" * A68_LONG_LINE_LENGTH, \
+            "Messages should hold all %d characters, held %d" \
+            % (A68_LONG_LINE_LENGTH, len("".join(rows)))
+        assert len(rows) == -(-A68_LONG_LINE_LENGTH // width), \
+            "the line should fill rows of %d, in %d rows, not %d" \
+            % (width, -(-A68_LONG_LINE_LENGTH // width), len(rows))
+
+
+# A program that ends its last line and returns a code.
+LINE_END_EXIT_PROG = (
+    "#include <stdio.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  int x = 3;\n"
+    "  printf(\"AAA\\n\"); fflush(stdout);\n"
+    "  return x;\n"
+    "}\n"
+)
+LINE_END_EXIT_BREAK = 6           # return x;
+
+
+# @scenario SC-debug-66
+def test_gdb_exit_line_comes_right_under_the_programs_last_line(
+        tmp_path, gdb_interface):
+    """The program prints "AAA" with its line end and returns 3.  Messages
+    holds "AAA" and under it "Program exited with code 3": no empty row
+    between them, which in the small Messages window pushes the program's
+    last line out of view."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), LINE_END_EXIT_PROG, filename="p.c",
+                    wait=1.5) as w:
+        _go_to_line(w, LINE_END_EXIT_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == LINE_END_EXIT_BREAK,
+                         START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _messages_hold(w, "End of Debugging"),
+                         START_TIMEOUT_S), _screen(w)
+        assert _rows_hold_in_order(
+            _messages_whole(w), ["AAA", "Program exited with code 3"]), \
+            "the exit line should follow the program's last line:\n%s" \
+            % "\n".join(_messages_whole(w))

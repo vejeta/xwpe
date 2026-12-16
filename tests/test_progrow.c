@@ -236,6 +236,35 @@ static void test_after_the_end_the_row_is_ordinary(void)
  free_buffer(b);
 }
 
+/* A line the program ended leaves no empty row between it and the next
+   writer's line, so the program's last output stays in a small window. */
+static void test_the_row_after_the_last_line_end_is_not_a_row_of_output(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "x\n");
+ wpe_progrow_end();
+ output(b, "Program exited");
+ chk_row("the program's line", b, 0, "x");
+ chk_row("the exit line right under it", b, 1, "Program exited");
+ chk("no empty row between them", b->mxlines, 2);
+ free_buffer(b);
+}
+
+/* The same while the program goes on: its next line starts after the news. */
+static void test_the_program_goes_on_after_news_that_took_its_empty_row(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "x\n");
+ output(b, "news");
+ prog(b, "y\n");
+ chk_row("first line", b, 0, "x");
+ chk_row("the news right under it", b, 1, "news");
+ chk_row("the program's next line", b, 2, "y");
+ free_buffer(b);
+}
+
 /* The end inside another writer's bracket lays the row, then forgets it. */
 static void test_the_end_inside_a_bracket_lays_the_row_first(void)
 {
@@ -401,6 +430,8 @@ int main(void)
  test_messages_cleared_inside_a_bracket_loses_the_line();
  test_after_the_end_the_row_is_ordinary();
  test_the_end_inside_a_bracket_lays_the_row_first();
+ test_the_row_after_the_last_line_end_is_not_a_row_of_output();
+ test_the_program_goes_on_after_news_that_took_its_empty_row();
  test_backspace_takes_a_whole_character();
  test_a_long_line_wraps_and_loses_nothing();
  test_a_character_is_not_cut_between_rows();

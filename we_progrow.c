@@ -47,7 +47,11 @@
    has (0 = the program has no unfinished line), whether its row is out of the
    buffer inside another writer's bracket, whether the program's own write is
    in progress (the brackets it makes itself take nothing aside), and whether
-   the program ended while the row was aside (it is laid, then forgotten). */
+   the program ended while the row was aside (it is laid, then forgotten).
+   tail_empty says the owner added an empty row after the program's last
+   line end and no byte has been typed on it: it is the program's row for
+   the next byte, not a row of output, and another writer's line takes its
+   place. */
 static struct
 {
  char *text;
@@ -56,6 +60,7 @@ static struct
  int aside;
  int ending;
  int writing;
+ int tail_empty;
 } g_progrow;
 
 /**
@@ -206,6 +211,7 @@ static int progrow_finish_row(BUFFER *b, int *dirty)
    r = progrow_store_last_row(b);
   if (r == E_BUFFER_OK)
    r = progrow_add_row(b);
+  g_progrow.tail_empty = (r == E_BUFFER_OK);
  }
  g_progrow.len = 0;
  *dirty = 0;
@@ -269,6 +275,7 @@ static int progrow_type_byte(BUFFER *b, unsigned char c, int *dirty)
  if (progrow_reserve() != 0)
   return(E_BUFFER_NOMEM);
  g_progrow.text[g_progrow.len++] = (char)c;
+ g_progrow.tail_empty = 0;
  *dirty = 1;
  return(E_BUFFER_OK);
 }
@@ -423,6 +430,29 @@ int wpe_progrow_cursor(const BUFFER *b, int *row, int *len)
 }
 
 /**
+ * progrow_take_back_tail - Take the empty row the owner added after the
+ * program's last line end out of the way of another writer.
+ * @b: the Messages text, its waiting lines out.
+ *
+ * What the user gets: the line that follows the program's output ("Program
+ * exited") comes right under its last line, not under an empty row that
+ * pushes the output out of the small Messages window.  The row is only taken
+ * while it is still empty; a program that prints again adds its own.
+ */
+static void progrow_take_back_tail(BUFFER *b)
+{
+ int last = b->mxlines - 1;
+
+ if (!g_progrow.tail_empty)
+  return;
+ g_progrow.tail_empty = 0;
+ if (last < 1 || wpe_row_len(b, last) != 0)
+  return;
+ if (e_buffer_delete_lines(b, last, 1, E_BUFFER_STEP_NEW) != E_BUFFER_OK)
+  progrow_refuse(b);
+}
+
+/**
  * wpe_progrow_aside - Another writer is about to append to Messages.
  * @b: the Messages text, its waiting lines already out.
  *
@@ -433,8 +463,13 @@ void wpe_progrow_aside(BUFFER *b)
 {
  int last;
 
- if (g_progrow.writing || g_progrow.len == 0 || g_progrow.aside || b == NULL)
+ if (g_progrow.writing || g_progrow.aside || b == NULL)
   return;
+ if (g_progrow.len == 0)
+ {
+  progrow_take_back_tail(b);
+  return;
+ }
  last = b->mxlines - 1;
  if (!progrow_row_reads_text(b, last))
  {
@@ -479,4 +514,5 @@ void wpe_progrow_back(BUFFER *b)
 void wpe_progrow_cleared(void)
 {
  progrow_forget();
+ g_progrow.tail_empty = 0;
 }

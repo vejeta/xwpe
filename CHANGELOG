@@ -66,6 +66,10 @@ Bugs fixed in 1.6.x:
   program prints while it is stopped reaches Messages when you press Alt-F5
   or step (it only reached the User Screen before), and a Messages you had
   closed opens again at the next stop when the program printed since.
+* Under a68g and the debug adapters (Go, Rust) the program's text reaches
+  Messages as it printed it: a line left unfinished at a stop goes on in its
+  own row, empty lines stay, and a long a68g line is no longer cut short.  A
+  frame you pick in the Stack window no longer opens a Messages you closed.
 * Keys: Alt-G is Go to Line in every mode, wpe and xwpe included; the
   assistant's menu opens on Alt-A (it was on Alt-G, which hid Go to Line in
   the programming editor), and Execute Make moved from Alt-A to Alt-K.  The

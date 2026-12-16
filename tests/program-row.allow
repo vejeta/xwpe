@@ -8,6 +8,4 @@
 # may only fall: each pass that moves a writer onto the owner lowers it, and
 # a name that is back above its ceiling fails the check.  A ceiling above
 # what the sources hold fails too, so no slack is left behind.
-e_d_a68g_show_in_messages|2|a68g's piece writer, until it moves onto the door
-g_dap_shown|7|DAP's shown index, until it becomes the door's
 e_run_pty_apply_byte|2|the Run path's byte step, until it moves onto the owner

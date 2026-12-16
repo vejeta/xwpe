@@ -984,6 +984,7 @@ void e_mouse_flush(void);
 int e_pty_key_bytes(int key, unsigned char *buf);
 void e_pty_send_key(int fd, int key);
 int e_d_pty_type(int key);
+void e_d_output_messages_opened(void);
 void e_free_all_pics(ECNT *cn);
 void e_repaint_desk_nopic(FENSTER *f);
 void e_relayout_windows(ECNT *cn, int old_scol, int old_slns);
