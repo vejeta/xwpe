@@ -375,6 +375,20 @@
    "status": "new"
   },
   {
+   "id": "SC-line-endings-49",
+   "requirement": "Block > Write of a block inside one line writes only the marked columns",
+   "layer": "ncurses",
+   "test": "tests/test_line_endings.py::test_block_write_of_a_block_inside_one_line_writes_only_the_marked_columns",
+   "status": "new"
+  },
+  {
+   "id": "SC-line-endings-50",
+   "requirement": "Block > Write across rows keeps its first and last partial rows",
+   "layer": "ncurses",
+   "test": "tests/test_line_endings.py::test_block_write_across_rows_keeps_its_first_and_last_partial_rows",
+   "status": "new"
+  },
+  {
    "id": "SC-line-endings-47",
    "requirement": "The post-edit hook reads the copy of a CRLF file with CR LF breaks",
    "layer": "ncurses",

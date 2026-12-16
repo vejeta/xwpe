@@ -707,9 +707,10 @@ static void eol_row_out(EolSink *k, BUFFER *b, int y, int from, int limit, int e
 
 /**
  * eol_walk - Hand the rows of a range of the buffer to a sink, in a style.
- * @k: the sink; @b: the buffer; @ya, @xa, @ye, @xe: the range as e_write has
- * always taken it: the rows from @ya (from column @xa on, when the range
- * goes on to a later row) up to row @ye, which is written up to column @xe;
+ * @k: the sink; @b: the buffer; @ya, @xa, @ye, @xe: the range: the rows
+ * from @ya (from column @xa on) up to row @ye, which is written up to column
+ * @xe.  A range that starts and ends on one row is that row from @xa to @xe,
+ * so the block "world" inside "hello world" is written as "world".
  * @eol: the style; @keep_final: leave out the break of the buffer's last
  * row when the file had none.
  */
@@ -722,7 +723,7 @@ static void eol_walk(EolSink *k, BUFFER *b, int ya, int xa, int ye, int xe, int 
  for (j = ya; j < ye && j < b->mxlines; j++)
   eol_row_out(k, b, j, (j == ya) ? xa : 0, INT_MAX, eol, omit && j == last);
  if (j < b->mxlines)
-  eol_row_out(k, b, j, 0, xe, eol, omit && j == last);
+  eol_row_out(k, b, j, (j == ya) ? xa : 0, xe, eol, omit && j == last);
 }
 
 /**
@@ -776,21 +777,12 @@ size_t e_eol_text(BUFFER *b, int ya, int xa, int ye, int xe, int eol, int keep_f
  *
  * LF breaks, a line folded over several rows joined, and the first row taken
  * from column @xa also when the block ends on that same row: a copy of
- * "world" out of "hello world" is "world".  (e_eol_text keeps the range as
- * Block > Write has always taken it, which starts a one-row range at the
- * row's start.)
+ * "world" out of "hello world" is "world".
  * Return: the number of bytes, as e_eol_text.
  */
 size_t e_eol_block_text(BUFFER *b, int ya, int xa, int ye, int xe, char **out)
 {
- EolSink k;
-
- if (ya != ye)
-  return(e_eol_text(b, ya, xa, ye, xe, E_EOL_LF, 0, out));
- memset(&k, 0, sizeof(k));
- if (ya >= 0 && ya < b->mxlines)
-  eol_row_out(&k, b, ya, xa, xe, E_EOL_LF, 0);
- return(eol_sink_text(&k, out));
+ return(e_eol_text(b, ya, xa, ye, xe, E_EOL_LF, 0, out));
 }
 
 /**

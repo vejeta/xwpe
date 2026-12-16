@@ -617,6 +617,40 @@ def test_a_copy_of_the_end_of_a_line_reaches_the_os_clipboard_from_its_column(tm
     assert across == "world\nsecond", repr(across)
 
 
+def _block_write_named(w, name):
+    """Block > Write of the marked block to @name, then its bytes on disk."""
+    w.key(ctrl("k"), "w")
+    w.key(*name, "\r")
+    return open(os.path.join(w.workdir, name), "rb").read()
+
+
+# @scenario SC-line-endings-49
+def test_block_write_of_a_block_inside_one_line_writes_only_the_marked_columns(tmp_path):
+    from wpe_driver import WpeSession
+    right = "\033[C"
+    with WpeSession(str(tmp_path), "hello world\nsecond\n", filename="t.c") as w:
+        w.key(*([right] * 6))
+        w.key(ctrl("k"), "b")
+        w.key(*([right] * 5))
+        w.key(ctrl("k"), "k")
+        got = _block_write_named(w, "out.txt")
+    assert got == b"world", got
+
+
+# @scenario SC-line-endings-50
+def test_block_write_across_rows_keeps_its_first_and_last_partial_rows(tmp_path):
+    from wpe_driver import WpeSession
+    right = "\033[C"
+    down = "\033[B"
+    with WpeSession(str(tmp_path), "hello world\nsecond line\n", filename="t.c") as w:
+        w.key(*([right] * 6))
+        w.key(ctrl("k"), "b")
+        w.key(down)
+        w.key(ctrl("k"), "k")
+        got = _block_write_named(w, "out.txt")
+    assert got == b"world\nsecond", got
+
+
 def test_the_drivers_text_keeps_the_carriage_return_the_editor_saved(tmp_path):
     """A CR LF file saved by the editor is read back by text() with its CR.
     text() used to translate newlines, so every on-disk assertion made with

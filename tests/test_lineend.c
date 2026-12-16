@@ -493,6 +493,9 @@ static void test_a_range_is_written_as_e_write_took_it(void)
  n = e_eol_text(b, 1, 1, 2, 2, b->eol, 0, &out);
  chk_bytes("from a column to a column", out, n, LIT("wo\r\nth"));
  free(out);
+ n = e_eol_text(b, 1, 1, 1, 3, b->eol, 0, &out);
+ chk_bytes("inside one row", out, n, LIT("wo"));
+ free(out);
  free_buffer(b);
 }
 

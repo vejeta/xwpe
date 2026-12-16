@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Block > Write of a block that starts and ends inside one line now writes
+  only the marked part ("world" out of "hello world"), not the whole line from
+  its first column.
 * A file the assistant writes no longer leaves a .bak beside it when the
   checkpoint holds its old text (r puts it back), and your own t.bak is never
   touched.  Text nothing else holds, such as your edit made during the run, is
