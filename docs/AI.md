@@ -272,10 +272,11 @@ the pane and to the CLI, never as "Denied by the user". A tool
 the editor does not know that names two files (`file_path` and `path`) is judged
 on both, and the one beyond the workspace decides. So is a place it names under
 any other key (`destination`, `target`), in an array (`path: ["../out/x"]`) or
-inside a nested object: every text that is one word and looks like a place (it
-starts with `/` or `~`, is `..`, or has a `/` in it, and is not a URL) is judged
+inside a nested object: every text that looks like a place (it starts with `/`
+or `~`, is `..`, or has a `/` in it, and is not a URL), blanks and all, is judged
 like a path, at every dial, so such a tool cannot reach beyond the workspace
-unasked. A request that names more than 16 places, or nests them deeper than 6
+unasked. A text that starts with `~` names a home folder the editor cannot
+judge, and the request is refused with the reason. A request that names more than 16 places, or nests them deeper than 6
 levels, is refused with the reason. A tool with no path is asked with every
 field its request carries. `Bash` (`command`, `description`,
 `run_in_background`, `timeout`, `dangerouslyDisableSandbox`), `WebFetch` (`url`,

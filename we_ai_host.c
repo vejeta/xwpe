@@ -433,10 +433,12 @@ static const char *host_act_whole_of(struct json_object *in)
  * host_text_is_place - Does this text of a request read as a place in the file system?
  * @s: a string of the request.
  *
- * A text is a place when it is one word (no blank or control byte), is not a URL, and starts with `/`
- * or `~`, is `..`, or has a `/` inside.  The test errs toward judging: a word that only looks like a
- * place is judged inside the workspace and passes where a file inside would, so the price of a false
- * hit is a box, never a refused write, while a place that is missed would be written unjudged.
+ * A text is a place when it is not empty, is not a URL (it holds no `://`), and starts with `/` or
+ * `~`, is `..`, or has a `/` inside; a blank or a control byte in it does not change that.  The test
+ * errs toward judging: a sentence that only looks like a place is judged inside the workspace and
+ * passes where a file inside would, so the price of a false hit is a box, while a place that is missed
+ * would be written unjudged.  A text that starts with `~` names a home folder, which cannot be judged,
+ * so a request holding one is refused, never passed.
  * Return: 1 for a place.
  */
 static int host_text_is_place(const char *s)
@@ -451,8 +453,8 @@ static int host_text_is_place(const char *s)
 static void host_act_add_place(host_act_cx *cx, const char *place)
 {
  if (cx->act.npaths >= WPE_HOST_ACT_PATHS_MAX) {
-  host_act_refuse(cx, "%s names more than %d places, more than the editor can judge; nothing was written",
-                  cx->tool, WPE_HOST_ACT_PATHS_MAX);
+  host_act_refuse(cx, "%s names more than %d places, more than the editor can judge; %s",
+                  cx->tool, WPE_HOST_ACT_PATHS_MAX, cx->outcome);
   return;
  }
  cx->act.paths[cx->act.npaths++] = place;
@@ -469,7 +471,7 @@ static void host_act_collect_value(host_act_cx *cx, struct json_object *v, int d
 {
  if (cx->act.kind == WPE_HOST_ACT_UNREADABLE) return;
  if (depth > HOST_ACT_PLACE_DEPTH_MAX) {
-  host_act_refuse(cx, "%s nests its fields deeper than the editor can judge; nothing was written", cx->tool);
+  host_act_refuse(cx, "%s nests its fields deeper than the editor can judge; %s", cx->tool, cx->outcome);
   return;
  }
  if (json_object_is_type(v, json_type_string)) {

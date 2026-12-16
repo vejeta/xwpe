@@ -222,4 +222,30 @@ def test_x2_places_inside_the_workspace_pass_at_auto_as_before(tmp_path):
 def test_x2_a_request_with_more_places_than_can_be_judged_is_refused(tmp_path):
     tool_input = {"targets": ["d%d/x" % n for n in range(40)]}
     trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", tool_input, "auto")
-    _refused(answer, trace, pane + seen["screen"], "more than the editor can judge")
+    _refused(answer, trace, pane + seen["screen"], "more than the editor can judge; nothing was run")
+
+
+def _nested(depth, place):
+    """A request whose one place lies @depth levels down: the key's own value is level 1."""
+    value = place
+    for _ in range(depth - 1):
+        value = [value]
+    return {"args": value}
+
+
+# @scenario SC-ai-agent-51
+def test_x2_a_place_at_the_deepest_level_searched_is_judged(tmp_path):
+    """The guard of the depth limit: a place 6 levels down is still found, marked and asked about."""
+    tool_input = _nested(6, OUTSIDE)
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", tool_input, "auto", _yes, box="diff-box")
+    assert "outside the workspace" in seen["first"], "the place is not marked:\n" + seen["first"]
+    _sent(tool_input, answer)
+
+
+# @scenario SC-ai-agent-51
+def test_x2_a_request_nested_deeper_than_can_be_searched_is_refused(tmp_path):
+    """A place one level below the search cannot be judged, so the request is refused with the reason,
+    at auto too.  Mutation: the depth limit stops the search without refusing."""
+    tool_input = _nested(7, OUTSIDE)
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", tool_input, "auto")
+    _refused(answer, trace, pane + seen["screen"], "nests its fields deeper than the editor can judge; nothing was run")

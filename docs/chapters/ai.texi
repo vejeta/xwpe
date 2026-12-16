@@ -1837,9 +1837,11 @@ refused the same way, with the reason in the pane and to the CLI, never as
 files (@code{file_path} and @code{path}) is judged on both, and the one beyond
 the workspace decides.  So is a place it names under any other key
 (@code{destination}, @code{target}), in an array or inside a nested object:
-every text that is one word and looks like a place (it starts with @samp{/} or
-@samp{~}, is @samp{..}, or has a @samp{/} in it, and is not a URL) is judged like
-a path, at every dial, so such a tool cannot reach beyond the workspace unasked.
+every text that looks like a place (it starts with @samp{/} or @samp{~}, is
+@samp{..}, or has a @samp{/} in it, and is not a URL), blanks and all, is judged
+like a path, at every dial, so such a tool cannot reach beyond the workspace
+unasked.  A text that starts with @samp{~} names a home folder the editor cannot
+judge, and the request is refused with the reason.
 A request that names more than 16 places, or nests them deeper than 6 levels, is
 refused with the reason.  A tool with no path is asked with every field its
 request carries.  @code{Bash} (@code{command}, @code{description},
