@@ -1073,7 +1073,12 @@ read-only; @code{AIContainRead} (colon separated folders, your own file only;
 be listed: it is shown read-only, whatever the workspace, with these
 places hidden (the list below), and the pane says once what stays hidden.  One
 that is @file{/} or the folder that holds your home and other homes stops the
-start with a pane line that names the key, the folder and why.
+start with a pane line that names the key, the folder and why.  The workspace
+is judged the same way: one that is @file{/} or a folder above your home
+(@file{/home}, say) is too wide to protect, so no assistant command, hosted
+engine or @command{xwpe-contain} run starts in it.  The line names the
+workspace and asks you to open a project folder.  Your home itself, or a
+folder inside it, is accepted.
 
 The places where a home keeps credentials are hidden even when something bound
 over them holds them, as when the workspace is your home or a granted folder

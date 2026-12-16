@@ -936,7 +936,11 @@ project that leads out counts as outside) and judges where a path really lands:
     may be listed: it is shown read-only, whatever the workspace, with these
     places hidden (the list below), and the pane says once what stays
     hidden.  One that is `/` or the folder that holds your home and other homes
-    stops the start with a pane line that names the key, the folder and why;
+    stops the start with a pane line that names the key, the folder and why.
+    The workspace is judged the same way: one that is `/` or a folder above
+    your home (`/home`, say) is too wide to protect, so no command, hosted
+    engine or `xwpe-contain` run starts in it, and the line asks you to open a
+    project folder (your home itself, or a folder inside it, is accepted);
   - none of the places where a home keeps credentials, even when something
     bound over them holds them (a workspace that is your home, a granted
     folder that holds `~/.ssh`): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`,

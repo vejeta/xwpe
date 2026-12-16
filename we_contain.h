@@ -574,6 +574,7 @@ int wpe_contain_test_view_make(WpeContainView *v, const WpeContainProfile *p, co
 int wpe_contain_test_name_ask(WpeContainView *v, const char *raw, WpeContainNameHow how, const char *key);
 int wpe_contain_test_names_lay(WpeContainView *v);
 const char *wpe_contain_test_name_why_not(WpeContainView *v, const char *real, WpeContainNameHow how);
+int wpe_contain_test_root_why_wide(const char *home, const char *path);
 int wpe_contain_test_masks_make(WpeContainView *v, const WpeContainProfile *p);
 int wpe_contain_test_lay_link(WpeContainView *v, const char *spot, const char *target);
 int wpe_contain_test_check_names(WpeContainView *v);
