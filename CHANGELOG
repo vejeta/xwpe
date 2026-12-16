@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The hosted engine's file request that names a home folder (`~/.bashrc`,
+  `~`, `~user/x`) is now refused at every dial, instead of being taken for
+  a file inside the workspace and passed at the edits and auto dials.
 * Block > Write of a block that starts and ends inside one line now writes
   only the marked part ("world" out of "hello world"), not the whole line from
   its first column.

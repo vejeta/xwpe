@@ -847,7 +847,9 @@ project that leads out counts as outside) and judges where a path really lands:
   and the words `outside the workspace`, with the place the file really lands on
   a row of its own when a link is on the way, and the pane names the file again
   once it is written. The file is opened at that place, so a link made after
-  the question makes the write fail instead of landing elsewhere.
+  the question makes the write fail instead of landing elsewhere. A hosted
+  request whose path starts with `~` (`~/.bashrc`, `~user/x`) cannot be placed
+  and is refused at every dial.
 - A write to a file inside the workspace that git, the editor or the hosted
   engine runs or obeys also asks at every dial, *auto* included: `.git` and
   everything below it (hooks, and a config that can name a command), at any

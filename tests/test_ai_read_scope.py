@@ -816,6 +816,48 @@ def test_a_hosted_file_tool_with_no_path_is_refused_never_passed_by_class(tmp_pa
 
 # @scenario SC-ai-agent-89
 @needs_host
+@pytest.mark.parametrize("policy", ["edits", "auto"])
+def test_a_hosted_write_to_a_home_path_is_refused_not_judged_inside(tmp_path, policy):
+    """`~/.bashrc` is not a file below the workspace: an engine that expands the
+    `~` writes the user's real file.  It is refused at the dial that would have
+    passed a write inside, and no file appears in the home."""
+    tree = Tree(tmp_path)
+    screens, screen, resp, trace = _host_perm(
+        tree, "Write", '{"file_path": "~/.bashrc", "content": "text\\n"}', policy, [])
+    assert not _allowed(resp), "a write to ~/.bashrc was allowed under %s:\n%s" % (policy, resp)
+    assert '"behavior":"deny"' in resp.replace(" ", ""), resp
+    assert "host Write path starts with ~: refused" in trace, trace
+    assert not (tree.ws / ".bashrc").exists() and not (tree.ws / "~").exists()
+
+
+# @scenario SC-ai-agent-89
+@needs_host
+@pytest.mark.parametrize("tool", ["Grep", "Glob"])
+def test_a_hosted_search_of_the_home_alone_is_refused(tmp_path, tool):
+    tree = Tree(tmp_path)
+    screens, screen, resp, trace = _host_perm(
+        tree, tool, '{"pattern": "x", "path": "~"}', "auto", [])
+    assert '"behavior":"deny"' in resp.replace(" ", ""), \
+        "a %s of ~ was passed:\n%s" % (tool, resp)
+    assert "host %s path starts with ~: refused" % tool in trace, trace
+
+
+# @scenario SC-ai-agent-89
+@needs_host
+@pytest.mark.parametrize("tool,body", [
+    ("Write", '"content": "t\\n"'), ("Read", '"offset": 0'),
+    ("Edit", '"old_string": "a", "new_string": "b"')])
+def test_a_hosted_tool_naming_another_users_home_is_refused(tmp_path, tool, body):
+    tree = Tree(tmp_path)
+    screens, screen, resp, trace = _host_perm(
+        tree, tool, '{"file_path": "~other/x", %s}' % body, "auto", [])
+    assert '"behavior":"deny"' in resp.replace(" ", ""), \
+        "a %s of ~other/x was passed:\n%s" % (tool, resp)
+    assert "host %s path starts with ~: refused" % tool in trace, trace
+
+
+# @scenario SC-ai-agent-89
+@needs_host
 def test_a_hosted_search_with_no_path_is_judged_at_the_working_directory(tmp_path):
     tree = Tree(tmp_path)
     screens, screen, resp, trace = _host_perm(

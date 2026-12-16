@@ -995,6 +995,9 @@ that names the path and says it is outside the workspace.  @code{apply_patch} re
 file it edits, so a file outside the workspace asks with the same box before
 anything is read, and @kbd{n} gives the model the same refusal whether or not
 the file exists; the write box then follows as for @code{write_file}.
+A request of the hosted engine whose path starts with @samp{~}
+(@file{~/.bashrc}, @file{~user/x}) cannot be placed and is refused at every
+dial.
 @end table
 
 A grant is shown, not hidden: the pane header says @samp{reads: 1 folder}

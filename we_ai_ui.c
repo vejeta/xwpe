@@ -20809,6 +20809,20 @@ enum host_scope_answer {
 };
 
 /**
+ * host_path_names_a_home - Does this path start with a home-folder mark (`~`, `~/x`, `~user/x`)?
+ * @path: the path a hosted tool's request carried.
+ *
+ * The user is protected from an engine that expands `~`: such a path is not a
+ * file below the workspace, whatever the editor would make of it by joining it
+ * to the workspace folder, so it must never be auto-approved as one.
+ * Return: 1 when the path starts with `~`.
+ */
+static int host_path_names_a_home(const char *path)
+{
+ return path[0] == '~';
+}
+
+/**
  * ai_host_scope_path - The place a hosted tool's request is about.
  * @name: the CLI's tool name; @path: the path its request carried, or NULL;
  * @buf/@sz: room for the path made absolute.
@@ -20818,8 +20832,11 @@ enum host_scope_answer {
  * names no path both mean a place below that folder, and are judged there,
  * whatever folder the editor itself was started in.  Any other tool of the
  * file classes that names no path cannot be judged, and what cannot be judged
- * is refused, never passed by its class.
- * Return: the path to judge, or NULL when there is none or it does not fit.
+ * is refused, never passed by its class.  A path that starts with `~` is not
+ * a place below the workspace either: an engine that expands it reaches a
+ * home folder, so it cannot be judged and is refused.
+ * Return: the path to judge, or NULL when there is none, it names a home
+ * folder, or it does not fit.
  */
 static const char *ai_host_scope_path(const char *name, const char *path, char *buf, size_t sz)
 {
@@ -20827,6 +20844,7 @@ static const char *ai_host_scope_path(const char *name, const char *path, char *
   if (strcmp(name, HOST_TOOL_GREP) && strcmp(name, HOST_TOOL_GLOB)) return NULL;
   path = AI_TOOL_LIST_DIR_DEFAULT;
  }
+ if (host_path_names_a_home(path)) return NULL;
  if (path[0] == '/' || !g_host_root) return path;
  if (wpe_fmt_whole(buf, sz, "%s/%s", g_host_root, path) != WPE_FMT_OK) return NULL;
  return buf;
@@ -20934,6 +20952,10 @@ static enum host_scope_answer host_scope_decide(FENSTER *f, const char *name,
  int where;
  if (cls != HOST_TOOL_CLASS_READ && !host_tool_judged_as_write(cls, path)) return HOST_SCOPE_DIAL;
  target = ai_host_scope_path(name, path, abs, sizeof abs);
+ if (!target && path && host_path_names_a_home(path)) {
+  wpe_ai_trace("host %s path starts with ~: refused", name);
+  return HOST_SCOPE_DENY;
+ }
  if (!target) {
   wpe_ai_trace("host %s names no path: refused", name);
   return HOST_SCOPE_DENY;
