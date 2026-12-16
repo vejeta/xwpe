@@ -85,6 +85,11 @@ Bugs fixed in 1.6.x:
   Messages as it printed it: a line left unfinished at a stop goes on in its
   own row, empty lines stay, and a long a68g line is no longer cut short.  A
   frame you pick in the Stack window no longer opens a Messages you closed.
+* A program started with Ctrl-F9 shows its text in Messages by the same rules
+  as under a debugger: a long line goes on in the rows below instead of
+  running past the window, a tab is spaces, and colour sequences leave no
+  stray "[31m" in the text.  A stop the user never sees (a breakpoint changed
+  while an Algol 68 program runs) no longer opens a Messages you closed.
 * Keys: Alt-G is Go to Line in every mode, wpe and xwpe included; the
   assistant's menu opens on Alt-A (it was on Alt-G, which hid Go to Line in
   the programming editor), and Execute Make moved from Alt-A to Alt-K.  The

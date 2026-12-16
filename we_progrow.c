@@ -43,6 +43,23 @@
 
 #define PROGROW_DEL 0x7F
 
+/* The bytes that are not text: the lowest printable byte, the escape that
+   starts a terminal sequence, the byte after it that opens a control
+   sequence, and the range of the byte that ends one. */
+#define PROGROW_FIRST_PRINTABLE 0x20
+#define PROGROW_ESC 0x1B
+#define PROGROW_CSI_OPEN '['
+#define PROGROW_CSI_FINAL_FIRST 0x40
+#define PROGROW_CSI_FINAL_LAST 0x7E
+
+/* A tab shows as the spaces that reach the next multiple of this. */
+#define PROGROW_TAB_STOP 8
+
+/* Where the program is in a terminal escape sequence it prints. */
+#define PROGROW_ESC_NONE 0
+#define PROGROW_ESC_SEEN 1
+#define PROGROW_ESC_CSI 2
+
 /* The unfinished line: its text exactly as its row reads, how many bytes it
    has (0 = the program has no unfinished line), whether its row is out of the
    buffer inside another writer's bracket, whether the program's own write is
@@ -51,7 +68,9 @@
    tail_empty says the owner added an empty row after the program's last
    line end and no byte has been typed on it: it is the program's row for
    the next byte, not a row of output, and another writer's line takes its
-   place. */
+   place; tail_row is that row's place, so a blank row another writer adds
+   around the bracket is never taken for it.  escape says the program is
+   inside a terminal escape sequence, which may go on in the next write. */
 static struct
 {
  char *text;
@@ -61,6 +80,8 @@ static struct
  int ending;
  int writing;
  int tail_empty;
+ int tail_row;
+ int escape;
 } g_progrow;
 
 /**
@@ -212,6 +233,7 @@ static int progrow_finish_row(BUFFER *b, int *dirty)
   if (r == E_BUFFER_OK)
    r = progrow_add_row(b);
   g_progrow.tail_empty = (r == E_BUFFER_OK);
+  g_progrow.tail_row = b->mxlines - 1;
  }
  g_progrow.len = 0;
  *dirty = 0;
@@ -281,21 +303,78 @@ static int progrow_type_byte(BUFFER *b, unsigned char c, int *dirty)
 }
 
 /**
+ * progrow_skip_escape - Take a byte that belongs to a terminal escape
+ * sequence out of the program's text.
+ * @c: the byte.
+ * Return: 1 when the byte was part of a sequence (it shows nothing), 0 when
+ * it is text and goes on to the byte step.
+ *
+ * What the user gets: a program that colours its words shows the words, not
+ * "[31m" and "[0m" around them.  A sequence that ends in the next write is
+ * still skipped; a line end inside one ends it and is kept.
+ */
+static int progrow_skip_escape(unsigned char c)
+{
+ if (c == PROGROW_ESC)
+ {
+  g_progrow.escape = PROGROW_ESC_SEEN;
+  return(1);
+ }
+ if (g_progrow.escape == PROGROW_ESC_NONE)
+  return(0);
+ if (g_progrow.escape == PROGROW_ESC_SEEN)
+ {
+  g_progrow.escape = (c == PROGROW_CSI_OPEN) ? PROGROW_ESC_CSI : PROGROW_ESC_NONE;
+  return(1);
+ }
+ if (c < PROGROW_FIRST_PRINTABLE)
+ {
+  g_progrow.escape = PROGROW_ESC_NONE;
+  return(0);
+ }
+ if (c >= PROGROW_CSI_FINAL_FIRST && c <= PROGROW_CSI_FINAL_LAST)
+  g_progrow.escape = PROGROW_ESC_NONE;
+ return(1);
+}
+
+/**
+ * progrow_type_tab - Type the spaces a tab stands for.
+ * @b: the Messages text; @dirty: set when the row changed.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ *
+ * What the user gets: two words the program separated with a tab stay apart,
+ * and the columns of a table it prints line up to the next multiple of eight.
+ */
+static int progrow_type_tab(BUFFER *b, int *dirty)
+{
+ int r = progrow_type_byte(b, ' ', dirty);
+
+ while (r == E_BUFFER_OK && g_progrow.len % PROGROW_TAB_STOP != 0)
+  r = progrow_type_byte(b, ' ', dirty);
+ return(r);
+}
+
+/**
  * progrow_apply_byte - One byte the program printed.
  * @b: the Messages text; @c: the byte; @dirty: set when the row changed.
  * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
  *
- * The one byte step of the program's text, whatever debugger it came from.
- * A carriage return and a NUL byte are dropped: a row of Messages is read as
- * a C string, so a NUL would cut the row where the line goes on, and the
- * row would no longer read as the line.
+ * The one byte step of the program's text, whatever it came from.  A carriage
+ * return and a NUL byte are dropped: a row of Messages is read as a C string,
+ * so a NUL would cut the row where the line goes on, and the row would no
+ * longer read as the line.  The other control bytes (a bell, a form feed) and
+ * terminal escape sequences show nothing; a tab is spaces.
  */
 static int progrow_apply_byte(BUFFER *b, unsigned char c, int *dirty)
 {
+ if (progrow_skip_escape(c))
+  return(E_BUFFER_OK);
  if (c == '\r' || c == '\0')
   return(E_BUFFER_OK);
  if (c == '\n')
   return(progrow_finish_row(b, dirty));
+ if (c == '\t')
+  return(progrow_type_tab(b, dirty));
  if (c == '\b' || c == PROGROW_DEL)
  {
   if (progrow_erase_changes_row())
@@ -303,6 +382,8 @@ static int progrow_apply_byte(BUFFER *b, unsigned char c, int *dirty)
   progrow_erase_char();
   return(E_BUFFER_OK);
  }
+ if (c < PROGROW_FIRST_PRINTABLE)
+  return(E_BUFFER_OK);
  return(progrow_type_byte(b, c, dirty));
 }
 
@@ -404,6 +485,7 @@ void wpe_progrow_write(BUFFER *b, const char *bytes, int n)
  */
 void wpe_progrow_end(void)
 {
+ g_progrow.escape = PROGROW_ESC_NONE;
  if (g_progrow.aside)
   g_progrow.ending = 1;
  else
@@ -446,7 +528,7 @@ static void progrow_take_back_tail(BUFFER *b)
  if (!g_progrow.tail_empty)
   return;
  g_progrow.tail_empty = 0;
- if (last < 1 || wpe_row_len(b, last) != 0)
+ if (last < 1 || last != g_progrow.tail_row || wpe_row_len(b, last) != 0)
   return;
  if (e_buffer_delete_lines(b, last, 1, E_BUFFER_STEP_NEW) != E_BUFFER_OK)
   progrow_refuse(b);
@@ -515,4 +597,5 @@ void wpe_progrow_cleared(void)
 {
  progrow_forget();
  g_progrow.tail_empty = 0;
+ g_progrow.escape = PROGROW_ESC_NONE;
 }

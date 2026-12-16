@@ -282,6 +282,78 @@ static void test_the_end_inside_a_bracket_lays_the_row_first(void)
  free_buffer(b);
 }
 
+/* A tab is the spaces to the next multiple of eight, so two words it
+   separated stay apart and a table's columns line up. */
+static void test_a_tab_is_spaces_to_the_next_stop(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "ab\tc\n");
+ chk_row("two letters, then spaces to column eight", b, 0, "ab      c");
+ prog(b, "\tx\n");
+ chk_row("a tab at the start of a row", b, 1, "        x");
+ prog(b, "12345678\ty\n");
+ chk_row("a tab at a stop goes to the next one", b, 2, "12345678        y");
+ free_buffer(b);
+}
+
+/* A colour escape shows nothing, also when its bytes arrive in two writes. */
+static void test_an_escape_sequence_shows_nothing(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "\x1b[31mred\x1b[0m text\n");
+ chk_row("the words only", b, 0, "red text");
+ prog(b, "a\x1b[3");
+ prog(b, "1;1Hb\n");
+ chk_row("a sequence cut between writes", b, 1, "ab");
+ prog(b, "c\x1b" "]d\n");
+ chk_row("a two-byte escape", b, 2, "cd");
+ prog(b, "e\x1b[3\nf\n");
+ chk_row("a line end ends a sequence and is kept", b, 3, "e");
+ chk_row("and the next row is text", b, 4, "f");
+ free_buffer(b);
+}
+
+/* The other control bytes show nothing and do not break the line. */
+static void test_other_control_bytes_show_nothing(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "a\a\x0b\x0c\x01z\n");
+ chk_row("the letters only", b, 0, "az");
+ free_buffer(b);
+}
+
+/* A sequence that was open when the program ended does not eat the next
+   program's text. */
+static void test_the_end_closes_an_open_escape_sequence(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "a\x1b[3");
+ wpe_progrow_end();
+ prog(b, "next\n");
+ chk_row("the next program's line", b, 1, "next");
+ free_buffer(b);
+}
+
+/* A blank row another writer adds around the bracket while the owner's empty
+   row is kept is that writer's, and stays. */
+static void test_a_strangers_blank_row_is_not_taken_back(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "x\n");
+ e_buffer_insert_blank(b, b->mxlines, E_BUFFER_STEP_NEW);
+ output(b, "news");
+ chk_row("the program's line", b, 0, "x");
+ chk_row("the owner's empty row", b, 1, "");
+ chk_row("the stranger's blank row", b, 2, "");
+ chk_row("the news", b, 3, "news");
+ free_buffer(b);
+}
+
 /* R13: backspace over a two-byte character takes the whole character. */
 static void test_backspace_takes_a_whole_character(void)
 {
@@ -361,13 +433,13 @@ static void test_carriage_return_ends_no_line(void)
  free_buffer(b);
 }
 
-/* The row comes back byte for byte: a tab and an ESC stay; a NUL is dropped,
-   as a row is read as a C string. */
+/* The row comes back byte for byte: a character of two bytes and a bracket
+   stay; a NUL is dropped, as a row is read as a C string. */
 static void test_the_row_comes_back_exactly(void)
 {
  BUFFER *b = fresh_messages();
- static const char sent[] = { 'A', '\t', 0x1b, '[', 0, 'Z' };
- static const char odd[] = { 'A', '\t', 0x1b, '[', 'Z' };
+ static const char sent[] = { 'A', (char)0xc3, (char)0xa9, '[', 0, 'Z' };
+ static const char odd[] = { 'A', (char)0xc3, (char)0xa9, '[', 'Z' };
 
  wpe_progrow_write(b, "top\n", 4);
  wpe_progrow_write(b, sent, (int) sizeof sent);
@@ -433,6 +505,11 @@ int main(void)
  test_the_row_after_the_last_line_end_is_not_a_row_of_output();
  test_the_program_goes_on_after_news_that_took_its_empty_row();
  test_backspace_takes_a_whole_character();
+ test_a_tab_is_spaces_to_the_next_stop();
+ test_an_escape_sequence_shows_nothing();
+ test_other_control_bytes_show_nothing();
+ test_the_end_closes_an_open_escape_sequence();
+ test_a_strangers_blank_row_is_not_taken_back();
  test_a_long_line_wraps_and_loses_nothing();
  test_a_character_is_not_cut_between_rows();
  test_carriage_return_ends_no_line();

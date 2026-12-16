@@ -14675,9 +14675,18 @@ DAP_SPLIT_CASES = {
 }
 
 
+# The pairs that cannot split a line: gdb's adapter hands the program's text
+# on in whole lines, so a line left open at a stop never reaches the editor
+# in two pieces and the case would pass whatever the door did with a piece.
+# Its empty-line case still runs.
+DAP_NO_OPEN_LINE = {("gdb-dap", "line-across-a-continue")}
+DAP_SPLIT_PAIRS = [(adapter, case) for adapter in DAP_ADAPTERS
+                   for case in sorted(DAP_SPLIT_CASES)
+                   if (adapter, case) not in DAP_NO_OPEN_LINE]
+
+
 # @scenario SC-debug-66
-@pytest.mark.parametrize("case", sorted(DAP_SPLIT_CASES))
-@pytest.mark.parametrize("adapter", DAP_ADAPTERS)
+@pytest.mark.parametrize("adapter,case", DAP_SPLIT_PAIRS)
 def test_a_dap_program_line_started_before_a_stop_ends_on_its_own_row(
         tmp_path, adapter, case):
     """The program prints a first part and the run stops on a breakpoint;
@@ -14745,6 +14754,68 @@ def test_a68g_line_read_in_pieces_is_one_line_in_messages(tmp_path):
         assert len(rows) == -(-A68_LONG_LINE_LENGTH // width), \
             "the line should fill rows of %d, in %d rows, not %d" \
             % (width, -(-A68_LONG_LINE_LENGTH // width), len(rows))
+
+
+# An Algol 68 program that prints, then loops in statements a68g can be
+# interrupted in; the row sets a breakpoint on the line after the loop while
+# the program runs.
+A68_SYNC_PROG = (
+    "INT y := 0;\n"
+    "y := 1;\n"
+    "print ((\"AAA\", new line));\n"
+    "INT n := 0;\n"
+    "WHILE n < 2000000000 DO n +:= 1 OD;\n"
+    "y := 2;\n"
+    "print ((y, new line))\n"
+)
+A68_SYNC_FIRST_LINE = 2      # y := 1;  the first stop
+A68_SYNC_BREAK_LINE = 6      # y := 2;  set while the program loops
+
+
+def _close_messages_if_open(w):
+    """Messages closed, whether it was open or not."""
+    if " Messages " in _screen(w):
+        _close_messages(w)
+
+
+# @scenario SC-debug-66
+def test_a68g_a_breakpoint_set_while_it_runs_opens_no_closed_messages(tmp_path):
+    """The program printed "AAA" while Messages was closed and now loops.  A
+    breakpoint set on a later line stops a68g for a moment to tell it (the
+    marks turn solid) and runs on: the user sees no stop, so Messages stays
+    closed.  The stop the user asks for (Pause) opens it, with the text."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), A68_SYNC_PROG,
+                    filename="p.a68", wait=2.0) as w:
+        _go_to_line(w, A68_SYNC_FIRST_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == A68_SYNC_FIRST_LINE,
+                         START_TIMEOUT_S), _screen(w)
+        _close_messages_if_open(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        _wait_for_the_pause_bar(w)
+        w._drain(PAUSE_SETTLE_S)         # the program has printed and loops
+        _go_to_line(w, A68_SYNC_BREAK_LINE)
+        w.key(CTRL_G, "b", delay=0.6)
+        assert _wait_for(w, lambda: A68_SYNC_BREAK_LINE in _breakpoint_lines(w)
+                         or " Messages " in _screen(w), A68_LONG_RUN_S), \
+            "the stop that tells a68g should turn line %d solid (hollow %s, " \
+            "solid %s):\n%s" % (A68_SYNC_BREAK_LINE, _unconfirmed_lines(w),
+                                _breakpoint_lines(w), _screen(w))
+        assert " Messages " not in _screen(w), \
+            "a stop the user never sees should not open Messages:\n%s" \
+            % _screen(w)
+        assert A68_SYNC_BREAK_LINE in _breakpoint_lines(w), \
+            "the breakpoint should be told to a68g (the stop was reached):\n%s" \
+            % _screen(w)
+        w.key(*CTRL_G_I, delay=0.5)
+        assert _wait_for(w, lambda: PAUSED_LINE in _bottom_row(w),
+                         PAUSE_TIMEOUT_S), \
+            "Ctrl-G I should stop the program:\n%s" % _screen(w)
+        assert _messages_hold(w, "AAA"), \
+            "the stop the user asked for should open Messages with the " \
+            "text:\n%s" % _screen(w)
 
 
 # A program that ends its last line and returns a code.

@@ -18,10 +18,12 @@
 
 /* The program printed: @n bytes go at the end of its output in Messages.
    A line feed ends the row, a carriage return is dropped (a lone one too),
-   backspace and DEL erase one whole character, any other byte is typed at the
-   end of the program's row, and a byte that does not fit in the width of the
-   row starts a continuation row.  It brackets itself with wpe_wait_lift and
-   wpe_wait_lay, so the waiting lines stay below it. */
+   backspace and DEL erase one whole character, a tab is the spaces to the
+   next multiple of eight, the other control bytes and terminal escape
+   sequences (also one that ends in a later write) show nothing, any other
+   byte is typed at the end of the program's row, and a byte that does not
+   fit in the width of the row starts a continuation row.  It brackets itself
+   with wpe_wait_lift and wpe_wait_lay, so the waiting lines stay below it. */
 void wpe_progrow_write(BUFFER *b, const char *bytes, int n);
 
 /* The program can print no more, or another program is about to start: its

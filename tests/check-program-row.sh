@@ -57,6 +57,10 @@
 #  P9 An allow line is alive.  Its ceiling is what the sources hold now, to the
 #     count, so a line that is too high, or whose name is gone, fails until it
 #     is lowered or deleted.
+#  P10 The Ctrl-F9 run goes through the owner.  e_run_drain_pty hands every
+#     read to wpe_progrow_write and says no line itself; e_run_with_pty ends
+#     the program's row twice, before the run and after it.  A run whose
+#     text is shown another way splits its half line again.
 #
 # The allow file, tests/program-row.allow, has lines  name|count|reason.
 # The backends file, tests/program-row.backends, has lines  DEB_NAME|row.
@@ -116,6 +120,11 @@ CAPTURE_OK='e_d_prog_output_append e_d_prog_output_append_line e_d_prog_output_a
 CAPTURE_VAR=e_d_prog_output
 DOOR=e_d_program_wrote
 SAY_NAMES='e_d_p_message e_view_append e_view_append_line'
+# P10: the Ctrl-F9 run's drain, and its start, which ends the program's row
+# before the run and after it.
+RUN_DRAIN=e_run_drain_pty
+RUN_START=e_run_with_pty
+RUN_START_ENDS=2
 WATCH="$OWNER_CALLS $STATE $GONE $TERMINAL_NAMES read $CAPTURE_TAKE $CAPTURE_NAMES $CAPTURE_VAR $DOOR $SAY_NAMES"
 
 . "$(dirname "$0")/workdir.sh"
@@ -213,7 +222,8 @@ aggregate() {
         -v take_name="$CAPTURE_TAKE" -v capture_names="$CAPTURE_NAMES" \
         -v take_ok="$TAKE_OK" -v capture_ok="$CAPTURE_OK" \
         -v capture_var="$CAPTURE_VAR" -v door="$DOOR" \
-        -v say_names="$SAY_NAMES" '
+        -v say_names="$SAY_NAMES" -v run_drain="$RUN_DRAIN" \
+        -v run_start="$RUN_START" -v run_start_ends="$RUN_START_ENDS" '
     function add(rule, text) { out[rule, ++count[rule]] = text }
     function in_list(list, word,   n, i, parts) {
       n = split(list, parts, " ")
@@ -283,8 +293,32 @@ aggregate() {
       if (takes && says && !in_list(take_ok, fn) && !in_list(capture_ok, fn))
         add("P4", "P4: " file ":" fn " handles the program'"'"'s text and says a line; the text goes through e_d_program_wrote")
     }
+    # P10: the Ctrl-F9 run hands its bytes to the owner and ends the row at
+    # its start and at its end; a drain that says a line itself, or one that
+    # forgets either call, shows the program'"'"'s text another way.
+    function rule_p10(key,   parts, file, fn, i, ns, sn) {
+      split(key, parts, "\t"); file = parts[1]; fn = parts[2]
+      if (fn == run_drain) {
+        p10_seen[fn] = 1
+        if (held[key, "wpe_progrow_write"] < 1)
+          add("P10", "P10: " file ":" fn " does not hand the program'"'"'s bytes to wpe_progrow_write")
+        ns = split(say_names, sn, " ")
+        for (i = 1; i <= ns; i++)
+          if (held[key, sn[i]] > 0)
+            add("P10", "P10: " file ":" fn " says a line with " sn[i] "; the text goes through wpe_progrow_write")
+      }
+      if (fn == run_start) {
+        p10_seen[fn] = 1
+        if (held[key, "wpe_progrow_end"] < run_start_ends)
+          add("P10", "P10: " file ":" fn " ends the program'"'"'s row fewer than " run_start_ends " times (at the start and at the end of the run)")
+      }
+    }
     END {
-      for (k = 1; k <= nkeys; k++) { rule_p1(order[k]); rule_p2(order[k]); rule_p4(order[k]) }
+      for (k = 1; k <= nkeys; k++) { rule_p1(order[k]); rule_p2(order[k]); rule_p4(order[k]); rule_p10(order[k]) }
+      if (nkeys > 0 && !p10_seen[run_drain])
+        add("P10", "P10: " run_drain " not found in the scanned tree (the scan is blind)")
+      if (nkeys > 0 && !p10_seen[run_start])
+        add("P10", "P10: " run_start " not found in the scanned tree (the scan is blind)")
       ngone = split(gone, g, " ")
       for (i = 1; i <= ngone; i++) {
         have = total[g[i]] + 0
@@ -297,7 +331,7 @@ aggregate() {
       for (k = 1; k <= nallow; k++)
         if (!in_list(gone, allow_name[k]))
           add("P9", "P9: stale allow line, " allow_name[k] " is not a name of the gone list")
-      nrules = split("P1 P2 P3 P4 P5 P6 P7 P9", ord, " ")
+      nrules = split("P1 P2 P3 P4 P5 P6 P7 P9 P10", ord, " ")
       for (r = 1; r <= nrules; r++)
         for (k = 1; k <= count[ord[r]]; k++) print out[ord[r], k]
     }' >> "$agg_out"
@@ -442,6 +476,9 @@ else
   canary P5 we_debug.c 'static void planted_state(void)\n{\n g_progrow.len = 0;\n}'
   canary P6 we_debug.c 'static void planted_gone(void)\n{\n pty_line_buf[0] = 0;\n}'
   canary P6 we_prog.c 'static int pty_owns_last_line;'
+  # P10: a drain that shows the text itself, and a run that ends the row once.
+  canary P10 we_debug.c 'static void e_run_drain_pty(void)\n{\n e_view_append(0, "x");\n}'
+  canary P10 we_debug.c 'static int e_run_with_pty(void)\n{\n wpe_progrow_end();\n return 0;\n}'
   canary P7 we_debug.c 'static void e_d_run_begin(void)\n{\n wpe_progrow_end();\n}'
   canary P7 we_debug.c 'static void e_d_async_reset(void)\n{\n wpe_progrow_cursor(0, 0, 0);\n}'
   # P8: a backend without a line, a line naming no row, a line for no backend.
@@ -498,5 +535,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-program-row: ok (9 rules, every one with canaries)"
+echo "check-program-row: ok (10 rules, every one with canaries)"
 exit 0

@@ -1292,9 +1292,10 @@ static int e_d_prog_output_take(const char *data, int len)
  return(0);
 }
 
-/* Append text of a writer that shows it itself (the step parsers of pdb and
-   a68g, the adapters, the Ctrl-F9 run): the program-text door has nothing
-   more to show for it, so what it had left to show stays what it had. */
+/* Append text of a writer that shows it itself or keeps it for the User
+   Screen only (pdb's output, the Ctrl-F9 run): the
+   program-text door has nothing more to show for it, so what it had left to
+   show stays what it had. */
 static void e_d_prog_output_append(char *data, int len)
 {
  int all_shown = (e_d_prog_shown >= e_d_prog_output_len);
@@ -17568,7 +17569,7 @@ static int e_d_a68g_sync_stop(FENSTER *f)
  int line = e_d_a68g_scan(r->reply.buf, r->reply.mid_line);
 
  (void)f;
- e_d_output_catch_up(1);
+ e_d_output_catch_up(0);      /* a stop the user never sees opens nothing */
  if (line > 0)
   e_d_a68g_cur_line = line;    /* where a Pause pressed meanwhile marks */
  return(E_D_SYNC_READY);
