@@ -427,7 +427,6 @@ static const char *host_act_whole_of(struct json_object *in)
 /* The scheme of a URL that names a file, in lower case, and its colon. */
 #define HOST_FILE_SCHEME "file"
 #define HOST_FILE_MARK "file:"
-#define HOST_FILE_MARK_LEN (sizeof HOST_FILE_MARK - 1)
 /* The only host a file: URL may name, and how many slashes open a host (`file://host/path`) or leave it
    empty (`file:///path`; more slashes only repeat the root). */
 #define HOST_FILE_LOCAL_HOST "localhost"
@@ -481,6 +480,34 @@ static size_t host_scheme_len(const char *s)
  return n;
 }
 
+/** host_is_url_deleted_byte - Is this a byte a URL parser deletes wherever it lies (a tab, a line feed, a carriage return)? */
+static int host_is_url_deleted_byte(int c)
+{
+ return c == '\t' || c == '\n' || c == '\r';
+}
+
+/**
+ * host_file_mark_end - Does a `file:` start here, as a URL parser reads it, and where does it end?
+ * @p: a byte of a string of the request.
+ *
+ * What the user gets: `fi<tab>le:///etc/x` is the same URL as `file:///etc/x` to Node and to every
+ * parser that follows the WHATWG URL standard, which deletes tabs and line breaks before it reads the
+ * scheme, so it is judged as the file it opens and not let through as a plain name inside the
+ * workspace.  Any letter case.
+ * Return: the byte after the colon, or NULL when no `file:` starts at @p.
+ */
+static const char *host_file_mark_end(const char *p)
+{
+ const char *word = HOST_FILE_MARK;
+ if (host_ascii_lower((unsigned char)*p) != (unsigned char)*word) return NULL;
+ for (; *word; p++) {
+  if (host_is_url_deleted_byte((unsigned char)*p)) continue;
+  if (host_ascii_lower((unsigned char)*p) != (unsigned char)*word) return NULL;
+  word++;
+ }
+ return p;
+}
+
 /**
  * host_holds_file_mark - Does the text hold `file:` anywhere, in any letter case?
  * @s: a string of the request.
@@ -488,7 +515,7 @@ static size_t host_scheme_len(const char *s)
 static int host_holds_file_mark(const char *s)
 {
  for (; *s; s++)
-  if (host_starts_with_ci(s, HOST_FILE_MARK)) return 1;
+  if (host_file_mark_end(s)) return 1;
  return 0;
 }
 
@@ -539,7 +566,8 @@ static int host_text_is_place(const char *s)
  * The one place that decides where a file: URL opens, for the places a tool reads and for the three
  * path keys.  A URL opens at `file:` in any letter case when it is the start of the text (after
  * leading blanks and control bytes, which URL parsers drop), when it follows a `:` (`jar:file:...`,
- * `view-source:file:...`, whatever the body), or when the next byte is `/` (`see file:///etc/x`).
+ * `view-source:file:...`, whatever the body), or when the next byte is `/` (`see file:///etc/x`).  A
+ * tab or line break inside `file:` does not hide it (host_file_mark_end).
  * Return: the bytes after the colon, which run to the end of the text, or NULL when there is no more.
  */
 static const char *host_file_url_body(const char *text, const char *from)
@@ -548,8 +576,9 @@ static const char *host_file_url_body(const char *text, const char *from)
  const char *p;
  while (*start && (unsigned char)*start <= HOST_BYTE_BLANK_MAX) start++;
  for (p = from; *p; p++) {
-  if (!host_starts_with_ci(p, HOST_FILE_MARK)) continue;
-  if (p == start || (p > text && p[-1] == ':') || p[HOST_FILE_MARK_LEN] == '/') return p + HOST_FILE_MARK_LEN;
+  const char *end = host_file_mark_end(p);
+  if (!end) continue;
+  if (p == start || (p > text && p[-1] == ':') || *end == '/') return end;
  }
  return NULL;
 }
@@ -564,6 +593,21 @@ static int host_is_unplain_byte(unsigned char c)
  return c != 0 && strchr(HOST_URL_UNPLAIN_MARKS, c) != NULL;
 }
 
+/**
+ * host_ends_with_blank - Does the path end in a blank, which a URL parser cuts off?
+ * @p: the path.
+ *
+ * What the user gets: `file:///ws/.. ` is the folder above the workspace to Node, which drops the
+ * blanks at the end of a URL, while the bytes as written name a file `.. ` inside it; such a URL is
+ * refused instead of passed as the wrong place.
+ * Return: 1 when the last byte is a blank or a control byte.
+ */
+static int host_ends_with_blank(const char *p)
+{
+ size_t n = strlen(p);
+ return n > 0 && (unsigned char)p[n - 1] <= HOST_BYTE_BLANK_MAX;
+}
+
 /** host_starts_dotdot_component - Is the component at @p exactly `..`? */
 static int host_starts_dotdot_component(const char *p)
 {
@@ -575,12 +619,13 @@ static int host_starts_dotdot_component(const char *p)
  * @p: the path, starting at its first `/`.
  *
  * It holds no `..` component and none of the bytes a parser reads in its own way (an escape, a
- * backslash, a query or fragment mark, a control byte), so the file the editor judges is the file
- * Node, Python, Java or the kernel open.
+ * backslash, a query or fragment mark, a control byte), and it does not end in a blank, so the file
+ * the editor judges is the file Node, Python, Java or the kernel open.
  * Return: 1 when plain.
  */
 static int host_url_path_is_plain(const char *p)
 {
+ if (host_ends_with_blank(p)) return 0;
  for (; *p; p++) {
   if (host_is_unplain_byte((unsigned char)*p)) return 0;
   if (*p == '/' && host_starts_dotdot_component(p + 1)) return 0;

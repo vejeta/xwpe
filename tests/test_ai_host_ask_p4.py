@@ -309,6 +309,24 @@ def test_url_a_file_url_inside_another_scheme_is_judged(tmp_path, tool_input):
 
 
 # @scenario SC-ai-agent-51
+@pytest.mark.parametrize("url", ["fi\tle://{OUT}", "file\n://{OUT}", "f\rile:{OUT}"],
+                         ids=["tab", "line-feed", "carriage-return"])
+def test_url_a_tab_or_line_break_inside_file_does_not_hide_the_url(tmp_path, url):
+    """URL parsers delete tabs and line breaks before they read the scheme, so `fi<tab>le:///beyond`
+    opens the file beyond.  Mutation: the `file:` mark is matched byte for byte."""
+    _judged_in_a_box(tmp_path, _fill({"uri": url}, tmp_path), "auto")
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("url", ["file://{WS}/.. ", "file://{WS}/sub/..  "], ids=["one-blank", "two-blanks"])
+def test_url_a_blank_at_the_end_of_a_file_url_is_refused(tmp_path, url):
+    """URL parsers drop the blanks at the end, so `file:///ws/.. ` is the folder above the workspace.
+    Mutation: the path's last byte is not tested."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", _fill({"uri": url}, tmp_path), "auto")
+    _refused(answer, trace, pane + seen["screen"], NOT_PLAIN)
+
+
+# @scenario SC-ai-agent-51
 def test_url_a_file_url_after_leading_blanks_is_read_from_its_start(tmp_path):
     """URL parsers drop the blanks before the scheme, so `  file:etc/x` is a relative file: URL.  Spaces
     stand for the blanks: a tab would be laid out by the pane, not worded by it.
@@ -422,8 +440,9 @@ def test_url_a_path_with_a_scheme_mark_inside_is_a_place(tmp_path, tool_input):
                          ids=["percent", "backslash"])
 def test_url_a_plain_escape_or_backslash_is_not_decoded(tmp_path, tool_input):
     """In a plain text `%2f` and `\\` are bytes of one file name, so nothing is judged.  Guard, green on
-    the base.  Mutation: a `%` refuses in any text (percent), a `\\` is a separator in a plain text
-    (backslash)."""
+    the base.  Mutation: a `%` refuses in any text (percent), a `\\` refuses in any text (backslash).
+    Taking `\\` for a separator only in the test of what is a place leaves the row green, since the
+    place is then judged as one name inside."""
     _passes_unasked(tmp_path, tool_input)
 
 
