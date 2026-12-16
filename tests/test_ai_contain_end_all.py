@@ -113,11 +113,7 @@ def wait_started(channel):
 
 def is_alive(pid):
     """Is @pid a process that has not ended (a zombie of a reaped-by-nobody child counts as ended)?"""
-    try:
-        with open("/proc/%d/stat" % pid) as f:
-            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return False
+    return procinfo.run_state(pid) not in (procinfo.GONE, procinfo.ZOMBIE)
 
 
 def inner_without_witness(helper, work, site):

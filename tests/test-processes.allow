@@ -11,7 +11,7 @@ tests/check_child_state.py HP 9 the scanner's own patterns for an existence test
 tests/check_host_assumptions.py HP 5 the scanner's own patterns and planted offences
 tests/contain_probe.py HP 1 the probe reads /proc/self/status of the process it runs in: the restriction under test
 tests/git_standin.py HP 3 the git stand-in lists processes, descriptors and parent pid of a git run, counted and not routed in this pass
-tests/gui_owner.py HP 1the process owner of the graphical suites reads its own /proc folder root
+tests/gui_owner.py HP 1 the process owner of the graphical suites reads its own /proc folder root
 tests/harness/evidence_overlay_depth.py HP 1 evidence script of the overlay mount depth on Linux
 tests/harness/job_cut.py HP 1 the signal sets of a stuck run, which say so where /proc is missing
 tests/harness_tmp.py HP 1 the harness folder owner reads the start time of a pid
