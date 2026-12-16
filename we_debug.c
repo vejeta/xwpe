@@ -313,7 +313,8 @@ static int  e_d_pty_take(int max_reads);
 /* How much of the capture Messages has been handed, and how many bytes of the
    program's text went into Messages while its window was closed (the user has
    not seen them yet).  Both are the program-text door's (e_d_program_wrote,
-   e_d_output_show) and are set back to nothing with the capture. */
+   e_d_output_show) and are set back to nothing with the capture; the second
+   also when Messages opens, whoever opens it (e_d_output_messages_opened). */
 static int e_d_prog_shown = 0;
 static int e_d_prog_unseen = 0;
 extern BUFFER *e_p_m_buffer;
@@ -1251,7 +1252,9 @@ static FENSTER *e_d_find_messages_window(void)
 }
 
 /* forward declarations */
-static void e_d_drain_pty_to_messages(void);
+static void e_d_drain_pty_to_messages(int open_messages);
+static void e_d_output_request_paint(void);
+static void e_d_output_catch_up(int open_messages);
 static void e_d_messages_place_cursor(FENSTER *mf);
 
 int _messages_activated = 0;
@@ -1362,6 +1365,18 @@ static FENSTER *e_d_output_open_messages(void)
 }
 
 /**
+ * e_d_output_messages_opened - Messages has just opened: what the program
+ * printed while it was closed is in front of the user now.
+ *
+ * Called by the one place that opens Messages, so a later stop does not open
+ * it again for text the user has read.
+ */
+void e_d_output_messages_opened(void)
+{
+ e_d_prog_unseen = 0;
+}
+
+/**
  * e_d_output_show - Messages catches up with what the program printed.
  * @open_messages: at a stop, open Messages when it is closed and the
  * program printed something the user has not seen.
@@ -1385,8 +1400,6 @@ static int e_d_output_show(int open_messages)
  BUFFER *b;
  int pending, changed = 0;
 
- if (e_d_prog_shown > e_d_prog_output_len)
-  e_d_prog_shown = e_d_prog_output_len;      /* a new capture began */
  pending = e_d_prog_output_len - e_d_prog_shown;
  if (open_messages && !mf && (pending > 0 || e_d_prog_unseen > 0))
  {
@@ -1928,7 +1941,7 @@ static void e_d_exit_line_add_hint(char *msg, size_t n)
 static void e_d_say_after_output(char *line, FENSTER *f, int sw)
 {
  e_d_pty_take(E_D_PTY_READS_ALL);
- e_d_output_show(0);
+ e_d_output_show(1);          /* the line opens Messages too: the text first */
  wpe_progrow_end();
  e_d_p_message(line, f, sw);
 }
@@ -3484,39 +3497,64 @@ static void e_d_messages_show_output(void *data)
  */
 static void e_d_on_pty_readable(int fd, void *data)
 {
- FENSTER *mf;
  int n;
 
  (void)data;
  n = e_d_pty_take(E_D_READS_PER_WAKE);
- mf = e_d_find_messages_window();
  e_d_pty_unwatch_if_hung(fd);
- if (n > 0 && mf)
+ if (n > 0)
+  e_d_output_request_paint();
+}
+
+/**
+ * e_d_output_request_paint - Paint what the program printed, when Messages
+ * is on the screen.
+ *
+ * What the user sees: the program's new text appears in the open Messages
+ * window as it is printed; a closed Messages is not painted and is not
+ * opened.
+ */
+static void e_d_output_request_paint(void)
+{
+ if (e_d_find_messages_window())
   wpe_paint_request(e_d_messages_show_output, NULL, "program output");
 }
 
 /**
- * e_d_drain_pty_to_messages - At a stop, Messages holds everything the
- * program printed.
+ * e_d_output_catch_up - At a stop, Messages holds everything the program
+ * printed so far, whichever debugger it came from.
+ * @open_messages: open Messages when it is closed and the program printed
+ * since the user last saw it; only a stop of the program asks for it.
  *
  * What the user sees: the program's last text at the stop, in Messages with
  * the cursor at the end of its unfinished row, whether he had closed
- * Messages (it opens, when the program printed since) or not.  The program
- * prints no more at a stop, so the whole terminal is read.
+ * Messages (it opens, when the program printed since) or not.
  */
-static void e_d_drain_pty_to_messages(void)
+static void e_d_output_catch_up(int open_messages)
 {
  FENSTER *mf;
  int changed;
 
- e_d_pty_take(E_D_PTY_READS_ALL);
- changed = e_d_output_show(1);
+ changed = e_d_output_show(open_messages);
  mf = e_d_find_messages_window();
  if (mf && changed)
  {
   e_d_messages_redraw(mf);
   e_d_messages_place_cursor(mf);
  }
+}
+
+/**
+ * e_d_drain_pty_to_messages - At a stop, Messages holds everything the
+ * program printed.
+ * @open_messages: as for e_d_output_catch_up.
+ *
+ * The program prints no more at a stop, so the whole terminal is read.
+ */
+static void e_d_drain_pty_to_messages(int open_messages)
+{
+ e_d_pty_take(E_D_PTY_READS_ALL);
+ e_d_output_catch_up(open_messages);
 }
 
 /* Close pty fds but KEEP the output buffer.
@@ -9772,8 +9810,6 @@ static int            g_dap_first = 0;   /* the program still runs to its first
 static int            g_dap_run_fd = -1; /* the adapter's descriptor, as the
                                             run watches it                   */
 static int            g_dap_closing = 0; /* the session is being closed     */
-static int            g_dap_shown = 0;   /* how much of the program's output
-                                            (e_d_prog_output) Messages has  */
 static e_dap_host     g_dap_host;
 static char           g_dap_progdir[WPE_PATH_SIZE] = "";  /* the user's program directory */
 static char           g_dap_stop_file[WPE_PATH_SIZE] = "";/* full path of the current stop */
@@ -10007,85 +10043,22 @@ static void e_d_dap_show_stop(FENSTER *f, char **values, int nvalues)
 }
 
 /**
- * e_d_dap_drop_line_cr - Copy @text without the CR a pty puts before LF.
- * @text: the adapter's output event; @out: receives the copy, as long as
- * @text plus its NUL.
- *
- * A program run on a pty ends its lines with CR LF; the CR would show as
- * "^M" at the end of every line in Messages.  A CR that ends the text is the
- * first half of a CR LF split across two events, and goes too.  Any other
- * CR is the program's own and is kept.
- */
-static void e_d_dap_drop_line_cr(const char *text, char *out)
-{
- const char *p;
- char *o = out;
-
- for (p = text; *p; p++)
- {
-  if (*p == '\r' && (p[1] == '\n' || p[1] == '\0'))
-   continue;
-  *o++ = *p;
- }
- *o = '\0';
-}
-
-/**
- * e_d_dap_show_new_output - Write in Messages what the program printed and
- * Messages does not have yet.
- * @force: show it even if Messages is closed and the program runs.
- *
- * The program's output is kept whole for the User Screen (Alt-F5) as it
- * comes; Messages gets the part after g_dap_shown.  While the program runs
- * and Messages is closed nothing is written unless @force, so no window
- * opens over a box the user has open; the stop shows the rest, as under
- * gdb.  The adapter's lines end in CR LF on a pty, and the CR is dropped.
- */
-static void e_d_dap_show_new_output(int force)
-{
- FENSTER *top = e_d_run_window(WpeEditor);
- char *clean, *text;
- int new_len;
-
- if (g_dap_shown > e_d_prog_output_len)
-  g_dap_shown = e_d_prog_output_len;      /* another run reset the buffer */
- new_len = e_d_prog_output_len - g_dap_shown;
- if (new_len <= 0)
-  return;
- if (!force && e_d_run_going() && !e_d_find_messages_window())
-  return;
- clean = MALLOC(new_len + 1);
- if (!clean)
-  return;
- memcpy(clean, e_d_prog_output + g_dap_shown, new_len);
- clean[new_len] = '\0';
- g_dap_shown = e_d_prog_output_len;
- e_d_dap_drop_line_cr(clean, clean);
- text = clean;
- while (*text == '\n')
-  text++;                       /* e_d_p_message ignores text led by one */
- if (e_d_run_going())
-  e_d_p_message(text, top, 0);
- else
-  e_d_p_message(text, top, 1);
- FREE(clean);
-}
-
-/**
  * e_d_dap_on_output - The program printed, or the adapter spoke for it.
  * @text: the piece; @ud: unused.
  *
- * It goes on the User Screen at once and into Messages when Messages is
- * open (see e_d_dap_show_new_output).  Once Quit has begun nothing is
- * shown: the windows are being put back.
+ * The piece goes through the one door of the program's text, like the text
+ * of every other debugger: it is kept for the User Screen (Alt-F5) and put
+ * on the program's row in Messages as it was printed.  A line the program
+ * left unfinished goes on in that row, and its empty lines stay.  Once Quit
+ * has begun nothing is shown: the windows are being put back.
  */
 static void e_d_dap_on_output(const char *text, void *ud)
 {
  (void)ud;
  if (!text || g_dap_closing)
   return;
- e_d_prog_output_append((char *)text, strlen(text));
- e_d_dap_show_new_output(0);
+ e_d_program_wrote(text, (int)strlen(text));
+ e_d_output_request_paint();
 }
 
 /**
@@ -10114,7 +10087,7 @@ static int e_d_dap_exit_code(long *code)
  */
 static int e_d_dap_end_session(FENSTER *f)
 {
- e_d_dap_show_new_output(1);        /* what it printed, before its end line */
+ e_d_output_catch_up(1);            /* what it printed, before its end line */
  e_d_say_program_exited(NULL, f);
  return(e_d_quit(f));
 }
@@ -12017,7 +11990,6 @@ static int e_d_dap_start(FENSTER *f)
  g_dap_host.ud = NULL;
  g_dap_first = 0;
  e_d_prog_output_reset();             /* a fresh User Screen for this session */
- g_dap_shown = 0;
  /* Program directory without the trailing slash: the adapter's working dir, and
     the root that tells the user's own code from library/runtime stops.  (dlv's
     package resolution also rejects a trailing "DIR/".) */
@@ -12390,7 +12362,7 @@ static void e_d_dap_stopped(FENSTER *f)
  int first = g_dap_run.first;
 
  g_dap_run.first = 0;
- e_d_dap_show_new_output(1);
+ e_d_output_catch_up(1);
  if (e_dap_ended(g_dap))
  {
   e_d_dap_end_session(f);
@@ -13858,9 +13830,10 @@ static int e_d_jdb_listen_port(const char *line)
  *
  * A VM that cannot start says why on its terminal ("Could not find or load
  * main class", a class compiled for a newer Java): the user reads it where
- * build errors appear, or on the User Screen when he closed Messages: the
- * VM's words are read either way, so they never wake the editor again and
- * again.
+ * build errors appear.  The words go into Messages and onto the User Screen
+ * whether Messages is open or not (a closed one holds them for when it is
+ * opened), and they are read either way, so they never wake the editor
+ * again and again.
  * @max_reads: E_D_READS_PER_WAKE while it runs, E_D_PTY_READS_ALL once
  * it ended.
  */
@@ -15349,14 +15322,16 @@ static void e_d_step_reply_hand_on_lines(E_D_STEP_REPLY *r,
                                          E_D_STEP_SPILL spill, void *ctx)
 {
  int cut = r->len;
+ char at_cut;
 
  while (cut > 0 && r->buf[cut - 1] != '\n')
   cut--;
  if (cut == 0)
   return;
- r->buf[cut - 1] = '\0';
+ at_cut = r->buf[cut];
+ r->buf[cut] = '\0';                  /* the text ends with its last line end */
  spill(ctx, r->buf, r->mid_line);
- r->buf[cut - 1] = '\n';
+ r->buf[cut] = at_cut;
  r->mid_line = 0;
  r->len -= cut;
  memmove(r->buf, r->buf + cut, r->len);
@@ -16270,7 +16245,7 @@ static void e_d_jdb_say_exception(FENSTER *f, const char *stop)
 static void e_d_jdb_stopped(FENSTER *f)
 {
  e_d_jdb_ncleared = 0;       /* the stop is the user's: jdb has the rest */
- e_d_drain_pty_to_messages();
+ e_d_drain_pty_to_messages(1);
  if (e_ds_jdb_says_end(e_d_jdb_reply.buf))
  {
   e_d_jdb_end_session(f);
@@ -17019,40 +16994,70 @@ static int e_d_a68g_is_metadata(const char *s)
 }
 
 /**
- * e_d_a68g_show_in_messages - Write a line of the program's output in
- * Messages, unless the run is going and the window is closed.
- * @line: the line; @f: the window on top.
+ * e_d_a68g_line_ended - Did the scan of a line consume the line's end?
+ * @buf: the text scanned; @next: where the scan stands after the line.
  *
- * While the program runs the fd loop must not open a window: it could land
- * on top of a box the user has open.  The line is still kept for the User
- * Screen (Alt-F5) by the caller.  At the stop the window is opened again if
- * need be, as gdb's output is.
+ * A line that ends the text with no line end is a piece: the program's line
+ * goes on in the next text, on the same row.
+ * Return: 1 when the line was ended by a line end.
  */
-static void e_d_a68g_show_in_messages(char *line, FENSTER *f)
+static int e_d_a68g_line_ended(const char *buf, int next)
 {
- if (e_d_run_going() && !e_d_find_messages_window())
-  return;
- e_d_p_message(line, f, 0);
+ return(next > 0 && buf[next - 1] == '\n');
 }
 
-/* Scan a chunk of a68g monitor output line by line: show every non-chatter,
-   non-numbered line as program output -- in the Messages window (Ctrl-G P, the
-   path gdb reaches via its pty) and in the User-Screen buffer (Alt-F5) -- and
-   return the last reported source line number (or -1).  Shared by the step and
-   continue paths so program output is never lost, including the final exit
-   chunk that a68g emits just before EOF.  When mid_line is set, buf starts
-   inside a line whose start was scanned before: that first piece is output,
-   never a source line number. */
-static int e_d_a68g_scan(FENSTER *f, const char *buf, int mid_line)
+/**
+ * e_d_a68g_line_length - How long the line is that the scan took from @buf.
+ * @buf: the text scanned; @from: where the line starts; @next: where the
+ * scan stands after it.
+ *
+ * What the user gets: a line of the program's output is shown whole however
+ * long it is; only the copy the scan reads a source line number from is cut.
+ * Return: the bytes of the line, without its line end.
+ */
+static int e_d_a68g_line_length(const char *buf, int from, int next)
+{
+ int len = next - from;
+
+ if (e_d_a68g_line_ended(buf, next))
+  len--;
+ return(len);
+}
+
+/**
+ * e_d_a68g_wrote_line - Hand one line of the program's output to the door of
+ * the program's text, with its line end when it had one.
+ * @line, @len: the line without its end; @ended: it had one.
+ */
+static void e_d_a68g_wrote_line(const char *line, int len, int ended)
+{
+ e_d_program_wrote(line, len);
+ if (ended)
+  e_d_program_wrote("\n", 1);
+}
+
+/* Scan a chunk of a68g monitor output line by line: hand every non-chatter,
+   non-numbered line to the door of the program's text -- it reaches the
+   Messages window (Ctrl-G P, the path gdb reaches via its pty) and the
+   User-Screen buffer (Alt-F5) -- and return the last reported source line
+   number (or -1).  Shared by the step and continue paths so program output
+   is never lost, including the final exit chunk that a68g emits just before
+   EOF.  When mid_line is set, buf starts inside a line whose start was
+   scanned before: that first piece is output, never a source line number,
+   and a piece with no line end leaves its row open for the next text.  The
+   caller at a stop makes Messages catch up (e_d_output_catch_up); while the
+   program runs a closed Messages is neither opened nor painted. */
+static int e_d_a68g_scan(const char *buf, int mid_line)
 {
  char _ln[E_D_LINE_MAX];
- int _bi = 0, _line = -1;
+ int _bi = 0, _line = -1, _wrote = 0;
 
  while (buf[_bi])
  {
-  int _pl, _li, _piece = (mid_line && _bi == 0);
+  int _pl, _li, _from = _bi, _piece = (mid_line && _bi == 0);
 
-  _li = e_d_text_next_line(buf, &_bi, _ln, sizeof _ln);
+  e_d_text_next_line(buf, &_bi, _ln, sizeof _ln);
+  _li = e_d_a68g_line_length(buf, _from, _bi);
   _pl = -1;
   if (!_piece)
    _pl = e_ds_a68g_parse_line(_ln);
@@ -17063,10 +17068,12 @@ static int e_d_a68g_scan(FENSTER *f, const char *buf, int mid_line)
   }
   else if (!e_d_a68g_is_metadata(_ln))
   {
-   e_d_a68g_show_in_messages(_ln, f);    /* Messages window (Ctrl-G P) */
-   e_d_prog_output_append_line(_ln, _li); /* User Screen buffer (Alt-F5) */
+   e_d_a68g_wrote_line(buf + _from, _li, e_d_a68g_line_ended(buf, _bi));
+   _wrote = 1;
   }
  }
+ if (_wrote)
+  e_d_output_request_paint();
  return(_line);
 }
 
@@ -17149,7 +17156,7 @@ static void e_d_a68g_spill(void *ctx, char *text, int mid_line)
 
  if (sp->f == NULL)
   return;
- line = e_d_a68g_scan(sp->f, text, mid_line);
+ line = e_d_a68g_scan(text, mid_line);
  if (line > 0)
   sp->line = line;
  if (strstr(text, E_D_A68G_FINISHED))
@@ -17511,7 +17518,8 @@ static void e_d_a68g_stopped(FENSTER *f)
  E_D_A68G_RUN *r = &e_d_a68g_run;
  int line;
 
- line = e_d_a68g_scan(f, r->reply.buf, r->reply.mid_line);
+ line = e_d_a68g_scan(r->reply.buf, r->reply.mid_line);
+ e_d_output_catch_up(1);
  if (line <= 0)
   line = r->spill.line;
  e_d_a68g_cur_line = line;   /* drives line-granular stepping */
@@ -17557,8 +17565,10 @@ static int e_d_a68g_interrupt_stop(int taken)
 static int e_d_a68g_sync_stop(FENSTER *f)
 {
  E_D_A68G_RUN *r = &e_d_a68g_run;
- int line = e_d_a68g_scan(f, r->reply.buf, r->reply.mid_line);
+ int line = e_d_a68g_scan(r->reply.buf, r->reply.mid_line);
 
+ (void)f;
+ e_d_output_catch_up(1);
  if (line > 0)
   e_d_a68g_cur_line = line;    /* where a Pause pressed meanwhile marks */
  return(E_D_SYNC_READY);
@@ -19991,7 +20001,7 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  e_cursor(f, 1);
  e_d_show_stop_position(f);
  e_d_stop_shown_trace(line, asked);
- e_d_drain_pty_to_messages();
+ e_d_drain_pty_to_messages(asked == E_D_SOURCE_STOP);
  e_raise_editor();
  return(0);
 }
@@ -24033,7 +24043,7 @@ static void e_d_gdb_stopped(FENSTER *f)
   e_d_run.stop_on_loop = 1;        /* the stop the user sees comes later */
   return;
  }
- e_d_drain_pty_to_messages();
+ e_d_drain_pty_to_messages(1);
  e_d_out_show();
  e_d_switch_out(0);
  if (e_d_gdb_stop_ended(f))
@@ -29040,7 +29050,7 @@ static void e_d_cli_stopped(FENSTER *f)
 
  if (e_d_cli_run_never_started(f))
   return;
- e_d_drain_pty_to_messages();
+ e_d_drain_pty_to_messages(1);
  e_d_out_show();
  e_d_switch_out(0);
  if (e_d_gc_stop_ended(f))
@@ -30480,7 +30490,7 @@ static void e_d_gdbmi_stopped(FENSTER *f)
   e_d_run.stop_on_loop = 1;        /* the stop the user sees comes later */
   return;
  }
- e_d_drain_pty_to_messages();
+ e_d_drain_pty_to_messages(1);
  e_d_out_show();
  e_d_switch_out(0);
  if (e_d_gm_stop_ended(f))

@@ -10,5 +10,5 @@ DEB_DBX|none: no dbx exists on a test host, so no row can run it
 DEB_XDB|none: no xdb exists on a test host, so no row can run it
 DEB_JDB|test_jdb_text_typed_while_the_program_runs_reaches_it
 DEB_PDB|none: pdb's program text is kept for the User Screen only and never reaches Messages
-DEB_A68G|test_a68g_run_to_completion_captures_output
-DEB_DAP|test_go_dap_program_output_in_messages
+DEB_A68G|test_a68g_line_read_in_pieces_is_one_line_in_messages
+DEB_DAP|test_a_dap_program_line_started_before_a_stop_ends_on_its_own_row

@@ -1195,6 +1195,9 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
    wpe_wait_messages_clear(e_p_m_buffer);  /* a stale Messages file read above is not shown */
   }
   wpe_wait_messages_opened(e_p_m_buffer);  /* a line said while it was closed is laid */
+#ifdef DEBUGGER
+  e_d_output_messages_opened();            /* the program's text it holds is seen now */
+#endif
  }
 #ifdef DEBUGGER
  if (spec->plain == E_EDIT_WATCHES)
