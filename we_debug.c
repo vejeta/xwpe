@@ -299,6 +299,24 @@ int e_d_prog_output_cap = 0;
 static int  e_d_prog_output_reserve(int extra);
 static void e_d_prog_output_append(char *data, int len);
 static void e_d_prog_output_append_line(char *data, int len);
+
+/* How many reads of the pty, or of a debugger's pipe, one wake of the fd
+   loop takes: a program or debugger that prints without end must not keep
+   the editor from the user's keys (Debug > Quit among them).  The rest is
+   read at the next wake. */
+#define E_D_READS_PER_WAKE     64
+/* Read until the pty holds nothing more: at a stop the program prints no
+   more, and all it printed belongs in Messages before the mark. */
+#define E_D_PTY_READS_ALL      0
+static int  e_d_pty_take(int max_reads);
+
+/* How much of the capture Messages has been handed, and how many bytes of the
+   program's text went into Messages while its window was closed (the user has
+   not seen them yet).  Both are the program-text door's (e_d_program_wrote,
+   e_d_output_show) and are set back to nothing with the capture. */
+static int e_d_prog_shown = 0;
+static int e_d_prog_unseen = 0;
+extern BUFFER *e_p_m_buffer;
 static int  e_d_start_forget(void);       /* the start watcher (see e_run_debug) */
 static int  e_d_start_refused(FENSTER *f);
 static void e_d_debugger_commit(void);
@@ -453,25 +471,18 @@ char *npipe[5] = {  NULL, NULL, NULL, NULL, NULL  };
 
 /**
  * e_d_pty_drain - Take what the program has written to its terminal and not
- * yet been read into e_d_prog_output, without waiting.
+ * yet been read, without waiting.
  *
  * The User Screen (Alt-F5) and the end of a session call this so the user
- * sees the program's last output.  Nothing is waited for: while the program
- * runs, the fd loop reads its terminal as the output comes
- * (e_d_on_pty_readable), and a program that is stopped or has ended writes
- * nothing more, so what it wrote is already in the terminal's buffer.
+ * sees the program's last output, on the User Screen and in Messages alike.
+ * Nothing is waited for: while the program runs, the fd loop reads its
+ * terminal as the output comes (e_d_on_pty_readable), and a program that is
+ * stopped or has ended writes nothing more, so what it wrote is already in
+ * the terminal's buffer.
  */
 void e_d_pty_drain(void)
 {
- char buf[4096];
- int n;
-
- if (e_d_pty_master < 0)
-  return;
- /* The master is non-blocking from its creation: the read ends when the
-    program has written nothing more. */
- while ((n = read(e_d_pty_master, buf, sizeof(buf))) > 0)
-  e_d_prog_output_append(buf, n);
+ e_d_pty_take(E_D_PTY_READS_ALL);
 }
 
 /* Commands for the debugger go through e_d_send_cmd (below), which takes a
@@ -855,19 +866,6 @@ static int e_d_send_went(int r)
  return(r == WPE_FD_WRITE_SENT || r == WPE_FD_WRITE_QUEUED);
 }
 
-static void e_d_pty_strip_cr(char *s, int len)
-{
- int r, w;
- for (r = 0, w = 0; r < len; r++)
-  if (s[r] != '\r')
-   s[w++] = s[r];
- s[w] = '\0';
-}
-
-/* forward declarations */
-static void e_d_pty_flush_line(FENSTER *, int);
-void e_d_pty_flush_to_messages(FENSTER *);
-
 /* Partial-read state shared by the incremental (async) debugger readers: each
    field holds a fragment carried between non-blocking reads.  Grouped so a
    session boundary can clear them all in one call (e_d_async_reset). */
@@ -876,8 +874,6 @@ static struct {
  int  nb_len;               /* bytes held in nb */
  int  nb_scanned;           /* of which are known to hold no line end */
  int  nb_dropping;          /* the rest of a line handed out cut is dropped */
- char pty_line_buf[1024];   /* pty -> Messages: line being assembled */
- int  pty_line_len;
 } e_d_async;
 
 static void e_d_async_reset(void)
@@ -885,7 +881,6 @@ static void e_d_async_reset(void)
  e_d_async.nb_len = 0;
  e_d_async.nb_scanned = 0;
  e_d_async.nb_dropping = 0;
- e_d_async.pty_line_len = 0;
 }
 
 /* A cut line on the error stream.  e_e_line_read keeps the start of a line
@@ -1284,13 +1279,26 @@ static int e_d_prog_output_reserve(int extra)
 /* Append `len` raw bytes to the capture buffer, keeping it NUL-terminated.
    The NUL sits at index e_d_prog_output_len and is not counted in the length,
    so length-bounded readers (Ctrl-G P) and string readers both stay safe. */
-static void e_d_prog_output_append(char *data, int len)
+static int e_d_prog_output_take(const char *data, int len)
 {
  if (e_d_prog_output_reserve(len + 1) < 0)
-  return;
+  return(-1);
  memcpy(e_d_prog_output + e_d_prog_output_len, data, len);
  e_d_prog_output_len += len;
  e_d_prog_output[e_d_prog_output_len] = '\0';
+ return(0);
+}
+
+/* Append text of a writer that shows it itself (the step parsers of pdb and
+   a68g, the adapters, the Ctrl-F9 run): the program-text door has nothing
+   more to show for it, so what it had left to show stays what it had. */
+static void e_d_prog_output_append(char *data, int len)
+{
+ int all_shown = (e_d_prog_shown >= e_d_prog_output_len);
+
+ e_d_prog_output_take(data, len);
+ if (all_shown)
+  e_d_prog_shown = e_d_prog_output_len;
 }
 
 /* Append one line of captured program output followed by a newline.  Used by
@@ -1309,6 +1317,8 @@ static void e_d_prog_output_append_line(char *data, int len)
 void e_d_prog_output_reset(void)
 {
  e_d_prog_output_len = 0;
+ e_d_prog_shown = 0;
+ e_d_prog_unseen = 0;
 }
 
 void e_d_prog_output_add(char *data, int len)
@@ -1335,29 +1345,92 @@ static int e_d_pty_hung_up(int n, int err)
  return(n < 0 && err == EIO);
 }
 
-/* How many reads of the pty, or of a debugger's pipe, one wake of the fd
-   loop takes: a program or debugger that prints without end must not keep
-   the editor from the user's keys (Debug > Quit among them).  The rest is
-   read at the next wake. */
-#define E_D_READS_PER_WAKE     64
-/* Read until the pty holds nothing more: at a stop the program prints no
-   more, and all it printed belongs in Messages before the mark. */
-#define E_D_PTY_READS_ALL      0
+/**
+ * e_d_output_open_messages - Open Messages for the program's output.
+ *
+ * Opened the way a line said to Messages opens it, and put where the
+ * editor puts it.  Called only from a stop's own handling.
+ * Return: the window, or NULL when it did not open.
+ */
+static FENSTER *e_d_output_open_messages(void)
+{
+ FENSTER *mf = e_window_pane_open(WpeEditor, WPE_PANE_MESSAGES);
+
+ if (mf)
+  e_position_messages_window(mf, WpeEditor);
+ return(mf);
+}
 
 /**
- * e_d_pty_read_to_messages - Take what the program printed: into Messages
- * when it is open, and always onto the User Screen.  The text goes through
- * the owner of the program's unfinished line (we_progrow.c), so a line cut
- * between two reads, by a stop or by another writer's line stays one row.
- * @mf: the Messages window, or NULL when the user closed it;
+ * e_d_output_show - Messages catches up with what the program printed.
+ * @open_messages: at a stop, open Messages when it is closed and the
+ * program printed something the user has not seen.
+ *
+ * The capture of the program's text is the truth and Messages shows a
+ * prefix of it.  What is not shown yet goes to the end of the program's own
+ * row, through the owner of that row (we_progrow.c), so a line cut between
+ * two reads, by a stop or by another writer's line stays one row.  The text
+ * goes into Messages' text whenever there is one, closed or not, without
+ * painting: F6 on a closed Messages shows everything in order.  Before
+ * Messages has ever opened the text waits in the capture.
+ *
+ * What the user sees: at a stop, a Messages he had closed opens when the
+ * program printed since he closed it; while the program runs, no window
+ * opens.
+ * Return: 1 when the text of Messages or its window changed, else 0.
+ */
+static int e_d_output_show(int open_messages)
+{
+ FENSTER *mf = e_d_find_messages_window();
+ BUFFER *b;
+ int pending, changed = 0;
+
+ if (e_d_prog_shown > e_d_prog_output_len)
+  e_d_prog_shown = e_d_prog_output_len;      /* a new capture began */
+ pending = e_d_prog_output_len - e_d_prog_shown;
+ if (open_messages && !mf && (pending > 0 || e_d_prog_unseen > 0))
+ {
+  mf = e_d_output_open_messages();
+  changed = (mf != NULL);
+ }
+ if (mf)
+  e_d_prog_unseen = 0;
+ b = e_p_m_buffer;
+ if (pending <= 0 || b == NULL)
+  return(changed);
+ wpe_progrow_write(b, e_d_prog_output + e_d_prog_shown, pending);
+ e_d_prog_shown = e_d_prog_output_len;
+ if (!mf)
+  e_d_prog_unseen += pending;
+ return(1);
+}
+
+/**
+ * e_d_program_wrote - The program printed: keep it for the User Screen and
+ * show it in Messages.  Every debugger's program text comes through here.
+ * @bytes: what it printed; @n: how many bytes.
+ *
+ * What the user sees: the text on the User Screen (Alt-F5) and in Messages,
+ * the same bytes in the same order, whichever way the debugger got them.
+ */
+static void e_d_program_wrote(const char *bytes, int n)
+{
+ if (e_d_prog_output_take(bytes, n) < 0 && e_p_m_buffer != NULL)
+  wpe_buffer_say_nomem(e_p_m_buffer, "the program's output");
+ e_d_output_show(0);
+}
+
+/**
+ * e_d_pty_take - The one read of the program's terminal.
  * @max_reads: at most this many reads, or E_D_PTY_READS_ALL.
  *
- * With Messages closed the output is read all the same: the user finds it
- * on the User Screen (Alt-F5), and the pty, emptied, no longer wakes the
- * editor again and again while the program runs.
+ * Everything the program printed is read, with Messages open or closed: the
+ * user finds it in Messages and on the User Screen (Alt-F5), and the pty,
+ * emptied, no longer wakes the editor again and again while the program
+ * runs.  Each read goes through e_d_program_wrote.
  * Return: the bytes read.
  */
-static int e_d_pty_read_to_messages(FENSTER *mf, int max_reads)
+static int e_d_pty_take(int max_reads)
 {
  char buf[256];
  int n = 1, total = 0, err, reads = 0;
@@ -1367,9 +1440,7 @@ static int e_d_pty_read_to_messages(FENSTER *mf, int max_reads)
  while ((max_reads == E_D_PTY_READS_ALL || reads++ < max_reads) &&
         (n = read(e_d_pty_master, buf, sizeof(buf))) > 0)
  {
-  e_d_prog_output_append(buf, n);
-  if (mf)
-   wpe_progrow_write(e_window_text(mf), buf, n);
+  e_d_program_wrote(buf, n);
   total += n;
  }
  err = errno;
@@ -1856,7 +1927,8 @@ static void e_d_exit_line_add_hint(char *msg, size_t n)
  */
 static void e_d_say_after_output(char *line, FENSTER *f, int sw)
 {
- e_d_pty_read_to_messages(e_d_find_messages_window(), E_D_PTY_READS_ALL);
+ e_d_pty_take(E_D_PTY_READS_ALL);
+ e_d_output_show(0);
  wpe_progrow_end();
  e_d_p_message(line, f, sw);
 }
@@ -3412,57 +3484,35 @@ static void e_d_messages_show_output(void *data)
  */
 static void e_d_on_pty_readable(int fd, void *data)
 {
- FENSTER *mf = e_d_find_messages_window();
+ FENSTER *mf;
  int n;
 
  (void)data;
- n = e_d_pty_read_to_messages(mf, E_D_READS_PER_WAKE);
+ n = e_d_pty_take(E_D_READS_PER_WAKE);
+ mf = e_d_find_messages_window();
  e_d_pty_unwatch_if_hung(fd);
  if (n > 0 && mf)
   wpe_paint_request(e_d_messages_show_output, NULL, "program output");
 }
 
-static void e_d_pty_flush_line(FENSTER *f, int force)
-{
- if (e_d_async.pty_line_len == 0)
-  return;
- if (!force && !memchr(e_d_async.pty_line_buf, '\n', e_d_async.pty_line_len))
-  return;
- e_d_async.pty_line_buf[e_d_async.pty_line_len] = '\0';
- e_d_pty_strip_cr(e_d_async.pty_line_buf, e_d_async.pty_line_len);
- if (e_d_async.pty_line_buf[0])
-  e_d_p_message(e_d_async.pty_line_buf, f, 0);
- e_d_async.pty_line_len = 0;
-}
-
-void e_d_pty_flush_to_messages(FENSTER *f)
-{
- char buf[256];
- int n;
-
- if (e_d_pty_master < 0)
-  return;
- while ((n = read(e_d_pty_master, buf, sizeof(buf))) > 0)
- {
-  int space = sizeof(e_d_async.pty_line_buf) - e_d_async.pty_line_len - 1;
-  e_d_prog_output_append(buf, n);      /* the User Screen gets all of it */
-  if (n > space) n = space;
-  memcpy(e_d_async.pty_line_buf + e_d_async.pty_line_len, buf, n);
-  e_d_async.pty_line_len += n;
-  e_d_pty_flush_line(f, 0);
- }
-}
-
+/**
+ * e_d_drain_pty_to_messages - At a stop, Messages holds everything the
+ * program printed.
+ *
+ * What the user sees: the program's last text at the stop, in Messages with
+ * the cursor at the end of its unfinished row, whether he had closed
+ * Messages (it opens, when the program printed since) or not.  The program
+ * prints no more at a stop, so the whole terminal is read.
+ */
 static void e_d_drain_pty_to_messages(void)
 {
  FENSTER *mf;
+ int changed;
 
- if (e_d_pty_master < 0)
-  return;
+ e_d_pty_take(E_D_PTY_READS_ALL);
+ changed = e_d_output_show(1);
  mf = e_d_find_messages_window();
- if (!mf)
-  return;
- if (e_d_pty_read_to_messages(mf, E_D_PTY_READS_ALL) > 0)
+ if (mf && changed)
  {
   e_d_messages_redraw(mf);
   e_d_messages_place_cursor(mf);
@@ -9588,7 +9638,7 @@ int e_exec_deb(FENSTER *f, const char *prog)
  efildes[0] = efildes[1] = -1;
  fflush(stdout);
  if (e_d_prog_output) { FREE(e_d_prog_output); e_d_prog_output = NULL; }
- e_d_prog_output_len = 0;
+ e_d_prog_output_reset();
  e_d_prog_output_cap = 0;
  e_d_pty_open();
  e_d_debugger_pid_forget();
@@ -13816,9 +13866,7 @@ static int e_d_jdb_listen_port(const char *line)
  */
 static void e_d_jdb_start_show_vm_words(int max_reads)
 {
- FENSTER *mf = e_build_messages(e_d_start.cn);
-
- e_d_pty_read_to_messages(mf, max_reads);
+ e_d_pty_take(max_reads);
 }
 
 /**
@@ -19943,7 +19991,7 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  e_cursor(f, 1);
  e_d_show_stop_position(f);
  e_d_stop_shown_trace(line, asked);
- e_d_pty_flush_to_messages(f);
+ e_d_drain_pty_to_messages();
  e_raise_editor();
  return(0);
 }

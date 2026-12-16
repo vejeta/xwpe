@@ -20,9 +20,16 @@
 # comments are blanked.  A rule looks at the FUNCTION a name appears in (the
 # last header seen at column 0), never at a line number.
 #
+#  P1 One reader.  A function of we_debug.c that names the program's terminal
+#     (e_d_pty_master, or the start's pty_fd) and calls read() is an offender
+#     unless it is e_d_pty_take.
+#  P2 One door to the capture.  e_d_prog_output_take is named by
+#     e_d_program_wrote (and the capture's own helper) only;
+#     e_d_prog_output_append, _append_line and e_d_prog_output_add by the
+#     capture's own helpers and the writers that keep the program's text for
+#     the User Screen alone or show it themselves (CAPTURE_OK below).
 #  P3 One door to the owner.  wpe_progrow_aside, _back and _cleared are named
-#     by we_waitline.c only; wpe_progrow_write by e_d_pty_read_to_messages
-#     (until the debugger's one door replaces it), e_d_output_show and
+#     by we_waitline.c only; wpe_progrow_write by e_d_output_show and
 #     e_run_drain_pty only; wpe_progrow_end by e_d_quit_state,
 #     e_d_start_watch, e_d_say_after_output, e_run_with_pty and
 #     e_run_drain_pty only.
@@ -44,9 +51,8 @@
 #     count, so a line that is too high, or whose name is gone, fails until it
 #     is lowered or deleted.
 #
-# Not here yet, and in the pass that makes them true: P1 one reader of the
-# program's terminal, P2 one door to the capture and P4 program text is not
-# said as a line (they need the door of we_debug.c).
+# Not here yet, and in the pass that makes it true: P4 program text is not
+# said as a line (it needs DAP and a68g on the door).
 #
 # The allow file, tests/program-row.allow, has lines  name|count|reason.
 # The backends file, tests/program-row.backends, has lines  DEB_NAME|row.
@@ -77,7 +83,7 @@ done
 OWNER=we_progrow.c
 HOOKS='wpe_progrow_aside wpe_progrow_back wpe_progrow_cleared'
 HOOK_FILE=we_waitline.c
-WRITERS='e_d_pty_read_to_messages e_d_output_show e_run_drain_pty'
+WRITERS='e_d_output_show e_run_drain_pty'
 ENDERS='e_d_quit_state e_d_start_watch e_d_say_after_output e_run_with_pty e_run_drain_pty'
 STATE=g_progrow
 # P7: the functions that must name no function of the owner, and the names of
@@ -86,8 +92,23 @@ KEEPERS='e_d_run_begin e_d_async_reset'
 OWNER_CALLS='wpe_progrow_write wpe_progrow_end wpe_progrow_cursor wpe_progrow_aside wpe_progrow_back wpe_progrow_cleared'
 BACKENDS_FILE=$HERE/program-row.backends
 BACKENDS_SRC=we_debug.c
-GONE='pty_owns_last_line pty_line_buf pty_line_len e_d_pty_flush_line e_d_pty_flush_to_messages e_d_pty_ensure_own_line e_d_pty_append_to_messages e_d_messages_append_char e_d_messages_insert_char e_d_messages_erase_char e_d_a68g_show_in_messages g_dap_shown e_run_pty_apply_byte'
-WATCH="$OWNER_CALLS $STATE $GONE"
+GONE='pty_owns_last_line pty_line_buf pty_line_len e_d_pty_flush_line e_d_pty_flush_to_messages e_d_pty_ensure_own_line e_d_pty_append_to_messages e_d_pty_read_to_messages e_d_messages_append_char e_d_messages_insert_char e_d_messages_erase_char e_d_a68g_show_in_messages g_dap_shown e_run_pty_apply_byte'
+# P1: the one function that reads the program's terminal, and the names that
+# say a function holds that terminal.
+READER=e_d_pty_take
+READER_FILE=we_debug.c
+TERMINAL_NAMES='e_d_pty_master pty_fd'
+# P2: the functions that put bytes into the capture of the program's text.
+# TAKE_OK name e_d_prog_output_take: the door and the capture's own helper.
+# CAPTURE_OK name the other three: the capture's own helpers, pdb (its text is
+# kept for the User Screen only, never shown in Messages), the Ctrl-F9 run
+# (it is no debug session and feeds the User Screen), and, until the program
+# text of DAP and a68g goes through the door, the two that show it themselves.
+CAPTURE_TAKE=e_d_prog_output_take
+CAPTURE_NAMES='e_d_prog_output_append e_d_prog_output_append_line e_d_prog_output_add'
+TAKE_OK='e_d_program_wrote e_d_prog_output_take e_d_prog_output_append'
+CAPTURE_OK='e_d_prog_output_append e_d_prog_output_append_line e_d_prog_output_add e_d_pdb_capture_output e_run_drain_pty e_d_dap_on_output e_d_a68g_scan'
+WATCH="$OWNER_CALLS $STATE $GONE $TERMINAL_NAMES read $CAPTURE_TAKE $CAPTURE_NAMES"
 
 . "$(dirname "$0")/workdir.sh"
 work_dir program-row $BAD
@@ -142,9 +163,14 @@ scan_file() {
       if (line ~ /^[A-Za-z_]/ && line ~ /\(/ && line !~ /;[ \t]*$/ &&
           line !~ /^(typedef|struct|union|enum|extern)[ \t]/)
         fn = header_name(line)
+      # A prototype at column 0 belongs to no function.
+      cfn = fn
+      if (line ~ /^[A-Za-z_]/ && line ~ /\(/ && line ~ /;[ \t]*$/ &&
+          line !~ /^(typedef|struct|union|enum)[ \t]/)
+        cfn = "(declaration)"
       for (j = 1; j <= n_w; j++) {
         c = count_word(line, want[j])
-        if (c > 0) cnt[fn SUBSEP want[j]] += c
+        if (c > 0) cnt[cfn SUBSEP want[j]] += c
       }
       if (own) rule_p5_line(line)
     }
@@ -174,7 +200,10 @@ aggregate() {
   } | awk -F'\t' -v allowed="$agg_allow" -v owner="$OWNER" -v hooks="$HOOKS" \
         -v hook_file="$HOOK_FILE" -v writers="$WRITERS" -v enders="$ENDERS" \
         -v state="$STATE" -v gone="$GONE" -v keepers="$KEEPERS" \
-        -v owner_calls="$OWNER_CALLS" '
+        -v owner_calls="$OWNER_CALLS" -v reader="$READER" \
+        -v reader_file="$READER_FILE" -v terminal="$TERMINAL_NAMES" \
+        -v take_name="$CAPTURE_TAKE" -v capture_names="$CAPTURE_NAMES" \
+        -v take_ok="$TAKE_OK" -v capture_ok="$CAPTURE_OK" '
     function add(rule, text) { out[rule, ++count[rule]] = text }
     function in_list(list, word,   n, i, parts) {
       n = split(list, parts, " ")
@@ -201,10 +230,36 @@ aggregate() {
         add("P7", "P7: " file ":" fn " calls " name "; a run begin forgets nothing of the program'"'"'s line")
       if (name == state && file != owner)
         add("P5", "P5: " file ":" fn " names " state ", the owner'"'"'s own state")
+      key = file "\t" fn
+      held[key, name] += n
+      if (!(key in listed)) { listed[key] = 1; order[++nkeys] = key }
       next
     }
     { add(substr($0, 1, 2), $0) }
+    # P1: a function that holds the program'"'"'s terminal and reads is the reader.
+    function rule_p1(key,   parts, file, fn, i, nt, tn, holds) {
+      split(key, parts, "\t"); file = parts[1]; fn = parts[2]
+      nt = split(terminal, tn, " "); holds = 0
+      for (i = 1; i <= nt; i++) {
+        if (tn[i] == "pty_fd" && file != reader_file) continue
+        if (held[key, tn[i]] > 0) holds = 1
+      }
+      if (holds && held[key, "read"] > 0 && fn != reader)
+        add("P1", "P1: " file ":" fn " reads the program'"'"'s terminal; only " reader " may")
+    }
+    # P2: the capture of the program'"'"'s text has one door.
+    function rule_p2(key,   parts, file, fn, i, nc, cn) {
+      split(key, parts, "\t"); file = parts[1]; fn = parts[2]
+      if (fn == "(declaration)") return      # a prototype calls nothing
+      if (held[key, take_name] > 0 && !in_list(take_ok, fn))
+        add("P2", "P2: " file ":" fn " calls " take_name "; only " take_ok " may")
+      nc = split(capture_names, cn, " ")
+      for (i = 1; i <= nc; i++)
+        if (held[key, cn[i]] > 0 && !in_list(capture_ok, fn))
+          add("P2", "P2: " file ":" fn " calls " cn[i] "; only " capture_ok " may")
+    }
     END {
+      for (k = 1; k <= nkeys; k++) { rule_p1(order[k]); rule_p2(order[k]) }
       ngone = split(gone, g, " ")
       for (i = 1; i <= ngone; i++) {
         have = total[g[i]] + 0
@@ -217,7 +272,7 @@ aggregate() {
       for (k = 1; k <= nallow; k++)
         if (!in_list(gone, allow_name[k]))
           add("P9", "P9: stale allow line, " allow_name[k] " is not a name of the gone list")
-      nrules = split("P3 P5 P6 P7 P9", ord, " ")
+      nrules = split("P1 P2 P3 P5 P6 P7 P9", ord, " ")
       for (r = 1; r <= nrules; r++)
         for (k = 1; k <= count[ord[r]]; k++) print out[ord[r], k]
     }' >> "$agg_out"
@@ -315,7 +370,7 @@ canary_quiet() {
   file=$1; text=$2
   plant_text "$file" "$text"
   scan_changed "$file"
-  if grep -q '^P3:' "$WORK/canary.out"; then
+  if grep -q '^P[123]:' "$WORK/canary.out"; then
     problem "canary quiet: a call inside an allowed function in $file was named"
   fi
 }
@@ -346,7 +401,14 @@ else
   canary P3 we_prog.c 'static void planted_cleared(void)\n{\n wpe_progrow_cleared();\n}'
   canary P3 we_debug.c 'static void planted_write(BUFFER *b)\n{\n wpe_progrow_write(b, "x", 1);\n}'
   canary P3 we_debug.c 'static void planted_end(void)\n{\n wpe_progrow_end();\n}'
-  canary_quiet we_debug.c 'static void e_d_quit_state_planted(void)\n{\n}\nvoid e_d_output_show(BUFFER *b)\n{\n wpe_progrow_write(b, "x", 1);\n}\nstatic void e_d_say_after_output(void)\n{\n wpe_progrow_end();\n}'
+  canary_quiet we_debug.c 'static void e_d_quit_state_planted(void)\n{\n}\nvoid e_d_output_show(BUFFER *b)\n{\n wpe_progrow_write(b, "x", 1);\n}\nstatic void e_d_say_after_output(void)\n{\n wpe_progrow_end();\n}\nstatic int e_d_pty_take(int n)\n{\n return read(e_d_pty_master, 0, n);\n}\nstatic void e_d_program_wrote(const char *b, int n)\n{\n e_d_prog_output_take(b, n);\n}\nstatic void e_d_pdb_capture_output(char *b, int n)\n{\n e_d_prog_output_append(b, n);\n}'
+  # P1: a second reader of the program'"'"'s terminal, by the pty or by the start'"'"'s fd.
+  canary P1 we_debug.c 'static void planted_reader(void)\n{\n int fd = e_d_pty_master;\n read(fd, 0, 0);\n}'
+  canary P1 we_debug.c 'static void planted_start_reader(void)\n{\n int fd = e_d_start.pty_fd;\n read(fd, 0, 0);\n}'
+  # P2: bytes into the capture from a function that is no door and no helper.
+  canary P2 we_debug.c 'static void planted_capture(void)\n{\n e_d_prog_output_take("x", 1);\n}'
+  canary P2 we_debug.c 'static void planted_append(void)\n{\n e_d_prog_output_append("x", 1);\n}'
+  canary P2 we_prog.c 'static void planted_add(void)\n{\n e_d_prog_output_add("x", 1);\n}'
   canary P5 we_progrow.c 'int g_planted_leak;'
   canary P5 we_progrow.c 'char *g_planted_text = "x";'
   canary P5 we_debug.c 'static void planted_state(void)\n{\n g_progrow.len = 0;\n}'
@@ -408,5 +470,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-program-row: ok (6 rules, every one with canaries)"
+echo "check-program-row: ok (8 rules, every one with canaries)"
 exit 0

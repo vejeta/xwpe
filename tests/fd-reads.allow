@@ -44,9 +44,7 @@ we_dap.c|e_dap_drain_output|1|loop|wpe_child_fd_private|the adapter's pty master
 we_dap.c|dap_read_once|1|loop|dap_socket_nonblocking|the adapter's socket, made non-blocking at connect (its pipe is private)
 we_dap.c|e_dap_discard_input|1|loop|dap_socket_nonblocking|as dap_read_once
 we_dap.c|e_dap_start_pump|1|loop|dap_socket_nonblocking|as dap_read_once
-we_debug.c|e_d_pty_drain|1|loop|wpe_child_fd_private|the program's pty master, made private and non-blocking
-we_debug.c|e_d_pty_read_to_messages|1|loop|wpe_child_fd_private|the program's pty master, as above
-we_debug.c|e_d_pty_flush_to_messages|1|loop|wpe_child_fd_private|the program's pty master, as above
+we_debug.c|e_d_pty_take|1|loop|wpe_child_fd_private|the one read of the program's pty master, made private and non-blocking
 we_debug.c|e_d_step_reply_read|1|loop|e_d_set_nonblock|the debugger's output pipe, non-blocking from the start
 we_debug.c|e_d_ga_on_answer|1|loop|e_d_set_nonblock|the debugger's output pipe, as above
 we_debug.c|e_d_ga_on_errors|1|loop|e_d_set_nonblock|the debugger's error pipe, as above
