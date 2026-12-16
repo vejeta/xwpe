@@ -15159,6 +15159,33 @@ static char *ai_approval_text(const char *what)
 }
 
 /**
+ * ai_approval_rows_text - The text of an approval question made of several rows, one per field.
+ * @rows: the rows as the caller built them; @n: how many.
+ *
+ * What the user reads is what would run, as in ai_approval_text: each row is written out on its own,
+ * so a control byte in a value cannot end its row early or start a row of its own, and the rows are
+ * then joined by the one real newline the text holds.
+ * Return: the malloc'd text, or NULL out of memory.
+ */
+static char *ai_approval_rows_text(const char *const *rows, int n)
+{
+ WpeFmtText t;
+ int i;
+ wpe_fmt_begin_heap(&t);
+ for (i = 0; i < n; i++) {
+  char *one = ai_approval_text(rows[i]);
+  if (!one) {
+   free(wpe_fmt_end_heap(&t, NULL));
+   return NULL;
+  }
+  if (i > 0) wpe_fmt_add(&t, "\n");
+  wpe_fmt_add(&t, "%s", one);
+  free(one);
+ }
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/**
  * ai_wrapped_rows - How many pane rows a line takes at a width.
  * @width: the columns a row may use; @text: the line.
  *
@@ -15387,22 +15414,34 @@ static int ai_approval_put_question(FENSTER *f, const char *shown)
 
 /**
  * ai_approval_box_rows - Put the question's text into the rows of the approval box.
- * @shown: the text as ai_approval_text made it.
+ * @shown: the text as ai_approval_text or ai_approval_rows_text made it.
  *
- * The whole text is one source line, so the box counts it as shown only when every row
- * it wraps to has been on the screen: a y typed before the last row is no answer.
+ * Each line of the text is one source line of the box (a question made of one text has only one,
+ * since ai_approval_text writes its newlines out), so the box counts a line as shown only when
+ * every row it wraps to has been on the screen: a y typed before the last row is no answer.
  * Return: the rows, or NULL out of memory.
  */
 static WpeBoxRows *ai_approval_box_rows(const char *shown)
 {
  WpeBoxRows *rows = wpe_box_rows_new();
+ const char *line = shown;
  int section;
  if (!rows) return NULL;
  section = wpe_box_section(rows, NULL);
- if (section >= 0 && wpe_box_line(rows, section, shown, strlen(shown), WPE_BOX_ATTR_DEFAULT) == 0)
-  return rows;
- wpe_box_rows_free(rows);
- return NULL;
+ if (section < 0) {
+  wpe_box_rows_free(rows);
+  return NULL;
+ }
+ for (;;) {
+  const char *end = strchr(line, '\n');
+  size_t len = end ? (size_t)(end - line) : strlen(line);
+  if (wpe_box_line(rows, section, line, len, WPE_BOX_ATTR_DEFAULT) != 0) {
+   wpe_box_rows_free(rows);
+   return NULL;
+  }
+  if (!end) return rows;
+  line = end + 1;
+ }
 }
 
 /**
@@ -15458,6 +15497,55 @@ static int ai_approval_box(FENSTER *f, const char *shown, const char *what, cons
 }
 
 /**
+ * ai_approval_ask_in_box - Ask a question in the paging box, free its text, and say what the answer was.
+ * @f: the window the pane belongs to; @shown: the malloc'd text of the question, freed here;
+ * @what: the request, whose length the title counts; @noun: what it is called;
+ * @refusal: as in ai_agent_approve.
+ *
+ * The one place a question too long for the pane, or made of several rows, is put to the user, so the
+ * two ways in end the same way: a box that could not be put up is told to the model, not taken for a no.
+ * Return: 1 when the user allowed it.
+ */
+static int ai_approval_ask_in_box(FENSTER *f, char *shown, const char *what, const char *noun, char **refusal)
+{
+ int answer;
+ wpe_ai_mock_hold("approve");
+ answer = ai_approval_box(f, shown, what, noun);
+ free(shown);
+ if (answer == AI_ANSWER_LOST) ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
+ return answer == AI_ANSWER_YES;
+}
+
+/**
+ * ai_agent_approve_fields - Let the dial or the user decide a request that has several fields.
+ * @f: the window the pane belongs to; @what: the tool and its main argument, for the pane line of an
+ * approval the dial gives; @rows/@nrows: one row per field, "name: value"; @is_run, @noun, @refusal:
+ * as in ai_agent_approve.
+ *
+ * What the user gets: a command that is to run in the background, with a timeout, or a tool the
+ * editor has no name for, is asked with every field it carries, one on each row of the paging box
+ * that takes y only after its last row was on the screen, so the answer covers the whole request and
+ * not its main field.  The dial passes it exactly as it passes any other command.
+ * Return: 1 when approved.
+ */
+static int ai_agent_approve_fields(FENSTER *f, const char *what, const char *const *rows, int nrows,
+                                   int is_run, const char *noun, char **refusal)
+{
+ char *shown;
+ if (refusal) *refusal = NULL;
+ if (ai_dial_passes(is_run)) {
+  ai_agent_note_auto_approved(f, what);
+  return 1;
+ }
+ shown = ai_approval_rows_text(rows, nrows);
+ if (!shown) {
+  ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
+  return 0;
+ }
+ return ai_approval_ask_in_box(f, shown, shown, noun, refusal);
+}
+
+/**
  * ai_agent_approve - Let the dial or the user decide a command or a write.
  * @f: the window the pane belongs to; @what: the tool and its argument, for
  * the pane; @is_run: 1 for a command or a web tool, 0 for a write;
@@ -15492,13 +15580,8 @@ static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char
   ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
   return 0;
  }
- if (!ai_approval_fits_pane(f, shown)) {
-  wpe_ai_mock_hold("approve");
-  answer = ai_approval_box(f, shown, what, noun);
-  free(shown);
-  if (answer == AI_ANSWER_LOST) ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
-  return answer == AI_ANSWER_YES;
- }
+ if (!ai_approval_fits_pane(f, shown))
+  return ai_approval_ask_in_box(f, shown, what, noun, refusal);
  wpe_ai_mock_hold("approve");
  if (!ai_approval_put_question(f, shown)) {
   free(shown);
@@ -21060,10 +21143,87 @@ static void host_refusal_to_why(const char *sentence, char *why, size_t whysz)
  (void)wpe_fmt_shown(why, whysz, "%s", HOST_REFUSAL_FALLBACK);
 }
 
+/* What the box shows for a request that carries no field at all. */
+#define HOST_NO_FIELDS "(no fields)"
+
+/**
+ * host_fields_need_rows - Is this request asked field by field, in the rows of the paging box?
+ * @act: the request read whole; @shown: its short argument (the command, the URL, the query).
+ *
+ * A request with only its main field is asked as it always was, in the pane.  A request with more
+ * fields (a command that runs in the background, a fetch with a prompt), or a tool whose request has
+ * no main field to show, is asked with all of them.
+ * Return: 1 for rows.
+ */
+static int host_fields_need_rows(const wpe_host_act *act, const char *shown)
+{
+ return act->nfields > 1 || !shown[0];
+}
+
+/**
+ * host_field_rows_free - Give back the rows host_field_rows made.
+ * @rows: the rows; @n: how many.
+ */
+static void host_field_rows_free(char **rows, int n)
+{
+ int i;
+ for (i = 0; i < n; i++) free(rows[i]);
+ free(rows);
+}
+
+/**
+ * host_field_rows - One row, "name: value", for each field of a request.
+ * @act: the request read whole; @n: receives how many rows.
+ *
+ * What the user gets: every key the request carries is on a row of the question, in the order the
+ * reader gave them, with the main one first.  A request with no field says so on its one row.
+ * Return: the malloc'd rows, or NULL out of memory.
+ */
+static char **host_field_rows(const wpe_host_act *act, int *n)
+{
+ int i, count = act->nfields > 0 ? act->nfields : 1;
+ char **rows = calloc((size_t)count, sizeof *rows);
+ if (!rows) return NULL;
+ for (i = 0; i < count; i++) {
+  if (act->nfields > 0) rows[i] = wpe_fmt_dup("%s: %s", act->fields[i].name, act->fields[i].text);
+  else rows[i] = wpe_fmt_dup("%s", HOST_NO_FIELDS);
+  if (!rows[i]) {
+   host_field_rows_free(rows, i);
+   return NULL;
+  }
+ }
+ *n = count;
+ return rows;
+}
+
+/**
+ * host_dial_asks_fields - Ask the dial or the user about a request with all of its fields.
+ * @f: the window the pane belongs to; @cls: the tool's class; @what: the tool and its short argument;
+ * @act: the request; @refusal: receives the refusal when the question could not be put.
+ * Return: 1 allow, 0 deny.
+ */
+static int host_dial_asks_fields(FENSTER *f, enum host_tool_class cls, const char *what, const wpe_host_act *act,
+                                 char **refusal)
+{
+ int n = 0, allowed;
+ char **rows = host_field_rows(act, &n);
+ if (!rows) {
+  *refusal = strdup(AI_APPROVAL_NO_MEMORY);
+  return 0;
+ }
+ allowed = ai_agent_approve_fields(f, what, (const char *const *)rows, n, ai_host_tool_asks_under_edits(cls),
+                                   AI_NOUN_REQUEST, refusal);
+ host_field_rows_free(rows, n);
+ return allowed;
+}
+
 /**
  * host_dial_decides - Answer a hosted request the workspace scope let through.
  * @f: the window the pane belongs to; @cls: the tool's class; @name/@shown:
- * the tool and its short argument, for the box and the pane.
+ * the tool and its short argument, for the box and the pane; @act: the request read whole.
+ *
+ * A request with more than its main field, or none, is asked with every field, one on each row of
+ * the paging box (host_dial_asks_fields).
  *
  * A read inside the scope is never asked about, at any dial, exactly as the
  * editor's own read_file, list_dir, grep and glob are not: one judge gives one
@@ -21076,14 +21236,17 @@ static void host_refusal_to_why(const char *sentence, char *why, size_t whysz)
  * Return: 1 allow, 0 deny.
  */
 static int host_dial_decides(FENSTER *f, enum host_tool_class cls, const char *name,
-                             const char *shown, char *why, size_t whysz)
+                             const char *shown, const wpe_host_act *act, char *why, size_t whysz)
 {
  char *what, *refusal;
  int allowed;
  if (cls == HOST_TOOL_CLASS_READ) return 1;
  what = wpe_fmt_dup("%s %s", name, shown);
  if (!what) return 0;
- allowed = ai_agent_approve(f, what, ai_host_tool_asks_under_edits(cls), AI_NOUN_REQUEST, &refusal);
+ if (host_fields_need_rows(act, shown))
+  allowed = host_dial_asks_fields(f, cls, what, act, &refusal);
+ else
+  allowed = ai_agent_approve(f, what, ai_host_tool_asks_under_edits(cls), AI_NOUN_REQUEST, &refusal);
  if (refusal) host_refusal_to_why(refusal, why, whysz);
  free(refusal);
  free(what);
@@ -21465,10 +21628,11 @@ static int host_write_no_place(FENSTER *f, const char *name, const char *path, c
  * host_act_deciding_path - The path of a request that decides where its write is judged.
  * @f: the window the pane belongs to; @name: the CLI's tool; @act: the request read whole.
  *
- * What the user gets: a tool the editor does not know may name more than one file (file_path and
- * path).  Every one is judged, and one the editor cannot place or that lies beyond the workspace,
- * in a protected file or in a place of the editor's own decides, so a file inside never hides the
- * one outside.  A request with one path, or a tool with a table, is judged by that path.
+ * What the user gets: a tool the editor does not know may name more than one place, under any key
+ * (file_path and path, a `destination`, an array of places).  Every one is judged, and one the editor
+ * cannot place or that lies beyond the workspace, in a protected file or in a place of the editor's
+ * own decides, so a file inside never hides the one outside.  A request with one place, or a tool with
+ * a table, is judged by that place.
  * Return: the path to judge.
  */
 static const char *host_act_deciding_path(FENSTER *f, const char *name, const wpe_host_act *act)
@@ -21481,6 +21645,7 @@ static const char *host_act_deciding_path(FENSTER *f, const char *name, const wp
   if (ai_agent_where_mark(wpe_ai_scope_judge(f, target, WPE_SCOPE_WRITE, NULL, 0)) != AI_WRITE_MARK_NONE)
    return act->paths[i];
  }
+ if ((!act->path || !act->path[0]) && act->npaths > 0) return act->paths[0];
  return act->path;
 }
 
@@ -21566,14 +21731,15 @@ static int host_cover_allowed_write(FENSTER *f, enum host_tool_class cls, const 
  *
  * One classifier says "judged as a write": the class of the tool and whether it names a path
  * (host_tool_judged_as_write).  A tool the reader has a table for keeps the kind it was read as.
- * A tool the editor does not know that names a path is OTHER; a tool that names no file is NONE and
- * keeps its path for the read half of the scope.
+ * A tool the editor does not know that names a place, under a path key or any other key, is OTHER; a
+ * tool that names no file is NONE and keeps its path for the read half of the scope.
  * Return: the kind.
  */
 static enum wpe_host_act_kind host_act_classify(enum host_tool_class cls, const wpe_host_act *act)
 {
  if (act->kind != WPE_HOST_ACT_NONE) return act->kind;
  if (host_tool_judged_as_write(cls, act->path)) return WPE_HOST_ACT_OTHER;
+ if (cls == HOST_TOOL_CLASS_OTHER && act->npaths > 0) return WPE_HOST_ACT_OTHER;
  return WPE_HOST_ACT_NONE;
 }
 
@@ -21620,7 +21786,7 @@ static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const ch
  } else {
   scope = host_scope_decide(f, name, cls, path, why, whysz);
   if (scope == HOST_SCOPE_DIAL)
-   ok = host_dial_decides(f, cls, name, shown, why, whysz);
+   ok = host_dial_decides(f, cls, name, shown, act, why, whysz);
   else
    ok = (scope == HOST_SCOPE_ALLOW);
  }

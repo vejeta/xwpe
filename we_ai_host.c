@@ -108,14 +108,29 @@ static void host_note_edit(wpe_host *h, const char *path)
  h->nedited++;
 }
 
-/* Map an edit tool's input object to the file path it targets. */
+/* The keys under which a tool's input names its file, in the order they are looked up. */
+static const char *const host_path_keys[] = { "file_path", "path", "notebook_path" };
+#define HOST_PATH_KEYS_N (sizeof host_path_keys / sizeof host_path_keys[0])
+
+/**
+ * host_tool_path - The file path a tool's input names under one of the three path keys.
+ * @input: the tool's input object.
+ *
+ * Only a JSON string is a path.  A value of another type (an array, an object) is not read as its
+ * JSON text and judged as a file of that name: the request names no place under that key, and the
+ * reader of the unknown tool's places (host_act_collect_paths) judges what is inside it.
+ * Return: the path, or NULL when the first path key present is not a string or there is none.
+ */
 static const char *host_tool_path(struct json_object *input)
 {
  struct json_object *p;
+ size_t i;
  if (!input) return NULL;
- if (json_object_object_get_ex(input, "file_path", &p)) return json_object_get_string(p);
- if (json_object_object_get_ex(input, "path", &p))      return json_object_get_string(p);
- if (json_object_object_get_ex(input, "notebook_path", &p)) return json_object_get_string(p);
+ for (i = 0; i < HOST_PATH_KEYS_N; i++) {
+  if (!json_object_object_get_ex(input, host_path_keys[i], &p)) continue;
+  if (!json_object_is_type(p, json_type_string)) return NULL;
+  return json_object_get_string(p);
+ }
  return NULL;
 }
 
@@ -162,6 +177,10 @@ static void host_write_digest(const wpe_host_act *act, char *sha)
 
 /* ---------------------------------------------------------------- the act */
 
+/* What did not happen when a request is refused: a file edit is not written, any other tool is not run. */
+#define HOST_OUTCOME_WRITE "nothing was written"
+#define HOST_OUTCOME_RUN "nothing was run"
+
 /* One key of a tool's input: its name, the JSON type it must have and whether it must be there. */
 typedef struct { const char *name; enum json_type type; int required; } host_act_key;
 
@@ -170,6 +189,8 @@ typedef struct {
  wpe_host_act act;
  const char *tool;
  wpe_host_edit *edits;
+ wpe_host_field *fields;
+ const char *outcome;                 /* what did not happen when the act is refused: nothing was written / run */
  char said[HOST_DENY_WHY_MAX];
 } host_act_cx;
 
@@ -197,8 +218,8 @@ static void host_act_refuse(host_act_cx *cx, const char *fmt, ...)
 /** host_act_refuse_shape - Refuse a request with a key missing, of a wrong type or with a NUL in a text. */
 static void host_act_refuse_shape(host_act_cx *cx, const char *key)
 {
- host_act_refuse(cx, "%s's request is not one the editor can show whole (%s); nothing was written",
-                 cx->tool, key);
+ host_act_refuse(cx, "%s's request is not one the editor can show whole (%s); %s",
+                 cx->tool, key, cx->outcome);
 }
 
 /**
@@ -234,7 +255,7 @@ static int host_act_keys_known(struct json_object *in, const host_act_key *keys,
   const host_act_key *k = NULL;
   for (i = 0; i < n; i++) if (!strcmp(keys[i].name, name)) k = &keys[i];
   if (!k) {
-   host_act_refuse(cx, "%s carries \"%s\", which the editor cannot show; nothing was written", cx->tool, name);
+   host_act_refuse(cx, "%s carries \"%s\", which the editor cannot show; %s", cx->tool, name, cx->outcome);
    return 0;
   }
   if (!host_act_value_fits(val, k)) { host_act_refuse_shape(cx, name); return 0; }
@@ -404,23 +425,213 @@ static const char *host_act_whole_of(struct json_object *in)
  return json_object_to_json_string_ext(in, flags);
 }
 
+/* How deep a request of a tool with no table is searched for the places it names; a request nested
+   deeper is refused, since what lies below cannot be judged. */
+#define HOST_ACT_PLACE_DEPTH_MAX 6
+
 /**
- * host_act_collect_paths - Keep every path the input of a tool with no table names.
- * @in: the input object; @act: receives the paths (npaths of them, in the order of the keys below).
+ * host_text_is_place - Does this text of a request read as a place in the file system?
+ * @s: a string of the request.
+ *
+ * A text is a place when it is one word (no blank or control byte), is not a URL, and starts with `/`
+ * or `~`, is `..`, or has a `/` inside.  The test errs toward judging: a word that only looks like a
+ * place is judged inside the workspace and passes where a file inside would, so the price of a false
+ * hit is a box, never a refused write, while a place that is missed would be written unjudged.
+ * Return: 1 for a place.
+ */
+static int host_text_is_place(const char *s)
+{
+ /* A space or a control byte does not make a text less of a place ("../my dir/x" is one):
+    judging a sentence that holds a slash costs a question, missing a place costs a write. */
+ if (!s[0] || strstr(s, "://")) return 0;
+ return s[0] == '/' || s[0] == '~' || !strcmp(s, "..") || strchr(s, '/') != NULL;
+}
+
+/** host_act_add_place - Keep one more place the request names, or refuse it when it names too many. */
+static void host_act_add_place(host_act_cx *cx, const char *place)
+{
+ if (cx->act.npaths >= WPE_HOST_ACT_PATHS_MAX) {
+  host_act_refuse(cx, "%s names more than %d places, more than the editor can judge; nothing was written",
+                  cx->tool, WPE_HOST_ACT_PATHS_MAX);
+  return;
+ }
+ cx->act.paths[cx->act.npaths++] = place;
+}
+
+/**
+ * host_act_collect_value - Keep every place a value of the request holds, whatever its key.
+ * @v: the value; @depth: how far down it lies.
+ *
+ * A string that reads as a place is kept, an array and an object are searched element by element.
+ * A string with a NUL inside is refused: the place judged would be cut where the engine's is not.
+ */
+static void host_act_collect_value(host_act_cx *cx, struct json_object *v, int depth)
+{
+ if (cx->act.kind == WPE_HOST_ACT_UNREADABLE) return;
+ if (depth > HOST_ACT_PLACE_DEPTH_MAX) {
+  host_act_refuse(cx, "%s nests its fields deeper than the editor can judge; nothing was written", cx->tool);
+  return;
+ }
+ if (json_object_is_type(v, json_type_string)) {
+  if ((size_t)json_object_get_string_len(v) != strlen(json_object_get_string(v))) host_act_refuse_shape(cx, "input");
+  else if (host_text_is_place(json_object_get_string(v))) host_act_add_place(cx, json_object_get_string(v));
+ } else if (json_object_is_type(v, json_type_array)) {
+  size_t i, n = json_object_array_length(v);
+  for (i = 0; i < n; i++) host_act_collect_value(cx, json_object_array_get_idx(v, i), depth + 1);
+ } else if (json_object_is_type(v, json_type_object)) {
+  json_object_object_foreach(v, name, member) {
+   (void)name;
+   host_act_collect_value(cx, member, depth + 1);
+  }
+ }
+}
+
+/** host_act_is_path_key - Is this one of the three keys a file is named under (file_path, path, notebook_path)? */
+static int host_act_is_path_key(const char *name)
+{
+ size_t i;
+ for (i = 0; i < HOST_PATH_KEYS_N; i++)
+  if (!strcmp(name, host_path_keys[i])) return 1;
+ return 0;
+}
+
+/**
+ * host_act_collect_paths - Keep every place the input of a tool with no table names, under any key.
+ * @in: the input object; @cx: receives the places (npaths of them), or the refusal.
  *
  * What the user gets: a request that names a file in one key and another file in a second key is
- * judged on both, so the one beyond the workspace is not hidden behind the one inside it.
+ * judged on both, so the one beyond the workspace is not hidden behind the one inside it.  The same
+ * for a place under a key the editor has no name for (`destination`, `target`), an array of places
+ * (`path: ["../out/x"]`) and a place inside a nested object: each is judged like a path, so a tool
+ * the editor does not know cannot reach beyond the workspace at `auto` unjudged.  A request that names
+ * more places than can be judged, or nests them deeper than can be searched, is refused.  The three
+ * path keys come first, in their order, whatever they hold, so the place that decided a request before
+ * still decides it.
  */
-static void host_act_collect_paths(struct json_object *in, wpe_host_act *act)
+static void host_act_collect_paths(struct json_object *in, host_act_cx *cx)
 {
- static const char *const keys[WPE_HOST_ACT_PATHS_MAX] = { "file_path", "path", "notebook_path" };
  struct json_object *p;
  size_t i;
- act->npaths = 0;
- if (!in || !json_object_is_type(in, json_type_object)) return;
- for (i = 0; i < WPE_HOST_ACT_PATHS_MAX; i++)
-  if (json_object_object_get_ex(in, keys[i], &p) && json_object_get_string(p))
-   act->paths[act->npaths++] = json_object_get_string(p);
+ cx->act.npaths = 0;
+ if (!json_object_is_type(in, json_type_object)) return;
+ for (i = 0; i < HOST_PATH_KEYS_N; i++)
+  if (json_object_object_get_ex(in, host_path_keys[i], &p) && json_object_is_type(p, json_type_string))
+   host_act_add_place(cx, json_object_get_string(p));
+ json_object_object_foreach(in, name, value) {
+  if (host_act_is_path_key(name) && json_object_is_type(value, json_type_string)) continue;
+  host_act_collect_value(cx, value, 1);
+ }
+}
+
+/**
+ * host_act_field_text - A field's value as the text its row shows.
+ * @v: the value; a string is shown as it is, anything else as JSON (a number, a flag, a list).
+ */
+static const char *host_act_field_text(struct json_object *v)
+{
+ int flags = JSON_C_TO_STRING_PLAIN;
+#ifdef JSON_C_TO_STRING_NOSLASHESCAPE
+ flags |= JSON_C_TO_STRING_NOSLASHESCAPE;
+#endif
+ if (json_object_is_type(v, json_type_string)) return json_object_get_string(v);
+ return json_object_to_json_string_ext(v, flags);
+}
+
+/** host_act_fields_make - Room for @n fields of the act, or the act refused when memory is short. */
+static int host_act_fields_make(host_act_cx *cx, size_t n)
+{
+ cx->fields = calloc(n ? n : 1, sizeof *cx->fields);
+ if (!cx->fields) {
+  host_act_refuse_shape(cx, "input");
+  return 0;
+ }
+ cx->act.fields = cx->fields;
+ return 1;
+}
+
+/**
+ * host_act_fields_of_table - Take the fields of a request whose keys are checked, in the table's order.
+ *
+ * The first key of the table is the tool's main one (command, url, query), so it is the first row.
+ */
+static void host_act_fields_of_table(struct json_object *in, host_act_cx *cx, const host_act_key *keys, size_t n)
+{
+ size_t i;
+ struct json_object *v;
+ if (!host_act_fields_make(cx, n)) return;
+ for (i = 0; i < n; i++) {
+  if (!json_object_object_get_ex(in, keys[i].name, &v)) continue;
+  cx->fields[cx->act.nfields].name = keys[i].name;
+  cx->fields[cx->act.nfields].text = host_act_field_text(v);
+  cx->act.nfields++;
+ }
+}
+
+/**
+ * host_act_fields_of_input - Take every field of a request the editor has no table for, in the engine's order.
+ *
+ * A text with a NUL inside is refused: its row would end where the engine's text goes on.
+ */
+static void host_act_fields_of_input(struct json_object *in, host_act_cx *cx)
+{
+ if (!host_act_fields_make(cx, json_object_object_length(in))) return;
+ json_object_object_foreach(in, name, value) {
+  if (json_object_is_type(value, json_type_string) &&
+      (size_t)json_object_get_string_len(value) != strlen(json_object_get_string(value))) {
+   host_act_refuse_shape(cx, name);
+   return;
+  }
+  cx->fields[cx->act.nfields].name = name;
+  cx->fields[cx->act.nfields].text = host_act_field_text(value);
+  cx->act.nfields++;
+ }
+}
+
+/** The keys of the engine's Bash: the command first, then what else it may carry.  Any other key is refused. */
+static const host_act_key host_bash_keys[] = {
+ { "command", json_type_string, 1 }, { "description", json_type_string, 0 },
+ { "run_in_background", json_type_boolean, 0 }, { "timeout", json_type_int, 0 },
+ { "dangerouslyDisableSandbox", json_type_boolean, 0 }
+};
+/** The keys of the engine's WebFetch. */
+static const host_act_key host_webfetch_keys[] = {
+ { "url", json_type_string, 1 }, { "prompt", json_type_string, 0 }
+};
+/** The keys of the engine's WebSearch. */
+static const host_act_key host_websearch_keys[] = {
+ { "query", json_type_string, 1 }, { "allowed_domains", json_type_array, 0 },
+ { "blocked_domains", json_type_array, 0 }
+};
+
+/** The tools that name no file and are read key by key: the engine's name and the table of its keys. */
+static const struct { const char *tool; const host_act_key *keys; size_t n; } host_command_tables[] = {
+ { "Bash", host_bash_keys, sizeof host_bash_keys / sizeof host_bash_keys[0] },
+ { "WebFetch", host_webfetch_keys, sizeof host_webfetch_keys / sizeof host_webfetch_keys[0] },
+ { "WebSearch", host_websearch_keys, sizeof host_websearch_keys / sizeof host_websearch_keys[0] }
+};
+
+/** host_act_read_command - A tool with no path and a table (Bash, WebFetch, WebSearch): every key, or a refusal. */
+static void host_act_read_command(struct json_object *in, host_act_cx *cx, const host_act_key *keys, size_t n)
+{
+ if (!host_act_keys_known(in, keys, n, cx)) return;
+ host_act_fields_of_table(in, cx, keys, n);
+}
+
+/**
+ * host_act_read_other - A tool the editor has no table for: all its fields and every place it names.
+ *
+ * The request must be an object.  Its fields are all shown (a tool is never asked with an empty
+ * argument), and a place under any key is judged like a path (host_act_collect_paths).
+ */
+static void host_act_read_other(struct json_object *in, host_act_cx *cx)
+{
+ if (!json_object_is_type(in, json_type_object)) {
+  host_act_refuse_shape(cx, "input");
+  return;
+ }
+ cx->act.whole = host_act_whole_of(in);
+ host_act_fields_of_input(in, cx);
+ host_act_collect_paths(in, cx);
 }
 
 /**
@@ -428,22 +639,30 @@ static void host_act_collect_paths(struct json_object *in, wpe_host_act *act)
  * @tool: the engine's tool; @in: its input object; @cx: receives the act (the caller starts it empty and
  * ends it with host_act_free).
  *
- * What the user gets: a write the engine asks about is known by every key it carries, so what the user
- * approves is the request itself and not a field of it.  A request with a key or a type the editor did
- * not expect is refused, with the reason.  A tool with no reader keeps its path as before.
+ * What the user gets: what the engine asks about is known by every key it carries, so what the user
+ * approves is the request itself and not a field of it.  A file edit, Bash, WebFetch and WebSearch are
+ * read against a table: a key or a type the editor did not expect refuses the request, with the reason.
+ * Any other tool shows all its fields and is judged on every place it names.
  */
 static void host_act_read(const char *tool, struct json_object *in, host_act_cx *cx)
 {
  host_act_reader reader = host_act_reader_of(tool);
+ size_t i;
  cx->tool = tool;
+ cx->outcome = HOST_OUTCOME_WRITE;
  cx->act.kind = WPE_HOST_ACT_NONE;
  cx->act.path = host_tool_path(in);
- if (!reader) {
-  cx->act.whole = host_act_whole_of(in);
-  host_act_collect_paths(in, &cx->act);
+ if (reader) {
+  reader(in, cx);
   return;
  }
- reader(in, cx);
+ cx->outcome = HOST_OUTCOME_RUN;
+ for (i = 0; i < sizeof host_command_tables / sizeof host_command_tables[0]; i++) {
+  if (strcmp(tool, host_command_tables[i].tool)) continue;
+  host_act_read_command(in, cx, host_command_tables[i].keys, host_command_tables[i].n);
+  return;
+ }
+ host_act_read_other(in, cx);
 }
 
 /** host_act_free - Give back what reading an act took. */
@@ -451,6 +670,8 @@ static void host_act_free(host_act_cx *cx)
 {
  free(cx->edits);
  cx->edits = NULL;
+ free(cx->fields);
+ cx->fields = NULL;
 }
 
 /** host_is_edit_tool - Is this one of the engine's tools that writes a file the editor reads key by key? */

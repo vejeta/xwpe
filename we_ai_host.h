@@ -29,8 +29,11 @@ typedef struct wpe_host wpe_host;
 #define HOST_DENY_WHY_MAX 1200
 
 /* What a permission request asks the engine to do, read whole before anyone is asked.
-   NONE: a tool the reader has no table for (the editor decides from its class whether it is judged
-   as a write); `path` is still filled, and `whole` is the request's input as JSON text.
+   NONE: a tool that is no file edit: Bash, WebFetch and WebSearch are read key by key (an unknown key
+   refuses the request), any other tool shows all its fields.  `fields` holds every one of them.  A
+   tool the reader has no table for names its places under any key (`paths`), and the editor decides
+   from its class whether it is judged as a write; `path` is still filled, and `whole` is the
+   request's input as JSON text.
    WRITE, EDIT, CELL: Write, Edit and MultiEdit, NotebookEdit, read key by key.
    OTHER: reserved for a tool the editor judges as a write that has no table (a classifier of the
    editor sets it; the reader never does).
@@ -39,17 +42,23 @@ typedef struct wpe_host wpe_host;
 enum wpe_host_act_kind { WPE_HOST_ACT_NONE, WPE_HOST_ACT_WRITE, WPE_HOST_ACT_EDIT,
                          WPE_HOST_ACT_CELL, WPE_HOST_ACT_OTHER, WPE_HOST_ACT_UNREADABLE };
 
-/* The most path keys one request carries (file_path, path, notebook_path). */
-#define WPE_HOST_ACT_PATHS_MAX 3
+/* The most places one request of a tool with no table may name, under any key; a request that names
+   more is refused, since each one has to be judged. */
+#define WPE_HOST_ACT_PATHS_MAX 16
 
 /* One replacement of an Edit (MultiEdit has several). */
 typedef struct { const char *old_text, *new_text; int all; } wpe_host_edit;
+
+/* One field of a request that names no file: the key and its value as text (a string as it is,
+   anything else as JSON). */
+typedef struct { const char *name, *text; } wpe_host_field;
 
 /* The act.  Every string lives until the callback returns. */
 typedef struct {
  enum wpe_host_act_kind kind;
  const char *path;                 /* file_path, path or notebook_path, NULL when none */
- const char *paths[WPE_HOST_ACT_PATHS_MAX]; int npaths;   /* NONE: every one of those keys the request carries */
+ const char *paths[WPE_HOST_ACT_PATHS_MAX]; int npaths;   /* NONE: every place the request names, under any key */
+ const wpe_host_field *fields; int nfields;    /* NONE: every field, the primary one (command, url, query) first */
  const wpe_host_edit *edits; int nedits;       /* EDIT: Edit has one, MultiEdit several */
  const char *content;              /* WRITE: the text; CELL: new_source */
  const char *cell_id, *cell_type, *cell_mode;  /* CELL; NULL when not sent */

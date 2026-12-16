@@ -105,8 +105,7 @@ the model works):
   long for the pane to show whole is asked in a paging box titled with its
   size: `PgDn`/`PgUp` move through it, `y` and Enter do nothing until its last
   row has been on the screen, `n`/`Esc` deny at any page, and control bytes are
-  written out visibly; a hosted engine's file-editing request shows the file's
-  name, not the new text; a question put in the pane ends unanswered, with a
+  written out visibly; a question put in the pane ends unanswered, with a
   sentence for the pane and the model, if keys typed ahead, a resize or the
   view leave part of it out of sight); an unattended run takes a
   checkpoint first and offers a review of what it changed at the end. A write to a
@@ -271,7 +270,21 @@ read, a read or a write with no path at all, and an `Edit` that would change
 more than 1 MiB (too big to show) are refused the same way, with the reason in
 the pane and to the CLI, never as "Denied by the user". A tool
 the editor does not know that names two files (`file_path` and `path`) is judged
-on both, and the one beyond the workspace decides. The file is read when the box
+on both, and the one beyond the workspace decides. So is a place it names under
+any other key (`destination`, `target`), in an array (`path: ["../out/x"]`) or
+inside a nested object: every text that is one word and looks like a place (it
+starts with `/` or `~`, is `..`, or has a `/` in it, and is not a URL) is judged
+like a path, at every dial, so such a tool cannot reach beyond the workspace
+unasked. A request that names more than 16 places, or nests them deeper than 6
+levels, is refused with the reason. A tool with no path is asked with every
+field its request carries. `Bash` (`command`, `description`,
+`run_in_background`, `timeout`, `dangerouslyDisableSandbox`), `WebFetch` (`url`,
+`prompt`) and `WebSearch` (`query`, `allowed_domains`, `blocked_domains`) are
+read key by key: a request with only its main field is asked in the pane as
+before, one with more is asked in the paging box with one row per field, and a
+key outside the list, or a value of another type, refuses the request with the
+reason. A tool the editor has no table for shows all its fields, one row each
+(`name: value`), and is never asked with an empty argument. The file is read when the box
 is made and the CLI writes after your yes. If the file changes in between, a
 `Write` still puts down the text you saw, and an `Edit` puts down the change you
 saw, or fails when its text is no longer in the file.  With `replace_all`, an
