@@ -307,11 +307,45 @@ static void test_an_escape_sequence_shows_nothing(void)
  prog(b, "a\x1b[3");
  prog(b, "1;1Hb\n");
  chk_row("a sequence cut between writes", b, 1, "ab");
- prog(b, "c\x1b" "]d\n");
+ prog(b, "c\x1b" "=d\n");
  chk_row("a two-byte escape", b, 2, "cd");
  prog(b, "e\x1b[3\nf\n");
  chk_row("a line end ends a sequence and is kept", b, 3, "e");
  chk_row("and the next row is text", b, 4, "f");
+ free_buffer(b);
+}
+
+/* A lone escape takes no text with it: a line end or a character after it
+   stays, so two lines are not glued and no character is cut in half. */
+static void test_a_lone_escape_takes_no_text(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "a\x1b\nb\n");
+ chk_row("the line end after a lone escape is kept", b, 0, "a");
+ chk_row("and the next line is its own row", b, 1, "b");
+ prog(b, "\x1b" "\xc3\xa9t\xc3\xa9\n");
+ chk_row("a character after a lone escape stays whole", b, 2, "\xc3\xa9t\xc3\xa9");
+ prog(b, "x\x1b[1\x1b[0my\n");
+ chk_row("an escape inside a sequence starts the next one", b, 3, "xy");
+ free_buffer(b);
+}
+
+/* A title the program sets and the "ESC ( B" of a colour reset show
+   nothing, whatever ends the title. */
+static void test_a_title_and_a_charset_switch_show_nothing(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "a\x1b]0;my title\x07z\n");
+ chk_row("a title ended by the bell", b, 0, "az");
+ prog(b, "a\x1b]2;t\x1b\\z\n");
+ chk_row("a title ended by escape backslash", b, 1, "az");
+ prog(b, "a\x1b(B\x1b[mz\n");
+ chk_row("the terminfo colour reset", b, 2, "az");
+ prog(b, "a\x1b]0;never closed\nz\n");
+ chk_row("an unclosed title ends at the line end", b, 3, "a");
+ chk_row("and the next line is text", b, 4, "z");
  free_buffer(b);
 }
 
@@ -507,6 +541,8 @@ int main(void)
  test_backspace_takes_a_whole_character();
  test_a_tab_is_spaces_to_the_next_stop();
  test_an_escape_sequence_shows_nothing();
+ test_a_lone_escape_takes_no_text();
+ test_a_title_and_a_charset_switch_show_nothing();
  test_other_control_bytes_show_nothing();
  test_the_end_closes_an_open_escape_sequence();
  test_a_strangers_blank_row_is_not_taken_back();
