@@ -462,7 +462,7 @@ enum wpe_ai_replace wpe_ai_text_replace(const char *text, const char *old_text,
  if (n == 0) return WPE_AI_REPLACE_ABSENT;
  if (n > 1 && !all) return WPE_AI_REPLACE_MANY;
  if (changed_max && n > changed_max / (strlen(old_text) + strlen(new_text))) return WPE_AI_REPLACE_TOO_BIG;
- *out =ai_replace_build(text, old_text, new_text, n);
+ *out = ai_replace_build(text, old_text, new_text, n);
  return *out ? WPE_AI_REPLACE_DONE : WPE_AI_REPLACE_NO_MEMORY;
 }
 

@@ -31,6 +31,10 @@ Bugs fixed in 1.6.x:
   unknown tool that names two files is judged on both, an Edit that would change
   more than 1 MiB is refused with a sentence, and a file or a diff the box could not
   show is never read as the user's no.
+* A read the hosted engine asks about with a `~` path or no path at all is refused
+  with its reason in the pane and to the engine, not as "Denied by the user".  A
+  request that names two files now has the old text of both kept before the yes,
+  and the path row of the box no longer shows a doubled slash.
 * The hosted engine's file request that names a home folder (`~/.bashrc`,
   `~`, `~user/x`) is now refused at every dial, instead of being taken for
   a file inside the workspace and passed at the edits and auto dials.
