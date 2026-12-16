@@ -72,6 +72,11 @@
 #define FAKE_COMMAND     "command"
 #define FAKE_REFRESH     "refresh"   /* sends workspace/codeLens/refresh      */
 #define FAKE_REFRESH_ID  903
+#define FAKE_LENS_LATE   "lens-late"  /* two refreshes, then codeLens []; a later
+                                         metals/status, then a lens         */
+#define FAKE_LENS_EMPTY  "lens-empty" /* two refreshes, then [] for ever    */
+#define FAKE_LENS_TITLE  "run"
+#define LENS_BOUND_MS    1500         /* the bound of the helper in the rows */
 #define FAKE_LATE_APPLY_ID 902      /* the applyEdit after the command ended */
 #define FAKE_HINT        "HINT"      /* the label of the canned inlay hint     */
 #define FAKE_CMD_EDIT    "X"         /* what the command inserts at 0:0        */
@@ -273,6 +278,44 @@ static void fake_send_code_lens_refresh(void)
  fake_send(body);
 }
 
+/** fake_is_lens_mode - Is @mode one of the code lens modes? */
+static int fake_is_lens_mode(const char *mode)
+{
+ return !strcmp(mode, FAKE_LENS_LATE) || !strcmp(mode, FAKE_LENS_EMPTY);
+}
+
+/** fake_send_status - A metals/status notification, as Metals sends. */
+static void fake_send_status(void)
+{
+ fake_send("{\"jsonrpc\":\"2.0\",\"method\":\"metals/status\",\"params\":"
+           "{\"text\":\"Indexed\",\"hide\":true}}");
+}
+
+/**
+ * fake_lens_take - Answer a codeLens request as the lens modes say: the
+ * first is answered empty (after both refreshes came), and "lens-late"
+ * then sends a status, after which the next ask gets a lens; "lens-empty"
+ * stays empty and sends nothing more.
+ */
+static void fake_lens_take(const char *mode, int id)
+{
+ static int asks;
+ char body[FAKE_FRAME_MAX / 2];
+ int first = (asks++ == 0);
+
+ if (!strcmp(mode, FAKE_LENS_LATE) && !first)
+  snprintf(body, sizeof body, "{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":"
+           "[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":"
+           "{\"line\":0,\"character\":4}},\"command\":{\"title\":\""
+           FAKE_LENS_TITLE "\",\"command\":\"stand-in.run\"}}]}", id);
+ else
+  snprintf(body, sizeof body, "{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":[]}",
+           id);
+ fake_send(body);
+ if (first && !strcmp(mode, FAKE_LENS_LATE))
+  fake_send_status();
+}
+
 /**
  * fake_note_code_lens_support - Note whether `initialize` said the editor
  * takes workspace/codeLens/refresh: a server sends none to a client that
@@ -335,8 +378,15 @@ static int fake_take(const char *mode, struct json_object *m, fake_req *held,
  {
   fake_note_code_lens_support(m);
   fake_answer(id, method);
-  if (!strcmp(mode, FAKE_REFRESH))
+  if (!strcmp(mode, FAKE_REFRESH) || fake_is_lens_mode(mode))
    fake_send_code_lens_refresh();
+  if (fake_is_lens_mode(mode))
+   fake_send_code_lens_refresh();
+  return 1;
+ }
+ if (fake_is_lens_mode(mode) && !strcmp(method, "textDocument/codeLens"))
+ {
+  fake_lens_take(mode, id);
   return 1;
  }
  if (!strcmp(mode, FAKE_DIE))
@@ -1010,6 +1060,72 @@ static void test_a_code_lens_refresh_is_answered_and_counted(void)
  fake_log_wait_for("EOF", log, sizeof log);
 }
 
+/**
+ * open_with_both_refreshes - A session on the lens fake in @mode, with both
+ * of its codeLens/refresh requests already read, so the next ask comes
+ * after the last refresh as in the Metals trace.
+ */
+static e_lsp_session *open_with_both_refreshes(const char *mode)
+{
+ e_lsp_session *s = open_fake(mode);
+
+ if (s && (!e_lsp_wait_code_lens_refresh(s, 0, ANSWER_WAIT_MS) ||
+           !e_lsp_wait_code_lens_refresh(s, 1, ANSWER_WAIT_MS)))
+ {
+  e_lsp_close(s);
+  return NULL;
+ }
+ return s;
+}
+
+/*
+ * A server that answers the code lens ask empty after its last refresh and
+ * sends no refresh again (Metals does not promise one) still gives its lens
+ * once a later status says its state moved: the ask is repeated on that
+ * event, well before the bound.
+ */
+static void test_an_empty_lens_is_asked_again_on_the_next_status(void)
+{
+ e_lsp_session *s = open_with_both_refreshes(FAKE_LENS_LATE);
+ e_lsp_code_lens cl[4];
+ long t0 = now_ms();
+ int n;
+
+ check(s != NULL, "the session starts with both refreshes read");
+ if (!s)
+  return;
+ n = e_lsp_code_lenses_when_ready(s, ASKED_FILE, cl, 4, LENS_BOUND_MS);
+ check(n == 1, "the lens comes once a status followed the empty answer");
+ check(n == 1 && !strcmp(cl[0].title, FAKE_LENS_TITLE),
+       "the lens is the one the server gave");
+ check(now_ms() - t0 < LENS_BOUND_MS, "it came before the bound");
+ e_lsp_close(s);
+}
+
+/*
+ * A server that stays empty after its refreshes is not made to look ready:
+ * the helper gives up at the bound with no lens and the counts show what
+ * came, two refreshes and nothing else.
+ */
+static void test_a_server_that_stays_empty_fails_at_the_bound(void)
+{
+ e_lsp_session *s = open_with_both_refreshes(FAKE_LENS_EMPTY);
+ e_lsp_code_lens cl[4];
+ long t0 = now_ms();
+ int n;
+
+ check(s != NULL, "the session starts with both refreshes read");
+ if (!s)
+  return;
+ n = e_lsp_code_lenses_when_ready(s, ASKED_FILE, cl, 4, LENS_BOUND_MS);
+ check(n == 0, "no lens comes from a server that stays empty");
+ check(now_ms() - t0 >= LENS_BOUND_MS - LOOP_SLICE_MS,
+       "the helper waited to the bound");
+ check(e_lsp_code_lens_refreshes(s) == 2 && e_lsp_state_events(s) == 2,
+       "the counts name what came: two refreshes, no other event");
+ e_lsp_close(s);
+}
+
 /** holder_pid - The PID the holder noted in @log, or 0. */
 static pid_t holder_pid(const char *log)
 {
@@ -1099,6 +1215,8 @@ int main(int argc, char **argv)
  RUN(test_a_newer_overlay_fetch_replaces_the_older);
  RUN(test_a_command_edit_reaches_the_text_it_was_run_on);
  RUN(test_a_code_lens_refresh_is_answered_and_counted);
+ RUN(test_an_empty_lens_is_asked_again_on_the_next_status);
+ RUN(test_a_server_that_stays_empty_fails_at_the_bound);
  RUN(test_a_closed_output_held_open_is_let_go);
  RUN(test_close_asks_on_the_pipe_and_returns_at_once);
  test_watchdog_disarm();

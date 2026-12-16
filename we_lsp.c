@@ -104,6 +104,9 @@ struct e_lsp_session {
  char         diag_watch[WPE_PATH_SIZE + 8];
  int          diag_watch_hits;
  int          code_lens_refreshes;  /* workspace/codeLens/refresh received    */
+ int          state_events;         /* refreshes, metals/status and diagnostics
+                                       batches: the messages that say the
+                                       server's state moved                   */
 };
 
 /* ---- transport --------------------------------------------------------- */
@@ -373,6 +376,20 @@ int e_lsp_code_lens_refreshes(const e_lsp_session *s)
  return s ? s->code_lens_refreshes : 0;
 }
 
+/**
+ * e_lsp_state_events - How many messages said the server's state moved.
+ * @s: the session.
+ *
+ * Counts workspace/codeLens/refresh, metals/status and publishDiagnostics.
+ * A client whose request came back empty while the server was still
+ * settling asks again when this grows, instead of waiting for one refresh
+ * the server never promised.
+ */
+int e_lsp_state_events(const e_lsp_session *s)
+{
+ return s ? s->state_events : 0;
+}
+
 /* Answer a server->client request so the server never blocks.  We advertise no
    UI providers, so the safe reply is null / an array of nulls. */
 /* The configuration we report for a pulled section (workspace/configuration).
@@ -492,6 +509,7 @@ static void lsp_answer_request(e_lsp_session *s, struct json_object *m)
      known, which is when the run/debug lens first exists). */
   lsp_reply(s, id, NULL);
   s->code_lens_refreshes++;
+  s->state_events++;
   if (s->host.on_code_lens_refresh)
    s->host.on_code_lens_refresh(s->host.ud);
  }
@@ -546,6 +564,23 @@ static void lsp_trace_message(int want_id, struct json_object *id,
  fprintf(fp, "[%ld want=%d] id=%s method=%s\n", lsp_now_ms(), want_id,
          id ? json_object_get_string(id) : "-",
          method ? json_object_get_string(method) : "-");
+ fflush(fp);
+}
+
+/* Log the params of a server notification that carries news the editor does
+   not act on (metals/status, logMessage, ...), so a run that ends badly says
+   what the server reported.  Diagnostics batches are left out: large, and
+   the editor shows them. */
+static void lsp_trace_notification(struct json_object *m)
+{
+ FILE *fp = lsp_trace_file();
+ const char *meth = obj_str(m, "method");
+ struct json_object *params = obj_obj(m, "params");
+
+ if (!fp || !meth || !strcmp(meth, "textDocument/publishDiagnostics"))
+  return;
+ fprintf(fp, "[%ld NOTE] %s params=%.400s\n", lsp_now_ms(), meth,
+         params ? json_object_to_json_string(params) : "{}");
  fflush(fp);
 }
 
@@ -621,11 +656,17 @@ static void lsp_dispatch_notification(e_lsp_session *s, struct json_object *m)
  if (!meth)
   return;
  if (!strcmp(meth, "textDocument/publishDiagnostics"))
+ {
+  s->state_events++;
   lsp_dispatch_diagnostics(s, obj_obj(m, "params"));
+ }
  else if (!strcmp(meth, "metals/executeClientCommand"))
   lsp_dispatch_client_command(s, m);
  else if (!strcmp(meth, "metals/status"))
+ {
+  s->state_events++;
   lsp_dispatch_status(s, m);
+ }
 }
 
 /* ---- requests answered on the loop ------------------------------------- *
@@ -1132,7 +1173,10 @@ static void lsp_dispatch(e_lsp_session *s, struct json_object *m)
  if (id && method)
   lsp_answer_request(s, m);
  else if (method)
+ {
+  lsp_trace_notification(m);
   lsp_dispatch_notification(s, m);
+ }
  else if (id)
   lsp_dispatch_response(s, m, id);
 }

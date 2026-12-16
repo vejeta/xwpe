@@ -200,6 +200,18 @@ int e_lsp_wait_diagnostics(e_lsp_session *s, const char *path, int timeout_ms);
  * Same loop and users as e_lsp_wait_diagnostics. */
 int e_lsp_wait_code_lens_refresh(e_lsp_session *s, int seen, int timeout_ms);
 
+/* Run the loop until e_lsp_state_events() is above @seen, the server is gone,
+ * or @timeout_ms passes.  Returns 1 when a new event arrived. */
+int e_lsp_wait_state_event(e_lsp_session *s, int seen, int timeout_ms);
+
+/* The code lenses of @path once the server has any: waits for the first
+ * codeLens/refresh, then asks, and after an empty answer asks again on each
+ * state event (refresh, status, diagnostics) until @timeout_ms in all.
+ * Returns the count, 0 when the server stayed empty or sent nothing. */
+int e_lsp_code_lenses_when_ready(e_lsp_session *s, const char *path,
+                                 e_lsp_code_lens *lenses, int max,
+                                 int timeout_ms);
+
 /* Non-blocking: dispatch any messages already waiting from the server
  * (diagnostics -> host, server requests answered) and return immediately.
  * Call it on each keystroke so live diagnostics surface without blocking
@@ -397,6 +409,10 @@ int  e_lsp_diagnostics_seen(const e_lsp_session *s);
 /* How many workspace/codeLens/refresh requests the server has sent so far.
    A client that got no lenses yet waits for this to grow, then asks again. */
 int  e_lsp_code_lens_refreshes(const e_lsp_session *s);
+
+/* How many messages said the server's state moved (codeLens/refresh,
+   metals/status, publishDiagnostics). */
+int  e_lsp_state_events(const e_lsp_session *s);
 
 /* ---- the synchronous calls (we_lsp_sync.c, linked into the C tests only;
  * each waits for its answer, so the editor never calls them) ------------- */
