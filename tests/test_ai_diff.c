@@ -3,6 +3,8 @@
 #include "linebuf.h"
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
+#include <sys/resource.h>
 #include "we_ai.h"
 
 static int fail;
@@ -218,6 +220,46 @@ int main(void)
   check(r == WPE_AI_REPLACE_DONE && out && !strcmp(out, "$&$$\n"), "replace: the new text is literal");
   free(out); out = NULL;
  }
+
+ /* the size of a replacement is checked at every step, so a wrapped size never reaches malloc */
+ {
+  size_t size = 0;
+  check(wpe_ai_replace_size(10, 1, 2, 3, &size) && size == 10 - 3 + 6 + 1, "replace size: plain case");
+  check(wpe_ai_replace_size(0, 0, 5, 0, &size) && size == 1, "replace size: nothing replaced is one end mark");
+  /* the 32-bit case: 1 MiB file, one-letter old text everywhere, 4096-byte new text */
+  check(!wpe_ai_replace_size(SIZE_MAX / 2048, 1, 4096, SIZE_MAX / 2048, &size), "replace size: times * nlen overflows");
+  check(wpe_ai_replace_size(SIZE_MAX / 4096, 1, 4096, SIZE_MAX / 4096, &size) && size == SIZE_MAX / 4096 * 4096 + 1,
+        "replace size: the largest that still fits is sized");
+  check(!wpe_ai_replace_size((size_t)1 << (sizeof(size_t) * 8 - 12), 1, 4096,
+                             (size_t)1 << (sizeof(size_t) * 8 - 12), &size), "replace size: product wraps to zero");
+  check(!wpe_ai_replace_size(SIZE_MAX, 1, 1, SIZE_MAX, &size), "replace size: SIZE_MAX places do not fit");
+  check(!wpe_ai_replace_size(SIZE_MAX - 1, 0, 1, 1, &size), "replace size: the end mark does not fit");
+  check(!wpe_ai_replace_size(4, 3, 1, 2, &size), "replace size: more places than the text holds");
+  check(wpe_ai_replace_size(SIZE_MAX - 1, 0, 0, 0, &size) && size == SIZE_MAX, "replace size: exactly SIZE_MAX fits");
+ }
+
+#ifndef __SANITIZE_ADDRESS__
+ /* a result that cannot be allocated is reported, not written */
+ {
+  struct rlimit old, lim;
+  size_t n = (size_t)1 << 20, times = 0;
+  char *text = malloc(n + 1), *out = NULL, *big = malloc(4097);
+  enum wpe_ai_replace r = WPE_AI_REPLACE_DONE;
+  memset(text, 'a', n); text[n] = '\0';
+  memset(big, 'b', 4096); big[4096] = '\0';
+  if (sizeof(size_t) > 4 && getrlimit(RLIMIT_AS, &old) == 0) {
+   lim = old;
+   lim.rlim_cur = (rlim_t)1 << 30;
+   if (setrlimit(RLIMIT_AS, &lim) == 0) {
+    r = wpe_ai_text_replace(text, "a", big, 1, &times, &out);
+    setrlimit(RLIMIT_AS, &old);
+   }
+  }
+  check(sizeof(size_t) <= 4 || (r == WPE_AI_REPLACE_NO_MEMORY && out == NULL && times == n),
+        "replace: a result too big to allocate is NO_MEMORY, counted, no output");
+  free(out); free(text); free(big);
+ }
+#endif
 
  /* a new text an engine that replaces by pattern would expand is told apart */
  check(wpe_ai_replacement_expands("a$&b") == 1, "expands: dollar ampersand");

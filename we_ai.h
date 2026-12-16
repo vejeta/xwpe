@@ -687,6 +687,9 @@ enum wpe_ai_replace { WPE_AI_REPLACE_DONE, WPE_AI_REPLACE_ABSENT, WPE_AI_REPLACE
                       WPE_AI_REPLACE_NOTHING, WPE_AI_REPLACE_NO_MEMORY };
 enum wpe_ai_replace wpe_ai_text_replace(const char *text, const char *old_text,
                                         const char *new_text, int all, size_t *times, char **out);
+/* The bytes a replacement of @times places needs, end mark included, with every step checked
+ * against overflow.  1 and *size set, or 0 when it does not fit. */
+int wpe_ai_replace_size(size_t tlen, size_t olen, size_t nlen, size_t times, size_t *size);
 /* 1 when a new text holds `$&`, "$`", `$'` or `$$`, which a pattern-replacing engine would expand. */
 int wpe_ai_replacement_expands(const char *new_text);
 

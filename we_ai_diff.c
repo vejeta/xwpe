@@ -8,6 +8,7 @@
 
 #ifdef WPE_AI
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -378,21 +379,52 @@ static size_t ai_replace_count(const char *text, const char *old_text)
 }
 
 /**
+ * wpe_ai_replace_size - How many bytes the text of a replacement needs, or that it cannot be sized.
+ * @tlen/@olen/@nlen: lengths of the file, the old text and the new text; @times: places replaced.
+ * @size: out, the bytes to allocate, the end mark included.
+ *
+ * What the user gets: a huge Edit (a one-letter old text replaced everywhere by a long new text on
+ * a 32-bit machine) is refused as out of memory, never written past the end of a short block.
+ * Every multiply and add is tested before it happens.
+ * Return: 1 and *size set, or 0 when the size does not fit in a size_t or the counts do not fit the text.
+ */
+int wpe_ai_replace_size(size_t tlen, size_t olen, size_t nlen, size_t times, size_t *size)
+{
+ size_t kept, added;
+ if (times > 0 && olen > tlen / times) return 0;
+ kept = tlen - times * olen;
+ if (nlen > 0 && times > (SIZE_MAX - kept) / nlen) return 0;
+ added = times * nlen;
+ if (kept + added == SIZE_MAX) return 0;
+ *size = kept + added + 1;
+ return 1;
+}
+
+/**
  * ai_replace_build - Put the new text in place of every found old text, left to right.
  * @text/@old_text/@new_text: as for wpe_ai_text_replace; @times: how many places to replace.
- * Return: the new malloc'd text, or NULL when memory is short.  The new text is never searched again.
+ * Return: the new malloc'd text, or NULL when memory is short or the size does not fit.  The new
+ * text is never searched again, and no write goes past the size that was allocated.
  */
 static char *ai_replace_build(const char *text, const char *old_text, const char *new_text, size_t times)
 {
- size_t olen = strlen(old_text), nlen = strlen(new_text), tlen = strlen(text);
- char *out = malloc(tlen - times * olen + times * nlen + 1), *w = out;
+ size_t olen = strlen(old_text), nlen = strlen(new_text), tlen = strlen(text), size, room;
+ char *out, *w;
  const char *p = text, *hit;
+ if (!wpe_ai_replace_size(tlen, olen, nlen, times, &size)) return NULL;
+ out = malloc(size);
  if (!out) return NULL;
+ w = out;
+ room = size - 1;
  while (times-- > 0 && (hit = strstr(p, old_text)) != NULL) {
-  memcpy(w, p, (size_t)(hit - p)); w += hit - p;
+  size_t gap = (size_t)(hit - p);
+  if (gap > room || nlen > room - gap) { free(out); return NULL; }
+  memcpy(w, p, gap); w += gap;
   memcpy(w, new_text, nlen); w += nlen;
+  room -= gap + nlen;
   p = hit + olen;
  }
+ if (strlen(p) > room) { free(out); return NULL; }
  memcpy(w, p, strlen(p) + 1);
  return out;
 }
