@@ -836,6 +836,21 @@ static void ws_name_own_places(void)
 }
 
 /**
+ * ws_own_run_begin - Start the editor's own names for a run, whatever workspace the run has.
+ * @workspace: the workspace folder, or NULL when the system cannot hold it.
+ *
+ * What the user gets: the editor's own folders are told apart from the run's
+ * changes (and a write into them is asked about) even when the checkpoint is
+ * then refused, for example for a workspace path the system cannot hold.  The
+ * previous run's names are always forgotten first.
+ */
+static void ws_own_run_begin(const char *workspace)
+{
+ wpe_own_begin(workspace);         /* the names the editor makes in this run are its own; a repository's .git only at the workspace */
+ ws_name_own_places();             /* and the folders it keeps its files in, wherever they lie */
+}
+
+/**
  * ws_record_side - Fill one side of the record from every watched folder.
  * @side: the checkpoint or the review.
  *
@@ -2484,12 +2499,12 @@ static int ws_checkpoint_build(FENSTER *f, char **scope, int nscope)
   /* a workspace the system cannot hold: no checkpoint, rather than one of a
      cut folder */
   free(root);
+  ws_own_run_begin(NULL);
   wpe_ai_trace("checkpoint refused: workspace path too long");
   return -1;
  }
  ws_strip_slash(ck_dir);
- wpe_own_begin(ck_dir);            /* the names the editor makes in this run are its own; a repository's .git only at this root */
- ws_name_own_places();             /* and the folders it keeps its files in, wherever they lie */
+ ws_own_run_begin(ck_dir);
  wpe_contain_root_set(ck_dir);     /* the sandboxed git works in this folder too */
  free(root);
  if (ws_record_root() != 0) return -1;
