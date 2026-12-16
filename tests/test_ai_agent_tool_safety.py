@@ -169,15 +169,19 @@ def _seed_openai_xwperc(tmp_path, port, policy):
 def test_agent_grep_pattern_with_a_space_is_one_pattern(tmp_path):
     # The mock backend cannot show what was fed back, so a capturing server
     # stands in for the model: its second request carries the TOOL RESULT.
-    (tmp_path / "phrase.txt").write_text("alpha two words beta\n")
-    (tmp_path / "words").write_text("two\n")
+    # The project folder sits beside the home, not around it: a workspace
+    # that holds the home is refused before any tool runs.
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "phrase.txt").write_text("alpha two words beta\n")
+    (ws / "words").write_text("two\n")
     captured = []
     srv, port = _agent_server(captured, "TOOL grep two words")
     try:
         home = _seed_openai_xwperc(tmp_path, port, "auto")
         env = {"XWPE_AI_ENABLE": "1", "HOME": home, "OPENAI_API_KEY": "x",
                "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
-        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+        with WpeSession(str(ws), "int main(void){return 0;}\n",
                         env_extra=env, filename="t.c") as s:
             s.key(ALT.AI, delay=0.6); s.key("g", delay=0.6)
             s.key("where is the phrase", delay=0.1)
