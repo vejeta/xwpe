@@ -10342,8 +10342,42 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
 /* The places a lane asks for, read while the view of its one start is made. */
 static const WpeContainLane *contain_lane;
 
-/* Variables the sandbox sets itself: a lane cannot name them. */
-static const char *const contain_lane_owned_names[] = { "PATH", "HOME", "TMPDIR", "TERM", NULL };
+/* Variables the owner builds from something other than a fixed entry (PATH is the editor's
+   without the hostile folders, HOME is the empty home, TERM is dumb).  The variables of
+   contain_sandbox_env are not listed here: they are read from that table. */
+static const char *const contain_lane_built_names[] = { "PATH", "HOME", "TERM", NULL };
+
+/**
+ * contain_entries_set_name - Does a list of "NAME=value" entries set @name?
+ * @entries: a NULL-terminated list such as contain_sandbox_env; @name: a variable's name.
+ * Return: 1 when one entry names it, else 0.
+ */
+static int contain_entries_set_name(const char *const *entries, const char *name)
+{
+ size_t len = strlen(name);
+ int i;
+
+ for (i = 0; entries[i]; i++)
+  if (strncmp(entries[i], name, len) == 0 && entries[i][len] == '=')
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_lane_owns_name - Does the sandbox set this variable itself?
+ * @name: the variable's name.
+ * Return: 1 for a name the owner builds or one of contain_sandbox_env (TMPDIR and the
+ * toolchain caches), else 0.
+ *
+ * What the user gets: a lane cannot swap the sandbox's own cache or temporary folder for a
+ * place that is not there inside it, so a toolchain keeps writing where it can.  A name added
+ * to contain_sandbox_env is refused to lanes with no second list to keep.
+ */
+static int contain_lane_owns_name(const char *name)
+{
+ return contain_in_array(contain_lane_built_names, name) ||
+        contain_entries_set_name(contain_sandbox_env, name);
+}
 
 /**
  * contain_lane_places - Show the places a lane named, on top of the profile's own.
@@ -10431,7 +10465,7 @@ int wpe_contain_env_name_refused(const char *name)
  for (c = name; *c; c++)
   if (!contain_lane_is_letter(*c) && !contain_lane_is_digit(*c) && *c != '_')
    return 1;
- if (contain_in_array(contain_injection_names, name) || contain_in_array(contain_lane_owned_names, name))
+ if (contain_in_array(contain_injection_names, name) || contain_lane_owns_name(name))
   return 1;
  return strncmp(name, CONTAIN_LANE_ENV_LD_PREFIX, strlen(CONTAIN_LANE_ENV_LD_PREFIX)) == 0 ||
         strncmp(name, CONTAIN_LANE_ENV_DYLD_PREFIX, strlen(CONTAIN_LANE_ENV_DYLD_PREFIX)) == 0;
