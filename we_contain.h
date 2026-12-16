@@ -855,6 +855,8 @@ const WpeContainProfile *wpe_contain_lane_profile(const WpeContainLane *lane);
 #define WPE_CONTAIN_ENV_SANDBOX_SETS  3   /* a variable the sandbox sets itself */
 #define WPE_CONTAIN_ENV_GIT_FAMILY    4   /* one of git's variables, which the sandbox owns whole */
 int  wpe_contain_env_name_refused(const char *name);
+/* 1 when @name is in a family the sandbox owns whole (GIT_*, except the identity git reads). */
+int  wpe_contain_env_in_owned_family(const char *name);
 int  wpe_contain_lane_check(const WpeContainLane *lane, char *why, size_t n);
 int  wpe_contain_lane_start(const WpeContainLane *lane, WpeChildSpec *spec, WpeChild *c,
                             WpeChildEndedFn ended, void *data);

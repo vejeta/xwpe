@@ -254,9 +254,9 @@ static void test_the_variables_the_sandbox_sets_for_git_are_refused_by_name(void
 	char err[SENTENCE_MAX];
 	int first = 0;
 
-	expect_env_refused("GIT_CONFIG_COUNT", count, "sets this variable itself");
+	expect_env_refused("GIT_CONFIG_COUNT", count, "set it inside the command");
 	expect_env_refused("GIT_CONFIG_PARAMETERS", params, "git's variables belong to the sandbox");
-	expect_env_refused("GIT_DIR", dir, "sets this variable itself");
+	expect_env_refused("GIT_DIR", dir, "set it inside the command");
 	expect_env_refused("GIT_EXEC_PATH", exec_path, "set it inside the command");
 	if (wpe_contain_env_name_refused("GIT_CONFIG_COUNT") != WPE_CONTAIN_ENV_SANDBOX_SETS ||
 	    wpe_contain_env_name_refused("GIT_DIR") != WPE_CONTAIN_ENV_SANDBOX_SETS)
@@ -275,6 +275,58 @@ static void test_the_variables_the_sandbox_sets_for_git_are_refused_by_name(void
 	wpe_contain_lane_free(&lane);
 	if (parse_words(&lane, github, &first, err, sizeof err) != WPE_FACE_PARSED)
 		fail("GITHUB_REF", "a name that only looks like git's was refused");
+	wpe_contain_lane_free(&lane);
+}
+
+/**
+ * test_only_the_identity_git_reads_is_given_to_a_lane - The one exception of the GIT_ family is exactly
+ * the author and committer name, email and date; a variable that makes git run a program is refused.
+ */
+static void test_only_the_identity_git_reads_is_given_to_a_lane(void)
+{
+	static const char *const identity[] = {
+		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
+		"GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE", NULL
+	};
+	static const char *const programs[] = {
+		"GIT_SSH_COMMAND", "GIT_SSH", "GIT_ASKPASS", "GIT_PAGER", "GIT_EDITOR", "GIT_EXTERNAL_DIFF",
+		"GIT_PROXY_COMMAND", "GIT_TEMPLATE_DIR", "GIT_AUTHOR_ANYTHING", "GIT_COMMITTER_ANYTHING", NULL
+	};
+	const char *ssh[] = { "--workspace", "/w", "--env", "GIT_SSH_COMMAND=ssh -i /x", "--", "true", NULL };
+	const char *askpass[] = { "--workspace", "/w", "--env", "GIT_ASKPASS=/x", "--", "true", NULL };
+	char what[160];
+	int i;
+
+	expect_env_refused("GIT_SSH_COMMAND", ssh, "set it inside the command");
+	expect_env_refused("GIT_ASKPASS", askpass, "set it inside the command");
+	for (i = 0; identity[i]; i++) {
+		snprintf(what, sizeof what, "%s is given", identity[i]);
+		if (wpe_contain_env_name_refused(identity[i]) != 0)
+			fail(what, "the identity git reads was refused");
+	}
+	for (i = 0; programs[i]; i++) {
+		snprintf(what, sizeof what, "%s is refused", programs[i]);
+		if (wpe_contain_env_name_refused(programs[i]) != WPE_CONTAIN_ENV_GIT_FAMILY)
+			fail(what, "a variable that is not the identity was given to a lane");
+	}
+}
+
+/** test_a_refused_name_is_shown_without_its_control_bytes - The sentence is text, whatever the name held. */
+static void test_a_refused_name_is_shown_without_its_control_bytes(void)
+{
+	const char *esc[] = { "--workspace", "/w", "--env", "A\033[2J=x", "--", "true", NULL };
+	WpeContainLane lane;
+	char err[SENTENCE_MAX];
+	int first = 0;
+
+	if (parse_words(&lane, esc, &first, err, sizeof err) != WPE_FACE_BAD)
+		fail("a name with an escape", "the line was accepted");
+	else if (strchr(err, '\033'))
+		fail("a name with an escape", "the sentence holds the escape byte raw");
+	else if (!strstr(err, "A\\x1b[2J"))
+		fail("a name with an escape", "the sentence does not show the byte as \\x1b");
+	else if (!strstr(err, "cannot be given"))
+		fail("a name with an escape", "the sentence does not say it cannot be given");
 	wpe_contain_lane_free(&lane);
 }
 
@@ -443,6 +495,8 @@ int main(void)
 	test_a_port_is_a_whole_number_in_range();
 	test_a_variable_the_loader_or_a_shell_would_run_is_refused();
 	test_the_variables_the_sandbox_sets_for_git_are_refused_by_name();
+	test_only_the_identity_git_reads_is_given_to_a_lane();
+	test_a_refused_name_is_shown_without_its_control_bytes();
 	test_help_asks_for_the_usage_and_nothing_else_is_read();
 	test_the_helpers_own_forms_are_not_the_faces();
 	face_install_signals();

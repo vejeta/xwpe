@@ -26,6 +26,12 @@
 #define FACE_SAY_MAX        1024    /* one sentence of the face's or the owner's */
 #define FACE_END_SIGNAL     SIGTERM /* what a lane's own interrupt asks of the command */
 #define FACE_PORT_BASE      10
+#define FACE_FIRST_PRINTABLE 0x20   /* the first byte that is not a control */
+#define FACE_DELETE_BYTE    0x7f    /* DEL, the one control above the printable bytes */
+#define FACE_HEX_ROOM       4       /* the room one escaped byte takes: \xNN */
+#define FACE_HEX_DIGITS     "0123456789abcdef"
+#define FACE_NIBBLE_BITS    4
+#define FACE_NIBBLE_MASK    0x0f
 
 /* Which options of the line were read already: the ones that may be given once. */
 typedef struct {
@@ -160,13 +166,16 @@ static int face_env_name_given(const WpeContainList *l, const char *entry, size_
 
 /**
  * face_env_reason - The words for why --env cannot carry a name.
- * @reason: what wpe_contain_env_name_refused said.
+ * @reason: what wpe_contain_env_name_refused said; @name: the name it judged.
  *
  * What the user reads after the variable's name, so the line says which variable and what to do
- * instead; every sentence keeps "cannot be given".
+ * instead; every sentence keeps "cannot be given".  Any of git's variables gets the way out (set
+ * it inside the command), whether the sandbox sets that very name or only owns the family.
  */
-static const char *face_env_reason(int reason)
+static const char *face_env_reason(int reason, const char *name)
 {
+ if (reason == WPE_CONTAIN_ENV_SANDBOX_SETS && wpe_contain_env_in_owned_family(name))
+  reason = WPE_CONTAIN_ENV_GIT_FAMILY;
  switch (reason) {
  case WPE_CONTAIN_ENV_NOT_A_NAME:
   return "not a plain name (letters, digits and _), so it cannot be given to a command";
@@ -180,13 +189,41 @@ static const char *face_env_reason(int reason)
  }
 }
 
+/**
+ * face_name_visible - Write a name so that no byte in it can act on the user's terminal.
+ * @name: what the user typed; @out, @n: receive it, a control byte as \xNN, cut to fit.
+ *
+ * What the user gets: a refused name such as "A<escape>[2J" is read as text in the sentence, never
+ * obeyed by the terminal that shows it.
+ */
+static void face_name_visible(const char *name, char *out, size_t n)
+{
+ size_t used = 0;
+
+ for (; *name && used + FACE_HEX_ROOM < n; name++) {
+  unsigned char c = (unsigned char) *name;
+
+  if (c < FACE_FIRST_PRINTABLE || c == FACE_DELETE_BYTE) {
+   out[used++] = '\\';
+   out[used++] = 'x';
+   out[used++] = FACE_HEX_DIGITS[c >> FACE_NIBBLE_BITS];
+   out[used++] = FACE_HEX_DIGITS[c & FACE_NIBBLE_MASK];
+  } else {
+   out[used++] = (char) c;
+  }
+ }
+ out[used] = '\0';
+}
+
 /** face_env_refused - Say that --env cannot carry @name, and why.  Return: WPE_FACE_BAD. */
 static int face_env_refused(char *err, size_t n, const char *name, int reason)
 {
  char opt[WPE_PATH_SIZE + sizeof WPE_LANE_OPT_ENV + 1];
+ char shown[WPE_PATH_SIZE];
 
- WPE_FMT_SHOWN(opt, "%s %s", WPE_LANE_OPT_ENV, name);
- return face_bad(err, n, opt, face_env_reason(reason));
+ face_name_visible(name, shown, sizeof shown);
+ WPE_FMT_SHOWN(opt, "%s %s", WPE_LANE_OPT_ENV, shown);
+ return face_bad(err, n, opt, face_env_reason(reason, name));
 }
 
 /**

@@ -454,6 +454,45 @@ static void test_every_name_the_owner_writes_is_one_a_lane_may_not_give(void)
 	}
 }
 
+/**
+ * repeated_name - The first name that two entries of @v both set.
+ * @v: an environment vector; @out, @n: receive the name.
+ * Return: 1 when there is one (named in @out), else 0.
+ */
+static int repeated_name(char *const *v, char *out, size_t n)
+{
+	size_t i, j, len;
+
+	for (i = 0; v && v[i]; i++) {
+		len = strcspn(v[i], "=");
+		for (j = i + 1; v[j]; j++)
+			if (strncmp(v[j], v[i], len) == 0 && v[j][len] == '=') {
+				snprintf(out, n, "%.*s", (int) len, v[i]);
+				return 1;
+			}
+	}
+	return 0;
+}
+
+/* @scenario SC-ai-contain-env-owner */
+static void test_every_profile_gives_each_name_once_whatever_the_editor_held(void)
+{
+	char what[200], name[128];
+	size_t i;
+
+	clear_settings();
+	for (i = 0; every_profile[i]; i++) {
+		char **v = wpe_contain_env_make(every_profile[i], polluted, "/nonexistent-ws");
+
+		chk_true("a vector is made from a polluted environment", v != NULL);
+		name[0] = '\0';
+		snprintf(what, sizeof what, "%s: a name is set twice (%s)", every_profile[i]->name,
+		         repeated_name(v, name, sizeof name) ? name : "none");
+		chk_true(what, !repeated_name(v, name, sizeof name));
+		wpe_contain_env_free(v);
+	}
+}
+
 /* @scenario SC-ai-contain-env-owner */
 static void test_the_passthrough_keeps_the_names_git_facts_and_a_host_command_depend_on(void)
 {
@@ -2748,6 +2787,57 @@ static int occurrences(const char *text, const char *word)
 	for (; text && (text = strstr(text, word)) != NULL; text += strlen(word))
 		n++;
 	return n;
+}
+
+/**
+ * lane_env_of_a_doubled_name - The environment a lane's command sees when the editor held a name
+ * twice and a list keeps it, and the lane gives the name a third value.
+ * @out, @n: receive what `env` printed.  Return: the start's result.
+ */
+static int lane_env_of_a_doubled_name(char *out, size_t n)
+{
+	extern char **environ;
+	char *held[] = { "PATH=/usr/bin:/bin", "DUPVAR=1", "DUPVAR=2", NULL };
+	char **saved = environ;
+	char *argv[4], ws[PATH_MAX];
+	WpeContainLane lane;
+	WpeChildSpec spec;
+	Run r;
+	int rc;
+
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&lane, 0, sizeof lane);
+	snprintf(lane.workspace, sizeof lane.workspace, "%s", ws);
+	lane.shape = WPE_CONTAIN_SHAPE_TOOL;
+	wpe_contain_list_add(&lane.env, "DUPVAR=3");
+	wpe_contain_keep_names_set("DUPVAR");
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "", ws);
+	argv[0] = "/usr/bin/env";   /* not a shell: a shell hides a doubled name by keeping the last copy */
+	argv[1] = NULL;
+	environ = held;
+	rc = wpe_contain_lane_start(&lane, &spec, &r.c, on_ended, &r);
+	environ = saved;
+	wpe_contain_keep_names_set(NULL);
+	wpe_contain_lane_free(&lane);
+	if (rc == 0) {
+		wait_for_end(&r, "the lane's command");
+		read_all(&r, out, n);
+	}
+	return rc;
+}
+
+/* @scenario SC-ai-contain-env-owner */
+static void test_a_lane_variable_replaces_every_copy_the_editor_held(void)
+{
+	char out[OUT_MAX];
+
+	if (!a_sandbox_is_there())
+		return;
+	chk("the lane's command starts", lane_env_of_a_doubled_name(out, sizeof out), 0);
+	chk("the name reaches it once", occurrences(out, "DUPVAR="), 1);
+	chk_true("with the lane's value", strstr(out, "DUPVAR=3") != NULL);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 }
 
 /* @scenario SC-ai-hosted-net-unit-table */
@@ -7540,6 +7630,8 @@ int main(int argc, char **argv)
 	test_the_users_lists_add_names_but_never_a_key_or_a_preload();
 	test_only_a_commit_signed_with_ssh_keeps_the_agent_socket();
 	test_every_name_the_owner_writes_is_one_a_lane_may_not_give();
+	test_every_profile_gives_each_name_once_whatever_the_editor_held();
+	test_a_lane_variable_replaces_every_copy_the_editor_held();
 	test_the_passthrough_keeps_the_names_git_facts_and_a_host_command_depend_on();
 	test_the_hooks_profiles_have_no_network_whatever_the_web_switch_says();
 	test_the_test_seam_keeps_a_prefix_but_never_one_that_would_pass_a_key();
