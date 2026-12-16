@@ -543,6 +543,8 @@ static int ai_http_tls_step(wpe_http_conn *c, char *errbuf, size_t errsz)
 static int ai_http_connected(wpe_http_conn *c, char *errbuf, size_t errsz)
 {
  ai_http_free_addrs(c);
+ if (c->use_tls)
+  c->phase = WPE_HTTP_PHASE_TLS;       /* from here a failure is the handshake's */
  if (!c->use_tls) {
   c->phase = WPE_HTTP_PHASE_READY;
   c->want = POLLIN;

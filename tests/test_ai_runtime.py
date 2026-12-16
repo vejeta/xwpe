@@ -815,6 +815,44 @@ def test_tls_untrusted_certificate_names_endpoint_reason_and_ca_advice(tmp_path)
     assert "server/bridge" not in line, "a certificate problem got the down-server advice"
 
 
+def build_connect_late_shim(tmp_path):
+    """Build tests/connect_late_shim.c; return the path of the preload library."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    lib = str(tmp_path / "connect_late_shim.so")
+    subprocess.run(["cc", "-D_GNU_SOURCE", "-shared", "-fPIC", "-I", here, "-o", lib,
+                    os.path.join(here, "connect_late_shim.c"), "-ldl"], check=True)
+    return lib
+
+
+# @scenario SC-ai-runtime-05
+@requires("enable-ai-tls")
+def test_tls_certificate_failure_in_a_late_connect_gets_no_down_server_advice(tmp_path):
+    """The connect settles from the event loop and the handshake fails in the
+    same wake-up: the certificate advice stands alone, since the server is up."""
+    srv = self_signed_tls_server(tmp_path)
+    port = srv.server_address[1]
+    env = openai_env("https://127.0.0.1:%d/v1" % port,
+                     LD_PRELOAD=build_connect_late_shim(tmp_path))
+    try:
+        with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+            open_chat_and_send(s, "hi")
+            assert wait_screen(s, "TLS", TLS_LINE_WAIT_S), \
+                "no TLS line in the chat:\n" + screen(s, 0.5)
+            line = {}
+
+            def reply_is_whole():
+                line["text"] = reply_to_prompt(s.display(drain=0), "You: hi")
+                return line["text"] is not None
+
+            assert wait_until(s, reply_is_whole, TLS_LINE_WAIT_S,
+                              what="the whole reply and the next input row")
+            text = " ".join(line["text"].split())
+    finally:
+        srv.shutdown()
+    assert "CA file" in text, "the certificate advice is missing:\n" + text
+    assert "server/bridge" not in text, "a certificate problem got the down-server advice:\n" + text
+
+
 # @scenario SC-ai-runtime-05
 @requires("enable-ai-tls")
 def test_tls_peer_closing_in_handshake_names_endpoint_without_ca_advice(tmp_path):
