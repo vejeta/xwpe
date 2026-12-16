@@ -3122,10 +3122,15 @@ static const char *const contain_toolchain_homes[] = {
 static const char *const contain_mask_home[] = {
  ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".netrc", ".git-credentials",
  ".password-store", ".local/share/keyrings", ".mozilla", ".npmrc", ".pypirc",
- ".cargo/credentials", ".cargo/credentials.toml", ".qwen", ".codex", NULL
+ ".cargo/credentials", ".cargo/credentials.toml", ".qwen", ".codex",
+ ".azure", ".vault-token", ".terraform.d", "snap/firefox",
+ ".bash_history", ".zsh_history", ".python_history", ".local/share/fish/fish_history",
+ ".psql_history", ".mysql_history", ".node_repl_history", NULL
 };
 /* The same, relative to the configuration folder. */
-static const char *const contain_mask_config[] = { "gh", "chromium", "google-chrome", NULL };
+static const char *const contain_mask_config[] = {
+ "gh", "chromium", "google-chrome", "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", NULL
+};
 #define CONTAIN_MASK_CLAUDE_PREFIX ".claude"   /* ~/.claude, ~/.claude.json and what is kept beside them */
 #define CONTAIN_GNUPG_NAME ".gnupg"
 #define CONTAIN_RUNTIME_ENV "XDG_RUNTIME_DIR"

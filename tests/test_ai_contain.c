@@ -3960,6 +3960,41 @@ static void test_the_gate_refuses_every_place_the_masks_hide_and_not_the_folder_
 	hv_restore(root);
 }
 
+/** hv_list_has - Does the NULL ended @list hold @name? */
+static int hv_list_has(const char *const *list, const char *name)
+{
+	int i;
+
+	for (i = 0; list[i]; i++)
+		if (strcmp(list[i], name) == 0)
+			return 1;
+	return 0;
+}
+
+/* @scenario SC-ai-contain-hv-deny-list */
+static void test_the_one_list_of_credential_places_holds_the_logins_and_the_histories(void)
+{
+	static const char *const home[] = {
+		".azure", ".vault-token", ".terraform.d", ".bash_history", ".zsh_history", ".python_history",
+		".local/share/fish/fish_history", ".psql_history", ".mysql_history", ".node_repl_history",
+		"snap/firefox", NULL
+	};
+	static const char *const cfg[] = { "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", NULL };
+	int i, all = 1;
+
+	for (i = 0; home[i]; i++)
+		if (!hv_list_has(wpe_contain_test_mask_home(), home[i])) {
+			printf("FAIL: ~/%s is not a credential place\n", home[i]);
+			all = 0;
+		}
+	for (i = 0; cfg[i]; i++)
+		if (!hv_list_has(wpe_contain_test_mask_config(), cfg[i])) {
+			printf("FAIL: ~/.config/%s is not a credential place\n", cfg[i]);
+			all = 0;
+		}
+	chk_true("the masks hide every login and history place the docs name", all);
+}
+
 /** hv_home_listed - AIHostRead holds @list with the workspace at @ws: what refuses it, or NULL. */
 static const char *hv_why_home_listed(const char *root, const char *ws, const char *list)
 {
@@ -7546,6 +7581,7 @@ int main(int argc, char **argv)
 	test_a_link_moved_between_the_ask_and_the_lay_is_dropped_with_its_name();
 	test_no_name_is_laid_inside_a_credential_place_or_the_runtime_folder();
 	test_the_gate_refuses_every_place_the_masks_hide_and_not_the_folder_that_holds_it();
+	test_the_one_list_of_credential_places_holds_the_logins_and_the_histories();
 	test_the_home_listed_is_shown_whatever_the_workspace_and_the_folders_above_are_refused();
 	test_a_link_is_laid_once_however_often_it_is_asked();
 	test_the_owners_check_refuses_a_view_with_a_name_where_it_must_not_be();

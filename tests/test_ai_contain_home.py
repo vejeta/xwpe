@@ -166,6 +166,34 @@ def test_a_home_listed_to_read_is_shown_the_same_when_the_workspace_lies_inside_
     _assert_home_shown_read_only_with_masks(_read_home_listed(tmp_path, home, work))
 
 
+# Logins and histories a listed home must not show either (one list owns them all).
+LOGIN_FILES = [".config/glab-cli/config.yml", ".config/gcloud/credentials.db", ".azure/accessTokens.json",
+               ".vault-token", ".bash_history", ".zsh_history", ".python_history",
+               ".local/share/fish/fish_history", ".config/BraveSoftware/Brave-Browser/Default/Cookies",
+               ".config/vivaldi/Default/Cookies"]
+
+
+# @scenario SC-ai-contain-54d
+def test_a_home_listed_to_read_hides_the_cli_logins_and_the_shell_histories(tmp_path):
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    home.mkdir()
+    work.mkdir()
+    for rel in LOGIN_FILES:
+        path = home / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(MARKER + " " + rel + "\n")
+    install_probe(work)
+    cmds = [python_command(work, "read", str(home / rel)) for rel in LOGIN_FILES]
+    results, trace, done = run_for_results(
+        tmp_path, cmds, env_extra={"HOME": str(home), "XWPE_AI_CONTAIN_READ": str(home)}, workspace=work)
+    assert done, trace
+    for rel, text in zip(LOGIN_FILES, results):
+        answer = probe_lines(text).get("read %s" % (home / rel), "no line: " + text)
+        assert MARKER not in answer and not answer.startswith("ok"), \
+            "a listed home showed %s: %s" % (rel, answer)
+
+
 # @scenario SC-ai-contain-54c
 def test_the_whole_file_system_and_the_folder_holding_the_homes_are_still_refused(tmp_path):
     """"/" and the folder that holds the home are refused with their reason, and nothing of the home is shown."""
