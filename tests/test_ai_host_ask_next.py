@@ -56,7 +56,9 @@ def test_n2_a_new_empty_file_is_asked_about_at_ask(tmp_path):
     """N2: creating a file is a change, whatever the text: the box opens for an empty Write to a new name."""
     tool_input = {"file_path": "fresh.txt", "content": ""}
     trace, answer, pane, seen, ws = _ask_box(tmp_path, "Write", tool_input, "ask", _yes)
-    assert "fresh.txt" in seen["first"], seen["first"]
+    # The box row shows the whole absolute path, wrapped at the box width,
+    # so the name can be split across rows: the trace says the box opened.
+    assert BOX_OPEN in trace, trace
     _sent(tool_input, answer)
 
 
