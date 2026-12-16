@@ -157,6 +157,9 @@ static const struct golden cases[] = {
   {"elif row 0 with a later hash", "#elif A # x|)", 1, 0, NO_TERM, "ret=-1"},
   {"opener, else on the last row", "{|#else", 0, 0, NO_TERM, "ret=-1"},
   {"elif on the last row", "(|x|#elif B", 0, 0, NO_TERM, "ret=-1"},
+  {"else row with a later hash on the last row, forward", "{|#else # xyz", 0, 0, NO_TERM, "ret=-1"},
+  {"else row with a later hash on the last row, backward", "{|#else # }", 1, 10, NO_TERM, "ret=-1"},
+  {"else row with a later hash on the last row, enclosing", "x|#else # xyz", 1, 12, NO_TERM, "ret=0 at=0,0"},
   {"else on the last row, closer beyond is not read", "{|x|#else", 0, 0, NO_TERM, "ret=-1"},
   /* reads outside the text: a comment edge at column 0 */
   {"comment at column 0 above a closer", "/* c */|}", 1, 0, NO_TERM, "ret=-1"},
