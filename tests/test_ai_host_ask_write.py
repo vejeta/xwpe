@@ -119,6 +119,39 @@ def test_a_new_text_an_engine_may_expand_is_refused(tmp_path, tool, new_text):
     _refused(answer, screen, trace, "new text holds $&, $`, $' or $$, which the engine may expand; nothing was written")
 
 
+NO_PATH = [
+    ("Write", {"file_path": "", "content": "x\n"}, "file_path"),
+    ("Write", {"content": "x\n"}, "file_path"),
+    ("Write", {"file_path": 7, "content": "x\n"}, "file_path"),
+    ("Edit", {"file_path": "", "old_string": "int", "new_string": "long"}, "file_path"),
+    ("MultiEdit", {"file_path": "", "edits": [{"old_string": "int", "new_string": "long"}]}, "file_path"),
+    ("NotebookEdit", {"notebook_path": "", "new_source": "x"}, "notebook_path"),
+    ("NotebookEdit", {"new_source": "x"}, "notebook_path"),
+    ("NotebookEdit", {"notebook_path": ["n.ipynb"], "new_source": "x"}, "notebook_path"),
+    ("Write", ["t.c"], "input"),
+]
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("tool,tool_input,key", NO_PATH,
+                         ids=["write-empty", "write-missing", "write-number", "edit-empty", "multiedit-empty",
+                              "notebook-empty", "notebook-missing", "notebook-array", "input-array"])
+def test_a_request_with_no_usable_path_is_refused_with_the_sentence(tmp_path, tool, tool_input, key):
+    """An empty, missing or wrong-type path is refused by the reader, so the engine reads the table's
+    sentence and not the user's own no.  The scope never has to judge a path that is not there."""
+    trace, screen, answer = _ask(tmp_path, tool, tool_input, "edits")
+    _refused(answer, screen, trace,
+             "%s's request is not one the editor can show whole (%s); nothing was written" % (tool, key))
+
+
+# @scenario SC-ai-agent-51
+def test_a_refusal_at_the_ask_dial_is_the_same_sentence_and_no_box(tmp_path):
+    """The dial is not asked about a request that was refused: ask says the same as edits and auto."""
+    trace, screen, answer = _ask(tmp_path, "Write", {"file_path": "t.c"}, "ask")
+    _refused(answer, screen, trace,
+             "Write's request is not one the editor can show whole (content); nothing was written")
+
+
 GOOD = [
     ("Write", {"file_path": "t.c", "content": "x\n"}),
     ("Edit", {"file_path": "t.c", "old_string": "int", "new_string": "long"}),
