@@ -2979,6 +2979,7 @@ EXTRA_DIST = \
   tests/test_ai_glob.py \
   tests/test_ai_host_ask_box.py \
   tests/test_ai_host_ask_next.py \
+  tests/test_ai_host_ask_p4.py \
   tests/test_ai_host_ask_write.py \
   tests/test_ai_host_dial_and_interrupt.py \
   tests/test_ai_host_nudge.py \

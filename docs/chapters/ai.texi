@@ -1843,7 +1843,38 @@ and an @code{Edit} that would change more than 1 MiB (too big to show) are
 refused the same way, with the reason in the pane and to the CLI, never as
 @samp{Denied by the user}.  A tool the editor does not know that names two
 files (@code{file_path} and @code{path}) is judged on both, and the one beyond
-the workspace decides.  The file is read when the box is made and the CLI writes
+the workspace decides.  So is a place it names under any other key
+(@code{destination}, @code{target}), in an array or inside a nested object:
+every text that looks like a place (it starts with @samp{/} or @samp{~}, is
+@samp{..}, or has a @samp{/} in it, and is not a web address: a text that starts
+with a scheme and @samp{://}, other than @samp{file:}, with no @samp{..} and no
+@samp{file:} in it), blanks and all, is judged like a path, at every dial, so such
+a tool cannot reach beyond the workspace unasked.  A @samp{file:} URL is a place
+too: when it is a plain absolute path, on no host or on @samp{localhost}
+(@samp{file:///etc/x}, @samp{file://localhost/etc/x}), it is judged as the file it
+names and also as the text it is, and one beyond the workspace is asked about at
+auto.  Any other @samp{file:} URL (another host, a relative path, a @samp{..}
+part, a @samp{%} escape, a backslash, a @samp{?} or @samp{#}), and one under
+@code{file_path}, @code{path} or @code{notebook_path}, is refused with the
+reason.  The editor judges the places a request spells out; a place the tool
+builds itself, by joining two fields, by decoding a text or by reading a URL of
+another scheme as a file (@samp{vscode://file/@dots{}},
+@samp{sftp://localhost/@dots{}}), cannot be seen before the tool runs.  A text
+that starts with @samp{~} names a home folder the editor cannot judge, and the
+request is refused with the reason.  A refusal ends with what did not happen:
+nothing was written for a file edit, nothing was read for a read, nothing was
+run for a command or a tool the editor does not know.
+A request that names more than 16 places, or nests them deeper than 6 levels, is
+refused with the reason.  A tool with no path is asked with every field its
+request carries.  @code{Bash} (@code{command}, @code{description},
+@code{run_in_background}, @code{timeout}, @code{dangerouslyDisableSandbox}),
+@code{WebFetch} (@code{url}, @code{prompt}) and @code{WebSearch} (@code{query},
+@code{allowed_domains}, @code{blocked_domains}) are read key by key: a request
+with only its main field is asked in the pane as before, one with more is asked
+in the paging box with one row per field, and a key outside the list, or a value
+of another type, refuses the request with the reason.  A tool the editor has no
+table for shows all its fields, one row each, and is never asked with an empty
+argument.  The file is read when the box is made and the CLI writes
 after your yes.  If the file changes in between, a @code{Write} still puts down
 the text you saw, and an @code{Edit} puts down the change you saw, or fails when
 its text is no longer in the file.  With @code{replace_all}, an @code{Edit}
