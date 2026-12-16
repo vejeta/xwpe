@@ -17,3 +17,10 @@ def test_else_first_row_later_hash_keeps_the_editor(tmp_path):
         w.menu(ALT.RUN, "k")
         assert w.alive(), "the editor died on Matching Bracket: exit %r" % w.exit_code()
         assert wait_screen(w, "No Matching Bracket", tmo=5), "\n".join(w.display())
+        w.key("\r")
+        # The cursor did not move: a character typed now lands at the end of
+        # the row, where it was (column 12), so the status line says 1:13.
+        w.key("Q")
+        assert any(" 1:13 " in row for row in w.display()), "\n".join(w.display())
+        w.save()
+        assert w.text() == "#else # xyzQ\n", repr(w.text())
