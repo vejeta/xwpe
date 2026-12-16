@@ -166,6 +166,62 @@ static void test_a_port_is_a_whole_number_in_range(void)
 	wpe_contain_lane_free(&lane);
 }
 
+/** expect_env_refused - A --env line that must be refused with a sentence that names the variable and says it cannot be given. */
+static void expect_env_refused(const char *var, const char *const *words, const char *how)
+{
+	WpeContainLane lane;
+	char err[SENTENCE_MAX], what[160];
+	int first = 0;
+	int rc = parse_words(&lane, words, &first, err, sizeof err);
+
+	snprintf(what, sizeof what, "--env %s", var);
+	if (rc != WPE_FACE_BAD)
+		fail(what, "the line was accepted");
+	else if (!strstr(err, what))
+		fail(what, "the sentence does not name the variable");
+	else if (!strstr(err, "cannot be given"))
+		fail(what, "the sentence does not say it cannot be given");
+	else if (how && !strstr(err, how))
+		fail(what, "the sentence does not say why");
+	wpe_contain_lane_free(&lane);
+}
+
+static void test_the_variables_the_sandbox_sets_for_git_are_refused_by_name(void)
+{
+	const char *count[] = { "--workspace", "/w", "--env", "GIT_CONFIG_COUNT=0", "--", "true", NULL };
+	const char *params[] = { "--workspace", "/w", "--env", "GIT_CONFIG_PARAMETERS='core.hooksPath'='/x'", "--", "true", NULL };
+	const char *dir[] = { "--workspace", "/w", "--env", "GIT_DIR=/x", "--", "true", NULL };
+	const char *exec_path[] = { "--workspace", "/w", "--env", "GIT_EXEC_PATH=/x", "--", "true", NULL };
+	const char *author[] = { "--workspace", "/w", "--env", "GIT_AUTHOR_NAME=a", "--", "true", NULL };
+	const char *github[] = { "--workspace", "/w", "--env", "GITHUB_REF=x", "--", "true", NULL };
+	WpeContainLane lane;
+	char err[SENTENCE_MAX];
+	int first = 0;
+
+	expect_env_refused("GIT_CONFIG_COUNT", count, "sets this variable itself");
+	expect_env_refused("GIT_CONFIG_PARAMETERS", params, "git's variables belong to the sandbox");
+	expect_env_refused("GIT_DIR", dir, "sets this variable itself");
+	expect_env_refused("GIT_EXEC_PATH", exec_path, "set it inside the command");
+	if (wpe_contain_env_name_refused("GIT_CONFIG_COUNT") != WPE_CONTAIN_ENV_SANDBOX_SETS ||
+	    wpe_contain_env_name_refused("GIT_DIR") != WPE_CONTAIN_ENV_SANDBOX_SETS)
+		fail("reason", "a name the sandbox sets was not told apart");
+	if (wpe_contain_env_name_refused("GIT_CONFIG_PARAMETERS") != WPE_CONTAIN_ENV_GIT_FAMILY ||
+	    wpe_contain_env_name_refused("GIT_EXEC_PATH") != WPE_CONTAIN_ENV_GIT_FAMILY)
+		fail("reason", "a name of git's family was not told apart");
+	if (wpe_contain_env_name_refused("LD_PRELOAD") != WPE_CONTAIN_ENV_RUNS_CODE ||
+	    wpe_contain_env_name_refused("1A") != WPE_CONTAIN_ENV_NOT_A_NAME)
+		fail("reason", "the code-running and not-a-name reasons were not kept");
+	if (wpe_contain_env_name_refused("MY_VAR_2") || wpe_contain_env_name_refused("GIT_AUTHOR_NAME") ||
+	    wpe_contain_env_name_refused("GITHUB_REF") || wpe_contain_env_name_refused("GIT"))
+		fail("controls", "a name that bends nothing the sandbox sets was refused");
+	if (parse_words(&lane, author, &first, err, sizeof err) != WPE_FACE_PARSED)
+		fail("GIT_AUTHOR_NAME", "the identity was refused");
+	wpe_contain_lane_free(&lane);
+	if (parse_words(&lane, github, &first, err, sizeof err) != WPE_FACE_PARSED)
+		fail("GITHUB_REF", "a name that only looks like git's was refused");
+	wpe_contain_lane_free(&lane);
+}
+
 static void test_a_variable_the_loader_or_a_shell_would_run_is_refused(void)
 {
 	const char *preload[] = { "--workspace", "/w", "--env", "LD_PRELOAD=/x.so", "--", "true", NULL };
@@ -244,6 +300,7 @@ int main(void)
 	test_a_line_that_cannot_be_understood_is_refused();
 	test_a_port_is_a_whole_number_in_range();
 	test_a_variable_the_loader_or_a_shell_would_run_is_refused();
+	test_the_variables_the_sandbox_sets_for_git_are_refused_by_name();
 	test_help_asks_for_the_usage_and_nothing_else_is_read();
 	test_the_helpers_own_forms_are_not_the_faces();
 	if (failures)

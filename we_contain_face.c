@@ -159,21 +159,54 @@ static int face_env_name_given(const WpeContainList *l, const char *entry, size_
 }
 
 /**
+ * face_env_reason - The words for why --env cannot carry a name.
+ * @reason: what wpe_contain_env_name_refused said.
+ *
+ * What the user reads after the variable's name, so the line says which variable and what to do
+ * instead; every sentence keeps "cannot be given".
+ */
+static const char *face_env_reason(int reason)
+{
+ switch (reason) {
+ case WPE_CONTAIN_ENV_NOT_A_NAME:
+  return "not a plain name (letters, digits and _), so it cannot be given to a command";
+ case WPE_CONTAIN_ENV_RUNS_CODE:
+  return "it makes the loader or a shell run code, so it cannot be given to a command";
+ case WPE_CONTAIN_ENV_GIT_FAMILY:
+  return "git's variables belong to the sandbox (they choose git's config, folders and programs), "
+         "so it cannot be given to a command; set it inside the command itself";
+ default:
+  return "the sandbox sets this variable itself, so it cannot be given to a command";
+ }
+}
+
+/** face_env_refused - Say that --env cannot carry @name, and why.  Return: WPE_FACE_BAD. */
+static int face_env_refused(char *err, size_t n, const char *name, int reason)
+{
+ char opt[WPE_PATH_SIZE + sizeof WPE_LANE_OPT_ENV + 1];
+
+ WPE_FMT_SHOWN(opt, "%s %s", WPE_LANE_OPT_ENV, name);
+ return face_bad(err, n, opt, face_env_reason(reason));
+}
+
+/**
  * face_read_env - --env NAME=VALUE.
  * The name is judged by the owner (wpe_contain_env_name_refused): a name that makes the loader or a shell
- * run code, or one the sandbox sets itself, is refused; a name is given once.
+ * run code, one the sandbox sets itself or one of git's, is refused with the reason; a name is given once.
  */
 static int face_read_env(WpeContainLane *lane, const char *value, char *err, size_t n)
 {
  size_t len = strcspn(value, "=");
  char name[WPE_PATH_SIZE];
+ int reason;
 
  if (value[len] != '=' || len >= sizeof name)
   return face_bad(err, n, WPE_LANE_OPT_ENV, "needs NAME=VALUE");
  memcpy(name, value, len);
  name[len] = '\0';
- if (wpe_contain_env_name_refused(name))
-  return face_bad(err, n, WPE_LANE_OPT_ENV, "that name cannot be given to a command");
+ reason = wpe_contain_env_name_refused(name);
+ if (reason != 0)
+  return face_env_refused(err, n, name, reason);
  if (face_env_name_given(&lane->env, value, len))
   return face_bad(err, n, WPE_LANE_OPT_ENV, "that name is given twice");
  if (lane->env.n >= WPE_FACE_PLACES_MAX || wpe_contain_list_add(&lane->env, value) != 0)

@@ -849,6 +849,11 @@ typedef struct WpeContainLane {
 
 void wpe_contain_lane_free(WpeContainLane *lane);
 const WpeContainProfile *wpe_contain_lane_profile(const WpeContainLane *lane);
+/* What wpe_contain_env_name_refused says: 0 when a lane may give the name, else why not. */
+#define WPE_CONTAIN_ENV_NOT_A_NAME    1   /* not a plain identifier */
+#define WPE_CONTAIN_ENV_RUNS_CODE     2   /* makes the loader or a shell run code the user did not choose */
+#define WPE_CONTAIN_ENV_SANDBOX_SETS  3   /* a variable the sandbox sets itself */
+#define WPE_CONTAIN_ENV_GIT_FAMILY    4   /* one of git's variables, which the sandbox owns whole */
 int  wpe_contain_env_name_refused(const char *name);
 int  wpe_contain_lane_check(const WpeContainLane *lane, char *why, size_t n);
 int  wpe_contain_lane_start(const WpeContainLane *lane, WpeChildSpec *spec, WpeChild *c,

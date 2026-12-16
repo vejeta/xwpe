@@ -746,6 +746,51 @@ static int contain_env_append(char **vec, size_t *n, const char *entry)
 }
 
 /**
+ * contain_env_replace - Put @entry in place of an entry of the same name.
+ * @vec: the vector; @n: its length; @entry: "NAME=VALUE", copied.
+ * Return: 1 when an entry of that name was replaced, 0 when there is none, -1 out of memory.
+ */
+static int contain_env_replace(char **vec, size_t n, const char *entry)
+{
+ size_t name_len = strcspn(entry, "="), i;
+ char *copy;
+
+ for (i = 0; i < n; i++)
+  if (strncmp(vec[i], entry, name_len) == 0 && vec[i][name_len] == '=')
+   break;
+ if (i == n)
+  return 0;
+ copy = strdup(entry);
+ if (!copy)
+  return -1;
+ free(vec[i]);
+ vec[i] = copy;
+ return 1;
+}
+
+/**
+ * contain_env_set - Give the child one variable, once.
+ * @vec: the vector under construction; @n: its length so far (moved on when the
+ * name is new); @entry: "NAME=VALUE", copied.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a variable the sandbox sets reaches the command with the
+ * sandbox's value only, even when the editor's own environment held the same
+ * name and a list kept it.  Two entries of one name are read differently by
+ * C, Go and Python (the first) and by a shell (the last).
+ */
+static int contain_env_set(char **vec, size_t *n, const char *entry)
+{
+ int replaced = contain_env_replace(vec, *n, entry);
+
+ if (replaced < 0)
+  return -1;
+ if (replaced > 0)
+  return 0;
+ return contain_env_append(vec, n, entry);
+}
+
+/**
  * contain_env_add_path - Add PATH, from the editor's PATH without the
  * entries the child may not trust.
  * @vec, @n: the vector; @from: the editor's environment; @p, @workspace as
@@ -771,7 +816,7 @@ static int contain_env_add_path(char **vec, size_t *n, char *const *from,
  }
  snprintf(entry, room, "PATH=%s", path);
  free(path);
- rc = contain_env_append(vec, n, entry);
+ rc = contain_env_set(vec, n, entry);
  free(entry);
  return rc;
 }
@@ -796,13 +841,12 @@ char **wpe_contain_env_make(const WpeContainProfile *p, char *const *from,
 
 /**
  * contain_env_name_skipped - Is @name one the list reader leaves to the owner's own entries?
- * @in_sandbox: the child runs in namespaces, where /tmp is its own.
+ * The other names the owner sets replace an inherited entry when they are written
+ * (contain_env_set), so they need no clause here.
  */
-static int contain_env_name_skipped(const char *name, int in_sandbox)
+static int contain_env_name_skipped(const char *name)
 {
- if (strcmp(name, "PATH") == 0 || strcmp(name, "TERM") == 0)
-  return 1;
- return in_sandbox && strcmp(name, "TMPDIR") == 0;
+ return strcmp(name, "PATH") == 0 || strcmp(name, "TERM") == 0;
 }
 
 /**
@@ -821,14 +865,13 @@ static char **contain_env_build(const WpeContainProfile *p, char *const *from,
  if (!vec)
   return NULL;
  for (i = 0; from && from[i]; i++) {
-  if (!contain_name_of(from[i], name, sizeof name) || contain_env_name_skipped(name, in_sandbox))
+  if (!contain_name_of(from[i], name, sizeof name) || contain_env_name_skipped(name))
    continue;
   if (contain_keeps(p, name) && contain_env_append(vec, &n, from[i]) != 0)
    goto fail;
  }
  if (contain_env_add_path(vec, &n, from, p, workspace) != 0 ||
-     contain_env_append(vec, &n, CONTAIN_TERM_VALUE) != 0 ||
-     contain_env_add_extras(vec, &n, p, workspace, in_sandbox) != 0)
+     contain_env_set(vec, &n, CONTAIN_TERM_VALUE) != 0 ||     contain_env_add_extras(vec, &n, p, workspace, in_sandbox) != 0)
   goto fail;
  return vec;
 fail:
@@ -6311,25 +6354,25 @@ static const char *const contain_git_work_env[] = {
 #define CONTAIN_GIT_DIR_ENTRY "GIT_DIR=%s"
 #define CONTAIN_GIT_TREE_ENTRY "GIT_WORK_TREE=%s"
 
-/** contain_env_append_list - Append every entry of a fixed list; -1 out of memory. */
+/** contain_env_append_list - Give every entry of a fixed list, each name once; -1 out of memory. */
 static int contain_env_append_list(char **vec, size_t *n, const char *const *entries)
 {
  int i;
 
  for (i = 0; entries[i]; i++)
-  if (contain_env_append(vec, n, entries[i]) != 0)
+  if (contain_env_set(vec, n, entries[i]) != 0)
    return -1;
  return 0;
 }
 
-/** contain_env_append_format - Append "NAME=value" made from @fmt and @value. */
+/** contain_env_append_format - Give "NAME=value" made from @fmt and @value, its name once. */
 static int contain_env_append_format(char **vec, size_t *n, const char *fmt, const char *value)
 {
  char entry[WPE_PATH_SIZE + 32];
 
  if (WPE_FMT_WHOLE(entry, fmt, value) != WPE_FMT_OK)
   return 0;   /* a place too long to name is not named: git then looks for itself */
- return contain_env_append(vec, n, entry);
+ return contain_env_set(vec, n, entry);
 }
 
 /**
@@ -10436,9 +10479,24 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
 static const WpeContainLane *contain_lane;
 
 /* Variables the owner builds from something other than a fixed entry (PATH is the editor's
-   without the hostile folders, HOME is the empty home, TERM is dumb).  The variables of
-   contain_sandbox_env are not listed here: they are read from that table. */
-static const char *const contain_lane_built_names[] = { "PATH", "HOME", "TERM", NULL };
+   without the hostile folders, HOME is the empty home, TERM is dumb, GIT_DIR and GIT_WORK_TREE
+   are made from the workspace: CONTAIN_GIT_DIR_ENTRY, CONTAIN_GIT_TREE_ENTRY).  The variables of
+   the tables below are not listed here: they are read from those tables. */
+static const char *const contain_lane_built_names[] = {
+ "PATH", "HOME", "TERM", "GIT_DIR", "GIT_WORK_TREE", NULL
+};
+
+/* Every fixed "NAME=value" table the owner writes into a command's environment.  A table
+   the owner appends is listed here, so a lane cannot give a name the table sets. */
+static const char *const *const contain_owned_env_tables[] = {
+ contain_sandbox_env, contain_git_env, contain_git_env_no_attrs, contain_git_env_hooks,
+ contain_git_env_no_attrs_hooks, contain_git_facts_env, contain_git_work_env, NULL
+};
+
+/* The families the sandbox owns whole: git reads its config, its folders and the programs it
+   runs from names of this family, and adds new ones in new releases.  The identity git reads
+   (contain_git_identity) is the one exception. */
+static const char *const contain_owned_env_prefixes[] = { "GIT_", NULL };
 
 /**
  * contain_entries_set_name - Does a list of "NAME=value" entries set @name?
@@ -10456,20 +10514,36 @@ static int contain_entries_set_name(const char *const *entries, const char *name
  return 0;
 }
 
+/** contain_tables_set_name - Does one of the owner's fixed tables set @name?  Return: 1 or 0. */
+static int contain_tables_set_name(const char *name)
+{
+ int i;
+
+ for (i = 0; contain_owned_env_tables[i]; i++)
+  if (contain_entries_set_name(contain_owned_env_tables[i], name))
+   return 1;
+ return 0;
+}
+
 /**
- * contain_lane_owns_name - Does the sandbox set this variable itself?
+ * contain_sandbox_owns_name - Does the sandbox set this variable, or own its family?
  * @name: the variable's name.
- * Return: 1 for a name the owner builds or one of contain_sandbox_env (TMPDIR and the
- * toolchain caches), else 0.
+ * Return: WPE_CONTAIN_ENV_SANDBOX_SETS for a name the owner builds or one of its fixed tables
+ * (TMPDIR, the toolchain caches, git's switches); WPE_CONTAIN_ENV_GIT_FAMILY for any other name of
+ * an owned family (GIT_*, except the identity git reads); else 0.
  *
  * What the user gets: a lane cannot swap the sandbox's own cache or temporary folder for a
- * place that is not there inside it, so a toolchain keeps writing where it can.  A name added
- * to contain_sandbox_env is refused to lanes with no second list to keep.
+ * place that is not there inside it, and cannot undo what the sandbox tells git (no hook, no
+ * file system monitor, no pruning) by giving git's config, folders or programs by name.  A name
+ * added to one of the tables is refused to lanes with no second list to keep.
  */
-static int contain_lane_owns_name(const char *name)
+static int contain_sandbox_owns_name(const char *name)
 {
- return contain_in_array(contain_lane_built_names, name) ||
-        contain_entries_set_name(contain_sandbox_env, name);
+ if (contain_in_array(contain_lane_built_names, name) || contain_tables_set_name(name))
+  return WPE_CONTAIN_ENV_SANDBOX_SETS;
+ if (contain_has_prefix_in(contain_owned_env_prefixes, name) && !contain_is_git_identity(name))
+  return WPE_CONTAIN_ENV_GIT_FAMILY;
+ return 0;
 }
 
 /**
@@ -10544,24 +10618,45 @@ static int contain_lane_is_letter(char c)
 }
 
 /**
- * wpe_contain_env_name_refused - May a lane NOT give a command a variable of this name?
- * @name: the variable's name.
- * Return: 1 for a name that is not a plain identifier, one that makes the loader or a shell run code
- * (the owner's injection list, LD_*, DYLD_*), or one the sandbox sets itself; else 0.
+ * contain_lane_name_is_plain - Is @name a plain identifier (letters, digits, underscore, no leading digit)?
  */
-int wpe_contain_env_name_refused(const char *name)
+static int contain_lane_name_is_plain(const char *name)
 {
  const char *c;
 
  if (!name[0] || contain_lane_is_digit(name[0]))
-  return 1;
+  return 0;
  for (c = name; *c; c++)
   if (!contain_lane_is_letter(*c) && !contain_lane_is_digit(*c) && *c != '_')
-   return 1;
- if (contain_in_array(contain_injection_names, name) || contain_lane_owns_name(name))
-  return 1;
- return strncmp(name, CONTAIN_LANE_ENV_LD_PREFIX, strlen(CONTAIN_LANE_ENV_LD_PREFIX)) == 0 ||
+   return 0;
+ return 1;
+}
+
+/** contain_lane_name_runs_code - Does @name make the loader or a shell run code the user did not choose? */
+static int contain_lane_name_runs_code(const char *name)
+{
+ return contain_in_array(contain_injection_names, name) ||
+        strncmp(name, CONTAIN_LANE_ENV_LD_PREFIX, strlen(CONTAIN_LANE_ENV_LD_PREFIX)) == 0 ||
         strncmp(name, CONTAIN_LANE_ENV_DYLD_PREFIX, strlen(CONTAIN_LANE_ENV_DYLD_PREFIX)) == 0;
+}
+
+/**
+ * wpe_contain_env_name_refused - Why a lane may NOT give a command a variable of this name.
+ * @name: the variable's name.
+ * Return: 0 when the lane may give it; else WPE_CONTAIN_ENV_NOT_A_NAME (not a plain identifier),
+ * _RUNS_CODE (the owner's injection list, LD_*, DYLD_*), _SANDBOX_SETS (the sandbox sets it itself)
+ * or _GIT_FAMILY (one of git's variables, which the sandbox owns whole).
+ *
+ * What the user gets: the one judge of the names a lane's --env may carry, so the line that is
+ * refused says which of the four reasons it was.
+ */
+int wpe_contain_env_name_refused(const char *name)
+{
+ if (!contain_lane_name_is_plain(name))
+  return WPE_CONTAIN_ENV_NOT_A_NAME;
+ if (contain_lane_name_runs_code(name))
+  return WPE_CONTAIN_ENV_RUNS_CODE;
+ return contain_sandbox_owns_name(name);
 }
 
 /**
@@ -10708,17 +10803,15 @@ void wpe_contain_lane_report(const WpeContainLane *lane, char *buf, size_t n)
  */
 static int contain_lane_env_set(WpeContainPlan *plan, const char *entry)
 {
- size_t name_len = strcspn(entry, "="), n = contain_env_count(plan->vec), i;
- char *copy = strdup(entry), **grown;
+ size_t n = contain_env_count(plan->vec);
+ int replaced = contain_env_replace(plan->vec, n, entry);
+ char *copy, **grown;
 
+ if (replaced != 0)
+  return replaced < 0 ? -1 : 0;
+ copy = strdup(entry);
  if (!copy)
   return -1;
- for (i = 0; i < n; i++)
-  if (strncmp(plan->vec[i], entry, name_len) == 0 && plan->vec[i][name_len] == '=') {
-   free(plan->vec[i]);
-   plan->vec[i] = copy;
-   return 0;
-  }
  grown = realloc(plan->vec, (n + 2) * sizeof *grown);
  if (!grown) {
   free(copy);

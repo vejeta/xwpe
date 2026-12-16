@@ -1314,9 +1314,12 @@ xwpe-contain --workspace @var{dir} [--shape tool|cli] [--rw @var{path}]@dots{}
 The workspace is where the command starts and what it may write.  @option{--rw}
 and @option{--ro} show more folders, @option{--mask} hides a file or folder
 last, and @option{--env} gives one variable (never @code{LD_*}, @code{DYLD_*},
-@code{BASH_ENV}, @code{ENV}, @code{PATH}, @code{HOME}, @code{TMPDIR} or
-@code{TERM}).  @samp{--shape tool} is a command of the assistant's tools;
-@samp{--shape cli} is the @command{claude} engine's profile, which holds the
+@code{BASH_ENV}, @code{ENV}, @code{PATH}, @code{HOME}, @code{TMPDIR},
+@code{TERM}, a cache folder the sandbox sets, or any @code{GIT_*} variable but
+the author and committer name, email and date; the refusal names the variable,
+and a git variable is set inside the command itself, for example
+@samp{sh -c 'GIT_TRACE=1 git status'}).  @samp{--shape tool} is a command of
+the assistant's tools; @samp{--shape cli} is the @command{claude} engine's profile, which holds the
 environment and the limits only and so takes no places.  @option{--report}
 prints @samp{xwpe-contain: mode=@dots{} shape=@dots{} fs=@dots{} net=@dots{}},
 the words of the containment report, and then the command's output (its
