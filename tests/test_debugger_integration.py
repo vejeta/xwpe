@@ -14047,6 +14047,235 @@ def test_gdb_cursor_sits_after_the_program_row_while_it_runs_on(
             % (end, w.screen.cursor.x, _screen(w))
 
 
+def _rows_hold_in_order(lines, expected):
+    """True when @expected are rows of @lines, one right after the other."""
+    n = len(expected)
+    return any(lines[i:i + n] == expected for i in range(len(lines) - n + 1))
+
+
+def _assert_program_rows(w, expected):
+    """Messages, read whole, holds @expected as consecutive rows: the
+    program's lines as it printed them, with nothing between."""
+    lines = _messages_whole(w)
+    assert _rows_hold_in_order(lines, expected), \
+        "Messages should hold the rows %r one after the other, not:\n%s" \
+        % (expected, "\n".join(lines))
+
+
+# A Java program that prints a line in two parts, with a step between.
+JDB_ACROSS_PROG = (
+    "public class P {\n"
+    "    public static void main(String[] a) throws Exception {\n"
+    "        int x = 7;\n"
+    "        System.out.print(\"AAA\\nBB\"); System.out.flush();\n"
+    "        x = x + 1;\n"
+    "        System.out.print(\"B\\nCCC\\n\"); System.out.flush();\n"
+    "        x = x + 1;\n"
+    "    }\n"
+    "}\n"
+)
+JDB_ACROSS_BREAK = 5              # x = x + 1; after the half line
+JDB_ACROSS_PRINT = 6              # the line that ends it
+JDB_ACROSS_AFTER = 7              # x = x + 1; after the line is ended
+JDB_ACROSS_ROWS = ["AAA", "BBB", "CCC"]
+
+
+# @scenario SC-debug-66
+def test_jdb_program_line_started_before_a_step_ends_on_its_own_row(tmp_path):
+    """The Java program prints "AAA\\nBB", the run stops, a step runs and a
+    second step runs the print of "B\\nCCC\\n".  Messages holds the program's
+    lines as it printed them, not the half line closed by the step."""
+    _need("jdb", "javac")
+    with WpeSession(str(tmp_path), JDB_ACROSS_PROG, filename="P.java",
+                    wait=1.5) as w:
+        _start_jdb_session_on(w, JDB_ACROSS_BREAK)
+        assert _step(w, F8, JDB_ACROSS_PRINT), _screen(w)
+        assert _step(w, F8, JDB_ACROSS_AFTER), _screen(w)
+        _assert_program_rows(w, JDB_ACROSS_ROWS)
+
+
+# @scenario SC-debug-66
+def test_jdb_program_line_is_kept_whole_around_a_debugger_notice(tmp_path):
+    """The Java program prints "AAA\\nBB" and the run stops.  Finish function
+    in main says on its own row that there is no caller; the notice lands
+    above the program's half row, and the two steps that follow end it:
+    Messages holds the notice between AAA and BBB, CCC."""
+    _need("jdb", "javac")
+    with WpeSession(str(tmp_path), JDB_ACROSS_PROG, filename="P.java",
+                    wait=1.5) as w:
+        _start_jdb_session_on(w, JDB_ACROSS_BREAK)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert _wait_for(w, lambda: FINISH_OUTERMOST_LINE in
+                         _messages_lines(w), STEP_TIMEOUT_S), \
+            "Finish function should say there is no caller:\n%s" % _screen(w)
+        assert _step(w, F8, JDB_ACROSS_PRINT), _screen(w)
+        assert _step(w, F8, JDB_ACROSS_AFTER), _screen(w)
+        _assert_program_rows(w, ["AAA", FINISH_OUTERMOST_LINE, "BBB", "CCC"])
+
+
+# A C program that prints while the debugger has it stopped: a child it
+# forked prints, held at gates (tests/program_gate.py) that the row opens.
+# The child ends what it printed after each gate arrives, so the row knows
+# the text is in the terminal.  The debugger lets the child go on its own.
+CHILD_PRINT_PROG = (
+    "#include <stdio.h>\n"
+    "#include <stdlib.h>\n"
+    "#include <unistd.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  int x = 7;\n"
+    "@@BEFORE@@\n"
+    "  if (fork() == 0)\n"
+    "  {\n"
+    + program_gate.MARKER + "\n"
+    "    printf(\"@@FIRST@@\"); fflush(stdout);\n"
+    + program_gate.MARKER + "\n"
+    "    printf(\"@@SECOND@@\"); fflush(stdout);\n"
+    + program_gate.MARKER + "\n"
+    "    _exit(0);\n"
+    "  }\n"
+    "  x = x + 1;\n"
+    "  x = x + 1;\n"
+    "  return x;\n"
+    "}\n"
+)
+CHILD_PRINT_BREAK = 17            # x = x + 1; after the fork
+CHILD_PRINT_AFTER = 18            # the next line
+
+
+def _child_print_session(tmp_path, before, first, second):
+    """The gate and the program text of a row whose forked child prints
+    @first and then @second, and the parent prints @before first."""
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = CHILD_PRINT_PROG.replace("@@BEFORE@@", before) \
+                           .replace("@@FIRST@@", first) \
+                           .replace("@@SECOND@@", second)
+    return gate, gate.fill_markers(prog, "c")
+
+
+def _stopped_after_the_fork(w):
+    """Break after the fork, run, and wait for the stop."""
+    _go_to_line(w, CHILD_PRINT_BREAK)
+    w.key(CTRL_G, "b", delay=0.4)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert _wait_for(w, lambda: _mark_line(w) == CHILD_PRINT_BREAK,
+                     START_TIMEOUT_S), \
+        "the run should stop on line %d (mark on %s):\n%s" \
+        % (CHILD_PRINT_BREAK, _mark_line(w), _screen(w))
+
+
+def _child_printed(w, gate, n):
+    """Let the child through gate @n and wait until what it prints after it
+    is in the terminal (it is held at the next gate then)."""
+    gate.open(n)
+    assert gate.arrived(w, n + 1), \
+        "the child should print and wait at gate %d:\n%s" % (n + 1, _screen(w))
+
+
+# @scenario SC-debug-66
+def test_gdb_text_printed_while_stopped_reaches_messages_at_alt_f5(
+        tmp_path, gdb_interface):
+    """A child of the program prints "AAA\\nBB" while the run is stopped: the
+    editor does not read the terminal then.  Alt-F5 takes it, and what it
+    takes is in Messages too, not only on the User Screen; the rest the child
+    prints after a step goes on the same row."""
+    _need("gcc", "gdb")
+    gate, prog = _child_print_session(tmp_path, "  x = 7;", "AAA\\nBB",
+                                      "B\\nCCC\\n")
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
+        _stopped_after_the_fork(w)
+        _child_printed(w, gate, 1)
+        w.key(ALT_F5, delay=1.0)
+        assert "AAA" in _screen(w), \
+            "Alt-F5 should show what the child printed:\n%s" % _screen(w)
+        w.key("\r", delay=0.8)
+        _assert_program_rows(w, ["AAA", "BB"])
+        _child_printed(w, gate, 2)
+        assert _step(w, F8, CHILD_PRINT_AFTER), _screen(w)
+        _assert_program_rows(w, ["AAA", "BBB", "CCC"])
+
+
+# @scenario SC-debug-66
+def test_gdb_half_line_read_at_a_picked_frame_is_not_lost_at_the_next_step(
+        tmp_path, gdb_interface):
+    """The program printed "AAA", and a child prints "BB" while the run is
+    stopped.  Picking the frame in the Stack window reads the terminal; the
+    half line "BB" stays in Messages through the step that follows, and the
+    child's "B\\nCCC\\n" ends it: AAA, BBB, CCC."""
+    _need("gcc", "gdb")
+    gate, prog = _child_print_session(
+        tmp_path, "  printf(\"AAA\\n\"); fflush(stdout);", "BB",
+        "B\\nCCC\\n")
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
+        _stopped_after_the_fork(w)
+        _child_printed(w, gate, 1)
+        w.key(CTRL_G, "k", delay=0.5)
+        assert _wait_for(w, lambda: len(_stack_frames(w)) >= 1, STEP_TIMEOUT_S), \
+            "Ctrl-G K should list the frames:\n%s" % _screen(w)
+        w.key("\r", delay=0.8)
+        assert _step(w, F8, CHILD_PRINT_AFTER), _screen(w)
+        _child_printed(w, gate, 2)
+        w.key(F8, delay=0.3)        # line 19 is below the source window's rows
+        assert _wait_for(w, lambda: _messages_hold(w, "CCC"), STEP_TIMEOUT_S), \
+            "the step should stop and show the child's last row:\n%s" \
+            % _screen(w)
+        _assert_program_rows(w, ["AAA", "BBB", "CCC"])
+
+
+# A C program that prints "AAA\nBB" while the user has closed Messages, and
+# the rest after two steps.
+CLOSED_MESSAGES_PROG = (
+    "#include <stdio.h>\n"
+    "#include <unistd.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  int x = 7;\n"
+    + program_gate.MARKER + "\n"
+    "  printf(\"AAA\\nBB\"); fflush(stdout);\n"
+    "  x = x + 1;\n"
+    "  printf(\"B\\nCCC\\n\"); fflush(stdout);\n"
+    "  x = x + 1;\n"
+    "  return x;\n"
+    "}\n"
+)
+CLOSED_MESSAGES_BREAK = 8         # x = x + 1; after the half line
+CLOSED_MESSAGES_PRINT = 9
+CLOSED_MESSAGES_AFTER = 10
+
+
+# @scenario SC-debug-66
+def test_gdb_stop_opens_the_messages_the_user_closed_when_the_program_printed(
+        tmp_path, gdb_interface):
+    """Messages is closed while the program runs and prints "AAA\\nBB"; the
+    stop opens it and it holds the program's rows, and what the program
+    prints after a step goes on the same row."""
+    _need("gcc", "gdb")
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill(CLOSED_MESSAGES_PROG, "c", fixed_pass=1)
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
+        _go_to_line(w, CLOSED_MESSAGES_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert gate.arrived(w, 1), \
+            "the program should be held at the gate:\n%s" % _screen(w)
+        w.key(ALT_2, delay=0.3)          # Messages on top
+        w.key(CTRL_W, delay=0.3)
+        assert " Messages " not in _screen(w), \
+            "Ctrl-W should have closed Messages:\n%s" % _screen(w)
+        gate.open(1)
+        assert _wait_for(w, lambda: _mark_line(w) == CLOSED_MESSAGES_BREAK,
+                         START_TIMEOUT_S), \
+            "the run should stop on line %d (mark on %s):\n%s" \
+            % (CLOSED_MESSAGES_BREAK, _mark_line(w), _screen(w))
+        assert " Messages " in _screen(w), \
+            "the stop should open the Messages the program printed in:\n%s" \
+            % _screen(w)
+        _assert_program_rows(w, ["AAA", "BB"])
+        assert _step(w, F8, CLOSED_MESSAGES_PRINT), _screen(w)
+        assert _step(w, F8, CLOSED_MESSAGES_AFTER), _screen(w)
+        _assert_program_rows(w, ["AAA", "BBB", "CCC"])
+
+
 OLD_GDB_STUB_DIR = os.path.join(STUBS_DIR, "old-gdb")
 OLD_GDB_BANNER = "GNU gdb 7.5"
 OLD_GDB_SAYS = "older than 7.6"

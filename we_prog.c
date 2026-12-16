@@ -7873,7 +7873,7 @@ static int e_p_message_now(char *str, FENSTER *f, int sw)
  else
  {
   /* Repaint just this window: async writers (LSP fd-loop callbacks, the
-     debugger's e_d_pty_flush_line) call us with sw=0 from outside the input
+     debugger's notices) call us with sw=0 from outside the input
      loop, so without a paint here the buffer update is invisible until the
      next keystroke.  The previous WpeIsXwin() gate only redrew under X11 --
      ncurses (the test harness, the common shell case) silently swallowed the

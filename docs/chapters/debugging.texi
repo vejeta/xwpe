@@ -776,12 +776,16 @@ continue, and the cursor waits at its end.  A line from the debugger or
 the language server that arrives meanwhile is written above that row,
 and the program's exit line comes below it.
 
-If you close Messages while the program runs, its output is still read:
-under gdb, jdb, sdb, dbx and xdb what it prints while Messages is closed
-goes to the User Screen (@kbd{Alt-F5}) only.  Under a68g and the debug
-adapters it is kept and shown in Messages at the next stop, and all of
-it is on the User Screen; of a long a68g output (past about 8 KB) only
-the last part reaches Messages.
+If you close Messages while the program runs, its output is still read.
+Under gdb, jdb, sdb, dbx and xdb what it prints while Messages is closed
+is kept in Messages and on the User Screen (@kbd{Alt-F5}), and Messages
+opens again at the next stop when the program printed since you closed
+it.  Text the program prints while it is stopped (from a process it
+started) is read when you press @kbd{Alt-F5} or step, and joins Messages
+in the same way.  Under a68g and the debug adapters the output is kept
+and shown in Messages at the next stop, and all of it is on the User
+Screen; of a long a68g output (past about 8 KB) only the last part
+reaches Messages.
 
 @cindex Alt-F5
 A line-oriented panel cannot show a program that @emph{paints} (ANSI
