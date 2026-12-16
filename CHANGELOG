@@ -1574,7 +1574,9 @@ Changes
   git's variables (`GIT_CONFIG_COUNT`, `GIT_DIR`, `GIT_EXEC_PATH` and the
   rest, except the author and committer identity), because they would undo
   the switches that keep git from running hooks or pruning in the sandbox.
-  The refusal names the variable and says to set it inside the command.
+  The refusal names the variable and says to set it inside the command,
+  and shows a control byte in the name as `\xNN` instead of sending it to
+  the terminal.
   A variable the sandbox sets itself, and that a list of yours also keeps
   (such as `GOCACHE`), now reaches the command once, with the sandbox's value,
   instead of twice.

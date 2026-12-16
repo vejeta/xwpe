@@ -29,6 +29,7 @@
 #         or returned by contain_git_view_env is in the registry.
 # Rule 8: every exported profile of we_contain.c is in the sweep row of
 #         tests/test_ai_contain.c.
+# Rule 9: contain_owned_env_prefixes names at least one family.
 #
 # What this scan does NOT see: a table that is not a `static const char *const
 # NAME[]` of quoted "NAME=" entries (a struct table plus a format, a macro made
@@ -108,6 +109,8 @@ check() {
   built=$(initializer "$f" contain_lane_built_names)
   prefixes=$(initializer "$f" contain_owned_env_prefixes | grep -oE '"[A-Z_]+"' | tr -d '"')
 
+  [ -n "$prefixes" ] || echo "contain_owned_env_prefixes names no family, so no GIT_ name is owned by the sandbox"
+
   for t in $(env_tables "$f"); do
     case $t in
       contain_*env*) ;;
@@ -117,10 +120,17 @@ check() {
   done
 
   owner=$(body "$f" contain_sandbox_owns_name)
-  for w in contain_tables_set_name contain_lane_built_names contain_owned_env_prefixes contain_is_git_identity; do
+  for w in contain_tables_set_name contain_lane_built_names wpe_contain_env_in_owned_family; do
     case $owner in
       *"$w"*) ;;
       *) echo "contain_sandbox_owns_name does not read $w" ;;
+    esac
+  done
+  family=$(body "$f" wpe_contain_env_in_owned_family)
+  for w in contain_owned_env_prefixes contain_is_git_identity; do
+    case $family in
+      *"$w"*) ;;
+      *) echo "wpe_contain_env_in_owned_family does not read $w" ;;
     esac
   done
   case $(body "$f" contain_tables_set_name) in
@@ -204,11 +214,15 @@ static int contain_tables_set_name(const char *name)
    return 1;
  return 0;
 }
+int wpe_contain_env_in_owned_family(const char *name)
+{
+ return contain_has_prefix_in(contain_owned_env_prefixes, name) && !contain_is_git_identity(name);
+}
 static int contain_sandbox_owns_name(const char *name)
 {
  if (contain_in_array(contain_lane_built_names, name) || contain_tables_set_name(name))
   return 3;
- if (contain_has_prefix_in(contain_owned_env_prefixes, name) && !contain_is_git_identity(name))
+ if (wpe_contain_env_in_owned_family(name))
   return 4;
  return 0;
 }
@@ -218,7 +232,7 @@ int wpe_contain_env_name_refused(const char *name)
 }
 static int contain_env_set(char **vec, size_t *n, const char *entry)
 {
- int replaced = contain_env_replace(vec, *n, entry);
+ int replaced = contain_env_replace(vec, n, entry);
 
  if (replaced)
   return 0;
@@ -263,19 +277,20 @@ plant off_rule 'static const char *const contain_git_env[] = {' 'static const ch
  "FOO_CACHE=/tmp", NULL
 };
 static const char *const contain_git_env[] = {'
-plant no_prefix ' if (contain_has_prefix_in(contain_owned_env_prefixes, name) && !contain_is_git_identity(name))' ' if (0)'
+plant no_prefix ' return contain_has_prefix_in(contain_owned_env_prefixes, name) && !contain_is_git_identity(name);' ' return 0;'
 plant no_tables ' if (contain_in_array(contain_lane_built_names, name) || contain_tables_set_name(name))' ' if (contain_in_array(contain_lane_built_names, name))'
 plant bypass ' return contain_sandbox_owns_name(name);' ' return contain_in_array(contain_injection_names, name);'
 plant format '#define CONTAIN_TERM_VALUE "TERM=dumb"' '#define CONTAIN_X_VALUE "XWPE_X=1"'
 plant direct_append ' contain_env_set(vec, &n, CONTAIN_TERM_VALUE);' ' contain_env_append(vec, &n, CONTAIN_TERM_VALUE);'
-plant no_replace ' int replaced = contain_env_replace(vec, *n, entry);' ' int replaced = 0;'
+plant no_replace ' int replaced = contain_env_replace(vec, n, entry);' ' int replaced = 0;'
+plant empty_prefixes 'static const char *const contain_owned_env_prefixes[] = { "GIT_", NULL };' 'static const char *const contain_owned_env_prefixes[] = { NULL };'
 plant hidden_table ' return contain_git_env;' ' return contain_hidden_env;'
 
 if [ -n "$(check "$TMP/good.c")" ]; then
   echo "check-contain-env-names: the scan names a well-formed file: $(check "$TMP/good.c")" >&2
   exit 1
 fi
-for bad in hand_list unregistered off_rule no_prefix no_tables bypass format direct_append no_replace hidden_table; do
+for bad in hand_list unregistered off_rule no_prefix no_tables bypass format direct_append no_replace hidden_table empty_prefixes; do
   if [ -z "$(check "$TMP/$bad.c")" ]; then
     echo "check-contain-env-names: the scan does not see a planted offender (blind): $bad" >&2
     exit 1

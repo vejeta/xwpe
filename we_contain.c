@@ -746,25 +746,60 @@ static int contain_env_append(char **vec, size_t *n, const char *entry)
 }
 
 /**
- * contain_env_replace - Put @entry in place of an entry of the same name.
- * @vec: the vector; @n: its length; @entry: "NAME=VALUE", copied.
+ * contain_env_entry_is - Does the entry @have set the variable @entry sets?
+ * @have: an entry of the vector; @entry: "NAME=VALUE"; @name_len: the length of the name in @entry.
+ */
+static int contain_env_entry_is(const char *have, const char *entry, size_t name_len)
+{
+ return strncmp(have, entry, name_len) == 0 && have[name_len] == '=';
+}
+
+/**
+ * contain_env_drop_copies - Take the entries of one name out of a vector, from @from on.
+ * @vec: the vector; @n: its length (moved down); @entry: "NAME=VALUE", whose name is meant;
+ * @from: the first position looked at.
+ *
+ * What the user gets: an environment that held a name twice reaches the command with the value the
+ * owner gave, once.  C, Go and Python read the first copy and a shell the last, so a copy left behind
+ * would be read by one of them.
+ */
+static void contain_env_drop_copies(char **vec, size_t *n, const char *entry, size_t from)
+{
+ size_t name_len = strcspn(entry, "="), i, kept = from;
+
+ for (i = from; i < *n; i++) {
+  if (contain_env_entry_is(vec[i], entry, name_len))
+   free(vec[i]);
+  else
+   vec[kept++] = vec[i];
+ }
+ for (i = kept; i < *n; i++)
+  vec[i] = NULL;
+ *n = kept;
+}
+
+/**
+ * contain_env_replace - Put @entry in place of the entries of the same name, keeping one.
+ * @vec: the vector; @n: its length (moved down when a second copy of the name is dropped);
+ * @entry: "NAME=VALUE", copied.
  * Return: 1 when an entry of that name was replaced, 0 when there is none, -1 out of memory.
  */
-static int contain_env_replace(char **vec, size_t n, const char *entry)
+static int contain_env_replace(char **vec, size_t *n, const char *entry)
 {
  size_t name_len = strcspn(entry, "="), i;
  char *copy;
 
- for (i = 0; i < n; i++)
-  if (strncmp(vec[i], entry, name_len) == 0 && vec[i][name_len] == '=')
+ for (i = 0; i < *n; i++)
+  if (contain_env_entry_is(vec[i], entry, name_len))
    break;
- if (i == n)
+ if (i == *n)
   return 0;
  copy = strdup(entry);
  if (!copy)
   return -1;
  free(vec[i]);
  vec[i] = copy;
+ contain_env_drop_copies(vec, n, entry, i + 1);
  return 1;
 }
 
@@ -781,7 +816,7 @@ static int contain_env_replace(char **vec, size_t n, const char *entry)
  */
 static int contain_env_set(char **vec, size_t *n, const char *entry)
 {
- int replaced = contain_env_replace(vec, *n, entry);
+ int replaced = contain_env_replace(vec, n, entry);
 
  if (replaced < 0)
   return -1;
@@ -871,7 +906,8 @@ static char **contain_env_build(const WpeContainProfile *p, char *const *from,
    goto fail;
  }
  if (contain_env_add_path(vec, &n, from, p, workspace) != 0 ||
-     contain_env_set(vec, &n, CONTAIN_TERM_VALUE) != 0 ||     contain_env_add_extras(vec, &n, p, workspace, in_sandbox) != 0)
+     contain_env_set(vec, &n, CONTAIN_TERM_VALUE) != 0 ||
+     contain_env_add_extras(vec, &n, p, workspace, in_sandbox) != 0)
   goto fail;
  return vec;
 fail:
@@ -10526,6 +10562,20 @@ static int contain_tables_set_name(const char *name)
 }
 
 /**
+ * wpe_contain_env_in_owned_family - Is @name in a family the sandbox owns whole (GIT_*)?
+ * @name: the variable's name.
+ * Return: 1 when it is, even for a name the sandbox also sets itself; 0 otherwise.
+ *
+ * What the user gets: the refusal of a git variable gives the same way out (set it inside the
+ * command) whether the sandbox sets that very name or only owns its family.  The identity git
+ * reads (author, committer) is in no family: a lane may give it.
+ */
+int wpe_contain_env_in_owned_family(const char *name)
+{
+ return contain_has_prefix_in(contain_owned_env_prefixes, name) && !contain_is_git_identity(name);
+}
+
+/**
  * contain_sandbox_owns_name - Does the sandbox set this variable, or own its family?
  * @name: the variable's name.
  * Return: WPE_CONTAIN_ENV_SANDBOX_SETS for a name the owner builds or one of its fixed tables
@@ -10541,7 +10591,7 @@ static int contain_sandbox_owns_name(const char *name)
 {
  if (contain_in_array(contain_lane_built_names, name) || contain_tables_set_name(name))
   return WPE_CONTAIN_ENV_SANDBOX_SETS;
- if (contain_has_prefix_in(contain_owned_env_prefixes, name) && !contain_is_git_identity(name))
+ if (wpe_contain_env_in_owned_family(name))
   return WPE_CONTAIN_ENV_GIT_FAMILY;
  return 0;
 }
@@ -10804,7 +10854,7 @@ void wpe_contain_lane_report(const WpeContainLane *lane, char *buf, size_t n)
 static int contain_lane_env_set(WpeContainPlan *plan, const char *entry)
 {
  size_t n = contain_env_count(plan->vec);
- int replaced = contain_env_replace(plan->vec, n, entry);
+ int replaced = contain_env_replace(plan->vec, &n, entry);
  char *copy, **grown;
 
  if (replaced != 0)
