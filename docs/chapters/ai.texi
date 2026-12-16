@@ -1854,7 +1854,8 @@ too: when it is a plain absolute path, on no host or on @samp{localhost}
 (@samp{file:///etc/x}, @samp{file://localhost/etc/x}), it is judged as the file it
 names and also as the text it is, and one beyond the workspace is asked about at
 auto.  Any other @samp{file:} URL (another host, a relative path, a @samp{..}
-part, a @samp{%} escape, a backslash, a @samp{?} or @samp{#}), and one under
+part, a @samp{%} escape, a backslash, a @samp{?} or @samp{#}, a control byte, a
+blank at the end), and one under
 @code{file_path}, @code{path} or @code{notebook_path}, is refused with the
 reason.  The editor judges the places a request spells out; a place the tool
 builds itself, by joining two fields, by decoding a text or by reading a URL of

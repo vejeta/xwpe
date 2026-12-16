@@ -281,7 +281,7 @@ absolute path, on no host or on `localhost` (`file:///etc/x`,
 `file://localhost/etc/x`), it is judged as the file it names and also as the text
 it is, and one beyond the workspace is asked about at auto. Any other `file:` URL
 (another host, a relative path, a `..` part, a `%` escape, a backslash, a `?` or
-`#`), and one under `file_path`, `path` or `notebook_path`, is refused with the
+`#`, a control byte, a blank at the end), and one under `file_path`, `path` or `notebook_path`, is refused with the
 reason. The editor judges the places a request spells out; a place the tool builds
 itself, by joining two fields, by decoding a text or by reading a URL of another
 scheme as a file (`vscode://file/...`, `sftp://localhost/...`), cannot be seen
