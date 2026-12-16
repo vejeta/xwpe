@@ -43,14 +43,30 @@
 
 #define PROGROW_DEL 0x7F
 
-/* The bytes that are not text: the lowest printable byte, the escape that
-   starts a terminal sequence, the byte after it that opens a control
-   sequence, and the range of the byte that ends one. */
+/* The bytes that are not text (ECMA-48): the lowest printable byte, the
+   escape that starts a terminal sequence, the byte after it that opens a
+   control sequence, and the range of the byte that ends one. */
 #define PROGROW_FIRST_PRINTABLE 0x20
 #define PROGROW_ESC 0x1B
 #define PROGROW_CSI_OPEN '['
 #define PROGROW_CSI_FINAL_FIRST 0x40
 #define PROGROW_CSI_FINAL_LAST 0x7E
+
+/* After an escape: the bytes that open a string a terminal reads up to its
+   end (a window title, a device control string), the bytes that end it
+   (the bell, or an escape and a backslash), the range of the intermediate
+   bytes of a short sequence like "ESC ( B", and the range of the byte that
+   ends that sequence. */
+#define PROGROW_OSC_OPEN ']'
+#define PROGROW_DCS_OPEN 'P'
+#define PROGROW_SOS_OPEN 'X'
+#define PROGROW_PM_OPEN '^'
+#define PROGROW_APC_OPEN '_'
+#define PROGROW_BEL 0x07
+#define PROGROW_ST_FINAL '\\'
+#define PROGROW_INTER_LAST 0x2F
+#define PROGROW_SEQ_FINAL_FIRST 0x30
+#define PROGROW_SEQ_FINAL_LAST 0x7E
 
 /* A tab shows as the spaces that reach the next multiple of this. */
 #define PROGROW_TAB_STOP 8
@@ -59,6 +75,9 @@
 #define PROGROW_ESC_NONE 0
 #define PROGROW_ESC_SEEN 1
 #define PROGROW_ESC_CSI 2
+#define PROGROW_ESC_SHORT 3        /* "ESC (" : intermediates, then a final */
+#define PROGROW_ESC_STRING 4       /* "ESC ]" : a string up to BEL or ESC \ */
+#define PROGROW_ESC_STRING_ESC 5   /* an escape inside that string */
 
 /* The unfinished line: its text exactly as its row reads, how many bytes it
    has (0 = the program has no unfinished line), whether its row is out of the
@@ -303,6 +322,122 @@ static int progrow_type_byte(BUFFER *b, unsigned char c, int *dirty)
 }
 
 /**
+ * progrow_escape_end_at - End the sequence at a byte that is not part of it.
+ * @c: the byte.
+ * Return: 1 when the byte is itself an escape (a new sequence starts and the
+ * byte shows nothing), 0 when it goes on to the byte step as text.
+ *
+ * What the user gets: a broken sequence costs no text after it.
+ */
+static int progrow_escape_end_at(unsigned char c)
+{
+ g_progrow.escape = PROGROW_ESC_NONE;
+ if (c != PROGROW_ESC)
+  return(0);
+ g_progrow.escape = PROGROW_ESC_SEEN;
+ return(1);
+}
+
+/** progrow_escape_done - The byte closed the sequence: it shows nothing. */
+static int progrow_escape_done(void)
+{
+ g_progrow.escape = PROGROW_ESC_NONE;
+ return(1);
+}
+
+/** progrow_is_string_open - Does @c, after an escape, open a terminal string? */
+static int progrow_is_string_open(unsigned char c)
+{
+ return(c == PROGROW_OSC_OPEN || c == PROGROW_DCS_OPEN || c == PROGROW_SOS_OPEN ||
+        c == PROGROW_PM_OPEN || c == PROGROW_APC_OPEN);
+}
+
+/**
+ * progrow_escape_after_esc - Take the byte right after an escape.
+ * @c: the byte.
+ * Return: 1 when it belongs to the sequence, 0 when it is text.
+ *
+ * What the user gets: "ESC [" starts a colour or cursor sequence, "ESC ]" a
+ * title, "ESC (" a character set switch, and a two-byte sequence ends here;
+ * a line end or a byte above ASCII after a lone escape stays text.
+ */
+static int progrow_escape_after_esc(unsigned char c)
+{
+ if (c < PROGROW_FIRST_PRINTABLE || c > PROGROW_SEQ_FINAL_LAST)
+  return(progrow_escape_end_at(c));
+ if (c == PROGROW_CSI_OPEN)
+  g_progrow.escape = PROGROW_ESC_CSI;
+ else if (progrow_is_string_open(c))
+  g_progrow.escape = PROGROW_ESC_STRING;
+ else if (c <= PROGROW_INTER_LAST)
+  g_progrow.escape = PROGROW_ESC_SHORT;
+ else
+  g_progrow.escape = PROGROW_ESC_NONE;
+ return(1);
+}
+
+/**
+ * progrow_escape_in_csi - Take a byte inside "ESC [ ... final".
+ * @c: the byte.
+ * Return: 1 when it belongs to the sequence, 0 when it is text.
+ */
+static int progrow_escape_in_csi(unsigned char c)
+{
+ if (c < PROGROW_FIRST_PRINTABLE || c > PROGROW_CSI_FINAL_LAST)
+  return(progrow_escape_end_at(c));
+ if (c >= PROGROW_CSI_FINAL_FIRST)
+  return(progrow_escape_done());
+ return(1);
+}
+
+/**
+ * progrow_escape_in_short - Take a byte inside "ESC ( B" and the like.
+ * @c: the byte.
+ * Return: 1 when it belongs to the sequence, 0 when it is text.
+ *
+ * What the user gets: a program that resets its colours the way terminfo
+ * writes it for xterm ("ESC ( B ESC [ m") leaves no stray "B".
+ */
+static int progrow_escape_in_short(unsigned char c)
+{
+ if (c < PROGROW_FIRST_PRINTABLE || c > PROGROW_SEQ_FINAL_LAST)
+  return(progrow_escape_end_at(c));
+ if (c >= PROGROW_SEQ_FINAL_FIRST)
+  return(progrow_escape_done());
+ return(1);
+}
+
+/**
+ * progrow_escape_in_string - Take a byte inside "ESC ] ... BEL" or "ESC \".
+ * @c: the byte.
+ * Return: 1 when it belongs to the string, 0 when it is text.
+ *
+ * What the user gets: a program that sets its window title shows nothing of
+ * it.  A line end still ends the string and is kept, so a string a program
+ * never closed cannot swallow the rest of its output.
+ */
+static int progrow_escape_in_string(unsigned char c)
+{
+ if (g_progrow.escape == PROGROW_ESC_STRING_ESC)
+ {
+  if (c == PROGROW_ST_FINAL)
+   return(progrow_escape_done());
+  g_progrow.escape = PROGROW_ESC_SEEN;
+  return(progrow_escape_after_esc(c));
+ }
+ if (c == PROGROW_BEL)
+  return(progrow_escape_done());
+ if (c == PROGROW_ESC)
+ {
+  g_progrow.escape = PROGROW_ESC_STRING_ESC;
+  return(1);
+ }
+ if (c == '\n')
+  return(progrow_escape_end_at(c));
+ return(1);
+}
+
+/**
  * progrow_skip_escape - Take a byte that belongs to a terminal escape
  * sequence out of the program's text.
  * @c: the byte.
@@ -310,30 +445,32 @@ static int progrow_type_byte(BUFFER *b, unsigned char c, int *dirty)
  * it is text and goes on to the byte step.
  *
  * What the user gets: a program that colours its words shows the words, not
- * "[31m" and "[0m" around them.  A sequence that ends in the next write is
- * still skipped; a line end inside one ends it and is kept.
+ * "[31m" and "[0m" around them, and one that sets its window title or
+ * resets its colours with "ESC ( B" shows neither.  A sequence that ends in
+ * the next write is still skipped.  A byte that cannot belong to the
+ * sequence (a line end, any other control byte, a byte above the ASCII
+ * range) ends it and is text again, so a lone escape never glues two lines
+ * together nor cuts a character in half.
  */
 static int progrow_skip_escape(unsigned char c)
 {
- if (c == PROGROW_ESC)
+ switch (g_progrow.escape)
  {
-  g_progrow.escape = PROGROW_ESC_SEEN;
-  return(1);
+  case PROGROW_ESC_SEEN:
+   return(progrow_escape_after_esc(c));
+  case PROGROW_ESC_CSI:
+   return(progrow_escape_in_csi(c));
+  case PROGROW_ESC_SHORT:
+   return(progrow_escape_in_short(c));
+  case PROGROW_ESC_STRING:
+  case PROGROW_ESC_STRING_ESC:
+   return(progrow_escape_in_string(c));
+  default:
+   break;
  }
- if (g_progrow.escape == PROGROW_ESC_NONE)
+ if (c != PROGROW_ESC)
   return(0);
- if (g_progrow.escape == PROGROW_ESC_SEEN)
- {
-  g_progrow.escape = (c == PROGROW_CSI_OPEN) ? PROGROW_ESC_CSI : PROGROW_ESC_NONE;
-  return(1);
- }
- if (c < PROGROW_FIRST_PRINTABLE)
- {
-  g_progrow.escape = PROGROW_ESC_NONE;
-  return(0);
- }
- if (c >= PROGROW_CSI_FINAL_FIRST && c <= PROGROW_CSI_FINAL_LAST)
-  g_progrow.escape = PROGROW_ESC_NONE;
+ g_progrow.escape = PROGROW_ESC_SEEN;
  return(1);
 }
 
