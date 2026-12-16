@@ -2630,6 +2630,7 @@ EXTRA_DIST = \
   tests/wpe_driver.py \
   tests/typed_keymap.py \
   tests/test_typed_keymap_check.py \
+  tests/host_stub_perm.py \
   tests/host_tools.py \
   tests/procinfo.py \
   tests/procinfo-record.sh \
@@ -2976,6 +2977,8 @@ EXTRA_DIST = \
   tests/test_ai_fix_build.py \
   tests/test_ai_fix_build_quoting.py \
   tests/test_ai_glob.py \
+  tests/test_ai_host_ask_box.py \
+  tests/test_ai_host_ask_next.py \
   tests/test_ai_host_ask_write.py \
   tests/test_ai_host_dial_and_interrupt.py \
   tests/test_ai_host_nudge.py \
@@ -3215,6 +3218,7 @@ EXTRA_DIST = \
   tests/test_write_owner.py \
   tests/test_xdg.py \
   tests/wayland/test_ai_agent_write.py \
+  tests/wayland/test_ai_host_ask_write.py \
   tests/wayland/test_ai_approval_in_view.py \
   tests/wayland/test_ai_capture_keys.py \
   tests/wayland/test_ai_capture_wait.py \
@@ -3319,6 +3323,7 @@ EXTRA_DIST = \
   tests/x11/fake_shim.c \
   tests/x11/fontconfig-empty.conf \
   tests/x11/test_ai_agent_write.py \
+  tests/x11/test_ai_host_ask_write.py \
   tests/x11/test_ai_approval_in_view.py \
   tests/x11/test_ai_capture_keys.py \
   tests/x11/test_ai_capture_wait.py \

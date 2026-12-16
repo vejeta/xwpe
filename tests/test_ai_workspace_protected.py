@@ -475,7 +475,7 @@ def test_a_hosted_write_to_a_git_hook_asks_under_auto(tmp_path):
         "no write box for a hosted Write to a git hook under auto:\n" + screen
     assert PROTECTED_WORD in screens[0], screens[0]
     assert '"behavior":"deny"' in resp.replace(" ", ""), resp
-    assert "host write protected Write %s -> deny" % path in trace, trace
+    assert "host write confirm Write %s mark=protected -> deny" % path in trace, trace
 
 
 OWN_PLACE_WORD = ("writes into the editor's own folders (its sessions, checkpoints, "
@@ -558,4 +558,4 @@ def test_a_hosted_write_to_the_editors_store_of_approved_commands_asks_under_aut
     assert OWN_PLACE_WORD in screens[0], screens[0]
     assert PROTECTED_WORD not in screens[0], screens[0]
     assert '"behavior":"deny"' in resp.replace(" ", ""), resp
-    assert "host write own place Write %s -> deny" % store in trace, trace
+    assert "host write confirm Write %s mark=own-place -> deny" % store in trace, trace

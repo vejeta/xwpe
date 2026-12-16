@@ -39,6 +39,9 @@ typedef struct wpe_host wpe_host;
 enum wpe_host_act_kind { WPE_HOST_ACT_NONE, WPE_HOST_ACT_WRITE, WPE_HOST_ACT_EDIT,
                          WPE_HOST_ACT_CELL, WPE_HOST_ACT_OTHER, WPE_HOST_ACT_UNREADABLE };
 
+/* The most path keys one request carries (file_path, path, notebook_path). */
+#define WPE_HOST_ACT_PATHS_MAX 3
+
 /* One replacement of an Edit (MultiEdit has several). */
 typedef struct { const char *old_text, *new_text; int all; } wpe_host_edit;
 
@@ -46,6 +49,7 @@ typedef struct { const char *old_text, *new_text; int all; } wpe_host_edit;
 typedef struct {
  enum wpe_host_act_kind kind;
  const char *path;                 /* file_path, path or notebook_path, NULL when none */
+ const char *paths[WPE_HOST_ACT_PATHS_MAX]; int npaths;   /* NONE: every one of those keys the request carries */
  const wpe_host_edit *edits; int nedits;       /* EDIT: Edit has one, MultiEdit several */
  const char *content;              /* WRITE: the text; CELL: new_source */
  const char *cell_id, *cell_type, *cell_mode;  /* CELL; NULL when not sent */

@@ -7342,17 +7342,41 @@ static int ws_present_count_applicable(const WsHookRun *r, const WsPresent *P)
  return n;
 }
 
+/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL the second file's box
+   of the file by file question cannot be drawn. */
+#define WS_TEST_EACH_NOT_SHOWN "ai-hook-each-not-shown"
+/* What Messages says when a box of the file by file question could not be put up. */
+#define WS_EACH_NOT_SHOWN "[AI] a box could not be put up: the files not yet answered are not applied"
+/* The place of the file by file question the test hook cuts: the box after the first. */
+#define WS_TEST_EACH_CUT_AT 1
+
+/**
+ * ws_each_box_ask - Put up the box of one file of the file by file question and read the key.
+ * @f: the window; @P: the rows; @ask: the box; @asked: how many files were asked before this one.
+ * Return: the key, or WPE_AI_BOX_NOT_SHOWN when the box could not be drawn (under the test hook the
+ * box after the first never is).
+ */
+static int ws_each_box_ask(FENSTER *f, WsPresent *P, const WpeBoxAsk *ask, int asked)
+{
+ const char *hook = getenv(WS_TEST_FAIL_ENV);
+
+ if (asked == WS_TEST_EACH_CUT_AT && hook && strstr(hook, WS_TEST_EACH_NOT_SHOWN)) return WPE_AI_BOX_NOT_SHOWN;
+ return wpe_ai_box_ask(f, P->rows, WS_EACH_TITLE, ask);
+}
+
 /**
  * ws_hook_ask_each - Ask about each file the editor can apply, one box each.
  * @f: the window; @r: the run; @P: the rows; @chosen: receives 1 for each file answered yes.
  *
  * What the user gets: for each file, its own diff at the top of the box and a y that works only once
  * that file was on the screen; n skips it; Esc stops asking and the files not yet answered are no.
+ * A box that could not be put up stops the questions the same way and Messages says so, so a file is
+ * never taken as refused by a key the user did not press.
  * Each file is a new question, so keys typed ahead answer none of them.
  */
 static void ws_hook_ask_each(FENSTER *f, const WsHookRun *r, WsPresent *P, int *chosen)
 {
- int i;
+ int i, asked = 0;
 
  for (i = 0; i < r->nch; i++) {
   WpeBoxAsk ask = { "review-hook-each", WS_EACH_HINT, WS_EACH_FREE, "YN", "N", 0, 0, 0, 1 };
@@ -7360,7 +7384,12 @@ static void ws_hook_ask_each(FENSTER *f, const WsHookRun *r, WsPresent *P, int *
 
   if (!ws_present_askable(r, P, i)) continue;
   ask.section = P->section[i];
-  key = wpe_ai_box_ask(f, P->rows, WS_EACH_TITLE, &ask);
+  key = ws_each_box_ask(f, P, &ask, asked++);
+  if (key == WPE_AI_BOX_NOT_SHOWN) {
+   wpe_ai_trace("changeset hook each box not shown");
+   e_d_p_message(WS_EACH_NOT_SHOWN, f, 0);
+   return;
+  }
   if (key == WPE_ESC) return;
   chosen[i] = key == 'Y';
  }

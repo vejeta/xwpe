@@ -174,3 +174,75 @@ def test_a_request_that_fits_its_table_is_passed_on_as_it_came(tmp_path, tool, t
     assert answer["behavior"] == "allow", (answer, screen)
     assert answer["updatedInput"] == tool_input, answer
     assert "host act refused" not in trace, trace
+
+
+LARGEST_ASKED_BYTES = 610      # the most the 80x30 pane asks about when nothing is written under the question
+NARROW_COLS = 60
+ASKED_NAME_ROOM = 40           # the tool's name and the words round the command in the hosted question
+
+
+# @scenario SC-ai-agent-51
+def test_d1_a_question_refused_as_too_long_is_not_the_users_no(tmp_path):
+    """D1: the pane was made narrower while the question waited, so the question was refused unanswered.
+    The engine reads the refusal's sentence, not "Denied by the user", which would say the user refused."""
+    head, end = "printf A > seen;", " printf ZQXTAIL > tail"
+    filler = LARGEST_ASKED_BYTES - ASKED_NAME_ROOM - len(head) - len(end)
+    command = head + " true;" * (filler // 6) + " " * (filler % 6) + end
+    mock = tmp_path / "mock_perm.py"
+    mock.write_text(MOCK_PERM % {"tool": "Bash", "input": repr({"command": command})})
+    trace = tmp_path / "h.trace"
+    with WpeSession(str(tmp_path), TEXT, filename="t.c",
+                    env_extra=_perm_env(tmp_path, mock, trace, policy="ask")) as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("use the tool"); s.key("\r", delay=0.8)
+        assert wait_screen(s, "y = allow", tmo=8), "the question was never asked"
+        s.resize(NARROW_COLS, 30)
+        s.key("y", delay=0.8)
+        assert wait_screen(s, "PATH", tmo=8), "the engine never read the editor's answer"
+    answer = json.loads((tmp_path / "perm_resp.txt").read_text())["response"]["response"]
+    assert answer["behavior"] == "deny", answer
+    assert "more than the question can show" in answer["message"], answer
+    assert "Denied by the user" not in answer["message"], answer
+    assert not (tmp_path / "seen").exists(), "the command ran"
+
+
+TWICE = "x x\n"
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("policy", ["ask", "edits", "auto"])
+def test_w6_an_edit_whose_text_is_not_in_the_file_is_refused_at_every_dial(tmp_path, policy):
+    """W6: the box would show a change the file cannot take, so nothing is asked and nothing is allowed."""
+    trace, screen, answer = _ask(
+        tmp_path, "Edit", {"file_path": "t.c", "old_string": "ABSENTTEXT", "new_string": "y"}, policy)
+    _refused(answer, screen, trace, "the text to replace is not in t.c; nothing was written")
+    assert "box diff-box open" not in trace, trace
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("policy", ["ask", "edits", "auto"])
+def test_w6_an_edit_of_a_text_found_twice_without_replace_all_is_refused(tmp_path, policy):
+    (tmp_path / "two.txt").write_text(TWICE)
+    trace, screen, answer = _ask(
+        tmp_path, "Edit", {"file_path": "two.txt", "old_string": "x", "new_string": "y"}, policy)
+    _refused(answer, screen, trace,
+             "the text to replace is in two.txt 2 times and the request does not say all; nothing was written")
+
+
+# @scenario SC-ai-agent-51
+def test_w6_an_edit_of_a_file_holding_a_nul_is_refused(tmp_path):
+    """The file's text would be cut at the NUL in the box while the engine replaces after it too."""
+    (tmp_path / "bin.dat").write_bytes(b"a\x00a\n")
+    trace, screen, answer = _ask(
+        tmp_path, "Edit", {"file_path": "bin.dat", "old_string": "a", "new_string": "b", "replace_all": True},
+        "ask")
+    _refused(answer, screen, trace, "bin.dat holds a NUL byte, so the change cannot be shown whole; nothing was written")
+
+
+# @scenario SC-ai-agent-51
+def test_w6_a_write_over_a_file_the_editor_cannot_read_is_refused_not_shown_as_new(tmp_path):
+    """A folder (or a pipe) under the name is not a new file: the box must not show an empty old text."""
+    (tmp_path / "sub").mkdir()
+    trace, screen, answer = _ask(tmp_path, "Write", {"file_path": "sub", "content": "x\n"}, "ask")
+    _refused(answer, screen, trace, "sub could not be read to show the change; nothing was written")

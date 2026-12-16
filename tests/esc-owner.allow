@@ -78,7 +78,6 @@ K4|loop|ai_web_notice|we_ai_ui.c|AI_WEB_NOTICE_KEYS|1|the web notice box: Esc is
 K4|claim|the assistant's turn|we_ai_ui.c|e_ai_host|4|the hosted engine's own lines, one of which names the running task
 K4|loop|e_ai_pick|we_ai_ui.c|AI_PICK_HINT|1|the assistant's list box: Esc closes it
 K4|loop|e_ai_prompt1|we_ai_ui.c|e_ai_prompt1|1|the assistant's prompt box title
-K4|loop|host_ask_marked_write|we_ai_ui.c|host_ask_marked_write|2|the hosted engine's write box: Esc is deny
 K4|claim|the assistant's turn|we_ai_ui.c|host_turn_end_notice|2|what the pane says when a turn ended or was interrupted
 K4|claim|the assistant's task|we_ai_ui.c|wpe_ai_report_window_locked|1|the line a locked window says when it refuses a key
 K4|word|ws_say_kept_unseen|we_ai_ws.c|ws_say_kept_unseen|1|a report of what Esc did, not a promise
