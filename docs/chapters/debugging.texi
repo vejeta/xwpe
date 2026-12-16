@@ -776,7 +776,11 @@ Messages across a stop, a step and a continue, and the cursor waits at
 its end.  A line from the debugger or the language server that arrives
 meanwhile is written above that row, and the program's exit line comes
 below it.  The program's empty lines stay, and a line longer than a row
-goes on in the rows below instead of losing its end.
+goes on in the rows below instead of losing its end.  A tab is shown as
+the spaces up to the next multiple of eight, and the colour and cursor
+sequences a program prints show nothing in Messages (the User Screen,
+@kbd{Alt-F5}, still replays them).  A program started with @kbd{Ctrl-F9}
+shows its text in Messages the same way.
 
 If you close Messages while the program runs, its output is still read.
 Under gdb, jdb, a68g, sdb, dbx, xdb and the debug adapters what it

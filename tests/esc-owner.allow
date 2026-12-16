@@ -128,6 +128,7 @@ K5|result|we_block.c|e_replace_each|1|reads the message box's result, not a key
 K5|claim|we_cancel.c|e_cancel_is_next|1|the owner asks which claim Esc ends first
 K5|claim|we_cancel.c|e_cancel_key_bit|2|the owner's own reading of the two keys it takes
 K5|word|we_debsess.c|e_ds_strip_style|1|skips the escape byte that starts a style sequence in a transcript, not a key
+K5|word|we_progrow.c|progrow_skip_escape|1|skips the escape byte that starts a terminal sequence in a program's text, not a key
 K5|result|we_debug.c|e_d_add_watch|1|a dialog's Cancel button code and its result
 K5|result|we_debug.c|e_deb_options|2|a dialog's Cancel button code and its result
 K5|result|we_debug.c|e_d_show_source|1|returns the cancelled result code

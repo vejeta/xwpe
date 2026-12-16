@@ -8,4 +8,3 @@
 # may only fall: each pass that moves a writer onto the owner lowers it, and
 # a name that is back above its ceiling fails the check.  A ceiling above
 # what the sources hold fails too, so no slack is left behind.
-e_run_pty_apply_byte|2|the Run path's byte step, until it moves onto the owner

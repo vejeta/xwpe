@@ -3160,6 +3160,7 @@ EXTRA_DIST = \
   tests/test_position_writers.py \
   tests/test_procinfo.py \
   tests/test_program_name.py \
+  tests/test_progrow_run.py \
   tests/test_project_compile.py \
   tests/test_question_typeahead.py \
   tests/test_readonly_marker.py \

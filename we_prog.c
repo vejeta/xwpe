@@ -18,6 +18,7 @@
 #include "we_startplan.h"
 #include "we_testdump.h"
 #include "we_waitline.h"
+#include "we_progrow.h"
 #include "we_pmsg.h"
 #include "we_layout.h"
 
@@ -1002,40 +1003,6 @@ static void e_view_append_wrapped(BUFFER *b, const char *text)
  e_view_say_refused(b, r);
 }
 
-/* Fold one raw output byte from the running program into the Messages buffer:
-   newline opens a new line, CR is ignored, backspace/DEL deletes one (possibly
-   multi-byte UTF-8) character off the current line, and any other printable
-   byte is appended.  It is called only inside e_run_drain_pty's bracket, so
-   the last row is the program's own and never a waiting line. */
-static void e_run_pty_apply_byte(BUFFER *b, unsigned char c)
-{
- int line = b->mxlines - 1;
- int len;
-
- if (c == '\n')
-  e_view_add_row(b);
- else if (c == '\r')
-  ;
- else if (c == '\b' || c == 127)
- {
-  len = wpe_row_len(b, line);
-  if (len > 0)
-  {
-   len = e_utf8_char_before(wpe_row_bytes(b, line, NULL), len, len);
-   b->bf[line].s[len] = '\0';
-   b->bf[line].len = len;
-  }
- }
- else if (c >= 32)
- {
-  len = wpe_row_len(b, line);
-  b->bf[line].s = REALLOC(b->bf[line].s, len + 2);
-  b->bf[line].s[len] = c;
-  b->bf[line].s[len + 1] = '\0';
-  b->bf[line].len = len + 1;
- }
-}
-
 /**
  * e_run_drain_pty - Take what the running program has written and show it.
  * @pty_fd: the program's terminal, which is non-blocking: the read stops
@@ -1043,25 +1010,21 @@ static void e_run_pty_apply_byte(BUFFER *b, unsigned char c)
  *
  * What the user sees while a program runs next to a build or a starting
  * debugger: the program's text, half lines included, in rows of its own, and
- * the waiting lines below it, untouched.  They are taken out for the bytes of
- * one drain and put back after.
+ * the waiting lines below it, untouched.  The text goes through the owner of
+ * the program's unfinished line, the same one a debugger's program uses.
  */
 static void e_run_drain_pty(int pty_fd, BUFFER *b, FENSTER *mf)
 {
  char buf[512];
  int n, last;
 
- wpe_wait_lift(b);
  while ((n = read(pty_fd, buf, sizeof(buf))) > 0)
  {
-  int k;
   /* Capture the raw byte stream verbatim for the Alt-F5 User Screen, in
-     addition to the line-parsed copy that goes to the Messages window. */
+     addition to the rows that go to the Messages window. */
   e_d_prog_output_add(buf, n);
-  for (k = 0; k < n; k++)
-   e_run_pty_apply_byte(b, (unsigned char)buf[k]);
+  wpe_progrow_write(b, buf, n);
  }
- wpe_wait_lay(b);
  last = b->mxlines - 1 - wpe_wait_foot_rows(b);   /* the program's own last row */
  e_buffer_cursor_set(b, last, wpe_row_len(b, last));
  e_messages_scroll_to_bottom(mf);
@@ -1364,6 +1327,7 @@ static int e_run_with_pty(WpeStartPlan *plan, BUFFER *b, FENSTER *mf)
 
  /* Start a fresh capture so the Alt-F5 User Screen shows only this run. */
  e_d_prog_output_reset();
+ wpe_progrow_end();               /* the last program's half line is over */
  pty_master = e_run_start(plan);
  if (pty_master < 0)
   return -1;
@@ -1384,6 +1348,7 @@ static int e_run_with_pty(WpeStartPlan *plan, BUFFER *b, FENSTER *mf)
 
  e_run_catch_sigint(&old_int);
  ret = e_run_loop(pty_master, b, mf, &run);
+ wpe_progrow_end();               /* the program can print no more */
  e_run_release_sigint(&old_int);
  wpe_fd_close(pty_master);
  if (!WpeIsXwin())
