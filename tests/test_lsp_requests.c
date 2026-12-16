@@ -1199,6 +1199,50 @@ static void test_a_server_that_did_not_ask_for_saves_is_sent_none(void)
  e_lsp_close(s);
 }
 
+/**
+ * long_missing_path - A path longer than any the editor can name, of a file
+ * that does not exist (so it cannot be resolved to a shorter real path).
+ */
+static void long_missing_path(char *out, size_t n)
+{
+ size_t i;
+
+ out[0] = '/';
+ for (i = 1; i + 1 < n; i++)
+  out[i] = 'a';
+ out[n - 1] = '\0';
+}
+
+/*
+ * A file whose path does not fit is never named to the server: cut short,
+ * its URI would name another file, and the server would keep edits for it.
+ * The open and the edit both refuse it, and the ask answered afterwards
+ * proves the stand-in read everything the editor sent before.
+ */
+static void test_a_path_too_long_to_name_is_not_sent_cut_short(void)
+{
+ e_lsp_session *s = open_with_both_refreshes(FAKE_LENS_EMPTY);
+ e_lsp_code_lens cl[4];
+ static char longpath[WPE_PATH_SIZE + 64];
+ char log[4096];
+
+ check(s != NULL, "the session starts with both refreshes read");
+ if (!s)
+  return;
+ long_missing_path(longpath, sizeof longpath);
+ check(e_lsp_did_open(s, longpath, "x") == -1, "the open of a long path is refused");
+ check(e_lsp_did_change(s, longpath, "y") == -1, "the edit of a long path is refused");
+ (void)e_lsp_code_lenses(s, ASKED_FILE, cl, 4);
+ fake_log(log, sizeof log);
+ check(strstr(log, "REQ textDocument/codeLens") != NULL,
+       "the stand-in read the ask that followed the refused calls");
+ check(strstr(log, "NOTE textDocument/didOpen") == NULL,
+       "no didOpen with a cut path reached the server");
+ check(strstr(log, "NOTE textDocument/didChange") == NULL,
+       "no didChange with a cut path reached the server");
+ e_lsp_close(s);
+}
+
 /** holder_pid - The PID the holder noted in @log, or 0. */
 static pid_t holder_pid(const char *log)
 {
@@ -1293,6 +1337,7 @@ int main(int argc, char **argv)
  RUN(test_a_server_that_stays_empty_fails_at_the_bound);
  RUN(test_a_save_brings_the_lens_of_a_server_that_asked_for_it);
  RUN(test_a_server_that_did_not_ask_for_saves_is_sent_none);
+ RUN(test_a_path_too_long_to_name_is_not_sent_cut_short);
  RUN(test_a_closed_output_held_open_is_let_go);
  RUN(test_close_asks_on_the_pipe_and_returns_at_once);
  test_watchdog_disarm();

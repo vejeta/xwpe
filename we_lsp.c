@@ -1584,18 +1584,40 @@ static struct json_object *lsp_text_pos(e_lsp_session *s, const char *path,
  return args;
 }
 
+/** The room for a document's file:// URI: a whole path and its scheme. */
+#define LSP_URI_SIZE (WPE_PATH_SIZE + 8)
+
+/**
+ * lsp_document_uri - Name a file the way every notification names it to the
+ * server: file:// and its real path, or the path as given when it cannot be
+ * resolved (a file not yet on disk).
+ * @path: the file; @uri: LSP_URI_SIZE bytes for the result.
+ * Return: 0, or -1 when the path or the URI does not fit, so a long path is
+ * never sent cut short and taken by the server for another file.
+ *
+ * The open, the edits, the focus and the save of one file must carry the
+ * same URI, or a server such as Metals keeps them as different documents.
+ */
+static int lsp_document_uri(const char *path, char *uri)
+{
+ char abspath[WPE_PATH_SIZE];
+
+ if (!realpath(path, abspath) && WPE_FMT_WHOLE(abspath, "%s", path) != 0)
+  return -1;
+ return wpe_fmt_whole(uri, LSP_URI_SIZE, "file://%s", abspath) == 0 ? 0 : -1;
+}
+
 int e_lsp_did_open(e_lsp_session *s, const char *path, const char *text)
 {
- struct json_object *args = json_object_new_object();
- struct json_object *doc = json_object_new_object();
- char abspath[WPE_PATH_SIZE];
- char uri[WPE_PATH_SIZE + 8];
+ struct json_object *args, *doc;
+ char uri[LSP_URI_SIZE];
 
  if (!s)
   return -1;
- if (!realpath(path, abspath))
-  snprintf(abspath, sizeof(abspath), "%s", path);
- snprintf(uri, sizeof(uri), "file://%s", abspath);
+ if (lsp_document_uri(path, uri) != 0)
+  return -1;
+ args = json_object_new_object();
+ doc = json_object_new_object();
  json_object_object_add(doc, "uri", json_object_new_string(uri));
  json_object_object_add(doc, "languageId",
                         json_object_new_string(s->lang_id[0] ? s->lang_id : "scala"));
@@ -1609,8 +1631,7 @@ int e_lsp_did_open(e_lsp_session *s, const char *path, const char *text)
 
 int e_lsp_did_focus(e_lsp_session *s, const char *path)
 {
- char abspath[WPE_PATH_SIZE];
- char uri[WPE_PATH_SIZE + 8];
+ char uri[LSP_URI_SIZE];
 
  if (!s)
   return -1;
@@ -1618,10 +1639,9 @@ int e_lsp_did_focus(e_lsp_session *s, const char *path)
     it (clangd and other servers would log it as unknown).  Skip for non-Scala. */
  if (strcmp(s->lang_id, "scala") != 0)
   return 0;
- /* same URI form as didOpen so Metals ties the focus to the open document */
- if (!realpath(path, abspath))
-  snprintf(abspath, sizeof(abspath), "%s", path);
- snprintf(uri, sizeof(uri), "file://%s", abspath);
+ /* same URI as didOpen so Metals ties the focus to the open document */
+ if (lsp_document_uri(path, uri) != 0)
+  return -1;
  lsp_notify(s, "metals/didFocusTextDocument", json_object_new_string(uri));
  return 0;
 }
@@ -1629,14 +1649,12 @@ int e_lsp_did_focus(e_lsp_session *s, const char *path)
 int e_lsp_did_change(e_lsp_session *s, const char *path, const char *text)
 {
  struct json_object *args, *doc, *changes, *change;
- char abspath[WPE_PATH_SIZE];
- char uri[WPE_PATH_SIZE + 8];
+ char uri[LSP_URI_SIZE];
 
  if (!s)
   return -1;
- if (!realpath(path, abspath))
-  snprintf(abspath, sizeof(abspath), "%s", path);
- snprintf(uri, sizeof(uri), "file://%s", abspath);
+ if (lsp_document_uri(path, uri) != 0)
+  return -1;
  args = json_object_new_object();
  doc = json_object_new_object();
  json_object_object_add(doc, "uri", json_object_new_string(uri));
@@ -1677,17 +1695,14 @@ static void lsp_trace_save(const char *uri, int with_text)
 int e_lsp_did_save(e_lsp_session *s, const char *path, const char *text)
 {
  struct json_object *args, *doc;
- char abspath[WPE_PATH_SIZE];
- char uri[WPE_PATH_SIZE + 8];
+ char uri[LSP_URI_SIZE];
 
  if (!s)
   return -1;
  if (!s->save_wanted)
   return 0;
- if (!realpath(path, abspath) && WPE_FMT_WHOLE(abspath, "%s", path) != 0)
+ if (lsp_document_uri(path, uri) != 0)
   return -1;                        /* a path that does not fit is not told */
- if (WPE_FMT_WHOLE(uri, "file://%s", abspath) != 0)
-  return -1;
  args = json_object_new_object();
  doc = json_object_new_object();
  json_object_object_add(doc, "uri", json_object_new_string(uri));
