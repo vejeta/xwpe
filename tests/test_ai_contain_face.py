@@ -99,6 +99,33 @@ def test_a_line_that_cannot_be_read_stops_before_anything_runs(face, workspace):
     assert helped.returncode == 0 and helped.stdout.startswith("usage: xwpe-contain")
 
 
+# @scenario SC-ai-contain-face-env
+def test_a_variable_the_sandbox_sets_for_git_cannot_be_given_and_a_plain_one_can(face, workspace):
+    ran = workspace / "ran"
+    base = ["--workspace", str(workspace)]
+    for name in ("GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_EXEC_PATH"):
+        refused = face(base + ["--env", name + "=0", "--", "/usr/bin/touch", str(ran)])
+        assert refused.returncode == EXIT_USAGE, (name, refused.stderr)
+        assert "--env " + name in refused.stderr and "cannot be given" in refused.stderr, refused.stderr
+    assert not ran.exists(), "a command ran although its line could not be read"
+    plain = face(base + ["--env", "GITHUB_REF=x", "--", "/bin/sh", "-c", 'echo "[$GITHUB_REF]"'])
+    assert plain.stdout == "[x]\n", plain.stderr
+    author = face(base + ["--env", "GIT_AUTHOR_NAME=someone", "--", "/bin/sh", "-c", 'echo "[$GIT_AUTHOR_NAME]"'])
+    assert author.stdout == "[someone]\n", author.stderr
+
+
+# @scenario SC-ai-contain-face-env
+def test_a_name_the_user_keeps_and_the_sandbox_sets_reaches_the_command_once(face, workspace):
+    base = ["--workspace", str(workspace)]
+    env = {"XWPE_AI_CONTAIN_ENV": "GOCACHE", "GOCACHE": "/host/x"}
+    held = face(base + ["--report", "--", "/usr/bin/env"], env=env)
+    assert held.returncode == 0, held.stderr
+    if "fs=namespaces" not in held.stdout + held.stderr:
+        pytest.skip("the command is not held in namespaces here, so the sandbox sets no cache folder")
+    lines = [line for line in held.stdout.splitlines() if line.startswith("GOCACHE=")]
+    assert lines == ["GOCACHE=/tmp/go-build"], lines
+
+
 # @scenario SC-ai-contain-face-exit
 def test_the_exit_number_is_the_commands_and_the_faces_own_are_apart(face, workspace, tmp_path):
     base = ["--workspace", str(workspace)]

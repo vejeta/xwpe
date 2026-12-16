@@ -420,6 +420,60 @@ static void test_only_a_commit_signed_with_ssh_keeps_the_agent_socket(void)
 	wpe_contain_env_free(c);
 }
 
+/* Every profile the owner exports; tests/check-contain-env-names.sh fails when one is missing here. */
+static const WpeContainProfile *const every_profile[] = {
+	&wpe_contain_tool, &wpe_contain_tool_web, &wpe_contain_tool_git, &wpe_contain_tool_web_git,
+	&wpe_contain_hook, &wpe_contain_git, &wpe_contain_git_commit, &wpe_contain_git_hooks,
+	&wpe_contain_git_commit_ssh, &wpe_contain_git_commit_gpg, &wpe_contain_git_facts,
+	&wpe_contain_git_facts_user, &wpe_contain_probe, &wpe_contain_cli_text,
+	&wpe_contain_host_claude, &wpe_contain_cli_text_web, &wpe_contain_host_claude_web,
+	&wpe_contain_host_command, &wpe_contain_local_model, NULL
+};
+
+/* @scenario SC-ai-contain-env-owner */
+static void test_every_name_the_owner_writes_is_one_a_lane_may_not_give(void)
+{
+	static char *const nothing[] = { NULL };
+	char what[160], name[128];
+	size_t i, j;
+
+	clear_settings();
+	for (i = 0; every_profile[i]; i++) {
+		char **v = wpe_contain_env_make(every_profile[i], nothing, "/nonexistent-ws");
+
+		chk_true("a vector is made from an empty environment", v != NULL);
+		for (j = 0; v && v[j]; j++) {
+			size_t len = strcspn(v[j], "=");
+
+			snprintf(name, sizeof name, "%.*s", (int) len, v[j]);
+			snprintf(what, sizeof what, "%s: a lane may give %s, which the owner writes",
+			         every_profile[i]->name, name);
+			chk_true(what, wpe_contain_env_name_refused(name) != 0);
+		}
+		wpe_contain_env_free(v);
+	}
+}
+
+/* @scenario SC-ai-contain-env-owner */
+static void test_the_passthrough_keeps_the_names_git_facts_and_a_host_command_depend_on(void)
+{
+	static char *const facts_from[] = { "GIT_CONFIG_GLOBAL=/x/gitconfig", NULL };
+	static char *const host_from[] = { "GIT_SSH_COMMAND=ssh -i /x", NULL };
+	char **f, **h;
+
+	clear_settings();
+	f = wpe_contain_env_make(&wpe_contain_git_facts_user, facts_from, "/nonexistent-ws");
+	chk_true("the user's git is asked with the user's own global config",
+	         has(f, "GIT_CONFIG_GLOBAL") && !strcmp(has(f, "GIT_CONFIG_GLOBAL"), "/x/gitconfig"));
+	wpe_contain_env_free(f);
+	wpe_contain_host_names_set("GIT_SSH_COMMAND");
+	h = wpe_contain_env_make(&wpe_contain_host_command, host_from, "/nonexistent-ws");
+	chk_true("a host command keeps the git variable the user's own list names",
+	         has(h, "GIT_SSH_COMMAND") && !strcmp(has(h, "GIT_SSH_COMMAND"), "ssh -i /x"));
+	wpe_contain_env_free(h);
+	clear_settings();
+}
+
 /* @scenario SC-ai-contain-d185-h-no-network */
 static void test_the_hooks_profiles_have_no_network_whatever_the_web_switch_says(void)
 {
@@ -7485,6 +7539,8 @@ int main(int argc, char **argv)
 	test_an_engine_keeps_its_own_login_and_no_other();
 	test_the_users_lists_add_names_but_never_a_key_or_a_preload();
 	test_only_a_commit_signed_with_ssh_keeps_the_agent_socket();
+	test_every_name_the_owner_writes_is_one_a_lane_may_not_give();
+	test_the_passthrough_keeps_the_names_git_facts_and_a_host_command_depend_on();
 	test_the_hooks_profiles_have_no_network_whatever_the_web_switch_says();
 	test_the_test_seam_keeps_a_prefix_but_never_one_that_would_pass_a_key();
 	test_a_prefix_that_does_not_fit_the_report_is_left_out_whole();
