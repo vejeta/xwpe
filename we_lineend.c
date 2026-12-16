@@ -706,6 +706,21 @@ static void eol_row_out(EolSink *k, BUFFER *b, int y, int from, int limit, int e
 }
 
 /**
+ * eol_row_start - The column a range's row is written from.
+ * @j: the row; @ya, @xa: where the range starts.
+ *
+ * What the user gets: a marked block is written from its first marked
+ * column on its first row and from the row's start on every later row, so
+ * Block > Write of "world" inside "hello world" writes "world".
+ */
+static int eol_row_start(int j, int ya, int xa)
+{
+ if (j == ya)
+  return(xa);
+ return(0);
+}
+
+/**
  * eol_walk - Hand the rows of a range of the buffer to a sink, in a style.
  * @k: the sink; @b: the buffer; @ya, @xa, @ye, @xe: the range: the rows
  * from @ya (from column @xa on) up to row @ye, which is written up to column
@@ -721,9 +736,9 @@ static void eol_walk(EolSink *k, BUFFER *b, int ya, int xa, int ye, int xe, int 
  int omit = (keep_final && b->final_break == E_FINAL_BREAK_NONE);
 
  for (j = ya; j < ye && j < b->mxlines; j++)
-  eol_row_out(k, b, j, (j == ya) ? xa : 0, INT_MAX, eol, omit && j == last);
+  eol_row_out(k, b, j, eol_row_start(j, ya, xa), INT_MAX, eol, omit && j == last);
  if (j < b->mxlines)
-  eol_row_out(k, b, j, (j == ya) ? xa : 0, xe, eol, omit && j == last);
+  eol_row_out(k, b, j, eol_row_start(j, ya, xa), xe, eol, omit && j == last);
 }
 
 /**
