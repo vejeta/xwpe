@@ -223,8 +223,7 @@ def test_the_start_count_stops_at_the_runs_command_when_the_rounds_git_is_alread
     """A reader that is late sees the approval, the run's command and the round's first git together: the
     count through the run's command is 11 (ten checkpoint starts and the command), not 12."""
     lines = ["%s%d n=%d" % (PID, 1000 + n, n) for n in range(1, 11)]
-    lines += [APPROVED + " printf x", PID + "1035 n=11", "agent turn 2", "agent tool start n=12 family=round-wait",
-              PID + "1220 n=12"]
+    lines += [APPROVED + " printf x", PID + "1035 n=11", "agent turn 2", PID + "1220 n=12"]
     assert starts_through_run("\n".join(lines)) == 11
     assert starts_through_run("\n".join(lines[:10] + [APPROVED + " printf x"])) is None
 
