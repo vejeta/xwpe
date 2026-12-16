@@ -176,6 +176,37 @@ def test_a_request_that_fits_its_table_is_passed_on_as_it_came(tmp_path, tool, t
     assert "host act refused" not in trace, trace
 
 
+LARGEST_ASKED_BYTES = 610      # the most the 80x30 pane asks about when nothing is written under the question
+NARROW_COLS = 60
+ASKED_NAME_ROOM = 40           # the tool's name and the words round the command in the hosted question
+
+
+# @scenario SC-ai-agent-51
+def test_d1_a_question_refused_as_too_long_is_not_the_users_no(tmp_path):
+    """D1: the pane was made narrower while the question waited, so the question was refused unanswered.
+    The engine reads the refusal's sentence, not "Denied by the user", which would say the user refused."""
+    head, end = "printf A > seen;", " printf ZQXTAIL > tail"
+    filler = LARGEST_ASKED_BYTES - ASKED_NAME_ROOM - len(head) - len(end)
+    command = head + " true;" * (filler // 6) + " " * (filler % 6) + end
+    mock = tmp_path / "mock_perm.py"
+    mock.write_text(MOCK_PERM % {"tool": "Bash", "input": repr({"command": command})})
+    trace = tmp_path / "h.trace"
+    with WpeSession(str(tmp_path), TEXT, filename="t.c",
+                    env_extra=_perm_env(tmp_path, mock, trace, policy="ask")) as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("use the tool"); s.key("\r", delay=0.8)
+        assert wait_screen(s, "y = allow", tmo=8), "the question was never asked"
+        s.resize(NARROW_COLS, 30)
+        s.key("y", delay=0.8)
+        assert wait_screen(s, "PATH", tmo=8), "the engine never read the editor's answer"
+    answer = json.loads((tmp_path / "perm_resp.txt").read_text())["response"]["response"]
+    assert answer["behavior"] == "deny", answer
+    assert "more than the question can show" in answer["message"], answer
+    assert "Denied by the user" not in answer["message"], answer
+    assert not (tmp_path / "seen").exists(), "the command ran"
+
+
 TWICE = "x x\n"
 
 

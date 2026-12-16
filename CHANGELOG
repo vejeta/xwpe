@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Security: a write the hosted engine asks about is now shown as the diff of what
+  it will write (the whole text of a Write, the changed lines of an Edit or
+  MultiEdit, the cell of a NotebookEdit), in the same box as the editor's own
+  write, and y is taken only after the last row was on the screen.  A request
+  the editor cannot show whole is refused, and the engine is told the reason
+  instead of "Denied by the user".
 * The hosted engine's file request that names a home folder (`~/.bashrc`,
   `~`, `~user/x`) is now refused at every dial, instead of being taken for
   a file inside the workspace and passed at the edits and auto dials.

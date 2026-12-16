@@ -255,8 +255,21 @@ tool that names no path is refused, and a tool the editor does not know that
 names a file is judged like a write. The CLI starts in the workspace folder, so
 a relative path means the same place to both. Folders you already opened are
 passed to the CLI as `--add-dir`. (A checkpoint is taken either way, announced with the same
-`[agent] checkpoint taken` line as the built-in loop). A refusal shows
-`[agent] denied: <tool> <arg>` and the CLI reads "Denied by the user". It is
+`[agent] checkpoint taken` line as the built-in loop).
+
+A write the CLI asks about is shown in the same diff box as the editor's own
+write: the whole text of a `Write`, the changed lines of an `Edit` or
+`MultiEdit`, the cell and source of a `NotebookEdit`, and every field of a tool
+the editor does not know. `y` is taken only after the last row was on the
+screen. The CLI is sent back exactly the request you saw, and it writes the file
+itself after your yes. A request the editor cannot show whole (a field it does
+not know, a text with a NUL byte in it, an `Edit` whose text is not in the file
+or is there more than once without `replace_all`, a file it cannot read) is
+refused without a question: the pane says why and the CLI reads the same reason.
+This covers a write the CLI asks the editor about; a write its own settings
+allow is not asked. Your `n` shows `[agent] denied: <tool> <arg>` and the CLI
+reads "Denied by the user"; a request refused for another reason shows that
+reason in the pane and the CLI reads it. It is
 built as a generic "host an agent CLI that speaks stream-json" (Claude Code
 first; others as adapters later).
 

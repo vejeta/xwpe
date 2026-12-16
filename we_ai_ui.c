@@ -20956,6 +20956,23 @@ static enum host_scope_answer host_scope_decide(FENSTER *f, const char *name,
  return HOST_SCOPE_DENY;
 }
 
+/* What the engine reads when the editor's own refusal does not fit the room of a reason. */
+#define HOST_REFUSAL_FALLBACK "the request could not be shown whole; it was not run"
+
+/**
+ * host_refusal_to_why - Give the engine the reason a question was refused, not the user's "no".
+ * @sentence: the refusal as the built-in loop gives its model; @why/@whysz: receive the engine's copy.
+ *
+ * What the user gets: a request that was too long to be asked is told to the engine as such, so the
+ * engine does not report that the user refused it.  When the sentence does not fit, the engine
+ * reads a fixed one.
+ */
+static void host_refusal_to_why(const char *sentence, char *why, size_t whysz)
+{
+ if (wpe_fmt_whole(why, whysz, "%s", sentence) == WPE_FMT_OK) return;
+ (void)wpe_fmt_shown(why, whysz, "%s", HOST_REFUSAL_FALLBACK);
+}
+
 /**
  * host_dial_decides - Answer a hosted request the workspace scope let through.
  * @f: the window the pane belongs to; @cls: the tool's class; @name/@shown:
@@ -20966,12 +20983,13 @@ static enum host_scope_answer host_scope_decide(FENSTER *f, const char *name,
  * answer, so the same file is not free to one engine and asked about by the
  * other.  Everything else goes to the dial (auto passes it, edits passes
  * writes and asks for the rest, ask asks).
- * @unshown: out; set to 1 when the question could not be shown whole, so
- * nobody denied the request and the pane has already said why.
+ * @why/@whysz: receive the refusal's sentence when the question could not be
+ * shown whole, so nobody denied the request: the pane has already said why and
+ * the engine reads the same words, never "Denied by the user".
  * Return: 1 allow, 0 deny.
  */
 static int host_dial_decides(FENSTER *f, enum host_tool_class cls, const char *name,
-                             const char *shown, int *unshown)
+                             const char *shown, char *why, size_t whysz)
 {
  char *what, *refusal;
  int allowed;
@@ -20979,7 +20997,7 @@ static int host_dial_decides(FENSTER *f, enum host_tool_class cls, const char *n
  what = wpe_fmt_dup("%s %s", name, shown);
  if (!what) return 0;
  allowed = ai_agent_approve(f, what, ai_host_tool_asks_under_edits(cls), AI_NOUN_REQUEST, &refusal);
- if (refusal) *unshown = 1;
+ if (refusal) host_refusal_to_why(refusal, why, whysz);
  free(refusal);
  free(what);
  return allowed;
@@ -21387,8 +21405,8 @@ static void host_refuse_unreadable(FENSTER *f, const wpe_host_act *act, char *wh
 
 /**
  * host_permission_answer - The answer to a permission request: the scope and the dial, then the copy.
- * @f: the window the pane belongs to; @cls/@name/@shown/@act: the request; @unshown: set to 1
- * when the dial already said the denial; @why/@whysz: receive the sentence of a refusal.
+ * @f: the window the pane belongs to; @cls/@name/@shown/@act: the request;
+ * @why/@whysz: receive the sentence of a refusal that is not the user's no.
  * Return: 1 to allow, 0 to deny.
  *
  * What the user gets: one place decides, and no yes leaves it without the copy of the file's old
@@ -21396,7 +21414,7 @@ static void host_refuse_unreadable(FENSTER *f, const wpe_host_act *act, char *wh
  * A request the editor could not read whole is refused before the scope or the dial is asked.
  */
 static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const char *name, const char *shown,
-                                  const wpe_host_act *act, int *unshown, char *why, size_t whysz)
+                                  const wpe_host_act *act, char *why, size_t whysz)
 {
  const char *path = act->path;
  enum wpe_host_act_kind kind = host_act_classify(cls, act);
@@ -21413,7 +21431,7 @@ static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const ch
  } else {
   scope = host_scope_decide(f, name, cls, path);
   if (scope == HOST_SCOPE_DIAL)
-   ok = host_dial_decides(f, cls, name, shown, unshown);
+   ok = host_dial_decides(f, cls, name, shown, why, whysz);
   else
    ok = (scope == HOST_SCOPE_ALLOW);
  }
@@ -21446,7 +21464,7 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
  const char *name = tool ? tool : "tool";
  const char *shown = arg ? arg : "";
  enum host_tool_class cls = ai_host_tool_class(tool);
- int ok, unshown = 0;
+ int ok;
  /* The web switch decides before the dial does.  The dial asks at two of its
     three positions, so at `auto` a host task would have reached the network
     with the switch off and nothing on screen; refusing here makes the switch
@@ -21456,10 +21474,10 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
   return 0;
  }
  g_host_in_prompt = 1;
- ok = host_permission_answer(f, cls, name, shown, act, &unshown, why, whysz);
+ ok = host_permission_answer(f, cls, name, shown, act, why, whysz);
  g_host_in_prompt = 0;
  wpe_host_restart_silence(g_host);      /* the time the box and the check were up was the user's, not the engine's quiet */
- if (!ok && !unshown && !why[0]) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
+ if (!ok && !why[0]) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
  return ok;
 }
 
