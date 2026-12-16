@@ -191,34 +191,43 @@ int main(void)
   size_t times = 99;
   enum wpe_ai_replace r;
 
-  r = wpe_ai_text_replace("a b c\n", "b", "BB", 0, &times, &out);
+  r = wpe_ai_text_replace("a b c\n", "b", "BB", 0, 0, &times, &out);
   check(r == WPE_AI_REPLACE_DONE && times == 1 && out && !strcmp(out, "a BB c\n"),
         "replace: one place, replaced");
   free(out); out = NULL;
-  r = wpe_ai_text_replace("a b c\n", "zz", "Q", 0, &times, &out);
+  r = wpe_ai_text_replace("a b c\n", "zz", "Q", 0, 0, &times, &out);
   check(r == WPE_AI_REPLACE_ABSENT && times == 0 && out == NULL, "replace: absent text is ABSENT, no output");
-  r = wpe_ai_text_replace("x x\n", "x", "y", 0, &times, &out);
+  r = wpe_ai_text_replace("x x\n", "x", "y", 0, 0, &times, &out);
   check(r == WPE_AI_REPLACE_MANY && times == 2 && out == NULL,
         "replace: twice without all is MANY, counted, no output");
-  r = wpe_ai_text_replace("x x\n", "x", "y", 1, &times, &out);
+  r = wpe_ai_text_replace("x x\n", "x", "y", 1, 0, &times, &out);
   check(r == WPE_AI_REPLACE_DONE && times == 2 && out && !strcmp(out, "y y\n"), "replace: twice with all, both");
   free(out); out = NULL;
-  r = wpe_ai_text_replace("aaaa", "aa", "b", 1, &times, &out);
+  r = wpe_ai_text_replace("aaaa", "aa", "b", 1, 0, &times, &out);
   check(r == WPE_AI_REPLACE_DONE && times == 2 && out && !strcmp(out, "bb"),
         "replace: places do not overlap, left to right");
   free(out); out = NULL;
-  r = wpe_ai_text_replace("a\n", "a", "aa", 1, &times, &out);
+  r = wpe_ai_text_replace("a\n", "a", "aa", 1, 0, &times, &out);
   check(r == WPE_AI_REPLACE_DONE && out && !strcmp(out, "aa\n"),
         "replace: a new text holding the old one is not replaced again");
   free(out); out = NULL;
-  r = wpe_ai_text_replace("", "", "new\n", 0, &times, &out);
+  r = wpe_ai_text_replace("", "", "new\n", 0, 0, &times, &out);
   check(r == WPE_AI_REPLACE_DONE && out && !strcmp(out, "new\n"), "replace: empty old on an empty file creates");
   free(out); out = NULL;
-  r = wpe_ai_text_replace("text\n", "", "new\n", 0, &times, &out);
+  r = wpe_ai_text_replace("text\n", "", "new\n", 0, 0, &times, &out);
   check(r == WPE_AI_REPLACE_NOTHING && out == NULL, "replace: empty old on a file with text replaces nothing");
-  r = wpe_ai_text_replace("cost\n", "cost", "$&$$", 0, &times, &out);
+  r = wpe_ai_text_replace("cost\n", "cost", "$&$$", 0, 0, &times, &out);
   check(r == WPE_AI_REPLACE_DONE && out && !strcmp(out, "$&$$\n"), "replace: the new text is literal");
   free(out); out = NULL;
+  /* a replacement that changes more bytes than the caller allows is refused before its text is made */
+  r = wpe_ai_text_replace("aaaa", "a", "bb", 1, 11, &times, &out);
+  check(r == WPE_AI_REPLACE_TOO_BIG && times == 4 && out == NULL,
+        "replace: four places of 1+2 bytes are 12 changed bytes, over a limit of 11");
+  r = wpe_ai_text_replace("aaaa", "a", "bb", 1, 12, &times, &out);
+  check(r == WPE_AI_REPLACE_DONE && out && !strcmp(out, "bbbbbbbb"), "replace: 12 changed bytes fit a limit of 12");
+  free(out); out = NULL;
+  r = wpe_ai_text_replace("abc", "b", "XYZ", 0, 3, &times, &out);
+  check(r == WPE_AI_REPLACE_TOO_BIG && out == NULL, "replace: one place whose two texts are over the limit");
  }
 
  /* the size of a replacement is checked at every step, so a wrapped size never reaches malloc */
@@ -251,7 +260,7 @@ int main(void)
    lim = old;
    lim.rlim_cur = (rlim_t)1 << 30;
    if (setrlimit(RLIMIT_AS, &lim) == 0) {
-    r = wpe_ai_text_replace(text, "a", big, 1, &times, &out);
+    r = wpe_ai_text_replace(text, "a", big, 1, 0, &times, &out);
     setrlimit(RLIMIT_AS, &old);
    }
   }

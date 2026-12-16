@@ -966,6 +966,34 @@
    "id": "SC-ai-agent-51",
    "requirement": "The hosted engine",
    "layer": "ncurses",
+   "test": "tests/test_ai_host_ask_box.py::test_w1_an_edit_under_ask_shows_its_diff_before_y",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
+   "test": "tests/test_ai_host_ask_next.py::test_n2_a_new_empty_file_is_asked_about_at_ask",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_host_ask_write.py::test_an_edit_under_ask_is_shown_as_a_diff_under_x11",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "wayland",
+   "test": "tests/wayland/test_ai_host_ask_write.py::test_an_edit_under_ask_is_shown_as_a_diff_under_x11",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
    "test": "tests/test_ai_host.py::test_host_says_when_the_web_switch_cannot_hold_a_command_of_your_own",
    "status": "new"
   },

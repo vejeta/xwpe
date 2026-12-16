@@ -405,6 +405,25 @@ static const char *host_act_whole_of(struct json_object *in)
 }
 
 /**
+ * host_act_collect_paths - Keep every path the input of a tool with no table names.
+ * @in: the input object; @act: receives the paths (npaths of them, in the order of the keys below).
+ *
+ * What the user gets: a request that names a file in one key and another file in a second key is
+ * judged on both, so the one beyond the workspace is not hidden behind the one inside it.
+ */
+static void host_act_collect_paths(struct json_object *in, wpe_host_act *act)
+{
+ static const char *const keys[WPE_HOST_ACT_PATHS_MAX] = { "file_path", "path", "notebook_path" };
+ struct json_object *p;
+ size_t i;
+ act->npaths = 0;
+ if (!in || !json_object_is_type(in, json_type_object)) return;
+ for (i = 0; i < WPE_HOST_ACT_PATHS_MAX; i++)
+  if (json_object_object_get_ex(in, keys[i], &p) && json_object_get_string(p))
+   act->paths[act->npaths++] = json_object_get_string(p);
+}
+
+/**
  * host_act_read - Read a permission request's input whole, before anyone is asked.
  * @tool: the engine's tool; @in: its input object; @cx: receives the act (the caller starts it empty and
  * ends it with host_act_free).
@@ -419,7 +438,11 @@ static void host_act_read(const char *tool, struct json_object *in, host_act_cx 
  cx->tool = tool;
  cx->act.kind = WPE_HOST_ACT_NONE;
  cx->act.path = host_tool_path(in);
- if (!reader) { cx->act.whole = host_act_whole_of(in); return; }
+ if (!reader) {
+  cx->act.whole = host_act_whole_of(in);
+  host_act_collect_paths(in, &cx->act);
+  return;
+ }
  reader(in, cx);
 }
 

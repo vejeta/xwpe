@@ -1829,7 +1829,14 @@ writes the file itself after your yes.  A request the editor cannot show whole (
 field it does not know, a text with a NUL byte in it, an @code{Edit} whose text
 is not in the file or is there more than once without @code{replace_all}, a file
 it cannot read) is refused without a question: the pane says why and the CLI
-reads the same reason.  This covers a write the CLI asks the editor about; a
+reads the same reason.  A path that starts with @samp{~}, or one the editor
+cannot place, and an @code{Edit} that would change more than 1 MiB (too big to
+show) are refused the same way.  A tool the editor does not know that names two
+files (@code{file_path} and @code{path}) is judged on both, and the one beyond
+the workspace decides.  The file is read when the box is made and the CLI writes
+after your yes.  If the file changes in between, a @code{Write} still puts down
+the text you saw, and an @code{Edit} puts down the change you saw, or fails when
+its text is no longer in the file.  This covers a write the CLI asks the editor about; a
 write its own settings allow is not asked.  Your @kbd{n} shows
 @samp{[agent] denied: @var{tool} @var{arg}} and the CLI reads @samp{Denied by
 the user}; a request refused for another reason shows that reason in the pane

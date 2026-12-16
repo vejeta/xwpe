@@ -682,11 +682,14 @@ void wpe_ai_segs_free(wpe_ai_seg *segs, int n);
 
 /* The text a file becomes when an engine's Edit replaces @old_text by @new_text: literal, left to
  * right, the new text never searched again.  *out is malloc'd and set only for _DONE.  *times is
- * how many places held the old text. */
+ * how many places held the old text.  @changed_max, when not 0, is the most bytes the replacement
+ * may change (places times the old and the new text's lengths); more gives _TOO_BIG and no text,
+ * before anything is allocated. */
 enum wpe_ai_replace { WPE_AI_REPLACE_DONE, WPE_AI_REPLACE_ABSENT, WPE_AI_REPLACE_MANY,
-                      WPE_AI_REPLACE_NOTHING, WPE_AI_REPLACE_NO_MEMORY };
+                      WPE_AI_REPLACE_NOTHING, WPE_AI_REPLACE_NO_MEMORY, WPE_AI_REPLACE_TOO_BIG };
 enum wpe_ai_replace wpe_ai_text_replace(const char *text, const char *old_text,
-                                        const char *new_text, int all, size_t *times, char **out);
+                                        const char *new_text, int all, size_t changed_max,
+                                        size_t *times, char **out);
 /* The bytes a replacement of @times places needs, end mark included, with every step checked
  * against overflow.  1 and *size set, or 0 when it does not fit. */
 int wpe_ai_replace_size(size_t tlen, size_t olen, size_t nlen, size_t times, size_t *size);

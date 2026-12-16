@@ -26,6 +26,11 @@ Bugs fixed in 1.6.x:
   write, and y is taken only after the last row was on the screen.  A request
   the editor cannot show whole is refused, and the engine is told the reason
   instead of "Denied by the user".
+* A hosted write to a file that does not exist yet is asked about even when it is
+  empty, a newline in a notebook cell id no longer makes a row of the box, an
+  unknown tool that names two files is judged on both, an Edit that would change
+  more than 1 MiB is refused with a sentence, and a file or a diff the box could not
+  show is never read as the user's no.
 * The hosted engine's file request that names a home folder (`~/.bashrc`,
   `~`, `~user/x`) is now refused at every dial, instead of being taken for
   a file inside the workspace and passed at the edits and auto dials.

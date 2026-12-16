@@ -439,10 +439,14 @@ static char *ai_replace_build(const char *text, const char *old_text, const char
  * the new text is not searched again.  An old text that is not there, or is there more than once
  * without @all, or is empty on a file that has text, gives no new text: the request is refused,
  * never guessed.  An empty old text on an empty file gives the new text (a file that is created).
- * Return: WPE_AI_REPLACE_DONE, _ABSENT, _MANY, _NOTHING or _NO_MEMORY.
+ * A replacement that would change more than @changed_max bytes (0 means no limit) is refused
+ * before its text is made, so a one-letter old text replaced everywhere by a long text cannot
+ * ask the editor for a box of any size.
+ * Return: WPE_AI_REPLACE_DONE, _ABSENT, _MANY, _NOTHING, _NO_MEMORY or _TOO_BIG.
  */
 enum wpe_ai_replace wpe_ai_text_replace(const char *text, const char *old_text,
-                                        const char *new_text, int all, size_t *times, char **out)
+                                        const char *new_text, int all, size_t changed_max,
+                                        size_t *times, char **out)
 {
  size_t n;
  if (times) *times = 0;
@@ -457,7 +461,8 @@ enum wpe_ai_replace wpe_ai_text_replace(const char *text, const char *old_text,
  if (times) *times = n;
  if (n == 0) return WPE_AI_REPLACE_ABSENT;
  if (n > 1 && !all) return WPE_AI_REPLACE_MANY;
- *out = ai_replace_build(text, old_text, new_text, n);
+ if (changed_max && n > changed_max / (strlen(old_text) + strlen(new_text))) return WPE_AI_REPLACE_TOO_BIG;
+ *out =ai_replace_build(text, old_text, new_text, n);
  return *out ? WPE_AI_REPLACE_DONE : WPE_AI_REPLACE_NO_MEMORY;
 }
 

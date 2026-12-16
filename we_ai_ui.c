@@ -8721,8 +8721,42 @@ enum ai_answer { AI_ANSWER_NO = 0, AI_ANSWER_YES = 1, AI_ANSWER_LOST = 2 };
 /* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL one row of a write
    box is lost, as when the memory for it runs out. */
 #define AI_TEST_DIFF_ROW_LOST "ai-diff-row-lost"
+/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL the diff of a write
+   box cannot be made, as when memory runs out inside the diff. */
+#define AI_TEST_DIFF_NO_SEGMENTS "ai-diff-no-segments"
+/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL a write box cannot be
+   drawn, as when its window cannot be made. */
+#define AI_TEST_WRITE_BOX_NOT_DRAWN "ai-write-box-not-drawn"
 /* What the pane says when a write was refused for want of memory to show it. */
 #define AI_WRITE_BOX_NO_MEMORY_LINE "[agent] not written: no memory left to show the change"
+
+/**
+ * ai_test_fail_has - Does XWPE_TEST_FAIL carry this word?  A user's session never does.
+ * @word: the hook's word.
+ */
+static int ai_test_fail_has(const char *word)
+{
+ const char *hook = getenv(AI_TEST_FAIL_ENV_NAME);
+
+ return hook && strstr(hook, word);
+}
+
+/**
+ * ai_write_box_segments - The diff of a write box's two texts.
+ * @old_text/@new_text: the two texts; @segs: receives the segments (freed by wpe_ai_segs_free).
+ *
+ * Return: the segment count.  Under the test hook the diff comes back empty although the texts
+ * differ, the way a diff that ran out of memory does.
+ */
+static int ai_write_box_segments(const char *old_text, const char *new_text, wpe_ai_seg **segs)
+{
+ int n = wpe_ai_diff_segments(old_text, new_text, segs);
+
+ if (!ai_test_fail_has(AI_TEST_DIFF_NO_SEGMENTS)) return n;
+ wpe_ai_segs_free(*segs, n);
+ *segs = NULL;
+ return 0;
+}
 
 /**
  * ai_write_box_alloc - Make the arrays that hold a write box's rows and their colours.
@@ -8831,6 +8865,19 @@ static void ai_diff_add_mark_row(FENSTER *f, ai_diff_rows *rows,
 /* The write box's keys: y writes, so it waits for the whole diff to be shown; n and Esc never do. */
 #define AI_WRITE_BOX_FREE_KEYS "N"
 #define AI_WRITE_BOX_FREE_HINT " n / Esc deny "
+
+/**
+ * ai_write_box_show - Put a write box's rows on the screen and read the reviewer's key.
+ * @f: the window; @rt/@ra/@nrows: the rows and their colours; @title: the box's caption.
+ * Return: the key, or WPE_AI_BOX_NOT_SHOWN when the box could not be drawn (under the test hook
+ * it never is), which is no answer of the reviewer.
+ */
+static int ai_write_box_show(FENSTER *f, char **rt, int *ra, int nrows, const char *title)
+{
+ if (ai_test_fail_has(AI_TEST_WRITE_BOX_NOT_DRAWN)) return WPE_AI_BOX_NOT_SHOWN;
+ return ai_diff_box_show_or_lost(f, rt, ra, nrows, title, AI_WRITE_BOX_HINT,
+                                 AI_WRITE_BOX_FREE_HINT, "YN", AI_WRITE_BOX_FREE_KEYS, -1);
+}
 
 /**
  * ai_write_box_allows - Does the key that closed a write box mean yes?
@@ -8993,16 +9040,18 @@ static void ai_diff_emit_context(ai_diff_rows *rows, const wpe_ai_seg *seg,
    (AI_WRITE_WARN_LINKED, AI_WRITE_WARN_REPLACED, AI_WRITE_WARN_CHANGED) adds the warnings of a file
    with several names (`links` is how many) and of a file replaced under its
    window, each with the full path on a row of its own, and then only "y"
-   allows: Enter does not.  This is the one box under ask. */
+   allows: Enter does not.  `creates` says the file is not there yet: the box then opens even for
+   an empty text, since creating a file is a change the user is asked about.  This is the one box
+   under ask. */
 static enum ai_answer ai_diff_confirm_write(FENSTER *f, const char *verb, const char *path,
                                             const char *oldtext, const char *newtext,
-                                            int mark, unsigned warn, unsigned long links)
+                                            int mark, unsigned warn, unsigned long links, int creates)
 {
  int marked = (mark != AI_WRITE_MARK_NONE || warn != 0);
  int red = f->fb->db.fb, green = f->fb->dy.fb, ctx = f->fb->nt.fb;
  wpe_ai_seg *segs;
  const char *old_text = oldtext ? oldtext : "", *new_text = newtext ? newtext : "";
- int nseg = wpe_ai_diff_segments(old_text, new_text, &segs);
+ int nseg = ai_write_box_segments(old_text, new_text, &segs);
  int i, k, cap = 0, nrows = 0, key;
  int nl, head, tail;
  char **rt = NULL;
@@ -9019,7 +9068,7 @@ static enum ai_answer ai_diff_confirm_write(FENSTER *f, const char *verb, const 
   wpe_ai_trace("agent write box has no diff %s", path ? path : "file");
   return AI_ANSWER_LOST;
  }
- if (cap <= 0 && !marked) { wpe_ai_segs_free(segs, nseg); return AI_ANSWER_YES; }   /* no change -> allow */
+ if (cap <= 0 && !marked && !creates) { wpe_ai_segs_free(segs, nseg); return AI_ANSWER_YES; }   /* no change to a file that is there -> allow */
  cap += AI_DIFF_OUTSIDE_ROWS + AI_WRITE_WARN_ROWS;
  if (ai_write_box_alloc(cap, &rt, &ra) != 0) return ai_write_box_no_memory(f, path, segs, nseg);
  name = path;
@@ -9056,8 +9105,7 @@ static enum ai_answer ai_diff_confirm_write(FENSTER *f, const char *verb, const 
  shown = title;
  if (!shown) shown = AI_WRITE_BOX_TITLE_PLAIN;
  wpe_ai_mock_hold("write");
- key = ai_diff_box_show_or_lost(f, rt, ra, nrows, shown, AI_WRITE_BOX_HINT,
-                                AI_WRITE_BOX_FREE_HINT, "YN", AI_WRITE_BOX_FREE_KEYS, -1);
+ key = ai_write_box_show(f, rt, ra, nrows, shown);
  free(title);
  for (k = 0; k < nrows; k++) free(rt[k]);
  free(rt); free(ra);
@@ -16499,7 +16547,8 @@ static int ai_agent_confirm_write(FENSTER *f, const char *path, const char *cont
                                   unsigned warn, unsigned long links)
 {
  char *old = ai_slurp_file(path);
- int allow = ai_diff_confirm_write(f, AI_WRITE_BOX_VERB, path, old ? old : "", content, mark, warn, links) == AI_ANSWER_YES;
+ int allow = ai_diff_confirm_write(f, AI_WRITE_BOX_VERB, path, old ? old : "", content, mark, warn, links,
+                                   old == NULL) == AI_ANSWER_YES;
  wpe_ai_trace("agent write confirm %s -> %s", path, allow ? "allow" : "deny");
  free(old);
  return allow;
@@ -21029,6 +21078,13 @@ static const char *host_write_place(FENSTER *f, const char *name, const char *pa
    read when the box could not be put up. */
 #define HOST_FIELD_NOT_SENT "(not sent)"
 #define HOST_WRITE_NOT_SHOWN "the change could not be shown; nothing was written"
+/* How a head field of a cell shows a control byte: the first printable byte is a space, and 0x7f
+   (DEL) is not printable. */
+#define HOST_HEAD_FIRST_PRINTABLE 0x20
+#define HOST_HEAD_DEL 0x7f
+/* The most bytes an Edit or MultiEdit may change (places times the lengths of the two texts), so the box
+   of an Edit stays one a person can read through; more is refused with a sentence. */
+#define HOST_EDIT_CHANGED_MAX (1024UL * 1024UL)
 
 /**
  * host_say_refusal - Say in the pane, and in the trace, that a hosted request was refused and why.
@@ -21053,6 +21109,38 @@ static const char *host_mark_name(int mark)
 }
 
 /**
+ * host_head_add_byte - Add one byte of a head field to the text, the way the box shows it.
+ * @t: the heap text being built; @c: the byte.
+ */
+static void host_head_add_byte(WpeFmtText *t, unsigned char c)
+{
+ if (c == '\n') wpe_fmt_add(t, "\\n");
+ else if (c == '\r') wpe_fmt_add(t, "\\r");
+ else if (c == '\\') wpe_fmt_add(t, "\\\\");
+ else if (c < HOST_HEAD_FIRST_PRINTABLE || c == HOST_HEAD_DEL) wpe_fmt_add(t, "\\x%02x", c);
+ else wpe_fmt_add_bytes(t, (const char *)&c, 1);
+}
+
+/**
+ * host_head_field - A field of a NotebookEdit's head lines, made safe to show on a row of its own.
+ * @value: what the engine sent, or NULL when it did not send it.
+ *
+ * What the user gets: a cell id or a mode with a newline in it cannot start a row of its own and
+ * pass for another field of the request; the newline and every other control byte show as an
+ * escape (`\n`, `\x01`), so the row says what the engine sent.
+ * Return: the malloc'd text ("(not sent)" for NULL), or NULL when memory is short.
+ */
+static char *host_head_field(const char *value)
+{
+ WpeFmtText t;
+ const unsigned char *p;
+ if (!value) value = HOST_FIELD_NOT_SENT;
+ wpe_fmt_begin_heap(&t);
+ for (p = (const unsigned char *)value; *p; p++) host_head_add_byte(&t, *p);
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/**
  * host_act_cell_text - The rows a NotebookEdit shows: its cell, its mode, its type, then the source.
  * @act: a CELL act.
  *
@@ -21062,29 +21150,37 @@ static const char *host_mark_name(int mark)
  */
 static char *host_act_cell_text(const wpe_host_act *act)
 {
- const char *id = act->cell_id ? act->cell_id : HOST_FIELD_NOT_SENT;
- const char *mode = act->cell_mode ? act->cell_mode : HOST_FIELD_NOT_SENT;
- const char *type = act->cell_type ? act->cell_type : HOST_FIELD_NOT_SENT;
- return wpe_fmt_dup("cell: %s\nmode: %s\ntype: %s\n\n%s", id, mode, type, act->content);
+ char *id = host_head_field(act->cell_id);
+ char *mode = host_head_field(act->cell_mode);
+ char *type = host_head_field(act->cell_type);
+ char *text = NULL;
+ if (id && mode && type) text = wpe_fmt_dup("cell: %s\nmode: %s\ntype: %s\n\n%s", id, mode, type, act->content);
+ free(id);
+ free(mode);
+ free(type);
+ return text;
 }
 
 /**
  * host_act_old_text - The text the file holds now, for the old side of the box.
  * @act: the request; @place: where the file is; @old_text: receives the malloc'd text, "" for a file
- * that is not there; @why/@whysz: receive the sentence of a refusal.
+ * that is not there; @creates: receives 1 for a file that is not there, else 0; @why/@whysz: receive
+ * the sentence of a refusal.
  *
  * What the user gets: only a file that is not there is shown as new.  A file the editor refused to
  * read (a folder, a pipe, one too big) or that holds a NUL byte, which would cut the text the box
  * shows while the engine replaces after it too, is refused with its reason.
  * Return: 1, or 0 with the sentence.
  */
-static int host_act_old_text(const wpe_host_act *act, const char *place, char **old_text,
+static int host_act_old_text(const wpe_host_act *act, const char *place, char **old_text, int *creates,
                              char *why, size_t whysz)
 {
  WpeReadOutcome outcome;
  size_t len;
  char *text = ai_slurp_file_whole(place, &len, &outcome);
+ *creates = 0;
  if (!text && wpe_read_outcome_missing(&outcome)) {
+  *creates = 1;
   *old_text = strdup("");
   if (!*old_text) (void)wpe_fmt_shown(why, whysz, "%s", HOST_WRITE_NOT_SHOWN);
   return *old_text != NULL;
@@ -21119,6 +21215,10 @@ static void host_replace_refusal(enum wpe_ai_replace answer, const char *path, s
                       path, times);
  else if (answer == WPE_AI_REPLACE_NOTHING)
   (void)wpe_fmt_shown(why, whysz, "the request replaces nothing in %s; nothing was written", path);
+ else if (answer == WPE_AI_REPLACE_TOO_BIG)
+  (void)wpe_fmt_shown(why, whysz,
+                      "the change to %s is more than %lu bytes, too big to show; nothing was written",
+                      path, (unsigned long)HOST_EDIT_CHANGED_MAX);
  else
   (void)wpe_fmt_shown(why, whysz, "%s", HOST_WRITE_NOT_SHOWN);
 }
@@ -21135,19 +21235,23 @@ static void host_replace_refusal(enum wpe_ai_replace answer, const char *path, s
 static char *host_act_edited_text(const wpe_host_act *act, const char *old_text, char *why, size_t whysz)
 {
  char *current = strdup(old_text);
+ size_t budget = HOST_EDIT_CHANGED_MAX;     /* what is left of the bytes the whole request may change */
  int i;
  for (i = 0; current && i < act->nedits; i++) {
   const wpe_host_edit *one = &act->edits[i];
   char *next = NULL;
-  size_t times = 0;
-  enum wpe_ai_replace answer = wpe_ai_text_replace(current, one->old_text, one->new_text, one->all,
-                                                    &times, &next);
+  size_t times = 0, changed;
+  enum wpe_ai_replace answer = budget ? wpe_ai_text_replace(current, one->old_text, one->new_text,
+                                                             one->all, budget, &times, &next)
+                                      : WPE_AI_REPLACE_TOO_BIG;
   free(current);
   if (answer != WPE_AI_REPLACE_DONE) {
    host_replace_refusal(answer, act->path, times, why, whysz);
    return NULL;
   }
   current = next;
+  changed = times * (strlen(one->old_text) + strlen(one->new_text));
+  budget = changed < budget ? budget - changed : 0;
  }
  if (!current) (void)wpe_fmt_shown(why, whysz, "%s", HOST_WRITE_NOT_SHOWN);
  return current;
@@ -21156,7 +21260,8 @@ static char *host_act_edited_text(const wpe_host_act *act, const char *old_text,
 /**
  * host_act_texts - The two texts of a hosted write: the file as it is and as it will be.
  * @act: the request read whole; @place: where the file is; @old_text/@new_text: receive the malloc'd
- * texts; @why/@whysz: receive the sentence of a refusal.
+ * texts; @creates: receives 1 when the file is not there yet; @why/@whysz: receive the sentence of a
+ * refusal.
  *
  * What the user gets: one place turns the engine's request into what the diff box shows, so the box
  * and the write cannot disagree.  A Write is its whole text, an Edit or MultiEdit the file with every
@@ -21165,15 +21270,16 @@ static char *host_act_edited_text(const wpe_host_act *act, const char *old_text,
  * Return: 1, or 0 with the sentence.
  */
 static int host_act_texts(const wpe_host_act *act, const char *place, char **old_text, char **new_text,
-                          char *why, size_t whysz)
+                          int *creates, char *why, size_t whysz)
 {
  *old_text = NULL;
  *new_text = NULL;
+ *creates = 0;
  if (act->kind == WPE_HOST_ACT_CELL || act->kind == WPE_HOST_ACT_OTHER) {
   *old_text = strdup("");
   if (act->kind == WPE_HOST_ACT_CELL) *new_text = host_act_cell_text(act);
   else *new_text = strdup(act->whole ? act->whole : "");
- } else if (host_act_old_text(act, place, old_text, why, whysz)) {
+ } else if (host_act_old_text(act, place, old_text, creates, why, whysz)) {
   if (act->kind == WPE_HOST_ACT_WRITE) *new_text = strdup(act->content);
   else *new_text = host_act_edited_text(act, *old_text, why, whysz);
  }
@@ -21189,14 +21295,15 @@ static int host_act_texts(const wpe_host_act *act, const char *place, char **old
 /**
  * host_write_texts - The two texts of a hosted write, or the refusal said in the pane.
  * @f: the window the pane belongs to; @name: the CLI's tool; @act: the request; @old_text/@new_text:
- * receive the malloc'd texts; @why/@whysz: receive the sentence of a refusal.
+ * receive the malloc'd texts; @creates: receives 1 when the file is not there yet; @why/@whysz:
+ * receive the sentence of a refusal.
  *
  * What the user gets: a request whose file cannot be read or whose edit does not fit it is never
  * asked about: the pane says why and the engine reads the same sentence.
  * Return: 1, or 0 with the refusal said.
  */
 static int host_write_texts(FENSTER *f, const char *name, const wpe_host_act *act, char **old_text,
-                            char **new_text, char *why, size_t whysz)
+                            char **new_text, int *creates, char *why, size_t whysz)
 {
  char place[WPE_PATH_RESOLVED_MAX];
  const char *where = host_write_place(f, name, act->path, place, sizeof place);
@@ -21205,7 +21312,7 @@ static int host_write_texts(FENSTER *f, const char *name, const wpe_host_act *ac
   host_say_refusal(f, why);
   return 0;
  }
- if (host_act_texts(act, where, old_text, new_text, why, whysz)) return 1;
+ if (host_act_texts(act, where, old_text, new_text, creates, why, whysz)) return 1;
  host_say_refusal(f, why);
  return 0;
 }
@@ -21249,12 +21356,13 @@ static enum ai_answer host_write_confirm(FENSTER *f, const char *name, const wpe
                                          const char *target, int mark, char *why, size_t whysz)
 {
  char *old_text, *new_text;
+ int creates;
  enum ai_answer answer;
- if (!host_write_texts(f, name, act, &old_text, &new_text, why, whysz)) {
+ if (!host_write_texts(f, name, act, &old_text, &new_text, &creates, why, whysz)) {
   host_write_trace(name, target, mark, "refused");
   return AI_ANSWER_LOST;
  }
- answer = ai_diff_confirm_write(f, name, target, old_text, new_text, mark, 0, 0);
+ answer = ai_diff_confirm_write(f, name, target, old_text, new_text, mark, 0, 0, creates);
  free(old_text);
  free(new_text);
  if (answer == AI_ANSWER_LOST) {
@@ -21296,8 +21404,9 @@ static int host_write_needs_box(enum host_tool_class cls, int mark)
 static int host_write_passes(FENSTER *f, const char *name, const wpe_host_act *act, char *why, size_t whysz)
 {
  char *old_text, *new_text, *what;
+ int creates;
  if (act->kind == WPE_HOST_ACT_EDIT) {
-  if (!host_write_texts(f, name, act, &old_text, &new_text, why, whysz)) return 0;
+  if (!host_write_texts(f, name, act, &old_text, &new_text, &creates, why, whysz)) return 0;
   free(old_text);
   free(new_text);
  }
@@ -21310,16 +21419,49 @@ static int host_write_passes(FENSTER *f, const char *name, const wpe_host_act *a
 
 /**
  * host_write_no_place - Refuse a hosted write whose path names no place the scope can judge.
- * @name: the CLI's tool; @path: the path its request carried.
+ * @f: the window the pane belongs to; @name: the CLI's tool; @path: the path its request carried;
+ * @why/@whysz: receive the sentence of the refusal.
+ *
+ * What the user gets: a path with a `~` in front, or one the editor cannot place, is not the user's
+ * no.  The pane says why it was refused and the engine reads the same sentence, so neither takes it
+ * for an answer the user never gave.
  * Return: 0, deny.
  */
-static int host_write_no_place(const char *name, const char *path)
+static int host_write_no_place(FENSTER *f, const char *name, const char *path, char *why, size_t whysz)
 {
- if (path && host_path_names_a_home(path))
+ if (path && host_path_names_a_home(path)) {
   wpe_ai_trace("host %s path starts with ~: refused", name);
- else
+  (void)wpe_fmt_shown(why, whysz, "%s names %s, a place the editor cannot judge; nothing was written",
+                      name, path);
+ } else {
   wpe_ai_trace("host %s names no path: refused", name);
+  (void)wpe_fmt_shown(why, whysz, "%s names no place the editor can judge; nothing was written", name);
+ }
+ host_say_refusal(f, why);
  return 0;
+}
+
+/**
+ * host_act_deciding_path - The path of a request that decides where its write is judged.
+ * @f: the window the pane belongs to; @name: the CLI's tool; @act: the request read whole.
+ *
+ * What the user gets: a tool the editor does not know may name more than one file (file_path and
+ * path).  Every one is judged, and one the editor cannot place or that lies beyond the workspace,
+ * in a protected file or in a place of the editor's own decides, so a file inside never hides the
+ * one outside.  A request with one path, or a tool with a table, is judged by that path.
+ * Return: the path to judge.
+ */
+static const char *host_act_deciding_path(FENSTER *f, const char *name, const wpe_host_act *act)
+{
+ char abs[WPE_PATH_RESOLVED_MAX];
+ int i;
+ for (i = 0; i < act->npaths; i++) {
+  const char *target = ai_host_scope_path(name, act->paths[i], abs, sizeof abs);
+  if (!target) return act->paths[i];
+  if (ai_agent_where_mark(wpe_ai_scope_judge(f, target, WPE_SCOPE_WRITE, NULL, 0)) != AI_WRITE_MARK_NONE)
+   return act->paths[i];
+ }
+ return act->path;
 }
 
 /**
@@ -21338,7 +21480,7 @@ static int host_write_decides(FENSTER *f, enum host_tool_class cls, const char *
  char abs[WPE_PATH_RESOLVED_MAX];
  const char *target = ai_host_scope_path(name, act->path, abs, sizeof abs);
  int mark;
- if (!target) return host_write_no_place(name, act->path);
+ if (!target) return host_write_no_place(f, name, act->path, why, whysz);
  mark = ai_agent_where_mark(wpe_ai_scope_judge(f, target, WPE_SCOPE_WRITE, NULL, 0));
  if (host_write_needs_box(cls, mark))
   return host_write_confirm(f, name, act, target, mark, why, whysz) == AI_ANSWER_YES;
@@ -21427,6 +21569,8 @@ static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const ch
  if (kind != WPE_HOST_ACT_NONE) {
   wpe_host_act judged = *act;       /* the act as the classifier judged it: a tool with no table is OTHER */
   judged.kind = kind;
+  judged.path = host_act_deciding_path(f, name, act);
+  path = judged.path;
   ok = host_write_decides(f, cls, name, &judged, why, whysz);
  } else {
   scope = host_scope_decide(f, name, cls, path);
