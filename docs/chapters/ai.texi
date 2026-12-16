@@ -1078,8 +1078,15 @@ holds @file{~/.ssh}: @file{~/.ssh}, @file{~/.gnupg}, @file{~/.aws},
 @file{~/.kube}, @file{~/.docker}, @file{~/.netrc}, @file{~/.git-credentials},
 @file{~/.npmrc}, @file{~/.pypirc}, @file{~/.password-store},
 @file{~/.local/share/keyrings}, @file{~/.claude*}, @file{~/.qwen},
-@file{~/.codex}, the browsers' profiles, @file{~/.config/gh} and the editor's
-own configuration and state folders.  Its temporary folder and caches
+@file{~/.codex}, @file{~/.azure}, @file{~/.vault-token}, @file{~/.terraform.d},
+the shell and tool histories (@file{~/.bash_history}, @file{~/.zsh_history},
+@file{~/.python_history}, the fish history, @file{~/.psql_history},
+@file{~/.mysql_history}, @file{~/.node_repl_history}), the browsers' profiles
+(@file{~/.mozilla}, @file{~/snap/firefox}, and under @file{~/.config}:
+@file{chromium}, @file{google-chrome}, @file{BraveSoftware}, @file{vivaldi}),
+the CLI logins under @file{~/.config} (@file{gh}, @file{glab-cli},
+@file{gcloud}, @file{rclone}) and the editor's own configuration and state
+folders.  Other places that keep credentials are not on this list.  Its temporary folder and caches
 (@env{TMPDIR}, @env{GOCACHE}, @env{XDG_CACHE_HOME}) are in its own
 @file{/tmp}, so an offline build whose modules are missing fails with the
 tool's own message.

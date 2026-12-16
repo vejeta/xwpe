@@ -97,7 +97,12 @@ Bugs fixed in 1.6.x:
   AIContainRead and to a folder you granted for reading, and the model is told
   why a command did not start.  Your home itself, listed in AIContainRead, in
   AIHostRead or granted for reading, is shown read-only whatever the workspace,
-  with every credential place hidden, and the pane says once what stays hidden.
+  with the places that keep credentials hidden (the ssh, gpg, cloud and CLI
+  logins, the browsers' profiles and the shell histories among them), and the
+  pane says once what stays hidden.  The list grew: ~/.config/glab-cli,
+  gcloud, rclone, BraveSoftware and vivaldi, ~/.azure, ~/.vault-token,
+  ~/.terraform.d, ~/snap/firefox and the bash, zsh, fish, python, psql, mysql
+  and node histories are hidden too.
   A second mount of the home's file system (a bind of the home at another
   path) is not masked yet.  XWPE_AI_CONTAIN_FORCE no longer lowers a hosted
   program outside a test run, and a hosted command that is not there is told

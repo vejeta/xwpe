@@ -940,8 +940,14 @@ project that leads out counts as outside) and judges where a path really lands:
     folder that holds `~/.ssh`): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`,
     `~/.docker`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`,
     `~/.password-store`, `~/.local/share/keyrings`, `~/.claude*`, `~/.qwen`,
-    `~/.codex`, the browsers' profiles, `~/.config/gh` and the editor's own
-    configuration and state folders;
+    `~/.codex`, `~/.azure`, `~/.vault-token`, `~/.terraform.d`, the shell and
+    tool histories (`~/.bash_history`, `~/.zsh_history`, `~/.python_history`,
+    the fish history, `~/.psql_history`, `~/.mysql_history`,
+    `~/.node_repl_history`), the browsers' profiles (`~/.mozilla`,
+    `~/snap/firefox`, and under `~/.config`: `chromium`, `google-chrome`,
+    `BraveSoftware`, `vivaldi`), the CLI logins under `~/.config` (`gh`,
+    `glab-cli`, `gcloud`, `rclone`) and the editor's own configuration and
+    state folders.  Other places that keep credentials are not on this list;
   - its caches (`TMPDIR`, `GOCACHE`, `XDG_CACHE_HOME`) in its own `/tmp`: a
     build that fills the user's cache folders has them empty there, and an
     offline build whose modules are missing fails with the tool's own message.
