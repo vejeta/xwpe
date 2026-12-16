@@ -273,10 +273,22 @@ the editor does not know that names two files (`file_path` and `path`) is judged
 on both, and the one beyond the workspace decides. So is a place it names under
 any other key (`destination`, `target`), in an array (`path: ["../out/x"]`) or
 inside a nested object: every text that looks like a place (it starts with `/`
-or `~`, is `..`, or has a `/` in it, and is not a URL), blanks and all, is judged
-like a path, at every dial, so such a tool cannot reach beyond the workspace
-unasked. A text that starts with `~` names a home folder the editor cannot
-judge, and the request is refused with the reason. A request that names more than 16 places, or nests them deeper than 6
+or `~`, is `..`, or has a `/` in it, and is not a web address: a text that starts
+with a scheme and `://`, other than `file:`, with no `..` and no `file:` in it),
+blanks and all, is judged like a path, at every dial, so such a tool cannot reach
+beyond the workspace unasked. A `file:` URL is a place too: when it is a plain
+absolute path, on no host or on `localhost` (`file:///etc/x`,
+`file://localhost/etc/x`), it is judged as the file it names and also as the text
+it is, and one beyond the workspace is asked about at auto. Any other `file:` URL
+(another host, a relative path, a `..` part, a `%` escape, a backslash, a `?` or
+`#`), and one under `file_path`, `path` or `notebook_path`, is refused with the
+reason. The editor judges the places a request spells out; a place the tool builds
+itself, by joining two fields, by decoding a text or by reading a URL of another
+scheme as a file (`vscode://file/...`, `sftp://localhost/...`), cannot be seen
+before the tool runs. A text that starts with `~` names a home folder the editor
+cannot judge, and the request is refused with the reason. A refusal ends with what
+did not happen: nothing was written for a file edit, nothing was read for a read,
+nothing was run for a command or a tool the editor does not know. A request that names more than 16 places, or nests them deeper than 6
 levels, is refused with the reason. A tool with no path is asked with every
 field its request carries. `Bash` (`command`, `description`,
 `run_in_background`, `timeout`, `dangerouslyDisableSandbox`), `WebFetch` (`url`,

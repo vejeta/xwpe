@@ -27,6 +27,11 @@
 #      through their HOST_TOOL_ define), and each tool name inside host_is_edit_tool, has a function
 #      host_act_read_<name in lower case> in we_ai_host.c and a line of the table of readers that
 #      names both.  A write tool added to a list without a reader fails here.
+#  A7  One function says what did not happen when a hosted request is refused.  The three sentences
+#      "nothing was written", "nothing was read" and "nothing was run" are not in we_ai_host.c at all,
+#      and in we_ai_ui.c they are in no host_ function and no HOST_ macro but host_outcome_of and
+#      the three HOST_NOTHING_ defines it returns, which are named nowhere else.  A reason of the
+#      reader that carried its own tail would say "written" for a tool that was never a write.
 #
 # Comments and the contents of literals are blanked first (tests/blank-c.awk); a function is found
 # by brace depth, so a body on one line is a function too.  A rule that finds nothing to scan fails:
@@ -113,6 +118,7 @@ scan() {
   scan_a4
   scan_a5
   scan_a6
+  scan_a7
 }
 
 # ui_body NAME - the lines of the function NAME of the UI file (literals kept), or nothing.
@@ -184,6 +190,37 @@ scan_a6() {
   caller=$(ui_body host_act_texts | grep -c 'host_act_old_text[ 	]*(')
   if [ "$calls" != 2 ] || [ "$caller" != 1 ]; then
     printf 'A6\thost_act_old_text\tis not called once, by host_act_texts\n' >> "$WORK/found"
+  fi
+}
+
+# a7: the words of what did not happen are owned by host_outcome_of.  The reader (we_ai_host.c) holds
+# none of them; in we_ai_ui.c only host_outcome_of holds them (through the HOST_NOTHING_ defines, which
+# nothing else names), in a host_ function and in a HOST_ macro alike.
+scan_a7() {
+  phrase='nothing was (written|read|run)'
+  if grep -Eq "$phrase" "$WORK/host.m1"; then
+    printf 'A7\t%s\twords what did not happen itself, host_outcome_of of %s is the one owner\n' "$HOST" "$UI" >> "$WORK/found"
+  fi
+  owner=$(awk -F'\t' '$1 == "host_outcome_of" { print $2 " " $3 }' "$WORK/ui.spans")
+  if [ -z "$owner" ]; then
+    printf 'A7\thost_outcome_of\tis not found in %s (the owner is gone, or the scan is blind)\n' "$UI" >> "$WORK/found"
+    return
+  fi
+  set -- $owner
+  first=$1; last=$2
+  while IFS='	' read -r name from to; do
+    case $name in host_*) ;; *) continue ;; esac
+    [ "$name" = host_outcome_of ] && continue
+    awk -v a="$from" -v b="$to" 'NR >= a && NR <= b' "$WORK/ui.m1" > "$WORK/body"
+    if grep -Eq "$phrase|HOST_NOTHING_" "$WORK/body"; then
+      printf 'A7\t%s\twords or names what did not happen, which only host_outcome_of may\n' "$name" >> "$WORK/found"
+    fi
+  done < "$WORK/ui.spans"
+  if grep -E '^[ 	]*#[ 	]*define[ 	]+HOST_' "$WORK/ui.m1" | grep -Ev '#[ 	]*define[ 	]+HOST_NOTHING_' | grep -Eq "$phrase"; then
+    printf 'A7\tHOST_\ta HOST_ macro words what did not happen, which only host_outcome_of may\n' >> "$WORK/found"
+  fi
+  if awk -v a="$first" -v b="$last" '/HOST_NOTHING_/ && !/^[ \t]*#[ \t]*define/ && (NR < a || NR > b) { f = 1 } END { exit !f }' "$WORK/ui.m1"; then
+    printf 'A7\tHOST_NOTHING_\tis named outside host_outcome_of\n' >> "$WORK/found"
   fi
 }
 
@@ -314,6 +351,10 @@ canary A3 "$UI" 'static char *host_planted_a3_title(const char *n, const char *p
 canary A4 "$UI" 'static int host_planted_a4(FENSTER *f) { return ai_agent_approve(f, "x", 0, "w", NULL); }'
 canary_sub A4 "$UI" 'ok = host_write_decides(f, cls, name, &judged, why, whysz);' 'ok = host_dial_decides(f, cls, name, shown, unshown);'
 canary A6 "$UI" 'static void host_planted_a6(void) { free(ai_slurp_file_whole("x", NULL, NULL)); }'
+canary A7 "$HOST" 'static void host_act_planted_a7(void) { (void)"nothing was run"; }'
+canary A7 "$UI" 'static void host_planted_a7(void)\n{\n (void)"nothing was written";\n}'
+canary A7 "$UI" '#define HOST_PLANTED_A7 "nothing was read"'
+canary A7 "$UI" 'static const char *host_planted_a7_named(void) { return HOST_NOTHING_RUN; }'
 canary_sub A5 "$UI" 'HOST_TOOL_NOTEBOOKEDIT)) return HOST_TOOL_CLASS_WRITE;' 'HOST_TOOL_NOTEBOOKREAD)) return HOST_TOOL_CLASS_WRITE;'
 canary_sub A5 "$UI" 'HOST_TOOL_NOTEBOOKREAD)) return HOST_TOOL_CLASS_READ;' 'HOST_TOOL_NOTEBOOKREAD)) return HOST_TOOL_CLASS_WRITE;'
 canary_sub A5 "$HOST" '{ "NotebookEdit", host_act_read_notebookedit }' '{ "NotebookEdit", host_act_read_edit }'

@@ -21065,30 +21065,50 @@ static void host_say_refusal(FENSTER *f, const char *why)
  wpe_ai_trace("host act refused: %s", why);
 }
 
-/* How the sentence of a request with no place ends: what did not happen. */
+/* How the sentence of a refused request ends: what did not happen.  Named only by host_outcome_of. */
 #define HOST_NOTHING_WRITTEN "nothing was written"
 #define HOST_NOTHING_READ "nothing was read"
+#define HOST_NOTHING_RUN "nothing was run"
+
+/**
+ * host_outcome_of - What did not happen when a hosted request of this class is refused.
+ * @cls: the tool's class.
+ *
+ * What the user gets: the refusal says the true thing for the tool that was asked, in the pane and to
+ * the engine: a file edit was not written, a read of a file or folder was not read, and a command, a
+ * tool the editor does not know (also when it names a place) or anything else was not run.  The one
+ * owner of these three sentences on the hosted side: the reader of the request (we_ai_host.c) ends its
+ * reasons before them, and every refusal below adds them here.
+ * Return: the words, with no leading separator.
+ */
+static const char *host_outcome_of(enum host_tool_class cls)
+{
+ if (cls == HOST_TOOL_CLASS_WRITE) return HOST_NOTHING_WRITTEN;
+ if (cls == HOST_TOOL_CLASS_READ) return HOST_NOTHING_READ;
+ return HOST_NOTHING_RUN;
+}
 
 /**
  * host_no_place_refusal - Refuse a hosted request whose path names no place the scope can judge.
- * @f: the window the pane belongs to; @name: the CLI's tool; @path: the path its request carried, or
- * NULL; @outcome: what did not happen (HOST_NOTHING_WRITTEN or HOST_NOTHING_READ);
- * @why/@whysz: receive the sentence of the refusal.
+ * @f: the window the pane belongs to; @cls/@name: the tool's class and the CLI's name for it;
+ * @path: the path its request carried, or NULL; @why/@whysz: receive the sentence of the refusal.
  *
  * What the user gets: a path with a `~` in front, a request with no path, or a path the editor
  * cannot place is not the user's no.  The pane says why it was refused and the engine reads the
- * same sentence, for a read as for a write, so neither takes it for an answer the user never gave.
+ * same sentence, for a read as for a write, so neither takes it for an answer the user never gave,
+ * and it ends with what did not happen for this kind of tool (host_outcome_of).
  * The one place that words this refusal.
  */
-static void host_no_place_refusal(FENSTER *f, const char *name, const char *path, const char *outcome,
+static void host_no_place_refusal(FENSTER *f, enum host_tool_class cls, const char *name, const char *path,
                                   char *why, size_t whysz)
 {
  if (path && host_path_names_a_home(path)) {
   wpe_ai_trace("host %s path starts with ~: refused", name);
-  (void)wpe_fmt_shown(why, whysz, "%s names %s, a place the editor cannot judge; %s", name, path, outcome);
+  (void)wpe_fmt_shown(why, whysz, "%s names %s, a place the editor cannot judge; %s", name, path,
+                      host_outcome_of(cls));
  } else {
   wpe_ai_trace("host %s names no path: refused", name);
-  (void)wpe_fmt_shown(why, whysz, "%s names no place the editor can judge; %s", name, outcome);
+  (void)wpe_fmt_shown(why, whysz, "%s names no place the editor can judge; %s", name, host_outcome_of(cls));
  }
  host_say_refusal(f, why);
 }
@@ -21117,7 +21137,7 @@ static enum host_scope_answer host_scope_decide(FENSTER *f, const char *name, en
  if (cls != HOST_TOOL_CLASS_READ) return HOST_SCOPE_DIAL;
  target = ai_host_scope_path(name, path, abs, sizeof abs);
  if (!target) {
-  host_no_place_refusal(f, name, path, HOST_NOTHING_READ, why, whysz);
+  host_no_place_refusal(f, cls, name, path, why, whysz);
   return HOST_SCOPE_DENY;
  }
  verdict = ai_scope_ask_read(f, name, target, folder, sizeof folder);
@@ -21278,7 +21298,7 @@ static const char *host_write_place(FENSTER *f, const char *name, const char *pa
 /* What a hosted write's box says for a field the engine did not send, and what the engine and the pane
    read when the box could not be put up. */
 #define HOST_FIELD_NOT_SENT "(not sent)"
-#define HOST_WRITE_NOT_SHOWN "the change could not be shown; nothing was written"
+#define HOST_WRITE_NOT_SHOWN "the change could not be shown"
 /* How a head field of a cell shows a control byte: the first printable byte is a space, and 0x7f
    (DEL) is not printable. */
 #define HOST_HEAD_FIRST_PRINTABLE 0x20
@@ -21286,6 +21306,18 @@ static const char *host_write_place(FENSTER *f, const char *name, const char *pa
 /* The most bytes an Edit or MultiEdit may change (places times the lengths of the two texts), so the box
    of an Edit stays one a person can read through; more is refused with a sentence. */
 #define HOST_EDIT_CHANGED_MAX (1024UL * 1024UL)
+
+/**
+ * host_say_not_shown - Say that the box of a hosted request could not be put up, and what did not happen.
+ * @cls: the tool's class; @why/@whysz: receive the sentence.
+ *
+ * What the user gets: the pane and the engine read that the change could not be shown, ending with the
+ * words that are true for this tool (host_outcome_of), so an unknown tool is not said to have written.
+ */
+static void host_say_not_shown(enum host_tool_class cls, char *why, size_t whysz)
+{
+ (void)wpe_fmt_shown(why, whysz, "%s; %s", HOST_WRITE_NOT_SHOWN, host_outcome_of(cls));
+}
 
 /**
  * host_mark_name - The word the trace uses for the mark of a hosted write's box.
@@ -21373,17 +21405,18 @@ static int host_act_old_text(const wpe_host_act *act, const char *place, char **
  if (!text && wpe_read_outcome_missing(&outcome)) {
   *creates = 1;
   *old_text = strdup("");
-  if (!*old_text) (void)wpe_fmt_shown(why, whysz, "%s", HOST_WRITE_NOT_SHOWN);
+  if (!*old_text) host_say_not_shown(HOST_TOOL_CLASS_WRITE, why, whysz);
   return *old_text != NULL;
  }
  if (!text) {
-  (void)wpe_fmt_shown(why, whysz, "%s could not be read to show the change; nothing was written", act->path);
+  (void)wpe_fmt_shown(why, whysz, "%s could not be read to show the change; %s", act->path,
+                      host_outcome_of(HOST_TOOL_CLASS_WRITE));
   return 0;
  }
  if (len != strlen(text)) {
   free(text);
-  (void)wpe_fmt_shown(why, whysz, "%s holds a NUL byte, so the change cannot be shown whole; nothing was written",
-                      act->path);
+  (void)wpe_fmt_shown(why, whysz, "%s holds a NUL byte, so the change cannot be shown whole; %s",
+                      act->path, host_outcome_of(HOST_TOOL_CLASS_WRITE));
   return 0;
  }
  *old_text = text;
@@ -21398,20 +21431,21 @@ static int host_act_old_text(const wpe_host_act *act, const char *place, char **
 static void host_replace_refusal(enum wpe_ai_replace answer, const char *path, size_t times,
                                  char *why, size_t whysz)
 {
+ const char *outcome = host_outcome_of(HOST_TOOL_CLASS_WRITE);
  if (answer == WPE_AI_REPLACE_ABSENT)
-  (void)wpe_fmt_shown(why, whysz, "the text to replace is not in %s; nothing was written", path);
+  (void)wpe_fmt_shown(why, whysz, "the text to replace is not in %s; %s", path, outcome);
  else if (answer == WPE_AI_REPLACE_MANY)
   (void)wpe_fmt_shown(why, whysz,
-                      "the text to replace is in %s %zu times and the request does not say all; nothing was written",
-                      path, times);
+                      "the text to replace is in %s %zu times and the request does not say all; %s",
+                      path, times, outcome);
  else if (answer == WPE_AI_REPLACE_NOTHING)
-  (void)wpe_fmt_shown(why, whysz, "the request replaces nothing in %s; nothing was written", path);
+  (void)wpe_fmt_shown(why, whysz, "the request replaces nothing in %s; %s", path, outcome);
  else if (answer == WPE_AI_REPLACE_TOO_BIG)
   (void)wpe_fmt_shown(why, whysz,
-                      "the change to %s is more than %lu bytes, too big to show; nothing was written",
-                      path, (unsigned long)HOST_EDIT_CHANGED_MAX);
+                      "the change to %s is more than %lu bytes, too big to show; %s",
+                      path, (unsigned long)HOST_EDIT_CHANGED_MAX, outcome);
  else
-  (void)wpe_fmt_shown(why, whysz, "%s", HOST_WRITE_NOT_SHOWN);
+  host_say_not_shown(HOST_TOOL_CLASS_WRITE, why, whysz);
 }
 
 /**
@@ -21444,13 +21478,13 @@ static char *host_act_edited_text(const wpe_host_act *act, const char *old_text,
   changed = times * (strlen(one->old_text) + strlen(one->new_text));
   budget = changed < budget ? budget - changed : 0;
  }
- if (!current) (void)wpe_fmt_shown(why, whysz, "%s", HOST_WRITE_NOT_SHOWN);
+ if (!current) host_say_not_shown(HOST_TOOL_CLASS_WRITE, why, whysz);
  return current;
 }
 
 /**
  * host_act_texts - The two texts of a hosted write: the file as it is and as it will be.
- * @act: the request read whole; @place: where the file is; @old_text/@new_text: receive the malloc'd
+ * @cls: the tool's class; @act: the request read whole; @place: where the file is; @old_text/@new_text: receive the malloc'd
  * texts; @creates: receives 1 when the file is not there yet; @why/@whysz: receive the sentence of a
  * refusal.
  *
@@ -21460,8 +21494,8 @@ static char *host_act_edited_text(const wpe_host_act *act, const char *old_text,
  * of its request.  The only function of the hosted side that reads the file from the disk.
  * Return: 1, or 0 with the sentence.
  */
-static int host_act_texts(const wpe_host_act *act, const char *place, char **old_text, char **new_text,
-                          int *creates, char *why, size_t whysz)
+static int host_act_texts(enum host_tool_class cls, const wpe_host_act *act, const char *place,
+                          char **old_text, char **new_text, int *creates, char *why, size_t whysz)
 {
  *old_text = NULL;
  *new_text = NULL;
@@ -21475,7 +21509,7 @@ static int host_act_texts(const wpe_host_act *act, const char *place, char **old
   else *new_text = host_act_edited_text(act, *old_text, why, whysz);
  }
  if (*old_text && *new_text) return 1;
- if (!why[0]) (void)wpe_fmt_shown(why, whysz, "%s", HOST_WRITE_NOT_SHOWN);
+ if (!why[0]) host_say_not_shown(cls, why, whysz);
  free(*old_text);
  free(*new_text);
  *old_text = NULL;
@@ -21497,13 +21531,15 @@ static int host_write_texts(FENSTER *f, const char *name, const wpe_host_act *ac
                             char **new_text, int *creates, char *why, size_t whysz)
 {
  char place[WPE_PATH_RESOLVED_MAX];
+ enum host_tool_class cls = ai_host_tool_class(name);
  const char *where = host_write_place(f, name, act->path, place, sizeof place);
  if (!where) {
-  (void)wpe_fmt_shown(why, whysz, "%s could not be read to show the change; nothing was written", act->path);
+  (void)wpe_fmt_shown(why, whysz, "%s could not be read to show the change; %s", act->path,
+                      host_outcome_of(cls));
   host_say_refusal(f, why);
   return 0;
  }
- if (host_act_texts(act, where, old_text, new_text, creates, why, whysz)) return 1;
+ if (host_act_texts(cls, act, where, old_text, new_text, creates, why, whysz)) return 1;
  host_say_refusal(f, why);
  return 0;
 }
@@ -21557,7 +21593,7 @@ static enum ai_answer host_write_confirm(FENSTER *f, const char *name, const wpe
  free(old_text);
  free(new_text);
  if (answer == AI_ANSWER_LOST) {
-  (void)wpe_fmt_shown(why, whysz, "%s", HOST_WRITE_NOT_SHOWN);
+  host_say_not_shown(ai_host_tool_class(name), why, whysz);
   host_write_trace(name, target, mark, "refused");
   return answer;
  }
@@ -21610,17 +21646,18 @@ static int host_write_passes(FENSTER *f, const char *name, const wpe_host_act *a
 
 /**
  * host_write_no_place - Refuse a hosted write whose path names no place the scope can judge.
- * @f: the window the pane belongs to; @name: the CLI's tool; @path: the path its request carried;
- * @why/@whysz: receive the sentence of the refusal.
+ * @f: the window the pane belongs to; @cls/@name: the tool's class and the CLI's name for it;
+ * @path: the path its request carried; @why/@whysz: receive the sentence of the refusal.
  *
  * What the user gets: a path with a `~` in front, or one the editor cannot place, is not the user's
  * no.  The pane says why it was refused and the engine reads the same sentence, so neither takes it
  * for an answer the user never gave.
  * Return: 0, deny.
  */
-static int host_write_no_place(FENSTER *f, const char *name, const char *path, char *why, size_t whysz)
+static int host_write_no_place(FENSTER *f, enum host_tool_class cls, const char *name, const char *path,
+                               char *why, size_t whysz)
 {
- host_no_place_refusal(f, name, path, HOST_NOTHING_WRITTEN, why, whysz);
+ host_no_place_refusal(f, cls, name, path, why, whysz);
  return 0;
 }
 
@@ -21665,7 +21702,7 @@ static int host_write_decides(FENSTER *f, enum host_tool_class cls, const char *
  char abs[WPE_PATH_RESOLVED_MAX];
  const char *target = ai_host_scope_path(name, act->path, abs, sizeof abs);
  int mark;
- if (!target) return host_write_no_place(f, name, act->path, why, whysz);
+ if (!target) return host_write_no_place(f, cls, name, act->path, why, whysz);
  mark = ai_agent_where_mark(wpe_ai_scope_judge(f, target, WPE_SCOPE_WRITE, NULL, 0));
  if (host_write_needs_box(cls, mark))
   return host_write_confirm(f, name, act, target, mark, why, whysz) == AI_ANSWER_YES;
@@ -21745,14 +21782,17 @@ static enum wpe_host_act_kind host_act_classify(enum host_tool_class cls, const 
 
 /**
  * host_refuse_unreadable - Refuse a request the editor cannot show whole, and say why on both sides.
- * @f: the window the pane belongs to; @act: the request, UNREADABLE; @why/@whysz: receive the sentence.
+ * @f: the window the pane belongs to; @cls: the tool's class; @act: the request, UNREADABLE;
+ * @why/@whysz: receive the sentence.
  *
  * What the user gets: the pane says the sentence, and the engine reads the same one as the reason, so
- * a request that was never asked about is not taken for the user's "no".
+ * a request that was never asked about is not taken for the user's "no".  The reader's reason ends
+ * with what did not happen for this kind of tool (host_outcome_of): a Read says nothing was read.
  */
-static void host_refuse_unreadable(FENSTER *f, const wpe_host_act *act, char *why, size_t whysz)
+static void host_refuse_unreadable(FENSTER *f, enum host_tool_class cls, const wpe_host_act *act,
+                                   char *why, size_t whysz)
 {
- (void)wpe_fmt_shown(why, whysz, "%s", act->whole);
+ (void)wpe_fmt_shown(why, whysz, "%s; %s", act->whole, host_outcome_of(cls));
  host_say_refusal(f, why);
 }
 
@@ -21774,7 +21814,7 @@ static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const ch
  enum host_scope_answer scope;
  int ok;
  if (kind == WPE_HOST_ACT_UNREADABLE) {
-  host_refuse_unreadable(f, act, why, whysz);
+  host_refuse_unreadable(f, cls, act, why, whysz);
   return 0;
  }
  if (kind != WPE_HOST_ACT_NONE) {

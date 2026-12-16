@@ -24,15 +24,18 @@ DIFF_OPEN = "box diff-box open"
 OUTSIDE = "../out/x"
 
 
-def _ask_fields(tmp_path, tool, tool_input, policy, steps=None, box=APPROVE_BOX, files=None):
+def _ask_fields(tmp_path, tool, tool_input, policy, steps=None, box=APPROVE_BOX, files=None, links=None):
     """One hosted turn in which the stand-in asks for `tool` with the Python value `tool_input`.  When
-    `steps` is given the box named `box` is expected, and `steps(s, trace, seen)` answers it.  Returns
+    `steps` is given the box named `box` is expected, and `steps(s, trace, seen)` answers it.  `links`
+    maps a name in the workspace to the folder it is a link to.  Returns
     (trace, answer, pane text, seen, ws); seen["first"] is the box's first screen."""
     ws = tmp_path / "ws"
     (tmp_path / "out").mkdir()
     ws.mkdir()
     for name, data in (files or {}).items():
         (ws / name).write_text(data)
+    for name, target in (links or {}).items():
+        (ws / name).symlink_to(target)
     mock = ws / "mock_perm.py"
     mock.write_text(MOCK_PERM % {"tool": tool, "input": repr(tool_input)})
     trace = tmp_path / "h.trace"
@@ -249,3 +252,185 @@ def test_x2_a_request_nested_deeper_than_can_be_searched_is_refused(tmp_path):
     tool_input = _nested(7, OUTSIDE)
     trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", tool_input, "auto")
     _refused(answer, trace, pane + seen["screen"], "nests its fields deeper than the editor can judge; nothing was run")
+
+
+# ---- a `file:` text is a place: the file its URL opens is judged beside the path the text is -------------
+
+NOT_PLAIN = "a file: URL that is not a plain absolute path, which tools read in different ways; nothing was run"
+OTHER_HOST = "a file on another host; nothing was run"
+
+
+def _fill(value, tmp_path):
+    """The request with {OUT} (a file beyond the workspace) and {WS} (the workspace) written out, in any
+    string of a nested value."""
+    if isinstance(value, str):
+        return value.replace("{OUT}", str(tmp_path / "out" / "x")).replace("{WS}", str(tmp_path / "ws"))
+    if isinstance(value, list):
+        return [_fill(v, tmp_path) for v in value]
+    if isinstance(value, dict):
+        return {k: _fill(v, tmp_path) for k, v in value.items()}
+    return value
+
+
+def _judged_in_a_box(tmp_path, tool_input, policy, links=None):
+    """The request names a file beyond the workspace: the diff box marks it and the yes sends it back whole."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", tool_input, policy, _yes, box="diff-box",
+                                                links=links)
+    assert "outside the workspace" in seen["first"], "the place is not marked:\n" + seen["first"]
+    _sent(tool_input, answer)
+
+
+def _passes_unasked(tmp_path, tool_input, policy="auto"):
+    """The request names nothing beyond the workspace: no box, and it is sent back whole."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", tool_input, policy)
+    assert APPROVE_OPEN not in trace and DIFF_OPEN not in trace, trace
+    _sent(tool_input, answer)
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("policy", ["ask", "edits", "auto"])
+@pytest.mark.parametrize("url", ["file://{OUT}", "file:{OUT}", "file://localhost{OUT}", "FILE://LocalHost{OUT}",
+                                 "file:///{OUT}"],
+                         ids=["empty-host", "one-slash", "localhost", "upper-case", "four-slashes"])
+def test_url_a_file_url_under_any_key_is_judged_at_every_dial(tmp_path, url, policy):
+    """A tool that opens `file:///beyond` is asked about at auto too.  Mutation: host_act_add_text skips
+    the URL readings."""
+    _judged_in_a_box(tmp_path, _fill({"uri": url, "payload": "PAYTOKEN"}, tmp_path), policy)
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("tool_input", [{"uri": "jar:file://{OUT}!/a"}, {"note": "view-source:file:{OUT}"},
+                                        {"note": "see file://{OUT}"}],
+                         ids=["jar", "view-source", "in-a-sentence"])
+def test_url_a_file_url_inside_another_scheme_is_judged(tmp_path, tool_input):
+    """A URL that carries a file URL, or a sentence that holds one, is judged as the file it opens.
+    Mutation: a URL opens only at the start of the text."""
+    _judged_in_a_box(tmp_path, _fill(tool_input, tmp_path), "auto")
+
+
+# @scenario SC-ai-agent-51
+def test_url_a_file_url_after_leading_blanks_is_read_from_its_start(tmp_path):
+    """URL parsers drop the blanks before the scheme, so `  file:etc/x` is a relative file: URL.  Spaces
+    stand for the blanks: a tab would be laid out by the pane, not worded by it.
+    Mutation: the start of the text is not taken after leading blanks."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", {"uri": "  file:etc/x"}, "auto")
+    _refused(answer, trace, pane + seen["screen"], NOT_PLAIN)
+
+
+# @scenario SC-ai-agent-51
+def test_url_a_nested_file_url_opens_whatever_follows_it(tmp_path):
+    """After a `:` the URL opens whatever its body is, so a relative one inside `jar:` is refused.
+    Mutation: an opening after `:` needs a `/` after it."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", {"uri": "jar:file:../out/x.jar!/a"}, "auto")
+    _refused(answer, trace, pane + seen["screen"], NOT_PLAIN)
+
+
+# @scenario SC-ai-agent-51
+def test_url_the_literal_reading_of_a_file_url_is_judged_too(tmp_path):
+    """A text is also the path it spells: `file:/<ws>/t.c` is inside as a URL, and as a path it goes
+    through the link `ws/file:` to a folder beyond.  Guard, green on the base.  Mutation: a text with a
+    URL reading drops its literal one."""
+    tool_input = _fill({"uri": "file:{WS}/t.c"}, tmp_path)
+    _judged_in_a_box(tmp_path, tool_input, "auto", links={"file:": tmp_path / "out"})
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("url", ["file://{WS}/t.c", "file://localhost{WS}/t.c"], ids=["empty-host", "localhost"])
+def test_url_a_file_url_inside_the_workspace_passes_at_auto(tmp_path, url):
+    """The guard against asking too much.  Mutation: every `file:` text is refused."""
+    _passes_unasked(tmp_path, _fill({"uri": url}, tmp_path))
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("policy", ["ask", "auto"])
+@pytest.mark.parametrize("url", ["file://srv/share/x", "file://127.0.0.1/etc/x", "file://localhost:80/etc/x",
+                                 "file://[::1]/etc/x", "file://user@localhost/etc/x"],
+                         ids=["name", "address", "port", "ipv6", "user"])
+def test_url_a_file_on_another_host_is_refused(tmp_path, url, policy):
+    """Only no host or `localhost` is this machine.  Mutation: the authority is skipped to its slash
+    whatever it is."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", {"uri": url}, policy)
+    _refused(answer, trace, pane + seen["screen"], OTHER_HOST)
+
+
+NOT_PLAIN_URLS = [
+    ("file://", "no-path"), ("file://localhost", "no-path-localhost"), ("file:etc/passwd", "relative"),
+    ("file:~/notes", "home"), ("file:///etc/%2e%2e/x", "escape"), ("file://{WS}/a\\..\\..\\..\\..\\etc\\x", "backslash"),
+    ("file://{WS}/.\t./x", "control-byte"), ("file://{WS}/t.c?x", "query"), ("file://{WS}/t.c#x", "fragment"),
+    ("jar:file:///etc/passwd!/../..{WS}/a", "dotdot"),
+]
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("policy", ["ask", "auto"])
+@pytest.mark.parametrize("url", [u for u, _ in NOT_PLAIN_URLS], ids=[i for _, i in NOT_PLAIN_URLS])
+def test_url_a_file_url_that_is_not_a_plain_absolute_path_is_refused(tmp_path, url, policy):
+    """Tools open these in different ways, so none is judged as one file.  Mutation, one per id: the test
+    of that id is dropped (no path, relative, `%`, `\\`, a control byte, `?` and `#`, a `..` component)."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", _fill({"uri": url}, tmp_path), policy)
+    _refused(answer, trace, pane + seen["screen"], NOT_PLAIN)
+
+
+# @scenario SC-ai-agent-51
+def test_url_each_reading_counts_toward_the_cap(tmp_path):
+    """Fifteen places and a file: text are seventeen readings (the text is two), one more than the editor
+    can judge, and it is the URL reading that crosses the limit.  Mutation: the URL readings are stored
+    without host_act_add_place's refusal."""
+    tool_input = _fill({"targets": ["d%d/x" % n for n in range(15)] + ["file://{WS}/t.c"]}, tmp_path)
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", tool_input, "auto")
+    _refused(answer, trace, pane + seen["screen"], "more than the editor can judge; nothing was run")
+
+
+PATH_KEY_URLS = [
+    ("Frob", {"path": "file://{OUT}"}, "path", "run"),
+    ("Write", {"file_path": "file://{OUT}", "content": "x"}, "file_path", "written"),
+    ("Read", {"file_path": "file://{OUT}"}, "file_path", "read"),
+    ("Grep", {"pattern": "x", "path": "file://{OUT}"}, "path", "read"),
+]
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("policy", ["ask", "auto"])
+@pytest.mark.parametrize("tool,tool_input,key,outcome", PATH_KEY_URLS, ids=[p[0] for p in PATH_KEY_URLS])
+def test_url_a_file_url_under_a_path_key_is_refused_for_every_tool(tmp_path, tool, tool_input, key, outcome, policy):
+    """Where a path belongs a URL is no path, and the sentence says what did not happen for that tool.
+    Mutation: host_act_path_keys_plain returns 1."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, tool, _fill(tool_input, tmp_path), policy)
+    _refused(answer, trace, pane + seen["screen"],
+             "under %s, a file: URL where a path belongs; nothing was %s" % (key, outcome))
+
+
+# @scenario SC-ai-agent-51
+def test_url_a_file_url_under_the_second_path_key_is_refused(tmp_path):
+    """All three keys are tested, not the first one present.  Mutation: only the first path key present
+    is tested."""
+    tool_input = _fill({"file_path": "t.c", "path": "file://{OUT}"}, tmp_path)
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", tool_input, "auto")
+    _refused(answer, trace, pane + seen["screen"], "under path, a file: URL where a path belongs")
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("tool_input", [{"dest": "{OUT}://b"}, {"dest": "x://../../out/y"}],
+                         ids=["absolute", "dotdot"])
+def test_url_a_path_with_a_scheme_mark_inside_is_a_place(tmp_path, tool_input):
+    """A `://` inside a path does not make it a web address.  Mutation: the exemption is `strstr(s, "://")`."""
+    _judged_in_a_box(tmp_path, _fill(tool_input, tmp_path), "auto")
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("tool_input", [{"dest": "..%2fout%2fx"}, {"dest": "..\\out\\x"}],
+                         ids=["percent", "backslash"])
+def test_url_a_plain_escape_or_backslash_is_not_decoded(tmp_path, tool_input):
+    """In a plain text `%2f` and `\\` are bytes of one file name, so nothing is judged.  Guard, green on
+    the base.  Mutation: a `%` refuses in any text (percent), a `\\` is a separator in a plain text
+    (backslash)."""
+    _passes_unasked(tmp_path, tool_input)
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("policy", ["ask", "auto"])
+def test_n4_a_home_place_of_an_unknown_tool_says_nothing_was_run(tmp_path, policy):
+    """The tool was not a write, so nothing was run.  Mutation: host_outcome_of gives "nothing was
+    written" for an unknown tool."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", {"note": "~/notes"}, policy)
+    _refused(answer, trace, pane + seen["screen"], "a place the editor cannot judge; nothing was run")

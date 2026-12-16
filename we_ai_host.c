@@ -177,10 +177,6 @@ static void host_write_digest(const wpe_host_act *act, char *sha)
 
 /* ---------------------------------------------------------------- the act */
 
-/* What did not happen when a request is refused: a file edit is not written, any other tool is not run. */
-#define HOST_OUTCOME_WRITE "nothing was written"
-#define HOST_OUTCOME_RUN "nothing was run"
-
 /* One key of a tool's input: its name, the JSON type it must have and whether it must be there. */
 typedef struct { const char *name; enum json_type type; int required; } host_act_key;
 
@@ -190,8 +186,7 @@ typedef struct {
  const char *tool;
  wpe_host_edit *edits;
  wpe_host_field *fields;
- const char *outcome;                 /* what did not happen when the act is refused: nothing was written / run */
- char said[HOST_DENY_WHY_MAX];
+ char said[HOST_DENY_WHY_MAX - HOST_DENY_OUTCOME_ROOM];  /* the refusal's reason, without what did not happen */
 } host_act_cx;
 
 typedef void (*host_act_reader)(struct json_object *in, host_act_cx *cx);
@@ -201,7 +196,9 @@ typedef void (*host_act_reader)(struct json_object *in, host_act_cx *cx);
  * @cx: the act being read; @fmt: the sentence.
  *
  * What the user gets: a request the editor cannot show whole is not asked about; the pane and the
- * engine both read the sentence.
+ * engine both read the sentence.  It says why only: what did not happen (nothing was written, read
+ * or run) is added by the one owner of those words, host_outcome_of in we_ai_ui.c, which knows the
+ * class of the tool.
  */
 static void host_act_refuse(host_act_cx *cx, const char *fmt, ...) WPE_FMT_PRINTF(2, 3);
 static void host_act_refuse(host_act_cx *cx, const char *fmt, ...)
@@ -218,8 +215,7 @@ static void host_act_refuse(host_act_cx *cx, const char *fmt, ...)
 /** host_act_refuse_shape - Refuse a request with a key missing, of a wrong type or with a NUL in a text. */
 static void host_act_refuse_shape(host_act_cx *cx, const char *key)
 {
- host_act_refuse(cx, "%s's request is not one the editor can show whole (%s); %s",
-                 cx->tool, key, cx->outcome);
+ host_act_refuse(cx, "%s's request is not one the editor can show whole (%s)", cx->tool, key);
 }
 
 /**
@@ -255,7 +251,7 @@ static int host_act_keys_known(struct json_object *in, const host_act_key *keys,
   const host_act_key *k = NULL;
   for (i = 0; i < n; i++) if (!strcmp(keys[i].name, name)) k = &keys[i];
   if (!k) {
-   host_act_refuse(cx, "%s carries \"%s\", which the editor cannot show; %s", cx->tool, name, cx->outcome);
+   host_act_refuse(cx, "%s carries \"%s\", which the editor cannot show", cx->tool, name);
    return 0;
   }
   if (!host_act_value_fits(val, k)) { host_act_refuse_shape(cx, name); return 0; }
@@ -307,8 +303,7 @@ static int host_act_edit_fill(struct json_object *in, wpe_host_edit *one, host_a
  one->new_text = host_act_text(in, "new_string");
  one->all = host_act_flag(in, "replace_all");
  if (wpe_ai_replacement_expands(one->new_text)) {
-  host_act_refuse(cx, "%s's new text holds $&, $`, $' or $$, which the engine may expand; nothing was written",
-                  cx->tool);
+  host_act_refuse(cx, "%s's new text holds $&, $`, $' or $$, which the engine may expand", cx->tool);
   return 0;
  }
  return 1;
@@ -429,54 +424,292 @@ static const char *host_act_whole_of(struct json_object *in)
    deeper is refused, since what lies below cannot be judged. */
 #define HOST_ACT_PLACE_DEPTH_MAX 6
 
+/* The scheme of a URL that names a file, in lower case, and its colon. */
+#define HOST_FILE_SCHEME "file"
+#define HOST_FILE_MARK "file:"
+#define HOST_FILE_MARK_LEN (sizeof HOST_FILE_MARK - 1)
+/* The only host a file: URL may name, and how many slashes open a host (`file://host/path`) or leave it
+   empty (`file:///path`; more slashes only repeat the root). */
+#define HOST_FILE_LOCAL_HOST "localhost"
+#define HOST_URL_SLASHES_HOST 2
+#define HOST_URL_SLASHES_EMPTY_HOST 3
+/* Where the bytes a URL parser drops or turns into something else end: a byte up to a space is a
+   control byte or a blank, and DEL is one too. */
+#define HOST_BYTE_BLANK_MAX 0x20
+#define HOST_BYTE_DEL 0x7f
+/* The bytes a tool reads in different ways inside a file: URL's path: an escape, a backslash (a
+   slash to some parsers), the start of a query or of a fragment. */
+#define HOST_URL_UNPLAIN_MARKS "%\\?#"
+
+/** host_ascii_lower - The lower case of an ASCII letter, any other byte as it is (the locale plays no part). */
+static int host_ascii_lower(int c)
+{
+ if (c >= 'A' && c <= 'Z') return c - 'A' + 'a';
+ return c;
+}
+
+/** host_starts_with_ci - Does the text start with @word (given in lower case), whatever its letter case? */
+static int host_starts_with_ci(const char *s, const char *word)
+{
+ for (; *word; s++, word++)
+  if (host_ascii_lower((unsigned char)*s) != (unsigned char)*word) return 0;
+ return 1;
+}
+
+/** host_equals_ci - Is the first @n bytes of the text exactly @word (in lower case), whatever its letter case? */
+static int host_equals_ci(const char *s, size_t n, const char *word)
+{
+ return strlen(word) == n && host_starts_with_ci(s, word);
+}
+
+/** host_is_scheme_byte - Can this byte be inside a URL scheme (a letter, a digit, `+`, `-`, `.`)? */
+static int host_is_scheme_byte(int c)
+{
+ int lower = host_ascii_lower(c);
+ if (lower >= 'a' && lower <= 'z') return 1;
+ if (c >= '0' && c <= '9') return 1;
+ return c == '+' || c == '-' || c == '.';
+}
+
+/** host_scheme_len - How many bytes of the text are a URL scheme (a letter, then scheme bytes), 0 for none. */
+static size_t host_scheme_len(const char *s)
+{
+ size_t n = 0;
+ int lower = host_ascii_lower((unsigned char)s[0]);
+ if (lower < 'a' || lower > 'z') return 0;
+ while (host_is_scheme_byte((unsigned char)s[n])) n++;
+ return n;
+}
+
+/**
+ * host_holds_file_mark - Does the text hold `file:` anywhere, in any letter case?
+ * @s: a string of the request.
+ */
+static int host_holds_file_mark(const char *s)
+{
+ for (; *s; s++)
+  if (host_starts_with_ci(s, HOST_FILE_MARK)) return 1;
+ return 0;
+}
+
+/**
+ * host_text_is_web_address - Is this text a web address, which names no place of this machine?
+ * @s: a string of the request.
+ *
+ * A web address starts with a scheme and `://` (`https://example.org/a/b`), the scheme is not `file`,
+ * and the text holds no `..` and no `file:` inside, so a path written with a `://` in it
+ * (`/etc/cron.d/a://b`, `x://../../out/y`) or a URL that carries a file URL (`jar:file:///etc/x`) is
+ * still read as a place.
+ * Return: 1 for a web address.
+ */
+static int host_text_is_web_address(const char *s)
+{
+ size_t n = host_scheme_len(s);
+ if (n == 0 || strncmp(s + n, "://", 3) != 0) return 0;
+ if (host_equals_ci(s, n, HOST_FILE_SCHEME)) return 0;
+ if (strstr(s, "..")) return 0;
+ return !host_holds_file_mark(s);
+}
+
 /**
  * host_text_is_place - Does this text of a request read as a place in the file system?
  * @s: a string of the request.
  *
- * A text is a place when it is not empty, is not a URL (it holds no `://`), and starts with `/` or
- * `~`, is `..`, or has a `/` inside; a blank or a control byte in it does not change that.  The test
- * errs toward judging: a sentence that only looks like a place is judged inside the workspace and
- * passes where a file inside would, so the price of a false hit is a box, while a place that is missed
- * would be written unjudged.  A text that starts with `~` names a home folder, which cannot be judged,
- * so a request holding one is refused, never passed.
+ * A text is a place when it is not empty, is not a web address (host_text_is_web_address), and starts
+ * with `/` or `~`, is `..`, or has a `/` inside; a blank or a control byte in it does not change that.
+ * The test errs toward judging: a sentence that only looks like a place is judged inside the workspace
+ * and passes where a file inside would, so the price of a false hit is a box, while a place that is
+ * missed would be written unjudged.  A text that starts with `~` names a home folder, which cannot be
+ * judged, so a request holding one is refused, never passed.  This is the literal reading of a text;
+ * the readings of the `file:` URLs inside it are host_act_add_file_urls's.
  * Return: 1 for a place.
  */
 static int host_text_is_place(const char *s)
 {
  /* A space or a control byte does not make a text less of a place ("../my dir/x" is one):
     judging a sentence that holds a slash costs a question, missing a place costs a write. */
- if (!s[0] || strstr(s, "://")) return 0;
+ if (!s[0] || host_text_is_web_address(s)) return 0;
  return s[0] == '/' || s[0] == '~' || !strcmp(s, "..") || strchr(s, '/') != NULL;
+}
+
+/**
+ * host_file_url_body - Find the next `file:` URL in a text, and give what follows its colon.
+ * @text: the whole string; @from: where to look, the text itself or the bytes after an opening.
+ *
+ * The one place that decides where a file: URL opens, for the places a tool reads and for the three
+ * path keys.  A URL opens at `file:` in any letter case when it is the start of the text (after
+ * leading blanks and control bytes, which URL parsers drop), when it follows a `:` (`jar:file:...`,
+ * `view-source:file:...`, whatever the body), or when the next byte is `/` (`see file:///etc/x`).
+ * Return: the bytes after the colon, which run to the end of the text, or NULL when there is no more.
+ */
+static const char *host_file_url_body(const char *text, const char *from)
+{
+ const char *start = text;
+ const char *p;
+ while (*start && (unsigned char)*start <= HOST_BYTE_BLANK_MAX) start++;
+ for (p = from; *p; p++) {
+  if (!host_starts_with_ci(p, HOST_FILE_MARK)) continue;
+  if (p == start || (p > text && p[-1] == ':') || p[HOST_FILE_MARK_LEN] == '/') return p + HOST_FILE_MARK_LEN;
+ }
+ return NULL;
+}
+
+/** What a file: URL's body is: a place to judge, no place at all, a file on another host, or no plain path. */
+enum host_url_verdict { HOST_URL_PLACE, HOST_URL_EMPTY, HOST_URL_OTHER_HOST, HOST_URL_NOT_PLAIN };
+
+/** host_is_unplain_byte - Is this byte one a URL parser reads in a way other than a file name's own? */
+static int host_is_unplain_byte(unsigned char c)
+{
+ if (c < HOST_BYTE_BLANK_MAX || c == HOST_BYTE_DEL) return 1;
+ return c != 0 && strchr(HOST_URL_UNPLAIN_MARKS, c) != NULL;
+}
+
+/** host_starts_dotdot_component - Is the component at @p exactly `..`? */
+static int host_starts_dotdot_component(const char *p)
+{
+ return p[0] == '.' && p[1] == '.' && (p[2] == '/' || p[2] == '\0');
+}
+
+/**
+ * host_url_path_is_plain - Is this absolute path one every URL parser opens as the same file?
+ * @p: the path, starting at its first `/`.
+ *
+ * It holds no `..` component and none of the bytes a parser reads in its own way (an escape, a
+ * backslash, a query or fragment mark, a control byte), so the file the editor judges is the file
+ * Node, Python, Java or the kernel open.
+ * Return: 1 when plain.
+ */
+static int host_url_path_is_plain(const char *p)
+{
+ for (; *p; p++) {
+  if (host_is_unplain_byte((unsigned char)*p)) return 0;
+  if (*p == '/' && host_starts_dotdot_component(p + 1)) return 0;
+ }
+ return 1;
+}
+
+/**
+ * host_file_url_local_path - The path of a URL written `file://<host>...`, when the host is this machine.
+ * @rest: what follows the two slashes; @path: receives the path, a suffix of @rest.
+ * Return: HOST_URL_PLACE, HOST_URL_OTHER_HOST for any host but `localhost` (in any letter case, whole),
+ * or HOST_URL_NOT_PLAIN when no path follows the host.
+ */
+static enum host_url_verdict host_file_url_local_path(const char *rest, const char **path)
+{
+ size_t host_len = strcspn(rest, "/");
+ if (!rest[0]) return HOST_URL_NOT_PLAIN;
+ if (!host_equals_ci(rest, host_len, HOST_FILE_LOCAL_HOST)) return HOST_URL_OTHER_HOST;
+ if (!rest[host_len]) return HOST_URL_NOT_PLAIN;
+ *path = rest + host_len;
+ return HOST_URL_PLACE;
+}
+
+/**
+ * host_file_url_path - Which file a file: URL opens, when it can be said without doubt.
+ * @body: what follows `file:`; @path: receives the place, a suffix of @body, so nothing is allocated.
+ *
+ * Only a plain absolute path is judged: `file:/P`, `file:///P` (and more slashes) and
+ * `file://localhost/P`.  Any other spelling is refused, because tools read it in different ways
+ * (`file:etc/x` is `/etc/x` to Node and a file of the working folder to Python): another host, no path,
+ * a relative body, a `..` component, a `%` escape, a backslash, a `?` or `#`, a control byte.
+ * Return: HOST_URL_PLACE, HOST_URL_EMPTY for `file:` alone (no place), HOST_URL_OTHER_HOST or
+ * HOST_URL_NOT_PLAIN.
+ */
+static enum host_url_verdict host_file_url_path(const char *body, const char **path)
+{
+ size_t slashes = strspn(body, "/");
+ enum host_url_verdict verdict = HOST_URL_PLACE;
+ if (!body[0]) return HOST_URL_EMPTY;
+ if (slashes == 0) return HOST_URL_NOT_PLAIN;
+ *path = body;
+ if (slashes == HOST_URL_SLASHES_HOST) verdict = host_file_url_local_path(body + slashes, path);
+ else if (slashes >= HOST_URL_SLASHES_EMPTY_HOST) *path = body + HOST_URL_SLASHES_HOST;
+ if (verdict != HOST_URL_PLACE) return verdict;
+ if (!host_url_path_is_plain(*path)) return HOST_URL_NOT_PLAIN;
+ return HOST_URL_PLACE;
 }
 
 /** host_act_add_place - Keep one more place the request names, or refuse it when it names too many. */
 static void host_act_add_place(host_act_cx *cx, const char *place)
 {
  if (cx->act.npaths >= WPE_HOST_ACT_PATHS_MAX) {
-  host_act_refuse(cx, "%s names more than %d places, more than the editor can judge; %s",
-                  cx->tool, WPE_HOST_ACT_PATHS_MAX, cx->outcome);
+  host_act_refuse(cx, "%s names more than %d places, more than the editor can judge",
+                  cx->tool, WPE_HOST_ACT_PATHS_MAX);
   return;
  }
  cx->act.paths[cx->act.npaths++] = place;
 }
 
 /**
+ * host_act_refuse_file_url - Refuse a request for a file: URL the editor cannot judge, and say which.
+ * @text: the string that holds it; @verdict: HOST_URL_OTHER_HOST or HOST_URL_NOT_PLAIN.
+ *
+ * What the user gets: the reason in a sentence, not a box about a file the editor could not name.
+ */
+static void host_act_refuse_file_url(host_act_cx *cx, const char *text, enum host_url_verdict verdict)
+{
+ if (verdict == HOST_URL_OTHER_HOST)
+  host_act_refuse(cx, "%s names %s, a file on another host", cx->tool, text);
+ else
+  host_act_refuse(cx, "%s names %s, a file: URL that is not a plain absolute path, which tools read in different ways",
+                  cx->tool, text);
+}
+
+/**
+ * host_act_add_file_urls - Keep the file every `file:` URL inside a text opens, or refuse the request.
+ * @text: a string of the request.
+ *
+ * What the user gets: a tool that opens `file:///etc/x` is judged as the file it will open, so the
+ * place beyond the workspace is asked about at every dial, and a URL the editor cannot place is
+ * refused with its reason, never passed unjudged.
+ */
+static void host_act_add_file_urls(host_act_cx *cx, const char *text)
+{
+ const char *body = host_file_url_body(text, text);
+ while (body && cx->act.kind != WPE_HOST_ACT_UNREADABLE) {
+  const char *path = NULL;
+  enum host_url_verdict verdict = host_file_url_path(body, &path);
+  if (verdict == HOST_URL_PLACE) host_act_add_place(cx, path);
+  else if (verdict != HOST_URL_EMPTY) host_act_refuse_file_url(cx, text, verdict);
+  body = host_file_url_body(text, body);
+ }
+}
+
+/**
+ * host_act_add_text - Keep every place a text of the request names: the one it spells and the files its URLs open.
+ * @v: a JSON string of the request.
+ *
+ * The one place that reads the places of a string.  A `file:` text has two readings, the path it is
+ * literally (a tool that takes a path) and the file its URL opens (a tool that takes a URL); the
+ * editor does not know which one the tool takes, so it judges both.  A text with a NUL inside is
+ * refused: the place judged would be cut where the engine's is not.
+ */
+static void host_act_add_text(host_act_cx *cx, struct json_object *v)
+{
+ const char *text = json_object_get_string(v);
+ if ((size_t)json_object_get_string_len(v) != strlen(text)) {
+  host_act_refuse_shape(cx, "input");
+  return;
+ }
+ if (host_text_is_place(text)) host_act_add_place(cx, text);
+ host_act_add_file_urls(cx, text);
+}
+
+/**
  * host_act_collect_value - Keep every place a value of the request holds, whatever its key.
  * @v: the value; @depth: how far down it lies.
  *
- * A string that reads as a place is kept, an array and an object are searched element by element.
- * A string with a NUL inside is refused: the place judged would be cut where the engine's is not.
+ * A string is read by host_act_add_text, an array and an object are searched element by element.
  */
 static void host_act_collect_value(host_act_cx *cx, struct json_object *v, int depth)
 {
  if (cx->act.kind == WPE_HOST_ACT_UNREADABLE) return;
  if (depth > HOST_ACT_PLACE_DEPTH_MAX) {
-  host_act_refuse(cx, "%s nests its fields deeper than the editor can judge; %s", cx->tool, cx->outcome);
+  host_act_refuse(cx, "%s nests its fields deeper than the editor can judge", cx->tool);
   return;
  }
  if (json_object_is_type(v, json_type_string)) {
-  if ((size_t)json_object_get_string_len(v) != strlen(json_object_get_string(v))) host_act_refuse_shape(cx, "input");
-  else if (host_text_is_place(json_object_get_string(v))) host_act_add_place(cx, json_object_get_string(v));
+  host_act_add_text(cx, v);
  } else if (json_object_is_type(v, json_type_array)) {
   size_t i, n = json_object_array_length(v);
   for (i = 0; i < n; i++) host_act_collect_value(cx, json_object_array_get_idx(v, i), depth + 1);
@@ -495,6 +728,31 @@ static int host_act_is_path_key(const char *name)
  for (i = 0; i < HOST_PATH_KEYS_N; i++)
   if (!strcmp(name, host_path_keys[i])) return 1;
  return 0;
+}
+
+/**
+ * host_act_path_keys_plain - Refuse a request that names a file: URL where a path belongs.
+ * @in: the input object of any tool; @cx: receives the refusal.
+ *
+ * What the user gets: under `file_path`, `path` or `notebook_path` a tool takes a plain path, never a
+ * URL, so a `file:` text there is not read as a file it might open: the request is refused with the
+ * key named, for a write, a read and a tool the editor does not know alike.  All three keys are
+ * tested, not the first one present.  A real folder called `file:` under one of them is refused too.
+ * Return: 1 when no path key holds one, else 0 with the act refused.
+ */
+static int host_act_path_keys_plain(struct json_object *in, host_act_cx *cx)
+{
+ struct json_object *p;
+ size_t i;
+ if (!json_object_is_type(in, json_type_object)) return 1;
+ for (i = 0; i < HOST_PATH_KEYS_N; i++) {
+  if (!json_object_object_get_ex(in, host_path_keys[i], &p) || !json_object_is_type(p, json_type_string)) continue;
+  if (!host_file_url_body(json_object_get_string(p), json_object_get_string(p))) continue;
+  host_act_refuse(cx, "%s names %s under %s, a file: URL where a path belongs",
+                  cx->tool, json_object_get_string(p), host_path_keys[i]);
+  return 0;
+ }
+ return 1;
 }
 
 /**
@@ -651,14 +909,13 @@ static void host_act_read(const char *tool, struct json_object *in, host_act_cx 
  host_act_reader reader = host_act_reader_of(tool);
  size_t i;
  cx->tool = tool;
- cx->outcome = HOST_OUTCOME_WRITE;
  cx->act.kind = WPE_HOST_ACT_NONE;
  cx->act.path = host_tool_path(in);
+ if (!host_act_path_keys_plain(in, cx)) return;
  if (reader) {
   reader(in, cx);
   return;
  }
- cx->outcome = HOST_OUTCOME_RUN;
  for (i = 0; i < sizeof host_command_tables / sizeof host_command_tables[0]; i++) {
   if (strcmp(tool, host_command_tables[i].tool)) continue;
   host_act_read_command(in, cx, host_command_tables[i].keys, host_command_tables[i].n);

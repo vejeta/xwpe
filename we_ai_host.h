@@ -27,6 +27,9 @@ typedef struct wpe_host wpe_host;
 
 /* The most bytes of the reason a refused permission carries back to the engine. */
 #define HOST_DENY_WHY_MAX 1200
+/* The bytes of that reason kept for the words that say what did not happen ("; nothing was
+   written"), which the editor adds after the reader's sentence so a long place never cuts them off. */
+#define HOST_DENY_OUTCOME_ROOM 32
 
 /* What a permission request asks the engine to do, read whole before anyone is asked.
    NONE: a tool that is no file edit: Bash, WebFetch and WebSearch are read key by key (an unknown key
