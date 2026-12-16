@@ -31,6 +31,11 @@ folder, is a path of N bytes made by hand; it fails when the test's own
 folder is already longer than N (the folder exists).  deep_folder.at_least
 makes it.
 
+Rule P4: no function named short* makes its folder with tempfile.mkdtemp.
+That folder is as long as TMPDIR, so a row about a field's width or a wrapped
+sentence (the Save box, a message that names a path) fails at a long TMPDIR for
+a reason that is not its subject.  deep_folder.short_folder makes it.
+
   check_test_paths.py [--srcdir DIR] [--allow FILE] [--selftest]
 
 --selftest plants one offence per rule and a clean file in a scratch folder
@@ -49,7 +54,10 @@ import tempfile
 RULE_NEEDLES = "P1"
 RULE_TITLE = "P2"
 RULE_LOOP = "P3"
-RULES = (RULE_NEEDLES, RULE_TITLE, RULE_LOOP)
+RULE_SHORT = "P4"
+RULES = (RULE_NEEDLES, RULE_TITLE, RULE_LOOP, RULE_SHORT)
+SHORT_PREFIX = "short"                # a function that promises a short folder
+FOLDER_TEMP_MAKERS = ("mkdtemp",)
 PANE_READERS = ("pane_text_with_history", "pane_rows_with_history")
 NEEDLES_KEYWORD = "needle_words"
 NEEDLES_POSITION = 1
@@ -114,6 +122,10 @@ CANARIES = {
         '    while len(deep) < total:\n'
         '        deep = os.path.join(deep, "d" * 40)\n'
         '    os.makedirs(deep)\n', RULE_LOOP, 4),
+    "short_fixture.py": (
+        'import tempfile\n'
+        'def short_dir():\n'
+        '    return tempfile.mkdtemp(prefix="c2b")\n', RULE_SHORT, 3),
     "clean.py": (
         '"""A "\\u25a1 \\u2715" and q (x) q in a docstring."""\n'
         'import os\n'
@@ -390,13 +402,29 @@ def _loop_offences(tree):
     return sorted(set(lines))
 
 
+def _short_folder_offences(tree):
+    """Lines where a function named short* makes its folder with mkdtemp:
+    under a long TMPDIR that folder is as long as TMPDIR, so the row is no
+    longer about what its name says.  deep_folder.short_folder makes it."""
+    lines = []
+    for name, scope in _functions(tree):
+        if scope is tree or not name.startswith(SHORT_PREFIX):
+            continue
+        for node in _walk_own(scope):
+            if isinstance(node, ast.Call) \
+                    and _call_name(node) in FOLDER_TEMP_MAKERS:
+                lines.append(node.lineno)
+    return sorted(set(lines))
+
+
 def offences(source, name="<source>"):
     """({rule: [line, ...]}, [(function, line)]): the offences of the
     Python @source and the computed sites of rule P1."""
     tree = ast.parse(source, filename=name)
     weak, computed = _needle_offences(tree)
     found = {RULE_NEEDLES: sorted(weak), RULE_TITLE: _title_offences(tree),
-             RULE_LOOP: _loop_offences(tree)}
+             RULE_LOOP: _loop_offences(tree),
+             RULE_SHORT: _short_folder_offences(tree)}
     return found, computed
 
 
@@ -427,7 +455,7 @@ def scan(root):
                 continue
             if rule == RULE_NEEDLES and rel in NEEDLE_EXEMPT_FILES:
                 continue
-            if rule == RULE_LOOP and rel == OWNER_FILE:
+            if rule in (RULE_LOOP, RULE_SHORT) and rel == OWNER_FILE:
                 continue
             if lines:
                 found[(rel, rule)] = lines
@@ -463,6 +491,8 @@ WHY = {
                 "wpe_driver.active_window_title (or window_buttons_on)",
     RULE_LOOP: "a path is grown to a length by hand; use "
                "deep_folder.at_least",
+    RULE_SHORT: "a short folder is made with mkdtemp, so it is as long as "
+                "TMPDIR; use deep_folder.short_folder",
 }
 
 

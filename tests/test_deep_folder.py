@@ -10,6 +10,7 @@ about the system's refusal still makes a path that is refused.
 Run: tests/.venv/bin/python -m pytest -q tests/test_deep_folder.py
 """
 import os
+import tempfile
 
 import pytest
 
@@ -140,6 +141,23 @@ def test_a_row_about_a_path_near_a_length_skips_under_a_longer_folder(tmp_path):
         deep_folder.premise_not_past(tmp_path, len(str(tmp_path)))
     assert "already past" in str(skipped.value)
     deep_folder.premise_not_past(tmp_path, len(str(tmp_path)) + 1)
+
+
+# @scenario SC-test-paths-06
+def test_short_folder_is_short_whatever_tmpdir_is(tmp_path, monkeypatch):
+    """A row about a field's width or a wrapped sentence gets a short folder
+    under a long TMPDIR, and one inside TMPDIR when that is short."""
+    long_base = deep_folder.at_least(tmp_path, deep_folder.SHORT_BASE_MAX + 60)
+    monkeypatch.setattr(tempfile, "tempdir", long_base)
+    with deep_folder.short_folder("sf") as far:
+        assert os.path.isdir(far)
+        assert far.startswith(deep_folder.SHORT_BASE_FALLBACK + os.sep)
+        assert len(far) < deep_folder.SHORT_BASE_MAX
+    assert not os.path.exists(far), "the folder is removed when the block ends"
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(deep_folder, "SHORT_BASE_MAX", len(str(tmp_path)))
+    with deep_folder.short_folder("sf") as near:
+        assert near.startswith(str(tmp_path))
 
 
 def test_under_the_limit_leaves_only_the_room_asked(tmp_path, small_system):

@@ -28,13 +28,12 @@ Run: WPE_BIN=$PWD/wpe pytest tests/test_read_waits.py (as wpe, never we).
 import contextlib
 import os
 import resource
-import shutil
-import tempfile
 import time
 from pathlib import Path
 
 import pytest
 
+import deep_folder
 from host_tools import require
 from wpe_driver import WpeSession, ALT
 
@@ -56,9 +55,8 @@ PROJECT_TEXT = ("#\n# xwpe - project-file: p.prj\n#\n\nCMP=\tgcc\nCMPFLAGS=\t-g\
 def short_dir():
     """A short folder of the row's own: a sentence that names a long
     temporary path wraps, and the rows read its words, not its layout."""
-    path = tempfile.mkdtemp(prefix="rw")
-    yield Path(path)
-    shutil.rmtree(path, ignore_errors=True)
+    with deep_folder.short_folder("rw") as path:
+        yield Path(path)
 
 
 @contextlib.contextmanager
