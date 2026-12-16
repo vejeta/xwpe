@@ -2946,6 +2946,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_round8.py \
   tests/test_ai_contain_round9.py \
   tests/test_ai_contain_watch.py \
+  tests/test_ai_contain_wide_root.py \
   tests/test_ai_contain_writes.py \
   tests/test_ai_context.py \
   tests/test_ai_diagnostics.py \
