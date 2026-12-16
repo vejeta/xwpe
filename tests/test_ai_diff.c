@@ -239,6 +239,14 @@ int main(void)
  }
 
 #ifndef __SANITIZE_ADDRESS__
+/* The limit that makes an allocation fail: the address space where the
+   system has one, else the data size, which OpenBSD (no RLIMIT_AS) applies
+   to malloc's anonymous mappings too. */
+#ifdef RLIMIT_AS
+#define TEST_MEMORY_LIMIT RLIMIT_AS
+#else
+#define TEST_MEMORY_LIMIT RLIMIT_DATA
+#endif
  /* a result that cannot be allocated is reported, not written */
  {
   struct rlimit old, lim;
@@ -247,12 +255,12 @@ int main(void)
   enum wpe_ai_replace r = WPE_AI_REPLACE_DONE;
   memset(text, 'a', n); text[n] = '\0';
   memset(big, 'b', 4096); big[4096] = '\0';
-  if (sizeof(size_t) > 4 && getrlimit(RLIMIT_AS, &old) == 0) {
+  if (sizeof(size_t) > 4 && getrlimit(TEST_MEMORY_LIMIT, &old) == 0) {
    lim = old;
    lim.rlim_cur = (rlim_t)1 << 30;
-   if (setrlimit(RLIMIT_AS, &lim) == 0) {
+   if (setrlimit(TEST_MEMORY_LIMIT, &lim) == 0) {
     r = wpe_ai_text_replace(text, "a", big, 1, &times, &out);
-    setrlimit(RLIMIT_AS, &old);
+    setrlimit(TEST_MEMORY_LIMIT, &old);
    }
   }
   check(sizeof(size_t) <= 4 || (r == WPE_AI_REPLACE_NO_MEMORY && out == NULL && times == n),
