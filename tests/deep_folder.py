@@ -15,16 +15,23 @@ the editor.  Each row goes through one of these, by what it is about:
 - a folder that fits with just too little room left for a name:
   under_the_limit().
 
+A row about something else than the length (a Save box's field, a sentence
+that wraps) takes a short_folder().
+
 The folder is made by folder_of_length() (exact length) or by at_least()
 (a path of at least N bytes, whatever the base is, one short child when the
 base is already longer).  Nothing outside this module grows a path in a loop.
 """
+import contextlib
 import os
+import tempfile
 
 import pytest
 
 import procinfo
 
+SHORT_BASE_MAX = 40     # the longest TMPDIR a short folder is still made under
+SHORT_BASE_FALLBACK = "/tmp"    # where a short folder goes when TMPDIR is longer
 COMPONENT = 60          # bytes of each folder name in a deep folder
 NAME_MARGIN = 100       # room left for the file names a row makes in the folder
 
@@ -65,6 +72,27 @@ def at_least(base, total, leaf="", component=COMPONENT):
         path = os.path.join(path, "e" * (wanted - len(path) - 1))
     os.makedirs(path, exist_ok=True)
     return path
+
+
+@contextlib.contextmanager
+def short_folder(prefix):
+    """A fresh folder whose path is short whatever TMPDIR is: `with
+    short_folder("rw") as folder:`, removed when the block ends.
+
+    A row whose subject is a limit of the editor's own (the Save dialog's name
+    field holds only so many bytes) or a sentence it prints about a path
+    (which wraps over several rows) cannot build its folder under a long
+    temporary folder: the long path would turn it into another question.
+    Such a row asks here for a folder of its own.  It is made under TMPDIR
+    when that is at most SHORT_BASE_MAX bytes, so a short run keeps every file
+    inside the run's folder, and under SHORT_BASE_FALLBACK when it is longer.
+    Only a row that is about something other than the length of the path asks
+    for this; a row about a deep path asks at_least()."""
+    base = tempfile.gettempdir()
+    if len(base) > SHORT_BASE_MAX:
+        base = SHORT_BASE_FALLBACK
+    with tempfile.TemporaryDirectory(prefix=prefix, dir=base) as folder:
+        yield folder
 
 
 def folder_of_length(base, total, component=COMPONENT):

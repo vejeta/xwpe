@@ -25,13 +25,12 @@ the user running the tests.
 Run: WPE_BIN=$PWD/wpe pytest tests/test_chosen_config_names.py (as wpe, never we).
 """
 import os
-import shutil
 import stat
-import tempfile
 from pathlib import Path
 
 import pytest
 
+import deep_folder
 from wpe_driver import COMPILER_LINE_TAIL, WpeSession, ALT, cols_for
 
 SEED = "int main(void){return 0;}\n"
@@ -51,9 +50,8 @@ def short_dir():
     """A short folder of the row's own: the Save dialog's name field holds
     only so many bytes, and a long temporary path would turn Options > Save
     into a different question."""
-    path = tempfile.mkdtemp(prefix="c2b")
-    yield Path(path)
-    shutil.rmtree(path, ignore_errors=True)
+    with deep_folder.short_folder("c2b") as path:
+        yield Path(path)
 
 
 def _screen(session):
@@ -338,6 +336,8 @@ def test_the_watches_window_never_shows_a_file_of_the_same_name(tmp_path):
         s.key(ALT.WINDOW, delay=0.6)
         s.key("w", delay=1.0)
         shown = _screen(s)
+    assert "Watches" in shown, \
+        "the Watches window did not open, so the row proves nothing:\n" + shown
     assert "WATCHMARK" not in shown, \
         "the file called Watches was loaded into the Watches window:\n" + shown
     assert (work / "Watches").read_text() == "WATCHMARK planted text\n"
