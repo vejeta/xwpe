@@ -145,21 +145,19 @@ static const char *host_tool_arg(const char *tool, struct json_object *input)
 
 /**
  * host_write_digest - The digest of the whole text a Write tool is about to put in its file.
- * @tool: the tool's name; @input: its input object; @sha: receives 64 hex digits; the caller
- * starts it as "" and it is left so when the tool is not Write or its input carries no text.
+ * @act: the request, read whole (host_act_read); @sha: receives 64 hex digits; the caller
+ * starts it as "" and it is left so when the act is not a Write that fits its table.
  *
  * What the user gets: the editor knows what the engine's own write left without reading the disk
  * when the result arrives, so a change of yours made in between is told from the engine's text.
  * Edit and MultiEdit carry pieces, not the file, so they have no digest here and stay as read from
  * the disk (a change of yours made before the result of such an edit is read is taken for the
- * engine's text).
+ * engine's text).  The text is the one the reader held, which has no NUL inside.
  */
-static void host_write_digest(const char *tool, struct json_object *input, char *sha)
+static void host_write_digest(const wpe_host_act *act, char *sha)
 {
- struct json_object *c;
- if (strcmp(tool, "Write") || !input || !json_object_object_get_ex(input, "content", &c)) return;
- if (!json_object_is_type(c, json_type_string)) return;
- wpe_runhash_sha256_hex(json_object_get_string(c), (size_t)json_object_get_string_len(c), sha);
+ if (act->kind != WPE_HOST_ACT_WRITE || !act->content) return;
+ wpe_runhash_sha256_hex(act->content, strlen(act->content), sha);
 }
 
 /* ---------------------------------------------------------------- the act */
@@ -986,12 +984,16 @@ static void host_handle_tool_use(wpe_host *h, struct json_object *blk,
  struct json_object *nm, *in = NULL, *id;
  const char *tool = "tool";
  char sha[WPE_RUNHASH_HEX] = "";
+ host_act_cx cx;
  if (json_object_object_get_ex(blk, "name", &nm)) tool = json_object_get_string(nm);
  json_object_object_get_ex(blk, "input", &in);
  if (ev->on_tool) ev->on_tool(tool, host_tool_arg(tool, in), ud);
  if (!host_is_edit_tool(tool)) return;
  host_note_edit(h, host_tool_path(in));
- host_write_digest(tool, in, sha);
+ memset(&cx, 0, sizeof cx);
+ host_act_read(tool, in, &cx);
+ host_write_digest(&cx.act, sha);
+ host_act_free(&cx);
  host_announce_edit(h, json_object_object_get_ex(blk, "id", &id) ? json_object_get_string(id) : NULL,
                     host_tool_path(in), sha[0] ? sha : NULL);
 }

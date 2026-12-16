@@ -21,8 +21,9 @@ from contextlib import contextmanager
 
 import pytest
 from host_tools import needs
+from gui_owner import box_settled
 from wpe_driver import (WpeSession, ALT, wait_review_answerable, wait_trace, wait_until,
-                        wait_screen)
+                        wait_screen, wait_box_keys)
 from build_config import requires
 from test_ai_changeset import _revert_all, _trace_text, _git_repo, _commit_all, ORIG
 from test_ai_changeset_record import _messages, _pane, _user_file, ALL_REVERTED, USER_DATA
@@ -175,7 +176,7 @@ def _hosted_run(tmp_path, workspace, policy, edits, batch=False, prepare=None, a
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("edit the files"); s.key("\r", delay=1.0)
         if answer:
-            assert wait_screen(s, "APPROVE", tmo=15), "no box for the write under %s" % policy
+            wait_box_keys(s, trace, box_settled("diff-box"), 15)    # the write's own diff box, as for the editor's write
             s.key(answer, delay=0.8)
         assert wait_trace(s, trace, HOST_TURN_ENDED, 30), "the engine never finished:\n" + _trace_text(trace)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)

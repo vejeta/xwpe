@@ -77,8 +77,13 @@ typedef struct {
  int         enter_ignored; /* Enter answers nothing (a question whose default would write or commit) */
 } WpeBoxAsk;
 
+/* What wpe_ai_box_ask answers when the box could not be put up: nobody was asked, so it is neither a yes
+   nor the user's Esc. */
+#define WPE_AI_BOX_NOT_SHOWN (-2)
+
 struct FNST;
-/* Show @rows in the box and return the key that ended it: 13 for Enter, 27 for Esc, else the letter, upper case. */
+/* Show @rows in the box and return the key that ended it: 13 for Enter, 27 for Esc, else the letter, upper case,
+   or WPE_AI_BOX_NOT_SHOWN when the box could not be drawn. */
 int wpe_ai_box_ask(struct FNST *f, WpeBoxRows *rows, const char *title, const WpeBoxAsk *ask);
 /* The width, in columns, a box lays its rows out at on this screen (the widest it will be). */
 int wpe_ai_box_wrap_width(void);

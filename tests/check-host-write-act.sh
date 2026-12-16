@@ -13,6 +13,15 @@
 #      and json_object_new_ do not occur in a function whose name starts with host_act_, nor in
 #      the lines of we_ai_host.c between the can_use_tool test and the call of
 #      host_answer_permission.
+#  A3  One place asks about a hosted write, and it is the editor's own diff box.  Among the functions of
+#      we_ai_ui.c whose name starts with host_, only host_write_confirm names ai_diff_confirm_write, none
+#      names ai_diff_box_show, ai_diff_add_ or ai_approval_box, none words a question with a format that
+#      starts with " %s %s ?", and host_ask_marked_write is not there.
+#  A4  A request judged as a write never reaches the dial's approval question.  ai_agent_approve is named by
+#      host_dial_decides only, and host_dial_decides is called once, in the else of the branch of
+#      host_permission_answer that sends every act that is not NONE to host_write_decides.
+#  A6  The disk is read for a hosted write in one place: host_act_old_text is the only host_ function that
+#      names ai_slurp_file (or its whole-text form) and only host_act_texts calls it.
 #  A5  Every write tool of the editor has a reader.  Each tool the class of the editor's tool list
 #      calls a write (the HOST_TOOL_CLASS_WRITE lines of ai_host_tool_class in we_ai_ui.c, named
 #      through their HOST_TOOL_ define), and each tool name inside host_is_edit_tool, has a function
@@ -100,7 +109,82 @@ scan() {
     printf 'A0\tscan\tno function found (the scan is blind)\n' >> "$WORK/found"
   scan_a1 "$dir"
   scan_a2
+  scan_a3
+  scan_a4
   scan_a5
+  scan_a6
+}
+
+# ui_body NAME - the lines of the function NAME of the UI file (literals kept), or nothing.
+ui_body() {
+  awk -F'\t' -v n="$1" '$1 == n { print $2 " " $3 }' "$WORK/ui.spans" | {
+    read -r first last
+    [ -n "$first" ] && awk -v a="$first" -v b="$last" 'NR >= a && NR <= b' "$WORK/ui.m1"
+  }
+}
+
+# a3: one place asks about a hosted write, and it is the editor's own diff box.
+scan_a3() {
+  nhost=0
+  while IFS='	' read -r name first last; do
+    case $name in host_*) ;; *) continue ;; esac
+    nhost=$((nhost + 1))
+    awk -v a="$first" -v b="$last" 'NR >= a && NR <= b' "$WORK/ui.m1" > "$WORK/body"
+    if [ "$name" != host_write_confirm ] && grep -Eq 'ai_diff_confirm_write' "$WORK/body"; then
+      printf 'A3\t%s\tasks about a write with ai_diff_confirm_write, which only host_write_confirm may\n' "$name" >> "$WORK/found"
+    fi
+    if grep -Eq 'ai_diff_box_show|ai_diff_add_|ai_approval_box|wpe_fmt_dup\("[ ]%s %s \?' "$WORK/body"; then
+      printf 'A3\t%s\tdraws or words a write question of its own, the box is the editor'"'"'s\n' "$name" >> "$WORK/found"
+    fi
+  done < "$WORK/ui.spans"
+  [ "$nhost" -gt 0 ] || printf 'A3\tscan\tno host_ function found in %s (the scan is blind)\n' "$UI" >> "$WORK/found"
+  if grep -Eq 'host_ask_marked_write' "$WORK/ui.m1"; then
+    printf 'A3\thost_ask_marked_write\ta box of its own for a marked hosted write is back\n' >> "$WORK/found"
+  fi
+}
+
+# a4: a request judged as a write never reaches the dial's approval question.  ai_agent_approve is named by
+# host_dial_decides only, and host_dial_decides is called once, in host_permission_answer, after the
+# branch of the acts that are not NONE (host_write_decides) and inside its else.
+scan_a4() {
+  users=
+  while IFS='	' read -r name first last; do
+    case $name in host_*) ;; *) continue ;; esac
+    awk -v a="$first" -v b="$last" 'NR >= a && NR <= b' "$WORK/ui.m1" > "$WORK/body"
+    grep -Eq 'ai_agent_approve[ 	]*\(' "$WORK/body" && users="$users $name"
+  done < "$WORK/ui.spans"
+  [ "$users" = " host_dial_decides" ] ||
+    printf 'A4\tai_agent_approve\tis named by:%s, not by host_dial_decides alone\n' "${users:- nothing}" >> "$WORK/found"
+  calls=$(grep -c 'host_dial_decides[ 	]*(' "$WORK/ui.m1")
+  if [ "$calls" != 2 ]; then
+    printf 'A4\thost_dial_decides\tis written %s times (its definition and one call expected)\n' "$calls" >> "$WORK/found"
+    return
+  fi
+  ui_body host_permission_answer > "$WORK/body"
+  w=$(grep -n 'host_write_decides[ 	]*(' "$WORK/body" | head -n 1 | cut -d: -f1)
+  d=$(grep -n 'host_dial_decides[ 	]*(' "$WORK/body" | head -n 1 | cut -d: -f1)
+  g=$(grep -n 'kind != WPE_HOST_ACT_NONE' "$WORK/body" | head -n 1 | cut -d: -f1)
+  if [ -z "$w" ] || [ -z "$d" ] || [ -z "$g" ] || [ "$g" -ge "$w" ] || [ "$w" -ge "$d" ] ||
+     ! awk -v w="$w" -v d="$d" 'NR > w && NR < d && /else/ { f = 1 } END { exit !f }' "$WORK/body"; then
+    printf 'A4\thost_permission_answer\thost_dial_decides is not called only in the else of the branch of judged acts\n' >> "$WORK/found"
+  fi
+}
+
+# a6: the disk is read for a hosted write in one place: host_act_old_text reads it and only host_act_texts asks it.
+scan_a6() {
+  users=
+  while IFS='	' read -r name first last; do
+    case $name in host_*) ;; *) continue ;; esac
+    awk -v a="$first" -v b="$last" 'NR >= a && NR <= b' "$WORK/ui.m1" > "$WORK/body"
+    grep -Eq 'ai_slurp_file[a-z_]*' "$WORK/body" && users="$users $name"
+  done < "$WORK/ui.spans"
+  [ "$users" = " host_act_old_text" ] ||
+    printf 'A6\tai_slurp_file\tis named by:%s, not by host_act_old_text alone\n' "${users:- nothing}" >> "$WORK/found"
+  calls=$(grep -c 'host_act_old_text[ 	]*(' "$WORK/ui.m1")
+  caller=$(ui_body host_act_texts | grep -c 'host_act_old_text[ 	]*(')
+  if [ "$calls" != 2 ] || [ "$caller" != 1 ]; then
+    printf 'A6\thost_act_old_text\tis not called once, by host_act_texts\n' >> "$WORK/found"
+  fi
 }
 
 # a1: the literal, once, in the one function, with the request's own object.
@@ -224,6 +308,12 @@ canary_sub A1 "$HOST" 'json_object_get(input)' 'json_object_new_object()'
 canary A2 "$HOST" 'static void host_act_planted_a2(struct json_object *o)\n{\n json_object_object_add(o, "k", NULL);\n}'
 canary A2 "$HOST" 'static void host_act_planted_a2_line(struct json_object *o) { json_object_object_del(o, "k"); }'
 canary_sub A2 "$HOST" 'host_answer_permission(h, reqid, allow, inp, why);' 'json_object_object_add(inp, "k", NULL); host_answer_permission(h, reqid, allow, inp, why);'
+canary A3 "$UI" 'static void host_planted_a3(FENSTER *f)\n{\n (void)ai_diff_confirm_write(f, "x", "y", "", "", 0, 0, 0);\n}'
+canary A3 "$UI" 'static void host_planted_a3_line(FENSTER *f, char **rt, int *ra) { (void)ai_diff_box_show(f, rt, ra, 0, "t", "h", "h", "Y", "N", -1); }'
+canary A3 "$UI" 'static char *host_planted_a3_title(const char *n, const char *p) { return wpe_fmt_dup(" %s %s ? ", n, p); }'
+canary A4 "$UI" 'static int host_planted_a4(FENSTER *f) { return ai_agent_approve(f, "x", 0, "w", NULL); }'
+canary_sub A4 "$UI" 'ok = host_write_decides(f, cls, name, &judged, why, whysz);' 'ok = host_dial_decides(f, cls, name, shown, unshown);'
+canary A6 "$UI" 'static void host_planted_a6(void) { free(ai_slurp_file_whole("x", NULL, NULL)); }'
 canary_sub A5 "$UI" 'HOST_TOOL_NOTEBOOKEDIT)) return HOST_TOOL_CLASS_WRITE;' 'HOST_TOOL_NOTEBOOKREAD)) return HOST_TOOL_CLASS_WRITE;'
 canary_sub A5 "$UI" 'HOST_TOOL_NOTEBOOKREAD)) return HOST_TOOL_CLASS_READ;' 'HOST_TOOL_NOTEBOOKREAD)) return HOST_TOOL_CLASS_WRITE;'
 canary_sub A5 "$HOST" '{ "NotebookEdit", host_act_read_notebookedit }' '{ "NotebookEdit", host_act_read_edit }'

@@ -174,3 +174,44 @@ def test_a_request_that_fits_its_table_is_passed_on_as_it_came(tmp_path, tool, t
     assert answer["behavior"] == "allow", (answer, screen)
     assert answer["updatedInput"] == tool_input, answer
     assert "host act refused" not in trace, trace
+
+
+TWICE = "x x\n"
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("policy", ["ask", "edits", "auto"])
+def test_w6_an_edit_whose_text_is_not_in_the_file_is_refused_at_every_dial(tmp_path, policy):
+    """W6: the box would show a change the file cannot take, so nothing is asked and nothing is allowed."""
+    trace, screen, answer = _ask(
+        tmp_path, "Edit", {"file_path": "t.c", "old_string": "ABSENTTEXT", "new_string": "y"}, policy)
+    _refused(answer, screen, trace, "the text to replace is not in t.c; nothing was written")
+    assert "box diff-box open" not in trace, trace
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("policy", ["ask", "edits", "auto"])
+def test_w6_an_edit_of_a_text_found_twice_without_replace_all_is_refused(tmp_path, policy):
+    (tmp_path / "two.txt").write_text(TWICE)
+    trace, screen, answer = _ask(
+        tmp_path, "Edit", {"file_path": "two.txt", "old_string": "x", "new_string": "y"}, policy)
+    _refused(answer, screen, trace,
+             "the text to replace is in two.txt 2 times and the request does not say all; nothing was written")
+
+
+# @scenario SC-ai-agent-51
+def test_w6_an_edit_of_a_file_holding_a_nul_is_refused(tmp_path):
+    """The file's text would be cut at the NUL in the box while the engine replaces after it too."""
+    (tmp_path / "bin.dat").write_bytes(b"a\x00a\n")
+    trace, screen, answer = _ask(
+        tmp_path, "Edit", {"file_path": "bin.dat", "old_string": "a", "new_string": "b", "replace_all": True},
+        "ask")
+    _refused(answer, screen, trace, "bin.dat holds a NUL byte, so the change cannot be shown whole; nothing was written")
+
+
+# @scenario SC-ai-agent-51
+def test_w6_a_write_over_a_file_the_editor_cannot_read_is_refused_not_shown_as_new(tmp_path):
+    """A folder (or a pipe) under the name is not a new file: the box must not show an empty old text."""
+    (tmp_path / "sub").mkdir()
+    trace, screen, answer = _ask(tmp_path, "Write", {"file_path": "sub", "content": "x\n"}, "ask")
+    _refused(answer, screen, trace, "sub could not be read to show the change; nothing was written")
