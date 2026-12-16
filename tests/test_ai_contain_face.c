@@ -177,6 +177,9 @@ static void test_a_variable_the_loader_or_a_shell_would_run_is_refused(void)
 	const char *tmpdir[] = { "--workspace", "/w", "--env", "TMPDIR=/x", "--", "true", NULL };
 	const char *term[] = { "--workspace", "/w", "--env", "TERM=x", "--", "true", NULL };
 	const char *env_name[] = { "--workspace", "/w", "--env", "ENV=/x", "--", "true", NULL };
+	const char *gocache[] = { "--workspace", "/w", "--env", "GOCACHE=/x", "--", "true", NULL };
+	const char *xdg_cache[] = { "--workspace", "/w", "--env", "XDG_CACHE_HOME=/x", "--", "true", NULL };
+	const char *locks[] = { "--workspace", "/w", "--env", "GIT_OPTIONAL_LOCKS=1", "--", "true", NULL };
 	const char *digit[] = { "--workspace", "/w", "--env", "1A=x", "--", "true", NULL };
 	const char *dash[] = { "--workspace", "/w", "--env", "A-B=x", "--", "true", NULL };
 	const char *empty_name[] = { "--workspace", "/w", "--env", "=x", "--", "true", NULL };
@@ -192,6 +195,9 @@ static void test_a_variable_the_loader_or_a_shell_would_run_is_refused(void)
 	expect_bad("TMPDIR", tmpdir, "cannot be given");
 	expect_bad("TERM", term, "cannot be given");
 	expect_bad("ENV", env_name, "cannot be given");
+	expect_bad("GOCACHE", gocache, "cannot be given");
+	expect_bad("XDG_CACHE_HOME", xdg_cache, "cannot be given");
+	expect_bad("GIT_OPTIONAL_LOCKS", locks, "cannot be given");
 	expect_bad("a name that starts with a digit", digit, "cannot be given");
 	expect_bad("a name with a dash", dash, "cannot be given");
 	expect_bad("an empty name", empty_name, "cannot be given");

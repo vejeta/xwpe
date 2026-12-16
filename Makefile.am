@@ -1297,6 +1297,11 @@ TESTS += tests/check-contain-lock.sh
 # limit or starts a child itself, or when the helper's own forms reach it.
 TESTS += tests/check-contain-face.sh
 
+# The variables a lane may not set are read from the table the sandbox sets
+# them from (contain_sandbox_env), not from a second list:
+# tests/check-contain-env-names.sh fails when the refusal keeps its own.
+TESTS += tests/check-contain-env-names.sh
+
 # One table of floor holds per step, one judge, the enforcer in the helper
 # (we_contain_proto.h).  tests/check-contain-floor.sh fails when the editor
 # reads a Landlock version, when the floor is written a second time, or when
@@ -2205,6 +2210,7 @@ EXTRA_DIST = \
   tests/check-ci-versions.sh \
   tests/ci-versions.txt \
   tests/check-contain-sites.sh \
+  tests/check-contain-env-names.sh \
   tests/check-git-question.sh \
   tests/check-git-question.allow \
   tests/check-host-write-act.sh \
