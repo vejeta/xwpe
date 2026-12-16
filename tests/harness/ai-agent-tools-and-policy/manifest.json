@@ -959,6 +959,13 @@
    "id": "SC-ai-agent-51",
    "requirement": "The hosted engine",
    "layer": "ncurses",
+   "test": "tests/test_ai_host_ask_write.py::test_a_write_with_no_content_is_refused_with_its_reason",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
    "test": "tests/test_ai_host.py::test_host_says_when_the_web_switch_cannot_hold_a_command_of_your_own",
    "status": "new"
   },

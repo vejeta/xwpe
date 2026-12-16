@@ -1,0 +1,143 @@
+"""Hosted engine: a write request is read whole, and one the editor cannot show whole is refused.
+
+The engine asks to write a file through a can_use_tool control request.  The editor reads the
+request key by key before anyone is asked: Write, Edit, MultiEdit and NotebookEdit have a table of
+the keys they carry and their types.  A request with a key the table does not hold, a key of
+another type, a missing required key, a NUL inside a text, or a new text an engine that replaces by
+pattern would expand (`$&`, "$`", `$'`, `$$`) is refused at every dial, with the reason in the pane
+and the same reason sent to the engine, never "Denied by the user".  A request that fits the table
+is passed on as it came: the answer carries the engine's own input.
+
+The engine is a stand-in (XWPE_AI_HOST_CMD) that asks for one tool and records the answer on disk.
+Needs a build with --enable-ai-agent-host; skips otherwise.
+"""
+import json
+import pytest
+from build_config import requires
+from wpe_driver import WpeSession, ALT, wait_screen, pane_rows, pane_logical_lines
+from test_ai_host_dial_and_interrupt import MOCK_PERM, _perm_env
+
+pytestmark = requires("enable-ai-agent-host")
+
+TEXT = "int main(void){return 0;}\n"
+
+
+def _ask(tmp_path, tool, tool_input, policy):
+    """One hosted turn in which the stand-in asks for `tool` with the Python value `tool_input`.
+    Returns (trace, screen, the engine's answer as a dict with behavior, message, updatedInput)."""
+    mock = tmp_path / "mock_perm.py"
+    mock.write_text(MOCK_PERM % {"tool": tool, "input": repr(tool_input)})
+    trace = tmp_path / "h.trace"
+    with WpeSession(str(tmp_path), TEXT, filename="t.c",
+                    env_extra=_perm_env(tmp_path, mock, trace, policy=policy)) as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("use the tool"); s.key("\r", delay=0.8)
+        assert wait_screen(s, "PATH", tmo=8), "the engine never read the editor's answer"
+        disp = s.display()
+        screen = "\n".join(disp)
+        pane = "\n".join(pane_logical_lines(pane_rows(disp)))
+    resp = (tmp_path / "perm_resp.txt").read_text()
+    answer = json.loads(resp)["response"]["response"]
+    return trace.read_text(), screen + "\n" + pane, answer
+
+
+def _refused(answer, screen, trace, sentence):
+    """The one contract of a refusal: deny, the sentence to the engine, the sentence in the pane,
+    no box, and not the user's own no."""
+    assert answer["behavior"] == "deny", answer
+    assert sentence in answer["message"], answer
+    assert "Denied by the user" not in answer["message"], answer
+    assert sentence in screen, "the pane does not say why:\n" + screen
+    assert "APPROVE" not in screen, "a question was asked about a request that was refused:\n" + screen
+    assert "host act refused" in trace, trace
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("policy", ["edits", "auto"])
+def test_a_write_with_no_content_is_refused_with_its_reason(tmp_path, policy):
+    """W12: Write names a file and no text.  Nothing can be shown, so nothing is asked or allowed."""
+    trace, screen, answer = _ask(tmp_path, "Write", {"file_path": "t.c"}, policy)
+    _refused(answer, screen, trace,
+             "Write's request is not one the editor can show whole (content); nothing was written")
+
+
+# @scenario SC-ai-agent-51
+def test_an_edit_with_a_key_the_editor_does_not_know_is_refused(tmp_path):
+    """W7: an Edit that carries a key the editor has no row for would have it sent back unseen."""
+    trace, screen, answer = _ask(
+        tmp_path, "Edit",
+        {"file_path": "t.c", "old_string": "int", "new_string": "long", "extra": "X"}, "edits")
+    _refused(answer, screen, trace, 'Edit carries "extra", which the editor cannot show; nothing was written')
+
+
+# @scenario SC-ai-agent-51
+def test_a_text_with_a_nul_inside_is_refused(tmp_path):
+    """W7, second half: a NUL ends a C string, so the editor would show less than the engine writes."""
+    trace, screen, answer = _ask(
+        tmp_path, "Write", {"file_path": "t.c", "content": "a\x00b\n"}, "edits")
+    _refused(answer, screen, trace,
+             "Write's request is not one the editor can show whole (content); nothing was written")
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("flag", ["true", None, 1, ["x"]], ids=["string", "null", "number", "array"])
+def test_a_replace_all_that_is_not_a_boolean_is_refused(tmp_path, flag):
+    """A value is tested by its type, never coerced: the string "true" is not a boolean."""
+    trace, screen, answer = _ask(
+        tmp_path, "Edit",
+        {"file_path": "t.c", "old_string": "int", "new_string": "long", "replace_all": flag}, "edits")
+    _refused(answer, screen, trace,
+             "Edit's request is not one the editor can show whole (replace_all); nothing was written")
+
+
+# @scenario SC-ai-agent-51
+def test_a_multiedit_with_no_edits_or_a_bad_element_is_refused(tmp_path):
+    trace, screen, answer = _ask(tmp_path, "MultiEdit", {"file_path": "t.c", "edits": []}, "edits")
+    _refused(answer, screen, trace,
+             "MultiEdit's request is not one the editor can show whole (edits); nothing was written")
+    other = tmp_path / "second"
+    other.mkdir()
+    trace, screen, answer = _ask(
+        other, "MultiEdit",
+        {"file_path": "t.c", "edits": [{"old_string": "int", "new_string": "long"},
+                                       {"old_string": "main", "new_string": "go", "why": "x"}]}, "edits")
+    _refused(answer, screen, trace, 'MultiEdit carries "why", which the editor cannot show; nothing was written')
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("tool", ["Edit", "MultiEdit"])
+@pytest.mark.parametrize("new_text", ["a$&b", "a$`b", "a$'b", "a$$b"], ids=["amp", "backquote", "quote", "dollar"])
+def test_a_new_text_an_engine_may_expand_is_refused(tmp_path, tool, new_text):
+    """The engine's Edit may replace by pattern: `$&` would write the old text, `$$` one dollar.
+    The box could not show that text, so the request is refused until the engine is known literal."""
+    if tool == "Edit":
+        tool_input = {"file_path": "t.c", "old_string": "int", "new_string": new_text}
+    else:
+        tool_input = {"file_path": "t.c", "edits": [{"old_string": "int", "new_string": new_text}]}
+    trace, screen, answer = _ask(tmp_path, tool, tool_input, "edits")
+    _refused(answer, screen, trace, "new text holds $&, $`, $' or $$, which the engine may expand; nothing was written")
+
+
+GOOD = [
+    ("Write", {"file_path": "t.c", "content": "x\n"}),
+    ("Edit", {"file_path": "t.c", "old_string": "int", "new_string": "long"}),
+    ("Edit", {"file_path": "t.c", "old_string": "int", "new_string": "$x ${y} $1 $", "replace_all": True}),
+    ("MultiEdit", {"file_path": "t.c", "edits": [{"old_string": "int", "new_string": "long"},
+                                                 {"old_string": "main", "new_string": "go", "replace_all": False}]}),
+    ("NotebookEdit", {"notebook_path": "n.ipynb", "new_source": "print(1)\n"}),
+    ("NotebookEdit", {"notebook_path": "n.ipynb", "new_source": "x", "cell_id": "c1",
+                      "cell_type": "code", "edit_mode": "replace"}),
+]
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("tool,tool_input", GOOD,
+                         ids=["write", "edit", "edit-dollars", "multiedit", "notebook", "notebook-all-keys"])
+def test_a_request_that_fits_its_table_is_passed_on_as_it_came(tmp_path, tool, tool_input):
+    """The guard against refusing too much: what the table holds is allowed under edits, and the
+    answer carries the engine's own input, key for key."""
+    trace, screen, answer = _ask(tmp_path, tool, tool_input, "edits")
+    assert answer["behavior"] == "allow", (answer, screen)
+    assert answer["updatedInput"] == tool_input, answer
+    assert "host act refused" not in trace, trace

@@ -183,6 +183,50 @@ int main(void)
  check(d && !strchr(d, '\\'), "both with it: no marker");
  free(d);
 
+ /* the text an engine's Edit leaves: literal, left to right, never searched again */
+ {
+  char *out = NULL;
+  size_t times = 99;
+  enum wpe_ai_replace r;
+
+  r = wpe_ai_text_replace("a b c\n", "b", "BB", 0, &times, &out);
+  check(r == WPE_AI_REPLACE_DONE && times == 1 && out && !strcmp(out, "a BB c\n"),
+        "replace: one place, replaced");
+  free(out); out = NULL;
+  r = wpe_ai_text_replace("a b c\n", "zz", "Q", 0, &times, &out);
+  check(r == WPE_AI_REPLACE_ABSENT && times == 0 && out == NULL, "replace: absent text is ABSENT, no output");
+  r = wpe_ai_text_replace("x x\n", "x", "y", 0, &times, &out);
+  check(r == WPE_AI_REPLACE_MANY && times == 2 && out == NULL,
+        "replace: twice without all is MANY, counted, no output");
+  r = wpe_ai_text_replace("x x\n", "x", "y", 1, &times, &out);
+  check(r == WPE_AI_REPLACE_DONE && times == 2 && out && !strcmp(out, "y y\n"), "replace: twice with all, both");
+  free(out); out = NULL;
+  r = wpe_ai_text_replace("aaaa", "aa", "b", 1, &times, &out);
+  check(r == WPE_AI_REPLACE_DONE && times == 2 && out && !strcmp(out, "bb"),
+        "replace: places do not overlap, left to right");
+  free(out); out = NULL;
+  r = wpe_ai_text_replace("a\n", "a", "aa", 1, &times, &out);
+  check(r == WPE_AI_REPLACE_DONE && out && !strcmp(out, "aa\n"),
+        "replace: a new text holding the old one is not replaced again");
+  free(out); out = NULL;
+  r = wpe_ai_text_replace("", "", "new\n", 0, &times, &out);
+  check(r == WPE_AI_REPLACE_DONE && out && !strcmp(out, "new\n"), "replace: empty old on an empty file creates");
+  free(out); out = NULL;
+  r = wpe_ai_text_replace("text\n", "", "new\n", 0, &times, &out);
+  check(r == WPE_AI_REPLACE_NOTHING && out == NULL, "replace: empty old on a file with text replaces nothing");
+  r = wpe_ai_text_replace("cost\n", "cost", "$&$$", 0, &times, &out);
+  check(r == WPE_AI_REPLACE_DONE && out && !strcmp(out, "$&$$\n"), "replace: the new text is literal");
+  free(out); out = NULL;
+ }
+
+ /* a new text an engine that replaces by pattern would expand is told apart */
+ check(wpe_ai_replacement_expands("a$&b") == 1, "expands: dollar ampersand");
+ check(wpe_ai_replacement_expands("a$`b") == 1, "expands: dollar backquote");
+ check(wpe_ai_replacement_expands("a$'b") == 1, "expands: dollar quote");
+ check(wpe_ai_replacement_expands("a$$b") == 1, "expands: dollar dollar");
+ check(wpe_ai_replacement_expands("a$") == 0 && wpe_ai_replacement_expands("$x ${y} $1 plain") == 0 &&
+       wpe_ai_replacement_expands("") == 0, "expands: other dollars and no dollar are plain");
+
  printf(fail ? "SOME TESTS FAILED\n" : "ALL OK\n");
  return fail;
 }

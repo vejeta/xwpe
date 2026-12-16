@@ -54,16 +54,25 @@ STUB = textwrap.dedent('''\
     PLAN = json.loads(%(plan)r)
     def emit(o):
         sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    def keys(e):                                 # each tool's own keys, as the engine sends them
+        if e["tool"] == "Edit":
+            try:
+                with open(e["path"]) as fh:
+                    old = fh.read()
+            except OSError:
+                old = ""
+            return {"file_path": e["path"], "old_string": old, "new_string": e["text"]}
+        return {"file_path": e["path"], "content": e["text"]}
     def use(n, e):
         blk = {"type": "tool_use", "id": "toolu_%%d" %% n, "name": e["tool"],
-               "input": {"file_path": e["path"], "content": e["text"]}}
+               "input": keys(e)}
         if e.get("noid"):
             del blk["id"]
         emit({"type": "assistant", "message": {"content": [blk]}})
     def ask(n, e):
         emit({"type": "control_request", "request_id": "r%%d" %% n, "request": {
               "subtype": "can_use_tool", "tool_name": e["tool"],
-              "input": {"file_path": e["path"], "content": e["text"]}}})
+              "input": keys(e)}})
         line = sys.stdin.readline()
         if PLAN.get("said"):                     # what the editor told the engine, for a row to read
             try:

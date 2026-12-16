@@ -162,10 +162,280 @@ static void host_write_digest(const char *tool, struct json_object *input, char 
  wpe_runhash_sha256_hex(json_object_get_string(c), (size_t)json_object_get_string_len(c), sha);
 }
 
+/* ---------------------------------------------------------------- the act */
+
+/* One key of a tool's input: its name, the JSON type it must have and whether it must be there. */
+typedef struct { const char *name; enum json_type type; int required; } host_act_key;
+
+/* The act being read: the result, what it owns, and the sentence of a refusal. */
+typedef struct {
+ wpe_host_act act;
+ const char *tool;
+ wpe_host_edit *edits;
+ char said[HOST_DENY_WHY_MAX];
+} host_act_cx;
+
+typedef void (*host_act_reader)(struct json_object *in, host_act_cx *cx);
+
+/**
+ * host_act_refuse - Make the act one the editor refuses, and keep the first sentence that says why.
+ * @cx: the act being read; @fmt: the sentence.
+ *
+ * What the user gets: a request the editor cannot show whole is not asked about; the pane and the
+ * engine both read the sentence.
+ */
+static void host_act_refuse(host_act_cx *cx, const char *fmt, ...) WPE_FMT_PRINTF(2, 3);
+static void host_act_refuse(host_act_cx *cx, const char *fmt, ...)
+{
+ va_list ap;
+ if (cx->act.kind == WPE_HOST_ACT_UNREADABLE) return;
+ va_start(ap, fmt);
+ (void)wpe_fmt_vshown(cx->said, sizeof cx->said, fmt, ap);
+ va_end(ap);
+ cx->act.kind = WPE_HOST_ACT_UNREADABLE;
+ cx->act.whole = cx->said;
+}
+
+/** host_act_refuse_shape - Refuse a request with a key missing, of a wrong type or with a NUL in a text. */
+static void host_act_refuse_shape(host_act_cx *cx, const char *key)
+{
+ host_act_refuse(cx, "%s's request is not one the editor can show whole (%s); nothing was written",
+                 cx->tool, key);
+}
+
+/**
+ * host_act_value_fits - Is this value of the type the table says, and a text with no NUL inside?
+ * @v: the value (NULL is JSON null); @key: its table line.
+ *
+ * Only the type is tested, never a coercion: an array is not read as its JSON text and "true" is not
+ * a boolean.  A text must be as long as its C string, so the editor shows every byte of it.
+ * Return: 1 when it fits.
+ */
+static int host_act_value_fits(struct json_object *v, const host_act_key *key)
+{
+ if (!json_object_is_type(v, key->type)) return 0;
+ if (key->type != json_type_string) return 1;
+ return (size_t)json_object_get_string_len(v) == strlen(json_object_get_string(v));
+}
+
+/**
+ * host_act_keys_known - Does the input hold exactly the keys of the table, each of its type?
+ * @in: the input; @keys/@n: the table; @cx: receives the refusal.
+ *
+ * What the user gets: a key the editor does not know is never sent along unseen.  The engine's own
+ * request is what goes back on a yes, so everything in it has to be something the box showed.
+ * Return: 1 when it does, else 0 with the act refused.
+ */
+static int host_act_keys_known(struct json_object *in, const host_act_key *keys, size_t n,
+                               host_act_cx *cx)
+{
+ size_t i;
+ struct json_object *v;
+ if (!json_object_is_type(in, json_type_object)) { host_act_refuse_shape(cx, "input"); return 0; }
+ json_object_object_foreach(in, name, val) {
+  const host_act_key *k = NULL;
+  for (i = 0; i < n; i++) if (!strcmp(keys[i].name, name)) k = &keys[i];
+  if (!k) {
+   host_act_refuse(cx, "%s carries \"%s\", which the editor cannot show; nothing was written", cx->tool, name);
+   return 0;
+  }
+  if (!host_act_value_fits(val, k)) { host_act_refuse_shape(cx, name); return 0; }
+ }
+ for (i = 0; i < n; i++)
+  if (keys[i].required && !json_object_object_get_ex(in, keys[i].name, &v)) {
+   host_act_refuse_shape(cx, keys[i].name);
+   return 0;
+  }
+ return 1;
+}
+
+/** host_act_text - The text of a key already checked by host_act_keys_known, or NULL when it is not there. */
+static const char *host_act_text(struct json_object *in, const char *key)
+{
+ struct json_object *v;
+ if (!json_object_object_get_ex(in, key, &v)) return NULL;
+ return json_object_get_string(v);
+}
+
+/** host_act_flag - The boolean of a key already checked, 0 when it is not sent. */
+static int host_act_flag(struct json_object *in, const char *key)
+{
+ struct json_object *v;
+ if (!json_object_object_get_ex(in, key, &v)) return 0;
+ return json_object_get_boolean(v);
+}
+
+/** host_act_path_named - Does the request name a file?  An empty name is refused. */
+static int host_act_path_named(host_act_cx *cx, const char *key)
+{
+ if (cx->act.path && cx->act.path[0]) return 1;
+ host_act_refuse_shape(cx, key);
+ return 0;
+}
+
+/**
+ * host_act_edit_fill - Read one replacement from an object whose keys are already checked.
+ * @in: the object holding old_string, new_string and maybe replace_all; @one: receives it;
+ * @cx: receives the refusal.
+ *
+ * A new text that holds `$&`, "$`", `$'` or `$$` is refused: an engine that replaces by pattern
+ * would write other text than the box showed.
+ * Return: 1 when read.
+ */
+static int host_act_edit_fill(struct json_object *in, wpe_host_edit *one, host_act_cx *cx)
+{
+ one->old_text = host_act_text(in, "old_string");
+ one->new_text = host_act_text(in, "new_string");
+ one->all = host_act_flag(in, "replace_all");
+ if (wpe_ai_replacement_expands(one->new_text)) {
+  host_act_refuse(cx, "%s's new text holds $&, $`, $' or $$, which the engine may expand; nothing was written",
+                  cx->tool);
+  return 0;
+ }
+ return 1;
+}
+
+/** host_act_edit_element - Read one element of a MultiEdit's list: its keys, then the replacement. */
+static int host_act_edit_element(struct json_object *in, wpe_host_edit *one, host_act_cx *cx)
+{
+ static const host_act_key keys[] = {
+  { "old_string", json_type_string, 1 }, { "new_string", json_type_string, 1 },
+  { "replace_all", json_type_boolean, 0 }
+ };
+ if (!host_act_keys_known(in, keys, sizeof keys / sizeof keys[0], cx)) return 0;
+ return host_act_edit_fill(in, one, cx);
+}
+
+/** host_act_read_write - Write: file_path and content, whole. */
+static void host_act_read_write(struct json_object *in, host_act_cx *cx)
+{
+ static const host_act_key keys[] = {
+  { "file_path", json_type_string, 1 }, { "content", json_type_string, 1 }
+ };
+ if (!host_act_keys_known(in, keys, sizeof keys / sizeof keys[0], cx)) return;
+ cx->act.path = host_act_text(in, "file_path");
+ if (!host_act_path_named(cx, "file_path")) return;
+ cx->act.kind = WPE_HOST_ACT_WRITE;
+ cx->act.content = host_act_text(in, "content");
+}
+
+/** host_act_read_edit - Edit: file_path, old_string, new_string and maybe replace_all. */
+static void host_act_read_edit(struct json_object *in, host_act_cx *cx)
+{
+ static const host_act_key keys[] = {
+  { "file_path", json_type_string, 1 }, { "old_string", json_type_string, 1 },
+  { "new_string", json_type_string, 1 }, { "replace_all", json_type_boolean, 0 }
+ };
+ if (!host_act_keys_known(in, keys, sizeof keys / sizeof keys[0], cx)) return;
+ cx->act.path = host_act_text(in, "file_path");
+ if (!host_act_path_named(cx, "file_path")) return;
+ cx->edits = calloc(1, sizeof *cx->edits);
+ if (!cx->edits) { host_act_refuse_shape(cx, "input"); return; }
+ if (!host_act_edit_fill(in, &cx->edits[0], cx)) return;
+ cx->act.kind = WPE_HOST_ACT_EDIT;
+ cx->act.edits = cx->edits;
+ cx->act.nedits = 1;
+}
+
+/** host_act_read_multiedit - MultiEdit: file_path and one or more replacements, each read like an Edit's. */
+static void host_act_read_multiedit(struct json_object *in, host_act_cx *cx)
+{
+ static const host_act_key keys[] = {
+  { "file_path", json_type_string, 1 }, { "edits", json_type_array, 1 }
+ };
+ struct json_object *list;
+ size_t i, n;
+ if (!host_act_keys_known(in, keys, sizeof keys / sizeof keys[0], cx)) return;
+ cx->act.path = host_act_text(in, "file_path");
+ if (!host_act_path_named(cx, "file_path")) return;
+ json_object_object_get_ex(in, "edits", &list);
+ n = json_object_array_length(list);
+ if (n == 0) { host_act_refuse_shape(cx, "edits"); return; }
+ cx->edits = calloc(n, sizeof *cx->edits);
+ if (!cx->edits) { host_act_refuse_shape(cx, "edits"); return; }
+ for (i = 0; i < n; i++)
+  if (!host_act_edit_element(json_object_array_get_idx(list, i), &cx->edits[i], cx)) return;
+ cx->act.kind = WPE_HOST_ACT_EDIT;
+ cx->act.edits = cx->edits;
+ cx->act.nedits = (int)n;
+}
+
+/** host_act_read_notebookedit - NotebookEdit: notebook_path and new_source, with maybe cell_id, cell_type, edit_mode. */
+static void host_act_read_notebookedit(struct json_object *in, host_act_cx *cx)
+{
+ static const host_act_key keys[] = {
+  { "notebook_path", json_type_string, 1 }, { "new_source", json_type_string, 1 },
+  { "cell_id", json_type_string, 0 }, { "cell_type", json_type_string, 0 },
+  { "edit_mode", json_type_string, 0 }
+ };
+ if (!host_act_keys_known(in, keys, sizeof keys / sizeof keys[0], cx)) return;
+ cx->act.path = host_act_text(in, "notebook_path");
+ if (!host_act_path_named(cx, "notebook_path")) return;
+ cx->act.kind = WPE_HOST_ACT_CELL;
+ cx->act.content = host_act_text(in, "new_source");
+ cx->act.cell_id = host_act_text(in, "cell_id");
+ cx->act.cell_type = host_act_text(in, "cell_type");
+ cx->act.cell_mode = host_act_text(in, "edit_mode");
+}
+
+/** The tools of a write the editor reads key by key: the engine's name and its reader. */
+static const struct { const char *tool; host_act_reader reader; } host_act_readers[] = {
+ { "Write", host_act_read_write },
+ { "Edit", host_act_read_edit },
+ { "MultiEdit", host_act_read_multiedit },
+ { "NotebookEdit", host_act_read_notebookedit }
+};
+
+/** host_act_reader_of - The reader of a tool's input, NULL for a tool that has none. */
+static host_act_reader host_act_reader_of(const char *tool)
+{
+ size_t i;
+ for (i = 0; i < sizeof host_act_readers / sizeof host_act_readers[0]; i++)
+  if (!strcmp(tool, host_act_readers[i].tool)) return host_act_readers[i].reader;
+ return NULL;
+}
+
+/** host_act_whole_of - The input of a tool with no reader as JSON text, NULL when it is not an object. */
+static const char *host_act_whole_of(struct json_object *in)
+{
+ int flags = JSON_C_TO_STRING_PRETTY;
+#ifdef JSON_C_TO_STRING_NOSLASHESCAPE
+ flags |= JSON_C_TO_STRING_NOSLASHESCAPE;
+#endif
+ if (!json_object_is_type(in, json_type_object)) return NULL;
+ return json_object_to_json_string_ext(in, flags);
+}
+
+/**
+ * host_act_read - Read a permission request's input whole, before anyone is asked.
+ * @tool: the engine's tool; @in: its input object; @cx: receives the act (the caller starts it empty and
+ * ends it with host_act_free).
+ *
+ * What the user gets: a write the engine asks about is known by every key it carries, so what the user
+ * approves is the request itself and not a field of it.  A request with a key or a type the editor did
+ * not expect is refused, with the reason.  A tool with no reader keeps its path as before.
+ */
+static void host_act_read(const char *tool, struct json_object *in, host_act_cx *cx)
+{
+ host_act_reader reader = host_act_reader_of(tool);
+ cx->tool = tool;
+ cx->act.kind = WPE_HOST_ACT_NONE;
+ cx->act.path = host_tool_path(in);
+ if (!reader) { cx->act.whole = host_act_whole_of(in); return; }
+ reader(in, cx);
+}
+
+/** host_act_free - Give back what reading an act took. */
+static void host_act_free(host_act_cx *cx)
+{
+ free(cx->edits);
+ cx->edits = NULL;
+}
+
+/** host_is_edit_tool - Is this one of the engine's tools that writes a file the editor reads key by key? */
 static int host_is_edit_tool(const char *tool)
 {
- return !strcmp(tool, "Write") || !strcmp(tool, "Edit") ||
-        !strcmp(tool, "MultiEdit") || !strcmp(tool, "NotebookEdit");
+ return host_act_reader_of(tool) != NULL;
 }
 
 /**
@@ -831,9 +1101,13 @@ static void host_handle_line(wpe_host *h, const char *line,
   }
   if (!strcmp(subt, "can_use_tool")) {
    char why[HOST_DENY_WHY_MAX] = "";
+   host_act_cx cx;
    int allow;
+   memset(&cx, 0, sizeof cx);
+   host_act_read(tool, inp, &cx);
    allow = ev->on_permission
-     ? ev->on_permission(tool, host_tool_arg(tool, inp), host_tool_path(inp), why, sizeof why, ud) : 0;
+     ? ev->on_permission(tool, host_tool_arg(tool, inp), &cx.act, why, sizeof why, ud) : 0;
+   host_act_free(&cx);
    if (!allow && host_is_edit_tool(tool)) host_announced_denied(h, host_tool_path(inp));
    host_answer_permission(h, reqid, allow, inp, why);
   }

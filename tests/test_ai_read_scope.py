@@ -787,7 +787,7 @@ def test_a_hosted_write_outside_the_workspace_shows_the_marked_box(tmp_path, pol
     tree = Tree(tmp_path)
     path = str(tree.out / "w.txt")
     screens, screen, resp, trace = _host_perm(
-        tree, "Write", '{"file_path": %r}' % path, policy, ["n"])
+        tree, "Write", '{"file_path": %r, "content": "text\\n"}' % path, policy, ["n"])
     assert screens and " Write " in screens[0], \
         "no write box for a hosted Write outside under %s:\n%s" % (policy, screen)
     assert "outside the workspace" in screens[0], screens[0]
@@ -799,7 +799,7 @@ def test_a_hosted_write_outside_the_workspace_shows_the_marked_box(tmp_path, pol
 def test_a_hosted_write_inside_the_workspace_is_still_auto_approved_under_edits(tmp_path):
     tree = Tree(tmp_path)
     screens, screen, resp, trace = _host_perm(
-        tree, "Write", '{"file_path": %r}' % str(tree.ws / "t.c"), "edits", [])
+        tree, "Write", '{"file_path": %r, "content": "text\\n"}' % str(tree.ws / "t.c"), "edits", [])
     assert not screens, screens
     assert _allowed(resp), resp
 

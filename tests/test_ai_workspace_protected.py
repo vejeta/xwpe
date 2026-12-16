@@ -470,7 +470,7 @@ def test_a_hosted_write_to_a_git_hook_asks_under_auto(tmp_path):
     (tree.ws / ".git" / "hooks").mkdir(parents=True)
     path = str(tree.ws / ".git" / "hooks" / "pre-commit")
     screens, screen, resp, trace = _host_perm(
-        tree, "Write", '{"file_path": %r}' % path, "auto", ["n"])
+        tree, "Write", '{"file_path": %r, "content": "text\\n"}' % path, "auto", ["n"])
     assert screens and " Write " in screens[0], \
         "no write box for a hosted Write to a git hook under auto:\n" + screen
     assert PROTECTED_WORD in screens[0], screens[0]
@@ -552,7 +552,7 @@ def test_a_hosted_write_to_the_editors_store_of_approved_commands_asks_under_aut
     store = tree.ws / STATE_STORE_REL
     store.parent.mkdir(parents=True, exist_ok=True)
     screens, screen, resp, trace = _host_perm(
-        tree, "Write", '{"file_path": %r}' % str(store), "auto", ["n"], cols=WIDE_COLS)
+        tree, "Write", '{"file_path": %r, "content": "text\\n"}' % str(store), "auto", ["n"], cols=WIDE_COLS)
     assert screens and " Write " in screens[0], \
         "no write box for a hosted Write of the store under auto:\n" + screen
     assert OWN_PLACE_WORD in screens[0], screens[0]

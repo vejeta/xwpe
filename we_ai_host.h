@@ -28,6 +28,30 @@ typedef struct wpe_host wpe_host;
 /* The most bytes of the reason a refused permission carries back to the engine. */
 #define HOST_DENY_WHY_MAX 1200
 
+/* What a permission request asks the engine to do, read whole before anyone is asked.
+   NONE: a tool the reader has no table for (the editor decides from its class whether it is judged
+   as a write); `path` is still filled, and `whole` is the request's input as JSON text.
+   WRITE, EDIT, CELL: Write, Edit and MultiEdit, NotebookEdit, read key by key.
+   OTHER: reserved for a tool the editor judges as a write that has no table (a classifier of the
+   editor sets it; the reader never does).
+   UNREADABLE: the request carries a key or a type the editor cannot show whole; `whole` is the
+   sentence that says so, and the request is refused. */
+enum wpe_host_act_kind { WPE_HOST_ACT_NONE, WPE_HOST_ACT_WRITE, WPE_HOST_ACT_EDIT,
+                         WPE_HOST_ACT_CELL, WPE_HOST_ACT_OTHER, WPE_HOST_ACT_UNREADABLE };
+
+/* One replacement of an Edit (MultiEdit has several). */
+typedef struct { const char *old_text, *new_text; int all; } wpe_host_edit;
+
+/* The act.  Every string lives until the callback returns. */
+typedef struct {
+ enum wpe_host_act_kind kind;
+ const char *path;                 /* file_path, path or notebook_path, NULL when none */
+ const wpe_host_edit *edits; int nedits;       /* EDIT: Edit has one, MultiEdit several */
+ const char *content;              /* WRITE: the text; CELL: new_source */
+ const char *cell_id, *cell_type, *cell_mode;  /* CELL; NULL when not sent */
+ const char *whole;                /* NONE: the input as JSON text; UNREADABLE: the sentence */
+} wpe_host_act;
+
 /* Callbacks invoked by wpe_host_pump as stream-json events arrive.  `ud` is
    passed through opaquely.  Any callback may be NULL. */
 typedef struct {
@@ -37,11 +61,11 @@ typedef struct {
  void (*on_notice)(const char *text, void *ud);          /* system/init/error line */
  void (*on_result)(const char *summary, int is_error, void *ud); /* end of a turn */
  /* The agent asks to use a tool; return 1 to allow, 0 to deny.  NULL denies.
-    `path` is the file or folder the tool is about (its file_path, path or
-    notebook_path), NULL when the tool names none.  A refusal may leave a
+    `act` is the request read whole (act->path is the file or folder the tool
+    is about, NULL when it names none).  A refusal may leave a
     sentence in `why` (`whysz` bytes, empty on entry): the engine reads it as
     the reason of the denial instead of "Denied by the user". */
- int  (*on_permission)(const char *tool, const char *arg, const char *path,
+ int  (*on_permission)(const char *tool, const char *arg, const wpe_host_act *act,
                        char *why, size_t whysz, void *ud);
  /* An edit tool's result came back without an error: the file is on disk now.
     Called once per edit as its result arrives, whether or not the CLI asked

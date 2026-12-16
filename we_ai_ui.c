@@ -21034,19 +21034,57 @@ static int host_cover_allowed_write(FENSTER *f, enum host_tool_class cls, const 
 }
 
 /**
+ * host_act_classify - What kind of act a request is, for the editor that decides on it.
+ * @cls: the tool's class; @act: the request as the engine's reader gave it.
+ *
+ * One classifier says "judged as a write": the class of the tool and whether it names a path
+ * (host_tool_judged_as_write).  A tool the reader has a table for keeps the kind it was read as.
+ * A tool the editor does not know that names a path is OTHER; a tool that names no file is NONE and
+ * keeps its path for the read half of the scope.
+ * Return: the kind.
+ */
+static enum wpe_host_act_kind host_act_classify(enum host_tool_class cls, const wpe_host_act *act)
+{
+ if (act->kind != WPE_HOST_ACT_NONE) return act->kind;
+ if (host_tool_judged_as_write(cls, act->path)) return WPE_HOST_ACT_OTHER;
+ return WPE_HOST_ACT_NONE;
+}
+
+/**
+ * host_refuse_unreadable - Refuse a request the editor cannot show whole, and say why on both sides.
+ * @f: the window the pane belongs to; @act: the request, UNREADABLE; @why/@whysz: receive the sentence.
+ *
+ * What the user gets: the pane says the sentence, and the engine reads the same one as the reason, so
+ * a request that was never asked about is not taken for the user's "no".
+ */
+static void host_refuse_unreadable(FENSTER *f, const wpe_host_act *act, char *why, size_t whysz)
+{
+ (void)wpe_fmt_shown(why, whysz, "%s", act->whole);
+ wpe_ai_pane_error(f, why);
+ wpe_ai_trace("host act refused: %s", why);
+}
+
+/**
  * host_permission_answer - The answer to a permission request: the scope and the dial, then the copy.
- * @f: the window the pane belongs to; @cls/@name/@shown/@path: the request; @unshown: set to 1
+ * @f: the window the pane belongs to; @cls/@name/@shown/@act: the request; @unshown: set to 1
  * when the dial already said the denial; @why/@whysz: receive the sentence of a refusal.
  * Return: 1 to allow, 0 to deny.
  *
  * What the user gets: one place decides, and no yes leaves it without the copy of the file's old
  * text (host_cover_allowed_write), so the engine can never write a file the editor did not cover.
+ * A request the editor could not read whole is refused before the scope or the dial is asked.
  */
 static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const char *name, const char *shown,
-                                  const char *path, int *unshown, char *why, size_t whysz)
+                                  const wpe_host_act *act, int *unshown, char *why, size_t whysz)
 {
- enum host_scope_answer scope = host_scope_decide(f, name, cls, path);
+ const char *path = act->path;
+ enum host_scope_answer scope;
  int ok;
+ if (host_act_classify(cls, act) == WPE_HOST_ACT_UNREADABLE) {
+  host_refuse_unreadable(f, act, why, whysz);
+  return 0;
+ }
+ scope = host_scope_decide(f, name, cls, path);
  if (scope == HOST_SCOPE_DIAL)
   ok = host_dial_decides(f, cls, name, shown, unshown);
  else
@@ -21056,8 +21094,8 @@ static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const ch
 
 /**
  * host_ev_permission - The CLI asks to use a tool; the scope, the dial and the user decide.
- * @tool: the CLI's tool name; @arg: its short argument; @path: the file or
- * folder the request names, or NULL; @ud: the pane's window.
+ * @tool: the CLI's tool name; @arg: its short argument; @act: the request read
+ * whole (act->path is the file or folder it names, or NULL); @ud: the pane's window.
  *
  * A file tool is judged by the workspace scope first (host_scope_decide), so
  * a read or write beyond it asks at every dial, auto included.  What the
@@ -21073,7 +21111,7 @@ static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const ch
  * Return: 1 allow, 0 deny (the CLI then reads "Denied by the user", or the sentence in @why
  * when the copy of the old text could not be made).
  */
-static int host_ev_permission(const char *tool, const char *arg, const char *path,
+static int host_ev_permission(const char *tool, const char *arg, const wpe_host_act *act,
                               char *why, size_t whysz, void *ud)
 {
  FENSTER *f = ud;
@@ -21090,7 +21128,7 @@ static int host_ev_permission(const char *tool, const char *arg, const char *pat
   return 0;
  }
  g_host_in_prompt = 1;
- ok = host_permission_answer(f, cls, name, shown, path, &unshown, why, whysz);
+ ok = host_permission_answer(f, cls, name, shown, act, &unshown, why, whysz);
  g_host_in_prompt = 0;
  wpe_host_restart_silence(g_host);      /* the time the box and the check were up was the user's, not the engine's quiet */
  if (!ok && !unshown && !why[0]) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
