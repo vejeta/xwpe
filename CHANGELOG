@@ -27,6 +27,9 @@ Bugs fixed in 1.6.x:
   longer makes the editor crash or write outside its memory at start-up.  That
   language is given up with the usual "Error reading syntax_def" box, the
   languages before it keep working and the editor starts.
+* A certificate the assistant cannot verify no longer also tells you to start
+  the local server when the server answered in the same moment the connection
+  was made (a busy machine); only the advice about the CA file is shown.
 * `xwpe-contain` no longer loses the end of a command's output when the
   reader of its output is slower than the command and the pipe is
   non-blocking: it now waits until the reader takes more.  When some output

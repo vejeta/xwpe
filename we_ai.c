@@ -5236,6 +5236,21 @@ static int ai_stream_open_http(struct wpe_ai_stream *st, const wpe_ai_req *req,
 }
 
 /**
+ * ai_open_failed_before_connected - Did the open fail before the server answered?
+ * @conn: the connection, read after the failed step.
+ *
+ * What the user gains: "start the local server" is said only when the
+ * connection was never made.  A certificate or handshake problem ends the
+ * step in the TLS phase even when the same step took the connect, and that
+ * line keeps its own advice, since the server is running.
+ * Return: 1 when the step failed while still connecting, else 0.
+ */
+static int ai_open_failed_before_connected(const wpe_http_conn *conn)
+{
+ return conn->phase == WPE_HTTP_PHASE_CONNECT;
+}
+
+/**
  * ai_stream_advance_open - Take the open one step further on a wake-up.
  * @st: a stream still opening.
  *
@@ -5245,10 +5260,10 @@ static int ai_stream_open_http(struct wpe_ai_stream *st, const wpe_ai_req *req,
 static int ai_stream_advance_open(struct wpe_ai_stream *st)
 {
  char why[AI_STREAM_WHY_MAX];
- int rc, connecting = (st->conn.phase == WPE_HTTP_PHASE_CONNECT);
+ int rc;
  why[0] = '\0';
  rc = wpe_http_open_step(&st->conn, why, sizeof why);
- if (rc == WPE_HTTP_OPEN_FAILED && connecting && why[0])
+ if (rc == WPE_HTTP_OPEN_FAILED && why[0] && ai_open_failed_before_connected(&st->conn))
   ai_unreachable_hint(st->backend, why, sizeof why);
  if (rc == WPE_HTTP_OPEN_FAILED)
   return ai_stream_fail(st, why[0] ? why : "connection failed");
