@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A file write the hosted engine asks about is refused, with the reason in the
+  pane and sent to the engine, when its request carries a key the editor does
+  not know, lacks the text to write, has a value of the wrong type or a NUL
+  inside a text, or an Edit whose new text holds $&, $`, $' or $$.
 * A file the assistant writes no longer leaves a .bak beside it when the
   checkpoint holds its old text (r puts it back), and your own t.bak is never
   touched.  Text nothing else holds, such as your edit made during the run, is

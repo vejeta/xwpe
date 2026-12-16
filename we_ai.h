@@ -680,6 +680,16 @@ int  wpe_ai_diff_segments(const char *a, const char *b, wpe_ai_seg **segs);
 int  wpe_ai_diff_reply_segments(const char *window, const char *reply, wpe_ai_seg **segs);
 void wpe_ai_segs_free(wpe_ai_seg *segs, int n);
 
+/* The text a file becomes when an engine's Edit replaces @old_text by @new_text: literal, left to
+ * right, the new text never searched again.  *out is malloc'd and set only for _DONE.  *times is
+ * how many places held the old text. */
+enum wpe_ai_replace { WPE_AI_REPLACE_DONE, WPE_AI_REPLACE_ABSENT, WPE_AI_REPLACE_MANY,
+                      WPE_AI_REPLACE_NOTHING, WPE_AI_REPLACE_NO_MEMORY };
+enum wpe_ai_replace wpe_ai_text_replace(const char *text, const char *old_text,
+                                        const char *new_text, int all, size_t *times, char **out);
+/* 1 when a new text holds `$&`, "$`", `$'` or `$$`, which a pattern-replacing engine would expand. */
+int wpe_ai_replacement_expands(const char *new_text);
+
 /* ----- editor entry points (we_ai_ui.c) --------------------------------- */
 struct FNST;                        /* editor window (edit.h)                 */
 int  e_ai_ui_key(struct FNST *f);   /* Alt-B: open/prompt the AI assistant    */

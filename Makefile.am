@@ -1343,6 +1343,12 @@ TESTS += tests/check-contain-sites.sh
 # still moves).
 TESTS += tests/check-git-question.sh
 
+# A write request of the hosted engine is read, never built or changed: tests/check-host-write-act.sh
+# fails when "updatedInput" is written anywhere but host_answer_permission or with anything but the
+# request's own object, when a reader builds or changes a json object, or when a write tool of the
+# editor's list has no reader.
+TESTS += tests/check-host-write-act.sh
+
 # One owner of what a command's result holds: the programs the sandbox puts in
 # front of the command write on a stream the editor reads apart (the trace),
 # never on the command's own.  tests/check-contain-words.sh fails when the
@@ -2195,6 +2201,7 @@ EXTRA_DIST = \
   tests/check-contain-sites.sh \
   tests/check-git-question.sh \
   tests/check-git-question.allow \
+  tests/check-host-write-act.sh \
   tests/git_questions.py \
   tests/test_ai_git_question.py \
   tests/test_ai_git_question_write.py \
@@ -2954,6 +2961,7 @@ EXTRA_DIST = \
   tests/test_ai_fix_build.py \
   tests/test_ai_fix_build_quoting.py \
   tests/test_ai_glob.py \
+  tests/test_ai_host_ask_write.py \
   tests/test_ai_host_dial_and_interrupt.py \
   tests/test_ai_host_nudge.py \
   tests/test_ai_host.py \

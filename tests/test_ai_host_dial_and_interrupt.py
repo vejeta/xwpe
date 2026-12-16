@@ -132,7 +132,8 @@ def test_host_edits_webfetch_asks_and_denial_is_visible(tmp_path):
 
 # @scenario SC-ai-agent-51
 def test_host_edits_write_is_auto_approved_without_a_box(tmp_path):
-    txt, disp, asked, resp = _perm_run(tmp_path, "Write", '{"file_path": "t.c"}', None)
+    txt, disp, asked, resp = _perm_run(
+        tmp_path, "Write", '{"file_path": "t.c", "content": "int main(void){return 1;}\\n"}', None)
     assert not asked, "a command box appeared for Write under edits:\n" + disp
     assert "auto-approved (edits)" in disp, "no auto-approved line for Write:\n" + disp
     assert "host permission tool=Write allow=1" in txt, txt

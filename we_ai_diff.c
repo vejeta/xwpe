@@ -364,6 +364,89 @@ void wpe_ai_segs_free(wpe_ai_seg *segs, int n)
  free(segs);
 }
 
+/**
+ * ai_replace_count - How many times does a text hold the old text, not overlapping?
+ * @text/@old_text: the file and the text to find (not empty).
+ * Return: the count, scanning left to right as the replacement does.
+ */
+static size_t ai_replace_count(const char *text, const char *old_text)
+{
+ size_t n = 0, len = strlen(old_text);
+ const char *p = text;
+ while ((p = strstr(p, old_text)) != NULL) { n++; p += len; }
+ return n;
+}
+
+/**
+ * ai_replace_build - Put the new text in place of every found old text, left to right.
+ * @text/@old_text/@new_text: as for wpe_ai_text_replace; @times: how many places to replace.
+ * Return: the new malloc'd text, or NULL when memory is short.  The new text is never searched again.
+ */
+static char *ai_replace_build(const char *text, const char *old_text, const char *new_text, size_t times)
+{
+ size_t olen = strlen(old_text), nlen = strlen(new_text), tlen = strlen(text);
+ char *out = malloc(tlen - times * olen + times * nlen + 1), *w = out;
+ const char *p = text, *hit;
+ if (!out) return NULL;
+ while (times-- > 0 && (hit = strstr(p, old_text)) != NULL) {
+  memcpy(w, p, (size_t)(hit - p)); w += hit - p;
+  memcpy(w, new_text, nlen); w += nlen;
+  p = hit + olen;
+ }
+ memcpy(w, p, strlen(p) + 1);
+ return out;
+}
+
+/**
+ * wpe_ai_text_replace - The text a file becomes when an engine's Edit replaces one text by another.
+ * @text: the file as it is; @old_text/@new_text: what the request says; @all: replace every place;
+ * @times: out, how many places held the old text; @out: out, the new text (malloc'd), set only on DONE.
+ *
+ * What the user gets: the box of a hosted Edit shows the very text the engine will write, so what
+ * is approved is what lands.  The replacement is literal (no pattern, no `$&`), left to right, and
+ * the new text is not searched again.  An old text that is not there, or is there more than once
+ * without @all, or is empty on a file that has text, gives no new text: the request is refused,
+ * never guessed.  An empty old text on an empty file gives the new text (a file that is created).
+ * Return: WPE_AI_REPLACE_DONE, _ABSENT, _MANY, _NOTHING or _NO_MEMORY.
+ */
+enum wpe_ai_replace wpe_ai_text_replace(const char *text, const char *old_text,
+                                        const char *new_text, int all, size_t *times, char **out)
+{
+ size_t n;
+ if (times) *times = 0;
+ if (!old_text[0]) {
+  if (text[0]) return WPE_AI_REPLACE_NOTHING;
+  *out = strdup(new_text);
+  if (!*out) return WPE_AI_REPLACE_NO_MEMORY;
+  if (times) *times = 1;
+  return WPE_AI_REPLACE_DONE;
+ }
+ n = ai_replace_count(text, old_text);
+ if (times) *times = n;
+ if (n == 0) return WPE_AI_REPLACE_ABSENT;
+ if (n > 1 && !all) return WPE_AI_REPLACE_MANY;
+ *out = ai_replace_build(text, old_text, new_text, n);
+ return *out ? WPE_AI_REPLACE_DONE : WPE_AI_REPLACE_NO_MEMORY;
+}
+
+/**
+ * wpe_ai_replacement_expands - Could an engine that replaces by pattern turn this new text into another?
+ * @new_text: the text an Edit puts in place of the old one.
+ *
+ * What the user gets: a request whose new text holds `$&`, "$`", `$'` or `$$` is refused with its
+ * reason, because an engine that expands them would write text the box never showed.
+ * Return: 1 when one of the four is in it, else 0.
+ */
+int wpe_ai_replacement_expands(const char *new_text)
+{
+ const char *p = new_text;
+ while ((p = strchr(p, '$')) != NULL) {
+  if (p[1] == '&' || p[1] == '`' || p[1] == '\'' || p[1] == '$') return 1;
+  p++;
+ }
+ return 0;
+}
+
 #endif /* WPE_AI */
 
 typedef int wpe_ai_diff_translation_unit;
