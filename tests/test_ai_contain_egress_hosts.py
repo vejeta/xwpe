@@ -94,10 +94,9 @@ def test_the_connectors_host_is_reached_only_when_the_user_lists_it(tmp_path):
 
 
 # @scenario SC-ai-contain-p4c-user-only
-def test_a_start_folder_xwperc_cannot_name_hosts_and_the_line_says_so(tmp_path):
+def test_a_start_folder_xwperc_cannot_name_hosts_and_the_line_says_so(tmp_path, tmp_path_factory):
     ws = tmp_path            # the stand-in writes its notes in the workspace, the only folder it may write
-    home = tmp_path / "home"
-    home.mkdir()
+    home = tmp_path_factory.mktemp("home")      # beside the workspace: a workspace that holds the home is refused
     (ws / "xwperc").write_text("[Programming]\n%s : %s\n" % (KEY, LISTED))
     listener = base.Listener()
     try:
@@ -237,14 +236,14 @@ TMP_REPLY = "REPLYFROMTMP"
 def test_a_hosted_command_and_workspace_under_tmp_get_a_reply():
     """The hosted command's view has an empty /tmp of its own, but the command the user configured and
     the workspace stay where they are, whatever folder they live in."""
-    with tempfile.TemporaryDirectory(dir="/tmp") as ws, tempfile.TemporaryDirectory(dir="/tmp") as engine:
+    with tempfile.TemporaryDirectory(dir="/tmp") as ws, tempfile.TemporaryDirectory(dir="/tmp") as engine, \
+            tempfile.TemporaryDirectory(dir="/tmp") as home:      # beside the workspace, not inside it
         script = os.path.join(engine, "engine.py")
         with open(script, "w") as fh:
             fh.write(TMP_ENGINE)
         env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code",
                "XWPE_AI_HOST_CMD": "%s %s" % (sys.executable, script),
-               "XWPE_AI_TRACE": os.path.join(ws, "ai.trace"), "HOME": os.path.join(ws, "home")}
-        os.makedirs(env["HOME"])
+               "XWPE_AI_TRACE": os.path.join(ws, "ai.trace"), "HOME": home}
         with WpeSession(ws, SEED, env_extra=env) as s:
             s._drain(0.5)
             s.key(ALT.AI); s.key("g"); s._drain(0.5)

@@ -53,6 +53,7 @@ static void contain_host_refuse(WpeContainView *v, const char *real, const char 
 static int contain_view_hides(const WpeContainView *v, const char *spot);
 static int contain_check_once(const WpeContainView *v);
 static int contain_check_place_names(const WpeContainView *v);
+static void contain_roots_gate(WpeContainView *v);
 static const char *contain_place_why_not(const WpeContainView *v, const char *place, int shown);
 static int contain_lane_places(WpeContainView *v);
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
@@ -3383,6 +3384,7 @@ static int contain_roots_make(WpeContainView *v, const WpeChildSpec *spec)
   return -1;
  if (start)
   contain_path_set(v->chdir, sizeof v->chdir, start);
+ contain_roots_gate(v);
  return 0;
 }
 
@@ -4767,6 +4769,21 @@ static int contain_name_holds_emptied(const char *real)
 }
 
 /**
+ * contain_wide_why - Is a real path "/" or a folder above the home?  The one definition of "too wide".
+ * @home: the user's home at its real path, or "" when none is known; @real: a real path.
+ * Return: NULL, or the words.  The home itself is not too wide: it is shown with its credential
+ * places masked.
+ */
+static const char *contain_wide_why(const char *home, const char *real)
+{
+ if (contain_components(real) < 1)
+  return CONTAIN_WHY_PLACE_ROOT;
+ if (home[0] && strcmp(real, home) != 0 && contain_inside(home, real))
+  return CONTAIN_WHY_PLACE_HOMES;
+ return NULL;
+}
+
+/**
  * contain_name_why_place - The first reason: "/", or a folder that holds the home and other homes.
  * @v: the view; @real: a real path.
  * Return: NULL, or the words.  The home itself is a folder the user may list to read: it is shown
@@ -4775,11 +4792,74 @@ static int contain_name_holds_emptied(const char *real)
  */
 static const char *contain_name_why_place(const WpeContainView *v, const char *real)
 {
- if (contain_components(real) < 1)
-  return CONTAIN_WHY_PLACE_ROOT;
- if (v->home[0] && strcmp(real, v->home) != 0 && contain_inside(v->home, real))
-  return CONTAIN_WHY_PLACE_HOMES;
- return NULL;
+ return contain_wide_why(v->home, real);
+}
+
+/** The key the refusal of a workspace names (contain_plan_refuse_place tells it from a listed folder). */
+#define CONTAIN_KEY_WORKSPACE "the workspace"
+
+/**
+ * contain_root_why_wide - Is this workspace too wide for the sandbox to protect?
+ * @home: the user's home at its real path, or "" when none is known; @path: the workspace folder.
+ * Return: NULL when it can be shown writable, else the words that say why not: it is "/" or it
+ * holds the home.  The folder is judged at its real path, so a link to "/" is "/".
+ *
+ * What the user gets: a project folder is protected (the home itself too, with its credential
+ * places masked); a folder that is the whole file system or lies above the home is not: showing it
+ * writable would show everything the sandbox keeps out of reach, so the run does not start and the
+ * user is asked for a project folder.
+ */
+static const char *contain_root_why_wide(const char *home, const char *path)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (contain_real(path, real, sizeof real) < 0)
+  return NULL;                      /* a folder that does not fit is refused by its own sentence */
+ return contain_wide_why(home, real);
+}
+
+/** contain_home_real - The user's home at its real path, "" when it has none or is "/". */
+static void contain_home_real(char *out, size_t n)
+{
+ char home[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ out[0] = '\0';
+ if (wpe_user_home(home, sizeof home) != 0 || contain_components(home) < 1)
+  return;
+ if (realpath(home, real))
+  contain_path_set(out, n, real);
+ else
+  contain_path_set(out, n, home);
+}
+
+/**
+ * contain_roots_gate - Refuse the start when a workspace is too wide to protect.
+ * @v: the view, its roots made.
+ *
+ * The one place the workspace folders go through the place gate, whatever the view (the assistant's
+ * tools, the engines and the user's own hosted command): the first root that is "/", the home or a
+ * folder above it is remembered as the refusal, with the words of contain_root_why_wide.
+ */
+static void contain_roots_gate(WpeContainView *v)
+{
+ char home[WPE_PATH_SIZE];
+ const char *why;
+ size_t k;
+
+ contain_home_real(home, sizeof home);
+ for (k = 0; k < v->roots.n; k++) {
+  why = contain_root_why_wide(home, v->roots.v[k]);
+  if (why) {
+   contain_host_refuse(v, v->roots.v[k], why, CONTAIN_KEY_WORKSPACE);
+   return;
+  }
+ }
+}
+
+/** wpe_contain_test_root_why_wide - contain_root_why_wide for the unit tests: 1 when the workspace is refused. */
+int wpe_contain_test_root_why_wide(const char *home, const char *path)
+{
+ return contain_root_why_wide(home, path) != NULL;
 }
 
 /**
@@ -8032,6 +8112,11 @@ static const char *contain_wrapper_program(const WpeContainView *v, const WpeCon
 /** The sentence for a folder the user listed for the hosted command that the place gate refuses. */
 #define CONTAIN_PLACE_REFUSAL_FMT "[AI] not started: %s lists %s, which %s."
 
+/* The sentence for a workspace too wide to protect: what it is, and what the user does next.  The status
+   row keeps the end of a long line, so the end says the verdict and the next step. */
+#define CONTAIN_WORKSPACE_REFUSAL_FMT \
+ "[AI] not started: the workspace %s %s. It is too wide to protect: open a project folder and start again."
+
 /**
  * contain_plan_refuse_place - Refuse the start because a folder the user listed may not be shown.
  * @plan: the plan being made; @v: the view, which names the folder, the reason and the key.
@@ -8042,7 +8127,10 @@ static const char *contain_wrapper_program(const WpeContainView *v, const WpeCon
  */
 static void contain_plan_refuse_place(WpeContainPlan *plan, const WpeContainView *v)
 {
- WPE_FMT_SHOWN(plan->refusal, CONTAIN_PLACE_REFUSAL_FMT, v->refused_key, v->refused_place, v->refused_why);
+ if (strcmp(v->refused_key, CONTAIN_KEY_WORKSPACE) == 0)
+  WPE_FMT_SHOWN(plan->refusal, CONTAIN_WORKSPACE_REFUSAL_FMT, v->refused_place, v->refused_why);
+ else
+  WPE_FMT_SHOWN(plan->refusal, CONTAIN_PLACE_REFUSAL_FMT, v->refused_key, v->refused_place, v->refused_why);
  plan->child.refusal = plan->refusal;
 }
 
@@ -8485,6 +8573,10 @@ static int contain_host_prepare(WpeContainView *v, const WpeContainSystem *sys, 
  char missing[WPE_HOLDS_TEXT_MAX];
  int rc;
 
+ if (v->refused_why) {
+  contain_plan_refuse_place(plan, v);        /* a folder the gate refuses (a workspace too wide to protect): no start, and the words say why */
+  return CONTAIN_ADD_REFUSED;
+ }
  if (contain_floor_missing(sys, missing, sizeof missing)) {
   contain_floor_refusal(sys, missing, plan->refusal, sizeof plan->refusal);
   return CONTAIN_ADD_REFUSED;

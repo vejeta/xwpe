@@ -31,6 +31,10 @@ Bugs fixed in 1.6.x:
   reader of its output is slower than the command and the pipe is
   non-blocking: it now waits until the reader takes more.  When some output
   still cannot be delivered, the run ends with exit number 71 instead of 0.
+* An assistant run whose workspace is "/" or a folder above your home (such as
+  /home) no longer starts with that whole folder writable: it is refused with
+  a line that says the workspace is too wide to protect and asks you to open a
+  project folder.
 * A file write the hosted engine asks about is refused, with the reason in the
   pane and sent to the engine, when its request carries a key the editor does
   not know, lacks the text to write, has a value of the wrong type or a NUL

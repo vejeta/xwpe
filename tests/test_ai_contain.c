@@ -4061,6 +4061,42 @@ static void test_the_home_listed_is_shown_whatever_the_workspace_and_the_folders
 	hv_restore(root);
 }
 
+/** hv_wide - Is @rel (a path under @root, or an absolute one) too wide a workspace for the home at @root/home? */
+static int hv_wide(const char *root, const char *rel)
+{
+	char home[PATH_MAX], w[PATH_MAX];
+
+	hv_path(home, sizeof home, root, "home");
+	if (rel[0] == '/')
+		return wpe_contain_test_root_why_wide(home, rel);
+	hv_path(w, sizeof w, root, rel);
+	return wpe_contain_test_root_why_wide(home, w);
+}
+
+/* @scenario SC-ai-contain-wide-root */
+static void test_a_workspace_that_is_the_whole_file_system_or_holds_the_home_is_too_wide(void)
+{
+	char root[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_link(root, "/", "tosystem");
+	hv_link(root, root, "touphome");
+	chk_true("the whole file system is too wide", hv_wide(root, "/"));
+	chk_true("however it is spelled: //", hv_wide(root, "//"));
+	chk_true("however it is spelled: /./", hv_wide(root, "/./"));
+	chk_true("the folder that holds the home is too wide", hv_wide(root, "."));
+	chk_true("a link to the whole file system is too wide", hv_wide(root, "tosystem"));
+	chk_true("a link to the folder that holds the home is too wide", hv_wide(root, "touphome"));
+	chk_true("a project folder is not", !hv_wide(root, "ws"));
+	chk_true("the home itself is not (its credential places are masked)", !hv_wide(root, "home"));
+	chk_true("a link to the home is not", !hv_wide(root, "homelink"));
+	chk_true("a folder inside the home is not", !hv_wide(root, "home/.local"));
+	chk_true("with no home known, a folder is not too wide", !wpe_contain_test_root_why_wide("", root));
+	chk_true("with no home known, the whole file system still is", wpe_contain_test_root_why_wide("", "/"));
+	rm_tree(root);
+}
+
 /* @scenario SC-ai-contain-hv-lay-once */
 static void test_a_link_is_laid_once_however_often_it_is_asked(void)
 {
@@ -7583,6 +7619,7 @@ int main(int argc, char **argv)
 	test_the_gate_refuses_every_place_the_masks_hide_and_not_the_folder_that_holds_it();
 	test_the_one_list_of_credential_places_holds_the_logins_and_the_histories();
 	test_the_home_listed_is_shown_whatever_the_workspace_and_the_folders_above_are_refused();
+	test_a_workspace_that_is_the_whole_file_system_or_holds_the_home_is_too_wide();
 	test_a_link_is_laid_once_however_often_it_is_asked();
 	test_the_owners_check_refuses_a_view_with_a_name_where_it_must_not_be();
 	test_a_word_of_the_command_line_in_the_home_is_not_shown_unless_listed();
