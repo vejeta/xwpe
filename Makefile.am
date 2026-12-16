@@ -493,7 +493,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_synrow test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
+check_PROGRAMS = test_synrow test_syntax_counts test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -1068,6 +1068,12 @@ test_synrow_SOURCES = tests/test_synrow.c we_synrow.c WeSyntax.c WeString.c WeEx
 test_synrow_CFLAGS = $(TEST_CFLAGS)
 test_synrow_LDFLAGS =
 
+# A syntax_def with a negative or far too large count: the parser gives that
+# language up with an error box and allocates nothing from the count.
+test_syntax_counts_SOURCES = tests/test_syntax_counts.c WeSyntax.c WeString.c WeExpArr.c we_path.c we_fmt.c we_grid.c tests/stub_synrow_parser.c
+test_syntax_counts_CFLAGS = $(TEST_CFLAGS)
+test_syntax_counts_LDFLAGS =
+
 # The symbols of a text (we_symbols.c): the names the scan lists for every
 # language of the shipped syntax_def, read through the editor's own loader
 # (tests/symbols/languages.tsv has one line per group, and fails both ways),
@@ -1191,7 +1197,7 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 # tests/check-window-kind.sh follows it: a window's payload is asked through
 # we_winkind.c, the compiler still refuses a payload of the wrong kind, and
 # every write to the window stack is counted by the owner.
-TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
+TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_syntax_counts test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease \
   test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
@@ -2565,6 +2571,7 @@ EXTRA_DIST = \
   tests/test_fl_sel_len.c \
   tests/test_syntax_def.c \
   tests/test_synrow.c \
+  tests/test_syntax_counts.c \
   tests/stub_synrow_parser.c \
   tests/test_clipboard.c \
   tests/test_lsp_buffer.c \
