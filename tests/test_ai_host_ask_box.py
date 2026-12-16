@@ -234,7 +234,7 @@ def test_w13_a_box_that_could_not_be_built_is_not_the_users_no(tmp_path, fault):
 
 def _own_write_rows(tmp_path, content):
     """The rows the editor's own write_file shows for `content` into the file t.c of a folder."""
-    ws = tmp_path / "own"
+    ws = tmp_path / "ow"        # the same length as the hosted run's "ws": the box is as wide as its path row
     ws.mkdir()
     reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE tried" % (ws / "t.c", content)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "ask",

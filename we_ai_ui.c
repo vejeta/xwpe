@@ -9040,12 +9040,12 @@ static void ai_diff_emit_context(ai_diff_rows *rows, const wpe_ai_seg *seg,
    (AI_WRITE_WARN_LINKED, AI_WRITE_WARN_REPLACED, AI_WRITE_WARN_CHANGED) adds the warnings of a file
    with several names (`links` is how many) and of a file replaced under its
    window, each with the full path on a row of its own, and then only "y"
-   allows: Enter does not.  `creates` says the file is not there yet: the box then opens even for
-   an empty text, since creating a file is a change the user is asked about.  This is the one box
-   under ask. */
+   allows: Enter does not.  `old_unknown` says the file's old text is not known: the file is not
+   there yet (creating it is a change the user is asked about) or it is there and could not be
+   read.  The box then opens even for an empty text.  This is the one box under ask. */
 static enum ai_answer ai_diff_confirm_write(FENSTER *f, const char *verb, const char *path,
                                             const char *oldtext, const char *newtext,
-                                            int mark, unsigned warn, unsigned long links, int creates)
+                                            int mark, unsigned warn, unsigned long links, int old_unknown)
 {
  int marked = (mark != AI_WRITE_MARK_NONE || warn != 0);
  int red = f->fb->db.fb, green = f->fb->dy.fb, ctx = f->fb->nt.fb;
@@ -9068,7 +9068,7 @@ static enum ai_answer ai_diff_confirm_write(FENSTER *f, const char *verb, const 
   wpe_ai_trace("agent write box has no diff %s", path ? path : "file");
   return AI_ANSWER_LOST;
  }
- if (cap <= 0 && !marked && !creates) { wpe_ai_segs_free(segs, nseg); return AI_ANSWER_YES; }   /* no change to a file that is there -> allow */
+ if (cap <= 0 && !marked && !old_unknown) { wpe_ai_segs_free(segs, nseg); return AI_ANSWER_YES; }   /* no change to a file that is there -> allow */
  cap += AI_DIFF_OUTSIDE_ROWS + AI_WRITE_WARN_ROWS;
  if (ai_write_box_alloc(cap, &rt, &ra) != 0) return ai_write_box_no_memory(f, path, segs, nseg);
  name = path;
@@ -16547,8 +16547,9 @@ static int ai_agent_confirm_write(FENSTER *f, const char *path, const char *cont
                                   unsigned warn, unsigned long links)
 {
  char *old = ai_slurp_file(path);
+ int old_unknown = (old == NULL);       /* not there yet, or there and unreadable */
  int allow = ai_diff_confirm_write(f, AI_WRITE_BOX_VERB, path, old ? old : "", content, mark, warn, links,
-                                   old == NULL) == AI_ANSWER_YES;
+                                   old_unknown) == AI_ANSWER_YES;
  wpe_ai_trace("agent write confirm %s -> %s", path, allow ? "allow" : "deny");
  free(old);
  return allow;
@@ -20950,7 +20951,7 @@ static const char *ai_host_scope_path(const char *name, const char *path, char *
  }
  if (host_path_names_a_home(path)) return NULL;
  if (path[0] == '/' || !g_host_root) return path;
- if (wpe_fmt_whole(buf, sz, "%s/%s", g_host_root, path) != WPE_FMT_OK) return NULL;
+ if (wpe_path_join(buf, sz, g_host_root, path) != 0) return NULL;   /* one separator, even when the root ends in one */
  return buf;
 }
 
@@ -20972,31 +20973,68 @@ static int host_tool_judged_as_write(enum host_tool_class cls, const char *path)
 }
 
 /**
+ * host_say_refusal - Say in the pane, and in the trace, that a hosted request was refused and why.
+ * @f: the window the pane belongs to; @why: the sentence the engine reads too.
+ */
+static void host_say_refusal(FENSTER *f, const char *why)
+{
+ wpe_ai_pane_error(f, why);
+ wpe_ai_trace("host act refused: %s", why);
+}
+
+/* How the sentence of a request with no place ends: what did not happen. */
+#define HOST_NOTHING_WRITTEN "nothing was written"
+#define HOST_NOTHING_READ "nothing was read"
+
+/**
+ * host_no_place_refusal - Refuse a hosted request whose path names no place the scope can judge.
+ * @f: the window the pane belongs to; @name: the CLI's tool; @path: the path its request carried, or
+ * NULL; @outcome: what did not happen (HOST_NOTHING_WRITTEN or HOST_NOTHING_READ);
+ * @why/@whysz: receive the sentence of the refusal.
+ *
+ * What the user gets: a path with a `~` in front, a request with no path, or a path the editor
+ * cannot place is not the user's no.  The pane says why it was refused and the engine reads the
+ * same sentence, for a read as for a write, so neither takes it for an answer the user never gave.
+ * The one place that words this refusal.
+ */
+static void host_no_place_refusal(FENSTER *f, const char *name, const char *path, const char *outcome,
+                                  char *why, size_t whysz)
+{
+ if (path && host_path_names_a_home(path)) {
+  wpe_ai_trace("host %s path starts with ~: refused", name);
+  (void)wpe_fmt_shown(why, whysz, "%s names %s, a place the editor cannot judge; %s", name, path, outcome);
+ } else {
+  wpe_ai_trace("host %s names no path: refused", name);
+  (void)wpe_fmt_shown(why, whysz, "%s names no place the editor can judge; %s", name, outcome);
+ }
+ host_say_refusal(f, why);
+}
+
+/**
  * host_scope_decide - Judge a hosted read tool's path by the workspace scope.
  * @f: the window the pane belongs to; @name: the CLI's tool; @cls: its class;
- * @path: the path its request carried, or NULL.
+ * @path: the path its request carried, or NULL; @why/@whysz: receive the sentence when the
+ * request was refused for a path the editor cannot place.
  *
  * The scope is the same one the editor's own tools answer to: inside it, the
  * dial decides as it always did; beyond it the user is asked at every dial,
  * auto included, with the read box.  A write is not judged here but by
  * host_write_decides, in the box that shows what it writes.  A command, and a
- * tool the editor does not know that names no path, is not judged here.
+ * tool the editor does not know that names no path, is not judged here.  A
+ * read of `~`, or with no path, is refused with its reason (@why), never
+ * with the user's "no".
  * Return: HOST_SCOPE_DIAL, HOST_SCOPE_ALLOW or HOST_SCOPE_DENY.
  */
-static enum host_scope_answer host_scope_decide(FENSTER *f, const char *name,
-                                                enum host_tool_class cls, const char *path)
+static enum host_scope_answer host_scope_decide(FENSTER *f, const char *name, enum host_tool_class cls,
+                                                const char *path, char *why, size_t whysz)
 {
  char folder[AI_LANDING_PLACE_MAX], abs[WPE_PATH_RESOLVED_MAX];
  const char *target;
  enum ai_scope_verdict verdict;
  if (cls != HOST_TOOL_CLASS_READ) return HOST_SCOPE_DIAL;
  target = ai_host_scope_path(name, path, abs, sizeof abs);
- if (!target && path && host_path_names_a_home(path)) {
-  wpe_ai_trace("host %s path starts with ~: refused", name);
-  return HOST_SCOPE_DENY;
- }
  if (!target) {
-  wpe_ai_trace("host %s names no path: refused", name);
+  host_no_place_refusal(f, name, path, HOST_NOTHING_READ, why, whysz);
   return HOST_SCOPE_DENY;
  }
  verdict = ai_scope_ask_read(f, name, target, folder, sizeof folder);
@@ -21085,16 +21123,6 @@ static const char *host_write_place(FENSTER *f, const char *name, const char *pa
 /* The most bytes an Edit or MultiEdit may change (places times the lengths of the two texts), so the box
    of an Edit stays one a person can read through; more is refused with a sentence. */
 #define HOST_EDIT_CHANGED_MAX (1024UL * 1024UL)
-
-/**
- * host_say_refusal - Say in the pane, and in the trace, that a hosted request was refused and why.
- * @f: the window the pane belongs to; @why: the sentence the engine reads too.
- */
-static void host_say_refusal(FENSTER *f, const char *why)
-{
- wpe_ai_pane_error(f, why);
- wpe_ai_trace("host act refused: %s", why);
-}
 
 /**
  * host_mark_name - The word the trace uses for the mark of a hosted write's box.
@@ -21429,15 +21457,7 @@ static int host_write_passes(FENSTER *f, const char *name, const wpe_host_act *a
  */
 static int host_write_no_place(FENSTER *f, const char *name, const char *path, char *why, size_t whysz)
 {
- if (path && host_path_names_a_home(path)) {
-  wpe_ai_trace("host %s path starts with ~: refused", name);
-  (void)wpe_fmt_shown(why, whysz, "%s names %s, a place the editor cannot judge; nothing was written",
-                      name, path);
- } else {
-  wpe_ai_trace("host %s names no path: refused", name);
-  (void)wpe_fmt_shown(why, whysz, "%s names no place the editor can judge; nothing was written", name);
- }
- host_say_refusal(f, why);
+ host_no_place_refusal(f, name, path, HOST_NOTHING_WRITTEN, why, whysz);
  return 0;
 }
 
@@ -21488,9 +21508,30 @@ static int host_write_decides(FENSTER *f, enum host_tool_class cls, const char *
 }
 
 /**
+ * host_cover_paths - The paths whose old text one yes to a hosted write must keep.
+ * @act: the request; @path: the path that decided it; @paths: receives them (room for
+ * WPE_HOST_ACT_PATHS_MAX).
+ *
+ * What the user gets: a tool the editor does not know may name two files (file_path and path) and the
+ * one yes covers both, so `r` brings back each of them, not only the one that decided the question.
+ * Return: how many paths.
+ */
+static int host_cover_paths(const wpe_host_act *act, const char *path, const char **paths)
+{
+ int i;
+ if (act->npaths <= 1) {
+  paths[0] = path;
+  return 1;
+ }
+ for (i = 0; i < act->npaths; i++) paths[i] = act->paths[i];
+ return act->npaths;
+}
+
+/**
  * host_cover_allowed_write - Copy the file of a write the editor is about to allow, then give the answer.
- * @f: the window the pane belongs to; @cls/@name/@path: the request; @ok: the answer the scope,
- * the dial and the user gave; @why/@whysz: receive the sentence of a refusal.
+ * @f: the window the pane belongs to; @cls/@name/@act/@path: the request and the path that decided
+ * it; @ok: the answer the scope, the dial and the user gave; @why/@whysz: receive the sentence of
+ * a refusal.
  *
  * What the user gets: when the answer is yes to a write, the file's old text is kept before the
  * answer goes back to the engine, exactly as for the editor's own tools (wpe_ai_hosted_write_allowed):
@@ -21502,14 +21543,18 @@ static int host_write_decides(FENSTER *f, enum host_tool_class cls, const char *
  * Return: @ok, or 0 when the copy of a text held nowhere could not be made.
  */
 static int host_cover_allowed_write(FENSTER *f, enum host_tool_class cls, const char *name,
-                                    const char *path, int ok, char *why, size_t whysz)
+                                    const wpe_host_act *act, const char *path, int ok, char *why, size_t whysz)
 {
  char place[WPE_PATH_RESOLVED_MAX];
- if (ok && host_tool_judged_as_write(cls, path) &&
-     host_write_place(f, name, path, place, sizeof place) &&
-     !wpe_ai_hosted_write_allowed(f, place, why, whysz)) {
-  wpe_ai_pane_error(f, why);
-  ok = 0;
+ const char *paths[WPE_HOST_ACT_PATHS_MAX];
+ int i, n = 0;
+ if (ok && host_tool_judged_as_write(cls, path)) n = host_cover_paths(act, path, paths);
+ for (i = 0; ok && i < n; i++) {
+  if (host_write_place(f, name, paths[i], place, sizeof place) &&
+      !wpe_ai_hosted_write_allowed(f, place, why, whysz)) {
+   wpe_ai_pane_error(f, why);
+   ok = 0;
+  }
  }
  wpe_ai_trace("host permission tool=%s allow=%d", name, ok);
  return ok;
@@ -21573,13 +21618,13 @@ static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const ch
   path = judged.path;
   ok = host_write_decides(f, cls, name, &judged, why, whysz);
  } else {
-  scope = host_scope_decide(f, name, cls, path);
+  scope = host_scope_decide(f, name, cls, path, why, whysz);
   if (scope == HOST_SCOPE_DIAL)
    ok = host_dial_decides(f, cls, name, shown, why, whysz);
   else
    ok = (scope == HOST_SCOPE_ALLOW);
  }
- return host_cover_allowed_write(f, cls, name, path, ok, why, whysz);
+ return host_cover_allowed_write(f, cls, name, act, path, ok, why, whysz);
 }
 
 /**

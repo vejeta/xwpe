@@ -266,13 +266,17 @@ itself after your yes. A request the editor cannot show whole (a field it does
 not know, a text with a NUL byte in it, an `Edit` whose text is not in the file
 or is there more than once without `replace_all`, a file it cannot read) is
 refused without a question: the pane says why and the CLI reads the same reason.
-A path that starts with `~`, or one the editor cannot place, and an `Edit` that
-would change more than 1 MiB (too big to show) are refused the same way. A tool
+A path that starts with `~`, or one the editor cannot place, in a write or in a
+read, a read or a write with no path at all, and an `Edit` that would change
+more than 1 MiB (too big to show) are refused the same way, with the reason in
+the pane and to the CLI, never as "Denied by the user". A tool
 the editor does not know that names two files (`file_path` and `path`) is judged
 on both, and the one beyond the workspace decides. The file is read when the box
 is made and the CLI writes after your yes. If the file changes in between, a
 `Write` still puts down the text you saw, and an `Edit` puts down the change you
-saw, or fails when its text is no longer in the file.
+saw, or fails when its text is no longer in the file.  With `replace_all`, an
+`Edit` changes every place its text is in when the CLI writes, which can be more
+places than the box showed.
 This covers a write the CLI asks the editor about; a write its own settings
 allow is not asked. Your `n` shows `[agent] denied: <tool> <arg>` and the CLI
 reads "Denied by the user"; a request refused for another reason shows that

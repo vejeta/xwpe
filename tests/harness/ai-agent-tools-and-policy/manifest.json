@@ -979,6 +979,48 @@
   {
    "id": "SC-ai-agent-51",
    "requirement": "The hosted engine",
+   "layer": "ncurses",
+   "test": "tests/test_ai_host_ask_next.py::test_x1_a_read_with_no_place_is_refused_with_its_reason_not_as_the_users_no",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
+   "test": "tests/test_ai_host_ask_next.py::test_x1_a_read_the_user_denies_is_still_the_users_no",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
+   "test": "tests/test_ai_host_ask_next.py::test_x3_two_edits_share_the_one_limit_of_a_multiedit",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
+   "test": "tests/test_ai_host_ask_next.py::test_x4_the_editors_own_empty_write_to_a_new_name_is_asked_about_at_ask",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
+   "test": "tests/test_ai_host_ask_next.py::test_x7_the_path_row_of_the_box_has_no_doubled_slash",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
+   "test": "tests/test_ai_host_ask_next.py::test_x9_a_request_with_two_paths_keeps_the_old_text_of_each",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
    "layer": "x11",
    "test": "tests/x11/test_ai_host_ask_write.py::test_an_edit_under_ask_is_shown_as_a_diff_under_x11",
    "status": "new"
