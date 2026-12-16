@@ -136,9 +136,13 @@ rc=0
 END=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 if [ -n "$LOGS" ] && [ -d "$BASETEMP" ]; then
-  # gnu-ok: the shard runs on the Linux CI hosts only
-  ( cd "$BASETEMP" && find . -type f -printf './%P\0' \
-      | xargs -0 -r cp --parents -t "$LOGS" -- )
+  # Regular files only, same folder layout, names with spaces kept.  POSIX
+  # find, mkdir and cp: the logs of a macOS or BSD run reach the artifact too.
+  ( cd "$BASETEMP" && find . -type f -exec sh -c '
+      dest=$1; shift
+      for f in "$@"; do
+        mkdir -p "$dest/$(dirname "$f")" && cp "$f" "$dest/$f"
+      done' sh "$LOGS" {} + )
 fi
 if [ -n "$SHARD_TEMP" ]; then
   rm -rf "$SHARD_TEMP"
