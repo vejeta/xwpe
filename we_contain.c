@@ -4837,8 +4837,9 @@ static void contain_home_real(char *out, size_t n)
  * @v: the view, its roots made.
  *
  * The one place the workspace folders go through the place gate, whatever the view (the assistant's
- * tools, the engines and the user's own hosted command): the first root that is "/", the home or a
- * folder above it is remembered as the refusal, with the words of contain_root_why_wide.
+ * tools, the engines and the user's own hosted command): the first root that is "/" or a folder
+ * above the home is remembered as the refusal, with the words of contain_root_why_wide.  The home
+ * itself passes, with its credential places masked.
  */
 static void contain_roots_gate(WpeContainView *v)
 {
