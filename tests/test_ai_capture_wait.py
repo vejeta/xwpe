@@ -165,6 +165,23 @@ def quiet_release(fifo):
         os.close(fd)
 
 
+def starts_through_run(trace_text):
+    """How many tool starts the trace shows through the run's command: the starts before the run's approval
+    (the checkpoint's gits) and the run's own command, the first start after it.  A start after that is the
+    review round's first git and is not counted, however early the reader saw it.  None until the run's
+    command has started."""
+    seen = 0
+    approved = False
+    for line in trace_text.splitlines():
+        if APPROVED in line:
+            approved = True
+        elif line.startswith(PID):
+            seen += 1
+            if approved:
+                return seen
+    return None
+
+
 class Held:
     """A session whose review round is held: the run's last turn comes late, git is held when the run's
     command is done, so the round's first git is the one held.  `self.n0` is the number of starts before it."""
@@ -186,11 +203,10 @@ class Held:
         _launch(self.s)
         assert wait_until(self.s, lambda: APPROVED in _trace_text(self.trace), 60, what="the run's command to start"), \
             _trace_text(self.trace)[-500:]
-        before = len(_starts(self.trace))
-        assert wait_until(self.s, lambda: len(_starts(self.trace)) > before, 30, what="the run's command to be started"), \
-            _trace_text(self.trace)[-500:]
-        self.n0 = len(_starts(self.trace))          # the run's command is not a git: the next start is the round's
-        self.standin.hold()
+        self.standin.hold()                         # before the run's command can end: the round's first git is two late replies away
+        assert wait_until(self.s, lambda: starts_through_run(_trace_text(self.trace)) is not None, 30,
+                          what="the run's command to be started"), _trace_text(self.trace)[-500:]
+        self.n0 = starts_through_run(_trace_text(self.trace))   # counted from the text: a git the reader saw early is not in it
         return self
 
     def round_started(self):
@@ -201,6 +217,16 @@ class Held:
     def __exit__(self, *exc):
         self.standin.release()
         return self.s.__exit__(*exc)
+
+
+def test_the_start_count_stops_at_the_runs_command_when_the_rounds_git_is_already_in_the_trace():
+    """A reader that is late sees the approval, the run's command and the round's first git together: the
+    count through the run's command is 11 (ten checkpoint starts and the command), not 12."""
+    lines = ["%s%d n=%d" % (PID, 1000 + n, n) for n in range(1, 11)]
+    lines += [APPROVED + " printf x", PID + "1035 n=11", "agent turn 2", "agent tool start n=12 family=round-wait",
+              PID + "1220 n=12"]
+    assert starts_through_run("\n".join(lines)) == 11
+    assert starts_through_run("\n".join(lines[:10] + [APPROVED + " printf x"])) is None
 
 
 # @scenario SC-ai-capture-wait-3
