@@ -14745,3 +14745,40 @@ def test_a68g_line_read_in_pieces_is_one_line_in_messages(tmp_path):
         assert len(rows) == -(-A68_LONG_LINE_LENGTH // width), \
             "the line should fill rows of %d, in %d rows, not %d" \
             % (width, -(-A68_LONG_LINE_LENGTH // width), len(rows))
+
+
+# A program that ends its last line and returns a code.
+LINE_END_EXIT_PROG = (
+    "#include <stdio.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  int x = 3;\n"
+    "  printf(\"AAA\\n\"); fflush(stdout);\n"
+    "  return x;\n"
+    "}\n"
+)
+LINE_END_EXIT_BREAK = 6           # return x;
+
+
+# @scenario SC-debug-66
+def test_gdb_exit_line_comes_right_under_the_programs_last_line(
+        tmp_path, gdb_interface):
+    """The program prints "AAA" with its line end and returns 3.  Messages
+    holds "AAA" and under it "Program exited with code 3": no empty row
+    between them, which in the small Messages window pushes the program's
+    last line out of view."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), LINE_END_EXIT_PROG, filename="p.c",
+                    wait=1.5) as w:
+        _go_to_line(w, LINE_END_EXIT_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == LINE_END_EXIT_BREAK,
+                         START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _messages_hold(w, "End of Debugging"),
+                         START_TIMEOUT_S), _screen(w)
+        assert _rows_hold_in_order(
+            _messages_whole(w), ["AAA", "Program exited with code 3"]), \
+            "the exit line should follow the program's last line:\n%s" \
+            % "\n".join(_messages_whole(w))
