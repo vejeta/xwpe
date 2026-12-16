@@ -311,6 +311,7 @@ typedef struct {
 
 static volatile sig_atomic_t face_interrupted;
 static int face_end_asked;
+static int face_output_lost;    /* a write to the standard output failed for good: some output is gone */
 
 /** face_on_signal - The lane itself was asked to stop: the command is ended in the loop, not here. */
 static void face_on_signal(int sig)
@@ -337,6 +338,23 @@ static void face_say(const char *line)
 }
 
 /**
+ * face_wait_writable - Wait until the standard output takes more bytes.
+ *
+ * A reader that is slower than the command (a pipe on a non-blocking descriptor, a busy terminal) would
+ * otherwise lose the bytes it had no room for.  The wait ends when the reader makes room or goes away,
+ * and a signal that asks the lane to stop ends it at once: the caller looks at the flag again.
+ */
+static void face_wait_writable(void)
+{
+ struct pollfd p;
+
+ p.fd = STDOUT_FILENO;
+ p.events = POLLOUT;
+ p.revents = 0;
+ poll(&p, 1, -1);
+}
+
+/**
  * face_put - Write @len bytes of the command's output to the standard output.
  * @buf, @len: the bytes.  Return: 0 when all were written, -1 when they were not.
  *
@@ -348,14 +366,22 @@ static int face_put(const char *buf, ssize_t len)
 {
  ssize_t put, off = 0;
 
+ if (face_output_lost)
+  return -1;
  while (off < len) {
   if (face_interrupted)
    return -1;
   put = write(STDOUT_FILENO, buf + off, (size_t)(len - off));
   if (put < 0 && errno == EINTR)
    continue;
-  if (put <= 0)
+  if (put < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+   face_wait_writable();
+   continue;
+  }
+  if (put <= 0) {
+   face_output_lost = 1;
    return -1;
+  }
   off += put;
  }
  return 0;
@@ -489,6 +515,19 @@ static int face_outcome_code(const WpeChild *c, const FaceRun *run, const char *
 }
 
 /**
+ * face_output_code - Never let a run whose output was lost look like a good one.
+ * @code: the exit number the command and the owner gave.  Return: @code, or WPE_FACE_EXIT_OUT_LOST
+ * when it is 0 and some of the output could not be delivered, so a caller that trusts the exit
+ * number does not take a cut-short output for the whole of it.
+ */
+static int face_output_code(int code)
+{
+ if (code == 0 && face_output_lost)
+  return WPE_FACE_EXIT_OUT_LOST;
+ return code;
+}
+
+/**
  * face_loop_prepare - Let a child's end reach the loop and the owner's sentences reach the user.
  *
  * There is no editor around to take SIGCHLD, and the owner asks the system what it can hold by
@@ -569,7 +608,7 @@ static int face_run(const WpeContainLane *lane, char **argv)
  face_install_signals();
  face_wait(&c, &run);
  face_drain(&c);
- return face_outcome_code(&c, &run, argv[0]);
+ return face_output_code(face_outcome_code(&c, &run, argv[0]));
 }
 
 /**

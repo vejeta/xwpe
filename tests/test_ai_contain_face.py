@@ -428,3 +428,70 @@ def test_a_stop_reaches_a_lane_whose_reader_never_reads(face, workspace):
             proc.wait()
         os.close(reader)
     assert proc.returncode == SIGTERM_EXIT, "the stop did not end the lane: %s" % proc.returncode
+
+
+RELAY_TOTAL = 4 * 1024 * 1024
+RELAY_CHUNK = 65536
+RELAY_PAUSE_S = 0.002
+
+
+def nonblocking_pipe():
+    """A pipe whose write end never waits: a full pipe answers EAGAIN, as a lane's caller may hand it over."""
+    reader, writer = os.pipe()
+    flags = fcntl.fcntl(writer, fcntl.F_GETFL)
+    fcntl.fcntl(writer, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+    return reader, writer
+
+
+def start_flood(face, workspace, writer):
+    """The face running a command that writes RELAY_TOTAL bytes, its output going to @writer."""
+    writer_src = ("import os\nfor _ in range(%d):\n    os.write(1, b'0' * %d)"
+                  % (RELAY_TOTAL // RELAY_CHUNK, RELAY_CHUNK))
+    return subprocess.Popen(
+        [helper_path(), "--workspace", str(workspace), "--", PYTHON, "-I", "-c", writer_src],
+        stdout=writer, stderr=subprocess.PIPE,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(face.home), "LANG": "C"})
+
+
+# @scenario SC-ai-contain-face-relay-slow-reader
+@needs("fact:namespaces")
+def test_a_slow_reader_on_a_nonblocking_pipe_gets_every_byte(face, workspace):
+    reader, writer = nonblocking_pipe()
+    proc = start_flood(face, workspace, writer)
+    os.close(writer)
+    got = 0
+    try:
+        while True:
+            chunk = os.read(reader, RELAY_CHUNK)
+            if not chunk:
+                break
+            got += len(chunk)
+            threading.Event().wait(RELAY_PAUSE_S)
+        err = proc.stderr.read()
+        proc.wait(timeout=RUN_TIMEOUT_S)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        proc.stderr.close()
+        os.close(reader)
+    assert got == RELAY_TOTAL, "bytes lost on the way: %d of %d arrived (%r)" % (got, RELAY_TOTAL, err)
+    assert proc.returncode == 0, "the run ended with %s" % proc.returncode
+
+
+# @scenario SC-ai-contain-face-relay-reader-gone
+@needs("fact:namespaces")
+def test_a_reader_that_closes_early_makes_the_run_fail(face, workspace):
+    reader, writer = nonblocking_pipe()
+    proc = start_flood(face, workspace, writer)
+    os.close(writer)
+    try:
+        os.read(reader, RELAY_CHUNK)
+        os.close(reader)
+        proc.wait(timeout=RUN_TIMEOUT_S)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        proc.stderr.close()
+    assert proc.returncode != 0, "output was lost and the run still ended well"

@@ -39,6 +39,7 @@
 #define WPE_FACE_EXIT_NO_PLACE   66
 #define WPE_FACE_EXIT_REFUSED    69
 #define WPE_FACE_EXIT_END_LOST   70
+#define WPE_FACE_EXIT_OUT_LOST   71   /* the command ended well but its output could not all be delivered */
 #define WPE_FACE_EXIT_NOT_RUN    126
 #define WPE_FACE_EXIT_NOT_FOUND  127
 
