@@ -2188,6 +2188,7 @@ EXTRA_DIST = \
   tests/seen_premise.py \
   tests/check-with-deadline.sh \
   tests/test_watchdog.h \
+  tests/test_scala_daemon.h \
   tests/test_loop_until.h \
   tests/child_state.h \
   tests/test_child_state.c \

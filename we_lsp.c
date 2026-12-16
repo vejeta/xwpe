@@ -93,6 +93,8 @@ struct e_lsp_session {
  char        *sem_legend[128];      /* semantic-token type names (from init)  */
  int          sem_nlegend;
  int          encoding;             /* E_LSP_ENC_*: the units of every column */
+ int          save_wanted;          /* the server asked for didSave           */
+ int          save_with_text;       /* ... and for the text with it           */
  /* Requests answered on the loop, by id. */
  lsp_pending  pending[LSP_PENDING_MAX];
  const E_D_REQ_IO *rio;             /* the host's clock, timers and lines, or NULL */
@@ -1418,6 +1420,35 @@ static void lsp_capture_encoding(e_lsp_session *s, struct json_object *m)
  fflush(fp);
 }
 
+/**
+ * lsp_capture_save - Keep whether the server wants to hear about saves.
+ * @m: the `initialize` response.
+ *
+ * `textDocumentSync.save` is true or an object when the server wants
+ * `textDocument/didSave`; the object's `includeText` says it wants the
+ * saved text too.  A server that says nothing is never sent one.
+ */
+static void lsp_capture_save(e_lsp_session *s, struct json_object *m)
+{
+ struct json_object *caps = obj_obj(obj_obj(m, "result"), "capabilities");
+ struct json_object *sync = obj_obj(caps, "textDocumentSync");
+ struct json_object *save = obj_obj(sync, "save");
+
+ s->save_wanted = 0;
+ s->save_with_text = 0;
+ if (!save)
+  return;
+ if (json_object_is_type(save, json_type_object))
+ {
+  struct json_object *inc = obj_obj(save, "includeText");
+
+  s->save_wanted = 1;
+  s->save_with_text = inc && json_object_get_boolean(inc);
+ }
+ else if (json_object_is_type(save, json_type_boolean))
+  s->save_wanted = json_object_get_boolean(save) ? 1 : 0;
+}
+
 int e_lsp_position_encoding(const e_lsp_session *s)
 {
  return s ? s->encoding : E_LSP_ENC_UTF16;
@@ -1440,6 +1471,7 @@ static void lsp_initialize_answered(E_D_REQ_END how, struct json_object *m,
   return;
  lsp_capture_semantic_legend(s, m);
  lsp_capture_encoding(s, m);
+ lsp_capture_save(s, m);
  lsp_notify(s, "initialized", json_object_new_object());
  s->started = 1;
 }
@@ -1616,6 +1648,54 @@ int e_lsp_did_change(e_lsp_session *s, const char *path, const char *text)
  json_object_array_add(changes, change);
  json_object_object_add(args, "contentChanges", changes);
  lsp_notify(s, "textDocument/didChange", args);
+ return 0;
+}
+
+/** lsp_trace_save - Name a didSave in the wire trace (notifications are not
+    traced otherwise), so a trace shows whether the save reached the server. */
+static void lsp_trace_save(const char *uri, int with_text)
+{
+ FILE *fp = lsp_trace_file();
+
+ if (!fp)
+  return;
+ fprintf(fp, "[%ld SAVE] textDocument/didSave uri=%s text=%d\n", lsp_now_ms(),
+         uri, with_text);
+ fflush(fp);
+}
+
+/**
+ * e_lsp_did_save - Tell the server a file it has open was written to disk.
+ * @s: the session; @path: the file; @text: the saved text, or NULL.
+ * Return: 0, also when the server did not ask for saves (nothing is sent);
+ * -1 for no session or a path too long to name.
+ *
+ * Servers such as Metals build the file's project on a save and send the
+ * editor fresh code lenses afterwards, so a user who saves sees the run
+ * lens come back.  The text goes along only when the server asked for it.
+ */
+int e_lsp_did_save(e_lsp_session *s, const char *path, const char *text)
+{
+ struct json_object *args, *doc;
+ char abspath[WPE_PATH_SIZE];
+ char uri[WPE_PATH_SIZE + 8];
+
+ if (!s)
+  return -1;
+ if (!s->save_wanted)
+  return 0;
+ if (!realpath(path, abspath) && WPE_FMT_WHOLE(abspath, "%s", path) != 0)
+  return -1;                        /* a path that does not fit is not told */
+ if (WPE_FMT_WHOLE(uri, "file://%s", abspath) != 0)
+  return -1;
+ args = json_object_new_object();
+ doc = json_object_new_object();
+ json_object_object_add(doc, "uri", json_object_new_string(uri));
+ json_object_object_add(args, "textDocument", doc);
+ if (s->save_with_text && text)
+  lsp_add_document_text(args, text);
+ lsp_trace_save(uri, s->save_with_text && text != NULL);
+ lsp_notify(s, "textDocument/didSave", args);
  return 0;
 }
 

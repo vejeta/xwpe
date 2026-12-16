@@ -20,6 +20,7 @@
 #include "we_read.h"
 #include "we_testdump.h"
 #include "we_testseam.h"
+#include "we_write.h"
 #include "we_rundir.h"      /* the editor's temporary folder of this run */
 
 #ifdef UNIX
@@ -541,6 +542,7 @@ int main(int argc, char **argv)
 #ifdef DEBUGGER
  wpe_binding_set_session_probe(e_d_session_runs);   /* F10 steps while a session is open */
 #endif
+ wpe_write_set_saved_hook(e_lsp_after_save);   /* a save is told to the language server */
  if (getenv("XWPE_UI_TRACE"))
   wpe_binding_set_trace(e_binding_trace);
 #ifdef WPE_AI

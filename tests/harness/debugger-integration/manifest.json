@@ -562,6 +562,9 @@
   {"id": "SC-debug-138", "requirement": "The debugger's other prompts and the lines of a start are said", "layer": "ncurses", "test": "tests/test_startplan_pdb_jdb_apart.py::test_pdb_a_commands_block_runs_under_run_it_with_its_end", "status": "new", "needs": ["python3"]},
   {"id": "SC-debug-138", "requirement": "The debugger's other prompts and the lines of a start are said", "layer": "ncurses", "test": "tests/test_startplan_pdb_jdb_apart.py::test_jdb_a_refused_read_is_said_and_the_start_goes_on", "status": "new", "needs": ["javac", "jdb"]},
   {"id": "SC-debug-138", "requirement": "The debugger's other prompts and the lines of a start are said", "layer": "x11", "test": "tests/x11/test_debugger_chain_outcome.py::test_pdb_left_at_another_prompt_by_the_home_pdbrc_is_said", "status": "new", "needs": ["Xvfb", "xdotool", "python3"]},
-  {"id": "SC-debug-138", "requirement": "The debugger's other prompts and the lines of a start are said", "layer": "wayland", "test": "tests/wayland/test_debugger_chain_outcome.py::test_pdb_left_at_another_prompt_by_the_home_pdbrc_is_said", "status": "new", "needs": ["weston", "python3"]}
+  {"id": "SC-debug-138", "requirement": "The debugger's other prompts and the lines of a start are said", "layer": "wayland", "test": "tests/wayland/test_debugger_chain_outcome.py::test_pdb_left_at_another_prompt_by_the_home_pdbrc_is_said", "status": "new", "needs": ["weston", "python3"]},
+  {"id": "SC-debug-139", "requirement": "One owner of input, of children, of writes and of keys", "layer": "c-unit", "test": "test_lsp_requests", "status": "new", "needs": []},
+  {"id": "SC-debug-140", "requirement": "One owner of input, of children, of writes and of keys", "layer": "ncurses", "test": "tests/test_lsp_on_the_loop.py::test_a_save_tells_a_server_that_asked_for_saves", "status": "new", "needs": []},
+  {"id": "SC-debug-140", "requirement": "One owner of input, of children, of writes and of keys", "layer": "ncurses", "test": "tests/test_lsp_on_the_loop.py::test_a_save_sends_nothing_to_a_server_that_did_not_ask", "status": "new", "needs": []}
  ]
 }

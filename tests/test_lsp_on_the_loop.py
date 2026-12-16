@@ -87,6 +87,7 @@ here = %(dir)r
 hold = set(m for m in os.environ.get("XWPE_STUB_LSP_HOLD", "").split(",") if m)
 apply_edit = os.environ.get("XWPE_STUB_LSP_APPLY") == "1"
 chatty = os.environ.get("XWPE_STUB_LSP_CHATTY") == "1"
+wants_save = os.environ.get("XWPE_STUB_LSP_SAVE") == "1"
 inp, out = sys.stdin.buffer, sys.stdout.buffer
 
 def note(text):
@@ -187,9 +188,13 @@ ANSWERS = {
 def result(msg):
     m = msg["method"]
     if m == "initialize":
-        return {"capabilities": {"semanticTokensProvider": {
+        caps = {"semanticTokensProvider": {
             "legend": {"tokenTypes": ["parameter"], "tokenModifiers": []},
-            "full": True}}}
+            "full": True}}
+        if wants_save:
+            caps["textDocumentSync"] = {"openClose": True, "change": 1,
+                                        "save": {"includeText": False}}
+        return {"capabilities": caps}
     if m == "textDocument/hover":
         return {"contents": {"kind": "plaintext", "value": %(hover)r}}
     if m == "textDocument/definition":
@@ -240,6 +245,8 @@ def take(msg):
         return True
     if "id" not in msg:
         note("NOTE %%s" %% method)
+        if method == "textDocument/didSave":
+            note("SAVED %%s" %% position(msg))
         if method == "textDocument/didOpen":
             doc["uri"] = position(msg)
             send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
@@ -341,7 +348,8 @@ def lsp_modal_stray_guard(request, tmp_path):
     assert_no_modal_strays(trace)
 
 
-def _server_env(tmp_path, hold, apply_edit=False, chatty=False, completed=COMPLETED):
+def _server_env(tmp_path, hold, apply_edit=False, chatty=False, completed=COMPLETED,
+                save=False):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     _write_executable(str(bindir / "clangd"),
@@ -369,6 +377,8 @@ def _server_env(tmp_path, hold, apply_edit=False, chatty=False, completed=COMPLE
         env["XWPE_STUB_LSP_APPLY"] = "1"
     if chatty:
         env["XWPE_STUB_LSP_CHATTY"] = "1"
+    if save:
+        env["XWPE_STUB_LSP_SAVE"] = "1"
     return env
 
 
@@ -1287,6 +1297,52 @@ def test_a_server_that_logs_as_it_answers_is_not_asked_again_and_again(
                 "%d times in all" % asked
             assert INPUT_LOST not in _screen(w), \
                 "the server should never be flooded:\n%s" % _screen(w)
+            assert w.alive(), "the editor ended"
+    finally:
+        _end_the_stub(tmp_path)
+
+
+def _save_after_typing(w, tmp_path):
+    """Start the server, type a mark and save: the server has the document
+    and the user's save is on disk."""
+    assert _started(w, tmp_path), \
+        "Alt-Q E should start the server:\n%s" % _screen(w)
+    w.key(TYPED, delay=0.6)
+    w.save()
+
+
+# @scenario SC-debug-140
+def test_a_save_tells_a_server_that_asked_for_saves(tmp_path):
+    """A server whose initialize answer asks for saves (textDocumentSync.save,
+    as Metals does) is told when the user saves the file: it logs
+    textDocument/didSave with the file's uri, after the text it will build."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="a.c", wait=1.5,
+                        env_extra=_server_env(tmp_path, [], save=True)) as w:
+            _save_after_typing(w, tmp_path)
+            uri = "file://" + os.path.realpath(str(tmp_path / "a.c"))
+            assert _wait_for(w, lambda: ("SAVED " + uri) in _stub_log(tmp_path),
+                             SAID_S), \
+                "a save should send didSave with the file's uri:\n%s" \
+                % _stub_log(tmp_path)
+            assert w.alive(), "the editor ended"
+    finally:
+        _end_the_stub(tmp_path)
+
+
+# @scenario SC-debug-140
+def test_a_save_sends_nothing_to_a_server_that_did_not_ask(tmp_path):
+    """The same save to a server that did not ask for saves: no didSave."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="a.c", wait=1.5,
+                        env_extra=_server_env(tmp_path, [])) as w:
+            _save_after_typing(w, tmp_path)
+            assert _ask(w, tmp_path, "h", "textDocument/hover"), \
+                "Alt-Q H should reach the server after the save:\n%s" \
+                % _screen(w)
+            assert "didSave" not in _stub_log(tmp_path), \
+                "no didSave should reach a server that did not ask:\n%s" \
+                % _stub_log(tmp_path)
             assert w.alive(), "the editor ended"
     finally:
         _end_the_stub(tmp_path)

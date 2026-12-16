@@ -274,6 +274,13 @@ needed), and a @samp{LSP: N error(s), M warning(s)} status is updated live in
 the Messages window whenever the totals change.  @kbd{Alt-Q E} still lists the
 full set on demand.
 
+@cindex saving and the language server
+When you save a file the server has open, xwpe also tells the server
+(@code{textDocument/didSave}), if the server asked for it.  Metals builds the
+file's project on a save and then sends fresh code lenses, so the run and
+debug lenses come back after a save even when the first build finished too
+late for them.
+
 @cindex asynchronous start
 @cindex cold start
 @cindex eager start

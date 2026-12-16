@@ -989,6 +989,7 @@ void e_free_all_pics(ECNT *cn);
 void e_repaint_desk_nopic(FENSTER *f);
 void e_relayout_windows(ECNT *cn, int old_scol, int old_slns);
 void e_lsp_window_closing(FENSTER *f);
+void e_lsp_after_save(FENSTER *f);
 void e_msg_window_closing(FENSTER *f);
 void e_d_stack_window_closing(FENSTER *f);
 void e_position_messages_window(FENSTER *msg, ECNT *cn);

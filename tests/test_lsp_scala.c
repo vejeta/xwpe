@@ -14,7 +14,9 @@
 #include <unistd.h>
 
 #include "../we_lsp.h"
+#define TEST_WANT_CHILD_STATE   /* test_wait_gone: the process table */
 #include "test_watchdog.h"
+#include "test_scala_daemon.h"
 
 #define MAIN_GUARD_S   1800     /* Metals imports a build first: minutes per request on a cold start */
 #define CODE_LENS_REFRESH_WAIT_MS 120000 /* ends the moment the server's refresh arrives */
@@ -139,8 +141,8 @@ int main(void)
  fputs(SCALA_SRC, f); fclose(f);
 
  /* create .bsp so Metals connects to scala-cli's build server */
- snprintf(cmd, sizeof(cmd), "cd '%s' && scala-cli setup-ide . >/dev/null 2>&1", dir);
- if (system(cmd) != 0) { rc = fail("scala-cli setup-ide"); goto out; }
+ if (scala_daemon_setup_ide(dir) != 0) { rc = fail("scala-cli setup-ide"); goto out; }
+ if (scala_daemon_warm(dir) != 0) { rc = fail("scala-cli compile (warm-up of the test's own build server)"); goto out; }
 
  host.on_diagnostic = on_diag;
  host.ud = NULL;
@@ -311,7 +313,13 @@ int main(void)
     label comes back. */
  {
   e_lsp_code_lens cl[32];
-  int nl = ask_code_lenses_after_refresh(s, scala, cl, 32), k;
+  int nl, k;
+
+  /* as a user does before running: save.  Metals builds the file's project
+     on the save and refreshes the lenses, whichever of its first build and
+     its indexing ended last. */
+  if (e_lsp_did_save(s, scala, NULL) != 0) { rc = fail("did_save"); goto close; }
+  nl = ask_code_lenses_after_refresh(s, scala, cl, 32);
   printf("  CODE-LENSES: %d%s%s\n", nl, nl > 0 ? ", e.g. " : "",
          nl > 0 ? cl[0].title : "");
   if (nl < 1)
@@ -456,6 +464,8 @@ int main(void)
 close:
  e_lsp_close(s);
 out:
+ if (scala_daemon_stop(dir))
+  rc = 1;
  snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
  if (system(cmd) != 0) { /* best-effort cleanup of our own mkdtemp dir */ }
  return rc;

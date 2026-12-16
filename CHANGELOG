@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Saving a file now tells the language server (textDocument/didSave) when the
+  server asked for it.  With Metals the run and debug lens comes back after a
+  save, even when its first build ended after it had looked for the main
+  class; before, the lens stayed missing for the whole session.
 * The hosted engine's file request that names a home folder (`~/.bashrc`,
   `~`, `~user/x`) is now refused at every dial, instead of being taken for
   a file inside the workspace and passed at the edits and auto dials.

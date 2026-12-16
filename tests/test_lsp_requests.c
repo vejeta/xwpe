@@ -75,6 +75,8 @@
 #define FAKE_LENS_LATE   "lens-late"  /* two refreshes, then codeLens []; a later
                                          metals/status, then a lens         */
 #define FAKE_LENS_EMPTY  "lens-empty" /* two refreshes, then [] for ever    */
+#define FAKE_LENS_SAVE   "lens-save"  /* advertises save; two refreshes, [] until
+                                         didSave, then a refresh and a lens  */
 #define FAKE_LENS_TITLE  "run"
 #define LENS_BOUND_MS    1500         /* the bound of the helper in the rows */
 #define FAKE_LATE_APPLY_ID 902      /* the applyEdit after the command ended */
@@ -138,6 +140,9 @@ typedef struct {
  char method[64];
 } fake_req;
 
+static int fake_advertises_save;     /* the mode's initialize answer asks for didSave */
+static int fake_saved;               /* a didSave has been read                       */
+
 /** fake_answer_body - The response to request @id of @method, in @body. */
 static void fake_answer_body(int id, const char *method, char *body, size_t n)
 {
@@ -145,7 +150,10 @@ static void fake_answer_body(int id, const char *method, char *body, size_t n)
  char loc[FAKE_FRAME_MAX / 4];
 
  if (!strcmp(method, "initialize"))
-  result = "{\"capabilities\":{}}";
+  result = fake_advertises_save
+           ? "{\"capabilities\":{\"textDocumentSync\":{\"openClose\":true,"
+             "\"change\":1,\"save\":{\"includeText\":false}}}}"
+           : "{\"capabilities\":{}}";
  else if (!strcmp(method, "textDocument/hover"))
   result = "{\"contents\":{\"kind\":\"plaintext\",\"value\":\"" FAKE_HOVER_TEXT "\"}}";
  else if (!strcmp(method, "textDocument/definition"))
@@ -281,7 +289,22 @@ static void fake_send_code_lens_refresh(void)
 /** fake_is_lens_mode - Is @mode one of the code lens modes? */
 static int fake_is_lens_mode(const char *mode)
 {
- return !strcmp(mode, FAKE_LENS_LATE) || !strcmp(mode, FAKE_LENS_EMPTY);
+ return !strcmp(mode, FAKE_LENS_LATE) || !strcmp(mode, FAKE_LENS_EMPTY) ||
+        !strcmp(mode, FAKE_LENS_SAVE);
+}
+
+/**
+ * fake_note_save - A notification was read: when it is the save of a
+ * "lens-save" server, remember it and send the refresh a build on save ends
+ * with.
+ */
+static void fake_note_save(const char *mode, const char *method)
+{
+ if (!method || strcmp(method, "textDocument/didSave") != 0)
+  return;
+ fake_saved = 1;
+ if (!strcmp(mode, FAKE_LENS_SAVE))
+  fake_send_code_lens_refresh();
 }
 
 /** fake_send_status - A metals/status notification, as Metals sends. */
@@ -302,8 +325,10 @@ static void fake_lens_take(const char *mode, int id)
  static int asks;
  char body[FAKE_FRAME_MAX / 2];
  int first = (asks++ == 0);
+ int give_lens = (!strcmp(mode, FAKE_LENS_LATE) && !first) ||
+                 (!strcmp(mode, FAKE_LENS_SAVE) && fake_saved);
 
- if (!strcmp(mode, FAKE_LENS_LATE) && !first)
+ if (give_lens)
   snprintf(body, sizeof body, "{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":"
            "[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":"
            "{\"line\":0,\"character\":4}},\"command\":{\"title\":\""
@@ -358,6 +383,7 @@ static int fake_take(const char *mode, struct json_object *m, fake_req *held,
  if (!json_object_object_get_ex(m, "id", &jid))
  {
   fake_note("NOTE", jm ? json_object_get_string(jm) : "-");
+  fake_note_save(mode, jm ? json_object_get_string(jm) : NULL);
   return 1;
  }
  id = json_object_get_int(jid);
@@ -460,6 +486,7 @@ static int fake_server(const char *mode, const char *dir)
  ssize_t n;
 
  test_lifetime_arm(FAKE_LIFETIME_S);
+ fake_advertises_save = !strcmp(mode, FAKE_LENS_SAVE);
  snprintf(fake_log_path, sizeof fake_log_path, "%s/%s", dir, FAKE_LOG);
  if (!strcmp(mode, FAKE_HOLDER))
   fake_leave_a_holder();
@@ -1126,6 +1153,52 @@ static void test_a_server_that_stays_empty_fails_at_the_bound(void)
  e_lsp_close(s);
 }
 
+/*
+ * A server that asked for saves (textDocumentSync.save) and answers the lens
+ * ask empty until the file is saved gives its lens after the editor tells it
+ * of the save: it refreshes, and the ask the helper repeats gets the lens.
+ * Without the save message the helper waits to the bound with no lens.
+ */
+static void test_a_save_brings_the_lens_of_a_server_that_asked_for_it(void)
+{
+ e_lsp_session *s = open_with_both_refreshes(FAKE_LENS_SAVE);
+ e_lsp_code_lens cl[4];
+ int n;
+
+ check(s != NULL, "the session starts with both refreshes read");
+ if (!s)
+  return;
+ check(e_lsp_did_save(s, ASKED_FILE, NULL) == 0, "the save is sent");
+ n = e_lsp_code_lenses_when_ready(s, ASKED_FILE, cl, 4, LENS_BOUND_MS);
+ check(n == 1 && !strcmp(cl[0].title, FAKE_LENS_TITLE),
+       "the lens comes after the save, once the server refreshed");
+ e_lsp_close(s);
+}
+
+/*
+ * A server that did not ask for saves is never sent one: the stand-in logs
+ * every notification it reads, and an ask answered after the save call
+ * proves it had read all that came before.
+ */
+static void test_a_server_that_did_not_ask_for_saves_is_sent_none(void)
+{
+ e_lsp_session *s = open_with_both_refreshes(FAKE_LENS_EMPTY);
+ e_lsp_code_lens cl[4];
+ char log[4096];
+
+ check(s != NULL, "the session starts with both refreshes read");
+ if (!s)
+  return;
+ check(e_lsp_did_save(s, ASKED_FILE, NULL) == 0, "the save call is accepted");
+ (void)e_lsp_code_lenses(s, ASKED_FILE, cl, 4);
+ fake_log(log, sizeof log);
+ check(strstr(log, "REQ textDocument/codeLens") != NULL,
+       "the stand-in read the ask that followed the save call");
+ check(strstr(log, "textDocument/didSave") == NULL,
+       "no didSave reached a server that did not ask for it");
+ e_lsp_close(s);
+}
+
 /** holder_pid - The PID the holder noted in @log, or 0. */
 static pid_t holder_pid(const char *log)
 {
@@ -1191,6 +1264,7 @@ static void test_close_asks_on_the_pipe_and_returns_at_once(void)
 
 /* @scenario SC-debug-94 */
 /* @scenario SC-debug-101 */
+/* @scenario SC-debug-139 */
 int main(int argc, char **argv)
 {
  const char *tmp;
@@ -1217,6 +1291,8 @@ int main(int argc, char **argv)
  RUN(test_a_code_lens_refresh_is_answered_and_counted);
  RUN(test_an_empty_lens_is_asked_again_on_the_next_status);
  RUN(test_a_server_that_stays_empty_fails_at_the_bound);
+ RUN(test_a_save_brings_the_lens_of_a_server_that_asked_for_it);
+ RUN(test_a_server_that_did_not_ask_for_saves_is_sent_none);
  RUN(test_a_closed_output_held_open_is_let_go);
  RUN(test_close_asks_on_the_pipe_and_returns_at_once);
  test_watchdog_disarm();

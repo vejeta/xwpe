@@ -188,6 +188,12 @@ int e_lsp_did_focus(e_lsp_session *s, const char *path);
  * edits rather than the on-disk file. */
 int e_lsp_did_change(e_lsp_session *s, const char *path, const char *text);
 
+/* textDocument/didSave: the file was written to disk.  Sent only when the
+ * server's initialize answer asked for it (textDocumentSync.save); `text` goes
+ * along only when it asked for includeText.  Metals builds the file's project
+ * on it and then refreshes its code lenses. */
+int e_lsp_did_save(e_lsp_session *s, const char *path, const char *text);
+
 /* Run the loop until the server publishes diagnostics for `path` (== it has compiled),
  * delivering every diagnostic through host->on_diagnostic.  Returns 1 if the
  * file's diagnostics arrived, 0 on timeout/EOF.  Waits: we_lsp_sync.c, the C

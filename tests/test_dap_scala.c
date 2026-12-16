@@ -26,6 +26,7 @@
 #include "../we_dap.h"
 #define TEST_WANT_CHILD_STATE   /* test_wait_gone: the process table */
 #include "test_watchdog.h"
+#include "test_scala_daemon.h"
 
 /* Line 6 is the loop body; `f` is in scope and grows 1,1,2,6,24,120,... */
 static const char *SCALA_SRC =
@@ -72,6 +73,9 @@ static int fail(const char *msg) { printf("FAIL: %s\n", msg); return 1; }
 #define COMM_MAX           32
 
 static int session(const char *dir);
+static int prepare_project(const char *dir);
+/* Setup and warm-up run before the deadline, each under its own bound. */
+#define PREPARE_BOUND_S (SCALA_DAEMON_SETUP_S + SCALA_DAEMON_WARM_S)
 
 /**
  * test_deadline_s - How long the session may take: TEST_DEADLINE_S, or
@@ -232,11 +236,15 @@ int main(void)
   return 77;
  }
  test_watchdog_arm("test_dap_scala (the session and its clean up)",
-                   test_deadline_s() + MAIN_GUARD_SLACK_S);
+                   test_deadline_s() + MAIN_GUARD_SLACK_S + PREPARE_BOUND_S);
  if (!mkdtemp(dir))
   return fail("mkdtemp");
- rc = run_within_deadline(dir);
+ rc = prepare_project(dir);
+ if (rc == 0)
+  rc = run_within_deadline(dir);
  if (end_programs_left(dir))
+  rc = 1;
+ if (scala_daemon_stop(dir))
   rc = 1;
  snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
  if (system(cmd) != 0) { /* best-effort cleanup of our own mkdtemp dir */ }
@@ -244,23 +252,19 @@ int main(void)
 }
 
 /**
- * session - The Scala session itself, in the folder @dir.
- * Return: 0 when it passed, 1 when it failed.
+ * prepare_project - Write the project in @dir, set up its connection file
+ * and warm the test's own build server, all before the session's deadline
+ * starts, so the deadline measures the editor's wait and not the build
+ * tool's cold start.
+ * Return: 0 when the project is ready, 1 when a step failed.
  */
-static int session(const char *dir)
+static int prepare_project(const char *dir)
 {
- char scala[300], path[400], cmd[512];
- char host[64], mainclass[256], err[256];
- int port = 0, rc = 0;
+ char scala[300];
  FILE *f;
- struct rec rec;
- e_dap_host hostcb;
- e_bsp_session *bsp;
- e_dap_session *s;
- char *val;
 
  snprintf(scala, sizeof(scala), "%s/factorial.scala", dir);
- if (!(f = fopen(scala, "w"))) { rc = fail("write factorial.scala"); goto out; }
+ if (!(f = fopen(scala, "w"))) return fail("write factorial.scala");
  fputs(SCALA_SRC, f); fclose(f);
 
  /* Pin the build JVM to an LTS (temurin:21).  The system default can be a
@@ -271,8 +275,32 @@ static int session(const char *dir)
     (the breakpoint is line 6).  Mirrors a real project (docs/examples/scala-lsp
     pins the same way). */
  snprintf(scala, sizeof(scala), "%s/project.scala", dir);
- if (!(f = fopen(scala, "w"))) { rc = fail("write project.scala"); goto out; }
+ if (!(f = fopen(scala, "w"))) return fail("write project.scala");
  fputs("//> using jvm temurin:21\n", f); fclose(f);
+
+ /* The connection file first: the editor runs this as a child of its own on
+    its loop; the test has no loop and simply waits for it. */
+ if (e_bsp_needs_setup(dir) && scala_daemon_setup_ide(dir) != 0)
+  return fail("scala-cli setup-ide");
+ if (scala_daemon_warm(dir) != 0)
+  return fail("scala-cli compile (warm-up of the test's own build server)");
+ return 0;
+}
+
+/**
+ * session - The Scala session itself, in the folder @dir, already prepared.
+ * Return: 0 when it passed, 1 when it failed.
+ */
+static int session(const char *dir)
+{
+ char path[400];
+ char host[64], mainclass[256], err[256];
+ int port = 0, rc = 0;
+ struct rec rec;
+ e_dap_host hostcb;
+ e_bsp_session *bsp;
+ e_dap_session *s;
+ char *val;
 
  memset(&rec, 0, sizeof(rec));
  memset(&hostcb, 0, sizeof(hostcb));
@@ -280,15 +308,6 @@ static int session(const char *dir)
  hostcb.on_output = on_output;
  hostcb.on_terminated = on_terminated;
  hostcb.ud = &rec;
-
- /* The connection file first: the editor runs this as a child of its own on
-    its loop; the test has no loop and simply waits for it. */
- if (e_bsp_needs_setup(dir))
- {
-  snprintf(cmd, sizeof(cmd), "scala-cli setup-ide '%s' >/dev/null 2>&1", dir);
-  if (system(cmd) != 0)
-  { rc = fail("scala-cli setup-ide"); goto out; }
- }
 
  /* BSP bootstrap -> DAP endpoint (this is the slow step on a cold cache). */
  bsp = e_bsp_start(dir, "factorial.scala", host, sizeof(host), &port,
