@@ -2047,7 +2047,8 @@ test_ai_contain_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 # The command line of xwpe-contain (we_contain_face.c): read strictly, nothing started.
-test_ai_contain_face_SOURCES = tests/test_ai_contain_face.c we_contain_face.c we_contain_face_hooks.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
+# The test includes we_contain_face.c itself (it hooks the face's two sleeps), so it is not listed.
+test_ai_contain_face_SOURCES = tests/test_ai_contain_face.c we_contain_face_hooks.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
 test_ai_contain_face_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_face_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_face_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
