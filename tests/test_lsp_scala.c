@@ -18,7 +18,6 @@
 
 #define MAIN_GUARD_S   1800     /* Metals imports a build first: minutes per request on a cold start */
 #define CODE_LENS_REFRESH_WAIT_MS 120000 /* ends the moment the server's refresh arrives */
-#define CODE_LENS_ASKS 4                 /* asks, each after a fresh refresh */
 #define RETRY_PAUSE_MS 2000L  /* between two asks of a server still indexing */
 #define HOVER_PAUSE_MS 3000L    /* between two hovers while the first build import runs */
 
@@ -70,8 +69,8 @@ static int pos_le(int al, e_lsp_units ac, int bl, e_lsp_units bc)
 { return al < bl || (al == bl && ac.units_on_wire <= bc.units_on_wire); }
 
 /**
- * code_lens_wait_ms - How long to wait for one codeLens/refresh: it ends as
- * soon as the server's request arrives, so the bound only limits a red run.
+ * code_lens_wait_ms - The bound for the code lenses to come: the wait ends
+ * as soon as one does, so the bound only limits a red run.
  */
 static int code_lens_wait_ms(void)
 {
@@ -84,29 +83,31 @@ static int code_lens_wait_ms(void)
  * @s: the session; @out, @max: where the lenses go.
  *
  * Metals sends workspace/codeLens/refresh when the build is imported and the
- * main class is resolved, which is when the run/debug lens first exists.  So
- * the first wait is for a refresh to have come at all, and an empty answer
- * is followed by a wait for the next one, never by a sleep.
+ * main class is resolved, which is when the run/debug lens first exists.  It
+ * does not promise another refresh after a lens request it answered empty,
+ * so after an empty answer the ask is repeated on each message that says the
+ * server's state moved (a refresh, metals/status, a diagnostics batch), until
+ * the bound, never by a sleep.
  * Return: the lens count, 0 when the server sent no refresh in time or
- * still had none after the last.
+ * stayed empty until the bound.
  */
 static int ask_code_lenses_after_refresh(e_lsp_session *s, const char *path,
                                          e_lsp_code_lens *out, int max)
 {
- int tries, nl = 0;
+ return e_lsp_code_lenses_when_ready(s, path, out, max, code_lens_wait_ms());
+}
 
- if (e_lsp_code_lens_refreshes(s) < 1 &&
-     !e_lsp_wait_code_lens_refresh(s, 0, code_lens_wait_ms()))
-  return 0;
- for (tries = 0; tries < CODE_LENS_ASKS; tries++)
- {
-  int seen = e_lsp_code_lens_refreshes(s);
-
-  nl = e_lsp_code_lenses(s, path, out, max);
-  if (nl > 0 || !e_lsp_wait_code_lens_refresh(s, seen, code_lens_wait_ms()))
-   break;
- }
- return nl;
+/**
+ * say_no_lens - The failure line for "no code lens", naming what the server
+ * sent: how many refreshes and how many state events came before the bound.
+ * @out: where the line goes; @n: its size.
+ */
+static void say_no_lens(const e_lsp_session *s, char *out, size_t n)
+{
+ snprintf(out, n, "no code lens until the bound: the server sent %d "
+          "codeLens/refresh and %d state events (refresh, status, "
+          "diagnostics) in all",
+          e_lsp_code_lens_refreshes(s), e_lsp_state_events(s));
 }
 
 int main(void)
@@ -314,8 +315,10 @@ int main(void)
   printf("  CODE-LENSES: %d%s%s\n", nl, nl > 0 ? ", e.g. " : "",
          nl > 0 ? cl[0].title : "");
   if (nl < 1)
-  { rc = fail(e_lsp_code_lens_refreshes(s) > 0
-              ? "no code lens even after the server's codeLens/refresh"
+  { char why[200];
+    say_no_lens(s, why, sizeof why);
+    rc = fail(e_lsp_code_lens_refreshes(s) > 0
+              ? why
               : "no code lens and the server never sent codeLens/refresh");
     goto close; }
   for (k = 0; k < nl; k++)

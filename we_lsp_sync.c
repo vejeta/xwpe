@@ -117,6 +117,12 @@ static int lsp_sync_code_lens_refreshed(e_lsp_session *s, void *arg)
  return e_lsp_code_lens_refreshes(s) > *(int *)arg;
 }
 
+/** lsp_sync_state_moved - Did a state event come after the count @arg holds? */
+static int lsp_sync_state_moved(e_lsp_session *s, void *arg)
+{
+ return e_lsp_state_events(s) > *(int *)arg;
+}
+
 /**
  * lsp_sync_answer - Wait for the request whose continuation is @w's; a
  * request not answered in time is given up, so its continuation is told.
@@ -159,6 +165,46 @@ int e_lsp_wait_code_lens_refresh(e_lsp_session *s, int seen, int timeout_ms)
  if (!s)
   return 0;
  return lsp_sync_until(s, lsp_sync_code_lens_refreshed, &seen, timeout_ms);
+}
+
+int e_lsp_wait_state_event(e_lsp_session *s, int seen, int timeout_ms)
+{
+ if (!s)
+  return 0;
+ return lsp_sync_until(s, lsp_sync_state_moved, &seen, timeout_ms);
+}
+
+/** lsp_sync_left_ms - Milliseconds left until @deadline (not below 0). */
+static int lsp_sync_left_ms(long deadline)
+{
+ long left = deadline - lsp_sync_now_ms();
+
+ return left > 0 ? (int)left : 0;
+}
+
+int e_lsp_code_lenses_when_ready(e_lsp_session *s, const char *path,
+                                 e_lsp_code_lens *lenses, int max,
+                                 int timeout_ms)
+{
+ long deadline = lsp_sync_now_ms() + timeout_ms;
+ int nl = 0;
+
+ if (!s)
+  return 0;
+ if (e_lsp_code_lens_refreshes(s) < 1 &&
+     !e_lsp_wait_code_lens_refresh(s, 0, timeout_ms))
+  return 0;
+ for (;;)
+ {
+  int seen = e_lsp_state_events(s);
+
+  nl = e_lsp_code_lenses(s, path, lenses, max);
+  if (nl > 0 || e_lsp_dead(s))
+   return nl > 0 ? nl : 0;
+  if (lsp_sync_left_ms(deadline) == 0 ||
+      !e_lsp_wait_state_event(s, seen, lsp_sync_left_ms(deadline)))
+   return 0;
+ }
 }
 
 /** lsp_sync_text_told - A hover or a format answered: keep its text. */
