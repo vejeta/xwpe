@@ -310,6 +310,70 @@ static int WpeSyntaxNeedWord(ECNT *cn, const WpeSyntaxSource *src, char *word, s
  return 0;
 }
 
+/** The most words one list of a syntax_def entry (extensions, reserved
+ *  words, long operators) may hold.  The shipped file stays far below it. */
+#define WPE_SYNTAX_MAX_COUNT 100000
+
+/**
+ * WpeSyntaxCountInRange - Whether a number read from a syntax_def can be
+ * the length of a list.
+ * @n: the number as the file wrote it.
+ *
+ * A personal syntax_def is a file the user edits by hand.  A negative or an
+ * absurdly large count in it must not decide how much memory the editor
+ * takes; such an entry is given up and the editor starts as usual.
+ * Return: 1 when 0 <= @n <= WPE_SYNTAX_MAX_COUNT, else 0.
+ */
+static int WpeSyntaxCountInRange(long n)
+{
+ return n >= 0 && n <= WPE_SYNTAX_MAX_COUNT;
+}
+
+/**
+ * WpeSyntaxReadCount - Read the number that says how many words follow in
+ * an entry.
+ * @cn: part of the old code e_error needs; @src: the file being read;
+ * @count: where the number goes.
+ *
+ * Says in a box why the entry is given up: the number is missing, negative
+ * or larger than WPE_SYNTAX_MAX_COUNT.  Nothing is allocated from a number
+ * that was refused.
+ * Return: 1 with the count, 0 after the box.
+ */
+static int WpeSyntaxReadCount(ECNT *cn, const WpeSyntaxSource *src, int *count)
+{
+ long n;
+
+ if (fscanf(src->file, "%ld", &n) != 1 || !WpeSyntaxCountInRange(n))
+ {
+  e_error("Error reading syntax_def", 0, cn->fb);
+  return 0;
+ }
+ *count = (int)n;
+ return 1;
+}
+
+/**
+ * WpeSyntaxExtCount - Read the first word of an entry as the number of
+ * extensions it lists.
+ * @word: the first word; @count: set to the number, or 0 when the word is
+ * itself the only extension.
+ * Return: 0 when the word is a number above WPE_SYNTAX_MAX_COUNT, else 1.
+ */
+static int WpeSyntaxExtCount(const char *word, int *count)
+{
+ char *end;
+ long n = strtol(word, &end, 10);
+
+ *count = 0;
+ if (end == word || n <= 0)
+  return 1;
+ if (!WpeSyntaxCountInRange(n))
+  return 0;
+ *count = (int)n;
+ return 1;
+}
+
 /** The words that may follow the three column numbers of an entry. */
 #define WPE_SYNTAX_OPT_SPAN "char-span"
 #define WPE_SYNTAX_OPT_SEPARATOR "number-separator"
@@ -465,7 +529,11 @@ static void WpeSyntaxParseFile(ECNT *cn, const WpeSyntaxSource *src,
   }
   new_syntax = WpeMalloc(sizeof(WpeSyntaxExt));
   new_syntax->options_said = 0;
-  i = atoi(tmp);
+  if (!WpeSyntaxExtCount(tmp, &i))
+  {
+   e_error("Error reading syntax_def", 0, cn->fb);
+   return ;
+  }
   if (i > 0)
   {
    new_syntax->extension = (char **)WpeExpArrayCreate(i, sizeof(char *), 1);
@@ -485,11 +553,8 @@ static void WpeSyntaxParseFile(ECNT *cn, const WpeSyntaxSource *src,
   new_syntax->syntax_rule->char_constant_span = 0;
   new_syntax->syntax_rule->number_separator = 0;
   new_syntax->syntax_rule->line_splice = 0;
-  if (fscanf(syntax_file, "%d", &reserved_num) != 1)
-  {
-   e_error("Error reading syntax_def", 0, cn->fb);
+  if (!WpeSyntaxReadCount(cn, src, &reserved_num))
    return ;
-  }
   new_syntax->syntax_rule->reserved_word = WpeMalloc((reserved_num + 1) *
                                                      sizeof(char *));
   for (i = 0; i < reserved_num; i++)
@@ -499,11 +564,8 @@ static void WpeSyntaxParseFile(ECNT *cn, const WpeSyntaxSource *src,
    new_syntax->syntax_rule->reserved_word[i] = WpeStrdup(tmp);
   }
   new_syntax->syntax_rule->reserved_word[i] = NULL;
-  if (fscanf(syntax_file, "%d", &long_op_num) != 1)
-  {
-   e_error("Error reading syntax_def", 0, cn->fb);
+  if (!WpeSyntaxReadCount(cn, src, &long_op_num))
    return ;
-  }
   new_syntax->syntax_rule->long_operator = WpeMalloc((long_op_num + 1) *
                                                      sizeof(char *));
   for (i = 0; i < long_op_num; i++)
