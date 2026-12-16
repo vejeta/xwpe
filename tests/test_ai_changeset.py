@@ -16,13 +16,15 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import pytest
 from build_config import requires
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_screen, wait_trace, wait_until, \
     without_own_paths
-from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, trace_text, wait_for
+from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, trace_text, wait_for, \
+    wait_scale
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
@@ -1748,8 +1750,16 @@ FULL_PTY_FILES = 60
 # The wait under test, and the reading that follows it whatever it said: this
 # many seconds of reading, done by the session itself so that the number of
 # bytes the review wrote does not depend on the wait under test.
-FULL_PTY_WAIT_S = 20
 FULL_PTY_READ_S = 60
+# The review is done when its `changeset n=` line is in the trace.  It is
+# judged by progress, not by how long it takes: it starts about 230 sandboxed
+# git commands, so its length follows the load of the host, and it writes a
+# trace line for each.  A stalled review (the editor blocked in its write to a
+# terminal nobody reads) writes nothing.  The wait fails when the trace has
+# not grown for FULL_PTY_QUIET_S seconds; FULL_PTY_CEILING_S only guards a
+# review that keeps writing and never ends.
+FULL_PTY_QUIET_S = 10
+FULL_PTY_CEILING_S = 240
 
 
 def _read_until_reached(s, trace):
@@ -1826,17 +1836,47 @@ def _require_the_pty_premise(grown, held, reached):
         pytest.skip(unmet)
 
 
+def _review_has_settled_or_stalled(trace):
+    """A predicate for a wait: true once the trace holds the review's
+    `changeset n=` line, false while the trace is still growing, and an
+    OwnerTimeout when it has not grown for FULL_PTY_QUIET_S seconds (stretched
+    by the wait scale).
+
+    A slow host makes the review slow, never silent; an editor blocked in its
+    write to a full terminal is silent.  So a wait built on this fails for
+    the block and not for the load."""
+    quiet_s = FULL_PTY_QUIET_S * wait_scale()
+    seen = {"size": -1, "at": time.monotonic()}
+
+    def settled_or_stalled():
+        text = trace_text(trace)
+        if "changeset n=" in text:
+            return True
+        if len(text) != seen["size"]:
+            seen["size"], seen["at"] = len(text), time.monotonic()
+        elif time.monotonic() - seen["at"] >= quiet_s:
+            raise OwnerTimeout(
+                "the review wrote nothing to the trace for %d s (%d bytes) "
+                "and has not reached `changeset n=`" % (quiet_s, len(text)))
+        return False
+    return settled_or_stalled
+
+
 def _wait_for_the_review_with_wait_trace(s, trace):
-    """The trace wait of a driver's wait_until: it reads the session itself."""
-    if not wait_trace(s, trace, "changeset n=", FULL_PTY_WAIT_S):
-        raise OwnerTimeout("the trace wait never reached the review")
+    """The wait of a driver's wait_until: it reads the session itself."""
+    reached = wait_until(s, _review_has_settled_or_stalled(trace),
+                         FULL_PTY_CEILING_S,
+                         what="`changeset n=` in the trace")
+    if not reached:
+        raise OwnerTimeout("the review never ended within %d s"
+                           % FULL_PTY_CEILING_S)
 
 
 def _wait_for_the_review_with_the_owner(s, trace):
     """The owner's wait (wait_for), which a row with no session to hand it
     uses: it reads the terminals that asked to be read."""
-    wait_for(lambda: "changeset n=" in trace_text(trace),
-             "`changeset n=` in the trace", FULL_PTY_WAIT_S)
+    wait_for(_review_has_settled_or_stalled(trace),
+             "`changeset n=` in the trace", FULL_PTY_CEILING_S)
 
 
 # @scenario SC-harness-trace-wait-W1
