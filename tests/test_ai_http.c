@@ -423,6 +423,106 @@ static int sock_option(int fd, int level, int name)
  return v;
 }
 
+/** One endpoint and whether a key may cross to it. */
+struct key_case { const char *url; int allowed; };
+
+static void test_key_goes_clear_only_to_this_machine_or_a_private_network(void)
+{
+ static const struct key_case cases[] = {
+  { "https://api.example.com/v1", 1 },
+  { "https://203.0.113.9/v1", 1 },
+  { "http://localhost:8080/v1", 1 },
+  { "http://LOCALHOST:8080/v1", 1 },
+  { "http://localhost.evil.com/v1", 0 },
+  { "http://127.0.0.1:11434/v1", 1 },
+  { "http://127.255.255.254/v1", 1 },
+  { "http://126.255.255.255/v1", 0 },
+  { "http://128.0.0.1/v1", 0 },
+  { "http://127.0.0.1.nip.io/v1", 0 },
+  { "http://10.0.0.1/v1", 1 },
+  { "http://11.0.0.1/v1", 0 },
+  { "http://172.15.255.255/v1", 0 },
+  { "http://172.16.0.1/v1", 1 },
+  { "http://172.31.255.255/v1", 1 },
+  { "http://172.32.0.1/v1", 0 },
+  { "http://192.168.1.5:8000/v1", 1 },
+  { "http://192.169.0.1/v1", 0 },
+  { "http://192.167.255.255/v1", 0 },
+  { "http://100.63.255.255/v1", 0 },
+  { "http://100.64.0.1/v1", 1 },
+  { "http://100.127.255.255/v1", 1 },
+  { "http://100.128.0.1/v1", 0 },
+  { "http://[::1]:8080/v1", 1 },
+  { "http://[::2]:8080/v1", 0 },
+  { "http://[fc00::1]/v1", 1 },
+  { "http://[fdff::1]/v1", 1 },
+  { "http://[fe00::1]/v1", 0 },
+  { "http://[fe80::1]/v1", 1 },
+  { "http://[febf::1]/v1", 1 },
+  { "http://[fec0::1]/v1", 0 },
+  { "http://[2001:db8::1]/v1", 0 },
+  { "http://[::1/v1", 0 },
+  { "http://box.local/v1", 1 },
+  { "http://BOX.LOCAL:9000/v1", 1 },
+  { "http://.local/v1", 0 },
+  { "http://box.local.evil.com/v1", 0 },
+  { "http://example.com/v1", 0 },
+  { "http://user@10.0.0.1/v1", 0 },
+  { "http://user:pw@localhost/v1", 0 },
+  { "http://", 0 },
+  { "http:///v1", 0 },
+  { "ftp://localhost/", 0 },
+  { "localhost:8080", 0 },
+  { "", 0 },
+  { NULL, 0 },
+  /* The host judged is the one the client connects to: it ends at the
+     first '/', as in wpe_http_parse_url, so '?' or '#' cannot hide the rest
+     of the name from the rule. */
+  { "http://localhost#.evil.example/v1", 0 },
+  { "http://localhost?.evil.example/v1", 0 },
+  { "http://127.0.0.1#@evil.example/v1", 0 },
+  { "http://10.0.0.1?x/v1", 0 },
+  { "http://box.local#.evil.example/v1", 0 },
+  { "http://localhost:8080?x/v1", 1 },
+  { "http://127.0.0.1:80#.evil.example/v1", 1 },
+  /* Address spellings other than the dotted quad are not judged as private
+     (010.0.0.1 is 8.0.0.1 to the resolver). */
+  { "http://127.1/v1", 0 },
+  { "http://2130706433/v1", 0 },
+  { "http://0x7f.1/v1", 0 },
+  { "http://010.0.0.1/v1", 0 },
+  { "http://[::ffff:8.8.8.8]/v1", 0 },
+  { "http://[::ffff:10.0.0.1]/v1", 0 },
+  { "http://localhost./v1", 0 },
+  { "http://box.local./v1", 0 },
+  { "http://%6cocalhost/v1", 0 },
+  { "http://evil.example\\@127.0.0.1/v1", 0 },
+  { "http://127.0.0.1\\@evil.example/v1", 0 },
+  { "http://localhost:8080@evil.example/v1", 0 },
+  { "http://:8080/v1", 0 },
+  { "http://[]/v1", 0 },
+ };
+ char host[64], parsed[256], path[256];
+ size_t i;
+ for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+  char msg[160];
+  int port, https;
+  int got = wpe_http_endpoint_may_carry_key(cases[i].url, host, sizeof host);
+  snprintf(msg, sizeof msg, "key to %s: %s", cases[i].url ? cases[i].url : "(null)",
+           cases[i].allowed ? "allowed" : "refused");
+  check(got == cases[i].allowed, msg);
+  if (got && strncmp(cases[i].url, "http://[", 8)) {
+   snprintf(msg, sizeof msg, "key to %s: the host judged is the host connected", cases[i].url);
+   check(wpe_http_parse_url(cases[i].url, parsed, sizeof parsed, &port, &https,
+                            path, sizeof path) == 0 && !strcmp(parsed, host), msg);
+  }
+ }
+ check(wpe_http_endpoint_may_carry_key("http://api.example.com:8080/v1", host, sizeof host) == 0
+       && !strcmp(host, "api.example.com"), "refused host is named without its port");
+ check(wpe_http_endpoint_may_carry_key("http://[fe80::1]:9/v1", host, sizeof host) == 1
+       && !strcmp(host, "fe80::1"), "an IPv6 host is named without brackets");
+}
+
 /* @scenario SC-ai-runtime-56 */
 static void test_a_connection_to_the_server_carries_keepalive(void)
 {
@@ -514,6 +614,7 @@ int main(void)
  test_get_refused_says_where();
  test_reach_tells_a_listening_and_a_refusing_port_apart();
  test_a_connection_to_the_server_carries_keepalive();
+ test_key_goes_clear_only_to_this_machine_or_a_private_network();
 
  printf(fail ? "SOME TESTS FAILED\n" : "ALL OK\n");
  return fail;

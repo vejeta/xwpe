@@ -493,6 +493,16 @@ was opened from (and its marked block) as context, never its own transcript.
 | **Claude API** | Anthropic Messages API | `--enable-ai-tls` + `XWPE_AI_KEY` |
 | **Claude CLI** | the `claude` command as a subprocess | a Claude Code login (`claude`, no key/TLS) |
 
+**Your API key and `http://`.** Over `https://` the key goes to any host. Over
+plain `http://` it goes only to your own machine (`localhost`, `127.x.x.x`,
+`[::1]`) or a private network (`10.x`, `172.16` to `172.31`, `192.168.x`,
+`100.64` to `100.127`, `fc00::/7`, `fe80::/10`, a name ending in `.local`),
+where a local server started with an API key lives. A name counts by how it is
+written, not by what it resolves to. To any other `http://` host nothing is
+sent and the pane says the key goes only over `https://` to that host: use an
+`https://` endpoint, or remove the key for a server that needs none. `http://`
+without a key is allowed everywhere.
+
 The model list is queried live where possible (Ollama `/api/tags`, OpenAI
 `/v1/models`) and shown in the picker; the Claude CLI offers its aliases
 (default/sonnet/opus/haiku).

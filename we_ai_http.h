@@ -66,6 +66,15 @@ int wpe_http_reason_is_refused(const char *why);
 int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
                        int *port, int *is_https, char *path, size_t pathsz);
 
+/* May an API key go to this endpoint?  Over https:// to any host; over
+ * http:// only to this machine ("localhost", 127/8, ::1) or a private network
+ * (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7, fe80::/10, a ".local"
+ * name).  A name counts by how it is written, never by what it resolves to;
+ * an IPv6 host is written in brackets; a URL with user information is
+ * refused.  Nothing is resolved or connected.  *host (when not NULL) gets the
+ * host as written, for the line that tells the user.  Returns 1 or 0. */
+int wpe_http_endpoint_may_carry_key(const char *url, char *host, size_t hostsz);
+
 /* The open in steps, for a caller whose event loop waits: begin starts the
  * connect, step advances it when the socket shows the events
  * wpe_http_open_events names.  Both return WPE_HTTP_OPEN_*; on FAILED errbuf

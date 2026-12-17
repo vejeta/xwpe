@@ -196,6 +196,18 @@ bare host (@code{http://localhost:11434}) defaults to @code{/v1}.  The endpoint
 defaults to the local Ollama port, which also answers @code{/v1/models}, so until
 you point it at your own server the model list (and the picker's title) shows
 that Ollama endpoint.
+
+@cindex AI, API key over http
+Over @code{https://} the API key goes to any host.  Over plain @code{http://}
+it goes only to your own machine (@code{localhost}, @code{127.x.x.x},
+@code{[::1]}) or to a private network (@code{10.x}, @code{172.16} to
+@code{172.31}, @code{192.168.x}, @code{100.64} to @code{100.127},
+@code{fc00::/7}, @code{fe80::/10}, or a name ending in @code{.local}), where a
+local server started with an API key lives.  A name counts by how it is
+written, not by what it resolves to.  To any other @code{http://} host nothing
+is sent, and the pane says the key goes only over @code{https://} to that
+host: use an @code{https://} endpoint, or remove the key for a server that
+needs none.  @code{http://} without a key is allowed everywhere.
 @item @code{claude}
 Anthropic's Messages API.  Needs @option{--enable-ai-tls} and
 @env{ANTHROPIC_API_KEY}.

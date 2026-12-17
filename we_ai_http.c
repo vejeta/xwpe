@@ -19,6 +19,8 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <strings.h>
 #include <netdb.h>
 #include <time.h>
 
@@ -105,6 +107,117 @@ int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
  if (slash) { if (strlen(slash) >= pathsz) return -1; strcpy(path, slash); }
  else if (pathsz) path[0] = '\0';
  return 0;
+}
+
+/* The address ranges a key may cross in clear: this machine and private networks. */
+#define KEYNET_LOOPBACK_A       127
+#define KEYNET_PRIVATE_A        10
+#define KEYNET_B_172            172
+#define KEYNET_B_172_LOW        16
+#define KEYNET_B_172_HIGH       31
+#define KEYNET_B_192            192
+#define KEYNET_B_192_VALUE      168
+#define KEYNET_A_100            100
+#define KEYNET_B_100_LOW        64
+#define KEYNET_B_100_HIGH       127
+#define KEYNET_V6_ULA_MASK      0xfe
+#define KEYNET_V6_ULA           0xfc
+#define KEYNET_V6_LINK_B0       0xfe
+#define KEYNET_V6_LINK_MASK     0xc0
+#define KEYNET_V6_LINK_B1       0x80
+#define KEYNET_HOST_MAX         256
+#define KEYNET_LOCAL_SUFFIX     ".local"
+
+/**
+ * keynet_v4_private - Is a dotted IPv4 address this machine or a private network?
+ * @a: the four bytes of the address.
+ * Return: 1 for 127/8, 10/8, 172.16/12, 192.168/16 and 100.64/10, else 0.
+ */
+static int keynet_v4_private(const unsigned char *a)
+{
+ if (a[0] == KEYNET_LOOPBACK_A || a[0] == KEYNET_PRIVATE_A) return 1;
+ if (a[0] == KEYNET_B_172 && a[1] >= KEYNET_B_172_LOW && a[1] <= KEYNET_B_172_HIGH)
+  return 1;
+ if (a[0] == KEYNET_B_192 && a[1] == KEYNET_B_192_VALUE) return 1;
+ if (a[0] == KEYNET_A_100 && a[1] >= KEYNET_B_100_LOW && a[1] <= KEYNET_B_100_HIGH)
+  return 1;
+ return 0;
+}
+
+/**
+ * keynet_v6_private - Is an IPv6 address this machine or a private network?
+ * @a: the sixteen bytes of the address.
+ * Return: 1 for ::1, fc00::/7 and fe80::/10, else 0.
+ */
+static int keynet_v6_private(const unsigned char *a)
+{
+ static const unsigned char loop[16] = { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 };
+ if (!memcmp(a, loop, sizeof loop)) return 1;
+ if ((a[0] & KEYNET_V6_ULA_MASK) == KEYNET_V6_ULA) return 1;
+ if (a[0] == KEYNET_V6_LINK_B0 && (a[1] & KEYNET_V6_LINK_MASK) == KEYNET_V6_LINK_B1)
+  return 1;
+ return 0;
+}
+
+/**
+ * keynet_name_private - Is a host written as a name one of this machine's own?
+ * @host: the host as typed, no port, no brackets.
+ *
+ * A name counts only by how it is written: what it resolves to is not
+ * looked at, since the name is what the user reads and DNS can change.
+ * Return: 1 for "localhost" (any case) and a name ending in ".local".
+ */
+static int keynet_name_private(const char *host)
+{
+ size_t n = strlen(host), s = strlen(KEYNET_LOCAL_SUFFIX);
+ if (!strcasecmp(host, "localhost")) return 1;
+ return n > s && !strcasecmp(host + n - s, KEYNET_LOCAL_SUFFIX);
+}
+
+/**
+ * keynet_split_host - Take the host out of an http:// URL.
+ * @auth: the text after "http://"; @host, @hostsz: where the host goes.
+ *
+ * The host ends where wpe_http_parse_url ends it (the first '/', then the
+ * first ':'), so the host judged is always the host the client connects to:
+ * a '?' or '#' cannot cut "localhost#.example.com" short to "localhost".
+ * Return: 0 with the host (brackets removed), -1 when the URL has user
+ * information, no host, or a host that does not fit.
+ */
+static int keynet_split_host(const char *auth, char *host, size_t hostsz)
+{
+ size_t end = strcspn(auth, "/"), len;
+ const char *colon;
+ if (memchr(auth, '@', end)) return -1;
+ if (*auth == '[') {
+  const char *close = memchr(auth, ']', end);
+  if (!close) return -1;
+  len = (size_t)(close - auth - 1);
+  auth++;
+ } else {
+  colon = memchr(auth, ':', end);
+  len = colon ? (size_t)(colon - auth) : end;
+ }
+ if (len == 0 || len >= hostsz) return -1;
+ if (wpe_fmt_whole(host, hostsz, "%.*s", (int)len, auth) != WPE_FMT_OK) return -1;
+ return 0;
+}
+
+int wpe_http_endpoint_may_carry_key(const char *url, char *host, size_t hostsz)
+{
+ char h[KEYNET_HOST_MAX];
+ unsigned char addr[sizeof(struct in6_addr)];
+ int https;
+ if (host && hostsz) (void) wpe_fmt_shown(host, hostsz, "%s", "");
+ if (!url) return 0;
+ https = !strncmp(url, "https://", 8);
+ if (!https && strncmp(url, "http://", 7)) return 0;
+ if (keynet_split_host(url + (https ? 8 : 7), h, sizeof h) != 0) return 0;
+ if (host && hostsz) (void) wpe_fmt_shown(host, hostsz, "%s", h);
+ if (https) return 1;
+ if (inet_pton(AF_INET, h, addr) == 1) return keynet_v4_private(addr);
+ if (inet_pton(AF_INET6, h, addr) == 1) return keynet_v6_private(addr);
+ return keynet_name_private(h);
 }
 
 static void ai_http_seterr(char *buf, size_t sz, const char *msg)

@@ -1711,6 +1711,20 @@ Changes
   the same line on its standard error.  Rows: tests/test_ai_contain_second_mount.py,
   tests/test_ai_contain_face.py, tests/test_ai_contain_home.py,
   tests/test_ai_contain.c.
+* The assistant no longer sends your API key in clear text across the
+  internet.  Over `http://` the key goes only to your own machine
+  (`localhost`, `127.x.x.x`, `[::1]`) or to a private network address
+  (`10.x`, `172.16` to `172.31`, `192.168.x`, `100.64` to `100.127`,
+  `fc00::/7`, `fe80::/10`, or a name ending in `.local`), where a local
+  model server started with an API key lives.  To any other `http://` host
+  the request is not made and the pane says the key goes only over
+  `https://` to that host, so you can switch the endpoint to `https://` or
+  remove the key for a server that needs none.  `http://` without a key
+  works as before, and so does `https://` everywhere.
+
+* When Alt-M in Options > AI cannot list the models, its box now shows the
+  whole reason over several lines instead of cutting it at the box's edge,
+  so the step it names at the end can be read.
 
 * `xwpe-contain --ro` on your home now hides the credential places (the ssh
   keys, the logins and the histories), as the editor does.  A folder you

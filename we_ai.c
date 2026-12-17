@@ -2165,38 +2165,85 @@ static int ai_add_workspace_header(char *hdrs[], int n, int max)
  return n;
 }
 
-/* Fill hdrs[] (NULL-terminated) with malloc'd "Key: Value" strings; count. */
-static int ai_headers(int backend, char *hdrs[], int max)
+/* Room for the host named in the line that refuses a key. */
+#define AI_KEY_HOST_SHOWN 256
+
+/**
+ * ai_backend_key - The API key a backend would send, from where the user keeps it.
+ * @backend: WPE_AI_OPENAI or WPE_AI_CLAUDE.
+ *
+ * OpenAI-style: the key typed in the dialog this session (so Alt-M works
+ * before the provider is saved), then the provider profile's own key file
+ * (openai-api-key-<name>, so Groq/Proton/... each carry a distinct key), then
+ * the generic OPENAI_API_KEY / openai-api-key.  Anthropic-style:
+ * ANTHROPIC_API_KEY / anthropic-api-key.
+ * Return: the key (malloc'd), or NULL when the backend has none.
+ */
+static char *ai_backend_key(int backend)
 {
- int n = 0;
- char *k;
- char b[600];
- if (n < max) hdrs[n++] = ai_strdup("Content-Type: application/json");
+ char *k = NULL;
  if (backend == WPE_AI_OPENAI) {
-  /* A key typed in the dialog this session wins (so Alt-M works before the
-     provider is saved); then a provider profile's own key file
-     (openai-api-key-<name>) so Groq/Proton/... can each carry a distinct key;
-     then the generic OPENAI_API_KEY / openai-api-key. */
-  k = NULL;
   if (e_ai_key && *e_ai_key) k = ai_strdup(e_ai_key);
   if (!k && e_ai_provider && *e_ai_provider) {
    char base[160];
-   snprintf(base, sizeof base, "openai-api-key-%s", e_ai_provider);
-   k = ai_get_api_key("OPENAI_API_KEY", base);
+   if (wpe_fmt_whole(base, WPE_FMT_ARRAY_SIZE(base), "openai-api-key-%s", e_ai_provider) == WPE_FMT_OK)
+    k = ai_get_api_key("OPENAI_API_KEY", base);
   }
   if (!k) k = ai_get_api_key("OPENAI_API_KEY", "openai-api-key");
-  if (k && n < max) {
-   snprintf(b, sizeof b, "Authorization: Bearer %s", k);
-   hdrs[n++] = ai_strdup(b);
-  }
-  free(k);
  } else if (backend == WPE_AI_CLAUDE) {
   k = ai_get_api_key("ANTHROPIC_API_KEY", "anthropic-api-key");
+ }
+ return k;
+}
+
+/**
+ * ai_key_refusal - Would this request carry a key to a host that must not get it?
+ * @backend: the backend asked; @why: where the line for the user goes, or NULL.
+ *
+ * A key goes over https:// to any host, and over http:// only to this machine
+ * or a private network, where local model servers started with --api-key
+ * live.  A server that needs no key is not affected: http:// without a key
+ * is allowed everywhere.  Nothing is connected or resolved to decide this.
+ * Return: 1 when the key must not be sent (the line says so and how to fix
+ * it), else 0.
+ */
+static int ai_key_refusal(int backend, char *why, size_t whysz)
+{
+ char host[AI_KEY_HOST_SHOWN];
+ char *k = ai_backend_key(backend);
+ int refuse;
+ if (!k) return 0;
+ free(k);
+ refuse = !wpe_http_endpoint_may_carry_key(e_ai_endpoint, host, sizeof host);
+ if (refuse && why && whysz)
+  (void) wpe_fmt_shown(why, whysz,
+           "The API key goes only over https:// to %s. Use an https:// endpoint, "
+           "or remove the API key for a server that needs none.",
+           host[0] ? host : "this host");
+ return refuse;
+}
+
+/* Fill hdrs[] (NULL-terminated) with malloc'd "Key: Value" strings; count.
+   A key that must not cross to this endpoint in clear is left out, so no
+   request can carry it there even when its caller did not check first. */
+static int ai_headers(int backend, char *hdrs[], int max)
+{
+ int n = 0;
+ char *k = NULL;
+ char b[600];
+ if (n < max) hdrs[n++] = ai_strdup("Content-Type: application/json");
+ if (backend == WPE_AI_OPENAI || backend == WPE_AI_CLAUDE) {
+  if (!ai_key_refusal(backend, NULL, 0)) k = ai_backend_key(backend);
   if (k && n < max) {
-   snprintf(b, sizeof b, "x-api-key: %s", k);
+   if (backend == WPE_AI_OPENAI)
+    snprintf(b, sizeof b, "Authorization: Bearer %s", k);
+   else
+    snprintf(b, sizeof b, "x-api-key: %s", k);
    hdrs[n++] = ai_strdup(b);
   }
   free(k);
+ }
+ if (backend == WPE_AI_CLAUDE) {
   if (n < max) hdrs[n++] = ai_strdup("anthropic-version: 2023-06-01");
   n = ai_add_workspace_header(hdrs, n, max);
  }
@@ -3127,6 +3174,8 @@ int wpe_ai_preflight_start(int backend, wpe_ai_reached_fn done, void *ud,
     "Claude Code CLI not found - install `claude` and log in (claude auth)");
   return WPE_AI_REACH_FAILED;
  }
+ if (ai_key_refusal(backend, errbuf, errsz))
+  return WPE_AI_REACH_FAILED;
  r = calloc(1, sizeof *r);
  if (!r) { if (errbuf) snprintf(errbuf, errsz, "out of memory"); return WPE_AI_REACH_FAILED; }
  r->backend = backend;
@@ -3359,6 +3408,7 @@ wpe_ai_listing *wpe_ai_list_models_start(int backend, wpe_ai_models_fn done, voi
  char *hdrs[AI_LIST_HEADERS_MAX + 1];
  int i;
  if (!l) { if (errbuf) snprintf(errbuf, errsz, "out of memory"); return NULL; }
+ if (ai_key_refusal(backend, errbuf, errsz)) { free(l); return NULL; }
  l->backend = backend;
  l->done = done;
  l->ud = ud;
@@ -5218,6 +5268,8 @@ static int ai_stream_open_http(struct wpe_ai_stream *st, const wpe_ai_req *req,
 {
  char path[600];
  int rc;
+ if (ai_key_refusal(st->backend, errbuf, errsz))
+  return -1;
  st->req_nh = ai_headers(st->backend, st->req_hdrs, AI_STREAM_MAX_HEADERS);
  st->req_body = ai_build_body(st->backend, req);
  ai_chat_path(st->backend, path, sizeof path);

@@ -3025,6 +3025,7 @@ EXTRA_DIST = \
   tests/test_ai_inputbar.py \
   tests/test_ai_input_utf8.py \
   tests/test_ai_journeys.py \
+  tests/test_ai_key_clear_text.py \
   tests/test_ai_line_endings.py \
   tests/test_ai_live.py \
   tests/test_ai_lsp_bar.py \

@@ -21,7 +21,7 @@ T3|we_ai_box.c|box_row_close|buf|1|open|unclassified
 T3|we_ai.c|ai_add_workspace_header|hdrs|1|open|unclassified
 T3|we_ai.c|ai_bytes_no_nul|p|1|open|unclassified
 T3|we_ai.c|ai_endpoint_prefix|out|1|open|unclassified
-T3|we_ai.c|ai_headers|hdrs|5|open|unclassified
+T3|we_ai.c|ai_headers|hdrs|4|open|unclassified
 T2|we_ai.c|ai_listing_got|why|1|open|unclassified
 T2|we_ai.c|ai_read_first_line|line|1|open|unclassified
 T2|we_ai.c|ai_stream_advance_open|why|1|open|unclassified

@@ -13393,13 +13393,15 @@ static void ai_listing_wait_line(char *line, size_t size)
  *
  * The Options dialog covers the pane, so a reason written there was hidden
  * under it; a message box over the dialog is read at once and closes back
- * to the intact dialog.
+ * to the intact dialog.  The reason is wrapped over the box's lines, never
+ * cut at its edge, so the step it ends with (use https://, start the
+ * server) is read whole.
  */
 static void ai_listing_report(FENSTER *f, const char *why)
 {
  static char msg[AI_LISTING_LINE_MAX];
- snprintf(msg, sizeof msg, "%.*s", MAXSCOL - AI_LISTING_BOX_MARGIN, why);
- e_error(msg, 0, f->fb);
+ snprintf(msg, sizeof msg, "%s", why);
+ e_message(0, msg, f);
 }
 
 /* ---- the Model picker: the list fills in while the user waits in it -------
