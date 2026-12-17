@@ -239,7 +239,7 @@ asan_units() {
      we_ai_http.c we_ai_http_sync.c we_fdloop.c we_fmt.c
   # The read owner's bounded stream owns the bytes it hands a reader, and only
   # the leak sanitizer sees a close callback that stops freeing them.
-  asan_run_unit test_read_owner "" "" tests/test_read_owner.c \
+  asan_run_unit test_read_owner "" "" tests/test_read_owner.c we_testseam.c \
      we_read.c we_seen.c we_path.c we_fmt.c
 }
 
