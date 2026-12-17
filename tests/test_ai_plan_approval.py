@@ -5,7 +5,7 @@ import pytest
 from build_config import requires
 import deep_folder
 from mode_premise import file_mode_is_obeyed
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, \
+from wpe_driver import WpeSession, ALT, WPE_BIN, box_text, pane_rows, \
     wait_screen, wait_trace, wait_until
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\n"
@@ -307,3 +307,49 @@ def test_plan_path_outside_the_workspace_is_marked_in_the_box_and_named_on_apply
         assert not os.path.exists(tmp_path / "outside.c"), "the new file was written before Save"
         with open(s.path, "rb") as fh:
             assert fh.read() == ORIG.encode("utf-8"), "t.c changed for a proposal that named another file"
+
+
+# A workspace so deep that a name climbing out of it passes the editor's path size.
+CLIMB_WORKSPACE_BYTES = 3950
+TOO_LONG_WORDS = "name too long, nothing will be written"
+# The mark the diff box puts at the start of a row that goes on from the row above.
+ROW_GOES_ON = "\\"
+
+
+def _compact(text):
+    """@text with every blank and every row-continuation mark taken out."""
+    return "".join(text.replace(ROW_GOES_ON, "").split())
+
+
+def _box_words(disp, title):
+    """The text of the box titled @title, compact (_compact), so words the box
+    wrapped in the middle of a long path are found whole."""
+    return _compact(box_text(disp, title))
+
+
+# @scenario SC-ai-edit-45
+def test_plan_path_past_the_limit_that_climbs_out_still_says_outside(tmp_path):
+    """A proposal whose name climbs out of a 3950-byte workspace with "../"
+    keeps the words "outside the workspace", not "name too long".
+
+    The judge cannot make the name absolute, but a Multi-file edit opens it
+    all the same, relative to the workspace, in a window F2 saves: it is a
+    file beyond the tree, and saying that nothing will be written would hide
+    it.  Red when the plan row takes the write box's too-long words.
+    """
+    deep_folder.held(tmp_path, CLIMB_WORKSPACE_BYTES)
+    ws = deep_folder.folder_of_length(tmp_path, CLIMB_WORKSPACE_BYTES)
+    depth = len(os.path.relpath(ws, str(tmp_path)).split(os.sep))
+    (tmp_path / "out.c").write_text("int outside;\n")
+    plan = "PROPOSE %sout.c\nint outside = 2;\n@@END\n@@PLAN-DONE climb\n" % ("../" * depth)
+    with WpeSession(ws, ORIG, env_extra=_env(tmp_path, plan), filename="t.c") as s:
+        _start_plan(s, "climb out")
+        assert wait_screen(s, BOX_TITLE), "approval box did not open"
+        box = _box_words(s.display(), BOX_TITLE + " 1 file")
+        assert _compact("outside the workspace") in box, "the row does not say it is outside:\n" + box
+        assert _compact(TOO_LONG_WORDS) not in box, "the row hides a file beyond the tree:\n" + box
+        s.key("a", delay=0.9)
+        assert _wait_trace(s, tmp_path, "plan done applied=1"), "apply all did not finish:\n" + _trace(tmp_path)
+        assert wait_screen(s, str(tmp_path / "out.c")), "the premise: the outside file opened in a window"
+        pane = _screen_words(s)
+        assert TOO_LONG_WORDS not in pane, "the pane hides a file beyond the tree:\n" + pane

@@ -943,7 +943,14 @@ the place the file really goes has a row of its own in the box
 (@samp{lands at @var{place}}) and is added to the pane line; a link that stays
 inside the project asks nothing extra.  The file is opened at that place, so a
 link made after the question was asked makes the write fail instead of landing
-somewhere you were not shown.
+somewhere you were not shown.  A name so long that the whole path does not fit
+in a path the editor holds is asked about in the same way, but the write box
+says @samp{name too long, nothing will be written} and not @samp{outside the
+workspace}: the write refuses such a name, so nothing is written whatever you
+answer.  The Multi-file dialog and the read box still say @samp{outside the
+workspace} for such a name, because they open or read it from the working
+folder, where a name that climbs out with @file{..} does reach beyond the
+project.
 
 @item Files that run code
 @cindex AI, protected files

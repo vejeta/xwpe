@@ -827,6 +827,9 @@ int   wpe_ai_path_lexical(const char *path, char *out, size_t sz);
  * we_ai_path.h. */
 int   wpe_ai_scope_judge(struct FNST *f, const char *path, int access,
                          char *real, size_t sz);
+/* 1 when a path the judge calls outside is only a name too long to be made
+ * absolute; for the words of the write box, never for a decision. */
+int   wpe_ai_scope_unplaced_too_long(const char *path);
 /* The workspace's folder, absolute and malloc'd (NULL when it cannot be
  * formed): the root wpe_ai_scope_judge compares against. */
 char *wpe_ai_workspace_dir(struct FNST *f);

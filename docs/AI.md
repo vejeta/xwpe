@@ -922,7 +922,13 @@ project that leads out counts as outside) and judges where a path really lands:
   and the words `outside the workspace`, with the place the file really lands on
   a row of its own when a link is on the way, and the pane names the file again
   once it is written. The file is opened at that place, so a link made after
-  the question makes the write fail instead of landing elsewhere. A hosted
+  the question makes the write fail instead of landing elsewhere. A name so
+  long that its whole path does not fit is asked about the same way, but the
+  write box says `name too long, nothing will be written`, not `outside the
+  workspace`, and nothing is written whatever the answer. The Multi-file
+  dialog and the read box keep `outside the workspace` for such a name: they
+  open or read it from the working folder, where a name that climbs out with
+  `..` does reach beyond the tree. A hosted
   request whose path starts with `~` (`~/.bashrc`, `~user/x`) cannot be placed
   and is refused at every dial.
 - A write to a file inside the workspace that git, the editor or the hosted

@@ -33,6 +33,10 @@ Bugs fixed in 1.6.x:
   the editor refuse the sandbox of an assistant command or the terminal of a
   program you run, or change how it saves or reads files.  The switches the tests
   use are read only in a test run, from one place.
+* When the assistant asks to write a file whose full path is too long for the
+  editor, the write box now says "name too long, nothing will be written",
+  where it said "outside the workspace" before the write was refused for its
+  length.
 * In a workspace whose path is longer than 1199 bytes, a file the assistant
   names relative to the workspace is found in its open window again: after the
   assistant writes it, the window shows the new text, where it kept showing the

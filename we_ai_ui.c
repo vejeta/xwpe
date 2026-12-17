@@ -8731,6 +8731,10 @@ static int ai_diff_review_hunk(FENSTER *f, wpe_ai_seg *segs, int nseg,
    WPE_SCOPE_OWN_PLACE): nothing there runs as code, but the review does not
    show a change in it. */
 #define AI_OWN_PLACE_WORD "writes into the editor's own folders (its sessions, checkpoints, run records and approved commands)"
+/* The words for a name too long to be placed, which the scope judge still
+   calls outside: the write owner refuses it, so the write box says so instead
+   of calling it a place beyond the workspace (ai_outside_word). */
+#define AI_TOO_LONG_WORD "name too long, nothing will be written"
 
 /* What a write box marks on its first row. */
 #define AI_WRITE_MARK_NONE      0   /* an ordinary file inside the workspace */
@@ -8782,15 +8786,40 @@ static char *ai_landing_clause(FENSTER *f, const char *path)
 #define AI_DIFF_OUTSIDE_ROWS 2
 
 /**
- * ai_write_mark_word - The words a marked write box opens with.
- * @mark: AI_WRITE_MARK_OUTSIDE, AI_WRITE_MARK_PROTECTED or AI_WRITE_MARK_OWN_PLACE.
- * Return: "outside the workspace", or why a protected file or a folder of the editor's asks.
+ * ai_outside_word - The words of a write box for a path the scope judge calls outside.
+ * @path: the file, as the model named it.
+ *
+ * What the user gets: a name that is only too long to be placed is told as
+ * that, with the true result (nothing is written), not as a place beyond the
+ * workspace.  Only the words change; the judge's answer and every decision
+ * after it stay as they are.  Only for a write box whose write goes through
+ * the write owner, which refuses exactly the names the judge cannot make
+ * absolute (wpe_path_look_write); a hosted write box never shows such a name,
+ * because host_write_place refuses a place it cannot form before the box
+ * opens.  A Multi-file edit opens such a name in a
+ * window and a read tool lists or reads it relative to the working folder, so
+ * it may well land beyond the workspace: their words stay "outside the
+ * workspace".
+ * Return: AI_TOO_LONG_WORD or AI_PLAN_OUTSIDE_WORD.
  */
-static const char *ai_write_mark_word(int mark)
+static const char *ai_outside_word(const char *path)
+{
+ if (wpe_ai_scope_unplaced_too_long(path)) return AI_TOO_LONG_WORD;
+ return AI_PLAN_OUTSIDE_WORD;
+}
+
+/**
+ * ai_write_mark_word - The words a marked write box opens with.
+ * @mark: AI_WRITE_MARK_OUTSIDE, AI_WRITE_MARK_PROTECTED or AI_WRITE_MARK_OWN_PLACE;
+ * @path: the file, as the model named it.
+ * Return: "outside the workspace" (or "name too long" for a name that cannot be placed), or why a
+ * protected file or a folder of the editor's asks.
+ */
+static const char *ai_write_mark_word(int mark, const char *path)
 {
  if (mark == AI_WRITE_MARK_PROTECTED) return AI_PROTECTED_WORD;
  if (mark == AI_WRITE_MARK_OWN_PLACE) return AI_OWN_PLACE_WORD;
- return AI_PLAN_OUTSIDE_WORD;
+ return ai_outside_word(path);
 }
 
 /** How a question was answered.  LOST is no answer of the user: the question could not be put. */
@@ -8925,7 +8954,7 @@ static void ai_diff_add_mark_row(FENSTER *f, ai_diff_rows *rows,
  char *clause = ai_landing_clause(f, path);
 
  ai_diff_add_row(rows,
-                 wpe_fmt_dup("%s %s: %s", AI_PLAN_OUTSIDE_MARK, ai_write_mark_word(mark), path), attr);
+                 wpe_fmt_dup("%s %s: %s", AI_PLAN_OUTSIDE_MARK, ai_write_mark_word(mark, path), path), attr);
  if (clause) ai_diff_add_row(rows, wpe_fmt_dup("  %s", clause + 1), attr);   /* the clause starts with a space */
  free(clause);
 }
@@ -21733,7 +21762,7 @@ static void host_write_note_allowed(FENSTER *f, const char *name, const char *ta
 {
  char *line;
  if (mark == AI_WRITE_MARK_NONE) return;
- line = wpe_fmt_dup("[agent] %s %s, %s", name, target, ai_write_mark_word(mark));
+ line = wpe_fmt_dup("[agent] %s %s, %s", name, target, ai_write_mark_word(mark, target));
  if (line) ai_pane(f, line, AI_ROLE_MACHINERY, 0);
  free(line);
 }

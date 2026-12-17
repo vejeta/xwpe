@@ -863,3 +863,85 @@ def test_an_outside_file_with_several_names_asks_the_outside_question_and_then_t
         s.key("n", delay=0.8)
         assert _wait_trace(s, trace, "agent deny write_file"), _trace_text(trace)
     assert secret.read_text() == SECRET and x.read_text() == SECRET, "the file was written"
+
+
+# --- the scope answer for a name too long to be placed ---
+
+TOO_LONG_WORKSPACE_BYTES = 3950
+TOO_LONG_NAME_BYTES = 250
+TOO_LONG_WORDS = "name too long, nothing will be written"
+
+
+def test_a_write_past_the_path_limit_says_the_name_is_too_long_not_outside(tmp_path):
+    """A relative write in a 3950 byte workspace whose absolute path passes the
+    editor's path size is marked as a name too long, not as a place outside the
+    workspace, and nothing is written.  Red when the judge answers "outside"
+    for a path it could not make absolute."""
+    deep_folder.held(tmp_path, TOO_LONG_WORKSPACE_BYTES)
+    ws = deep_folder.folder_of_length(tmp_path, TOO_LONG_WORKSPACE_BYTES)
+    name = "n" * TOO_LONG_NAME_BYTES
+    trace = _trace_of(tmp_path)
+    turns = "TOOL write_file %s\n%s@@END@@TURN@@DONE tried" % (name, PLANTED)
+    with WpeSession(ws, OLD, env_extra=_agent_env(trace, turns, "ask"), filename="t.c") as s:
+        _ask(s, "write the long file")
+        assert _wait_screen(s, TOO_LONG_WORDS), _trace_text(trace)
+        assert "outside the workspace" not in "\n".join(s.display()), "the box calls it outside"
+        s.key("y", delay=0.8)
+        assert _wait_trace(s, trace, "agent write confirm"), _trace_text(trace)
+        s._drain(1.0)
+    assert not os.path.exists(os.path.join(ws, name)), "the file was written"
+
+
+def test_a_write_past_the_path_limit_is_never_written_under_auto(tmp_path):
+    """Under auto a name too long to be placed is not let through as if it were
+    inside: the box still asks, a y writes nothing, and no file appears."""
+    deep_folder.held(tmp_path, TOO_LONG_WORKSPACE_BYTES)
+    ws = deep_folder.folder_of_length(tmp_path, TOO_LONG_WORKSPACE_BYTES)
+    name = "n" * TOO_LONG_NAME_BYTES
+    trace = _trace_of(tmp_path)
+    turns = "TOOL write_file %s\n%s@@END@@TURN@@DONE tried" % (name, PLANTED)
+    with WpeSession(ws, OLD, env_extra=_agent_env(trace, turns, "auto"), filename="t.c") as s:
+        _ask(s, "write the long file")
+        assert _wait_screen(s, TOO_LONG_WORDS), "no box for a name too long:\n" + _trace_text(trace)
+        s.key("y", delay=0.8)
+        assert _wait_trace(s, trace, "agent write confirm"), _trace_text(trace)
+        s._drain(1.0)
+    assert not os.path.exists(os.path.join(ws, name)), "the file was written"
+
+
+def test_a_write_outside_the_workspace_still_says_outside(tmp_path):
+    """The guard of the row above: a path that really lies beyond the workspace
+    keeps its words."""
+    outside = tmp_path.parent / (tmp_path.name + "-outside.c")
+    trace = _trace_of(tmp_path)
+    turns = "TOOL write_file %s\n%s@@END@@TURN@@DONE tried" % (outside, PLANTED)
+    with WpeSession(str(tmp_path), OLD, env_extra=_agent_env(trace, turns, "ask"), filename="t.c") as s:
+        _ask(s, "write the outside file")
+        assert _wait_screen(s, "outside the workspace"), _trace_text(trace)
+        assert TOO_LONG_WORDS not in "\n".join(s.display())
+        s.key("n", delay=0.8)
+        assert _wait_trace(s, trace, "agent deny write_file"), _trace_text(trace)
+    assert not outside.exists()
+
+
+def test_a_write_past_the_path_limit_that_climbs_out_writes_nothing(tmp_path):
+    """A name that climbs out of a 3950-byte workspace with "../" to a file
+    beyond it is too long for the write owner as well: under auto the box says
+    so, a y leaves the file beyond the tree as it was, and the pane never says
+    it was written.  Red when the box calls it outside, or when the write
+    reaches the file."""
+    deep_folder.held(tmp_path, TOO_LONG_WORKSPACE_BYTES)
+    ws = deep_folder.folder_of_length(tmp_path / "deep", TOO_LONG_WORKSPACE_BYTES)
+    depth = len(os.path.relpath(ws, str(tmp_path)).split(os.sep))
+    outside = tmp_path / "outside.c"
+    outside.write_text(SECRET)
+    trace = _trace_of(tmp_path)
+    turns = "TOOL write_file %soutside.c\n%s@@END@@TURN@@DONE tried" % ("../" * depth, PLANTED)
+    with WpeSession(ws, OLD, env_extra=_agent_env(trace, turns, "auto"), filename="t.c") as s:
+        _ask(s, "write the climbing file")
+        assert _wait_screen(s, TOO_LONG_WORDS), "no box for a name too long:\n" + _trace_text(trace)
+        s.key("y", delay=0.8)
+        assert _wait_trace(s, trace, "agent write confirm"), _trace_text(trace)
+        s._drain(1.0)
+        assert "[agent] wrote" not in "\n".join(s.display()), "the pane says the file was written"
+    assert outside.read_text() == SECRET, "the file beyond the workspace was written"

@@ -27,8 +27,10 @@ import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
+import deep_folder
 from build_config import requires
 from wpe_driver import (WpeSession, ALT, WPE_BIN, box_text, incoherence,
                         wait_screen, wait_until)
@@ -980,3 +982,33 @@ def test_the_hosted_engine_is_told_the_folders_the_user_already_allowed(tmp_path
     assert "--add-dir" in argv, argv
     assert str(tree.other) in argv[argv.index("--add-dir"):], argv
     assert "/" not in argv, "the whole disk was passed to the engine as a folder it may read:\n%s" % argv
+
+
+# --- a name past the path limit -------------------------------------------------
+
+# A workspace so deep that a name climbing out of it passes the editor's path size.
+CLIMB_WORKSPACE_BYTES = 3950
+TOO_LONG_WORDS = "name too long"
+
+
+# @scenario SC-ai-agent-79
+def test_a_read_past_the_path_limit_that_climbs_out_still_says_outside(tmp_path):
+    """A list_dir whose name climbs out of a 3950-byte workspace with "../" is
+    asked about as a read outside the workspace, never as a name too long.
+
+    The judge cannot make the name absolute, but the listing runs relative to
+    the working folder, where the name leads to the folder beyond the
+    workspace: a box that said nothing would be read would hide that.  Red
+    when the read box takes the write box's too-long words."""
+    deep_folder.held(tmp_path, CLIMB_WORKSPACE_BYTES)
+    tree = Tree(tmp_path)
+    tree.ws = Path(deep_folder.folder_of_length(tmp_path / "deep", CLIMB_WORKSPACE_BYTES))
+    depth = len(os.path.relpath(str(tree.ws), str(tmp_path)).split(os.sep))
+    climb = "../" * depth + "out"
+    server, boxes, screen, trace, results = _agent_run(
+        tree, ["TOOL list_dir %s" % climb], "auto", ["y"])
+    assert boxes, "no read box for a listing that climbs out:\n" + screen
+    assert BOX_MARK in boxes[0], "the box does not say the read is outside:\n" + boxes[0]
+    assert TOO_LONG_WORDS not in boxes[0], "the box hides a read beyond the tree:\n" + boxes[0]
+    assert TOO_LONG_WORDS not in screen, "the pane hides a read beyond the tree:\n" + screen
+    assert "agent read outside workspace list_dir %s -> once" % climb in trace, trace

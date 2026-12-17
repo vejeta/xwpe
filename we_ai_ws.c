@@ -4512,6 +4512,31 @@ static int ws_ask_git_about_write(const char *rroot, const char *rpath);
 static void ws_facts_say_given_up(FENSTER *f);
 
 /**
+ * wpe_ai_scope_unplaced_too_long - Is this path unplaceable only because its name is too long?
+ * @path: the file, as the model named it.
+ *
+ * What the user gets: the judge answers "outside" for a path it cannot make
+ * absolute, and keeps refusing to let it pass.  For the words a write box
+ * shows, this tells a name that is only too long (nothing will be written,
+ * the write owner refuses the same names) from a real place beyond the
+ * workspace.  It does not say where such a name lands: a reader that resolves
+ * it relative to the working folder may reach beyond the workspace, so only a
+ * box whose act the write owner makes may use it.  It decides nothing: no
+ * caller may use it to allow anything.
+ * Return: 1 when the name, made absolute, does not fit in a path (or the
+ * working directory itself does not), else 0.
+ */
+int wpe_ai_scope_unplaced_too_long(const char *path)
+{
+ char cwd[WPE_PATH_RESOLVED_MAX], abs[WPE_PATH_RESOLVED_MAX];
+ if (!path) return 0;
+ if (ws_absolute_unfolded(path, abs, sizeof abs)) return 0;
+ if (path[0] == '/') return 1;
+ if (getcwd(cwd, sizeof cwd)) return 1;
+ return errno == ERANGE;
+}
+
+/**
  * wpe_ai_scope_judge - Where does a path land for a read or a write: inside, granted or outside?
  * @f: any window of the editor; @path: the file, as the model named it;
  * @access: WPE_SCOPE_READ or WPE_SCOPE_WRITE; @real/@sz: receive the place the
@@ -4537,7 +4562,8 @@ static void ws_facts_say_given_up(FENSTER *f);
  * WPE_SCOPE_OWN_PLACE for a write into the editor's own state and run folders
  * (ws_protect_own_places, in a run that took a checkpoint).  A path
  * that cannot be made absolute (too long, no working directory) is outside:
- * the tool would still be attempted, so the safe answer is to ask.  With no
+ * the tool would still be attempted, so the safe answer is to ask.  The words
+ * a box uses for it come from wpe_ai_scope_unplaced_too_long.  With no
  * root, or the root "/", nothing is outside.
  */
 int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, size_t sz)
