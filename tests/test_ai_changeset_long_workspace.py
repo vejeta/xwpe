@@ -350,3 +350,37 @@ def test_a_repository_with_no_commit_in_a_deep_workspace_says_so(tmp_path):
     _git(ws, "add", "t.c")
     _, _, txt = _drive(tmp_path, ws, _edit_reply(ws / "t.c"), ["a"])
     assert "checkpoint: nothing committed yet" in txt, txt[-600:]
+
+
+# Many short folders: the workspace is short in bytes and deep in folders.
+MANY_FOLDERS = 65
+SHORT_FOLDER_BYTES = 10
+
+
+def _many_folders_repo(tmp_path):
+    """A repository MANY_FOLDERS short folders below `tmp_path`, with a committed t.c."""
+    base = len(str(tmp_path))
+    total = base + MANY_FOLDERS * (SHORT_FOLDER_BYTES + 1)
+    ws = type(tmp_path)(deep_folder.at_least(tmp_path, total, component=SHORT_FOLDER_BYTES))
+    _git(ws, "init", "-q")
+    (ws / "t.c").write_text(TWENTY)
+    _git_commit(ws, "seed")
+    return ws
+
+
+# @scenario SC-ai-agent-99
+def test_a_workspace_many_folders_deep_reviews_the_changed_line(tmp_path):
+    """The review of a run in a git workspace 65 folders deep lists the changed line.
+
+    The session's home is the workspace.  Every sandbox start judged each
+    link of the PATH folders against the homes and the XDG bases, resolving
+    those again for each link, and resolving a path walks each of its
+    folders: 65 folders made each git of the review take 3.5 s, and the
+    review did not come within the wait.  The homes are now read once per
+    start, so the depth costs nothing per link.
+    """
+    ws = _many_folders_repo(tmp_path)
+    review, _, txt = _drive(tmp_path, ws, _edit_reply(ws / "t.c"), ["a"])
+    shown = "\n".join(review)
+    _assert_kept_by_git(txt)
+    assert "t.c:%d: [AI] +1 -1" % CHANGED_LINE in shown, shown

@@ -15,6 +15,7 @@ import stat
 import subprocess
 import pytest
 from build_config import requires
+import deep_folder
 import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
     wait_box_keys, wait_review_answerable, wait_screen, wait_trace, wait_until
@@ -43,6 +44,30 @@ def test_agent_write_refreshes_open_file_and_lists_once(tmp_path):
         assert "1 change" in disp, "changeset did not list the write once:\n" + disp
         assert "//t.c" not in disp, "changeset path has a doubled slash:\n" + disp
         s.key("a", delay=0.5)                     # keep all -> leave the review
+
+
+# A workspace longer than the 1200 bytes the open-window lookup once held its path in.
+LONG_WORKSPACE_BYTES = 1500
+
+
+# @scenario SC-write-owner-A-06
+def test_agent_relative_write_refreshes_the_open_file_of_a_long_workspace(tmp_path):
+    """A relative write in a workspace of 1500 bytes shows in the open window.
+
+    The tool names the file relative to the workspace; the window table holds
+    it by its absolute path.  The lookup made the name absolute in a buffer of
+    1200 bytes, so in a longer workspace it kept the relative name, found no
+    window, and the window went on showing the old text.
+    """
+    deep_folder.held(tmp_path, LONG_WORKSPACE_BYTES)
+    ws = deep_folder.folder_of_length(tmp_path, LONG_WORKSPACE_BYTES)
+    trace = _trace_of(tmp_path)
+    with WpeSession(ws, OLD, env_extra=_agent_env(trace, NEW_REPLY), filename="t.c") as s:
+        _ask(s, "change the return value in t.c")
+        wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED, WAIT_S)
+        disp = "\n".join(s.display())
+        assert "return 7;" in disp, "the open file was not refreshed after the write:\n" + disp
+        s.key("a", delay=0.5)
 
 
 # --- the assistant's write is a Save (it keeps the file's bits and its old text) ---

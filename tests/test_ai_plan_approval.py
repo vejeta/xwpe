@@ -3,6 +3,7 @@ import os
 import subprocess
 import pytest
 from build_config import requires
+import deep_folder
 from mode_premise import file_mode_is_obeyed
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, \
     wait_screen, wait_trace, wait_until
@@ -249,6 +250,32 @@ def test_plan_counts_follow_the_unsaved_buffer_and_apply_all_replaces_it(tmp_pat
         s.key("\x15", delay=0.8)   # Ctrl-U: one step back to the unsaved buffer
         assert wait_screen(s, "ZZZint a = 1;", tmo=4), \
             "one Ctrl-U did not bring the unsaved edit back:\n" + "\n".join(s.display())
+
+
+# A workspace longer than the 1200 bytes the open-window lookup once held its path in.
+LONG_WORKSPACE_BYTES = 1500
+
+
+# @scenario SC-ai-edit-43
+def test_plan_counts_follow_the_unsaved_buffer_of_a_long_workspace(tmp_path):
+    """The (+a -b) of a relative proposal in a 1500-byte workspace counts the unsaved buffer.
+
+    The plan names t.c relative to the workspace; the window table holds it by
+    its absolute path.  The lookup made the name absolute in a buffer of 1200
+    bytes, so in a longer workspace it found no window, counted against the
+    disk (+1 -1) and left the typed "ZZZ" out of the count.
+    """
+    deep_folder.held(tmp_path, LONG_WORKSPACE_BYTES)
+    ws = deep_folder.folder_of_length(tmp_path, LONG_WORKSPACE_BYTES)
+    plan = "PROPOSE t.c\n" + NEW + "@@END\n@@PLAN-DONE bumped b\n"
+    with WpeSession(ws, ORIG, env_extra=_env(tmp_path, plan), filename="t.c") as s:
+        s.key("ZZZ", delay=0.3)
+        assert wait_screen(s, "ZZZint a = 1;", tmo=4), "the unsaved edit did not reach the buffer"
+        _start_plan(s, "bump b")
+        assert wait_screen(s, BOX_TITLE), "approval box did not open"
+        box = "\n".join(s.display())
+        assert "(+2 -2)" in box, "counts ignore the unsaved buffer:\n" + box
+        s.key("\033", delay=0.5)
 
 
 # @scenario SC-ai-edit-45

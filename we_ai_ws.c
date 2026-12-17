@@ -565,7 +565,7 @@ static const char *ws_absolute_path(const char *path, char *buf, size_t sz);
  */
 char *wpe_ai_read_scope_file(FENSTER *f, const char *path)
 {
- char abs[1200];
+ char abs[WPE_PATH_SIZE];
  const char *full = ws_absolute_path(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
  if (w) return ws_window_text(w);
@@ -4652,7 +4652,7 @@ int wpe_ai_path_outside_workspace(FENSTER *f, const char *path)
  */
 int wpe_ai_reload_open_window(FENSTER *f, const char *path)
 {
- char abs[1200];
+ char abs[WPE_PATH_SIZE];
  const char *full = ws_absolute_path(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
  if (!w) return 0;
@@ -4671,7 +4671,7 @@ int wpe_ai_reload_open_window(FENSTER *f, const char *path)
  */
 FENSTER *wpe_ai_open_window(FENSTER *f, const char *path)
 {
- char abs[1200];
+ char abs[WPE_PATH_SIZE];
  const char *full = ws_absolute_path(path, abs, sizeof abs);
  return ws_find_window(f, full);
 }
@@ -4689,7 +4689,7 @@ FENSTER *wpe_ai_open_window(FENSTER *f, const char *path)
  */
 char *wpe_ai_open_window_snapshot(FENSTER *f, const char *path)
 {
- char abs[1200];
+ char abs[WPE_PATH_SIZE];
  const char *full = ws_absolute_path(path, abs, sizeof abs);
 
  if (!ws_find_window(f, full)) return NULL;
@@ -4705,7 +4705,7 @@ char *wpe_ai_open_window_snapshot(FENSTER *f, const char *path)
  */
 int wpe_ai_open_window_put_text(FENSTER *f, const char *path, const char *text)
 {
- char abs[1200];
+ char abs[WPE_PATH_SIZE];
  const char *full = ws_absolute_path(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
 
