@@ -282,7 +282,10 @@ absolute path, on no host or on `localhost` (`file:///etc/x`,
 it is, and one beyond the workspace is asked about at auto. Any other `file:` URL
 (another host, a relative path, a `..` part, a `%` escape, a backslash, a `?` or
 `#`, a control byte, a blank at the end), and one under `file_path`, `path` or `notebook_path`, is refused with the
-reason. The editor judges the places a request spells out; a place the tool builds
+reason. A `file:` word later in a text (`see (file:x)`) is a URL of its own, and
+the path of a URL is also judged cut short at a blank, a `!` or any other byte that
+is no part of a name, where a tool that takes a word or a jar entry stops reading
+(`file:///ws/link and more` is judged as `/ws/link` too). The editor judges the places a request spells out; a place the tool builds
 itself, by joining two fields, by decoding a text or by reading a URL of another
 scheme as a file (`vscode://file/...`, `sftp://localhost/...`), cannot be seen
 before the tool runs. A text that starts with `~` names a home folder the editor

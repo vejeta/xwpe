@@ -1857,7 +1857,11 @@ auto.  Any other @samp{file:} URL (another host, a relative path, a @samp{..}
 part, a @samp{%} escape, a backslash, a @samp{?} or @samp{#}, a control byte, a
 blank at the end), and one under
 @code{file_path}, @code{path} or @code{notebook_path}, is refused with the
-reason.  The editor judges the places a request spells out; a place the tool
+reason.  A @samp{file:} word later in a text (@samp{see (file:x)}) is a URL of
+its own, and the path of a URL is also judged cut short at a blank, a @samp{!}
+or any other byte that is no part of a name, where a tool that takes a word or a
+jar entry stops reading (@samp{file:///ws/link and more} is judged as
+@samp{/ws/link} too).  The editor judges the places a request spells out; a place the tool
 builds itself, by joining two fields, by decoding a text or by reading a URL of
 another scheme as a file (@samp{vscode://file/@dots{}},
 @samp{sftp://localhost/@dots{}}), cannot be seen before the tool runs.  A text

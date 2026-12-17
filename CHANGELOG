@@ -39,7 +39,11 @@ Bugs fixed in 1.6.x:
   path belongs (file_path, path, notebook_path), is refused with the reason.  A text
   with :// inside a path is no longer taken for a web address, and a refusal says
   what really did not happen (nothing was read for a read, nothing was run for an
-  unknown tool).
+  unknown tool).  A file: word later in a text is a URL of its own, and the path
+  of a file: URL is also judged cut short at a blank, a ! or any other byte that is
+  no part of a name, where a tool that takes a word or a jar entry stops reading.
+* The assistant pane wraps a line that holds a tab or a control byte where it is
+  drawn, so no word of it is pushed past the pane's edge and lost.
 * A hosted write to a file that does not exist yet is asked about even when it is
   empty, a newline in a notebook cell id no longer makes a row of the box, an
   unknown tool that names two files is judged on both, an Edit that would change

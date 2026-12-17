@@ -186,6 +186,8 @@ typedef struct {
  const char *tool;
  wpe_host_edit *edits;
  wpe_host_field *fields;
+ char *cuts[WPE_HOST_ACT_PATHS_MAX];  /* the places cut out of a file: URL's path, each one of act.paths */
+ int ncuts;
  char said[HOST_DENY_WHY_MAX - HOST_DENY_OUTCOME_ROOM];  /* the refusal's reason, without what did not happen */
 } host_act_cx;
 
@@ -439,6 +441,10 @@ static const char *host_act_whole_of(struct json_object *in)
 /* The bytes a tool reads in different ways inside a file: URL's path: an escape, a backslash (a
    slash to some parsers), the start of a query or of a fragment. */
 #define HOST_URL_UNPLAIN_MARKS "%\\?#"
+/* The punctuation that can be part of a file name or a path; every byte from here up is a byte of a
+   UTF-8 character, which is a part of a name too. */
+#define HOST_NAME_PUNCT "._+-~/\\"
+#define HOST_BYTE_NON_ASCII 0x80
 
 /** host_ascii_lower - The lower case of an ASCII letter, any other byte as it is (the locale plays no part). */
 static int host_ascii_lower(int c)
@@ -560,14 +566,49 @@ static int host_text_is_place(const char *s)
 }
 
 /**
+ * host_is_name_byte - Can this byte be part of a file name or a path, so that a `file:` after it is inside a word?
+ * @c: a byte of a string of the request.
+ *
+ * A letter, a digit, a byte of a UTF-8 character, `.`, `_`, `+`, `-`, `~`, `/` or `\`.  Any other byte
+ * (a blank, a bracket, a quote, `=`, `,`, ...) ends a word, so a tool that splits a text into words
+ * or picks the URLs out of it may start a URL right after it.
+ * Return: 1 for a byte of a name.
+ */
+static int host_is_name_byte(unsigned char c)
+{
+ int lower = host_ascii_lower(c);
+ if (c >= HOST_BYTE_NON_ASCII) return 1;
+ if (lower >= 'a' && lower <= 'z') return 1;
+ if (c >= '0' && c <= '9') return 1;
+ return c != 0 && strchr(HOST_NAME_PUNCT, c) != NULL;
+}
+
+/**
+ * host_file_url_opens - Does the `file:` at @p, which ends at @end, open a URL?
+ * @text: the whole string; @start: its first byte after leading blanks and control bytes.
+ *
+ * A URL opens at the start of the text, right after a `:` (`jar:file:...`, whatever the body), before
+ * a `/` (`see file:///etc/x`), or at the start of a word: after a byte that is no part of a name and
+ * before one that is no blank, so `file://ws/a file:etc/x` holds two URLs, while `main_file:12`,
+ * `dir/file:3` and the prose `the file: notes` hold none.
+ * Return: 1 when a URL opens there.
+ */
+static int host_file_url_opens(const char *text, const char *start, const char *p, const char *end)
+{
+ if (p == start || *end == '/') return 1;
+ if (p == text) return 0;
+ if (p[-1] == ':') return 1;
+ if (host_is_name_byte((unsigned char)p[-1])) return 0;
+ return (unsigned char)*end > HOST_BYTE_BLANK_MAX;
+}
+
+/**
  * host_file_url_body - Find the next `file:` URL in a text, and give what follows its colon.
  * @text: the whole string; @from: where to look, the text itself or the bytes after an opening.
  *
  * The one place that decides where a file: URL opens, for the places a tool reads and for the three
- * path keys.  A URL opens at `file:` in any letter case when it is the start of the text (after
- * leading blanks and control bytes, which URL parsers drop), when it follows a `:` (`jar:file:...`,
- * `view-source:file:...`, whatever the body), or when the next byte is `/` (`see file:///etc/x`).  A
- * tab or line break inside `file:` does not hide it (host_file_mark_end).
+ * path keys: at `file:` in any letter case where host_file_url_opens says so.  A tab or line break
+ * inside `file:` does not hide it (host_file_mark_end).
  * Return: the bytes after the colon, which run to the end of the text, or NULL when there is no more.
  */
 static const char *host_file_url_body(const char *text, const char *from)
@@ -577,8 +618,7 @@ static const char *host_file_url_body(const char *text, const char *from)
  while (*start && (unsigned char)*start <= HOST_BYTE_BLANK_MAX) start++;
  for (p = from; *p; p++) {
   const char *end = host_file_mark_end(p);
-  if (!end) continue;
-  if (p == start || (p > text && p[-1] == ':') || *end == '/') return end;
+  if (end && host_file_url_opens(text, start, p, end)) return end;
  }
  return NULL;
 }
@@ -701,6 +741,58 @@ static void host_act_refuse_file_url(host_act_cx *cx, const char *text, enum hos
 }
 
 /**
+ * host_act_add_cut - Keep the first @len bytes of a URL's path as one more place to judge.
+ * @path: the path of a file: URL; @len: where a tool may cut it.
+ *
+ * The copy belongs to the act and is given back by host_act_free.  Past the limit of places, or when
+ * no copy can be made, the request is refused, never passed with a place left out.
+ */
+static void host_act_add_cut(host_act_cx *cx, const char *path, size_t len)
+{
+ char *cut;
+ if (cx->act.npaths >= WPE_HOST_ACT_PATHS_MAX) {
+  host_act_add_place(cx, path);
+  return;
+ }
+ cut = strndup(path, len);
+ if (!cut) {
+  host_act_refuse(cx, "%s names a place the editor could not hold to judge", cx->tool);
+  return;
+ }
+ cx->cuts[cx->ncuts++] = cut;
+ host_act_add_place(cx, cut);
+}
+
+/**
+ * host_act_add_url_cuts - Keep every place a tool that cuts a file: URL's path short may open.
+ * @path: the path of a file: URL, judged whole already.
+ *
+ * What the user gets: a tool that takes a URL as a word, or a jar entry up to its `!`, opens the path
+ * up to the first byte that is no part of a name (`file:///ws/link and more` opens `/ws/link`,
+ * `jar:file:///ws/link!/a` opens `/ws/link`).  Each such cut is judged too, so a link in the
+ * workspace to a folder beyond, or a `..` cut short (`file:///ws/.. x`), is asked about at auto.
+ */
+static void host_act_add_url_cuts(host_act_cx *cx, const char *path)
+{
+ size_t i;
+ for (i = 1; path[i] && cx->act.kind != WPE_HOST_ACT_UNREADABLE; i++) {
+  if (host_is_name_byte((unsigned char)path[i])) continue;
+  if (!host_is_name_byte((unsigned char)path[i - 1])) continue;
+  host_act_add_cut(cx, path, i);
+ }
+}
+
+/**
+ * host_act_add_url_place - Keep the path of one file: URL: whole, as a URL parser opens it, and every cut of it.
+ * @path: the plain absolute path host_file_url_path gave.
+ */
+static void host_act_add_url_place(host_act_cx *cx, const char *path)
+{
+ host_act_add_place(cx, path);
+ host_act_add_url_cuts(cx, path);
+}
+
+/**
  * host_act_add_file_urls - Keep the file every `file:` URL inside a text opens, or refuse the request.
  * @text: a string of the request.
  *
@@ -714,7 +806,7 @@ static void host_act_add_file_urls(host_act_cx *cx, const char *text)
  while (body && cx->act.kind != WPE_HOST_ACT_UNREADABLE) {
   const char *path = NULL;
   enum host_url_verdict verdict = host_file_url_path(body, &path);
-  if (verdict == HOST_URL_PLACE) host_act_add_place(cx, path);
+  if (verdict == HOST_URL_PLACE) host_act_add_url_place(cx, path);
   else if (verdict != HOST_URL_EMPTY) host_act_refuse_file_url(cx, text, verdict);
   body = host_file_url_body(text, body);
  }
@@ -972,6 +1064,9 @@ static void host_act_read(const char *tool, struct json_object *in, host_act_cx 
 /** host_act_free - Give back what reading an act took. */
 static void host_act_free(host_act_cx *cx)
 {
+ int i;
+ for (i = 0; i < cx->ncuts; i++) free(cx->cuts[i]);
+ cx->ncuts = 0;
  free(cx->edits);
  cx->edits = NULL;
  free(cx->fields);

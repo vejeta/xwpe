@@ -327,6 +327,35 @@ def test_url_a_blank_at_the_end_of_a_file_url_is_refused(tmp_path, url):
 
 
 # @scenario SC-ai-agent-51
+@pytest.mark.parametrize("note", ["file://{WS}/a file:etc/x", "see (file:etc/x)"], ids=["second-word", "in-brackets"])
+def test_url_a_file_word_later_in_a_text_is_a_url_of_its_own(tmp_path, note):
+    """A tool that splits a text into words, or picks the URLs out of it, opens `file:etc/x` as a URL
+    of its own, which tools read in different ways.  Mutation: a URL opens mid-text only after a `:`
+    or before a `/`."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", _fill({"note": note}, tmp_path), "auto")
+    _refused(answer, trace, pane + seen["screen"], NOT_PLAIN)
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("note", ["the file: notes.txt", "main_file:12 and dir/file:3"], ids=["prose", "in-a-name"])
+def test_url_file_inside_a_name_or_before_a_blank_opens_no_url(tmp_path, note):
+    """`file:` followed by a blank is a word of prose, and `file:` after a letter, a digit, `_` or a `/`
+    is part of a name, so nothing is refused.  Guard, green on the base.  Mutation: a URL opens at any
+    `file:` mid-text (in-a-name), or before a blank too (prose)."""
+    _passes_unasked(tmp_path, {"note": note})
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("uri", ["jar:file://{WS}/link!/a", "file://{WS}/link and more", "file://{WS}/.. x"],
+                         ids=["jar-entry", "first-word", "dotdot-word"])
+def test_url_a_tool_that_cuts_a_file_url_is_judged_at_the_cut(tmp_path, uri):
+    """A tool may cut a URL at a blank or a `!` (a word, a jar entry) and open what comes before it:
+    here a link in the workspace to a folder beyond, or the folder above the workspace.  Mutation: only
+    the whole URL path is judged."""
+    _judged_in_a_box(tmp_path, _fill({"uri": uri}, tmp_path), "auto", links={"link": tmp_path / "out"})
+
+
+# @scenario SC-ai-agent-51
 def test_url_a_file_url_after_leading_blanks_is_read_from_its_start(tmp_path):
     """URL parsers drop the blanks before the scheme, so `  file:etc/x` is a relative file: URL.  Spaces
     stand for the blanks: a tab would be laid out by the pane, not worded by it.
@@ -386,6 +415,17 @@ def test_url_a_file_url_that_is_not_a_plain_absolute_path_is_refused(tmp_path, u
     """Tools open these in different ways, so none is judged as one file.  Mutation, one per id: the test
     of that id is dropped (no path, relative, `%`, `\\`, a control byte, `?` and `#`, a `..` component)."""
     trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", _fill({"uri": url}, tmp_path), policy)
+    _refused(answer, trace, pane + seen["screen"], NOT_PLAIN)
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("blanks", ["\t" * 12, "\x01" * 24], ids=["tabs", "control-bytes"])
+def test_pane_a_row_with_tabs_or_control_bytes_is_wrapped_as_it_is_drawn(tmp_path, blanks):
+    """The pane draws a tab to the next tab stop and a control byte as two cells (`^A`), so the wrapper
+    counts them the same way: no word of the refusal is pushed past the pane's edge and lost.  The text
+    names no folder, so the row breaks at the same place whatever the test's folder is.  Mutation: the
+    wrapper counts every byte below a space as one column."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", {"uri": "file:~/a" + blanks + "b"}, "auto")
     _refused(answer, trace, pane + seen["screen"], NOT_PLAIN)
 
 

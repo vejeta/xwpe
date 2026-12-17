@@ -781,6 +781,44 @@ static int ai_pane_row_bytes(FENSTER *wf)
  return e_window_text(wf)->mx.x - 1;
 }
 
+/* The tab width the pane is drawn with when no editor settings are loaded yet. */
+#define AI_PANE_TAB_DEFAULT 8
+/* The cells the editor's painter gives a control byte: a `^` and its letter. */
+#define AI_PANE_CONTROL_COLS 2
+
+/** ai_pane_tab_width - The tab width the editor draws the pane's rows with (the Tabstops option). */
+static int ai_pane_tab_width(void)
+{
+ if (!WpeEditor) return AI_PANE_TAB_DEFAULT;
+ return WpeEditor->tabn;
+}
+
+/**
+ * ai_pane_glyph_cols - The bytes of the glyph at @s and the columns the pane draws it in.
+ * @s: the glyph's first byte; @col: the column it starts at on its row; @cols: receives the columns.
+ *
+ * What the user gets: a reason or a request that carries a tab or a control byte is wrapped where it
+ * is drawn, so no word of it is pushed past the pane's edge and lost.  The editor's painter (e_pr_line)
+ * draws a tab up to the next tab stop and a control byte as `^` and a letter; any other glyph takes
+ * the columns e_utf8_glyph_at gives it.
+ * Return: the glyph's bytes.
+ */
+static int ai_pane_glyph_cols(const char *s, int col, int *cols)
+{
+ int codepoint, tabn;
+ unsigned char c = (unsigned char)*s;
+ if (c == '\t') {
+  tabn = ai_pane_tab_width();
+  *cols = tabn - col % tabn;
+  return 1;
+ }
+ if (c < ' ') {
+  *cols = AI_PANE_CONTROL_COLS;
+  return 1;
+ }
+ return e_utf8_glyph_at((const unsigned char *)s, E_UTF8_MAX_BYTES, &codepoint, cols);
+}
+
 /**
  * ai_wrap_cut - Where the next row of `p` ends when wrapped at `width` columns.
  * @p: the text still to be placed.
@@ -804,8 +842,8 @@ static int ai_wrap_cut(const char *p, int width, int max_bytes, int *cut)
 {
  int col = 0, i = 0, lastspace = -1;
  while (p[i]) {                                 /* consume up to `width` columns */
-  int codepoint, cols;
-  int n = e_utf8_glyph_at((const unsigned char *)p + i, E_UTF8_MAX_BYTES, &codepoint, &cols);
+  int cols;
+  int n = ai_pane_glyph_cols(p + i, col, &cols);
   if (col + cols > width || i + n > max_bytes) break;
   if (p[i] == ' ') lastspace = i;
   col += cols;
