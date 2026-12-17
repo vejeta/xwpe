@@ -1,0 +1,60 @@
+# path-fit.allow -- the sites that still cut a text for its width by hand,
+# by the site numbers of the path-fit design.  Checked by
+# tests/check-path-fit.sh.
+#
+#   RULE|file|fragment of the statement|count|site N
+#
+# A hit that no line takes fails the check; a line whose count is above what
+# the scan finds is stale and fails too.  The pass that moves a site deletes
+# its lines, so the file ends empty.  Sites 2, 7, 16, 17 and 19 have no line:
+# none holds a construct the script reads (its header says why for each).
+
+# Site 1: the frame title, cut by bytes with an inline mark.
+
+F1|we_wind.c|strcat(short_name, "...")|1|site 1
+F8|we_wind.c|short_name[width - 17]|1|site 1
+
+# Site 3: the list picker rows.
+F2|we_ai_ui.c|s->labels[row]|1|site 3
+
+# Site 4: the model picker rows.
+F2|we_ai_ui.c|p->names[row]|1|site 4
+
+# Site 5: the model and provider captions on the Options buttons.
+F2|we_ai_ui.c|g_ai_opt_mlabel|1|site 5
+F2|we_ai_ui.c|g_ai_opt_plabel|1|site 5
+
+# Site 6: the reason a model listing failed.
+F4|we_ai_ui.c|MAXSCOL - AI_LISTING_BOX_MARGIN, why|1|site 6
+F4|we_ai_ui.c|MAXSCOL - AI_LISTING_BOX_MARGIN, p->why|1|site 6
+
+# Site 8: every status row, the byte helper for a width.
+F3|we_hfkt.c|wpe_fmt_shown_tail(shown|1|site 8
+
+# Site 9: the syntax file's path in an error box.
+F3|WeSyntax.c|wpe_fmt_shown_tail(shown|1|site 9
+
+# Site 10: the option file's path in the unreadable-line box.
+F3|we_opt.c|wpe_fmt_shown_tail(out, place, path)|1|site 10
+
+# Site 11: a row of the start-command box.
+F3|we_wind.c|wpe_fmt_shown_tail(out, place, text)|1|site 11
+F5|we_wind.c|wpe_fmt_shown(out, place|1|site 11
+
+# Site 12: completion, outline and symbol rows.
+F1|we_debug.c|"%.*s...", maxw - 3, src|1|site 12
+F4|we_debug.c|"%.*s...", maxw - 3, src|1|site 12
+
+# Site 13: a line of the About and system info boxes.
+F4|we_opt.c|"%.*s", room, text|1|site 13
+
+# Site 14: the "keys ignored" status sentence.
+F5|we_opt.c|wpe_fmt_shown(buf, place|1|site 14
+
+# Site 15: the language server's name on the bottom bar.
+F4|we_bars.c|keep, server, mark|1|site 15
+
+# Site 18: the command palette's own glyph code.
+F7|we_cmdpal.c|palette_glyph|3|site 18
+F7|we_cmdpal.c|palette_columns|6|site 18
+F7|we_cmdpal.c|palette_put_control|2|site 18

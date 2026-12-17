@@ -1328,6 +1328,13 @@ TESTS += tests/check-contain-floor.sh
 # tests/callback-paints.allow does not count; the counts may only fall.
 TESTS += tests/check-callback-paints.sh
 
+# A text that does not fit its cells is fitted by we_fit.c and drawn by
+# e_pr_text, never cut by hand.  tests/check-path-fit.sh fails on a byte cut
+# for a width, an inline "..." and a draw of fitted text by the byte drawers;
+# the sites still to move are counted in tests/path-fit.allow, which may only
+# shrink.
+TESTS += tests/check-path-fit.sh
+
 # One owner of how the assistant quotes a word for /bin/sh:
 # wpe_ai_shell_quote.  tests/check-shell-quote.sh fails when a string in
 # we_ai*.c holds a hand-written '%s'.
@@ -2236,6 +2243,8 @@ EXTRA_DIST = \
   tests/question-typeahead.allow \
   tests/check-callback-paints.sh \
   tests/callback-paints.allow \
+  tests/check-path-fit.sh \
+  tests/path-fit.allow \
   tests/check-shell-quote.sh \
   tests/check-terminal-shell.sh \
   tests/check-ci-versions.sh \
