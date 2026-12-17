@@ -714,9 +714,8 @@ def test_the_named_process_is_found_by_its_name_and_outlives_ignored_signals():
 LOOPBACK_PROBE = r'''
 exec %s -I -c '
 import os, socket, stat
-with open("/proc/self/net/dev") as fh:
-    for line in list(fh)[2:]:
-        print("link", line.split(":")[0].strip())
+for _index, name in socket.if_nameindex():
+    print("link", name)
 for top in ("/run", "/var/run"):
     for folder, _dirs, files in os.walk(top):
         for name in files:
