@@ -32,6 +32,10 @@ PROG = (
 )
 
 ALT_Q = "\033q"     # the LSP prefix (Alt-Q)
+# A screen wide enough for the bar to show the server's whole name.  At 80
+# columns the Borland bar has room for "pylsp" but cuts "pyright" to "pyrig~"
+# (we_bars.c e_bar_name_entry); tests/test_bindings.c pins that cut.
+BAR_NAME_COLS = 100
 
 pytestmark = needs("pyright-langserver|pylsp")
 
@@ -48,7 +52,8 @@ def test_python_lsp_bridge(tmp_path):
     """Opening a .py is recognised (the bar names the active server), and Alt-Q E
     starts it and surfaces diagnostics -- the editor bridge wired end to end."""
     label = _server_label()       # the editor prefers pyright; pylsp is fallback
-    with WpeSession(str(tmp_path), PROG, filename="demo.py", wait=2.0) as w:
+    with WpeSession(str(tmp_path), PROG, filename="demo.py", wait=2.0,
+                    cols=BAR_NAME_COLS) as w:
         time.sleep(1.0)
         w._drain(1.0)
         # extension -> language -> server: the bar advertises whichever Python

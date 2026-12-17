@@ -1,7 +1,7 @@
 """What network a program the editor hosts gets: the internet, and not this machine or the local network.
 
 A hosted program is an engine the editor starts inside the sandbox: the Claude
-CLI backend (Alt-A) or the user's own command (Alt-G).  These rows run the
+CLI backend (Alt-A a) or the user's own command (Alt-A g).  These rows run the
 editor inside the stub network (tests/stub_net.py) with a stand-in engine that
 makes the connections the row names and writes down what happened, and read
 what the peers took.  Nothing leaves the machine; the "internet" is a router

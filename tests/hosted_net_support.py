@@ -1,7 +1,7 @@
 """What the rows about a hosted program's network share.
 
 A hosted program is the user's own command or an engine the editor starts
-inside the sandbox (the Alt-G host command, the Claude CLI backend).  What
+inside the sandbox (the Alt-A g host command, the Claude CLI backend).  What
 network it gets is decided by the editor; these helpers run the editor, or the
 sandbox command line, inside the stub network (tests/stub_net.py) and read back
 what the program saw and what the peers took.
@@ -155,7 +155,7 @@ def chat_env(tmp_path, case="net", **extra):
 
 
 def hosted_env(tmp_path, case="net", **extra):
-    """The environment of an editor whose Alt-G engine is the user's own command (the stand-in)."""
+    """The environment of an editor whose Alt-A g engine is the user's own command (the stand-in)."""
     env = chat_env(tmp_path, case, **extra)
     stub = tmp_path / "host_engine.py"
     stub.write_text(HOSTED_STUB)
@@ -169,7 +169,7 @@ def hosted_env(tmp_path, case="net", **extra):
 def run_session(tmp_path, env, prefix_key, needles=()):
     """One task for the stand-in engine through the pane; what it wrote and the pane's text.
 
-    @prefix_key: "a" for the chat (the Claude CLI backend), "g" for the Alt-G agent;
+    @prefix_key: "a" for the chat (the Claude CLI backend), "g" for the Alt-A g agent;
     @needles: every phrase the row will assert on the pane (it pages back to find them)."""
     out = tmp_path / "stub.out"
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:

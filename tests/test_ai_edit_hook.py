@@ -9,7 +9,7 @@ import os
 import subprocess
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_box_keys
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_box_keys, home_beside
 from gui_owner import REVIEW_SETTLED
 
 
@@ -18,7 +18,7 @@ pytestmark = requires("enable-ai")
 
 # @scenario SC-ai-options-43
 def test_edit_hook_runs_after_write(tmp_path):
-    home = str(tmp_path / "home")
+    home = home_beside(tmp_path)
     cfg = os.path.join(home, ".config", "xwpe")
     os.makedirs(cfg)
     # the hook appends a marker to whatever path it is given

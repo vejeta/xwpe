@@ -281,6 +281,25 @@ def session_env_extra(env_extra):
     return extra
 
 
+# The end of the name of a HOME made beside a row's workspace: the
+# workspace's own name and this, so each row's is its own and it goes with
+# the row's folders.
+HOME_BESIDE_SUFFIX = "-home"
+
+
+def home_beside(workdir):
+    """A new, empty folder beside @workdir (in the same parent, never inside
+    it), for a row that gives its editor a HOME of its own and runs the
+    assistant's commands.  The sandbox refuses a workspace that holds the
+    user's home, so every contained start of an editor whose HOME lies inside
+    its workspace is refused (the hook, a tool, a git question all end "could
+    not run command")."""
+    workdir = os.path.abspath(str(workdir))
+    home = workdir + HOME_BESIDE_SUFFIX
+    os.mkdir(home, 0o700)
+    return home
+
+
 class _RepStream(pyte.Stream):
     """A pyte Stream that also handles REP (CSI Pn b), SU (CSI Pn S) and
     SD (CSI Pn T).

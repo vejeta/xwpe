@@ -417,10 +417,9 @@ PRIVILEGED_IP = "/usr/sbin/ip"
 TRUE_PROGRAM = "/usr/bin/true"
 SYSTEM_BINDS = ("/usr", "/etc", "/bin", "/lib", "/lib64", "/sbin")
 FACT_TIMEOUT_S = 20
-# The programs the facts start by their name on PATH.  A row that runs a CI
-# script asking the facts (tests/ci-shard.sh) under the tool farm declares
-# them, so the facts are the machine's and the farm does not refuse them.
-FACT_TOOLS = ("unshare", "sleep", "git")
+# The programs the facts start by their name on PATH, besides the stub host's
+# (STUB_PROGRAMS); FACT_TOOLS, below them, is the whole list.
+FACT_NAMED_TOOLS = ("unshare", "sleep", "git")
 YES = "yes"
 NO = "no"
 GIT_VERSION_LINE = re.compile(r"git version \S+")
@@ -614,6 +613,12 @@ exec %(unshare)s -Urnmpf --kill-child --mount-proc %(setup)s %(real)s "$@"
 STUB_NAME = "stub.test"          # the one name the stand-in server answers
 STUB_ANSWER = "203.0.113.7"      # ... and what it answers
 STUB_PROGRAMS = ("unshare", "ip", "mount", "python3")
+# Every program a fact starts by its name on PATH: its own and the stub
+# host's.  A row that runs a CI script asking the facts (tests/ci-shard.sh)
+# under the tool farm declares them, so the facts are the machine's and the
+# farm does not refuse them.  Built from both lists, so a program added to
+# the stub host is declared with it.
+FACT_TOOLS = tuple(dict.fromkeys(FACT_NAMED_TOOLS + STUB_PROGRAMS))
 StubHost = collections.namedtuple("StubHost", "editor name answer address")
 
 

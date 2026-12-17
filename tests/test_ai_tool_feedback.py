@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, home_beside
 
 
 pytestmark = requires("enable-ai")
@@ -58,7 +58,7 @@ def test_empty_grep_feeds_back_a_note(tmp_path):
     captured = []
     srv, port = _server(captured)
     try:
-        home = str(tmp_path / "home")
+        home = home_beside(tmp_path)
         cfg = os.path.join(home, ".config", "xwpe")
         os.makedirs(cfg)
         with open(os.path.join(cfg, "xwperc"), "w") as fh:

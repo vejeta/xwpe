@@ -220,10 +220,12 @@ def test_edit_prompt_selection_title(tmp_path):
 # we_ai_ui.c: ai_refuse_non_file_window() shows AI_NO_FILE_LINE, the one pane
 # line Edit, Complete and Multi-file share for a window that is not a file.
 #
-# The File-Manager window (dtmd = DTMD_FILEMANAGER = 'F', edit.h, not a text
-# window) is the non-file window driven here; the AI pane case, where the
-# window IS a text buffer but not a file, is pinned by
-# test_ai_edit_blocked_contracts.py.
+# The Help viewer (dtmd = DTMD_HELP = 'h', edit.h: a read-only viewer, not a
+# file) is the non-file window driven here.  The windows that are not text at
+# all (the File Manager, the project window) keep Alt-A for a key of their
+# own (Attributes, Add Item), so the assistant's prefix never reaches them
+# from the keyboard.  The AI pane case, where the window IS a text buffer but
+# not a file, is pinned by test_ai_edit_blocked_contracts.py.
 # ===========================================================================
 def test_complete_spinner_in_text_window(tmp_path):
     env = _env(tmp_path, XWPE_AI_MOCK_DELAY_MS=str(SPIN_DELAY_MS))
@@ -234,11 +236,11 @@ def test_complete_spinner_in_text_window(tmp_path):
 
 
 def test_complete_refuses_a_real_non_text_window(tmp_path):
-    F3 = "\033OR"      # File -> File-Manager
+    F1 = "\033OP"      # the Help viewer
     with WpeSession(str(tmp_path), ORIG, env_extra=_env(tmp_path), filename="t.c") as s:
-        s.key(F3, delay=0.8)
+        s.key(F1, delay=0.8)
         disp = "\n".join(s.display())
-        assert "File-Manager" in disp, "the File Manager did not open:\n" + disp
+        assert "q Help q" in disp, "the Help viewer did not open:\n" + disp
         s.key(ALT.AI); s.key("c", delay=0.8)
         s._drain(0.5)
         disp = "\n".join(s.display())
@@ -246,6 +248,8 @@ def test_complete_refuses_a_real_non_text_window(tmp_path):
             "the non-file-window guard message is missing:\n" + disp
     txt = _trace(tmp_path)
     assert "stream start" not in txt, "a completion stream opened on a non-text window:\n" + txt
+    assert "edit refused: not a file window" in txt, \
+        "the guard did not refuse the Help viewer:\n" + txt
 
 
 # ===========================================================================

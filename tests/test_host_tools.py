@@ -9,6 +9,7 @@ gets, not the helper alone.
 """
 import os
 import re
+import shlex
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -278,6 +279,42 @@ def only_on_path(monkeypatch, folder):
 # @scenario SC-platform-host-tools-05
 def test_the_facts_table_names_every_fact_in_order(owner):
     assert list(owner.FACTS) == FACT_NAMES
+
+
+# Stand-ins for the stub host's programs: each writes its name to the log
+# named by STARTED_LOG and does what the stub host needs of it to go on
+# (unshare runs the program after its options; python3, the resolver, opens
+# the ready fifo, its last argument).
+STARTED_LOG = "started.log"
+STUB_STAND_INS = {
+    "unshare": ('#!/bin/sh\necho unshare >> %(log)s\n'
+                'while [ $# -gt 0 ]; do case "$1" in -*) shift;; *) break;; esac; done\n'
+                'exec "$@"\n'),
+    "ip": "#!/bin/sh\necho ip >> %(log)s\nexit 0\n",
+    "mount": "#!/bin/sh\necho mount >> %(log)s\nexit 0\n",
+    "python3": ('#!/bin/sh\necho python3 >> %(log)s\n'
+                'for last; do :; done\necho ready > "$last"\nexit 0\n'),
+}
+
+
+# @scenario SC-platform-host-tools-05
+def test_every_program_the_facts_start_by_name_is_declared_to_the_tool_farm(owner, monkeypatch, tmp_path):
+    """A CI shard asks the host facts under the tool farm and declares
+    FACT_TOOLS to it.  A program a fact starts by its name that is not in
+    that list reaches the farm's deny stand-in, and the row that ran the
+    shard fails for it.  The stub-host fact is asked here with stand-ins
+    that record their names, and every name it started is declared."""
+    log = tmp_path / STARTED_LOG
+    folder = tmp_path / "bin"
+    for name, text in STUB_STAND_INS.items():
+        plant_program(folder, name, text % {"log": shlex.quote(str(log))})
+    only_on_path(monkeypatch, folder)
+    assert owner.fact("stub-host") == owner.YES
+    started = set(log.read_text().split())
+    assert "ip" in started, "the stub host started no ip: %s" % sorted(started)
+    undeclared = sorted(started - set(owner.FACT_TOOLS))
+    assert not undeclared, "the facts start %s, which FACT_TOOLS %s does not declare" % (
+        undeclared, owner.FACT_TOOLS)
 
 
 # @scenario SC-platform-host-tools-05

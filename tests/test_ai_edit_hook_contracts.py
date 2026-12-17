@@ -23,7 +23,7 @@ from build_config import requires
 import gui_owner
 from deep_folder import folder_of_length, held
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
-    wait_box_keys, wait_screen, wait_trace
+    wait_box_keys, wait_screen, wait_trace, home_beside
 
 CTRL_U = "\x15"
 ESC = "\033"
@@ -53,8 +53,9 @@ def _hook_script(tmp_path, body):
 
 
 def _home_with_hook(tmp_path, hook_cmd):
-    """A HOME whose xwperc sets AIEditHook to `hook_cmd`."""
-    home = str(tmp_path / "home")
+    """A HOME beside the workspace @tmp_path whose xwperc sets AIEditHook to
+    `hook_cmd`."""
+    home = home_beside(tmp_path)
     cfg = os.path.join(home, ".config", "xwpe")
     os.makedirs(cfg)
     with open(os.path.join(cfg, "xwperc"), "w") as fh:

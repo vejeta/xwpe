@@ -7,12 +7,13 @@ really changed, and the lines it leaves alone keep their carriage return on
 disk.  Every row reads the file with open(path, "rb").
 """
 import os
+import pathlib
 import subprocess
 
 import pytest
 from build_config import requires
 
-from wpe_driver import ALT, WPE_BIN, WpeSession, wait_screen, wait_trace
+from wpe_driver import ALT, WPE_BIN, WpeSession, wait_screen, wait_trace, home_beside
 
 
 pytestmark = requires("enable-ai")
@@ -181,7 +182,7 @@ def test_a_tool_that_changes_only_line_endings_shows_every_line_it_changes(tmp_p
 def test_the_hook_reads_the_copy_of_a_crlf_file_with_crlf_breaks(tmp_path):
     """A post-edit hook is a formatter that reads the copy as the file: for
     a CRLF file it gets CR LF line breaks, as it would from the file itself."""
-    home = tmp_path / "home"
+    home = pathlib.Path(home_beside(tmp_path))
     cfg = home / ".config" / "xwpe"
     cfg.mkdir(parents=True)
     seen = tmp_path / "seen.bin"

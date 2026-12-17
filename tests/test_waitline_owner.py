@@ -28,7 +28,7 @@ from test_ai_plan_checklist import _start_agent
 
 CTRL_G = "\x07"
 CTRL_W = "\x17"
-ALT_A = "\033a"
+ALT_K = "\033k"         # Run > Execute Make
 ESC = "\033"
 GO_SRC = "package main\n\nfunc main() {\n    x := 3\n    _ = x\n}\n"
 DLV_LINE = "starting dlv"
@@ -116,7 +116,7 @@ def _start_pair(w):
     screen together."""
     w.key(CTRL_G, "r", delay=1.5)
     assert wait_screen(w, DLV_LINE, tmo=15), "the adapter's line is not shown"
-    w.key(ALT_A, delay=0.8)
+    w.key(ALT_K, delay=0.8)
     assert wait_screen(w, "BUILD_START", tmo=10), "the build did not start"
     assert wait_until(w, lambda: _both_lines(w) is not None, tmo=10,
                       what="both waiting lines on the screen"), \
@@ -306,7 +306,7 @@ def test_a_build_that_ends_under_a_box_loses_its_line_when_the_box_closes(tmp_pa
     env, release, _ = _pair_env(tmp_path)
     with WpeSession(str(tmp_path), GO_SRC, filename="main.go", wait=1.5,
                     env_extra=env) as w:
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_screen(w, "BUILD_START", tmo=10), "the build did not start"
         assert wait_screen(w, BUILD_LINE, tmo=10), "the build's line is not shown"
         w.key(ALT.FILE, "o", delay=0.8)
@@ -433,7 +433,7 @@ def test_the_error_list_counts_output_rows_when_the_debugger_line_ends_mid_build
                     env_extra=env, rows=40) as w:
         w.key(CTRL_G, "r", delay=1.5)
         assert wait_screen(w, DLV_LINE, tmo=15), "the adapter's line is not shown"
-        w.key(ALT_A, delay=0.8)
+        w.key(ALT_K, delay=0.8)
         assert wait_until(w, lambda: (tmp_path / "build.started").exists(),
                           tmo=15, what="the build to start"), "the build did not start"
         assert wait_until(w, lambda: _both_lines(w) is not None, tmo=10,
