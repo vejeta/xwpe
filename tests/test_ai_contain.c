@@ -2827,6 +2827,37 @@ static void test_a_lane_variable_replaces_every_copy_the_editor_held(void)
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 }
 
+/* @scenario SC-ai-contain-lane-one-reading */
+static void test_a_lane_is_checked_and_started_on_one_reading_of_the_system(void)
+{
+	char ws[PATH_MAX], why[512], *argv[4];
+	WpeContainLane lane;
+	WpeChildSpec spec;
+	unsigned before;
+	Run r;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&lane, 0, sizeof lane);
+	snprintf(lane.workspace, sizeof lane.workspace, "%s", ws);
+	lane.shape = WPE_CONTAIN_SHAPE_TOOL;
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "", ws);
+	argv[0] = "/bin/true";
+	argv[1] = NULL;
+	before = wpe_contain_test_system_reads();
+	chk("the lane is checked", wpe_contain_lane_check(&lane, why, sizeof why), WPE_CONTAIN_LANE_OK);
+	rc = wpe_contain_lane_start(&lane, &spec, &r.c, on_ended, &r);
+	chk("and started", rc, 0);
+	if (rc == 0)
+		wait_for_end(&r, "the lane's command");
+	chk("on one reading of what the system gives", (int)(wpe_contain_test_system_reads() - before), 1);
+	wpe_contain_lane_free(&lane);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
 /* @scenario SC-ai-hosted-net-unit-table */
 static void test_the_route_table_holds_the_addresses_networks_and_routes_of_the_machine(void)
 {
@@ -4250,6 +4281,98 @@ static void test_a_link_is_laid_once_however_often_it_is_asked(void)
 	chk_true("nothing was added by the refusals", v.links.n == 1 && v.link_targets.n == 1);
 	wpe_contain_view_free(&v);
 	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-view-refusal */
+static void test_a_view_the_check_refuses_is_a_refusal_with_words_and_memory_is_the_only_failure(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], home[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_path(home, sizeof home, root, "home");
+	hv_view(&v, root);
+	v.host_files = 0;
+	wpe_contain_list_add(&v.ro, home);                    /* the home is a bound place and nothing masks its credential places */
+	chk("the verify of a view the check refuses is not a failure", wpe_contain_test_view_verified(&v, &wpe_contain_tool), 0);
+	chk_true("the view carries the refusal", v.refused_why != NULL);
+	chk_true("under the key of the sandbox view", v.refused_key && strcmp(v.refused_key, "the sandbox view") == 0);
+	chk_true("in words that name the credentials", v.refused_why && strstr(v.refused_why, "credentials") != NULL);
+	wpe_contain_view_free(&v);
+	hv_view(&v, root);
+	v.host_files = 0;
+	wpe_contain_list_add(&v.ro, home);
+	wpe_contain_test_masks_make(&v, &wpe_contain_tool);
+	chk("the same view with its masks laid verifies", wpe_contain_test_view_verified(&v, &wpe_contain_tool), 0);
+	chk_true("and carries no refusal", v.refused_why == NULL);
+	wpe_contain_view_free(&v);
+	hv_view(&v, root);
+	wpe_contain_list_add(&v.ro, home);
+	chk_true("the hosted command's view with the home shown and no masks is refused too",
+	         wpe_contain_test_view_verify(&v) == 1);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-view-refusal */
+static void test_a_place_listed_inside_a_credential_place_beside_a_wider_one_is_refused(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], home[PATH_MAX], inner[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_path(home, sizeof home, root, "home");
+	hv_path(inner, sizeof inner, root, "home/.ssh/work");
+	hv_dirs(root, "home/.ssh/work");
+	hv_view(&v, root);
+	v.host_files = 0;
+	wpe_contain_list_add(&v.ro, home);
+	wpe_contain_list_add(&v.rw, inner);                   /* the mask of ~/.ssh is not laid over a bound place */
+	wpe_contain_test_masks_make(&v, &wpe_contain_tool);
+	chk("the verify is not a failure", wpe_contain_test_view_verified(&v, &wpe_contain_tool), 0);
+	chk_true("a folder inside ~/.ssh beside the home shown is refused",
+	         v.refused_why && strstr(v.refused_why, "credentials") != NULL);
+	wpe_contain_view_free(&v);
+	hv_view(&v, root);
+	v.host_files = 0;
+	wpe_contain_list_add(&v.rw, inner);
+	wpe_contain_test_masks_make(&v, &wpe_contain_tool);
+	wpe_contain_test_view_verified(&v, &wpe_contain_tool);
+	chk_true("the same folder alone shows nothing else of ~/.ssh and is not refused", v.refused_why == NULL);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-wide-root-chat */
+static void test_a_start_refused_before_its_plan_carries_no_older_refusal_words(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], words[512], out[OUT_MAX];
+	Run first, second;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&first, 0, sizeof first);
+	spec_sh(&spec, argv, "sleep 2", ws);
+	rc = wpe_contain_start(&wpe_contain_tool_git, &spec, &first.c, on_ended, &first);
+	chk("the first git work starts", rc, 0);
+	memset(&second, 0, sizeof second);
+	spec_sh(&spec, argv, "true", "/");
+	rc = wpe_contain_start(&wpe_contain_cli_text, &spec, &second.c, on_ended, &second);
+	chk("an engine whose workspace is / is refused", rc, -1);
+	chk_true("with words of its plan", wpe_contain_start_refusal(words, sizeof words) == 1);
+	spec_sh(&spec, argv, "true", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
+	chk("a command refused as busy", rc, -1);
+	chk_true("carries no words of the start before it", wpe_contain_start_refusal(words, sizeof words) == 0);
+	wait_for_end(&first, "the first test child's end");
+	read_all(&first, out, sizeof out);
 }
 
 /** hv_view_refused_as_unsafe - Is the host view @v refused by the owner's own check, as "the sandbox view"? */
@@ -7619,6 +7742,7 @@ int main(int argc, char **argv)
 	test_every_name_the_owner_writes_is_one_a_lane_may_not_give();
 	test_every_profile_gives_each_name_once_whatever_the_editor_held();
 	test_a_lane_variable_replaces_every_copy_the_editor_held();
+	test_a_lane_is_checked_and_started_on_one_reading_of_the_system();
 	test_the_passthrough_keeps_the_names_git_facts_and_a_host_command_depend_on();
 	test_the_hooks_profiles_have_no_network_whatever_the_web_switch_says();
 	test_the_test_seam_keeps_a_prefix_but_never_one_that_would_pass_a_key();
@@ -7701,6 +7825,7 @@ int main(int argc, char **argv)
 	test_git_is_told_no_hook_and_where_its_repository_is();
 	test_a_command_in_a_sandbox_ends_as_it_did_without_one();
 	test_one_writable_view_runs_at_a_time();
+	test_a_start_refused_before_its_plan_carries_no_older_refusal_words();
 	test_a_start_is_announced_before_the_child_exists();
 	test_the_watchs_own_git_run_starts_inside_the_look_and_the_look_runs_once();
 	test_the_commit_form_is_never_covered_by_the_watchs_token();
@@ -7760,6 +7885,8 @@ int main(int argc, char **argv)
 	test_a_word_of_the_command_line_in_the_home_is_not_shown_unless_listed();
 	test_the_vector_of_every_kind_of_name_has_the_one_owner_shape();
 	test_a_path_folder_of_thousands_of_links_is_judged_once_for_each_folder_it_leads_into();
+	test_a_view_the_check_refuses_is_a_refusal_with_words_and_memory_is_the_only_failure();
+	test_a_place_listed_inside_a_credential_place_beside_a_wider_one_is_refused();
 	test_the_note_for_a_hosted_program_names_what_to_install_on_linux_only();
 	test_the_note_is_said_once_per_session_and_not_for_a_program_that_is_held_or_let_go();
 	test_off_in_the_environment_holds_a_hosted_program_and_off_in_the_file_lets_it_go();

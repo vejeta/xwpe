@@ -1277,7 +1277,15 @@ project that leads out counts as outside) and judges where a path really lands:
   command), 126 and 127 (the program could not be run, or was not found).
   `--discard`, `--swap`, `--net endpoint` and `--forward` are read but this
   build cannot hold them, so a line that asks for one is refused with 69 and
-  nothing runs. `tests/contain_probe.py proof ...` is the check a lane runs
+  nothing runs. A folder the sandbox never shows (`/`, your home's parent) is
+  refused with the option, the folder and the reason, for example
+  `--ro lists /, which is the whole file system.` `--ro` on your home shows it
+  read-only with its credential places hidden. Where bubblewrap is missing and
+  only the helper holds the command, `--rw`, `--ro` and `--net off` are held by
+  the helper (`fs=landlock` in the report); `--mask` needs a mount and is
+  refused there, and so is a `--ro` or `--rw` folder that holds a credential
+  place (your home, for example), because only a mount can hide that place
+  inside it. `tests/contain_probe.py proof ...` is the check a lane runs
   inside it: one line per check and `proof: N checks, M failed`.
 - **A second wall inside the sandbox.** Before it starts the command the
   helper restricts itself, and so the command and everything it starts, and

@@ -299,13 +299,54 @@ check_derived_gate() {
     esac
   done
 }
-# Rule 15: the view is checked once it is made.
+# Rule 15: the view is checked once it is made (by its verify, which turns a failed check into a
+# refusal with words; rule 60 keeps the check itself out of the makers).
 check_view_checked() {
   body=$(awk '/^static int contain_view_make\(/ { on = 1 } on { print } on && /^}/ { exit }' we_contain.c)
   case $body in
-    *contain_view_check*) ;;
-    *) echo "we_contain.c: contain_view_make does not call contain_view_check" ;;
+    *contain_view_verify*) ;;
+    *) echo "we_contain.c: contain_view_make does not call contain_view_verify" ;;
   esac
+}
+# Rule 58 (line based: it reads the order of the calls as they stand in the text, so a call spelled
+# through a pointer or a macro is not seen).  In each view maker no call that adds a place stands after
+# contain_view_cover, and contain_toolchains_make (the places the editor derives) stands after
+# contain_user_reads_make and contain_lane_places (the places the user chose), so a derived place never
+# decides what a chosen one is and no folder shown later shows again what the cover hid.
+scan_view_order() {
+  awk -F: '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
+    line ~ /^(static|int|void)[^;]*\(/ && line !~ /;[[:space:]]*$/ {
+      fn = line; cov = 0; tc = 0; next }
+    fn !~ /contain_view_(make|host_command|host_files)\(/ { next }
+    {
+      s = line
+      while (match(s, /contain_(roots_make|grants_make|host_grants_make|user_reads_make|toolchains_make|view_show_[a-z_]*|profile_places|git_protect_make|lane_places|view_cover)[[:space:]]*[(]/)) {
+        name = substr(s, RSTART, RLENGTH); sub(/[[:space:]]*[(]/, "", name)
+        if (name == "contain_view_cover") cov = 1
+        else if (cov) print $0 "  <- " name " after contain_view_cover"
+        if (name == "contain_toolchains_make") tc = 1
+        if (tc && (name == "contain_lane_places" || name == "contain_user_reads_make"))
+          print $0 "  <- " name " after contain_toolchains_make"
+        s = substr(s, RSTART + RLENGTH)
+      }
+    }'
+}
+# Rule 59: the masks are made by one step.  contain_masks_make is called by contain_view_cover only
+# (the unit tests' seam apart), and the lists of masks are appended to by contain_mask_add,
+# contain_cover_add and wpe_contain_view_host_runtime only.
+scan_masks_make_callers() {
+  scan_outside 'contain_masks_make[[:space:]]*[(]' 'contain_(view_cover|masks_make)[(]|wpe_contain_test_masks_make[(]' |
+    grep -vE ':[0-9]+:static .*;[[:space:]]*$'
+}
+scan_mask_writers() {
+  scan_outside '(contain_list_push|wpe_contain_list_add)[[:space:]]*[(][[:space:]]*&[A-Za-z_][A-Za-z0-9_]*(->|[.])mask_(dirs|files)[[:space:]]*,|(->|[.])mask_(dirs|files)[.](n|v|cap)[[:space:]]*([+][+]|--|[+]=|=[^=])' \
+    'contain_(mask_add|cover_add)[(]|wpe_contain_view_host_runtime[(]'
+}
+# Rule 60: the owner's checks of a view are read by their verify only, so a failed check is a refusal
+# with words and never the "-1" a view maker returns for memory.
+scan_check_readers() {
+  scan_outside 'contain_view_(host_)?check[[:space:]]*[(]' 'contain_view_(host_)?(check|verify)[(]' |
+    grep -vE ':[0-9]+:static .*;[[:space:]]*$'
 }
 # Rule 16: the one way to start takes the writable view's lease and records
 # what the watch compares after the command.
@@ -775,6 +816,36 @@ EOF
   return $nbad
 }
 
+# selftest_view_rules: the canaries of rules 58 to 60, the order of a view maker, its masks and its check.
+selftest_view_rules() {
+  td=$1; nbad=0
+  MK='static int contain_view_make(WpeContainView *v)\n{\n%s\n}'
+  OT='static int other(WpeContainView *v)\n{\n%s\n}'
+  while IFS='|' read -r want scan fmt text; do
+    selftest_one_scan "$td" blank "$scan" "$(printf "$fmt" "$text")" "$want" "$scan" || nbad=1
+  done <<EOF
+named|scan_view_order|$MK| if (contain_view_cover(v, p) || contain_lane_places(v)) return -1;
+named|scan_view_order|$MK| if (contain_view_cover(v, p) || contain_git_protect_make(v, p)) return -1;
+named|scan_view_order|$MK| if (contain_toolchains_make(v, x) || contain_user_reads_make(v)) return -1;
+named|scan_view_order|$MK| if (contain_toolchains_make(v, x) || contain_lane_places(v)) return -1;
+clean|scan_view_order|$MK| if (contain_user_reads_make(v) || contain_lane_places(v) || contain_toolchains_make(v, x) || contain_view_cover(v, p)) return -1;
+clean|scan_view_order|$OT| if (contain_view_cover(v, p) || contain_lane_places(v)) return -1;
+named|scan_masks_make_callers|$OT| return contain_masks_make(v, p);
+clean|scan_masks_make_callers|$OT| return wpe_contain_view_check(v);
+named|scan_mask_writers|$OT| return wpe_contain_list_add(&v->mask_dirs, x);
+named|scan_mask_writers|$OT| return wpe_contain_list_add(&view->mask_files, x);
+clean|scan_mask_writers|$OT| wpe_contain_list_free(&v->mask_dirs);
+named|scan_check_readers|$MK| return contain_view_check(v, p, &m);
+named|scan_check_readers|$MK| return contain_view_host_check(v, 1);
+EOF
+  printf 'static int contain_mask_add(WpeContainView *v)\n{\n return wpe_contain_list_add(&v->mask_dirs, x);\n}\nstatic int contain_view_cover(WpeContainView *v)\n{\n return contain_masks_make(v, p);\n}\nstatic int contain_view_verify(WpeContainView *v)\n{\n why = contain_view_check(v, p, &m);\n}\nstatic const char *contain_view_check(WpeContainView *v)\n{\n return 0;\n}\n' > "$td/c.c"
+  if [ -n "$(blank "$td/c.c" | scan_mask_writers)$(blank "$td/c.c" | scan_masks_make_callers)$(blank "$td/c.c" | scan_check_readers)" ]; then
+    echo "check-contain-sites: a view rule names the mask step, the cover or the verify" >&2
+    nbad=1
+  fi
+  return $nbad
+}
+
 # selftest_dot_structure: exercise definition-scoped exemptions and the walker list.
 selftest_dot_structure() {
   t=$1
@@ -1121,6 +1192,7 @@ EOF
     bad=1
   fi
   selftest_name_rules "$T" || bad=1
+  selftest_view_rules "$T" || bad=1
   mkdir "$T/g"
   printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return 0;\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n return 0;\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return 0;\n}\n' > "$T/g/we_contain.c"
   if [ -z "$(cd "$T/g" && check_derived_gate)" ] || [ -z "$(cd "$T/g" && check_view_checked)" ]; then
@@ -1158,7 +1230,7 @@ EOF
     echo "check-contain-sites: the look-bracket scan names a bracketed look" >&2
     bad=1
   fi
-  printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n return contain_link_gate(v);\n}\nstatic int contain_link_gate(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return contain_view_check(v);\n}\n' > "$T/g/we_contain.c"
+  printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n return contain_link_gate(v);\n}\nstatic int contain_link_gate(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return contain_view_verify(v);\n}\n' > "$T/g/we_contain.c"
   if [ -n "$(cd "$T/g" && check_derived_gate)" ] || [ -n "$(cd "$T/g" && check_view_checked)" ]; then
     echo "check-contain-sites: the gate or view-check scan names a function that calls it" >&2
     bad=1
@@ -1543,6 +1615,12 @@ report 56 "a list of names written outside its one writer (contain_name_lay_link
 report 57 "a door of the host view's names that does not ask the owner, or reads a place itself:" "$(check_name_doors)"
 report 14 "a derived place shown without the gate:" "$(check_derived_gate)"
 report 15 "the view is not checked after it is made:" "$(check_view_checked)"
+report 58 "a view maker lays a place after the cover step, or derives a place before the places the user chose:" \
+  "$(blank we_contain.c | scan_view_order)"
+report 59 "the masks made outside contain_view_cover, or a list of masks written outside its writers:" \
+  "$({ blank we_contain.c | scan_masks_make_callers; blank we_contain.c | scan_mask_writers; })"
+report 60 "the check of a view read outside its verify (a view maker returns memory failure only):" \
+  "$(blank we_contain.c | scan_check_readers)"
 report 16 "the one way to start skips the lease or the watch:" "$(check_start_leases)"
 # shellcheck disable=SC2086
 report 17 "a depth bound on a walk for git entries (count the folders, say when the count stops it):" \

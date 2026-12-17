@@ -47,13 +47,18 @@ extern char **environ;
 
 static const char *contain_workspace_of(const WpeChildSpec *spec, char *buf, size_t n);
 static int contain_components(const char *path);
-static int contain_view_check(const WpeContainView *v, const WpeContainProfile *p);
+static const char *contain_view_check(WpeContainView *v, const WpeContainProfile *p, int *memory);
+static int contain_view_cover(WpeContainView *v, const WpeContainProfile *p);
+static int contain_view_verify(WpeContainView *v, const WpeContainProfile *p);
+static int contain_lane_masks(WpeContainView *v);
 static int contain_name_lay_link(WpeContainView *v, const char *spot, const char *target);
 static void contain_host_refuse(WpeContainView *v, const char *real, const char *why, const char *key);
 static int contain_view_hides(const WpeContainView *v, const char *spot);
 static int contain_check_once(const WpeContainView *v);
 static int contain_check_place_names(const WpeContainView *v);
 static void contain_roots_gate(WpeContainView *v);
+static void contain_home_real(char *out, size_t n);
+static int contain_check_hidden(WpeContainView *v, const WpeContainProfile *p);
 static const char *contain_place_why_not(const WpeContainView *v, const char *place, int shown);
 static int contain_lane_places(WpeContainView *v);
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
@@ -2793,6 +2798,8 @@ static int contain_id_current(const ContainFileId *id)
 static WpeContainSystem contain_sys;
 static ContainFileId contain_sys_ids[3];     /* bwrap, pasta, the helper */
 static int contain_sys_valid;
+static const WpeContainLane *contain_lane;   /* the lane whose command is being made (its places, its masks, its reading), or NULL */
+static unsigned contain_system_reads;        /* times the system was read for a profile (a test counts them) */
 
 /** wpe_contain_system_forget - Ask the system again at the next command (the tests). */
 void wpe_contain_system_forget(void)
@@ -3180,12 +3187,23 @@ void wpe_contain_system(WpeContainSystem *s)
  */
 static void contain_system_for(const WpeContainProfile *p, WpeContainSystem *s)
 {
+ if (contain_lane && contain_lane->reading_valid) {
+  *s = contain_lane->reading;             /* a lane's report and start hold the command by the reading its check took */
+  return;
+ }
+ contain_system_reads++;
  if (p && p->view == WPE_CONTAIN_VIEW_HOST && !wpe_test_seams_on()) {
   contain_system_probed();
   *s = contain_sys;
   return;
  }
  wpe_contain_system(s);
+}
+
+/** wpe_contain_test_system_reads - How many times the owner read what the system gives (the unit tests count them). */
+unsigned wpe_contain_test_system_reads(void)
+{
+ return contain_system_reads;
 }
 
 /* ---- what each profile is shown ------------------------------------------------ */
@@ -3731,15 +3749,19 @@ static int contain_place_gate(WpeContainView *v, const char *path, int path_fold
 /**
  * contain_target_shown - Is the place a PATH link leads to already there for the command?
  * @v: the view; @real: the target's real path.
- * Return: 1 when the system folders show it (the system view) or, in the host view, when it is
- * not hidden by an emptied folder.  The host view lists no system folders, so the question there is
- * the owner's own.
+ * Return: 1 when a place the view binds or a system folder shows it (the assistant's view) or, in the
+ * host view, when it is not hidden by an emptied folder.  The host view lists no system folders, so
+ * the question there is the owner's own.
+ *
+ * What the user gets: a program on the PATH that is a link into the workspace or into a folder the
+ * user listed leaves that folder as the user chose it (writable stays writable), not shown again
+ * read-only.
  */
 static int contain_target_shown(const WpeContainView *v, const char *real)
 {
  if (v->host_files)
   return !contain_view_hides(v, real);
- return contain_under_any(&v->system, real);
+ return contain_bound_any(v, real);
 }
 
 static unsigned contain_gate_calls;     /* times the gate judged a PATH link's target folder (a test counts them) */
@@ -4676,6 +4698,7 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
  int pasta;
 
  memset(v, 0, sizeof *v);
+ contain_home_real(v->wide_home, sizeof v->wide_home);
  v->net = contain_net_in_force(p, sys);
  pasta = contain_net_uses_pasta(v->net);
  if (v->net == WPE_CONTAIN_NET_ENDPOINT)
@@ -4787,6 +4810,13 @@ static void contain_host_refuse(WpeContainView *v, const char *real, const char 
 #define CONTAIN_WHY_PLACE_UNLISTED   "is in your home and is not listed"
 #define CONTAIN_WHY_VIEW_CHECK       "has a name that overlaps a place the command may not see"
 #define CONTAIN_KEY_VIEW             "the sandbox view"
+#define CONTAIN_WHY_CHECK_PLACE      "would show a place the command may not see (the whole file system, your home or a folder above it, or a link)"
+#define CONTAIN_WHY_CHECK_ONCE       "would show one folder or file under two names"
+#define CONTAIN_WHY_CHECK_MASK       "would hide a place the view does not show"
+#define CONTAIN_WHY_CHECK_HIDDEN     "would show a place your credentials are kept in"
+#define CONTAIN_WHY_CHECK_OWN        "would show the editor's own state or temporary folder"
+#define CONTAIN_WHY_CHECK_GIT        "would give a git folder a form its command may not have"
+#define CONTAIN_WHY_CHECK_SOCKET     "would show a socket the command may not use"
 #define CONTAIN_NAME_HOPS_MAX        40      /* the kernel's own bound on the links of one path */
 #define CONTAIN_TRACE_NAME_DROPPED   "contain name not shown: "
 
@@ -4871,7 +4901,7 @@ static const char *contain_wide_why(const char *home, const char *real)
  */
 static const char *contain_name_why_place(const WpeContainView *v, const char *real)
 {
- return contain_wide_why(v->home, real);
+ return contain_wide_why(v->wide_home[0] ? v->wide_home : v->home, real);   /* a view laid by hand has the home only */
 }
 
 /** The key the refusal of a workspace names (contain_plan_refuse_place tells it from a listed folder). */
@@ -4922,13 +4952,14 @@ static void contain_home_real(char *out, size_t n)
  */
 static void contain_roots_gate(WpeContainView *v)
 {
- char home[WPE_PATH_SIZE];
+ char real[WPE_PATH_SIZE];
  const char *why;
  size_t k;
 
- contain_home_real(home, sizeof home);
  for (k = 0; k < v->roots.n; k++) {
-  why = contain_root_why_wide(home, v->roots.v[k]);
+  if (contain_real(v->roots.v[k], real, sizeof real) < 0)
+   continue;                        /* a folder that does not fit is refused by its own sentence */
+  why = contain_name_why_place(v, real);
   if (why) {
    contain_host_refuse(v, v->roots.v[k], why, CONTAIN_KEY_WORKSPACE);
    return;
@@ -5642,7 +5673,7 @@ static int contain_view_show_programs(WpeContainView *v, const WpeContainNamesIn
 /** contain_view_host_check - The owner's assertions over a host view just made.  Return: 0, or -1 when one fails. */
 static int contain_view_host_check(WpeContainView *v, int command)
 {
- if (contain_check_names(v) || contain_check_once(v))
+ if (contain_check_names(v) || contain_check_once(v) || (command && contain_check_hidden(v, NULL)))
   return -1;
  return command ? contain_check_place_names(v) : 0;
 }
@@ -5666,6 +5697,22 @@ static int contain_view_host_verify(WpeContainView *v, int command)
 }
 
 /**
+ * contain_view_cover - Hide what must stay hidden, after every place the view shows.
+ * @v: the view, every place laid; @p: the profile.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: the credential places, the editor's own folders and the masks a lane asked for are
+ * hidden last, so no folder added after them (a listed folder, a place the lane named, a PATH link's
+ * folder) can show again what they hide.  Every view maker calls this once, after its last place.
+ */
+static int contain_view_cover(WpeContainView *v, const WpeContainProfile *p)
+{
+ if (contain_masks_make(v, p))
+  return -1;
+ return contain_lane_masks(v);
+}
+
+/**
  * contain_view_host_command - The files of the user's own hosted command: an empty home.
  * @v: the view, begun; @p: the profile; @spec: the start; @in: the program and PATH, or NULL.
  * Return: 0, or -1 out of memory.
@@ -5686,7 +5733,7 @@ static int contain_view_host_command(WpeContainView *v, const WpeContainProfile 
  if (contain_roots_make(v, spec) || contain_view_workspace_name(v, spec) ||
      (v->home_name[0] && contain_name_ask(v, v->home_name, WPE_CONTAIN_NAME_EDITOR, NULL)) ||
      contain_host_grants_make(v) || contain_view_show_programs(v, in) ||
-     contain_view_show_command(v, spec->argv) || contain_masks_make(v, p) ||
+     contain_view_show_command(v, spec->argv) || contain_view_cover(v, p) ||
      wpe_contain_view_host_runtime(v) || contain_names_lay(v))
   return -1;
  contain_view_host_verify(v, 1);
@@ -5742,12 +5789,12 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
   v->home[0] = '\0';
  contain_home_resolve(v);
  if (contain_view_system(v) || contain_roots_make(v, spec) || contain_grants_make(v) ||
-     contain_toolchains_make(v, getenv("PATH")) || contain_user_reads_make(v) ||
-     contain_git_protect_make(v, p) || contain_profile_places(v, p, spec) || contain_masks_make(v, p) ||
-     contain_lane_places(v))
+     contain_user_reads_make(v) ||
+     contain_lane_places(v) || contain_toolchains_make(v, getenv("PATH")) ||
+     contain_git_protect_make(v, p) || contain_profile_places(v, p, spec) || contain_view_cover(v, p))
   return -1;
  made = contain_links_make(v, spec);
- return made ? made : contain_view_check(v, p);
+ return made ? made : contain_view_verify(v, p);
 }
 
 /** wpe_contain_test_view_make - contain_view_make for the unit tests of the names. */
@@ -5779,6 +5826,12 @@ int wpe_contain_test_check_names(WpeContainView *v)
 int wpe_contain_test_view_verify(WpeContainView *v)
 {
  return contain_view_host_verify(v, 1);
+}
+
+/** wpe_contain_test_view_verified - contain_view_verify for the unit tests: 0 (made, refused or not), or -1 out of memory. */
+int wpe_contain_test_view_verified(WpeContainView *v, const WpeContainProfile *p)
+{
+ return contain_view_verify(v, p);
 }
 
 /** wpe_contain_test_name_why_not - contain_name_why_not for the unit tests. */
@@ -5894,7 +5947,10 @@ static int contain_seen_before(const WpeContainList *const *lists, size_t i, siz
  return 0;
 }
 
-/** contain_check_once - No two bound paths are the same folder or file under two names. */
+/* What a check of the view answers besides 0 (the view is safe) and -1 (it is not): the check could not be made. */
+#define CONTAIN_CHECK_MEMORY (-2)
+
+/** contain_check_once - No two bound paths are the same folder or file under two names. Return: 0, -1, or CONTAIN_CHECK_MEMORY. */
 static int contain_check_once(const WpeContainView *v)
 {
  const WpeContainList *lists[4] = { &v->roots, &v->grants, &v->rw, &v->ro };
@@ -5903,7 +5959,7 @@ static int contain_check_once(const WpeContainView *v)
  int rc = 0, got;
 
  if (!ids)
-  return -1;
+  return CONTAIN_CHECK_MEMORY;
  for (i = 0; i < 4 && rc == 0; i++)
   for (k = 0; k < lists[i]->n && rc == 0; k++) {
    if (contain_seen_before(lists, i, k))
@@ -5957,7 +6013,7 @@ static int contain_check_git(const WpeContainView *v, const WpeContainProfile *p
   WpeGitScan s;
 
   if (wpe_git_scan(v->roots.v[i], &s) != 0)
-   return -1;
+   return CONTAIN_CHECK_MEMORY;
   for (k = 0; k < s.n && rc == 0; k++)
    rc = contain_check_git_entry(v, p, &s.v[k]);
   wpe_git_scan_free(&s);
@@ -6241,6 +6297,89 @@ static int contain_check_sockets(const WpeContainView *v, const WpeContainProfil
  return v->sockets.n == 0 || p->signing != WPE_CONTAIN_SIGN_NONE ? 0 : -1;
 }
 
+/** contain_masked - Is @path hidden by a mask of the view (a folder mask at or above it, or its file mask)? */
+static int contain_masked(const WpeContainView *v, const char *path)
+{
+ size_t i;
+
+ if (contain_under_any(&v->mask_dirs, path))
+  return 1;
+ for (i = 0; i < v->mask_files.n; i++)
+  if (strcmp(v->mask_files.v[i], path) == 0)
+   return 1;
+ return 0;
+}
+
+/** contain_strictly_under_any - Does one folder of @l hold @path, @path not being that folder itself? */
+static int contain_strictly_under_any(const WpeContainList *l, const char *path)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++)
+  if (strcmp(path, l->v[i]) != 0 && contain_inside(path, l->v[i]))
+   return 1;
+ return 0;
+}
+
+/** contain_bound_above - Is @path shown by a bound place wider than itself (its own folder shown from above)? */
+static int contain_bound_above(const WpeContainView *v, const char *path)
+{
+ return contain_strictly_under_any(&v->roots, path) || contain_strictly_under_any(&v->grants, path) ||
+        contain_strictly_under_any(&v->rw, path) || contain_strictly_under_any(&v->ro, path);
+}
+
+/** contain_is_signing_gnupg - Is @place the ~/.gnupg a gpg-signing commit is shown on purpose? */
+static int contain_is_signing_gnupg(const WpeContainView *v, const WpeContainProfile *p, const char *place)
+{
+ char gnupg[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (!p || p->signing != WPE_CONTAIN_SIGN_GPG || !v->home[0] ||
+     wpe_path_join(gnupg, sizeof gnupg, v->home, CONTAIN_GNUPG_NAME) != 0)
+  return 0;
+ if (!realpath(gnupg, real))
+  return 0;
+ return strcmp(real, place) == 0;
+}
+
+/**
+ * contain_credential_shown - Does the view show the credential place @place with nothing hiding it?
+ * @v: the view; @p: the profile; @place: a real path of the mask probe list.
+ * Return: 1 when a bound place wider than @place holds it and no mask covers it.  A place bound at
+ * @place itself, or only inside it, is one the user chose to work in, and shows nothing else of it;
+ * a wider place beside such a choice would show all of it (the mask is not laid over a bound place),
+ * so it counts.  A gpg-signing commit shows ~/.gnupg on purpose.
+ *
+ * What the user gets: listing a folder inside ~/.ssh next to the home listed to read never shows the
+ * rest of ~/.ssh; the start is refused instead.
+ */
+static int contain_credential_shown(const WpeContainView *v, const WpeContainProfile *p, const char *place)
+{
+ if (!contain_bound_above(v, place) || contain_is_signing_gnupg(v, p, place))
+  return 0;
+ return !contain_masked(v, place);
+}
+
+/**
+ * contain_check_hidden - Every credential place a bound place holds is hidden, from the lists and not from
+ * what the masks were asked to do.
+ * @v: the view; @p: the profile.
+ *
+ * What the user gets: a folder shown to the command, whoever chose it and in whatever order the places were
+ * added, never shows a login, a key or a token the empty home keeps out of reach.
+ * Return: 0, or -1 so the start is refused.
+ */
+static int contain_check_hidden(WpeContainView *v, const WpeContainProfile *p)
+{
+ size_t i;
+
+ if (!v->mask_probe_made)
+  contain_mask_probe_make(v, v->home);
+ for (i = 0; i < v->mask_probe.n; i++)
+  if (contain_credential_shown(v, p, v->mask_probe.v[i]))
+   return -1;
+ return 0;
+}
+
 /**
  * contain_view_check - The last word on a view before it is used.
  * @v: the view; @p: the profile it was made for.
@@ -6251,14 +6390,59 @@ static int contain_check_sockets(const WpeContainView *v, const WpeContainProfil
  * folder of the workspace has one of its two forms, the writable one only for
  * a command flagged as git work; a socket is bound only for a signing commit;
  * the editor's temporary folder is inside no place shown.
- * Return: 0, or -1 so the start is refused.
+ * Return: NULL when the view is safe, else the words that say what it breaks (a refusal, never a
+ * bare failure); *@memory is 1 when a check could not be made for want of memory (the only failure
+ * of contain_view_make).
  */
-static int contain_view_check(const WpeContainView *v, const WpeContainProfile *p)
+static const char *contain_view_check(WpeContainView *v, const WpeContainProfile *p, int *memory)
 {
- return contain_check_place_names(v) || contain_check_once(v) || contain_check_masks_bound(v) ||
-        contain_check_state_hidden(v) || contain_check_run_hidden(v) ||
-        contain_check_git(v, p) || contain_check_git_form(v, p) ||
-        contain_check_git_writable(v, p) || contain_check_sockets(v, p) ? -1 : 0;
+ int rc;
+
+ *memory = 0;
+ if (contain_check_place_names(v))
+  return CONTAIN_WHY_CHECK_PLACE;
+ rc = contain_check_once(v);
+ if (rc == CONTAIN_CHECK_MEMORY)
+  *memory = 1;
+ if (rc)
+  return *memory ? NULL : CONTAIN_WHY_CHECK_ONCE;
+ if (contain_check_masks_bound(v))
+  return CONTAIN_WHY_CHECK_MASK;
+ if (contain_check_hidden(v, p))
+  return CONTAIN_WHY_CHECK_HIDDEN;
+ if (contain_check_state_hidden(v) || contain_check_run_hidden(v))
+  return CONTAIN_WHY_CHECK_OWN;
+ rc = contain_check_git(v, p);
+ if (rc == CONTAIN_CHECK_MEMORY)
+  *memory = 1;
+ if (rc)
+  return *memory ? NULL : CONTAIN_WHY_CHECK_GIT;
+ if (contain_check_git_form(v, p) || contain_check_git_writable(v, p))
+  return CONTAIN_WHY_CHECK_GIT;
+ return contain_check_sockets(v, p) ? CONTAIN_WHY_CHECK_SOCKET : NULL;
+}
+
+/**
+ * contain_view_verify - Run the owner's assertions over a view just made, and refuse when one fails.
+ * @v: the view; @p: the profile it was made for.
+ * Return: 0 (the view is made, and carries its refusal when a check failed), or -1 out of memory.
+ *
+ * What the user gets: a view the checks do not allow is a refused start with the words of the check
+ * that failed, never "Cannot allocate memory".
+ */
+static int contain_view_verify(WpeContainView *v, const WpeContainProfile *p)
+{
+ const char *why;
+ int memory;
+
+ if (v->refused_why)
+  return 0;
+ why = contain_view_check(v, p, &memory);
+ if (memory)
+  return -1;
+ if (why)
+  contain_host_refuse(v, v->chdir, why, CONTAIN_KEY_VIEW);
+ return 0;
 }
 
 /* ---- the sandbox's own entries of the environment ------------------------------- */
@@ -8309,6 +8493,52 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
  "[AI] this command is not run: a folder the assistant must not read (your credentials) lies inside " \
  "the workspace, and without bubblewrap this system cannot hide it. Install bubblewrap, or work in a folder that does not hold it."
 
+/* The sentence for a lane's folder the helper alone cannot give whole: option, folder. */
+#define CONTAIN_LANE_HELD_MASKED_FMT \
+ "[AI] not started: %s lists %s, which holds a place your credentials are kept in, and without bubblewrap " \
+ "this system cannot hide it. Install bubblewrap, or list a folder that does not hold it."
+
+/**
+ * contain_lane_list_masked - The first folder of a lane's list that holds a path the view hides.
+ * @v: the view, its masks made; @l: the lane's folders as given; @out, @n: receive its real path.
+ * Return: 1 when one does.
+ */
+static int contain_lane_list_masked(const WpeContainView *v, const WpeContainList *l, char *out, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++)
+  if (contain_real(l->v[i], out, n) == 0 && contain_lock_holds_mask(v, out))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_lane_held_masked - Refuse a lane's folder that holds a credential place where only the helper holds.
+ * @v: the view; @plan: receives the refusal.
+ * Return: 1 when the start is refused.
+ *
+ * What the user gets: without bubblewrap a folder is given whole or not at all, and a folder that holds
+ * a credential place is not given; a lane is never run with less than it asked for, so `--ro ~` there
+ * is refused with the option and the folder instead of running with the folder silently left out.
+ */
+static int contain_lane_held_masked(const WpeContainView *v, WpeContainPlan *plan)
+{
+ char real[WPE_PATH_SIZE];
+ const char *key = NULL;
+
+ if (!contain_lane)
+  return 0;
+ if (contain_lane_list_masked(v, &contain_lane->rw, real, sizeof real))
+  key = WPE_LANE_OPT_RW;
+ else if (contain_lane_list_masked(v, &contain_lane->ro, real, sizeof real))
+  key = WPE_LANE_OPT_RO;
+ if (!key)
+  return 0;
+ WPE_FMT_SHOWN(plan->refusal, CONTAIN_LANE_HELD_MASKED_FMT, key, real);
+ return 1;
+}
+
 /**
  * contain_host_masked - Does a place the command may write hold a path to hide?
  * @v: the view.
@@ -8661,6 +8891,8 @@ static int contain_host_prepare(WpeContainView *v, const WpeContainSystem *sys, 
   contain_floor_refusal(sys, missing, plan->refusal, sizeof plan->refusal);
   return CONTAIN_ADD_REFUSED;
  }
+ if (contain_lane_held_masked(v, plan))
+  return CONTAIN_ADD_REFUSED;
  if (contain_host_masked(v)) {
   WPE_FMT_SHOWN(plan->refusal, "%s", CONTAIN_HOST_MASKED_REFUSAL);
   return CONTAIN_ADD_REFUSED;
@@ -10388,6 +10620,7 @@ static int contain_start_refused(WpeContainNotMade kind, int err)
 {
  contain_given_end();
  contain_not_made = kind;
+ contain_not_made_words[0] = '\0';      /* the words belong to the last start: one refused before its plan has none */
  errno = err;
  return -1;
 }
@@ -10511,8 +10744,6 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
 #define CONTAIN_LANE_SAY_NO_VIEW      "%s: not held here (this shape or system gives no sandbox view of the files and network), so the command is not started"
 #define CONTAIN_LANE_SAY_MASK_WORKSPACE "%s: it would hide the workspace, which is not available, so the command is not started"
 
-/* The places a lane asks for, read while the view of its one start is made. */
-static const WpeContainLane *contain_lane;
 
 /* Variables the owner builds from something other than a fixed entry (PATH is the editor's
    without the hostile folders, HOME is the empty home, TERM is dumb, GIT_DIR and GIT_WORK_TREE
@@ -10603,7 +10834,8 @@ static int contain_sandbox_owns_name(const char *name)
  *
  * What the user gets: a lane's extra folders and hidden files go through the
  * same place gate as the editor's (never "/", never the home or above it) and
- * are shown or hidden with the same bind order, the masks last.
+ * are shown with the same bind order, before the places the editor derives; the masks come last
+ * (contain_lane_masks).  A folder the gate refuses says so, with the option that named it.
  */
 static int contain_lane_places(WpeContainView *v)
 {
@@ -10612,11 +10844,25 @@ static int contain_lane_places(WpeContainView *v)
  if (!contain_lane)
   return 0;
  for (i = 0; i < contain_lane->rw.n; i++)
-  if (contain_list_add_existing(&v->rw, contain_lane->rw.v[i]))
+  if (contain_read_folder_add(v, &v->rw, contain_lane->rw.v[i], WPE_LANE_OPT_RW))
    return -1;
  for (i = 0; i < contain_lane->ro.n; i++)
-  if (contain_list_add_existing(&v->ro, contain_lane->ro.v[i]))
+  if (contain_read_folder_add(v, &v->ro, contain_lane->ro.v[i], WPE_LANE_OPT_RO))
    return -1;
+ return 0;
+}
+
+/**
+ * contain_lane_masks - Hide the places a lane asked to hide, with the masks of the view.
+ * @v: the view, every place laid.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_lane_masks(WpeContainView *v)
+{
+ size_t i;
+
+ if (!contain_lane)
+  return 0;
  for (i = 0; i < contain_lane->mask.n; i++)
   if (contain_mask_add(v, contain_lane->mask.v[i]))
    return -1;
@@ -10754,26 +11000,33 @@ static const char *contain_lane_hides_workspace(const WpeContainLane *lane)
  * Places, masks and an asked-for "--net off" are shown by the sandbox's view of the system.  Where the
  * lane's profile is not held in namespaces (the cli shape, a system with none, the mode Off) they would
  * be dropped, and a lane is never run with less than it asked for: the start is refused instead.
+ * Where only the helper holds the command (no bubblewrap, report "fs=landlock net=off") it restricts the
+ * command to the same places and refuses the network, so --rw, --ro and --net off are held; a mask needs a
+ * mount and stays refused.
  */
-static int contain_lane_check_view(const WpeContainLane *lane, char *why, size_t n)
+static int contain_lane_check_view(WpeContainLane *lane, char *why, size_t n)
 {
  WpeContainSystem sys;
  const char *named = NULL;
+ int helper_alone;
 
  contain_system_for(wpe_contain_lane_profile(lane), &sys);
+ lane->reading = sys;
+ lane->reading_valid = 1;
  if (contain_in_namespaces(wpe_contain_lane_profile(lane), &sys)) {
   named = contain_lane_hides_workspace(lane);
   if (named)
    wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_MASK_WORKSPACE, named);
   return named ? WPE_CONTAIN_LANE_UNAVAILABLE : WPE_CONTAIN_LANE_OK;
  }
- if (lane->rw.n)
+ helper_alone = contain_in_landlock(wpe_contain_lane_profile(lane), &sys);
+ if (lane->rw.n && !helper_alone)
   named = WPE_LANE_OPT_RW;
- else if (lane->ro.n)
+ else if (lane->ro.n && !helper_alone)
   named = WPE_LANE_OPT_RO;
  else if (lane->mask.n)
   named = WPE_LANE_OPT_MASK;
- else if (lane->net_asked && lane->net == WPE_CONTAIN_LANE_NET_OFF)
+ else if (lane->net_asked && lane->net == WPE_CONTAIN_LANE_NET_OFF && !helper_alone)
   named = WPE_LANE_OPT_NET " off";
  if (!named)
   return WPE_CONTAIN_LANE_OK;
@@ -10790,7 +11043,7 @@ static int contain_lane_check_view(const WpeContainLane *lane, char *why, size_t
  * with no view, a sink or a swapped folder this build has no mount for, and a forwarded port
  * with no proxy behind it are refused, not dropped.
  */
-static int contain_lane_check_held(const WpeContainLane *lane, char *why, size_t n)
+static int contain_lane_check_held(WpeContainLane *lane, char *why, size_t n)
 {
  const char *named = NULL;
 
@@ -10813,11 +11066,12 @@ static int contain_lane_check_held(const WpeContainLane *lane, char *why, size_t
  * Return: WPE_CONTAIN_LANE_OK, _MISSING (a place is not there) or _UNAVAILABLE (this build cannot hold
  * what it asks).  Nothing is started before this says OK.
  */
-int wpe_contain_lane_check(const WpeContainLane *lane, char *why, size_t n)
+int wpe_contain_lane_check(WpeContainLane *lane, char *why, size_t n)
 {
  int rc;
 
  why[0] = '\0';
+ lane->reading_valid = 0;
  if (!contain_is_folder(lane->workspace)) {
   wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NO_FOLDER, WPE_LANE_OPT_WORKSPACE, lane->workspace);
   return WPE_CONTAIN_LANE_MISSING;
@@ -10827,7 +11081,11 @@ int wpe_contain_lane_check(const WpeContainLane *lane, char *why, size_t n)
   rc = contain_lane_check_places(WPE_LANE_OPT_RO, &lane->ro, why, n);
  if (rc == WPE_CONTAIN_LANE_OK)
   rc = contain_lane_check_places(WPE_LANE_OPT_MASK, &lane->mask, why, n);
- return rc != WPE_CONTAIN_LANE_OK ? rc : contain_lane_check_held(lane, why, n);
+ if (rc == WPE_CONTAIN_LANE_OK)
+  rc = contain_lane_check_held(lane, why, n);
+ if (rc != WPE_CONTAIN_LANE_OK)
+  lane->reading_valid = 0;
+ return rc;
 }
 
 /**
@@ -10841,7 +11099,9 @@ void wpe_contain_lane_report(const WpeContainLane *lane, char *buf, size_t n)
 {
  char line[1024];
 
+ contain_lane = lane;                  /* the report reads the system by the lane's own reading */
  wpe_contain_report_line(wpe_contain_lane_profile(lane), line, sizeof line);
+ contain_lane = NULL;
  wpe_fmt_shown(buf, n, "mode=%s shape=%s %s", wpe_contain_mode_name(wpe_contain_mode()),
                lane->shape == WPE_CONTAIN_SHAPE_CLI ? "cli" : "tool", line);
 }

@@ -1664,6 +1664,20 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* `xwpe-contain --ro` on your home now hides the credential places (the ssh
+  keys, the logins and the histories), as the editor does.  A folder you
+  listed writable stays writable when a program on your PATH lives in it or
+  is a link into it.  A folder the sandbox refuses (`/`, or the folder above
+  your home) now says why, with the option that named it, instead of
+  "Cannot allocate memory", and the Claude CLI chat shows the same sentence
+  instead of "could not start the claude CLI".  Where bubblewrap is missing
+  and only the helper holds the command, `xwpe-contain` now accepts `--rw`,
+  `--ro` and `--net off` instead of refusing them with "no sandbox view";
+  `--mask` is still refused there, and so is a folder that holds your
+  credentials, which only bubblewrap can hide.  A folder you list inside a
+  credential place (`--rw ~/.ssh/work` beside `--ro ~`) no longer shows the
+  rest of that place: the start is refused instead.
+
 * The command line of the sandbox (`xwpe-contain --env`) now refuses any of
   git's variables (`GIT_CONFIG_COUNT`, `GIT_DIR`, `GIT_EXEC_PATH` and the
   rest, except the author and committer identity), because they would undo

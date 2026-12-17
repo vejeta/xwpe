@@ -678,7 +678,7 @@ static void face_loop_prepare(void)
  * @lane: what was asked for.  Return: 0, or the exit number of a lane that cannot be started
  * (the owner's sentence is on the standard error).
  */
-static int face_check(const WpeContainLane *lane)
+static int face_check(WpeContainLane *lane)
 {
  char why[FACE_SAY_MAX];
  int rc = wpe_contain_lane_check(lane, why, sizeof why);

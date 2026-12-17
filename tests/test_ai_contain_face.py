@@ -13,6 +13,7 @@ build that has no command line (the helper alone) every row is red.
 """
 import fcntl
 import os
+import pathlib
 import re
 import shutil
 import socket
@@ -27,7 +28,7 @@ import uuid
 import pytest
 
 from build_config import requires
-from contain_support import MARKER, PROBE_SRC, probe_lines
+from contain_support import MARKER, PROBE_SRC, home_outside_emptied, probe_lines
 from host_tools import needs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -522,3 +523,168 @@ def test_a_reader_that_closes_early_makes_the_run_fail(face, workspace):
             proc.wait()
         proc.stderr.close()
     assert proc.returncode != 0, "output was lost and the run still ended well"
+
+
+FAKE_KEY = "FAKE-SSH-KEY-FOR-THE-ROW"
+
+
+def _fake_home(face):
+    """The face's home with a fake key and a plain note in it, and a project folder."""
+    home = face.home
+    (home / ".ssh").mkdir(exist_ok=True)
+    (home / ".ssh" / "id").write_text(FAKE_KEY + "\n")
+    (home / "notes.txt").write_text("a plain note\n")
+    project = home / "proj"
+    project.mkdir(exist_ok=True)
+    return home, project
+
+
+# @scenario SC-ai-contain-face-home-read
+@needs("fact:namespaces")
+def test_a_home_listed_to_read_hides_its_credential_places(face):
+    home, project = _fake_home(face)
+    done = face(["--workspace", str(project), "--ro", str(home), "--", "/bin/sh", "-c",
+                 "cat %s/.ssh/id 2>&1; echo ---; cat %s/notes.txt" % (home, home)])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert FAKE_KEY not in done.stdout, "the home listed to read showed its key:\n" + done.stdout
+    assert "a plain note" in done.stdout, "the home listed to read was not shown:\n" + done.stdout
+
+
+# @scenario SC-ai-contain-face-refused-says-why
+@needs("fact:namespaces")
+@pytest.mark.parametrize("option,place,words", [
+    ("--ro", "/", "is the whole file system"),
+    ("--rw", "/", "is the whole file system"),
+    ("--ro", "{above}", "holds your home"),
+])
+def test_a_refused_place_says_why_and_never_out_of_memory(face, workspace, option, place, words):
+    ran = workspace / "ran"
+    asked = place.format(above=face.home.parent)
+    done = face(["--workspace", str(workspace), option, asked, "--", "/usr/bin/touch", str(ran)])
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "allocate" not in done.stderr, done.stderr
+    assert option in done.stderr and asked in done.stderr and words in done.stderr, done.stderr
+    assert not ran.exists(), "the command ran with a folder the sandbox refuses"
+
+
+def _tool_with_a_link(request, target):
+    """A folder on the command's PATH, outside the home and outside /tmp (the sandbox's /tmp is its own
+    and a PATH folder there is never shown), whose program `t` is a link to @target."""
+    folder = os.path.join(home_outside_emptied(request), "pathbin")
+    os.mkdir(folder)
+    os.symlink(str(target), os.path.join(folder, "t"))
+    return folder
+
+
+# @scenario SC-ai-contain-face-path-link-workspace
+@needs("fact:namespaces")
+def test_a_path_link_into_the_workspace_leaves_it_writable(face, workspace, request):
+    build = workspace / "build"
+    build.mkdir()
+    (build / "t").write_text("#!/bin/sh\n")
+    (build / "t").chmod(0o755)
+    folder = _tool_with_a_link(request, build / "t")
+    done = face(["--workspace", str(workspace), "--", "/bin/sh", "-c", "touch %s/new" % build],
+                env={"PATH": "%s:/usr/bin:/bin" % folder})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (build / "new").exists(), "the workspace was read-only because a PATH link leads into it: " + done.stderr
+
+
+# @scenario SC-ai-contain-face-path-link-rw
+@needs("fact:namespaces")
+def test_a_path_link_into_a_folder_listed_writable_leaves_it_writable(face, workspace, request):
+    tools = pathlib.Path(home_outside_emptied(request)) / "tools"
+    (tools / "bin").mkdir(parents=True)
+    (tools / "bin" / "t").write_text("#!/bin/sh\n")
+    (tools / "bin" / "t").chmod(0o755)
+    folder = _tool_with_a_link(request, tools / "bin" / "t")
+    done = face(["--workspace", str(workspace), "--rw", str(tools), "--", "/bin/sh", "-c", "touch %s/new" % tools],
+                env={"PATH": "%s:/usr/bin:/bin" % folder})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (tools / "new").exists(), "a folder listed writable was read-only because a PATH link leads into it: " + done.stderr
+
+
+# @scenario SC-ai-contain-face-mask-above-workspace
+@needs("fact:namespaces")
+def test_a_mask_above_the_workspace_is_refused(face, workspace):
+    ran = workspace / "ran"
+    done = face(["--workspace", str(workspace), "--mask", str(workspace.parent), "--", "/usr/bin/touch", str(ran)])
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "--mask" in done.stderr and "workspace" in done.stderr, done.stderr
+    assert not ran.exists()
+
+
+# @scenario SC-ai-contain-face-mask-linked-parent
+@needs("fact:namespaces")
+def test_a_mask_named_through_a_linked_parent_hides_the_real_place(face, workspace, tmp_path):
+    inner = workspace / "inner"
+    inner.mkdir()
+    (inner / "secret").write_text(FAKE_KEY + "\n")
+    link = tmp_path / "linked"
+    link.symlink_to(inner)
+    done = face(["--workspace", str(workspace), "--mask", str(link / "secret"), "--", "/bin/sh", "-c",
+                 "cat %s/secret 2>&1; true" % inner])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert FAKE_KEY not in done.stdout, "a mask named through a link did not hide the real place:\n" + done.stdout
+
+
+# @scenario SC-ai-contain-face-helper-alone
+@pytest.mark.parametrize("options", [["--rw", "{shared}"], ["--ro", "{shared}"], ["--net", "off"]])
+def test_a_helper_alone_holds_the_places_and_the_net_off_a_lane_asks_for(face, workspace, tmp_path, options):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    asked = [o.format(shared=shared) for o in options]
+    env = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap"}
+    done = face(["--workspace", str(workspace)] + asked + ["--report", "--", "/bin/true"], env=env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "fs=landlock" in done.stdout, done.stdout
+
+
+# @scenario SC-ai-contain-face-helper-alone
+def test_a_helper_alone_writes_in_the_place_it_was_given_and_nowhere_else(face, workspace, request):
+    given = pathlib.Path(home_outside_emptied(request)) / "given"
+    other = pathlib.Path(home_outside_emptied(request)) / "other"
+    given.mkdir()
+    other.mkdir()
+    env = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap"}
+    done = face(["--workspace", str(workspace), "--rw", str(given), "--", "/bin/sh", "-c",
+                 "touch %s/in; touch %s/out; true" % (given, other)], env=env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (given / "in").exists(), "the place the lane was given is not writable: " + done.stderr
+    assert not (other / "out").exists(), "the helper alone let the command write outside its places"
+
+
+# @scenario SC-ai-contain-face-helper-alone
+def test_a_mask_is_still_refused_where_only_the_helper_holds(face, workspace):
+    ran = workspace / "ran"
+    done = face(["--workspace", str(workspace), "--mask", str(workspace / "contain_probe.py"), "--",
+                 "/usr/bin/touch", str(ran)], env={"XWPE_AI_CONTAIN_FORCE": "no-bwrap"})
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "--mask" in done.stderr and "not" in done.stderr, done.stderr
+    assert not ran.exists()
+
+
+# @scenario SC-ai-contain-face-home-read
+@needs("fact:namespaces")
+@pytest.mark.parametrize("option", ["--rw", "--ro"])
+def test_a_folder_listed_inside_a_credential_place_does_not_show_the_rest_of_it(face, option):
+    home, project = _fake_home(face)
+    inner = home / ".ssh" / "work"
+    inner.mkdir()
+    done = face(["--workspace", str(project), "--ro", str(home), option, str(inner), "--", "/bin/sh", "-c",
+                 "cat %s/.ssh/id 2>&1; true" % home])
+    assert FAKE_KEY not in done.stdout, "a folder listed inside ~/.ssh showed the rest of it:\n" + done.stdout
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "credentials" in done.stderr and "allocate" not in done.stderr, done.stderr
+
+
+# @scenario SC-ai-contain-face-helper-alone
+@pytest.mark.parametrize("option", ["--ro", "--rw"])
+def test_a_helper_alone_refuses_a_folder_that_holds_a_credential_place(face, workspace, option):
+    home, _ = _fake_home(face)
+    ran = workspace / "ran"
+    done = face(["--workspace", str(workspace), option, str(home), "--", "/usr/bin/touch", str(ran)],
+                env={"XWPE_AI_CONTAIN_FORCE": "no-bwrap"})
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert option in done.stderr and str(home) in done.stderr and "bubblewrap" in done.stderr, done.stderr
+    assert not ran.exists(), "the command ran without the folder the lane asked for"

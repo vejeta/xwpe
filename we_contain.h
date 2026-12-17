@@ -439,6 +439,7 @@ typedef struct WpeContainView {
  int as_pid1;                    /* the command (or the helper) is the sandbox's first process: no
                                     init of bwrap's own between it and the editor's orders */
  char home[WPE_PATH_SIZE];      /* the user's home folder, emptied inside, or "" */
+ char wide_home[WPE_PATH_SIZE]; /* the user's home at its real path in every view (the engines' too): what "holds your home" is judged against, or "" */
  char chdir[WPE_PATH_SIZE];      /* where the command starts, or "" */
  int net;                        /* WPE_CONTAIN_NET_OFF, _OPEN or _ENDPOINT */
  int forward_port;               /* ENDPOINT: the one port of the host's loopback the command reaches (the egress proxy's) */
@@ -579,6 +580,8 @@ int wpe_contain_test_masks_make(WpeContainView *v, const WpeContainProfile *p);
 int wpe_contain_test_lay_link(WpeContainView *v, const char *spot, const char *target);
 int wpe_contain_test_check_names(WpeContainView *v);
 int wpe_contain_test_view_verify(WpeContainView *v);
+int wpe_contain_test_view_verified(WpeContainView *v, const WpeContainProfile *p);
+unsigned wpe_contain_test_system_reads(void);
 void wpe_contain_test_gate_counts(unsigned *lookups, unsigned *calls);
 void wpe_contain_test_gate_counts_reset(void);
 int wpe_contain_test_path_folder_add(WpeContainView *v, const char *folder);
@@ -840,6 +843,8 @@ typedef struct WpeContainLane {
  WpeContainList discard;         /* asked for, not held by this build: the start is refused */
  WpeContainList swap;            /* "SRC:DST", asked for, not held by this build: the start is refused */
  WpeContainList env;             /* "NAME=VALUE", given to the command on top of the owner's list */
+ WpeContainSystem reading;       /* what wpe_contain_lane_check read of the system: the report and the start use it */
+ int reading_valid;              /* reading is set (by a check that said OK) */
 } WpeContainLane;
 
 /* What wpe_contain_lane_check says about a lane. */
@@ -857,7 +862,7 @@ const WpeContainProfile *wpe_contain_lane_profile(const WpeContainLane *lane);
 int  wpe_contain_env_name_refused(const char *name);
 /* 1 when @name is in a family the sandbox owns whole (GIT_*, except the identity git reads). */
 int  wpe_contain_env_in_owned_family(const char *name);
-int  wpe_contain_lane_check(const WpeContainLane *lane, char *why, size_t n);
+int  wpe_contain_lane_check(WpeContainLane *lane, char *why, size_t n);
 int  wpe_contain_lane_start(const WpeContainLane *lane, WpeChildSpec *spec, WpeChild *c,
                             WpeChildEndedFn ended, void *data);
 void wpe_contain_lane_report(const WpeContainLane *lane, char *buf, size_t n);

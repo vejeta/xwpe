@@ -98,6 +98,24 @@ def test_an_engine_whose_workspace_holds_the_home_is_refused_and_never_starts(tm
     assert SAID_TOO_WIDE in pane and SAID_NEXT in pane, "the pane never said the workspace is too wide:\n" + pane
 
 
+# @scenario SC-ai-contain-wide-root-chat
+def test_the_claude_cli_chat_engine_shows_the_whole_refusal(tmp_path):
+    home = _homes(tmp_path)
+    listener = egress.Listener()
+    env = egress._stub_session_env(tmp_path, "env", listener, HOME=str(home))
+    try:
+        with WpeSession(str(tmp_path), egress.SEED, env_extra=env) as s:
+            s.key(ALT.AI); s.key("a")
+            s.key("look something up"); s.key("\r", delay=1.0)
+            s._drain(3.0)
+            pane = "\n".join(pane_text_with_history(s, [SAID_WHY]) + s.display())
+    finally:
+        listener.close()
+    assert "started=1" not in egress._read(tmp_path / "stub.out"), "the chat engine started in a workspace that holds the home"
+    assert SAID_WHY in pane, "the pane did not carry the refusal sentence:\n" + pane
+    assert "could not start the claude CLI" not in pane, "the fixed words hid the refusal:\n" + pane
+
+
 # @scenario SC-ai-contain-wide-root-face
 def test_the_command_line_refuses_a_workspace_that_holds_the_home_and_runs_nothing(tmp_path, face):
     _homes(tmp_path)                    # the face's home is tmp_path/home: the workspace holds it

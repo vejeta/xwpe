@@ -4856,7 +4856,8 @@ wpe_ai_stream *wpe_ai_stream_start(const wpe_ai_req *req, char *errbuf, size_t e
 
  if (st->backend == WPE_AI_CLAUDECLI) {
   if (ai_claudecli_open(st, req) != 0) {
-   if (errbuf) snprintf(errbuf, errsz, "could not start the claude CLI");
+   if (errbuf && !wpe_contain_start_refusal(errbuf, errsz))
+    snprintf(errbuf, errsz, "could not start the claude CLI");
    wpe_ai_stream_free(st);
    return NULL;
   }
