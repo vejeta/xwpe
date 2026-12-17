@@ -178,7 +178,9 @@ static void host_write_digest(const wpe_host_act *act, char *sha)
 /* ---------------------------------------------------------------- the act */
 
 /* One key of a tool's input: its name, the JSON type it must have and whether it must be there. */
-typedef struct { const char *name; enum json_type type; int required; } host_act_key;
+typedef struct { const char *name; enum json_type type; int required; int what; } host_act_key;
+/* What a key of a table holds, when it is more than a value: a web address (WebFetch's url). */
+#define HOST_KEY_WEB_ADDRESS 1
 
 /* The act being read: the result, what it owns, and the sentence of a refusal. */
 typedef struct {
@@ -764,6 +766,47 @@ static void host_act_add_cut(host_act_cx *cx, const char *path, size_t len)
 }
 
 /**
+ * host_span_is_place - Do these @len bytes, as a text of their own, read as a place (host_text_is_place)?
+ * Return: 1 for a place, 0 for none, -1 when no copy could be made to tell.
+ */
+static int host_span_is_place(const char *s, size_t len)
+{
+ char *copy = strndup(s, len);
+ int place;
+ if (!copy) return -1;
+ place = host_text_is_place(copy);
+ free(copy);
+ return place;
+}
+
+/**
+ * host_act_add_trimmed - Keep the place a text names once the blanks around it are cut off.
+ * @text: a string of the request, its literal reading kept already.
+ *
+ * What the user gets: a tool that trims its fields reaches `/etc/x` from ` /etc/x` and the folder
+ * above from `..  `, while the text as written is a name inside the workspace; that reading is judged
+ * too, so it is asked about at auto.  Blanks and control bytes are cut, as a trim does.
+ */
+static void host_act_add_trimmed(host_act_cx *cx, const char *text)
+{
+ const char *start = text;
+ size_t len;
+ int place;
+ if (cx->act.kind == WPE_HOST_ACT_UNREADABLE) return;
+ while (*start && (unsigned char)*start <= HOST_BYTE_BLANK_MAX) start++;
+ len = strlen(start);
+ while (len > 0 && (unsigned char)start[len - 1] <= HOST_BYTE_BLANK_MAX) len--;
+ if (len == 0 || (start == text && !start[len])) return;
+ if (!start[len]) {
+  if (host_text_is_place(start)) host_act_add_place(cx, start);
+  return;
+ }
+ place = host_span_is_place(start, len);
+ if (place < 0) host_act_refuse(cx, "%s names a place the editor could not hold to judge", cx->tool);
+ else if (place) host_act_add_cut(cx, start, len);
+}
+
+/**
  * host_act_add_url_cuts - Keep every place a tool that cuts a file: URL's path short may open.
  * @path: the path of a file: URL, judged whole already.
  *
@@ -818,7 +861,8 @@ static void host_act_add_file_urls(host_act_cx *cx, const char *text)
  *
  * The one place that reads the places of a string.  A `file:` text has two readings, the path it is
  * literally (a tool that takes a path) and the file its URL opens (a tool that takes a URL); the
- * editor does not know which one the tool takes, so it judges both.  A text with a NUL inside is
+ * editor does not know which one the tool takes, so it judges both, and the text without the blanks
+ * around it (host_act_add_trimmed) for a tool that trims.  A text with a NUL inside is
  * refused: the place judged would be cut where the engine's is not.
  */
 static void host_act_add_text(host_act_cx *cx, struct json_object *v)
@@ -829,6 +873,7 @@ static void host_act_add_text(host_act_cx *cx, struct json_object *v)
   return;
  }
  if (host_text_is_place(text)) host_act_add_place(cx, text);
+ host_act_add_trimmed(cx, text);
  host_act_add_file_urls(cx, text);
 }
 
@@ -892,6 +937,38 @@ static int host_act_path_keys_plain(struct json_object *in, host_act_cx *cx)
  return 1;
 }
 
+/* The keys of the engine's read tools that hold what a search looks for, not a place: a Grep pattern
+   and its file filter, the names LS leaves out.  A Glob pattern is a place and is judged. */
+static const struct { const char *tool, *key; } host_search_keys[] = {
+ { "Grep", "pattern" }, { "Grep", "glob" }, { "LS", "ignore" }
+};
+
+/**
+ * host_key_holds_no_place - Does this key of this tool hold what a search looks for, never a place?
+ * @tool: the engine's tool; @key: a key of its input.
+ *
+ * What the user gets: a search inside the workspace is not asked about because its pattern is
+ * spelled like a path (`/api/`, `~`), while every other key of a read is judged as a place.
+ * Return: 1 for a key that is no place.
+ */
+static int host_key_holds_no_place(const char *tool, const char *key)
+{
+ size_t i;
+ for (i = 0; i < sizeof host_search_keys / sizeof host_search_keys[0]; i++)
+  if (!strcmp(tool, host_search_keys[i].tool) && !strcmp(key, host_search_keys[i].key)) return 1;
+ return 0;
+}
+
+/**
+ * host_act_add_path_key - Keep the place a path key names: as written, and without blanks around it.
+ * @path: the text of `file_path`, `path` or `notebook_path` of a tool with no table.
+ */
+static void host_act_add_path_key(host_act_cx *cx, const char *path)
+{
+ host_act_add_place(cx, path);
+ host_act_add_trimmed(cx, path);
+}
+
 /**
  * host_act_collect_paths - Keep every place the input of a tool with no table names, under any key.
  * @in: the input object; @cx: receives the places (npaths of them), or the refusal.
@@ -903,7 +980,7 @@ static int host_act_path_keys_plain(struct json_object *in, host_act_cx *cx)
  * the editor does not know cannot reach beyond the workspace at `auto` unjudged.  A request that names
  * more places than can be judged, or nests them deeper than can be searched, is refused.  The three
  * path keys come first, in their order, whatever they hold, so the place that decided a request before
- * still decides it.
+ * still decides it.  What a search looks for (host_key_holds_no_place) is not collected.
  */
 static void host_act_collect_paths(struct json_object *in, host_act_cx *cx)
 {
@@ -913,9 +990,10 @@ static void host_act_collect_paths(struct json_object *in, host_act_cx *cx)
  if (!json_object_is_type(in, json_type_object)) return;
  for (i = 0; i < HOST_PATH_KEYS_N; i++)
   if (json_object_object_get_ex(in, host_path_keys[i], &p) && json_object_is_type(p, json_type_string))
-   host_act_add_place(cx, json_object_get_string(p));
+   host_act_add_path_key(cx, json_object_get_string(p));
  json_object_object_foreach(in, name, value) {
   if (host_act_is_path_key(name) && json_object_is_type(value, json_type_string)) continue;
+  if (host_key_holds_no_place(cx->tool, name)) continue;
   host_act_collect_value(cx, value, 1);
  }
 }
@@ -992,7 +1070,7 @@ static const host_act_key host_bash_keys[] = {
 };
 /** The keys of the engine's WebFetch. */
 static const host_act_key host_webfetch_keys[] = {
- { "url", json_type_string, 1 }, { "prompt", json_type_string, 0 }
+ { "url", json_type_string, 1, HOST_KEY_WEB_ADDRESS }, { "prompt", json_type_string, 0 }
 };
 /** The keys of the engine's WebSearch. */
 static const host_act_key host_websearch_keys[] = {
@@ -1007,10 +1085,35 @@ static const struct { const char *tool; const host_act_key *keys; size_t n; } ho
  { "WebSearch", host_websearch_keys, sizeof host_websearch_keys / sizeof host_websearch_keys[0] }
 };
 
+/**
+ * host_act_web_keys_plain - Refuse a request that names a file: URL where a web address belongs.
+ * @in: the input, its keys already checked against @keys; @cx: receives the refusal.
+ *
+ * What the user gets: WebFetch fetches web addresses, and the editor judges no place for it, so a
+ * `file:///etc/x` given as its url would read a file nobody judged.  It is refused with the key named,
+ * at every dial, by the same test that finds a file: URL anywhere else (host_file_url_body).
+ * Return: 1 when no web key holds one, else 0 with the act refused.
+ */
+static int host_act_web_keys_plain(struct json_object *in, host_act_cx *cx, const host_act_key *keys, size_t n)
+{
+ struct json_object *v;
+ const char *text;
+ size_t i;
+ for (i = 0; i < n; i++) {
+  if (keys[i].what != HOST_KEY_WEB_ADDRESS || !json_object_object_get_ex(in, keys[i].name, &v)) continue;
+  text = json_object_get_string(v);
+  if (!host_file_url_body(text, text)) continue;
+  host_act_refuse(cx, "%s names %s under %s, a file: URL where a web address belongs", cx->tool, text, keys[i].name);
+  return 0;
+ }
+ return 1;
+}
+
 /** host_act_read_command - A tool with no path and a table (Bash, WebFetch, WebSearch): every key, or a refusal. */
 static void host_act_read_command(struct json_object *in, host_act_cx *cx, const host_act_key *keys, size_t n)
 {
  if (!host_act_keys_known(in, keys, n, cx)) return;
+ if (!host_act_web_keys_plain(in, cx, keys, n)) return;
  host_act_fields_of_table(in, cx, keys, n);
 }
 

@@ -16,6 +16,62 @@
 #include "we_ai.h"
 
 #define AI_DIFF_MAX_LINES 4000   /* LCS is O(n*m); fall back beyond this        */
+#define AI_SPLIT_LINES_START 64  /* the lines a split holds before it grows      */
+#define AI_SEG_ROOM_START 8      /* the lines or segments an array holds first   */
+
+/* tests only: 0, or how many allocations from now the first refusal is */
+static int diff_fail_from = 0;
+
+/**
+ * wpe_ai_diff_test_fail_allocs - From the @n-th allocation of the diff owner on, every one fails
+ * (0: none fails).
+ *
+ * Only the C test calls it: it proves that a diff short of memory at any point is answered as
+ * none, never as a diff that lacks lines, so no box shows part of a change and no caller writes it.
+ */
+void wpe_ai_diff_test_fail_allocs(int n)
+{
+ diff_fail_from = n;
+}
+
+/** diff_alloc_refused - Is this allocation the one the test made fail (or one after it)? */
+static int diff_alloc_refused(void)
+{
+ if (diff_fail_from == 0) return 0;
+ if (diff_fail_from > 1) {
+  diff_fail_from--;
+  return 0;
+ }
+ return 1;
+}
+
+/** diff_malloc - malloc, or NULL when the test refuses it. */
+static void *diff_malloc(size_t n)
+{
+ if (diff_alloc_refused()) return NULL;
+ return malloc(n);
+}
+
+/** diff_calloc - calloc, or NULL when the test refuses it. */
+static void *diff_calloc(size_t n, size_t size)
+{
+ if (diff_alloc_refused()) return NULL;
+ return calloc(n, size);
+}
+
+/** diff_realloc - realloc, or NULL (the block kept) when the test refuses it. */
+static void *diff_realloc(void *p, size_t n)
+{
+ if (diff_alloc_refused()) return NULL;
+ return realloc(p, n);
+}
+
+/** diff_strdup - strdup, or NULL when the test refuses it. */
+static char *diff_strdup(const char *s)
+{
+ if (diff_alloc_refused()) return NULL;
+ return strdup(s);
+}
 
 /* How two lines are compared: byte for byte, or as a window's line against a
  * model's reply. */
@@ -44,30 +100,37 @@ static int ai_lines_same(const char *a, const char *b)
         (*b == '\r' && b[1] == '\0' && *a == '\0');
 }
 
-/* Split text into a vector of line strings (without newline).  Returns count,
- * *lines = malloc'd array of malloc'd strings (caller frees).  Shared with the
- * editor side, which lays a completion out as one hunk from the text around
- * the cursor without running the diff. */
+/**
+ * wpe_ai_split_lines - Split a text into its lines, each without its newline.
+ * @t: the text (NULL is an empty one); @lines_out: receives the malloc'd array of malloc'd lines.
+ *
+ * Shared with the editor side, which lays a completion out as one hunk from the text around the
+ * cursor without running the diff.  What the user gets: a text that cannot be held whole for want
+ * of memory gives no lines at all, never its first lines alone, so nothing is shown or written
+ * with its end missing.
+ * Return: the count, or WPE_AI_DIFF_NO_MEMORY with *lines_out NULL.
+ */
 int wpe_ai_split_lines(const char *t, char ***lines_out)
 {
- int cap = 64, n = 0;
- char **lines = malloc(cap * sizeof *lines);
+ int cap = AI_SPLIT_LINES_START, n = 0;
+ char **lines = diff_malloc(cap * sizeof *lines);
  const char *p = t;
- if (!lines) { *lines_out = NULL; return 0; }
- if (!t) t = "", p = t;
+
+ *lines_out = NULL;
+ if (!lines) return WPE_AI_DIFF_NO_MEMORY;
+ if (!p) p = "";
  while (*p) {
   const char *nl = strchr(p, '\n');
   size_t len = nl ? (size_t)(nl - p) : strlen(p);
   char *ln;
   if (n == cap) {
-   char **nb;
-   cap *= 2;
-   nb = realloc(lines, cap * sizeof *lines);
-   if (!nb) break;
+   char **nb = diff_realloc(lines, 2 * cap * sizeof *lines);
+   if (!nb) goto fail;
    lines = nb;
+   cap *= 2;
   }
-  ln = malloc(len + 1);
-  if (!ln) break;
+  ln = diff_malloc(len + 1);
+  if (!ln) goto fail;
   memcpy(ln, p, len);
   ln[len] = '\0';
   lines[n++] = ln;
@@ -76,6 +139,9 @@ int wpe_ai_split_lines(const char *t, char ***lines_out)
  }
  *lines_out = lines;
  return n;
+fail:
+ wpe_ai_free_lines(lines, n);
+ return WPE_AI_DIFF_NO_MEMORY;
 }
 
 void wpe_ai_free_lines(char **lines, int n)
@@ -92,7 +158,7 @@ static int ai_out(char **buf, size_t *len, size_t *cap, char pfx, const char *s)
   size_t nc = *cap ? *cap : 512;
   char *nb;
   while (need > nc) nc *= 2;
-  nb = realloc(*buf, nc);
+  nb = diff_realloc(*buf, nc);
   if (!nb) return -1;
   *buf = nb; *cap = nc;
  }
@@ -179,25 +245,35 @@ static int ai_pair_same(const ai_diff_pair *p, int i, int j)
  * ai_pair_emit - Write one line of the diff, and git's marker after a last line that has no newline.
  * @p: the two texts; @pfx: ' ', '-' or '+'; @i/@j: the line on the old side and on the new (the one that
  * @pfx names is written); the out/len/cap triple is the output.
+ * Return: 0, or -1 when a line could not be added for want of memory.
  */
-static void ai_pair_emit(const ai_diff_pair *p, char pfx, int i, int j, char **out, size_t *len, size_t *cap)
+static int ai_pair_emit(const ai_diff_pair *p, char pfx, int i, int j, char **out, size_t *len, size_t *cap)
 {
- int bare;
+ int bare, failed;
 
  if (pfx == '+') {
-  ai_out(out, len, cap, pfx, p->lb[j]);
+  failed = ai_out(out, len, cap, pfx, p->lb[j]);
   bare = p->b_bare && j == p->nb - 1;
  } else {
-  ai_out(out, len, cap, pfx, p->la[i]);
+  failed = ai_out(out, len, cap, pfx, p->la[i]);
   bare = p->a_bare && i == p->na - 1;
  }
- if (bare) ai_out(out, len, cap, AI_DIFF_NO_NEWLINE_ROW[0], AI_DIFF_NO_NEWLINE_TEXT);
+ if (bare && ai_out(out, len, cap, AI_DIFF_NO_NEWLINE_ROW[0], AI_DIFF_NO_NEWLINE_TEXT) != 0) failed = -1;
+ return failed;
 }
 
+/**
+ * wpe_ai_diff - The change from one text to another as ' ', '-' and '+' lines.
+ * @a/@b: the old and the new text.
+ *
+ * What the user gets: the review shows every changed line, or, when memory runs short at any
+ * point, no diff at all, never one that stops part way and reads as the whole change.
+ * Return: a malloc'd text, or NULL when memory is short.
+ */
 char *wpe_ai_diff(const char *a, const char *b)
 {
  ai_diff_pair p;
- int i, j;
+ int i, j, failed = 0;
  int *dp = NULL;
  char *out = NULL;
  size_t olen = 0, ocap = 0;
@@ -206,6 +282,11 @@ char *wpe_ai_diff(const char *a, const char *b)
  p.nb = wpe_ai_split_lines(b, &p.lb);
  p.a_bare = ai_text_ends_bare(a);
  p.b_bare = ai_text_ends_bare(b);
+ if (p.na < 0 || p.nb < 0) {
+  wpe_ai_free_lines(p.la, p.na);
+  wpe_ai_free_lines(p.lb, p.nb);
+  return NULL;
+ }
 
  /* Guard against pathological sizes: emit a compact summary instead of LCS. */
  if (p.na > AI_DIFF_MAX_LINES || p.nb > AI_DIFF_MAX_LINES) {
@@ -219,7 +300,7 @@ char *wpe_ai_diff(const char *a, const char *b)
  }
 
  /* LCS length table: dp[i][j] over (na+1)*(nb+1). */
- dp = calloc((size_t)(p.na + 1) * (p.nb + 1), sizeof *dp);
+ dp = diff_calloc((size_t)(p.na + 1) * (p.nb + 1), sizeof *dp);
  if (!dp) { wpe_ai_free_lines(p.la, p.na); wpe_ai_free_lines(p.lb, p.nb); return NULL; }
 #define DP(I, J) dp[(size_t)(I) * (p.nb + 1) + (J)]
  for (i = p.na - 1; i >= 0; i--)
@@ -229,98 +310,196 @@ char *wpe_ai_diff(const char *a, const char *b)
   }
 
  i = j = 0;
- while (i < p.na && j < p.nb) {
-  if (ai_pair_same(&p, i, j)) { ai_pair_emit(&p, ' ', i, j, &out, &olen, &ocap); i++; j++; }
-  else if (DP(i + 1, j) >= DP(i, j + 1)) { ai_pair_emit(&p, '-', i, j, &out, &olen, &ocap); i++; }
-  else { ai_pair_emit(&p, '+', i, j, &out, &olen, &ocap); j++; }
+ while (!failed && i < p.na && j < p.nb) {
+  if (ai_pair_same(&p, i, j)) { failed = ai_pair_emit(&p, ' ', i, j, &out, &olen, &ocap); i++; j++; }
+  else if (DP(i + 1, j) >= DP(i, j + 1)) { failed = ai_pair_emit(&p, '-', i, j, &out, &olen, &ocap); i++; }
+  else { failed = ai_pair_emit(&p, '+', i, j, &out, &olen, &ocap); j++; }
  }
- while (i < p.na) { ai_pair_emit(&p, '-', i, j, &out, &olen, &ocap); i++; }
- while (j < p.nb) { ai_pair_emit(&p, '+', i, j, &out, &olen, &ocap); j++; }
+ while (!failed && i < p.na) { failed = ai_pair_emit(&p, '-', i, j, &out, &olen, &ocap); i++; }
+ while (!failed && j < p.nb) { failed = ai_pair_emit(&p, '+', i, j, &out, &olen, &ocap); j++; }
 #undef DP
 
  free(dp);
  wpe_ai_free_lines(p.la, p.na);
  wpe_ai_free_lines(p.lb, p.nb);
- if (!out) out = strdup("");    /* identical texts => empty diff */
+ if (failed) {
+  free(out);
+  return NULL;
+ }
+ if (!out) out = diff_strdup("");    /* identical texts => empty diff */
  return out;
 }
 
 /* ----- structured segments (per-hunk accept/reject) --------------------- */
 
-static void ai_seg_push(char ***arr, int *n, int *cap, const char *s)
+/**
+ * ai_seg_push - Add a copy of one line to one side of a segment.
+ * @arr/@n/@cap: the side's lines, their count and room; @s: the line.
+ * Return: 0, or -1 when memory is short (the side is as it was).
+ */
+static int ai_seg_push(char ***arr, int *n, int *cap, const char *s)
 {
+ char *copy;
+
  if (*n == *cap) {
-  *cap = *cap ? *cap * 2 : 8;
-  *arr = realloc(*arr, (size_t)(*cap) * sizeof **arr);
+  int want = *cap ? *cap * 2 : AI_SEG_ROOM_START;
+  char **grown = diff_realloc(*arr, (size_t)want * sizeof **arr);
+  if (!grown) return -1;
+  *arr = grown;
+  *cap = want;
  }
- (*arr)[(*n)++] = strdup(s);
+ copy = diff_strdup(s);
+ if (!copy) return -1;
+ (*arr)[(*n)++] = copy;
+ return 0;
 }
 
-/* The segments of two texts, lines compared by @same. */
+/**
+ * ai_seg_push_all - Add a copy of every line of a text to one side of a segment.
+ * Return: 0, or -1 when memory is short.
+ */
+static int ai_seg_push_all(char ***arr, int *n, int *cap, char **lines, int count)
+{
+ int k;
+
+ for (k = 0; k < count; k++)
+  if (ai_seg_push(arr, n, cap, lines[k]) != 0) return -1;
+ return 0;
+}
+
+/** ai_seg_drop - Let go of the lines of a segment that is not kept. */
+static void ai_seg_drop(wpe_ai_seg *seg)
+{
+ wpe_ai_free_lines(seg->a, seg->an);
+ wpe_ai_free_lines(seg->b, seg->bn);
+}
+
+/**
+ * ai_segs_add - Keep one finished segment at the end of the list.
+ * @segs/@ns/@cap: the list, its count and room; @seg: the segment, owned by the list from here
+ * on, or let go of when memory is short.
+ * Return: 0, or -1 when memory is short.
+ */
+static int ai_segs_add(wpe_ai_seg **segs, int *ns, int *cap, wpe_ai_seg *seg)
+{
+ if (*ns == *cap) {
+  int want = *cap ? *cap * 2 : AI_SEG_ROOM_START;
+  wpe_ai_seg *grown = diff_realloc(*segs, (size_t)want * sizeof **segs);
+  if (!grown) {
+   ai_seg_drop(seg);
+   return -1;
+  }
+  *segs = grown;
+  *cap = want;
+ }
+ (*segs)[(*ns)++] = *seg;
+ return 0;
+}
+
+/**
+ * ai_segs_whole - The one change hunk of two texts too long to compare: every old line, every new.
+ * Return: 0, or -1 when memory is short.
+ */
+static int ai_segs_whole(char **la, int na, char **lb, int nb, wpe_ai_seg **segs, int *ns, int *scap)
+{
+ wpe_ai_seg seg;
+ int acap = 0, bcap = 0;
+
+ memset(&seg, 0, sizeof seg);
+ seg.is_change = 1;
+ if (ai_seg_push_all(&seg.a, &seg.an, &acap, la, na) != 0 ||
+     ai_seg_push_all(&seg.b, &seg.bn, &bcap, lb, nb) != 0) {
+  ai_seg_drop(&seg);
+  return -1;
+ }
+ return ai_segs_add(segs, ns, scap, &seg);
+}
+
+/**
+ * ai_segs_walk - Cut two texts into kept and changed segments by their table of common lines.
+ * @la/@na, @lb/@nb: the lines; @same: how lines compare; @dp: the table, (na+1) by (nb+1).
+ * Return: 0, or -1 when memory is short.
+ */
+static int ai_segs_walk(char **la, int na, char **lb, int nb, ai_line_eq same, const int *dp,
+                        wpe_ai_seg **segs, int *ns, int *scap)
+{
+ int i = 0, j = 0;
+#define DP(I, J) dp[(size_t)(I) * (nb + 1) + (J)]
+ while (i < na || j < nb) {
+  wpe_ai_seg seg;
+  int acap = 0, bcap = 0, failed = 0;
+  memset(&seg, 0, sizeof seg);
+  if (i < na && j < nb && same(la[i], lb[j])) {
+   seg.is_change = 0;
+   while (!failed && i < na && j < nb && same(la[i], lb[j])) {
+    failed = ai_seg_push(&seg.a, &seg.an, &acap, la[i]); i++; j++;
+   }
+  } else {
+   seg.is_change = 1;
+   while (!failed && (i < na || j < nb) && !(i < na && j < nb && same(la[i], lb[j]))) {
+    if (j >= nb || (i < na && DP(i + 1, j) >= DP(i, j + 1))) {
+     failed = ai_seg_push(&seg.a, &seg.an, &acap, la[i]); i++;
+    } else {
+     failed = ai_seg_push(&seg.b, &seg.bn, &bcap, lb[j]); j++;
+    }
+   }
+  }
+  if (failed) {
+   ai_seg_drop(&seg);
+   return -1;
+  }
+  if (ai_segs_add(segs, ns, scap, &seg) != 0) return -1;
+ }
+#undef DP
+ return 0;
+}
+
+/**
+ * ai_diff_segments_by - The segments of two texts, lines compared by @same.
+ *
+ * What the user gets: the hunks of the whole change, or, when memory runs short at any point,
+ * none and the failure said, so no review shows part of a change and no accept writes a text
+ * cut short.
+ * Return: the segment count with *out malloc'd, or WPE_AI_DIFF_NO_MEMORY with *out NULL.
+ */
 static int ai_diff_segments_by(const char *a, const char *b, ai_line_eq same,
                                wpe_ai_seg **out)
 {
  char **la, **lb;
- int na, nb, i, j;
- int *dp;
+ int na, nb, i, j, failed;
+ int *dp = NULL;
  wpe_ai_seg *segs = NULL;
  int ns = 0, scap = 0;
 
+ *out = NULL;
  na = wpe_ai_split_lines(a, &la);
  nb = wpe_ai_split_lines(b, &lb);
- *out = NULL;
-
- /* Pathological size: one all-encompassing change hunk (skip the O(n*m) LCS). */
- if (na > AI_DIFF_MAX_LINES || nb > AI_DIFF_MAX_LINES) {
-  wpe_ai_seg seg;
-  int acap = 0, bcap = 0;
-  memset(&seg, 0, sizeof seg);
-  seg.is_change = 1;
-  for (i = 0; i < na; i++) ai_seg_push(&seg.a, &seg.an, &acap, la[i]);
-  for (j = 0; j < nb; j++) ai_seg_push(&seg.b, &seg.bn, &bcap, lb[j]);
-  segs = malloc(sizeof *segs);
-  if (segs) segs[ns++] = seg;
-  wpe_ai_free_lines(la, na); wpe_ai_free_lines(lb, nb);
-  *out = segs;
-  return ns;
+ if (na < 0 || nb < 0) {
+  failed = -1;
+ } else if (na > AI_DIFF_MAX_LINES || nb > AI_DIFF_MAX_LINES) {
+  /* Pathological size: one all-encompassing change hunk (skip the O(n*m) LCS). */
+  failed = ai_segs_whole(la, na, lb, nb, &segs, &ns, &scap);
+ } else {
+  dp = diff_calloc((size_t)(na + 1) * (nb + 1), sizeof *dp);
+  failed = dp ? 0 : -1;
  }
-
- dp = calloc((size_t)(na + 1) * (nb + 1), sizeof *dp);
- if (!dp) { wpe_ai_free_lines(la, na); wpe_ai_free_lines(lb, nb); return 0; }
+ if (dp) {
 #define DP(I, J) dp[(size_t)(I) * (nb + 1) + (J)]
- for (i = na - 1; i >= 0; i--)
-  for (j = nb - 1; j >= 0; j--) {
-   if (same(la[i], lb[j])) DP(i, j) = DP(i + 1, j + 1) + 1;
-   else DP(i, j) = DP(i + 1, j) >= DP(i, j + 1) ? DP(i + 1, j) : DP(i, j + 1);
-  }
-
- i = j = 0;
- while (i < na || j < nb) {
-  wpe_ai_seg seg;
-  int acap = 0, bcap = 0;
-  memset(&seg, 0, sizeof seg);
-  if (i < na && j < nb && same(la[i], lb[j])) {
-   seg.is_change = 0;
-   while (i < na && j < nb && same(la[i], lb[j])) {
-    ai_seg_push(&seg.a, &seg.an, &acap, la[i]); i++; j++;
+  for (i = na - 1; i >= 0; i--)
+   for (j = nb - 1; j >= 0; j--) {
+    if (same(la[i], lb[j])) DP(i, j) = DP(i + 1, j + 1) + 1;
+    else DP(i, j) = DP(i + 1, j) >= DP(i, j + 1) ? DP(i + 1, j) : DP(i, j + 1);
    }
-  } else {
-   seg.is_change = 1;
-   while ((i < na || j < nb) && !(i < na && j < nb && same(la[i], lb[j]))) {
-    if (j >= nb || (i < na && DP(i + 1, j) >= DP(i, j + 1))) {
-     ai_seg_push(&seg.a, &seg.an, &acap, la[i]); i++;
-    } else {
-     ai_seg_push(&seg.b, &seg.bn, &bcap, lb[j]); j++;
-    }
-   }
-  }
-  if (ns == scap) { scap = scap ? scap * 2 : 8; segs = realloc(segs, (size_t)scap * sizeof *segs); }
-  segs[ns++] = seg;
- }
 #undef DP
- free(dp);
+  failed = ai_segs_walk(la, na, lb, nb, same, dp, &segs, &ns, &scap);
+  free(dp);
+ }
  wpe_ai_free_lines(la, na);
  wpe_ai_free_lines(lb, nb);
+ if (failed) {
+  wpe_ai_segs_free(segs, ns);
+  return WPE_AI_DIFF_NO_MEMORY;
+ }
  *out = segs;
  return ns;
 }

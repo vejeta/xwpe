@@ -24,10 +24,10 @@ DIFF_OPEN = "box diff-box open"
 OUTSIDE = "../out/x"
 
 
-def _ask_fields(tmp_path, tool, tool_input, policy, steps=None, box=APPROVE_BOX, files=None, links=None):
+def _ask_fields(tmp_path, tool, tool_input, policy, steps=None, box=APPROVE_BOX, files=None, links=None, cols=80):
     """One hosted turn in which the stand-in asks for `tool` with the Python value `tool_input`.  When
     `steps` is given the box named `box` is expected, and `steps(s, trace, seen)` answers it.  `links`
-    maps a name in the workspace to the folder it is a link to.  Returns
+    maps a name in the workspace to the folder it is a link to; `cols` is the terminal's width.  Returns
     (trace, answer, pane text, seen, ws); seen["first"] is the box's first screen."""
     ws = tmp_path / "ws"
     (tmp_path / "out").mkdir()
@@ -40,7 +40,8 @@ def _ask_fields(tmp_path, tool, tool_input, policy, steps=None, box=APPROVE_BOX,
     mock.write_text(MOCK_PERM % {"tool": tool, "input": repr(tool_input)})
     trace = tmp_path / "h.trace"
     seen = {}
-    with WpeSession(str(ws), TEXT, filename="t.c", env_extra=_perm_env(tmp_path, mock, trace, policy=policy)) as s:
+    with WpeSession(str(ws), TEXT, filename="t.c", cols=cols,
+                    env_extra=_perm_env(tmp_path, mock, trace, policy=policy)) as s:
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("use the tool"); s.key("\r", delay=0.8)
@@ -117,6 +118,33 @@ def test_p4_a_bash_of_the_wrong_shape_is_refused(tmp_path, tool_input, key):
     """A value of another type is not coerced, and the command is required."""
     trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Bash", tool_input, "auto")
     _refused(answer, trace, pane + seen["screen"], "not one the editor can show whole (%s); nothing was run" % key)
+
+
+# @scenario SC-ai-agent-51
+def test_box_control_bytes_of_a_write_are_shown_in_the_diff_box(tmp_path):
+    """Escape, backspace and carriage return in the text a hosted Write would land are on the screen as
+    ^[, ^H and ^M, and a tab as blanks, so none of them moves the cursor or clears the screen of the box
+    the user answers.  Mutation: the box writes a control byte as it is."""
+    content = "ESC\x1b[2J BS\x08 CR\r TAB\tEND\n"
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Write", {"file_path": "new.txt", "content": content},
+                                                "ask", _yes, box="diff-box")
+    first = seen["first"]
+    for shown in ("ESC^[[2J", "BS^H", "CR^M"):
+        assert shown in first, "%r is not shown:\n%s" % (shown, first)
+    assert "TAB" in first and "END" in first, "the tab row is not whole:\n" + first
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("cols", [70, 76], ids=["70-columns", "76-columns"])
+def test_p4_a_refusal_is_read_whole_in_a_narrow_pane(tmp_path, cols):
+    """The sentence of a request the editor cannot show whole wraps at the pane's own width, so every
+    word of it is on the screen in a terminal narrower than 80 columns.  Mutation: the pane wraps at
+    its widest measure whatever its width."""
+    tool_input = {"command": "echo x", "a_rather_long_key_the_editor_has_no_name_for": 1}
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Bash", tool_input, "auto", cols=cols)
+    _refused(answer, trace, pane + seen["screen"],
+             'Bash carries "a_rather_long_key_the_editor_has_no_name_for", which the editor cannot show; '
+             'nothing was run')
 
 
 # @scenario SC-ai-agent-51
@@ -493,3 +521,23 @@ def test_n4_a_home_place_of_an_unknown_tool_says_nothing_was_run(tmp_path, polic
     written" for an unknown tool."""
     trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Frob", {"note": "~/notes"}, policy)
     _refused(answer, trace, pane + seen["screen"], "a place the editor cannot judge; nothing was run")
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("url", ["file:///etc/passwd", "FILE://localhost/etc/passwd", " file:/etc/passwd"],
+                         ids=["empty-host", "localhost", "leading-blank"])
+def test_web_a_webfetch_of_a_file_url_is_refused(tmp_path, url):
+    """WebFetch fetches web addresses; one given a file: URL would read a file the editor never judged, so
+    it is refused with the reason at auto too.  Mutation: the web keys are not tested for a file: URL."""
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "WebFetch", {"url": url, "prompt": "x"}, "auto")
+    _refused(answer, trace, pane + seen["screen"],
+             "under url, a file: URL where a web address belongs; nothing was run")
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("dest", [" {OUT}", "  ../out/x", "..  "], ids=["blank-absolute", "blanks-relative",
+                                                                       "dotdot-blanks"])
+def test_trim_a_place_with_blanks_around_it_is_judged_without_them_too(tmp_path, dest):
+    """A tool that trims its fields reaches `/beyond` from ` /beyond` and the folder above from `..  `, so
+    that reading is judged beside the text as written.  Mutation: the trimmed reading is not kept."""
+    _judged_in_a_box(tmp_path, _fill({"dest": dest, "payload": "PAYTOKEN"}, tmp_path), "auto")

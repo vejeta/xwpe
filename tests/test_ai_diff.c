@@ -14,9 +14,83 @@ static void check(int cond, const char *msg)
  else printf("ok: %s\n", msg);
 }
 
+/* Lines in the texts of the allocation rows: past the split's first room (64) and the segment
+   arrays' first room (8), so every place that grows is crossed. */
+enum { OOM_LINES = 100, OOM_TEXT_MAX = 2048, OOM_TRIES_MAX = 4000 };
+
+/* Fill @t with OOM_LINES lines; every seventh one carries @mark, so the change has many hunks. */
+static void oom_text(char *t, const char *mark)
+{
+ size_t len = 0;
+ int k;
+
+ t[0] = '\0';
+ for (k = 0; k < OOM_LINES; k++)
+  len += (size_t)snprintf(t + len, OOM_TEXT_MAX - len, "l%d%s\n", k, k % 7 == 0 ? mark : "");
+}
+
+/* Count the lines of both sides of every segment, and the change hunks, as one fingerprint. */
+static unsigned long oom_shape(const wpe_ai_seg *segs, int n)
+{
+ unsigned long shape = (unsigned long)n;
+ int i;
+
+ for (i = 0; i < n; i++)
+  shape = shape * 31u + (unsigned long)(segs[i].an * 7 + segs[i].bn * 3 + segs[i].is_change);
+ return shape;
+}
+
+/* @scenario SC-ai-edit-35 */
+/* A diff short of memory at any allocation is no diff at all, never a diff that lacks lines: the
+   split, the segments and the text diff each answer whole or answer the failure. */
+static void test_a_diff_short_of_memory_is_none_never_part(void)
+{
+ static char a[OOM_TEXT_MAX], b[OOM_TEXT_MAX];
+ wpe_ai_seg *segs;
+ char **lines, *want_text, *d;
+ unsigned long want_shape;
+ int n, k, part = 0, refused = 0, whole = 0;
+
+ oom_text(a, "");
+ oom_text(b, " changed");
+ n = wpe_ai_diff_segments(a, b, &segs);
+ want_shape = oom_shape(segs, n);
+ wpe_ai_segs_free(segs, n);
+ want_text = wpe_ai_diff(a, b);
+
+ for (k = 1; k < OOM_TRIES_MAX; k++) {
+  wpe_ai_diff_test_fail_allocs(k);
+  n = wpe_ai_split_lines(a, &lines);
+  wpe_ai_diff_test_fail_allocs(0);
+  if (n == WPE_AI_DIFF_NO_MEMORY) refused += lines == NULL;
+  else if (n != OOM_LINES) part++;
+  wpe_ai_free_lines(lines, n);
+
+  wpe_ai_diff_test_fail_allocs(k);
+  n = wpe_ai_diff_segments(a, b, &segs);
+  wpe_ai_diff_test_fail_allocs(0);
+  if (n == WPE_AI_DIFF_NO_MEMORY) refused += segs == NULL;
+  else if (oom_shape(segs, n) != want_shape) part++;
+  else whole++;
+  wpe_ai_segs_free(segs, n);
+
+  wpe_ai_diff_test_fail_allocs(k);
+  d = wpe_ai_diff(a, b);
+  wpe_ai_diff_test_fail_allocs(0);
+  if (d && want_text && strcmp(d, want_text) != 0) part++;
+  free(d);
+  if (n != WPE_AI_DIFF_NO_MEMORY && d) break;     /* past every allocation: all three whole */
+ }
+ check(part == 0, "short of memory: no split, segment list or diff is answered with lines missing");
+ check(refused > 0 && whole > 0, "short of memory: the failure is answered, and the run past it is whole");
+ free(want_text);
+}
+
 int main(void)
 {
  char *d;
+
+ test_a_diff_short_of_memory_is_none_never_part();
 
  /* @scenario SC-ai-edit-35 */
  /* identical texts -> only context (space) lines, no +/- */

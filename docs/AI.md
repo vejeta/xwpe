@@ -251,7 +251,10 @@ restores from git. Its file tools (`Read`, `Grep`, `Glob`, `LS`, `Write`, `Edit`
 scope below: beyond it a read or a write asks, even under *auto*; inside it a
 read is never asked, at any dial, as for the editor's own read tools; a file
 tool that names no path is refused, and a tool the editor does not know that
-names a file is judged like a write. The CLI starts in the workspace folder, so
+names a file is judged like a write. A read is judged on every place it names:
+a second key that holds a path, and the pattern of a `Glob`, whatever its `path`;
+what a `Grep` looks for (`pattern`, `glob`) and the names `LS` leaves out
+(`ignore`) are no place. The CLI starts in the workspace folder, so
 a relative path means the same place to both. Folders you already opened are
 passed to the CLI as `--add-dir`. (A checkpoint is taken either way, announced with the same
 `[agent] checkpoint taken` line as the built-in loop).
@@ -285,7 +288,10 @@ it is, and one beyond the workspace is asked about at auto. Any other `file:` UR
 reason. A `file:` word later in a text (`see (file:x)`) is a URL of its own, and
 the path of a URL is also judged cut short at a blank, a `!` or any other byte that
 is no part of a name, where a tool that takes a word or a jar entry stops reading
-(`file:///ws/link and more` is judged as `/ws/link` too). The editor judges the places a request spells out; a place the tool builds
+(`file:///ws/link and more` is judged as `/ws/link` too). A place with blanks or
+control bytes around it is judged as written and also without them, where a tool
+that trims its fields reads it (` /etc/x` and `..  ` are judged as `/etc/x` and
+`..` too). The editor judges the places a request spells out; a place the tool builds
 itself, by joining two fields, by decoding a text or by reading a URL of another
 scheme as a file (`vscode://file/...`, `sftp://localhost/...`), cannot be seen
 before the tool runs. A text that starts with `~` names a home folder the editor
@@ -299,7 +305,8 @@ field its request carries. `Bash` (`command`, `description`,
 read key by key: a request with only its main field is asked in the pane as
 before, one with more is asked in the paging box with one row per field, and a
 key outside the list, or a value of another type, refuses the request with the
-reason. A tool the editor has no table for shows all its fields, one row each
+reason. A `WebFetch` whose `url` is a `file:` URL is refused with the reason,
+since a web address belongs there. A tool the editor has no table for shows all its fields, one row each
 (`name: value`), and is never asked with an empty argument. The file is read when the box
 is made and the CLI writes after your yes. If the file changes in between, a
 `Write` still puts down the text you saw, and an `Edit` puts down the change you

@@ -9236,6 +9236,19 @@ static int ai_hunk_collect_decisions(FENSTER *f, wpe_ai_seg *segs, int nseg,
 }
 
 /**
+ * ai_diff_say_nomem - Say that a change could not be compared for want of memory.
+ * @f: the window the change was for.
+ *
+ * What the user gets: a reply or a proposal the diff owner could not lay out is
+ * said as such and nothing of it is applied, so the window is never given a text
+ * built from part of the change, and a quiet screen is not read as "no change".
+ */
+static void ai_diff_say_nomem(FENSTER *f)
+{
+ wpe_buffer_say_nomem(e_window_text(f), "the diff of the change");
+}
+
+/**
  * ai_segs_join_chosen - Build the file's new text from the accepted hunks.
  * @segs/@nseg: the segments; @acc: which changed segments were accepted.
  *
@@ -11389,7 +11402,9 @@ static void ai_edit_done(ai_async_op *op)
  nseg = wpe_ai_diff_reply_segments(now ? now : "", clean, &segs);
  free(now);
  for (i = 0; i < nseg; i++) if (segs[i].is_change) { has_change = 1; break; }
- if (!has_change) {
+ if (nseg == WPE_AI_DIFF_NO_MEMORY) {
+  ai_diff_say_nomem(f);
+ } else if (!has_change) {
   ai_pane(f, "[AI edit] no change", AI_ROLE_MACHINERY, 0);
   wpe_ai_trace("edit no-change");
  } else {
@@ -12716,8 +12731,10 @@ static char *ai_cursor_line_with(const char *prefix, size_t plen, const char *in
  *
  * Nothing is appended for empty text, so a completion on the first or last
  * line has no empty context segment above or below it.
+ * Return: 0, or WPE_AI_DIFF_NO_MEMORY when the lines could not be held, so the
+ * completion is not offered with the text above or below it missing.
  */
-static void ai_segs_add_context(wpe_ai_seg *segs, int *n, const char *text)
+static int ai_segs_add_context(wpe_ai_seg *segs, int *n, const char *text)
 {
  wpe_ai_seg *seg = &segs[*n];
  memset(seg, 0, sizeof *seg);
@@ -12725,25 +12742,48 @@ static void ai_segs_add_context(wpe_ai_seg *segs, int *n, const char *text)
  seg->an = wpe_ai_split_lines(text, &seg->a);
  if (seg->an > 0) {
   (*n)++;
-  return;
+  return 0;
  }
  wpe_ai_free_lines(seg->a, 0);
  seg->a = NULL;
+ if (seg->an < 0) return WPE_AI_DIFF_NO_MEMORY;
+ seg->an = 0;
+ return 0;
 }
 
 /**
  * ai_segs_add_change - Append the hunk in which @old_text becomes @new_text.
  * @segs/@n: the segment array and its count.
+ * Return: 0, or WPE_AI_DIFF_NO_MEMORY when either side could not be held (nothing appended).
  */
-static void ai_segs_add_change(wpe_ai_seg *segs, int *n, const char *old_text,
-                               const char *new_text)
+static int ai_segs_add_change(wpe_ai_seg *segs, int *n, const char *old_text,
+                              const char *new_text)
 {
  wpe_ai_seg *seg = &segs[*n];
  memset(seg, 0, sizeof *seg);
  seg->is_change = 1;
  seg->an = wpe_ai_split_lines(old_text, &seg->a);
  seg->bn = wpe_ai_split_lines(new_text, &seg->b);
+ if (seg->an < 0 || seg->bn < 0) {
+  wpe_ai_free_lines(seg->a, seg->an);
+  wpe_ai_free_lines(seg->b, seg->bn);
+  memset(seg, 0, sizeof *seg);
+  return WPE_AI_DIFF_NO_MEMORY;
+ }
  (*n)++;
+ return 0;
+}
+
+/**
+ * ai_complete_segments_fill - Put the context above, the hunk and the context below in @segs.
+ * Return: 0, or WPE_AI_DIFF_NO_MEMORY when any part could not be held.
+ */
+static int ai_complete_segments_fill(wpe_ai_seg *segs, int *n, const char *above, const char *old_line,
+                                     const char *new_lines, const char *below)
+{
+ if (ai_segs_add_context(segs, n, above) != 0) return WPE_AI_DIFF_NO_MEMORY;
+ if (ai_segs_add_change(segs, n, old_line, new_lines) != 0) return WPE_AI_DIFF_NO_MEMORY;
+ return ai_segs_add_context(segs, n, below);
 }
 
 /**
@@ -12774,13 +12814,12 @@ static int ai_complete_segments(const ai_complete_ud *c, const char *clean,
  int n = 0;
 
  *out = NULL;
- if (above && old_line && new_lines && segs) {
-  ai_segs_add_context(segs, &n, above);
-  ai_segs_add_change(segs, &n, old_line, new_lines);
-  ai_segs_add_context(segs, &n, below);
+ if (above && old_line && new_lines && segs &&
+     ai_complete_segments_fill(segs, &n, above, old_line, new_lines, below) == 0) {
   *out = segs;
  } else {
-  free(segs);
+  wpe_ai_segs_free(segs, n);
+  n = 0;
  }
  free(above);
  free(old_line);
@@ -20089,6 +20128,10 @@ static int ai_plan_review_file(FENSTER *w, const ai_proposal *p)
  char *result;
  ns = wpe_ai_diff_reply_segments(now ? now : "", p->text, &segs);
  free(now);
+ if (ns == WPE_AI_DIFF_NO_MEMORY) {
+  ai_diff_say_nomem(w);
+  return 0;
+ }
  result = ai_hunk_apply(w, segs, ns, NULL, NULL, NULL);
  if (result) {
   e_ai_apply_text(w, result);
@@ -20117,6 +20160,10 @@ static void ai_plan_apply_file(FENSTER *w, const ai_proposal *p)
 
  ns = wpe_ai_diff_reply_segments(now ? now : "", p->text, &segs);
  free(now);
+ if (ns == WPE_AI_DIFF_NO_MEMORY) {
+  ai_diff_say_nomem(w);
+  return;
+ }
  acc = malloc((size_t)(ns > 0 ? ns : 1) * sizeof *acc);
  if (acc) {
   for (k = 0; k < ns; k++) acc[k] = 1;
@@ -21152,27 +21199,23 @@ static void host_no_place_refusal(FENSTER *f, enum host_tool_class cls, const ch
 }
 
 /**
- * host_scope_decide - Judge a hosted read tool's path by the workspace scope.
+ * host_scope_decide_place - Judge one place a hosted read names by the workspace scope.
  * @f: the window the pane belongs to; @name: the CLI's tool; @cls: its class;
- * @path: the path its request carried, or NULL; @why/@whysz: receive the sentence when the
+ * @path: the place, or NULL; @why/@whysz: receive the sentence when the
  * request was refused for a path the editor cannot place.
  *
  * The scope is the same one the editor's own tools answer to: inside it, the
  * dial decides as it always did; beyond it the user is asked at every dial,
- * auto included, with the read box.  A write is not judged here but by
- * host_write_decides, in the box that shows what it writes.  A command, and a
- * tool the editor does not know that names no path, is not judged here.  A
- * read of `~`, or with no path, is refused with its reason (@why), never
- * with the user's "no".
+ * auto included, with the read box.  A read of `~`, or with no path, is
+ * refused with its reason (@why), never with the user's "no".
  * Return: HOST_SCOPE_DIAL, HOST_SCOPE_ALLOW or HOST_SCOPE_DENY.
  */
-static enum host_scope_answer host_scope_decide(FENSTER *f, const char *name, enum host_tool_class cls,
-                                                const char *path, char *why, size_t whysz)
+static enum host_scope_answer host_scope_decide_place(FENSTER *f, const char *name, enum host_tool_class cls,
+                                                      const char *path, char *why, size_t whysz)
 {
  char folder[AI_LANDING_PLACE_MAX], abs[WPE_PATH_RESOLVED_MAX];
  const char *target;
  enum ai_scope_verdict verdict;
- if (cls != HOST_TOOL_CLASS_READ) return HOST_SCOPE_DIAL;
  target = ai_host_scope_path(name, path, abs, sizeof abs);
  if (!target) {
   host_no_place_refusal(f, cls, name, path, why, whysz);
@@ -21182,6 +21225,38 @@ static enum host_scope_answer host_scope_decide(FENSTER *f, const char *name, en
  if (verdict == AI_SCOPE_INSIDE_SCOPE) return HOST_SCOPE_DIAL;
  if (verdict == AI_SCOPE_USER_ALLOWED) return HOST_SCOPE_ALLOW;
  return HOST_SCOPE_DENY;
+}
+
+/**
+ * host_scope_decide - Judge a hosted read tool by every place it names.
+ * @f: the window the pane belongs to; @name: the CLI's tool; @cls: its class;
+ * @act: the request read whole; @why/@whysz: receive the sentence of a refusal.
+ *
+ * What the user gets: a read that names a second place, or a Glob whose pattern
+ * lies beyond the workspace whatever its path, is judged on each place
+ * (host_scope_decide_place), so the one beyond is asked about at auto and is not
+ * hidden behind the path inside.  A read whose path key names no place (none,
+ * or an array) is judged as such first, so a Read is refused and a search is
+ * judged at the working folder, and then on the other places it names.  A no or a place the editor cannot judge
+ * refuses the request; a yes to a place beyond lets it pass the dial.  A write
+ * is not judged here but by host_write_decides, in the box that shows what it
+ * writes, and a command or a tool the editor does not know is not judged here.
+ * Return: HOST_SCOPE_DIAL, HOST_SCOPE_ALLOW or HOST_SCOPE_DENY.
+ */
+static enum host_scope_answer host_scope_decide(FENSTER *f, const char *name, enum host_tool_class cls,
+                                                const wpe_host_act *act, char *why, size_t whysz)
+{
+ enum host_scope_answer answer = HOST_SCOPE_DIAL, one;
+ int i;
+ if (cls != HOST_TOOL_CLASS_READ) return HOST_SCOPE_DIAL;
+ if (!act->path || act->npaths == 0) answer = host_scope_decide_place(f, name, cls, act->path, why, whysz);
+ if (answer == HOST_SCOPE_DENY) return HOST_SCOPE_DENY;
+ for (i = 0; i < act->npaths; i++) {
+  one = host_scope_decide_place(f, name, cls, act->paths[i], why, whysz);
+  if (one == HOST_SCOPE_DENY) return HOST_SCOPE_DENY;
+  if (one == HOST_SCOPE_ALLOW) answer = HOST_SCOPE_ALLOW;
+ }
+ return answer;
 }
 
 /* What the engine reads when the editor's own refusal does not fit the room of a reason. */
@@ -21862,7 +21937,7 @@ static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const ch
   path = judged.path;
   ok = host_write_decides(f, cls, name, &judged, why, whysz);
  } else {
-  scope = host_scope_decide(f, name, cls, path, why, whysz);
+  scope = host_scope_decide(f, name, cls, act, why, whysz);
   if (scope == HOST_SCOPE_DIAL)
    ok = host_dial_decides(f, cls, name, shown, act, why, whysz);
   else

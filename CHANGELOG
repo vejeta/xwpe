@@ -42,6 +42,13 @@ Bugs fixed in 1.6.x:
   unknown tool).  A file: word later in a text is a URL of its own, and the path
   of a file: URL is also judged cut short at a blank, a ! or any other byte that is
   no part of a name, where a tool that takes a word or a jar entry stops reading.
+* Security: a hosted WebFetch of a file: URL is refused with the reason.  A place
+  with blanks around it is also judged without them, as a tool that trims reads
+  it.  A hosted read is judged on every place it names, a Glob pattern beyond the
+  workspace included, so it is asked about at auto; a Grep pattern is no place.
+* A diff the assistant could not make for want of memory is said as such and
+  nothing of it is applied, where Apply all could put an empty or cut-short text
+  in the window.
 * The assistant pane wraps a line that holds a tab or a control byte where it is
   drawn, so no word of it is pushed past the pane's edge and lost.
 * A hosted write to a file that does not exist yet is asked about even when it is

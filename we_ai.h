@@ -660,15 +660,23 @@ char *wpe_ai_diff(const char *a, const char *b);
  * line instead of the changed lines?  The line counts of both texts are given back. */
 int wpe_ai_diff_is_large(const char *a, const char *b, int *old_lines, int *new_lines);
 
+/* What the split and the segments answer when memory ran short at any point:
+ * no lines and no segments, never part of them. */
+#define WPE_AI_DIFF_NO_MEMORY (-1)
+/* Tests only: from the n-th allocation of the diff owner on, every one fails (0: none). */
+void wpe_ai_diff_test_fail_allocs(int n);
+
 /* Split text into its lines, the '\n' removed; a last line without '\n' still
  * counts.  *lines is a malloc'd array of malloc'd strings, the same shape as a
- * segment's a[]/b[] below (free with wpe_ai_free_lines).  Returns the count. */
+ * segment's a[]/b[] below (free with wpe_ai_free_lines).  Returns the count, or
+ * WPE_AI_DIFF_NO_MEMORY with *lines NULL. */
 int  wpe_ai_split_lines(const char *t, char ***lines);
 void wpe_ai_free_lines(char **lines, int n);
 
 /* Structured diff for per-hunk accept/reject.  A segment is either kept context
  * (is_change=0, lines in a[]) or a change hunk (is_change=1, old lines in a[],
- * new lines in b[]).  Returns the segment count; *segs is malloc'd. */
+ * new lines in b[]).  Returns the segment count with *segs malloc'd, or
+ * WPE_AI_DIFF_NO_MEMORY with *segs NULL. */
 typedef struct {
  int    is_change;
  char **a; int an;

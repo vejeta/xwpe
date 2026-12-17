@@ -866,6 +866,44 @@ def test_a_hosted_search_with_no_path_is_judged_at_the_working_directory(tmp_pat
     assert _allowed(resp), resp
 
 
+# @scenario SC-ai-agent-89
+@needs_host
+@pytest.mark.parametrize("tool,tool_input", [
+    ("Glob", '{"pattern": %r, "path": %r}'), ("Read", '{"file_path": %r, "pages": %r}'),
+    ("Glob", '{"pattern": %r}')],
+    ids=["glob-pattern", "second-key", "glob-pattern-no-path"])
+def test_a_hosted_read_is_judged_on_every_place_it_names(tmp_path, tool, tool_input):
+    """A Glob whose pattern is a folder beyond the workspace reads there whatever its path, and a read
+    that names a second place is judged on it too, at auto.  Mutation: a read is judged by its path key
+    only."""
+    tree = Tree(tmp_path)
+    if tool == "Glob" and "path" not in tool_input:
+        request = tool_input % (str(tree.out) + "/*",)
+    elif tool == "Glob":
+        request = tool_input % (str(tree.out) + "/*", str(tree.ws))
+    else:
+        request = tool_input % (str(tree.ws / "in.txt"), str(tree.out / "a.txt"))
+    screens, screen, resp, trace = _host_perm(tree, tool, request, "auto", ["n"])
+    assert screens and BOX_MARK in screens[0], "a read of a place beyond passed at auto:\n" + screen
+    assert '"behavior":"deny"' in resp.replace(" ", ""), resp
+
+
+# @scenario SC-ai-agent-89
+@needs_host
+@pytest.mark.parametrize("tool_input", ['{"pattern": "/etc/x", "path": %r}', '{"pattern": "x", "glob": "/etc/*", "path": %r}',
+                                        '{"path": %r, "ignore": ["/etc/*"]}'],
+                         ids=["grep-pattern", "grep-glob", "ls-ignore"])
+def test_a_hosted_search_pattern_is_no_place(tmp_path, tool_input):
+    """What a search looks for (a Grep pattern, a file filter, the names LS leaves out) is no place, so a
+    search inside the workspace passes at auto however its pattern is spelled.  Guard, green on the
+    base.  Mutation: every string of a read is judged as a place."""
+    tree = Tree(tmp_path)
+    tool = "LS" if "ignore" in tool_input else "Grep"
+    screens, screen, resp, trace = _host_perm(tree, tool, tool_input % str(tree.ws), "auto", [])
+    assert not screens, "a search inside the workspace asked for its pattern:\n" + screens[0]
+    assert _allowed(resp), resp
+
+
 # --- how the hosted engine is launched, per dial ---------------------------------
 
 def _argv(tmp_path, policy, extra_lines=()):
