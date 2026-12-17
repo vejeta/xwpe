@@ -3279,6 +3279,7 @@ EXTRA_DIST = \
   tests/wayland/test_hold_menu_divider.py \
   tests/wayland/test_hold_menu_row.py \
   tests/wayland/test_hold_repeat.py \
+  tests/wayland/test_key_repeat.py \
   tests/wayland/test_line_commands.py \
   tests/wayland/test_line_endings.py \
   tests/wayland/test_list_entry.py \
