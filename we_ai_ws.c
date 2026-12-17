@@ -2540,6 +2540,8 @@ static int ws_checkpoint_stopped(int how, long began)
  return how == WPE_AI_WAIT_LATE ? WPE_AI_CK_LATE : WPE_AI_CK_STOPPED;
 }
 
+static void ws_facts_forget_give_up(void);
+
 /**
  * wpe_ai_checkpoint_create - Take the checkpoint a run is covered by, in a wait the user can stop.
  * @f: any window of the editor; @scope/@nscope: the files the run may touch.
@@ -2557,6 +2559,7 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
  int built, how;
 
  ck_clear();
+ ws_facts_forget_give_up();                    /* a new run: git is asked about the writes again */
  wpe_ai_wait_scope_enter(&wait, &ws_words_checkpoint, 0);
  built = ws_checkpoint_build(f, scope, nscope);
  how = wpe_ai_wait_scope_leave(&wait);
@@ -10097,6 +10100,27 @@ static void ws_facts_take_repository(WpeGitFacts *facts, const char *dir, const 
  free(buf);
 }
 
+/** The repository whose question to git was stopped (Esc, the tool limit, the editor's end) in this run: git is not asked about it again until the next run's checkpoint. */
+static char ws_facts_given_up[WPE_PATH_SIZE];
+
+/** ws_facts_give_up - Remember that the user, or the limit, ended the question to git about @rroot. */
+static void ws_facts_give_up(const char *rroot)
+{
+ WPE_FMT_SHOWN(ws_facts_given_up, "%s", rroot);
+}
+
+/** ws_facts_is_given_up - Was the question to git about @rroot ended in this run? */
+static int ws_facts_is_given_up(const char *rroot)
+{
+ return ws_facts_given_up[0] && strcmp(ws_facts_given_up, rroot) == 0;
+}
+
+/** ws_facts_forget_give_up - A new run: git may be asked again. */
+static void ws_facts_forget_give_up(void)
+{
+ WPE_FMT_SHOWN(ws_facts_given_up, "%s", "");
+}
+
 /**
  * ws_facts_ask_for_write - Ask git what it reads and runs in a repository, for the write the edit tool is about to make.
  * @rroot: the resolved workspace.
@@ -10111,14 +10135,18 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
  WpeAiWaitScope scope;
  WpeGitFacts f;
  const WpeGitFacts *kept = NULL;
+ int how;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
  wpe_gitfacts_init(&f);
  ws_facts_take_user_files(&f, rroot);
  ws_facts_take_repository(&f, rroot, rroot);
  wpe_contain_facts_files_set(NULL, 0);
- if (wpe_ai_wait_scope_leave(&scope) == WPE_AI_WAIT_WHOLE)
+ how = wpe_ai_wait_scope_leave(&scope);
+ if (how == WPE_AI_WAIT_WHOLE)
   kept = wpe_gitfacts_cache_put(rroot, &f);
+ else
+  ws_facts_give_up(rroot);
  if (!kept) {
   wpe_ai_trace("gitfacts for the edit tool: git could not be asked");
   wpe_gitfacts_free(&f);
@@ -10138,13 +10166,16 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
  * writes a config file git reads or a script a value names.  The answer is
  * git's own, kept while the config files it came from are untouched, so the
  * question costs a sandboxed run once and again only after a config changed.
- * When git cannot answer, the caller asks the user.
+ * When git cannot answer, the caller asks the user.  A question the user stopped with Esc (or that ran out
+ * of time) is not put again for any write of the same run, wherever the judge is called from: one Esc ends
+ * the run's questions to git about that repository.
  * Return: 1 git runs or reads the file, 0 it does not, -1 git could not be asked.
  */
 static int ws_ask_git_about_write(const char *rroot, const char *rpath)
 {
  const WpeGitFacts *kept = wpe_gitfacts_cache_get(rroot);
 
+ if (!kept && ws_facts_is_given_up(rroot)) return -1;
  if (!kept) {
   kept = ws_facts_ask_for_write(rroot);
   if (!kept) return -1;

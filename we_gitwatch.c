@@ -3184,7 +3184,7 @@ static void gwj_say_replay(WpeGitSayFn say, void *data, const char *root)
  char line[GW_LINE_MAX + WPE_PATH_SIZE];
 
  if (say && WPE_FMT_SHOWN(line, "[AI] the editor ended while an assistant command was running in %s. "
-                          "Its check ran now:", root) == WPE_FMT_OK)
+                          "Checking what it left:", root) == WPE_FMT_OK)
   say(line, data);
 }
 

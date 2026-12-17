@@ -17971,11 +17971,7 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
   ai_agent_show_git_running(f, arg);
  else
   ai_agent_show_running(f, AI_TOOL_RUN_COMMAND);
- step = ai_tool_command_start(arg, 1, with_git, text);
- if (with_git && step != AI_STEP_WAITS)
-  ai_pane(f, "[AI] git work was not started: another command that writes git's data is still running, or the command could not start.",
-          AI_ROLE_ERROR, 1);
- return step;
+ return ai_tool_command_start(arg, 1, with_git, text);
 }
 
 /* ---- the web page or the command a tool step waits for ---------------------
@@ -18372,6 +18368,25 @@ static enum ai_tool_step ai_tool_command_stopped(char **text)
  return ai_step_result(text, strdup(AI_TOOL_LOOK_STOPPED_RESULT));
 }
 
+/** What the pane says of a git command that could not start for a reason no other line gave. */
+#define AI_GIT_NOT_STARTED_LINE \
+ "[AI] git work was not started: another command that writes git's data is still running, or the command could not start."
+
+/**
+ * ai_tool_command_not_started - The result of a command that could not start and whose reason nothing said yet.
+ * @text: receives the result.  Return: AI_STEP_RESULT.
+ *
+ * What the user gets: a git command that did not start because Esc, the limit or a refusal ended it has been
+ * told why by that line alone; only a start that failed without a reason of its own gets the general
+ * sentence about git's data being busy, once.
+ */
+static enum ai_tool_step ai_tool_command_not_started(char **text)
+{
+ if (g_ai_page.op && g_ai_page.with_git)
+  ai_pane(g_ai_page.op->f, AI_GIT_NOT_STARTED_LINE, AI_ROLE_ERROR, 1);
+ return ai_step_result(text, strdup(AI_TOOL_NOT_STARTED_RESULT));
+}
+
 /**
  * ai_tool_command_refused - The result of a command that could not start, from why it did not.
  * @text: receives the result.  Return: AI_STEP_RESULT.
@@ -18395,7 +18410,7 @@ static enum ai_tool_step ai_tool_command_refused(char **text)
   ai_say_watch_notes(g_ai_page.op, refusal);      /* the key, the folder and the reason, for the user and the model */
   return ai_step_result(text, strdup(refusal));
  }
- return ai_step_result(text, strdup(AI_TOOL_NOT_STARTED_RESULT));
+ return ai_tool_command_not_started(text);
 }
 
 /**

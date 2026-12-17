@@ -490,16 +490,6 @@ def _go_env(tmp_path):
     return env, held
 
 
-def _let_go(fifo):
-    """Let whatever waits on this fifo go on now or when it gets there: the line is left in the fifo for the
-    reader that has not opened it yet."""
-    fd = os.open(str(fifo), os.O_RDWR)
-    try:
-        os.write(fd, b"go\n")
-    finally:
-        os.close(fd)
-
-
 def _command_at_its_read(s, fifo):
     """Wait until the command is waiting on @fifo and return the end of it the row holds open.  A fifo can be
     opened for writing without blocking only when a reader has it open: the command's own read is the event
@@ -547,7 +537,7 @@ def test_a_debug_answer_held_behind_the_checkpoint_is_replayed_after_it_and_the_
         standin.hold()
         _launch(s)
         assert wait_until(s, lambda: len(_starts(trace)) >= 1, 30, what="the checkpoint's first git"), _trace_text(trace)[-400:]
-        _let_go(dlv_fifo)
+        _release_command(_command_at_its_read(s, dlv_fifo))   # a line written before the wrapper opens its end is lost with the pipe: write when it reads
         assert wait_until(s, lambda: _ui(tmp_path, "debug start answered while the screen is held"), 8,
                           what="the adapter's answer, kept behind the wait"), s.process_report()
         standin.release()
@@ -742,7 +732,7 @@ def test_a_build_started_before_goes_on_while_the_checkpoints_git_is_held(tmp_pa
         _launch(s)
         assert wait_until(s, lambda: len(_starts(trace)) > n0, 60, what="the checkpoint's first git"), _trace_text(trace)[-400:]
         held_pid = int(_starts(trace)[n0])
-        _let_go(ws / "go")
+        _release_command(_command_at_its_read(s, ws / "go"))
         assert wait_until(s, lambda: (ws / "marker").exists(), BUILD_SEEN_S, what="the build to end during the hold"), \
             "the build was starved while git was held:\n" + _trace_text(trace)[-400:]
         assert not gui_owner.process_gone(held_pid), "git was let go before the build ended"
@@ -793,6 +783,11 @@ def _pane_says(s, sentence):
     def said():
         return any(sentence in line for line in pane_logical_lines(pane_rows(s.display(drain=0))))
     assert wait_until(s, said, 15, what="the pane's sentence %r" % sentence), _screen(s)
+
+
+def _pane_text(s):
+    """Everything the assistant's pane shows now, one line per sentence, whatever width the pane wrapped at."""
+    return "\n".join(pane_logical_lines(pane_rows(s.display(drain=0))))
 
 
 def _ck_first_git(s, trace):
@@ -1042,7 +1037,8 @@ LOOK_AFTER_CLOSED = gui_owner.box_closed_line(gui_owner.LOOK_AFTER_BOX)
 LOOK_BEFORE_OPEN = gui_owner.box_open_line(gui_owner.LOOK_BEFORE_BOX)
 LOOK_KEPT_NOTE = "did not finish; it runs when the editor next starts."
 LOOK_STOPPED_LINE = "[agent] stopped while the index was checked before the command; the command was not started"
-LOOK_LATE_NOTE = "[AI] not started: the check of the index before the command did not answer in time."
+GIT_NOT_STARTED = "git work was not started"    # the pane's line for a git command that could not start for no reason the pane already gave
+LOOK_LATE_NOTE ="[AI] not started: the check of the index before the command did not answer in time."
 LOOK_LATE_RESULT = "not started: the check of the index before the command did not answer in time"
 LOOK_STOPPED_RESULT = "not started: stopped by the user"
 BEFORE_ONLY = "-f"                   # the one word of the look before's git (`ls-files -v -f -z`) that no other git of the run has
@@ -1085,9 +1081,11 @@ def test_esc_in_the_box_of_the_check_after_a_command_stops_the_check_and_keeps_i
         assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped"), \
             "Esc did not stop the held git (pid %d)" % held_pid
         _pane_says(s, LOOK_KEPT_NOTE)
+        shown = _pane_text(s)
         records = _watch_records(tmp_path)
         text = _trace_text(trace)
         standin.release()
+    assert LOOK_NOT_CHECKED not in shown, "the pane says the index could not be read after Esc, as if the check had run:\n" + shown
     assert _index_questions(trace) == asked, "the check asked git again after Esc:\n" + text[-600:]
     assert records, "the record of the check was removed although it did not finish"
 
@@ -1118,8 +1116,10 @@ def test_esc_in_the_box_of_the_check_before_a_command_refuses_the_command_and_en
         assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped")
         _pane_says(s, LOOK_STOPPED_LINE)
         _pane_says(s, "[AI] cancelled")
+        shown = _pane_text(s)
         text = _trace_text(trace)
         standin.release()
+    assert GIT_NOT_STARTED not in shown, "the pane gives a second reason for a command Esc had stopped:\n" + shown
     assert not (ws / "ran.txt").exists(), "the command ran after Esc stopped the check before it"
     assert len(_starts(trace)) == starts, "a program was started after Esc:\n" + text[-600:]
     assert _turns(trace) == turns, "the run asked the model again after Esc:\n" + text[-600:]
@@ -1138,9 +1138,11 @@ def test_the_limit_in_the_check_before_a_command_refuses_the_command_and_goes_ba
         turns = _turns(trace)
         assert wait_until(s, lambda: _turns(trace) > turns, 60, what="the run to go back to the model"), _trace_text(trace)[-600:]
         _pane_says(s, LOOK_LATE_NOTE)
+        shown = _pane_text(s)
         text = _trace_text(trace)
         screen = _screen(s)
         standin.release()
+    assert GIT_NOT_STARTED not in shown, "the pane gives a second reason for a command whose check ran out of time:\n" + shown
     assert not (ws / "ran.txt").exists(), "the command ran although its check did not answer in time"
     assert LOOK_LATE_RESULT in text, "the model was not told why the command was not started:\n" + text[-600:]
     assert "[AI] cancelled" not in screen, "the limit ended the task; only Esc does:\n" + screen
@@ -1198,6 +1200,7 @@ def test_sigterm_with_the_check_before_a_command_held_ends_the_editor_and_leaves
 WRITE_FACTS_WORDS = "checking what git reads and runs"
 WRITE_FACTS_OPEN = gui_owner.box_open_line(gui_owner.WRITE_FACTS_BOX)
 WRITE_BOX_OPEN = "box diff-box open"            # the editor's line: the approval box of a write is on the screen
+WRITE_BOX_SETTLED = gui_owner.box_settled("diff-box")   # the editor's line: that box reads keys
 WRITE_FACTS_COULD_NOT ="gitfacts for the edit tool: git could not be asked"
 
 
@@ -1232,8 +1235,41 @@ def test_esc_in_the_box_of_the_question_a_write_asks_git_stops_it_and_keeps_noth
     assert before_box.count(WRITE_FACTS_OPEN) == 1, "one Esc did not end the write's questions to git:\n" + before_box[-600:]
 
 
+# @scenario SC-ai-capture-wait-12w-twice
+def test_one_esc_in_the_write_facts_box_ends_the_git_questions_of_the_writes_that_follow(tmp_path):
+    """Esc stops the question a write asks git; the user answers that write's own box; the model's next write
+    in the same repository, with git still held, goes straight to its own box: the stopped question is not
+    asked again (the box "checking what git reads and runs" opened once for the whole run).  Mutation: the
+    answerer without its memory of the stop (ws_ask_git_about_write) asks again and the second write waits
+    in a second facts box."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    standin = Standin(tmp_path)
+    turns = "@@TURN@@".join(["TOOL write_file out.txt\nhello\n@@END", "TOOL write_file out2.txt\nhello\n@@END", "DONE wrote"])
+    env, trace = _env(tmp_path, standin, RUN_EDIT, more={"XWPE_AI_MOCK_REPLY": turns,
+                                                          **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", LATE_REPLY_MS)})
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        _launch(s)
+        assert wait_until(s, lambda: "stream start backend=mock" in _trace_text(trace), 60, what="the first request, after the checkpoint"), \
+            _trace_text(trace)[-400:]
+        standin.hold()                              # the reply is still out: the next git is the first write's question
+        _wait_words(s, WRITE_FACTS_WORDS, what="the box of the first write's question to git")
+        held_pid = int(_starts(trace)[-1])
+        s.key(ESC, delay=0.8)
+        assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped")
+        wait_box_keys(s, trace, WRITE_BOX_SETTLED, 30)
+        s.key("n", delay=0.8)
+        wait_box_keys(s, trace, WRITE_BOX_SETTLED, 60, count=2)   # git is still held: a second question would hold the box back
+        text = _trace_text(trace)
+        s.key("n", delay=0.8)
+        standin.release()
+    assert text.count(WRITE_FACTS_OPEN) == 1, "the stopped question was asked again:\n" + text[-800:]
+
+
 LOOK_REPLAY_WORDS = "checking what an earlier session left"
 LOOK_REPLAY_KEPT = "the check of what an earlier session left did not finish; it runs when the editor next starts."
+LOOK_REPLAY_RAN = "Its check ran now"
+LOOK_NOT_CHECKED = "they were not checked"      # the watch's line for an index git could not list: after Esc, the kept note says it all
 
 
 # @scenario SC-ai-capture-wait-12r
@@ -1266,9 +1302,14 @@ def test_esc_in_the_box_of_the_check_of_an_earlier_editors_record_keeps_the_reco
         s.key(ESC, delay=0.8)
         assert wait_until(s, lambda: LOOK_REPLAY_KEPT in _trace_text(trace2), 30, what="the note that the check is kept"), \
             _trace_text(trace2)[-600:]
+        s.key(ESC, delay=0.8)                       # the prompt of the launch still covers the pane: cancel it to read what the check said
+        _pane_says(s, LOOK_REPLAY_KEPT)
+        shown = _pane_text(s)
         records = _watch_records(tmp_path)
         standin.release()
     assert records, "the record was removed although its check did not finish"
+    assert LOOK_REPLAY_RAN not in shown, "the pane says the earlier session's check ran, after Esc stopped it:\n" + shown
+    assert LOOK_NOT_CHECKED not in shown, "the pane says the index could not be read after Esc, as if the check had run:\n" + shown
 
 
 MENU_ROWS = 12                      # the rows of the File menu's drop-down, from the top of the screen

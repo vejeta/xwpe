@@ -596,7 +596,13 @@ Bugs fixed in 1.6.x:
   and says so.  The question a write of the agent asks git (what git reads
   and runs in the repository) is a wait you can stop too: the box "checking
   what git reads and runs" opens after one second, and Esc leaves the write
-  to be asked about as for any repository git cannot describe.
+  to be asked about as for any repository git cannot describe.  That one Esc
+  covers the rest of the run: the writes after it are asked about the same
+  way without opening the box again.  After Esc in a check of what a command
+  left, the pane says only that the check is kept for the next start, no
+  longer that an index "could not be read" or "was not checked", and a git
+  command that Esc or the limit stopped is not given a second, general
+  reason for not starting.
 * What you type before the assistant's box that waits for your commit hooks
   is no longer thrown away.  Keys typed with the Enter of the commit message,
   before the box was drawn, are kept and read by the editor's next reader once

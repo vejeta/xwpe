@@ -896,7 +896,7 @@ def test_l_the_watch_journal_still_replays(tmp_path, head):
         wait_until(s, lambda: said in _trace_text(trace), 15, what="the line of its check")
         text = _trace_text(trace)
     assert said in text, "the replay said nothing of its check (%s head):\n%s" % (head, text[-600:])
-    assert "Its check ran now" in text, "the check did not run (%s head):\n%s" % (head, text[-600:])
+    assert "Checking what it left" in text, "the check did not run (%s head):\n%s" % (head, text[-600:])
 
 
 # @scenario SC-ai-contain-d185-q11-textconv

@@ -346,6 +346,18 @@ static void ai_wait_quiet_arm(const WpeAiWaitScope *owner)
 }
 
 /**
+ * ai_wait_quiet_seen - The turn has seen the test lift its hold: the hold is over.
+ *
+ * What the test author gets: a wait that has no level to open a box (the assistant's own command, a look made
+ * while the editor leaves) is not kept spinning by a release that came after the wait that armed the hold had
+ * ended; every wait's first turn takes the release in, whoever speaks.
+ */
+static void ai_wait_quiet_seen(void)
+{
+ if (ai_wait_quiet_state == AI_QUIET_RELEASED) ai_wait_quiet_state = AI_QUIET_DONE;
+}
+
+/**
  * ai_wait_box_due - Is it time to open the box, and may it?
  * @owner: the outermost level that speaks.
  */
@@ -353,7 +365,6 @@ static int ai_wait_box_due(const WpeAiWaitScope *owner)
 {
  ai_wait_quiet_arm(owner);
  if (ai_wait_quiet_state == AI_QUIET_HOLDING) return 0;
- if (ai_wait_quiet_state == AI_QUIET_RELEASED) ai_wait_quiet_state = AI_QUIET_DONE;
  if (ai_wait_box_owner || ai_wait_box_refused == owner) return 0;
  if (owner->flags & WPE_AI_WAIT_VOICE_NOW) return 1;
  return ai_wait_now_ms() - owner->start_ms >= WPE_AI_WAIT_QUIET_MS;
@@ -528,6 +539,7 @@ static int ai_wait_turn(WpeAiWaitRun *r)
  WpeAiWaitScope *owner = ai_level_voicing();
  long slice, t0;
 
+ ai_wait_quiet_seen();
  if (owner && ai_wait_box_due(owner)) ai_wait_open(owner);
  if (ai_wait_box_owner && ai_wait_boxed(r, resized)) {   /* the keys belong to the owner whether its box opened or not */
   ai_wait_mark_all(WPE_AI_WAIT_STOPPED);
