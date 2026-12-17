@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Wayland: a key let go while the editor was busy (an arrow, a letter) no
+  longer repeats once more after the release; one press of Right could move
+  the cursor two columns.
+* Wayland: a held key goes on repeating when a key pressed before it is let
+  go (typing that rolls from one key to the next), as on X11; the repeat
+  used to stop at the other key's release.
 * Terminal: a drag that is let go (a text selection, a window moved or
   resized, a scrollbar thumb, a menu dragged to another title or to a row)
   now ends on the cell where the button came up, also when the terminal sent

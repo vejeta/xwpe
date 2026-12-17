@@ -166,6 +166,28 @@ def run_state(pid):
     return state[:1]
 
 
+TIMER_TICKS = re.compile(r"^ticks:\s*(\d+)$", re.M)   # a timerfd's fdinfo line
+
+
+def timer_expirations(pid, descriptor):
+    """How many times the timer @descriptor of pid expired since its owner
+    last read it, from the kernel's own record (a Linux timerfd), or None
+    where the system keeps no such record or the descriptor is not a timer.
+
+    A row that stopped the editor waits on it for the editor's timer to
+    have expired, an event and not a time."""
+    if not has_procfs():
+        return None
+    try:
+        with open(os.path.join(PROC_ROOT, str(pid), "fdinfo", str(descriptor))) as f:
+            found = TIMER_TICKS.search(f.read())
+    except OSError:
+        return None
+    if found is None:
+        return None
+    return int(found.group(1))
+
+
 PROC_STAT_PGRP = 2      # index of the process group in _proc_stat_fields
 
 

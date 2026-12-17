@@ -26,6 +26,10 @@ from test_box_layout import _door, _window
 LINES = 120
 SOURCE = "".join("L%03dxxxx\n" % i for i in range(LINES))
 SEEDED = {"XWPE_TEST_SOURCE": SOURCE}   # no state dump: a spin must show
+SEEDED_TRACED = {"XWPE_TEST_SOURCE": SOURCE,
+                 "XWPE_TEST_UI_TRACE": True}   # ... and its word on a new size
+LAID_OUT_LINE = "loop resized "   # the editor's trace: a loop took a new size
+SHOWN_TRACE = 2000                # the end of the trace, for a failure line
 COUNTED = {"XWPE_TEST_SOURCE": SOURCE, "XWPE_TEST_STATE_DUMP": True}   # the editor says where its cursor is
 TRACED = {"XWPE_TEST_SOURCE": SOURCE, "XWPE_TEST_STATE_DUMP": True,
           "XWPE_TEST_UI_TRACE": True}   # ... and its own trace of the hold
@@ -276,21 +280,34 @@ def test_sigterm_with_an_arrow_held_ends_the_editor(xwpe):
     assert xwpe.proc.returncode == -signal.SIGTERM
 
 
+def _laid_out_count(xwpe):
+    """How many times the editor has laid a loop's desk out for a new size."""
+    return _trace_text(xwpe).count(LAID_OUT_LINE)
+
+
 # @scenario SC-hold-repeat-07
 @pytest.mark.window_manager_xfwm4
-@pytest.mark.parametrize("xwpe", [SEEDED], indirect=True)
+@pytest.mark.parametrize("xwpe", [SEEDED_TRACED], indirect=True)
 def test_a_new_size_stops_the_repeat_of_a_held_arrow(xwpe):
     """The down arrow held and the window made smaller: the cursor moves no
     more while the button stays down.  Needs a window smaller than the
-    screen, so the row runs under xfwm4, which resizes the window."""
+    screen, so the row runs under xfwm4, which resizes the window.  The
+    view is watched from the editor's own word that it took the new size
+    (its trace): the window has the size before the editor hears of it (on
+    Wayland the compositor tells it later), and the repeats in between are
+    the old size's."""
     before = xwpe.screenshot()
     with _hold_on(xwpe, DOWN_ARROW):
         _wait_for_the_first_step(xwpe, before)
+        laid_out = _laid_out_count(xwpe)
         _door(xwpe).resize(_window(xwpe), SMALL_W, SMALL_H, wait=False)
         resized = gui_owner.holds_within(
             lambda: _door(xwpe).geometry(_window(xwpe)) == (SMALL_W, SMALL_H),
             "the window to take its new size", RESIZE_WAIT_S)
         assert resized, "the window manager did not give the editor's window the new size"
+        told = gui_owner.holds_within(lambda: _laid_out_count(xwpe) > laid_out,
+                                      "the editor to take the new size", RESIZE_WAIT_S)
+        assert told, "the editor did not take the new size:\n" + _trace_text(xwpe)[-SHOWN_TRACE:]
         moved = _the_view_moves(xwpe)
     assert not moved, "the repeat went on after the new size"
     assert xwpe.proc.poll() is None, "xwpe died"

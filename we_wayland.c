@@ -236,6 +236,7 @@ static void e_w_render_dirty_cells(int force);
 static void wl_selftest_fill_grid(void);
 static void wl_pump_once(int block);
 static void wl_repeat_disarm(void);
+static void wl_repeat_give_due(void);
 
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - *\
   The compositor connection: the only code that does libwayland I/O
@@ -278,7 +279,9 @@ static void wl_drop_unapplied_input(void)
  * default queue still holds events; the second one hands over what the read
  * brought, even when the read found the connection broken, so the keys among
  * those events are counted if the loss follows.  The one place that reads
- * the connection, for the serving loop and for a failed flush alike.
+ * the connection, for the serving loop and for a failed flush alike.  A
+ * held key's repeat that came due is given last, after the read, so a
+ * release that was already sent ends the repeat first.
  * Return: -1 when the connection is broken, else 0.
  */
 static int wl_conn_read_deliver(void)
@@ -292,6 +295,8 @@ static int wl_conn_read_deliver(void)
   broken = -1;
  if (wl_display_dispatch_pending(WpeWl.display) < 0)
   broken = -1;
+ if (broken == 0)
+  wl_repeat_give_due();
  return broken;
 }
 
@@ -875,27 +880,39 @@ static void wl_active_mods(int *ctrl, int *shift, int *alt)
    (rate = keys/second, delay = ms before the first repeat).  We drive it with a
    timerfd in the shared fd-loop: on the press of a repeatable key we arm the
    timer (delay, then 1000/rate interval); each expiry re-injects the key; the
-   release (or a different key, or losing focus) disarms it. */
+   key's own release (or another key pressed, or losing focus) disarms it. */
 static int g_repeat_fd    = -1;
 static int g_repeat_code  = 0;      /* xwpe key code currently repeating         */
+static uint32_t g_repeat_key = 0;   /* its evdev key, whose release ends it      */
 static int g_repeat_rate  = 25;     /* keys/second (0 = repeat disabled)         */
 static int g_repeat_delay = 600;    /* ms before the first repeat                */
+static int g_repeat_due   = 0;      /* the timer expired since the last read     */
 
 static void wl_repeat_disarm(void)
 {
  struct itimerspec its;
+ g_repeat_code = 0;                 /* no key is held: nothing to give */
+ g_repeat_key = 0;
+ g_repeat_due = 0;
  if (g_repeat_fd < 0)
   return;
  memset(&its, 0, sizeof its);       /* all-zero = disarm the timer */
  timerfd_settime(g_repeat_fd, 0, &its, NULL);
 }
 
-static void wl_repeat_arm(int xwc)
+/**
+ * wl_repeat_arm - A repeatable key was pressed: it repeats while it is held.
+ * @xwc: the key's xwpe code, given at each repeat; @key: its evdev key, whose
+ * release (and no other key's) ends the repeat.
+ */
+static void wl_repeat_arm(int xwc, uint32_t key)
 {
  struct itimerspec its;
  if (g_repeat_fd < 0 || g_repeat_rate <= 0)
   return;
  g_repeat_code = xwc;
+ g_repeat_key = key;
+ g_repeat_due = 0;
  its.it_value.tv_sec     = g_repeat_delay / 1000;
  its.it_value.tv_nsec    = (long)(g_repeat_delay % 1000) * 1000000L;
  its.it_interval.tv_sec  = 0;
@@ -903,18 +920,57 @@ static void wl_repeat_arm(int xwc)
  timerfd_settime(g_repeat_fd, 0, &its, NULL);
 }
 
-/* fd-loop callback: the repeat timer fired -- re-inject the held key. */
+/**
+ * wl_repeat_key_released - A key was let go: the repeat ends if it was the
+ * repeating key's.
+ * @key: the evdev key let go.
+ *
+ * What the user gets: a key held on repeats until its own release, also when
+ * a key pressed before it is let go meanwhile (fast typing rolls from one
+ * key to the next), as the X server repeats the last key pressed.
+ */
+static void wl_repeat_key_released(uint32_t key)
+{
+ if (key == g_repeat_key)
+  wl_repeat_disarm();
+}
+
+/**
+ * wl_repeat_fire - The repeat timer expired: note it, give nothing yet.
+ * @fd: the timer; @data: unused.
+ *
+ * The release of the key may already wait in the compositor's socket: an
+ * editor that was busy reads the expiry and the release in the same wake,
+ * and the shared loop serves the timer before the connection is read.  So
+ * the expiry is only noted here, and the key is given by wl_repeat_give_due
+ * once the connection has been read: what the user gets is a key that
+ * stops at its release, however late the editor reads it.
+ */
 static void wl_repeat_fire(int fd, void *data)
 {
  uint64_t expirations;
  (void)data;
  if (read(fd, &expirations, sizeof expirations) != (ssize_t)sizeof expirations)
   return;
- /* One key per service of the loop, whatever the expiry count says.  The
-    repeat is the client's on Wayland (the X server sends it as more key
-    events), and after a stall the timer's backlog added all at once would
-    outlast the release the compositor sent in the same burst: the cursor
-    would run on after the user let go. */
+ g_repeat_due = 1;
+}
+
+/**
+ * wl_repeat_give_due - Give the held key's repeat that came due, after the
+ * connection was read.
+ *
+ * Called by wl_conn_read_deliver, the one reader of the connection, after
+ * its last delivery: a release that was in the socket has disarmed the
+ * repeat by then, so a key let go never repeats once more.  One key per
+ * read, whatever the expiry count says: after a stall the timer's backlog
+ * given all at once would run the cursor on.
+ */
+static void wl_repeat_give_due(void)
+{
+ if (!g_repeat_due || g_repeat_code == 0)
+  return;
+ g_repeat_due = 0;
+ wpe_ui_trace("wl key repeat give code=%d", g_repeat_code);
  wpe_wlkeys_add(g_repeat_code);
 }
 
@@ -976,7 +1032,7 @@ static void kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
  WpeWl.last_serial = serial;     /* freshest serial for set_selection */
  if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
  {
-  wl_repeat_disarm();            /* key released: stop auto-repeat */
+  wl_repeat_key_released(key);
   return;
  }
  if (!WpeWl.xkb_state)
@@ -997,7 +1053,7 @@ static void kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
   /* Hold-to-repeat: arm for keys xkb marks repeatable (arrows, letters, ...),
      never for modifiers/locks.  A new repeatable key replaces the previous. */
   if (xwc && WpeWl.xkb_keymap && xkb_keymap_key_repeats(WpeWl.xkb_keymap, code))
-   wl_repeat_arm(xwc);
+   wl_repeat_arm(xwc, key);
   else
    wl_repeat_disarm();
  }
@@ -1273,7 +1329,10 @@ static void wl_repeat_open(void)
  if (g_repeat_fd < 0)
   return;
  if (e_fd_watch(g_repeat_fd, POLLIN, wl_repeat_fire, NULL, "key repeat") == 0)
+ {
+  wpe_ui_trace("wl key repeat timer fd=%d", g_repeat_fd);
   return;
+ }
  close(g_repeat_fd);
  g_repeat_fd = -1;
 }

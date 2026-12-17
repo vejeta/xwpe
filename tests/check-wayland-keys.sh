@@ -14,8 +14,10 @@
 #  1. The ring's old fields (key_q, key_char_q, key_head, key_tail) and the
 #     owner's own static names (every identifier that starts with wlkeys_)
 #     occur only in we_wlkeys.c and we_wlkeys.h.
-#  2. wpe_wlkeys_add is called only from kbd_key and wl_repeat_fire, the two
-#     listeners that decode a key.
+#  2. wpe_wlkeys_add is called only from kbd_key, the listener that decodes
+#     a key, and wl_repeat_give_due, which gives a held key's repeat after
+#     the connection was read (the repeat timer's own callback only notes
+#     the expiry, so a release already sent ends the repeat first).
 #  3. In we_wlkeys.c, wpe_wlkeys_add has at most two return statements (a
 #     code of 0, the refusal) and calls the one refusal function
 #     wlkeys_refuse exactly once; wlkeys_refuse is named only there and in
@@ -102,7 +104,7 @@ scan() {
       if (!in_owner()) {
         if (id in ring || id ~ /^wlkeys_/) note("r1", curfn, id)
         if (id ~ /^wpe_wlkeys_.*_for_test$/) note("r5", curfn, id)
-        if (id == "wpe_wlkeys_add" && curfn != "kbd_key" && curfn != "wl_repeat_fire") note("r2", curfn, id)
+        if (id == "wpe_wlkeys_add" && curfn != "kbd_key" && curfn != "wl_repeat_give_due") note("r2", curfn, id)
         if ((id == "wpe_wlkeys_next" || id == "wpe_wlkeys_take") && !(curfn in faces)) note("r4", curfn, id)
         return
       }
@@ -206,6 +208,7 @@ canary we_wayland.c 'static void f(void) { key_char_q[0] = 1; key_tail++; }' ' r
 canary c.c 'static void f(void) { wlkeys_grow(); }' ' r1 f wlkeys_grow' || blind=1
 # rule 2: an add from a function that does not decode a key
 canary we_wayland.c 'static void other(void) { wpe_wlkeys_add(1); }' ' r2 other wpe_wlkeys_add' || blind=1
+canary we_wayland.c 'static void wl_repeat_fire(int fd, void *data) { wpe_wlkeys_add(2); }' ' r2 wl_repeat_fire wpe_wlkeys_add' || blind=1
 canary c.c 'int (*g)(void) = wpe_wlkeys_add;' ' r2 - wpe_wlkeys_add' || blind=1
 # rule 3: the owner's add and its one refusal
 canary we_wlkeys.c 'void wpe_wlkeys_add(int code)
@@ -296,7 +299,7 @@ canary c.c '#define JOIN(a, b) a##b
 #include "we_wlkeys.h"
 static void f(void) { }' none || blind=1
 canary we_wayland.c 'static void kbd_key(void) { wpe_wlkeys_add(1); }
-static void wl_repeat_fire(int fd, void *data) { wpe_wlkeys_add(2); }
+static void wl_repeat_give_due(void) { wpe_wlkeys_add(2); }
 static int e_w_getch(void) { return wpe_wlkeys_next(); }
 static int e_w_take_next(int *key) { return wpe_wlkeys_next(); }
 static int wl_key_take(int w) { return wpe_wlkeys_take(is_it, &w); }' none || blind=1
