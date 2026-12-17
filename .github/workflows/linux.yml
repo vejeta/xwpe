@@ -502,8 +502,12 @@ jobs:
         # reached keeps the time the previous record holds, and so does a whole
         # layer this run passed no row of: the record says, per layer, which
         # host and which wait scale measured it, and the plan reads the shard's
-        # own worker count from the file it was made from.  Commit it as
-        # tests/harness/suite-timings.json when a commit changes tests/.
+        # own worker count from the file it was made from.  A row this run
+        # ran and that gave no time (skipped, failed, cut) is written as
+        # untimed, and a row no longer collected is dropped.  Nothing commits
+        # this file: the landing step brings it into
+        # tests/harness/suite-timings.json with `suite_plan.py refresh`, the
+        # only writer of the tracked record, which a pass never touches.
         if: always()
         run: |
           sources=$(ls shards/suite-junit-*.xml 2>/dev/null | paste -sd, -)
@@ -512,7 +516,8 @@ jobs:
           /tmp/ptenv/bin/python tests/harness/suite_plan.py record "$sources" \
             suite-timings.json --previous "$previous" --collected plan/ids.txt \
             --host-kind runner --scale "$XWPE_TEST_WAIT_SCALE" --settle-ms 400 \
-            --plan plan/plan.json --source "run-$GITHUB_RUN_ID"
+            --plan plan/plan.json --source "run-$GITHUB_RUN_ID" \
+            --head "$GITHUB_SHA"
 
       - name: Upload the record
         if: always()

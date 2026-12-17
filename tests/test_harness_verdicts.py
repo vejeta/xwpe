@@ -387,13 +387,15 @@ def test_the_plan_and_status_options_are_read_from_anywhere_on_the_line():
 
 # @scenario SC-platform-suite-plan-11
 def test_the_check_asks_the_planner_whether_the_suite_still_fits(tmp_path):
+    """The check asks two questions of the tracked record: does the suite still
+    fit the shards it may have (fit_problems), and is the record a runner's
+    measurement (record_problems).  Row T2: a layer with rows and not one timed
+    row is the second one's finding."""
     ids = ["tests/test_a.py::t%d" % n for n in range(3)]
     thin = tmp_path / "thin.json"
-    suite_plan_record = {"rows": {}, "host_kind": "runner", "scale": 3}
-    import json
-    thin.write_text(json.dumps(suite_plan_record))
+    harness.suite_plan.save_record(run_record_of({}, 7), str(thin))
     problems = harness.tree_fit_problems(str(thin), ids)
-    assert any("%d%%" % harness.suite_plan.RECORD_COVER in line for line in problems), problems
+    assert any("never measured" in line for line in problems), problems
     import ast
     with open(harness.__file__, encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
@@ -401,17 +403,76 @@ def test_the_check_asks_the_planner_whether_the_suite_still_fits(tmp_path):
                 if isinstance(n, ast.FunctionDef) and n.name == "cmd_check")
     called = {c.func.id for c in ast.walk(body)
               if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
-    assert "tree_fit_problems" in called, "harness.py check does not run the fitness check"
+    assert "tree_fit_report" in called, "harness.py check does not run the fitness check"
 
 
-def test_the_check_fails_on_a_display_row_the_record_never_saw():
-    """The fitness check runs over every layer of the plan, so a file added to
-    a display layer tomorrow is a finding here, in minutes, instead of a
-    display shard cut after its minutes with rows no estimate placed."""
-    problems = harness.tree_fit_problems(None, ["tests/x11/test_brand_new.py::test_a"])
-    assert any("x11" in line and "0.0%" in line for line in problems), problems
-    problems = harness.tree_fit_problems(None, ["tests/wayland/test_brand_new.py::test_a"])
-    assert any("wayland" in line and "0.0%" in line for line in problems), problems
+def run_record_of(seconds_by_row, run, untimed=None):
+    """A record as a run writes it: every row and every layer says
+    `run-<run>`, @untimed (node -> outcome) are rows the run ran and timed not."""
+    plan = harness.suite_plan
+    record = plan.fake_record(seconds_by_row)
+    for facts in record["layers"].values():
+        facts["source"] = "run-%d" % run
+    record["rows"] = {node: [seconds, "run-%d" % run]
+                      for node, seconds in seconds_by_row.items()}
+    record["untimed"] = dict(untimed or {})
+    return record
+
+
+def tracked_shaped(tmp_path, record):
+    """The path of @record saved as the tracked file is."""
+    path = tmp_path / "tracked.json"
+    harness.suite_plan.save_record(record, str(path))
+    return str(path)
+
+
+def test_a_display_row_the_record_never_saw_is_a_note_and_no_finding_of_the_check(tmp_path):
+    """Row T1.  The fitness check runs over every layer of the plan, but a file
+    added to a display layer tomorrow is a new row of the record, planned at
+    its estimate: no finding, one line saying how many are new."""
+    timed = {"tests/x11/test_old%d.py::t" % n: 20.0 for n in range(8)}
+    timed.update({"tests/wayland/test_old%d.py::t" % n: 20.0 for n in range(8)})
+    timed.update({"tests/test_old%d.py::t" % n: 20.0 for n in range(8)})
+    path = tracked_shaped(tmp_path, run_record_of(timed, 7))
+    new = ["tests/x11/test_brand_new.py::t", "tests/wayland/test_brand_new.py::t"]
+    problems, notes = harness.tree_fit_report(path, sorted(timed) + new)
+    assert problems == [], problems
+    assert any("x11: 1 rows new to the record" in line for line in notes), notes
+    assert any("wayland: 1 rows new to the record" in line for line in notes), notes
+
+
+def test_the_check_refuses_a_record_with_too_many_untimed_rows(tmp_path):
+    """Row T3 (R2): the run that wrote the record ran 20 rows and timed 15."""
+    timed = {"tests/test_t%d.py::t" % n: 20.0 for n in range(15)}
+    untimed = {"tests/test_u%d.py::t" % n: "skipped" for n in range(5)}
+    path = tracked_shaped(tmp_path, run_record_of(timed, 7, untimed))
+    problems = harness.tree_fit_problems(path, sorted(timed) + sorted(untimed))
+    assert any("15 of the 20 rows the record names hold a time" in line
+               for line in problems), problems
+
+
+def test_the_check_names_the_hand_seed_in_the_tracked_record(tmp_path):
+    """Row T4 (R3): a `[0.0, ""]` row of a layer a runner measured is named with
+    its row."""
+    timed = {"tests/test_t%d.py::t" % n: 20.0 for n in range(15)}
+    record = run_record_of(timed, 7)
+    record["rows"]["tests/test_t3.py::t"] = [0.0, ""]
+    problems = harness.tree_fit_problems(tracked_shaped(tmp_path, record), sorted(timed))
+    assert any("tests/test_t3.py::t" in line and "hand seed" in line
+               for line in problems), problems
+
+
+def test_the_check_refuses_a_tracked_record_another_tool_wrote(tmp_path):
+    """Row T5 (R5): the tracked file is what save_record writes, byte for byte."""
+    import json
+    timed = {"tests/test_t%d.py::t" % n: 20.0 for n in range(15)}
+    path = tracked_shaped(tmp_path, run_record_of(timed, 7))
+    with open(path, encoding="utf-8") as fh:
+        loaded = json.load(fh)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(loaded, fh, indent=1)
+    problems = harness.tree_fit_problems(path, sorted(timed))
+    assert any("byte-identical" in line for line in problems), problems
 
 
 # A junit case that failed and one that passed, for a file of a display layer.

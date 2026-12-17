@@ -144,11 +144,11 @@ STEP_MARGIN_MIN = STEP_LIMIT_MIN - SHARD_CUT_MIN
 JOB_MARGIN_MIN = JOB_LIMIT_MIN - STEP_LIMIT_MIN
 # The grace tests/ci-shard.sh gives a cut run, in minutes.
 CUT_GRACE_MIN = 2
-# The share of the collected rows the record must hold a time for, in each
-# layer.  Accepted limit: the tracked record covers the ncurses tree with a
-# margin of under one point (90.85 % against 90), so a few new files fail `fit`
-# until the record is refreshed from a run.  No slack is added: slack would
-# hide a stale record.
+# The share of the rows a record NAMES (a time, or untimed because the run
+# that wrote it ran them and they gave none) that must hold a time, in each
+# layer.  It judges the run that wrote the record, never the tree: a row the
+# record does not name is new, no run has seen it yet, and only a run can time
+# it, so new rows never fail `fit` or `harness.py check`.
 RECORD_COVER = 90
 # A file that holds more than this share of one job's capacity is split into
 # its rows, so that no single file decides the largest job.
@@ -562,7 +562,55 @@ def merge_record(previous, cases, known, meta, workers_by_layer=None):
     record["layers"] = layers
     record["rows"] = rows
     record["untimed"] = untimed
+    drop_hand_seeds(record, measured)
+    note_untimed(record, attempts)
+    if known is not None:
+        drop_uncollected(record, known)
     return record, matched, unmatched, sorted(measured)
+
+
+def is_hand_seed(record, node, row):
+    """True when the row of @node is a hand or development seed: its layer is
+    a runner's and its source is not `run-<digits>`."""
+    facts = layer_facts(record, layer_of(node))
+    if facts.get("host_kind") != HOST_RUNNER:
+        return False
+    return not RUN_SOURCE.match(row[1] if len(row) > 1 else "")
+
+
+def drop_hand_seeds(record, measured):
+    """Drop, from the layers a run @measured as a runner's, the rows that are
+    hand seeds.  They are seeds of rows the runner never passed: the run that
+    measured the layer either gives them a time (they were replaced already)
+    or leaves them untimed, which note_untimed records."""
+    record["rows"] = {node: row for node, row in record["rows"].items()
+                      if layer_of(node) not in measured
+                      or not is_hand_seed(record, node, row)}
+
+
+def worst_outcome(tries):
+    """The outcome of the worst attempt of a row: failed, cut, skipped."""
+    return min((outcome for _seconds, outcome in tries),
+               key=lambda outcome: OUTCOME_RANK[outcome])
+
+
+def note_untimed(record, attempts):
+    """Write into record["untimed"] the rows a run ran that gave no time and
+    that no earlier run timed: a row any attempt of which was skipped, failed
+    or cut, and that the record holds no time for.  A row a cut shard never
+    reached is absent from @attempts and so is not written."""
+    for node, tries in attempts.items():
+        if node not in record["rows"]:
+            record["untimed"][node] = worst_outcome(tries)
+
+
+def drop_uncollected(record, known):
+    """Drop the rows and untimed entries of ids no longer in @known (the
+    collection): a row of a file or test that was removed or renamed."""
+    record["rows"] = {node: row for node, row in record["rows"].items()
+                      if node in known}
+    record["untimed"] = {node: outcome for node, outcome in record["untimed"].items()
+                         if node in known}
 
 
 def read_plan(path):
@@ -601,17 +649,19 @@ def cmd_record(args):
                    or layer_facts(previous, NCURSES).get("host", ""),
             "host_kind": args.host_kind,
             "scale": args.scale, "settle_ms": args.settle_ms,
-            "workers": args.workers, "source": args.source}
+            "workers": args.workers, "source": args.source,
+            "head": args.head}
     record, matched, unmatched, measured = merge_record(
         previous, cases, known, meta, plan_workers(read_plan(args.plan)))
     save_record(record, args.out)
-    cover = ""
+    named = ""
     if known:
         held = sum(1 for node in known if node in record["rows"])
-        cover = ", %.1f%% of the %d collected rows hold a time" % (
-            100.0 * held / len(known), len(known))
+        untimed = sum(1 for node in known if node in record["untimed"])
+        named = ", %d of the %d collected rows hold a time, %d are untimed" % (
+            held, len(known), untimed)
     print("record: %d cases read, %d matched a row, %d unmatched%s"
-          % (len(cases), matched, len(unmatched), cover))
+          % (len(cases), matched, len(unmatched), named))
     print("record: layers measured by this run: %s"
           % (", ".join(measured) if measured else "none, every layer keeps its facts"))
     for line in unmatched[:20]:
@@ -712,6 +762,22 @@ class Estimator:
         else:
             base = self.file_median.get(file_of(node), self.layer_median)
         return base * self.factor
+
+    def estimated_seconds(self, nodes):
+        """The seconds of @nodes that are estimates and not a recorded time:
+        the rows the record holds no time for."""
+        return sum(self.seconds(node) for node in nodes
+                   if node not in self.rows)
+
+
+def estimate_share_pct(estimator, rows):
+    """The percent of the predicted seconds of @rows that are estimates (0
+    when nothing is predicted).  What makes a cut shard readable: a shard
+    mostly estimated was cut by a guess, not by a measurement."""
+    total = sum(estimator.seconds(node) for node in rows)
+    if total <= 0:
+        return 0
+    return int(round(100.0 * estimator.estimated_seconds(rows) / total))
 
 
 def plan_items(ids, estimator, capacity_s):
@@ -821,11 +887,16 @@ def plan_layer(plan, record, layer, ids, jobs_max=None, target_min=None,
             "index": index, "layer": layer, "ids": len(held),
             "args": ARGS_NAME % index,
             "predicted_min": round(load / workers / 60.0, 1),
+            "estimated_pct": estimate_share_pct(estimator, held),
             "workers": workers, "cut_min": cut_min, "step_min": step_min,
             "job_min": job_min, "logs": spec["logs"], "rows": held})
         for node in held:
             plan["assignment"][node] = index
-    summary = {"rows": len(ids), "jobs": len(chosen), "jobs_max": jobs_max,
+    named = named_rows(upgraded_record(record))
+    new_rows = [node for node in ids if node not in named]
+    summary = {"rows": len(ids), "new_rows": len(new_rows),
+               "new_min": round(sum(estimator.seconds(n) for n in new_rows) / 60.0, 1),
+               "jobs": len(chosen), "jobs_max": jobs_max,
                "workers": workers, "target_min": target_min, "cut_min": cut_min,
                "step_min": step_min, "job_min": job_min, "logs": spec["logs"],
                "gating": spec["gating"], "factor": round(factor, 3),
@@ -876,6 +947,19 @@ def write_plan(plan, out):
         fh.write("\n")
 
 
+def new_row_lines(plan):
+    """One line per layer that holds rows the record does not name: how many,
+    and the minutes of row time they are estimated at.  A line to read, never
+    a finding: only a run can time a new row."""
+    lines = []
+    for name in LAYER_ORDER:
+        spec = plan["layers"].get(name)
+        if spec and spec.get("new_rows"):
+            lines.append("plan: %s: %d rows new to the record, estimated at "
+                         "%.1f min" % (name, spec["new_rows"], spec["new_min"]))
+    return lines
+
+
 def plan_summary(plan):
     """The plan in a few lines for a log."""
     lines = ["plan: %d jobs over %d layer(s)" % (plan["jobs"], len(plan["layers"]))]
@@ -891,10 +975,12 @@ def plan_summary(plan):
                         spec["job_min"], spec["predicted_min"], spec["factor"],
                         spec["record_host"] or "?", spec["record_host_kind"],
                         spec["record_scale"]))
+    lines.extend(new_row_lines(plan))
     for shard in plan["shards"]:
-        lines.append("plan: shard %d (%s): %d rows, predicted %.1f min%s"
+        lines.append("plan: shard %d (%s): %d rows, predicted %.1f min "
+                     "(%d%% of it estimated)%s"
                      % (shard["index"], shard["layer"], shard["ids"],
-                        shard["predicted_min"],
+                        shard["predicted_min"], shard.get("estimated_pct", 0),
                         ", keeps a log tree" if shard["logs"] else ""))
     for node in plan["unplaced"]:
         lines.append("plan: %s is under no layer's roots, so no shard runs it"
@@ -935,13 +1021,17 @@ def limit_problems(shard):
 def fit_problems(record, ids, jobs_max=None, target_min=None, workers=None):
     """The findings, as sentences with their numbers, when a layer does not
     fit: its largest shard at its most shards over its own target, a row longer
-    than that target, a record that holds a time for too few of its rows, a
-    shard whose limits do not rise above its cut, and a row no layer holds."""
+    than that target, a shard whose limits do not rise above its cut, and a row
+    no layer holds.
+
+    A row the record does not name is planned at its estimate and never a
+    finding here: only a run can time it, so a stop on new rows would stop the
+    run that times them.  Whether the record itself is a runner's measurement
+    is record_problems' question."""
     problems = []
     if not ids:
         return ["fit: no row was collected, the plan has nothing to place"]
     plan = make_plan(record, ids, jobs_max, target_min, workers)
-    by_layer, _unplaced = rows_by_layer(ids)
     for node in plan["unplaced"]:
         problems.append("fit: %s is under no layer's roots, so no shard runs it"
                         % node)
@@ -963,13 +1053,6 @@ def fit_problems(record, ids, jobs_max=None, target_min=None, workers=None):
                     "fit: %s took %.0f s (%.1f min with the host factor), over the "
                     "%d min target of %s: it cannot fit in any job"
                     % (node, row[0], row[0] * spec["factor"] / 60.0, target, name))
-        held = sum(1 for node in by_layer[name] if node in record["rows"])
-        cover = 100.0 * held / len(by_layer[name])
-        if cover < RECORD_COVER:
-            problems.append(
-                "fit: %s: the record holds a time for %.1f%% of the %d collected "
-                "rows, under the %d%% the estimate needs"
-                % (name, cover, len(by_layer[name]), RECORD_COVER))
     for shard in plan["shards"]:
         problems.extend(limit_problems(shard))
     return problems
@@ -1022,6 +1105,7 @@ def selftest_checks():
     """[(what must hold, the findings, the phrase one of them must hold)]: a
     None phrase is a check that must give no finding at all."""
     ids = ["tests/test_f%d.py::t%d" % (n, n) for n in range(40)]
+    new_ids = ["tests/test_new%d.py::t%d" % (n, n) for n in range(20)]
     fits = fake_record({node: 60 for node in ids})
     over_full = fake_record({node: 60 * 60 * 3 for node in ids})
     one_long = fake_record({node: 60 for node in ids})
@@ -1038,6 +1122,12 @@ def selftest_checks():
          fit_problems(heavy_display, display_rows), "x11"),
         ("a row no layer holds is refused",
          fit_problems(fits, ids + ["wpe.c::a_case"]), "no layer"),
+        ("rows the record never saw are planned at their estimate, not refused",
+         fit_problems(fits, ids + new_ids), None),
+        ("a layer the record holds no timed row of is refused",
+         record_problems(fake_record({}), ids), "never measured"),
+        ("a hand seed in a runner's layer is named",
+         record_problems(fits, ids), "hand seed"),
         ("a shard whose limits do not rise above its cut is refused",
          limit_problems(flat_limits), "must rise"),
         ("the args files run every row once and a cut row never again",
@@ -1657,14 +1747,8 @@ def prune_record(record, root=TOP):
             present[path] = os.path.exists(os.path.join(root, path))
         return present[path]
 
-    def measured(node, row):
-        facts = layer_facts(found, layer_of(node))
-        if facts.get("host_kind") != HOST_RUNNER:
-            return True
-        return bool(RUN_SOURCE.match(row[1] if len(row) > 1 else ""))
-
     found["rows"] = {node: row for node, row in found["rows"].items()
-                     if exists(node) and measured(node, row)}
+                     if exists(node) and not is_hand_seed(found, node, row)}
     found["untimed"] = {node: outcome for node, outcome in found["untimed"].items()
                         if exists(node)}
     return found
@@ -1792,6 +1876,7 @@ def build_parser():
     record.add_argument("--workers", type=int, default=SHARD_WORKERS)
     record.add_argument("--source", default="")
     record.add_argument("--plan", default="")
+    record.add_argument("--head", default="")
     plan = sub.add_parser("plan")
     plan.add_argument("out")
     plan.add_argument("--record", required=True)

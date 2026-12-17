@@ -829,17 +829,31 @@ def unmapped_allowed():
         return {line.strip() for line in fh if line.strip() and not line.startswith("#")}
 
 
-def tree_fit_problems(record_path=None, ids=None):
-    """The findings of the suite's fitness check for this tree: the record
-    the tree carries against the rows the CI selection collects.  A tree that
-    grew a file or a row the record never saw fails here, in minutes, instead
-    of a CI job being cut after hours."""
-    record = suite_plan.load_record(record_path or suite_plan.TRACKED_RECORD)
+def tree_fit_report(record_path=None, ids=None):
+    """(findings, notes) of the suite's fitness check for this tree.
+
+    The findings: whether the suite still fits the shards it may have, with
+    the rows the record never saw planned at their estimate (a new row is
+    never a finding, only a run can time it), and whether the tracked record
+    is a runner's measurement (record_problems, over the collected rows and the
+    file's own bytes).  A tree whose suite no longer fits fails here, in
+    minutes, instead of a CI job being cut after hours.  The notes: per layer,
+    how many rows are new to the record and what they are estimated at."""
+    path = record_path or suite_plan.TRACKED_RECORD
+    record = suite_plan.load_record(path)
     try:
         found = ids if ids is not None else suite_plan.collect_ids()
     except suite_plan.CollectionError as err:
-        return ["suite fit: %s" % err]
-    return suite_plan.fit_problems(record, found)
+        return ["suite fit: %s" % err], []
+    problems = suite_plan.fit_problems(record, found)
+    problems.extend(suite_plan.record_problems(record, found, path))
+    notes = suite_plan.new_row_lines(suite_plan.make_plan(record, found))
+    return problems, notes
+
+
+def tree_fit_problems(record_path=None, ids=None):
+    """The findings of tree_fit_report, without its notes."""
+    return tree_fit_report(record_path, ids)[0]
 
 
 def cmd_check():
@@ -868,11 +882,14 @@ def cmd_check():
     problems.extend(needs_stale(manifests, node_needs))
     problems.extend(known_problems(manifests))
     problems.extend(c_unit_scenario_tag_problems(manifests))
-    problems.extend(tree_fit_problems())
+    fit_found, fit_notes = tree_fit_report()
+    problems.extend(fit_found)
     allowed = unmapped_allowed()
     for path in ai_test_files():
         if path not in mapped_files and path not in allowed:
             problems.append("unmapped test file: %s (map it or list it in tests/harness/UNMAPPED.txt)" % path)
+    for note in fit_notes:
+        print(note)
     for problem in problems:
         print(problem)
     print("harness check: %d problem(s)" % len(problems))

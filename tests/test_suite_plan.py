@@ -147,8 +147,7 @@ def test_the_record_keeps_the_old_time_of_a_row_a_run_cut_failed_skipped_or_neve
     """Learning from a cut would give the next run three times the budget the
     cut row had, up to the ceiling."""
     known = ["tests/test_x.py::test_%s" % n for n in ("pass", "cut", "fail", "skip", "gone")]
-    old = record_of({node: 100 for node in known})
-    old["rows"]["tests/test_x.py::test_pass"] = [100, "old"]
+    old = run_record({node: 100 for node in known}, 1)
     previous = tmp_path / "old.json"
     suite_plan.save_record(old, str(previous))
     junit = tmp_path / "run.xml"
@@ -166,7 +165,7 @@ def test_the_record_keeps_the_old_time_of_a_row_a_run_cut_failed_skipped_or_neve
     rows = suite_plan.load_record(str(out))["rows"]
     assert rows["tests/test_x.py::test_pass"] == [7, "run-9"]
     for kept in ("cut", "fail", "skip", "gone"):
-        assert rows["tests/test_x.py::test_%s" % kept] == [100, "fake"], kept
+        assert rows["tests/test_x.py::test_%s" % kept] == [100, "run-1"], kept
 
 
 def test_a_row_that_was_never_recorded_is_not_made_up_by_a_cut(tmp_path):
@@ -260,7 +259,10 @@ def test_pytest_reads_the_args_file_with_an_id_that_has_a_space(tmp_path):
 
 
 # @scenario SC-platform-suite-plan-07
-def test_fit_refuses_an_over_full_record_and_a_four_hour_row_and_a_thin_record():
+def test_fit_refuses_an_over_full_record_and_a_four_hour_row_and_never_a_thin_record():
+    """A record that names few of the rows is not a finding of `fit`: only a
+    run can time a new row, so `fit` plans it at its estimate (the rule of the
+    record is record_problems')."""
     ids = ids_of(*["test_f%d" % n for n in range(20)], rows=2)
     fits = record_of({node: 60 for node in ids})
     assert suite_plan.fit_problems(fits, ids) == []
@@ -270,8 +272,7 @@ def test_fit_refuses_an_over_full_record_and_a_four_hour_row_and_a_thin_record()
     one_long["rows"][ids[0]] = [4 * 3600, "fake"]
     assert any("cannot fit" in line for line in suite_plan.fit_problems(one_long, ids))
     thin = record_of({node: 60 for node in ids[:20]})
-    found = suite_plan.fit_problems(thin, ids)
-    assert any("%d%%" % suite_plan.RECORD_COVER in line for line in found), found
+    assert suite_plan.fit_problems(thin, ids) == []
 
 
 def test_fit_names_its_numbers_on_the_command_line(tmp_path):
@@ -545,7 +546,7 @@ def test_a_row_rerun_and_failed_in_the_end_keeps_its_old_time_and_a_flaky_one_le
     """The retried attempts of a row that always fails read as passed and
     taught the record 1.5 s for a row that never passes."""
     known = ["tests/test_x.py::test_%s" % n for n in ("always", "flaky", "xfail")]
-    old = record_of({node: 100 for node in known})
+    old = run_record({node: 100 for node in known}, 1)
     previous = tmp_path / "old.json"
     suite_plan.save_record(old, str(previous))
     junit = tmp_path / "run.xml"
@@ -557,8 +558,8 @@ def test_a_row_rerun_and_failed_in_the_end_keeps_its_old_time_and_a_flaky_one_le
                            "--collected", ids, "--host-kind", "runner", "--source", "run-9")
     assert status == 0, text
     rows = suite_plan.load_record(str(out))["rows"]
-    assert rows["tests/test_x.py::test_always"] == [100, "fake"]
-    assert rows["tests/test_x.py::test_xfail"] == [100, "fake"]
+    assert rows["tests/test_x.py::test_always"] == [100, "run-1"]
+    assert rows["tests/test_x.py::test_xfail"] == [100, "run-1"]
     assert rows["tests/test_x.py::test_flaky"] == [4, "run-9"]
 
 
@@ -739,12 +740,13 @@ def test_the_seed_factor_of_a_display_layer_is_the_runners_minutes_over_its_own_
 
 
 # @scenario SC-platform-suite-plan-16
-def test_fit_names_the_layer_that_does_not_fit_and_a_display_layer_with_no_times():
+def test_fit_names_the_layer_that_does_not_fit_and_the_record_a_display_layer_with_no_times():
     ncurses = ids_of("test_a", rows=2)
     display = ["tests/x11/test_f%d.py::test_0" % n for n in range(8)]
     no_times = record_of({node: 60 for node in ncurses})
-    problems = suite_plan.fit_problems(no_times, ncurses + display)
-    assert any(line.startswith("fit: x11") and "0.0%" in line for line in problems), problems
+    assert suite_plan.fit_problems(no_times, ncurses + display) == []
+    found = suite_plan.record_problems(no_times, ncurses + display)
+    assert any("x11" in line and "never measured" in line for line in found), found
     heavy = record_of({node: 60 for node in ncurses})
     heavy["rows"].update({node: [25 * SECONDS_PER_MIN, "fake"] for node in display})
     problems = suite_plan.fit_problems(heavy, ncurses + display)
@@ -932,15 +934,17 @@ def test_verdict_of_a_plan_that_is_not_there_is_a_bad_command_line(tmp_path):
 
 
 # @scenario SC-platform-suite-plan-23
-def test_a_display_row_the_record_never_saw_fails_the_fitness_of_the_tree():
+def test_a_display_row_the_record_never_saw_is_planned_at_its_estimate_not_refused():
     """`harness.py check` runs the fitness check over the tree: a file added to
-    a display layer tomorrow fails it in minutes, instead of a display shard
-    being cut after its minutes with rows no estimate placed."""
+    a display layer tomorrow is a new row of the record, estimated from the
+    layer's rows and placed in a shard; it is no finding, because only a run
+    can time it.  A layer the record never measured is the record's finding."""
     record = suite_plan.load_record(suite_plan.TRACKED_RECORD)
-    problems = suite_plan.fit_problems(record, ["tests/x11/test_brand_new.py::test_a"])
-    assert any("x11" in line and "0.0%" in line for line in problems), problems
-    problems = suite_plan.fit_problems(record, ["tests/wayland/test_brand_new.py::test_a"])
-    assert any("wayland" in line and "0.0%" in line for line in problems), problems
+    for layer in ("x11", "wayland"):
+        ids = ["tests/%s/test_brand_new.py::test_a" % layer]
+        assert suite_plan.fit_problems(record, ids) == [], layer
+        plan = suite_plan.make_plan(record, ids)
+        assert plan["layers"][layer]["new_rows"] == 1, layer
 
 
 # ---------------------------------------------------------------------------
@@ -1021,7 +1025,7 @@ def test_a_record_keeps_its_untimed_rows_and_its_heads_on_every_path(tmp_path):
     (tmp_path / "run.xml").write_text(junit_text(
         [("tests.test_a", "t0", 7.0, "passed")]))
     ids = tmp_path / "ids.txt"
-    ids.write_text("tests/test_a.py::t0\n")
+    ids.write_text("tests/test_a.py::t0\n%s\n" % node)
     out = tmp_path / "out.json"
     status, text = run_cli(tmp_path, "record", tmp_path / "run.xml", out,
                            "--previous", path, "--collected", ids,
@@ -1282,3 +1286,132 @@ def test_a_bad_download_is_named_and_blocks_neither_refresh_nor_fetch(tmp_path):
                                 extra_env={"HOME": str(tmp_path), "PATH": path})
     text = (done.stdout + done.stderr).decode("utf-8", "replace")
     assert done.returncode == 0 and "fetch: no record fetched (" in text, text
+
+
+# ---------------------------------------------------------------------------
+# The rule of the record: new rows are no finding, `record` writes untimed
+
+
+NEW_HEAD = "0123456789abcdef0123456789abcdef01234567"
+
+
+def record_cli(tmp_path, cases, collected, previous, *extra, name="new"):
+    """Run `suite_plan.py record` as the workflow does over @cases (junit
+    tuples), the @collected ids and the @previous record; returns (status,
+    output, the record written)."""
+    junit = tmp_path / ("%s.xml" % name)
+    junit.write_text(junit_text(cases))
+    idfile = tmp_path / ("%s-ids.txt" % name)
+    idfile.write_text("\n".join(collected) + "\n")
+    before = tmp_path / ("%s-previous.json" % name)
+    suite_plan.save_record(previous, str(before))
+    out = tmp_path / ("%s.json" % name)
+    status, text = run_cli(tmp_path, "record", junit, out, "--previous", before,
+                           "--collected", idfile, "--host-kind", "runner",
+                           "--source", "run-9", *extra)
+    return status, text, suite_plan.load_record(str(out))
+
+
+# @scenario SC-platform-suite-plan-25
+def test_new_rows_beside_measured_ones_are_no_finding_and_one_line(tmp_path):
+    """Row T1.  A tree whose tenth part is rows the record never named is a
+    tree no run has measured yet, not a stale record: `fit` and the record's
+    rules give no finding, and the plan says how many rows are new and what
+    they are estimated at."""
+    timed = {"tests/test_t%d.py::a" % n: 30.0 for n in range(70)}
+    new = ["tests/test_n%d.py::a" % n for n in range(30)]
+    # Rows the run ran and timed not are named by the record: never new.
+    untimed = {"tests/test_u%d.py::a" % n: "skipped" for n in range(5)}
+    record = run_record(timed, 7, untimed)
+    ids = sorted(timed) + sorted(untimed) + new
+    assert suite_plan.fit_problems(record, ids) == []
+    assert suite_plan.record_problems(record, ids) == []
+    plan = suite_plan.make_plan(record, ids)
+    lines = suite_plan.new_row_lines(plan)
+    assert len(lines) == 1 and "ncurses: 30 rows new to the record, estimated at 15.0 min" \
+        in lines[0], lines
+    assert lines[0] in suite_plan.plan_summary(plan)
+
+
+# @scenario SC-platform-suite-plan-26
+def test_the_estimate_share_of_each_shard_is_in_the_plan_and_its_summary():
+    """The share of a shard's predicted minutes that came from estimates: the
+    number that says whether a cut shard was cut by a guess."""
+    timed = {"tests/test_t%d.py::a" % n: 60.0 for n in range(10)}
+    ids = sorted(timed) + ["tests/test_n%d.py::a" % n for n in range(10)]
+    plan = suite_plan.make_plan(run_record(timed, 7), ids)
+    assert [shard["estimated_pct"] for shard in plan["shards"]] == [50]
+    assert "(50% of it estimated)" in suite_plan.plan_summary(plan)
+    whole = suite_plan.make_plan(run_record(timed, 7), sorted(timed))
+    assert [shard["estimated_pct"] for shard in whole["shards"]] == [0]
+
+
+# @scenario SC-platform-suite-plan-27
+def test_a_record_run_writes_untimed_rows_drops_the_gone_and_the_hand_seeds(tmp_path):
+    """Row T6.  The run's rows that were skipped, failed or cut and that no run
+    timed are written as untimed (the worst outcome of a rerun row); a row a
+    cut shard never reached is not written; a row or an untimed entry no
+    longer collected goes;
+    a hand seed of a layer the run measured goes (and is untimed when the run
+    ran it) while a layer the run measured nothing of keeps its rows; the
+    commit the run built is each measured layer's head."""
+    pre = "tests/test_x.py::test_"
+    collected = [pre + n for n in ("pass", "skip", "fail", "cut", "mixed",
+                                   "unreached", "keepold")]
+    collected.append("tests/x11/test_d.py::test_seed")
+    previous = run_record({pre + "keepold": 5.0, "tests/test_gone.py::test_g": 5.0}, 1,
+                          {"tests/test_gone.py::test_u": "skipped"})
+    previous["rows"][pre + "skip"] = [0.0, ""]
+    previous["rows"][pre + "fail"] = [9.0, "rdaneel-1"]
+    previous["rows"]["tests/x11/test_d.py::test_seed"] = [3.0, ""]
+    cases = [("tests.test_x", "test_pass", 7, "passed"),
+             ("tests.test_x", "test_skip", 0.01, "skipped"),
+             ("tests.test_x", "test_fail", 1, "failed"),
+             ("tests.test_x", "test_cut", 3000, "cut"),
+             ("tests.test_x", "test_mixed", 1, "failed"),
+             ("tests.test_x", "test_mixed", 1, "skipped")]
+    status, text, found = record_cli(tmp_path, cases, collected, previous,
+                                     "--head", NEW_HEAD)
+    assert status == 0, text
+    assert found["rows"] == {pre + "pass": [7, "run-9"], pre + "keepold": [5.0, "run-1"],
+                             "tests/x11/test_d.py::test_seed": [3.0, ""]}, found["rows"]
+    assert found["untimed"] == {pre + "skip": "skipped", pre + "fail": "failed",
+                                pre + "cut": "cut", pre + "mixed": "failed"}, found["untimed"]
+    assert found["layers"]["ncurses"]["head"] == NEW_HEAD
+    assert found["layers"]["x11"]["head"] == ""
+    assert "3 of the 8 collected rows hold a time, 4 are untimed" in text, text
+
+
+# @scenario SC-platform-suite-plan-28
+def test_a_record_run_that_passes_an_untimed_row_moves_it_to_rows(tmp_path):
+    pre = "tests/test_x.py::test_"
+    previous = run_record({pre + "old": 5.0}, 8, {pre + "late": "skipped",
+                                                   pre + "still": "failed"})
+    cases = [("tests.test_x", "test_late", 4, "passed"),
+             ("tests.test_x", "test_still", 1, "skipped")]
+    status, text, found = record_cli(tmp_path, cases, [pre + n for n in
+                                     ("old", "late", "still")], previous)
+    assert status == 0, text
+    assert found["rows"][pre + "late"] == [4, "run-9"], found["rows"]
+    assert found["untimed"] == {pre + "still": "skipped"}, found["untimed"]
+
+
+# @scenario SC-platform-suite-plan-29
+def test_fit_exits_0_when_half_the_rows_are_new_to_the_record(tmp_path):
+    """Row T9.  The CI plan step runs `fit`: rows no run has timed must never
+    stop the run that would time them."""
+    ids = ids_of(*["test_f%d" % n for n in range(20)], rows=2)
+    idfile = tmp_path / "ids.txt"
+    idfile.write_text("\n".join(ids) + "\n")
+    recfile = tmp_path / "rec.json"
+    suite_plan.save_record(run_record({node: 60.0 for node in ids[:20]}, 7), str(recfile))
+    status, text = run_cli(tmp_path, "fit", "--record", recfile, "--collected", idfile)
+    assert status == 0 and "every layer fits" in text, text
+
+
+def test_the_record_step_gives_the_run_the_commit_it_built():
+    with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", "linux.yml"),
+              encoding="utf-8") as fh:
+        step = fh.read().split("name: Record the time of each row", 1)[1].split(
+            "name: Upload the record", 1)[0]
+    assert '--head "$GITHUB_SHA"' in step, step
