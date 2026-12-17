@@ -11,7 +11,7 @@
 # stream, which is out of this rule's class (the stream is the storage).
 FMT|we_ai.c|ai_add_workspace_header|1|move
 FMT|we_ai.c|ai_capture_timeout_result|1|move
-FMT|we_ai.c|ai_endpoint_hostport|2|move
+FMT|we_ai.c|ai_endpoint_hostport|1|move
 FMT|we_ai.c|ai_endpoint_prefix|1|move
 FMT|we_ai.c|ai_get_api_key|1|move
 FMT|we_ai.c|ai_headers|2|move
@@ -37,7 +37,7 @@ FMT|we_ai_host.c|wpe_host_interrupt|1|move
 FMT|we_ai_host.c|wpe_host_start|2|move
 FMT|we_ai_http.c|ai_http_get_fail|1|move
 FMT|we_ai_http.c|ai_http_reach_end|1|move
-FMT|we_ai_http.c|ai_http_resolve|2|move
+FMT|we_ai_http.c|ai_http_resolve|1|move
 FMT|we_ai_http.c|ai_http_tls_failure|5|move
 FMT|we_ai_http.c|ai_http_unreachable|1|move
 FMT|we_ai_http.c|wpe_http_describe_stall|1|move

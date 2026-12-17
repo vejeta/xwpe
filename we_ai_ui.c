@@ -49,6 +49,8 @@
    prompt field alike: room for a pasted function or a log excerpt.  A buffer
    that holds a request is AI_PROMPT_BUF, the limit plus its terminator. */
 #define AI_PROMPT_MAX 32768
+/* Room for a server named as "host:port", brackets included. */
+#define AI_UI_PEER_MAX 300
 #define AI_PROMPT_BUF (AI_PROMPT_MAX + 1)
 
 /* A UTF-8 continuation byte is 10xxxxxx: it adds to the character before it
@@ -10788,13 +10790,15 @@ static void ai_ready_deliver(ai_async_op *op)
  */
 static void ai_ready_label(ai_ready_wait *w, const char *doing)
 {
- char host[256], path[512];
+ char host[256], path[512], at[AI_UI_PEER_MAX];
  int port = 0, https = 0;
  const char *url = e_ai_endpoint ? e_ai_endpoint : "";
- if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path))
+ if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path)) {
   snprintf(w->label, sizeof w->label, "[AI] %s the server", doing);
- else
-  snprintf(w->label, sizeof w->label, "[AI] %s %.200s:%d", doing, host, port);
+  return;
+ }
+ wpe_http_hostport(at, sizeof at, host, port);
+ snprintf(w->label, sizeof w->label, "[AI] %s %.200s", doing, at);
 }
 
 static void ai_ready_profiled(int window, const char *why, void *ud);
@@ -13377,14 +13381,15 @@ static int ai_listing_goes_online(int backend)
  */
 static void ai_listing_wait_line(char *line, size_t size)
 {
- char host[256], path[512];
+ char host[256], path[512], at[AI_UI_PEER_MAX];
  int port = 0, https = 0;
  const char *url = e_ai_endpoint ? e_ai_endpoint : "";
- if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path))
+ if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path)) {
   snprintf(line, size, " listing models ... (Esc cancels) ");
- else
-  snprintf(line, size, " listing models from %.40s:%d ... (Esc cancels) ",
-           host, port);
+  return;
+ }
+ wpe_http_hostport(at, sizeof at, host, port);
+ snprintf(line, size, " listing models from %.40s ... (Esc cancels) ", at);
 }
 
 /**

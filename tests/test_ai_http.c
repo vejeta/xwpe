@@ -501,6 +501,53 @@ static void test_key_goes_clear_only_to_this_machine_or_a_private_network(void)
   { "http://localhost:8080@evil.example/v1", 0 },
   { "http://:8080/v1", 0 },
   { "http://[]/v1", 0 },
+  /* Bracket forms: the rule and the parser read one host, and a form the
+     parser refuses is never allowed. */
+  { "http://[::1]/v1", 1 },
+  { "http://[::1]", 1 },
+  { "http://[::1]:11434", 1 },
+  { "http://[::1]x/v1", 0 },
+  { "http://[::1]:/v1", 0 },
+  { "http://[::1]:0/v1", 0 },
+  { "http://[::1]:99999/v1", 0 },
+  { "http://[::1]:8080@evil.example/v1", 0 },
+  { "http://[fe80::1%25eth0]/v1", 0 },
+  { "http://[fe80::1%eth0]/v1", 0 },
+  { "http://[localhost]/v1", 0 },
+  { "http://[2001:db8::1]:443/v1", 0 },
+  { "https://[2001:db8::1]/v1", 1 },
+  { "https://[2001:db8::1]:8443/v1", 1 },
+  { "https://[::1/v1", 0 },
+  { "https://[]/v1", 0 },
+  { "http://localhost:99999/v1", 0 },
+  /* Hostile authorities: a port is decimal digits and nothing else, '@'
+     inside brackets is still user information, nested brackets are no
+     address, and a long or upper-case form reads as the same host. */
+  { "http://localhost:+80/v1", 0 },
+  { "http://localhost:-80/v1", 0 },
+  { "http://localhost: 80/v1", 0 },
+  { "http://localhost:80 /v1", 0 },
+  { "http://127.0.0.1:80:90/v1", 0 },
+  { "http://[::1]:+80/v1", 0 },
+  { "http://[::1]: 80/v1", 0 },
+  { "http://[::1]:80:90/v1", 0 },
+  { "http://[::1]:8x/v1", 0 },
+  { "http://localhost:0080/v1", 1 },
+  { "http://[::1]:000000000000000000000000000000011434/v1", 1 },
+  { "http://localhost:99999999999999999999999/v1", 0 },
+  { "http://[::1@evil.example]/v1", 0 },
+  { "http://[evil.example@::1]/v1", 0 },
+  { "http://[[::1]]/v1", 0 },
+  { "http://[::1]]/v1", 0 },
+  { "http://[[::1]/v1", 0 },
+  { "http://[FE80::1]/v1", 1 },
+  { "http://[FD00::AB]:8080/v1", 1 },
+  { "http://[0:0:0:0:0:0:0:1]/v1", 1 },
+  { "http://[::ffff:127.0.0.1]/v1", 0 },
+  { "http://[2001:DB8::1]/v1", 0 },
+  { "http://127.0.0.1%2e.evil.example/v1", 0 },
+  { "http://local%68ost/v1", 0 },
+  { "http://[::1%25lo]/v1", 0 },
  };
  char host[64], parsed[256], path[256];
  size_t i;
@@ -511,7 +558,7 @@ static void test_key_goes_clear_only_to_this_machine_or_a_private_network(void)
   snprintf(msg, sizeof msg, "key to %s: %s", cases[i].url ? cases[i].url : "(null)",
            cases[i].allowed ? "allowed" : "refused");
   check(got == cases[i].allowed, msg);
-  if (got && strncmp(cases[i].url, "http://[", 8)) {
+  if (got) {
    snprintf(msg, sizeof msg, "key to %s: the host judged is the host connected", cases[i].url);
    check(wpe_http_parse_url(cases[i].url, parsed, sizeof parsed, &port, &https,
                             path, sizeof path) == 0 && !strcmp(parsed, host), msg);
@@ -521,6 +568,74 @@ static void test_key_goes_clear_only_to_this_machine_or_a_private_network(void)
        && !strcmp(host, "api.example.com"), "refused host is named without its port");
  check(wpe_http_endpoint_may_carry_key("http://[fe80::1]:9/v1", host, sizeof host) == 1
        && !strcmp(host, "fe80::1"), "an IPv6 host is named without brackets");
+}
+
+/** One URL, whether the parser takes it, and what it reads from it. */
+struct parse_case { const char *url; int ok; const char *host; int port; int https; const char *path; };
+
+static void test_an_ipv6_literal_endpoint_is_read_and_written_back(void)
+{
+ static const struct parse_case cases[] = {
+  { "http://[::1]", 1, "::1", 80, 0, "" },
+  { "http://[::1]/", 1, "::1", 80, 0, "/" },
+  { "http://[::1]:8080", 1, "::1", 8080, 0, "" },
+  { "http://[::1]:11434/v1", 1, "::1", 11434, 0, "/v1" },
+  { "http://[fe80::1]", 1, "fe80::1", 80, 0, "" },
+  { "http://[2001:db8::1]:443/v1", 1, "2001:db8::1", 443, 0, "/v1" },
+  { "https://[2001:db8::1]/v1", 1, "2001:db8::1", 443, 1, "/v1" },
+  { "http://[::1", 0, "", 0, 0, "" },
+  { "http://[::1/v1", 0, "", 0, 0, "" },
+  { "http://[]", 0, "", 0, 0, "" },
+  { "http://[]:80/v1", 0, "", 0, 0, "" },
+  { "http://[::1]x", 0, "", 0, 0, "" },
+  { "http://[::1]:", 0, "", 0, 0, "" },
+  { "http://[::1]:0", 0, "", 0, 0, "" },
+  { "http://[::1]:99999", 0, "", 0, 0, "" },
+  { "http://[::1]:65535", 1, "::1", 65535, 0, "" },
+  { "http://[::1]:65536", 0, "", 0, 0, "" },
+  { "http://[fe80::1%25eth0]:80/v1", 0, "", 0, 0, "" },
+  { "http://[not-an-address]/v1", 0, "", 0, 0, "" },
+  { "http://localhost:99999", 0, "", 0, 0, "" },
+  { "http://localhost:8080/v1", 1, "localhost", 8080, 0, "/v1" },
+  { "http://localhost:+80/v1", 0, "", 0, 0, "" },
+  { "http://localhost: 80/v1", 0, "", 0, 0, "" },
+  { "http://example.com:80:90/v1", 0, "", 0, 0, "" },
+  { "http://[::1]:80:90/v1", 0, "", 0, 0, "" },
+  { "http://[::1]:-1/v1", 0, "", 0, 0, "" },
+  { "http://[::1]:0080/v1", 1, "::1", 80, 0, "/v1" },
+  { "http://localhost:99999999999999999999999/v1", 0, "", 0, 0, "" },
+  { "http://[FE80::1]:9/v1", 1, "FE80::1", 9, 0, "/v1" },
+  { "http://[[::1]]/v1", 0, "", 0, 0, "" },
+  { "http://[::1@evil.example]/v1", 0, "", 0, 0, "" },
+ };
+ char host[64], path[64], at[64], hdr[512];
+ wpe_http_conn c;
+ size_t i;
+ for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+  char msg[200];
+  int port = -1, https = -1;
+  int rc = wpe_http_parse_url(cases[i].url, host, sizeof host, &port, &https, path, sizeof path);
+  snprintf(msg, sizeof msg, "parse %s: %s", cases[i].url, cases[i].ok ? "read" : "refused");
+  check((rc == 0) == cases[i].ok, msg);
+  if (!cases[i].ok || rc != 0)
+   continue;
+  snprintf(msg, sizeof msg, "parse %s: host %s port %d path %s", cases[i].url,
+           cases[i].host, cases[i].port, cases[i].path);
+  check(!strcmp(host, cases[i].host) && port == cases[i].port
+        && https == cases[i].https && !strcmp(path, cases[i].path), msg);
+ }
+ wpe_http_hostport(at, sizeof at, "::1", 11434);
+ check(!strcmp(at, "[::1]:11434"), "an IPv6 host is written with brackets");
+ wpe_http_hostport(at, sizeof at, "localhost", 11434);
+ check(!strcmp(at, "localhost:11434"), "a name is written without brackets");
+ wpe_http_hostport(at, sizeof at, "10.0.0.1", 80);
+ check(!strcmp(at, "10.0.0.1:80"), "an IPv4 address is written without brackets");
+ memset(&c, 0, sizeof c);
+ strcpy(c.host, "2001:db8::1");
+ c.port = 443;
+ check(wpe_http_header_text(hdr, sizeof hdr, &c, "GET", "/v1", NULL, NULL) > 0
+       && strstr(hdr, "\r\nHost: [2001:db8::1]:443\r\n") != NULL,
+       "the Host header of an IPv6 server has its brackets");
 }
 
 /* @scenario SC-ai-runtime-56 */
@@ -615,6 +730,7 @@ int main(void)
  test_reach_tells_a_listening_and_a_refusing_port_apart();
  test_a_connection_to_the_server_carries_keepalive();
  test_key_goes_clear_only_to_this_machine_or_a_private_network();
+ test_an_ipv6_literal_endpoint_is_read_and_written_back();
 
  printf(fail ? "SOME TESTS FAILED\n" : "ALL OK\n");
  return fail;

@@ -2210,16 +2210,18 @@ static char *ai_backend_key(int backend)
 static int ai_key_refusal(int backend, char *why, size_t whysz)
 {
  char host[AI_KEY_HOST_SHOWN];
+ char shown[AI_KEY_HOST_SHOWN + 2];
  char *k = ai_backend_key(backend);
  int refuse;
  if (!k) return 0;
  free(k);
  refuse = !wpe_http_endpoint_may_carry_key(e_ai_endpoint, host, sizeof host);
+ wpe_http_hostport(shown, sizeof shown, host, 0);
  if (refuse && why && whysz)
   (void) wpe_fmt_shown(why, whysz,
            "The API key goes only over https:// to %s. Use an https:// endpoint, "
            "or remove the API key for a server that needs none.",
-           host[0] ? host : "this host");
+           shown[0] ? shown : "this host");
  return refuse;
 }
 
@@ -3077,6 +3079,8 @@ void wpe_ai_web_fetch_cancel(wpe_ai_fetch *f)
 /* The words that tell the user which key lengthens the wait. */
 #define AI_ANSWER_TIMEOUT_KEY " (AIAnswerTimeout)"
 #define AI_STALL_LIMIT_KEY    " (AIStallLimit)"
+/* Room for a server named as "host:port", brackets included. */
+#define AI_PEER_MAX           300
 
 /**
  * ai_append_shown - Add @tail to the sentence already in @buf.
@@ -3248,7 +3252,7 @@ static void ai_endpoint_hostport(char *out, size_t sz)
   snprintf(out, sz, "%s", e_ai_endpoint ? e_ai_endpoint : "?");
   return;
  }
- snprintf(out, sz, "%s:%d", host, port);
+ wpe_http_hostport(out, sz, host, port);
 }
 
 /*
@@ -5068,7 +5072,7 @@ int wpe_ai_stream_child_alive(const wpe_ai_stream *st)
 void wpe_ai_stream_peer(const wpe_ai_stream *st, char *buf, size_t n)
 {
  if (st && st->conn.port > 0)
-  wpe_fmt_shown(buf, n, "%s:%d", st->conn.host, st->conn.port);
+  wpe_http_hostport(buf, n, st->conn.host, st->conn.port);
  else
   wpe_fmt_shown(buf, n, "%s", "");
 }
@@ -5349,10 +5353,12 @@ static int ai_stream_take_bytes(struct wpe_ai_stream *st, const char *buf, size_
  */
 static char *ai_stall_text(const struct wpe_ai_stream *st, char *why, size_t n)
 {
- if (st->conn.port > 0)
-  wpe_fmt_shown(why, n, "no bytes from %s:%d for %d s%s", st->conn.host,
-                st->conn.port, e_ai_stall_limit, AI_STALL_LIMIT_KEY);
- else
+ char at[AI_PEER_MAX];
+ if (st->conn.port > 0) {
+  wpe_ai_stream_peer(st, at, sizeof at);
+  wpe_fmt_shown(why, n, "no bytes from %s for %d s%s", at,
+                e_ai_stall_limit, AI_STALL_LIMIT_KEY);
+ } else
   wpe_fmt_shown(why, n, "no bytes from %s for %d s%s", st->conn.host,
                 e_ai_stall_limit, AI_STALL_LIMIT_KEY);
  return why;

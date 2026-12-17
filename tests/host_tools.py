@@ -730,6 +730,48 @@ def stub_host(folder, real):
     return StubHost(editor, STUB_NAME, STUB_ANSWER, STUB_ADDRESS)
 
 
+# The loopback-only host: user, network, mount and process namespaces with the
+# loopback interface up and nothing else, so a name lookup or a connect to
+# any address but this machine's own fails at once and no packet leaves the
+# machine.  An empty /run hides the machine's daemons, whose sockets a
+# network namespace does not cut off: nss-resolve, nscd, avahi or the
+# docker socket would otherwise look a name up or connect on the real network
+# for the row.  Started the same way as the stub host, by a script named `wpe`.
+LOOPBACK_SETUP_NAME = "loopback-setup.sh"
+LOOPBACK_SETUP_TEXT = """#!/bin/sh
+# Runs as the namespace's own root, then becomes the program it is given.
+%(ip)s link set lo up || exit 1
+%(mount)s -t tmpfs none /run || exit 1
+[ -L /var/run ] || %(mount)s -t tmpfs none /var/run || exit 1
+exec "$@"
+"""
+LOOPBACK_PROGRAMS = ("unshare", "ip", "mount")
+
+
+def loopback_only_editor(folder, real):
+    """Make a loopback-only host in @folder and return the editor script's path.
+
+    @folder: a folder the row owns; @real: the program to start inside it
+    (the editor, named wpe).  The script named `wpe` in @folder starts @real
+    in namespaces whose only network is the loopback.  Raises RuntimeError
+    naming the missing program; a row declares needs("fact:stub-host") first,
+    which asks for the same programs, so it never gets here.
+    """
+    paths = {name: _stub_program(name) for name in LOOPBACK_PROGRAMS}
+    missing = [name for name, path in paths.items() if path is None]
+    if missing:
+        raise RuntimeError("no %s on this host" % ", ".join(missing))
+    folder = str(folder)
+    setup = os.path.join(folder, LOOPBACK_SETUP_NAME)
+    editor = os.path.join(folder, STUB_EDITOR_NAME)
+    quoted = {key: shlex.quote(value) for key, value in dict(
+        ip=paths["ip"], mount=paths["mount"], unshare=paths["unshare"], setup=setup,
+        real=real).items()}
+    _write_stub_script(setup, LOOPBACK_SETUP_TEXT % quoted)
+    _write_stub_script(editor, STUB_EDITOR_TEXT % quoted)
+    return editor
+
+
 def _ask_stub_host():
     """`yes`, or `no: <why>`: a stub host starts here and its stand-in server answers."""
     folder = tempfile.mkdtemp(prefix="xwpe-fact-")

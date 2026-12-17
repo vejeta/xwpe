@@ -1722,6 +1722,17 @@ Changes
   remove the key for a server that needs none.  `http://` without a key
   works as before, and so does `https://` everywhere.
 
+* An endpoint with an IPv6 address, such as `http://[::1]:11434/v1`, now
+  connects.  It used to fail with "malformed endpoint URL".  The address is
+  shown with its brackets in the pane, in the error lines and in the Host
+  header.  A port above 65535 is refused, and so is an address with a zone
+  id (`%25eth0`), or a port written with a sign, a space or a second `:`.
+
+* An `https://` endpoint given as an address, such as `https://192.168.1.5`
+  or `https://[fd00::5]`, is checked against the address in the server's
+  certificate, and the address is no longer sent as the TLS server name,
+  which some servers refuse.
+
 * When Alt-M in Options > AI cannot list the models, its box now shows the
   whole reason over several lines instead of cutting it at the box's edge,
   so the step it names at the end can be read.

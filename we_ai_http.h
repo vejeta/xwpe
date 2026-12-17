@@ -61,10 +61,18 @@ enum { WPE_HTTP_SEND_FAILED = -1, WPE_HTTP_SEND_PENDING = 0, WPE_HTTP_SEND_DONE 
 int wpe_http_reason_is_refused(const char *why);
 
 /* Parse "http://host[:port][/...]" or "https://..." into host/port and the
- * leading path (usually "").  Returns 0 on success, -1 on a malformed URL.
+ * leading path (usually "").  An IPv6 host is written in brackets,
+ * "http://[::1]:11434/v1", and comes back without them; a zone id is refused.
+ * Returns 0 on success, -1 on a malformed URL.
  * *is_https is set to 1 for an https URL. */
 int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
                        int *port, int *is_https, char *path, size_t pathsz);
+
+/* "host:port" as a person reads it and as the Host: header carries it: an
+ * IPv6 host (the one parse_url returns, without brackets) gets its brackets
+ * back, "[::1]:11434".  A port of 0 or less names the host alone ("[::1]").
+ * Every line that names the server goes through this. */
+void wpe_http_hostport(char *out, size_t sz, const char *host, int port);
 
 /* May an API key go to this endpoint?  Over https:// to any host; over
  * http:// only to this machine ("localhost", 127/8, ::1) or a private network

@@ -63,7 +63,7 @@ static SSL_CTX *ai_ssl_ctx(void)
    SSL_CTX_set_default_verify_paths(ctx);
    /* Also trust a user-provided CA / self-signed cert (a local HTTPS bridge such
       as proton-cli).  Verification still runs in full -- SSL_VERIFY_PEER plus the
-      SSL_set1_host name check below -- just against this CA in addition to the
+      name or address check of ai_http_tls_expect_server -- just against this CA in addition to the
       system store, so it is not a blanket skip-verify. */
    if (want && SSL_CTX_load_verify_locations(ctx, want, NULL) == 1)
     loaded_cafile = strdup(want);
@@ -81,11 +81,97 @@ static SSL_CTX *ai_ssl_ctx(void)
 
 /* ===================== connection ======================================== */
 
+#define HTTP_PORT_MAX        65535
+#define HTTP_DEFAULT_HTTPS   443
+#define HTTP_DEFAULT_HTTP    80
+#define HTTP_V6_OPEN         '['
+#define HTTP_V6_CLOSE        ']'
+
+/* What may follow the port's digits inside the authority: the start of a query or a fragment. */
+#define HTTP_PORT_TAIL       "?#"
+#define HTTP_PORT_RADIX      10
+
+/**
+ * http_read_port - Read the port that follows the host's ':'.
+ * @text: the port, @n: the characters left in the authority; @port: receives it.
+ *
+ * Only decimal digits count, as curl and the browsers read a port: a sign, a
+ * space or a second ':' makes the URL malformed instead of quietly naming
+ * some other port, so the user sees the typo where the URL is typed.
+ * Return: 0, or -1 for no digits, other text after them, zero, or more than 65535.
+ */
+static int http_read_port(const char *text, size_t n, int *port)
+{
+ long v = 0;
+ size_t i = 0;
+ while (i < n && isdigit((unsigned char)text[i])) {
+  v = v * HTTP_PORT_RADIX + (text[i] - '0');
+  if (v > HTTP_PORT_MAX) return -1;
+  i++;
+ }
+ if (i == 0 || v == 0) return -1;
+ if (i < n && !strchr(HTTP_PORT_TAIL, text[i])) return -1;
+ *port = (int)v;
+ return 0;
+}
+
+/**
+ * http_read_v6_host - Read "[address]" at the start of an authority.
+ * @auth: the authority, @n its length; @host, @hostsz: where the address goes
+ * without brackets; @after: receives what follows the closing bracket.
+ * Return: 0, or -1 for no closing bracket, an empty or too long address, or
+ * text that is not an IPv6 address (a zone id such as "%25eth0" included).
+ */
+static int http_read_v6_host(const char *auth, size_t n, char *host, size_t hostsz,
+                             const char **after)
+{
+ unsigned char addr[sizeof(struct in6_addr)];
+ const char *close = memchr(auth, HTTP_V6_CLOSE, n);
+ size_t len;
+ if (!close) return -1;
+ len = (size_t)(close - auth - 1);
+ if (len == 0 || len >= hostsz) return -1;
+ if (wpe_fmt_whole(host, hostsz, "%.*s", (int)len, auth + 1) != WPE_FMT_OK) return -1;
+ if (inet_pton(AF_INET6, host, addr) != 1) return -1;
+ *after = close + 1;
+ return 0;
+}
+
+/**
+ * http_read_authority - Read the host and port of the text after "http://".
+ * @auth: the authority, @n: its length (up to the first '/'); @https: picks
+ * the default port; @host, @hostsz: the host without brackets; @port: the port.
+ *
+ * The one reader of "host", "host:port", "[v6]" and "[v6]:port", used by the
+ * URL parser and by the rule that decides whether a key may go to a URL, so
+ * both name the same host.
+ * Return: 0, or -1 for an empty or too long host, a bad port, or text after
+ * the closing bracket that is not a port.
+ */
+static int http_read_authority(const char *auth, size_t n, int https,
+                               char *host, size_t hostsz, int *port)
+{
+ const char *colon, *after = NULL;
+ size_t hlen;
+ *port = https ? HTTP_DEFAULT_HTTPS : HTTP_DEFAULT_HTTP;
+ if (n && *auth == HTTP_V6_OPEN) {
+  if (http_read_v6_host(auth, n, host, hostsz, &after) != 0) return -1;
+  if (after == auth + n) return 0;
+  if (*after != ':') return -1;
+  return http_read_port(after + 1, (size_t)(auth + n - after - 1), port);
+ }
+ colon = memchr(auth, ':', n);
+ hlen  = colon ? (size_t)(colon - auth) : n;
+ if (hlen == 0 || hlen >= hostsz) return -1;
+ if (wpe_fmt_whole(host, hostsz, "%.*s", (int)hlen, auth) != WPE_FMT_OK) return -1;
+ if (!colon) return 0;
+ return http_read_port(colon + 1, n - hlen - 1, port);
+}
+
 int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
                        int *port, int *is_https, char *path, size_t pathsz)
 {
- const char *p = url, *slash, *hostend, *colon;
- size_t hlen;
+ const char *p = url, *slash;
  int https = 0;
 
  if (!strncmp(p, "https://", 8)) { https = 1; p += 8; }
@@ -93,20 +179,30 @@ int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
  else return -1;
  if (is_https) *is_https = https;
 
- slash   = strchr(p, '/');
- hostend = slash ? slash : p + strlen(p);
- colon   = memchr(p, ':', (size_t)(hostend - p));
- hlen    = colon ? (size_t)(colon - p) : (size_t)(hostend - p);
- if (hlen == 0 || hlen >= hostsz) return -1;
- memcpy(host, p, hlen);
- host[hlen] = '\0';
-
- if (colon) { *port = atoi(colon + 1); if (*port <= 0) return -1; }
- else       { *port = https ? 443 : 80; }
+ slash = strchr(p, '/');
+ if (http_read_authority(p, slash ? (size_t)(slash - p) : strlen(p), https,
+                         host, hostsz, port) != 0)
+  return -1;
 
  if (slash) { if (strlen(slash) >= pathsz) return -1; strcpy(path, slash); }
  else if (pathsz) path[0] = '\0';
  return 0;
+}
+
+void wpe_http_hostport(char *out, size_t sz, const char *host, int port)
+{
+ if (!out || !sz) return;
+ if (port <= 0) {
+  if (strchr(host, ':'))
+   (void) wpe_fmt_shown(out, sz, "[%s]", host);
+  else
+   (void) wpe_fmt_shown(out, sz, "%s", host);
+  return;
+ }
+ if (strchr(host, ':'))
+  (void) wpe_fmt_shown(out, sz, "[%s]:%d", host, port);
+ else
+  (void) wpe_fmt_shown(out, sz, "%s:%d", host, port);
 }
 
 /* The address ranges a key may cross in clear: this machine and private networks. */
@@ -178,29 +274,19 @@ static int keynet_name_private(const char *host)
  * keynet_split_host - Take the host out of an http:// URL.
  * @auth: the text after "http://"; @host, @hostsz: where the host goes.
  *
- * The host ends where wpe_http_parse_url ends it (the first '/', then the
- * first ':'), so the host judged is always the host the client connects to:
- * a '?' or '#' cannot cut "localhost#.example.com" short to "localhost".
+ * The host is read by the reader wpe_http_parse_url uses (the first '/',
+ * then the bracket or the first ':'), so the host judged is always the host
+ * the client connects to: a '?' or '#' cannot cut "localhost#.example.com"
+ * short to "localhost", and a URL the parser refuses is refused here too.
  * Return: 0 with the host (brackets removed), -1 when the URL has user
- * information, no host, or a host that does not fit.
+ * information, no host, a bad port, or a host that does not fit.
  */
-static int keynet_split_host(const char *auth, char *host, size_t hostsz)
+static int keynet_split_host(const char *auth, int https, char *host, size_t hostsz)
 {
- size_t end = strcspn(auth, "/"), len;
- const char *colon;
+ size_t end = strcspn(auth, "/");
+ int port;
  if (memchr(auth, '@', end)) return -1;
- if (*auth == '[') {
-  const char *close = memchr(auth, ']', end);
-  if (!close) return -1;
-  len = (size_t)(close - auth - 1);
-  auth++;
- } else {
-  colon = memchr(auth, ':', end);
-  len = colon ? (size_t)(colon - auth) : end;
- }
- if (len == 0 || len >= hostsz) return -1;
- if (wpe_fmt_whole(host, hostsz, "%.*s", (int)len, auth) != WPE_FMT_OK) return -1;
- return 0;
+ return http_read_authority(auth, end, https, host, hostsz, &port);
 }
 
 int wpe_http_endpoint_may_carry_key(const char *url, char *host, size_t hostsz)
@@ -212,7 +298,7 @@ int wpe_http_endpoint_may_carry_key(const char *url, char *host, size_t hostsz)
  if (!url) return 0;
  https = !strncmp(url, "https://", 8);
  if (!https && strncmp(url, "http://", 7)) return 0;
- if (keynet_split_host(url + (https ? 8 : 7), h, sizeof h) != 0) return 0;
+ if (keynet_split_host(url + (https ? 8 : 7), https, h, sizeof h) != 0) return 0;
  if (host && hostsz) (void) wpe_fmt_shown(host, hostsz, "%s", h);
  if (https) return 1;
  if (inet_pton(AF_INET, h, addr) == 1) return keynet_v4_private(addr);
@@ -249,6 +335,18 @@ static void ai_http_seterr(char *buf, size_t sz, const char *msg)
 #define AI_HTTP_WITH_TLS        1
 #define AI_HTTP_WITHOUT_TLS     0
 
+/* Room for a 255-byte host, its brackets, ':' and a port. */
+#define HTTP_AT_MAX 280
+
+/**
+ * http_conn_name - Write the server of a connection as "host:port" for a message.
+ * @c: the connection; @out, @sz: where it goes.
+ */
+static void http_conn_name(const wpe_http_conn *c, char *out, size_t sz)
+{
+ wpe_http_hostport(out, sz, c->host, c->port);
+}
+
 long wpe_http_now_ms(void)
 {
  struct timespec ts;
@@ -259,9 +357,12 @@ long wpe_http_now_ms(void)
 void wpe_http_describe_timeout(const wpe_http_conn *c, int deadline_ms,
                                char *errbuf, size_t errsz)
 {
- if (errbuf && errsz)
-  snprintf(errbuf, errsz, "no answer from %s:%d within %ld s",
-           c->host, c->port, (long)deadline_ms / AI_HTTP_MS_PER_S);
+ char at[HTTP_AT_MAX];
+ if (errbuf && errsz) {
+  http_conn_name(c, at, sizeof at);
+  snprintf(errbuf, errsz, "no answer from %s within %ld s",
+           at, (long)deadline_ms / AI_HTTP_MS_PER_S);
+ }
 }
 
 /**
@@ -334,6 +435,18 @@ static void ai_http_free_addrs(wpe_http_conn *c)
 }
 
 /**
+ * ai_http_unresolved - Say which host could not be found, an IPv6 address in brackets.
+ * @c: the connection; @errbuf, @errsz: where the sentence goes.
+ */
+static void ai_http_unresolved(const wpe_http_conn *c, char *errbuf, size_t errsz)
+{
+ char at[HTTP_AT_MAX];
+ if (!errbuf || !errsz) return;
+ wpe_http_hostport(at, sizeof at, c->host, 0);
+ (void) wpe_fmt_shown(errbuf, errsz, "cannot resolve host %s", at);
+}
+
+/**
  * ai_http_resolve - Turn the endpoint's host into the addresses to try.
  * @c: the connection, host and port filled in.
  * @errbuf: the reason on failure; @errsz: its size.
@@ -353,8 +466,7 @@ static int ai_http_resolve(wpe_http_conn *c, char *errbuf, size_t errsz)
  hints.ai_socktype = SOCK_STREAM;
  snprintf(portstr, sizeof portstr, "%d", c->port);
  if (getaddrinfo(c->host, portstr, &hints, &res) != 0) {
-  if (errbuf && errsz)
-   snprintf(errbuf, errsz, "cannot resolve host %s", c->host);
+  ai_http_unresolved(c, errbuf, errsz);
   return -1;
  }
  c->addrs = res;
@@ -372,9 +484,12 @@ static int ai_http_resolve(wpe_http_conn *c, char *errbuf, size_t errsz)
  */
 static void ai_http_unreachable(const wpe_http_conn *c, char *errbuf, size_t errsz)
 {
- if (errbuf && errsz)
-  snprintf(errbuf, errsz, WPE_HTTP_UNREACHABLE_HEAD " %s:%d (%s)",
-           c->host, c->port, strerror(c->last_errno));
+ char at[HTTP_AT_MAX];
+ if (errbuf && errsz) {
+  http_conn_name(c, at, sizeof at);
+  snprintf(errbuf, errsz, WPE_HTTP_UNREACHABLE_HEAD " %s (%s)",
+           at, strerror(c->last_errno));
+ }
 }
 
 /**
@@ -500,23 +615,55 @@ static void ai_http_tls_failure(wpe_http_conn *c, char *errbuf, size_t errsz)
  const char *reason = top ? ERR_reason_error_string(top) : NULL;
  long vr = SSL_get_verify_result((SSL *)c->tls);
  int verify = top && ERR_GET_REASON(top) == SSL_R_CERTIFICATE_VERIFY_FAILED;
+ char at[HTTP_AT_MAX];
  if (!reason)
   reason = AI_HTTP_TLS_CLOSED;
  if (!errbuf || !errsz) {
   ERR_clear_error();
   return;
  }
+ http_conn_name(c, at, sizeof at);
  if (verify && vr != X509_V_OK)
-  snprintf(errbuf, errsz, "%s with %s:%d: %s (%s)%s", AI_HTTP_TLS_FAILED,
-           c->host, c->port, reason, X509_verify_cert_error_string(vr),
+  snprintf(errbuf, errsz, "%s with %s: %s (%s)%s", AI_HTTP_TLS_FAILED,
+           at, reason, X509_verify_cert_error_string(vr),
            AI_HTTP_TLS_CA_ADVICE);
  else if (verify)
-  snprintf(errbuf, errsz, "%s with %s:%d: %s%s", AI_HTTP_TLS_FAILED,
-           c->host, c->port, reason, AI_HTTP_TLS_CA_ADVICE);
+  snprintf(errbuf, errsz, "%s with %s: %s%s", AI_HTTP_TLS_FAILED,
+           at, reason, AI_HTTP_TLS_CA_ADVICE);
  else
-  snprintf(errbuf, errsz, "%s with %s:%d: %s", AI_HTTP_TLS_FAILED,
-           c->host, c->port, reason);
+  snprintf(errbuf, errsz, "%s with %s: %s", AI_HTTP_TLS_FAILED,
+           at, reason);
  ERR_clear_error();
+}
+
+/**
+ * http_host_is_address - Is @host an IPv4 or IPv6 address rather than a name?
+ * @host: the host as the URL gave it, without brackets.
+ */
+static int http_host_is_address(const char *host)
+{
+ unsigned char addr[sizeof(struct in6_addr)];
+ return inet_pton(AF_INET, host, addr) == 1 || inet_pton(AF_INET6, host, addr) == 1;
+}
+
+/**
+ * ai_http_tls_expect_server - Tell the handshake which server the certificate must name.
+ * @ssl: the connection's TLS state; @host: the host from the URL, without brackets.
+ *
+ * A name goes in the SNI extension and must match a DNS name of the
+ * certificate.  An address is matched against the certificate's IP
+ * addresses and is not sent as SNI, which RFC 6066 reserves for names: a
+ * LAN model server reached as https://192.168.1.5 or https://[fd00::5]
+ * with a certificate for that address then verifies, and one that rejects
+ * an address in SNI still answers.
+ * Return: 1, or 0 when the library refused the host.
+ */
+static int ai_http_tls_expect_server(SSL *ssl, const char *host)
+{
+ if (http_host_is_address(host))
+  return X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), host);
+ if (SSL_set_tlsext_host_name(ssl, host) != 1) return 0;
+ return SSL_set1_host(ssl, host);
 }
 
 /**
@@ -533,8 +680,11 @@ static int ai_http_tls_begin(wpe_http_conn *c, char *errbuf, size_t errsz)
  ssl = SSL_new(ctx);
  if (!ssl) { ai_http_seterr(errbuf, errsz, "TLS alloc failed"); return -1; }
  SSL_set_fd(ssl, c->fd);
- SSL_set_tlsext_host_name(ssl, c->host);   /* SNI */
- SSL_set1_host(ssl, c->host);              /* verify the cert matches the host */
+ if (ai_http_tls_expect_server(ssl, c->host) != 1) {
+  SSL_free(ssl);
+  ai_http_seterr(errbuf, errsz, "TLS setup failed");
+  return -1;
+ }
  ERR_clear_error();
  c->tls = ssl;
  c->phase = WPE_HTTP_PHASE_TLS;
@@ -574,15 +724,17 @@ static void ai_http_tls_failure(wpe_http_conn *c, char *errbuf, size_t errsz)
 {
  const char *reason = c->tls ? tls_error(c->tls) : NULL;
  int verify;
+ char at[HTTP_AT_MAX];
  if (!reason) reason = AI_HTTP_TLS_CLOSED;
  verify = strstr(reason, "verify") != NULL || strstr(reason, "certificate") != NULL;
  if (!errbuf || !errsz) return;
+ http_conn_name(c, at, sizeof at);
  if (verify)
-  snprintf(errbuf, errsz, "%s with %s:%d: %s%s", AI_HTTP_TLS_FAILED,
-           c->host, c->port, reason, AI_HTTP_TLS_CA_ADVICE);
+  snprintf(errbuf, errsz, "%s with %s: %s%s", AI_HTTP_TLS_FAILED,
+           at, reason, AI_HTTP_TLS_CA_ADVICE);
  else
-  snprintf(errbuf, errsz, "%s with %s:%d: %s", AI_HTTP_TLS_FAILED,
-           c->host, c->port, reason);
+  snprintf(errbuf, errsz, "%s with %s: %s", AI_HTTP_TLS_FAILED,
+           at, reason);
 }
 
 /**
@@ -911,11 +1063,13 @@ size_t wpe_http_header_text(char *hdr, size_t sz, const wpe_http_conn *c,
                             const char *const *headers, const char *body)
 {
  WpeFmtText t;
+ char at[HTTP_AT_MAX];
  size_t len;
  int i;
+ http_conn_name(c, at, sizeof at);
  wpe_fmt_begin_whole(&t, hdr, sz);
  wpe_fmt_add(&t, "%s %s HTTP/1.1\r\n", method, (path && *path) ? path : "/");
- wpe_fmt_add(&t, "Host: %s:%d\r\n", c->host, c->port);
+ wpe_fmt_add(&t, "Host: %s\r\n", at);
  wpe_fmt_add(&t, "User-Agent: xwpe\r\n");
  wpe_fmt_add(&t, "Accept: */*\r\n");
  wpe_fmt_add(&t, "Connection: close\r\n");
@@ -1026,9 +1180,12 @@ int wpe_http_send_stalled(const wpe_http_conn *c, long now_ms)
 
 void wpe_http_describe_stall(const wpe_http_conn *c, char *errbuf, size_t errsz)
 {
- if (errbuf && errsz)
-  snprintf(errbuf, errsz, "%s:%d stopped reading the request (nothing sent for %d s)",
-           c->host, c->port, WPE_HTTP_SEND_STALL_MS / (int)AI_HTTP_MS_PER_S);
+ char at[HTTP_AT_MAX];
+ if (errbuf && errsz) {
+  http_conn_name(c, at, sizeof at);
+  snprintf(errbuf, errsz, "%s stopped reading the request (nothing sent for %d s)",
+           at, WPE_HTTP_SEND_STALL_MS / (int)AI_HTTP_MS_PER_S);
+ }
 }
 
 /* ----- one whole GET on the editor's loop --------------------------------- */

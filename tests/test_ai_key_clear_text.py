@@ -14,10 +14,15 @@ connection was tried; no real network is involved.
 import json
 import os
 import re
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import pytest
+
+import wpe_driver
 from build_config import requires
+from host_tools import loopback_only_editor, needs
 from wpe_driver import WpeSession, wait_until
 
 pytestmark = requires("enable-ai")
@@ -28,9 +33,16 @@ REFUSAL = "goes only over https://"
 SEEN_WAIT_S = 6
 
 
-def _recording_server():
-    """/v1/models lists one model; every request's Authorization header is kept."""
+class _Server6(HTTPServer):
+    """An HTTP server that listens on an IPv6 address."""
+    address_family = socket.AF_INET6
+
+
+def _recording_server(address="127.0.0.1", server_class=HTTPServer):
+    """/v1/models lists one model; every request's Authorization header is kept,
+    and its Host header in the server's `hosts` list."""
     seen = []
+    hosts = []
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -39,6 +51,7 @@ def _recording_server():
         def _note(self):
             seen.append((self.command, self.path,
                          self.headers.get("Authorization")))
+            hosts.append(self.headers.get("Host"))
 
         def do_GET(self):
             self._note()
@@ -57,9 +70,18 @@ def _recording_server():
             self.end_headers()
             self.wfile.write(b)
 
-    srv = HTTPServer(("127.0.0.1", 0), H)
+    srv = server_class((address, 0), H)
+    srv.hosts = hosts
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, srv.server_address[1], seen
+
+
+def _ipv6_loopback_server():
+    """The recording server on ::1, or None when this machine has no ::1 to bind."""
+    try:
+        return _recording_server("::1", _Server6)
+    except OSError:
+        return None
 
 
 def _screen_text(s):
@@ -134,13 +156,51 @@ def test_key_is_refused_over_http_to_a_public_name(tmp_path):
     assert KEY not in disp, "the key itself is on the screen:\n" + disp
 
 
+# @scenario SC-ai-chat-78
+def test_key_is_refused_over_http_to_a_public_ipv6_literal_named_with_brackets(tmp_path):
+    disp = _ask(tmp_path, "http://[2001:db8::1]:8080/v1", KEY,
+                lambda text: REFUSAL in text)
+    assert "to [2001:db8::1]." in disp, \
+        "the refusal does not name the host with its brackets:\n" + disp
+    assert "cannot connect" not in disp and "malformed" not in disp, \
+        "a connection was tried or the URL was not read:\n" + disp
+
+
 # @scenario SC-ai-chat-75
-def test_http_to_a_public_name_without_a_key_is_still_tried(tmp_path):
+@needs("fact:stub-host")
+def test_http_to_a_public_name_without_a_key_is_still_tried(tmp_path, monkeypatch):
+    """The lookup of the name runs inside a network with only the loopback, so
+    the row sends no query off the machine and still sees the editor try."""
+    folder = tmp_path / "loopback-only"
+    folder.mkdir()
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", loopback_only_editor(
+        folder, os.path.abspath(wpe_driver.WPE_BIN)))
     disp = _ask(tmp_path, "http://%s/v1" % NO_SUCH_HOST, "",
                 lambda text: "cannot connect" in text or "resolve" in text)
     assert REFUSAL not in disp, "a request without a key was refused:\n" + disp
     assert "cannot connect" in disp or "resolve" in disp, \
         "no connection was tried for a request without a key:\n" + disp
+
+
+# @scenario SC-ai-chat-77
+def test_key_is_sent_over_http_to_an_ipv6_loopback_literal(tmp_path):
+    """http://[::1]:PORT is read as host ::1, the key reaches the server, and the
+    Host header carries the brackets."""
+    server = _ipv6_loopback_server()
+    if server is None:
+        pytest.skip("no IPv6 loopback address (::1) can be bound here")
+    srv, port, seen = server
+    try:
+        disp = _ask(tmp_path, "http://[::1]:%d/v1" % port, KEY,
+                    lambda text: any(m == "POST" for m, _p, _a in seen))
+    finally:
+        srv.shutdown()
+    assert ("POST", "/v1/chat/completions", "Bearer " + KEY) in seen, \
+        "the key did not reach the server on ::1: %r\n%s" % (seen, disp)
+    assert "[::1]:%d" % port in srv.hosts, \
+        "the Host header has no brackets: %r" % srv.hosts
+    assert "malformed" not in disp and REFUSAL not in disp, \
+        "the endpoint was refused:\n" + disp
 
 
 # @scenario SC-ai-chat-76

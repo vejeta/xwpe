@@ -503,6 +503,11 @@ sent and the pane says the key goes only over `https://` to that host: use an
 `https://` endpoint, or remove the key for a server that needs none. `http://`
 without a key is allowed everywhere.
 
+An IPv6 address in the endpoint is written in brackets, with the port after
+them: `http://[::1]:11434/v1` or `https://[2001:db8::1]/v1`. The pane and the
+error lines show it the same way. An address with a zone (`[fe80::1%25eth0]`)
+is not accepted.
+
 The model list is queried live where possible (Ollama `/api/tags`, OpenAI
 `/v1/models`) and shown in the picker; the Claude CLI offers its aliases
 (default/sonnet/opus/haiku).
@@ -1798,7 +1803,9 @@ connections") does not make the model refuse the editor's own web search.
 - **Local-first**: Ollama and localhost OpenAI-compatible servers keep your code
   on your machine; no key, no network beyond localhost.
 - HTTPS backends **verify the server certificate** (chain + hostname); there is
-  no insecure bypass.
+  no insecure bypass. For an endpoint given as an address
+  (`https://192.168.1.5`, `https://[fd00::5]`) the certificate must name that
+  address, and the address is not sent as a server name (SNI).
 - Every AI edit is preview-then-apply and undoable; agent writes/commands are
   gated by the permission dial, and unattended runs are checkpointed and
   reviewed at the end (`r` restores what the checkpoint holds a copy of).

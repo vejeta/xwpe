@@ -208,6 +208,12 @@ written, not by what it resolves to.  To any other @code{http://} host nothing
 is sent, and the pane says the key goes only over @code{https://} to that
 host: use an @code{https://} endpoint, or remove the key for a server that
 needs none.  @code{http://} without a key is allowed everywhere.
+
+@cindex AI, IPv6 endpoint
+An IPv6 address in the endpoint is written in brackets, with the port after
+them: @code{http://[::1]:11434/v1} or @code{https://[2001:db8::1]/v1}.  The
+pane and the error lines show it the same way.  An address with a zone
+(@code{[fe80::1%25eth0]}) is not accepted.
 @item @code{claude}
 Anthropic's Messages API.  Needs @option{--enable-ai-tls} and
 @env{ANTHROPIC_API_KEY}.
@@ -2337,7 +2343,10 @@ bridge that serves TLS with its own certificate (e.g. a Proton Lumo bridge on
 @code{https://127.0.0.1:8443}).  Editable in the @samp{CA file} field of
 @samp{Options}, @samp{AI} (@key{Alt-C}).  It is trusted @emph{in addition to} the
 system CA store and verification still runs in full (chain and hostname) -- it is
-not a blanket ``skip verify''.  Empty means the system CA store only.
+not a blanket ``skip verify''.  For an endpoint given as an address, such as
+@code{https://192.168.1.5} or @code{https://[fd00::5]}, the certificate must
+name that address (an IP entry in its subject alternative names), and the
+address is not sent as a server name.  Empty means the system CA store only.
 @item AIWeb
 @code{on} or @code{off}: whether the chat's and the agent's @code{web_search}
 and @code{web_fetch} may reach the web (@pxref{Web access}).  Absent until the

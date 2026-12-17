@@ -704,3 +704,57 @@ def test_the_named_process_is_found_by_its_name_and_outlives_ignored_signals():
     finally:
         room.kill()
         room.wait()
+
+
+# What the loopback-only host is asked from inside: its interfaces, every
+# local socket a name service daemon of the machine could be reached by
+# (systemd-resolved, nscd, avahi, the system bus), and a connect to an
+# address of the documentation range, which must fail at once: with no route
+# the kernel answers "network unreachable" without sending a packet.
+LOOPBACK_PROBE = r'''
+exec %s -I -c '
+import os, socket, stat
+with open("/proc/self/net/dev") as fh:
+    for line in list(fh)[2:]:
+        print("link", line.split(":")[0].strip())
+for top in ("/run", "/var/run"):
+    for folder, _dirs, files in os.walk(top):
+        for name in files:
+            path = os.path.join(folder, name)
+            try:
+                if stat.S_ISSOCK(os.lstat(path).st_mode):
+                    print("socket", path)
+            except OSError:
+                pass
+for family, address in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:db8::1")):
+    s = socket.socket(family)
+    s.setblocking(False)
+    print("connect", address, s.connect_ex((address, 80)))
+'
+'''
+
+
+# @scenario SC-platform-host-tools-06
+def test_the_loopback_only_host_has_no_way_out(tmp_path):
+    """A row that runs the editor on the loopback-only host sends nothing off
+    the machine: only `lo` is up, a connect to any other address fails at
+    once, and no socket of the machine's name daemons is reachable, since
+    such a daemon would look a name up on the real network for the row."""
+    import host_tools
+    why = host_tools.fact_reason("stub-host")
+    if why:
+        pytest.skip(why)
+    editor = host_tools.loopback_only_editor(tmp_path, "/bin/sh")
+    import gui_owner
+    import errno
+    done = gui_owner.run_tool([editor, "-c", LOOPBACK_PROBE % shlex.quote(sys.executable)],
+                              RUN_TIMEOUT_S)
+    lines = done.stdout.decode("utf-8", "replace").split("\n")
+    links = [l.split()[1] for l in lines if l.startswith("link ")]
+    sockets = [l.split(None, 1)[1] for l in lines if l.startswith("socket ")]
+    connect = {l.split()[1]: int(l.split()[2]) for l in lines if l.startswith("connect ")}
+    assert done.returncode == 0, (done.returncode, done.stderr.decode("utf-8", "replace"))
+    assert links == ["lo"], "the host has more than the loopback: %r" % links
+    assert sockets == [], "a daemon of the machine is reachable from the host: %r" % sockets
+    assert len(connect) == 2 and set(connect.values()) == {errno.ENETUNREACH}, \
+        "a connect to a public address did not fail at once as unreachable: %r" % connect
