@@ -12,6 +12,7 @@ import fcntl
 import json
 import os
 import pty
+import queue
 import re
 import select
 import shlex
@@ -444,10 +445,67 @@ def _standin_namespace_orphan(pid_file, go):
     sys.exit(0)
 
 
+# The word that keeps the apart-child stand-in running after it has started
+# its child (an editor); without it the stand-in ends (a tool).
+STAY_WORD = "stay"
+# The exit status of the stand-in that ends with a status of the row's choice.
+CHOSEN_STATUS = 3
+
+
+def _standin_apart_child(pid_file, go, stay):
+    """What a debugger or a detached upkeep process is to its parent: a
+    child in a session of its own that outlives the parent and ends once
+    @go is released.  Writes the child's pid to @pid_file; ends at once, or
+    keeps running when @stay is the stay word (an editor a row then kills)."""
+    child = os.fork()
+    if child == 0:
+        os.setsid()
+        _let_go_of_streams()
+        _block_until_released(go)
+        os._exit(0)
+    with open(pid_file + ".part", "w", encoding="utf-8") as fh:
+        fh.write("%d\n" % child)
+    os.replace(pid_file + ".part", pid_file)
+    if stay == STAY_WORD:
+        _wait_forever()
+    sys.exit(0)
+
+
+# What the stand-in that makes a Popen before any owner began prints: the
+# exit status that Popen read for its child.
+POPEN_STATUS_LINE = "popen-status %d"
+
+
+def _standin_popen_before_begin(out_dir):
+    """A process that makes a Popen before any owner of its own began, whose
+    child ends in a session of its own; then begins an owner, runs and ends
+    a tool through it (a sweep) and prints the status the Popen reads."""
+    own = subprocess.Popen([sys.executable, "-c", OWN_STATUS_SCRIPT],
+                           start_new_session=True)
+    gui_owner.wait_for(lambda: procinfo.run_state(own.pid) == procinfo.ZOMBIE,
+                       "the Popen's child to end", READY_S)
+    owner = gui_owner.Owner(out_dir)
+    owner.begin()
+    gui_owner.install(owner)
+    try:
+        gui_owner.run_tool(STANDIN + ["--exits"], READY_S, check=True)
+    finally:
+        gui_owner.install(None)
+        owner.finish()
+    print(POPEN_STATUS_LINE % own.wait())
+    sys.exit(0)
+
+
 def _run_standin(argv):
     """Dispatch this file run as a program."""
     if argv[:1] == ["--namespace-orphan"] and len(argv) == 3:
         _standin_namespace_orphan(*argv[1:])
+    if argv[:1] == ["--apart-child"] and len(argv) in (3, 4):
+        _standin_apart_child(argv[1], argv[2], "".join(argv[3:]))
+    if argv == ["--exits-with-status"]:
+        sys.exit(CHOSEN_STATUS)
+    if argv[:1] == ["--popen-before-begin"] and len(argv) == 2:
+        _standin_popen_before_begin(argv[1])
     if argv[:1] == ["--record"] and len(argv) >= 2:
         _standin_record(argv[1], argv[2:])
     elif argv[:1] == ["--print-env"]:
@@ -491,6 +549,8 @@ def _run_standin(argv):
                      "| --crasher COMM "
                      "| --crasher-apart COMM GO | --orphan-maker SEEN GO "
                      "| --orphan-in-group COMM | --namespace-orphan PID_FILE GO "
+                     "| --apart-child PID_FILE GO [stay] | --exits-with-status "
+                     "| --popen-before-begin OUT_DIR "
                      "| --sleeper | --env-names | --record DIR [ARG...] "
                      "| --print-env NAME...\n")
     sys.exit(2)
@@ -518,7 +578,8 @@ def _fake_x_display(owner, tmp_path):
     return owner.register_x_display(FAKE_X_DISPLAY, server)
 
 
-def _start_standin(owner, tmp_path, request, mode, daemons=None, detached=False):
+def _start_standin(owner, tmp_path, request, mode, daemons=None, detached=False,
+                   expect_crash=None):
     """Start a stand-in editor through the launcher on the fake display."""
     display = _fake_x_display(owner, tmp_path)
     return gui_owner.Editor.start(owner, sys.executable,
@@ -526,7 +587,8 @@ def _start_standin(owner, tmp_path, request, mode, daemons=None, detached=False)
                                   str(tmp_path), str(tmp_path),
                                   label=request.node.nodeid, request=request,
                                   daemons=daemons,
-                                  detached_from_terminal=detached)
+                                  detached_from_terminal=detached,
+                                  expect_crash=expect_crash)
 
 
 def _grandchild_pid(editor):
@@ -609,6 +671,7 @@ def test_end_names_and_ends_a_grandchild_left_in_its_own_session(owner, tmp_path
 def test_a_process_the_row_started_itself_is_not_swept(owner, tmp_path, request):
     apart = subprocess.Popen(STANDIN + ["--sleeper"], start_new_session=True)
     alongside = subprocess.Popen(STANDIN + ["--sleeper"])
+    forked, let_go = _running_apart_fork()
     pidfd = None
     try:
         editor = _start_standin(owner, tmp_path, request, ["--leaker", LEAK_COMM])
@@ -619,14 +682,37 @@ def test_a_process_the_row_started_itself_is_not_swept(owner, tmp_path, request)
         assert "pid %d " % grandchild in str(raised.value)
         assert "pid %d " % apart.pid not in str(raised.value)
         assert "pid %d " % alongside.pid not in str(raised.value)
+        assert "pid %d " % forked not in str(raised.value)
         assert apart.poll() is None, "the sweep ended a process in its own session"
         assert alongside.poll() is None, "the sweep ended a process in pytest's session"
+        assert procinfo.run_state(forked) not in (procinfo.GONE, procinfo.ZOMBIE), \
+            "the sweep ended a process the row forked into a session of its own"
     finally:
         for proc in (apart, alongside):
             proc.kill()
             proc.wait()
+        os.close(let_go)
+        _exit_status_of(forked)
         if pidfd is not None:
             _end_leftover(pidfd)
+
+
+def _running_apart_fork():
+    """A running child the row forked itself into a session of its own, as
+    pty.fork makes one, with no Popen to owe it a wait: only its running
+    state keeps it from the sweep.  Returns (its pid, the pipe end whose
+    close lets it end)."""
+    read_end, write_end = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(write_end)
+        os.setsid()
+        os.read(read_end, 1)
+        os._exit(0)
+    os.close(read_end)
+    gui_owner.wait_for(lambda: gui_owner.session_of(pid) == pid,
+                       "the forked child to take a session of its own", READY_S)
+    return pid, write_end
 
 
 # @scenario SC-harness-owner-03
@@ -1155,6 +1241,8 @@ def test_an_ended_sandbox_namespace_process_pytest_adopted_is_reaped(
 # The exit status of a row's own child: not 0, so a wait the sweep took
 # (subprocess.Popen then reads ECHILD as 0) cannot pass for it.
 OWN_CHILD_STATUS = 7
+# What a row's own Popen child runs to end with OWN_CHILD_STATUS.
+OWN_STATUS_SCRIPT = "raise SystemExit(%d)" % OWN_CHILD_STATUS
 
 
 def _ended_own_child():
@@ -1181,9 +1269,9 @@ def _exit_status_of(pid):
 # @scenario SC-harness-owner-27
 def test_the_sweep_leaves_an_ended_child_of_the_row_to_its_popen(owner):
     """A child the row made itself and that has ended is not the sweep's:
-    only an ended sandbox namespace process is collected outside the
-    snapshot, so the row (or its Popen) still reads its child's exit
-    status."""
+    an ended child outside pytest's session that no Popen owes a wait is
+    collected, a child in pytest's session is not, so the row (or its
+    Popen) still reads its child's exit status."""
     own = _ended_own_child()
     try:
         gui_owner.run_tool(STANDIN + ["--exits"], READY_S, check=True)
@@ -1192,6 +1280,335 @@ def test_the_sweep_leaves_an_ended_child_of_the_row_to_its_popen(owner):
     finally:
         status = _exit_status_of(own)
     assert status == OWN_CHILD_STATUS, "the row's own child's exit status was lost"
+
+
+def _apart_child_of(pid_file):
+    """The pid the apart-child stand-in wrote to @pid_file, once it has."""
+    gui_owner.wait_for(lambda: os.path.exists(pid_file),
+                       "the stand-in to name its child", READY_S)
+    with open(pid_file, encoding="utf-8") as fh:
+        return int(fh.read())
+
+
+def _ended_in_pytests_care(pid, go):
+    """Wait until @pid, a child in a session of its own whose parent has
+    ended, has come to pytest, release it and wait until it has ended."""
+    gui_owner.wait_for(lambda: _parent_of(pid) == os.getpid(),
+                       "the orphan to come to pytest", READY_S)
+    go.release()
+    gui_owner.wait_for(lambda: procinfo.run_state(pid) == procinfo.ZOMBIE,
+                       "the orphan to end", READY_S)
+
+
+# @scenario SC-harness-owner-95
+def test_an_ended_orphan_in_a_session_of_its_own_is_collected_at_the_next_end(
+        owner, tmp_path, request):
+    """A tool's child that took a session of its own and outlived the tool
+    comes to pytest, ends, and nobody owes it a wait: the next end of
+    anything the owner started collects it, and reports no leak."""
+    go = _GoPipe(tmp_path / "go", request)
+    pid_file = str(tmp_path / "orphan.pid")
+    made = gui_owner.run_tool(STANDIN + ["--apart-child", pid_file, str(go)],
+                              READY_S)
+    assert made.returncode == 0, made
+    orphan = _apart_child_of(pid_file)
+    _ended_in_pytests_care(orphan, go)
+    gui_owner.run_tool(STANDIN + ["--exits"], READY_S, check=True)
+    assert procinfo.run_state(orphan) == procinfo.GONE, \
+        "the ended orphan is still a zombie child of pytest"
+    assert not owner.leaks, [leak.describe() for leak in owner.leaks]
+
+
+# @scenario SC-harness-owner-96
+def test_a_debugger_left_by_an_editor_the_row_killed_is_collected_when_the_owner_ends_it(
+        owner, tmp_path, request):
+    """A row that kills its editor by hand, before any snapshot saw the
+    debugger in a session of its own, leaves that debugger to pytest; once it
+    has ended, the editor's end collects it and raises nothing for it."""
+    go = _GoPipe(tmp_path / "go", request)
+    pid_file = str(tmp_path / "debugger.pid")
+    editor = _start_standin(owner, tmp_path, request,
+                            ["--apart-child", pid_file, str(go), STAY_WORD],
+                            expect_crash=signal.SIGKILL)
+    debugger = _apart_child_of(pid_file)
+    os.kill(editor.pid, signal.SIGKILL)
+    _ended_in_pytests_care(debugger, go)
+    editor.end()
+    assert procinfo.run_state(debugger) == procinfo.GONE, \
+        "the ended debugger is still a zombie child of pytest"
+
+
+# @scenario SC-harness-owner-27
+def test_the_sweep_leaves_an_ended_own_session_child_of_the_row_to_its_popen(owner):
+    """A child the row's own Popen started in a session of its own is owed a
+    wait by that Popen, not collected by an end's sweep: its status is
+    still there for the row to read."""
+    own = subprocess.Popen([sys.executable, "-c", OWN_STATUS_SCRIPT],
+                           start_new_session=True)
+    try:
+        gui_owner.wait_for(lambda: procinfo.run_state(own.pid) == procinfo.ZOMBIE,
+                           "the row's own child to end", READY_S)
+        gui_owner.run_tool(STANDIN + ["--exits"], READY_S, check=True)
+        assert procinfo.run_state(own.pid) == procinfo.ZOMBIE, \
+            "the sweep reaped a child the row's Popen still owes a wait"
+    finally:
+        status = own.wait()
+    assert status == OWN_CHILD_STATUS, "the row's own child's exit status was lost"
+
+
+# @scenario SC-harness-owner-27
+def test_process_running_leaves_a_popen_child_its_status(owner):
+    """Asking whether the row's own child is running does not take its
+    exit status: process_running reads False and the Popen still reads 7."""
+    own = subprocess.Popen([sys.executable, "-c", OWN_STATUS_SCRIPT],
+                           start_new_session=True)
+    try:
+        gui_owner.wait_for(lambda: procinfo.run_state(own.pid) == procinfo.ZOMBIE,
+                           "the row's own child to end", READY_S)
+        running = gui_owner.process_running(own.pid, gui_owner.start_ticks(own.pid))
+        assert running is False
+    finally:
+        status = own.wait()
+    assert status == OWN_CHILD_STATUS, "process_running took the child's status"
+
+
+# @scenario SC-harness-owner-27
+def test_a_zombie_another_owners_ledger_holds_is_left_to_that_owner(
+        owner, tmp_path):
+    """Two owners side by side: the row's owner ends a tool and sweeps, and
+    the process the second owner started, ended and not yet waited for, keeps
+    the status its own end will read."""
+    second = gui_owner.Owner(str(tmp_path / "second-out"))
+    second.begin()
+    try:
+        held = second.launch(STANDIN + ["--exits-with-status"],
+                             {"PATH": os.environ["PATH"]}, str(tmp_path),
+                             str(tmp_path), "service", "the second owner's",
+                             detached_from_terminal=True)
+        held.expect_exit(CHOSEN_STATUS)
+        gui_owner.wait_for(lambda: procinfo.run_state(held.pid) == procinfo.ZOMBIE,
+                           "the second owner's process to end", READY_S)
+        gui_owner.run_tool(STANDIN + ["--exits"], READY_S, check=True)
+        assert procinfo.run_state(held.pid) == procinfo.ZOMBIE, \
+            "the sweep of one owner reaped what another owner's ledger holds"
+        assert held.proc.wait() == CHOSEN_STATUS
+    finally:
+        assert not second.finish()
+
+
+# @scenario SC-harness-owner-97
+def test_the_owners_end_names_an_ended_child_nobody_collected(tmp_path):
+    """The owner's end lists, in the leak file, each ended child of pytest
+    that is still not collected, with its command name and the session it
+    is in: a note for the row that forked and never waited, not an error."""
+    own = gui_owner.Owner(str(tmp_path / "out"))
+    own.begin()
+    child = os.fork()
+    if child == 0:
+        os._exit(OWN_CHILD_STATUS)
+    try:
+        gui_owner.wait_for(lambda: procinfo.run_state(child) == procinfo.ZOMBIE,
+                           "the row's own child to end", READY_S)
+        assert own.finish() == []
+        path = own.write_leak_file()
+        with open(path, encoding="utf-8") as fh:
+            lines = [line for line in fh.read().splitlines()
+                     if "pid %d " % child in line]
+    finally:
+        status = _exit_status_of(child)
+    assert len(lines) == 1, lines
+    assert gui_owner.command_name(os.getpid()) in lines[0], lines
+    assert "pytest's session" in lines[0], lines
+    assert status == OWN_CHILD_STATUS, "the end of the owner took the row's status"
+
+
+def _children_by_full_scan(ppid):
+    """The direct children of @ppid by reading the stat of every process,
+    the way the sweep once did."""
+    found = set()
+    for entry in os.listdir(gui_owner.PROC_ROOT):
+        fields = gui_owner._stat_fields(int(entry)) if entry.isdigit() else None
+        if fields is not None and int(fields[gui_owner.STAT_PPID]) == ppid:
+            found.add(int(entry))
+    return found
+
+
+def _start_sleepers_from_a_thread(count):
+    """Start @count sleeping children from a thread of pytest other than the
+    main one, as a row that starts a tool from a helper thread does.  The
+    kernel lists each such child under the thread that started it, and moves
+    it to another thread only when that thread ends: so the thread stays
+    until @leave is set.  Returns (the Popens, the thread, @leave)."""
+    started = []
+    leave = threading.Event()
+    made = threading.Event()
+
+    def start():
+        for _ in range(count):
+            started.append(subprocess.Popen([sys.executable, "-E", "-s", THIS,
+                                             "--sleeper"]))
+        made.set()
+        leave.wait()
+
+    worker = threading.Thread(target=start)
+    worker.start()
+    made.wait()
+    return started, worker, leave
+
+
+# @scenario SC-harness-owner-98
+def test_the_direct_children_from_the_kernels_lists_match_a_full_scan():
+    """The sweep reads pytest's children from the kernel's children lists, of
+    every thread: fifty ended children and three live ones started from a
+    second thread are the same set a scan of all of /proc gives."""
+    ended = []
+    for _ in range(50):
+        pid = os.fork()
+        if pid == 0:
+            os._exit(0)
+        ended.append(pid)
+    live, worker, leave = _start_sleepers_from_a_thread(3)
+    try:
+        gui_owner.wait_for(
+            lambda: all(procinfo.run_state(pid) == procinfo.ZOMBIE
+                        for pid in ended), "the fifty children to end", READY_S)
+        listed = {pid for pid, _ in gui_owner._direct_children_linux(os.getpid())}
+        assert listed == _children_by_full_scan(os.getpid())
+        assert {proc.pid for proc in live} <= listed
+        assert set(ended) <= listed
+    finally:
+        leave.set()
+        worker.join()
+        for proc in live:
+            proc.kill()
+            proc.wait()
+        for pid in ended:
+            _exit_status_of(pid)
+
+
+# @scenario SC-harness-owner-99
+def test_the_direct_children_fall_back_to_a_full_scan_without_the_kernels_lists(
+        monkeypatch):
+    """A kernel without the children lists (no CONFIG_PROC_CHILDREN): the
+    sweep still finds the same children, by the scan, and raises nothing."""
+    def refuse(_ppid):
+        raise FileNotFoundError(errno.ENOENT, "no children list")
+
+    live = subprocess.Popen([sys.executable, "-E", "-s", THIS, "--sleeper"])
+    try:
+        monkeypatch.setattr(gui_owner, "_read_children_lists", refuse)
+        listed = {pid for pid, _ in gui_owner._direct_children_linux(os.getpid())}
+        assert listed == _children_by_full_scan(os.getpid())
+        assert live.pid in listed
+    finally:
+        live.kill()
+        live.wait()
+
+
+# @scenario SC-harness-owner-103
+def test_a_child_whose_thread_ends_during_the_read_is_still_listed(monkeypatch):
+    """A thread of pytest that started a child ends while the sweep reads
+    the children lists, after the main thread's list was read: the kernel
+    moves the child to the main thread, and the read still lists it."""
+    live, worker, leave = _start_sleepers_from_a_thread(1)
+    task_dir = os.path.join(gui_owner.PROC_ROOT, str(os.getpid()), "task")
+    main_list = os.path.join(task_dir, str(os.getpid()), "children")
+    opened = []
+
+    def open_ending_the_thread_after_the_main_list(path, *args, **kwargs):
+        if path.startswith(task_dir) and worker.is_alive() \
+                and opened and opened[-1] == main_list:
+            leave.set()
+            worker.join()
+        opened.append(path)
+        return open(path, *args, **kwargs)
+
+    try:
+        monkeypatch.setattr(gui_owner, "open",
+                            open_ending_the_thread_after_the_main_list,
+                            raising=False)
+        listed = {pid for pid, _ in gui_owner._direct_children_linux(os.getpid())}
+        monkeypatch.undo()
+        assert opened[0] == main_list, opened
+        assert not worker.is_alive(), "the thread did not end during the read"
+        assert live[0].pid in listed, \
+            "a child whose thread ended during the read was not listed"
+    finally:
+        leave.set()
+        worker.join()
+        for proc in live:
+            proc.kill()
+            proc.wait()
+
+
+class _PopenHeldOnceItsChildExists(subprocess.Popen):
+    """A Popen whose start stops, once its child exists and before the start
+    returns, until @hold is set: the moment a sweep on another thread can
+    meet a child whose Popen has not yet been recorded.  The child's pid is
+    put in @seen as soon as there is one."""
+
+    def __init__(self, argv, seen, hold, **how):
+        self._seen = seen
+        self._hold = hold
+        super().__init__(argv, **how)
+
+    def _execute_child(self, *args):
+        super()._execute_child(*args)
+        self._seen.put(self.pid)
+        self._hold.wait()
+
+
+# @scenario SC-harness-owner-100
+def test_a_popen_still_starting_on_another_thread_keeps_its_childs_status(owner):
+    """A thread's Popen has made its child, which ended at once in a session
+    of its own, but the Popen has not returned yet; a sweep on the main
+    thread then must leave that child to it, so the Popen still reads 7."""
+    seen = queue.Queue()
+    hold = threading.Event()
+    made = []
+
+    def start():
+        made.append(_PopenHeldOnceItsChildExists(
+            [sys.executable, "-c", OWN_STATUS_SCRIPT], seen, hold,
+            start_new_session=True))
+
+    starter = threading.Thread(target=start)
+    starter.start()
+    try:
+        pid = seen.get(timeout=READY_S)
+        gui_owner.wait_for(lambda: procinfo.run_state(pid) == procinfo.ZOMBIE,
+                           "the thread's child to end", READY_S)
+        gui_owner.run_tool(STANDIN + ["--exits"], READY_S, check=True)
+        assert procinfo.run_state(pid) == procinfo.ZOMBIE, \
+            "the sweep reaped a child whose Popen was still starting"
+    finally:
+        hold.set()
+        starter.join()
+    assert made[0].wait() == OWN_CHILD_STATUS, "the thread's Popen lost its status"
+
+
+# @scenario SC-harness-owner-101
+def test_a_popen_made_before_any_owner_began_keeps_its_childs_status(owner, tmp_path):
+    """A Popen a process made before it began any owner is owed its child's
+    wait like any other: a process that makes one, then begins an owner and
+    ends a tool through it (a sweep), still reads 7."""
+    done = gui_owner.run_tool(STANDIN + ["--popen-before-begin",
+                                         str(tmp_path / "inner-out")],
+                              READY_S * 3)
+    assert done.returncode == 0, done
+    assert (POPEN_STATUS_LINE % OWN_CHILD_STATUS) in done.stdout.decode(), done
+
+
+# @scenario SC-harness-owner-102
+def test_the_owners_end_off_linux_lists_no_uncollected_child(tmp_path, monkeypatch):
+    """Where there is no /proc (macOS, the BSDs) the owner's end has no
+    children lists to read: it lists nothing and raises nothing."""
+    monkeypatch.setattr(gui_owner, "IS_LINUX", False)
+    monkeypatch.setattr(gui_owner, "PROC_ROOT", str(tmp_path / "no-proc"))
+    own = gui_owner.Owner(str(tmp_path / "out"))
+    own.begin()
+    assert own.finish() == []
+    assert own.uncollected_notes == []
 
 
 # @scenario SC-harness-owner-31

@@ -21,8 +21,12 @@ lived on).  This module is where all of that is decided once:
   reported, and the row errors.  On Linux the owner is a child subreaper
   (set by the session fixture, never at import), so orphans of an editor
   come back to pytest; only processes that were in the editor's tree when
-  it was ended, or in one of the sessions that tree used, are candidates.
-  A process the test body started itself is never touched.
+  it was ended, or in one of the sessions that tree used, are candidates,
+  and so is any ended child outside pytest's session that no Popen of this
+  process still owes a wait (a debugger whose editor the row killed, a
+  detached upkeep process): it is collected at the next sweep.
+  A process a Popen of this process still owes a wait is never collected,
+  and a running process the test body started itself is never signalled.
 - the ``load`` fixture: XWPE_TEST_LOAD=<n> busy processes, owned and ended
   like any other, so a row can be run under a known CPU load.
 - ``reject_reruns``: a graphical conftest calls it from
@@ -70,6 +74,7 @@ import tempfile
 import termios
 import threading
 import time
+import weakref
 
 import harness_tmp
 import pytest
@@ -125,6 +130,9 @@ LEFTOVER_GRACE_S = 2.0
 # Every sweep round ends one level of what was left: a killed process's
 # own children come back to the subreaper and are found by the next round.
 SWEEP_MAX_ROUNDS = 16
+# How many times pytest's children lists are read while its threads keep
+# ending during the read, before the full scan of /proc is used instead.
+CHILDREN_READ_ROUNDS = 4
 # The path of a Unix socket must fit sun_path (108 bytes with its NUL);
 # a runtime folder deeper than this leaves no room for the socket name.  The
 # limit and the rule that picks the folder for a runtime path are
@@ -1325,37 +1333,77 @@ def _stat_fields(pid):
     return text[text.rfind(")") + 2:].split()
 
 
-# The line of /proc/<pid>/status that gives the process's number in each
-# pid namespace it is in, outermost first.
-NSPID_LINE = "NSpid:"
-# A process's number in the pid namespace it is the first process of.
-NAMESPACE_INIT_PID = "1"
+# Every Popen this process has made since _note_popens, by pid.  Weak, so a
+# Popen the row dropped is not kept alive by the record.
+_POPENS = weakref.WeakValueDictionary()
+_popens_noted = False
+_popens_lock = threading.Lock()
+# How many Popen starts are under way on any thread: each may already have a
+# child whose pid is not in _POPENS yet.
+_popens_starting = 0
 
 
-def _namespace_init(pid):
-    """True when pid is the first process of a pid namespace below ours.
-
-    pytest never starts such a process itself: its own Popen and fork
-    children are in pytest's namespace.  One that is a child of pytest came
-    by adoption: a sandbox (bwrap --unshare-pid) whose outer process ended
-    before the namespace's first process did leaves that process to the
-    nearest subreaper, pytest."""
-    try:
-        with open(os.path.join(PROC_ROOT, str(pid), "status")) as fh:
-            for line in fh:
-                if line.startswith(NSPID_LINE):
-                    numbers = line.split()[1:]
-                    return len(numbers) > 1 and numbers[-1] == NAMESPACE_INIT_PID
-    except OSError:
-        return False
-    return False
+def _count_popen_start(step):
+    """Add @step (1 when a Popen start begins, -1 when it is over) to the
+    count of starts under way."""
+    global _popens_starting
+    with _popens_lock:
+        _popens_starting += step
 
 
-def _adopted_namespace_init_zombie(fields, pid):
-    """True for an ended sandbox namespace process pytest adopted: no row
-    owes it a wait, and left alone it stays a child of the worker for the
-    rest of the run."""
-    return fields[STAT_STATE] == ZOMBIE and _namespace_init(pid)
+def _note_popens():
+    """Record every Popen this process makes from now on, once.
+
+    The sweep must tell a child a row's own Popen still owes a wait (its
+    status is the row's) from an orphan pytest adopted (nobody's): the
+    registry is what makes that exact, whichever session the child is in.
+    It is installed when this module is imported, so a Popen made before
+    any owner began is recorded too; Owner.begin asks again, and a second
+    call does nothing.  A start that fails records nothing."""
+    global _popens_noted
+    with _popens_lock:
+        if _popens_noted:
+            return
+        _popens_noted = True
+        original = subprocess.Popen.__init__
+
+        @functools.wraps(original)
+        def noting(popen, *args, **kwargs):
+            _count_popen_start(1)
+            try:
+                original(popen, *args, **kwargs)
+                _POPENS[popen.pid] = popen
+            finally:
+                _count_popen_start(-1)
+
+        subprocess.Popen.__init__ = noting
+
+
+def _owed_a_wait(pid):
+    """True while a Popen of this process has started pid and has not read
+    its end: that Popen, and nothing else, collects it, and a wait taken by
+    anyone else gives it exit status 0 for the real one.  While a Popen
+    start is under way on another thread its child may exist before its pid
+    is recorded, so every pid counts as owed until that start is over (the
+    next sweep takes what this one left)."""
+    if _popens_starting:
+        return True
+    popen = _POPENS.get(pid)
+    return popen is not None and popen.returncode is None
+
+
+def _ended_adoptee(pid, fields):
+    """True for an ended child that no Popen here owes a wait and that is
+    not in pytest's own session: it came by adoption (a debugger whose
+    editor the row killed, a detached upkeep process, a sandbox's first
+    process) and, left alone, stays a child of the worker for the rest of
+    the run."""
+    return (fields[STAT_STATE] == ZOMBIE
+            and not _owed_a_wait(pid)
+            and int(fields[STAT_SESSION]) != own_session())
+
+
+_note_popens()
 
 
 def _stat_comm(pid):
@@ -1452,8 +1500,43 @@ def command_name(pid):
     return procinfo.command_run(pid)
 
 
-def _direct_children_linux(ppid):
-    """(pid, fields) of every direct child of ppid, from /proc."""
+def _read_children_lists(ppid):
+    """The pids the kernel lists as children of ppid, from the children file
+    of each of its threads (a child is listed under the thread that started
+    it).  The sweep reads this instead of the stat of every process, which
+    cost every door call about 20 ms.  A thread that ends hands its children
+    to another thread, maybe one already read, so the lists are read again
+    while a thread ended during the read.  Raises OSError when the kernel
+    keeps no such list (no CONFIG_PROC_CHILDREN), ppid is gone, or threads
+    kept ending (the caller then scans)."""
+    task_dir = os.path.join(PROC_ROOT, str(ppid), "task")
+    for _ in range(CHILDREN_READ_ROUNDS):
+        threads = os.listdir(task_dir)
+        children = _children_of_threads(task_dir, threads)
+        if set(threads) <= set(os.listdir(task_dir)):
+            return children
+    raise OSError(errno.EAGAIN, "threads of %d kept ending while their "
+                  "children lists were read" % ppid)
+
+
+def _children_of_threads(task_dir, threads):
+    """The pids in the children file of each thread of @threads (names in
+    @task_dir); a thread that has ended since is skipped."""
+    children = []
+    for tid in threads:
+        try:
+            with open(os.path.join(task_dir, tid, "children")) as fh:
+                children.extend(int(word) for word in fh.read().split())
+        except FileNotFoundError:
+            if os.path.isdir(os.path.join(task_dir, tid)):
+                raise
+    return children
+
+
+def _direct_children_scan(ppid):
+    """(pid, fields) of every direct child of ppid, from the stat of every
+    process in /proc: the slow way, kept for a kernel with no children
+    lists."""
     found = []
     for entry in os.listdir(PROC_ROOT):
         if not entry.isdigit():
@@ -1461,6 +1544,25 @@ def _direct_children_linux(ppid):
         fields = _stat_fields(int(entry))
         if fields is not None and int(fields[STAT_PPID]) == ppid:
             found.append((int(entry), fields))
+    return found
+
+
+def _direct_children_linux(ppid):
+    """(pid, fields) of every direct child of ppid.
+
+    From the kernel's children lists, reading only the stat of each child;
+    the full scan when the lists are missing.  The kernel says the list may
+    lack a child that is in flux, so a caller that must end every child
+    asks again until it is empty (the sweep does)."""
+    try:
+        pids = _read_children_lists(ppid)
+    except OSError:
+        return _direct_children_scan(ppid)
+    found = []
+    for pid in pids:
+        fields = _stat_fields(pid)
+        if fields is not None and int(fields[STAT_PPID]) == ppid:
+            found.append((pid, fields))
     return found
 
 
@@ -1667,10 +1769,10 @@ def process_running(pid, started=None):
     first saw the process) a pid the kernel has handed to a newer process is
     not taken for the old one, and an ended orphan that pytest adopted (it is
     the subreaper while an owner is begun) is collected by its exact pid;
-    without it nothing is collected, because the zombie may be the exit
-    status of a child the row's own Popen still owes a wait.  A pid the
-    current owner started is never collected here either; pid must not be a
-    child the row started with its own Popen."""
+    without it nothing is collected.  A child a Popen of this process still
+    owes a wait is never collected here: its status stays the Popen's.  A
+    child the row made without a Popen (os.fork, pty.fork) cannot be told
+    from an adopted orphan, so a row never names its own with started."""
     if IS_LINUX:
         fields = _stat_fields(pid)
         if fields is None:
@@ -1689,9 +1791,10 @@ def process_gone(pid):
 
     The process is absent, or it is a zombie that pytest itself adopted: an
     orphan whose parent ended first (the editor killed the server a helper
-    belonged to), which pytest, the child subreaper, collects when the row
-    ends.  A zombie whose parent is another process is NOT gone: it is an
-    editor that never waited for a child it ended, which is the defect a row
+    belonged to), which pytest, the child subreaper, collects at the next
+    sweep (any end of anything the owner started).  A zombie whose parent
+    is another process is NOT gone: it is an editor that never waited for a
+    child it ended, which is the defect a row
     that asks this is looking for.  Without a subreaper an orphan goes to the
     system's init and is collected at once, so the two cases read the same on
     every system."""
@@ -1731,12 +1834,14 @@ def _collect_adopted_zombie(pid, fields, started):
     """Reap one zombie that is a child of pytest and is, by start time, the
     process the caller named; never waitpid(-1).
 
-    A pid in the current owner's ledger is never reaped: its own Popen owes
-    the wait and would get 0 instead of the exit status.  The caller must
-    not pass a child the row started with its own Popen either; this cannot
-    tell it from an adopted orphan (it is exact once the row has no Popen of
-    its own)."""
+    A child a Popen of this process still owes a wait is never reaped: that
+    Popen would read 0 instead of the exit status.  The registry of Popens
+    (_owed_a_wait) tells such a child from an adopted orphan, whoever's
+    ledger it is on; a child made without a Popen it cannot tell (see
+    process_running)."""
     if started is None or int(fields[STAT_PPID]) != os.getpid():
+        return
+    if _owed_a_wait(pid):
         return
     if _CURRENT is not None and pid in _CURRENT.ledger.pids():
         return
@@ -2211,6 +2316,7 @@ class Owner:
         self._edtmps = []
         self._tool_ends_editors = False
         self.run_folder_notes = []
+        self.uncollected_notes = []
         self.sweep_enabled = _sweep_enabled()
 
     # -- session lifetime ---------------------------------------------------
@@ -2218,6 +2324,7 @@ class Owner:
     def begin(self):
         """Start owning: orphans of this owner's processes come back here."""
         _acquire_subreaper()
+        _note_popens()
         self._begun = True
 
     def finish(self):
@@ -2237,6 +2344,7 @@ class Owner:
         farm_error = self._collect_stray_hits_held()
         removal_error = self._remove_everything_made()
         if self._begun:
+            self.uncollected_notes = _uncollected_children_notes()
             _release_subreaper()
             self._begun = False
         self.write_leak_file()
@@ -2293,7 +2401,7 @@ class Owner:
         """Write tests/harness/out/leaks-<ts>.txt when anything leaked, or an
         editor left its temporary folder behind (the row it belonged to failed
         with LeakedFolder when it ended)."""
-        if not self.leaks and not self.run_folder_notes:
+        if not (self.leaks or self.run_folder_notes or self.uncollected_notes):
             return None
         os.makedirs(self.out_dir, exist_ok=True)
         path = os.path.join(self.out_dir, "leaks-%s.txt"
@@ -2301,7 +2409,7 @@ class Owner:
         with open(path, "w", encoding="utf-8") as fh:
             for leak in self.leaks:
                 fh.write(leak.describe() + "\n")
-            for note in self.run_folder_notes:
+            for note in self.run_folder_notes + self.uncollected_notes:
                 fh.write(note + "\n")
         return path
 
@@ -2930,18 +3038,41 @@ class Tree:
 def _is_candidate(owner, tree, pid, fields):
     """A direct child of pytest that this tree left: in the snapshot or in
     one of its sessions, and neither a process the owner itself started nor
-    the shared build server.  An ended sandbox namespace process pytest
-    adopted is always one: it reaches pytest in a session of its own that
-    no snapshot saw, and only the sweep collects it (a worker that kept them
-    held hundreds by the middle of a run, and every listing of its children
-    paid for each)."""
+    the shared build server.  An ended child that no Popen owes a wait and
+    that is outside pytest's session is always one: it came by adoption in a
+    session no snapshot saw (a debugger of an editor the row killed, a
+    detached upkeep process, a sandbox's first process), and only the sweep
+    collects it (a worker that kept them held hundreds by the middle of a
+    run, and every listing of its children paid for each)."""
     if pid in owner.ledger.pids():
         return False
-    if _adopted_namespace_init_zombie(fields, pid):
+    if _ended_adoptee(pid, fields):
         return True
     if not tree.holds(pid, fields):
         return False
     return not is_shared_server(pid)
+
+
+def _uncollected_children_notes():
+    """One line per ended child of pytest that nobody has collected, for the
+    leak file: its pid, command name and whether it is in pytest's own
+    session.  A note, not an error: it names what the sweep must leave (an
+    orphan that never left pytest's session, a Popen a row never waited
+    for), so a run that piles them up shows it.  Linux only: elsewhere
+    orphans go to launchd or init, and there is no /proc to read."""
+    notes = []
+    if not IS_LINUX:
+        return notes
+    for pid, fields in _direct_children_linux(os.getpid()):
+        if fields[STAT_STATE] != ZOMBIE:
+            continue
+        if int(fields[STAT_SESSION]) == own_session():
+            where = "pytest's session"
+        else:
+            where = "own session"
+        notes.append("uncollected child pid %d comm %s in %s"
+                     % (pid, _stat_comm(pid), where))
+    return notes
 
 
 def _candidates_linux(owner, tree):

@@ -857,6 +857,78 @@
    "test": "tests/test_gui_owner.py::test_tree_close_makes_no_mark_where_start_times_are_not_ticks",
    "status": "new",
    "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-95",
+   "requirement": "An ended orphan in a session of its own that nobody owes a wait is collected at the next end, with no leak",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_an_ended_orphan_in_a_session_of_its_own_is_collected_at_the_next_end",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-96",
+   "requirement": "A debugger left by an editor the row killed before any snapshot is collected when the editor is ended",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_a_debugger_left_by_an_editor_the_row_killed_is_collected_when_the_owner_ends_it",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-97",
+   "requirement": "The owner's end names each ended child of pytest nobody collected, as a note and not an error",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_the_owners_end_names_an_ended_child_nobody_collected",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-98",
+   "requirement": "pytest's children read from the kernel's lists of every thread are the set a scan of all of /proc gives",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_the_direct_children_from_the_kernels_lists_match_a_full_scan",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-99",
+   "requirement": "Without the kernel's children lists the children are found by the full scan",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_the_direct_children_fall_back_to_a_full_scan_without_the_kernels_lists",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-100",
+   "requirement": "A child of a Popen still starting on another thread keeps its exit status through a sweep",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_a_popen_still_starting_on_another_thread_keeps_its_childs_status",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-101",
+   "requirement": "A child of a Popen made before any owner began keeps its exit status through a sweep",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_a_popen_made_before_any_owner_began_keeps_its_childs_status",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-102",
+   "requirement": "Off Linux the owner's end lists no uncollected child and raises nothing",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_the_owners_end_off_linux_lists_no_uncollected_child",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-103",
+   "requirement": "A child whose thread ends while the children lists are read is still listed",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_a_child_whose_thread_ends_during_the_read_is_still_listed",
+   "status": "new",
+   "needs": ["pidfd"]
   }
  ]
 }
