@@ -363,7 +363,7 @@ scan_look_state_read() {
   scan_outside '(->|[.])look_state[[:space:]]*[)(]' 'contain_look_state[(]'
 }
 scan_look_state_call() {
-  scan_outside '(^|[^A-Za-z0-9_])contain_look_state[[:space:]]*[(]' 'contain_look_(state|whole|cut|holds_start)[(]'
+  scan_outside '(^|[^A-Za-z0-9_])contain_look_state[[:space:]]*[(]' 'contain_look_(state|whole|holds_start)[(]'
 }
 # Rule 10: the contained probe, which asks the system what it can hold, is the owner's alone.
 scan_contained_probe() {

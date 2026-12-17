@@ -1094,17 +1094,23 @@ static void gw_list_note(const char *path, void *ctx)
 /**
  * gw_list_ask - Have the editor's git list the index of a git folder.
  * @d: the git folder; @text, @len: receive the answer (malloc'd).
- * Return: 0, or -1 when there is no runner or git did not answer.
+ * Return: 0, WPE_GITINDEX_CUT when the check it belongs to was cut before git answered, or -1 when there is
+ * no runner or git did not answer.
  */
 static int gw_list_ask(const GwDir *d, char **text, size_t *len)
 {
+ int rc;
+
  *text = NULL;
  *len = 0;
  if (!gw_index_runner)
   return -1;
- if (gw_index_runner(WPE_GITINDEX_LIST, d->path, NULL, 0, text, len) != 0 || !*text) {
+ rc = gw_index_runner(WPE_GITINDEX_LIST, d->path, NULL, 0, text, len);
+ if (rc != 0 || !*text) {
   free(*text);
   *text = NULL;
+  if (rc == WPE_GITINDEX_CUT)
+   return WPE_GITINDEX_CUT;
   return -1;
  }
  return 0;
@@ -2182,20 +2188,22 @@ static void gw_fresh_note(const char *path, void *ctx)
 
 /**
  * gw_fresh_collect - List an index through git and keep the paths marked now that were not at the start.
- * @d: the git folder.  Return: 0, or -1 when git did not answer or the answer did not parse.
+ * @d: the git folder.  Return: 0, WPE_GITINDEX_CUT when the check was cut before git answered, or -1 when git
+ * did not answer or the answer did not parse.
  */
 static int gw_fresh_collect(GwDir *d)
 {
  GwFreshCtx c;
  char *text;
  size_t len;
- int bad;
+ int bad, asked;
 
  free(d->fresh);
  d->fresh = NULL;
  d->fresh_len = d->nfresh = 0;
- if (gw_list_ask(d, &text, &len) != 0)
-  return -1;
+ asked = gw_list_ask(d, &text, &len);
+ if (asked != 0)
+  return asked;
  c.d = d;
  c.failed = 0;
  bad = gw_list_read(text, len, gw_fresh_note, &c) != 0 || c.failed;
@@ -2210,15 +2218,19 @@ static int gw_fresh_collect(GwDir *d)
  * What the user gets: a command that split the index or works in a SHA-256
  * repository cannot hide a change behind a mark the editor does not see.  The
  * paths are kept here and cleared by wpe_gitwatch_marks_clear once the run's
- * lease is released; an index git cannot list either is said, never guessed.
+ * lease is released; an index git cannot list either is said, never guessed.  A listing cut by Esc, the
+ * limit or the editor's end is not said: its owner keeps the check for the next start and says that.
  */
 static void gw_check_index_by_git(WpeGitWatch *w, GwDir *d)
 {
+ int asked;
+
  if (d->index_ok == GW_INDEX_UNREAD) {
   gw_tellf(w, "[AI] the index of %s could not be read before the command: its marks were not checked.", d->path);
   return;
  }
- if (gw_fresh_collect(d) != 0)
+ asked = gw_fresh_collect(d);
+ if (asked != 0 && asked != WPE_GITINDEX_CUT)
   gw_tellf(w, "[AI] the index of %s could not be read to compare its marks: they were not checked.", d->path);
 }
 

@@ -884,8 +884,8 @@ an earlier editor's record, keeps that check for the editor's next start and the
 pane says so. The question a write of the agent asks git (what it reads and runs
 in the repository) is stoppable in the same way, with the box `checking what git
 reads and runs`; after Esc the write is asked about as for any repository git
-cannot describe, and so is every later write of the same run: git is not asked
-again until the next run's checkpoint.
+cannot describe, and so is every later write of the same task: the pane says
+so, and git is asked again when the next task begins.
 
 **When the assistant makes you wait.** Every step where the editor waits for
 git or for your commit hooks works the same way. The editor goes on (builds, the

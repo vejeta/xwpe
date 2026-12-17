@@ -92,9 +92,12 @@ void wpe_gitwatch_journal_remove(const char *path);
 #define WPE_GITINDEX_CLEAR    1   /* `update-index` over the NUL-separated @paths, one call for each of --no-assume-unchanged,
                                      --no-skip-worktree and --no-fsmonitor-valid (git takes only the first of two in one call) */
 
+#define WPE_GITINDEX_CUT      1   /* a listing's answer: not given because the check it belongs to was cut (Esc, the
+                                     limit, the editor's end) and is kept for later; the watch says nothing of it */
+
 /* Ask for @op on the git folder @gitdir.  @paths/@len: the paths of a clearing
    op.  @out/@outlen receive a malloc'd answer for a listing.  0 when git
-   answered and accepted, -1 otherwise. */
+   answered and accepted, WPE_GITINDEX_CUT for a listing cut as above, -1 otherwise. */
 typedef int (*WpeGitIndexFn)(int op, const char *gitdir, const char *paths, size_t len, char **out, size_t *outlen);
 
 /* Set the function above (NULL: none, and such an index is said as not checked). */

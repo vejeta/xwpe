@@ -12515,6 +12515,7 @@ static void ai_conv_start(ai_async_op *op, const char *label)
  op->label = label;
  op->anchor_n = op->ml.n;           /* what was composed so far is never folded */
  op->ledger_at = -1;
+ wpe_ai_task_begins();
  ai_op_make_current(op);
  g_ai_bg_win = op->f;
  ai_hb_acquire(ai_op_tick);
@@ -22340,6 +22341,7 @@ int e_ai_host(FENSTER *f)
   g_host_win = f; g_host_cn = f->ed;
   g_host_fd = wpe_host_fd(g_host);
   ai_messages_start_run(f);        /* the session is the hosted engine's run */
+  wpe_ai_task_begins();
   if (!host_checkpoint_lets_start(f, stopped, sizeof stopped)) {   /* before the engine's descriptor is watched: the checkpoint waits on the loop, and nothing of the engine may run under that wait */
    wpe_ai_trace("host start stopped");
    e_ai_host_end(stopped[0] ? stopped : NULL);

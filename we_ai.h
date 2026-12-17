@@ -900,6 +900,10 @@ int   wpe_ai_hosted_write_allowed(struct FNST *f, const char *real, char *words,
 #define WPE_AI_CK_LATE      (-3)
 int   wpe_ai_checkpoint_create(struct FNST *f, char **scope, int nscope);
 int   wpe_ai_checkpoint_active(void);
+/* A task of the user's begins (an agent run, a Multi-file change, a hosted session), whatever the dial and
+ * whether or not it takes a checkpoint: a question to git about writes that an earlier task's Esc or limit
+ * ended is asked again. */
+void  wpe_ai_task_begins(void);
 /* What the checkpoint does for a file that is about to be written (the door). */
 typedef enum {
  WPE_AI_COVER_NONE,       /* no checkpoint is active */

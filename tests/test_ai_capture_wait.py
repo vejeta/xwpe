@@ -1090,6 +1090,40 @@ def test_esc_in_the_box_of_the_check_after_a_command_stops_the_check_and_keeps_i
     assert records, "the record of the check was removed although it did not finish"
 
 
+SHALLOW_SAID = "the list of commits where git cuts history"   # the watch's line for a changed .git/shallow, found without git
+
+
+# @scenario SC-ai-capture-wait-12-after-cut
+def test_esc_in_the_check_after_a_command_keeps_what_the_check_found_without_git(tmp_path):
+    """The command changed .git/shallow, then the check of what it left is held in its question to git about
+    the index and Esc stops it.  The checks that need no git still ran and their finding is real: the pane
+    says the command changed the list of commits where git cuts history, beside the note that the rest is
+    kept.  Only the line that would say the index "could not be read" is the stop's and is left out.  Red when
+    every line after the stop is dropped."""
+    ws = tmp_path / "ws"
+    _sha_repo(ws)
+    fifo = _command_fifo(ws)
+    env, trace, standin = _watched_session(tmp_path, "git rev-parse HEAD > .git/shallow; read _ < %s; echo ok > left.txt" % fifo,
+                                           gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", LOOK_UNLIMITED_S))
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        _launch(s)
+        assert wait_until(s, lambda: APPROVED in _trace_text(trace), 60, what="the command to be approved"), _trace_text(trace)[-400:]
+        reader = _command_at_its_read(s, fifo)      # shallow is written; the check before the command is over
+        standin.hold()                              # so the next git is the check after it
+        asked = _index_questions(trace)
+        _release_command(reader)
+        assert wait_until(s, lambda: _index_questions(trace) > asked, 30, what="the check's git"), _trace_text(trace)[-400:]
+        _wait_words(s, LOOK_AFTER_WORDS, what="the box of the check after the command")
+        held_pid = int(_starts(trace)[-1])
+        s.key(ESC, delay=0.8)
+        assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped")
+        _pane_says(s, LOOK_KEPT_NOTE)
+        shown = _pane_text(s)
+        standin.release()
+    assert SHALLOW_SAID in shown, "a finding of the check made before Esc was dropped:\n" + shown
+    assert LOOK_NOT_CHECKED not in shown, "the pane says the index could not be read after Esc, as if the check had run:\n" + shown
+
+
 def _look_before_held(tmp_path, limit_s=LOOK_UNLIMITED_S):
     """Return (ws, env, trace, standin) of a session whose watched command (it makes ran.txt) has the check
     before it held: only the git of that check carries the word BEFORE_ONLY."""
@@ -1202,6 +1236,7 @@ WRITE_FACTS_OPEN = gui_owner.box_open_line(gui_owner.WRITE_FACTS_BOX)
 WRITE_BOX_OPEN = "box diff-box open"            # the editor's line: the approval box of a write is on the screen
 WRITE_BOX_SETTLED = gui_owner.box_settled("diff-box")   # the editor's line: that box reads keys
 WRITE_FACTS_COULD_NOT ="gitfacts for the edit tool: git could not be asked"
+WRITE_FACTS_GIVEN_UP = "was stopped: every write there asks you until this task ends."   # the pane's line after Esc in that box
 
 
 # @scenario SC-ai-capture-wait-12w
@@ -1266,7 +1301,48 @@ def test_one_esc_in_the_write_facts_box_ends_the_git_questions_of_the_writes_tha
     assert text.count(WRITE_FACTS_OPEN) == 1, "the stopped question was asked again:\n" + text[-800:]
 
 
-LOOK_REPLAY_WORDS = "checking what an earlier session left"
+# @scenario SC-ai-capture-wait-12w-next-run
+def test_an_esc_in_the_write_facts_box_does_not_reach_the_next_run_under_ask(tmp_path):
+    """Under ask a run takes no checkpoint.  Esc stops the question the first run's write asks git; the run
+    ends; the next task's write in the same repository asks git again (its box "checking what git reads and
+    runs" opens a second time): one Esc ends the questions of its own run, never of a later task.  Red when
+    the memory of the stop lives until a checkpoint only an edits or auto run takes."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    standin = Standin(tmp_path)
+    turns = "@@TURN@@".join(["TOOL write_file out.txt\nhello\n@@END", "DONE wrote",
+                             "TOOL write_file out2.txt\nhello\n@@END", "DONE wrote"])
+    env, trace = _env(tmp_path, standin, RUN_EDIT, more={"XWPE_AI_MOCK_REPLY": turns, "XWPE_AI_POLICY": "ask",
+                                                          **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", LATE_REPLY_MS)})
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        _launch(s)
+        assert wait_until(s, lambda: "stream start backend=mock" in _trace_text(trace), 60, what="the first request"), \
+            _trace_text(trace)[-400:]
+        standin.hold()                              # the reply is still out: the next git is the first write's question
+        _wait_words(s, WRITE_FACTS_WORDS, what="the box of the first run's question to git")
+        held_pid = int(_starts(trace)[-1])
+        s.key(ESC, delay=0.8)
+        assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped")
+        standin.release()
+        wait_box_keys(s, trace, WRITE_BOX_SETTLED, 30)
+        s.key("n", delay=0.8)
+        assert wait_until(s, lambda: "agent end reason=" in _trace_text(trace), 60, what="the first run's end"), \
+            _trace_text(trace)[-600:]
+        _pane_says(s, WRITE_FACTS_GIVEN_UP)
+        streams =_trace_text(trace).count("stream start backend=mock")
+        _launch(s)
+        assert wait_until(s, lambda: _trace_text(trace).count("stream start backend=mock") > streams, 60,
+                          what="the second run's request"), _trace_text(trace)[-400:]
+        standin.hold()
+        assert wait_until(s, lambda: _trace_text(trace).count(WRITE_FACTS_OPEN) >= 2 or
+                          _trace_text(trace).count(WRITE_BOX_SETTLED) >= 2, 60, what="the second run's write"), \
+            _trace_text(trace)[-600:]
+        text = _trace_text(trace)
+        standin.release()
+    assert text.count(WRITE_FACTS_OPEN) == 2, "the second task did not ask git about its write:\n" + text[-800:]
+
+
+LOOK_REPLAY_WORDS ="checking what an earlier session left"
 LOOK_REPLAY_KEPT = "the check of what an earlier session left did not finish; it runs when the editor next starts."
 LOOK_REPLAY_RAN = "Its check ran now"
 LOOK_NOT_CHECKED = "they were not checked"      # the watch's line for an index git could not list: after Esc, the kept note says it all

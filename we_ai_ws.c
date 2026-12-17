@@ -2540,8 +2540,6 @@ static int ws_checkpoint_stopped(int how, long began)
  return how == WPE_AI_WAIT_LATE ? WPE_AI_CK_LATE : WPE_AI_CK_STOPPED;
 }
 
-static void ws_facts_forget_give_up(void);
-
 /**
  * wpe_ai_checkpoint_create - Take the checkpoint a run is covered by, in a wait the user can stop.
  * @f: any window of the editor; @scope/@nscope: the files the run may touch.
@@ -2559,7 +2557,6 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
  int built, how;
 
  ck_clear();
- ws_facts_forget_give_up();                    /* a new run: git is asked about the writes again */
  wpe_ai_wait_scope_enter(&wait, &ws_words_checkpoint, 0);
  built = ws_checkpoint_build(f, scope, nscope);
  how = wpe_ai_wait_scope_leave(&wait);
@@ -4498,6 +4495,7 @@ static int ws_protect_own_places(int where, int access, const char *rpath)
 }
 
 static int ws_ask_git_about_write(const char *rroot, const char *rpath);
+static void ws_facts_say_given_up(FENSTER *f);
 
 /**
  * wpe_ai_scope_judge - Where does a path land for a read or a write: inside, granted or outside?
@@ -4550,6 +4548,7 @@ int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, siz
  where = ws_protect_user_config(where, access, resolved);
  where = ws_protect_own_places(where, access, resolved);
  where = ws_protect_start_folder(where, access, resolved);
+ ws_facts_say_given_up(f);                       /* a question to git this judgement gave up: the pane says what the mark means */
  lexical = ws_absolute_path(path, lexbuf, sizeof lexbuf);
  if (real && sz && resolved[0] && lexical && strcmp(resolved, lexical) != 0)
   snprintf(real, sz, "%s", resolved);
@@ -10044,13 +10043,19 @@ static int ws_marks_clear(const char *gitdir, const char *paths, size_t len)
  * @op, @gitdir, @paths, @len, @out, @outlen: see WpeGitIndexFn in we_gitwatch.h.
  *
  * Each question is traced, so a test and a user can tell an index git read
- * from one the editor's own reader walked (which is never traced).
+ * from one the editor's own reader walked (which is never traced).  A listing that got no answer because
+ * Esc, the limit or the editor's end cut the check it belongs to is WPE_GITINDEX_CUT: the check is kept for
+ * the next start, so the watch does not say the index "could not be read" as if the check had run and failed.
  */
 static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t len, char **out, size_t *outlen)
 {
+ int rc;
+
  wpe_ai_trace("gitwatch index by git op=%d dir=%s", op, gitdir);
- if (op == WPE_GITINDEX_LIST) return ws_marks_list(gitdir, out, outlen);
- return ws_marks_clear(gitdir, paths, len);
+ if (op != WPE_GITINDEX_LIST) return ws_marks_clear(gitdir, paths, len);
+ rc = ws_marks_list(gitdir, out, outlen);
+ if (rc != 0 && wpe_ai_wait_scope_over()) return WPE_GITINDEX_CUT;
+ return rc;
 }
 
 /**
@@ -10100,25 +10105,54 @@ static void ws_facts_take_repository(WpeGitFacts *facts, const char *dir, const 
  free(buf);
 }
 
-/** The repository whose question to git was stopped (Esc, the tool limit, the editor's end) in this run: git is not asked about it again until the next run's checkpoint. */
+/** The repository whose question to git was stopped (Esc, the tool limit, the editor's end) in this task: git is not asked about it again until the next task begins (wpe_ai_task_begins).  A task has one workspace, so one is enough. */
 static char ws_facts_given_up[WPE_PATH_SIZE];
+static int ws_facts_give_up_how;              /* how that question ended, until the pane said so; WPE_AI_WAIT_WHOLE once said */
 
-/** ws_facts_give_up - Remember that the user, or the limit, ended the question to git about @rroot. */
-static void ws_facts_give_up(const char *rroot)
+/* What the pane says once when a write's question to git was given up; %s is the workspace. */
+#define WS_FACTS_STOPPED_FMT "[agent] the question to git about what it reads and runs in %s was stopped: every write there asks you until this task ends."
+#define WS_FACTS_LATE_FMT    "[agent] the question to git about what it reads and runs in %s ran out of time: every write there asks you until this task ends."
+
+/** ws_facts_give_up - Remember that the user, or the limit, ended the question to git about @rroot; @how: the wait's outcome. */
+static void ws_facts_give_up(const char *rroot, int how)
 {
  WPE_FMT_SHOWN(ws_facts_given_up, "%s", rroot);
+ ws_facts_give_up_how = how;
 }
 
-/** ws_facts_is_given_up - Was the question to git about @rroot ended in this run? */
+/** ws_facts_is_given_up - Was the question to git about @rroot ended in this task? */
 static int ws_facts_is_given_up(const char *rroot)
 {
  return ws_facts_given_up[0] && strcmp(ws_facts_given_up, rroot) == 0;
 }
 
-/** ws_facts_forget_give_up - A new run: git may be asked again. */
-static void ws_facts_forget_give_up(void)
+/**
+ * ws_facts_say_given_up - Say, once, that the writes of this task are asked about because git's answer was given up.
+ * @f: the window whose pane shows it.
+ *
+ * What the user gets: after Esc (or the limit) in the box "checking what git reads and runs", the write boxes
+ * that follow mark every file of the workspace as one that may run code; this line says that it is because
+ * git was not asked, and for how long, instead of leaving the mark to read as git's own answer.  Nothing is
+ * said while the editor leaves.
+ */
+static void ws_facts_say_given_up(FENSTER *f)
+{
+ char line[WPE_PATH_SIZE + 160];
+ int late = ws_facts_give_up_how == WPE_AI_WAIT_LATE;
+
+ if (ws_facts_give_up_how == WPE_AI_WAIT_WHOLE || !ws_facts_given_up[0]) return;
+ ws_facts_give_up_how = WPE_AI_WAIT_WHOLE;
+ if (!f || wpe_end_requested()) return;
+ if (late && WPE_FMT_SHOWN(line, WS_FACTS_LATE_FMT, ws_facts_given_up) != WPE_FMT_OK) return;
+ if (!late && WPE_FMT_SHOWN(line, WS_FACTS_STOPPED_FMT, ws_facts_given_up) != WPE_FMT_OK) return;
+ wpe_ai_pane_error(f, line);
+}
+
+/** wpe_ai_task_begins - See we_ai.h. */
+void wpe_ai_task_begins(void)
 {
  WPE_FMT_SHOWN(ws_facts_given_up, "%s", "");
+ ws_facts_give_up_how = WPE_AI_WAIT_WHOLE;
 }
 
 /**
@@ -10146,7 +10180,7 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
  if (how == WPE_AI_WAIT_WHOLE)
   kept = wpe_gitfacts_cache_put(rroot, &f);
  else
-  ws_facts_give_up(rroot);
+  ws_facts_give_up(rroot, how);
  if (!kept) {
   wpe_ai_trace("gitfacts for the edit tool: git could not be asked");
   wpe_gitfacts_free(&f);
@@ -10167,8 +10201,8 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
  * git's own, kept while the config files it came from are untouched, so the
  * question costs a sandboxed run once and again only after a config changed.
  * When git cannot answer, the caller asks the user.  A question the user stopped with Esc (or that ran out
- * of time) is not put again for any write of the same run, wherever the judge is called from: one Esc ends
- * the run's questions to git about that repository.
+ * of time) is not put again for any write of the same task, wherever the judge is called from: one Esc ends
+ * the task's questions to git about that repository, and the next task asks again.
  * Return: 1 git runs or reads the file, 0 it does not, -1 git could not be asked.
  */
 static int ws_ask_git_about_write(const char *rroot, const char *rpath)

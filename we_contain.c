@@ -8983,25 +8983,13 @@ static char *contain_notes;                  /* what the watch said, until the e
 static int contain_atexit_set;
 static int contain_ending;                   /* the editor is leaving: nothing is painted any more */
 
-static int contain_look_cut(void);
-
-/**
- * contain_notes_add - Keep one line of what the watch said.
- *
- * What the user gets: once Esc, the limit or the editor's end has cut the look, its check says only that it
- * did not finish and is kept (contain_run_keep_record, the replay's note).  A line the cut check would still
- * say ("could not be read", "were not checked") is the cut itself and is not shown: it would read as if
- * the check had run and failed.
- */
+/** contain_notes_add - Keep one line of what the watch said. */
 static void contain_notes_add(const char *line, void *data)
 {
  size_t old = contain_notes ? strlen(contain_notes) : 0, add = strlen(line) + 1;
- char *bigger;
+ char *bigger = realloc(contain_notes, old + add + 1);
 
  (void)data;
- if (contain_look_cut())
-  return;
- bigger = realloc(contain_notes, old + add + 1);
  if (!bigger)
   return;
  contain_notes = bigger;
@@ -9181,14 +9169,6 @@ static int contain_look_whole(void)
  if (!contain_look_waiter)
   return 1;
  return contain_look_state() == WPE_CONTAIN_LOOK_WHOLE;
-}
-
-/** contain_look_cut - Has Esc, a limit or the editor's end cut the look that is open?  No with no waiter and with no look open. */
-static int contain_look_cut(void)
-{
- int s = contain_look_state();
-
- return s == WPE_CONTAIN_LOOK_STOPPED || s == WPE_CONTAIN_LOOK_LATE;
 }
 
 /**
