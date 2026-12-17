@@ -1034,7 +1034,15 @@ project that leads out counts as outside) and judges where a path really lands:
     `~/snap/firefox`, and under `~/.config`: `chromium`, `google-chrome`,
     `BraveSoftware`, `vivaldi`), the CLI logins under `~/.config` (`gh`,
     `glab-cli`, `gcloud`, `rclone`) and the editor's own configuration and
-    state folders.  Other places that keep credentials are not on this list;
+    state folders.  A place on this list that you name yourself in
+    `AIContainRead` (`~/.ssh`, say) stays shown, because you asked for it, and
+    the pane says once in one line that it shows a place where credentials are
+    kept; it is never shown through a wider folder you list (your home, say),
+    which is refused instead.  (`AIHostRead` keeps refusing these places: its
+    list feeds the hosted engine.)  Where the same folder is mounted at a second
+    path (a bind of your home somewhere else), these places are hidden at that
+    path too, and a folder you list or open by that second path is refused with
+    a line that names the first path.  Other places that keep credentials are not on this list;
   - its caches (`TMPDIR`, `GOCACHE`, `XDG_CACHE_HOME`) in its own `/tmp`: a
     build that fills the user's cache folders has them empty there, and an
     offline build whose modules are missing fails with the tool's own message.
@@ -1280,7 +1288,10 @@ project that leads out counts as outside) and judges where a path really lands:
   nothing runs. A folder the sandbox never shows (`/`, your home's parent) is
   refused with the option, the folder and the reason, for example
   `--ro lists /, which is the whole file system.` `--ro` on your home shows it
-  read-only with its credential places hidden. Where bubblewrap is missing and
+  read-only with its credential places hidden. A credential place you name
+  yourself (`--ro ~/.ssh`) is shown, and the standard error says so first in
+  the pane's words: `xwpe-contain: [AI] shown to the command because you
+  listed it: /home/you/.ssh (a place where credentials are kept).` Where bubblewrap is missing and
   only the helper holds the command, `--rw`, `--ro` and `--net off` are held by
   the helper (`fs=landlock` in the report); `--mask` needs a mount and is
   refused there, and so is a `--ro` or `--rw` folder that holds a credential
@@ -1400,8 +1411,16 @@ project that leads out counts as outside) and judges where a path really lands:
   missing tool, and then the empty home,
   the hidden credential places and the names below do not apply. The pane
   says so once per session, and on Linux says to install bubblewrap and passt
-  to sandbox it. The empty home covers the home at its own path only: a second
-  mount of the home (a bind of it at another path) is not masked yet. `AIContain: off` in your own config file lets a hosted
+  to sandbox it. The home is empty at every path where the same folder is
+  mounted: a bind of it at another path, a part of it (`~/.ssh`) or one file
+  of it (`~/.netrc`) mounted again is hidden there too, and a folder you list
+  by such a second path is refused with the line naming the first path (list
+  that one). A file of the home mounted again and since replaced (an editor
+  that saves `~/.netrc` by rename) can be hidden only with the folder that
+  holds the mount; when that folder holds your workspace or a listed folder,
+  the start is refused with a line naming the mount to remove. A copy of your home (a snapshot, a backup) is another folder and
+  is not hidden; neither is a mirror made by another file system, a hard link,
+  or a mount made while the command runs. `AIContain: off` in your own config file lets a hosted
   program go; `XWPE_AI_CONTAIN=off` in the environment does not, it only
   switches off the assistant's own commands.
   The programs under your home that its `PATH` names, and the toolchain folders

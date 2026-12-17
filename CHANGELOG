@@ -228,8 +228,7 @@ Bugs fixed in 1.6.x:
   gcloud, rclone, BraveSoftware and vivaldi, ~/.azure, ~/.vault-token,
   ~/.terraform.d, ~/snap/firefox and the bash, zsh, fish, python, psql, mysql
   and node histories are hidden too.
-  A second mount of the home's file system (a bind of the home at another
-  path) is not masked yet.  XWPE_AI_CONTAIN_FORCE no longer lowers a hosted
+  XWPE_AI_CONTAIN_FORCE no longer lowers a hosted
   program outside a test run, and a hosted command that is not there is told
   as "could not run ... the program was not found", whether the program's
   hang-up or the failed send reaches the editor first.  Rows:
@@ -1669,6 +1668,25 @@ Bugs fixed in 1.6.x:
 Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
+
+* Your home is now empty for the assistant's commands and for your hosted
+  command at every path where the same folder is mounted, not only at the
+  one the editor knows it by: a bind of the home at another path, a part of
+  it (`~/.ssh`) or one file of it (`~/.netrc`) mounted again are hidden
+  there too.  The engine's own sandbox hides a second mount of a folder it
+  keeps empty (/tmp, where agents keep their sockets) the same way.  A
+  folder you list or open by such a second path (`--ro`,
+  `AIContainRead`, `AIHostRead`, the workspace) is refused with a line that
+  names the first path, and a start where the editor cannot read the
+  system's table of mounts says so instead of going on.  A copy of the home
+  (a snapshot, a backup), a mirror made by another file system, a hard link
+  and a mount made while the command runs are not covered.  A credential
+  place you list yourself in `AIContainRead` (`~/.ssh`, say) stays shown, and
+  the pane says once in one line that it shows a place where credentials are
+  kept because you listed it; `xwpe-contain --ro ~/.ssh` (or `--rw`) prints
+  the same line on its standard error.  Rows: tests/test_ai_contain_second_mount.py,
+  tests/test_ai_contain_face.py, tests/test_ai_contain_home.py,
+  tests/test_ai_contain.c.
 
 * `xwpe-contain --ro` on your home now hides the credential places (the ssh
   keys, the logins and the histories), as the editor does.  A folder you

@@ -3642,6 +3642,24 @@ static void ai_contain_home_once(FENSTER *f)
 }
 
 /**
+ * ai_contain_credential_once - Say once per session that a place where credentials are kept is shown
+ * because the user listed it.
+ * @f: the window whose pane shows it.
+ *
+ * A place such as ~/.ssh stays shown when the user names it in AIContainRead; the pane says it in one
+ * line, so the user reads what the model can now see before it asks for it.
+ */
+static void ai_contain_credential_once(FENSTER *f)
+{
+ char line[AI_CONTAIN_NOTICE_MAX];
+
+ if (!wpe_contain_credential_note_once(ai_engine_in_use(), line, sizeof line))
+  return;
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ wpe_ai_trace("agent containment credential note said");
+}
+
+/**
  * ai_contain_notice_once - Tell the user, once per session, what the
  * assistant's commands can still reach.
  * @f: the window whose pane shows it.
@@ -3661,6 +3679,7 @@ static void ai_contain_notice_once(FENSTER *f)
  ai_contain_egress_once(f);
  ai_contain_hosted_once(f);
  ai_contain_home_once(f);
+ ai_contain_credential_once(f);
  if (!wpe_contain_notice_once(line, sizeof line, ai_engine_in_use()))
   return;
  ai_pane(f, line, AI_ROLE_ERROR, 1);

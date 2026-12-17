@@ -1107,7 +1107,15 @@ the shell and tool histories (@file{~/.bash_history}, @file{~/.zsh_history},
 @file{chromium}, @file{google-chrome}, @file{BraveSoftware}, @file{vivaldi}),
 the CLI logins under @file{~/.config} (@file{gh}, @file{glab-cli},
 @file{gcloud}, @file{rclone}) and the editor's own configuration and state
-folders.  Other places that keep credentials are not on this list.  Its temporary folder and caches
+folders.  A place on this list that you name yourself in @code{AIContainRead}
+(@file{~/.ssh}, say) stays shown, because you asked for it, and the pane says
+once, in one line, that it shows a place where credentials are kept.  It is
+never shown through a wider folder you list (your home, say): that is refused
+instead.  @code{AIHostRead} keeps refusing these places, because its list
+feeds the hosted engine.  Where the same folder is mounted at a second path
+(a bind of your home somewhere else), these places are hidden at that path
+too, and a folder you list or open by that second path is refused with a line
+that names the first path.  Other places that keep credentials are not on this list.  Its temporary folder and caches
 (@env{TMPDIR}, @env{GOCACHE}, @env{XDG_CACHE_HOME}) are in its own
 @file{/tmp}, so an offline build whose modules are missing fails with the
 tool's own message.
@@ -1351,8 +1359,11 @@ asks for one is refused with 69 and nothing runs.
 A folder the sandbox never shows (@file{/}, or the folder above your home) is
 refused with the option, the folder and the reason, for example
 @samp{--ro lists /, which is the whole file system.}  @option{--ro} on your
-home shows it read-only with its credential places hidden.  Where bubblewrap is
-missing and only the helper holds the command, @option{--rw}, @option{--ro} and
+home shows it read-only with its credential places hidden.  A credential place
+you name yourself (@samp{--ro ~/.ssh}) is shown, and the standard error says so
+first, in the pane's words: @samp{xwpe-contain: [AI] shown to the command
+because you listed it: /home/you/.ssh (a place where credentials are kept).}
+Where bubblewrap is missing and only the helper holds the command, @option{--rw}, @option{--ro} and
 @samp{--net off} are held by the helper (@samp{fs=landlock} in the report);
 @option{--mask} needs a mount and is refused there, and so is a @option{--ro}
 or @option{--rw} folder that holds a credential place (your home, for
@@ -1491,8 +1502,16 @@ status line says @samp{not sandboxed} (plain colour, not the red of
 unheld); nothing is refused for a missing tool, and then the
 empty home, the hidden credential places and the names below do not apply.  The
 pane says so once per session, and on Linux says to install bubblewrap and passt
-to sandbox it.  The empty home covers the home at its own path only: a second
-mount of the home (a bind of it at another path) is not masked yet.  @code{AIContain: off} in your own config file lets a hosted
+to sandbox it.  The home is empty at every path where the same folder is
+mounted: a bind of it at another path, a part of it (@file{~/.ssh}) or one
+file of it (@file{~/.netrc}) mounted again is hidden there too, and a folder
+you list by such a second path is refused with a line that names the first
+path (list that one).  A file of the home mounted again and since replaced (an
+editor that saves @file{~/.netrc} by rename) can be hidden only with the folder
+that holds the mount; when that folder holds your workspace or a listed folder,
+the start is refused with a line naming the mount to remove.  A copy of your home (a snapshot, a backup) is another
+folder and is not hidden; neither is a mirror made by another file system, a
+hard link, or a mount made while the command runs.  @code{AIContain: off} in your own config file lets a hosted
 program go; @env{XWPE_AI_CONTAIN=off} in the environment does not, it only
 switches off the assistant's own commands.  The programs under your
 home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},

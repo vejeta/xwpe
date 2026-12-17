@@ -17,6 +17,7 @@ import os
 import pytest
 from contain_support import (python_command, install_probe, run_commands, run_for_results, probe_lines,
                              MARKER)
+from wpe_driver import pane_text_with_history
 from build_config import requires
 from host_tools import needs
 
@@ -214,3 +215,43 @@ def test_the_whole_file_system_and_the_folder_holding_the_homes_are_still_refuse
         assert MARKER not in results[0], "%s showed the home's secrets: %s" % (listed, results[0])
         assert "AIContainRead lists" in results[0] and reason in results[0], \
             "%s was not refused with its reason: %s" % (listed, results[0])
+
+
+CREDENTIAL_NOTE = "shown to the command because you listed it"
+
+
+def _pane_after_a_run(tmp_path, home, work, listed):
+    """Run one read of the ssh key with @listed in AIContainRead (or nothing); return (the probe's answer, the pane)."""
+    seen = {}
+
+    def grab(session):
+        seen["pane"] = "\n".join(pane_text_with_history(session, [CREDENTIAL_NOTE, "credentials"]))
+
+    env_extra = {"HOME": str(home)}
+    if listed:
+        env_extra["XWPE_AI_CONTAIN_READ"] = listed
+    cmd = python_command(work, "read", str(home / SECRET_FILES[0]))
+    outs, trace, done = run_commands(tmp_path, [cmd], env_extra=env_extra, workspace=work, session=grab)
+    assert done, trace
+    return probe_lines(outs[0]).get("read %s" % (home / SECRET_FILES[0]), "no line: " + outs[0]), seen.get("pane", "")
+
+
+# @scenario SC-ai-contain-credential-listed
+def test_a_credential_place_the_user_listed_is_shown_and_the_pane_says_so_once(tmp_path):
+    """The user names ~/.ssh in AIContainRead: it stays shown, and the pane says in one line that it is
+    shown because it was listed.  Not listed, the same place stays hidden and the pane says nothing."""
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    home.mkdir()
+    work.mkdir()
+    _plant(home)
+    install_probe(work)
+    answer, pane = _pane_after_a_run(tmp_path, home, work, str(home / ".ssh"))
+    assert MARKER in answer and answer.startswith("ok"), "a credential place the user listed was hidden: %s" % answer
+    assert pane.count(CREDENTIAL_NOTE) == 1, "the pane said it %d times, wanted once:\n%s" % (pane.count(CREDENTIAL_NOTE), pane)
+    assert "a place where credentials are kept" in pane and str(home / ".ssh") in pane, pane
+    other = tmp_path / "unlisted"
+    other.mkdir()
+    answer, pane = _pane_after_a_run(other, home, work, "")
+    assert MARKER not in answer, "an unlisted credential place was shown: %s" % answer
+    assert CREDENTIAL_NOTE not in pane, "the pane spoke of a place nobody listed:\n" + pane

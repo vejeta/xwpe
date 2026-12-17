@@ -59,7 +59,15 @@ static int contain_check_place_names(const WpeContainView *v);
 static void contain_roots_gate(WpeContainView *v);
 static void contain_home_real(char *out, size_t n);
 static int contain_check_hidden(WpeContainView *v, const WpeContainProfile *p);
+static int contain_check_reach(const WpeContainView *v);
+static int contain_check_reach_covered(const WpeContainView *v);
 static const char *contain_place_why_not(const WpeContainView *v, const char *place, int shown);
+static const char *contain_name_why_place(const WpeContainView *v, const char *real);
+static void contain_say_reach(WpeContainView *v, const char *real, const char *why, const char *key);
+static int contain_cover_reach(WpeContainView *v);
+static int contain_credential_listed_note(WpeContainView *v, const char *real);
+static void contain_reach_free(WpeContainView *v);
+static int contain_masked(const WpeContainView *v, const char *path);
 static int contain_lane_places(WpeContainView *v);
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
 static int contain_in_landlock(const WpeContainProfile *p, const WpeContainSystem *sys);
@@ -1432,6 +1440,9 @@ void wpe_contain_view_free(WpeContainView *v)
  wpe_contain_list_free(&v->additive_ro);
  wpe_contain_list_free(&v->additive_rw);
  wpe_contain_list_free(&v->additive_roots);
+ wpe_contain_list_free(&v->hidden);
+ wpe_contain_list_free(&v->credential_listed);
+ contain_reach_free(v);
 }
 
 /* ---- what the assistant tells this file ---------------------------------------- */
@@ -3510,6 +3521,8 @@ static int contain_read_folder_add(WpeContainView *v, WpeContainList *list, cons
   contain_host_refuse(v, real, why, key);
   return 0;
  }
+ if (contain_credential_listed_note(v, real))
+  return -1;
  return contain_list_add_existing(list, real) ? -1 : 0;
 }
 
@@ -3725,7 +3738,7 @@ static int contain_place_gate(WpeContainView *v, const char *path, int path_fold
 {
  size_t i;
 
- if (contain_components(path) < 2)
+ if (contain_components(path) < 2 || contain_name_why_place(v, path))
   return 0;
  contain_gate_prepare(v);
  for (i = 0; i < v->gate_homes.n; i++) {
@@ -4792,6 +4805,7 @@ static void contain_host_refuse(WpeContainView *v, const char *real, const char 
  contain_path_set(v->refused_place, sizeof v->refused_place, real);
  v->refused_why = why;
  v->refused_key = key;
+ contain_say_reach(v, real, why, key);
 }
 
 /* ---- the names of the host view: one owner ----------------------------------------------------
@@ -4810,6 +4824,8 @@ static void contain_host_refuse(WpeContainView *v, const char *real, const char 
 #define CONTAIN_WHY_PLACE_UNLISTED   "is in your home and is not listed"
 #define CONTAIN_WHY_VIEW_CHECK       "has a name that overlaps a place the command may not see"
 #define CONTAIN_KEY_VIEW             "the sandbox view"
+/* The key the refusal of a workspace names (contain_plan_refuse_place tells it from a listed folder). */
+#define CONTAIN_KEY_WORKSPACE        "the workspace"
 #define CONTAIN_WHY_CHECK_PLACE      "would show a place the command may not see (the whole file system, your home or a folder above it, or a link)"
 #define CONTAIN_WHY_CHECK_ONCE       "would show one folder or file under two names"
 #define CONTAIN_WHY_CHECK_MASK       "would hide a place the view does not show"
@@ -4866,6 +4882,24 @@ static int contain_credential_inside(WpeContainView *v, const char *real)
  return 0;
 }
 
+/**
+ * contain_credential_listed_note - Remember that the user named a credential place themself.
+ * @v: the view; @real: a place of AIContainRead, a grant, or a lane's --ro or --rw, as a real path.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a place where credentials are kept (~/.ssh, ~/.gnupg, ~/.config/gh) that the
+ * user lists in the assistant's own place list stays shown, as a peer tool honours an explicit
+ * mount, and the pane says so in one line (wpe_contain_credential_note_once).  It is never shown
+ * through a wider place: that is refused by contain_check_hidden.  AIHostRead keeps refusing
+ * (contain_name_why_not), since there the list feeds a third party's engine.
+ */
+static int contain_credential_listed_note(WpeContainView *v, const char *real)
+{
+ if (!contain_credential_inside(v, real))
+  return 0;
+ return wpe_contain_list_add(&v->credential_listed, real);
+}
+
 /** contain_name_holds_emptied - Is @real an emptied folder, or does it hold one? */
 static int contain_name_holds_emptied(const char *real)
 {
@@ -4875,6 +4909,740 @@ static int contain_name_holds_emptied(const char *real)
   if (contain_inside(contain_host_private[i], real))
    return 1;
  return 0;
+}
+
+/* ---- the hidden places and their other paths: one owner ----------------------------------------
+   The view hides paths, but what must stay hidden are folders and files, and one folder has as many
+   paths as the kernel has mounts of it.  For every place a view hides this owner reads the mount table
+   once and lists the other paths at which the same folder or file can be opened.  Three readers use
+   that list and nothing else does: the first reason of every place gate (contain_name_why_place), the
+   cover step (contain_view_cover) and the check (contain_check_hidden).  A place asked at, inside or
+   over an other path is refused with the first path named; an other path the view would show anyway
+   is covered like a mask; a table that cannot be read refuses the start. */
+
+#define CONTAIN_WHY_PLACE_SECOND  "is at another mount"
+#define CONTAIN_WHY_PLACE_HOLDS   "holds another mount of a place the sandbox hides"
+#define CONTAIN_WHY_REACH_UNREAD  "could not tell where else your home can be read"
+#define CONTAIN_WHY_CHECK_REACH   "would show a second path to a place the command may not see"
+#define CONTAIN_YOUR_HOME_WORDS   "your home"
+#define CONTAIN_SAY_SECOND_FMT \
+ "[AI] not started: %s lists %s, which is %s at another mount. List %s instead."
+#define CONTAIN_SAY_SECOND_WORKSPACE_FMT \
+ "[AI] not started: the workspace %s is %s at another mount. Open %s and start again."
+#define CONTAIN_SAY_HOLDS_FMT \
+ "[AI] not started: %s lists %s, which holds another mount of %s (%s)."
+#define CONTAIN_SAY_HOLDS_WORKSPACE_FMT \
+ "[AI] not started: the workspace %s holds another mount of %s (%s). It is too wide to protect: open a project folder and start again."
+#define CONTAIN_WHY_PLACE_UNCOVERED "is another mount of a place the sandbox hides, and hiding it would hide the folder that holds it"
+#define CONTAIN_SAY_UNCOVERED_FMT \
+ "[AI] not started: %s shows the old %s at another mount, and it can be hidden only with the folder that holds it (%s), which the command needs. Remove that mount and start again."
+#define CONTAIN_SAY_UNREAD_FMT \
+ "[AI] not started: the editor could not read where this system's file systems are mounted (%s), so it cannot tell where else your home can be read."
+
+/* What the last gate that refused a place found: the first path of a place asked at another mount, or the
+   other path a place asked holds.  Read at once by contain_host_refuse, which words the refusal. */
+static struct {
+ char first[WPE_PATH_SIZE];
+ char other[WPE_PATH_SIZE];
+ char place[WPE_PATH_SIZE];
+} contain_hit;
+
+/** contain_words_for - The name of a hidden place in a sentence: "your home", or its folder. */
+static const char *contain_words_for(const WpeContainView *v, const char *place)
+{
+ if (v->home[0] && strcmp(place, v->home) == 0)
+  return CONTAIN_YOUR_HOME_WORDS;
+ return place;
+}
+
+/** contain_tail_of - What @path adds to the folder @base: "" for the folder itself, else "/more".  NULL when @path is not inside @base. */
+static const char *contain_tail_of(const char *base, const char *path)
+{
+ size_t n = strlen(base);
+
+ if (!contain_inside(path, base))
+  return NULL;
+ if (n > 1 && base[n - 1] == '/')
+  n--;
+ if (n == 1)
+  n = 0;
+ if (path[n] == '\0' && n == 0)
+  return "";
+ return path + n;
+}
+
+/** contain_path_cat - @base and @tail ("" or "/more") as one path.  Return: 0, or -1 when it does not fit. */
+static int contain_path_cat(char *out, size_t n, const char *base, const char *tail)
+{
+ if (strcmp(base, "/") == 0)
+  base = "";
+ if (wpe_fmt_whole(out, n, "%s%s", base, tail) != WPE_FMT_OK)
+  return -1;
+ if (!out[0])
+  return wpe_path_copy(out, n, "/");
+ return 0;
+}
+
+/** contain_hidden_why - Does a place lie at, inside or over another path of a hidden place?
+ * @v: the view; @real: the place as a real path.
+ * Return: NULL, or CONTAIN_WHY_PLACE_SECOND (it is another path of a hidden place: the first path is
+ * remembered) or CONTAIN_WHY_PLACE_HOLDS (it holds one: that path is remembered).
+ *
+ * What the user gets: a folder named by a second path of the home (a bind of it somewhere else) is
+ * refused with the path it is known by, not shown with the credentials the empty home keeps out. */
+static const char *contain_hidden_why(const WpeContainView *v, const char *real)
+{
+ const WpeContainReach *e;
+ const char *tail;
+ size_t i;
+
+ for (i = 0; i < v->others_n; i++) {
+  e = &v->others[i];
+  tail = contain_tail_of(e->other, real);
+  if (tail) {
+   if (contain_path_cat(contain_hit.first, sizeof contain_hit.first, e->first, tail) != 0)
+    contain_path_set(contain_hit.first, sizeof contain_hit.first, e->first);
+   contain_path_set(contain_hit.place, sizeof contain_hit.place, e->place);
+   return CONTAIN_WHY_PLACE_SECOND;
+  }
+  if (contain_inside(e->other, real)) {
+   contain_path_set(contain_hit.other, sizeof contain_hit.other, e->other);
+   contain_path_set(contain_hit.place, sizeof contain_hit.place, e->place);
+   return CONTAIN_WHY_PLACE_HOLDS;
+  }
+ }
+ return NULL;
+}
+
+/**
+ * contain_say_reach - Word a refusal that names a second mount, once the gate has said why.
+ * @v: the view, its refusal just recorded; @real: the place; @why, @key: as recorded.
+ *
+ * What the user gets: the pane says which folder is the same as which, and which one to list or open
+ * instead, in one line whose end is the next step.
+ */
+static void contain_say_reach(WpeContainView *v, const char *real, const char *why, const char *key)
+{
+ int workspace = strcmp(key, CONTAIN_KEY_WORKSPACE) == 0;
+ const char *hidden = contain_words_for(v, contain_hit.place);
+ int second = strcmp(why, CONTAIN_WHY_PLACE_SECOND) == 0;
+ int holds = strcmp(why, CONTAIN_WHY_PLACE_HOLDS) == 0;
+
+ v->refused_say[0] = '\0';
+ if (second && workspace)
+  WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_SECOND_WORKSPACE_FMT, real, contain_hit.first, contain_hit.first);
+ else if (second)
+  WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_SECOND_FMT, key, real, contain_hit.first, contain_hit.first);
+ else if (holds && workspace)
+  WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_HOLDS_WORKSPACE_FMT, real, hidden, contain_hit.other);
+ else if (holds)
+  WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_HOLDS_FMT, key, real, hidden, contain_hit.other);
+}
+
+/** contain_reach_push - Keep one other path of a hidden place, once.  Return: 0, or -1 out of memory. */
+static int contain_reach_push(WpeContainView *v, const char *other, const char *first, const char *place, int by_text)
+{
+ WpeContainReach *grown;
+ WpeContainReach e;
+ size_t i;
+
+ for (i = 0; i < v->others_n; i++)
+  if (strcmp(v->others[i].other, other) == 0)
+   return 0;
+ if (v->others_n == v->others_cap) {
+  grown = realloc(v->others, (v->others_cap ? v->others_cap * 2 : CONTAIN_LIST_FIRST_ROOM) * sizeof *grown);
+  if (!grown)
+   return -1;
+  v->others = grown;
+  v->others_cap = v->others_cap ? v->others_cap * 2 : CONTAIN_LIST_FIRST_ROOM;
+ }
+ e.other = strdup(other);
+ e.first = strdup(first);
+ e.place = strdup(place);
+ e.by_text = by_text;
+ if (!e.other || !e.first || !e.place) {
+  free(e.other);
+  free(e.first);
+  free(e.place);
+  return -1;
+ }
+ v->others[v->others_n++] = e;
+ return 0;
+}
+
+/** contain_reach_free - Free the other paths of a view. */
+static void contain_reach_free(WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->others_n; i++) {
+  free(v->others[i].other);
+  free(v->others[i].first);
+  free(v->others[i].place);
+ }
+ free(v->others);
+ v->others = NULL;
+ v->others_n = v->others_cap = 0;
+}
+
+/**
+ * contain_parent_of - The folder that holds @path.  Return: 0, or -1 for a path at "/" (nothing above it to cover).
+ */
+static int contain_parent_of(const char *path, char *out, size_t n)
+{
+ char *slash;
+
+ contain_path_set(out, n, path);
+ slash = strrchr(out, '/');
+ if (!slash || slash == out)
+  return -1;
+ *slash = '\0';
+ return 0;
+}
+
+/**
+ * contain_cover_refuse - Refuse the start: a second path whose source was replaced cannot be hidden alone.
+ * @v: the view; @e: the other path; @parent: the folder a cover would have to hide ("/" at the top).
+ *
+ * What the user gets: the workspace or a listed folder beside such a mount is never hidden by surprise
+ * (the command would start without it and fail with no word); the pane names the mount to remove.
+ */
+static void contain_cover_refuse(WpeContainView *v, const WpeContainReach *e, const char *parent)
+{
+ if (v->refused_why)
+  return;
+ contain_host_refuse(v, e->other, CONTAIN_WHY_PLACE_UNCOVERED, CONTAIN_KEY_VIEW);
+ WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_UNCOVERED_FMT, e->other, e->first, parent);
+}
+
+/**
+ * contain_cover_add - Hide @e->other, a second path of a hidden place, as a mask hides a credential place.
+ * @v: the view; @e: the other path (by_text: its source was removed since).
+ * Return: 0, or -1 out of memory.  A path that is not there is skipped.
+ *
+ * The kernel refuses to mount over a mount whose file or folder was unlinked (ENOENT), so a path whose
+ * source was removed is hidden by an empty folder over the one that holds it.  When that folder is "/"
+ * or holds a place the view shows (the workspace, a listed folder), hiding it would hide that place too:
+ * the start is refused instead (contain_cover_refuse).
+ */
+static int contain_cover_add(WpeContainView *v, const WpeContainReach *e)
+{
+ char parent[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (lstat(e->other, &st) != 0 || contain_under_any(&v->mask_dirs, e->other))
+  return 0;
+ if (!e->by_text && S_ISDIR(st.st_mode))
+  return wpe_contain_list_add(&v->mask_dirs, e->other);
+ if (!e->by_text)
+  return wpe_contain_list_add(&v->mask_files, e->other);
+ if (contain_parent_of(e->other, parent, sizeof parent) != 0) {
+  contain_cover_refuse(v, e, "/");
+  return 0;
+ }
+ if (contain_bound_holds(v, parent)) {
+  contain_cover_refuse(v, e, parent);
+  return 0;
+ }
+ return wpe_contain_list_add(&v->mask_dirs, parent);
+}
+
+/**
+ * contain_cover_reach - Cover every other path the view would show.
+ * @v: the view, every place laid.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: the home is empty at every path where the same folder is mounted, not only at the
+ * one the editor knows it by; a path the view does not show anyway (inside an emptied folder, outside the
+ * system folders) needs nothing.
+ */
+static int contain_cover_reach(WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->others_n; i++)
+  if (!contain_view_hides(v, v->others[i].other) && !contain_masked(v, v->others[i].other) &&
+      contain_cover_add(v, &v->others[i]))
+   return -1;
+ return 0;
+}
+
+/* One line of the mount table: the fields the owner reads (the options, the optional fields and what
+   follows the separator are skipped at any length). */
+typedef struct {
+ int id;
+ char *fs;       /* field 3: major:minor of the file system, compared with field 3 only */
+ char *root;     /* field 4: the folder of that file system the mount shows */
+ char *point;    /* field 5: where */
+} ContainMount;
+
+typedef struct {
+ ContainMount *v;
+ size_t n, cap;
+} ContainMounts;
+
+#define CONTAIN_MOUNT_SEPARATOR " - "
+#define CONTAIN_MOUNT_FIELDS    6               /* id, parent, device, root, mount point, options */
+#define CONTAIN_MOUNT_ESCAPE_LEN 4              /* \040 */
+#define CONTAIN_DELETED_SUFFIX  "//deleted"
+#define CONTAIN_MOUNT_ID_KEY    "mnt_id:"
+
+static unsigned contain_mount_reads;            /* times a view read the table (a test counts them) */
+static const char *contain_mounts_text;         /* the test seam: the table's text, in place of the system's */
+static const char *contain_mounts_file;         /* the test seam: another file read as the table, or NULL */
+
+/** contain_mounts_free - Free a table read by contain_mounts_read. */
+static void contain_mounts_free(ContainMounts *t)
+{
+ size_t i;
+
+ for (i = 0; i < t->n; i++) {
+  free(t->v[i].fs);
+  free(t->v[i].root);
+  free(t->v[i].point);
+ }
+ free(t->v);
+ t->v = NULL;
+ t->n = t->cap = 0;
+}
+
+/** contain_mount_unescape - Decode the octal escapes (\040 \011 \012 \134) of a mount table field, in place. */
+static void contain_mount_unescape(char *s)
+{
+ char *out = s;
+
+ while (*s) {
+  if (s[0] == '\\' && s[1] >= '0' && s[1] <= '3' && s[2] >= '0' && s[2] <= '7' && s[3] >= '0' && s[3] <= '7') {
+   *out++ = (char)(((s[1] - '0') << 6) | ((s[2] - '0') << 3) | (s[3] - '0'));
+   s += CONTAIN_MOUNT_ESCAPE_LEN;
+  } else
+   *out++ = *s++;
+ }
+ *out = '\0';
+}
+
+/** contain_mount_field - The next space separated field of @cursor, ended in place.  NULL when there is none. */
+static char *contain_mount_field(char **cursor)
+{
+ char *start = *cursor;
+ char *end;
+
+ if (!start || !*start)
+  return NULL;
+ end = strchr(start, ' ');
+ if (end) {
+  *end = '\0';
+  *cursor = end + 1;
+ } else
+  *cursor = NULL;
+ return start;
+}
+
+/**
+ * contain_mount_parse - Read one line of the mount table into @m.
+ * @line: the line without its newline (changed); @m: receives the fields.
+ * Return: 0, -1 for a line without five fields and a separator, or -2 out of memory.
+ */
+static int contain_mount_parse(char *line, ContainMount *m)
+{
+ char *cursor = line, *field[CONTAIN_MOUNT_FIELDS];
+ char *end;
+ long id;
+ int k;
+
+ for (k = 0; k < CONTAIN_MOUNT_FIELDS; k++) {
+  field[k] = contain_mount_field(&cursor);
+  if (!field[k])
+   return -1;
+ }
+ if (!cursor || (strncmp(cursor, "- ", 2) != 0 && !strstr(cursor, CONTAIN_MOUNT_SEPARATOR)))
+  return -1;
+ id = strtol(field[0], &end, 10);
+ if (*end || id < 0)
+  return -1;
+ contain_mount_unescape(field[3]);
+ contain_mount_unescape(field[4]);
+ if (strlen(field[3]) >= WPE_PATH_SIZE || strlen(field[4]) >= WPE_PATH_SIZE || field[4][0] != '/')
+  return -1;                 /* a root such as net:[4026532875] (a namespace file) is no folder and matches nothing */
+ m->id = (int)id;
+ m->fs = strdup(field[2]);
+ m->root = strdup(field[3]);
+ m->point = strdup(field[4]);
+ if (!m->fs || !m->root || !m->point) {
+  free(m->fs);
+  free(m->root);
+  free(m->point);
+  return -2;
+ }
+ return 0;
+}
+
+/** contain_mounts_push - Keep a parsed line.  Return: 0, or -2 out of memory. */
+static int contain_mounts_push(ContainMounts *t, const ContainMount *m)
+{
+ ContainMount *grown;
+
+ if (t->n == t->cap) {
+  grown = realloc(t->v, (t->cap ? t->cap * 2 : CONTAIN_LIST_FIRST_ROOM) * sizeof *grown);
+  if (!grown)
+   return -2;
+  t->v = grown;
+  t->cap = t->cap ? t->cap * 2 : CONTAIN_LIST_FIRST_ROOM;
+ }
+ t->v[t->n++] = *m;
+ return 0;
+}
+
+/**
+ * contain_mounts_line - The next line of the table, from a stream or from a text the tests give.
+ * @fp: the stream, or NULL to read @text; @text: where the next line starts (moved past it);
+ * @line, @cap: the buffer, as getline takes it (a text's buffer holds the whole text already).
+ * Return: the line's length with its newline, or -1 at the end or on a read error.
+ */
+static ssize_t contain_mounts_line(FILE *fp, const char **text, char **line, size_t *cap)
+{
+ const char *end;
+ size_t len;
+
+ if (fp)
+  return getline(line, cap, fp);
+ if (!*text || !**text)
+  return -1;
+ end = strchr(*text, '\n');
+ len = end ? (size_t)(end - *text) + 1 : strlen(*text);
+ memcpy(*line, *text, len);
+ (*line)[len] = '\0';
+ *text += len;
+ return (ssize_t)len;
+}
+
+/**
+ * contain_mounts_read - Read the system's mount table, the only reader of it.
+ * @text: its text, for the tests, or NULL; @stream: a stream of its text, for the tests, or NULL for
+ * the system's own; @t: receives the lines; @why, @n: receive the words when it cannot be read.
+ * Return: 0, -1 when it cannot be read or understood, or -2 out of memory.
+ *
+ * What the user gets: a start never goes on from a table the editor did not understand; there is no
+ * bound on the table, a line is read at any length (a container's overlay line carries kilobytes).
+ */
+static int contain_mounts_read(const char *text, FILE *stream, ContainMounts *t, char *why, size_t n)
+{
+ FILE *fp = stream;
+ char *line = NULL;
+ size_t cap = 0, number = 0;
+ ssize_t got;
+ ContainMount m;
+ int rc = 0;
+
+ memset(t, 0, sizeof *t);
+ contain_mount_reads++;
+ if (!text && !stream)
+  text = contain_mounts_text;
+ if (text) {
+  cap = strlen(text) + 1;
+  line = malloc(cap);
+  if (!line)
+   return -2;
+ } else if (!fp && contain_mounts_file)
+  fp = fopen(contain_mounts_file, "re");
+ else if (!fp)
+  fp = fopen("/proc/self/mountinfo", "re");
+ if (!text && !fp) {               /* no /proc: nothing tells where else a hidden place is mounted */
+  wpe_fmt_shown(why, n, "the table of mounts: %s", strerror(errno));
+  return -1;
+ }
+ while (rc == 0 && (got = contain_mounts_line(text ? NULL : fp, &text, &line, &cap)) >= 0) {
+  number++;
+  if (got > 0 && line[got - 1] == '\n')
+   line[got - 1] = '\0';
+  rc = contain_mount_parse(line, &m);
+  if (rc == 0)
+   rc = contain_mounts_push(t, &m);
+  if (rc == -1)
+   wpe_fmt_shown(why, n, "line %lu of the table is not a mount", (unsigned long)number);
+ }
+ if (rc == 0 && fp && ferror(fp)) {
+  wpe_fmt_shown(why, n, "the table of mounts: %s", strerror(errno ? errno : EIO));
+  rc = -1;
+ }
+ free(line);
+ if (fp && !stream)
+  fclose(fp);
+ if (rc)
+  contain_mounts_free(t);
+ return rc;
+}
+
+/** contain_mount_id_line - The number of the "mnt_id:" line of an open file's description.  Return: 0, or -1 when there is none. */
+static int contain_mount_id_line(FILE *fp, int *id)
+{
+ char line[256];
+
+ while (fgets(line, sizeof line, fp))
+  if (strncmp(line, CONTAIN_MOUNT_ID_KEY, strlen(CONTAIN_MOUNT_ID_KEY)) == 0) {
+   *id = atoi(line + strlen(CONTAIN_MOUNT_ID_KEY));
+   return 0;
+  }
+ return -1;
+}
+
+/**
+ * contain_mount_id_of - The ID of the mount that serves @path, as field 1 of the table gives it.
+ * @path: a path (a link at its end is not followed); @id: receives it.  Return: 0, or -1 with errno.
+ *
+ * The only reader of the number besides the table: the mnt_id line of /proc/self/fdinfo for an
+ * O_PATH descriptor of the path (Linux 3.15).  Not a rule by longest prefix, which picks a shadowed
+ * mount when a later one covers a shorter prefix.  (statx has the number from Linux 5.8, but the
+ * project reads statx in we_seen.c only.)
+ */
+static int contain_mount_id_of(const char *path, int *id)
+{
+#ifdef O_PATH
+ char name[WPE_PATH_SIZE];
+ FILE *fp = NULL;
+ int fd, rc;
+
+ fd = open(path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+ if (fd < 0)
+  return -1;
+ if (WPE_FMT_WHOLE(name, "/proc/self/fdinfo/%d", fd) == WPE_FMT_OK)
+  fp = fopen(name, "re");
+ rc = fp ? contain_mount_id_line(fp, id) : -1;
+ if (fp)
+  fclose(fp);
+ close(fd);
+ if (rc)
+  errno = EIO;
+ return rc;
+#else
+ (void)path;
+ (void)id;
+ errno = ENOSYS;
+ return -1;
+#endif
+}
+
+/** contain_reach_say - Remember why the table could not be used, once. */
+static void contain_reach_say(WpeContainView *v, const char *what, const char *place)
+{
+ if (!v->reach_failed[0])
+  WPE_FMT_SHOWN(v->reach_failed, "%s %s", what, place);
+}
+
+/** contain_mount_find - The line of the table with mount ID @id, or NULL. */
+static const ContainMount *contain_mount_find(const ContainMounts *t, int id)
+{
+ size_t i;
+
+ for (i = 0; i < t->n; i++)
+  if (t->v[i].id == id)
+   return &t->v[i];
+ return NULL;
+}
+
+/**
+ * contain_reach_classify - Is a mount another path of the place, and which?
+ * @m: a mount of the place's file system; @f: the place's path inside that file system; @place: the place.
+ * @other, @first, @n: receive the other path and the path the place is known by; @by_text: 1 when the
+ * mount's source was removed since.  Return: 1 for a candidate, 0 for none, -1 when it does not fit.
+ *
+ * Arithmetic only: the root is subtracted, the mount point added.  A root at or above the place gives
+ * its path under the mount point; a root inside the place gives the mount point itself, a part of the
+ * place; a root removed since ("//deleted") at or inside the place is covered by its text.
+ */
+static int contain_reach_classify(const ContainMount *m, const char *f, const char *place,
+                                  char *other, char *first, size_t n, int *by_text)
+{
+ char bare[WPE_PATH_SIZE];
+ const char *tail;
+ size_t len = strlen(m->root), mark = strlen(CONTAIN_DELETED_SUFFIX);
+
+ *by_text = 0;
+ if (len >= mark && strcmp(m->root + len - mark, CONTAIN_DELETED_SUFFIX) == 0) {
+  memcpy(bare, m->root, len - mark);
+  bare[len - mark] = '\0';
+  if (!bare[0])
+   contain_path_set(bare, sizeof bare, "/");
+  if (!contain_tail_of(f, bare))
+   return 0;
+  *by_text = 1;
+  contain_path_set(first, n, place);
+  return wpe_path_copy(other, n, m->point) == 0 ? 1 : -1;
+ }
+ tail = contain_tail_of(m->root, f);
+ if (tail) {
+  contain_path_set(first, n, place);
+  return contain_path_cat(other, n, m->point, tail) == 0 ? 1 : -1;
+ }
+ tail = contain_tail_of(f, m->root);
+ if (tail) {
+  if (contain_path_cat(first, n, place, tail) != 0)
+   return -1;
+  return wpe_path_copy(other, n, m->point) == 0 ? 1 : -1;
+ }
+ return 0;
+}
+
+/** contain_reach_confirm - Does the mount @id serve the path @other?  Return: 1 yes, 0 no (or not for this user), -1 unknown. */
+static int contain_reach_confirm(int id, const char *other)
+{
+ int got;
+
+ if (contain_mount_id_of(other, &got) == 0)
+  return got == id;
+ if (errno == ENOENT || errno == ENOTDIR || errno == EACCES || errno == EPERM)
+  return 0;
+ return -1;
+}
+
+/**
+ * contain_reach_scan - Find the other paths of one hidden place in a table already read.
+ * @v: the view, which keeps them; @t: the table; @place: the hidden place; @id: the ID of the mount that
+ * serves it; @confirm: ask the system whether each candidate is served by its mount (the tests of the
+ * arithmetic do not).  Return: 0, or -1 out of memory; a table that does not fit sets reach_failed.
+ */
+static int contain_reach_scan(WpeContainView *v, const ContainMounts *t, const char *place, int id, int confirm)
+{
+ const ContainMount *own = contain_mount_find(t, id);
+ char f[WPE_PATH_SIZE], other[WPE_PATH_SIZE], first[WPE_PATH_SIZE];
+ const char *tail;
+ size_t i;
+ int got, by_text, kept;
+
+ if (!own || !(tail = contain_tail_of(own->point, place)) || contain_path_cat(f, sizeof f, own->root, tail) != 0) {
+  contain_reach_say(v, "the mount of", place);
+  return 0;
+ }
+ for (i = 0; i < t->n; i++) {
+  if (t->v[i].id == id || strcmp(t->v[i].fs, own->fs) != 0)
+   continue;
+  got = contain_reach_classify(&t->v[i], f, place, other, first, sizeof other, &by_text);
+  if (got < 0)
+   contain_reach_say(v, "a path too long for", place);
+  if (got <= 0)
+   continue;
+  kept = confirm ? contain_reach_confirm(t->v[i].id, other) : 1;
+  if (kept < 0)
+   contain_reach_say(v, "the system did not say what serves", other);
+  if (kept > 0 && contain_reach_push(v, other, first, place, by_text))
+   return -1;
+ }
+ return 0;
+}
+
+/** contain_hidden_place_add - Hide @path (when it is there) at every path that reaches it.  Return: 0, or -1 out of memory. */
+static int contain_hidden_place_add(WpeContainView *v, const char *path)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (!path[0] || !realpath(path, real))
+  return 0;
+ return wpe_contain_list_add(&v->hidden, real);
+}
+
+/**
+ * contain_hidden_places - The places a view hides, whatever is listed.
+ * @v: the view, its home set.  Return: 0, or -1 out of memory.
+ *
+ * The home (the view's, and the password file's when it differs), the folders the sandbox keeps empty,
+ * the runtime folders, and every credential place of the mask probe list that lies outside the home.  An
+ * engine's host view has no home and so none of the first.
+ */
+static int contain_hidden_places(WpeContainView *v)
+{
+ char pw[WPE_PATH_SIZE], dir[WPE_PATH_SIZE];
+ size_t i;
+ int k;
+
+ if (v->home[0] && contain_hidden_place_add(v, v->home))
+  return -1;
+ if (v->home[0] && wpe_user_database_home(pw, sizeof pw) == 0 && contain_hidden_place_add(v, pw))
+  return -1;
+ for (i = 0; contain_host_private[i]; i++)
+  if (contain_hidden_place_add(v, contain_host_private[i]))
+   return -1;
+ for (k = 0; k < CONTAIN_RUNTIME_KINDS; k++)
+  if (contain_runtime_folder(k, dir, sizeof dir) && wpe_contain_list_add(&v->hidden, dir))
+   return -1;
+ if (!v->mask_probe_made)
+  contain_mask_probe_make(v, v->home);
+ for (i = 0; i < v->mask_probe.n; i++)
+  if (!v->home[0] || !contain_inside(v->mask_probe.v[i], v->home))
+   if (wpe_contain_list_add(&v->hidden, v->mask_probe.v[i]))
+    return -1;
+ return 0;
+}
+
+/** contain_reach_of - Find the other paths of the hidden place @place.  Return: 0, or -1 out of memory. */
+static int contain_reach_of(WpeContainView *v, const ContainMounts *t, const char *place)
+{
+ int id;
+
+ if (contain_mount_id_of(place, &id) != 0) {
+  contain_reach_say(v, "no mount ID for", place);
+  return 0;
+ }
+ return contain_reach_scan(v, t, place, id, 1);
+}
+
+/** contain_reach_refuse - Refuse the start because the mount table could not be used (S4). */
+static void contain_reach_refuse(WpeContainView *v)
+{
+ if (v->refused_why)
+  return;
+ v->refused_why = CONTAIN_WHY_REACH_UNREAD;
+ v->refused_key = CONTAIN_KEY_VIEW;
+ v->refused_place[0] = '\0';
+ WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_UNREAD_FMT, v->reach_failed);
+}
+
+/**
+ * contain_hidden_make - List, once for the view, every other path of every place the view hides.
+ * @v: the view, its home set.  Return: 0, or -1 out of memory.
+ *
+ * Called by the one function that sets a view's homes, so every view has the list before its first
+ * place is asked.  A table that is not there (no /proc), cannot be read or cannot be understood refuses
+ * the start: nothing else tells where else a hidden place is mounted.
+ */
+static int contain_hidden_make(WpeContainView *v)
+{
+ ContainMounts table;
+ char why[sizeof v->reach_failed];
+ size_t i;
+ int rc;
+
+ if (v->hidden_made)
+  return 0;
+ v->hidden_made = 1;
+ if (contain_hidden_places(v))
+  return -1;
+ if (!v->hidden.n)
+  return 0;
+ rc = contain_mounts_read(NULL, NULL, &table, why, sizeof why);
+ if (rc == -2)
+  return -1;
+ if (rc == -1) {
+  WPE_FMT_SHOWN(v->reach_failed, "%s", why);
+  contain_reach_refuse(v);
+  return 0;
+ }
+ for (i = 0; i < v->hidden.n && table.n && rc == 0; i++)
+  rc = contain_reach_of(v, &table, v->hidden.v[i]);
+ contain_mounts_free(&table);
+ if (v->reach_failed[0])
+  contain_reach_refuse(v);
+ return rc;
+}
+
+/**
+ * contain_view_home - Set the view's home (as the process names it, then at its real place) and list
+ * what hides it.  @v: the view.  Return: 0, or -1 out of memory.
+ */
+static int contain_view_home(WpeContainView *v)
+{
+ if (wpe_user_home(v->home, sizeof v->home) != 0 || contain_components(v->home) < 1)
+  v->home[0] = '\0';
+ contain_home_resolve(v);
+ return contain_hidden_make(v);
 }
 
 /**
@@ -4901,11 +5669,12 @@ static const char *contain_wide_why(const char *home, const char *real)
  */
 static const char *contain_name_why_place(const WpeContainView *v, const char *real)
 {
- return contain_wide_why(v->wide_home[0] ? v->wide_home : v->home, real);   /* a view laid by hand has the home only */
-}
+ const char *why = contain_wide_why(v->wide_home[0] ? v->wide_home : v->home, real);   /* a view laid by hand has the home only */
 
-/** The key the refusal of a workspace names (contain_plan_refuse_place tells it from a listed folder). */
-#define CONTAIN_KEY_WORKSPACE "the workspace"
+ if (why)
+  return why;
+ return contain_hidden_why(v, real);
+}
 
 /**
  * contain_root_why_wide - Is this workspace too wide for the sandbox to protect?
@@ -5673,7 +6442,8 @@ static int contain_view_show_programs(WpeContainView *v, const WpeContainNamesIn
 /** contain_view_host_check - The owner's assertions over a host view just made.  Return: 0, or -1 when one fails. */
 static int contain_view_host_check(WpeContainView *v, int command)
 {
- if (contain_check_names(v) || contain_check_once(v) || (command && contain_check_hidden(v, NULL)))
+ if (contain_check_names(v) || contain_check_once(v) || (command && contain_check_hidden(v, NULL)) ||
+     contain_check_reach_covered(v))
   return -1;
  return command ? contain_check_place_names(v) : 0;
 }
@@ -5709,7 +6479,9 @@ static int contain_view_cover(WpeContainView *v, const WpeContainProfile *p)
 {
  if (contain_masks_make(v, p))
   return -1;
- return contain_lane_masks(v);
+ if (contain_lane_masks(v))
+  return -1;
+ return contain_cover_reach(v);
 }
 
 /**
@@ -5727,10 +6499,7 @@ static int contain_view_cover(WpeContainView *v, const WpeContainProfile *p)
 static int contain_view_host_command(WpeContainView *v, const WpeContainProfile *p, const WpeChildSpec *spec,
                                      const WpeContainNamesIn *in)
 {
- if (wpe_user_home(v->home, sizeof v->home) != 0 || contain_components(v->home) < 1)
-  v->home[0] = '\0';
- contain_home_resolve(v);
- if (contain_roots_make(v, spec) || contain_view_workspace_name(v, spec) ||
+ if (contain_view_home(v) || contain_roots_make(v, spec) || contain_view_workspace_name(v, spec) ||
      (v->home_name[0] && contain_name_ask(v, v->home_name, WPE_CONTAIN_NAME_EDITOR, NULL)) ||
      contain_host_grants_make(v) || contain_view_show_programs(v, in) ||
      contain_view_show_command(v, spec->argv) || contain_view_cover(v, p) ||
@@ -5758,11 +6527,12 @@ static int contain_view_host_files(WpeContainView *v, const WpeContainProfile *p
  v->host_files = 1;
  if (p->engine == WPE_CONTAIN_ENGINE_COMMAND)
   return contain_view_host_command(v, p, spec, in);
- if (contain_roots_make(v, spec) || contain_view_workspace_name(v, spec))
+ if (contain_hidden_make(v) || contain_roots_make(v, spec) || contain_view_workspace_name(v, spec))
   return -1;
  if (wpe_user_home(home, sizeof home) == 0 && contain_list_add_existing(&v->rw, home))
   return -1;
- if (contain_view_show_programs(v, in) || wpe_contain_view_host_runtime(v) || contain_names_lay(v))
+ if (contain_view_show_programs(v, in) || wpe_contain_view_host_runtime(v) || contain_cover_reach(v) ||
+     contain_names_lay(v))
   return -1;
  contain_view_host_verify(v, 0);
  return 0;
@@ -5785,10 +6555,7 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
  if (p->view == WPE_CONTAIN_VIEW_HOST)
   return contain_view_host_files(v, p, spec, in);
  contain_view_lock(v, p, sys);
- if (wpe_user_home(v->home, sizeof v->home) != 0)
-  v->home[0] = '\0';
- contain_home_resolve(v);
- if (contain_view_system(v) || contain_roots_make(v, spec) || contain_grants_make(v) ||
+ if (contain_view_home(v) || contain_view_system(v) || contain_roots_make(v, spec) || contain_grants_make(v) ||
      contain_user_reads_make(v) ||
      contain_lane_places(v) || contain_toolchains_make(v, getenv("PATH")) ||
      contain_git_protect_make(v, p) || contain_profile_places(v, p, spec) || contain_view_cover(v, p))
@@ -5844,6 +6611,94 @@ const char *wpe_contain_test_name_why_not(WpeContainView *v, const char *real, W
 int wpe_contain_test_masks_make(WpeContainView *v, const WpeContainProfile *p)
 {
  return contain_masks_make(v, p);
+}
+
+/** wpe_contain_test_reach_table - See we_contain.h. */
+int wpe_contain_test_reach_table(const char *table, const char *place, int id, WpeContainView *v)
+{
+ ContainMounts t;
+ int rc;
+
+ rc = contain_mounts_read(table, NULL, &t, v->reach_failed, sizeof v->reach_failed);
+ if (rc)
+  return -1;
+ rc = contain_reach_scan(v, &t, place, id, 0);
+ contain_mounts_free(&t);
+ return rc || v->reach_failed[0] ? -1 : 0;
+}
+
+/** wpe_contain_test_reach_unreadable - See we_contain.h: a stream that cannot be read (a folder) is a failure. */
+int wpe_contain_test_reach_unreadable(WpeContainView *v)
+{
+ ContainMounts t;
+ FILE *fp = fopen("/", "r");
+ int rc;
+
+ if (!fp)
+  return -1;
+ rc = contain_mounts_read(NULL, fp, &t, v->reach_failed, sizeof v->reach_failed);
+ fclose(fp);
+ return rc ? -1 : 0;
+}
+
+/** wpe_contain_test_mounts_text - See we_contain.h. */
+void wpe_contain_test_mounts_text(const char *text)
+{
+ contain_mounts_text = text;
+}
+
+/** wpe_contain_test_mounts_file - See we_contain.h. */
+void wpe_contain_test_mounts_file(const char *path)
+{
+ contain_mounts_file = path;
+}
+
+/** wpe_contain_test_mount_reads - See we_contain.h. */
+unsigned wpe_contain_test_mount_reads(void)
+{
+ return contain_mount_reads;
+}
+
+/** wpe_contain_test_mount_reads_reset - See we_contain.h. */
+void wpe_contain_test_mount_reads_reset(void)
+{
+ contain_mount_reads = 0;
+}
+
+/** wpe_contain_test_reach_add - See we_contain.h. */
+int wpe_contain_test_reach_add(WpeContainView *v, const char *place, const char *other, const char *first, int by_text)
+{
+ return contain_reach_push(v, other, first, place, by_text);
+}
+
+/** wpe_contain_test_hidden_make - See we_contain.h. */
+int wpe_contain_test_hidden_make(WpeContainView *v)
+{
+ return contain_hidden_make(v);
+}
+
+/** wpe_contain_test_cover_reach - See we_contain.h. */
+int wpe_contain_test_cover_reach(WpeContainView *v)
+{
+ return contain_cover_reach(v);
+}
+
+/** wpe_contain_test_hidden_why - See we_contain.h. */
+const char *wpe_contain_test_hidden_why(const WpeContainView *v, const char *real, char *first, size_t n)
+{
+ const char *why = contain_hidden_why(v, real);
+
+ if (why && strcmp(why, CONTAIN_WHY_PLACE_SECOND) == 0)
+  contain_path_set(first, n, contain_hit.first);
+ else if (why)
+  contain_path_set(first, n, contain_hit.other);
+ return why;
+}
+
+/** wpe_contain_test_credential_listed - See we_contain.h. */
+int wpe_contain_test_credential_listed(WpeContainView *v, const char *real)
+{
+ return contain_credential_listed_note(v, real);
 }
 
 /** wpe_contain_test_gate_counts - How many times the place gate read its homes and bases, and judged a PATH link's folder. */
@@ -6377,6 +7232,45 @@ static int contain_check_hidden(WpeContainView *v, const WpeContainProfile *p)
  for (i = 0; i < v->mask_probe.n; i++)
   if (contain_credential_shown(v, p, v->mask_probe.v[i]))
    return -1;
+ return contain_check_reach(v);
+}
+
+/**
+ * contain_check_reach_covered - Every other path of a hidden place that the view would show is covered.
+ * @v: the view.  Return: 0, or -1 so the start is refused.
+ *
+ * What the user gets: in every view, the engine's own included, a second mount of a folder the sandbox
+ * empties or hides (an agent's socket folder in /tmp, the runtime folder) shows nothing of it, and a
+ * cover that could not be laid refuses the start instead of leaving it open.
+ */
+static int contain_check_reach_covered(const WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->others_n; i++)
+  if (!contain_view_hides(v, v->others[i].other) && !contain_masked(v, v->others[i].other))
+   return -1;
+ return 0;
+}
+
+/**
+ * contain_check_reach - Every other path the view shows is covered, and no place lies at, in or over one.
+ * @v: the view.  Return: 0, or -1 so the start is refused.
+ *
+ * What the user gets: the second path of a hidden place never stays open because a cover was left out
+ * or a place was added around the gates.
+ */
+static int contain_check_reach(const WpeContainView *v)
+{
+ const WpeContainList *lists[4] = { &v->roots, &v->grants, &v->rw, &v->ro };
+ size_t i, k;
+
+ if (contain_check_reach_covered(v))
+  return -1;
+ for (i = 0; i < 4; i++)
+  for (k = 0; k < lists[i]->n; k++)
+   if (contain_hidden_why(v, lists[i]->v[k]))
+    return -1;
  return 0;
 }
 
@@ -6399,6 +7293,8 @@ static const char *contain_view_check(WpeContainView *v, const WpeContainProfile
  int rc;
 
  *memory = 0;
+ if (contain_check_reach(v))
+  return CONTAIN_WHY_CHECK_REACH;
  if (contain_check_place_names(v))
   return CONTAIN_WHY_CHECK_PLACE;
  rc = contain_check_once(v);
@@ -8147,6 +9043,7 @@ int wpe_contain_hosted_note_once(const WpeContainProfile *p, char *buf, size_t n
 #define CONTAIN_HOME_NOTE_TAIL ", and the editor's own settings"
 
 static int contain_home_said;         /* the note was said in this session */
+static int contain_credential_said;   /* the note about listed credential places was said in this session */
 
 /**
  * contain_list_names_home - Does one colon separated folder list name the home?
@@ -8220,9 +9117,113 @@ int wpe_contain_home_note_once(int engine, char *buf, size_t n)
  return buf[0] != '\0';
 }
 
+#define CONTAIN_CREDENTIAL_NOTE_HEAD "[AI] shown to the command because you listed it: "
+#define CONTAIN_CREDENTIAL_NOTE_TAIL " (a place where credentials are kept)."
+
+/**
+ * contain_credential_listed_names - The credential places the user's own place lists name.
+ * @list: AIContainRead, or NULL; @out: receives them (real paths).  Return: 0, or -1 out of memory.
+ */
+static int contain_credential_listed_names(const char *list, WpeContainView *out)
+{
+ char tok[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ const char *c = list;
+ int rc;
+
+ while (c && (rc = contain_folder_next(&c, tok, sizeof tok)) != CONTAIN_WORD_END)
+  if (rc == CONTAIN_WORD_READ && tok[0] == '/' && realpath(tok, real) && contain_credential_listed_note(out, real))
+   return -1;
+ return 0;
+}
+
+/** contain_credential_listed_grants - The credential places among the folders the user granted for reading. */
+static int contain_credential_listed_grants(WpeContainView *out)
+{
+ char **dirs = NULL, real[WPE_PATH_SIZE];
+ int n, i, rc = 0;
+
+ if (!contain_grants_fn)
+  return 0;
+ n = contain_grants_fn(&dirs);
+ for (i = 0; i < n; i++) {
+  if (rc == 0 && realpath(dirs[i], real))
+   rc = contain_credential_listed_note(out, real);
+  free(dirs[i]);
+ }
+ free(dirs);
+ return rc;
+}
+
+/** contain_credential_note_text - The note's words: the places listed, in one line. */
+static void contain_credential_note_text(const WpeContainView *v, char *buf, size_t n)
+{
+ WpeFmtText t;
+ size_t i;
+
+ wpe_fmt_begin_shown(&t, buf, n);
+ wpe_fmt_add(&t, "%s", CONTAIN_CREDENTIAL_NOTE_HEAD);
+ for (i = 0; i < v->credential_listed.n; i++)
+  wpe_fmt_add(&t, "%s%s", i ? CONTAIN_PROBE_SEP : "", v->credential_listed.v[i]);
+ wpe_fmt_add(&t, "%s", CONTAIN_CREDENTIAL_NOTE_TAIL);
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED)
+  buf[0] = '\0';
+}
+
+/** wpe_contain_credential_note_once - See we_contain.h. */
+int wpe_contain_credential_note_once(int engine, char *buf, size_t n)
+{
+ WpeContainView v;
+ int said = 0;
+
+ if (contain_credential_said || engine == WPE_CONTAIN_IN_USE_COMMAND)
+  return 0;
+ memset(&v, 0, sizeof v);
+ contain_home_real(v.home, sizeof v.home);
+ if (contain_credential_listed_names(contain_names_in_force(WPE_CONTAIN_ENV_READ, contain_read_folders), &v) == 0 &&
+     contain_credential_listed_grants(&v) == 0 && v.credential_listed.n) {
+  contain_credential_note_text(&v, buf, n);
+  contain_credential_said = 1;
+  said = buf[0] != '\0';
+ }
+ wpe_contain_view_free(&v);
+ return said;
+}
+
+/** contain_credential_listed_lane - The credential places among a lane's --rw and --ro folders. */
+static int contain_credential_listed_lane(const WpeContainLane *lane, WpeContainView *out)
+{
+ const WpeContainList *lists[2] = { &lane->rw, &lane->ro };
+ char real[WPE_PATH_SIZE];
+ size_t i, k;
+
+ for (k = 0; k < 2; k++)
+  for (i = 0; i < lists[k]->n; i++)
+   if (realpath(lists[k]->v[i], real) && contain_credential_listed_note(out, real))
+    return -1;
+ return 0;
+}
+
+/** wpe_contain_lane_credential_note - See we_contain.h. */
+int wpe_contain_lane_credential_note(const WpeContainLane *lane, char *buf, size_t n)
+{
+ WpeContainView v;
+ int said = 0;
+
+ buf[0] = '\0';
+ memset(&v, 0, sizeof v);
+ contain_home_real(v.home, sizeof v.home);
+ if (contain_credential_listed_lane(lane, &v) == 0 && v.credential_listed.n) {
+  contain_credential_note_text(&v, buf, n);
+  said = buf[0] != '\0';
+ }
+ wpe_contain_view_free(&v);
+ return said;
+}
+
 /** wpe_contain_notice_reset - Let the notice be said again (the tests). */
 void wpe_contain_notice_reset(void)
 {
+ contain_credential_said = 0;
  contain_notice_said = 0;
  contain_hosted_said = 0;
  contain_home_said = 0;
@@ -8391,7 +9392,9 @@ static const char *contain_wrapper_program(const WpeContainView *v, const WpeCon
  */
 static void contain_plan_refuse_place(WpeContainPlan *plan, const WpeContainView *v)
 {
- if (strcmp(v->refused_key, CONTAIN_KEY_WORKSPACE) == 0)
+ if (v->refused_say[0])
+  WPE_FMT_SHOWN(plan->refusal, "%s", v->refused_say);
+ else if (strcmp(v->refused_key, CONTAIN_KEY_WORKSPACE) == 0)
   WPE_FMT_SHOWN(plan->refusal, CONTAIN_WORKSPACE_REFUSAL_FMT, v->refused_place, v->refused_why);
  else
   WPE_FMT_SHOWN(plan->refusal, CONTAIN_PLACE_REFUSAL_FMT, v->refused_key, v->refused_place, v->refused_why);

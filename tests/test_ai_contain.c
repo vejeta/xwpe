@@ -4347,6 +4347,264 @@ static void test_a_place_listed_inside_a_credential_place_beside_a_wider_one_is_
 	hv_restore(root);
 }
 
+static void sc_fill(const char *root);
+
+/** reach_text - The other paths a view holds, as "other>first" (and "!" for a cover by text), in order, ';' ended. */
+static void reach_text(const WpeContainView *v, char *out, size_t n)
+{
+	size_t i, used = 0;
+
+	out[0] = '\0';
+	for (i = 0; i < v->others_n && used < n; i++)
+		used += (size_t)snprintf(out + used, n - used, "%s>%s%s;", v->others[i].other, v->others[i].first,
+		                         v->others[i].by_text ? "!" : "");
+}
+
+/** reach_of - The other paths of @place, whose mount is @id, from the table text @table. */
+static void reach_of(const char *table, const char *place, int id, char *out, size_t n)
+{
+	WpeContainView v;
+
+	memset(&v, 0, sizeof v);
+	if (wpe_contain_test_reach_table(table, place, id, &v) != 0)
+		snprintf(out, n, "FAILED(%s)", v.reach_failed);
+	else
+		reach_text(&v, out, n);
+	wpe_contain_view_free(&v);
+}
+
+#define MOUNT_LONG_FIELD 2048
+
+/* @scenario SC-ai-contain-second-mount-table */
+static void test_the_other_paths_of_a_folder_are_read_from_the_mount_table(void)
+{
+	static char big[8192], lower[MOUNT_LONG_FIELD + 1], got[2048];
+	static const char *const head =
+		"10 1 8:1 / / rw,relatime shared:1 - ext4 /dev/a rw\n"
+		"20 10 8:1 /home /mnt/h1 rw - ext4 /dev/a rw\n"
+		"21 10 8:1 /home/u/.ssh /mnt/part rw - ext4 /dev/a rw\n"
+		"22 10 8:1 /home/u/.netrc /mnt/f/netrc rw - ext4 /dev/a rw\n"
+		"23 10 8:1 / /sysroot rw - ext4 /dev/a rw\n"
+		"24 10 8:1 / /run/host rw - ext4 /dev/a rw\n"
+		"25 10 8:1 /home/u/with\\040sp\\134x\\012y /mnt/e\\040f rw - ext4 /dev/a rw\n"
+		"26 10 8:1 /home /mnt/o2 rw,relatime shared:1 master:2 - ext4 /dev/a rw\n";
+	static const char *const tail =
+		"28 10 8:1 /home/u/.netrc//deleted /mnt/d rw - ext4 /dev/a rw\n"
+		"29 10 8:1 /var/x//deleted /mnt/d2 rw - ext4 /dev/a rw\n"
+		"30 10 8:2 /home /mnt/h2 rw - ext4 /dev/b rw\n"
+		"31 10 8:1 /home/other /mnt/h3 rw - ext4 /dev/a rw\n";
+
+	memset(lower, 'A', MOUNT_LONG_FIELD);
+	snprintf(big, sizeof big, "%s27 10 0:99 / /var/lib/docker/merged rw - overlay overlay rw,lowerdir=%s\n%s", head, lower, tail);
+	reach_of(big, "/home/u", 10, got, sizeof got);
+	chk_true("a bind above the home gives the home under it, a part gives its mount point, one file too",
+	         strstr(got, "/mnt/h1/u>/home/u;") && strstr(got, "/mnt/part>/home/u/.ssh;") &&
+	         strstr(got, "/mnt/f/netrc>/home/u/.netrc;"));
+	chk_true("the whole file system at /sysroot and a toolbox's rbind at /run/host give the home under them",
+	         strstr(got, "/sysroot/home/u>/home/u;") && strstr(got, "/run/host/home/u>/home/u;"));
+	chk_true("escapes are decoded in the root and in the mount point, optional fields skipped",
+	         strstr(got, "/mnt/e f>/home/u/with sp\\x\ny;") && strstr(got, "/mnt/o2/u>/home/u;"));
+	chk_true("a root removed since, at or inside the home, is covered by its text",
+	         strstr(got, "/mnt/d>/home/u!;") != NULL);
+	chk_true("a removed root outside the home, another file system with the same root text, a sibling folder: none",
+	         !strstr(got, "/mnt/d2") && !strstr(got, "/mnt/h2") && !strstr(got, "/mnt/h3") && !strstr(got, "docker"));
+	reach_of("1 0 0:30 /@home /home rw - btrfs /dev/c rw\n2 0 0:30 / /mnt/btrfs rw - btrfs /dev/c rw\n"
+	         "3 0 0:30 /@var /mnt/var rw - btrfs /dev/c rw\n", "/home/u", 1, got, sizeof got);
+	chk_true("a btrfs top level beside @home gives the home under @home",
+	         strcmp(got, "/mnt/btrfs/@home/u>/home/u;") == 0);
+	reach_of("1 0 8:1 / / rw - ext4 /dev/a rw\n2 1 8:1 / /var/home rw - ext4 /dev/a rw\n", "/home/u", 1, got, sizeof got);
+	chk_true("a second mount of the whole disk (the layout of Silverblue's /var/home) gives the home under it",
+	         strcmp(got, "/var/home/home/u>/home/u;") == 0);
+}
+
+/* @scenario SC-ai-contain-second-mount-table */
+static void test_a_mount_table_that_cannot_be_understood_refuses_the_view(void)
+{
+	static char opts[MOUNT_LONG_FIELD + 80], got[256];
+	WpeContainView v;
+	char root[PATH_MAX];
+
+	reach_of("1 0 8:1 /\n", "/home/u", 1, got, sizeof got);
+	chk_true("a line with four fields fails the table", strncmp(got, "FAILED", 6) == 0);
+	reach_of("1 0 8:1 / / rw shared:1\n", "/home/u", 1, got, sizeof got);
+	chk_true("a line with no separator fails the table", strncmp(got, "FAILED", 6) == 0);
+	memset(&v, 0, sizeof v);
+	chk("a stream that cannot be read fails the table", wpe_contain_test_reach_unreadable(&v), -1);
+	chk_true("and says why", v.reach_failed[0] != '\0');
+	wpe_contain_view_free(&v);
+	memset(opts, 'o', MOUNT_LONG_FIELD);
+	snprintf(opts + MOUNT_LONG_FIELD, sizeof opts - MOUNT_LONG_FIELD, " - ext4 /dev/a rw\n");
+	{
+		static char line[MOUNT_LONG_FIELD * 2];
+
+		snprintf(line, sizeof line, "1 0 8:1 / / %s", opts);
+		reach_of(line, "/home/u", 1, got, sizeof got);
+		chk_true("a 2 KB options field alone is no failure", strncmp(got, "FAILED", 6) != 0);
+	}
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_view(&v, root);
+	v.host_files = 0;
+	wpe_contain_test_mounts_text("1 0 8:1 /\n");
+	wpe_contain_test_hidden_make(&v);
+	wpe_contain_test_mounts_text(NULL);
+	chk_true("a view made on a table that cannot be read is refused", v.refused_why != NULL);
+	chk_true("by the sandbox view", v.refused_key && strcmp(v.refused_key, "the sandbox view") == 0);
+	chk_true("in words that say where the file systems are mounted",
+	         strstr(v.refused_say, "where this system's file systems are mounted") != NULL);
+	wpe_contain_view_free(&v);
+	hv_view(&v, root);
+	v.host_files = 0;
+	wpe_contain_test_mounts_file("/nonexistent-xwpe-row/table-of-mounts");
+	wpe_contain_test_hidden_make(&v);
+	wpe_contain_test_mounts_file(NULL);
+	chk_true("a system whose table is not there (no /proc) refuses the view, never a view with no other paths",
+	         v.refused_why != NULL && strstr(v.refused_say, "where this system's file systems are mounted") != NULL);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-second-mount-table */
+static void test_a_replaced_file_bound_again_hides_its_folder_or_refuses_the_start(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], t[PATH_MAX], deep[PATH_MAX], beside[PATH_MAX], sub[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_path(t, sizeof t, root, "T");
+	hv_path(sub, sizeof sub, root, "T/x");
+	hv_path(deep, sizeof deep, root, "T/x/netrc");
+	hv_path(beside, sizeof beside, root, "T/netrc");
+	mk_file(deep, "OLD-NETRC");
+	mk_file(beside, "OLD-NETRC");
+	memset(&v, 0, sizeof v);
+	wpe_contain_list_add(&v.ro, t);
+	wpe_contain_test_reach_add(&v, "/home/u", deep, "/home/u/.netrc", 1);
+	chk("a replaced file bound in a folder the view shows", wpe_contain_test_cover_reach(&v), 0);
+	chk_true("is hidden with the folder that holds it", list_has(&v.mask_dirs, sub) && v.refused_why == NULL);
+	wpe_contain_view_free(&v);
+	memset(&v, 0, sizeof v);
+	wpe_contain_list_add(&v.ro, t);
+	wpe_contain_test_reach_add(&v, "/home/u", beside, "/home/u/.netrc", 1);
+	wpe_contain_test_cover_reach(&v);
+	chk_true("one whose folder is a place the view shows refuses the start, never hides that place",
+	         v.mask_dirs.n == 0 && v.refused_why != NULL && strstr(v.refused_say, beside) &&
+	         strstr(v.refused_say, "Remove that mount"));
+	wpe_contain_view_free(&v);
+	memset(&v, 0, sizeof v);
+	wpe_contain_list_add(&v.ro, "/etc");
+	wpe_contain_test_reach_add(&v, "/home/u", "/etc", "/home/u/.ssh", 1);
+	wpe_contain_test_cover_reach(&v);
+	chk_true("one at the top of the file system refuses the start", v.mask_dirs.n == 0 && v.refused_why != NULL);
+	wpe_contain_view_free(&v);
+	memset(&v, 0, sizeof v);
+	wpe_contain_list_add(&v.ro, t);
+	snprintf(v.chdir, sizeof v.chdir, "%s", t);
+	wpe_contain_test_reach_add(&v, "/home/u", sub, "/home/u", 0);
+	chk("a view whose second path was left uncovered is made", wpe_contain_test_view_verified(&v, &wpe_contain_tool), 0);
+	chk_true("and refused in the words of that check, not those of a credential place",
+	         v.refused_why && strcmp(v.refused_why, "would show a second path to a place the command may not see") == 0);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-second-mount-table */
+static void test_the_mount_table_is_read_once_for_a_view(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], folder[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	sc_fill(root);
+	hv_view(&v, root);
+	v.host_files = 0;
+	hv_path(folder, sizeof folder, root, "tools/path");
+	wpe_contain_test_mount_reads_reset();
+	chk("the other paths are made", wpe_contain_test_hidden_make(&v), 0);
+	chk("the folder of thousands of links is shown", wpe_contain_test_path_folder_add(&v, folder), 0);
+	chk("the table was read once for the view, whatever the places asked", (long)wpe_contain_test_mount_reads(), 1);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-second-mount-gate */
+static void test_a_place_at_in_or_over_another_path_is_refused_with_the_first_path_named(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], other[PATH_MAX], part[PATH_MAX], inside[PATH_MAX], first[PATH_MAX], home[PATH_MAX];
+	const char *why;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_view(&v, root);
+	hv_path(home, sizeof home, root, "home");
+	hv_path(other, sizeof other, root, "data/second");
+	hv_path(part, sizeof part, root, "data/keys");
+	hv_path(inside, sizeof inside, root, "data/second/Documents");
+	wpe_contain_test_reach_add(&v, home, other, home, 0);
+	chk_true("the other path of the home is refused", (why = wpe_contain_test_name_why_not(&v, other, WPE_CONTAIN_NAME_LISTED_RO)) != NULL);
+	why = wpe_contain_test_hidden_why(&v, inside, first, sizeof first);
+	chk_true("a folder inside it is refused as another mount", why && strstr(why, "another mount") && !strstr(why, "holds"));
+	snprintf(part, sizeof part, "%s/Documents", home);
+	chk_true("and names the first path it is known by", strcmp(first, part) == 0);
+	why = wpe_contain_test_hidden_why(&v, root, first, sizeof first);
+	chk_true("a folder that holds it is refused too, naming the held path", why && strstr(why, "holds") && strcmp(first, other) == 0);
+	chk_true("a folder beside it is left alone", wpe_contain_test_hidden_why(&v, "/usr/bin", first, sizeof first) == NULL);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-credential-listed */
+static void test_a_credential_place_listed_by_the_user_is_shown_and_remembered_for_the_pane(void)
+{
+	WpeContainView v;
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	char root[PATH_MAX], ssh[PATH_MAX], bin[PATH_MAX], ws[PATH_MAX], note[512];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_path(ssh, sizeof ssh, root, "home/.ssh");
+	hv_path(bin, sizeof bin, root, "home/.local/bin");
+	hv_path(ws, sizeof ws, root, "ws");
+	memset(&spec, 0, sizeof spec);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	spec.cwd = ws;
+	setenv(WPE_CONTAIN_ENV_READ, ssh, 1);
+	chk("the assistant's view is made with a credential place listed",
+	    wpe_contain_test_view_make(&v, &wpe_contain_tool, &sys, &spec, NULL), 0);
+	chk_true("the place the user named is not refused", v.refused_why == NULL);
+	chk_true("it is shown, read-only", list_has(&v.ro, ssh));
+	chk_true("and remembered for the pane", v.credential_listed.n == 1 && strcmp(v.credential_listed.v[0], ssh) == 0);
+	wpe_contain_view_free(&v);
+	wpe_contain_notice_reset();
+	chk_true("the hosted command's session has no such note",
+	         wpe_contain_credential_note_once(WPE_CONTAIN_IN_USE_COMMAND, note, sizeof note) == 0);
+	chk_true("the pane says once that the listed place is shown",
+	         wpe_contain_credential_note_once(WPE_CONTAIN_IN_USE_NONE, note, sizeof note) == 1 &&
+	         strstr(note, "shown to the command because you listed it") && strstr(note, ssh));
+	chk_true("and not at the next start of the same session",
+	         wpe_contain_credential_note_once(WPE_CONTAIN_IN_USE_NONE, note, sizeof note) == 0);
+	wpe_contain_notice_reset();
+	setenv(WPE_CONTAIN_ENV_READ, bin, 1);
+	wpe_contain_test_view_make(&v, &wpe_contain_tool, &sys, &spec, NULL);
+	chk_true("a place that keeps no credentials is not remembered", v.credential_listed.n == 0);
+	wpe_contain_view_free(&v);
+	unsetenv(WPE_CONTAIN_ENV_READ);
+	hv_view(&v, root);
+	chk_true("the hosted engine's list keeps refusing the same place",
+	         wpe_contain_test_name_why_not(&v, ssh, WPE_CONTAIN_NAME_LISTED_RO) != NULL);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
 /* @scenario SC-ai-contain-wide-root-chat */
 static void test_a_start_refused_before_its_plan_carries_no_older_refusal_words(void)
 {
@@ -7887,6 +8145,12 @@ int main(int argc, char **argv)
 	test_a_path_folder_of_thousands_of_links_is_judged_once_for_each_folder_it_leads_into();
 	test_a_view_the_check_refuses_is_a_refusal_with_words_and_memory_is_the_only_failure();
 	test_a_place_listed_inside_a_credential_place_beside_a_wider_one_is_refused();
+	test_the_other_paths_of_a_folder_are_read_from_the_mount_table();
+	test_a_mount_table_that_cannot_be_understood_refuses_the_view();
+	test_a_replaced_file_bound_again_hides_its_folder_or_refuses_the_start();
+	test_the_mount_table_is_read_once_for_a_view();
+	test_a_place_at_in_or_over_another_path_is_refused_with_the_first_path_named();
+	test_a_credential_place_listed_by_the_user_is_shown_and_remembered_for_the_pane();
 	test_the_note_for_a_hosted_program_names_what_to_install_on_linux_only();
 	test_the_note_is_said_once_per_session_and_not_for_a_program_that_is_held_or_let_go();
 	test_off_in_the_environment_holds_a_hosted_program_and_off_in_the_file_lets_it_go();

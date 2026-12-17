@@ -572,6 +572,70 @@ def _ask_address_space_limit():
     return ADDRESS_SPACE_ANSWERS.get(word, UNKNOWN_FORMAT % "the probe said nothing")
 
 
+MOUNT_PROGRAMS = ("/usr/bin/mount", "/bin/mount")
+
+
+def mount_program():
+    """The system's own `mount`, by its path: the tool farm denies it by name, and the steps of
+    own_mounts_argv run before the row's program, as the namespace's root makes it."""
+    for path in MOUNT_PROGRAMS:
+        if os.access(path, os.X_OK):
+            return path
+    return "mount"
+
+
+def bind_step(src, dst):
+    """The step that mounts @src again at @dst."""
+    return [mount_program(), "--bind", str(src), str(dst)]
+
+
+def tmpfs_step(dst):
+    """The step that mounts an empty file system over @dst."""
+    return [mount_program(), "-t", "tmpfs", "tmpfs", str(dst)]
+
+
+def own_mounts_argv(steps, argv):
+    """The vector that runs @argv in a mount namespace of its own, after @steps.
+
+    @steps: commands (each a list of words) run as the root of a user and mount
+    namespace made with private propagation, so nothing on the host changes
+    (`mount --bind SRC DST`, `mount -t tmpfs tmpfs DST`); @argv: what runs after
+    them, in a user namespace mapped back to the caller's own numbers.  Under -Ur
+    alone getuid() is 0 and the password file's home becomes /root, so the
+    subject is re-mapped to the user (bubblewrap still starts there)."""
+    script = "".join(" ".join(shlex.quote(word) for word in step) + " || exit 90\n" for step in steps)
+    script += 'exec "$0" -U --map-user=%d --map-group=%d -- "$@"\n' % (os.getuid(), os.getgid())
+    unshare = shutil.which("unshare") or "unshare"
+    return [unshare, "-Urm", "--propagation", "private", "sh", "-c", script, unshare] + list(argv)
+
+
+def own_mounts_editor(folder, real, steps):
+    """A script named `wpe` in @folder that starts @real inside own mounts (own_mounts_argv).
+
+    The program's name chooses its mode, so the hosted rows start the editor
+    through this script, as the stub host does.  Returns the script's path."""
+    editor = os.path.join(str(folder), "wpe")
+    argv = own_mounts_argv(steps, [real])
+    with open(editor, "w") as fh:
+        fh.write("#!/bin/sh\nexec %s \"$@\"\n" % " ".join(shlex.quote(word) for word in argv))
+    os.chmod(editor, 0o755)
+    return editor
+
+
+def _ask_bind_mount():
+    """`yes` or `no`: a bind mount made in own mounts, then a command run mapped back to the user."""
+    if not shutil.which("unshare") or not os.access(mount_program(), os.X_OK):
+        return "no unshare or mount on this host"
+    folder = tempfile.mkdtemp(prefix="xwpe-fact-")
+    try:
+        os.mkdir(os.path.join(folder, "from"))
+        os.mkdir(os.path.join(folder, "to"))
+        steps = [bind_step(os.path.join(folder, "from"), os.path.join(folder, "to"))]
+        return YES if _run_status(own_mounts_argv(steps, [TRUE_PROGRAM])) == 0 else NO
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _ask_plain_userns():
     """`yes` or `no`: `unshare -Ur true`, which a runner may refuse while bubblewrap works."""
     unshare = shutil.which("unshare")
@@ -824,6 +888,7 @@ FACTS = collections.OrderedDict([
     ("open-network", Fact(_ask_open_network, "pasta and ip are installed for a network-open sandbox")),
     ("landlock-abi", Fact(_ask_landlock_abi, "the Landlock level the built helper measures")),
     ("plain-userns", Fact(_ask_plain_userns, "an unprivileged `unshare -Ur` runs")),
+    ("bind-mount", Fact(_ask_bind_mount, "a bind mount made in own mounts, then a command run as the user")),
     ("address-space-limit", Fact(_ask_address_space_limit, "this system enforces an address-space limit (RLIMIT_AS)")),
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
@@ -840,6 +905,7 @@ DECLARABLE = {
     "namespaces": "this host gives no namespaces: %s",
     "open-network": "this host gives no open network: %s",
     "plain-userns": "this host refuses a plain user namespace (unshare -Ur): %s",
+    "bind-mount": "this host cannot make a bind mount in own mounts and run a command as the user: %s",
     "address-space-limit": "this system does not enforce an address-space limit: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
 }

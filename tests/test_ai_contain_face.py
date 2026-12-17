@@ -29,7 +29,7 @@ import pytest
 
 from build_config import requires
 from contain_support import MARKER, PROBE_SRC, home_outside_emptied, probe_lines
-from host_tools import needs
+from host_tools import needs, own_mounts_argv, bind_step
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -58,11 +58,13 @@ def face(tmp_path):
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
 
-    def run(args, env=None, timeout=RUN_TIMEOUT_S):
+    def run(args, env=None, timeout=RUN_TIMEOUT_S, wrap=None):
+        """@wrap: a function that gives the vector to run for the face's own (own mounts, say)."""
         full = {"PATH": "/usr/bin:/bin", "HOME": str(home), "XDG_STATE_HOME": str(tmp_path / "state"),
                 "XDG_CONFIG_HOME": str(tmp_path / "config"), "LANG": "C"}
         full.update(env or {})
-        return subprocess.run([helper_path()] + list(args), capture_output=True, text=True,
+        argv = [helper_path()] + list(args)
+        return subprocess.run(wrap(argv) if wrap else argv, capture_output=True, text=True,
                               env=full, timeout=timeout)
     run.home = home
     return run
@@ -688,3 +690,83 @@ def test_a_helper_alone_refuses_a_folder_that_holds_a_credential_place(face, wor
     assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
     assert option in done.stderr and str(home) in done.stderr and "bubblewrap" in done.stderr, done.stderr
     assert not ran.exists(), "the command ran without the folder the lane asked for"
+
+
+# @scenario SC-ai-contain-face-credential-listed
+@needs("fact:namespaces")
+@pytest.mark.parametrize("option", ["--ro", "--rw"])
+def test_a_credential_place_the_lane_names_itself_stays_shown(face, option):
+    home, project = _fake_home(face)
+    done = face(["--workspace", str(project), option, str(home / ".ssh"), "--", "/bin/sh", "-c",
+                 "cat %s/.ssh/id" % home])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert FAKE_KEY in done.stdout, "a credential place the lane named was hidden:\n" + done.stdout + done.stderr
+    note = "[AI] shown to the command because you listed it: %s (a place where credentials are kept)." % (home / ".ssh")
+    assert done.stderr.count("shown to the command because you listed it") == 1 and note in done.stderr, \
+        "the command line did not say once, in the pane's words, that a credential place is shown:\n" + done.stderr
+    (home / "docs").mkdir(exist_ok=True)
+    plain = face(["--workspace", str(project), option, str(home / "docs"), "--", "/bin/true"])
+    assert plain.returncode == 0, plain.stdout + plain.stderr
+    assert "because you listed it" not in plain.stderr, "a plain folder was called a credential place:\n" + plain.stderr
+
+
+# ---- a second mount of the home: own mounts (design: DESIGN-host-view-home.md, section 8) ----
+
+def _second_mount_base(request):
+    """A folder outside /tmp, /var/tmp and /run holding a fake home with a key, and the folder for second paths."""
+    base = pathlib.Path(os.path.realpath(home_outside_emptied(request)))
+    home = base / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh" / "id").write_text(FAKE_KEY + "\n")
+    (home / "Documents").mkdir()
+    (home / "proj").mkdir()
+    return base, home
+
+
+def _in_own_mounts(face, home, steps, args):
+    """Run the face inside own mounts made by @steps, mapped back to the user, with @home as its home."""
+    return face(args, env={"HOME": str(home)}, wrap=lambda argv: own_mounts_argv(steps, argv))
+
+
+# @scenario SC-ai-contain-face-second-mount
+@needs("fact:namespaces", "fact:bind-mount")
+def test_a_workspace_opened_by_its_second_mount_is_refused_and_names_the_first(face, request):
+    base, home = _second_mount_base(request)
+    second = base / "second"
+    second.mkdir()
+    done = _in_own_mounts(face, home, [bind_step(home, second)],
+                          ["--workspace", str(second), "--", "/bin/sh", "-c", "cat .ssh/id"])
+    assert FAKE_KEY not in done.stdout, "the key was read through the workspace's second mount:\n" + done.stdout
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "is %s at another mount" % home in done.stderr and "Open %s" % home in done.stderr, done.stderr
+
+
+# @scenario SC-ai-contain-face-second-mount
+@needs("fact:namespaces", "fact:bind-mount")
+def test_a_second_mount_listed_to_read_is_refused_and_one_that_holds_it_too(face, request):
+    base, home = _second_mount_base(request)
+    (base / "x" / "second").mkdir(parents=True)
+    second = base / "x" / "second"
+    steps = [bind_step(home, second)]
+    cases = [(second, "is %s at another mount. List %s instead" % (home, home)),
+             (second / "Documents", "is %s at another mount. List %s instead" % (home / "Documents", home / "Documents")),
+             (base / "x", "holds another mount of your home (%s)" % second)]
+    for place, words in cases:
+        done = _in_own_mounts(face, home, steps, ["--workspace", str(home / "proj"), "--ro", str(place), "--",
+                                                      "/bin/sh", "-c", "cat %s/.ssh/id" % second])
+        assert FAKE_KEY not in done.stdout, "--ro %s showed the key:\n%s" % (place, done.stdout)
+        assert done.returncode == EXIT_REFUSED, (place, done.stdout + done.stderr)
+        assert "--ro lists %s, which %s" % (place, words) in done.stderr, (place, done.stderr)
+
+
+# @scenario SC-ai-contain-face-second-mount
+@needs("fact:namespaces", "fact:bind-mount")
+def test_a_part_of_the_home_mounted_inside_the_workspace_refuses_the_start(face, request):
+    base, home = _second_mount_base(request)
+    keys = home / "proj" / "keys"
+    keys.mkdir()
+    done = _in_own_mounts(face, home, [bind_step(home / ".ssh", keys)],
+                          ["--workspace", str(home / "proj"), "--", "/bin/sh", "-c", "cat %s/id" % keys])
+    assert FAKE_KEY not in done.stdout, "a part of the home mounted in the workspace was read:\n" + done.stdout
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "holds another mount of your home (%s)" % keys in done.stderr, done.stderr

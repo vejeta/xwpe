@@ -342,6 +342,29 @@ scan_mask_writers() {
   scan_outside '(contain_list_push|wpe_contain_list_add)[[:space:]]*[(][[:space:]]*&[A-Za-z_][A-Za-z0-9_]*(->|[.])mask_(dirs|files)[[:space:]]*,|(->|[.])mask_(dirs|files)[.](n|v|cap)[[:space:]]*([+][+]|--|[+]=|=[^=])' \
     'contain_(mask_add|cover_add)[(]|wpe_contain_view_host_runtime[(]'
 }
+# Rule 61: the mount table has one reader (contain_mounts_read) and a mount's number one (contain_mount_id_of);
+# the other paths of a hidden place are found nowhere else.
+# Rule 62: contain_hidden_why is asked by contain_name_why_place (every gate's first reason), by the view's
+# check of its places (contain_check_reach) and by the seam of the tests; and contain_name_why_place is
+# asked by the gates: the names' gate, the place gate of a listed folder, the place gate of a derived
+# one and the workspace gate.
+scan_hidden_why_callers() {
+  scan_outside 'contain_hidden_why[[:space:]]*[(]' 'contain_(hidden_why|name_why_place|check_reach)[(]|wpe_contain_test_hidden_why[(]' |
+    grep -vE ':[0-9]+:static .*;[[:space:]]*$'
+}
+check_hidden_why_doors() {
+  for pair in contain_name_why_not:contain_name_why_place contain_place_why_not:contain_name_why_place \
+              contain_place_gate:contain_name_why_place contain_roots_gate:contain_name_why_place \
+              contain_name_why_place:contain_hidden_why; do
+    door=${pair%%:*}
+    asked=${pair##*:}
+    body=$(awk -v fn="^(static )?[a-z ]*[*]?$door[(]" '$0 ~ fn && $0 !~ /;[[:space:]]*$/ { on = 1 } on { print } on && /^}/ { exit }' we_contain.c)
+    case $body in
+      *"$asked"*) ;;
+      *) echo "we_contain.c: $door does not ask $asked" ;;
+    esac
+  done
+}
 # Rule 60: the owner's checks of a view are read by their verify only, so a failed check is a refusal
 # with words and never the "-1" a view maker returns for memory.
 scan_check_readers() {
@@ -1621,6 +1644,10 @@ report 59 "the masks made outside contain_view_cover, or a list of masks written
   "$({ blank we_contain.c | scan_masks_make_callers; blank we_contain.c | scan_mask_writers; })"
 report 60 "the check of a view read outside its verify (a view maker returns memory failure only):" \
   "$(blank we_contain.c | scan_check_readers)"
+report 61 "the mount table's file spelled outside contain_mounts_read, or a file description's mount number outside contain_mount_id_of:" \
+  "$({ blank_keep $ALL_FILES | scan_outside 'mountinfo' 'contain_mounts_read[(]'; blank_keep $ALL_FILES | scan_outside 'fdinfo' 'contain_mount_id_of[(]'; })"
+report 62 "a place gate that does not ask the other paths of the hidden places (contain_name_why_place is the one that does), or contain_hidden_why asked by another function:" \
+  "$({ blank we_contain.c | scan_hidden_why_callers; check_hidden_why_doors; })"
 report 16 "the one way to start skips the lease or the watch:" "$(check_start_leases)"
 # shellcheck disable=SC2086
 report 17 "a depth bound on a walk for git entries (count the folders, say when the count stops it):" \

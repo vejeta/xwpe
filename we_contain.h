@@ -409,6 +409,11 @@ int wpe_contain_hosted_note_once(const WpeContainProfile *p, char *buf, size_t n
    @engine is WPE_CONTAIN_IN_USE_COMMAND): it is shown read-only and the credential places stay hidden,
    and the note names them.  Said once per session: 1 with the text in @buf, then 0. */
 int wpe_contain_home_note_once(int engine, char *buf, size_t n);
+/* The user listed a place where credentials are kept (~/.ssh, ~/.gnupg, ...) in AIContainRead or a
+   granted folder: it stays shown to the assistant's commands, and the pane says so in one line.
+   Said once per session: 1 with the text in @buf, then 0.  The hosted command's AIHostRead keeps
+   refusing such a place, so it has no note. */
+int wpe_contain_credential_note_once(int engine, char *buf, size_t n);
 /* Do the mount options of an overlay of these folders fit in one page?  Bubblewrap before
    0.12 passes them in one page (the editor then shows a git folder read-only past it);
    0.13 has no such limit.  1 when they fit, else 0. */
@@ -423,6 +428,17 @@ typedef struct WpeContainList {
 void wpe_contain_list_free(WpeContainList *l);
 /* Add @path (copied) unless it is already there.  0, or -1 out of memory. */
 int  wpe_contain_list_add(WpeContainList *l, const char *path);
+
+/* A second path that serves the same folder or file as a hidden place (a bind of the home made
+   elsewhere, a part of it mounted again).  @other is where it can be opened, @first the path
+   the gates and the masks know the same thing by.  @by_text: the mount's source was removed or
+   replaced since, so no first path can be compared and the mount is covered as it is. */
+typedef struct {
+ char *other;
+ char *first;
+ char *place;                    /* the hidden place it is another path of */
+ int by_text;
+} WpeContainReach;
 
 /* What a sandbox shows its command, every path as the command will see it.
    The folders listed exist on this machine (a bind of a missing source would
@@ -474,6 +490,13 @@ typedef struct WpeContainView {
  char refused_place[WPE_PATH_SIZE]; /* host command: the first listed folder the place gate refused ("" for none) ... */
  const char *refused_why;        /* ... the words that say why, and */
  const char *refused_key;        /* ... the key that listed it */
+ char refused_say[640];          /* the whole sentence of a refusal that names two paths ("" for the plan's own format) */
+ WpeContainList hidden;          /* the real paths the view keeps hidden at every path that reaches them */
+ WpeContainReach *others;        /* the other paths of those places, made once for the view */
+ size_t others_n, others_cap;
+ int hidden_made;
+ char reach_failed[160];         /* the words when the mount table could not be read or understood ("" for none) */
+ WpeContainList credential_listed; /* credential places the user named themself in a place list: shown, and said in the pane */
  WpeContainList links;           /* names recreated as links after the masks ... */
  WpeContainList link_targets;    /* ... to these places, in the same order */
  unsigned uid, gid;              /* the user's own numbers inside (0: not asked for) */
@@ -577,6 +600,30 @@ int wpe_contain_test_names_lay(WpeContainView *v);
 const char *wpe_contain_test_name_why_not(WpeContainView *v, const char *real, WpeContainNameHow how);
 int wpe_contain_test_root_why_wide(const char *home, const char *path);
 int wpe_contain_test_masks_make(WpeContainView *v, const WpeContainProfile *p);
+/* The other paths of a hidden place, from the text of a mount table, without asking the system
+   whether each is served by its mount (arithmetic only).  @table: its text; @place: the hidden
+   place; @id: the ID of the mount that serves it.  Return: 0, or -1 when the table cannot be
+   understood (the words are in v->reach_failed). */
+int wpe_contain_test_reach_table(const char *table, const char *place, int id, WpeContainView *v);
+/* Read the table of this system (the one reader), through a stream that fails to be read. */
+int wpe_contain_test_reach_unreadable(WpeContainView *v);
+/* Lay one other path of a hidden place by hand. */
+int wpe_contain_test_reach_add(WpeContainView *v, const char *place, const char *other, const char *first, int by_text);
+/* Make the hidden places and their other paths of a view, as the view makers do.  0, or -1 out of memory. */
+int wpe_contain_test_hidden_make(WpeContainView *v);
+/* contain_cover_reach for the tests. */
+int wpe_contain_test_cover_reach(WpeContainView *v);
+/* contain_hidden_why for the tests: NULL, or the words (the first path or the held one in @first). */
+const char *wpe_contain_test_hidden_why(const WpeContainView *v, const char *real, char *first, size_t n);
+/* Make the views read this text as the system's mount table (NULL: the system's own again). */
+void wpe_contain_test_mounts_text(const char *text);
+/* Make the views read the file @path as the system's mount table (NULL: the system's own again). */
+void wpe_contain_test_mounts_file(const char *path);
+/* How many times a view read the mount table since the last reset. */
+unsigned wpe_contain_test_mount_reads(void);
+void wpe_contain_test_mount_reads_reset(void);
+/* Say once which credential places the user named themself, as the pane does.  See wpe_contain_credential_note_once. */
+int wpe_contain_test_credential_listed(WpeContainView *v, const char *real);
 int wpe_contain_test_lay_link(WpeContainView *v, const char *spot, const char *target);
 int wpe_contain_test_check_names(WpeContainView *v);
 int wpe_contain_test_view_verify(WpeContainView *v);
@@ -866,5 +913,8 @@ int  wpe_contain_lane_check(WpeContainLane *lane, char *why, size_t n);
 int  wpe_contain_lane_start(const WpeContainLane *lane, WpeChildSpec *spec, WpeChild *c,
                             WpeChildEndedFn ended, void *data);
 void wpe_contain_lane_report(const WpeContainLane *lane, char *buf, size_t n);
+/* The lane's --rw or --ro names a place where credentials are kept (~/.ssh, ~/.gnupg, ...): it stays
+   shown, and the line in @buf says so in the words the pane uses.  1 with the line, else 0. */
+int  wpe_contain_lane_credential_note(const WpeContainLane *lane, char *buf, size_t n);
 
 #endif /* WE_CONTAIN_H */

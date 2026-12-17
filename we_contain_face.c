@@ -702,6 +702,21 @@ static void face_report(const WpeContainLane *lane)
 }
 
 /**
+ * face_credential_note - Say on the standard error that a credential place the lane named is shown.
+ * @lane: what was asked for (checked).
+ *
+ * What the user gets: `--ro ~/.ssh` shows the keys because it was asked for, and the command line says
+ * so in the same words as the editor's pane, so nobody reads a credential place by surprise.
+ */
+static void face_credential_note(const WpeContainLane *lane)
+{
+ char line[FACE_SAY_MAX];
+
+ if (wpe_contain_lane_credential_note(lane, line, sizeof line))
+  face_say(line);
+}
+
+/**
  * face_canonical_workspace - Make the workspace its real path.
  * @lane: its workspace is read and replaced.  Return: 0, or -1 when there is no such place.
  */
@@ -770,6 +785,7 @@ int wpe_face_main(int argc, char **argv)
   rc = face_check(&lane);
   if (rc == 0) {
    face_report(&lane);
+   face_credential_note(&lane);
    rc = face_run(&lane, argv + first);
   }
  }

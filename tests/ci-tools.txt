@@ -96,6 +96,7 @@ man|-|image|man-db on the runner image
 fact:namespaces|bubblewrap|apt|a host fact (tests/host_tools.py): the editor's bubblewrap starts here. The job installs bubblewrap and expects the fact, so a sandbox row that skips is a failure of the image
 fact:open-network|passt|apt|a host fact: pasta and ip are installed for a network-open sandbox. The job installs passt (pasta) and expects the fact
 fact:stub-host|-|condition|a host fact: a stub host (a loopback resolver in namespaces of its own) can be made; it needs unshare, ip, mount and python3, which the image has
+fact:bind-mount|-|condition|a host fact: a bind mount made in own mounts (unshare -Urm), then a command run mapped back to the user; it needs unshare and mount, which the image has, and a kernel that gives an unprivileged user namespace mount rights
 /proc|-|condition|
 linux|-|condition|
 darwin|-|condition|a macOS host; the macos and macos-gui layers of tests/harness/run.sh skip without it
