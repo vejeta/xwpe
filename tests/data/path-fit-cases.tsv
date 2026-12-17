@@ -1,0 +1,73 @@
+# The shared case table of the fit owner (we_fit.c).  Read by tests/test_fit.c
+# and by tests/test_fit_oracle.py: the C owner and the Python oracle in
+# tests/wpe_driver.py must give the same text and the same cut for each line.
+#
+# Seven columns separated by a tab:
+#   function  cells  keep_tail  home  input  expected  cut
+# function: path, start, end, line or around.  home: "-" for none.
+# Escapes in input, home and expected: \\ is a backslash, \t a tab, \n a
+# newline, \xNN a byte.  A line's input is its parts joined with "|", each
+# part K=, P=, S= or E= (keep, path, start, end) and its text; an around's
+# input is the sentence, "|", the path.  The expected text of a fit shows an
+# escape the owner writes (^I, \xe9, or \u and four hex digits) with its
+# backslash doubled.
+#
+path	20	0	-	/usr/share/doc/a.txt	/usr/share/doc/a.txt	0
+path	50	0	-	/var/tmp/pytest-of-u/pytest-0/test_plan_path_past_the_limit_0/o.plan	/var/.../test_plan_path_past_the_limit_0/o.plan	1
+path	15	0	-	/hhh/xx/a/b/leaf	.../xx/a/b/leaf	1
+path	30	0	/home/u	/home/u/projects/xwpe/src/we_fit.c	~/projects/xwpe/src/we_fit.c	0
+path	30	0	/home/u	/home/user2/projects/xwpe/src/we_fit.c	.../projects/xwpe/src/we_fit.c	1
+path	12	0	/home/u	/home/user2/x.c	.../x.c	1
+path	6	0	/home/u/	/home/u/a.c	~/a.c	0
+path	3	0	/home/u	/home/u	~	0
+path	30	0	/	/usr/share/doc/some-long-package-name/readme.txt	/usr/share/doc/.../readme.txt	1
+path	12	0	-	/a/b/abcdefghij	abcdefghij	1
+path	20	0	-	/a/abcdefghijklmnopqrstuvwxyz0123456789.txt	abcdefghijkl...9.txt	1
+path	7	0	-	abcdefghij	abcd...	1
+path	3	0	-	abcdefghij	abc	1
+path	1	0	-	abcdefghij	a	1
+path	0	0	-	abcdefghij		1
+path	8	0	-	/aaaa/bbbb/cccc/	cccc/	1
+path	9	0	-	/aaaa/bbbb/cccc/	.../cccc/	1
+path	20	0	-	/home/dev/projects/xwpe/docs/	/home/.../xwpe/docs/	1
+path	8	0	-	/very/long/folder/name.txt	name.txt	1
+path	17	0	-	/x/a\xc3\xb1o\xc3\xb1\xc3\xa1/n\xc3\xbamero.c	/x/a\xc3\xb1o\xc3\xb1\xc3\xa1/n\xc3\xbamero.c	0
+path	8	0	-	\xe5\x90\x8d\xe5\x89\x8d\xe5\x90\x8d\xe5\x89\x8d\xe5\x90\x8d\xe5\x89\x8d	\xe5\x90\x8d\xe5\x89\x8d...	1
+path	11	0	-	/\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e/\xe5\x90\x8d\xe5\x89\x8d.c	.../\xe5\x90\x8d\xe5\x89\x8d.c	1
+path	40	0	-	/x/a\tb\x0ac\x1b\x7fd.c	/x/a^Ib^Jc^[^?d.c	0
+path	40	0	-	/x/caf\xe9	/x/caf\\xe9	0
+path	40	0	-	/x/\xc2\x9b	/x/\\xc2\\x9b	0
+path	40	0	-	/x/\xe2\x80\xaeab	/x/\\u202eab	0
+path	40	0	-	/x/\xe2\x81\xa6ab	/x/\\u2066ab	0
+path	40	0	-	/x/\xef\xbb\xbfab	/x/\\ufeffab	0
+path	40	0	-	/x/cafe\xcc\x81	/x/cafe\xcc\x81	0
+path	5	0	-	/	/	0
+path	5	0	-			0
+path	16	3	-	/x/long/a/src/main.c	.../a/src/main.c	1
+path	16	3	-	/x/long/b/src/main.c	.../b/src/main.c	1
+path	14	3	-	/x/long/a/src/main.c	a/.../main.c	1
+path	14	3	-	/x/long/b/src/main.c	b/.../main.c	1
+path	14	0	-	/x/long/a/src/main.c	.../src/main.c	1
+path	11	3	-	/x/long/a/src/main.c	.../main.c	1
+start	10	0	-	the quick brown fox	the qui...	1
+start	3	0	-	the quick brown fox	the	1
+start	20	0	-	short text	short text	0
+end	10	0	-	the quick brown fox	...own fox	1
+end	3	0	-	the quick brown fox	fox	1
+line	60	0	-	K=cannot enter |P=/var/tmp/pytest-of-u/pytest-0/QQQQQQQQQQQQ/classes|K=: |K=Permission denied	cannot enter .../QQQQQQQQQQQQ/classes: Permission denied	1
+line	40	0	-	K=cannot enter |P=/var/tmp/pytest-of-u/pytest-0/QQQQQQQQQQQQ/classes|K=: |K=Permission denied	cannot enter classes: Permission denied	1
+line	35	0	-	K=cannot enter |P=/var/tmp/pytest-of-u/pytest-0/QQQQQQQQQQQQ/classes|K=: |K=Permission denied	cannot enter ...: Permission denied	1
+line	34	0	-	K=cannot enter |P=/var/tmp/pytest-of-u/pytest-0/QQQQQQQQQQQQ/classes|K=: |K=Permission denied	cannot enter : Permission denied	1
+line	30	0	-	K=cannot enter |P=/var/tmp/pytest-of-u/pytest-0/QQQQQQQQQQQQ/classes|K=: |K=Permission denied	cannot enter /var/tmp/pytes...	1
+line	15	0	-	S=aaaaaaaaaa|S=bbbbbbbbbb	aaaaaaaaaabb...	1
+line	30	0	-	K=ab|S=cd	abcd	0
+around	40	0	-	Saved /srv/build/area/one/two/three/four/five/six/seven/eight/nine/ten/the_file.c (9 lines)|/srv/build/area/one/two/three/four/five/six/seven/eight/nine/ten/the_file.c	Saved .../nine/ten/the_file.c (9 lines)	1
+around	20	0	-	Saved nothing at all here|/not/in/it	Saved nothing at ...	1
+path	20	4	-	/x/long/a/middlefolder/src/main.c	.../a/.../main.c	1
+path	11	2	-	/x/long/src/a/main.c	.../main.c	1
+path	60	0	-	/x/\xc0\x80\xed\xa0\x80\xf5\x80\x80\x80\xe6\x97	/x/\\xc0\\x80\\xed\\xa0\\x80\\xf5\\x80\\x80\\x80\\xe6\\x97	0
+path	30	0		/usr/share/doc/some-long-package-name/readme.txt	/usr/share/doc/.../readme.txt	1
+path	30	0	home/u	home/u/projects/xwpe/src/we_fit.c	.../projects/xwpe/src/we_fit.c	1
+start	0	0	-			0
+line	20	0	-	K=log: |E=abcdefghijklmnopqrstuvwxyz	log: ...opqrstuvwxyz	1
+line	60	0	-	K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab	abababababababababababababababababababab	0

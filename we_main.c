@@ -16,6 +16,7 @@
 #include "edit.h"
 #include "we_ai.h"      /* AI assistant config init (guarded by WPE_AI) */
 #include "we_features.h"
+#include "we_fit.h"
 #include "we_lineend.h"
 #include "we_read.h"
 #include "we_testdump.h"
@@ -430,6 +431,23 @@ static int e_test_seams_start(const char *program)
  return status;
 }
 
+/**
+ * e_fit_home_start - Tell the fit owner the user's home folder, once at start,
+ * so a path below it that does not fit a title or a row is shown with ~
+ * before any of it is cut.  Without a known home no path gets a ~.
+ */
+static void e_fit_home_start(void)
+{
+ char home[WPE_PATH_SIZE];
+
+ if (wpe_user_home(home, sizeof home) != 0)
+ {
+  wpe_fit_set_home(NULL);
+  return;
+ }
+ wpe_fit_set_home(home);
+}
+
 int main(int argc, char **argv)
 {
  FARBE *fb;
@@ -476,6 +494,7 @@ int main(int argc, char **argv)
  if (e_test_seams_start(argv[0]) != 0)
   return WPE_TEST_SEAMS_EXIT;
  new_profile = e_profile_is_new();   /* before anything makes the configuration folder */
+ e_fit_home_start();
 
  if ((cn = (ECNT *)MALLOC(sizeof(ECNT))) == NULL) {
   printf(" Fatal Error: %s\n", e_msg[ERR_LOWMEM]);

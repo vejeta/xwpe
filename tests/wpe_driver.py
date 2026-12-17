@@ -24,6 +24,8 @@ Incoherence flagging:
 """
 import base64
 import collections
+import ctypes
+import locale
 import os
 import pty
 import re
@@ -1902,6 +1904,445 @@ class WpeSession(procinfo.ChildAsker):
         while (procinfo.processes_running(jvm, self.workdir)
                and time.time() < deadline):
             time.sleep(SERVER_PROGRAM_POLL_S)
+
+
+# --- The fit oracle ----------------------------------------------------
+#
+# What a text that does not fit its cells becomes, in Python, for the rows
+# that read the screen.  It is the same rule as the C owner (we_fit.c); the
+# case table tests/data/path-fit-cases.tsv is read by both, so a change to
+# one copy alone turns tests/test_fit.c or tests/test_fit_oracle.py red.
+# `WindowTitle.elided` stays a diagnostic: a name may hold "..." itself, so a
+# row asserts equality with this oracle, never "holds the mark".
+
+FIT_MARK = b"..."
+FIT_MARK_CELLS = 3
+FIT_MARK_SLASH = 4            # ".../"
+FIT_GLUE = 5                  # "/.../"
+FIT_MIDDLE_MIN = 8
+FIT_MIDDLE_PARTS = 3
+FIT_NO_MARK_MAX = 3
+FIT_GIVER_FLOOR = 4
+FIT_C1_FIRST, FIT_C1_LAST = 0x80, 0x9F
+FIT_DEL = 0x7F
+FIT_BLANK = 0x20
+FIT_ASCII_END = 0x80
+FIT_CTRL_FLIP = 0x40
+FIT_LAST_CODEPOINT = 0x10FFFF
+FIT_SURROGATES = (0xD800, 0xDFFF)
+FIT_MIN_FOR_BYTES = {2: 0x80, 3: 0x800, 4: 0x10000}
+FIT_UTF8_LOCALES = ("C.UTF-8", "en_US.UTF-8")
+FIT_WIDE_PROBE = 0x65E5       # a CJK character: two cells in a UTF-8 locale
+
+FIT_KEEP, FIT_PATH, FIT_START, FIT_END = "K", "P", "S", "E"
+
+FitResult = collections.namedtuple("FitResult", "text cells cut")
+"""A fitted text (str), the cells it takes and whether something was left out."""
+
+_fit_home = b""
+_fit_wcwidth = None
+
+
+def _fit_libc_wcwidth():
+    """The C library's wcwidth under a UTF-8 character type.
+
+    The editor's glyph reader (e_utf8_glyph_at) asks this function, so the
+    oracle asks it too: a width table of Python's own disagrees with it on
+    thousands of characters (regional indicators, new emoji), and the oracle
+    would then fit a title other than the one the editor draws."""
+    global _fit_wcwidth
+    if _fit_wcwidth is not None:
+        return _fit_wcwidth
+    width = ctypes.CDLL(None).wcwidth
+    width.argtypes = [ctypes.c_int32]
+    width.restype = ctypes.c_int
+    for name in FIT_UTF8_LOCALES:
+        if width(FIT_WIDE_PROBE) == 2:
+            break
+        try:
+            locale.setlocale(locale.LC_CTYPE, name)
+        except locale.Error:
+            continue
+    if width(FIT_WIDE_PROBE) != 2:
+        raise RuntimeError("no UTF-8 locale: the fit oracle cannot count a "
+                           "wide character as the editor does")
+    _fit_wcwidth = width
+    return width
+
+
+def fit_set_home(home):
+    """The home folder the oracle writes as ~ (None, empty, "/" or a relative
+    path: no home), as ``wpe_fit_set_home``."""
+    global _fit_home
+    _fit_home = b""
+    if home is None:
+        return
+    home = _fit_bytes(home)
+    if not home.startswith(b"/"):
+        return
+    home = home.rstrip(b"/")
+    _fit_home = home
+
+
+def _fit_bytes(text):
+    if isinstance(text, bytes):
+        return text
+    return text.encode("utf-8", "surrogateescape")
+
+
+def _fit_is_format_char(cp):
+    return (0x200B <= cp <= 0x200F or 0x2028 <= cp <= 0x202E
+            or 0x2060 <= cp <= 0x2069 or cp in (0x061C, 0xFEFF))
+
+
+def _fit_scalar_is_valid(cp, n):
+    if cp < FIT_MIN_FOR_BYTES[n]:
+        return False
+    if FIT_SURROGATES[0] <= cp <= FIT_SURROGATES[1]:
+        return False
+    return cp <= FIT_LAST_CODEPOINT
+
+
+def _fit_charlen(c):
+    if c < 0x80:
+        return 1
+    if c & 0xE0 == 0xC0:
+        return 2
+    if c & 0xF0 == 0xE0:
+        return 3
+    if c & 0xF8 == 0xF0:
+        return 4
+    return 1
+
+
+def _fit_codepoint(raw):
+    """The code point of a 2 to 4 byte sequence, by its bits."""
+    lead_bits = {2: 0x1F, 3: 0x0F, 4: 0x07}[len(raw)]
+    cp = raw[0] & lead_bits
+    for byte in raw[1:]:
+        cp = (cp << 6) | (byte & 0x3F)
+    return cp
+
+
+def _fit_hex(raw):
+    return b"".join(b"\\x%02x" % c for c in raw)
+
+
+def _fit_unit(data, i, end):
+    """(bytes used, cells, shown text) of the unit at data[i]."""
+    c = data[i]
+    if c < FIT_BLANK or c == FIT_DEL:
+        flip = b"?" if c == FIT_DEL else bytes([c + FIT_CTRL_FLIP])
+        return 1, 2, b"^" + flip
+    if c < FIT_ASCII_END:
+        return 1, 1, bytes([c])
+    n = _fit_charlen(c)
+    if n > end - i or any(data[i + k] & 0xC0 != 0x80 for k in range(1, n)):
+        n = 1
+    if n < 2:
+        return 1, 4, _fit_hex(data[i:i + 1])
+    raw = data[i:i + n]
+    cp = _fit_codepoint(raw)
+    if not _fit_scalar_is_valid(cp, n):
+        return 1, 4, _fit_hex(data[i:i + 1])
+    if FIT_C1_FIRST <= cp <= FIT_C1_LAST:
+        shown = _fit_hex(raw)
+        return n, len(shown), shown
+    if _fit_is_format_char(cp):
+        return n, 6, b"\\u%04x" % cp
+    width = _fit_libc_wcwidth()(cp)
+    return n, width if width > 1 else 1, raw
+
+
+def _fit_cells(data, start=0, end=None):
+    end = len(data) if end is None else end
+    cells, i = 0, start
+    while i < end:
+        used, width, _shown = _fit_unit(data, i, end)
+        cells += width
+        i += used
+    return cells
+
+
+def _fit_prefix_end(data, start, end, room):
+    cells, i = 0, start
+    while i < end:
+        used, width, _shown = _fit_unit(data, i, end)
+        if cells + width > room:
+            break
+        cells += width
+        i += used
+    return i
+
+
+def _fit_suffix_start(data, start, end, room):
+    left, i = _fit_cells(data, start, end), start
+    while i < end and left > room:
+        used, width, _shown = _fit_unit(data, i, end)
+        left -= width
+        i += used
+    return i
+
+
+class _FitOut:
+    def __init__(self):
+        self.parts = []
+        self.cells = 0
+
+    def span(self, data, start, end):
+        i = start
+        while i < end:
+            used, width, shown = _fit_unit(data, i, end)
+            self.parts.append(shown)
+            self.cells += width
+            i += used
+
+    def raw(self, text, cells):
+        self.parts.append(text)
+        self.cells += cells
+
+    def mark(self):
+        self.raw(FIT_MARK, FIT_MARK_CELLS)
+
+    def slash(self):
+        self.raw(b"/", 1)
+
+    def result(self, cut):
+        return FitResult(b"".join(self.parts).decode("utf-8"), self.cells,
+                         1 if cut else 0)
+
+
+def _fit_start_into(out, data, room):
+    if _fit_cells(data) <= room:
+        out.span(data, 0, len(data))
+        return 0
+    if room <= FIT_NO_MARK_MAX:
+        out.span(data, 0, _fit_prefix_end(data, 0, len(data), room))
+        return 1
+    out.span(data, 0, _fit_prefix_end(data, 0, len(data), room - FIT_MARK_CELLS))
+    out.mark()
+    return 1
+
+
+def _fit_end_into(out, data, room):
+    if _fit_cells(data) <= room:
+        out.span(data, 0, len(data))
+        return 0
+    if room <= FIT_NO_MARK_MAX:
+        out.span(data, _fit_suffix_start(data, 0, len(data), room), len(data))
+        return 1
+    start = _fit_suffix_start(data, 0, len(data), room - FIT_MARK_CELLS)
+    out.mark()
+    out.span(data, start, len(data))
+    return 1
+
+
+def _fit_leaf_start(data):
+    p = len(data) - 1 if data.endswith(b"/") else len(data)
+    while p > 0 and data[p - 1:p] != b"/":
+        p -= 1
+    return p
+
+
+def _fit_prev_boundary(data, p):
+    r = p - 1
+    while r > 0 and data[r - 1:r] != b"/":
+        r -= 1
+    return r
+
+
+def _fit_seg_start(data, k):
+    cur, count = _fit_leaf_start(data), 1
+    while count < k and cur > 0:
+        cur = _fit_prev_boundary(data, cur)
+        count += 1
+    return cur
+
+
+def _fit_tail_start(data, leaf, room):
+    s = leaf
+    while s > 0:
+        p = _fit_prev_boundary(data, s)
+        if p == 0 or FIT_MARK_SLASH + _fit_cells(data, p) > room:
+            break
+        s = p
+    return s
+
+
+def _fit_head_end(data, tail, room):
+    best, q = 0, 1
+    while q + 1 < tail:
+        if data[q:q + 1] == b"/":
+            if _fit_cells(data, 0, q) + 1 > room:
+                break
+            best = q
+        q += 1
+    return best
+
+
+def _fit_try_apart(out, data, leaf, room, keep_tail):
+    sk = _fit_seg_start(data, keep_tail)
+    if sk >= leaf or FIT_MARK_SLASH + _fit_cells(data, sk) <= room:
+        return False
+    e = sk
+    while e < leaf and data[e:e + 1] != b"/":
+        e += 1
+    if e + 1 >= leaf:
+        return False
+    body = _fit_cells(data, sk, e) + FIT_GLUE + _fit_cells(data, leaf)
+    if sk > 0 and body + FIT_MARK_SLASH <= room:
+        out.mark()
+        out.slash()
+    elif body > room:
+        return False
+    out.span(data, sk, e)
+    out.slash()
+    out.mark()
+    out.slash()
+    out.span(data, leaf, len(data))
+    return True
+
+
+def _fit_leaf_cut(out, data, leaf, room):
+    end = len(data)
+    if room >= FIT_MIDDLE_MIN:
+        tail_cells = (room - FIT_MARK_CELLS) // FIT_MIDDLE_PARTS
+        stop = _fit_prefix_end(data, leaf, end, room - FIT_MARK_CELLS - tail_cells)
+        out.span(data, leaf, stop)
+        out.mark()
+        out.span(data, _fit_suffix_start(data, leaf, end, tail_cells), end)
+    elif room > FIT_NO_MARK_MAX:
+        out.span(data, leaf, _fit_prefix_end(data, leaf, end, room - FIT_MARK_CELLS))
+        out.mark()
+    else:
+        out.span(data, leaf, _fit_prefix_end(data, leaf, end, room))
+
+
+def _fit_path_cut(out, data, room, keep_tail):
+    leaf = _fit_leaf_start(data)
+    leaf_cells = _fit_cells(data, leaf)
+    if leaf_cells + FIT_MARK_SLASH > room:
+        if leaf_cells <= room:
+            out.span(data, leaf, len(data))
+        else:
+            _fit_leaf_cut(out, data, leaf, room)
+        return
+    if keep_tail > 1 and _fit_try_apart(out, data, leaf, room, keep_tail):
+        return
+    tail = _fit_tail_start(data, leaf, room)
+    head = _fit_head_end(data, tail, room - FIT_MARK_SLASH - _fit_cells(data, tail))
+    if head > 0:
+        out.span(data, 0, head)
+        out.slash()
+    out.mark()
+    out.slash()
+    out.span(data, tail, len(data))
+
+
+def _fit_home_form(data):
+    home = _fit_home
+    if not home or not data.startswith(home):
+        return None
+    if len(data) > len(home) and data[len(home):len(home) + 1] != b"/":
+        return None
+    return b"~" + data[len(home):]
+
+
+def _fit_path_into(out, data, room, keep_tail):
+    if _fit_cells(data) <= room:
+        out.span(data, 0, len(data))
+        return 0
+    form = _fit_home_form(data)
+    if form is None:
+        _fit_path_cut(out, data, room, keep_tail)
+        return 1
+    if _fit_cells(form) <= room:
+        out.span(form, 0, len(form))
+        return 0
+    _fit_path_cut(out, form, room, keep_tail)
+    return 1
+
+
+def _fit_refuse(data):
+    return FitResult("", 0, 0 if not data else 1)
+
+
+def fit_path(path, cells, keep_tail=0):
+    """A path in ``cells`` cells: the file name, the nearest folders, the
+    start; ``~`` for the home folder first.  Returns a FitResult."""
+    data = _fit_bytes(path)
+    if cells <= 0:
+        return _fit_refuse(data)
+    out = _FitOut()
+    return out.result(_fit_path_into(out, data, cells, keep_tail))
+
+
+def fit_start(text, cells):
+    """Words or a name: whole, else the start and the mark."""
+    data = _fit_bytes(text)
+    if cells <= 0:
+        return _fit_refuse(data)
+    out = _FitOut()
+    return out.result(_fit_start_into(out, data, cells))
+
+
+def fit_end(text, cells):
+    """A text whose end matters: whole, else the mark and the end."""
+    data = _fit_bytes(text)
+    if cells <= 0:
+        return _fit_refuse(data)
+    out = _FitOut()
+    return out.result(_fit_end_into(out, data, cells))
+
+
+def _fit_giver(out, how, data, room, keep_tail):
+    if _fit_cells(data) <= room:
+        out.span(data, 0, len(data))
+        return 0
+    if room < FIT_GIVER_FLOOR:
+        if room >= FIT_MARK_CELLS:
+            out.mark()
+        return 1
+    if how == FIT_PATH:
+        return _fit_path_into(out, data, room, keep_tail)
+    if how == FIT_END:
+        return _fit_end_into(out, data, room)
+    return _fit_start_into(out, data, room)
+
+
+def fit_line(cells, parts):
+    """A line of ``parts`` (how, text, keep_tail) joined with nothing between
+    them: the K parts survive, the one that gives way gets what they leave."""
+    segs = [(how, _fit_bytes(text), keep) for how, text, keep in parts]
+    if cells <= 0:
+        return _fit_refuse(b"".join(data for _how, data, _keep in segs))
+    keep_cells = sum(_fit_cells(data) for how, data, _keep in segs
+                     if how == FIT_KEEP)
+    out = _FitOut()
+    room = cells - keep_cells
+    if room < 0:
+        _fit_start_into(out, b"".join(data for _how, data, _keep in segs), cells)
+        return out.result(1)
+    cut = 0
+    for how, data, keep in segs:
+        if how == FIT_KEEP:
+            out.span(data, 0, len(data))
+            continue
+        before = out.cells
+        cut |= _fit_giver(out, how, data, room, keep)
+        room -= out.cells - before
+    return out.result(cut)
+
+
+def fit_around(cells, sentence, path):
+    """A finished sentence that holds ``path``: the path gives way, the words
+    around it stay.  A sentence without it is cut by the start rule."""
+    data, needle = _fit_bytes(sentence), _fit_bytes(path)
+    at = data.find(needle) if needle else -1
+    if at < 0:
+        return fit_start(sentence, cells)
+    return fit_line(cells, [(FIT_KEEP, data[:at], 0), (FIT_PATH, needle, 0),
+                            (FIT_KEEP, data[at + len(needle):], 0)])
 
 
 # The row clock (gui_owner.ROW_CLOCK) never cuts a row while its editor is

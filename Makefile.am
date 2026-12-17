@@ -118,6 +118,7 @@ we_SOURCES = \
   we_listsel.c \
   we_helpbuf.c \
   we_fmt.c \
+  we_fit.c \
   we_errpat.c \
   we_optval.c \
   we_optkeys.c \
@@ -341,6 +342,7 @@ noinst_HEADERS = \
   we_listsel.h \
   we_helpbuf.h \
   we_fmt.h \
+  we_fit.h \
   we_netroutes.h \
   we_numtext.h \
   we_errpat.h \
@@ -1849,6 +1851,17 @@ TESTS += test_grid tests/check-grid-size.sh
 test_grid_SOURCES = tests/test_grid.c we_grid.c
 test_grid_CFLAGS = $(TEST_CFLAGS)
 
+# One owner of a text that is wider than its cells (we_fit.c): a path keeps
+# its file name, then the folders next to it, then its start; a sentence
+# keeps the words that must survive; nothing is cut inside a character and a
+# file name never reaches the terminal as a control.  test_fit links the
+# owner alone, sets a UTF-8 locale first, and reads the case table
+# tests/data/path-fit-cases.tsv that tests/test_fit_oracle.py reads too.
+check_PROGRAMS += test_fit
+TESTS += test_fit
+test_fit_SOURCES = tests/test_fit.c tests/linebuf.h we_fit.c we_fit.h we_fmt.c we_utf8.h
+test_fit_CFLAGS = $(TEST_CFLAGS)
+
 # One layout path for every box: the layout owner (we_layout.c).
 # tests/check-box-layout.sh fails when a box's place is computed outside
 # the owner, a display lays the windows out on its own, or a background is
@@ -2398,6 +2411,9 @@ EXTRA_DIST = \
   tests/stub_write_window.c \
   tests/test_helpbuf.c \
   tests/test_fmt.c \
+  tests/test_fit.c \
+  tests/test_fit_oracle.py \
+  tests/data/path-fit-cases.tsv \
   tests/test_fmt_sites.py \
   tests/test_ai_formatted_requests.py \
   tests/test_numtext.c \
