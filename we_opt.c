@@ -4255,7 +4255,7 @@ W_O_TXTSTR **e_add_txtstr(int x, int y, char *txt, W_OPTSTR *o)
 }
 
 W_O_WRSTR **e_add_wrstr(int xt, int yt, int xw, int yw, int nw, int wmx,
-   int nc, int sw, char *header, char *txt, struct dirfile **df, W_OPTSTR *o)
+   int nc, int sw, const char *header, char *txt, struct dirfile **df, W_OPTSTR *o)
 {
  if (o->wn == 0)
   o->wstr = MALLOC(1);

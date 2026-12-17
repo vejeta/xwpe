@@ -5455,15 +5455,69 @@ static int e_ai_compose(char *out, size_t outsz, const char *title,
  return 1;
 }
 
-/* The prompt popup's field label.  The box spans screen columns 6..73 and the
- * label starts AI_PROMPT_LABEL_X cells in, so the dialog engine paints it (and
- * the field under it) only while it ends before the right border: the text
- * below is 63 columns, the most that fits.  A longer label would leave the
- * user a bare field with no key hint.  The P of "Prompt" is underlined: Alt-P
- * moves the focus back to the field. */
+/* The prompt popup's field labels, longest first.  The box is AI_PROMPT_BOX_W
+ * columns wide where the screen has them, and as wide as the screen where it
+ * has fewer; the label starts AI_PROMPT_LABEL_X cells in, and the dialog
+ * engine paints it (and the field under it) only while it ends before the
+ * right border, so the longest label that fits is the one used: the first is
+ * 63 columns, the most a full-width box holds.  A label that does not fit
+ * would leave the user no field at all.  The P of "Prompt" is underlined in
+ * each: Alt-P moves the focus back to the field. */
 #define AI_PROMPT_LABEL "Prompt (Enter/Alt-S Send, Alt-M Multi-line, Alt-C/Esc Cancel):"
+#define AI_PROMPT_LABEL_SHORT "Prompt (Enter Send, Esc Cancel):"
+#define AI_PROMPT_LABEL_BARE "Prompt:"
 #define AI_PROMPT_LABEL_X 3
 #define AI_PROMPT_LABEL_UNDERLINE 0
+/* The prompt box: its width and first column where the screen has the room, its
+ * rows, and the columns of the box the field leaves to the frame and margins. */
+#define AI_PROMPT_BOX_W 68
+#define AI_PROMPT_BOX_LEFT 6
+#define AI_PROMPT_BOX_TOP 4
+#define AI_PROMPT_BOX_BOTTOM 11
+#define AI_PROMPT_FIELD_MARGIN 6
+/* The columns of the three buttons in a full-width box; a narrower box puts each
+ * at the same share of its width. */
+#define AI_PROMPT_SEND_X 18
+#define AI_PROMPT_MULTI_X 32
+#define AI_PROMPT_CANCEL_X 50
+#define AI_PROMPT_BUTTON_Y 6
+
+/**
+ * ai_prompt_box_width - How wide the prompt box is on this screen.
+ *
+ * What the user gets: in a terminal narrower than the box the prompt is as
+ * wide as the terminal, with its field whole, instead of a box cut at the
+ * right whose field the dialog engine leaves out, so typing reaches a field
+ * the user sees and Enter sends what was typed.
+ * Return: AI_PROMPT_BOX_W, or the screen's width when it is smaller.
+ */
+static int ai_prompt_box_width(void)
+{
+ if (MAXSCOL < AI_PROMPT_BOX_W) return MAXSCOL;
+ return AI_PROMPT_BOX_W;
+}
+
+/**
+ * ai_prompt_label_for - The longest prompt label that fits a box @w columns wide.
+ * @w: the box's width.
+ *
+ * What the user gets: the key hints while there is room for them, a shorter
+ * hint in a narrow terminal, and always a label, so the field is drawn.
+ * Return: one of the three labels.
+ */
+static const char *ai_prompt_label_for(int w)
+{
+ int room = w - 1 - AI_PROMPT_LABEL_X;
+ if ((int)strlen(AI_PROMPT_LABEL) <= room) return AI_PROMPT_LABEL;
+ if ((int)strlen(AI_PROMPT_LABEL_SHORT) <= room) return AI_PROMPT_LABEL_SHORT;
+ return AI_PROMPT_LABEL_BARE;
+}
+
+/** ai_prompt_button_x - The column of a button at @full_x in a full-width box, in a box @w wide. */
+static int ai_prompt_button_x(int full_x, int w)
+{
+ return full_x * w / AI_PROMPT_BOX_W;
+}
 
 /* A roomier prompt than e_add_arguments, which caps input at 128 characters.
  * xwpe's dialog widgets are single-line, so the field holds up to AI_PROMPT_MAX
@@ -5473,10 +5527,11 @@ static int e_ai_prompt(char *out, const char *title, FENSTER *f)
 {
  W_OPTSTR *o = e_init_opt_kst(f);
  static char head[80];
- int ret;
+ int ret, w = ai_prompt_box_width();
 
  if (!o) return 0;
- o->xa = 6;  o->ya = 4;  o->xe = 73;  o->ye = 11;
+ o->xa = AI_PROMPT_BOX_LEFT;  o->ya = AI_PROMPT_BOX_TOP;
+ o->xe = AI_PROMPT_BOX_LEFT + w - 1;  o->ye = AI_PROMPT_BOX_BOTTOM;
  o->bgsw = 0;
  snprintf(head, sizeof head, "%.70s", title);
  o->name = head;
@@ -5485,8 +5540,8 @@ static int e_ai_prompt(char *out, const char *title, FENSTER *f)
  /* The label must end before the frame's right border (the dialog engine
     paints a field only when its label fits whole); its underlined P is the
     key that brings the focus back to the field from a button, Alt-P. */
- e_add_wrstr(AI_PROMPT_LABEL_X, 2, AI_PROMPT_LABEL_X, 3, 62, AI_PROMPT_MAX,
-             AI_PROMPT_LABEL_UNDERLINE, AltP, AI_PROMPT_LABEL, out, NULL, o);
+ e_add_wrstr(AI_PROMPT_LABEL_X, 2, AI_PROMPT_LABEL_X, 3, w - AI_PROMPT_FIELD_MARGIN, AI_PROMPT_MAX,
+             AI_PROMPT_LABEL_UNDERLINE, AltP, ai_prompt_label_for(w), out, NULL, o);
  /* The field holds one line; a paste with line breaks goes to the composer
     whole, as if Multi-line had been pressed, instead of running together. */
  o->wstr[0]->lines_key = AltM;
@@ -5495,9 +5550,9 @@ static int e_ai_prompt(char *out, const char *title, FENSTER *f)
     opens the multi-line composer, Alt-C cancels.  Enter still sends via crsw
     (AltS) and Esc still cancels via the engine, so both plain keys keep working
     alongside the Alt accelerators. */
- e_add_bttstr(18, 6, 1, AltS, " Send ", NULL, o);
- e_add_bttstr(32, 6, 0, AltM, "Multi-line", NULL, o);
- e_add_bttstr(50, 6, 0, AltC, "Cancel", NULL, o);
+ e_add_bttstr(ai_prompt_button_x(AI_PROMPT_SEND_X, w), AI_PROMPT_BUTTON_Y, 1, AltS, " Send ", NULL, o);
+ e_add_bttstr(ai_prompt_button_x(AI_PROMPT_MULTI_X, w), AI_PROMPT_BUTTON_Y, 0, AltM, "Multi-line", NULL, o);
+ e_add_bttstr(ai_prompt_button_x(AI_PROMPT_CANCEL_X, w), AI_PROMPT_BUTTON_Y, 0, AltC, "Cancel", NULL, o);
  /* The dialog engine owns the screen while it runs, so a background task's
     spinner (whose repaint moves the caret to the pane) waits meanwhile instead
     of stealing focus and eating keystrokes. */
@@ -19980,14 +20035,20 @@ static int ai_plan_process(ai_async_op *op, char *reply)
 #define AI_PLAN_APPLY_ALL 1
 #define AI_PLAN_REVIEW    2
 
+/* The count of a proposal whose diff ran short of memory, and what its row says instead. */
+#define AI_PLAN_NOT_COUNTED (-1)
+#define AI_PLAN_NOT_COUNTED_WORDS "(not counted: out of memory)"
+
 /**
  * ai_plan_count_change - Lines a proposal adds and removes against the live file.
  * @f: the window the plan was asked from; @p: the proposal;
- * @plus: receives the lines added; @minus: receives the lines removed.
+ * @plus: receives the lines added; @minus: receives the lines removed, both
+ * AI_PLAN_NOT_COUNTED when the diff ran short of memory.
  *
  * The file is read as the editor has it now, unsaved edits included, so the
  * numbers in the box are the numbers Apply all acts on: an edit typed before
- * the plan is counted, not overwritten in silence.
+ * the plan is counted, not overwritten in silence.  A change that could not be
+ * counted is said so, never shown as (+0 -0).
  *
  * Return: 1 when the file exists (as a buffer or on disk), 0 for a new file.
  */
@@ -19999,6 +20060,10 @@ static int ai_plan_count_change(FENSTER *f, const ai_proposal *p, int *plus, int
  *plus = 0;
  *minus = 0;
  ns = wpe_ai_diff_reply_segments(now ? now : "", p->text, &segs);
+ if (ns == WPE_AI_DIFF_NO_MEMORY) {
+  *plus = AI_PLAN_NOT_COUNTED;
+  *minus = AI_PLAN_NOT_COUNTED;
+ }
  for (k = 0; k < ns; k++) {
   if (!segs[k].is_change) continue;
   *plus += segs[k].bn;
@@ -20041,7 +20106,8 @@ static char *ai_plan_row(FENSTER *f, const ai_proposal *p, int *attr)
  wpe_fmt_begin_heap(&t);
  if (marked) wpe_fmt_add(&t, "%s %s", AI_PLAN_OUTSIDE_MARK, p->path);
  else wpe_fmt_add(&t, "  %s", p->path);
- wpe_fmt_add(&t, "  (+%d -%d)", plus, minus);
+ if (plus == AI_PLAN_NOT_COUNTED) wpe_fmt_add(&t, "  " AI_PLAN_NOT_COUNTED_WORDS);
+ else wpe_fmt_add(&t, "  (+%d -%d)", plus, minus);
  if (!exists) wpe_fmt_add(&t, "  [new file]");
  if (where == WPE_SCOPE_OUTSIDE) wpe_fmt_add(&t, "  " AI_PLAN_OUTSIDE_WORD);
  if (where == WPE_SCOPE_PROTECTED) wpe_fmt_add(&t, "  " AI_PROTECTED_WORD);
@@ -20150,8 +20216,11 @@ static int ai_plan_review_file(FENSTER *w, const ai_proposal *p)
  * it leaves alone are the window's own, so a carriage return kept as text in
  * one of them is still there: Apply all changes the lines the box counted
  * and no other.
+ * Return: 1 when the window holds the proposal, 0 when memory ran short and
+ * the window is as it was (said on the status row), so the run's last line
+ * does not count it as applied.
  */
-static void ai_plan_apply_file(FENSTER *w, const ai_proposal *p)
+static int ai_plan_apply_file(FENSTER *w, const ai_proposal *p)
 {
  char *now = ai_full_file_text(w);
  wpe_ai_seg *segs;
@@ -20162,7 +20231,7 @@ static void ai_plan_apply_file(FENSTER *w, const ai_proposal *p)
  free(now);
  if (ns == WPE_AI_DIFF_NO_MEMORY) {
   ai_diff_say_nomem(w);
-  return;
+  return 0;
  }
  acc = malloc((size_t)(ns > 0 ? ns : 1) * sizeof *acc);
  if (acc) {
@@ -20171,12 +20240,13 @@ static void ai_plan_apply_file(FENSTER *w, const ai_proposal *p)
   free(acc);
  }
  wpe_ai_segs_free(segs, ns);
- if (result) {
-  e_ai_apply_text(w, result);
-  free(result);
- } else {
+ if (!result) {
   wpe_buffer_say_nomem(e_window_text(w), "the new text");
+  return 0;
  }
+ e_ai_apply_text(w, result);
+ free(result);
+ return 1;
 }
 
 /* The text a Multi-file row carries in Messages and in the Alt-T list. */
@@ -20366,8 +20436,7 @@ static void ai_plan_finish(ai_async_op *op)
   w = cn->f[cn->mxedt];
   before = ai_full_file_text(w);
   if (mode == AI_PLAN_APPLY_ALL) {
-   ai_plan_apply_file(w, &pd->props[i]);
-   done = 1;
+   done = ai_plan_apply_file(w, &pd->props[i]);
   } else {
    done = ai_plan_review_file(w, &pd->props[i]);
   }
@@ -21682,6 +21751,21 @@ static void host_write_note_allowed(FENSTER *f, const char *name, const char *ta
 }
 
 /**
+ * host_note_edit_landing - Tell the session the whole text an allowed Edit or MultiEdit will leave.
+ * @act: the request; @new_text: the file with every replacement made, as host_act_texts gave it.
+ *
+ * What the user gets: when the edit's result is read late, after a change of yours landed, the editor
+ * still knows the engine's own text from the one it computed and asked about, so your change is kept
+ * at the engine's next write instead of being taken for the engine's.  A Write carries its text and
+ * needs nothing here.
+ */
+static void host_note_edit_landing(const wpe_host_act *act, const char *new_text)
+{
+ if (act->kind != WPE_HOST_ACT_EDIT) return;
+ wpe_host_edit_landing(g_host, act->path, new_text);
+}
+
+/**
  * host_write_confirm - Ask about a hosted write in the editor's own diff box.
  * @f: the window the pane belongs to; @name: the CLI's tool; @act: the request read whole;
  * @target: the file as judged; @mark: the box's mark (AI_WRITE_MARK_*); @why/@whysz: receive the
@@ -21703,6 +21787,7 @@ static enum ai_answer host_write_confirm(FENSTER *f, const char *name, const wpe
   return AI_ANSWER_LOST;
  }
  answer = ai_diff_confirm_write(f, name, target, old_text, new_text, mark, 0, 0, creates);
+ if (answer == AI_ANSWER_YES) host_note_edit_landing(act, new_text);
  free(old_text);
  free(new_text);
  if (answer == AI_ANSWER_LOST) {
@@ -21747,6 +21832,7 @@ static int host_write_passes(FENSTER *f, const char *name, const wpe_host_act *a
  int creates;
  if (act->kind == WPE_HOST_ACT_EDIT) {
   if (!host_write_texts(f, name, act, &old_text, &new_text, &creates, why, whysz)) return 0;
+  host_note_edit_landing(act, new_text);
   free(old_text);
   free(new_text);
  }

@@ -904,6 +904,45 @@ def test_a_hosted_search_pattern_is_no_place(tmp_path, tool_input):
     assert _allowed(resp), resp
 
 
+# @scenario SC-ai-agent-89
+@needs_host
+@pytest.mark.parametrize("pattern,beyond", [("link/*", True), ("src/*.c", False)], ids=["link-below-path", "plain-folder"])
+def test_a_hosted_glob_pattern_is_judged_below_its_own_path(tmp_path, pattern, beyond):
+    """A Glob matches its pattern below its own `path`: `link/*` under `sub` reads `sub/link/*`, and when
+    `sub/link` leads beyond the workspace that is asked about at auto, although no `link` stands at the
+    top of the workspace.  A pattern below a plain folder of the path passes unasked (guard).  Red on
+    e169ad65 for link-below-path: the pattern was judged below the workspace only."""
+    tree = Tree(tmp_path)
+    sub = tree.ws / "sub"
+    (sub / "src").mkdir(parents=True)
+    os.symlink(str(tree.out), str(sub / "link"))
+    request = '{"pattern": %r, "path": %r}' % (pattern, str(sub))
+    screens, screen, resp, trace = _host_perm(tree, "Glob", request, "auto", ["n"])
+    if beyond:
+        assert screens and BOX_MARK in screens[0], "a Glob through a link below its path passed at auto:\n" + screen
+        assert '"behavior":"deny"' in resp.replace(" ", ""), resp
+    else:
+        assert not screens, "a Glob below a plain folder asked:\n" + screens[0]
+        assert _allowed(resp), resp
+
+
+# @scenario SC-ai-agent-89
+@needs_host
+@pytest.mark.parametrize("pattern", ["**/../out/*", "{..,x}/out/*", "*/../../out/*"],
+                         ids=["globstar-then-dotdot", "brace-dotdot", "star-then-dotdot"])
+def test_a_hosted_pattern_that_climbs_after_a_wildcard_is_refused(tmp_path, pattern):
+    """`**` may match no folder and `{..,x}` is `..`, so these patterns reach the folder above the
+    workspace while the text folds to a name inside it; the editor cannot say where such a pattern
+    ends, so it is refused with the reason at auto, never judged as the name it folds to and never
+    asked as a read the user could allow by mistake.  Red on e169ad65: the first two passed at auto."""
+    tree = Tree(tmp_path)
+    request = '{"pattern": %r, "path": %r}' % (pattern, str(tree.ws))
+    screens, screen, resp, trace = _host_perm(tree, "Glob", request, "auto", [])
+    assert not screens, "a climbing pattern was asked about instead of refused:\n" + screens[0]
+    assert '"behavior":"deny"' in resp.replace(" ", ""), resp
+    assert "a pattern that climbs out of the folders it matches" in resp, resp
+
+
 # --- how the hosted engine is launched, per dial ---------------------------------
 
 def _argv(tmp_path, policy, extra_lines=()):

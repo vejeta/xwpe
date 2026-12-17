@@ -88,9 +88,15 @@ typedef struct {
     first, so the editor learns of every edit with no limit on how many a turn
     holds.  An edit the user denied reports an error and is not announced. */
  void (*on_file_written)(const char *path, const char *sha, void *ud);
- /* `sha` is the digest (64 hex digits) of the whole text a Write tool carried, NULL for any other
-    edit tool: the text the engine's own write left, known without reading the disk. */
+ /* `sha` is the digest (64 hex digits) of the whole text a Write tool carried, or of the text an
+    Edit or MultiEdit the editor allowed will leave (wpe_host_edit_landing), NULL for an edit the
+    editor was not asked about: the text the engine's own write left, known without reading the disk. */
 } wpe_host_events;
+
+/* An Edit or MultiEdit of `path` was allowed, and `text` is the whole file it will leave, as the
+   editor's box computed it: the first edit of that file still held without a digest takes the
+   digest of `text`, so its result tells the editor that text and not the disk's. */
+void wpe_host_edit_landing(wpe_host *h, const char *path, const char *text);
 
 /* Spawn the agent CLI.  `model` and `resume` may be NULL or "".  `policy` is a
    WPE_AI_POLICY_* value (maps to the CLI's permission flags).  `cwd` is the

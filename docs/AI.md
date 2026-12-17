@@ -205,6 +205,8 @@ the field: Enter or `Alt-S` sends, `Alt-M` opens the multi-line composer (a
 scratch window titled with the task and `Esc = done, then Y sends, N cancels`,
 which opens showing what you had already typed in the field),
 `Alt-C` or Esc cancels, `Alt-P` brings the focus back to the field.
+In a terminal narrower than 68 columns the box is as wide as the terminal and
+its hint shorter (`Enter Send, Esc Cancel`, or just `Prompt:`); the keys are the same.
 The field holds one line: a paste with line breaks opens the composer with the
 pasted text in it. The field and the composer hold 32768 bytes, like the chat
 input; the byte past that is refused with `Input at its limit (32768 bytes)`,
@@ -252,9 +254,12 @@ scope below: beyond it a read or a write asks, even under *auto*; inside it a
 read is never asked, at any dial, as for the editor's own read tools; a file
 tool that names no path is refused, and a tool the editor does not know that
 names a file is judged like a write. A read is judged on every place it names:
-a second key that holds a path, and the pattern of a `Glob`, whatever its `path`;
-what a `Grep` looks for (`pattern`, `glob`) and the names `LS` leaves out
-(`ignore`) are no place. The CLI starts in the workspace folder, so
+a second key that holds a path, and the pattern of a `Glob`, whatever its `path`,
+and below that `path` too (`link/*` under `sub` is `sub/link/*`, where a link may
+lead out); what a `Grep` looks for (`pattern`, `glob`) and the names `LS` leaves out
+(`ignore`) are no place. A pattern that climbs with `..` after a wildcard or a
+choice (`**/../x`, `{..,a}/x`) is refused with the reason, since where it ends
+cannot be told before the tool runs. The CLI starts in the workspace folder, so
 a relative path means the same place to both. Folders you already opened are
 passed to the CLI as `--add-dir`. (A checkpoint is taken either way, announced with the same
 `[agent] checkpoint taken` line as the built-in loop).
@@ -291,7 +296,8 @@ is no part of a name, where a tool that takes a word or a jar entry stops readin
 (`file:///ws/link and more` is judged as `/ws/link` too). A place with blanks or
 control bytes around it is judged as written and also without them, where a tool
 that trims its fields reads it (` /etc/x` and `..  ` are judged as `/etc/x` and
-`..` too). The editor judges the places a request spells out; a place the tool builds
+`..` too); the wide blanks a JavaScript or Python trim cuts, such as a no-break
+or an ideographic space, count as blanks. The editor judges the places a request spells out; a place the tool builds
 itself, by joining two fields, by decoding a text or by reading a URL of another
 scheme as a file (`vscode://file/...`, `sftp://localhost/...`), cannot be seen
 before the tool runs. A text that starts with `~` names a home folder the editor
@@ -310,7 +316,10 @@ since a web address belongs there. A tool the editor has no table for shows all 
 (`name: value`), and is never asked with an empty argument. The file is read when the box
 is made and the CLI writes after your yes. If the file changes in between, a
 `Write` still puts down the text you saw, and an `Edit` puts down the change you
-saw, or fails when its text is no longer in the file.  With `replace_all`, an
+saw, or fails when its text is no longer in the file.  What an allowed `Edit`
+or `MultiEdit` leaves is known from the text the box showed, as a `Write` is from
+its own text, so an edit of yours made before the editor reads the CLI's result
+is not taken for the CLI's and is kept at its next write.  With `replace_all`, an
 `Edit` changes every place its text is in when the CLI writes, which can be more
 places than the box showed.
 This covers a write the CLI asks the editor about; a write its own settings
@@ -324,7 +333,9 @@ first; others as adapters later).
 proposes a coordinated change across several files and shows it as a **modal
 approval dialog** titled `Multi-file edit - N files`. Each file is listed with
 its `(+added -removed)` counts taken
-against the buffer as it is now, unsaved edits included; `[new file]` marks a
+against the buffer as it is now, unsaved edits included (`(not counted: out of
+memory)` when the diff could not be made; *Apply all* then leaves that window as
+it was and does not count it as applied); `[new file]` marks a
 file that does not exist yet; and a `!` mark with the words
 `outside the workspace` flags a path the model wants to write beyond the
 project's (or the current file's) directory, a link on the way included. Such a file is not refused, but you
@@ -673,7 +684,9 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   the assistant's write_file and apply_patch, and (in a hosted run) an edit
   the engine asks about. The same holds in a git checkpoint for a file git
   does not track, one you had untracked or ignored. The review lists these
-  with their diff and `r` restores them. A file the checkpoint did not look at
+  with their diff and `r` restores them; when memory runs short for a file's
+  diff its row says `changed, not compared (out of memory)` and `r` still
+  restores it. A file the checkpoint did not look at
   (outside the workspace and approved, or below a folder it could not read) is
   copied at that first write instead, and the review says its copy is from
   before the assistant's first write, not from the checkpoint. A file that
@@ -784,10 +797,11 @@ yours made between the engine's yes (when the copy is taken) and the engine's ow
 write is overwritten by that write, and no copy holds it. Another window
 stays open for the hosted engine: between its yes and the moment the editor reads
 the engine's result (for an edit that gave no tool id, until the turn ends) a
-change of yours is told from the engine's own text only when the engine wrote
-with its Write tool; after an Edit the file as it then is stands for the
-engine's text, and a change of yours in that window is not kept at the next
-write. The file
+change of yours is told from the engine's own text when the engine wrote with
+its Write tool, or with an Edit or MultiEdit the editor was asked about (the
+text its box computed stands for the engine's); after an edit the engine made
+without asking, the file as it then is stands for the engine's text, and a
+change of yours in that window is not kept at the next write. The file
 keeps its inode, its other names and its setuid, setgid and sticky bits, and a
 bit the system would not keep is named in the pane and in what the model
 reads: `(written, but the setgid bit was not kept: ...)`. A failed write gives

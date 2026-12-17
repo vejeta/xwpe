@@ -69,7 +69,9 @@ Edit, Multi-file and the agent ask for their instruction in a wide prompt box
 that holds a long, detailed request.  A key hint above the field names its
 keys: @key{Enter} or @kbd{Alt-S} sends, @kbd{Alt-M} opens the multi-line
 composer, @kbd{Alt-C} or @key{Esc} cancels, and @kbd{Alt-P} brings the focus
-back to the field from a button.  For a real multi-line prompt, press the
+back to the field from a button.  In a terminal narrower than 68 columns the
+box is as wide as the terminal and its hint shorter (@samp{Enter Send, Esc
+Cancel}, or just @samp{Prompt:}); the keys are the same.  For a real multi-line prompt, press the
 @samp{Multi-line} button (@kbd{Alt-M}): it opens a scratch editor window as a
 text area, so you compose with the full editor (several lines, cut and paste,
 the arrow keys), finish with @key{Esc}, and confirm Send.  It opens showing
@@ -727,8 +729,10 @@ under it:
 
 The counts are taken against each file @emph{as the editor has it now}, unsaved
 edits included, so they are the lines Apply all will add and remove; an edit you
-typed before asking is counted, not lost.  A file that does not exist yet says
-@samp{[new file]}.  A file the model wants to write outside the workspace -- the
+typed before asking is counted, not lost.  When memory runs short for a file's
+diff its row says @samp{(not counted: out of memory)}, and Apply all leaves
+that window as it was and does not count it as applied.  A file that does not
+exist yet says @samp{[new file]}.  A file the model wants to write outside the workspace -- the
 project's directory when a project is open, else the directory of the file you
 asked from -- carries a @samp{!} mark and the words @samp{outside the
 workspace}, in the colour of a deletion.  It is not refused, the model may be
@@ -1831,7 +1835,12 @@ the editor does not know that names a file is judged like a write.  A read is
 judged on every place it names: a second key that holds a path, and the pattern
 of a @code{Glob}, whatever its @code{path}; what a @code{Grep} looks for
 (@code{pattern}, @code{glob}) and the names @code{LS} leaves out
-(@code{ignore}) are no place.  A write the
+(@code{ignore}) are no place.  A @code{Glob} pattern is also judged below the
+@code{Glob}'s own @code{path} (@samp{link/*} under @samp{sub} is
+@samp{sub/link/*}, where a link may lead out).  A pattern that climbs with
+@samp{..} after a wildcard or a choice (@samp{**/../x}, @samp{@{..,a@}/x}) is
+refused with the reason, since where it ends cannot be told before the tool
+runs.  A write the
 CLI asks about is shown in the same diff box as the editor's own write: the
 whole text of a @code{Write}, the changed lines of an @code{Edit} or
 @code{MultiEdit}, the cell and source of a @code{NotebookEdit}, and every field
@@ -1868,7 +1877,8 @@ jar entry stops reading (@samp{file:///ws/link and more} is judged as
 @samp{/ws/link} too).  A place with blanks or control bytes around it is judged
 as written and also without them, where a tool that trims its fields reads it
 (@samp{ /etc/x} and @samp{..  } are judged as @samp{/etc/x} and @samp{..}
-too).  The editor judges the places a request spells out; a place the tool
+too); the wide blanks a JavaScript or Python trim cuts, such as a no-break or an
+ideographic space, count as blanks.  The editor judges the places a request spells out; a place the tool
 builds itself, by joining two fields, by decoding a text or by reading a URL of
 another scheme as a file (@samp{vscode://file/@dots{}},
 @samp{sftp://localhost/@dots{}}), cannot be seen before the tool runs.  A text
@@ -1978,7 +1988,9 @@ Any other existing file is copied before the first write the editor knows of:
 the assistant's @code{write_file} and @code{apply_patch}, and (in a hosted run)
 an edit the engine asks about.  The same holds in a git checkpoint for a file
 git does not track, one you had untracked or ignored.  The review lists these
-with their diff and a revert puts them back.  A file the checkpoint did not
+with their diff and a revert puts them back; when memory runs short for a
+file's diff its row says @samp{changed, not compared (out of memory)} and a
+revert still puts it back.  A file the checkpoint did not
 look at (outside the workspace and approved, or below a folder it could not
 read) is copied at that first write instead, and the review says its copy is
 from before the assistant's first write, not from the checkpoint.  A file that
@@ -2121,9 +2133,11 @@ copy is taken) and the engine's own write is overwritten by that write, and no
 copy holds it.  Another window stays open for the hosted engine: between its
 yes and the moment the editor reads the engine's result (for an edit that gave
 no tool id, until the turn ends) a change of yours is told from the engine's
-own text only when the engine wrote with its Write tool; after an Edit the file
-as it then is stands for the engine's text, and a change of yours in that
-window is not kept at the next write.  The file keeps
+own text when the engine wrote with its Write tool, or with an Edit or
+MultiEdit the editor was asked about (the text its box computed stands for the
+engine's); after an edit the engine made without asking, the file as it then is
+stands for the engine's text, and a change of yours in that window is not kept
+at the next write.  The file keeps
 its inode, its other names and its setuid,
 setgid and sticky bits, and a bit the system would not keep is named in the
 pane and in what the model reads.  A pipe, a device or a socket is never

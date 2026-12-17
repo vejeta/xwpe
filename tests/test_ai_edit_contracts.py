@@ -79,6 +79,24 @@ def test_identical_or_newline_only_reply_reports_no_change(tmp_path):
             assert s.text() == seed, "disk changed for a no-op reply"
 
 
+# @scenario SC-ai-edit-35
+def test_a_reply_the_diff_has_no_memory_for_is_said_and_applies_nothing(tmp_path):
+    """The diff of a reply runs short of memory (the seam diff:1 refuses its first allocation and every
+    one after): the status row says the diff of the change was not made, no review box opens, the pane
+    does not say "no change" and the file is as it was.  Mutation: ai_edit_done reads a diff that ran
+    out of memory as no change."""
+    env = _env(tmp_path, NEW, XWPE_TEST_FAULT="diff:1")
+    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+        _start_edit(s)
+        assert wait_screen(s, "Out of memory: the diff of the change", 10), \
+            "the diff's failure was not said:\n" + "\n".join(s.display())
+        disp = "\n".join(s.display())
+        assert BOX not in disp, "a review box opened for a diff that was not made:\n" + disp
+        assert "[AI edit] no change" not in disp, "the failure was said as no change:\n" + disp
+        s.save()
+        assert s.text() == ORIG, "the file changed although the diff was not made"
+
+
 # @scenario SC-ai-edit-19
 def test_enter_applies_the_same_change_as_y(tmp_path):
     enter_out, _ = _run_edit_once(tmp_path / "enter", NEW, "\r")

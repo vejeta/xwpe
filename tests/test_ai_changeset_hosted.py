@@ -218,6 +218,24 @@ def test_snapshot_auto_write_of_an_unopened_file_is_copied_before_the_yes_and_re
     assert (tmp_path / "notes").read_text() == USER_DATA, "r did not put the old text back"
 
 
+# @scenario SC-ai-checkpoint-hosted-01
+def test_a_changed_file_whose_diff_has_no_memory_is_still_listed_and_restored(tmp_path):
+    """As the row above, with the diff short of memory (the seam diff:1 refuses its first allocation and
+    every one after): notes is still listed in the review, with a row that says its change could not be
+    compared, and `r` writes the old text back.  Mutation: ws_rows_of_edit lists nothing when the diff
+    ran out of memory (red on e169ad65 the same way)."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    with _hosted_run(tmp_path, "snapshot", "auto", [_edit("notes")], prepare=prepare,
+                     more_env={"XWPE_TEST_FAULT": "diff:1"}) as (s, trace):
+        rows = _messages(s)
+        assert (tmp_path / "notes").read_text() == NEW_TEXT, "the engine's write did not land"
+        _revert_all(s, trace)
+    assert re.search(r"notes:1: %s\[AI\] changed, not compared \(out of memory\)" % MARKS, rows), \
+        "notes is not listed:\n" + rows
+    assert (tmp_path / "notes").read_text() == USER_DATA, "r did not put the old text back"
+
+
 # @scenario SC-ai-checkpoint-hosted-02
 @NEEDS_GIT
 def test_git_edits_edit_of_an_untracked_file_is_copied_and_restored(tmp_path):
@@ -646,6 +664,25 @@ def test_hosted_write_then_a_users_edit_before_the_result_is_read_then_write_kee
     request carries the file's whole text: an Edit's result read late is still taken from the disk."""
     u = tmp_path / "u.c"
     edits = [_edit("u.c", text=FIRST_TEXT), dict(_edit("u.c", text=SECOND_TEXT), before=USER_EDIT)]
+    with _hosted_run(tmp_path, workspace, "auto", edits, prepare=_hosted_seed(tmp_path, workspace, {"u.c": ORIG})) as (s, trace):
+        left = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
+        written = u.read_text()
+    assert written == SECOND_TEXT
+    assert left == {"u.c.bak": USER_EDIT}, left
+
+
+# @scenario SC-bak-owner-H7
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_hosted_edit_then_a_users_edit_before_the_result_is_read_then_edit_keeps_the_edit(tmp_path, workspace):
+    """As the row above, with Edit requests: the engine edits u.c and sends its result; at once the user's
+    edit lands, before the editor has read that result; then the engine edits again.  The editor knows
+    what the first edit left from the text it computed and allowed, not from the disk, so the second edit
+    sees the user's edit as nobody's and keeps it in u.c.bak.
+
+    Red on e169ad65: an Edit's result read late was taken from the disk, the user's edit was taken for the
+    engine's text and no copy was kept."""
+    u = tmp_path / "u.c"
+    edits = [_edit("u.c", tool="Edit", text=FIRST_TEXT), dict(_edit("u.c", tool="Edit", text=SECOND_TEXT), before=USER_EDIT)]
     with _hosted_run(tmp_path, workspace, "auto", edits, prepare=_hosted_seed(tmp_path, workspace, {"u.c": ORIG})) as (s, trace):
         left = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
         written = u.read_text()

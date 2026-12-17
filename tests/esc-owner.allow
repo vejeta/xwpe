@@ -56,6 +56,7 @@ K4|loop|ai_mp_key_listing|we_ai_ui.c|ai_listing_wait_line|2|the model list's own
 K4|loop|ai_mp_key_listing|we_ai_ui.c|AI_MP_EARLY_LINE|1|the model list before it has anything to show
 K4|loop|ai_mp_key_listing|we_ai_ui.c|AI_MP_HINT|1|the model list's key hints
 K4|loop|e_ai_prompt1|we_ai_ui.c|AI_PROMPT_LABEL|1|the assistant's prompt box: Esc is its Cancel
+K4|loop|e_ai_prompt1|we_ai_ui.c|AI_PROMPT_LABEL_SHORT|1|the assistant's prompt box in a narrow terminal: Esc is its Cancel
 K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_HINT|1|the folder scope box: Esc is no
 K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_HINT_ONCE|1|the folder scope box asked again: Esc is no
 K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_FREE_HINT|1|the folder scope box while its keys that grant are closed: Esc is no

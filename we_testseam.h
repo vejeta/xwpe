@@ -79,6 +79,7 @@
  X(PAINT_REFUSE, "paint-refuse", 0, WPE_SEAM_ALWAYS, "the first N keeps of a paint for the key loop are refused, as when the queue is full") \
  X(VIEW_IN_WALK, "view-in-walk", 0, WPE_SEAM_ALWAYS, "the Nth view made while the layout walk runs, that one only, as when no memory is there") \
  X(HOST_ANNOUNCE, "host-announce", 0, WPE_SEAM_ALWAYS, "the hosted engine's edit list: allocations refused from the Nth announced edit on, as when no memory is there") \
+ X(DIFF, "diff", 0, WPE_SEAM_ALWAYS, "the diff of a change (we_ai_diff.c): its allocations refused from the Nth of the run on, in every diff after it, as when no memory is there") \
  X(GIT_REFUSED, "git-refused", 1, WPE_SEAM_ALWAYS, "a question of the editor's git, N its number in tests/git_questions.py: from its k-th start on no start is made and it ends as a sandbox that would not start does") \
  X(GIT_UNANSWERED, "git-unanswered", 1, WPE_SEAM_ALWAYS, "a question of the editor's git, N its number in tests/git_questions.py: from its k-th start on no start is made and it ends as a git that gave neither answer does") \
  X(GIT_SANDBOX_REFUSED, "git-sandbox-refused", 1, WPE_SEAM_ALWAYS, "as git-refused, and the run remembers the refusal for its side of git as a real refusal makes it remember it") \

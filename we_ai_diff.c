@@ -14,6 +14,7 @@
 #include <stdio.h>
 
 #include "we_ai.h"
+#include "we_testseam.h"
 
 #define AI_DIFF_MAX_LINES 4000   /* LCS is O(n*m); fall back beyond this        */
 #define AI_SPLIT_LINES_START 64  /* the lines a split holds before it grows      */
@@ -21,6 +22,8 @@
 
 /* tests only: 0, or how many allocations from now the first refusal is */
 static int diff_fail_from = 0;
+/* tests only: whether the run's own fault (the seam "diff") was taken up yet */
+static int diff_seam_taken = 0;
 
 /**
  * wpe_ai_diff_test_fail_allocs - From the @n-th allocation of the diff owner on, every one fails
@@ -34,9 +37,25 @@ void wpe_ai_diff_test_fail_allocs(int n)
  diff_fail_from = n;
 }
 
+/**
+ * diff_seam_take - Arm the refusals a test run of the editor asked for, once (XWPE_TEST_FAULT=diff:N).
+ *
+ * Only a test run with the seams' guard on arms anything: a row then sees what each caller of the
+ * diff says and does when the diff answers no memory, in the running editor.
+ */
+static void diff_seam_take(void)
+{
+ int from;
+ if (diff_seam_taken) return;
+ diff_seam_taken = 1;
+ from = wpe_test_fault_count(WPE_TEST_FAULT_DIFF);
+ if (from > 0 && diff_fail_from == 0) diff_fail_from = from;
+}
+
 /** diff_alloc_refused - Is this allocation the one the test made fail (or one after it)? */
 static int diff_alloc_refused(void)
 {
+ diff_seam_take();
  if (diff_fail_from == 0) return 0;
  if (diff_fail_from > 1) {
   diff_fail_from--;

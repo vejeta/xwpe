@@ -135,11 +135,16 @@ def test_box_control_bytes_of_a_write_are_shown_in_the_diff_box(tmp_path):
 
 
 # @scenario SC-ai-agent-51
-@pytest.mark.parametrize("cols", [70, 76], ids=["70-columns", "76-columns"])
+@pytest.mark.parametrize("cols", [52, 56, 64, 70, 76],
+                         ids=["52-columns", "56-columns", "64-columns", "70-columns", "76-columns"])
 def test_p4_a_refusal_is_read_whole_in_a_narrow_pane(tmp_path, cols):
     """The sentence of a request the editor cannot show whole wraps at the pane's own width, so every
-    word of it is on the screen in a terminal narrower than 80 columns.  Mutation: the pane wraps at
-    its widest measure whatever its width."""
+    word of it is on the screen in a terminal narrower than 80 columns.  Below the prompt box's own
+    width the box is as wide as the terminal, so the prompt typed reaches its field and is sent.
+    Mutation: the pane wraps at its widest measure whatever its width.  Mutation: the prompt box keeps
+    its full width (as on e169ad65, red at 50, 56 and 64 columns): it is cut at the right, its field is
+    left out and no turn starts.  50 columns is not a row: there the quoted key and its comma fill a
+    pane row exactly, which the screen cannot tell from a word cut in two."""
     tool_input = {"command": "echo x", "a_rather_long_key_the_editor_has_no_name_for": 1}
     trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Bash", tool_input, "auto", cols=cols)
     _refused(answer, trace, pane + seen["screen"],
@@ -535,9 +540,26 @@ def test_web_a_webfetch_of_a_file_url_is_refused(tmp_path, url):
 
 
 # @scenario SC-ai-agent-51
-@pytest.mark.parametrize("dest", [" {OUT}", "  ../out/x", "..  "], ids=["blank-absolute", "blanks-relative",
-                                                                       "dotdot-blanks"])
+@pytest.mark.parametrize("dest", [" {OUT}", "  ../out/x", "..  ", " {OUT}", "..　", "﻿../out/x"],
+                         ids=["blank-absolute", "blanks-relative", "dotdot-blanks", "no-break-space-absolute",
+                              "dotdot-ideographic-space", "byte-order-mark-relative"])
 def test_trim_a_place_with_blanks_around_it_is_judged_without_them_too(tmp_path, dest):
     """A tool that trims its fields reaches `/beyond` from ` /beyond` and the folder above from `..  `, so
-    that reading is judged beside the text as written.  Mutation: the trimmed reading is not kept."""
+    that reading is judged beside the text as written.  A JavaScript or Python trim also cuts a no-break
+    space, an ideographic space and a byte order mark.  Mutation: the trimmed reading is not kept.  Red
+    on e169ad65 for the three wide blanks: only the ASCII blanks were cut."""
     _judged_in_a_box(tmp_path, _fill({"dest": dest, "payload": "PAYTOKEN"}, tmp_path), "auto")
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("path", [" ../out/x", " {OUT}", "new.txt "],
+                         ids=["blank-relative", "no-break-space-absolute", "trailing-blank-inside"])
+def test_trim_a_write_whose_file_name_has_blanks_around_it_is_refused(tmp_path, path):
+    """A Write is judged on one file, and ` ../out/x` is a name inside the workspace as written while a
+    tool that trims writes beyond it; such a name is refused with the reason at auto, not passed as
+    the name inside.  Red on e169ad65: the write passed at auto with no box."""
+    tool_input = _fill({"file_path": path, "content": "PAYTOKEN\n"}, tmp_path)
+    trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Write", tool_input, "auto")
+    _refused(answer, trace, pane + seen["screen"],
+             "with blanks around the name that a tool may cut, so the file it writes cannot be judged; "
+             "nothing was written")

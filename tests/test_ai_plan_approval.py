@@ -139,6 +139,27 @@ def test_plan_apply_all_opens_files_without_writing_disk_and_refuses_directories
         assert os.path.isdir(tmp_path / "sub"), "directory proposal touched the directory path"
 
 
+# @scenario SC-ai-edit-44
+def test_plan_whose_diff_has_no_memory_is_not_counted_and_apply_all_applies_nothing(tmp_path):
+    """The diff of a proposal runs short of memory (the seam diff:1 refuses its first allocation and every
+    one after): the box's row says the change was not counted, never (+0 -0), and Apply all leaves the
+    window as it was, says the diff was not made and counts no file applied.  Mutation: the count and
+    Apply all as on e169ad65, where the row read (+0 -0) and the last line said 1 of 1 files applied."""
+    plan = "PROPOSE t.c\n" + NEW + "@@END\n@@PLAN-DONE one file\n"
+    env = dict(_env(tmp_path, plan), XWPE_TEST_FAULT="diff:1")
+    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+        _start_plan(s, "bump b")
+        assert wait_screen(s, BOX_TITLE), "approval box did not open"
+        box = "\n".join(s.display())
+        assert "(not counted: out of memory)" in box and "(+0 -0)" not in box, \
+            "the row does not say the change was not counted:\n" + box
+        s.key("a", delay=0.9)
+        assert _wait_words(s, PREFIX + " applied 0 of 1 file"), \
+            "the last line counts a file the diff could not apply:\n" + _screen_words(s)
+        s.save()
+        assert s.text() == ORIG, "the window changed although the diff was not made"
+
+
 # @scenario SC-ai-edit-44c
 def test_plan_apply_all_skips_a_file_the_system_refuses_and_names_the_reason(tmp_path):
     """A plan that proposes a change to other.c (0000): apply all says "could

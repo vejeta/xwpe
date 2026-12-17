@@ -3433,17 +3433,40 @@ static void ws_rows_of_verdict(ws_change **c, int *n, int *cap, const WpeCkVerdi
  ws_add_change(c, n, cap, v->path, 1, text, v->kind);
 }
 
+/* The row of a changed file whose hunks the diff could not lay out for want of memory. */
+#define WS_ROW_NOT_COMPARED "[AI] changed, not compared (out of memory)"
+
+/**
+ * ws_row_not_compared - The one row of a file whose diff ran short of memory, when it changed.
+ * @path: the file; @old/@now: the copy and the file as it is now.
+ *
+ * What the user gets: a file the run changed is listed whatever happens to its diff, so the review
+ * never leaves out a change, and `r` still brings the copy back; a file the run left as it was has
+ * no row, as before.
+ */
+static void ws_row_not_compared(ws_change **c, int *n, int *cap, const char *path,
+                                const char *old, const char *now)
+{
+ if (!strcmp(old, now)) return;
+ ws_add_change(c, n, cap, path, 1, WS_ROW_NOT_COMPARED, WPE_CK_STAYED);
+}
+
 /**
  * ws_rows_of_edit - The review's rows for a file the checkpoint holds a copy of.
  * @path: the file; @old/@now: the copy and the file as it is now.
  *
- * One row per hunk, at the line the hunk starts in the new text.
+ * One row per hunk, at the line the hunk starts in the new text, or one row that says the change
+ * could not be compared when the diff ran short of memory (ws_row_not_compared).
  */
 static void ws_rows_of_edit(ws_change **c, int *n, int *cap, const char *path,
                             const char *old, const char *now)
 {
  wpe_ai_seg *segs;
  int ns = wpe_ai_diff_segments(old, now, &segs), k, newline = 1;
+ if (ns == WPE_AI_DIFF_NO_MEMORY) {
+  ws_row_not_compared(c, n, cap, path, old, now);
+  return;
+ }
  for (k = 0; k < ns; k++) {
   if (segs[k].is_change) {
    char text[64];

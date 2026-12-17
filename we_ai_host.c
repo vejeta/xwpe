@@ -165,9 +165,9 @@ static const char *host_tool_arg(const char *tool, struct json_object *input)
  *
  * What the user gets: the editor knows what the engine's own write left without reading the disk
  * when the result arrives, so a change of yours made in between is told from the engine's text.
- * Edit and MultiEdit carry pieces, not the file, so they have no digest here and stay as read from
- * the disk (a change of yours made before the result of such an edit is read is taken for the
- * engine's text).  The text is the one the reader held, which has no NUL inside.
+ * Edit and MultiEdit carry pieces, not the file: their digest is given when the editor allows them,
+ * from the text its box computed (wpe_host_edit_landing); one the engine never asks about stays as
+ * read from the disk.  The text is the one the reader held, which has no NUL inside.
  */
 static void host_write_digest(const wpe_host_act *act, char *sha)
 {
@@ -284,11 +284,37 @@ static int host_act_flag(struct json_object *in, const char *key)
  return json_object_get_boolean(v);
 }
 
-/** host_act_path_named - Does the request name a file?  An empty name is refused. */
+static size_t host_blank_len_at(const char *s);
+static size_t host_blank_len_before(const char *s, size_t len);
+
+/**
+ * host_path_has_blank_edge - Does this file name start or end with a blank a trim would cut?
+ * @path: the file a write names.
+ * Return: 1 when it starts or ends with a blank, a control byte or a wide blank (host_wide_blanks).
+ */
+static int host_path_has_blank_edge(const char *path)
+{
+ return host_blank_len_at(path) > 0 || host_blank_len_before(path, strlen(path)) > 0;
+}
+
+/**
+ * host_act_path_named - Does the request name a file?  An empty name is refused.
+ * @cx: the act, its path read; @key: the key the path is under, for the sentence.
+ *
+ * What the user gets: a write is judged on one file, so a name with blanks around it (` /etc/x`,
+ * `../x `), which a tool that trims writes as another file than the one judged, is refused with the
+ * reason at every dial instead of being passed as a name inside the workspace.
+ * Return: 1 when the request names a file that can be judged.
+ */
 static int host_act_path_named(host_act_cx *cx, const char *key)
 {
- if (cx->act.path && cx->act.path[0]) return 1;
- host_act_refuse_shape(cx, key);
+ if (!cx->act.path || !cx->act.path[0]) {
+  host_act_refuse_shape(cx, key);
+  return 0;
+ }
+ if (!host_path_has_blank_edge(cx->act.path)) return 1;
+ host_act_refuse(cx, "%s names \"%s\" under %s, with blanks around the name that a tool may cut, so the file it writes cannot be judged",
+                 cx->tool, cx->act.path, key);
  return 0;
 }
 
@@ -447,6 +473,10 @@ static const char *host_act_whole_of(struct json_object *in)
    UTF-8 character, which is a part of a name too. */
 #define HOST_NAME_PUNCT "._+-~/\\"
 #define HOST_BYTE_NON_ASCII 0x80
+/* The bytes a pattern of a tool that expands one (a Glob, a shell) reads as a wildcard, a set, a choice
+   or a group, and the component that climbs to the folder above. */
+#define HOST_PATTERN_MAGIC "*?[{("
+#define HOST_DOTDOT ".."
 
 /** host_ascii_lower - The lower case of an ASCII letter, any other byte as it is (the locale plays no part). */
 static int host_ascii_lower(int c)
@@ -716,9 +746,31 @@ static enum host_url_verdict host_file_url_path(const char *body, const char **p
  return HOST_URL_PLACE;
 }
 
+/**
+ * host_place_climbs_after_magic - Does this place climb with `..` after a wildcard, a set or a choice?
+ * @place: a place of the request.
+ *
+ * What the user gets: a tool that expands a pattern reaches the folder above the workspace from
+ * `**`/`..`/x (`**` matching no folder), `{..,a}/x` or `*`/`..` through a link, while the text as
+ * written folds to a name inside it; the editor cannot say which folder such a pattern ends in, so it
+ * is refused, never judged as the name it folds to.
+ * Return: 1 when `..` follows the first pattern byte.
+ */
+static int host_place_climbs_after_magic(const char *place)
+{
+ size_t magic = strcspn(place, HOST_PATTERN_MAGIC);
+ if (!place[magic]) return 0;
+ return strstr(place + magic, HOST_DOTDOT) != NULL;
+}
+
 /** host_act_add_place - Keep one more place the request names, or refuse it when it names too many. */
 static void host_act_add_place(host_act_cx *cx, const char *place)
 {
+ if (host_place_climbs_after_magic(place)) {
+  host_act_refuse(cx, "%s names %s, a pattern that climbs out of the folders it matches, which the editor cannot judge",
+                  cx->tool, place);
+  return;
+ }
  if (cx->act.npaths >= WPE_HOST_ACT_PATHS_MAX) {
   host_act_refuse(cx, "%s names more than %d places, more than the editor can judge",
                   cx->tool, WPE_HOST_ACT_PATHS_MAX);
@@ -779,23 +831,71 @@ static int host_span_is_place(const char *s, size_t len)
  return place;
 }
 
+/* The UTF-8 spellings of the blanks a trim cuts beyond the ASCII ones, the union of what JavaScript's
+   trim() and Python's strip() cut: next line, no-break space, ogham space mark, Mongolian vowel
+   separator, en quad to hair space, line and paragraph separators, narrow no-break space, medium
+   mathematical space, ideographic space and the byte order mark. */
+static const char *const host_wide_blanks[] = {
+ "\xc2\x85", "\xc2\xa0", "\xe1\x9a\x80", "\xe1\xa0\x8e",
+ "\xe2\x80\x80", "\xe2\x80\x81", "\xe2\x80\x82", "\xe2\x80\x83", "\xe2\x80\x84", "\xe2\x80\x85",
+ "\xe2\x80\x86", "\xe2\x80\x87", "\xe2\x80\x88", "\xe2\x80\x89", "\xe2\x80\x8a",
+ "\xe2\x80\xa8", "\xe2\x80\xa9", "\xe2\x80\xaf", "\xe2\x81\x9f", "\xe3\x80\x80", "\xef\xbb\xbf"
+};
+#define HOST_WIDE_BLANKS_N (sizeof host_wide_blanks / sizeof host_wide_blanks[0])
+
+/**
+ * host_blank_len_at - How many bytes the blank at the start of @s takes, for a trim.
+ * @s: a text.
+ * Return: 1 for a blank or a control byte, the length of a wide blank's UTF-8 spelling
+ * (host_wide_blanks), 0 for anything else and at the end of the text.
+ */
+static size_t host_blank_len_at(const char *s)
+{
+ size_t i, n;
+ if (!*s) return 0;
+ if ((unsigned char)*s <= HOST_BYTE_BLANK_MAX) return 1;
+ for (i = 0; i < HOST_WIDE_BLANKS_N; i++) {
+  n = strlen(host_wide_blanks[i]);
+  if (!strncmp(s, host_wide_blanks[i], n)) return n;
+ }
+ return 0;
+}
+
+/**
+ * host_blank_len_before - How many bytes the blank that ends the first @len bytes of @s takes.
+ * @s: a text; @len: how much of it is looked at.
+ * Return: as host_blank_len_at, for the blank that ends at @s[@len].
+ */
+static size_t host_blank_len_before(const char *s, size_t len)
+{
+ size_t i, n;
+ if (len == 0) return 0;
+ if ((unsigned char)s[len - 1] <= HOST_BYTE_BLANK_MAX) return 1;
+ for (i = 0; i < HOST_WIDE_BLANKS_N; i++) {
+  n = strlen(host_wide_blanks[i]);
+  if (n <= len && !memcmp(s + len - n, host_wide_blanks[i], n)) return n;
+ }
+ return 0;
+}
+
 /**
  * host_act_add_trimmed - Keep the place a text names once the blanks around it are cut off.
  * @text: a string of the request, its literal reading kept already.
  *
  * What the user gets: a tool that trims its fields reaches `/etc/x` from ` /etc/x` and the folder
  * above from `..  `, while the text as written is a name inside the workspace; that reading is judged
- * too, so it is asked about at auto.  Blanks and control bytes are cut, as a trim does.
+ * too, so it is asked about at auto.  Blanks, control bytes and the wide blanks a JavaScript or Python
+ * trim also cuts (a no-break space, an ideographic space) are cut, as a trim does.
  */
 static void host_act_add_trimmed(host_act_cx *cx, const char *text)
 {
  const char *start = text;
- size_t len;
+ size_t len, cut;
  int place;
  if (cx->act.kind == WPE_HOST_ACT_UNREADABLE) return;
- while (*start && (unsigned char)*start <= HOST_BYTE_BLANK_MAX) start++;
+ while ((cut = host_blank_len_at(start)) > 0) start += cut;
  len = strlen(start);
- while (len > 0 && (unsigned char)start[len - 1] <= HOST_BYTE_BLANK_MAX) len--;
+ while ((cut = host_blank_len_before(start, len)) > 0) len -= cut;
  if (len == 0 || (start == text && !start[len])) return;
  if (!start[len]) {
   if (host_text_is_place(start)) host_act_add_place(cx, start);
@@ -959,6 +1059,55 @@ static int host_key_holds_no_place(const char *tool, const char *key)
  return 0;
 }
 
+/* The keys of the engine's read tools whose relative pattern is matched below the tool's `path`, not
+   below the folder the engine runs in: a Glob's pattern. */
+static const struct { const char *tool, *key; } host_rooted_patterns[] = {
+ { "Glob", "pattern" }
+};
+
+/** host_pattern_key_of - The key of @tool whose pattern is matched below its path, or NULL. */
+static const char *host_pattern_key_of(const char *tool)
+{
+ size_t i;
+ for (i = 0; i < sizeof host_rooted_patterns / sizeof host_rooted_patterns[0]; i++)
+  if (!strcmp(tool, host_rooted_patterns[i].tool)) return host_rooted_patterns[i].key;
+ return NULL;
+}
+
+/**
+ * host_act_add_pattern_under_path - Keep the place a relative pattern names below the tool's own path.
+ * @in: the input object; @cx: receives the place, or the refusal.
+ *
+ * What the user gets: a Glob of `link/*` under `path` `sub` reads `sub/link/*`, and when `sub/link` is a
+ * link to a folder beyond the workspace that place is asked about at auto, while the pattern alone
+ * names `link/*` below the workspace, which may not exist.  The joined place belongs to the act and is
+ * given back by host_act_free; when no copy can be made the request is refused.
+ */
+static void host_act_add_pattern_under_path(struct json_object *in, host_act_cx *cx)
+{
+ const char *key = host_pattern_key_of(cx->tool);
+ struct json_object *p, *q;
+ const char *path, *pattern;
+ char *joined;
+ if (!key || cx->act.kind == WPE_HOST_ACT_UNREADABLE) return;
+ if (!json_object_object_get_ex(in, "path", &p) || !json_object_is_type(p, json_type_string)) return;
+ if (!json_object_object_get_ex(in, key, &q) || !json_object_is_type(q, json_type_string)) return;
+ path = json_object_get_string(p);
+ pattern = json_object_get_string(q);
+ if (!path[0] || !host_text_is_place(pattern) || pattern[0] == '/' || pattern[0] == '~') return;
+ if (cx->act.npaths >= WPE_HOST_ACT_PATHS_MAX) {
+  host_act_add_place(cx, pattern);      /* past the limit: refused with the reason */
+  return;
+ }
+ joined = wpe_fmt_dup("%s/%s", path, pattern);
+ if (!joined) {
+  host_act_refuse(cx, "%s names a place the editor could not hold to judge", cx->tool);
+  return;
+ }
+ cx->cuts[cx->ncuts++] = joined;
+ host_act_add_place(cx, joined);
+}
+
 /**
  * host_act_add_path_key - Keep the place a path key names: as written, and without blanks around it.
  * @path: the text of `file_path`, `path` or `notebook_path` of a tool with no table.
@@ -980,7 +1129,8 @@ static void host_act_add_path_key(host_act_cx *cx, const char *path)
  * the editor does not know cannot reach beyond the workspace at `auto` unjudged.  A request that names
  * more places than can be judged, or nests them deeper than can be searched, is refused.  The three
  * path keys come first, in their order, whatever they hold, so the place that decided a request before
- * still decides it.  What a search looks for (host_key_holds_no_place) is not collected.
+ * still decides it.  What a search looks for (host_key_holds_no_place) is not collected, and a Glob's
+ * relative pattern is judged below its path too (host_act_add_pattern_under_path).
  */
 static void host_act_collect_paths(struct json_object *in, host_act_cx *cx)
 {
@@ -996,6 +1146,7 @@ static void host_act_collect_paths(struct json_object *in, host_act_cx *cx)
   if (host_key_holds_no_place(cx->tool, name)) continue;
   host_act_collect_value(cx, value, 1);
  }
+ host_act_add_pattern_under_path(in, cx);
 }
 
 /**
@@ -1234,6 +1385,26 @@ static void host_announce_edit(wpe_host *h, const char *id, const char *path, co
  h->announced[h->nannounced].path = pathcopy;
  WPE_FMT_SHOWN(h->announced[h->nannounced].sha, "%s", sha ? sha : "");
  h->nannounced++;
+}
+
+/**
+ * wpe_host_edit_landing - Give the held edit of @path the digest of the text the allowed edit leaves.
+ * @h: the session; @path: the file the request names; @text: the whole file as the edit leaves it.
+ *
+ * What the user gets: an Edit or MultiEdit the editor allowed is known by the text its box computed,
+ * as a Write is by its own text, so a change of yours that lands between the engine's edit and the
+ * moment its result is read is not taken for the engine's text and is kept at the next write.  The
+ * first edit of that file held without a digest takes it.
+ */
+void wpe_host_edit_landing(wpe_host *h, const char *path, const char *text)
+{
+ int i;
+ if (!h || !path || !text) return;
+ for (i = 0; i < h->nannounced; i++) {
+  if (h->announced[i].sha[0] || strcmp(h->announced[i].path, path)) continue;
+  wpe_runhash_sha256_hex(text, strlen(text), h->announced[i].sha);
+  return;
+ }
 }
 
 /** host_announced_drop - Forget the held edit at @i: its text is freed and the last one takes its place. */

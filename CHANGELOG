@@ -44,11 +44,22 @@ Bugs fixed in 1.6.x:
   no part of a name, where a tool that takes a word or a jar entry stops reading.
 * Security: a hosted WebFetch of a file: URL is refused with the reason.  A place
   with blanks around it is also judged without them, as a tool that trims reads
-  it.  A hosted read is judged on every place it names, a Glob pattern beyond the
-  workspace included, so it is asked about at auto; a Grep pattern is no place.
+  it, a no-break or ideographic space included.  A hosted read is judged on every
+  place it names, a Glob pattern beyond the workspace included, so it is asked
+  about at auto; a Glob pattern is also judged below the Glob's own path, where a
+  link may lead out; a Grep pattern is no place.  A pattern that climbs with ..
+  after a wildcard or a choice (**/../x, {..,a}/x) is refused with the reason.
 * A diff the assistant could not make for want of memory is said as such and
   nothing of it is applied, where Apply all could put an empty or cut-short text
-  in the window.
+  in the window.  The review still lists a file whose diff could not be made,
+  and r still restores it; a Multi-file row says it was not counted, not
+  (+0 -0), and Apply all no longer counts that file as applied.
+* In a terminal narrower than 68 columns the assistant's prompt box fits the
+  terminal, so what you type reaches its field and is sent; the box used to be
+  cut at the right with no field, and the turn never started.
+* A hosted Edit you allowed is known by the text the box showed, as a Write is,
+  so an edit of yours that lands before the editor reads the engine's result is
+  kept at the engine's next write.
 * The assistant pane wraps a line that holds a tab or a control byte where it is
   drawn, so no word of it is pushed past the pane's edge and lost.
 * A hosted write to a file that does not exist yet is asked about even when it is
