@@ -1477,6 +1477,15 @@ def merge_fetched(fetched, tracked):
     return merged
 
 
+# What bringing a record from CI can raise when nothing usable came back: no
+# gh or no network (OSError, a gh failure), an answer that is not JSON or not a
+# zip (a cut transfer), a listing or a bundle without the expected entries.
+# fetch and refresh both name these and go on with the tracked record, so an
+# offline machine or a broken download never blocks a plan or a gate.
+DOWNLOAD_ERRORS = (OSError, subprocess.SubprocessError, ValueError, KeyError,
+                   IndexError, zipfile.BadZipFile)
+
+
 def download_newest(repo, branch):
     """(record, run id) of the newest unexpired `suite-timings` artifact of
     @branch, or (None, 0) when the branch holds none.  gh errors, a bad zip and
@@ -1508,7 +1517,7 @@ def cmd_fetch(args):
         measured = measured_layers(upgraded_record(fetched))
         merged = merge_fetched(fetched, load_record(TRACKED_RECORD))
         save_record(normalise_settle(merged, args.settle_ms), args.out)
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError) as err:
+    except DOWNLOAD_ERRORS as err:
         print("fetch: no record fetched (%s); the tracked record is used" % err)
         return 0
     print("fetch: record of run %s, which measured %s"
@@ -1731,8 +1740,7 @@ def cmd_refresh(args):
     file as it is: nothing blocks offline."""
     try:
         fetched, label = candidate_record(args)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError,
-            IndexError) as err:
+    except DOWNLOAD_ERRORS as err:
         print("refresh: not checked (%s)" % err)
         return 0
     if fetched is None:

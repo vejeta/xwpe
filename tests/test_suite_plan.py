@@ -1205,3 +1205,80 @@ def test_the_prune_drops_the_rows_of_gone_files_and_the_seeds_of_a_runner_layer(
     pruned = suite_plan.prune_record(record, root)
     assert sorted(pruned["rows"]) == ["tests/test_a.py::t", "tests/x11/test_x.py::t"], pruned["rows"]
     assert pruned["untimed"] == {"tests/test_a.py::u": "skipped"}, pruned["untimed"]
+
+
+def test_refresh_refuses_a_layer_going_back_even_beside_a_layer_moving_forward(tmp_path):
+    """A candidate whose ncurses layer is a newer run but whose x11 layer is an
+    older one is refused, whatever order the layers are read in: bringing it
+    would put an older measurement of x11 in place of a newer one."""
+    old = {"tests/test_a.py::t%d" % n: 10.0 for n in range(10)}
+    old.update({"tests/x11/test_g.py::x%d" % n: 8.0 for n in range(10)})
+    tracked = run_record(old, 100)
+    many = dict(old, **new_rows_beyond(suite_plan.REFRESH_MIN_ROWS + 5))
+    candidate = run_record(many, 200)
+    candidate["layers"]["x11"]["source"] = "run-50"
+    for node in candidate["rows"]:
+        if suite_plan.layer_of(node) == "x11":
+            candidate["rows"][node] = [8.0, "run-50"]
+    status, text, path, before = refresh_in(tmp_path, tracked, candidate)
+    assert status == 0 and "refused" in text and "x11 goes back" in text, text
+    assert path.read_bytes() == before
+
+
+def test_the_record_rules_leave_the_local_rows_of_a_seed_layer_alone():
+    """A layer a local run seeded (host kind seed) holds local sources by
+    design: the first times of a layer no runner has measured yet.  Only a
+    runner layer is held to run sources, so such a record has no finding."""
+    rows = {"tests/x11/test_g.py::x%d" % n: 8.0 for n in range(10)}
+    record = run_record(rows, 100)
+    record["layers"]["x11"]["host_kind"] = suite_plan.HOST_SEED
+    record["layers"]["x11"]["source"] = "local-1"
+    record["rows"] = {node: [8.0, "local-1"] for node in rows}
+    assert suite_plan.record_problems(record) == []
+
+
+def test_refresh_is_due_once_the_candidate_names_the_minimum_of_new_rows(tmp_path):
+    """Exactly REFRESH_MIN_ROWS rows new to the record make a refresh due:
+    the minimum counts, it is not a bound to pass."""
+    old = {"tests/test_a.py::t%d" % n: 10.0 for n in range(10)}
+    tracked = run_record(old, 100)
+    exact = dict(old, **new_rows_beyond(suite_plan.REFRESH_MIN_ROWS))
+    status, text, path, before = refresh_in(tmp_path, tracked, run_record(exact, 200), "--check")
+    assert status == 1 and "refresh: due" in text, text
+    assert path.read_bytes() == before
+
+
+def gh_stub_with_a_bad_zip(tmp_path):
+    """A `gh` on PATH whose artifact listing names one record of branch main
+    and whose download is not a zip: the answer a cut transfer gives."""
+    stub_dir = tmp_path / "bin"
+    stub_dir.mkdir()
+    listing = json.dumps({"artifacts": [{
+        "id": 7, "name": suite_plan.ARTIFACT_NAME, "expired": False,
+        "created_at": "2026-12-01T00:00:00Z",
+        "workflow_run": {"id": 99, "head_branch": "main"}}]})
+    stub = stub_dir / "gh"
+    stub.write_text("#!/bin/sh\ncase \"$2\" in\n*/zip) echo 'not a zip' ;;\n"
+                    "*) echo '%s' ;;\nesac\n" % listing)
+    stub.chmod(0o755)
+    return "%s:/usr/bin:/bin" % stub_dir
+
+
+def test_a_bad_download_is_named_and_blocks_neither_refresh_nor_fetch(tmp_path):
+    """A download that is not a zip is a record that could not be brought:
+    refresh says it did not check and exits 0 (a gate then reads "not checked",
+    not "due"), and fetch falls back to the tracked record, exactly as when
+    the network is down."""
+    path = gh_stub_with_a_bad_zip(tmp_path)
+    argv = [sys.executable, SUITE_PLAN, "refresh", "--repo", "o/r", "--branch", "main",
+            "--check", "--tracked", str(tmp_path / "t.json")]
+    done = gui_owner.run_nested(argv, RUN_TIMEOUT_S, cwd=str(tmp_path),
+                                extra_env={"HOME": str(tmp_path), "PATH": path})
+    text = (done.stdout + done.stderr).decode("utf-8", "replace")
+    assert done.returncode == 0 and "refresh: not checked (" in text, text
+    argv = [sys.executable, SUITE_PLAN, "fetch", "--repo", "o/r", "--branch", "main",
+            "--out", str(tmp_path / "out.json")]
+    done = gui_owner.run_nested(argv, RUN_TIMEOUT_S, cwd=str(tmp_path),
+                                extra_env={"HOME": str(tmp_path), "PATH": path})
+    text = (done.stdout + done.stderr).decode("utf-8", "replace")
+    assert done.returncode == 0 and "fetch: no record fetched (" in text, text
