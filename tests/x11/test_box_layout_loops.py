@@ -49,7 +49,7 @@ def _has(lines, matcher):
 RUN_ENV = dict(TRACED, XWPE_TEST_SOURCE=GATE_SOURCE, XWPE_TEST_GATE="c",
                XWPE_TEST_FILE="g.c")
 # The system refuses the program a terminal: its output comes on a pipe.
-NO_TERMINAL_ENV = dict(RUN_ENV, XWPE_TEST_FAIL="openpty")
+NO_TERMINAL_ENV = dict(RUN_ENV, XWPE_TEST_FAULT="openpty:1")
 
 
 # @scenario SC-box-10

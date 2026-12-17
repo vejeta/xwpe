@@ -258,9 +258,6 @@ typedef struct {
 #define WPE_CHILD_NOTE_NONE          0
 #define WPE_CHILD_NOTE_OVERLAY_DEEP  1   /* the hooks' private copy of git has options past the mount page */
 
-/* The steps a test makes fail (XWPE_TEST_FAIL, comma-separated).  See wpe_child_test_hook. */
-#define WPE_CHILD_HOOK_CONTAIN_WRAPPER "contain-wrapper"   /* the sandbox's wrapper is given a broken overlay */
-int wpe_child_test_hook(const char *name);
 /* One line of the sandbox's own words into the trace, cut to a fixed length (the unit test of the cut). */
 void wpe_child_helper_stream_line(const char *text, size_t len);
 

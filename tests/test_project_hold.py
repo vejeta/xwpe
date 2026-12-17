@@ -15,7 +15,7 @@ import stat
 from mode_premise import file_mode_is_obeyed
 from wpe_driver import WpeSession, pane_frame_drawn, wait_screen, wait_until
 
-NO_BIRTH = {"XWPE_TEST_FAIL": "seen-no-birth"}
+NO_BIRTH = {"XWPE_TEST_FAULT": "seen-no-birth:1"}
 
 THIS_PROJECT = ("#\n# xwpe - project-file: p.prj\n#\nCMP=\tgcc\nCMPFLAGS=\t-g\n"
                 "LDFLAGS=\t\nEXENAME=\tp\nCMPSWTCH=\tgnu\n\nFILES=\tm.c \n")

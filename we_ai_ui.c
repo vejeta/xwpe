@@ -4917,10 +4917,6 @@ static char *ai_line_refuse(FENSTER *f, const char *lead, const char *at,
  return result;
 }
 
-/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL
-   the chat's read_file has no text to give, as when memory runs out. */
-#define AI_TEST_FAIL_ENV_NAME     "XWPE_TEST_FAIL"
-#define AI_TEST_CHAT_READ_NO_TEXT "ai-chat-read-no-text"
 
 /**
  * ai_chat_read_file - Read a file for the chat's tool turn.
@@ -4929,16 +4925,15 @@ static char *ai_line_refuse(FENSTER *f, const char *lead, const char *at,
  *
  * A read that cannot give its text (memory ran out) still answers the tool
  * turn, so the chat goes on to an answer with a note instead of showing the
- * model's tool line as if it were the answer.  XWPE_TEST_FAIL names the
- * word that lets a test play that case.
+ * model's tool line as if it were the answer.  The seam ai-chat-read-no-text
+ * (we_testseam.h) lets a test play that case.
  * Return: AI_STEP_RESULT.
  */
 static enum ai_tool_step ai_chat_read_file(ai_chat_session *s, const char *tool, const char *arg,
                                            char **text)
 {
  char *got = ai_tool_run_read(s->ref, tool, arg);
- const char *hook = getenv(AI_TEST_FAIL_ENV_NAME);
- if (hook && strstr(hook, AI_TEST_CHAT_READ_NO_TEXT)) {
+ if (wpe_test_fault_count(WPE_TEST_FAULT_AI_CHAT_READ_NO_TEXT) != 0) {
   free(got);
   got = NULL;
  }
@@ -8808,31 +8803,15 @@ enum ai_answer { AI_ANSWER_NO = 0, AI_ANSWER_YES = 1, AI_ANSWER_LOST = 2 };
 /* The word the editor's own write puts first in its box's title. */
 #define AI_WRITE_BOX_VERB "Write"
 #define AI_WRITE_BOX_HINT        " y allow  n / Esc deny  PgUp/PgDn "
-/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL the rows of a write box
-   cannot be made, as when memory runs out. */
-#define AI_TEST_WRITE_BOX_NO_ROWS "ai-write-box-no-rows"
-/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL one row of a write
-   box is lost, as when the memory for it runs out. */
-#define AI_TEST_DIFF_ROW_LOST "ai-diff-row-lost"
-/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL the diff of a write
-   box cannot be made, as when memory runs out inside the diff. */
-#define AI_TEST_DIFF_NO_SEGMENTS "ai-diff-no-segments"
-/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL a write box cannot be
-   drawn, as when its window cannot be made. */
-#define AI_TEST_WRITE_BOX_NOT_DRAWN "ai-write-box-not-drawn"
+/* Test-only seams of the write box (we_testseam.h), without effect in a
+   user's session: ai-write-box-no-rows (the rows of a write box cannot be
+   made, as when memory runs out), ai-diff-row-lost (one row of a write box
+   is lost, as when the memory for it runs out), ai-diff-no-segments (the
+   diff of a write box cannot be made, as when memory runs out inside the
+   diff) and ai-write-box-not-drawn (a write box cannot be drawn, as when
+   its window cannot be made). */
 /* What the pane says when a write was refused for want of memory to show it. */
 #define AI_WRITE_BOX_NO_MEMORY_LINE "[agent] not written: no memory left to show the change"
-
-/**
- * ai_test_fail_has - Does XWPE_TEST_FAIL carry this word?  A user's session never does.
- * @word: the hook's word.
- */
-static int ai_test_fail_has(const char *word)
-{
- const char *hook = getenv(AI_TEST_FAIL_ENV_NAME);
-
- return hook && strstr(hook, word);
-}
 
 /**
  * ai_write_box_segments - The diff of a write box's two texts.
@@ -8845,7 +8824,7 @@ static int ai_write_box_segments(const char *old_text, const char *new_text, wpe
 {
  int n = wpe_ai_diff_segments(old_text, new_text, segs);
 
- if (!ai_test_fail_has(AI_TEST_DIFF_NO_SEGMENTS)) return n;
+ if (wpe_test_fault_count(WPE_TEST_FAULT_AI_DIFF_NO_SEGMENTS) == 0) return n;
  wpe_ai_segs_free(*segs, n);
  *segs = NULL;
  return 0;
@@ -8858,11 +8837,9 @@ static int ai_write_box_segments(const char *old_text, const char *new_text, wpe
  */
 static int ai_write_box_alloc(int cap, char ***rt, int **ra)
 {
- const char *hook = getenv(AI_TEST_FAIL_ENV_NAME);
-
  *rt = NULL;
  *ra = NULL;
- if (hook && strstr(hook, AI_TEST_WRITE_BOX_NO_ROWS)) return -1;
+ if (wpe_test_fault_count(WPE_TEST_FAULT_AI_WRITE_BOX_NO_ROWS) != 0) return -1;
  *rt = malloc((size_t)cap * sizeof **rt);
  *ra = malloc((size_t)cap * sizeof **ra);
  if (*rt && *ra) return 0;
@@ -8916,9 +8893,7 @@ typedef struct {
  */
 static void ai_diff_add_row(ai_diff_rows *rows, char *text, int attr)
 {
- const char *hook = getenv(AI_TEST_FAIL_ENV_NAME);
-
- if (hook && strstr(hook, AI_TEST_DIFF_ROW_LOST) && !rows->lost) {
+ if (wpe_test_fault_count(WPE_TEST_FAULT_AI_DIFF_ROW_LOST) != 0 && !rows->lost) {
   free(text); rows->lost = 1; return;      /* the hook loses the first row only */
  }
  if (!text) { rows->lost = 1; return; }
@@ -8967,7 +8942,7 @@ static void ai_diff_add_mark_row(FENSTER *f, ai_diff_rows *rows,
  */
 static int ai_write_box_show(FENSTER *f, char **rt, int *ra, int nrows, const char *title)
 {
- if (ai_test_fail_has(AI_TEST_WRITE_BOX_NOT_DRAWN)) return WPE_AI_BOX_NOT_SHOWN;
+ if (wpe_test_fault_count(WPE_TEST_FAULT_AI_WRITE_BOX_NOT_DRAWN) != 0) return WPE_AI_BOX_NOT_SHOWN;
  return ai_diff_box_show_or_lost(f, rt, ra, nrows, title, AI_WRITE_BOX_HINT,
                                  AI_WRITE_BOX_FREE_HINT, "YN", AI_WRITE_BOX_FREE_KEYS, -1);
 }
@@ -14928,34 +14903,31 @@ int e_ai_ui_key(FENSTER *f)
    place the name leads to. */
 #define AI_TOOL_READ_MOVED_RESULT "TOOL ERROR: the file's place changed while it was being judged; nothing was read"
 
-/* Test-only hook, read like the write owner's XWPE_TEST_FAIL ones and without
-   effect when unset: with the hook's word in XWPE_TEST_FAIL, the file or
-   folder named by XWPE_TEST_SWAP_DIR is replaced by a link to
-   XWPE_TEST_SWAP_TO at the step the word names, as a program racing the
-   editor would do: after the place was looked at and before it is judged
-   (ai-swap-after-look), or after a read was judged and before it is made
-   (ai-read-swap-after-gate). */
-#define AI_TEST_FAIL_ENV        "XWPE_TEST_FAIL"
-#define AI_TEST_SWAP_AFTER_LOOK "ai-swap-after-look"
-#define AI_TEST_SWAP_AFTER_READ_GATE "ai-read-swap-after-gate"
+/* Test-only hook, without effect in a user's session: with the step's seam
+   armed (we_testseam.h), the file or folder named by XWPE_TEST_SWAP_DIR is
+   replaced by a link to XWPE_TEST_SWAP_TO at the step the seam names, as a
+   program racing the editor would do: after the place was looked at and
+   before it is judged (ai-swap-after-look), or after a read was judged and
+   before it is made (ai-read-swap-after-gate). */
+#define AI_TEST_SWAP_AFTER_LOOK WPE_TEST_FAULT_AI_SWAP_AFTER_LOOK
+#define AI_TEST_SWAP_AFTER_READ_GATE WPE_TEST_FAULT_AI_READ_SWAP_AFTER_GATE
 #define AI_TEST_SWAP_DIR_ENV    "XWPE_TEST_SWAP_DIR"
 #define AI_TEST_SWAP_TO_ENV     "XWPE_TEST_SWAP_TO"
 #define AI_TEST_SWAP_ASIDE      ".orig"
 
 /**
  * wpe_ai_test_swap_at - Put a link where a file or folder was, when the test asks at this step.
- * @step: the hook's word for the step the editor is at.
+ * @step: the seam of the step the editor is at.
  *
- * Does nothing unless XWPE_TEST_FAIL carries @step and the two swap
- * variables are set.
+ * Does nothing unless a test run armed @step and the two swap variables are
+ * set.
  */
-void wpe_ai_test_swap_at(const char *step)
+void wpe_ai_test_swap_at(WpeTestFault step)
 {
- const char *hook = getenv(AI_TEST_FAIL_ENV);
  const char *dir = getenv(AI_TEST_SWAP_DIR_ENV);
  const char *to = getenv(AI_TEST_SWAP_TO_ENV);
  char aside[WPE_PATH_RESOLVED_MAX];
- if (!hook || !strstr(hook, step) || !dir || !to) return;
+ if (wpe_test_fault_count(step) == 0 || !dir || !to) return;
  if (WPE_FMT_WHOLE(aside, "%s%s", dir, AI_TEST_SWAP_ASIDE) != WPE_FMT_OK) return;
  if (rename(dir, aside) != 0) return;
  if (symlink(to, dir) != 0) rename(aside, dir);

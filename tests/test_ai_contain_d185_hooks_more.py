@@ -284,5 +284,5 @@ def test_h_an_esc_already_queued_stops_the_hooks_within_two_seconds(tmp_path):
             _trace_text(trace)[-600:]
         _end_of_commit(s, trace)
 
-    shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, more={"XWPE_TEST_WAIT_KEY_QUEUED": "1"})
+    shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, more={"XWPE_TEST_FAULT": "wait-key-queued:1"})
     assert _head(ws, tmp_path) == before

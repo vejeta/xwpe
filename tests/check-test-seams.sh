@@ -37,6 +37,11 @@
 #  6. Under tests/, the name XWPE_TEST_SEAMS occurs only in the files of the
 #     harness and of the owner's own rows: no other row sets the guard for
 #     itself.
+#  7. The name XWPE_TEST_FAIL, the variable the steps a test makes fail used
+#     to be read from, occurs in no product source at all (a string literal,
+#     joined or split, or the bare token).  A step that fails is a row of
+#     WPE_TEST_FAULTS, asked through wpe_test_fault_count, so a copy of the old
+#     variable in a user's shell changes nothing.
 #
 # Comments are blanked, and literals are kept, because the rules are about
 # literals.  Functions are found by brace depth, one line at a time.
@@ -71,17 +76,10 @@ BLANK_C=$(cat "$(dirname "$0")/blank-c.awk")
 # Rule 2's baseline: the product files that still name an XWPE_TEST variable
 # of their own, and how many times.  The passes that move them to the owner
 # lower these to nothing.
-BASELINE="we_ai_ui.c 4
-we_ai_wait.c 1
-we_ai_ws.c 8
-we_child.c 1
+BASELINE="we_ai_ui.c 2
+we_ai_ws.c 3
 we_dap_sync.c 1
-we_fileop.c 1
-we_places.h 1
-we_read.c 1
-we_seen.h 1
-we_testdump.c 1
-we_write.c 1"
+we_testdump.c 1"
 
 # The files that may hold XWPE_TEST_SEAMS under tests/ (rule 6).
 GUARD_FILES="tests/gui_owner.py
@@ -169,11 +167,14 @@ scan() {
     }
     # name_literals(kept, prev) - rules 1 and 2 on one line and the join of
     # it with the line before.
-    function name_literals(kept, prev,   j, jp, j2, own, extra) {
+    function name_literals(kept, prev,   j, jp, j2, own, extra, oldown, oldextra) {
       j = join(kept); jp = join(prev); j2 = join(prev " " kept)
       own = hits(j, "XWPE_TEST_(FAULT|CRASH|SEAMS)")
       extra = hits(j2, "XWPE_TEST_(FAULT|CRASH|SEAMS)") - hits(jp, "XWPE_TEST_(FAULT|CRASH|SEAMS)") - own
       if (own > 0 || extra > 0) note("r1", curfn, "XWPE_TEST-variable")
+      oldown = hits(j, "XWPE_TEST_FAIL")
+      oldextra = hits(j2, "XWPE_TEST_FAIL") - hits(jp, "XWPE_TEST_FAIL") - oldown
+      if (oldown > 0 || oldextra > 0) note("r7", curfn, "XWPE_TEST_FAIL")
       count += hits(j, "XWPE_TEST") + ((hits(j2, "XWPE_TEST") - hits(jp, "XWPE_TEST") - hits(j, "XWPE_TEST") > 0) ? 1 : 0)
     }
     function finish() {
@@ -234,9 +235,11 @@ has_row() {
   hr_name=$1
   shift
   [ $# -gt 0 ] || return 1
-  grep -Eqs "[\"' ]$hr_name:([0-9]|%d)" "$@" && return 0
+  grep -Eqs "[\"' ,]$hr_name:([0-9]|%d)" "$@" && return 0
   for hr_file in "$@"; do
     grep -qs '%s:%d' "$hr_file" && grep -qs "\"$hr_name\"" "$hr_file" && return 0
+    # A C unit test arms bare words through tests/seam_arm.h, which adds ":1".
+    grep -qs 'seam_arm\.h' "$hr_file" && grep -Eqs "[\"',]$hr_name[\",]" "$hr_file" && return 0
   done
   return 1
 }
@@ -327,6 +330,15 @@ canary we_edit.c 'static void f(void) { getenv("XWPE_TEST_"
    "SEAMS"); }' ' r1 f XWPE_TEST-variable' || blind=1
 canary we_edit.c '#define STR(x) #x
 static const char *n = STR(XWPE_TEST_CRASH);' ' r1 - XWPE_TEST-variable' || blind=1
+# rule 7: the old step variable, read, named in a macro, split in two literals
+canary we_child.c 'static int f(void) { return getenv("XWPE_TEST_FAIL") != 0; }' ' r7 f XWPE_TEST_FAIL' || blind=1
+canary we_fileop.c '#define FAIL_ENV "XWPE_TEST_FAIL"
+static void f(void) { }' ' r7 - XWPE_TEST_FAIL' || blind=1
+canary we_write.c 'static int f(void) { return getenv("XWPE_TEST_" "FAIL") != 0; }' ' r7 f XWPE_TEST_FAIL' || blind=1
+canary we_write.c 'static int f(void) { return getenv("XWPE_TEST_"
+   "FAIL") != 0; }' ' r7 f XWPE_TEST_FAIL' || blind=1
+canary we_read.c '#define STR(x) #x
+static const char *n = STR(XWPE_TEST_FAIL);' ' r7 - XWPE_TEST_FAIL' || blind=1
 # rule 2: a private variable is counted, also when its name is split
 canary we_new.c 'static void f(void) { getenv("XWPE_TEST_NEW"); }' 'COUNT we_new.c 1' || blind=1
 canary we_new.c 'static void f(void) { getenv("XWPE_TEST_" "NEW"); getenv("XWPE_TEST" "_OTHER"); }' 'COUNT we_new.c 2' || blind=1
@@ -358,6 +370,13 @@ y = "%s:%d" % ("beta-one", 3)' none || blind=1
 canary3 quoted 'we_x.c ALPHA
 we_y.c BETA_ONE' 'x = "alpha:1"
 y = "beta-one"' 'r3 BETA_ONE no-row-for-beta-one' || blind=1
+canary3 bare 'we_x.c ALPHA
+we_y.c BETA_ONE' '#include "seam_arm.h"
+ hooks_on("alpha,beta-one");' none || blind=1
+canary3 barenoinclude 'we_x.c ALPHA
+we_y.c BETA_ONE' ' hooks_on("alpha,beta-one");' 'r3 ALPHA no-row-for-alpha' || blind=1
+canary3 list 'we_x.c ALPHA
+we_y.c BETA_ONE' 'x = "alpha:1,beta-one:1"' none || blind=1
 # rule 6: the guard's name in a row that is not allowed to hold it
 mkdir -p "$WORK/r6/tests"
 printf '%s\n' 'env = {"XWPE_TEST_SEAMS": "1"}' > "$WORK/r6/tests/test_other.py"
@@ -374,6 +393,7 @@ fi
 # clean uses: nothing named
 canary we_edit.c 'void f(void) { /* XWPE_TEST_FAULT and XWPE_TEST_CRASH */ }' none || blind=1
 canary we_edit.c 'void f(void) { int xwpe_test_fault = 0; wpe_test_fault_count(1); }' none || blind=1
+canary we_child.c 'static int f(void) { return wpe_test_fault_count(WPE_TEST_FAULT_OPENPTY) != 0; }' none || blind=1
 canary we_term.c 'static void e_t_test_crash_hook(void)
 {
  if (wpe_test_crash_wanted())
@@ -426,7 +446,7 @@ if ! diff "$WORK/baseline" "$WORK/counts" > "$WORK/counts.diff"; then
 fi
 # Rule 3 and 6 over the tests.
 find "$SRCDIR/tests" -name .venv -prune -o -name __pycache__ -prune -o -type f \
-  \( -name '*.py' -o -name '*.c' \) -print | sort > "$WORK/tests.all"
+  \( -name '*.py' -o -name '*.c' -o -name seam_arm.h \) -print | sort > "$WORK/tests.all"
 grep -v -e '/test_testseam\.c$' -e '/test_test_seams\.py$' "$WORK/tests.all" > "$WORK/tests.rows"
 # shellcheck disable=SC2086
 used_ids $files > "$WORK/used"

@@ -171,7 +171,7 @@ def test_a_bit_the_system_refuses_is_named_on_the_status_row(tmp_path):
     _write(os.path.join(folder, "inner.c"), "C\n")
     _write(os.path.join(folder, "sub", "deep.txt"), "D\n")
     os.chmod(folder, 0o2755)
-    env = {"XWPE_TEST_FAIL": "fileop-refuse-special"}
+    env = {"XWPE_TEST_FAULT": "fileop-refuse-special:1"}
     with WpeSession(wd, "int main;\n", env_extra=env) as s:
         _folder_op(s, ALT_O, "sg", "sgcopy")
         _wait_for(s, lambda: os.path.exists(os.path.join(wd, "sgcopy", "sub", "deep.txt")), "the copy")
@@ -199,7 +199,7 @@ def test_a_sentence_longer_than_the_status_row_keeps_its_start(tmp_path):
     _write(os.path.join(folder, "inner.c"), "C\n")
     os.chmod(folder, 0o2755)
     long_name = "a_destination_folder_with_a_rather_long_name_" + "x" * 30
-    env = {"XWPE_TEST_FAIL": "fileop-refuse-special"}
+    env = {"XWPE_TEST_FAULT": "fileop-refuse-special:1"}
     with WpeSession(wd, "int main;\n", env_extra=env) as s:
         _folder_op(s, ALT_O, "sg", long_name)
         _wait_for(s, lambda: os.path.exists(os.path.join(wd, long_name, "inner.c")), "the copy")

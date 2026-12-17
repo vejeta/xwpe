@@ -719,8 +719,8 @@ def reread_rows_5_6_raw(config, result, sources):
     """Rows 5 and 6 from the raw source, for a compiler that expands macros.
 
     With no -fdirectives-only the preprocessed text has a macro's value in
-    place of its name: a getenv(WPE_SEEN_TEST_FAIL_ENV) reads as a literal
-    "XWPE_TEST_FAIL" at the call, and KEY_MOUSE reads as a number.  Row 5
+    place of its name: a getenv(SEAM_FAULT_VAR) reads as a literal
+    "XWPE_TEST_FAULT" at the call, and KEY_MOUSE reads as a number.  Row 5
     (the string literal kept, comments hollowed) and row 6 (the symbols in
     code) are judged on the file as written instead.  The count is of every
     arm of an #if, not only the arms this build compiles; a count above the

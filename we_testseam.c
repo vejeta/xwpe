@@ -20,9 +20,14 @@
 #define SEAM_GUARD_ON "1"
 #define SEAM_CRASH_ON "1"
 
-#define SEAM_NOTE_MAX 4
+#define SEAM_NOTE_MAX 12
 #define SEAM_NOTE_SIZE 160
 #define SEAM_LINE_SIZE 640
+
+/* The separator of the faults in one value, and the most bytes one fault may
+   take ("<name>:<N>@<k>"; the longest name is well inside it). */
+#define SEAM_LIST_SEPARATORS ","
+#define SEAM_SPEC_SIZE 96
 
 /* Every row of the table, by id. */
 #define SEAM_NAME_ROW(id, name, entry, built, what) name,
@@ -37,8 +42,8 @@ static const char seam_known_names[] = WPE_TEST_FAULTS(SEAM_LIST_ROW);
 
 /* What this run was asked for.  All zero until a begin has run (I1). */
 static int seam_guard_on;
-static int seam_fault_armed;
-static WpeTestFaultSpec seam_fault;
+static int seam_fault_count;                       /* how many faults are armed */
+static WpeTestFaultSpec seam_faults[WPE_TEST_FAULT_COUNT];   /* by id; count 0 = not armed */
 static int seam_crash_wanted;
 static char seam_notes[SEAM_NOTE_MAX][SEAM_NOTE_SIZE];
 static int seam_note_count;
@@ -49,8 +54,8 @@ static int seam_note_count;
 static void seam_reset(void)
 {
  seam_guard_on = 0;
- seam_fault_armed = 0;
- memset(&seam_fault, 0, sizeof seam_fault);
+ seam_fault_count = 0;
+ memset(seam_faults, 0, sizeof seam_faults);
  seam_crash_wanted = 0;
  seam_note_count = 0;
 }
@@ -259,6 +264,12 @@ static void seam_reason_text(char *buf, size_t size, const char *text, WpeTestFa
  case WPE_TEST_PARSE_BAD_CRASH:
   wpe_fmt_shown(buf, size, "the only value is %s", SEAM_CRASH_ON);
   break;
+ case WPE_TEST_PARSE_DUPLICATE:
+  wpe_fmt_shown(buf, size, "this fault is named twice in one value");
+  break;
+ case WPE_TEST_PARSE_TOO_LONG:
+  wpe_fmt_shown(buf, size, "a fault is longer than %d bytes", SEAM_SPEC_SIZE - 1);
+  break;
  case WPE_TEST_PARSE_OK:
   buf[0] = '\0';
   break;
@@ -334,17 +345,81 @@ static void seam_note_ignored(const char *guard, const char *fault, const char *
 static void seam_note_armed(void)
 {
  char note[SEAM_NOTE_SIZE];
+ int id;
 
- if (seam_fault_armed)
+ for (id = 0; id < WPE_TEST_FAULT_COUNT; id++)
  {
-  WPE_FMT_SHOWN(note, "test seams on: fault %s:%d", seam_names[seam_fault.id],
-                seam_fault.count);
+  if (seam_faults[id].count == 0)
+   continue;
+  WPE_FMT_SHOWN(note, "test seams on: fault %s:%d", seam_names[id],
+                seam_faults[id].count);
   seam_add_note(note);
  }
- else
+ if (seam_fault_count == 0)
   seam_add_note("test seams on: no fault");
  if (seam_crash_wanted)
   seam_add_note("test seams on: crash wanted");
+}
+
+/**
+ * seam_arm_one - Read one fault of a value and arm it.
+ * @text: the fault, "<name>:<N>" or "<name>:<N>@<k>", ended by a NUL.
+ *
+ * Return: OK, or the reason the fault was refused; DUPLICATE when the table
+ * row was already armed by an earlier fault of the same value.
+ */
+static WpeTestFaultParse seam_arm_one(const char *text)
+{
+ WpeTestFaultSpec spec;
+ WpeTestFaultParse reason;
+
+ memset(&spec, 0, sizeof spec);
+ reason = wpe_test_fault_parse(text, &spec);
+ if (reason != WPE_TEST_PARSE_OK)
+  return reason;
+ if (seam_faults[spec.id].count != 0)
+  return WPE_TEST_PARSE_DUPLICATE;
+ seam_faults[spec.id] = spec;
+ seam_fault_count++;
+ return WPE_TEST_PARSE_OK;
+}
+
+/**
+ * seam_arm_list - Read the faults of one XWPE_TEST_FAULT value.
+ * @program: the editor's name.
+ * @value: the faults, separated by commas.
+ *
+ * One fault or several, each row of the table at most once.  An empty
+ * place between two commas, a fault too long to be one, a name given twice
+ * and any fault wpe_test_fault_parse refuses stops the start, and the line
+ * on stderr names that fault.
+ * Return: 0, or WPE_TEST_SEAMS_EXIT after the line on stderr.
+ */
+static int seam_arm_list(const char *program, const char *value)
+{
+ char one[SEAM_SPEC_SIZE];
+ WpeTestFaultParse reason;
+ const char *at = value;
+ size_t len;
+
+ for (;;)
+ {
+  len = strcspn(at, SEAM_LIST_SEPARATORS);
+  if (len >= sizeof one)
+  {
+   WPE_FMT_SHOWN(one, "%.*s", (int)(sizeof one - 1), at);
+   return seam_refuse(program, SEAM_FAULT_VAR, one, WPE_TEST_PARSE_TOO_LONG);
+  }
+  memcpy(one, at, len);
+  one[len] = '\0';
+  reason = seam_arm_one(one);
+  if (reason != WPE_TEST_PARSE_OK)
+   return seam_refuse(program, SEAM_FAULT_VAR, one, reason);
+  at += len;
+  if (*at == '\0')
+   return 0;
+  at++;
+ }
 }
 
 /**
@@ -357,18 +432,10 @@ static void seam_note_armed(void)
  */
 static int seam_arm(const char *program, const char *fault, const char *crash)
 {
- WpeTestFaultSpec spec;
  WpeTestFaultParse reason;
 
- if (fault != NULL)
- {
-  memset(&spec, 0, sizeof spec);
-  reason = wpe_test_fault_parse(fault, &spec);
-  if (reason != WPE_TEST_PARSE_OK)
-   return seam_refuse(program, SEAM_FAULT_VAR, fault, reason);
-  seam_fault = spec;
-  seam_fault_armed = 1;
- }
+ if (fault != NULL && seam_arm_list(program, fault) != 0)
+  return WPE_TEST_SEAMS_EXIT;
  if (crash != NULL)
  {
   reason = wpe_test_crash_parse(crash);
@@ -438,9 +505,9 @@ int wpe_test_seams_on(void)
  */
 int wpe_test_fault_count(WpeTestFault id)
 {
- if (!seam_guard_on || !seam_fault_armed || seam_fault.id != id)
+ if (!seam_guard_on || (int)id < 0 || (int)id >= WPE_TEST_FAULT_COUNT)
   return 0;
- return seam_fault.count;
+ return seam_faults[id].count;
 }
 
 /**
@@ -451,9 +518,10 @@ int wpe_test_fault_count(WpeTestFault id)
  */
 int wpe_test_fault_entry(WpeTestFault id)
 {
- if (!seam_guard_on || !seam_fault_armed || seam_fault.id != id)
+ if (!seam_guard_on || (int)id < 0 || (int)id >= WPE_TEST_FAULT_COUNT ||
+     seam_faults[id].count == 0)
   return 0;
- return seam_fault.entry;
+ return seam_faults[id].entry;
 }
 
 /** wpe_test_crash_wanted - 1 when the test asked the editor to crash itself. */

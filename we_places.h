@@ -27,15 +27,12 @@ static inline int wpe_own_dir_mine_alone(const struct stat *st)
         (st->st_mode & (S_IWGRP | S_IWOTH)) == 0;
 }
 
-/* The test seam: XWPE_TEST_FAIL carrying this word (a list of words
-   separated by commas) makes the password-file step answer "none".  It can
-   only remove a place, never add one, so it cannot weaken a guard; a row
-   that removes HOME needs it so that it never resolves the home of the user
-   running the tests.  Under the seam the user-database home is also gone
-   from startplan_is_users_startup, which compares a folder's start-up file
-   with that home as well as with $HOME. */
-#define WPE_PLACES_TEST_FAIL_ENV  "XWPE_TEST_FAIL"
-#define WPE_PLACES_NO_PASSWD_HOME "no-passwd-home"
+/* The test seam no-passwd-home (we_testseam.h) makes the password-file step
+   answer "none".  It can only remove a place, never add one, so it cannot
+   weaken a guard; a row that removes HOME needs it so that it never resolves
+   the home of the user running the tests.  Under the seam the user-database
+   home is also gone from startplan_is_users_startup, which compares a
+   folder's start-up file with that home as well as with $HOME. */
 
 /* The name of the editor's folder below a base folder of the user's. */
 #define WPE_PLACES_SUBDIR "xwpe"

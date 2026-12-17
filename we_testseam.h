@@ -5,21 +5,28 @@
  * point) or for a crash through three variables:
  *
  *   XWPE_TEST_SEAMS = "1"                        the guard
- *   XWPE_TEST_FAULT = <name> ":" <N> [ "@" <k> ] one fault
+ *   XWPE_TEST_FAULT = <fault> { "," <fault> }    the faults, each <name> ":" <N> [ "@" <k> ]
  *   XWPE_TEST_CRASH = "1"                        the editor kills itself
+ *
+ * A step that a test makes fail (a terminal that cannot be made, a file
+ * operation that stops half way, a password file that has no home) is one
+ * row of the table below, armed with a count of 1.  Several rows may be armed
+ * in one run, each named once.
  *
  * What the user gets: a stray XWPE_TEST_FAULT or XWPE_TEST_CRASH left in a
  * shell does nothing to the editor, because both are honoured only when the
  * test harness also sets the guard.  What the test author gets: with the
  * guard, a value that cannot be read (a typo in a fault name, a count that is
- * not a number) stops the editor at its start with one line on stderr and
- * status 2, so a row never runs against an editor that has no fault.
+ * not a number, a name given twice) stops the editor at its start with one
+ * line on stderr and status 2, so a row never runs against an editor that has
+ * no fault.
  *
  * Invariants:
  *  I1. Before wpe_test_seams_begin has run, and whenever the guard is off,
  *      every query answers 0: no seam fires in a run that is not a test run.
- *  I2. After a begin that returned 0 with the guard on, the armed fault is
- *      one row of the table with a count in range, or none.
+ *  I2. After a begin that returned 0 with the guard on, each armed fault is
+ *      one row of the table with a count in range, named once, or none is
+ *      armed.
  *  I3. No other product source reads or names the three variables.
  *  I4. The owner counts nothing and refuses nothing itself.  It answers what
  *      was asked; each seam keeps its own counter and its own effect.
@@ -83,7 +90,48 @@
  X(GIT_REFUSED, "git-refused", 1, WPE_SEAM_ALWAYS, "a question of the editor's git, N its number in tests/git_questions.py: from its k-th start on no start is made and it ends as a sandbox that would not start does") \
  X(GIT_UNANSWERED, "git-unanswered", 1, WPE_SEAM_ALWAYS, "a question of the editor's git, N its number in tests/git_questions.py: from its k-th start on no start is made and it ends as a git that gave neither answer does") \
  X(GIT_SANDBOX_REFUSED, "git-sandbox-refused", 1, WPE_SEAM_ALWAYS, "as git-refused, and the run remembers the refusal for its side of git as a real refusal makes it remember it") \
- X(DEAF_WAIT, "deaf-wait", 0, WPE_SEAM_ALWAYS, "the key loop's first turn waits in a loop that watches the display but never polls the end request's pipe, as a loop with a bug does: only the end's own deadline can end the editor")
+ X(DEAF_WAIT, "deaf-wait", 0, WPE_SEAM_ALWAYS, "the key loop's first turn waits in a loop that watches the display but never polls the end request's pipe, as a loop with a bug does: only the end's own deadline can end the editor") \
+ X(OPENPTY, "openpty", 0, WPE_SEAM_ALWAYS, "the system has no terminal to give a program: the editor's one openpty is refused (we_child.c)") \
+ X(CONTAIN_WRAPPER, "contain-wrapper", 0, WPE_SEAM_ALWAYS, "the sandbox's wrapper is given an overlay with no source, so bubblewrap stops before the helper (we_contain.c)") \
+ X(FILEOP_CLOSE, "fileop-close", 0, WPE_SEAM_ALWAYS, "a file operation's close of the new file fails (we_fileop.c)") \
+ X(FILEOP_RENAME, "fileop-rename", 0, WPE_SEAM_ALWAYS, "a file operation's rename fails (we_fileop.c)") \
+ X(FILEOP_REMOVE_SOURCE, "fileop-remove-source", 0, WPE_SEAM_ALWAYS, "a move's removal of the source fails (we_fileop.c)") \
+ X(FILEOP_PLANT, "fileop-plant", 0, WPE_SEAM_ALWAYS, "a link is planted at the destination before the rename (we_fileop.c)") \
+ X(FILEOP_PLANT_SOURCE, "fileop-plant-source", 0, WPE_SEAM_ALWAYS, "a link is planted at the source before its removal (we_fileop.c)") \
+ X(FILEOP_NO_RENAMEAT2, "fileop-no-renameat2", 0, WPE_SEAM_ALWAYS, "the system has no renameat2 (we_fileop.c)") \
+ X(FILEOP_NO_LINK, "fileop-no-link", 0, WPE_SEAM_ALWAYS, "the system's file system gives no hard link (we_fileop.c)") \
+ X(FILEOP_REFUSE_SPECIAL, "fileop-refuse-special", 0, WPE_SEAM_ALWAYS, "the system refuses to keep the setgid bit (we_fileop.c)") \
+ X(FILEOP_OTHER_OWNER, "fileop-other-owner", 0, WPE_SEAM_ALWAYS, "the file looks owned by another user (we_fileop.c)") \
+ X(FILEOP_OWNER_UNREADABLE, "fileop-owner-unreadable", 0, WPE_SEAM_ALWAYS, "the file's owner cannot be read (we_fileop.c)") \
+ X(NO_PASSWD_HOME, "no-passwd-home", 0, WPE_SEAM_ALWAYS, "the password file's step answers none, so a row with no HOME never reaches the real home (we_places.c)") \
+ X(READ_PIPE_ENDS_UNTOLD, "read-pipe-ends-untold", 0, WPE_SEAM_ALWAYS, "every pipe end says it is two-way, as on FreeBSD and OpenBSD (we_read.c)") \
+ X(READ_PROBE_PIPE_FAILS, "read-probe-pipe-fails", 0, WPE_SEAM_ALWAYS, "the read owner's probe pipe cannot be made, as when descriptors ran out (we_read.c)") \
+ X(SEEN_NO_BIRTH, "seen-no-birth", 0, WPE_SEAM_ALWAYS, "every look drops the birth time, as on a system that has none (we_seen.c)") \
+ X(SEEN_BIRTH_BACK_ONLY, "seen-birth-back-only", 0, WPE_SEAM_ALWAYS, "every statx birth counts as back-only, as on FreeBSD (we_seen.c)") \
+ X(READ_NO_PIPE_IDENTITY, "read-no-pipe-identity", 0, WPE_SEAM_ALWAYS, "every pipe has no identity, as on NetBSD and OpenBSD (we_seen.c)") \
+ X(RESTORE, "restore", 0, WPE_SEAM_ALWAYS, "the restore of the old content after a failed write fails with EIO (we_write.c)") \
+ X(SWAP_BAK, "swap-bak", 0, WPE_SEAM_ALWAYS, "another file takes the backup's name before the restore looks at it (we_write.c)") \
+ X(WINDOW_FROM_PIPE, "window-from-pipe", 0, WPE_SEAM_ALWAYS, "a file window starts as one read from a pipe (we_write.c)") \
+ X(WRITE_OTHER_OWNER, "write-other-owner", 0, WPE_SEAM_ALWAYS, "the replaced file looks owned by another user (we_write.c)") \
+ X(WRITE_REPLACEMENT_CHECK_NO, "write-replacement-check-no", 0, WPE_SEAM_ALWAYS, "the look that asks whether a replaced file may be asked about says no (we_write.c)") \
+ X(EMERGENCY_SAVE_HANGS, "emergency-save-hangs", 0, WPE_SEAM_ALWAYS, "the emergency save blocks before its first byte, as a save on a dead disk would (we_write.c)") \
+ X(AI_CHAT_READ_NO_TEXT, "ai-chat-read-no-text", 0, WPE_SEAM_ALWAYS, "the chat's read_file has no text to give, as when memory runs out (we_ai_ui.c)") \
+ X(AI_WRITE_BOX_NO_ROWS, "ai-write-box-no-rows", 0, WPE_SEAM_ALWAYS, "the rows of a write box cannot be made, as when memory runs out (we_ai_ui.c)") \
+ X(AI_DIFF_ROW_LOST, "ai-diff-row-lost", 0, WPE_SEAM_ALWAYS, "the first row of a write box's diff is lost (we_ai_ui.c)") \
+ X(AI_DIFF_NO_SEGMENTS, "ai-diff-no-segments", 0, WPE_SEAM_ALWAYS, "the diff of a write box comes back empty although the texts differ (we_ai_ui.c)") \
+ X(AI_WRITE_BOX_NOT_DRAWN, "ai-write-box-not-drawn", 0, WPE_SEAM_ALWAYS, "a write box cannot be drawn, as when its window cannot be made (we_ai_ui.c)") \
+ X(AI_SWAP_AFTER_LOOK, "ai-swap-after-look", 0, WPE_SEAM_ALWAYS, "a link replaces the folder between the look and the judge (we_ai_ui.c)") \
+ X(AI_READ_SWAP_AFTER_GATE, "ai-read-swap-after-gate", 0, WPE_SEAM_ALWAYS, "a link replaces the file after a read was judged and before it is made (we_ai_ui.c)") \
+ X(AI_WALK_SWAP_BEFORE_ENTER, "ai-walk-swap-before-enter", 0, WPE_SEAM_ALWAYS, "a link replaces a folder between the walk reading its entries and entering them (we_ai_ws.c)") \
+ X(AI_HOOK_BOX_NO_ROWS, "ai-hook-box-no-rows", 0, WPE_SEAM_ALWAYS, "the rows of the hooks' question cannot be made, as when memory runs out (we_ai_ws.c)") \
+ X(AI_HOOK_EACH_NOT_SHOWN, "ai-hook-each-not-shown", 0, WPE_SEAM_ALWAYS, "the second file's box of the file by file question cannot be drawn (we_ai_ws.c)") \
+ X(STORE_FLIP, "store-flip", 0, WPE_SEAM_ALWAYS, "one stored byte of a checkpoint's file is flipped before it is checked (we_ai_ws.c)") \
+ X(APPLY_WRITE_FAIL, "apply-write-fail", 0, WPE_SEAM_ALWAYS, "N is the one-based item of an apply whose write fails, so the files are put back (we_ai_ws.c)") \
+ X(STAGE_FILE_MAX, "stage-file-max", 0, WPE_SEAM_ALWAYS, "N is the most bytes one staged file may hold, a smaller bound than the real one (we_ai_ws.c)") \
+ X(COMMIT_FAIL_INFO, "commit-fail-info", 0, WPE_SEAM_ALWAYS, "the commit line fails before the index is written, after the files were applied (we_ai_ws.c)") \
+ X(COMMIT_FAIL_REF, "commit-fail-ref", 0, WPE_SEAM_ALWAYS, "another git moves the branch before the commit line moves it (we_ai_ws.c)") \
+ X(COMMIT_FAIL_REF_INDEX, "commit-fail-ref-index", 0, WPE_SEAM_ALWAYS, "another git moves the branch and puts an entry in the index before the commit line moves it (we_ai_ws.c)") \
+ X(WAIT_KEY_QUEUED, "wait-key-queued", 0, WPE_SEAM_ALWAYS, "the assistant's wait is handed one queued key without a readable descriptor (we_ai_wait.c)")
 
 /* WPE_TEST_FAULT_<ID>: the fault ids, from 0, in the table's order. */
 #define WPE_TEST_FAULT_ENUM_ROW(id, name, entry, built, what) WPE_TEST_FAULT_##id,
@@ -102,7 +150,9 @@ typedef enum {
  WPE_TEST_PARSE_BAD_COUNT,       /* the count is not a number in range */
  WPE_TEST_PARSE_ENTRY_NOT_TAKEN, /* '@' after a fault that takes none */
  WPE_TEST_PARSE_BAD_ENTRY,       /* the entry is not a number in range */
- WPE_TEST_PARSE_BAD_CRASH        /* XWPE_TEST_CRASH is not "1" */
+ WPE_TEST_PARSE_BAD_CRASH,       /* XWPE_TEST_CRASH is not "1" */
+ WPE_TEST_PARSE_DUPLICATE,       /* a row named twice in one value */
+ WPE_TEST_PARSE_TOO_LONG         /* one fault of a value is longer than any can be */
 } WpeTestFaultParse;
 
 /* One fault as a test asked for it. */
@@ -126,7 +176,8 @@ int  wpe_test_seams_begin_from(const char *program, const char *guard,
 int  wpe_test_seams_on(void);
 
 /** The count the test gave for this fault, or 0: guard off, variable unset,
-    or another fault named. */
+    or only other faults named.  A step word of a test that makes a step fail
+    is asked the same way: non-zero when it is armed. */
 int  wpe_test_fault_count(WpeTestFault id);
 
 /** The entry (@k) the test gave for this fault; 1 without one, 0 when the
@@ -142,7 +193,8 @@ int  wpe_test_crash_wanted(void);
     out of range.  The buffer's trace lines print it byte for byte. */
 const char *wpe_test_fault_name(WpeTestFault id);
 
-/** The pure half of the reader: parse @text into @out, or say why not. */
+/** The pure half of the reader: parse @text, one fault of the value (the
+    value is a list of them separated by commas), into @out, or say why not. */
 WpeTestFaultParse wpe_test_fault_parse(const char *text, WpeTestFaultSpec *out);
 
 /** The same for XWPE_TEST_CRASH: OK for "1", BAD_CRASH for anything else. */

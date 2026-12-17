@@ -10,6 +10,7 @@
 #include <sys/types.h>
 
 #include "we_platform.h"
+#include "we_testseam.h"
 
 /* Whether this system has statx with a birth time, and which member of a
    struct stat carries one, are facts of we_platform.h. */
@@ -101,7 +102,7 @@ time_t wpe_seen_mtime(const WpeSeen *s)
 /**
  * seen_test_drops_birth - Does the test hook ask every look to drop the birth?
  *
- * XWPE_TEST_FAIL=seen-no-birth lets a row on Linux play a system without a
+ * The seam seen-no-birth lets a row on Linux play a system without a
  * birth time.  It is a test hook only: without births an answer moves from
  * SAME or OTHER to UNSURE, and a pair that differed only in its births
  * (UNSURE with them) is SAME without them.  Every look asks, so two records
@@ -109,15 +110,13 @@ time_t wpe_seen_mtime(const WpeSeen *s)
  */
 static int seen_test_drops_birth(void)
 {
- const char *hook = getenv(WPE_SEEN_TEST_FAIL_ENV);
-
- return(hook != NULL && strstr(hook, WPE_SEEN_TEST_FAIL_NO_BIRTH) != NULL);
+ return(wpe_test_fault_count(WPE_TEST_FAULT_SEEN_NO_BIRTH) != 0);
 }
 
 /**
  * seen_test_plays_back_only - Does the test hook ask every statx birth to count as back-only?
  *
- * XWPE_TEST_FAIL=seen-birth-back-only lets a row on Linux play FreeBSD, where
+ * The seam seen-birth-back-only lets a row on Linux play FreeBSD, where
  * the owner of a file can move its birth back and no call moves it forward.
  * It is read by seen_fill_statx only, the one route whose birth is the
  * kernel's; the stat route already reports the system's own class.  It cannot
@@ -126,9 +125,7 @@ static int seen_test_drops_birth(void)
  */
 static int seen_test_plays_back_only(void)
 {
- const char *hook = getenv(WPE_SEEN_TEST_FAIL_ENV);
-
- return(hook != NULL && strstr(hook, WPE_SEEN_TEST_FAIL_BIRTH_BACK_ONLY) != NULL);
+ return(wpe_test_fault_count(WPE_TEST_FAULT_SEEN_BIRTH_BACK_ONLY) != 0);
 }
 
 /**
@@ -702,16 +699,14 @@ int wpe_seen_same_now(const struct stat *a, const struct stat *b)
 /**
  * seen_test_hides_pipe_identity - Does the test hook ask every pipe to have no identity?
  *
- * XWPE_TEST_FAIL=read-no-pipe-identity lets a row on Linux play NetBSD and
+ * The seam read-no-pipe-identity lets a row on Linux play NetBSD and
  * OpenBSD.  It changes what a start descriptor and the probe pipe look like
  * through wpe_seen_ident_of; a FIFO with a name on a file system keeps its
  * own device, as it does there.  A test hook only.
  */
 static int seen_test_hides_pipe_identity(void)
 {
- const char *hook = getenv(WPE_SEEN_TEST_FAIL_ENV);
-
- return(hook != NULL && strstr(hook, WPE_SEEN_TEST_FAIL_NO_PIPE_IDENTITY) != NULL);
+ return(wpe_test_fault_count(WPE_TEST_FAULT_READ_NO_PIPE_IDENTITY) != 0);
 }
 
 /**

@@ -435,7 +435,7 @@ def test_c_a_branch_moved_during_the_commit_is_refused(tmp_path):
     ws = tmp_path / "ws"
     _repo(ws)
     index_before = (ws / ".git" / "index").read_bytes()
-    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, more={"XWPE_TEST_COMMIT_FAIL": "ref"})
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, more={"XWPE_TEST_FAULT": "commit-fail-ref:1"})
     assert _out(ws, tmp_path, "log", "-1", "--format=%s").strip() == "other", trace[-300:]
     assert (ws / ".git" / "index").read_bytes() == index_before, "the index is not the one before c"
     assert "not committed" in shown, shown
@@ -445,7 +445,7 @@ def test_c_a_branch_moved_during_the_commit_is_refused(tmp_path):
 def test_c_an_index_another_git_changed_is_left(tmp_path):
     ws = tmp_path / "ws"
     _repo(ws)
-    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, more={"XWPE_TEST_COMMIT_FAIL": "ref+index"})
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, more={"XWPE_TEST_FAULT": "commit-fail-ref-index:1"})
     assert "Another git changed your index meanwhile" in shown, shown
     assert "other-git.txt" in _out(ws, tmp_path, "ls-files"), "the other git's entry is gone"
 
@@ -456,7 +456,7 @@ def test_c_a_failed_index_write_leaves_the_index_as_it_was(tmp_path):
     _repo(ws)
     before = _head(ws, tmp_path)
     index_before = (ws / ".git" / "index").read_bytes()
-    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, more={"XWPE_TEST_COMMIT_FAIL": "info"})
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, more={"XWPE_TEST_FAULT": "commit-fail-info:1"})
     assert _head(ws, tmp_path) == before
     assert (ws / ".git" / "index").read_bytes() == index_before
 
@@ -467,7 +467,7 @@ def test_c_a_file_over_the_limit_is_refused_with_the_way_out(tmp_path):
     ws = tmp_path / "ws"
     _repo(ws)
     before = _head(ws, tmp_path)
-    shown, trace = _run_c(tmp_path, ws, "dd if=/dev/zero of=big.bin bs=4096 count=1 2>/dev/null && echo ok", more={"XWPE_TEST_STAGE_FILE_MAX": "1024"})
+    shown, trace = _run_c(tmp_path, ws, "dd if=/dev/zero of=big.bin bs=4096 count=1 2>/dev/null && echo ok", more={"XWPE_TEST_FAULT": "stage-file-max:1024"})
     assert _head(ws, tmp_path) == before
     assert "big.bin is too large for the review's commit. Commit it with git yourself." in trace, trace[-600:]
     assert "too large" in shown, shown

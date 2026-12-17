@@ -669,13 +669,15 @@ def test_a_row_may_remove_home_only_with_the_password_file_seam(owner, tmp_path)
     """With no HOME the editor asks the password file for the user's home,
     which is the machine's own.  A row that removes HOME is refused unless it
     also names the seam that makes that step answer "none"."""
-    for extra in ({"HOME": None}, {"HOME": None, "XWPE_TEST_FAIL": "restore"}):
+    # The editor no longer reads XWPE_TEST_FAIL, so that name proves nothing.
+    for extra in ({"HOME": None}, {"HOME": None, "XWPE_TEST_FAULT": "restore:1"},
+                  {"HOME": None, "XWPE_TEST_FAIL": "no-passwd-home"}):
         with pytest.raises(gui_owner.OwnerRefused) as raised:
             gui_owner._check_extra_displays(owner, extra)
         assert "no-passwd-home" in str(raised.value), str(raised.value)
-    gui_owner._check_extra_displays(owner, {"HOME": None, "XWPE_TEST_FAIL": "no-passwd-home"})
+    gui_owner._check_extra_displays(owner, {"HOME": None, "XWPE_TEST_FAULT": "no-passwd-home:1"})
     gui_owner._check_extra_displays(owner, {"HOME": None,
-                                            "XWPE_TEST_FAIL": "restore,no-passwd-home"})
+                                            "XWPE_TEST_FAULT": "restore:1,no-passwd-home:1"})
     with pytest.raises(gui_owner.OwnerRefused):
         gui_owner._check_extra_displays(owner, {"HOME": os.path.expanduser("~")})
 

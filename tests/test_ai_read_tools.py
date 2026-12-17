@@ -25,7 +25,7 @@ pytestmark = requires("enable-ai")
 
 PATCH = "TOOL apply_patch %s\n<<<<<<< SEARCH\nAAA\n=======\nBBB\n>>>>>>> REPLACE\n@@END"
 INSIDE_TEXT = "INSIDE-TEXT"      # what Tree writes into ws/in.txt
-SWAP_HOOK = {"XWPE_TEST_FAIL": "ai-read-swap-after-gate"}
+SWAP_HOOK = {"XWPE_TEST_FAULT": "ai-read-swap-after-gate:1"}
 
 
 def _pipe_in_workspace(tree):
@@ -87,7 +87,7 @@ def _sub_swap(tree):
     sub = tree.ws / "sub"
     sub.mkdir()
     (sub / "a.txt").write_text("SUB-INSIDE\n")
-    return sub, {"XWPE_TEST_FAIL": "ai-read-swap-after-gate",
+    return sub, {"XWPE_TEST_FAULT": "ai-read-swap-after-gate:1",
                  "XWPE_TEST_SWAP_DIR": str(sub), "XWPE_TEST_SWAP_TO": str(tree.out)}
 
 
@@ -127,7 +127,7 @@ def test_a_checkpoint_walk_does_not_enter_a_folder_swapped_for_a_link(tmp_path):
     sub = tree.ws / "sub"
     sub.mkdir()
     (sub / "inner.txt").write_text("INNER\n")
-    env = {"XWPE_TEST_FAIL": "ai-walk-swap-before-enter",
+    env = {"XWPE_TEST_FAULT": "ai-walk-swap-before-enter:1",
            "XWPE_TEST_SWAP_DIR": str(sub), "XWPE_TEST_SWAP_TO": str(tree.out)}
     server, boxes, screen, trace, results = _agent_run(
         tree, ["TOOL read_file %s" % (tree.ws / "in.txt")], "auto", [], env_extra=env)
@@ -148,7 +148,7 @@ def test_a_folder_the_walk_refused_keeps_its_files_on_revert(tmp_path):
     (sub / "inner.txt").write_text("USER FILE\n")
     outside = tmp_path.parent / (tmp_path.name + ".outside")
     outside.mkdir()
-    env = {"XWPE_TEST_FAIL": "ai-walk-swap-before-enter",
+    env = {"XWPE_TEST_FAULT": "ai-walk-swap-before-enter:1",
            "XWPE_TEST_SWAP_DIR": str(sub), "XWPE_TEST_SWAP_TO": str(outside)}
     # sub.orig is made non-empty again so the hook cannot swap a second time
     restore = ("TOOL run_command rm sub && mv sub.orig sub && mkdir sub.orig && "

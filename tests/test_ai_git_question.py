@@ -30,7 +30,9 @@ pytestmark = [
     needs("fact:namespaces"),
 ]
 
-WRAPPER_BROKEN = {"XWPE_TEST_FAIL": "contain-wrapper"}
+WRAPPER_BROKEN = {"XWPE_TEST_FAULT": "contain-wrapper:1"}
+# The variable the wrapper step used to be read from: nothing reads it any more.
+STRAY_WRAPPER_WORD = {"XWPE_TEST_FAIL": "contain-wrapper"}
 SANDBOX_REFUSED_PANE = "the sandbox that holds git could not be started on this system"
 COPIES_ONLY = "so only the files open in the editor are kept. The review cannot see changes to other files."
 CHECKPOINT_REFUSED_SENTENCE = "checkpoint: " + SANDBOX_REFUSED_PANE + ", " + COPIES_ONLY
@@ -108,6 +110,23 @@ def test_a_refused_question_by_the_seam_says_what_a_refused_sandbox_says(tmp_pat
     assert SANDBOX_REFUSED_PANE in by_wrapper, by_wrapper[-800:]
     assert SANDBOX_REFUSED_PANE in by_seam, by_seam[-800:]
     assert any("reply=refused" in l for l in _lines_naming(trace, "inside")), trace[-800:]
+
+
+# @scenario SC-ai-agent-99
+@pytest.mark.parametrize("guard", ["with the guard", "without the guard"])
+def test_a_stray_wrapper_word_in_the_environment_leaves_the_sandbox_starting(tmp_path, guard):
+    """XWPE_TEST_FAIL=contain-wrapper left in a shell does not refuse the sandbox that holds git.
+
+    Red when the editor reads that variable itself: the checkpoint's pane then says the sandbox could not
+    be started and the trace holds no checkpoint ref.  The seam form (XWPE_TEST_FAULT with the guard,
+    WRAPPER_BROKEN) still refuses it, in the row above.
+    """
+    more = dict(STRAY_WRAPPER_WORD)
+    if guard == "without the guard":
+        more[gui_owner.TEST_SEAMS_GUARD_VAR] = None
+    pane, trace = _pane_after_checkpoint(tmp_path, "stray", more)
+    assert SANDBOX_REFUSED_PANE not in pane, pane[-800:]
+    assert CHECKPOINT_IS_GIT in trace, "the sandbox was refused:\n" + trace[-800:]
 
 
 # @scenario SC-ai-agent-99

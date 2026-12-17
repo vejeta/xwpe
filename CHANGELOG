@@ -29,6 +29,10 @@ Bugs fixed in 1.6.x:
 * Terminal: a terminal that has no cursor addressing (TERM=dumb) is refused
   with one line before anything is sent to it; it no longer receives mouse,
   paste, pointer-shape or keyboard-protocol sequences it cannot read.
+* A leftover test variable (XWPE_TEST_FAIL) in your environment no longer makes
+  the editor refuse the sandbox of an assistant command or the terminal of a
+  program you run, or change how it saves or reads files.  The switches the tests
+  use are read only in a test run, from one place.
 * Security: a write the hosted engine asks about is now shown as the diff of what
   it will write (the whole text of a Write, the changed lines of an Edit or
   MultiEdit, the cell of a NotebookEdit), in the same box as the editor's own

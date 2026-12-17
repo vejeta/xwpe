@@ -3175,7 +3175,9 @@ static void teardown(void)
  rmdir(outside);
  rmdir(home);
  rmdir(dbgbase);
- rmdir(base);
+ /* The folders the cases and the code under test made below the base (debug
+    folders, a work tree for the walk) go with it: the base is this run's own. */
+ expect_int("the run's own folder was removed whole", test_dir_remove_tree(base), 0);
 }
 
 int main(void)

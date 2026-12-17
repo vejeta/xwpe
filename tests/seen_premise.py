@@ -20,7 +20,7 @@ import pytest
 
 import wpe_driver
 
-HOOK_VARIABLE = "XWPE_TEST_FAIL"
+HOOK_VARIABLE = "XWPE_TEST_FAULT"
 HOOK_NO_BIRTH = "seen-no-birth"
 CONFIG_NAME = "config.h"
 # stat -c %W prints the birth as seconds since the epoch, 0 or -1 where the

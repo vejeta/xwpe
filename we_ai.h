@@ -17,6 +17,7 @@
 #include "we_ai_session.h"   /* wpe_ai_turn_role, wpe_ai_session_id_valid */
 #include "we_write.h" /* WpeWriteExpect, WpeWriteOutcome: what an assistant write is held to */
 #include "we_ai_ckrec.h" /* WpeCkOld, WpeCkText: where the text a write replaces is held */
+#include "we_testseam.h" /* WpeTestFault: the step a test makes a swap at */
 
 /* ----- backend selection ------------------------------------------------- */
 enum {
@@ -791,9 +792,9 @@ void e_refresh_editor_bars(struct CNT *cn); /* re-pick editor bars after a chang
 int   wpe_ai_scope_files(struct FNST *f, int with_project, int with_folder,
                          char ***out);
 void  wpe_ai_free_list(char **list, int n);
-/* Test-only hook: with the step's word in XWPE_TEST_FAIL, put a link where the
-   file or folder XWPE_TEST_SWAP_DIR names was.  Does nothing otherwise. */
-void  wpe_ai_test_swap_at(const char *step);
+/* Test-only hook: with the step's seam armed (we_testseam.h), put a link where
+   the file or folder XWPE_TEST_SWAP_DIR names was.  Does nothing otherwise. */
+void  wpe_ai_test_swap_at(WpeTestFault step);
 /* The workspace folder the scope uses, malloc'd. */
 char *wpe_ai_workspace_root(struct FNST *f);
 /* A prompt block naming the files currently open in the editor (working set),

@@ -51,9 +51,11 @@
 #include "test_watchdog.h"
 #include "interpose.h"
 #include "testdir.h"
+#include "seam_arm.h"
 #include "../we_platform.h"
 #include "../we_read.h"
 
+#define SEAM_PROGRAM   "test_read_owner"   /* what the seam owner is told this test is called */
 #define BOUND          64        /* the bound the bounded cells use */
 #define CELL_SECS      5
 #define WRITER_NAME    "fifo_w"
@@ -772,7 +774,7 @@ static void row_expect_touched_no_birth(void)
  (void)test_path_join(path, sizeof path, dir, "touched");
  if (make_other_file("touched", "once\n") != 0)
   return;
- chk_int("hook set", setenv(WPE_SEEN_TEST_FAIL_ENV, WPE_SEEN_TEST_FAIL_NO_BIRTH, 1), 0);
+ chk_int("hook set", test_seam_arm(SEAM_PROGRAM, TEST_SEAM_SEEN_NO_BIRTH), 0);
  chk_int("look", wpe_seen_look_name(path, 1, &seen), 0);
  chk_int("touch", utime(path, &times), 0);
  ask = wpe_read_ask_seen(ask, &seen);
@@ -782,7 +784,7 @@ static void row_expect_touched_no_birth(void)
  chk_int("touched file: unsure", o.unsure, 1);
  if (fd >= 0)
   close(fd);
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ (void)test_seam_lane_restore(SEAM_PROGRAM);
 }
 
 /**
@@ -1288,7 +1290,6 @@ static void row_terminal_by_descriptor(void)
 #define LOAD_UNTOLD_HOOK "read-pipe-ends-untold"
 #define LOAD_PROBE_FAILS_HOOK "read-probe-pipe-fails"
 #define LOAD_PLAY_PROBE_FAILS 2   /* a row's @untold: the ends are untold and the probe fails */
-#define LOAD_HOOK_ENV    "XWPE_TEST_FAIL"
 #define LOAD_HOOKS_MAX   128
 #define LOW_NUMBERS      3        /* descriptors 0, 1 and 2 */
 #define LOAD_NO_STAND_IN (-1)     /* no pipe was stood at descriptor 0 */
@@ -1314,9 +1315,9 @@ static void load_hooks_set(int hide, int untold)
  if (untold)
   strncat(hooks, LOAD_UNTOLD_HOOK, sizeof hooks - strlen(hooks) - 1);
  if (hooks[0] == '\0')
-  unsetenv(LOAD_HOOK_ENV);
+  (void)test_seam_lane_restore(SEAM_PROGRAM);
  else
-  setenv(LOAD_HOOK_ENV, hooks, 1);
+  chk_int("the seams are armed", test_seam_arm(SEAM_PROGRAM, hooks), 0);
 }
 
 /**
@@ -1329,7 +1330,7 @@ static void load_hooks_set(int hide, int untold)
  */
 static void load_hooks_probe_fails(void)
 {
- setenv(LOAD_HOOK_ENV, LOAD_UNTOLD_HOOK "," LOAD_PROBE_FAILS_HOOK, 1);
+ chk_int("the seams are armed", test_seam_arm(SEAM_PROGRAM, LOAD_UNTOLD_HOOK "," LOAD_PROBE_FAILS_HOOK), 0);
 }
 
 /**
@@ -2369,6 +2370,8 @@ int main(void)
 {
  int before_failures;
 
+ if (test_seam_lane_restore(SEAM_PROGRAM) != 0)
+  return 2;
  if (test_dir_make(dir, sizeof dir, "read_owner") != 0)
  {
   printf("test_read_owner: no test folder\n");

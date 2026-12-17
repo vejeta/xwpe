@@ -41,7 +41,7 @@ pytestmark = [
 RUN_EDIT = "printf 'int x;\\n' > t.c && echo ok"
 RUN_EDIT_U = "printf 'int u2;\\n' > u.c && echo ok"
 DAMAGED_SENTENCE = "from before the run is damaged"
-FLIP_SEAM = "XWPE_TEST_STORE_FLIP"
+FLIP_SEAM = "XWPE_TEST_FAULT"
 TOKEN = "xwpe-d185-token"
 QUIT_KEYS = "\033x"        # Alt-X: the editor's own quit, which removes its run folder
 
@@ -178,7 +178,7 @@ def test_v1_a_damaged_store_refuses_the_restore(tmp_path):
     (ws / "u.c").write_text("int u;\n")
     _git(ws, "add", ".")
     _git(ws, "commit", "-q", "-m", "u")
-    env, trace = _env(tmp_path, [RUN_EDIT_U], {FLIP_SEAM: "1"})
+    env, trace = _env(tmp_path, [RUN_EDIT_U], {FLIP_SEAM: "store-flip:1"})
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace, "again", 1)
         s.key("r", delay=1.5)

@@ -12,6 +12,7 @@
 
 #include "we_path.h"
 #include "we_places.h"
+#include "we_testseam.h"
 
 /** The folders below a home folder, and the ones below an XDG base. */
 #define PLACES_STATE_BELOW_HOME  ".local/state"
@@ -41,30 +42,6 @@ static int places_is_absolute(const char *s)
 }
 
 /**
- * places_test_fail_has - Does XWPE_TEST_FAIL carry this word?
- * @word: one of the seam's words.
- *
- * The variable holds one word or a list separated by commas.
- */
-static int places_test_fail_has(const char *word)
-{
- const char *list = getenv(WPE_PLACES_TEST_FAIL_ENV);
- size_t len = strlen(word);
-
- while (list != NULL && *list != '\0')
- {
-  size_t part = strcspn(list, ",");
-
-  if (part == len && strncmp(list, word, len) == 0)
-   return 1;
-  list += part;
-  if (*list == ',')
-   list++;
- }
- return 0;
-}
-
-/**
  * places_password_home - The home folder the password file gives this user.
  * @buf/@n: receive it.
  * Return: 0, or -1 when the entry is missing, its folder is not absolute or
@@ -78,7 +55,7 @@ static int places_password_home(char *buf, size_t n)
  static char cached[WPE_PATH_SIZE];
  static int asked;
 
- if (places_test_fail_has(WPE_PLACES_NO_PASSWD_HOME))
+ if (wpe_test_fault_count(WPE_TEST_FAULT_NO_PASSWD_HOME) != 0)
   return -1;
  if (!asked)
  {

@@ -259,7 +259,7 @@ def test_a_restore_that_fails_says_the_file_may_be_cut_short(tmp_path, monkeypat
     backup, which holds the old bytes; the window keeps the text."""
     work, env = _setup(tmp_path)
     env.update(_limited_editor(tmp_path, monkeypatch, 2))
-    env["XWPE_TEST_FAIL"] = "restore"
+    env["XWPE_TEST_FAULT"] = "restore:1"
     seed = _seed_kib(1)
     with WpeSession(work, seed, env_extra=env) as s:
         _grow(s)

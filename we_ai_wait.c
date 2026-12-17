@@ -22,7 +22,7 @@
 #define AI_WAIT_KEYS_PER_WAKE  64     /* the most keys taken in one turn */
 #define AI_WAIT_SLICE_SLACK_MS 50     /* a timeout this much short of its slice means the loop had nothing to wait on */
 #define AI_WAIT_STALL_MS       2000   /* a turn, or a quiet time with no box, this much past its due time is said once in the trace */
-#define AI_WAIT_QUEUED_ENV     "XWPE_TEST_WAIT_KEY_QUEUED"   /* the test seam: one Esc handed over without a readable descriptor */
+/* The test seam wait-key-queued (we_testseam.h): one Esc handed over without a readable descriptor. */
 #define AI_WAIT_KEYS_HELD      " Esc is held until this is done "   /* the key row while a level holds Esc off */
 #define AI_WAIT_OUTSIDE_TRACE  "kept wait outside a scope"
 #define AI_WAIT_NO_BOX_WORDS   "waiting"
@@ -296,7 +296,7 @@ static void ai_wait_open(WpeAiWaitScope *owner)
  }
  ai_wait_box_owner = owner;
  ai_wait_box_ignored = 0;
- ai_wait_esc_queued = (owner->flags & WPE_AI_WAIT_VOICE_NOW) && getenv(AI_WAIT_QUEUED_ENV) != NULL;
+ ai_wait_esc_queued = (owner->flags & WPE_AI_WAIT_VOICE_NOW) && wpe_test_fault_count(WPE_TEST_FAULT_WAIT_KEY_QUEUED) != 0;
  ai_wait_laid_cols = MAXSCOL;
  ai_wait_laid_rows = MAXSLNS;
  wpe_paint_keys_hold(w->hold);

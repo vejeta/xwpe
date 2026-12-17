@@ -49,6 +49,7 @@
 #include "../we_write.h"
 #include "../we_fileop.h"
 #include "testdir.h"
+#include "seam_arm.h"
 #include "interpose.h"
 #include "fakechmod.h"
 
@@ -115,12 +116,27 @@ static int remove_entry(const char *path, const struct stat *sb, int type, struc
  return(0);
 }
 
+/** What the seam owner is told this test is called. */
+#define SEAM_PROGRAM "test_fileop"
+
+/** hooks_on - Arm the steps a row makes fail: a comma list of the seam words. */
+static void hooks_on(const char *words)
+{
+ chk_int("the seam is armed", test_seam_arm(SEAM_PROGRAM, words), 0);
+}
+
+/** hooks_off - Nothing a row armed stays: only the lane the file started with. */
+static void hooks_off(void)
+{
+ (void)test_seam_lane_restore(SEAM_PROGRAM);
+}
+
 static void make_dir(void)
 {
  if (test_dir_make(dir, sizeof dir, "fo") != 0 && dir[0] == '\0')
   exit(2);
  setenv("HOME", dir, 1);
- unsetenv("XWPE_TEST_FAIL");
+ hooks_off();
 }
 
 static void make_other(void)
@@ -457,9 +473,9 @@ static void check_planted(const char *hooks, WpeReplaceRule rule, const char *wh
  put("src.txt", "NEW\n", 0644);
  policy(&p, rule, WPE_REMOVE_NOW);
  answer = WPE_FILEOP_ANSWER_YES;
- setenv("XWPE_TEST_FAIL", hooks, 1);
+ hooks_on(hooks);
  chk_int(what, wpe_fileop_copy("src.txt", "dst.txt", &p, &o), -1);
- unsetenv("XWPE_TEST_FAIL");
+ hooks_off();
  path_of(link, sizeof link, "dst.txt");
  n = readlink(link, buf, sizeof buf - 1);
  chk_int("the planted name is still the link", n > 0, 1);
@@ -490,9 +506,9 @@ static void test_rename_failure_keeps_everything(void)
  put("src.txt", "NEW\n", 0644);
  put("dst.txt", "OLD\n", 0644);
  policy(&p, WPE_REPLACE_ALWAYS, WPE_REMOVE_WASTEBASKET);
- setenv("XWPE_TEST_FAIL", "fileop-rename", 1);
+ hooks_on("fileop-rename");
  chk_int("rename fails", wpe_fileop_copy("src.txt", "dst.txt", &p, &o), -1);
- unsetenv("XWPE_TEST_FAIL");
+ hooks_off();
  chk_int("at the rename", o.step, WPE_FILEOP_STEP_RENAME);
  chk_int("dst kept", o.dst_kept, 1);
  chk_file("old destination intact", "dst.txt", "OLD\n");
@@ -526,9 +542,9 @@ static void test_close_and_names(void)
  chdir(dir);
  put("src.txt", "NEW\n", 0644);
  policy(&p, WPE_REPLACE_NEVER, WPE_REMOVE_NOW);
- setenv("XWPE_TEST_FAIL", "fileop-close", 1);
+ hooks_on("fileop-close");
  chk_int("close fails", wpe_fileop_copy("src.txt", "out.bin", &p, &o), -1);
- unsetenv("XWPE_TEST_FAIL");
+ hooks_off();
  chk_int("at the close", o.step, WPE_FILEOP_STEP_CLOSE);
  chk_absent("no half file", "out.bin");
  chk_int("no temporary", count_temp(dir), 0);
@@ -588,9 +604,9 @@ static void test_move(void)
   chk_str("same text", text, "y");
   put("src3.txt", "KEEP\n", 0644);
   test_path_join(dst, sizeof dst, other, "dst3.txt");
-  setenv("XWPE_TEST_FAIL", "fileop-remove-source", 1);
+  hooks_on("fileop-remove-source");
   chk_int("the source cannot be removed", wpe_fileop_move("src3.txt", dst, &p, &o), -1);
-  unsetenv("XWPE_TEST_FAIL");
+  hooks_off();
   chk_int("at the removal", o.step, WPE_FILEOP_STEP_REMOVE_SOURCE);
   chk_int("source kept", o.src_kept, 1);
   chk_file("source still there", "src3.txt", "KEEP\n");
@@ -635,9 +651,9 @@ static void test_move_across_a_link_that_raced_in(void)
  put("raced.txt", "SOURCE\n", 0644);
  test_path_join(dst, sizeof dst, other, "raced-dst.txt");
  policy(&p, WPE_REPLACE_NEVER, WPE_REMOVE_NOW);
- setenv("XWPE_TEST_FAIL", "fileop-plant-source", 1);
+ hooks_on("fileop-plant-source");
  chk_int("the move refuses", wpe_fileop_move("raced.txt", dst, &p, &o), -1);
- unsetenv("XWPE_TEST_FAIL");
+ hooks_off();
  chk_int("as a source that changed", o.step, WPE_FILEOP_STEP_CHANGED);
  chk_int("the link is not followed: no copy", access(dst, F_OK), -1);
  chk_int("what holds the name is left alone", lstat("raced.txt", &st) == 0 && S_ISLNK(st.st_mode), 1);
@@ -1897,9 +1913,9 @@ static void check_no_note_for_a_copy_that_is_not_there(const char *hook, WpeRepl
   return;
  }
  refuse_setgid();
- setenv("XWPE_TEST_FAIL", hook, 1);
+ hooks_on(hook);
  rc = wpe_fileop_copy("sg.txt", "sg.copy", &p, &o);
- unsetenv("XWPE_TEST_FAIL");
+ hooks_off();
  fake_off();
  chk_int(what, rc, -1);
  chk_int("no entry noted", o.note.bits_lost_count, 0);
@@ -2370,12 +2386,12 @@ static void test_the_copy_is_named_before_the_stashed_file(void)
    owner_hook_off. */
 static void owner_hook(const char *names)
 {
- setenv("XWPE_TEST_FAIL", names, 1);
+ hooks_on(names);
 }
 
 static void owner_hook_off(void)
 {
- unsetenv("XWPE_TEST_FAIL");
+ hooks_off();
 }
 
 /* A row that needs these bits on a file of the test folder. */
@@ -2760,7 +2776,7 @@ static void test_attributes_on_a_touched_file_without_a_birth_says_changed_or_re
 
  make_dir();
  chdir(dir);
- chk_int("the hook is set", setenv(WPE_SEEN_TEST_FAIL_ENV, WPE_SEEN_TEST_FAIL_NO_BIRTH, 1), 0);
+ chk_int("the hook is set", test_seam_arm(SEAM_PROGRAM, TEST_SEAM_SEEN_NO_BIRTH), 0);
  put("f", "x\n", 0644);
  wpe_seen_look_name("f", 1, &shown);
  wpe_write_name_seen("f", &seen);
@@ -2770,7 +2786,7 @@ static void test_attributes_on_a_touched_file_without_a_birth_says_changed_or_re
  chk_str("the sentence", said(&o),
          "Cannot change the permissions of f: f was changed or replaced.  Nothing was changed.");
  chk_lacks("not another file", said(&o), "another file");
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ hooks_off();
  clean();
 }
 
@@ -2971,6 +2987,8 @@ static void test_attributes_on_a_missing_name_says_so(void)
 
 int main(void)
 {
+ if (test_seam_lane_restore(SEAM_PROGRAM) != 0)
+  return(2);
  test_a_copy_of_a_setgid_file_syncs_before_the_bit();
  test_tree_refuses_a_destination_link_where_a_folder_goes();
  test_tree_file_onto_a_destination_link_is_replaced_as_a_name();

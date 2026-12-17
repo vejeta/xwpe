@@ -476,18 +476,18 @@ def test_d185d_a_name_with_a_c1_control_or_invalid_utf8_is_not_applied(tmp_path)
 
 
 # ---- F7: no memory to show the question, nothing is allowed ----------------------------------------------------
-NO_ROWS_HOOK = "ai-hook-box-no-rows"
-NO_ROWS_WRITE = "ai-write-box-no-rows"
+NO_ROWS_HOOK = "ai-hook-box-no-rows:1"
+NO_ROWS_WRITE = "ai-write-box-no-rows:1"
 
 # ---- F-B: a row of a write box lost to allocation failure is not shown, the write is denied --------------------
-DIFF_ROW_LOST = "ai-diff-row-lost"
+DIFF_ROW_LOST = "ai-diff-row-lost:1"
 
 
 # guards the fail-closed answer of the hooks' question (mutation: the old answer, commit without, restored)
 def test_d185d_a_hooks_question_with_no_memory_commits_nothing(tmp_path):
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": "#!/bin/sh\nprintf 'int  x ;\\n' > t.c\ngit add t.c\n"})
-    env, trace = _env(tmp_path, RUN_EDIT, {"XWPE_TEST_FAIL": NO_ROWS_HOOK})
+    env, trace = _env(tmp_path, RUN_EDIT, {"XWPE_TEST_FAULT": NO_ROWS_HOOK})
     head = _head(ws, tmp_path)
     with WpeSession(str(ws), ORIG, filename="t.c", env_extra=env, cols=80, rows=24) as s:
         _open_review(s, trace)
@@ -506,7 +506,7 @@ def test_d185d_a_hooks_question_with_no_memory_commits_nothing(tmp_path):
 # guards the fail-closed answer of the write box: a write the editor has no room to show is not allowed
 def test_d185d_a_write_box_with_no_memory_denies_the_write(tmp_path):
     env = callers._agent_env(tmp_path, callers.WRITE_REPLY)
-    env["XWPE_TEST_FAIL"] = NO_ROWS_WRITE
+    env["XWPE_TEST_FAULT"] = NO_ROWS_WRITE
     with WpeSession(str(tmp_path), callers.OLD, env_extra=env, filename="t.c") as s:
         s.key(ALT.AI)
         s.key("g")
@@ -529,7 +529,7 @@ def test_d185d_a_write_box_with_no_memory_denies_the_write(tmp_path):
 # guards the fail-closed answer of the write box when a row is lost: the write is denied
 def test_fb_a_write_box_with_a_lost_row_denies_the_write(tmp_path):
     env = callers._agent_env(tmp_path, callers.WRITE_REPLY)
-    env["XWPE_TEST_FAIL"] = DIFF_ROW_LOST
+    env["XWPE_TEST_FAULT"] = DIFF_ROW_LOST
     with WpeSession(str(tmp_path), callers.OLD, env_extra=env, filename="t.c") as s:
         s.key(ALT.AI)
         s.key("g")

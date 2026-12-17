@@ -7,7 +7,7 @@ question when the window is closed or the editor quit after the user typed,
 running the Save As box to its end before the window goes.
 
 No reader of a pipe exists yet in this build, so these rows play the state
-the reader will give a window: XWPE_TEST_FAIL=window-from-pipe makes the file
+the reader will give a window: XWPE_TEST_FAULT=window-from-pipe:1 makes the file
 window a row opens start as one that came from a pipe.  The text itself is the
 file's.
 
@@ -25,7 +25,7 @@ SEED = "alpha\nbeta\n"
 F2 = "\033OQ"
 CTRL_W = "\x17"                 # close the window on top
 ALT_S = "\033s"                 # the Save As box's Save
-PIPE_ENV = {"XWPE_TEST_FAIL": "window-from-pipe"}
+PIPE_ENV = {"XWPE_TEST_FAULT": "window-from-pipe:1"}
 MARK = "[pipe]"
 NOT_A_FILE = "This window is not a file."
 QUESTION = "NOT saved"

@@ -34,6 +34,7 @@
 #include "../we_runhash.h"
 #include "testdir.h"
 #include "seen_rows.h"
+#include "seam_arm.h"
 #include "interpose.h"
 #include "fakechmod.h"
 #define TEST_WANT_CHILD_STATE   /* the process table, for "has it ended" */
@@ -77,41 +78,32 @@ static void chk_lacks(const char *what, const char *got, const char *not_want)
 
 /* ---- the fault lane ---- */
 
-/** The variable a row's fault words go in.  It is the same variable a lane of
-    the whole file is exported in, so a row that clears it instead of putting
-    back what it found switches the lane off for every row after it. */
-#define FAULT_LANE_ENV WPE_SEEN_TEST_FAIL_ENV
+/** What the seam owner is told this test is called. */
+#define FAULT_PROGRAM "test_write_owner"
 
-/* The lane as the row found it: its text, and whether a row is holding it.
-   One row at a time, as the rows are. */
-static char *fault_lane_kept;
+/* Whether a row is holding the lane.  One row at a time, as the rows are. */
 static int fault_lane_held;
 
 /**
- * fault_lane_hold - Remember the fault lane, and put the row's own word in it.
- * @word: the fault word the row needs, a comma list of them, or NULL to leave
+ * fault_lane_hold - Take the fault lane over for a row, and arm the row's own words.
+ * @word: the fault words the row needs, a comma list of them, or NULL to leave
  * the lane as this row found it.
  *
  * Every row that walks a fault takes the lane over for itself and gives it
- * back, so a lane of the whole file reaches every row: one run then says how
- * the whole file behaves on a system that, say, has no birth time, instead of
- * only how the rows before the first one that cleared the variable behave.
- * Return: what setenv answered, 0 when the word went in.
+ * back, so a lane of the whole file (XWPE_TEST_FAULT exported for the run)
+ * reaches every row: one run then says how the whole file behaves on a system
+ * that, say, has no birth time, instead of only how the rows before the first
+ * one that cleared it behave.
+ * Return: 0 when the words were armed.
  */
 static int fault_lane_hold(const char *word)
 {
- const char *lane = getenv(FAULT_LANE_ENV);
-
- free(fault_lane_kept);
- fault_lane_kept = lane != NULL ? strdup(lane) : NULL;
  fault_lane_held = 1;
- if (word == NULL)
-  return(0);
- return(setenv(FAULT_LANE_ENV, word, 1));
+ return(test_seam_arm(FAULT_PROGRAM, word));
 }
 
 /**
- * fault_lane_give_back - Put the remembered fault lane back.
+ * fault_lane_give_back - Put the lane the file was started with back.
  *
  * The row after this one finds the lane this row found, whatever word this row
  * needed, so the order the rows run in cannot switch a lane off.
@@ -120,12 +112,7 @@ static void fault_lane_give_back(void)
 {
  if (!fault_lane_held)
   return;
- if (fault_lane_kept != NULL)
-  setenv(FAULT_LANE_ENV, fault_lane_kept, 1);
- else
-  unsetenv(FAULT_LANE_ENV);
- free(fault_lane_kept);
- fault_lane_kept = NULL;
+ (void)test_seam_lane_restore(FAULT_PROGRAM);
  fault_lane_held = 0;
 }
 
@@ -135,15 +122,14 @@ static void fault_lane_give_back(void)
  * The lane in force is the one the whole file was started with or the word the
  * row put there itself, and the judge reads both alike.  A row that says what
  * the user is told has two answers and must branch on what this run observes,
- * and the lane is part of what is observed; it asks the lane rather than the
- * judge, so what the row expects stays independent of the code it checks.
+ * and the lane is part of what is observed; it asks the seam owner, which
+ * knows what was armed, rather than the judge, so what the row expects stays
+ * independent of the code it checks.
  * Return: 1 when every look drops the birth time, else 0.
  */
 static int fault_lane_drops_birth(void)
 {
- const char *lane = getenv(FAULT_LANE_ENV);
-
- return(lane != NULL && seen_rows_hook_has(lane, WPE_SEEN_TEST_FAIL_NO_BIRTH));
+ return(wpe_test_fault_count(WPE_TEST_FAULT_SEEN_NO_BIRTH) != 0);
 }
 
 /* ---- the editor's side, as stubs ---- */
@@ -5320,7 +5306,7 @@ typedef struct {
 } EnvKeep;
 
 static EnvKeep env_kept[] = {
- { "HOME", NULL }, { "XDG_STATE_HOME", NULL }, { "XDG_CONFIG_HOME", NULL }, { "XWPE_TEST_FAIL", NULL }
+ { "HOME", NULL }, { "XDG_STATE_HOME", NULL }, { "XDG_CONFIG_HOME", NULL }
 };
 #define ENV_KEPT_N ((int)(sizeof env_kept / sizeof env_kept[0]))
 
@@ -5338,11 +5324,13 @@ static void env_keep_all(void)
  }
 }
 
-/** env_restore_all - Put back the variables env_keep_all remembered. */
+/** env_restore_all - Put back the variables env_keep_all remembered, and the
+    fault lane the file was started with. */
 static void env_restore_all(void)
 {
  int i;
 
+ (void)test_seam_lane_restore(FAULT_PROGRAM);
  for (i = 0; i < ENV_KEPT_N; i++)
  {
   if (env_kept[i].saved != NULL)
@@ -5585,7 +5573,7 @@ static void test_no_per_user_place_is_ever_relative(void)
  unsetenv("HOME");
  unsetenv("XDG_STATE_HOME");
  unsetenv("XDG_CONFIG_HOME");
- setenv("XWPE_TEST_FAIL", "no-passwd-home", 1);
+ chk_int("the password file is armed to answer none", test_seam_arm(FAULT_PROGRAM, TEST_SEAM_NO_PASSWD_HOME), 0);
  chk_int("no home, no state folder", wpe_state_dir(buf, sizeof buf), -1);
  chk_int("no home, no configuration folder", wpe_config_dir(buf, sizeof buf), -1);
  chk_int("no home, no home", wpe_user_home(buf, sizeof buf), -1);
@@ -5594,7 +5582,7 @@ static void test_no_per_user_place_is_ever_relative(void)
  setenv("XDG_CONFIG_HOME", "rel3", 1);
  chk_int("a relative home is no place", wpe_state_dir(buf, sizeof buf), -1);
  chk_int("a relative configuration base is no place", wpe_config_dir(buf, sizeof buf), -1);
- unsetenv("XWPE_TEST_FAIL");
+ (void)test_seam_lane_restore(FAULT_PROGRAM);
  unsetenv("XDG_STATE_HOME");
  unsetenv("HOME");
  rc = wpe_state_dir(buf, sizeof buf);
@@ -5645,7 +5633,7 @@ static void test_with_no_home_a_write_says_there_is_no_place(void)
  env_keep_all();
  unsetenv("HOME");
  unsetenv("XDG_STATE_HOME");
- setenv("XWPE_TEST_FAIL", "no-passwd-home", 1);
+ chk_int("the password file is armed to answer none", test_seam_arm(FAULT_PROGRAM, TEST_SEAM_NO_PASSWD_HOME), 0);
  chk_int("a write with no state folder is refused", wpe_write_own_bytes(WPE_OWN_STATE, "ai", "x.session", "x", 1, &o), -1);
  chk_int("it says there is no place", o.no_place, 1);
  chk_int("and it made no folder under the working folder", mode_at(".local"), -1);
@@ -5920,7 +5908,7 @@ static void test_a_touched_file_is_still_the_windows_file(void)
 }
 
 /* @scenario SC-name-identity-04: the same on a system with no birth time (played
-   by XWPE_TEST_FAIL=seen-no-birth): the file cannot be told from a new one, so
+   by the seam seen-no-birth): the file cannot be told from a new one, so
    it is not written silently.  With no one to ask it is refused with the
    "changed or replaced" sentence; a plain Save asks, No writes nothing, Yes
    writes. */
@@ -5931,7 +5919,7 @@ static void test_a_touched_file_without_a_birth_time_is_asked_about(void)
  char buf[256], say[1024], p[512];
 
  make_dir();
- chk_int("the hook is set", fault_lane_hold(WPE_SEEN_TEST_FAIL_NO_BIRTH), 0);
+ chk_int("the hook is set", fault_lane_hold(TEST_SEAM_SEEN_NO_BIRTH), 0);
  put_file("t.c", "old\n", 0644);
  f = window_of_file_with_mode(0644);
  window_reads(f, "t.c");
@@ -5992,7 +5980,7 @@ static void second_save_is_the_windows_own(const char *hook)
 static void test_a_second_save_is_the_windows_own(void)
 {
  second_save_is_the_windows_own(NULL);
- second_save_is_the_windows_own(WPE_SEEN_TEST_FAIL_NO_BIRTH);
+ second_save_is_the_windows_own(TEST_SEAM_SEEN_NO_BIRTH);
 }
 
 /* @scenario SC-name-identity-17: Ctrl-F9 makes the script executable and moves
@@ -6026,7 +6014,7 @@ static void ctrl_f9_then_save(const char *hook)
 static void test_a_save_after_ctrl_f9_is_the_windows_own(void)
 {
  ctrl_f9_then_save(NULL);
- ctrl_f9_then_save(WPE_SEEN_TEST_FAIL_NO_BIRTH);
+ ctrl_f9_then_save(TEST_SEAM_SEEN_NO_BIRTH);
 }
 
 /** The inode number of what holds a name (a link itself), or 0. */
@@ -6170,7 +6158,7 @@ static void fifo_swapped_inside_the_chmod(const char *hook)
 static void test_a_fifo_swapped_inside_the_change_is_replaced(void)
 {
  fifo_swapped_inside_the_chmod(NULL);
- fifo_swapped_inside_the_chmod(WPE_SEEN_TEST_FAIL_NO_BIRTH);
+ fifo_swapped_inside_the_chmod(TEST_SEAM_SEEN_NO_BIRTH);
 }
 
 /* @scenario SC-name-identity-19: a FIFO changed by name with nothing swapped is
@@ -6197,7 +6185,7 @@ static void fifo_changed_by_name(const char *hook)
 static void test_a_fifo_changed_by_name_is_not_replaced(void)
 {
  fifo_changed_by_name(NULL);
- fifo_changed_by_name(WPE_SEEN_TEST_FAIL_NO_BIRTH);
+ fifo_changed_by_name(TEST_SEAM_SEEN_NO_BIRTH);
 }
 
 /* @scenario SC-name-identity-20: Ctrl-F9 on a script this user cannot open
@@ -6243,7 +6231,7 @@ static void test_ctrl_f9_renews_the_record_from_the_judged_look(void)
   return;
  }
  ctrl_f9_then_a_newcomer(NULL);
- ctrl_f9_then_a_newcomer(WPE_SEEN_TEST_FAIL_NO_BIRTH);
+ ctrl_f9_then_a_newcomer(TEST_SEAM_SEEN_NO_BIRTH);
 #else
  printf("SKIP: row 20: the looks of this system are not made with statx\n");
 #endif
@@ -6450,7 +6438,7 @@ static void no_birth_hook(const char *more)
 {
  char hook[128];
 
- snprintf(hook, sizeof hook, "%s%s%s", WPE_SEEN_TEST_FAIL_NO_BIRTH, more[0] ? "," : "", more);
+ snprintf(hook, sizeof hook, "%s%s%s", TEST_SEAM_SEEN_NO_BIRTH, more[0] ? "," : "", more);
  chk_int("the hook is set", fault_lane_hold(hook), 0);
 }
 
@@ -6881,7 +6869,7 @@ static void test_the_legacy_folder_takes_a_new_private_note_and_no_link(void)
          wpe_write_own_bytes(WPE_OWN_LEGACY, NULL, "LINKED.txt", "x", 1, &o), -1);
  chk_has("the victim keeps its text", read_at(victim, buf, sizeof buf), "KEEP");
  unsetenv("HOME");
- setenv("XWPE_TEST_FAIL", "no-passwd-home", 1);
+ chk_int("the password file is armed to answer none", test_seam_arm(FAULT_PROGRAM, TEST_SEAM_NO_PASSWD_HOME), 0);
  chk_int("with no home there is no legacy folder", wpe_legacy_dir(buf, sizeof buf), -1);
  chk_int("nor a database home", wpe_user_database_home(buf, sizeof buf), -1);
  env_restore_all();
@@ -7535,6 +7523,8 @@ static void test_the_asked_overwrite_path_gives_the_digest_and_honours_the_held_
 
 int main(void)
 {
+ if (test_seam_lane_restore(FAULT_PROGRAM) != 0)
+  return(2);
  WpeMouseChangeShape = stub_mouse_shape;
  test_a_stream_reports_the_file_it_wrote();
  test_a_stream_for_a_held_file_asks_when_another_file_took_the_name();

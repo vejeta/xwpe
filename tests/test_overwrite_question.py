@@ -175,7 +175,7 @@ def test_save_as_onto_a_setgid_file_touched_since_the_read_names_the_bit_without
     """The no-birth outcome of
     test_save_as_onto_the_windows_own_setgid_file_has_no_bit_line, forced on a
     host that does have a birth time."""
-    _save_as_onto_a_touched_setgid_file_names_the_bit(tmp_path, {"XWPE_TEST_FAIL": "seen-no-birth"})
+    _save_as_onto_a_touched_setgid_file_names_the_bit(tmp_path, {"XWPE_TEST_FAULT": "seen-no-birth:1"})
 
 
 # @scenario SC-unsaved-text-71

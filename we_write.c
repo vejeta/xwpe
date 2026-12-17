@@ -30,6 +30,7 @@
 #include "we_path.h"
 #include "we_places.h"
 #include "we_runhash.h"
+#include "we_testseam.h"
 #include "we_write.h"
 
 /** The bytes the backup copy and the restore move at a time. */
@@ -44,20 +45,14 @@
 /** The permission bits a restore by rename would change for someone else. */
 #define WPE_WRITE_SHARED_BITS (S_IWGRP | S_IWOTH)
 
-/** XWPE_TEST_FAIL: the name that makes the restore fail, for the test that
-    shows what the user is told when the old content cannot be put back. */
-#define WPE_WRITE_TEST_FAIL_ENV     "XWPE_TEST_FAIL"
-#define WPE_WRITE_TEST_FAIL_RESTORE "restore"
-
-/** XWPE_TEST_FAIL=swap-bak: before the restore looks at the .bak's name, a
-    file called <bak>.swap takes that name, as another user of the folder
-    could do between the backup and the restore. */
-#define WPE_WRITE_TEST_FAIL_SWAP_BAK "swap-bak"
-
-/** XWPE_TEST_FAIL=window-from-pipe: a file window starts as one read from a
-    pipe (wpe_write_window_test_from_pipe), for the rows of the pipe window's
-    faces while no reader exists. */
-#define WPE_WRITE_TEST_FAIL_WINDOW_FROM_PIPE "window-from-pipe"
+/* The steps a test makes fail in this owner are rows of the seam owner
+   (we_testseam.h): restore makes the restore fail, for the test that shows
+   what the user is told when the old content cannot be put back; swap-bak
+   has a file called <bak>.swap take the .bak's name before the restore looks
+   at it, as another user of the folder could do between the backup and the
+   restore; window-from-pipe starts a file window as one read from a pipe
+   (wpe_write_window_test_from_pipe), for the rows of the pipe window's faces
+   while no reader exists. */
 
 /** The three states of a window's file (FENSTER.window_file_state): a file the
     editor reads and writes by its name; a label the editor writes itself,
@@ -1933,7 +1928,7 @@ static int write_back_through_fd(int to, int from, mode_t keep, WpeModeKept *res
  * write_test_swap_bak - Let a second file take the .bak's name.
  * @bak: the .bak's name.
  *
- * Only for XWPE_TEST_FAIL=swap-bak: what a user who may write the folder
+ * Only for the seam swap-bak: what a user who may write the folder
  * could do between the backup and the restore, so the test can show the
  * restore does not trust the name.  Nothing happens when no such file waits.
  */
@@ -2018,20 +2013,18 @@ static int write_restore_by_rename_ok(const char *path, const char *bak, int bak
  * content and the name still leads to the .bak this write made; otherwise
  * its bytes are written back into the file the write went to, from the
  * descriptor kept, with the special bits the file had.  Both descriptors are
- * closed on every way out.  XWPE_TEST_FAIL=restore makes this fail with EIO;
- * XWPE_TEST_FAIL=swap-bak puts another file under the .bak's name first.
+ * closed on every way out.  The seam restore makes this fail with EIO;
+ * the seam swap-bak puts another file under the .bak's name first.
  */
 static int write_restore(const char *path, const char *bak, int bak_fd, const struct stat *written,
                          int again, mode_t keep, WpeModeKept *restore_kept)
 {
- const char *hook = getenv(WPE_WRITE_TEST_FAIL_ENV);
-
- if (hook && strcmp(hook, WPE_WRITE_TEST_FAIL_RESTORE) == 0)
+ if (wpe_test_fault_count(WPE_TEST_FAULT_RESTORE) != 0)
  {
   write_close_both(again, bak_fd);
   return(EIO);
  }
- if (hook && strcmp(hook, WPE_WRITE_TEST_FAIL_SWAP_BAK) == 0)
+ if (wpe_test_fault_count(WPE_TEST_FAULT_SWAP_BAK) != 0)
   write_test_swap_bak(bak);
  if (written && write_restore_by_rename_ok(path, bak, bak_fd, written, again, keep) &&
      rename(bak, path) == 0)
@@ -2916,9 +2909,9 @@ static void write_read_back_stays(int fd, const WriteTarget *t, const struct sta
  k->in_group = 1;
 }
 
-/** XWPE_TEST_FAIL=write-other-owner: the replaced file looks owned by another
-    user, the case a test run by one user cannot make with a real file. */
-#define WPE_WRITE_TEST_OTHER_OWNER "write-other-owner"
+/* The seam write-other-owner (we_testseam.h): the replaced file looks owned
+   by another user, the case a test run by one user cannot make with a real
+   file. */
 
 /**
  * write_replaced_refusal - Why the editor will not ask about overwriting this file.
@@ -2934,12 +2927,11 @@ static void write_read_back_stays(int fd, const WriteTarget *t, const struct sta
  */
 static WpeUnsureWhy write_replaced_refusal(const struct stat *st)
 {
- const char *hook = getenv(WPE_WRITE_TEST_FAIL_ENV);
  uid_t owner = st->st_uid;
 
  if (!S_ISREG(st->st_mode))
   return(WPE_UNSURE_NOT_REGULAR);
- if (hook != NULL && strstr(hook, WPE_WRITE_TEST_OTHER_OWNER) != NULL)
+ if (wpe_test_fault_count(WPE_TEST_FAULT_WRITE_OTHER_OWNER) != 0)
   owner = (uid_t)(owner + 1);
  if (st->st_mode & WRITE_SPECIAL_BITS)
   return(WPE_UNSURE_SPECIAL_BITS);
@@ -2958,10 +2950,10 @@ static int write_replaced_is_ours(const struct stat *st)
  return(write_replaced_refusal(st) == WPE_UNSURE_ASKABLE);
 }
 
-/** XWPE_TEST_FAIL=write-replacement-check-no: wpe_write_replacement_may_be_asked
-    says no for a file the open then finds askable, the disagreement a file
-    changing between the two looks would make. */
-#define WPE_WRITE_TEST_REPLACEMENT_NO "write-replacement-check-no"
+/* The seam write-replacement-check-no (we_testseam.h):
+   wpe_write_replacement_may_be_asked says no for a file the open then finds
+   askable, the disagreement a file changing between the two looks would
+   make. */
 
 /** The policy of every write that never asks: a copy is a second file. */
 static const WriteReplacedPolicy write_replaced_as_copy = { WRITE_REPLACED_AS_COPY, { 0, 0, 0 } };
@@ -3054,11 +3046,10 @@ static int write_replaced_may_go_on(WriteTarget *t, const WriteReplacedPolicy *p
  return(1);
 }
 
-/** XWPE_TEST_FAIL=emergency-save-hangs: TEST ONLY.  The emergency save blocks
-    after its copy is made and before its first byte, as a save on a dead
-    disk would, so a test can prove that a second SIGTERM ends the editor.
-    Without the variable it does nothing. */
-#define WPE_WRITE_TEST_EMERGENCY_HANGS "emergency-save-hangs"
+/* The seam emergency-save-hangs (we_testseam.h): TEST ONLY.  The emergency
+   save blocks after its copy is made and before its first byte, as a save on
+   a dead disk would, so a test can prove that a second SIGTERM ends the
+   editor.  Without the seam it does nothing. */
 
 /**
  * write_test_emergency_hang - Test hook: block the emergency save here.
@@ -3069,10 +3060,8 @@ static int write_replaced_may_go_on(WriteTarget *t, const WriteReplacedPolicy *p
  */
 static void write_test_emergency_hang(const WriteAim *aim)
 {
- const char *hook = getenv(WPE_WRITE_TEST_FAIL_ENV);
-
- if (aim->open != WRITE_OPEN_NEW || hook == NULL ||
-     strstr(hook, WPE_WRITE_TEST_EMERGENCY_HANGS) == NULL || !e_emergency_save_running())
+ if (aim->open != WRITE_OPEN_NEW || wpe_test_fault_count(WPE_TEST_FAULT_EMERGENCY_SAVE_HANGS) == 0 ||
+     !e_emergency_save_running())
   return;
  for (;;)
   pause();
@@ -3854,10 +3843,9 @@ int wpe_write_identity_differs(const WpeFileIdentity *id, const WpeSeen *now)
  */
 int wpe_write_replacement_may_be_asked(const char *path)
 {
- const char *hook = getenv(WPE_WRITE_TEST_FAIL_ENV);
  struct stat st;
 
- if (hook != NULL && strstr(hook, WPE_WRITE_TEST_REPLACEMENT_NO) != NULL)
+ if (wpe_test_fault_count(WPE_TEST_FAULT_WRITE_REPLACEMENT_CHECK_NO) != 0)
   return(0);                       /* the file changed after this look: the open decides otherwise */
  if (lstat(path, &st) != 0)
   return(0);
@@ -5621,16 +5609,14 @@ WpePipeMark wpe_write_window_pipe_mark(const FENSTER *f)
  * read from a pipe.
  * @f: a file window, just opened.
  *
- * Only for XWPE_TEST_FAIL=window-from-pipe, which lets a terminal row drive
+ * Only for the seam window-from-pipe, which lets a terminal row drive
  * Save As, the close question and the frame mark on a window that came from
  * an ordinary file: nothing else makes a window from a pipe until the
  * reader exists.  Without the word it does nothing.
  */
 void wpe_write_window_test_from_pipe(FENSTER *f)
 {
- const char *hook = getenv(WPE_WRITE_TEST_FAIL_ENV);
-
- if (hook != NULL && strcmp(hook, WPE_WRITE_TEST_FAIL_WINDOW_FROM_PIPE) == 0)
+ if (wpe_test_fault_count(WPE_TEST_FAULT_WINDOW_FROM_PIPE) != 0)
   wpe_write_window_set_from_pipe(f);
 }
 

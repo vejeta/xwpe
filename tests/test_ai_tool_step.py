@@ -204,7 +204,7 @@ def test_a_chat_read_with_no_text_is_a_result_and_the_turn_goes_on(tmp_path):
     chat's answer: the model is asked again and answers."""
     (tmp_path / "f.txt").write_text("body\n")
     trace = _chat_run(tmp_path, "TOOL read_file f.txt@@TURN@@ANSWER",
-                      XWPE_TEST_FAIL="ai-chat-read-no-text")
+                      XWPE_TEST_FAULT="ai-chat-read-no-text:1")
     assert _tool_results_sent(trace) == [0, 1], trace
     assert "(no output" in trace.split(RESULT_TURN)[1], trace
     assert trace.count("chat done") == 1, trace

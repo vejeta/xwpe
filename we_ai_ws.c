@@ -91,7 +91,21 @@ void wpe_ai_free_list(char **list, int n)
 #define WS_READ_WHAT WPE_AI_READ_WHAT
 /* Test-only hook step (see wpe_ai_test_swap_at): between the walk reading a
    folder's entries and entering the folders it found. */
-#define WS_TEST_SWAP_BEFORE_ENTER "ai-walk-swap-before-enter"
+#define WS_TEST_SWAP_BEFORE_ENTER WPE_TEST_FAULT_AI_WALK_SWAP_BEFORE_ENTER
+
+/**
+ * ws_test_value - The value a test run gave one of this layer's valued test variables.
+ * @name: the variable (the hooks' planted paths, their time limit, the apply's hold).
+ *
+ * What the user gets: such a variable left in a shell changes nothing, because it is read only
+ * when the test harness has also set the seam owner's guard (we_testseam.h).
+ * Return: the value, or NULL outside a test run or when it is unset.
+ */
+static const char *ws_test_value(const char *name)
+{
+ if (!wpe_test_seams_on()) return NULL;
+ return getenv(name);
+}
 
 /**
  * ws_read_file - The first @maxlen bytes of a file, for a caller that only shows or compares them.
@@ -1060,7 +1074,7 @@ static void ws_parse_nul_list(const char *buf, size_t len, char ***l, int *n)
 #define WS_STORE_DAMAGED     97     /* the status of a restore line whose stored bytes are not their name's */
 #define WS_STORE_NO_PATH     98     /* the status of a restore line whose commit has no such path */
 #define WS_STORE_IN_SUBMODULE 96    /* the status of a restore line whose path lies inside a submodule */
-#define WS_STORE_FLIP_ENV   "XWPE_TEST_STORE_FLIP"   /* the test seam: flip one stored byte before it is checked */
+/* The test seam store-flip (we_testseam.h) flips one stored byte before it is checked. */
 
 /** One file the editor writes into `in/` of the room before the start. */
 typedef struct { const char *leaf; const char *bytes; size_t len; } WsRoomInput;
@@ -4903,7 +4917,7 @@ static int ws_filter_named_or_unknown(const char *rel)
 static int ws_git_show_line(char *cmd, size_t n, const char *rel, int raw)
 {
  char q[WS_QUOTED_PATH_SIZE], spec[WS_REF_SPEC_SIZE], qs[WS_QUOTED_PATH_SIZE], qr[WS_QUOTED_PATH_SIZE];
- const char *flip = getenv(WS_STORE_FLIP_ENV) ? WS_STORE_FLIP_FRAGMENT : "";
+ const char *flip = wpe_test_fault_count(WPE_TEST_FAULT_STORE_FLIP) != 0 ? WS_STORE_FLIP_FRAGMENT : "";
 
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || WPE_FMT_WHOLE(spec, "%s:./%s", ck_ref, rel) != WPE_FMT_OK ||
      ws_quote_whole(qs, sizeof qs, spec) != 0 || ws_quote_whole(qr, sizeof qr, rel) != 0)
@@ -6293,7 +6307,7 @@ static void ws_hook_judge(FENSTER *f, ws_change *c, int n, WsHookRun *r)
 /** ws_hook_test_plants - Does the test seam name paths to offer as the hooks' changes? */
 static int ws_hook_test_plants(void)
 {
- const char *list = getenv(WS_HOOK_PLANT_ENV);
+ const char *list = ws_test_value(WS_HOOK_PLANT_ENV);
 
  return list && list[0];
 }
@@ -6308,7 +6322,7 @@ static int ws_hook_test_plants(void)
  */
 static void ws_hook_plant_test(WsHookRun *r)
 {
- const char *p = getenv(WS_HOOK_PLANT_ENV);
+ const char *p = ws_test_value(WS_HOOK_PLANT_ENV);
 
  while (p && *p) {
   size_t len = strcspn(p, "\n");
@@ -6560,7 +6574,7 @@ typedef struct {
  */
 static int ws_hook_time_limit(void)
 {
- const char *seam = getenv(WS_HOOK_TIME_ENV);
+ const char *seam = ws_test_value(WS_HOOK_TIME_ENV);
  int limit = e_ai_tool_timeout > WS_HOOK_TIME_MIN ? e_ai_tool_timeout : WS_HOOK_TIME_MIN;
 
  if (seam && atoi(seam) > 0) return atoi(seam);
@@ -6944,10 +6958,8 @@ static void ws_say_hooks_outcome(FENSTER *f, const WsHookRun *r)
 #define WS_TOO_LONG_LINE   "too long to show here: not applied. Run the tool that made it yourself."
 #define WS_NOT_COMMITTED_UNANSWERED "[AI] not committed: the hooks' changes were left unanswered"
 #define WS_PRESENT_NO_MEMORY_LINE "[AI] the hooks' changes cannot be shown: no memory left"
-/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL the rows of the hooks'
+/* Test-only seam ai-hook-box-no-rows (we_testseam.h): the rows of the hooks'
    question cannot be made, as when memory runs out. */
-#define WS_TEST_FAIL_ENV         "XWPE_TEST_FAIL"
-#define WS_TEST_PRESENT_NO_ROWS  "ai-hook-box-no-rows"
 
 /** What the hooks' question can come to. */
 typedef enum { WS_PRESENT_ACCEPTED, WS_PRESENT_REFUSED } WsPresentMode;
@@ -7243,13 +7255,11 @@ static int ws_present_item_note(const FENSTER *f, WsPresent *P, const WsHookRun 
 
 /**
  * ws_present_test_no_rows - Does the test hook ask for the rows of the question to fail?
- * Return: 1 only when XWPE_TEST_FAIL carries the hook's word; a user's session never has it.
+ * Return: 1 only when a test run armed the seam; a user's session never has it.
  */
 static int ws_present_test_no_rows(void)
 {
- const char *hook = getenv(WS_TEST_FAIL_ENV);
-
- return hook && strstr(hook, WS_TEST_PRESENT_NO_ROWS);
+ return wpe_test_fault_count(WPE_TEST_FAULT_AI_HOOK_BOX_NO_ROWS) != 0;
 }
 
 /**
@@ -7367,9 +7377,8 @@ static int ws_present_count_applicable(const WsHookRun *r, const WsPresent *P)
  return n;
 }
 
-/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL the second file's box
+/* Test-only seam ai-hook-each-not-shown (we_testseam.h): the second file's box
    of the file by file question cannot be drawn. */
-#define WS_TEST_EACH_NOT_SHOWN "ai-hook-each-not-shown"
 /* What Messages says when a box of the file by file question could not be put up. */
 #define WS_EACH_NOT_SHOWN "[AI] a box could not be put up: the files not yet answered are not applied"
 /* The place of the file by file question the test hook cuts: the box after the first. */
@@ -7383,9 +7392,7 @@ static int ws_present_count_applicable(const WsHookRun *r, const WsPresent *P)
  */
 static int ws_each_box_ask(FENSTER *f, WsPresent *P, const WpeBoxAsk *ask, int asked)
 {
- const char *hook = getenv(WS_TEST_FAIL_ENV);
-
- if (asked == WS_TEST_EACH_CUT_AT && hook && strstr(hook, WS_TEST_EACH_NOT_SHOWN)) return WPE_AI_BOX_NOT_SHOWN;
+ if (asked == WS_TEST_EACH_CUT_AT && wpe_test_fault_count(WPE_TEST_FAULT_AI_HOOK_EACH_NOT_SHOWN) != 0) return WPE_AI_BOX_NOT_SHOWN;
  return wpe_ai_box_ask(f, P->rows, WS_EACH_TITLE, ask);
 }
 
@@ -7535,7 +7542,7 @@ static WsHookAnswer ws_hook_present(FENSTER *f, WsHookRun *r, WsPresentMode mode
 #define WS_APPLY_STATE_DONE    "done"
 #define WS_APPLY_LINE_MAX      (3 * WPE_PATH_SIZE + 200)
 #define WS_APPLY_HOLD_ENV      "XWPE_TEST_APPLY_HOLD"        /* the test seam: wait after a write or a publication */
-#define WS_APPLY_WRITE_FAIL_ENV "XWPE_TEST_APPLY_WRITE_FAIL" /* the test seam: fail this one-based item's write */
+/* The test seam apply-write-fail:N (we_testseam.h) fails the write of the one-based item N. */
 #define WS_APPLY_HOLD_FIRST    "1"
 #define WS_APPLY_HOLD_PUBLISHED "published"
 #define WS_APPLY_HOLD_DONE     "done"
@@ -7619,7 +7626,7 @@ static void ws_apply_plan_free(WsApplyPlan *p)
  */
 static void ws_apply_hold(const char *point)
 {
- const char *want = getenv(WS_APPLY_HOLD_ENV);
+ const char *want = ws_test_value(WS_APPLY_HOLD_ENV);
 
  if (!want || strcmp(want, point) != 0) return;
  wpe_ai_trace("apply hold %s", point);
@@ -8144,10 +8151,7 @@ static int ws_apply_item_write(FENSTER *f, const WsApplyPlan *p, WsApplyItem *it
  */
 static int ws_apply_write_test_fails(int item)
 {
- const char *fail = getenv(WS_APPLY_WRITE_FAIL_ENV);
-
- if (!fail) return 0;
- return atoi(fail) == item + 1;
+ return wpe_test_fault_count(WPE_TEST_FAULT_APPLY_WRITE_FAIL) == item + 1;
 }
 
 static int ws_apply_plan_write(FENSTER *f, WsApplyPlan *p)
@@ -8680,7 +8684,7 @@ int wpe_ai_apply_replay(const char *path, char *text, size_t len, WpeJournalSay 
 #define WS_STAGE_MODE_EXEC    0755
 #define WS_STAGE_FILE_MAX     ((size_t)64 << 20)    /* the most one file may hold for the review's commit */
 #define WS_STAGE_TOTAL_MAX    ((size_t)512 << 20)   /* and all the files together */
-#define WS_STAGE_FILE_MAX_ENV "XWPE_TEST_STAGE_FILE_MAX"   /* the test seam: a smaller bound for one file */
+/* The test seam stage-file-max:N (we_testseam.h) gives one file a smaller bound, N bytes. */
 #define WS_IGNORE_LIST_LEAF   "ignore-list"
 
 /** Why the stage could not be made: each is one sentence of `c`. */
@@ -8699,8 +8703,7 @@ typedef enum {
 /** ws_stage_file_max - The most one file may hold (the test seam may lower it). */
 static size_t ws_stage_file_max(void)
 {
- const char *e = getenv(WS_STAGE_FILE_MAX_ENV);
- long v = e ? atol(e) : 0;
+ int v = wpe_test_fault_count(WPE_TEST_FAULT_STAGE_FILE_MAX);
 
  return v > 0 ? (size_t)v : WS_STAGE_FILE_MAX;
 }
@@ -9255,7 +9258,7 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
 #define WS_COMMIT_EXIT_REF           20   /* the branch moved, or git refused the new commit: the index was put back */
 #define WS_COMMIT_EXIT_INDEX_STAGED  93   /* the listed files were left staged, and nothing was compared */
 #define WS_COMMIT_EXIT_INDEX_KEPT    94   /* another git changed the index: the listed files were left staged */
-#define WS_COMMIT_SEAM_ENV           "XWPE_TEST_COMMIT_FAIL"   /* the test seam: ref, ref+index or info */
+/* The test seams commit-fail-ref, commit-fail-ref-index and commit-fail-info (we_testseam.h). */
 
 /* Step 2's filter guard: every filter driver the user's configuration gives a non-empty clean or
    process command is required for step 2, so a filter that cannot run in the stage (a command given
@@ -9337,12 +9340,13 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  */
 static const char *ws_commit_seam(const char *point, char *buf, size_t sz)
 {
- const char *want = getenv(WS_COMMIT_SEAM_ENV);
  const char *text = "";
+ int at_info = strcmp(point, "info") == 0;
+ int at_ref = strcmp(point, "ref") == 0;
 
- if (want && strcmp(point, "info") == 0 && strcmp(want, "info") == 0) text = WS_SEAM_INFO;
- else if (want && strcmp(point, "ref") == 0 && strcmp(want, "ref") == 0) text = WS_SEAM_MOVE_REF;
- else if (want && strcmp(point, "ref") == 0 && strcmp(want, "ref+index") == 0) text = WS_SEAM_MOVE_REF WS_SEAM_OTHER_GIT;
+ if (at_info && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_FAIL_INFO) != 0) text = WS_SEAM_INFO;
+ else if (at_ref && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_FAIL_REF) != 0) text = WS_SEAM_MOVE_REF;
+ else if (at_ref && wpe_test_fault_count(WPE_TEST_FAULT_COMMIT_FAIL_REF_INDEX) != 0) text = WS_SEAM_MOVE_REF WS_SEAM_OTHER_GIT;
  if (ws_git_expand(buf, sz, text) != 0) buf[0] = '\0';
  return buf;
 }

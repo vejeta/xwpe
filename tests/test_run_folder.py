@@ -197,7 +197,7 @@ def test_a_second_signal_removes_an_empty_folder(tmp_path):
     signal handler, which can only take away an empty folder."""
     folder = None
     try:
-        extra = {"XWPE_TEST_FAIL": "emergency-save-hangs"}
+        extra = {"XWPE_TEST_FAULT": "emergency-save-hangs:1"}
         with editor(tmp_path, extra) as (w, trace):
             folder = wait_for_run_folder(w)
             w.key("typed", delay=0.6)

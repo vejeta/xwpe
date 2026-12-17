@@ -26,8 +26,10 @@
 
 #include "../we_seen.h"
 #include "seen_rows.h"
+#include "seam_arm.h"
 #include "interpose.h"
 
+#define SEAM_PROGRAM "test_seen"   /* what the seam owner is told this test is called */
 #define BASE_DEV   7
 #define BASE_INO   100
 #define BASE_UID   1000
@@ -744,7 +746,7 @@ static void test_a_touched_file_and_the_no_birth_hook(const char *base)
   chk_is("a touched file is not proven (no birth time here)", wpe_seen_judge(&then, &now), WPE_SEEN_UNSURE);
   skip("the touched-file row that needs a birth time: this file system reports none");
  }
- chk_int("the hook is set", setenv(WPE_SEEN_TEST_FAIL_ENV, "restore," WPE_SEEN_TEST_FAIL_NO_BIRTH, 1), 0);
+ chk_int("the hook is set", test_seam_arm(SEAM_PROGRAM, "restore," TEST_SEAM_SEEN_NO_BIRTH), 0);
  chk_int("look before, hook", wpe_seen_look_name(file, 1, &then), 0);
  chk_int("append in place again", append_to(file, "more\n"), 0);
  chk_int("look after, hook", wpe_seen_look_name(file, 1, &now), 0);
@@ -757,7 +759,7 @@ static void test_a_touched_file_and_the_no_birth_hook(const char *base)
  chk_int("look by leaf, hook", wpe_seen_look_at(dfd, "t", 1, &h_at), 0);
  chk_int("the hook drops the birth in every route", h_fd.seen_has_birth + h_name.seen_has_birth + h_at.seen_has_birth, 0);
  chk_is("without a birth, an untouched file is still the same", wpe_seen_judge(&h_fd, &h_name), WPE_SEEN_SAME);
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ (void)test_seam_lane_restore(SEAM_PROGRAM);
  close(fd);
  close(dfd);
 }
@@ -798,7 +800,7 @@ static void file_took_the_number(const char *base, const char *row, const char *
  if (row_folder(base, row, dir, sizeof dir) != 0)
   return;
  if (hook != NULL)
-  chk_int("the hook is set", setenv(WPE_SEEN_TEST_FAIL_ENV, hook, 1), 0);
+  chk_int("the hook is set", test_seam_arm(SEAM_PROGRAM, hook), 0);
  test_path_join(file, sizeof file, dir, "t");
  wpe_seen_forget(&then);
  pc.make_old = seen_rows_make_file_text;
@@ -824,13 +826,13 @@ static void file_took_the_number(const char *base, const char *row, const char *
    printf("note: the new file's birth time equals the old one's or is not reported; only 'not SAME' was asserted\n");
  }
  if (hook != NULL)
-  unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+  (void)test_seam_lane_restore(SEAM_PROGRAM);
 }
 
 static void test_a_file_that_took_the_number(const char *base)
 {
  file_took_the_number(base, "reuse", NULL);
- file_took_the_number(base, "reuse-nobirth", WPE_SEEN_TEST_FAIL_NO_BIRTH);
+ file_took_the_number(base, "reuse-nobirth", TEST_SEAM_SEEN_NO_BIRTH);
 }
 
 /**
@@ -1325,6 +1327,8 @@ static void test_the_disk_rows(void)
 
 int main(void)
 {
+ if (test_seam_lane_restore(SEAM_PROGRAM) != 0)
+  return 2;
  test_the_table();
  test_the_disk_rows();
  printf("test_seen: %d failure(s), %d skip(s)\n", fails + test_dir_failures, skips);

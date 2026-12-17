@@ -227,6 +227,38 @@ static void case_with_the_guard_a_value_is_armed(void)
        wpe_test_fault_count(WPE_TEST_FAULT_GRID) == 2, "armed: a fault and a crash together");
 }
 
+/** Several faults in one value are each armed, each row at most once, and the steps a test makes fail are rows. */
+static void case_a_list_arms_each_fault(void)
+{
+ char longest[200];
+
+ check(wpe_test_seams_begin_from("wpe", "1", "undo:3@2,openpty:1,seen-no-birth:1", NULL) == 0,
+       "list: three faults are accepted");
+ check(wpe_test_fault_count(WPE_TEST_FAULT_UNDO_ACTION) == 3 && wpe_test_fault_entry(WPE_TEST_FAULT_UNDO_ACTION) == 2,
+       "list: the first keeps its count and entry");
+ check(wpe_test_fault_count(WPE_TEST_FAULT_OPENPTY) == 1 && wpe_test_fault_count(WPE_TEST_FAULT_SEEN_NO_BIRTH) == 1,
+       "list: the step words are armed with 1");
+ check(wpe_test_fault_count(WPE_TEST_FAULT_REDO) == 0 && wpe_test_fault_count(WPE_TEST_FAULT_CONTAIN_WRAPPER) == 0,
+       "list: the others are not armed");
+ check(notes_are("test seams on: fault undo:3", "test seams on: fault openpty:1", "test seams on: fault seen-no-birth:1"),
+       "list: one note for each fault, in the table's order");
+ check(wpe_test_seams_begin_from("wpe", NULL, "openpty:1", NULL) == 0 &&
+       wpe_test_fault_count(WPE_TEST_FAULT_OPENPTY) == 0, "list: with the guard off a step word answers nothing");
+ check(wpe_test_seams_begin_from("wpe", "1", "undo:1,undo:2", NULL) == WPE_TEST_SEAMS_EXIT,
+       "list: a name given twice stops");
+ check(every_query_is_silent(), "list: nothing is armed after a name given twice");
+ check(wpe_test_seams_begin_from("wpe", "1", "undo:1,", NULL) == WPE_TEST_SEAMS_EXIT, "list: a comma at the end stops");
+ check(wpe_test_seams_begin_from("wpe", "1", ",undo:1", NULL) == WPE_TEST_SEAMS_EXIT, "list: a comma at the start stops");
+ check(wpe_test_seams_begin_from("wpe", "1", "undo:1,,redo:1", NULL) == WPE_TEST_SEAMS_EXIT, "list: an empty place stops");
+ check(wpe_test_seams_begin_from("wpe", "1", "undo:1,gird:1", NULL) == WPE_TEST_SEAMS_EXIT, "list: a bad name later in the list stops");
+ check(every_query_is_silent(), "list: the good fault is dropped with the bad one");
+ memset(longest, 'a', sizeof longest - 1);
+ longest[sizeof longest - 1] = '\0';
+ check(wpe_test_seams_begin_from("wpe", "1", longest, NULL) == WPE_TEST_SEAMS_EXIT, "list: a fault too long to be one stops");
+ check(wpe_test_seams_begin_from("wpe", "1", "XWPE_TEST_FAIL", NULL) == WPE_TEST_SEAMS_EXIT,
+       "list: the variable's old name is no fault");
+}
+
 /** With the guard a malformed value stops the start and arms nothing. */
 static void case_with_the_guard_a_bad_value_stops_the_start(void)
 {
@@ -333,6 +365,7 @@ int main(void)
  case_the_crash_value_is_one();
  case_without_the_guard_nothing_happens();
  case_with_the_guard_a_value_is_armed();
+ case_a_list_arms_each_fault();
  case_with_the_guard_a_bad_value_stops_the_start();
  case_the_line_says_what_to_correct();
  case_a_seam_this_build_lacks_is_refused();

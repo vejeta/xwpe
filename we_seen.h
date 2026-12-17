@@ -92,20 +92,13 @@ typedef struct {
 /** The value of a WpeSeenHeld that holds nothing. */
 #define WPE_SEEN_HELD_NONE { -1 }
 
-/** The variable the test hooks of the owners are read from (as in we_write.c). */
-#define WPE_SEEN_TEST_FAIL_ENV "XWPE_TEST_FAIL"
-
-/** What WPE_SEEN_TEST_FAIL_ENV carries to make every look drop the birth time, so a
-    Linux run plays a system that has none (OpenBSD, ext3, most FUSE). */
-#define WPE_SEEN_TEST_FAIL_NO_BIRTH "seen-no-birth"
-
-/** What WPE_SEEN_TEST_FAIL_ENV carries to make every statx birth BACK_ONLY, so a Linux run
-    plays FreeBSD, where the owner can move a birth back and no call moves it forward. */
-#define WPE_SEEN_TEST_FAIL_BIRTH_BACK_ONLY "seen-birth-back-only"
-
-/** What XWPE_TEST_FAIL carries to make every pipe look like one on NetBSD and
-    OpenBSD, where each has device 0 and number 0, so a Linux run plays them. */
-#define WPE_SEEN_TEST_FAIL_NO_PIPE_IDENTITY "read-no-pipe-identity"
+/* The test seams of this owner are rows of the seam owner (we_testseam.h):
+   seen-no-birth makes every look drop the birth time, so a Linux run plays a
+   system that has none (OpenBSD, ext3, most FUSE); seen-birth-back-only makes
+   every statx birth BACK_ONLY, so a Linux run plays FreeBSD, where the owner
+   can move a birth back and no call moves it forward; read-no-pipe-identity
+   makes every pipe look like one on NetBSD and OpenBSD, where each has device
+   0 and number 0, so a Linux run plays them. */
 
 /**
  * WpeSeenIdent - Device and number of a descriptor held now, for the start table.

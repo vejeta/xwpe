@@ -24,9 +24,11 @@
 #include <sys/types.h>
 
 #include "../we_startcmd.h"
+#include "seam_arm.h"
 #include "test_watchdog.h"
 #include "test_pathlimit.h"
 
+#define SEAM_PROGRAM      "test_startcmd"        /* what the seam owner is told this test is called */
 #define PATH_ROOM         4096
 #define TEST_DIR_PARENT   "/tmp"                 /* when $TMPDIR is not set */
 #define TEST_DIR_NAME     "xwpe-test-startcmd-XXXXXX"
@@ -368,10 +370,10 @@ static void case_no_home(void)
  unsetenv("HOME");
  /* with no HOME the home folder is the password file's: the seam removes
     that step, so the row can never keep an answer in the real home */
- setenv("XWPE_TEST_FAIL", "no-passwd-home", 1);
+ expect_int("the password file is armed to answer none", test_seam_arm(SEAM_PROGRAM, TEST_SEAM_NO_PASSWD_HOME), 0);
  expect_int("nowhere to keep answers asks", wpe_startcmd_check(proj, "PrintCmd", "lpr"), WPE_STARTCMD_ASK);
  expect_int("nowhere to keep answers keeps none", wpe_startcmd_remember(proj, "PrintCmd", "lpr", WPE_STARTCMD_YES), -1);
- unsetenv("XWPE_TEST_FAIL");
+ (void)test_seam_lane_restore(SEAM_PROGRAM);
  if (home) { setenv("HOME", home, 1); free(home); }
  setenv("XDG_STATE_HOME", state, 1);
 }
@@ -859,6 +861,8 @@ static void built_cleanup(void)
 
 int main(void)
 {
+ if (test_seam_lane_restore(SEAM_PROGRAM) != 0)
+  return 2;
  setup();
  built_paths();
  case_printable();

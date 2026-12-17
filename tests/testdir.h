@@ -24,6 +24,7 @@
 #ifndef TEST_TESTDIR_H
 #define TEST_TESTDIR_H
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -41,6 +42,7 @@
 
 #define TEST_DIR_UNPRIVILEGED_ENV "WPE_TEST_UNPRIVILEGED"
 #define TEST_DIR_PATH_SIZE   4096
+#define TEST_DIR_TREE_PATH_MIN 8   /* the shortest path test_dir_remove_tree takes: "/tmp/x.y" */
 #define TEST_DIR_WHY_SIZE    160
 #define TEST_DIR_GROUPS_MAX  64
 #define TEST_DIR_MODE_BITS   07777
@@ -178,6 +180,56 @@ static int test_dir_make(char *dir, size_t n, const char *prefix)
 
  if (rc != 0 && dir[0] == '\0' && test_dir_failures == before)
   test_dir_fail("FAIL: test folder: cannot make one under %s: %s\n", base, strerror(errno));
+ return(rc);
+}
+
+/**
+ * test_dir_remove_tree - Remove the test folder made by test_dir_make, and
+ * everything the rows and the editor's own code put in it.
+ * @dir: the folder, by the exact path test_dir_make gave.
+ *
+ * What the user gets: a test run leaves nothing in $TMPDIR or /tmp, whatever
+ * a row or the code under test made there (debug folders, work trees, rooms)
+ * and forgot to remove.  It descends by name and never follows a link: a link
+ * is removed, not its target.  An empty or very short path is refused, so a
+ * test that failed to make its folder removes nothing.
+ *
+ * Return: 0 when the folder is gone, else -1 (what could not be removed is
+ * left, with its folder).
+ */
+static int test_dir_remove_tree(const char *dir)
+{
+ DIR *d;
+ struct dirent *e;
+ struct stat st;
+ char path[TEST_DIR_PATH_SIZE];
+ int rc = 0;
+
+ if (dir == NULL || strlen(dir) < TEST_DIR_TREE_PATH_MIN)
+  return(-1);
+ if (lstat(dir, &st) != 0)
+  return(errno == ENOENT ? 0 : -1);
+ if (!S_ISDIR(st.st_mode))
+  return(unlink(dir));
+ (void)chmod(dir, S_IRWXU);
+ d = opendir(dir);
+ if (d == NULL)
+  return(-1);
+ while ((e = readdir(d)) != NULL)
+ {
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+   continue;
+  if (test_path_join(path, sizeof path, dir, e->d_name) != 0)
+  {
+   rc = -1;
+   continue;
+  }
+  if (test_dir_remove_tree(path) != 0)
+   rc = -1;
+ }
+ closedir(d);
+ if (rmdir(dir) != 0)
+  rc = -1;
  return(rc);
 }
 

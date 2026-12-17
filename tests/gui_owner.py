@@ -2007,7 +2007,8 @@ def _base_env(home, runtime_dir):
 
 
 NO_PASSWD_HOME = "no-passwd-home"
-TEST_FAIL_VARIABLE = "XWPE_TEST_FAIL"
+NO_PASSWD_HOME_FAULT = NO_PASSWD_HOME + ":1"
+TEST_FAULT_VARIABLE = "XWPE_TEST_FAULT"
 
 
 def _home_removal_is_safe(extra_env):
@@ -2015,11 +2016,11 @@ def _home_removal_is_safe(extra_env):
 
     With no HOME the editor asks the password file for the home of the user
     running it, which is the machine's own home folder.  The seam
-    XWPE_TEST_FAIL=no-passwd-home makes that step answer "none", so the row
+    XWPE_TEST_FAULT=no-passwd-home:1 makes that step answer "none", so the row
     can never reach the tester's real home; without it a row that removes
     HOME is refused."""
-    value = (extra_env or {}).get(TEST_FAIL_VARIABLE) or ""
-    return NO_PASSWD_HOME in value.split(",")
+    value = (extra_env or {}).get(TEST_FAULT_VARIABLE) or ""
+    return NO_PASSWD_HOME_FAULT in value.split(",")
 
 
 def _check_home(home, extra_env=None):
@@ -2034,7 +2035,7 @@ def _check_home(home, extra_env=None):
             raise OwnerRefused("a row that removes HOME must also set %s=%s, "
                                "or the editor resolves this machine's own "
                                "home folder from the password file"
-                               % (TEST_FAIL_VARIABLE, NO_PASSWD_HOME))
+                               % (TEST_FAULT_VARIABLE, NO_PASSWD_HOME_FAULT))
         return
     if os.path.realpath(home) == os.path.realpath(os.path.expanduser("~")):
         raise OwnerRefused("HOME %s is this machine's own home folder" % home)

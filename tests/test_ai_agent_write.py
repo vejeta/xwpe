@@ -317,7 +317,7 @@ def test_yes_to_a_linked_write_keeps_the_inode(tmp_path):
 # that has none (the hook of the owner of "is this the file I saw": OpenBSD,
 # ext3, most FUSE): the same rows hold on both.
 BIRTH_MODES = ["with-birth", "no-birth"]
-NO_BIRTH_ENV = {"XWPE_TEST_FAIL": "seen-no-birth"}
+NO_BIRTH_ENV = {"XWPE_TEST_FAULT": "seen-no-birth:1"}
 # A row whose outcome depends on the birth time runs as the host is
 # ("observed": reports_birth_time says which outcome) and again forced to play a
 # host with none, so both outcomes are asserted on every host.
@@ -675,7 +675,7 @@ def test_under_ask_a_file_that_changes_after_the_check_is_refused_not_asked(tmp_
     h = tmp_path / "h.c"
     trace = _trace_of(tmp_path)
     env = _agent_env(trace, NEW_REPLY + "@@TURN@@DONE no", "ask")
-    env["XWPE_TEST_FAIL"] = "write-replacement-check-no"
+    env["XWPE_TEST_FAULT"] = "write-replacement-check-no:1"
     with WpeSession(str(tmp_path), OLD, env_extra=env, filename="t.c") as s:
         _replace_on_disk(tmp_path, "t.c", REPLACEMENT)
         os.link(t, h)
@@ -804,7 +804,7 @@ def test_a_folder_swapped_for_a_link_after_the_look_is_refused(tmp_path):
     trace = _trace_of(tmp_path)
     turns = "TOOL write_file d/f\n%s@@END@@TURN@@DONE tried" % PLANTED
     env = _agent_env(trace, turns)
-    env.update({"XWPE_TEST_FAIL": "ai-swap-after-look", "XWPE_TEST_SWAP_DIR": str(d),
+    env.update({"XWPE_TEST_FAULT": "ai-swap-after-look:1", "XWPE_TEST_SWAP_DIR": str(d),
                 "XWPE_TEST_SWAP_TO": str(outside)})
     with WpeSession(str(tmp_path), OLD, env_extra=env, filename="t.c") as s:
         _ask(s, "write d/f")

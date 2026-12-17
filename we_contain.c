@@ -1811,7 +1811,7 @@ static int contain_argv_overlays(ContainVec *a, const WpeContainView *v)
 {
  size_t i;
 
- int broken = wpe_child_test_hook(WPE_CHILD_HOOK_CONTAIN_WRAPPER);   /* a test: no source, so bubblewrap stops before the helper */
+ int broken = wpe_test_fault_count(WPE_TEST_FAULT_CONTAIN_WRAPPER) != 0;   /* a test: no source, so bubblewrap stops before the helper */
 
  for (i = 0; i < v->overlays.n && i < v->overlay_uppers.n && i < v->overlay_works.n; i++)
   if ((!broken && contain_vec_add2(a, CONTAIN_BW_OV_SRC, v->overlays.v[i])) ||

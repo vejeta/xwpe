@@ -128,7 +128,7 @@ def test_a_second_sigterm_ends_an_editor_whose_save_hangs(tmp_path):
     editor at once, without going on with the rest of the exit (a hang
     that the signal does not interrupt would never let it finish)."""
     with WpeSession(str(tmp_path), "",
-                    env_extra={"XWPE_TEST_FAIL": "emergency-save-hangs"}) as w:
+                    env_extra={"XWPE_TEST_FAULT": "emergency-save-hangs:1"}) as w:
         type_into_buffer(w)
         os.kill(w.proc.pid, signal.SIGTERM)
         assert wait_for_exit(w, HUNG_SAVE_WATCH_S) is None, \

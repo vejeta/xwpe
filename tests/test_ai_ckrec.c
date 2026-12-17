@@ -29,10 +29,12 @@
 
 #include "testdir.h"
 #include "seen_rows.h"
+#include "seam_arm.h"
 #include "dot_name_cases.h"
 #include "../we_ai_ckrec.h"
 #include "../we_ai_ownnames.h"
 
+#define SEAM_PROGRAM     "test_ai_ckrec"   /* what the seam owner is told this test is called */
 #define ROW_NO_VERDICT   (-1)
 #define BOUND_SMALL      5
 #define BOUND_BIG        10
@@ -601,7 +603,7 @@ static void row_removed_beside_a_cut_place(void)
  */
 static void clear_seen_hook(void)
 {
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ (void)test_seam_lane_restore(SEAM_PROGRAM);
 }
 
 /**
@@ -612,7 +614,7 @@ static void clear_seen_hook(void)
  */
 static void play_back_only_system(void)
 {
- setenv(WPE_SEEN_TEST_FAIL_ENV, WPE_SEEN_TEST_FAIL_BIRTH_BACK_ONLY, 1);
+ (void)test_seam_arm(SEAM_PROGRAM, TEST_SEAM_SEEN_BIRTH_BACK_ONLY);
 }
 
 /**
@@ -645,7 +647,7 @@ static void row_claimed_removal_under_a_cut(void)
   wpe_ckrec_free(r);
   return;
  }
- setenv(WPE_SEEN_TEST_FAIL_ENV, WPE_SEEN_TEST_FAIL_NO_BIRTH, 1);
+ (void)test_seam_arm(SEAM_PROGRAM, TEST_SEAM_SEEN_NO_BIRTH);
  walk_side(r, WPE_CK_THEN, w);
  remove_file(w, "gone");
  /* the next file made is the one a recycling system gives the number to, and
@@ -1010,7 +1012,7 @@ static void row_folder_renamed_under_a_cut(void)
  row_folder(w, sizeof w);
  make_folder(w, "a");
  put_file(w, "a/child", "CHILD\n");
- setenv(WPE_SEEN_TEST_FAIL_ENV, WPE_SEEN_TEST_FAIL_NO_BIRTH, 1);
+ (void)test_seam_arm(SEAM_PROGRAM, TEST_SEAM_SEEN_NO_BIRTH);
  walk_side(r, WPE_CK_THEN, w);
  rename_to(w, "a", "b");
  /* the bound is spent below the renamed folder, so the folder and the child in
@@ -1746,9 +1748,9 @@ static void row_no_birth(void)
  put_file(w, "a.c", "USER\n");
  walk_side(r, WPE_CK_THEN, w);
  rename_to(w, "a.c", "b.c");
- setenv(WPE_SEEN_TEST_FAIL_ENV, WPE_SEEN_TEST_FAIL_NO_BIRTH, 1);
+ (void)test_seam_arm(SEAM_PROGRAM, TEST_SEAM_SEEN_NO_BIRTH);
  walk_side(r, WPE_CK_NOW, w);
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ clear_seen_hook();
  expect_kind("a rename on a system with no birth time", r, w, "b.c", WPE_CK_MOVED);
  /* the review was read to its end, so a claim it could not prove still answers for the old name */
  expect_kind("a rename on a system with no birth time", r, w, "a.c", ROW_NO_VERDICT);
@@ -2855,6 +2857,8 @@ static void row_kept_copy_of_a_file(void)
 
 int main(void)
 {
+ if (test_seam_lane_restore(SEAM_PROGRAM) != 0)
+  return 2;
  if (test_dir_make(dir, sizeof dir, "ckrec") != 0) {
   printf("test_ai_ckrec: no test folder\n");
   return 1;

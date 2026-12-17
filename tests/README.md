@@ -865,11 +865,22 @@ or debugging a pyte test -- they are easy to relearn the slow way.
   with. `has_entry(term)` asks first for a terminal the host may not know, and
   the row then skips "no rxvt-unicode terminfo entry here".
 
-- **Make `openpty` fail on purpose.** `XWPE_TEST_FAIL=openpty` makes the
+- **Make `openpty` fail on purpose.** `XWPE_TEST_FAULT=openpty:1` makes the
   editor's one `openpty` return `ENOENT`, so a row shows what the user sees when
   the system has no terminal to give a program: the output still reaches
-  Messages and the exit code is still reported. It is the editor's own test knob,
+  Messages and the exit code is still reported. It is a row of the test seam
+  owner (`we_testseam.h`, honoured only with the guard the harness sets), read
   in the child owner (`we_child.c`), and it behaves the same on every system, so
   no row needs `LD_PRELOAD`, a `DYLD_` interposition section, or a library built
   for the occasion. `NO_PTY_ENV` in `tests/test_short_commands.py` is the
   environment to pass.
+
+- **Every step a test makes fail is a row of the seam owner.** The former
+  `XWPE_TEST_FAIL` words (`openpty`, `contain-wrapper`, `fileop-*`, `restore`,
+  `seen-no-birth`, `no-passwd-home`, `ai-*` and the rest) are rows of
+  `WPE_TEST_FAULTS` in `we_testseam.h`, armed as `XWPE_TEST_FAULT=<word>:1`, several
+  at once separated by commas, and only when the harness also sets
+  `XWPE_TEST_SEAMS=1`. No product source reads a fault from the environment
+  itself (`tests/check-test-seams.sh`, rule 7), so a copy of an old variable in a
+  user's shell changes nothing. A C unit test arms them with
+  `wpe_test_seams_begin_from` (see `tests/seam_arm.h`).

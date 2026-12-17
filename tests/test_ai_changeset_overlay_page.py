@@ -126,9 +126,9 @@ def test_a_git_folder_whose_overlay_would_pass_the_page_is_shown_read_only_and_r
     assert "t.c:%d: [AI] +1 -1" % CHANGED_LINE in shown, shown
 
 
-# The step of XWPE_TEST_FAIL that gives the sandbox's wrapper an overlay with no source,
+# The seam row that gives the sandbox's wrapper an overlay with no source,
 # so bubblewrap stops before the helper runs and the start is one no helper answered.
-WRAPPER_BROKEN = {"XWPE_TEST_FAIL": "contain-wrapper"}
+WRAPPER_BROKEN = {"XWPE_TEST_FAULT": "contain-wrapper:1"}
 SANDBOX_REFUSED_TRACE = "checkpoint through git not run: the sandbox refused the start"
 SANDBOX_REFUSED_PANE = "the sandbox that holds git could not be started on this system"
 PATH_TOO_DEEP_PANE = ("path is too deep for the sandbox's private copy of git on this system (mount",

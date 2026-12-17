@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include "we_platform.h"
+#include "we_testseam.h"
 
 #define READ_FLAGS_BASE (O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
 #define READ_CHUNK      ((size_t)65536)   /* what one read asks for */
@@ -35,10 +36,6 @@
 #define READ_HUGE_NUMBER            1000000  /* a spelled number no descriptor can have */
 #define READ_NUMBER_DIGITS_MAX      9
 
-/* The test hook of the load face, read from the variable the owners share. */
-#define READ_TEST_FAIL_ENV               "XWPE_TEST_FAIL"
-#define READ_TEST_FAIL_PIPE_ENDS_UNTOLD  "read-pipe-ends-untold"
-#define READ_TEST_FAIL_PROBE_PIPE        "read-probe-pipe-fails"
 
 /**
  * ReadStarted - What the editor knows of one descriptor number it was started with.
@@ -131,20 +128,18 @@ static int read_bound_refuses(const WpeReadAsk *ask, const struct stat *st)
  * @fd: the descriptor; @is_pipe: it is one end of a pipe.
  *
  * The one place the owner reads the mode of a pipe end, for the probe and for
- * the judgement of a start descriptor alike.  XWPE_TEST_FAIL carrying
- * "read-pipe-ends-untold" makes every pipe end say O_RDWR, as FreeBSD and
- * OpenBSD do, so a Linux run plays them.  A test hook only.
+ * the judgement of a start descriptor alike.  The seam read-pipe-ends-untold
+ * makes every pipe end say O_RDWR, as FreeBSD and OpenBSD do, so a Linux run
+ * plays them.  A test hook only.
  * Return: O_RDONLY, O_WRONLY or O_RDWR, or -1 with errno set.
  */
 static int read_access_mode(int fd, int is_pipe)
 {
- const char *hook;
  int flags = fcntl(fd, F_GETFL);
 
  if (flags < 0)
   return -1;
- hook = getenv(READ_TEST_FAIL_ENV);
- if (is_pipe && hook != NULL && strstr(hook, READ_TEST_FAIL_PIPE_ENDS_UNTOLD) != NULL)
+ if (is_pipe && wpe_test_fault_count(WPE_TEST_FAULT_READ_PIPE_ENDS_UNTOLD) != 0)
   return O_RDWR;
  return flags & O_ACCMODE;
 }
@@ -159,18 +154,17 @@ static int read_access_mode(int fd, int is_pipe)
  * both ends as two-way), so `xwpe /dev/fd/1 | cat` keeps its output
  * everywhere.  The probe is made and closed at once.  When it cannot be made
  * the ends are taken as untold, the safe side: no output can be lost.
- * XWPE_TEST_FAIL carrying "read-probe-pipe-fails" makes the probe fail, so a
- * test plays a system that has run out of descriptors.  A test hook only.
+ * The seam read-probe-pipe-fails makes the probe fail, so a test plays a
+ * system that has run out of descriptors.  A test hook only.
  */
 static void read_probe_pipe(void)
 {
  int ends[2];
  struct stat st;
- const char *hook = getenv(READ_TEST_FAIL_ENV);
 
  read_probe_known = 0;
  read_ends_told = 0;
- if (hook != NULL && strstr(hook, READ_TEST_FAIL_PROBE_PIPE) != NULL)
+ if (wpe_test_fault_count(WPE_TEST_FAULT_READ_PROBE_PIPE_FAILS) != 0)
   return;
  if (pipe(ends) != 0)
   return;

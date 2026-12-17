@@ -33,6 +33,7 @@
 #include "we_write.h"
 #include "we_places.h"
 #include "we_fileop.h"
+#include "we_testseam.h"
 
 /** The longest name a file system takes on every system built on. */
 #define FILEOP_NAME_LIMIT 255
@@ -40,19 +41,18 @@
 /** How many temporary names, and how many wastebasket names, are tried. */
 #define FILEOP_TRIES 1000
 
-/** XWPE_TEST_FAIL: the names that make one step fail, for the tests that
-    show what the user is told and that nothing is lost. */
-#define FILEOP_TEST_FAIL_ENV       "XWPE_TEST_FAIL"
-#define FILEOP_HOOK_CLOSE          "fileop-close"
-#define FILEOP_HOOK_RENAME         "fileop-rename"
-#define FILEOP_HOOK_REMOVE_SOURCE  "fileop-remove-source"
-#define FILEOP_HOOK_PLANT          "fileop-plant"
-#define FILEOP_HOOK_PLANT_SOURCE   "fileop-plant-source"
-#define FILEOP_HOOK_NO_RENAMEAT2   "fileop-no-renameat2"
-#define FILEOP_HOOK_NO_LINK        "fileop-no-link"
-#define FILEOP_HOOK_REFUSE_SPECIAL "fileop-refuse-special"
-#define FILEOP_HOOK_OTHER_OWNER    "fileop-other-owner"
-#define FILEOP_HOOK_OWNER_UNREADABLE "fileop-owner-unreadable"
+/** The steps a test makes fail, for the tests that show what the user is told
+    and that nothing is lost: rows of the test seam owner (we_testseam.h). */
+#define FILEOP_HOOK_CLOSE          WPE_TEST_FAULT_FILEOP_CLOSE
+#define FILEOP_HOOK_RENAME         WPE_TEST_FAULT_FILEOP_RENAME
+#define FILEOP_HOOK_REMOVE_SOURCE  WPE_TEST_FAULT_FILEOP_REMOVE_SOURCE
+#define FILEOP_HOOK_PLANT          WPE_TEST_FAULT_FILEOP_PLANT
+#define FILEOP_HOOK_PLANT_SOURCE   WPE_TEST_FAULT_FILEOP_PLANT_SOURCE
+#define FILEOP_HOOK_NO_RENAMEAT2   WPE_TEST_FAULT_FILEOP_NO_RENAMEAT2
+#define FILEOP_HOOK_NO_LINK        WPE_TEST_FAULT_FILEOP_NO_LINK
+#define FILEOP_HOOK_REFUSE_SPECIAL WPE_TEST_FAULT_FILEOP_REFUSE_SPECIAL
+#define FILEOP_HOOK_OTHER_OWNER    WPE_TEST_FAULT_FILEOP_OTHER_OWNER
+#define FILEOP_HOOK_OWNER_UNREADABLE WPE_TEST_FAULT_FILEOP_OWNER_UNREADABLE
 
 /** The wastebasket is the user's alone. */
 #define FILEOP_WASTEBASKET_MODE 0700
@@ -62,22 +62,11 @@
 
 /* --- the outcome ---------------------------------------------------------- */
 
-/** fileop_test_hook - Is the test hook @name among the comma separated
- *  names in the environment? */
-static int fileop_test_hook(const char *name)
+/** fileop_test_hook - Did a test run ask this step to fail?  A user's session
+ *  never does: the seam owner answers 0 unless the test guard is on. */
+static int fileop_test_hook(WpeTestFault step)
 {
- const char *v = getenv(FILEOP_TEST_FAIL_ENV);
- size_t len = strlen(name);
-
- while (v != NULL && *v != '\0')
- {
-  if (strncmp(v, name, len) == 0 && (v[len] == '\0' || v[len] == ','))
-   return(1);
-  v = strchr(v, ',');
-  if (v != NULL)
-   v++;
- }
- return(0);
+ return(wpe_test_fault_count(step) != 0);
 }
 
 /** fileop_begin - Start an outcome: nothing done, everything as it was. */

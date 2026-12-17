@@ -503,7 +503,7 @@ def test_a_move_whose_source_cannot_be_removed_says_where_the_copy_is(tmp_path):
         if os.stat(wd).st_dev == os.stat(other).st_dev:
             pytest.skip("same device")
         _seed(wd, DONT_OVERWRITE, {"src.txt": "ONLY COPY\n"})
-        with WpeSession(wd, "int main;\n", env_extra={"XWPE_TEST_FAIL": "fileop-remove-source"}) as s:
+        with WpeSession(wd, "int main;\n", env_extra={"XWPE_TEST_FAULT": "fileop-remove-source:1"}) as s:
             _copy(s, "src.txt", os.path.join(other, "dst.txt"), alt=ALT_M)
             screen = _squash(s)
             assert "removingthesource:Permissiondenied" in screen, "\n".join(s.display())
@@ -518,7 +518,7 @@ def test_a_move_whose_source_cannot_be_removed_says_where_the_copy_is(tmp_path):
 def test_a_close_that_fails_is_reported_and_leaves_no_temporary(tmp_path):
     wd = str(tmp_path)
     _seed(wd, DONT_OVERWRITE, {"src.txt": "SOURCE\n"})
-    with WpeSession(wd, "int main;\n", env_extra={"XWPE_TEST_FAIL": "fileop-close"}) as s:
+    with WpeSession(wd, "int main;\n", env_extra={"XWPE_TEST_FAULT": "fileop-close:1"}) as s:
         _copy(s, "src.txt", "out.bin")
         screen = _squash(s)
         assert "closing:Input/outputerror" in screen, "\n".join(s.display())
@@ -531,7 +531,7 @@ def test_a_close_that_fails_is_reported_and_leaves_no_temporary(tmp_path):
 def test_a_rename_that_fails_leaves_the_destination_and_the_wastebasket(tmp_path):
     wd = str(tmp_path)
     _seed(wd, OVERWRITE_WB, {"src.txt": "SOURCE\n", "dst.txt": "ORIGINAL\n"})
-    with WpeSession(wd, "int main;\n", env_extra={"XWPE_TEST_FAIL": "fileop-rename"}) as s:
+    with WpeSession(wd, "int main;\n", env_extra={"XWPE_TEST_FAULT": "fileop-rename:1"}) as s:
         _copy(s, "src.txt", "dst.txt")
         screen = _squash(s)
         assert "puttingitinplace:Input/outputerror" in screen, "\n".join(s.display())
@@ -751,7 +751,7 @@ def test_attributes_name_the_special_bit_the_system_would_not_keep(tmp_path):
     folder = os.path.join(wd, "sg")
     os.makedirs(folder)
     os.chmod(folder, 0o2755)
-    env = {"XWPE_TEST_FAIL": "fileop-refuse-special"}
+    env = {"XWPE_TEST_FAULT": "fileop-refuse-special:1"}
     with WpeSession(wd, "int main;\n", env_extra=env) as s:
         _open_tree_panel(s)
         _typed(s, "sg")

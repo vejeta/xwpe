@@ -38,7 +38,7 @@ HELD_SRC = (
     "int main(void){printf(\"READY\\n\"); fflush(stdout);\n"
     + GATE_MARKER + "\n"
     " return 0;}\n")
-NO_TERMINAL = {"XWPE_TEST_FAIL": "openpty"}
+NO_TERMINAL = {"XWPE_TEST_FAULT": "openpty:1"}
 
 
 def _trace_lines(tmp_path):

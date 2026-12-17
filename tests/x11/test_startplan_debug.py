@@ -364,8 +364,8 @@ def test_startplan_pdbrc_run_it_loads_it(pdb_startup_file, xwpe):
 # and that terminal has to name the interpreter itself.  The seam that takes
 # the pty away is the child owner's own, so the row reaches the arm a machine
 # with no free pty reaches.
-NO_PTY_SEAM = "openpty"
-NO_PTY_SESSION = dict(SESSION, XWPE_TEST_FAIL=NO_PTY_SEAM)
+NO_PTY_SEAM = "openpty:1"
+NO_PTY_SESSION = dict(SESSION, XWPE_TEST_FAULT=NO_PTY_SEAM)
 DEBUG_START_WAIT_S = 40        # the program is built and the debugger is up
 TERMINAL_PROGRAM = "xterm"     # the terminal the editor starts for it
 

@@ -1084,7 +1084,7 @@ WORKSPACES = ["snapshot", "git"]
 REVERT_WAIT_S = 30
 # The hook of the owner of "is this the file I saw": every look drops the birth
 # time, as on OpenBSD, ext3 or most FUSE.
-NO_BIRTH_ENV = {"XWPE_TEST_FAIL": "seen-no-birth"}
+NO_BIRTH_ENV = {"XWPE_TEST_FAULT": "seen-no-birth:1"}
 CHANGED_WORDS = "was changed or replaced since this window read it"
 REPLACED_WORDS = "was replaced on disk since this window read it"
 REFUSED_SETGID_WORDS = ("it was changed or replaced since the window showed it, and it has a "

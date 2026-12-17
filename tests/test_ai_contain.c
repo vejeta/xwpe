@@ -632,25 +632,12 @@ static void make_root(void)
 		snprintf(root, sizeof root, "%s", tmpl);
 }
 
+/* The run's own folder goes whole at the end: the rows and the code they run
+   make folders of their own below it (rooms, state, stage copies) and a list
+   of names here forgot most of them. */
 static void drop_root(void)
 {
-	char path[PATH_MAX];
-
-	snprintf(path, sizeof path, "%s/ws/bin/claude", root);
-	unlink(path);
-	snprintf(path, sizeof path, "%s/ws/bin/%s", root, NOTE_NAME);
-	unlink(path);
-	snprintf(path, sizeof path, "%s/ws/%s", root, PLANTED_NAME);
-	unlink(path);
-	snprintf(path, sizeof path, "%s/ws/bin", root);
-	rmdir(path);
-	snprintf(path, sizeof path, "%s/ws", root);
-	rmdir(path);
-	snprintf(path, sizeof path, "%s/tools/claude", root);
-	unlink(path);
-	snprintf(path, sizeof path, "%s/tools", root);
-	rmdir(path);
-	rmdir(root);
+	chk_true("the run's own folder was removed whole", test_dir_remove_tree(root) == 0);
 }
 
 /* @scenario SC-ai-contain-06 */

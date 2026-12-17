@@ -27,9 +27,9 @@ pytestmark = requires("enable-ai-agent-host")
 OUT_FILE = "../out/f2.txt"
 BOX_NAME = "diff-box"
 BOX_OPEN = "box diff-box open"
-NOT_DRAWN = "ai-write-box-not-drawn"
-NO_SEGMENTS = "ai-diff-no-segments"
-EACH_NOT_DRAWN = "ai-hook-each-not-shown"
+NOT_DRAWN = "ai-write-box-not-drawn:1"
+NO_SEGMENTS = "ai-diff-no-segments:1"
+EACH_NOT_DRAWN = "ai-hook-each-not-shown:1"
 EDIT_CHANGED_MAX = 1024 * 1024
 
 

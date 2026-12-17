@@ -178,6 +178,30 @@ def test_the_same_fault_with_the_guard_refuses_the_undo(tmp_path):
     assert "buffer fault undo armed" in _trace(tmp_path), _trace(tmp_path)
 
 
+# @scenario SC-test-seams-01
+def test_several_faults_in_one_value_are_each_armed(tmp_path):
+    """The steps a test makes fail are rows of the same table, so one value may arm several, separated by commas."""
+    saved, _ = _undo_a_typed_key(tmp_path, _trace_env(tmp_path, **{FAULT: "undo:1,openpty:1,seen-no-birth:1"}))
+    trace = _trace(tmp_path)
+    assert saved == TYPED + SEED, "the Ctrl-U was not refused: %r" % saved
+    for armed in (ARMED_UNDO, "test seams on: fault openpty:1", "test seams on: fault seen-no-birth:1"):
+        assert armed in trace, trace
+
+
+# @scenario SC-test-seams-01
+@pytest.mark.parametrize("value,reason", [
+    ("undo:1,undo:2", "this fault is named twice"),
+    ("undo:1,", "the value is empty"),
+    ("undo:1,gird:1", "no fault is named 'gird'"),
+])
+def test_a_list_with_a_repeated_or_bad_fault_stops_the_start(value, reason):
+    done = _run_editor({FAULT: value})
+    err = done.stderr.decode("utf-8", "replace")
+    assert done.returncode == EXIT_REFUSED, (done.returncode, err)
+    assert reason in err, err
+    assert err.count("\n") == 1, "one line per refusal:\n%s" % err
+
+
 # @scenario SC-test-seams-02
 def test_a_guard_that_is_not_one_is_no_guard(tmp_path):
     env = _trace_env(tmp_path, **{GUARD: "yes", FAULT: "undo:1"})

@@ -41,6 +41,7 @@
 #include "we_path.h"
 #include "we_fmt.h"
 #include "we_fdloop.h"
+#include "we_testseam.h"
 
 extern char **environ;           /* a contained child's environment replaces it */
 
@@ -2073,43 +2074,18 @@ static int wpe_child_tty_name_is(const char *name, int fd)
         by_name.st_rdev == by_fd.st_rdev);
 }
 
-/** XWPE_TEST_FAIL: a comma-separated list of the steps a test makes fail, as
-    in the file operations and the writer.  Here: WPE_CHILD_HOOK_OPENPTY and
-    WPE_CHILD_HOOK_CONTAIN_WRAPPER (we_child.h). */
-#define WPE_CHILD_TEST_FAIL_ENV  "XWPE_TEST_FAIL"
-#define WPE_CHILD_HOOK_OPENPTY   "openpty"
-
-/**
- * wpe_child_test_hook - Is @name among the steps the test asked to fail?
- * Read only in the parent, never between fork and exec.  It lets a test show
- * what the user sees when the system has no terminal to give a program (the
- * output still reaches Messages and the exit code is still reported), on
- * every system and without replacing a library function.
- * Return: 1 when XWPE_TEST_FAIL names @name, else 0.
- */
-int wpe_child_test_hook(const char *name)
-{
- const char *v = getenv(WPE_CHILD_TEST_FAIL_ENV);
- size_t len = strlen(name);
-
- while (v != NULL && *v != '\0')
- {
-  if (strncmp(v, name, len) == 0 && (v[len] == '\0' || v[len] == ','))
-   return(1);
-  v = strchr(v, ',');
-  if (v != NULL)
-   v++;
- }
- return(0);
-}
-
 /**
  * wpe_child_openpty - openpty, or its refusal when a test asked for one.
  * Return: what openpty returns; -1 with errno ENOENT for the test's refusal.
+ *
+ * Asked in the parent only, never between fork and exec.  The seam lets a
+ * test show what the user sees when the system has no terminal to give a
+ * program (the output still reaches Messages and the exit code is still
+ * reported), on every system and without replacing a library function.
  */
 static int wpe_child_openpty(int *master, int *slave, char *path)
 {
- if (wpe_child_test_hook(WPE_CHILD_HOOK_OPENPTY))
+ if (wpe_test_fault_count(WPE_TEST_FAULT_OPENPTY) != 0)
  {
   errno = ENOENT;
   return(-1);

@@ -9,7 +9,7 @@ import signal
 import pytest
 from host_tools import needs
 from wpe_driver import ALT, WpeSession, wait_box_keys, wait_until
-from gui_owner import HOOKS_BOX, box_open_line, box_settled
+from gui_owner import HOOKS_BOX, TEST_SEAMS_GUARD_VAR, box_open_line, box_settled
 from build_config import requires
 from test_ai_changeset import ORIG, _trace_text
 from test_ai_contain_round13 import _hooks, _show, _head
@@ -140,7 +140,7 @@ def test_d186_a_write_failure_puts_everything_back(tmp_path):
         _end_of_commit(s, trace)
         _review_again(s, trace, 2)
 
-    shown, trace = _session(tmp_path, ws, RUN_TWO, steps, {"XWPE_TEST_APPLY_WRITE_FAIL": "2"})
+    shown, trace = _session(tmp_path, ws, RUN_TWO, steps, {"XWPE_TEST_FAULT": "apply-write-fail:2"})
     assert (ws / "t.c").read_text() == "int x;\n", trace[-600:]
     assert (ws / "u.c").read_text() == "int u2;\n", trace[-600:]
     assert _head(ws, tmp_path) == before
@@ -262,3 +262,27 @@ def test_d186_a_kill_after_the_last_write_keeps_the_fixes(tmp_path):
     assert (ws / "t.c").read_text() == "int  x ;\n", _trace_text(trace)[-600:]
     assert _head(ws, tmp_path) == before
     assert not _apply_journals(tmp_path)
+
+
+# @scenario SC-test-seams-02
+def test_d186_a_stray_apply_hold_word_without_the_guard_does_not_hold_the_apply(tmp_path):
+    """XWPE_TEST_APPLY_HOLD=done left in a shell, with no test guard, lets the apply end as ever.
+
+    Red when the editor reads the hold outside a test run: it waits for ever after the last write
+    ("apply hold done" in the trace) and the apply never ends.
+    """
+    ws, before = _refusing_repo(tmp_path)
+
+    def steps(s, trace):
+        _press_c(s, "formatted change")
+        assert wait_until(s, lambda: REFUSED_SETTLED in _trace_text(trace), 60,
+                          what="the refused formatter's fixes"), _trace_text(trace)[-600:]
+        s.key("a", delay=1.0)
+        _end_of_commit(s, trace)
+
+    stray = {"XWPE_TEST_APPLY_HOLD": "done", TEST_SEAMS_GUARD_VAR: None}
+    shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, stray)
+    assert "apply hold done" not in trace, trace[-600:]
+    assert (ws / "t.c").read_text() == "int  x ;\n", trace[-600:]
+    assert _head(ws, tmp_path) == before
+    assert not _apply_journals(tmp_path), trace[-600:]

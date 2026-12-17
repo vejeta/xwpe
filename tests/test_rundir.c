@@ -831,6 +831,9 @@ int main(void)
 	if (rmdir(root) != 0) {
 		printf("FAIL: the test folder %s is not empty at the end: %s\n", root, strerror(errno));
 		fails++;
+		/* The run's own folder goes whole even when a row left something, so a red
+		   run does not leave a folder in TMPDIR for good. */
+		(void)test_dir_remove_tree(root);
 	}
 	fails += test_dir_failures;
 	if (fails)

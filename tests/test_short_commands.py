@@ -176,9 +176,12 @@ def test_exit_removes_the_temp_folder_and_not_what_a_link_points_at(tmp_path):
         "what the link pointed at must be left alone"
 
 
-# The editor's own test knob: it makes the one openpty of the editor fail, so
+# The editor's own test seam: it makes the one openpty of the editor fail, so
 # the machine has no terminal to give the program.  The same on every system.
-NO_PTY_ENV = {"XWPE_TEST_FAIL": "openpty"}
+NO_PTY_ENV = {"XWPE_TEST_FAULT": "openpty:1"}
+# The variable the seam used to be read from.  Nothing reads it any more: a
+# copy of it in a user's shell, with the guard or without, changes nothing.
+STRAY_STEP_WORD = "XWPE_TEST_FAIL"
 # What the programs below print of their output when it was given no
 # terminal: computed by the program (the source shows only "tty=%d"), so it
 # is on the screen only when the program ran and had none.
@@ -212,6 +215,28 @@ def test_run_without_a_terminal_shows_the_output_and_the_code(tmp_path):
         assert "first line" in screen and "second line" in screen, screen
         assert NO_TERMINAL_SAYS in screen, \
             "the program was given a terminal, so the fallback did not run:\n%s" % screen
+
+
+# @scenario SC-debug-108
+@needs("gcc")
+@pytest.mark.parametrize("guard", ["with the guard", "without the guard"])
+def test_a_stray_openpty_word_in_the_environment_does_not_refuse_the_terminal(tmp_path, guard):
+    """XWPE_TEST_FAIL=openpty, the way a user's shell might still hold it, leaves the program its terminal.
+
+    Red when the editor reads that variable itself: the program then has no
+    terminal (tty=0) and the status row says the editor could not give it one.
+    Green with only the seam (XWPE_TEST_FAULT with the guard) able to refuse it.
+    """
+    extra = {STRAY_STEP_WORD: "openpty"}
+    if guard == "without the guard":
+        extra[gui_owner.TEST_SEAMS_GUARD_VAR] = None
+    with WpeSession(str(tmp_path), RUN_SRC, filename="t.c", wait=1.5, env_extra=extra) as w:
+        w.key(CTRL_F9, delay=1.0)
+        assert _wait_for(w, lambda: "Return-Code: 3" in _screen(w), RUN_END_S), \
+            "Run should report the program's code:\n%s" % _screen(w)
+        screen = _screen(w)
+        assert "tty=1" in screen, "the program was given no terminal:\n%s" % screen
+        assert REFUSED_SAYS not in screen, screen
 
 
 # A fake java that waits at a gate before printing its version.  The row

@@ -35,7 +35,7 @@ pytestmark = [
 
 BOX_OPENED = "box review-hook-apply open"
 BOX_SETTLED = "box review-hook-apply settled"       # the hooks' question is drawn and has dropped what was typed before it
-FAILS_AT_INDEX = {"XWPE_TEST_COMMIT_FAIL": "info"}      # the commit line fails after the files were applied, leaving the index alone
+FAILS_AT_INDEX = {"XWPE_TEST_FAULT": "commit-fail-info:1"}      # the commit line fails after the files were applied, leaving the index alone
 HOLD = "XWPE_TEST_APPLY_HOLD"
 GIT_FAILS = unanswered("ref")      # the replay's question about the ref the commit moves gets no answer
 PLANTED = "PLANTED\n"
