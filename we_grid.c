@@ -27,6 +27,9 @@
 #include <string.h>
 
 #include "we_grid.h"
+#include "we_paint.h"
+#include "we_utf8.h"
+#include "unixmakr.h"
 
 /* Every index of a cell is an int in the editor (y * MAXSCOL + x, and
    expressions such as (xe - xa + 1) * 2 * (ye - ya + 1)).  The ceiling keeps
@@ -440,4 +443,96 @@ void wpe_grid_restore_rect(const SCREENCELL *saved,
   for (i = cx0; i < cx1; i++)
    grid.cells[((size_t)ya + j) * (size_t)grid.cols + (size_t)xa + i]
     = saved[j * w + i];
+}
+
+/**
+ * e_put_wide_cell - Put one character into the cells at (@sx, @sy).
+ * @wc: the character; @cw: the columns it takes; @frb: its attribute;
+ * @has_room: whether the cell after it may take the second half.
+ *
+ * A wide (two column) glyph also marks its own cell CELL_WIDE and, when
+ * @has_room, writes a blank in the next cell tagged CELL_WIDE_SPACER.  It owns
+ * the wide-cell lead and spacer invariant for the editor's text, the project
+ * view, the terminal pane and every text e_pr_text draws.
+ * Return: the extra column (@cw - 1) the caller's column counter must advance,
+ * 0 for a glyph of one column.
+ */
+int e_put_wide_cell(int sx, int sy, int wc, int cw, int frb, int has_room)
+{
+ e_pr_char(sx, sy, wc, frb);
+ if (cw > 1 && has_room)
+ {
+  e_pt_flags(sx, sy, CELL_WIDE);
+  e_pr_char(sx + 1, sy, ' ', frb);
+  e_pt_flags(sx + 1, sy, CELL_WIDE_SPACER);
+  return cw - 1;
+ }
+ return 0;
+}
+
+/**
+ * text_cell_char - What a glyph is drawn as.
+ * @p: its first byte; @bytes: its length; @codepoint: the character, or 0 when
+ * the bytes are no character.
+ * Return: the character; for bytes that are none, the byte itself when it is
+ * plain ASCII (a control that was never cleaned) and a question mark otherwise,
+ * so a stray or cut sequence is visible as such and never as a blank.
+ */
+static int text_cell_char(const unsigned char *p, int bytes, int codepoint)
+{
+ if (codepoint != 0)
+  return codepoint;
+ if (bytes == 1 && *p < E_UTF8_MIN_2_BYTES)
+  return *p;
+ return WPE_TEXT_STRAY_CELL;
+}
+
+/**
+ * text_cell_colour - The attribute of the character at @index of a text.
+ * Return: @col_hot for the one at @hot, @col for the others.
+ */
+static int text_cell_colour(int index, int hot, int col, int col_hot)
+{
+ if (index == hot)
+  return col_hot;
+ return col;
+}
+
+/**
+ * e_pr_text - Draw a text a character at a time, a wide one in two cells.
+ * @x/@y: the cell of its first character; @text: UTF-8; @col: its attribute.
+ * @pad_to: when above 0, blanks fill the field up to that many cells.
+ * @hot: the character (counted in characters, not bytes) to draw in @col_hot,
+ * a caption's hot key; below 0 for none.
+ *
+ * What the user gets: a letter above ASCII or a Chinese word is on the screen
+ * where the text has it, and a text counted in cells (wpe_fit_cells) takes
+ * exactly the cells it was counted for.  Like e_pr_str it clears the cell
+ * before the text and the one after it.
+ * Return: the cells the text took, not counting @pad_to's blanks.
+ */
+int e_pr_text(int x, int y, const char *text, int col, int pad_to,
+              int hot, int col_hot)
+{
+ const unsigned char *p = (const unsigned char *)text;
+ int sx = x;
+ int index = 0;
+ int taken;
+
+ e_pr_char(x - 1, y, ' ', col);
+ while (*p) {
+  int codepoint, cols;
+  int bytes = e_utf8_glyph_at(p, E_UTF8_MAX_BYTES, &codepoint, &cols);
+  int shown = text_cell_char(p, bytes, codepoint);
+  int attr = text_cell_colour(index, hot, col, col_hot);
+
+  sx += 1 + e_put_wide_cell(sx, y, shown, cols, attr, 1);
+  p += bytes;
+  index++;
+ }
+ taken = sx - x;
+ for (; sx - x < pad_to; sx++)
+  e_pr_char(sx, y, ' ', col);
+ e_pr_char(sx, y, ' ', col);
+ return taken;
 }

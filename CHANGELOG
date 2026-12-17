@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The assistant's question box shows a character that reorders or hides
+  text (a right-to-left override or isolate, a direction mark, the byte
+  order mark) as \uNNNN, as the start-command question already did, so a
+  line it shows cannot read in another order than it is.  The zero-width
+  joiner and non-joiner that emoji sequences and Persian or Indic words
+  need are shown as they are.
 * Wayland: a key let go while the editor was busy (an arrow, a letter) no
   longer repeats once more after the release; one press of Right could move
   the cursor two columns.

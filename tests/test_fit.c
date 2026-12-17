@@ -560,9 +560,32 @@ static void reordering_characters_are_written_out(void)
 {
  chk_fit("rlo", run_path("/x/\xe2\x80\xae" "ab", 40, 0), "/x/\\u202eab", 0);
  chk_fit("isolate", run_path("/x/\xe2\x81\xa6" "ab", 40, 0), "/x/\\u2066ab", 0);
- chk_fit("zero width", run_path("/x/\xe2\x80\x8b" "ab", 40, 0), "/x/\\u200bab", 0);
  chk_fit("bom", run_path("/x/\xef\xbb\xbf" "ab", 40, 0), "/x/\\ufeffab", 0);
  chk_fit("combining", run_path("/x/cafe\xcc\x81", 40, 0), "/x/cafe\xcc\x81", 0);
+ chk_fit("embedding", run_path("/x/\xe2\x80\xaa" "ab", 40, 0), "/x/\\u202aab", 0);
+ chk_fit("last isolate", run_path("/x/\xe2\x81\xa9" "ab", 40, 0), "/x/\\u2069ab", 0);
+ chk_fit("lrm", run_path("/x/\xe2\x80\x8e" "ab", 40, 0), "/x/\\u200eab", 0);
+ chk_fit("rlm", run_path("/x/\xe2\x80\x8f" "ab", 40, 0), "/x/\\u200fab", 0);
+ chk_fit("arabic mark", run_path("/x/\xd8\x9c" "ab", 40, 0), "/x/\\u061cab", 0);
+}
+
+/* The zero-width joiner and non-joiner are part of how emoji sequences,
+   Persian and Indic words are written: they stay as they are, and so does
+   every other character outside the reordering set. */
+static void joiners_stay_raw(void)
+{
+ chk_fit("zwj emoji",
+         run_path("/x/\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9", 40, 0),
+         "/x/\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9", 0);
+ chk_fit("zwnj persian",
+         run_path("/x/\xd9\x85\xdb\x8c\xe2\x80\x8c\xd8\xae", 40, 0),
+         "/x/\xd9\x85\xdb\x8c\xe2\x80\x8c\xd8\xae", 0);
+ chk_fit("zero width space", run_path("/x/\xe2\x80\x8b" "ab", 40, 0),
+         "/x/\xe2\x80\x8b" "ab", 0);
+ chk_fit("word joiner", run_path("/x/\xe2\x81\xa0" "ab", 40, 0),
+         "/x/\xe2\x81\xa0" "ab", 0);
+ chk_fit("line separator", run_path("/x/\xe2\x80\xa8" "ab", 40, 0),
+         "/x/\xe2\x80\xa8" "ab", 0);
 }
 
 /* A sentence that holds the path keeps its words and fits the path. */
@@ -787,6 +810,7 @@ int main(void)
   ROW(root_or_empty_home_gives_no_tilde),
   ROW(home_with_trailing_slash_and_home_itself),
   ROW(reordering_characters_are_written_out),
+  ROW(joiners_stay_raw),
   ROW(around_keeps_the_words_and_fits_the_path),
   ROW(shared_case_table_holds)
  };

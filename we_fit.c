@@ -9,6 +9,7 @@
 
 #include "we_fit.h"
 #include "we_fmt.h"
+#include "we_shown.h"
 
 /* The mark that stands for what was left out, and the cells it takes. */
 #define FIT_MARK            WPE_FMT_CUT_MARK
@@ -29,30 +30,8 @@
    words after. */
 #define FIT_AROUND_PARTS    3
 
-#define FIT_BLANK           0x20
-#define FIT_DEL             0x7f
-#define FIT_ASCII_END       0x80
-#define FIT_CTRL_FLIP       0x40
-#define FIT_C1_FIRST        0x80
-#define FIT_C1_LAST         0x9f
-#define FIT_UNIT_MAX        10
-#define FIT_HEX_SHIFT       4
-#define FIT_HEX_MASK        0xf
-#define FIT_HEX_DIGITS      "0123456789abcdef"
-#define FIT_ESC_CELLS       4
-#define FIT_UNICODE_CELLS   6
-#define FIT_UNICODE_DIGITS  4
 #define FIT_HOME_MAX        4096
 #define FIT_MAX_AVAIL       0x7fffff
-
-/* One character of the shown form: what to write, how many cells it takes
-   and how many bytes of the input it used. */
-typedef struct {
- int  bytes;
- int  cells;
- int  len;
- char text[FIT_UNIT_MAX];
-} FitUnit;
 
 /* Where a fitted text is written, bounded by its storage. */
 typedef struct {
@@ -74,114 +53,6 @@ typedef struct {
 static char   fit_home[FIT_HOME_MAX];
 static size_t fit_home_len;
 
-/**
- * fit_is_format_char - Is a code point one that reorders or hides text?
- * The bidirectional embeddings, overrides and isolates make a name read in
- * another order than it is; the zero-width characters and the byte order
- * mark hide where a word ends.  Combining marks are not in the set.
- */
-static int fit_is_format_char(unsigned long cp)
-{
- if (cp >= 0x200b && cp <= 0x200f) return 1;   /* zero width, LRM, RLM   */
- if (cp >= 0x2028 && cp <= 0x202e) return 1;   /* separators, embeddings */
- if (cp >= 0x2060 && cp <= 0x2069) return 1;   /* joiner, isolates       */
- if (cp == 0x061c || cp == 0xfeff) return 1;   /* Arabic mark, BOM       */
- return 0;
-}
-
-/** fit_put_hex - Write the two lower-case hex digits of @c after "\x". */
-static int fit_put_hex(char *dst, unsigned char c)
-{
- dst[0] = '\\';
- dst[1] = 'x';
- dst[2] = FIT_HEX_DIGITS[(c >> FIT_HEX_SHIFT) & FIT_HEX_MASK];
- dst[3] = FIT_HEX_DIGITS[c & FIT_HEX_MASK];
- return FIT_ESC_CELLS;
-}
-
-/** fit_unit_control - A control byte is ^X, DEL is ^?, a tab is ^I. */
-static FitUnit fit_unit_control(unsigned char c)
-{
- FitUnit u;
-
- u.bytes = 1;
- u.cells = 2;
- u.len = 2;
- u.text[0] = '^';
- u.text[1] = c == FIT_DEL ? '?' : (char)(c + FIT_CTRL_FLIP);
- return u;
-}
-
-/** fit_unit_hex - @count bytes from @s, each written \xnn. */
-static FitUnit fit_unit_hex(const unsigned char *s, int count)
-{
- FitUnit u;
- int i;
-
- u.bytes = count;
- u.len = 0;
- for (i = 0; i < count; i++)
-  u.len += fit_put_hex(u.text + u.len, s[i]);
- u.cells = u.len;
- return u;
-}
-
-/** fit_unit_format - A character that reorders or hides text, written \uNNNN. */
-static FitUnit fit_unit_format(unsigned long cp, int bytes)
-{
- FitUnit u;
- int i;
-
- u.bytes = bytes;
- u.cells = FIT_UNICODE_CELLS;
- u.len = FIT_UNICODE_CELLS;
- u.text[0] = '\\';
- u.text[1] = 'u';
- for (i = 0; i < FIT_UNICODE_DIGITS; i++)
-  u.text[FIT_UNICODE_CELLS - 1 - i] =
-   FIT_HEX_DIGITS[(cp >> (i * FIT_HEX_SHIFT)) & FIT_HEX_MASK];
- return u;
-}
-
-/** fit_unit_glyph - A character that is drawn as it is. */
-static FitUnit fit_unit_glyph(const unsigned char *s, int bytes, int cells)
-{
- FitUnit u;
-
- u.bytes = bytes;
- u.cells = cells;
- u.len = bytes;
- memcpy(u.text, s, (size_t)bytes);
- return u;
-}
-
-/**
- * fit_unit - The unit that starts at @s: one character, or the one escape
- * that stands for a byte or a character no terminal should be sent.
- * @avail: the bytes that may be read.
- *
- * Nothing is copied that was not classified here, so a file name never
- * reaches the screen as a control.  The same units are the measure of
- * wpe_fit_cells, so what is counted is what is written.
- */
-static FitUnit fit_unit(const unsigned char *s, int avail)
-{
- int cp, cols, n;
-
- if (s[0] < FIT_BLANK || s[0] == FIT_DEL)
-  return fit_unit_control(s[0]);
- if (s[0] < FIT_ASCII_END)
-  return fit_unit_glyph(s, 1, 1);
- n = e_utf8_glyph_at(s, avail, &cp, &cols);
- if (n < 2 || cp == 0)
-  return fit_unit_hex(s, 1);
- if (cp >= FIT_C1_FIRST && cp <= FIT_C1_LAST)
-  return fit_unit_hex(s, n);
- if (fit_is_format_char((unsigned long)cp))
-  return fit_unit_format((unsigned long)cp, n);
- return fit_unit_glyph(s, n, cols);
-}
-
 /** fit_avail - The bytes of a span as the int the glyph reader takes. */
 static int fit_avail(size_t from, size_t to)
 {
@@ -199,7 +70,7 @@ static int fit_span_cells(const char *t, size_t from, size_t to)
  size_t i = from;
 
  while (i < to) {
-  FitUnit u = fit_unit((const unsigned char *)t + i, fit_avail(i, to));
+  WpeShownUnit u = wpe_shown_unit((const unsigned char *)t + i, fit_avail(i, to));
 
   cells += u.cells;
   i += (size_t)u.bytes;
@@ -217,7 +88,7 @@ static size_t fit_prefix_end(const char *t, size_t from, size_t to, int room)
  size_t i = from;
 
  while (i < to) {
-  FitUnit u = fit_unit((const unsigned char *)t + i, fit_avail(i, to));
+  WpeShownUnit u = wpe_shown_unit((const unsigned char *)t + i, fit_avail(i, to));
 
   if (cells + u.cells > room)
    break;
@@ -237,7 +108,7 @@ static size_t fit_suffix_start(const char *t, size_t from, size_t to, int room)
  size_t i = from;
 
  while (i < to && left > room) {
-  FitUnit u = fit_unit((const unsigned char *)t + i, fit_avail(i, to));
+  WpeShownUnit u = wpe_shown_unit((const unsigned char *)t + i, fit_avail(i, to));
 
   left -= u.cells;
   i += (size_t)u.bytes;
@@ -282,7 +153,7 @@ static void fit_out_span(FitOut *o, const char *t, size_t from, size_t to)
  size_t i = from;
 
  while (i < to && !o->clipped) {
-  FitUnit u = fit_unit((const unsigned char *)t + i, fit_avail(i, to));
+  WpeShownUnit u = wpe_shown_unit((const unsigned char *)t + i, fit_avail(i, to));
 
   fit_out_add(o, u.text, (size_t)u.len, u.cells);
   i += (size_t)u.bytes;
@@ -464,9 +335,28 @@ static void fit_out_tail(FitOut *o, const char *t, size_t len, size_t head,
 }
 
 /**
+ * fit_try_beside_leaf - With @keep_tail 2 the folder that tells two paths
+ * apart is the one next to the leaf: write it and the leaf, "a/main.c", with
+ * no mark between them, so two windows do not both read ".../main.c".
+ * @sk: where that folder starts; @e: where it ends (at its slash).
+ * Return 1 when written, 0 when the folder is empty or the two do not fit.
+ */
+static int fit_try_beside_leaf(FitOut *o, const char *t, size_t len, size_t sk,
+                               size_t e, int room)
+{
+ if (e == sk)
+  return 0;
+ if (fit_span_cells(t, sk, len) > room)
+  return 0;
+ fit_out_span(o, t, sk, len);
+ return 1;
+}
+
+/**
  * fit_try_apart - With @keep_tail above 1: when the tail does not reach the
  * folder that tells this path from its neighbour, write that folder, the
- * mark and the leaf.  Return 1 when written, 0 when no such form fits.
+ * mark and the leaf (the folder and the leaf alone when it is next to it).
+ * Return 1 when written, 0 when no such form fits.
  */
 static int fit_try_apart(FitOut *o, const char *t, size_t len, size_t leaf,
                          int room, int keep_tail)
@@ -482,7 +372,7 @@ static int fit_try_apart(FitOut *o, const char *t, size_t len, size_t leaf,
  while (e < leaf && t[e] != '/')
   e++;
  if (e + 1 >= leaf)
-  return 0;
+  return fit_try_beside_leaf(o, t, len, sk, e, room);
  body = fit_span_cells(t, sk, e) + FIT_GLUE + fit_span_cells(t, leaf, len);
  if (sk > 0 && body + FIT_MARK_SLASH <= room) {
   fit_out_mark(o);
@@ -540,6 +430,8 @@ static void fit_path_cut(FitOut *o, const char *t, size_t len, int room,
  size_t tail, head;
  int leaf_cells = fit_span_cells(t, leaf, len);
 
+ if (keep_tail > 1 && fit_try_apart(o, t, len, leaf, room, keep_tail))
+  return;
  if (leaf_cells + FIT_MARK_SLASH > room) {
   if (leaf_cells <= room)
    fit_out_span(o, t, leaf, len);
@@ -547,8 +439,6 @@ static void fit_path_cut(FitOut *o, const char *t, size_t len, int room,
    fit_leaf_cut(o, t, leaf, len, room);
   return;
  }
- if (keep_tail > 1 && fit_try_apart(o, t, len, leaf, room, keep_tail))
-  return;
  tail = fit_tail_start(t, len, leaf, room);
  head = fit_head_end(t, tail,
                      room - FIT_MARK_SLASH - fit_span_cells(t, tail, len));

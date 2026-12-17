@@ -15,9 +15,11 @@ the folder's command without the question.
 """
 import json
 import os
+import pathlib
 import stat
 
 import pytest
+import deep_folder
 import gui_owner
 from host_tools import needs
 from mode_premise import special_bits_settable, workdir_in_my_group
@@ -696,15 +698,26 @@ def _deep_folder(tmp_path, depth):
     return ws
 
 
+OPTION_FILE = "xwperc"
+# The option file's path in each case: past the Save box's 128-byte name
+# field and within the 255 bytes the path once had, and past those 255.  The
+# row makes exactly that length, whatever the test folder's own length is.
+OPTION_PATH_WITHIN = 200
+OPTION_PATH_PAST = 320
+
+
 # @scenario SC-compile-28
-@pytest.mark.parametrize("depth", [1, 4])
-def test_save_options_shows_a_long_option_file_path_whole(tmp_path, depth):
+@pytest.mark.parametrize("option_bytes", [pytest.param(OPTION_PATH_WITHIN, id="1"),
+                                          pytest.param(OPTION_PATH_PAST, id="4")])
+def test_save_options_shows_a_long_option_file_path_whole(tmp_path, option_bytes):
     """Options > Save Options in a folder whose xwperc path is longer than
     the name field (129-255 bytes, and past 255): the editor shows the
     whole path and Yes saves there; nothing is cut, nothing overflows."""
-    ws = _deep_folder(tmp_path, depth)
-    (ws / "xwperc").write_text("[General]\nTab : 3\n")
-    assert len(str(ws / "xwperc")) > 128
+    folder_bytes = option_bytes - len(os.sep + OPTION_FILE)
+    deep_folder.premise_not_past(tmp_path, folder_bytes)
+    ws = pathlib.Path(deep_folder.folder_of_length(tmp_path, folder_bytes))
+    (ws / OPTION_FILE).write_text("[General]\nTab : 3\n")
+    assert len(str(ws / OPTION_FILE)) == option_bytes
     with WpeSession(str(ws), SEED, filename="t.c") as s:
         s.key("\033o", delay=0.6)
         s.key("s", delay=0.8)

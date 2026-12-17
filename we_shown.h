@@ -1,0 +1,191 @@
+/* we_shown.h -- the one rule for how a character of an untrusted text is
+   shown on a screen that must not be sent a control.
+   Copyright (C) 2026 Juan Manuel Mendez Rey
+   This file is part of xwpe and is distributed under the GNU General Public
+   License, version 2 or later.
+
+   A file name, a command or a line a hook wrote can hold a control byte, a
+   stray byte or a character that reorders the text around it.  Each owner
+   that draws such a text asks here what one unit of it becomes: the glyph
+   itself, or an escape that no terminal acts on, with the cells it takes.
+   The functions are static inline, so a unit test links nothing more than
+   this header and we_utf8.h. */
+
+#ifndef WE_SHOWN_H
+#define WE_SHOWN_H
+
+#include <string.h>
+
+#include "we_utf8.h"
+
+/* The room one unit's shown text needs: a C1 control is two bytes written
+   \xnn each (eight characters); the others are shorter. */
+#define WPE_SHOWN_UNIT_MAX   10
+
+#define WPE_SHOWN_BLANK      0x20
+#define WPE_SHOWN_DEL        0x7f
+#define WPE_SHOWN_ASCII_END  0x80
+#define WPE_SHOWN_CTRL_FLIP  0x40
+#define WPE_SHOWN_C1_FIRST   0x80
+#define WPE_SHOWN_C1_LAST    0x9f
+#define WPE_SHOWN_HEX_SHIFT  4
+#define WPE_SHOWN_HEX_MASK   0xf
+#define WPE_SHOWN_HEX_DIGITS "0123456789abcdef"
+#define WPE_SHOWN_CTRL_CELLS 2
+#define WPE_SHOWN_HEX_CELLS  4
+#define WPE_SHOWN_UNI_CELLS  6
+#define WPE_SHOWN_UNI_DIGITS 4
+
+/* What a unit is: a character drawn as it is, a tab (shown ^I here, and
+   left to the caller, whose tab stops mean something or nothing), or an
+   escape written in its place. */
+typedef enum { WPE_SHOWN_GLYPH, WPE_SHOWN_TAB, WPE_SHOWN_ESCAPE } WpeShownKind;
+
+typedef struct {
+ WpeShownKind kind;
+ int  bytes;                      /* read from the input, 1 to 4 */
+ int  cells;                      /* the shown form's cells */
+ int  len;                        /* bytes of @text */
+ char text[WPE_SHOWN_UNIT_MAX];   /* the glyph itself, ^X, \xnn or \uNNNN */
+} WpeShownUnit;
+
+/* The characters that reorder the text around them: the bidirectional
+   embeddings and overrides (LRE, RLE, PDF, LRO, RLO), the isolates (LRI, RLI,
+   FSI, PDI), the marks LRM, RLM and the Arabic letter mark; and the byte
+   order mark, which hides where a name starts. */
+#define WPE_SHOWN_EMBED_FIRST   0x202aUL
+#define WPE_SHOWN_EMBED_LAST    0x202eUL
+#define WPE_SHOWN_ISOLATE_FIRST 0x2066UL
+#define WPE_SHOWN_ISOLATE_LAST  0x2069UL
+#define WPE_SHOWN_LRM           0x200eUL
+#define WPE_SHOWN_RLM           0x200fUL
+#define WPE_SHOWN_ALM           0x061cUL
+#define WPE_SHOWN_BOM           0xfeffUL
+
+/**
+ * wpe_shown_is_format_char - Is a code point one that reorders or hides text?
+ * @cp: the code point.
+ *
+ * The bidirectional embeddings, overrides and isolates and the direction
+ * marks make a name or a command read in another order than it is; the byte
+ * order mark hides where a name starts.  Only those are written out.  The
+ * zero-width joiner and non-joiner stay as they are: emoji sequences,
+ * Persian and Indic words need them to read right, as every terminal and
+ * editor shows them.  Combining marks are not in the set either: macOS
+ * stores an accented letter as a letter and a mark, and escaping the mark
+ * would garble ordinary names.
+ * Return: 1 for such a character.
+ */
+static inline int wpe_shown_is_format_char(unsigned long cp)
+{
+ if (cp >= WPE_SHOWN_EMBED_FIRST && cp <= WPE_SHOWN_EMBED_LAST) return 1;
+ if (cp >= WPE_SHOWN_ISOLATE_FIRST && cp <= WPE_SHOWN_ISOLATE_LAST) return 1;
+ if (cp == WPE_SHOWN_LRM || cp == WPE_SHOWN_RLM) return 1;
+ if (cp == WPE_SHOWN_ALM || cp == WPE_SHOWN_BOM) return 1;
+ return 0;
+}
+
+/** shown_put_hex - Write @c as \xnn (lower-case) at @dst: four characters. */
+static inline int shown_put_hex(char *dst, unsigned char c)
+{
+ dst[0] = '\\';
+ dst[1] = 'x';
+ dst[2] = WPE_SHOWN_HEX_DIGITS[(c >> WPE_SHOWN_HEX_SHIFT) & WPE_SHOWN_HEX_MASK];
+ dst[3] = WPE_SHOWN_HEX_DIGITS[c & WPE_SHOWN_HEX_MASK];
+ return WPE_SHOWN_HEX_CELLS;
+}
+
+/** shown_unit_control - A control byte is ^X, DEL is ^?, a tab is ^I. */
+static inline WpeShownUnit shown_unit_control(unsigned char c)
+{
+ WpeShownUnit u;
+
+ u.kind = c == '\t' ? WPE_SHOWN_TAB : WPE_SHOWN_ESCAPE;
+ u.bytes = 1;
+ u.cells = WPE_SHOWN_CTRL_CELLS;
+ u.len = WPE_SHOWN_CTRL_CELLS;
+ u.text[0] = '^';
+ u.text[1] = c == WPE_SHOWN_DEL ? '?' : (char)(c + WPE_SHOWN_CTRL_FLIP);
+ return u;
+}
+
+/** shown_unit_hex - @count bytes from @s, each written \xnn. */
+static inline WpeShownUnit shown_unit_hex(const unsigned char *s, int count)
+{
+ WpeShownUnit u;
+ int i;
+
+ u.kind = WPE_SHOWN_ESCAPE;
+ u.bytes = count;
+ u.len = 0;
+ for (i = 0; i < count; i++)
+  u.len += shown_put_hex(u.text + u.len, s[i]);
+ u.cells = u.len;
+ return u;
+}
+
+/** shown_unit_format - A character that reorders or hides text, \uNNNN. */
+static inline WpeShownUnit shown_unit_format(unsigned long cp, int bytes)
+{
+ WpeShownUnit u;
+ int i;
+
+ u.kind = WPE_SHOWN_ESCAPE;
+ u.bytes = bytes;
+ u.cells = WPE_SHOWN_UNI_CELLS;
+ u.len = WPE_SHOWN_UNI_CELLS;
+ u.text[0] = '\\';
+ u.text[1] = 'u';
+ for (i = 0; i < WPE_SHOWN_UNI_DIGITS; i++)
+  u.text[WPE_SHOWN_UNI_CELLS - 1 - i] =
+   WPE_SHOWN_HEX_DIGITS[(cp >> (i * WPE_SHOWN_HEX_SHIFT)) & WPE_SHOWN_HEX_MASK];
+ return u;
+}
+
+/** shown_unit_glyph - A character that is drawn as it is. */
+static inline WpeShownUnit shown_unit_glyph(const unsigned char *s, int bytes,
+                                            int cells)
+{
+ WpeShownUnit u;
+
+ u.kind = WPE_SHOWN_GLYPH;
+ u.bytes = bytes;
+ u.cells = cells;
+ u.len = bytes;
+ memcpy(u.text, s, (size_t)bytes);
+ return u;
+}
+
+/**
+ * wpe_shown_unit - The unit that starts at @s: one character, or the one
+ * escape that stands for a byte or a character no terminal should be sent.
+ * @s: the first byte; @avail: the bytes that may be read.
+ *
+ * Nothing is copied that was not classified here, so a name a user did not
+ * write never reaches the screen as a control.  A control byte is ^X (DEL
+ * ^?, a tab ^I and kind WPE_SHOWN_TAB); a byte that is no character, a cut
+ * or overlong sequence, a surrogate and a C1 control (U+0080..U+009F) are
+ * written \xnn per byte, lower-case; a character that reorders or hides text
+ * is written \uNNNN.  A combining mark is a glyph.  The cells are what the
+ * shown form takes when drawn, so what is counted is what is written.
+ * Return: the unit.
+ */
+static inline WpeShownUnit wpe_shown_unit(const unsigned char *s, int avail)
+{
+ int cp, cols, n;
+
+ if (s[0] < WPE_SHOWN_BLANK || s[0] == WPE_SHOWN_DEL)
+  return shown_unit_control(s[0]);
+ if (s[0] < WPE_SHOWN_ASCII_END)
+  return shown_unit_glyph(s, 1, 1);
+ n = e_utf8_glyph_at(s, avail, &cp, &cols);
+ if (n < 2 || cp == 0)
+  return shown_unit_hex(s, 1);
+ if (cp >= WPE_SHOWN_C1_FIRST && cp <= WPE_SHOWN_C1_LAST)
+  return shown_unit_hex(s, n);
+ if (wpe_shown_is_format_char((unsigned long)cp))
+  return shown_unit_format((unsigned long)cp, n);
+ return shown_unit_glyph(s, n, cols);
+}
+
+#endif

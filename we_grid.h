@@ -111,4 +111,20 @@ void        wpe_grid_note_clamp(int asked_cols, int asked_rows,
 WpeGridNoticeKind wpe_grid_take_notice(WpeGridNotice *notice);
 void        wpe_grid_use_alloc(const WpeGridAlloc *ops);
 
+/* What a glyph with no code point is drawn as when it is not plain ASCII. */
+#define WPE_TEXT_STRAY_CELL '?'
+
+/* Place a decoded character into the cells; handles the wide-character
+   (CELL_WIDE + spacer) invariant.  Returns the extra column advance.  Shared
+   by the editor (we_wind.c), the project view (we_progn.c) and e_pr_text. */
+int e_put_wide_cell(int sx, int sy, int wc, int cw, int frb, int has_room);
+
+/* Draw @text at (@x, @y): one character per cell, a wide one two, a blank
+   before and after as e_pr_str does.  @pad_to > 0 fills with blanks up to
+   that many cells.  @hot >= 0 draws that character (counted in characters,
+   not bytes) in @col_hot: a caption's hot key.  Return: the cells the text
+   took. */
+int e_pr_text(int x, int y, const char *text, int col, int pad_to,
+              int hot, int col_hot);
+
 #endif

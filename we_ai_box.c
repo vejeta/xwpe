@@ -8,17 +8,11 @@
 #include <string.h>
 
 #include "we_ai_box.h"
-#include "we_utf8.h"
+#include "we_shown.h"
 
 #define BOX_ROWS_START   64
 #define BOX_LINES_START  32
 #define BOX_SECTIONS_START 8
-#define BOX_HEX_DIGITS   "0123456789abcdef"
-#define BOX_ESC_HEX_LEN  4            /* "\xNN" */
-#define BOX_CTRL_FLIP    64           /* a control byte shows as ^ and the byte plus this */
-#define BOX_DEL          0x7f
-#define BOX_C1_FIRST     0x80
-#define BOX_C1_LAST      0x9f
 #define BOX_GROW         2
 
 /** One source line: its clean text, its colour and where its rows are. */
@@ -51,32 +45,6 @@ struct WpeBoxRows {
 };
 
 /**
- * box_utf8_next - Read one character of a text that is meant to be UTF-8.
- * @s: where it starts; @avail: the bytes left; @bytes: receives its length; @cells: receives its width.
- * Return: 1 for a character to draw, 0 for a byte that is not one (one byte long).
- *
- * A byte that no character starts with, a sequence that is cut or overlong, a surrogate, and the
- * C1 controls (which some terminals obey) are not characters: the caller makes them visible.
- */
-static int box_utf8_next(const unsigned char *s, int avail, int *bytes, int *cells)
-{
- int cp;
-
- *bytes = e_utf8_glyph_at(s, avail, &cp, cells);
- if (*bytes < 2 || cp == 0) {
-  *bytes = 1;
-  *cells = 1;
-  return s[0] < BOX_C1_FIRST;
- }
- if (cp >= BOX_C1_FIRST && cp <= BOX_C1_LAST) {
-  *bytes = 1;
-  *cells = 1;
-  return 0;
- }
- return 1;
-}
-
-/**
  * box_clean_put - Append a few bytes to a growing clean text.
  * @buf/@len/@cap: the text; @s/@n: the bytes to add.  Return 0, or -1 when memory is short.
  */
@@ -99,40 +67,31 @@ static int box_clean_put(char **buf, size_t *len, size_t *cap, const char *s, si
 }
 
 /**
- * box_clean_one - Say one byte of a line the way the box shows it, and how many columns that takes.
- * @c: the byte; @col: the column it starts at; @out: receives the shown text (not NUL ended); @cells: its width.
- * Return: the bytes put in @out.
+ * box_tab_put - Append the spaces a tab at column @col stands for.
+ * @buf/@len/@cap: the clean text; @col: the column the tab starts at.
+ * Return: the columns it took, or -1 when memory is short.
  *
- * A tab is spaces to the next stop, a control byte is ^ and a letter, DEL is ^?, and a byte that is no
- * character is \xNN, so nothing a hook or a file holds reaches the terminal as a control.
+ * What the user gets: a tab in a line a hook or a file wrote lines the text up on the same stops
+ * as the terminal does, whatever the shared classifier writes for a control.
  */
-static size_t box_clean_one(unsigned char c, int col, char *out, int *cells)
+static int box_tab_put(char **buf, size_t *len, size_t *cap, int col)
 {
- if (c == '\t') {
-  int pad = WPE_BOX_TAB_STOP - col % WPE_BOX_TAB_STOP;
+ char pad[WPE_BOX_TAB_STOP];
+ int n = WPE_BOX_TAB_STOP - col % WPE_BOX_TAB_STOP;
 
-  memset(out, ' ', (size_t)pad);
-  *cells = pad;
-  return (size_t)pad;
- }
- if (c < ' ' || c == BOX_DEL) {
-  out[0] = '^';
-  out[1] = c == BOX_DEL ? '?' : (char)(c + BOX_CTRL_FLIP);
-  *cells = 2;
-  return 2;
- }
- out[0] = '\\';
- out[1] = 'x';
- out[2] = BOX_HEX_DIGITS[c >> 4];
- out[3] = BOX_HEX_DIGITS[c & 0xf];
- *cells = BOX_ESC_HEX_LEN;
- return BOX_ESC_HEX_LEN;
+ memset(pad, ' ', sizeof pad);
+ if (box_clean_put(buf, len, cap, pad, (size_t)n) != 0) return -1;
+ return n;
 }
 
 /**
  * box_clean - Make the text of a source line safe for the screen.
  * @text/@len: the line as given; @cells: receives its width in columns.
  * Return: a malloc'd clean text, or NULL when memory is short.
+ *
+ * A tab is spaces to the next stop; every other byte is what wpe_shown_unit says (a control byte
+ * is ^ and a letter, DEL is ^?, a byte that is no character is \xNN, a character that reorders
+ * the text around it is \uNNNN), so nothing a hook or a file holds reaches the terminal as a control.
  */
 static char *box_clean(const char *text, size_t len, int *cells)
 {
@@ -142,29 +101,18 @@ static char *box_clean(const char *text, size_t len, int *cells)
 
  if (box_clean_put(&buf, &blen, &cap, "", 0) != 0) return NULL;
  while (i < len) {
-  const unsigned char *s = (const unsigned char *)text + i;
-  int bytes, w;
+  WpeShownUnit u = wpe_shown_unit((const unsigned char *)text + i, (int)(len - i));
 
-  if (*s >= ' ' && *s != BOX_DEL && *s < BOX_C1_FIRST) {
-   if (box_clean_put(&buf, &blen, &cap, text + i, 1) != 0) goto fail;
-   i++;
-   col++;
-   continue;
-  }
-  if (*s >= BOX_C1_FIRST && box_utf8_next(s, (int)(len - i), &bytes, &w)) {
-   if (box_clean_put(&buf, &blen, &cap, text + i, (size_t)bytes) != 0) goto fail;
-   i += (size_t)bytes;
-   col += w;
-   continue;
+  if (u.kind == WPE_SHOWN_TAB) {
+   int pad = box_tab_put(&buf, &blen, &cap, col);
+
+   if (pad < 0) goto fail;
+   col += pad;
   } else {
-   char out[BOX_ESC_HEX_LEN + WPE_BOX_TAB_STOP];
-
-   w = 0;
-   bytes = (int)box_clean_one(*s, col, out, &w);
-   if (box_clean_put(&buf, &blen, &cap, out, (size_t)bytes) != 0) goto fail;
-   i++;
-   col += w;
+   if (box_clean_put(&buf, &blen, &cap, u.text, (size_t)u.len) != 0) goto fail;
+   col += u.cells;
   }
+  i += (size_t)u.bytes;
  }
  *cells = col;
  return buf;
@@ -327,9 +275,9 @@ static int box_layout_line(WpeBoxRows *b, BoxLine *l, int width)
  l->row0 = b->n_rows;
  if (!buf) return -1;
  while (i < total) {
-  int bytes, w;
+  WpeShownUnit u = wpe_shown_unit(s + i, (int)(total - i));
+  int bytes = u.bytes, w = u.cells;
 
-  box_utf8_next(s + i, (int)(total - i), &bytes, &w);
   if (cells + w > width) {
    box_row_close(b, buf, len, cells, width, l->attr);
    buf = box_row_open(b, width);

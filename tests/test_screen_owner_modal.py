@@ -11,11 +11,13 @@ backend, and read the screen and the editor's trace (XWPE_UI_TRACE).  Rows
 that need the repair of a damaged screen are strict xfails that name the pass
 which turns them green.
 """
+import math
 import os
 import signal
 
 import pytest
 
+import gui_owner
 import procinfo
 import test_debugger_integration as integration
 import test_legacy_debuggers as legacy
@@ -198,6 +200,13 @@ def _stub_under_the_approval_box(w, tmp_path):
     assert BOX_TITLE in _screen(w), _screen(w)
 
 
+def _stub_end_delay_s():
+    """How late the stand-in answers its continue: STUB_END_DELAY_S stretched
+    by the wait scale, as the keys that open the question box are, so on a
+    slow runner its end still comes while the box is open and not before."""
+    return int(math.ceil(STUB_END_DELAY_S * gui_owner.wait_scale()))
+
+
 def _end_under_the_box_then_answer(tmp_path, stub_env, continue_dies=False):
     """Run the stand-in so that its end comes while the question box is
     open.  Returns (screen under the box, trace under the box, Messages once
@@ -210,7 +219,7 @@ def _end_under_the_box_then_answer(tmp_path, stub_env, continue_dies=False):
     extra["XWPE_STUB_HOLDER_PID"] = str(holder)
     pid = None
     try:
-        with legacy._session(tmp_path, SDB, continue_delay_s=STUB_END_DELAY_S,
+        with legacy._session(tmp_path, SDB, continue_delay_s=_stub_end_delay_s(),
                              continue_dies=continue_dies, extra=extra) as w:
             legacy._start_session(w, tmp_path, SDB)
             pid = _stub_pid(tmp_path)

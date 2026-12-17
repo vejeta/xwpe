@@ -17,7 +17,6 @@
 # kind or removes the store, and no new open line is added.  There is no kind
 # for "cut".  T6 has no line today: the marker is read in we_ai_toolcall.c
 # only (the stream's first-line decider and its hider ask wpe_tool_line_at).
-T3|we_ai_box.c|box_clean_one|out|6|open|unclassified
 T3|we_ai_box.c|box_row_close|buf|1|open|unclassified
 T3|we_ai.c|ai_add_workspace_header|hdrs|1|open|unclassified
 T3|we_ai.c|ai_bytes_no_nul|p|1|open|unclassified

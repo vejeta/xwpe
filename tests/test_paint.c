@@ -10,10 +10,12 @@
  */
 #include <stdio.h>
 #include "linebuf.h"
+#include <locale.h>
 #include <stdlib.h>
 #include <string.h>
 #include <poll.h>
 #include <unistd.h>
+#include <wchar.h>
 
 #include "../we_paint.h"
 #include "../we_fdloop.h"
@@ -1767,6 +1769,111 @@ static void test_u10_a_turn_that_cannot_run_still_notes_what_it_saw(void)
 	turn_clean();
 }
 
+/* ---- the text drawer (e_pr_text, in the grid's owner) ---- */
+
+#define DRAW_COLS        80
+#define DRAW_ROWS        24
+#define DRAW_X           10
+#define DRAW_Y           5
+#define DRAW_COL         0x07
+#define DRAW_HOT         0x1e
+#define DRAW_WIDE_CP     0x65e5
+#define DRAW_N_TILDE_CP  0xf1
+#define DRAW_U_ACUTE_CP  0xfa
+#define DRAW_NO_HOT      (-1)
+#define DRAW_NO_PAD      0
+
+static int cell_ch(int x)
+{
+	return schirm[DRAW_Y * MAXSCOL + x].ch;
+}
+
+static int cell_attr(int x)
+{
+	return schirm[DRAW_Y * MAXSCOL + x].attr;
+}
+
+static int cell_flags(int x)
+{
+	return schirm[DRAW_Y * MAXSCOL + x].flags;
+}
+
+/* A UTF-8 locale and a grid with every cell zero: without the locale a wide
+   character is one cell and the wide rows prove nothing, so this is the guard
+   the drawer rows run first. */
+static void drawer_ready(void)
+{
+	if (!setlocale(LC_ALL, "C.UTF-8"))
+		setlocale(LC_ALL, "en_US.UTF-8");
+	chk("a UTF-8 locale gives a wide character two columns",
+	    wcwidth((wchar_t)DRAW_WIDE_CP), 2);
+	wpe_grid_take(DRAW_COLS, DRAW_ROWS);
+	wpe_grid_wipe();
+}
+
+static void test_text_drawer_puts_one_character_in_one_cell(void)
+{
+	int took;
+
+	drawer_ready();
+	took = e_pr_text(DRAW_X, DRAW_Y, "\xc3\xb1\xe6\x97\xa5" "a", DRAW_COL,
+	                 DRAW_NO_PAD, DRAW_NO_HOT, DRAW_HOT);
+	chk("e_pr_text returns the cells it took", took, 4);
+	chk("a blank before the text", cell_ch(DRAW_X - 1), ' ');
+	chk("a two-byte letter is one cell", cell_ch(DRAW_X), DRAW_N_TILDE_CP);
+	chk("a wide character is in its own cell", cell_ch(DRAW_X + 1), DRAW_WIDE_CP);
+	chk("a wide character is marked wide", cell_flags(DRAW_X + 1), CELL_WIDE);
+	chk("its second cell is a spacer", cell_flags(DRAW_X + 2), CELL_WIDE_SPACER);
+	chk("the next letter follows the two cells", cell_ch(DRAW_X + 3), 'a');
+	chk("a blank after the text", cell_ch(DRAW_X + 4), ' ');
+	chk("the text takes the colour given", cell_attr(DRAW_X), DRAW_COL);
+}
+
+static void test_text_drawer_lights_the_hot_character(void)
+{
+	int i;
+
+	drawer_ready();
+	e_pr_text(DRAW_X, DRAW_Y, "\xc3\xb1" "and\xc3\xba", DRAW_COL, DRAW_NO_PAD,
+	          2, DRAW_HOT);
+	chk("the first character keeps the colour", cell_attr(DRAW_X), DRAW_COL);
+	chk("the second keeps the colour", cell_attr(DRAW_X + 1), DRAW_COL);
+	chk("the third character is the hot one", cell_attr(DRAW_X + 2), DRAW_HOT);
+	chk("the hot character is the third letter", cell_ch(DRAW_X + 2), 'n');
+	chk("the fourth keeps the colour", cell_attr(DRAW_X + 3), DRAW_COL);
+	chk("the last is the accented letter", cell_ch(DRAW_X + 4), DRAW_U_ACUTE_CP);
+	for (i = 0; i < 5; i++)
+		if (i != 2)
+			chk("every other character has the plain colour",
+			    cell_attr(DRAW_X + i), DRAW_COL);
+}
+
+static void test_text_drawer_pads_to_its_field(void)
+{
+	int i;
+
+	drawer_ready();
+	chk("two letters take two cells",
+	    e_pr_text(DRAW_X, DRAW_Y, "ab", DRAW_COL, 6, DRAW_NO_HOT, DRAW_HOT), 2);
+	chk("the first letter", cell_ch(DRAW_X), 'a');
+	chk("the second letter", cell_ch(DRAW_X + 1), 'b');
+	for (i = 2; i < 6; i++)
+		chk("the field is filled with blanks", cell_ch(DRAW_X + i), ' ');
+	chk("the field's blanks have the colour", cell_attr(DRAW_X + 5), DRAW_COL);
+	chk("a blank after the field", cell_ch(DRAW_X + 6), ' ');
+	chk("the cell after that is untouched", cell_attr(DRAW_X + 7), 0);
+	drawer_ready();
+	chk("a wide character takes two cells of the field",
+	    e_pr_text(DRAW_X, DRAW_Y, "\xe6\x97\xa5", DRAW_COL, 4, DRAW_NO_HOT,
+	              DRAW_HOT), 2);
+	chk("the field's third cell is a blank", cell_ch(DRAW_X + 2), ' ');
+	chk("the field's fourth cell is a blank", cell_ch(DRAW_X + 3), ' ');
+	chk("the colour reaches the field's end", cell_attr(DRAW_X + 3), DRAW_COL);
+	chk("the cell after the field is the closing blank",
+	    cell_attr(DRAW_X + 4), DRAW_COL);
+	chk("and nothing is drawn past it", cell_attr(DRAW_X + 5), 0);
+}
+
 int main(void)
 {
 	test_nothing_is_idle_before_the_desk_is_known();
@@ -1834,6 +1941,9 @@ int main(void)
 	test_u8_turn_work_runs_outside_the_replay_bracket();
 	test_u9_a_paint_and_turn_work_with_the_same_data_stay_two();
 	test_u10_a_turn_that_cannot_run_still_notes_what_it_saw();
+	test_text_drawer_puts_one_character_in_one_cell();
+	test_text_drawer_lights_the_hot_character();
+	test_text_drawer_pads_to_its_field();
 	if (fails) {
 		printf("test_paint: %d failure(s)\n", fails);
 		return 1;

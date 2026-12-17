@@ -127,7 +127,7 @@ done
 work_dir callback-paints $BAD
 
 # The primitives that draw on the screen or flush it.
-PRIMS='e_schirm e_rep_win_tree ini_repaint e_switch_window e_refresh_editor_bars e_repaint_desk e_ed_rahmen e_firstl e_pr_str e_pr_uul e_pr_line e_zlsplt e_std_rahmen e_open_view e_close_view e_edit e_close_window e_pr_char e_pt_col e_refresh e_u_refresh'
+PRIMS='e_schirm e_rep_win_tree ini_repaint e_switch_window e_refresh_editor_bars e_repaint_desk e_ed_rahmen e_firstl e_pr_str e_pr_uul e_pr_line e_zlsplt e_std_rahmen e_open_view e_close_view e_edit e_close_window e_pr_char e_pt_col e_refresh e_u_refresh e_pr_text e_put_wide_cell'
 # The door: the first argument of these is a replay, not a callback.
 DOOR='wpe_paint_request wpe_paint_show'
 # The turn door: the first argument is the key loop's work, neither a root

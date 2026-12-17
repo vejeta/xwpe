@@ -343,6 +343,7 @@ noinst_HEADERS = \
   we_helpbuf.h \
   we_fmt.h \
   we_fit.h \
+  we_shown.h \
   we_netroutes.h \
   we_numtext.h \
   we_errpat.h \
@@ -675,7 +676,7 @@ test_startplan_LDADD = $(UTIL_LIBS)
 # and key, the cap), every way a store fails closed (missing, another
 # version, a bad line, a link), folders through a link, the user's own and
 # the built-in texts, and the printable form of a command.
-test_startcmd_SOURCES = tests/test_startcmd.c tests/seam_arm.h we_testseam.c tests/test_pathlimit.h we_startcmd.c we_places.c we_path.c we_read.c we_seen.c we_fmt.c
+test_startcmd_SOURCES = tests/test_startcmd.c tests/seam_arm.h we_testseam.c tests/test_pathlimit.h we_startcmd.c we_shown.h we_places.c we_path.c we_read.c we_seen.c we_fmt.c
 test_startcmd_CFLAGS = $(TEST_CFLAGS)
 
 # The text's owner: we_buffer.c alone (the editor's side of its seam is
@@ -1859,7 +1860,7 @@ test_grid_CFLAGS = $(TEST_CFLAGS)
 # tests/data/path-fit-cases.tsv that tests/test_fit_oracle.py reads too.
 check_PROGRAMS += test_fit
 TESTS += test_fit
-test_fit_SOURCES = tests/test_fit.c tests/linebuf.h we_fit.c we_fit.h we_fmt.c we_utf8.h
+test_fit_SOURCES = tests/test_fit.c tests/linebuf.h we_fit.c we_fit.h we_shown.h we_fmt.c we_utf8.h
 test_fit_CFLAGS = $(TEST_CFLAGS)
 
 # One layout path for every box: the layout owner (we_layout.c).
@@ -2115,7 +2116,7 @@ test_ai_diff_SOURCES = tests/test_ai_diff.c we_ai_diff.c we_testseam.c we_fmt.c
 test_ai_diff_CFLAGS = $(TEST_CFLAGS)
 test_ai_opgen_SOURCES = tests/test_ai_opgen.c we_ai_opgen.h
 test_ai_opgen_CFLAGS = $(TEST_CFLAGS)
-test_ai_box_SOURCES = tests/test_ai_box.c we_ai_box.c we_ai_box.h we_utf8.h
+test_ai_box_SOURCES = tests/test_ai_box.c we_ai_box.c we_ai_box.h we_fit.c we_fit.h we_fmt.c we_shown.h we_utf8.h
 test_ai_box_CFLAGS = $(TEST_CFLAGS)
 # How a tool step ended (we_ai_step.h): asks for -O2, because the shape it
 # guards is the optimised one (the builder's own CFLAGS come after and win);

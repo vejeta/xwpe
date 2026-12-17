@@ -25,25 +25,6 @@
 
 #define MAXSVSTR 20
 
-/* Place one decoded character into the screen-cell grid at (sx,sy) with
-   attribute frb.  A wide (2-column) glyph also marks its own cell CELL_WIDE,
-   and -- when has_room is true -- writes a space in the next cell tagged
-   CELL_WIDE_SPACER, returning the extra column (cw-1) the caller's column
-   counter must advance.  Returns 0 for a normal-width glyph.  This owns the
-   wide-cell lead/spacer invariant for both editor and project render loops. */
-int e_put_wide_cell(int sx, int sy, int wc, int cw, int frb, int has_room)
-{
- e_pr_char(sx, sy, wc, frb);
- if (cw > 1 && has_room)
- {
-  e_pt_flags(sx, sy, CELL_WIDE);
-  e_pr_char(sx + 1, sy, ' ', frb);
-  e_pt_flags(sx + 1, sy, CELL_WIDE_SPACER);
-  return cw - 1;
- }
- return 0;
-}
-
 int e_make_xr_rahmen(int xa, int ya, int xe, int ye, int sw);
 static void e_draw_titlebar_buttons(int xa, int ya, int xe, int frb, int fes);
 static void e_draw_window_buttons(FENSTER *f);

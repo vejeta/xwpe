@@ -11,6 +11,7 @@
 #include "we_startcmd.h"
 #include "we_fmt.h"
 #include "we_read.h"
+#include "we_shown.h"
 
 /* The noun of a refusal; a store that cannot be read is a store with no
    answers in it, and nothing is said of it. */
@@ -1268,12 +1269,13 @@ int wpe_startcmd_built_save(WpeBuiltSet *set)
  return rc;
 }
 
-/* How a byte the box cannot show is written: \x and two hex digits. */
+/* How a control byte is written: \x and two hex digits.  (A byte that is no
+   character is written the same way by the shared classifier.) */
 #define STARTCMD_HEX_FMT "\\x%02x"
 #define STARTCMD_HEX_LEN 4
 
-/* The first code point that is neither a control nor a C1 control. */
-#define STARTCMD_FIRST_SHOWN_WIDE 0xa0
+/* The first byte that may start a character above ASCII. */
+#define STARTCMD_FIRST_NON_ASCII 0x80
 
 /* How a character that is not shown as it is gets written out: \u and four
    hex digits, or \U and eight past U+FFFF. */
@@ -1284,74 +1286,94 @@ int wpe_startcmd_built_save(WpeBuiltSet *set)
 #define STARTCMD_LONG_FORMAT_LEN 10
 #define STARTCMD_LAST_BMP 0xffffUL
 
-/**
- * startcmd_is_format_char - Is a code point one that reorders or hides text?
- * @cp: the code point.
- *
- * The bidirectional embeddings, overrides and isolates make a command read
- * in another order than it runs; the zero-width characters and the byte
- * order mark hide where one word ends.  Return: 1 for such a character.
- */
-static int startcmd_is_format_char(unsigned long cp)
-{
- if (cp >= 0x200b && cp <= 0x200f) return 1;   /* zero width, LRM, RLM   */
- if (cp >= 0x2028 && cp <= 0x202e) return 1;   /* separators, embeddings */
- if (cp >= 0x2060 && cp <= 0x2069) return 1;   /* joiner, isolates       */
- if (cp == 0x061c || cp == 0xfeff) return 1;   /* Arabic mark, BOM       */
- return 0;
-}
-
-/**
- * startcmd_utf8_decode - The code point of a well-formed UTF-8 sequence
- * that shows a character.
- * @s: the bytes; @out: receives the code point.
- * Return: the sequence's length (2 to 4), or 0 when the bytes are not one
- * or encode a C1 control (which a terminal would act on).
- */
-static int startcmd_utf8_decode(const unsigned char *s, unsigned long *out)
-{
- unsigned long cp;
- int len, i;
- if (s[0] >= 0xc2 && s[0] <= 0xdf) { len = 2; cp = s[0] & 0x1f; }
- else if (s[0] >= 0xe0 && s[0] <= 0xef) { len = 3; cp = s[0] & 0x0f; }
- else if (s[0] >= 0xf0 && s[0] <= 0xf4) { len = 4; cp = s[0] & 0x07; }
- else return 0;
- for (i = 1; i < len; i++) {
-  if ((s[i] & 0xc0) != 0x80) return 0;
-  cp = (cp << 6) | (s[i] & 0x3f);
- }
- if (cp < STARTCMD_FIRST_SHOWN_WIDE) return 0;
- if (len == 3 && cp < 0x800) return 0;
- if (len == 4 && (cp < 0x10000 || cp > 0x10ffff)) return 0;
- if (cp >= 0xd800 && cp <= 0xdfff) return 0;
- *out = cp;
- return len;
-}
-
 /* Room for the longest written-out form of one character. */
 #define STARTCMD_PIECE_MAX (STARTCMD_LONG_FORMAT_LEN + 1)
 
 /**
- * startcmd_is_hidden - Is a character one that is not shown as it is?
+ * startcmd_has_no_column - Does a character take no column of its own?
  * @cp: the code point.
  *
- * A format character reorders or hides text; a combining mark, a variation
- * selector and the like take no column of their own, so the terminal draws
- * them on the cell before and the editor, which counts one column for each,
- * and the screen no longer agree on where a row ends.  Every character the
- * library gives no column (width 0) is written out.  A character the
- * library does not know (width -1, as every non-ASCII one in the C locale)
- * is left as it is: the editor runs in the user's locale, where the
- * marks are known.
+ * A combining mark, a variation selector and the like take no column, so the
+ * terminal draws them on the cell before and the editor, which counts one
+ * column for each, and the screen no longer agree on where a row ends.  Every
+ * character the library gives no column (width 0) is written out.  A
+ * character the library does not know (width -1, as every non-ASCII one in
+ * the C locale) is left as it is: the editor runs in the user's locale, where
+ * the marks are known.  The characters that reorder or hide text are already
+ * escapes by the time they get here (wpe_shown_unit).
  * Return: 1 when the character is written out.
  */
-static int startcmd_is_hidden(unsigned long cp)
+static int startcmd_has_no_column(unsigned long cp)
 {
- if (startcmd_is_format_char(cp)) return 1;
  return wcwidth((wchar_t)cp) == 0;
 }
 
 static const char *startcmd_escape_of(unsigned char c);
+
+/**
+ * startcmd_avail - The bytes of a command that may be read as one character.
+ * @s: where the character starts.  Return: at most E_UTF8_MAX_BYTES, fewer at
+ * the end of the text.
+ */
+static int startcmd_avail(const unsigned char *s)
+{
+ int n = 0;
+
+ while (n < E_UTF8_MAX_BYTES && s[n]) n++;
+ return n;
+}
+
+/**
+ * startcmd_piece_unicode - Write a character that takes no column as \uNNNN
+ * (\UNNNNNNNN past U+FFFF).
+ * @cp: the code point; @buf: room for the form; @plen: receives its length.
+ */
+static void startcmd_piece_unicode(unsigned long cp, char buf[STARTCMD_PIECE_MAX],
+                                   size_t *plen)
+{
+ int letter = 'u';
+ int digits = STARTCMD_SHORT_DIGITS;
+
+ *plen = STARTCMD_FORMAT_LEN;
+ if (cp > STARTCMD_LAST_BMP) {
+  letter = 'U';
+  digits = STARTCMD_LONG_DIGITS;
+  *plen = STARTCMD_LONG_FORMAT_LEN;
+ }
+ snprintf(buf, STARTCMD_PIECE_MAX, STARTCMD_UNICODE_FMT, letter, digits, cp);
+}
+
+/**
+ * startcmd_piece_above_ascii - How a character that starts above ASCII is
+ * shown: as it is, or written out by the shared classifier or for taking no
+ * column.
+ * @s: the command at that character; @buf/@piece/@plen: as startcmd_piece.
+ * Return: how many bytes of @s it takes.
+ */
+static int startcmd_piece_above_ascii(const unsigned char *s,
+                                      char buf[STARTCMD_PIECE_MAX],
+                                      const char **piece, size_t *plen)
+{
+ WpeShownUnit u = wpe_shown_unit(s, startcmd_avail(s));
+ unsigned long cp;
+
+ if (u.kind == WPE_SHOWN_ESCAPE) {
+  memcpy(buf, u.text, (size_t)u.len);
+  buf[u.len] = '\0';
+  *piece = buf;
+  *plen = (size_t)u.len;
+  return u.bytes;
+ }
+ cp = (unsigned long)e_utf8_to_codepoint((unsigned char *)u.text, u.bytes);
+ if (startcmd_has_no_column(cp)) {
+  startcmd_piece_unicode(cp, buf, plen);
+  *piece = buf;
+  return u.bytes;
+ }
+ *piece = (const char *)s;
+ *plen = (size_t)u.bytes;
+ return u.bytes;
+}
 
 /**
  * startcmd_piece - How one character of a command is shown.
@@ -1362,26 +1384,10 @@ static const char *startcmd_escape_of(unsigned char c);
 static int startcmd_piece(const unsigned char *s, char buf[STARTCMD_PIECE_MAX],
                           const char **piece, size_t *plen)
 {
- unsigned long cp;
- int len;
  if ((*piece = startcmd_escape_of(*s)) != NULL) { *plen = 2; return 1; }
  if (*s >= 0x20 && *s < 0x7f) { *piece = (const char *)s; *plen = 1; return 1; }
- len = (*s >= 0x80) ? startcmd_utf8_decode(s, &cp) : 0;
- if (len > 0 && startcmd_is_hidden(cp)) {
-  int letter = 'u';
-  int digits = STARTCMD_SHORT_DIGITS;
-
-  *plen = STARTCMD_FORMAT_LEN;
-  if (cp > STARTCMD_LAST_BMP) {
-   letter = 'U';
-   digits = STARTCMD_LONG_DIGITS;
-   *plen = STARTCMD_LONG_FORMAT_LEN;
-  }
-  snprintf(buf, STARTCMD_PIECE_MAX, STARTCMD_UNICODE_FMT, letter, digits, cp);
-  *piece = buf;
-  return len;
- }
- if (len > 0) { *piece = (const char *)s; *plen = (size_t)len; return len; }
+ if (*s >= STARTCMD_FIRST_NON_ASCII)
+  return startcmd_piece_above_ascii(s, buf, piece, plen);
  snprintf(buf, STARTCMD_PIECE_MAX, STARTCMD_HEX_FMT, *s);
  *piece = buf;
  *plen = STARTCMD_HEX_LEN;

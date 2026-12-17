@@ -7865,21 +7865,8 @@ static ai_box_frame ai_ask_box_frame(const ai_ask_box *s)
  return fr;
 }
 
-/** What is drawn for bytes that are no character the screen can show. */
-#define AI_BOX_STRAY_CELL '?'
-
-/**
- * ai_box_plain_cell - What a glyph with no code point is drawn as.
- * @p: its first byte; @bytes: how many bytes the glyph has.
- *
- * Return: the byte itself for a plain one-byte character, else a question mark, so a stray
- * or cut sequence is visible as such and never as a blank.
- */
-static int ai_box_plain_cell(const unsigned char *p, int bytes)
-{
- if (bytes == 1 && *p < E_UTF8_MIN_2_BYTES) return *p;
- return AI_BOX_STRAY_CELL;
-}
+/** A box row has no hot key: no character is drawn in the other colour. */
+#define AI_BOX_NO_HOT (-1)
 
 /**
  * ai_box_put_row - Draw one row of the box, a character at a time.
@@ -7887,25 +7874,11 @@ static int ai_box_plain_cell(const unsigned char *p, int bytes)
  * @col: its colour.
  *
  * What the user gets: a character above ASCII (an accented letter, a Chinese word) is on the
- * screen where the text has it, and a wide one takes its two cells.  Writing the row byte by
- * byte left such characters blank, so a box could count a row as shown while part of its text
- * was not on the screen, and a y would allow what nobody had read.  Like e_pr_str it clears
- * the cell before the row and the one after it.
+ * screen where the text has it, and a wide one takes its two cells, drawn by e_pr_text.
  */
 static void ai_box_put_row(int x, int y, const char *line, int col)
 {
- const unsigned char *p = (const unsigned char *)line;
- int sx = x;
-
- e_pr_char(x - 1, y, ' ', col);
- while (*p) {
-  int codepoint, cols, bytes = e_utf8_glyph_at(p, E_UTF8_MAX_BYTES, &codepoint, &cols);
-
-  if (codepoint == 0) codepoint = ai_box_plain_cell(p, bytes);
-  sx += 1 + e_put_wide_cell(sx, y, codepoint, cols, col, 1);
-  p += bytes;
- }
- e_pr_char(sx, y, ' ', col);
+ (void)e_pr_text(x, y, line, col, 0, AI_BOX_NO_HOT, col);
 }
 
 /**

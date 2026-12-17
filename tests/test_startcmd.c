@@ -15,6 +15,7 @@
  */
 #include <dirent.h>
 #include <fcntl.h>
+#include <locale.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -133,11 +134,41 @@ static void case_printable(void)
  expect_str("printable C1 and stray bytes", out, "a\\xc2\\x9bb\\x9bc\\x7f");
  wpe_startcmd_printable("rm \xe2\x80\xae" "fdp.exe", out, sizeof out);
  expect_str("printable writes a bidi override out", out, "rm \\u202efdp.exe");
- wpe_startcmd_printable("a\xe2\x80\x8b" "b\xef\xbb\xbf" "c\xe2\x81\xa6" "d", out, sizeof out);
- expect_str("printable writes zero-width, BOM and isolates out", out, "a\\u200bb\\ufeffc\\u2066d");
+ wpe_startcmd_printable("a\xe2\x80\x8e" "b\xef\xbb\xbf" "c\xe2\x81\xa6" "d", out, sizeof out);
+ expect_str("printable writes a direction mark, BOM and isolates out", out, "a\\u200eb\\ufeffc\\u2066d");
  need = wpe_startcmd_printable("ab\x1b", out, 4);
  expect_int("printable needs", (int)need, 6);
  expect_str("printable cut on a whole escape", out, "ab");
+}
+
+/* The printable form is the one it was before the shared classifier took the
+   unit rules: the same text for the same bytes, in the C locale and in a UTF-8
+   one (where a mark with no column is written out too). */
+static void case_printable_form_is_unchanged_by_the_shared_classifier(void)
+{
+ char out[TEXT_ROOM];
+ expect_int("shared classifier: nothing needed for an empty text",
+            (int)wpe_startcmd_printable("", out, sizeof out), 0);
+ wpe_startcmd_printable("a\x1b" "b\x7f" "c\n", out, sizeof out);
+ expect_str("shared classifier: controls stay \\xnn", out, "a\\x1bb\\x7fc\\n");
+ wpe_startcmd_printable("x\xc2\x9b" "y\xc0\x80" "z", out, sizeof out);
+ expect_str("shared classifier: C1 and overlong bytes", out, "x\\xc2\\x9by\\xc0\\x80z");
+ wpe_startcmd_printable("\xed\xa0\x80" "\xf5\x80\x80\x80" "ab\xe2\x82", out, sizeof out);
+ expect_str("shared classifier: surrogate, lead above F4, cut sequence", out,
+            "\\xed\\xa0\\x80\\xf5\\x80\\x80\\x80" "ab\\xe2\\x82");
+ wpe_startcmd_printable("rm \xe2\x80\xae" "x\xe2\x80\x8f" "y", out, sizeof out);
+ expect_str("shared classifier: reordering characters", out, "rm \\u202ex\\u200fy");
+ if (setlocale(LC_CTYPE, "C.UTF-8") == NULL) return;
+ wpe_startcmd_printable("e\xcc\x81" "x", out, sizeof out);
+ expect_str("shared classifier: a combining mark has no column", out, "e\\u0301x");
+ wpe_startcmd_printable("a\xe2\x80\x8b" "b\xe2\x80\x8d" "c\xe2\x80\x8c" "d", out, sizeof out);
+ expect_str("shared classifier: zero-width characters have no column", out,
+            "a\\u200bb\\u200dc\\u200cd");
+ wpe_startcmd_printable("x\xf3\xa0\x84\x80" "y", out, sizeof out);
+ expect_str("shared classifier: a variation selector past U+FFFF", out, "x\\U000e0100y");
+ wpe_startcmd_printable("\xf0\x9f\x98\x80 caf\xc3\xa9", out, sizeof out);
+ expect_str("shared classifier: a wide letter and an accent stay", out, "\xf0\x9f\x98\x80 caf\xc3\xa9");
+ setlocale(LC_CTYPE, "C");
 }
 
 /* @scenario SC-compile-28 */
@@ -866,6 +897,7 @@ int main(void)
  setup();
  built_paths();
  case_printable();
+ case_printable_form_is_unchanged_by_the_shared_classifier();
  case_round_trip();
  case_modes();
  case_escapes();

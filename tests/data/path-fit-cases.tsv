@@ -40,6 +40,10 @@ path	40	0	-	/x/\xc2\x9b	/x/\\xc2\\x9b	0
 path	40	0	-	/x/\xe2\x80\xaeab	/x/\\u202eab	0
 path	40	0	-	/x/\xe2\x81\xa6ab	/x/\\u2066ab	0
 path	40	0	-	/x/\xef\xbb\xbfab	/x/\\ufeffab	0
+path	40	0	-	/x/\xe2\x80\x8fab\xd8\x9c	/x/\\u200fab\\u061c	0
+path	40	0	-	/x/\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9	/x/\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9	0
+path	40	0	-	/x/\xd9\x85\xdb\x8c\xe2\x80\x8c\xd8\xae	/x/\xd9\x85\xdb\x8c\xe2\x80\x8c\xd8\xae	0
+path	40	0	-	/x/\xe2\x80\x8bab\xe2\x81\xa0	/x/\xe2\x80\x8bab\xe2\x81\xa0	0
 path	40	0	-	/x/cafe\xcc\x81	/x/cafe\xcc\x81	0
 path	5	0	-	/	/	0
 path	5	0	-			0
@@ -64,7 +68,12 @@ line	30	0	-	K=ab|S=cd	abcd	0
 around	40	0	-	Saved /srv/build/area/one/two/three/four/five/six/seven/eight/nine/ten/the_file.c (9 lines)|/srv/build/area/one/two/three/four/five/six/seven/eight/nine/ten/the_file.c	Saved .../nine/ten/the_file.c (9 lines)	1
 around	20	0	-	Saved nothing at all here|/not/in/it	Saved nothing at ...	1
 path	20	4	-	/x/long/a/middlefolder/src/main.c	.../a/.../main.c	1
-path	11	2	-	/x/long/src/a/main.c	.../main.c	1
+path	11	2	-	/x/long/src/a/main.c	a/main.c	1
+path	11	2	-	/x/long/src/b/main.c	b/main.c	1
+path	9	2	-	/x/long/src/a/main.c	a/main.c	1
+path	12	2	-	/x/long/src/a/main.c	.../a/main.c	1
+path	7	2	-	/x/long/src/a/main.c	main.c	1
+path	8	2	-	/x/long//main.c	main.c	1
 path	60	0	-	/x/\xc0\x80\xed\xa0\x80\xf5\x80\x80\x80\xe6\x97	/x/\\xc0\\x80\\xed\\xa0\\x80\\xf5\\x80\\x80\\x80\\xe6\\x97	0
 path	30	0		/usr/share/doc/some-long-package-name/readme.txt	/usr/share/doc/.../readme.txt	1
 path	30	0	home/u	home/u/projects/xwpe/src/we_fit.c	.../projects/xwpe/src/we_fit.c	1

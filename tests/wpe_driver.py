@@ -1991,8 +1991,10 @@ def _fit_bytes(text):
 
 
 def _fit_is_format_char(cp):
-    return (0x200B <= cp <= 0x200F or 0x2028 <= cp <= 0x202E
-            or 0x2060 <= cp <= 0x2069 or cp in (0x061C, 0xFEFF))
+    """The bidi embeddings, overrides, isolates and marks, and the BOM.
+    The zero-width joiner and non-joiner stay raw (we_shown.h)."""
+    return (0x202A <= cp <= 0x202E or 0x2066 <= cp <= 0x2069
+            or cp in (0x200E, 0x200F, 0x061C, 0xFEFF))
 
 
 def _fit_scalar_is_valid(cp, n):
@@ -2180,6 +2182,16 @@ def _fit_head_end(data, tail, room):
     return best
 
 
+def _fit_try_beside_leaf(out, data, sk, e, room):
+    """keep_tail 2: the folder next to the leaf and the leaf, no mark."""
+    if e == sk:
+        return False
+    if _fit_cells(data, sk) > room:
+        return False
+    out.span(data, sk, len(data))
+    return True
+
+
 def _fit_try_apart(out, data, leaf, room, keep_tail):
     sk = _fit_seg_start(data, keep_tail)
     if sk >= leaf or FIT_MARK_SLASH + _fit_cells(data, sk) <= room:
@@ -2188,7 +2200,7 @@ def _fit_try_apart(out, data, leaf, room, keep_tail):
     while e < leaf and data[e:e + 1] != b"/":
         e += 1
     if e + 1 >= leaf:
-        return False
+        return _fit_try_beside_leaf(out, data, sk, e, room)
     body = _fit_cells(data, sk, e) + FIT_GLUE + _fit_cells(data, leaf)
     if sk > 0 and body + FIT_MARK_SLASH <= room:
         out.mark()
@@ -2221,13 +2233,13 @@ def _fit_leaf_cut(out, data, leaf, room):
 def _fit_path_cut(out, data, room, keep_tail):
     leaf = _fit_leaf_start(data)
     leaf_cells = _fit_cells(data, leaf)
+    if keep_tail > 1 and _fit_try_apart(out, data, leaf, room, keep_tail):
+        return
     if leaf_cells + FIT_MARK_SLASH > room:
         if leaf_cells <= room:
             out.span(data, leaf, len(data))
         else:
             _fit_leaf_cut(out, data, leaf, room)
-        return
-    if keep_tail > 1 and _fit_try_apart(out, data, leaf, room, keep_tail):
         return
     tail = _fit_tail_start(data, leaf, room)
     head = _fit_head_end(data, tail, room - FIT_MARK_SLASH - _fit_cells(data, tail))

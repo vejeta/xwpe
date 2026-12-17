@@ -12,7 +12,8 @@
    character is \xnn, a character that reorders or hides text is \uNNNN, so
    nothing a file name holds reaches the terminal as a control.
 
-   The module is plain C over we_utf8.h and the cut mark of we_fmt.h: it knows
+   The module is plain C over we_shown.h (the one unit classifier), we_utf8.h
+   and the cut mark of we_fmt.h: it knows
    no window, no screen and no editor state, so a unit links it alone.  A
    fitted text is drawn glyph by glyph with the same measure it was counted
    with (wpe_fit_cells), so a title never leaves its frame. */

@@ -13,6 +13,7 @@
 
 #include "linebuf.h"
 #include "../we_ai_box.h"
+#include "../we_fit.h"
 
 static int fail;
 
@@ -127,6 +128,46 @@ static void test_control_and_invalid_bytes(void)
  wpe_box_rows_free(b);
 }
 
+/* The box and the fit owner write a control, a stray byte, a C1 control and a
+   character that reorders text the same way: they ask one classifier. */
+static void test_box_and_fit_escape_alike(void)
+{
+ WpeBoxRows *b = wpe_box_rows_new();
+ int sec = wpe_box_section(b, NULL);
+ const char *src = "a\x1b" "b\xe9" "c\xc2\x9b" "d\x7f" "e\xe2\x80\xae" "f\xef\xbb\xbf" "g\xc3\xb1";
+ char fitted[512], shown[512];
+
+ put(b, sec, src);
+ wpe_box_wrap(b, 120);
+ rows_text(b, 0, wpe_box_row_count(b), shown, sizeof shown);
+ (void)wpe_fit_start(fitted, sizeof fitted, src, 200);
+ check(strcmp(shown, fitted) == 0, "box_and_fit_escape_alike: the box row is the fit's text");
+ check(strstr(shown, "^[b\\xe9c\\xc2\\x9bd^?e\\u202ef\\ufeffg\xc3\xb1") != NULL,
+       "box_and_fit_escape_alike: the escapes are the documented ones, an accented letter stays");
+ wpe_box_rows_free(b);
+}
+
+/* The joiners an emoji sequence and a Persian word need are shown as they
+   are, so both read right; a bidi override is still written out. */
+static void test_box_keeps_joiners_raw(void)
+{
+ WpeBoxRows *b = wpe_box_rows_new();
+ int sec = wpe_box_section(b, NULL);
+ const char *family = "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7";
+ const char *persian = "\xd9\x85\xdb\x8c\xe2\x80\x8c\xd8\xae\xd9\x88\xd8\xa7\xd9\x87\xd9\x85";
+ char src[256], shown[512];
+
+ snprintf(src, sizeof src, "%s %s \xe2\x80\xae" "x", family, persian);
+ put(b, sec, src);
+ wpe_box_wrap(b, 120);
+ rows_text(b, 0, wpe_box_row_count(b), shown, sizeof shown);
+ check(strstr(shown, family) != NULL, "box_keeps_joiners_raw: the emoji ZWJ sequence is shown raw");
+ check(strstr(shown, persian) != NULL, "box_keeps_joiners_raw: the Persian ZWNJ word is shown raw");
+ check(strstr(shown, "\\u202ex") != NULL, "box_keeps_joiners_raw: a right-to-left override is written out");
+ check(strstr(shown, "\\u200") == NULL, "box_keeps_joiners_raw: no joiner is written out");
+ wpe_box_rows_free(b);
+}
+
 static void test_shown_over_two_pages(void)
 {
  WpeBoxRows *b = wpe_box_rows_new();
@@ -202,6 +243,8 @@ int main(void)
  test_wrap_widths();
  test_wide_character_at_the_edge();
  test_control_and_invalid_bytes();
+ test_box_and_fit_escape_alike();
+ test_box_keeps_joiners_raw();
  test_shown_over_two_pages();
  test_rewrap_keeps_shown_and_forgets_partial();
  test_sections();
