@@ -495,7 +495,7 @@ def test_a_folder_naming_another_of_my_projects_does_not_load_its_conversation(t
     """A cloned folder's xwperc names the absolute path of another project of
     the user's.  That project's conversation is not loaded into this folder's
     chat, nothing is appended to it, and the editor says the project was not
-    opened."""
+    opened and names the step that opens it."""
     state = tmp_path / "state"
     real = tmp_path / "real"
     real.mkdir()
@@ -523,6 +523,8 @@ def test_a_folder_naming_another_of_my_projects_does_not_load_its_conversation(t
     trace = (tmp_path / "ai.trace").read_text()
     assert "outside this folder" in shown, \
         "the editor did not say the project was not opened:\n" + shown
+    assert "Project > Open Project" in shown, \
+        "the box did not name the step that opens the project:\n" + shown
     assert str(real_session) not in trace, \
         "the real project's conversation was used by the clone:\n" + trace
     assert "real question" not in trace, trace

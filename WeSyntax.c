@@ -18,6 +18,7 @@
   Includes
 \* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 #include <ctype.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include "Xwpe.h"
@@ -354,6 +355,46 @@ static int WpeSyntaxReadCount(ECNT *cn, const WpeSyntaxSource *src, int *count)
 }
 
 /**
+ * WpeSyntaxReadColumn - Read one of the three column numbers of an entry.
+ * @src: the file being read; @column: where the number goes.
+ *
+ * A column is compared with the place of a byte in a row, so any number an
+ * int holds is safe; one beyond it would be turned by the conversion into a
+ * number the user never wrote (4294967295 into -1, which makes every byte a
+ * comment).  Such an entry is given up instead.
+ * Return: 1 with the column, 0 when it is missing or beyond an int.
+ */
+static int WpeSyntaxReadColumn(const WpeSyntaxSource *src, int *column)
+{
+ long long n;   /* wider than an int on every platform, i386 included */
+
+ if (fscanf(src->file, "%lld", &n) != 1 || n < INT_MIN || n > INT_MAX)
+  return 0;
+ *column = (int)n;
+ return 1;
+}
+
+/**
+ * WpeSyntaxReadColumns - Read the special, continue and comment columns of
+ * an entry.
+ * @cn: part of the old code e_error needs; @src: the file being read;
+ * @rule: receives the three columns.
+ *
+ * Says in a box why the entry is given up when one of them is missing or
+ * beyond an int.
+ * Return: 1 with the columns, 0 after the box.
+ */
+static int WpeSyntaxReadColumns(ECNT *cn, const WpeSyntaxSource *src, WpeSyntaxRule *rule)
+{
+ if (WpeSyntaxReadColumn(src, &rule->special_column) &&
+     WpeSyntaxReadColumn(src, &rule->continue_column) &&
+     WpeSyntaxReadColumn(src, &rule->comment_column))
+  return 1;
+ e_error("Error reading syntax_def", 0, cn->fb);
+ return 0;
+}
+
+/**
  * WpeSyntaxExtCount - Read the first word of an entry as the number of
  * extensions it lists.
  * @word: the first word; @count: set to the number, or 0 when the word is
@@ -640,13 +681,8 @@ static void WpeSyntaxParseFile(ECNT *cn, const WpeSyntaxSource *src,
     WpeStringToUpper(new_syntax->syntax_rule->long_operator[i]);
    }
   }
-  if (fscanf(syntax_file, "%d%d%d", &new_syntax->syntax_rule->special_column,
-             &new_syntax->syntax_rule->continue_column,
-             &new_syntax->syntax_rule->comment_column) != 3)
-  {
-   e_error("Error reading syntax_def", 0, cn->fb);
+  if (!WpeSyntaxReadColumns(cn, src, new_syntax->syntax_rule))
    return ;
-  }
   qsort(new_syntax->syntax_rule->reserved_word, reserved_num, sizeof(char *),
         WpeReservedWordCompare);
   qsort(new_syntax->syntax_rule->long_operator, long_op_num, sizeof(char *),

@@ -1665,8 +1665,10 @@ a folder you cloned can commit that link.
 @item A @code{Project} outside the start folder
 The original opened any project the folder's @file{xwperc} named.  xwpe opens
 one only when it lies inside that folder (links followed); another is not
-opened and a box says so.  The reason: a cloned folder must not make the
-editor take another of your projects, and its conversation, for its own.
+opened and a box says so, naming the step that opens it:
+@samp{Project @result{} Open Project}.  The reason: a cloned folder must not
+make the editor take another of your projects, and its conversation, for its
+own.
 
 @item The debug compile's messages
 The compiler's messages for a debug session come back through a pipe and

@@ -1385,6 +1385,65 @@ int e_mbt_cnd(BUFFER *b, int *ii, int *jj, int n, int sw, int *cmnd)
  return(0);  
 }
 
+/*
+ * The indent Beautify gives each nesting level of braces it has met.  An
+ * #else goes back to the level its #if had and a case to the level just
+ * inside its switch, so a level is read again after the text has closed it,
+ * and in a fragment (an #else past a closing brace) a level the text never
+ * reached: the record only grows, and a level not reached yet is one indent
+ * deeper than the level before it.
+ */
+typedef struct
+{
+ int *indent;   /* indent[l]: the columns of the indent at level l */
+ int held;      /* the levels indent holds */
+ int step;      /* the columns of one indent */
+} EMbtLevels;
+
+/**
+ * e_mbt_levels_hold - Make the record of @lv hold level @level, so Beautify
+ * indents a fragment as it indents a whole file instead of reading past
+ * its own memory.
+ * Return: 0, or -1 when memory runs out (the record is unchanged).
+ */
+static int e_mbt_levels_hold(EMbtLevels *lv, int level)
+{
+ int *grown;
+
+ if (level < lv->held)
+  return 0;
+ grown = REALLOC(lv->indent, (level + 1) * sizeof(int));
+ if (grown == NULL)
+  return -1;
+ lv->indent = grown;
+ for (; lv->held <= level; lv->held++)
+  lv->indent[lv->held] = lv->held > 0 ? lv->indent[lv->held - 1] + lv->step : 0;
+ return 0;
+}
+
+/**
+ * e_mbt_level_set - Note that the rows at nesting level @level are indented
+ * by @n columns.
+ */
+static void e_mbt_level_set(EMbtLevels *lv, int level, int n)
+{
+ if (e_mbt_levels_hold(lv, level) == 0)
+  lv->indent[level] = n;
+}
+
+/**
+ * e_mbt_level_get - The indent of the rows at nesting level @level, as the
+ * text above set it; a level it never reached is one indent per level
+ * deeper than the deepest it did.
+ * Return: the columns, 0 when memory ran out.
+ */
+static int e_mbt_level_get(EMbtLevels *lv, int level)
+{
+ if (e_mbt_levels_hold(lv, level) != 0)
+  return 0;
+ return lv->indent[level];
+}
+
 /**
  * e_mk_beauty_text - Lay out the lines of the open window @f as Beautify
  * asks (@sw: the scope and the tabs, @ndif: the columns of an indent).
@@ -1400,7 +1459,7 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
  int nstrct = 0, cmnd, cm_sv;
  char *tstr;
  char *bstr;
- int *nvek;
+ EMbtLevels nvek = { NULL, 0, 0 };
  int *ifvekb;
  int *ifvekr;
  int *vkcs;
@@ -1409,7 +1468,7 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
 
  tstr = MALLOC(sizeof(char));
  bstr = MALLOC((ndif+1)*sizeof(char));
- nvek = MALLOC(sizeof(int));
+ nvek.step = ndif;
  ifvekb = MALLOC(sizeof(int));
  ifvekr = MALLOC(sizeof(int));
  vkcs = MALLOC(sizeof(int));
@@ -1450,7 +1509,7 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
  for (k = 0; k < ndif; k++)
   bstr[k] = ' ';
  bstr[ndif] = '\0';
- nvek[0] = n;
+ e_mbt_level_set(&nvek, 0, n);
  for (cm_sv = 1, cmnd = 1, brk = 0; i < nd; i++)
  {
   for (j = 0; j < wpe_row_len(b, i) && isspace(wpe_row_byte(b, i, j)); j++)
@@ -1505,12 +1564,15 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
    {
     brk = ifvekb[nif];
     cbrk = ifvekr[nif];
-    n = nvek[brk];
+    n = e_mbt_level_get(&nvek, brk);
     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
     cmnd = 2;
    }
    else if (wpe_row_byte(b, i, j) == '#' && ispendif(wpe_row_text(b, i, 0)))
-   {  nif--;  cmnd = 2;  }
+   {
+    if (nif > 0) nif--;   /* an #endif that closes no #if leaves the count at none */
+    cmnd = 2;
+   }
    else if (wpe_row_byte(b, i, j) == '#')
    {
     cmnd = 2;
@@ -1543,7 +1605,7 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
     }
     if (nstrct == 1)
     {
-     if (k >= wpe_row_len(b, i)) n = nvek[brk-1];
+     if (k >= wpe_row_len(b, i)) n = e_mbt_level_get(&nvek, brk-1);
      else
      {
       for (k = j - 1; k >= 0 && isspace(wpe_row_byte(b, i, k)); k--);
@@ -1567,8 +1629,7 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
     }
     n += ndif;
     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
-    nvek = REALLOC(nvek, (brk+1)*sizeof(int));
-    nvek[brk] = n;
+    e_mbt_level_set(&nvek, brk, n);
    }
    else if (wpe_row_byte(b, i, j) == '}')
    {
@@ -1576,10 +1637,10 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
     cmnd = 1;
     nstrct = 0;
     if (nic > 0 && vkcb[nic] == brk - 1)
-    {  n = nvek[brk];  nic--;  brk--;  }
+    {  n = e_mbt_level_get(&nvek, brk);  nic--;  brk--;  }
     if (brk < 0)
     {
-     FREE(tstr);  FREE(bstr);  FREE(nvek);
+     FREE(tstr);  FREE(bstr);  FREE(nvek.indent);
      FREE(ifvekb);  FREE(ifvekr);
      FREE(vkcs);  FREE(vkcb);
      e_buffer_block_set(b, &sa, &se);  e_buffer_cursor_set(b, sb.y, sb.x);
@@ -1595,7 +1656,7 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
     {  e_ins_nchar(b, s, bstr, k+1, i, ndif-1);  j = k+ndif+1;  }
     else
     {  e_ins_nchar(b, s, tstr, k+1, i, m);  j = k+m+2;  }
-    n = nvek[brk];
+    n = e_mbt_level_get(&nvek, brk);
     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
    }
    else if (((j == 0 || !isalnum1(wpe_row_byte(b, i, j-1))) &&
@@ -1604,7 +1665,7 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
    {
     if (vkcs[nic])
     {
-     n = nvek[vkcb[nic]+1];
+     n = e_mbt_level_get(&nvek, vkcb[nic]+1);
      tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
      for (k = j - 1; k >= 0 && isspace(wpe_row_byte(b, i, k)); k--);
      e_del_nchar(b, s, k+1, i, j-1-k);
@@ -1639,8 +1700,7 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
      j--;
     n += ndif;
     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
-    nvek = REALLOC(nvek, (brk+1)*sizeof(int));
-    nvek[brk] = n;
+    e_mbt_level_set(&nvek, brk, n);
     cmnd = 3;
     nstrct = 0;
    }
@@ -1662,7 +1722,7 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
    else if (cmnd == 3 && wpe_row_byte(b, i, j) == ':') cmnd = 1;
   }
  }
- FREE(nvek);  FREE(tstr);  FREE(bstr);
+ FREE(nvek.indent);  FREE(tstr);  FREE(bstr);
  FREE(ifvekb);  FREE(ifvekr);
  FREE(vkcs);  FREE(vkcb);
  e_buffer_block_set(b, &sa, &se);

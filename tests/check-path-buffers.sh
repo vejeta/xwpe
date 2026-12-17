@@ -61,7 +61,9 @@
 #     the reason the input is bounded.  Read in .c and .h files, the format
 #     anywhere in the call however many lines it spans, adjacent literals
 #     joined.  Not seen: a format held in a macro or a variable, and a wrapper
-#     under another name.
+#     under another name.  Seen wrongly: a literal INPUT string of a sscanf
+#     that holds %s is read as a format too (sscanf("name %s", "%d", &d)
+#     counts one); a false finding is loud, and the tree holds none.
 # 10. The cuts of every pass stay gone.  The private numbers of the passes
 #     (WPE_BUILD_PATH_MAX, E_LSP_PATH_MAX, ...) and the strncpy of a path into
 #     the buffers they moved are named in no source, and no string literal but

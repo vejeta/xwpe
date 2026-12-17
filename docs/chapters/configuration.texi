@@ -684,6 +684,10 @@ where comment status depends on column position (e.g.@: Fortran).
 comments (1000 for none).
 @end enumerate
 
+A count or a column the editor cannot use (a negative count, a count above
+100000, a column beyond what an int holds) gives that language up with
+@samp{Error reading syntax_def}; the languages before it still apply.
+
 @subsection Option words of an entry
 
 @cindex char-span

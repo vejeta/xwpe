@@ -219,3 +219,48 @@ def test_syntax_rule_with_a_continue_column_past_the_rows(tmp_path, column):
             "the text: %s" % (column, _sanitizer_reports(workdir))
         assert s.alive(), "continue column %d: the editor died" % column
         assert "A=1" in shown, "continue column %d: the file did not open" % column
+
+
+# (seed, text Beautify gives): #endif rows with no #if above them, then a
+# #if.  The beautifier counted the open #if blocks down past zero for each
+# stray #endif, and the next #if then wrote its place one int before the
+# block that holds them.
+STRAY_ENDIF = [
+    ("#endif\n#endif\n#if A\nint x;\n#endif\n",
+     "#endif\n#endif\n#if A\nint x;\n#endif\n"),
+    ("int f()\n{\n#endif\n#endif\n#if A\nx;\n#else\ny;\n#endif\n}\n",
+     "int f()\n{\n#endif\n#endif\n#if A\n   x;\n#else\n   y;\n#endif\n}\n"),
+]
+
+
+# @scenario SC-row-readers-13
+def test_beautify_stray_endif_rows_before_an_if(tmp_path):
+    """A file (a fragment, a header cut in two) with #endif rows that close
+    no #if, then an #if block: Beautify keeps the editor, writes nothing
+    outside its own memory, and indents the block as in any other file."""
+    _run_seeds(tmp_path, STRAY_ENDIF, "stray #endif")
+
+
+# (seed, text Beautify gives): an #else or a case that goes back to a brace
+# level the text has closed since, or never reached.  The beautifier kept the
+# indent of each level in a block cut to the current level, and read the old
+# level past its end.
+LEVEL_GONE = [
+    ("{\n{\n#if A\n}\n}\n{\n#else\nx;\n}\n",
+     "{\n   {\n#if A\n   }\n}\n{\n#else\n      x;\n   }\n"),
+    ("#if A\n{\n{\nswitch (x) {\ncase 1:\n#else\n{\ncase 2:\ny;\n}\n",
+     "#if A\n{\n   {\n      switch (x) {\n\t\t    case 1:\n#else\n{\n"
+     "\t\t    case 2:\n\t\t       y;\n\t\t    }\n"),
+    ("#if A\n{\n{\nswitch (x)\n#else\ncase 1:\ncase 2:\nz;\n",
+     "#if A\n{\n   {\n      switch (x)\n#else\ncase 1:\n\t case 2:\n"
+     "\t    z;\n"),
+]
+
+
+# @scenario SC-row-readers-14
+def test_beautify_else_or_case_back_to_a_closed_level(tmp_path):
+    """A fragment whose #else, or a case of a switch, goes back to a brace
+    level the text closed above it or never opened: Beautify keeps the editor,
+    reads nothing outside its own memory, and gives the same text every
+    time."""
+    _run_seeds(tmp_path, LEVEL_GONE, "level gone")

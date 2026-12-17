@@ -35,6 +35,17 @@ Bugs fixed in 1.6.x:
 * Terminal: a terminal that has no cursor addressing (TERM=dumb) is refused
   with one line before anything is sent to it; it no longer receives mouse,
   paste, pointer-shape or keyboard-protocol sequences it cannot read.
+* Run > Beautify no longer crashes the editor on a file that has two #endif
+  rows closing no #if (a fragment, a header cut in two) before an #if, nor
+  reads past its own memory on an #else or a case that goes back to a brace
+  level the text has closed above it.
+* A personal syntax_def whose column numbers do not fit in an int (such as
+  4294967295) is refused for that language with "Error reading syntax_def",
+  as a bad count is; before, the number was silently turned into another,
+  which could colour every row as a comment.
+* When a folder's xwperc names a project outside the folder, the box that says
+  it was not opened now also says how to open it yourself: Project > Open
+  Project.
 * A leftover test variable (XWPE_TEST_FAIL) in your environment no longer makes
   the editor refuse the sandbox of an assistant command or the terminal of a
   program you run, or change how it saves or reads files.  The switches the tests

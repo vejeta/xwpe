@@ -42,6 +42,12 @@ static const struct row rows[] = {
  {"long operator count 2147483647", ".h\n0\n2147483647\n" ENTRY_TAIL},
  {"extension count 2147483647", "2147483647\n.h\n0\n0\n" ENTRY_TAIL},
  {"reserved count is not a number", ".h\nxx\n0\n" ENTRY_TAIL},
+ /* A column beyond what an int holds: scanf would turn 4294967295 into -1
+    (every byte a comment) or another number the user never wrote. */
+ {"special column beyond an int", ".h\n0\n0\n~ /* */ // NULL \"'#\\\\  4294967295 -1 1000\n"},
+ {"continue column beyond an int", ".h\n0\n0\n~ /* */ // NULL \"'#\\\\  -1 4294967295 1000\n"},
+ {"comment column beyond an int", ".h\n0\n0\n~ /* */ // NULL \"'#\\\\  -1 -1 4294967295\n"},
+ {"comment column below an int", ".h\n0\n0\n~ /* */ // NULL \"'#\\\\  -1 -1 -2147483649\n"},
 };
 
 /**

@@ -173,7 +173,8 @@
 #     image, a list for git) is written by the owner of its own folders
 #     (wpe_own_dir, wpe_write_own_bytes in we_write.c), never through a link;
 #     where the user's home, state and configuration are is decided in
-#     we_places.c.  Strings are kept and comments blanked, names bounded by
+#     we_places.c.  Strings are kept (adjacent literals joined, as the
+#     compiler joins them) and comments blanked, names bounded by
 #     word.  Each clause has its own tag in the allow file (r25a to r25l):
 #     a. wpe_write_text(, wpe_write_stream_open(, _flags( and _own( appear outside
 #        we_write.c only in the functions the allow file lists, each with how
@@ -200,9 +201,11 @@
 #     l. the name e_tmp_dir appears nowhere: the run folder's path is asked
 #        of wpe_run_dir or wpe_run_path.  No allow line.
 #     f. e_ai_resume_session and e_ai_last_session_id are assigned only in
-#        wpe_ai_resume_id_take.  No allow line.
+#        wpe_ai_resume_id_take, and their address is taken only as its first
+#        argument, so no pointer kept elsewhere assigns them.  No allow line.
 #     g. wpe_write_own_bytes( and wpe_write_own_remove( take a WPE_OWN_ kind as
-#        their first argument, never a variable.  No allow line.
+#        their first argument, alone: never a variable, nor a kind with
+#        arithmetic on it (WPE_OWN_STATE + k).  No allow line.
 #     h. wpe_write_bytes( appears nowhere.  No allow line.
 #     i. getenv("HOME"), secure_getenv("HOME") and getpwuid( appear only in
 #        we_places.c (the user's home is asked of wpe_user_home).  A use that
@@ -724,10 +727,17 @@ scan() {
     #   r25k  getenv("TMPDIR") outside we_places.c
     #   r25l  the name e_tmp_dir anywhere (the old global: the path of the run
     #         folder is asked of wpe_run_dir and wpe_run_path)
+    # adjacent literals are one string to the compiler: join them, so a name
+    # split in two ("/tm" "p/x", "XDG_STATE" "_HOME") is read whole
+    function join_literals(s) {
+      while (match(s, /[^\\]"[ \t]+"/)) s = substr(s, 1, RSTART) substr(s, RSTART + RLENGTH)
+      return s
+    }
     function note25(s, m,   t, p, a, lit) {
       t = m
       while (match(t, /(^|[^A-Za-z0-9_])e_tmp_dir([^A-Za-z0-9_]|$)/)) { note("r25l", 1); t = substr(t, RSTART + RLENGTH - 1) }
       if (file == "we_places.c" || file == "we_places.h") return
+      s = join_literals(s)
       t = m
       while (match(t, /(^|[^A-Za-z0-9_.>])wpe_write_bytes[ \t]*[(]/)) { note("r25h", 1); t = substr(t, RSTART + RLENGTH) }
       if (file != "we_write.c") {
@@ -737,7 +747,7 @@ scan() {
         while (match(t, /(^|[^A-Za-z0-9_.>])(wpe_write_own_bytes|wpe_write_own_remove)[ \t]*[(]/)) {
           p = RSTART + RLENGTH - 1
           a = nth_arg(t, p, 1)
-          if (a !~ /^WPE_OWN_/) note("r25g", 1)
+          if (a !~ /^WPE_OWN_[A-Z0-9_]+$/) note("r25g", 1)
           t = substr(t, p + 1)
         }
       }
@@ -782,12 +792,21 @@ scan() {
         if (fn != "wpe_ai_resume_id_take") note("r25f", 1)
         t = substr(t, RSTART + RLENGTH - 1)
       }
+      # their address goes only to wpe_ai_resume_id_take: a pointer kept
+      # elsewhere would assign them past the clause above
+      t = m
+      while (match(t, /&[ \t]*(e_ai_resume_session|e_ai_last_session_id)([^A-Za-z0-9_]|$)/)) {
+        if (fn != "wpe_ai_resume_id_take" &&
+            substr(t, 1, RSTART - 1) !~ /wpe_ai_resume_id_take[ \t]*[(][ \t]*$/) note("r25f", 1)
+        t = substr(t, RSTART + 1)
+      }
     }
     # the same tokens on a preprocessor line, where a macro may carry them
     function note25_pp(raw,   t) {
       t = raw
       while (match(t, /(^|[^A-Za-z0-9_])e_tmp_dir([^A-Za-z0-9_]|$)/)) { note("r25l", 1); t = substr(t, RSTART + RLENGTH - 1) }
       if (file == "we_places.c" || file == "we_places.h") return
+      raw = join_literals(raw)
       while (match(raw, /XDG_(STATE|CONFIG)_HOME/)) { note("r25b", 1); raw = substr(raw, RSTART + RLENGTH) }
       while (match(raw, "[.]local/state")) { note("r25b", 1); raw = substr(raw, RSTART + RLENGTH) }
       while (match(raw, "[\"/][.]config")) { note("r25b", 1); raw = substr(raw, RSTART + RLENGTH) }
@@ -1605,13 +1624,25 @@ int wpe_ai_resume_id_take(char **slot, const char *s)
  e_ai_resume_session = *slot;
  return(0);
 }
+const char *fake_split(void)
+{
+ const char *x = getenv("XDG_STATE" "_HOME");
+ return("/tm" "p/x");
+}
+int fake_alias(const char *s)
+{
+ char **p = &e_ai_resume_session;
+ *p = ws_strdup(s);
+ return(0);
+}
 int fake_own(int kind, WpeWriteOutcome *o)
 {
  int a = wpe_write_own_bytes(WPE_OWN_STATE, "ai", "x.session", "t", 1, o);
  int b = wpe_write_own_bytes(kind, "ai", "x.session", "t", 1, o);
+ int c = wpe_write_own_bytes(WPE_OWN_STATE + kind, "ai", "x.session", "t", 1, o);
  wpe_write_own_remove(d, "ai", "x.session");
  wpe_write_own_remove(WPE_OWN_RUN, NULL, "x");
- return(a + b);
+ return(a + b + c);
 }
 #define FAKE_DIR ".config"
 EOF
@@ -1880,7 +1911,10 @@ EOF
               "r25j we_fake_r25.c fake_tmp 3" "r25k we_fake_r25.c fake_tmpdir 1" \
               "r25l we_fake_r25.c fake_old_tmp_dir 2" "r25j we_fake_r25.c fake_old_tmp_dir 1" \
               "r25k we_fake_r25.c (preprocessor) 1" \
-              "r25f we_fake_r25.c fake_resume 2" "r25g we_fake_r25.c fake_own 2" \
+              "r25f we_fake_r25.c fake_resume 2" "r25g we_fake_r25.c fake_own 3" \
+              "r25f we_fake_r25.c fake_alias 1" \
+              "r25b we_fake_r25.c fake_split 1" "r25e we_fake_r25.c fake_split 1" \
+              "r25j we_fake_r25.c fake_split 1" \
               "r25b we_fake_r25.c (preprocessor) 1" \
               "r25d we_write.c write_other 1" "r25d we_startcmd.c startcmd_other 1" \
               "r25b we_fake_r25.h (preprocessor) 2" \

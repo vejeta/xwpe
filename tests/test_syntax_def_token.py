@@ -115,7 +115,10 @@ def test_the_box_names_the_file_within_its_width(tmp_path):
         assert "..." in row, "a path that cannot fit is not shortened: %r" % row
         assert re.search(r"\.xwpe/syntax_def\s*\S?\s*$", row), \
             "the file's own end, then the box's edge, is not shown: %r" % row
-        assert len(row) <= COLS
+        # The whole box: its frame on both sides of the sentence, inside the
+        # screen.  A screen row is always COLS wide, so its length says nothing.
+        assert re.search(r"^\s*\S\s+A word .*\.xwpe/syntax_def\s+\S\s*$", row), \
+            "the box's two edges are not both on the screen: %r" % row
 
 
 def test_the_box_names_a_path_that_fits_whole(tmp_path):

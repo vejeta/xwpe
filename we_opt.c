@@ -79,7 +79,8 @@ static char *e_opt_user_file;
 
 /* What the box says when a start-folder xwperc names a project outside its folder. */
 #define E_OPT_PROJECT_REFUSED_FMT \
- "./xwperc names the project\n%s\nwhich is outside this folder.\nIt was not opened."
+ "./xwperc names the project\n%s\nwhich is outside this folder.\nIt was not opened.\n" \
+ "If you trust it, open it with Project > Open Project."
 
 /* What the box says when the start folder's xwperc is a link and the options
    were not written through it. */
