@@ -73,6 +73,7 @@ GATE_EXTRA_FILES = (os.path.join("tests", "live_ai.py"),)
 OWNER_FILES = (os.path.join("tests", "gui_owner.py"),
                os.path.join("tests", "engine_guard.py"),
                os.path.join("tests", "live_ai.py"),
+               os.path.join("tests", "host_git.py"),
                os.path.join("tests", "check_test_real_tools.py"))
 SKIPPED_FOLDERS = ("eval", ".venv", "__pycache__")
 

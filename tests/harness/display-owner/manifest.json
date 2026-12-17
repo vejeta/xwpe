@@ -929,6 +929,54 @@
    "test": "tests/test_gui_owner.py::test_a_child_whose_thread_ends_during_the_read_is_still_listed",
    "status": "new",
    "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-104",
+   "requirement": "A commit a row makes through the host git owner leaves no process running and none to collect",
+   "layer": "ncurses",
+   "test": "tests/test_host_git.py::test_a_commit_through_the_owner_leaves_no_process_behind",
+   "status": "new",
+   "needs": ["git"]
+  },
+  {
+   "id": "SC-harness-owner-105",
+   "requirement": "The same commit without the owner leaves the detached git this git version starts, which the owner prevents",
+   "layer": "ncurses",
+   "test": "tests/test_host_git.py::test_a_commit_outside_the_owner_leaves_what_this_git_detaches",
+   "status": "new",
+   "needs": ["git"]
+  },
+  {
+   "id": "SC-harness-owner-106",
+   "requirement": "A row's own git config table reaches git unchanged through the host git owner",
+   "layer": "ncurses",
+   "test": "tests/test_host_git.py::test_the_rows_own_config_table_reaches_git_untouched",
+   "status": "new",
+   "needs": ["git"]
+  },
+  {
+   "id": "SC-harness-owner-107",
+   "requirement": "A config table git refuses is refused in git's own words through the host git owner",
+   "layer": "ncurses",
+   "test": "tests/test_host_git.py::test_a_config_table_git_refuses_is_refused_in_gits_words",
+   "status": "new",
+   "needs": ["git"]
+  },
+  {
+   "id": "SC-harness-owner-108",
+   "requirement": "A global git config that asks for detached upkeep does not win over the host git owner",
+   "layer": "ncurses",
+   "test": "tests/test_host_git.py::test_a_global_config_that_asks_for_detached_upkeep_does_not_win",
+   "status": "new",
+   "needs": ["git"]
+  },
+  {
+   "id": "SC-harness-owner-109",
+   "requirement": "A commit made by a hook of the row's commit leaves no process behind",
+   "layer": "ncurses",
+   "test": "tests/test_host_git.py::test_a_commit_made_by_a_hook_of_the_rows_commit_leaves_none",
+   "status": "new",
+   "needs": ["git"]
   }
  ]
 }

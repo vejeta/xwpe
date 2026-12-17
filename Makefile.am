@@ -2892,6 +2892,7 @@ EXTRA_DIST = \
   tests/harness/unsaved-text/manifest.json \
   tests/harness/window-closed/manifest.json \
   tests/harness/xwperc-sections/manifest.json \
+  tests/host_git.py \
   tests/inner_console_layer.py \
   tests/inner_row_clock.py \
   tests/live_ai.py \
@@ -3184,6 +3185,7 @@ EXTRA_DIST = \
   tests/test_harness_tmp.py \
   tests/test_harness_verdicts.py \
   tests/test_help_info.py \
+  tests/test_host_git.py \
   tests/test_host_tools.py \
   tests/test_input_eof.py \
   tests/test_keymap_measured.py \
