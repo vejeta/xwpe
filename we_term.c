@@ -8,6 +8,7 @@
 #include "edit.h"
 #include "we_lsp.h"           /* e_lsp_sem_slot_rgb: semantic-token truecolor */
 #include "we_keymap.h"        /* the key table: curses codes and escape tails to editor keys */
+#include "we_keydec.h"        /* the decoder that keeps a half arrived character whole */
 #include "we_testseam.h"      /* the crash a test asked for */
 #include "we_fmt.h"           /* the owner of a sentence written into storage */
 #ifdef UNIX
@@ -351,6 +352,27 @@ static void e_t_detect_unicode(void)
  const char *cs = nl_langinfo(CODESET);
  e_t_unicode_term = (cs != NULL &&
    (strstr(cs, "UTF-8") || strstr(cs, "UTF8") || strstr(cs, "utf8")));
+}
+
+/* The decoder of the keyboard's bytes.  It lives as long as the terminal
+   session and holds the bytes of a character that has not all arrived. */
+static WpeKeyDec s_t_keydec;
+/* Join UTF-8 bytes into characters unless the locale's codeset is an 8-bit
+   set.  C and POSIX join them too: a UTF-8 terminal under LANG=C is common. */
+static int s_t_assemble_utf8 = 1;
+
+/**
+ * e_t_detect_codeset - Decide once how the keyboard's bytes are read, from
+ * the locale's codeset, and start the decoder.
+ *
+ * What the user gets: a terminal in an 8-bit locale (Latin-1, KOI8) has
+ * every byte it types taken as the character it is, and any other terminal
+ * has the bytes of a letter joined into that letter.
+ */
+static void e_t_detect_codeset(void)
+{
+ s_t_assemble_utf8 = !wpe_keydec_codeset_is_8bit(nl_langinfo(CODESET), (int)MB_CUR_MAX);
+ wpe_keydec_reset(&s_t_keydec, s_t_assemble_utf8);
 }
 
 /* e_t_chrome_ascii - ASCII stand-in for a Unicode chrome symbol glyph, for a
@@ -1096,6 +1118,7 @@ int e_t_initscr()
  int ret, i, k;
 
  e_t_detect_unicode();
+ e_t_detect_codeset();
  ret = tcgetattr(1, &otermio); /* save old settings */
  /* The settings a handler puts back are saved: from here a signal that ends
     the editor gives the terminal back (the string it writes is built below,
@@ -1582,6 +1605,7 @@ static void e_t_terminal_release(void)
 
  if (e_t_term_state == E_T_TERM_RELEASED)
   return;
+ wpe_keydec_reset(&s_t_keydec, s_t_assemble_utf8);
  e_t_end_signals_hold(&prev);
 #ifdef NCURSES
  /* Given back before the bytes are written, so a signal that comes while
@@ -1988,6 +2012,7 @@ static void e_t_terminal_hand_over(void)
  if (e_t_term_state != E_T_TERM_OWNED)
   return;
  e_t_owed_clicks_drop();
+ wpe_keydec_reset(&s_t_keydec, s_t_assemble_utf8);
  e_refresh();
  tcgetattr(0, &ttermio);
  svflgs = fcntl( 0, F_GETFL, 0 );
@@ -2014,6 +2039,7 @@ static void e_t_terminal_take_back(void)
 {
  if (e_t_term_state == E_T_TERM_RELEASED)
   return;
+ wpe_keydec_reset(&s_t_keydec, s_t_assemble_utf8);
  e_t_term_state = E_T_TERM_OWNED;
  tcsetattr(0, TCSADRAIN, &ttermio);
  fcntl( 0, F_SETFL, svflgs );
@@ -2188,9 +2214,8 @@ static void e_t_key_facts(WpeKeyFacts *facts)
  * e_t_push_back - Put a byte back so the next read takes it first.
  * @c: a byte or tagged key code e_t_next_byte returned.
  *
- * For the one place that reads a byte before knowing whether it belongs to
- * what it is assembling (a UTF-8 character met a byte that is not a
- * continuation).  Curses takes its own number back, and e_t_next_byte tags
+ * For the places that read a byte before knowing whether it belongs to the
+ * escape sequence they are reading.  Curses takes its own number back, and e_t_next_byte tags
  * it again when it is read, so a code is tagged once.
  */
 static void e_t_push_back(int c)
@@ -2295,97 +2320,17 @@ static int e_t_key_take(int want)
 }
 
 #ifdef NCURSES
-/* The smallest code point each UTF-8 length may spell.  A shorter spelling
-   (C0 9B for Esc, C1 81 for A) is an overlong form: a control or a letter
-   smuggled past the places that look at bytes. */
-#define E_T_UTF8_MIN_2 0x80
-#define E_T_UTF8_MIN_3 0x800
-#define E_T_UTF8_MIN_4 0x10000
-
 /**
- * e_t_utf8_is_continuation - Is this a continuation byte of UTF-8?
- * @c: what e_t_next_byte returned.
- *
- * A key curses reported between the bytes of a character (a resize, a mouse
- * report) is no continuation, whatever its number looks like in binary.
- * Return: non-zero for 0x80 to 0xBF.
+ * e_t_event_code - The number e_t_read_raw hands out for a decoded event.
+ * @ev: an event the decoder made.
+ * Return: the character or key of a KEY event, the tagged code of a CURSES
+ * event.
  */
-static int e_t_utf8_is_continuation(int c)
+static int e_t_event_code(const WpeKeyDecEvent *ev)
 {
- return(c >= 0 && c <= E_T_BYTE_MAX && (c & 0xC0) == 0x80);
-}
-
-/* The most curses key codes kept aside while one letter is read. */
-#define E_T_ASIDE_MAX 4
-
-/**
- * e_t_push_back_aside - Give the codes kept aside back, in the order they came.
- * @aside: the tagged codes; @n: how many.
- */
-static void e_t_push_back_aside(const int *aside, int n)
-{
- int k;
-
- for (k = n - 1; k >= 0; k--)
-  e_t_push_back(aside[k]);
-}
-
-/**
- * e_t_utf8_assemble - Join a UTF-8 lead byte with its continuation bytes.
- * @first: a lead byte, 0xC0 to 0xF7.
- *
- * What the user gets: a typed letter arrives whole even when a key the
- * terminal sent in the middle of it (a resize) came between its bytes: the
- * key is kept aside while the letter is read and handed back after it, so
- * it is applied and the letter is not split; a malformed form (an overlong spelling) is one replacement
- * character and never a control or another letter.
- * Return: the code point (the caller gives it to wpe_text_code), the lead
- * byte itself when the sequence stalls or is broken off, or U+FFFD for an
- * overlong form.
- */
-static int e_t_utf8_assemble(int first)
-{
- int cp, i, expect, minimum;
- int cont;
- int aside[E_T_ASIDE_MAX];
- int n_aside = 0;
-
- if ((first & 0xE0) == 0xC0)
-  { cp = first & 0x1F; expect = 1; minimum = E_T_UTF8_MIN_2; }
- else if ((first & 0xF0) == 0xE0)
-  { cp = first & 0x0F; expect = 2; minimum = E_T_UTF8_MIN_3; }
- else if ((first & 0xF8) == 0xF0)
-  { cp = first & 0x07; expect = 3; minimum = E_T_UTF8_MIN_4; }
- else
-  return first;
- for (i = 0; i < expect; i++)
- {
-  cont = e_t_next_byte(INPUT_POLL_MS);
-  if (cont == E_T_NO_BYTE)
-  {
-   e_t_push_back_aside(aside, n_aside);
-   return first;            /* sequence stalled: emit the lead byte as-is */
-  }
-  if (e_t_is_curses(cont) && n_aside < E_T_ASIDE_MAX)
-  {
-   aside[n_aside++] = cont; /* a resize or a mouse report between the bytes:
-                               kept until the letter is whole */
-   i--;
-   continue;
-  }
-  if (!e_t_utf8_is_continuation(cont))
-  {
-   e_t_push_back(cont);     /* not a continuation byte: requeue it so the
-                               next read sees it instead of dropping it */
-   e_t_push_back_aside(aside, n_aside);
-   return first;
-  }
-  cp = (cp << 6) | (cont & 0x3F);
- }
- e_t_push_back_aside(aside, n_aside);
- if (cp < minimum)
-  return WPE_TEXT_REPLACEMENT;
- return cp;
+ if (ev->kind == WPE_KEYDEC_CURSES)
+  return(ev->curses);
+ return(ev->key);
 }
 
 /**
@@ -2394,14 +2339,34 @@ static int e_t_utf8_assemble(int first)
  *
  * What the user gets: Alt with a letter of another alphabet is one key the
  * editor has no use for, not Esc followed by half a letter typed into the
- * text.
- * Return: the Alt chord's code, 0 when the editor has none for it.
+ * text, however slowly the rest of its bytes arrive: a letter that is not
+ * whole yet is kept by the decoder and ends there, as that key or as nothing.
+ * The bytes already typed are taken at once, up to the first event, so a
+ * burst of clicks or resizes between the letter's bytes is read one at a
+ * time and in order, never more than the decoder holds; a code or a byte
+ * that is no part of the letter stays in the decoder for the next read.
+ * Return: the Alt chord's code, 0 when the editor has none for it or the
+ * letter is not whole yet.
  */
 static int e_t_alt_character_key(int first)
 {
- int cp = wpe_text_code(e_t_utf8_assemble(first));
+ WpeKeyDecEvent ev;
+ int token;
 
- return(wpe_key_code_char(cp, WPE_MOD_ALT));
+ wpe_keydec_feed_alt_lead(&s_t_keydec, first, 0);
+ while (!wpe_keydec_take(&s_t_keydec, &ev))
+ {
+  if (!wpe_keydec_is_partial(&s_t_keydec))
+   return(0);
+  token = e_t_next_byte(INPUT_NO_WAIT_MS);
+  if (token == E_T_NO_BYTE)
+   return(0);
+  wpe_keydec_feed(&s_t_keydec, token, 0);
+ }
+ if (ev.kind == WPE_KEYDEC_KEY && wpe_code_is_key(ev.key))
+  return(ev.key);
+ wpe_keydec_put_back(&s_t_keydec, &ev);
+ return(0);
 }
 
 static int e_t_read_key(int mode);
@@ -2681,24 +2646,33 @@ static int e_t_key_read_wait_ms(int keyboard_watched)
 
 /**
  * e_t_read_raw - Read one byte or curses key code, and one whole character.
- * @wait_ms: as for e_t_next_byte.
+ * @wait_ms: as for e_t_next_byte; it applies to the first token only.
  *
- * A UTF-8 lead byte is joined with its continuation bytes into one code
- * point, which goes through wpe_text_code: a character is text or U+FFFD,
- * never a key.  The byte 0xFF is no character of UTF-8 and is dropped.
- * Return: the byte, tagged key code or code point, or E_T_NO_BYTE.
+ * What the user gets: a letter typed over a slow link arrives whole.  Each
+ * token goes to the decoder, which joins UTF-8 bytes into one code point
+ * (text or U+FFFD, never a key) and keeps a letter that is not whole yet
+ * until its bytes arrive, however long that takes.  Once the decoder holds
+ * half a letter the tokens already typed are taken with no wait.  The byte
+ * 0xFF is no character of UTF-8 and is dropped.
+ * Return: the byte, tagged key code or code point, or E_T_NO_BYTE when
+ * nothing is ready, including while only half a letter has arrived.
  */
 static int e_t_read_raw(int wait_ms)
 {
- int c = e_t_next_byte(wait_ms);
+ WpeKeyDecEvent ev;
+ int c;
 
- if (c == E_T_NO_BYTE)
-  return(c);
- if (c == E_T_BYTE_MAX)
-  return(E_T_NO_BYTE);
- if (c >= E_T_UTF8_LEAD_FIRST && c <= E_T_UTF8_LEAD_LAST)
-  return(wpe_text_code(e_t_utf8_assemble(c)));
- return(c);
+ if (wpe_keydec_take(&s_t_keydec, &ev))
+  return(e_t_event_code(&ev));
+ c = e_t_next_byte(wait_ms);
+ while (c != E_T_NO_BYTE)
+ {
+  wpe_keydec_feed(&s_t_keydec, c, 0);
+  if (wpe_keydec_take(&s_t_keydec, &ev))
+   return(e_t_event_code(&ev));
+  c = e_t_next_byte(INPUT_NO_WAIT_MS);
+ }
+ return(E_T_NO_BYTE);
 }
 
 /**

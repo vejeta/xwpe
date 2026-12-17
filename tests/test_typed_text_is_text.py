@@ -470,11 +470,11 @@ def test_a_resize_between_the_bytes_of_a_letter_is_not_eaten_by_it(tmp_path):
     letter arrives whole.  The resize used to be taken for a continuation
     byte and lost, and then for a break in the letter, which split it.
 
-    The editor waits 50 ms for the next byte of a letter, so the resize has
-    to land in that window.  The row sends the letter many times, the gap
-    between its two bytes stepping through the first half of the window, so
-    some of them meet it on any machine and none reaches the end of the wait
-    on a loaded one; every one must come out whole."""
+    The editor keeps the first byte of a letter until the rest arrives, so
+    the resize lands inside a letter however long the gap is.  The row sends
+    the letter many times, the gap between its two bytes stepping from none
+    to 23 ms, so the resize meets the letter at different points of the
+    editor's reading on any machine; every one must come out whole."""
     gaps = [0.001 * step for step in range(24)]
     sizes = [(100, 40), (90, 36)]
     with WpeSession(str(tmp_path), "") as w:

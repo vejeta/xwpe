@@ -20,10 +20,11 @@
 #      (g_wl_last_was_char, e_t_unread_was_char, g_repeat_was_char) occur
 #      nowhere.  The number of a code says what it is.
 #  r5. In the three display readers (we_term.c, we_xterm.c, we_wayland.c) a
-#      character decoded from bytes (e_t_utf8_assemble, e_utf8_to_codepoint)
-#      is given to wpe_text_code on the line it is decoded, so it is text or
-#      U+FFFD and never a number a key has.  A place that checks the decode
-#      first is in the allow file.
+#      character decoded from bytes (e_utf8_to_codepoint) is given to
+#      wpe_text_code on the line it is decoded, so it is text or U+FFFD and
+#      never a number a key has.  A place that checks the decode first is in
+#      the allow file.  The terminal's own decoder, we_keydec.c, gives every
+#      character it joins to wpe_text_code before it is an event.
 #  r3. No reader tells text from a key by size: the limits that said "below
 #      this a code is text, from here up only when the reader says so"
 #      (E_KEY_TEXT_LIMIT, E_FIELD_TEXT_LIMIT, E_PTY_TEXT_KEY_LIMIT,
@@ -207,9 +208,9 @@ scan() {
       if (line ~ /^[ \t]*#[ \t]*include/) next
       if (scan_literals(line)) note("r4", line)
       if (line ~ /(^|[^A-Za-z0-9_])(e_input_was_char|was_char|g_wl_last_was_char|e_t_unread_was_char|g_repeat_was_char|is_char)([^A-Za-z0-9_]|$)/) note("r2", line)
-      if (decoder_file(file) && line !~ /^[ \t]*(static |extern )?(int|unsigned) (e_t_utf8_assemble|e_utf8_to_codepoint)[ \t]*\(/ &&
-          line ~ /(^|[^A-Za-z0-9_])(e_t_utf8_assemble|e_utf8_to_codepoint)[ \t]*\(/ &&
-          line !~ /wpe_text_code[ \t]*\([^;]*(e_t_utf8_assemble|e_utf8_to_codepoint)/) note("r5", line)
+      if (decoder_file(file) && line !~ /^[ \t]*(static |extern )?(int|unsigned) e_utf8_to_codepoint[ \t]*\(/ &&
+          line ~ /(^|[^A-Za-z0-9_])e_utf8_to_codepoint[ \t]*\(/ &&
+          line !~ /wpe_text_code[ \t]*\([^;]*e_utf8_to_codepoint/) note("r5", line)
       if (line ~ /(^|[^A-Za-z0-9_])(E_KEY_TEXT_LIMIT|E_FIELD_TEXT_LIMIT|E_PTY_TEXT_KEY_LIMIT|AI_PRINTABLE_END|E_KEY_FIRST_PRINTABLE|E_PTY_FIRST_TEXT_KEY)([^A-Za-z0-9_]|$)/) note("r3", line)
       if (line ~ /(^|[^A-Za-z0-9_])(isalpha|isdigit|isalnum|isprint|isspace|isupper|islower|ispunct|isgraph|iscntrl|isxdigit|toupper|tolower)[ \t]*\([ \t]*(c|c2|key|code|sw)[ \t]*\)/) note("r6", line)
       if (file != "we_keycode.h" && key_reduced(line)) note("r7", line)
@@ -291,12 +292,11 @@ canary we_wlkeys.c 'void wpe_wlkeys_add(int code, int is_char) { }' ' r2 ' || bl
 canary we_x.c 'static int g_wl_last_was_char;' ' r2 ' || blind=1
 canary we_x.c 'static int buffer_record_is_char(int k) { return k; } static int is_char_start(void) { return 0; }' none || blind=1
 # r5: a decoded character returned as a code without wpe_text_code
-canary we_term.c 'static int f(int c) { return e_t_utf8_assemble(c); }' ' r5 ' || blind=1
 canary we_xterm.c 'static int f(unsigned char *b, int n) { return e_utf8_to_codepoint(b, n); }' ' r5 ' || blind=1
-canary we_term.c 'static int f(int c) { return wpe_text_code(e_t_utf8_assemble(c)); }' none || blind=1
-canary we_term.c 'static int e_t_utf8_assemble(int first)
+canary we_xterm.c 'static int f(unsigned char *b, int n) { return wpe_text_code(e_utf8_to_codepoint(b, n)); }' none || blind=1
+canary we_xterm.c 'static int e_utf8_to_codepoint(unsigned char *b, int n)
 {
- return first;
+ return n;
 }' none || blind=1
 canary we_edit.c 'static int f(unsigned char *b, int n) { return e_utf8_to_codepoint(b, n); }' none || blind=1
 # r3: a size limit that tells text from a key

@@ -12,6 +12,7 @@ one line, so one, two and three clicks all end on different lines.  A click
 the terminal reported before a program took the terminal is not given to the
 program's Hit CR wait nor to the editor after it.
 """
+import os
 import re
 
 import pytest
@@ -153,3 +154,162 @@ def test_a_program_a_triple_click_started_keeps_its_wait_and_runs_once(tmp_path)
         runs = trace.read_text().count(RAN_LINE)
     assert back and HIT_CR not in shown, "Return did not bring the File-Manager back:\n" + shown
     assert runs == 1, "the program ran %d times, not once" % runs
+
+
+# ---- a letter whose bytes come apart is one letter --------------------------
+#
+# Bytes go through os.write(w.input_fd, ...) with a drain at each "|" of the
+# row names below, far longer than any wait the editor ever had for the rest
+# of a letter.  The rows assert the file and the screen, never a time.
+
+GAP_S = 0.3
+REPLACEMENT_BYTES = b"\xef\xbf\xbd"
+RESIZE_FIRST, RESIZE_SECOND = (100, 40), (90, 36)
+CLICK_TEXT = "line one\nline two\nline three\n"
+CLICK_LINE = "line three"
+CLICK_INTO_LINE = 4          # characters of "line three" left of the click
+SGR_PRESS, SGR_RELEASE = "\033[<0;%d;%dM", "\033[<0;%d;%dm"
+CTRL_F9 = "\033[20;5~"       # curses folds it to one function key
+SCRIPT_NAME, SCRIPT_TEXT = "h.sh", "echo HITMARK\n"
+
+
+def _write_in_pieces(w, pieces):
+    """Each of @pieces is written alone, then the editor is given a long gap."""
+    for piece in pieces:
+        os.write(w.input_fd, piece)
+        w._drain(GAP_S)
+
+
+SPLITS = [
+    ("d1_8f", "я", [b"\xd1", b"\x8f"]),
+    ("e2_82ac", "€", [b"\xe2", b"\x82\xac"]),
+    ("e282_ac", "€", [b"\xe2\x82", b"\xac"]),
+    ("f0_9f9880", "\U0001f600", [b"\xf0", b"\x9f\x98\x80"]),
+    ("f09f_9880", "\U0001f600", [b"\xf0\x9f", b"\x98\x80"]),
+    ("f09f98_80", "\U0001f600", [b"\xf0\x9f\x98", b"\x80"]),
+]
+
+
+@pytest.mark.parametrize("label,letter,pieces", SPLITS, ids=[s[0] for s in SPLITS])
+def test_a_letter_whose_bytes_come_apart_is_one_letter(tmp_path, label, letter, pieces):
+    """The bytes of one letter written with a long gap in them are the one
+    letter on disk: a lead byte waits for its continuation bytes and is not
+    typed as a Latin-1 letter followed by a second character."""
+    with WpeSession(str(tmp_path), "") as w:
+        _write_in_pieces(w, pieces)
+        w.save()
+        got = w.disk()
+    assert got == letter.encode("utf-8") + b"\n", "the letter came out as %r" % got
+
+
+def test_a_resize_in_a_long_gap_inside_a_letter_keeps_the_letter(tmp_path):
+    """The lead byte, a long gap, the terminal's new size, another gap, the
+    rest of the letter: the screen is laid out at the new width and the
+    letter is whole on disk."""
+    with WpeSession(str(tmp_path), "") as w:
+        os.write(w.input_fd, b"\xd1")
+        w._drain(GAP_S)
+        w.resize(RESIZE_FIRST[0], RESIZE_FIRST[1], delay=GAP_S)
+        os.write(w.input_fd, b"\x8f")
+        w._drain(GAP_S)
+        frame = w.display()[1].rstrip()
+        assert len(frame) == RESIZE_FIRST[0], \
+            "the window kept its old width:\n" + "\n".join(w.display())
+        w.save()
+        got = w.disk()
+    assert got == "я".encode("utf-8") + b"\n", "the letter came out as %r" % got
+
+
+def test_a_click_between_the_bytes_of_a_letter_acts_and_the_letter_is_whole(tmp_path):
+    """The lead byte, a long gap, a click on another line, another gap, the
+    rest of the letter: the click moves the caret and the whole letter is
+    typed at the new place."""
+    with WpeSession(str(tmp_path), CLICK_TEXT) as w:
+        row, col = _label_pos(w, CLICK_LINE)
+        os.write(w.input_fd, b"\xd1")
+        w._drain(GAP_S)
+        cell = (col + CLICK_INTO_LINE + 1, row + 1)
+        os.write(w.input_fd, ((SGR_PRESS % cell) + (SGR_RELEASE % cell)).encode())
+        w._drain(GAP_S)
+        os.write(w.input_fd, b"\x8f")
+        w._drain(GAP_S)
+        w.save()
+        got = w.disk()
+    want = b"line one\nline two\nline" + "я".encode("utf-8") + b" three\n"
+    assert got == want, "the click and the letter left %r" % got
+
+
+def test_alt_with_a_letter_whose_bytes_come_apart_types_nothing(tmp_path):
+    """Esc and the lead byte of a letter, a long gap, its last byte: one Alt
+    key the editor has no use for, so only the a and the b are in the file."""
+    with WpeSession(str(tmp_path), "") as w:
+        _write_in_pieces(w, [b"a", b"\x1b\xd1", b"\x8f", b"b"])
+        w.save()
+        got = w.disk()
+    assert got == b"ab\n", "the file holds %r, not ab" % got
+
+
+def test_a_lead_byte_and_then_a_plain_letter_are_two_keys(tmp_path):
+    """A lead byte, a long gap, then a plain Q: the lead was never a letter,
+    so it is one replacement character, and the Q is typed as a Q."""
+    with WpeSession(str(tmp_path), "") as w:
+        _write_in_pieces(w, [b"\xd1", b"Q"])
+        w.save()
+        got = w.disk()
+    assert got == REPLACEMENT_BYTES + b"Q\n", "the file holds %r" % got
+
+
+def test_half_a_letter_before_a_program_runs_is_not_part_of_the_next_key(tmp_path):
+    """A lead byte and Ctrl-F9 (which runs the script and waits for a key
+    with the terminal handed over), then a function key and Return at the
+    wait: the function key ends the wait and the Return is the editor's.  The
+    half letter from before the program is not the start of anything after
+    it, so the Return is no replacement character and the file is as it was."""
+    with WpeSession(str(tmp_path), SCRIPT_TEXT, filename=SCRIPT_NAME) as w:
+        os.write(w.input_fd, b"\xd1" + CTRL_F9.encode())
+        waited = wait_screen(w, HIT_CR, 12)
+        assert waited, "the script's wait did not appear:\n" + _shown(w)
+        os.write(w.input_fd, (CTRL_F9 + ENTER).encode())
+        w._drain(1.0)
+        w.save()
+        got = w.disk()
+    assert got == SCRIPT_TEXT.encode(), "the file holds %r" % got
+
+
+def test_half_a_letter_typed_at_a_programs_wait_is_not_part_of_the_next_key(tmp_path):
+    """Ctrl-F9 runs the script and waits for a key; at the wait a lead byte
+    and a function key (which ends the wait), then Return in the editor.
+    Half a letter typed while the program had the terminal is not the start
+    of anything after the editor takes it back, so the file is as it was."""
+    with WpeSession(str(tmp_path), SCRIPT_TEXT, filename=SCRIPT_NAME) as w:
+        os.write(w.input_fd, CTRL_F9.encode())
+        waited = wait_screen(w, HIT_CR, 12)
+        assert waited, "the script's wait did not appear:\n" + _shown(w)
+        os.write(w.input_fd, b"\xd1" + CTRL_F9.encode())
+        w._drain(1.0)
+        os.write(w.input_fd, ENTER.encode())
+        w._drain(1.0)
+        w.save()
+        got = w.disk()
+    assert got == SCRIPT_TEXT.encode(), "the file holds %r" % got
+
+
+MANY_LINES = "".join("line %d\n" % n for n in range(1, 9))
+KEYPAD_DOWN = b"\033OB"      # the arrow as the keypad sends it: curses folds it
+MANY_DOWNS = 6               # more keys than the decoder holds at once
+
+
+def test_many_arrows_inside_an_alt_letter_all_act(tmp_path):
+    """Esc, the lead byte of a letter, six Down arrows and the letter's last
+    byte, in one write (an arrow held down over a slow link): every arrow
+    moves the caret, so an x typed after them lands on line 7; the Alt
+    letter types nothing."""
+    with WpeSession(str(tmp_path), MANY_LINES) as w:
+        os.write(w.input_fd, b"\x1b\xd1" + KEYPAD_DOWN * MANY_DOWNS + b"\x8f")
+        w._drain(1.0)
+        os.write(w.input_fd, b"x")
+        w._drain(GAP_S)
+        w.save()
+        got = w.disk()
+    want = MANY_LINES.replace("line 7", "xline 7").encode()
+    assert got == want, "the arrows and the x left %r" % got
