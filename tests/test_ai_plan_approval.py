@@ -350,6 +350,9 @@ def test_plan_path_past_the_limit_that_climbs_out_still_says_outside(tmp_path):
         assert _compact(TOO_LONG_WORDS) not in box, "the row hides a file beyond the tree:\n" + box
         s.key("a", delay=0.9)
         assert _wait_trace(s, tmp_path, "plan done applied=1"), "apply all did not finish:\n" + _trace(tmp_path)
-        assert wait_screen(s, str(tmp_path / "out.c")), "the premise: the outside file opened in a window"
+        # the proposed line is in no workspace file, so a window showing it is
+        # the outside file; its title is no proof, because a long test folder
+        # shortens the title past the file name
+        assert wait_screen(s, "int outside = 2;"), "the premise: the outside file opened in a window"
         pane = _screen_words(s)
         assert TOO_LONG_WORDS not in pane, "the pane hides a file beyond the tree:\n" + pane
