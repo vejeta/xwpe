@@ -156,7 +156,9 @@ if [ -n "$LIST" ]; then
     cp "$LIST" "$SCRATCH/list"
 elif command -v git >/dev/null 2>&1 &&
      git -C "$SRCDIR" ls-files --error-unmatch Makefile.am >/dev/null 2>&1; then
-    git -C "$SRCDIR" ls-files > "$SCRATCH/files"
+    # a new file not yet added is asked about too: it becomes tracked at the
+    # commit, and a check run before that must not pass it unlisted
+    git -C "$SRCDIR" ls-files --cached --others --exclude-standard > "$SCRATCH/files"
     # a tracked file removed from the working tree is not a file to ship
     : > "$SCRATCH/list"
     while IFS= read -r f; do
