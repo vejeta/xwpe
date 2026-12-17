@@ -1325,6 +1325,39 @@ def _stat_fields(pid):
     return text[text.rfind(")") + 2:].split()
 
 
+# The line of /proc/<pid>/status that gives the process's number in each
+# pid namespace it is in, outermost first.
+NSPID_LINE = "NSpid:"
+# A process's number in the pid namespace it is the first process of.
+NAMESPACE_INIT_PID = "1"
+
+
+def _namespace_init(pid):
+    """True when pid is the first process of a pid namespace below ours.
+
+    pytest never starts such a process itself: its own Popen and fork
+    children are in pytest's namespace.  One that is a child of pytest came
+    by adoption: a sandbox (bwrap --unshare-pid) whose outer process ended
+    before the namespace's first process did leaves that process to the
+    nearest subreaper, pytest."""
+    try:
+        with open(os.path.join(PROC_ROOT, str(pid), "status")) as fh:
+            for line in fh:
+                if line.startswith(NSPID_LINE):
+                    numbers = line.split()[1:]
+                    return len(numbers) > 1 and numbers[-1] == NAMESPACE_INIT_PID
+    except OSError:
+        return False
+    return False
+
+
+def _adopted_namespace_init_zombie(fields, pid):
+    """True for an ended sandbox namespace process pytest adopted: no row
+    owes it a wait, and left alone it stays a child of the worker for the
+    rest of the run."""
+    return fields[STAT_STATE] == ZOMBIE and _namespace_init(pid)
+
+
 def _stat_comm(pid):
     """The kernel's command name of pid, or None once it is gone."""
     try:
@@ -1545,9 +1578,34 @@ def _take_controlling_tty():
         fcntl.ioctl(STDOUT_FD, termios.TIOCSCTTY, 0)
 
 
+def _uncatchable(number):
+    """True for a signal whose disposition no process can change."""
+    return number in (signal.SIGKILL, signal.SIGSTOP)
+
+
+def _restore_ignored_signals():
+    """Give every signal this process inherited ignored its default back.
+
+    What the row gains: the editor and its stand-ins start with the signals
+    a terminal gives a program it runs, whatever started pytest.  A shell
+    without job control starts a command run with `&` with SIGINT and
+    SIGQUIT ignored, and nohup ignores SIGHUP; an ignored disposition
+    survives exec, so a stand-in that kills itself with SIGQUIT went on
+    running and a crash row went green or red by how its job was started.
+    A row that wants a signal ignored sets it in its own program, after
+    this."""
+    for number in signal.valid_signals():
+        if _uncatchable(number) or number >= signal.NSIG:
+            continue
+        if signal.getsignal(number) == signal.SIG_IGN:
+            signal.signal(number, signal.SIG_DFL)
+
+
 def _child_setup(parent_pid, controlling_tty=False, stage_fd=None,
                  core_limit=None):
     """Return the function a new child runs before exec.
+
+    Every child starts with no signal ignored (_restore_ignored_signals).
 
     With core_limit (a byte count, 0 for none) the child's core file size
     limit is set to it before exec, and the process and everything it starts
@@ -1570,6 +1628,7 @@ def _child_setup(parent_pid, controlling_tty=False, stage_fd=None,
             raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG)")
         if os.getppid() != parent_pid:
             os._exit(1)
+        _restore_ignored_signals()
         if core_limit is not None:
             resource.setrlimit(resource.RLIMIT_CORE, (core_limit, core_limit))
         if controlling_tty:
@@ -2870,9 +2929,15 @@ class Tree:
 def _is_candidate(owner, tree, pid, fields):
     """A direct child of pytest that this tree left: in the snapshot or in
     one of its sessions, and neither a process the owner itself started nor
-    the shared build server."""
+    the shared build server.  An ended sandbox namespace process pytest
+    adopted is always one: it reaches pytest in a session of its own that
+    no snapshot saw, and only the sweep collects it (a worker that kept them
+    held hundreds by the middle of a run, and every listing of its children
+    paid for each)."""
     if pid in owner.ledger.pids():
         return False
+    if _adopted_namespace_init_zombie(fields, pid):
+        return True
     if not tree.holds(pid, fields):
         return False
     return not is_shared_server(pid)

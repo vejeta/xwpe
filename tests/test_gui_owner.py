@@ -407,8 +407,47 @@ def _standin_print_env(names):
     sys.exit(0)
 
 
+# The exit code of the namespace stand-in on a host that refuses an
+# unprivileged pid namespace.
+NAMESPACE_REFUSED = 3
+
+
+def _let_go_of_streams():
+    """Point the standard streams at /dev/null, so a tool run that reads
+    this process's output to its end is not held by a child that outlives
+    it."""
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    os.close(null)
+
+
+def _standin_namespace_orphan(pid_file, go):
+    """What a sandbox (bwrap --unshare-pid --new-session) leaves when its
+    outer process ends first: the first process of a new pid namespace, in a
+    session of its own, orphaned.  It writes that process's pid (as pytest
+    sees it) to @pid_file and ends; the orphan ends once @go is released."""
+    try:
+        os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWPID)
+    except (AttributeError, OSError):
+        sys.exit(NAMESPACE_REFUSED)
+    child = os.fork()
+    if child == 0:
+        os.setsid()
+        _let_go_of_streams()
+        with open(go, "rb") as fh:
+            fh.read(1)
+        os._exit(0)
+    with open(pid_file + ".part", "w", encoding="utf-8") as fh:
+        fh.write("%d\n" % child)
+    os.replace(pid_file + ".part", pid_file)
+    sys.exit(0)
+
+
 def _run_standin(argv):
     """Dispatch this file run as a program."""
+    if argv[:1] == ["--namespace-orphan"] and len(argv) == 3:
+        _standin_namespace_orphan(*argv[1:])
     if argv[:1] == ["--record"] and len(argv) >= 2:
         _standin_record(argv[1], argv[2:])
     elif argv[:1] == ["--print-env"]:
@@ -451,7 +490,7 @@ def _run_standin(argv):
                      "| --hands-terminal-on READY FIFO "
                      "| --crasher COMM "
                      "| --crasher-apart COMM GO | --orphan-maker SEEN GO "
-                     "| --orphan-in-group COMM "
+                     "| --orphan-in-group COMM | --namespace-orphan PID_FILE GO "
                      "| --sleeper | --env-names | --record DIR [ARG...] "
                      "| --print-env NAME...\n")
     sys.exit(2)
@@ -1083,6 +1122,74 @@ def test_a_zombie_outside_the_snapshot_is_left_alone(owner, tmp_path, request):
         assert own.wait() == 0, "the row's own child could not be collected"
     finally:
         own.poll()
+
+
+# @scenario SC-harness-owner-27
+@needs("fact:namespaces")
+def test_an_ended_sandbox_namespace_process_pytest_adopted_is_reaped(
+        owner, tmp_path, request):
+    """The first process of a sandbox's pid namespace that outlived the
+    sandbox's outer process comes to pytest in a session no snapshot saw.
+    Once it has ended, the next end of anything the owner started collects
+    it: left alone, every editor row left one more child in the worker, and
+    a listing of the worker's children paid for each."""
+    go = _GoPipe(tmp_path / "go", request)
+    pid_file = str(tmp_path / "orphan.pid")
+    made = gui_owner.run_tool(STANDIN + ["--namespace-orphan", pid_file, str(go)],
+                              READY_S)
+    assert made.returncode == 0, made
+    with open(pid_file, encoding="utf-8") as fh:
+        orphan = int(fh.read())
+    gui_owner.wait_for(lambda: _parent_of(orphan) == os.getpid(),
+                       "the namespace process to come to pytest", READY_S)
+    go.release()
+    gui_owner.wait_for(lambda: procinfo.run_state(orphan) == procinfo.ZOMBIE,
+                       "the namespace process to end", READY_S)
+    gui_owner.run_tool(STANDIN + ["--exits"], READY_S, check=True)
+    assert procinfo.run_state(orphan) == procinfo.GONE, \
+        "the ended namespace process is still a zombie child of pytest"
+
+
+# The exit status of a row's own child: not 0, so a wait the sweep took
+# (subprocess.Popen then reads ECHILD as 0) cannot pass for it.
+OWN_CHILD_STATUS = 7
+
+
+def _ended_own_child():
+    """A child of pytest that the row made itself and that has ended with
+    OWN_CHILD_STATUS, not reaped yet: the wait for it is the row's."""
+    pid = os.fork()
+    if pid == 0:
+        os._exit(OWN_CHILD_STATUS)
+    gui_owner.wait_for(lambda: procinfo.run_state(pid) == procinfo.ZOMBIE,
+                       "the row's own child to end", READY_S)
+    return pid
+
+
+def _exit_status_of(pid):
+    """The exit status of the row's own child @pid, read by its own wait;
+    None when someone else took that wait."""
+    try:
+        _, status = os.waitpid(pid, 0)
+    except ChildProcessError:
+        return None
+    return os.waitstatus_to_exitcode(status)
+
+
+# @scenario SC-harness-owner-27
+def test_the_sweep_leaves_an_ended_child_of_the_row_to_its_popen(owner):
+    """A child the row made itself and that has ended is not the sweep's:
+    only an ended sandbox namespace process is collected outside the
+    snapshot, so the row (or its Popen) still reads its child's exit
+    status."""
+    own = _ended_own_child()
+    try:
+        gui_owner.run_tool(STANDIN + ["--exits"], READY_S, check=True)
+        assert procinfo.run_state(own) == procinfo.ZOMBIE, \
+            "the sweep reaped a child the row started itself"
+    finally:
+        status = _exit_status_of(own)
+    assert status == OWN_CHILD_STATUS, "the row's own child's exit status was lost"
 
 
 # @scenario SC-harness-owner-31

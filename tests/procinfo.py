@@ -265,37 +265,6 @@ def command_line(pid):
     return _ps_field(pid, "args", "-ww")
 
 
-def _child_pids(ppid):
-    """PIDs of every direct child of ppid, whatever it runs."""
-    if has_procfs():
-        return _proc_child_pids(ppid)
-    return _ps_child_pids(ppid)
-
-
-def _proc_child_pids(ppid):
-    """Direct children of ppid, read from /proc."""
-    pids = []
-    for entry in os.listdir(PROC_ROOT):
-        if not entry.isdigit():
-            continue
-        fields = _proc_stat_fields(int(entry))
-        if fields is not None and int(fields[1]) == ppid:
-            pids.append(int(entry))
-    return pids
-
-
-def _ps_child_pids(ppid):
-    """Direct children of ppid, read from ps(1)."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="],
-                         capture_output=True, text=True).stdout
-    pids = []
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) == 2 and int(parts[1]) == ppid:
-            pids.append(int(parts[0]))
-    return pids
-
-
 def _shebang_words(path):
     """The interpreter and option a "#!" file names, as words; [] for a
     file that is not a script or cannot be read."""
@@ -767,7 +736,19 @@ def children_running(ppid, prog, cwd=None):
 
     A test needs it to find the debugger the editor started (and only that
     child: not another child, not a grandchild), or to see it has ended."""
-    return [pid for pid in _child_pids(ppid) if _runs_in(prog, pid, cwd)]
+    return [pid for pid in _live_child_pids(ppid) if _runs_in(prog, pid, cwd)]
+
+
+def _live_child_pids(ppid):
+    """PIDs of ppid's direct children that have not ended, from one read of
+    the process table.
+
+    An ended child (a zombie not reaped yet) runs no program, so it is never
+    asked about one: a parent that holds many of them, as a long test worker
+    may, costs one table read and not a round of ps(1) and lsof(8) calls per
+    ended child where there is no /proc."""
+    return [pid for pid, state in _children_by_parent(process_table()).get(ppid, [])
+            if state not in (GONE, ZOMBIE)]
 
 
 def descendants_running(ppid, prog, cwd=None):

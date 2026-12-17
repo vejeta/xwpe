@@ -232,8 +232,11 @@ def test_a_copy_followed_by_a_removal_is_kept_and_names_the_removed_file(tmp_pat
         _revert_all(s, trace)
     assert (tmp_path / "d" / "n2.txt").read_text() == USER_DATA, "r removed the copy:\n" + rows
     assert re.search(r"d/n2\.txt:\d+: \[AI\] new, kept", rows), rows
-    said = " ".join(pane.split())
-    assert "notes.txt, which the run removed and the checkpoint holds no copy of. r keeps it." in said, pane
+    # The path ends where the folder's length puts it: when "notes.txt,"
+    # fills its row, the break space hangs past the margin and the screen
+    # cannot tell that row from a hard cut, so the wrapping is undone whole.
+    said = _flat(pane)
+    assert _flat("notes.txt, which the run removed and the checkpoint holds no copy of. r keeps it.") in said, pane
 
 
 # @scenario SC-ai-checkpoint-08

@@ -349,6 +349,57 @@ def test_every_signal_the_editor_handles_as_a_crash_is_one(owner, tmp_path, sig)
     assert sig.name in str(error)
 
 
+# The signals a job may hand pytest ignored: a shell without job control
+# ignores SIGINT and SIGQUIT in a command run with `&`, nohup ignores SIGHUP.
+JOB_IGNORED = (signal.SIGINT, signal.SIGQUIT, signal.SIGHUP)
+# A stand-in that writes, into the file named by its one %r, the name of
+# each signal of JOB_IGNORED it found ignored at its start, one per line.
+# Python ignores SIGPIPE and SIGXFSZ in itself at its start, so the stand-in
+# can only speak for the others.
+REPORT_IGNORED = ("import signal\n"
+                  "with open(%%r, 'w') as fh:\n"
+                  "    for s in (%s):\n"
+                  "        if signal.getsignal(s) == signal.SIG_IGN:\n"
+                  "            fh.write(s.name + '\\n')\n"
+                  % ", ".join("signal.%s" % s.name for s in JOB_IGNORED))
+
+
+def _ignoring(numbers):
+    """Ignore each signal of @numbers in this process; return what to put
+    back."""
+    return [(number, signal.signal(number, signal.SIG_IGN)) for number in numbers]
+
+
+def _put_back(saved):
+    """Give each signal the handler _ignoring took from it."""
+    for number, handler in saved:
+        signal.signal(number, handler)
+
+
+# @scenario SC-harness-owner-88
+def test_a_signal_the_job_ignored_is_the_default_in_the_editor(owner, tmp_path):
+    """pytest started as a background job, or under nohup, with the job's
+    signals ignored: the editor the owner starts has none of them ignored,
+    as one started from a terminal, so a stand-in that kills itself with
+    SIGQUIT dies of it whatever started the run."""
+    report = str(tmp_path / "ignored.txt")
+    saved = _ignoring(JOB_IGNORED)
+    try:
+        error = _run_terminal_standin(owner, tmp_path, "t-job-ignored",
+                                      REPORT_IGNORED % report)
+        crash = _run_terminal_standin(
+            owner, tmp_path, "t-job-sigquit",
+            SELF_NO_CORE + "import os\nos.kill(os.getpid(), %d)\n" % signal.SIGQUIT)
+    finally:
+        _put_back(saved)
+    assert error is None, error
+    with open(report, encoding="utf-8") as fh:
+        ignored = fh.read().split()
+    assert ignored == [], "the editor started with these ignored: %r" % ignored
+    assert isinstance(crash, gui_owner.UnexpectedExit), crash
+    assert "SIGQUIT" in str(crash)
+
+
 # @scenario SC-harness-owner-88
 def test_a_declared_crash_passes_and_leaves_no_core_allowed(owner, tmp_path):
     """The declared stand-in dies of SIGSEGV with nothing set by itself: the

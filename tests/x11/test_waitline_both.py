@@ -34,6 +34,8 @@ POLL_S = 0.3
 DLV_LAID = "waitline laid the debugger start row="
 BUILD_LAID = "waitline laid the build row="
 CANCELLED = "e_cancel_key what="
+# Run > Execute Make: the build that lays the second line.
+EXECUTE_MAKE = "alt+k"
 PIXEL_THRESHOLD = 40            # grey levels that count as a changed pixel
 MIN_CHANGED_PIXELS = 4          # a digit turning changes more than this
 PROG = "package main\n\nfunc main() {\n\tx := 3\n\t_ = x\n}\n"
@@ -170,7 +172,7 @@ def test_both_waiting_lines_are_laid_and_each_esc_ends_one(xwpe):
     try:
         xwpe.key("ctrl+g", "r", delay=1.5)
         _wait(lambda: DLV_LAID in _trace(home), "the adapter's waiting line laid")
-        xwpe.key("alt+a", delay=1.0)
+        xwpe.key(EXECUTE_MAKE, delay=1.0)
         _wait(lambda: _foot_is_two_rows(home), "the two lines laid in two rows")
         _wait(lambda: os.path.exists(os.path.join(home, "build.pid")),
               "the build's recipe to run")

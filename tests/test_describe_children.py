@@ -131,3 +131,43 @@ def test_the_listing_reads_no_environment(monkeypatch):
         source = inspect.getsource(owner)
         for option in procinfo.PS_FORBIDDEN_OPTIONS:
             assert '"%s"' % option not in source, owner.__name__
+
+
+# Ended children a long test worker can hold; a few are enough to see each
+# one asked about.
+ENDED_CHILDREN = 3
+
+
+def _ended_children(count):
+    """@count children that have ended and are not reaped yet (zombies)."""
+    children = [subprocess.Popen(["true"]) for _ in range(count)]
+    for child in children:
+        gui_owner.wait_for(
+            lambda: procinfo.run_state(child.pid) == procinfo.ZOMBIE,
+            "a child to end", STARTED_WAIT_S, poll=STARTED_POLL_S)
+    return children
+
+
+def test_an_ended_child_is_not_asked_which_program_it_runs(monkeypatch):
+    """Where there is no /proc, asking which children run a program reads
+    the table once and asks ps(1) and lsof(8) about live children only: a
+    worker that holds hundreds of zombies took a minute per question."""
+    seen = []
+    real_run = subprocess.run
+
+    def recording_run(argv, *args, **kwargs):
+        seen.append(list(argv))
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
+    ended = _ended_children(ENDED_CHILDREN)
+    try:
+        monkeypatch.setattr(procinfo.subprocess, "run", recording_run)
+        procinfo.children_running(os.getpid(), procinfo.program("sleep"))
+    finally:
+        monkeypatch.setattr(procinfo.subprocess, "run", real_run)
+        for child in ended:
+            child.wait()
+    asked = [argv for argv in seen
+             if any(str(child.pid) in argv for child in ended)]
+    assert asked == [], "an ended child was asked about: %r" % asked

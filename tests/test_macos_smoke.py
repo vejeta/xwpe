@@ -343,10 +343,12 @@ def test_macos_smoke():  # noqa: D401
     import pytest
     if not os.path.exists(WPE):
         pytest.skip(f'wpe binary not built at {WPE}')
+    # The smoke runs as from the terminal every row's editor is given, not
+    # from whatever started pytest: a job with no terminal has no TERM.
     done = gui_owner.run_nested([sys.executable, os.path.abspath(__file__)],
                                 SMOKE_TIMEOUT_S,
                                 extra_env={'WPE_BIN': WPE,
-                                           'TERM': os.environ.get('TERM')})
+                                           'TERM': gui_owner.TERM_NAME})
     assert done.returncode == 0, (f'standalone smoke exited with '
                                   f'rc={done.returncode}:\n'
                                   f'{done.stdout.decode(errors="replace")[-2000:]}')
