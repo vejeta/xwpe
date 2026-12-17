@@ -126,10 +126,16 @@ static void e_t_bracketed_paste_disable(void);
 static void e_t_private_modes_on(void);
 static void e_t_private_modes_off(void);
 static void e_t_install_suspend_handler(void);
+#ifdef NCURSES
+/* The private modes are on at the terminal: e_t_private_modes_off writes the
+   "off" strings only for modes e_t_private_modes_on switched on. */
+static int s_t_private_modes_set = 0;
+#endif
 static int e_t_read_key(int mode);
 static void e_t_key_facts(WpeKeyFacts *facts);
 static int e_t_handed_key(void);
 static void e_t_terminal_hand_over(void);
+static int e_t_owed_clicks_drop(void);
 static void e_t_terminal_take_back(void);
 static void e_t_terminal_release(void);
 static void e_t_terminal_release_from_handler(void);
@@ -165,6 +171,13 @@ static int s_t_release_owed = 0;
 /* The decoder dropped the mouse report it just applied: the key read turns
    the sentinel into "no key". */
 static int s_t_mouse_report_dropped = 0;
+/* Clicks curses folded into one report (a double or a triple click) that the
+   reader has still to hand out after the first one: how many, with which
+   button and on which cell (e_t_owe_clicks, e_t_replay_owed_click). */
+static int s_t_clicks_owed = 0;
+static int s_t_owed_button = 0;
+static int s_t_owed_x = 0;
+static int s_t_owed_y = 0;
 /* Set while a bracketed paste (terminal mode 2004) is streaming, between the
    ESC[200~ and ESC[201~ markers (which are swallowed, never returned as keys).
    The dialog line editor consults it to drop pasted line breaks/tabs so pasted
@@ -1060,6 +1073,24 @@ static void e_t_start_grid(void)
  exit(1);
 }
 
+/**
+ * e_t_refuse_unaddressable_terminal - End the editor on a terminal it cannot
+ * address.
+ *
+ * What the user gets: a terminal with no cursor addressing (TERM=dumb) is
+ * told so in one line and left as it was; it is asked before any mode is
+ * switched on, so it never receives mouse, paste, pointer-shape or keyboard
+ * protocol sequences it cannot read.
+ */
+static void e_t_refuse_unaddressable_terminal(void)
+{
+ if (init_cursor())
+ {
+  printf("Terminal Not in the right mode\n");
+  e_exit(1);
+ }
+}
+
 int e_t_initscr()
 {
  int ret, i, k;
@@ -1091,6 +1122,7 @@ int e_t_initscr()
 #else
  if (initscr()==(WINDOW *)ERR) exit(27);
 #endif
+ e_t_refuse_unaddressable_terminal();
 #ifdef NCURSES
  cbreak();
  noecho();
@@ -1131,11 +1163,9 @@ int e_t_initscr()
  }
 #endif
  e_t_start_grid();
- if(init_cursor())
- {
-  printf("Terminal Not in the right mode\n");
-  e_exit(1);
- }
+#ifdef TERMCAP
+ e_t_refuse_unaddressable_terminal();
+#endif
  tcgetattr(0, &ntermio);
  ntermio.c_iflag = 0;            /* setup new settings */
  ntermio.c_oflag = 0;
@@ -1304,6 +1334,7 @@ static void e_t_keyboard_protocol_off(void)
 static void e_t_private_modes_on(void)
 {
 #ifdef NCURSES
+ s_t_private_modes_set = 1;
 #if MOUSE
  e_mouse_tracking_enable();
 #endif
@@ -1318,11 +1349,16 @@ static void e_t_private_modes_on(void)
  * The reverse of e_t_private_modes_on, run before the editor leaves its
  * screen: the keyboard protocol first, then bracketed paste, then the mouse.
  * A program started from the editor, the shell after a quit and the user's
- * prompt see an ordinary terminal.
+ * prompt see an ordinary terminal.  What was never switched on is not
+ * switched off: a terminal the editor refused at start gets no mode
+ * sequence at all.
  */
 static void e_t_private_modes_off(void)
 {
 #ifdef NCURSES
+ if (!s_t_private_modes_set)
+  return;
+ s_t_private_modes_set = 0;
  e_t_keyboard_protocol_off();
  e_t_bracketed_paste_disable();
 #if MOUSE
@@ -1937,7 +1973,9 @@ int e_t_refresh()
  * child therefore sees an ordinary terminal: a paste or a mouse movement in
  * a shell prints text, not escape sequences, and what the user types is
  * echoed and line-edited.  From here the terminal is HANDED: the editor
- * writes nothing to it until it is taken back.
+ * writes nothing to it until it is taken back.  The clicks a fast double or
+ * triple click still owes are dropped (e_t_owed_clicks_drop), so the program
+ * that click started keeps its Hit CR wait and does not run again after it.
  *
  * Nothing may touch ncurses between this call and e_t_terminal_take_back: a
  * refresh() would silently re-enter the alternate screen, raw mode and mouse
@@ -1949,6 +1987,7 @@ static void e_t_terminal_hand_over(void)
 {
  if (e_t_term_state != E_T_TERM_OWNED)
   return;
+ e_t_owed_clicks_drop();
  e_refresh();
  tcgetattr(0, &ttermio);
  svflgs = fcntl( 0, F_GETFL, 0 );
@@ -2370,6 +2409,9 @@ static int e_t_decode_key(int c, int mode);
 static int e_t_read_raw(int wait_ms);
 static int e_t_take_unread_key(int *key);
 static void e_t_unread_key(int key);
+#if MOUSE
+static void e_t_owe_clicks(const MEVENT *mev);
+#endif
 
 /**
  * e_t_press_counts - Did the key just decoded come from a key or button press?
@@ -2501,6 +2543,7 @@ static int e_t_typed_take(int *key)
  extern int g_mouse_buttons;
  int held_before = g_mouse_buttons, c, decoded;
 
+ e_t_owed_clicks_drop();
  if (e_t_take_unread_key(&decoded))
   return e_t_typed_kind(decoded, held_before, key);
  c = e_t_read_raw(INPUT_NO_WAIT_MS);
@@ -2562,6 +2605,7 @@ static int e_t_type_ahead_drop(int *pasted)
  int dropped = 0, resized = 0, key, c;
 
  e_t_settle_output();
+ dropped += e_t_owed_clicks_drop();
  if (e_t_take_unread_key(&key))
  {
   if (key == WPE_RESIZE)
@@ -3338,6 +3382,8 @@ static int e_t_decode_key(int c, int mode)
     {
      int wheel;
      e_t_mouse_apply_event(&mev);
+     if (!s_t_mouse_report_dropped)
+      e_t_owe_clicks(&mev);
      wheel = e_t_mouse_wheel_key(mev.bstate);
      if (wheel != 0)
       return(wheel);
@@ -3423,6 +3469,90 @@ static void e_t_test_crash_hook(void)
   raise(SIGSEGV);
 }
 
+#if MOUSE
+/**
+ * e_t_clicks_in - How many clicks one curses mouse report stands for.
+ * @bstate: the ncurses button state of the report.
+ *
+ * Curses folds the press and release pairs it reads together: one pair is a
+ * click, two a double click, three a triple click.
+ * Return: 1, 2 or 3.
+ */
+static int e_t_clicks_in(mmask_t bstate)
+{
+ if (bstate & (BUTTON1_TRIPLE_CLICKED|BUTTON2_TRIPLE_CLICKED
+               |BUTTON3_TRIPLE_CLICKED))
+  return 3;
+ if (bstate & (BUTTON1_DOUBLE_CLICKED|BUTTON2_DOUBLE_CLICKED
+               |BUTTON3_DOUBLE_CLICKED))
+  return 2;
+ return 1;
+}
+
+/**
+ * e_t_owe_clicks - Keep the clicks a folded report has beyond its first.
+ * @mev: the report, already applied as the first click.
+ *
+ * What the user gets: a fast double click acts twice and a triple click
+ * three times, as they would had each pair reached the editor on its own;
+ * the first click goes out with the report, the others through
+ * e_t_replay_owed_click at the next read that waits for a key.
+ */
+static void e_t_owe_clicks(const MEVENT *mev)
+{
+ s_t_clicks_owed = e_t_clicks_in(mev->bstate) - 1;
+ s_t_owed_button = e_t_mouse_decode_button(mev->bstate);
+ s_t_owed_x = mev->x;
+ s_t_owed_y = mev->y;
+}
+
+/**
+ * e_t_replay_owed_click - Hand out the next click a folded report owes.
+ *
+ * Asked only by a read that waits for a key (the main loop's and a box's),
+ * never by a look at the pointer or a hold: the click before has then been
+ * handled to its end, its own holds included, so a hold of the first click
+ * never takes the second as its own and every click reaches the handler of
+ * the place it was made on.  The click is a press with its release owed, as
+ * a click curses folded is.
+ * Return: non-zero when a click was handed out (the reader answers the mouse
+ * sentinel), 0 when none is owed.
+ */
+static int e_t_replay_owed_click(void)
+{
+ extern struct mouse e_mouse;
+
+ if (s_t_clicks_owed <= 0)
+  return 0;
+ s_t_clicks_owed--;
+ g_mouse_buttons = s_t_owed_button;
+ e_mouse.x = s_t_owed_x;
+ e_mouse.y = s_t_owed_y;
+ e_mouse.k = g_mouse_buttons;
+ s_t_pending_click_release = 1;
+ e_t_sequence_closed = 1;
+ return 1;
+}
+#endif
+
+/**
+ * e_t_owed_clicks_drop - Forget the clicks a folded report still owes.
+ *
+ * A question or a box that keeps only what was typed before it takes no
+ * click, so it takes none of the clicks owed either.  A program the first
+ * click started gets the terminal with no click owed: the rest of a double
+ * click neither ends its Hit CR wait nor acts on the editor after it, as a
+ * click made while the program ran never reaches the editor.
+ * Return: how many clicks were owed.
+ */
+static int e_t_owed_clicks_drop(void)
+{
+ int owed = s_t_clicks_owed;
+
+ s_t_clicks_owed = 0;
+ return owed;
+}
+
 /**
  * e_t_unread_key - Give a decoded key back to the reader.
  * @key: a key e_t_read_key returned.
@@ -3472,6 +3602,10 @@ static int e_t_read_key(int mode)
 
  if (e_t_take_unread_key(&c))
   return(c);
+#if MOUSE
+ if (mode == E_T_READ_WAIT && e_t_replay_owed_click())
+  return(-1);
+#endif
  if (mode == E_T_READ_WAIT)
  {
   e_refresh();

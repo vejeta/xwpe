@@ -49,6 +49,9 @@ typedef enum                       /* why e_hold_next returned */
  E_HOLD_STEP_FIRST,                /* the hold goes on: the first step */
  E_HOLD_STEP_EVENT,                /* ... the pointer said something */
  E_HOLD_STEP_TICK,                 /* ... the repeat deadline came */
+ E_HOLD_STEP_LAST,                 /* ... the button came up on a cell no step
+                                      has been on: one more step there, then
+                                      the call after it ends the hold */
  E_HOLD_END_RELEASE,               /* over: the button came up */
  E_HOLD_END_TOP,                   /* over: another window is on top */
  E_HOLD_END_LAID_OUT,              /* over: the desk has a new size */
@@ -84,6 +87,13 @@ typedef struct
  long press_ms;                    /* the editor's clock when it read the press */
  long release_ms;                  /* ... when it read the release, -1 if not */
  int level_lost;                   /* the last level read said the display is gone */
+ int step_mask;                    /* the mask of the last step */
+ int step_x, step_y;               /* the cell of the last step */
+ int release_pending;              /* the first turn found the button up on
+                                      another cell: the press was stepped on,
+                                      the release's cell is the next step */
+ int release_x, release_y;         /* that cell */
+ int release_eighths_x, release_eighths_y;   /* ... as the level read gave it */
 } EHold;
 
 /* What fk_mouse returns when the display is gone: no button is reported and

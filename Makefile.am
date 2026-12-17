@@ -2425,6 +2425,7 @@ EXTRA_DIST = \
   tests/test_test_crashes.py \
   tests/x11/test_test_seams.py \
   tests/test_refused_terminal.py \
+  tests/test_term_key_reader.py \
   tests/wayland/test_test_seams.py \
   tests/test_key_burst.py \
   tests/x11/test_key_burst.py \

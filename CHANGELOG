@@ -20,6 +20,15 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Terminal: a drag that is let go (a text selection, a window moved or
+  resized, a scrollbar thumb, a menu dragged to another title or to a row)
+  now ends on the cell where the button came up, also when the terminal sent
+  the last move and the release together.  It used to stop one cell short.
+* Terminal: a fast double or triple click (on a checkbox, a scrollbar arrow, a
+  file name) now acts as two or three clicks.  It used to act once.
+* Terminal: a terminal that has no cursor addressing (TERM=dumb) is refused
+  with one line before anything is sent to it; it no longer receives mouse,
+  paste, pointer-shape or keyboard-protocol sequences it cannot read.
 * Security: a write the hosted engine asks about is now shown as the diff of what
   it will write (the whole text of a Write, the changed lines of an Edit or
   MultiEdit, the cell of a NotebookEdit), in the same box as the editor's own

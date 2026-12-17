@@ -188,6 +188,110 @@ static void e_hold_read_ended(EHold *h)
 }
 
 /**
+ * e_hold_note_step - Remember the cell and the mask of the step just made.
+ * @h: the hold; @mask: the held mask the step is made with.
+ *
+ * The cell is in e_mouse, from the level read the step follows.
+ */
+static void e_hold_note_step(EHold *h, int mask)
+{
+ extern struct mouse e_mouse;
+
+ h->step_mask = mask;
+ h->step_x = e_mouse.x;
+ h->step_y = e_mouse.y;
+}
+
+/**
+ * e_hold_release_cell_is_new - Did the button come up on a cell no step was on?
+ * @h: the hold, after a level read that found no button.
+ * @pace: how the caller steps.
+ *
+ * What the user gets: a drag ends on the cell the pointer was let go on, also
+ * when the terminal folded the last motion into the release, so a selection
+ * or a window does not stop a cell short.  A repeating hold counts time, not
+ * place, and a lost display has no cell to step on.
+ * Return: non-zero when the release deserves one more step.
+ */
+static int e_hold_release_cell_is_new(const EHold *h, EHoldPace pace)
+{
+ extern struct mouse e_mouse;
+
+ if (pace == E_HOLD_REPEAT || h->level_lost)
+  return 0;
+ return e_mouse.x != h->step_x || e_mouse.y != h->step_y;
+}
+
+/**
+ * e_hold_last_step - The one step the release asks for: the caller steps on
+ * the release's cell with the mask of the step before.
+ * @h: the hold.
+ * Return: the mask of the last step.
+ */
+static int e_hold_last_step(EHold *h)
+{
+ h->why = E_HOLD_STEP_LAST;
+ h->steps++;
+ return h->step_mask;
+}
+
+/**
+ * e_hold_first_turn_released - The first level read found the button up.
+ * @h: the hold; @pace: how the caller steps;
+ * @press: the pointer as the press left it, before the level read.
+ *
+ * A press, its motion and its release that reach the editor in one read are
+ * over when the hold begins.  What the user gets: a drag still goes from the
+ * cell pressed to the cell let go on, as two steps, when the hold follows the
+ * pointer, so a selection, a window or a menu title is not left on the cell
+ * pressed.  Otherwise (the release is on the cell pressed, a repeating hold,
+ * a lost display) the hold simply ends.
+ * Return: the press's mask for the step on the press's cell, 0 when the hold
+ * is over.
+ */
+static int e_hold_first_turn_released(EHold *h, EHoldPace pace, const struct mouse *press)
+{
+ extern struct mouse e_mouse;
+
+ if (pace == E_HOLD_REPEAT || h->level_lost || press->k == 0
+     || (e_mouse.x == press->x && e_mouse.y == press->y))
+ {
+  e_hold_read_ended(h);
+  return 0;
+ }
+ h->release_x = e_mouse.x;
+ h->release_y = e_mouse.y;
+ h->release_eighths_x = s_hold_eighths_x;
+ h->release_eighths_y = s_hold_eighths_y;
+ e_mouse.x = press->x;
+ e_mouse.y = press->y;
+ s_hold_eighths_x = press->x * E_HOLD_CELL_SUBDIV;
+ s_hold_eighths_y = press->y * E_HOLD_CELL_SUBDIV;
+ h->why = E_HOLD_STEP_FIRST;
+ h->release_pending = 1;
+ h->steps++;
+ e_hold_note_step(h, press->k);
+ return press->k;
+}
+
+/**
+ * e_hold_release_step - The step on the cell the release was read on.
+ * @h: the hold, after e_hold_first_turn_released.
+ * Return: the mask of the step before.
+ */
+static int e_hold_release_step(EHold *h)
+{
+ extern struct mouse e_mouse;
+
+ h->release_pending = 0;
+ e_mouse.x = h->release_x;
+ e_mouse.y = h->release_y;
+ s_hold_eighths_x = h->release_eighths_x;
+ s_hold_eighths_y = h->release_eighths_y;
+ return e_hold_last_step(h);
+}
+
+/**
  * e_hold_first_turn - The first step of a hold: no wait.
  * @h: the hold; @pace: how the caller steps.
  *
@@ -198,22 +302,22 @@ static void e_hold_read_ended(EHold *h)
  */
 static int e_hold_first_turn(EHold *h, EHoldPace pace)
 {
+ extern struct mouse e_mouse;
  long first_ms = E_HOLD_REPEAT_MS;
  int mask;
+ struct mouse press = e_mouse;
 
  h->repeating = (pace == E_HOLD_REPEAT);
  h->press_ms = (long)wpe_clock_ms();
  mask = e_hold_level(h);
  if (!mask)
- {
-  e_hold_read_ended(h);
-  return 0;
- }
+  return e_hold_first_turn_released(h, pace, &press);
  h->why = E_HOLD_STEP_FIRST;
  if (pace == E_HOLD_REPEAT)
   first_ms = E_HOLD_REPEAT_DELAY_MS;
  h->tick_due_ms = h->press_ms + first_ms;
  h->steps++;
+ e_hold_note_step(h, mask);
  return mask;
 }
 
@@ -364,6 +468,10 @@ void e_hold_begin_retracking(EHold *h, const char *what, EHoldRetrack retrack, v
  h->press_ms = 0;
  h->release_ms = -1;
  h->level_lost = 0;
+ h->step_mask = 0;
+ h->step_x = 0;
+ h->step_y = 0;
+ h->release_pending = 0;
  wpe_paint_loop_enter(&h->loop);
  fk_u_grab_pointer(1);
 }
@@ -376,12 +484,21 @@ void e_hold_begin_retracking(EHold *h, const char *what, EHoldRetrack retrack, v
  * later call sleeps in the editor's loop (so the end request and every other
  * stream are served) until the pointer spoke, the repeat deadline came or
  * the hold is over.  The caller steps while this returns non-zero; the
- * position is in e_mouse.  After 0 the caller asks e_hold_ended_by_release
- * before it acts on the click.
+ * position is in e_mouse.  When the button comes up on a cell no step has
+ * been on, a hold that follows the pointer answers one more step there (the
+ * release's own cell), and the call after it answers 0.  After 0 the caller
+ * asks e_hold_ended_by_release before it acts on the click.
  * Return: the held button mask, 0 when the hold is over.
  */
 int e_hold_next(EHold *h, EHoldPace pace)
 {
+ if (h->why == E_HOLD_STEP_LAST)
+ {
+  e_hold_read_ended(h);
+  return 0;
+ }
+ if (h->release_pending)
+  return e_hold_release_step(h);
  if (e_hold_over(h))
   return 0;
  if (h->turns++ == 0)
@@ -398,14 +515,19 @@ int e_hold_next(EHold *h, EHoldPace pace)
   mask = e_hold_level(h);
   if (!mask)
   {
-   e_hold_read_ended(h);
-   return 0;
+   if (!e_hold_release_cell_is_new(h, pace))
+   {
+    e_hold_read_ended(h);
+    return 0;
+   }
+   return e_hold_last_step(h);
   }
   why = e_hold_step_for(h, pace, wake, (long)wpe_clock_ms());
   if (why != E_HOLD_NO_STEP)
   {
    h->why = (EHoldWhy)why;
    h->steps++;
+   e_hold_note_step(h, mask);
    return mask;
   }
  }

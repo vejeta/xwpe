@@ -219,7 +219,12 @@ while the button was down.  Dragging a window by its title or a corner, a
 dialog by its title, the thumb of a list's or a window's scrollbar, a text selection and a
 file name in a list sleep the same way, and a key typed or a new size of
 the screen ends the drag where it stands, except the thumb of a window's
-scrollbar, which a new size does not end: it goes on along the new track.  The reason is that a button held down is no
+scrollbar, which a new size does not end: it goes on along the new track.  A
+drag that is let go ends on the cell where the button came up, also when the
+terminal reported the last move and the release together, so a selection or a
+window does not stop a cell short.  Two or three clicks that reach a terminal
+in one read, as a fast double or triple click does, act as two or three
+clicks.  The reason is that a button held down is no
 reason to ignore the rest of the world.
 
 @item Ctrl-\ in a terminal and under X

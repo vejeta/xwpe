@@ -114,6 +114,153 @@ static int check_laid_out_ends_a_repeating_hold(void)
 	return rc;
 }
 
+/* A pointer that moves: each level read answers the next entry (a mask and
+ * the cell, in the eighths the display reports), each wait says the pointer
+ * spoke.  Used by the rows about the cell a hold ends on. */
+#define SCRIPT_MAX 8
+#define CELL_EIGHTHS 8
+static struct { int mask; int cell_x; } script[SCRIPT_MAX];
+static int script_len;
+static int script_at;
+
+static int scripted_mouse(int g[])
+{
+	int at = script_at < script_len ? script_at : script_len - 1;
+
+	script_at++;
+	g[1] = script[at].mask;
+	g[2] = script[at].cell_x * CELL_EIGHTHS;
+	g[3] = 0;
+	return g[1];
+}
+
+static EHoldWake scripted_wait(int bound_ms)
+{
+	(void)bound_ms;
+	return E_HOLD_WAKE_POINTER;
+}
+
+static void script_set(const int *masks, const int *cells, int n)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+	{
+		script[i].mask = masks[i];
+		script[i].cell_x = cells[i];
+	}
+	script_len = n;
+	script_at = 0;
+}
+
+/* Run one hold over the script and say the cells the caller stepped on, a
+ * space after each, and how the hold ended. */
+static void script_run(EHoldPace pace, char *steps, size_t size, int *by_release)
+{
+	EHold h;
+
+	steps[0] = '\0';
+	e_hold_begin(&h, "a test");
+	while (e_hold_next(&h, pace))
+		snprintf(steps + strlen(steps), size - strlen(steps), "%d ", e_mouse.x);
+	*by_release = e_hold_ended_by_release(&h);
+	e_hold_end(&h);
+}
+
+/* A drag let go on a cell the last motion had not reached: the caller gets
+ * a step on that cell before the hold ends by the release, whichever pace
+ * follows the pointer.  Return: 0 when it holds, 1 when it does not. */
+static int the_release_cell_is_stepped_on(void)
+{
+	static const EHoldPace paces[] = { E_HOLD_ON_EVENT, E_HOLD_EVENT_OR_TICK };
+	static const int masks[] = { 1, 1, 0 };
+	static const int cells[] = { 5, 6, 7 };
+	int rc = 0;
+	size_t i;
+
+	for (i = 0; i < sizeof paces / sizeof paces[0]; i++)
+	{
+		char steps[64];
+		int by_release;
+
+		script_set(masks, cells, 3);
+		script_run(paces[i], steps, sizeof steps, &by_release);
+		if (strcmp(steps, "5 6 7 ") != 0 || !by_release)
+		{
+			printf("FAIL: pace %d stepped on \"%s\" (by release %d), not 5 6 7 by release\n",
+			       (int)paces[i], steps, by_release);
+			rc = 1;
+		}
+	}
+	return rc;
+}
+
+/* A repeating hold counts time, not place: letting go on another cell gives
+ * no step of its own. */
+static int a_repeat_gets_no_step_at_release(void)
+{
+	static const int masks[] = { 1, 1, 0 };
+	static const int cells[] = { 5, 6, 7 };
+	char steps[64];
+	int by_release;
+
+	script_set(masks, cells, 3);
+	script_run(E_HOLD_REPEAT, steps, sizeof steps, &by_release);
+	if (strcmp(steps, "5 ") != 0 || !by_release)
+	{
+		printf("FAIL: a repeat stepped on \"%s\" (by release %d), not 5 by release\n", steps, by_release);
+		return 1;
+	}
+	return 0;
+}
+
+/* One case of a press whose release was already read when the hold began:
+ * the pace, the cell the release is on, and the cells the caller must step
+ * on before the hold ends by the release. */
+struct first_read_case
+{
+	EHoldPace pace;
+	int release_x;
+	const char *want;
+};
+
+/* A press, its motion and its release read together: the hold's first level
+ * read already finds the button up.  A hold that follows the pointer steps on
+ * the press's cell and then on the release's, once each; a release on the
+ * press's cell and a repeating hold step on nothing more.
+ * Return: 0 when it holds, 1 when it does not. */
+static int a_release_in_the_first_read_steps_on_press_then_release(void)
+{
+	static const struct first_read_case cases[] = {
+		{ E_HOLD_ON_EVENT, 7, "5 7 " },
+		{ E_HOLD_EVENT_OR_TICK, 7, "5 7 " },
+		{ E_HOLD_ON_EVENT, 5, "" },
+		{ E_HOLD_REPEAT, 7, "" },
+	};
+	static const int masks[] = { 0 };
+	int rc = 0;
+	size_t i;
+
+	for (i = 0; i < sizeof cases / sizeof cases[0]; i++)
+	{
+		char steps[64];
+		int by_release;
+
+		e_mouse.x = 5;
+		e_mouse.y = 0;
+		e_mouse.k = 1;
+		script_set(masks, &cases[i].release_x, 1);
+		script_run(cases[i].pace, steps, sizeof steps, &by_release);
+		if (strcmp(steps, cases[i].want) != 0 || !by_release)
+		{
+			printf("FAIL: pace %d, release on %d: stepped on \"%s\" (by release %d), not \"%s\" by release\n",
+			       (int)cases[i].pace, cases[i].release_x, steps, by_release, cases[i].want);
+			rc = 1;
+		}
+	}
+	return rc;
+}
+
 int main(void)
 {
 	EHold h;
@@ -149,6 +296,11 @@ int main(void)
 		rc = 1;
 	}
 	rc |= check_laid_out_ends_a_repeating_hold();
+	fk_mouse = scripted_mouse;
+	fk_u_hold_wait = scripted_wait;
+	rc |= the_release_cell_is_stepped_on();
+	rc |= a_repeat_gets_no_step_at_release();
+	rc |= a_release_in_the_first_read_steps_on_press_then_release();
 	if (rc == 0)
 		printf("test_hold: OK\n");
 	return rc;

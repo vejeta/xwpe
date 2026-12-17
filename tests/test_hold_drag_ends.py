@@ -15,6 +15,8 @@ tests/x11/.
 import os
 import signal
 
+import pytest
+
 from hold_rows import CPU_BOUND, cpu_fraction as _cpu_fraction
 from wpe_driver import WpeSession
 
@@ -261,3 +263,93 @@ def test_a_resize_drag_cut_short_by_a_new_size_leaves_the_window_unmaximized(tmp
         w.key(_sgr(0, *WIN_CORNER_TO, press=False), delay=SETTLE_S)
         assert _title_row_with(w, BOX_PLAIN) and not _title_row_with(w, BOX_ZOOMED), \
             "the window is still marked maximized after it was moved:\n" + _screen(w)
+
+
+# A drag that ends on the cell of its release.  Each kind is the reports of a
+# press, one motion a cell short of the end and the release on the end; the
+# reference is the same drag whose last motion is already on the end.
+SEL_PRESS, SEL_SHORT, SEL_END = (5, 10), (6, 10), (7, 10)
+WIN_SHORT = (20, 8)
+THUMB_SHORT_ROW = V_DRAG_ROW - 1
+DRAG_KINDS = ("selection", "window", "list thumb")
+DRAG_WRITES = ("one write", "three writes")
+MENU_FILE_TITLE, MENU_ALONG, MENU_EDIT_TITLE = (8, 1), (10, 1), (14, 1)
+EDIT_DROPDOWN_ROW = "Show Buffer"
+
+
+def _drag_reports(kind, short):
+    """The reports of the drag of @kind: press, motion, release; the motion
+    is a cell short of the release when @short, else on it."""
+    if kind == "selection":
+        end, before = SEL_END, SEL_SHORT
+    elif kind == "window":
+        end, before = WIN_CORNER_TO, WIN_SHORT
+    else:
+        end, before = (V_BAR_COL, V_DRAG_ROW), (V_BAR_COL, THUMB_SHORT_ROW)
+    start = {"selection": SEL_PRESS, "window": WIN_CORNER,
+             "list thumb": (V_BAR_COL, V_THUMB_ROW)}[kind]
+    motion = before if short else end
+    return [_sgr(0, *start), _sgr(32, *motion), _sgr(0, *end, press=False)]
+
+
+def _drag_screen(workdir, kind, short, one_write):
+    """The screen after the drag of @kind, as the user sees it."""
+    seed = "int x;\n" if kind == "list thumb" else TEXT
+    with WpeSession(workdir, seed) as w:
+        if kind == "list thumb":
+            _open_files_panel(w)
+        reports = _drag_reports(kind, short)
+        if one_write:
+            w.key("".join(reports), delay=SETTLE_S)
+        else:
+            for report in reports:
+                w.key(report, delay=SETTLE_S)
+        return _screen(w)
+
+
+# @scenario SC-hold-ends-12
+@pytest.mark.parametrize("writes", DRAG_WRITES)
+@pytest.mark.parametrize("kind", DRAG_KINDS)
+def test_a_drag_ends_on_the_cell_of_the_release(tmp_path, kind, writes):
+    """A text selection, a window corner and a list's thumb dragged and let
+    go one cell past the last motion report end on the cell of the release,
+    the screen the same as when the last motion was already there."""
+    _make_files(str(tmp_path))
+    one_write = writes == "one write"
+    got = _drag_screen(str(tmp_path), kind, short=True, one_write=one_write)
+    want = _drag_screen(str(tmp_path), kind, short=False, one_write=False)
+    assert got == want, "the %s drag, %s, ended a cell short of the release:\n%s\n--- wanted:\n%s" \
+        % (kind, writes, got, want)
+
+
+# @scenario SC-hold-ends-13
+def test_a_menu_drag_released_on_another_title_opens_it(tmp_path):
+    """File pressed, the pointer moved along the menu bar and let go on Edit,
+    all reported at once: Edit's dropdown is open and File's is not, and
+    nothing was chosen."""
+    with WpeSession(str(tmp_path), "hello\n") as w:
+        w.key(_sgr(0, *MENU_FILE_TITLE) + _sgr(32, *MENU_ALONG)
+              + _sgr(0, *MENU_EDIT_TITLE, press=False), delay=SETTLE_S)
+        shown = _screen(w)
+        assert EDIT_DROPDOWN_ROW in shown, "Edit's dropdown is not open:\n" + shown
+        assert "File-Manager" not in shown, "File's dropdown stayed open:\n" + shown
+
+
+# File's dropdown, 1-based: a cell on its frame under the title, and a cell
+# on its File-Manager row.
+MENU_FILE_FRAME, MENU_FILE_MANAGER_ROW = (9, 2), (10, 3)
+FILE_DROPDOWN_ROW = "Quick Open"
+FILE_MANAGER_PANEL = "DirTree:"
+
+
+# @scenario SC-hold-ends-14
+def test_a_menu_drag_released_on_a_row_runs_it(tmp_path):
+    """File pressed, the pointer moved down and let go on the File-Manager
+    row, all reported at once: the row runs (the File-Manager opens) and the
+    dropdown is gone, as when the drag is reported move by move."""
+    with WpeSession(str(tmp_path), "hello\n") as w:
+        w.key(_sgr(0, *MENU_FILE_TITLE) + _sgr(32, *MENU_FILE_FRAME)
+              + _sgr(0, *MENU_FILE_MANAGER_ROW, press=False), delay=SETTLE_S)
+        shown = _screen(w)
+        assert FILE_DROPDOWN_ROW not in shown, "File's dropdown stayed open:\n" + shown
+        assert FILE_MANAGER_PANEL in shown, "the File-Manager did not open:\n" + shown
