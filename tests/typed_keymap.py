@@ -46,14 +46,14 @@ SYMBOLS_LIST = "pc+us+inet(evdev)+" + SYMBOLS
 # U+1D11E, the one above the Basic Multilingual Plane, and four letters
 # whose numbers were once the numbers of the editor's keys) and the
 # letters a test of text handling most likely types next: the Turkish
-# letters, the Latin-1 letters of the western languages, the pound sign,
+# letters, the Latin-1 letters of the western languages,
 # a few Greek and Cyrillic letters and Japanese characters.  A row that
 # needs another character adds it here, in this one place.
 TYPED_CHARACTERS = (
     "ğĞşŞıİ"
     "éÉèêàâçÇñÑ"
     "öÖüÜäÄßåø"
-    "€£āĀ"
+    "€āĀ"
     "αβγλ"
     "дДжЖ"
     "日本語"
@@ -66,9 +66,11 @@ TYPED_CHARACTERS = (
 
 # The dead keys of the layout, by their key symbol names: a key that makes
 # no character of its own and combines with the next one (the input method
-# decides the accent).  They take the spare keys after the characters.  A row
-# presses one by name (xwpe.key("dead_acute")).
-DEAD_KEYS = ("dead_acute", "dead_grave")
+# decides the accent), and the Compose key that starts a sequence.  They take
+# the spare keys after the characters.  A row presses one by name
+# (xwpe.key("dead_acute")).  All 48 spare keys were in use: the
+# pound sign, the one character no row types, gave its key to the Compose key.
+DEAD_KEYS = ("dead_acute", "dead_grave", "Multi_key")
 
 # The first spare key (an evdev name, <I208>) and the last one an X server
 # can address.

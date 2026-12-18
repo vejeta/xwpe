@@ -2518,6 +2518,7 @@ EXTRA_DIST = \
   tests/check-x11-input-method.sh \
   tests/x11-queue-readers.txt \
   tests/x11/test_input_method.py \
+  tests/x11/test_dead_keys.py \
   tests/x11/test_alt_side.py \
   tests/test_xcells.c \
   tests/test_hold.c \
@@ -3354,6 +3355,8 @@ EXTRA_DIST = \
   tests/wayland/test_hold_menu_row.py \
   tests/wayland/test_hold_repeat.py \
   tests/wayland/test_key_repeat.py \
+  tests/wayland/test_dead_keys.py \
+  tests/wayland/test_input_method.py \
   tests/wayland/test_line_commands.py \
   tests/wayland/test_line_endings.py \
   tests/wayland/test_list_entry.py \

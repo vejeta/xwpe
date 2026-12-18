@@ -50,6 +50,7 @@
 #include "we_paint.h"       /* wpe_ui_trace */
 #include "we_keymap.h"      /* the key table: keysyms to editor keys */
 #include "we_wlkeys.h"      /* the one owner of the keys the compositor delivered */
+#include "we_wlim.h"        /* the one owner of dead keys and Compose sequences */
 #include "we_wlaxis.h"      /* the one owner of scroll events becoming wheel steps */
 #include "we_fmt.h"         /* the owner of a sentence written into storage */
 
@@ -237,6 +238,10 @@ static void wl_selftest_fill_grid(void);
 static void wl_pump_once(int block);
 static void wl_repeat_disarm(void);
 static void wl_repeat_give_due(void);
+static int wl_key_press(xkb_keycode_t code);
+
+/** An xkb keycode is the evdev key plus this. */
+#define WL_EVDEV_KEYCODE_OFFSET 8
 
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - *\
   The compositor connection: the only code that does libwayland I/O
@@ -267,6 +272,7 @@ static int g_wl_conn_armed = 0;
 static void wl_drop_unapplied_input(void)
 {
  wl_ptr_fifo_clear();
+ wpe_wl_im_reset("display lost");
  e_display_lost_unapplied(wpe_wlkeys_drop_all());
 }
 
@@ -809,6 +815,26 @@ static int wl_chord_codepoint(xkb_keycode_t code)
  return wpe_keysym_chord_codepoint((unsigned long)first);
 }
 
+/**
+ * wl_chord_key - The key code of a Ctrl or Alt chord, from the physical key.
+ * @chord_cp: the Latin letter of the physical key (wl_chord_codepoint), 0 for
+ * none; @ctrl, @shift, @alt: the modifiers held.
+ *
+ * What the user gets: Ctrl-Shift-P and Alt-Shift-S are the same codes here as
+ * on the terminal and on X11, whatever character the layout types, and Ctrl-S
+ * is Save on a Cyrillic layout too.  The chord key owner decides the code.
+ * Return: the chord's code, 0 when no Ctrl or Alt is held, the key has no
+ * Latin letter, or the chord has no code.
+ */
+static int wl_chord_key(int chord_cp, int ctrl, int shift, int alt)
+{
+ if (!ctrl && !alt)
+  return 0;
+ if (chord_cp == 0)
+  return 0;
+ return wpe_key_code_char(chord_cp, wl_mods(ctrl, shift, alt));
+}
+
 /* keysym_to_xwpe - map an xkbcommon keysym (plus the UTF-8 text it produced and
    the active modifiers) to an internal xwpe key code.  This mirrors the X11
    translation in e_x_getch: both hand the keysym to the one key table
@@ -823,16 +849,10 @@ int keysym_to_xwpe(xkb_keysym_t sym, const char *utf8, int u8len,
  unsigned mods = wl_mods(ctrl, shift, alt);
  int c;
 
- /* A chord with Ctrl or Alt is decided by the key's place on the keyboard
-    (chord_cp: the physical key's Latin letter, from wl_chord_codepoint), by
-    the chord key owner, so Ctrl-Shift-P and Alt-Shift-S are the same codes
-    here as on the terminal and on X11. */
- if ((ctrl || alt) && chord_cp != 0)
- {
-  c = wpe_key_code_char(chord_cp, mods);
-  if (c != 0)
-   return c;
- }
+ /* A chord with Ctrl or Alt is decided by the key's place on the keyboard. */
+ c = wl_chord_key(chord_cp, ctrl, shift, alt);
+ if (c != 0)
+  return c;
 
  /* The keys the table binds (function keys, the cursor block, Shift+Tab,
     Break, the Sun keys) are decoded by the table every display shares. */
@@ -882,8 +902,7 @@ static void wl_active_mods(int *ctrl, int *shift, int *alt)
    timer (delay, then 1000/rate interval); each expiry re-injects the key; the
    key's own release (or another key pressed, or losing focus) disarms it. */
 static int g_repeat_fd    = -1;
-static int g_repeat_code  = 0;      /* xwpe key code currently repeating         */
-static uint32_t g_repeat_key = 0;   /* its evdev key, whose release ends it      */
+static uint32_t g_repeat_key = 0;   /* the evdev key repeating, whose release ends it */
 static int g_repeat_rate  = 25;     /* keys/second (0 = repeat disabled)         */
 static int g_repeat_delay = 600;    /* ms before the first repeat                */
 static int g_repeat_due   = 0;      /* the timer expired since the last read     */
@@ -891,8 +910,7 @@ static int g_repeat_due   = 0;      /* the timer expired since the last read    
 static void wl_repeat_disarm(void)
 {
  struct itimerspec its;
- g_repeat_code = 0;                 /* no key is held: nothing to give */
- g_repeat_key = 0;
+ g_repeat_key = 0;                  /* no key is held: nothing to give */
  g_repeat_due = 0;
  if (g_repeat_fd < 0)
   return;
@@ -902,15 +920,18 @@ static void wl_repeat_disarm(void)
 
 /**
  * wl_repeat_arm - A repeatable key was pressed: it repeats while it is held.
- * @xwc: the key's xwpe code, given at each repeat; @key: its evdev key, whose
- * release (and no other key's) ends the repeat.
+ * @key: its evdev key, whose release (and no other key's) ends the repeat.
+ *
+ * What the user gets: the held key is pressed again at each repeat, through
+ * the same decoder as the first press, so a held letter after an accent is
+ * the plain letter and a held dead key makes a spacing accent every second
+ * press, as the X server's repeated presses do.
  */
-static void wl_repeat_arm(int xwc, uint32_t key)
+static void wl_repeat_arm(uint32_t key)
 {
  struct itimerspec its;
  if (g_repeat_fd < 0 || g_repeat_rate <= 0)
   return;
- g_repeat_code = xwc;
  g_repeat_key = key;
  g_repeat_due = 0;
  its.it_value.tv_sec     = g_repeat_delay / 1000;
@@ -963,15 +984,18 @@ static void wl_repeat_fire(int fd, void *data)
  * its last delivery: a release that was in the socket has disarmed the
  * repeat by then, so a key let go never repeats once more.  One key per
  * read, whatever the expiry count says: after a stall the timer's backlog
- * given all at once would run the cursor on.
+ * given all at once would run the cursor on.  The repeat is a press of the
+ * held key, decoded as any press is (wl_key_press).
  */
 static void wl_repeat_give_due(void)
 {
- if (!g_repeat_due || g_repeat_code == 0)
+ int given;
+
+ if (!g_repeat_due || g_repeat_key == 0)
   return;
  g_repeat_due = 0;
- wpe_ui_trace("wl key repeat give code=%d", g_repeat_code);
- wpe_wlkeys_add(g_repeat_code);
+ given = wl_key_press(g_repeat_key + WL_EVDEV_KEYCODE_OFFSET);
+ wpe_ui_trace("wl key repeat give code=%d", given);
 }
 
 /* How many keymaps the compositor has sent this run, for the trace. */
@@ -1000,6 +1024,7 @@ static void kbd_keymap(void *data, struct wl_keyboard *kbd, uint32_t format,
  map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
  if (map == MAP_FAILED) { close(fd); return; }
 
+ wpe_wl_im_reset("keymap");      /* a new layout ends a half typed sequence */
  if (WpeWl.xkb_state)  { xkb_state_unref(WpeWl.xkb_state);   WpeWl.xkb_state = NULL; }
  if (WpeWl.xkb_keymap) { xkb_keymap_unref(WpeWl.xkb_keymap); WpeWl.xkb_keymap = NULL; }
  WpeWl.xkb_keymap = xkb_keymap_new_from_string(WpeWl.xkb_ctx, map,
@@ -1017,16 +1042,101 @@ static void kbd_enter(void *data, struct wl_keyboard *kbd, uint32_t serial,
 
 static void kbd_leave(void *data, struct wl_keyboard *kbd, uint32_t serial,
                       struct wl_surface *surface)
-{ (void)data; (void)kbd; (void)serial; (void)surface; WpeWl.kbd_focus = 0;
-  wl_repeat_disarm(); }   /* focus lost: no key is held here any more */
+{
+ (void)data; (void)kbd; (void)serial; (void)surface;
+ WpeWl.kbd_focus = 0;
+ wl_repeat_disarm();          /* focus lost: no key is held here any more */
+ wpe_wl_im_focus_out();       /* and no accent is half typed here any more */
+}
+
+/** The most bytes of text one key press gives, the input method owner's. */
+#define WL_KEY_TEXT_MAX WPE_WL_IM_TEXT_MAX
+
+/**
+ * wl_note_key - Remember the last key press for the key-codes view.
+ * @sym: its key symbol; @ctrl, @shift, @alt: the modifiers held.
+ */
+static void wl_note_key(xkb_keysym_t sym, int ctrl, int shift, int alt)
+{
+ g_wl_noted_keysym = sym;
+ g_wl_noted_ctrl = ctrl;
+ g_wl_noted_shift = shift;
+ g_wl_noted_alt = alt;
+}
+
+/**
+ * wl_text_is_several - Does the text hold more than one character?
+ * @text: UTF-8 bytes; @length: how many.
+ */
+static int wl_text_is_several(const char *text, int length)
+{
+ if (length < 2)
+  return 0;
+ return e_utf8_seq_len((const unsigned char *)text, length) < length;
+}
+
+/**
+ * wl_queue_text - Queue the characters of a text, one key each.
+ * @text: UTF-8 bytes; @length: how many.
+ *
+ * What the user gets: a Compose line that gives two characters types both,
+ * each as a key of its own, as the characters of a paste are.  The one place
+ * besides wl_key_press that queues a key.
+ */
+static void wl_queue_text(const char *text, int length)
+{
+ int at = 0;
+ int size;
+
+ while (at < length)
+ {
+  size = e_utf8_seq_len((const unsigned char *)text + at, length - at);
+  wpe_wlkeys_add(keysym_to_xwpe(WL_NO_KEYSYM, text + at, size, 0, 0, 0, 0));
+  at += size;
+ }
+}
+
+/**
+ * wl_key_press - Decode one key press and queue what it types.
+ * @code: the xkb keycode of the key.
+ *
+ * What the user gets: a dead key and a Compose sequence give their character
+ * (the input method owner decides), a Ctrl or Alt chord acts and ends a half
+ * typed sequence, and a key the sequence keeps or cancels types nothing.  The
+ * one decoder of a press: the compositor's key event calls it.
+ * Return: the code the key gave, 0 when it gave none or several characters.
+ */
+static int wl_key_press(xkb_keycode_t code)
+{
+ char text[WL_KEY_TEXT_MAX];
+ xkb_keysym_t sym;
+ int length, ctrl, shift, alt, xwc;
+
+ if (!WpeWl.xkb_state)
+  return 0;
+ length = wpe_wl_im_lookup(WpeWl.xkb_state, code, text, sizeof text, &sym);
+ wl_active_mods(&ctrl, &shift, &alt);
+ wl_note_key(sym, ctrl, shift, alt);
+ xwc = wl_chord_key(wl_chord_codepoint(code), ctrl, shift, alt);
+ if (xwc != 0)
+  wpe_wl_im_reset("chord");
+ else if (wl_text_is_several(text, length))
+ {
+  wl_queue_text(text, length);
+  return 0;
+ }
+ else
+  xwc = keysym_to_xwpe(sym, text, length, ctrl, shift, alt, 0);
+ WPE_TRACE("wayland", "kbd_key sym=0x%x u8len=%d ctrl=%d shift=%d alt=%d -> %d\n",
+           (unsigned)sym, length, ctrl, shift, alt, xwc);
+ wpe_wlkeys_add(xwc);
+ return xwc;
+}
 
 static void kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
                     uint32_t time, uint32_t key, uint32_t state)
 {
- xkb_keycode_t code = key + 8;   /* evdev -> xkb keycode offset */
- xkb_keysym_t sym;
- char u8[16];
- int u8len, ctrl, shift, alt;
+ xkb_keycode_t code = key + WL_EVDEV_KEYCODE_OFFSET;
 
  (void)data; (void)kbd; (void)time;
  WpeWl.last_serial = serial;     /* freshest serial for set_selection */
@@ -1037,26 +1147,14 @@ static void kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
  }
  if (!WpeWl.xkb_state)
   return;
- sym = xkb_state_key_get_one_sym(WpeWl.xkb_state, code);
- u8len = xkb_state_key_get_utf8(WpeWl.xkb_state, code, u8, sizeof u8);
- wl_active_mods(&ctrl, &shift, &alt);
- g_wl_noted_keysym = sym;
- g_wl_noted_ctrl = ctrl;
- g_wl_noted_shift = shift;
- g_wl_noted_alt = alt;
- {
-  int xwc = keysym_to_xwpe(sym, u8, u8len, ctrl, shift, alt,
-                           wl_chord_codepoint(code));
-  WPE_TRACE("wayland", "kbd_key sym=0x%x u8len=%d ctrl=%d shift=%d alt=%d -> %d\n",
-            (unsigned)sym, u8len, ctrl, shift, alt, xwc);
-  wpe_wlkeys_add(xwc);
-  /* Hold-to-repeat: arm for keys xkb marks repeatable (arrows, letters, ...),
-     never for modifiers/locks.  A new repeatable key replaces the previous. */
-  if (xwc && WpeWl.xkb_keymap && xkb_keymap_key_repeats(WpeWl.xkb_keymap, code))
-   wl_repeat_arm(xwc, key);
-  else
-   wl_repeat_disarm();
- }
+ wl_key_press(code);
+ /* Hold-to-repeat: arm for keys xkb marks repeatable (arrows, letters, dead
+    keys), whatever the press decoded to, never for modifiers/locks.  A new
+    repeatable key replaces the previous. */
+ if (WpeWl.xkb_keymap && xkb_keymap_key_repeats(WpeWl.xkb_keymap, code))
+  wl_repeat_arm(key);
+ else
+  wl_repeat_disarm();
 }
 
 static void kbd_modifiers(void *data, struct wl_keyboard *kbd, uint32_t serial,
@@ -1836,6 +1934,7 @@ static int wl_connect_and_bind(void)
     roundtrips let the seat report its capabilities (-> we grab the keyboard)
     and then deliver the keymap, so WpeWl.xkb_state is ready before first use. */
  WpeWl.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+ wpe_wl_im_open(WpeWl.xkb_ctx);   /* before the first key, never on a key */
  if (WpeWl.seat)
  {
   wl_seat_add_listener(WpeWl.seat, &seat_listener, NULL);
@@ -1894,6 +1993,7 @@ static void wl_teardown(void)
 {
  if (WpeWl.xkb_state)  xkb_state_unref(WpeWl.xkb_state);
  if (WpeWl.xkb_keymap) xkb_keymap_unref(WpeWl.xkb_keymap);
+ wpe_wl_im_close();            /* its Compose table holds the context */
  if (WpeWl.xkb_ctx)    xkb_context_unref(WpeWl.xkb_ctx);
  if (g_clip_offer)     { wl_data_offer_destroy(g_clip_offer); g_clip_offer = NULL; }
  if (g_clip_source)    { wl_data_source_destroy(g_clip_source); g_clip_source = NULL; }
@@ -2304,6 +2404,7 @@ static int e_w_type_ahead_drop(int *pasted)
  dropped += wl_ptr_fifo_presses();
  wl_ptr_fifo_clear();
  wl_repeat_disarm();
+ wpe_wl_im_reset("type-ahead dropped");
  return dropped;
 }
 

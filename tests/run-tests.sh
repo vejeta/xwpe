@@ -250,6 +250,16 @@ asan_units() {
   # the leak sanitizer sees a close callback that stops freeing them.
   asan_run_unit test_read_owner "" "" tests/test_read_owner.c we_testseam.c \
      we_read.c we_seen.c we_path.c we_fmt.c
+  # The owners of dead keys and Compose sequences hold libxkbcommon's Compose
+  # state and Xlib's input context; each runs where its display is built.
+  if grep -q '^#define HAVE_WAYLAND 1' config.h; then
+    asan_run_unit test_wlim "-D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600" \
+       "-lxkbcommon -lncursesw -ltinfo" tests/test_wlim.c we_wlim.c we_keymap.c
+  fi
+  if grep -q '^#define WPE_BUILT_X11 1' config.h; then
+    asan_run_unit test_xim "-D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600 $(pkg-config --cflags xft x11)" \
+       "-lncursesw -ltinfo" tests/test_xim.c we_xim.c we_keymap.c
+  fi
 }
 
 mode=functional

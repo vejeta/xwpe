@@ -643,6 +643,15 @@ def _skipping_a_refused_pipe_size(state_pipe_bytes):
         pytest.skip(str(error))
 
 
+def launch_client(owner, workdir, request, argv):
+    """Start a helper client (xlogo, a probe) on the X server behind this
+    run's compositor, so a row can move the keyboard to another window; the
+    row's end ends it, and anything it leaves is reported."""
+    return owner_api.Client.start(
+        owner, argv, _SERVED["display"], str(workdir), str(workdir),
+        label=request.node.nodeid, request=request, backend="wayland")
+
+
 def _dump_has_stopped(dump):
     """An event function: true once the frame dump is the same as it was at
     the previous poll.  It observes only the dump file: that the ended
