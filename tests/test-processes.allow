@@ -45,3 +45,9 @@ tests/harness/harness.py HC 1 a collection-only run started with cwd at the top 
 tests/x11/test_session_owner.py HC 1 a nested run started with cwd at the top of the repository (TOP), where tests/conftest.py loads without --rootdir
 tests/contain_floor_probe.py HD 1 a probe that runs inside the sandbox under test and sends SIGCONT to a pid the row names, to see that the sandbox refuses it; it never ends anything
 tests/contain_lock_probe.py HD 1 the same probe for the lock rows: SIGCONT to a pid outside the sandbox, which must be refused
+# Rule HS: a child made without a Popen, which the owner's registry cannot
+# see.  Counted with the reason the code forks; a count may only fall.
+tests/contain_floor_probe.py HS 1 runs inside the sandbox under test, not in pytest: forks the leftover process the probe then reports
+tests/inner_job_cut.py HS 1 runs as the command of the job-cut rows, not in pytest: forks one child of the burst into a session of its own
+tests/test_ai_contain_end_all.py HS 3 two forks make the middle process and the helper in a fresh namespace (the helper's parent must end first), and one makes the subreaper of that namespace; a Popen cannot give the helper that parent
+tests/test_gui_owner.py HS 16 twelve forks run in the stand-in programs the owner starts (not in pytest), and four in pytest on purpose: a running child in a session of its own, an ended own child, the ended child of the leak-note row and the children of the direct-children row, none with a Popen to owe it a wait

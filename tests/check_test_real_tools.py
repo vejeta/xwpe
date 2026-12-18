@@ -30,6 +30,28 @@ tests/build_config.py asks the editor's own `--version` line, and its
 requires() is the one way a row learns what was built in.  The allow file
 holds no T6 line, and a count of it may not rise.
 
+Rule T7: the user's git is started through tests/host_git.py only, which keeps
+git's own upkeep inside the call (a commit leaves no detached process behind).
+In every scanned file it is an offence to start the literal program git (bare
+or a path that ends in /git, also as the first word of one command string:
+os.system("git status"), subprocess.run("git log", shell=True)), to write a
+list or tuple whose first item gives git wherever it is used afterwards (the
+string "git", one item is enough for ["git"] + words; a call of
+host_git.real_path outside tests/test_host_git.py, whose premise row starts
+the machine's git without the owner on purpose; shutil.which("git"); or a
+name the file binds to one of these, GIT = "git"), to write one headed by a
+wrapper of check_ci_tools.WRAPPERS with git as a later item (env -C dir
+git), and to call shutil.which on "git".  Not an offence: an argument of
+parametrize, needs or unmet, a two-item tuple of the fact table (("git",
+Fact(...))), and a list assigned to a name the file uses only as an argument
+of parametrize; a parametrize whose parameter the file runs as a program
+([prog, "init"]) loses that.  Limits: a git inside a longer shell line, a
+command string split at run time (shlex.split("git log")) and a command
+line built from a parameter or another variable are not seen by T7; rule T1
+counts them when a start call runs them.  The sites that still start git
+their own way are counted in the allow file and fall as each file moves onto
+the owner.
+
 The sites that remain are counted per file and rule in
 tests/test-real-tools.allow (`file rule count reason`); a count may only
 fall, and a line above the measurement is stale and fails.  tests/eval/ is
@@ -55,6 +77,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import check_ci_tools  # noqa: E402
 import engine_guard  # noqa: E402
 
 RULE_PROGRAM = "T1"
@@ -63,8 +86,26 @@ RULE_OPT_OUT = "T3"
 RULE_ABSOLUTE = "T4"
 RULE_GATE = "T5"
 RULE_PROBE = "T6"
+RULE_GIT = "T7"
 RULES = (RULE_PROGRAM, RULE_EDITOR, RULE_OPT_OUT, RULE_ABSOLUTE, RULE_GATE,
-         RULE_PROBE)
+         RULE_PROBE, RULE_GIT)
+RULE_ADVICE = {
+    RULE_GIT: "run git through tests/host_git.py (run, argv, real_path), or "
+              "name the site, with its reason, in the allow file",
+}
+DEFAULT_ADVICE = ("start the program through tests/gui_owner.py (run_tool, "
+                  "Terminal.start) or name the site, with its reason, in the "
+                  "allow file")
+# The program the rule of the user's git is about, and the call that hands
+# the machine's git to a stand-in.
+GIT_PROGRAM = "git"
+REAL_PATH_CALL = "host_git.real_path"
+FACT_CALL = "Fact"
+# Calls whose arguments may name git without starting it.
+NAMING_CALLS = ("parametrize", "needs", "unmet")
+PARAMETRIZE_CALL = "parametrize"
+# The one file that may start the machine's git without the owner.
+HOST_GIT_TEST_FILE = os.path.join("tests", "test_host_git.py")
 # Programs that read a binary to learn what it holds.
 INSPECT_PROGRAMS = ("strings", "ldd", "otool", "nm", "objdump", "readelf")
 GATE_CALL = "require_live_gate"
@@ -79,8 +120,8 @@ SKIPPED_FOLDERS = ("eval", ".venv", "__pycache__")
 
 # Programs a row may run by name outside the owner: none of them runs a model
 # or acts on an account.  A row that needs another declares it here, with the
-# reason in the commit that adds it.
-ALLOWED_PROGRAMS = ("strings", "ldd", "git", "openssl", "gcc", "cc", "sleep",
+# reason in the commit that adds it.  git is not here: rule T7 owns it.
+ALLOWED_PROGRAMS = ("strings", "ldd", "openssl", "gcc", "cc", "sleep",
                     "true", "false", "xdotool", "python3", "gdb", "jdb",
                     "tput", "infocmp", "tic", "locale", "scalac", "ps", "stat")
 SUBPROCESS_CALLS = ("run", "Popen", "call", "check_call", "check_output",
@@ -142,6 +183,79 @@ CANARIES = {
     "which.py": ('import shutil\nshutil.which("claude")\n', RULE_ABSOLUTE),
     "path.py": ('CMD = "/home/x/.local/bin/claude -p"\n', RULE_ABSOLUTE),
     "host.py": ('TEXT = "AIHostCommand=/opt/x/engine"\n', RULE_ABSOLUTE),
+    "git_run.py": ('import subprocess\n'
+                   'subprocess.run(["git", "status"])\n', RULE_GIT),
+    "git_path.py": ('import subprocess\n'
+                    'subprocess.run(["/usr/bin/git", "status"])\n', RULE_GIT),
+    "git_list.py": ('CMD = ["git", "-c", "a=b"]\n', RULE_GIT),
+    "git_star.py": ('run_tool(["git", *words], 5)\n', RULE_GIT),
+    "git_which.py": ('import shutil\nshutil.which("git")\n', RULE_GIT),
+    "git_from_import.py": ('from subprocess import run\n'
+                           'run(["git", "log"])\n', RULE_GIT),
+    "git_string.py": ('import os\nos.system("git status")\n', RULE_GIT),
+    "git_shell_true.py": ('import subprocess\n'
+                          'subprocess.run("git log", shell=True)\n', RULE_GIT),
+    "git_tool_list.py": ('run_tool(["git", "init"], 5)\n', RULE_GIT),
+    "git_real_path_list.py": ('run_tool([host_git.real_path(), "log"], 5)\n',
+                              RULE_GIT),
+    "git_only_item.py": ('import subprocess\n'
+                         'subprocess.run(["git"])\n', RULE_GIT),
+    "git_multiline.py": ('import subprocess\n'
+                         'subprocess.run(\n'
+                         '    ["git",\n'
+                         '     "log"])\n', RULE_GIT),
+    "git_list_plus.py": ('run_tool(["git"] + words, 5)\n', RULE_GIT),
+    "git_tuple_plus.py": ('run_tool(("git",) + words, 5)\n', RULE_GIT),
+    "git_base_star.py": ('BASE = ["git"]\n'
+                         'run_tool([*BASE, "status"], 5)\n', RULE_GIT),
+    "git_env.py": ('run_tool(["env", "-C", folder, "git", "commit"], 5)\n',
+                   RULE_GIT),
+    "git_env_path.py": ('run_tool(("/usr/bin/env", "git", "log"), 5)\n',
+                        RULE_GIT),
+    "git_name.py": ('GIT = "git"\nrun_tool([GIT, "log"], 5)\n', RULE_GIT),
+    "git_name_start.py": ('import subprocess\nGIT = "/usr/bin/git"\n'
+                          'subprocess.run([GIT, "log"])\n', RULE_GIT),
+    "git_which_name.py": ('import shutil\nGIT = shutil.which("git")\n'
+                          'run_tool([GIT, "log"], 5)\n', RULE_GIT),
+    "git_real_path_name.py": ('import host_git\n'
+                              'REAL = host_git.real_path()\n'
+                              'run_tool([REAL, "log"], 5)\n', RULE_GIT),
+    "git_param_run.py": ('import pytest\n'
+                         '@pytest.mark.parametrize("prog", ["git", "hg"])\n'
+                         'def test_a(prog):\n'
+                         '    run_tool([prog, "init"], 5)\n', RULE_GIT),
+    "git_param_name_run.py": ('import pytest\n'
+                              'TOOLS = ["git", "hg"]\n'
+                              '@pytest.mark.parametrize("tool", TOOLS)\n'
+                              'def test_a(tool):\n'
+                              '    run_tool([tool, "init"], 5)\n', RULE_GIT),
+    # The owner is never scanned, and the premise row's file may start the
+    # machine's git without it.
+    "host_git.py": ('import shutil, subprocess\n'
+                    'subprocess.run(["git", "status"])\n'
+                    'shutil.which("git")\n', None),
+    "test_host_git.py": ('run_tool([host_git.real_path(), "log"], 5)\n', None),
+    "git_clean.py": ('"""git status and ["git", "log"] in a docstring."""\n'
+                     'import pytest\n'
+                     'needs("git")\n'
+                     'needs("git", "fact:namespaces")\n'
+                     '@pytest.mark.parametrize("mode", ["git", "snapshot"])\n'
+                     'def test_a(mode):\n'
+                     '    pass\n'
+                     'MODES = ["git", "snapshot"]\n'
+                     '@pytest.mark.parametrize("mode", MODES)\n'
+                     'def test_b(mode):\n'
+                     '    _workspace(mode)\n'
+                     'def _workspace(mode):\n'
+                     '    return mode == "git"\n'
+                     '@pytest.mark.parametrize("git", [True, False],\n'
+                     '                         ids=["git", "snapshot"])\n'
+                     'def test_c(git):\n'
+                     '    pass\n'
+                     'FACTS = [("git", Fact(f))]\n'
+                     'owner.unmet(("git", "fact:namespaces"))\n'
+                     'NAME = "git"\n'
+                     'print(NAME, ["status", "git"])\n', None),
     "test_a_live_b.py": ('"""doc"""\n'
                          'import os\n'
                          'from live_gate import require_live_gate\n'
@@ -256,8 +370,14 @@ def _is_sys_executable(node):
             and isinstance(node.value, ast.Name) and node.value.id == "sys")
 
 
-def _program_rule(call, aliases):
-    """T1 or T2 when the start call @call is an offence, else None."""
+def _is_git_word(text):
+    """True for the program git: the bare name or a path that ends in /git."""
+    return os.path.basename(text) == GIT_PROGRAM
+
+
+def _program_rule(call, aliases, git_names=frozenset()):
+    """T1, T2 or T7 when the start call @call is an offence, else None.  A
+    program held in one of @git_names (a name the file binds to git) is T7."""
     program = _program_node(call, aliases)
     if program is None:
         return RULE_PROGRAM
@@ -265,12 +385,188 @@ def _program_rule(call, aliases):
         return RULE_EDITOR
     if _is_sys_executable(program):
         return None
+    if isinstance(program, ast.Name) and program.id in git_names:
+        return RULE_GIT
     name = _literal_program(program)
     if name is None:
         return RULE_PROGRAM
     if name in ALLOWED_PROGRAMS:
         return None
+    if _is_git_word(name):
+        return RULE_GIT
     return RULE_PROGRAM
+
+
+def _is_call_of(node, aliases, suffix):
+    """True when @node is a call whose resolved dotted name ends in @suffix."""
+    if not isinstance(node, ast.Call):
+        return False
+    name = _call_name(node, aliases)
+    return name == suffix or name.endswith("." + suffix)
+
+
+def _last_name(node):
+    """The last name of a call's function (parametrize for
+    pytest.mark.parametrize), or ''."""
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return getattr(func, "id", "")
+
+
+def _call_arguments(call):
+    """Every argument expression of @call, positional and keyword."""
+    return list(call.args) + [k.value for k in call.keywords]
+
+
+def _parametrize_argnames(call):
+    """The parameter names a parametrize @call gives its rows ("a, b" or a
+    list of strings), as a set."""
+    first = call.args[0] if call.args else None
+    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+        return {n.strip() for n in first.value.split(",")}
+    if isinstance(first, (ast.List, ast.Tuple)):
+        return {e.value for e in first.elts
+                if isinstance(e, ast.Constant) and isinstance(e.value, str)}
+    return set()
+
+
+def _command_heads(tree, aliases):
+    """The names the file uses as the program of a command line: the first
+    item of a list or tuple, or the program of a start call."""
+    heads = set()
+    for node in ast.walk(tree):
+        head = None
+        if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
+            head = node.elts[0]
+        elif isinstance(node, ast.Call) \
+                and _is_start_call(_call_name(node, aliases)):
+            head = _program_node(node, aliases)
+        if isinstance(head, ast.Name):
+            heads.add(head.id)
+    return heads
+
+
+def _naming_calls(tree, aliases):
+    """The calls whose arguments only name git: needs, unmet, and a
+    parametrize whose parameters the file never runs as a program (a
+    parametrize that hands git to a command line names nothing)."""
+    heads = _command_heads(tree, aliases)
+    calls = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or _last_name(node) not in NAMING_CALLS:
+            continue
+        if _last_name(node) == PARAMETRIZE_CALL \
+                and _parametrize_argnames(node) & heads:
+            continue
+        calls.append(node)
+    return calls
+
+
+def _parametrize_only_names(tree, calls):
+    """The names the file assigns a list or tuple and then uses only as an
+    argument of a parametrize of @calls (MODES = ["git", "snapshot"])."""
+    in_parametrize = set()
+    for node in calls:
+        if _last_name(node) == PARAMETRIZE_CALL:
+            in_parametrize.update(id(a) for a in _call_arguments(node))
+    uses = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            uses.setdefault(node.id, []).append(id(node) in in_parametrize)
+    return {name for name, flags in uses.items() if all(flags)}
+
+
+def _naming_lists(tree, aliases):
+    """The ids of the lists and tuples that name git without starting it: an
+    argument of parametrize, needs or unmet, and the value of a name the file
+    uses only as an argument of parametrize; never when the parametrize's
+    parameter is run as a program."""
+    exempt = set()
+    calls = _naming_calls(tree, aliases)
+    for node in calls:
+        exempt.update(id(a) for a in _call_arguments(node))
+    names = _parametrize_only_names(tree, calls)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) \
+                and isinstance(node.value, (ast.List, ast.Tuple)) \
+                and any(isinstance(t, ast.Name) and t.id in names
+                        for t in node.targets):
+            exempt.add(id(node.value))
+    return exempt
+
+
+def _is_fact_row(node):
+    """True for a two-item tuple whose second item is a Fact(...) call."""
+    return (isinstance(node, ast.Tuple) and len(node.elts) == 2
+            and isinstance(node.elts[1], ast.Call)
+            and _last_name(node.elts[1]) == FACT_CALL)
+
+
+def _is_git_constant(node):
+    """True for the string git, bare or a path that ends in /git."""
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) \
+        and _is_git_word(node.value)
+
+
+def _is_git_value(node, aliases, name, git_names):
+    """True when @node gives the program git: the string, a name of
+    @git_names, shutil.which("git"), or a call of host_git.real_path outside
+    the premise row's file @name."""
+    if _is_git_constant(node):
+        return True
+    if isinstance(node, ast.Name):
+        return node.id in git_names
+    if _git_which_line(node, aliases) is not None:
+        return True
+    return name != HOST_GIT_TEST_FILE \
+        and _is_call_of(node, aliases, REAL_PATH_CALL)
+
+
+def _git_names(tree, aliases, name):
+    """The names the file binds to the program git (GIT = "git",
+    REAL = host_git.real_path(), GIT = shutil.which("git")), so a command
+    line headed by one of them is seen as git's."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) \
+                and _is_git_value(node.value, aliases, name, frozenset()):
+            names.update(t.id for t in node.targets
+                         if isinstance(t, ast.Name))
+    return frozenset(names)
+
+
+def _git_list_line(node, aliases, exempt, name, git_names=frozenset()):
+    """The line of a list or tuple that is a command line of the user's git,
+    else None: its first item gives git (_is_git_value), or its first item is
+    a wrapper that runs the command it is given (check_ci_tools.WRAPPERS:
+    env -C dir git, nice git) and a later item is git.  A one-item ["git"]
+    counts too, for ["git"] + words and [*BASE, ...]."""
+    if not isinstance(node, (ast.List, ast.Tuple)) or not node.elts:
+        return None
+    if id(node) in exempt or _is_fact_row(node):
+        return None
+    first = node.elts[0]
+    if _is_git_value(first, aliases, name, git_names):
+        return first.lineno
+    if not (isinstance(first, ast.Constant) and isinstance(first.value, str)
+            and os.path.basename(first.value) in check_ci_tools.WRAPPERS):
+        return None
+    for item in node.elts[1:]:
+        if _is_git_constant(item) \
+                or (isinstance(item, ast.Name) and item.id in git_names):
+            return item.lineno
+    return None
+
+
+def _git_which_line(node, aliases):
+    """The line of shutil.which("git"), else None."""
+    if not _is_call_of(node, aliases, "shutil.which") or not node.args:
+        return None
+    first = node.args[0]
+    if isinstance(first, ast.Constant) and first.value == GIT_PROGRAM:
+        return node.lineno
+    return None
 
 
 def _probe_hit(call, aliases):
@@ -358,15 +654,24 @@ def offences(source, name="<source>", live=False):
     docstrings = _docstring_nodes(tree)
     aliases = import_aliases(tree)
     found = {rule: [] for rule in RULES}
+    naming = _naming_lists(tree, aliases)
+    git_names = _git_names(tree, aliases, name)
     for node in ast.walk(tree):
         line = getattr(node, "lineno", None)
         if line is None:
             continue
         if isinstance(node, ast.Call) \
                 and _is_start_call(_call_name(node, aliases)):
-            rule = _program_rule(node, aliases)
-            if rule:
+            rule = _program_rule(node, aliases, git_names)
+            if rule == RULE_GIT:
+                found[rule].append(_program_node(node, aliases).lineno)
+            elif rule:
                 found[rule].append(line)
+        git_line = _git_list_line(node, aliases, naming, name, git_names)
+        if git_line is None and isinstance(node, ast.Call):
+            git_line = _git_which_line(node, aliases)
+        if git_line is not None:
+            found[RULE_GIT].append(git_line)
         if (isinstance(node, ast.Call) and _probe_hit(node, aliases)) \
                 or _probe_command(node):
             found[RULE_PROBE].append(line)
@@ -460,11 +765,10 @@ def judge(found, allowed):
         allowance = allowed.get((rel, rule), 0)
         if len(lines) > allowance:
             problems.append(
-                "%s: %s: %d offence(s) at line(s) %s, allowed %d; start the "
-                "program through tests/gui_owner.py (run_tool, Terminal.start) "
-                "or name the site, with its reason, in the allow file"
+                "%s: %s: %d offence(s) at line(s) %s, allowed %d; %s"
                 % (rel, rule, len(lines),
-                   ", ".join(str(n) for n in lines), allowance))
+                   ", ".join(str(n) for n in lines), allowance,
+                   RULE_ADVICE.get(rule, DEFAULT_ADVICE)))
     for (rel, rule), count in sorted(allowed.items()):
         have = len(found.get((rel, rule), []))
         if rule in RULES and have < count:

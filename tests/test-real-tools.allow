@@ -1,5 +1,6 @@
 # file rule count reason
 # The test sites that start a program outside tests/gui_owner.py (rule T1) or
+# that start git without tests/host_git.py (rule T7), or
 # name an engine-like path (rule T4), exact counts; a count may only fall.
 # None of them can reach an AI engine: each runs a tool of the baseline, a
 # program the row itself built, or a stand-in of its own.
@@ -41,3 +42,41 @@ tests/harness/evidence_overlay_depth.py T1 1 bubblewrap started by a CI step out
 tests/x11/test_clipboard.py T1 4 xclip of the display under test
 tests/x11/test_pcmap.py T1 1 xwininfo of the display under test
 tests/x11/test_shim_hooks_inert.py T1 1 nm of the built editor
+# Rule T7: the sites that still start the user's git their own way, exact
+# counts (33 files, 55 sites).  Each file moves onto tests/host_git.py in the
+# pass named in its reason, and its line is removed then; a count may only
+# fall, a line the tree no longer needs fails, and a file that is not here
+# may not start git without the owner.
+tests/check_ci_tools.py T7 2 moves onto tests/host_git.py in the first migration pass (tracked_files)
+tests/git_standin.py T7 1 moves onto tests/host_git.py in the first migration pass (the stand-in finds the real git)
+tests/harness/skew.py T7 2 moves onto tests/host_git.py in the first migration pass (git_lines, side_text)
+tests/host_tools.py T7 4 moves onto tests/host_git.py in the first migration pass (the git facts)
+tests/test_ai_agent_dial_contracts.py T7 4 moves onto tests/host_git.py in the first migration pass
+tests/test_ai_capture_wait.py T7 1 moves onto tests/host_git.py in the first migration pass (the hold script)
+tests/test_ai_changeset.py T7 4 moves onto tests/host_git.py in the first migration pass
+tests/test_ai_changeset_door.py T7 1 moves onto tests/host_git.py in the first migration pass
+tests/test_ai_changeset_gitfacts.py T7 1 moves onto tests/host_git.py in the first migration pass
+tests/test_ai_changeset_hosted.py T7 1 moves onto tests/host_git.py in the first migration pass
+tests/test_ai_changeset_long_workspace.py T7 1 moves onto tests/host_git.py in the first migration pass
+tests/test_ai_changeset_own_places.py T7 1 moves onto tests/host_git.py in the first migration pass
+tests/test_ai_changeset_record.py T7 1 moves onto tests/host_git.py in the first migration pass (the counting script)
+tests/test_ai_changeset_scope.py T7 1 moves onto tests/host_git.py in the first migration pass
+tests/test_ai_ckrec_restore_text.py T7 1 moves onto tests/host_git.py in the first migration pass
+tests/test_ai_door_facts.py T7 1 moves onto tests/host_git.py in the first migration pass
+tests/test_question_typeahead.py T7 1 moves onto tests/host_git.py in the first migration pass
+tests/test_ai_contain_credentials.py T7 1 moves onto tests/host_git.py in the second migration pass
+tests/test_ai_contain_d185_commit_fixes.py T7 1 moves onto tests/host_git.py in the second migration pass
+tests/test_ai_contain_floor.py T7 1 moves onto tests/host_git.py in the second migration pass
+tests/test_ai_contain_floor_review.py T7 1 moves onto tests/host_git.py in the second migration pass
+tests/test_ai_contain_git.py T7 2 moves onto tests/host_git.py in the second migration pass
+tests/test_ai_contain_git_escapes.py T7 1 moves onto tests/host_git.py in the second migration pass
+tests/test_ai_contain_round5.py T7 1 moves onto tests/host_git.py in the second migration pass
+tests/test_ai_contain_watch.py T7 3 moves onto tests/host_git.py in the second migration pass
+tests/test_ai_contain_writes.py T7 1 moves onto tests/host_git.py in the second migration pass
+tests/test_ai_git_question.py T7 6 moves onto tests/host_git.py in the second migration pass (the failing git script and the plain repository)
+tests/test_ai_workspace_protected.py T7 4 moves onto tests/host_git.py in the second migration pass
+tests/x11/test_ai_capture_keys.py T7 1 moves onto tests/host_git.py in the second migration pass
+tests/x11/test_ai_capture_wait.py T7 1 moves onto tests/host_git.py in the second migration pass
+tests/x11/test_ai_contain_d185_commit_fixes.py T7 1 moves onto tests/host_git.py in the second migration pass
+tests/x11/test_ai_contain_d185_hooks.py T7 1 moves onto tests/host_git.py in the second migration pass
+tests/x11/test_ai_git_question.py T7 1 moves onto tests/host_git.py in the second migration pass

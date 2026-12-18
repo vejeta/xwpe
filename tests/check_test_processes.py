@@ -52,6 +52,17 @@ in another way (a tuple, a regexp group, a parameter, an attribute) or a kill
 built in a string for a shell; those need a reviewer, and the owner's
 refusal of 0, 1 and the caller's own group is the last line.
 
+Rule HS: no child made without a Popen.  Outside tests/gui_owner.py a call of
+os.fork, os.forkpty, pty.fork, os.posix_spawn, os.posix_spawnp or one of the
+os.spawn* family (also by an import alias) makes a child of pytest that the
+owner's registry of Popen objects cannot see: when it ends and leaves its
+session, nobody owes it a wait and the sweep cannot tell it from a stray.  A
+Popen start needs no count (the registry covers it, with start_new_session,
+process_group or preexec_fn, and os.popen and asyncio's subprocesses are
+Popen starts).  multiprocessing and ProcessPoolExecutor are refused in every
+test file by rule TA of tests/check_test_threads.py.  A count in the allow
+file says why the row forks, and may only fall.
+
 The sites that remain are counted per file and rule in
 tests/test-processes.allow (`file rule count pass`); a count may only fall,
 and a line above the measurement is stale and fails.  The files of
@@ -74,14 +85,33 @@ import re
 import sys
 import tempfile
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import check_test_real_tools  # noqa: E402
+
 RULE_PS_ARGV = "HA"
 RULE_NAME_RULE = "HB"
 RULE_NESTED_ROOT = "HC"
 RULE_SIGNAL = "HD"
 RULE_PROC_PATH = "HP"
+RULE_FORK = "HS"
 RULES = (RULE_PS_ARGV, RULE_NAME_RULE, RULE_NESTED_ROOT, RULE_SIGNAL,
-         RULE_PROC_PATH)
+         RULE_PROC_PATH, RULE_FORK)
+# Calls that make a child of this process without a Popen.  The os.spawn*
+# family forks in Python (os._spawnvef) and leaves a P_NOWAIT child to the
+# caller.  multiprocessing and ProcessPoolExecutor are refused by rule TA of
+# tests/check_test_threads.py in every test file.
+FORK_CALLS = ("os.fork", "os.forkpty", "pty.fork", "os.posix_spawn",
+              "os.posix_spawnp", "os.spawnv", "os.spawnve", "os.spawnvp",
+              "os.spawnvpe", "os.spawnl", "os.spawnle", "os.spawnlp",
+              "os.spawnlpe")
+# The one file whose registry covers every other start.
+FORK_OWNER_FILE = os.path.join("tests", "gui_owner.py")
 RULE_ADVICE = {
+    RULE_FORK: "start the child with subprocess.Popen so the owner's registry "
+               "sees it, or count the site, with its reason, in the allow file",
     RULE_SIGNAL: "end it through procinfo.end_group or procinfo.end_pid, "
                  "which refuse pid 1, the caller's own group and a process "
                  "this run did not start",
@@ -212,6 +242,28 @@ CANARIES = {
                      RULE_PROC_PATH),
     "proc_fstring.py": ('def fds(pid):\n'
                         '    return f"/proc/{pid}/fd"\n', RULE_PROC_PATH),
+    "fork_call.py": ('import os\npid = os.fork()\n', RULE_FORK),
+    "pty_fork.py": ('import pty\npid, fd = pty.fork()\n', RULE_FORK),
+    "forkpty.py": ('import os\npid, fd = os.forkpty()\n', RULE_FORK),
+    "fork_from_import.py": ('from os import fork as f\npid = f()\n', RULE_FORK),
+    "fork_spawn.py": ('import os\n'
+                      'os.posix_spawn("/bin/true", ["true"], {})\n', RULE_FORK),
+    "fork_spawnp.py": ('import os\n'
+                       'os.posix_spawnp("true", ["true"], {})\n', RULE_FORK),
+    "fork_spawnv.py": ('import os\n'
+                       'os.spawnv(os.P_NOWAIT, "/bin/sleep", ["sleep", "9"])\n',
+                       RULE_FORK),
+    "fork_spawnlp.py": ('from os import spawnlp\n'
+                        'spawnlp(os.P_NOWAIT, "sleep", "sleep", "9")\n',
+                        RULE_FORK),
+    "gui_owner.py": ('import os\npid = os.fork()\n', None),
+    "fork_clean.py": ('"""os.fork() in a docstring."""\n'
+                      'import os, subprocess\n'
+                      '# os.fork() in a comment\n'
+                      'subprocess.Popen(["sleep", "1"], start_new_session=True)\n'
+                      'subprocess.Popen(["sleep", "1"], process_group=0)\n'
+                      'subprocess.Popen(["sleep", "1"], preexec_fn=os.setsid)\n'
+                      'NAME = "os.fork"\n', None),
     "proc_clean.py": ('"""Reads /proc on Linux."""\n'
                       '# the /proc folder of the process\n'
                       'x = 1\n', None),
@@ -417,15 +469,26 @@ def _name_rule_hit(node, docstrings):
     return _is_executable_basename(node)
 
 
+def _fork_hit(node, aliases):
+    """True for a call that makes a child of this process without a Popen
+    (os.fork, os.forkpty, pty.fork, os.posix_spawn, os.posix_spawnp), by any
+    import spelling."""
+    return (isinstance(node, ast.Call)
+            and check_test_real_tools._call_name(node, aliases) in FORK_CALLS)
+
+
 def offences(source, name="<source>"):
     """{rule: [line, ...]} for the Python @source."""
     tree = ast.parse(source, filename=name)
     docstrings = _docstring_nodes(tree)
+    aliases = check_test_real_tools.import_aliases(tree)
     found = {rule: [] for rule in RULES}
     for node in ast.walk(tree):
         line = getattr(node, "lineno", None)
         if line is None:
             continue
+        if name != FORK_OWNER_FILE and _fork_hit(node, aliases):
+            found[RULE_FORK].append(line)
         if _is_ps_argv(node):
             found[RULE_PS_ARGV].append(line)
         if _name_rule_hit(node, docstrings):
