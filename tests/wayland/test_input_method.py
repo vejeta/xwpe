@@ -18,9 +18,20 @@ test_a_held_dead_key_repeats_through_the_compose_state
     two dead acutes), and the e typed after it is accented when the number of
     presses was odd and plain when it was even.
 
+test_the_owner_is_open_before_the_first_key
+    The owner says it is open, with the Compose table of the locale, before
+    any key was typed: the first key of a session is already decoded.
+
+test_a_locale_with_no_compose_file_still_types_accents
+    No Compose file for the locale and none of the user's own: the owner says
+    so in its trace and the editor's own dead key table still gives the
+    accented letter.
+
 The rows that hold no key are tests/x11/test_dead_keys.py (and its Wayland
 twin).
 """
+import os
+
 import pytest
 
 import gui_owner as owner_api
@@ -79,3 +90,51 @@ def test_a_held_dead_key_repeats_through_the_compose_state(xwpe):
     want = SPACING_ACUTE * (n // 2) + last
     assert text.startswith(want + "int main"), \
         "n=%d: wanted %r before the text, got %r" % (n, want, text[:n + 12])
+
+
+OPEN_WITH_TABLE = "wl im open compose=1"
+OPEN_WITHOUT_TABLE = "wl im open compose=0"
+EMPTY_LOCALE_FOLDER = "no-locale-data"
+OPEN_WAIT_S = 10.0
+
+
+def _no_locale_data(folder):
+    """The editor's environment for a user whose system has no Compose file:
+    XLOCALEDIR names an empty folder of the row, and neither XCOMPOSEFILE nor
+    a ~/.XCompose exists (the row's HOME is its own empty folder)."""
+    empty = os.path.join(str(folder), EMPTY_LOCALE_FOLDER)
+    os.mkdir(empty)
+    return {"XLOCALEDIR": empty}
+
+
+NO_COMPOSE_FILE = {"XWPE_TEST_UI_TRACE": True,
+                   "XWPE_TEST_ENV_FOR": _no_locale_data}
+
+
+# @scenario SC-input-method-16
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
+def test_the_owner_is_open_before_the_first_key(xwpe):
+    """No key was typed yet and the trace already says the owner is open with
+    the locale's Compose table."""
+    owner_api.wait_for(lambda: OPEN_WITH_TABLE in _trace_text(xwpe),
+                       "the input method to open before any key",
+                       OPEN_WAIT_S,
+                       state_fn=lambda: _trace_text(xwpe)[-SHOWN_TRACE:])
+
+
+# @scenario SC-input-method-17
+@pytest.mark.parametrize("xwpe", [NO_COMPOSE_FILE], indirect=True)
+def test_a_locale_with_no_compose_file_still_types_accents(xwpe):
+    """With no Compose file the owner traces compose=0 and a dead acute then
+    e still gives the accented letter, from the editor's own table."""
+    owner_api.wait_for(lambda: OPEN_WITHOUT_TABLE in _trace_text(xwpe),
+                       "the input method to open with no Compose table",
+                       OPEN_WAIT_S,
+                       state_fn=lambda: _trace_text(xwpe)[-SHOWN_TRACE:])
+    xwpe.key(DEAD_ACUTE)
+    xwpe.key("e")
+    xwpe.save()
+    text = xwpe.saved_text()
+    assert text.startswith(ACCENTED + "int main"), \
+        "dead acute e with no Compose table should type %r: %r" % (
+            ACCENTED, text[:30])

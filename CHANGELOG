@@ -425,6 +425,24 @@ Bugs fixed in 1.6.x:
   window never lands in the editor.  A dead key still half typed when the
   window loses the keyboard is dropped, as in other Mac and GTK programs, so
   it is not glued onto the first letter typed when the window comes back.
+* Under native Wayland a dead key and the Compose key now type their
+  character: a dead acute then "e" gives e with an acute accent, Compose "o"
+  "c" gives the copyright sign, as under X11.  Before, the dead key was
+  thrown away and the next letter came out plain.  The sequences of your
+  locale are used, with your own in ~/.XCompose or in the file $XCOMPOSEFILE
+  names.  Where there is no Compose file the editor's own table gives the
+  acute, grave, diaeresis, tilde, circumflex and cedilla letters.  A sequence
+  that does not exist types nothing and the next key is plain; Esc or a
+  cursor key typed in the middle of one ends it and does nothing else; a
+  half typed accent is dropped when the keyboard leaves the window; holding
+  the letter after an accent gives the accented letter once and plain
+  letters after it.  An input method server (Chinese, Japanese or Korean
+  input) is not supported on native Wayland yet: start xwpe with
+  XWPE_BACKEND=x11 to use one.
+* A dead key followed by Shift and a letter, as in dead acute then Shift+e,
+  now gives the capital letter with its accent (E with an acute) on X11 as
+  well, where the editor's own accent table does the work.  Shift or another
+  modifier pressed between the two keys used to drop the accent.
 * On XQuartz, where the Option key is not Alt until XQuartz is told so, and
   the server binds no Alt key, the first press of Option says once on the
   status row how to turn it on: `defaults write org.xquartz.X11

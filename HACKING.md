@@ -601,12 +601,16 @@ consumed by `XFilterEvent` but `XmbLookupString` returns the base
 character uncomposed).  xterm, GTK, and Qt all implement their own
 compose fallback.
 
-`e_compose_dead` (we_xterm.c) is a static compose table covering
-acute, grave, diaeresis, tilde, circumflex, and cedilla for all
-Latin-1 accented characters.  `e_compose_pending` holds the dead
-key keysym between the dead key event and the base character event.
-Applied in `e_x_getch` (editor), `e_x_kbhit` (dialogs), and
-`e_debug_console_input` (debug console).
+`wpe_keysym_dead_compose` and `wpe_keysym_dead_step` (we_keymap.c) are
+the static compose table covering acute, grave, diaeresis, tilde,
+circumflex, and cedilla for all Latin-1 accented characters, and the
+step that holds the dead key between its event and the base character
+event; modifier keys do not drop it.  Both input method owners run the
+step inside their lookup when they have no Compose context:
+`e_x_im_lookup` (we_xim.c) on X11 and `wpe_wl_im_lookup` (we_wlim.c) on
+native Wayland, where libxkbcommon's Compose table of the locale is used
+first.  `tests/check-wayland-input-method.sh` keeps the Compose calls and
+the reading of a key's text in we_wlim.c.
 
 `e_codepoint_to_utf8` (we_edit.c) converts a Unicode codepoint to
 1-4 UTF-8 bytes.  Used by the editor (e_ins_nchar with multi-byte

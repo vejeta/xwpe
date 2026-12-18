@@ -2025,6 +2025,25 @@ server the keys that type them are AltGr, which never carries Alt, so the
 right Alt key stays Alt there.
 @end table
 
+@section Accents under native Wayland
+
+@table @asis
+@item A dead key or the Compose key on the native Wayland display
+@cindex dead keys, Wayland
+@cindex Compose key, Wayland
+@cindex accents, Wayland
+Kruse's 1.4.2 and Payne's 1.5.30a had no Wayland display, and the first
+native Wayland builds of this editor threw a dead key away: a Wayland
+compositor sends the raw keys and leaves the making of an accent to the
+program, so a dead acute and an @kbd{e} typed a plain @samp{e}.  Accents now
+work as under X11: a dead key then a letter gives the accented letter, and
+the Compose key then two or more keys gives the character of the sequence.
+There is no list of differences from X11 that a user meets; for where the
+sequences come from see @ref{Configuration}.  The reason: a keyboard layout
+with dead keys, such as the German, French or Spanish one, must type its
+letters on every display.
+@end table
+
 @section Clicks with several modifier keys
 
 @table @asis

@@ -957,6 +957,51 @@ the layer once, at start, which Option keys it wants as Alt, so the other
 side keeps composing.  A mouse click made with the right key held is not an
 Alt click.
 
+@section Dead keys and Compose sequences
+
+@cindex dead keys
+@cindex Compose key
+@cindex XCompose
+@vindex XCOMPOSEFILE
+@cindex accents, typing
+A dead key (a dead acute on a German, French or Spanish layout) or the
+Compose key, followed by a letter, types an accented letter or another
+character: dead acute then @kbd{e} gives @samp{@'e}, Compose then @kbd{o} and
+@kbd{c} gives the copyright sign.  This works in the graphical
+editor under X11 and under native Wayland.  In a terminal the terminal itself
+makes the accent and xwpe gets the finished letter.
+
+Where the sequences come from, on X11 without an input method server and on
+native Wayland, first found wins:
+
+@enumerate
+@item
+the file named by the environment variable @env{XCOMPOSEFILE};
+@item
+@file{$XDG_CONFIG_HOME/XCompose}, then @file{~/.XCompose};
+@item
+the Compose file of your locale, found from @env{LC_ALL}, @env{LC_CTYPE} or
+@env{LANG} (the system's @file{Compose} files of the X libraries).
+@end enumerate
+
+A line @code{include "%L"} in your own file keeps the locale's sequences and
+lets you add yours.  A sequence may give several characters.
+
+When there is no Compose file at all, for instance in a locale the system has
+none for, xwpe uses its own table, which gives the acute, grave, diaeresis,
+tilde, circumflex and cedilla letters of Latin-1.  The own table is used only
+when there is no Compose file; a Compose file that lacks a sequence is not
+supplemented from it.
+
+A sequence that does not exist types nothing, and the key after it is typed
+as usual.  A key with no text in the middle of a sequence (@key{Esc}, a
+function key, a cursor key) ends the sequence and does nothing else; the next
+key acts.  Shift, Ctrl and Alt pressed alone do not end it, so dead acute then
+@kbd{Shift-e} gives the capital letter with the accent.  The accent is
+dropped when the window loses the keyboard, and when a Ctrl or Alt chord, a
+box that throws away the keys typed ahead, or a new keyboard layout comes in
+between.  The half typed accent is not shown on the screen.
+
 @section Recovery mode
 
 @cindex recovery

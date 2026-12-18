@@ -1767,6 +1767,14 @@ test_wlim_CFLAGS = $(TEST_CFLAGS) $(WAYLAND_CFLAGS) $(NCURSESW_CFLAGS)
 test_wlim_LDADD = $(WAYLAND_LIBS) $(NCURSESW_LIBS)
 endif
 
+# One owner of the Wayland input method (we_wlim.c):
+# tests/check-wayland-input-method.sh fails when another file names a Compose
+# function or reads the text of a key, when the owner is called from anywhere
+# but the one decoder of a key press, when it is opened anywhere but the
+# connect, or when a place that throws keys away or loses the keyboard leaves
+# a half typed sequence behind.  It scans sources, so it runs on every build.
+TESTS += tests/check-wayland-input-method.sh
+
 # One owner of the keys the Wayland compositor delivered (we_wlkeys.c): a
 # queue that grows to a ceiling, so a key typed faster than the editor reads
 # it is not lost, and a key refused at the ceiling is counted.
@@ -2486,6 +2494,7 @@ EXTRA_DIST = \
   tests/check-wayland-frame.sh \
   tests/wayland-frame.allow \
   tests/check-wayland-keys.sh \
+  tests/check-wayland-input-method.sh \
   tests/test_wlkeys.c \
   tests/test_wlim.c \
   tests/test_wlaxis.c \

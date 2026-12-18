@@ -275,6 +275,16 @@ pylsp and gopls start without a question, though gopls may fetch the Go
 toolchain a @file{go.mod} names and pyright may use the interpreter a
 @file{pyrightconfig.json} names.  Programs and servers are found on your
 @env{PATH}, as your shell finds them.
+
+@item No input method server under native Wayland
+@cindex input method, Wayland
+@cindex Chinese, Japanese and Korean input
+Dead keys and Compose sequences work under native Wayland
+(@pxref{Configuration}), but an input method server, such
+as the ones that type Chinese, Japanese or Korean, is not used there yet: the
+compositor hands the keys to the server and xwpe does not ask for its
+text.  Start xwpe with @env{XWPE_BACKEND=x11} (it then runs under XWayland,
+where the server works as for any X program) to type with one.
 @end table
 
 @section What the assistant's containment does not hold
