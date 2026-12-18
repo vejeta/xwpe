@@ -13,6 +13,7 @@
 
 #include "../we_keydec.h"
 #include "../we_keycode.h"
+#include "../we_keymap.h"
 #include "../keys.h"
 
 #define EVENTS_MAX      8
@@ -177,6 +178,48 @@ static void eight_bit_bytes_are_text_at_once(void)
 	chk("empty codeset", wpe_keydec_codeset_is_8bit("", 1), 0);
 }
 
+/* KOI8-R: the byte D6 is the Cyrillic letter U+0436, not U+00D6. */
+#define KOI8_ZHE_BYTE 0xd6
+#define CYRILLIC_ZHE 0x0436
+/* A byte in the UTF-8 lead range, the only bytes that reach the Esc path. */
+#define ALT_TABLE_BYTE 0xe1
+
+/* In an 8-bit set with a table each byte is the table's letter, typed alone
+   or after Esc, and a reset forgets the table. */
+static void eight_bit_bytes_are_the_letters_of_their_set(void)
+{
+	static int letters[WPE_KEYDEC_HIGH_BYTES];
+	WpeKeyDec d;
+	Seen seen;
+	int i;
+
+	for (i = 0; i < WPE_KEYDEC_HIGH_BYTES; i++)
+		letters[i] = WPE_KEYDEC_HIGH_FIRST + i;
+	letters[KOI8_ZHE_BYTE - WPE_KEYDEC_HIGH_FIRST] = CYRILLIC_ZHE;
+	wpe_keydec_reset(&d, 0);
+	wpe_keydec_set_letters(&d, letters);
+	memset(&seen, 0, sizeof seen);
+	wpe_keydec_feed(&d, KOI8_ZHE_BYTE, 0);
+	wpe_keydec_feed(&d, 0xe9, 0);
+	drain(&d, &seen);
+	chk("8-bit table: two events", seen.n, 2);
+	chk("8-bit table: d6 is zhe", seen.key[0], CYRILLIC_ZHE);
+	chk("8-bit table: e9 from the table", seen.key[1], 0xe9);
+	/* After Esc the table is read too: a set whose byte E1 were the letter
+	   'a' gives Alt-A for it. */
+	letters[ALT_TABLE_BYTE - WPE_KEYDEC_HIGH_FIRST] = 'a';
+	memset(&seen, 0, sizeof seen);
+	wpe_keydec_feed_alt_lead(&d, ALT_TABLE_BYTE, 0);
+	drain(&d, &seen);
+	chk("8-bit table: Alt reads the table", seen.key[0],
+	    wpe_key_code_char('a', WPE_MOD_ALT));
+	wpe_keydec_reset(&d, 0);
+	memset(&seen, 0, sizeof seen);
+	wpe_keydec_feed(&d, KOI8_ZHE_BYTE, 0);
+	drain(&d, &seen);
+	chk("8-bit reset: d6 is its own number", seen.key[0], KOI8_ZHE_BYTE);
+}
+
 /* A half arrived character never gives up on its own, however late it is. */
 static void a_partial_character_waits_for_its_bytes(void)
 {
@@ -263,6 +306,7 @@ int main(void)
 {
 	utf8_every_split();
 	eight_bit_bytes_are_text_at_once();
+	eight_bit_bytes_are_the_letters_of_their_set();
 	a_partial_character_waits_for_its_bytes();
 	a_curses_code_leaves_the_letter_whole();
 	a_character_after_esc_is_a_chord_or_nothing();

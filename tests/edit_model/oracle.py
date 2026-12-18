@@ -29,7 +29,8 @@ import gui_owner  # noqa: E402
 import procinfo  # noqa: E402
 
 from test_utf8_border import SafeScreen  # noqa: E402
-from wpe_driver import WPE_BIN, XWPE_LIB_DIR, _RepStream  # noqa: E402
+from wpe_driver import (WPE_BIN, XWPE_LIB_DIR, _RepStream, typed_bytes,  # noqa: E402
+                        typing_codec)
 
 # ---- keys, as an xterm sends them -----------------------------------------
 
@@ -344,6 +345,9 @@ class EditSession:
         os.close(slave_fd)
         os.close(dump_w)
         try:
+            # Typed text goes in the codeset of the environment the editor
+            # was really given.
+            self.typing_codec = typing_codec(self.owned.env)
             self.last = self._wait_for(0, START_TIMEOUT_S)
         except BaseException:
             self.close()          # an editor that never answered is not left running
@@ -457,7 +461,7 @@ class EditSession:
             keys = [keys]
         start = time.monotonic()
         for seg in segments(keys):
-            os.write(self.master_fd, "".join(seg).encode("utf-8"))
+            os.write(self.master_fd, typed_bytes("".join(seg), self.typing_codec))
             self.keys_sent += len(seg)
             self.last = self._wait_for(self.keys_sent, timeout)
         self.answers_ms.append((time.monotonic() - start) * 1000.0)

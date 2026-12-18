@@ -26,6 +26,9 @@
 
 /** The most events the machine holds: two for one feed plus a put-back. */
 #define WPE_KEYDEC_RING 4
+/** The first byte above ASCII, and how many bytes an 8-bit set has there. */
+#define WPE_KEYDEC_HIGH_FIRST 0x80
+#define WPE_KEYDEC_HIGH_BYTES 128
 
 /** What an event is. */
 typedef enum {
@@ -44,6 +47,8 @@ typedef struct {
 /** The machine.  Plain data: reset it with wpe_keydec_reset before use. */
 typedef struct {
  int assemble;           /* join UTF-8 bytes into characters */
+ const int *letters;     /* 8-bit set: the letter of each byte from
+                            WPE_KEYDEC_HIGH_FIRST; NULL: the byte's number */
  int state;              /* ground or inside a UTF-8 character */
  int need;               /* continuation bytes still wanted */
  int alt;                /* the character came after Esc: it is an Alt chord */
@@ -65,6 +70,19 @@ typedef struct {
  * program ran is not the start of a key after it.
  */
 void wpe_keydec_reset(WpeKeyDec *d, int assemble_utf8);
+
+/**
+ * wpe_keydec_set_letters - Say which letter each byte above ASCII is in
+ * the terminal's 8-bit set.
+ * @d: the machine, reset; @letters: WPE_KEYDEC_HIGH_BYTES code points, the
+ *   first for byte WPE_KEYDEC_HIGH_FIRST, kept by pointer; NULL takes each
+ *   byte as the code point of its own number (Latin-1).
+ *
+ * What the user gets: in a KOI8-R or ISO-8859-5 locale a typed Cyrillic
+ * letter is that letter in the text, not the Latin-1 letter of the same
+ * byte.  wpe_keydec_reset forgets the table.
+ */
+void wpe_keydec_set_letters(WpeKeyDec *d, const int *letters);
 
 /**
  * wpe_keydec_feed - Give the machine the next token.

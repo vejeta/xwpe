@@ -12,6 +12,7 @@ including U+0130, whose codepoint (304) was exactly Alt-N's key number -- and
 assert the bytes reached disk.
 """
 import pytest
+import wpe_driver
 from wpe_driver import WpeSession
 
 TYPEABLE = [
@@ -50,3 +51,39 @@ def test_paste_wide_chars_into_editor(tmp_path):
         disk = s.text()
     assert disk.startswith(text), \
         "pasted characters did not reach the buffer -- disk=%r" % disk
+
+
+# Each locale and a letter its terminal sends: in a one-byte locale the one
+# byte of the letter in that codeset (the euro sign is A4 in ISO-8859-15 and
+# a different letter in ISO-8859-1), in C and in a locale the machine lacks
+# (the editor stays in C) its UTF-8 bytes.
+MISSING_LOCALE = "xx_YY.iso885915"
+LOCALES_IN_C = ("C", MISSING_LOCALE)
+LOCALE_LETTERS = [
+    ("de_DE", "é"),                  # named without its codeset: ISO-8859-1
+    ("en_US.iso885915", "€"),
+    ("ru_RU", "ж"),                  # ISO-8859-5
+    ("ru_RU.koi8r", "ж"),
+    ("C", "é"),
+    (MISSING_LOCALE, "é"),           # not on any machine: the editor is in C
+]
+# The codeset of the C locale, where a locale that is not there leaves it.
+C_CODESET = "ANSI_X3.4-1968"
+
+
+@pytest.mark.parametrize("locale,ch", LOCALE_LETTERS,
+                         ids=[pair[0] for pair in LOCALE_LETTERS])
+def test_a_letter_typed_in_the_sessions_locale_is_one_letter(tmp_path, locale, ch):
+    """A terminal sends a letter in its locale's codeset, and the driver
+    types it so: the editor holds exactly that one letter, never the
+    letters of its UTF-8 bytes read one by one."""
+    codeset = wpe_driver.editor_codeset({"LC_ALL": locale})
+    if locale not in LOCALES_IN_C and codeset == C_CODESET:
+        pytest.skip("no %s locale on this machine" % locale)
+    with WpeSession(str(tmp_path), "", filename="t.txt",
+                    env_extra={"LC_ALL": locale}) as s:
+        s.key("A" + ch + "B", delay=0.25)
+        s.save()
+        disk = s.disk()
+    assert disk.startswith(("A" + ch + "B").encode("utf-8")), (
+        "typed %r in %s (codeset %s) -- disk=%r" % (ch, locale, codeset, disk))

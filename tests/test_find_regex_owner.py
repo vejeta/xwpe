@@ -316,20 +316,33 @@ def test_a_dot_takes_a_whole_character_in_every_locale(tmp_path, locale):
 @pytest.mark.parametrize("locale", ["C", EIGHT_BIT, "en_US.UTF-8"])
 def test_a_set_never_matches_a_part_of_another_character(tmp_path, locale):
     """`[é]` is the two bytes C3 A9; the bytes of "Ã" are C3 83.  No
-    byte of one character is a hit on the other."""
-    with EditSession(str(tmp_path), "Ã\n", env_extra={"LC_ALL": locale}) as s:
-        assert _change_all(s, "[é]", "Z", ALT_R, ALT_C) == b"\xc3\x83\n"
+    byte of one character is a hit on the other.  In the one-byte locale
+    the driver types the letter as the terminal sends it (the one byte E9)
+    and the editor holds it as `é` all the same.  The `é` beside the
+    `Ã` is the control: the set does hit it, so a set that hits nothing
+    does not pass."""
+    with EditSession(str(tmp_path), "Ãé\n", env_extra={"LC_ALL": locale}) as s:
+        assert _change_all(s, "[é]", "Z", ALT_R, ALT_C) == b"\xc3\x83Z\n"
 
 
 # @scenario SC-edit-model-56
 @pytest.mark.parametrize("locale", ["C", EIGHT_BIT])
 def test_case_folding_does_not_read_utf8_bytes_as_latin1(tmp_path, locale):
     """U+3A40 is E3 A9 80: its middle byte is the second byte of `é`, and
-    a Latin-1 fold of the first byte makes the two look alike."""
+    a Latin-1 fold of the first byte makes the two look alike.  In the
+    one-byte locale the letter is typed as the byte E9, as a terminal
+    there sends it.  The `é` after the U+3A40 is the control: Find does
+    reach it, and the cursor stands at the end of that `é` (a byte
+    column), not inside or after U+3A40."""
     with EditSession(str(tmp_path), "㩀\n", env_extra={"LC_ALL": locale}) as s:
         w = _find(s, "é")
         assert w.cursor == (0, 0), "cursor %s" % (w.cursor,)
         assert NOT_FOUND in _screen(s)
+    with EditSession(str(tmp_path), "㩀é\n", env_extra={"LC_ALL": locale}) as s:
+        w = _find(s, "é")
+        assert w.cursor == (0, len("㩀é".encode("utf-8"))), \
+            "cursor %s" % (w.cursor,)
+        assert NOT_FOUND not in _screen(s)
 
 
 # @scenario SC-edit-model-56

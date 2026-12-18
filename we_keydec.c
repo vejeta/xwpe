@@ -87,6 +87,20 @@ static void keydec_emit_character(WpeKeyDec *d, int cp)
 }
 
 /**
+ * keydec_byte_letter - The letter a byte above ASCII is in the 8-bit set.
+ * @d: the machine; @c: 0x80 to 0xFF.
+ *
+ * What the user gets: the letter the terminal showed on its key, from the
+ * table of the locale, or the byte's own number when there is no table.
+ */
+static int keydec_byte_letter(const WpeKeyDec *d, int c)
+{
+ if (d->letters == NULL)
+  return(c);
+ return(d->letters[c - WPE_KEYDEC_HIGH_FIRST]);
+}
+
+/**
  * keydec_begin_character - Enter the UTF-8 state for a lead byte.
  * @d: the machine; @lead: 0xC0 to 0xF7.
  */
@@ -128,7 +142,7 @@ static void keydec_ground_byte(WpeKeyDec *d, int c)
  else if (c <= ASCII_MAX)
   keydec_push(d, WPE_KEYDEC_KEY, c, 0);
  else if (!d->assemble)
-  keydec_push(d, WPE_KEYDEC_KEY, c, 0);
+  keydec_push(d, WPE_KEYDEC_KEY, keydec_byte_letter(d, c), 0);
  else if (c == BYTE_MAX)
   return;
  else if (c >= LEAD_2_FIRST && c <= LEAD_LAST)
@@ -180,6 +194,7 @@ static void keydec_utf8_byte(WpeKeyDec *d, int c)
 void wpe_keydec_reset(WpeKeyDec *d, int assemble_utf8)
 {
  d->assemble = assemble_utf8;
+ d->letters = NULL;
  d->state = KEYDEC_GROUND;
  d->need = 0;
  d->alt = 0;
@@ -188,6 +203,11 @@ void wpe_keydec_reset(WpeKeyDec *d, int assemble_utf8)
  d->head = 0;
  d->count = 0;
  d->failed = 0;
+}
+
+void wpe_keydec_set_letters(WpeKeyDec *d, const int *letters)
+{
+ d->letters = letters;
 }
 
 void wpe_keydec_feed(WpeKeyDec *d, int token, long now_ms)
@@ -215,7 +235,7 @@ void wpe_keydec_feed_alt_lead(WpeKeyDec *d, int lead, long now_ms)
  d->alt = 1;
  if (!d->assemble)
  {
-  keydec_emit_character(d, lead);
+  keydec_emit_character(d, keydec_byte_letter(d, lead));
   return;
  }
  keydec_begin_character(d, lead);

@@ -210,3 +210,81 @@ def test_a_session_that_left_something_does_not_hide_the_rows_own_failure(
                 str(raised.value)
     finally:
         gui_owner.install(previous)
+
+
+# ---- the bytes a terminal in the session's locale sends ----
+
+# A locale no machine has: setlocale(LC_ALL, "") fails on it and the editor
+# stays in the C locale.
+MISSING_LOCALE = "xx_YY.iso885915"
+# The codeset of the C locale, where the C library lands when a locale is
+# not there.
+C_CODESET = "ANSI_X3.4-1968"
+
+
+def _need_locales(env):
+    """Skip the row when a locale its environment @env names is not on this
+    machine (the row would then test the C locale)."""
+    for name, value in env.items():
+        if value in ("C", "POSIX", MISSING_LOCALE) or not value:
+            continue
+        if name.startswith("LC_") or name == "LANG":
+            if wpe_driver.editor_codeset({"LC_ALL": value}) == C_CODESET:
+                pytest.skip("no %s locale on this machine" % value)
+
+
+# Each environment is the one the editor runs with, as the owner gives it.
+@pytest.mark.parametrize("env,codec", [
+    ({}, "utf-8"),
+    ({"LC_ALL": "C"}, "utf-8"),
+    ({"LC_ALL": "POSIX"}, "utf-8"),
+    ({"LC_ALL": "C.UTF-8"}, "utf-8"),
+    ({"LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"}, "utf-8"),
+    ({"LC_ALL": "en_US.iso885915", "LANG": "en_US.UTF-8"}, "iso8859-15"),
+    ({"LC_ALL": "ru_RU.koi8r"}, "koi8-r"),
+    ({"LC_ALL": "th_TH.tis620"}, "tis-620"),
+    # A locale named without its codeset has the one the C library gives it.
+    ({"LC_ALL": "de_DE"}, "iso8859-1"),
+    ({"LC_ALL": "ru_RU"}, "iso8859-5"),
+    ({"LC_ALL": "th_TH"}, "tis-620"),
+    # The editor resolves LC_ALL, then LC_CTYPE, then LANG.
+    ({"LC_ALL": "en_US.UTF-8", "LC_CTYPE": "en_US.iso885915"}, "utf-8"),
+    ({"LC_CTYPE": "en_US.iso885915", "LANG": "en_US.UTF-8"}, "iso8859-15"),
+    ({"LANG": "ru_RU.koi8r"}, "koi8-r"),
+    ({"LC_CTYPE": "C", "LANG": "ru_RU.koi8r"}, "utf-8"),
+    # A locale the machine lacks, in any category, leaves the editor in C.
+    ({"LC_ALL": MISSING_LOCALE}, "utf-8"),
+    ({"LC_CTYPE": "en_US.iso885915", "LANG": MISSING_LOCALE}, "utf-8"),
+    ({"LC_CTYPE": "en_US.iso885915", "LC_MESSAGES": MISSING_LOCALE}, "utf-8"),
+], ids=lambda value: str(value))
+def test_the_driver_types_in_the_codeset_the_editor_resolves(env, codec):
+    _need_locales(env)
+    assert wpe_driver.typing_codec(env) == codec
+
+
+def test_only_the_locale_variables_decide_the_codeset():
+    env = {"LC_ALL": "en_US.iso885915", "LANG": "en_US.UTF-8", "HOME": "/x",
+           "PATH": "/usr/bin", "LOCPATH": "/usr/lib/locale"}
+    assert wpe_driver.locale_env(env) == {
+        "LC_ALL": "en_US.iso885915", "LANG": "en_US.UTF-8",
+        "LOCPATH": "/usr/lib/locale"}
+
+
+def test_a_letter_is_one_byte_in_a_one_byte_locale_and_utf8_elsewhere():
+    _need_locales({"LC_ALL": "en_US.iso885915"})
+    latin = wpe_driver.typing_codec({"LC_ALL": "en_US.iso885915"})
+    assert wpe_driver.typed_bytes("é", latin) == b"\xe9"
+    assert wpe_driver.typed_bytes("é", "utf-8") == b"\xc3\xa9"
+
+
+def test_a_letter_the_codeset_lacks_is_a_row_error_not_utf8():
+    _need_locales({"LC_ALL": "en_US.iso885915"})
+    latin = wpe_driver.typing_codec({"LC_ALL": "en_US.iso885915"})
+    with pytest.raises(wpe_driver.TypedTextError, match="no byte for"):
+        wpe_driver.typed_bytes("㩀", latin)
+
+
+def test_a_codeset_of_several_bytes_to_a_letter_is_refused():
+    _need_locales({"LC_ALL": "ja_JP.eucJP"})
+    with pytest.raises(wpe_driver.TypedTextError, match="several bytes"):
+        wpe_driver.typing_codec({"LC_ALL": "ja_JP.eucJP"})

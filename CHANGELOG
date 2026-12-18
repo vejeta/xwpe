@@ -70,8 +70,10 @@ Bugs fixed in 1.6.x:
   arrive.  It used to turn into two wrong characters (я became Ñ and a
   control).  In a UTF-8 or C locale a byte that cannot be part of a letter
   is typed as the replacement character (U+FFFD); in a locale with a
-  one-byte character set (Latin-1, KOI8, TIS-620) every byte is its letter
-  at once, as before.
+  one-byte character set (Latin-1, KOI8, TIS-620) every byte is at once
+  the letter it is in that set: ж typed in a KOI8-R or ISO-8859-5 terminal
+  is ж, and € in ISO-8859-15 is €, where they became the Latin-1 letter of
+  the same byte (Ö, ¤).
 * Security: a write the hosted engine asks about is now shown as the diff of what
   it will write (the whole text of a Write, the changed lines of an Edit or
   MultiEdit, the cell of a NotebookEdit), in the same box as the editor's own

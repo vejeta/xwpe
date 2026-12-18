@@ -23,14 +23,18 @@ Incoherence flagging:
        manual review (turns green/XPASS when the behaviour is fixed).
 """
 import base64
+import codecs
 import collections
 import ctypes
+import functools
 import locale
 import os
 import pty
 import re
 import select
 import shutil
+import subprocess
+import sys
 import time
 import tty
 
@@ -281,6 +285,103 @@ def session_env_extra(env_extra):
     extra = {"XWPE_LIB": XWPE_LIB_DIR}
     extra.update(env_extra or {})
     return extra
+
+
+# The variables of an environment that decide its locale: LC_ALL, LANG,
+# every LC_<category> (setlocale(LC_ALL, "") fails as a whole, and leaves
+# the C locale, when any one category names a locale that is not there),
+# and LOCPATH, where the C library looks the locales up.
+LOCALE_VARIABLE_PREFIX = "LC_"
+LOCALE_VARIABLES = ("LANG", "LOCPATH")
+# Run with the environment's locale variables and nothing else, so the
+# interpreter neither coerces a C locale nor reads a PYTHON* variable.  It
+# goes back to the C locale a program starts in (the interpreter set its
+# LC_CTYPE already, and a failed call keeps what was set), makes the call the
+# editor makes at its start (setlocale(LC_ALL, "") in we_unix.c) and prints
+# the codeset it lands in.
+CODESET_PROBE = (
+    "import ctypes, locale\n"
+    "libc = ctypes.CDLL(None)\n"
+    "libc.nl_langinfo.restype = ctypes.c_char_p\n"
+    "libc.setlocale(locale.LC_ALL, b'C')\n"
+    "libc.setlocale(locale.LC_ALL, b'')\n"
+    "print(libc.nl_langinfo(locale.CODESET).decode('ascii'))\n")
+CODESET_PROBE_ENV = {"PYTHONCOERCECLOCALE": "0"}
+CODESET_PROBE_TIMEOUT_S = 30
+# What the editor takes as plain ASCII (C, POSIX): it reads typed text as
+# UTF-8 there, so the driver sends UTF-8 too.
+ASCII_CODEC_NAMES = ("ascii", "us-ascii", "ansi_x3.4-1968")
+# Every byte value, to tell a one-byte codeset from a multi-byte one.
+EVERY_BYTE = bytes(range(256))
+
+
+class TypedTextError(AssertionError):
+    """A row typed a character its session's locale has no byte for, or
+    named a codeset the driver cannot type in."""
+
+
+def locale_env(env):
+    """The variables of the environment @env that decide its locale."""
+    return {name: value for name, value in env.items()
+            if name.startswith(LOCALE_VARIABLE_PREFIX)
+            or name in LOCALE_VARIABLES}
+
+
+@functools.lru_cache(maxsize=None)
+def _probed_codeset(locale_items):
+    """The codeset the C library lands in under the locale variables
+    @locale_items (a sorted tuple of pairs)."""
+    env = dict(locale_items)
+    env.update(CODESET_PROBE_ENV)
+    done = subprocess.run([sys.executable, "-S", "-c", CODESET_PROBE],
+                          env=env, cwd="/", capture_output=True, text=True,
+                          timeout=CODESET_PROBE_TIMEOUT_S, check=True)
+    return done.stdout.strip()
+
+
+def editor_codeset(env):
+    """The codeset the editor reads its keyboard in when it runs with the
+    environment @env: what nl_langinfo(CODESET) says after the editor's own
+    setlocale(LC_ALL, ""), asked of the C library itself, so a locale named
+    without its codeset (de_DE), one the machine does not have, or a failed
+    category all land where they land for the editor."""
+    return _probed_codeset(tuple(sorted(locale_env(env).items())))
+
+
+def typing_codec(env):
+    """The codec a terminal in the locale of the editor's environment @env
+    sends typed text in: "utf-8" for a UTF-8 locale and for C or POSIX (the
+    editor reads UTF-8 there), the codeset's own name for a one-byte
+    codeset (Latin-1, KOI8, TIS-620), where one letter is one byte.  A
+    codeset of several bytes per letter is refused, as the driver does not
+    know its keys."""
+    codeset = editor_codeset(env)
+    try:
+        codec = codecs.lookup(codeset)
+    except LookupError:
+        raise TypedTextError("the locale %r has the codeset %s, which Python "
+                             "does not know: the driver cannot type in it"
+                             % (locale_env(env), codeset))
+    if codec.name == "utf-8" or codec.name in ASCII_CODEC_NAMES:
+        return "utf-8"
+    if len(EVERY_BYTE.decode(codec.name, "replace")) != len(EVERY_BYTE):
+        raise TypedTextError("the codeset %s has several bytes to a letter: "
+                             "the driver types only in one-byte codesets"
+                             % codec.name)
+    return codec.name
+
+
+def typed_bytes(text, codec):
+    """The bytes a terminal in a locale of @codec sends for @text.  A letter
+    the codeset cannot hold is a fault of the row, never sent as UTF-8."""
+    try:
+        return text.encode(codec)
+    except UnicodeEncodeError as fault:
+        raise TypedTextError(
+            "the row types %r, which the %s locale of its session has no "
+            "byte for: a terminal there cannot send it, so seed the text in "
+            "the file or choose a letter the codeset holds"
+            % (text[fault.start:fault.end], codec))
 
 
 # The end of the name of a HOME made beside a row's workspace: the
@@ -1355,7 +1456,7 @@ class WpeSession(procinfo.ChildAsker):
                                  os.path.join(workdir, SERVER_TRACE_NAME))
         owner = gui_owner.current()
         self.input_fd = self.master_fd
-        stdin_arg = None            # the pty: the editor's input is a terminal
+        stdin_arg = None           # the pty: the editor's input is a terminal
         if not stdin_is_terminal:
             stdin_arg, self.input_fd = os.pipe()
         # The owner starts the editor: the pty is sized before the start and
@@ -1371,6 +1472,9 @@ class WpeSession(procinfo.ChildAsker):
             on_output=self._take_output, expect_crash=expect_crash,
             read_in_waits=True)
         self.proc = self.owned.proc
+        # Typed text goes in the codeset of the environment the editor was
+        # really given (the owner's pinned locale under the row's own).
+        self.typing_codec = typing_codec(self.owned.env)
         # The trace the editor was given (the row's, else the machine's);
         # None: there is no trace to read.
         self.ui_trace = self.owned.env.get("XWPE_UI_TRACE")
@@ -1525,7 +1629,7 @@ class WpeSession(procinfo.ChildAsker):
         written to the pty as given: no keyboard layer lies between the
         harness and the editor, on any system."""
         for k in keys:
-            os.write(self.input_fd, k.encode())
+            os.write(self.input_fd, typed_bytes(k, self.typing_codec))
             self._drain(delay)
         return self
 
@@ -1551,7 +1655,7 @@ class WpeSession(procinfo.ChildAsker):
             if k == "\033" and position != len(keys) - 1:
                 raise ValueError("a lone Esc may only end a burst: with the "
                                  "next key in the same write it reads as Alt")
-        os.write(self.input_fd, "".join(keys).encode())
+        os.write(self.input_fd, typed_bytes("".join(keys), self.typing_codec))
         self._drain(delay)
         return self
 
@@ -1560,7 +1664,7 @@ class WpeSession(procinfo.ChildAsker):
         output meanwhile.  ``when_stalled()`` is called once, when the
         editor has taken nothing for PASTE_STALL_S or the whole text is
         written, whichever comes first.  Returns the bytes written."""
-        data = text.encode()
+        data = typed_bytes(text, self.typing_codec)
         done = 0
         told = False
         last_progress = time.time()

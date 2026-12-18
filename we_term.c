@@ -20,6 +20,7 @@
 #include <poll.h>
 #include <langinfo.h>
 #include <string.h>
+#include <wchar.h>
 #include <unistd.h>
 #include "we_fdloop.h"
 #include "we_clip.h"
@@ -360,19 +361,62 @@ static WpeKeyDec s_t_keydec;
 /* Join UTF-8 bytes into characters unless the locale's codeset is an 8-bit
    set.  C and POSIX join them too: a UTF-8 terminal under LANG=C is common. */
 static int s_t_assemble_utf8 = 1;
+/* In an 8-bit locale, the letter of each byte from WPE_KEYDEC_HIGH_FIRST,
+   as the locale reads it. */
+static int s_t_byte_letters[WPE_KEYDEC_HIGH_BYTES];
+
+/**
+ * e_t_learn_byte_letters - Read from the locale which letter each byte
+ * above ASCII is in its 8-bit set.
+ *
+ * What the user gets: a Cyrillic letter typed in a KOI8-R terminal is that
+ * letter in the text, the same one the screen shows it as, since the screen
+ * is written through the same locale.  A byte the set has no letter for is
+ * the replacement character.
+ */
+static void e_t_learn_byte_letters(void)
+{
+ int i;
+ wint_t letter;
+
+ for (i = 0; i < WPE_KEYDEC_HIGH_BYTES; i++)
+ {
+  letter = btowc(WPE_KEYDEC_HIGH_FIRST + i);
+  if (letter == WEOF)
+   s_t_byte_letters[i] = WPE_TEXT_REPLACEMENT;
+  else
+   s_t_byte_letters[i] = (int)letter;
+ }
+}
+
+/**
+ * e_t_keydec_restart - Start the keyboard decoder over, holding nothing,
+ * reading bytes the way the terminal's codeset says.
+ *
+ * Used where the terminal changes hands, so the decoder always reads an
+ * 8-bit locale's bytes as that locale's letters.
+ */
+static void e_t_keydec_restart(void)
+{
+ wpe_keydec_reset(&s_t_keydec, s_t_assemble_utf8);
+ if (!s_t_assemble_utf8)
+  wpe_keydec_set_letters(&s_t_keydec, s_t_byte_letters);
+}
 
 /**
  * e_t_detect_codeset - Decide once how the keyboard's bytes are read, from
  * the locale's codeset, and start the decoder.
  *
  * What the user gets: a terminal in an 8-bit locale (Latin-1, KOI8) has
- * every byte it types taken as the character it is, and any other terminal
- * has the bytes of a letter joined into that letter.
+ * every byte it types taken as the letter it is in that locale, and any
+ * other terminal has the bytes of a letter joined into that letter.
  */
 static void e_t_detect_codeset(void)
 {
  s_t_assemble_utf8 = !wpe_keydec_codeset_is_8bit(nl_langinfo(CODESET), (int)MB_CUR_MAX);
- wpe_keydec_reset(&s_t_keydec, s_t_assemble_utf8);
+ if (!s_t_assemble_utf8)
+  e_t_learn_byte_letters();
+ e_t_keydec_restart();
 }
 
 /* e_t_chrome_ascii - ASCII stand-in for a Unicode chrome symbol glyph, for a
@@ -1605,7 +1649,7 @@ static void e_t_terminal_release(void)
 
  if (e_t_term_state == E_T_TERM_RELEASED)
   return;
- wpe_keydec_reset(&s_t_keydec, s_t_assemble_utf8);
+ e_t_keydec_restart();
  e_t_end_signals_hold(&prev);
 #ifdef NCURSES
  /* Given back before the bytes are written, so a signal that comes while
@@ -2012,7 +2056,7 @@ static void e_t_terminal_hand_over(void)
  if (e_t_term_state != E_T_TERM_OWNED)
   return;
  e_t_owed_clicks_drop();
- wpe_keydec_reset(&s_t_keydec, s_t_assemble_utf8);
+ e_t_keydec_restart();
  e_refresh();
  tcgetattr(0, &ttermio);
  svflgs = fcntl( 0, F_GETFL, 0 );
@@ -2039,7 +2083,7 @@ static void e_t_terminal_take_back(void)
 {
  if (e_t_term_state == E_T_TERM_RELEASED)
   return;
- wpe_keydec_reset(&s_t_keydec, s_t_assemble_utf8);
+ e_t_keydec_restart();
  e_t_term_state = E_T_TERM_OWNED;
  tcsetattr(0, TCSADRAIN, &ttermio);
  fcntl( 0, F_SETFL, svflgs );
