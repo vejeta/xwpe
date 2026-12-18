@@ -14,7 +14,9 @@ never answers, until one of two things happens:
 
 Only the XWPE_STUB_STALL_NTH-th command that matches is held (the first by
 default).  jdb's interrupt, Pause's "suspend", is a command like any other,
-so it is held the same way.
+so it is held the same way.  With XWPE_STUB_STALL_NEVER=1 the held command
+is let go of without reaching jdb ("DROP <how>"): jdb never answers it, as
+a "print" whose method call never returns.
 
 A stop jdb reports while the editor waits for another answer (a breakpoint
 the program reached while a Pause was on its way) is played back on demand:
@@ -23,7 +25,8 @@ and when the editor sends the XWPE_STUB_EVENT_NTH-th command that starts
 with XWPE_STUB_EVENT_ON it is written again, either before that command
 reaches jdb, so it arrives while the editor waits for the answer
 (XWPE_STUB_EVENT_HOW=during), or right behind the prompt that ends jdb's
-answer, in the same write (XWPE_STUB_EVENT_HOW=behind).
+answer, in the same write (XWPE_STUB_EVENT_HOW=behind).  A held command
+plays the stop back too ("during" only: no answer comes to be behind).
 
 Nothing here waits on a clock: the held command waits on input only.  Every
 command is logged to $HOME/jdb-stub.log ("CMD <line>"), the hold as "STALL
@@ -44,6 +47,7 @@ LOG = os.path.join(HOME, "jdb-stub.log")
 RELEASE = os.path.join(HOME, "jdb-stub.release")
 STALL = os.environ.get("XWPE_STUB_STALL", "")
 STALL_NTH = int(os.environ.get("XWPE_STUB_STALL_NTH", "1") or "1")
+STALL_NEVER = os.environ.get("XWPE_STUB_STALL_NEVER", "") == "1"
 EVENT_ON = os.environ.get("XWPE_STUB_EVENT_ON", "")
 EVENT_NTH = int(os.environ.get("XWPE_STUB_EVENT_NTH", "1") or "1")
 EVENT_HOW = os.environ.get("XWPE_STUB_EVENT_HOW", "during")
@@ -164,8 +168,11 @@ class Commands:
     def release(self, how):
         if self.held is None:
             return
-        note("RELEASE " + how)
         line, self.held = self.held, None
+        if STALL_NEVER:
+            note("DROP " + how)
+            return
+        note("RELEASE " + how)
         self.pass_on(line)
 
     def stalls_here(self, text):
@@ -184,11 +191,14 @@ class Commands:
         text = line.decode("utf-8", "replace").rstrip("\n")
         note("CMD " + text)
         self.release("by the next command")
+        plays_back = self.plays_back_here(text)
         if self.stalls_here(text):
             self.held = line
             note("STALL " + text)
+            if plays_back:
+                self.output.play_back("during")
             return
-        if self.plays_back_here(text):
+        if plays_back:
             self.output.play_back(EVENT_HOW)
         self.pass_on(line)
 

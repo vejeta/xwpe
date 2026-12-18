@@ -20554,6 +20554,36 @@ static void e_d_ga_note_given_up(void)
 }
 
 /**
+ * e_d_ga_cmd_out - The command whose answer the engine reads now.
+ *
+ * A backend that tells a late answer apart from the one waited for asks
+ * it, so the answer the user waits for is never taken for an old one.
+ * Return: the command, or NULL while nothing is asked or an old answer is
+ * still being dropped.
+ */
+static const char *e_d_ga_cmd_out(void)
+{
+ if (!e_d_ga.live || !e_d_ga.rq.inflight || e_d_ga.rq.resync)
+  return(NULL);
+ return(e_d_ga.rq.q[e_d_ga.rq.head].cmd);
+}
+
+/**
+ * e_d_ga_answer_says - Do the lines read so far for the command out hold
+ * @words?
+ *
+ * A backend whose answers to two commands read alike asks it, so a second
+ * answer is not taken into the first one's.
+ * Return: 1 when they do.
+ */
+static int e_d_ga_answer_says(const char *words)
+{
+ const char *text = e_d_ga.rq.ans.text;
+
+ return(text && e_d_ga.rq.ans.len > 0 && strstr(text, words) != NULL);
+}
+
+/**
  * e_d_ga_on_timer - A timer the engine asked for has gone off.
  * @data: which one (E_D_TIMER_*).
  */
@@ -26632,12 +26662,40 @@ static void e_d_gj_given_up(const char *cmd)
 }
 
 /**
+ * e_d_gj_asks_owed_print_again - Is the answer the editor waits for now
+ * the one to the same "print" whose answer jdb still owes, and has it not
+ * read that answer's value line yet?
+ * @says: how that answer's value line starts (" EXPR = ").
+ *
+ * A stop shown after Esc asks its watches again, the one given up on
+ * included.  jdb's two answers then read alike, and jdb writes each when
+ * its call ends, not in the order they were asked: the first that comes
+ * is the one waited for, so the watch gets its value and the stop is
+ * shown, and the other is still owed.  The parser's complaint that may
+ * open that answer ("Name unknown: x") does not close it: its value line
+ * (" x = null") still follows, and is the watch's too.
+ * Return: 1 when the line that comes belongs to the answer waited for.
+ */
+static int e_d_gj_asks_owed_print_again(const char *says)
+{
+ const char *cmd = e_d_ga_cmd_out();
+ size_t lead = strlen(E_D_GJ_PRINT);
+
+ if (!cmd || strncmp(cmd, E_D_GJ_PRINT, lead))
+  return(0);
+ if (strcmp(cmd + lead, e_d_gj.owed_print))
+  return(0);
+ return(!e_d_ga_answer_says(says));
+}
+
+/**
  * e_d_gj_late_print - Is the line part of jdb's late answer to a "print"
  * given up on?
  * @line: the line.
  *
  * Its last line, " EXPR = value", closes it, and the prompt that follows
- * it is owed to it, not to the answer the editor waits for.
+ * it is owed to it, not to the answer the editor waits for.  While the
+ * same "print" is asked again, the line is that answer's.
  * Return: 1 for such a line.
  */
 static int e_d_gj_late_print(const char *line)
@@ -26646,9 +26704,11 @@ static int e_d_gj_late_print(const char *line)
 
  if (!e_d_gj.owed_print)
   return(0);
+ snprintf(says, sizeof says, E_D_GJ_PRINT_SAYS_FMT, e_d_gj.owed_print);
+ if (e_d_gj_asks_owed_print_again(says))
+  return(0);
  if (strstr(line, E_D_GJ_PARSER_WORDS))
   return(1);
- snprintf(says, sizeof says, E_D_GJ_PRINT_SAYS_FMT, e_d_gj.owed_print);
  if (strncmp(line, says, strlen(says)))
   return(0);
  FREE(e_d_gj.owed_print);

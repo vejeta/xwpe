@@ -13234,6 +13234,84 @@ def test_jdb_breakpoint_hit_while_a_watch_hangs_is_shown_after_esc(tmp_path):
         _quit_and_see_the_session_gone(w)
 
 
+# @scenario SC-debug-50
+def test_jdb_stop_after_esc_takes_the_answer_to_its_own_print(tmp_path):
+    """The watch's "print x" at a step's stop is never answered (the
+    stand-in drops it, as jdb drops a call that never returns), and a
+    breakpoint hit comes meanwhile.  After Esc the stop asks "print x"
+    again and jdb answers it: that answer is the watch's, though it reads
+    like the late one still owed, so the watch shows x and a debugger key
+    is taken."""
+    _need("jdb", "javac")
+    env = _jdb_stub_env(JDB_WATCH_ASKED, nth=2,
+                        extra={"XWPE_STUB_STALL_NEVER": "1",
+                               "XWPE_STUB_EVENT_ON": JDB_WATCH_ASKED,
+                               "XWPE_STUB_EVENT_NTH": "2"})
+    with WpeSession(str(tmp_path), JDB_STEPS_PROG, filename="P.java",
+                    wait=1.5, env_extra=env) as w:
+        _stop_java_on(w, JDB_STEPS_BREAK_LINE)
+        _add_watch(w, JDB_WATCH)
+        assert _wait_for(w, lambda: _watch_value(w, JDB_WATCH) == 1,
+                         STEP_TIMEOUT_S), _screen(w)
+        _source_window_on_top(w)
+        w.key(F8, delay=0.3)
+        _jdb_stub_holds(w, tmp_path, JDB_WATCH_ASKED)
+        assert _status_row_says(w, WAITING_FOR_JDB_WATCH, STEP_TIMEOUT_S), \
+            _screen(w)
+        w.key(ESC, delay=0.5)
+        assert _wait_for(w, lambda: _watch_value(w, JDB_WATCH) ==
+                         JDB_STEPS_X_AT_NEXT, STEP_TIMEOUT_S), \
+            "the watch should show jdb's answer to the print asked again " \
+            "(%r, stub log:\n%s):\n%s" \
+            % (_watch_row(w, JDB_WATCH), _jdb_stub_log(tmp_path), _screen(w))
+        assert _mark_line(w) == JDB_STEPS_BREAK_LINE, _screen(w)
+        w._drain(NOTHING_MORE_S)
+        _source_window_on_top(w)
+        w.key(CTRL_G, "k", delay=1.0)
+        assert JDB_STILL_ANSWERING not in _bottom_bar(w), \
+            "after the stop is shown a debugger key should be taken:\n%s" \
+            % _screen(w)
+
+
+JDB_UNKNOWN_WATCH = "nosuch"      # a name P.main does not have
+JDB_UNKNOWN_ASKED = "print nosuch"
+JDB_UNKNOWN_VALUE = "null"        # after "ParseException: Name unknown: nosuch"
+
+
+# @scenario SC-debug-50
+def test_jdb_stop_after_esc_takes_a_refused_print_whole(tmp_path):
+    """As above, but jdb refuses the print asked again: its answer is the
+    parser's complaint and then " nosuch = null".  Both lines are that
+    answer's, so the watch shows jdb's null, the stop is marked and a
+    debugger key is taken."""
+    _need("jdb", "javac")
+    env = _jdb_stub_env(JDB_UNKNOWN_ASKED, nth=2,
+                        extra={"XWPE_STUB_STALL_NEVER": "1",
+                               "XWPE_STUB_EVENT_ON": JDB_UNKNOWN_ASKED,
+                               "XWPE_STUB_EVENT_NTH": "2"})
+    with WpeSession(str(tmp_path), JDB_STEPS_PROG, filename="P.java",
+                    wait=1.5, env_extra=env) as w:
+        _stop_java_on(w, JDB_STEPS_BREAK_LINE)
+        _add_watch(w, JDB_UNKNOWN_WATCH)
+        assert _wait_for(w, lambda: _watch_row(w, JDB_UNKNOWN_WATCH) ==
+                         JDB_UNKNOWN_VALUE, STEP_TIMEOUT_S), _screen(w)
+        _source_window_on_top(w)
+        w.key(F8, delay=0.3)
+        _jdb_stub_holds(w, tmp_path, JDB_UNKNOWN_ASKED)
+        w.key(ESC, delay=0.5)
+        assert _wait_for(w, lambda: _mark_line(w) == JDB_STEPS_BREAK_LINE,
+                         STEP_TIMEOUT_S), _screen(w)
+        w._drain(NOTHING_MORE_S)
+        _source_window_on_top(w)
+        w.key(CTRL_G, "k", delay=1.0)
+        assert JDB_STILL_ANSWERING not in _bottom_bar(w), \
+            "the value line of jdb's refusal was taken for the late " \
+            "answer, so its prompt was never seen (stub log:\n%s):\n%s" \
+            % (_jdb_stub_log(tmp_path), _screen(w))
+        assert _watch_row(w, JDB_UNKNOWN_WATCH) == JDB_UNKNOWN_VALUE, \
+            _screen(w)
+
+
 # @scenario SC-debug-07
 def test_jdb_continue_after_a_pause_that_met_a_stop_runs_on(tmp_path):
     """Pause's "suspend" reaches jdb after the program stopped on a

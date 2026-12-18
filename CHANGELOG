@@ -32,6 +32,14 @@ Bugs fixed in 1.6.x:
   for your home folder.  File names with accented or wide letters are drawn
   whole in titles, and a character in a name that could change how it reads
   is shown as a code.
+* jdb: after Esc on a watch that jdb did not answer, the stop jdb reported
+  meanwhile is marked and the watches show their values, also when jdb
+  answers the same watch asked again at that stop, or refuses it.  The
+  editor used to take that answer for the late one it gave up on, and
+  waited for jdb until the session was quit.  A watch jdb cannot work out
+  at that stop now shows jdb's own words (for a method call, a
+  ParseException that ends "Thread not suspended for method invoke")
+  instead of staying empty.
 * The assistant's question box shows a character that reorders or hides
   text (a right-to-left override or isolate, a direction mark, the byte
   order mark) as \uNNNN, as the start-command question already did, so a

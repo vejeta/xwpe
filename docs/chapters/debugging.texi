@@ -478,7 +478,11 @@ jdb reports a breakpoint or a step's end whenever the program reaches
 it, also while it answers something else (a Pause that the program's own
 stop beat, for one).  xwpe never takes those words for the answer: the
 watch keeps its own value, and the stop jdb reported is marked once the
-answers are in.
+answers are in.  This holds after @key{Esc} too: a watch you gave up
+on is asked again at that stop, and shows jdb's new answer, or jdb's
+own words when it cannot work the watch out there (for a method call
+in a thread that is not stopped, a @samp{ParseException} that ends
+@samp{Thread not suspended for method invoke}).
 
 a68g works the same way: at a stop it is asked the watches and the
 stack, and a breakpoint you set at a stop is told to it while you keep
