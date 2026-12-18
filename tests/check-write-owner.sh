@@ -2145,6 +2145,23 @@ else
   problem "no allow file at $ALLOW"
 fi
 
+# An allow line of an object this build leaves out (we_contain.o without
+# --enable-ai) cannot be judged here: it is set aside as not built, never
+# called stale, so a build without that feature checks the rest.
+judged_allow_lines() {
+  while IFS='|' read -r a_obj a_rule a_count a_pass; do
+    a_res=$(wpe_object_of "$a_obj" "$OBJECTS")
+    case $a_rule:$a_res in
+      r1:*"not-built "*) echo "${a_res#not-built }" >> "$WORK/notbuilt" ;;
+      *) echo "$a_obj|$a_rule|$a_count|$a_pass" ;;
+    esac
+  done < "$WORK/allowed"
+}
+if [ -n "$OBJECTS" ]; then
+  judged_allow_lines > "$WORK/allowed-here"
+  mv "$WORK/allowed-here" "$WORK/allowed"
+fi
+
 awk -F'|' '
   FILENAME == ARGV[1] { al[$1 "|" $2] = $3; pass[$1 "|" $2] = $4; next }
   {
