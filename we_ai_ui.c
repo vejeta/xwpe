@@ -16994,6 +16994,22 @@ static int ai_agent_where_mark(int where)
 }
 
 /**
+ * ai_write_box_warn - The warnings a write's box carries for the file it lands in.
+ * @window: what became of the file under an open window; @names: 1 when the
+ * file has several names and the user is to be told.
+ * Return: the AI_WRITE_WARN_* bits, 0 for a plain file.
+ *
+ * What the user gets: the one rule for which warnings a write's box shows,
+ * the same for the editor's own write and for a hosted engine's.
+ */
+static unsigned ai_write_box_warn(WpeAiWindowFile window, int names)
+{
+ unsigned warn = ai_write_warn_of_window(window);
+ if (names) warn |= AI_WRITE_WARN_LINKED;
+ return warn;
+}
+
+/**
  * ai_agent_ask_one_box - Under ask, show the write, its mark and its warnings in one box.
  * @op: the running agent task; @where: the scope's answer; @path: the file;
  * @content: its new text; @look: what the look saw; @window: what became of
@@ -17010,15 +17026,12 @@ static int ai_agent_where_mark(int where)
 static int ai_agent_ask_one_box(ai_async_op *op, int where, const char *path, const char *content,
                                 const WpeWriteExpect *look, WpeAiWindowFile window)
 {
- unsigned warn = ai_write_warn_of_window(window);
  int allow, names = ai_agent_names_need_asking(op, look);
+ unsigned warn = ai_write_box_warn(window, names);
  if (where == WPE_SCOPE_OUTSIDE) wpe_ai_trace("agent write outside workspace %s", path);
  if (where == WPE_SCOPE_PROTECTED) wpe_ai_trace("agent write protected %s", path);
  if (where == WPE_SCOPE_OWN_PLACE) wpe_ai_trace("agent write own place %s", path);
- if (names) {
-  warn |= AI_WRITE_WARN_LINKED;
-  wpe_ai_trace("agent write linked %s names=%lu", path, (unsigned long)look->nlink);
- }
+ if (names) wpe_ai_trace("agent write linked %s names=%lu", path, (unsigned long)look->nlink);
  if (window != WPE_AI_WINDOW_FILE_UNCHANGED)
   wpe_ai_trace("agent write replaced %s", path);
  allow = ai_agent_confirm_write(op->f, path, content, ai_agent_where_mark(where), warn,
@@ -21784,16 +21797,18 @@ static void host_note_edit_landing(const wpe_host_act *act, const char *new_text
 /**
  * host_write_confirm - Ask about a hosted write in the editor's own diff box.
  * @f: the window the pane belongs to; @name: the CLI's tool; @act: the request read whole;
- * @target: the file as judged; @mark: the box's mark (AI_WRITE_MARK_*); @why/@whysz: receive the
- * sentence when nobody was asked.
+ * @target: the file as judged; @mark: the box's mark (AI_WRITE_MARK_*); @warn/@links: the box's
+ * warnings about the file itself (AI_WRITE_WARN_*) and how many names it has; @why/@whysz: receive
+ * the sentence when nobody was asked.
  *
  * What the user gets: the diff of what the engine will write, in the box the editor's own write_file
- * gives (its marks, its paging, `y` only after the last row), and no yes to a write the box did not
- * show.  The box names the engine's tool in its title.
+ * gives (its marks, its warnings, its paging, `y` only after the last row), and no yes to a write the
+ * box did not show.  The box names the engine's tool in its title.
  * Return: AI_ANSWER_YES, AI_ANSWER_NO (the user's no), or AI_ANSWER_LOST with the sentence in @why.
  */
 static enum ai_answer host_write_confirm(FENSTER *f, const char *name, const wpe_host_act *act,
-                                         const char *target, int mark, char *why, size_t whysz)
+                                         const char *target, int mark, unsigned warn,
+                                         unsigned long links, char *why, size_t whysz)
 {
  char *old_text, *new_text;
  int creates;
@@ -21802,7 +21817,7 @@ static enum ai_answer host_write_confirm(FENSTER *f, const char *name, const wpe
   host_write_trace(name, target, mark, "refused");
   return AI_ANSWER_LOST;
  }
- answer = ai_diff_confirm_write(f, name, target, old_text, new_text, mark, 0, 0, creates);
+ answer = ai_diff_confirm_write(f, name, target, old_text, new_text, mark, warn, links, creates);
  if (answer == AI_ANSWER_YES) host_note_edit_landing(act, new_text);
  free(old_text);
  free(new_text);
@@ -21818,17 +21833,19 @@ static enum ai_answer host_write_confirm(FENSTER *f, const char *name, const wpe
 
 /**
  * host_write_needs_box - Does this hosted write show its diff, or may the dial pass it?
- * @cls: the tool's class; @mark: where the file lies (AI_WRITE_MARK_*).
+ * @cls: the tool's class; @mark: where the file lies (AI_WRITE_MARK_*); @warn: what is wrong with
+ * the file itself (AI_WRITE_WARN_*).
  *
- * A file beyond the workspace, one that runs code or one in a folder of the editor's own always asks.
+ * A file beyond the workspace, one that runs code, one in a folder of the editor's own, one with
+ * several names and one replaced under its window always asks.
  * Inside the workspace a write asks at the dial `ask`, and a tool the editor does not know asks at
  * `edits` too; a known write passes at `edits` and everything passes at `auto`, as the editor's own
  * write does.
  * Return: 1 when the diff box is shown.
  */
-static int host_write_needs_box(enum host_tool_class cls, int mark)
+static int host_write_needs_box(enum host_tool_class cls, int mark, unsigned warn)
 {
- if (mark != AI_WRITE_MARK_NONE) return 1;
+ if (mark != AI_WRITE_MARK_NONE || warn != 0) return 1;
  return !ai_dial_passes(ai_host_tool_asks_under_edits(cls));
 }
 
@@ -21877,14 +21894,79 @@ static int host_write_no_place(FENSTER *f, enum host_tool_class cls, const char 
 }
 
 /**
+ * host_write_file_judge - What the file a hosted write lands in calls for: warnings, or a refusal.
+ * @f: the window the pane belongs to; @target: the file as judged; @warn: receives the AI_WRITE_WARN_*
+ * bits the box must carry; @links: receives how many names the file has; @why/@whysz: receive the
+ * sentence of a refusal.
+ *
+ * What the user gets: the engine's write is judged for the same file the editor's own write is
+ * (ai_write_box_warn): a file with several names, one of which may lie outside the workspace, and a
+ * file another program replaced or changed since the window read it, both asked about.  A
+ * replacement the editor's own write refuses (a program, another user's file, not a plain file) is
+ * refused with the write owner's sentence, never asked.  A file that does not exist yet or cannot
+ * be looked at has nothing to warn about.  Nothing is said here: the caller says the refusal.
+ * Return: 1 when the write goes on to the box or the dial, 0 when refused (@why holds the sentence).
+ */
+static int host_write_file_judge(FENSTER *f, const char *target, unsigned *warn, unsigned long *links,
+                                 char *why, size_t whysz)
+{
+ char real[WPE_PATH_RESOLVED_MAX];
+ WpeWriteExpect look;
+ WpeAiWindowFile window;
+ *warn = 0;
+ *links = 0;
+ if (wpe_path_look_write(target, real, sizeof real, &look) != 0) return 1;
+ window = wpe_ai_window_file_state(f, real, &look);
+ if (window != WPE_AI_WINDOW_FILE_UNCHANGED &&
+     wpe_write_replacement_refused_sentence(real, window == WPE_AI_WINDOW_FILE_CHANGED, why, whysz))
+  return 0;
+ *links = (unsigned long)look.nlink;
+ *warn = ai_write_box_warn(window, ai_write_has_many_names(&look));
+ return 1;
+}
+
+/**
+ * host_write_file_refused - Refuse a hosted write whose file the editor's own write would refuse.
+ * @f: the window the pane belongs to; @why: the write owner's sentence.
+ *
+ * What the user gets: the pane says why, and the engine reads the same sentence, not "Denied by the
+ * user": nobody was asked.
+ * Return: 0, deny.
+ */
+static int host_write_file_refused(FENSTER *f, const char *why)
+{
+ host_say_refusal(f, why);
+ return 0;
+}
+
+/**
+ * host_write_file_decides - Must the file a hosted write lands in be asked about or refused?
+ * @f: the window the pane belongs to; @target: the file as judged.
+ *
+ * What the user gets: among the files a tool the editor does not know names, one with several names
+ * or one replaced under its window decides the question, as a file beyond the workspace does, so a
+ * plain file named first never lets the dial pass it.
+ * Return: 1 when it warns or is refused.
+ */
+static int host_write_file_decides(FENSTER *f, const char *target)
+{
+ char why[WPE_WRITE_SENTENCE_MAX];
+ unsigned long links;
+ unsigned warn;
+ if (!host_write_file_judge(f, target, &warn, &links, why, sizeof why)) return 1;
+ return warn != 0;
+}
+
+/**
  * host_act_deciding_path - The path of a request that decides where its write is judged.
  * @f: the window the pane belongs to; @name: the CLI's tool; @act: the request read whole.
  *
  * What the user gets: a tool the editor does not know may name more than one place, under any key
  * (file_path and path, a `destination`, an array of places).  Every one is judged, and one the editor
- * cannot place or that lies beyond the workspace, in a protected file or in a place of the editor's
- * own decides, so a file inside never hides the one outside.  A request with one place, or a tool with
- * a table, is judged by that place.
+ * cannot place, that lies beyond the workspace, in a protected file or in a place of the editor's
+ * own, or whose file has several names or was replaced under its window (host_write_file_decides)
+ * decides, so a file inside never hides the one to ask about.  A request with one place, or a tool
+ * with a table, is judged by that place.
  * Return: the path to judge.
  */
 static const char *host_act_deciding_path(FENSTER *f, const char *name, const wpe_host_act *act)
@@ -21896,6 +21978,7 @@ static const char *host_act_deciding_path(FENSTER *f, const char *name, const wp
   if (!target) return act->paths[i];
   if (ai_agent_where_mark(wpe_ai_scope_judge(f, target, WPE_SCOPE_WRITE, NULL, 0)) != AI_WRITE_MARK_NONE)
    return act->paths[i];
+  if (host_write_file_decides(f, target)) return act->paths[i];
  }
  if ((!act->path || !act->path[0]) && act->npaths > 0) return act->paths[0];
  return act->path;
@@ -21906,9 +21989,9 @@ static const char *host_act_deciding_path(FENSTER *f, const char *name, const wp
  * @f: the window the pane belongs to; @cls: the tool's class; @name: the CLI's tool; @act: the request
  * read whole; @why/@whysz: receive the sentence when the request was refused and not asked.
  *
- * What the user gets: where the file lies decides who asks, as for the editor's own write
- * (host_write_needs_box), and what is asked is always the diff of what will be written, never a field
- * of the request.
+ * What the user gets: where the file lies and what the file is decide who asks, as for the editor's
+ * own write (host_write_file_judge, host_write_needs_box), and what is asked is always the diff of
+ * what will be written, never a field of the request.
  * Return: 1 to allow, 0 to deny.
  */
 static int host_write_decides(FENSTER *f, enum host_tool_class cls, const char *name,
@@ -21916,11 +21999,14 @@ static int host_write_decides(FENSTER *f, enum host_tool_class cls, const char *
 {
  char abs[WPE_PATH_RESOLVED_MAX];
  const char *target = ai_host_scope_path(name, act->path, abs, sizeof abs);
+ unsigned long links;
+ unsigned warn;
  int mark;
  if (!target) return host_write_no_place(f, cls, name, act->path, why, whysz);
  mark = ai_agent_where_mark(wpe_ai_scope_judge(f, target, WPE_SCOPE_WRITE, NULL, 0));
- if (host_write_needs_box(cls, mark))
-  return host_write_confirm(f, name, act, target, mark, why, whysz) == AI_ANSWER_YES;
+ if (!host_write_file_judge(f, target, &warn, &links, why, whysz)) return host_write_file_refused(f, why);
+ if (host_write_needs_box(cls, mark, warn))
+  return host_write_confirm(f, name, act, target, mark, warn, links, why, whysz) == AI_ANSWER_YES;
  return host_write_passes(f, name, act, why, whysz);
 }
 

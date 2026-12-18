@@ -283,6 +283,9 @@ int  wpe_write_identity_differs(const WpeFileIdentity *id, const WpeSeen *now);
 /* May a file that took a window's name be written on a Yes: a plain file of the
    user's own with no special bit.  Anything else the owner refuses at once. */
 int  wpe_write_replacement_may_be_asked(const char *path);
+/* The same rule for a caller whose write another program makes: 1 with the owner's
+   refusal sentence for a replacement it would not write, 0 when it may be asked. */
+int  wpe_write_replacement_refused_sentence(const char *path, int unsure, char *out, size_t n);
 
 /* The user's own file. */
 WPE_WRITE_RESULT int wpe_write_file(struct FNST *f, WpeWriteOutcome *o);

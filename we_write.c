@@ -5446,6 +5446,38 @@ static void write_other_file_sentence(char *out, size_t n, const WpeWriteOutcome
 }
 
 /**
+ * wpe_write_replacement_refused_sentence - The refusal of a replaced file the owner would not write.
+ * @path: the file now at the window's name; @unsure: 1 when it is not proven another file, only
+ * touched since the window read it; @out, @n: the room.
+ * Return: 1 with the owner's own sentence in @out when the file is not a plain file of the user's
+ * own without a special bit, 0 with @out empty when the user may be asked about it.
+ *
+ * What the user gets: a caller that lets another program write the file (a hosted engine writes its
+ * own files after the editor's yes) refuses the same replacement the editor's own write refuses,
+ * with the same words, instead of asking about a program or another user's file that the editor
+ * itself would never write.
+ */
+int wpe_write_replacement_refused_sentence(const char *path, int unsure, char *out, size_t n)
+{
+ WpeWriteOutcome o;
+ struct stat st;
+
+ if (n > 0)
+  out[0] = '\0';
+ if (wpe_write_replacement_may_be_asked(path))
+  return(0);
+ memset(&o, 0, sizeof o);
+ (void)WPE_FMT_SHOWN(o.path, "%s", path);
+ o.other_file = 1;
+ o.unsure = unsure;
+ o.err = WPE_WRITE_REPLACED_ERR;
+ if (unsure && lstat(path, &st) == 0)
+  o.unsure_why = write_replaced_refusal(&st);
+ write_other_file_sentence(out, n, &o, WPE_WRITE_THEN_NOTHING_MORE);
+ return(1);
+}
+
+/**
  * write_written_sentence - Say how a save that worked left the file, when
  * there is something to say.
  * @out, @n: the room; @o: the outcome.

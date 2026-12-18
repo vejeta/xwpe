@@ -846,7 +846,11 @@ that has its number: the box then says `t.c was changed or replaced since this
 window read it` and claims no more, and a file with a special bit or another
 owner is refused with the reason. A yes for a file with several names is for
 that file: another file that is given its inode number, with as many names,
-asks again.
+asks again. A hosted engine's write, edit or notebook edit asks the same way
+for the same files, at every dial, with the same warnings in the one box of its
+diff; only `y` allows, and a yes is not kept for the next write. A
+replacement the editor's own write refuses is refused for the engine too, with
+the same sentence, and nothing is asked.
 A file the checkpoint cannot hold whole as a before image (a pipe, a socket, a
 link, or a file over 4000000 bytes, which is refused and never saved cut short)
 is left out of the checkpoint and named in the pane with the reason

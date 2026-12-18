@@ -2222,7 +2222,12 @@ cannot be told from a new file that has its number: the box then says
 @samp{t.c was changed or replaced since this window read it} and claims no
 more, and a file with a special bit or another owner is refused with the
 reason.  A yes for a file with several names is for that file: another file
-that is given its inode number, with as many names, asks again.  A revert
+that is given its inode number, with as many names, asks again.  A hosted
+engine's write, edit or notebook edit asks the same way for the same files, at
+every dial, with the same warnings in the one box of its diff; only @kbd{y}
+allows, and a yes is not kept for the next write.  A replacement the editor's
+own write refuses is refused for the engine too, with the same sentence, and
+nothing is asked.  A revert
 puts the before image back into the very same file, with the permission bits
 the file had before the run's first write to it; a file the run only changed by
 a command keeps the bits it has, and a revert makes no @file{.bak}.  A revert

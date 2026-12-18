@@ -966,6 +966,34 @@
    "id": "SC-ai-agent-51",
    "requirement": "The hosted engine",
    "layer": "ncurses",
+   "test": "tests/test_ai_host_write_names.py::test_a_hosted_write_to_a_file_with_two_names_is_asked_at_every_dial",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
+   "test": "tests/test_ai_host_write_names.py::test_a_hosted_write_to_a_file_replaced_under_its_window_is_asked",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
+   "test": "tests/test_ai_host_write_names.py::test_a_hosted_write_to_a_replacement_that_is_a_program_is_refused",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
+   "test": "tests/test_ai_host_write_names.py::test_an_unknown_tool_naming_a_file_with_two_names_second_is_asked_at_auto",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-51",
+   "requirement": "The hosted engine",
+   "layer": "ncurses",
    "test": "tests/test_ai_host_ask_box.py::test_w1_an_edit_under_ask_shows_its_diff_before_y",
    "status": "new"
   },

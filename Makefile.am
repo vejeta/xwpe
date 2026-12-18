@@ -3041,6 +3041,7 @@ EXTRA_DIST = \
   tests/test_ai_host_nudge.py \
   tests/test_ai_host.py \
   tests/test_ai_host_text.py \
+  tests/test_ai_host_write_names.py \
   tests/test_ai_identity.py \
   tests/test_ai_inputbar.py \
   tests/test_ai_input_utf8.py \
