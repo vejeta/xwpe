@@ -4966,7 +4966,7 @@ static const char *contain_tail_of(const char *base, const char *path)
   n--;
  if (n == 1)
   n = 0;
- if (path[n] == '\0' && n == 0)
+ if (n == 0 && (path[0] == '\0' || strcmp(path, "/") == 0))   /* "/" inside "/" is the folder itself */
   return "";
  return path + n;
 }
@@ -5494,13 +5494,109 @@ static int contain_reach_confirm(int id, const char *other)
  return -1;
 }
 
+/* How contain_reach_scan reads the table. */
+#define CONTAIN_REACH_CONFIRM   1       /* ask the system whether each candidate is served by its mount */
+#define CONTAIN_REACH_PART      2       /* the place is a mount inside the home: system folders are not other paths of it */
+
+/* The folders the kernel serves, which a program kept in the home may bind again (a chroot). */
+static const char *const contain_kernel_folders[] = { "/proc", "/sys", "/dev", NULL };
+
+/**
+ * contain_reach_same_path - Is the candidate @other the very path @first it would stand for?
+ *
+ * What the user gets: a subvolume or a folder mounted at its own place in the home (a btrfs subvolume
+ * for ~/Downloads, a bind of a folder onto itself) is the same folder at the same path, not a second
+ * path, so a workspace there is not refused with a line that names the folder it is in.
+ */
+static int contain_reach_same_path(const char *other, const char *first)
+{
+ return strcmp(other, first) == 0;
+}
+
+/** contain_reach_above - Does @path lie strictly above @folder (hold it without being it)? */
+static int contain_reach_above(const char *path, const char *folder)
+{
+ return contain_inside(folder, path) && strcmp(folder, path) != 0;
+}
+
+/**
+ * contain_reach_holds_system - Does @path hold a folder of the system, or the home?
+ * @v: the view, its home set; @path: a candidate other path.  Return: 1 for /, a folder above a system
+ * folder (/nix) or a folder above the home (/home), else 0.  A system folder itself (/opt) holds
+ * nothing here: contain_reach_system drops it as a candidate, and a disk that holds it is not the system.
+ * Text only.
+ */
+static int contain_reach_holds_system(const WpeContainView *v, const char *path)
+{
+ size_t i;
+
+ if (contain_reach_above(path, v->home))
+  return 1;
+ for (i = 0; contain_system_folders[i]; i++)
+  if (contain_reach_above(path, contain_system_folders[i]))
+   return 1;
+ for (i = 0; contain_kernel_folders[i]; i++)
+  if (contain_reach_above(path, contain_kernel_folders[i]))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_reach_system - Is @path a folder of the system rather than another path of a folder of the home?
+ * @v: the view, its home set; @path: a candidate other path.  Return: 1 when it lies at or inside a system
+ * folder (/usr, /etc, the store) or one the kernel serves (/proc, /sys, /dev), or holds one of them or
+ * the home (/, /home), else 0.
+ *
+ * What the user gets: a chroot kept in the home, which binds the system's /usr, /proc and /dev, or / and
+ * everything under it, does not hide the system's own folders, nor refuse every start because every
+ * folder lies under /.  Where the other path lies decides, never who owns it: a root-owned data disk also
+ * mounted under /media is still hidden there.  Text only.
+ */
+static int contain_reach_system(const WpeContainView *v, const char *path)
+{
+ size_t i;
+
+ for (i = 0; contain_system_folders[i]; i++)
+  if (contain_inside(path, contain_system_folders[i]))
+   return 1;
+ for (i = 0; contain_kernel_folders[i]; i++)
+  if (contain_inside(path, contain_kernel_folders[i]))
+   return 1;
+ return contain_reach_holds_system(v, path);
+}
+
+/**
+ * contain_reach_known - Is @first already another path of @other, found by a hidden place's own scan?
+ * @v: the view, the hidden places scanned; @other, @first: a candidate of a part of the home.
+ * Return: 1 when the pair is already known the other way round, else 0.
+ *
+ * What the user gets: a folder of the home bound again inside the home (~/a at ~/b), or /tmp bound into
+ * a chroot kept in the home, keeps one first path, the one the hidden place's scan names; the two paths
+ * never refuse each other, which would leave the user no folder to open.
+ */
+static int contain_reach_known(const WpeContainView *v, const char *other, const char *first)
+{
+ char known[WPE_PATH_SIZE];
+ const char *tail;
+ size_t i;
+
+ for (i = 0; i < v->others_n; i++) {
+  tail = contain_tail_of(v->others[i].other, first);
+  if (tail && contain_path_cat(known, sizeof known, v->others[i].first, tail) == 0 && strcmp(known, other) == 0)
+   return 1;
+ }
+ return 0;
+}
+
 /**
  * contain_reach_scan - Find the other paths of one hidden place in a table already read.
  * @v: the view, which keeps them; @t: the table; @place: the hidden place; @id: the ID of the mount that
- * serves it; @confirm: ask the system whether each candidate is served by its mount (the tests of the
- * arithmetic do not).  Return: 0, or -1 out of memory; a table that does not fit sets reach_failed.
+ * serves it; @how: CONTAIN_REACH_CONFIRM asks the system whether each candidate is served by its mount
+ * (the tests of the arithmetic do not), CONTAIN_REACH_PART drops a candidate that is a system folder
+ * (contain_reach_system) or already known the other way round (contain_reach_known).
+ * Return: 0, or -1 out of memory; a table that does not fit sets reach_failed.
  */
-static int contain_reach_scan(WpeContainView *v, const ContainMounts *t, const char *place, int id, int confirm)
+static int contain_reach_scan(WpeContainView *v, const ContainMounts *t, const char *place, int id, int how)
 {
  const ContainMount *own = contain_mount_find(t, id);
  char f[WPE_PATH_SIZE], other[WPE_PATH_SIZE], first[WPE_PATH_SIZE];
@@ -5518,9 +5614,11 @@ static int contain_reach_scan(WpeContainView *v, const ContainMounts *t, const c
   got = contain_reach_classify(&t->v[i], f, place, other, first, sizeof other, &by_text);
   if (got < 0)
    contain_reach_say(v, "a path too long for", place);
-  if (got <= 0)
+  if (got <= 0 || contain_reach_same_path(other, first))
    continue;
-  kept = confirm ? contain_reach_confirm(t->v[i].id, other) : 1;
+  if ((how & CONTAIN_REACH_PART) && (contain_reach_system(v, other) || contain_reach_known(v, other, first)))
+   continue;
+  kept = (how & CONTAIN_REACH_CONFIRM) ? contain_reach_confirm(t->v[i].id, other) : 1;
   if (kept < 0)
    contain_reach_say(v, "the system did not say what serves", other);
   if (kept > 0 && contain_reach_push(v, other, first, place, by_text))
@@ -5581,7 +5679,87 @@ static int contain_reach_of(WpeContainView *v, const ContainMounts *t, const cha
   contain_reach_say(v, "no mount ID for", place);
   return 0;
  }
- return contain_reach_scan(v, t, place, id, 1);
+ return contain_reach_scan(v, t, place, id, CONTAIN_REACH_CONFIRM);
+}
+
+/** contain_reach_is_part - Is the mount @m a part of the home: inside it, not the home itself, its source still there? */
+static int contain_reach_is_part(const WpeContainView *v, const ContainMount *m)
+{
+ size_t len = strlen(m->root), mark = strlen(CONTAIN_DELETED_SUFFIX);
+
+ if (strcmp(m->point, v->home) == 0 || !contain_inside(m->point, v->home))
+  return 0;
+ return !(len >= mark && strcmp(m->root + len - mark, CONTAIN_DELETED_SUFFIX) == 0);
+}
+
+/**
+ * contain_reach_shows_system - Does the part @m of the home show the system or the home again?
+ * @v: the view; @t: the table; @m: a part.  Return: 1 when another mount of its file system puts it at
+ * a path that holds a system folder or the home (/ bound into a chroot kept in the home), else 0.
+ */
+static int contain_reach_shows_system(const WpeContainView *v, const ContainMounts *t, const ContainMount *m)
+{
+ char other[WPE_PATH_SIZE], first[WPE_PATH_SIZE];
+ size_t i;
+ int by_text;
+
+ for (i = 0; i < t->n; i++) {
+  if (t->v[i].id == m->id || strcmp(t->v[i].fs, m->fs) != 0)
+   continue;
+  if (contain_reach_classify(&t->v[i], m->root, m->point, other, first, sizeof other, &by_text) > 0 &&
+      contain_reach_holds_system(v, other))
+   return 1;
+ }
+ return 0;
+}
+
+/**
+ * contain_reach_in_system_view - Does @point lie at or inside a part of the home that shows the system?
+ * @t: the table; @shows: per line, 1 for such a part; @point: a mount point.
+ *
+ * What the user gets: every mount the system has (/boot/efi, a disk under /mnt) appears again under a
+ * chroot of / kept in the home; those copies are the system's mounts seen from the home, not folders of
+ * the home, so the system's own paths are not hidden for them.
+ */
+static int contain_reach_in_system_view(const ContainMounts *t, const unsigned char *shows, const char *point)
+{
+ size_t i;
+
+ for (i = 0; i < t->n; i++)
+  if (shows[i] && contain_inside(point, t->v[i].point))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_reach_parts - Find the other paths of every mount that lies inside the home.
+ * @v: the view, its home set; @t: the table; @how: as contain_reach_scan.  Return: 0, or -1 out of memory.
+ *
+ * A mount inside the home is a part of the home that lives on another file system (a folder bound from an
+ * impermanence volume, a credential folder on its own volume, a data disk at ~/data).  The first path is
+ * the mount point, and the same folder is read at every other mount of that file system.  A mount whose
+ * source was removed since has nothing to compare with and is left to the home's own scan.  A mount that
+ * shows the system or the home again (/ or /home bound into a chroot kept in the home), and every mount
+ * under it, is the system seen from the home and gives no other paths (contain_reach_in_system_view).
+ */
+static int contain_reach_parts(WpeContainView *v, const ContainMounts *t, int how)
+{
+ unsigned char *shows;
+ size_t i;
+ int rc = 0;
+
+ if (!v->home[0] || !t->n)
+  return 0;
+ shows = calloc(t->n, 1);
+ if (!shows)
+  return -1;
+ for (i = 0; i < t->n; i++)
+  shows[i] = contain_reach_is_part(v, &t->v[i]) && contain_reach_shows_system(v, t, &t->v[i]);
+ for (i = 0; i < t->n && rc == 0; i++)
+  if (contain_reach_is_part(v, &t->v[i]) && !contain_reach_in_system_view(t, shows, t->v[i].point))
+   rc = contain_reach_scan(v, t, t->v[i].point, t->v[i].id, how | CONTAIN_REACH_PART);
+ free(shows);
+ return rc;
 }
 
 /** contain_reach_refuse - Refuse the start because the mount table could not be used (S4). */
@@ -5627,6 +5805,8 @@ static int contain_hidden_make(WpeContainView *v)
  }
  for (i = 0; i < v->hidden.n && table.n && rc == 0; i++)
   rc = contain_reach_of(v, &table, v->hidden.v[i]);
+ if (rc == 0 && table.n)
+  rc = contain_reach_parts(v, &table, CONTAIN_REACH_CONFIRM);
  contain_mounts_free(&table);
  if (v->reach_failed[0])
   contain_reach_refuse(v);
@@ -6623,6 +6803,23 @@ int wpe_contain_test_reach_table(const char *table, const char *place, int id, W
  if (rc)
   return -1;
  rc = contain_reach_scan(v, &t, place, id, 0);
+ contain_mounts_free(&t);
+ return rc || v->reach_failed[0] ? -1 : 0;
+}
+
+/** wpe_contain_test_reach_parts - See we_contain.h. */
+int wpe_contain_test_reach_parts(const char *table, const char *home, int home_id, WpeContainView *v)
+{
+ ContainMounts t;
+ int rc = 0;
+
+ contain_path_set(v->home, sizeof v->home, home);
+ if (contain_mounts_read(table, NULL, &t, v->reach_failed, sizeof v->reach_failed))
+  return -1;
+ if (home_id >= 0)
+  rc = contain_reach_scan(v, &t, home, home_id, 0);
+ if (rc == 0)
+  rc = contain_reach_parts(v, &t, 0);
  contain_mounts_free(&t);
  return rc || v->reach_failed[0] ? -1 : 0;
 }

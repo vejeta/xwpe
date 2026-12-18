@@ -1748,7 +1748,12 @@ Changes
   names the first path, and a start where the editor cannot read the
   system's table of mounts says so instead of going on.  A copy of the home
   (a snapshot, a backup), a mirror made by another file system, a hard link
-  and a mount made while the command runs are not covered.  A credential
+  and a mount made while the command runs are not covered.  A folder of
+  your home that lives on its own file system (a folder bound from a
+  persistent volume, a data disk mounted at `~/data`) is hidden at that file
+  system's other mount too, such as `/persist/home/you/Taxes` or
+  `/media/you/DATA`; a system folder bound again inside the home (a chroot's
+  `/usr`, or `/` itself) is left where it is.  A credential
   place you list yourself in `AIContainRead` (`~/.ssh`, say) stays shown, and
   the pane says once in one line that it shows a place where credentials are
   kept because you listed it; `xwpe-contain --ro ~/.ssh` (or `--rw`) prints

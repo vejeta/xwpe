@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 from build_config import requires
-from host_tools import needs, own_mounts_editor, bind_step as _bind, tmpfs_step
+from host_tools import needs, own_mounts_editor, bind_step as _bind, tmpfs_step, mount_program
 
 import wpe_driver
 from contain_support import home_outside_emptied
@@ -167,6 +167,60 @@ def test_a_replaced_home_file_bound_beside_the_workspace_never_hides_the_workspa
         return
     assert "not started" in run.pane and str(folder / "netrc") in run.pane, \
         "the hosted command did not run and the pane did not say why:\n" + run.pane
+
+
+# @scenario SC-ai-contain-second-mount-hosted
+def test_a_folder_of_the_home_on_its_own_file_system_is_hidden_at_that_file_systems_mount(tmp_path, base, monkeypatch):
+    """~/Taxes is a bind from another file system mounted at <base>/persist (an impermanence layout): the
+    folder is hidden at that mount too, and the rest of that file system is left alone."""
+    home = _fake_home(base)
+    (home / "Taxes").mkdir()
+    persist = base / "persist"
+    persist.mkdir()
+    taxes = persist / "home" / "u" / "Taxes"
+    fill = "mkdir -p %s && echo FAKE-TAXES-FOR-THE-ROW > %s/taxes.txt && echo own-file > %s/other.txt" % (
+        taxes, taxes, persist)
+    _editor_in(tmp_path, monkeypatch, [tmpfs_step(persist), ["sh", "-c", fill], _bind(taxes, home / "Taxes")])
+    probes = [taxes / "taxes.txt", persist / "other.txt"]
+    run = _run(tmp_path, home, probes)
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert "FAKE-TAXES" not in str(run.report["read"]) and _refused(run.report["read"][str(probes[0])]), \
+        "a folder of the home was read at the mount of its own file system: %s" % run.report["read"]
+    assert run.report["read"][str(probes[1])] == "own-file\n", \
+        "the rest of that file system was hidden too: %s" % run.report["read"]
+
+
+# @scenario SC-ai-contain-second-mount-hosted
+def test_a_system_folder_bound_inside_the_home_stays_where_it_is(tmp_path, base, monkeypatch):
+    """A chroot kept in the home binds /usr; the system's own /usr is not another path of a folder of the home."""
+    home = _fake_home(base)
+    inner = home / "chroot" / "usr"
+    inner.mkdir(parents=True)
+    _editor_in(tmp_path, monkeypatch, [_bind("/usr", inner)])
+    run = _run(tmp_path, home, [], command_args="/usr/bin")
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert run.report["sh"] == "shok", "the command could not run a program of /usr/bin: %s" % run.report
+    listing = run.report["argv"]["/usr/bin"]
+    assert isinstance(listing, list) and "true" in listing, \
+        "/usr/bin was not listed after /usr was bound inside the home: %s" % (listing,)
+
+
+# @scenario SC-ai-contain-second-mount-hosted
+def test_the_whole_system_bound_inside_the_home_leaves_the_system_where_it_is(tmp_path, base, monkeypatch):
+    """A chroot of the running system kept in the home binds / itself; / is not another path of a folder
+    of the home, so the command still starts and sees the system, and the home stays empty."""
+    home = _fake_home(base)
+    inner = home / "rootfs"
+    inner.mkdir()
+    # / with everything mounted under it: a user namespace may not bind / alone, its submounts are locked
+    _editor_in(tmp_path, monkeypatch, [[mount_program(), "--rbind", "/", str(inner)]])
+    run = _run(tmp_path, home, [home / ".ssh" / "id"], command_args="/usr/bin")
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    assert run.report["sh"] == "shok", "the command could not run a program of /usr/bin: %s" % run.report
+    listing = run.report["argv"]["/usr/bin"]
+    assert isinstance(listing, list) and "true" in listing, \
+        "/usr/bin was not listed after / was bound inside the home: %s" % (listing,)
+    assert _refused(run.report["read"][str(home / ".ssh" / "id")]), "the home was not empty: %s" % run.report["read"]
 
 
 # The stand-in engine of the engine's own host view: it reads each path of XWPE_STUB_READ and writes

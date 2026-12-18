@@ -605,6 +605,10 @@ int wpe_contain_test_masks_make(WpeContainView *v, const WpeContainProfile *p);
    place; @id: the ID of the mount that serves it.  Return: 0, or -1 when the table cannot be
    understood (the words are in v->reach_failed). */
 int wpe_contain_test_reach_table(const char *table, const char *place, int id, WpeContainView *v);
+/* The other paths of every mount that lies inside @home, from the text of a mount table (arithmetic only).
+   @home_id: the ID of the mount that serves @home, whose own scan runs first as in a view, or -1 for none.
+   Return: 0, or -1 when the table cannot be understood. */
+int wpe_contain_test_reach_parts(const char *table, const char *home, int home_id, WpeContainView *v);
 /* Read the table of this system (the one reader), through a stream that fails to be read. */
 int wpe_contain_test_reach_unreadable(WpeContainView *v);
 /* Lay one other path of a hidden place by hand. */

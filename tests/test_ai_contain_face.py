@@ -770,3 +770,23 @@ def test_a_part_of_the_home_mounted_inside_the_workspace_refuses_the_start(face,
     assert FAKE_KEY not in done.stdout, "a part of the home mounted in the workspace was read:\n" + done.stdout
     assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
     assert "holds another mount of your home (%s)" % keys in done.stderr, done.stderr
+
+
+# @scenario SC-ai-contain-face-second-mount
+@needs("fact:namespaces", "fact:bind-mount")
+def test_a_folder_of_the_home_bound_again_in_the_home_still_opens_at_its_first_path(face, request):
+    """~/Documents bound at ~/b on the home's own file system: ~/Documents stays the folder to open, and
+    ~/b is refused naming it; the two paths never refuse each other."""
+    base, home = _second_mount_base(request)
+    (home / "Documents" / "note.txt").write_text("plain-note\n")
+    alias = home / "b"
+    alias.mkdir()
+    steps = [bind_step(home / "Documents", alias)]
+    done = _in_own_mounts(face, home, steps, ["--workspace", str(home / "Documents"), "--", "/bin/sh", "-c",
+                                              "cat note.txt"])
+    assert done.returncode == 0 and "plain-note" in done.stdout, \
+        "the folder's first path was refused because the same folder is mounted again in the home:\n" + \
+        done.stdout + done.stderr
+    second = _in_own_mounts(face, home, steps, ["--workspace", str(alias), "--", "/bin/true"])
+    assert second.returncode == EXIT_REFUSED, second.stdout + second.stderr
+    assert "Open %s" % (home / "Documents") in second.stderr, second.stderr

@@ -1434,7 +1434,10 @@ project that leads out counts as outside) and judges where a path really lands:
   mounted: a bind of it at another path, a part of it (`~/.ssh`) or one file
   of it (`~/.netrc`) mounted again is hidden there too, and a folder you list
   by such a second path is refused with the line naming the first path (list
-  that one). A file of the home mounted again and since replaced (an editor
+  that one). A folder of the home that lives on its own file system (bound
+  from a persistent volume, or a data disk mounted at `~/data`) is hidden at
+  that file system's other mount too; a system folder bound again inside the
+  home (a chroot's `/usr`, or `/` itself) is not. A file of the home mounted again and since replaced (an editor
   that saves `~/.netrc` by rename) can be hidden only with the folder that
   holds the mount; when that folder holds your workspace or a listed folder,
   the start is refused with a line naming the mount to remove. A copy of your home (a snapshot, a backup) is another folder and

@@ -4417,6 +4417,133 @@ static void test_the_other_paths_of_a_folder_are_read_from_the_mount_table(void)
 	         strcmp(got, "/var/home/home/u>/home/u;") == 0);
 }
 
+/** parts_of - The other paths of every mount inside @home, from the table text @table, after the home's
+    own scan when @home_id (the mount that serves the home) is not -1. */
+static void parts_of(const char *table, const char *home, int home_id, char *out, size_t n)
+{
+	WpeContainView v;
+
+	memset(&v, 0, sizeof v);
+	if (wpe_contain_test_reach_parts(table, home, home_id, &v) != 0)
+		snprintf(out, n, "FAILED(%s)", v.reach_failed);
+	else
+		reach_text(&v, out, n);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-second-mount-table */
+static void test_a_mount_inside_the_home_gives_its_other_paths(void)
+{
+	static const char *const table =
+		"10 1 8:1 / / rw - ext4 /dev/a rw\n"
+		"11 10 0:50 / /persist rw - tmpfs tmpfs rw\n"
+		"12 10 0:50 /home/u/Documents /home/u/Documents rw - tmpfs tmpfs rw\n"
+		"13 10 8:1 /usr /home/u/chroot/usr rw - ext4 /dev/a rw\n"
+		"14 10 0:5 / /proc rw - proc proc rw\n"
+		"15 10 0:5 / /home/u/chroot/proc rw - proc proc rw\n"
+		"16 10 0:6 / /dev rw - devtmpfs udev rw\n"
+		"17 10 0:6 / /home/u/chroot/dev rw - devtmpfs udev rw\n"
+		"18 10 8:2 / /home/u/data rw - ext4 /dev/b rw\n"
+		"19 10 8:2 / /media/u/DATA rw - ext4 /dev/b rw\n"
+		"20 10 8:1 /home/u /home/u rw - ext4 /dev/a rw\n"
+		"21 10 8:2 / /procfoo rw - ext4 /dev/b rw\n"
+		"22 10 8:2 / /devices rw - ext4 /dev/b rw\n"
+		"23 10 8:2 / /usrdata rw - ext4 /dev/b rw\n";
+	char got[2048];
+
+	parts_of(table, "/home/u", -1, got, sizeof got);
+	chk_true("a folder bound from another file system gives the mount of that file system",
+	         strstr(got, "/persist/home/u/Documents>/home/u/Documents;") != NULL);
+	chk_true("a data disk mounted in the home gives its mount outside it, whoever owns it",
+	         strstr(got, "/media/u/DATA>/home/u/data;") != NULL);
+	chk_true("a chroot's /usr, /proc and /dev binds leave the system's own folders where they are",
+	         !strstr(got, ">/home/u/chroot") && !strstr(got, "/usr>") && !strstr(got, "/proc>") && !strstr(got, "/dev>"));
+	chk_true("nothing else is taken: the home's own mount is the home's scan", !strstr(got, "/home/u>"));
+	chk_true("a folder whose name only begins like a system folder is no system folder (/procfoo, /devices, /usrdata)",
+	         strstr(got, "/procfoo>/home/u/data;") && strstr(got, "/devices>/home/u/data;") &&
+	         strstr(got, "/usrdata>/home/u/data;"));
+	parts_of(table, "", -1, got, sizeof got);
+	chk_true("a view with no home has no parts of it", got[0] == '\0');
+}
+
+/* @scenario SC-ai-contain-second-mount-table */
+static void test_a_mount_inside_the_home_that_holds_the_system_or_the_home_is_no_other_path(void)
+{
+	static const char *const table =
+		"10 1 8:1 / / rw - ext4 /dev/a rw\n"
+		"11 10 8:1 / /home/u/rootfs rw - ext4 /dev/a rw\n"
+		"12 10 8:3 / /home rw - ext4 /dev/c rw\n"
+		"13 10 8:3 / /home/u/homes rw - ext4 /dev/c rw\n"
+		"14 10 8:3 /u/proj /srv/proj rw - ext4 /dev/c rw\n";
+	char got[2048];
+
+	parts_of(table, "/home/u", 12, got, sizeof got);
+	chk_true("the whole system bound in the home (a chroot of /) does not make / another path of it",
+	         !strstr(got, "/>"));
+	chk_true("a bind of /home in the home does not make the folder that holds the home another path of it",
+	         !strstr(got, "/home>"));
+	chk_true("a folder of the home bound elsewhere is still found, by the home's own scan",
+	         strstr(got, "/srv/proj>/home/u/proj;") != NULL);
+	chk_true("and the copy of the home under such a mount is another path of the home",
+	         strstr(got, "/home/u/homes/u>/home/u;") != NULL);
+}
+
+/* @scenario SC-ai-contain-second-mount-table */
+static void test_the_mounts_of_the_system_seen_again_under_a_chroot_in_the_home_stay_where_they_are(void)
+{
+	static const char *const table =
+		"10 1 8:1 / / rw - ext4 /dev/a rw\n"
+		"11 10 8:4 / /boot/efi rw - vfat /dev/d rw\n"
+		"12 10 8:2 / /media/u/DATA rw - ext4 /dev/b rw\n"
+		"13 10 8:1 / /home/u/rootfs rw - ext4 /dev/a rw\n"
+		"14 13 8:4 / /home/u/rootfs/boot/efi rw - vfat /dev/d rw\n"
+		"15 13 8:2 / /home/u/rootfs/media/u/DATA rw - ext4 /dev/b rw\n"
+		"16 10 8:2 / /home/u/data rw - ext4 /dev/b rw\n"
+		"17 10 8:2 /sysopt /opt rw - ext4 /dev/b rw\n";
+	char got[2048];
+
+	parts_of(table, "/home/u", -1, got, sizeof got);
+	chk_true("a mount of the system copied under an rbind of / in the home does not hide the system's own",
+	         !strstr(got, "/boot/efi>"));
+	chk_true("a data disk that also serves the system's /opt leaves /opt where it is",
+	         !strstr(got, "/opt>"));
+	chk_true("a data disk mounted in the home is still hidden at its other mounts, the copy under the chroot too",
+	         strstr(got, "/media/u/DATA>/home/u/data;") != NULL &&
+	         strstr(got, "/home/u/rootfs/media/u/DATA>/home/u/data;") != NULL);
+	chk_true("and the copy is never the first path of the disk", !strstr(got, ">/home/u/rootfs"));
+}
+
+/* @scenario SC-ai-contain-second-mount-table */
+static void test_a_mount_that_shows_a_folder_at_its_own_path_is_no_second_path(void)
+{
+	static const char *const table =
+		"10 1 0:40 /@ / rw - btrfs /dev/a rw\n"
+		"11 10 0:40 /@home /home rw - btrfs /dev/a rw\n"
+		"12 11 0:40 /@home/u/Downloads /home/u/Downloads rw - btrfs /dev/a rw\n"
+		"13 11 0:40 /@home/u/Downloads /mnt/dl rw - btrfs /dev/a rw\n";
+	char got[2048];
+
+	reach_of(table, "/home/u", 11, got, sizeof got);
+	chk_true("a subvolume of the home mounted at its own place in the home is the same folder at the same path, not a second path",
+	         !strstr(got, "/home/u/Downloads>/home/u/Downloads;"));
+	chk_true("and the same subvolume mounted elsewhere is still a second path", strstr(got, "/mnt/dl>/home/u/Downloads;") != NULL);
+	parts_of(table, "/home/u", 11, got, sizeof got);
+	chk_true("nor does the part's own scan make it one", !strstr(got, "/home/u/Downloads>/home/u/Downloads;"));
+}
+
+/* @scenario SC-ai-contain-second-mount-table */
+static void test_a_folder_of_the_home_bound_again_in_the_home_keeps_one_first_path(void)
+{
+	static const char *const table =
+		"10 1 8:1 / / rw - ext4 /dev/a rw\n"
+		"11 10 8:1 /home/u/a /home/u/b rw - ext4 /dev/a rw\n";
+	char got[2048];
+
+	parts_of(table, "/home/u", 10, got, sizeof got);
+	chk_true("~/a bound at ~/b on the home's own file system keeps the first path the home's scan names: ~/b is another path of ~/a, never both ways",
+	         strcmp(got, "/home/u/b>/home/u/a;") == 0);
+}
+
 /* @scenario SC-ai-contain-second-mount-table */
 static void test_a_mount_table_that_cannot_be_understood_refuses_the_view(void)
 {
@@ -8149,6 +8276,11 @@ int main(int argc, char **argv)
 	test_a_mount_table_that_cannot_be_understood_refuses_the_view();
 	test_a_replaced_file_bound_again_hides_its_folder_or_refuses_the_start();
 	test_the_mount_table_is_read_once_for_a_view();
+	test_a_mount_inside_the_home_gives_its_other_paths();
+	test_a_mount_inside_the_home_that_holds_the_system_or_the_home_is_no_other_path();
+	test_a_folder_of_the_home_bound_again_in_the_home_keeps_one_first_path();
+	test_a_mount_that_shows_a_folder_at_its_own_path_is_no_second_path();
+	test_the_mounts_of_the_system_seen_again_under_a_chroot_in_the_home_stay_where_they_are();
 	test_a_place_at_in_or_over_another_path_is_refused_with_the_first_path_named();
 	test_a_credential_place_listed_by_the_user_is_shown_and_remembered_for_the_pane();
 	test_the_note_for_a_hosted_program_names_what_to_install_on_linux_only();
