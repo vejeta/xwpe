@@ -731,7 +731,11 @@ AS_IF([test "x$wpe_fact_BACKTRACE" = x1],
 # search asks for the call a program cannot link without, pthread_create,
 # and then requires the other two to resolve with what it found.  A search
 # on pthread_kill alone came back "none required" on FreeBSD and left
-# PTHREAD_LIBS empty.  Routed through PTHREAD_LIBS like UTIL_LIBS.
+# PTHREAD_LIBS empty.  Every program links it (LIBS), not only those that
+# list PTHREAD_LIBS: the children's owner holds SIGCHLD with pthread_sigmask
+# around each start, and in a FreeBSD program without libthr that stub
+# returns 0 and holds nothing, so a test program linking we_child.c raced
+# where the editor does not.
 ace_save_LIBS="$LIBS"
 AC_SEARCH_LIBS([pthread_create], [pthread],
   [AS_IF([test "x$ac_cv_search_pthread_create" = "xnone required"],
@@ -746,7 +750,7 @@ AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <pthread.h>
   [AC_MSG_RESULT([yes])],
   [AC_MSG_RESULT([no])
    AC_MSG_ERROR([pthread_kill() and pthread_sigmask() are required (searched with ${PTHREAD_LIBS:-libc}).])])
-LIBS="$ace_save_LIBS"
+LIBS="$PTHREAD_LIBS $ace_save_LIBS"
 AC_SUBST([PTHREAD_LIBS])
 
 # --- Required: zlib ---

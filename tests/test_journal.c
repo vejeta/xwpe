@@ -46,6 +46,7 @@ int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_fi
 #define NO_SUCH_PID     2147483646ULL
 #define TEXT_MAX        1024
 #define WATCHDOG_S      30
+#define BOOT_WORD_MAX   (WPE_JOURNAL_BOOT_MAX * 3)   /* every byte of the id may be written as %XX */
 
 static int fails;
 static char base[PATH_MAX];
@@ -103,12 +104,23 @@ static int exists(const char *name)
 	return lstat(path, &st) == 0;
 }
 
-/** owner_line - The owner line of an editor that is gone (pid, start 1, this boot). */
-static void owner_dead(char *line, size_t n)
+/** boot_word - This boot's id as a record carries it: a word, a lone % where the editor reads no boot id
+    (it reads /proc/sys/kernel/random/boot_id, Linux's), so a record written here reads as the editor's own. */
+static void boot_word(char *out, size_t n)
 {
 	char boot[WPE_JOURNAL_BOOT_MAX];
 
 	wpe_journal_boot_id(boot, sizeof boot);
+	if (wpe_journal_word_put(out, n, boot, strlen(boot)) == 0)
+		out[0] = '\0';
+}
+
+/** owner_line - The owner line of an editor that is gone (pid, start 1, this boot). */
+static void owner_dead(char *line, size_t n)
+{
+	char boot[BOOT_WORD_MAX];
+
+	boot_word(boot, sizeof boot);
 	snprintf(line, n, "owner %llu 1 %s", NO_SUCH_PID, boot);
 }
 
@@ -293,11 +305,11 @@ static void old_record(char *out, size_t n, const char *pid, unsigned long long 
 /* @scenario SC-ai-contain-d185-journal-older-head */
 static void test_the_head_the_watch_wrote_before_the_records_shared_one_is_still_read(void)
 {
-	char boot[WPE_JOURNAL_BOOT_MAX], b2[WPE_JOURNAL_BOOT_MAX], kind[WPE_JOURNAL_KIND_MAX], text[TEXT_MAX], mine[32], dead[32];
+	char boot[BOOT_WORD_MAX], b2[WPE_JOURNAL_BOOT_MAX], kind[WPE_JOURNAL_KIND_MAX], text[TEXT_MAX], mine[32], dead[32];
 	unsigned long version;
 	unsigned long long pid, start = wpe_journal_proc_start((long)getpid());
 
-	wpe_journal_boot_id(boot, sizeof boot);
+	boot_word(boot, sizeof boot);
 	snprintf(mine, sizeof mine, "%ld", (long)getpid());
 	snprintf(dead, sizeof dead, "%llu", NO_SUCH_PID);
 	old_record(text, sizeof text, dead, 1, boot);

@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "interpose.h"
 #include "linebuf.h"
 #include "testdir.h"
 #include "../we_path.h"
@@ -45,6 +47,48 @@
 
 static int fails;
 static char root[TEST_DIR_PATH_SIZE];     /* the test folder every other one is made in */
+static char open_fail_at[WPE_PATH_SIZE];  /* the next open of this name fails with open_fail_with and opens
+                                             nothing: what another system calls an open that met a link */
+static int  open_fail_with;
+
+typedef int (*open_fn)(const char *, int, ...);
+
+/**
+ * open_hooked - The one open of this program, with the armed failure.
+ * @path, @flags, @mode: as open.
+ *
+ * Both open and, under _FORTIFY_SOURCE, __open_2 end here, so a row can make the walk's open of the
+ * head fail with the word FreeBSD or NetBSD uses for a link, on any system.
+ */
+static int open_hooked(const char *path, int flags, mode_t mode)
+{
+	static open_fn real;
+	WPE_HOOK_GUARD(open);
+
+	if (real == NULL)
+		real = WPE_REAL(open);
+	if (open_fail_at[0] != '\0' && strcmp(path, open_fail_at) == 0) {
+		open_fail_at[0] = '\0';
+		errno = open_fail_with;
+		return -1;
+	}
+	return real(path, flags, mode);
+}
+
+int open(const char *path, int flags, ...)
+{
+	mode_t mode = 0;
+	va_list ap;
+
+	if (flags & O_CREAT) {
+		va_start(ap, flags);
+		mode = (mode_t)va_arg(ap, int);
+		va_end(ap);
+	}
+	return open_hooked(path, flags, mode);
+}
+
+WPE_HOOK_TWIN_OPEN
 
 static void chk(const char *what, long got, long want)
 {
@@ -164,6 +208,55 @@ static void test_a_link_at_the_name_is_left_alone(void)
 	chk("a link at the name: not there", drop(tree, &st, 0, lost, sizeof lost), WPE_TREE_NOT_THERE);
 	chk_true("a link at the name: the target is untouched", exists(keep));
 	unlink(tree);
+	unlink(keep);
+	rmdir(victim);
+}
+
+/* What the system calls an open that met a link is no matter: the walk looks at the name.  The head's
+   open fails with the word FreeBSD (EMLINK) or NetBSD (EFTYPE) uses while a link stands at the name: not
+   there, nothing touched.  The same word with the made folder still at the name is a removal that
+   stopped, named, and the folder stays.  Red on a walk that decides from the errno alone. */
+static void test_a_link_at_the_name_is_left_alone_whatever_the_system_says(void)
+{
+	static const int words[] = {
+		EMLINK,
+#ifdef EFTYPE
+		EFTYPE,
+#endif
+	};
+	char tree[WPE_PATH_SIZE], victim[WPE_PATH_SIZE], keep[WPE_PATH_SIZE], lost[WPE_PATH_SIZE];
+	struct stat st;
+	size_t i;
+
+	if (test_mkdir_mode(root, "victim3", TREE_MODE) != 0)
+		return;
+	join(victim, sizeof victim, root, "victim3");
+	join(keep, sizeof keep, victim, "keep");
+	if (test_put_mode(victim, "keep", "x\n", TREE_MODE) != 0)
+		return;
+	for (i = 0; i < sizeof words / sizeof words[0]; i++) {
+		if (make_tree("said", tree, sizeof tree, &st) != 0 || rmdir(tree) != 0 || symlink(victim, tree) != 0) {
+			printf("FAIL: link setup: %s\n", strerror(errno));
+			fails++;
+			break;
+		}
+		snprintf(open_fail_at, sizeof open_fail_at, "%s", tree);
+		open_fail_with = words[i];
+		chk("a link at the name, by the system's word: not there", drop(tree, &st, 0, lost, sizeof lost),
+		    WPE_TREE_NOT_THERE);
+		open_fail_at[0] = '\0';
+		chk_true("a link at the name, by the system's word: the target is untouched", exists(keep));
+		unlink(tree);
+		if (make_tree("said", tree, sizeof tree, &st) != 0)
+			break;
+		snprintf(open_fail_at, sizeof open_fail_at, "%s", tree);
+		chk("the made folder at the name, the same word: the removal stopped",
+		    drop(tree, &st, 0, lost, sizeof lost), -1);
+		open_fail_at[0] = '\0';
+		chk_true("and the stop is named", strcmp(lost, tree) == 0);
+		chk_true("and the folder stays", exists(tree));
+		rmdir(tree);
+	}
 	unlink(keep);
 	rmdir(victim);
 }
@@ -543,6 +636,7 @@ int main(void)
 	test_a_mode_000_overlay_work_folder_is_entered_and_removed();
 	test_a_link_is_never_followed_out_of_the_tree();
 	test_a_link_at_the_name_is_left_alone();
+	test_a_link_at_the_name_is_left_alone_whatever_the_system_says();
 	test_a_file_the_user_cannot_write_goes();
 	test_a_deep_tree_goes_and_one_beyond_the_limit_stays();
 	test_another_folder_at_the_name_is_left_alone();

@@ -4686,6 +4686,21 @@ static void test_a_place_at_in_or_over_another_path_is_refused_with_the_first_pa
 	hv_restore(root);
 }
 
+#define HOST_MOUNT_TABLE "/proc/self/mountinfo"   /* where the sandbox view reads the other paths of a place */
+
+/**
+ * the_host_mount_table_is_there - Can a sandbox view be made on this system at all?
+ *
+ * The view reads where the system's file systems are mounted and refuses when it cannot (the row on a
+ * table that is not there pins that).  The table is Linux's, as is the sandbox, so a row that needs a
+ * view that is not refused says by name that a system without the table cannot show it.
+ */
+static int the_host_mount_table_is_there(const char *row)
+{
+	return test_observation(access(HOST_MOUNT_TABLE, R_OK) == 0, row,
+	                        "this system has no " HOST_MOUNT_TABLE ", so every sandbox view is refused");
+}
+
 /* @scenario SC-ai-contain-credential-listed */
 static void test_a_credential_place_listed_by_the_user_is_shown_and_remembered_for_the_pane(void)
 {
@@ -4694,6 +4709,8 @@ static void test_a_credential_place_listed_by_the_user_is_shown_and_remembered_f
 	WpeContainSystem sys;
 	char root[PATH_MAX], ssh[PATH_MAX], bin[PATH_MAX], ws[PATH_MAX], note[512];
 
+	if (!the_host_mount_table_is_there("a credential place the user listed"))
+		return;
 	if (hv_tree(root, sizeof root))
 		return;
 	hv_environment(root);

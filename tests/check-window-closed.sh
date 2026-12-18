@@ -176,10 +176,14 @@ mentions() {
 
 # scan_rules - rule 1, rule 4 (including reverse action lookup), and rule 5.
 # Input is the statement stream.  Output is the common counted finding form.
+# The two lists span lines, so they reach awk through the environment: a -v
+# value is read as a string literal, and the BSDs' awk refuses a newline in
+# one ("newline in string").
 scan_rules() {
-  awk -F'|' -v commands="$COMMANDS" -v aliases="$ALIASES" \
-      -v actions="$ACTIONS" '
+  WCLOSED_COMMANDS=$COMMANDS WCLOSED_ACTIONS=$ACTIONS awk -F'|' -v aliases="$ALIASES" '
     BEGIN {
+      commands = ENVIRON["WCLOSED_COMMANDS"]
+      actions = ENVIRON["WCLOSED_ACTIONS"]
       nc = split(commands, c, " ")
       for (i = 1; i <= nc; i++) if (c[i] != "") listed[c[i]] = 1
       na = split(actions, a, " ")

@@ -37,8 +37,8 @@ done
 # and the one interactive program word of e_shell_plan.
 scan_login_shell() {
   grep -HnE '(^|[^A-Za-z0-9_])user_shell([^A-Za-z0-9_]|$)' "$@" 2>/dev/null |
-    grep -vE '^(|.+/)we_main\.c:[0-9]+:' |
-    grep -vE '^(|.+/)we_fl_unix\.c:[0-9]+:[[:space:]]*wpe_startplan_word\(plan, user_shell, WPE_WORD_PROGRAM, WPE_FROM_USER, NULL\);'
+    grep -vE '^(.+/)?we_main\.c:[0-9]+:' |
+    grep -vE '^(.+/)?we_fl_unix\.c:[0-9]+:[[:space:]]*wpe_startplan_word\(plan, user_shell, WPE_WORD_PROGRAM, WPE_FROM_USER, NULL\);'
 }
 
 # Prints a bare -c in a start-plan carrier or in a carrier word array.  The
@@ -52,7 +52,7 @@ scan_carrier_option() {
 scan_interpreter() {
   grep -HnF '"/bin/sh"' "$@" 2>/dev/null |
     grep -vE '^[^:]*:[0-9]+:[[:space:]]*(/\*|\*|//)' |
-    grep -vE '^(|.+/)we_startplan\.h:[0-9]+:[[:space:]]*#define[[:space:]]+WPE_STARTPLAN_SHELL[[:space:]]+"/bin/sh"'
+    grep -vE '^(.+/)?we_startplan\.h:[0-9]+:[[:space:]]*#define[[:space:]]+WPE_STARTPLAN_SHELL[[:space:]]+"/bin/sh"'
 }
 
 . "$(dirname "$0")/workdir.sh"

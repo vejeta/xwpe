@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include "linebuf.h"
+#include "test_pathlimit.h"
 #include "testdir.h"
 #include "../we_path.h"
 #include "../we_places.h"
@@ -43,6 +44,7 @@
 #define OTHERS_WRITABLE  0777
 #define STICKY_OTHERS    01777
 #define DEEP_FOLDER_NAME 200
+#define DEEP_LEAF_SPARE  12   /* the deep folder leaves less room than the run folder's name takes */
 
 static int fails;
 static char said[SAY_SIZE];
@@ -774,7 +776,7 @@ static void test_a_safe_tmpdir_too_deep_for_the_folder_falls_back_and_says_so(vo
 	int rc;
 
 	real_of(root, stop, sizeof stop);
-	if (make_deep(stop, WPE_PATH_SIZE - 12, leaf, sizeof leaf) != 0) {
+	if (make_deep(stop, test_path_limit(stop, sizeof leaf) - DEEP_LEAF_SPARE, leaf, sizeof leaf) != 0) {
 		remove_deep(leaf, stop);
 		return;
 	}

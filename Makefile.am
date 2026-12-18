@@ -645,15 +645,16 @@ test_fieldtake_CFLAGS = $(TEST_CFLAGS)
 # /tmp) and how it is made and named: the owner's rows, the editor's trace and
 # the debug folders' owner played by stand-ins.
 check_PROGRAMS += test_rundir
-test_rundir_SOURCES = tests/test_rundir.c we_testseam.c we_rundir.c we_treedrop.c we_write.c we_seen.c we_winkind.c we_places.c we_path.c we_fmt.c we_runhash.c we_read.c
+test_rundir_SOURCES = tests/test_rundir.c tests/test_pathlimit.h we_testseam.c we_rundir.c we_treedrop.c we_write.c we_seen.c we_winkind.c we_places.c we_path.c we_fmt.c we_runhash.c we_read.c
 test_rundir_CFLAGS = $(TEST_CFLAGS)
 
 # The walk that removes a folder of the editor's own with the folders a
 # command left unreadable (we_treedrop.c): the owner's rows, path owner only.
 # Must also run on the BSD VMs and the macOS mirror before the pass closes.
 check_PROGRAMS += test_treedrop
-test_treedrop_SOURCES = tests/test_treedrop.c we_treedrop.c we_path.c we_fmt.c
+test_treedrop_SOURCES = tests/test_treedrop.c tests/interpose.h we_treedrop.c we_path.c we_fmt.c
 test_treedrop_CFLAGS = $(TEST_CFLAGS)
+test_treedrop_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 
 # The pattern Function Index looks for in every MANPATH folder
 # (we_manpat.h): built through the path owner, whole or refused.

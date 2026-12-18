@@ -176,42 +176,17 @@ writers() {
     }' "$1"
 }
 
-# finds FILE FUNCTION CALL - is CALL on a line of the body of FUNCTION?
-# Prints "seen" when the function is defined and "found" when it calls CALL.
-finds() {
-  awk -v want="$2" -v call="$3" '
-    function nest(s,    k, ch, n) {
-      n = length(s)
-      for (k = 1; k <= n; k++) {
-        ch = substr(s, k, 1)
-        if (ch == "{") depth++
-        else if (ch == "}") depth--
-      }
-    }
-    BEGIN { depth = 0; header = ""; cur = ""; seen = 0; found = 0 }
-    {
-      if (depth == 0 && $0 ~ /^[A-Za-z_]/) {
-        header = ""
-        if (match($0, /[A-Za-z_][A-Za-z0-9_]*[ \t]*\(/)) {
-          header = substr($0, RSTART, RLENGTH); sub(/[ \t]*\($/, "", header)
-        }
-      }
-      before = depth
-      nest($0)
-      if (before == 0 && depth > 0) cur = header
-      if (cur == want) {
-        seen = 1
-        if (index($0, call) > 0) found = 1
-      }
-      if (depth == 0) cur = ""
-    }
-    END { if (seen) print "seen"; if (found) print "found" }' "$1"
-}
-
-# callers FILE REGEX - "function|line" for each line of a function body of
-# the (stripped) FILE that matches the extended regex REGEX.
-callers() {
-  awk -v re="$2" '
+# bodies FILE - write FILE.b once: "function|line|text" for each line of a
+# function body of the (stripped) FILE.  A function is the identifier before
+# the "(" of the last header at the left margin, and its body runs from the
+# line that opens its brace to the line that closes it.  Every rule asks many
+# questions of the same bodies; walking the braces character by character for
+# each question made one scan take minutes, so the walk is done once per file
+# and the questions read its result.  A stripped file is made fresh for each
+# scan and never changed after, so the result cannot go stale.
+bodies() {
+  [ -f "$1.b" ] && return 0
+  awk '
     function nest(s,    k, ch, n) {
       n = length(s)
       for (k = 1; k <= n; k++) {
@@ -232,10 +207,35 @@ callers() {
       before = depth
       nest(line)
       if (before == 0 && depth > 0) fn = header
-      if (fn != "" && (before > 0 || depth > 0) && line ~ re)
-        print fn "|" NR
+      if (fn != "" && (before > 0 || depth > 0))
+        print fn "|" NR "|" line
       if (depth == 0) fn = ""
-    }' "$1"
+    }' "$1" > "$1.b"
+}
+
+# finds FILE FUNCTION CALL - is CALL on a line of the body of FUNCTION?
+# Prints "seen" when the function is defined and "found" when it calls CALL.
+finds() {
+  bodies "$1"
+  awk -F'|' -v want="$2" -v call="$3" '
+    BEGIN { seen = 0; found = 0 }
+    $1 == want {
+      seen = 1
+      text = $0; sub(/^[^|]*\|[^|]*\|/, "", text)
+      if (index(text, call) > 0) found = 1
+    }
+    END { if (seen) print "seen"; if (found) print "found" }' "$1.b"
+}
+
+# callers FILE REGEX - "function|line" for each line of a function body of
+# the (stripped) FILE that matches the extended regex REGEX.
+callers() {
+  bodies "$1"
+  awk -F'|' -v re="$2" '
+    {
+      text = $0; sub(/^[^|]*\|[^|]*\|/, "", text)
+      if (text ~ re) print $1 "|" $2
+    }' "$1.b"
 }
 
 # only_in FILE REGEX RULE WHAT ALLOWED... - every function of the stripped FILE

@@ -229,6 +229,28 @@ int wpe_tree_identity(const char *path, dev_t *dev, ino_t *ino)
 }
 
 /**
+ * tree_head_not_there - Is a failed open of the head because its name no longer leads to a folder?
+ * @path: the head; @err: the errno of the open that never follows a link.
+ * Return: 1 when nothing, a link or a file stands at the name, else 0.
+ *
+ * What the user gets: a link put where the editor's folder was is left alone
+ * on every system and is not reported as a removal that stopped.  The name is
+ * looked at again rather than the errno trusted alone: an open with
+ * O_NOFOLLOW refuses a link with ELOOP on Linux and OpenBSD, EMLINK on
+ * FreeBSD and EFTYPE on NetBSD.
+ */
+static int tree_head_not_there(const char *path, int err)
+{
+ struct stat st;
+
+ if (err == ENOENT || err == ELOOP || err == ENOTDIR)
+  return 1;
+ if (lstat(path, &st) != 0)
+  return errno == ENOENT;
+ return !S_ISDIR(st.st_mode);
+}
+
+/**
  * wpe_tree_drop - See we_treedrop.h.
  *
  * What the user gets: a folder is removed only when the name still leads to the folder the editor
@@ -241,8 +263,10 @@ int wpe_tree_drop(const char *path, dev_t dev, ino_t ino, mode_t mode, long boun
 
  lost[0] = '\0';
  fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+ if (fd < 0 && tree_head_not_there(path, errno))
+  return WPE_TREE_NOT_THERE;
  if (fd < 0)
-  return errno == ENOENT || errno == ELOOP || errno == ENOTDIR ? WPE_TREE_NOT_THERE : tree_lost(lost, lostn, path);
+  return tree_lost(lost, lostn, path);
  if (fstat(fd, &st) != 0 || st.st_uid != geteuid() || (st.st_mode & TREE_IDENTITY_MASK) != mode ||
      st.st_dev != dev || st.st_ino != ino) {
   close(fd);
