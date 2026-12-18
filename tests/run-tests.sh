@@ -173,7 +173,7 @@ build_asan_binary() {
 # knows it), so a full check runs one unit per processor; one when none can
 # tell.
 cpu_count() {
-  nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1
+  nproc 2>/dev/null || getconf NPROCESSORS_ONLN 2>/dev/null || echo 1  # gnu-ok: nproc first for its affinity, getconf where it is missing
 }
 
 # asan_check - run the whole of `make check` (every C unit and every check
