@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import time
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.dirname(HERE)
@@ -116,6 +117,15 @@ class ChannelMiscount(AssertionError):
 
 # ---- the dump --------------------------------------------------------------
 
+# Where a window's title lives in the top row of its frame (we_wind.c
+# e_frame_title_room): the first title cell is this far right of the left
+# corner, the window number this far left of the right corner.
+TITLE_FIRST_COL = 7
+TITLE_NUMBER_COLS = 7
+WIDE_CELLS = 2
+# The frame's line pieces come in the dump as the codes below a blank.
+FRAME_LINE_PIECES = "".join(chr(code) for code in range(0x20))
+
 def unescape(text):
     """The bytes a dump field stands for (``\\xHH`` back to the byte)."""
     out = bytearray()
@@ -212,9 +222,16 @@ class Dump:
         self.windows = {}
         self.find = None
         self.menu = None         # (bar entry, [row text]) while a dropdown is open
+        # The cells the editor drew, row by row: {screen row: text}.  A wide
+        # character is there once, a frame's line piece is its code as a
+        # control character; a row with nothing in it is not here.
+        self.screen = {}
         self.raw = "\n".join(lines)
         for line in lines[1:]:
-            if line.startswith("M "):
+            if line.startswith("R "):
+                _, row, text = line.split(" ", 2)
+                self.screen[int(row)] = unescape(text).decode("utf-8", "replace")
+            elif line.startswith("M "):
                 _, bar, count, texts = line.split(" ", 3)
                 rows = texts.split("|")
                 assert len(rows) == int(count), line
@@ -233,6 +250,34 @@ class Dump:
     def win(self):
         """The top window, if it is a text window."""
         return self.windows.get(self.top)
+
+    def screen_cells(self, row):
+        """[(column, character)] of screen row @row: the dump holds a wide
+        character once, so the columns after it are counted by its width."""
+        cells, column = [], 0
+        for char in self.screen.get(row, ""):
+            cells.append((column, char))
+            column += WIDE_CELLS if unicodedata.east_asian_width(char) in "WF" else 1
+        return cells
+
+    def frame_title(self, n):
+        """What window @n's frame shows as its title, read from the cells the
+        editor drew: the characters between the frame's line pieces, from the
+        first title cell (7 right of the left corner) to the cell before the
+        window number, without the blank that ends it."""
+        view = self.windows[n].view
+        top, left, right = view[2], view[3], view[5]
+        first, last = left + TITLE_FIRST_COL, right - TITLE_NUMBER_COLS - 1
+        shown = "".join(char for column, char in self.screen_cells(top)
+                        if first <= column <= last)
+        return shown.strip(FRAME_LINE_PIECES + " ")
+
+    def frame_number(self, n):
+        """The character drawn at the window number's cell of window @n."""
+        view = self.windows[n].view
+        top, right = view[2], view[5]
+        at = right - TITLE_NUMBER_COLS
+        return dict(self.screen_cells(top)).get(at, "")
 
 
 def _split_l(line):

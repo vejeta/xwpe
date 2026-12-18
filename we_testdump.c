@@ -33,6 +33,11 @@
 /* The first byte above printable ASCII, and the last printable one. */
 #define DUMP_PRINT_FIRST      0x20
 #define DUMP_PRINT_LAST       0x7e
+/* A screen cell's code: DEL, the first code above the C1 controls, and what a
+   cell that holds no character is written as. */
+#define DUMP_DEL              0x7f
+#define DUMP_NONCONTROL_FIRST 0xa0
+#define DUMP_NOT_A_CHAR       '?'
 /* No key has been dumped yet. */
 #define DUMP_SEQ_NONE         (-1L)
 /* How an L line says the line ends: with its line break, or as a soft row
@@ -371,6 +376,82 @@ static void dump_windows(DumpBuf *d)
 }
 
 /**
+ * dump_screen_cell - Add the character of one screen cell to @d.
+ * @cell: the cell; a code below a blank or in the C1 range (the frame's line
+ * pieces) is written \xHH, a character above ASCII as its UTF-8 bytes.
+ *
+ * What the reader gets: the cell as the grid holds it, one character a cell.
+ */
+static void dump_screen_cell(DumpBuf *d, const SCREENCELL *cell)
+{
+ unsigned char utf8[E_UTF8_MAX_BYTES];
+ int ch = cell->ch;
+ int bytes;
+
+ if (ch >= DUMP_PRINT_FIRST && ch <= DUMP_PRINT_LAST)
+ {
+  unsigned char one = (unsigned char)ch;
+
+  dump_bytes(d, &one, 1, 1);
+  return;
+ }
+ if (ch < DUMP_PRINT_FIRST || (ch >= DUMP_DEL && ch < DUMP_NONCONTROL_FIRST))
+ {
+  dump_printf(d, "\\x%02x", ch & 0xff);
+  return;
+ }
+ if (ch > E_UTF8_LAST_CODEPOINT ||
+     (ch >= E_UTF8_SURROGATE_LO && ch <= E_UTF8_SURROGATE_HI))
+ {
+  dump_printf(d, "\\x%02x", DUMP_NOT_A_CHAR);
+  return;
+ }
+ bytes = e_utf8_encode(ch, utf8);
+ dump_bytes(d, utf8, bytes, 1);
+}
+
+/**
+ * dump_screen_row - Add the R line of screen row @y, unless it is blank.
+ *
+ * What the reader gets: what the editor drew in that row, a wide character
+ * once (its spacer skipped), without the blanks at its end, so a test reads
+ * what the user sees from the cells and never from the fit's own answer.
+ */
+static void dump_screen_row(DumpBuf *d, int y)
+{
+ const SCREENCELL *row = schirm + (size_t)y * (size_t)MAXSCOL;
+ int last = -1;
+ int x;
+
+ for (x = 0; x < MAXSCOL; x++)
+  if (row[x].ch != ' ' && !(row[x].flags & CELL_WIDE_SPACER))
+   last = x;
+ if (last < 0)
+  return;
+ dump_printf(d, "R %d ", y);
+ for (x = 0; x <= last; x++)
+ {
+  if (row[x].flags & CELL_WIDE_SPACER)
+   continue;
+  dump_screen_cell(d, &row[x]);
+ }
+ dump_printf(d, "\n");
+}
+
+/**
+ * dump_screen - Add one R line per screen row that holds something.
+ */
+static void dump_screen(DumpBuf *d)
+{
+ int y;
+
+ if (!wpe_grid_ready())
+  return;
+ for (y = 0; y < MAXSLNS; y++)
+  dump_screen_row(d, y);
+}
+
+/**
  * dump_menu - Add the M line: the dropdown that is open, if one is.
  *
  * A test on a display with no text screen reads the menu's shape here, the
@@ -446,6 +527,7 @@ static void dump_state(int waiting)
  dump_ask_counts(&d);
  dump_printf(&d, "\n");
  dump_windows(&d);
+ dump_screen(&d);
  dump_menu(&d);
  dump_find(&d);
  dump_printf(&d, "E %ld\n", dump_keys);

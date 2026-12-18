@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A window title too long for its window now keeps the file name.  The
+  folders in front give way: "..." stands for the folders left out and "~"
+  for your home folder.  File names with accented or wide letters are drawn
+  whole in titles, and a character in a name that could change how it reads
+  is shown as a code.
 * The assistant's question box shows a character that reorders or hides
   text (a right-to-left override or isolate, a direction mark, the byte
   order mark) as \uNNNN, as the start-command question already did, so a

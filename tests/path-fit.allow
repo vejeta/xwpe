@@ -9,11 +9,6 @@
 # its lines, so the file ends empty.  Sites 2, 7, 16, 17 and 19 have no line:
 # none holds a construct the script reads (its header says why for each).
 
-# Site 1: the frame title, cut by bytes with an inline mark.
-
-F1|we_wind.c|strcat(short_name, "...")|1|site 1
-F8|we_wind.c|short_name[width - 17]|1|site 1
-
 # Site 3: the list picker rows.
 F2|we_ai_ui.c|s->labels[row]|1|site 3
 

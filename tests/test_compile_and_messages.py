@@ -21,7 +21,7 @@ import deep_folder
 from host_tools import require
 from wpe_driver import (WAIT_SCALE, WpeSession, wait_screen, watch_for,
                         COMPILER_LINE_TAIL, active_window_title, cols_for,
-                        incoherence, late_reader_c_program, paste_text, end_paste_until,
+                        late_reader_c_program, paste_text, end_paste_until,
                         PASTE_LINES,
                         PASTE_BYTES_PER_LINE)
 
@@ -950,19 +950,18 @@ TITLE_FOLDER_BYTES = 120    # a folder whose path cannot fit the title of an 80 
 
 
 # @scenario SC-compile-24
-@incoherence("show a path that does not fit (FINDINGS-open.md): the editor "
-             "cuts a window's title at its head and drops the file name, "
-             "and cuts by bytes")
 def test_a_title_cut_for_a_long_path_keeps_the_file_name(tmp_path):
     """A file in a folder whose path is longer than the title of a 80 column
     window: the title the user reads must still say which file it is.  The
-    editor keeps the head of the path and puts "..." where the file name
-    was (we_wind.c e_std_rahmen)."""
+    folders in front give way (`...`, `~`), the file name stays at the end;
+    a frame that kept the head of the path ended the title with "..."
+    where the name was.  Whether the title holds the mark is not asked: a
+    name may hold "..." itself."""
     deep = deep_folder.at_least(tmp_path, TITLE_FOLDER_BYTES, leaf="t.c")
     name = os.path.relpath(os.path.join(deep, "t.c"), str(tmp_path))
     with WpeSession(str(tmp_path), UNDEF_AT_3_C, filename=name) as w:
         shown = active_window_title(w.display())
-    assert not shown.elided and shown.text.endswith("t.c"), \
+    assert shown.text.endswith("/t.c"), \
         "the title lost the file name: %r" % shown.text
 
 

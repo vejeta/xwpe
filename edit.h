@@ -1187,6 +1187,7 @@ void e_invalidate_area(int xa, int ya, int xe, int ye);
 void e_pr_line(int y, FENSTER *f);
 void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw,
   int frb, int fes);
+int e_frame_title_room(int xa, int xe, int has_number);
 void e_ed_rahmen(FENSTER *f, int sw);
 int e_schirm(FENSTER *f, int sw);
 int e_size_move(FENSTER *f);

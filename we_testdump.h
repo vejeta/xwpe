@@ -32,6 +32,11 @@
             begin, 2 block end, 3 find start, 4 find end, 5 anchor>
      L <n> <H|S> <bytes>          (one per line of window n; H ends with a
                                    line break, S is a soft row)
+     R <row> <text>               (one per screen row that holds anything: the
+                                   cells the editor drew, a wide character
+                                   once with its spacer left out, no blanks
+                                   at the end; a frame's line piece is its
+                                   code as \xHH)
      M <bar entry> <rows> <text>|<text>|...     (only while a dropdown is open;
                                    the text of a row is its words and keys)
      F <search> <replace> <sw>

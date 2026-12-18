@@ -188,7 +188,6 @@ COPY|we_unix.c|e_find_files|1|sized|the destination is allocated at its sources'
 COPY|we_unix.c|e_find_dir|1|sized|the destination is allocated at its sources' length just before
 COPY|we_wind.c|e_startcmd_rows|1|sized|the destination is allocated at its sources' length just before
 COPY|we_wind.c|e_ed_rahmen|3|sized|the destination is allocated at its sources' length just before
-COPY|we_wind.c|e_std_rahmen|1|checked|the name was longer than the width asked before it is cut to fit
 COPY|we_wind.c|e_add_df|2|sized|the destination is allocated at its sources' length just before
 COPY|we_wind.c|e_make_win_list|1|sized|the destination is allocated at its sources' length just before
 COPY|WeXterm.c|x_palette_resource_names|1|text|a fixed text into 8 bytes

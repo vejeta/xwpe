@@ -473,7 +473,12 @@ Windows can be tiled (@kbd{Alt-W T}), cascaded (@kbd{Alt-W A}), zoomed
 
 Each window has:
 @itemize @bullet
-@item A title bar showing the file name and a close button.
+@item A title bar showing the file name and a close button.  A name too
+long for the window keeps the file name and the folders next to it:
+@samp{...} stands for the folders left out and @samp{~} for your home
+folder.  Accented and wide letters in a name are drawn whole, and a
+character in a name that could change how it reads is shown as a code
+such as @samp{@backslashchar{}u202e}.
 @item Horizontal and vertical scrollbars.
 @item A status line showing the cursor position, the edit mode and, at its
 left, the file's line-ending letter (@samp{A} for LF, @samp{D} for CRLF).

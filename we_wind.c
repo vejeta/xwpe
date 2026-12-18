@@ -17,6 +17,7 @@
 #include "we_testseam.h"
 #include "we_startcmd.h"
 #include "we_startplan.h"
+#include "we_fit.h"
 #include <stdarg.h>
 #include <wchar.h>
 #ifdef WPE_AI
@@ -36,6 +37,21 @@ extern void e_lsp_bar_label(FENSTER *f);   /* name the LSP bar after the server 
    e_std_rahmen call -- used to draw a read-only window's name dimmed.  Reset to
    -1 by the caller right after. */
 static int g_rahmen_hdr_frb = -1;
+
+/* Where a frame's title lives in its top row.  The text starts this many
+   cells right of the left corner (the padlock or wrench sits at +2 and +3 and
+   the blank before the text at +6); the window number stands this many cells
+   left of the right corner, the zoom and close buttons start this many. */
+#define FRAME_TITLE_FIRST_COL     7
+#define FRAME_NUMBER_COLS_FROM_E  7
+#define FRAME_BUTTONS_COLS_FROM_E 5
+/* A title room narrower than this draws no title at all. */
+#define FRAME_TITLE_MIN_ROOM      5
+/* e_pr_text: no hot key in the text. */
+#define FRAME_TITLE_NO_HOT        (-1)
+
+static void e_frame_draw(int xa, int ya, int xe, int ye, char *name, int sw,
+  int frb, int fes, int has_number);
 
 static int e_scale_y(int val, int old_slns, int new_slns)
 {
@@ -2421,10 +2437,39 @@ static void e_ed_rahmen_listed(FENSTER *f, int sw)
   shadow = f->fb->ne.fb;
  }
  if (e_window_title_text(f)[0])
-  e_std_rahmen(f->a.x, f->a.y, f->e.x, f->e.y, (char *)e_window_title_text(f),
-    sw, frame, shadow);
+  e_frame_draw(f->a.x, f->a.y, f->e.x, f->e.y, (char *)e_window_title_text(f),
+    sw, frame, shadow, f->winnum >= 0);
  else
-  e_std_rahmen(f->a.x, f->a.y, f->e.x, f->e.y, NULL, sw, frame, shadow);
+  e_frame_draw(f->a.x, f->a.y, f->e.x, f->e.y, NULL, sw, frame, shadow,
+    f->winnum >= 0);
+}
+
+/**
+ * e_header_fit_path - Fit the title of an editor window, a path, into the
+ * room its frame has.
+ * @header: a heap text, handed over; @f: the window.
+ *
+ * What the user gets: a path too long for its window keeps its file name and
+ * the folders next to it, with ... for the folders left out and ~ for the
+ * home folder, instead of losing the name at its end.
+ * Return: the fitted heap text (the old one is freed), or @header itself when
+ * there is no room for a title or no memory.
+ */
+static char *e_header_fit_path(char *header, const FENSTER *f)
+{
+ int room = e_frame_title_room(f->a.x, f->e.x, f->winnum >= 0);
+ size_t size;
+ char *fitted;
+
+ if (header == NULL || room < FRAME_TITLE_MIN_ROOM)
+  return(header);
+ size = WPE_FIT_SIZE(room);
+ fitted = (char *)WpeMalloc(size);
+ if (fitted == NULL)
+  return(header);
+ (void)wpe_fit_path(fitted, size, header, room, 0);
+ WpeFree(header);
+ return(fitted);
 }
 
 /*    Frame for edit window   */
@@ -2486,8 +2531,9 @@ void e_ed_rahmen(FENSTER *f, int sw)
    g_rahmen_hdr_frb = f->fb->es.fb;       /* dim the locked-file title */
   if (kind == WIN_PIPE)
    header = e_win_header_with_pipe_mark(f, header);
-  e_std_rahmen(f->a.x, f->a.y, f->e.x, f->e.y, header, sw, f->fb->er.fb,
-    f->fb->es.fb);
+  header = e_header_fit_path(header, f);
+  e_frame_draw(f->a.x, f->a.y, f->e.x, f->e.y, header, sw, f->fb->er.fb,
+    f->fb->es.fb, f->winnum >= 0);
   g_rahmen_hdr_frb = -1;
   if (f->e.x - f->a.x > 8)
   {
@@ -3876,12 +3922,91 @@ static void e_draw_window_buttons(FENSTER *f)
  }
 }
 
+/**
+ * e_frame_title_room - The cells a frame's title may take in its top row.
+ * @xa/@xe: the frame's left and right columns; @has_number: whether the
+ * window number is drawn in the row.
+ *
+ * What the user gets: a title never runs under the window number or the
+ * buttons, on the terminal, X11 and Wayland alike.  The text starts at
+ * xa + 7 and is followed by one blank; with a number that blank is the cell
+ * before it, without one the room ends before the zoom button.
+ * Return: the cells; 0 or less when the frame is too narrow for a title.
+ */
+int e_frame_title_room(int xa, int xe, int has_number)
+{
+ int last = xe - FRAME_BUTTONS_COLS_FROM_E;
+
+ if (has_number)
+  last = xe - FRAME_NUMBER_COLS_FROM_E;
+ return last - 1 - (xa + FRAME_TITLE_FIRST_COL);
+}
+
+/**
+ * e_frame_title_column - Where a title of @cells cells starts in a room.
+ * @room: from e_frame_title_room.
+ *
+ * What the user gets: a title that fits is centred over the frame, moved
+ * left when its end would pass the room's end; one that fills the room
+ * starts at the first title cell.
+ */
+static int e_frame_title_column(int xa, int xe, int room, int cells)
+{
+ int first = xa + FRAME_TITLE_FIRST_COL;
+ int x = (xa + xe - cells) / 2;
+
+ if (x < first)
+  x = first;
+ if (x + cells > first + room)
+  x = first + room - cells;
+ return x;
+}
+
+/**
+ * e_frame_title_draw - Draw the title of a frame inside its room.
+ * @col: the title's attribute.
+ *
+ * What the user gets: a title wider than the room is cut at a whole
+ * character with the editor's mark, a letter above ASCII or a wide character
+ * is drawn whole, and no control byte of a name reaches the screen.
+ */
+static void e_frame_title_draw(int xa, int ya, int xe, const char *name, int col,
+  int has_number)
+{
+ int room = e_frame_title_room(xa, xe, has_number);
+ size_t size;
+ char *shown;
+ WpeFit fit;
+
+ if (room < FRAME_TITLE_MIN_ROOM)
+  return;
+ size = WPE_FIT_SIZE(room);
+ shown = (char *)WpeMalloc(size);
+ if (shown == NULL)
+  return;
+ fit = wpe_fit_start(shown, size, name, room);
+ e_pr_text(e_frame_title_column(xa, xe, room, fit.cells), ya, shown, col, 0,
+           FRAME_TITLE_NO_HOT, col);
+ WpeFree(shown);
+}
+
 void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw, int frb,
   int fes)
 {
+ e_frame_draw(xa, ya, xe, ye, name, sw, frb, fes, 0);
+}
+
+/**
+ * e_frame_draw - Draw a frame with its title; e_std_rahmen for a frame with
+ * no window number, e_ed_rahmen for a window that has one.
+ * @has_number: whether the caller draws the window number in the top row,
+ * which takes room from the title.
+ */
+static void e_frame_draw(int xa, int ya, int xe, int ye, char *name, int sw,
+  int frb, int fes, int has_number)
+{
  int i, hfrb;
  char rhm[2][6];
- char *short_name;
 
  hfrb = (g_rahmen_hdr_frb >= 0) ? g_rahmen_hdr_frb : frb;
    
@@ -3904,23 +4029,7 @@ void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw, int frb,
  e_pr_char(xe, ye, rhm[sw][3], frb);
 
  if (name && xe - xa > 6)
- {
-  int width = xe - xa;
-  int nlen = strlen(name);
-  if (nlen <= width - 14)
-   e_pr_str((xa+xe-nlen)/2, ya, name, hfrb, 0, 0, 0, 0);
-  else if (width > 20)
-  {
-   short_name = strdup(name);
-   if (short_name)
-   {
-    short_name[width - 17] = '\0';
-    strcat(short_name, "...");
-    e_pr_str(xa + 7, ya, short_name, hfrb, 0, 0, 0, 0);
-    free(short_name);
-   }
-  }
- }
+  e_frame_title_draw(xa, ya, xe, name, hfrb, has_number);
  if (sw != 0)
   e_draw_titlebar_buttons(xa, ya, xe, frb, fes);
 }

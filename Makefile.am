@@ -2667,6 +2667,8 @@ EXTRA_DIST = \
   tests/test_project_persist.py \
   tests/test_project_hold.py \
   tests/test_window_views.py \
+  tests/test_window_title_fit.py \
+  tests/test_testdump.py \
   tests/test_window_menu.py \
   tests/test_block.py \
   tests/test_block_asan.py \
@@ -3362,6 +3364,7 @@ EXTRA_DIST = \
   tests/wayland/test_waitline_both.py \
   tests/wayland/test_scrollbar_pixels.py \
   tests/wayland/test_window_zoom_redraw.py \
+  tests/wayland/test_window_title_fit.py \
   tests/wayland/test_window_kind.py \
   tests/wayland/test_window_life_composer.py \
   tests/wayland/test_window_life_position.py \
@@ -3484,6 +3487,7 @@ EXTRA_DIST = \
   tests/x11/test_window_no_file.py \
   tests/x11/test_scrollbar_pixels.py \
   tests/x11/test_window_zoom_redraw.py \
+  tests/x11/test_window_title_fit.py \
   tests/x11/test_write_owner.py \
   tests/check-dist-files.sh \
   tests/check-run-tests-python.sh \

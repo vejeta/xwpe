@@ -4034,9 +4034,11 @@ def write_source(path, source):
     no text can hold), with no end-of-line translation either way.
 
     What the row gains: the seed of a file class is what the editor reads
-    from disk, byte for byte."""
+    from disk, byte for byte.  The folders above the file are made when they
+    are not there, so a row can start the editor on a deep path."""
     if isinstance(source, str):
         source = source.encode("utf-8")
+    os.makedirs(os.path.dirname(os.fspath(path)), exist_ok=True)
     with open(path, "wb") as fh:
         fh.write(source)
 
