@@ -169,6 +169,13 @@ build_asan_binary() {
   ln -sfn we-asan "$top/xwpe-asan" # and the graphical rows need the graphical name
 }
 
+# cpu_count - the processors this run may use (its affinity where nproc
+# knows it), so a full check runs one unit per processor; one when none can
+# tell.
+cpu_count() {
+  nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1
+}
+
 # asan_check - run the whole of `make check` (every C unit and every check
 # script) on a build made with AddressSanitizer and UBSan, leak detection on,
 # in .asan-check, a copy of the sources that is not this tree: this tree is
@@ -177,6 +184,8 @@ build_asan_binary() {
 # any unit fails that unit instead of passing unseen; UB is made fatal because
 # the default only prints it and the unit still passes.  -k so one failing
 # unit does not hide the rest; the failures are listed in test-suite.log.
+# The units run side by side: one after another they outgrew the forty
+# minutes a CI runner gives the step.
 asan_check() {
   # The copy lives outside this repository: a build folder inside a git work
   # tree makes the assistant's git-work rule (test_ai_contain) and the shell
@@ -197,7 +206,7 @@ asan_check() {
    ASAN_OPTIONS="detect_leaks=1:abort_on_error=0" \
    UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
    XWPE_UNDER_SANITIZER=1 \
-   make -k check \
+   make -k -j"$(cpu_count)" check \
      CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" \
      LDFLAGS="-fsanitize=address,undefined") && return 0
   asan_show_failed_logs
