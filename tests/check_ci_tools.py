@@ -463,6 +463,33 @@ def logical_lines(text):
     return joined
 
 
+HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+
+
+def command_lines(text):
+    """The logical lines of a shell text that a shell runs: the body of a
+    here-document is left out unless a shell reads it (`sh <<EOF`), since a
+    C fixture or a file written with `cat > f <<EOF` is data, and a word in
+    it (`timeout(0);`) is no command.  The closing word is matched without
+    its indent, as a workflow's run block holds it indented."""
+    commands = []
+    delimiter = None
+    for number, line in logical_lines(text):
+        if delimiter is not None:
+            if line.strip() == delimiter:
+                delimiter = None
+            continue
+        commands.append((number, line))
+        opened = HEREDOC.search(line)
+        if opened is None:
+            continue
+        words = command_words(line[:opened.start()])
+        if words and os.path.basename(words[0]) in SHELLS:
+            continue
+        delimiter = opened.group(2)
+    return commands
+
+
 def runs_through_job_cut(command):
     """True when the simple command @command is the cut tool running pytest:
     job_cut.py is the program it starts (behind an interpreter, a variable
@@ -496,7 +523,7 @@ def pytest_command_cuts(text):
     """One bool per command of @text that runs pytest: whether the cut tool
     runs it."""
     runs = []
-    for _number, line in logical_lines(text):
+    for _number, line in command_lines(text):
         code = YAML_LEADER.sub("", line, count=1)
         if code.startswith("#"):
             continue
@@ -658,7 +685,7 @@ def foreign_cuts_in_shell(root, path):
     findings = []
     with open(os.path.join(root, path), encoding="utf-8", errors="replace") as fh:
         text = fh.read()
-    for number, line in logical_lines(text):
+    for number, line in command_lines(text):
         if any(word in FOREIGN_CUTS for word in command_words(line)):
             findings.append("%s:%d: a foreign cut: `timeout` is the image's program and "
                             "its grace differs from image to image; cut with %s"
@@ -993,6 +1020,14 @@ CANARIES = (
     ("foreign-cut-no-option", SHARD_SCRIPT,
      "START=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n",
      "START=$(date -u +%Y-%m-%dT%H:%M:%SZ)\ntimeout 5 true\n", "a foreign cut"),
+    ("foreign-cut-in-a-shells-heredoc", SHARD_SCRIPT,
+     "START=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n",
+     "START=$(date -u +%Y-%m-%dT%H:%M:%SZ)\nsh <<'EOF'\ntimeout 5 true\nEOF\n",
+     "a foreign cut"),
+    ("foreign-cut-after-a-data-heredoc", SHARD_SCRIPT,
+     "START=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n",
+     "START=$(date -u +%Y-%m-%dT%H:%M:%SZ)\ncat > /dev/null <<'EOF'\ntimeout(0);\nEOF\n"
+     "timeout 5 true\n", "a foreign cut"),
     ("foreign-cut-in-python", "tests/test_row_clock.py",
      "wrapper=[sys.executable, JOB_CUT,", 'wrapper=["timeout", JOB_CUT,', "a foreign cut"),
     ("foreign-cut-env-in-python", "tests/test_row_clock.py",
