@@ -2648,6 +2648,7 @@ class Owner:
                 errors.append(exit_error)
         errors.extend(self._row_errors)
         self._row_errors = []
+        _collect_ended_adoptees(self)
         folder_error = None
         try:
             self._remove_editor_tmps()
@@ -2911,6 +2912,7 @@ class Owner:
         found = []
         for tree in self._ended_trees:
             found.extend(_sweep(self, tree, []))
+        _collect_ended_adoptees(self)
         self.leaks.extend(found)
         return found
 
@@ -3073,6 +3075,26 @@ def _uncollected_children_notes():
         notes.append("uncollected child pid %d comm %s in %s"
                      % (pid, _stat_comm(pid), where))
     return notes
+
+
+def _collect_ended_adoptees(owner):
+    """Collect every ended child pytest adopted from outside its own session
+    that no Popen here owes a wait, with or without a tree that saw it.
+
+    The sweep of an ended tree takes them too, but only when a process the
+    owner started ends after them: the servers of a nested run killed
+    outright come back to pytest after its last owned end, and stayed ended
+    children of the worker until the process exited.  Called at the end of
+    every row and of the session, so none outlives the row that caused it."""
+    if not (IS_LINUX and owner.is_begun() and owner.sweep_enabled):
+        return
+    for pid, fields in _direct_children_linux(os.getpid()):
+        if pid in owner.ledger.pids() or not _ended_adoptee(pid, fields):
+            continue
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            pass
 
 
 def _candidates_linux(owner, tree):

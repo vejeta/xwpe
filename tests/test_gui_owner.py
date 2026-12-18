@@ -1221,6 +1221,16 @@ def test_an_ended_sandbox_namespace_process_pytest_adopted_is_reaped(
     Once it has ended, the next end of anything the owner started collects
     it: left alone, every editor row left one more child in the worker, and
     a listing of the worker's children paid for each."""
+    orphan = _ended_namespace_orphan(tmp_path, request)
+    gui_owner.run_tool(STANDIN + ["--exits"], READY_S, check=True)
+    assert procinfo.run_state(orphan) == procinfo.GONE, \
+        "the ended namespace process is still a zombie child of pytest"
+
+
+def _ended_namespace_orphan(tmp_path, request):
+    """The pid of a sandbox's first process that came to pytest in a session
+    of its own and has ended there, after the last end of anything an owner
+    started: no sweep of a tree has run since."""
     go = _GoPipe(tmp_path / "go", request)
     pid_file = str(tmp_path / "orphan.pid")
     made = gui_owner.run_tool(STANDIN + ["--namespace-orphan", pid_file, str(go)],
@@ -1233,9 +1243,34 @@ def test_an_ended_sandbox_namespace_process_pytest_adopted_is_reaped(
     go.release()
     gui_owner.wait_for(lambda: procinfo.run_state(orphan) == procinfo.ZOMBIE,
                        "the namespace process to end", READY_S)
-    gui_owner.run_tool(STANDIN + ["--exits"], READY_S, check=True)
+    return orphan
+
+
+# @scenario SC-harness-owner-27
+@needs("fact:namespaces")
+def test_an_adopted_process_that_ended_after_the_last_owned_end_is_collected_at_the_row_end(
+        owner, tmp_path, request):
+    """A nested run killed outright leaves its servers to pytest after the
+    last process an owner started has ended, so no sweep of a tree follows.
+    The row's end collects them: left alone, the worker kept them ended until
+    it exited, and the session's leak file listed them."""
+    orphan = _ended_namespace_orphan(tmp_path, request)
+    owner.end_since(owner.ledger.pids())
     assert procinfo.run_state(orphan) == procinfo.GONE, \
-        "the ended namespace process is still a zombie child of pytest"
+        "the row ended and the adopted process is still a zombie child of pytest"
+
+
+# @scenario SC-harness-owner-27
+@needs("fact:namespaces")
+def test_an_adopted_process_is_collected_at_the_session_end_with_no_tree_swept(
+        owner, tmp_path, request):
+    """An owner none of whose processes ever ended has no tree for its last
+    sweep; its finish still collects an ended process pytest adopted, so the
+    leak file never lists one from outside pytest's session."""
+    orphan = _ended_namespace_orphan(tmp_path, request)
+    assert owner.finish() == []
+    assert procinfo.run_state(orphan) == procinfo.GONE, \
+        "the session ended and the adopted process is still a zombie child of pytest"
 
 
 # The exit status of a row's own child: not 0, so a wait the sweep took

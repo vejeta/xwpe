@@ -484,6 +484,123 @@ def _sysctl_note():
     return ""
 
 
+BWRAP_CHILD_PID = re.compile(r'"child-pid"\s*:\s*(\d+)')
+
+
+def _bwrap_init_pid(info):
+    """The pid of the process bubblewrap made first in the new pid namespace,
+    from the status text it wrote to its info descriptor, or None."""
+    found = BWRAP_CHILD_PID.search(info.decode("utf-8", "replace"))
+    return int(found.group(1)) if found else None
+
+
+def _collect_bwrap_init(info):
+    """Wait for the first process of the sandbox the probe made.  The bwrap
+    the probe started ends as soon as the sandbox is up, so that process is
+    reparented to the worker (its subreaper) and ends there as an entry
+    nobody waits for.  Waiting by its own pid collects it; a worker that is
+    not its parent gets no such child and has nothing to collect."""
+    pid = _bwrap_init_pid(info)
+    if pid is None:
+        return
+    try:
+        os.waitpid(pid, 0)
+    except ChildProcessError:
+        pass
+
+
+PR_SET_CHILD_SUBREAPER = 36
+PR_GET_CHILD_SUBREAPER = 37
+
+
+def _libc_prctl():
+    """libc's prctl, or None where there is none (not Linux)."""
+    if not sys.platform.startswith("linux"):
+        return None
+    import ctypes
+    return ctypes.CDLL(None, use_errno=True).prctl
+
+
+def _is_subreaper(prctl):
+    """Whether this process already adopts the orphans of its descendants."""
+    import ctypes
+    value = ctypes.c_int(0)
+    prctl(PR_GET_CHILD_SUBREAPER, ctypes.byref(value), 0, 0, 0)
+    return value.value != 0
+
+
+class _AdoptsOrphans:
+    """For the length of a with block this process adopts the orphans of its
+    descendants, so a process the probe's program leaves orphaned comes back
+    here to be waited for, not to the nearest subreaper above (the worker of
+    the run, which would hold it ended for the rest of the session).  A
+    process that already adopts them keeps doing so afterwards."""
+
+    def __enter__(self):
+        self.prctl = _libc_prctl()
+        self.changed = False
+        if self.prctl is not None and not _is_subreaper(self.prctl):
+            self.changed = self.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
+        return self
+
+    def __exit__(self, *unused):
+        if self.changed:
+            self.prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0)
+        return False
+
+
+def _run_bwrap_probe(argv):
+    """(exit status, stderr text) of bubblewrap @argv (the program to run is
+    its last word), or None when it did not start or took too long; the
+    sandbox's first process is collected, so the probe leaves no child of the
+    caller behind."""
+    with _AdoptsOrphans():
+        return _run_bwrap_probe_adopting(argv)
+
+
+def _run_bwrap_probe_adopting(argv):
+    """_run_bwrap_probe for a caller that adopts orphans meanwhile.
+
+    The status text is read however bubblewrap ended: it closes its info
+    descriptor once written, and every other writer is gone, so the read
+    ends.  A sandbox made before the deadline ended it is collected too (its
+    first process dies with the bubblewrap the deadline killed)."""
+    reader, writer = os.pipe()
+    try:
+        done = _run_with_info_fd(argv, writer)
+    finally:
+        os.close(writer)
+        info = _read_all(reader)
+        os.close(reader)
+        _collect_bwrap_init(info)
+    if done is None:
+        return None
+    return done.returncode, done.stderr.decode("utf-8", "replace")
+
+
+def _run_with_info_fd(argv, writer):
+    """The finished run of bubblewrap @argv, told to write its status text to
+    the descriptor @writer, or None when it did not start or ran past
+    FACT_TIMEOUT_S."""
+    try:
+        return subprocess.run(argv[:-1] + ["--info-fd", str(writer), argv[-1]],
+                              stdout=subprocess.DEVNULL,
+                              stderr=subprocess.PIPE, pass_fds=(writer,),
+                              timeout=FACT_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _read_all(descriptor):
+    """Everything left on @descriptor, whose writers have all closed."""
+    chunks = []
+    while True:
+        chunk = os.read(descriptor, 4096)
+        if not chunk:
+            return b"".join(chunks)
+        chunks.append(chunk)
+
+
 def _ask_namespaces():
     """`yes`, or `no: <why>`: bubblewrap started the way the editor starts it."""
     bwrap = _wrapper("bwrap")
@@ -495,14 +612,13 @@ def _ask_namespaces():
         if os.path.exists(folder):
             argv += ["--ro-bind", folder, folder]
     argv += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", TRUE_PROGRAM]
-    try:
-        done = subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                              timeout=FACT_TIMEOUT_S, check=False)
-    except (OSError, subprocess.TimeoutExpired):
+    ran = _run_bwrap_probe(argv)
+    if ran is None:
         return "no: bwrap did not run"
-    if done.returncode == 0:
+    status, stderr = ran
+    if status == 0:
         return YES
-    why = done.stderr.decode("utf-8", "replace").strip().splitlines()
+    why = stderr.strip().splitlines()
     return "no: bwrap refused a user namespace%s: %s" % (
         _sysctl_note(), why[-1] if why else "no message")
 

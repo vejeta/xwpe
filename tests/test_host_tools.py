@@ -16,6 +16,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
+from host_tools import needs
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 RUN_TIMEOUT_S = 120
@@ -286,15 +288,28 @@ def test_the_facts_table_names_every_fact_in_order(owner):
 # (unshare runs the program after its options; python3, the resolver, opens
 # the ready fifo, its last argument).
 STARTED_LOG = "started.log"
+# The stand-in resolver writes its pid here: the stand-in unshare makes no pid
+# namespace to end it with the stub host, so it outlives the setup script that
+# started it in the background and comes back to pytest, which must collect it.
+RESOLVER_PIDS = "resolver.pids"
 STUB_STAND_INS = {
     "unshare": ('#!/bin/sh\necho unshare >> %(log)s\n'
                 'while [ $# -gt 0 ]; do case "$1" in -*) shift;; *) break;; esac; done\n'
                 'exec "$@"\n'),
     "ip": "#!/bin/sh\necho ip >> %(log)s\nexit 0\n",
     "mount": "#!/bin/sh\necho mount >> %(log)s\nexit 0\n",
-    "python3": ('#!/bin/sh\necho python3 >> %(log)s\n'
+    "python3": ('#!/bin/sh\necho python3 >> %(log)s\necho $$ >> %(pids)s\n'
                 'for last; do :; done\necho ready > "$last"\nexit 0\n'),
 }
+
+
+def collect_orphan(pid):
+    """Wait for @pid, a process the row's stand-in left that came back to
+    pytest when its parent ended; nothing when another process collected it."""
+    try:
+        os.waitpid(pid, 0)
+    except ChildProcessError:
+        pass
 
 
 # @scenario SC-platform-host-tools-05
@@ -304,12 +319,19 @@ def test_every_program_the_facts_start_by_name_is_declared_to_the_tool_farm(owne
     that list reaches the farm's deny stand-in, and the row that ran the
     shard fails for it.  The stub-host fact is asked here with stand-ins
     that record their names, and every name it started is declared."""
+    import procinfo
     log = tmp_path / STARTED_LOG
+    pids = tmp_path / RESOLVER_PIDS
     folder = tmp_path / "bin"
     for name, text in STUB_STAND_INS.items():
-        plant_program(folder, name, text % {"log": shlex.quote(str(log))})
+        plant_program(folder, name, text % {"log": shlex.quote(str(log)),
+                                            "pids": shlex.quote(str(pids))})
     only_on_path(monkeypatch, folder)
     assert owner.fact("stub-host") == owner.YES
+    for pid in [int(word) for word in pids.read_text().split()]:
+        collect_orphan(pid)
+        assert procinfo.run_state(pid) == procinfo.GONE, \
+            "the stand-in resolver %d is left with pytest" % pid
     started = set(log.read_text().split())
     assert "ip" in started, "the stub host started no ip: %s" % sorted(started)
     undeclared = sorted(started - set(owner.FACT_TOOLS))
@@ -626,7 +648,8 @@ def named_process_room_script(name):
     """A shell script that makes a private /tmp, ignores TERM HUP INT, starts
     the process named_process_lines makes, and reports its pid once `pgrep -x`
     finds it.  It then waits for a line on its input, says whether the process
-    is still alive, and ends it by its exact pid."""
+    is still alive, and ends it by its exact pid and waits for it, so the
+    process does not come back to pytest when the room ends."""
     import host_tools
     head = ("mount -t tmpfs tmpfs /tmp || exit %d\n"
             "trap '' TERM HUP INT\n" % NO_PRIVATE_TMP)
@@ -636,7 +659,8 @@ def named_process_room_script(name):
             "echo $pid\n"
             "read go\n"
             "if kill -0 $pid; then echo alive; else echo gone; fi\n"
-            "kill -KILL $pid\n") % (name, name)
+            "kill -KILL $pid\n"
+            "wait $pid\n") % (name, name)
     return head + host_tools.named_process_lines(name) + tail
 
 
@@ -701,6 +725,9 @@ def test_the_named_process_is_found_by_its_name_and_outlives_ignored_signals():
         room.stdin.write("go\n")
         room.stdin.flush()
         assert room.stdout.readline().strip() == "alive", "the named process ended on an ignored signal"
+        room.wait(timeout=RUN_TIMEOUT_S)
+        assert procinfo.run_state(pid) == procinfo.GONE, \
+            "the room ended without collecting the named process %d" % pid
     finally:
         room.kill()
         room.wait()
@@ -757,3 +784,78 @@ def test_the_loopback_only_host_has_no_way_out(tmp_path):
     assert sockets == [], "a daemon of the machine is reachable from the host: %r" % sockets
     assert len(connect) == 2 and set(connect.values()) == {errno.ENETUNREACH}, \
         "a connect to a public address did not fail at once as unreachable: %r" % connect
+
+
+def _children_of_pytest():
+    """The pids of every direct child of this process, in any state."""
+    import gui_owner
+    assert gui_owner.subreaper_set(), "pytest is not the child subreaper"
+    return {pid for pid, _fields in gui_owner._direct_children_linux(os.getpid())}
+
+
+# @scenario SC-platform-host-tools-05
+@needs("fact:namespaces")
+def test_the_namespaces_probe_asked_once_leaves_no_child_of_pytest(owner):
+    """bubblewrap's first process in the new pid namespace outlives the program the probe started and
+    ends as a child of the subreaper: the probe collects it, so the worker holds one ended process less."""
+    before = _children_of_pytest()
+    owner._ask_namespaces()
+    left = _children_of_pytest() - before
+    assert not left, "the probe left children of pytest: %s" % sorted(left)
+
+
+# A bubblewrap that makes its sandbox, says so on its info descriptor and then
+# hangs.  The sandbox's first process (a background reader of a pipe only the
+# stand-in holds open) ends when the stand-in is killed, as a real one dies
+# with its bubblewrap.  The stand-in itself blocks opening a FIFO nobody writes.
+HANGING_BWRAP = r'''#!/bin/bash
+for arg; do
+    if [ "$take" = 1 ]; then fd=$arg; take=; fi
+    if [ "$arg" = --info-fd ]; then take=1; fi
+done
+mkfifo "$0.pipe" "$0.hang"
+read line < "$0.pipe" &
+exec 5> "$0.pipe"
+echo "{\"child-pid\": $!}" >&$fd
+exec {fd}>&-
+read line < "$0.hang"
+'''
+# The deadline (before the scale) the probe gets in the row with the hanging
+# stand-in: long enough for the stand-in to have written its status first.
+SHORT_FACT_TIMEOUT_S = 2
+
+
+# @scenario SC-platform-host-tools-05
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the row reads the kernel's children lists of pytest")
+def test_a_namespaces_probe_past_its_deadline_collects_the_sandbox_it_made(owner, monkeypatch, tmp_path):
+    """A bubblewrap killed at the probe's deadline had already made its sandbox; the probe still reads
+    the sandbox's pid and collects its first process, which died with it, so a hung probe leaves no
+    ended child of pytest either."""
+    import gui_owner
+    plant_program(tmp_path / "bin", "bwrap", HANGING_BWRAP)
+    monkeypatch.setattr(owner, "WRAPPER_DIRS", (str(tmp_path / "bin"),))
+    monkeypatch.setattr(owner, "FACT_TIMEOUT_S", gui_owner.scaled(SHORT_FACT_TIMEOUT_S))
+    before = _children_of_pytest()
+    assert owner._ask_namespaces() == "no: bwrap did not run"
+    left = _children_of_pytest() - before
+    assert not left, "the probe past its deadline left children of pytest: %s" % sorted(left)
+
+
+# @scenario SC-platform-host-tools-05
+@needs("fact:namespaces")
+def test_the_namespaces_probe_of_a_process_with_no_owner_leaves_no_child_of_pytest():
+    """A CI shard asks the facts from a plain python (host_tools.py --facts), which no owner made a
+    subreaper.  The probe adopts the orphans of its own bubblewrap meanwhile, so the sandbox's first
+    process comes back to that python and is collected there, not by the subreaper above it; the
+    python is no subreaper afterwards."""
+    code = ("import sys; sys.path.insert(0, %r)\n"
+            "import host_tools\n"
+            "assert host_tools._ask_namespaces() == host_tools.YES\n"
+            "assert not host_tools._is_subreaper(host_tools._libc_prctl()), 'still a subreaper'\n"
+            % HERE)
+    before = _children_of_pytest()
+    done = subprocess.run([sys.executable, "-c", code], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=RUN_TIMEOUT_S)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    left = _children_of_pytest() - before
+    assert not left, "the probe of a plain python left children of pytest: %s" % sorted(left)
