@@ -618,7 +618,7 @@ AS_IF([test "x$with_wayland" != xno && test "x$xwpe_cv_timerfd" != xyes], [
 ])
 AS_IF([test "x$xwpe_wayland_probe" != xno], [
   AS_IF([test "x$have_pango" = xyes], [
-    PKG_CHECK_MODULES([WAYLAND], [wayland-client wayland-cursor xkbcommon], [
+    PKG_CHECK_MODULES([WAYLAND], [wayland-client wayland-cursor xkbcommon >= 0.5.0], [
       AC_CHECK_PROG([WAYLAND_SCANNER], [wayland-scanner], [wayland-scanner], [:])
       PKG_CHECK_VAR([WAYLAND_PROTOCOLS_DIR], [wayland-protocols], [pkgdatadir])
       AS_IF([test "x$WAYLAND_SCANNER" != "x:" && test -n "$WAYLAND_PROTOCOLS_DIR"], [

@@ -200,6 +200,49 @@ int wpe_keysym_alt_side(unsigned long keysym);
  */
 int wpe_keysym_is_chord_letter(unsigned long keysym);
 
+/** What wpe_keysym_dead_step says of a key that is no accent: the key goes
+    on as a key, the dead key waiting for a letter (if any) is dropped. */
+#define WPE_DEAD_STEP_PLAIN 0
+/** A dead key was pressed and now waits for the next letter: nothing to type. */
+#define WPE_DEAD_STEP_KEPT (-1)
+
+/**
+ * wpe_keysym_is_dead - Is this symbol a dead key (an accent that waits for
+ * the letter it goes on)?
+ * @keysym: the symbol of a key press (XK_* or XKB_KEY_*).
+ *
+ * Return: 1 for dead_grave to dead_horn, 0 otherwise.
+ */
+int wpe_keysym_is_dead(unsigned long keysym);
+
+/**
+ * wpe_keysym_dead_compose - The character a dead key and a letter make.
+ * @dead: the dead key's symbol; @base: the letter typed after it.
+ *
+ * The editor's own table, used when no input method or Compose file gives
+ * the accent: acute, grave, diaeresis, tilde, circumflex and cedilla on the
+ * letters of the western languages.
+ * Return: the character as a code point, or -1 when the pair is not in it.
+ */
+int wpe_keysym_dead_compose(unsigned long dead, int base);
+
+/**
+ * wpe_keysym_dead_step - One key of the editor's own dead key logic.
+ * @pending: the dead key waiting for its letter, 0 for none; updated.
+ * @keysym: the symbol of the key pressed; @charcount: how many bytes of text
+ *   it made; @ch: the first byte, meaningful when @charcount is 1.
+ *
+ * The one copy of the logic both displays run when the input method has no
+ * table: a dead key waits, the letter after it is accented, any other key
+ * ends the wait and is typed as it is.  A modifier on its own (Shift, AltGr)
+ * changes nothing, so a dead acute then Shift+e gives the capital with the
+ * accent, as the input method does.
+ * Return: WPE_DEAD_STEP_KEPT for a dead key now waiting, the composed code
+ * point (above 0) for an accented letter, WPE_DEAD_STEP_PLAIN otherwise.
+ */
+int wpe_keysym_dead_step(unsigned long *pending, unsigned long keysym,
+                         int charcount, int ch);
+
 /**
  * wpe_key_from_csi - The tail of an escape sequence as a key.
  * @intro: the introducer after ESC, '[' or 'O'.  Only rxvt's lower-case

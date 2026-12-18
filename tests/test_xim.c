@@ -28,7 +28,12 @@
  *   reset        the pending dead key and the half composition are dropped;
  *                with no context only the pending dead key; a reset with
  *                nothing half typed frees nothing, and may repeat
- *   pending      the dead key is remembered, read and dropped
+ *   pending      with no context the dead key is remembered, combines with
+ *                the next letter and is dropped by it
+ *   own table    with no context the lookup itself composes the accent
+ *                (case_own_table_composes_in_lookup) and a modifier between
+ *                the dead key and the letter keeps it
+ *                (case_own_table_modifier_does_not_cancel)
  *   focus        a focus event before the open does nothing; FocusIn focuses
  *                the context once and a key then claims nothing; FocusOut
  *                resets the input method (the half composition is dropped),
@@ -92,6 +97,7 @@ static KeySym lookup_keysym;           /* its key symbol */
 static int reset_gives_nothing;        /* XmbResetIC has no half composition */
 static int plain_count;                /* what XLookupString gives */
 static KeySym plain_keysym;
+static char plain_char = 'y';          /* the byte it gives */
 
 static void rec(char c)
 {
@@ -194,7 +200,7 @@ int XLookupString(XKeyEvent *ev, char *buf, int n, KeySym *ks,
 	rec('K');
 	*ks = plain_keysym;
 	if (plain_count > 0)
-		memset(buf, 'y', plain_count);
+		memset(buf, plain_char, plain_count);
 	return plain_count;
 }
 
@@ -233,6 +239,7 @@ static void begin(void)
 	lookup_keysym = 0xe9;
 	plain_count = 1;
 	plain_keysym = 'e';
+	plain_char = 'y';
 	last_modifier[0] = '\0';
 	log_clear();
 }
@@ -243,6 +250,35 @@ static int key(char *buf, int size, KeySym *ks)
 
 	memset(&ev, 0, sizeof ev);
 	return e_x_im_lookup(&ev, buf, size, ks);
+}
+
+/* A key the keyboard map gives as @keysym with @count bytes of @ch, decoded
+   with no input method context (the editor's own dead key table). */
+static int plain_key(KeySym keysym, int count, char ch, KeySym *ks)
+{
+	char buf[16];
+
+	plain_keysym = keysym;
+	plain_count = count;
+	plain_char = ch;
+	return key(buf, sizeof buf, ks);
+}
+
+/* The dead acute pressed with no context: the own table now waits. */
+static void arm_dead(void)
+{
+	KeySym ks;
+
+	plain_key(DEAD_ACUTE, 0, 'y', &ks);
+}
+
+/* How many bytes the letter e gives now: 2 when a dead key was waiting for
+   it (the accented letter), 1 when not.  It uses up what was waiting. */
+static int letter_e_gives(void)
+{
+	KeySym ks;
+
+	return plain_key('e', 1, 'e', &ks);
 }
 
 static void case_open(void)
@@ -368,20 +404,18 @@ static void case_reset(void)
 	begin();
 	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
 	log_clear();
-	e_x_im_compose_set(DEAD_ACUTE);
 	e_x_im_reset();
 	chk_str("reset: the half composition, freed", xlog, "RX");
-	chk("reset: the pending dead key", (long)e_x_im_compose_pending(), 0);
 
 	begin();
 	no_method = 1;
 	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	arm_dead();
 	log_clear();
-	e_x_im_compose_set(DEAD_ACUTE);
 	e_x_im_reset();
 	chk_str("reset, no context: no call", xlog, "");
-	chk("reset, no context: the pending dead key",
-	    (long)e_x_im_compose_pending(), 0);
+	chk("reset, no context: the pending dead key is dropped",
+	    letter_e_gives(), 1);
 
 	begin();
 	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
@@ -421,12 +455,9 @@ static void case_focus(void)
 	chk_str("key after focus in: no second focus", xlog, "TL");
 
 	log_clear();
-	e_x_im_compose_set(DEAD_ACUTE);
 	focus_event(FocusOut, NotifyNormal);
 	chk_str("focus out: the half composition reset and freed, then unfocused",
 	    xlog, "RXU");
-	chk("focus out: the pending dead key is dropped",
-	    (long)e_x_im_compose_pending(), 0);
 
 	log_clear();
 	key(buf, sizeof buf, &ks);
@@ -444,21 +475,21 @@ static void case_focus(void)
 	begin();
 	no_method = 1;
 	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	arm_dead();
 	log_clear();
-	e_x_im_compose_set(DEAD_ACUTE);
 	focus_event(FocusOut, NotifyNormal);
 	chk_str("focus out, no context: no call", xlog, "");
 	chk("focus out, no context: the pending dead key is dropped",
-	    (long)e_x_im_compose_pending(), 0);
+	    letter_e_gives(), 1);
 
 	begin();
+	no_method = 1;
 	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	arm_dead();
 	log_clear();
-	e_x_im_compose_set(DEAD_ACUTE);
 	focus_event(FocusOut, NotifyGrab);
 	chk("focus out of a grab: the pending dead key stays",
-	    (long)e_x_im_compose_pending(), (long)DEAD_ACUTE);
-	e_x_im_compose_drop();
+	    letter_e_gives(), 2);
 }
 
 /* The hint a server of this vendor gets, or "" for none, for a key. */
@@ -592,12 +623,58 @@ static void case_alt_state(void)
 static void case_pending(void)
 {
 	begin();
-	chk("pending: none at first", (long)e_x_im_compose_pending(), 0);
-	e_x_im_compose_set(DEAD_ACUTE);
-	chk("pending: remembered", (long)e_x_im_compose_pending(),
-	    (long)DEAD_ACUTE);
-	e_x_im_compose_drop();
-	chk("pending: dropped", (long)e_x_im_compose_pending(), 0);
+	no_method = 1;
+	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	chk("pending: none at first", letter_e_gives(), 1);
+	arm_dead();
+	chk("pending: remembered, the letter is accented", letter_e_gives(), 2);
+	chk("pending: dropped by the letter", letter_e_gives(), 1);
+}
+
+/* The editor's own table runs inside the lookup when there is no context. */
+static void case_own_table_composes_in_lookup(void)
+{
+	char buf[16];
+	KeySym ks = 0;
+	int count;
+
+	begin();
+	no_method = 1;
+	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	count = plain_key(DEAD_ACUTE, 0, 'y', &ks);
+	chk("own table: the dead key types nothing", count, 0);
+	chk("own table: and has no key symbol", (long)ks, (long)NoSymbol);
+	plain_keysym = 'e';
+	plain_count = 1;
+	plain_char = 'e';
+	count = key(buf, sizeof buf, &ks);
+	chk("own table: the accented letter is two bytes", count, 2);
+	chk("own table: first byte", (unsigned char)buf[0], 0xc3);
+	chk("own table: second byte", (unsigned char)buf[1], 0xa9);
+	chk("own table: its key symbol", (long)ks, 0xe9);
+}
+
+/* A modifier between the dead key and the letter does not lose the accent. */
+static void case_own_table_modifier_does_not_cancel(void)
+{
+	char buf[16];
+	KeySym ks = 0;
+	int count;
+
+	begin();
+	no_method = 1;
+	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	plain_key(DEAD_ACUTE, 0, 'y', &ks);
+	count = plain_key(XK_Shift_L, 0, 'y', &ks);
+	chk("own table, Shift: types nothing", count, 0);
+	chk("own table, Shift: keeps its symbol", (long)ks, (long)XK_Shift_L);
+	plain_keysym = 'E';
+	plain_count = 1;
+	plain_char = 'E';
+	count = key(buf, sizeof buf, &ks);
+	chk("own table, Shift: the capital with the accent is two bytes", count, 2);
+	chk("own table, Shift: first byte", (unsigned char)buf[0], 0xc3);
+	chk("own table, Shift: second byte", (unsigned char)buf[1], 0x89);
 }
 
 int main(void)
@@ -613,6 +690,8 @@ int main(void)
 	case_close();
 	case_reset();
 	case_pending();
+	case_own_table_composes_in_lookup();
+	case_own_table_modifier_does_not_cancel();
 	case_focus();
 	case_option_hint();
 	case_alt_state();

@@ -25,8 +25,9 @@
  *    with no window manager).
  *  - Nothing is sent to the X server once the connection is gone.
  *  - The dead key the editor itself remembers when the input method gives
- *    none (the fallback table of we_xterm.c) lives here too, so a reset
- *    drops it with the input method's half composition.
+ *    none (the fallback table of we_keymap.c, run inside e_x_im_lookup)
+ *    lives here too, so a reset drops it with the input method's half
+ *    composition.
  */
 #ifndef WE_XIM_H
 #define WE_XIM_H
@@ -153,27 +154,6 @@ unsigned int e_x_im_alt_state(unsigned int state, unsigned int altmask);
  * input method's half composition.
  */
 void e_x_im_reset(void);
-
-/**
- * e_x_im_compose_pending - The dead key waiting for its letter.
- *
- * Return: its key symbol, 0 when none waits.
- */
-KeySym e_x_im_compose_pending(void);
-
-/**
- * e_x_im_compose_set - Remember a dead key until the next letter.
- * @keysym: the dead key symbol the input method gave no accent for.
- */
-void e_x_im_compose_set(KeySym keysym);
-
-/**
- * e_x_im_compose_drop - Forget the pending dead key, and only that.
- *
- * What the user gets: a letter typed after a chord, or after a letter that
- * the pending accent does not combine with, is typed as it is.
- */
-void e_x_im_compose_drop(void);
 
 /* What the status row says, once, when an Option key that is not Alt is
    pressed on XQuartz: the setting that makes Option send Alt. */

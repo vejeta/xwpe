@@ -413,6 +413,122 @@ int wpe_keysym_is_chord_letter(unsigned long keysym)
  return(cp >= 'a' && cp <= 'z');
 }
 
+/* The dead keys the editor's own table combines, and the range of dead key
+   symbols (dead_grave to dead_horn). */
+#define WPE_KSYM_DEAD_GRAVE      0xfe50UL
+#define WPE_KSYM_DEAD_ACUTE      0xfe51UL
+#define WPE_KSYM_DEAD_CIRCUMFLEX 0xfe52UL
+#define WPE_KSYM_DEAD_TILDE      0xfe53UL
+#define WPE_KSYM_DEAD_DIAERESIS  0xfe57UL
+#define WPE_KSYM_DEAD_CEDILLA    0xfe5bUL
+#define WPE_KSYM_DEAD_LAST       0xfe62UL
+
+/* The modifier keys: Shift_L to Hyper_R, Mode_switch, Num_Lock, the group
+   and level shifts of ISO 9995. */
+#define WPE_KSYM_MODIFIER_FIRST  0xffe1UL
+#define WPE_KSYM_MODIFIER_LAST   0xffeeUL
+#define WPE_KSYM_MODE_SWITCH     0xff7eUL
+#define WPE_KSYM_NUM_LOCK        0xff7fUL
+#define WPE_KSYM_ISO_SHIFT_FIRST 0xfe01UL
+#define WPE_KSYM_ISO_SHIFT_LAST  0xfe0aUL
+#define WPE_KSYM_ISO_LEVEL5_FIRST 0xfe11UL
+#define WPE_KSYM_ISO_LEVEL5_LAST 0xfe13UL
+
+/** One row of the own table: a dead key, a letter, the character they make. */
+typedef struct {
+ unsigned long dead;
+ int base;
+ int composed;
+} WpeDeadRow;
+
+static const WpeDeadRow wpe_dead_table[] = {
+ { WPE_KSYM_DEAD_ACUTE, 'a', 0xE1 }, { WPE_KSYM_DEAD_ACUTE, 'e', 0xE9 },
+ { WPE_KSYM_DEAD_ACUTE, 'i', 0xED }, { WPE_KSYM_DEAD_ACUTE, 'o', 0xF3 },
+ { WPE_KSYM_DEAD_ACUTE, 'u', 0xFA }, { WPE_KSYM_DEAD_ACUTE, 'y', 0xFD },
+ { WPE_KSYM_DEAD_ACUTE, 'A', 0xC1 }, { WPE_KSYM_DEAD_ACUTE, 'E', 0xC9 },
+ { WPE_KSYM_DEAD_ACUTE, 'I', 0xCD }, { WPE_KSYM_DEAD_ACUTE, 'O', 0xD3 },
+ { WPE_KSYM_DEAD_ACUTE, 'U', 0xDA }, { WPE_KSYM_DEAD_ACUTE, 'Y', 0xDD },
+ { WPE_KSYM_DEAD_GRAVE, 'a', 0xE0 }, { WPE_KSYM_DEAD_GRAVE, 'e', 0xE8 },
+ { WPE_KSYM_DEAD_GRAVE, 'i', 0xEC }, { WPE_KSYM_DEAD_GRAVE, 'o', 0xF2 },
+ { WPE_KSYM_DEAD_GRAVE, 'u', 0xF9 },
+ { WPE_KSYM_DEAD_GRAVE, 'A', 0xC0 }, { WPE_KSYM_DEAD_GRAVE, 'E', 0xC8 },
+ { WPE_KSYM_DEAD_GRAVE, 'I', 0xCC }, { WPE_KSYM_DEAD_GRAVE, 'O', 0xD2 },
+ { WPE_KSYM_DEAD_GRAVE, 'U', 0xD9 },
+ { WPE_KSYM_DEAD_DIAERESIS, 'a', 0xE4 }, { WPE_KSYM_DEAD_DIAERESIS, 'e', 0xEB },
+ { WPE_KSYM_DEAD_DIAERESIS, 'i', 0xEF }, { WPE_KSYM_DEAD_DIAERESIS, 'o', 0xF6 },
+ { WPE_KSYM_DEAD_DIAERESIS, 'u', 0xFC },
+ { WPE_KSYM_DEAD_DIAERESIS, 'A', 0xC4 }, { WPE_KSYM_DEAD_DIAERESIS, 'E', 0xCB },
+ { WPE_KSYM_DEAD_DIAERESIS, 'I', 0xCF }, { WPE_KSYM_DEAD_DIAERESIS, 'O', 0xD6 },
+ { WPE_KSYM_DEAD_DIAERESIS, 'U', 0xDC },
+ { WPE_KSYM_DEAD_TILDE, 'n', 0xF1 }, { WPE_KSYM_DEAD_TILDE, 'N', 0xD1 },
+ { WPE_KSYM_DEAD_TILDE, 'a', 0xE3 }, { WPE_KSYM_DEAD_TILDE, 'A', 0xC3 },
+ { WPE_KSYM_DEAD_TILDE, 'o', 0xF5 }, { WPE_KSYM_DEAD_TILDE, 'O', 0xD5 },
+ { WPE_KSYM_DEAD_CIRCUMFLEX, 'a', 0xE2 }, { WPE_KSYM_DEAD_CIRCUMFLEX, 'e', 0xEA },
+ { WPE_KSYM_DEAD_CIRCUMFLEX, 'i', 0xEE }, { WPE_KSYM_DEAD_CIRCUMFLEX, 'o', 0xF4 },
+ { WPE_KSYM_DEAD_CIRCUMFLEX, 'u', 0xFB },
+ { WPE_KSYM_DEAD_CIRCUMFLEX, 'A', 0xC2 }, { WPE_KSYM_DEAD_CIRCUMFLEX, 'E', 0xCA },
+ { WPE_KSYM_DEAD_CIRCUMFLEX, 'I', 0xCE }, { WPE_KSYM_DEAD_CIRCUMFLEX, 'O', 0xD4 },
+ { WPE_KSYM_DEAD_CIRCUMFLEX, 'U', 0xDB },
+ { WPE_KSYM_DEAD_CEDILLA, 'c', 0xE7 }, { WPE_KSYM_DEAD_CEDILLA, 'C', 0xC7 },
+ { 0, 0, 0 }
+};
+
+int wpe_keysym_is_dead(unsigned long keysym)
+{
+ return(keysym >= WPE_KSYM_DEAD_GRAVE && keysym <= WPE_KSYM_DEAD_LAST);
+}
+
+/**
+ * wpe_keysym_is_modifier - Is this symbol a key that only changes the keys
+ * after it (Shift, Control, Alt, Meta, Super, Hyper, the level and group
+ * shifts, the locks)?
+ * @keysym: the symbol of a key press.
+ *
+ * Return: 1 for such a key, 0 otherwise.
+ */
+static int wpe_keysym_is_modifier(unsigned long keysym)
+{
+ if (keysym >= WPE_KSYM_MODIFIER_FIRST && keysym <= WPE_KSYM_MODIFIER_LAST)
+  return(1);
+ if (keysym == WPE_KSYM_MODE_SWITCH || keysym == WPE_KSYM_NUM_LOCK)
+  return(1);
+ if (keysym >= WPE_KSYM_ISO_SHIFT_FIRST && keysym <= WPE_KSYM_ISO_SHIFT_LAST)
+  return(1);
+ return(keysym >= WPE_KSYM_ISO_LEVEL5_FIRST &&
+        keysym <= WPE_KSYM_ISO_LEVEL5_LAST);
+}
+
+int wpe_keysym_dead_compose(unsigned long dead, int base)
+{
+ const WpeDeadRow *row;
+
+ for (row = wpe_dead_table; row->dead; row++)
+  if (row->dead == dead && row->base == base)
+   return(row->composed);
+ return(-1);
+}
+
+int wpe_keysym_dead_step(unsigned long *pending, unsigned long keysym,
+                         int charcount, int ch)
+{
+ int composed;
+
+ if (wpe_keysym_is_modifier(keysym))
+  return(WPE_DEAD_STEP_PLAIN);
+ if (charcount == 0 && wpe_keysym_is_dead(keysym))
+ {
+  *pending = keysym;
+  return(WPE_DEAD_STEP_KEPT);
+ }
+ composed = -1;
+ if (*pending != 0 && charcount == 1)
+  composed = wpe_keysym_dead_compose(*pending, ch);
+ *pending = 0;
+ if (composed > 0)
+  return(composed);
+ return(WPE_DEAD_STEP_PLAIN);
+}
+
 int wpe_key_from_keysym(unsigned long keysym, unsigned *mods, WpeBaseKey *base)
 {
  WpeBaseKey key;

@@ -13,6 +13,10 @@ Rows (the C unit of the owner's state machine is tests/test_xim.c, L-I6):
   L-I2  dead acute then e gives e with an acute accent in the saved text (a
         parity guard on a real X server: the input method composes it).
   L-I2b the same with the input server switched off (XMODIFIERS=@im=none).
+        Xlib then opens its local input method ("xim open im=1 ic=1" still
+        holds), which composes from the Compose file: the row tests Xlib's
+        local compose, not the editor's own table.  That table is the C unit
+        tests/test_xim.c (case_own_table_*).
   L-I3  a dead key, the keyboard goes to another window and comes back, then
         e: the editor resets the input method on FocusOut, so the letter is
         typed plain, with the input method and with none.
@@ -93,10 +97,11 @@ def test_a_dead_acute_then_e_gives_the_accented_letter(xwpe):
 # @scenario SC-input-method-03
 @pytest.mark.parametrize("xwpe", [NO_INPUT_METHOD], indirect=True)
 def test_the_editors_own_table_composes_without_an_input_method(xwpe):
-    """L-I2b: with no input method the dead key is the editor's to combine."""
+    """L-I2b: with the input server off, Xlib's local input method composes
+    the dead key from the Compose file (no server)."""
     text = _the_accent_is_typed(xwpe)
     assert ACCENTED + "int main" in text, \
-        "no input method: dead acute then e should type %r: %r" \
+        "input server off: dead acute then e should type %r: %r" \
         % (ACCENTED, text[:30])
 
 
@@ -246,7 +251,8 @@ def test_a_chord_after_a_dead_key_leaves_no_accent_for_the_next_letter(xwpe):
     """L-I8: a dead acute, then a chord that changes nothing on screen
     (Ctrl-S saves), then e: the letter is typed plain.  A guard row: the
     modifier press of the chord already ends a half typed accent, with the
-    input method (first id) and with none (second id), so the row is green
+    input method (first id) and with Xlib's local compose, no server (second
+    id), so the row is green
     with or without the chord's own reset; that call is covered by the C unit
     of the reset itself."""
     xwpe.key(DEAD_KEY)
@@ -263,7 +269,7 @@ def test_a_dead_key_dropped_with_the_type_ahead_leaves_no_accent(xwpe):
     """L-I9: a dead acute typed before the About box is read is dropped with
     the type-ahead; after the box is gone, e is typed plain.  The dropped key
     would otherwise swallow the key that dismisses the box, with the input
-    method (first id) and with none (second id)."""
+    method (first id) and with Xlib's local compose, no server (second id)."""
     h = BoxHeld(xwpe)
     xwpe.esc_menu("#", "a", delay=0.2)
     h.wait_hold("the About box")

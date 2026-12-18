@@ -6,9 +6,11 @@
 
 #ifndef NO_XWINDOWS
 
+#include <string.h>
 #include <strings.h>
 
 #include "edit.h"
+#include "we_utf8.h"
 #include "WeXterm.h"
 #include "we_xim.h"
 
@@ -26,7 +28,7 @@ static int e_x_im_focused;
 static int e_x_im_is_open;
 
 /* The dead key the editor's own table waits to combine with the next letter. */
-static KeySym e_x_im_dead_pending;
+static unsigned long e_x_im_dead_pending;
 
 /* Which Alt keys act as Alt, and which Alt or Meta keys are held down. */
 static int e_x_im_alt_acting = E_X_ALT_LEFT;
@@ -223,6 +225,46 @@ static int e_x_im_lookup_composed(XKeyEvent *event, char *buffer_return,
  return count;
 }
 
+/**
+ * e_x_im_lookup_own_table - Decode a key with the keyboard map and the
+ * editor's own dead key table, for a display with no input method context.
+ * @event: the KeyPress.
+ * @buffer_return: receives the text, UTF-8 for an accented letter.
+ * @buffer_size: its size.
+ * @keysym_return: receives the key symbol.
+ *
+ * What the user gets: a dead acute then e gives the accented letter even
+ * where there is no input method, and a modifier typed between them (Shift
+ * for a capital) does not lose the accent.
+ * Return: the number of bytes of text, 0 for a dead key now waiting.
+ */
+static int e_x_im_lookup_own_table(XKeyEvent *event, char *buffer_return,
+                                   int buffer_size, KeySym *keysym_return)
+{
+ unsigned char encoded[E_UTF8_MAX_BYTES];
+ int count;
+ int first = 0;
+ int step;
+
+ *keysym_return = NoSymbol;
+ count = XLookupString(event, buffer_return, buffer_size, keysym_return,
+                       NULL);
+ if (count == 1)
+  first = (unsigned char)buffer_return[0];
+ step = wpe_keysym_dead_step(&e_x_im_dead_pending,
+                             (unsigned long)*keysym_return, count, first);
+ if (step == WPE_DEAD_STEP_KEPT)
+  return e_x_im_no_key(keysym_return);
+ if (step == WPE_DEAD_STEP_PLAIN)
+  return count;
+ count = e_utf8_encode(step, encoded);
+ if (count > buffer_size)
+  return e_x_im_no_key(keysym_return);
+ memcpy(buffer_return, encoded, (size_t)count);
+ *keysym_return = (KeySym)step;
+ return count;
+}
+
 int e_x_im_lookup(XKeyEvent *event, char *buffer_return, int buffer_size,
                   KeySym *keysym_return)
 {
@@ -233,7 +275,8 @@ int e_x_im_lookup(XKeyEvent *event, char *buffer_return, int buffer_size,
  if (e_x_im_context)
   return e_x_im_lookup_composed(event, buffer_return, buffer_size,
                                 keysym_return);
- return XLookupString(event, buffer_return, buffer_size, keysym_return, NULL);
+ return e_x_im_lookup_own_table(event, buffer_return, buffer_size,
+                                keysym_return);
 }
 
 void e_x_im_reset(void)
@@ -248,21 +291,6 @@ void e_x_im_reset(void)
  half = XmbResetIC(e_x_im_context);
  if (half)
   XFree(half);
-}
-
-KeySym e_x_im_compose_pending(void)
-{
- return e_x_im_dead_pending;
-}
-
-void e_x_im_compose_set(KeySym keysym)
-{
- e_x_im_dead_pending = keysym;
-}
-
-void e_x_im_compose_drop(void)
-{
- e_x_im_dead_pending = 0;
 }
 
 /* The key symbols the Option key of a Mac gives when it is not Alt: the

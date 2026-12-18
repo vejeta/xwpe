@@ -1570,54 +1570,6 @@ static int e_x_take_noted_resize(void)
  return 0;
 }
 
-typedef struct {
- KeySym dead;
- int base;
- int composed;
-} e_compose_entry;
-
-static const e_compose_entry compose_table[] = {
- { XK_dead_acute, 'a', 0xE1 }, { XK_dead_acute, 'e', 0xE9 },
- { XK_dead_acute, 'i', 0xED }, { XK_dead_acute, 'o', 0xF3 },
- { XK_dead_acute, 'u', 0xFA }, { XK_dead_acute, 'y', 0xFD },
- { XK_dead_acute, 'A', 0xC1 }, { XK_dead_acute, 'E', 0xC9 },
- { XK_dead_acute, 'I', 0xCD }, { XK_dead_acute, 'O', 0xD3 },
- { XK_dead_acute, 'U', 0xDA }, { XK_dead_acute, 'Y', 0xDD },
- { XK_dead_grave, 'a', 0xE0 }, { XK_dead_grave, 'e', 0xE8 },
- { XK_dead_grave, 'i', 0xEC }, { XK_dead_grave, 'o', 0xF2 },
- { XK_dead_grave, 'u', 0xF9 },
- { XK_dead_grave, 'A', 0xC0 }, { XK_dead_grave, 'E', 0xC8 },
- { XK_dead_grave, 'I', 0xCC }, { XK_dead_grave, 'O', 0xD2 },
- { XK_dead_grave, 'U', 0xD9 },
- { XK_dead_diaeresis, 'a', 0xE4 }, { XK_dead_diaeresis, 'e', 0xEB },
- { XK_dead_diaeresis, 'i', 0xEF }, { XK_dead_diaeresis, 'o', 0xF6 },
- { XK_dead_diaeresis, 'u', 0xFC },
- { XK_dead_diaeresis, 'A', 0xC4 }, { XK_dead_diaeresis, 'E', 0xCB },
- { XK_dead_diaeresis, 'I', 0xCF }, { XK_dead_diaeresis, 'O', 0xD6 },
- { XK_dead_diaeresis, 'U', 0xDC },
- { XK_dead_tilde, 'n', 0xF1 }, { XK_dead_tilde, 'N', 0xD1 },
- { XK_dead_tilde, 'a', 0xE3 }, { XK_dead_tilde, 'A', 0xC3 },
- { XK_dead_tilde, 'o', 0xF5 }, { XK_dead_tilde, 'O', 0xD5 },
- { XK_dead_circumflex, 'a', 0xE2 }, { XK_dead_circumflex, 'e', 0xEA },
- { XK_dead_circumflex, 'i', 0xEE }, { XK_dead_circumflex, 'o', 0xF4 },
- { XK_dead_circumflex, 'u', 0xFB },
- { XK_dead_circumflex, 'A', 0xC2 }, { XK_dead_circumflex, 'E', 0xCA },
- { XK_dead_circumflex, 'I', 0xCE }, { XK_dead_circumflex, 'O', 0xD4 },
- { XK_dead_circumflex, 'U', 0xDB },
- { XK_dead_cedilla, 'c', 0xE7 }, { XK_dead_cedilla, 'C', 0xC7 },
- { 0, 0, 0 }
-};
-
-static int e_compose_dead(KeySym dead, int base)
-{
- const e_compose_entry *e;
-
- for (e = compose_table; e->dead; e++)
-  if (e->dead == dead && e->base == base)
-   return e->composed;
- return -1;
-}
-
 extern int e_utf8_to_codepoint(unsigned char *buf, int len);
 extern int e_utf8_charlen(unsigned char c);
 
@@ -1923,19 +1875,6 @@ static int e_x_key_press_code(XKeyEvent *ev)
   e_x_im_reset();
   return(c);
  }
- if (charcount == 0 && keysym >= XK_dead_grave && keysym <= XK_dead_horn)
- {
-  e_x_im_compose_set(keysym);
-  return(0);
- }
- if (e_x_im_compose_pending() && charcount == 1)
- {
-  int composed = e_compose_dead(e_x_im_compose_pending(), buffer[0]);
-  e_x_im_compose_drop();
-  if (composed > 0)
-   return wpe_text_code(composed);
- }
- e_x_im_compose_drop();
  /* The keys the table binds (function keys, the cursor block, Shift+Tab
     arriving as ISO_Left_Tab, Break, the Sun keys) are decoded by the
     one table every display shares. */

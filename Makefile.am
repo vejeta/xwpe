@@ -167,8 +167,8 @@ X11_SOURCES     = we_xterm.c WeXterm.c we_xbackbuf.c we_xim.c
 CAIRO_SOURCES   = we_render_cairo.c we_chrome.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
-WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c we_wlaxis.c
-AI_SOURCES      = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_netroutes.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c
+WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c we_wlaxis.c we_wlim.c
+AI_SOURCES     = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_netroutes.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c
 AI_HOST_SOURCES = we_ai_host.c
 AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
 AI_TLS_CHECK    = test_ai_tls_live
@@ -355,6 +355,7 @@ noinst_HEADERS = \
   we_wayland.h \
   we_wlframe.h \
   we_wlkeys.h \
+  we_wlim.h \
   we_wlaxis.h \
   we_chrome.h \
   we_fdloop.h \
@@ -1752,6 +1753,18 @@ test_wlframe_SOURCES = tests/test_wlframe.c we_wlframe.c we_path.c we_fmt.c \
 	we_grid.c
 test_wlframe_CFLAGS = $(TEST_CFLAGS) $(WAYLAND_CFLAGS)
 test_wlframe_LDADD = $(WAYLAND_LIBS)
+
+# test_wlim runs the owner of the Wayland input method (we_wlim.c) on a real
+# libxkbcommon with a keymap and a Compose file of its own (no compositor, no
+# xkb-data): a dead key then a letter gives the accented letter, a sequence
+# that does not exist types nothing, a modifier does not cancel, a reset or
+# the keyboard leaving drops the half sequence, and with no table the editor's
+# own dead key table answers.
+check_PROGRAMS += test_wlim
+TESTS += test_wlim
+test_wlim_SOURCES = tests/test_wlim.c we_wlim.c we_keymap.c
+test_wlim_CFLAGS = $(TEST_CFLAGS) $(WAYLAND_CFLAGS) $(NCURSESW_CFLAGS)
+test_wlim_LDADD = $(WAYLAND_LIBS) $(NCURSESW_LIBS)
 endif
 
 # One owner of the keys the Wayland compositor delivered (we_wlkeys.c): a
@@ -2474,6 +2487,7 @@ EXTRA_DIST = \
   tests/wayland-frame.allow \
   tests/check-wayland-keys.sh \
   tests/test_wlkeys.c \
+  tests/test_wlim.c \
   tests/test_wlaxis.c \
   tests/test_chrome_hit.c \
   tests/check-test-seams.sh \

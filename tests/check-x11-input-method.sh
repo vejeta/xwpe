@@ -370,7 +370,7 @@ canary clean-line-comment c.c 'void f(void) { // XFilterEvent(e, w);
 }' none || blind=1
 canary clean-string c.c 'void f(void) { trace("XCreateIC XmbLookupString e_x_im_open"); }' none || blind=1
 canary clean-keysym c.c 'void f(void) { XLookupKeysym(e, 0); XkbKeycodeToKeysym(d, k, 0, 0); XDrawImageString(d, w, g, 0, 0, s, 1); XIconifyWindow(d, w, 0); XImage *i; }' none || blind=1
-canary clean-names c.c 'void f(void) { my_XOpenIM(a); use(XDG_TOPLEVEL_STATE_MAXIMIZED); e_x_im_lookup(c); e_x_im_reset(); e_x_im_close(); e_x_im_compose_drop(); }' none || blind=1
+canary clean-names c.c 'void f(void) { my_XOpenIM(a); use(XDG_TOPLEVEL_STATE_MAXIMIZED); e_x_im_lookup(c); e_x_im_reset(); e_x_im_close(); e_x_im_option_hint_armed(); }' none || blind=1
 canary clean-opener-doc WeXterm.c '/* e_x_im_open(d, w) starts it */
 void f(void) { }' none || blind=1
 if [ $blind -ne 0 ]; then
