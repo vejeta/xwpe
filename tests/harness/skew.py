@@ -61,6 +61,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.dirname(HERE)
 TOP = os.path.dirname(TESTS)
 
+sys.path.insert(0, TESTS)
+try:
+    import host_git  # stdlib only; the one place the user's git is started
+finally:
+    sys.path.pop(0)
+
 # The scale a slow host runs at: what the CI suite and the macOS workflow set.
 SKEW_SCALE = 3
 PLAIN_SCALE = 1
@@ -220,8 +226,8 @@ def editor_binary():
 
 def git_lines(tail):
     """The lines git prints for @tail in this tree."""
-    done = subprocess.run(["git", *tail], cwd=TOP, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, text=True)
+    done = host_git.run(list(tail), cwd=TOP, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, text=True)
     if done.returncode != 0:
         raise SkewError("git %s ended with %d: %s"
                         % (" ".join(tail), done.returncode, done.stderr.strip()))
@@ -237,8 +243,8 @@ def side_text(rev, rel):
             return None
         with open(path, encoding="utf-8", errors="replace") as fh:
             return fh.read()
-    done = subprocess.run(["git", "show", "%s:%s" % (rev, rel)], cwd=TOP,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    done = host_git.run(["show", "%s:%s" % (rev, rel)], cwd=TOP,
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     if done.returncode != 0:
         return None
     return done.stdout.decode("utf-8", "replace")

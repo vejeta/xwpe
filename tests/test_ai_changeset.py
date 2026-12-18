@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import pytest
+import host_git
 import procinfo
 from build_config import requires
 from host_tools import needs
@@ -52,10 +53,10 @@ def _git_repo(tmp_path):
         # commit.gpgsign=false: the host's ~/.gitconfig may force signed commits,
         # which fail non-interactively (no pinentry) -- the test must not depend
         # on the developer's GPG setup.
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
-                        "-c", "commit.gpgsign=false", *a],
-                       cwd=tmp_path, check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        host_git.run([*host_git.IDENTITY,
+                      "-c", "commit.gpgsign=false", *a],
+                     cwd=tmp_path, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     g("init", "-q")
     (tmp_path / "t.c").write_text(ORIG)
     g("add", "t.c")
@@ -551,10 +552,10 @@ def _git(tmp_path, *args):
     `commit.gpgsign=false` for the reason `_git_repo` gives: a host that signs
     by default must not decide whether these tests can run.
     """
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
-                    "-c", "commit.gpgsign=false", *args],
-                   cwd=tmp_path, check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    host_git.run([*host_git.IDENTITY,
+                  "-c", "commit.gpgsign=false", *args],
+                 cwd=tmp_path, check=True,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _git_commit(tmp_path, message):
@@ -834,8 +835,8 @@ A_TXT = "AAA\n"
 def _git_out(tmp_path, *args):
     """git's own answer as text: what a commit holds is read from git, not from
     the screen, which shows only what the review chose to say about it."""
-    return subprocess.run(["git", *args], cwd=tmp_path, check=True,
-                          stdout=subprocess.PIPE, text=True).stdout
+    return host_git.run(list(args), cwd=tmp_path, check=True,
+                        stdout=subprocess.PIPE, text=True).stdout
 
 
 def _committed_paths(tmp_path):
@@ -1360,10 +1361,10 @@ def test_snapshot_revert_puts_back_a_before_image_that_holds_a_nul_byte(tmp_path
 def _commit_all(tmp_path, message):
     """Commit what a row set up after the workspace was made."""
     for args in (("add", "-A"), ("commit", "-q", "-m", message)):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
-                        "-c", "commit.gpgsign=false", *args],
-                       cwd=tmp_path, check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        host_git.run([*host_git.IDENTITY,
+                      "-c", "commit.gpgsign=false", *args],
+                     cwd=tmp_path, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _victim(tmp_path):

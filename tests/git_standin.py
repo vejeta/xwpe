@@ -15,9 +15,9 @@ row keeps open for writing: a stand-in that must wait blocks reading it, and is 
 the fifo and closes its end.
 """
 import os
-import shutil
 
 import gui_owner
+import host_git
 
 
 class HoldOnAnotherStart(gui_owner.OwnerFailure):
@@ -58,7 +58,7 @@ class GitStandin:
         prog.write_text(self.SCRIPT % {"fifo": self.fifo, "trace": self.trace_path,
                                        "family": self.family_file, "match": self.match_file,
                                        "start": gui_owner.START_FAMILY_LINE,
-                                       "real": shutil.which("git")})
+                                       "real": host_git.real_path()})
         prog.chmod(0o755)
         self.writer = None
 

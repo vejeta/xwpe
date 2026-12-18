@@ -64,6 +64,8 @@ import subprocess
 import sys
 import tempfile
 
+import host_git
+
 RECORD = os.path.join("tests", "ci-tools.txt")
 WORKFLOW = os.path.join(".github", "workflows", "linux.yml")
 INSTALL_SCRIPT = os.path.join("tests", "ci-install.sh")
@@ -591,11 +593,11 @@ def tracked_files(root):
     the tree."""
     listed = None
     try:
-        top = subprocess.run(["git", "-C", root, "rev-parse", "--show-toplevel"],
-                             capture_output=True, text=True, check=True).stdout.strip()
+        top = host_git.run(["-C", root, "rev-parse", "--show-toplevel"],
+                           capture_output=True, text=True, check=True).stdout.strip()
         if os.path.realpath(top) == os.path.realpath(root):
-            listed = subprocess.run(
-                ["git", "-C", root, "ls-files", "-z", "--", ".github/workflows", "tests"],
+            listed = host_git.run(
+                ["-C", root, "ls-files", "-z", "--", ".github/workflows", "tests"],
                 capture_output=True, text=True, check=True).stdout.split("\0")
     except (OSError, subprocess.CalledProcessError):
         listed = None

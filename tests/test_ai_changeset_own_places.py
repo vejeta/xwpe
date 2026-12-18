@@ -12,6 +12,7 @@ Scenarios: SC-ai-agent-59.
 import subprocess
 
 import pytest
+import host_git
 from host_tools import needs
 from wpe_driver import ALT, WpeSession, wait_box_keys
 from gui_owner import REVIEW_SETTLED
@@ -31,8 +32,8 @@ MARKED_NAME = "Makefile"           # a name another tool runs (we_runmark.c)
 
 
 def _git(tmp_path, *args):
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
-                   cwd=tmp_path, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", *args],
+                 cwd=tmp_path, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _ignored_state_with_a_marked_file(tmp_path):

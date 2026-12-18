@@ -15,6 +15,7 @@ Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_ckrec_restore_text.py (as wpe).
 import os
 import subprocess
 
+import host_git
 from host_tools import needs
 from build_config import requires
 from test_ai_changeset import _auto_run, _revert_all, _trace_text, _commit_all
@@ -34,9 +35,9 @@ def _write(path, text):
 
 
 def _git(tmp_path, *words):
-    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
-                           "-c", "commit.gpgsign=false", *words], cwd=tmp_path, check=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+    return host_git.run([*host_git.IDENTITY,
+                         "-c", "commit.gpgsign=false", *words], cwd=tmp_path, check=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
 
 
 # @scenario SC-ai-checkpoint-restore-text-01

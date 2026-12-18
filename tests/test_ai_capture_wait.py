@@ -17,6 +17,7 @@ import stat
 
 from host_tools import needs
 import gui_owner
+import host_git
 from wpe_driver import WpeSession, ALT, wait_until, wait_box_keys, pane_logical_lines, pane_rows
 from build_config import requires
 from test_ai_changeset import _trace_text, _messages_rows, ORIG
@@ -65,7 +66,7 @@ class Standin:
         self.match = self.dir / "match"
         self.match.write_text("")
         prog = self.dir / "git"
-        prog.write_text(self.SCRIPT % {"fifo": self.fifo, "match": self.match, "real": shutil.which("git")})
+        prog.write_text(self.SCRIPT % {"fifo": self.fifo, "match": self.match, "real": host_git.real_path()})
         prog.chmod(0o755)
         self.writer = None
 

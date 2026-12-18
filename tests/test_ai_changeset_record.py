@@ -23,8 +23,8 @@ Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_changeset_record.py (as wpe).
 """
 import os
 import re
-import shutil
 
+import host_git
 import pytest
 from host_tools import needs
 from mode_premise import folder_mode_is_obeyed
@@ -542,7 +542,7 @@ def _git_that_fails_after(tmp_path, marker):
     lives in a folder beside the workspace, never inside it: the editor takes
     no git from a folder a command can write, and its git runs in a sandbox
     that shows the folders of the PATH read-only."""
-    real = shutil.which("git")
+    real = host_git.real_path()
     bindir = tmp_path.parent / (tmp_path.name + ".gbin")
     bindir.mkdir()
     script = bindir / "git"

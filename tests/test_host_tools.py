@@ -249,8 +249,13 @@ MULTICALL_SLEEP = '#!/bin/sh\ncase "${0##*/}" in sleep) exit 0;; *) exit 1;; esa
 PLAIN_SLEEP = "#!/bin/sh\nexit 0\n"
 PLANTED_NAME = "plantedperson"
 PLANTED_HOST = "plantedmachine"
+# The stand-in writes the words it was started with to the file named by
+# WORDS_FILE_VARIABLE when the row sets it, and answers `--version` wherever
+# it stands among the words (the owner puts its settings in front).
+WORDS_FILE_VARIABLE = "PLANTED_GIT_WORDS_FILE"
 GIT_STAND_IN = ('#!/bin/sh\n'
-                'case "$1" in --version) echo "git version 9.9.9"; exit 0;; esac\n'
+                'if [ -n "$PLANTED_GIT_WORDS_FILE" ]; then echo "$*" >> "$PLANTED_GIT_WORDS_FILE"; fi\n'
+                'for word in "$@"; do case "$word" in --version) echo "git version 9.9.9"; exit 0;; esac; done\n'
                 'echo "unable to auto-detect email address (got \'%s@%s.(none)\')" >&2\n'
                 'echo "%s %s"\n'
                 'exit %%d\n' % (PLANTED_NAME, PLANTED_HOST, PLANTED_NAME, PLANTED_HOST))
@@ -411,6 +416,19 @@ def test_the_identity_fact_says_guessed_or_refused(owner, monkeypatch, tmp_path,
 def test_the_git_fact_is_its_version_line(owner, monkeypatch, tmp_path):
     only_on_path(monkeypatch, plant_program(tmp_path / "bin", "git", GIT_STAND_IN % 0))
     assert owner.fact("git") == "git version 9.9.9"
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_git_facts_are_asked_through_the_owner(owner, monkeypatch, tmp_path):
+    words = tmp_path / "words"
+    monkeypatch.setenv(WORDS_FILE_VARIABLE, str(words))
+    only_on_path(monkeypatch, plant_program(tmp_path / "bin", "git", GIT_STAND_IN % 0))
+    assert owner.fact("git") == "git version 9.9.9"
+    owner.fact("git-guessed-identity")
+    started = words.read_text().splitlines()
+    assert len(started) == 2, started
+    assert all(line.startswith("-c maintenance.autoDetach=false -c gc.autoDetach=false ")
+               for line in started), started
 
 
 # @scenario SC-platform-host-tools-05

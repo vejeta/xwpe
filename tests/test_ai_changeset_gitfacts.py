@@ -15,6 +15,7 @@ import shlex
 import subprocess
 
 import pytest
+import host_git
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until, pane_text_with_history
 from gui_owner import REVIEW_SETTLED
@@ -34,9 +35,9 @@ SCRIPT = "echo planted\n"          # no "#!" and not executable: only git's fact
 def _git(cwd, *args, env=None):
     full = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
     full.update(env or {})
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
-                    *args], cwd=cwd, check=True, env=full,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false",
+                  *args], cwd=cwd, check=True, env=full,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _repo(ws):

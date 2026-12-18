@@ -22,6 +22,7 @@ import re
 import subprocess
 
 import gui_owner
+import host_git
 from host_tools import needs
 from build_config import requires
 from git_questions import unanswered
@@ -76,9 +77,9 @@ def _asks_git(trace, name):
 
 
 def _git_in(ws, *args):
-    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
-                           "-c", "protocol.file.allow=always", *args], cwd=ws, check=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+    return host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false",
+                         "-c", "protocol.file.allow=always", *args], cwd=ws, check=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
 
 
 # @scenario SC-ai-door-facts-01

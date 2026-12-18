@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from build_config import requires
 import gui_owner
+import host_git
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
                         contain_word, wait_screen, wait_trace)
 
@@ -265,12 +266,12 @@ def test_review_file_by_file_keeps_one_and_reverts_the_other(tmp_path):
 # @scenario SC-ai-agent-33
 def test_review_commit_in_a_git_tree_makes_a_commit(tmp_path):
     # A throwaway repository in the test's own tmp_path.
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    host_git.run(["init", "-q", str(tmp_path)], check=True)
     (tmp_path / "t.c").write_text(SEED)
-    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=p", "-c", "user.email=p@x",
-                    "add", "t.c"], check=True)
-    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=p", "-c", "user.email=p@x",
-                    "commit", "-q", "-m", "seed"], check=True)
+    host_git.run(["-C", str(tmp_path), "-c", "user.name=p", "-c", "user.email=p@x",
+                  "add", "t.c"], check=True)
+    host_git.run(["-C", str(tmp_path), "-c", "user.name=p", "-c", "user.email=p@x",
+                  "commit", "-q", "-m", "seed"], check=True)
     turns = "TOOL write_file a.txt\nAAA\n@@END@@TURN@@DONE one file"
     env = _env(tmp_path, turns, "auto", GIT_AUTHOR_NAME="p", GIT_AUTHOR_EMAIL="p@x",
                GIT_COMMITTER_NAME="p", GIT_COMMITTER_EMAIL="p@x")
@@ -282,8 +283,8 @@ def test_review_commit_in_a_git_tree_makes_a_commit(tmp_path):
         s.key("\r", delay=1.5)
         assert _seen_within(s, FOLLOWUP_LINE, TURN_POLL_S), _screen(s)
     txt = _trace(tmp_path)
-    log = subprocess.run(["git", "-C", str(tmp_path), "log", "--oneline"],
-                         stdout=subprocess.PIPE, text=True).stdout
+    log = host_git.run(["-C", str(tmp_path), "log", "--oneline"],
+                       stdout=subprocess.PIPE, text=True).stdout
     assert "Commit message" in prompt, prompt
     assert "checkpoint git ref=" in txt, txt
     assert "changeset commit" in txt, txt

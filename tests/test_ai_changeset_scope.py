@@ -11,6 +11,7 @@ asserts the ground truth on disk first, then what the review listed.
 import os
 import subprocess
 import pytest
+import host_git
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_box_keys, wait_trace, wait_until
 from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED
@@ -183,10 +184,10 @@ def test_a_file_the_run_creates_is_listed_new_and_r_removes_only_it(tmp_path):
 
 def _git_status(root, *args):
     """Run git in `root` and return its exit status, without failing on it."""
-    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
-                           "-c", "commit.gpgsign=false", *args],
-                          cwd=root, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL).returncode
+    return host_git.run([*host_git.IDENTITY,
+                         "-c", "commit.gpgsign=false", *args],
+                        cwd=root, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL).returncode
 
 
 def _repo_in_a_merge_conflict(root):

@@ -16,6 +16,7 @@ import re
 import subprocess
 
 import pytest
+import host_git
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_review_answerable, wait_trace, wait_until, wait_box_keys
 from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED
@@ -59,9 +60,9 @@ def _rows_of(name, rows):
 
 
 def _git_in(ws, *args):
-    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
-                           *args], cwd=ws, check=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, text=True).stdout
+    return host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false",
+                         *args], cwd=ws, check=True, stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, text=True).stdout
 
 
 # @scenario SC-ai-checkpoint-door-01

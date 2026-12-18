@@ -49,6 +49,7 @@ pytest.importorskip("pyte")
 
 from edit_model.oracle import ENTER, F2, EditSession, alt, ctrl  # noqa: E402
 from gui_owner import wait_for  # noqa: E402
+import host_git  # noqa: E402
 from host_tools import needs  # noqa: E402
 from wpe_driver import WPE_BIN  # noqa: E402
 
@@ -76,10 +77,10 @@ pytestmark = [
 
 def _git_repo(folder):
     def g(*a):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
-                        "-c", "commit.gpgsign=false", *a],
-                       cwd=folder, check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        host_git.run([*host_git.IDENTITY,
+                      "-c", "commit.gpgsign=false", *a],
+                     cwd=folder, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with open(os.path.join(folder, "t.c"), "w") as fh:
         fh.write(ORIG)
     g("init", "-q")

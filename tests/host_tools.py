@@ -47,6 +47,7 @@ import sys
 import tempfile
 
 import engine_guard
+import host_git
 
 # This module imports neither pytest at its top nor contain_support nor
 # wpe_driver (contain_support imports this module, never the reverse), so
@@ -947,8 +948,7 @@ def _ask_git_guessed_identity():
     """`guessed` or `refused`: whether git invents a commit identity for an
     account with no configuration (an empty home, no GIT_* variable).  The
     identity itself is never read."""
-    git = shutil.which("git")
-    if not git:
+    if not host_git.real_path():
         return MISSING_FORMAT % "git"
     home = tempfile.mkdtemp(prefix="xwpe-fact-")
     try:
@@ -958,7 +958,7 @@ def _ask_git_guessed_identity():
                if not k.startswith("GIT_") and k not in IDENTITY_VARIABLES}
         env.update(HOME=home, XDG_CONFIG_HOME=home, GIT_CONFIG_NOSYSTEM="1",
                    GIT_CONFIG_GLOBAL=os.devnull)
-        status = _run_status([git, "var", "GIT_COMMITTER_IDENT"], env)
+        status = _run_status(host_git.argv(["var", "GIT_COMMITTER_IDENT"]), env)
     finally:
         shutil.rmtree(home, ignore_errors=True)
     return "guessed" if status == 0 else "refused"
@@ -1025,9 +1025,9 @@ def _ask_compositor():
 
 def _ask_git():
     """The git version line, or why there is none."""
-    if not shutil.which("git"):
+    if not host_git.real_path():
         return MISSING_FORMAT % "git"
-    return _first_line_of(["git", "--version"], GIT_VERSION_LINE) or UNKNOWN_FORMAT % "unexpected output"
+    return _first_line_of(host_git.argv(["--version"]), GIT_VERSION_LINE) or UNKNOWN_FORMAT % "unexpected output"
 
 
 def _ask_bubblewrap():

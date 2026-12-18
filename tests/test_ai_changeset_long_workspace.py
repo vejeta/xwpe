@@ -17,6 +17,7 @@ import tempfile
 import pytest
 import deep_folder
 import gui_owner
+import host_git
 import host_tools
 from host_tools import needs
 from build_config import requires
@@ -74,8 +75,8 @@ def _git_keeps_folder(scratch, total):
     os.mkdir(base)
     folder = deep_folder.at_least(base, total, component=FOLDER_NAME_BYTES)
     env = {"XDG_CONFIG_HOME": scratch, "GIT_CONFIG_NOSYSTEM": "1"}
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t",
-           "-c", "commit.gpgsign=false"]
+    git = host_git.argv([*host_git.IDENTITY,
+                         "-c", "commit.gpgsign=false"])
 
     def run(*args):
         done = gui_owner.run_tool(git + list(args), PROBE_GIT_TIMEOUT_S, cwd=folder,
