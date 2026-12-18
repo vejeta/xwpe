@@ -20,7 +20,6 @@ F2|we_ai_ui.c|g_ai_opt_mlabel|1|site 5
 F2|we_ai_ui.c|g_ai_opt_plabel|1|site 5
 
 # Site 6: the reason a model listing failed.
-F4|we_ai_ui.c|MAXSCOL - AI_LISTING_BOX_MARGIN, why|1|site 6
 F4|we_ai_ui.c|MAXSCOL - AI_LISTING_BOX_MARGIN, p->why|1|site 6
 
 # Site 8: every status row, the byte helper for a width.
