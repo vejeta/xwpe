@@ -978,7 +978,8 @@ native Wayland, first found wins:
 @item
 the file named by the environment variable @env{XCOMPOSEFILE};
 @item
-@file{$XDG_CONFIG_HOME/XCompose}, then @file{~/.XCompose};
+@file{$XDG_CONFIG_HOME/XCompose} (native Wayland only), then
+@file{~/.XCompose};
 @item
 the Compose file of your locale, found from @env{LC_ALL}, @env{LC_CTYPE} or
 @env{LANG} (the system's @file{Compose} files of the X libraries).
@@ -987,10 +988,11 @@ the Compose file of your locale, found from @env{LC_ALL}, @env{LC_CTYPE} or
 A line @code{include "%L"} in your own file keeps the locale's sequences and
 lets you add yours.  A sequence may give several characters.
 
-When there is no Compose file at all, for instance in a locale the system has
-none for, xwpe uses its own table, which gives the acute, grave, diaeresis,
-tilde, circumflex and cedilla letters of Latin-1.  The own table is used only
-when there is no Compose file; a Compose file that lacks a sequence is not
+When native Wayland finds no Compose file at all (a locale the system has
+none for, or a Compose file that cannot be read whole, such as one whose
+@code{include} lines loop), or X11 opens no input method at all, xwpe uses
+its own table, which gives the acute, grave, diaeresis, tilde, circumflex and
+cedilla letters of Latin-1.  A Compose file that lacks a sequence is not
 supplemented from it.
 
 A sequence that does not exist types nothing, and the key after it is typed
