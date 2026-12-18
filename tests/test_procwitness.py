@@ -84,6 +84,17 @@ STANDARD_DESCRIPTORS = (0, 1, 2)
 ABSENT_DESCRIPTOR = 42
 
 
+def descriptor_not_given(given):
+    """The first number from ABSENT_DESCRIPTOR up that is none of @given.  The
+    system numbers a row's own descriptors, and a test process that already
+    holds many can be handed ABSENT_DESCRIPTOR itself; the witness is then
+    given that number and rightly reports what it holds."""
+    number = ABSENT_DESCRIPTOR
+    while number in given:
+        number += 1
+    return number
+
+
 def start_program(argv, **options):
     """Start @argv.  The one start of this file: the witness and the recorder
     are programs of this tree, never a tool of the machine, and the rows reach
@@ -430,7 +441,8 @@ def test_report_fds_gives_the_kind_the_rows_own_fstat_gives(witnesses, tmp_path)
         given = {regular_fd: KIND_FILE, folder_fd: KIND_FOLDER,
                  null_fd: KIND_NULL, pipe_read: KIND_PIPE,
                  local.fileno(): KIND_LOCAL, slave: KIND_TERMINAL}
-        numbers = [0, 1, 2] + sorted(given) + [ABSENT_DESCRIPTOR]
+        absent = descriptor_not_given(given)
+        numbers = [0, 1, 2] + sorted(given) + [absent]
         proc = witnesses.start(["report", "fds"] + [str(n) for n in numbers],
                                pass_fds=tuple(given))
         expected = {0: kind_of_fd(proc.stdin.fileno()),
@@ -439,7 +451,7 @@ def test_report_fds_gives_the_kind_the_rows_own_fstat_gives(witnesses, tmp_path)
         for fd, kind in given.items():
             assert kind_of_fd(fd) == kind, (fd, kind)
             expected[fd] = kind
-        expected[ABSENT_DESCRIPTOR] = KIND_CLOSED
+        expected[absent] = KIND_CLOSED
         out, err = proc.communicate()
         assert proc.returncode == EXIT_OK, err
     finally:
