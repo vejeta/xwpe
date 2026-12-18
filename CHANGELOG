@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Two windows of files with the same name, such as two main.c in different
+  folders, no longer show the same title once it is cut to fit: each keeps
+  the folder that tells it from the other, and both titles change as soon
+  as one of them is opened, closed or saved under another name.  The
+  "[pipe]" mark after the name of a window that came from a pipe is no
+  longer cut off a long name, and the title of the question a folder's command asks ("Command from ...")
+  keeps the end of the file's name instead of losing it.
 * A window title too long for its window now keeps the file name.  The
   folders in front give way: "..." stands for the folders left out and "~"
   for your home folder.  File names with accented or wide letters are drawn

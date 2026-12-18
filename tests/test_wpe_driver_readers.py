@@ -94,9 +94,11 @@ def test_a_title_with_a_letter_l_and_spaces_is_read_whole():
 
 # @scenario SC-test-paths-02
 def test_a_title_the_editor_cut_says_so():
-    """we_wind.c cuts a long title at its head and ends it with "...": the
-    reader gives what is on screen and says it was cut, so a row that wants
-    the whole name can say the editor lost it."""
+    """A title the editor cut to its room (a name wider than the room keeps
+    its two ends with "..." between; a words title keeps its start and ends
+    with "..."): the reader gives what is on screen and says it ends in the
+    mark, a diagnostic only, so a row that wants the whole name can say the
+    editor lost it."""
     shown = drv.active_window_title([_title_row("/var/tmp/qq/dd/ee/ff...",
                                                 cut=True)])
     assert shown.text == "/var/tmp/qq/dd/ee/ff..." and shown.elided

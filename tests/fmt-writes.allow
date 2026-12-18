@@ -580,7 +580,7 @@ FMT|we_wind.c|e_startcmd_add_extra|1|move
 FMT|we_wind.c|e_startcmd_ask|1|move
 FMT|we_wind.c|e_startcmd_own_rows|1|move
 FMT|we_wind.c|e_startcmd_say_answer|4|move
-FMT|we_wind.c|e_startcmd_show_rows|2|move
+FMT|we_wind.c|e_startcmd_show_rows|1|move
 FMT|we_wind.c|e_startplan_ask|2|move
 FMT|we_wind.c|e_startplan_say_not_removed|1|move
 FMT|we_wind.c|e_startplan_say_refused|1|move

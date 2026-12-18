@@ -855,7 +855,9 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # They are window 1 up, and the program is on top of them.
     also = param.pop("XWPE_TEST_ALSO", None) or {}
     for also_name, also_text in also.items():
-        (tmp_path / also_name).write_text(also_text)
+        also_file = tmp_path / also_name
+        also_file.parent.mkdir(parents=True, exist_ok=True)
+        also_file.write_text(also_text)
     also_args = ["./" + also_name for also_name in also]
     # XWPE_TEST_HELP: the help file F1 opens, which the editor finds in its
     # HOME (the row's folder) through XWPE_LIB.  XWPE_TEST_OPTIONS is the

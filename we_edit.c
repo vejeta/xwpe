@@ -1227,6 +1227,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
  e_brk_schirm(f);
  e_schirm(f, 1);
  e_cursor(f, 1);
+ e_win_twin_titles_redraw(f, e_window_file_name(f));
  e_edit_say_nul_dropped(f);
 #ifdef DEBUGGER
  /* The "3" of the 3+1 LSP start: opening a language-server file boots the server

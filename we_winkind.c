@@ -818,6 +818,35 @@ int e_window_title_is(const FENSTER *f, const char *name)
 }
 
 /**
+ * e_window_next_twin - The next window on the desk that holds a file of the
+ * same name as another.
+ * @cn: the desk; @f: the window asked about, left out; @name: the file name;
+ * @at: the stack position the walk has reached, 0 to start; set to the
+ * position of the window returned.
+ *
+ * What the user gains: two windows of files named alike from different
+ * folders each keep, in their titles, the folder that tells them apart, and
+ * both titles change as soon as one of the two opens or closes.
+ * Return: the next such window past @at, or NULL when there is none.
+ */
+FENSTER *e_window_next_twin(const ECNT *cn, const FENSTER *f, const char *name,
+                            int *at)
+{
+ int i;
+
+ for (i = *at + 1; i <= cn->mxedt; i++)
+ {
+  if (cn->f[i] != f && e_window_title_is(cn->f[i], name))
+  {
+   *at = i;
+   return(cn->f[i]);
+  }
+ }
+ *at = cn->mxedt;
+ return(NULL);
+}
+
+/**
  * e_window_top_except_pane - The window the user was in, past one pane.
  * @cn: the desktop; @pane: the pane to walk past.
  *

@@ -336,7 +336,8 @@ class EditSession:
     """
 
     def __init__(self, workdir, seed, filename="t.c", cols=80, rows=30,
-                 xwperc=None, env_extra=None, binary=None, file_mode=None):
+                 xwperc=None, env_extra=None, binary=None, file_mode=None,
+                 more_files=()):
         self.workdir = workdir
         self.path = os.path.join(workdir, filename)
         self.trace_path = os.path.join(workdir, "ui.trace")
@@ -379,7 +380,8 @@ class EditSession:
         extra_env.update(env_extra or {})
         start = time.monotonic()
         self.owned = gui_owner.Terminal.start(
-            gui_owner.current(), binary or WPE_BIN, [filename], workdir,
+            gui_owner.current(), binary or WPE_BIN,
+            [filename] + list(more_files), workdir,
             workdir, self.master_fd, slave_fd, (cols, rows),
             extra_env=extra_env, pass_fds=(dump_w,),
             on_output=self._feed_screen,

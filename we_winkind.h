@@ -184,6 +184,10 @@ int e_window_is_file(const struct FNST *f, const char *dir, const char *name);
 int e_window_is_path(const struct FNST *f, const char *path, int whole_path);
 int e_window_title_is(const struct FNST *f, const char *name);
 int e_window_title_ends_with(const struct FNST *f, const char *suffix);
+/* The windows other than @f that hold a file called @name, one per call:
+   start @at at 0; NULL when there is no other. */
+struct FNST *e_window_next_twin(const struct CNT *cn, const struct FNST *f,
+                                const char *name, int *at);
 
 /* The window's title as text, for painting, printing and joining into a path:
    "" for a window with none, never NULL.  A question about whether it names

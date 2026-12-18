@@ -1189,6 +1189,7 @@ void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw,
   int frb, int fes);
 int e_frame_title_room(int xa, int xe, int has_number);
 void e_ed_rahmen(FENSTER *f, int sw);
+void e_win_twin_titles_redraw(FENSTER *f, const char *name);
 int e_schirm(FENSTER *f, int sw);
 int e_size_move(FENSTER *f);
 PIC *e_std_kst(int xa, int ya, int xe, int ye, char *name, int sw, int fr,

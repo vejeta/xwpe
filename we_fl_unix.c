@@ -972,6 +972,10 @@ static void WpeSaveAsSettleName(FENSTER *fe, char *old_dir, char *old_name, int 
 {
   if(saved == WPE_WRITE_WRITTEN)
   {
+    /* a window that shared the old name, or shares the new one, has another
+       title now */
+    e_win_twin_titles_redraw(fe, old_name);
+    e_win_twin_titles_redraw(fe, e_window_file_name(fe));
     FREE(old_dir);
     FREE(old_name);
     return;

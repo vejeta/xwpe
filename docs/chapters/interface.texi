@@ -476,7 +476,11 @@ Each window has:
 @item A title bar showing the file name and a close button.  A name too
 long for the window keeps the file name and the folders next to it:
 @samp{...} stands for the folders left out and @samp{~} for your home
-folder.  Accented and wide letters in a name are drawn whole, and a
+folder.  Two windows of files with one name, such as two @file{main.c},
+each show the folder that tells them apart, from the moment the second
+one opens until one of them closes, and the @samp{[pipe]} mark of
+a window that came from a pipe is kept whole.  Accented and wide letters
+in a name are drawn whole, and a
 character in a name that could change how it reads is shown as a code
 such as @samp{@backslashchar{}u202e}.
 @item Horizontal and vertical scrollbars.

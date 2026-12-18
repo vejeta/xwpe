@@ -49,6 +49,8 @@ static int g_rahmen_hdr_frb = -1;
 #define FRAME_TITLE_MIN_ROOM      5
 /* e_pr_text: no hot key in the text. */
 #define FRAME_TITLE_NO_HOT        (-1)
+/* A window's title is its path and the mark after it. */
+#define TITLE_PARTS               2
 
 static void e_frame_draw(int xa, int ya, int xe, int ye, char *name, int sw,
   int frb, int fes, int has_number);
@@ -862,7 +864,8 @@ int e_message_default_no(char *str, FENSTER *f)
 }
 
 /* The question a folder's command gets: its frame, and the room it takes. */
-#define E_STARTCMD_TITLE_FMT    "Command from %s"
+#define E_STARTCMD_TITLE_WORDS  "Command from "
+#define E_STARTCMD_TITLE_PARTS  2    /* the words and the file's path      */
 #define E_STARTCMD_HEAD_FMT     "%s sets the %s to:"
 #define E_STARTCMD_OWN_FMT      "Your own setting: %s"
 #define E_STARTCMD_OWN_NONE     "Your own setting: (none)"
@@ -1298,6 +1301,29 @@ static int e_startcmd_box_width(void)
 }
 
 /**
+ * e_startcmd_title - The title of the question a folder's command gets.
+ * @title/@n: the storage; @source: the file the command comes from, a path;
+ * @xa/@xe: the box's left and right columns.
+ *
+ * What the user gets: the title says where the command comes from, and a
+ * file in a long folder keeps its name and the folders next to it, with ...
+ * for the rest, instead of the frame cutting the name off the end.
+ */
+static void e_startcmd_title(char *title, size_t n, const char *source, int xa, int xe)
+{
+ WpeFitPart parts[E_STARTCMD_TITLE_PARTS];
+ int room = e_frame_title_room(xa, xe, 0);
+
+ parts[0].text = E_STARTCMD_TITLE_WORDS;
+ parts[0].how = WPE_FIT_KEEP;
+ parts[0].keep_tail = 0;
+ parts[1].text = source;
+ parts[1].how = WPE_FIT_PATH;
+ parts[1].keep_tail = 0;
+ (void)wpe_fit_line(title, n, room, parts, E_STARTCMD_TITLE_PARTS);
+}
+
+/**
  * e_startcmd_show_rows - Draw the box and ask, the plan's lines already rows.
  * @f: the window it was asked from; @v: what to show, as
  * e_startcmd_wrap_extra made it.
@@ -1342,7 +1368,7 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
   o->ya = 1;
  o->ye = o->ya + shown_rows + extra_rows + E_STARTCMD_FIXED_ROWS + (own_shown - 1) - 1;
  o->bgsw = 0;
- snprintf(title, sizeof title, E_STARTCMD_TITLE_FMT, v->source);
+ e_startcmd_title(title, sizeof title, v->source, o->xa, o->xe);
  o->name = title;
  e_startcmd_add_line(o, 2, v->head, text_w, 0);
  c.text = v->text;
@@ -2388,29 +2414,98 @@ static const char *e_win_pipe_mark_words(const FENSTER *f)
 }
 
 /**
- * e_win_header_with_pipe_mark - Add the pipe mark to the words of a title bar.
- * @f: the window; @header: the title bar's text, from WpeMalloc, or NULL.
- * Return: the text with the mark after it (from WpeMalloc; @header is
- * released), or @header unchanged when there is none.
+ * e_win_title_mark - The words a window's title bar shows after its name.
+ * @f: the window.
+ * Return: " [pipe reading]" while the writer of a pipe window is still
+ * sending, " [pipe]" when all of it is here, " [pipe cut]" when the text
+ * stops before the writer did; "" for every other window.
  *
- * What the user sees: the name of a window that came from a pipe is followed
- * by "[pipe reading]" while the writer is still sending, "[pipe]" when all
- * of it is here and "[pipe cut]" when the text stops before the writer did.
- * The mark is painted only: the window's own name never contains it, so
- * opening the same name again still finds the window.
+ * What the user sees: the mark is painted only: the window's own name never
+ * contains it, so opening the same name again still finds the window.
  */
-static char *e_win_header_with_pipe_mark(const FENSTER *f, char *header)
+static const char *e_win_title_mark(FENSTER *f)
 {
- const char *words = e_win_pipe_mark_words(f);
- char *marked;
+ if (e_win_kind_of(f) != WIN_PIPE)
+  return("");
+ return(e_win_pipe_mark_words(f));
+}
 
- if (header == NULL)
-  return(header);
- marked = wpe_fmt_dup("%s%s", header, words);
- if (marked == NULL)
-  return(header);                /* no room for the mark: the name alone */
- WpeFree(header);
- return(marked);
+/**
+ * e_win_twin_tail - How many trailing folders of a window's path tell it
+ * from the other windows that hold a file of the same name.
+ * @f: the window; @path: its whole path.
+ * Return: 1 or 0 when no other window shares its file name; else the
+ * trailing segments of @path up to the first that differs from the nearest
+ * twin's, so the title can keep them.
+ *
+ * What the user gets: two windows of main.c from different folders do not
+ * both read .../main.c; each keeps the folder that sets it apart.
+ */
+static int e_win_twin_tail(const FENSTER *f, const char *path)
+{
+ const char *name = e_window_file_name(f);
+ const FENSTER *twin;
+ char other[WPE_PATH_SIZE * 2];
+ int at = 0, apart, most = 0;
+
+ if (name == NULL)
+  return(0);
+ while ((twin = e_window_next_twin(f->ed, f, name, &at)) != NULL)
+ {
+  if (WPE_FMT_WHOLE(other, "%s%s", twin->dirct, e_window_title_text(twin)) != WPE_FMT_OK)
+   continue;
+  apart = wpe_fit_tail_apart(path, other);
+  if (apart > most)
+   most = apart;
+ }
+ return(most);
+}
+
+/* What the paint owner names the redraw of the desk for a twin's title. */
+#define TWIN_TITLES_WHAT "twin titles"
+
+/**
+ * e_win_twin_titles_replay - Draw every window again, in stacking order.
+ * @data: the desk.
+ */
+static void e_win_twin_titles_replay(void *data)
+{
+ e_rep_win_tree((ECNT *)data);
+}
+
+/**
+ * e_win_twin_titles_redraw - Redraw the desk when a window that holds a file
+ * of @name came or went.
+ * @f: the window that opened, or that is closing and already off the stack;
+ * @name: the name of its file, or NULL when it holds none.
+ *
+ * What the user gets: a title keeps the folder that tells its file from
+ * another open file of the same name (e_win_twin_tail).  When that other
+ * window opens or closes, the title changes at once, also on a window that
+ * is neither the new one nor the one on top, instead of when that window is
+ * next drawn for some other reason.  The windows are drawn again in their
+ * stacking order, so one under another is never painted over it, and
+ * through the paint owner, so a window a callback opens does not draw over a
+ * box the user has open.
+ */
+void e_win_twin_titles_redraw(FENSTER *f, const char *name)
+{
+ int at = 0;
+
+ if (f == NULL || f->ed == NULL || name == NULL)
+  return;
+ if (e_window_next_twin(f->ed, f, name, &at) != NULL)
+  (void)wpe_paint_show(e_win_twin_titles_replay, f->ed, TWIN_TITLES_WHAT);
+}
+
+/**
+ * e_win_whole_path - The path of a window's file, folder and name.
+ * @f: the window; @path/@n: the storage.
+ */
+static void e_win_whole_path(const FENSTER *f, char *path, size_t n)
+{
+ if (wpe_fmt_whole(path, n, "%s%s", f->dirct, e_window_title_text(f)) != WPE_FMT_OK)
+  path[0] = '\0';
 }
 
 /**
@@ -2451,13 +2546,17 @@ static void e_ed_rahmen_listed(FENSTER *f, int sw)
  *
  * What the user gets: a path too long for its window keeps its file name and
  * the folders next to it, with ... for the folders left out and ~ for the
- * home folder, instead of losing the name at its end.
+ * home folder, instead of losing the name at its end.  The pipe mark after
+ * it stays whole, and a window of a file that another window shares the name
+ * of keeps the folder that sets the two apart.
  * Return: the fitted heap text (the old one is freed), or @header itself when
  * there is no room for a title or no memory.
  */
-static char *e_header_fit_path(char *header, const FENSTER *f)
+static char *e_header_fit_path(char *header, FENSTER *f)
 {
  int room = e_frame_title_room(f->a.x, f->e.x, f->winnum >= 0);
+ char whole[WPE_PATH_SIZE * 2];
+ WpeFitPart parts[TITLE_PARTS];
  size_t size;
  char *fitted;
 
@@ -2467,7 +2566,14 @@ static char *e_header_fit_path(char *header, const FENSTER *f)
  fitted = (char *)WpeMalloc(size);
  if (fitted == NULL)
   return(header);
- (void)wpe_fit_path(fitted, size, header, room, 0);
+ e_win_whole_path(f, whole, sizeof whole);
+ parts[0].text = header;
+ parts[0].how = WPE_FIT_PATH;
+ parts[0].keep_tail = e_win_twin_tail(f, whole);
+ parts[1].text = e_win_title_mark(f);
+ parts[1].how = WPE_FIT_KEEP;
+ parts[1].keep_tail = 0;
+ (void)wpe_fit_line(fitted, size, room, parts, TITLE_PARTS);
  WpeFree(header);
  return(fitted);
 }
@@ -2529,8 +2635,6 @@ void e_ed_rahmen(FENSTER *f, int sw)
   e_win_kind kind = e_win_kind_of(f);
   if (kind == WIN_LOCKED_FILE)
    g_rahmen_hdr_frb = f->fb->es.fb;       /* dim the locked-file title */
-  if (kind == WIN_PIPE)
-   header = e_win_header_with_pipe_mark(f, header);
   header = e_header_fit_path(header, f);
   e_frame_draw(f->a.x, f->a.y, f->e.x, f->e.y, header, sw, f->fb->er.fb,
     f->fb->es.fb, f->winnum >= 0);
@@ -3046,6 +3150,30 @@ static int e_end_release(FENSTER *f)
  return(repaint);
 }
 
+/* The file name of the window that is ending, kept from before its name is
+   freed (e_end_release) to when what it covered is given back (e_end_unshow);
+   "" for a window that holds no file. */
+static char e_end_file_name[WPE_PATH_SIZE];
+
+/**
+ * e_end_keep_file_name - Keep the name of the file an ending window holds.
+ * @f: the window, still whole.
+ *
+ * What the user gets: once the window is off the desk, a window that shared
+ * that file name gets its plain title back at once (e_end_unshow).  A name
+ * too long to keep is not kept, and then nothing is redrawn beyond the top.
+ */
+static void e_end_keep_file_name(const FENSTER *f)
+{
+ const char *name = e_window_file_name(f);
+
+ e_end_file_name[0] = '\0';
+ if (name == NULL)
+  return;
+ if (WPE_FMT_WHOLE(e_end_file_name, "%s", name) != WPE_FMT_OK)
+  e_end_file_name[0] = '\0';
+}
+
 /**
  * e_end_notices - Tell whoever keeps a pointer to a window that it ends.
  * @f: the window, still whole.
@@ -3057,6 +3185,7 @@ static int e_end_release(FENSTER *f)
  */
 static void e_end_notices(FENSTER *f)
 {
+ e_end_keep_file_name(f);
 #ifdef WPE_AI
  wpe_ai_window_closing(f);
 #endif
@@ -3082,6 +3211,9 @@ static void e_end_raise(FENSTER *f, int num)
 static void e_end_unshow(FENSTER *f)
 {
  e_close_view(f->pic, 1);
+ if (e_end_file_name[0])
+  e_win_twin_titles_redraw(f, e_end_file_name);
+ e_end_file_name[0] = '\0';
 }
 
 /** Paint the frame of the window that is on top after an end. */
