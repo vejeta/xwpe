@@ -173,7 +173,7 @@ again.
 Control characters in the command are written out (@samp{\x1b},
 @samp{\n}, @samp{\t}), and so are the characters that reorder or hide
 text (bidirectional controls, zero-width characters, the byte order
-mark, as @samp{@backslashchar{}u202e}), so it cannot paint over the question or read
+mark, as @samp{\@w{}u202e}), so it cannot paint over the question or read
 in another order than it runs.  The build server and the install lines
 have no command of yours to run instead: @samp{Use mine} runs nothing.  A command
 too long for the screen is shown in part with its length, and

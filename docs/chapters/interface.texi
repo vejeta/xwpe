@@ -482,7 +482,7 @@ one opens until one of them closes, and the @samp{[pipe]} mark of
 a window that came from a pipe is kept whole.  Accented and wide letters
 in a name are drawn whole, and a
 character in a name that could change how it reads is shown as a code
-such as @samp{@backslashchar{}u202e}.
+such as @samp{\@w{}u202e}.
 @item Horizontal and vertical scrollbars.
 @item A status line showing the cursor position, the edit mode and, at its
 left, the file's line-ending letter (@samp{A} for LF, @samp{D} for CRLF).
