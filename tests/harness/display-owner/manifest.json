@@ -977,6 +977,14 @@
    "test": "tests/test_host_git.py::test_a_commit_made_by_a_hook_of_the_rows_commit_leaves_none",
    "status": "new",
    "needs": ["git"]
+  },
+  {
+   "id": "SC-harness-owner-110",
+   "requirement": "A repository made by the shared contain helper leaves no git process behind",
+   "layer": "ncurses",
+   "test": "tests/test_host_git.py::test_a_repository_made_by_the_shared_helper_leaves_no_process_behind",
+   "status": "new",
+   "needs": ["git"]
   }
  ]
 }

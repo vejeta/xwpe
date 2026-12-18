@@ -13,6 +13,7 @@ import subprocess
 import threading
 
 import pytest
+import host_git
 import wpe_driver
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
@@ -232,7 +233,7 @@ def test_v13c_a_refusing_reference_transaction_hook_does_not_run_at_the_real_com
 def _twin_commit(tmp_path, ws_src, rel, text, clean=None):
     """The same change made with `git add && git commit` in a clone (filter `up` run as @clean when given)."""
     twin = tmp_path / "twin"
-    subprocess.run(["git", "clone", "-q", str(ws_src), str(twin)], check=True)
+    host_git.run(["clone", "-q", str(ws_src), str(twin)], check=True)
     if clean is not None:
         _git(twin, "config", "filter.up.clean", clean)
     (twin / rel).write_text(text)

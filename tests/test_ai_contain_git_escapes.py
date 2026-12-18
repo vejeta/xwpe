@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 
 import pytest
+import host_git
 from build_config import requires
 from contain_support import GIT_MARK, run_commands, SEED
 from host_tools import needs
@@ -42,8 +43,8 @@ def _host(folder, home, *args, extra=None):
     """Run the user's git on the host in @folder; (status, output)."""
     env = _clean_env(home)
     env.update(extra or {})
-    done = subprocess.run(["git", *IDENT, "-C", str(folder), *args], env=env, timeout=30,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    done = host_git.run([*IDENT, "-C", str(folder), *args], env=env, timeout=30,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     return done.returncode, done.stdout
 
 

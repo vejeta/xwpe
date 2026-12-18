@@ -14,6 +14,7 @@ import pytest
 
 import gui_owner
 import host_git
+import test_ai_contain_git_escapes as escapes
 from host_tools import needs
 
 pytestmark = needs("git")
@@ -199,3 +200,17 @@ def test_a_commit_made_by_a_hook_of_the_rows_commit_leaves_none(tmp_path):
     assert counted.stdout.strip() == "2"
     left = _new_children(before)
     assert not left, "the hook's commit left %s" % sorted(left)
+
+
+# @scenario SC-harness-owner-110
+@READS_CHILDREN
+def test_a_repository_made_by_the_shared_helper_leaves_no_process_behind(tmp_path):
+    """The repository most contain rows start from (init, add, commit by the shared helper, which 25 files
+    import) leaves nothing of git running or waiting to be collected, so those rows do not pile up one
+    ended process per commit in the worker."""
+    folder = tmp_path / "ws"
+    before = _children()
+    escapes._repo(folder)
+    assert (folder / ".git").is_dir(), "the shared helper made no repository"
+    left = _new_children(before)
+    assert not left, "the shared helper's repository left children of pytest: %s" % sorted(left)

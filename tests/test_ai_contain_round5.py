@@ -17,6 +17,7 @@ import signal
 import subprocess
 
 import pytest
+import host_git
 from build_config import requires
 from contain_support import GIT_MARK, run_commands, agent_env, wait_until, SEED
 from host_tools import needs
@@ -29,7 +30,7 @@ DEEP = "/".join("d%d" % i for i in range(1, 15))     # fourteen folders: past ev
 
 
 def _git_version():
-    out = subprocess.run(["git", "--version"], stdout=subprocess.PIPE, text=True).stdout
+    out = host_git.run(["--version"], stdout=subprocess.PIPE, text=True).stdout
     return tuple(int(p) for p in out.split()[2].split(".")[:2])
 
 

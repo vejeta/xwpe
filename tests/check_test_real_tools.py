@@ -28,7 +28,7 @@ readelf) started with the editor (WPE_BIN or XWPE_BIN) among its arguments,
 or the editor opened as a file: a private probe of what the build contains.
 tests/build_config.py asks the editor's own `--version` line, and its
 requires() is the one way a row learns what was built in.  The allow file
-holds no T6 line, and a count of it may not rise.
+holds no T6 line, and the check refuses one.
 
 Rule T7: the user's git is started through tests/host_git.py only, which keeps
 git's own upkeep inside the call (a commit leaves no detached process behind).
@@ -48,9 +48,8 @@ of parametrize; a parametrize whose parameter the file runs as a program
 ([prog, "init"]) loses that.  Limits: a git inside a longer shell line, a
 command string split at run time (shlex.split("git log")) and a command
 line built from a parameter or another variable are not seen by T7; rule T1
-counts them when a start call runs them.  The sites that still start git
-their own way are counted in the allow file and fall as each file moves onto
-the owner.
+counts them when a start call runs them.  The allow file holds no T7 line,
+and the check refuses one.
 
 The sites that remain are counted per file and rule in
 tests/test-real-tools.allow (`file rule count reason`); a count may only
@@ -89,9 +88,12 @@ RULE_PROBE = "T6"
 RULE_GIT = "T7"
 RULES = (RULE_PROGRAM, RULE_EDITOR, RULE_OPT_OUT, RULE_ABSOLUTE, RULE_GATE,
          RULE_PROBE, RULE_GIT)
+# The rules whose every site has moved onto its owner: the allow file holds
+# no line of them, so a new site is refused and cannot be counted in.
+CLOSED_RULES = (RULE_PROBE, RULE_GIT)
 RULE_ADVICE = {
-    RULE_GIT: "run git through tests/host_git.py (run, argv, real_path), or "
-              "name the site, with its reason, in the allow file",
+    RULE_PROBE: "ask what the build contains through build_config.requires",
+    RULE_GIT: "run git through tests/host_git.py (run, argv, real_path)",
 }
 DEFAULT_ADVICE = ("start the program through tests/gui_owner.py (run_tool, "
                   "Terminal.start) or name the site, with its reason, in the "
@@ -757,12 +759,27 @@ def read_allow(path):
     return allowed
 
 
+def _allowance(allowed, rel, rule):
+    """How many offences of @rule the allow file grants @rel; none for a
+    closed rule, whatever a line says, so a site of it can never be
+    counted in instead of moved onto its owner."""
+    if rule in CLOSED_RULES:
+        return 0
+    return allowed.get((rel, rule), 0)
+
+
 def judge(found, allowed):
     """The messages that fail the check: a file with more offences than the
-    allow file counts, and an allow line the tree no longer needs."""
+    allow file counts, an allow line the tree no longer needs, and any allow
+    line of a closed rule."""
     problems = []
+    for (rel, rule), count in sorted(allowed.items()):
+        if rule in CLOSED_RULES:
+            problems.append("%s: %s: the allow file holds no %s line; %s"
+                            % (rel, rule, rule,
+                               RULE_ADVICE.get(rule, DEFAULT_ADVICE)))
     for (rel, rule), lines in sorted(found.items()):
-        allowance = allowed.get((rel, rule), 0)
+        allowance = _allowance(allowed, rel, rule)
         if len(lines) > allowance:
             problems.append(
                 "%s: %s: %d offence(s) at line(s) %s, allowed %d; %s"
@@ -797,6 +814,23 @@ def selftest():
         elif (rel, rule) not in found:
             blind.append("selftest: the scan did not name %s under %s"
                          % (name, rule))
+    blind.extend(_closed_rule_blindness())
+    return blind
+
+
+def _closed_rule_blindness():
+    """The messages of a judge that lets an allow line count in a site of a
+    closed rule: the site must still fail, and so must the line alone."""
+    blind = []
+    rel = os.path.join("tests", "counted_in.py")
+    # Named here and not read from CLOSED_RULES, so emptying that tuple is
+    # caught too.
+    for rule in (RULE_PROBE, RULE_GIT):
+        if not judge({(rel, rule): [3]}, {(rel, rule): 1}):
+            blind.append("selftest: an allow line counted in a %s site"
+                         % rule)
+        if not judge({}, {(rel, rule): 1}):
+            blind.append("selftest: the judge took a %s allow line" % rule)
     return blind
 
 

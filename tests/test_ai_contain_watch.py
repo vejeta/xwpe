@@ -13,6 +13,7 @@ import os
 import subprocess
 
 import pytest
+import host_git
 from build_config import requires
 from contain_support import GIT_MARK, run_commands, SEED
 from host_tools import needs
@@ -23,9 +24,9 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def _git(folder, *args):
-    subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@x",
-                    "-c", "commit.gpgsign=false", "-C", str(folder), *args],
-                   check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    host_git.run(["-c", "user.name=p", "-c", "user.email=p@x",
+                  "-c", "commit.gpgsign=false", "-C", str(folder), *args],
+                 check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
 def _repo(folder):
@@ -74,12 +75,12 @@ def test_git_work_in_a_folder_inside_a_bigger_repository_is_refused(tmp_path):
     ws = outer / "sub"
     outs, trace, _ = _run(tmp_path, ws, [GIT_MARK + "git add -A && git -c user.name=p -c user.email=p@x "
                                          "-c commit.gpgsign=false commit -q -m all; echo done"])
-    count = subprocess.run(["git", "-C", str(outer), "rev-list", "--count", "HEAD"],
-                           stdout=subprocess.PIPE, text=True).stdout.strip()
+    count = host_git.run(["-C", str(outer), "rev-list", "--count", "HEAD"],
+                         stdout=subprocess.PIPE, text=True).stdout.strip()
     assert count == "2", "git work ran in a folder inside a bigger repository: %s commits" % count
     assert "refused: outer repository" in trace, trace
-    shown = subprocess.run(["git", "-C", str(outer), "ls-files"], stdout=subprocess.PIPE,
-                           text=True).stdout
+    shown = host_git.run(["-C", str(outer), "ls-files"], stdout=subprocess.PIPE,
+                         text=True).stdout
     assert "top.txt" in shown, shown
 
 

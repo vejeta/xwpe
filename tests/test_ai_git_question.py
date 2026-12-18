@@ -16,6 +16,7 @@ import subprocess
 
 import pytest
 import gui_owner
+import host_git
 from host_tools import needs
 from build_config import requires
 from test_ai_changeset import ORIG, _trace_text
@@ -253,7 +254,7 @@ def _failing_git(folder, verb, says=""):
     bin_dir.mkdir()
     script = bin_dir / "git"
     script.write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = "%s" ] && { %s exit 128; }; done\nexec %s "$@"\n'
-                      % (verb, ("echo '%s' >&2;" % says) if says else "", shutil.which("git")))
+                      % (verb, ("echo '%s' >&2;" % says) if says else "", host_git.real_path()))
     script.chmod(0o755)
     return bin_dir
 
@@ -279,10 +280,10 @@ def _run_line_full(name, folder, *args, git_dir=None):
 
 def _plain_repo(folder, commit=True):
     folder.mkdir(parents=True)
-    subprocess.run(["git", *GIT_IDENT, "-C", str(folder), "init", "-q"], check=True, env={"PATH": os.environ["PATH"]})
+    host_git.run([*GIT_IDENT, "-C", str(folder), "init", "-q"], check=True, env={"PATH": os.environ["PATH"]})
     if commit:
-        subprocess.run(["git", *GIT_IDENT, "-C", str(folder), "commit", "-q", "--allow-empty", "-m", "x"], check=True,
-                       env={"PATH": os.environ["PATH"]})
+        host_git.run([*GIT_IDENT, "-C", str(folder), "commit", "-q", "--allow-empty", "-m", "x"], check=True,
+                     env={"PATH": os.environ["PATH"]})
 
 
 def test_the_inside_line_ends_one_for_the_git_folder_and_for_a_folder_that_is_no_repository(tmp_path):
@@ -307,8 +308,8 @@ def test_the_unborn_line_tells_a_branch_with_no_commit_from_a_commit_and_a_detac
     _plain_repo(tmp_path / "old")
     assert _run_line("WS_UNBORN_LINE", tmp_path, tmp_path / "new") == 0
     assert _run_line("WS_UNBORN_LINE", tmp_path, tmp_path / "old") == 1
-    subprocess.run(["git", *GIT_IDENT, "-C", str(tmp_path / "old"), "checkout", "-q", "--detach"], check=True,
-                   env={"PATH": os.environ["PATH"]})
+    host_git.run([*GIT_IDENT, "-C", str(tmp_path / "old"), "checkout", "-q", "--detach"], check=True,
+                 env={"PATH": os.environ["PATH"]})
     assert _run_line("WS_UNBORN_LINE", tmp_path, tmp_path / "old") == 1
     assert _run_line("WS_UNBORN_LINE", tmp_path, tmp_path / "missing") == LINE_NEITHER
 
@@ -338,8 +339,8 @@ def test_the_link_line_is_yes_for_a_link_and_no_for_a_file_or_a_name_that_is_not
     _plain_repo(tmp_path / "r", commit=False)
     (tmp_path / "r" / "f").write_text("x\n")
     os.symlink("f", tmp_path / "r" / "l")
-    subprocess.run(["git", *GIT_IDENT, "-C", str(tmp_path / "r"), "add", "f", "l"], check=True, env={"PATH": os.environ["PATH"]})
-    subprocess.run(["git", *GIT_IDENT, "-C", str(tmp_path / "r"), "commit", "-q", "-m", "x"], check=True, env={"PATH": os.environ["PATH"]})
+    host_git.run([*GIT_IDENT, "-C", str(tmp_path / "r"), "add", "f", "l"], check=True, env={"PATH": os.environ["PATH"]})
+    host_git.run([*GIT_IDENT, "-C", str(tmp_path / "r"), "commit", "-q", "-m", "x"], check=True, env={"PATH": os.environ["PATH"]})
     assert _run_line("WS_LINK_LINE", tmp_path, tmp_path / "r", "HEAD", "./l") == 0
     assert _run_line("WS_LINK_LINE", tmp_path, tmp_path / "r", "HEAD", "./f") == 1
     assert _run_line("WS_LINK_LINE", tmp_path, tmp_path / "r", "HEAD", "./nope") == 1

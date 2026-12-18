@@ -1,6 +1,5 @@
 # file rule count reason
 # The test sites that start a program outside tests/gui_owner.py (rule T1) or
-# that start git without tests/host_git.py (rule T7), or
 # name an engine-like path (rule T4), exact counts; a count may only fall.
 # None of them can reach an AI engine: each runs a tool of the baseline, a
 # program the row itself built, or a stand-in of its own.
@@ -19,7 +18,7 @@ tests/test_ai_contain_credentials.py T1 1 prlimit around a nested pytest of the 
 tests/test_ai_contain_d185_hooks_more.py T1 2 pgrep -x of the unique name of a copy of sleep the row's own hook made, read-only: it finds what the stopped hooks left running
 tests/test_ai_contain_d185_hooks_trust.py T1 1 pgrep -x of the unique name of a copy of sleep the row's own hook made, read-only: it finds what the stopped hooks left running
 tests/test_ai_contain_stage2.py T1 7 the sandbox helper under test, started the way the editor starts it (its channel a socket pair on its standard input, which the owner cannot give), the probe scripts of this tree it runs with and without it, and a stand-in sleep as the process to signal; no engine and no tool of the farm
-tests/test_ai_contain_floor.py T1 5 the sandbox helper under test and the mutated copies of it the row compiles (its channel a socket pair on its standard input, which the owner cannot give), the probe scripts of this tree it runs with and without it, a stand-in sleep as the process to signal or to leave alone, and git init in a scratch folder to make the repository the rows attack; no engine and no tool of the farm
+tests/test_ai_contain_floor.py T1 4 the sandbox helper under test and the mutated copies of it the row compiles (its channel a socket pair on its standard input, which the owner cannot give), the probe scripts of this tree it runs with and without it, and a stand-in sleep as the process to signal or to leave alone; no engine and no tool of the farm
 tests/test_ai_contain_words.py T1 1 the sandbox helper under test, started by hand with its channel a socket pair on its standard input (which the owner cannot give), to read the words it writes there
 tests/test_ai_fix_build_quoting.py T1 1 sh -c with PATH "fakebin:/usr/bin:/bin"; no engine in /usr/bin here, other machines may differ (a later pass moves it onto run_tool)
 tests/test_ai_plan_live.py T1 1 runs the program the live row's own build made
@@ -42,24 +41,5 @@ tests/harness/evidence_overlay_depth.py T1 1 bubblewrap started by a CI step out
 tests/x11/test_clipboard.py T1 4 xclip of the display under test
 tests/x11/test_pcmap.py T1 1 xwininfo of the display under test
 tests/x11/test_shim_hooks_inert.py T1 1 nm of the built editor
-# Rule T7: the sites that still start the user's git their own way, exact
-# counts (16 files, 27 sites).  Each file moves onto tests/host_git.py in the
-# pass named in its reason, and its line is removed then; a count may only
-# fall, a line the tree no longer needs fails, and a file that is not here
-# may not start git without the owner.
-tests/test_ai_contain_credentials.py T7 1 moves onto tests/host_git.py in the second migration pass
-tests/test_ai_contain_d185_commit_fixes.py T7 1 moves onto tests/host_git.py in the second migration pass
-tests/test_ai_contain_floor.py T7 1 moves onto tests/host_git.py in the second migration pass
-tests/test_ai_contain_floor_review.py T7 1 moves onto tests/host_git.py in the second migration pass
-tests/test_ai_contain_git.py T7 2 moves onto tests/host_git.py in the second migration pass
-tests/test_ai_contain_git_escapes.py T7 1 moves onto tests/host_git.py in the second migration pass
-tests/test_ai_contain_round5.py T7 1 moves onto tests/host_git.py in the second migration pass
-tests/test_ai_contain_watch.py T7 3 moves onto tests/host_git.py in the second migration pass
-tests/test_ai_contain_writes.py T7 1 moves onto tests/host_git.py in the second migration pass
-tests/test_ai_git_question.py T7 6 moves onto tests/host_git.py in the second migration pass (the failing git script and the plain repository)
-tests/test_ai_workspace_protected.py T7 4 moves onto tests/host_git.py in the second migration pass
-tests/x11/test_ai_capture_keys.py T7 1 moves onto tests/host_git.py in the second migration pass
-tests/x11/test_ai_capture_wait.py T7 1 moves onto tests/host_git.py in the second migration pass
-tests/x11/test_ai_contain_d185_commit_fixes.py T7 1 moves onto tests/host_git.py in the second migration pass
-tests/x11/test_ai_contain_d185_hooks.py T7 1 moves onto tests/host_git.py in the second migration pass
-tests/x11/test_ai_git_question.py T7 1 moves onto tests/host_git.py in the second migration pass
+# Rule T7: no site starts the user's git their own way.  The file holds no T7
+# line, and a file may not start git without tests/host_git.py.

@@ -14,6 +14,7 @@ import os
 import subprocess
 
 import pytest
+import host_git
 from build_config import requires
 from contain_support import GIT_MARK, run_commands, SEED
 from host_tools import needs
@@ -25,9 +26,9 @@ DENIED = ("denied", "Read-only", "busy", "Device or resource", "cross-device", "
 
 
 def _git(folder, *args):
-    subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@x",
-                    "-c", "commit.gpgsign=false", "-C", str(folder), *args],
-                   check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    host_git.run(["-c", "user.name=p", "-c", "user.email=p@x",
+                  "-c", "commit.gpgsign=false", "-C", str(folder), *args],
+                 check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
 def _repo(folder):
@@ -75,8 +76,8 @@ def test_git_work_writes_the_refs_but_not_what_git_runs(tmp_path):
     assert "hook=0" not in outs[1], outs[1]
     assert "cfg=0" not in outs[2], outs[2]
     assert "moved=0" not in outs[3], outs[3]
-    log = subprocess.run(["git", "-C", str(ws), "log", "--oneline"], stdout=subprocess.PIPE,
-                         text=True).stdout
+    log = host_git.run(["-C", str(ws), "log", "--oneline"], stdout=subprocess.PIPE,
+                       text=True).stdout
     assert "two" in log, log
 
 

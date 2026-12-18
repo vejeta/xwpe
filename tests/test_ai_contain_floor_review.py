@@ -9,6 +9,7 @@ that file gets: the list of such files is we_runmark.c's, not a second one.
 import subprocess
 
 import pytest
+import host_git
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
 from gui_owner import REVIEW_SETTLED
@@ -27,8 +28,8 @@ RUN_REVIEW_S = 60
 
 def _repo_with(tmp_path, name, text):
     def g(*a):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a],
-                       cwd=tmp_path, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", *a],
+                     cwd=tmp_path, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     g("init", "-q")
     (tmp_path / "t.c").write_text(ORIG)
     (tmp_path / name).write_text(text)

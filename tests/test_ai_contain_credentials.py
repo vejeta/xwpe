@@ -23,6 +23,7 @@ import subprocess
 import textwrap
 
 import pytest
+import host_git
 from build_config import requires
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, \
@@ -493,9 +494,9 @@ exec /usr/bin/git "$@"
 def _signing_repo(tmp_path, sign_lines):
     """A repository with a tracked file whose config holds @sign_lines."""
     def g(*a):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
-                        "-c", "commit.gpgsign=false", *a], cwd=tmp_path, check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        host_git.run([*host_git.IDENTITY,
+                      "-c", "commit.gpgsign=false", *a], cwd=tmp_path, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     g("init", "-q")
     (tmp_path / "t.c").write_text(SEED)
     g("add", "t.c")

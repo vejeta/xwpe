@@ -19,6 +19,7 @@ import os
 import subprocess
 
 import pytest
+import host_git
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 from build_config import requires
 from test_ai_agent_tool_safety import _env, _trace, _wait_for
@@ -354,14 +355,14 @@ def _git_env(home):
 def _real_repo(ws, home=None):
     """A repository git itself accepts, at `ws`."""
     ws.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["git", "init", "-q", str(ws)], check=True, env=_git_env(home or ws.parent / "home"),
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    host_git.run(["init", "-q", str(ws)], check=True, env=_git_env(home or ws.parent / "home"),
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _git_set(ws, key, value):
     """Set a key in the repository's own config."""
-    subprocess.run(["git", "-C", str(ws), "config", key, value], check=True,
-                   env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
+    host_git.run(["-C", str(ws), "config", key, value], check=True,
+                 env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
 
 
 # @scenario SC-ai-agent-105
@@ -501,12 +502,12 @@ def _agent_write_state_store(tmp_path, with_git, force):
     if with_git:
         _real_repo(ws)
         (ws / "t.c").write_text(SEED)       # a commit, or the checkpoint takes no git mode
-        subprocess.run(["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t",
-                        "-c", "commit.gpgsign=false", "add", "t.c"], check=True,
-                       env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
-        subprocess.run(["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t",
-                        "-c", "commit.gpgsign=false", "commit", "-qm", "seed"], check=True,
-                       env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
+        host_git.run(["-C", str(ws), *host_git.IDENTITY,
+                      "-c", "commit.gpgsign=false", "add", "t.c"], check=True,
+                     env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
+        host_git.run(["-C", str(ws), *host_git.IDENTITY,
+                      "-c", "commit.gpgsign=false", "commit", "-qm", "seed"], check=True,
+                     env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
     ws.mkdir(parents=True, exist_ok=True)
     target = ws / STATE_STORE_REL
     target.parent.mkdir(parents=True, exist_ok=True)

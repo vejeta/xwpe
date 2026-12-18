@@ -25,6 +25,7 @@ import pytest
 from build_config import requires_gui
 from conftest import wait_for
 import gui_owner
+import host_git
 from test_ai_contain_d185_hooks import SLOW
 
 TRACE_NAME = "../capk-ai.trace"
@@ -46,8 +47,8 @@ def _git(folder, *args):
     env.update(IDENT)
     env["HOME"] = str(folder.parent / "hosthome")
     env.pop("GIT_DIR", None)
-    return subprocess.run(["git", "-C", str(folder), *args], env=env, check=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+    return host_git.run(["-C", str(folder), *args], env=env, check=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
 
 
 class Row:

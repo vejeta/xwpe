@@ -31,6 +31,7 @@ import tempfile
 
 import pytest
 
+import host_git
 from contain_support import (CHANNEL_READ_MAX, PROBE_SRC, channel_status, probe_lines, read_text,
                              run_commands)
 from gui_owner import process_running
@@ -601,9 +602,9 @@ def needs_editor(test):
 
 
 def git(ws, *args):
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"] + list(args),
-                   cwd=str(ws), check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null"))
+    host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false"] + list(args),
+                 cwd=str(ws), check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                 env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null"))
 
 
 def workspace(tmp_path, repo=False):

@@ -13,6 +13,7 @@ import pytest
 from conftest import changed_pixels, wait_for
 from git_questions import refused
 import gui_owner
+import host_git
 
 IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 TRACE_SUFFIX = ".ai.trace"
@@ -45,8 +46,8 @@ def _git(folder, *args):
     env.update(IDENT)
     env["HOME"] = _host_home(folder)
     env.pop("GIT_DIR", None)
-    subprocess.run(["git", "-C", str(folder), *args], env=env, check=True,
-                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    host_git.run(["-C", str(folder), *args], env=env, check=True,
+                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
 def _trace(folder):

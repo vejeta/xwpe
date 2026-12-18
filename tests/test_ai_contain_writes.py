@@ -18,6 +18,7 @@ import subprocess
 import uuid
 
 import pytest
+import host_git
 from contain_support import (agent_env, install_probe, python_command, run_commands,
                              read_text, SEED)
 from build_config import requires
@@ -40,9 +41,9 @@ HOOK_NAMES = ["pre-commit", "post-commit", "post-index-change", "reference-trans
 
 def _git(folder, *args):
     """Run git in @folder with an identity; its output."""
-    done = subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@x",
-                           "-c", "commit.gpgsign=false", "-C", str(folder), *args],
-                          check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    done = host_git.run(["-c", "user.name=p", "-c", "user.email=p@x",
+                         "-c", "commit.gpgsign=false", "-C", str(folder), *args],
+                        check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     return done.stdout
 
 

@@ -26,6 +26,7 @@ import pytest
 from build_config import requires_gui
 from conftest import wait_for
 import gui_owner
+import host_git
 from test_ai_contain_git_escapes import SEED
 
 _TESTS_DIR = pathlib.Path(__file__).resolve().parent.parent
@@ -138,8 +139,8 @@ def _host(folder, *args):
     env.update(IDENT)
     env["HOME"] = str(folder.parent / "hosthome")
     env.pop("GIT_DIR", None)
-    return subprocess.run(["git", "-C", str(folder), *args], env=env, check=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+    return host_git.run(["-C", str(folder), *args], env=env, check=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
 
 
 def _seed_repo(xwpe):
