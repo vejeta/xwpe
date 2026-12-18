@@ -19,7 +19,15 @@
 #define EVENTS_MAX      8
 #define BYTES_MAX       8
 #define CURSES_TOKEN    0x400199     /* a tagged code of curses, as we_term.c makes it */
+#define CURSES_KEY      0x400102     /* another one: a function key */
 #define FAR_FUTURE_MS   1000000L
+#define GAP_MS          1000L        /* longer than any deadline the machine has */
+#define ESC             0x1b
+#define SIG_MODS_SHIFT  1000000L
+#define SIG_BUTTON_MUL  1000000L
+#define SIG_X_MUL       1000L
+#define SIG_FINAL_MUL   1000000000L
+#define SIG_REPLY_MUL   100000L
 
 static int fails;
 
@@ -31,12 +39,31 @@ static void chk(const char *what, long got, long want)
 	}
 }
 
-/* What a feed made: kind and number of each event, oldest first. */
+/* What a feed made: kind and number of each event, oldest first.  sig is a
+ * number that tells two events of one kind apart by everything they carry. */
 typedef struct {
 	int n;
 	WpeKeyDecKind kind[EVENTS_MAX];
 	int key[EVENTS_MAX];
+	long sig[EVENTS_MAX];
+	int decided[EVENTS_MAX];
 } Seen;
+
+static long signature(const WpeKeyDecEvent *ev)
+{
+	switch (ev->kind) {
+	case WPE_KEYDEC_KEY:
+		return ev->key;
+	case WPE_KEYDEC_CURSES:
+		return ev->curses + ev->mods * SIG_MODS_SHIFT * 100;
+	case WPE_KEYDEC_MOUSE:
+		return ev->final * SIG_FINAL_MUL + ev->button * SIG_BUTTON_MUL + ev->x * SIG_X_MUL + ev->y;
+	case WPE_KEYDEC_REPLY:
+		return ev->reply_kind * SIG_REPLY_MUL + ev->reply_value;
+	default:
+		return 0;
+	}
+}
 
 static void drain(WpeKeyDec *d, Seen *seen)
 {
@@ -45,6 +72,8 @@ static void drain(WpeKeyDec *d, Seen *seen)
 	while (wpe_keydec_take(d, &ev) && seen->n < EVENTS_MAX) {
 		seen->kind[seen->n] = ev.kind;
 		seen->key[seen->n] = ev.kind == WPE_KEYDEC_CURSES ? ev.curses : ev.key;
+		seen->sig[seen->n] = signature(&ev);
+		seen->decided[seen->n] = ev.decided;
 		seen->n++;
 	}
 }
@@ -183,6 +212,7 @@ static void eight_bit_bytes_are_text_at_once(void)
 #define CYRILLIC_ZHE 0x0436
 /* A byte in the UTF-8 lead range, the only bytes that reach the Esc path. */
 #define ALT_TABLE_BYTE 0xe1
+#define ESC_BYTE_FED 0x1b
 
 /* In an 8-bit set with a table each byte is the table's letter, typed alone
    or after Esc, and a reset forgets the table. */
@@ -209,7 +239,8 @@ static void eight_bit_bytes_are_the_letters_of_their_set(void)
 	   'a' gives Alt-A for it. */
 	letters[ALT_TABLE_BYTE - WPE_KEYDEC_HIGH_FIRST] = 'a';
 	memset(&seen, 0, sizeof seen);
-	wpe_keydec_feed_alt_lead(&d, ALT_TABLE_BYTE, 0);
+	wpe_keydec_feed(&d, ESC_BYTE_FED, 0);
+	wpe_keydec_feed(&d, ALT_TABLE_BYTE, 0);
 	drain(&d, &seen);
 	chk("8-bit table: Alt reads the table", seen.key[0],
 	    wpe_key_code_char('a', WPE_MOD_ALT));
@@ -272,16 +303,327 @@ static void a_character_after_esc_is_a_chord_or_nothing(void)
 
 	wpe_keydec_reset(&d, 1);
 	memset(&seen, 0, sizeof seen);
-	wpe_keydec_feed_alt_lead(&d, 0xd1, 0);
+	wpe_keydec_feed(&d, ESC, 0);
+	wpe_keydec_feed(&d, 0xd1, 0);
 	chk("partial after an alt lead", wpe_keydec_is_partial(&d), 1);
-	wpe_keydec_feed(&d, 0x8f, 0);
+	chk("no deadline inside the character", wpe_keydec_deadline(&d), -1);
+	wpe_keydec_feed(&d, 0x8f, GAP_MS);
 	drain(&d, &seen);
 	chk("no chord for it, no event", seen.n, 0);
-	wpe_keydec_feed_alt_lead(&d, 0xd1, 0);
+	chk("and nothing half arrived", wpe_keydec_is_partial(&d), 0);
+	wpe_keydec_feed(&d, ESC, 0);
+	wpe_keydec_feed(&d, 0xd1, 0);
 	wpe_keydec_feed(&d, 0x51, 0);
 	drain(&d, &seen);
 	chk("broken: only the byte after it", seen.n, 1);
 	chk("it is the Q", seen.key[0], 0x51);
+}
+
+/* Feed @bytes at @now, taking what each feed made. */
+static void feed_at(WpeKeyDec *d, const char *bytes, long now, Seen *seen)
+{
+	for (; *bytes != '\0'; bytes++) {
+		wpe_keydec_feed(d, (unsigned char)*bytes, now);
+		drain(d, seen);
+	}
+}
+
+static void expect_one(const char *what, const Seen *seen, WpeKeyDecKind kind, long sig)
+{
+	char text[96];
+
+	snprintf(text, sizeof text, "%s: one event", what);
+	chk(text, seen->n, 1);
+	if (seen->n < 1)
+		return;
+	snprintf(text, sizeof text, "%s: kind", what);
+	chk(text, seen->kind[0], kind);
+	snprintf(text, sizeof text, "%s: value", what);
+	chk(text, seen->sig[0], sig);
+}
+
+/* A resize that arrives after Esc is handed out at once, the Esc still waits
+ * for its time and then acts; a key curses folded after Esc is that key with
+ * Alt, and ends the wait. */
+static void curses_code_in_esc_is_handed_out(void)
+{
+	WpeKeyDec d;
+	Seen seen;
+	WpeKeyDecEvent ev;
+
+	wpe_keydec_reset(&d, 1);
+	memset(&seen, 0, sizeof seen);
+	wpe_keydec_feed(&d, ESC, 0);
+	chk("esc is partial", wpe_keydec_is_partial(&d), 1);
+	chk("esc has a deadline", wpe_keydec_deadline(&d), WPE_KEYDEC_ESC_MS);
+	wpe_keydec_feed_passing(&d, CURSES_TOKEN);
+	drain(&d, &seen);
+	expect_one("the resize", &seen, WPE_KEYDEC_CURSES, CURSES_TOKEN);
+	chk("the deadline stayed", wpe_keydec_deadline(&d), WPE_KEYDEC_ESC_MS);
+	wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS - 1);
+	chk("nothing before the deadline", wpe_keydec_take(&d, &ev), 0);
+	wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS);
+	drain(&d, &seen);
+	chk("then the Esc", seen.n, 2);
+	chk("it is Esc", seen.key[1], ESC);
+	chk("it is a whole key", seen.decided[1], 1);
+	chk("and nothing half arrived", wpe_keydec_is_partial(&d), 0);
+	chk("the deadline is gone", wpe_keydec_deadline(&d), -1);
+
+	memset(&seen, 0, sizeof seen);
+	wpe_keydec_feed(&d, ESC, 0);
+	wpe_keydec_feed(&d, CURSES_KEY, 1);
+	drain(&d, &seen);
+	expect_one("a key after Esc", &seen, WPE_KEYDEC_CURSES, CURSES_KEY + WPE_MOD_ALT * SIG_MODS_SHIFT * 100);
+	chk("the wait ended", wpe_keydec_is_partial(&d), 0);
+}
+
+/* Esc alone, Esc Esc and Esc with one byte: each is told by what follows or by
+ * the deadline, never by a wait inside the machine. */
+static void esc_is_told_by_what_follows(void)
+{
+	WpeKeyDec d;
+	Seen seen;
+
+	wpe_keydec_reset(&d, 1);
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b", 0, &seen);
+	chk("lone esc: nothing yet", seen.n, 0);
+	wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS);
+	drain(&d, &seen);
+	expect_one("lone esc at its deadline", &seen, WPE_KEYDEC_KEY, ESC);
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b" "x", 0, &seen);
+	expect_one("esc x", &seen, WPE_KEYDEC_KEY, wpe_alt_key_code('x'));
+	chk("esc x is a whole key", seen.decided[0], 1);
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b", 0, &seen);
+	feed_at(&d, "x", GAP_MS, &seen);
+	chk("esc, a gap, x: two keys", seen.n, 2);
+	chk("the Esc first", seen.key[0], ESC);
+	chk("then a plain x", seen.key[1], 'x');
+	chk("typed text is not a made key", seen.decided[1], 0);
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b\x1b", 0, &seen);
+	chk("esc esc: nothing yet", seen.n, 0);
+	chk("esc esc has a deadline", wpe_keydec_deadline(&d), WPE_KEYDEC_ESC_MS);
+	wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS);
+	drain(&d, &seen);
+	expect_one("esc esc at its deadline is one Esc", &seen, WPE_KEYDEC_KEY, ESC);
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b\x1b" "x", 0, &seen);
+	chk("esc esc x: two keys", seen.n, 2);
+	chk("the one Esc", seen.key[0], ESC);
+	chk("then x", seen.key[1], 'x');
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b\x7f", 0, &seen);
+	expect_one("esc del", &seen, WPE_KEYDEC_KEY, AltBS);
+}
+
+/* Esc [ and Esc O are keys only for their deadline: Esc [ is nothing, Esc O is
+ * the Alt-Shift-O chord; a byte that cannot continue them ends them as the
+ * deadline would and is read on its own. */
+static void an_introducer_alone_is_what_it_was(void)
+{
+	WpeKeyDec d;
+	Seen seen;
+
+	wpe_keydec_reset(&d, 1);
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b[", 0, &seen);
+	chk("esc [ has a deadline", wpe_keydec_deadline(&d), WPE_KEYDEC_ESC_MS);
+	wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS);
+	drain(&d, &seen);
+	chk("esc [ alone is no key", seen.n, 0);
+	chk("and nothing half arrived", wpe_keydec_is_partial(&d), 0);
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1bO", 0, &seen);
+	wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS);
+	drain(&d, &seen);
+	expect_one("esc O alone", &seen, WPE_KEYDEC_KEY, wpe_alt_key_code('O'));
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b[\r", 0, &seen);
+	expect_one("esc [ then Enter: the Enter", &seen, WPE_KEYDEC_KEY, '\r');
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b\x1b[", 0, &seen);
+	wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS);
+	drain(&d, &seen);
+	chk("esc esc [ alone: the Esc and the [", seen.n, 2);
+	chk("the Esc", seen.key[0], ESC);
+	chk("the [", seen.key[1], '[');
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b[", 0, &seen);
+	wpe_keydec_feed(&d, CURSES_KEY, 1);
+	drain(&d, &seen);
+	expect_one("a key after esc [", &seen, WPE_KEYDEC_CURSES, CURSES_KEY);
+	chk("it ended the wait", wpe_keydec_is_partial(&d), 0);
+}
+
+typedef struct {
+	const char *name;
+	const char *bytes;
+	int first_split;        /* the first byte count at which a gap may fall: a
+	                           deadline ends everything before it */
+	WpeKeyDecKind kind;
+	long sig;               /* what the one event carries, 0 to take it from the whole feed */
+} Sequence;
+
+#define NO_SPLIT 99
+
+static const Sequence sequences[] = {
+	{ "up",              "\x1b[A",              NO_SPLIT, WPE_KEYDEC_KEY,         0 },
+	{ "ctrl-right",      "\x1b[1;5C",           3,        WPE_KEYDEC_KEY,         0 },
+	{ "ctrl-f5",         "\x1b[15;5~",          3,        WPE_KEYDEC_KEY,         0 },
+	{ "ss3 with params", "\x1bO1;5C",           3,        WPE_KEYDEC_KEY,         0 },
+	{ "kitty report",    "\x1b[97;5u",          3,        WPE_KEYDEC_KEY,         0 },
+	{ "mok report",      "\x1b[27;5;97~",       3,        WPE_KEYDEC_KEY,         0 },
+	{ "paste begin",     "\x1b[200~",           3,        WPE_KEYDEC_PASTE_BEGIN, 0 },
+	{ "paste end",       "\x1b[201~",           3,        WPE_KEYDEC_PASTE_END,   0 },
+	{ "kitty flags",     "\x1b[?1u",            3,        WPE_KEYDEC_REPLY, WPE_KEYDEC_REPLY_KITTY_FLAGS * SIG_REPLY_MUL + 1 },
+	{ "mok level",       "\x1b[>4;2m",          3,        WPE_KEYDEC_REPLY, WPE_KEYDEC_REPLY_MOK_LEVEL * SIG_REPLY_MUL + 2 },
+	{ "mouse press",     "\x1b[<0;5;3M",       3,        WPE_KEYDEC_MOUSE,
+	  'M' * SIG_FINAL_MUL + 0 * SIG_BUTTON_MUL + 5 * SIG_X_MUL + 3 },
+	{ "mouse release",   "\x1b[<2;10;20m",     3,        WPE_KEYDEC_MOUSE,
+	  'm' * SIG_FINAL_MUL + 2 * SIG_BUTTON_MUL + 10 * SIG_X_MUL + 20 },
+	{ "rxvt alt up",     "\x1b\x1b[A",          NO_SPLIT, WPE_KEYDEC_KEY,         0 },
+	{ "rxvt alt ctrl-right", "\x1b\x1b[1;5C",  4,        WPE_KEYDEC_KEY,         0 },
+};
+
+/* A sequence of the corpus whole, and cut by a gap at every byte from the one
+ * that makes it more than an introducer: the same one event, whatever the gap,
+ * because a sequence with a parameter byte is no key by itself. */
+static void escape_every_split(void)
+{
+	WpeKeyDec d;
+	Seen whole, cut;
+	int i, k, n;
+	char what[96];
+
+	for (i = 0; i < (int)(sizeof sequences / sizeof sequences[0]); i++) {
+		const Sequence *s = &sequences[i];
+
+		n = (int)strlen(s->bytes);
+		wpe_keydec_reset(&d, 1);
+		memset(&whole, 0, sizeof whole);
+		feed_at(&d, s->bytes, 0, &whole);
+		snprintf(what, sizeof what, "%s whole", s->name);
+		chk(what, whole.n, 1);
+		if (whole.n != 1)
+			continue;
+		chk(what, whole.kind[0], s->kind);
+		if (s->sig != 0) {
+			chk(what, whole.sig[0], s->sig);
+		} else if (s->kind == WPE_KEYDEC_KEY) {
+			snprintf(what, sizeof what, "%s whole: a key", s->name);
+			chk(what, whole.key[0] != 0, 1);
+		}
+		snprintf(what, sizeof what, "%s whole: nothing half arrived", s->name);
+		chk(what, wpe_keydec_is_partial(&d), 0);
+		for (k = s->first_split; k < n; k++) {
+			char head[BYTES_MAX * 8], tail[BYTES_MAX * 8];
+
+			memcpy(head, s->bytes, (size_t)k);
+			head[k] = '\0';
+			strcpy(tail, s->bytes + k);
+			wpe_keydec_reset(&d, 1);
+			memset(&cut, 0, sizeof cut);
+			feed_at(&d, head, 0, &cut);
+			snprintf(what, sizeof what, "%s cut at %d: no event yet", s->name, k);
+			chk(what, cut.n, 0);
+			snprintf(what, sizeof what, "%s cut at %d: no deadline", s->name, k);
+			chk(what, wpe_keydec_deadline(&d), -1);
+			feed_at(&d, tail, GAP_MS * (k + 1), &cut);
+			snprintf(what, sizeof what, "%s cut at %d: one event", s->name, k);
+			chk(what, cut.n, 1);
+			if (cut.n == 1) {
+				chk(what, cut.kind[0], whole.kind[0]);
+				chk(what, cut.sig[0], whole.sig[0]);
+			}
+		}
+	}
+}
+
+/* Esc Esc [ A is Alt-Up, not Esc then text: the Up with Alt added. */
+static void rxvt_alt_up_is_alt_up(void)
+{
+	WpeKeyDec d;
+	Seen seen;
+
+	wpe_keydec_reset(&d, 1);
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b\x1b[A", 0, &seen);
+	expect_one("esc esc [ A", &seen, WPE_KEYDEC_KEY, wpe_key_code(WPE_KEY_UP, WPE_MOD_ALT));
+	chk("it differs from Up", seen.key[0] != wpe_key_code(WPE_KEY_UP, WPE_MOD_NONE), 1);
+}
+
+/* What is no key is no event, and what cannot continue a sequence is read on
+ * its own: nothing of a dropped sequence is typed. */
+static void a_sequence_that_is_no_key_gives_nothing(void)
+{
+	WpeKeyDec d;
+	Seen seen;
+	char longer[WPE_KEYDEC_TAIL_MAX * 2 + 8];
+	size_t n;
+
+	wpe_keydec_reset(&d, 1);
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b[999z", 0, &seen);
+	chk("an unbound sequence", seen.n, 0);
+	chk("nothing half arrived", wpe_keydec_is_partial(&d), 0);
+
+	feed_at(&d, "\x1b[1;\x01", 0, &seen);
+	expect_one("a control byte drops it and is read alone", &seen, WPE_KEYDEC_KEY, 1);
+
+	memset(&seen, 0, sizeof seen);
+	longer[0] = '\x1b';
+	longer[1] = '[';
+	for (n = 2; n < sizeof longer - 2; n++)
+		longer[n] = '1';
+	longer[n++] = 'A';
+	longer[n] = '\0';
+	feed_at(&d, longer, 0, &seen);
+	chk("a tail that does not fit is no key", seen.n, 0);
+	chk("and ends", wpe_keydec_is_partial(&d), 0);
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b[<0;5x", 0, &seen);
+	expect_one("a report with a bad byte: the byte alone", &seen, WPE_KEYDEC_KEY, 'x');
+	chk("the report is not a click", seen.kind[0], WPE_KEYDEC_KEY);
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b[<0;5M", 0, &seen);
+	chk("a report with two numbers is dropped", seen.n, 0);
+}
+
+/* An expired state gives its key once, and expire_now does what a passed
+ * deadline does for a caller that has no timer. */
+static void expire_now_gives_the_deadlines_key(void)
+{
+	WpeKeyDec d;
+	Seen seen;
+
+	wpe_keydec_reset(&d, 1);
+	memset(&seen, 0, sizeof seen);
+	wpe_keydec_expire_now(&d);
+	drain(&d, &seen);
+	chk("nothing to give up", seen.n, 0);
+	feed_at(&d, "\x1b", 0, &seen);
+	wpe_keydec_expire_now(&d);
+	drain(&d, &seen);
+	expect_one("expire now", &seen, WPE_KEYDEC_KEY, ESC);
+	wpe_keydec_expire_now(&d);
+	drain(&d, &seen);
+	chk("and only once", seen.n, 1);
+	chk("the ring held", wpe_keydec_failed(&d), 0);
 }
 
 /* A put-back event is taken first. */
@@ -302,8 +644,53 @@ static void a_put_back_is_taken_first(void)
 	chk("the ring held", wpe_keydec_failed(&d), 0);
 }
 
+/* @scenario SC-term-key-reader-09
+ *
+ * The most one feed makes: Esc Esc [ is rxvt's start of a sequence, and a
+ * byte that arrives after its deadline is read as the deadline's keys (Esc and
+ * the text '[') and then as itself.  With a key put back ahead of them the
+ * ring holds four, and a fifth is the machine's own failure, never a silent
+ * drop. */
+static void the_ring_holds_what_one_feed_and_a_put_back_make(void)
+{
+	WpeKeyDec d;
+	WpeKeyDecEvent ev;
+	Seen seen;
+	int i;
+	static const int want[] = { 'a', ESC, '[', 'x' };
+
+	wpe_keydec_reset(&d, 1);
+	wpe_keydec_feed(&d, 'a', 0);
+	wpe_keydec_take(&d, &ev);
+	wpe_keydec_feed(&d, ESC, 0);
+	wpe_keydec_feed(&d, ESC, 0);
+	wpe_keydec_feed(&d, '[', 0);
+	wpe_keydec_feed(&d, 'x', GAP_MS);
+	wpe_keydec_put_back(&d, &ev);
+	chk("four events fit", wpe_keydec_failed(&d), 0);
+	memset(&seen, 0, sizeof seen);
+	drain(&d, &seen);
+	chk("all four were taken", seen.n, 4);
+	for (i = 0; i < seen.n && i < 4; i++)
+		chk("in the order they were made", seen.key[i], want[i]);
+	chk("nothing is left", wpe_keydec_take(&d, &ev), 0);
+	chk("the ring held", wpe_keydec_failed(&d), 0);
+
+	wpe_keydec_reset(&d, 1);
+	wpe_keydec_feed(&d, 'a', 0);
+	wpe_keydec_take(&d, &ev);
+	wpe_keydec_feed(&d, ESC, 0);
+	wpe_keydec_feed(&d, ESC, 0);
+	wpe_keydec_feed(&d, '[', 0);
+	wpe_keydec_feed(&d, 'x', GAP_MS);
+	wpe_keydec_put_back(&d, &ev);
+	wpe_keydec_put_back(&d, &ev);
+	chk("a fifth event fails the machine", wpe_keydec_failed(&d), 1);
+}
+
 int main(void)
 {
+	the_ring_holds_what_one_feed_and_a_put_back_make();
 	utf8_every_split();
 	eight_bit_bytes_are_text_at_once();
 	eight_bit_bytes_are_the_letters_of_their_set();
@@ -311,6 +698,13 @@ int main(void)
 	a_curses_code_leaves_the_letter_whole();
 	a_character_after_esc_is_a_chord_or_nothing();
 	a_put_back_is_taken_first();
+	curses_code_in_esc_is_handed_out();
+	esc_is_told_by_what_follows();
+	an_introducer_alone_is_what_it_was();
+	escape_every_split();
+	rxvt_alt_up_is_alt_up();
+	a_sequence_that_is_no_key_gives_nothing();
+	expire_now_gives_the_deadlines_key();
 	if (fails) {
 		printf("%d failures\n", fails);
 		return 1;

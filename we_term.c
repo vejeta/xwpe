@@ -77,9 +77,7 @@ static int e_t_mouse_apply_event(MEVENT *mev);
 static void e_t_truecolor_detect(void);
 
 /* Input/mouse timing and scaling constants. */
-#define INPUT_POLL_MS     50   /* ncurses getch() wait between input polls */
-#define INPUT_NO_WAIT_MS  0    /* getch() returns at once; poll() waits */
-#define MOUSE_CELL_SUBDIV 8    /* g[] reports mouse pos in 1/8-cell units */
+#define MOUSE_CELL_SUBDIV 8   /* g[] reports mouse pos in 1/8-cell units */
 /* The time ncurses is given to fold a press and its release into one
    BUTTON*_CLICKED.  It must not be 0: at 0 ncurses folds nothing, and when
    both reports reach it in the same read it keeps the release until a later
@@ -104,22 +102,20 @@ static void e_t_truecolor_detect(void);
 #define E_T_READ_HOLD    4   /* a held button's wait: read what is typed, else
                                 sleep in the editor's loop for the hold's
                                 bound; 0 when nothing came */
-/* Wait forever in e_t_next_byte. */
-#define E_T_WAIT_BLOCK   (-1)
 /* What e_t_next_byte returns when no byte came. */
 #define E_T_NO_BYTE      ERR
-#define E_T_NUL_BYTE     0       /* the byte a terminal sends for Ctrl-Space */
-#define E_T_BYTE_MAX     0xff    /* the largest value of a byte of input */
-/* The bytes that start a UTF-8 character of two to four bytes. */
-#define E_T_UTF8_LEAD_FIRST 0xC0
-#define E_T_UTF8_LEAD_LAST  0xF7
 /* The first number past a byte.  Curses reports a function key as a number
    above KEY_CODE_YES, which collides with the code points of text (U+0199 is
    KEY_RESIZE), so e_t_next_byte tags such a number into this private band
-   and every reader in this file asks e_t_is_curses.  No tagged number ever
-   leaves e_t_decode_key: each becomes a key of the key space, -1 or 0. */
+   and the decoder holds it as a CURSES event.  No tagged number ever
+   leaves e_t_event_key: each becomes a key of the key space, -1 or 0. */
 #define E_T_CURSES_BASE  0x400000
 #define E_T_CURSES(k)    (E_T_CURSES_BASE + (k))
+/* An event whose key is the editor's own already: a key given back to the
+   reader, the size the desk was laid out for, a notice of the loop.  The
+   decoder never makes one; e_t_event_key returns its key as it is.  Set in
+   the "decided" field of a KEY event. */
+#define E_T_KEY_AS_GIVEN 2
 /* "unknown": a reply the terminal has not given. */
 #define E_T_KEYS_UNKNOWN (-1)
 
@@ -219,10 +215,6 @@ static int e_t_paste_swallows_lf(int c)
    waiting box kept are being given back: each of those carries the state it
    had when it was typed, and the readers see that (e_t_paste_given_back). */
 static int s_t_decoder_paste = 0;
-/* A kept key is being taken (e_t_typed_take): a paste's end is then noted
-   and kept in its place among the keys, not acted on. */
-static int s_t_taking_typed = 0;
-static int s_t_paste_end_seen = 0;
 
 /**
  * e_t_paste_decoding - Is a paste streaming, as the decoder sees the bytes?
@@ -273,29 +265,19 @@ static int e_t_paste_end_run(void)
 }
 
 /**
- * e_t_paste_ended - The terminal's end-of-paste marker arrived.
+ * e_t_paste_ended - The terminal's end-of-paste marker was taken as an event.
  *
  * The paste is over.  A reader that asked for it gets the end as the key
- * WPE_PASTE_END; everyone else gets the next real key, as before.  While a
- * waiting box takes its keys the end is only noted: it is kept in its place
- * among the keys and acted on where they are given back.
- * @mode: the E_T_READ_* mode of the read that met the marker.
- * Return: the key for the caller of e_t_read_key.
+ * WPE_PASTE_END; everyone else gets the next real key, as before.  A waiting
+ * box that takes its keys does not come here: it keeps the end in its place
+ * among the keys and acts on it where they are given back
+ * (e_t_typed_take, e_t_paste_given_back).
+ * Return: WPE_PASTE_END for a reader that asked for it, else 0.
  */
-static int e_t_paste_ended(int mode)
+static int e_t_paste_ended(void)
 {
- int key;
-
  s_t_decoder_paste = 0;
- if (s_t_taking_typed)
- {
-  s_t_paste_end_seen = 1;
-  return(0);
- }
- key = e_t_paste_end_run();
- if (key)
-  return(key);
- return(e_t_read_key(mode));
+ return(e_t_paste_end_run());
 }
 /* CLICKED events carry no following RELEASED; the press bit accumulated into
    g_mouse_buttons would stay set and any held-button loop in
@@ -356,11 +338,16 @@ static void e_t_detect_unicode(void)
 }
 
 /* The decoder of the keyboard's bytes.  It lives as long as the terminal
-   session and holds the bytes of a character that has not all arrived. */
+   session and holds the bytes of a character or a sequence that has not all
+   arrived. */
 static WpeKeyDec s_t_keydec;
 /* Join UTF-8 bytes into characters unless the locale's codeset is an 8-bit
    set.  C and POSIX join them too: a UTF-8 terminal under LANG=C is common. */
 static int s_t_assemble_utf8 = 1;
+/* The loop's one-shot timer for the decoder's deadline, or WPE_TIMER_NONE.
+   It only ends the loop's sleep; the decoder gives its half arrived key up
+   when the next read asks. */
+static int s_t_keydec_timer = WPE_TIMER_NONE;
 /* In an 8-bit locale, the letter of each byte from WPE_KEYDEC_HIGH_FIRST,
    as the locale reads it. */
 static int s_t_byte_letters[WPE_KEYDEC_HIGH_BYTES];
@@ -390,14 +377,17 @@ static void e_t_learn_byte_letters(void)
 }
 
 /**
- * e_t_keydec_restart - Start the keyboard decoder over, holding nothing,
- * reading bytes the way the terminal's codeset says.
+ * e_t_keydec_reset - Start the decoder over, holding nothing, reading bytes
+ * the way the terminal's codeset says, and drop its timer.
  *
- * Used where the terminal changes hands, so the decoder always reads an
- * 8-bit locale's bytes as that locale's letters.
+ * Where the terminal changes hands, half a key from before is not the start
+ * of a key after, and a timer armed for it would wake the loop for nothing.
+ * An 8-bit locale's bytes stay that locale's letters after every restart.
  */
-static void e_t_keydec_restart(void)
+static void e_t_keydec_reset(void)
 {
+ wpe_timer_del(s_t_keydec_timer);
+ s_t_keydec_timer = WPE_TIMER_NONE;
  wpe_keydec_reset(&s_t_keydec, s_t_assemble_utf8);
  if (!s_t_assemble_utf8)
   wpe_keydec_set_letters(&s_t_keydec, s_t_byte_letters);
@@ -416,7 +406,7 @@ static void e_t_detect_codeset(void)
  s_t_assemble_utf8 = !wpe_keydec_codeset_is_8bit(nl_langinfo(CODESET), (int)MB_CUR_MAX);
  if (!s_t_assemble_utf8)
   e_t_learn_byte_letters();
- e_t_keydec_restart();
+ e_t_keydec_reset();
 }
 
 /* e_t_chrome_ascii - ASCII stand-in for a Unicode chrome symbol glyph, for a
@@ -1196,10 +1186,10 @@ int e_t_initscr()
  nonl();
  intrflush(stdscr,FALSE);
  keypad(stdscr,TRUE);
- /* Deliver a bare Esc after 25ms instead of the ~1s default, so a single
-    Esc closes dialogs/menus (no 3-press workaround that can be misread as
-    an escape sequence and spin the File Manager). */
- set_escdelay(25);
+ /* Curses folds only the sequences that are whole in the tty queue and hands
+    everything else over at once, byte by byte: telling Esc from the start of
+    a sequence is the decoder's deadline, not a wait inside getch(). */
+ set_escdelay(0);
 #if MOUSE
  mousemask(ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION, NULL);
  mouseinterval(MOUSE_INTERVAL_MS);
@@ -1352,7 +1342,7 @@ static int e_t_is_linux_console(void)
  *
  * With xterm's modifyOtherKeys and kitty's keyboard protocol on, Ctrl-Shift
  * letters, Ctrl-Tab, Esc at once and the other chords a legacy terminal
- * cannot tell apart arrive as reports e_t_csi_key reads (we_keymap.c).  A
+ * cannot tell apart arrive as reports the key decoder reads (we_keydec.c, we_keymap.c).  A
  * terminal that knows neither drops the sequences and keeps sending the
  * legacy bytes, which are read as before.  The first call also asks the
  * terminal which it speaks; the replies are read as events, never waited
@@ -1649,7 +1639,7 @@ static void e_t_terminal_release(void)
 
  if (e_t_term_state == E_T_TERM_RELEASED)
   return;
- e_t_keydec_restart();
+ e_t_keydec_reset();
  e_t_end_signals_hold(&prev);
 #ifdef NCURSES
  /* Given back before the bytes are written, so a signal that comes while
@@ -2056,7 +2046,7 @@ static void e_t_terminal_hand_over(void)
  if (e_t_term_state != E_T_TERM_OWNED)
   return;
  e_t_owed_clicks_drop();
- e_t_keydec_restart();
+ e_t_keydec_reset();
  e_refresh();
  tcgetattr(0, &ttermio);
  svflgs = fcntl( 0, F_GETFL, 0 );
@@ -2083,7 +2073,7 @@ static void e_t_terminal_take_back(void)
 {
  if (e_t_term_state == E_T_TERM_RELEASED)
   return;
- e_t_keydec_restart();
+ e_t_keydec_reset();
  e_t_term_state = E_T_TERM_OWNED;
  tcsetattr(0, TCSADRAIN, &ttermio);
  fcntl( 0, F_SETFL, svflgs );
@@ -2128,11 +2118,6 @@ int e_t_sys_end()
 
 static int e_t_input_is_gone(void);
 
-/* One decoded key that was read and then not used (the drag poll met a key
-   where it looked for the mouse): the next read returns it first. */
-static int e_t_unread_valid = 0;
-static int e_t_unread_key_code = 0;
-
 /* The bytes of the last key, as e_t_next_byte took them, kept for the
    key-codes view.  The next byte that arrives after a key was returned starts
    a new record, so what is kept is always the whole of the last key. */
@@ -2161,18 +2146,8 @@ static void e_t_sequence_note(int c)
 
 #ifdef NCURSES
 /**
- * e_t_is_curses - Is this a curses key code, tagged by e_t_next_byte?
- * @c: what e_t_next_byte or e_t_read_raw returned.
- * Return: non-zero for a function key curses reported, not a byte or text.
- */
-static int e_t_is_curses(int c)
-{
- return(c > E_T_CURSES(KEY_CODE_YES));
-}
-
-/**
  * e_t_curses_value - The number curses itself gave for a tagged key code.
- * @c: a code for which e_t_is_curses holds.
+ * @c: a tagged code, as a CURSES event of the decoder holds it.
  * Return: the value getch returned (KEY_RESIZE, KEY_F(5), ...).
  */
 static int e_t_curses_value(int c)
@@ -2195,27 +2170,42 @@ static int e_t_curses_tag(int c)
 
 /**
  * e_t_next_byte - Take the next byte, or curses key code, off the keyboard.
- * @wait_ms: E_T_WAIT_BLOCK to wait for it, 0 to take only what is already
- *   typed, or how many milliseconds to wait.
+ * @mode: E_T_READ_NO_WAIT to take only what is already typed, E_T_READ_BLOCK
+ *   to hold the editor until a byte comes.
  *
- * The one call of this file that reads the keyboard: the decoder, the tail
- * readers and the drag poll all take their bytes here, so what was read
- * and what was left is decided in one place.  A curses key code is tagged
- * here, and only here, so it is never taken for a byte or a letter.
+ * The one call of this file that reads the keyboard, and it takes no number
+ * of milliseconds: a blocking read ends at the moment the decoder gives up a
+ * half arrived Esc (and never earlier), or has no end when the decoder holds
+ * nothing with a deadline.  A curses key code is tagged here, and only here,
+ * so it is never taken for a byte or a letter.
  * Return: the byte or tagged key code, or E_T_NO_BYTE when none came.
  */
-static int e_t_next_byte(int wait_ms)
+static int e_t_next_byte(int mode)
 {
  int c;
-
 #ifdef NCURSES
- timeout(wait_ms);
+ long deadline = wpe_keydec_deadline(&s_t_keydec);
+ long left;
+ int wait = 0;
+
+ if (mode == E_T_READ_BLOCK)
+ {
+  wait = -1;
+  if (deadline >= 0)
+  {
+   left = deadline - (long)wpe_clock_ms();
+   if (left < 0)
+    left = 0;
+   wait = (int)left;
+  }
+ }
+ timeout(wait);
  c = getch();
  timeout(-1);
  e_t_sequence_note(c);
  return(e_t_curses_tag(c));
 #else
- (void)wait_ms;
+ (void)mode;
  c = fk_getch();
  e_t_sequence_note(c);
  return(c);
@@ -2252,25 +2242,6 @@ static void e_t_key_facts(WpeKeyFacts *facts)
   WPE_FMT_SHOWN(facts->protocol, "modifyOtherKeys level %d", e_t_mok_level);
  else
   WPE_FMT_SHOWN(facts->protocol, "none answered");
-}
-
-/**
- * e_t_push_back - Put a byte back so the next read takes it first.
- * @c: a byte or tagged key code e_t_next_byte returned.
- *
- * For the places that read a byte before knowing whether it belongs to the
- * escape sequence they are reading.  Curses takes its own number back, and e_t_next_byte tags
- * it again when it is read, so a code is tagged once.
- */
-static void e_t_push_back(int c)
-{
-#ifdef NCURSES
- if (e_t_is_curses(c))
-  c = e_t_curses_value(c);
- ungetch(c);
-#else
- (void)c;
-#endif
 }
 
 int e_t_kbhit()
@@ -2364,59 +2335,129 @@ static int e_t_key_take(int want)
 }
 
 #ifdef NCURSES
+/* The SGR mouse report the decoder made, until e_t_event_key applies it. */
+static MEVENT s_t_raw_mouse;
+
+static int e_t_curses_key(int ch, unsigned extra_mods);
+static mmask_t e_t_sgr_bstate(int b, int final);
+
 /**
- * e_t_event_code - The number e_t_read_raw hands out for a decoded event.
- * @ev: an event the decoder made.
- * Return: the character or key of a KEY event, the tagged code of a CURSES
- * event.
+ * e_t_reply_noted - Remember what the terminal said about its keyboard.
+ * @ev: a REPLY event.
+ *
+ * Kitty's flags and modifyOtherKeys' level are what the key-codes view tells
+ * the user the terminal answered.  An answer is no key.
  */
-static int e_t_event_code(const WpeKeyDecEvent *ev)
+static void e_t_reply_noted(const WpeKeyDecEvent *ev)
 {
- if (ev->kind == WPE_KEYDEC_CURSES)
-  return(ev->curses);
- return(ev->key);
+ if (ev->reply_kind == WPE_KEYDEC_REPLY_KITTY_FLAGS)
+  e_t_kitty_flags = ev->reply_value;
+ else if (ev->reply_kind == WPE_KEYDEC_REPLY_MOK_LEVEL)
+  e_t_mok_level = ev->reply_value;
 }
 
 /**
- * e_t_alt_character_key - The key for ESC followed by a character beyond ASCII.
- * @first: the character's UTF-8 lead byte, already read.
- *
- * What the user gets: Alt with a letter of another alphabet is one key the
- * editor has no use for, not Esc followed by half a letter typed into the
- * text, however slowly the rest of its bytes arrive: a letter that is not
- * whole yet is kept by the decoder and ends there, as that key or as nothing.
- * The bytes already typed are taken at once, up to the first event, so a
- * burst of clicks or resizes between the letter's bytes is read one at a
- * time and in order, never more than the decoder holds; a code or a byte
- * that is no part of the letter stays in the decoder for the next read.
- * Return: the Alt chord's code, 0 when the editor has none for it or the
- * letter is not whole yet.
+ * e_t_clock - The loop's clock, as the decoder counts its deadline.
+ * Return: milliseconds.
  */
-static int e_t_alt_character_key(int first)
+static long e_t_clock(void)
 {
- WpeKeyDecEvent ev;
- int token;
+ return((long)wpe_clock_ms());
+}
 
- wpe_keydec_feed_alt_lead(&s_t_keydec, first, 0);
- while (!wpe_keydec_take(&s_t_keydec, &ev))
- {
-  if (!wpe_keydec_is_partial(&s_t_keydec))
-   return(0);
-  token = e_t_next_byte(INPUT_NO_WAIT_MS);
-  if (token == E_T_NO_BYTE)
-   return(0);
-  wpe_keydec_feed(&s_t_keydec, token, 0);
- }
- if (ev.kind == WPE_KEYDEC_KEY && wpe_code_is_key(ev.key))
-  return(ev.key);
- wpe_keydec_put_back(&s_t_keydec, &ev);
- return(0);
+/**
+ * e_t_is_passing - Is this token a code that never breaks a key half arrived?
+ * @c: what e_t_next_byte returned.
+ * Return: non-zero for a resize or a mouse report of curses.
+ */
+static int e_t_is_passing(int c)
+{
+#if MOUSE
+ if (c == E_T_CURSES(KEY_MOUSE))
+  return(1);
+#endif
+ return(c == E_T_CURSES(KEY_RESIZE));
+}
+
+/* What e_t_feed_token fed the decoder. */
+#define E_T_FED_NONE   0   /* no token came */
+#define E_T_FED_RESIZE 1   /* a resize, which the decoder hands out at once */
+#define E_T_FED_OTHER  2   /* any other token */
+
+/**
+ * e_t_feed_token - Take one token off the keyboard and give it to the decoder.
+ * @mode: E_T_READ_BLOCK to hold the editor until a token comes (the Hit CR
+ *   wait), else only a token already typed is taken.
+ *
+ * The one place in this file that reads the keyboard for the decoder and the
+ * one that feeds it.  A resize or a mouse report of curses goes in as a code
+ * that never breaks a key half arrived; every other token goes in as it came.
+ * Return: E_T_FED_NONE, E_T_FED_RESIZE or E_T_FED_OTHER.
+ */
+static int e_t_feed_token(int mode)
+{
+ int c;
+
+ if (!wpe_keydec_is_partial(&s_t_keydec))
+  e_t_sequence_closed = 1;
+ c = e_t_next_byte(mode);
+ if (c == E_T_NO_BYTE)
+  return(E_T_FED_NONE);
+ if (e_t_is_passing(c))
+  wpe_keydec_feed_passing(&s_t_keydec, c);
+ else
+  wpe_keydec_feed(&s_t_keydec, c, e_t_clock());
+ if (c == E_T_CURSES(KEY_RESIZE))
+  return(E_T_FED_RESIZE);
+ return(E_T_FED_OTHER);
+}
+
+/**
+ * e_t_keydec_timer_fired - The decoder's deadline came: nothing to do but
+ * end the loop's sleep.
+ * @data: unused.
+ */
+static void e_t_keydec_timer_fired(void *data)
+{
+ (void)data;
+}
+
+/**
+ * e_t_keydec_timer_sync - Make the loop wake when the decoder's deadline
+ * comes, before it sleeps.
+ *
+ * What the user gets: a lone Esc acts when its time is up even though no
+ * other key follows it, with no fixed wait and no busy loop.  The timer is
+ * one-shot, replaced at every sleep and deleted when the decoder holds
+ * nothing with a deadline.  When the loop has no slot left the half arrived
+ * key is given up at once, because a deadline with no wake would hold the
+ * Esc until the next key.
+ * Return: non-zero when the decoder gave up its half arrived key (a key may
+ * be ready), 0 when the loop may sleep.
+ */
+static int e_t_keydec_timer_sync(void)
+{
+ long deadline = wpe_keydec_deadline(&s_t_keydec);
+ long left;
+
+ wpe_timer_del(s_t_keydec_timer);
+ s_t_keydec_timer = WPE_TIMER_NONE;
+ if (deadline < 0)
+  return(0);
+ left = deadline - e_t_clock();
+ if (left < 0)
+  left = 0;
+ s_t_keydec_timer = wpe_timer_add(left, 0, e_t_keydec_timer_fired, NULL);
+ if (s_t_keydec_timer > 0)
+  return(0);
+ s_t_keydec_timer = WPE_TIMER_NONE;
+ wpe_keydec_expire_now(&s_t_keydec);
+ return(1);
 }
 
 static int e_t_read_key(int mode);
-static int e_t_decode_key(int c, int mode);
-static int e_t_read_raw(int wait_ms);
-static int e_t_take_unread_key(int *key);
+static int e_t_event_key(const WpeKeyDecEvent *ev);
+static int e_t_read_turn(int mode, WpeKeyDecEvent *ev);
 static void e_t_unread_key(int key);
 #if MOUSE
 static void e_t_owe_clicks(const MEVENT *mev);
@@ -2424,7 +2465,7 @@ static void e_t_owe_clicks(const MEVENT *mev);
 
 /**
  * e_t_press_counts - Did the key just decoded come from a key or button press?
- * @key: what e_t_decode_key returned; @held_before: g_mouse_buttons before it.
+ * @key: what e_t_event_key returned; @held_before: g_mouse_buttons before it.
  *
  * Motion, a release, a wheel step, a resize and a code of the editor's own
  * are not something the user pressed, so they are not counted among the keys
@@ -2445,16 +2486,36 @@ static int e_t_press_counts(int key, int held_before)
 }
 
 /**
- * e_t_drop_one_byte - Take one byte off the keyboard and drop what it is.
- * @c: what e_t_read_raw returned; @pasted: set when it belongs to a paste.
- * @resized: set when it was a resize, which is kept.
- * Return: 1 when the byte was a press that went, else 0.
+ * e_t_next_typed_event - Take what the terminal has already given, with no
+ * wait, for the readers that keep or drop what was typed before a box.
+ * @ev: receives the event.
+ *
+ * What the user gets: an Esc typed with the keys that raise a question or a
+ * box was typed before it, so it is dropped or kept as a key like any other,
+ * not left to act on the box a moment later.  Everything already given is
+ * taken; an Esc (or the start of a sequence) that ends it is taken as the key
+ * it is so far, because the editor cannot wait for the rest here.
+ * Return: non-zero when an event was taken.
  */
-static int e_t_drop_one_byte(int c, int *pasted, int *resized)
+static int e_t_next_typed_event(WpeKeyDecEvent *ev)
+{
+ if (e_t_read_turn(E_T_READ_NO_WAIT, ev))
+  return(1);
+ wpe_keydec_expire_now(&s_t_keydec);
+ return(e_t_read_turn(E_T_READ_NO_WAIT, ev));
+}
+
+/**
+ * e_t_drop_one_event - Drop what one event of the typed-ahead keys is.
+ * @ev: the event; @pasted: set when it belongs to a paste.
+ * @resized: set when it was a resize, which is kept.
+ * Return: 1 when the event was a press that went, else 0.
+ */
+static int e_t_drop_one_event(const WpeKeyDecEvent *ev, int *pasted, int *resized)
 {
  extern int g_mouse_buttons;
  int held_before = g_mouse_buttons;
- int key = e_t_decode_key(c, E_T_READ_NO_WAIT);
+ int key = e_t_event_key(ev);
 
  if (key == WPE_RESIZE)
  {
@@ -2491,7 +2552,7 @@ static void e_t_type_ahead_settle(void)
 
 /**
  * e_t_key_is_wheel - Is the key the scroll code of a wheel step?
- * @key: what e_t_read_key or e_t_decode_key returned.
+ * @key: what e_t_read_key or e_t_event_key returned.
  *
  * The one place the terminal names the wheel's two codes.
  * Return: non-zero for a step up or down.
@@ -2503,7 +2564,7 @@ static int e_t_key_is_wheel(int key)
 
 /**
  * e_t_decoded_is_wheel - Did the decoder give a wheel step?
- * @decoded: what e_t_decode_key returned.
+ * @decoded: what e_t_event_key returned.
  *
  * A wheel step is the editor's own scroll code in the key space, never a
  * typed character.
@@ -2516,7 +2577,7 @@ static int e_t_decoded_is_wheel(int decoded)
 
 /**
  * e_t_typed_kind - What a key the decoder gave is, for the screen owner.
- * @decoded: what e_t_decode_key returned; @held_before: g_mouse_buttons before it;
+ * @decoded: what e_t_event_key returned; @held_before: g_mouse_buttons before it;
  * @key: receives the key for a press.
  * Return: WPE_TYPED_KEY for a press, RESIZED for a new size, WHEEL for a
  * wheel step, else OTHER.
@@ -2550,23 +2611,18 @@ static int e_t_typed_kind(int decoded, int held_before, int *key)
 static int e_t_typed_take(int *key)
 {
  extern int g_mouse_buttons;
- int held_before = g_mouse_buttons, c, decoded;
+ int held_before = g_mouse_buttons, decoded;
+ WpeKeyDecEvent ev;
 
  e_t_owed_clicks_drop();
- if (e_t_take_unread_key(&decoded))
-  return e_t_typed_kind(decoded, held_before, key);
- c = e_t_read_raw(INPUT_NO_WAIT_MS);
- if (c == E_T_NO_BYTE)
+ if (!e_t_next_typed_event(&ev))
   return WPE_TYPED_NONE;
- s_t_taking_typed = 1;
- s_t_paste_end_seen = 0;
- decoded = e_t_decode_key(c, E_T_READ_NO_WAIT);
- s_t_taking_typed = 0;
- if (s_t_paste_end_seen)
+ if (ev.kind == WPE_KEYDEC_PASTE_END)
  {
-  s_t_paste_end_seen = 0;
+  s_t_decoder_paste = 0;
   return WPE_TYPED_PASTE_END;
  }
+ decoded = e_t_event_key(&ev);
  return e_t_typed_kind(decoded, held_before, key);
 }
 
@@ -2611,19 +2667,13 @@ static int e_t_paste_given_back(int state)
  */
 static int e_t_type_ahead_drop(int *pasted)
 {
- int dropped = 0, resized = 0, key, c;
+ int dropped = 0, resized = 0;
+ WpeKeyDecEvent ev;
 
  e_t_settle_output();
  dropped += e_t_owed_clicks_drop();
- if (e_t_take_unread_key(&key))
- {
-  if (key == WPE_RESIZE)
-   resized = 1;
-  else
-   dropped++;
- }
- while ((c = e_t_read_raw(INPUT_NO_WAIT_MS)) != E_T_NO_BYTE)
-  dropped += e_t_drop_one_byte(c, pasted, &resized);
+ while (e_t_next_typed_event(&ev))
+  dropped += e_t_drop_one_event(&ev, pasted, &resized);
  if (resized)
   e_t_unread_key(WPE_RESIZE);
  return dropped;
@@ -2668,55 +2718,6 @@ static int e_t_input_is_gone(void)
 static void e_t_input_ended(void)
 {
  e_exit(WPE_EXIT_INPUT_GONE);
-}
-
-/**
- * e_t_key_read_wait_ms - How long a key read waits before the loop sleeps.
- * @keyboard_watched: whether the fd loop watches the keyboard.
- *
- * With the keyboard watched, the loop sleeps in poll() until a key or any
- * other stream wakes it, so the read itself must not wait: a wait here
- * delays every other stream (a debugger's answer, a build's output) by
- * that long on each wake.  Only when the keyboard cannot be watched does
- * the read wait, which paces the loop.
- * Return: the timeout in ms for ncurses' timeout().
- */
-static int e_t_key_read_wait_ms(int keyboard_watched)
-{
- if (keyboard_watched)
-  return(INPUT_NO_WAIT_MS);
- return(INPUT_POLL_MS);
-}
-
-/**
- * e_t_read_raw - Read one byte or curses key code, and one whole character.
- * @wait_ms: as for e_t_next_byte; it applies to the first token only.
- *
- * What the user gets: a letter typed over a slow link arrives whole.  Each
- * token goes to the decoder, which joins UTF-8 bytes into one code point
- * (text or U+FFFD, never a key) and keeps a letter that is not whole yet
- * until its bytes arrive, however long that takes.  Once the decoder holds
- * half a letter the tokens already typed are taken with no wait.  The byte
- * 0xFF is no character of UTF-8 and is dropped.
- * Return: the byte, tagged key code or code point, or E_T_NO_BYTE when
- * nothing is ready, including while only half a letter has arrived.
- */
-static int e_t_read_raw(int wait_ms)
-{
- WpeKeyDecEvent ev;
- int c;
-
- if (wpe_keydec_take(&s_t_keydec, &ev))
-  return(e_t_event_code(&ev));
- c = e_t_next_byte(wait_ms);
- while (c != E_T_NO_BYTE)
- {
-  wpe_keydec_feed(&s_t_keydec, c, 0);
-  if (wpe_keydec_take(&s_t_keydec, &ev))
-   return(e_t_event_code(&ev));
-  c = e_t_next_byte(INPUT_NO_WAIT_MS);
- }
- return(E_T_NO_BYTE);
 }
 
 /**
@@ -2783,100 +2784,239 @@ int WpeTermGpmWatched(void)
 static int s_t_hold_bound_ms = -1;
 
 /**
- * e_t_hold_poll - The raw read of a held button's wait: a typed byte or a
- * report first, a sleep in the editor's loop only when none is there.
+ * e_t_given_event - Make an event of a key the reader owes the editor as it is.
+ * @ev: receives the event; @key: the editor's key (a size, a notice, the
+ *   pointer sentinel, a key given back).
  *
- * What the user gets: a press and its motion that arrived in one write are
- * both read before the editor sleeps, so the step follows the motion with no
- * more input; the sleep is the loop's, so the end request, a child's end and
- * the debugger's stream are served while the button is down.  Same order as
- * e_t_getch_poll.
- * Return: a byte or code, WPE_RESIZE, or E_T_NO_BYTE when nothing came.
+ * What the user gets: what the loop has to say between two keys (a window
+ * on top changed, the desk was laid out again) reaches the reader's one
+ * stream of events in its place, and e_t_event_key hands it out unchanged.
  */
-static int e_t_hold_poll(void)
+static void e_t_given_event(WpeKeyDecEvent *ev, int key)
 {
- int c;
-
- if (e_t_hold_walk_ran())
-  return(WPE_RESIZE);
- c = e_t_read_raw(INPUT_NO_WAIT_MS);
- if (c != E_T_NO_BYTE)
-  return(c);
- if (e_t_input_is_gone())
-  e_t_input_ended();
- e_fd_hold_wait(s_t_stdin_registered, s_t_hold_bound_ms);
- if (e_t_hold_walk_ran())
-  return(WPE_RESIZE);
- return(e_t_read_raw(INPUT_NO_WAIT_MS));
+ memset(ev, 0, sizeof *ev);
+ ev->kind = WPE_KEYDEC_KEY;
+ ev->key = key;
+ ev->decided = E_T_KEY_AS_GIVEN;
 }
 
-static int e_t_getch_poll(void)
+/**
+ * e_t_walk_ran_for - Did the pending layout walk run, for this kind of read?
+ * @mode: the E_T_READ_* mode of the turn.
+ *
+ * The main loop's read and a held button's wait lay the desk out for a size
+ * or a lost screen noted while the editor was busy, at the one point where
+ * nothing is being drawn.  A read that only looks (NO_WAIT, BLOCK) never does.
+ * Return: non-zero when the walk ran: the reader hands the editor its resize
+ * sentinel.
+ */
+static int e_t_walk_ran_for(int mode)
 {
- extern int e_d_async_pending;
- extern void e_d_place_cursor_in_messages(void);
- int c;
- WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
- int notice;                      /* what the owner says happened during it */
+ if (mode == E_T_READ_WAIT)
+  return(e_t_pending_walk_ran());
+ if (mode == E_T_READ_HOLD)
+  return(e_t_hold_walk_ran());
+ return(0);
+}
+
+/**
+ * e_t_watch_keyboard - Let the editor's loop wake for the keyboard and the
+ * console mouse.
+ *
+ * Not watched yet (or refused while every slot was taken): tried again on
+ * every key read, so the keyboard and the console mouse come back as soon as
+ * a stream closes.
+ */
+static void e_t_watch_keyboard(void)
+{
+#ifdef HAVE_LIBGPM
+ void WpeGpmReadable(int fd, void *data);
+ int WpeGpmFd(void);
+#endif
+
+ if (!s_t_stdin_registered)
+  s_t_stdin_registered = (e_fd_watch(STDIN_FILENO, POLLIN, NULL, NULL, "the keyboard") == 0);
 #ifdef HAVE_LIBGPM
  /* GPM (bare Linux console) delivers mouse events on its own fd, not stdin.
     ncurses does not pump it here (we opened the gpm connection ourselves), so
     the input loop must poll gpm_fd and drain it via WpeGpmReadable -- otherwise
     the pointer never moves and clicks never register on the console. */
- extern int g_gpm_click_pending;
- void WpeGpmReadable(int fd, void *data);
- int WpeGpmFd(void);
-#endif
-
- /* Not watched yet (or refused while every slot was taken): try again on
-    every key read, so the keyboard and the console mouse come back as soon
-    as a stream closes. */
- if (!s_t_stdin_registered)
-  s_t_stdin_registered = (e_fd_watch(STDIN_FILENO, POLLIN, NULL, NULL, "the keyboard") == 0);
-#ifdef HAVE_LIBGPM
  if (!s_t_gpm_registered && WpeGpmFd() >= 0)
   s_t_gpm_registered = (e_fd_watch(WpeGpmFd(), POLLIN, WpeGpmReadable, NULL, "the console mouse") == 0);
 #endif
- for (;;)
- {
-  if (e_t_pending_walk_ran())
-   return(WPE_RESIZE);
-  c = e_t_read_raw(e_t_key_read_wait_ms(s_t_stdin_registered));
-  if (c != E_T_NO_BYTE)
-   return c;
-  if (e_t_input_is_gone())
-   e_t_input_ended();
-  if (e_d_async_pending)
-   e_d_place_cursor_in_messages();
-  wait_mark = wpe_paint_wait_begin();
-  e_fd_key_wait(s_t_stdin_registered);
-  /* A build that ended while the editor waited can put another window on
-     top, and an answer can wait for the key loop's turn.  No physical key
-     was consumed, so the wait says so with a code of its own: the key loop
-     that was waiting goes round, and the dispatcher enters the loop of the
-     window the user now sees.  A box that owns the screen keeps both behind
-     itself, so only the editor's own loops, at depth 0, are told. */
-  notice = wpe_paint_wait_notice(&wait_mark);
-  if (notice)
-   return(notice);
-  /* A callback that ran during the wait noted a resize or a lost screen:
-     the walk runs here, between two callbacks, as X11's reader does. */
-  if (e_t_pending_walk_ran())
-   return(WPE_RESIZE);
-#ifdef HAVE_LIBGPM
-  if (g_gpm_click_pending)
-  {
-   g_gpm_click_pending = 0;   /* e_mouse already filled by WpeGpmHandler */
-   return (-1);
-  }
-#endif
- }
 }
 
-/* After a bare ESC, wait at most this long (ms) for a following byte before
-   deciding it was Esc alone. An Alt-<key> combo sends ESC and the key together,
-   so they arrive within this window; a lone Esc does not. Matches the ncurses
-   set_escdelay(25) above. */
-#define ESC_ALT_DELAY_MS 25
+/* What step 4 of a turn says: an event for the reader, go round again (look
+   at the decoder once more), or nothing more is to come in this mode. */
+#define E_T_TURN_EVENT 1
+#define E_T_TURN_AGAIN 2
+#define E_T_TURN_NONE  3
+
+/**
+ * e_t_key_sleep - Step 4 of the main loop's read: sleep in the editor's loop
+ * until a key, a stream or a timer wakes it.
+ * @ev: receives what the loop has to say when the wait ended with something.
+ *
+ * What the user gets: the editor serves its other streams while it waits,
+ * and a lone Esc acts when its time is up through a timer of the loop, with
+ * no fixed wait and no busy loop.  A build that ended while the editor waited
+ * can put another window on top, and an answer can wait for the key loop's
+ * turn.  No physical key was consumed, so the wait says so with a code of its
+ * own: the key loop that was waiting goes round, and the dispatcher enters
+ * the loop of the window the user now sees.  A box that owns the screen keeps
+ * both behind itself, so only the editor's own loops, at depth 0, are told.
+ * Return: E_T_TURN_EVENT with @ev set, or E_T_TURN_AGAIN.
+ */
+static int e_t_key_sleep(WpeKeyDecEvent *ev)
+{
+ extern int e_d_async_pending;
+ extern void e_d_place_cursor_in_messages(void);
+ WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
+ int notice;                      /* what the owner says happened during it */
+#ifdef HAVE_LIBGPM
+ extern int g_gpm_click_pending;
+#endif
+
+ if (e_t_input_is_gone())
+  e_t_input_ended();
+ if (e_d_async_pending)
+  e_d_place_cursor_in_messages();
+ if (e_t_keydec_timer_sync())
+  return(E_T_TURN_AGAIN);
+ wait_mark = wpe_paint_wait_begin();
+ e_fd_key_wait(s_t_stdin_registered);
+ notice = wpe_paint_wait_notice(&wait_mark);
+ if (notice)
+ {
+  e_t_given_event(ev, notice);
+  return(E_T_TURN_EVENT);
+ }
+ /* A callback that ran during the wait noted a resize or a lost screen:
+    the walk runs here, between two callbacks, as X11's reader does. */
+ if (e_t_pending_walk_ran())
+ {
+  e_t_given_event(ev, WPE_RESIZE);
+  return(E_T_TURN_EVENT);
+ }
+#ifdef HAVE_LIBGPM
+ if (g_gpm_click_pending)
+ {
+  g_gpm_click_pending = 0;   /* e_mouse already filled by WpeGpmHandler */
+  e_t_given_event(ev, -1);
+  return(E_T_TURN_EVENT);
+ }
+#endif
+ return(E_T_TURN_AGAIN);
+}
+
+/**
+ * e_t_hold_bound_ms - How long a held button's wait may sleep.
+ *
+ * The hold's own bound, shortened to the moment the decoder gives up a half
+ * arrived Esc, so a lone Esc typed during a hold acts when its time is up.
+ * Return: milliseconds, or -1 when only the loop's timers bound it.
+ */
+static int e_t_hold_bound_ms(void)
+{
+ long deadline = wpe_keydec_deadline(&s_t_keydec);
+ long left;
+
+ if (deadline < 0)
+  return(s_t_hold_bound_ms);
+ left = deadline - e_t_clock();
+ if (left < 0)
+  left = 0;
+ if (s_t_hold_bound_ms < 0 || left < s_t_hold_bound_ms)
+  return((int)left);
+ return(s_t_hold_bound_ms);
+}
+
+/**
+ * e_t_hold_sleep - Step 4 of a held button's wait: sleep once in the editor's
+ * loop, then look at the decoder once more.
+ * @slept: whether this turn slept already; set here.
+ *
+ * What the user gets: a press and its motion that arrived in one write are
+ * both read before the editor sleeps, so the step follows the motion with no
+ * more input; the sleep is the loop's, so the end request, a child's end and
+ * the debugger's stream are served while the button is down.
+ * Return: E_T_TURN_AGAIN after the sleep, E_T_TURN_NONE when it slept already.
+ */
+static int e_t_hold_sleep(int *slept)
+{
+ if (*slept)
+  return(E_T_TURN_NONE);
+ if (e_t_input_is_gone())
+  e_t_input_ended();
+ e_fd_hold_wait(s_t_stdin_registered, e_t_hold_bound_ms());
+ *slept = 1;
+ return(E_T_TURN_AGAIN);
+}
+
+/**
+ * e_t_turn_wait - Step 4 of a turn: nothing came, so wait as the mode says.
+ * @mode: the E_T_READ_* mode; @ev: receives an event the wait made;
+ * @slept: whether a held button's wait slept already.
+ *
+ * NO_WAIT has nothing to wait for.  BLOCK has blocked in the read itself.
+ * WAIT sleeps in the editor's loop, HOLD sleeps once there.
+ * Return: E_T_TURN_EVENT, E_T_TURN_AGAIN or E_T_TURN_NONE.
+ */
+static int e_t_turn_wait(int mode, WpeKeyDecEvent *ev, int *slept)
+{
+ if (mode == E_T_READ_WAIT)
+  return(e_t_key_sleep(ev));
+ if (mode == E_T_READ_HOLD)
+  return(e_t_hold_sleep(slept));
+ return(E_T_TURN_NONE);
+}
+
+/**
+ * e_t_read_turn - One turn of the reader, the same in every mode: the next
+ * event the user's typing or the loop has for the editor.
+ * @mode: the E_T_READ_* mode of the read.
+ * @ev: receives the event.
+ *
+ * What the user gets: a letter, an arrow or a click is one thing however its
+ * bytes arrive, a lone Esc acts as Esc, and no wait in the editor is a timed
+ * read.  The turn takes an event the decoder holds; lets the desk be laid out
+ * for a noted size (WAIT and HOLD); gives up a half arrived Esc whose time is
+ * up; takes one token off the keyboard and feeds it, going round at once; and
+ * only when nothing came waits as the mode says (NO_WAIT answers nothing,
+ * HOLD sleeps once, WAIT sleeps in the loop until something comes, BLOCK has
+ * blocked in the token's own read).
+ * Return: non-zero with the event, or 0 when none came: NO_WAIT and HOLD with
+ * nothing typed, and BLOCK when its read ended with no byte (a signal, the
+ * input's end, a half arrived Esc's time), for the caller to look again.
+ */
+static int e_t_read_turn(int mode, WpeKeyDecEvent *ev)
+{
+ int slept = 0, step;
+
+ if (mode == E_T_READ_WAIT)
+  e_t_watch_keyboard();
+ for (;;)
+ {
+  if (wpe_keydec_take(&s_t_keydec, ev))
+   return(1);
+  if (e_t_walk_ran_for(mode))
+  {
+   e_t_given_event(ev, WPE_RESIZE);
+   return(1);
+  }
+  wpe_keydec_expire(&s_t_keydec, e_t_clock());
+  if (wpe_keydec_take(&s_t_keydec, ev))
+   return(1);
+  if (e_t_feed_token(mode) != E_T_FED_NONE)
+   continue;
+  step = e_t_turn_wait(mode, ev, &slept);
+  if (step == E_T_TURN_EVENT)
+   return(1);
+  if (step == E_T_TURN_NONE)
+   break;
+ }
+ return(0);
+}
 
 /* Bit 0x20 of an SGR button field marks a motion report (a drag). */
 #define SGR_MOUSE_MOTION_BIT 0x20
@@ -2947,216 +3087,29 @@ static int e_t_mouse_wheel_key(mmask_t bstate)
  return(0);
 }
 
-/* Decode an SGR mouse report "ESC [ < b ; x ; y M|m" whose introducer bytes
-   (ESC '[' '<') have already been read by e_t_csi_key().  ncurses folds an SGR
-   report into a KEY_MOUSE event only when its terminfo entry advertises an
-   SGR-capable kmous; where it does not -- FreeBSD's termcap console, OpenBSD's
-   base curses -- the raw bytes arrive here instead, so the console mouse would
-   silently do nothing.  Parse the report directly, fold it into the persistent
-   button state via e_t_mouse_apply_event(), and return the mouse sentinel (-1),
-   or the scroll key for a wheel step, so e_t_getch() reports the event exactly
-   as it does for the KEY_MOUSE path.
-   On Linux/NetBSD, ncurses consumes SGR into KEY_MOUSE and the '<' branch never
-   fires, so this is inert there -- no double handling, no regression.  Returns
-   0 on a malformed report so the caller can fall through to its generic path. */
-static int e_t_sgr_mouse(void)
+/**
+ * e_t_raw_mouse_key - Apply the SGR mouse report the decoder read.
+ *
+ * ncurses folds an SGR report into a KEY_MOUSE event only when its terminfo
+ * entry advertises an SGR-capable kmous; where it does not (FreeBSD's termcap
+ * console, OpenBSD's base curses, vt220) the raw bytes reach the decoder
+ * instead, so the mouse would silently do nothing.  The report is folded into
+ * the persistent button state by e_t_mouse_apply_event(), as the KEY_MOUSE
+ * path does, and answered as the mouse sentinel (-1), or the scroll key for a
+ * wheel step, so e_t_getch() reports the event exactly as it does for that
+ * path.  With a terminfo that folds the report, ncurses consumes it into
+ * KEY_MOUSE and the decoder never sees one.
+ * Return: the mouse sentinel or the wheel's scroll key.
+ */
+static int e_t_raw_mouse_key(void)
 {
- int n[3], i, c, final, wheel;
- MEVENT mev;
+ int wheel;
 
- n[0] = n[1] = n[2] = 0;
- for (i = 0; i < 3; i++)
- {
-  while ((c = e_t_next_byte(ESC_ALT_DELAY_MS)) >= '0' && c <= '9')
-   n[i] = n[i] * 10 + (c - '0');
-  if (i < 2 && c != ';')
-   return(0);
- }
- final = c;
- if (final != 'M' && final != 'm')
-  return(0);
-
- mev.bstate = e_t_sgr_bstate(n[0], final);
- mev.x = n[1] - 1;     /* SGR coordinates are 1-based; cells are 0-based */
- mev.y = n[2] - 1;
- mev.z = 0;
- e_t_mouse_apply_event(&mev);
- wheel = e_t_mouse_wheel_key(mev.bstate);
+ e_t_mouse_apply_event(&s_t_raw_mouse);
+ wheel = e_t_mouse_wheel_key(s_t_raw_mouse.bstate);
  if (wheel != 0)
   return(wheel);
  return(-1);
-}
-
-/* The longest escape sequence tail kept.  The longest key report is a
-   kitty one with its shifted and base keys and text, about 40 bytes; a
-   longer one is not a key and is dropped whole. */
-#define E_T_CSI_TAIL_MAX 48
-
-/* ECMA-48: a control sequence is parameter bytes (digits, ':', ';', and the
-   private markers '<' '=' '>' '?'), intermediate bytes, and one final byte. */
-#define E_T_CSI_INTERMEDIATE_FIRST 0x20
-#define E_T_CSI_FINAL_FIRST        0x40
-#define E_T_CSI_FINAL_LAST         0x7e
-
-/**
- * e_t_csi_read_tail - Read the rest of an escape sequence the keyboard sent.
- * @first: the byte already read after the introducer.
- * @tail: out, @first and the bytes after it, up to and including the final
- *   byte.
- * @size: the room in @tail.
- *
- * Reads to the sequence's final byte, whatever its parameters hold, so a
- * kitty report with ':' parts or a longer tail is taken whole and never
- * leaks its end into the text.  A sequence that does not fit in @tail is
- * read to its end and dropped.  Waits only the Alt delay for each byte, so
- * a sequence that stops short (a lone ESC [ typed by hand) does not hold the
- * editor; a byte that cannot belong to a sequence (Enter, another ESC) is
- * left for the next read.
- * Return: how many bytes are in @tail, 0 when the sequence was dropped.
- */
-static size_t e_t_csi_read_tail(int first, char *tail, size_t size)
-{
- size_t n = 0;
- int c = first;
- int overflow = 0;
-
- for (;;)
- {
-  if (c == E_T_NO_BYTE)
-   return(0);
-  if (c > E_T_BYTE_MAX || c < E_T_CSI_INTERMEDIATE_FIRST ||
-      c > E_T_CSI_FINAL_LAST)
-  {
-   if (c >= 0 && c <= E_T_BYTE_MAX)
-    e_t_push_back(c);
-   return(0);
-  }
-  if (n < size)
-   tail[n++] = (char)c;
-  else
-   overflow = 1;
-  if (c >= E_T_CSI_FINAL_FIRST)
-   break;
-  c = e_t_next_byte(ESC_ALT_DELAY_MS);
- }
- if (overflow)
-  return(0);
- return(n);
-}
-
-/**
- * e_t_csi_paste_marker - Is this tail a bracketed-paste marker?
- * @tail: the sequence's tail; @n: its length.
- *
- * The terminal wraps pasted text in "ESC [ 200 ~" and "ESC [ 201 ~".  They
- * are not keys, so they never go to the key table.
- * Return: WPE_PASTE_BEG, WPE_PASTE_END, or 0 when the tail is neither.
- */
-static int e_t_csi_paste_marker(const char *tail, size_t n)
-{
- if (n == 4 && strncmp(tail, "200~", 4) == 0)
-  return(WPE_PASTE_BEG);
- if (n == 4 && strncmp(tail, "201~", 4) == 0)
-  return(WPE_PASTE_END);
- return(0);
-}
-
-/**
- * e_t_csi_tail_key - The editor key an escape sequence's tail stands for.
- * @intro: the introducer, '[' or 'O'.
- * @tail: the tail; @n: its length.
- *
- * Gives the same answer for "ESC [ 1;5P" as for the KEY_F(25) ncurses
- * folds it into, so a Ctrl-F chord works whether or not the terminfo entry
- * of the terminal knows it.
- * The report forms of modifyOtherKeys and the kitty protocol are read
- * here too, by the same table, so Ctrl-Shift-P, Ctrl-H and Esc arrive as the
- * keys they are.  Typed text in a report is the character itself.
- * Return: the key code, or 0 when the tail is not a bound key.
- */
-static int e_t_csi_tail_key(int intro, const char *tail, size_t n)
-{
- return(wpe_key_decode_csi(intro, tail, n));
-}
-
-/* The replies a terminal gives to the keyboard questions e_t_keyboard_
-   protocol_on asks: kitty's "CSI ? flags u" and xterm's "CSI > 4 ; level m". */
-#define WPE_CSI_REPLY_NUMBER_MAX 9999
-#define E_T_REPLY_KITTY_FLAGS '?'
-#define E_T_REPLY_MOK_LEVEL   '>'
-#define E_T_MOK_RESOURCE      4
-
-/**
- * e_t_csi_reply - Is this tail the terminal's answer to a keyboard question?
- * @intro: the introducer; @tail: the tail; @n: its length.
- *
- * Remembers what it says (kitty's flags, modifyOtherKeys' level) for the
- * key-codes view.  An answer is no key.
- * Return: 1 when the tail was an answer, 0 otherwise.
- */
-static int e_t_csi_reply(int intro, const char *tail, size_t n)
-{
- int first = 0, second = 0, *into = &first;
- size_t i;
-
- if (intro != '[' || n < 2)
-  return(0);
- for (i = 1; i + 1 < n; i++)
- {
-  if (tail[i] >= '0' && tail[i] <= '9')
-   *into = *into * 10 + (tail[i] - '0');
-  else if (tail[i] == ';' && into == &first)
-   into = &second;
-  else
-   return(0);
-  if (*into > WPE_CSI_REPLY_NUMBER_MAX)
-   return(0);
- }
- if (tail[0] == E_T_REPLY_KITTY_FLAGS && tail[n - 1] == 'u')
- {
-  e_t_kitty_flags = first;
-  return(1);
- }
- if (tail[0] == E_T_REPLY_MOK_LEVEL && tail[n - 1] == 'm' &&
-     first == E_T_MOK_RESOURCE)
- {
-  e_t_mok_level = second;
-  return(1);
- }
- return(0);
-}
-
-/* Decode the tail of a VT100 cursor/navigation escape after we have already read
-   ESC and the introducer byte (@intro is '[' for CSI or 'O' for SS3).  ncurses
-   keypad() normally folds a whole arrow sequence into one KEY_DOWN/etc. code, but
-   the raw escape can slip through un-assembled -- e.g. inside a modal dialog's
-   poll loop, where the bytes arrive split across poll cycles -- and then the
-   generic ESC handler would mistake ESC '[' for Alt-'[' (e_tast_sim -> 0) and
-   leak the final letter ('A'/'B'/...) as a literal, so arrow keys did nothing in
-   the Options dialogs and the LSP action picker.  Read the remaining byte(s) and
-   return the proper xwpe key, or 0 if it is not a sequence we recognise. */
-static int e_t_csi_key(int intro)
-{
- char tail[E_T_CSI_TAIL_MAX];
- size_t n;
- int c, marker;
-
- c = e_t_next_byte(ESC_ALT_DELAY_MS);
- /* "ESC [ < ..." is an SGR (1006) mouse report ncurses did not fold into
-    KEY_MOUSE (FreeBSD termcap console / OpenBSD base curses); decode it here. */
- if (c == '<')
-  return(e_t_sgr_mouse());
- if (c == E_T_NO_BYTE || c > E_T_BYTE_MAX)
-  return(0);
- n = e_t_csi_read_tail(c, tail, sizeof tail);
- if (n == 0)
-  return(0);                    /* dropped whole: it was no key */
- marker = e_t_csi_paste_marker(tail, n);
- if (marker != 0)
-  return(marker);
- if (e_t_csi_reply(intro, tail, n))
-  return(0);
- return(e_t_csi_tail_key(intro, tail, n));
 }
 
 /**
@@ -3292,17 +3245,25 @@ static int e_t_curses_key(int ch, unsigned extra_mods)
  * e_t_drain_resizes - Swallow the KEY_RESIZE events queued behind one.
  *
  * A resize often arrives in a burst; only the last size matters.  Same
- * technique as dialog(1) dlg_will_resize().  The first byte that is not a
- * resize is pushed back for the next read.
+ * technique as dialog(1) dlg_will_resize().  Tokens are fed one at a time for
+ * as long as each is only another resize, and the event of each is dropped.
+ * The first token that is anything else stays in the decoder for the next
+ * read; no token past it is taken.
  */
 static void e_t_drain_resizes(void)
 {
- int next;
+ WpeKeyDecEvent gone;
 
- while ((next = e_t_next_byte(INPUT_NO_WAIT_MS)) == E_T_CURSES(KEY_RESIZE))
-  ;
- if (next != E_T_NO_BYTE)
-  e_t_push_back(next);
+ while (e_t_feed_token(E_T_READ_NO_WAIT) == E_T_FED_RESIZE)
+ {
+  if (!wpe_keydec_take(&s_t_keydec, &gone))
+   return;
+  if (gone.kind != WPE_KEYDEC_CURSES)
+  {
+   wpe_keydec_put_back(&s_t_keydec, &gone);
+   return;
+  }
+ }
 }
 
 /**
@@ -3356,68 +3317,46 @@ static void e_t_take_resize(void)
 }
 
 /**
- * e_t_decode_key - The editor's key for a byte or curses code just read.
- * @c: what e_t_read_raw returned (never E_T_NO_BYTE).
- * @mode: the E_T_READ_* mode of the read, for a bracketed paste's next key.
+ * e_t_paste_fold - Fold a key that came inside a bracketed paste.
+ * @c: the key.
  *
- * Folds curses' key codes, the bytes of Tab, Backspace and Esc, the
- * sequences ncurses did not assemble (arrows in a dialog, the keyboard
- * protocols' reports) and ESC followed by a key (Alt) into the one code the
- * editor acts on; a mouse report or a resize is applied and reported as
- * the editor's sentinel.  A code this file's own reader invented (a wheel
- * step, the window on top changing) is already the editor's word for what
- * happened and goes out as it came in.
- * Return: the key code, a sentinel, or 0 for a sequence that is no key.
+ * A paste carries verbatim LF newlines; map them to CR so the editor inserts
+ * real line breaks (a non-bracketed paste used to arrive as CR).  A single-line
+ * dialog field drops the CR itself while g_bracketed_paste is set.  The LF of
+ * a CR LF pair is one line ending with its CR, so it is not delivered at all.
+ * Return: the key, or 0 for the LF that belongs to the CR before it.
  */
-static int e_t_decode_key(int c, int mode)
+static int e_t_paste_fold(int c)
 {
- extern int g_mouse_buttons;
+ if (s_t_decoder_paste && e_t_paste_swallows_lf(c))
+  return(0);
+ if (s_t_decoder_paste && c == '\n')
+  return(WPE_CR);
+ return(c);
+}
 
- s_t_mouse_report_dropped = 0;
- /* The reader above curses' range makes these itself: looking one up in the
-    key table finds no binding and would answer "no key at all", so a wait
-    that has something to say says nothing.  They lie in the key space, so a
-    typed character never has their numbers. */
- if (wpe_key_is_synthetic(c))
+/**
+ * e_t_text_key - The editor's key for a KEY event of the decoder.
+ * @ev: a KEY event.
+ *
+ * A key the decoder made whole from Esc and the bytes after it (Esc itself,
+ * an Alt chord, an arrow sent as a sequence, the keyboard protocols' reports)
+ * is a key already.  A letter and a control byte fold as they always did:
+ * Tab to Tab or Shift-Tab by the console's shift state, DEL (0x7f) to the
+ * Delete key.  A code the editor's own reader made (a size, a notice) lies in
+ * the key space and goes out as it is, so a wait that has something to say
+ * says it.  The terminal's NUL, the key Ctrl-Space, arrives as that key.
+ * Return: the key, or 0 for the LF a paste's CR already ended.
+ */
+static int e_t_text_key(const WpeKeyDecEvent *ev)
+{
+ int c = ev->key;
+
+ if (ev->decided == E_T_KEY_AS_GIVEN || wpe_key_is_synthetic(c))
   return(c);
- /* A terminal sends NUL for Ctrl-Space (and for Ctrl-` and Ctrl-@, which
-    it cannot tell apart).  It is the key Ctrl-Space, not a character to
-    type and not "no key". */
- if (c == E_T_NUL_BYTE)
-  return(WPE_CTRL_SPACE);
- if (e_t_is_curses(c))
- {
-  switch (e_t_curses_value(c))
-  {
-   case KEY_RESIZE:
-    e_t_take_resize();
-    return WPE_RESIZE;
-#if MOUSE
-   case KEY_MOUSE:
-   {
-    MEVENT mev;
-    if (getmouse(&mev) == OK)
-    {
-     int wheel;
-     e_t_mouse_apply_event(&mev);
-     if (!s_t_mouse_report_dropped)
-      e_t_owe_clicks(&mev);
-     wheel = e_t_mouse_wheel_key(mev.bstate);
-     if (wheel != 0)
-      return(wheel);
-     return(-1);
-    }
-    c = 0;
-    break;
-   }
-#endif
-   case KEY_ENTER:  c = WPE_CR; break;   /* the keypad's Enter */
-   default:  c = e_t_curses_key(e_t_curses_value(c), WPE_MOD_NONE); break;
-  }
- }
- else if ( c == WPE_TAB )
+ if (!ev->decided && c == WPE_TAB)
   c = wpe_key_code(WPE_KEY_TAB, e_t_console_mods() & WPE_MOD_SHIFT);
- else if (c == 127)
+ else if (!ev->decided && c == 127)
  {
   /* macOS Terminal.app, kitty and most modern emulators send DEL (0x7f) for
      Backspace, but the xterm-256color terminfo entry advertises kbs=^H, so
@@ -3425,47 +3364,124 @@ static int e_t_decode_key(int c, int mode)
      it would otherwise be inserted as ^? into the buffer. */
   c = WPE_DC;
  }
- else if (c == WPE_ESC)
+ return(e_t_paste_fold(c));
+}
+
+/**
+ * e_t_curses_event_key - The editor's key for a code curses made.
+ * @ev: a CURSES event.
+ *
+ * What the user gets: a function key curses folded keeps its meaning, and one
+ * typed right after Esc is that key with Alt.  A resize is taken and reported
+ * as the editor's sentinel; a mouse report is applied to the button state and
+ * reported as the pointer's -1 or a wheel step's scroll key.
+ * Return: the key, a sentinel, or 0 for a code that is no key.
+ */
+static int e_t_curses_event_key(const WpeKeyDecEvent *ev)
+{
+ int value = e_t_curses_value(ev->curses);
+ int c;
+
+ if (ev->mods != WPE_MOD_NONE)
+  return(e_t_paste_fold(e_t_curses_key(value, ev->mods)));
+ switch (value)
  {
-  /* A lone Esc must register on the first press. Wait only briefly for a
-     following byte: an Alt-<key> combo sends ESC+key together (arrives within
-     the window), a lone Esc does not -- so do not block for a second press.
-     Fixes "Esc needs several presses" on the Linux console. */
-  c = e_t_next_byte(ESC_ALT_DELAY_MS);
-  if (c == E_T_NO_BYTE)
-   return(WPE_ESC);
-  if (e_t_is_curses(c))
-   c = e_t_curses_key(e_t_curses_value(c), WPE_MOD_ALT);   /* ESC then a key is that key with Alt */
-  else if (c == 127)
-   c = AltBS;
-  else if (c >= E_T_UTF8_LEAD_FIRST && c <= E_T_UTF8_LEAD_LAST)
-   c = e_t_alt_character_key(c);
-  else if (c == '[' || c == 'O')
+  case KEY_RESIZE:
+   e_t_take_resize();
+   return(WPE_RESIZE);
+#if MOUSE
+  case KEY_MOUSE:
   {
-   /* ESC '[' / ESC 'O' that ncurses did not fold into a KEY_ code: decode the
-      cursor/nav sequence so arrow keys still work (dialogs, the LSP picker). */
-   int k = e_t_csi_key(c);
-   if (k)
-    c = k;
-   else
-    c = e_tast_sim(c);
+   MEVENT mev;
+   if (getmouse(&mev) == OK)
+   {
+    int wheel;
+    e_t_mouse_apply_event(&mev);
+    if (!s_t_mouse_report_dropped)
+     e_t_owe_clicks(&mev);
+    wheel = e_t_mouse_wheel_key(mev.bstate);
+    if (wheel != 0)
+     return(wheel);
+    return(-1);
+   }
+   return(0);
   }
-  else if (c != WPE_ESC)
-   c = e_tast_sim(c);
+#endif
+  case KEY_ENTER:
+   c = WPE_CR;   /* the keypad's Enter */
+   break;
+  default:
+   c = e_t_curses_key(value, WPE_MOD_NONE);
+   break;
  }
- /* Bracketed-paste markers are never returned as keys (they would insert as
-    garbage in the editor); they only raise/lower g_bracketed_paste for the whole
-    time the pasted bytes stream, and consumers that care (the dialog line editor)
-    check that flag.  Fetch the next real key so callers never see the marker. */
- if (c == WPE_PASTE_BEG) { e_t_paste_set(1); s_t_paste_after_cr = 0; return e_t_read_key(mode); }
- if (c == WPE_PASTE_END) return e_t_paste_ended(mode);
- /* A paste carries verbatim LF newlines; map them to CR so the editor inserts
-    real line breaks (a non-bracketed paste used to arrive as CR).  A single-line
-    dialog field drops the CR itself while g_bracketed_paste is set.  The LF of
-    a CR LF pair is one line ending with its CR, so it is not delivered at all. */
- if (s_t_decoder_paste && e_t_paste_swallows_lf(c)) return e_t_read_key(mode);
- if (s_t_decoder_paste && c == '\n') c = WPE_CR;
- return(c);
+ return(e_t_paste_fold(c));
+}
+
+/**
+ * e_t_mouse_event_key - The editor's key for a raw SGR mouse report.
+ * @ev: a MOUSE event.
+ *
+ * The report is applied as the report curses folds into KEY_MOUSE is, so the
+ * two are one path.
+ * Return: the pointer's -1, or a wheel step's scroll key.
+ */
+static int e_t_mouse_event_key(const WpeKeyDecEvent *ev)
+{
+ s_t_raw_mouse.bstate = e_t_sgr_bstate(ev->button, ev->final);
+ s_t_raw_mouse.x = ev->x - 1;     /* SGR coordinates are 1-based; cells are 0-based */
+ s_t_raw_mouse.y = ev->y - 1;
+ s_t_raw_mouse.z = 0;
+ return(e_t_raw_mouse_key());
+}
+
+/**
+ * e_t_event_key - The editor's key for one event of the decoder.
+ * @ev: an event the decoder made, or one the reader gives itself.
+ *
+ * The one place an event becomes the editor's word for what the user did.
+ * A bracketed paste's markers are never keys (they would insert as garbage):
+ * the start raises g_bracketed_paste for the whole time the pasted bytes
+ * stream, and the end lowers it and runs its hook, which is why consumers
+ * that care (the dialog line editor) look at the flag.  A terminal's answer is
+ * noted for the key-codes view.
+ * Return: the key code or a sentinel, or 0 when the event is no key (the
+ * reader reads on).
+ */
+static int e_t_event_key(const WpeKeyDecEvent *ev)
+{
+ int key;
+
+ s_t_mouse_report_dropped = 0;
+ switch (ev->kind)
+ {
+  case WPE_KEYDEC_KEY:
+   key = e_t_text_key(ev);
+   break;
+  case WPE_KEYDEC_CURSES:
+   key = e_t_curses_event_key(ev);
+   break;
+  case WPE_KEYDEC_MOUSE:
+   key = e_t_mouse_event_key(ev);
+   break;
+  case WPE_KEYDEC_PASTE_BEGIN:
+   e_t_paste_set(1);
+   s_t_paste_after_cr = 0;
+   key = 0;
+   break;
+  case WPE_KEYDEC_PASTE_END:
+   key = e_t_paste_ended();
+   break;
+  case WPE_KEYDEC_REPLY:
+   e_t_reply_noted(ev);
+   key = 0;
+   break;
+  default:
+   key = 0;
+   break;
+ }
+ if (key == -1 && s_t_mouse_report_dropped)
+  key = 0;                    /* a report the ended hold owned: no key */
+ return(key);
 }
 
 /**
@@ -3576,26 +3592,15 @@ static int e_t_owed_clicks_drop(void)
  * @key: a key e_t_read_key returned.
  *
  * Whole keys go back, never raw bytes, so what the next read returns is what
- * this one would have returned.
+ * this one would have returned.  The key waits in the decoder's ring, ahead
+ * of everything else, and is taken as the first event of the next turn.
  */
 static void e_t_unread_key(int key)
 {
- e_t_unread_valid = 1;
- e_t_unread_key_code = key;
-}
+ WpeKeyDecEvent ev;
 
-/**
- * e_t_take_unread_key - Take the key e_t_unread_key gave back, if any.
- * @key: out.
- * Return: 1 when there was one, 0 otherwise.
- */
-static int e_t_take_unread_key(int *key)
-{
- if (!e_t_unread_valid)
-  return(0);
- e_t_unread_valid = 0;
- *key = e_t_unread_key_code;
- return(1);
+ e_t_given_event(&ev, key);
+ wpe_keydec_put_back(&s_t_keydec, &ev);
 }
 
 /**
@@ -3610,50 +3615,40 @@ static int e_t_take_unread_key(int *key)
  * A key typed during a program's run, a keyboard protocol's report of
  * Ctrl-C and a wait for Enter are all decoded here, by the one decoder, so
  * no reader takes the bytes of a report apart or leaves its end behind as
- * text.  The decoder's answer is a key, a sentinel (the mouse is -1, a
+ * text.  An event that is no key (a terminal's answer, a sequence that is
+ * bound to nothing, a paste's marker, the LF of a CR LF pair) is taken in and
+ * the read goes on.  The answer is a key, a sentinel (the mouse is -1, a
  * wheel step and a resize are keys.h's) or 0 for nothing.
- * Return: the key, or 0 when none came (never in WAIT mode, which waits).
+ * Return: the key, or 0 when none came (never in WAIT mode, which waits; in
+ * BLOCK mode also when the read ended with no byte, for the caller to ask
+ * again).
  */
 static int e_t_read_key(int mode)
 {
- int c, wait_ms;
+ WpeKeyDecEvent ev;
+ int key = 0;
 
- if (e_t_take_unread_key(&c))
-  return(c);
+ do
+ {
 #if MOUSE
- if (mode == E_T_READ_WAIT && e_t_replay_owed_click())
-  return(-1);
+  if (mode == E_T_READ_WAIT && e_t_replay_owed_click())
+   return(-1);
 #endif
- if (mode == E_T_READ_WAIT)
- {
-  e_refresh();
-  e_t_test_crash_hook();
-  c = e_t_getch_poll();
- }
- else if (mode == E_T_READ_HOLD)
- {
-  c = e_t_hold_poll();
-  if (c == E_T_NO_BYTE)
+  if (mode == E_T_READ_WAIT)
+  {
+   e_refresh();
+   e_t_test_crash_hook();
+  }
+  if (!e_t_read_turn(mode, &ev))
    return(0);
+  key = e_t_event_key(&ev);
+  /* Each event taken closes the record: the next byte starts the next key's
+     record, so a terminal's reply (CSI ?1u) is never shown as part of the key
+     after it. */
+  e_t_sequence_closed = 1;
  }
- else
- {
-  if (mode == E_T_READ_BLOCK)
-   wait_ms = E_T_WAIT_BLOCK;
-  else
-   wait_ms = INPUT_NO_WAIT_MS;
-  c = e_t_read_raw(wait_ms);
-  if (c == E_T_NO_BYTE)
-   return(0);
- }
- c = e_t_decode_key(c, mode);
- if (c == -1 && s_t_mouse_report_dropped)
-  c = 0;                      /* a report the ended hold owned: no key */
- /* A decode that finished closes the record, also when it gave 0 (a terminal's
-    reply such as CSI ?1u): the next byte starts the next key's record, so a
-    reply is never shown as part of the key after it. */
- e_t_sequence_closed = 1;
- return(c);
+ while (key == 0);
+ return(key);
 }
 
 int e_t_getch()

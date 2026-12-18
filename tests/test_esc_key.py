@@ -2,8 +2,9 @@
 
 #141: a lone Esc had to be pressed several times because e_t_getch always
 blocked on a second read after Esc (to detect Alt-<key> combos). The second
-read is now time-limited (ESC_ALT_DELAY_MS): if no byte follows, Esc registers
-on the first press. Alt-<key> combos (ESC+key sent together) must still work.
+read is now time-limited (the key decoder's 25 ms deadline, we_keydec.c): if
+no byte follows, Esc registers on the first press. Alt-<key> combos (ESC+key
+sent together) must still work.
 
 Run: tests/.venv/bin/python -m pytest -v tests/test_esc_key.py
 """

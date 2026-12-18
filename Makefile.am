@@ -1891,6 +1891,12 @@ TESTS += tests/check-keymap.sh tests/check-keymap-docs.sh
 # tests/check-key-space.sh holds the rules and proves each on a canary.
 TESTS += tests/check-key-space.sh
 
+# The terminal's keyboard has one reader (e_t_next_byte), one feeder
+# (e_t_feed_token), no wait with a number of milliseconds in it and a decoder
+# that never reads; tests/check-term-key-reader.sh holds the rules and proves
+# each on a canary.
+TESTS += tests/check-term-key-reader.sh
+
 # One owner of what a menu shows: the menu table (we_menus.c).  The items are
 # built nowhere else, the dropdown engine (we_menue.c) is blind to the key
 # style, block mode and editor mode, and the bar is laid out in one place:
@@ -2519,6 +2525,7 @@ EXTRA_DIST = \
   tests/check-keymap.sh \
   tests/check-keymap.allow \
   tests/check-key-space.sh \
+  tests/check-term-key-reader.sh \
   tests/check-key-space.allow \
   tests/test_typed_text_is_text.py \
   tests/check-menus.sh \
@@ -2887,6 +2894,7 @@ EXTRA_DIST = \
   tests/harness/screen-owner/manifest.json \
   tests/harness/selection-mode/manifest.json \
   tests/harness/session-end/manifest.json \
+  tests/harness/term-key-reader/manifest.json \
   tests/harness/terminal-owner/manifest.json \
   tests/harness/UNMAPPED.txt \
   tests/harness/unsaved-text/manifest.json \

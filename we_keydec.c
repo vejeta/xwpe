@@ -4,17 +4,28 @@
 /* modify it under the terms of the                       */
 /* GNU General Public License, see the file COPYING.      */
 
-/*  The terminal's key decoder, plain bytes and UTF-8: see we_keydec.h. */
+/*  The terminal's key decoder: plain bytes, UTF-8, Esc and the escape
+    sequences.  See we_keydec.h. */
 
 #include <stddef.h>
+#include <string.h>
 
 #include "we_keydec.h"
 #include "we_keycode.h"
 #include "we_keymap.h"
 #include "keys.h"
 
-enum { KEYDEC_GROUND, KEYDEC_UTF8 };
+/* Where the machine is: ground (waiting for a key), inside a UTF-8 character,
+   after Esc, after Esc Esc, after Esc [ or Esc O (the sequence has no byte
+   yet), inside a control sequence or an SS3 one, and inside an SGR mouse
+   report. */
+enum {
+ KEYDEC_GROUND, KEYDEC_UTF8, KEYDEC_ESC, KEYDEC_ESC_ESC,
+ KEYDEC_CSI_ENTRY, KEYDEC_SS3_ENTRY, KEYDEC_CSI, KEYDEC_SS3,
+ KEYDEC_MOUSE_SGR
+};
 
+#define NO_DEADLINE         (-1L)
 #define BYTE_MAX            0xFF
 #define ASCII_MAX           0x7F
 #define CONT_MASK           0xC0
@@ -35,14 +46,38 @@ enum { KEYDEC_GROUND, KEYDEC_UTF8 };
 #define MIN_3               0x800
 #define MIN_4               0x10000
 
+#define ESC_BYTE            0x1B
+#define DEL_BYTE            127
+#define INTRO_CSI           '['
+#define INTRO_SS3           'O'
+#define SGR_MARK            '<'
+#define SGR_PRESS           'M'
+#define SGR_RELEASE         'm'
+#define SGR_NUMBERS         3
+#define SGR_LAST_NUMBER     (SGR_NUMBERS - 1)
+#define SGR_NUMBER_MAX      99999
+#define DECIMAL             10
+#define SEQ_FIRST           0x20     /* intermediate bytes begin here */
+#define SEQ_FINAL_FIRST     0x40
+#define SEQ_LAST            0x7e
+
+/* The terminal's answers to the keyboard questions the editor asks. */
+#define REPLY_NUMBER_MAX    9999
+#define REPLY_KITTY_MARK    '?'      /* "CSI ? flags u" */
+#define REPLY_KITTY_FINAL   'u'
+#define REPLY_MOK_MARK      '>'      /* "CSI > 4 ; level m" */
+#define REPLY_MOK_FINAL     'm'
+#define REPLY_MOK_RESOURCE  4
+#define PASTE_TAIL_LENGTH   4
+
 /**
- * keydec_push - Add an event at the end of the ring.
- * @d: the machine; @kind: its kind; @key: its key; @curses: its token.
+ * keydec_put - Add an event at the end of the ring.
+ * @d: the machine; @ev: the event.
  *
  * A full ring is a programming error: it is noted for a unit test to find
  * and the event is not kept, never dropped without a trace.
  */
-static void keydec_push(WpeKeyDec *d, WpeKeyDecKind kind, int key, int curses)
+static void keydec_put(WpeKeyDec *d, const WpeKeyDecEvent *ev)
 {
  int at;
 
@@ -52,10 +87,50 @@ static void keydec_push(WpeKeyDec *d, WpeKeyDecKind kind, int key, int curses)
   return;
  }
  at = (d->head + d->count) % WPE_KEYDEC_RING;
- d->ring[at].kind = kind;
- d->ring[at].key = key;
- d->ring[at].curses = curses;
+ d->ring[at] = *ev;
  d->count++;
+}
+
+/**
+ * keydec_push - Add an event of a kind that carries no more than a key.
+ * @d: the machine; @kind: its kind; @key: its key; @decided: whether it is a
+ *   whole key the escape states made.
+ */
+static void keydec_push(WpeKeyDec *d, WpeKeyDecKind kind, int key, int decided)
+{
+ WpeKeyDecEvent ev;
+
+ memset(&ev, 0, sizeof ev);
+ ev.kind = kind;
+ ev.key = key;
+ ev.decided = decided;
+ keydec_put(d, &ev);
+}
+
+/**
+ * keydec_push_curses - Add a code curses made.
+ * @d: the machine; @token: the code as it was fed; @mods: what an Esc before
+ *   it adds.
+ */
+static void keydec_push_curses(WpeKeyDec *d, int token, unsigned mods)
+{
+ WpeKeyDecEvent ev;
+
+ memset(&ev, 0, sizeof ev);
+ ev.kind = WPE_KEYDEC_CURSES;
+ ev.curses = token;
+ ev.mods = mods;
+ keydec_put(d, &ev);
+}
+
+/**
+ * keydec_push_decided - Add a key the escape states made, when there is one.
+ * @d: the machine; @key: its code, 0 for a chord the editor has none for.
+ */
+static void keydec_push_decided(WpeKeyDec *d, int key)
+{
+ if (key != 0)
+  keydec_push(d, WPE_KEYDEC_KEY, key, 1);
 }
 
 /**
@@ -66,6 +141,28 @@ static void keydec_push(WpeKeyDec *d, WpeKeyDecKind kind, int key, int curses)
 static int keydec_is_continuation(int c)
 {
  return((c & CONT_MASK) == CONT_MARK);
+}
+
+/**
+ * keydec_ground - Leave whatever the machine was in, holding nothing.
+ * @d: the machine.
+ */
+static void keydec_ground(WpeKeyDec *d)
+{
+ d->state = KEYDEC_GROUND;
+ d->deadline = NO_DEADLINE;
+ d->rxvt = 0;
+}
+
+/**
+ * keydec_wait_for_more - Enter a state in which the bytes so far are already
+ * a key, so the next byte has WPE_KEYDEC_ESC_MS to come.
+ * @d: the machine; @state: ESC, ESC_ESC, CSI_ENTRY or SS3_ENTRY.
+ */
+static void keydec_wait_for_more(WpeKeyDec *d, int state)
+{
+ d->state = state;
+ d->deadline = d->now + WPE_KEYDEC_ESC_MS;
 }
 
 /**
@@ -80,10 +177,12 @@ static void keydec_emit_character(WpeKeyDec *d, int cp)
  int key = cp;
 
  if (d->alt)
-  key = wpe_key_code_char(cp, WPE_MOD_ALT);
- d->alt = 0;
- if (key != 0)
-  keydec_push(d, WPE_KEYDEC_KEY, key, 0);
+ {
+  keydec_push_decided(d, wpe_key_code_char(cp, WPE_MOD_ALT));
+  d->alt = 0;
+  return;
+ }
+ keydec_push(d, WPE_KEYDEC_KEY, key, 0);
 }
 
 /**
@@ -107,6 +206,7 @@ static int keydec_byte_letter(const WpeKeyDec *d, int c)
 static void keydec_begin_character(WpeKeyDec *d, int lead)
 {
  d->state = KEYDEC_UTF8;
+ d->deadline = NO_DEADLINE;
  if ((lead & LEAD_2_TAG) == LEAD_2_FIRST)
  {
   d->cp = lead & LEAD_2_MASK;
@@ -127,18 +227,22 @@ static void keydec_begin_character(WpeKeyDec *d, int lead)
  }
 }
 
+static void keydec_byte(WpeKeyDec *d, int c);
+
 /**
- * keydec_ground_byte - What a byte is when no character is half arrived.
+ * keydec_ground_byte - What a byte is when nothing is half arrived.
  * @d: the machine; @c: a byte.
  *
- * The one table of plain bytes: NUL is Ctrl-Space, a stray continuation or
- * an impossible lead is the replacement character, 0xFF is dropped, a lead
- * byte starts a character.
+ * The one table of plain bytes: NUL is Ctrl-Space, Esc starts the escape
+ * states, a stray continuation or an impossible lead is the replacement
+ * character, 0xFF is dropped, a lead byte starts a character.
  */
 static void keydec_ground_byte(WpeKeyDec *d, int c)
 {
  if (c == 0)
   keydec_push(d, WPE_KEYDEC_KEY, WPE_CTRL_SPACE, 0);
+ else if (c == ESC_BYTE)
+  keydec_wait_for_more(d, KEYDEC_ESC);
  else if (c <= ASCII_MAX)
   keydec_push(d, WPE_KEYDEC_KEY, c, 0);
  else if (!d->assemble)
@@ -164,7 +268,7 @@ static void keydec_finish_character(WpeKeyDec *d)
 
  if (d->cp >= d->minimum)
   cp = wpe_text_code(d->cp);
- d->state = KEYDEC_GROUND;
+ keydec_ground(d);
  keydec_emit_character(d, cp);
 }
 
@@ -186,23 +290,429 @@ static void keydec_utf8_byte(WpeKeyDec *d, int c)
    keydec_finish_character(d);
   return;
  }
- d->state = KEYDEC_GROUND;
+ keydec_ground(d);
  keydec_emit_character(d, WPE_TEXT_REPLACEMENT);
  keydec_ground_byte(d, c);
 }
 
+/**
+ * keydec_is_lead - Is this byte the first of a UTF-8 character of 2 to 4?
+ * @c: a byte.
+ * Return: non-zero for 0xC0 to 0xF7.
+ */
+static int keydec_is_lead(int c)
+{
+ return(c >= LEAD_2_FIRST && c <= LEAD_LAST);
+}
+
+/**
+ * keydec_begin_alt_character - Esc was followed by a character beyond ASCII.
+ * @d: the machine; @lead: its first byte, 0xC0 to 0xF7.
+ *
+ * The character ends as the Alt chord's code, or as nothing when the editor
+ * has no such chord, however its bytes arrive.
+ */
+static void keydec_begin_alt_character(WpeKeyDec *d, int lead)
+{
+ keydec_ground(d);
+ d->alt = 1;
+ if (!d->assemble)
+  keydec_emit_character(d, keydec_byte_letter(d, lead));
+ else
+  keydec_begin_character(d, lead);
+}
+
+/**
+ * keydec_esc_byte - What the byte after Esc is.
+ * @d: the machine; @c: a byte.
+ *
+ * Esc again, [ and O start longer keys.  Anything else makes an Alt chord
+ * with it, or nothing when the editor has none.
+ */
+static void keydec_esc_byte(WpeKeyDec *d, int c)
+{
+ if (c == ESC_BYTE)
+ {
+  keydec_wait_for_more(d, KEYDEC_ESC_ESC);
+  return;
+ }
+ d->intro = c;
+ d->tail_n = 0;
+ d->tail_overflow = 0;
+ if (c == INTRO_CSI)
+ {
+  keydec_wait_for_more(d, KEYDEC_CSI_ENTRY);
+  return;
+ }
+ if (c == INTRO_SS3)
+ {
+  keydec_wait_for_more(d, KEYDEC_SS3_ENTRY);
+  return;
+ }
+ keydec_ground(d);
+ if (c == DEL_BYTE)
+  keydec_push_decided(d, AltBS);
+ else if (keydec_is_lead(c))
+  keydec_begin_alt_character(d, c);
+ else
+  keydec_push_decided(d, wpe_alt_key_code(c));
+}
+
+/**
+ * keydec_esc_esc_byte - What the byte after Esc Esc is.
+ * @d: the machine; @c: a byte.
+ *
+ * [ and O begin a sequence with Alt added, the way rxvt sends Alt with an
+ * arrow.  Any other byte shows the two Esc were one Esc, and the byte is read
+ * on its own.
+ */
+static void keydec_esc_esc_byte(WpeKeyDec *d, int c)
+{
+ if (c != INTRO_CSI && c != INTRO_SS3)
+ {
+  keydec_ground(d);
+  keydec_push_decided(d, ESC_BYTE);
+  keydec_ground_byte(d, c);
+  return;
+ }
+ d->rxvt = 1;
+ d->intro = c;
+ d->tail_n = 0;
+ d->tail_overflow = 0;
+ if (c == INTRO_CSI)
+  keydec_wait_for_more(d, KEYDEC_CSI_ENTRY);
+ else
+  keydec_wait_for_more(d, KEYDEC_SS3_ENTRY);
+}
+
+/**
+ * keydec_end_entry - Esc [ or Esc O got no byte that continues it.
+ * @d: the machine.
+ *
+ * Esc [ is no key.  Esc O is Alt-Shift-O, a key of the table.  After Esc Esc
+ * the first Esc was a key of its own and the introducer is text.
+ */
+static void keydec_end_entry(WpeKeyDec *d)
+{
+ int intro = d->intro;
+ int rxvt = d->rxvt;
+
+ keydec_ground(d);
+ if (rxvt)
+ {
+  keydec_push_decided(d, ESC_BYTE);
+  keydec_push(d, WPE_KEYDEC_KEY, intro, 0);
+  return;
+ }
+ if (intro == INTRO_SS3)
+  keydec_push_decided(d, wpe_alt_key_code(intro));
+}
+
+/**
+ * keydec_expire_state - The deadline passed: the half arrived key is what it
+ * is so far.
+ * @d: the machine.
+ */
+static void keydec_expire_state(WpeKeyDec *d)
+{
+ int state = d->state;
+
+ if (state == KEYDEC_CSI_ENTRY || state == KEYDEC_SS3_ENTRY)
+ {
+  keydec_end_entry(d);
+  return;
+ }
+ keydec_ground(d);
+ if (state == KEYDEC_ESC || state == KEYDEC_ESC_ESC)
+  keydec_push_decided(d, ESC_BYTE);
+}
+
+/**
+ * keydec_tail_add - Keep one byte of the sequence being read.
+ * @d: the machine; @c: the byte.
+ */
+static void keydec_tail_add(WpeKeyDec *d, int c)
+{
+ if (d->tail_n < sizeof d->tail)
+  d->tail[d->tail_n++] = (char)c;
+ else
+  d->tail_overflow = 1;
+}
+
+/**
+ * keydec_paste_marker - Is the tail a bracketed-paste marker?
+ * @d: the machine.
+ *
+ * The terminal wraps pasted text in "ESC [ 200 ~" and "ESC [ 201 ~".  They are
+ * not keys.
+ * Return: PASTE_BEGIN or PASTE_END, or NONE.
+ */
+static WpeKeyDecKind keydec_paste_marker(const WpeKeyDec *d)
+{
+ if (d->tail_n != PASTE_TAIL_LENGTH)
+  return(WPE_KEYDEC_NONE);
+ if (memcmp(d->tail, "200~", PASTE_TAIL_LENGTH) == 0)
+  return(WPE_KEYDEC_PASTE_BEGIN);
+ if (memcmp(d->tail, "201~", PASTE_TAIL_LENGTH) == 0)
+  return(WPE_KEYDEC_PASTE_END);
+ return(WPE_KEYDEC_NONE);
+}
+
+/**
+ * keydec_reply_numbers - Read the one or two numbers of a reply.
+ * @d: the machine; @first, @second: out.
+ * Return: non-zero when the tail between its first and last byte is only
+ * digits and one semicolon.
+ */
+static int keydec_reply_numbers(const WpeKeyDec *d, int *first, int *second)
+{
+ int *into = first;
+ size_t i;
+
+ *first = 0;
+ *second = 0;
+ for (i = 1; i + 1 < d->tail_n; i++)
+ {
+  if (d->tail[i] >= '0' && d->tail[i] <= '9')
+   *into = *into * DECIMAL + (d->tail[i] - '0');
+  else if (d->tail[i] == ';' && into == first)
+   into = second;
+  else
+   return(0);
+  if (*into > REPLY_NUMBER_MAX)
+   return(0);
+ }
+ return(1);
+}
+
+/**
+ * keydec_reply - Is the tail the terminal's answer to a keyboard question?
+ * @d: the machine; @ev: receives what the answer says.
+ *
+ * Kitty's "CSI ? flags u" and xterm's "CSI > 4 ; level m".  An answer is no
+ * key.
+ * Return: non-zero when it was an answer.
+ */
+static int keydec_reply(const WpeKeyDec *d, WpeKeyDecEvent *ev)
+{
+ int first, second;
+
+ if (d->intro != INTRO_CSI || d->tail_n < 2)
+  return(0);
+ if (!keydec_reply_numbers(d, &first, &second))
+  return(0);
+ ev->kind = WPE_KEYDEC_REPLY;
+ if (d->tail[0] == REPLY_KITTY_MARK && d->tail[d->tail_n - 1] == REPLY_KITTY_FINAL)
+ {
+  ev->reply_kind = WPE_KEYDEC_REPLY_KITTY_FLAGS;
+  ev->reply_value = first;
+  return(1);
+ }
+ if (d->tail[0] == REPLY_MOK_MARK && d->tail[d->tail_n - 1] == REPLY_MOK_FINAL &&
+     first == REPLY_MOK_RESOURCE)
+ {
+  ev->reply_kind = WPE_KEYDEC_REPLY_MOK_LEVEL;
+  ev->reply_value = second;
+  return(1);
+ }
+ return(0);
+}
+
+/**
+ * keydec_finish_sequence - The final byte of a sequence arrived.
+ * @d: the machine.
+ *
+ * A paste marker, a terminal's answer, or the key the table gives the tail
+ * (with Alt added after Esc Esc); a tail that is none of them, or that did
+ * not fit, is no key and gives nothing.
+ */
+static void keydec_finish_sequence(WpeKeyDec *d)
+{
+ WpeKeyDecEvent ev;
+ WpeKeyDecKind marker;
+ unsigned mods = WPE_MOD_NONE;
+
+ if (d->rxvt)
+  mods = WPE_MOD_ALT;
+ keydec_ground(d);
+ if (d->tail_overflow)
+  return;
+ memset(&ev, 0, sizeof ev);
+ marker = keydec_paste_marker(d);
+ if (marker != WPE_KEYDEC_NONE)
+ {
+  ev.kind = marker;
+  keydec_put(d, &ev);
+  return;
+ }
+ if (keydec_reply(d, &ev))
+ {
+  keydec_put(d, &ev);
+  return;
+ }
+ keydec_push_decided(d, wpe_key_decode_csi_with(d->intro, d->tail, d->tail_n, mods));
+}
+
+/**
+ * keydec_sequence_byte - A byte of a control sequence or an SS3 one.
+ * @d: the machine; @c: a byte.
+ *
+ * Parameter and intermediate bytes are kept, the final byte ends it.  A byte
+ * that cannot be in a sequence drops it, and is read on its own.
+ */
+static void keydec_sequence_byte(WpeKeyDec *d, int c)
+{
+ if (c < SEQ_FIRST || c > SEQ_LAST)
+ {
+  keydec_ground(d);
+  keydec_byte(d, c);
+  return;
+ }
+ keydec_tail_add(d, c);
+ if (c >= SEQ_FINAL_FIRST)
+  keydec_finish_sequence(d);
+}
+
+/**
+ * keydec_entry_byte - The first byte after Esc [ or Esc O.
+ * @d: the machine; @c: a byte.
+ *
+ * < after Esc [ begins a mouse report.  A byte a sequence can hold begins the
+ * sequence.  Any other byte shows the introducer stood alone: it ends as its
+ * deadline would, and the byte is read on its own.
+ */
+static void keydec_entry_byte(WpeKeyDec *d, int c)
+{
+ if (c == SGR_MARK && d->intro == INTRO_CSI)
+ {
+  d->state = KEYDEC_MOUSE_SGR;
+  d->deadline = NO_DEADLINE;
+  d->rxvt = 0;
+  memset(d->report, 0, sizeof d->report);
+  d->report_at = 0;
+  return;
+ }
+ if (c < SEQ_FIRST || c > SEQ_LAST)
+ {
+  keydec_end_entry(d);
+  keydec_byte(d, c);
+  return;
+ }
+ d->deadline = NO_DEADLINE;
+ if (d->state == KEYDEC_CSI_ENTRY)
+  d->state = KEYDEC_CSI;
+ else
+  d->state = KEYDEC_SS3;
+ keydec_sequence_byte(d, c);
+}
+
+/**
+ * keydec_finish_report - The final byte of an SGR mouse report arrived.
+ * @d: the machine; @final: 'M' or 'm'.
+ */
+static void keydec_finish_report(WpeKeyDec *d, int final)
+{
+ WpeKeyDecEvent ev;
+
+ memset(&ev, 0, sizeof ev);
+ ev.kind = WPE_KEYDEC_MOUSE;
+ ev.button = d->report[0];
+ ev.x = d->report[1];
+ ev.y = d->report[2];
+ ev.final = final;
+ keydec_ground(d);
+ keydec_put(d, &ev);
+}
+
+/**
+ * keydec_mouse_byte - A byte of an SGR mouse report "ESC [ < b ; x ; y M".
+ * @d: the machine; @c: a byte.
+ *
+ * Digits and two semicolons make its three numbers, M or m ends it.  A byte
+ * that cannot be in a report drops it and is read on its own.
+ */
+static void keydec_mouse_byte(WpeKeyDec *d, int c)
+{
+ if (c >= '0' && c <= '9')
+ {
+  int *n = &d->report[d->report_at];
+
+  if (*n <= SGR_NUMBER_MAX)
+   *n = *n * DECIMAL + (c - '0');
+  return;
+ }
+ if (c == ';' && d->report_at < SGR_LAST_NUMBER)
+ {
+  d->report_at++;
+  return;
+ }
+ if (c == SGR_PRESS || c == SGR_RELEASE)
+ {
+  if (d->report_at == SGR_LAST_NUMBER)
+   keydec_finish_report(d, c);
+  else
+   keydec_ground(d);       /* its end, with a number missing: no click */
+  return;
+ }
+ keydec_ground(d);
+ keydec_byte(d, c);
+}
+
+/**
+ * keydec_byte - What a byte is in the state the machine is in.
+ * @d: the machine; @c: a byte.
+ */
+static void keydec_byte(WpeKeyDec *d, int c)
+{
+ switch (d->state)
+ {
+  case KEYDEC_UTF8:      keydec_utf8_byte(d, c); break;
+  case KEYDEC_ESC:       keydec_esc_byte(d, c); break;
+  case KEYDEC_ESC_ESC:   keydec_esc_esc_byte(d, c); break;
+  case KEYDEC_CSI_ENTRY:
+  case KEYDEC_SS3_ENTRY: keydec_entry_byte(d, c); break;
+  case KEYDEC_CSI:
+  case KEYDEC_SS3:       keydec_sequence_byte(d, c); break;
+  case KEYDEC_MOUSE_SGR: keydec_mouse_byte(d, c); break;
+  default:               keydec_ground_byte(d, c); break;
+ }
+}
+
+/**
+ * keydec_curses_token - A key curses made, not a resize or a mouse report.
+ * @d: the machine; @token: the code as it was fed.
+ *
+ * After Esc it is that key with Alt.  Inside a character, a sequence or a
+ * mouse report it is handed out and what was half arrived stays so.  Where
+ * the bytes so far are a key of their own it ends them as their deadline
+ * would, and then the code comes alone.
+ */
+static void keydec_curses_token(WpeKeyDec *d, int token)
+{
+ switch (d->state)
+ {
+  case KEYDEC_ESC:
+   keydec_ground(d);
+   keydec_push_curses(d, token, WPE_MOD_ALT);
+   return;
+  case KEYDEC_ESC_ESC:
+  case KEYDEC_CSI_ENTRY:
+  case KEYDEC_SS3_ENTRY:
+   keydec_expire_state(d);
+   keydec_push_curses(d, token, WPE_MOD_NONE);
+   return;
+  default:
+   keydec_push_curses(d, token, WPE_MOD_NONE);
+   return;
+ }
+}
+
 void wpe_keydec_reset(WpeKeyDec *d, int assemble_utf8)
 {
+ memset(d, 0, sizeof *d);
  d->assemble = assemble_utf8;
- d->letters = NULL;
  d->state = KEYDEC_GROUND;
- d->need = 0;
- d->alt = 0;
- d->cp = 0;
- d->minimum = 0;
- d->head = 0;
- d->count = 0;
- d->failed = 0;
+ d->deadline = NO_DEADLINE;
 }
 
 void wpe_keydec_set_letters(WpeKeyDec *d, const int *letters)
@@ -212,33 +722,19 @@ void wpe_keydec_set_letters(WpeKeyDec *d, const int *letters)
 
 void wpe_keydec_feed(WpeKeyDec *d, int token, long now_ms)
 {
- (void)now_ms;
+ d->now = now_ms;
+ wpe_keydec_expire(d, now_ms);
  if (token > BYTE_MAX)
  {
-  wpe_keydec_feed_passing(d, token);
+  keydec_curses_token(d, token);
   return;
  }
- if (d->state == KEYDEC_UTF8)
-  keydec_utf8_byte(d, token);
- else
-  keydec_ground_byte(d, token);
+ keydec_byte(d, token);
 }
 
 void wpe_keydec_feed_passing(WpeKeyDec *d, int curses_code)
 {
- keydec_push(d, WPE_KEYDEC_CURSES, 0, curses_code);
-}
-
-void wpe_keydec_feed_alt_lead(WpeKeyDec *d, int lead, long now_ms)
-{
- (void)now_ms;
- d->alt = 1;
- if (!d->assemble)
- {
-  keydec_emit_character(d, keydec_byte_letter(d, lead));
-  return;
- }
- keydec_begin_character(d, lead);
+ keydec_push_curses(d, curses_code, WPE_MOD_NONE);
 }
 
 int wpe_keydec_take(WpeKeyDec *d, WpeKeyDecEvent *out)
@@ -265,13 +761,26 @@ void wpe_keydec_put_back(WpeKeyDec *d, const WpeKeyDecEvent *ev)
 
 int wpe_keydec_is_partial(const WpeKeyDec *d)
 {
- return(d->state == KEYDEC_UTF8);
+ return(d->state != KEYDEC_GROUND);
 }
 
 long wpe_keydec_deadline(const WpeKeyDec *d)
 {
- (void)d;
- return(-1);
+ return(d->deadline);
+}
+
+void wpe_keydec_expire(WpeKeyDec *d, long now_ms)
+{
+ if (d->deadline == NO_DEADLINE || now_ms < d->deadline)
+  return;
+ keydec_expire_state(d);
+}
+
+void wpe_keydec_expire_now(WpeKeyDec *d)
+{
+ if (d->deadline == NO_DEADLINE)
+  return;
+ keydec_expire_state(d);
 }
 
 int wpe_keydec_failed(const WpeKeyDec *d)

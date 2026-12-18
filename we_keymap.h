@@ -116,6 +116,20 @@ int wpe_alt_key_code(int c);
 int wpe_key_decode_csi(int intro, const char *tail, size_t n);
 
 /**
+ * wpe_key_decode_csi_with - As wpe_key_decode_csi, with modifiers the caller
+ * knows added to the ones the sequence names.
+ * @intro: '[' or 'O'; @tail: the bytes after it; @n: how many.
+ * @extra_mods: WPE_MOD_* bits the sequence does not carry itself, as the Alt
+ *   that rxvt says by sending Esc before the whole sequence.
+ *
+ * What the user gets: Alt with an arrow is the key rxvt sends as Esc Esc [ A,
+ * not Esc followed by text.
+ * Return: the code, or 0.
+ */
+int wpe_key_decode_csi_with(int intro, const char *tail, size_t n,
+                            unsigned extra_mods);
+
+/**
  * wpe_key_from_curses - A curses key code as a key and its modifiers.
  * @ch: the value getch() returned (above KEY_CODE_YES).
  * @console_mods: the shift and control the Linux console reports through

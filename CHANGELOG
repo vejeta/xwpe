@@ -44,6 +44,22 @@ Bugs fixed in 1.6.x:
 * Wayland: a held key goes on repeating when a key pressed before it is let
   go (typing that rolls from one key to the next), as on X11; the repeat
   used to stop at the other key's release.
+* Terminal: an arrow, a function key or Ctrl or Alt with them, sent over a
+  slow connection (ssh) with a pause inside, now acts as that key.  It used
+  to type the end of it into the text (;5A or 5A).  The same holds for the
+  start of a paste, the mouse on terminals whose curses does not read it,
+  and the terminal's own answers, which typed a u or 00~.  Alt with an arrow
+  works in rxvt and urxvt (they send Esc twice); it used to type [A.  Esc
+  alone still acts after a short pause, and two Esc sent together still
+  count as one.
+* Terminal: a two-key command (Ctrl-K and its letter) is no longer
+  cancelled when a key sequence the editor has no use for, or an answer
+  from the terminal, arrives between its two keys; the letter still goes to
+  the command and is not typed.  Ctrl-Space typed while a mouse button is
+  held ends the hold like any other key.  The keyboard is no longer read on
+  a timer: a letter, an arrow or a click is waited for in the editor's own
+  loop, so the editor sleeps while it waits even when the terminal's input
+  cannot be watched.
 * Terminal: a drag that is let go (a text selection, a window moved or
   resized, a scrollbar thumb, a menu dragged to another title or to a row)
   now ends on the cell where the button came up, also when the terminal sent

@@ -58,7 +58,7 @@ void e_mouse_tracking_enable(void)
  /* Enable click tracking, then button-event tracking, then ALWAYS request
     SGR (1006) extended coordinates -- not just past 223 columns.  SGR is
     what every modern terminal speaks, has no 223 cap, and lets the
-    terminfo-independent SGR parser in we_term.c (e_t_sgr_mouse) work on
+    terminfo-independent SGR parser in we_keydec.c (the mouse report state) work on
     terminals whose curses cannot decode mouse input itself (FreeBSD's
     termcap, OpenBSD's base curses).  On ncurses-with-SGR systems (Linux,
     NetBSD pkgsrc) this is harmless: ncurses already enabled SGR and folds

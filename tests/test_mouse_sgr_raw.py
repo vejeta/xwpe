@@ -7,8 +7,8 @@ bytes reach the application instead.  Older wpe ignored them, so the console
 mouse silently did nothing on those systems even though the terminal was
 emitting perfectly good reports (confirmed by capturing the raw bytes).
 
-wpe now decodes the report itself (we_term.c: e_t_sgr_mouse, reached from
-e_t_csi_key's ``<`` branch) and applies it exactly as the KEY_MOUSE path
+wpe now decodes the report itself (we_keydec.c's mouse report state, applied
+by we_term.c: e_t_raw_mouse_key) and applies it exactly as the KEY_MOUSE path
 would, so the mouse works regardless of terminfo.
 
 These tests force the raw path on Linux by running under TERM=vt220 (no SGR

@@ -22,7 +22,8 @@
 /* How long one mouse-state poll waits for the console to deliver.  Menus and
    dialog loops poll once per iteration, so this bound is what keeps the
    keyboard alive when the console has nothing to say; it is the same order as
-   the terminal path's own getch timeout (INPUT_POLL_MS, we_term.c).  A real
+   the loop's own sleep when the keyboard cannot be watched (WPE_FD_POLL_MS,
+   we_fdloop.h).  A real
    console answers at once, so a drag there is not slowed by it. */
 #define GPM_POLL_MS 50
 

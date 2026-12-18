@@ -380,13 +380,13 @@ lsp_units_rule_re() {
 }
 
 # The terminal's keyboard has one reader.  In we_term.c a byte or curses key
-# code comes off the keyboard in e_t_next_byte (and goes back through
-# e_t_push_back) and nowhere else: the decoder, the tail readers, the mouse
-# poll and the Hit-CR wait all call those two, so no reader takes the bytes of
-# a keyboard protocol's report apart or leaves its end behind as text.  The
-# scan reads comment-stripped source and tracks the function a line is in (a
-# definition is a line that starts in column 1 and has a "(").
-TERM_READ_OWNERS="e_t_next_byte e_t_push_back"
+# code comes off the keyboard in e_t_next_byte and nowhere else, and nothing
+# is pushed back to curses: the decoder, the mouse poll and the Hit-CR wait
+# all take their tokens through it, so no reader takes the bytes of a keyboard
+# protocol's report apart or leaves its end behind as text.  The scan reads
+# comment-stripped source and tracks the function a line is in (a definition
+# is a line that starts in column 1 and has a "(").
+TERM_READ_OWNERS="e_t_next_byte"
 # A read(2) of fd 0 by number, wherever it is: the terminal's bytes taken
 # around its reader.
 READ_STDIN_RE='(^|[^A-Za-z0-9_])read[ \t]*[(][ \t]*0[ \t]*,'
@@ -893,11 +893,11 @@ canary_import() {
     problem "canary: $1 does not import $2 ($3)"
 }
 canary_import we_paint.o wpe_loop_hooks_set "the loop's callbacks are not bracketed by the owner"
-# Which key was pressed has one owner (we_keymap.c): the terminal reads an
-# escape sequence's tail, the keyboard protocols' reports among them, through
-# its decode, and X11 and Wayland turn a chord into a code through its
-# character table.
-canary_import we_term.o wpe_key_decode_csi "the terminal reads a key report some other way"
+# Which key was pressed has one owner (we_keymap.c): the terminal's decoder
+# (we_keydec.c) reads an escape sequence's tail, the keyboard protocols'
+# reports among them, through its decode, and X11 and Wayland turn a chord
+# into a code through its character table.
+canary_import we_keydec.o wpe_key_decode_csi_with "the terminal reads a key report some other way"
 canary_import we_xterm.o wpe_key_code_char "X11 decides a Ctrl or Alt chord some other way"
 canary_import we_wayland.o wpe_key_code_char "Wayland decides a Ctrl or Alt chord some other way"
 # A box that moved onto the layout owner (we_layout.c) opens through

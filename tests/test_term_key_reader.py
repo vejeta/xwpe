@@ -14,11 +14,16 @@ program's Hit CR wait nor to the editor after it.
 """
 import os
 import re
+import subprocess
 
 import pytest
 
 from build_config import requires
+from host_tools import needs
 from wpe_driver import WpeSession, ALT, checkbox_mark, wait_screen, wait_until
+from hold_rows import last_repeat_hold
+from test_hold_repeat import (DOWN_ARROW as HELD_ARROW, SEED as REPEAT_SEED,
+                              _press, _release, _trace_text)
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock"}
 SEED = "int main(void){return 0;}\n"
@@ -313,3 +318,298 @@ def test_many_arrows_inside_an_alt_letter_all_act(tmp_path):
         got = w.disk()
     want = MANY_LINES.replace("line 7", "xline 7").encode()
     assert got == want, "the arrows and the x left %r" % got
+
+
+# ---- an escape sequence whose bytes come apart is one key -------------------
+#
+# The same pieces as above, now for what starts with Esc.  A sequence is
+# either whole at the user's keyboard or it is not a key; a gap inside it must
+# not turn its tail into typed text.  Esc, Esc Esc and Esc with one byte are
+# keys by themselves, so they are told by what follows, not by waiting for
+# more bytes than the editor was sent.
+
+WORDS = "one two\n"
+CTRL_RIGHT_WHOLE = b"\x1b[1;5C"
+AFTER_THE_WORD = b"one Xtwo\n"
+TWO_LINES = "a\nb\n"
+DOWN_KEY = b"\x1b[B"
+UP_KEYPAD = b"\x1bOA"
+MARK = b"X"
+
+
+def _typed_after(workdir, seed, pieces, env=None):
+    """The file after @pieces were written, each alone with a long gap, then
+    an X was typed."""
+    workdir.mkdir(exist_ok=True)
+    with WpeSession(str(workdir), seed, env_extra=env) as w:
+        _write_in_pieces(w, pieces)
+        _write_in_pieces(w, [MARK])
+        w.save()
+        return w.disk()
+
+
+ARROW_SPLITS = [
+    ("esc_bracket_1__rest", WORDS, AFTER_THE_WORD, [b"\x1b[1", b";5C"]),
+    ("esc_bracket_1_semicolon__rest", WORDS, AFTER_THE_WORD, [b"\x1b[1;", b"5C"]),
+    ("esc_bracket_1_semicolon_5__final", WORDS, AFTER_THE_WORD, [b"\x1b[1;5", b"C"]),
+    ("esc_o_1_semicolon_5__final", WORDS, AFTER_THE_WORD, [b"\x1bO1;5", b"C"]),
+    ("esc_o_1__rest", WORDS, AFTER_THE_WORD, [b"\x1bO1", b";5C"]),
+]
+
+
+@pytest.mark.parametrize("label,seed,want,pieces", ARROW_SPLITS, ids=[s[0] for s in ARROW_SPLITS])
+def test_an_arrow_with_parameters_split_inside_is_the_arrow(tmp_path, label, seed, want, pieces):
+    """An arrow or a Ctrl chord whose bytes come apart with a long gap acts
+    as the whole sequence does, and none of its tail is typed: the caret
+    moves, and the X typed after lands where the key put it."""
+    whole = _typed_after(tmp_path / "whole", seed, [b"".join(pieces)])
+    split = _typed_after(tmp_path / "split", seed, pieces)
+    assert whole == want, "the whole sequence left %r, not %r" % (whole, want)
+    assert split == want, "the sequence split as %r left %r, not %r" % (pieces, split, want)
+
+
+MODERN_KEYS = {"XWPE_KEYS": "modern"}
+THREE_LINES = "a\nb\nc\n"
+RXVT_ALT_UP = b"\x1b\x1b[A"
+LINE_MOVED_UP = b"a\nXc\nb\n"
+
+
+def test_rxvt_alt_up_is_one_key(tmp_path):
+    """rxvt sends Esc Esc [ A for Alt-Up: the line moves up and nothing of
+    the sequence is typed (it used to type [A)."""
+    got = _typed_after(tmp_path, THREE_LINES, [DOWN_KEY, DOWN_KEY, RXVT_ALT_UP],
+                       env=MODERN_KEYS)
+    assert got == LINE_MOVED_UP, "Esc Esc [ A left %r, not %r" % (got, LINE_MOVED_UP)
+
+
+PASTE_BEGIN, PASTE_END = b"\x1b[200~", b"\x1b[201~"
+PASTED = b"text"
+
+
+def test_a_paste_marker_split_inside_still_pastes(tmp_path):
+    """The paste's opening marker cut by a long gap is still the marker: the
+    file holds the pasted text and none of the marker's digits."""
+    got = _typed_after(tmp_path, "", [b"\x1b[20", b"0~" + PASTED + PASTE_END], env=None)
+    assert got == PASTED + MARK + b"\n", "the paste left %r" % got
+
+
+KEYBOARD_REPLY = (b"\x1b[?1", b"u")
+
+
+def test_a_keyboard_reply_split_inside_types_nothing(tmp_path):
+    """The terminal's answer about its keyboard protocol, cut by a long gap,
+    is still an answer and not a key: nothing of it is typed."""
+    got = _typed_after(tmp_path, "", list(KEYBOARD_REPLY))
+    assert got == MARK + b"\n", "the reply left %r" % got
+
+
+RAW_TERM = {"TERM": "vt220"}
+RAW_REPORT_FIRST, RAW_REPORT_REST = "\033[<0;%d;", "%dM"
+
+
+def test_a_raw_mouse_report_split_inside_is_a_click(tmp_path):
+    """A terminal whose entry has no SGR mouse key sends the report raw; cut
+    by a long gap inside its numbers it is still the click it was: the caret
+    moves there, an X typed after lands at that place, and no digit is
+    typed."""
+    listing = subprocess.run(["infocmp", "-1", RAW_TERM["TERM"]], capture_output=True,
+                             text=True, check=True).stdout
+    assert "kmous" not in listing, "the %s entry has a mouse key of its own" % RAW_TERM["TERM"]
+    with WpeSession(str(tmp_path), CLICK_TEXT, env_extra=RAW_TERM) as w:
+        row, col = _label_pos(w, CLICK_LINE)
+        cell = (col + CLICK_INTO_LINE + 1, row + 1)
+        first = (RAW_REPORT_FIRST % cell[0]).encode()
+        rest = ((RAW_REPORT_REST % cell[1]) + (SGR_RELEASE % cell)).encode()
+        _write_in_pieces(w, [first, rest, MARK])
+        w.save()
+        got = w.disk()
+    want = b"line one\nline two\nlineX three\n"
+    assert got == want, "the split click and the X left %r" % got
+
+
+FILE_MENU_ROW = "Save As"
+CLOSE_WAIT_S = 8
+
+
+def _menu_is_open(w):
+    return FILE_MENU_ROW in "\n".join(w.display(drain=0))
+
+
+def _open_file_menu(w):
+    os.write(w.input_fd, ALT.FILE.encode())
+    opened = wait_until(w, lambda: _menu_is_open(w), CLOSE_WAIT_S, what="the File menu open")
+    assert opened, "the File menu did not open:\n" + _shown(w)
+
+
+def _menu_closes(w):
+    return wait_until(w, lambda: not _menu_is_open(w), CLOSE_WAIT_S, what="the File menu closed")
+
+
+def test_esc_alone_closes_the_menu_with_no_other_key(tmp_path):
+    """One Esc and nothing after it closes the open menu: the editor does not
+    wait for a second key to tell it from the start of a sequence."""
+    with WpeSession(str(tmp_path), "") as w:
+        _open_file_menu(w)
+        os.write(w.input_fd, b"\x1b")
+        closed = _menu_closes(w)
+        screen = _shown(w)
+    assert closed, "an Esc alone left the menu open:\n" + screen
+
+
+def test_esc_esc_is_one_esc(tmp_path):
+    """Esc Esc written together is one Esc: the menu closes and the key typed
+    after it is text."""
+    with WpeSession(str(tmp_path), "") as w:
+        _open_file_menu(w)
+        os.write(w.input_fd, b"\x1b\x1b")
+        closed = _menu_closes(w)
+        _write_in_pieces(w, [MARK])
+        w.save()
+        got = w.disk()
+    assert closed, "Esc Esc left the menu open"
+    assert got == MARK + b"\n", "the file holds %r" % got
+
+
+def test_esc_then_a_late_letter_is_esc_and_the_letter(tmp_path):
+    """Esc, a long gap, then x: the Esc acted on its own (it closed the menu)
+    and the x is typed, not taken as Alt-X."""
+    with WpeSession(str(tmp_path), "") as w:
+        _open_file_menu(w)
+        _write_in_pieces(w, [b"\x1b"])
+        closed = _menu_closes(w)
+        _write_in_pieces(w, [b"x"])
+        w.save()
+        got = w.disk()
+    assert closed, "the Esc did not close the menu"
+    assert got == b"x\n", "the file holds %r" % got
+
+
+ALT_F_ONE_WRITE = b"\x1bf"
+
+
+def test_alt_letter_in_one_write_is_alt(tmp_path):
+    """Esc and f in one write is Alt-F: the File menu opens and no f is typed."""
+    with WpeSession(str(tmp_path), "") as w:
+        os.write(w.input_fd, ALT_F_ONE_WRITE)
+        opened = wait_until(w, lambda: _menu_is_open(w), CLOSE_WAIT_S, what="the File menu open")
+        screen = _shown(w)
+        os.write(w.input_fd, b"\x1b")
+        closed = _menu_closes(w)
+        w.save()
+        got = w.disk()
+    assert opened, "Esc f in one write did not open the File menu:\n" + screen
+    assert closed, "the Esc did not close the menu"
+    assert got == b"\n", "the file holds %r" % got
+
+
+def test_esc_then_a_resize_is_the_resize_and_the_esc(tmp_path):
+    """Esc and then a new terminal size, with the menu open: the screen is
+    laid out at the new width and the Esc still closes the menu."""
+    with WpeSession(str(tmp_path), "") as w:
+        _open_file_menu(w)
+        os.write(w.input_fd, b"\x1b")
+        w.resize(RESIZE_FIRST[0], RESIZE_FIRST[1], delay=GAP_S)
+        closed = _menu_closes(w)
+        frame = w.display()[1].rstrip()
+        screen = _shown(w)
+    assert closed, "the Esc was lost with the resize"
+    assert len(frame) == RESIZE_FIRST[0], "the window kept its old width:\n" + screen
+
+
+# ---- what is no key between a prefix and its letter ------------------------
+#
+# Ctrl-K b sets the block's begin.  Something the terminal sends that is no
+# key (a sequence the editor has no binding for, an answer to a question it
+# asked) is read and set aside; the prefix still takes the b, so no b is typed.
+
+CTRL_K = b"\x0b"
+BLOCK_BEGIN_LETTER = b"b"
+
+
+def _prefix_with_between(workdir, between):
+    """The file after Ctrl-K, @between and b in one write, then an X."""
+    with WpeSession(str(workdir), "") as w:
+        os.write(w.input_fd, CTRL_K + between + BLOCK_BEGIN_LETTER)
+        w._drain(SETTLE_S)
+        _write_in_pieces(w, [MARK])
+        w.save()
+        return w.disk()
+
+
+UNKNOWN_SEQUENCES = [("csi_999z", b"\x1b[999z"), ("da_reply", b"\x1b[?62;22c")]
+
+
+@pytest.mark.parametrize("label,between", UNKNOWN_SEQUENCES, ids=[u[0] for u in UNKNOWN_SEQUENCES])
+def test_an_unknown_sequence_between_a_prefix_and_its_letter_does_not_cancel_the_prefix(tmp_path, label, between):
+    """Ctrl-K, a sequence that is no key, b: the b goes to the prefix and is
+    not typed, so only the X typed after it is in the file."""
+    got = _prefix_with_between(tmp_path, between)
+    assert got == MARK + b"\n", "Ctrl-K %r b left %r" % (between, got)
+
+
+REPLIES = [("kitty_flags", b"\x1b[?1u"), ("mok_level", b"\x1b[>4;2m")]
+
+
+@pytest.mark.parametrize("label,between", REPLIES, ids=[r[0] for r in REPLIES])
+def test_a_reply_between_a_prefix_and_its_letter_does_not_cancel_the_prefix(tmp_path, label, between):
+    """Ctrl-K, the terminal's answer about its keyboard, b, in one write: the
+    answer is noted, the b goes to the prefix and is not typed."""
+    got = _prefix_with_between(tmp_path, between)
+    assert got == MARK + b"\n", "Ctrl-K %r b left %r" % (between, got)
+
+
+# ---- a key typed while a button is held --------------------------------------
+#
+# Ctrl-Space arrives as the byte NUL.  It is a key like any other: while a
+# button is held it ends the hold, and the reader never mistakes it for "no key
+# came".
+
+NUL = b"\x00"
+HOLD_ENDS_S = 5            # how long the row waits for the editor to say the hold ended
+
+
+def test_ctrl_space_typed_while_a_button_is_held_is_ctrl_space(tmp_path):
+    """The button is held on the down arrow of the scrollbar, which steps the
+    cursor again and again until the hold ends; Ctrl-Space (NUL) typed meanwhile
+    is a key, so it ends the hold at once, with the button still down: the
+    editor traces the end of the hold before the release is sent."""
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), REPEAT_SEED,
+                    env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
+        _press(w, HELD_ARROW)
+        assert last_repeat_hold(_trace_text(trace)) is None, \
+            "the hold ended before a key was typed"
+        os.write(w.input_fd, NUL)
+        ended = wait_until(w, lambda: last_repeat_hold(_trace_text(trace)) is not None,
+                           HOLD_ENDS_S, what="the hold ended by Ctrl-Space")
+        assert ended, "Ctrl-Space did not end the hold while the button was down:\n" + \
+            _trace_text(trace)[-400:] + "\n" + _shown(w)
+        _release(w, HELD_ARROW)
+
+
+# ---- what a waiting box keeps -----------------------------------------------
+#
+# A box that says the editor is waiting keeps what was typed before it and
+# gives it back, in order, to the next reader.  The paste's end marker is kept
+# in its place among the keys, not acted on while the box keeps them.
+
+
+@requires("enable-ai")
+@needs("git", "fact:namespaces")
+def test_a_paste_end_kept_by_a_waiting_box_runs_where_it_is_given_back(tmp_path):
+    """A paste of two lines typed before the waiting box: the box keeps its
+    keys, and the paste's end runs once, after the last pasted key, when they
+    are given back to the composer (which paints once for the whole paste).
+    The box and its helpers are the waiting-box rows' own (imported here, not
+    at the top, because importing them changes the editor's session setup for
+    the rows above)."""
+    from test_ai_capture_keys import (RELEASE as PASTE_RELEASE, _ui_lines,
+                                      _paste_before_the_box)
+
+    def after(s, trace):
+        s.key("z", delay=0.8)
+
+    shown, trace = _paste_before_the_box(tmp_path, after)
+    released = _ui_lines(tmp_path, PASTE_RELEASE)
+    assert trace.count("input paste painted once") == 1, trace[-800:]
+    assert any("back=" in l for l in released), released

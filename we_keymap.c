@@ -1305,7 +1305,8 @@ int wpe_key_from_csi(int intro, const char *tail, size_t n, WpeBaseKey *base,
  return(wpe_key_from_csi_cp(intro, tail, n, base, mods, &codepoint));
 }
 
-int wpe_key_decode_csi(int intro, const char *tail, size_t n)
+int wpe_key_decode_csi_with(int intro, const char *tail, size_t n,
+                            unsigned extra_mods)
 {
  WpeBaseKey base;
  unsigned mods;
@@ -1313,9 +1314,15 @@ int wpe_key_decode_csi(int intro, const char *tail, size_t n)
 
  if (!wpe_key_from_csi_cp(intro, tail, n, &base, &mods, &codepoint))
   return(0);
+ mods |= extra_mods;
  if (base != WPE_KEY_CHAR)
   return(wpe_key_code(base, mods));
  return(wpe_key_code_char(codepoint, mods));
+}
+
+int wpe_key_decode_csi(int intro, const char *tail, size_t n)
+{
+ return(wpe_key_decode_csi_with(intro, tail, n, WPE_MOD_NONE));
 }
 
 /* ESC and the introducer come before a sequence's tail. */

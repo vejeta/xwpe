@@ -75,8 +75,8 @@ we_term.o e_shell_run 1 keep e_t_system
 # (we_keymap.c) and nowhere else in the display code.  What is left is text,
 # not keys.
 we_xterm.o XK_ 52 keep the dead-key compose table: text, not keys
-# The terminal's keyboard has one reader, e_t_next_byte, and one push back,
-# e_t_push_back; the four calls left are the termcap build's own reader
+# The terminal's keyboard has one reader, e_t_next_byte, and no push back;
+# the four calls left are the termcap build's own reader
 # (e_t_getch under #else, e_find_key), compiled on no system that has ncurses.
 we_term.o term_raw_read 4 keep the termcap build's reader and its escape-sequence search
 # One read of fd 0 by number goes around the reader: the termcap build's

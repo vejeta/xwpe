@@ -565,11 +565,15 @@ loop:
 - **X11**: `e_x_getch` registers the X11 connection fd (NULL
   callback, poll-only) so keyboard events wake up poll alongside
   gdb and pty data.
-- **Terminal**: `e_t_getch_poll` registers STDIN_FILENO, uses
-  `timeout(50)` for non-blocking `getch()` (50ms allows ncurses
-  to assemble mouse escape sequences), then `wpe_fd_poll(-1)` to
-  wait for any fd.  `e_t_utf8_assemble` reads continuation bytes
-  to decode multi-byte UTF-8 into codepoints.
+- **Terminal**: `e_t_read_turn` is the one turn of the keyboard reader, the
+  same in every mode.  It takes an event the decoder (`we_keydec.c`) holds,
+  gives up a half arrived Esc whose 25 ms are up, feeds the decoder one token
+  that `e_t_next_byte` took with no wait, and only when nothing came sleeps:
+  `e_t_key_sleep` registers STDIN_FILENO and calls `wpe_fd_poll(-1)` to wait
+  for any fd (a loop timer wakes it at the Esc deadline), and a held button's
+  wait sleeps once in `e_fd_hold_wait`.  No read of the keyboard waits a
+  number of milliseconds.  The decoder joins multi-byte UTF-8 into code points
+  and keeps a half arrived letter or sequence between turns.
 
 The incremental gdb parser (`e_d_accum_t`) processes one line per
 callback instead of looping in `e_read_output`.  Three functions:

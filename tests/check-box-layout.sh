@@ -157,15 +157,16 @@ loop_without_read "$WORK/canary.c" &&
   problem "canary: the loop scan names a loop that reads through the owner (it is too eager)"
 
 # E_T_READ_BLOCK outside the handed read: the lines of a source that name it,
-# not in a #define, and not in e_t_handed_key or in e_t_read_key (which
-# serves the mode).  Prints one "line:function" per offender.
+# not in a #define, and not in e_t_handed_key, in e_t_read_key (which serves
+# the mode) or in e_t_next_byte (the one read of a byte, which blocks for it).
+# Prints one "line:function" per offender.
 read_block_strays() {
   awk '
     /^[a-z][a-zA-Z0-9_ \*]*[ \*][a-z_0-9]+\(/ && !/;[ \t]*$/ {
       s = $0; sub(/\(.*/, "", s); n = split(s, w, /[ \*]+/); fn = w[n]
     }
     /E_T_READ_BLOCK/ && !/^#[ \t]*define/ {
-      if (fn != "e_t_handed_key" && fn != "e_t_read_key") print NR ":" fn
+      if (fn != "e_t_handed_key" && fn != "e_t_read_key" && fn != "e_t_next_byte") print NR ":" fn
     }' "$1"
 }
 printf '%s\n' 'int e_t_stray(void)' '{' ' return e_t_read_key(E_T_READ_BLOCK);' '}' > "$WORK/canary.c"

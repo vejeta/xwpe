@@ -9,14 +9,17 @@
  *
  *  A token is a byte (0..255) or a code curses made (anything above 255).
  *  The machine never reads, never waits and has no clock of its own, so a
- *  letter whose bytes come apart on a slow link stays whole: the first
- *  byte is kept until the others arrive, or until a byte that cannot
- *  continue it proves it broken.  we_term.c owns the reading; this file
- *  owns what the bytes mean.
+ *  letter or an escape sequence whose bytes come apart on a slow link stays
+ *  whole: the first byte is kept until the others arrive, or until a byte
+ *  that cannot continue it proves it broken.  we_term.c owns the reading and
+ *  the timer; this file owns what the bytes mean.
  *
- *  This is the first part of the reader: the plain bytes and UTF-8.  The
- *  states for escape sequences join it in a later pass, and the deadline
- *  functions answer "none" until then.
+ *  One rule for time: a deadline exists only where the bytes so far are
+ *  already a whole key.  Esc, Esc Esc, Esc [ and Esc O can each be a key the
+ *  user typed, so they are given WPE_KEYDEC_ESC_MS to be followed by more.  A
+ *  UTF-8 lead byte, a control sequence with a parameter byte, an SGR mouse
+ *  report and a paste marker are no key by themselves, so they wait for
+ *  bytes and for nothing else.
  *
  *  Links we_keymap.c only; no curses and no descriptor.
  */
@@ -24,24 +27,51 @@
 #ifndef WE_KEYDEC_H
 #define WE_KEYDEC_H
 
-/** The most events the machine holds: two for one feed plus a put-back. */
+#include <stddef.h>
+
+/** The most events the machine holds: three for one feed plus a put-back. */
 #define WPE_KEYDEC_RING 4
 /** The first byte above ASCII, and how many bytes an 8-bit set has there. */
 #define WPE_KEYDEC_HIGH_FIRST 0x80
 #define WPE_KEYDEC_HIGH_BYTES 128
 
+/** How long Esc, Esc Esc, Esc [ and Esc O wait for a byte that continues
+    them, in the caller's milliseconds.  An Alt chord arrives in one piece; a
+    lone Esc does not. */
+#define WPE_KEYDEC_ESC_MS 25
+
+/** The longest tail of an escape sequence the machine keeps.  The longest key
+    report is a kitty one with its shifted and base keys and text, about 40
+    bytes; a longer one is not a key and is dropped whole. */
+#define WPE_KEYDEC_TAIL_MAX 48
+
 /** What an event is. */
 typedef enum {
  WPE_KEYDEC_NONE,        /* nothing is ready */
  WPE_KEYDEC_KEY,         /* .key is a character or a code of the key space */
- WPE_KEYDEC_CURSES       /* .curses is a code curses made, handed out as it came */
+ WPE_KEYDEC_CURSES,      /* .curses is a code curses made; .mods are held by Esc before it */
+ WPE_KEYDEC_MOUSE,       /* a raw SGR report: .button, .x, .y, .final */
+ WPE_KEYDEC_PASTE_BEGIN, /* the terminal opened a bracketed paste */
+ WPE_KEYDEC_PASTE_END,   /* the terminal closed it */
+ WPE_KEYDEC_REPLY        /* the terminal's answer: .reply_kind, .reply_value */
 } WpeKeyDecKind;
+
+/** What a REPLY tells: kitty's keyboard flags, modifyOtherKeys' level. */
+#define WPE_KEYDEC_REPLY_KITTY_FLAGS 1
+#define WPE_KEYDEC_REPLY_MOK_LEVEL   2
 
 /** One thing the machine decoded. */
 typedef struct {
  WpeKeyDecKind kind;
  int key;                /* for KEY */
+ int decided;            /* for KEY: made by the escape states (Esc alone,
+                            an Alt chord, a sequence), no byte left to fold */
  int curses;             /* for CURSES: the token, as it was fed */
+ unsigned mods;          /* for CURSES: WPE_MOD_* the Esc before it adds */
+ int button, x, y;       /* for MOUSE: the report's three numbers */
+ int final;              /* for MOUSE: 'M' for a press or motion, 'm' for a release */
+ int reply_kind;         /* for REPLY: WPE_KEYDEC_REPLY_* */
+ int reply_value;        /* for REPLY: the flags or the level */
 } WpeKeyDecEvent;
 
 /** The machine.  Plain data: reset it with wpe_keydec_reset before use. */
@@ -49,11 +79,20 @@ typedef struct {
  int assemble;           /* join UTF-8 bytes into characters */
  const int *letters;     /* 8-bit set: the letter of each byte from
                             WPE_KEYDEC_HIGH_FIRST; NULL: the byte's number */
- int state;              /* ground or inside a UTF-8 character */
+ int state;              /* which byte the machine waits for */
  int need;               /* continuation bytes still wanted */
  int alt;                /* the character came after Esc: it is an Alt chord */
  long cp;                /* the code point so far */
  long minimum;           /* the smallest code point this length may spell */
+ long now;               /* the caller's clock at the last feed */
+ long deadline;          /* when the half arrived key is given up, -1 for never */
+ int intro;              /* '[' or 'O': what began the sequence */
+ int rxvt;               /* the sequence came after Esc Esc: it adds Alt */
+ char tail[WPE_KEYDEC_TAIL_MAX]; /* the sequence's bytes after the introducer */
+ size_t tail_n;
+ int tail_overflow;      /* the sequence outgrew tail: it is no key */
+ int report[3];          /* the numbers of an SGR mouse report so far */
+ int report_at;          /* which number is being read */
  WpeKeyDecEvent ring[WPE_KEYDEC_RING];
  int head;               /* index of the oldest event */
  int count;              /* events held */
@@ -66,8 +105,9 @@ typedef struct {
  *   characters, zero when the terminal's codeset is an 8-bit set and every
  *   byte is a character of its own.
  *
- * Used where the terminal changes hands: half a character from before a
- * program ran is not the start of a key after it.
+ * Used where the terminal changes hands: half a character or half a sequence
+ * from before a program ran is not the start of a key after it.  The caller
+ * deletes the timer it armed for the deadline.
  */
 void wpe_keydec_reset(WpeKeyDec *d, int assemble_utf8);
 
@@ -89,31 +129,23 @@ void wpe_keydec_set_letters(WpeKeyDec *d, const int *letters);
  * @d: the machine; @token: a byte, or a code curses made; @now_ms: the
  *   caller's clock, kept for the states that have a deadline.
  *
- * What the user gets: a typed character is one key however slowly its bytes
- * arrive, and a code curses made between its bytes is handed out at once
- * without breaking it.  One feed makes at most two events.
+ * What the user gets: a typed character or an arrow is one key however
+ * slowly its bytes arrive, and a code curses made between its bytes is
+ * handed out at once without breaking it.  A token that comes after a
+ * deadline has passed is read as the deadline's key and then as itself.
+ * One feed makes at most three events.
  */
 void wpe_keydec_feed(WpeKeyDec *d, int token, long now_ms);
 
 /**
  * wpe_keydec_feed_passing - Hand out a code of curses without touching the
- * state: a resize, a mouse report.
+ * state or its deadline: a resize, a mouse report.
  * @d: the machine; @curses_code: the token as curses made it.
+ *
+ * What the user gets: a resize that arrives after an Esc is the resize, and
+ * the Esc still acts when its time is up.
  */
 void wpe_keydec_feed_passing(WpeKeyDec *d, int curses_code);
-
-/**
- * wpe_keydec_feed_alt_lead - Start a character that came after Esc.
- * @d: the machine; @lead: its UTF-8 lead byte, 0xC0 to 0xF7; @now_ms: the
- *   caller's clock.
- *
- * What the user gets: Alt with a letter of another alphabet is one key,
- * however its bytes arrive, and never Esc followed by half a letter typed
- * into the text.  The character ends as the Alt chord's code, or as nothing
- * when the editor has no such chord.  Removed when the escape states take
- * over.
- */
-void wpe_keydec_feed_alt_lead(WpeKeyDec *d, int lead, long now_ms);
 
 /**
  * wpe_keydec_take - Take the oldest event.
@@ -129,19 +161,37 @@ int wpe_keydec_take(WpeKeyDec *d, WpeKeyDecEvent *out);
 void wpe_keydec_put_back(WpeKeyDec *d, const WpeKeyDecEvent *ev);
 
 /**
- * wpe_keydec_is_partial - Is a character half arrived?
+ * wpe_keydec_is_partial - Is a key half arrived?
  * @d: the machine.
- * Return: non-zero while it waits for more bytes.
+ * Return: non-zero while it waits for more bytes or for its deadline.
  */
 int wpe_keydec_is_partial(const WpeKeyDec *d);
 
 /**
- * wpe_keydec_deadline - When the half arrived must be given up.
+ * wpe_keydec_deadline - When the half arrived key is given up.
  * @d: the machine.
- * Return: -1, always: a partial character waits for its bytes and for
- * nothing else.
+ * Return: the moment on the caller's clock, or -1 when it waits for bytes and
+ * for nothing else (or holds nothing).
  */
 long wpe_keydec_deadline(const WpeKeyDec *d);
+
+/**
+ * wpe_keydec_expire - Give up the half arrived key when its time is up.
+ * @d: the machine; @now_ms: the caller's clock.
+ *
+ * What the user gets: a lone Esc acts as Esc once nothing followed it for
+ * WPE_KEYDEC_ESC_MS.  Does nothing before the deadline.
+ */
+void wpe_keydec_expire(WpeKeyDec *d, long now_ms);
+
+/**
+ * wpe_keydec_expire_now - Give up the half arrived key at once.
+ * @d: the machine.
+ *
+ * For a caller that could not get a timer: Esc now, because a deadline with
+ * no wake would hold the Esc until the next key.
+ */
+void wpe_keydec_expire_now(WpeKeyDec *d);
 
 /**
  * wpe_keydec_failed - Did the machine overflow its ring?

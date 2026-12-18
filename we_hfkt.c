@@ -369,7 +369,10 @@ int e_fd_watch(int fd, int events, wpe_fd_callback cb, void *data, const char *w
  *
  * With the keyboard watched the editor sleeps until something happens; when
  * it could not be watched, the sleep is cut short so a key is still read
- * within a moment and the editor never stops answering the user.
+ * within a moment and the editor never stops answering the user.  That sleep
+ * is a real one even when nothing at all is registered with the loop (the
+ * keyboard's reader waits nowhere else), so the editor never turns without
+ * sleeping and uses a whole core.
  *
  * A display calls this when no key is waiting for the editor's reader, or,
  * during an X11 scrollbar drag, while keys wait in the queue on purpose for
@@ -385,7 +388,7 @@ void e_fd_key_wait(int keyboard_watched)
  if (keyboard_watched)
   wpe_fd_poll(-1);
  else
-  wpe_fd_poll(WPE_FD_POLL_MS);
+  wpe_fd_poll_held(WPE_FD_POLL_MS);
 }
 
 /**
