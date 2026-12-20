@@ -403,6 +403,74 @@ def test_a_home_folder_outside_the_basetemp_is_still_dropped(
         assert str(beside) not in path.split(os.pathsep)
 
 
+HIDDEN_TOOL = "tool"
+
+
+# @scenario SC-test-real-tools-35
+def test_a_script_tool_whose_file_is_hidden_falls_to_the_next_of_its_name(tmp_path):
+    """A machine whose PATH finds a script `tool` first in one folder and
+    another `tool` in a later one, as a wrapper folder put ahead of /usr/bin
+    does.  When the first file cannot be seen (a contained command hides the
+    folder it lives in), a shell on the user's machine skips it and runs the
+    next `tool`; the farm's wrapper must do the same, never end the command
+    with "not found" while the machine still has the program."""
+    first = tmp_path / "wrappers"
+    later = tmp_path / "system"
+    first.mkdir()
+    later.mkdir()
+    _write_script(str(first / HIDDEN_TOOL), ": > %s\n" % (tmp_path / "ran-first"))
+    _write_script(str(later / HIDDEN_TOOL), ": > %s\n" % (tmp_path / "ran-later"))
+    path = os.pathsep.join([str(first), str(later), SYSTEM_PATH])
+    tools = engine_guard.MachineTools.from_path(path)
+    owner = gui_owner.Owner(str(tmp_path / "out"), machine=tools)
+    owner.begin()
+    try:
+        owner._farm_made().tools_folders((HIDDEN_TOOL,))
+        os.unlink(str(first / HIDDEN_TOOL))     # what the contained command sees
+        env = {"PATH": path, "HOME": str(tmp_path),
+               engine_guard.TOOLS_VAR: HIDDEN_TOOL}
+        owned = owner.launch(["/bin/sh", "-c", HIDDEN_TOOL], env, str(tmp_path),
+                             str(tmp_path), "tool", "hidden tool row")
+        code = owned.proc.wait(timeout=RUN_S)
+    finally:
+        late = owner.finish()
+    assert code == 0, "the wrapper ended the command instead of running the next %s" % HIDDEN_TOOL
+    assert (tmp_path / "ran-later").exists()
+    assert not late
+
+
+# @scenario SC-test-real-tools-35
+def test_a_folder_in_place_of_a_script_tool_falls_to_the_next_of_its_name(tmp_path):
+    """A shell searching PATH passes over a folder that has the command's
+    name (a folder is searchable, so `test -x` alone calls it runnable); the
+    farm's wrapper must pass over it too, not end the command with exec's
+    "Permission denied"."""
+    first = tmp_path / "wrappers"
+    later = tmp_path / "system"
+    first.mkdir()
+    later.mkdir()
+    _write_script(str(first / HIDDEN_TOOL), ": > %s\n" % (tmp_path / "ran-first"))
+    _write_script(str(later / HIDDEN_TOOL), ": > %s\n" % (tmp_path / "ran-later"))
+    path = os.pathsep.join([str(first), str(later), SYSTEM_PATH])
+    tools = engine_guard.MachineTools.from_path(path)
+    owner = gui_owner.Owner(str(tmp_path / "out"), machine=tools)
+    owner.begin()
+    try:
+        owner._farm_made().tools_folders((HIDDEN_TOOL,))
+        os.unlink(str(first / HIDDEN_TOOL))
+        os.mkdir(str(first / HIDDEN_TOOL))      # a folder of that name now
+        env = {"PATH": path, "HOME": str(tmp_path),
+               engine_guard.TOOLS_VAR: HIDDEN_TOOL}
+        owned = owner.launch(["/bin/sh", "-c", HIDDEN_TOOL], env, str(tmp_path),
+                             str(tmp_path), "tool", "folder tool row")
+        code = owned.proc.wait(timeout=RUN_S)
+    finally:
+        late = owner.finish()
+    assert code == 0, "the wrapper tried to run a folder instead of the next %s" % HIDDEN_TOOL
+    assert (tmp_path / "ran-later").exists()
+    assert not late
+
+
 # ---------------------------------------------------------------------------
 # The live gate
 

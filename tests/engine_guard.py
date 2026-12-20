@@ -161,6 +161,9 @@ API_KEY_NAMES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY")
 BLOCKER_LOG_NAME = "blocked.log"
 STUB_NAME = "deny-stub"
 STUB_EXIT_CODE = 127
+# A shell's status for a command it cannot find, given by a farm wrapper that
+# can see none of the machine's files of its name.
+NOT_FOUND_EXIT_CODE = 127
 # The tree this suite runs from.  Its own folders are the row's wherever the
 # tree is checked out: the stand-ins of tests/stubs are files of the tree, not
 # programs of the machine, and a CI runner puts its workspace under the real
@@ -282,14 +285,33 @@ def _is_script(path):
         return False
 
 
-def _write_wrapper(path, target):
-    """Write, at @path, a script that runs the script @target.  A symlink
-    would make `dirname $0` the farm's folder, and a launcher that looks for
-    its own files beside itself (scala-cli's `.scala-cli.aux`) would not find
-    them; a compiled program is linked instead, because a multi-call program
-    (a rustup shim) reads its name from argv[0]."""
+def _wrapper_text(targets):
+    """The text of a wrapper that runs the first of @targets (the machine's
+    files of one name, in PATH order) that can be seen, and says "not found"
+    when none can.  That is how a shell searches PATH: a command run in a
+    sandbox that hides the folder of the first file (a wrapper folder in
+    HOME put ahead of /usr/bin) still gets the next program of that name,
+    and a folder of that name is passed over (`-x` alone is true for it)."""
+    lines = ["#!/bin/sh\n"]
+    for target in targets:
+        quoted = shlex.quote(target)
+        lines.append("[ -f %s ] && [ -x %s ] && exec %s \"$@\"\n"
+                     % (quoted, quoted, quoted))
+    lines.append("printf '%s: not found\\n' \"${0##*/}\" >&2\n")
+    lines.append("exit %d\n" % NOT_FOUND_EXIT_CODE)
+    return "".join(lines)
+
+
+def _write_wrapper(path, targets):
+    """Write, at @path, a script that runs the script @targets[0], or the
+    next of @targets when it cannot be seen.  A symlink would make
+    `dirname $0` the farm's folder, and a launcher that looks for its own
+    files beside itself (scala-cli's `.scala-cli.aux`) would not find them;
+    a compiled program is linked instead, because a multi-call program (a
+    rustup shim) reads its name from argv[0], and a shell already passes
+    over a link whose file it cannot see."""
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("#!/bin/sh\nexec %s \"$@\"\n" % shlex.quote(target))
+        fh.write(_wrapper_text(targets))
     os.chmod(path, 0o755)
 
 
@@ -365,7 +387,7 @@ class ToolFarm:
         if level >= len(files) or not files[level]:
             return
         if _is_script(files[level]):
-            _write_wrapper(os.path.join(folder, name), files[level])
+            _write_wrapper(os.path.join(folder, name), files[level:])
         else:
             os.symlink(files[level], os.path.join(folder, name))
 
