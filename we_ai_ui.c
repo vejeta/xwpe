@@ -16149,6 +16149,60 @@ static void ai_agent_report_timeout(FENSTER *f, const char *tool, const char *re
  wpe_ai_trace("agent tool timed out: %s", result);
 }
 
+/* The exit status of a command that did what it was asked. */
+#define AI_TOOL_STATUS_OK 0
+/* The room of the failure line: the head, the status and the first words. */
+#define AI_TOOL_FAILED_LINE_MAX 240
+
+/* What counts as no words on a line of output: spaces, tabs, a CRLF's CR. */
+#define AI_OUTPUT_BLANKS " \t\r"
+
+/**
+ * ai_agent_first_line - The first line with words of a command's output, for one pane line.
+ * @out/@sz: where it goes, "" when the command printed no words;
+ * @output: the command's own output, before any note is added (may be NULL).
+ *
+ * A compiler or test runner that starts with an empty line or a line of
+ * spaces still shows the user its first real words, without the spaces or a
+ * CRLF's CR around them.
+ */
+static void ai_agent_first_line(char *out, size_t sz, const char *output)
+{
+ const char *p = output ? output : "";
+ size_t n;
+
+ p += strspn(p, AI_OUTPUT_BLANKS "\n");
+ n = strcspn(p, "\n");
+ while (n > 0 && strchr(AI_OUTPUT_BLANKS, p[n - 1]))
+  n--;
+ wpe_fmt_shown(out, sz, "%.*s", (int)n, p);
+}
+
+/**
+ * ai_agent_report_failed - Tell the user a tool's command failed, with its status.
+ * @f: the window the pane belongs to; @tool: the tool that ran;
+ * @status: its exit status, not AI_TOOL_STATUS_OK;
+ * @first: its first words (ai_agent_first_line), "" when it printed none.
+ *
+ * The model reads the output, but the pane showed only the request: a model
+ * that answers as if the command worked left the user with a run that looked
+ * done and a review saying nothing changed.  Now the status and the command's
+ * first words ("rm: not found" for a program the sandbox does not show) are
+ * on screen whatever the model says, as for a failed post-edit hook; a
+ * command that printed nothing gets its status alone.
+ */
+static void ai_agent_report_failed(FENSTER *f, const char *tool, int status, const char *first)
+{
+ char line[AI_TOOL_FAILED_LINE_MAX];
+
+ if (*first)
+  WPE_FMT_SHOWN(line, "[agent] %s failed, exit status %d: %s", tool, status, first);
+ else
+  WPE_FMT_SHOWN(line, "[agent] %s failed, exit status %d", tool, status);
+ ai_pane(f, line, AI_ROLE_ERROR, 0);
+ wpe_ai_trace("agent tool failed status=%d", status);
+}
+
 /* Persist the current settings (the working mode) so choices stick across
  * sessions without a manual "Save Options".  e_save_opt writes the active config
  * -- the same file the option dialog saves to. */
@@ -18012,7 +18066,7 @@ typedef void (*ai_page_done_fn)(ai_async_op *op, char *result,
 static struct {
  wpe_ai_fetch   *fetch;      /* out while a tool step waits for its page      */
  wpe_ai_capture *capture;    /* running while a tool step waits for its command */
- int             report_timeout; /* run_command: the pane says when it timed out */
+ int             report_timeout; /* run_command: the pane says when it timed out or failed */
  int             with_git;   /* run_command: the command was marked as git work */
  ai_async_op    *op;         /* the task the page is for                       */
  ai_page_done_fn done;       /* how that task goes on                          */
@@ -18338,7 +18392,8 @@ static void ai_page_answer(ai_async_op *op, char *result)
  * @timed_out: AIToolTimeout ended it; @ud: unused.
  *
  * The pane says a run_command that ran out of time was ended, as it always
- * has; the task then goes on exactly as after a tool that answered at once.
+ * has, and one that failed with its status and first words; the task then
+ * goes on exactly as after a tool that answered at once.
  */
 static void ai_page_command_done(char *result, int status, int timed_out, void *ud)
 {
@@ -18348,17 +18403,21 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  char *note = g_ai_page.note;
  int report = g_ai_page.report_timeout;
  int with_git = g_ai_page.with_git;
+ char first[AI_TOOL_FAILED_LINE_MAX];
 
  (void)ud;
  g_ai_page.tool = g_ai_page.arg = NULL;
  g_ai_page.note = NULL;
  ai_page_forget();
+ ai_agent_first_line(first, sizeof first, result);   /* the command's words, not a note added below */
  result = ai_result_end_with(result, note);
  result = ai_result_with_git_hint(op, result, status, with_git);
  result = ai_result_with_watch_notes(op, result);
  wpe_ai_trace("tool command read status=%d", status);
  if (timed_out && report && op && e_window_is_open(op->cn, op->f))
   ai_agent_report_timeout(op->f, tool, result);
+ else if (report && status != AI_TOOL_STATUS_OK && op && e_window_is_open(op->cn, op->f))
+  ai_agent_report_failed(op->f, tool, status, first);
  if (done && op)
   done(op, result, tool, arg);
  else
@@ -18431,7 +18490,8 @@ static enum ai_tool_step ai_tool_command_refused(char **text)
 /**
  * ai_tool_command_start - Start a tool's command on the loop for the task
  * ai_page_owner named.
- * @cmd: the command line; @report_timeout: the pane says when it times out;
+ * @cmd: the command line; @report_timeout: the pane says when it times out
+ * or ends with a status other than 0 (a search that finds nothing is not told);
  * @with_git: the command is git work, so git may write its own data.
  *
  * @text: receives the note when the command could not be started.

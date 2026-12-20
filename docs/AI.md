@@ -1600,7 +1600,11 @@ with it. A command gets `AIToolTimeout` seconds (default 60,
 SIGTERM, and SIGKILL two seconds later if it is still there, so a command that
 ignores SIGTERM ends at the limit plus two seconds. The pane then says
 `run_command timed out after N s` and the model reads
-`TOOL ERROR: timed out after N s`. The bound reaches the command's process
+`TOOL ERROR: timed out after N s`. A command that ends with a status other
+than 0 is said in the pane whatever the model answers:
+`[agent] run_command failed, exit status N: ` and the first line it printed
+with words, or the status alone when it printed none (status 127 and
+`not found` for a program the sandbox does not show). The bound reaches the command's process
 group; a command that detaches itself from it (`setsid`, `nohup ... &`) is
 beyond it and runs on. A command whose shell ends by itself and leaves a job
 running in the background (`server &`) leaves it running: the status row says

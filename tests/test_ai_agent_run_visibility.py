@@ -151,6 +151,8 @@ def test_agent_slow_command_shows_running_line_and_times_out(tmp_path):
     assert TIMEOUT_RESULT in txt, \
         "the trace does not carry the timeout fed back to the model:\n" + txt
     assert "agent done" in txt, "the run did not go on after the timeout:\n" + txt
+    assert "agent tool failed" not in txt, \
+        "a timed-out command was said twice, as timed out and as failed:\n" + txt
     assert pid is not None, "the trace does not name the tool child's pid:\n" + txt
     assert command_ended, \
         "the timed-out command is still running as pid %d" % pid
@@ -175,6 +177,87 @@ def test_agent_quick_command_shows_running_line_and_completes(tmp_path):
     assert "agent done" in txt, txt
     assert "timed out" not in txt, "the timeout fired on an instant command:\n" + txt
     assert "timed out" not in pane, pane
+    assert FAILED_LINE_HEAD not in pane, "a command that succeeded was reported as failed:\n" + pane
+
+
+FAILED_LINE_HEAD = "[agent] run_command failed, exit status"
+MISSING_PROGRAM = "no_such_program_rmfile"
+
+
+# @scenario SC-ai-agent-40
+@pytest.mark.parametrize("command,status,words", [
+    (MISSING_PROGRAM, 127, "not found"),
+    ("echo half way; exit 3", 3, "half way"),
+], ids=["program_not_found", "nonzero_exit"])
+def test_agent_failed_command_says_its_status_whatever_the_model_answers(tmp_path, command, status, words):
+    """A command that fails (a program the sandbox does not show, a non-zero
+    exit) is said in the pane with its status and its first words, even when
+    the model then answers as if it ran: the user is never left with a run
+    that looks done and a review that says nothing changed."""
+    reply = "TOOL run_command %s@@TURN@@DONE it ran" % command
+    head = "%s %d: " % (FAILED_LINE_HEAD, status)
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, reply, "auto")) as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("run it"); s.key("\r", delay=1.6)
+        said = _pane_seen_within(s, head, TURN_POLL_S)
+        pane = "\n".join(pane_text_with_history(s, [head]))
+    lines = [l for l in pane.splitlines() if head in l]
+    assert said and lines, "the pane does not say the command failed:\n" + pane
+    assert words in lines[0], "the failure line does not carry the command's words:\n" + pane
+    assert "agent done" in _trace(tmp_path), _trace(tmp_path)
+
+
+def _run_ended_within(s, tmp_path):
+    """Read the editor until the trace says the agent's run is over."""
+    return wait_until(s, lambda: "agent done" in _trace(tmp_path), TURN_POLL_S,
+                      what="the end of the agent's run in the trace")
+
+
+def _failed_line(tmp_path, command, status):
+    """Run @command as the agent's run_command and give the pane's failure
+    line for @status ("" when the pane never said it or the run did not
+    end) and the whole pane."""
+    reply = "TOOL run_command %s@@TURN@@DONE it ran" % command
+    head = "%s %d" % (FAILED_LINE_HEAD, status)
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, reply, "auto")) as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("run it"); s.key("\r", delay=1.6)
+        said = _pane_seen_within(s, head, TURN_POLL_S)
+        ended = _run_ended_within(s, tmp_path)
+        pane = "\n".join(pane_text_with_history(s, [head]))
+    lines = [l for l in pane.splitlines() if head in l]
+    if not (said and ended and lines):
+        return "", pane + "\n-- trace --\n" + _trace(tmp_path)
+    return lines[0], pane
+
+
+SILENT_FAILURE_STATUS = 4
+
+
+# @scenario SC-ai-agent-40
+def test_agent_failed_command_that_printed_nothing_says_only_its_status(tmp_path):
+    """A command that fails without a word (`test -f`, `false`) is said with
+    its status alone: no colon left hanging before nothing."""
+    line, pane = _failed_line(tmp_path, "exit %d" % SILENT_FAILURE_STATUS,
+                              SILENT_FAILURE_STATUS)
+    assert line, "the pane does not say the command failed:\n" + pane
+    assert line.rstrip().endswith("exit status %d" % SILENT_FAILURE_STATUS), \
+        "the failure line of a silent command does not end with its status:\n" + pane
+
+
+BLANK_LEAD_STATUS = 5
+FIRST_WORDS = "first real words"
+
+
+# @scenario SC-ai-agent-40
+def test_agent_failed_command_shows_its_first_line_that_has_words(tmp_path):
+    """A command whose output starts with an empty line or a line of spaces
+    (a compiler banner, a test runner's spacing) shows its first line with
+    words, not a blank after the colon."""
+    command = "echo; echo '   '; echo %s; exit %d" % (FIRST_WORDS, BLANK_LEAD_STATUS)
+    line, pane = _failed_line(tmp_path, command, BLANK_LEAD_STATUS)
+    assert line, "the pane does not say the command failed:\n" + pane
+    assert FIRST_WORDS in line, "the failure line does not carry the first words:\n" + pane
 
 
 def _agent_server(captured, first_reply):

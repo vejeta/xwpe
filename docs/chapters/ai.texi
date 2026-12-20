@@ -1707,6 +1707,10 @@ group SIGTERM and, if it is still there two seconds later, SIGKILL; the pane
 then says @samp{run_command timed out after @var{N} s} and the model reads
 @samp{TOOL ERROR: timed out after @var{N} s}, so it can split the work or you
 can raise the key for a command that legitimately needs longer.  A command that
+ends with a status other than 0 is said in the pane whatever the model answers:
+@samp{[agent] run_command failed, exit status @var{N}: } and the first line it
+printed with words, or the status alone when it printed none (status 127 and
+@samp{not found} for a program the sandbox does not show).  A command that
 ignores SIGTERM therefore ends at the limit plus those two seconds.  The bound
 reaches the command's process group; a command that detaches itself from it
 (@command{setsid}, @command{nohup @dots{} &}) is beyond it and runs on.  A

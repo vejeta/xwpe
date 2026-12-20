@@ -45,6 +45,11 @@ Bugs fixed in 1.6.x:
   its share of the screen, like any window.  On a screen fewer than 23 rows
   tall they now end above the status line instead of running off the
   bottom.
+* A command the assistant runs that fails now says so in the assistant
+  pane, with its exit status and the first line it printed with words,
+  even when the assistant then answers as if it worked.  A program the
+  sandbox does not show used to leave only "no files changed" in the
+  review, with nothing to say the command never ran.
 * Two windows of files with the same name, such as two main.c in different
   folders, no longer show the same title once it is cut to fit: each keeps
   the folder that tells it from the other, and both titles change as soon
