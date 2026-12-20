@@ -31,6 +31,15 @@ pytestmark = [
 ]
 
 
+# The filter driver of the row that stores its data in the git folder, as
+# git-lfs does.  It is not named "lfs": a system with the git-lfs package has
+# filter.lfs.process in its /etc/gitconfig (the package's install step writes
+# it), and a process command takes precedence over the clean and smudge the
+# row configures, so on such a system git would run git-lfs instead of the
+# row's filter, and the row would no longer test what it is about.
+LFS_LIKE_DRIVER = "lfslike"
+
+
 def _printf(path, text):
     return "printf %%b %s > %s" % (shlex.quote(text.replace("\\", "\\\\").replace("\n", "\\n")),
                                    shlex.quote(path))
@@ -128,12 +137,12 @@ def test_v2_clean_filter_maps_change_to_same_bytes(tmp_path):
 def test_v4_lfs_like_filter_keeps_review_and_restore(tmp_path):
     ws = tmp_path / "ws"
     _repo(ws)
-    (ws / ".gitattributes").write_text("*.dat filter=lfs\n")
+    (ws / ".gitattributes").write_text("*.dat filter=%s\n" % LFS_LIKE_DRIVER)
     (ws / "a.dat").write_text("one\n")
-    _git(ws, "config", "filter.lfs.clean",
+    _git(ws, "config", "filter.%s.clean" % LFS_LIKE_DRIVER,
          "sh -c 'd=$(git rev-parse --git-dir)/lfs/objects; mkdir -p \"$d\" && tee \"$d/last\"'")
-    _git(ws, "config", "filter.lfs.smudge", "cat")
-    _git(ws, "config", "filter.lfs.required", "true")
+    _git(ws, "config", "filter.%s.smudge" % LFS_LIKE_DRIVER, "cat")
+    _git(ws, "config", "filter.%s.required" % LFS_LIKE_DRIVER, "true")
     _git(ws, "add", ".")
     _git(ws, "commit", "-q", "-m", "lfs")
     rows, trace = _review(tmp_path, ws, ["printf two > a.dat && echo ok"], keys=["r"], after=REVERT_ALL_DONE)

@@ -9,10 +9,40 @@ from conftest import changed_pixels
 from gui_owner import wait_for
 
 
+# A pixel of the close glyph: red well above both other channels.  The
+# coloured edges of text drawn with sub-pixel antialiasing (the default of
+# some systems' font settings, e.g. (146, 75, 13) at the edge of a black
+# letter on grey) mostly are not; with sub-pixel order and no LCD filter
+# (Xft.lcdfilter: lcdnone or lcdlegacy) some edges of the title's letters
+# are, so the finder keeps only the right-most group (_rightmost_group): the
+# close box sits right of the title.
+CLOSE_RED_MIN = 140
+CLOSE_RED_MARGIN = 100
+# Columns of red pixels further apart than this belong to different glyphs.
+CLOSE_GLYPH_GAP_PX = 4
+
+
+def _is_close_red(rgb):
+    """True for a pixel of the close glyph's red, not an antialiased edge."""
+    r, g, b = rgb
+    return r > CLOSE_RED_MIN and r - max(g, b) > CLOSE_RED_MARGIN
+
+
+def _rightmost_group(pts):
+    """The red pixels of the right-most glyph: those whose columns run without a gap from the right-most one."""
+    columns = sorted({x for x, _ in pts}, reverse=True)
+    left = columns[0]
+    for x in columns[1:]:
+        if left - x > CLOSE_GLYPH_GAP_PX:
+            break
+        left = x
+    return [(x, y) for x, y in pts if x >= left]
+
+
 def _find_close_x(img):
     """Pixel centroid of the red close glyph in a dialog's top border.
 
-    The close box is the only red glyph along the top edge of a centred
+    The close box is the right-most red glyph along the top edge of a centred
     dialog; scanning a top band for red pixels finds it without assuming a
     cell size."""
     w, h = img.size
@@ -20,11 +50,11 @@ def _find_close_x(img):
     pts = []
     for y in range(int(h * 0.10), int(h * 0.20)):
         for x in range(int(w * 0.30), int(w * 0.70)):
-            r, g, b = px[x, y]
-            if r > 140 and g < 80 and b < 80:
+            if _is_close_red(px[x, y]):
                 pts.append((x, y))
     if not pts:
         return None
+    pts = _rightmost_group(pts)
     return (sum(p[0] for p in pts) // len(pts),
             sum(p[1] for p in pts) // len(pts))
 

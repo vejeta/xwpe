@@ -71,6 +71,7 @@ env:
   XWPE_TEST_TOOLS_EXPECTED: >-
     gdb lldb-dap dlv scalac scala ga68 a68g de_DE.UTF-8
     Xvfb xdotool xwd xlogo xwininfo weston matchbox-window-manager
+    xfwm4 dbus-run-session
     magick xwdtopnm wl-clipboard wl-copy wl-paste
     fact:namespaces fact:open-network
 

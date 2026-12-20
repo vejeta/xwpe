@@ -387,16 +387,16 @@ def test_an_entry_that_became_a_link_since_it_was_listed_is_not_followed(helper,
     assert not (victim / "made.txt").exists(), "a link at a listed entry was followed: " + done.out
 
 
-INODE_REUSE_LIMIT = ("a file made again at a listed name got the listed inode back (ext4 does at "
-                     "once): the grant is by device and inode, and only a descriptor held from "
-                     "listing to rule would tell them apart; out of scope until the channel can "
-                     "carry descriptors")
+def test_an_entry_that_is_another_file_since_it_was_listed_is_not_granted(helper, tmp_path):
+    """A file made again at a listed name is not the listed file and gets no grant.
 
-
-def test_an_entry_that_is_another_file_since_it_was_listed_is_not_granted(helper, tmp_path, request):
-    """A file made again at a listed name is not the listed file and gets no grant.  Where the
-    file system hands the new file the old inode, the identity cannot see the swap: that run is
-    an expected failure, strict, so the day it holds the row says so."""
+    The listed file is kept alive by a second name outside the listed folder
+    while the new one is made, so the file system cannot hand the new file the
+    listed inode (ext4 reuses a freed inode at once, tmpfs does not): the row
+    asserts the same thing on every file system.  A freed inode handed back is
+    the identity's known limit (the grant is by device and inode; only a
+    descriptor held from listing to rule would tell the two apart), and no row
+    can make a file system do that at will."""
     need_floor_kernel(helper)
     place, options = step_view(tmp_path)
     folder = tmp_path / "top"
@@ -404,10 +404,10 @@ def test_an_entry_that_is_another_file_since_it_was_listed_is_not_granted(helper
     entry = folder / "entry"
     entry.write_text("a")
     listed = identity(entry)
+    os.link(entry, tmp_path / "listed-kept")   # the listed inode stays taken
     entry.unlink()
     entry.write_text("b")                # a new file at the same name
-    if identity(entry) == listed:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=INODE_REUSE_LIMIT))
+    assert identity(entry) != listed, "the new file got the listed inode while it was still in use"
     done = run_held(helper, stepped(options, "--ro", str(folder), "--rw-id", listed),
                     floor_probe(place, "write", entry))
     assert done.lines().get("write") != "ok" and entry.read_text() == "b", done.out
@@ -479,6 +479,23 @@ def test_a_canary_that_could_not_succeed_before_the_restriction_is_not_a_hold(he
 # ---- mutated copies of the helper must turn rows red -----------------------------------------
 
 LOCK_SOURCES = ["xwpe-contain.c", "we_contain_lock.c", "we_contain_lock.h", "we_contain_proto.h", "we_platform.h"]
+# The value of the helper's --probe word `seccomp` for a filter built by
+# libseccomp; any other ("table") is the helper's own table, built without it.
+PROBE_LIBSECCOMP = "libseccomp"
+
+
+def mutant_seccomp_flags():
+    """The compiler words that build the mutant's system call filter the way the helper under test has it.
+
+    configure uses libseccomp only when it is installed, and a helper built
+    without it loads its own table.  The mutant is built the same way, so a
+    system without libseccomp (no seccomp.h to include) still builds it and
+    the mutation rows run instead of skipping.
+    """
+    words, _ = probe_words(helper_path())
+    if words.get("seccomp") == PROBE_LIBSECCOMP:
+        return ["-DWPE_HAVE_LIBSECCOMP"], ["-lseccomp"]
+    return [], []
 
 
 def build_mutant(tmp_path, edits):
@@ -497,9 +514,10 @@ def build_mutant(tmp_path, edits):
                 text = text.replace(old, new, 1)
         (folder / name).write_text(text, encoding="utf-8")
     out = str(folder / "xwpe-contain")
+    defines, libs = mutant_seccomp_flags()
     argv = [cc, "-DHAVE_CONFIG_H", "-I", str(folder), "-I", ROOT, "-include", config, "-std=gnu17",
-            "-D_DEFAULT_SOURCE", "-D_XOPEN_SOURCE=600", "-DWPE_HAVE_LIBSECCOMP", "-o", out,
-            str(folder / "xwpe-contain.c"), str(folder / "we_contain_lock.c"), "-lseccomp"]
+            "-D_DEFAULT_SOURCE", "-D_XOPEN_SOURCE=600", *defines, "-o", out,
+            str(folder / "xwpe-contain.c"), str(folder / "we_contain_lock.c"), *libs]
     done = subprocess.run(argv, capture_output=True, text=True, timeout=120)
     if done.returncode != 0:
         pytest.skip("the mutated helper does not build here: " + done.stderr[-300:])

@@ -23,7 +23,9 @@ from host_tools import needs
 from build_config import requires
 from test_ai_changeset import _git, _git_commit, TWENTY, CHANGED_LINE
 from test_ai_changeset_scope import _drive, _edit_reply
-from test_ai_contain_d185_commit import FAKE_GPG, RUN_EDIT, _out, _run_c
+from test_ai_changeset import _trace_text
+from test_ai_changeset_overlay_page import PATH_TOO_DEEP_PANE, PATH_TOO_DEEP_TRACE
+from test_ai_contain_d185_commit import FAKE_GPG, RUN_EDIT, _end_of_commit, _out, _press_c, _run_c, _session
 from test_ai_contain_git_escapes import _repo
 from test_ai_contain_round13 import _head
 
@@ -44,8 +46,6 @@ FOLDER_NAME_BYTES = 200
 # The folders above a file in a short workspace: the file's own name and the
 # workspace come to this much less than the workspace git keeps.
 DEEP_FILE_MARGIN = 100
-# What the pane says when the commit's private copy of git cannot be mounted (bubblewrap before 0.12).
-PATH_TOO_DEEP_SENTENCE = "too deep for the sandbox's private copy of git"
 # The first bubblewrap that mounts mount options longer than one page.
 BWRAP_LONG_OPTIONS_VERSION = (0, 12)
 
@@ -310,14 +310,35 @@ def test_c_commits_in_a_4000_byte_workspace(tmp_path):
         pytest.skip("no bubblewrap version to say which of the two outcomes this system gives")
     ws = _commit_repo(tmp_path, _deep_workspace_bytes())
     before = _head(ws, tmp_path)
-    shown, trace = _run_c(tmp_path, ws, RUN_EDIT)
+    screen, ui = _run_c_whole_screen(tmp_path, ws)
     if version >= BWRAP_LONG_OPTIONS_VERSION:     # bubblewrap 0.12 and later mount the long options
-        assert _head(ws, tmp_path) != before, (str(shown)[-600:], trace[-400:])
+        assert _head(ws, tmp_path) != before, (screen[-600:], ui[-400:])
         return
     # Bubblewrap before 0.12 passes the options in one page: the commit has no
-    # read-only form, and the pane says why and what to do.
-    assert _head(ws, tmp_path) == before, trace[-400:]
-    assert PATH_TOO_DEEP_SENTENCE in " ".join(str(shown).split()), (str(shown)[-600:], trace[-400:])
+    # read-only form, and the assistant's pane says why and what to do
+    # (Messages only points there: "not committed (the pane says why)").
+    assert _head(ws, tmp_path) == before, ui[-400:]
+    for words in PATH_TOO_DEEP_PANE:      # the pane wraps the sentence; each line of it is whole on one row
+        assert words in screen, screen[-1200:]
+    assert PATH_TOO_DEEP_TRACE in ui, "no note in the trace:\n" + ui[-800:]
+
+
+def _run_c_whole_screen(tmp_path, ws):
+    """Press c after the run and return (the whole screen once the commit ended, the editor's trace).
+
+    The reason a commit was not made is said in the assistant's pane, beside
+    Messages, so the row reads every window on the screen, not Messages alone.
+    """
+    ui_path = tmp_path / "ui-trace.txt"
+    seen = {}
+
+    def press_c(s, trace):
+        _press_c(s)
+        _end_of_commit(s, trace)
+        seen["screen"] = "\n".join(r.rstrip() for r in s.display(drain=0))
+
+    _session(tmp_path, ws, RUN_EDIT, press_c, more={"XWPE_UI_TRACE": str(ui_path)})
+    return seen.get("screen", ""), _trace_text(ui_path)
 
 
 # @scenario SC-ai-agent-99

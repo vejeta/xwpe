@@ -268,16 +268,18 @@ def provided_by_farm(name):
     return engine_guard.is_baseline_tool(name) or name in declared
 
 
-def layer_reason(name):
+def layer_reason(name, declared=()):
     """Why a row of a display or console layer cannot use @name, or None.
 
     Three reasons, each naming the tool, so a reader can tell them apart:
     the machine has no such program, the farm does not provide it (a layer
     that ran anyway would start the program and have it denied), or it is
-    there and does not run."""
+    there and does not run.  @declared names the tools the service that
+    starts @name gives its own farm (start_service's XWPE_TEST_TOOLS): the
+    farm provides those to it whatever the job declared."""
     if shutil.which(name) is None:
         return MISSING_FORMAT % name
-    if not provided_by_farm(name):
+    if not provided_by_farm(name) and name not in declared:
         return "%s: %s" % (name, FARM_REFUSES)
     if not _usable_once(name):
         return "%s does not run" % name
@@ -293,9 +295,10 @@ def first_usable(names):
     return None
 
 
-def layer_unmet(layer, tools):
+def layer_unmet(layer, tools, declared=()):
     """The tools of @tools that a row of @layer cannot use, as the phrases a
-    layer gate lists, or an empty list when the layer can run.
+    layer gate lists, or an empty list when the layer can run.  @declared:
+    the tools the layer's own service gives its farm (see layer_reason).
 
     The one place the three layer gates (tests/x11, tests/wayland,
     tests/console) decide, so that a layer never runs on a host where its
@@ -306,7 +309,7 @@ def layer_unmet(layer, tools):
     passes the list to fail_the_session_on_expected before it skips."""
     unmet = []
     for spec in tools:
-        reasons = [layer_reason(name) for name in _alternatives(spec)]
+        reasons = [layer_reason(name, declared) for name in _alternatives(spec)]
         if all(reasons):
             unmet.append("%s: %s" % (spec, "; ".join(reasons)))
     return unmet
@@ -640,6 +643,32 @@ def _ask_landlock_abi():
     line = _first_line_of([CONTAIN_HELPER, "--probe"], re.compile(r"landlock=\d+ .*"))
     found = LANDLOCK_WORD.match(line) if line else None
     return found.group(0) if found else UNKNOWN_FORMAT % "unexpected output"
+
+
+def _landlock_at_least(level):
+    """`yes`, or `no: landlock=N` when the built helper measures a Landlock
+    level below @level, or the reason there is no measure.  A right that
+    only a newer kernel has (path sockets at 9, UDP at 10) is a fact of the
+    kernel, which a row declares instead of skipping on its own."""
+    answer = _ask_landlock_abi()
+    found = re.match(r"landlock=(\d+)$", answer)
+    if not found:
+        return answer
+    return YES if int(found.group(1)) >= level else "%s: %s" % (NO, answer)
+
+
+LANDLOCK_PATH_SOCKETS = 9    # the first level that scopes path sockets to the granted places
+LANDLOCK_UDP = 10            # the first level that refuses UDP itself
+
+
+def _ask_landlock_9():
+    """See _landlock_at_least: the level that scopes path sockets."""
+    return _landlock_at_least(LANDLOCK_PATH_SOCKETS)
+
+
+def _ask_landlock_10():
+    """See _landlock_at_least: the level that refuses UDP."""
+    return _landlock_at_least(LANDLOCK_UDP)
 
 
 # The probe of the address-space fact: a program that sets the soft limit the
@@ -1045,6 +1074,8 @@ FACTS = collections.OrderedDict([
     ("namespaces", Fact(_ask_namespaces, "the editor's bubblewrap starts here")),
     ("open-network", Fact(_ask_open_network, "pasta and ip are installed for a network-open sandbox")),
     ("landlock-abi", Fact(_ask_landlock_abi, "the Landlock level the built helper measures")),
+    ("landlock-9", Fact(_ask_landlock_9, "the kernel's Landlock scopes path sockets (level 9)")),
+    ("landlock-10", Fact(_ask_landlock_10, "the kernel's Landlock refuses UDP (level 10)")),
     ("plain-userns", Fact(_ask_plain_userns, "an unprivileged `unshare -Ur` runs")),
     ("bind-mount", Fact(_ask_bind_mount, "a bind mount made in own mounts, then a command run as the user")),
     ("address-space-limit", Fact(_ask_address_space_limit, "this system enforces an address-space limit (RLIMIT_AS)")),
@@ -1063,6 +1094,8 @@ DECLARABLE = {
     "namespaces": "this host gives no namespaces: %s",
     "open-network": "this host gives no open network: %s",
     "plain-userns": "this host refuses a plain user namespace (unshare -Ur): %s",
+    "landlock-9": "this kernel's Landlock does not scope path sockets (level 9 needed): %s",
+    "landlock-10": "this kernel's Landlock does not refuse UDP (level 10 needed): %s",
     "bind-mount": "this host cannot make a bind mount in own mounts and run a command as the user: %s",
     "address-space-limit": "this system does not enforce an address-space limit: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",

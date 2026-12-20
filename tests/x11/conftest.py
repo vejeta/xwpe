@@ -551,8 +551,10 @@ XFWM4_ARGV = [DBUS_SESSION_BIN, "--", XFWM4_BIN, "--compositor=off",
               "--sm-client-disable"]
 XFWM4_MARK = "window_manager_xfwm4"
 # What xfwm4 and the private bus start and leave running until they end
-# (the names the kernel gives them, 15 characters at most).
-XFWM4_DAEMONS = ["dbus-daemon", "xfwm4", "xfconfd"]
+# (the names the kernel gives them, 15 characters at most).  bwrap: where it
+# is installed, the image loader of the theme icons keeps its sandbox open as
+# long as xfwm4 runs.
+XFWM4_DAEMONS = ["dbus-daemon", "xfwm4", "xfconfd", "bwrap"]
 # No accessibility bridge and no virtual file system: neither is needed to
 # place a window, and each would start more programs through the bus.
 XFWM4_ENV = {"NO_AT_BRIDGE": "1", "GIO_USE_VFS": "local"}
@@ -605,7 +607,7 @@ def x_session_xfwm4(gui_owner, tmp_path_factory, request):
     row runs, so a run without one starts no second server.  The row is
     skipped, naming the reason, where xfwm4 is not installed."""
     unmet = host_tools.layer_unmet("X11 rows that resize under xfwm4",
-                                   XFWM4_REQUIRED)
+                                   XFWM4_REQUIRED, declared=XFWM4_TOOLS)
     if unmet:
         pytest.skip("%s: the rows that resize the editor's window need a "
                     "window manager that resizes" % ", ".join(unmet))

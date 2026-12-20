@@ -242,7 +242,8 @@ def test_the_scan_for_which_calls_sees_each_spelling(tmp_path):
 # the host it asks about (a fake resolv.conf, a stand-in program first on the
 # PATH, a fake /proc file), so it holds on every machine.
 
-FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "plain-userns", "bind-mount", "address-space-limit", "stub-host",
+FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "landlock-9", "landlock-10", "plain-userns", "bind-mount",
+              "address-space-limit", "stub-host",
               "renamed-tool-runs", "resolver", "git-guessed-identity",
               "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git", "bubblewrap"]
 MULTICALL_SLEEP = '#!/bin/sh\ncase "${0##*/}" in sleep) exit 0;; *) exit 1;; esac\n'
@@ -698,6 +699,28 @@ def test_a_host_that_refuses_a_plain_user_namespace_gives_a_reason(owner, monkey
     monkeypatch.setitem(owner.FACTS, "plain-userns", owner.Fact(ask=lambda: "yes", tells="x"))
     monkeypatch.setattr(owner, "_fact_answers", {})
     assert owner.fact_reason("plain-userns") is None
+
+
+# @scenario SC-platform-host-tools-05
+@pytest.mark.parametrize("measured,fact,answer", [
+    ("landlock=8", "landlock-9", "no: landlock=8"),       # the hosted runner's kernel
+    ("landlock=8", "landlock-10", "no: landlock=8"),
+    ("landlock=9", "landlock-9", "yes"),
+    ("landlock=9", "landlock-10", "no: landlock=9"),
+    ("landlock=10", "landlock-10", "yes"),
+    ("landlock=11", "landlock-9", "yes"),
+    ("no helper built", "landlock-9", "no helper built"),  # no measure: said as it is, never a yes
+])
+def test_a_landlock_level_fact_reads_the_level_the_helper_measures(owner, monkeypatch, measured, fact, answer):
+    """A row that needs a newer kernel's Landlock right declares the level: a
+    kernel below it is a declared absence with the measured level in the
+    reason, and a helper that measured nothing never reads as yes."""
+    monkeypatch.setattr(owner, "_ask_landlock_abi", lambda: measured)
+    assert owner.FACTS[fact].ask() == answer
+    if answer == owner.YES:
+        assert owner.fact_reason(fact) is None
+    else:
+        assert answer.split(": ", 1)[-1] in owner.fact_reason(fact)   # the reason names what was measured
 
 
 # @scenario SC-platform-host-tools-05

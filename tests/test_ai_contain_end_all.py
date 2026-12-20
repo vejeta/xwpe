@@ -29,10 +29,22 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)              # the inner program runs under python -I, without the tests folder
 import procinfo                       # noqa: E402
+from host_tools import needs          # noqa: E402
 ROOT = os.path.dirname(HERE)
+# The sandboxed command's interpreter: one from the system view the helper
+# grants (SYSTEM_VIEW), not a virtual environment under the user's home.
 PYTHON = shutil.which("python3") or "/usr/bin/python3"
+# The inner program's interpreter: this file imports pytest, which the suite's
+# own interpreter has and a system python3 may not (a CI runner's has not).
+INNER_PYTHON = sys.executable
 SYSTEM_VIEW = ["/usr", "/etc", "/lib", "/lib64", "/bin", "/sbin"]
+# The fresh user and process namespace.  A host that refuses a plain
+# `unshare -Ur` (Ubuntu restricts unprivileged user namespaces to programs
+# with a profile) cannot give it: the rows that need it declare the fact
+# (NAMESPACE_FACT), so there they read as a declared absence, not a failure.
 NAMESPACE = ["unshare", "-Urp", "--fork", "--mount-proc"]
+NAMESPACE_FACT = "fact:plain-userns"
+pytestmark = needs(NAMESPACE_FACT)
 RUN_TIMEOUT_S = 90
 LEFTOVER_S = 60                       # a leftover daemon ends by itself soon after the row
 LANDLOCK_SCOPE_ABI = 6
@@ -218,7 +230,7 @@ def run_in_namespace(tmp_path, mode):
     work.mkdir()
     os.mkfifo(str(work / "go"))
     (work / "cmd.py").write_text(COMMAND)
-    done = subprocess.run(NAMESPACE + [PYTHON, "-I", os.path.abspath(__file__), "inner", helper, mode, str(work)],
+    done = subprocess.run(NAMESPACE + [INNER_PYTHON, "-I", os.path.abspath(__file__), "inner", helper, mode, str(work)],
                           capture_output=True, text=True, timeout=RUN_TIMEOUT_S)
     answers = dict(l.split("=", 1) for l in done.stdout.split() if "=" in l)
     assert "daemon" in answers, "the inner program did not finish:\n%s\n%s" % (done.stdout, done.stderr)

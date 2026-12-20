@@ -23,6 +23,7 @@ import sys
 import pytest
 
 from contain_support import CHANNEL_READ_MAX, PROBE_SRC, channel_status, probe_lines
+from host_tools import needs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -187,8 +188,8 @@ def test_a_file_cannot_be_made_outside_the_view(helper, tmp_path):
     assert not target.exists()
 
 
+@needs("fact:landlock-9")
 def test_a_path_socket_outside_the_view_is_refused(helper, tmp_path):
-    need_abi(helper, 9)
     place, options = view(tmp_path)
     folder = tmp_path / "sockets"
     folder.mkdir()
@@ -231,8 +232,8 @@ def datagram_arrived(udp):
         return False
 
 
+@needs("fact:landlock-10")
 def test_no_network_refuses_tcp_and_udp(helper, tmp_path):
-    need_abi(helper, 10)
     place, options = view(tmp_path)
     tcp, tcp_port, udp, udp_port = listeners()
     try:
