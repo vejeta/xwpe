@@ -4510,7 +4510,8 @@ static int e_opt_getch(const W_OPTSTR *o)
  *
  * The dialog keeps its new place when something floats over it and goes
  * away (the owner redraws it there), and the owner holds the background the
- * move saved, so a resize drops the right one.  A resize centres it again.
+ * move saved, so a resize drops the right one.  A resize leaves it there
+ * too, moved in only as far as it must to stay whole on the screen.
  */
 void e_opt_box_follow(W_OPTSTR *o)
 {

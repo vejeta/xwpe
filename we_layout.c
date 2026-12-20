@@ -280,11 +280,38 @@ static void wpe_box_screen(int *scol, int *slns)
 }
 
 /**
+ * wpe_box_keep_moved - A box the user moved stays where they put it.
+ * @at: the cells the rule gave the box now (its size is the size to keep);
+ *   receives the place to use.
+ * @was: the cells the user left the box on.
+ * @scol: @slns: the screen as it is now.
+ *
+ * The box keeps its corner.  When that corner no longer lets it sit whole
+ * between the menu bar and the status row it is moved the least that does,
+ * so a smaller window never hides part of a dialog the user placed.
+ */
+static void wpe_box_keep_moved(WpeBoxRect *at, const WpeBoxRect *was,
+                               int scol, int slns)
+{
+ int w = at->bx_right - at->bx_left + 1;
+ int h = at->bx_bottom - at->bx_top + 1;
+ int last_row = slns - 1 - WPE_BOX_STATUS_ROWS;
+ int left = was->bx_left, top = was->bx_top;
+
+ if (left + w > scol) left = scol - w;
+ if (left < 0) left = 0;
+ if (top + h - 1 > last_row) top = last_row - h + 1;
+ if (top < WPE_BOX_FIRST_ROW) top = WPE_BOX_FIRST_ROW;
+ wpe_box_set(at, left, top, left + w - 1, top + h - 1);
+}
+
+/**
  * wpe_box_put - Compute where a box goes now and say so in the trace.
  */
 static void wpe_box_put(WpeBox *box)
 {
  int scol, slns;
+ WpeBoxRect was = box->at;
 
  if (box->refresh != NULL)
  {
@@ -294,6 +321,8 @@ static void wpe_box_put(WpeBox *box)
  }
  wpe_box_screen(&scol, &slns);
  wpe_box_place(&box->place, scol, slns, &box->at, &box->fits);
+ if (box->moved)
+  wpe_box_keep_moved(&box->at, &was, scol, slns);
  wpe_ui_trace("layout placed %s at %d,%d %dx%d%s", box->what ? box->what : "a box",
               box->at.bx_left, box->at.bx_top,
               box->at.bx_right - box->at.bx_left + 1,
@@ -358,6 +387,7 @@ WpeBoxDrawn wpe_box_open(WpeBox *box)
  wpe_paint_modal_enter(box->what);
  box->slot = slot < WPE_LAYOUT_STACK_MAX ? slot : WPE_LAYOUT_STACK_MAX - 1;
  box->pic = NULL;
+ box->moved = 0;
  box->open = WPE_BOX_OPEN;
  layout_stack[box->slot] = box;
  layout_open++;
@@ -421,12 +451,14 @@ int wpe_box_depth(void)
  * @box: an open box.
  * @dx: @dy: the cells it moved by.
  *
- * The box keeps the place the user gave it for as long as the screen keeps
- * its size, so a picker closing over the dialog redraws the dialog where
- * the user left it.  The next resize places it by its rule again.
+ * The box keeps the place the user gave it: a picker closing over the
+ * dialog redraws it where the user left it, and a resize leaves it there
+ * (wpe_box_keep_moved), moving it only as far as it needs to stay whole on
+ * the screen.
  */
 void wpe_box_move(WpeBox *box, int dx, int dy)
 {
+ box->moved = 1;
  box->at.bx_left += dx;
  box->at.bx_right += dx;
  box->at.bx_top += dy;

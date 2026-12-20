@@ -1780,6 +1780,13 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A dialog you moved with Alt-F2 or the mouse now stays where you put it
+  when the terminal or the window changes size, as a window does in Turbo
+  Vision.  It used to jump back to the centre.  If the new size leaves no
+  room for that place, the dialog moves only as far as it must to sit whole
+  between the menu bar and the status line.  A dialog you did not move is
+  still centred.  The same on the terminal, X11 and Wayland.
+
 * Your home is now empty for the assistant's commands and for your hosted
   command at every path where the same folder is mounted, not only at the
   one the editor knows it by: a bind of the home at another path, a part of

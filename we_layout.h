@@ -89,6 +89,7 @@ typedef struct WpeBox
  void *pic;               /* the background the box saved (PIC *); the owner drops it on a resize */
  int open;               /* WpeBoxOpen: the loop still has to close a resize-GONE box */
  int slot;                /* its place in the owner's stack */
+ int moved;               /* the user moved it (wpe_box_move): a placement keeps its corner, moved in only as far as it must to fit */
 } WpeBox;
 
 /* What the owner needs of the editor, given once at start. */
@@ -118,8 +119,9 @@ void        wpe_box_hide(WpeBox *box);
    pressed after it was shown) or is a place to type or move
    (wpe_paint_modal_getch, keeping what was typed ahead). */
 int         wpe_box_depth(void);
-/* A box the user moved keeps its new place until the next resize, which
-   centres it again by its rule. */
+/* A box the user moved keeps its new place across a resize, moved in only as
+   far as it must be to sit whole on the screen; a box never moved is placed
+   by its rule again. */
 void        wpe_box_move(WpeBox *box, int dx, int dy);
 /* Draw an open box again where it is: a picker that floated over a dialog
    has gone, and the dialog must be whole again without being placed anew. */

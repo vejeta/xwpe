@@ -455,12 +455,13 @@ def test_the_message_box_after_a_resize_is_where_it_opens_at_that_size(xwpe, fol
 # @scenario SC-box-07
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
-def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize_centres_it(xwpe):
+def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize(xwpe):
     """The AI settings dialog moved four columns left with Alt-F2, a picker
     opened over it and closed: the dialog is drawn again where the user left
     it (the same pixels as right after the move, and not those of the place
-    it opened at).  Then the window is resized and the owner centres it by
-    its rule again, at the place it has when opened fresh at that size."""
+    it opened at).  Then the window is resized and the dialog stays at the
+    column and row the user left it on, moved in only if the window became
+    too narrow for that place."""
     _let_the_window_be_sized(xwpe)
     try:
         _size(xwpe, FULL_W, FULL_H)
@@ -494,11 +495,18 @@ def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize_centres_it(
         "after the move, within %s" % (changed_pixels(moved, kept), _where(moved, kept))
     placed = _placements(xwpe, "a dialog")
     assert len(placed) >= 3, "the owner placed the dialog %d times: %r" % (len(placed), placed)
-    after_resize, fresh = placed[-2], placed[-1]
+    opened_at, after_resize, fresh = placed[0], placed[-2], placed[-1]
     assert after_resize[:2] == fresh[:2], "the grid changed between the two: %r" % placed
-    assert after_resize == fresh, \
-        "after the resize the dialog is at %r, opened fresh it is at %r" % (
-            after_resize, fresh)
+    cols, width = after_resize[0], after_resize[4]
+    kept_left = min(max(0, opened_at[2] - MOVE_LEFT_BY), cols - width)
+    assert after_resize[2] == kept_left, \
+        "after the resize the dialog is at column %d, the user left it at %d (opened at %d)" % (
+            after_resize[2], kept_left, opened_at[2])
+    assert after_resize[3] == opened_at[3], \
+        "the resize moved the dialog off its row: %r, opened at %r" % (after_resize, opened_at)
+    assert fresh[2:4] != after_resize[2:4], \
+        "the dialog opened fresh at this size lands on the kept place %r too: " \
+        "the row cannot tell keeping from centring" % (fresh,)
 
 
 # @scenario SC-box-05

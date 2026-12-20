@@ -14,8 +14,9 @@ owner's too (second half of the rows; a long file operation shows no box
 now, it names the file on the status row): each
 is placed by a rule for the screen as it is now, so a resize centres it
 again, the About and System Info boxes are centred and never reach the
-status row, a dialog the user moved keeps its place until the next resize,
-and a question that is longer than the screen still shows its buttons.
+status row, a dialog the user moved keeps its place across a resize (moved
+in only as far as it must to stay whole), and a question that is longer
+than the screen still shows its buttons.
 
 Rows: tests/x11/test_box_layout.py and tests/wayland/test_box_layout.py
 are the graphical twins; the placement rules are in test_layout (make
@@ -537,6 +538,8 @@ def test_a_folder_removal_shows_no_box_and_a_resize_leaves_the_screen_whole(tmp_
 
 AI_TITLE = "AI settings"
 MOVE_LEFT_BY = 4
+MOVE_BY = 4
+FAR = 30               # a move that no 80x24 screen can hold
 CENTRE_SLACK = 1       # an odd width is centred to either neighbour
 
 
@@ -553,13 +556,13 @@ needs_ai = requires("enable-ai")
 
 # @scenario SC-box-07
 @needs_ai
-def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize_centres_it(tmp_path):
+def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize(tmp_path):
     """The dialog is moved left (by four columns, or by what its margin
     allows); a picker floats over it and is
     closed, and the dialog is drawn again where the user left it (not
-    centred anew); then the terminal is resized and the owner centres it by
-    its rule again.  The rows for the second half have always held; the
-    first half is the owner's `redraw in place`."""
+    centred anew); then the terminal is resized and the dialog stays where
+    the user left it.  The first half is the owner's `redraw in place`; the
+    second half is the place a resize keeps."""
     with _open_ai_settings(tmp_path) as w:
         _, _, opened_left, opened_right = _titled_frame(w.display(), AI_TITLE)
         # The box opens near the left edge of 80 columns: a move wider than
@@ -576,12 +579,108 @@ def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize_centres_it(
         w.key(ESC, delay=0.8)
         kept = _titled_frame(w.display(), AI_TITLE)
         w.resize(100, 30, delay=1.0)
-        centred = _titled_frame(w.display(), AI_TITLE)
+        after_resize = _titled_frame(w.display(), AI_TITLE)
     assert moved[2] == opened_left - move_by, \
         "the keyboard move of %d did not move the dialog from column %d (now %d)" % (
             move_by, opened_left, moved[2])
     assert kept == moved, "the dialog was drawn at %r after the picker, not where it was left, %r" % (
         kept, moved)
+    assert after_resize == moved, \
+        "a resize to 100 columns left the dialog at %r, not where the user put it, %r" % (
+            after_resize, moved)
+
+
+def _move_dialog(w, keys, count):
+    """Alt-F2, `count` presses of the arrow `keys`, Enter."""
+    w.key(ALT_F2, delay=0.6)
+    w.key(keys * count, delay=1.0)
+    w.key(ENTER, delay=0.6)
+
+
+# @scenario SC-box-07
+@needs_ai
+def test_a_moved_dialog_resized_larger_keeps_its_place(tmp_path):
+    """The dialog is moved four columns right and two rows down on 80x30,
+    the terminal grows to 120x40: the dialog stays at the cells the user put
+    it on, it is not centred again."""
+    with _open_ai_settings(tmp_path) as w:
+        _move_dialog(w, RIGHT, MOVE_BY)
+        _move_dialog(w, DOWN, MOVE_BY // 2)
+        moved = _titled_frame(w.display(), AI_TITLE)
+        w.resize(120, 40, delay=1.0)
+        after = _titled_frame(w.display(), AI_TITLE)
+    assert after == moved, \
+        "after the terminal grew the dialog is at %r, the user left it at %r" % (after, moved)
+
+
+SGR_PRESS, SGR_MOTION = 0, 32          # left button down, motion with it held
+DRAG_RIGHT_BY, DRAG_DOWN_BY = 6, 3
+
+
+def _sgr_mouse(button, col, row, final):
+    """An SGR mouse report for the 0-based cell (col, row); `final` is M for
+    a press or a motion, m for the release."""
+    return "\033[<%d;%d;%d%s" % (button, col + 1, row + 1, final)
+
+
+# @scenario SC-box-07
+@needs_ai
+def test_a_dialog_dragged_by_its_title_keeps_its_place_after_a_resize(tmp_path):
+    """The dialog is dragged by its title with the mouse, six columns right
+    and three rows down, then the terminal grows to 120x40: it stays where
+    the mouse left it, as after a move with Alt-F2.  It opens on 100 columns,
+    which leave it room on the right for the whole drag."""
+    with _open_ai_settings(tmp_path, cols=100) as w:
+        top, _, left, _ = _titled_frame(w.display(), AI_TITLE)
+        col = w.display()[top].index(AI_TITLE)
+        w.key(_sgr_mouse(SGR_PRESS, col, top, "M"), delay=0.3)
+        w.key(_sgr_mouse(SGR_MOTION, col + DRAG_RIGHT_BY, top + DRAG_DOWN_BY, "M"), delay=0.3)
+        w.key(_sgr_mouse(SGR_PRESS, col + DRAG_RIGHT_BY, top + DRAG_DOWN_BY, "m"), delay=0.6)
+        dragged = _titled_frame(w.display(), AI_TITLE)
+        w.resize(120, 40, delay=1.0)
+        after = _titled_frame(w.display(), AI_TITLE)
+    assert (dragged[0], dragged[2]) == (top + DRAG_DOWN_BY, left + DRAG_RIGHT_BY), \
+        "the drag left the dialog at %r, opened at row %d column %d" % (dragged, top, left)
+    assert after == dragged, \
+        "after the terminal grew the dragged dialog is at %r, the mouse left it at %r" % (
+            after, dragged)
+
+
+# @scenario SC-box-07
+@needs_ai
+def test_a_moved_dialog_resized_smaller_is_moved_the_least_and_stays_whole(tmp_path):
+    """On 120x40 the dialog is moved well right and down; the terminal shrinks
+    to 80x24 so its place is gone.  It is moved only as far as needed to sit
+    whole inside the screen: the same size, right edge on the last column or
+    where it was if that fits, bottom on the last row above the status row,
+    never under the menu bar."""
+    with _open_ai_settings(tmp_path, cols=120, rows=40) as w:
+        _move_dialog(w, RIGHT, FAR)
+        _move_dialog(w, DOWN, FAR // 2)
+        moved = _titled_frame(w.display(), AI_TITLE)
+        w.resize(80, 24, delay=1.0)
+        after = _titled_frame(w.display(), AI_TITLE)
+    width = moved[3] - moved[2] + 1
+    height = moved[1] - moved[0] + 1
+    assert (after[3] - after[2] + 1, after[1] - after[0] + 1) == (width, height), \
+        "the dialog was cut or resized: %r became %r" % (moved, after)
+    assert after[2] == min(moved[2], 80 - width), \
+        "the left edge is at %d, the least move is %d" % (after[2], min(moved[2], 80 - width))
+    assert after[0] == max(FIRST_ROW, min(moved[0], 24 - 1 - height)), \
+        "the top is at %d, the least move is %d" % (
+            after[0], max(FIRST_ROW, min(moved[0], 24 - 1 - height)))
+    assert after[1] <= 24 - 2, "the dialog reaches the status row: %r" % (after,)
+    assert after != moved, "the move left the place unchanged, the test proves nothing"
+
+
+# @scenario SC-box-07
+@needs_ai
+def test_a_dialog_never_moved_is_centred_again_after_a_resize(tmp_path):
+    """A dialog the user did not move is still centred by its rule when the
+    terminal changes size."""
+    with _open_ai_settings(tmp_path) as w:
+        w.resize(100, 30, delay=1.0)
+        centred = _titled_frame(w.display(), AI_TITLE)
     width = centred[3] - centred[2] + 1
     assert abs(centred[2] - (100 - width) // 2) <= CENTRE_SLACK, \
         "a resize left the dialog at column %d, not centred on 100 columns" % centred[2]
@@ -589,20 +688,22 @@ def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize_centres_it(
 
 # @scenario SC-box-07
 @needs_ai
-def test_a_resize_during_the_keyboard_move_goes_on_from_the_centred_place(tmp_path):
+def test_a_resize_during_the_keyboard_move_goes_on_from_the_kept_place(tmp_path):
     """Alt-F2 starts the move, the terminal is resized, an arrow moves the
-    dialog one more cell: it moves from where the owner centred it, as a
-    frame that is whole, not from the place it had on the old screen."""
+    dialog one more cell: it moves from where the user had put it (kept by
+    the resize), as a frame that is whole."""
     with _open_ai_settings(tmp_path) as w:
+        _, _, opened_left, _ = _titled_frame(w.display(), AI_TITLE)
         w.key(ALT_F2, delay=0.6)
         w.key(LEFT * MOVE_LEFT_BY, delay=1.0)
         w.resize(100, 30, delay=1.0)
         w.key(RIGHT, delay=0.8)
         after = _titled_frame(w.display(), AI_TITLE)
         w.key(ENTER, delay=0.6)
-    width = after[3] - after[2] + 1
-    assert abs(after[2] - ((100 - width) // 2 + 1)) <= CENTRE_SLACK, \
-        "the dialog is at column %d after the resize and one step right, not one right of the centre" % after[2]
+    kept_left = max(0, opened_left - MOVE_LEFT_BY)    # the mover stops at column 0
+    assert after[2] == kept_left + 1, \
+        "the dialog is at column %d after the resize and one step right, not %d" % (
+            after[2], kept_left + 1)
 
 
 # ---- a dialog cut by a small screen -----------------------------------------

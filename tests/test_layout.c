@@ -579,12 +579,44 @@ static void test_move_redraw_and_refresh(void)
 	chk("the old background was dropped", dropped, 1);
 	chk("the refresh did not run again", refreshed, 1);
 
-	/* A resize centres it again. */
+	/* A resize leaves it where the user put it. */
 	screen_cols = 100;
 	wpe_layout_note_resize(80, 24);
 	wpe_layout_run_pending();
 	chk("the walk refreshed it", refreshed, 2);
-	chk("a resize centres it again", a.at.bx_left, 35);
+	chk("a resize keeps the moved place", a.at.bx_left, 15);
+	chk("and the row", a.at.bx_top, 11);
+
+	/* A screen too small for that place moves it the least. */
+	wpe_box_move(&a, 60, 5);
+	screen_cols = 80;
+	screen_rows = 20;
+	wpe_layout_note_resize(100, 24);
+	wpe_layout_run_pending();
+	chk("moved in at the right edge", a.at.bx_right, 79);
+	chk("the size is kept when moved in", a.at.bx_right - a.at.bx_left + 1, 30);
+	chk("moved up to the last row above the status row", a.at.bx_bottom, 18);
+
+	/* A screen smaller than the box: it is cut to the room between the bar
+	   and the status row, from the first column and row, and says so. */
+	screen_cols = 20;
+	screen_rows = 6;
+	wpe_layout_note_resize(80, 20);
+	wpe_layout_run_pending();
+	chk("a moved box on a too small screen is clipped", a.fits, 0);
+	chk_rect("cut to the room between the bar and the status row", &a.at,
+	         0, 1, 19, 4);
+	wpe_box_close(&a);
+	screen_cols = 80;
+	screen_rows = 24;
+
+	/* The same box closed and opened again was not moved this time: a
+	   resize centres it again. */
+	chk("open again", wpe_box_open(&a), WPE_BOX_DRAWN);
+	screen_cols = 100;
+	wpe_layout_note_resize(80, 24);
+	wpe_layout_run_pending();
+	chk("a resize centres a box never moved", a.at.bx_left, 35);
 	wpe_box_close(&a);
 	screen_cols = 80;
 }
