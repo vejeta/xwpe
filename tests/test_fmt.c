@@ -292,25 +292,6 @@ static void test_blocks(void)
   chk_guard("B guard", mem, 24);
 }
 
-/* @scenario SC-fmt-13 */
-/* A path cut at its front keeps the end of the name, whole characters. */
-static void test_shown_tail(void)
-{
-  unsigned char mem[MEM_MAX];
-  char *b = fresh(mem, 12);
-
-  chk_int("T1 cut", wpe_fmt_shown_tail(b, 12, "/home/user/project/file.c"), 1);
-  chk_str("T1 text", b, "...t/file.c");
-  chk_guard("T1 guard", mem, 12);
-  b = fresh(mem, 12);
-  chk_int("T2 whole", wpe_fmt_shown_tail(b, 12, "a/b.c"), 0);
-  chk_str("T2 text", b, "a/b.c");
-  b = fresh(mem, 8);
-  chk_int("T3 cut", wpe_fmt_shown_tail(b, 8, "/dir/" EURO EURO EURO ".c"), 1);
-  chk_int("T3 starts a character", (unsigned char) b[3] != 0x82 && (unsigned char) b[3] != 0xAC, 1);
-  chk_guard("T3 guard", mem, 8);
-}
-
 /* @scenario SC-fmt-14 */
 /* A name in a place of its own inside a longer sentence. */
 static void test_add_shown(void)
@@ -423,7 +404,6 @@ int main(void)
   test_pieces_heap();
   test_array_faces();
   test_blocks();
-  test_shown_tail();
   test_add_shown();
   test_end_of_the_wrong_kind();
   test_cut_len();

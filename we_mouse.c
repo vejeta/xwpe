@@ -1397,7 +1397,10 @@ void e_eck_mouse(FENSTER *f, int sw)
  why = e_hold_follow("a window dragged by its title or corner", E_HOLD_ON_EVENT,
                      e_eck_step, &d);
  if (d.moved)
+ {
   f->zoom = 0;
+  e_window_placed_by_user(f);
+ }
  if (e_hold_why_is_desk_change(why))
   return;
  e_ed_rahmen(f, 1);

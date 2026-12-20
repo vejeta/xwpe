@@ -1035,6 +1035,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
  f->ins = 1;
  f->save = 0;
  f->zoom = 0;
+ f->placed_by_user = 0;
  f->ed = cn;
  f->pic = NULL;
  f->hlp_str = e_hlp_str[0];

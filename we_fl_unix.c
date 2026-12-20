@@ -84,27 +84,58 @@ int SpecialError(char *text, int sw, FARBE *f, char *file, int line)
 
 */
 
-/* e_fm_centered_geometry - choose the File Manager box size + position for the
-   current terminal.  It grows to about three-quarters of the screen, clamped to
-   a sane minimum (the classic ~56x21) and maximum, then centres it.  So on a big
-   terminal the dir-tree and file-list boxes get many more rows and a bit more
-   width, instead of a fixed small box pinned near the top-left; on an 80x24
-   terminal it stays about its historical size.  Every inner widget already
-   derives from f->a/f->e (NUM_COLS/LINES_ON_SCREEN are window-relative), so this
-   is the one place the size needs choosing -- the rest scales for free. */
-static void e_fm_centered_geometry(FENSTER *f)
+/**
+ * e_fm_centered_geometry - The File Manager window's size and place for the
+ * screen as it is now.
+ * @f: the File Manager window.
+ *
+ * It grows to about three-quarters of the screen, clamped to a sane minimum
+ * (the classic ~56x21) and maximum, then centres it.  So on a big terminal
+ * the dir-tree and file-list boxes get many more rows and a bit more width,
+ * instead of a fixed small box pinned near the top-left; on an 80x24 terminal
+ * it stays about its historical size.  Every inner widget already derives
+ * from f->a/f->e (NUM_COLS/LINES_ON_SCREEN are window-relative), so this is
+ * the one place the size needs choosing -- the rest scales for free.  The
+ * window is placed by it when it opens and again after every resize, so the
+ * user finds it, and a box over it, at the same place whether the terminal
+ * had that size from the start or was made that size.  On a screen smaller
+ * than the least size the window is cut to the room between the bar and the
+ * status row, so its last line of keys and its lower edge stay on the
+ * screen; never below the height its lists need for a row of names between
+ * their scroll bar's arrows, so on a screen shorter than that the lists stay
+ * whole and the window's lower rows go past the status row instead.
+ */
+#define FM_SHARE_NUM   3     /* the window takes this share of the screen ... */
+#define FM_SHARE_DEN   4
+#define FM_MIN_W      55     /* never smaller than the old box   */
+#define FM_MAX_W      77     /* ...nor stretched edge to edge     */
+#define FM_MIN_H      20
+#define FM_MAX_H      29     /* cap height -> ~20 rows of listing */
+#define FM_FIRST       1     /* first column and row it may start on */
+#define FM_BELOW       1     /* the status row under its last row */
+#define FM_LIST_TOP    6     /* the lists' first row, below the window's top */
+#define FM_SHORT_LIST_BELOW 1 /* a short window's list ends this far above its lower edge */
+#define FM_LEAST_LIST_ROWS  2 /* the scroll bar's two arrows */
+#define FM_LEAST_H     (FM_LIST_TOP + FM_LEAST_LIST_ROWS + FM_SHORT_LIST_BELOW)
+
+void e_fm_centered_geometry(FENSTER *f)
 {
-  int w = MAXSCOL * 3 / 4;          /* width  as an (e.x - a.x) offset */
-  int h = MAXSLNS * 3 / 4;          /* height as an (e.y - a.y) offset */
+  int w = MAXSCOL * FM_SHARE_NUM / FM_SHARE_DEN;   /* width  as an (e.x - a.x) offset */
+  int h = MAXSLNS * FM_SHARE_NUM / FM_SHARE_DEN;   /* height as an (e.y - a.y) offset */
+  int room_w = MAXSCOL - 1 - FM_FIRST;
+  int room_h = MAXSLNS - 1 - FM_BELOW - FM_FIRST;
   int ax, ay;
 
-  if(w < 55)       w = 55;          /* never smaller than the old box   */
-  else if(w > 77)  w = 77;          /* ...nor stretched edge to edge     */
-  if(h < 20)       h = 20;
-  else if(h > 29)  h = 29;          /* cap height -> ~20 rows of listing */
+  if(w < FM_MIN_W)       w = FM_MIN_W;
+  else if(w > FM_MAX_W)  w = FM_MAX_W;
+  if(h < FM_MIN_H)       h = FM_MIN_H;
+  else if(h > FM_MAX_H)  h = FM_MAX_H;
+  if(w > room_w)  w = room_w;
+  if(h > room_h)  h = room_h;
+  if(h < FM_LEAST_H)  h = FM_LEAST_H;
 
-  ax = (MAXSCOL - w) / 2;  if(ax < 1) ax = 1;
-  ay = (MAXSLNS - h) / 2;  if(ay < 1) ay = 1;
+  ax = (MAXSCOL - w) / 2;  if(ax < FM_FIRST) ax = FM_FIRST;
+  ay = (MAXSLNS - h) / 2;  if(ay < FM_FIRST) ay = FM_FIRST;
   f->a = e_set_pnt(ax, ay);
   f->e = e_set_pnt(ax + w, ay + h);
 }
@@ -172,6 +203,7 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   f->dtmd = DTMD_FILEMANAGER;
   f->save = 0;
   f->zoom = 0;
+  f->placed_by_user = 0;
   f->ed = cn;
   f->c_sw = NULL;
   f->c_st = NULL;
@@ -381,7 +413,7 @@ int WpeDrawFileManager(FENSTER * f)
       e_pr_char(i, j, ' ', f->fb->nt.fb);
 
   if(NUM_LINES_ON_SCREEN <= 17)
-    by = -1;
+    by = FM_SHORT_LIST_BELOW - 2;   /* no row of keys: the lists end a row above the edge */
   else if(b->sw != 0 || NUM_LINES_ON_SCREEN <= 19)
     by = 2;
 
@@ -482,7 +514,7 @@ int WpeDrawFileManager(FENSTER * f)
   b->fw->mye = f->e.y;
   b->fw->xa = f->a.x + b->xfa;
   b->fw->xe = b->fw->xa + b->xfd;
-  b->fw->ya = f->a.y + 6;
+  b->fw->ya = f->a.y + FM_LIST_TOP;
   b->fw->ye = f->e.y - 2 - by;
   b->dw->mxa = f->a.x;
   b->dw->mxe = f->e.x;
@@ -490,7 +522,7 @@ int WpeDrawFileManager(FENSTER * f)
   b->dw->mye = f->e.y;
   b->dw->xa = f->a.x + b->xda;
   b->dw->xe = b->dw->xa + b->xdd;
-  b->dw->ya = f->a.y + 6;
+  b->dw->ya = f->a.y + FM_LIST_TOP;
   b->dw->ye = f->e.y - 2 - by;
 
   /* slider bars for file list */
@@ -4302,6 +4334,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   f->ins = 0;      /* the insert mode of text, which a list has none of: the kind is held below */
   f->save = 0;
   f->zoom = 0;
+  f->placed_by_user = 0;
   f->ed = cn;
   f->c_sw = NULL;
   f->c_st = NULL;

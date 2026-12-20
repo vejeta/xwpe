@@ -563,7 +563,7 @@ FMT|we_startplan.c|startplan_lines_add|1|move
 FMT|we_startplan.c|startplan_lines_move|1|move
 FMT|we_startplan.c|startplan_put_reads|1|move
 FMT|we_startplan.c|startplan_resolve_at|1|move
-FMT|WeSyntax.c|WpeSyntaxSayWordTooLong|2|move
+FMT|WeSyntax.c|WpeSyntaxSayWordTooLong|1|move
 FMT|we_term.c|e_t_user_screen|1|move
 FMT|we_unix.c|e_display_lost|2|move
 FMT|we_unix.c|e_err_save_note|1|move

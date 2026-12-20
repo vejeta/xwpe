@@ -1874,6 +1874,29 @@ static void test_text_drawer_pads_to_its_field(void)
 	chk("and nothing is drawn past it", cell_attr(DRAW_X + 5), 0);
 }
 
+/* A text with a control byte, a stray byte, a character that reorders the
+   text and a tab, as an error or message box gets it unfitted: the cells
+   e_pr_text takes are the ones wpe_fit_cells counts (1 + 2 + 4 + 6 + 2 + 1),
+   and no control reaches the screen. */
+#define DRAW_UNSAFE_TEXT "a\x1b" "\xe9" "\xe2\x80\xae" "\tb"
+#define DRAW_UNSAFE_SHOWN "a^[\\xe9\\u202e^Ib"
+
+static void test_text_drawer_writes_what_the_fit_counts(void)
+{
+	const char *want = DRAW_UNSAFE_SHOWN;
+	int i, took;
+
+	drawer_ready();
+	took = e_pr_text(DRAW_X, DRAW_Y, DRAW_UNSAFE_TEXT, DRAW_COL, DRAW_NO_PAD,
+	                 DRAW_NO_HOT, DRAW_HOT);
+	chk("the text takes the cells of its shown form", took,
+	    (int)strlen(DRAW_UNSAFE_SHOWN));
+	for (i = 0; want[i]; i++)
+		chk("each cell holds the shown form, never a control",
+		    cell_ch(DRAW_X + i), (unsigned char)want[i]);
+	chk("a blank after the shown form", cell_ch(DRAW_X + i), ' ');
+}
+
 int main(void)
 {
 	test_nothing_is_idle_before_the_desk_is_known();
@@ -1944,6 +1967,7 @@ int main(void)
 	test_text_drawer_puts_one_character_in_one_cell();
 	test_text_drawer_lights_the_hot_character();
 	test_text_drawer_pads_to_its_field();
+	test_text_drawer_writes_what_the_fit_counts();
 	if (fails) {
 		printf("test_paint: %d failure(s)\n", fails);
 		return 1;

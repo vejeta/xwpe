@@ -15,9 +15,11 @@ The servers here are stubs on PATH that only note they were started: the
 real ones would build the folder.
 """
 import os
+import re
 import stat
 
 import pytest
+import wpe_driver as drv
 from host_tools import needs
 from wpe_driver import ALT, WpeSession, wait_screen
 from test_startplan import Folder, _screen, _wait
@@ -380,3 +382,81 @@ def test_startplan_language_server_that_reads_starts_silently(tmp_path):
         s._drain(SETTLE)
     assert started, "clangd did not start:\n" + screen
     assert "Command from" not in screen, screen
+
+
+# The box's text is its width less two margins: 76 cells at 80 columns, less
+# 2 * 3 (we_wind.c, E_STARTCMD_BOX_MAX_W and E_STARTCMD_MARGIN).
+BOX_TEXT_CELLS = 70
+FOLDER_WORDS = "Folder: "
+EXE_OUTSIDE = "CMP=\tgcc\nCMPFLAGS=\t-g\nEXENAME=\t$(HOME)/.local/bin/git\nFILES=\tmain.c\n"
+
+
+def _folder_row(screen):
+    """The sentence of the box's "Folder:" row, or None."""
+    for row in screen.splitlines():
+        found = re.search(r"x\s+(Folder: .*?\S)\s{2,}x", row)
+        if found:
+            return found.group(1)
+    return None
+
+
+# @scenario SC-compile-30
+@needs_gcc
+@pytest.mark.parametrize("letter", ["d", "ñ"])
+def test_a_long_folder_row_keeps_the_folder_name(tmp_path, letter):
+    """The folder the answer is kept for is wider than the box: its row is
+    what the fit owner makes of the sentence for the box's cells, so the
+    folder's own name is whole at its end and a folder named with accented
+    letters is never cut inside a letter.  Red when the row keeps the start
+    of the sentence by bytes."""
+    got, want = _folder_row_of(tmp_path, tmp_path / "deep" / (letter * 40) / (letter * 40))
+    assert got.endswith("/project"), "the folder's own name is not whole at the end: %r" % got
+    assert got == want.text, "the row says %r, the fit gives %r" % (got, want.text)
+
+
+def _folder_row_of(tmp_path, parent):
+    """Ask F9 in the folder @parent/project, whose project's build writes
+    outside it; return (the box's Folder row, the fit of the sentence with
+    "Folder: " kept and the folder giving way)."""
+    deep = parent / "project"
+    deep.mkdir(parents=True)
+    folder = Folder(tmp_path)
+    (folder.home / ".local" / "bin").mkdir(parents=True)
+    folder.own_config("[Programming]\nExedir : \n")
+    (deep / "p.prj").write_text(EXE_OUTSIDE)
+    (deep / "main.c").write_text("int main(void){return 0;}\n")
+    real = os.path.realpath(str(deep))
+    want = drv.fit_around(BOX_TEXT_CELLS, FOLDER_WORDS + real, real)
+    assert want.cut, "the premise: the folder fits the row"
+    with folder.session(filename="main.c", workdir=deep) as s:
+        s.key(ALT.PROJECT, "p", delay=0.6)
+        s.key("\r", delay=0.6)
+        s.key("\r", delay=0.8)
+        s.key("\033[20~", delay=0.8)
+        assert wait_screen(s, "Command from p.prj", tmo=BOX_WAIT), _screen(s)
+        screen = _screen(s)
+        s.key(ESC, delay=0.8)
+    got = _folder_row(screen)
+    assert got is not None, screen
+    return got, want
+
+
+# A folder name so long that the folder's tail alone takes the row: a fit of
+# the whole sentence as a path would give the row to the tail and drop the
+# row's own word.
+LONG_LEAF_FOLDER = 55
+
+
+# @scenario SC-compile-30
+@needs_gcc
+@pytest.mark.parametrize("letter", ["d", "ñ"])
+def test_a_folder_row_keeps_its_label_and_the_folder_name(tmp_path, letter):
+    """The folder is so deep and its names so long that only its own name
+    fits after the row's word: the row still starts with "Folder: ", the
+    folders in between give way to "...", and the folder's own name ends it.
+    Red when the whole sentence is fitted as a path: the word is lost."""
+    got, want = _folder_row_of(tmp_path, tmp_path / "deep" / (letter * 40)
+                               / (letter * LONG_LEAF_FOLDER))
+    assert got.startswith(FOLDER_WORDS), "the row lost its word: %r" % got
+    assert got.endswith("/project"), "the folder's own name is not whole at the end: %r" % got
+    assert got == want.text, "the row says %r, the fit gives %r" % (got, want.text)

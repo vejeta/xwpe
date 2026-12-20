@@ -23,6 +23,8 @@ from build_config import requires_gui
 from host_tools import needs
 
 from conftest import changed_pixels, _sleep
+from gui_owner import wait_for
+from dialog_place import dialog_corner_over_file_manager
 
 START_W, START_H = 1024, 768      # the size every graphical row starts at
 FULL_W, FULL_H = 880, 620
@@ -301,8 +303,11 @@ def test_system_info_is_centred_after_a_resize(xwpe):
 
 ANY_PLACED_RE = re.compile(r"layout placed (.+?) at (\d+),(\d+) (\d+)x(\d+)")
 ERROR_TEXT_W = 38                 # 'File already exist with "new.dir" name': the box's text width
-MESSAGE_TEXT_W = 36               # the Message box of a refused folder, as wrapped
+MESSAGE_FOLDER = "/proc/nope"     # a folder that does not exist: its Message box
 MESSAGE_BOX_NAME = "a dialog"    # what the layout owner calls it in the trace
+MESSAGE_PLACED = "layout placed %s at" % MESSAGE_BOX_NAME
+GRID_RESIZED = "layout resized from"
+TRACE_WAIT_S = 10
 AI_ENV = {"XWPE_UI_TRACE": TRACE_NAME, "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock"}
 MOVE_LEFT_BY = 4
 
@@ -359,16 +364,12 @@ def test_the_error_box_keeps_its_corner_and_follows_a_resize(xwpe):
 @pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
 def test_the_message_box_of_a_refused_folder_keeps_its_corner_and_follows_a_resize(xwpe):
     """The Message box that says why a folder was refused ("Folder not found:
-    /proc/nope.") is placed again, centred as a box one column and one row
-    smaller, when the window is resized under it."""
+    /proc/nope.") is placed again when the window is resized under it,
+    centred on the Save As window as that window stands at the new size."""
     _let_the_window_be_sized(xwpe)
     try:
         _size(xwpe, FULL_W, FULL_H)
-        xwpe.key("alt+f", "a", delay=0.8)
-        xwpe.key("ctrl+u", delay=0.3)
-        xwpe.type("/proc/nope/x.c")
-        xwpe.key("Return", delay=1.0)
-        _sleep(SETTLE_S)
+        _open_the_message_box(xwpe, MESSAGE_FOLDER)
         _size(xwpe, SMALL_W, SMALL_H)
         assert xwpe.proc.poll() is None, "xwpe died on the resize under the message box"
         xwpe.key("Return", delay=0.8)
@@ -377,9 +378,78 @@ def test_the_message_box_of_a_refused_folder_keeps_its_corner_and_follows_a_resi
     placed = _placements(xwpe, MESSAGE_BOX_NAME)
     assert len(placed) >= 2, "the owner did not place the message box again: %r" % placed
     cols, rows, left, top, w, h = placed[-1]
-    assert left == (cols - MESSAGE_TEXT_W) // 2 - 2, \
-        "the message box starts at column %d of %d" % (left, cols)
-    assert top == (rows - h) // 2, "the message box starts at row %d of %d, %d tall" % (top, rows, h)
+    want = dialog_corner_over_file_manager(cols, rows, w, h)
+    assert (top, left) == want, \
+        "the %dx%d message box starts at row %d, column %d of %dx%d, not at %r" \
+        % (w, h, top, left, cols, rows, want)
+
+
+def _trace_count(xwpe, needle):
+    """How many times the editor's trace holds `needle` so far."""
+    try:
+        with open(os.path.join(os.path.dirname(xwpe.srcfile), TRACE_NAME)) as fh:
+            return fh.read().count(needle)
+    except OSError:
+        return 0
+
+
+def _wait_trace_grows(xwpe, needle, before):
+    """Wait until the trace holds `needle` more than `before` times."""
+    wait_for(lambda: _trace_count(xwpe, needle) > before,
+             "the editor's trace to say %r again" % needle, TRACE_WAIT_S)
+
+
+def _open_the_message_box(xwpe, folder):
+    """File > Save As to a folder that does not exist: the Message box,
+    once the owner has placed it."""
+    before = _trace_count(xwpe, MESSAGE_PLACED)
+    xwpe.key("alt+f", "a", delay=0.8)
+    xwpe.key("ctrl+u", delay=0.3)
+    xwpe.type(folder + "/x.c")
+    xwpe.key("Return", delay=1.0)
+    _wait_trace_grows(xwpe, MESSAGE_PLACED, before)
+
+
+def _resize_traced(xwpe, w, h):
+    """Give the window w x h pixels and wait until the editor has laid its
+    grid out for them."""
+    before = _trace_count(xwpe, GRID_RESIZED)
+    _door(xwpe).resize(_window(xwpe), w, h)
+    _wait_trace_grows(xwpe, GRID_RESIZED, before)
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
+@pytest.mark.parametrize("folder,parity", [(MESSAGE_FOLDER, 1), (MESSAGE_FOLDER + "s", 0)])
+def test_the_message_box_after_a_resize_is_where_it_opens_at_that_size(xwpe, folder, parity):
+    """The Message box opened on the smaller window, and the same box opened
+    on the larger one with the window then made the smaller size, are placed
+    at the same corner, for a box an odd and an even number of columns wide:
+    the Save As window under it is placed by one rule whether it opens at a
+    size or is resized to it."""
+    _let_the_window_be_sized(xwpe)
+    try:
+        _resize_traced(xwpe, SMALL_W, SMALL_H)
+        _open_the_message_box(xwpe, folder)
+        xwpe.key("Return", delay=0.8)
+        xwpe.key("Escape", delay=0.8)
+        _resize_traced(xwpe, FULL_W, FULL_H)
+        _open_the_message_box(xwpe, folder)
+        before = _trace_count(xwpe, MESSAGE_PLACED)
+        _resize_traced(xwpe, SMALL_W, SMALL_H)
+        _wait_trace_grows(xwpe, MESSAGE_PLACED, before)
+        assert xwpe.proc.poll() is None, "xwpe died on the resize under the message box"
+        xwpe.key("Return", delay=0.8)
+    finally:
+        _resize_traced(xwpe, START_W, START_H)
+    placed = _placements(xwpe, MESSAGE_BOX_NAME)
+    assert len(placed) >= 3, "the owner placed the message box %d times: %r" % (len(placed), placed)
+    first, again = placed[0], placed[-1]
+    assert first[4] % 2 == parity, \
+        "the box is %d columns wide, the row needs one of parity %d" % (first[4], parity)
+    assert again == first, \
+        "opened on the smaller window the box is (cols, rows, left, top, w, h) %r, " \
+        "resized to it %r" % (first, again)
 
 
 # @scenario SC-box-07

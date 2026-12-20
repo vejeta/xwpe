@@ -14,9 +14,13 @@ also asserts on the editor drawing or on a file on disk.
 """
 import glob
 import os
+import re
 import shutil
 import tempfile
 
+import pytest
+
+import wpe_driver as drv
 from wpe_driver import ALT, WpeSession
 
 SEED = "int main(void){return 0;}\n"
@@ -35,6 +39,10 @@ TAB_SIZE = 3
 BAD_LINE = "nocolon here"
 BAD_LINE_NUMBER = 7
 BOX_HEAD = "Can't read Option-File"
+# The width the box gives a file's name: 0.8 of the screen's cells less a
+# slack (we_opt.c, e_opt_bad_path_room).
+E_OPT_ROW_PERCENT = 0.8
+E_OPT_BAD_ROW_SLACK = 4
 HELD_WORDS = "not saved at quit"
 GOOD_RC = "[General]\nTab : 3\n[Language/C]\nCompiler : gcc\n"
 # Line 7 cannot be read, line 8 sets the tab width, and the file asks to be
@@ -221,6 +229,52 @@ def test_box_shows_a_short_path_whole_and_says_nothing_is_saved_at_quit(tmp_path
             assert HELD_WORDS in screen, screen
     finally:
         shutil.rmtree(short)
+
+
+def _long_folder(tmp_path, letter, count):
+    """A start folder whose path is wider than any row of the box, made
+    of three folders named with @count of @letter each; the editor's HOME is
+    another folder, so the path never reads as ~.  Returns (folder, home)."""
+    folder = tmp_path / "ws" / (letter * count) / (letter * count) / (letter * count)
+    folder.mkdir(parents=True)
+    home = tmp_path / "home"
+    home.mkdir()
+    return folder, home
+
+
+def _path_row(screen_rows):
+    """The row of the box that holds the option file's name: what stands
+    between the box's frame lines on the row that names the file."""
+    for row in screen_rows:
+        found = re.search(r"x\s+(\S.*?xwperc|\S.*?\.\.\.\S*)\s+x\s*$", row)
+        if found and "line" not in row and "Can't" not in row:
+            return found.group(1)
+    return None
+
+
+# @scenario SC-option-codec-06g
+@pytest.mark.parametrize("letter,count", [("d", 32), ("ñ", 32)])
+def test_the_box_names_a_long_option_file_by_its_name(tmp_path, letter, count):
+    """The option file's folder is wider than the box's row: the row is what
+    the fit owner makes of the path for the cells the row has, so the file's
+    own name is the end of it with "..." for the folders left out, and a
+    folder named with accented letters is never cut inside a letter.  Red
+    when the path is cut from its start by bytes."""
+    folder, home = _long_folder(tmp_path, letter, count)
+    path = _write_rc(folder, BAD_RC)
+    cols = drv.COLS
+    room = int(E_OPT_ROW_PERCENT * cols) - E_OPT_BAD_ROW_SLACK
+    drv.fit_set_home(str(home))
+    try:
+        want = drv.fit_path(os.path.realpath(path), room)
+    finally:
+        drv.fit_set_home(None)
+    assert want.cut, "the premise: the path fits a row"
+    with WpeSession(str(folder), SEED, env_extra={"HOME": str(home)}) as w:
+        got = _path_row(w.display())
+        assert got is not None, "\n".join(w.display())
+        assert got.endswith("/xwperc"), "the file's own name is not at the end: %r" % got
+        assert got == want.text, "the box says %r, the fit gives %r" % (got, want.text)
 
 
 # @scenario SC-option-codec-06f

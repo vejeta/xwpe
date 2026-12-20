@@ -27,6 +27,24 @@ Bugs fixed in 1.6.x:
   the window's height less one line, as in the Borland editors.  The
   assistant pane, once its session had ended, passed over lines of the
   transcript the same way.
+* Long file names in messages are cut between characters, by the room they
+  take on the screen.  The status row, the box that names a syntax_def with a
+  word too long, the box that names an option file with a line it cannot
+  read, and the rows of the question a folder's command asks no longer cut a
+  sentence early because its letters have accents, or draw the name of a
+  folder in accented or wide letters one byte at a time.  A path keeps its
+  file name and the folders next to it, and "..." stands for the rest.
+  A question of accented letters wraps between letters, and a control
+  character or a stray byte in a message or error box is written out
+  (^[, \xe9) instead of reaching the terminal.
+* The File Manager and the Save As window are centred again when the
+  terminal is resized, at the place and size they open with on a screen of
+  that size, and a message over them follows.  They used to be scaled with
+  the screen and land a column or a row off, so a box over them stood
+  elsewhere than when opened at that size.  One you moved or sized keeps
+  its share of the screen, like any window.  On a screen fewer than 23 rows
+  tall they now end above the status line instead of running off the
+  bottom.
 * Two windows of files with the same name, such as two main.c in different
   folders, no longer show the same title once it is cut to fit: each keeps
   the folder that tells it from the other, and both titles change as soon

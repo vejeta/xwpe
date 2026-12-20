@@ -20,6 +20,7 @@
 #include "we_layout.h"
 #include "we_menus.h"
 #include "we_fmt.h"       /* the owner of a sentence written into storage */
+#include "we_fit.h"       /* the owner of a text wider than its cells */
 #include "we_optkeys.h"   /* the keys a start folder may not set; OPT_SECTION_PROGRAMMING */
 #include <ctype.h>
 #include <limits.h>
@@ -3729,15 +3730,16 @@ static int e_opt_bad_path_room(void)
 }
 
 /**
- * e_opt_cut_path - The tail of a file name that fits a row.
- * @path: the name; @room: the columns; @out/@sz: receive it, cut from the
- * left with "..." only when it is longer than @room, where a character starts.
+ * e_opt_cut_path - A file name that fits a row, keeping what names the file.
+ * @path: the name; @room: the cells; @out/@sz: receive it.
+ *
+ * Only a name wider than @room is cut: its file name stays with the folders
+ * next to it, "..." stands for the folders left out, and a letter is never
+ * split.
  */
 static void e_opt_cut_path(const char *path, int room, char *out, size_t sz)
 {
- size_t place = (size_t)room + 1;
- if (place > sz) place = sz;
- wpe_fmt_shown_tail(out, place, path);
+ (void)wpe_fit_path(out, sz, path, room, 0);
 }
 
 /**
@@ -4099,25 +4101,24 @@ int e_opt_read(ECNT *cn)
  * The long sentence says why (only your own config may); on a narrow row, or
  * when something must follow it, the short one keeps the names.  When even
  * that is too wide its end is cut with "...", so the first words, which say
- * what the line is about, are always read.
+ * what the line is about, are always read.  @room is counted in cells.
  * Return: E_OPT_IGNORED_NONE when no key was ignored (@buf is empty),
  * E_OPT_IGNORED_LONG, E_OPT_IGNORED_SHORT, or E_OPT_IGNORED_CUT.
  */
 int e_opt_ignored_line(char *buf, size_t n, int room)
 {
- size_t place;
+ char whole[E_OPT_IGNORED_LINE_MAX];
 
  buf[0] = '\0';
  if (!e_opt_ignored_keys[0]) return E_OPT_IGNORED_NONE;
  wpe_fmt_shown(buf, n, E_OPT_IGNORED_FMT, e_opt_ignored_keys);
- if ((int)strlen(buf) <= room) return E_OPT_IGNORED_LONG;
+ if (wpe_fit_cells(buf) <= room) return E_OPT_IGNORED_LONG;
  wpe_fmt_shown(buf, n, E_OPT_IGNORED_SHORT_FMT, e_opt_ignored_keys);
- if ((int)strlen(buf) <= room) return E_OPT_IGNORED_SHORT;
+ if (wpe_fit_cells(buf) <= room) return E_OPT_IGNORED_SHORT;
  /* The short sentence still does not fit the row: it is cut, where a
     character ends, to the row's width and ends in "...". */
- place = room > 0 ? (size_t)room + 1 : 1;
- if (place > n) place = n;
- wpe_fmt_shown(buf, place, E_OPT_IGNORED_SHORT_FMT, e_opt_ignored_keys);
+ WPE_FMT_SHOWN(whole, E_OPT_IGNORED_SHORT_FMT, e_opt_ignored_keys);
+ (void)wpe_fit_start(buf, n, whole, room);
  return E_OPT_IGNORED_CUT;
 }
 
@@ -4776,6 +4777,9 @@ static void e_opt_box_refresh(WpeBox *box)
                   e_window_is_dock_pane(ef));
 }
 
+/* The text drawer's "no hot key": a plain text row of a dialog lights none. */
+#define E_OPT_NO_HOT (-1)
+
 /**
  * e_opt_element_visible - Decide whether a widget may be drawn in the frame.
  * @o:     the dialog
@@ -4900,9 +4904,9 @@ static void e_opt_draw_widgets(W_OPTSTR *o)
  for (i = 0; i < o->tn; i++)
  {
   W_O_TXTSTR *t = o->tstr[i];
-  if (!e_opt_element_visible(o, t->x, t->y, (int)strlen(t->txt)))
+  if (!e_opt_element_visible(o, t->x, t->y, wpe_fit_cells(t->txt)))
    continue;
-  e_pr_str(o->xa + t->x, o->ya + t->y, t->txt, o->ftt, -1, 0, 0, 0);
+  e_pr_text(o->xa + t->x, o->ya + t->y, t->txt, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
  }
  for (i = 0; i < o->wn; i++)
  {

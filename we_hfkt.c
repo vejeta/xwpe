@@ -7,6 +7,7 @@
 
 #include "edit.h"
 #include "we_fdloop.h"
+#include "we_fit.h"
 #include "we_fmt.h"
 
 /**
@@ -146,28 +147,56 @@ int e_status_room(void)
  return MAXSCOL - E_STATUS_MARGIN;
 }
 
+/* The column the status line starts in, and the text drawer's "no hot key". */
+#define E_STATUS_FIRST_COL 1
+#define E_STATUS_NO_HOT    (-1)
+
+/**
+ * e_status_frame - Outline the status line on the graphical screens.
+ * @cells: the cells the line takes.
+ *
+ * The line has been drawn with that outline since the graphical screens
+ * were added; the terminal draws none.
+ */
+static void e_status_frame(int cells)
+{
+#ifdef NEWSTYLE
+ if (WpeIsXwin())
+  e_make_xrect(E_STATUS_FIRST_COL - 1, MAXSLNS - 1,
+               E_STATUS_FIRST_COL + cells, MAXSLNS - 1, 0);
+#else
+ (void)cells;
+#endif
+}
+
 /**
  * e_status_paint - Write one line of text over the bottom row.
  * @fb: the colours; @text: the line.
  *
  * The bottom row is where the user reads why a key did nothing or what the
- * editor just decided for him; a line too long for the screen keeps its end.
+ * editor just decided for him; a line too long for the screen keeps its end,
+ * counted in the cells it is drawn in, so a line of accented or wide letters
+ * is cut where it reaches the edge and never inside a letter.
  * The caller refreshes the screen.
  */
 void e_status_paint(FARBE *fb, const char *text)
 {
  int room = e_status_room();
+ size_t size = WPE_FIT_SIZE(room);
  char *shown;
+ WpeFit fit;
 
  if (!fb || room <= (int)strlen(WPE_FMT_CUT_MARK))
   return;
- if ((shown = MALLOC(room + 1)) == NULL)
+ if ((shown = MALLOC(size)) == NULL)
   return;
  /* A line too long for the screen keeps its end, where the part of a long
     file name the user knows is, and starts with "...". */
- wpe_fmt_shown_tail(shown, (size_t)room + 1, text);
+ fit = wpe_fit_end(shown, size, text, room);
  e_blk(MAXSCOL, 0, MAXSLNS - 1, fb->mt.fb);
- e_pr_str(1, MAXSLNS - 1, shown, fb->ms.fb, -1, -1, fb->ms.fb, fb->mt.fb);
+ e_pr_text(E_STATUS_FIRST_COL, MAXSLNS - 1, shown, fb->ms.fb, 0,
+           E_STATUS_NO_HOT, fb->ms.fb);
+ e_status_frame(fit.cells);
  FREE(shown);
 }
 

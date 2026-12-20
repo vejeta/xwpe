@@ -94,15 +94,6 @@ int wpe_fmt_shown(char *out, size_t n, const char *fmt, ...)
 int wpe_fmt_vshown(char *out, size_t n, const char *fmt, va_list ap);
 
 /**
- * wpe_fmt_shown_tail - Write the end of @s into @out of @n bytes when all of
- * it does not fit: "..." and then the last characters, the first byte of the
- * first one a character start.  Used for a path the reader needs the file
- * name of.  A text that fits is written whole.
- * Return: 0 when whole, 1 when cut.
- */
-int wpe_fmt_shown_tail(char *out, size_t n, const char *s);
-
-/**
  * wpe_fmt_dup - A text of no known bound, in memory of its own (free it).
  * Return: the text, or NULL when memory or the format failed.
  */

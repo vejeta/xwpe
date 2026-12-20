@@ -22,28 +22,12 @@ F2|we_ai_ui.c|g_ai_opt_plabel|1|site 5
 # Site 6: the reason a model listing failed.
 F4|we_ai_ui.c|MAXSCOL - AI_LISTING_BOX_MARGIN, p->why|1|site 6
 
-# Site 8: every status row, the byte helper for a width.
-F3|we_hfkt.c|wpe_fmt_shown_tail(shown|1|site 8
-
-# Site 9: the syntax file's path in an error box.
-F3|WeSyntax.c|wpe_fmt_shown_tail(shown|1|site 9
-
-# Site 10: the option file's path in the unreadable-line box.
-F3|we_opt.c|wpe_fmt_shown_tail(out, place, path)|1|site 10
-
-# Site 11: a row of the start-command box.
-F3|we_wind.c|wpe_fmt_shown_tail(out, place, text)|1|site 11
-F5|we_wind.c|wpe_fmt_shown(out, place|1|site 11
-
 # Site 12: completion, outline and symbol rows.
 F1|we_debug.c|"%.*s...", maxw - 3, src|1|site 12
 F4|we_debug.c|"%.*s...", maxw - 3, src|1|site 12
 
 # Site 13: a line of the About and system info boxes.
 F4|we_opt.c|"%.*s", room, text|1|site 13
-
-# Site 14: the "keys ignored" status sentence.
-F5|we_opt.c|wpe_fmt_shown(buf, place|1|site 14
 
 # Site 15: the language server's name on the bottom bar.
 F4|we_bars.c|keep, server, mark|1|site 15

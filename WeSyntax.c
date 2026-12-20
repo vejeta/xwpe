@@ -27,6 +27,7 @@
 #include "WeString.h"
 #include "we_places.h"
 #include "we_fmt.h"
+#include "we_fit.h"
 #include "we_read.h"
 #include "we_synrow.h"
 
@@ -206,8 +207,8 @@ static void WpeSyntaxAddBuiltinRules(void)
 /** Columns an error box keeps for its frame and the margin of the screen. */
 #define WPE_SYNTAX_BOX_MARGIN 12
 
-/** The least of the path that is worth showing when the screen is narrow. */
-#define WPE_SYNTAX_PATH_MIN_SHOWN 8
+/** The parts of that sentence: the words and the path. */
+#define WPE_SYNTAX_SAY_PARTS 2
 
 /** The file being read: the open file, which of the two it is, and its path. */
 typedef struct
@@ -268,24 +269,24 @@ static int WpeSyntaxReadWord(FILE *syntax_file, char *word, size_t n)
  * @cn: part of the old code e_error needs; @src: the file being read.
  *
  * A user with a personal file and the installed one needs to know which to
- * edit: the box names the kind and the path, shortened at its front so the
- * box stays within the screen.
+ * edit: the box names the kind and the path.  The path gives way to the
+ * screen's width, counted in cells, keeping its file name; the words stay.
  */
 static void WpeSyntaxSayWordTooLong(ECNT *cn, const WpeSyntaxSource *src)
 {
  char head[WPE_SYNTAX_MSG_SIZE];
  char msg[WPE_SYNTAX_MSG_SIZE];
- char shown[WPE_SYNTAX_MSG_SIZE];
- int room;
+ WpeFitPart parts[WPE_SYNTAX_SAY_PARTS];
 
  snprintf(head, sizeof head, WPE_SYNTAX_WORD_TOO_LONG_FMT, src->which);
- room = MAXSCOL - WPE_SYNTAX_BOX_MARGIN - (int)strlen(head);
- if (room < WPE_SYNTAX_PATH_MIN_SHOWN)
-  room = WPE_SYNTAX_PATH_MIN_SHOWN;
- /* The path loses its front, never the file's own name, and the cut is
-    marked with "..." where a character starts. */
- wpe_fmt_shown_tail(shown, (size_t)room + 1, src->path);
- snprintf(msg, sizeof msg, "%s%s", head, shown);
+ parts[0].text = head;
+ parts[0].how = WPE_FIT_KEEP;
+ parts[0].keep_tail = 0;
+ parts[1].text = src->path;
+ parts[1].how = WPE_FIT_PATH;
+ parts[1].keep_tail = 0;
+ (void)wpe_fit_line(msg, sizeof msg, MAXSCOL - WPE_SYNTAX_BOX_MARGIN, parts,
+                    WPE_SYNTAX_SAY_PARTS);
  e_error(msg, 0, cn->fb);
 }
 

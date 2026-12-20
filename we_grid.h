@@ -111,9 +111,6 @@ void        wpe_grid_note_clamp(int asked_cols, int asked_rows,
 WpeGridNoticeKind wpe_grid_take_notice(WpeGridNotice *notice);
 void        wpe_grid_use_alloc(const WpeGridAlloc *ops);
 
-/* What a glyph with no code point is drawn as when it is not plain ASCII. */
-#define WPE_TEXT_STRAY_CELL '?'
-
 /* Place a decoded character into the cells; handles the wide-character
    (CELL_WIDE + spacer) invariant.  Returns the extra column advance.  Shared
    by the editor (we_wind.c), the project view (we_progn.c) and e_pr_text. */

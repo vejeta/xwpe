@@ -365,6 +365,9 @@ typedef struct FNST {
  POINT sa;
  POINT se;
  char zoom;
+ char placed_by_user; /* the user moved or sized it, or Cascade placed it: a
+                         resize keeps its share of the screen, never puts it
+                         back at its kind's own place */
  FARBE *fb;       /* color scheme */
  PIC *pic;        /* picture save below the box ??? */
  char *dirct;     /* working/actual directory */
@@ -774,6 +777,7 @@ int e_pr_str_scan(int x, int y, char *str, int col, int b2, int n2, int col2,
 #ifdef UNIX
 /*   we_fl_unix.c   */
 int WpeCreateFileManager(int sw, ECNT *cn, char *dirct);
+void e_fm_centered_geometry(FENSTER *f);
 int WpeDrawFileManager(FENSTER *f);
 int WpeManagerFirst(FENSTER *f);
 int WpeManager(FENSTER *f);
@@ -1192,6 +1196,7 @@ void e_ed_rahmen(FENSTER *f, int sw);
 void e_win_twin_titles_redraw(FENSTER *f, const char *name);
 int e_schirm(FENSTER *f, int sw);
 int e_size_move(FENSTER *f);
+void e_window_placed_by_user(FENSTER *f);
 PIC *e_std_kst(int xa, int ya, int xe, int ye, char *name, int sw, int fr,
   int ft, int fes);
 PIC *e_ed_kst(FENSTER *f, PIC *pic, int sw);

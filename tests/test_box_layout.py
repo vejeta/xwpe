@@ -28,6 +28,7 @@ import pytest
 
 from wpe_driver import WpeSession, ALT
 import deep_folder
+from dialog_place import dialog_corner_over_file_manager
 from build_config import requires
 from test_opt_dialog_move import ENV as AI_ENV
 
@@ -49,8 +50,8 @@ ABOUT_W, ABOUT_H = 55, 18
 ABOUT_TEXT = "Created by Fred Kruse"
 ABOUT_TEXT_ROW, ABOUT_TEXT_COL = 5, 2     # where the line sits from the frame's corner
 ERROR_TEXT = 'File already exist with "new.dir" name'
-MESSAGE_TEXT = "Folder not found:"          # the Message box of a refused folder
-MESSAGE_TEXT_W = 36                         # its text width, as wrapped
+MESSAGE_TITLE = " Message "                 # the frame title of a refused folder's box
+MESSAGE_FOLDER = "/proc/nope"               # a folder that does not exist
 ERROR_MIN_TEXT = 20
 OUTSIDE = "layout frame outside the path"
 FIRST_ROW = 1                              # under the menu bar
@@ -241,13 +242,28 @@ def _open_the_error_box(w):
     w.key(ALT_K, delay=1.0)
 
 
-def _open_the_message_box(w):
+def _open_the_message_box(w, folder=MESSAGE_FOLDER):
     """File > Save As to a folder that does not exist: the Message box."""
     w.key(ALT.FILE, delay=0.5)
     w.key("a", delay=0.8)
     w.key("\x15", delay=0.2)
-    w.key("/proc/nope/x.c", delay=0.3)
+    w.key(folder + "/x.c", delay=0.3)
     w.key(ENTER, delay=1.0)
+
+
+def _message_frame(rows):
+    """(top, left, width, height) of the frame of the box titled Message,
+    read from its corners on the screen."""
+    for top, row in enumerate(rows):
+        at = row.find(MESSAGE_TITLE)
+        if at < 0 or CORNER_TL not in row[:at]:
+            continue
+        left = row.rindex(CORNER_TL, 0, at)
+        right = row.index(CORNER_TR, at)
+        for bottom in range(top + 1, len(rows)):
+            if rows[bottom][left:left + 1] == CORNER_BL:
+                return top, left, right - left + 1, bottom - top + 1
+    raise AssertionError("no Message box on the screen:\n" + _screen(rows))
 
 
 def _box_corner(rows, text):
@@ -292,20 +308,176 @@ def test_the_error_box_keeps_its_corner_and_follows_a_resize(tmp_path, size):
 @pytest.mark.parametrize("size", [(80, 30), (100, 40), (60, 20), (80, 25)])
 def test_the_message_box_of_a_refused_folder_keeps_its_corner_on_a_resize(tmp_path, size):
     """The Message box that says why a folder was refused ("Folder not found:
-    /proc/nope.") is centred like the error box: two rows down from its top
-    edge, a text wide box one column and one row smaller, and a resize
-    centres it again at the same corner."""
+    /proc/nope.") is a dialog centred on the Save As window under it, and
+    after a resize it is centred again on that window as the window stands
+    at the new size."""
     cols, rows = size
     with WpeSession(str(tmp_path), SEED, filename="t.c", cols=80, rows=30) as w:
         _open_the_message_box(w)
         if size != (80, 30):
             w.resize(cols, rows, delay=1.0)
         shown = w.display()
-    top, left = _box_corner(shown, MESSAGE_TEXT)
-    assert top == (rows - 6) // 2, \
-        "the message box starts at row %d on %d rows:\n%s" % (top, rows, _screen(shown))
-    assert left == (cols - MESSAGE_TEXT_W) // 2, \
-        "the message box starts at column %d on %d columns:\n%s" % (left, cols, _screen(shown))
+    top, left, width, height = _message_frame(shown)
+    want = dialog_corner_over_file_manager(cols, rows, width, height)
+    assert (top, left) == want, \
+        "the %dx%d message box starts at row %d, column %d on %dx%d, not at %r:\n%s" \
+        % (width, height, top, left, cols, rows, want, _screen(shown))
+
+
+FM_TITLE = " File-Manager "
+FM_LAST_ROW_MARK = "<"                      # the lists' sideways scroll bars, their last row
+
+
+def _file_manager_frame(rows):
+    """(top, left, bottom) of the File Manager's frame on the screen; bottom
+    is None when its lower edge is not on the screen above the status row."""
+    for top, row in enumerate(rows):
+        at = row.find(FM_TITLE)
+        if at < 0 or CORNER_TL not in row[:at]:
+            continue
+        left = row.rindex(CORNER_TL, 0, at)
+        for bottom in range(top + 1, len(rows) - 1):
+            if rows[bottom][left:left + 1] == CORNER_BL:
+                return top, left, bottom
+        return top, left, None
+    raise AssertionError("no File Manager on the screen:\n" + _screen(rows))
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("start", [(60, 20), (80, 30)])
+def test_save_as_on_a_small_screen_fits_above_the_status_row(tmp_path, start):
+    """Save As opened on a 60x20 screen, and opened on 80x30 with the screen
+    then made 60x20, is whole: its lower edge and the last row of its lists
+    are on the screen above the status row.  Red when the window keeps its least
+    size on a screen shorter than that: its last rows run under the status
+    row and off the screen."""
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=start[0], rows=start[1]) as w:
+        w.key(ALT.FILE, delay=0.5)
+        w.key("a", delay=0.8)
+        if start != (60, 20):
+            w.resize(60, 20, delay=1.0)
+        shown = w.display()
+    top, left, bottom = _file_manager_frame(shown)
+    assert bottom is not None, \
+        "the Save As window has no lower edge above the status row:\n" + _screen(shown)
+    assert any(FM_LAST_ROW_MARK in r for r in shown[top:bottom]), \
+        "the Save As window's lists end below its frame:\n" + _screen(shown)
+
+
+FM_FILES_LABEL = "Files:"
+SHORT_SCREEN = (40, 10)                     # shorter than the window's lists need
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("start", [SHORT_SCREEN, (80, 30)])
+def test_save_as_on_a_short_screen_still_lists_the_files(tmp_path, start):
+    """Save As on a screen too short for it to end above the status row,
+    opened there or resized to it: it keeps the height its lists need, so
+    the file of the folder is listed under the Files label.  Red when the
+    window is cut below that height: the lists get no row and the scroll
+    bars are drawn over the labels."""
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=start[0], rows=start[1]) as w:
+        w.key(ALT.FILE, delay=0.5)
+        w.key("a", delay=0.8)
+        if start != SHORT_SCREEN:
+            w.resize(*SHORT_SCREEN, delay=1.0)
+        shown = w.display()
+    label = [i for i, r in enumerate(shown) if FM_FILES_LABEL in r]
+    assert label, "no Files label:\n" + _screen(shown)
+    col = shown[label[0]].index(FM_FILES_LABEL)
+    assert any(r[col:].lstrip().startswith("t.c") for r in shown[label[0] + 1:]), \
+        "t.c is not listed under the Files label:\n" + _screen(shown)
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("folder,parity", [(MESSAGE_FOLDER, 1), (MESSAGE_FOLDER + "s", 0)])
+def test_the_message_box_after_a_resize_is_where_it_opens_at_that_size(tmp_path, folder, parity):
+    """The Message box opened at 80x30, and the same box opened at 100x40
+    with the screen then made 80x30, stand at the same corner, for a box an
+    odd and an even number of columns wide: the Save As window under it is
+    placed by one rule whether it opens at a size or is resized to it.  Red
+    when a resize scales the window instead: it lands a column left and a
+    row up of where it opens, and the box with it."""
+    opened = tmp_path / "opened"
+    resized = tmp_path / "resized"
+    opened.mkdir()
+    resized.mkdir()
+    with WpeSession(str(opened), SEED, filename="t.c", cols=80, rows=30) as w:
+        _open_the_message_box(w, folder)
+        at_open = w.display()
+    with WpeSession(str(resized), SEED, filename="t.c", cols=100, rows=40) as w:
+        _open_the_message_box(w, folder)
+        w.resize(80, 30, delay=1.0)
+        after_resize = w.display()
+    first = _message_frame(at_open)
+    again = _message_frame(after_resize)
+    assert first[2] % 2 == parity, \
+        "the box is %d columns wide, the row needs one of parity %d:\n%s" \
+        % (first[2], parity, _screen(at_open))
+    assert again == first, \
+        "opened at 80x30 the box is (top, left, w, h) %r, resized to 80x30 %r:\n%s\n%s" \
+        % (first, again, _screen(at_open), _screen(after_resize))
+
+
+SIZE_MOVE = "\033\033OQ"                   # Alt-F2: Size/Move
+MOVE_RIGHT, MOVE_DOWN = "\033[C", "\033[B"
+MOVED_COLS, MOVED_ROWS = 6, 1             # inside the screen: Save As opens 2 rows above the status row's limit
+
+
+def _share_of(at, old, new):
+    """Where a corner at @at on @old cells lands on @new when it keeps its
+    share of the screen, to the cell: the place every window the user put
+    somewhere keeps on a resize."""
+    return at * new / old
+
+
+TITLE_GRIP = 5                              # a cell of the top edge, clear of the corner
+
+
+def _move_by_keys(w, top, left):
+    """Size/Move, the arrows, Enter."""
+    w.key(SIZE_MOVE, delay=0.5)
+    for _ in range(MOVED_COLS):
+        w.key(MOVE_RIGHT, delay=0.15)
+    for _ in range(MOVED_ROWS):
+        w.key(MOVE_DOWN, delay=0.15)
+    w.key(ENTER, delay=0.6)
+
+
+def _move_by_mouse(w, top, left):
+    """Press on the top edge, drag, release: SGR reports, 1-based."""
+    col, row = left + TITLE_GRIP + 1, top + 1
+    w.key("\033[<0;%d;%dM" % (col, row), delay=0.2)
+    w.key("\033[<32;%d;%dM" % (col + MOVED_COLS, row + MOVED_ROWS), delay=0.2)
+    w.key("\033[<0;%d;%dm" % (col + MOVED_COLS, row + MOVED_ROWS), delay=0.6)
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("move", [_move_by_keys, _move_by_mouse], ids=["keys", "mouse"])
+def test_a_save_as_window_the_user_moved_keeps_its_place_on_a_resize(tmp_path, move):
+    """Save As moved with Size/Move or dragged by its top edge, then the
+    screen made 100x40: the window keeps its share of the screen, as every
+    window the user placed does, and is not put back at the centre where
+    Save As opens.  Red when every File Manager follows its opening rule on
+    a resize: the user's move is lost."""
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=80, rows=30) as w:
+        w.key(ALT.FILE, delay=0.5)
+        w.key("a", delay=0.8)
+        opened = w.display()
+        top0, left0, _ = _file_manager_frame(opened)
+        move(w, top0, left0)
+        moved = w.display()
+        w.resize(100, 40, delay=1.0)
+        resized = w.display()
+    top1, left1, _ = _file_manager_frame(moved)
+    assert (top1, left1) == (top0 + MOVED_ROWS, left0 + MOVED_COLS), \
+        "Size/Move did not move Save As:\n%s\n%s" % (_screen(opened), _screen(moved))
+    top2, left2, _ = _file_manager_frame(resized)
+    assert abs(left2 - _share_of(left1, 80, 100)) < 1 \
+        and abs(top2 - _share_of(top1, 30, 40)) < 1, \
+        "the moved Save As at row %d, column %d on 80x30 is at row %d, " \
+        "column %d on 100x40:\n%s\n%s" \
+        % (top1, left1, top2, left2, _screen(moved), _screen(resized))
 
 
 # ---- a long file operation ------------------------------------------------
@@ -522,12 +694,14 @@ QUESTION_FRAME_ROWS = 8         # E_MESSAGE_FRAME_ROWS in we_wind.c
 QUESTION_FORMAT = "Save the options to\n%s\n?"      # E_OPT_SAVE_LONG_FMT
 
 
-def _question_line_count(text, cols):
-    """How many lines the editor's question wrap makes of @text on a screen
-    @cols wide: StringToStringArray in we_wind.c.  A line breaks at a newline
-    or once it holds 0.8 * cols + 1 bytes, at the last space if it has one."""
+def _question_rows(text, cols):
+    """The rows the editor's question wrap makes of @text on a screen @cols
+    wide: StringToStringArray in we_wind.c.  A row breaks at a newline or once
+    it holds 0.8 * cols + 1 cells, at the last space if it has one, and a
+    blank or newline at the break is left out.  Every character of the texts
+    given here takes one cell, so a cell is a Python character."""
     width = int(0.8 * cols)
-    lines = 0
+    rows = []
     start = 0
     i = 0
     while i < len(text):
@@ -538,10 +712,20 @@ def _question_line_count(text, cols):
                     j -= 1
             if j > start:
                 i = j
-            lines += 1
+            row = text[start:i + 1]
+            if row[-1:].isspace():
+                row = row[:-1]
+            rows.append(row)
             start = i + 1
         i += 1
-    return lines + 1
+    rows.append(text[start:])
+    return rows
+
+
+def _question_line_count(text, cols):
+    """How many lines the editor's question wrap makes of @text on a screen
+    @cols wide (see _question_rows)."""
+    return len(_question_rows(text, cols))
 
 
 # @scenario SC-box-08
@@ -581,7 +765,47 @@ def test_a_question_as_deep_as_the_system_allows_is_cut_on_a_small_screen(
         "Y did not save the options under the folder"
 
 
-# ---- the menu bar and its dropdown ------------------------------------------
+QUESTION_LETTER = "ñ"      # two bytes, one cell
+QUESTION_LETTERS = 120          # a folder name of 240 bytes: over three rows
+QUESTION_TITLE = "Message"
+
+
+def _box_columns(rows):
+    """The columns of the left and right frame of the box titled Message."""
+    for row in rows:
+        at = row.find(QUESTION_TITLE)
+        if at >= 0 and CORNER_TL in row[:at]:
+            return row.rindex(CORNER_TL, 0, at), row.index("k", at)
+    raise AssertionError("no Message box:\n" + _screen(rows))
+
+
+# @scenario SC-box-08
+def test_a_question_with_accented_letters_wraps_between_letters(tmp_path):
+    """Save Options in a configuration folder named with two-byte letters:
+    the question wraps where 0.8 of the screen's cells is reached, so each
+    row is the one the wrap computes in cells, never half a letter, and
+    stands inside the box's frame.  Red when the wrap counts bytes: a row
+    then ends with half a letter, the next starts with the other half, and
+    the box is as wide as the bytes."""
+    xdg = tmp_path / "cfg" / (QUESTION_LETTER * QUESTION_LETTERS)
+    xdg.mkdir(parents=True)
+    question = QUESTION_FORMAT % os.path.join(str(xdg), "xwpe", "xwperc")
+    want = _question_rows(question, SMALL_SCREEN_COLS)
+    work = tmp_path / "work"
+    work.mkdir()
+    with WpeSession(str(work), SEED, filename="t.c", cols=SMALL_SCREEN_COLS,
+                    rows=40, env_extra={"XDG_CONFIG_HOME": str(xdg)}) as w:
+        w.key(ALT.OPTIONS, delay=1.0)
+        w.key("s", delay=1.5)
+        shown = w.display()
+        w.key(ESC, delay=0.8)
+    left, right = _box_columns(shown)
+    inside = [r[left + 1:right].strip() for r in shown
+              if len(r) > right and r[left] == "x" and r[right] == "x"]
+    for row in want:
+        assert row in inside, "the row %r is not whole inside the box:\n%s" \
+            % (row, _screen(shown))
+    assert QUESTION_LETTER * 2 in "".join(inside), _screen(shown)
 
 BAR_HIGHLIGHT_BG = "green"
 DROPDOWN_ROWS = ("Adjust Colors", "Save Options", "Debugger")

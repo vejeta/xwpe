@@ -156,32 +156,6 @@ int wpe_fmt_shown(char *out, size_t n, const char *fmt, ...)
  return(how);
 }
 
-int wpe_fmt_shown_tail(char *out, size_t n, const char *s)
-{
- size_t len = strlen(s), mark = strlen(WPE_FMT_CUT_MARK), keep, start;
- int steps = 0;
-
- if (n == 0)
-  return(FMT_CUT);
- if (len < n)
- {
-  memcpy(out, s, len + 1);
-  return(0);
- }
- keep = (n > mark + 1) ? n - 1 - mark : 0;
- if (n <= mark)
-  keep = n - 1;
- start = len - keep;
- while (start < len && steps++ < FMT_MAX_TRAIL &&
-        e_utf8_is_continuation((unsigned char) s[start]))
-  start++;
- out[0] = '\0';
- if (n > mark)
-  memcpy(out, WPE_FMT_CUT_MARK, mark + 1);
- memcpy(out + strlen(out), s + start, len - start + 1);
- return(FMT_CUT);
-}
-
 char *wpe_fmt_vdup(const char *fmt, va_list ap)
 {
  va_list measure;

@@ -18,6 +18,7 @@
 #include "we_startcmd.h"
 #include "we_startplan.h"
 #include "we_fit.h"
+#include "we_shown.h"
 #include <stdarg.h>
 #include <wchar.h>
 #ifdef WPE_AI
@@ -98,6 +99,37 @@ void e_repaint_desk_nopic(FENSTER *f)
  e_refresh();
 }
 
+/**
+ * e_window_placed_by_user - Say that the user gave @f its place.
+ * @f: a window the user moved or sized, or that Cascade arranged.
+ *
+ * From then on a resize keeps the window's share of the screen, as it does
+ * for every window, instead of putting it back where its kind opens: the
+ * user finds the window where they left it.
+ */
+void e_window_placed_by_user(FENSTER *f)
+{
+ f->placed_by_user = 1;
+}
+
+/**
+ * e_window_placed_by_its_kind - Does @fw take its kind's own place on a resize?
+ *
+ * The File Manager (and Save As, the wastebasket) is centred by its own rule
+ * when it opens; scaling its corners on a resize lands it a column or a row
+ * away from where that rule puts it, and every box centred on it moves too.
+ * Placing it by the same rule after a resize puts the window, and the box
+ * over it, where it opens on a screen of that size.  Only while the user
+ * has not placed it: a File Manager the user moved or sized keeps its share
+ * of the screen like any window.  A zoomed one stays zoomed, filling the
+ * screen.
+ * Return: 1 when the window is placed by its kind's rule.
+ */
+static int e_window_placed_by_its_kind(const FENSTER *fw)
+{
+ return(fw->dtmd == DTMD_FILEMANAGER && !fw->zoom && !fw->placed_by_user);
+}
+
 void e_relayout_windows(ECNT *cn, int old_scol, int old_slns)
 {
  int i;
@@ -119,6 +151,11 @@ void e_relayout_windows(ECNT *cn, int old_scol, int old_slns)
   int at_right  = (fw->e.x >= old_scol - 1);
   int at_bottom = (fw->e.y >= old_slns - 2);
 
+  if (e_window_placed_by_its_kind(fw))
+  {
+   e_fm_centered_geometry(fw);
+   continue;
+  }
   fw->a.x = at_left   ? 0          : fw->a.x * MAXSCOL / old_scol;
   fw->e.x = at_right  ? MAXSCOL - 1 : fw->e.x * MAXSCOL / old_scol;
   fw->a.y = at_top    ? 1           : e_scale_y(fw->a.y, old_slns, MAXSLNS);
@@ -468,45 +505,85 @@ void e_invalidate_area(int xa, int ya, int xe, int ye)
 #endif
 }
 
-/* break string into multiple line to fit into windows 
+/**
+ * message_glyph_bytes - The bytes of the unit at @s, and its cells.
+ * @s: the text there; @avail: the bytes left; @cols: receives its cells.
+ *
+ * The unit and its cells are the shown-form rule's (we_shown.h), the ones
+ * e_pr_text draws a message row with, so a row is wrapped where it is drawn.
+ * Return: the bytes of the unit, 1 to 4.
+ */
+static int message_glyph_bytes(const char *s, int avail, int *cols)
+{
+ WpeShownUnit u = wpe_shown_unit((const unsigned char *)s, avail);
 
-   REM: Caller has to free returned vector!!! 
+ *cols = u.cells;
+ return u.bytes;
+}
+
+/**
+ * message_is_blank - Is the byte at @s a blank a message row may break at?
+ * Return: 1 for an ASCII blank; a byte of a letter above ASCII is none.
+ */
+static int message_is_blank(const char *s)
+{
+ return isspace((unsigned char)*s);
+}
+
+/* break string into multiple line to fit into windows.  A row is at most
+   0.8 of the screen's cells wide, counted in the cells its characters are
+   drawn in, and a break never falls inside a character; *maxLen is the cells
+   of the widest row.
+
+   REM: Caller has to free returned vector!!!
 */
 char **StringToStringArray(char *str, int *maxLen, int minWidth, int *anzahl)
 {
  int i, j, k, anz = 0, mxlen = 0, max = 0.8 * MAXSCOL;
+ int cols = 0, gcols, nb, step, row_cells, len = (int)strlen(str);
  char **s = MALLOC(sizeof(char*));
 
- for (k = 0, i = 0; str[i]; i++)
+ for (k = 0, i = 0; str[i]; i += step)
  {
-  if((i-k) == max || str[i] == '\n')
+  nb = message_glyph_bytes(str + i, len - i, &gcols);
+  step = nb;
+  if (cols + gcols > max || str[i] == '\n')
   {
    j = i-1;
-   if (str[i] != '\n') 
-    for (; j > 0 && !isspace(str[j]); j--)
+   if (str[i] != '\n')
+    for (; j > 0 && !message_is_blank(str + j); j--)
      ;
+   step = nb;
    if(j > k)
+   {
     i = j;
+    step = 1;
+   }
    anz++;
    s = REALLOC(s, anz * sizeof(char *));
-   s[anz-1] = MALLOC((i - k + 2) * sizeof(char));
-   for (j = k; j <= i; j++)
+   s[anz-1] = MALLOC((i - k + step + 1) * sizeof(char));
+   for (j = k; j < i + step; j++)
     s[anz-1][j-k] = str[j];
-   if (isspace(str[j-1]))
+   if (message_is_blank(str + j - 1))
     j--;
-   if (mxlen < (j-k))
-    mxlen = j - k;
    s[anz-1][j-k] = '\0';
-   k = i+1;
+   row_cells = wpe_fit_cells(s[anz-1]);
+   if (mxlen < row_cells)
+    mxlen = row_cells;
+   k = i + step;
+   cols = 0;
+   continue;
   }
+  cols += gcols;
  }
  anz++;
  s = REALLOC(s, anz * sizeof(char *));
  s[anz-1] = MALLOC((i - k + 2) * sizeof(char));
  for (j = k; j <= i; j++)
   s[anz-1][j-k] = str[j];
- if (mxlen < (j-k))
-  mxlen = j - k;
+ row_cells = wpe_fit_cells(s[anz-1]) + 1;
+ if (mxlen < row_cells)
+  mxlen = row_cells;
  if (mxlen < minWidth)
   mxlen = minWidth;
 
@@ -558,9 +635,17 @@ static void e_error_frame(WpeBox *box)
  }
 }
 
+/* The text drawer's "no hot key": the text of an error box lights none. */
+#define E_ERROR_NO_HOT (-1)
+/* The attribute of the text of a fatal error. */
+#define E_ERROR_FATAL_TEXT_COL 112
+
 /**
  * e_error_box_draw - Draw an error box: its frame, its text and its OK.
  * @box: the box, placed by the owner for the screen as it is now.
+ *
+ * The text is centred by the cells it takes and drawn a character at a time,
+ * so a path with accented or wide letters sits inside the frame.
  * Return: WPE_BOX_DRAWN always: a box that cannot save its background is
  * still drawn, because it is the one that reports the lack of memory.
  */
@@ -568,19 +653,20 @@ static WpeBoxDrawn e_error_box_draw(WpeBox *box)
 {
  E_ERROR_BOX *e = box->self;
  int xa = box->at.bx_left, xe = box->at.bx_right, ya = box->at.bx_top;
+ int text_x = (xe + xa - wpe_fit_cells(e->text))/2;
 
  e_error_frame(box);
  if (e->sw < 2)
  {
-  e_pr_str((xe + xa - e_str_len((unsigned char *)e->text))/2,
-    ya + 2, e->text, e->f->nt.fb, 0, 0, 0, 0);
+  e_pr_text(text_x, ya + 2, e->text, e->f->nt.fb, 0, E_ERROR_NO_HOT,
+            e->f->nt.fb);
   e_pr_str((xe + xa - 4)/2, ya + 4, " OK ", e->f->nz.fb, 1, -1,
     e->f->ns.fb, e->f->nt.fb);
  }
  else
  {
-  e_pr_str((xe + xa - e_str_len((unsigned char *)e->text))/2,
-    ya + 2, e->text, 112, 0, 0, 0, 0);
+  e_pr_text(text_x, ya + 2, e->text, E_ERROR_FATAL_TEXT_COL, 0,
+            E_ERROR_NO_HOT, E_ERROR_FATAL_TEXT_COL);
   e_pr_str((xe + xa - 4)/2, ya + 4, " OK ", 32, 1, -1, 46, 112);
  }
  return(WPE_BOX_DRAWN);
@@ -646,7 +732,7 @@ static int e_error_run(char *text, int sw, FARBE *f)
 
  fk_cursor(0);
  WpeMouseChangeShape(WpeErrorShape);
- if ((len = strlen((char *)text)) < E_ERROR_MIN_TEXT) len = E_ERROR_MIN_TEXT;
+ if ((len = wpe_fit_cells(text)) < E_ERROR_MIN_TEXT) len = E_ERROR_MIN_TEXT;
  e.text = text;
  e.sw = sw;
  e.f = f;
@@ -802,7 +888,7 @@ static int e_message_box(int sw, char *str, FENSTER *f, int crsw, int series)
  o->name = "Message";
  for (i = 0; i < anz; i++)
  {
-  e_add_txtstr((o->xe-o->xa-strlen(s[i]))/2, 2+i, s[i], o);
+  e_add_txtstr((o->xe-o->xa-wpe_fit_cells(s[i]))/2, 2+i, s[i], o);
   FREE(s[i]);
  }
  FREE(s);
@@ -964,23 +1050,21 @@ static void e_startcmd_free_rows(char **rows, int n)
 
 /**
  * e_startcmd_fit - A sentence cut to the box's width.
- * @text: the sentence; @width: the room; @out/@sz: receive it.
- * @keep_end: 1 to keep the end (a folder), 0 to keep the start.
+ * @text: the sentence; @width: the room in cells; @out/@sz: receive it.
+ * @path: the folder or file the sentence names, as it stands in @text, or
+ * NULL for a sentence that keeps its start.
+ *
+ * What the user gets: a row that names a folder keeps its words ("Folder:",
+ * "not removed:") and the folder's own name; the folders in between give
+ * way, and a letter is never cut in the middle.
  */
 static void e_startcmd_fit(const char *text, int width, char *out, size_t sz,
-                           int keep_end)
+                           const char *path)
 {
- int len = (int)strlen(text), mark = (int)strlen(WPE_FMT_CUT_MARK);
- size_t place = (size_t)width + 1;
-
- if (place > sz)
-  place = sz;
- if (len <= width || width <= mark)
-  wpe_fmt_shown(out, sz, "%s", text);
- else if (keep_end)
-  wpe_fmt_shown_tail(out, place, text);
+ if (path)
+  (void)wpe_fit_around(out, sz, width, text, path);
  else
-  wpe_fmt_shown(out, place, "%s", text);
+  (void)wpe_fit_start(out, sz, text, width);
 }
 
 /**
@@ -1001,14 +1085,14 @@ static char *e_startcmd_shown(const char *text)
 /**
  * e_startcmd_add_line - Put one sentence in the box, cut to its width.
  * @o: the box; @y: its row; @text: the sentence; @width: the room;
- * @keep_end: as e_startcmd_fit.
+ * @path: as e_startcmd_fit.
  */
 static void e_startcmd_add_line(W_OPTSTR *o, int y, const char *text, int width,
-                                int keep_end)
+                                const char *path)
 {
  char line[E_STARTCMD_LINE_MAX];
 
- e_startcmd_fit(text, width, line, sizeof line, keep_end);
+ e_startcmd_fit(text, width, line, sizeof line, path);
  e_add_txtstr(E_STARTCMD_MARGIN, y, line, o);
 }
 
@@ -1072,7 +1156,7 @@ static int e_startcmd_add_command(W_OPTSTR *o, int y, char **rows, int nrows,
   e_add_txtstr(E_STARTCMD_MARGIN + E_STARTCMD_INDENT, y + i, rows[i], o);
  snprintf(line, sizeof line, E_STARTCMD_LONG_FMT,
           (unsigned long)strlen(c->text), c->source);
- e_startcmd_add_line(o, y + room - 1, line, width, 0);
+ e_startcmd_add_line(o, y + room - 1, line, width, NULL);
  return(0);
 }
 
@@ -1112,6 +1196,7 @@ typedef struct {
  const char *key;      /* the trace's key                                      */
  char **extra;         /* the plan's lines below the command, or NULL          */
  const int *extra_end; /* per line: E_STARTCMD_EXTRA_*, how it is cut        */
+ char **extra_path;    /* per line: the path an EXTRA_END line names, or NULL  */
  int nextra;
  int offer_mine;       /* the user has a plan of his own "Use mine" can start  */
  int withhold_run;     /* something the plan runs is not shown whole            */
@@ -1144,6 +1229,19 @@ static int e_startcmd_extra_rows(const e_startcmd_view *v, int avail)
 }
 
 /**
+ * e_startcmd_extra_path - The path plan line @i names, when the line keeps
+ * its words and gives way in its path; NULL for a line that keeps its start.
+ */
+static const char *e_startcmd_extra_path(const e_startcmd_view *v, int i)
+{
+ if (!v->extra_end || v->extra_end[i] != E_STARTCMD_EXTRA_END)
+  return(NULL);
+ if (!v->extra_path)
+  return(NULL);
+ return(v->extra_path[i]);
+}
+
+/**
  * e_startcmd_add_extra - The plan's lines: where each folder value came
  * from, what lies outside the folder, what was not removed.
  * @o: the box; @y: the first row; @v: the view, its lines already box rows
@@ -1161,43 +1259,44 @@ static void e_startcmd_add_extra(W_OPTSTR *o, int y, const e_startcmd_view *v, i
   if (shown < v->nextra && i == shown - 1)
   {
    snprintf(line, sizeof line, E_STARTCMD_MORE_FMT, v->nextra - i);
-   e_startcmd_add_line(o, y + i, line, width, 0);
+   e_startcmd_add_line(o, y + i, line, width, NULL);
    break;
   }
-  if (v->extra_end && v->extra_end[i] == E_STARTCMD_EXTRA_END)
-   e_startcmd_add_line(o, y + i, v->extra[i], width, 1);
-  else
-   e_startcmd_add_line(o, y + i, v->extra[i], width, 0);
+  e_startcmd_add_line(o, y + i, v->extra[i], width, e_startcmd_extra_path(v, i));
  }
 }
 
 /**
  * e_startcmd_extra_push - Append one box row to the wrapped lines.
  * @w: the view being filled; @row: the row, taken (freed on failure);
- * @keep: its E_STARTCMD_EXTRA_*.
+ * @keep: its E_STARTCMD_EXTRA_*; @path: the path the row names, in the
+ * row's printable form, taken (freed on failure), or NULL.
  * Return: 0, or -1 out of memory.
  */
-static int e_startcmd_extra_push(e_startcmd_view *w, char *row, int keep)
+static int e_startcmd_extra_push(e_startcmd_view *w, char *row, int keep, char *path)
 {
- char **grown;
+ char **grown, **grown_path;
  int *grown_keep;
 
  if (!(grown = REALLOC(w->extra, (w->nextra + 1) * sizeof(char *))))
- {
-  FREE(row);
-  return(-1);
- }
+  goto fail;
  w->extra = grown;
  if (!(grown_keep = REALLOC((int *)w->extra_end, (w->nextra + 1) * sizeof(int))))
- {
-  FREE(row);
-  return(-1);
- }
+  goto fail;
  w->extra_end = grown_keep;
+ if (!(grown_path = REALLOC(w->extra_path, (w->nextra + 1) * sizeof(char *))))
+  goto fail;
+ w->extra_path = grown_path;
  w->extra[w->nextra] = row;
  grown_keep[w->nextra] = keep;
+ grown_path[w->nextra] = path;
  w->nextra++;
  return(0);
+fail:
+ FREE(row);
+ if (path)
+  FREE(path);
+ return(-1);
 }
 
 /**
@@ -1218,13 +1317,34 @@ static int e_startcmd_extra_push_wrapped(e_startcmd_view *w, const char *shown, 
  for (i = 0; i < n; i++)
  {
   if (rc == 0)
-   rc = e_startcmd_extra_push(w, rows[i], E_STARTCMD_EXTRA_START);
+   rc = e_startcmd_extra_push(w, rows[i], E_STARTCMD_EXTRA_START, NULL);
   else
    FREE(rows[i]);
  }
  if (rows)
   FREE(rows);
  return(rc);
+}
+
+/**
+ * e_startcmd_extra_push_line - Append plan line @i as one row, with the path
+ * it names in the same printable form as the row, so the row's fit finds it.
+ * @w: the view being filled; @v: the view as built; @shown: the row, taken.
+ * @keep: its E_STARTCMD_EXTRA_*.
+ * Return: 0, or -1 out of memory.
+ */
+static int e_startcmd_extra_push_line(e_startcmd_view *w, const e_startcmd_view *v,
+                                      int i, char *shown, int keep)
+{
+ const char *path = e_startcmd_extra_path(v, i);
+ char *shown_path = NULL;
+
+ if (path && !(shown_path = e_startcmd_shown(path)))
+ {
+  FREE(shown);
+  return(-1);
+ }
+ return(e_startcmd_extra_push(w, shown, keep, shown_path));
 }
 
 /**
@@ -1247,6 +1367,7 @@ static int e_startcmd_wrap_extra(const e_startcmd_view *v, int width, e_startcmd
  *w = *v;
  w->extra = NULL;
  w->extra_end = NULL;
+ w->extra_path = NULL;
  w->nextra = 0;
  for (i = 0; i < v->nextra; i++)
  {
@@ -1264,7 +1385,7 @@ static int e_startcmd_wrap_extra(const e_startcmd_view *v, int width, e_startcmd
    }
    FREE(shown);
   }
-  else if (e_startcmd_extra_push(w, shown, keep) < 0)
+  else if (e_startcmd_extra_push_line(w, v, i, shown, keep) < 0)
    return(-1);
  }
  return(0);
@@ -1278,13 +1399,20 @@ static void e_startcmd_wrap_free(e_startcmd_view *w)
  int i;
 
  for (i = 0; i < w->nextra; i++)
+ {
   FREE(w->extra[i]);
+  if (w->extra_path && w->extra_path[i])
+   FREE(w->extra_path[i]);
+ }
  if (w->extra)
   FREE(w->extra);
  if (w->extra_end)
   FREE((int *)w->extra_end);
+ if (w->extra_path)
+  FREE(w->extra_path);
  w->extra = NULL;
  w->extra_end = NULL;
+ w->extra_path = NULL;
  w->nextra = 0;
 }
 
@@ -1370,7 +1498,7 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
  o->bgsw = 0;
  e_startcmd_title(title, sizeof title, v->source, o->xa, o->xe);
  o->name = title;
- e_startcmd_add_line(o, 2, v->head, text_w, 0);
+ e_startcmd_add_line(o, 2, v->head, text_w, NULL);
  c.text = v->text;
  c.source = v->source;
  whole = e_startcmd_add_command(o, 4, rows, nrows, room, &c, text_w);
@@ -1384,7 +1512,7 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
  else
   e_startcmd_add_own(o, y, own_text, own_rows);
  snprintf(line, sizeof line, E_STARTCMD_FOLDER_FMT, v->folder);
- e_startcmd_add_line(o, y + own_shown, line, text_w, 1);
+ e_startcmd_add_line(o, y + own_shown, line, text_w, v->folder);
  e_startcmd_add_buttons(o, o->ye - o->ya - 2, whole, v->offer_mine);
  wpe_ui_trace("startcmd ask %s %s%s", v->key, shown, whole ? "" : " (too long)");
  ret = e_opt_kst_message(o);
@@ -1604,6 +1732,7 @@ void e_startcmd_typed(const char *folder, const char *key, const char *text)
 typedef struct {
  char **line;
  int *keep_end;        /* E_STARTPLAN_KEEP_*: how the box cuts each line        */
+ char **path;          /* the path a KEEP_END line names, else NULL             */
  int n;
 } e_startplan_lines;
 
@@ -1611,6 +1740,43 @@ typedef struct {
 #define E_STARTPLAN_KEEP_START E_STARTCMD_EXTRA_START
 #define E_STARTPLAN_KEEP_END   E_STARTCMD_EXTRA_END
 #define E_STARTPLAN_KEEP_WHOLE E_STARTCMD_EXTRA_WHOLE
+
+/**
+ * e_startplan_line_store - Keep one line of the plan, how the box cuts it and
+ * the path it names (NULL for none).
+ *
+ * Each line also goes to the trace whole, so a test reads a long path the
+ * box had to cut.
+ */
+static void e_startplan_line_store(e_startplan_lines *l, int keep_end,
+                                   const char *text, const char *path)
+{
+ char **grown, **grown_path;
+ int *grown_end;
+
+ if (l->n >= E_STARTPLAN_LINES_MAX)
+  return;
+ if (!(grown = REALLOC(l->line, (l->n + 1) * sizeof(char *))))
+  return;
+ l->line = grown;
+ if (!(grown_end = REALLOC(l->keep_end, (l->n + 1) * sizeof(int))))
+  return;
+ l->keep_end = grown_end;
+ if (!(grown_path = REALLOC(l->path, (l->n + 1) * sizeof(char *))))
+  return;
+ l->path = grown_path;
+ if ((l->line[l->n] = WpeStrdup(text)) == NULL)
+  return;
+ l->path[l->n] = NULL;
+ if (path && (l->path[l->n] = WpeStrdup(path)) == NULL)
+ {
+  FREE(l->line[l->n]);
+  return;
+ }
+ l->keep_end[l->n] = keep_end;
+ l->n++;
+ wpe_ui_trace("startplan line %s", text);
+}
 
 /**
  * e_startplan_line_add - Append one line of the plan's part of the box.
@@ -1625,26 +1791,28 @@ static void e_startplan_line_add(e_startplan_lines *l, int keep_end, const char 
 static void e_startplan_line_add(e_startplan_lines *l, int keep_end, const char *fmt, ...)
 {
  char text[E_STARTCMD_LINE_MAX];
- char **grown;
- int *grown_end;
  va_list ap;
 
- if (l->n >= E_STARTPLAN_LINES_MAX)
-  return;
  va_start(ap, fmt);
  wpe_fmt_vshown(text, sizeof text, fmt, ap);
  va_end(ap);
- if (!(grown = REALLOC(l->line, (l->n + 1) * sizeof(char *))))
-  return;
- l->line = grown;
- if (!(grown_end = REALLOC(l->keep_end, (l->n + 1) * sizeof(int))))
-  return;
- l->keep_end = grown_end;
- if ((l->line[l->n] = WpeStrdup(text)) == NULL)
-  return;
- l->keep_end[l->n] = keep_end;
- l->n++;
- wpe_ui_trace("startplan line %s", text);
+ e_startplan_line_store(l, keep_end, text, NULL);
+}
+
+/**
+ * e_startplan_path_line_add - Append a line that names a folder or a file.
+ * @l: the lines; @fmt: its format, with one %s for @path; @path: the name.
+ *
+ * What the user gets: when the line is wider than the box, its words stay
+ * and the path gives way, keeping its own name.
+ */
+static void e_startplan_path_line_add(e_startplan_lines *l, const char *fmt,
+                                      const char *path)
+{
+ char text[E_STARTCMD_LINE_MAX];
+
+ WPE_FMT_SHOWN(text, fmt, path);
+ e_startplan_line_store(l, E_STARTPLAN_KEEP_END, text, path);
 }
 
 /** e_startplan_lines_free - Free the plan's lines. */
@@ -1653,13 +1821,20 @@ static void e_startplan_lines_free(e_startplan_lines *l)
  int i;
 
  for (i = 0; i < l->n; i++)
+ {
   FREE(l->line[i]);
+  if (l->path[i])
+   FREE(l->path[i]);
+ }
  if (l->line)
   FREE(l->line);
  if (l->keep_end)
   FREE(l->keep_end);
+ if (l->path)
+  FREE(l->path);
  l->line = NULL;
  l->keep_end = NULL;
+ l->path = NULL;
  l->n = 0;
 }
 
@@ -1701,7 +1876,7 @@ static void e_startplan_lines_outside(e_startplan_lines *l, const WpeStartPlan *
   if (!said)
    e_startplan_line_add(l, E_STARTPLAN_KEEP_START, "%s", heading);
   said = 1;
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_END, E_STARTPLAN_PATH_FMT, s->resolved);
+  e_startplan_path_line_add(l, E_STARTPLAN_PATH_FMT, s->resolved);
  }
 }
 
@@ -1712,7 +1887,7 @@ static void e_startplan_lines_dropped(e_startplan_lines *l, const WpeStartPlan *
 
  for (i = 0; i < p->npath; i++)
   if (p->path[i].dropped)
-   e_startplan_line_add(l, E_STARTPLAN_KEEP_END, E_STARTPLAN_DROPPED_FMT, p->path[i].resolved);
+   e_startplan_path_line_add(l, E_STARTPLAN_DROPPED_FMT, p->path[i].resolved);
 }
 
 /**
@@ -1847,7 +2022,7 @@ static void e_startplan_lines_debugs(e_startplan_lines *l, const WpeStartPlan *p
  const char *program = wpe_startplan_program_path(p);
 
  if (program && wpe_startplan_is_apart(p))
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_END, E_STARTPLAN_DEBUGS_FMT, program);
+  e_startplan_path_line_add(l, E_STARTPLAN_DEBUGS_FMT, program);
 }
 
 /**
@@ -1940,7 +2115,7 @@ static void e_startplan_cmd_of(E_STARTCMD *c, const WpeStartPlan *p,
 static int e_startplan_ask(FENSTER *f, WpeStartPlan *p, const E_STARTPLAN_SHOW *show,
                            const char *key, const char *heading)
 {
- e_startplan_lines l = { NULL, NULL, 0 };
+ e_startplan_lines l = { NULL, NULL, NULL, 0 };
  e_startcmd_view v;
  char head[E_STARTCMD_LINE_MAX];
  int ret;
@@ -1959,6 +2134,7 @@ static int e_startplan_ask(FENSTER *f, WpeStartPlan *p, const E_STARTPLAN_SHOW *
  v.key = key;
  v.extra = l.line;
  v.extra_end = l.keep_end;
+ v.extra_path = l.path;
  v.nextra = l.n;
  v.offer_mine = wpe_startplan_own_usable(p);
  v.withhold_run = wpe_startplan_reads_too_long(p);
@@ -2839,6 +3015,7 @@ int e_size_move(FENSTER *f)
   }
   if (xa != f->a.x || ya != f->a.y || xe != f->e.x || ye != f->e.y)
   {
+   e_window_placed_by_user(f);
    f->a.x = xa;
    f->a.y = ya;
    f->e.x = xe;
@@ -3493,6 +3670,7 @@ static void e_cascade_place(FENSTER *f, int step, int steps, int bottom)
 {
  f->a = e_set_pnt(step - 1, step);
  f->e = e_set_pnt(MAXSCOL - 1 - steps + step, bottom - steps + step);
+ e_window_placed_by_user(f);
 }
 
 /**
@@ -4220,6 +4398,7 @@ int e_sv_window(int xa, int ya, int *n, struct dirfile *df, FENSTER *f)
  f->e = e_set_pnt(xe, ye);
  f->dtmd = DTMD_FILEDROPDOWN;
  f->zoom = 0;
+ f->placed_by_user = 0;
  f->ed = cn;
  f->c_sw = NULL;
  f->c_st = NULL;

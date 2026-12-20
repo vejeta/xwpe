@@ -603,7 +603,14 @@ size: a dialog and an error box are centred again, and the About and
 System Info boxes are centred between the menu bar and the status line,
 whatever the size.  A dialog you moved with @kbd{Alt-F2} or the mouse
 keeps the place you gave it, also after a picker has floated over it,
-until the next resize centres it again.  On a screen too small for a box
+until the next resize centres it again.  The File Manager and the Save As
+window are centred again too, at the size they open with on a screen of
+that size, so a message over them stands where it would if they had been
+opened at that size; on a short screen they end above the status line.
+Once you have moved or sized one of them, it keeps its share of the
+screen on a resize, as every window does, instead of going back to the
+centre.
+On a screen too small for a box
 the About and System Info boxes are cut at the top left, and a dialog
 shows only the fields and buttons that fit inside its frame until you
 press @kbd{Esc} or make the screen bigger.  A question with a very long

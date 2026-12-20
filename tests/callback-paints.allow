@@ -156,7 +156,7 @@ site|we_fl_unix.c|fm_progress_done|e_pr_uul|1|M5|reached from e_layout_say_no_me
 site|we_fl_unix.c|fm_progress_done|e_refresh|1|M5|reached from e_layout_say_no_memory
 site|we_fl_unix.c|WpeDrawFileManager|e_pr_char|1|M5|reached from e_prj_ob_svas
 site|we_fl_unix.c|WpeDrawFileManager|e_pr_str|11|M5|reached from e_prj_ob_svas
-site|we_hfkt.c|e_status_paint|e_pr_str|1|M5|reached from e_d_bsp_notice
+site|we_hfkt.c|e_status_paint|e_pr_text|1|M5|reached from e_d_bsp_notice
 site|we_main.c|e_ini_desk|e_pr_uul|1|M5|reached from e_prj_ob_svas
 site|we_mouse.c|e_opt_drag_snapshot|e_open_view|2|M5|reached from e_prj_ob_svas
 site|we_mouse.c|e_opt_eck_mouse|e_std_rahmen|2|M5|reached from e_prj_ob_svas
@@ -166,7 +166,8 @@ site|we_opt.c|e_opt_draw_checkbox_label|e_pr_str|2|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_draw_marks|e_pr_char|4|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_draw_radio_label|e_pr_str|2|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_draw_widgets|e_pr_char|2|M5|reached from e_prj_ob_svas
-site|we_opt.c|e_opt_draw_widgets|e_pr_str|6|M5|reached from e_prj_ob_svas
+site|we_opt.c|e_opt_draw_widgets|e_pr_str|5|M5|reached from e_prj_ob_svas
+site|we_opt.c|e_opt_draw_widgets|e_pr_text|1|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_move|e_close_view|1|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_move|e_std_rahmen|3|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_say_file_missing|e_refresh|1|M5|reached from e_layout_say_no_memory

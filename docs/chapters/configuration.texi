@@ -170,6 +170,10 @@ command instead, and remembers that.
 again.
 @end table
 
+A folder wider than the box keeps the words of its row (@samp{Folder:},
+@samp{not removed:}) and its own name, and shows @samp{...} for the folders
+in between; it is cut by the cells the letters take, never inside a letter.
+
 Control characters in the command are written out (@samp{\x1b},
 @samp{\n}, @samp{\t}), and so are the characters that reorder or hide
 text (bidirectional controls, zero-width characters, the byte order
@@ -739,8 +743,11 @@ keywords and operators.
 A word of the file (an extension, a keyword, an operator) may be up to 4095
 bytes long.  A longer word stops the reading at that language, and a box says
 @samp{A word of the personal syntax_def is too long} (or @samp{installed}),
-followed by the file's path, shortened at its front when the screen is too
-narrow for it; the languages read before it stay.
+followed by the file's path.  When the screen is too narrow for the whole
+path, the folders in front give way (@samp{...} stands for them, and your home
+folder is written @samp{~}) and the file's name stays; the room is counted in
+the cells the letters take, so a folder named with accented or wide letters is
+never cut inside a letter.  The languages read before it stay.
 
 The default @file{syntax_def} shipped with xwpe includes definitions
 for C, C++, Fortran, Pascal, Java, Perl, Python, shell, Makefile,

@@ -29,6 +29,7 @@
 #include "we_grid.h"
 #include "we_paint.h"
 #include "we_utf8.h"
+#include "we_shown.h"
 #include "unixmakr.h"
 
 /* Every index of a cell is an int in the editor (y * MAXSCOL + x, and
@@ -471,20 +472,41 @@ int e_put_wide_cell(int sx, int sy, int wc, int cw, int frb, int has_room)
 }
 
 /**
- * text_cell_char - What a glyph is drawn as.
- * @p: its first byte; @bytes: its length; @codepoint: the character, or 0 when
- * the bytes are no character.
- * Return: the character; for bytes that are none, the byte itself when it is
- * plain ASCII (a control that was never cleaned) and a question mark otherwise,
- * so a stray or cut sequence is visible as such and never as a blank.
+ * text_glyph_char - The character a glyph unit of a text is drawn as.
+ * @u: a unit of kind WPE_SHOWN_GLYPH, so always a character.
+ * Return: the character.
  */
-static int text_cell_char(const unsigned char *p, int bytes, int codepoint)
+static int text_glyph_char(const WpeShownUnit *u)
 {
- if (codepoint != 0)
-  return codepoint;
- if (bytes == 1 && *p < E_UTF8_MIN_2_BYTES)
-  return *p;
- return WPE_TEXT_STRAY_CELL;
+ int codepoint, cols;
+
+ if (u->bytes == 1)
+  return (unsigned char)u->text[0];
+ (void)e_utf8_glyph_at((const unsigned char *)u->text, u->len, &codepoint,
+                       &cols);
+ return codepoint;
+}
+
+/**
+ * text_put_unit - Draw one unit of a text the way the shown-form rule
+ * (we_shown.h) writes it.
+ * @sx/@y: its first cell; @u: the unit; @attr: its attribute.
+ *
+ * What the user gets: a control byte, a stray byte or a character that
+ * reorders the text never reaches the terminal; it is drawn as the ^X,
+ * \xnn or \uNNNN a fitted text holds, so a text takes exactly the cells
+ * wpe_fit_cells counts, fitted or not.
+ * Return: the cells the unit took.
+ */
+static int text_put_unit(int sx, int y, const WpeShownUnit *u, int attr)
+{
+ int i;
+
+ if (u->kind == WPE_SHOWN_GLYPH)
+  return 1 + e_put_wide_cell(sx, y, text_glyph_char(u), u->cells, attr, 1);
+ for (i = 0; i < u->len; i++)
+  e_pr_char(sx + i, y, (unsigned char)u->text[i], attr);
+ return u->len;
 }
 
 /**
@@ -506,9 +528,10 @@ static int text_cell_colour(int index, int hot, int col, int col_hot)
  * a caption's hot key; below 0 for none.
  *
  * What the user gets: a letter above ASCII or a Chinese word is on the screen
- * where the text has it, and a text counted in cells (wpe_fit_cells) takes
- * exactly the cells it was counted for.  Like e_pr_str it clears the cell
- * before the text and the one after it.
+ * where the text has it, a byte no terminal should be sent is written out as
+ * the shown-form rule says, and any text takes exactly the cells
+ * wpe_fit_cells counts for it, so a box sized by that count holds it.  Like
+ * e_pr_str it clears the cell before the text and the one after it.
  * Return: the cells the text took, not counting @pad_to's blanks.
  */
 int e_pr_text(int x, int y, const char *text, int col, int pad_to,
@@ -521,13 +544,11 @@ int e_pr_text(int x, int y, const char *text, int col, int pad_to,
 
  e_pr_char(x - 1, y, ' ', col);
  while (*p) {
-  int codepoint, cols;
-  int bytes = e_utf8_glyph_at(p, E_UTF8_MAX_BYTES, &codepoint, &cols);
-  int shown = text_cell_char(p, bytes, codepoint);
+  WpeShownUnit u = wpe_shown_unit(p, E_UTF8_MAX_BYTES);
   int attr = text_cell_colour(index, hot, col, col_hot);
 
-  sx += 1 + e_put_wide_cell(sx, y, shown, cols, attr, 1);
-  p += bytes;
+  sx += text_put_unit(sx, y, &u, attr);
+  p += u.bytes;
   index++;
  }
  taken = sx - x;

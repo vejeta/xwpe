@@ -1086,13 +1086,13 @@ test_syntax_def_LDFLAGS =
 # syntax_def holds, read by the real parser (WeSyntax.c) with the stubs of
 # tests/stub_synrow_parser.c.  Every fuzz row sits in a block of exactly its
 # length, so a sanitizer build reports a read past a row where it happens.
-test_synrow_SOURCES = tests/test_synrow.c we_synrow.c WeSyntax.c WeString.c WeExpArr.c we_path.c we_fmt.c we_grid.c tests/stub_synrow_parser.c
+test_synrow_SOURCES = tests/test_synrow.c we_synrow.c WeSyntax.c WeString.c WeExpArr.c we_path.c we_fmt.c we_fit.c we_grid.c tests/stub_synrow_parser.c
 test_synrow_CFLAGS = $(TEST_CFLAGS)
 test_synrow_LDFLAGS =
 
 # A syntax_def with a negative or far too large count: the parser gives that
 # language up with an error box and allocates nothing from the count.
-test_syntax_counts_SOURCES = tests/test_syntax_counts.c WeSyntax.c WeString.c WeExpArr.c we_path.c we_fmt.c we_grid.c tests/stub_synrow_parser.c
+test_syntax_counts_SOURCES = tests/test_syntax_counts.c WeSyntax.c WeString.c WeExpArr.c we_path.c we_fmt.c we_fit.c we_grid.c tests/stub_synrow_parser.c
 test_syntax_counts_CFLAGS = $(TEST_CFLAGS)
 test_syntax_counts_LDFLAGS =
 
@@ -1100,7 +1100,7 @@ test_syntax_counts_LDFLAGS =
 # language of the shipped syntax_def, read through the editor's own loader
 # (tests/symbols/languages.tsv has one line per group, and fails both ways),
 # and the rules of the scan one by one over small texts.
-test_symbols_SOURCES = tests/test_symbols.c we_testseam.c we_symbols.c we_synrow.c WeSyntax.c WeExpArr.c WeString.c we_places.c we_path.c we_fmt.c we_read.c we_seen.c we_grid.c
+test_symbols_SOURCES = tests/test_symbols.c we_testseam.c we_symbols.c we_synrow.c WeSyntax.c WeExpArr.c WeString.c we_places.c we_path.c we_fmt.c we_fit.c we_read.c we_seen.c we_grid.c
 test_symbols_CFLAGS = $(TEST_CFLAGS)
 
 # LSP buffer-serialization unit test: the pure e_lsp_join_lines invariant (one
@@ -2719,6 +2719,7 @@ EXTRA_DIST = \
   tests/test_project_hold.py \
   tests/test_window_views.py \
   tests/test_window_title_fit.py \
+  tests/test_status_row_fit.py \
   tests/test_testdump.py \
   tests/test_window_menu.py \
   tests/test_block.py \
@@ -2860,6 +2861,7 @@ EXTRA_DIST = \
   tests/contain_probe.py \
   tests/contain_support.py \
   tests/deep_folder.py \
+  tests/dialog_place.py \
   tests/docs/picker-keyboard-investigation.md \
   tests/dot-names.allow \
   tests/own-doors.allow \
@@ -3423,6 +3425,7 @@ EXTRA_DIST = \
   tests/wayland/test_scrollbar_pixels.py \
   tests/wayland/test_window_zoom_redraw.py \
   tests/wayland/test_window_title_fit.py \
+  tests/wayland/test_status_row_fit.py \
   tests/wayland/test_window_kind.py \
   tests/wayland/test_window_life_composer.py \
   tests/wayland/test_window_life_position.py \
@@ -3546,6 +3549,7 @@ EXTRA_DIST = \
   tests/x11/test_scrollbar_pixels.py \
   tests/x11/test_window_zoom_redraw.py \
   tests/x11/test_window_title_fit.py \
+  tests/x11/test_status_row_fit.py \
   tests/x11/test_write_owner.py \
   tests/check-dist-files.sh \
   tests/check-run-tests-python.sh \
