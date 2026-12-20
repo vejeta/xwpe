@@ -7621,7 +7621,7 @@ static void test_a_start_inside_a_replay_does_not_take_the_room_of_the_start_tha
 {
 	WpeContainRoom outer;
 	WpeChildSpec spec;
-	char *argv[4], state[PATH_MAX], other[PATH_MAX], dir[PATH_MAX], rec[PATH_MAX], head[256], boot[WPE_JOURNAL_BOOT_MAX], text[512];
+	char *argv[4], state[PATH_MAX], other[PATH_MAX], dir[PATH_MAX], rec[PATH_MAX], head[256], boot[WPE_JOURNAL_BOOT_MAX], boot_word[WPE_JOURNAL_BOOT_MAX * 3], text[512];
 	char out[OUT_MAX];
 	Run first;
 	int rc;
@@ -7633,8 +7633,10 @@ static void test_a_start_inside_a_replay_does_not_take_the_room_of_the_start_tha
 	snprintf(other, sizeof other, "%s/other-state2", root);
 	snprintf(dir, sizeof dir, "%s/ai-watch", state);
 	test_path_join(rec, sizeof rec, dir, "rtst-2147483646-1");
-	wpe_journal_boot_id(boot, sizeof boot);
-	snprintf(head, sizeof head, "XWPE-JOURNAL rtst 1\nowner 2147483646 1 %s\n", boot);
+	wpe_procid_boot(boot, sizeof boot);
+	if (wpe_journal_word_put(boot_word, sizeof boot_word, boot, strlen(boot)) == 0)
+		boot_word[0] = '\0';
+	snprintf(head, sizeof head, "XWPE-JOURNAL rtst 1\nowner 2147483646 1 %s\n", boot_word);
 	snprintf(text, sizeof text, "%sEND 2\n", head);
 	mk_dir(other);
 	wpe_journal_kind("rtst", nested_replay);

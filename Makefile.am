@@ -168,9 +168,9 @@ CAIRO_SOURCES   = we_render_cairo.c we_chrome.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c we_wlaxis.c we_wlim.c
-AI_SOURCES      = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_netroutes.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c
+AI_SOURCES      = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_netroutes.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_gitfacts.c we_runmark.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
+AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal test_procid
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -274,7 +274,7 @@ pkglibexec_PROGRAMS = xwpe-contain
 # the same owner as the editor's own commands, so it links that owner.
 xwpe_contain_SOURCES = xwpe-contain.c we_contain_lock.c we_contain_lock.h we_contain_proto.h \
   we_contain_face.c we_contain_face.h we_contain_face_hooks.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c \
-  we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c \
+  we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c \
   we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
 xwpe_contain_CFLAGS = $(AM_CFLAGS) $(SECCOMP_CFLAGS) -DWPE_CONTAIN_FACE
 xwpe_contain_LDADD = $(SECCOMP_LIBS) $(UTIL_LIBS) $(PTHREAD_LIBS)
@@ -324,6 +324,7 @@ noinst_HEADERS = \
   we_gitscan.h \
   we_gitwatch.h \
   we_journal.h \
+  we_procid.h \
   we_gitfacts.h \
   we_runmark.h \
   we_runhash.h \
@@ -2113,23 +2114,30 @@ test_ai_ownnames_CFLAGS = $(TEST_CFLAGS)
 # the limits and the report, and, through the owner of children (we_child.c,
 # with the refusal of an assistant start that names no profile on), what a
 # started child really gets.
-test_ai_contain_SOURCES = tests/test_ai_contain.c we_optkeys.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
+test_ai_contain_SOURCES = tests/test_ai_contain.c we_optkeys.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
 test_ai_contain_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 # The command line of xwpe-contain (we_contain_face.c): read strictly, nothing started.
 # The test includes we_contain_face.c itself (it hooks the face's two sleeps), so it is not listed.
-test_ai_contain_face_SOURCES = tests/test_ai_contain_face.c we_contain_face_hooks.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
+test_ai_contain_face_SOURCES = tests/test_ai_contain_face.c we_contain_face_hooks.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
 test_ai_contain_face_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_face_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_face_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 # The records of an editor that ends without its end (we_journal.c): the head
 # and the owner line, the write that is whole or absent, the strict read, who
 # is still running, and the replay of each kind, on real files the test makes.
-test_journal_SOURCES = tests/test_journal.c we_testseam.c we_journal.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_runhash.c
+test_journal_SOURCES = tests/test_journal.c tests/procid_expect.h we_testseam.c we_journal.c we_procid.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_runhash.c
 test_journal_CFLAGS = $(TEST_CFLAGS)
 test_journal_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_journal_LDADD = $(UTIL_LIBS)
+# Which process a pid is now and which boot this is (we_procid.c): the Linux stat line read
+# from its last parenthesis, a start time, a pid that is gone, and the boot words that are no
+# id.  The test includes we_procid.c itself (it reads the owner's pure functions), so it is not listed.
+test_procid_SOURCES = tests/test_procid.c tests/procid_expect.h tests/test_watchdog.h we_testseam.c we_read.c we_seen.c we_path.c we_fmt.c
+test_procid_CFLAGS = $(TEST_CFLAGS)
+test_procid_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
+test_procid_LDADD = $(UTIL_LIBS)
 # What a saved conversation may hold (we_ai_session.c): the resume id's shape
 # and the judge of a conversation file, with json-c and nothing of the editor.
 test_ai_session_SOURCES = tests/test_ai_session.c we_ai_session.c
@@ -2369,6 +2377,8 @@ EXTRA_DIST = \
   tests/dot_name_cases.h \
   tests/test_ai_box.c \
   tests/test_journal.c \
+  tests/test_procid.c \
+  tests/procid_expect.h \
   tests/test_rundir.c \
   tests/test_treedrop.c \
   tests/test_ai_contain_d185.py \
@@ -2897,6 +2907,7 @@ EXTRA_DIST = \
   tests/harness/checkpoint-record/manifest.json \
   tests/harness/child-exec-safe/manifest.json \
   tests/harness/child-fds/manifest.json \
+  tests/harness/process-identity/manifest.json \
   tests/harness/child-tty/manifest.json \
   tests/harness/child-wait/manifest.json \
   tests/harness/chosen-names/manifest.json \

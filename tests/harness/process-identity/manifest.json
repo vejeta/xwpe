@@ -1,0 +1,9 @@
+{
+ "capability": "process-identity",
+ "scenarios": [
+  {"id": "SC-procid-start", "requirement": "The owner of process identity gives this process a start time, and the same one at every read, where the system has a reader", "layer": "c-unit", "test": "test_procid", "status": "new"},
+  {"id": "SC-procid-gone", "requirement": "A pid that is gone has no start time and is reported gone, and pid 0 and a negative pid are no process", "layer": "c-unit", "test": "test_procid", "status": "new"},
+  {"id": "SC-procid-stat-line", "requirement": "The Linux stat line is read from its last parenthesis: a command name with spaces, parentheses or a state letter does not move the fields", "layer": "c-unit", "test": "test_procid", "status": "new"},
+  {"id": "SC-procid-boot-words", "requirement": "A boot word that is no id (empty, or the word for a system with none) never tells another boot", "layer": "c-unit", "test": "test_procid", "status": "new"}
+ ]
+}

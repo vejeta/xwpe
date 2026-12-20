@@ -13,13 +13,11 @@
 #include "we_fmt.h"
 #include "we_journal.h"
 #include "we_path.h"
+#include "we_procid.h"
 #include "we_read.h"
 #include "we_write.h"
 
 #define JOURNAL_READ_WHAT     "journal"
-#define JOURNAL_PROC_WHAT     "process record"
-#define JOURNAL_BOOT_FILE     "/proc/sys/kernel/random/boot_id"
-#define JOURNAL_PROC_STAT_MAX 1023     /* the start time is in the first line; the rest of a longer record is cut */
 #define JOURNAL_WHY_NOT_YOURS "it is not a file of yours that only you can write"
 #define JOURNAL_HEAD_LINES    2
 #define JOURNAL_LEGACY_LINES  4                /* the older head: its name, then pid, start and boot */
@@ -87,62 +85,18 @@ int wpe_journal_read(const char *path, char **text, size_t *len, const char **wh
  return 0;
 }
 
-/** wpe_journal_boot_id - The kernel's id of this boot, or "" when it cannot be read. */
-void wpe_journal_boot_id(char *out, size_t n)
-{
- WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(JOURNAL_PROC_WHAT, WPE_JOURNAL_BOOT_MAX - 1);
- WpeReadOutcome o;
- size_t got = 0;
- char *text;
-
- out[0] = '\0';
- text = wpe_read_text(JOURNAL_BOOT_FILE, &ask, &got, &o);
- if (!text)
-  return;
- got = strnlen(text, n - 1);
- memcpy(out, text, got);
- out[got] = '\0';
- free(text);
- out[strcspn(out, "\r\n")] = '\0';
-}
-
-/** wpe_journal_proc_start - The start time of a process, in clock ticks since the boot; 0 when it cannot be read. */
-unsigned long long wpe_journal_proc_start(long pid)
-{
- WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(JOURNAL_PROC_WHAT, JOURNAL_PROC_STAT_MAX);
- WpeReadOutcome o;
- char path[WPE_PATH_SIZE], *buf, *p;
- unsigned long long start = 0;
- size_t got = 0;
- int field;
-
- if (WPE_FMT_WHOLE(path, "/proc/%ld/stat", pid) != WPE_FMT_OK)
-  return 0;
- buf = wpe_read_text(path, &ask, &got, &o);
- if (!buf)
-  return 0;
- p = got > 0 ? strrchr(buf, ')') : NULL;
- if (p) {
-  p++;
-  for (field = 3; field < 22 && p; field++)       /* the fields after the name start at the third */
-   p = *p ? strchr(p + 1, ' ') : NULL;
-  if (p)
-   start = strtoull(p, NULL, 10);
- }
- free(buf);
- return start;
-}
-
 /** wpe_journal_owner_put - See we_journal.h. */
 void wpe_journal_owner_put(char *line, size_t n)
 {
  char boot[WPE_JOURNAL_BOOT_MAX], word[WPE_JOURNAL_BOOT_MAX * 3];
+ WpeProcidStart start;
 
- wpe_journal_boot_id(boot, sizeof boot);
+ wpe_procid_boot(boot, sizeof boot);
+ wpe_procid_own_start(&start);
  if (wpe_journal_word_put(word, sizeof word, boot, strlen(boot)) == 0)
   word[0] = '\0';
  if (wpe_fmt_whole(line, n, WPE_JOURNAL_OWNER_TAG " %llu %llu %s", (unsigned long long)getpid(),
-                    wpe_journal_proc_start((long)getpid()), word) != WPE_FMT_OK && n > 0)
+                    start.value, word) != WPE_FMT_OK && n > 0)
   line[0] = '\0';
 }
 
@@ -150,15 +104,16 @@ void wpe_journal_owner_put(char *line, size_t n)
 int wpe_journal_owner_alive(unsigned long long pid, unsigned long long start, const char *boot)
 {
  char now[WPE_JOURNAL_BOOT_MAX];
- unsigned long long running;
+ WpeProcid running;
+ WpeProcidStart recorded = { 0, start };
 
- wpe_journal_boot_id(now, sizeof now);
- if (boot[0] && now[0] && strcmp(boot, now) != 0)
+ wpe_procid_boot(now, sizeof now);
+ if (wpe_procid_other_boot(boot, now))
   return 0;
  if (pid > 0x7fffffffULL || !wpe_child_process_exists((long long)pid))
   return 0;
- running = start ? wpe_journal_proc_start((long)pid) : 0;
- return !(running != 0 && running != start);
+ wpe_procid_read((long)pid, &running);
+ return wpe_procid_same_start(&recorded, &running.start) != 0;
 }
 
 /** wpe_journal_u - See we_journal.h. */

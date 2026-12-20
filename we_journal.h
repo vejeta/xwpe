@@ -22,12 +22,14 @@
 
 #include <stddef.h>
 
+#include "we_procid.h"
+
 #define WPE_JOURNAL_MAGIC     "XWPE-JOURNAL"
 #define WPE_JOURNAL_OWNER_TAG "owner"
 #define WPE_JOURNAL_MAX       (64u * 1024u * 1024u)    /* the largest record, written or read */
 #define WPE_JOURNAL_KINDS_MAX 8
 #define WPE_JOURNAL_KIND_MAX  16
-#define WPE_JOURNAL_BOOT_MAX  64                       /* the kernel's boot id, with its NUL */
+#define WPE_JOURNAL_BOOT_MAX  WPE_PROCID_BOOT_MAX      /* the kernel's boot id, with its NUL */
 #define WPE_JOURNAL_OWNER_MAX (WPE_JOURNAL_BOOT_MAX + 64)
 
 /* What a kind's replay answers: the record is finished with and removed, or it is kept
@@ -97,9 +99,5 @@ size_t wpe_journal_word_put(char *out, size_t n, const char *s, size_t len);   /
 size_t wpe_journal_word_decode(char *s);                                       /* in place; the length, or (size_t)-1 */
 size_t wpe_journal_split(char *line, char **word, size_t max);                 /* single spaces; 0 when a word is empty */
 int    wpe_journal_u(const char *s, unsigned long long *out);                  /* a decimal that fills the word: 0, or -1 */
-
-/* The two facts every owner line carries, for a caller that needs them alone. */
-void               wpe_journal_boot_id(char *out, size_t n);
-unsigned long long wpe_journal_proc_start(long pid);
 
 #endif /* WE_JOURNAL_H */

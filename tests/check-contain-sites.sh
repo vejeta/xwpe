@@ -601,9 +601,19 @@ scan_tree_drop() {
   scan_outside '(^|[^A-Za-z0-9_])wpe_tree_drop(_below)?[[:space:]]*[(]' 'contain_room_remove_path[(]|wpe_contain_room_seal[(]|wpe_run_folder_end[(]'
 }
 # Rule 37: who is still running is decided by the journal primitive alone, and a record is put on
-# the disk whole only by it (and a room's `in/` file by the room's own writer).
+# the disk whole only by it (and a room's `in/` file by the room's own writer).  What a pid is now and
+# which boot this is are read by the owner of process identity (we_procid.c) for the journal alone.
 scan_liveness() {
-  grep -E '(^|[^A-Za-z0-9_])(wpe_child_process_exists|wpe_journal_proc_start|wpe_journal_boot_id)[[:space:]]*[(]'
+  grep -E '(^|[^A-Za-z0-9_])(wpe_child_process_exists|wpe_procid_(read|own_start|same_start|boot|other_boot))[[:space:]]*[(]'
+}
+# Rule 37 (every product source but the journal and the owner): the owner's calls are spelled nowhere else.
+scan_procid_use() {
+  grep -E '(^|[^A-Za-z0-9_])wpe_procid_(read|own_start|same_start|boot|other_boot)[[:space:]]*[(]'
+}
+# Rule 37: "the editor ended" means the whole process (we_procid.h): the main thread never ends alone, so
+# no product source calls pthread_exit.
+scan_pthread_exit() {
+  grep -E '(^|[^A-Za-z0-9_])pthread_exit[[:space:]]*[(]'
 }
 scan_record_write() {
   scan_outside '(^|[^A-Za-z0-9_])wpe_write_record[[:space:]]*[(]' 'wpe_contain_room_write_in[(]|wpe_journal_write_whole[(]'
@@ -1425,8 +1435,18 @@ scratch|scan_scratch| wpe_contain_scratch_set(d->path);
 gitmkdir|scan_mkdir_in_git_line| "cd %s && S=%s && mkdir -p \"\$S/ckobj\" && git status"
 gitmkdir|scan_mkdir_in_git_line| x = "mkdir";
 liveness|scan_liveness| if (!wpe_child_process_exists(pid)) return 0;
-liveness|scan_liveness| running = wpe_journal_proc_start((long)pid);
-liveness|scan_liveness| wpe_journal_boot_id(now, sizeof now);
+liveness|scan_liveness| wpe_procid_read((long)pid, &running);
+liveness|scan_liveness| wpe_procid_boot(now, sizeof now);
+liveness|scan_liveness| if (wpe_procid_other_boot(boot, now)) return 0;
+liveness|scan_liveness| same = wpe_procid_same_start(&recorded, &running.start);
+liveness|scan_liveness| wpe_procid_own_start(&mine);
+procid|scan_procid_use| wpe_procid_read((long)pid, &running);
+procid|scan_procid_use| wpe_procid_boot(now, sizeof now);
+procid|scan_procid_use| if (wpe_procid_other_boot(boot, now)) return 0;
+procid|scan_procid_use| same = wpe_procid_same_start(&recorded, &running.start);
+procid|scan_procid_use| wpe_procid_own_start(&mine);
+pthread_exit|scan_pthread_exit| pthread_exit(NULL);
+pthread_exit|scan_pthread_exit| if (done) pthread_exit (0);
 EOF
   while IFS='|' read -r name scan clean; do
     printf '%s\n' "$clean" > "$T/c.c"
@@ -1439,6 +1459,11 @@ scratch|scan_scratch| /* the scratch folder is gone */
 gitmkdir|scan_mkdir_in_git_line| static const char *w = "mkdirs";
 gitmkdir|scan_mkdir_in_git_line| /* mkdir -p reuse was the defect */
 liveness|scan_liveness| /* wpe_child_process_exists( is the primitive's */
+liveness|scan_liveness| /* wpe_procid_read( is the journal's */
+procid|scan_procid_use| /* wpe_procid_read( is the journal's */
+procid|scan_procid_use| static int my_wpe_procid_read_count;
+pthread_exit|scan_pthread_exit| /* pthread_exit( ends a thread, and is never called here */
+pthread_exit|scan_pthread_exit| static int no_pthread_exit_here;
 EOF
   # Rule 39: the commit form.  A planted line in a block named WS_COMMIT_FMT is seen; a clean block is not named.
   while IFS='|' read -r name planted; do
@@ -1747,6 +1772,12 @@ report 39 "the commit form spells a commit, a forced removal or a path verb the 
   "$(blank_keep we_ai_ws.c | scan_commit_form)"
 report 37 "who is still running decided outside the journal primitive (we_journal.c):" \
   "$(blank we_contain.c we_gitwatch.c | scan_liveness)"
+# shellcheck disable=SC2086
+report 37 "the owner of process identity (we_procid.c) called outside the journal (we_journal.c):" \
+  "$(blank $(ls *.c *.h | grep -vE '^(we_journal\.c|we_procid\.[ch])$') | scan_procid_use)"
+# shellcheck disable=SC2086
+report 37 "pthread_exit called (an editor whose main thread ends alone is not 'ended', we_procid.h):" \
+  "$(blank $(ls *.c *.h) | scan_pthread_exit)"
 report 37 "a record written outside wpe_journal_write_whole (and a room's in/ file):" \
   "$(blank we_contain.c we_gitwatch.c we_journal.c | scan_record_write)"
 # Rule 38: a room's folder is removed only through the owner's removal, after its start is over.

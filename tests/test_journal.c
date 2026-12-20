@@ -25,6 +25,7 @@
 
 #include "../edit.h"
 #include "../we_journal.h"
+#include "procid_expect.h"
 #include "test_watchdog.h"
 
 /* The editor's side of the write owner (we_write.c), as stubs: a record never reaches a window or a mouse. */
@@ -104,15 +105,24 @@ static int exists(const char *name)
 	return lstat(path, &st) == 0;
 }
 
-/** boot_word - This boot's id as a record carries it: a word, a lone % where the editor reads no boot id
-    (it reads /proc/sys/kernel/random/boot_id, Linux's), so a record written here reads as the editor's own. */
+/** boot_word - This boot's id as a record carries it: a word, a lone % where the owner of process
+    identity could not read one, so a record written here reads as the editor's own. */
 static void boot_word(char *out, size_t n)
 {
 	char boot[WPE_JOURNAL_BOOT_MAX];
 
-	wpe_journal_boot_id(boot, sizeof boot);
+	wpe_procid_boot(boot, sizeof boot);
 	if (wpe_journal_word_put(out, n, boot, strlen(boot)) == 0)
 		out[0] = '\0';
+}
+
+/** own_start - The start time of this process as the owner of process identity gives it; 0 when it gives none. */
+static unsigned long long own_start(void)
+{
+	WpeProcidStart s;
+
+	wpe_procid_own_start(&s);
+	return s.value;
 }
 
 /** owner_line - The owner line of an editor that is gone (pid, start 1, this boot). */
@@ -182,17 +192,21 @@ static void test_a_record_is_written_whole_and_read_strictly(void)
 /* @scenario SC-ai-contain-d185-journal-owner */
 static void test_the_owner_is_alive_by_pid_start_and_boot(void)
 {
-	unsigned long long start = wpe_journal_proc_start((long)getpid());
+	unsigned long long start = own_start();
 	char boot[WPE_JOURNAL_BOOT_MAX], line[WPE_JOURNAL_OWNER_MAX], kind[WPE_JOURNAL_KIND_MAX], b2[WPE_JOURNAL_BOOT_MAX];
 	char text[TEXT_MAX];
 	unsigned long version;
 	unsigned long long pid, st2;
 
-	wpe_journal_boot_id(boot, sizeof boot);
+	wpe_procid_boot(boot, sizeof boot);
+	chk_true("this system gives this editor a start time exactly where procid_expect.h says it must", (start != 0) == (PROCID_EXPECT_START != 0));
+	chk_true("this system gives a real boot id exactly where procid_expect.h says it must", (boot[0] != '\0' && strcmp(boot, WPE_PROCID_NO_BOOT) != 0) == procid_expect_boot_is_id());
 	chk_true("this editor is alive", wpe_journal_owner_alive((unsigned long long)getpid(), start, boot));
 	chk_true("a pid that is gone is not", !wpe_journal_owner_alive(NO_SUCH_PID, start, boot));
-	chk_true("a pid with another start time is not", start == 0 || !wpe_journal_owner_alive((unsigned long long)getpid(), start + 1, boot));
-	chk_true("another boot is not", boot[0] == '\0' || !wpe_journal_owner_alive((unsigned long long)getpid(), start, "another-boot"));
+	/* Another start is another process wherever the system gives a start; where it gives none, the pid decides. */
+	chk("a pid with another start time is not", wpe_journal_owner_alive((unsigned long long)getpid(), start + 1, boot), !PROCID_EXPECT_START);
+	/* Another boot is another process wherever the system gives a boot id; where it gives none, the start decides. */
+	chk("another boot is not", wpe_journal_owner_alive((unsigned long long)getpid(), start, "another-boot"), !procid_expect_boot_is_id());
 	wpe_journal_owner_put(line, sizeof line);
 	snprintf(text, sizeof text, "XWPE-JOURNAL room 1\n%s\n", line);
 	chk_true("the owner line is the head's second line", wpe_journal_head(text, kind, sizeof kind, &version, &pid, &st2, b2, sizeof b2));
@@ -307,7 +321,7 @@ static void test_the_head_the_watch_wrote_before_the_records_shared_one_is_still
 {
 	char boot[BOOT_WORD_MAX], b2[WPE_JOURNAL_BOOT_MAX], kind[WPE_JOURNAL_KIND_MAX], text[TEXT_MAX], mine[32], dead[32];
 	unsigned long version;
-	unsigned long long pid, start = wpe_journal_proc_start((long)getpid());
+	unsigned long long pid, start = own_start();
 
 	boot_word(boot, sizeof boot);
 	snprintf(mine, sizeof mine, "%ld", (long)getpid());
@@ -316,7 +330,7 @@ static void test_the_head_the_watch_wrote_before_the_records_shared_one_is_still
 	chk_true("the older head is a head", wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, b2, sizeof b2));
 	chk_true("of the watch's kind", strcmp(kind, "watch") == 0);
 	chk_true("an older head of a pid that is gone is not alive", !wpe_journal_text_alive(text));
-	old_record(text, sizeof text, mine, wpe_journal_proc_start((long)getpid()), boot);
+	old_record(text, sizeof text, mine, own_start(), boot);
 	chk_true("one of this editor is alive", wpe_journal_text_alive(text));
 
 	chk("the watch's kind is registered", wpe_journal_kind("watch", on_replay), 0);
@@ -326,7 +340,7 @@ static void test_the_head_the_watch_wrote_before_the_records_shared_one_is_still
 	chk("a killed older editor's record is replayed", replayed, 1);
 	chk_true("with the bytes it was written with", strncmp(replayed_text, "XWPE-WATCH-JOURNAL 1\n", 21) == 0);
 	chk_true("and removed", !exists("j-1-1"));
-	old_record(text, sizeof text, mine, wpe_journal_proc_start((long)getpid()), boot);
+	old_record(text, sizeof text, mine, own_start(), boot);
 	put("j-2-1", text);
 	run_replay();
 	chk("the record of an older editor that still runs is not replayed", replayed, 0);

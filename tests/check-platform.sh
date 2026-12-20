@@ -262,7 +262,16 @@ if [ -n "$OSHITS" ]; then
 	fail "a product source names an operating system (we_platform.h owns that):"
 	echo "$OSHITS"
 fi
-HDRHITS=$(cd "$SRCDIR" && grep -nE '^[[:space:]]*#[[:space:]]*include[[:space:]]*<(linux/|sys/prctl\.h|sys/procctl\.h|sys/event\.h|sys/syscall\.h|pty\.h|util\.h|libutil\.h|execinfo\.h|sys/timerfd\.h|sys/epoll\.h|sys/inotify\.h|sys/sysmacros\.h)' $PRODUCT 2>/dev/null)
+HDR_RE='^[[:space:]]*#[[:space:]]*include[[:space:]]*<(linux/|sys/prctl\.h|sys/procctl\.h|sys/event\.h|sys/syscall\.h|pty\.h|util\.h|libutil\.h|execinfo\.h|sys/timerfd\.h|sys/epoll\.h|sys/inotify\.h|sys/sysmacros\.h|sys/sysctl\.h|sys/user\.h|sys/proc\.h|libproc\.h)'
+HDRHITS=$(cd "$SRCDIR" && grep -nE "$HDR_RE" $PRODUCT 2>/dev/null)
+# The canary: a planted include of each header that tells a process table or a process's start time
+# (the readers of we_procid.c ask we_platform.h for them) is seen by the scan, so dropping one from the list fails here.
+for hdr in sys/sysctl.h sys/user.h sys/proc.h libproc.h; do
+	printf '#include <%s>\n' "$hdr" > "$WORK/plant-hdr.c"
+	if ! grep -qE "$HDR_RE" "$WORK/plant-hdr.c"; then
+		fail "row 8: the header scan does not see a planted #include <$hdr> in a product source (blind)"
+	fi
+done
 if [ -n "$HDRHITS" ]; then
 	fail "a product source includes a header that exists on only some systems (we_platform.h owns that):"
 	echo "$HDRHITS"

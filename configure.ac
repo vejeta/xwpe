@@ -267,6 +267,21 @@ xwpe_say_netlink_routes=$xwpe_cv_netlink_routes
 AS_IF([test "x$xwpe_cv_netlink_routes" != xyes],
   [xwpe_say_netlink_routes="no (no sandbox network: the routes of this machine cannot be listed to be refused)"])
 
+# Which process a pid is now, and which boot this is (we_procid.c).  Each system gives them
+# its own way and the way is measured on that system alone: the Linux files are read only
+# where the system is Linux.  Any other system is read as "not known" until its reader is added.
+AS_CASE([$host_os],
+  [*linux*], [xwpe_proc_linux=yes],
+  [xwpe_proc_linux=no])
+WPE_FACT([PROCESS_START], [test "x$xwpe_proc_linux" = xyes], [the system gives a process's start time])
+xwpe_say_process_start="/proc/PID/stat field 22 (Linux)"
+AS_IF([test "x$xwpe_proc_linux" != xyes],
+  [xwpe_say_process_start="no (a record left by an editor that ended is tied to its process number alone)"])
+WPE_FACT([BOOT_ID], [test "x$xwpe_proc_linux" = xyes], [the system gives an id of this boot])
+xwpe_say_boot_id="/proc/sys/kernel/random/boot_id (Linux)"
+AS_IF([test "x$xwpe_proc_linux" != xyes],
+  [xwpe_say_boot_id="no (the start time alone tells a process of another boot)"])
+
 # The time fields of struct stat: POSIX 2008 names them st_mtim and st_ctim,
 # macOS st_mtimespec and st_ctimespec.  The built-outputs store keeps the
 # nanoseconds; where neither exists it keeps whole seconds.
@@ -1102,6 +1117,8 @@ AC_MSG_RESULT([
       timerfd:           $xwpe_say_timerfd
       linux console:     $xwpe_say_console
       netlink routes:    $xwpe_say_netlink_routes
+      process start:     $xwpe_say_process_start
+      boot id:           $xwpe_say_boot_id
       openpty header:    $xwpe_say_pty
       backtrace:         $xwpe_say_backtrace
       stat times:        $xwpe_say_stat
