@@ -75,8 +75,10 @@ extern char **environ;  /* the sandbox child's environment; macOS's unistd.h doe
 #define NS_PER_MS          1000000L
 /* A child that ignores SIGTERM, and says so (its pid) once it does. */
 #define DEAF_TO_TERM       "trap '' TERM; echo $$; sleep 30"
-/* A shell that ends at SIGTERM, and a member of its group that does not. */
-#define MEMBER_DEAF_TO_TERM "(trap '' TERM; exec sleep 30) & echo $!; wait"
+/* A shell that ends at SIGTERM, and a member of its group that does not and
+ * says its pid once it ignores it: a pid said before the trap would let the
+ * polite signal end a member the row takes for deaf. */
+#define MEMBER_DEAF_TO_TERM "(trap '' TERM; exec sh -c 'echo $$; exec sleep 30') & wait"
 /* A child on a pty: says "tty" when 0, 1 and 2 all are its terminal. */
 #define PTY_PROBE          "test -t 0 && test -t 1 && test -t 2 && echo tty"
 #define PTY_PROBE_SAYS     "tty\n"
@@ -118,6 +120,9 @@ void wpe_child_detached_fill_for_test(int fill);
 void wpe_child_rest_fill_for_test(int fill);
 /* The same, for groups of one policy that something was left running of, no end asked. */
 void wpe_child_rest_fill_left_for_test(int fill, int policy);
+/* Every open record of a group traced with where it is in its life (led, left,
+ * ending, killed) when @say, and counted. */
+int wpe_child_rest_census_for_test(int say);
 
 static int fails;
 static pid_t read_pid(int fd);
@@ -1168,6 +1173,50 @@ static void test_a_table_of_groups_that_may_not_be_dropped_refuses_the_start(voi
 	trace_end();
 }
 
+/* The longest an earlier row's group may still be on the owner's ladder when
+ * a row begins: the polite signal's grace, then the kill grace. */
+#define EARLIER_GROUP_END_MS (WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS)
+
+/** loop_until_no_record - Run the loop, letting the owner look at its
+ * records, until none is open or @ms; the number still open. */
+static int loop_until_no_record(long ms)
+{
+	long deadline = now_ms() + ms;
+	int open;
+
+	for (;;) {
+		wpe_child_rest_look();
+		open = wpe_child_rest_census_for_test(0);
+		if (!open || now_ms() >= deadline)
+			return open;
+		wpe_fd_poll(LOOP_SLICE_MS);
+	}
+}
+
+/** print_open_records - The records still open, one trace line each, under
+ * the line of the check that found them. */
+static void print_open_records(void)
+{
+	trace_begin();
+	wpe_child_rest_census_for_test(1);
+	printf("%s", traced);
+	trace_end();
+}
+
+/** begin_with_no_earlier_record - A row that counts the owner's records
+ * begins only once no group of an earlier row holds one: a group still being
+ * ended (its grace, its kill grace, a member its adopter has not reaped yet)
+ * holds a record the row would count as its own.  One that stays past its
+ * ladder's time is named, not waited for. */
+static void begin_with_no_earlier_record(void)
+{
+	int open = loop_until_no_record(EARLIER_GROUP_END_MS + SLACK_MS);
+
+	chk("no earlier group holds a record when the row begins", open, 0);
+	if (open)
+		print_open_records();
+}
+
 /* With every record taken by groups a user's programs left running, a start
  * drops the oldest of them and says so on the status row; before that nothing
  * is dropped.  What was dropped is no longer the editor's to signal. */
@@ -1180,7 +1229,7 @@ static void test_a_full_table_drops_the_oldest_leftover_and_says_so(void)
 	static pid_t leaders[REST_RECORDS + 1], members[REST_RECORDS + 1];
 	int i;
 
-	wpe_child_ending();                  /* a look: whatever emptied is closed */
+	begin_with_no_earlier_record();
 	trace_begin();
 	for (i = 0; i <= REST_RECORDS; i++) {
 		said[0] = '\0';
@@ -1189,6 +1238,7 @@ static void test_a_full_table_drops_the_oldest_leftover_and_says_so(void)
 		leaders[i] = r.c.pid;
 		members[i] = read_pid(r.c.out_fd);
 		loop_until_ended(&r, 1, SLACK_MS);
+		chk("the shell's end was reported", r.calls, 1);
 		close_ends(&r);
 		if (i < REST_RECORDS)
 			chk_true("nothing is dropped while there is room", strstr(said_log, EVICTED_SAYS) == NULL);

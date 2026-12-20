@@ -4212,6 +4212,43 @@ void wpe_child_rest_open_for_test(int id, int want)
  r->leader_gone = 1;
  r->state = WPE_CHILD_REST_LEFT;
 }
+
+/** wpe_child_rest_state_name - Where a record is in its life, as one word of the trace. */
+static const char *wpe_child_rest_state_name(int state)
+{
+ switch (state)
+ {
+ case WPE_CHILD_REST_LED:    return("led");
+ case WPE_CHILD_REST_LEFT:   return("left");
+ case WPE_CHILD_REST_ENDING: return("ending");
+ case WPE_CHILD_REST_KILLED: return("killed");
+ default:                    return("unset");
+ }
+}
+
+/**
+ * wpe_child_rest_census_for_test - Count the open records, and trace each
+ * with where it is in its life when @say.
+ * @say: 1 to trace every open record, 0 to count only.
+ *
+ * The one way a C test that counts the owner's records knows it begins with
+ * none of an earlier row's, and names the ones it finds if not.
+ * Return: the number of open records.
+ */
+int wpe_child_rest_census_for_test(int say)
+{
+ int i, n = 0;
+
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+ {
+  if (!wpe_child_rests[i].id)
+   continue;
+  n++;
+  if (say)
+   wpe_child_rest_trace(&wpe_child_rests[i], wpe_child_rest_state_name(wpe_child_rests[i].state));
+ }
+ return(n);
+}
 #endif /* WPE_CHILD_MECHANICS_TEST */
 
 /**
