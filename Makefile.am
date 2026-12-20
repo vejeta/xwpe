@@ -315,6 +315,7 @@ noinst_HEADERS = \
   we_render.h \
   we_render_glyphs.h \
   we_thumb.h \
+  we_page.h \
   we_palette.h \
   we_childsig.h \
   we_platform.h \
@@ -568,6 +569,12 @@ test_brkmatch_CFLAGS = $(TEST_CFLAGS)
 check_PROGRAMS += test_thumb
 test_thumb_SOURCES = tests/test_thumb.c we_thumb.h
 test_thumb_CFLAGS = $(TEST_CFLAGS)
+
+# Where the view goes on PgUp and PgDn (we_page.h): a page step keeps the
+# row at the edge and never passes over a line.  The header alone, no object.
+check_PROGRAMS += test_page
+test_page_SOURCES = tests/test_page.c we_page.h
+test_page_CFLAGS = $(TEST_CFLAGS)
 
 check_PROGRAMS += test_rowread
 test_rowread_SOURCES = tests/test_rowread.c we_rowread.h
@@ -1235,7 +1242,7 @@ TESTS += tests/check-ai-liveness.sh
 TESTS += tests/check-maintainability.sh
 
 # The expanding array's size check (tests/test_exparr.c).
-TESTS += test_exparr test_rundir test_treedrop test_thumb
+TESTS += test_exparr test_rundir test_treedrop test_thumb test_page
 
 # The test hang guard and the per-test deadline runner (see test_watchdog).
 TESTS += test_watchdog tests/check-with-deadline.sh
@@ -2366,6 +2373,8 @@ EXTRA_DIST = \
   tests/row-reads.allow \
   tests/test_rowread.c \
   tests/test_thumb.c \
+  tests/test_page.c \
+  tests/test_page_keys.py \
   tests/test_row_readers.py \
   tests/test_help_paint.py \
   tests/help_pages.py \

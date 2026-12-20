@@ -910,11 +910,12 @@ PANE_WRAP_MAX_COLS = 80
 # that never reports its top, not a budget a row tunes.  Where a click lands
 # to focus the pane is the second interior column of the first transcript row.
 PANE_HISTORY_CEILING = 400
-PANE_KEPT_ROWS = 1              # rows a PgUp keeps of the page below (AI_PAGE_KEEP_ROWS)
+PANE_KEPT_ROWS = 1              # rows a PgUp keeps of the page below (WPE_PAGE_KEEP_ROWS)
 PANE_TOP_CONFIRMATIONS = 2      # PgUp returning the same page this often is the top
 PANE_CLICK_COLUMN = 2
 PANE_CLICK_ROW = 2
 KEY_PGUP = "\033[5~"
+KEY_PGDN = "\033[6~"
 
 
 def title_row(disp, name):
@@ -1110,8 +1111,8 @@ def missing_from_pane(rows, needles):
 def pane_overlap(page, seen):
     """How many rows the bottom of ``page`` (an older view of the transcript)
     shares with the top of ``seen``: the longest k, 1 to len(page) - 1, with
-    page[-k:] == seen[:k] and not all blank.  The pane keeps AI_PAGE_KEEP_ROWS
-    rows of the page below when PgUp moves a page (we_ai_ui.c), and a PgUp
+    page[-k:] == seen[:k] and not all blank.  The pane keeps WPE_PAGE_KEEP_ROWS
+    rows of the page below when PgUp moves a page (we_page.h), and a PgUp
     stopped by the top of the transcript moves less, so the rows two reads
     share are read off the rows and not assumed.  0 when they share none.
 
@@ -1165,6 +1166,104 @@ class PaneHistoryCut(AssertionError):
     missing, so the transcript it holds is not whole."""
 
 
+class PaneHistoryGap(AssertionError):
+    """A PgUp moved the pane by more than a window: the page above shares no
+    row with the view below it, so the rows between were never on screen and
+    the transcript cannot be read whole.  The editor's paging contract (a page
+    step keeps the row at the edge) is broken, which is a defect of the editor
+    and not of the row reading it."""
+
+
+class PaneLaidOutAgain(AssertionError):
+    """The pane took another width each time the reader went back to its
+    bottom to read it again: it never held still long enough to be read."""
+
+
+PANE_RELAYOUT_REREADS = 2       # times the pane is read again after a new layout
+
+
+def pane_same_width(page, seen):
+    """Are ``page`` and ``seen`` rows of the same layout of the pane?  A pane
+    laid out again (a turn ended and the chat took its narrower place) has
+    rows of another width, which cannot be compared with the old ones."""
+    return bool(page) and bool(seen) and len(page[0]) == len(seen[0])
+
+
+def pages_share_no_row(page, seen):
+    """Do ``page`` (an older view) and ``seen`` (the rows read below it) share
+    no row?  A page step keeps the row at the edge, so the bottom rows of the
+    page are the top rows of ``seen``, blank or not: a blank kept row is blank
+    on both sides.  Only when no bottom of the page is a top of ``seen`` were
+    rows passed over.  Rows of another width are not compared (the reader
+    reads such a pane again, see pane_same_width), so they are not called a
+    gap here."""
+    if not pane_same_width(page, seen):
+        return False
+    for k in range(1, min(len(page), len(seen)) + 1):
+        if page[-k:] == seen[:k]:
+            return False
+    return True
+
+
+def pane_page_after(session, key, last_page, name=PANE_NAME):
+    """The pane rows after ``key`` (PgUp or PgDn).  When they are still
+    ``last_page``, the end of the transcript or a repaint still to come on a
+    loaded machine, the screen is read again without another key (which
+    would move a second page and lose the one between); the end is believed
+    when it still shows the page it showed."""
+    session.key(key, delay=0.4)
+    page = pane_rows(session.display(), name)
+    rereads = 1
+    while page == last_page and rereads < PANE_TOP_CONFIRMATIONS:
+        page = pane_rows(session.display(), name)
+        rereads += 1
+    return page
+
+
+def pane_to_bottom(session, name=PANE_NAME):
+    """PgDn until the pane shows the same page twice, and the rows of that
+    page: the bottom of the transcript, where a read starts again after the
+    pane was laid out at another width."""
+    page = pane_rows(session.display(), name)
+    for _ in range(PANE_HISTORY_CEILING):
+        below = pane_page_after(session, KEY_PGDN, page, name)
+        if below == page:
+            return page
+        page = below
+    raise PaneHistoryCut("the pane reported no bottom within %d pages"
+                         % PANE_HISTORY_CEILING)
+
+
+def pane_read_up(session, needle_words, rows, name=PANE_NAME):
+    """``rows`` (the view the pane shows now) and the pages PgUp brings above
+    them until no needle is missing or the top is reached; None when a page
+    comes back at another width, so the caller reads the new layout again.
+    Raises PaneHistoryGap for a step that passed over rows and
+    PaneHistoryCut when the pane never reports a top."""
+    seen = list(rows)
+    last_page = list(rows)
+    for _ in range(PANE_HISTORY_CEILING):
+        page = pane_page_after(session, KEY_PGUP, last_page, name)
+        if page == last_page:
+            return seen
+        if not pane_same_width(page, seen):
+            return None
+        if pages_share_no_row(page, seen):
+            raise PaneHistoryGap(
+                "PgUp moved the pane by more than a window: the page above "
+                "and the view below share no row, so the rows between were "
+                "never on screen.\nabove:\n%s\nbelow:\n%s"
+                % ("\n".join(page), "\n".join(seen)))
+        seen = rows_above(page, seen)
+        last_page = page
+        if not needs_older_rows(seen, needle_words):
+            return seen
+    raise PaneHistoryCut(
+        "the pane reported no top within %d pages and these needles are "
+        "still missing: %s" % (PANE_HISTORY_CEILING,
+                               missing_from_pane(seen, needle_words)))
+
+
 def pane_rows_with_history(session, needle_words, *, name=PANE_NAME):
     """Every pane row now on screen plus, when needles are missing from
     them (or lie only on the first row's line, see needs_older_rows), the
@@ -1175,36 +1274,33 @@ def pane_rows_with_history(session, needle_words, *, name=PANE_NAME):
     stops at the top, where PgUp returns the page it returned before.  A
     needle asserted absent therefore reads the whole transcript.  When the
     pane never reports a top, PaneHistoryCut names the ceiling and the
-    missing needles; a partial transcript is never returned in silence.  The
-    needles are the phrases the row asserts.  The pane is clicked into
-    first; see click_into_pane for the focus after."""
+    missing needles; a partial transcript is never returned in silence, and
+    a PgUp whose page shares no row with the rows below raises
+    PaneHistoryGap instead of gluing the two over a hole.  A page that comes
+    back at another width (the pane was laid out again between two reads)
+    drops the rows of the old layout: the pane is paged to its bottom and
+    read again from there, PANE_RELAYOUT_REREADS times at most
+    (PaneLaidOutAgain after).  The needles are the phrases the row asserts.
+    The pane is clicked into first; see click_into_pane for the focus
+    after."""
     rows = pane_rows(session.display(), name)
     if not needs_older_rows(rows, needle_words):
         return rows
     click_into_pane(session, name)
-    seen = list(rows)
-    last_page = list(rows)
-    for _ in range(PANE_HISTORY_CEILING):
-        session.key(KEY_PGUP, delay=0.4)
-        page = pane_rows(session.display(), name)
-        rereads = 1
-        while page == last_page and rereads < PANE_TOP_CONFIRMATIONS:
-            # The top of the transcript, or a repaint still to come on a
-            # loaded machine: the screen is read again, without another PgUp
-            # (which would move a second page and lose the one between), and
-            # the top is believed when it still shows the page it showed.
-            page = pane_rows(session.display(), name)
-            rereads += 1
-        if page == last_page:
+    # The click gives the pane the focus, which can lay it out again (another
+    # width beside a neighbour, the view pinned to its input row): the pages
+    # PgUp brings are merged with the rows as they are after it.
+    rows = pane_rows(session.display(), name)
+    for _ in range(PANE_RELAYOUT_REREADS + 1):
+        seen = pane_read_up(session, needle_words, rows, name)
+        if seen is not None:
             return seen
-        seen = rows_above(page, seen)
-        last_page = page
-        if not needs_older_rows(seen, needle_words):
-            return seen
-    raise PaneHistoryCut(
-        "the pane reported no top within %d pages and these needles are "
-        "still missing: %s" % (PANE_HISTORY_CEILING,
-                               missing_from_pane(seen, needle_words)))
+        rows = pane_to_bottom(session, name)
+        if not needs_older_rows(rows, needle_words):
+            return rows
+    raise PaneLaidOutAgain(
+        "the pane was laid out at another width each of the %d times it was "
+        "read again from its bottom" % (PANE_RELAYOUT_REREADS + 1))
 
 
 def pane_text_with_history(session, needle_words, *, name=PANE_NAME):

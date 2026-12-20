@@ -32,6 +32,12 @@ search and replace, and the file manager.
 @item Bottom of window @tab @kbd{Ctrl-End} @tab @kbd{Alt-Ctrl-N}
 @end multitable
 
+@key{Page Up} and @key{Page Down} move the text and the cursor together by
+the window's height less one line, so the line at the edge stays on screen,
+the cursor keeps its row and no line is passed over between two pages.  At
+the start and the end of the text the view stops there and the cursor still
+moves a page, as far as the first or the last line.
+
 With the Modern keys @kbd{Ctrl-Home} and @kbd{Ctrl-End} go to the start and
 the end of the text instead, and @kbd{Ctrl-Delete}, @kbd{Ctrl-Backspace} and
 @kbd{Alt-Backspace} delete a word (@kbd{Ctrl-Backspace} only in a terminal that

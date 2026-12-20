@@ -33,6 +33,7 @@
 #include "we_waitline.h"
 #include "we_pmsg.h"
 #include "we_layout.h"
+#include "we_page.h"       /* the rows a page step moves */
 
 #include <stdlib.h>
 #include <string.h>
@@ -1346,17 +1347,17 @@ static int ai_pane_view_rows(FENSTER *wf)
  return wf->e.y - wf->a.y - 1;
 }
 
-/* Rows a page step keeps on screen, so the reader does not lose the thread
-   between one page of the transcript and the next. */
-#define AI_PAGE_KEEP_ROWS 1
-
 /**
  * ai_pane_page_rows - Lines PgUp and PgDn browse at a time.
  * @wf: the pane.
+ *
+ * The same step as a file window's (we_page.h): the transcript keeps the row
+ * at the edge on screen, so the reader does not lose the thread between one
+ * page and the next, while the turn runs and after it has ended.
  */
 static int ai_pane_page_rows(FENSTER *wf)
 {
- return ai_pane_view_rows(wf) - AI_PAGE_KEEP_ROWS;
+ return wpe_page_rows(ai_pane_view_rows(wf));
 }
 
 /**

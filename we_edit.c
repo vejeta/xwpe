@@ -12,6 +12,7 @@
 #include "we_fdloop.h"
 #include "we_buffer.h"
 #include "we_thumb.h"    /* where a scrollbar's thumb is, from the view */
+#include "we_page.h"     /* where the view goes on PgUp and PgDn */
 #include "we_synrow.h"
 #include "we_lineend.h"
 #include "we_numtext.h"
@@ -2670,14 +2671,40 @@ static int e_cursor_letter_deletes(FENSTER *f, int action)
 }
 
 /**
+ * e_window_text_rows - The rows of text a window shows inside its frame.
+ */
+static int e_window_text_rows(FENSTER *f)
+{
+ return NUM_LINES_ON_SCREEN - 1;
+}
+
+/**
+ * e_cursor_page - Move the view and the cursor @delta rows together.
+ * @f: the window; @b: its text; @delta: the rows, negative toward the start.
+ *
+ * What the user gets: PgUp and PgDn show the next window's worth of text
+ * with the row at the edge kept and the cursor on the same screen row, so no
+ * line is passed over between two pages, wherever the cursor stood (the
+ * view's first row after a click, its last after a page down).  The column
+ * the user last chose is kept.
+ */
+static void e_cursor_page(FENSTER *f, BUFFER *b, int delta)
+{
+ SCHIRM *s = e_window_screen(f);
+
+ s->c.y = wpe_page_view_top(s->c.y, b->b.y, delta, e_window_text_rows(f), b->mxlines);
+ e_buffer_cursor_set_col(b, b->b.y + delta, b->clsv);
+ e_schirm(f, 1);
+ e_cursor(f, 1);
+}
+
+/**
  * e_cursor_page_down - Page down: a screenful toward the end of the text,
  * keeping the column the user last chose.
  */
 static void e_cursor_page_down(FENSTER *f, BUFFER *b)
 {
- e_buffer_cursor_set_col(b, b->b.y + NUM_LINES_ON_SCREEN - 2, b->clsv);
- e_schirm(f, 1);
- e_cursor(f, 1);
+ e_cursor_page(f, b, wpe_page_rows(e_window_text_rows(f)));
 }
 
 /**
@@ -2686,9 +2713,7 @@ static void e_cursor_page_down(FENSTER *f, BUFFER *b)
  */
 static void e_cursor_page_up(FENSTER *f, BUFFER *b)
 {
- e_buffer_cursor_set_col(b, b->b.y - f->e.y + f->a.y + 2, b->clsv);
- e_schirm(f, 1);
- e_cursor(f, 1);
+ e_cursor_page(f, b, -wpe_page_rows(e_window_text_rows(f)));
 }
 
 /**

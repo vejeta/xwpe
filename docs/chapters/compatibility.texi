@@ -708,6 +708,16 @@ cursor at the start of the last line.  As in Turbo Pascal and Borland C++,
 @kbd{Ctrl-T} there now deletes nothing and the cursor stays: there is no
 word and no line to its right.
 
+@item Page Up and Page Down
+@cindex Page Up, Page Down
+The original moved only the cursor a window's height and centred the view
+on it once it left the screen, so a page step from the first or the last
+row of the view passed over half a window of lines, and the first Page
+Down from the top of a file did not move the text at all.  As in the Borland
+editors, the text and the cursor now move together by the window's height
+less one line: the line at the edge stays on screen and the cursor keeps
+its row.  The assistant pane pages the same way.
+
 @item Ctrl-Z at the end of a line
 @cindex Ctrl-Z, end of a line
 The original recorded an undo step of nothing for @kbd{Ctrl-Z} or

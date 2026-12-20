@@ -298,19 +298,23 @@ NEEDLE_PAGES_UP = 12      # a needle this many pages above the bottom view
 
 
 class EndlessPane(FakePane):
-    """A pane that never reports its top: every PgUp shows rows it has not
-    shown before, so no page ever repeats."""
+    """A pane that never reports its top: a transcript without a first row,
+    so every PgUp shows rows it has not shown before (keeping the one row of
+    the page below, as the editor does) and no page ever repeats."""
 
     def _screen(self):
-        self.shown = getattr(self, "shown", 0) + 1
         rows = ["l" + "qq" + " AI " + "q" * (WIDTH - 6) + "k"]
         for i in range(self.height):
-            rows.append("x" + ("row %d.%d" % (self.shown, i)).ljust(WIDTH) + "x")
+            rows.append("x" + ("row %d" % (self.top + i)).ljust(WIDTH) + "x")
         rows.append("m" + "q" * WIDTH + "j")
         return rows
 
     def key(self, *keys, delay=0.0):
-        self.pgups += sum(1 for key in keys if key == drv.KEY_PGUP)
+        for key in keys:
+            if key != drv.KEY_PGUP:
+                continue
+            self.pgups += 1
+            self.top -= self.height - KEEP
 
 
 # @scenario SC-test-paths-04
@@ -341,6 +345,166 @@ def test_a_pane_that_never_reports_its_top_raises_a_named_error():
         raise AssertionError("the reader returned without the needle and "
                              "without a word")
     assert fake.pgups == drv.PANE_HISTORY_CEILING, fake.pgups
+
+
+class SkippingPane(FakePane):
+    """A pane whose PgUp moves the view by more than a window, as the
+    editor's page step did when the cursor stood on the view's first row: the
+    rows between the two views are never on screen."""
+
+    def key(self, *keys, delay=0.0):
+        for key in keys:
+            if key != drv.KEY_PGUP:
+                continue
+            self.pgups += 1
+            self.top = max(0, self.top - (self.height + 1))
+
+
+# @scenario SC-test-paths-04
+def test_a_page_step_that_shares_no_row_is_named_not_glued():
+    """The shape of the refusal that lost "Cannot write ": the row between the
+    page above and the view below was never shown.  Gluing the two pages made
+    the sentence read without its first words and the row failed on a phrase
+    the editor had written; the reader now says the pages share no row."""
+    transcript = ["line %02d" % i for i in range(9)] + ["Cannot write "] \
+        + ["row %02d of the path" % i for i in range(8)]
+    fake = SkippingPane(transcript)
+    try:
+        drv.pane_text_with_history(fake, ["Cannot write"])
+    except drv.PaneHistoryGap as gap:
+        assert "share no row" in str(gap), str(gap)
+    else:
+        raise AssertionError("two pages that share no row were joined in silence")
+
+
+# @scenario SC-test-paths-04
+def test_a_page_step_over_a_blank_row_is_named_not_glued():
+    """The page above ends on a blank row, as a transcript does between two
+    turns, and the step passed over the row below it.  The kept row would be
+    blank on both sides; the view below starts with text instead, so the two
+    pages share no row and the reader says so rather than read a transcript
+    without the refusal's first words."""
+    transcript = ["line %02d" % i for i in range(7)] + [""] + ["Cannot write "] \
+        + ["row %02d of the path" % i for i in range(8)]
+    fake = SkippingPane(transcript)
+    try:
+        drv.pane_text_with_history(fake, ["Cannot write"])
+    except drv.PaneHistoryGap as gap:
+        assert "share no row" in str(gap), str(gap)
+    else:
+        raise AssertionError("a page ending on a blank row was joined over a hole")
+
+
+NARROW = 30          # the width the fake pane takes when it is laid out again
+
+
+class RelayoutPane(FakePane):
+    """A pane laid out again at another width by its first PgUp, as when a
+    turn ends between two reads and the chat takes its narrower place: the
+    rows read before are of a layout that is gone, and the step also passed
+    over a row.  PgDn moves a page down, never past the bottom."""
+
+    def __init__(self, transcript, height=8):
+        super().__init__(transcript, height)
+        self.lines = list(transcript)
+
+    def _relayout(self):
+        self.transcript = [row.ljust(NARROW) for row in self.lines]
+        self.top = max(0, len(self.transcript) - self.height)
+        self.laid_out = True
+
+    def _screen(self):
+        width = len(self.transcript[0])
+        rows = ["l" + "qq" + " AI " + "q" * (width - 6) + "k"]
+        for row in self.transcript[self.top:self.top + self.height]:
+            rows.append("x" + row + "x")
+        rows.append("m" + "q" * width + "j")
+        return rows
+
+    def key(self, *keys, delay=0.0):
+        for key in keys:
+            if key == drv.KEY_PGDN:
+                self.top = min(max(0, len(self.transcript) - self.height),
+                               self.top + self.height - KEEP)
+                continue
+            if key != drv.KEY_PGUP:
+                continue
+            self.pgups += 1
+            if not getattr(self, "laid_out", False):
+                self._relayout()
+                self.top = max(0, self.top - (self.height + 1))
+                continue
+            self.top = max(0, self.top - (self.height - KEEP))
+
+
+# @scenario SC-test-paths-04
+def test_a_pane_laid_out_again_is_read_again_from_its_bottom():
+    """The first PgUp found the pane at another width and a row passed over.
+    The rows of the old layout cannot be compared with the new ones, so the
+    reader goes back to the bottom of the new layout and reads it whole: the
+    row the step passed over is read, and no row of the old width is kept."""
+    transcript = ["line %02d" % i for i in range(9)] + ["Cannot write "] \
+        + ["row %02d of the path" % i for i in range(8)]
+    fake = RelayoutPane(transcript)
+    lines = drv.pane_rows_with_history(fake, ["Cannot write"])
+    assert any("Cannot write" in line for line in lines), lines
+    assert {len(line) for line in lines} == {NARROW}, lines
+
+
+CLICK_SHIFT = 2      # rows the fake pane's view moves up when it is clicked
+
+
+class ClickShiftPane(FakePane):
+    """A pane whose view moves when the click gives it the focus, as a pane
+    left showing blank rows under its last line is pulled back up: the rows
+    read before the click are not the rows PgUp pages from."""
+
+    def __init__(self, transcript, height=8):
+        super().__init__(transcript, height)
+        self.top = len(self.transcript) - height + CLICK_SHIFT
+        self.transcript += [" " * WIDTH] * CLICK_SHIFT
+
+    def key(self, *keys, delay=0.0):
+        for key in keys:
+            if key.startswith("\033[<0;") and key.endswith("M"):
+                self.top = max(0, self.top - CLICK_SHIFT)
+        super().key(*keys, delay=delay)
+
+
+# @scenario SC-test-paths-04
+def test_the_rows_are_read_again_after_the_click_that_moves_the_view():
+    """The view showed the last rows and two blank ones; the click pulled it
+    up two rows.  Merging the first page above with the rows read before the
+    click left out the row between them, the one that held the phrase."""
+    transcript = ["line %02d" % i for i in range(10)] + ["Cannot write "] \
+        + ["row %02d of the path" % i for i in range(6)]
+    fake = ClickShiftPane(transcript)
+    lines = drv.pane_text_with_history(fake, ["Cannot write"])
+    assert any("Cannot write" in line for line in lines), lines
+
+
+# @scenario SC-test-paths-04
+def test_a_page_of_another_width_is_not_called_a_gap():
+    """A turn that ends between two reads lays the pane out again at another
+    width: those rows cannot be compared with the rows below, so no gap is
+    claimed from them."""
+    below = _padded(["the containment header", "of the session"], 78)
+    above = _padded(["done - type a follow-up", ">"], 38)
+    assert not drv.pages_share_no_row(above, below)
+    assert drv.pages_share_no_row(_padded(["other", "rows"], 78), below)
+
+
+# @scenario SC-test-paths-04
+def test_pages_sharing_only_a_blank_row_are_still_joined():
+    """A blank row kept at the page edge is blank on both sides, so the two
+    pages share it and no gap is claimed: the transcript is read as before.  Row 9
+    is the first row of the bottom view and the last of the page above it."""
+    transcript = ["head %02d" % i for i in range(9)] + [""] \
+        + ["tail %02d" % i for i in range(7)]
+    fake = FakePane(transcript)
+    lines = drv.pane_text_with_history(fake, ["head 00"])
+    assert "head 00" in lines, lines
+    assert fake.pgups >= 2, fake.pgups
 
 
 # @scenario SC-test-paths-04

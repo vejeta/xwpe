@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Page Up and Page Down no longer pass over lines.  A page step from the
+  first or the last row of a window used to centre the view on the cursor
+  and skip half a window of text, and the first Page Down from the top of a
+  file did not move the text.  The text and the cursor now move together by
+  the window's height less one line, as in the Borland editors.  The
+  assistant pane, once its session had ended, passed over lines of the
+  transcript the same way.
 * Two windows of files with the same name, such as two main.c in different
   folders, no longer show the same title once it is cut to fit: each keeps
   the folder that tells it from the other, and both titles change as soon

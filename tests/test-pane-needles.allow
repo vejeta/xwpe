@@ -24,5 +24,6 @@ tests/test_ai_read_owner.py _left_out_run the needles are the caller's list, eac
 tests/test_ai_session.py test_ai_session_save_failure_is_said_in_the_pane the asserted path is the state folder named in the sentence the needles start, read from the rows below the needle
 tests/test_ai_contain_credentials.py test_an_engine_in_a_dropped_workspace_folder_is_named_in_the_pane the asserted path is the folder named in the sentence the needle starts, on the rows below it
 tests/test_ai_contain_report.py _run the needle is the caller's, each row passes the phrase it asserts
+tests/test_ai_host_write_names.py _hosted_write the needles are the caller's pane_needles, each row passes the phrases it asserts
 tests/test_ai_agent_dial_contracts.py test_altg_y_flashes_persists_to_xwperc_and_shows_in_next_header the asserted header ends with the word this machine says (contain_word): contained where it gives a sandbox, UNCONTAINED where it does not
 tests/test_ai_agent_project_instructions.py test_dial_raised_mid_run_shows_the_new_header_only_after_the_done_line the asserted header ends with the word this machine says (contain_word): contained where it gives a sandbox, UNCONTAINED where it does not

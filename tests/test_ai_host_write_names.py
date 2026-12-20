@@ -18,7 +18,7 @@ import textwrap
 import pytest
 from build_config import requires
 from mode_premise import special_bits_settable, workdir_in_my_group
-from wpe_driver import WpeSession, ALT, wait_screen
+from wpe_driver import WpeSession, ALT, wait_screen, pane_text_with_history
 from test_ai_host_dial_and_interrupt import _perm_env
 
 pytestmark = requires("enable-ai-agent-host")
@@ -59,12 +59,16 @@ def _replace_prelude():
     return ("open('t.c.new', 'w').write(%r); os.rename('t.c.new', 't.c')" % REPLACEMENT)
 
 
-def _hosted_write(ws, prelude, policy, warning, before=None, tool="Write", tool_input=None):
+def _hosted_write(ws, prelude, policy, warning, before=None, tool="Write", tool_input=None,
+                  pane_needles=None):
     """One hosted turn whose stand-in runs @prelude and asks for @tool with @tool_input (a Write of
     t.c by default); @before(ws) runs in the row once the editor has read t.c (the engine is
     contained and cannot reach outside the workspace).  Returns (asked, screen, the engine's answer
     or None): @asked is True when a box with @warning came up before any answer reached the engine.
-    The box, when it is up, is answered n so the turn ends."""
+    The box, when it is up, is answered n so the turn ends.  With @pane_needles, the screen part
+    of the result is instead the pane's text read once the turn is answered, wrapped lines joined
+    and the lines above the view paged back, so the row finds a sentence however long the folder
+    it runs in makes the pane's lines."""
     if tool_input is None:
         tool_input = {"file_path": "t.c", "content": NEW_TEXT}
     mock = ws / "mock_names.py"
@@ -82,6 +86,8 @@ def _hosted_write(ws, prelude, policy, warning, before=None, tool="Write", tool_
         if asked:
             s.key("n", delay=0.8)
         answered = wait_screen(s, ANSWERED, tmo=BOX_WAIT_S)
+        if pane_needles is not None:
+            screen = "\n".join(pane_text_with_history(s, pane_needles))
     resp = ws / "perm_resp.txt"
     text = resp.read_text() if resp.exists() else ""
     answer = json.loads(text)["response"]["response"] if text.strip() else None   # empty: the session ended unanswered
@@ -125,6 +131,7 @@ def test_a_hosted_write_to_a_file_replaced_under_its_window_is_asked(tmp_path, p
 
 SETUID_MODE = 0o4755
 NOT_OURS = "not a plain file of yours without a special bit"
+CANNOT_WRITE = "Cannot write"
 
 
 def _replace_by_setuid_prelude():
@@ -142,13 +149,14 @@ def test_a_hosted_write_to_a_replacement_that_is_a_program_is_refused(tmp_path, 
     ws = _workspace(tmp_path)
     workdir_in_my_group(ws)
     special_bits_settable(ws, stat.S_ISUID)
-    asked, screen, answer = _hosted_write(ws, _replace_by_setuid_prelude(), policy, REPLACED_BOX)
+    asked, screen, answer = _hosted_write(ws, _replace_by_setuid_prelude(), policy, REPLACED_BOX,
+                                          pane_needles=[CANNOT_WRITE])
     assert not asked, "a replacement the editor's own write refuses was asked about (%s):\n%s" % (
         policy, screen)
     assert answer is not None and answer["behavior"] == "deny", (answer, screen)
     assert NOT_OURS in answer["message"], answer
     assert "Denied by the user" not in answer["message"], answer
-    assert "Cannot write" in screen, "the pane does not say why:\n" + screen
+    assert CANNOT_WRITE in screen, "the pane does not say why:\n" + screen
     assert (ws / "t.c").read_text() == REPLACEMENT
     assert stat.S_IMODE((ws / "t.c").stat().st_mode) == SETUID_MODE
 
