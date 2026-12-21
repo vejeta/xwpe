@@ -15,12 +15,13 @@
  * descriptor outlives a call of the editor's side: a descriptor that reached
  * the command would be a way out of its folder.
  *
- * A link is followed only when the folder that holds it is not the user's:
- * not owned by the user and not writable to them (an ACL or a group counts).
- * That keeps /bin, /lib64 or a /home the system made a link working, and
- * refuses every link a program running as the user could have planted.  The
- * owner of the folder can always change its mode, so a folder of the user's
- * with mode 0555 is still the user's.
+ * A link is followed only when the folder that holds it is the system's:
+ * owned by root, with no group or other write bit, and not writable to the
+ * user (an ACL or a group counts).  That keeps /bin, /lib64 or a /home the
+ * system made a link working, and refuses every link a program running as
+ * the user, or as another unprivileged user, could have planted.  The owner
+ * of a folder can always change its mode, so a folder of the user's with
+ * mode 0555 is still the user's.
  *
  * Linux only (O_PATH).  Elsewhere WPE_PIN_AVAILABLE is 0 and nothing is pinned.
  */
@@ -29,6 +30,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -58,44 +60,108 @@
 
 #if WPE_PIN_AVAILABLE
 
+/** The uid_map line of the initial user namespace: it maps every id to itself. */
+#define WPE_PIN_INITIAL_UID_MAP_LAST 4294967295UL
+/** The room for the first line of /proc/self/uid_map. */
+#define WPE_PIN_UID_MAP_LINE 96
+
 /**
- * wpe_pin_folder_is_the_users_as - The judgement of wpe_pin_folder_is_the_users for a given user.
- * @dirfd: the folder, opened with O_PATH; @euid: the user the editor runs as (a test gives 0).
+ * wpe_pin_in_initial_user_namespace - Is the editor in the namespace the machine started with?
  *
- * What the user gets: an editor run as the real root still starts.  Root can write every folder, so
- * for it the system's folders are those that root owns and that nobody else can write (no group or
- * other write bit): /bin, /lib64 and /usr stay followed, a folder a less privileged program can
- * write is not.  The owner the kernel shows for a folder that is not mapped into a user namespace
- * (WPE_PIN_OVERFLOW_UID, what root's folders look like to an editor that is root only inside one)
- * counts as root's.  A root-run editor cannot be protected from root itself; the class is about a
- * writer with less rights than the editor.
+ * What the user gets: the owner number 65534 is trusted as "root seen from outside" only when the
+ * editor is inside a user namespace of its own.  In the initial one 65534 is the real user "nobody",
+ * and a folder of that user is not the system's.  The initial namespace maps "0 0 4294967295".  A map
+ * that cannot be read, and a system with no such file, count as initial: the side that refuses.
+ * Return: 1 when the editor is in the initial user namespace (or this cannot be told), 0 when not.
+ */
+static inline int wpe_pin_in_initial_user_namespace(void)
+{
+ char line[WPE_PIN_UID_MAP_LINE];
+ unsigned long inside, outside, count;
+ int parsed = 0;
+ FILE *map = fopen("/proc/self/uid_map", "re");
+
+ if (map == NULL)
+  return 1;
+ if (fgets(line, sizeof line, map) != NULL)
+  parsed = sscanf(line, "%lu %lu %lu", &inside, &outside, &count);
+ fclose(map);
+ if (parsed != 3)
+  return 1;
+ return inside == 0 && outside == 0 && count == WPE_PIN_INITIAL_UID_MAP_LAST;
+}
+
+/**
+ * wpe_pin_owner_is_the_system - Is a folder of this owner and mode one the system made and keeps?
+ * @owner: the folder's owner as the kernel shows it; @mode: its st_mode;
+ * @initial_namespace: whether the editor is in the initial user namespace.
+ *
+ * What the user gets: links in /bin, /lib64 and /usr are followed, and links in a folder that
+ * anyone but root could have written or that belongs to another user are not.  The system's folder
+ * is owned by root and has no group or other write bit.  WPE_PIN_OVERFLOW_UID is what root's
+ * folders look like to an editor that is root only inside a user namespace of its own, so it counts
+ * as root's there and nowhere else.
+ * Return: 1 when the system owns it, 0 otherwise.
+ */
+static inline int wpe_pin_owner_is_the_system(uid_t owner, mode_t mode, int initial_namespace)
+{
+ int by_root = owner == 0 || (owner == WPE_PIN_OVERFLOW_UID && !initial_namespace);
+
+ return by_root && !(mode & (S_IWGRP | S_IWOTH));
+}
+
+/**
+ * wpe_pin_folder_is_the_users_in - The judgement of wpe_pin_folder_is_the_users for a given user
+ * and namespace.
+ * @dirfd: the folder, opened with O_PATH; @euid: the user the editor runs as (a test gives 0);
+ * @initial_namespace: whether the editor is in the initial user namespace (a test gives either).
+ *
+ * What the user gets: a link is followed only in a folder the system owns (see
+ * wpe_pin_owner_is_the_system) that the editor's user cannot write either, whatever their rights:
+ * /bin, /lib64 and /usr stay followed, and a folder of another unprivileged user, root's folder that
+ * a group can write, or a folder of the user's own is not.  For a user other than root the kernel
+ * has the last word (ACL and groups) and an answer it cannot give counts as "the user's".  A
+ * root-run editor cannot be protected from root itself; the class is about a writer with less
+ * rights than the editor.
  * Return: 1 when the folder is the user's (links in it are not followed), 0 when it is the system's.
  */
-static inline int wpe_pin_folder_is_the_users_as(int dirfd, uid_t euid)
+static inline int wpe_pin_folder_is_the_users_in(int dirfd, uid_t euid, int initial_namespace)
 {
  struct stat st;
 
  if (fstat(dirfd, &st) != 0)
   return 1;
- if (euid == 0)
-  return !((st.st_uid == 0 || st.st_uid == WPE_PIN_OVERFLOW_UID) && !(st.st_mode & (S_IWGRP | S_IWOTH)));
- if (st.st_uid == euid)
+ if (!wpe_pin_owner_is_the_system(st.st_uid, st.st_mode, initial_namespace))
   return 1;
+ if (euid == 0)
+  return 0;
  if (faccessat(dirfd, "", W_OK, AT_EMPTY_PATH | AT_EACCESS) == 0)
   return 1;
  return !(errno == EACCES || errno == EROFS || errno == EPERM);
 }
 
 /**
+ * wpe_pin_folder_is_the_users_as - The judgement of wpe_pin_folder_is_the_users for a given user.
+ * @dirfd: the folder, opened with O_PATH; @euid: the user the editor runs as (a test gives 0).
+ *
+ * What the user gets: the same answer as for a real run, with the namespace read from the system.
+ * Return: 1 when the folder is the user's (links in it are not followed), 0 when it is the system's.
+ */
+static inline int wpe_pin_folder_is_the_users_as(int dirfd, uid_t euid)
+{
+ return wpe_pin_folder_is_the_users_in(dirfd, euid, wpe_pin_in_initial_user_namespace());
+}
+
+/**
  * wpe_pin_folder_is_the_users - Could a program running as the user change what is in this folder?
  * @dirfd: the folder, opened with O_PATH.
  *
- * What the user gets: a link in a folder the user (or a program of theirs) could have written is
- * never followed, and a link the system made (/bin, /lib64) is.  Owned by the user is enough, as
- * the owner can chmod it.  Otherwise the answer is the kernel's: mode, ACL and groups.  An answer
- * the kernel cannot give counts as "the user's", the side that refuses.  Inside a user namespace the
- * host's root folders show as an unmapped owner and are the system's too.  For an editor run as the
- * real root see wpe_pin_folder_is_the_users_as.
+ * What the user gets: a link in a folder the user (or any program but the system's) could have
+ * written, or that belongs to anyone but root, is never followed, and a link the system made
+ * (/bin, /lib64) is.  A folder of another unprivileged user is the user's even when the user
+ * cannot write it: that other user can plant a link above a place.  Inside a user namespace the
+ * host's root folders show as an unmapped owner and are the system's too; in the initial one that
+ * owner is the real user "nobody" and is not.  See wpe_pin_folder_is_the_users_in.
  * Return: 1 when the folder is the user's (links in it are not followed), 0 when it is the system's.
  */
 static inline int wpe_pin_folder_is_the_users(int dirfd)

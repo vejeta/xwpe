@@ -9219,6 +9219,66 @@ static void test_a_root_run_editor_follows_the_links_of_the_systems_folders_only
 	rm_tree(tree);
 }
 
+/**
+ * find_folder_of_another_user - Open a folder under @parent that belongs to neither root nor this
+ * user and that this user cannot write.
+ * Return: the O_PATH descriptor, or -1 when this machine has none.
+ */
+static int find_folder_of_another_user(const char *parent)
+{
+	DIR *d = opendir(parent);
+	struct dirent *e;
+	int fd = -1;
+
+	if (d == NULL)
+		return -1;
+	while (fd < 0 && (e = readdir(d)) != NULL) {
+		char path[PATH_MAX];
+		struct stat st;
+
+		snprintf(path, sizeof path, "%s/%s", parent, e->d_name);
+		if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid == 0 || st.st_uid == geteuid() ||
+		    (st.st_mode & (S_IWGRP | S_IWOTH)) || access(path, W_OK) == 0)
+			continue;
+		fd = open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	}
+	closedir(d);
+	return fd;
+}
+
+/* @scenario SC-ai-contain-pin-foreign-owner */
+static void test_a_folder_of_another_unprivileged_user_is_the_users_even_when_this_user_cannot_write_it(void)
+{
+	int other = find_folder_of_another_user("/var/lib");
+
+	if (geteuid() == 0 || other < 0) {
+		test_observation(0, "a folder of another unprivileged user is the user's",
+		                 "run as root, or no folder of another unprivileged user under /var/lib");
+		return;
+	}
+	chk("a folder of another unprivileged user, not writable by this one, is the user's: a link in it is not followed",
+	    wpe_pin_folder_is_the_users(other), 1);
+	close(other);
+}
+
+/* @scenario SC-ai-contain-pin-overflow-owner */
+static void test_the_overflow_owner_is_the_systems_only_outside_the_initial_user_namespace(void)
+{
+	const mode_t plain = S_IFDIR | 0755, group_write = S_IFDIR | 0775;
+
+	chk("the overflow owner in the initial namespace is a real user (nobody): the user's",
+	    wpe_pin_owner_is_the_system(WPE_PIN_OVERFLOW_UID, plain, 1), 0);
+	chk("outside the initial namespace it is root's folders seen unmapped: the system's",
+	    wpe_pin_owner_is_the_system(WPE_PIN_OVERFLOW_UID, plain, 0), 1);
+	chk("root's plain folder is the system's in the initial namespace", wpe_pin_owner_is_the_system(0, plain, 1), 1);
+	chk("and outside it", wpe_pin_owner_is_the_system(0, plain, 0), 1);
+	chk("root's folder with a group write bit is the user's", wpe_pin_owner_is_the_system(0, group_write, 1), 0);
+	chk("root's folder with an other write bit is the user's",
+	    wpe_pin_owner_is_the_system(0, S_IFDIR | 0757, 0), 0);
+	chk("another user's folder is the user's, in either namespace",
+	    wpe_pin_owner_is_the_system(111, plain, 1) || wpe_pin_owner_is_the_system(111, plain, 0), 0);
+}
+
 int main(int argc, char **argv)
 {
 	char self[PATH_MAX];
@@ -9448,6 +9508,8 @@ int main(int argc, char **argv)
 	test_every_place_the_helper_checks_is_a_place_the_vector_binds();
 	test_a_view_with_more_places_than_the_word_can_number_is_refused();
 	test_a_root_run_editor_follows_the_links_of_the_systems_folders_only();
+	test_a_folder_of_another_unprivileged_user_is_the_users_even_when_this_user_cannot_write_it();
+	test_the_overflow_owner_is_the_systems_only_outside_the_initial_user_namespace();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();
