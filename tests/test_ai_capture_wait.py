@@ -298,16 +298,14 @@ def test_esc_in_a_reverts_wait_stops_it_and_the_review_is_shown_again(tmp_path):
     (ws / "u.c").write_text("int u;\n")
     _host(ws, tmp_path / "hosthome", "add", "u.c")
     _host(ws, tmp_path / "hosthome", "commit", "-q", "-m", "u", extra=IDENT_ENV)
-    standin = Standin(tmp_path)
+    standin = GitStandin(tmp_path)
     env, trace = _env(tmp_path, standin, RUN_TWO)
+    standin.hold_family(gui_owner.REVERT_BOX)       # the revert's own family, armed before the editor starts
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
         wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
-        n0 = len(_starts(trace))
-        standin.hold()
         s.key("r", delay=0.5)
-        assert wait_until(s, lambda: len(_starts(trace)) > n0, 30, what="the revert's first git")
-        held_pid = int(_starts(trace)[n0])
+        held_pid = gui_owner.family_started(trace, gui_owner.REVERT_BOX, 30)
         _wait_words(s, "reverting", what="the revert's box")
         s.key(ESC, delay=0.8)
         assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped")
@@ -325,13 +323,13 @@ def test_esc_does_not_cut_the_end_of_a_commit_and_the_box_says_so(tmp_path):
     nothing, and once git is let go the commit is whole."""
     ws = tmp_path / "ws"
     _repo(ws)
-    standin = Standin(tmp_path)
+    standin = GitStandin(tmp_path)
     env, trace = _env(tmp_path, standin, RUN_EDIT)
+    standin.hold_family(gui_owner.FINISH_BOX, "commit-tree")    # the commit line itself, by its family and its subcommand
     before = _head(ws, tmp_path)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
         wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
-        standin.hold("commit-tree")
         s.key("c", delay=1.2)
         s.key("msg", delay=0.4)
         s.key("\r", delay=0.5)
@@ -357,18 +355,19 @@ def test_sigterm_with_git_held_in_a_review_round_ends_the_editor_and_leaves_no_g
 
 # @scenario SC-ai-capture-wait-11-commit
 def test_sigterm_with_git_held_in_the_commit_ends_the_editor(tmp_path):
-    """SIGTERM while the commit's steps wait: the editor ends within the usual bound."""
+    """SIGTERM while the commit's first step waits for a held git: the editor ends within the usual bound."""
     ws = tmp_path / "ws"
     _repo(ws)
-    standin = Standin(tmp_path)
+    standin = GitStandin(tmp_path)
     env, trace = _env(tmp_path, standin, RUN_EDIT)
+    standin.hold_family(gui_owner.STAGE_BOX)        # the commit's first step, armed before the editor starts
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
         wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
-        standin.hold()
         s.key("c", delay=1.2)
         s.key("msg", delay=0.4)
         s.key("\r", delay=0.5)
+        gui_owner.family_started(trace, gui_owner.STAGE_BOX, 60)    # a git of the commit is held before the end is asked for
         s.proc.send_signal(15)
         assert s.ended_within(END_S), "the editor outlived SIGTERM while the commit's git was held"
         standin.release()
@@ -382,7 +381,7 @@ def test_the_hooks_question_has_no_waiting_box_over_it(tmp_path):
     from test_ai_contain_d185_commit import FORMAT_T
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": FORMAT_T})
-    standin = Standin(tmp_path)
+    standin = GitStandin(tmp_path)
     env, trace = _env(tmp_path, standin, RUN_EDIT)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
@@ -506,16 +505,16 @@ def test_a_debug_answer_held_behind_the_checkpoint_is_replayed_after_it_and_the_
     (we_debug.c) removes the held line, and under wpe-asan Messages is closed inside the checkpoint."""
     ws = tmp_path / "ws"
     _go_repo(ws)
-    standin = Standin(tmp_path)
+    standin = GitStandin(tmp_path)
     go_env, dlv_fifo = _go_env(tmp_path)
     env, trace = _env(tmp_path, standin, RUN_NOTE, more=go_env)
     env["PATH"] = go_env["PATH"] + ":" + standin.env()["PATH"]
+    standin.hold_family(gui_owner.CHECKPOINT_BOX)   # the launch's own checkpoint, armed before the editor starts
     with WpeSession(str(ws), GO_SRC, filename="main.go", env_extra=env, cols=160, rows=40, wait=1.5) as s:
         s.key(CTRL_G, "r", delay=1.5)
         _wait_words(s, DLV_WAITING, what="the debug start's waiting line, in Messages")
-        standin.hold()
         _launch(s)
-        assert wait_until(s, lambda: len(_starts(trace)) >= 1, 30, what="the checkpoint's first git"), _trace_text(trace)[-400:]
+        gui_owner.family_started(trace, gui_owner.CHECKPOINT_BOX, 30)
         _release_command(_command_at_its_read(s, dlv_fifo))   # a line written before the wrapper opens its end is lost with the pipe: write when it reads
         assert wait_until(s, lambda: _ui(tmp_path, "debug start answered while the screen is held"), 8,
                           what="the adapter's answer, kept behind the wait"), s.process_report()
@@ -621,14 +620,14 @@ def test_a_hosted_engine_that_exits_while_the_checkpoint_is_held_ends_the_sessio
     _repo(ws)
     stub = tmp_path / "engine.py"
     stub.write_text(HOST_STUB)
-    standin = Standin(tmp_path)
+    standin = GitStandin(tmp_path)
     env, trace = _env(tmp_path, standin, RUN_EDIT,
                       more={"XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_HOST_CMD": "python3 %s" % stub})
     env.pop("XWPE_AI_BACKEND", None)
+    standin.hold_family(gui_owner.CHECKPOINT_BOX)   # the session's first checkpoint, armed before the editor starts
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
-        standin.hold()
         _launch(s)
-        assert wait_until(s, lambda: len(_starts(trace)) >= 1, 60, what="the checkpoint's first git"), _trace_text(trace)[-400:]
+        gui_owner.family_started(trace, gui_owner.CHECKPOINT_BOX, 60)
         s._drain(2.0)                               # the engine is gone long before git is let go
         standin.release()
         assert wait_until(s, lambda: HOST_ENDED in " ".join(_screen(s).split()), 60, what="the end notice"), _screen(s)
@@ -701,16 +700,14 @@ def test_a_build_started_before_goes_on_while_the_checkpoints_git_is_held(tmp_pa
     _repo(ws)
     (ws / "Makefile").write_text(MAKEFILE_FLOOD)
     os.mkfifo(ws / "go")
-    standin = Standin(tmp_path)
+    standin = GitStandin(tmp_path)
     env, trace = _env(tmp_path, standin, RUN_EDIT)
+    standin.hold_family(gui_owner.CHECKPOINT_BOX)   # the launch's own checkpoint, armed before the editor starts
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         s.key(ALT_K, delay=0.5)
         assert wait_until(s, lambda: (ws / "build.pid").exists(), 30, what="the build to start")
-        n0 = len(_starts(trace))
-        standin.hold()
         _launch(s)
-        assert wait_until(s, lambda: len(_starts(trace)) > n0, 60, what="the checkpoint's first git"), _trace_text(trace)[-400:]
-        held_pid = int(_starts(trace)[n0])
+        held_pid = gui_owner.family_started(trace, gui_owner.CHECKPOINT_BOX, 60)
         _release_command(_command_at_its_read(s, ws / "go"))
         assert wait_until(s, lambda: (ws / "marker").exists(), BUILD_SEEN_S, what="the build to end during the hold"), \
             "the build was starved while git was held:\n" + _trace_text(trace)[-400:]
