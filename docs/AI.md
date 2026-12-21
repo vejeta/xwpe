@@ -661,6 +661,8 @@ chat keeps its fixed 64 KiB of history and nothing is folded.
 **How errors read.** Every failure names host:port and the reason:
 
 - `cannot connect to host:port (Connection refused)`: nothing listens there.
+- `no address for host <name>`: the endpoint's name resolved to no address;
+  no connection was tried, so check the name.
 - `TLS handshake/verify failed with host:port: <reason>`: the TLS library's
   reason. Only a certificate that could not be verified adds the advice to set
   the server's CA file (Options > AI, Alt-C).

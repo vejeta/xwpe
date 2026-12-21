@@ -409,6 +409,8 @@ Every failure names where it happened and why:
 @itemize @bullet
 @item @samp{cannot connect to @var{host}:@var{port} (Connection refused)}
 when nothing listens there.
+@item @samp{no address for host @var{host}} when the name of the endpoint
+resolved to no address at all: no connection was tried, so check the name.
 @item @samp{TLS handshake/verify failed with @var{host}:@var{port}:
 @var{reason}}, the TLS library's own reason.  Only when the reason is a
 certificate the editor could not verify does the line add where to give it the

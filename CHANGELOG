@@ -23,6 +23,15 @@ Bugs fixed in 1.6.x:
 * Under the debugger, what a program prints before it first stops, or when it
   never stops at all, now shows in Messages.  It was dropped with gdb and
   lldb-dap as debug adapters, which give the program no terminal of its own.
+* An Ollama endpoint is read the same way by the editor and by the filter
+  that lets a contained program reach it.  A name in brackets, such as
+  `http://[localhost]:11434`, is refused, because brackets hold an address.
+  A `?` or `#` before the first `/` is part of the host name, so
+  `http://localhost#.example.com` no longer reaches this machine through the
+  filter.  A tunnel a contained program opens is read by the same rule.
+* A model server whose name resolves to no address is now told as
+  "no address for host ..." instead of "cannot connect to ... (Connection
+  refused)", which said the server was down when no connection was tried.
 * An `http://` endpoint that gets your API key in clear text must now write
   its private address as four decimal numbers with no leading zero, on every
   system.  Systems read a spelling such as `http://010.0.0.1/` differently

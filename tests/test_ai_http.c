@@ -791,6 +791,74 @@ static void test_an_ipv6_literal_endpoint_is_read_and_written_back(void)
    refusal of its reader from a host that is not local. */
 struct authority_case { const char *authority; int read; const char *host; int port; };
 
+/* The request a contained program sends to open a tunnel through the filter. */
+#define CONNECT_FMT "CONNECT %s HTTP/1.1\r\n\r\n"
+
+/** authority_names_port - Does this authority write a port after its host? */
+static int authority_names_port(const char *authority)
+{
+ const char *colon = strrchr(authority, ':');
+ const char *close = strrchr(authority, ']');
+
+ return colon && (!close || colon > close);
+}
+
+/* The target of a tunnel ("CONNECT host:port") is the third reader of an
+   authority.  It reads what the endpoint reader reads, with the one thing a
+   tunnel adds: the port is named, because a proxy has no scheme to take a
+   default from.  So a tunnel opens to the host and port the endpoint reader
+   gives, and refuses every authority that reader refuses. */
+static void check_connect_target(const struct authority_case *c)
+{
+ char req[256], msg[224];
+ WpeEgressRequest r;
+ int ok = -1, st, want = c->read && authority_names_port(c->authority);
+
+ snprintf(req, sizeof req, CONNECT_FMT, c->authority);
+ st = wpe_egress_parse(req, strlen(req), "cred", &r, &ok);
+ snprintf(msg, sizeof msg, "\"%s\": the tunnel target is %s", c->authority,
+          want ? "read" : "refused");
+ check((st == WPE_EGRESS_PARSE_DONE) == want, msg);
+ if (!want)
+  return;
+ snprintf(msg, sizeof msg, "\"%s\": the tunnel opens to %s port %d", c->authority,
+          c->host, c->port);
+ check(strcmp(r.host, c->host) == 0 && r.port == c->port, msg);
+}
+
+/* Hostile endpoints whose authority holds a '?', a '#' or an '@'. */
+static const char *const hostile_authorities[] = {
+ "localhost#.example.com", "localhost?x", "127.0.0.1#@evil.test:11434",
+ "127.0.0.1?@evil.test", "127.0.0.1:11434?x=1", "localhost:11434#top",
+ "[::1]:11434?x", "[::1]#.example.com",
+};
+
+/* The filter relays only to the host the URL reader names: an endpoint's
+   authority ends where the HTTP client's does, so a '?' or a '#' in the host
+   cannot cut "localhost#.example.com" to "localhost" for the filter while the
+   editor itself connects to the whole name. */
+static void test_the_filter_relays_only_to_the_host_the_url_names(void)
+{
+ char url[192], host_url[64], host_filter[64], path[64], msg[224];
+ int tail_port = -1;
+ size_t i;
+
+ for (i = 0; i < sizeof hostile_authorities / sizeof hostile_authorities[0]; i++) {
+  int port_url = -1, port_filter = -1, https = -1, read_url, local;
+  snprintf(url, sizeof url, "http://%s", hostile_authorities[i]);
+  read_url = wpe_http_parse_url(url, host_url, sizeof host_url, &port_url, &https,
+                                path, sizeof path) == 0;
+  local = wpe_ollama_endpoint_local(url, host_filter, sizeof host_filter, &port_filter);
+  snprintf(msg, sizeof msg, "\"%s\": the filter relays to the host and port the URL names",
+           hostile_authorities[i]);
+  check(!local || (read_url && strcmp(host_url, host_filter) == 0
+                   && port_url == port_filter), msg);
+ }
+ check(wpe_ollama_endpoint_local("http://127.0.0.1:11434?x=1", host_filter,
+                                 sizeof host_filter, &tail_port) && tail_port == 11434,
+       "a query after the port still names the local server and its port");
+}
+
 /* The endpoint's "host:port" has one reader: the URL parser of the HTTP client
    and the judge that decides whether the filter's model server is plain HTTP
    on this machine read the same text of the same setting.  Two copies of the
@@ -831,6 +899,7 @@ static void test_the_filter_and_the_url_reader_name_one_endpoint(void)
 
  for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
   int port_url = -1, port_filter = -1, https = -1, read_url, read_filter;
+  check_connect_target(&cases[i]);
   snprintf(url, sizeof url, "http://%s/v1", cases[i].authority);
   read_url = wpe_http_parse_url(url, host_url, sizeof host_url, &port_url, &https,
                                 path, sizeof path) == 0;
@@ -866,6 +935,8 @@ static void test_an_endpoint_whose_name_has_no_address_is_not_told_as_refused(vo
  resolver_gives_no_address = 0;
  check(rc == WPE_HTTP_OPEN_FAILED, "no address: the open fails");
  check(err[0] != '\0', "no address: the reason is told");
+ check(strstr(err, "no address") != NULL && strstr(err, NO_ADDRESS_HOST) != NULL,
+       "no address: the reason says the name gave no address, and names it");
  check(strstr(err, strerror(ECONNREFUSED)) == NULL,
        "no address: the reason is not the refusal of a connect");
  check(wpe_http_reason_is_refused(err) == 0, "no address: the server is not said to be gone");
@@ -968,6 +1039,7 @@ int main(void)
  test_key_rule_reads_an_address_as_the_resolver_does();
  test_an_ipv6_literal_endpoint_is_read_and_written_back();
  test_the_filter_and_the_url_reader_name_one_endpoint();
+ test_the_filter_relays_only_to_the_host_the_url_names();
  test_an_endpoint_whose_name_has_no_address_is_not_told_as_refused();
 
  printf(fail ? "SOME TESTS FAILED\n" : "ALL OK\n");

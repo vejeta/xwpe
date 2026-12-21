@@ -460,7 +460,9 @@ static void test_only_plain_http_on_this_machine_is_a_local_endpoint(void)
   "http://127.1.2.3:8080/v1", "http://[::1]:11434", "HTTP://127.0.0.1:1",
   /* A port written with leading zeros names the port it ends with, as the URL
      parser of the HTTP client reads it: one reader, one answer. */
-  "http://[::1]:000000000000000000000000000000011434"
+  "http://[::1]:000000000000000000000000000000011434",
+  /* A query or a fragment after the port ends the authority. */
+  "http://127.0.0.1:11434?x=1", "http://[::1]:11434#top"
  };
  static const char *const bad[] = {
   "https://127.0.0.1:11434", "http://192.0.2.7:11434", "http://example.invalid:11434", "http://10.0.0.1:11434",
@@ -470,7 +472,11 @@ static void test_only_plain_http_on_this_machine_is_a_local_endpoint(void)
   "ftp://127.0.0.1", "http://[::ffff:127.0.0.1]:11434", "http://2130706433:11434", "http://0x7f.0.0.1:11434",
   /* Brackets hold an address: a name in them is no endpoint, whatever the
      name is. */
-  "http://[localhost]:11434"
+  "http://[localhost]:11434",
+  /* The authority ends where the HTTP client's does, at the first '/': a '?'
+     or a '#' in the host is part of the name the editor connects to, so it
+     never cuts the name short to this machine. */
+  "http://localhost#.example.com", "http://127.0.0.1?.evil.test", "http://127.0.0.1#@evil.test:11434"
  };
  char host[64];
  int port = 0;

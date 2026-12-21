@@ -91,15 +91,16 @@ int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
 {
  const char *p = url, *slash;
  int https = 0;
+ size_t n;
 
  if (!strncmp(p, "https://", 8)) { https = 1; p += 8; }
  else if (!strncmp(p, "http://", 7)) { p += 7; }
  else return -1;
  if (is_https) *is_https = https;
 
- slash = strchr(p, '/');
- if (wpe_authority_read(p, slash ? (size_t)(slash - p) : strlen(p), https,
-                        host, hostsz, port) != 0)
+ n = wpe_authority_length(p);
+ slash = p[n] ? p + n : NULL;
+ if (wpe_authority_read(p, n, https, host, hostsz, port) != 0)
   return -1;
 
  if (slash) { if (strlen(slash) >= pathsz) return -1; strcpy(path, slash); }
@@ -264,7 +265,7 @@ static int keynet_name_private(const char *host)
  */
 static int keynet_split_host(const char *auth, int https, char *host, size_t hostsz)
 {
- size_t end = strcspn(auth, "/");
+ size_t end = wpe_authority_length(auth);
  int port;
  if (memchr(auth, '@', end)) return -1;
  return wpe_authority_read(auth, end, https, host, hostsz, &port);

@@ -244,8 +244,10 @@ asan_units() {
   echo "== C units that need a sanitizer, under AddressSanitizer and UBSan =="
   asan_run_unit test_fmt -DWPE_FMT_HEAP_LIMIT=1000 "" tests/test_fmt.c we_fmt.c
   asan_run_unit test_numtext "" "" tests/test_numtext.c we_fmt.c
-  asan_run_unit test_ai_http "" "-lssl -lcrypto" tests/test_ai_http.c \
-     we_ai_http.c we_ai_http_sync.c we_fdloop.c we_fmt.c
+  # The egress filter's readers of an authority are held to the HTTP client's
+  # in the same unit, and its getaddrinfo hook needs the symbols exported.
+  asan_run_unit test_ai_http "" "-lssl -lcrypto -pthread -rdynamic" tests/test_ai_http.c \
+     we_ai_http.c we_ai_http_sync.c we_ai_egress.c we_fdloop.c we_fmt.c
   # The read owner's bounded stream owns the bytes it hands a reader, and only
   # the leak sanitizer sees a close callback that stops freeing them.
   asan_run_unit test_read_owner "" "" tests/test_read_owner.c we_testseam.c \

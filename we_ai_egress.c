@@ -673,54 +673,34 @@ static int egress_host_char(unsigned char ch)
 }
 
 /**
+ * egress_host_text - Is every character of @host one a host name or an address has?
+ */
+static int egress_host_text(const char *host)
+{
+ size_t i;
+
+ for (i = 0; host[i]; i++)
+  if (!egress_host_char((unsigned char)host[i]))
+   return 0;
+ return 1;
+}
+
+/**
  * egress_split_target - Read "host:port" or "[v6]:port" of the request line.
  * @t: the target; @n: its length; @host, @hostsz: receive the host; @port: the port.
- * Return: 0, or -1 when it is none of those.
+ *
+ * What the user gets: a contained program's tunnel opens to the host and port
+ * the endpoint reader (we_ai_authority.h) gives for the same text, so a tunnel
+ * and an endpoint never read one authority two ways.  A tunnel names its port,
+ * and its host holds only the characters a name or an address has.
+ * Return: 0, or -1 when it is none of those, with @host left empty.
  */
 static int egress_split_target(const char *t, size_t n, char *host, size_t hostsz, int *port)
 {
- const char *colon, *h;
- size_t hn;
- char num[8];
- size_t i;
-
- if (n && t[0] == '[') {
-  const char *close = memchr(t, ']', n);
-
-  if (!close || close + 1 >= t + n || close[1] != ':')
-   return -1;
-  h = t + 1;
-  hn = (size_t)(close - h);
-  colon = close + 1;
- } else {
-  colon = memchr(t, ':', n);
-  if (!colon || memchr(colon + 1, ':', (size_t)(t + n - colon - 1)))
-   return -1;
-  h = t;
-  hn = (size_t)(colon - t);
- }
- if (!hn || hn >= hostsz)
-  return -1;
- for (i = 0; i < hn; i++) {
-  unsigned char ch = (unsigned char)h[i];
-
-  if (!egress_host_char(ch))
-   return -1;
- }
- n = (size_t)(t + n - colon - 1);
- if (!n || n >= sizeof num)
-  return -1;
- memcpy(num, colon + 1, n);
- num[n] = '\0';
- for (i = 0; i < n; i++)
-  if (!isdigit((unsigned char)num[i]))
-   return -1;
- *port = atoi(num);
- if (*port < 1 || *port > 65535)
-  return -1;
- memcpy(host, h, hn);
- host[hn] = '\0';
- return 0;
+ if (wpe_authority_read_named(t, n, host, hostsz, port) == 0 && egress_host_text(host))
+  return 0;
+ host[0] = '\0';
+ return -1;
 }
 
 /**
@@ -1940,7 +1920,7 @@ int wpe_ollama_endpoint_local(const char *url, char *host, size_t hostsz, int *p
  if (!url || strncasecmp(url, OLLAMA_SCHEME, sizeof OLLAMA_SCHEME - 1) != 0)
   return 0;
  auth = url + sizeof OLLAMA_SCHEME - 1;
- n = strcspn(auth, "/?#");
+ n = wpe_authority_length(auth);
  if (memchr(auth, '@', n))
   return 0;
  if (wpe_authority_read(auth, n, WPE_AUTHORITY_HTTP, host, hostsz, port) != 0)

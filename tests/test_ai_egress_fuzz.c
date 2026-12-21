@@ -278,8 +278,12 @@ static void test_the_size_limit_holds_on_both_sides(void)
 static void test_a_host_and_a_port_at_the_edge_of_their_buffers_are_read_whole_or_refused(void)
 {
  static char req[WPE_EGRESS_REQUEST_MAX];
- static const char *const ports[] = { "443", "0", "65535", "65536", "-1", "+443", "4 43", "0443", "99999999999999999999", "", NULL };
- static const int want_done[] = { 1, 0, 1, 0, 0, 0, 0, 1, 0, 0 };
+ /* A port is read as the endpoint reader reads it (leading zeros name the port
+    they end with), and a tunnel's target ends with its port: a query or a
+    fragment after it is no target. */
+ static const char *const ports[] = { "443", "0", "65535", "65536", "-1", "+443", "4 43", "0443", "99999999999999999999", "",
+                                      "00000000443", "443?x", "443#x", "443/", "443:", NULL };
+ static const int want_done[] = { 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0 };
  size_t n, i;
  int bad = 0, wrong_port = 0;
  test_watchdog_case("edges", CASE_SECS);
@@ -317,6 +321,27 @@ static void test_a_host_and_a_port_at_the_edge_of_their_buffers_are_read_whole_o
  }
  check(bad == 0, "a host of 255 bytes is read whole and one of 256 or more is refused, plain or in brackets");
  check(wrong_port == 0, "a port is 1 to 65535 in digits and nothing else");
+}
+
+/* A NUL byte inside a tunnel's host makes no target: the host is never read as
+   the name before the NUL ("a.test\0.evil" as "a.test"), plain or in brackets. */
+static void test_a_nul_inside_the_host_of_a_tunnel_is_refused(void)
+{
+ static const char plain[] = "CONNECT a.test\0.evil:443 HTTP/1.1\r\n\r\n";
+ static const char v6[] = "CONNECT [::1\0x]:443 HTTP/1.1\r\n\r\n";
+ WpeEgressRequest r;
+ int ok = -1;
+ char *buf;
+
+ test_watchdog_case("nul host", CASE_SECS);
+ buf = exact(plain, sizeof plain - 1);
+ check(wpe_egress_parse(buf, sizeof plain - 1, CRED, &r, &ok) == WPE_EGRESS_PARSE_BAD,
+       "a NUL inside a tunnel's host name is refused");
+ free(buf);
+ buf = exact(v6, sizeof v6 - 1);
+ check(wpe_egress_parse(buf, sizeof v6 - 1, CRED, &r, &ok) == WPE_EGRESS_PARSE_BAD,
+       "a NUL inside a tunnel's bracketed address is refused");
+ free(buf);
 }
 
 /* ---- rows: the list and the address judge ---- */
@@ -507,6 +532,7 @@ int main(void)
  test_random_bytes_never_break_the_rules();
  test_the_size_limit_holds_on_both_sides();
  test_a_host_and_a_port_at_the_edge_of_their_buffers_are_read_whole_or_refused();
+ test_a_nul_inside_the_host_of_a_tunnel_is_refused();
  test_hostile_lists_and_names_never_break_the_judges();
  test_the_address_judge_reads_any_bytes_and_agrees_with_itself();
  test_a_live_proxy_closes_garbage_and_dribbled_requests_by_its_own_limit();
