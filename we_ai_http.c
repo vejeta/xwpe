@@ -257,11 +257,13 @@ static int keynet_v4_octet(const char *s, unsigned *value)
  * @h: the host as typed; @ip: receives the address, first octet highest.
  *
  * What the user gets: an API key never crosses the network in clear to a
- * public address written to look private.  The resolver the client connects
- * through reads "010.0.0.1" as octal, 8.0.0.1, while the C library's
- * inet_pton on some systems (OpenBSD) reads the same text as 10.0.0.1, so
- * only four decimal octets with no leading zero count as an address here;
- * every other spelling is judged as a name and refused.
+ * public address written to look private, on any system.  Systems read
+ * other spellings differently: the resolver of glibc, FreeBSD and NetBSD
+ * reads "010.0.0.1" as octal, 8.0.0.1, OpenBSD's as 10.0.0.1, and NetBSD's
+ * inet_pton takes "10.0.0.1 " with a blank its resolver refuses.  So only
+ * four decimal octets with no leading zero, which every system reads alike,
+ * count as an address here; every other spelling is judged as a name and
+ * refused.
  * Return: 1 with @ip set, 0 for any other text.
  */
 static int keynet_v4_dotted_quad(const char *h, unsigned long *ip)

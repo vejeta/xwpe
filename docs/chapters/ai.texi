@@ -205,8 +205,9 @@ it goes only to your own machine (@code{localhost}, @code{127.x.x.x},
 @code{fc00::/7}, @code{fe80::/10}, or a name ending in @code{.local}), where a
 local server started with an API key lives.  A name counts by how it is
 written, not by what it resolves to.  An address counts only as four decimal
-numbers with no leading zero: @code{010.0.0.1} is the public 8.0.0.1 to the
-resolver, so it is refused.  To any other @code{http://} host nothing
+numbers with no leading zero: systems read @code{010.0.0.1} differently (the
+public 8.0.0.1 on Linux, FreeBSD and NetBSD, 10.0.0.1 on OpenBSD), so it is
+refused; write @code{10.0.0.1}.  To any other @code{http://} host nothing
 is sent, and the pane says the key goes only over @code{https://} to that
 host: use an @code{https://} endpoint, or remove the key for a server that
 needs none.  @code{http://} without a key is allowed everywhere.

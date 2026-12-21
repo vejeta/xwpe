@@ -20,11 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
-* On OpenBSD the assistant no longer sends your API key in clear text to a
-  public address written with a leading zero.  An `http://` endpoint such as
-  `http://010.0.0.1/` passed as the private 10.0.0.1, while the connection
-  went to 8.0.0.1, how the resolver reads that spelling.  Only four decimal
-  numbers with no leading zero count as an address now, on every system.
+* An `http://` endpoint that gets your API key in clear text must now write
+  its private address as four decimal numbers with no leading zero, on every
+  system.  Systems read a spelling such as `http://010.0.0.1/` differently
+  (the public 8.0.0.1 on Linux, FreeBSD and NetBSD, 10.0.0.1 on OpenBSD), and
+  the rule followed each C library's own reading, which on NetBSD also took
+  an address with a trailing blank.  Such a spelling is refused now; write
+  `http://10.0.0.1/`.
 * The Metals Doctor window no longer shows its status icons as raw text such
   as "&#10060;" or "&#9989;".  On a UTF-8 terminal they show as the icons; on
   a terminal that cannot draw them they show as [x], [ok] and [!].  Every

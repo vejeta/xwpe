@@ -499,8 +499,9 @@ plain `http://` it goes only to your own machine (`localhost`, `127.x.x.x`,
 `100.64` to `100.127`, `fc00::/7`, `fe80::/10`, a name ending in `.local`),
 where a local server started with an API key lives. A name counts by how it is
 written, not by what it resolves to. An address counts only as four decimal
-numbers with no leading zero: `010.0.0.1` is the public 8.0.0.1 to the
-resolver, so it is refused. To any other `http://` host nothing is
+numbers with no leading zero: systems read `010.0.0.1` differently (the
+public 8.0.0.1 on Linux, FreeBSD and NetBSD, 10.0.0.1 on OpenBSD), so it is
+refused; write `10.0.0.1`. To any other `http://` host nothing is
 sent and the pane says the key goes only over `https://` to that host: use an
 `https://` endpoint, or remove the key for a server that needs none. `http://`
 without a key is allowed everywhere.
