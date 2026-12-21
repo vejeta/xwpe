@@ -170,18 +170,19 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
  * its owner can set it either way, or the way is not established).  Always
  * defined.
  *
- * Only FreeBSD is 1: utimes(2) there sets the birth time only when the value
- * given is older than the one set, and a probe on 15.1 UFS2 agrees.  FreeBSD
- * and NetBSD share one configure fact (HAVE_STRUCT_STAT_ST_BIRTHTIM), so the
- * member alone cannot tell them apart.  The rule binds system calls, not
- * mounts: a server that applies a client's birth time (an NFS export) or a
- * fusefs daemon that reports its own is not held to it.  There a real move
- * of a file the run also resized reads removed plus created, and taking the
- * removal back would delete the only copy; the same limit as Linux cifs and
- * FUSE mounts.  NetBSD and macOS stay 0 until a probe on that system shows
- * no forward move.
+ * FreeBSD and NetBSD are 1: utimes(2) there sets the birth time only when the
+ * value given is older than the one set.  Probes agree: FreeBSD 15.1 on UFS2,
+ * and NetBSD 11.1 on FFS and on tmpfs, where utimes, utimensat and futimens
+ * each moved the birth back and none moved it forward.  The two share one
+ * configure fact (HAVE_STRUCT_STAT_ST_BIRTHTIM), so the member alone does not
+ * name the rule.  The rule binds system calls, not mounts: a server that
+ * applies a client's birth time (an NFS export) or a fusefs daemon that
+ * reports its own is not held to it.  There a real move of a file the run
+ * also resized reads removed plus created, and taking the removal back would
+ * delete the only copy; the same limit as Linux cifs and FUSE mounts.  macOS
+ * stays 0 until a probe on that system shows no forward move.
  */
-#if defined(__FreeBSD__) && WPE_PLATFORM_STAT_BIRTH == WPE_PLATFORM_STAT_BIRTHTIM
+#if (defined(__FreeBSD__) || defined(__NetBSD__)) && WPE_PLATFORM_STAT_BIRTH == WPE_PLATFORM_STAT_BIRTHTIM
 # define WPE_PLATFORM_BIRTH_BACK_ONLY 1
 #else
 # define WPE_PLATFORM_BIRTH_BACK_ONLY 0
