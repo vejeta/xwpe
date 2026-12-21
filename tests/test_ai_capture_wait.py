@@ -552,7 +552,7 @@ def _sha_repo(ws):
 
 def _watched_session(tmp_path, command, more=None):
     """Return (env, trace, standin) of a session whose only command is the watched @command, limit LIMIT_S."""
-    standin = Standin(tmp_path)
+    standin = GitStandin(tmp_path)
     env, trace = _env(tmp_path, standin, GIT_MARK + command,
                       more={**gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", LIMIT_S), **(more or {})})
     return env, trace, standin
@@ -583,11 +583,11 @@ def test_a_command_that_ended_before_its_limit_keeps_its_status_when_its_look_is
     _sha_repo(ws)
     fifo = _command_fifo(ws)
     env, trace, standin = _watched_session(tmp_path, "read _ < %s; echo ok > near.txt" % fifo)
+    standin.hold_family(gui_owner.LOOK_AFTER_BOX)   # the look after the command, armed before the editor starts
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
         assert wait_until(s, lambda: APPROVED in _trace_text(trace), 60, what="the command to be approved"), _trace_text(trace)[-400:]
         reader = _command_at_its_read(s, fifo)      # the command is running: the look before it is over
-        standin.hold()                              # the look after the command is the next git
         asked = _index_questions(trace)
         s._drain(NEAR_END_S)                        # the command ends a good while before the limit
         _release_command(reader)
@@ -655,14 +655,13 @@ def test_sigterm_in_the_look_after_a_command_keeps_its_record_and_the_next_edito
     _sha_repo(ws)
     fifo = _command_fifo(ws)
     env, trace, standin = _watched_session(tmp_path, "read _ < %s; echo ok > left.txt" % fifo)
+    standin.hold_family(gui_owner.LOOK_AFTER_BOX)   # the look after the command, armed before the editor starts
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
         assert wait_until(s, lambda: APPROVED in _trace_text(trace), 60, what="the command to be approved"), _trace_text(trace)[-400:]
         reader = _command_at_its_read(s, fifo)      # the command is running: the look before it is over
-        standin.hold()                              # so the next git is the look after it
-        n_hold = len(_starts(trace))
         _release_command(reader)
-        assert wait_until(s, lambda: len(_starts(trace)) > n_hold, 30, what="the look's git"), _trace_text(trace)[-400:]
+        gui_owner.family_started(trace, gui_owner.LOOK_AFTER_BOX, 30)       # the look's git is held
         s.proc.send_signal(15)
         assert s.ended_within(END_S), "the editor outlived SIGTERM while the look was held"
         standin.release()
@@ -1027,12 +1026,15 @@ def _turns(trace):
 
 
 def _look_after_held(tmp_path):
-    """Return (ws, env, trace, standin, fifo) of a session whose only command is watched and waits for the row."""
+    """Return (ws, env, trace, standin, fifo) of a session whose only command is watched and waits for the
+    row, with the check of what it leaves held: the hold is that check's own family, armed before the editor
+    starts, so it catches the check's git and nothing else."""
     ws = tmp_path / "ws"
     _sha_repo(ws)
     fifo = _command_fifo(ws)
     env, trace, standin = _watched_session(tmp_path, "read _ < %s; echo ok > left.txt" % fifo,
                                            gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", LOOK_UNLIMITED_S))
+    standin.hold_family(gui_owner.LOOK_AFTER_BOX)
     return ws, env, trace, standin, fifo
 
 
@@ -1046,12 +1048,11 @@ def test_esc_in_the_box_of_the_check_after_a_command_stops_the_check_and_keeps_i
         _launch(s)
         assert wait_until(s, lambda: APPROVED in _trace_text(trace), 60, what="the command to be approved"), _trace_text(trace)[-400:]
         reader = _command_at_its_read(s, fifo)      # the command is running: the check before it is over
-        standin.hold()                              # so the next git is the check after it
         asked = _index_questions(trace)
         _release_command(reader)
         assert wait_until(s, lambda: _index_questions(trace) > asked, 30, what="the check's git"), _trace_text(trace)[-400:]
         _wait_words(s, LOOK_AFTER_WORDS, what="the box of the check after the command")
-        held_pid = int(_starts(trace)[-1])
+        held_pid = gui_owner.family_started(trace, gui_owner.LOOK_AFTER_BOX, 30)
         asked = _index_questions(trace)             # the review that follows the run asks git too, but never about the index
         s.key(ESC, delay=0.8)
         assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped"), \
@@ -1081,16 +1082,16 @@ def test_esc_in_the_check_after_a_command_keeps_what_the_check_found_without_git
     fifo = _command_fifo(ws)
     env, trace, standin = _watched_session(tmp_path, "git rev-parse HEAD > .git/shallow; read _ < %s; echo ok > left.txt" % fifo,
                                            gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", LOOK_UNLIMITED_S))
+    standin.hold_family(gui_owner.LOOK_AFTER_BOX)   # the check after the command, armed before the editor starts
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
         assert wait_until(s, lambda: APPROVED in _trace_text(trace), 60, what="the command to be approved"), _trace_text(trace)[-400:]
         reader = _command_at_its_read(s, fifo)      # shallow is written; the check before the command is over
-        standin.hold()                              # so the next git is the check after it
         asked = _index_questions(trace)
         _release_command(reader)
         assert wait_until(s, lambda: _index_questions(trace) > asked, 30, what="the check's git"), _trace_text(trace)[-400:]
         _wait_words(s, LOOK_AFTER_WORDS, what="the box of the check after the command")
-        held_pid = int(_starts(trace)[-1])
+        held_pid = gui_owner.family_started(trace, gui_owner.LOOK_AFTER_BOX, 30)
         s.key(ESC, delay=0.8)
         assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped")
         _pane_says(s, LOOK_KEPT_NOTE)
@@ -1102,11 +1103,12 @@ def test_esc_in_the_check_after_a_command_keeps_what_the_check_found_without_git
 
 def _look_before_held(tmp_path, limit_s=LOOK_UNLIMITED_S):
     """Return (ws, env, trace, standin) of a session whose watched command (it makes ran.txt) has the check
-    before it held: only the git of that check carries the word BEFORE_ONLY."""
+    before it held: the hold is that check's own family, armed before the editor starts."""
     ws = tmp_path / "ws"
     _sha_repo(ws)
     env, trace, standin = _watched_session(tmp_path, "echo ok > ran.txt",
                                            gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", limit_s))
+    standin.hold_family(gui_owner.LOOK_BEFORE_BOX)
     return ws, env, trace, standin
 
 
@@ -1117,11 +1119,11 @@ def test_esc_in_the_box_of_the_check_before_a_command_refuses_the_command_and_en
     for no further turn."""
     ws, env, trace, standin = _look_before_held(tmp_path)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
-        standin.hold(BEFORE_ONLY)
         _launch(s)
         assert wait_until(s, lambda: _index_questions(trace) >= 1, 60, what="the check before the command"), _trace_text(trace)[-400:]
         _wait_words(s, LOOK_BEFORE_WORDS, what="the box of the check before the command")
-        held_pid, turns, starts = int(_starts(trace)[-1]), _turns(trace), len(_starts(trace))
+        held_pid = gui_owner.family_started(trace, gui_owner.LOOK_BEFORE_BOX, 30)
+        turns = _turns(trace)
         s.key(ESC, delay=0.8)
         assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped")
         _pane_says(s, LOOK_STOPPED_LINE)
@@ -1131,7 +1133,7 @@ def test_esc_in_the_box_of_the_check_before_a_command_refuses_the_command_and_en
         standin.release()
     assert GIT_NOT_STARTED not in shown, "the pane gives a second reason for a command Esc had stopped:\n" + shown
     assert not (ws / "ran.txt").exists(), "the command ran after Esc stopped the check before it"
-    assert len(_starts(trace)) == starts, "a program was started after Esc:\n" + text[-600:]
+    assert gui_owner.starts_after(trace, held_pid) == [], "a program was started after Esc:\n" + text[-600:]
     assert _turns(trace) == turns, "the run asked the model again after Esc:\n" + text[-600:]
 
 
@@ -1142,7 +1144,6 @@ def test_the_limit_in_the_check_before_a_command_refuses_the_command_and_goes_ba
     ended it)."""
     ws, env, trace, standin = _look_before_held(tmp_path, LIMIT_S)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
-        standin.hold(BEFORE_ONLY)
         _launch(s)
         assert wait_until(s, lambda: _index_questions(trace) >= 1, 60, what="the check before the command"), _trace_text(trace)[-400:]
         turns = _turns(trace)
@@ -1167,13 +1168,13 @@ def test_the_limit_in_the_check_before_a_commit_refuses_the_commit_and_moves_no_
     that read runs under the same 3 s tool limit and is slow under a sanitizer on a loaded host."""
     ws = tmp_path / "ws"
     _sha_repo(ws)
-    standin = Standin(tmp_path)
+    standin = GitStandin(tmp_path)
     env, trace = _env(tmp_path, standin, RUN_EDIT, more=gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", LIMIT_S))
+    standin.hold_family(gui_owner.LOOK_BEFORE_BOX)  # the check before the commit line, armed before the editor starts
     before = _head(ws, tmp_path)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
         wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
-        standin.hold(BEFORE_ONLY)
         asked = _index_questions(trace)
         s.key("c", delay=1.2)
         s.key("msg", delay=0.4)
@@ -1195,11 +1196,10 @@ def test_sigterm_with_the_check_before_a_command_held_ends_the_editor_and_leaves
     it is red only when the end is held off while a wait is up and the wait owner's own end check is removed."""
     ws, env, trace, standin = _look_before_held(tmp_path)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
-        standin.hold(BEFORE_ONLY)
         _launch(s)
         assert wait_until(s, lambda: _index_questions(trace) >= 1, 60, what="the check before the command"), _trace_text(trace)[-400:]
         _wait_words(s, LOOK_BEFORE_WORDS, what="the box of the check before the command")
-        held_pid = int(_starts(trace)[-1])
+        held_pid = gui_owner.family_started(trace, gui_owner.LOOK_BEFORE_BOX, 30)
         s.proc.send_signal(15)
         assert s.ended_within(END_S), "the editor outlived SIGTERM while the check before the command was held"
         assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to go with the editor")
