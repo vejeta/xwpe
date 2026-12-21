@@ -390,6 +390,21 @@ def test_a_mark_of_no_column_keeps_the_frame(tmp_path):
         % (sorted(frame), "\n".join(lines))
 
 
+def test_a_mark_alone_is_shown_on_its_blank(tmp_path):
+    """A cell that holds an accent or a joiner with no letter of its own
+    reaches the terminal as a blank with that mark, so the user still sees
+    the accent and the joiner the file holds, not an empty cell."""
+    name = tmp_path / "zw.txt"
+    name.write_text(ZERO_WIDTH_TEXT, encoding="utf-8")
+    lines = run_wpe_capture(str(name), cols=80, rows=24, wait=2.0)
+    first = next((i for i, l in enumerate(lines) if "x a" in l), None)
+    assert first is not None, "\n".join(lines)
+    assert "\u0301" in lines[first], \
+        "the accent of e\\u0301 is not on the screen:\n%s" % lines[first]
+    assert "\u200d" in lines[first], \
+        "the joiner of a\\u200db is not on the screen:\n%s" % lines[first]
+
+
 EDGE_COLS = 80
 EDGE_TEXT_CELLS = 78        # a file window's text columns at 80 columns
 

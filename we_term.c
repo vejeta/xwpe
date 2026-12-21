@@ -1945,6 +1945,22 @@ static int e_t_cell_base(int ch)
 }
 
 #ifdef NCURSES
+/**
+ * e_t_cell_has_marks - Does a screen cell carry marks on its base?
+ * @ch: SCREENCELL.ch.
+ *
+ * What the user gets: a cell whose base is ASCII (a letter with its accent,
+ * an accent alone on its blank) still leaves as one wide character with its
+ * marks, so the accent is shown and not dropped with a plain byte.
+ * Return: 1 when the cell has one or more marks.
+ */
+static int e_t_cell_has_marks(int ch)
+{
+ int scalars[WPE_CELL_SCALARS_MAX];
+
+ return wpe_cell_scalars(ch, scalars) > 1;
+}
+
 #define E_T_CELL_WCHARS (WPE_CELL_SCALARS_MAX + 1)  /* the cell and the end */
 
 /**
@@ -2028,7 +2044,7 @@ int e_t_refresh()
 #ifdef NCURSES
     if (c < NSPCHR)
      addch(sp_chr[c]);
-    else if (c > 127)
+    else if (c > 127 || e_t_cell_has_marks(cell_ch))
     {
      /* Wide character: output via add_wch for proper positioning */
      cchar_t cc;

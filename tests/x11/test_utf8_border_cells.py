@@ -11,6 +11,9 @@ test_a_mark_of_no_column_keeps_the_frame
     A combining accent and a zero-width joiner each have a cell of the
     window's grid, so the text after them stays on its row and the frame on
     the right stays in its column on every row of the window.
+test_a_mark_alone_is_shown_on_its_blank
+    The accent and the joiner that have no letter of their own are drawn on
+    a blank of their cell, so the user still sees them.
 """
 import pytest
 
@@ -52,3 +55,18 @@ def test_a_mark_of_no_column_keeps_the_frame(xwpe):
     assert columns == {dump.win.view[5]}, \
         "the frame is not at the window's right edge %d: %r" \
         % (dump.win.view[5], columns)
+
+
+@pytest.mark.parametrize("xwpe", [MARK_ROW], indirect=True)
+def test_a_mark_alone_is_shown_on_its_blank(xwpe):
+    """The cell that holds the accent of e\\u0301 and the one that holds the
+    joiner of a\\u200db each draw that mark on a blank: the screen the user
+    sees still carries both marks the file holds."""
+    dump = GuiEditSession(xwpe, FILE_NAME).last
+    first = next((r for r in sorted(dump.screen) if "x a" in dump.screen[r]),
+                 None)
+    assert first is not None, dump.screen
+    assert "\u0301" in dump.screen[first], \
+        "the accent is not on the screen: %r" % dump.screen[first]
+    assert "\u200d" in dump.screen[first], \
+        "the joiner is not on the screen: %r" % dump.screen[first]
