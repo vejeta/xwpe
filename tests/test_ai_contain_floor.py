@@ -724,7 +724,10 @@ def build_mutant(tmp_path, edits):
             os.path.join(ROOT, "we_fmt.c"), *libs]      # the pin's header (we_pin.h) formats a path with we_fmt.c
     done = subprocess.run(argv, capture_output=True, text=True, timeout=120)
     if done.returncode != 0:
-        pytest.skip("the mutated helper does not build here: " + done.stderr[-300:])
+        # The tree's own helper was built here with this compiler and config.h, so a copy that does not
+        # build is the row's own fault (a source file the helper gained and the list above lacks), not
+        # something the machine lacks: a skip would hide the mutation row for good.
+        pytest.fail("the mutated helper does not build, so the mutation proves nothing: " + done.stderr[-600:])
     return out
 
 
