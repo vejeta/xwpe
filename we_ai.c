@@ -1702,22 +1702,26 @@ int wpe_ai_tool_timeout_from_text(const char *text)
  return seconds;
 }
 
+static int ai_whole_seconds_from_text(const char *text, int fallback);
+static int ai_bounded_seconds_from_text(const char *text, int max, int fallback);
+
 /**
  * wpe_ai_answer_timeout_from_text - The seconds an XWPE_AI_TIMEOUT value names.
  * @text: the variable's value.
  *
- * A value that is not a positive number keeps the default, so a mistyped
- * variable never removes the bound and a request can never wait forever.
+ * Only a whole string of digits from 1 to WPE_AI_ANSWER_TIMEOUT_MAX counts:
+ * "30s", "-5", an empty value and "99999999" keep the default.  So a mistyped
+ * variable never removes the bound (a request can never wait for ever, which a
+ * timeout of 0 would mean), and a number too big to count in milliseconds on a
+ * 32-bit platform never becomes a deadline that wraps and ends the request at
+ * once.  AIAnswerTimeout in the options file is read the same way.
  * Return: the seconds a request waits for the server's first byte.
  */
 int wpe_ai_answer_timeout_from_text(const char *text)
 {
- int seconds = text ? atoi(text) : 0;
- if (seconds <= 0) return WPE_AI_ANSWER_TIMEOUT_DEFAULT;
- return seconds;
+ return ai_bounded_seconds_from_text(text, WPE_AI_ANSWER_TIMEOUT_MAX,
+                                     WPE_AI_ANSWER_TIMEOUT_DEFAULT);
 }
-
-static int ai_whole_seconds_from_text(const char *text, int fallback);
 
 /**
  * wpe_ai_stall_limit_from_text - The seconds an AIStallLimit value names.
@@ -1751,6 +1755,31 @@ static int ai_whole_seconds_from_text(const char *text, int fallback)
   seconds = seconds * 10 + (*text - '0');
   if (seconds > WPE_AI_STALL_MAX) return fallback;
  }
+ return (int)seconds;
+}
+
+/**
+ * ai_bounded_seconds_from_text - The seconds a timeout's value names, strictly.
+ * @text: the value; @max: the largest seconds taken; @fallback: what a value
+ * that is not whole seconds gives.
+ *
+ * The reading of a bound that has to stay inside the arithmetic the editor
+ * counts it in: only a whole string of digits from 1 to @max counts, so "30s"
+ * keeps @fallback instead of becoming 30, and a number above @max keeps
+ * @fallback instead of becoming a bound the editor cannot represent.  Zero
+ * keeps @fallback too, because for a timeout it would mean "wait for ever".
+ * Return: the seconds, or @fallback.
+ */
+static int ai_bounded_seconds_from_text(const char *text, int max, int fallback)
+{
+ long seconds = 0;
+ if (!text || !*text) return fallback;
+ for (; *text; text++) {
+  if (*text < '0' || *text > '9') return fallback;
+  seconds = seconds * 10 + (*text - '0');
+  if (seconds > max) return fallback;
+ }
+ if (seconds <= 0) return fallback;
  return (int)seconds;
 }
 
@@ -3459,11 +3488,31 @@ struct wpe_ai_profile_get {
 };
 
 /**
+ * ai_window_from_json - The window a JSON number names, or 0 when it names none.
+ * @val: the field's value.
+ *
+ * The editor counts tokens in an int, so a server that answers with a number
+ * outside that range is read as a model whose window is unknown: taking its low
+ * bits would size every request for a window nobody said (2^32+16384 reads as
+ * 16384, and the model then cuts a prompt the editor composed for its real
+ * window), and a negative number is no window either.
+ * Return: the window in tokens, 0 for unknown.
+ */
+static int ai_window_from_json(struct json_object *val)
+{
+ long long window = json_object_get_int64(val);
+ if (window < 0 || window > INT_MAX) return 0;
+ return (int)window;
+}
+
+/**
  * ai_profile_context_length - The model's window out of an /api/show answer.
  * @body: the JSON.  Return: the context length in tokens, or 0.
  *
  * Ollama names the field after the architecture ("qwen3.context_length"), so
- * the field is found by its ending.
+ * the field is found by its ending.  A number the editor cannot count is no
+ * window (ai_window_from_json), so the model keeps the window the user or the
+ * default gives.
  */
 static int ai_profile_context_length(struct json_object *o)
 {
@@ -3475,7 +3524,7 @@ static int ai_profile_context_length(struct json_object *o)
  json_object_object_foreach(info, key, val) {
   size_t kl = strlen(key), sl = strlen(AI_CONTEXT_LENGTH_SUFFIX);
   if (kl >= sl && !strcmp(key + kl - sl, AI_CONTEXT_LENGTH_SUFFIX))
-   found = (int)json_object_get_int64(val);
+   found = ai_window_from_json(val);
  }
  return found;
 }

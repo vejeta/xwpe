@@ -241,7 +241,8 @@ is sent.  A chat, an Edit, a completion
 or an agent turn opens its connection on that loop: the connect has 3
 seconds, then the TLS handshake, the sending of the request and the wait for
 the first byte of the answer share one deadline, 600 seconds by default
-(@code{AIAnswerTimeout}, or @env{XWPE_AI_TIMEOUT} for a session), long enough
+(@code{AIAnswerTimeout}, or @env{XWPE_AI_TIMEOUT} for a session, in whole
+seconds and at most 86400), long enough
 for a local model that loads before it answers; a server that stops reading
 the request for 10 seconds ends it with @samp{@var{host}:@var{port} stopped
 reading the request}.  Meanwhile the pane shows its waiting line.  A server
@@ -2666,9 +2667,10 @@ see one is set (it comes from the key file, not from any @env{OPENAI_API_KEY}
 override).  Every write leaves the key file readable by you alone (mode 0600),
 also when the file already existed with a wider mode.
 
-@env{XWPE_AI_TIMEOUT} sets, in seconds, how long a request waits for the
+@env{XWPE_AI_TIMEOUT} sets, in whole seconds, how long a request waits for the
 server: the connect, the TLS handshake and the first byte of the answer
-(default 600; a value that is not a positive number keeps the default).
+(default 600; a value that is not all digits (@samp{30s}), is 0, or is above
+86400 keeps the default, so a mistyped value never removes the bound).
 @env{XWPE_AI_STALL_LIMIT} sets, in whole seconds, how long a reply that has begun
 may go without a byte; 0, the default, never ends it, and a value that is not
 all digits (@samp{1m}) or is above 86400 keeps the default.  It applies to the

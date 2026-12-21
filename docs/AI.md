@@ -527,7 +527,8 @@ chosen. A web page the agent or the chat reads is read the same way. A chat,
 Edit, completion or agent turn opens its connection on the editor's
 loop: the connect has 3 s; the TLS handshake, the request and the first byte of
 the answer share one deadline, 600 s by default (`AIAnswerTimeout` in `xwperc`, or
-`XWPE_AI_TIMEOUT` for one session). Once the answer streams, nothing ends it
+`XWPE_AI_TIMEOUT` for one session; whole seconds, at most 86400, and a value that
+is not all digits, is 0, or is above that keeps the default). Once the answer streams, nothing ends it
 unless you set `AIStallLimit` (whole seconds, at most 86400, `XWPE_AI_STALL_LIMIT`
 for one session; 0, the default, means never; a value with a unit such as `1m`
 is ignored and keeps the default): then a reply that goes that long without
@@ -1740,7 +1741,7 @@ fixed setup:
 | `XWPE_AI_HOST_WRITE` | folders (colon separated) the hosted command of your own may read and change (`AIHostWrite`) |
 | `XWPE_AI_EGRESS_HOSTS` | host names added to what the engines' proxy tunnels to (`AIEgressHosts`, comma or space separated; for the hosted command of your own it is the whole list) |
 | `XWPE_AI_CONTAIN_FSIZE` | the file-size limit of an assistant command, in bytes (K, M or G allowed); default 8 GiB, 0 for none |
-| `XWPE_AI_TIMEOUT` | seconds a request waits for the server's first byte: connect, TLS handshake and that byte (`AIAnswerTimeout`, default 600). Once the answer streams, `XWPE_AI_STALL_LIMIT` is the only bound |
+| `XWPE_AI_TIMEOUT` | whole seconds a request waits for the server's first byte: connect, TLS handshake and that byte (`AIAnswerTimeout`, default 600, at most 86400; a value that is not all digits, is 0, or is above that keeps the default). Once the answer streams, `XWPE_AI_STALL_LIMIT` is the only bound |
 | `XWPE_AI_AGENT_MAX_STEPS` | tool calls an agent run may make before it stops (`AIAgentMaxSteps`, 1 to 1000, default 40; a plan run gets four more) |
 | `XWPE_AI_STALL_NOTICE` | whole seconds of silence before a long wait is explained in a notice row (`AIStallNotice`; default: 15 before the first byte, 10 inside an answer; a value that is not all digits keeps the default). Only the notice depends on it; nothing ends |
 | `XWPE_AI_STALL_POLICY` | what a notice nobody answers does (`AIStallPolicy`): `ask` (default, the user chooses with `Alt-A W` / `Alt-A L` / Esc), `wait`, `retry` (send the held turn again with less context, three times a run, then stop with `reason=stall`; never for a model that is loading) or `cancel`; anything else is `ask` |

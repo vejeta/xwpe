@@ -1890,6 +1890,27 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A mistyped assistant answer timeout no longer changes how long the editor
+  waits for a model.  `AIAnswerTimeout` in xwperc and `XWPE_AI_TIMEOUT` for
+  one session are read as whole seconds from 1 to 86400 (a day), the way
+  `AIStallLimit` and `AIAgentMaxSteps` already were: `30s`, `-5`, `0`, an
+  empty value and `99999999` all keep the 600 s default.  Before, any
+  positive number was taken as it stood, so `30s` meant 30 seconds, `0` ended
+  every request at once, and a number past 2147483 seconds overflowed the
+  milliseconds a deadline is counted in on a 32-bit system (i386, armhf),
+  which ended the request immediately instead of waiting for the model.  The
+  largest value now fits that arithmetic on every system.  Rows:
+  tests/test_ai_waiting_notice.py.
+
+* A model window that a server reports outside the range the editor counts
+  tokens in is now read as no window at all, instead of as the number its low
+  32 bits happen to name.  An Ollama `/api/show` answer of 2^32+16384 used to
+  be taken for a 16384 token window, and every request was then sized and cut
+  for a window nobody had asked for; a negative one was reported as the
+  model's window in the trace.  The model now keeps the window
+  `AIContextTokens` or the default gives.  Rows:
+  tests/test_ai_agent_local_options.py.
+
 * A test run that ends at its deadline now stops as a whole.  The CI's
   `gmake check` is ended with the sub-make and the test it was running, and
   the log names what was still going.  Before, the deadline reached the top

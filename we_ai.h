@@ -93,6 +93,10 @@ extern int e_ai_tool_timeout;
  * and the reachability probe allows 3 s. */
 #define WPE_AI_ANSWER_TIMEOUT_DEFAULT 600
 extern int e_ai_answer_timeout;
+/* The largest timeout accepted, a day: a longer value is a typing slip, and a
+ * day's milliseconds still fit the 32-bit arithmetic a deadline is counted in
+ * on every platform (86400000), where a value past 2147483 s does not. */
+#define WPE_AI_ANSWER_TIMEOUT_MAX 86400
 /* How long a reply that has begun may go without a byte before the request
  * ends, in seconds; 0 (the default) means never, so a slow local model is not
  * cut off and Esc stays the user's say.  AIStallLimit in the options file
@@ -141,6 +145,11 @@ const char *wpe_ai_stall_policy_name(int policy);
 #define WPE_AI_REACH_DEADLINE_MS  3000
 /* A web page fetched for the agent: connect, handshake and the whole page. */
 #define WPE_AI_WEB_DEADLINE_MS    20000
+/* The seconds an AIAnswerTimeout or XWPE_AI_TIMEOUT value names: only a whole
+ * string of digits from 1 to WPE_AI_ANSWER_TIMEOUT_MAX counts, so "30s", "-5",
+ * an empty value and "99999999" keep the default.  A mistyped value then never
+ * removes the bound and never becomes a deadline the editor's own arithmetic
+ * wraps. */
 int   wpe_ai_answer_timeout_from_text(const char *text);
 /* The seconds a configuration value names; a value that is not a positive
  * number gives the default, so a mistyped key never removes the bound. */

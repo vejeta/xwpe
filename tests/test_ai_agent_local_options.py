@@ -528,3 +528,43 @@ def test_a_model_window_missed_once_is_not_picked_up_by_a_later_task(tmp_path):
     windows = [b["options"]["num_ctx"] for b in bodies[:2]]
     assert windows[0] == windows[1], "the window changed between tasks: %r" % windows
     assert len(shows) == 1, "the server was asked again: %r" % srv.paths
+
+
+# What the editor counts a window in.  WINDOW_MAX is the largest number of
+# tokens it can hold; WINDOW_DEFAULT is the window a model with none reported
+# gets, and so the window every request below is sized with.
+WINDOW_MAX = 2147483647
+WINDOW_DEFAULT = 32768
+
+
+# @scenario SC-ai-runtime-31
+@pytest.mark.parametrize("shown,want_window", [
+    (2 ** 32 + 16384, 0),        # its low 32 bits name a small window
+    (-1, 0),
+    (WINDOW_MAX, WINDOW_MAX),    # the largest window the editor can count
+    (WINDOW_MAX + 1, 0),
+], ids=["past-32-bits", "negative", "the-largest", "largest-plus-one"])
+def test_a_window_outside_the_editors_count_is_no_window(tmp_path, shown, want_window):
+    """A window /api/show reports outside the range the editor counts tokens in
+    is no window at all, not the number its low bits happen to name: the model
+    keeps the window the user or the default gives, so a server that answers
+    with a number the editor cannot hold never cuts every request to a window
+    nobody said."""
+    show = {"model_info": {"general.architecture": "qwen3",
+                           "qwen3.context_length": shown}, "parameters": ""}
+    srv = _Server([_text("ok"), _final()], show=show)
+    srv.start()
+    try:
+        env = _ollama_env(tmp_path, srv)
+        with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+            _chat(s, "hello")
+            assert _wait_bodies(s, srv, 1), "no chat request reached the server"
+            assert _wait_trace(s, tmp_path, "profile model=m window="), _trace(tmp_path)
+        bodies = srv.chat_bodies()
+    finally:
+        srv.stop()
+    trace = _trace(tmp_path)
+    assert "profile model=m window=%d modelfile_ctx=0 effective=%d think=0" \
+        % (want_window, WINDOW_DEFAULT) in trace, trace
+    assert bodies, "no chat request reached the server"
+    assert bodies[0]["options"]["num_ctx"] == WINDOW_DEFAULT, bodies[0]

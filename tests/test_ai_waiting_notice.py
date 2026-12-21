@@ -156,6 +156,14 @@ def _trace(tmp_path):
     return t.read_text() if t.exists() else ""
 
 
+def _seed_xwperc(tmp_path, lines):
+    """The options file the editor of a row starts with, @lines in its
+    [Programming] section."""
+    cfg = tmp_path / ".config" / "xwpe"
+    cfg.mkdir(parents=True, exist_ok=True)
+    (cfg / "xwperc").write_text("[Programming]\n" + "".join(l + "\n" for l in lines))
+
+
 def _screen(s):
     return "\n".join(s.display())
 
@@ -451,3 +459,58 @@ def test_esc_while_the_server_is_being_asked_leaves_nothing_behind(tmp_path):
             assert s.alive(), "the editor died after the second run"
     finally:
         srv.stop()
+
+
+# The seconds a notice names as the deadline: 600 is what AIAnswerTimeout
+# defaults to, 86400 (a day) is the largest value the editor takes.
+DEADLINE_DEFAULT_S = 600
+DEADLINE_MAX_S = 86400
+
+
+def _deadline_named(screen):
+    """The seconds the notice names as the deadline, None when it names none.
+
+    The notice wraps, so the number and the key that sets it may sit on
+    different rows: each is read on the row it stands on."""
+    found = re.search(r"ends at (\d+)s", screen)
+    if not found:
+        return None
+    return int(found.group(1))
+
+
+# @scenario SC-ai-runtime-47
+@pytest.mark.parametrize("value,want", [
+    ("99999999", DEADLINE_DEFAULT_S),        # above the largest value taken
+    (str(DEADLINE_MAX_S), DEADLINE_MAX_S),   # the largest value taken
+    (str(DEADLINE_MAX_S + 1), DEADLINE_DEFAULT_S),
+    ("30s", DEADLINE_DEFAULT_S),             # a unit is not whole seconds
+    ("-5", DEADLINE_DEFAULT_S),              # a sign is not whole seconds
+    ("", DEADLINE_DEFAULT_S),                # an empty value is no value
+    ("0", DEADLINE_DEFAULT_S),               # a timeout of 0 is not "wait for ever"
+], ids=["above-the-max", "the-max", "max-plus-one", "a-unit", "negative",
+        "empty", "zero"])
+def test_the_notice_names_the_deadline_the_timeout_value_kept(tmp_path, value, want):
+    """AIAnswerTimeout is read as whole seconds up to a day, and a value that
+    is not (a unit, a sign, an empty string, a number above the largest) keeps
+    the 600 s default.  So the notice names a deadline the request really
+    meets, a mistyped key never removes the bound, and a number too big for
+    the editor's own arithmetic never becomes one that wraps.  XWPE_AI_TIMEOUT
+    for one session goes through the same reader.  The values are the row's own
+    text and are not stretched by the wait scale: none of them is a wait."""
+    srv = _Stub(gui_owner.scaled(HOLD_LONG_S), ps=FULL_GPU)
+    srv.start()
+    try:
+        _seed_xwperc(tmp_path, [gui_owner.product_option_malformed(
+            "AIAnswerTimeout", value)])
+        env = _env(tmp_path, srv)
+        with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
+            _agent(s, "go")
+            assert _wait_screen_has(s, "(AIAnswerTimeout)"), _screen(s)
+            screen = _screen(s)
+    finally:
+        srv.stop()
+    assert "no answer for" in screen, "the deadline stood outside a notice:\n" + screen
+    assert "(AIAnswerTimeout)" in screen, "the notice named no key:\n" + screen
+    assert _deadline_named(screen) == want, \
+        "AIAnswerTimeout=%r named a deadline of %r s, not %d s:\n%s" % (
+            value, _deadline_named(screen), want, screen)
