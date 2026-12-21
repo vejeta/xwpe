@@ -227,6 +227,12 @@ void wpe_http_hostport(char *out, size_t sz, const char *host, int port)
 #define KEYNET_V4_OCTET_MAX     255
 #define KEYNET_V4_DIGITS_MAX    3
 
+#define KEYNET_V4_DECIMAL       10
+#define KEYNET_V4_OCTET_BITS    8
+#define KEYNET_V4_OCTET_MASK    0xffUL
+#define KEYNET_V4_FIRST_SHIFT   24
+#define KEYNET_V4_SECOND_SHIFT  16
+
 /**
  * keynet_v4_octet - Read one octet of a dotted quad: decimal, 0 to 255, no leading zero.
  * @s: where the octet starts; @value: receives it.
@@ -237,7 +243,7 @@ static int keynet_v4_octet(const char *s, unsigned *value)
  int n = 0;
  *value = 0;
  while (n < KEYNET_V4_DIGITS_MAX && s[n] >= '0' && s[n] <= '9') {
-  *value = *value * 10 + (unsigned)(s[n] - '0');
+  *value = *value * KEYNET_V4_DECIMAL + (unsigned)(s[n] - '0');
   n++;
  }
  if (n == 0 || (s[n] >= '0' && s[n] <= '9')) return 0;
@@ -248,7 +254,7 @@ static int keynet_v4_octet(const char *s, unsigned *value)
 
 /**
  * keynet_v4_dotted_quad - Read a host written as a plain dotted quad.
- * @h: the host as typed; @a: receives the four bytes.
+ * @h: the host as typed; @ip: receives the address, first octet highest.
  *
  * What the user gets: an API key never crosses the network in clear to a
  * public address written to look private.  The resolver the client connects
@@ -256,12 +262,13 @@ static int keynet_v4_octet(const char *s, unsigned *value)
  * inet_pton on some systems (OpenBSD) reads the same text as 10.0.0.1, so
  * only four decimal octets with no leading zero count as an address here;
  * every other spelling is judged as a name and refused.
- * Return: 1 with @a filled, 0 for any other text.
+ * Return: 1 with @ip set, 0 for any other text.
  */
-static int keynet_v4_dotted_quad(const char *h, unsigned char *a)
+static int keynet_v4_dotted_quad(const char *h, unsigned long *ip)
 {
  int i, n;
  unsigned v;
+ *ip = 0;
  for (i = 0; i < KEYNET_V4_OCTETS; i++) {
   if (i > 0) {
    if (*h != '.') return 0;
@@ -269,7 +276,7 @@ static int keynet_v4_dotted_quad(const char *h, unsigned char *a)
   }
   n = keynet_v4_octet(h, &v);
   if (n == 0) return 0;
-  a[i] = (unsigned char)v;
+  *ip = (*ip << KEYNET_V4_OCTET_BITS) | v;
   h += n;
  }
  return *h == '\0';
@@ -277,16 +284,18 @@ static int keynet_v4_dotted_quad(const char *h, unsigned char *a)
 
 /**
  * keynet_v4_private - Is a dotted IPv4 address this machine or a private network?
- * @a: the four bytes of the address.
+ * @ip: the address as keynet_v4_dotted_quad reads it, first octet highest.
  * Return: 1 for 127/8, 10/8, 172.16/12, 192.168/16 and 100.64/10, else 0.
  */
-static int keynet_v4_private(const unsigned char *a)
+static int keynet_v4_private(unsigned long ip)
 {
- if (a[0] == KEYNET_LOOPBACK_A || a[0] == KEYNET_PRIVATE_A) return 1;
- if (a[0] == KEYNET_B_172 && a[1] >= KEYNET_B_172_LOW && a[1] <= KEYNET_B_172_HIGH)
+ unsigned a0 = (unsigned)((ip >> KEYNET_V4_FIRST_SHIFT) & KEYNET_V4_OCTET_MASK);
+ unsigned a1 = (unsigned)((ip >> KEYNET_V4_SECOND_SHIFT) & KEYNET_V4_OCTET_MASK);
+ if (a0 == KEYNET_LOOPBACK_A || a0 == KEYNET_PRIVATE_A) return 1;
+ if (a0 == KEYNET_B_172 && a1 >= KEYNET_B_172_LOW && a1 <= KEYNET_B_172_HIGH)
   return 1;
- if (a[0] == KEYNET_B_192 && a[1] == KEYNET_B_192_VALUE) return 1;
- if (a[0] == KEYNET_A_100 && a[1] >= KEYNET_B_100_LOW && a[1] <= KEYNET_B_100_HIGH)
+ if (a0 == KEYNET_B_192 && a1 == KEYNET_B_192_VALUE) return 1;
+ if (a0 == KEYNET_A_100 && a1 >= KEYNET_B_100_LOW && a1 <= KEYNET_B_100_HIGH)
   return 1;
  return 0;
 }
@@ -344,6 +353,7 @@ int wpe_http_endpoint_may_carry_key(const char *url, char *host, size_t hostsz)
 {
  char h[KEYNET_HOST_MAX];
  unsigned char addr[sizeof(struct in6_addr)];
+ unsigned long quad;
  int https;
  if (host && hostsz) (void) wpe_fmt_shown(host, hostsz, "%s", "");
  if (!url) return 0;
@@ -352,7 +362,7 @@ int wpe_http_endpoint_may_carry_key(const char *url, char *host, size_t hostsz)
  if (keynet_split_host(url + (https ? 8 : 7), https, h, sizeof h) != 0) return 0;
  if (host && hostsz) (void) wpe_fmt_shown(host, hostsz, "%s", h);
  if (https) return 1;
- if (keynet_v4_dotted_quad(h, addr)) return keynet_v4_private(addr);
+ if (keynet_v4_dotted_quad(h, &quad)) return keynet_v4_private(quad);
  if (inet_pton(AF_INET6, h, addr) == 1) return keynet_v6_private(addr);
  return keynet_name_private(h);
 }
