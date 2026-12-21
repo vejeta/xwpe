@@ -382,7 +382,7 @@ static const char *procid_boot_from_errno(int err)
 }
 
 /**
- * procid_boot_from_system - The boot word of a system that has no boot file.
+ * procid_boot_from_system - The boot word of a system that has no boot file: its own call's answer, or the word of no id.
  * @out: receives the word.
  * @n: its size.
  */
@@ -411,7 +411,7 @@ void wpe_procid_boot(char *out, size_t n)
    out[0] = '\0';
   return;
  }
- if (!WPE_HAS_BOOT_ID) {
+ if (!WPE_PLATFORM_BOOT_FILE) {   /* the Linux file is read only on Linux; elsewhere the system's own call, or none */
   procid_boot_from_system(out, n);
   return;
  }

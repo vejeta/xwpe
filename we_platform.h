@@ -196,8 +196,15 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
  * a kernel that keeps the wall clock moves with every clock step.  So a
  * shape is named by the compiler's system macro, never by a member alone,
  * and any other system is WPE_PLATFORM_PROC_NONE whatever members it has.
- * Only the Linux file is on today; the BSD readers join with their own
- * measured system.
+ * The Linux file and FreeBSD's kinfo_proc are on; the other readers join
+ * with their own measured system.
+ *
+ * WPE_PLATFORM_BOOT_FILE - Is this boot's id read from the Linux file?
+ *
+ * WPE_PLATFORM_BOOT_CALL - Is it read by FreeBSD's kern.boot_id, in
+ * wpe_platform_boot_id?  It follows its own configure fact, not the start
+ * reader's, so the boot id the build summary names is the one the editor
+ * reads.  Any other system has none.
  */
 #define WPE_PLATFORM_PROC_NONE             0   /* no reader: a record is tied to the pid alone */
 #define WPE_PLATFORM_PROC_STAT_FILE        1   /* Linux: /proc/PID/stat field 22, ticks since boot */
@@ -207,8 +214,20 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 #define WPE_PLATFORM_PROC_KINFO_WALL       5   /* macOS: the wall clock at fork, kept as written */
 #if defined(__linux__) && WPE_HAS_PROCESS_START
 # define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_STAT_FILE
+#elif defined(__FreeBSD__) && WPE_HAS_PROCESS_START && defined(HAVE_STRUCT_KINFO_PROC_KI_START)
+# define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_KINFO_UPTIME
 #else
 # define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_NONE
+#endif
+#if defined(__linux__) && WPE_HAS_BOOT_ID
+# define WPE_PLATFORM_BOOT_FILE 1
+#else
+# define WPE_PLATFORM_BOOT_FILE 0
+#endif
+#if defined(__FreeBSD__) && WPE_HAS_BOOT_ID
+# define WPE_PLATFORM_BOOT_CALL 1
+#else
+# define WPE_PLATFORM_BOOT_CALL 0
 #endif
 
 /**
@@ -223,6 +242,14 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 # include <errno.h>
 # include <stddef.h>
 # include <string.h>
+# if WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME || WPE_PLATFORM_BOOT_CALL
+#  include <sys/param.h>
+#  include <sys/time.h>
+#  include <sys/queue.h>
+#  include <sys/sysctl.h>
+#  include <sys/user.h>
+#  include <sys/proc.h>
+# endif
 
 #define WPE_PLATFORM_PROC_ROW     1   /* the system gave the process's row */
 #define WPE_PLATFORM_PROC_GONE     2   /* the table has no such process */
@@ -238,6 +265,77 @@ typedef struct {
  int       boot_moved;           /* the boot time differed before and after the row */
 } WpePlatformProcRow;
 
+#if WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME
+
+#define WPE_PLATFORM_BOOTTIME_NAME "kern.boottime"
+
+/** wpe_platform_boottime - The kernel's boot time into @tv: 1, or 0 when the call failed. */
+static inline int wpe_platform_boottime(struct timeval *tv)
+{
+ size_t len = sizeof *tv;
+
+ memset(tv, 0, sizeof *tv);
+ if (sysctlbyname(WPE_PLATFORM_BOOTTIME_NAME, tv, &len, NULL, 0) != 0)
+  return 0;
+ return len == sizeof *tv;
+}
+
+/** wpe_platform_boot_same - Did the boot time read before the row equal the one read after it? */
+static inline int wpe_platform_boot_same(const struct timeval *a, const struct timeval *b)
+{
+ return a->tv_sec == b->tv_sec && a->tv_usec == b->tv_usec;
+}
+
+/** wpe_platform_proc_fill - Put the kinfo_proc @kp, @len bytes long, into @row; its boot time is read by the caller. */
+static inline void wpe_platform_proc_fill(const struct kinfo_proc *kp, size_t len, WpePlatformProcRow *row)
+{
+ row->answer = WPE_PLATFORM_PROC_ROW;
+ row->got_len = len;
+ row->want_len = sizeof *kp;
+ row->pid = kp->ki_pid;
+ row->ended = kp->ki_stat == SZOMB;
+ row->start_s = kp->ki_start.tv_sec;
+ row->start_us = kp->ki_start.tv_usec;
+}
+
+/**
+ * wpe_platform_proc_row - One attempt to read FreeBSD's row of @pid.
+ *
+ * ki_start is the uptime at fork plus the boot time of the moment of the call, so the boot time
+ * is read before and after the row: when the two differ the clock was stepped between them and
+ * boot_moved says so.  One attempt, no arithmetic: what the numbers mean is the owner's.
+ */
+static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
+{
+ int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid };
+ struct kinfo_proc kp;
+ struct timeval before, after;
+ size_t len = sizeof kp;
+
+ memset(row, 0, sizeof *row);
+ row->answer = WPE_PLATFORM_PROC_REFUSED;
+ memset(&kp, 0, sizeof kp);
+ if (!wpe_platform_boottime(&before))
+  return;
+ if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0) {
+  if (errno == ESRCH)
+   row->answer = WPE_PLATFORM_PROC_GONE;
+  return;
+ }
+ if (len == 0) {
+  row->answer = WPE_PLATFORM_PROC_GONE;
+  return;
+ }
+ if (!wpe_platform_boottime(&after))
+  return;
+ wpe_platform_proc_fill(&kp, len, row);
+ row->boot_s = before.tv_sec;
+ row->boot_us = before.tv_usec;
+ row->boot_moved = !wpe_platform_boot_same(&before, &after);
+}
+
+#else   /* no reader of a process table here */
+
 /** wpe_platform_proc_row - One attempt to read the table's row of @pid; no reader here, so refused. */
 static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
 {
@@ -246,6 +344,40 @@ static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
  row->answer = WPE_PLATFORM_PROC_REFUSED;
 }
 
+#endif
+
+#if WPE_PLATFORM_BOOT_CALL
+
+#define WPE_PLATFORM_BOOTID_NAME   "kern.boot_id"
+#define WPE_PLATFORM_BOOTID_BYTES  16   /* the kernel's id, opaque bytes */
+#define WPE_PLATFORM_HEX_NIBBLE    4
+#define WPE_PLATFORM_HEX_MASK      0xf
+
+/** wpe_platform_boot_id - FreeBSD's id of this boot, 32 lower-case hex digits, into @out: 0, or the errno that says why not. */
+static inline int wpe_platform_boot_id(char *out, size_t n)
+{
+ static const char digits[] = "0123456789abcdef";
+ unsigned char raw[WPE_PLATFORM_BOOTID_BYTES];
+ size_t len = sizeof raw, i;
+
+ if (n > 0)
+  out[0] = '\0';
+ if (n < 2 * sizeof raw + 1)
+  return ENOMEM;
+ if (sysctlbyname(WPE_PLATFORM_BOOTID_NAME, raw, &len, NULL, 0) != 0)
+  return errno;
+ if (len != sizeof raw)
+  return EINVAL;
+ for (i = 0; i < sizeof raw; i++) {
+  out[2 * i] = digits[raw[i] >> WPE_PLATFORM_HEX_NIBBLE];
+  out[2 * i + 1] = digits[raw[i] & WPE_PLATFORM_HEX_MASK];
+ }
+ out[2 * sizeof raw] = '\0';
+ return 0;
+}
+
+#else   /* no call for a boot id here */
+
 /** wpe_platform_boot_id - The kernel's id of this boot into @out: 0, or the errno that says why not (no reader here: ENOENT). */
 static inline int wpe_platform_boot_id(char *out, size_t n)
 {
@@ -253,6 +385,8 @@ static inline int wpe_platform_boot_id(char *out, size_t n)
   out[0] = '\0';
  return ENOENT;
 }
+
+#endif
 #endif
 
 /**

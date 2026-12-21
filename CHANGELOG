@@ -1804,6 +1804,14 @@ Changes
   between the menu bar and the status line.  A dialog you did not move is
   still centred.  The same on the terminal, X11 and Wayland.
 
+* On FreeBSD, what a crashed editor left while an assistant command was
+  running is now recovered at the next start even when another program has
+  taken its process number.  The record is tied to the editor's start time
+  and to the boot id (kern.boot_id), as on Linux.  An editor older than this
+  version, still running on FreeBSD, leaves the record of a newer editor
+  alone.  On the other systems the record is still tied to the process
+  number alone.  Rows: tests/test_procid.c, tests/test_journal.c,
+  tests/test_ai_contain.c.
 * Your home is now empty for the assistant's commands and for your hosted
   command at every path where the same folder is mounted, not only at the
   one the editor knows it by: a bind of the home at another path, a part of

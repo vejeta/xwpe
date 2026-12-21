@@ -2134,7 +2134,7 @@ test_journal_LDADD = $(UTIL_LIBS)
 # Which process a pid is now and which boot this is (we_procid.c): the Linux stat line read
 # from its last parenthesis, a start time, a pid that is gone, and the boot words that are no
 # id.  The test includes we_procid.c itself (it reads the owner's pure functions), so it is not listed.
-test_procid_SOURCES = tests/test_procid.c tests/procid_expect.h tests/test_watchdog.h we_testseam.c we_read.c we_seen.c we_path.c we_fmt.c
+test_procid_SOURCES = tests/test_procid.c tests/procid_expect.h tests/child_state.h tests/test_watchdog.h we_testseam.c we_read.c we_seen.c we_path.c we_fmt.c
 test_procid_CFLAGS = $(TEST_CFLAGS)
 test_procid_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_procid_LDADD = $(UTIL_LIBS)

@@ -9,6 +9,8 @@
  * part of its header.
  */
 #include <errno.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +19,7 @@
 #include <sys/wait.h>
 
 #include "../we_procid.c"
+#include "child_state.h"
 #include "procid_expect.h"
 #include "test_watchdog.h"
 
@@ -479,6 +482,201 @@ static void test_a_start_is_written_and_read_as_its_word(void)
 	chk_true("and it is kept whole", back.value == 18446744073709551615ULL);
 }
 
+#define READ_REPEATS      200
+#define TICKS_APART       2
+#define MS_PER_S          1000
+#define TICK_MARGIN_MS    20
+#define BOOT_UUID_LEN     36
+#define BOOT_HEX32_LEN    32
+#define UUID_DASH_FIRST   8
+#define UUID_DASH_SECOND  13
+#define UUID_DASH_THIRD   18
+#define UUID_DASH_FOURTH  23
+#define OPENBSD_CARRY     1ULL
+
+/** child_that_waits - The pid of a live child that does nothing until it is killed, or -1. */
+static long child_that_waits(void)
+{
+	pid_t pid = fork();
+
+	if (pid == 0) {
+		pause();
+		_exit(0);
+	}
+	return pid < 0 ? -1 : (long)pid;
+}
+
+/** child_stop - End the child @pid this test made, and wait for it. */
+static void child_stop(long pid)
+{
+	int st;
+
+	if (pid <= 0)
+		return;
+	kill((pid_t)pid, SIGKILL);
+	waitpid((pid_t)pid, &st, 0);
+}
+
+/** clock_ticks_per_second - The rate at which the system's start time counts: kern.clockrate hz on FreeBSD, else CLK_TCK. */
+static long clock_ticks_per_second(void)
+{
+	long hz = sysconf(_SC_CLK_TCK);
+#if defined(__FreeBSD__)
+	struct clockinfo ci;
+	size_t len = sizeof ci;
+
+	if (sysctlbyname("kern.clockrate", &ci, &len, NULL, 0) == 0 && ci.hz > 0)
+		hz = ci.hz;
+#endif
+	return hz > 0 ? hz : 100;
+}
+
+/** wait_two_ticks - Let the system's start clock move on by two of its ticks, with a margin. */
+static void wait_two_ticks(void)
+{
+	long ms = (TICKS_APART * MS_PER_S + clock_ticks_per_second() - 1) / clock_ticks_per_second() + TICK_MARGIN_MS;
+
+	poll(NULL, 0, (int)ms);
+}
+
+/** reads_agree - Do READ_REPEATS reads of @pid all say it runs, with the start @first? */
+static int reads_agree(long pid, const WpeProcidStart *first)
+{
+	WpeProcid p;
+	int i, bad = 0;
+
+	for (i = 0; i < READ_REPEATS; i++) {
+		wpe_procid_read(pid, &p);
+		if (p.state != WPE_PROCID_RUNNING || p.start.value != first->value || p.start.shape != first->shape)
+			bad++;
+	}
+	return bad;
+}
+
+/* @scenario SC-procid-start-stable */
+static void test_the_start_time_is_the_same_at_every_read(void)
+{
+	WpeProcid me, kid;
+	long child = child_that_waits();
+
+	chk_true("a live child was made", child > 0);
+	wpe_procid_read((long)getpid(), &me);
+	wpe_procid_read(child, &kid);
+	chk_true("this process has a start to repeat", me.start.value != 0 || !PROCID_EXPECT_START);
+	if (PROCID_EXPECT_START) {
+		chk("200 reads of this process give one start", reads_agree((long)getpid(), &me.start), 0);
+		chk_true("the child has a start to repeat", kid.start.value != 0);
+		chk("200 reads of a live child give one start", reads_agree(child, &kid.start), 0);
+	}
+	child_stop(child);
+}
+
+/* @scenario SC-procid-start-later */
+static void test_a_process_started_later_has_another_start_time(void)
+{
+	WpeProcid me, kid;
+	long child;
+
+	wait_two_ticks();
+	child = child_that_waits();
+	chk_true("a live child was made", child > 0);
+	wpe_procid_read((long)getpid(), &me);
+	wpe_procid_read(child, &kid);
+	chk("a process that started two ticks after this one is another process", wpe_procid_same_start(&me.start, &kid.start),
+	    PROCID_EXPECT_START ? 0 : WPE_PROCID_NOT_COMPARED);
+	chk("and this process is the same as itself", wpe_procid_same_start(&me.start, &me.start),
+	    PROCID_EXPECT_START ? 1 : WPE_PROCID_NOT_COMPARED);
+	child_stop(child);
+}
+
+/** boot_usec - The boot time as the test reads it itself, in microseconds, where the system keeps its start as uptime; else 0. */
+static long long boot_usec(void)
+{
+#if defined(__FreeBSD__) || defined(__OpenBSD__)
+	int mib[2] = { CTL_KERN, KERN_BOOTTIME };
+	struct timeval tv;
+	size_t len = sizeof tv;
+
+	memset(&tv, 0, sizeof tv);
+	if (sysctl(mib, 2, &tv, &len, NULL, 0) != 0)
+		return 0;
+	return (long long)tv.tv_sec * 1000000LL + tv.tv_usec;
+#else
+	return 0;
+#endif
+}
+
+/** apart - The distance between two unsigned numbers. */
+static unsigned long long apart(unsigned long long a, unsigned long long b)
+{
+	return a > b ? a - b : b - a;
+}
+
+/* @scenario SC-procid-start-table */
+static void test_the_start_agrees_with_the_systems_own_table(void)
+{
+	WpeProcid kid;
+	long child = child_that_waits();
+	ChildWatch w;
+	unsigned long long want;
+
+	chk_true("a live child was made", child > 0);
+	w = child_watch((pid_t)child);
+	wpe_procid_read(child, &kid);
+	chk_true("the system's own table gives the child a start", w.has_start || !PROCID_EXPECT_START);
+	if (PROCID_EXPECT_START) {
+		want = (unsigned long long)(w.start - boot_usec());
+		chk_true("the product's start is the table's start less the boot time where the table adds it",
+		         apart(kid.start.value, want) <= (PROCID_EXPECT_SHAPE == 'o' ? OPENBSD_CARRY : 0));
+	}
+	child_stop(child);
+}
+
+/** hex_digit - Is @c a lower-case hex digit? */
+static int hex_digit(char c)
+{
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+}
+
+/** boot_has_form - Is @boot written in the form procid_expect.h says this system gives? */
+static int boot_has_form(const char *boot)
+{
+	size_t i, len = strlen(boot);
+
+	if (PROCID_EXPECT_BOOT == PROCID_BOOT_NONE)
+		return strcmp(boot, WPE_PROCID_NO_BOOT) == 0;
+	if (PROCID_EXPECT_BOOT == PROCID_BOOT_HEX32) {
+		for (i = 0; i < len; i++)
+			if (!hex_digit(boot[i]))
+				return 0;
+		return len == BOOT_HEX32_LEN;
+	}
+	if (len != BOOT_UUID_LEN)
+		return 0;
+	for (i = 0; i < len; i++) {
+		int dash = i == UUID_DASH_FIRST || i == UUID_DASH_SECOND || i == UUID_DASH_THIRD || i == UUID_DASH_FOURTH;
+		if (dash ? boot[i] != '-' : !hex_digit(boot[i]))
+			return 0;
+	}
+	return 1;
+}
+
+/* @scenario SC-procid-boot-form */
+static void test_the_boot_id_has_this_systems_form_and_is_the_same_at_every_read(void)
+{
+	char first[WPE_PROCID_BOOT_MAX], again[WPE_PROCID_BOOT_MAX];
+	int i, differ = 0;
+
+	wpe_procid_boot(first, sizeof first);
+	chk_true("the boot word has this system's form", boot_has_form(first));
+	for (i = 0; i < READ_REPEATS; i++) {
+		wpe_procid_boot(again, sizeof again);
+		if (strcmp(first, again) != 0)
+			differ++;
+	}
+	chk("200 reads give one boot word", differ, 0);
+}
+
 int main(void)
 {
 	test_watchdog_case("test_procid (which process a pid is now): a step never finished", WATCHDOG_S);
@@ -492,6 +690,10 @@ int main(void)
 	test_a_boot_id_that_cannot_be_read_now_is_not_a_missing_one();
 	test_a_start_of_another_shape_is_never_compared();
 	test_a_start_is_written_and_read_as_its_word();
+	test_the_start_time_is_the_same_at_every_read();
+	test_a_process_started_later_has_another_start_time();
+	test_the_start_agrees_with_the_systems_own_table();
+	test_the_boot_id_has_this_systems_form_and_is_the_same_at_every_read();
 	if (fails)
 		printf("%d FAILED\n", fails);
 	else
