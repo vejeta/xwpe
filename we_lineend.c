@@ -1106,6 +1106,41 @@ int e_eol_frame_letter(const BUFFER *b)
 }
 
 /**
+ * e_eol_bom_letter - The frame's mark of a file that starts with a byte
+ * order mark.
+ * @b: the buffer.
+ *
+ * What the user gets: the mark the window does not show as text is named
+ * beside the line-ending letter, as other editors name it in their status
+ * line, so the user knows the next Save writes it.
+ * Return: E_EOL_LETTER_BOM, or 0 when the file has no mark.
+ */
+int e_eol_bom_letter(const BUFFER *b)
+{
+ if (b->bom == E_BOM_HAD)
+  return(E_EOL_LETTER_BOM);
+ return(0);
+}
+
+/**
+ * e_eol_bom_toggle - Give a buffer's file the byte order mark, or take it
+ * away (File > UTF-8 BOM).
+ * @b: the buffer.
+ *
+ * The window counts as modified, so the next Save writes the file with or
+ * without the mark.  Like the line-ending style, it is not an undo step.
+ */
+void e_eol_bom_toggle(BUFFER *b)
+{
+ if (b->bom == E_BOM_HAD)
+  b->bom = E_BOM_NONE;
+ else
+  b->bom = E_BOM_HAD;
+ if (b->f != NULL)
+  b->f->save += E_BUFFER_SAVE_PER_LINE;
+}
+
+/**
  * e_eol_other - The line-ending style a buffer does not have.
  * @b: the buffer.
  *

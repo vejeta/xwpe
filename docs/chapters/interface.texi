@@ -89,6 +89,9 @@ Save all modified files.
 @item B -- Line Breaks
 Give the current file the other line-ending style, LF or CR LF; the letter
 at the left of the window's lower frame shows which one it has.
+@item U -- UTF-8 BOM
+Give the current file the UTF-8 byte order mark, or take it away; a
+@samp{B} left of the line-ending letter shows that the file has one.
 @item E -- Execute
 Open the execution manager.
 @item H -- SHell

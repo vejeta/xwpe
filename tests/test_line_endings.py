@@ -663,3 +663,37 @@ def test_the_drivers_text_keeps_the_carriage_return_the_editor_saved(tmp_path):
         as_bytes = w.disk()
     assert as_bytes == b"xa\r\nb\r\n", as_bytes
     assert as_text == "xa\r\nb\r\n", repr(as_text)
+
+
+BOM = b"\xef\xbb\xbf"
+FRAME_BOM_COL = 1           # the cell left of the style letter
+LETTER_BOM = "B"
+BOM_KEY = "u"               # File > UTF-8 BOM
+
+
+def test_the_frame_shows_a_files_byte_order_mark(tmp_path):
+    """A file that starts with the byte order mark shows B left of the style
+    letter, as other editors name the signature in their status line; a file
+    without one shows the frame there."""
+    with EditSession(str(tmp_path), BOM + b"a\r\nb\r\n", filename="t.txt") as s:
+        assert _frame_cell(s, FRAME_BOM_COL) == LETTER_BOM, s.display()
+        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_CRLF, s.display()
+    with EditSession(_folder(tmp_path, "plain"), b"a\nb\n", filename="t.txt") as s:
+        assert _frame_cell(s, FRAME_BOM_COL) != LETTER_BOM, s.display()
+
+
+def test_file_utf8_bom_drops_and_adds_the_mark(tmp_path):
+    """File > UTF-8 BOM takes the mark away: the B goes, the window counts as
+    modified and Save writes the file without it.  Again, it puts it back."""
+    with EditSession(str(tmp_path), BOM + b"a\nb\n", filename="t.txt") as s:
+        s.send([FILE_MENU, BOM_KEY])
+        assert _frame_cell(s, FRAME_BOM_COL) != LETTER_BOM, s.display()
+        assert _frame_cell(s, FRAME_MODIFIED_COL) == "*", s.display()
+        s.send([F2])
+        dropped = s.disk("t.txt")
+        s.send([FILE_MENU, BOM_KEY])
+        assert _frame_cell(s, FRAME_BOM_COL) == LETTER_BOM, s.display()
+        s.send([F2])
+        added = s.disk("t.txt")
+    assert dropped == b"a\nb\n", dropped
+    assert added == BOM + b"a\nb\n", added

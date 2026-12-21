@@ -187,10 +187,14 @@ A file that starts with the UTF-8 byte order mark (Windows editors write
 one) opens with its first line starting at its first letter: the mark is
 the file's signature, not a character of the text, so it is not shown,
 @key{Home} goes before the first letter and a search for the first word
-finds it.  Save writes the mark back first, so the file keeps it.  A block
-written to another file, a copy to the clipboard and the text the assistant
-reads do not hold it.  Block > Read (@kbd{Ctrl-K R}) of such a file brings
-its text without the mark.
+finds it.  Save writes the mark back first, so the file keeps it, and so
+does the assistant's write of the file.  A @samp{B} left of the
+line-ending letter in the bottom frame says the file has the mark.
+@samp{File @result{} UTF-8 BOM} (@kbd{Alt-F U}) takes it away, or gives it
+to a file that has none; the window counts as modified and the next Save
+writes the file so.  A block written to another file, a copy to the
+clipboard and the text the assistant reads do not hold it.  Block > Read
+(@kbd{Ctrl-K R}) of such a file brings its text without the mark.
 
 @section Block operations
 

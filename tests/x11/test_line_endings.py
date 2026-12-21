@@ -72,6 +72,28 @@ def test_the_frame_letter_and_the_command_follow_the_line_endings(xwpe):
         "the letter did not come back"
 
 
+BOM_FILE = {"XWPE_TEST_SOURCE": "\ufeffa\nb\n"}
+
+
+@pytest.mark.parametrize("xwpe", [BOM_FILE], indirect=True)
+def test_the_frame_mark_and_the_command_follow_the_byte_order_mark(xwpe):
+    """The B beside the line-ending letter is painted by the shared screen:
+    File > UTF-8 BOM changes only that cell, and the save has no mark; the
+    command again brings the cell and the mark back."""
+    with_mark = xwpe.screenshot()
+    xwpe.menu("f", "u")
+    xwpe.save()
+    assert _saved_bytes(xwpe) == b"a\nb\n", _saved_bytes(xwpe)
+    box = _letter_box(with_mark, xwpe.screenshot())
+    assert box is not None, "the frame mark did not change"
+    assert box[2] - box[0] < LETTER_BOX_MAX_PX and box[3] - box[1] < LETTER_BOX_MAX_PX, box
+    xwpe.menu("f", "u")
+    xwpe.save()
+    assert _saved_bytes(xwpe) == b"\xef\xbb\xbfa\nb\n", _saved_bytes(xwpe)
+    assert _letter_box(with_mark.crop(box), xwpe.screenshot().crop(box)) is None, \
+        "the mark did not come back"
+
+
 # @scenario SC-line-endings-19
 @pytest.mark.parametrize("xwpe", [LONE_CR], indirect=True)
 def test_a_lone_carriage_return_is_kept_as_text(xwpe):

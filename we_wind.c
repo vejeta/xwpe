@@ -2323,6 +2323,24 @@ void e_firstl(FENSTER *f, int sw)
   e_error(e_msg[ERR_LOWMEM], 1, f->fb);
 }
 
+/**
+ * e_pr_bom_mark - Paint the frame cell that says the window's file starts
+ * with a byte order mark: B beside the line-ending letter, the frame's line
+ * when the file has none (e_eol_bom_letter).
+ * @f: the active window; @b: its text, or NULL.
+ */
+static void e_pr_bom_mark(FENSTER *f, const BUFFER *b)
+{
+ int mark = 0;
+
+ if (b != NULL)
+  mark = e_eol_bom_letter(b);
+ if (mark != 0)
+  e_pr_char(f->a.x + E_EOL_BOM_COL, f->e.y, mark, f->fb->es.fb);
+ else
+  e_pr_char(f->a.x + E_EOL_BOM_COL, f->e.y, RD5, f->fb->er.fb);
+}
+
 /*         Writing of the file type    */
 int e_pr_filetype(FENSTER *f)
 {
@@ -2333,6 +2351,7 @@ int e_pr_filetype(FENSTER *f)
  if (b != NULL)
   letter = e_eol_frame_letter(b);
  e_pr_char(f->a.x+E_EOL_LETTER_COL, f->e.y, letter, frb);
+ e_pr_bom_mark(f, b);
  if (f->ins == 0 || f->ins == 2)
   e_pr_char(f->a.x+16, f->e.y, 'O', frb);
  else if (f->ins == 8)
@@ -2368,6 +2387,29 @@ int e_window_eol_toggle(FENSTER *f)
   e_pr_filetype(f);
   e_zlsplt(f);
  }
+ return(0);
+}
+
+/**
+ * e_window_bom_toggle - File > UTF-8 BOM: give the window's file the byte
+ * order mark, or take it away.
+ * @f: the window.
+ *
+ * What the user gets: as in other editors' "Save with Encoding", a file can
+ * lose the signature a tool does not want, or get the one a Windows tool
+ * needs.  A window that is not a text file, or is closed to changes, keeps
+ * its mark; the frame shows the B and the modified star at once.
+ * Return: 0, as a menu command does.
+ */
+int e_window_bom_toggle(FENSTER *f)
+{
+ BUFFER *b = e_window_text(f);
+
+ if (b == NULL || wpe_window_read_only(f))
+  return(0);
+ e_eol_bom_toggle(b);
+ e_pr_filetype(f);
+ e_zlsplt(f);
  return(0);
 }
 

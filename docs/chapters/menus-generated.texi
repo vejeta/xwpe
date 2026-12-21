@@ -26,6 +26,7 @@ items that are not always there.
 @item Save As @tab @kbd{A} @tab  @tab @kbd{Ctrl-Shift-S} @tab 
 @item Save aLl @tab @kbd{L} @tab  @tab  @tab 
 @item Line Breaks @tab @kbd{B} @tab  @tab  @tab 
+@item UTF-8 BOM @tab @kbd{U} @tab  @tab  @tab 
 @item Execute @tab @kbd{E} @tab  @tab  @tab 
 @item SHell @tab @kbd{H} @tab  @tab  @tab 
 @item Find @tab @kbd{F} @tab  @tab  @tab 
