@@ -50,6 +50,7 @@
 #include "../we_testseam.h"
 #include "../we_runmark.h"
 #include "../we_runhash.h"
+#include "procid_expect.h"
 #include "test_watchdog.h"
 #include "testdir.h"
 #if WPE_HAS_NETLINK_ROUTES
@@ -5999,6 +6000,53 @@ static void jfix_drop(const JFix *fx)
 	rm_tree(fx->base);
 }
 
+/** start_word_of_this_system - A start word of the shape this system writes (a bare number on Linux, a letter and the number elsewhere). */
+static const char *start_word_of_this_system(unsigned long long value)
+{
+	static char word[WPE_PROCID_START_MAX];
+
+	if (PROCID_EXPECT_SHAPE == '\0')
+		snprintf(word, sizeof word, "%llu", value);
+	else
+		snprintf(word, sizeof word, "%c%llu", PROCID_EXPECT_SHAPE, value);
+	return word;
+}
+
+/* @scenario SC-procid-watch-record-start */
+static void test_a_watch_record_with_a_prefixed_start_is_replayed_by_the_watch(void)
+{
+	JFix fx;
+	int held = 0;
+
+	if (jfix_make(&fx))
+		return;
+	chk("the journal is written", jfix_save(&fx), 0);
+	jfile_set(fx.journal, "pid", "2147483646");
+	jfile_set(fx.journal, "start", start_word_of_this_system(123));
+	jfix_plant(&fx);
+	chk("a record whose start word carries its shape is replayed by the watch, not left unchecked", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+	chk("and its check ran", jfix_planted(&fx), 0);
+	jfix_drop(&fx);
+	if (jfix_make(&fx))
+		return;
+	chk("a second journal", jfix_save(&fx), 0);
+	jfile_set(fx.journal, "pid", "2147483646");
+	jfile_set(fx.journal, "start", "f123");
+	jfix_plant(&fx);
+	chk("a start word of FreeBSD's shape is read the same on any system", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+	chk("and its check ran", jfix_planted(&fx), 0);
+	jfix_drop(&fx);
+	if (jfix_make(&fx))
+		return;
+	chk("a third journal", jfix_save(&fx), 0);
+	jfile_set(fx.journal, "pid", "2147483646");
+	jfile_set(fx.journal, "start", "x123");
+	jfix_plant(&fx);
+	chk("a start word with a letter that is no shape is not a record of ours", jreplay(&fx, &held), WPE_GITJOURNAL_UNCHECKED);
+	chk("and nothing was moved", jfix_planted(&fx), 2);
+	jfix_drop(&fx);
+}
+
 /* @scenario SC-ai-contain-r5-g38j */
 static void test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_start_and_boot(void)
 {
@@ -6021,7 +6069,7 @@ static void test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_sta
 	chk("an editor that is running is left alone", jreplay(&fx, &held), WPE_GITJOURNAL_LIVE);
 	chk("and nothing of what it left is moved", jfix_planted(&fx), 2);
 	chk_true("and the journal is still there", lstat(fx.journal, &st) == 0);
-	jfile_set(fx.journal, "start", "1");
+	jfile_set(fx.journal, "start", start_word_of_this_system(1));
 	chk("the same pid with another start time is another process", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
 	chk("and the check ran: both plants are set aside", jfix_planted(&fx), 0);
 	chk("it counted what it set aside", held, 2);
@@ -8242,6 +8290,7 @@ int main(int argc, char **argv)
 	test_a_tool_start_made_during_the_look_before_a_command_is_refused();
 	test_a_tool_start_made_after_the_clearing_git_ended_and_before_its_output_ended_is_refused();
 	test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_start_and_boot();
+	test_a_watch_record_with_a_prefixed_start_is_replayed_by_the_watch();
 	test_a_journal_that_is_not_whole_is_said_and_nothing_moves();
 	test_the_temporary_journal_of_an_editor_that_is_gone_is_removed_and_one_that_runs_is_left();
 	test_each_bad_view_of_a_git_start_is_refused_with_its_own_word();

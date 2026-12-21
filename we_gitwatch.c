@@ -3002,6 +3002,23 @@ static int gwj_rec_ledger(char **f, size_t n)
  return 0;
 }
 
+/**
+ * gwj_owner_line_ok - Is the words @f of a record's owner line an owner line?
+ * @f: the words of the line; @n: how many.
+ *
+ * The journal owns the line's grammar (the start word carries the shape of the reader that
+ * wrote it, which only the journal's parser knows), so a record of an editor on another system
+ * is read here as it is read there.
+ */
+static int gwj_owner_line_ok(char **f, size_t n)
+{
+ unsigned long long pid;
+ WpeProcidStart start;
+ char boot[WPE_JOURNAL_BOOT_MAX];
+
+ return wpe_journal_owner_take(f, n, &pid, &start, boot, sizeof boot);
+}
+
 /** gwj_rec_header - The k-th header line: its value goes into the watch. */
 static int gwj_rec_header(GwJ *j, int k, char **f, size_t n)
 {
@@ -3013,7 +3030,7 @@ static int gwj_rec_header(GwJ *j, int k, char **f, size_t n)
  switch (k) {
  case 0: return n == 3 && strcmp(f[1], GWJ_KIND) == 0 && strcmp(f[2], GWJ_VERSION) == 0 ? 0 : -1;
  case 1:      /* the owner line: its liveness was judged before this kind's replay was called */
-  return n == 4 && gwj_u(f[1], &v) == 0 && gwj_u(f[2], &v2) == 0 && gwj_decode(f[3]) != (size_t)-1 ? 0 : -1;
+  return gwj_owner_line_ok(f, n) ? 0 : -1;
  case 2:
   if (n != 2 || gwj_u(f[1], &v))
    return -1;

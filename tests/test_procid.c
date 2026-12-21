@@ -180,6 +180,305 @@ static void test_a_boot_word_that_is_not_an_id_never_tells_another_boot(void)
 		}
 }
 
+#define TRIES_WANTED    3                 /* the design: a moving boot time is read three times, then given up */
+#define PLANT_PID       77L
+#define PLANT_ROW_LEN   100
+#define PLANT_BOOT_S    1700000000LL
+#define PLANT_BOOT_US   250000LL
+#define PLANT_UP_S      5LL
+#define PLANT_UP_US     500000LL          /* the process started 5.5 s after the boot */
+#define PLANT_UP_VALUE  5500000ULL
+#define CLOCK_STEP_S    3600LL
+#define WALL_START_S    1797629696LL
+#define WALL_START_US   236098LL
+#define WALL_START_VALUE 1797629696236098ULL
+
+/** plant - Fill @r as a reader would after one good attempt at the row of @pid. */
+static void plant(WpePlatformProcRow *r, long pid, long long start_s, long long start_us, long long boot_s, long long boot_us)
+{
+	memset(r, 0, sizeof *r);
+	r->answer = WPE_PLATFORM_PROC_ROW;
+	r->pid = pid;
+	r->got_len = PLANT_ROW_LEN;
+	r->want_len = PLANT_ROW_LEN;
+	r->start_s = start_s;
+	r->start_us = start_us;
+	r->boot_s = boot_s;
+	r->boot_us = boot_us;
+}
+
+/** plant_uptime - A row of a kernel that keeps the uptime at fork, @shift seconds after the boot's own. */
+static void plant_uptime(WpePlatformProcRow *r, long long shift)
+{
+	plant(r, PLANT_PID, PLANT_BOOT_S + PLANT_UP_S + shift, PLANT_UP_US + PLANT_BOOT_US, PLANT_BOOT_S + shift, PLANT_BOOT_US);
+}
+
+/** from_row - What the owner makes of @r for a table of @shape, for pid PLANT_PID. */
+static WpeProcid from_row(int shape, const WpePlatformProcRow *r)
+{
+	WpeProcid p;
+
+	procid_from_row(shape, PLANT_PID, r, &p);
+	return p;
+}
+
+/** start_of - The start @v of shape letter @shape, as a value. */
+static WpeProcidStart start_of(char shape, unsigned long long v)
+{
+	WpeProcidStart s;
+
+	s.shape = shape;
+	s.value = v;
+	return s;
+}
+
+/* @scenario SC-procid-uptime-start */
+static void test_a_start_kept_as_uptime_does_not_move_with_the_clock(void)
+{
+	WpePlatformProcRow a, b;
+	WpeProcid pa, pb;
+	WpeProcidStart one, two;
+	int shapes[2], i;
+	char letters[2] = { PROCID_LETTER_FREEBSD, PROCID_LETTER_OPENBSD };
+
+	shapes[0] = WPE_PLATFORM_PROC_KINFO_UPTIME;
+	shapes[1] = WPE_PLATFORM_PROC_KINFO_UPTIME_CUT;
+	for (i = 0; i < 2; i++) {
+		plant_uptime(&a, 0);
+		plant_uptime(&b, CLOCK_STEP_S);
+		pa = from_row(shapes[i], &a);
+		pb = from_row(shapes[i], &b);
+		chk("an uptime start is the time since the boot", (long)pa.start.value, (long)PLANT_UP_VALUE);
+		chk("the process is running", pa.state, WPE_PROCID_RUNNING);
+		chk("its shape is its letter", pa.start.shape, letters[i]);
+		chk("a step of the clock that moves the boot time moves the start with it", (long)pb.start.value, (long)pa.start.value);
+	}
+	plant(&a, PLANT_PID, WALL_START_S, WALL_START_US, PLANT_BOOT_S, PLANT_BOOT_US);
+	plant(&b, PLANT_PID, WALL_START_S, WALL_START_US, PLANT_BOOT_S + CLOCK_STEP_S, PLANT_BOOT_US);
+	pa = from_row(WPE_PLATFORM_PROC_KINFO2_WALL, &a);
+	pb = from_row(WPE_PLATFORM_PROC_KINFO2_WALL, &b);
+	chk_true("a wall clock start is the clock as written", pa.start.value == WALL_START_VALUE);
+	chk_true("and the boot time is not part of it", pb.start.value == WALL_START_VALUE);
+	chk("its shape is n", pa.start.shape, PROCID_LETTER_NETBSD);
+	pa = from_row(WPE_PLATFORM_PROC_KINFO_WALL, &a);
+	chk_true("the macOS shape reads it alike", pa.start.value == WALL_START_VALUE && pa.start.shape == PROCID_LETTER_MACOS);
+	one = start_of(PROCID_LETTER_OPENBSD, PLANT_UP_VALUE);
+	two = start_of(PROCID_LETTER_OPENBSD, PLANT_UP_VALUE + 1);
+	chk("OpenBSD reads one process one microsecond apart: the same", wpe_procid_same_start(&one, &two), 1);
+	chk("and the other way", wpe_procid_same_start(&two, &one), 1);
+	two.value = PLANT_UP_VALUE + 2;
+	chk("two microseconds apart is another process", wpe_procid_same_start(&one, &two), 0);
+	one.shape = PROCID_LETTER_FREEBSD;
+	two.shape = PROCID_LETTER_FREEBSD;
+	two.value = PLANT_UP_VALUE + 1;
+	chk("FreeBSD has no slack", wpe_procid_same_start(&one, &two), 0);
+}
+
+/** refused_row - A planted row of the kind @why: 0 refused, 1 short, 2 of another pid. */
+static void refused_row(WpePlatformProcRow *r, int why)
+{
+	plant_uptime(r, 0);
+	if (why == 0)
+		r->answer = WPE_PLATFORM_PROC_REFUSED;
+	if (why == 1)
+		r->got_len = r->want_len - 1;
+	if (why == 2)
+		r->pid = PLANT_PID + 1;
+}
+
+/** arm_seam - Arm the seams @fault (NULL for none) for this run. */
+static void arm_seam(const char *fault)
+{
+	chk("the seams are read", wpe_test_seams_begin_from("test_procid", "1", fault, NULL), 0);
+}
+
+/* @scenario SC-procid-refused */
+static void test_a_read_the_system_refuses_is_unknown(void)
+{
+	WpePlatformProcRow r;
+	WpeProcid p;
+	int why;
+	static const char *const names[] = { "a refused call", "a short answer", "the row of another pid" };
+	WpeProcid me;
+
+	for (why = 0; why < 3; why++) {
+		refused_row(&r, why);
+		p = from_row(WPE_PLATFORM_PROC_KINFO_UPTIME, &r);
+		chk(names[why], p.state, WPE_PROCID_UNKNOWN);
+		chk("and no start", (long)p.start.value, 0);
+	}
+	plant(&r, PLANT_PID, PLANT_BOOT_S, PLANT_BOOT_US, PLANT_BOOT_S, PLANT_BOOT_US);
+	p = from_row(WPE_PLATFORM_PROC_KINFO_UPTIME, &r);
+	chk("a start that is not above the boot time", p.state, WPE_PROCID_UNKNOWN);
+	chk("has no start", (long)p.start.value, 0);
+	plant(&r, PLANT_PID, PLANT_BOOT_S - PLANT_UP_S, PLANT_BOOT_US, PLANT_BOOT_S, PLANT_BOOT_US);
+	p = from_row(WPE_PLATFORM_PROC_KINFO_UPTIME, &r);
+	chk("a start before the boot time", p.state, WPE_PROCID_UNKNOWN);
+	chk_true("is no start, not a wrapped number", p.start.value == 0);
+	plant(&r, PLANT_PID, 0, 0, 0, 0);
+	p = from_row(WPE_PLATFORM_PROC_KINFO2_WALL, &r);
+	chk("a wall clock start of 0", p.state, WPE_PROCID_UNKNOWN);
+	chk("is no start", (long)p.start.value, 0);
+	plant(&r, PLANT_PID, 0, 0, 0, 0);
+	r.ended = 1;
+	p = from_row(WPE_PLATFORM_PROC_KINFO2_WALL, &r);
+	chk("a zombie that kept no start is still ended", p.state, WPE_PROCID_ENDED);
+	chk("without a start", (long)p.start.value, 0);
+	memset(&r, 0, sizeof r);
+	r.answer = WPE_PLATFORM_PROC_GONE;
+	p = from_row(WPE_PLATFORM_PROC_KINFO_UPTIME, &r);
+	chk("a pid the table does not list is gone", p.state, WPE_PROCID_GONE);
+	chk("with no start", (long)p.start.value, 0);
+	arm_seam("procid-start-unknown:1");
+	wpe_procid_read((long)getpid(), &me);
+	chk("the seam makes this process unknown", me.state, WPE_PROCID_UNKNOWN);
+	chk("with no start", (long)me.start.value, 0);
+	arm_seam(NULL);
+	wpe_procid_read((long)getpid(), &me);
+	chk("and disarmed it is read again", me.state, state_this_system_gives());
+}
+
+static int planted_moves;
+static int planted_calls;
+
+/** planted_reader - A reader whose boot time moves under the first @planted_moves attempts. */
+static void planted_reader(long pid, WpePlatformProcRow *row)
+{
+	planted_calls++;
+	plant(row, pid, PLANT_BOOT_S + PLANT_UP_S + planted_calls, PLANT_UP_US + PLANT_BOOT_US, PLANT_BOOT_S, PLANT_BOOT_US);
+	row->boot_moved = planted_calls <= planted_moves;
+}
+
+/** settled_with - Read PLANT_PID through a reader that moves the boot time @moves times; the state and start of what it settles on. */
+static WpeProcid settled_with(int moves, int *settled)
+{
+	WpePlatformProcRow row;
+	WpeProcid p;
+
+	planted_moves = moves;
+	planted_calls = 0;
+	*settled = procid_read_settled(planted_reader, PLANT_PID, &row);
+	procid_from_row(WPE_PLATFORM_PROC_KINFO_UPTIME, PLANT_PID, &row, &p);
+	return p;
+}
+
+/* @scenario SC-procid-boot-moves */
+static void test_a_boot_time_that_keeps_moving_gives_no_start(void)
+{
+	WpeProcid p;
+	int settled;
+
+	p = settled_with(TRIES_WANTED, &settled);
+	chk("a boot time that moves at every try does not settle", settled, 0);
+	chk("so the state is unknown", p.state, WPE_PROCID_UNKNOWN);
+	chk("and the start is none", (long)p.start.value, 0);
+	chk("it tried three times and no more", planted_calls, TRIES_WANTED);
+	p = settled_with(TRIES_WANTED - 1, &settled);
+	chk("a boot time that moves twice and then holds settles", settled, 1);
+	chk("on the third try's start", (long)p.start.value, (long)(PLANT_UP_VALUE + TRIES_WANTED * PROCID_USEC_PER_S));
+	chk("it stopped at the first row that held", planted_calls, TRIES_WANTED);
+	p = settled_with(0, &settled);
+	chk("a boot time that never moves is read once", planted_calls, 1);
+	chk("and settles", settled, 1);
+	chk("on the first row's start", (long)p.start.value, (long)(PLANT_UP_VALUE + PROCID_USEC_PER_S));
+}
+
+/** boot_word_is_this_systems - Is @boot what procid_expect.h says this system gives: a real id, or the word of no id? */
+static int boot_word_is_this_systems(const char *boot)
+{
+	int is_id = boot[0] != '\0' && strcmp(boot, WPE_PROCID_NO_BOOT) != 0;
+
+	if (procid_expect_boot_is_id())
+		return is_id;
+	return strcmp(boot, WPE_PROCID_NO_BOOT) == 0;
+}
+
+/* @scenario SC-procid-boot-errno */
+static void test_a_boot_id_that_cannot_be_read_now_is_not_a_missing_one(void)
+{
+	char boot[WPE_PROCID_BOOT_MAX];
+
+	chk_true("a kernel that does not know the name has no boot id", strcmp(procid_boot_from_errno(ENOENT), WPE_PROCID_NO_BOOT) == 0);
+	chk_true("a kernel that cannot say yet (the random pool is not seeded) is not without one", strcmp(procid_boot_from_errno(ENXIO), "") == 0);
+	chk_true("no memory is not a missing id either", strcmp(procid_boot_from_errno(ENOMEM), "") == 0);
+	chk_true("nor is any other failure", strcmp(procid_boot_from_errno(EINVAL), "") == 0);
+	chk("neither word tells another boot from an id", other("", "1111-aaaa") || other("1111-aaaa", WPE_PROCID_NO_BOOT), 0);
+	arm_seam("procid-boot-unknown:1");
+	wpe_procid_boot(boot, sizeof boot);
+	chk_true("the seam makes the boot word empty", boot[0] == '\0');
+	arm_seam(NULL);
+	wpe_procid_boot(boot, sizeof boot);
+	chk_true("and disarmed it is read again, in this system's form", boot_word_is_this_systems(boot));
+}
+
+/* @scenario SC-procid-shapes */
+static void test_a_start_of_another_shape_is_never_compared(void)
+{
+	static const char *const letters = "fnom";
+	WpeProcid me;
+	WpeProcidStart recorded;
+	char word[WPE_PROCID_START_MAX], digits[WPE_PROCID_START_MAX];
+	int i, same_prefix;
+
+	wpe_procid_read((long)getpid(), &me);
+	snprintf(digits, sizeof digits, "%llu", me.start.value != 0 ? me.start.value : 4242ULL);
+	chk("the bare word is a start", wpe_procid_start_take(digits, &recorded), 0);
+	chk("of no letter", recorded.shape, 0);
+	same_prefix = PROCID_EXPECT_SHAPE == '\0' && PROCID_EXPECT_START;
+	chk("it is compared only where the system's own start is bare", wpe_procid_same_start(&recorded, &me.start),
+	    same_prefix ? 1 : WPE_PROCID_NOT_COMPARED);
+	for (i = 0; i < 4; i++) {
+		snprintf(word, sizeof word, "%c%s", letters[i], digits);
+		chk("a lettered word is a start", wpe_procid_start_take(word, &recorded), 0);
+		chk("it keeps its letter", recorded.shape, letters[i]);
+		chk("and its number", (long)recorded.value, (long)strtoull(digits, NULL, 10));
+		chk("it is compared only with a start of the same letter", wpe_procid_same_start(&recorded, &me.start),
+		    PROCID_EXPECT_START && PROCID_EXPECT_SHAPE == letters[i] ? 1 : WPE_PROCID_NOT_COMPARED);
+	}
+}
+
+/** word_is_no_start - Is @word refused as a start? */
+static int word_is_no_start(const char *word)
+{
+	WpeProcidStart s;
+
+	return wpe_procid_start_take(word, &s) == -1;
+}
+
+/* @scenario SC-procid-start-word */
+static void test_a_start_is_written_and_read_as_its_word(void)
+{
+	char word[WPE_PROCID_START_MAX];
+	WpeProcidStart s, back;
+	static const char shapes[] = { 0, 'f', 'n', 'o', 'm' };
+	size_t i;
+
+	for (i = 0; i < sizeof shapes; i++) {
+		s = start_of(shapes[i], WALL_START_VALUE);
+		chk("a start is written", wpe_procid_start_put(word, sizeof word, &s), 0);
+		chk("the bare word has no letter, any other has its own", (word[0] >= '0' && word[0] <= '9') ? 0 : word[0], shapes[i]);
+		chk("it is read back", wpe_procid_start_take(word, &back), 0);
+		chk_true("to the same shape and number", back.shape == s.shape && back.value == s.value);
+	}
+	s = start_of('f', 0);
+	chk("an unknown start of a shape is written", wpe_procid_start_put(word, sizeof word, &s), 0);
+	chk_true("with its letter, so an older editor cannot read it", strcmp(word, "f0") == 0);
+	s = start_of('x', 5);
+	chk("a letter that is no shape is not written", wpe_procid_start_put(word, sizeof word, &s), -1);
+	s = start_of('f', 5);
+	chk("a word that does not fit is not written", wpe_procid_start_put(word, 2, &s), -1);
+	chk_true("an empty word is no start", word_is_no_start(""));
+	chk_true("a letter alone is no start", word_is_no_start("f"));
+	chk_true("an unknown letter is no start", word_is_no_start("x12"));
+	chk_true("two letters are no start", word_is_no_start("ff12"));
+	chk_true("trailing text is no start", word_is_no_start("12x"));
+	chk_true("a sign is no start", word_is_no_start("-1") && word_is_no_start("+1") && word_is_no_start("f-1"));
+	chk_true("a space is no start", word_is_no_start("1 2") && word_is_no_start(" 1"));
+	chk_true("a number that does not fit is no start", word_is_no_start("99999999999999999999999"));
+	chk("the biggest number is a start", wpe_procid_start_take("18446744073709551615", &back), 0);
+	chk_true("and it is kept whole", back.value == 18446744073709551615ULL);
+}
+
 int main(void)
 {
 	test_watchdog_case("test_procid (which process a pid is now): a step never finished", WATCHDOG_S);
@@ -187,6 +486,12 @@ int main(void)
 	test_a_pid_that_is_gone_has_no_start_time();
 	test_the_linux_stat_line_is_read_from_its_last_parenthesis();
 	test_a_boot_word_that_is_not_an_id_never_tells_another_boot();
+	test_a_start_kept_as_uptime_does_not_move_with_the_clock();
+	test_a_read_the_system_refuses_is_unknown();
+	test_a_boot_time_that_keeps_moving_gives_no_start();
+	test_a_boot_id_that_cannot_be_read_now_is_not_a_missing_one();
+	test_a_start_of_another_shape_is_never_compared();
+	test_a_start_is_written_and_read_as_its_word();
 	if (fails)
 		printf("%d FAILED\n", fails);
 	else

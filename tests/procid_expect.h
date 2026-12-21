@@ -9,6 +9,10 @@
  *                       no boot id), PROCID_BOOT_UUID (36 characters, Linux and macOS) or
  *                       PROCID_BOOT_HEX32 (32 lower-case hex digits, FreeBSD).
  *
+ * PROCID_EXPECT_SHAPE   the letter its start word must carry in a record: '\0' (the bare decimal, the
+ *                       Linux tick count, and a system with no reader) or the letter of the reader:
+ *                       'f' FreeBSD, 'n' NetBSD, 'o' OpenBSD, 'm' macOS.
+ *
  * A system whose reader is not written yet is expected to have one all the same: its rows stay
  * red until its pass lands.
  */
@@ -22,18 +26,27 @@
 #if defined(__linux__)
 # define PROCID_EXPECT_START 1
 # define PROCID_EXPECT_BOOT  PROCID_BOOT_UUID
+# define PROCID_EXPECT_SHAPE '\0'
 #elif defined(__FreeBSD__)
 # define PROCID_EXPECT_START 1
 # define PROCID_EXPECT_BOOT  PROCID_BOOT_HEX32
-#elif defined(__NetBSD__) || defined(__OpenBSD__)
+# define PROCID_EXPECT_SHAPE 'f'
+#elif defined(__NetBSD__)
 # define PROCID_EXPECT_START 1
 # define PROCID_EXPECT_BOOT  PROCID_BOOT_NONE
+# define PROCID_EXPECT_SHAPE 'n'
+#elif defined(__OpenBSD__)
+# define PROCID_EXPECT_START 1
+# define PROCID_EXPECT_BOOT  PROCID_BOOT_NONE
+# define PROCID_EXPECT_SHAPE 'o'
 #elif defined(__APPLE__)
 # define PROCID_EXPECT_START 1
 # define PROCID_EXPECT_BOOT  PROCID_BOOT_UUID
+# define PROCID_EXPECT_SHAPE 'm'
 #else
 # define PROCID_EXPECT_START 0
 # define PROCID_EXPECT_BOOT  PROCID_BOOT_NONE
+# define PROCID_EXPECT_SHAPE '\0'
 #endif
 
 /** procid_expect_boot_is_id - Must this system's boot word be a real id, which another word differs from? */

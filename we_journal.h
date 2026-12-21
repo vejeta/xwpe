@@ -56,11 +56,17 @@ int  wpe_journal_write_whole(const char *path, const char *text, size_t len);
 /* Read a record whole: a regular file of the user's own that nobody else can write,
    not empty, not larger than WPE_JOURNAL_MAX.  0 with the malloc'd text, or -1 with @why. */
 int  wpe_journal_read(const char *path, char **text, size_t *len, const char **why);
-/* The owner line of this editor: "owner <pid> <start> <boot>", no newline. */
+/* The owner line of this editor: "owner <pid> <start> <boot>", no newline.  The start word is
+   the bare decimal on Linux and a letter and the decimal elsewhere (wpe_procid_start_put). */
 void wpe_journal_owner_put(char *line, size_t n);
+/* The one parser of an owner line already split into words @w (@n of them, the first "owner").
+   1 and the three facts (the boot word decoded into @boot of @bn bytes), else 0.  A record's
+   head and a kind's own header both ask it, so the grammar of the line is written once. */
+int  wpe_journal_owner_take(char **w, size_t n, unsigned long long *pid, WpeProcidStart *start,
+                            char *boot, size_t bn);
 /* Is the editor with these three facts still the same process?  Another boot, a pid
    that is gone, or a pid with another start time is not.  The only definition. */
-int  wpe_journal_owner_alive(unsigned long long pid, unsigned long long start, const char *boot);
+int  wpe_journal_owner_alive(unsigned long long pid, const WpeProcidStart *start, const char *boot);
 /* Register the replay of @kind (a second call for a kind replaces it).  0, or -1 when the table is full. */
 int  wpe_journal_kind(const char *kind, WpeJournalReplay replay);
 /* Look at every record of @folder once: a record of a running editor is left, of any other
@@ -88,7 +94,7 @@ void wpe_journal_remove(const char *path);
    the first four).  1 when they are a record's head (kind and version, owner), else 0.
    @kind receives the kind. */
 int  wpe_journal_head(const char *text, char *kind, size_t kn, unsigned long *version,
-                      unsigned long long *pid, unsigned long long *start, char *boot, size_t bn);
+                      unsigned long long *pid, WpeProcidStart *start, char *boot, size_t bn);
 /* Is the editor that wrote @text still running?  1, else 0 (also for a head that does not parse). */
 int  wpe_journal_text_alive(const char *text);
 

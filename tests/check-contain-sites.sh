@@ -604,11 +604,13 @@ scan_tree_drop() {
 # the disk whole only by it (and a room's `in/` file by the room's own writer).  What a pid is now and
 # which boot this is are read by the owner of process identity (we_procid.c) for the journal alone.
 scan_liveness() {
-  grep -E '(^|[^A-Za-z0-9_])(wpe_child_process_exists|wpe_procid_(read|own_start|same_start|boot|other_boot))[[:space:]]*[(]'
+  grep -E '(^|[^A-Za-z0-9_])(wpe_child_process_exists|wpe_procid_(read|own_start|same_start|boot|other_boot|start_put|start_take))[[:space:]]*[(]'
 }
 # Rule 37 (every product source but the journal and the owner): the owner's calls are spelled nowhere else.
+# The start word's grammar is the owner's, and the owner line's the journal's: a second place that put or
+# took a start word would be a second parser of the line.
 scan_procid_use() {
-  grep -E '(^|[^A-Za-z0-9_])wpe_procid_(read|own_start|same_start|boot|other_boot)[[:space:]]*[(]'
+  grep -E '(^|[^A-Za-z0-9_])wpe_procid_(read|own_start|same_start|boot|other_boot|start_put|start_take)[[:space:]]*[(]'
 }
 # Rule 37: "the editor ended" means the whole process (we_procid.h): the main thread never ends alone, so
 # no product source calls pthread_exit.
@@ -1440,6 +1442,10 @@ liveness|scan_liveness| wpe_procid_boot(now, sizeof now);
 liveness|scan_liveness| if (wpe_procid_other_boot(boot, now)) return 0;
 liveness|scan_liveness| same = wpe_procid_same_start(&recorded, &running.start);
 liveness|scan_liveness| wpe_procid_own_start(&mine);
+liveness|scan_liveness| if (wpe_procid_start_take(w[2], &start) != 0) return 0;
+liveness|scan_liveness| wpe_procid_start_put(word, sizeof word, &start);
+procid|scan_procid_use| if (wpe_procid_start_take(w[2], &start) != 0) return 0;
+procid|scan_procid_use| wpe_procid_start_put(word, sizeof word, &start);
 procid|scan_procid_use| wpe_procid_read((long)pid, &running);
 procid|scan_procid_use| wpe_procid_boot(now, sizeof now);
 procid|scan_procid_use| if (wpe_procid_other_boot(boot, now)) return 0;
@@ -1462,6 +1468,8 @@ liveness|scan_liveness| /* wpe_child_process_exists( is the primitive's */
 liveness|scan_liveness| /* wpe_procid_read( is the journal's */
 procid|scan_procid_use| /* wpe_procid_read( is the journal's */
 procid|scan_procid_use| static int my_wpe_procid_read_count;
+procid|scan_procid_use| /* wpe_procid_start_take( is the journal's */
+procid|scan_procid_use| static int my_wpe_procid_start_put_count;
 pthread_exit|scan_pthread_exit| /* pthread_exit( ends a thread, and is never called here */
 pthread_exit|scan_pthread_exit| static int no_pthread_exit_here;
 EOF

@@ -23,6 +23,7 @@
 #define JOURNAL_LEGACY_LINES  4                /* the older head: its name, then pid, start and boot */
 #define JOURNAL_LEGACY_BOOT_TAG "boot"
 #define JOURNAL_WORDS_MAX     8
+#define JOURNAL_OWNER_WORDS   4                /* "owner", the pid, the start word and the boot word */
 #define JOURNAL_LEFTOVER_NOTE "A temporary journal left by an editor that ended was removed."
 #define JOURNAL_UNUSABLE_FMT  "[AI] a record left by an editor that ended could not be used (%s) and was removed."
 #define JOURNAL_SIDE_LEFT_FMT "[AI] a folder of a record left by an editor that ended holds more than the record's files: %s"
@@ -88,24 +89,28 @@ int wpe_journal_read(const char *path, char **text, size_t *len, const char **wh
 /** wpe_journal_owner_put - See we_journal.h. */
 void wpe_journal_owner_put(char *line, size_t n)
 {
- char boot[WPE_JOURNAL_BOOT_MAX], word[WPE_JOURNAL_BOOT_MAX * 3];
+ char boot[WPE_JOURNAL_BOOT_MAX], word[WPE_JOURNAL_BOOT_MAX * 3], startword[WPE_PROCID_START_MAX];
  WpeProcidStart start;
 
  wpe_procid_boot(boot, sizeof boot);
  wpe_procid_own_start(&start);
  if (wpe_journal_word_put(word, sizeof word, boot, strlen(boot)) == 0)
   word[0] = '\0';
- if (wpe_fmt_whole(line, n, WPE_JOURNAL_OWNER_TAG " %llu %llu %s", (unsigned long long)getpid(),
-                    start.value, word) != WPE_FMT_OK && n > 0)
+ if (wpe_procid_start_put(startword, sizeof startword, &start) != 0) {
+  if (n > 0)
+   line[0] = '\0';
+  return;
+ }
+ if (wpe_fmt_whole(line, n, WPE_JOURNAL_OWNER_TAG " %llu %s %s", (unsigned long long)getpid(),
+                    startword, word) != WPE_FMT_OK && n > 0)
   line[0] = '\0';
 }
 
 /** wpe_journal_owner_alive - See we_journal.h. */
-int wpe_journal_owner_alive(unsigned long long pid, unsigned long long start, const char *boot)
+int wpe_journal_owner_alive(unsigned long long pid, const WpeProcidStart *start, const char *boot)
 {
  char now[WPE_JOURNAL_BOOT_MAX];
  WpeProcid running;
- WpeProcidStart recorded = { 0, start };
 
  wpe_procid_boot(now, sizeof now);
  if (wpe_procid_other_boot(boot, now))
@@ -113,23 +118,13 @@ int wpe_journal_owner_alive(unsigned long long pid, unsigned long long start, co
  if (pid > 0x7fffffffULL || !wpe_child_process_exists((long long)pid))
   return 0;
  wpe_procid_read((long)pid, &running);
- return wpe_procid_same_start(&recorded, &running.start) != 0;
+ return wpe_procid_same_start(start, &running.start) != 0;
 }
 
 /** wpe_journal_u - See we_journal.h. */
 int wpe_journal_u(const char *s, unsigned long long *out)
 {
- unsigned long long v = 0;
-
- if (!*s)
-  return -1;
- for (; *s; s++) {
-  if (*s < '0' || *s > '9' || v > (~0ULL - 9) / 10)
-   return -1;
-  v = v * 10 + (unsigned long long)(*s - '0');
- }
- *out = v;
- return 0;
+ return wpe_procid_decimal_take(s, out);
 }
 
 /** journal_hexval - The value of one hex digit, or -1. */
@@ -271,17 +266,24 @@ static int journal_parse_first(char *line, char *kind, size_t kn, unsigned long 
  return 1;
 }
 
-/** journal_parse_owner - Take pid, start and boot from "owner <pid> <start> <boot>". */
-static int journal_parse_owner(char *line, unsigned long long *pid, unsigned long long *start, char *boot, size_t bn)
+/** wpe_journal_owner_take - See we_journal.h. */
+int wpe_journal_owner_take(char **w, size_t n, unsigned long long *pid, WpeProcidStart *start, char *boot, size_t bn)
 {
- char *w[JOURNAL_WORDS_MAX];
-
- if (wpe_journal_split(line, w, JOURNAL_WORDS_MAX) != 4 || strcmp(w[0], WPE_JOURNAL_OWNER_TAG) != 0 ||
-     wpe_journal_u(w[1], pid) != 0 || wpe_journal_u(w[2], start) != 0 || wpe_journal_word_decode(w[3]) == (size_t)-1 ||
-     strlen(w[3]) >= bn)
+ if (n != JOURNAL_OWNER_WORDS || strcmp(w[0], WPE_JOURNAL_OWNER_TAG) != 0 ||
+     wpe_journal_u(w[1], pid) != 0 || wpe_procid_start_take(w[2], start) != 0 ||
+     wpe_journal_word_decode(w[3]) == (size_t)-1 || strlen(w[3]) >= bn)
   return 0;
  memcpy(boot, w[3], strlen(w[3]) + 1);
  return 1;
+}
+
+/** journal_parse_owner - Take pid, start and boot from "owner <pid> <start> <boot>". */
+static int journal_parse_owner(char *line, unsigned long long *pid, WpeProcidStart *start, char *boot, size_t bn)
+{
+ char *w[JOURNAL_WORDS_MAX];
+ size_t n = wpe_journal_split(line, w, JOURNAL_WORDS_MAX);
+
+ return wpe_journal_owner_take(w, n, pid, start, boot, bn);
 }
 
 /** journal_legacy_number - Take @value from a line "<tag> <decimal>" of the older head. */
@@ -315,14 +317,15 @@ static int journal_legacy_boot(char *line, char *boot, size_t bn)
  * wrote it would have had it replayed.
  */
 static int journal_legacy_head(const char *text, char *kind, size_t kn, unsigned long *version,
-                               unsigned long long *pid, unsigned long long *start, char *boot, size_t bn)
+                               unsigned long long *pid, WpeProcidStart *start, char *boot, size_t bn)
 {
  char line[JOURNAL_LEGACY_LINES][WPE_JOURNAL_OWNER_MAX];
 
  if (!journal_head_lines(text, line, JOURNAL_LEGACY_LINES) || strcmp(line[0], WPE_JOURNAL_LEGACY_MAGIC) != 0 ||
      sizeof WPE_JOURNAL_LEGACY_KIND > kn || !journal_legacy_number(line[1], "pid", pid) ||
-     !journal_legacy_number(line[2], "start", start) || !journal_legacy_boot(line[3], boot, bn))
+     !journal_legacy_number(line[2], "start", &start->value) || !journal_legacy_boot(line[3], boot, bn))
   return 0;
+ start->shape = 0;                              /* the older head always wrote a bare number */
  memcpy(kind, WPE_JOURNAL_LEGACY_KIND, sizeof WPE_JOURNAL_LEGACY_KIND);
  *version = 0;
  return 1;
@@ -330,7 +333,7 @@ static int journal_legacy_head(const char *text, char *kind, size_t kn, unsigned
 
 /** wpe_journal_head - See we_journal.h. */
 int wpe_journal_head(const char *text, char *kind, size_t kn, unsigned long *version,
-                     unsigned long long *pid, unsigned long long *start, char *boot, size_t bn)
+                     unsigned long long *pid, WpeProcidStart *start, char *boot, size_t bn)
 {
  char line[JOURNAL_HEAD_LINES][WPE_JOURNAL_OWNER_MAX];
 
@@ -345,11 +348,12 @@ int wpe_journal_text_alive(const char *text)
 {
  char kind[WPE_JOURNAL_KIND_MAX], boot[WPE_JOURNAL_BOOT_MAX];
  unsigned long version;
- unsigned long long pid, start;
+ unsigned long long pid;
+ WpeProcidStart start;
 
  if (!wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot))
   return 0;
- return wpe_journal_owner_alive(pid, start, boot);
+ return wpe_journal_owner_alive(pid, &start, boot);
 }
 
 /** wpe_journal_kind - See we_journal.h. */
@@ -559,7 +563,8 @@ static void journal_take_one(const char *path, WpeJournalSay say, void *data)
 {
  char kind[WPE_JOURNAL_KIND_MAX], boot[WPE_JOURNAL_BOOT_MAX], *text;
  unsigned long version;
- unsigned long long pid, start;
+ unsigned long long pid;
+ WpeProcidStart start;
  const char *why = "";
  size_t len;
  WpeJournalReplay replay;
@@ -572,7 +577,7 @@ static void journal_take_one(const char *path, WpeJournalSay say, void *data)
  }
  replay = NULL;
  if (wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot) &&
-     !wpe_journal_owner_alive(pid, start, boot))
+     !wpe_journal_owner_alive(pid, &start, boot))
   replay = journal_kind_find(kind);          /* a live editor's record is its own; no head, no kind: not ours */
  if (!replay) {
   free(text);

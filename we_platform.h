@@ -188,6 +188,74 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 #endif
 
 /**
+ * WPE_PLATFORM_PROC_TABLE - How this system tells when a process started.
+ *
+ * A shape is on only on the system it was measured on: the members of a
+ * kernel's process struct can be compiled against, but what a start value
+ * means (uptime kept, or the wall clock kept) cannot, and a subtraction on
+ * a kernel that keeps the wall clock moves with every clock step.  So a
+ * shape is named by the compiler's system macro, never by a member alone,
+ * and any other system is WPE_PLATFORM_PROC_NONE whatever members it has.
+ * Only the Linux file is on today; the BSD readers join with their own
+ * measured system.
+ */
+#define WPE_PLATFORM_PROC_NONE             0   /* no reader: a record is tied to the pid alone */
+#define WPE_PLATFORM_PROC_STAT_FILE        1   /* Linux: /proc/PID/stat field 22, ticks since boot */
+#define WPE_PLATFORM_PROC_KINFO_UPTIME     2   /* FreeBSD: the start is uptime at fork plus the boot time now */
+#define WPE_PLATFORM_PROC_KINFO2_WALL      3   /* NetBSD: the wall clock at fork, kept as written */
+#define WPE_PLATFORM_PROC_KINFO_UPTIME_CUT 4   /* OpenBSD: as FreeBSD, cut to microseconds after the sum */
+#define WPE_PLATFORM_PROC_KINFO_WALL       5   /* macOS: the wall clock at fork, kept as written */
+#if defined(__linux__) && WPE_HAS_PROCESS_START
+# define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_STAT_FILE
+#else
+# define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_NONE
+#endif
+
+/**
+ * WPE_PLATFORM_WANTS_PROCESS_TABLE - The system's process table, as one attempt at one row.
+ *
+ * The file that reads it (we_procid.c) asks by defining this before it includes
+ * this header.  A reader makes one attempt, fills a WpePlatformProcRow and does
+ * no arithmetic and no retry: what the numbers mean, and whether to try again,
+ * is the owner's (we_procid.c), which tests both with planted rows.
+ */
+#ifdef WPE_PLATFORM_WANTS_PROCESS_TABLE
+# include <errno.h>
+# include <stddef.h>
+# include <string.h>
+
+#define WPE_PLATFORM_PROC_ROW     1   /* the system gave the process's row */
+#define WPE_PLATFORM_PROC_GONE     2   /* the table has no such process */
+#define WPE_PLATFORM_PROC_REFUSED  3   /* the call failed, or was not made */
+
+typedef struct {
+ int       answer;               /* WPE_PLATFORM_PROC_ROW, _GONE or _REFUSED */
+ int       ended;                /* the system says the whole process has ended */
+ long long pid;                  /* the pid the row is of */
+ size_t    got_len, want_len;    /* the bytes the call gave, and the bytes of a whole row */
+ long long start_s, start_us;    /* the start as the system gives it */
+ long long boot_s, boot_us;      /* the boot time read with it, where the start needs it */
+ int       boot_moved;           /* the boot time differed before and after the row */
+} WpePlatformProcRow;
+
+/** wpe_platform_proc_row - One attempt to read the table's row of @pid; no reader here, so refused. */
+static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
+{
+ (void)pid;
+ memset(row, 0, sizeof *row);
+ row->answer = WPE_PLATFORM_PROC_REFUSED;
+}
+
+/** wpe_platform_boot_id - The kernel's id of this boot into @out: 0, or the errno that says why not (no reader here: ENOENT). */
+static inline int wpe_platform_boot_id(char *out, size_t n)
+{
+ if (n > 0)
+  out[0] = '\0';
+ return ENOENT;
+}
+#endif
+
+/**
  * WPE_PLATFORM_MEMORY_STREAM - Which call makes a stream over bytes in memory.
  *
  * The read owner hands a read under a bound back as a stream that owns its

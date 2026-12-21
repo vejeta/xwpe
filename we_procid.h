@@ -49,6 +49,22 @@ void wpe_procid_read(long pid, WpeProcid *out);
 /* The start of this editor, for the owner line of a record; value 0 when it is not known. */
 void wpe_procid_own_start(WpeProcidStart *out);
 
+/* A start as the word a record's owner line holds, and back.  On Linux the word is the bare
+   decimal it has always been.  Off Linux it is the letter of the reader's shape and the decimal
+   (f FreeBSD, n NetBSD, o OpenBSD, m macOS), so an editor that does not know the shape cannot
+   read it as a Linux tick count and replay a record of an editor that still runs.  @word
+   holds WPE_PROCID_START_MAX bytes at most.  _put: 0, or -1 when the shape is no shape or the
+   word does not fit.  _take: 0, or -1 for a word that is no start. */
+#define WPE_PROCID_START_MAX 24
+int  wpe_procid_start_put(char *word, size_t n, const WpeProcidStart *s);
+int  wpe_procid_start_take(const char *word, WpeProcidStart *out);
+
+/* A decimal that fills the whole word, as a record writes it with %llu: digits only, no sign, no
+   blank, not empty, at most ULLONG_MAX.  0 and the number, or -1.  The one reader of that grammar:
+   the start word's digits and the journal's numbers (wpe_journal_u) are read by it, so a record
+   number and a start are never read by two rules. */
+int  wpe_procid_decimal_take(const char *s, unsigned long long *out);
+
 /* Are two starts the start of one process?  1 or 0 when both are known and of one shape;
    WPE_PROCID_NOT_COMPARED when either is 0 or the shapes differ. */
 int  wpe_procid_same_start(const WpeProcidStart *recorded, const WpeProcidStart *now);

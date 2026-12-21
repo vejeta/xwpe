@@ -22,9 +22,11 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 
 #include "../edit.h"
 #include "../we_journal.h"
+#include "../we_testseam.h"
 #include "procid_expect.h"
 #include "test_watchdog.h"
 
@@ -192,32 +194,311 @@ static void test_a_record_is_written_whole_and_read_strictly(void)
 /* @scenario SC-ai-contain-d185-journal-owner */
 static void test_the_owner_is_alive_by_pid_start_and_boot(void)
 {
-	unsigned long long start = own_start();
+	WpeProcidStart start, other_start, st2;
 	char boot[WPE_JOURNAL_BOOT_MAX], line[WPE_JOURNAL_OWNER_MAX], kind[WPE_JOURNAL_KIND_MAX], b2[WPE_JOURNAL_BOOT_MAX];
 	char text[TEXT_MAX];
 	unsigned long version;
-	unsigned long long pid, st2;
+	unsigned long long pid;
 
+	wpe_procid_own_start(&start);
+	other_start = start;
+	other_start.value++;
 	wpe_procid_boot(boot, sizeof boot);
-	chk_true("this system gives this editor a start time exactly where procid_expect.h says it must", (start != 0) == (PROCID_EXPECT_START != 0));
+	chk_true("this system gives this editor a start time exactly where procid_expect.h says it must", (start.value != 0) == (PROCID_EXPECT_START != 0));
 	chk_true("this system gives a real boot id exactly where procid_expect.h says it must", (boot[0] != '\0' && strcmp(boot, WPE_PROCID_NO_BOOT) != 0) == procid_expect_boot_is_id());
-	chk_true("this editor is alive", wpe_journal_owner_alive((unsigned long long)getpid(), start, boot));
-	chk_true("a pid that is gone is not", !wpe_journal_owner_alive(NO_SUCH_PID, start, boot));
+	chk_true("this editor is alive", wpe_journal_owner_alive((unsigned long long)getpid(), &start, boot));
+	chk_true("a pid that is gone is not", !wpe_journal_owner_alive(NO_SUCH_PID, &start, boot));
 	/* Another start is another process wherever the system gives a start; where it gives none, the pid decides. */
-	chk("a pid with another start time is not", wpe_journal_owner_alive((unsigned long long)getpid(), start + 1, boot), !PROCID_EXPECT_START);
+	chk("a pid with another start time is not", wpe_journal_owner_alive((unsigned long long)getpid(), &other_start, boot), !PROCID_EXPECT_START);
 	/* Another boot is another process wherever the system gives a boot id; where it gives none, the start decides. */
-	chk("another boot is not", wpe_journal_owner_alive((unsigned long long)getpid(), start, "another-boot"), !procid_expect_boot_is_id());
+	chk("another boot is not", wpe_journal_owner_alive((unsigned long long)getpid(), &start, "another-boot"), !procid_expect_boot_is_id());
 	wpe_journal_owner_put(line, sizeof line);
 	snprintf(text, sizeof text, "XWPE-JOURNAL room 1\n%s\n", line);
 	chk_true("the owner line is the head's second line", wpe_journal_head(text, kind, sizeof kind, &version, &pid, &st2, b2, sizeof b2));
 	chk_true("it names the kind and the version", strcmp(kind, "room") == 0 && version == 1);
-	chk_true("and this editor", pid == (unsigned long long)getpid() && st2 == start && strcmp(b2, boot) == 0);
+	chk_true("and this editor", pid == (unsigned long long)getpid() && st2.value == start.value && st2.shape == start.shape && strcmp(b2, boot) == 0);
 	chk_true("so its text is alive", wpe_journal_text_alive(text));
 	chk_true("a text with no second line is not a head", !wpe_journal_head("XWPE-JOURNAL room 1\n", kind, sizeof kind, &version, &pid, &st2, b2, sizeof b2));
 	chk_true("a magic that is not ours is not a head",
 	         !wpe_journal_head("XWPE-WATCH-JOURNAL 1\nowner 1 1 x\n", kind, sizeof kind, &version, &pid, &st2, b2, sizeof b2));
 	chk_true("a kind with an upper-case letter is not a head",
 	         !wpe_journal_head("XWPE-JOURNAL Room 1\nowner 1 1 x\n", kind, sizeof kind, &version, &pid, &st2, b2, sizeof b2));
+}
+
+#define PROCID_SEAM_START "procid-start-unknown:1"
+#define PROCID_SEAM_BOOT  "procid-boot-unknown:1"
+#define CHILD_END_MS      5000             /* how long the second process may take to end once its pipe is closed */
+#define OTHER_START_STEP  1000ULL         /* a start that is another process's on every system, slack included */
+#define OLDER_START_WORD  12345ULL         /* a bare number an editor with no shape would have written */
+
+/** arm - Arm the seams @fault (NULL for none) for this run. */
+static void arm(const char *fault)
+{
+	chk("the seams are read", wpe_test_seams_begin_from("test_journal", "1", fault, NULL), 0);
+}
+
+/** split_owner - The words of the owner line this editor writes, in @copy, split. Return their count. */
+static size_t split_owner(char *copy, size_t n, char **w, size_t max)
+{
+	char line[WPE_JOURNAL_OWNER_MAX];
+
+	wpe_journal_owner_put(line, sizeof line);
+	snprintf(copy, n, "%s", line);
+	return wpe_journal_split(copy, w, max);
+}
+
+/** all_digits - Is @s a non-empty run of decimal digits? */
+static int all_digits(const char *s)
+{
+	if (!*s)
+		return 0;
+	for (; *s; s++)
+		if (*s < '0' || *s > '9')
+			return 0;
+	return 1;
+}
+
+/* @scenario SC-procid-journal-start-word */
+static void test_the_start_word_off_linux_is_not_a_plain_number(void)
+{
+	char copy[WPE_JOURNAL_OWNER_MAX], text[TEXT_MAX], kind[WPE_JOURNAL_KIND_MAX], boot[WPE_JOURNAL_BOOT_MAX], *w[8];
+	unsigned long long v, pid;
+	unsigned long version;
+	WpeProcidStart s;
+	size_t n = split_owner(copy, sizeof copy, w, 8);
+
+	chk("the owner line has four words", (long)n, 4);
+	if (n != 4)
+		return;
+	if (PROCID_EXPECT_SHAPE == '\0') {
+		chk_true("the start word of this system is the bare decimal it has always been", all_digits(w[2]) || !PROCID_EXPECT_START);
+		chk("and an editor that reads only numbers can read it", wpe_journal_u(w[2], &v), 0);
+	} else {
+		chk("the start word of this system begins with its letter", w[2][0], PROCID_EXPECT_SHAPE);
+		chk_true("then the decimal", all_digits(w[2] + 1));
+		chk("an editor that reads only numbers refuses it", wpe_journal_u(w[2], &v), -1);
+	}
+	snprintf(text, sizeof text, "XWPE-JOURNAL room 1\nowner %llu f123 %%\n", NO_SUCH_PID);
+	chk_true("a head with a lettered start is a head", wpe_journal_head(text, kind, sizeof kind, &version, &pid, &s, boot, sizeof boot));
+	chk_true("it keeps the letter and the number", s.shape == 'f' && s.value == 123);
+	chk("a plain number does not read a lettered word", wpe_journal_u("f123", &v), -1);
+	snprintf(text, sizeof text, "XWPE-JOURNAL room 1\nowner %llu x123 %%\n", NO_SUCH_PID);
+	chk_true("a letter that is no shape is not a head", !wpe_journal_head(text, kind, sizeof kind, &version, &pid, &s, boot, sizeof boot));
+	snprintf(text, sizeof text, "XWPE-JOURNAL room 1\nowner %llu 123 %%\n", NO_SUCH_PID);
+	chk_true("a bare start is a head, of no letter", wpe_journal_head(text, kind, sizeof kind, &version, &pid, &s, boot, sizeof boot) &&
+	         s.shape == 0 && s.value == 123);
+}
+
+/** u_and_start_agree - Do a record's number and a bare start word take @word alike, to the same value? */
+static int u_and_start_agree(const char *word)
+{
+	unsigned long long v = 0;
+	WpeProcidStart s;
+	int as_u = wpe_journal_u(word, &v) == 0;
+	int as_start = wpe_procid_start_take(word, &s) == 0;
+
+	if (as_u != as_start)
+		return 0;
+	return !as_u || (s.shape == 0 && s.value == v);
+}
+
+/* @scenario SC-procid-journal-one-decimal */
+static void test_a_record_number_and_a_start_word_have_one_grammar(void)
+{
+	static const char *const words[] = {
+		"0", "7", "00012", "4294967296", "18446744073709551609", "18446744073709551610", "18446744073709551615",
+		"18446744073709551616", "18446744073709551620", "99999999999999999999", "184467440737095516150",
+		"", "-1", "+1", " 1", "1 ", "1x", "0x10", NULL
+	};
+	unsigned long long v = 0;
+	int i;
+
+	for (i = 0; words[i]; i++)
+		chk_true(words[i][0] ? words[i] : "(empty word)", u_and_start_agree(words[i]));
+	chk("every number a record writes with %llu is read back, the largest too", wpe_journal_u("18446744073709551615", &v), 0);
+	chk_true("whole", v == 18446744073709551615ULL);
+	chk("one past it does not fit", wpe_journal_u("18446744073709551616", &v), -1);
+}
+
+/** older_text - A record head by an editor that has no shape: owner @pid, the bare start @start, no boot. */
+static void older_text(char *out, size_t n, unsigned long long pid, unsigned long long start)
+{
+	snprintf(out, n, "XWPE-JOURNAL room 1\nowner %llu %llu %%\n", pid, start);
+}
+
+/* @scenario SC-procid-journal-older-record */
+static void test_a_record_older_than_the_reader_is_judged_by_its_pid(void)
+{
+	char text[TEXT_MAX];
+	WpeProcidStart me;
+	unsigned long long word = OLDER_START_WORD;
+	int compared_here = PROCID_EXPECT_START && PROCID_EXPECT_SHAPE == '\0';
+
+	wpe_procid_own_start(&me);
+	if (word == me.value)
+		word++;
+	older_text(text, sizeof text, (unsigned long long)getpid(), word);
+	chk("a bare start is compared only where this system's start is a bare number", wpe_journal_text_alive(text), !compared_here);
+	older_text(text, sizeof text, NO_SUCH_PID, word);
+	chk("and a pid that is gone is not alive whatever the start", wpe_journal_text_alive(text), 0);
+}
+
+/* @scenario SC-procid-journal-unknown-start */
+static void test_an_unknown_start_leaves_the_pid_to_decide(void)
+{
+	WpeProcidStart me, other;
+	char boot[WPE_JOURNAL_BOOT_MAX];
+
+	wpe_procid_own_start(&me);
+	wpe_procid_boot(boot, sizeof boot);
+	other = me;
+	other.value += OTHER_START_STEP;
+	chk("another start is another process where the system gives one", wpe_journal_owner_alive((unsigned long long)getpid(), &other, boot), !PROCID_EXPECT_START);
+	arm(PROCID_SEAM_START);
+	chk("a start the system cannot give now is not a difference: the pid decides", wpe_journal_owner_alive((unsigned long long)getpid(), &other, boot), 1);
+	chk("a pid that is gone is gone all the same", wpe_journal_owner_alive(NO_SUCH_PID, &other, boot), 0);
+	arm(NULL);
+}
+
+enum { PID_GONE, PID_THIS, PID_LIVE_OTHER, PID_KINDS };
+enum { START_ZERO, START_SAME, START_OTHER, START_OTHER_SHAPE, START_KINDS };
+enum { BOOT_EMPTY, BOOT_NONE, BOOT_SAME, BOOT_OTHER, BOOT_KINDS };
+
+/** is_id - Is @word a boot id, not "" and not the word of a system that has none? */
+static int is_id(const char *word)
+{
+	return word[0] != '\0' && strcmp(word, WPE_PROCID_NO_BOOT) != 0;
+}
+
+/** shape_apart_from - A shape letter that is not @shape. */
+static char shape_apart_from(char shape)
+{
+	return shape == '\0' ? 'f' : '\0';
+}
+
+/** table_alive - What the rule of liveness answers for these facts, written from the rule and not from the product:
+    another boot (two real ids that differ) is not alive; a pid that is gone is not; two starts of one shape that
+    differ are not; everything unknown leaves the others to decide. */
+static int table_alive(int pid_kind, const WpeProcidStart *recorded, int start_known_now, const WpeProcidStart *real,
+                       const char *rec_boot, const char *now_boot)
+{
+	if (is_id(rec_boot) && is_id(now_boot) && strcmp(rec_boot, now_boot) != 0)
+		return 0;
+	if (pid_kind == PID_GONE)
+		return 0;
+	if (recorded->value != 0 && start_known_now && real->value != 0 && recorded->shape == real->shape &&
+	    recorded->value != real->value)
+		return 0;
+	return 1;
+}
+
+/** recorded_start - The start a record of kind @kind holds for a process whose real start is @real. */
+static WpeProcidStart recorded_start(int kind, const WpeProcidStart *real)
+{
+	WpeProcidStart s = *real;
+
+	if (kind == START_ZERO)
+		s.value = 0;
+	if (kind == START_OTHER)
+		s.value = real->value + OTHER_START_STEP;
+	if (kind == START_OTHER_SHAPE) {      /* another number too: read as digits alone it would be another process */
+		s.shape = shape_apart_from(real->shape);
+		s.value = real->value + OTHER_START_STEP;
+	}
+	return s;
+}
+
+/** recorded_boot - The boot word a record of kind @kind holds on a system whose boot word is @real. */
+static const char *recorded_boot(int kind, const char *real)
+{
+	if (kind == BOOT_EMPTY)
+		return "";
+	if (kind == BOOT_NONE)
+		return WPE_PROCID_NO_BOOT;
+	if (kind == BOOT_SAME)
+		return real;
+	return "an-id-of-another-boot";
+}
+
+/** live_other - Start a process that waits for @fd to close; its pid, or -1. */
+static pid_t live_other(int fd[2])
+{
+	pid_t pid;
+	char c;
+
+	if (pipe(fd) != 0)
+		return -1;
+	pid = fork();
+	if (pid == 0) {
+		close(fd[1]);
+		if (read(fd[0], &c, 1) < 0)
+			_exit(1);
+		_exit(0);
+	}
+	close(fd[0]);
+	return pid;
+}
+
+/** pid_of_kind - The pid of kind @kind: none that exists, this process, or @other. */
+static unsigned long long pid_of_kind(int kind, pid_t other)
+{
+	if (kind == PID_GONE)
+		return NO_SUCH_PID;
+	if (kind == PID_THIS)
+		return (unsigned long long)getpid();
+	return (unsigned long long)other;
+}
+
+/** one_combination - Ask the product and the table about one set of facts; say when they differ. */
+static void one_combination(int pid_kind, int start_kind, int start_unknown, int boot_kind, int boot_unknown,
+                            const WpeProcidStart *real, const char *real_boot, pid_t other)
+{
+	char what[160];
+	WpeProcidStart rec = recorded_start(start_kind, real);
+	const char *rec_boot = recorded_boot(boot_kind, real_boot);
+	const char *now_boot = boot_unknown ? "" : real_boot;
+	int want = table_alive(pid_kind, &rec, !start_unknown && PROCID_EXPECT_START, real, rec_boot, now_boot);
+	int got;
+
+	if (start_unknown && boot_unknown)
+		arm(PROCID_SEAM_START "," PROCID_SEAM_BOOT);
+	else if (start_unknown)
+		arm(PROCID_SEAM_START);
+	else if (boot_unknown)
+		arm(PROCID_SEAM_BOOT);
+	else
+		arm(NULL);
+	got = wpe_journal_owner_alive(pid_of_kind(pid_kind, other), &rec, rec_boot);
+	snprintf(what, sizeof what, "liveness: pid %d, recorded start %d, start now %s, recorded boot '%s', boot now %s",
+	         pid_kind, start_kind, start_unknown ? "unknown" : "known", rec_boot, boot_unknown ? "unknown" : "known");
+	chk(what, got, want);
+}
+
+/* @scenario SC-procid-journal-combinations */
+static void test_liveness_is_the_table_for_every_combination(void)
+{
+	WpeProcidStart real_this, real_other;
+	WpeProcid p;
+	char real_boot[WPE_JOURNAL_BOOT_MAX];
+	int fd[2], pk, sk, su, bk, bu;
+	pid_t other = live_other(fd);
+
+	chk_true("a second process is running", other > 0);
+	if (other <= 0)
+		return;
+	wpe_procid_own_start(&real_this);
+	wpe_procid_read((long)other, &p);
+	real_other = p.start;
+	wpe_procid_boot(real_boot, sizeof real_boot);
+	for (pk = 0; pk < PID_KINDS; pk++)
+		for (sk = 0; sk < START_KINDS; sk++)
+			for (su = 0; su < 2; su++)
+				for (bk = 0; bk < BOOT_KINDS; bk++)
+					for (bu = 0; bu < 2; bu++)
+						one_combination(pk, sk, su, bk, bu, pk == PID_LIVE_OTHER ? &real_other : &real_this, real_boot, other);
+	arm(NULL);
+	close(fd[1]);
+	chk_true("the second process ended when its pipe closed", test_wait_child(other, CHILD_END_MS) != -1);
 }
 
 /* @scenario SC-ai-contain-d185-journal-words */
@@ -321,8 +602,10 @@ static void test_the_head_the_watch_wrote_before_the_records_shared_one_is_still
 {
 	char boot[BOOT_WORD_MAX], b2[WPE_JOURNAL_BOOT_MAX], kind[WPE_JOURNAL_KIND_MAX], text[TEXT_MAX], mine[32], dead[32];
 	unsigned long version;
-	unsigned long long pid, start = own_start();
+	unsigned long long pid;
+	WpeProcidStart start;
 
+	wpe_procid_own_start(&start);
 	boot_word(boot, sizeof boot);
 	snprintf(mine, sizeof mine, "%ld", (long)getpid());
 	snprintf(dead, sizeof dead, "%llu", NO_SUCH_PID);
@@ -446,6 +729,11 @@ int main(void)
 	snprintf(base, sizeof base, "%s", tmpl);
 	test_a_record_is_written_whole_and_read_strictly();
 	test_the_owner_is_alive_by_pid_start_and_boot();
+	test_the_start_word_off_linux_is_not_a_plain_number();
+	test_a_record_number_and_a_start_word_have_one_grammar();
+	test_a_record_older_than_the_reader_is_judged_by_its_pid();
+	test_an_unknown_start_leaves_the_pid_to_decide();
+	test_liveness_is_the_table_for_every_combination();
 	test_a_word_survives_what_a_line_cannot_hold();
 	test_a_folder_is_replayed_by_kind_and_liveness();
 	test_the_temporary_file_of_a_cut_write_is_removed_only_when_its_editor_is_gone();

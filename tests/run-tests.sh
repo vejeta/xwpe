@@ -250,6 +250,11 @@ asan_units() {
   # the leak sanitizer sees a close callback that stops freeing them.
   asan_run_unit test_read_owner "" "" tests/test_read_owner.c we_testseam.c \
      we_read.c we_seen.c we_path.c we_fmt.c
+  # The owner of process identity reads a table's row into storage of its own and parses lines of
+  # /proc: planted rows and lines run under the sanitizers, and the journal that asks it with them.
+  asan_run_unit test_procid "" "" tests/test_procid.c we_testseam.c we_read.c we_seen.c we_path.c we_fmt.c
+  asan_run_unit test_journal "" "-lz" tests/test_journal.c we_testseam.c we_journal.c we_procid.c we_write.c \
+     we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_runhash.c
   # The owners of dead keys and Compose sequences hold libxkbcommon's Compose
   # state and Xlib's input context; each runs where its display is built.
   if grep -q '^#define HAVE_WAYLAND 1' config.h; then

@@ -131,7 +131,9 @@
  X(COMMIT_FAIL_INFO, "commit-fail-info", 0, WPE_SEAM_ALWAYS, "the commit line fails before the index is written, after the files were applied (we_ai_ws.c)") \
  X(COMMIT_FAIL_REF, "commit-fail-ref", 0, WPE_SEAM_ALWAYS, "another git moves the branch before the commit line moves it (we_ai_ws.c)") \
  X(COMMIT_FAIL_REF_INDEX, "commit-fail-ref-index", 0, WPE_SEAM_ALWAYS, "another git moves the branch and puts an entry in the index before the commit line moves it (we_ai_ws.c)") \
- X(WAIT_KEY_QUEUED, "wait-key-queued", 0, WPE_SEAM_ALWAYS, "the assistant's wait is handed one queued key without a readable descriptor (we_ai_wait.c)")
+ X(WAIT_KEY_QUEUED, "wait-key-queued", 0, WPE_SEAM_ALWAYS, "the assistant's wait is handed one queued key without a readable descriptor (we_ai_wait.c)") \
+ X(PROCID_START_UNKNOWN, "procid-start-unknown", 0, WPE_SEAM_ALWAYS, "the system's process table refuses every read, so no start time and no state is known (we_procid.c)") \
+ X(PROCID_BOOT_UNKNOWN, "procid-boot-unknown", 0, WPE_SEAM_ALWAYS, "the boot id cannot be read this time, so the boot word is empty (we_procid.c)")
 
 /* WPE_TEST_FAULT_<ID>: the fault ids, from 0, in the table's order. */
 #define WPE_TEST_FAULT_ENUM_ROW(id, name, entry, built, what) WPE_TEST_FAULT_##id,
