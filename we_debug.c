@@ -31607,6 +31607,8 @@ typedef struct
  char             *path;         /* the file                               */
  char             *text;         /* its bytes, or NULL when unreadable     */
  e_lsp_text_index *ix;
+ size_t            sig;          /* its byte order mark (e_eol_signature_len),
+                                    which its window does not hold */
 } e_lsp_conv_file;
 typedef struct
 {
@@ -31702,19 +31704,47 @@ static const e_lsp_text_index *e_lsp_conv_rows(e_lsp_conv *c, const char *path)
  }
  if (!cf->text)
   e_lsp_ui_trace("lsp columns: cannot read %s, units taken as bytes", path);
+ else
+  cf->sig = e_eol_signature_len(cf->text);
  c->nfile++;
  return(cf->ix);
 }
 
 /**
+ * e_lsp_conv_signature - The bytes of the byte order mark the file of @ix
+ * starts with on the disk, which its window does not hold: 0 for the file
+ * the request was about (its text was sent as the window holds it).
+ */
+static size_t e_lsp_conv_signature(const e_lsp_conv *c, const e_lsp_text_index *ix)
+{
+ int i;
+
+ for (i = 0; ix != NULL && i < c->nfile; i++)
+  if (c->file[i].ix == ix)
+   return(c->file[i].sig);
+ return(0);
+}
+
+/**
  * e_lsp_conv_col - The byte column of the server's (@line, @u) in @path.
  * A file that cannot be read gives the units as bytes, as for ASCII text.
+ *
+ * What the user gets: a location on the first line of another file that
+ * starts with a byte order mark lands on the letter the server meant: the
+ * server counted the mark, the window of that file starts after it.
  */
 static int e_lsp_conv_col(e_lsp_conv *c, const char *path, int line,
                           e_lsp_units u)
 {
- return(e_lsp_text_index_col(e_lsp_conv_rows(c, path), line, u,
-                             e_lsp_position_encoding(g_lsp)));
+ const e_lsp_text_index *ix = e_lsp_conv_rows(c, path);
+ int col = e_lsp_text_index_col(ix, line, u, e_lsp_position_encoding(g_lsp));
+ int sig = (int) e_lsp_conv_signature(c, ix);
+
+ if (line != 0 || sig == 0)
+  return(col);
+ if (col < sig)
+  return(0);
+ return(col - sig);
 }
 
 /* Semantic-tokens overlay state (server-driven syntax highlighting, Alt-Q M).

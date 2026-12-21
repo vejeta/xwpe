@@ -800,8 +800,29 @@ static void test_a_pasted_text_keeps_its_leading_mark(void)
  free_buffer(b);
 }
 
+/* A tool's whole new text for an open file: the file read with the mark is
+   written with it, once; a file read without it gets none. */
+static void test_a_tools_text_for_a_file_with_the_mark_is_signed(void)
+{
+ WpeEolInfo info;
+ BUFFER *had = read_bytes(LIT(BOM "a\n"), WIDTH, &info);
+ BUFFER *none = read_bytes(LIT("a\n"), WIDTH, &info);
+ char *made;
+
+ chk("signed", e_eol_signed_text(had, "b\n", &made), 0);
+ chk_bytes("the mark goes first", made ? made : "", made ? strlen(made) : 0, LIT(BOM "b\n"));
+ free(made);
+ chk("already signed", e_eol_signed_text(had, BOM "b\n", &made), 0);
+ chk("no second mark", made == NULL, 1);
+ chk("no mark read", e_eol_signed_text(none, "b\n", &made), 0);
+ chk("none added", made == NULL, 1);
+ free_buffer(had);
+ free_buffer(none);
+}
+
 int main(void)
 {
+ test_a_tools_text_for_a_file_with_the_mark_is_signed();
  test_a_pasted_text_keeps_its_leading_mark();
  test_a_saved_window_follows_its_files_mark();
  test_a_leading_byte_order_mark_is_not_text_and_is_saved_back();

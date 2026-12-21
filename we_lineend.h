@@ -83,6 +83,8 @@ int     e_eol_read_bytes_into(const unsigned char *bytes, size_t n, BUFFER *b, i
 size_t  e_eol_text(BUFFER *b, int ya, int xa, int ye, int xe, int eol, int keep_final,
                    char **out);
 int     e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final);
+int     e_eol_signed_text(const BUFFER *b, const char *text, char **made);
+size_t  e_eol_signature_len(const char *text);
 int     e_eol_default(const ECNT *cn);
 void    e_eol_set_default(ECNT *cn, int data_key);
 int     e_eol_data_key(const ECNT *cn);

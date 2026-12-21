@@ -225,6 +225,36 @@ static void eol_classify(const unsigned char *p, size_t n, WpeEolInfo *info)
 static const unsigned char eol_bom[E_BOM_LEN] = { 0xef, 0xbb, 0xbf };
 
 /**
+ * eol_bom_starts - Do a file's bytes start with the byte order mark?
+ * @p, @n: the bytes.  The one place the signature is recognised.
+ */
+static int eol_bom_starts(const unsigned char *p, size_t n)
+{
+ return(n >= E_BOM_LEN && memcmp(p, eol_bom, E_BOM_LEN) == 0);
+}
+
+/**
+ * e_eol_signature_len - How many bytes at the start of a file's text are its
+ * byte order mark, which a window of the file does not hold.
+ * @text: the file's text, NUL-ended.
+ *
+ * What the user gets: a column a tool counted over the file as it is on the
+ * disk (a language server's location in another file) lands on the same
+ * letter in the window, where the first line starts after the mark.
+ * Return: E_BOM_LEN or 0.
+ */
+size_t e_eol_signature_len(const char *text)
+{
+ size_t n = 0;
+
+ while (n < E_BOM_LEN && text[n] != '\0')
+  n++;
+ if (eol_bom_starts((const unsigned char *) text, n))
+  return(E_BOM_LEN);
+ return(0);
+}
+
+/**
  * eol_take_file_bytes - Read what a file's bytes say about themselves, and
  * step over the byte order mark that starts them.
  * @p, @n: the bytes; on return they no longer hold a leading mark.
@@ -241,7 +271,7 @@ static void eol_take_file_bytes(const unsigned char **p, size_t *n, WpeEolInfo *
 {
  int bom = E_BOM_NONE;
 
- if (*n >= E_BOM_LEN && memcmp(*p, eol_bom, E_BOM_LEN) == 0)
+ if (eol_bom_starts(*p, *n))
  {
   *p += E_BOM_LEN;
   *n -= E_BOM_LEN;
@@ -637,14 +667,16 @@ static void eol_file_bom_take(BUFFER *b, int had, WpeEolFileBytes kind)
 int e_eol_replace_with_file(BUFFER *b, const char *bytes, WpeBufferStep step,
                             WpeEolPolicy policy, WpeEolFileBytes kind)
 {
- int had = (bytes != NULL && strncmp(bytes, (const char *) eol_bom, E_BOM_LEN) == 0);
+ size_t sig = 0;
  int r;
 
- if (had)
-  bytes += E_BOM_LEN;
+ if (bytes != NULL)
+  sig = e_eol_signature_len(bytes);
+ if (sig > 0)
+  bytes += sig;
  r = e_eol_replace_all(b, bytes, step, policy);
  if (r != E_BUFFER_NOMEM)
-  eol_file_bom_take(b, had, kind);
+  eol_file_bom_take(b, sig > 0, kind);
  return(r);
 }
 
@@ -920,6 +952,33 @@ static void eol_bom_put(EolSink *k, const BUFFER *b, int ya, int xa, int ye, int
 {
  if (b->bom == E_BOM_HAD && eol_range_is_whole(b, ya, xa, ye, xe))
   eol_sink_put(k, eol_bom, E_BOM_LEN);
+}
+
+/**
+ * e_eol_signed_text - The bytes of a whole new text for a buffer's file,
+ * with the byte order mark the file was read with.
+ * @b: the buffer of the window open on the file; @text: the file's whole new
+ * text, as a tool made it from the window's text (which holds no mark).
+ * @made: receives a malloc'd copy that starts with the mark when the file
+ * needs one (the caller writes and frees it), else NULL: @text goes as it is.
+ *
+ * What the user gets: the assistant's write of an open file keeps the file's
+ * encoding signature, as the user's own Save does, though the model never
+ * saw the mark.  A text that already starts with the mark gets no second.
+ * Return: 0, or -1 when memory ran out (nothing is to be written).
+ */
+int e_eol_signed_text(const BUFFER *b, const char *text, char **made)
+{
+ size_t n = strlen(text);
+
+ *made = NULL;
+ if (b->bom != E_BOM_HAD || e_eol_signature_len(text) > 0)
+  return(0);
+ if ((*made = malloc(E_BOM_LEN + n + 1)) == NULL)
+  return(-1);
+ memcpy(*made, eol_bom, E_BOM_LEN);
+ memcpy(*made + E_BOM_LEN, text, n + 1);
+ return(0);
 }
 
 /**

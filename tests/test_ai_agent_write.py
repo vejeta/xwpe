@@ -945,3 +945,21 @@ def test_a_write_past_the_path_limit_that_climbs_out_writes_nothing(tmp_path):
         s._drain(1.0)
         assert "[agent] wrote" not in "\n".join(s.display()), "the pane says the file was written"
     assert outside.read_text() == SECRET, "the file beyond the workspace was written"
+
+
+BOM = b"\xef\xbb\xbf"
+
+
+def test_agent_write_keeps_the_files_byte_order_mark(tmp_path):
+    """The model reads an open file's text without its byte order mark (the
+    window does not show it); its write of the whole file still starts with
+    the mark, as the user's own Save does."""
+    t = tmp_path / "t.c"
+    trace = _trace_of(tmp_path)
+    with WpeSession(str(tmp_path), BOM + OLD.encode(), env_extra=_agent_env(trace, NEW_REPLY),
+                    filename="t.c") as s:
+        _ask(s, "change the return value in t.c")
+        _wait_review(s, trace)
+        written = t.read_bytes()
+        s.key("a", delay=0.5)
+    assert written == BOM + b"int main(void){return 7;}\n", "%r" % written

@@ -760,3 +760,33 @@ def test_16b_a_lone_cr_before_the_symbol_keeps_the_highlight(tmp_path):
         start = s.screen_col(TOTAL_LINE, byte)
         _painted_apart(s, row, _total_cols(s, TOTAL_LINE, byte),
                        range(FRAME + 1, start))
+
+
+# ---- a byte order mark at the start of another file ------------------------
+BOM_FILE_LINE = "int total;"
+# clangd 21 counts the mark as one unit of line 0 of a file it reads from
+# disk (measured: `foo` of "\ufeffint foo;" starts at character 5).
+BOM_UNITS = 1
+
+
+# @scenario SC-lsp-positions-17
+def test_17_a_location_on_the_first_line_of_a_file_with_a_byte_order_mark(tmp_path):
+    """A reference on line 0 of another file that starts with a byte order
+    mark: the server counted the mark, the editor's window of that file does
+    not hold it, so Messages says the column of `total` in the line as the
+    window shows it (link.c:1:5), not three bytes to its right."""
+    with Session(tmp_path, "F0") as s:
+        w = s.w
+        with open(str(tmp_path / "link.c"), "wb") as fh:
+            fh.write(b"\xef\xbb\xbf" + BOM_FILE_LINE.encode() + b"\n")
+        u = BOM_UNITS + byte_of(BOM_FILE_LINE, "total")
+        config = json.load(open(str(tmp_path / FAKE_CONFIG)))
+        config["answers"]["textDocument/references"] = [
+            {"uri": "@LINK@", "range": span(0, u, u + TOTAL_LEN)}]
+        with open(str(tmp_path / FAKE_CONFIG), "w") as fh:
+            json.dump(config, fh)
+        s.find("total")
+        s.ask("r", "textDocument/references")
+        want = "link.c:1:%d" % (byte_of(BOM_FILE_LINE, "total") + 1)
+        assert _wait_for(w, lambda: want in _screen(w), SAID_S), \
+            "Messages should list %s:\n%s" % (want, _screen(w))

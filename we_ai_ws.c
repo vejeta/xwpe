@@ -2901,15 +2901,46 @@ WpeAiWindowFile wpe_ai_window_file_state(FENSTER *f, const char *real, const Wpe
  * Save does; the pass after a Yes gives that identity back in @asked and
  * writes the text as a copy, and the window follows the file now there.
  * With no window open on the file there is no one to ask and a file under
- * the name is the file.
+ * the name is the file.  A window's file read with a byte order mark is
+ * written with it, though the model read the text without it
+ * (e_eol_signed_text).
  * Return: 0 when the file holds @text, -1 when not (@o says why, or says
  * to ask).
  */
+static int ws_write_judged_bytes(FENSTER *f, FENSTER *w, const char *real, const char *text,
+                                 const WpeWriteExpect *x, const WpeFileIdentity *asked,
+                                 WpeWriteOutcome *o);
+
 int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
                              const WpeWriteExpect *x, const WpeFileIdentity *asked,
                              WpeWriteOutcome *o)
 {
  FENSTER *w = ws_window_of_file(f, real, x);
+ char *made = NULL;
+ int rc;
+
+ if (w && e_eol_signed_text(e_window_text(w), text, &made) != 0)
+ {
+  memset(o, 0, sizeof *o);
+  o->err = ENOMEM;
+  return -1;
+ }
+ if (made)
+  text = made;
+ rc = ws_write_judged_bytes(f, w, real, text, x, asked, o);
+ free(made);
+ return rc;
+}
+
+/**
+ * ws_write_judged_bytes - The write of wpe_ai_write_judged_file, once the
+ * text is the file's bytes (its byte order mark included).
+ * @w: the window open on the file, or NULL; the rest as wpe_ai_write_judged_file's.
+ */
+static int ws_write_judged_bytes(FENSTER *f, FENSTER *w, const char *real, const char *text,
+                                 const WpeWriteExpect *x, const WpeFileIdentity *asked,
+                                 WpeWriteOutcome *o)
+{
  WpeAiDoor door;
  WsWritePlan plan;
  int rc;
