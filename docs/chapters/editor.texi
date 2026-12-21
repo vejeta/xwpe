@@ -87,6 +87,15 @@ covering the scroll bar; scroll right to read it.  A combining accent or a
 zero-width joiner takes a column of its own on the console, so the text
 after it and the window frame stay in place.
 
+A character that reorders the text around it (a right-to-left override or
+embedding, an isolate, a direction mark @samp{U+200E}, @samp{U+200F} or
+@samp{U+061C}, and the byte order mark) is shown as the replacement
+character @samp{U+FFFD}, one column wide, on the console and in the
+graphical windows alike, so a line cannot read in another order than the
+file holds it.  The cursor steps over it as over any other character, and
+saving writes the file's own bytes back.  The zero-width joiner and the
+combining accents are not in this set and are shown as they are.
+
 @kbd{Ctrl-U} undoes and @kbd{Ctrl-R} redoes one action at a time: an
 @key{Return} or a @key{Tab} with the indent it brought, a @key{Backspace}
 that re-indented a line, a deleted line, a replacement, every replacement

@@ -30,6 +30,12 @@ Bugs fixed in 1.6.x:
   the rule followed each C library's own reading, which on NetBSD also took
   an address with a trailing blank.  Such a spelling is refused now; write
   `http://10.0.0.1/`.
+* A right-to-left override, an embedding or isolate, a direction mark or a
+  byte order mark in a file is no longer sent to the terminal or to the
+  graphical window as itself, where a screen that reorders text could show
+  the line in another order than the file holds it.  The cell shows the
+  replacement character instead, one column wide; the cursor steps over it
+  as over any character, and saving keeps the file's own bytes.
 * The Metals Doctor window no longer shows its status icons as raw text such
   as "&#10060;" or "&#9989;".  On a UTF-8 terminal they show as the icons; on
   a terminal that cannot draw them they show as [x], [ok] and [!].  Every

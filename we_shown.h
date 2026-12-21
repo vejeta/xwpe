@@ -139,6 +139,31 @@ static inline int wpe_shown_is_invisible_char(unsigned long cp)
 
 #include "we_utf8.h"
 
+/* The one cell a screen shows for a character of that set: the replacement
+   character, which every terminal and every font draws. */
+#define WPE_SHOWN_CELL_STAND_IN 0xfffd
+
+/**
+ * wpe_shown_cell_char - What a screen cell holds for a character of a text.
+ * @cp: the character to draw, or a frame or scroll bar code.
+ *
+ * A text that holds a right-to-left override (or any other character
+ * wpe_shown_is_format_char names) must not reach a terminal or a font
+ * shaper as itself: it has no width, and a screen that applies the
+ * bidirectional rule would show the text after it in another order than
+ * the file holds it.  The cell takes the replacement character instead, one
+ * column wide, so the user sees where the character is and the cursor steps
+ * over it as over any other.  The file keeps its bytes; only the cell
+ * differs.
+ * Return: @cp, or WPE_SHOWN_CELL_STAND_IN for such a character.
+ */
+static inline int wpe_shown_cell_char(int cp)
+{
+ if (cp > 0 && wpe_shown_is_format_char((unsigned long)cp))
+  return WPE_SHOWN_CELL_STAND_IN;
+ return cp;
+}
+
 /**
  * wpe_shown_locale_is_utf8 - Does the screen take characters as UTF-8?
  *

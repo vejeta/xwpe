@@ -1,0 +1,85 @@
+/* test_shown.c -- unit test for the cell rule of the shown form (we_shown.h).
+ *
+ * What the user sees behind each group:
+ *  - a character that reorders the text around it (a right-to-left
+ *    override, an isolate, a direction mark, the byte order mark) is drawn as
+ *    the replacement character, never as itself;
+ *  - every other character, a frame code and a blank, stays what it is;
+ *  - the characters that must keep their look (the zero-width joiner and
+ *    non-joiner, a combining accent) are not in the set.
+ * Always runs; run it under ASan+UBSan too.
+ */
+#include <stdio.h>
+
+#include "linebuf.h"
+#include "../we_shown.h"
+
+#define CODE_NEXT_LINE 0
+#define CODE_ZWNJ 0x200c
+#define CODE_ZWJ 0x200d
+#define CODE_ACUTE 0x0301
+#define CODE_LETTER 'a'
+#define CODE_CJK 0x65e5
+
+static int fails;
+
+static void chk_int(const char *what, long got, long want)
+{
+ if (got != want) {
+  printf("FAIL: %s: got %ld want %ld\n", what, got, want);
+  fails++;
+ }
+}
+
+/** Every bidirectional control and the byte order mark has the stand-in. */
+static void test_format_chars_become_the_stand_in(void)
+{
+ static const int controls[] = {
+  0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069,
+  0x200e, 0x200f, 0x061c, 0xfeff
+ };
+ size_t i;
+
+ for (i = 0; i < sizeof controls / sizeof controls[0]; i++)
+  chk_int("a control is the stand-in", wpe_shown_cell_char(controls[i]),
+          WPE_SHOWN_CELL_STAND_IN);
+}
+
+/** What is not in the set is drawn as it is. */
+static void test_other_characters_stay(void)
+{
+ static const int kept[] = {
+  CODE_NEXT_LINE, CODE_LETTER, ' ', CODE_ZWNJ, CODE_ZWJ, CODE_ACUTE,
+  CODE_CJK, 0x2029, 0x202f, 0x2065, 0x206a
+ };
+ size_t i;
+
+ for (i = 0; i < sizeof kept / sizeof kept[0]; i++)
+  chk_int("a plain character stays", wpe_shown_cell_char(kept[i]), kept[i]);
+ chk_int("a frame code stays", wpe_shown_cell_char(-1), -1);
+}
+
+/** The stand-in is not itself replaced, and takes one column (one cell). */
+static void test_the_stand_in_is_one_column(void)
+{
+ int cols;
+ int cp;
+
+ chk_int("the stand-in is not in the set",
+         wpe_shown_is_format_char(WPE_SHOWN_CELL_STAND_IN), 0);
+ chk_int("the stand-in's bytes", e_utf8_glyph_at(
+          (const unsigned char *)"\xef\xbf\xbd", 3, &cp, &cols), 3);
+ chk_int("the stand-in's character", cp, WPE_SHOWN_CELL_STAND_IN);
+ chk_int("the stand-in's columns", cols, 1);
+}
+
+int main(void)
+{
+ test_format_chars_become_the_stand_in();
+ test_other_characters_stay();
+ test_the_stand_in_is_one_column();
+ if (fails)
+  return 1;
+ puts("test_shown: ok");
+ return 0;
+}

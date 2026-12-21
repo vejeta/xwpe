@@ -51,14 +51,18 @@ extern char *ctree[5];
 #include <wchar.h>
 #include "we_grid.h"
 #include "we_paint.h"
+#include "we_shown.h"
 
 #define SCHIRM_INBOUNDS(x, y) \
  ((unsigned)(x) < (unsigned)MAXSCOL && (unsigned)(y) < (unsigned)MAXSLNS)
 
+/* The one write of a cell's character, for every text and every backend: a
+   character that reorders the text around it is stored as its stand-in, so
+   no display is ever sent it (wpe_shown_cell_char). */
 #define e_pr_char(x, y, c, frb) do { \
  if (SCHIRM_INBOUNDS(x, y)) { \
   int _sc_i = (y) * MAXSCOL + (x); \
-  schirm[_sc_i].ch = (c); \
+  schirm[_sc_i].ch = wpe_shown_cell_char(c); \
   schirm[_sc_i].attr = (frb); \
   schirm[_sc_i].flags = 0; \
   wpe_paint_cells++; \

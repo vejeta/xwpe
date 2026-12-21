@@ -1959,6 +1959,13 @@ TESTS += test_fit
 test_fit_SOURCES = tests/test_fit.c tests/linebuf.h we_fit.c we_fit.h we_shown.h we_fmt.c we_utf8.h
 test_fit_CFLAGS = $(TEST_CFLAGS)
 
+# The cell rule of the shown form (we_shown.h): a character that reorders the
+# text around it is stored in a screen cell as its stand-in.
+check_PROGRAMS += test_shown
+TESTS += test_shown
+test_shown_SOURCES = tests/test_shown.c tests/linebuf.h we_shown.h we_utf8.h
+test_shown_CFLAGS = $(TEST_CFLAGS)
+
 # One layout path for every box: the layout owner (we_layout.c).
 # tests/check-box-layout.sh fails when a box's place is computed outside
 # the owner, a display lays the windows out on its own, or a background is
@@ -2539,6 +2546,8 @@ EXTRA_DIST = \
   tests/test_helpbuf.c \
   tests/test_fmt.c \
   tests/test_fit.c \
+  tests/test_shown.c \
+  tests/test_shown_bidi.py \
   tests/test_fit_oracle.py \
   tests/data/path-fit-cases.tsv \
   tests/test_fmt_sites.py \
@@ -3508,6 +3517,7 @@ EXTRA_DIST = \
   tests/wayland/test_user_screen.py \
   tests/wayland/test_utf8_border_cells.py \
   tests/wayland/test_cluster_marks.py \
+  tests/wayland/test_shown_bidi.py \
   tests/wayland/test_utf8_typing.py \
   tests/wayland/test_waitline_both.py \
   tests/wayland/test_scrollbar_pixels.py \
@@ -3629,6 +3639,7 @@ EXTRA_DIST = \
   tests/x11/test_typed_text_is_text.py \
   tests/x11/test_utf8_border_cells.py \
   tests/x11/test_cluster_marks.py \
+  tests/x11/test_shown_bidi.py \
   tests/x11/test_utf8_typing.py \
   tests/x11/test_waitline_both.py \
   tests/x11/test_window_kind.py \
