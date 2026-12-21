@@ -296,6 +296,10 @@ static inline int e_utf8_char_before(const unsigned char *s, int pos, int len)
    the cluster's bytes but are not drawn. */
 #define E_CLUSTER_MAX_MARKS 4
 
+/* The most bytes one cluster holds: its base and the marks kept to be drawn,
+   each at most E_UTF8_MAX_BYTES. */
+#define E_CLUSTER_MAX_BYTES (E_UTF8_MAX_BYTES * (1 + E_CLUSTER_MAX_MARKS))
+
 /* What e_utf8_scalar_at answers for bytes that are no character. */
 #define E_UTF8_NO_CHARACTER (-1)
 
@@ -305,6 +309,7 @@ static inline int e_utf8_char_before(const unsigned char *s, int pos, int len)
 /* One character of a row as the user sees it: a base and the marks after it. */
 typedef struct {
  int bytes;                       /* every byte of the cluster, all marks */
+ int base_bytes;                  /* the bytes of the cluster's first code point */
  int cols;                        /* 1 or 2, never 0 */
  int base;                        /* what to draw; ' ' for marks alone; 0 = no character */
  int nmarks;                      /* marks kept to draw, 0..E_CLUSTER_MAX_MARKS */
@@ -436,6 +441,7 @@ static inline int e_utf8_cluster_at(const unsigned char *s, int avail,
  int cp, w, n, at, mark, mn;
 
  c->bytes = 0;
+ c->base_bytes = 0;
  c->cols = 1;
  c->base = 0;
  c->nmarks = 0;
@@ -445,6 +451,7 @@ static inline int e_utf8_cluster_at(const unsigned char *s, int avail,
   return(0);
  n = e_utf8_scalar_at(s, avail, &cp);
  c->bytes = n;
+ c->base_bytes = n;
  if (cp != E_UTF8_NO_CHARACTER)
   c->base = cp;
  at = n;
@@ -471,6 +478,52 @@ static inline int e_utf8_cluster_at(const unsigned char *s, int avail,
   at += mn;
  }
  c->bytes = at;
+ return(at);
+}
+
+/**
+ * e_utf8_cluster_of_scalars - The cluster of the code points a cell holds.
+ * @cps: the cell's code points, @count of them, 0 for none; @c: receives it.
+ *
+ * A terminal of its own (we_vterm.c) hands over what the program sent as the
+ * code points of one cell, its letter first and then the marks that belong to
+ * it, and the same rule that reads a row of the editor's text decides which
+ * of them are one character here: a cell is drawn whole, and a cell no
+ * program filled is a blank.  Marks past E_CLUSTER_MAX_MARKS are dropped, as
+ * they are in a row.  The cluster has no text of its own: @c->bytes and
+ * @c->base_bytes stay 0.
+ * Return: the code points the cluster took, from 0 to @count.
+ */
+static inline int e_utf8_cluster_of_scalars(const int *cps, int count,
+                                            EUtf8Cluster *c)
+{
+ int at = 0, mn, mark;
+
+ c->bytes = 0;
+ c->base_bytes = 0;
+ c->cols = 1;
+ c->base = WPE_SHOWN_BLANK;
+ c->nmarks = 0;
+ for (mn = 0; mn < E_CLUSTER_MAX_MARKS; mn++)
+  c->marks[mn] = 0;
+ if (cps == NULL || count < 1 || cps[0] < 1)
+  return(0);
+ if (e_utf8_takes_marks(cps[0]))
+ {
+  c->base = cps[0];
+  if (e_utf8_scalar_cols(cps[0]) >= E_CLUSTER_WIDE_COLS)
+   c->cols = E_CLUSTER_WIDE_COLS;
+  at = 1;
+ }
+ for (mn = at; mn < count; mn++)
+ {
+  mark = cps[mn];
+  if (!e_utf8_is_mark(mark))
+   break;
+  if (c->nmarks < E_CLUSTER_MAX_MARKS)
+   c->marks[c->nmarks++] = mark;
+  at = mn + 1;
+ }
  return(at);
 }
 
@@ -538,5 +591,11 @@ static inline int e_utf8_last_scalar(const unsigned char *s, int pos, int len)
 {
  return(e_utf8_char_before(s, pos, len));
 }
+
+/* The shown-form owner's unit of a text asks the cluster rule above, so it is
+   defined once this header is complete: we_shown.h is included again here,
+   and a file that included we_shown.h first gets its unit from this include. */
+#define WE_UTF8_CLUSTER_READY 1
+#include "we_shown.h"
 
 #endif

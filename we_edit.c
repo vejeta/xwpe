@@ -5525,14 +5525,26 @@ int e_codepoint_to_utf8(int cp, unsigned char *out)
  return(wpe_codepoint_utf8(cp, out));
 }
 
+/**
+ * e_utf8_visual_len - The columns the characters of @s take on the screen.
+ * @s: the row's bytes; @bytes: how many of them may be read.
+ *
+ * What the user gets: a cursor placed at the end of a row of Messages stands
+ * where the row's text ends, so the answer a program waits for appears where
+ * the user is looking.  A letter with the marks typed after it is the one
+ * cell they are drawn in and a wide letter its two, as the cluster owner
+ * (we_utf8.h) counts them.
+ */
 int e_utf8_visual_len(unsigned char *s, int bytes)
 {
  int pos = 0, vcols = 0;
 
  while (pos < bytes && s[pos])
  {
-  vcols++;
-  pos += e_utf8_seq_len(s + pos, bytes - pos);
+  EUtf8Cluster c;
+
+  pos += e_utf8_cluster_at(s + pos, bytes - pos, &c);
+  vcols += c.cols;
  }
  return vcols;
 }

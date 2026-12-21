@@ -89,7 +89,7 @@ static int box_tab_put(char **buf, size_t *len, size_t *cap, int col)
  * @text/@len: the line as given; @cells: receives its width in columns.
  * Return: a malloc'd clean text, or NULL when memory is short.
  *
- * A tab is spaces to the next stop; every other byte is what wpe_shown_unit says (a control byte
+ * A tab is spaces to the next stop; every other unit is what wpe_shown_cluster says (a control byte
  * is ^ and a letter, DEL is ^?, a byte that is no character is \xNN, a character that reorders
  * the text around it is \uNNNN), so nothing a hook or a file holds reaches the terminal as a control.
  */
@@ -101,7 +101,7 @@ static char *box_clean(const char *text, size_t len, int *cells)
 
  if (box_clean_put(&buf, &blen, &cap, "", 0) != 0) return NULL;
  while (i < len) {
-  WpeShownUnit u = wpe_shown_unit((const unsigned char *)text + i, (int)(len - i));
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)text + i, (int)(len - i));
 
   if (u.kind == WPE_SHOWN_TAB) {
    int pad = box_tab_put(&buf, &blen, &cap, col);
@@ -241,7 +241,7 @@ static char *box_row_open(WpeBoxRows *b, int width)
  attr = realloc(b->row_attr, (size_t)b->cap_rows * sizeof *attr);
  if (!attr) return NULL;
  b->row_attr = attr;
- buf = malloc((size_t)width * E_UTF8_MAX_BYTES + 1);
+ buf = malloc((size_t)width * E_CLUSTER_MAX_BYTES + 1);
  return buf;
 }
 
@@ -262,8 +262,9 @@ static void box_row_close(WpeBoxRows *b, char *buf, size_t len, int cells, int w
  * box_layout_line - Lay one source line out as rows.
  * @b: the rows; @l: the line; @width: the columns of a row.  Return 0, or -1 when memory is short.
  *
- * It breaks between characters, never inside one.  Every row after the first starts with the
- * continuation mark, which is part of the width.
+ * It breaks between the units a text is drawn in, never inside one, so a
+ * letter keeps the marks typed after it.  Every row after the first starts
+ * with the continuation mark, which is part of the width.
  */
 static int box_layout_line(WpeBoxRows *b, BoxLine *l, int width)
 {
@@ -275,7 +276,7 @@ static int box_layout_line(WpeBoxRows *b, BoxLine *l, int width)
  l->row0 = b->n_rows;
  if (!buf) return -1;
  while (i < total) {
-  WpeShownUnit u = wpe_shown_unit(s + i, (int)(total - i));
+  WpeShownUnit u = wpe_shown_cluster(s + i, (int)(total - i));
   int bytes = u.bytes, w = u.cells;
 
   if (cells + w > width) {

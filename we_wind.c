@@ -520,16 +520,17 @@ void e_invalidate_area(int xa, int ya, int xe, int ye)
 }
 
 /**
- * message_glyph_bytes - The bytes of the unit at @s, and its cells.
+ * message_unit_bytes - The bytes of the unit at @s, and its cells.
  * @s: the text there; @avail: the bytes left; @cols: receives its cells.
  *
  * The unit and its cells are the shown-form rule's (we_shown.h), the ones
- * e_pr_text draws a message row with, so a row is wrapped where it is drawn.
- * Return: the bytes of the unit, 1 to 4.
+ * e_pr_text draws a message row with, so a row is wrapped where it is drawn
+ * and a letter keeps the accent typed after it.
+ * Return: the bytes of the unit.
  */
-static int message_glyph_bytes(const char *s, int avail, int *cols)
+static int message_unit_bytes(const char *s, int avail, int *cols)
 {
- WpeShownUnit u = wpe_shown_unit((const unsigned char *)s, avail);
+ WpeShownUnit u = wpe_shown_cluster((const unsigned char *)s, avail);
 
  *cols = u.cells;
  return u.bytes;
@@ -559,7 +560,7 @@ char **StringToStringArray(char *str, int *maxLen, int minWidth, int *anzahl)
 
  for (k = 0, i = 0; str[i]; i += step)
  {
-  nb = message_glyph_bytes(str + i, len - i, &gcols);
+  nb = message_unit_bytes(str + i, len - i, &gcols);
   step = nb;
   if (cols + gcols > max || str[i] == '\n')
   {

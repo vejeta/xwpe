@@ -11,6 +11,7 @@
 #include "we_buffer.h"
 #include "we_thumb.h"
 #include "we_lineend.h"
+#include "we_fit.h"
 #include "we_render.h"
 #include "we_mousedrain.h"
 
@@ -551,7 +552,8 @@ typedef struct
  int xa, ya;       /* the cell the press was on */
  int xdif;         /* how far the name's first cell is left of the pointer */
  int xn, yn;       /* where the name is drawn now */
- int c;            /* the first cell of the name inside the row */
+ int c;            /* the first byte of the name inside the row */
+ int clen;         /* the name's bytes inside the row, up to a blank */
  int mlen;         /* the name's width in cells (not bytes) */
  char *file;       /* the name as cells */
  char *bgrd;       /* the screen under it */
@@ -585,8 +587,11 @@ static void e_fl_name_start(EFlCarry *d)
    c += 3;
  }
  d->c = c;
- for (d->mlen = 1; name[c + d->mlen] && name[c + d->mlen] != ' '; d->mlen++)
+ for (d->clen = 0; name[c + d->clen] && name[c + d->clen] != ' '; d->clen++)
   ;
+ d->mlen = wpe_fit_span_cells(name + c, d->clen);
+ if (d->mlen < 1)
+  d->mlen = 1;
  d->file = MALLOC(d->mlen * sizeof(SCREENCELL));
  d->bgrd = MALLOC(d->mlen * sizeof(SCREENCELL));
 }
@@ -597,13 +602,13 @@ static void e_fl_name_start(EFlCarry *d)
  *
  * A name that is already a file of the window is opened by the release
  * instead of carried; any other name is lifted off the list and follows the
- * pointer until the release.
+ * pointer until the release.  What is carried is the cells the name is drawn
+ * in, so a letter above ASCII travels as the letter and not as its bytes.
  */
 static void e_fl_name_lift(EFlCarry *d, int x, int y)
 {
  FLWND *fw = d->fw;
  SCREENCELL *cells = (SCREENCELL *)d->file;
- int i;
 
  if (fw->srcha < 0)
  {
@@ -616,12 +621,8 @@ static void e_fl_name_lift(EFlCarry *d, int x, int y)
   }
   d->xdif -= (d->c + 1);
  }
- for (i = 0; i < d->mlen; i++)
- {
-  cells[i].ch = *(fw->df->name[fw->nf] + d->c + i);
-  cells[i].attr = fw->f->fb->fz.fb;
-  cells[i].flags = 0;
- }
+ d->mlen = wpe_cells_of_text(cells, d->mlen, fw->df->name[fw->nf] + d->c,
+                             fw->f->fb->fz.fb);
  d->xn = x;
  d->yn = y;
  e_gt_btstr(x - d->xdif, y, d->mlen, d->bgrd);

@@ -128,6 +128,10 @@ void        wpe_grid_use_alloc(const WpeGridAlloc *ops);
 /* The most code points one cell holds: a base and its marks. */
 #define WPE_CELL_SCALARS_MAX   (1 + E_CLUSTER_MAX_MARKS)
 
+/* The cells one cluster fills: a wide one and the blank that carries its
+   second half. */
+#define WPE_CLUSTER_CELLS_MAX  E_CLUSTER_WIDE_COLS
+
 /* The bytes of a cell's text: its code points, each at most
    E_UTF8_MAX_BYTES, and one to spare. */
 #define WPE_CELL_UTF8_MAX      (WPE_CELL_SCALARS_MAX * E_UTF8_MAX_BYTES + 1)
@@ -150,11 +154,22 @@ int e_put_cluster_cell(int sx, int sy, const EUtf8Cluster *c, int frb,
    edge still has.  Returns the cells painted. */
 int e_put_blank_cells(int sx, int sy, int cells, int last, int frb);
 
-/* Draw @text at (@x, @y): one character per cell, a wide one two, a blank
-   before and after as e_pr_str does.  @pad_to > 0 fills with blanks up to
-   that many cells.  @hot >= 0 draws that character (counted in characters,
-   not bytes) in @col_hot: a caption's hot key.  Return: the cells the text
-   took. */
+/* Draw one unit of a text (wpe_shown_cluster) at (@x, @y) in @attr: a letter
+   with its marks in one cell, a wide one in two, an escape in the cells it is
+   written in.  Return the cells it took.  Every writer of a caption, a field
+   or a name draws its units here, so a text takes the cells wpe_fit_cells
+   counts for it. */
+int e_pr_shown_unit(int x, int y, const WpeShownUnit *u, int attr);
+
+/* The cells a text is drawn in, for a picture of it: the name a drag carries,
+   a rectangle saved for a repaint.  Return the cells written, at most @room. */
+int wpe_cells_of_text(SCREENCELL *cells, int room, const char *text, int attr);
+
+/* Draw @text at (@x, @y): a letter with its marks in one cell, a wide one in
+   two, a blank before and after as e_pr_str does.  @pad_to > 0 fills with
+   blanks up to that many cells.  @hot >= 0 draws that character (counted in
+   characters, not bytes) in @col_hot: a caption's hot key.  Return: the cells
+   the text took. */
 int e_pr_text(int x, int y, const char *text, int col, int pad_to,
               int hot, int col_hot);
 

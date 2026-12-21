@@ -2256,6 +2256,42 @@ def _fit_is_format_char(cp):
             or cp in (0x200E, 0x200F, 0x061C, 0xFEFF))
 
 
+def _fit_is_invisible_char(cp):
+    """The characters of no column that join nothing: a zero-width space, the
+    word joiner and its neighbours, the Mongolian selectors, the Hangul
+    fillers, the shorthand and musical controls and the language tag
+    (wpe_shown_is_invisible_char, we_shown.h)."""
+    return (cp == 0x200B or 0x2060 <= cp <= 0x206F
+            or 0x180B <= cp <= 0x180E
+            or cp in (0x3164, 0xFFA0)
+            or 0x1BCA0 <= cp <= 0x1BCA3
+            or 0x1D173 <= cp <= 0x1D17A
+            or cp == 0xE0001)
+
+
+def _fit_is_mark(cp):
+    """A mark: a character the locale gives no column that belongs to the
+    letter before it (e_utf8_is_mark, we_utf8.h)."""
+    if cp < FIT_BLANK or FIT_DEL <= cp <= FIT_C1_LAST:
+        return False
+    if _fit_is_format_char(cp) or _fit_is_invisible_char(cp):
+        return False
+    return _fit_libc_wcwidth()(cp) == 0
+
+
+def _fit_mark_len(data, i, end):
+    """The bytes of the mark at data[i], or 0 when what is there is none."""
+    n = _fit_charlen(data[i])
+    if n < 2 or n > end - i:
+        return 0
+    if any(data[i + k] & 0xC0 != 0x80 for k in range(1, n)):
+        return 0
+    cp = _fit_codepoint(data[i:i + n])
+    if not _fit_scalar_is_valid(cp, n) or not _fit_is_mark(cp):
+        return 0
+    return n
+
+
 def _fit_scalar_is_valid(cp, n):
     if cp < FIT_MIN_FOR_BYTES[n]:
         return False
@@ -2289,6 +2325,17 @@ def _fit_hex(raw):
     return b"".join(b"\\x%02x" % c for c in raw)
 
 
+def _fit_marks_after(data, i, end, used):
+    """The bytes of the unit at data[i] once the marks after it are taken:
+    a letter and its marks are one unit (e_utf8_cluster_at, we_utf8.h)."""
+    while i + used < end:
+        n = _fit_mark_len(data, i + used, end)
+        if not n:
+            break
+        used += n
+    return used
+
+
 def _fit_unit(data, i, end):
     """(bytes used, cells, shown text) of the unit at data[i]."""
     c = data[i]
@@ -2296,7 +2343,8 @@ def _fit_unit(data, i, end):
         flip = b"?" if c == FIT_DEL else bytes([c + FIT_CTRL_FLIP])
         return 1, 2, b"^" + flip
     if c < FIT_ASCII_END:
-        return 1, 1, bytes([c])
+        used = _fit_marks_after(data, i, end, 1)
+        return used, 1, data[i:i + used]
     n = _fit_charlen(c)
     if n > end - i or any(data[i + k] & 0xC0 != 0x80 for k in range(1, n)):
         n = 1
@@ -2312,7 +2360,11 @@ def _fit_unit(data, i, end):
     if _fit_is_format_char(cp):
         return n, 6, b"\\u%04x" % cp
     width = _fit_libc_wcwidth()(cp)
-    return n, width if width > 1 else 1, raw
+    # A letter and the marks typed after it are one unit, in the cells of the
+    # letter; marks with no letter before them are one unit on a blank.
+    cells = 1 if _fit_is_mark(cp) else (width if width > 1 else 1)
+    used = _fit_marks_after(data, i, end, n)
+    return used, cells, data[i:i + used]
 
 
 def _fit_cells(data, start=0, end=None):

@@ -5789,26 +5789,29 @@ static void e_ai_chat_send(FENSTER *f, const char *text)
 /**
  * ai_in_prev - Byte index of the character before @p in the input.
  *
- * Steps over the glyph the editor's own Left and Backspace step over: a
- * whole multibyte character, or one byte of text that is no character.
+ * Steps over the character the editor's own Left and Backspace step over: a
+ * letter with the marks typed after it, or one byte of text that is no
+ * character, so a request never splits an accent from its letter.
  */
 static int ai_in_prev(int p)
 {
  if (p <= 0) return 0;
- return e_utf8_char_before((const unsigned char *)g_ai_input, p,
-                           g_ai_input_len);
+ return e_utf8_cluster_before((const unsigned char *)g_ai_input, p,
+                              g_ai_input_len);
 }
 /**
  * ai_in_next - Byte index of the character after @p in the input.
  *
- * Steps over the glyph the editor's own Right and Delete step over, the same
- * one ai_in_prev steps back over.
+ * Steps over the character the editor's own Right and Delete step over, the
+ * same one ai_in_prev steps back over.
  */
 static int ai_in_next(int p)
 {
+ EUtf8Cluster c;
+
  if (p >= g_ai_input_len) return g_ai_input_len;
- return p + e_utf8_seq_len((const unsigned char *)g_ai_input + p,
-                           g_ai_input_len - p);
+ return p + e_utf8_cluster_at((const unsigned char *)g_ai_input + p,
+                              g_ai_input_len - p, &c);
 }
 /**
  * ai_in_bol - Start of the input line holding byte @p.

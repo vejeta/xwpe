@@ -19,11 +19,9 @@
 
 /* we_utf8.h is included after the two predicates below, which it asks to
    tell a mark from a character that must stay a cell of its own; the include
-   guards make either header first work. */
-
-/* The room one unit's shown text needs: a C1 control is two bytes written
-   \xnn each (eight characters); the others are shorter. */
-#define WPE_SHOWN_UNIT_MAX   10
+   guards make either header first work.  What a unit is, and the room its
+   shown text needs, stand after that include: a unit of a drawn text is a
+   cluster, so its room is the cluster owner's. */
 
 #define WPE_SHOWN_BLANK      0x20
 #define WPE_SHOWN_DEL        0x7f
@@ -43,14 +41,6 @@
    left to the caller, whose tab stops mean something or nothing), or an
    escape written in its place. */
 typedef enum { WPE_SHOWN_GLYPH, WPE_SHOWN_TAB, WPE_SHOWN_ESCAPE } WpeShownKind;
-
-typedef struct {
- WpeShownKind kind;
- int  bytes;                      /* read from the input, 1 to 4 */
- int  cells;                      /* the shown form's cells */
- int  len;                        /* bytes of @text */
- char text[WPE_SHOWN_UNIT_MAX];   /* the glyph itself, ^X, \xnn or \uNNNN */
-} WpeShownUnit;
 
 /* The characters that reorder the text around them: the bidirectional
    embeddings and overrides (LRE, RLE, PDF, LRO, RLO), the isolates (LRI, RLI,
@@ -137,8 +127,6 @@ static inline int wpe_shown_is_invisible_char(unsigned long cp)
  return 0;
 }
 
-#include "we_utf8.h"
-
 /* The one cell a screen shows for a character of that set: the replacement
    character, which every terminal and every font draws. */
 #define WPE_SHOWN_CELL_STAND_IN 0xfffd
@@ -191,6 +179,43 @@ static inline int shown_put_hex(char *dst, unsigned char c)
  dst[3] = WPE_SHOWN_HEX_DIGITS[c & WPE_SHOWN_HEX_MASK];
  return WPE_SHOWN_HEX_CELLS;
 }
+
+#include "we_utf8.h"
+
+#endif   /* WE_SHOWN_H: the predicates we_utf8.h asks for are defined. */
+
+/* A unit of a shown text is a cluster: a letter with the marks typed after
+   it, or the escape that stands for a byte no terminal should be sent.  The
+   cluster rule asks the predicates above, so what a unit is, and the units
+   themselves, are defined once we_utf8.h is complete.  we_utf8.h includes
+   this file again at its own end, with WE_UTF8_CLUSTER_READY set, so
+   whichever of the two headers a file includes first, a unit is there once. */
+#if defined(WE_UTF8_CLUSTER_READY) && !defined(WE_SHOWN_UNITS)
+#define WE_SHOWN_UNITS
+
+/* The bytes a reader of one unit may take from a text: a letter and the
+   marks the grid keeps, each at most E_UTF8_MAX_BYTES.  A reader stops at
+   the first code point that is no mark, and a text ends in a NUL byte that
+   is none, so a caller with such a text may pass this whole room. */
+#define WPE_SHOWN_UNIT_READ  E_CLUSTER_MAX_BYTES
+
+/* The room one unit's shown text needs: a cluster as the text holds it, or
+   an escape (a C1 control is two bytes written \xnn each, eight
+   characters). */
+#define WPE_SHOWN_UNIT_MAX   E_CLUSTER_MAX_BYTES
+
+/* What a unit of a text is: a character drawn as it is, a tab (shown ^I
+   here, and left to the caller, whose tab stops mean something or nothing),
+   or an escape written in its place.  @bytes are the bytes of the text the
+   unit reads: one code point for wpe_shown_unit, a letter with its marks
+   for wpe_shown_cluster. */
+typedef struct {
+ WpeShownKind kind;
+ int  bytes;                      /* read from the input */
+ int  cells;                      /* the shown form's cells */
+ int  len;                        /* bytes of @text */
+ char text[WPE_SHOWN_UNIT_MAX];   /* the glyph itself, ^X, \xnn or \uNNNN */
+} WpeShownUnit;
 
 /** shown_unit_control - A control byte is ^X, DEL is ^?, a tab is ^I. */
 static inline WpeShownUnit shown_unit_control(unsigned char c)
@@ -254,35 +279,79 @@ static inline WpeShownUnit shown_unit_glyph(const unsigned char *s, int bytes,
 }
 
 /**
- * wpe_shown_unit - The unit that starts at @s: one character, or the one
- * escape that stands for a byte or a character no terminal should be sent.
- * @s: the first byte; @avail: the bytes that may be read.
+ * shown_unit_of - The shown form of the cluster @c that starts at @s.
+ * @marks: non-zero to take the whole cluster, zero for its first code point.
  *
- * Nothing is copied that was not classified here, so a name a user did not
- * write never reaches the screen as a control.  A control byte is ^X (DEL
- * ^?, a tab ^I and kind WPE_SHOWN_TAB); a byte that is no character, a cut
- * or overlong sequence, a surrogate and a C1 control (U+0080..U+009F) are
- * written \xnn per byte, lower-case; a character that reorders or hides text
- * is written \uNNNN.  A combining mark is a glyph.  The cells are what the
- * shown form takes when drawn, so what is counted is what is written.
- * Return: the unit.
+ * The classification of one character, whichever reader asked: what is
+ * copied is what was classified here, so a name a user did not write never
+ * reaches the screen as a control.
  */
-static inline WpeShownUnit wpe_shown_unit(const unsigned char *s, int avail)
+static inline WpeShownUnit shown_unit_of(const unsigned char *s,
+                                         const EUtf8Cluster *c, int marks)
 {
- int cp, cols, n;
+ int cp = c->base;
+ int n = c->base_bytes;
 
  if (s[0] < WPE_SHOWN_BLANK || s[0] == WPE_SHOWN_DEL)
   return shown_unit_control(s[0]);
  if (s[0] < WPE_SHOWN_ASCII_END)
-  return shown_unit_glyph(s, 1, 1);
- n = e_utf8_glyph_at(s, avail, &cp, &cols);
+  return shown_unit_glyph(s, marks ? c->bytes : 1, 1);
  if (n < 2 || cp == 0)
   return shown_unit_hex(s, 1);
  if (cp >= WPE_SHOWN_C1_FIRST && cp <= WPE_SHOWN_C1_LAST)
   return shown_unit_hex(s, n);
  if (wpe_shown_is_format_char((unsigned long)cp))
   return shown_unit_format((unsigned long)cp, n);
- return shown_unit_glyph(s, n, cols);
+ return shown_unit_glyph(s, marks ? c->bytes : n, c->cols);
+}
+
+/**
+ * wpe_shown_unit - The unit of ONE code point that starts at @s: that
+ * character, or the one escape that stands for a byte or a character no
+ * terminal should be sent.
+ * @s: the first byte; @avail: the bytes that may be read.
+ *
+ * A control byte is ^X (DEL ^?, a tab ^I and kind WPE_SHOWN_TAB); a byte
+ * that is no character, a cut or overlong sequence, a surrogate and a C1
+ * control (U+0080..U+009F) are written \xnn per byte, lower-case; a
+ * character that reorders or hides text is written \uNNNN.  A combining mark
+ * is a glyph.  The cells are what the shown form takes when drawn, so what
+ * is counted is what is written.
+ *
+ * A reader that lays a text out or draws it asks wpe_shown_cluster instead,
+ * which takes a letter's marks with it; this one is for the readers that
+ * answer for one code point at a time: the wire's text and a command a user
+ * is asked to approve.
+ * Return: the unit.
+ */
+static inline WpeShownUnit wpe_shown_unit(const unsigned char *s, int avail)
+{
+ EUtf8Cluster c;
+
+ (void)e_utf8_cluster_at(s, avail, &c);
+ return shown_unit_of(s, &c, 0);
+}
+
+/**
+ * wpe_shown_cluster - The unit a text is counted and drawn in: a letter with
+ * the marks that belong to it, or the one escape that stands for a byte or a
+ * character no terminal should be sent.
+ * @s: the first byte; @avail: the bytes that may be read, WPE_SHOWN_UNIT_READ
+ * for a text that ends in a NUL byte.
+ *
+ * What the user gets: an accent typed after a letter takes no cell of its
+ * own, so a title, a caption, a message and a file name are as wide as they
+ * look and are cut between letters, never between a letter and its accent.
+ * The classification is wpe_shown_unit's, and a mark with no letter before it
+ * is one unit on a blank, as the cell that holds it reads.
+ * Return: the unit; @bytes are the bytes of the text it read.
+ */
+static inline WpeShownUnit wpe_shown_cluster(const unsigned char *s, int avail)
+{
+ EUtf8Cluster c;
+
+ (void)e_utf8_cluster_at(s, avail, &c);
+ return shown_unit_of(s, &c, 1);
 }
 
 #endif

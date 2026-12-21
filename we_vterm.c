@@ -112,13 +112,20 @@ static int e_vt_cell_attr(VTermScreen *vs, VTermScreenCell *cell)
 /* -------------------------------------------------------------- rendering */
 
 /* e_vt_paint_cell - Render one VT cell at (x,y) into schirm and return
-   how many extra columns it consumed (1 for a wide/CJK glyph, else 0). */
+   how many extra columns it consumed (1 for a wide/CJK glyph, else 0).
+
+   A cell holds the code points the program sent for it, its letter first and
+   then the marks that belong to it, so the cluster owner decides which of
+   them are one character and how wide it is: a program that prints a letter
+   and its accent shows the accent on the letter, as the editor's own text
+   does, and never the letter alone. */
 static int e_vt_paint_cell(VTermScreen *vs, int x, int y)
 {
  VTermScreenCell cell;
  VTermPos pos;
  EUtf8Cluster glyph;
- int attr, cp, cw;
+ int scalars[VTERM_MAX_CHARS_PER_CELL];
+ int attr, i;
 
  pos.row = y;
  pos.col = x;
@@ -129,10 +136,9 @@ static int e_vt_paint_cell(VTermScreen *vs, int x, int y)
  }
 
  attr = e_vt_cell_attr(vs, &cell);
- cp = (cell.chars[0] != 0) ? (int)cell.chars[0] : ' ';
- cw = (cell.width >= 2) ? 2 : 1;
-
- wpe_cluster_of_scalar(&glyph, cp, cw);
+ for (i = 0; i < VTERM_MAX_CHARS_PER_CELL; i++)
+  scalars[i] = (int)cell.chars[i];
+ (void)e_utf8_cluster_of_scalars(scalars, VTERM_MAX_CHARS_PER_CELL, &glyph);
  return e_put_cluster_cell(x, y, &glyph, attr, x + 1 < MAXSCOL);
 }
 

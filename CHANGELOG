@@ -61,6 +61,16 @@ Bugs fixed in 1.6.x:
 * On a help page, the cursor stays on its character when you turn the mouse
   wheel or move the window.  It used to jump two columns right for every
   link before it on the row.
+* A letter and the accent typed after it are one character in the text the
+  editor draws itself: a window's title, a dialog's field, a list of file
+  names, the assistant's boxes and the screen of a program you ran.  The
+  accent used to take a cell of its own there, so a title was one cell
+  wider than it looked, the caret of a field stood on a wide letter instead
+  of after it, a file name above ASCII showed as blanks in the file
+  manager, and a program's own accent was dropped from its screen.  The
+  keys of a field and of the assistant's input row now step over a letter
+  and its accent together, and a paste into a field is cut between
+  letters.
 * A wide character (an emoji, a CJK letter) that falls on the last column of
   a window is no longer drawn over the scroll bar.  That cell stays blank;
   scroll right to read the character.

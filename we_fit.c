@@ -53,7 +53,7 @@ typedef struct {
 static char   fit_home[FIT_HOME_MAX];
 static size_t fit_home_len;
 
-/** fit_avail - The bytes of a span as the int the glyph reader takes. */
+/** fit_avail - The bytes of a span as the int the shown-form reader takes. */
 static int fit_avail(size_t from, size_t to)
 {
  size_t room = to - from;
@@ -70,7 +70,7 @@ static int fit_span_cells(const char *t, size_t from, size_t to)
  size_t i = from;
 
  while (i < to) {
-  WpeShownUnit u = wpe_shown_unit((const unsigned char *)t + i, fit_avail(i, to));
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)t + i, fit_avail(i, to));
 
   cells += u.cells;
   i += (size_t)u.bytes;
@@ -88,7 +88,7 @@ static size_t fit_prefix_end(const char *t, size_t from, size_t to, int room)
  size_t i = from;
 
  while (i < to) {
-  WpeShownUnit u = wpe_shown_unit((const unsigned char *)t + i, fit_avail(i, to));
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)t + i, fit_avail(i, to));
 
   if (cells + u.cells > room)
    break;
@@ -108,7 +108,7 @@ static size_t fit_suffix_start(const char *t, size_t from, size_t to, int room)
  size_t i = from;
 
  while (i < to && left > room) {
-  WpeShownUnit u = wpe_shown_unit((const unsigned char *)t + i, fit_avail(i, to));
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)t + i, fit_avail(i, to));
 
   left -= u.cells;
   i += (size_t)u.bytes;
@@ -153,7 +153,7 @@ static void fit_out_span(FitOut *o, const char *t, size_t from, size_t to)
  size_t i = from;
 
  while (i < to && !o->clipped) {
-  WpeShownUnit u = wpe_shown_unit((const unsigned char *)t + i, fit_avail(i, to));
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)t + i, fit_avail(i, to));
 
   fit_out_add(o, u.text, (size_t)u.len, u.cells);
   i += (size_t)u.bytes;
@@ -596,6 +596,22 @@ static int fit_line_into(FitOut *o, const FitSeg *segs, int count, int cells)
   room -= o->cells - before;
  }
  return cut;
+}
+
+/**
+ * wpe_fit_span_cells - The cells the first @bytes of @text take when drawn.
+ * @text: the text; @bytes: how many of its bytes to count.
+ *
+ * What the user gets: a part of a text -- a name inside a row of a list, a
+ * caption inside a line -- is measured as a whole text is, so what is
+ * carried, centred or padded is as wide as it looks.
+ * Return: the cells; 0 for no text.
+ */
+int wpe_fit_span_cells(const char *text, int bytes)
+{
+ if (!text || bytes <= 0)
+  return 0;
+ return fit_span_cells(text, 0, (size_t)bytes);
 }
 
 int wpe_fit_cells(const char *text)

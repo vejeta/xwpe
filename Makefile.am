@@ -2779,6 +2779,7 @@ EXTRA_DIST = \
   tests/test_dap_lldb.c \
   tests/test_utf8_border.py \
   tests/test_cluster_marks.py \
+  tests/test_messages_cluster.py \
   tests/test_mouse_sgr_raw.py \
   tests/test_truecolor_console.py \
   tests/test_scrollbar.py \
@@ -2805,6 +2806,7 @@ EXTRA_DIST = \
   tests/test_project_persist.py \
   tests/test_project_hold.py \
   tests/test_window_views.py \
+  tests/test_window_title_cluster.py \
   tests/test_window_title_fit.py \
   tests/test_status_row_fit.py \
   tests/test_testdump.py \
@@ -2917,10 +2919,12 @@ EXTRA_DIST = \
   tests/wayland/test_screen_owner.py \
   tests/wayland/test_session_hooks_probe.py \
   tests/wayland/test_terminal_owner.py \
+  tests/wayland/test_terminal_pane_marks.py \
   tests/x11/test_menu_status_bar.py \
   tests/x11/test_popup_close_button.py \
   tests/x11/test_terminal_owner.py \
   tests/x11/test_terminal_owner_session.py \
+  tests/x11/test_terminal_pane_marks.py \
   tests/x11/test_user_screen.py \
   tests/x11/test_syntax_algol68.py \
   tests/inputs/README \
@@ -3185,6 +3189,7 @@ EXTRA_DIST = \
   tests/test_ai_input_utf8.py \
   tests/test_ai_journeys.py \
   tests/test_ai_key_clear_text.py \
+  tests/test_ai_pane.py \
   tests/test_ai_line_endings.py \
   tests/test_ai_live.py \
   tests/test_ai_lsp_bar.py \
@@ -3293,6 +3298,7 @@ EXTRA_DIST = \
   tests/test_dialog_field_paste.py \
   tests/test_dialog_field_utf8.py \
   tests/test_dialog_leaks.py \
+  tests/test_dialog_text_utf8.py \
   tests/test_dump_key_count.py \
   tests/test_editing_commands.py \
   tests/test_edit_model_blocks.py \
@@ -3522,6 +3528,7 @@ EXTRA_DIST = \
   tests/wayland/test_waitline_both.py \
   tests/wayland/test_scrollbar_pixels.py \
   tests/wayland/test_window_zoom_redraw.py \
+  tests/wayland/test_window_title_cluster.py \
   tests/wayland/test_window_title_fit.py \
   tests/wayland/test_status_row_fit.py \
   tests/wayland/test_window_kind.py \
@@ -3649,6 +3656,7 @@ EXTRA_DIST = \
   tests/x11/test_window_no_file.py \
   tests/x11/test_scrollbar_pixels.py \
   tests/x11/test_window_zoom_redraw.py \
+  tests/x11/test_window_title_cluster.py \
   tests/x11/test_window_title_fit.py \
   tests/x11/test_status_row_fit.py \
   tests/x11/test_write_owner.py \

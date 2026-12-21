@@ -577,6 +577,7 @@ void wpe_cluster_of_scalar(EUtf8Cluster *c, int cp, int cols)
  int i;
 
  c->bytes = 0;
+ c->base_bytes = 0;
  c->cols = cols;
  c->base = cp;
  c->nmarks = 0;
@@ -694,6 +695,50 @@ int wpe_cell_store_refused(void)
 }
 
 /**
+ * grid_put_cell - Write one cell, with the flags it carries, at (@x, @y).
+ * @cell: the value; the attribute is set by the caller.
+ *
+ * The grid's own writer for a cell that is more than a code point: a cluster
+ * and the blank that carries the second half of a wide one.
+ */
+static void grid_put_cell(int x, int y, const SCREENCELL *cell)
+{
+ e_pr_char(x, y, cell->ch, cell->attr);
+ if (cell->flags != 0)
+  e_pt_flags(x, y, cell->flags);
+}
+
+/**
+ * cells_of_cluster - The cell values a cluster is drawn as.
+ * @c: the base, its marks and its columns; @has_room: whether the cell after
+ * it may carry the second half of a wide one; @out: receives the cells.
+ *
+ * The one rule for what a cluster writes, so a painted cell and a cell of a
+ * picture a drag carries are the same cells: a wide character marks its own
+ * cell and leaves a tagged blank behind it, and one with no room for its
+ * second half is a blank.
+ * Return: how many cells were written, 1 or 2.
+ */
+static int cells_of_cluster(const EUtf8Cluster *c, int has_room, SCREENCELL *out)
+{
+ out[0].attr = 0;
+ out[0].flags = 0;
+ if (c->cols > 1 && !has_room)
+ {
+  out[0].ch = ' ';
+  return 1;
+ }
+ out[0].ch = wpe_cell_of_cluster(c);
+ if (c->cols <= 1)
+  return 1;
+ out[0].flags = CELL_WIDE;
+ out[1].ch = ' ';
+ out[1].attr = 0;
+ out[1].flags = CELL_WIDE_SPACER;
+ return 2;
+}
+
+/**
  * e_put_cluster_cell - Put one character, with its marks, into the cells at
  * (@sx, @sy).
  * @c: the base, the marks and the columns (1 or 2); @frb: its attribute;
@@ -712,20 +757,16 @@ int wpe_cell_store_refused(void)
 int e_put_cluster_cell(int sx, int sy, const EUtf8Cluster *c, int frb,
                        int has_room)
 {
- if (c->cols > 1 && !has_room)
+ SCREENCELL made[WPE_CLUSTER_CELLS_MAX];
+ int n = cells_of_cluster(c, has_room, made);
+ int i;
+
+ for (i = 0; i < n; i++)
  {
-  e_pr_char(sx, sy, ' ', frb);
-  return 0;
+  made[i].attr = frb;
+  grid_put_cell(sx + i, sy, &made[i]);
  }
- e_pr_char(sx, sy, wpe_cell_of_cluster(c), frb);
- if (c->cols > 1)
- {
-  e_pt_flags(sx, sy, CELL_WIDE);
-  e_pr_char(sx + 1, sy, ' ', frb);
-  e_pt_flags(sx + 1, sy, CELL_WIDE_SPACER);
-  return c->cols - 1;
- }
- return 0;
+ return n - 1;
 }
 
 /**
@@ -750,40 +791,79 @@ int e_put_blank_cells(int sx, int sy, int cells, int last, int frb)
 }
 
 /**
- * text_glyph_char - The character a glyph unit of a text is drawn as.
- * @u: a unit of kind WPE_SHOWN_GLYPH, so always a character.
- * Return: the character.
+ * wpe_cells_of_text - The cells a text is drawn in.
+ * @cells: receives them; @room: how many it holds; @text: UTF-8; @attr: the
+ * attribute every cell gets.
+ *
+ * What the user gets: a picture of a text -- the name a drag carries, a
+ * rectangle saved for a repaint -- holds the cells the painter would draw, a
+ * letter with its accent in one of them and a wide one in two, so what is
+ * carried looks like what was on the screen and never a byte of it.
+ * Return: the cells written, at most @room.
  */
-static int text_glyph_char(const WpeShownUnit *u)
+int wpe_cells_of_text(SCREENCELL *cells, int room, const char *text, int attr)
 {
- int codepoint, cols;
+ const unsigned char *s = (const unsigned char *)text;
+ int at = 0, made = 0;
 
- if (u->bytes == 1)
-  return (unsigned char)u->text[0];
- (void)e_utf8_glyph_at((const unsigned char *)u->text, u->len, &codepoint,
-                       &cols);
- return codepoint;
+ if (cells == NULL || room < 1)
+  return 0;
+ while (s[at] != '\0' && made < room)
+ {
+  WpeShownUnit u = wpe_shown_cluster(s + at, WPE_SHOWN_UNIT_READ);
+  int i;
+
+  if (u.kind == WPE_SHOWN_GLYPH)
+  {
+   SCREENCELL part[WPE_CLUSTER_CELLS_MAX];
+   EUtf8Cluster c;
+   int n;
+
+   (void)e_utf8_cluster_at((const unsigned char *)u.text, u.len, &c);
+   n = cells_of_cluster(&c, room - made > 1, part);
+   for (i = 0; i < n && made < room; i++)
+   {
+    part[i].attr = attr;
+    cells[made++] = part[i];
+   }
+  }
+  else
+  {
+   for (i = 0; i < u.len && made < room; i++)
+   {
+    cells[made].ch = (unsigned char)u.text[i];
+    cells[made].attr = attr;
+    cells[made].flags = 0;
+    made++;
+   }
+  }
+  at += u.bytes;
+ }
+ return made;
 }
 
 /**
- * text_put_unit - Draw one unit of a text the way the shown-form rule
+ * e_pr_shown_unit - Draw one unit of a text the way the shown-form rule
  * (we_shown.h) writes it.
- * @sx/@y: its first cell; @u: the unit; @attr: its attribute.
+ * @sx/@y: its first cell; @u: a unit of wpe_shown_cluster; @attr: its
+ * attribute.
  *
- * What the user gets: a control byte, a stray byte or a character that
- * reorders the text never reaches the terminal; it is drawn as the ^X,
- * \xnn or \uNNNN a fitted text holds, so a text takes exactly the cells
- * wpe_fit_cells counts, fitted or not.
+ * What the user gets: a letter and the accent typed after it are drawn in one
+ * cell, and a control byte, a stray byte or a character that reorders the text
+ * never reaches the terminal: it is drawn as the ^X, \xnn or \uNNNN a fitted
+ * text holds, so a text takes exactly the cells wpe_fit_cells counts, fitted
+ * or not.  Every writer of a caption, a field or a name draws its units here.
  * Return: the cells the unit took.
  */
-static int text_put_unit(int sx, int y, const WpeShownUnit *u, int attr)
+int e_pr_shown_unit(int sx, int y, const WpeShownUnit *u, int attr)
 {
- EUtf8Cluster c;
  int i;
 
  if (u->kind == WPE_SHOWN_GLYPH)
  {
-  wpe_cluster_of_scalar(&c, text_glyph_char(u), u->cells);
+  EUtf8Cluster c;
+
+  (void)e_utf8_cluster_at((const unsigned char *)u->text, u->len, &c);
   return 1 + e_put_cluster_cell(sx, y, &c, attr, 1);
  }
  for (i = 0; i < u->len; i++)
@@ -826,10 +906,10 @@ int e_pr_text(int x, int y, const char *text, int col, int pad_to,
 
  e_pr_char(x - 1, y, ' ', col);
  while (*p) {
-  WpeShownUnit u = wpe_shown_unit(p, E_UTF8_MAX_BYTES);
+  WpeShownUnit u = wpe_shown_cluster(p, WPE_SHOWN_UNIT_READ);
   int attr = text_cell_colour(index, hot, col, col_hot);
 
-  sx += text_put_unit(sx, y, &u, attr);
+  sx += e_pr_shown_unit(sx, y, &u, attr);
   p += u.bytes;
   index++;
  }

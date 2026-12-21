@@ -20,6 +20,9 @@ EURO = "€"          # 3 bytes
 CLEF = "\U0001d11e"      # 4 bytes
 EACUTE = "é"        # 2 bytes
 ABAR = "ā"          # 2 bytes, codepoint 257 (above Latin-1)
+ACCENT = "\u0301"        # a combining acute: no cell of its own
+CJK = "中"          # two cells
+NEW_TEXT = "\033n"             # Alt-N: the New Text field
 
 
 def replace_foo_with(tmp_path, typed_keys):
@@ -141,3 +144,50 @@ def test_go_to_line_drops_a_wide_character(tmp_path):
         w.save()
         lines = w.text().split("\n")
     assert [i + 1 for i, line in enumerate(lines) if "X" in line] == [23], lines[:25]
+
+
+# @scenario SC-dialog-field-utf8-06
+def test_a_field_steps_over_a_letter_and_its_accent(tmp_path):
+    """A letter and the accent typed after it are one character of the field.
+
+    Two Lefts from the end of e<accent>x stand before the pair, so the Z
+    typed there gives Ze<accent>x.  A field that steps by code point puts
+    the caret between the letter and its accent and the Z splits them."""
+    want = "Z" + "e" + ACCENT + "x"
+    got = replace_foo_with(tmp_path, ["e", ACCENT, "x", LEFT, LEFT, "Z"])
+    assert got.startswith(want), "the field holds %r, wanted %r" % (got[:12], want)
+
+
+def _field_caret_after(workdir, keys):
+    """(the screen rows, the caret column) of the New Text field after @keys.
+
+    The caret is where the field drew it, read from the terminal's own."""
+    with WpeSession(workdir, "foo\n") as w:
+        w.menu(ALT.SEARCH, "r")
+        w.key("foo")
+        w.key(NEW_TEXT)
+        for k in keys:
+            w.key(k, delay=0.3)
+        w.key(END, delay=0.4)
+        rows = w.display()
+        caret = w.screen.cursor.x
+    return rows, caret
+
+
+# @scenario SC-dialog-field-utf8-07
+def test_a_field_draws_the_cursor_after_a_wide_letter(tmp_path):
+    """A wide letter is two cells, so the caret after 中x is three cells
+    right of it, where the caret after three letters of one cell is."""
+    wide, wide_caret = _field_caret_after(str(tmp_path), [CJK, "x"])
+    plain, plain_caret = _field_caret_after(str(tmp_path), ["a", "b", "c"])
+    row = next(r for r in wide if CJK in r)
+    at = row.index(CJK)
+    assert wide_caret == at + 3, (
+        "the caret is at column %d, the cell after 中x is %d:\n%s"
+        % (wide_caret, at + 3, "\n".join(wide)))
+    assert wide_caret == plain_caret, (
+        "中x leaves the caret at %d, abc at %d" % (wide_caret, plain_caret))
+    letters = next(r for r in plain if "abc" in r)
+    assert plain_caret == letters.index("abc") + 3, (
+        "the premise: three letters of one cell leave the caret at %d:\n%s"
+        % (plain_caret, "\n".join(plain)))

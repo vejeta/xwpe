@@ -2046,7 +2046,7 @@ int e_t_refresh()
      addch(sp_chr[c]);
     else if (c > 127 || e_t_cell_has_marks(cell_ch))
     {
-     /* Wide character: output via add_wch for proper positioning */
+     /* A character above ASCII, or one with its marks: add_wch positions it */
      cchar_t cc;
      wchar_t wc[E_T_CELL_WCHARS];
      int cw = e_utf8_scalar_cols(c);

@@ -9,67 +9,45 @@
 #include "we_rowread.h"
 #include "progr.h"
 
-extern int e_utf8_charlen(unsigned char c);
-extern int e_utf8_seq_len(const unsigned char *s, int avail);
-extern int e_utf8_char_before(const unsigned char *s, int pos, int len);
-extern int e_utf8_to_codepoint(unsigned char *buf, int len);
-
-/** Passed as the readable length of a string that ends in a NUL byte. */
-#define E_UTF8_UNBOUNDED INT_MAX
-/** Drawn for a byte that starts no whole UTF-8 character. */
-#define E_UTF8_REPLACEMENT 0xFFFD
-
-/**
- * e_utf8_decode_at - The character of the NUL-ended string @s at @pos.
- * @codepoint: receives what to draw for it.
- *
- * A lead byte whose continuation bytes are missing, or a stray continuation
- * byte, is one byte drawn as the replacement glyph, so a field that ends in
- * half a character is drawn and never read past its end.
- * Return: the bytes the character takes.
- */
-static int e_utf8_decode_at(unsigned char *s, int pos, int *codepoint)
-{
- int cp, cols;
- int len = e_utf8_glyph_at(s + pos, E_UTF8_UNBOUNDED, &cp, &cols);
-
- if (cp != 0)
-  *codepoint = cp;
- else if (s[pos] < 0x80)
-  *codepoint = s[pos];
- else
-  *codepoint = E_UTF8_REPLACEMENT;
- return len;
-}
-
 /**
  * e_utf8_prev - Where the character before @pos of a field of @len bytes
- * starts: Left and Backspace in a dialog field take the glyph the field
- * draws, by the same rule as Right and Delete.
+ * starts: Left and Backspace in a dialog field take the character the field
+ * draws, a letter with the marks typed after it, by the same rule as Right
+ * and Delete.
  */
 static int e_utf8_prev(unsigned char *s, int pos, int len)
 {
  if (pos <= 0) return 0;
- return e_utf8_char_before(s, pos, len);
+ return e_utf8_cluster_before(s, pos, len);
 }
 
+/** e_utf8_next - Where the character at @pos of a field ends: Right, Delete. */
 static int e_utf8_next(unsigned char *s, int pos, int len)
 {
+ EUtf8Cluster c;
+
  if (pos >= len) return len;
- return pos + e_utf8_seq_len(s + pos, len - pos);
+ return pos + e_utf8_cluster_at(s + pos, len - pos, &c);
 }
 
+/**
+ * e_utf8_visual_width - The cells a field draws the bytes [@from, @to) in.
+ *
+ * What the user gets: the caret stands where the field drew the text, a
+ * control byte as the two cells of its ^X, a letter with the marks typed
+ * after it as the one cell they share and a wide letter as its two, so the
+ * caret never lands inside a character or past the text.
+ */
 static int e_utf8_visual_width(unsigned char *s, int from, int to)
 {
  int w = 0, pos = from;
 
  while (pos < to && s[pos])
  {
-  if ((unsigned char)s[pos] < ' ')
-   w += 2;
-  else
-   w++;
-  pos += e_utf8_seq_len(s + pos, to - pos);
+  WpeShownUnit u = wpe_shown_cluster(s + pos, to - pos);
+
+  w += u.cells;
+  pos += u.bytes;
  }
  return w;
 }
@@ -125,64 +103,70 @@ int e_puts(char *s, int xa, int ya, int frb)
  return(0);
 }
 
-/* write text string (sic!, R.H.) 
-   - characters between b2 and n2 will be drawn with color 'col2'
-     other characters in the string with color 'col' 
-   - one character before the text is space with color 'col'
-   - one character after the text is space with color 'col'
+/* write text string (sic!, R.H.)
+   - the characters between the bytes b2 and b2+n2 are drawn with color 'col2'
+     the other characters in the string with color 'col'
+   - one cell before the text is space with color 'col'
+   - one cell after the text is space with color 'col'
    - color 'col3' is used in old style
-*/
+   A character is what the shown-form rule gives: a letter with the marks
+   typed after it is drawn in the one cell they share, a wide one in two, and
+   a byte no terminal should be sent as the escape that stands for it. */
 void e_pr_str(int x, int y, const char *str, int col, int b2, int n2, int col2,
   int col3)
 {
- int i, sw = 0;
+ int at = 0, cells = 0, sw = 0;
 
  if (n2 < 0)
  {
   sw = 1; n2 = -n2;
  }
  e_pr_char(x-1, y, 32, col);
- for (i=0; *(str+i) != '\0'; i++)
+ while (str[at] != '\0')
  {
-  if (i>=b2 && i<b2+n2)
-   e_pr_char(x+i, y, *(str+i), col2);
-  else
-   e_pr_char(x+i, y, *(str+i), col);
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)str + at,
+                                     WPE_SHOWN_UNIT_READ);
+  int attr = (at >= b2 && at < b2+n2) ? col2 : col;
+
+  cells += e_pr_shown_unit(x + cells, y, &u, attr);
+  at += u.bytes;
  }
- e_pr_char(x+i, y, 32, col);
+ e_pr_char(x+cells, y, 32, col);
  if (sw == 1 && WpeIsXwin())
 #ifdef NEWSTYLE
-  e_make_xrect(x-1, y, x+i, y, 0);
+  e_make_xrect(x-1, y, x+cells, y, 0);
 #else
  {
-  i++;
-  e_pr_char(x+i, y, SCR, col3);
-  for (; i >= 0; i--)
-   e_pr_char(x+i+MAXSCOL, y, SCD, col3);
+  cells++;
+  e_pr_char(x+cells, y, SCR, col3);
+  for (; cells >= 0; cells--)
+   e_pr_char(x+cells+MAXSCOL, y, SCD, col3);
  }
 #endif
 }
 
-/* - characters between b2 and n2 will be drawn with color 'col2',
-     other characters in the string with color 'col' 
-   - spaces between bg and x are drawn with 'col'
-   - spaces after text and before nd are drawnd with 'col'
+/* - the characters between the bytes b2 and b2+n2 are drawn with color 'col2',
+     the other characters in the string with color 'col'
+   - the cells between bg and x are drawn with 'col'
+   - the cells after the text up to nd are drawn with 'col'
 */
 int e_pr_str_wsd(int x, int y, char *str, int col, int b2, int n2, int col2,
   int bg, int nd)
 {
- int i;
+ int i, at = 0, cells = 0;
 
  for (i = bg; i < x; i++)
   e_pr_char(i, y, ' ', col);
- for (i = 0; str[i] && i <= nd-x; i++)
+ while (str[at] && x + cells <= nd)
  {
-  if (i>=b2 && i<b2+n2)
-   e_pr_char(i+x, y, *(str+i), col2);
-  else
-   e_pr_char(i+x, y, *(str+i), col);
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)str + at,
+                                     WPE_SHOWN_UNIT_READ);
+  int attr = (at >= b2 && at < b2+n2) ? col2 : col;
+
+  cells += e_pr_shown_unit(x + cells, y, &u, attr);
+  at += u.bytes;
  }
- for (i+=x; i <= nd; i++)
+ for (i = x + cells; i <= nd; i++)
   e_pr_char(i, y, ' ', col);
 #ifdef NEWSTYLE
  if (WpeIsXwin())
@@ -224,31 +208,19 @@ int e_pr_zstring(char *s, int x, int y, int n, int fb)
 }
 
 /*
-   Write N chars to screen */
+   Write the cells of a field's text, from its byte @n, in at most @max cells */
 int e_schr_nchar(char *s, int x, int y, int n, int max, int frb)
 {
- int col, pos, cp, clen;
+ int col, pos;
  unsigned char *us = (unsigned char *)s;
 
  e_pr_char(x, y, ' ', frb);
  for (col = 1, pos = n; col < max-1 && us[pos] != '\0'; )
  {
-  if (us[pos] < ' ')
-  {
-   e_pr_char(x+col, y, '^', frb);
-   col++;
-   if (col < max-1)
-    e_pr_char(x+col, y, us[pos] + '@', frb);
-   col++;
-   pos++;
-  }
-  else
-  {
-   clen = e_utf8_decode_at(us, pos, &cp);
-   e_pr_char(x+col, y, cp, frb);
-   col++;
-   pos += clen;
-  }
+  WpeShownUnit u = wpe_shown_cluster(us + pos, WPE_SHOWN_UNIT_READ);
+
+  col += e_pr_shown_unit(x+col, y, &u, frb);
+  pos += u.bytes;
  }
  for (; col < max; col++)
   e_pr_char(x+col, y, ' ', frb);
@@ -262,15 +234,21 @@ int e_schr_nchar(char *s, int x, int y, int n, int max, int frb)
 	  Writing of a text string       */
 void e_pr_nstr(int x, int y, int n, char *str, int col, int col2)
 {
- int i;
+ int at = 0, cells = 0;
 
  e_pr_char(x-1, y, ' ', col);
- for (i=0; *(str+i) != '\0' && i < n-1; i++)
-  e_pr_char(x+i, y, *(str+i), col);
- if (i < n-1)
-  e_pr_char(x+i, y, ' ', col);
- for (i++; i < n-1; i++)
-  e_pr_char(x+i, y, ' ', col2);
+ while (str[at] != '\0' && cells < n-1)
+ {
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)str + at,
+                                     WPE_SHOWN_UNIT_READ);
+
+  cells += e_pr_shown_unit(x+cells, y, &u, col);
+  at += u.bytes;
+ }
+ if (cells < n-1)
+  e_pr_char(x+cells, y, ' ', col);
+ for (cells++; cells < n-1; cells++)
+  e_pr_char(x+cells, y, ' ', col2);
 }
 
 /*
@@ -581,7 +559,8 @@ static int e_field_clipboard_len(int fetch_selection)
  *
  * A paste that does not fit stops before the first character that would run
  * past the field's end, so the field never ends in the first bytes of a
- * character and the text it hands over stays valid UTF-8.
+ * character, nor between a letter and the marks typed after it, and the text
+ * it hands over stays valid UTF-8.
  * Return: the bytes to paste, at most @len and @room, ending between characters.
  */
 static int e_field_paste_fit(const unsigned char *text, int len, int room)
@@ -592,7 +571,8 @@ static int e_field_paste_fit(const unsigned char *text, int len, int room)
   return(len);
  while (used < len)
  {
-  int clen = e_utf8_seq_len(text + used, len - used);
+  EUtf8Cluster c;
+  int clen = e_utf8_cluster_at(text + used, len - used, &c);
 
   if (used + clen > room)
    break;
@@ -781,7 +761,8 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   {
    if (jc < l)
    {
-    int clen = e_utf8_seq_len(tmp + jc, l - jc);
+    EUtf8Cluster dc;
+    int clen = e_utf8_cluster_at(tmp + jc, l - jc, &dc);
     for (i = jc; i <= l - clen; i++)
      tmp[i] = tmp[i+clen];
     l -= clen;

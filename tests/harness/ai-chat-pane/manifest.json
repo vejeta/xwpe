@@ -135,6 +135,20 @@
    "status": "covered"
   },
   {
+   "id": "SC-ai-chat-15",
+   "requirement": "What a turn looks like",
+   "layer": "ncurses",
+   "test": "tests/test_ai_pane.py::test_the_pane_wraps_by_cells_with_accents",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-chat-15",
+   "requirement": "What a turn looks like",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_pane.py::test_the_pane_wraps_by_cells_with_accents",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-chat-16",
    "requirement": "What a turn looks like",
    "layer": "ncurses",

@@ -80,3 +80,9 @@ path	30	0	home/u	home/u/projects/xwpe/src/we_fit.c	.../projects/xwpe/src/we_fit.
 start	0	0	-			0
 line	20	0	-	K=log: |E=abcdefghijklmnopqrstuvwxyz	log: ...opqrstuvwxyz	1
 line	60	0	-	K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab|K=ab	abababababababababababababababababababab	0
+# A letter and the marks typed after it are one unit, in the cells of the
+# letter; marks with no letter before them are one unit on a blank.
+start	3	0	-	e\xcc\x81e\xcc\x81e\xcc\x81	e\xcc\x81e\xcc\x81e\xcc\x81	0
+start	2	0	-	\xcc\x81\xcc\x82x	\xcc\x81\xcc\x82x	0
+end	4	0	-	e\xcc\x81e\xcc\x81e\xcc\x81e\xcc\x81	e\xcc\x81e\xcc\x81e\xcc\x81e\xcc\x81	0
+path	2	0	-	/e\xcc\x81.txt	e\xcc\x81.	1

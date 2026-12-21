@@ -25,8 +25,9 @@
 
 #include "we_utf8.h"
 
-/** The bytes a text of @cells cells can need, with its end. */
-#define WPE_FIT_SIZE(cells) ((size_t)(cells) * E_UTF8_MAX_BYTES + 1)
+/** The bytes a text of @cells cells can need, with its end: one cell can be
+    a letter with every mark the grid draws. */
+#define WPE_FIT_SIZE(cells) ((size_t)(cells) * E_CLUSTER_MAX_BYTES + 1)
 
 /** The result of a fit. */
 typedef struct {
@@ -56,6 +57,13 @@ typedef struct {
  * Return: the cells; 0 for NULL.
  */
 int wpe_fit_cells(const char *text);
+
+/**
+ * wpe_fit_span_cells - The cells the first @bytes of @text take when drawn.
+ * For a caller that measures a part of a text: a name inside a row, a caption
+ * inside a line.  Return: the cells; 0 for no text.
+ */
+int wpe_fit_span_cells(const char *text, int bytes);
 
 /**
  * wpe_fit_path - Fit a path into @cells cells of @out, keeping what tells it

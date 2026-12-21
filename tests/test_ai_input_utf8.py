@@ -10,6 +10,7 @@ far left -- the cursor "stuck" on top of the accented character while typing.
 Runs only against a --enable-ai build (Alt-A is compiled out otherwise).
 """
 import os
+import re
 import subprocess
 import pytest
 from build_config import requires
@@ -89,3 +90,40 @@ def test_pane_prints_accented_cjk_emoji(tmp_path):
     for glyph in ("caf\u00e9", "\u65e5\u672c\u8a9e", "\U0001F600"):
         assert glyph in joined, \
             "the AI pane did not render %r:\n%s" % (glyph, joined)
+
+
+ACCENT = "\u0301"        # a combining acute: no cell of its own
+LEFT = "\033[D"
+INPUT_PROMPT = "> "
+COMPOSER_ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+                "XWPE_AI_MOCK_REPLY": "ok"}
+
+
+def _composer_letters(rows):
+    """The letters of the input row, in the order the row holds them."""
+    for row in rows:
+        at = row.find(INPUT_PROMPT)
+        if at < 0:
+            continue
+        text = re.split(r"  +", row[at + len(INPUT_PROMPT):])[0]
+        return "".join(ch for ch in text if ch.isalpha())
+    return ""
+
+
+# @scenario SC-ai-chat-25
+def test_the_composer_steps_over_an_accent(tmp_path):
+    """Left steps over a letter and the accent typed after it as one
+    character, so the Z typed after two Lefts lands before the pair."""
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                    env_extra=COMPOSER_ENV, filename="t.c") as s:
+        s.key(ALT.AI); s.key("a", delay=0.6)
+        for k in ("e", ACCENT, "x"):
+            s.key(k, delay=0.3)
+        s.key(LEFT, delay=0.3)
+        s.key(LEFT, delay=0.3)
+        s.key("Z", delay=0.4)
+        rows = s.display()
+        assert s.alive(), "wpe died in the input row:\n%s" % "\n".join(rows)
+    assert _composer_letters(rows) == "Zex", (
+        "the input row holds %r, wanted the Z before the letter and its "
+        "accent:\n%s" % (_composer_letters(rows), "\n".join(rows)))
