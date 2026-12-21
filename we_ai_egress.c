@@ -17,6 +17,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1037,6 +1038,34 @@ static void *egress_resolve_thread(void *arg)
 }
 
 /**
+ * egress_resolve_thread_start - Start the resolver's thread holding every signal.
+ * @r: the shared record the thread answers in.
+ *
+ * What the user gets: a program ending, a resize or Ctrl-C while a name is being
+ * resolved is taken by the editor's own thread, as at any other time.  A thread
+ * that took them would run the editor's handler beside code that held the signal
+ * on purpose (the owner of children holds SIGCHLD while it changes its table).
+ * The thread inherits the mask it is created under; the caller's is given back.
+ * Return: pthread_create's answer, 0 when the thread runs.
+ */
+static int egress_resolve_thread_start(EgressResolve *r)
+{
+ pthread_t th;
+ pthread_attr_t at;
+ sigset_t all, held;
+ int rc;
+
+ sigfillset(&all);
+ pthread_sigmask(SIG_SETMASK, &all, &held);
+ pthread_attr_init(&at);
+ pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+ rc = pthread_create(&th, &at, egress_resolve_thread, r);
+ pthread_attr_destroy(&at);
+ pthread_sigmask(SIG_SETMASK, &held, NULL);
+ return rc;
+}
+
+/**
  * egress_resolve_begin - Start resolving the request's host without waiting for it.
  * @c: the connection.
  * Return: 0 when the thread runs and its pair is watched, -1 when it cannot start.
@@ -1044,8 +1073,6 @@ static void *egress_resolve_thread(void *arg)
 static int egress_resolve_begin(EgressConn *c)
 {
  EgressResolve *r;
- pthread_t th;
- pthread_attr_t at;
  int sv[2], rc;
 
  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
@@ -1059,10 +1086,7 @@ static int egress_resolve_begin(EgressConn *c)
  atomic_init(&r->refs, 2);
  WPE_FMT_SHOWN(r->host, "%s", c->host);
  r->wake_fd = sv[1];
- pthread_attr_init(&at);
- pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
- rc = pthread_create(&th, &at, egress_resolve_thread, r);
- pthread_attr_destroy(&at);
+ rc = egress_resolve_thread_start(r);
  if (rc != 0) {
   close(sv[0]);
   close(sv[1]);

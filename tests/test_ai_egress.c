@@ -18,6 +18,10 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <netdb.h>
+#include <pthread.h>
+#include <signal.h>
+#include "interpose.h"
 #include "test_watchdog.h"
 #include "we_ai_egress.h"
 #include "we_fdloop.h"
@@ -42,6 +46,51 @@ static void check(int cond, const char *msg)
 #define TRACE_LINE       256
 #define BIG_BODY         100000
 #define ANSWER_MAX       1024
+
+/* ---- the resolver's thread, seen from inside: which of the editor's signals it may take ---- */
+
+/* The signals the editor handles while it runs: a child's end, its own end, the
+   resize and the stop key.  A thread that does not hold them takes them while
+   the editor's thread holds one (SIGCHLD around a start), and the handler then
+   runs beside the code that held it. */
+static const int editor_signals[] = { SIGCHLD, SIGTERM, SIGHUP, SIGINT, SIGWINCH, SIGTSTP };
+
+static pthread_t main_thread;
+static volatile int resolver_calls;     /* getaddrinfo calls off the test's own thread */
+static volatile int resolver_open;      /* of those, calls where an editor signal was not held */
+
+/** resolver_note_mask - On a thread the proxy started: count it, and count it again
+ * when one of the editor's signals is not held there. */
+static void resolver_note_mask(void)
+{
+ sigset_t cur;
+ size_t i;
+
+ resolver_calls++;
+ if (pthread_sigmask(SIG_BLOCK, NULL, &cur) != 0)
+  return;
+ for (i = 0; i < sizeof editor_signals / sizeof editor_signals[0]; i++)
+  if (!sigismember(&cur, editor_signals[i])) {
+   resolver_open++;
+   return;
+  }
+}
+
+/** getaddrinfo - The system's resolver, seen through: a call on a thread the proxy
+ * started has its signal mask noted, then the system's own answer is returned. */
+int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints,
+                struct addrinfo **res)
+{
+ int (*real)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+ int rc;
+ WPE_HOOK_GUARD(getaddrinfo);
+
+ if (!pthread_equal(pthread_self(), main_thread))
+  resolver_note_mask();
+ real = WPE_REAL(getaddrinfo);
+ rc = real(node, service, hints, res);
+ return rc;
+}
 
 /* ---- the test's own place the proxy may reach: an echo server that upper-cases ---- */
 
@@ -363,6 +412,25 @@ static void test_a_listed_name_that_points_inside_is_refused(void)
  upstream_stop();
 }
 
+/* The thread that waits for a name holds every signal the editor handles, so a
+ * child's end or a resize is always taken by the editor's own thread, never
+ * beside code that held it. */
+static void test_the_resolver_thread_takes_none_of_the_editors_signals(void)
+{
+ WpeEgress *e;
+
+ test_watchdog_case("resolver signals", CASE_SECS);
+ upstream_start();
+ e = proxy("localhost", HOST_LISTED, 0);
+ resolver_calls = 0;
+ resolver_open = 0;
+ check(ask(e, "localhost:443", wpe_egress_credential(e), 1, NULL) == 403, "a name is resolved and judged");
+ check(resolver_calls > 0, "the name was resolved away from the loop's thread");
+ check(resolver_open == 0, "the resolver's thread holds every signal the editor handles");
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
 static void test_a_name_that_does_not_answer_ends_in_502(void)
 {
  WpeEgress *e;
@@ -607,12 +675,14 @@ static void test_a_list_that_does_not_fit_drops_the_entries_that_do_not_fit_whol
 
 int main(void)
 {
+ main_thread = pthread_self();
  test_a_listed_host_on_443_with_the_credential_is_tunnelled();
  test_no_credential_or_a_wrong_one_gets_407_and_connects_nothing();
  test_a_port_other_than_443_is_refused();
  test_a_host_the_list_does_not_name_is_refused();
  test_the_login_host_is_tunnelled_and_the_connectors_and_telemetry_hosts_are_not();
  test_a_listed_name_that_points_inside_is_refused();
+ test_the_resolver_thread_takes_none_of_the_editors_signals();
  test_a_name_that_does_not_answer_ends_in_502();
  test_a_request_the_proxy_does_not_read_is_refused();
  test_more_than_the_limit_of_tunnels_is_refused();

@@ -1155,8 +1155,10 @@ void wpe_child_end_from_handler(void)
  * Wrapped around a fork and the watch of its child, so the child cannot be
  * reaped before it is watched: an end that comes first waits in the kernel
  * and reaches the child's slot when the mask is restored.  The mask is the
- * calling thread's: a library thread that takes the signal meanwhile hands
- * it to this thread, where it waits for WpeChildSignalRestore.
+ * calling thread's, and the system gives the signal to any thread that does
+ * not hold it: every other thread of the editor (the egress proxy's
+ * resolver) is started holding every signal, so the signal waits for
+ * WpeChildSignalRestore.
  */
 void WpeChildSignalBlock(sigset_t *saved)
 {

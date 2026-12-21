@@ -2154,10 +2154,12 @@ test_ai_http_SOURCES = tests/test_ai_http.c we_ai_http.c we_ai_http_sync.c we_fd
 test_ai_http_CFLAGS = $(TEST_CFLAGS) $(AITLS_CFLAGS)
 test_ai_http_LDADD = $(AITLS_LIBS)
 # The egress proxy (we_ai_egress.c) on the editor's own loop, against sockets of
-# its own on 127.0.0.1; nothing leaves the machine.
+# its own on 127.0.0.1; nothing leaves the machine.  Its getaddrinfo hook reads
+# the signal mask of the resolver's thread (tests/interpose.h).
 test_ai_egress_SOURCES = tests/test_ai_egress.c we_ai_egress.c we_fdloop.c we_fmt.c
 test_ai_egress_CFLAGS = $(TEST_CFLAGS)
 test_ai_egress_LDADD = $(PTHREAD_LIBS)
+test_ai_egress_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 # The same proxy against hostile input: its parser on every prefix, mutation and random
 # byte string (each in a buffer of its own exact size), its list and address judges, and
 # a live proxy under garbage and requests dribbled a byte at a time.
