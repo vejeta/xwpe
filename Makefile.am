@@ -1901,6 +1901,17 @@ TESTS += test_grid tests/check-grid-size.sh
 test_grid_SOURCES = tests/test_grid.c we_grid.c
 test_grid_CFLAGS = $(TEST_CFLAGS)
 
+# What one character of a row is (we_utf8.h): a letter and the marks after it
+# are one cluster of 1 or 2 columns, marks alone are one cluster on a blank,
+# a zero-width space is no mark, and the walks forward and backward and the
+# floor name the same places on any bytes.  tests/check-cluster.sh fails when
+# a function outside the owner decides it again without being listed in
+# tests/cluster.allow, which only shrinks.
+check_PROGRAMS += test_utf8_cluster
+TESTS += test_utf8_cluster tests/check-cluster.sh
+test_utf8_cluster_SOURCES = tests/test_utf8_cluster.c
+test_utf8_cluster_CFLAGS = $(TEST_CFLAGS)
+
 # One owner of a text that is wider than its cells (we_fit.c): a path keeps
 # its file name, then the folders next to it, then its start; a sentence
 # keeps the words that must survive; nothing is cut inside a character and a
@@ -2567,6 +2578,9 @@ EXTRA_DIST = \
   tests/test_grid.c \
   tests/check-grid-size.sh \
   tests/grid-size.allow \
+  tests/test_utf8_cluster.c \
+  tests/check-cluster.sh \
+  tests/cluster.allow \
   tests/test_grid_ncurses.py \
   tests/x11/test_grid.py \
   tests/x11-backbuf.allow \

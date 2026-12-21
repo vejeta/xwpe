@@ -1,0 +1,108 @@
+# Functions that still decide what a character of a row is themselves.
+# Checked by tests/check-cluster.sh, which fails on a function outside this
+# list that does so, and on a line here that matches nothing.
+#
+#   RULE file:function  reason
+#
+# "moves" is a function that has to ask the owner (we_utf8.h) when its
+# surface follows the cluster rule: its line is deleted then.  "keeps" is a
+# site that reads code points on purpose.  The file only shrinks:
+# ALLOW_LIMIT in the script is its line count.
+
+# C1: names the cluster rule retires.
+C1 we_ai_ui.c:ai_pane_glyph_cols  moves: the assistant pane wraps by columns
+C1 we_buffer.c:buffer_glyph_floor  moves: the place of a cursor or a mark
+C1 we_buffer.c:e_buffer_pos_set_col  moves: column to place
+C1 we_cmdpal.c:palette_glyph  moves: the palette's glyph cells
+C1 we_cmdpal.c:palette_put_text  moves: the palette's glyph cells
+C1 we_e_aus.c:e_utf8_decode_at  moves: the dialog field's glyph
+C1 we_edit.c:e_cursor  moves: the cursor column
+C1 we_edit.c:e_cursor_visual_adjust  moves: the cursor column
+C1 we_fmt.c:fmt_keep_whole_chars  moves: a cut keeps a letter with its marks
+C1 we_grid.c:e_put_wide_cell  moves: the cell holds a cluster
+C1 we_grid.c:text_glyph_char  moves: a title's glyph
+C1 we_grid.c:text_put_unit  moves: a title's glyph
+C1 we_grid.h:-  moves: the declaration of e_put_wide_cell
+C1 we_helpbuf.c:help_keep_whole_glyphs  moves: a cut keeps a letter with its marks
+C1 we_lsp_pos.c:e_lsp_col_of  keeps: server columns are units per code point, so the reader is renamed to the scalar reader
+C1 we_lsp_pos.c:e_lsp_units_of  keeps: server columns are units per code point, so the reader is renamed to the scalar reader
+C1 we_progn.c:e_pr_c_line  moves: the project window's painter
+C1 we_rowfind.c:char_start_up  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
+C1 we_rowfind.c:glyph_for_engine  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
+C1 we_rowfind.c:is_char_start  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
+C1 we_rowfind.c:next_start_after  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
+C1 we_rowfind.c:search_backward  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
+C1 we_rowfind.c:wide_char_at  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
+C1 we_rowfind.c:wpe_rowfind_row  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
+C1 we_rowread.h:wpe_row_glyph_at  moves: the one row walker
+C1 we_shown.h:wpe_shown_unit  moves: a unit of a shown text is a cluster
+C1 we_term.c:e_t_cell_wchars  moves: the terminal sends the cluster of a cell
+C1 we_term.c:e_t_refresh  moves: the terminal sends the cluster of a cell
+C1 we_vterm.c:e_vt_paint_cell  moves: the terminal pane's cells
+C1 we_wind.c:e_ed_rahmen  moves: the padlock glyph in the frame
+C1 we_wind.c:e_pr_line  moves: the text window's painter
+
+# C2: wcwidth outside the owner.
+C2 we_lsp.c:lsp_screen_draws  moves: the width of a Doctor icon
+C2 we_startcmd.c:startcmd_has_no_column  moves: a width-0 character in a command to approve
+C2 we_term.c:e_t_cell_wchars  moves: the advance of the terminal cursor
+C2 we_term.c:e_t_refresh  moves: the advance of the terminal cursor and the sanitiser
+C2 we_wind.c:e_ed_rahmen  moves: the padlock glyph in the frame
+
+# C3: reads of a row by code point.
+C3 we_ai_ui.c:ai_in_next  moves: the composer's steps
+C3 we_ai_ui.c:ai_in_prev  moves: the composer's steps
+C3 we_ai_ui.c:ai_pending_ends_whole  keeps: a stream cut at a character boundary of the wire
+C3 we_ai_ui.c:ai_wrap_cut  moves: the assistant pane wraps by columns
+C3 we_buffer.c:e_buffer_find_set  moves: the end of a find mark
+C3 we_buffer.c:e_buffer_pos_set_col  moves: column to place
+C3 we_buffer.c:e_buffer_pos_step  moves: Left and Right
+C3 we_cmdpal.c:palette_tail_start  moves: the palette's tail
+C3 we_debug.c:e_lsp_diag_end_col  moves: a problem's end covers the whole cell
+C3 we_e_aus.c:e_field_paste_fit  moves: the dialog field
+C3 we_e_aus.c:e_schreib_leiste_lines  moves: the dialog field
+C3 we_e_aus.c:e_utf8_next  moves: the dialog field
+C3 we_e_aus.c:e_utf8_prev  moves: the dialog field
+C3 we_e_aus.c:e_utf8_visual_width  moves: the dialog field
+C3 we_e_aus.c:-  moves: declarations for the dialog field
+C3 we_edit.c:e_char_bytes_at  moves: Delete and overwrite
+C3 we_edit.c:e_char_start_before  moves: Backspace
+C3 we_edit.c:e_cursor  moves: the cursor column
+C3 we_edit.c:e_cursor_visual_adjust  moves: the cursor column
+C3 we_edit.c:e_su_lblk  moves: the word steps
+C3 we_edit.c:e_su_rblk  moves: the word steps
+C3 we_edit.c:e_utf8_visual_len  moves: the Messages cursor
+C3 we_fmt.c:fmt_whole_chars_of_prefix  moves: a cut keeps a letter with its marks
+C3 we_lsp.c:lsp_put_raw  keeps: writes a character as the shown-form classifier does
+C3 we_progrow.c:progrow_erase_char  moves: the program row's erase
+C3 we_rowfind.c:char_start_up  keeps: the pattern engine works on code points
+C3 we_rowfind.c:next_start_after  keeps: the pattern engine works on code points
+C3 we_rowfind.c:pattern_glyph_bytes  keeps: the pattern engine works on code points
+C3 we_startcmd.c:startcmd_piece_above_ascii  keeps: a command to approve is read by code point
+C3 we_wayland.c:keysym_to_xwpe  keeps: decodes typed input
+C3 we_wayland.c:wl_queue_text  keeps: decodes typed input
+C3 we_wayland.c:wl_text_is_several  keeps: decodes typed input
+C3 we_xterm.c:e_x_first_utf8_codepoint  keeps: decodes typed input
+C3 we_xterm.c:e_x_next_pending_utf8  keeps: decodes typed input
+C3 we_xterm.c:e_x_utf8_codepoint  keeps: decodes typed input
+C3 we_xterm.c:-  keeps: declarations for the input decoder
+
+# C4: a hand-written lead or continuation byte test.
+C4 we_ai_path.c:path_first_code_point  keeps: validates the first character of a path by the wire's shape
+C4 we_ai_ws.c:ws_present_head_bytes  keeps: a code-point cut of a too long item
+C4 we_buffer.c:buffer_wrap_cut  moves: a soft row never starts inside a cluster
+C4 we_cmdpal.c:palette_delete_last  moves: the palette's Backspace
+C4 we_progn.c:e_pr_c_line  moves: the project window's painter
+C4 we_rowfind_dialect.c:dialect_glyph_bytes  keeps: pattern parsing works on code points
+C4 we_synrow.c:syn_utf8_length  keeps: the syntax scanner steps over a character constant by code point
+C4 we_wind.c:e_pr_line  moves: the text window's painter
+
+# C6: column arithmetic with the tab width.
+C6 we_ai_ui.c:ai_pane_glyph_cols  keeps: the assistant pane's own tab rule
+C6 we_block.c:e_shift_left_pieces  keeps: counts the leading blanks and tabs of an indent only
+C6 we_buffer.c:e_buffer_pos_set_col  moves: the one row walker
+C6 we_edit.c:e_cursor  moves: the one row walker
+C6 we_edit.c:e_cursor_visual_adjust  moves: the one row walker
+C6 we_progn.c:e_mk_beauty_text  moves: the project window's columns
+C6 we_progn.c:e_pr_c_line  moves: the one row walker
+C6 we_wind.c:e_pr_line  moves: the one row walker

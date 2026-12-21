@@ -135,11 +135,15 @@ static inline int e_utf8_to_codepoint(unsigned char *buf, int len)
  * The one place that knows the shape of a sequence going out, as
  * e_utf8_to_codepoint is the one that knows it coming in, so a code point the
  * editor makes up (the search owner's stand-in for a stray byte) is written
- * exactly as e_utf8_glyph_at reads it back.
- * Return: the bytes written, 1 to E_UTF8_MAX_BYTES.
+ * exactly as e_utf8_glyph_at reads it back.  A number past the last code
+ * point (a screen cell's handle of a cluster is one) or a negative one is no
+ * character: nothing is written, so it never becomes bytes by accident.
+ * Return: the bytes written, 1 to E_UTF8_MAX_BYTES; 0 for no character.
  */
 static inline int e_utf8_encode(int cp, unsigned char out[E_UTF8_MAX_BYTES])
 {
+ if (cp < 0 || cp > E_UTF8_LAST_CODEPOINT)
+  return(0);
  if (cp < E_UTF8_MIN_2_BYTES)
  {
   out[0] = (unsigned char)cp;
@@ -264,6 +268,257 @@ static inline int e_utf8_char_before(const unsigned char *s, int pos, int len)
  if (lead + e_utf8_seq_len(s + lead, len - lead) < pos)
   return(pos - 1);
  return(lead);
+}
+
+/* The cluster rule below asks the shown-form owner which width-0 characters
+   are no marks (we_shown.h includes this header, after its predicates). */
+#include "we_shown.h"
+
+/* The most marks of one cluster that are kept to be drawn; the rest belong to
+   the cluster's bytes but are not drawn. */
+#define E_CLUSTER_MAX_MARKS 4
+
+/* What e_utf8_scalar_at answers for bytes that are no character. */
+#define E_UTF8_NO_CHARACTER (-1)
+
+/* The most columns a cluster takes: a wide base. */
+#define E_CLUSTER_WIDE_COLS 2
+
+/* One character of a row as the user sees it: a base and the marks after it. */
+typedef struct {
+ int bytes;                       /* every byte of the cluster, all marks */
+ int cols;                        /* 1 or 2, never 0 */
+ int base;                        /* what to draw; ' ' for marks alone; 0 = no character */
+ int nmarks;                      /* marks kept to draw, 0..E_CLUSTER_MAX_MARKS */
+ int marks[E_CLUSTER_MAX_MARKS];
+} EUtf8Cluster;
+
+/**
+ * e_utf8_scalar_cols - The columns the locale's wcwidth gives a code point:
+ * the one place the editor asks for a width.
+ * @cp: the code point.
+ *
+ * ncurses moves the terminal's cursor by this width, so a private table
+ * would disagree with the library that draws.  A value that is no character
+ * (past U+10FFFF, a surrogate, negative) has no columns, so a handle or a
+ * stray number never reaches wcwidth.
+ * Return: 0 to 2 for a character the locale knows, -1 for one it does not or
+ * for no character.
+ */
+static inline int e_utf8_scalar_cols(int cp)
+{
+ if (cp < 0 || cp > E_UTF8_LAST_CODEPOINT)
+  return(-1);
+ if (cp >= E_UTF8_SURROGATE_LO && cp <= E_UTF8_SURROGATE_HI)
+  return(-1);
+ return(wcwidth((wchar_t)cp));
+}
+
+/**
+ * e_utf8_scalar_at - The code point that starts at @s and the bytes it takes.
+ * @s: the first byte; @avail: the bytes that may be read; @cp: receives the
+ * character, or E_UTF8_NO_CHARACTER for a stray byte, a cut sequence or bytes
+ * of a good shape that UTF-8 does not allow.
+ *
+ * The same bytes e_utf8_seq_len and e_utf8_glyph_at read as one glyph, with
+ * no column answer: for the pattern engine, the wire units and the cluster
+ * rule, which asks the width of a cluster and not of a code point.
+ * Return: the bytes of the character, 1 to 4.
+ */
+static inline int e_utf8_scalar_at(const unsigned char *s, int avail, int *cp)
+{
+ int n = e_utf8_seq_len(s, avail);
+ int v;
+
+ *cp = E_UTF8_NO_CHARACTER;
+ if (n == 1)
+ {
+  if (s[0] < E_UTF8_MIN_2_BYTES)
+   *cp = s[0];
+  return(1);
+ }
+ v = e_utf8_to_codepoint((unsigned char *)s, n);
+ if (e_utf8_scalar_is_valid(v, n))
+  *cp = v;
+ return(n);
+}
+
+/**
+ * e_utf8_is_control - Is @cp a control: a C0 control, DEL or a C1 control?
+ * A tab is one.  A control is drawn as itself or an escape and takes no
+ * marks.
+ */
+static inline int e_utf8_is_control(int cp)
+{
+ if (cp < WPE_SHOWN_BLANK)
+  return(1);
+ return(cp >= WPE_SHOWN_DEL && cp <= WPE_SHOWN_C1_LAST);
+}
+
+/**
+ * e_utf8_is_mark - Is @cp a mark: a character the locale gives no column that
+ * belongs to the letter before it?
+ * @cp: the code point, or E_UTF8_NO_CHARACTER.
+ *
+ * A valid code point of width 0 that is not a control, not a character that
+ * reorders text (wpe_shown_is_format_char) and not an invisible one that
+ * joins nothing (wpe_shown_is_invisible_char).  In a locale that knows no
+ * width 0 (the C locale gives -1 for every accent) nothing is a mark, so
+ * every code point keeps a cell of its own, as it is drawn there.
+ */
+static inline int e_utf8_is_mark(int cp)
+{
+ if (cp < 0 || e_utf8_is_control(cp))
+  return(0);
+ if (wpe_shown_is_format_char((unsigned long)cp) ||
+     wpe_shown_is_invisible_char((unsigned long)cp))
+  return(0);
+ return(e_utf8_scalar_cols(cp) == 0);
+}
+
+/**
+ * e_utf8_takes_marks - Can marks join @cp, so that it is the base of a
+ * cluster?
+ * @cp: the code point, or E_UTF8_NO_CHARACTER.
+ *
+ * Not a stray byte, a control, a character that reorders text or an invisible
+ * one: a mark after those is a cluster of its own, one cell on a blank.
+ */
+static inline int e_utf8_takes_marks(int cp)
+{
+ if (cp < 0 || e_utf8_is_control(cp))
+  return(0);
+ if (wpe_shown_is_format_char((unsigned long)cp) ||
+     wpe_shown_is_invisible_char((unsigned long)cp))
+  return(0);
+ return(!e_utf8_is_mark(cp));
+}
+
+/**
+ * e_utf8_cluster_at - The character of a row that starts at @s: a base and
+ * every mark after it, how many columns it takes and what to draw.
+ * @s: the first byte; @avail: the bytes that may be read, 1 or more;
+ * @c: receives the cluster.
+ *
+ * The one place that decides what one character of a row is, so a key step,
+ * a drawn cell, a clicked cell and a cursor column cover the same bytes.  It
+ * takes 1 or 2 columns, never 0: a place always has a cell, so no loop loses
+ * progress and the cursor always has somewhere to stand.  Marks with no base
+ * before them (the row's start, after a tab, a control, a stray byte or an
+ * invisible character) are a cluster of their own drawn on a blank.  Marks
+ * past E_CLUSTER_MAX_MARKS stay in the bytes and are kept in the file but not
+ * drawn.  A stray byte or a cut sequence is one byte of base 0, as the glyph
+ * reader makes it.
+ * Return: the bytes of the cluster, all marks included; 0 when @avail is
+ * less than 1.
+ */
+static inline int e_utf8_cluster_at(const unsigned char *s, int avail,
+                                    EUtf8Cluster *c)
+{
+ int cp, w, n, at, mark, mn;
+
+ c->bytes = 0;
+ c->cols = 1;
+ c->base = 0;
+ c->nmarks = 0;
+ for (mn = 0; mn < E_CLUSTER_MAX_MARKS; mn++)
+  c->marks[mn] = 0;
+ if (avail < 1)
+  return(0);
+ n = e_utf8_scalar_at(s, avail, &cp);
+ c->bytes = n;
+ if (cp != E_UTF8_NO_CHARACTER)
+  c->base = cp;
+ at = n;
+ if (e_utf8_is_mark(cp))
+ {
+  c->base = WPE_SHOWN_BLANK;
+  at = 0;
+ }
+ else if (!e_utf8_takes_marks(cp))
+  return(n);
+ else
+ {
+  w = e_utf8_scalar_cols(cp);
+  if (w >= E_CLUSTER_WIDE_COLS)
+   c->cols = E_CLUSTER_WIDE_COLS;
+ }
+ while (at < avail)
+ {
+  mn = e_utf8_scalar_at(s + at, avail - at, &mark);
+  if (!e_utf8_is_mark(mark))
+   break;
+  if (c->nmarks < E_CLUSTER_MAX_MARKS)
+   c->marks[c->nmarks++] = mark;
+  at += mn;
+ }
+ c->bytes = at;
+ return(at);
+}
+
+/**
+ * e_utf8_cluster_floor - The first byte of the cluster that covers byte @x of
+ * the row @s of @len bytes: @x itself when a cluster starts there or the row
+ * ends there.
+ *
+ * The cursor, a block mark and a hit stand only on places this returns, so
+ * none of them sits between a letter and its accent.  It reads the same
+ * clusters a walk from the row's start by e_utf8_cluster_at visits: it backs
+ * up over the marks before @x to the base they belong to, or to the first of
+ * them when no base takes them.  The walk is as long as the run of marks, at
+ * most the row.
+ * Return: the column of the cluster's first byte, 0 to @len.
+ */
+static inline int e_utf8_cluster_floor(const unsigned char *s, int len, int x)
+{
+ int p, q, prev, cp;
+
+ p = e_utf8_glyph_floor(s, len, x);
+ if (p >= len || p <= 0)
+  return(p);
+ e_utf8_scalar_at(s + p, len - p, &cp);
+ if (!e_utf8_is_mark(cp))
+  return(p);
+ q = p;
+ while (q > 0)
+ {
+  prev = e_utf8_char_before(s, q, len);
+  e_utf8_scalar_at(s + prev, len - prev, &cp);
+  if (!e_utf8_is_mark(cp))
+  {
+   if (e_utf8_takes_marks(cp))
+    return(prev);
+   return(q);
+  }
+  q = prev;
+ }
+ return(q);
+}
+
+/**
+ * e_utf8_cluster_before - Where the cluster that ends just before @pos
+ * starts.
+ * @s: the text; @pos: a cluster boundary, 1 or more; @len: the bytes of @s
+ * that may be read.
+ *
+ * Left steps over exactly what Right and Delete take.
+ * Return: the first byte of that cluster, from 0 to @pos - 1.
+ */
+static inline int e_utf8_cluster_before(const unsigned char *s, int pos, int len)
+{
+ return(e_utf8_cluster_floor(s, len, pos - 1));
+}
+
+/**
+ * e_utf8_last_scalar - Where the last code point before @pos starts: for
+ * Backspace, which takes the last mark of a cluster and not the cluster.
+ * @s: the text; @pos: a boundary, 1 or more; @len: the bytes that may be
+ * read.
+ * Return: the first byte of that code point, from 0 to @pos - 1.
+ */
+static inline int e_utf8_last_scalar(const unsigned char *s, int pos, int len)
+{
+ return(e_utf8_char_before(s, pos, len));
 }
 
 #endif

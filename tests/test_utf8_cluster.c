@@ -1,0 +1,337 @@
+/* test_utf8_cluster.c -- unit test for the rule that says what one character
+ * of a row is (we_utf8.h: the cluster functions).  Always runs; run it under
+ * ASan+UBSan too.
+ *
+ * What the user gets behind each group:
+ *  - a letter and the accents typed after it are one character: one cell,
+ *    one step of the cursor, taken whole (a letter and one mark, a wide
+ *    letter and a mark, a letter with more marks than are drawn);
+ *  - an accent with no letter before it is a character of its own on a
+ *    blank, so it is seen, reached and deleted;
+ *  - going right, going left and asking where a column falls always name the
+ *    same places, on any row, however broken its bytes are;
+ *  - a zero-width space does not join the letter before it, so it keeps its
+ *    cell, while a joiner and a variation selector do join;
+ *  - a screen that knows no accents (the C locale) gives every code point
+ *    its own cell;
+ *  - a number that is no character never gets columns or bytes.
+ *
+ * The locale is C.UTF-8 unless a row says otherwise: the width of a mark is
+ * the locale's own answer, as the terminal's is.
+ */
+#include <stdio.h>
+#include "linebuf.h"
+#include <locale.h>
+#include <string.h>
+
+#include "../we_utf8.h"
+
+#define UTF8_LOCALE "C.UTF-8"
+#define MAX_ROW 64
+#define MAX_PLACES 64
+#define MARK_ACUTE 0x301
+#define MARK_DOT_BELOW 0x323
+#define CP_CJK 0x4E2D
+#define CP_PAST_UNICODE 0x110000
+#define CP_SURROGATE 0xD800
+#define CP_LAST 0x10FFFF
+#define CP_HEART 0x2764
+#define CP_DEVA_KA 0x915
+#define CP_ZWSP 0x200B
+#define CP_WORD_JOINER 0x2060
+
+static int fails;
+
+static void chk_int(const char *what, long got, long want)
+{
+  if (got != want)
+  {
+    printf("FAIL: %s: got %ld want %ld\n", what, got, want);
+    fails++;
+  }
+}
+
+/* The cluster at the start of @bytes (@n of them), by the owner. */
+static int cluster_of(const char *bytes, int n, EUtf8Cluster *c)
+{
+  return e_utf8_cluster_at((const unsigned char *)bytes, n, c);
+}
+
+/** A letter and one accent are one cluster: three bytes, one column. */
+static void test_a_letter_and_one_mark(void)
+{
+  static const char row[] = "e\xCC\x81x";
+  EUtf8Cluster c;
+
+  chk_int("cluster of a letter and one mark: bytes", cluster_of(row, 4, &c), 3);
+  chk_int("cluster of a letter and one mark: cols", c.cols, 1);
+  chk_int("cluster of a letter and one mark: base", c.base, 'e');
+  chk_int("cluster of a letter and one mark: marks", c.nmarks, 1);
+  chk_int("cluster of a letter and one mark: the mark", c.marks[0], MARK_ACUTE);
+  chk_int("the letter after it is a cluster", cluster_of(row + 3, 1, &c), 1);
+  chk_int("the letter after it has no mark", c.nmarks, 0);
+}
+
+/** A wide letter keeps its two columns whatever follows it. */
+static void test_a_wide_letter_and_a_mark(void)
+{
+  static const char row[] = "\xE4\xB8\xAD\xCC\x81";
+  EUtf8Cluster c;
+
+  chk_int("cluster of a wide letter and a mark: bytes", cluster_of(row, 5, &c), 5);
+  chk_int("cluster of a wide letter and a mark: cols", c.cols, 2);
+  chk_int("cluster of a wide letter and a mark: base", c.base, CP_CJK);
+  chk_int("cluster of a wide letter and a mark: marks", c.nmarks, 1);
+}
+
+/** Marks with no letter are one cluster on a blank, never 0 columns. */
+static void test_marks_alone(void)
+{
+  static const char row[] = "\xCC\x81\xCC\x81x";
+  EUtf8Cluster c;
+
+  chk_int("marks alone are one cluster: bytes", cluster_of(row, 5, &c), 4);
+  chk_int("marks alone are one cluster: cols", c.cols, 1);
+  chk_int("marks alone are one cluster: drawn on a blank", c.base, ' ');
+  chk_int("marks alone are one cluster: marks", c.nmarks, 2);
+}
+
+/** More marks than are drawn stay in the bytes, so none is left behind. */
+static void test_marks_past_the_limit(void)
+{
+  char row[MAX_ROW];
+  EUtf8Cluster c;
+  int n = 0, k;
+
+  row[n++] = 'a';
+  for (k = 0; k < 6; k++)
+  {
+    row[n++] = (char)0xCC;
+    row[n++] = (char)0x81;
+  }
+  chk_int("marks past the limit are kept, not drawn: bytes", cluster_of(row, n, &c), 13);
+  chk_int("marks past the limit are kept, not drawn: marks", c.nmarks, E_CLUSTER_MAX_MARKS);
+  chk_int("marks past the limit are kept, not drawn: cols", c.cols, 1);
+}
+
+/* Rows of bytes the walks run over: stray and cut bytes, a tab, a control, a
+   reordering character, an invisible one, overlong forms, wide letters and
+   marks everywhere. */
+static const char *const corpus[] = {
+  "e\xCC\x81x",
+  "\xCC\x81x",
+  "\xCC\x81\xCC\x81",
+  "a\xCC\x81\xCC\xA3x",
+  "\xE4\xB8\xAD\xCC\x81x\xE4\xB8\xAD",
+  "\x80\xCC\x81z",
+  "ab\xE2\x82",
+  "\xE2\x82\xCC\x81",
+  "\t\xCC\x81x",
+  "\x01\xCC\x81\xCC\x81x",
+  "a\xE2\x80\xAE\xCC\x81z",
+  "a\xE2\x80\x8B\xCC\x81z",
+  "a\xE2\x81\xA0\xCC\x81z",
+  "\xC0\x80\xCC\x81",
+  "\xED\xA0\x80\xCC\x81q",
+  "\xF4\x90\x80\x80\xCC\x81",
+  "a\xCC\x81\xCC\x81\xCC\x81\xCC\x81\xCC\x81\xCC\x81" "b",
+  "\xC2\x85\xCC\x81n",
+  "\xE2\x9D\xA4\xEF\xB8\x8F\xCC\x81x",
+  NULL
+};
+
+/* The places a walk by e_utf8_cluster_at visits, into @out; returns how many,
+   the last being the row's length. */
+static int places_forward(const unsigned char *s, int len, int *out)
+{
+  EUtf8Cluster c;
+  int at = 0, n = 0;
+
+  while (at < len && n < MAX_PLACES - 1)
+  {
+    out[n++] = at;
+    at += e_utf8_cluster_at(s + at, len - at, &c);
+  }
+  out[n++] = len;
+  return n;
+}
+
+/* The same places, found from the end by e_utf8_cluster_before. */
+static int places_backward(const unsigned char *s, int len, int *out)
+{
+  int at = len, n = 0, tmp[MAX_PLACES], i;
+
+  tmp[n++] = len;
+  while (at > 0 && n < MAX_PLACES)
+  {
+    at = e_utf8_cluster_before(s, at, len);
+    tmp[n++] = at;
+  }
+  for (i = 0; i < n; i++)
+    out[i] = tmp[n - 1 - i];
+  return n;
+}
+
+static int same_places(const int *a, int na, const int *b, int nb)
+{
+  int i;
+
+  if (na != nb)
+    return 0;
+  for (i = 0; i < na; i++)
+    if (a[i] != b[i])
+      return 0;
+  return 1;
+}
+
+/* The largest place of @places that is at or before @x. */
+static int place_at_or_before(const int *places, int n, int x)
+{
+  int i, best = 0;
+
+  for (i = 0; i < n; i++)
+    if (places[i] <= x)
+      best = places[i];
+  return best;
+}
+
+/** Forward, backward and floor name the same places on every byte of the corpus. */
+static void test_floor_before_and_at_agree(void)
+{
+  int k, x, nf, nb, fwd[MAX_PLACES], bwd[MAX_PLACES], len;
+  const unsigned char *s;
+  int all_same = 1, all_floors = 1, end_floor = 1;
+
+  for (k = 0; corpus[k] != NULL; k++)
+  {
+    s = (const unsigned char *)corpus[k];
+    len = (int)strlen(corpus[k]);
+    nf = places_forward(s, len, fwd);
+    nb = places_backward(s, len, bwd);
+    if (!same_places(fwd, nf, bwd, nb))
+    {
+      printf("FAIL: walks differ on corpus row %d\n", k);
+      all_same = 0;
+    }
+    for (x = 0; x < len; x++)
+      if (e_utf8_cluster_floor(s, len, x) != place_at_or_before(fwd, nf, x))
+      {
+        printf("FAIL: floor of byte %d of corpus row %d is %d, a walk says %d\n",
+               x, k, e_utf8_cluster_floor(s, len, x), place_at_or_before(fwd, nf, x));
+        all_floors = 0;
+      }
+    if (e_utf8_cluster_floor(s, len, len) != len || e_utf8_cluster_floor(s, len, len + 3) != len)
+      end_floor = 0;
+  }
+  chk_int("floor, before and at agree on every byte: forward and backward walks", all_same, 1);
+  chk_int("floor, before and at agree on every byte: floor of every byte", all_floors, 1);
+  chk_int("floor, before and at agree on every byte: the end is its own floor", end_floor, 1);
+}
+
+/** Backspace's reader steps one code point back, inside a cluster. */
+static void test_last_scalar_steps_into_a_cluster(void)
+{
+  static const unsigned char row[] = "a\xCC\x81\xCC\xA3x";
+
+  chk_int("the last code point before the second mark", e_utf8_last_scalar(row, 5, 6), 3);
+  chk_int("the last code point before the first mark", e_utf8_last_scalar(row, 3, 6), 1);
+  chk_int("the cluster before the second mark starts at its base", e_utf8_cluster_before(row, 5, 6), 0);
+}
+
+/** A locale with no width-0 characters has no marks: each code point is a cell. */
+static void test_no_mark_in_a_locale_that_knows_none(void)
+{
+  static const char row[] = "e\xCC\x81x";
+  EUtf8Cluster c;
+  const char *was = setlocale(LC_CTYPE, NULL);
+  char saved[64];
+
+  snprintf(saved, sizeof saved, "%s", was != NULL ? was : "C");
+  if (setlocale(LC_CTYPE, "C") == NULL)
+  {
+    printf("FAIL: the C locale is missing\n");
+    fails++;
+    return;
+  }
+  chk_int("no mark in a locale that knows none: the letter alone", cluster_of(row, 4, &c), 1);
+  chk_int("no mark in a locale that knows none: the accent is its own cluster",
+          cluster_of(row + 1, 3, &c), 2);
+  chk_int("no mark in a locale that knows none: it has no marks", c.nmarks, 0);
+  chk_int("no mark in a locale that knows none: its base is the code point", c.base, MARK_ACUTE);
+  chk_int("no mark in a locale that knows none: one column", c.cols, 1);
+  setlocale(LC_CTYPE, saved);
+}
+
+/** A zero-width space and a word joiner keep a cell of their own. */
+static void test_a_zero_width_space_is_not_a_mark(void)
+{
+  static const char zwsp[] = "a\xE2\x80\x8B" "b";
+  static const char wj[] = "a\xE2\x81\xA0" "b";
+  EUtf8Cluster c;
+
+  chk_int("a zero-width space is not a mark: the letter", cluster_of(zwsp, 5, &c), 1);
+  chk_int("a zero-width space is not a mark: the space is a cluster", cluster_of(zwsp + 1, 4, &c), 3);
+  chk_int("a zero-width space is not a mark: it is drawn as itself", c.base, CP_ZWSP);
+  chk_int("a zero-width space is not a mark: with one column", c.cols, 1);
+  chk_int("a zero-width space is not a mark: the next letter", cluster_of(zwsp + 4, 1, &c), 1);
+  chk_int("a word joiner is not a mark: the letter", cluster_of(wj, 5, &c), 1);
+  chk_int("a word joiner is not a mark: the joiner is a cluster", cluster_of(wj + 1, 4, &c), 3);
+  chk_int("a word joiner is not a mark: it is drawn as itself", c.base, CP_WORD_JOINER);
+  chk_int("a word joiner is not a mark: the next letter", cluster_of(wj + 4, 1, &c), 1);
+}
+
+/** A joiner and a variation selector belong to the letter before them. */
+static void test_a_joiner_and_a_selector_join(void)
+{
+  static const char heart[] = "\xE2\x9D\xA4\xEF\xB8\x8F";
+  static const char virama[] = "\xE0\xA4\x95\xE0\xA5\x8D";
+  EUtf8Cluster c;
+
+  chk_int("a variation selector joins: one cluster", cluster_of(heart, 6, &c), 6);
+  chk_int("a variation selector joins: the base", c.base, CP_HEART);
+  chk_int("a variation selector joins: its mark", c.nmarks, 1);
+  chk_int("a virama joins: one cluster", cluster_of(virama, 6, &c), 6);
+  chk_int("a virama joins: the base", c.base, CP_DEVA_KA);
+  chk_int("a virama joins: its mark", c.nmarks, 1);
+}
+
+/** A number that is no character has no columns and no bytes. */
+static void test_nothing_past_unicode_has_columns(void)
+{
+  unsigned char out[E_UTF8_MAX_BYTES];
+
+  chk_int("past Unicode has no columns", e_utf8_scalar_cols(CP_PAST_UNICODE), -1);
+  chk_int("a negative number has no columns", e_utf8_scalar_cols(-1), -1);
+  chk_int("a surrogate has no columns", e_utf8_scalar_cols(CP_SURROGATE), -1);
+  chk_int("past Unicode has no bytes", e_utf8_encode(CP_PAST_UNICODE, out), 0);
+  chk_int("a negative number has no bytes", e_utf8_encode(-1, out), 0);
+  chk_int("the last code point is still four bytes", e_utf8_encode(CP_LAST, out), 4);
+  chk_int("a mark has width 0", e_utf8_scalar_cols(MARK_DOT_BELOW), 0);
+  chk_int("a wide letter has width 2", e_utf8_scalar_cols(CP_CJK), 2);
+}
+
+int main(void)
+{
+  if (setlocale(LC_ALL, UTF8_LOCALE) == NULL)
+  {
+    printf("FAIL: the locale %s is missing\n", UTF8_LOCALE);
+    return 1;
+  }
+  test_a_letter_and_one_mark();
+  test_a_wide_letter_and_a_mark();
+  test_marks_alone();
+  test_marks_past_the_limit();
+  test_floor_before_and_at_agree();
+  test_last_scalar_steps_into_a_cluster();
+  test_a_zero_width_space_is_not_a_mark();
+  test_a_joiner_and_a_selector_join();
+  test_nothing_past_unicode_has_columns();
+  test_no_mark_in_a_locale_that_knows_none();
+  if (fails)
+  {
+    printf("%d failures\n", fails);
+    return 1;
+  }
+  printf("all ok\n");
+  return 0;
+}

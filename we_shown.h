@@ -17,7 +17,9 @@
 #include <langinfo.h>
 #include <string.h>
 
-#include "we_utf8.h"
+/* we_utf8.h is included after the two predicates below, which it asks to
+   tell a mark from a character that must stay a cell of its own; the include
+   guards make either header first work. */
 
 /* The room one unit's shown text needs: a C1 control is two bytes written
    \xnn each (eight characters); the others are shorter. */
@@ -85,6 +87,38 @@ static inline int wpe_shown_is_format_char(unsigned long cp)
  if (cp == WPE_SHOWN_ALM || cp == WPE_SHOWN_BOM) return 1;
  return 0;
 }
+
+/* The invisible characters that join nothing: the zero-width space, the word
+   joiner and the invisible operators (U+2060 to U+2064), and the Mongolian
+   free variation selectors and vowel separator (U+180B to U+180E). */
+#define WPE_SHOWN_ZWSP          0x200bUL
+#define WPE_SHOWN_INVISIBLE_FIRST 0x2060UL
+#define WPE_SHOWN_INVISIBLE_LAST  0x2064UL
+#define WPE_SHOWN_MONGOLIAN_FIRST 0x180bUL
+#define WPE_SHOWN_MONGOLIAN_LAST  0x180eUL
+
+/**
+ * wpe_shown_is_invisible_char - Is a code point an invisible character that
+ * is not a mark of the letter before it?
+ * @cp: the code point.
+ *
+ * libc gives these width 0, as it does an accent, so width alone cannot tell
+ * them apart.  A zero-width space in source code that joined the letter before
+ * it could no longer be seen, stepped onto or deleted alone, so it keeps a
+ * cell of its own, as it does today.  The joiner, the non-joiner and the
+ * variation selectors are not in the set: they belong to the letter before
+ * them, as in emoji and Indic words.  The cluster rule in we_utf8.h asks here.
+ * Return: 1 for such a character.
+ */
+static inline int wpe_shown_is_invisible_char(unsigned long cp)
+{
+ if (cp == WPE_SHOWN_ZWSP) return 1;
+ if (cp >= WPE_SHOWN_INVISIBLE_FIRST && cp <= WPE_SHOWN_INVISIBLE_LAST) return 1;
+ if (cp >= WPE_SHOWN_MONGOLIAN_FIRST && cp <= WPE_SHOWN_MONGOLIAN_LAST) return 1;
+ return 0;
+}
+
+#include "we_utf8.h"
 
 /**
  * wpe_shown_locale_is_utf8 - Does the screen take characters as UTF-8?
