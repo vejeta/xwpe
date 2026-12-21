@@ -145,6 +145,11 @@ void wpe_cluster_of_scalar(EUtf8Cluster *c, int cp, int cols);
 int e_put_cluster_cell(int sx, int sy, const EUtf8Cluster *c, int frb,
                        int has_room);
 
+/* Put @cells blank cells from (@sx, @sy) on, at most up to the screen column
+   @last: a tab's blanks and the cells a character cut by the window's left
+   edge still has.  Returns the cells painted. */
+int e_put_blank_cells(int sx, int sy, int cells, int last, int frb);
+
 /* Draw @text at (@x, @y): one character per cell, a wide one two, a blank
    before and after as e_pr_str does.  @pad_to > 0 fills with blanks up to
    that many cells.  @hot >= 0 draws that character (counted in characters,

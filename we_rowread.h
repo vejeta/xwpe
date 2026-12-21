@@ -238,12 +238,35 @@ static inline int wpe_row_ends_line(const BUFFER *b, int y)
 }
 
 /**
+ * The kinds of unit a walk of a row meets.  A cluster is the character one
+ * cell holds; the others are what a row holds that is no character.
+ */
+#define WPE_UNIT_CLUSTER  0   /* a character: the cell's code point and columns */
+#define WPE_UNIT_TAB      1   /* a tab: blanks up to its next stop */
+#define WPE_UNIT_CONTROL  2   /* a control: '^' and its letter */
+#define WPE_UNIT_BROKEN   3   /* a lead byte whose sequence is no character */
+#define WPE_UNIT_BYTE     4   /* a byte that starts no character */
+#define WPE_UNIT_END      5   /* a place the row's text does not have */
+
+/* One unit of a row: what a walk of it paints, steps over or counts.  The
+   tag is named so a header that does not read rows (edit.h) can declare a
+   function that takes one. */
+typedef struct WpeRowUnit {
+ int kind;              /* one of WPE_UNIT_* */
+ int bytes;             /* the row's bytes it takes, 1 or more */
+ int cells;             /* the screen cells it takes, 1 or more */
+ int ch;                /* the byte of a control, or of a byte that is no
+                           character; 0 for every other kind */
+ EUtf8Cluster cluster;  /* the character, for WPE_UNIT_CLUSTER */
+} WpeRowUnit;
+
+/**
  * wpe_row_glyph_at - The glyph of a row that starts at column @x, by the
  * rule the keys, the cursor and the screen share.
  * @cp: receives the character to draw, 0 when the bytes are none the
  * terminal can show; @cols: receives the columns it takes.
- * The painters ask it for a UTF-8 lead byte, so a glyph is never read past
- * the end of the row's text.
+ * The walkers of a row ask it for a UTF-8 lead byte, so a glyph is never
+ * read past the end of the row's text.
  * Return: the bytes of the glyph, 1 when @x is not inside the row's text.
  */
 static inline int wpe_row_glyph_at(const BUFFER *b, int y, int x, int *cp, int *cols)
@@ -255,6 +278,110 @@ static inline int wpe_row_glyph_at(const BUFFER *b, int y, int x, int *cp, int *
   return 1;
  }
  return e_utf8_glyph_at(b->bf[y].s + x, b->bf[y].len - x, cp, cols);
+}
+
+/**
+ * wpe_row_unit_at - The unit of a row that starts at byte @x and stands at
+ * display column @col.
+ * @tabn: the columns a tab stop is apart; @u: receives the unit.
+ *
+ * The one walk of a text row: the two painters, the cursor and the owner of
+ * the text's positions all ask it, so a drawn cell, a cursor column, a
+ * clicked cell and a key step count the same cells for the same bytes.  What
+ * a tab, a control, a character or a byte that is no character takes comes
+ * from here, so no walk does that arithmetic of its own.  A unit is one code
+ * point of the row: a letter still takes one cell per accent typed after it,
+ * which is what every surface of the editor draws today, and the cluster
+ * owner's answer (a letter and its accents in one cell) is what the walk
+ * asks once the painters draw it.  A place the row's text does not have is
+ * WPE_UNIT_END: one byte, one cell, no character, and no read outside the
+ * row.
+ * Return: the bytes of the unit, 1 or more.
+ */
+static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
+                                  int tabn, WpeRowUnit *u)
+{
+ int ch, cp, cols;
+
+ u->kind = WPE_UNIT_END;
+ u->bytes = 1;
+ u->cells = 1;
+ u->ch = 0;
+ u->cluster.bytes = 0;
+ u->cluster.cols = 1;
+ u->cluster.base = 0;
+ u->cluster.nmarks = 0;
+ if (!wpe_row_has(b, y) || x < 0 || x >= wpe_row_len(b, y))
+  return 1;
+ ch = wpe_row_byte(b, y, x);
+ if (ch == WPE_TAB)
+ {
+  u->kind = WPE_UNIT_TAB;
+  u->cells = tabn - col % tabn;
+  return 1;
+ }
+ if (ch < WPE_SHOWN_BLANK)
+ {
+  u->kind = WPE_UNIT_CONTROL;
+  u->cells = WPE_SHOWN_CTRL_CELLS;
+  u->ch = ch;
+  return 1;
+ }
+ if (!e_utf8_is_lead((unsigned char)ch))
+ {
+  u->kind = WPE_UNIT_BYTE;
+  u->ch = ch;
+  return 1;
+ }
+ u->bytes = wpe_row_glyph_at(b, y, x, &cp, &cols);
+ u->cells = cols;
+ if (cp == 0)
+ {
+  u->kind = WPE_UNIT_BROKEN;
+  u->cells = 1;
+  return u->bytes;
+ }
+ u->kind = WPE_UNIT_CLUSTER;
+ u->cluster.bytes = u->bytes;
+ u->cluster.cols = cols;
+ u->cluster.base = cp;
+ return u->bytes;
+}
+
+/**
+ * wpe_row_edge - Where a walk of row @y starts when the @edge leftmost cells
+ * of the window are scrolled off it.
+ * @tabn: the columns a tab stop is apart; @cut: receives the cells of that
+ * unit the edge hides, 0 when the unit starts at the edge.
+ *
+ * What the user gets: a window scrolled right shows blanks in the cells a
+ * cut character still has on screen, and the character after it in its own
+ * column.  A walk that instead stepped back into the cut character drew one
+ * byte of it as a character of its own: half a wide Chinese letter came out
+ * as a soft hyphen.
+ * Return: the byte of the unit at the edge, wpe_row_len(b, y) when the row
+ * ends before it.
+ */
+static inline int wpe_row_edge(const BUFFER *b, int y, int edge, int tabn,
+                               int *cut)
+{
+ WpeRowUnit u;
+ int len = wpe_row_len(b, y);
+ int i = 0, at = 0;
+
+ *cut = 0;
+ while (i < len && at < edge)
+ {
+  wpe_row_unit_at(b, y, i, at, tabn, &u);
+  if (at + u.cells > edge)
+  {
+   *cut = edge - at;
+   return i;
+  }
+  i += u.bytes;
+  at += u.cells;
+ }
+ return i;
 }
 
 #endif /* WE_ROWREAD_H */

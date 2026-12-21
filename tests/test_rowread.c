@@ -128,7 +128,8 @@ static void release(BUFFER *b, int hostile)
  * out. */
 static void check_missing_row(BUFFER *b, int y, int hostile)
 {
-  int x, cp = 7, cols = 7;
+  WpeRowUnit u;
+  int x, cut = -1;
 
   expect(!wpe_row_has(b, y), "wpe_row_has of a missing row", hostile, y, 0);
   expect(wpe_row_len(b, y) == 0, "wpe_row_len of a missing row", hostile, y, 0);
@@ -139,8 +140,11 @@ static void check_missing_row(BUFFER *b, int y, int hostile)
     expect(wpe_row_text(b, y, x)[0] == '\0',
            "wpe_row_text of a missing row", hostile, y, x);
   }
-  expect(wpe_row_glyph_at(b, y, 0, &cp, &cols) == 1 && cp == 0 && cols == 1,
-         "wpe_row_glyph_at of a missing row", hostile, y, 0);
+  expect(wpe_row_unit_at(b, y, 0, 0, 8, &u) == 1 && u.kind == WPE_UNIT_END &&
+         u.cells == 1 && u.cluster.base == 0,
+         "wpe_row_unit_at of a missing row", hostile, y, 0);
+  expect(wpe_row_edge(b, y, 3, 8, &cut) == 0 && cut == 0,
+         "wpe_row_edge of a missing row", hostile, y, 0);
   expect(wpe_row_nrc(b, y) == 0, "wpe_row_nrc of a missing row", hostile, y, 0);
   expect(wpe_row_cstr(b, y) == NULL, "wpe_row_cstr of a missing row", hostile, y, 0);
   expect(wpe_row_find(b, y, "a") == WPE_ROW_NONE,
@@ -193,19 +197,30 @@ static void check_row(BUFFER *b, int y, int hostile)
            hostile, y, 1);
 }
 
-/* The glyph reader: a UTF-8 letter is two bytes, a column of the line break
- * is no glyph of the text. */
+/* The unit reader: a UTF-8 letter is one unit of two bytes and one cell, a
+ * tab is one unit of the cells up to its stop, and a column of the line
+ * break is no unit of the text. */
 static void check_glyph(BUFFER *b, int hostile)
 {
-  int cp = 0, cols = 0, nb;
+  WpeRowUnit u;
+  int nb, cut = -1;
 
-  nb = wpe_row_glyph_at(b, 3, 0, &cp, &cols);
-  expect(nb == 2 && cp == 0xE9 && cols == 1, "wpe_row_glyph_at on a letter",
-         hostile, 3, 0);
-  nb = wpe_row_glyph_at(b, 3, 3, &cp, &cols);
-  expect(nb == 1 && cp == 0, "wpe_row_glyph_at at the line break", hostile, 3, 3);
-  nb = wpe_row_glyph_at(b, 3, -1, &cp, &cols);
-  expect(nb == 1 && cp == 0, "wpe_row_glyph_at before the row", hostile, 3, -1);
+  nb = wpe_row_unit_at(b, 3, 0, 0, 8, &u);
+  expect(nb == 2 && u.bytes == 2 && u.cells == 1 && u.kind == WPE_UNIT_CLUSTER &&
+         u.cluster.base == 0xE9, "wpe_row_unit_at on a letter", hostile, 3, 0);
+  nb = wpe_row_unit_at(b, 3, 3, 3, 8, &u);
+  expect(nb == 1 && u.kind == WPE_UNIT_END && u.cluster.base == 0,
+         "wpe_row_unit_at at the line break", hostile, 3, 3);
+  nb = wpe_row_unit_at(b, 3, -1, 0, 8, &u);
+  expect(nb == 1 && u.kind == WPE_UNIT_END && u.cluster.base == 0,
+         "wpe_row_unit_at before the row", hostile, 3, -1);
+  nb = wpe_row_unit_at(b, 4, 2, 2, 8, &u);
+  expect(nb == 1 && u.kind == WPE_UNIT_TAB && u.cells == 6,
+         "wpe_row_unit_at on a tab", hostile, 4, 2);
+  expect(wpe_row_edge(b, 4, 4, 8, &cut) == 2 && cut == 2,
+         "wpe_row_edge inside a tab", hostile, 4, 4);
+  expect(wpe_row_edge(b, 4, 9, 8, &cut) == 3 && cut == 0,
+         "wpe_row_edge past the row", hostile, 4, 9);
 }
 
 /* A copy takes what the row has: a count past the end, a column past the end

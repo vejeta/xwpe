@@ -4738,22 +4738,21 @@ void e_selection_collapse(FENSTER *f)
 }
 
 /*   cursor placement */
+/**
+ * e_cursor_visual_adjust - The cells the characters of the cursor's row take
+ * beyond one per byte, before the cursor of @f.
+ *
+ * What the user gets: the cursor stands on the character they see, however
+ * many cells the tabs, controls, wide characters and the marks of a help
+ * text before it take.  It is the buffer's own column of the cursor's byte,
+ * so the painted cursor, a click and a drag of the scroll bar all count the
+ * same columns as the painter draws.
+ */
 static int e_cursor_visual_adjust(FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
- int i, j;
 
- for (i = j = 0; i < b->b.x; i++)
- {
-  unsigned char uc = (unsigned char) wpe_row_byte(b, b->b.y, i);
-  if (uc == WPE_TAB)
-   j += (f->ed->tabn - ((j + i) % f->ed->tabn) - 1);
-  else if (uc < ' ') j++;
-  else if (UTF8_IS_LEAD(uc))
-   i += e_utf8_visual_step((unsigned char *)wpe_row_bytes(b, b->b.y, NULL), i,
-                           wpe_row_len(b, b->b.y), &j);
- }
- return j;
+ return(e_buffer_col_of(b, b->b.y, b->b.x) - b->b.x);
 }
 
 /**
@@ -4877,26 +4876,11 @@ void e_cursor(FENSTER *f, int sw)
 {
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
- int i, j;
+ int j;
 
  if (!DTMD_ISTEXT(f->dtmd)) return;
  e_cursor_keep_on_text(b);
- for (i = j = 0; i < b->b.x; i++)
- {
-  unsigned char uc = (unsigned char) wpe_row_byte(b, b->b.y, i);
-  if (uc == WPE_TAB)
-   j += (f->ed->tabn - ((j + i) % f->ed->tabn) - 1);
-  else if (uc < ' ') j++;
-  else if (UTF8_IS_LEAD(uc))
-   i += e_utf8_visual_step((unsigned char *)wpe_row_bytes(b, b->b.y, NULL), i,
-                           wpe_row_len(b, b->b.y), &j);
-  if (f->dtmd == DTMD_HELP)
-  {
-   if (e_is_help_mark(wpe_row_byte(b, b->b.y, i)) ||
-     wpe_row_byte(b, b->b.y, i) == HNF)
-    j -= 2;
-  }
- }
+ j = e_cursor_visual_adjust(f);
  if (b->b.y - s->c.y < 0 || b->b.y - s->c.y >= NUM_LINES_ON_SCREEN - 1 ||
    s->c.y < 0 || s->c.y >= b->mxlines ||
    b->b.x + j - s->c.x < 0 ||

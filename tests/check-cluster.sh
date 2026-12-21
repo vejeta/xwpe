@@ -32,7 +32,9 @@
 #       0xE0 against 0xC0 and the like);
 #   C5  CELL_WIDE or CELL_WIDE_SPACER written, or WPE_CELL_CLUSTER_FIRST named,
 #       outside the grid owner (we_grid.c, we_grid.h);
-#   C6  column arithmetic with the tab width (% tabn, % f->ed->tabn).
+#   C6  column arithmetic with the tab width (% tabn, % f->ed->tabn), which
+#       is the row walker's own (we_rowread.h, exempt as we_utf8.h is for the
+#       rules above).
 #   C7  a line of the allow file that no longer matches anything, or another
 #       number of lines than ALLOW_MAX below.
 #
@@ -58,7 +60,7 @@ LIST=0
 BAD=1
 # The number of lines tests/cluster.allow has.  Lower it when a line goes;
 # raising it is a reviewed change of this script.
-ALLOW_LIMIT=77
+ALLOW_LIMIT=64
 ALLOW_MAX=0
 
 while [ $# -gt 0 ]; do
@@ -128,7 +130,7 @@ FNR == 1 { blank_incom = 0; inmacro = 0; macro_done = 0; func_now = "-" }
     if (code ~ /(^|[^A-Za-z0-9_])WPE_CELL_CLUSTER_FIRST([^A-Za-z0-9_]|$)/)
       hit("C5", code)
   }
-  if (code ~ /%[ \t]*[A-Za-z0-9_>.()-]*tabn/)
+  if (FILENAME !~ /we_rowread\.h$/ && code ~ /%[ \t]*[A-Za-z0-9_>.()-]*tabn/)
     hit("C6", code)
 }
 '
@@ -199,6 +201,7 @@ plant() {
     printf 'static int legal_read(int c)\n{\n return c & 0xFF;\n}\n'
   } > "$1/we_planted.c"
   printf 'static int owner_only(const unsigned char *s)\n{\n return e_utf8_seq_len(s, 4) + wcwidth(0);\n}\n' > "$1/we_utf8.h"
+  printf 'static int walker_only(int col, int tabn)\n{\n return tabn - col %% tabn;\n}\n' > "$1/we_rowread.h"
   {
     printf 'C3 we_planted.c:planted_c3  covered, so not named\n'
     printf 'C3 we_planted.c:no_such_function  stale\n'
@@ -222,7 +225,7 @@ selftest() {
       missing=1
     fi
   done
-  for legal in legal_string legal_read owner_only; do
+  for legal in legal_string legal_read owner_only walker_only; do
     if grep -q -- "$legal" "$WORK/found.txt"; then
       echo "check-cluster: SELFTEST FAILED, a legal line was named: $legal"
       missing=1

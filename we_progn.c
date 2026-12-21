@@ -286,6 +286,11 @@ void e_pr_c_line(int y, FENSTER *f)
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
  int i, j, k, frb = 0;
+ /* The cells of the unit at the window's left edge that the edge hides: the
+    walk starts at that unit and paints those cells as blanks. */
+ int cut = 0;
+ int hidden, painted;
+ WpeRowUnit u;
  WpeSynWalk walk;
 #ifdef DEBUGGER
  int fsw = 0;
@@ -299,24 +304,7 @@ void e_pr_c_line(int y, FENSTER *f)
  int diag_on = e_lsp_decor_active_for(f);
 #endif
 
- for (i = j = 0; j < s->c.x && i < wpe_row_len(b, y); j++, i++)
- {
-  unsigned char uc = (unsigned char) wpe_row_byte(b, y, i);
-  if (uc == WPE_TAB)
-   j += (f->ed->tabn - j % f->ed->tabn - 1);
-#ifdef UNIX
-  else if (uc < ' ')
-   j++;
-  else if (uc >= 0xC0 && uc < 0xFE)
-  {
-   int cp, cw, nb = wpe_row_glyph_at(b, y, i, &cp, &cw);
-   j += cw - 1;
-   i += nb - 1;
-  }
-#endif
- }
- if (j > s->c.x)
-  i--;
+ i = wpe_row_edge(b, y, s->c.x, f->ed->tabn, &cut);
  wpe_syn_walk_begin(&walk, f->c_st, wpe_row_bytes(b, y, NULL),
    wpe_row_len(b, y), f->c_sw[y]);
  for (k = 0; k < i; k++)
@@ -357,51 +345,16 @@ void e_pr_c_line(int y, FENSTER *f)
   if (diag_on)
    frb = e_lsp_decor_attr_at(s, y, i, frb);  /* recolor LSP problem/highlight cells */
 #endif
-  if (wpe_row_byte(b, y, i) == WPE_TAB)
-   for (k = f->ed->tabn - j % f->ed->tabn;
-     k > 1 && j < NUM_COLS_ON_SCREEN + s->c.x - 2; k--, j++)
-    e_pr_char(f->a.x - s->c.x + j + 1, y - s->c.y + f->a.y + 1, ' ', frb);
-#ifdef UNIX
-  else if (wpe_row_byte(b, y, i) < ' ')
-  {
-   e_pr_char(f->a.x - s->c.x + j +1, y - s->c.y + f->a.y + 1, '^', frb);
-   if (++j >= NUM_COLS_ON_SCREEN + s->c.x - 1)
-    return;
-  }
-#endif
-  if (wpe_row_byte(b, y, i) == WPE_TAB)
-   e_pr_char(f->a.x - s->c.x + j + 1, y - s->c.y + f->a.y + 1,                  ' ', frb);
-#ifdef UNIX
-  else if (wpe_row_byte(b, y, i) < ' ' && j < NUM_COLS_ON_SCREEN + s->c.x - 1)
-   e_pr_char(f->a.x - s->c.x + j + 1, y - s->c.y + f->a.y + 1,
-     wpe_row_byte(b, y, i) + 'A' - 1, frb);
-#endif
-  else
-  {
-   unsigned char uc = (unsigned char) wpe_row_byte(b, y, i);
-   if (uc >= 0xC0 && uc < 0xFE)
-   {
-    /* UTF-8 lead byte: one glyph, the bytes the keys step over */
-    int wc, cw;
-    EUtf8Cluster glyph;
-    int nb = wpe_row_glyph_at(b, y, i, &wc, &cw);
-    if (wc != 0)
-    {
-     int sx = f->a.x - s->c.x + j + 1;
-     int sy = y - s->c.y + f->a.y + 1;
-     wpe_cluster_of_scalar(&glyph, wc, cw);
-     j += e_put_cluster_cell(sx, sy, &glyph, frb,
-                             j + 1 < NUM_COLS_ON_SCREEN + s->c.x - 1);
-    }
-    else
-     e_pr_char(f->a.x - s->c.x + j + 1, y - s->c.y + f->a.y + 1,
-       '?', frb);
-    i += nb - 1;
-   }
-   else
-    e_pr_char(f->a.x - s->c.x + j + 1, y - s->c.y + f->a.y + 1,
-      wpe_row_byte(b, y, i), frb);
-  }
+  /* Only the unit at the window's left edge can be cut by it, so the count
+     is taken once and the walk goes on from its own cells. */
+  hidden = cut;
+  cut = 0;
+  wpe_row_unit_at(b, y, i, j - hidden, f->ed->tabn, &u);
+  painted = e_pr_row_unit(f, y, j, &u, hidden, frb);
+  if (painted == E_PR_ROW_ENDS)
+   return;
+  i += u.bytes - 1;   /* the loop's own step takes the unit's first byte */
+  j += painted - 1;   /* and its first cell */
  }
 
  frb = e_syntax_colour_at(s, &walk, i, wpe_row_len(b, y));

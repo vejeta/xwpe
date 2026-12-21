@@ -1938,6 +1938,16 @@ TESTS += test_grid_cluster
 test_grid_cluster_SOURCES = tests/test_grid_cluster.c we_grid.c
 test_grid_cluster_CFLAGS = $(TEST_CFLAGS)
 
+# The columns of a text row (we_buffer.c): the column of a character and the
+# character under a column are one walk read in two directions, so a click,
+# Up and Down and the painted cursor all count the cells a tab, a control, a
+# wide letter and the marks of a help text take.  test_buffer_cols links the
+# owner of the text alone.
+check_PROGRAMS += test_buffer_cols
+TESTS += test_buffer_cols
+test_buffer_cols_SOURCES = tests/test_buffer_cols.c we_buffer.c we_testseam.c we_fmt.c we_winkind.c tests/stub_write_window.c
+test_buffer_cols_CFLAGS = $(TEST_CFLAGS)
+
 # One owner of a text that is wider than its cells (we_fit.c): a path keeps
 # its file name, then the folders next to it, then its start; a sentence
 # keeps the words that must survive; nothing is cut inside a character and a
@@ -2606,6 +2616,7 @@ EXTRA_DIST = \
   tests/grid-size.allow \
   tests/test_utf8_cluster.c \
   tests/test_grid_cluster.c \
+  tests/test_buffer_cols.c \
   tests/test_glyph_ink.c \
   tests/check-cluster.sh \
   tests/cluster.allow \
@@ -2757,6 +2768,7 @@ EXTRA_DIST = \
   tests/test_dap_gdb.c \
   tests/test_dap_lldb.c \
   tests/test_utf8_border.py \
+  tests/test_cluster_marks.py \
   tests/test_mouse_sgr_raw.py \
   tests/test_truecolor_console.py \
   tests/test_scrollbar.py \
@@ -3494,6 +3506,7 @@ EXTRA_DIST = \
   tests/wayland/test_ui_trace.py \
   tests/wayland/test_user_screen.py \
   tests/wayland/test_utf8_border_cells.py \
+  tests/wayland/test_cluster_marks.py \
   tests/wayland/test_utf8_typing.py \
   tests/wayland/test_waitline_both.py \
   tests/wayland/test_scrollbar_pixels.py \
@@ -3614,6 +3627,7 @@ EXTRA_DIST = \
   tests/x11/test_typed_keymap.py \
   tests/x11/test_typed_text_is_text.py \
   tests/x11/test_utf8_border_cells.py \
+  tests/x11/test_cluster_marks.py \
   tests/x11/test_utf8_typing.py \
   tests/x11/test_waitline_both.py \
   tests/x11/test_window_kind.py \

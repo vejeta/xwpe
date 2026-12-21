@@ -82,6 +82,24 @@ static inline int e_utf8_is_continuation(unsigned char c)
 }
 
 /**
+ * e_utf8_is_lead - Is @c the first byte of a sequence of two bytes or more?
+ * @c: a byte of a row.
+ *
+ * A row walker asks it for a byte that is no character, to tell two things
+ * the user sees apart: a lead byte whose sequence the row cuts short, or
+ * whose bytes UTF-8 does not allow, promised a character and broke it, so
+ * the reader is shown that something is missing; a byte that starts no
+ * sequence (a continuation byte on its own) promised nothing and is shown as
+ * itself, as the terminal has always shown it.  The shape of a sequence is
+ * the owner's, so a walker never tests the byte itself.
+ * Return: 1 for a lead byte, 0 for any other.
+ */
+static inline int e_utf8_is_lead(unsigned char c)
+{
+ return(UTF8_IS_LEAD(c));
+}
+
+/**
  * e_utf8_glyph_floor - The first byte of the glyph that covers column @x of
  * the row @s of @len bytes: @x itself when a glyph starts there or the row
  * ends there.

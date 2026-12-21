@@ -16,6 +16,7 @@
    links it with that file alone. */
 
 #include "we_buffer.h"
+#include "we_rowread.h"     /* the one walk of a row: a unit and its cells */
 #include "we_testseam.h"
 
 /* tests only: 0, or how many allocations from now the first refusal is */
@@ -716,19 +717,42 @@ static int buffer_tab_width(const BUFFER *b)
 }
 
 /**
+ * buffer_unit_cells - The cells the unit of row @y that starts at byte @i
+ * takes on screen, and the unit itself in @u.
+ * @col: the display column the unit starts at; @tabn: the columns a tab stop
+ * is apart; @help: whether the window shows a help text.
+ *
+ * The marks a help file carries inside its rows (a button's start, a link,
+ * an end) are bytes of the text the user never sees, so they take no cell:
+ * the walker counts the two cells of their escape and this takes them back
+ * off.
+ * Return: the cells, 0 for a help mark.
+ */
+static int buffer_unit_cells(const BUFFER *b, int y, int i, int col, int tabn,
+                             int help, WpeRowUnit *u)
+{
+ wpe_row_unit_at(b, y, i, col, tabn, u);
+ if (help && buffer_is_help_mark(wpe_row_byte(b, y, i + u->bytes - 1)))
+  return u->cells - WPE_SHOWN_CTRL_CELLS;
+ return u->cells;
+}
+
+/**
  * e_buffer_pos_set_col - Put @p on row @y at the byte that stands under
  * display column @col.
  * @b: the buffer; @p: the position to write; @y: the row; @col: the column
  * as the screen counts it (tabs, control characters, wide characters).
  *
  * What Up, Down and a click do to find the byte under a column: a tab or a
- * wide character that covers @col puts the position on the glyph after it,
- * and the answer is a glyph start by construction.
+ * wide character that covers @col puts the position on the character after
+ * it, and the answer is a character's first byte by construction.  It is the
+ * walk e_buffer_col_of reads back, so a click lands on the character the
+ * user sees and the cursor goes to the column the click was in.
  */
 void e_buffer_pos_set_col(BUFFER *b, POINT *p, int y, int col)
 {
- const STRING *l;
- int i, j, tabn = buffer_tab_width(b);
+ WpeRowUnit u;
+ int i, at, cells, tabn = buffer_tab_width(b);
  int help = (b->f != NULL && b->f->dtmd == DTMD_HELP);
 
  if (b->mxlines == 0)
@@ -741,22 +765,36 @@ void e_buffer_pos_set_col(BUFFER *b, POINT *p, int y, int col)
   y = b->mxlines - 1;
  if (y < 0)
   y = 0;
- l = &b->bf[y];
- for (i = j = 0; i + j < col && i < l->len; i++)
- {
-  unsigned char uc = l->s[i];
-
-  if (uc == WPE_TAB)
-   j += (tabn - ((j + i) % tabn) - 1);
-  else if (uc < ' ')
-   j++;
-  else if (UTF8_IS_LEAD(uc))
-   i += e_utf8_visual_step(l->s, i, l->len, &j);
-  if (help && buffer_is_help_mark(l->s[i]))
-   j -= 2;
- }
+ for (i = at = 0; at < col && i < wpe_row_len(b, y); i += u.bytes, at += cells)
+  cells = buffer_unit_cells(b, y, i, at, tabn, help, &u);
  p->y = y;
  p->x = i;
+}
+
+/**
+ * e_buffer_col_of - The display column of byte @x of row @y.
+ * @b: the buffer; @y: the row; @x: a byte of it.
+ *
+ * What the cursor, a click and a drag of the scroll bar ask: the column the
+ * character at that byte is drawn in, counting a tab up to its next stop, a
+ * control as the two cells of its '^' and letter, a character as the cells
+ * the walker of the row gives it, and no cell for the marks a help text
+ * carries inside its rows.  It is e_buffer_pos_set_col read back, so the two
+ * answers a user sees -- where the cursor stands and which column a click
+ * means -- can never disagree.
+ * Return: the column, 0 for a byte the row does not have.
+ */
+int e_buffer_col_of(const BUFFER *b, int y, int x)
+{
+ WpeRowUnit u;
+ int i, at, cells, tabn = buffer_tab_width(b);
+ int help = (b->f != NULL && b->f->dtmd == DTMD_HELP);
+
+ if (!wpe_row_has(b, y) || x <= 0)
+  return 0;
+ for (i = at = 0; i < x && i < wpe_row_len(b, y); i += u.bytes, at += cells)
+  cells = buffer_unit_cells(b, y, i, at, tabn, help, &u);
+ return at;
 }
 
 /**

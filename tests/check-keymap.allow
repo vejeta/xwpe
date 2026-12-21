@@ -78,7 +78,6 @@ we_block.c:e_goto_line:* 1 dialog field editing
 we_block.c:e_marker_set_command:* 1 dialog field editing
 we_block.c:e_replace:* 19 dialog field editing
 we_block.c:e_replace_each:* 2 dialog field editing
-we_buffer.c:e_buffer_pos_set_col:* 1 dialog field editing
 we_debug.c:e_d_add_watch:* 2 dialog field editing
 we_debug.c:e_deb_options:* 19 dialog field editing
 we_debug.c:e_d_show_source:* 1 dialog field editing
@@ -174,9 +173,9 @@ we_prog.c:e_run_c_options:* 14 dialog field editing
 we_prog.c:e_run_options:* 2 dialog field editing
 we_prog.c:e_show_error:* 1 dialog field editing
 we_progn.c:e_p_beautify:* 11 dialog field editing
-we_progn.c:e_pr_c_line:* 3 dialog field editing
 we_progn.c:e_program_opt:* 10 dialog field editing
 we_progn.c:e_sh_def:* 1 dialog field editing
+we_rowread.h:wpe_row_unit_at:WPE_TAB 1 dialog field editing
 we_unix.c:e_frb_t_menue:* 7 dialog field editing
 we_wind.c:e_ed_zoom:* 1 dialog field editing
 we_wind.c:e_end_confirm:* 1 dialog field editing
@@ -187,15 +186,12 @@ we_wind.c:e_message_box:* 10 dialog field editing
 we_wind.c:e_message_series:* 1 dialog field editing
 we_wind.c:e_message_default_no:* 3 dialog field editing
 we_wind.c:e_opt_sec_box:* 14 dialog field editing
-we_wind.c:e_pr_line:* 3 dialog field editing
 we_wind.c:e_schr_lst_wsv:* 4 dialog field editing
 we_wind.c:e_startcmd_add_buttons:* 3 dialog field editing
 we_wind.c:e_sv_window:* 2 dialog field editing
 we_winkind.c:e_window_close_top:* 1 dialog field editing
 
 # ---- not yet in the table: the editor's own keys (context editing) ---------
-we_edit.c:e_cursor:* 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_cursor_visual_adjust:* 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_key_is_vertical_move:* 4 not yet in the table, context editing (K-d1)
 we_edit.c:e_eingabe:ENTF 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_eingabe:WPE_CR 1 not yet in the table, context editing (K-d1)

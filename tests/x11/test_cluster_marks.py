@@ -1,0 +1,125 @@
+"""A character the window's left edge cuts draws blanks, on the graphical editor.
+
+Twin of the rows in tests/test_cluster_marks.py for the backends that read
+the cells the editor drew from its dump (we_testdump.c) and not a terminal.
+The Wayland twin runs these bodies.
+
+test_a_wide_letter_cut_by_the_left_edge_draws_blanks
+test_a_tab_cut_by_the_left_edge_draws_blanks
+    A window scrolled so that its left edge falls inside a wide letter or
+    inside a tab shows blanks in the cells that character has on screen, and
+    the character after it keeps the column the walk of the row gives it.
+    Neither painter of a text row may draw one byte of the cut character.
+"""
+import os
+import unicodedata
+
+import pytest
+
+from conftest import XWPE_BIN  # noqa: E402,F401  (the layer's binary)
+from edit_model.gui_session import GuiEditSession  # noqa: E402
+
+RIGHT = "\033[C"
+BATCH = 8                  # Right presses sent before the view is read again
+BATCHES = 40               # a row of them at most: one scroll jump, no more
+TAB_WIDTH = 8              # the editor's own tab stop
+SOFT_HYPHEN = "\u00ad"     # the last byte of U+4E2D read as a character
+MAX_COLUMNS = 300          # wide enough to hold a row this window cannot
+# A row is wrapped at Max. Columns, which by default is narrower than this
+# window, so nothing here would scroll without raising it.  The view then
+# jumps once, to the window's width less half of it: 63 for the 127 columns
+# this suite's window has.  The character under test stands in the column
+# left of that, so the edge falls inside it; both rows ask the dump for the
+# column the view really scrolled to and fail if it cuts no character, so a
+# window of another width is a loud failure and never a row that proves
+# nothing.
+EDGE_COLUMN = 63
+CUT_COLUMN = EDGE_COLUMN - 1      # the column the cut character stands in
+TAIL = "b" * 200 + "\nend\n"
+SEEDS = {"wide": "a" * CUT_COLUMN + "\u4e2d" + TAIL,
+         "tab": "\t" * (CUT_COLUMN // TAB_WIDTH + 1) + TAIL}
+PAINTERS = ["t.c", "t.txt"]       # the syntax painter and the plain one
+SEED_ROW = 0               # the file row the seed puts the cut character on
+
+
+def _rows(seed, filename):
+    """The xwpe fixture's parameter for one seed under one painter's file
+    name: the syntax painter runs a name syntax_def knows, the plain one any
+    other."""
+    return {"XWPE_TEST_SOURCE": seed,
+            "XWPE_TEST_STATE_DUMP": True,
+            "XWPE_TEST_FILE": filename,
+            "XWPE_TEST_XWPERC": "[General]\nMaxColumn : %d\n" % MAX_COLUMNS}
+
+
+def _cells_of(character, column):
+    """The cells one character of a row takes at display column @column."""
+    if character == "\t":
+        return TAB_WIDTH - column % TAB_WIDTH
+    if unicodedata.east_asian_width(character) in "WF":
+        return 2
+    return 1
+
+
+def _cut_character(row, edge):
+    """(column, cells) of the character of @row that display column @edge
+    falls inside, or None when the row ends before the edge."""
+    column = 0
+    for character in row:
+        cells = _cells_of(character, column)
+        if column <= edge < column + cells:
+            return column, cells
+        column += cells
+    return None
+
+
+def _scrolled_window(xwpe):
+    """The dump of the editor's window once its view has scrolled right, the
+    column it scrolled to, the cells of the seed's row by screen column, and
+    the screen column of the window's first text cell."""
+    session = GuiEditSession(xwpe, os.path.basename(xwpe.srcfile))
+    dump = session.last
+    while dump.win.view[1] == 0 and session.keys_sent < BATCH * BATCHES:
+        dump = session.send([RIGHT] * BATCH)
+    view = dump.win.view
+    return dump, view[1], dict(dump.screen_cells(view[2] + 1 + SEED_ROW)), \
+        view[3] + 1
+
+
+def _where(dump, edge, cut):
+    """What a row says when the view did not scroll to a cut character."""
+    return ("the left edge %d cuts no character (%r): cursor %r, view %r, "
+            "drawn %r" % (edge, cut, (dump.win.y, dump.win.x), dump.win.view,
+                          dump.screen))
+
+
+@pytest.mark.parametrize("xwpe", [_rows(SEEDS["wide"], name)
+                                  for name in PAINTERS],
+                         ids=PAINTERS, indirect=True)
+def test_a_wide_letter_cut_by_the_left_edge_draws_blanks(xwpe):
+    """The window shows one blank where the half of the wide letter it cut
+    would be, and no byte of that letter anywhere on the screen."""
+    dump, edge, drawn, first = _scrolled_window(xwpe)
+    cut = _cut_character(SEEDS["wide"].split("\n")[SEED_ROW], edge)
+    assert cut is not None and cut[0] < edge, _where(dump, edge, cut)
+    assert SOFT_HYPHEN not in "".join(dump.screen.values()), \
+        "a byte of the cut letter is drawn: %r" % dump.screen
+    assert drawn.get(first) == " ", \
+        "the first text cell holds %r, not a blank" % drawn.get(first)
+
+
+@pytest.mark.parametrize("xwpe", [_rows(SEEDS["tab"], name)
+                                  for name in PAINTERS],
+                         ids=PAINTERS, indirect=True)
+def test_a_tab_cut_by_the_left_edge_draws_blanks(xwpe):
+    """The window shows blanks for the cells of the tab it cut, and the
+    character after the tab is in the column the walk of the row gives it."""
+    dump, edge, drawn, first = _scrolled_window(xwpe)
+    cut = _cut_character(SEEDS["tab"].split("\n")[SEED_ROW], edge)
+    assert cut is not None and cut[0] < edge, _where(dump, edge, cut)
+    shown = cut[0] + cut[1] - edge
+    assert all(drawn.get(first + k) == " " for k in range(shown)), \
+        "the %d cells of the cut tab are %r" % (
+            shown, [drawn.get(first + k) for k in range(shown)])
+    assert drawn.get(first + shown) == "b", \
+        "the character after the cut tab is not in its column: %r" % drawn

@@ -4093,12 +4093,61 @@ static void e_pr_help_file_link(FENSTER *f, int y, int frb, int *ip, int *jp)
  *jp = j;
 }
 
+/**
+ * e_pr_row_unit - Paint one unit of a text row at display column @j of
+ * window @f's row @y, in the colour @frb.
+ * @u: the unit the walk of the row gave; @hidden: the cells of it that the
+ * window's left edge cut.
+ *
+ * What the user gets: one character of a row is drawn in the cells the walk
+ * of the row counted for it, the same on the painter with syntax colours and
+ * the one without.  A unit the left edge cut shows blanks in the cells the
+ * window still has of it and never a byte of the character, so a window
+ * scrolled into the middle of a wide letter shows the letter's place and not
+ * half of its bytes; a tab shows blanks up to its stop, and stops at the
+ * window's last text column rather than paint over the scroll bar.
+ * Return: the cells painted, or E_PR_ROW_ENDS when the row ends here.
+ */
+int e_pr_row_unit(FENSTER *f, int y, int j, const WpeRowUnit *u, int hidden,
+                  int frb)
+{
+ int sx = f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j + 1;
+ int sy = y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1;
+ int last = f->a.x + NUM_COLS_ON_SCREEN - 1;
+
+ if (hidden > 0 || u->kind == WPE_UNIT_TAB)
+  return e_put_blank_cells(sx, sy, u->cells - hidden, last, frb);
+ if (u->kind == WPE_UNIT_CONTROL)
+ {
+  e_pr_char(sx, sy, '^', frb);
+  if (j + 1 >= COL_NUM_ON_SCREEN_RIGHT)
+   return E_PR_ROW_ENDS;
+  e_pr_char(sx + 1, sy, u->ch + WPE_SHOWN_CTRL_FLIP, frb);
+  return u->cells;
+ }
+ if (u->kind == WPE_UNIT_CLUSTER)
+  return 1 + e_put_cluster_cell(sx, sy, &u->cluster, frb,
+                                j + 1 < COL_NUM_ON_SCREEN_RIGHT);
+ if (u->kind == WPE_UNIT_BROKEN)
+ {
+  e_pr_char(sx, sy, '?', frb);
+  return 1;
+ }
+ e_pr_char(sx, sy, u->ch, frb);
+ return 1;
+}
+
 /*   write a line (screen content)     */
 void e_pr_line(int y, FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
- int i, j, k, frb;
+ int i, j, frb;
+ /* The cells of the unit at the window's left edge that the edge hides: the
+    walk starts at that unit and paints those cells as blanks. */
+ int cut = 0;
+ int hidden, painted;
+ WpeRowUnit u;
  /* The colour this line's plain text paints in: the editor text entry, or
     in the AI pane the entry of the role that wrote the line. */
  int text_frb = s->fb->et.fb;
@@ -4118,23 +4167,7 @@ void e_pr_line(int y, FENSTER *f)
  text_frb = wpe_ai_pane_line_attr(f, y, text_frb);
 #endif
 
- for (i = j = 0; j < NUM_COLS_OFF_SCREEN_LEFT && i < wpe_row_len(b, y); j++)
- {
-  unsigned char ch = (unsigned char) wpe_row_byte(b, y, i);
-  if (ch == WPE_TAB)
-  { j += (f->ed->tabn - j % f->ed->tabn - 1); i++; }
-  else if (ch < ' ')
-  { j++; i++; }
-  else if (ch >= 0xC0 && ch < 0xFE)
-  { /* UTF-8 lead byte: one glyph, as the keys step over it */
-   int cp, cw, nb = wpe_row_glyph_at(b, y, i, &cp, &cw);
-   j += cw - 1;
-   i += nb;
-  }
-  else
-   i++;
- }
- if (j > NUM_COLS_OFF_SCREEN_LEFT) i--;
+ i = wpe_row_edge(b, y, NUM_COLS_OFF_SCREEN_LEFT, f->ed->tabn, &cut);
 #ifdef DEBUGGER
  for (j = 1; j <= s->brp[0]; j++)
   if (s->brp[j] == y) {  fsw = 1;  break;  }
@@ -4174,6 +4207,10 @@ void e_pr_line(int y, FENSTER *f)
    frb = e_lsp_decor_attr_at(s, y, i, frb);  /* recolor LSP problem/highlight cells */
 #endif
 
+  /* Only the unit at the window's left edge can be cut by it, so the count
+     is taken once and the walk goes on from its own cells. */
+  hidden = cut;
+  cut = 0;
   if (f->dtmd == DTMD_HELP)
   {
    int mark = wpe_row_byte(b, y, i);
@@ -4195,48 +4232,12 @@ void e_pr_line(int y, FENSTER *f)
    }
    else if (mark == HED) {  j--;  continue;  }
   }
-  if (wpe_row_byte(b, y, i) == WPE_TAB)
-   for (k = f->ed->tabn - j % f->ed->tabn; k > 1 &&
-     j < NUM_COLS_ON_SCREEN + NUM_COLS_OFF_SCREEN_LEFT - 2; k--, j++)
-    e_pr_char(f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j + 1, y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1,
-      ' ', frb);
-  else if (wpe_row_byte(b, y, i) < ' ')
-  {
-   e_pr_char(f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j +1, y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1,
-     '^', frb);
-   if (++j >= COL_NUM_ON_SCREEN_RIGHT) return;
-  }
-  if (wpe_row_byte(b, y, i) == WPE_TAB)
-   e_pr_char(f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j + 1, y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1,                  ' ', frb);
-  else if (wpe_row_byte(b, y, i) < ' ' && j < COL_NUM_ON_SCREEN_RIGHT)
-   e_pr_char(f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j + 1, y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1,
-     wpe_row_byte(b, y, i) + 'A' - 1, frb);
-  else
-  {
-   unsigned char uc = (unsigned char) wpe_row_byte(b, y, i);
-   if (uc >= 0xC0 && uc < 0xFE)
-   {
-    /* UTF-8 lead byte: one glyph, the bytes the keys step over */
-    int wc, cw;
-    EUtf8Cluster glyph;
-    int nb = wpe_row_glyph_at(b, y, i, &wc, &cw);
-    if (wc != 0)
-    {
-     int sx = f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j + 1;
-     int sy = y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1;
-     wpe_cluster_of_scalar(&glyph, wc, cw);
-     j += e_put_cluster_cell(sx, sy, &glyph, frb,
-                             j + 1 < COL_NUM_ON_SCREEN_RIGHT);
-    }
-    else
-     e_pr_char(f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j + 1,
-       y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1, '?', frb);
-    i += nb - 1;  /* skip the rest of the glyph (loop does i++) */
-   }
-   else
-    e_pr_char(f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j + 1,
-      y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1, wpe_row_byte(b, y, i), frb);
-  }
+  wpe_row_unit_at(b, y, i, j - hidden, f->ed->tabn, &u);
+  painted = e_pr_row_unit(f, y, j, &u, hidden, frb);
+  if (painted == E_PR_ROW_ENDS)
+   return;
+  i += u.bytes - 1;   /* the loop's own step takes the unit's first byte */
+  j += painted - 1;   /* and its first cell */
  }
 
  if ((i == wpe_row_len(b, y)) && (f->ed->edopt & ED_SHOW_ENDMARKS) &&

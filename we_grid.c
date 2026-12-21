@@ -729,6 +729,27 @@ int e_put_cluster_cell(int sx, int sy, const EUtf8Cluster *c, int frb,
 }
 
 /**
+ * e_put_blank_cells - Put @cells blank cells from (@sx, @sy) on, at most up
+ * to the screen column @last.
+ * @frb: their attribute.
+ *
+ * What the user gets: a tab, and a character the window's left edge cut,
+ * show as the blanks they are, and stop at the window's last text column
+ * instead of painting over the scroll bar beside it.
+ * Return: the cells painted, 1 to @cells.
+ */
+int e_put_blank_cells(int sx, int sy, int cells, int last, int frb)
+{
+ int n;
+
+ if (last - sx + 1 < cells)
+  cells = last - sx + 1;
+ for (n = 0; n < cells; n++)
+  e_pr_char(sx + n, sy, ' ', frb);
+ return n;
+}
+
+/**
  * text_glyph_char - The character a glyph unit of a text is drawn as.
  * @u: a unit of kind WPE_SHOWN_GLYPH, so always a character.
  * Return: the character.

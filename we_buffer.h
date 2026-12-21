@@ -163,6 +163,7 @@ int    e_buffer_change_fits(const BUFFER *b, int y, int x, int n, const char *wh
 int    e_buffer_first_misplaced(BUFFER *b);
 void   e_buffer_pos_set(BUFFER *b, POINT *p, int y, int x);
 void   e_buffer_pos_set_col(BUFFER *b, POINT *p, int y, int col);
+int    e_buffer_col_of(const BUFFER *b, int y, int x);
 void   e_buffer_pos_from_offset(BUFFER *b, POINT *p, int y, int off);
 void   e_buffer_pos_step(BUFFER *b, POINT *p, int dir);
 void   e_buffer_cursor_set(BUFFER *b, int y, int x);

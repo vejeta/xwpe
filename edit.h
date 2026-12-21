@@ -1189,6 +1189,14 @@ int e_close_view(PIC *pic, int sw);
 void e_free_view(PIC **pp);
 void e_invalidate_area(int xa, int ya, int xe, int ye);
 void e_pr_line(int y, FENSTER *f);
+/* A unit of a text row painted in its cells, or the row ending here: a
+   control whose '^' falls on the window's last text column has no room for
+   its letter, and the row stops rather than paint past the frame.  The unit
+   is the row walker's (we_rowread.h). */
+#define E_PR_ROW_ENDS (-1)
+struct WpeRowUnit;
+int e_pr_row_unit(FENSTER *f, int y, int j, const struct WpeRowUnit *u,
+  int hidden, int frb);
 void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw,
   int frb, int fes);
 int e_frame_title_room(int xa, int xe, int has_number);
