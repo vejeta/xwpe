@@ -1027,6 +1027,51 @@ def test_a_late_command_edit_after_typing_is_not_applied(tmp_path):
         _end_the_stub(tmp_path)
 
 
+OTHER_FILE = "notes.txt"
+OTHER_LINE = "OTHERNOTES"
+ALT_1 = "\0331"                   # bring window 1 (notes.txt) to the front
+ALT_2 = "\0332"                   # bring window 2 (a.c) to the front
+
+
+def test_a_command_edit_for_a_file_behind_another_is_applied(tmp_path):
+    """The command action runs on a.c, notes.txt is brought in front while
+    the command is out, then the server sends its edit back: a.c, whose
+    text did not change, takes the edit, and notes.txt stays in front
+    untouched.  Before, the edit was dropped as if a.c had changed."""
+    method = "workspace/executeCommand"
+    (tmp_path / OTHER_FILE).write_text(OTHER_LINE + "\n")
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="a.c", wait=1.5,
+                        args=(OTHER_FILE,),
+                        env_extra=_server_env(tmp_path, [method])) as w:
+            assert _started(w, tmp_path), \
+                "Alt-Q E should start the server:\n%s" % _screen(w)
+            assert _run_the_command_action(w, tmp_path), \
+                "choosing the command should run it:\n%s" % _screen(w)
+            w.key(ALT_1)
+            assert _wait_for(w, lambda: OTHER_LINE in _screen(w), SAID_S), \
+                "notes.txt should come to the front:\n%s" % _screen(w)
+            _release_the_stub(tmp_path)
+            assert _wait_for(w, lambda: 'REPLY {"applied": true}'
+                             in _stub_log(tmp_path), SAID_S), \
+                "the command's edit should be accepted:\n%s" \
+                % _stub_log(tmp_path)
+            assert _answered(w, tmp_path, method), \
+                "the stand-in should answer once released"
+            w.key(ALT_2)
+            assert _wait_for(w, lambda: CMD_MARK.strip() in _screen(w),
+                             SAID_S), \
+                "a.c should hold the command's edit:\n%s" % _screen(w)
+            assert STALE_LINE not in _screen(w), _screen(w)
+            w.save()
+            assert w.text().startswith(CMD_MARK + "int add"), \
+                "the edit lands where the server said:\n%s" % w.text()
+            assert w.alive(), "the editor ended"
+    finally:
+        _release_the_stub(tmp_path)
+        _end_the_stub(tmp_path)
+
+
 # @scenario SC-debug-97
 def test_a_late_rename_after_typing_is_not_applied(tmp_path):
     """Keys typed while the rename is out reach the file at once; the

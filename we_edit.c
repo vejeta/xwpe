@@ -6113,10 +6113,18 @@ int e_replace_occurrence(BUFFER *b, SCHIRM *s, int x, int y, int sn,
  *
  * The window is opened over its new lines and the desk is drawn again, so
  * the user sees the new text, with the cursor where they were working,
- * instead of the old rows until the next key.
+ * instead of the old rows until the next key.  A window behind another (a
+ * language server's format that came after the user went to another file)
+ * is drawn only where it shows, the caret stays in the window in front,
+ * and closing or moving that window shows the new lines, not the old ones.
  */
 static void e_window_paint_replaced_text(FENSTER *f)
 {
+ if (e_window_slot(f->ed, f) != f->ed->mxedt)
+ {
+  e_window_show_written(f);
+  return;
+ }
  e_firstl(f, 1);                    /* re-open the view over the new lines */
  e_schirm(f, 1);
  e_rep_win_tree(f->ed);             /* full repaint */

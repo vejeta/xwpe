@@ -24,6 +24,9 @@ ALT_Q = "\033q"                   # the language-server prefix
 ALT_1 = "\0331"                   # bring window 1 to the front
 ALT_2 = "\0332"                   # bring window 2 to the front
 CTRL_W = "\x17"                   # close the window in front
+CTRL_U = "\x15"                   # undo
+ALT_W = "\033w"                   # the Window menu
+MENU_TILE = "t"                   # its Tile item
 DOWN = "\033[B"
 ENTER = "\r"
 FILENAME = "a.c"
@@ -318,3 +321,62 @@ def test_a_hover_after_the_cursor_moved_says_so(tmp_path):
             "the true reason was not said:\n%s" % screen(w)
         assert "after the file changed" not in screen(w), screen(w)
         assert w.alive()
+
+
+def caret(w):
+    """Where the terminal's cursor is: (row, column)."""
+    return (w.screen.cursor.y, w.screen.cursor.x)
+
+
+def notes_rows(w):
+    """The screen rows that show notes.txt's lines."""
+    return [row for row in w.display(drain=0) if "OTHERNOTES line" in row]
+
+
+def test_a_format_behind_shows_when_the_front_window_closes(tmp_path):
+    """Alt-Q F on a.c, notes.txt brought in front over it, then the answer:
+    notes.txt keeps its lines and the caret, and once notes.txt is closed
+    a.c shows its formatted lines, marked changed; one Ctrl-U takes the
+    whole format back in a.c.  On the base the close showed a.c's old
+    lines (the picture kept under notes.txt) although a.c held the
+    formatted text."""
+    with session(tmp_path, True) as w:
+        ask_then_cover(w, tmp_path, "f")
+        front_rows = notes_rows(w)
+        front_caret = caret(w)
+        release_the_server(tmp_path)
+        assert wait_trace(w, tmp_path, decided(KIND_FORMAT)), \
+            "the format was never decided:\n%s" % ui_trace(tmp_path)
+        assert notes_rows(w) == front_rows, screen(w)
+        assert caret(w) == front_caret, screen(w)
+        w.key(CTRL_W)
+        assert wait_screen(w, FORMATTED_LINE, tmo=SAID_S), \
+            "a.c shows its old lines after notes.txt closed:\n%s" % screen(w)
+        assert "return a+b;" not in screen(w), screen(w)
+        assert "A*" in screen(w), "a.c is not marked changed:\n%s" % screen(w)
+        w.key(CTRL_U)
+        assert wait_screen(w, "  return a+b;", tmo=SAID_S), \
+            "one undo did not take the format back:\n%s" % screen(w)
+        assert "a, int b" not in screen(w), screen(w)
+
+
+def test_a_format_behind_a_tiled_window_shows_at_once(tmp_path):
+    """The two files tiled side by side, Alt-Q F on a.c, notes.txt brought
+    in front, then the answer: a.c shows its formatted lines at once while
+    the caret stays in notes.txt."""
+    with session(tmp_path, True) as w:
+        started(w)
+        w.key(ALT_W, MENU_TILE)
+        w.key(ALT_2)
+        w.key(ALT_Q, "f")
+        w.key(ALT_1)
+        assert wait_screen(w, "OTHERNOTES line 0", tmo=SAID_S), screen(w)
+        assert "return a+b;" in screen(w), "a.c is not beside notes.txt:\n%s" \
+            % screen(w)
+        front_caret = caret(w)
+        release_the_server(tmp_path)
+        assert wait_trace(w, tmp_path, decided(KIND_FORMAT)), \
+            "the format was never decided:\n%s" % ui_trace(tmp_path)
+        assert wait_screen(w, "return a + b;", tmo=SAID_S), \
+            "a.c beside notes.txt shows its old lines:\n%s" % screen(w)
+        assert caret(w) == front_caret, screen(w)
