@@ -1782,23 +1782,155 @@ static int contain_bind_before(const ContainBind *x, const ContainBind *y)
  return x->depth != y->depth ? x->depth < y->depth : x->order < y->order;
 }
 
+/** contain_chain_above - The deepest place of @list strictly above @path, kept in @best when deeper than it. */
+static void contain_chain_above(const WpeContainList *list, const char *path, const char **best)
+{
+ size_t i;
+
+ for (i = 0; i < list->n; i++)
+  if (strcmp(list->v[i], path) != 0 && contain_inside(path, list->v[i]) &&
+      (!*best || strlen(list->v[i]) > strlen(*best)))
+   *best = list->v[i];
+}
+
+/** contain_chain_has - Does @list hold exactly @path? */
+static int contain_chain_has(const WpeContainList *list, const char *path)
+{
+ size_t i;
+
+ for (i = 0; i < list->n; i++)
+  if (strcmp(list->v[i], path) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_chain_root - The writable place whose folders lead down to @place, or NULL.
+ * @v: the view; @place: a place that is hidden, read-only or the helper's.
+ *
+ * The deepest place of the view that holds @place decides.  When it is
+ * read-only, nothing on the way can be renamed and there is no chain.
+ */
+static const char *contain_chain_root(const WpeContainView *v, const char *place)
+{
+ const char *top = NULL, *low = NULL;
+
+ contain_chain_above(&v->roots, place, &top);
+ contain_chain_above(&v->rw, place, &top);
+ contain_chain_above(&v->grants, place, &low);
+ contain_chain_above(&v->ro, place, &low);
+ if (!top || (low && strlen(low) > strlen(top)))
+  return NULL;
+ if (contain_chain_has(&v->grants, top) || contain_chain_has(&v->ro, top))
+  return NULL;
+ return top;
+}
+
+/** contain_chain_masked - Does a hidden folder hold @folder (so a bind of it would be covered)? */
+static int contain_chain_masked(const WpeContainView *v, const char *folder)
+{
+ size_t i;
+
+ for (i = 0; i < v->mask_dirs.n; i++)
+  if (contain_inside(folder, v->mask_dirs.v[i]))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_chain_add - Add each folder between @root and @place, not @root, not @place.
+ * @chains: the list; @v: the view; @root: the writable place; @place: what lies inside it.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_chain_add(WpeContainList *chains, const WpeContainView *v, const char *root, const char *place)
+{
+ char dir[WPE_PATH_SIZE], *slash;
+
+ if (wpe_path_copy(dir, sizeof dir, place) != 0)
+  return -1;
+ for (;;) {
+  slash = strrchr(dir, '/');
+  if (!slash || slash == dir)
+   return 0;
+  *slash = '\0';
+  if (strcmp(dir, root) == 0 || !contain_inside(dir, root))
+   return 0;
+  if (!contain_chain_masked(v, dir) && wpe_contain_list_add(chains, dir) != 0)
+   return -1;
+ }
+}
+
+/** contain_chain_place - Add the way down to @place when a writable place holds it. */
+static int contain_chain_place(WpeContainList *chains, const WpeContainView *v, const char *place)
+{
+ const char *root = contain_chain_root(v, place);
+
+ if (!root)
+  return 0;
+ return contain_chain_add(chains, v, root, place);
+}
+
+/**
+ * wpe_contain_view_chains - Every folder on the way from a writable place down to a hidden or read-only place inside it.
+ * @v: the view; @chains: an empty list that receives the folders (the caller frees it).
+ *
+ * What the user gets: a command that can write a folder cannot rename the
+ * folder above a hidden credential place, and so cannot make the next start
+ * show it.  The vector binds each of these folders onto itself, so a rename
+ * of any of them is refused; a rename of a file into or out of one becomes a
+ * copy.  The masks, the read-only mentions and the helper's own file are the
+ * nested places.  The view's pin lists these folders as binds too.
+ * Return: 0, or -1 out of memory.
+ */
+int wpe_contain_view_chains(const WpeContainView *v, WpeContainList *chains)
+{
+ size_t i;
+
+ for (i = 0; i < v->mask_dirs.n; i++)
+  if (contain_chain_place(chains, v, v->mask_dirs.v[i]))
+   return -1;
+ for (i = 0; i < v->mask_files.n; i++)
+  if (contain_chain_place(chains, v, v->mask_files.v[i]))
+   return -1;
+ for (i = 0; i < v->grants.n; i++)
+  if (contain_chain_place(chains, v, v->grants.v[i]))
+   return -1;
+ for (i = 0; i < v->ro.n; i++)
+  if (contain_chain_place(chains, v, v->ro.v[i]))
+   return -1;
+ if (v->helper && v->helper[0])
+  return contain_chain_place(chains, v, v->helper);
+ return 0;
+}
+
 /**
  * contain_argv_binds - Bind every place once, parents first.
  *
  * A place bound twice shows through the second name what a mask hid at the
  * first, and a folder bound after something inside it covers it.  Every
  * place of the view is therefore listed once, with the read-only mention
- * winning, in order of depth.
+ * winning, in order of depth.  The folders on the way to a hidden or
+ * read-only place inside a writable one are bound onto themselves too, so
+ * no command can rename them (wpe_contain_view_chains).
  * Return: 0, or -1 out of memory.
  */
 static int contain_argv_binds(ContainVec *a, const WpeContainView *v)
 {
- size_t total = v->roots.n + v->grants.n + v->rw.n + v->ro.n, n = 0, i, k;
- ContainBind *b = calloc(total ? total : 1, sizeof *b), tmp;
+ WpeContainList chains = { NULL, 0, 0 };
+ size_t total, n = 0, i, k;
+ ContainBind *b, tmp;
  int rc = 0;
 
- if (!b)
+ if (wpe_contain_view_chains(v, &chains) != 0) {
+  wpe_contain_list_free(&chains);
   return -1;
+ }
+ total = v->roots.n + v->grants.n + v->rw.n + v->ro.n + chains.n;
+ b = calloc(total ? total : 1, sizeof *b);
+ if (!b) {
+  wpe_contain_list_free(&chains);
+  return -1;
+ }
  for (i = 0; i < v->roots.n; i++)
   contain_bind_take(b, &n, CONTAIN_BW_BIND, v->roots.v[i]);
  for (i = 0; i < v->grants.n; i++)
@@ -1807,6 +1939,8 @@ static int contain_argv_binds(ContainVec *a, const WpeContainView *v)
   contain_bind_take(b, &n, CONTAIN_BW_BIND, v->rw.v[i]);
  for (i = 0; i < v->ro.n; i++)
   contain_bind_take(b, &n, CONTAIN_BW_RO, v->ro.v[i]);
+ for (i = 0; i < chains.n; i++)
+  contain_bind_take(b, &n, CONTAIN_BW_BIND, chains.v[i]);
  for (i = 1; i < n; i++)
   for (k = i; k > 0 && contain_bind_before(&b[k], &b[k - 1]); k--) {
    tmp = b[k];
@@ -1816,6 +1950,7 @@ static int contain_argv_binds(ContainVec *a, const WpeContainView *v)
  for (i = 0; i < n && rc == 0; i++)
   rc = contain_vec_add3(a, b[i].opt, b[i].path, b[i].path);
  free(b);
+ wpe_contain_list_free(&chains);
  return rc;
 }
 

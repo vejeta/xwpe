@@ -1584,7 +1584,10 @@ reason.  A folder that is one of your credential places, or lies inside one
 (@file{~/.ssh}, @file{~/.gnupg}, @file{~/.aws}, @file{~/.config/gh}, the
 editor's own configuration), is refused in the same way.  A folder that holds
 one is shown with that place hidden: what your credential places hold stays
-hidden, over any folder you list.  A path on the command line that lies in your
+hidden, over any folder you list.  The folders on the way from a writable folder
+down to a hidden place cannot be renamed or removed by a command (the rename
+ends with ``Device or resource busy''), so the place cannot reappear at another
+name; a file moved into or out of such a folder is copied instead of renamed.  A path on the command line that lies in your
 home is not shown by naming it: list its folder in @code{AIHostRead}.  A socket inside your home folder (an ssh ControlMaster
 socket, say) stays reachable until the engines get views of their own.  What
 they can reach is

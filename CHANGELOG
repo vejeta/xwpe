@@ -1856,6 +1856,17 @@ Changes
   command is not started and the pane names the folder.  Links that the
   system made (`/bin`, `/lib64`) still work.
 
+* When your workspace holds a place the assistant's commands must not see
+  (your home with `~/.config/gh` in it, say), a command can no longer
+  rename the folder above that place to show it at another name on the
+  next start.  `mv ~/.config ~/.c2` now stops with "Device or resource
+  busy", and so does a move of that folder into another one.  The same
+  holds for every folder on the way down to a hidden place, to a place
+  shown read-only inside the workspace and to the folder of the editor's
+  helper.  The cost: a file moved into or out of such a folder is copied
+  and the original removed, as between two disks, and a rename inside the
+  folder works as before.
+
 * A program on your PATH that is a link to a file somewhere else (for
   example `~/.local/bin/tool -> ~/mytools/tool`, `~/bin/t -> ~/src/t/build/t`,
   or a link in a folder in /tmp to a file of your home) is no longer shown

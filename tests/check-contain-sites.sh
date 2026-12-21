@@ -386,6 +386,26 @@ check_pin_lists() {
 scan_pin_opens() {
   statements | grep -E '(^|[^A-Za-z0-9_])(open|openat|openat2)[[:space:]]*\(' | grep -v 'O_CLOEXEC'
 }
+# Rule 67: the way to every nested place is held.  wpe_contain_view_chains hands each list of nested places
+# (the masks of both kinds, the granted and the read-only places, the helper) to contain_chain_place, and
+# contain_argv_binds binds what it returns, so a folder above a hidden place cannot be renamed.
+check_chain_owner() {
+  body=$(fn_body wpe_contain_view_chains we_contain.c)
+  for list in mask_dirs mask_files grants ro helper; do
+    if ! printf '%s\n' "$body" | grep -Eq "contain_chain_place\(.*v->$list(\.v|\))"; then
+      echo "we_contain.c: wpe_contain_view_chains does not pass v->$list to contain_chain_place"
+    fi
+  done
+  body=$(fn_body contain_argv_binds we_contain.c)
+  case $body in
+    *wpe_contain_view_chains\(*) ;;
+    *) echo "we_contain.c: contain_argv_binds does not ask wpe_contain_view_chains" ;;
+  esac
+  case $body in
+    *contain_bind_take\(*chains*) ;;
+    *) echo "we_contain.c: contain_argv_binds does not bind the folders of chains" ;;
+  esac
+}
 # Rule 58 (line based: it reads the order of the calls as they stand in the text, so a call spelled
 # through a pointer or a macro is not seen).  In each view maker no call that adds a place stands after
 # contain_view_cover, and contain_toolchains_make (the places the editor derives) stands after
@@ -1365,6 +1385,25 @@ EOF
   selftest_view_rules "$T" || bad=1
   selftest_pin_rules "$T" || bad=1
   mkdir "$T/g"
+  # Rule 67: a chain maker that skips one list of nested places, or binds that skip the chains.
+  CHAIN_LISTS=' if (contain_chain_place(chains, v, v->mask_dirs.v[i])) return -1;\n if (contain_chain_place(chains, v, v->grants.v[i])) return -1;\n if (contain_chain_place(chains, v, v->ro.v[i])) return -1;\n return contain_chain_place(chains, v, v->helper);\n'
+  CHAIN_FILES=' if (contain_chain_place(chains, v, v->mask_files.v[i])) return -1;\n'
+  CHAIN_BINDS='static int contain_argv_binds(ContainVec *a)\n{\n wpe_contain_view_chains(v, &chains);\n contain_bind_take(b, &n, X, chains.v[i]);\n return 0;\n}\n'
+  printf "int wpe_contain_view_chains(const WpeContainView *v)\n{\n$CHAIN_LISTS return 0;\n}\n$CHAIN_BINDS" > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_chain_owner)" ]; then
+    echo "check-contain-sites: the chain scan does not see a list of nested places left out (blind)" >&2
+    bad=1
+  fi
+  printf "int wpe_contain_view_chains(const WpeContainView *v)\n{\n$CHAIN_LISTS$CHAIN_FILES return 0;\n}\n$CHAIN_BINDS" > "$T/g/we_contain.c"
+  if [ -n "$(cd "$T/g" && check_chain_owner)" ]; then
+    echo "check-contain-sites: the chain scan names a chain maker that passes every list" >&2
+    bad=1
+  fi
+  printf "int wpe_contain_view_chains(const WpeContainView *v)\n{\n$CHAIN_LISTS$CHAIN_FILES return 0;\n}\nstatic int contain_argv_binds(ContainVec *a)\n{\n return 0;\n}\n" > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_chain_owner)" ]; then
+    echo "check-contain-sites: the chain scan does not see binds that skip the chains (blind)" >&2
+    bad=1
+  fi
   printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return 0;\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n return 0;\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return 0;\n}\n' > "$T/g/we_contain.c"
   if [ -z "$(cd "$T/g" && check_derived_gate)" ] || [ -z "$(cd "$T/g" && check_view_checked)" ]; then
     echo "check-contain-sites: the gate or view-check scan does not see a missing call (blind)" >&2
@@ -1825,6 +1864,8 @@ report 66 "an open in we_pin.h without O_CLOEXEC (a descriptor of a host folder 
   "$(blank we_pin.h | scan_pin_opens)"
 report 62 "a place gate that does not ask the other paths of the hidden places (contain_name_why_place is the one that does), or contain_hidden_why asked by another function:" \
   "$({ blank we_contain.c | scan_hidden_why_callers; check_hidden_why_doors; })"
+report 67 "the way to a nested place is not held (a list of nested places is not given to contain_chain_place, or the binds skip chains):" \
+  "$(check_chain_owner)"
 report 16 "the one way to start skips the lease or the watch:" "$(check_start_leases)"
 # shellcheck disable=SC2086
 report 17 "a depth bound on a walk for git entries (count the folders, say when the count stops it):" \

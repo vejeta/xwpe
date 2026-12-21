@@ -3053,6 +3053,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_round8.py \
   tests/test_ai_contain_round9.py \
   tests/test_ai_contain_second_mount.py \
+  tests/test_ai_contain_swap.py \
   tests/test_ai_contain_watch.py \
   tests/test_ai_contain_wide_root.py \
   tests/test_ai_contain_writes.py \

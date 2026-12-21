@@ -8729,6 +8729,77 @@ static void test_making_a_view_leaves_no_descriptor_open(void)
 	hv_restore(root);
 }
 
+/** a_chain_view - A workspace that is the home, with hidden, read-only and helper places deep inside it. */
+static void a_chain_view(WpeContainView *v)
+{
+	memset(v, 0, sizeof *v);
+	v->bwrap = "/usr/bin/bwrap";
+	v->helper = "/home/u/build/xwpe-contain";
+	v->as_pid1 = 1;
+	v->net = WPE_CONTAIN_NET_OFF;
+	snprintf(v->home, sizeof v->home, "/home/u");
+	wpe_contain_list_add(&v->system, "/usr");
+	wpe_contain_list_add(&v->roots, "/home/u");
+	wpe_contain_list_add(&v->grants, "/data/granted");
+	wpe_contain_list_add(&v->ro, "/home/u/proj/.git/config");
+	wpe_contain_list_add(&v->mask_dirs, "/home/u/.config/gh");
+	wpe_contain_list_add(&v->mask_dirs, "/home/u/.local/share/keyrings");
+	wpe_contain_list_add(&v->mask_dirs, "/home/u/.ssh");
+	wpe_contain_list_add(&v->mask_dirs, "/data/granted/a/b");     /* inside a read-only place: nothing can rename the way */
+	wpe_contain_list_add(&v->mask_files, "/home/u/.netrc");
+}
+
+/* @scenario SC-ai-contain-bind-swap-p5-chains */
+static void test_the_way_to_each_nested_place_inside_a_writable_place_is_bound_onto_itself(void)
+{
+	WpeContainView v;
+	WpeContainList chains = { NULL, 0, 0 };
+	char *prog[] = { "/bin/sh", "-c", "true", NULL };
+	char **a;
+	const char *const ways[] = { "/home/u/.config", "/home/u/.local", "/home/u/.local/share",
+	                             "/home/u/proj/.git", "/home/u/proj", "/home/u/build" };
+	const char *const never[] = { "/home/u/.ssh", "/home/u/.netrc", "/home/u/.config/gh", "/data/granted/a",
+	                              "/home/u/.local/share/keyrings", "/home/u/proj/.git/config" };
+	size_t i, n = sizeof ways / sizeof ways[0];
+	int root, first_mask, sep, helper_bind, at_way;
+
+	a_chain_view(&v);
+	chk("the chains are made", wpe_contain_view_chains(&v, &chains), 0);
+	chk("one folder for each way and no other", (int)chains.n, (int)n);
+	for (i = 0; i < n; i++) {
+		int found = 0;
+		size_t k;
+
+		for (k = 0; k < chains.n; k++)
+			found |= strcmp(chains.v[k], ways[i]) == 0;
+		chk_true("a way to a nested place is in the pin's list", found);
+	}
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a vector is made", a != NULL);
+	if (!a) {
+		wpe_contain_list_free(&chains);
+		wpe_contain_view_free(&v);
+		return;
+	}
+	root = at_bind(a, "--bind", "/home/u");
+	first_mask = at_pair(a, "--tmpfs", "/home/u/.config/gh");
+	sep = at(a, "--", 0);
+	helper_bind = at_bind(a, "--ro-bind", "/home/u/build/xwpe-contain");
+	for (i = 0; i < n; i++) {
+		at_way = at_bind(a, "--bind", ways[i]);
+		chk_true("each way is bound writable onto itself, after its root and before the masks",
+		         at_way > root && root > 0 && at_way < first_mask);
+	}
+	chk_true("the folder of the helper is held before the helper's own bind",
+	         at_bind(a, "--bind", "/home/u/build") < helper_bind && helper_bind < sep);
+	for (i = 0; i < sizeof never / sizeof never[0]; i++)
+		chk_true("a place that is a direct child, a hidden place or one inside a read-only place gets no chain bind",
+		         at_bind(a, "--bind", never[i]) < 0);
+	wpe_contain_env_free(a);
+	wpe_contain_list_free(&chains);
+	wpe_contain_view_free(&v);
+}
+
 int main(int argc, char **argv)
 {
 	char self[PATH_MAX];
@@ -8951,6 +9022,7 @@ int main(int argc, char **argv)
 	test_the_engine_notice_is_true_for_each_engine_where_the_program_is_held_or_not();
 	test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_contained();
 	test_the_seam_cannot_unhold_a_hosted_program_outside_a_test_run();
+	test_the_way_to_each_nested_place_inside_a_writable_place_is_bound_onto_itself();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

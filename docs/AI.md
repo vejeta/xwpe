@@ -1069,7 +1069,11 @@ project that leads out counts as outside) and judges where a path really lands:
     list feeds the hosted engine.)  Where the same folder is mounted at a second
     path (a bind of your home somewhere else), these places are hidden at that
     path too, and a folder you list or open by that second path is refused with
-    a line that names the first path.  Other places that keep credentials are not on this list;
+    a line that names the first path.  The folders on the way from your
+    workspace down to a hidden place cannot be renamed or removed by a
+    command (`mv ~/.config ~/.c2` ends with "Device or resource busy", so the
+    place cannot reappear at another name); a file moved into or out of such a
+    folder is copied instead of renamed.  Other places that keep credentials are not on this list;
   - its caches (`TMPDIR`, `GOCACHE`, `XDG_CACHE_HOME`) in its own `/tmp`: a
     build that fills the user's cache folders has them empty there, and an
     offline build whose modules are missing fails with the tool's own message.

@@ -572,6 +572,11 @@ char **wpe_contain_ns_argv(const WpeContainView *v, char *const *program);
    bubblewrap): the helper restricts itself to the view's places on the host.
    Same kind of vector; NULL on out of memory or without a helper in @v. */
 char **wpe_contain_host_argv(const WpeContainView *v, char *const *program);
+/* Every folder on the way from a writable place of @v down to a hidden place,
+   a read-only place or the helper inside it: the vector binds each onto itself
+   so no command can rename it.  Appended to the empty list @chains (the caller
+   frees it).  0, or -1 on out of memory.  The pin lists these folders too. */
+int wpe_contain_view_chains(const WpeContainView *v, WpeContainList *chains);
 
 /* What this system can give.  Probed at the first assistant command of the
    session and kept; asked again when bwrap or pasta changed on disk. */
