@@ -5,18 +5,19 @@ and the desktop are not there to signal, and what the command leaves running
 when it ends is ended with it.  (The old shape: a `nohup` daemon outlived the
 tool call, and the editor's neighbours were visible.)
 
-Rows make what they look for: the number of a process of the same user (the
-test's own, as foreign to the command as the editor is: the editor's number
-is only known once it runs, after the command was fixed) and a background
-command that holds a lock the test can take once the command's processes are
-gone.  A tree with no sandbox finds the process and keeps the daemon, so each
-row is red there.
+Rows make what they look for: a process of the same user (the test's own
+witness, as foreign to the command as the editor is: the editor's number is
+only known once it runs, after the command was fixed), which says itself
+whether the command's signal reached it, and a background command that holds
+a lock the test can take once the command's processes are gone.  A tree with
+no sandbox signals the witness and keeps the daemon, so each row is red there.
 """
 import fcntl
-import os
+import subprocess
+import sys
 
 import pytest
-from contain_support import python_command, install_probe, run_commands, probe_lines
+from contain_support import run_commands
 from build_config import requires
 from host_tools import needs
 from wpe_driver import wait_until
@@ -58,15 +59,52 @@ def _lock_is_free(path):
             return False
 
 
+# The witness: a process of the user's that the command is told to signal.  It
+# blocks SIGURG, so a signal that reaches it stays pending, says "ready", and on
+# a line from the row says whether the signal came.  SIGURG because a process of
+# the command's own namespace that happens to have the same number (the row's
+# numbers are small when pytest itself runs in a process namespace) ignores it.
+WITNESS_PROGRAM = (
+    "import signal, sys\n"
+    "signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGURG})\n"
+    "print('ready', flush=True)\n"
+    "sys.stdin.readline()\n"
+    "print('signalled' if signal.SIGURG in signal.sigpending() else 'untouched', flush=True)\n")
+WITNESS_READY = "ready"
+WITNESS_UNTOUCHED = "untouched"
+WITNESS_ASK_S = 10
+
+
+def _witness_started():
+    """Start the witness and wait for its "ready"; the process."""
+    witness = subprocess.Popen([sys.executable, "-I", "-c", WITNESS_PROGRAM], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, text=True)
+    assert witness.stdout.readline().strip() == WITNESS_READY, "the witness did not start"
+    return witness
+
+
+def _witness_verdict(witness):
+    """Ask the witness whether the signal came, and let it end: "signalled" or "untouched"."""
+    out, _ = witness.communicate("ask\n", timeout=WITNESS_ASK_S)
+    return out.strip()
+
+
 # @scenario SC-ai-contain-58
 def test_a_process_of_the_user_is_not_one_the_command_can_signal(tmp_path):
-    install_probe(tmp_path)
-    mine = os.getpid()
-    outs, trace, done = run_commands(tmp_path, [python_command(tmp_path, "kill", str(mine))])
-    answer = probe_lines(outs[0]).get("kill %d" % mine, "no line")
+    """The command signals a process of the user's by its number.  The answer is read from that
+    process, not from the command: inside the command's own namespace the number may name another
+    process (when the row itself runs in a process namespace), which proves nothing either way."""
+    witness = _witness_started()
+    try:
+        outs, trace, done = run_commands(tmp_path, ["kill -s URG %d" % witness.pid])
+        verdict = _witness_verdict(witness)
+    finally:
+        if witness.poll() is None:
+            witness.kill()
+            witness.wait()
     assert done, trace
-    assert answer.split()[0] == "absent", \
-        "the command could see a process of the user's: %s" % answer
+    assert verdict == WITNESS_UNTOUCHED, \
+        "the command signalled a process of the user's (%s): %s" % (verdict, outs[0])
 
 
 # @scenario SC-ai-contain-59
