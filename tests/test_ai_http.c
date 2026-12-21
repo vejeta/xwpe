@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <netinet/tcp.h>
 #include "we_ai_http.h"
 #include "we_fdloop.h"
@@ -486,7 +487,7 @@ static void test_key_goes_clear_only_to_this_machine_or_a_private_network(void)
   { "http://localhost:8080?x/v1", 1 },
   { "http://127.0.0.1:80#.evil.example/v1", 1 },
   /* Address spellings other than the dotted quad are not judged as private
-     (010.0.0.1 is 8.0.0.1 to the resolver). */
+     (010.0.0.1 is 8.0.0.1 to most resolvers, 10.0.0.1 to OpenBSD's). */
   { "http://127.1/v1", 0 },
   { "http://2130706433/v1", 0 },
   { "http://0x7f.1/v1", 0 },
@@ -570,6 +571,125 @@ static void test_key_goes_clear_only_to_this_machine_or_a_private_network(void)
        && !strcmp(host, "api.example.com"), "refused host is named without its port");
  check(wpe_http_endpoint_may_carry_key("http://[fe80::1]:9/v1", host, sizeof host) == 1
        && !strcmp(host, "fe80::1"), "an IPv6 host is named without brackets");
+}
+
+/* The spellings of an IPv4 address the resolver row writes: each octet in
+   decimal, zero-padded decimal, octal and hex; then the address as one,
+   two and three numbers; each with nothing, a trailing dot, a leading or a
+   trailing blank around it. */
+#define SPELL_OCTET_FORMS 4
+#define SPELL_SHORT_FORMS 3
+#define SPELL_WRAPS       4
+#define SPELL_TEXT_MAX    96
+#define SPELL_FAILS_SHOWN 8
+
+/** Is an IPv4 address, first octet highest, this machine or a private network (the documented ranges)? */
+static int spelled_v4_private(unsigned long a)
+{
+ unsigned a0 = (unsigned)(a >> 24) & 0xffu, a1 = (unsigned)(a >> 16) & 0xffu;
+ if (a0 == 127 || a0 == 10) return 1;
+ if (a0 == 172 && a1 >= 16 && a1 <= 31) return 1;
+ if (a0 == 192 && a1 == 168) return 1;
+ return a0 == 100 && a1 >= 64 && a1 <= 127;
+}
+
+/** Does this system's resolver read @host as numbers that are all this machine or a private network? */
+static int resolver_reads_private(const char *host)
+{
+ struct addrinfo hints, *res = NULL, *p;
+ int all_private = 1;
+ memset(&hints, 0, sizeof hints);
+ hints.ai_family = AF_UNSPEC;
+ hints.ai_socktype = SOCK_STREAM;
+ hints.ai_flags = AI_NUMERICHOST;
+ if (getaddrinfo(host, NULL, &hints, &res) != 0) return 0;
+ for (p = res; p; p = p->ai_next) {
+  if (p->ai_family != AF_INET) { all_private = 0; continue; }
+  if (!spelled_v4_private(ntohl(((struct sockaddr_in *)p->ai_addr)->sin_addr.s_addr)))
+   all_private = 0;
+ }
+ freeaddrinfo(res);
+ return all_private;
+}
+
+/** Write octet @v in form @form: decimal, zero-padded, octal or hex. */
+static void spell_octet(char *out, size_t sz, unsigned v, int form)
+{
+ static const char *fmt[SPELL_OCTET_FORMS] = { "%u", "%03u", "0%o", "0x%x" };
+ snprintf(out, sz, fmt[form], v);
+}
+
+/** Write the address @a as @parts numbers (1 to 3), the last one holding the rest, in @form. */
+static void spell_short(char *out, size_t sz, unsigned long a, int parts, int form)
+{
+ static const char *fmt[SPELL_OCTET_FORMS] = { "%lu", "%03lu", "0%lo", "0x%lx" };
+ char first[16], second[16], rest[24];
+ spell_octet(first, sizeof first, (unsigned)(a >> 24) & 0xffu, form);
+ spell_octet(second, sizeof second, (unsigned)(a >> 16) & 0xffu, form);
+ if (parts == 1) snprintf(out, sz, fmt[form], a);
+ else if (parts == 2) { snprintf(rest, sizeof rest, fmt[form], a & 0xffffffUL); snprintf(out, sz, "%s.%s", first, rest); }
+ else { snprintf(rest, sizeof rest, fmt[form], a & 0xffffUL); snprintf(out, sz, "%s.%s.%s", first, second, rest); }
+}
+
+/** Judge one spelling: a key the rule lets go in clear must reach only what the resolver reads as private. */
+static void judge_spelling(const char *spelled, int *judged, int *wrong)
+{
+ static const char *wrap[SPELL_WRAPS] = { "%s", "%s.", " %s", "%s " };
+ char host[SPELL_TEXT_MAX], url[SPELL_TEXT_MAX + 16], shown[SPELL_TEXT_MAX];
+ int w;
+ for (w = 0; w < SPELL_WRAPS; w++) {
+  snprintf(host, sizeof host, wrap[w], spelled);
+  snprintf(url, sizeof url, "http://%s/v1", host);
+  (*judged)++;
+  if (!wpe_http_endpoint_may_carry_key(url, shown, sizeof shown)) continue;
+  if (resolver_reads_private(host)) continue;
+  if (++*wrong <= SPELL_FAILS_SHOWN)
+   printf("FAIL: key to \"%s\": allowed, but this system's resolver does not read a private address\n", url);
+  fail = 1;
+ }
+}
+
+/**
+ * The rule that keeps a key off a public address in clear reads each
+ * spelling of an address as this system's resolver does, or refuses it.
+ * Systems differ (010.0.0.1 is 8.0.0.1 to glibc, FreeBSD and NetBSD, and
+ * 10.0.0.1 to OpenBSD; NetBSD's inet_pton takes a trailing blank the
+ * resolver refuses), so the row asks the resolver of the system it runs on.
+ */
+static void test_key_rule_reads_an_address_as_the_resolver_does(void)
+{
+ static const char *addrs[] = { "10.0.0.1", "127.0.0.1", "172.16.0.1", "192.168.1.1",
+  "100.64.0.1", "8.0.0.1", "8.8.8.8", "12.0.0.1", "87.0.0.1", "11.0.0.1" };
+ size_t i;
+ int f0, f1, f2, f3, parts, judged = 0, wrong = 0;
+ char msg[120];
+ for (i = 0; i < sizeof addrs / sizeof addrs[0]; i++) {
+  struct in_addr in;
+  unsigned long a;
+  unsigned b[4];
+  char o[4][16], spelled[SPELL_TEXT_MAX];
+  if (inet_pton(AF_INET, addrs[i], &in) != 1) continue;
+  a = ntohl(in.s_addr);
+  b[0] = (unsigned)(a >> 24) & 0xffu; b[1] = (unsigned)(a >> 16) & 0xffu;
+  b[2] = (unsigned)(a >> 8) & 0xffu;  b[3] = (unsigned)a & 0xffu;
+  for (f0 = 0; f0 < SPELL_OCTET_FORMS; f0++)
+   for (f1 = 0; f1 < SPELL_OCTET_FORMS; f1++)
+    for (f2 = 0; f2 < SPELL_OCTET_FORMS; f2++)
+     for (f3 = 0; f3 < SPELL_OCTET_FORMS; f3++) {
+      spell_octet(o[0], sizeof o[0], b[0], f0); spell_octet(o[1], sizeof o[1], b[1], f1);
+      spell_octet(o[2], sizeof o[2], b[2], f2); spell_octet(o[3], sizeof o[3], b[3], f3);
+      snprintf(spelled, sizeof spelled, "%s.%s.%s.%s", o[0], o[1], o[2], o[3]);
+      judge_spelling(spelled, &judged, &wrong);
+     }
+  for (parts = 1; parts <= SPELL_SHORT_FORMS; parts++)
+   for (f0 = 0; f0 < SPELL_OCTET_FORMS; f0++) {
+    spell_short(spelled, sizeof spelled, a, parts, f0);
+    judge_spelling(spelled, &judged, &wrong);
+   }
+ }
+ snprintf(msg, sizeof msg, "key rule and this system's resolver agree on %d address spellings (%d not)",
+          judged, wrong);
+ check(wrong == 0, msg);
 }
 
 /** One URL, whether the parser takes it, and what it reads from it. */
@@ -732,6 +852,7 @@ int main(void)
  test_reach_tells_a_listening_and_a_refusing_port_apart();
  test_a_connection_to_the_server_carries_keepalive();
  test_key_goes_clear_only_to_this_machine_or_a_private_network();
+ test_key_rule_reads_an_address_as_the_resolver_does();
  test_an_ipv6_literal_endpoint_is_read_and_written_back();
 
  printf(fail ? "SOME TESTS FAILED\n" : "ALL OK\n");
