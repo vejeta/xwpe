@@ -48,6 +48,14 @@ Bugs fixed in 1.6.x:
 * The cursor stays in the window you are typing in when a language server
   writes to Messages or to another window; it used to jump there until
   your next key.
+* A late answer from a language server is judged by what is true.  A format,
+  a rename or a code action now changes its own file even when you brought
+  another window to the front while it was out, as other editors do; it is
+  dropped only when its window was closed or its text changed.  A hover,
+  completion, signature or other answer drawn at the cursor is still dropped
+  when you moved to another window, but the status row now says that, or
+  that its window was closed or that the cursor moved.  It used to say that
+  the file had changed, which was false.
 * Page Up and Page Down no longer pass over lines.  A page step from the
   first or the last row of a window used to centre the view on the cursor
   and skip half a window of text, and the first Page Down from the top of a

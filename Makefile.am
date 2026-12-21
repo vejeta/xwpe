@@ -3252,6 +3252,7 @@ EXTRA_DIST = \
   tests/test_line_endings.py \
   tests/test_lsp_doctor_icons.py \
   tests/test_lsp_doctor_paint.py \
+  tests/test_lsp_late_answer.py \
   tests/test_lsp_menu.py \
   tests/test_lsp_on_the_loop.py \
   tests/test_lsp_positions.py \

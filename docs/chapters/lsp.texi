@@ -316,9 +316,14 @@ gives up every answer out, and one that has come but is not shown yet
 (@samp{Gave up waiting for clangd to answer @dots{}}); an answer that
 arrives later is dropped.  An answer is shown between two keys: a key you
 typed at the same moment is handled first.  If you changed the
-file meanwhile (or, for the answers drawn at the cursor, moved it), the
-server's positions are for the old text, so the answer is not applied and
-the status row says it @samp{came after the file changed}; ask again.  An
+file meanwhile, the server's positions are for the old text, so the
+answer is not applied and the status row says it @samp{came after the file
+changed}; ask again.  A new text (format, rename, a code action) is
+applied to its file even when you brought another window to the front, and
+is lost only if the file changed or its window was closed.  An answer that
+only shows something (a popup, a list, a jump) is dropped, with the true
+reason on the status row, when you moved to another window or closed the
+window, and, for one drawn at the cursor, when you moved the cursor.  An
 answer that comes while a dialog, menu or another answer's popup is open is
 read at once and waits for it to close.  You
 may ask something else while an answer is out; each answer is shown as it

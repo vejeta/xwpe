@@ -33204,6 +33204,12 @@ static FENSTER *e_lsp_window_of(const char *path)
  "Gave up waiting for %s to answer `%s`."
 #define E_LSP_STALE_LINE \
  "The language server's answer came after the file changed; ask again."
+#define E_LSP_BEHIND_FMT \
+ "The answer for %s came after you moved to another window; ask again there."
+#define E_LSP_CLOSED_FMT \
+ "The answer for %s came after its window was closed."
+#define E_LSP_MOVED_FMT \
+ "The answer for %s came after you moved the cursor; ask again."
 #define E_LSP_START_CANCELLED_LINE "Language server start cancelled."
 #define E_LSP_ASK_FAILED_LINE "Could not ask the language server."
 
@@ -33919,39 +33925,48 @@ static void e_lsp_actions_told(E_D_REQ_END how, const e_lsp_code_action *acts,
  e_lsp_ask_told(a, how);
 }
 
-/**
- * e_lsp_ask_window - The window the request was asked from, if it is still
- * the one on top; NULL when it was closed or another is on top.
- * @a: the slot.
- */
-static FENSTER *e_lsp_ask_window(const e_lsp_ask_t *a)
-{
- FENSTER *w = e_lsp_window_of(a->path);
-
- if (!w || w != e_lsp_rq_window())
-  return(NULL);
- return(w);
-}
+/* Why an answer is shown or not (e_lsp_ask_verdict). */
+#define E_LSP_ANSWER_SHOW    0   /* its positions hold: show it            */
+#define E_LSP_ANSWER_CLOSED  1   /* the window it was asked from is gone   */
+#define E_LSP_ANSWER_CHANGED 2   /* the text is no longer the text sent    */
+#define E_LSP_ANSWER_BEHIND  3   /* drawn at the cursor, another window is
+                                    in front                               */
+#define E_LSP_ANSWER_MOVED   4   /* drawn at the cursor, which has moved   */
 
 /**
- * e_lsp_ask_still_true - Are the answer's positions still those of the
+ * e_lsp_ask_text_same - Are the answer's positions still those of the
  * window's text?  The server answered for the text sent; once the user
  * typed, they point elsewhere.
- * @a: the slot; @w: the window; @cursor_too: the cursor must not have
- * moved either (a popup or a list drawn at it).
+ * @a: the slot; @w: the window.
  */
-static int e_lsp_ask_still_true(const e_lsp_ask_t *a, FENSTER *w,
-                                int cursor_too)
+static int e_lsp_ask_text_same(const e_lsp_ask_t *a, FENSTER *w)
 {
  char *now = e_lsp_buffer_text(w);
  int same = now && a->base && !strcmp(now, a->base);
 
  free(now);
- if (!same)
-  return(0);
- if (!cursor_too)
-  return(1);
+ return(same);
+}
+
+/**
+ * e_lsp_ask_cursor_same - Is the cursor where the request was asked from?
+ * @a: the slot; @w: the window.
+ */
+static int e_lsp_ask_cursor_same(const e_lsp_ask_t *a, FENSTER *w)
+{
  return(e_window_text(w)->b.y == a->y && e_window_text(w)->b.x == a->x);
+}
+
+/**
+ * e_lsp_ask_edits_text - Does the answer change the file's text (format,
+ * rename, a code action)?  Such an answer is for its file, whichever window
+ * is in front, as a peer editor applies a format to the document it was
+ * asked for.
+ */
+static int e_lsp_ask_edits_text(int kind)
+{
+ return(kind == E_LSP_ASK_FORMAT || kind == E_LSP_ASK_ACTION_RUN ||
+        kind == E_LSP_ASK_RENAME);
 }
 
 /**
@@ -33963,6 +33978,29 @@ static int e_lsp_ask_at_cursor(int kind)
  return(kind == E_LSP_ASK_HOVER || kind == E_LSP_ASK_COMPLETE ||
         kind == E_LSP_ASK_SIGNATURE || kind == E_LSP_ASK_SELECTION ||
         kind == E_LSP_ASK_ACTIONS);
+}
+
+/**
+ * e_lsp_ask_verdict - Can answer @a be shown, and if not, for what true
+ * reason?  An answer that changes the text holds while the text is the text
+ * sent; one that shows something holds only in the window in front.
+ * @a: the slot; @w: set to the window it was asked from, NULL once closed.
+ * Return: E_LSP_ANSWER_SHOW or the reason it is dropped.
+ */
+static int e_lsp_ask_verdict(const e_lsp_ask_t *a, FENSTER **w)
+{
+ *w = e_lsp_window_of(a->path);
+ if (!*w)
+  return(E_LSP_ANSWER_CLOSED);
+ if (!e_lsp_ask_text_same(a, *w))
+  return(E_LSP_ANSWER_CHANGED);
+ if (e_lsp_ask_edits_text(a->kind))
+  return(E_LSP_ANSWER_SHOW);
+ if (*w != e_lsp_rq_window())
+  return(E_LSP_ANSWER_BEHIND);
+ if (e_lsp_ask_at_cursor(a->kind) && !e_lsp_ask_cursor_same(a, *w))
+  return(E_LSP_ANSWER_MOVED);
+ return(E_LSP_ANSWER_SHOW);
 }
 
 static int  e_lsp_hover_show(FENSTER *f, char *hov);                /* (below) */
@@ -34023,23 +34061,71 @@ static void e_lsp_ask_show_kind(FENSTER *w, e_lsp_ask_t *a)
 }
 
 /**
+ * e_lsp_ask_file_name - The file's name (without its folder) an answer was
+ * asked for, to say in a line.
+ */
+static const char *e_lsp_ask_file_name(const e_lsp_ask_t *a)
+{
+ const char *slash = strrchr(a->path, '/');
+
+ if (slash)
+  return(slash + 1);
+ return(a->path);
+}
+
+/**
+ * e_lsp_ask_say_dropped - Say, on the status row, why an answer was not
+ * shown, and write the reason's word in the trace for a test to wait on.
+ * @a: the answer; @why: an E_LSP_ANSWER_* other than SHOW.
+ */
+static void e_lsp_ask_say_dropped(const e_lsp_ask_t *a, int why)
+{
+ char line[WPE_PATH_SIZE + 96];
+ const char *name = e_lsp_ask_file_name(a);
+
+ if (why == E_LSP_ANSWER_CLOSED)
+ {
+  e_lsp_ui_trace("lsp show kind=%d dropped: closed", a->kind);
+  WPE_FMT_SHOWN(line, E_LSP_CLOSED_FMT, name);
+ }
+ else if (why == E_LSP_ANSWER_BEHIND)
+ {
+  e_lsp_ui_trace("lsp show kind=%d dropped: behind", a->kind);
+  WPE_FMT_SHOWN(line, E_LSP_BEHIND_FMT, name);
+ }
+ else if (why == E_LSP_ANSWER_MOVED)
+ {
+  e_lsp_ui_trace("lsp show kind=%d dropped: cursor", a->kind);
+  WPE_FMT_SHOWN(line, E_LSP_MOVED_FMT, name);
+ }
+ else
+ {
+  e_lsp_ui_trace("lsp show kind=%d dropped: changed", a->kind);
+  WPE_FMT_SHOWN(line, "%s", E_LSP_STALE_LINE);
+ }
+ e_status_say(e_lsp_rq_window(), line);
+}
+
+/**
  * e_lsp_ask_show - Show an answer that came, on the window it was asked
- * from; an answer whose positions no longer hold is dropped with a line.
+ * from; an answer that cannot be shown is dropped with a line that says
+ * why: the file changed, its window was closed, or (for what is drawn at
+ * the cursor) the user moved on.  A format, rename or code action whose
+ * text still holds is applied to its file even behind another window.
  * @a: the slot, freed before anything is shown, so the answer may chain
  * into the next request of its kind.
  */
 static void e_lsp_ask_show(e_lsp_ask_t *a)
 {
  e_lsp_ask_t shown = *a;
- FENSTER *w = e_lsp_ask_window(&shown);
+ FENSTER *w;
+ int verdict;
 
  memset(a, 0, sizeof *a);
  a->kind = E_LSP_ASK_NONE;
- if (!w || !e_lsp_ask_still_true(&shown, w, e_lsp_ask_at_cursor(shown.kind)))
- {
-  e_lsp_ui_trace("lsp show kind=%d dropped: window=%d", shown.kind, w != NULL);
-  e_status_say(e_lsp_rq_window(), E_LSP_STALE_LINE);
- }
+ verdict = e_lsp_ask_verdict(&shown, &w);
+ if (verdict != E_LSP_ANSWER_SHOW)
+  e_lsp_ask_say_dropped(&shown, verdict);
  else
  {
   e_lsp_ui_trace("lsp show kind=%d n=%d", shown.kind, shown.n);
