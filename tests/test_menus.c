@@ -133,7 +133,7 @@ static void test_row_counts(void)
 {
 	struct { int menu; int count; int prog; int xwin; } want[] = {
 		{ WPE_MENU_SYSTEM, 6, 0, 0 },
-		{ WPE_MENU_FILE, 13, 0, 0 },      /* with Quick Open */
+		{ WPE_MENU_FILE, 14, 0, 0 },      /* with Quick Open, UTF-8 BOM */
 		{ WPE_MENU_EDIT, 7, 0, 0 },
 		{ WPE_MENU_SEARCH, 4, 0, 0 },
 		{ WPE_MENU_RUN, 12, 1, 0 },
