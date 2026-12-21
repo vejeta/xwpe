@@ -2907,15 +2907,13 @@ WpeAiWindowFile wpe_ai_window_file_state(FENSTER *f, const char *real, const Wpe
  * Return: 0 when the file holds @text, -1 when not (@o says why, or says
  * to ask).
  */
-static int ws_write_judged_bytes(FENSTER *f, FENSTER *w, const char *real, const char *text,
-                                 const WpeWriteExpect *x, const WpeFileIdentity *asked,
-                                 WpeWriteOutcome *o);
-
 int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
                              const WpeWriteExpect *x, const WpeFileIdentity *asked,
                              WpeWriteOutcome *o)
 {
  FENSTER *w = ws_window_of_file(f, real, x);
+ WpeAiDoor door;
+ WsWritePlan plan;
  char *made = NULL;
  int rc;
 
@@ -2927,26 +2925,13 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
  }
  if (made)
   text = made;
- rc = ws_write_judged_bytes(f, w, real, text, x, asked, o);
- free(made);
- return rc;
-}
-
-/**
- * ws_write_judged_bytes - The write of wpe_ai_write_judged_file, once the
- * text is the file's bytes (its byte order mark included).
- * @w: the window open on the file, or NULL; the rest as wpe_ai_write_judged_file's.
- */
-static int ws_write_judged_bytes(FENSTER *f, FENSTER *w, const char *real, const char *text,
-                                 const WpeWriteExpect *x, const WpeFileIdentity *asked,
-                                 WpeWriteOutcome *o)
-{
- WpeAiDoor door;
- WsWritePlan plan;
- int rc;
  ws_mode_record(f, real);
  wpe_ai_checkpoint_before_write(f, real, WPE_AI_WRITER_TOOL, &door);
- if (door.stopped) return WPE_AI_WRITE_STOPPED;
+ if (door.stopped)
+ {
+  free(made);
+  return WPE_AI_WRITE_STOPPED;
+ }
  ws_write_plan(real, x, &door, &plan);
  ws_note_own_copy(real, &plan);
  if (w)
@@ -2957,6 +2942,7 @@ static int ws_write_judged_bytes(FENSTER *f, FENSTER *w, const char *real, const
  ws_kept_copy_note(f, real, o, &plan, &door, rc == 0);
  if (rc == 0) ws_note_written(real, o);
  if (rc == 0 && w) wpe_write_identity_set(&w->file_id, &o->written);
+ free(made);
  return rc;
 }
 
