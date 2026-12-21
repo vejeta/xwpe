@@ -32,7 +32,8 @@
 #       0xE0 against 0xC0 and the like);
 #   C5  CELL_WIDE or CELL_WIDE_SPACER written, or WPE_CELL_CLUSTER_FIRST named,
 #       outside the grid owner (we_grid.c, we_grid.h);
-#   C6  column arithmetic with the tab width (% tabn, % f->ed->tabn), which
+#   C6  column arithmetic with the tab width (% tabn, % f->ed->tabn, and the
+#       next stop as (x / tabn + 1) * tabn), which
 #       is the row walker's own (we_rowread.h, exempt as we_utf8.h is for the
 #       rules above).
 #   C7  a line of the allow file that no longer matches anything, or another
@@ -60,7 +61,7 @@ LIST=0
 BAD=1
 # The number of lines tests/cluster.allow has.  Lower it when a line goes;
 # raising it is a reviewed change of this script.
-ALLOW_LIMIT=64
+ALLOW_LIMIT=68
 ALLOW_MAX=0
 
 while [ $# -gt 0 ]; do
@@ -130,7 +131,9 @@ FNR == 1 { blank_incom = 0; inmacro = 0; macro_done = 0; func_now = "-" }
     if (code ~ /(^|[^A-Za-z0-9_])WPE_CELL_CLUSTER_FIRST([^A-Za-z0-9_]|$)/)
       hit("C5", code)
   }
-  if (FILENAME !~ /we_rowread\.h$/ && code ~ /%[ \t]*[A-Za-z0-9_>.()-]*tabn/)
+  if (FILENAME !~ /we_rowread\.h$/ &&
+      (code ~ /%[ \t]*[A-Za-z0-9_>.()-]*tabn/ ||
+       code ~ /\/[ \t]*[A-Za-z0-9_>.()-]*tabn/))
     hit("C6", code)
 }
 '
@@ -197,6 +200,8 @@ plant() {
     printf 'static int planted_c4_lead(int c)\n{\n return c >= 0xC0;\n}\n'
     printf 'static void planted_c5(int n)\n{\n schirm[n].flags |= CELL_WIDE;\n}\n'
     printf 'static int planted_c6(int j, int tabn)\n{\n return j %% tabn;\n}\n'
+    printf 'static int planted_c6_stop(int x, int tabn)\n{\n return (x / tabn + 1) * tabn;\n}\n'
+    printf 'static int legal_half_tab(int tabn)\n{\n return tabn / 2;\n}\n'
     printf '#define PLANTED_C3(s) \\\n  e_utf8_charlen(s)\n'
     printf 'static int legal_read(int c)\n{\n return c & 0xFF;\n}\n'
   } > "$1/we_planted.c"
@@ -218,14 +223,15 @@ selftest() {
   for want in "C1	we_planted.c	planted_c1" "C2	we_planted.c	planted_c2" \
               "C3	we_planted.c	planted_c3" "C4	we_planted.c	planted_c4	" \
               "C4	we_planted.c	planted_c4_lead" "C5	we_planted.c	planted_c5" \
-              "C6	we_planted.c	planted_c6" "C3	we_planted.c	PLANTED_C3" \
+              "C6	we_planted.c	planted_c6	" "C6	we_planted.c	planted_c6_stop" \
+              "C3	we_planted.c	PLANTED_C3" \
               "C2	we_planted.c	planted_c2_mb" "C3	we_planted.c	planted_scalar_c3"; do
     if ! grep -q -- "$want" "$WORK/found.txt"; then
       echo "check-cluster: SELFTEST FAILED, not named: $want"
       missing=1
     fi
   done
-  for legal in legal_string legal_read owner_only walker_only; do
+  for legal in legal_string legal_read legal_half_tab owner_only walker_only; do
     if grep -q -- "$legal" "$WORK/found.txt"; then
       echo "check-cluster: SELFTEST FAILED, a legal line was named: $legal"
       missing=1
