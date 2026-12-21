@@ -415,20 +415,49 @@ static void row_renames(void)
  wpe_ckrec_free(r);
 }
 
+/** Did the status-change time of @rel move from @before, as the file system's clock reads it? */
+static int ctime_moved(const char *w, const char *rel, const struct timespec *before)
+{
+ char p[NAME_MAX_TEST];
+ struct stat st;
+ struct timespec now;
+ path_of(p, sizeof p, w, rel);
+ if (stat(p, &st) != 0) return 1;
+ now = WPE_STAT_CTIM(&st);
+ return now.tv_sec != before->tv_sec || now.tv_nsec != before->tv_nsec;
+}
+
+/** The status-change time of @rel now; zero when it cannot be read. */
+static struct timespec ctime_of(const char *w, const char *rel)
+{
+ char p[NAME_MAX_TEST];
+ struct stat st;
+ struct timespec none = { 0, 0 };
+ path_of(p, sizeof p, w, rel);
+ if (stat(p, &st) != 0) return none;
+ return WPE_STAT_CTIM(&st);
+}
+
 static void row_second_name(void)
 {
  char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
  WpeCkRecord *r = new_record(BOUND_BIG);
  WpeCkVerdict v;
+ struct timespec first;
+ int first_kind = WPE_CK_CHANGED_NO_COPY;
  row_folder(w, sizeof w);
  put_file(w, "a", "SAME BYTES\n");
  walk_side(r, WPE_CK_THEN, w);
+ first = ctime_of(w, "a");
  link_file(w, "a", "b");
  walk_side(r, WPE_CK_NOW, w);
  expect_kind("a second name", r, w, "b", WPE_CK_LINKED);
  /* a second name changes the status-change time of the first: the judge says "changed, no copy"
-    for it, the known over-report of that rule, in the direction of saying more */
- expect_kind("the first name", r, w, "a", WPE_CK_CHANGED_NO_COPY);
+    for it, the known over-report of that rule, in the direction of saying more.  A file system
+    whose clock did not tick between the walk and the link (OpenBSD stamps by the clock tick)
+    shows the first name untouched, and then nothing is said of it. */
+ if (!ctime_moved(w, "a", &first)) first_kind = ROW_NO_VERDICT;
+ expect_kind("the first name", r, w, "a", first_kind);
  path_of(p, sizeof p, w, "b");
  rows++;
  if (wpe_ckrec_may_remove(r, p, &v)) say_fail("a second name", "may_remove said yes for a name of an object the checkpoint saw");
@@ -1894,8 +1923,11 @@ static void row_changed_no_copy(void)
  rewrite_in_place(w, "grown.c");
  rewrite_in_place(w, ".env");
  rewrite_in_place(w, "held.c");
- replace_file(w, "other.c", "ANOTHER OBJECT, LONGER\n");
+ /* the new file is made before the replace frees other.c's inode number: a
+    system with no birth time to tell them apart (OpenBSD) gives that number to
+    the next file made, the case row_claimed_removal_under_a_cut plays */
  put_file(w, "d/new.c", "NEW\n");
+ replace_file(w, "other.c", "ANOTHER OBJECT, LONGER\n");
  walk_side(r, WPE_CK_NOW, w);
  expect_kind("listed, not written", r, w, "same.c", ROW_NO_VERDICT);
  expect_kind("listed, written in place", r, w, "grown.c", WPE_CK_CHANGED_NO_COPY);
