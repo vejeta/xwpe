@@ -409,6 +409,7 @@ noinst_HEADERS = \
   we_ai_wait.h \
   we_ai_http.h \
   we_ai_egress.h \
+  we_ai_authority.h \
   we_ai_http_sync.h \
   we_ai_host.h \
   we_clip.h \
@@ -2216,9 +2217,14 @@ test_procid_LDADD = $(UTIL_LIBS)
 test_ai_session_SOURCES = tests/test_ai_session.c we_ai_session.c
 test_ai_session_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_ai_session_LDADD = $(JSONC_LIBS)
-test_ai_http_SOURCES = tests/test_ai_http.c we_ai_http.c we_ai_http_sync.c we_fdloop.c we_fmt.c
+# The HTTP client (we_ai_http.c) and the egress filter's endpoint judge
+# (we_ai_egress.c), which read an endpoint's authority with one reader
+# (we_ai_authority.h): a row holds both to one host and one port.  The
+# getaddrinfo hook answers one name with no address (tests/interpose.h).
+test_ai_http_SOURCES = tests/test_ai_http.c we_ai_http.c we_ai_http_sync.c we_ai_egress.c we_fdloop.c we_fmt.c
 test_ai_http_CFLAGS = $(TEST_CFLAGS) $(AITLS_CFLAGS)
-test_ai_http_LDADD = $(AITLS_LIBS)
+test_ai_http_LDADD = $(AITLS_LIBS) $(PTHREAD_LIBS)
+test_ai_http_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 # The egress proxy (we_ai_egress.c) on the editor's own loop, against sockets of
 # its own on 127.0.0.1; nothing leaves the machine.  Its getaddrinfo hook reads
 # the signal mask of the resolver's thread (tests/interpose.h).

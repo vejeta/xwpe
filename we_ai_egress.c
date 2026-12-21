@@ -31,6 +31,7 @@
 #include <unistd.h>
 
 #include "we_ai_egress.h"
+#include "we_ai_authority.h"
 #include "we_fdloop.h"
 #include "we_fmt.h"
 
@@ -1534,7 +1535,6 @@ static void egress_on_upstream(int fd, void *data)
 
 #define OLLAMA_SCHEME        "http://"
 #define OLLAMA_LOCALHOST     "localhost"
-#define OLLAMA_PORT_DEFAULT  80
 #define OLLAMA_HOST_MAX      64
 #define OLLAMA_LENGTH_DIGITS 18       /* a Content-Length longer than this does not fit a long long */
 #define OLLAMA_VERSION       "HTTP/1.1"
@@ -1910,50 +1910,6 @@ int wpe_ollama_parse(const char *buf, size_t n, int listen_port, long long body_
 
 /* ---- the model server the filter relays to ---- */
 
-/**
- * ollama_split_authority - Cut the host and port out of the endpoint's "host[:port]".
- * @a: the authority; @n: its length; @host, @hostsz: receive the host (no brackets); @port: the port.
- * Return: 0, or -1 when it is not one.
- */
-static int ollama_split_authority(const char *a, size_t n, char *host, size_t hostsz, int *port)
-{
- const char *colon, *h = a;
- size_t hn, pn, i;
- char num[8];
-
- if (n && a[0] == '[') {
-  const char *close = memchr(a, ']', n);
-
-  if (!close)
-   return -1;
-  h = a + 1;
-  hn = (size_t)(close - h);
-  colon = (close + 1 < a + n) ? close + 1 : NULL;
-  if (colon && *colon != ':')
-   return -1;
- } else {
-  colon = memchr(a, ':', n);
-  hn = colon ? (size_t)(colon - a) : n;
- }
- if (!hn || hn >= hostsz)
-  return -1;
- memcpy(host, h, hn);
- host[hn] = '\0';
- *port = OLLAMA_PORT_DEFAULT;
- if (!colon)
-  return 0;
- pn = (size_t)(a + n - colon - 1);
- if (!pn || pn >= sizeof num)
-  return -1;
- memcpy(num, colon + 1, pn);
- num[pn] = '\0';
- for (i = 0; i < pn; i++)
-  if (!isdigit((unsigned char)num[i]))
-   return -1;
- *port = atoi(num);
- return (*port >= 1 && *port <= 65535) ? 0 : -1;
-}
-
 /** ollama_host_is_local - Is @host this machine: "localhost", a 127.x.x.x address or ::1? */
 static int ollama_host_is_local(const char *host)
 {
@@ -1969,7 +1925,13 @@ static int ollama_host_is_local(const char *host)
  return 0;
 }
 
-/** wpe_ollama_endpoint_local - See we_ai_egress.h. */
+/**
+ * wpe_ollama_endpoint_local - See we_ai_egress.h.
+ *
+ * The authority is read by the reader the HTTP client parses a URL with
+ * (we_ai_authority.h), so the server the filter relays to is the server the
+ * endpoint names: two readers of one setting are how the two come apart.
+ */
 int wpe_ollama_endpoint_local(const char *url, char *host, size_t hostsz, int *port)
 {
  const char *auth;
@@ -1981,7 +1943,7 @@ int wpe_ollama_endpoint_local(const char *url, char *host, size_t hostsz, int *p
  n = strcspn(auth, "/?#");
  if (memchr(auth, '@', n))
   return 0;
- if (ollama_split_authority(auth, n, host, hostsz, port) != 0)
+ if (wpe_authority_read(auth, n, WPE_AUTHORITY_HTTP, host, hostsz, port) != 0)
   return 0;
  return ollama_host_is_local(host);
 }
@@ -2069,17 +2031,6 @@ static const char *ollama_endpoint_of(const struct wpe_egress *e)
 
 /* ---- the request the model server is sent ---- */
 
-/**
- * ollama_add_authority - Add "host:port" of the model server to a text, brackets around an IPv6 host.
- */
-static void ollama_add_authority(WpeFmtText *text, const char *host, int port)
-{
- if (strchr(host, ':'))
-  wpe_fmt_add(text, "[%s]:%d", host, port);
- else
-  wpe_fmt_add(text, "%s:%d", host, port);
-}
-
 /** ollama_is_forwarded - Is this one of the headers the model server is given? */
 static int ollama_is_forwarded(const OllamaHeader *h)
 {
@@ -2097,20 +2048,20 @@ static int ollama_is_forwarded(const OllamaHeader *h)
  * Return: 0, or -1 when it does not fit.
  *
  * The request line as the client wrote it, a Host of the model server's own, Connection: close,
- * the few headers of ollama_forwarded and the Content-Length.  The client's other headers, and
- * its idea of how the connection goes on, do not reach the server.
+ * the few headers of ollama_forwarded and the Content-Length.  The Host is written by the one
+ * writer of an endpoint's name (we_ai_authority.h), so an IPv6 server is told the address it
+ * has, in brackets.  The client's other headers, and its idea of how the connection goes on,
+ * do not reach the server.
  */
 static int ollama_stage_head(EgressConn *c, const WpeOllamaRequest *req, const char *host, int port)
 {
  const char *p, *end = c->req + req->head_len - 2;
  char authority[OLLAMA_HOST_MAX + 8];
- WpeFmtText auth, text;
+ WpeFmtText text;
  OllamaHeader h;
  size_t len;
 
- wpe_fmt_begin_whole(&auth, authority, sizeof authority);
- ollama_add_authority(&auth, host, port);
- if (wpe_fmt_end(&auth, NULL) != WPE_FMT_OK)
+ if (wpe_authority_text(authority, sizeof authority, host, port) != WPE_FMT_OK)
   return -1;
  wpe_fmt_begin_whole(&text, c->up.buf, sizeof c->up.buf);
  wpe_fmt_add(&text, OLLAMA_HEAD_FMT, req->method, (int)req->target_len, c->req + req->target_off, authority);

@@ -550,6 +550,137 @@ static void test_a_large_body_goes_through_whole_and_in_order(void)
  free(got);
 }
 
+/* ---- the model server the filter relays to, on ::1 ---- */
+
+/* What the model server answers, and the body the row looks for. */
+#define MODEL6_BODY   "models\n"
+#define MODEL6_ANSWER "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\n" MODEL6_BODY
+
+static struct { int listen_fd, conn_fd, port, accepted; char req[1024]; size_t req_len; } model6;
+
+/** model6_on_request - Keep the request the filter sent and answer it once whole. */
+static void model6_on_request(int fd, void *data)
+{
+ ssize_t n;
+
+ (void)data;
+ n = read(fd, model6.req + model6.req_len, sizeof model6.req - 1 - model6.req_len);
+ if (n > 0)
+  model6.req_len += (size_t)n;
+ model6.req[model6.req_len] = '\0';
+ if (!strstr(model6.req, "\r\n\r\n"))
+  return;
+ wpe_fd_del(fd);
+ send_text(fd, MODEL6_ANSWER);
+ close(fd);
+ model6.conn_fd = -1;
+}
+
+/** model6_on_accept - A connection the filter made: read its request. */
+static void model6_on_accept(int fd, void *data)
+{
+ int c = accept(fd, NULL, NULL);
+
+ (void)data;
+ if (c < 0)
+  return;
+ model6.accepted++;
+ nonblock(c);
+ model6.conn_fd = c;
+ wpe_fd_add(c, POLLIN, model6_on_request, NULL);
+}
+
+/** model6_start - Listen on ::1, on a port the system picks.
+ * Return: 1 when it listens, 0 when this host has no IPv6 loopback. */
+static int model6_start(void)
+{
+ struct sockaddr_in6 a;
+ socklen_t al = sizeof a;
+
+ memset(&model6, 0, sizeof model6);
+ model6.conn_fd = -1;
+ model6.listen_fd = socket(AF_INET6, SOCK_STREAM, 0);
+ if (model6.listen_fd < 0)
+  return 0;
+ memset(&a, 0, sizeof a);
+ a.sin6_family = AF_INET6;
+ a.sin6_addr = in6addr_loopback;
+ if (bind(model6.listen_fd, (struct sockaddr *)&a, sizeof a) != 0 ||
+     listen(model6.listen_fd, 4) != 0 ||
+     getsockname(model6.listen_fd, (struct sockaddr *)&a, &al) != 0) {
+  close(model6.listen_fd);
+  model6.listen_fd = -1;
+  return 0;
+ }
+ nonblock(model6.listen_fd);
+ model6.port = ntohs(a.sin6_port);
+ wpe_fd_add(model6.listen_fd, POLLIN, model6_on_accept, NULL);
+ return 1;
+}
+
+/** model6_stop - Close the model server's sockets and leave the loop. */
+static void model6_stop(void)
+{
+ if (model6.listen_fd >= 0) { wpe_fd_del(model6.listen_fd); close(model6.listen_fd); }
+ if (model6.conn_fd >= 0) { wpe_fd_del(model6.conn_fd); close(model6.conn_fd); }
+ model6.listen_fd = -1;
+ model6.conn_fd = -1;
+}
+
+/* The endpoint the filter is told to relay to. */
+static char model6_endpoint[64];
+
+/** endpoint_of - The user's model server now, as the filter asks for it. */
+static const char *endpoint_of(void *ud)
+{
+ (void)ud;
+ return model6_endpoint;
+}
+
+/* An endpoint written with an IPv6 address reaches that address on that port,
+   and the Host header the model server reads is the endpoint's own, with the
+   brackets that make it one address: without them the server is told a host it
+   has no name for. */
+static void test_an_ipv6_endpoint_relays_to_its_address_and_names_it_in_the_host(void)
+{
+ WpeOllamaOpts o;
+ WpeEgress *f;
+ char want[64], req[256], ans[ANSWER_MAX];
+ int fd;
+ size_t have = 0;
+ long left;
+
+ test_watchdog_case("ipv6 endpoint", CASE_SECS);
+ if (!model6_start()) {
+  printf("note: no IPv6 loopback on this host, the model server row is skipped\n");
+  return;
+ }
+ snprintf(model6_endpoint, sizeof model6_endpoint, "http://[::1]:%d", model6.port);
+ snprintf(want, sizeof want, "Host: [::1]:%d", model6.port);
+ memset(&o, 0, sizeof o);
+ o.endpoint = endpoint_of;
+ o.setup_ms = SETUP_TEST_MS;
+ o.trace = on_trace;
+ trace_n = 0;
+ f = wpe_ollama_filter_start(&o);
+ check(f != NULL, "the filter starts with an IPv6 endpoint");
+ if (!f) { model6_stop(); return; }
+ snprintf(req, sizeof req, "GET /api/tags HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n",
+          wpe_egress_port(f));
+ fd = dial(wpe_egress_port(f));
+ send_text(fd, req);
+ ans[0] = '\0';
+ for (left = test_scaled_ms(ANSWER_LIMIT_MS); left > 0 && !strstr(ans, MODEL6_BODY); left -= LOOP_SLICE_MS)
+  pump(fd, ans, &have, sizeof ans);
+ check(model6.accepted == 1, "the request reached the model server on ::1");
+ check(strstr(model6.req, want) != NULL, "the Host header the server reads has the brackets");
+ check(strstr(ans, MODEL6_BODY) != NULL, "the server's answer comes back through the filter");
+ check(traced("ollama-filter allow path=/api/tags"), "the relay is traced");
+ close(fd);
+ wpe_egress_stop(f);
+ model6_stop();
+}
+
 static void test_the_address_judge_names_every_class(void)
 {
  static const struct { const char *text; int want; } rows[] = {
@@ -688,6 +819,7 @@ int main(void)
  test_more_than_the_limit_of_tunnels_is_refused();
  test_a_tunnel_that_goes_quiet_is_closed();
  test_a_large_body_goes_through_whole_and_in_order();
+ test_an_ipv6_endpoint_relays_to_its_address_and_names_it_in_the_host();
  test_the_address_judge_names_every_class();
  test_the_list_matches_names_exactly();
  test_the_users_own_list_has_no_built_in_hosts();

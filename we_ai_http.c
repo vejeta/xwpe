@@ -34,6 +34,7 @@
 #endif
 
 #include "we_ai_http.h"
+#include "we_ai_authority.h"
 #include "we_fmt.h"
 #include "we_fdloop.h"   /* the GET is driven by the loop's descriptors and timers */
 
@@ -81,92 +82,9 @@ static SSL_CTX *ai_ssl_ctx(void)
 
 /* ===================== connection ======================================== */
 
-#define HTTP_PORT_MAX        65535
-#define HTTP_DEFAULT_HTTPS   443
-#define HTTP_DEFAULT_HTTP    80
-#define HTTP_V6_OPEN         '['
-#define HTTP_V6_CLOSE        ']'
-
-/* What may follow the port's digits inside the authority: the start of a query or a fragment. */
-#define HTTP_PORT_TAIL       "?#"
-#define HTTP_PORT_RADIX      10
-
-/**
- * http_read_port - Read the port that follows the host's ':'.
- * @text: the port, @n: the characters left in the authority; @port: receives it.
- *
- * Only decimal digits count, as curl and the browsers read a port: a sign, a
- * space or a second ':' makes the URL malformed instead of quietly naming
- * some other port, so the user sees the typo where the URL is typed.
- * Return: 0, or -1 for no digits, other text after them, zero, or more than 65535.
- */
-static int http_read_port(const char *text, size_t n, int *port)
-{
- long v = 0;
- size_t i = 0;
- while (i < n && isdigit((unsigned char)text[i])) {
-  v = v * HTTP_PORT_RADIX + (text[i] - '0');
-  if (v > HTTP_PORT_MAX) return -1;
-  i++;
- }
- if (i == 0 || v == 0) return -1;
- if (i < n && !strchr(HTTP_PORT_TAIL, text[i])) return -1;
- *port = (int)v;
- return 0;
-}
-
-/**
- * http_read_v6_host - Read "[address]" at the start of an authority.
- * @auth: the authority, @n its length; @host, @hostsz: where the address goes
- * without brackets; @after: receives what follows the closing bracket.
- * Return: 0, or -1 for no closing bracket, an empty or too long address, or
- * text that is not an IPv6 address (a zone id such as "%25eth0" included).
- */
-static int http_read_v6_host(const char *auth, size_t n, char *host, size_t hostsz,
-                             const char **after)
-{
- unsigned char addr[sizeof(struct in6_addr)];
- const char *close = memchr(auth, HTTP_V6_CLOSE, n);
- size_t len;
- if (!close) return -1;
- len = (size_t)(close - auth - 1);
- if (len == 0 || len >= hostsz) return -1;
- if (wpe_fmt_whole(host, hostsz, "%.*s", (int)len, auth + 1) != WPE_FMT_OK) return -1;
- if (inet_pton(AF_INET6, host, addr) != 1) return -1;
- *after = close + 1;
- return 0;
-}
-
-/**
- * http_read_authority - Read the host and port of the text after "http://".
- * @auth: the authority, @n: its length (up to the first '/'); @https: picks
- * the default port; @host, @hostsz: the host without brackets; @port: the port.
- *
- * The one reader of "host", "host:port", "[v6]" and "[v6]:port", used by the
- * URL parser and by the rule that decides whether a key may go to a URL, so
- * both name the same host.
- * Return: 0, or -1 for an empty or too long host, a bad port, or text after
- * the closing bracket that is not a port.
- */
-static int http_read_authority(const char *auth, size_t n, int https,
-                               char *host, size_t hostsz, int *port)
-{
- const char *colon, *after = NULL;
- size_t hlen;
- *port = https ? HTTP_DEFAULT_HTTPS : HTTP_DEFAULT_HTTP;
- if (n && *auth == HTTP_V6_OPEN) {
-  if (http_read_v6_host(auth, n, host, hostsz, &after) != 0) return -1;
-  if (after == auth + n) return 0;
-  if (*after != ':') return -1;
-  return http_read_port(after + 1, (size_t)(auth + n - after - 1), port);
- }
- colon = memchr(auth, ':', n);
- hlen  = colon ? (size_t)(colon - auth) : n;
- if (hlen == 0 || hlen >= hostsz) return -1;
- if (wpe_fmt_whole(host, hostsz, "%.*s", (int)hlen, auth) != WPE_FMT_OK) return -1;
- if (!colon) return 0;
- return http_read_port(colon + 1, n - hlen - 1, port);
-}
+/* The authority of an endpoint ("host", "host:port", "[v6]", "[v6]:port") is
+   read and written back by we_ai_authority.h, which the egress filter reads
+   too: one endpoint names one host and one port wherever the editor reads it. */
 
 int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
                        int *port, int *is_https, char *path, size_t pathsz)
@@ -180,8 +98,8 @@ int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
  if (is_https) *is_https = https;
 
  slash = strchr(p, '/');
- if (http_read_authority(p, slash ? (size_t)(slash - p) : strlen(p), https,
-                         host, hostsz, port) != 0)
+ if (wpe_authority_read(p, slash ? (size_t)(slash - p) : strlen(p), https,
+                        host, hostsz, port) != 0)
   return -1;
 
  if (slash) { if (strlen(slash) >= pathsz) return -1; strcpy(path, slash); }
@@ -189,20 +107,20 @@ int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
  return 0;
 }
 
+/**
+ * wpe_http_hostport - Write the server of a connection as a person reads it.
+ * @out, @sz: where the name goes; @host: the host as the URL parser gave it,
+ * without brackets; @port: the port, or 0 to name the host alone.
+ *
+ * What the user gets: every line that names the server names it the same way,
+ * with the brackets an IPv6 address needs, so the endpoint the message shows
+ * is the one the editor connected to.  A name that does not fit is cut and
+ * marked, as every sentence a person reads is.
+ */
 void wpe_http_hostport(char *out, size_t sz, const char *host, int port)
 {
  if (!out || !sz) return;
- if (port <= 0) {
-  if (strchr(host, ':'))
-   (void) wpe_fmt_shown(out, sz, "[%s]", host);
-  else
-   (void) wpe_fmt_shown(out, sz, "%s", host);
-  return;
- }
- if (strchr(host, ':'))
-  (void) wpe_fmt_shown(out, sz, "[%s]:%d", host, port);
- else
-  (void) wpe_fmt_shown(out, sz, "%s:%d", host, port);
+ (void) wpe_authority_text(out, sz, host, port);
 }
 
 /* The address ranges a key may cross in clear: this machine and private networks. */
@@ -336,10 +254,11 @@ static int keynet_name_private(const char *host)
  * keynet_split_host - Take the host out of an http:// URL.
  * @auth: the text after "http://"; @host, @hostsz: where the host goes.
  *
- * The host is read by the reader wpe_http_parse_url uses (the first '/',
- * then the bracket or the first ':'), so the host judged is always the host
- * the client connects to: a '?' or '#' cannot cut "localhost#.example.com"
- * short to "localhost", and a URL the parser refuses is refused here too.
+ * The host is read by the reader wpe_http_parse_url uses (we_ai_authority.h:
+ * the first '/', then the bracket or the first ':'), so the host judged is
+ * always the host the client connects to: a '?' or '#' cannot cut
+ * "localhost#.example.com" short to "localhost", and a URL the parser refuses
+ * is refused here too.
  * Return: 0 with the host (brackets removed), -1 when the URL has user
  * information, no host, a bad port, or a host that does not fit.
  */
@@ -348,7 +267,7 @@ static int keynet_split_host(const char *auth, int https, char *host, size_t hos
  size_t end = strcspn(auth, "/");
  int port;
  if (memchr(auth, '@', end)) return -1;
- return http_read_authority(auth, end, https, host, hostsz, &port);
+ return wpe_authority_read(auth, end, https, host, hostsz, &port);
 }
 
 int wpe_http_endpoint_may_carry_key(const char *url, char *host, size_t hostsz)
@@ -510,15 +429,33 @@ static void ai_http_unresolved(const wpe_http_conn *c, char *errbuf, size_t errs
 }
 
 /**
+ * ai_http_no_address - Say that the endpoint's name resolved to no address.
+ * @c: the connection; @errbuf, @errsz: where the sentence goes.
+ *
+ * What the user gets: a name the resolver answered with no address in it is
+ * told as that name, and not as a server that refused the connection.  Nothing
+ * was connected, so "Connection refused" would send the user to look for a
+ * model server that is not what failed, and the question of whether the server
+ * is gone would read this answer as gone.
+ */
+static void ai_http_no_address(const wpe_http_conn *c, char *errbuf, size_t errsz)
+{
+ char at[HTTP_AT_MAX];
+ if (!errbuf || !errsz) return;
+ wpe_http_hostport(at, sizeof at, c->host, 0);
+ (void) wpe_fmt_shown(errbuf, errsz, "no address for host %s", at);
+}
+
+/**
  * ai_http_resolve - Turn the endpoint's host into the addresses to try.
  * @c: the connection, host and port filled in.
  * @errbuf: the reason on failure; @errsz: its size.
  *
  * A numeric host or "localhost" resolves at once; a name waits for the system
  * resolver, which has its own timeout.  The user reads which host could not
- * be found.
+ * be found, or which name gave no address to connect to.
  *
- * Return: 0, or -1 when the host does not resolve.
+ * Return: 0, or -1 when the host does not resolve or its answer holds no address.
  */
 static int ai_http_resolve(wpe_http_conn *c, char *errbuf, size_t errsz)
 {
@@ -530,6 +467,10 @@ static int ai_http_resolve(wpe_http_conn *c, char *errbuf, size_t errsz)
  snprintf(portstr, sizeof portstr, "%d", c->port);
  if (getaddrinfo(c->host, portstr, &hints, &res) != 0) {
   ai_http_unresolved(c, errbuf, errsz);
+  return -1;
+ }
+ if (!res) {
+  ai_http_no_address(c, errbuf, errsz);
   return -1;
  }
  c->addrs = res;
@@ -888,6 +829,9 @@ static int ai_http_connected(wpe_http_conn *c, char *errbuf, size_t errsz)
  * @url: the endpoint; @c: the connection to fill; @tls: AI_HTTP_WITH_TLS to
  * go on to the handshake of an https URL; @errbuf, @errsz: the reason.
  *
+ * The connection keeps the failure of a connect it tried and nothing else: an
+ * endpoint that failed before any address was tried says so in its own words
+ * instead of naming a server that refused it.
  * Return: WPE_HTTP_OPEN_*.
  */
 static int ai_http_begin(const char *url, wpe_http_conn *c, int tls,
@@ -900,7 +844,6 @@ static int ai_http_begin(const char *url, wpe_http_conn *c, int tls,
                                  or the parse rejects the endpoint as malformed */
  memset(c, 0, sizeof *c);
  c->fd = -1;
- c->last_errno = ECONNREFUSED;
  if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path)) {
   ai_http_seterr(errbuf, errsz, "malformed endpoint URL");
   return WPE_HTTP_OPEN_FAILED;

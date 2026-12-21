@@ -38,7 +38,7 @@ typedef struct {
  int   use_tls;     /* the open wraps the socket in TLS once connected       */
  void *addrs;       /* struct addrinfo list of the host, while connecting    */
  void *addr_next;   /* the next address to try when one refuses              */
- int   last_errno;  /* the last connect() failure, for the message           */
+ int   last_errno;  /* the last connect() failure, 0 until one was tried      */
  char *out;         /* the request being sent: header and body in one buffer */
  size_t out_len;    /* its length                                            */
  size_t out_off;    /* how much of it the socket has taken                   */

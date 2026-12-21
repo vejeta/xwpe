@@ -14,7 +14,9 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/tcp.h>
+#include "interpose.h"
 #include "we_ai_http.h"
+#include "we_ai_egress.h"
 #include "we_fdloop.h"
 
 /* The extra CA file is owned by the configuration layer (we_ai.c), which
@@ -27,6 +29,29 @@ static void check(int cond, const char *msg)
 {
  if (!cond) { printf("FAIL: %s\n", msg); fail = 1; }
  else printf("ok: %s\n", msg);
+}
+
+/* ---- the resolver's answer, seen from inside ---- */
+
+/* The name whose answer holds no address. */
+#define NO_ADDRESS_HOST "no-address.test"
+/* Whether the hook gives that answer instead of the system's own. */
+static int resolver_gives_no_address;
+
+/** getaddrinfo - The system's resolver, seen through: one name gets a success
+ * with no address in it, as a resolver that has no address of the family asked
+ * for answers, and every other name gets the system's own answer. */
+int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints,
+                struct addrinfo **res)
+{
+ int (*real)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+ WPE_HOOK_GUARD(getaddrinfo);
+
+ real = WPE_REAL(getaddrinfo);
+ if (!resolver_gives_no_address || !node || strcmp(node, NO_ADDRESS_HOST) != 0)
+  return real(node, service, hints, res);
+ *res = NULL;
+ return 0;
 }
 
 /* A request body larger than any socket buffer between the two ends. */
@@ -760,6 +785,94 @@ static void test_an_ipv6_literal_endpoint_is_read_and_written_back(void)
        "the Host header of an IPv6 server has its brackets");
 }
 
+/* One endpoint as its authority is written in a URL, what both readers of an
+   authority must make of it (1 read, 0 refused), and the host and port read.
+   Every authority here names this machine, so the filter's answer tells a
+   refusal of its reader from a host that is not local. */
+struct authority_case { const char *authority; int read; const char *host; int port; };
+
+/* The endpoint's "host:port" has one reader: the URL parser of the HTTP client
+   and the judge that decides whether the filter's model server is plain HTTP
+   on this machine read the same text of the same setting.  Two copies of the
+   reader are how a filter comes to relay to a server other than the one the
+   endpoint names, so both are held to one host, one port and one refusal over
+   every shape of an authority. */
+static void test_the_filter_and_the_url_reader_name_one_endpoint(void)
+{
+ static const struct authority_case cases[] = {
+  { "127.0.0.1", 1, "127.0.0.1", 80 },
+  { "127.0.0.1:11434", 1, "127.0.0.1", 11434 },
+  { "localhost", 1, "localhost", 80 },
+  { "localhost:8080", 1, "localhost", 8080 },
+  { "localhost:0080", 1, "localhost", 80 },
+  { "[::1]", 1, "::1", 80 },
+  { "[::1]:11434", 1, "::1", 11434 },
+  { "[::1]:65535", 1, "::1", 65535 },
+  { "[::1]:000000000000000000000000000000011434", 1, "::1", 11434 },
+  { "", 0, "", 0 },
+  { "012345678901234567890123456789012345678901234567890123456789abcde", 0, "", 0 },
+  { "127.0.0.1:", 0, "", 0 },
+  { "127.0.0.1:0", 0, "", 0 },
+  { "127.0.0.1:65536", 0, "", 0 },
+  { "127.0.0.1:99999999999999999999999", 0, "", 0 },
+  { "127.0.0.1:+80", 0, "", 0 },
+  { "127.0.0.1:8x", 0, "", 0 },
+  { "127.0.0.1:80:90", 0, "", 0 },
+  { "[::1]x", 0, "", 0 },
+  { "[::1", 0, "", 0 },
+  { "[]", 0, "", 0 },
+  { "[::1]:", 0, "", 0 },
+  { "[::1]:0", 0, "", 0 },
+  { "[localhost]:80", 0, "", 0 },
+  { "[fe80::1%25eth0]:80", 0, "", 0 },
+ };
+ char url[192], host_url[64], host_filter[64], path[64], msg[224];
+ size_t i;
+
+ for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+  int port_url = -1, port_filter = -1, https = -1, read_url, read_filter;
+  snprintf(url, sizeof url, "http://%s/v1", cases[i].authority);
+  read_url = wpe_http_parse_url(url, host_url, sizeof host_url, &port_url, &https,
+                                path, sizeof path) == 0;
+  read_filter = wpe_ollama_endpoint_local(url, host_filter, sizeof host_filter,
+                                          &port_filter);
+  snprintf(msg, sizeof msg, "\"%s\": both readers %s it", cases[i].authority,
+           cases[i].read ? "read" : "refuse");
+  check(read_url == cases[i].read && read_filter == cases[i].read, msg);
+  if (!cases[i].read)
+   continue;
+  snprintf(msg, sizeof msg, "\"%s\": both read the host %s and the port %d",
+           cases[i].authority, cases[i].host, cases[i].port);
+  check(strcmp(host_url, host_filter) == 0 && port_url == port_filter
+        && strcmp(host_url, cases[i].host) == 0 && port_url == cases[i].port, msg);
+ }
+}
+
+/* A name the resolver answers with no address is told as that, and never as a
+   connect the server refused: nothing was connected, so the question of
+   whether the server is gone must not read this answer as gone. */
+static void test_an_endpoint_whose_name_has_no_address_is_not_told_as_refused(void)
+{
+ char url[64], err[200];
+ wpe_http_conn c;
+ int rc;
+
+ memset(&c, 0, sizeof c);
+ c.fd = -1;
+ snprintf(url, sizeof url, "http://%s:11434/v1", NO_ADDRESS_HOST);
+ resolver_gives_no_address = 1;
+ err[0] = '\0';
+ rc = wpe_http_open_begin(url, &c, err, sizeof err);
+ resolver_gives_no_address = 0;
+ check(rc == WPE_HTTP_OPEN_FAILED, "no address: the open fails");
+ check(err[0] != '\0', "no address: the reason is told");
+ check(strstr(err, strerror(ECONNREFUSED)) == NULL,
+       "no address: the reason is not the refusal of a connect");
+ check(wpe_http_reason_is_refused(err) == 0, "no address: the server is not said to be gone");
+ check(c.last_errno == 0, "no address: no connect failure is kept, none was tried");
+ wpe_http_close(&c);
+}
+
 /* @scenario SC-ai-runtime-56 */
 static void test_a_connection_to_the_server_carries_keepalive(void)
 {
@@ -854,6 +967,8 @@ int main(void)
  test_key_goes_clear_only_to_this_machine_or_a_private_network();
  test_key_rule_reads_an_address_as_the_resolver_does();
  test_an_ipv6_literal_endpoint_is_read_and_written_back();
+ test_the_filter_and_the_url_reader_name_one_endpoint();
+ test_an_endpoint_whose_name_has_no_address_is_not_told_as_refused();
 
  printf(fail ? "SOME TESTS FAILED\n" : "ALL OK\n");
  return fail;
