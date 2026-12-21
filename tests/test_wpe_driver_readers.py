@@ -561,3 +561,86 @@ def test_a_pane_frame_painted_to_its_corner_is_drawn_and_a_half_painted_one_is_n
     assert drv.pane_frame_drawn([whole])
     assert not drv.pane_frame_drawn([half])
     assert not drv.pane_frame_drawn(["no pane on this screen"])
+
+
+def _strip_title(pane_corner):
+    """The title row of the bottom strip, Messages on the left and the AI
+    pane on the right, with @pane_corner where the pane's left corner is."""
+    return ("l" + "q" * 4 + " Messages " + "q" * 4 + "k"
+            + pane_corner + "q" * 4 + " %s " % drv.PANE_NAME + "q" * 4 + "k")
+
+
+# @scenario SC-test-paths-04
+def test_a_title_row_whose_nearest_corner_closes_the_window_beside_is_not_whole():
+    """The pane's left corner is not on its title row (a cell moved right
+    painted the corner of Messages over it): the nearest corner left of the
+    title is Messages' own.  Columns taken from it read the pane through
+    Messages; the frame is not whole and pane_frame says so with the screen."""
+    whole = _strip_title("l")
+    damaged = _strip_title("q")
+    disp = [damaged, "x" + " " * (len(damaged) - 2) + "x"]
+    assert drv.pane_frame_drawn([whole])
+    assert drv.pane_frame([whole])[1] == whole.index("k") + 1
+    assert not drv.pane_frame_drawn([damaged])
+    try:
+        drv.pane_frame(disp)
+    except drv.PaneFrameNotWhole as broken:
+        assert damaged in str(broken), str(broken)
+    else:
+        raise AssertionError("the pane was read through the window beside it")
+
+
+HALF_DRAWN_LINE = 5      # cells of the frame's line drawn after the title
+
+
+class HalfDrawnPane(FakePane):
+    """A pane whose title row is drawn only up to its title when the reader
+    first looks, as a read that came between two writes of one repaint finds
+    it; the rest of the repaint comes with the next read of the terminal,
+    unless ``never`` keeps the frame half drawn for good."""
+
+    def __init__(self, transcript, never=False):
+        super().__init__(transcript)
+        self.half = True
+        self.never = never
+        self.reads = 0
+
+    def _screen(self):
+        rows = super()._screen()
+        if self.half:
+            rows[0] = rows[0][:rows[0].index(" %s " % drv.PANE_NAME)
+                              + len(drv.PANE_NAME) + 2 + HALF_DRAWN_LINE]
+        return rows
+
+    def _read_for(self, seconds, settle):
+        self.reads += 1
+        if not self.never:
+            self.half = False
+
+
+# @scenario SC-test-paths-04
+def test_the_reader_reads_on_until_a_half_drawn_frame_is_whole():
+    """The first look finds the pane's title row without its right corner;
+    the reader reads the terminal on until the frame is whole and then reads
+    the pane, instead of failing on a corner the next write brings."""
+    transcript = ["line %02d" % i for i in range(5)] + ["the needle is here"]
+    fake = HalfDrawnPane(transcript)
+    lines = drv.pane_text_with_history(fake, ["the needle is here"])
+    assert "the needle is here" in lines
+    assert fake.reads >= 1, "the reader never read the rest of the repaint"
+
+
+# @scenario SC-test-paths-04
+def test_a_frame_that_never_becomes_whole_fails_with_the_screen(monkeypatch):
+    """A frame the editor never finishes is not waited for in silence and
+    not read through: the reader fails naming the frame and showing the
+    screen, as a broken paint is the editor's defect."""
+    monkeypatch.setattr(drv, "PANE_FRAME_WAIT_S", 0.5)
+    fake = HalfDrawnPane(["the needle is here"], never=True)
+    try:
+        drv.pane_text_with_history(fake, ["the needle is here"])
+    except drv.PaneFrameNotWhole as broken:
+        assert "has no corner of its own" in str(broken), str(broken)
+    else:
+        raise AssertionError("a frame never drawn whole was read")
+    assert fake.reads >= 1

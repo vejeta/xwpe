@@ -331,8 +331,7 @@ def _session_with_a_pty(request):
     Returns the session and the slave end; the session's input is a pipe
     the row reads back."""
     session = wpe_driver.WpeSession.__new__(wpe_driver.WpeSession)
-    session.screen = wpe_driver.SafeScreen(80, 30)
-    session.stream = wpe_driver._RepStream(session.screen)
+    session._make_screen(80, 30)
     session.raw = bytearray()
     session.master_fd, slave = _pty_for(request)
     answers, session.input_fd = os.pipe()
@@ -604,8 +603,7 @@ def _bare_edit_session(request):
     them: what it reads is the row's.  Returns the session and the two
     write ends (the pty's slave and the pipe's)."""
     stand = oracle.EditSession.__new__(oracle.EditSession)
-    stand.screen = oracle.SafeScreen(80, 30)
-    stand.stream = oracle._RepStream(stand.screen)
+    stand._make_screen(80, 30)
     stand.reader = oracle.DumpReader()
     stand.fed_bytes = 0
     stand.master_fd, slave = _pty_for(request)

@@ -28,7 +28,7 @@ import host_git
 import pytest
 from host_tools import needs
 from mode_premise import folder_mode_is_obeyed
-from wpe_driver import (KEY_PGUP, wait_until, pane_rows, pane_text_with_history,
+from wpe_driver import (KEY_PGUP, wait_until, pane_rows_drawn, pane_text_with_history,
                         title_row, without_own_paths)
 from build_config import requires
 from test_ai_changeset import (ORIG, WRITE_REPLY, HOLD_FILE, _auto_run, _revert_all,
@@ -51,8 +51,9 @@ USER_DATA = "USER DATA\n"
 
 
 def _messages(s):
-    """The Messages window's rows, read through its frame."""
-    return "\n".join(r.rstrip() for r in pane_rows(s.display(), "Messages"))
+    """The Messages window's rows, read through its frame once it is drawn
+    whole."""
+    return "\n".join(r.rstrip() for r in pane_rows_drawn(s, "Messages"))
 
 
 def _pane(s, words):
@@ -313,9 +314,9 @@ def test_page_up_scrolls_the_pane_while_the_review_waits_for_its_key(tmp_path):
     """The review's own key loop used to drop PgUp.  With it pressed once, and
     the review still waiting, the pane shows other rows than before."""
     with _bound_run(tmp_path) as (s, t, trace):
-        before = [r.rstrip() for r in pane_rows(s.display(), "AI")]
+        before = [r.rstrip() for r in pane_rows_drawn(s, "AI")]
         s.key(KEY_PGUP, delay=0.8)
-        after = [r.rstrip() for r in pane_rows(s.display(), "AI")]
+        after = [r.rstrip() for r in pane_rows_drawn(s, "AI")]
         waiting = "changeset keep all" not in without_own_paths(
             _trace_text(trace), tmp_path)
     assert waiting, "the key ended the review"

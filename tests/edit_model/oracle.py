@@ -358,8 +358,7 @@ class EditSession:
         if xwperc is not None:
             with open(os.path.join(cfg, "xwperc"), "w") as fh:
                 fh.write(xwperc)
-        self.screen = SafeScreen(cols, rows)
-        self.stream = _RepStream(self.screen)
+        self._make_screen(cols, rows)
         self.reader = DumpReader()
         self.keys_sent = 0
         self.fed_bytes = 0
@@ -409,9 +408,20 @@ class EditSession:
         self.close()
 
     # -- reading -------------------------------------------------------------
+    def _make_screen(self, cols, rows):
+        """Give the session its screen of @cols x @rows and what paints the
+        editor's reads on it: the owner's feeder, which keeps a character cut
+        between two reads whole.  The owner is handed _feed_screen, so it
+        never stops this feeder."""
+        self.screen = SafeScreen(cols, rows)
+        self.stream = _RepStream(self.screen)
+        self._paint = gui_owner.screen_feeder(self.stream)
+
     def _feed_screen(self, data):
+        """Paint a read of the editor's terminal on the session's screen,
+        counting it, so read_quiet can tell a quiet editor from a busy one."""
         self.fed_bytes += len(data)
-        self.stream.feed(data.decode("utf-8", "replace"))
+        self._paint(data)
 
     def _feed_dump(self, data):
         """Take what the editor wrote to the dump pipe, counting it, so

@@ -21,7 +21,7 @@ import host_git
 import procinfo
 from build_config import requires
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_text_with_history, \
+from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_rows_drawn, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_screen, wait_trace, wait_until, \
     without_own_paths
 from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, trace_text, \
@@ -690,6 +690,13 @@ def _messages_rows(rows):
     return [r.rstrip() for r in pane_rows(rows, "Messages")]
 
 
+def _messages_now(s):
+    """The Messages window's own rows as the session shows them, read once its
+    frame is drawn whole (pane_rows_drawn): a look right after a trace line
+    can come in the middle of the repaint that line started."""
+    return [r.rstrip() for r in pane_rows_drawn(s, "Messages")]
+
+
 def _changeset_row(rows):
     """The row Messages shows for one change, "" when it shows none.
 
@@ -785,7 +792,7 @@ def _review_two_files(tmp_path, keys):
         for k in keys:
             s.key(k, delay=0.8)
         ended = wait_trace(s, trace, "changeset file-by-file", 20)
-        messages = _messages_rows(s.display(drain=0))
+        messages = _messages_now(s)
         alive = s.alive()
     return messages, _trace_text(trace), alive, ended
 
@@ -887,7 +894,7 @@ def test_ai_changeset_commit_covers_the_reviewed_files_only(tmp_path):
         s.key("c", delay=0.8)                # commit, then take the default message
         s.key("\r", delay=1.0)
         made = wait_trace(s, trace, COMMIT_ENDS, 30)
-        messages = _messages_rows(s.display(drain=0))
+        messages = _messages_now(s)
         alive = s.alive()
 
     assert made, "the commit never ran:\n%s\ntrace:\n%s" % (
@@ -944,7 +951,7 @@ def test_ai_changeset_commit_leaves_the_users_staged_edit_in_the_index(tmp_path)
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
         made = wait_trace(s, trace, COMMIT_ENDS, 30)
-        messages = _messages_rows(s.display(drain=0))
+        messages = _messages_now(s)
         alive = s.alive()
 
     assert made, "the commit never ran:\n%s\ntrace:\n%s" % (
@@ -1057,7 +1064,7 @@ def test_a_refused_commit_stages_nothing_and_says_why(tmp_path):
         pane = pane_text_with_history(
             s, ["could not commit the changeset: ", "Unable to create",
                 STAY_STAGED_LINE])
-        messages = _messages_rows(s.display(drain=0))
+        messages = _messages_now(s)
         alive = s.alive()
 
     assert refused, "the refusal never reached the trace:\n" + _trace_text(trace)

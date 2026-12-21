@@ -929,31 +929,77 @@ def title_row(disp, name):
     return -1
 
 
-def pane_frame(disp, name=PANE_NAME):
-    """(title row, left border column, right border column) of the pane
-    ``name``; fails with the screen when the pane is not open.  The columns
-    are found from the corners nearest the title, so the pane is read
-    correctly whether it spans the terminal or shares the strip with
-    Messages."""
-    y = title_row(disp, name)
-    assert y >= 0, "the %s pane is not open:\n%s" % (name, "\n".join(disp))
-    title = disp[y]
+class PaneFrameNotWhole(AssertionError):
+    """The title row of the window is on the screen but not whole: no corner
+    of its own left of the title (the nearest one closes the window beside
+    it), or none right of it.  Columns read from such a row would cut the
+    window's rows through its neighbour or past its border."""
+
+
+def pane_corners(title, name):
+    """(left corner column, right corner column) of the window ``name`` on
+    its title row ``title``, -1 for a corner that is not its own.  The left
+    corner is the nearest one before the title with no other window's right
+    corner between them, the right corner the first one after the title."""
     at = title.index(" %s " % name)
     x0 = title.rfind(FRAME_TOP_LEFT, 0, at)
-    x1 = title.index(FRAME_TOP_RIGHT, at)
+    if x0 < 0 or FRAME_TOP_RIGHT in title[x0 + 1:at]:
+        x0 = -1
+    return x0, title.find(FRAME_TOP_RIGHT, at)
+
+
+def pane_frame(disp, name=PANE_NAME):
+    """(title row, left border column, right border column) of the pane
+    ``name``; fails with the screen when the pane is not open, and raises
+    PaneFrameNotWhole with the screen when its title row lacks a corner of
+    its own.  The columns are found from the corners nearest the title, so
+    the pane is read correctly whether it spans the terminal or shares the
+    strip with Messages."""
+    y = title_row(disp, name)
+    assert y >= 0, "the %s pane is not open:\n%s" % (name, "\n".join(disp))
+    x0, x1 = pane_corners(disp[y], name)
+    if x0 < 0 or x1 < 0:
+        raise PaneFrameNotWhole("the title row of %s has no corner of its own "
+                                "on each side:\n%s" % (name, "\n".join(disp)))
     return y, x0, x1
 
 
 def pane_frame_drawn(disp, name=PANE_NAME):
-    """True once the pane ``name`` is open and its title row is drawn to the
-    right corner.  A row that reads the pane (pane_frame, pane_rows,
-    pane_text_with_history) right after a wait for some text in it can catch
-    the frame half painted, with no right corner yet; waiting for this first
-    reads it whole."""
+    """True once the pane ``name`` is open and its title row is drawn whole:
+    its own corner left of the title and one right of it.  A row that reads
+    the pane (pane_frame, pane_rows, pane_text_with_history) right after a
+    wait for some text in it can catch the frame half painted; waiting for
+    this first reads it whole."""
     y = title_row(disp, name)
     if y < 0:
         return False
-    return FRAME_TOP_RIGHT in disp[y][disp[y].index(" %s " % name):]
+    x0, x1 = pane_corners(disp[y], name)
+    return x0 >= 0 and x1 >= 0
+
+
+# How long a read of the pane waits for its frame to be drawn whole, on an
+# idle machine (stretched by the wait scale): the rest of one repaint.
+PANE_FRAME_WAIT_S = 10
+
+
+def pane_rows_drawn(session, name=PANE_NAME):
+    """The pane's rows as the session shows them, once its frame is drawn
+    whole.  A read that comes between two writes of one repaint finds the
+    title row half drawn; the screen is then read on, as the editor writes
+    the rest, until the frame is whole, and a frame that never becomes whole
+    fails with the screen (PaneFrameNotWhole).  A screen that is whole at
+    once is read without a wait."""
+    disp = session.display()
+    if pane_frame_drawn(disp, name):
+        return pane_rows(disp, name)
+    drawn = wait_until(session, lambda: pane_frame_drawn(session.display(drain=0), name),
+                       PANE_FRAME_WAIT_S, what="the %s frame drawn whole" % name)
+    disp = session.display(drain=0)
+    if not drawn:
+        raise PaneFrameNotWhole("the title row of %s has no corner of its own on "
+                                "each side after %s s of reading:\n%s"
+                                % (name, PANE_FRAME_WAIT_S, "\n".join(disp)))
+    return pane_rows(disp, name)
 
 
 def pane_rows(disp, name=PANE_NAME):
@@ -1212,10 +1258,10 @@ def pane_page_after(session, key, last_page, name=PANE_NAME):
     would move a second page and lose the one between); the end is believed
     when it still shows the page it showed."""
     session.key(key, delay=0.4)
-    page = pane_rows(session.display(), name)
+    page = pane_rows_drawn(session, name)
     rereads = 1
     while page == last_page and rereads < PANE_TOP_CONFIRMATIONS:
-        page = pane_rows(session.display(), name)
+        page = pane_rows_drawn(session, name)
         rereads += 1
     return page
 
@@ -1224,7 +1270,7 @@ def pane_to_bottom(session, name=PANE_NAME):
     """PgDn until the pane shows the same page twice, and the rows of that
     page: the bottom of the transcript, where a read starts again after the
     pane was laid out at another width."""
-    page = pane_rows(session.display(), name)
+    page = pane_rows_drawn(session, name)
     for _ in range(PANE_HISTORY_CEILING):
         below = pane_page_after(session, KEY_PGDN, page, name)
         if below == page:
@@ -1283,14 +1329,14 @@ def pane_rows_with_history(session, needle_words, *, name=PANE_NAME):
     (PaneLaidOutAgain after).  The needles are the phrases the row asserts.
     The pane is clicked into first; see click_into_pane for the focus
     after."""
-    rows = pane_rows(session.display(), name)
+    rows = pane_rows_drawn(session, name)
     if not needs_older_rows(rows, needle_words):
         return rows
     click_into_pane(session, name)
     # The click gives the pane the focus, which can lay it out again (another
     # width beside a neighbour, the view pinned to its input row): the pages
     # PgUp brings are merged with the rows as they are after it.
-    rows = pane_rows(session.display(), name)
+    rows = pane_rows_drawn(session, name)
     for _ in range(PANE_RELAYOUT_REREADS + 1):
         seen = pane_read_up(session, needle_words, rows, name)
         if seen is not None:
@@ -1519,8 +1565,7 @@ class WpeSession(procinfo.ChildAsker):
         else:
             with open(self.path, "w") as fh:
                 fh.write(seed)
-        self.screen = SafeScreen(cols, rows)
-        self.stream = _RepStream(self.screen)   # Stream + REP (CSI Pn b) handler
+        self._make_screen(cols, rows)
         self.raw = bytearray()                  # every byte wpe emits, pre-parse
                                                 # (pyte swallows OSC 52, so the
                                                 # clipboard test scans this)
@@ -1590,12 +1635,26 @@ class WpeSession(procinfo.ChildAsker):
             os.close(stdin_arg)
         self._drain(wait)
 
+    def _make_screen(self, cols, rows):
+        """Give the session its screen of @cols x @rows and what paints the
+        editor's reads on it.  The owner's feeder paints them, so a character
+        cut between two reads reaches the screen whole.  The owner never stops
+        this feeder: it is handed _take_output, which keeps painting what the
+        editor says as it leaves."""
+        self.screen = SafeScreen(cols, rows)
+        self.stream = _RepStream(self.screen)   # Stream + REP (CSI Pn b) handler
+        self._paint = gui_owner.screen_feeder(self.stream)
+
     def _take_output(self, data):
         """Keep what the editor wrote: the raw bytes and the screen.  The
         session's own reads and the owner's, while the editor is ended, both
-        come here, so nothing the editor says on its way out is lost."""
+        come here, so nothing the editor says on its way out is lost.  A read
+        that ends inside a character leaves its first bytes with the feeder
+        until the rest comes: decoded alone they were replacement marks that
+        pushed the rest of the row right, and the editor, which redraws only
+        what changed, left the row that way."""
         self.raw.extend(data)
-        self.stream.feed(data.decode("utf-8", "replace"))
+        self._paint(data)
 
     def _answer_server_box(self):
         """Run it, when the language server's start box is up and this

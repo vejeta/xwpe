@@ -167,6 +167,71 @@ def test_a_dump_an_editor_writes_as_it_leaves_reaches_the_edit_session(tmp_path)
         "the dump written on the way out was lost: %r" % s.reader.dumps
 
 
+# The gear a tool pane's title carries: three bytes in UTF-8, the shape of the
+# character a read cut on a loaded machine (the AI pane's and Messages' title
+# rows), followed by the frame line drawn after it.
+CUT_GLYPH = "⚙"
+AFTER_GLYPH = "qk"
+REPLACEMENT = "\ufffd"
+READ_S = 10
+
+
+def _read_through(s, size):
+    """Wait until the session has read @size bytes of its terminal in all."""
+    assert wpe_driver.wait_until(s, lambda: len(s.raw) >= size, READ_S,
+                                 what="%d bytes read from the terminal" % size), \
+        "the session read %d of %d bytes" % (len(s.raw), size)
+
+
+def _cut_glyph_shown(display):
+    """The screen's text, and whether it holds the glyph whole with the frame
+    after it in place and no replacement mark."""
+    text = "\n".join(display)
+    return text, (CUT_GLYPH + AFTER_GLYPH in text and REPLACEMENT not in text)
+
+
+# @scenario SC-harness-owner-111
+def test_a_character_cut_between_two_reads_reaches_the_session_screen_whole(
+        recording_editor):
+    """The session's screen gets a character the terminal handed over in two
+    reads as one character.  Decoded read by read, the cut halves became
+    replacement marks: every cell after them on that write moved right, and
+    as the editor redraws only what changed, a title row lost its corner and
+    a pane was read through its neighbour's columns until something redrew
+    it.  The first read here holds the first byte alone, as a loaded machine
+    gives it."""
+    records, work = recording_editor
+    glyph = CUT_GLYPH.encode("utf-8")
+    with _session(work) as s:
+        owner_rows._wait_record(records)
+        start = len(s.raw)
+        os.write(s.slave_fd, glyph[:1])
+        _read_through(s, start + 1)
+        os.write(s.slave_fd, glyph[1:] + AFTER_GLYPH.encode("ascii"))
+        _read_through(s, start + len(glyph) + len(AFTER_GLYPH))
+        text, whole = _cut_glyph_shown(s.display(drain=0))
+    assert whole, "the cut character did not reach the screen whole:\n" + text
+
+
+# @scenario SC-harness-owner-112
+def test_a_character_cut_between_two_reads_reaches_the_edit_session_screen_whole(tmp_path):
+    """The edit-model session paints the reads the owner hands it on its own
+    screen: a character cut between two reads is painted whole there too."""
+    from edit_model.oracle import EditSession
+    fifo = tmp_path / "go"
+    os.mkfifo(str(fifo))
+    work = tmp_path / "work"
+    work.mkdir()
+    glyph = CUT_GLYPH.encode("utf-8")
+    with EditSession(str(work), "a\n",
+                     binary=_write_dump_launcher(tmp_path, fifo)) as s:
+        s._feed_screen(glyph[:1])
+        s._feed_screen(glyph[1:] + AFTER_GLYPH.encode("ascii"))
+        text, whole = _cut_glyph_shown(s.display())
+        owner_rows.hold_the_last_write(s.owned, str(fifo))
+    assert whole, "the cut character did not reach the screen whole:\n" + text
+
+
 @pytest.mark.parametrize("gdb_interface", ["mi", "cli"], indirect=True)
 # @scenario SC-harness-owner-72
 def test_the_gdb_interface_a_row_asks_for_reaches_its_session_editor(
@@ -180,6 +245,17 @@ def test_the_gdb_interface_a_row_asks_for_reaches_its_session_editor(
         rec = owner_rows._wait_record(records)
     assert rec["values"].get(GDB_INTERFACE_ENV) == gdb_interface, \
         "the editor was not told the interface: %r" % rec["values"].get(GDB_INTERFACE_ENV)
+
+
+def _wait_for_the_left_child(s):
+    """Wait until the stand-in's child says it is running on the session's
+    terminal.  Before that the stand-in has not left anything: a session
+    closed earlier ends it with nothing behind, and the row would prove
+    nothing about a leak."""
+    said = owner_rows.GRANDCHILD_LINE.encode("ascii")
+    assert wpe_driver.wait_until(s, lambda: said in bytes(s.raw), WAIT_FOR_RECORD_S,
+                                 what="the stand-in's child to say it started"), \
+        "the stand-in's child never said it started:\n%r" % bytes(s.raw)
 
 
 # @scenario SC-harness-owner-73
@@ -197,7 +273,8 @@ def test_a_session_that_left_something_does_not_hide_the_rows_own_failure(
     before = owner.ledger.pids()
     try:
         with pytest.raises(AssertionError, match="the row's own failure"):
-            with _session(str(work)):
+            with _session(str(work)) as s:
+                _wait_for_the_left_child(s)
                 raise AssertionError("the row's own failure")
         with pytest.raises(gui_owner.LeakedProcesses) as raised:
             owner.end_since(before)
