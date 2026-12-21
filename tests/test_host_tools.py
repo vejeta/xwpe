@@ -242,7 +242,8 @@ def test_the_scan_for_which_calls_sees_each_spelling(tmp_path):
 # the host it asks about (a fake resolv.conf, a stand-in program first on the
 # PATH, a fake /proc file), so it holds on every machine.
 
-FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "landlock-9", "landlock-10", "plain-userns", "bind-mount",
+FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "landlock-6", "landlock-9", "landlock-10", "plain-userns",
+              "bind-mount",
               "address-space-limit", "stub-host",
               "renamed-tool-runs", "resolver", "git-guessed-identity",
               "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git", "bubblewrap"]
@@ -703,6 +704,10 @@ def test_a_host_that_refuses_a_plain_user_namespace_gives_a_reason(owner, monkey
 
 # @scenario SC-platform-host-tools-05
 @pytest.mark.parametrize("measured,fact,answer", [
+    ("landlock=8", "landlock-6", "yes"),                  # the hosted runner holds the step without bubblewrap
+    ("landlock=5", "landlock-6", "no: landlock=5"),
+    ("landlock=0", "landlock-6", "no: landlock=0"),       # a kernel without Landlock
+    ("no helper built", "landlock-6", "no helper built"),
     ("landlock=8", "landlock-9", "no: landlock=8"),       # the hosted runner's kernel
     ("landlock=8", "landlock-10", "no: landlock=8"),
     ("landlock=9", "landlock-9", "yes"),

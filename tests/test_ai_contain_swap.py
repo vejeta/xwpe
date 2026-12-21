@@ -291,9 +291,12 @@ def test_a_command_inherits_no_descriptor_of_a_place(tmp_path):
 
 FLOOR_ENV = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap"}     # the editor's seam: bubblewrap is not there
 SCRATCH_WORD = "@scratch"                              # the swap seam's word for the start's own scratch folder
+# Below Landlock level 6 the editor refuses every start without bubblewrap, so these rows lean on it.
+needs_floor = needs("fact:landlock-6")
 
 
 # @scenario SC-ai-contain-bind-swap-p2-read
+@needs_floor
 def test_without_bubblewrap_a_swapped_folder_is_not_granted(tmp_path):
     home, work = _home_with_key(tmp_path)
     place, extra = _kind_read_folder(tmp_path, home, work)
@@ -310,6 +313,7 @@ def test_without_bubblewrap_a_swapped_folder_is_not_granted(tmp_path):
 
 
 # @scenario SC-ai-contain-bind-swap-p2-scratch
+@needs_floor
 def test_the_scratch_folder_of_the_floor_is_checked(tmp_path):
     home, work = _home_with_key(tmp_path)
     results, trace, finished = _run_in_world(tmp_path, home, work,

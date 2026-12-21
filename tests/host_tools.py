@@ -657,8 +657,15 @@ def _landlock_at_least(level):
     return YES if int(found.group(1)) >= level else "%s: %s" % (NO, answer)
 
 
+LANDLOCK_FLOOR = 6           # the first level the step without bubblewrap starts on (signal scope)
 LANDLOCK_PATH_SOCKETS = 9    # the first level that scopes path sockets to the granted places
 LANDLOCK_UDP = 10            # the first level that refuses UDP itself
+
+
+def _ask_landlock_6():
+    """See _landlock_at_least: the level below which the editor refuses a start without bubblewrap,
+    so a row that starts a command there needs it."""
+    return _landlock_at_least(LANDLOCK_FLOOR)
 
 
 def _ask_landlock_9():
@@ -1074,7 +1081,8 @@ FACTS = collections.OrderedDict([
     ("namespaces", Fact(_ask_namespaces, "the editor's bubblewrap starts here")),
     ("open-network", Fact(_ask_open_network, "pasta and ip are installed for a network-open sandbox")),
     ("landlock-abi", Fact(_ask_landlock_abi, "the Landlock level the built helper measures")),
-    ("landlock-9", Fact(_ask_landlock_9, "the kernel's Landlock scopes path sockets (level 9)")),
+    ("landlock-6", Fact(_ask_landlock_6, "the kernel's Landlock holds a command without bubblewrap (level 6)")),
+    ("landlock-9", Fact(_ask_landlock_9,"the kernel's Landlock scopes path sockets (level 9)")),
     ("landlock-10", Fact(_ask_landlock_10, "the kernel's Landlock refuses UDP (level 10)")),
     ("plain-userns", Fact(_ask_plain_userns, "an unprivileged `unshare -Ur` runs")),
     ("bind-mount", Fact(_ask_bind_mount, "a bind mount made in own mounts, then a command run as the user")),
@@ -1094,6 +1102,7 @@ DECLARABLE = {
     "namespaces": "this host gives no namespaces: %s",
     "open-network": "this host gives no open network: %s",
     "plain-userns": "this host refuses a plain user namespace (unshare -Ur): %s",
+    "landlock-6": "this kernel's Landlock cannot hold a command without bubblewrap (level 6 needed): %s",
     "landlock-9": "this kernel's Landlock does not scope path sockets (level 9 needed): %s",
     "landlock-10": "this kernel's Landlock does not refuse UDP (level 10 needed): %s",
     "bind-mount": "this host cannot make a bind mount in own mounts and run a command as the user: %s",
