@@ -99,7 +99,9 @@ set -u
 # canary below compiles with the compiler configure gave the build.
 . "$(dirname "$0")/compiler.sh"
 
-SRCDIR=.
+# make check runs this from the build folder with automake's srcdir set; a
+# build outside the source tree has no we_winkind.c in the current folder.
+SRCDIR=${srcdir:-.}
 LIST=0
 SELFTEST=0
 
