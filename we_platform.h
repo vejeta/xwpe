@@ -196,15 +196,16 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
  * a kernel that keeps the wall clock moves with every clock step.  So a
  * shape is named by the compiler's system macro, never by a member alone,
  * and any other system is WPE_PLATFORM_PROC_NONE whatever members it has.
- * The Linux file and FreeBSD's kinfo_proc are on; the other readers join
- * with their own measured system.
+ * The Linux file and the kinfo_proc of FreeBSD, NetBSD and OpenBSD are on;
+ * the macOS reader joins with its own measured system.
  *
  * WPE_PLATFORM_BOOT_FILE - Is this boot's id read from the Linux file?
  *
  * WPE_PLATFORM_BOOT_CALL - Is it read by FreeBSD's kern.boot_id, in
  * wpe_platform_boot_id?  It follows its own configure fact, not the start
  * reader's, so the boot id the build summary names is the one the editor
- * reads.  Any other system has none.
+ * reads.  NetBSD and OpenBSD have none: their start time tells a record of
+ * another boot, and the boot word there is WPE_PROCID_NO_BOOT.
  */
 #define WPE_PLATFORM_PROC_NONE             0   /* no reader: a record is tied to the pid alone */
 #define WPE_PLATFORM_PROC_STAT_FILE        1   /* Linux: /proc/PID/stat field 22, ticks since boot */
@@ -216,6 +217,10 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 # define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_STAT_FILE
 #elif defined(__FreeBSD__) && WPE_HAS_PROCESS_START && defined(HAVE_STRUCT_KINFO_PROC_KI_START)
 # define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_KINFO_UPTIME
+#elif defined(__NetBSD__) && WPE_HAS_PROCESS_START && defined(HAVE_STRUCT_KINFO_PROC2_P_USTART_SEC)
+# define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_KINFO2_WALL
+#elif defined(__OpenBSD__) && WPE_HAS_PROCESS_START && defined(HAVE_STRUCT_KINFO_PROC_P_USTART_SEC)
+# define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_KINFO_UPTIME_CUT
 #else
 # define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_NONE
 #endif
@@ -249,6 +254,11 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 #  include <sys/sysctl.h>
 #  include <sys/user.h>
 #  include <sys/proc.h>
+# elif WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO2_WALL || WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME_CUT
+#  include <sys/param.h>
+#  include <sys/time.h>
+#  include <sys/sysctl.h>
+#  include <sys/proc.h>
 # endif
 
 #define WPE_PLATFORM_PROC_ROW     1   /* the system gave the process's row */
@@ -265,11 +275,17 @@ typedef struct {
  int       boot_moved;           /* the boot time differed before and after the row */
 } WpePlatformProcRow;
 
-#if WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME
+#if WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME || WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME_CUT
 
+/**
+ * wpe_platform_boottime - The kernel's boot time into @tv: 1, or 0 when the call failed.
+ *
+ * A real platform difference: FreeBSD gives it by name, OpenBSD has no sysctlbyname and gives it
+ * by the numeric name {CTL_KERN, KERN_BOOTTIME}.  Both fill a struct timeval.
+ */
+#if WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME
 #define WPE_PLATFORM_BOOTTIME_NAME "kern.boottime"
 
-/** wpe_platform_boottime - The kernel's boot time into @tv: 1, or 0 when the call failed. */
 static inline int wpe_platform_boottime(struct timeval *tv)
 {
  size_t len = sizeof *tv;
@@ -279,12 +295,27 @@ static inline int wpe_platform_boottime(struct timeval *tv)
   return 0;
  return len == sizeof *tv;
 }
+#else
+static inline int wpe_platform_boottime(struct timeval *tv)
+{
+ int mib[2] = { CTL_KERN, KERN_BOOTTIME };
+ size_t len = sizeof *tv;
+
+ memset(tv, 0, sizeof *tv);
+ if (sysctl(mib, 2, tv, &len, NULL, 0) != 0)
+  return 0;
+ return len == sizeof *tv;
+}
+#endif
 
 /** wpe_platform_boot_same - Did the boot time read before the row equal the one read after it? */
 static inline int wpe_platform_boot_same(const struct timeval *a, const struct timeval *b)
 {
  return a->tv_sec == b->tv_sec && a->tv_usec == b->tv_usec;
 }
+#endif
+
+#if WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME
 
 /** wpe_platform_proc_fill - Put the kinfo_proc @kp, @len bytes long, into @row; its boot time is read by the caller. */
 static inline void wpe_platform_proc_fill(const struct kinfo_proc *kp, size_t len, WpePlatformProcRow *row)
@@ -318,6 +349,115 @@ static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
  if (!wpe_platform_boottime(&before))
   return;
  if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0) {
+  if (errno == ESRCH)
+   row->answer = WPE_PLATFORM_PROC_GONE;
+  return;
+ }
+ if (len == 0) {
+  row->answer = WPE_PLATFORM_PROC_GONE;
+  return;
+ }
+ if (!wpe_platform_boottime(&after))
+  return;
+ wpe_platform_proc_fill(&kp, len, row);
+ row->boot_s = before.tv_sec;
+ row->boot_us = before.tv_usec;
+ row->boot_moved = !wpe_platform_boot_same(&before, &after);
+}
+
+#elif WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO2_WALL
+
+/** wpe_platform_stat_ended - Is @stat, a NetBSD process state, one of the kernel's set for "ended"? */
+static inline int wpe_platform_stat_ended(int stat)
+{
+ return stat == SZOMB || stat == SDYING || stat == SDEAD;
+}
+
+/**
+ * wpe_platform_proc_fill - Put the kinfo_proc2 @kp, @len bytes long, into @row.
+ *
+ * p_stat is the state of the process's LWP and a dying process still reads asleep there;
+ * p_realstat is the process's own.  A zombie keeps no start (p_ustart_sec is 0), which the
+ * owner reads as unknown.
+ */
+static inline void wpe_platform_proc_fill(const struct kinfo_proc2 *kp, size_t len, WpePlatformProcRow *row)
+{
+ row->answer = WPE_PLATFORM_PROC_ROW;
+ row->got_len = len;
+ row->want_len = sizeof *kp;
+ row->pid = kp->p_pid;
+ row->ended = wpe_platform_stat_ended(kp->p_realstat);
+ row->start_s = kp->p_ustart_sec;
+ row->start_us = kp->p_ustart_usec;
+}
+
+/**
+ * wpe_platform_proc_row - One attempt to read NetBSD's row of @pid.
+ *
+ * NetBSD keeps the wall clock at fork as it was written, so there is no boot time to read and
+ * the row is one call.  A pid that is gone gives success with a length of 0.
+ */
+static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
+{
+ int mib[6] = { CTL_KERN, KERN_PROC2, KERN_PROC_PID, (int)pid, (int)sizeof(struct kinfo_proc2), 1 };
+ struct kinfo_proc2 kp;
+ size_t len = sizeof kp;
+
+ memset(row, 0, sizeof *row);
+ row->answer = WPE_PLATFORM_PROC_REFUSED;
+ memset(&kp, 0, sizeof kp);
+ if (sysctl(mib, 6, &kp, &len, NULL, 0) != 0) {
+  if (errno == ESRCH)
+   row->answer = WPE_PLATFORM_PROC_GONE;
+  return;
+ }
+ if (len == 0) {
+  row->answer = WPE_PLATFORM_PROC_GONE;
+  return;
+ }
+ wpe_platform_proc_fill(&kp, len, row);
+}
+
+#elif WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME_CUT
+
+/**
+ * wpe_platform_proc_fill - Put the kinfo_proc @kp, @len bytes long, into @row; its boot time is read by the caller.
+ *
+ * p_stat belongs to the main thread, and SDEAD there is "the thread is almost gone": the process
+ * has ended when PS_ZOMBIE ("dead and ready to be waited for") is set in p_psflags.
+ */
+static inline void wpe_platform_proc_fill(const struct kinfo_proc *kp, size_t len, WpePlatformProcRow *row)
+{
+ row->answer = WPE_PLATFORM_PROC_ROW;
+ row->got_len = len;
+ row->want_len = sizeof *kp;
+ row->pid = kp->p_pid;
+ row->ended = (kp->p_psflags & PS_ZOMBIE) != 0;
+ row->start_s = (long long)kp->p_ustart_sec;
+ row->start_us = kp->p_ustart_usec;
+}
+
+/**
+ * wpe_platform_proc_row - One attempt to read OpenBSD's row of @pid.
+ *
+ * p_ustart is the uptime at fork plus the boot time of the moment of the call, so the boot time
+ * is read before and after the row, as on FreeBSD: when the two differ the clock was stepped
+ * between them and boot_moved says so.  One attempt, no arithmetic.  A pid that is gone gives
+ * success with a length of 0.
+ */
+static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
+{
+ int mib[6] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid, (int)sizeof(struct kinfo_proc), 1 };
+ struct kinfo_proc kp;
+ struct timeval before, after;
+ size_t len = sizeof kp;
+
+ memset(row, 0, sizeof *row);
+ row->answer = WPE_PLATFORM_PROC_REFUSED;
+ memset(&kp, 0, sizeof kp);
+ if (!wpe_platform_boottime(&before))
+  return;
+ if (sysctl(mib, 6, &kp, &len, NULL, 0) != 0) {
   if (errno == ESRCH)
    row->answer = WPE_PLATFORM_PROC_GONE;
   return;

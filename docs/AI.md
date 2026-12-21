@@ -1249,14 +1249,16 @@ project that leads out counts as outside) and judges where a path really lands:
   not yours, or that does not parse is never acted on: the pane says that
   workspace was not checked and nothing was moved, and you should look at its
   `.git`, hooks and config yourself. Tying the record to the editor's start
-  time and the boot holds on Linux and FreeBSD, so a record is recovered even
-  when another program has taken the dead editor's process number. On any
+  time holds on Linux, FreeBSD, NetBSD and OpenBSD, and to the boot as well on
+  Linux and FreeBSD (NetBSD and OpenBSD have no boot id, so there the start
+  time alone tells a record left before a reboot), so a record is recovered
+  even when another program has taken the dead editor's process number. On any
   other system the record is tied to the process number alone: while another
   program holds that number the record is taken for a running editor's, so open
   the assistant again after that program has ended. An editor older than this
-  version, still running on FreeBSD, leaves the record of a newer editor alone
-  and does not recover it. The record of an editor that is still running is
-  left alone. Until the next editor starts, git you run in the
+  version, still running on FreeBSD, NetBSD or OpenBSD, leaves the record of a
+  newer editor alone and does not recover it. The record of an editor that is
+  still running is left alone. Until the next editor starts, git you run in the
   workspace can act on what the command left; while a git command runs the
   same holds. A command that is running when the editor ends can also,
   between its start and its end, make a `commondir`, `hooks`, `info` or

@@ -85,7 +85,7 @@ static void test_this_process_has_a_start_time(void)
 	chk_true("it has a start time exactly where the system has a reader", (me.start.value != 0) == (PROCID_EXPECT_START != 0));
 	chk_true("the start of this editor for its record is the same", own.value == me.start.value && own.shape == me.start.shape);
 	chk("two reads of one process agree", wpe_procid_same_start(&me.start, &own), PROCID_EXPECT_START ? 1 : WPE_PROCID_NOT_COMPARED);
-	own.value = me.start.value + 1;
+	own.value = me.start.value + PROCID_EXPECT_OTHER_STEP;
 	chk("a start one tick later is another process", wpe_procid_same_start(&me.start, &own), PROCID_EXPECT_START ? 0 : WPE_PROCID_NOT_COMPARED);
 	own.value = 0;
 	chk("an unknown start is not compared", wpe_procid_same_start(&me.start, &own), WPE_PROCID_NOT_COMPARED);

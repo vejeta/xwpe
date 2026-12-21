@@ -269,41 +269,55 @@ AS_IF([test "x$xwpe_cv_netlink_routes" != xyes],
 
 # Which process a pid is now, and which boot this is (we_procid.c).  Each system gives them
 # its own way and the way is measured on that system alone: the Linux files are read only
-# where the system is Linux or FreeBSD.  Any other system is read as "not known" until its
-# reader is added.  What can be compiled against (the members, the calls) is probed; what a
-# value means (uptime kept, or the wall clock kept) is not, so the system is named by host_os,
-# as for closefrom above, and we_platform.h names it again by the compiler's macro.
+# where the system is Linux, FreeBSD, NetBSD or OpenBSD.  Any other system is read as "not
+# known" until its reader is added.  What can be compiled against (the members, the calls) is
+# probed; what a value means (uptime kept, or the wall clock kept) is not, so the system is
+# named by host_os, as for closefrom above, and we_platform.h names it again by the compiler's
+# macro.  Each fact needs every call its reader makes: FreeBSD reads its boot time by name
+# (sysctlbyname), OpenBSD by number (sysctl), NetBSD has no boot time to read.
 AC_CHECK_HEADERS([sys/sysctl.h sys/user.h], [], [],
   [[#include <sys/types.h>
 #include <sys/param.h>]])
-AC_CHECK_FUNCS([sysctlbyname])
-AC_CHECK_MEMBERS([struct kinfo_proc.ki_start], [], [],
+AC_CHECK_FUNCS([sysctl sysctlbyname])
+AC_CHECK_MEMBERS([struct kinfo_proc.ki_start, struct kinfo_proc.p_ustart_sec, struct kinfo_proc2.p_ustart_sec], [], [],
   [[#include <sys/types.h>
 #include <sys/param.h>
 #include <sys/time.h>
 #include <sys/queue.h>
 #include <sys/sysctl.h>
-#include <sys/user.h>]])
+#ifdef HAVE_SYS_USER_H
+# include <sys/user.h>
+#endif]])
 AS_CASE([$host_os],
   [*linux*], [xwpe_proc_system=linux],
   [freebsd*], [xwpe_proc_system=freebsd],
+  [netbsd*], [xwpe_proc_system=netbsd],
+  [openbsd*], [xwpe_proc_system=openbsd],
   [xwpe_proc_system=none])
 xwpe_proc_start=no
 xwpe_proc_boot=no
 AS_CASE([$xwpe_proc_system],
   [linux], [xwpe_proc_start=yes; xwpe_proc_boot=yes],
   [freebsd],
-    [AS_IF([test "x$ac_cv_member_struct_kinfo_proc_ki_start:$ac_cv_func_sysctlbyname" = xyes:yes], [xwpe_proc_start=yes])
-     AS_IF([test "x$ac_cv_func_sysctlbyname" = xyes], [xwpe_proc_boot=yes])])
+    [AS_IF([test "x$ac_cv_member_struct_kinfo_proc_ki_start:$ac_cv_func_sysctl:$ac_cv_func_sysctlbyname" = xyes:yes:yes], [xwpe_proc_start=yes])
+     AS_IF([test "x$ac_cv_func_sysctlbyname" = xyes], [xwpe_proc_boot=yes])],
+  [netbsd],
+    [AS_IF([test "x$ac_cv_member_struct_kinfo_proc2_p_ustart_sec:$ac_cv_func_sysctl" = xyes:yes], [xwpe_proc_start=yes])],
+  [openbsd],
+    [AS_IF([test "x$ac_cv_member_struct_kinfo_proc_p_ustart_sec:$ac_cv_func_sysctl" = xyes:yes], [xwpe_proc_start=yes])])
 WPE_FACT([PROCESS_START], [test "x$xwpe_proc_start" = xyes], [the system gives a process's start time])
 AS_CASE([$xwpe_proc_system:$xwpe_proc_start],
   [linux:yes],   [xwpe_say_process_start="/proc/PID/stat field 22 (Linux)"],
   [freebsd:yes], [xwpe_say_process_start="FreeBSD kinfo_proc ki_start minus kern.boottime"],
+  [netbsd:yes],  [xwpe_say_process_start="NetBSD kinfo_proc2 p_ustart (the wall clock at fork)"],
+  [openbsd:yes], [xwpe_say_process_start="OpenBSD kinfo_proc p_ustart minus kern.boottime"],
   [xwpe_say_process_start="no (a record left by an editor that ended is tied to its process number alone)"])
 WPE_FACT([BOOT_ID], [test "x$xwpe_proc_boot" = xyes], [the system gives an id of this boot])
 AS_CASE([$xwpe_proc_system:$xwpe_proc_boot],
   [linux:yes],   [xwpe_say_boot_id="/proc/sys/kernel/random/boot_id (Linux)"],
   [freebsd:yes], [xwpe_say_boot_id="kern.boot_id (FreeBSD)"],
+  [netbsd:no],   [xwpe_say_boot_id="no (NetBSD has none: the start time, a wall clock, tells a process of another boot)"],
+  [openbsd:no],  [xwpe_say_boot_id="no (OpenBSD has none: the start time, the uptime at fork, tells a process of another boot)"],
   [xwpe_say_boot_id="no (the start time alone tells a process of another boot)"])
 
 # The time fields of struct stat: POSIX 2008 names them st_mtim and st_ctim,

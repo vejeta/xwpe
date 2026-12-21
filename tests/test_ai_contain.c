@@ -6047,6 +6047,26 @@ static void test_a_watch_record_with_a_prefixed_start_is_replayed_by_the_watch(v
 	jfix_drop(&fx);
 }
 
+/** check_another_boot_by_id - A journal whose boot id differs from this boot's is not alive (the system gives a boot id). */
+static void check_another_boot_by_id(JFix *fx, int *held)
+{
+	chk("a journal of another boot is not alive", jreplay(fx, held), WPE_GITJOURNAL_ENDED);
+	chk("and its check ran", jfix_planted(fx), 0);
+}
+
+/**
+ * check_another_boot_by_start - Where the system gives no boot id, a boot word of another boot says nothing,
+ * and the start time tells the editor of another boot: first the record is alive, then it is not.
+ */
+static void check_another_boot_by_start(JFix *fx, int *held)
+{
+	chk("a boot word that is no id leaves the pid and the start to decide: alive", jreplay(fx, held), WPE_GITJOURNAL_LIVE);
+	chk("and nothing was moved", jfix_planted(fx), 2);
+	jfile_set(fx->journal, "start", start_word_of_this_system(1));
+	chk("another start time is another boot's editor", jreplay(fx, held), WPE_GITJOURNAL_ENDED);
+	chk("and its check ran", jfix_planted(fx), 0);
+}
+
 /* @scenario SC-ai-contain-r5-g38j */
 static void test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_start_and_boot(void)
 {
@@ -6084,8 +6104,10 @@ static void test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_sta
 	chk("a second journal", jfix_save(&fx), 0);
 	jfile_set(fx.journal, "boot", "not-this-boot");
 	jfix_plant(&fx);
-	chk("a journal of another boot is not alive", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
-	chk("and its check ran", jfix_planted(&fx), 0);
+	if (procid_expect_boot_is_id())
+		check_another_boot_by_id(&fx, &held);
+	else
+		check_another_boot_by_start(&fx, &held);
 	jfix_drop(&fx);
 
 	if (jfix_make(&fx))

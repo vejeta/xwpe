@@ -13,6 +13,10 @@
  *                       Linux tick count, and a system with no reader) or the letter of the reader:
  *                       'f' FreeBSD, 'n' NetBSD, 'o' OpenBSD, 'm' macOS.
  *
+ * PROCID_EXPECT_OTHER_STEP  the least distance from a process's own start at which another start is
+ *                       another process: one more than the slack of the reader (OpenBSD sums in
+ *                       nanoseconds and cuts, so one process reads 1 microsecond apart; 0 elsewhere).
+ *
  * A system whose reader is not written yet is expected to have one all the same: its rows stay
  * red until its pass lands.
  */
@@ -22,6 +26,8 @@
 #define PROCID_BOOT_NONE  0
 #define PROCID_BOOT_UUID  1
 #define PROCID_BOOT_HEX32 2
+#define PROCID_STEP_PAST_NO_SLACK 1ULL
+#define PROCID_STEP_PAST_CUT_SLACK 2ULL
 
 #if defined(__linux__)
 # define PROCID_EXPECT_START 1
@@ -39,6 +45,7 @@
 # define PROCID_EXPECT_START 1
 # define PROCID_EXPECT_BOOT  PROCID_BOOT_NONE
 # define PROCID_EXPECT_SHAPE 'o'
+# define PROCID_EXPECT_OTHER_STEP PROCID_STEP_PAST_CUT_SLACK
 #elif defined(__APPLE__)
 # define PROCID_EXPECT_START 1
 # define PROCID_EXPECT_BOOT  PROCID_BOOT_UUID
@@ -47,6 +54,10 @@
 # define PROCID_EXPECT_START 0
 # define PROCID_EXPECT_BOOT  PROCID_BOOT_NONE
 # define PROCID_EXPECT_SHAPE '\0'
+#endif
+
+#ifndef PROCID_EXPECT_OTHER_STEP
+# define PROCID_EXPECT_OTHER_STEP PROCID_STEP_PAST_NO_SLACK
 #endif
 
 /** procid_expect_boot_is_id - Must this system's boot word be a real id, which another word differs from? */

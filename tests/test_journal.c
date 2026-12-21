@@ -202,7 +202,7 @@ static void test_the_owner_is_alive_by_pid_start_and_boot(void)
 
 	wpe_procid_own_start(&start);
 	other_start = start;
-	other_start.value++;
+	other_start.value += PROCID_EXPECT_OTHER_STEP;
 	wpe_procid_boot(boot, sizeof boot);
 	chk_true("this system gives this editor a start time exactly where procid_expect.h says it must", (start.value != 0) == (PROCID_EXPECT_START != 0));
 	chk_true("this system gives a real boot id exactly where procid_expect.h says it must", (boot[0] != '\0' && strcmp(boot, WPE_PROCID_NO_BOOT) != 0) == procid_expect_boot_is_id());

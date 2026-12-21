@@ -1308,17 +1308,19 @@ made files after the editor ended, the pane adds that you can release what it
 set aside in the review.  A record that is cut short, larger than 64 MiB, not
 yours, or that does not parse is never acted on: the pane says that workspace
 was not checked and nothing was moved, and you should look at its @file{.git},
-hooks and config yourself.  Tying the record to the editor's start time and
-the boot holds on Linux and FreeBSD, so a record is recovered even when
+hooks and config yourself.  Tying the record to the editor's start time
+holds on Linux, FreeBSD, NetBSD and OpenBSD, and to the boot as well on Linux
+and FreeBSD (NetBSD and OpenBSD have no boot id, so there the start time alone
+tells a record left before a reboot), so a record is recovered even when
 another program has taken the dead editor's process number.  On any other
 system the record is tied to the process number alone: while another program
 holds that number the record is taken for a running editor's, so open the
 assistant again after that program has ended.  An editor older than this
-version, still running on FreeBSD, leaves the record of a newer editor alone
-and does not recover it.  The record of an editor that is still running is
-left alone.  Until then git you run in the workspace can act on what the
-command left; while a git command runs the same holds.  A command that is
-running can also, between its start and its end, make a @file{commondir},
+version, still running on FreeBSD, NetBSD or OpenBSD, leaves the record of a
+newer editor alone and does not recover it.  The record of an editor that is
+still running is left alone.  Until then git you run in the workspace can act
+on what the command left; while a git command runs the same holds.  A command
+that is running can also, between its start and its end, make a @file{commondir},
 @file{hooks}, @file{info} or @file{config.worktree} in a git folder: any git
 started while it runs, a shell prompt for instance, reads it before the check
 does.  A socket that is in the workspace when a command starts (a file system
