@@ -383,13 +383,15 @@ void e_pr_c_line(int y, FENSTER *f)
    {
     /* UTF-8 lead byte: one glyph, the bytes the keys step over */
     int wc, cw;
+    EUtf8Cluster glyph;
     int nb = wpe_row_glyph_at(b, y, i, &wc, &cw);
     if (wc != 0)
     {
      int sx = f->a.x - s->c.x + j + 1;
      int sy = y - s->c.y + f->a.y + 1;
-     j += e_put_wide_cell(sx, sy, wc, cw, frb,
-                          j + 1 < NUM_COLS_ON_SCREEN + s->c.x - 1);
+     wpe_cluster_of_scalar(&glyph, wc, cw);
+     j += e_put_cluster_cell(sx, sy, &glyph, frb,
+                             j + 1 < NUM_COLS_ON_SCREEN + s->c.x - 1);
     }
     else
      e_pr_char(f->a.x - s->c.x + j + 1, y - s->c.y + f->a.y + 1,

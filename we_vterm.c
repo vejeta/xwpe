@@ -117,6 +117,7 @@ static int e_vt_paint_cell(VTermScreen *vs, int x, int y)
 {
  VTermScreenCell cell;
  VTermPos pos;
+ EUtf8Cluster glyph;
  int attr, cp, cw;
 
  pos.row = y;
@@ -131,11 +132,8 @@ static int e_vt_paint_cell(VTermScreen *vs, int x, int y)
  cp = (cell.chars[0] != 0) ? (int)cell.chars[0] : ' ';
  cw = (cell.width >= 2) ? 2 : 1;
 
- if (cw == 2)
-  return e_put_wide_cell(x, y, cp, cw, attr, x + 1 < MAXSCOL);
-
- e_pr_char(x, y, cp, attr);
- return 0;
+ wpe_cluster_of_scalar(&glyph, cp, cw);
+ return e_put_cluster_cell(x, y, &glyph, attr, x + 1 < MAXSCOL);
 }
 
 /* e_vt_paint_grid - Paint the whole interpreted screen into schirm. */

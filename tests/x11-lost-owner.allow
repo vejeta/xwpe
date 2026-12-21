@@ -74,7 +74,7 @@ we_xterm.c|wpe_x_dump_read_colormap|1|below|the colormap of a guarded frame dump
 we_render_cairo.c|cr_draw_rect|2|below|one cell of the guarded refresh, through WpeRender.draw_rect
 we_render_cairo.c|cr_draw_line|3|below|one cell of the guarded refresh, through WpeRender.draw_line
 we_render_cairo.c|cr_draw_text_ft|3|below|one glyph of the guarded refresh, through WpeRender.draw_text
-we_render_cairo.c|cr_draw_text_pango|2|below|one glyph of the guarded refresh, the call the crash was in
+we_render_cairo.c|cr_draw_text_pango|0|below|one glyph of the guarded refresh, drawn through wpe_glyph_show_text
 we_render_cairo.c|cr_touch_glyph_ink|1|below|measures a glyph in the client, for the ink of a drag
 we_render_cairo.c|cr_cleanup|2|below|the font stack the guarded display end gives back, through WpeRender.cleanup
 we_render_cairo.c|cr_apply_antialias|1|below|the smoothing of a context the guarded sinks make
@@ -100,6 +100,7 @@ we_render_cairo.c|cr_ix_put_rect|1|below|one rectangle the guarded indexed prese
 # --- that includes it, so its calls are the including file's.
 we_render_glyphs.h|wpe_glyph_acs|26|below|a box glyph of one cell, drawn by cr_draw_acs
 we_render_glyphs.h|wpe_glyph_lock|19|below|the padlock of one cell, drawn by cr_draw_lock
+we_render_glyphs.h|wpe_glyph_show_text|8|below|one glyph of the guarded refresh, the call the crash was in, drawn by cr_draw_text_pango
 
 # --- we_render_cairo.c: start-up with no caller in these four files ---
 we_render_cairo.c|wpe_render_cairo_start_threads|1|startup|pango's font map, made once by we_unix.c before the display opens

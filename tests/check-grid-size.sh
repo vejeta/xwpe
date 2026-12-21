@@ -368,7 +368,8 @@ run_scan() {
 # legal lines the scan must leave alone.
 plant() {
   mkdir -p "$1/tests"
-  cp "$SRCDIR/we_grid.h" "$SRCDIR/we_grid.c" "$SRCDIR/we_wind.c" "$1/"
+  cp "$SRCDIR/we_grid.h" "$SRCDIR/we_grid.c" "$SRCDIR/we_wind.c" \
+     "$SRCDIR/we_utf8.h" "$SRCDIR/we_shown.h" "$1/"
   cp "$SRCDIR/tests/blank-c.awk" "$1/tests/"
   {
     printf '\n#define SCRW MAXSCOL\n'

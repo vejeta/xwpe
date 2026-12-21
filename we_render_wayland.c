@@ -131,9 +131,8 @@ static void wr_draw_text(int x, int y, const char *utf8, int u8len,
 {
  wr_draw_rect(x, y, WpeRender.font_width * cell_width, WpeRender.font_height, bg_idx);
  wr_set_color(fg_idx);
- cairo_move_to(wcr, x, y);
- pango_layout_set_text(pg_layout, utf8, u8len);
- pango_cairo_show_layout(wcr, pg_layout);
+ wpe_glyph_show_text(wcr, pg_layout, x, y, WpeRender.font_width * cell_width,
+                     WpeRender.font_height, utf8, u8len);
 }
 
 static void wr_draw_line(int x1, int y1, int x2, int y2, int color_idx, int width)

@@ -313,14 +313,15 @@ static void cr_touch_layout_ink(int x, int y)
 }
 
 static void cr_draw_text_pango(int x, int y, const char *utf8, int u8len,
-                               int fg_idx)
+                               int cell_width, int fg_idx)
 {
+ int drawn_at;
+
  cairo_set_source_rgb(cr, cairo_colors[fg_idx][0],
    cairo_colors[fg_idx][1], cairo_colors[fg_idx][2]);
- cairo_move_to(cr, x, y);
- pango_layout_set_text(pg_layout, utf8, u8len);
- pango_cairo_show_layout(cr, pg_layout);
- cr_touch_layout_ink(x, y);
+ drawn_at = wpe_glyph_show_text(cr, pg_layout, x, y,
+   WpeRender.font_width * cell_width, WpeRender.font_height, utf8, u8len);
+ cr_touch_layout_ink(drawn_at, y);
 }
 
 static void cr_draw_text(int x, int y, const char *utf8, int u8len,
@@ -334,7 +335,7 @@ static void cr_draw_text(int x, int y, const char *utf8, int u8len,
      && (unsigned char)utf8[0] < 128)
   cr_draw_text_ft(x, y, utf8, u8len, fg_idx);
  else
-  cr_draw_text_pango(x, y, utf8, u8len, fg_idx);
+  cr_draw_text_pango(x, y, utf8, u8len, cell_width, fg_idx);
  cr_touch(x, y, WpeRender.font_width * cell_width, WpeRender.font_height);
 }
 

@@ -58,7 +58,7 @@ LIST=0
 BAD=1
 # The number of lines tests/cluster.allow has.  Lower it when a line goes;
 # raising it is a reviewed change of this script.
-ALLOW_LIMIT=89
+ALLOW_LIMIT=77
 ALLOW_MAX=0
 
 while [ $# -gt 0 ]; do

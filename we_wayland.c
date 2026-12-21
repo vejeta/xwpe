@@ -2112,12 +2112,8 @@ static void e_w_render_cell(int sc, int px, int py, int cw, int fg_idx, int bg_i
  }
  else if (sc > 12 && sc != ' ')
  {
-  unsigned char u8[8];
-  int u8len;
-
-  if (sc < 32)        { u8[0] = ' '; u8len = 1; }
-  else if (sc < 128)  { u8[0] = (unsigned char)sc; u8len = 1; }
-  else                  u8len = e_codepoint_to_utf8(sc, u8);
+  unsigned char u8[WPE_CELL_UTF8_MAX];
+  int u8len = wpe_cell_utf8(sc, u8);
 
   WpeRender.draw_text(px, py, (const char *)u8, u8len, cw, fg_idx, bg_idx);
  }

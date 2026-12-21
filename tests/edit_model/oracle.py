@@ -25,6 +25,7 @@ if TESTS not in sys.path:
     sys.path.insert(0, TESTS)
 
 import pyte  # noqa: E402
+from wcwidth import wcwidth  # noqa: E402
 
 import gui_owner  # noqa: E402
 import procinfo  # noqa: E402
@@ -253,9 +254,14 @@ class Dump:
 
     def screen_cells(self, row):
         """[(column, character)] of screen row @row: the dump holds a wide
-        character once, so the columns after it are counted by its width."""
+        character once, so the columns after it are counted by its width.  A
+        mark of no column (an accent) is in the column of the letter before
+        it and moves nothing."""
         cells, column = [], 0
         for char in self.screen.get(row, ""):
+            if cells and wcwidth(char) == 0:
+                cells.append((cells[-1][0], char))
+                continue
             cells.append((column, char))
             column += WIDE_CELLS if unicodedata.east_asian_width(char) in "WF" else 1
         return cells

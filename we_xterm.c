@@ -331,6 +331,23 @@ void e_print_xrect(int x, int y, int n)
 
 #endif
 
+/**
+ * e_x_cell_base - The character a screen cell is drawn on.
+ * @sc: SCREENCELL.ch.
+ *
+ * What the user gets: the core-font and Xft-only paths, which draw one
+ * character a cell, draw the letter of a letter with its accent and a blank
+ * for an accent alone, and never a handle's number as a character.
+ * Return: the base of the cell.
+ */
+static int e_x_cell_base(int sc)
+{
+ int scalars[WPE_CELL_SCALARS_MAX];
+
+ wpe_cell_scalars(sc, scalars);
+ return scalars[0];
+}
+
 static char e_x_map_char(int sc);
 #ifdef HAVE_XFT
 static int e_x_map_char_utf8(int sc, char *buf);
@@ -359,26 +376,20 @@ static void e_x_render_cell(int sc, int px, int py, int cw,
  }
  else if (sc > 12 && sc != ' ')
  {
-  char u8[6];
-  int u8len;
-
-  if (sc < 32)
-  { u8[0] = ' '; u8len = 1; }
-  else if (sc < 128)
-  { u8[0] = (char)sc; u8len = 1; }
-  else
-   u8len = e_x_wchar_to_utf8(sc, u8);
+  unsigned char u8[WPE_CELL_UTF8_MAX];
+  int u8len = wpe_cell_utf8(sc, u8);
+  int base = e_x_cell_base(sc);
 
   if (WpeRender.draw_text)
-   WpeRender.draw_text(px, py, u8, u8len, cw, fg_idx, bg_idx);
+   WpeRender.draw_text(px, py, (const char *)u8, u8len, cw, fg_idx, bg_idx);
   else
   {
    XftFont *font = WpeXInfo.xftfont;
    XftDrawRect(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[bg_idx],
      px, py, WpeXInfo.font_width * cw, WpeXInfo.font_height);
-   if (sc >= 128
-       && !XftCharExists(WpeXInfo.display, WpeXInfo.xftfont, sc))
-    font = e_xft_fallback_font(sc);
+   if (base >= 128
+       && !XftCharExists(WpeXInfo.display, WpeXInfo.xftfont, base))
+    font = e_xft_fallback_font(base);
    XftDrawStringUtf8(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[fg_idx],
      font, px, py + WpeXInfo.xftfont->ascent,
      (FcChar8 *)u8, u8len);
@@ -618,6 +629,7 @@ static char e_x_map_char(int sc)
   '#',  /* 11: ACS_DIAMOND (scrollbar thumb) -> # */
   ' ',  /* 12: space */
  };
+ sc = e_x_cell_base(sc);
  if (sc >= 0 && sc <= 12)
   return acs_to_ascii[sc];
  if (sc < 32 || sc > 126)

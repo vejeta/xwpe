@@ -18,6 +18,9 @@
 \*-------------------------------------------------------------------------*/
 #include <cairo.h>
 #include <math.h>
+#include <pango/pangocairo.h>
+
+#include "we_utf8.h"
 
 /* Paint box-drawing / scrollbar glyph `sc` (1..12): fill the cell with bg, then
    draw the frame/scrollbar strokes in fg.  Same rectangles the window frames and
@@ -125,6 +128,74 @@ static void wpe_glyph_lock(cairo_t *cr, int px, int py, int cell_w, int cell_h,
  cairo_fill(cr);
 
  cairo_restore(cr);
+}
+
+/**
+ * wpe_glyph_mark_shift - How far right a blank's marks move to lie in their
+ * own cells.
+ * @layout: the layout that holds @utf8; @utf8/@u8len: the cell's text;
+ * @cells_px: the width of the cell or cells in pixels.
+ *
+ * What the user gets: an accent with no letter before it is drawn inside its
+ * own cell, centred, and not in the next one.  A font draws a mark after a
+ * blank at an offset of its own (measured with the test font: ink from 13 to
+ * 18 pixels in a cell 10 pixels wide), so the offset comes from the ink the
+ * layout reports, never from a table.  Text whose base is not a blank is not
+ * moved.
+ * Return: the pixels to add to the layout's x, 0 when nothing moves.
+ */
+static int wpe_glyph_mark_shift(PangoLayout *layout, const char *utf8,
+                                int u8len, int cells_px)
+{
+ EUtf8Cluster c;
+ PangoRectangle ink;
+
+ e_utf8_cluster_at((const unsigned char *)utf8, u8len, &c);
+ if (c.base != ' ' || c.nmarks == 0)
+  return 0;
+ pango_layout_get_pixel_extents(layout, &ink, NULL);
+ if (ink.width <= 0)
+  return 0;
+ if (ink.width >= cells_px)
+  return -ink.x;
+ return (cells_px - ink.width) / 2 - ink.x;
+}
+
+/**
+ * wpe_glyph_show_text - Draw the text of one cell into its own cells.
+ * @cr: the target; @layout: the layout to use; @x/@y: the top left of the
+ * cell; @cells_px/@cell_h: its size in pixels; @utf8/@u8len: the text, in
+ * the colour already set on @cr.
+ *
+ * What the user gets: a letter with accents never leaves ink in the cell
+ * beside it, so repainting one cell on its own (the key that took the last
+ * accent away) leaves no stale pixels.  Text with no mark is drawn as it
+ * always was, ink and all.
+ * Return: the x the layout was drawn at.
+ */
+static int wpe_glyph_show_text(cairo_t *cr, PangoLayout *layout, int x, int y,
+                               int cells_px, int cell_h, const char *utf8,
+                               int u8len)
+{
+ EUtf8Cluster c;
+ int shift;
+
+ pango_layout_set_text(layout, utf8, u8len);
+ e_utf8_cluster_at((const unsigned char *)utf8, u8len, &c);
+ if (c.nmarks == 0)
+ {
+  cairo_move_to(cr, x, y);
+  pango_cairo_show_layout(cr, layout);
+  return x;
+ }
+ shift = wpe_glyph_mark_shift(layout, utf8, u8len, cells_px);
+ cairo_save(cr);
+ cairo_rectangle(cr, x, y, cells_px, cell_h);
+ cairo_clip(cr);
+ cairo_move_to(cr, x + shift, y);
+ pango_cairo_show_layout(cr, layout);
+ cairo_restore(cr);
+ return x + shift;
 }
 
 #endif /* WE_RENDER_GLYPHS_H */

@@ -1830,6 +1830,15 @@ TESTS += test_chrome_hit
 test_chrome_hit_SOURCES = tests/test_chrome_hit.c we_chrome.c
 test_chrome_hit_CFLAGS = $(AM_CFLAGS)
 test_chrome_hit_LDADD = $(CAIRO_LIBS)
+
+# How a graphical cell draws a letter with its marks (we_render_glyphs.h, the
+# code both renderers share): two accents leave no ink beside the cell, an
+# accent alone is drawn inside its own cell.  No display: a cairo image.
+check_PROGRAMS += test_glyph_ink
+TESTS += test_glyph_ink
+test_glyph_ink_SOURCES = tests/test_glyph_ink.c
+test_glyph_ink_CFLAGS = $(AM_CFLAGS)
+test_glyph_ink_LDADD = $(CAIRO_LIBS) $(PANGO_LIBS) -lm
 endif
 
 # One owner of the seams a test arms through the environment
@@ -1919,6 +1928,15 @@ check_PROGRAMS += test_utf8_cluster
 TESTS += test_utf8_cluster tests/check-cluster.sh
 test_utf8_cluster_SOURCES = tests/test_utf8_cluster.c
 test_utf8_cluster_CFLAGS = $(TEST_CFLAGS)
+
+# The screen cell that holds a letter with its marks (we_grid.c): a letter
+# alone is its code point, a letter with marks is a handle into a store that
+# only grows, found through a hash, and a saved rectangle gives it back.
+# test_grid_cluster links the owner alone, one row to a child process.
+check_PROGRAMS += test_grid_cluster
+TESTS += test_grid_cluster
+test_grid_cluster_SOURCES = tests/test_grid_cluster.c we_grid.c
+test_grid_cluster_CFLAGS = $(TEST_CFLAGS)
 
 # One owner of a text that is wider than its cells (we_fit.c): a path keeps
 # its file name, then the folders next to it, then its start; a sentence
@@ -2587,6 +2605,8 @@ EXTRA_DIST = \
   tests/check-grid-size.sh \
   tests/grid-size.allow \
   tests/test_utf8_cluster.c \
+  tests/test_grid_cluster.c \
+  tests/test_glyph_ink.c \
   tests/check-cluster.sh \
   tests/cluster.allow \
   tests/test_grid_ncurses.py \
@@ -3473,6 +3493,7 @@ EXTRA_DIST = \
   tests/wayland/test_typed_text_is_text.py \
   tests/wayland/test_ui_trace.py \
   tests/wayland/test_user_screen.py \
+  tests/wayland/test_utf8_border_cells.py \
   tests/wayland/test_utf8_typing.py \
   tests/wayland/test_waitline_both.py \
   tests/wayland/test_scrollbar_pixels.py \
@@ -3592,6 +3613,7 @@ EXTRA_DIST = \
   tests/x11/test_startplan_run.py \
   tests/x11/test_typed_keymap.py \
   tests/x11/test_typed_text_is_text.py \
+  tests/x11/test_utf8_border_cells.py \
   tests/x11/test_utf8_typing.py \
   tests/x11/test_waitline_both.py \
   tests/x11/test_window_kind.py \

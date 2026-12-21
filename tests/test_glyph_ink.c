@@ -1,0 +1,187 @@
+/* test_glyph_ink.c -- unit test for how a graphical cell draws a letter with
+ * its marks (we_render_glyphs.h, shared by the X11 and Wayland renderers).
+ * Needs no display: it draws on a cairo image surface.
+ *
+ * What the user gets behind each row:
+ *  - a letter with more than one accent leaves no ink in the cell beside it,
+ *    so repainting one cell on its own (the key that took the last accent
+ *    away) leaves no stale pixels next to it (clip);
+ *  - an accent with no letter is drawn inside its own cell, and not in the
+ *    next one, where the font puts a mark that follows a blank (alone);
+ *  - a letter with no accent is drawn as it always was (plain).
+ *
+ * A row whose premise the font does not meet (no ink beside the cell when
+ * the text is drawn unclipped) says so and passes: it could not tell a clip
+ * from none.
+ */
+#include <stdio.h>
+#include "linebuf.h"
+#include <locale.h>
+#include <string.h>
+
+#include "../we_render_glyphs.h"
+
+#define UTF8_LOCALE "C.UTF-8"
+#define FONT_DESCRIPTION "DejaVu Sans Mono 12"
+#define CELLS_ACROSS 5
+#define LEFT_CELLS 2
+#define PAD_ROWS 8
+#define WHITE_PIXEL 0x00FFFFFFu
+
+static int fails;
+
+static PangoLayout *layout;
+static int cell_w, cell_h;
+
+static void chk(const char *what, int ok)
+{
+  if (!ok)
+  {
+    printf("FAIL: %s\n", what);
+    fails++;
+  }
+}
+
+/* One pixel of an RGB24 surface. */
+static unsigned pixel_at(cairo_surface_t *s, int x, int y)
+{
+  unsigned char *data = cairo_image_surface_get_data(s);
+  int stride = cairo_image_surface_get_stride(s);
+
+  return *(unsigned *)(data + (size_t)y * stride + (size_t)x * 4) & 0x00FFFFFFu;
+}
+
+/* Is there ink in the columns [from, to) of the surface? */
+static int ink_between(cairo_surface_t *s, int from, int to)
+{
+  int x, y;
+
+  for (x = from; x < to; x++)
+    for (y = 0; y < cell_h + PAD_ROWS; y++)
+      if (pixel_at(s, x, y) != WHITE_PIXEL)
+        return 1;
+  return 0;
+}
+
+/* Draw @utf8 into the cell LEFT_CELLS in, and give back the surface. */
+static cairo_surface_t *draw(const char *utf8, int clipped)
+{
+  int width = cell_w * CELLS_ACROSS, height = cell_h + PAD_ROWS;
+  cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width,
+                                                  height);
+  cairo_t *cr = cairo_create(s);
+  int x = cell_w * LEFT_CELLS;
+
+  cairo_set_source_rgb(cr, 1, 1, 1);
+  cairo_paint(cr);
+  cairo_set_source_rgb(cr, 0, 0, 0);
+  if (clipped)
+    wpe_glyph_show_text(cr, layout, x, PAD_ROWS / 2, cell_w, cell_h, utf8,
+                        (int)strlen(utf8));
+  else
+  {
+    pango_layout_set_text(layout, utf8, (int)strlen(utf8));
+    cairo_move_to(cr, x, PAD_ROWS / 2);
+    pango_cairo_show_layout(cr, layout);
+  }
+  cairo_destroy(cr);
+  cairo_surface_flush(s);
+  return s;
+}
+
+/* Ink left of the cell or right of it, for @utf8 drawn the given way. */
+static int ink_outside(const char *utf8, int clipped)
+{
+  cairo_surface_t *s = draw(utf8, clipped);
+  int outside = ink_between(s, 0, cell_w * LEFT_CELLS) ||
+                ink_between(s, cell_w * (LEFT_CELLS + 1), cell_w * CELLS_ACROSS);
+
+  cairo_surface_destroy(s);
+  return outside;
+}
+
+static int ink_inside(const char *utf8, int clipped)
+{
+  cairo_surface_t *s = draw(utf8, clipped);
+  int inside = ink_between(s, cell_w * LEFT_CELLS, cell_w * (LEFT_CELLS + 1));
+
+  cairo_surface_destroy(s);
+  return inside;
+}
+
+/* --- rows ---------------------------------------------------------------- */
+
+static void row_clip(void)
+{
+  const char *letter = "a\xCC\x81\xCC\xA3";    /* a, acute, dot below */
+
+  if (!ink_outside(letter, 0))
+  {
+    printf("SKIP clip: this font keeps two accents inside the cell\n");
+    return;
+  }
+  chk("a letter with two accents leaves no ink beside its cell",
+      !ink_outside(letter, 1));
+  chk("  and has ink in its own cell", ink_inside(letter, 1));
+}
+
+static void row_alone(void)
+{
+  const char *mark = " \xCC\x81";             /* a blank and the acute */
+
+  if (!ink_outside(mark, 0))
+  {
+    printf("SKIP alone: this font draws a mark after a blank in its cell\n");
+    return;
+  }
+  chk("an accent alone has ink in its own cell", ink_inside(mark, 1));
+  chk("  and none beside it", !ink_outside(mark, 1));
+}
+
+static void row_plain(void)
+{
+  chk("a plain letter has ink in its cell", ink_inside("a", 1));
+  chk("  and is drawn as it was without the clip",
+      ink_inside("a", 1) == ink_inside("a", 0));
+}
+
+int main(void)
+{
+  PangoFontDescription *desc;
+  PangoContext *context;
+  PangoFontMetrics *metrics;
+  PangoFont *font;
+  cairo_surface_t *probe = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 8, 8);
+  cairo_t *cr = cairo_create(probe);
+
+  setlocale(LC_ALL, UTF8_LOCALE);
+  layout = pango_cairo_create_layout(cr);
+  desc = pango_font_description_from_string(FONT_DESCRIPTION);
+  pango_layout_set_font_description(layout, desc);
+  context = pango_layout_get_context(layout);
+  font = pango_context_load_font(context, desc);
+  metrics = pango_font_get_metrics(font, NULL);
+  cell_w = PANGO_PIXELS(pango_font_metrics_get_approximate_char_width(metrics));
+  cell_h = PANGO_PIXELS(pango_font_metrics_get_height(metrics));
+  if (cell_w < 1 || cell_h < 1)
+  {
+    printf("FAIL: no font metrics for %s\n", FONT_DESCRIPTION);
+    return 1;
+  }
+  row_clip();
+  row_alone();
+  row_plain();
+  pango_font_metrics_unref(metrics);
+  g_object_unref(font);
+  pango_font_description_free(desc);
+  g_object_unref(layout);
+  cairo_destroy(cr);
+  cairo_surface_destroy(probe);
+  if (fails)
+  {
+    printf("test_glyph_ink: %d check(s) failed\n", fails);
+    return 1;
+  }
+  printf("test_glyph_ink: all rows passed\n");
+  return 0;
+}

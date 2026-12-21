@@ -1927,37 +1927,55 @@ static void e_t_advance_cursor(int x, int y, int width)
  }
 }
 
+/**
+ * e_t_cell_base - The character a screen cell is drawn on.
+ * @ch: SCREENCELL.ch.
+ *
+ * What the user gets: the terminal shows a letter, and not the number of
+ * its accent store, wherever it decides on one character of a cell.
+ * Return: the base of the cell: the code point, the letter of a cluster, or
+ * a blank for an accent alone.
+ */
+static int e_t_cell_base(int ch)
+{
+ int scalars[WPE_CELL_SCALARS_MAX];
+
+ wpe_cell_scalars(ch, scalars);
+ return scalars[0];
+}
+
 #ifdef NCURSES
-#define E_T_CELL_WCHARS 3     /* a blank, a mark of no column, the end */
+#define E_T_CELL_WCHARS (WPE_CELL_SCALARS_MAX + 1)  /* the cell and the end */
 
 /**
- * e_t_cell_wchars - The characters one screen cell of @c is sent as.
- * @wc: receives them, ended by 0.
+ * e_t_cell_wchars_of - The characters one screen cell is sent as.
+ * @ch: SCREENCELL.ch; @wc: receives the base and its marks, ended by 0.
  *
- * The window's grid gives a combining accent or a zero-width joiner a cell
- * of its own (e_utf8_glyph_at), as the graphical backends draw it.  Sent
- * alone, the terminal folds such a mark into the cell before it, so every
- * later cell of the screen lands one column to the left and the frame breaks
- * apart.  The mark goes out on a blank of its own instead, and the text and
- * the frame stay where the grid put them.
+ * What the user gets: a letter and its accent leave as one character, which
+ * ncurses draws in one column and the terminal composes, so the text and the
+ * frame stay where the grid put them.  An accent alone leaves on a blank (the
+ * grid's rule, wpe_cell_scalars): sent alone, the terminal would fold it into
+ * the cell before it and every later cell of the row would land one column
+ * left.  A curses that keeps fewer marks than the grid draws sends the base
+ * and the marks it keeps.
  */
-static void e_t_cell_wchars(int c, wchar_t wc[E_T_CELL_WCHARS])
+static void e_t_cell_wchars_of(int ch, wchar_t wc[E_T_CELL_WCHARS])
 {
- if (wcwidth((wchar_t)c) == 0)
- {
-  wc[0] = L' ';
-  wc[1] = (wchar_t)c;
-  wc[2] = 0;
-  return;
- }
- wc[0] = (wchar_t)c;
- wc[1] = 0;
+ int scalars[WPE_CELL_SCALARS_MAX];
+ int n = wpe_cell_scalars(ch, scalars);
+ int i;
+
+ if (n > CCHARW_MAX)
+  n = CCHARW_MAX;
+ for (i = 0; i < n; i++)
+  wc[i] = (wchar_t)scalars[i];
+ wc[n] = 0;
 }
 #endif
 
 int e_t_refresh()
 {
- int x = cur_x, y = cur_y, i, j, c;
+ int x = cur_x, y = cur_y, i, j, c, cell_ch;
  int ref_slns, ref_scol;
  sigset_t block, prev;
  sigemptyset(&block);
@@ -1980,7 +1998,8 @@ int e_t_refresh()
      fk_attrset(e_gt_col(j, i));
     else
      fk_colset(e_gt_col(j, i));
-    c = e_gt_char(j, i);
+    cell_ch = e_gt_char(j, i);
+    c = e_t_cell_base(cell_ch);
     /* On a non-UTF-8 terminal, swap the few Unicode chrome symbol glyphs
        (close/zoom title-bar boxes) for an ASCII stand-in BEFORE the wcwidth()
        guard below, which would otherwise see them as unprintable and blank the
@@ -1990,7 +2009,7 @@ int e_t_refresh()
      int fb = e_t_chrome_ascii(c);
      if (fb)
       c = fb;
-     else if (wcwidth((wchar_t)c) < 0)
+     else if (e_utf8_scalar_cols(c) < 0)
       c = '?';   /* text the terminal cannot show: a mark, never a blank */
     }
     /* Sanitise: reject values that xwpe cannot have produced.
@@ -2000,9 +2019,10 @@ int e_t_refresh()
        Fix schirm in place so the garbage is not saved by e_open_view
        and propagated through pic->p save/restore cycles. */
     if (c < 0 || (c >= NSPCHR && c < 32) ||
-        (c > 127 && wcwidth((wchar_t)c) < 0))
+        (c > 127 && e_utf8_scalar_cols(c) < 0))
     {
      c = ' ';
+     cell_ch = ' ';
      e_pr_char(j, i, ' ', 0);
     }
 #ifdef NCURSES
@@ -2013,8 +2033,9 @@ int e_t_refresh()
      /* Wide character: output via add_wch for proper positioning */
      cchar_t cc;
      wchar_t wc[E_T_CELL_WCHARS];
-     int cw = wcwidth((wchar_t)c);
-     e_t_cell_wchars(c, wc);
+     int cw = e_utf8_scalar_cols(c);
+     e_t_cell_wchars_of(cell_ch, wc);
+     wc[0] = (wchar_t)c;
      setcchar(&cc, wc, A_NORMAL, 0, NULL);
      add_wch(&cc);
      /* Skip placeholder cells for wide chars (emoji, CJK = 2 columns) */
@@ -3878,7 +3899,7 @@ int fk_t_locate(int x, int y)
   /* Causes problems.  Reason unknown. - Dennis */
   /*mvaddch(cur_y,cur_x,e_gt_char(cur_x, cur_y));*/
 #else
-  fputc(e_gt_char(cur_x, cur_y), stdout);
+  fputc(e_t_cell_base(e_gt_char(cur_x, cur_y)), stdout);
 #endif
  }
  cur_x = x;

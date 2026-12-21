@@ -446,35 +446,284 @@ void wpe_grid_restore_rect(const SCREENCELL *saved,
     = saved[j * w + i];
 }
 
+/* --- the cluster store ------------------------------------------------ */
+
+/* One interned cluster: its code points, the base first. */
+typedef struct {
+ int count;                          /* 1 + the marks */
+ int scalars[WPE_CELL_SCALARS_MAX];
+} WpeClusterEntry;
+
+/* Open addressing over the entries, twice the entries' ceiling so a probe
+   always ends; a slot holds the entry's index plus one, 0 for free. */
+#define WPE_CLUSTER_SLOTS (2 * WPE_CLUSTER_STORE_MAX)
+#define WPE_CLUSTER_HASH_SEED 2166136261u
+#define WPE_CLUSTER_HASH_PRIME 16777619u
+
+static WpeClusterEntry *cluster_entries;
+static int *cluster_slots;
+static int cluster_count;
+static int cluster_refused;
+
 /**
- * e_put_wide_cell - Put one character into the cells at (@sx, @sy).
- * @wc: the character; @cw: the columns it takes; @frb: its attribute;
+ * cluster_hash - Where the probe for a run of code points starts.
+ * @scalars: the base and its marks; @count: how many.
+ * Return: a slot of the table.
+ */
+static unsigned cluster_hash(const int *scalars, int count)
+{
+ unsigned h = WPE_CLUSTER_HASH_SEED;
+ int i;
+
+ for (i = 0; i < count; i++)
+  h = (h ^ (unsigned)scalars[i]) * WPE_CLUSTER_HASH_PRIME;
+ return h % WPE_CLUSTER_SLOTS;
+}
+
+/**
+ * cluster_same - Does the entry hold exactly these code points?
+ * Return: 1 when it does.
+ */
+static int cluster_same(const WpeClusterEntry *e, const int *scalars,
+                        int count)
+{
+ return e->count == count &&
+        memcmp(e->scalars, scalars, (size_t)count * sizeof(int)) == 0;
+}
+
+/**
+ * cluster_store_open - Make the entries and the table on first use.
+ * Return: 1 when they exist, 0 when memory is refused.
+ */
+static int cluster_store_open(void)
+{
+ if (cluster_slots != NULL && cluster_entries != NULL)
+  return 1;
+ free(cluster_slots);
+ free(cluster_entries);
+ cluster_slots = calloc(WPE_CLUSTER_SLOTS, sizeof(int));
+ cluster_entries = calloc(WPE_CLUSTER_STORE_MAX, sizeof(WpeClusterEntry));
+ if (cluster_slots == NULL || cluster_entries == NULL)
+ {
+  free(cluster_slots);
+  free(cluster_entries);
+  cluster_slots = NULL;
+  cluster_entries = NULL;
+  return 0;
+ }
+ return 1;
+}
+
+/**
+ * cluster_find_slot - The slot of a cluster, or the free slot it would take.
+ * Return: the slot's index; the table is never full, so one is always found.
+ */
+static unsigned cluster_find_slot(const int *scalars, int count)
+{
+ unsigned slot = cluster_hash(scalars, count);
+
+ while (cluster_slots[slot] != 0 &&
+        !cluster_same(&cluster_entries[cluster_slots[slot] - 1], scalars,
+                      count))
+  slot = (slot + 1) % WPE_CLUSTER_SLOTS;
+ return slot;
+}
+
+/**
+ * cluster_intern - The handle of a base with marks, made on first sight.
+ * @scalars: the base and its marks; @count: 2 or more.
+ * Return: the handle, or -1 when the store is full or has no memory.
+ */
+static int cluster_intern(const int *scalars, int count)
+{
+ unsigned slot;
+
+ if (!cluster_store_open())
+  return -1;
+ slot = cluster_find_slot(scalars, count);
+ if (cluster_slots[slot] != 0)
+  return WPE_CELL_CLUSTER_FIRST + cluster_slots[slot] - 1;
+ if (cluster_count >= WPE_CLUSTER_STORE_MAX)
+  return -1;
+ cluster_entries[cluster_count].count = count;
+ memcpy(cluster_entries[cluster_count].scalars, scalars,
+        (size_t)count * sizeof(int));
+ cluster_count++;
+ cluster_slots[slot] = cluster_count;
+ return WPE_CELL_CLUSTER_FIRST + cluster_count - 1;
+}
+
+/**
+ * cell_is_lone_mark - Is the value a code point above ASCII that has no
+ * column in this locale (an accent, a joiner, a zero-width space)?
+ * @ch: SCREENCELL.ch.
+ * Return: 1 when it is.
+ */
+static int cell_is_lone_mark(int ch)
+{
+ return ch >= E_UTF8_MIN_2_BYTES && ch < WPE_CELL_CLUSTER_FIRST &&
+        e_utf8_scalar_cols(ch) == 0;
+}
+
+/**
+ * wpe_cluster_of_scalar - A cluster of one code point.
+ * @c: receives it; @cp: the code point; @cols: the columns it takes, 1 or 2.
+ *
+ * What the user gets: text that still reads one code point at a time is drawn
+ * through the same cell as a letter with its marks.
+ */
+void wpe_cluster_of_scalar(EUtf8Cluster *c, int cp, int cols)
+{
+ int i;
+
+ c->bytes = 0;
+ c->cols = cols;
+ c->base = cp;
+ c->nmarks = 0;
+ for (i = 0; i < E_CLUSTER_MAX_MARKS; i++)
+  c->marks[i] = 0;
+}
+
+/**
+ * wpe_cell_of_cluster - What SCREENCELL.ch holds for a cluster.
+ * @c: the base and the marks to draw.
+ *
+ * What the user gets: a letter with its accent is one cell on every screen.
+ * A character with no mark is its code point and never touches the store.  A
+ * full store (65536 distinct clusters in one run) keeps the letter and drops
+ * the accents; the count of such cells is wpe_cell_store_refused.  A code
+ * point of no column with nothing before it stays a code point here:
+ * wpe_cell_scalars gives it its blank, whoever wrote the cell.
+ * Return: the code point, or a handle at or past WPE_CELL_CLUSTER_FIRST.
+ */
+int wpe_cell_of_cluster(const EUtf8Cluster *c)
+{
+ int scalars[WPE_CELL_SCALARS_MAX];
+ int count = 0;
+ int i, handle;
+
+ if (c->base < 0 || c->base >= WPE_CELL_CLUSTER_FIRST)
+  return ' ';
+ scalars[count++] = c->base;
+ for (i = 0; i < c->nmarks && i < E_CLUSTER_MAX_MARKS; i++)
+  scalars[count++] = c->marks[i];
+ if (count == 1)
+  return scalars[0];
+ handle = cluster_intern(scalars, count);
+ if (handle < 0)
+ {
+  cluster_refused++;
+  return scalars[0];
+ }
+ return handle;
+}
+
+/**
+ * wpe_cell_scalars - The code points a cell is drawn from.
+ * @ch: SCREENCELL.ch; @out: receives the base first, then its marks.
+ *
+ * What the user gets: every backend, the screen dump and the cursor read a
+ * cell the same way, so a letter and its accent come out together.  An accent
+ * (or any code point of no column) alone in a cell comes out as a blank and
+ * that code point, so the cell keeps its column on the terminal and the
+ * ink of the accent stays in it on the graphical backends.  A value that is
+ * no handle (a code point, an ACS index, the -1 of an unpainted cell) comes
+ * back as itself.
+ * Return: how many code points were written, 1 or more.
+ */
+int wpe_cell_scalars(int ch, int out[WPE_CELL_SCALARS_MAX])
+{
+ const WpeClusterEntry *e;
+
+ if (cell_is_lone_mark(ch))
+ {
+  out[0] = ' ';
+  out[1] = ch;
+  return 2;
+ }
+ if (ch < WPE_CELL_CLUSTER_FIRST ||
+     ch - WPE_CELL_CLUSTER_FIRST >= cluster_count)
+ {
+  out[0] = ch < WPE_CELL_CLUSTER_FIRST ? ch : ' ';
+  return 1;
+ }
+ e = &cluster_entries[ch - WPE_CELL_CLUSTER_FIRST];
+ memcpy(out, e->scalars, (size_t)e->count * sizeof(int));
+ return e->count;
+}
+
+/**
+ * wpe_cell_utf8 - The text a graphical backend draws for a cell.
+ * @ch: SCREENCELL.ch; @out: receives the bytes, no end mark.
+ *
+ * What the user gets: a letter and its accent are handed to the text shaper
+ * as one string, so they are drawn as one character; a control code is a
+ * blank.  Whoever draws a cell with text asks here, never encodes the cell's
+ * number itself.
+ * Return: the bytes written, 1 or more.
+ */
+int wpe_cell_utf8(int ch, unsigned char out[WPE_CELL_UTF8_MAX])
+{
+ int scalars[WPE_CELL_SCALARS_MAX];
+ int n = wpe_cell_scalars(ch, scalars);
+ int i, len = 0;
+
+ for (i = 0; i < n; i++)
+ {
+  int cp = scalars[i];
+
+  if (cp < ' ')
+   cp = ' ';
+  len += e_utf8_encode(cp, out + len);
+ }
+ if (len == 0)
+ {
+  out[0] = ' ';
+  len = 1;
+ }
+ return len;
+}
+
+/**
+ * wpe_cell_store_refused - How many cells lost their marks to a full store.
+ * Return: the count since the editor started.
+ */
+int wpe_cell_store_refused(void)
+{
+ return cluster_refused;
+}
+
+/**
+ * e_put_cluster_cell - Put one character, with its marks, into the cells at
+ * (@sx, @sy).
+ * @c: the base, the marks and the columns (1 or 2); @frb: its attribute;
  * @has_room: whether the cell after it may take the second half.
  *
- * A wide (two column) glyph also marks its own cell CELL_WIDE and, when
+ * A wide (two column) character also marks its own cell CELL_WIDE and, when
  * @has_room, writes a blank in the next cell tagged CELL_WIDE_SPACER.  It owns
  * the wide-cell lead and spacer invariant for the editor's text, the project
- * view, the terminal pane and every text e_pr_text draws.  A wide glyph with
- * no room for its second half (the last column of a window) is a blank: drawn
- * there, it would cover the scroll bar or the frame beside it, so the user
- * sees the window's edge where it belongs and scrolls to read the glyph.
- * Return: the extra column (@cw - 1) the caller's column counter must advance,
- * 0 for a glyph of one column.
+ * view, the terminal pane and every text e_pr_text draws.  A wide character
+ * with no room for its second half (the last column of a window) is a blank:
+ * drawn there, it would cover the scroll bar or the frame beside it, so the
+ * user sees the window's edge where it belongs and scrolls to read it.
+ * Return: the extra column (cols - 1) the caller's column counter must
+ * advance, 0 for a character of one column.
  */
-int e_put_wide_cell(int sx, int sy, int wc, int cw, int frb, int has_room)
+int e_put_cluster_cell(int sx, int sy, const EUtf8Cluster *c, int frb,
+                       int has_room)
 {
- if (cw > 1 && !has_room)
+ if (c->cols > 1 && !has_room)
  {
   e_pr_char(sx, sy, ' ', frb);
   return 0;
  }
- e_pr_char(sx, sy, wc, frb);
- if (cw > 1)
+ e_pr_char(sx, sy, wpe_cell_of_cluster(c), frb);
+ if (c->cols > 1)
  {
   e_pt_flags(sx, sy, CELL_WIDE);
   e_pr_char(sx + 1, sy, ' ', frb);
   e_pt_flags(sx + 1, sy, CELL_WIDE_SPACER);
-  return cw - 1;
+  return c->cols - 1;
  }
  return 0;
 }
@@ -508,10 +757,14 @@ static int text_glyph_char(const WpeShownUnit *u)
  */
 static int text_put_unit(int sx, int y, const WpeShownUnit *u, int attr)
 {
+ EUtf8Cluster c;
  int i;
 
  if (u->kind == WPE_SHOWN_GLYPH)
-  return 1 + e_put_wide_cell(sx, y, text_glyph_char(u), u->cells, attr, 1);
+ {
+  wpe_cluster_of_scalar(&c, text_glyph_char(u), u->cells);
+  return 1 + e_put_cluster_cell(sx, y, &c, attr, 1);
+ }
  for (i = 0; i < u->len; i++)
   e_pr_char(sx + i, y, (unsigned char)u->text[i], attr);
  return u->len;

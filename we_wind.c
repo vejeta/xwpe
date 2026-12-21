@@ -2840,7 +2840,9 @@ void e_ed_rahmen(FENSTER *f, int sw)
    if (gl)
    {
     int cw = wcwidth(gl);
-    e_put_wide_cell(f->a.x + 2, f->a.y, gl, cw > 0 ? cw : 1, f->fb->er.fb, 1);
+    EUtf8Cluster glyph;
+    wpe_cluster_of_scalar(&glyph, gl, cw > 0 ? cw : 1);
+    e_put_cluster_cell(f->a.x + 2, f->a.y, &glyph, f->fb->er.fb, 1);
    }
   }
  }
@@ -4216,13 +4218,15 @@ void e_pr_line(int y, FENSTER *f)
    {
     /* UTF-8 lead byte: one glyph, the bytes the keys step over */
     int wc, cw;
+    EUtf8Cluster glyph;
     int nb = wpe_row_glyph_at(b, y, i, &wc, &cw);
     if (wc != 0)
     {
      int sx = f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j + 1;
      int sy = y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1;
-     j += e_put_wide_cell(sx, sy, wc, cw, frb,
-                          j + 1 < COL_NUM_ON_SCREEN_RIGHT);
+     wpe_cluster_of_scalar(&glyph, wc, cw);
+     j += e_put_cluster_cell(sx, sy, &glyph, frb,
+                             j + 1 < COL_NUM_ON_SCREEN_RIGHT);
     }
     else
      e_pr_char(f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j + 1,

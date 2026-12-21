@@ -675,6 +675,7 @@ static void palette_put_text(char *s, int x, int y, int n, int max, int attr)
 {
  const unsigned char *us = (const unsigned char *)s;
  int col = 1, pos = n, len = (int)strlen(s), cp, cells;
+ EUtf8Cluster glyph;
 
  e_pr_char(x, y, ' ', attr);
  while (col < max - 1 && pos < len)
@@ -690,7 +691,8 @@ static void palette_put_text(char *s, int x, int y, int n, int max, int attr)
   pos += palette_glyph(us, pos, len, &cp, &cells);
   if (col + cells > max - 1)
    break;
-  col += 1 + e_put_wide_cell(x + col, y, cp, cells, attr, 1);
+  wpe_cluster_of_scalar(&glyph, cp, cells);
+  col += 1 + e_put_cluster_cell(x + col, y, &glyph, attr, 1);
  }
  for (; col < max; col++)
   e_pr_char(x + col, y, ' ', attr);

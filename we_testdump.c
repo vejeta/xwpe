@@ -376,16 +376,13 @@ static void dump_windows(DumpBuf *d)
 }
 
 /**
- * dump_screen_cell - Add the character of one screen cell to @d.
- * @cell: the cell; a code below a blank or in the C1 range (the frame's line
- * pieces) is written \xHH, a character above ASCII as its UTF-8 bytes.
- *
- * What the reader gets: the cell as the grid holds it, one character a cell.
+ * dump_screen_scalar - Add one code point of a screen cell to @d.
+ * @ch: the code; below a blank or in the C1 range (the frame's line pieces)
+ * it is written \xHH, above ASCII as its UTF-8 bytes.
  */
-static void dump_screen_cell(DumpBuf *d, const SCREENCELL *cell)
+static void dump_screen_scalar(DumpBuf *d, int ch)
 {
  unsigned char utf8[E_UTF8_MAX_BYTES];
- int ch = cell->ch;
  int bytes;
 
  if (ch >= DUMP_PRINT_FIRST && ch <= DUMP_PRINT_LAST)
@@ -408,6 +405,24 @@ static void dump_screen_cell(DumpBuf *d, const SCREENCELL *cell)
  }
  bytes = e_utf8_encode(ch, utf8);
  dump_bytes(d, utf8, bytes, 1);
+}
+
+/**
+ * dump_screen_cell - Add the character of one screen cell to @d.
+ * @cell: the cell; its code points are written as dump_screen_scalar does,
+ * the base first and then its marks.
+ *
+ * What the reader gets: the cell as the grid holds it, a letter with its
+ * accents as the bytes the file holds, and never a handle's number.
+ */
+static void dump_screen_cell(DumpBuf *d, const SCREENCELL *cell)
+{
+ int scalars[WPE_CELL_SCALARS_MAX];
+ int n = wpe_cell_scalars(cell->ch, scalars);
+ int i;
+
+ for (i = 0; i < n; i++)
+  dump_screen_scalar(d, scalars[i]);
 }
 
 /**

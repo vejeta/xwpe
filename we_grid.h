@@ -19,6 +19,8 @@
 
 #include <stddef.h>
 
+#include "we_utf8.h"
+
 /* One screen cell: one visual column on screen. */
 typedef struct {
  int ch;    /* character (wchar_t or special char code) */
@@ -111,10 +113,37 @@ void        wpe_grid_note_clamp(int asked_cols, int asked_rows,
 WpeGridNoticeKind wpe_grid_take_notice(WpeGridNotice *notice);
 void        wpe_grid_use_alloc(const WpeGridAlloc *ops);
 
-/* Place a decoded character into the cells; handles the wide-character
-   (CELL_WIDE + spacer) invariant.  Returns the extra column advance.  Shared
-   by the editor (we_wind.c), the project view (we_progn.c) and e_pr_text. */
-int e_put_wide_cell(int sx, int sy, int wc, int cw, int frb, int has_room);
+/* What SCREENCELL.ch holds.  A character with no marks is its code point, so
+   text without marks never touches the store.  A character with marks (a
+   letter and its accent, an accent alone) is a handle at or past
+   WPE_CELL_CLUSTER_FIRST, the first number past Unicode, into a store that
+   only grows: the same cluster is always the same handle, and a handle never
+   changes meaning, so a saved rectangle or window picture that holds one
+   keeps it.  A cell is copied, saved, restored and compared as an int, as
+   before.  Whoever draws or dumps a cell reads it with wpe_cell_scalars,
+   never as a code point. */
+#define WPE_CELL_CLUSTER_FIRST 0x110000
+#define WPE_CLUSTER_STORE_MAX  65536
+
+/* The most code points one cell holds: a base and its marks. */
+#define WPE_CELL_SCALARS_MAX   (1 + E_CLUSTER_MAX_MARKS)
+
+/* The bytes of a cell's text: its code points, each at most
+   E_UTF8_MAX_BYTES, and one to spare. */
+#define WPE_CELL_UTF8_MAX      (WPE_CELL_SCALARS_MAX * E_UTF8_MAX_BYTES + 1)
+
+int  wpe_cell_of_cluster(const EUtf8Cluster *c);
+int  wpe_cell_scalars(int ch, int out[WPE_CELL_SCALARS_MAX]);
+int  wpe_cell_utf8(int ch, unsigned char out[WPE_CELL_UTF8_MAX]);
+int  wpe_cell_store_refused(void);
+void wpe_cluster_of_scalar(EUtf8Cluster *c, int cp, int cols);
+
+/* Place a decoded character, and the marks drawn with it, into the cells;
+   handles the wide-character (CELL_WIDE + spacer) invariant.  Returns the
+   extra column advance.  Shared by the editor (we_wind.c), the project view
+   (we_progn.c), the palette, the terminal pane and e_pr_text. */
+int e_put_cluster_cell(int sx, int sy, const EUtf8Cluster *c, int frb,
+                       int has_room);
 
 /* Draw @text at (@x, @y): one character per cell, a wide one two, a blank
    before and after as e_pr_str does.  @pad_to > 0 fills with blanks up to
