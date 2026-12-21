@@ -551,6 +551,12 @@ check_PROGRAMS += test_winlife_poison
 test_winlife_poison_SOURCES = tests/test_winlife_poison.c we_winkind.c tests/stub_write_window.c
 test_winlife_poison_CFLAGS = $(TEST_CFLAGS) -fsanitize=address -fno-omit-frame-pointer
 test_winlife_poison_LDFLAGS = -fsanitize=address
+# The step this system needs after the link before a sanitizer program runs
+# (configure's ASAN_UNIT_RUN_PREP: paxctl +a on NetBSD, ":" elsewhere).  The
+# objects and libraries are appended to this command, so the step runs from a
+# shell around the whole link.
+test_winlife_poison_LINK = $(SHELL) -c '"$$@" && $(ASAN_UNIT_RUN_PREP) $@' sanitizer-link \
+  $(CCLD) $(test_winlife_poison_CFLAGS) $(CFLAGS) $(test_winlife_poison_LDFLAGS) $(LDFLAGS) -o $@
 endif
 
 # The owner of a help or Info token taken into storage (we_helpbuf.c): a

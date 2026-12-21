@@ -51,6 +51,30 @@ CFLAGS="$ace_save_CFLAGS"
 AC_MSG_RESULT([$have_asan_units])
 AM_CONDITIONAL([HAVE_ASAN_UNITS], [test "x$have_asan_units" = xyes])
 
+# What a sanitizer program needs after its link before it can run.  NetBSD's
+# PaX ASLR stops one at its start ("not compatible with enabled ASLR") unless
+# the program's own ELF note turns ASLR off for it, which paxctl +a writes.
+# Measured, not named by system: a program that does not run is marked with
+# paxctl when there is one, and the mark becomes the step after the link of
+# every sanitizer unit only when the marked program then runs.  ":" (nothing)
+# where the program runs as linked, or when cross-compiling.
+ASAN_UNIT_RUN_PREP=:
+AS_IF([test "x$have_asan_units" = xyes && test "x$cross_compiling" != xyes], [
+  AC_PATH_PROG([PAXCTL], [paxctl], [], [$PATH$PATH_SEPARATOR/usr/sbin$PATH_SEPARATOR/sbin])
+  AC_MSG_CHECKING([what a sanitizer program needs before it runs])
+  CFLAGS="$CFLAGS -fsanitize=address"
+  asan_run_prep="it does not link"
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([[]], [[]])], [
+    AS_IF([./conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1], [asan_run_prep=nothing],
+      [test -n "$PAXCTL" && "$PAXCTL" +a conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1 &&
+         ./conftest$EXEEXT >&AS_MESSAGE_LOG_FD 2>&1],
+        [asan_run_prep="paxctl +a"; ASAN_UNIT_RUN_PREP="$PAXCTL +a"],
+      [asan_run_prep="it does not run"])])
+  CFLAGS="$ace_save_CFLAGS"
+  AC_MSG_RESULT([$asan_run_prep])
+])
+AC_SUBST([ASAN_UNIT_RUN_PREP])
+
 # The flag that makes an executable export its own functions to the dynamic
 # linker, so a C test's hook of a C library function (tests/interpose.h) can
 # be found by dladdr under the name the compiler bound it to.  GNU ld, lld,
