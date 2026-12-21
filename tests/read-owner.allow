@@ -19,8 +19,6 @@
 # containment links without the read owner (the C test links it alone).
 we_pin.h|r22b:wpe_pin_step|1|keep|opens one name below a folder of a place's path with O_PATH and O_NOFOLLOW only, to find out whether it is a link and what it is; nothing is read through the descriptor
 we_pin.h|r22a:wpe_pin_in_initial_user_namespace|1|keep|reads the first line of the fixed kernel file /proc/self/uid_map to tell the initial user namespace; the name is not chosen by anyone, the read is one short bounded line, and the sandbox's helper holds no reader of we_read.c
-we_contain_lock.c|r22b:lock_grant|1|keep|opens a place of the helper's profile with O_PATH only, to name it in a Landlock rule; nothing is read through the descriptor
-we_contain_lock.c|r22b:lock_grant_id|1|keep|opens an entry the editor listed with O_PATH and O_NOFOLLOW only, to name it in a Landlock rule if it is still that entry; nothing is read through the descriptor
 we_contain.c|r22c:contain_additive_dir|1|keep|lists a folder of the workspace once, with lstat of each entry, to grant the entries to the helper by identity; the folder is the user's own workspace and its names reach no reader
 we_contain.c|r22a:contain_mounts_read|2|keep|the system's table of mounts, a fixed file under /proc, read line by line to find the other paths of the places the view hides; the table has no bound (a container's line carries kilobytes) and a line it cannot read refuses the start; the second open is the test seam that names a file that is not there, as on a system without /proc
 we_contain.c|r22f:contain_mounts_line|1|keep|a line of the system's table of mounts at any length, from the fixed file above, never cut: a cut line would name another mount

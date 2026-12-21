@@ -2307,13 +2307,16 @@ static int contain_argv_same(ContainVec *a, const WpeContainView *v)
 
 /**
  * contain_argv_helper - The helper and the restrictions it puts on itself, up to the command.
- * @a: the vector; @v: the view; @same: 1 for the step in namespaces, where the helper also checks the
- * places the plan pinned (the step without bubblewrap makes its rules on the places itself).
+ * @a: the vector; @v: the view.
+ *
+ * What the user gets: in both steps, in namespaces and without bubblewrap, the helper checks the places
+ * the plan pinned before it does anything else, and in the step without bubblewrap it makes its rules
+ * on the very descriptors it compared.
  */
-static int contain_argv_helper(ContainVec *a, const WpeContainView *v, int same)
+static int contain_argv_helper(ContainVec *a, const WpeContainView *v)
 {
  return contain_vec_add(a, v->helper) || contain_vec_add(a, WPE_CONTAIN_HELPER_STAGE2) ||
-        contain_argv_lock(a, v) || contain_argv_streams(a, v) || (same && contain_argv_same(a, v)) ||
+        contain_argv_lock(a, v) || contain_argv_streams(a, v) || contain_argv_same(a, v) ||
         contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
 }
 
@@ -2361,7 +2364,7 @@ static int contain_argv_program(ContainVec *a, const WpeContainView *v, char *co
   return -1;
  if (contain_vec_add(a, CONTAIN_BW_END))
   return -1;
- if (v->helper && v->helper[0] && contain_argv_helper(a, v, 1))
+ if (v->helper && v->helper[0] && contain_argv_helper(a, v))
   return -1;
  if (contain_argv_shell_streams(a, v))
   return -1;
@@ -2374,15 +2377,17 @@ static int contain_argv_program(ContainVec *a, const WpeContainView *v, char *co
  * @v: the view, with its helper and lock set; @program: the command.
  *
  * The helper restricts itself to the view's places as the host has them, and
- * then runs the command.  The user gets the files, the network and the sockets
- * of the profile held on a system where the namespaces cannot be made.
+ * then runs the command.  It first opens each place the plan pinned and compares
+ * it, and makes its rules on those descriptors, so a folder swapped for a link
+ * after the plan is never granted.  The user gets the files, the network and the
+ * sockets of the profile held on a system where the namespaces cannot be made.
  * Return: the NULL-terminated vector (wpe_contain_env_free's kind), NULL out of memory.
  */
 char **wpe_contain_host_argv(const WpeContainView *v, char *const *program)
 {
  ContainVec a = { NULL, 0, 0 };
 
- if (!v->helper || !v->helper[0] || contain_argv_helper(&a, v, 0) || contain_argv_command(&a, program)) {
+ if (!v->helper || !v->helper[0] || contain_argv_helper(&a, v) || contain_argv_command(&a, program)) {
   wpe_contain_env_free(a.v);
   return NULL;
  }
@@ -7077,6 +7082,7 @@ void wpe_contain_test_swap_arm(int point, const char *place, const char *target)
    git that starts first).  It fires once in the process, and only in a test run. */
 #define CONTAIN_SWAP_ENV_BEFORE "before"
 #define CONTAIN_SWAP_ENV_AFTER  "after"
+#define CONTAIN_SWAP_SCRATCH    "@scratch"   /* the place word for the start's own scratch folder */
 static int contain_swap_env_done;
 
 /**
@@ -7141,21 +7147,25 @@ static int contain_swap_env_take(int point, const char *profile)
  * @point: where the start is.
  *
  * A test of the pin needs the swap a racing program makes, at an exact moment: the place is renamed
- * aside and a link to the target stands at its name.  It fires once, and only in a test run.
+ * aside and a link to the target stands at its name.  It fires once, and only in a test run.  The place
+ * "@scratch" is the editor-made scratch folder of the start (@scratch), whose path no test can know.
  */
-static void contain_swap_seam(int point, const char *profile)
+static void contain_swap_seam(int point, const char *profile, const char *scratch)
 {
  char aside[WPE_PATH_SIZE + 8];
+ const char *place = contain_swap_place;
 
  if (!wpe_test_seams_on())
   return;
  if (contain_swap_at != point && !contain_swap_env_take(point, profile))
   return;
  contain_swap_at = 0;
- if (WPE_FMT_WHOLE(aside, "%s.aside", contain_swap_place) != WPE_FMT_OK)
+ if (strcmp(place, CONTAIN_SWAP_SCRATCH) == 0)
+  place = scratch;
+ if (!place[0] || WPE_FMT_WHOLE(aside, "%s.aside", place) != WPE_FMT_OK)
   return;
- if (rename(contain_swap_place, aside) == 0 && symlink(contain_swap_target, contain_swap_place) != 0)
-  rename(aside, contain_swap_place);
+ if (rename(place, aside) == 0 && symlink(contain_swap_target, place) != 0)
+  rename(aside, place);
 }
 
 /** contain_pin_listed - Is a pin of @path already taken? */
@@ -7301,7 +7311,7 @@ static int contain_view_pin(WpeContainView *v)
 
  if (!WPE_PIN_AVAILABLE || v->refused_why)
   return 0;
- contain_swap_seam(WPE_CONTAIN_SWAP_BEFORE_PIN, v->profile_name);
+ contain_swap_seam(WPE_CONTAIN_SWAP_BEFORE_PIN, v->profile_name, v->scratch);
  for (i = 0; i < sizeof lists / sizeof *lists && rc == CONTAIN_PIN_OK; i++)
   rc = contain_pin_list(v, lists[i]);
  if (rc == CONTAIN_PIN_OK)
@@ -7309,6 +7319,47 @@ static int contain_view_pin(WpeContainView *v)
  if (rc == CONTAIN_PIN_OK && v->helper && v->helper[0])
   rc = contain_pin_one(v, v->helper);
  return rc == CONTAIN_PIN_MEMORY ? -1 : 0;
+}
+
+/**
+ * contain_pin_if_there - Pin @path when it exists; a place that is not there has nothing to compare.
+ * @v: the view; @path: the place.  Return: as contain_pin_one.
+ *
+ * What the user gets: a system without one of the few device files (a container's /dev) still starts,
+ * as it did before; the helper skips a place that is not there when it makes its rules.
+ */
+static int contain_pin_if_there(WpeContainView *v, const char *path)
+{
+ struct stat st;
+
+ if (lstat(path, &st) != 0 && errno == ENOENT)
+  return CONTAIN_PIN_OK;
+ return contain_pin_one(v, path);
+}
+
+/**
+ * contain_pin_floor - Pin the places only the step without bubblewrap gives the helper to grant.
+ * @v: the view of the helper alone, its scratch folder made.
+ * Return: as contain_pin_one, the first that is not OK.
+ *
+ * What the user gets: the command's own scratch folder, the few device files and /proc are checked
+ * like every other place of the view: the helper compares them before it makes any rule and makes the
+ * rule on the descriptor it compared, so a program that swaps one of them for a link in between is
+ * refused, with the place named.  The folders of the view's lists are pinned by contain_view_pin.
+ */
+static int contain_pin_floor(WpeContainView *v)
+{
+ int i, rc = CONTAIN_PIN_OK;
+
+ if (!WPE_PIN_AVAILABLE || v->refused_why)
+  return CONTAIN_PIN_OK;
+ if (v->scratch[0])
+  rc = contain_pin_if_there(v, v->scratch);
+ for (i = 0; rc == CONTAIN_PIN_OK && contain_lock_devices[i]; i++)
+  rc = contain_pin_if_there(v, contain_lock_devices[i]);
+ if (rc == CONTAIN_PIN_OK)
+  rc = contain_pin_if_there(v, CONTAIN_LOCK_PROC);
+ return rc;
 }
 
 /**
@@ -10381,7 +10432,7 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   rc = (plan->wrap && plan->wrapper && contain_plan_pins_keep(plan, &v) == 0) ? 0 : -1;
   plan->child.places = plan->pins.v;
   plan->child.places_n = plan->pins.n;
-  contain_swap_seam(WPE_CONTAIN_SWAP_AFTER_PIN, v.profile_name);
+  contain_swap_seam(WPE_CONTAIN_SWAP_AFTER_PIN, v.profile_name, v.scratch);
   plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
   plan->child.unstarted_note = v.overlay_deep ? WPE_CHILD_NOTE_OVERLAY_DEEP : WPE_CHILD_NOTE_NONE;
   if (contain_links_said_for(p))
@@ -10813,6 +10864,13 @@ static int contain_host_prepare(WpeContainView *v, const WpeContainSystem *sys, 
   return CONTAIN_ADD_REFUSED;
  }
  contain_view_scratch(v);
+ rc = contain_pin_floor(v);
+ if (rc == CONTAIN_PIN_MEMORY)
+  return CONTAIN_ADD_MEMORY;
+ if (rc == CONTAIN_PIN_CHANGED) {
+  contain_plan_refuse_place(plan, v);
+  return CONTAIN_ADD_REFUSED;
+ }
  rc = contain_view_additive(v);
  if (rc == CONTAIN_ADD_REFUSED)
   WPE_FMT_SHOWN(plan->refusal, "%s", CONTAIN_ADDITIVE_REFUSAL);
@@ -10848,7 +10906,10 @@ static int contain_plan_host(WpeContainPlan *plan, const WpeContainProfile *p,
   if (prepared != CONTAIN_ADD_MEMORY) {
    plan->wrap = wpe_contain_host_argv(&v, program);
    plan->wrapper = strdup(sys->helper);
-   rc = (plan->wrap && plan->wrapper) ? 0 : -1;
+   rc = (plan->wrap && plan->wrapper && contain_plan_pins_keep(plan, &v) == 0) ? 0 : -1;
+   plan->child.places = plan->pins.v;
+   plan->child.places_n = plan->pins.n;
+   contain_swap_seam(WPE_CONTAIN_SWAP_AFTER_PIN, v.profile_name, v.scratch);
    plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
   }
   if (rc == 0)

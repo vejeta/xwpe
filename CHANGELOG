@@ -1858,6 +1858,11 @@ Changes
   command.  Links that the system made (`/bin`, `/lib64`) still work, and so
   does an editor run as root.
 
+* The same holds on a system without bubblewrap: when a running program
+  swaps one of the folders a command may use (or its scratch folder) for a
+  link while the command is being started, the command is not started and
+  the folder is named; the link's target is never opened up.
+
 * When your workspace holds a place the assistant's commands must not see
   (your home with `~/.config/gh` in it, say), a command can no longer
   rename the folder above that place to show it at another name on the

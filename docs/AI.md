@@ -1403,6 +1403,11 @@ project that leads out counts as outside) and judges where a path really lands:
   not given (other programs' files and sockets are there): the command has a
   scratch folder of its own, made inside the editor's temporary folder (below
   your `TMPDIR`, else `/tmp`), and `TMPDIR` names it for the command. The
+  same check holds here: before it restricts itself the helper opens every
+  folder the editor planned (the scratch folder, the devices and `/proc`
+  too) and makes each rule on that very folder, so a program that swaps one
+  of them for a link while the command is being started gets nothing of the
+  link's target, the command is not started, and the row names the folder. The
   network is off by
   Landlock where the kernel has the rule (TCP from version 4, UDP from 10) and
   by the filter for the rest; the filter refuses every socket that is not

@@ -8730,6 +8730,171 @@ static void test_making_a_view_leaves_no_descriptor_open(void)
 	hv_restore(root);
 }
 
+/* What a child of the Landlock rows says about itself by its exit code. */
+#define LOCK_CHILD_OK                 0
+#define LOCK_CHILD_NO_RULES           10    /* wpe_lock_apply refused the profile or failed */
+#define LOCK_CHILD_PLANNED_UNREADABLE 11    /* the folder that was compared cannot be read */
+#define LOCK_CHILD_HOME_READABLE      12    /* the home, behind the swapped link, can be read */
+#define LOCK_CHILD_ENTRY_UNUSABLE     13    /* the entry that was granted cannot be written */
+#define LOCK_CHILD_NO_FORK            14
+#define LOCK_CHILD_WAIT_MS            10000   /* a child that only opens a file ends at once */
+
+/** The paths a Landlock row's child tries once its rules are on. */
+typedef struct {
+	const char *compared_file;   /* a file of the folder that was compared (now renamed aside) */
+	const char *link_file;       /* the same name through the swapped place: the home's file */
+	const char *home_file;       /* the home's file by its own name */
+	const char *entry_made;      /* a file the child creates in the granted entry */
+} LockTries;
+
+/** lock_can_read - Can this process open @path for reading? */
+static int lock_can_read(const char *path)
+{
+	int fd = open(path, O_RDONLY);
+
+	if (fd < 0)
+		return 0;
+	close(fd);
+	return 1;
+}
+
+/** lock_probe_swapped - The child's tries for the row of a swapped folder: 0 when it holds. */
+static int lock_probe_swapped(const LockTries *t)
+{
+	if (!lock_can_read(t->compared_file))
+		return LOCK_CHILD_PLANNED_UNREADABLE;
+	if (lock_can_read(t->link_file) || lock_can_read(t->home_file))
+		return LOCK_CHILD_HOME_READABLE;
+	return LOCK_CHILD_OK;
+}
+
+/** lock_probe_entry - The child's tries for the row of an entry granted alone: 0 when it can write the entry. */
+static int lock_probe_entry(const LockTries *t)
+{
+	int fd = open(t->entry_made, O_WRONLY | O_CREAT, 0600);
+
+	if (fd < 0)
+		return LOCK_CHILD_ENTRY_UNUSABLE;
+	close(fd);
+	return LOCK_CHILD_OK;
+}
+
+/**
+ * lock_in_child - Put @p on a child of this test with wpe_lock_apply, then run @probe in it.
+ * @p: the profile; @probe: what the child tries; @t: its paths.
+ * Return: the child's exit code (the probe's, or LOCK_CHILD_NO_RULES when the profile could not be put on).
+ */
+static int lock_in_child(const WpeLockProfile *p, int (*probe)(const LockTries *), const LockTries *t)
+{
+	WpeLockResult r;
+	pid_t pid = fork();
+	int status;
+
+	if (pid < 0)
+		return LOCK_CHILD_NO_FORK;
+	if (pid == 0) {
+		if (wpe_lock_apply(p, &r) != 0)
+			_exit(LOCK_CHILD_NO_RULES);
+		_exit(probe(t));
+	}
+	status = test_wait_child(pid, LOCK_CHILD_WAIT_MS);
+	if (status < 0 || !WIFEXITED(status))
+		return LOCK_CHILD_NO_FORK;
+	return WEXITSTATUS(status);
+}
+
+/* @scenario SC-ai-contain-lock-descriptor */
+static void test_a_rule_is_made_on_the_descriptor_that_was_compared(void)
+{
+	WpeLockProfile p;
+	WpeLockPinned pinned;
+	LockTries t;
+	const char *ro[1];
+	char root[PATH_MAX], planned[PATH_MAX], aside[PATH_MAX], home[PATH_MAX];
+	char compared_file[PATH_MAX], link_file[PATH_MAX], home_file[PATH_MAX];
+
+	if (wpe_lock_kernel_abi() == 0) {
+		test_observation(0, "a rule is made on the descriptor that was compared", "this kernel has no Landlock");
+		return;
+	}
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_dirs(root, "planned");
+	hv_path(planned, sizeof planned, root, "planned");
+	hv_path(aside, sizeof aside, root, "planned.aside");
+	hv_path(home, sizeof home, root, "home");
+	hv_path(link_file, sizeof link_file, root, "planned/.ssh/id");
+	hv_path(home_file, sizeof home_file, root, "home/.ssh/id");
+	hv_path(compared_file, sizeof compared_file, root, "planned/file");
+	mk_file(compared_file, "PLANNED");
+	pinned.path = planned;
+	pinned.fd = wpe_pin_open(planned);
+	chk_true("the folder is pinned (opened and compared)", pinned.fd >= 0);
+	chk("the folder is renamed aside", rename(planned, aside), 0);
+	chk("and a link to the home stands at its name", symlink(home, planned), 0);
+	hv_path(compared_file, sizeof compared_file, root, "planned.aside/file");
+	memset(&p, 0, sizeof p);
+	ro[0] = planned;
+	p.fs = 1;
+	p.no_filter = 1;
+	p.ro = ro;
+	p.nro = 1;
+	p.pinned = &pinned;
+	p.npinned = 1;
+	t.compared_file = compared_file;
+	t.link_file = link_file;
+	t.home_file = home_file;
+	t.entry_made = NULL;
+	chk("the rule covers the folder that was compared and the link's target is not readable",
+	    lock_in_child(&p, lock_probe_swapped, &t), LOCK_CHILD_OK);
+	if (pinned.fd >= 0)
+		close(pinned.fd);
+	rm_tree(root);
+}
+
+/* @scenario SC-ai-contain-lock-rwid */
+static void test_an_entry_granted_alone_uses_the_same_check(void)
+{
+	WpeLockProfile p;
+	WpeLockId id;
+	LockTries t;
+	struct stat st, via;
+	char root[PATH_MAX], hold[PATH_MAX], held_aside[PATH_MAX], entry[PATH_MAX], made[PATH_MAX];
+
+	if (wpe_lock_kernel_abi() == 0) {
+		test_observation(0, "an entry granted alone uses the same check", "this kernel has no Landlock");
+		return;
+	}
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_dirs(root, "hold/entry");
+	hv_path(hold, sizeof hold, root, "hold");
+	hv_path(held_aside, sizeof held_aside, root, "hold.aside");
+	hv_path(entry, sizeof entry, root, "hold/entry");
+	hv_path(made, sizeof made, root, "hold/entry/made");
+	chk("the entry is listed with its identity", stat(entry, &st), 0);
+	memset(&p, 0, sizeof p);
+	memset(&t, 0, sizeof t);
+	id.dev = (unsigned long long)st.st_dev;
+	id.ino = (unsigned long long)st.st_ino;
+	id.path = entry;
+	p.fs = 1;
+	p.no_filter = 1;
+	p.rwid = &id;
+	p.nrwid = 1;
+	t.entry_made = made;
+	chk("an entry that is still what was listed is granted and can be written",
+	    lock_in_child(&p, lock_probe_entry, &t), LOCK_CHILD_OK);
+	unlink(made);
+	chk("the folder above the entry is renamed aside", rename(hold, held_aside), 0);
+	chk("and a link to it stands at its name", symlink(held_aside, hold), 0);
+	chk_true("the entry has the very identity that was listed (only the way to it is a link)",
+	         stat(entry, &via) == 0 && via.st_dev == st.st_dev && via.st_ino == st.st_ino);
+	chk("an entry behind a link in the folder above it is refused, whatever its identity",
+	    lock_in_child(&p, lock_probe_entry, &t), LOCK_CHILD_NO_RULES);
+	rm_tree(root);
+}
+
 /** a_chain_view - A workspace that is the home, with hidden, read-only and helper places deep inside it. */
 static void a_chain_view(WpeContainView *v)
 {
@@ -9307,6 +9472,8 @@ int main(int argc, char **argv)
 	test_a_link_in_a_folder_the_user_owns_is_not_followed_even_without_write_bits();
 	test_a_store_profile_reached_through_user_links_is_pinned_at_its_real_path();
 	test_making_a_view_leaves_no_descriptor_open();
+	test_a_rule_is_made_on_the_descriptor_that_was_compared();
+	test_an_entry_granted_alone_uses_the_same_check();
 	make_root();
 	{
 		char ws[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], prog[PATH_MAX];

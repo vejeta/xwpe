@@ -399,14 +399,20 @@ check_pin_chains() {
     grep -qE 'wpe_contain_view_chains[[:space:]]*\(' ||
     echo "we_contain.c: contain_pin_chains does not ask wpe_contain_view_chains for the folders the vector binds"
 }
-# Rule 65: the helper is told the places the editor planned, by one function.  The namespace vector's helper
-# (contain_argv_program) asks for the --same entries, contain_argv_helper adds them through contain_argv_same,
+# Rule 65: the helper is told the places the editor planned, by one function.  Both vectors that run the
+# helper, the namespace one (contain_argv_program) and the one without bubblewrap (wpe_contain_host_argv),
+# build its command line with contain_argv_helper, which adds the --same entries through contain_argv_same,
 # and that function is the only one that spells the option, from the view's pins.
 check_same_entries() {
   body=$(fn_body contain_argv_program we_contain.c)
   case $body in
-    *contain_argv_helper\(a,\ v,\ 1\)*) ;;
+    *contain_argv_helper\(a,\ v\)*) ;;
     *) echo "we_contain.c: contain_argv_program adds the helper without the --same entries" ;;
+  esac
+  body=$(awk '/^char \*\*wpe_contain_host_argv\(/ { on = 1 } on { print } on && /^}/ { exit }' we_contain.c)
+  case $body in
+    *contain_argv_helper\(\&a,\ v\)*) ;;
+    *) echo "we_contain.c: wpe_contain_host_argv adds the helper without the --same entries" ;;
   esac
   body=$(fn_body contain_argv_helper we_contain.c)
   case $body in
@@ -436,6 +442,22 @@ check_same_entries() {
 # the command.  A statement (a call split over lines is read whole) that opens without O_CLOEXEC.
 scan_pin_opens() {
   statements | grep -E '(^|[^A-Za-z0-9_])(open|openat|openat2)[[:space:]]*\(' | grep -v 'O_CLOEXEC'
+}
+# Rule 64: a Landlock rule is made on a descriptor opened as the pin opens a place (we_pin.h), never on a
+# path resolved again.  No file of the helper opens a place with O_PATH itself (wpe_pin_open is the one that
+# does), and lock_grant, which makes a rule, takes a descriptor.  A call split over lines is read whole.
+scan_lock_path_opens() {
+  statements | grep -E '(^|[^A-Za-z0-9_])O_PATH([^A-Za-z0-9_]|$)'
+}
+check_lock_grant_fd() {
+  head=$(grep -E '^static int lock_grant\(' we_contain_lock.c)
+  if [ -z "$head" ]; then
+    echo "we_contain_lock.c: lock_grant (the one function that makes a rule) is not there"
+    return
+  fi
+  case $head in
+    *"const char"*) echo "we_contain_lock.c: lock_grant takes a path: a rule must be made on a descriptor that was compared" ;;
+  esac
 }
 # Rule 67: the way to every nested place is held.  wpe_contain_view_chains hands each list of nested places
 # (the masks of both kinds, the granted and the read-only places, the helper) to contain_chain_place, and
@@ -1101,6 +1123,39 @@ selftest_pin_rules() {
     echo "check-contain-sites: the pin-list scan names a pin that asks for the chains" >&2
     nbad=1
   fi
+  # 64: a place opened with O_PATH in the helper's files, on one line and over two, is named; the pin's own
+  # call is not; and a lock_grant that takes a path is named, one that takes a descriptor is not.
+  printf 'static int f(void)\n{\n return open(path, O_PATH | O_CLOEXEC);\n}\n' > "$td/c.c"
+  if [ -z "$(blank "$td/c.c" | scan_lock_path_opens)" ]; then
+    echo "check-contain-sites: the lock-open scan does not see an O_PATH open (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int f(void)\n{\n return open(path,\n             O_NOFOLLOW | O_PATH);\n}\n' > "$td/c.c"
+  if [ -z "$(blank "$td/c.c" | scan_lock_path_opens)" ]; then
+    echo "check-contain-sites: the lock-open scan does not see a two-line O_PATH open (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int f(void)\n{\n /* an open with O_PATH is the pin'"'"'s */\n return wpe_pin_open(path);\n}\n' > "$td/c.c"
+  if [ -n "$(blank "$td/c.c" | scan_lock_path_opens)" ]; then
+    echo "check-contain-sites: the lock-open scan names the pin's call or a comment" >&2
+    nbad=1
+  fi
+  mkdir -p "$td/l"
+  printf 'static int lock_grant(int ruleset, const char *path, uint64_t rights)\n{\n return 0;\n}\n' > "$td/l/we_contain_lock.c"
+  if [ -z "$(cd "$td/l" && check_lock_grant_fd)" ]; then
+    echo "check-contain-sites: the lock-grant scan does not see a grant that takes a path (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int lock_grant(int ruleset, int fd, uint64_t rights)\n{\n return 0;\n}\n' > "$td/l/we_contain_lock.c"
+  if [ -n "$(cd "$td/l" && check_lock_grant_fd)" ]; then
+    echo "check-contain-sites: the lock-grant scan names a grant that takes a descriptor" >&2
+    nbad=1
+  fi
+  printf 'static int other(void)\n{\n return 0;\n}\n' > "$td/l/we_contain_lock.c"
+  if [ -z "$(cd "$td/l" && check_lock_grant_fd)" ]; then
+    echo "check-contain-sites: the lock-grant scan does not see a lock owner with no lock_grant (blind)" >&2
+    nbad=1
+  fi
   return $nbad
 }
 
@@ -1472,9 +1527,10 @@ EOF
     echo "check-contain-sites: the chain scan does not see binds that skip the chains (blind)" >&2
     bad=1
   fi
-  # Rule 65: the namespace vector's helper gets the --same entries, from the one function that writes them.
-  SAME_PROGRAM='static int contain_argv_program(ContainVec *a)\n{\n return contain_argv_helper(a, v, 1);\n}\n'
-  SAME_HELPER='static int contain_argv_helper(ContainVec *a)\n{\n return (same \&\& contain_argv_same(a, v));\n}\n'
+  # Rule 65: the helper of both vectors gets the --same entries, from the one function that writes them.
+  SAME_HOST='char **wpe_contain_host_argv(const WpeContainView *v)\n{\n if (contain_argv_helper(&a, v))\n  return NULL;\n return a.v;\n}\n'
+  SAME_PROGRAM='static int contain_argv_program(ContainVec *a)\n{\n return contain_argv_helper(a, v);\n}\n'"$SAME_HOST"
+  SAME_HELPER='static int contain_argv_helper(ContainVec *a)\n{\n return contain_argv_same(a, v);\n}\n'
   SAME_KEEP='static int contain_plan_pins_keep(WpeContainPlan *plan)\n{\n if (contain_pin_watched(v, i))\n  return wpe_contain_list_add(\&plan->pins, v->pins.v[i]);\n return 0;\n}\n'
   SAME_EMITTER='static int contain_argv_same(ContainVec *a)\n{\n if (contain_pin_watched(v, i))\n  return contain_vec_add2(a, WPE_CONTAIN_OPT_SAME, v->pins.v[i]);\n return 0;\n}\n'"$SAME_KEEP"
   printf "$SAME_PROGRAM$SAME_HELPER$SAME_EMITTER" > "$T/g/we_contain.c"
@@ -1482,9 +1538,14 @@ EOF
     echo "check-contain-sites: the --same scan names a vector that carries the entries" >&2
     bad=1
   fi
-  printf 'static int contain_argv_program(ContainVec *a)\n{\n return contain_argv_helper(a, v, 0);\n}\n%s%s' "$SAME_HELPER" "$SAME_EMITTER" > "$T/g/we_contain.c"
+  printf 'static int contain_argv_program(ContainVec *a)\n{\n return contain_vec_add(a, v->helper);\n}\n%s%s%s' "$SAME_HOST" "$SAME_HELPER" "$SAME_EMITTER" > "$T/g/we_contain.c"
   if [ -z "$(cd "$T/g" && check_same_entries)" ]; then
     echo "check-contain-sites: the --same scan does not see a helper added without the entries (blind)" >&2
+    bad=1
+  fi
+  printf 'static int contain_argv_program(ContainVec *a)\n{\n return contain_argv_helper(a, v);\n}\nchar **wpe_contain_host_argv(const WpeContainView *v)\n{\n if (contain_vec_add(&a, v->helper))\n  return NULL;\n return a.v;\n}\n%s%s' "$SAME_HELPER" "$SAME_EMITTER" > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_same_entries)" ]; then
+    echo "check-contain-sites: the --same scan does not see the step without bubblewrap start its helper without the entries (blind)" >&2
     bad=1
   fi
   printf "$SAME_PROGRAM"'static int contain_argv_helper(ContainVec *a)\n{\n return 0;\n}\n'"$SAME_EMITTER" > "$T/g/we_contain.c"
@@ -1969,6 +2030,8 @@ report 62 "a place gate that does not ask the other paths of the hidden places (
   "$({ blank we_contain.c | scan_hidden_why_callers; check_hidden_why_doors; })"
 report 65 "the helper of the namespace vector is not told the places the editor planned (--same, written by contain_argv_same only):" \
   "$(check_same_entries)"
+report 64 "a Landlock rule made from a path (an O_PATH open in the helper's files outside wpe_pin_open, or a lock_grant that takes a path):" \
+  "$({ blank we_contain_lock.c xwpe-contain.c | scan_lock_path_opens; check_lock_grant_fd; })"
 report 67 "the way to a nested place is not held (a list of nested places is not given to contain_chain_place, or the binds skip chains):" \
   "$(check_chain_owner)"
 report 16 "the one way to start skips the lease or the watch:" "$(check_start_leases)"

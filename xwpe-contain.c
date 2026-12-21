@@ -81,9 +81,11 @@ typedef struct {
  long marks;                            /* lines --say-mark writes on the helper stream */
 } HelperStreams;
 
-/* The places the editor planned (--same entries, "DEV:INO:PATH"), as the command line gave them. */
+/* The places the editor planned (--same entries, "DEV:INO:PATH"), as the command line gave them, and
+   the descriptor each was opened with when it was compared: the rules of the profile are made on them. */
 typedef struct {
  const char **entry;                    /* each points into argv */
+ WpeLockPinned *opened;                 /* the place of each entry and its descriptor, -1 when not opened */
  int n;
 } HelperPlaces;
 
@@ -530,7 +532,8 @@ static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, Help
  memset(streams, 0, sizeof *streams);
  memset(places, 0, sizeof *places);
  places->entry = calloc((size_t)argc, sizeof *places->entry);
- if (!places->entry)
+ places->opened = calloc((size_t)argc, sizeof *places->opened);
+ if (!places->entry || !places->opened)
   return -1;
  while (i < argc && strcmp(argv[i], WPE_CONTAIN_HELPER_SEP) != 0) {
   mine = helper_streams_option(streams, argv, argc, &i);
@@ -548,15 +551,18 @@ static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, Help
 }
 
 /**
- * helper_place_differs - Is the place of one --same entry not the folder the editor planned?
- * @entry: "DEV:INO:PATH".
+ * helper_place_open - Open one --same entry the way the editor did, and compare it with the plan.
+ * @entry: "DEV:INO:PATH"; @fd: receives the descriptor of the place when it is the planned one.
  * Return: 1 when the place, opened inside the sandbox the way the editor opened it (we_pin.h), is
- * gone, is a link the user could have made, or has another device or inode; 0 when it is the same.
+ * gone, is a link the user could have made, or has another device or inode; 0 when it is the same
+ * (@fd is then open and close-on-exec, the helper's to keep and to close).
  */
-static int helper_place_differs(const char *entry)
+static int helper_place_open(const char *entry, int *fd)
 {
- unsigned long long want_dev, want_ino, dev, ino;
+ unsigned long long want_dev, want_ino;
+ struct stat st;
  char *end;
+ int opened;
 
  want_dev = strtoull(entry, &end, 10);
  if (*end != ':')
@@ -564,22 +570,56 @@ static int helper_place_differs(const char *entry)
  want_ino = strtoull(end + 1, &end, 10);
  if (*end != ':')
   return 1;
- if (wpe_pin_id(end + 1, &dev, &ino) != 0)
+ opened = wpe_pin_open(end + 1);
+ if (opened < 0)
   return 1;
- return dev != want_dev || ino != want_ino;
+ if (fstat(opened, &st) != 0 || (unsigned long long)st.st_dev != want_dev ||
+     (unsigned long long)st.st_ino != want_ino) {
+  close(opened);
+  return 1;
+ }
+ *fd = opened;
+ return 0;
 }
 
 /**
- * helper_first_changed - The first planned place that is not what it was planned to be.
- * @places: the --same entries.  Return: its number in the editor's list, or -1 when every place is the same.
+ * helper_close_places - Close every descriptor the places were opened with.
+ * @places: the --same entries, opened or not.
+ *
+ * What the user gets: no descriptor of a host folder outlives the rules made on it, so none can reach
+ * the command.
  */
-static int helper_first_changed(const HelperPlaces *places)
+static void helper_close_places(HelperPlaces *places)
 {
  int i;
 
- for (i = 0; i < places->n; i++)
-  if (helper_place_differs(places->entry[i]))
+ for (i = 0; i < places->n; i++) {
+  if (places->opened[i].fd >= 0)
+   close(places->opened[i].fd);
+  places->opened[i].fd = -1;
+ }
+}
+
+/**
+ * helper_first_changed - Open every planned place and find the first that is not what it was planned to be.
+ * @places: the --same entries; each place that is the planned one gets its descriptor in @places->opened.
+ * Return: its number in the editor's list, or -1 when every place is the same.  The descriptors stay
+ * open: the rules of the profile are made on them (WpeLockProfile.pinned), never from the path again.
+ */
+static int helper_first_changed(HelperPlaces *places)
+{
+ int i;
+
+ for (i = 0; i < places->n; i++) {
+  places->opened[i].path = wpe_pin_entry_path(places->entry[i]);
+  places->opened[i].fd = -1;
+ }
+ for (i = 0; i < places->n; i++) {
+  if (helper_place_open(places->entry[i], &places->opened[i].fd)) {
+   helper_close_places(places);
    return i;
+  }
+ }
  return -1;
 }
 
@@ -724,8 +764,15 @@ int main(int argc, char **argv)
  changed = helper_first_changed(&places);
  if (changed >= 0)
   return helper_give_up_changed(&places, changed);
+ /* The rules of the profile are made on the descriptors just compared, so nothing is resolved again
+    between the comparison and the rule; they are closed before the command exists. */
+ lock.pinned = places.opened;
+ lock.npinned = (size_t)places.n;
+ err = helper_restrict(&lock, &held);
+ helper_close_places(&places);
  free(places.entry);
- if (helper_restrict(&lock, &held) != 0)
+ free(places.opened);
+ if (err != 0)
   return helper_give_up(held.missing);
  step = lock.step;
  signal(SIGPIPE, SIG_IGN);   /* an editor that is gone must not end the report half-written */

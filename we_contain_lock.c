@@ -25,6 +25,7 @@
 
 #include "we_contain_lock.h"
 #include "we_path.h"          /* the size of a path: a macro, nothing of it is linked */
+#include "we_pin.h"           /* how a place is opened without following a link the user could have made */
 #include "we_platform.h"      /* owns the headers of the system calls, and whether the system has them */
 
 /* ---- the text the helper builds ------------------------------------------------- */
@@ -251,34 +252,76 @@ static uint64_t lock_scope_handled(int abi)
 }
 
 /**
- * lock_grant - Allow @path with @rights in the ruleset.
- * @ruleset: the descriptor; @path: the place; @rights: what it may do (the
- * file ones only for a file); @handled: what the ruleset handles.
+ * lock_grant - Allow the place @fd with @rights in the ruleset.
+ * @ruleset: the descriptor; @fd: the place, opened as the pin opens it (we_pin.h) and already
+ * compared with the one the editor planned; @rights: what it may do (the file ones only for a file);
+ * @handled: what the ruleset handles.
  *
- * A place that is not there is skipped: the view lists only what exists, and
- * a place that went away since has nothing to grant.  Return: 0, or -1 when
- * the kernel refused a rule for a place that is there.
+ * What the user gets: the rule is made on the folder that was compared, never on a path that is
+ * resolved again, so a folder swapped for a link in between grants nothing of the link's target.
+ * Return: 0, or -1 when the kernel refused a rule.
  */
-static int lock_grant(int ruleset, const char *path, uint64_t rights, uint64_t handled)
+static int lock_grant(int ruleset, int fd, uint64_t rights, uint64_t handled)
 {
  struct lock_path_attr attr;
  struct stat st;
- int fd, rc;
 
- fd = open(path, O_PATH | O_CLOEXEC);
- if (fd < 0)
+ if (fstat(fd, &st) != 0)
   return 0;
- if (fstat(fd, &st) != 0) {
-  close(fd);
-  return 0;
- }
  if (!S_ISDIR(st.st_mode))
   rights &= LOCK_FS_FILE_RIGHTS;
  memset(&attr, 0, sizeof attr);
  attr.allowed_access = rights & handled;
  attr.parent_fd = fd;
- rc = attr.allowed_access ? lock_sys_add(ruleset, &attr) : 0;
- close(fd);
+ return attr.allowed_access ? lock_sys_add(ruleset, &attr) : 0;
+}
+
+/**
+ * lock_place_open - The descriptor of the place @path of the profile.
+ * @p: the profile; @path: a place it names; @owned: receives 1 when the descriptor was opened here
+ * and is the caller's to close, 0 when it is the helper's (a place it already compared).
+ * Return: the descriptor, or -1 with errno as wpe_pin_open.
+ *
+ * A place the helper compared with the editor's plan is used as it was opened; any other place is
+ * opened by the pin's own walk, which refuses a link the user could have made.  No place is opened by
+ * a plain open of its path, so no rule is made on what a path leads to at some later moment.
+ */
+static int lock_place_open(const WpeLockProfile *p, const char *path, int *owned)
+{
+ size_t i;
+
+ for (i = 0; i < p->npinned; i++) {
+  if (strcmp(p->pinned[i].path, path) == 0) {
+   *owned = 0;
+   return p->pinned[i].fd;
+  }
+ }
+ *owned = 1;
+ return wpe_pin_open(path);
+}
+
+/**
+ * lock_grant_place - Allow the place @path of the profile with @rights.
+ * @ruleset: the descriptor; @p: the profile; @path: the place; @rights, @handled: as lock_grant.
+ *
+ * A place that is not there is skipped: the view lists only what exists, and a place that went away
+ * since has nothing to grant.  A place that is a link the user could have made is refused, never
+ * followed.  Return: 0, or -1 for a place that was replaced by such a link or when the kernel refused a rule.
+ */
+static int lock_grant_place(int ruleset, const WpeLockProfile *p, const char *path, uint64_t rights,
+                            uint64_t handled)
+{
+ int owned, fd, rc, saved;
+
+ fd = lock_place_open(p, path, &owned);
+ if (fd < 0)
+  return errno == ELOOP ? -1 : 0;
+ rc = lock_grant(ruleset, fd, rights, handled);
+ if (owned) {
+  saved = errno;
+  close(fd);
+  errno = saved;
+ }
  return rc;
 }
 
@@ -288,34 +331,29 @@ static int lock_grant(int ruleset, const char *path, uint64_t rights, uint64_t h
  * what the ruleset handles.
  *
  * A folder that is only read is opened up entry by entry, and a rule is made
- * from the path the editor listed.  The path is opened without following a
- * link and its identity is compared with the listed one: an entry that became
- * a link to somewhere else (a repository's own folder, the user's keys) or a
- * different file since the listing is refused, so the granted place is never
- * a place the listing did not name.  An entry that is gone has nothing to
- * grant.  Return: 0, or -1 for an entry that changed (the start is refused).
+ * from the path the editor listed.  The path is opened as the pin opens a place,
+ * without following a link the user could have made anywhere on the way, and its
+ * identity is compared with the listed one: an entry that became a link to
+ * somewhere else (a repository's own folder, the user's keys), sits behind a
+ * link in a folder above it, or is a different file since the listing is
+ * refused, so the granted place is never a place the listing did not name.  An
+ * entry that is gone has nothing to grant.  Return: 0, or -1 for an entry that
+ * changed (the start is refused).
  */
 static int lock_grant_id(int ruleset, const WpeLockId *id, uint64_t handled)
 {
- struct lock_path_attr attr;
  struct stat st;
- uint64_t rights = handled;
  int fd, rc;
 
- fd = open(id->path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+ fd = wpe_pin_open(id->path);
  if (fd < 0)
   return errno == ENOENT ? 0 : -1;
- if (fstat(fd, &st) != 0 || S_ISLNK(st.st_mode) || (unsigned long long)st.st_dev != id->dev ||
+ if (fstat(fd, &st) != 0 || (unsigned long long)st.st_dev != id->dev ||
      (unsigned long long)st.st_ino != id->ino) {
   close(fd);
   return -1;
  }
- if (!S_ISDIR(st.st_mode))
-  rights &= LOCK_FS_FILE_RIGHTS;
- memset(&attr, 0, sizeof attr);
- attr.allowed_access = rights & handled;
- attr.parent_fd = fd;
- rc = attr.allowed_access ? lock_sys_add(ruleset, &attr) : 0;
+ rc = lock_grant(ruleset, fd, handled, handled);
  close(fd);
  return rc;
 }
@@ -326,16 +364,16 @@ static int lock_grant_all(int ruleset, const WpeLockProfile *p, uint64_t handled
  size_t i;
 
  for (i = 0; i < p->nro; i++)
-  if (lock_grant(ruleset, p->ro[i], LOCK_FS_READ_RIGHTS, handled) != 0)
+  if (lock_grant_place(ruleset, p, p->ro[i], LOCK_FS_READ_RIGHTS, handled) != 0)
    return -1;
  for (i = 0; i < p->nrw; i++)
-  if (lock_grant(ruleset, p->rw[i], handled, handled) != 0)
+  if (lock_grant_place(ruleset, p, p->rw[i], handled, handled) != 0)
    return -1;
  for (i = 0; i < p->nrwid; i++)
   if (lock_grant_id(ruleset, &p->rwid[i], handled) != 0)
    return -1;
  for (i = 0; i < p->nscratch; i++)
-  if (lock_grant(ruleset, p->scratch[i], handled & ~LOCK_FS_SOCKET_RIGHTS, handled) != 0)
+  if (lock_grant_place(ruleset, p, p->scratch[i], handled & ~LOCK_FS_SOCKET_RIGHTS, handled) != 0)
    return -1;
  return 0;
 }

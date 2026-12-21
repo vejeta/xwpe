@@ -280,3 +280,46 @@ def test_a_command_inherits_no_descriptor_of_a_place(tmp_path):
     assert not any("anon_inode" in l or l.startswith("/") and not l.startswith("/dev/") for l in lines), \
         "the command holds a descriptor besides its standard ones: %r" % lines
     assert len(lines) <= 4, "the command holds more descriptors than its standard ones: %r" % lines
+
+
+# ---- the step without bubblewrap: the helper alone makes its rules on the folders it compared ------
+#
+# Without bubblewrap there is no mount to compare after: the helper's Landlock rules name the places
+# of the view, and a rule made from a path that a program swapped for a link grants the whole home,
+# which Landlock cannot hide a credential folder inside.  The helper therefore opens every place the
+# editor planned, compares it, and makes each rule on that very descriptor.
+
+FLOOR_ENV = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap"}     # the editor's seam: bubblewrap is not there
+SCRATCH_WORD = "@scratch"                              # the swap seam's word for the start's own scratch folder
+
+
+# @scenario SC-ai-contain-bind-swap-p2-read
+def test_without_bubblewrap_a_swapped_folder_is_not_granted(tmp_path):
+    home, work = _home_with_key(tmp_path)
+    place, extra = _kind_read_folder(tmp_path, home, work)
+    extra = dict(extra, **FLOOR_ENV)
+    results, trace, finished = _run_in_world(tmp_path, home, work, ["cat %s/probe" % place], extra)
+    assert finished and PROBE_TEXT + "read" in results[0], \
+        "the folder is not shown to a command without bubblewrap at all: %r\n%s" % (results, trace[-1500:])
+    cmd = "cat %s/.ssh/id" % place
+    results, trace, finished = _run_in_world(tmp_path, home, work, [cmd], dict(extra, **_swap_env(home, place)))
+    assert finished, "the swapped run did not finish:\n" + trace[-2000:]
+    assert FAKE_KEY not in results[0], "the home was granted at the swapped folder: %r" % results[0]
+    assert results[0].strip() == SENTENCE_HEAD + str(place) + SENTENCE_TAIL, "not the sentence: %r" % results[0]
+    assert (tmp_path / "home" / "readme-folder.aside").is_dir(), "the seam did not swap the folder"
+
+
+# @scenario SC-ai-contain-bind-swap-p2-scratch
+def test_the_scratch_folder_of_the_floor_is_checked(tmp_path):
+    home, work = _home_with_key(tmp_path)
+    results, trace, finished = _run_in_world(tmp_path, home, work,
+                                             ["echo FAKE-SCRATCH-MARK > $TMPDIR/m; cat $TMPDIR/m"], FLOOR_ENV)
+    assert finished and "FAKE-SCRATCH-MARK" in results[0], \
+        "the command's own scratch folder is not usable without bubblewrap: %r\n%s" % (results, trace[-1500:])
+    extra = dict(FLOOR_ENV, **_swap_env(home, SCRATCH_WORD))
+    results, trace, finished = _run_in_world(tmp_path, home, work, ["cat $TMPDIR/.ssh/id; echo ran-anyway"], extra)
+    assert finished, "the swapped run did not finish:\n" + trace[-2000:]
+    assert FAKE_KEY not in results[0], "the home was granted at the swapped scratch folder: %r" % results[0]
+    assert "ran-anyway" not in results[0], "the command ran although its scratch folder was replaced: %r" % results[0]
+    assert SENTENCE_HEAD in results[0] and "scratch" in results[0] and SENTENCE_TAIL in results[0], \
+        "the scratch folder was not named as replaced: %r" % results[0]

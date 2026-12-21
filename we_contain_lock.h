@@ -86,7 +86,18 @@ typedef struct WpeLockId {
  const char *path;
 } WpeLockId;
 
+/* A place of the profile that the helper already opened and compared with the one the editor planned
+   (--same): its path, as the profile names it, and the descriptor it was opened with.  A rule for that
+   place is made on this very descriptor, so nothing is resolved again between the comparison and the
+   rule.  The helper owns the descriptors and closes them once the rules are on. */
+typedef struct WpeLockPinned {
+ const char *path;
+ int fd;
+} WpeLockPinned;
+
 typedef struct WpeLockProfile {
+ const WpeLockPinned *pinned; /* the places already opened and compared; a place not listed is opened as the pin does */
+ size_t npinned;
  int step;                    /* WPE_STEP_*: which floor this start must hold */
  const char **protect;        /* places that must stay unchanged inside a writable one */
  size_t nprotect;

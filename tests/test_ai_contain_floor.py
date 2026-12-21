@@ -657,7 +657,8 @@ def build_mutant(tmp_path, edits):
     defines, libs = mutant_seccomp_flags()
     argv = [cc, "-DHAVE_CONFIG_H", "-I", str(folder), "-I", ROOT, "-include", config, "-std=gnu17",
             "-D_DEFAULT_SOURCE", "-D_XOPEN_SOURCE=600", *defines, "-o", out,
-            str(folder / "xwpe-contain.c"), str(folder / "we_contain_lock.c"), *libs]
+            str(folder / "xwpe-contain.c"), str(folder / "we_contain_lock.c"),
+            os.path.join(ROOT, "we_fmt.c"), *libs]      # the pin's header (we_pin.h) formats a path with we_fmt.c
     done = subprocess.run(argv, capture_output=True, text=True, timeout=120)
     if done.returncode != 0:
         pytest.skip("the mutated helper does not build here: " + done.stderr[-300:])
@@ -687,9 +688,9 @@ def test_mutation_no_subreaper_turns_the_outliving_process_row_red(tmp_path):
 
 
 def test_mutation_a_followed_link_turns_the_identity_row_red(tmp_path):
-    mutant = build_mutant(tmp_path, [("we_contain_lock.c", "fd = open(id->path, O_PATH | O_NOFOLLOW | O_CLOEXEC);",
+    mutant = build_mutant(tmp_path, [("we_contain_lock.c", "fd = wpe_pin_open(id->path);",
                                       "fd = open(id->path, O_PATH | O_CLOEXEC);"),
-                                     ("we_contain_lock.c", "if (fstat(fd, &st) != 0 || S_ISLNK(st.st_mode) || (unsigned long long)st.st_dev != id->dev ||\n     (unsigned long long)st.st_ino != id->ino) {",
+                                     ("we_contain_lock.c", "if (fstat(fd, &st) != 0 || (unsigned long long)st.st_dev != id->dev ||\n     (unsigned long long)st.st_ino != id->ino) {",
                                       "if (fstat(fd, &st) != 0) {")])
     place, options = step_view(tmp_path)
     need_floor_kernel(mutant)
