@@ -22,6 +22,12 @@
 #define E_HOLD_NO_STEP (-1)
 /* The position fk_mouse gives is in eighths of a cell. */
 #define E_HOLD_CELL_SUBDIV 8
+/* The mask a step is handed with when the button it was made with is up
+   already: the press and its release reached the editor in one read, so the
+   level read shows no button before the hold took a step and the press's own
+   mask went with it.  No caller reads the value (each one asks which step it
+   is, or steps on the cell in e_mouse); it says the step is the caller's. */
+#define E_HOLD_MASK_BUTTON_UP 1
 
 /* The pointer as the last level read gave it, in eighths of a cell. */
 static int s_hold_eighths_x;
@@ -236,6 +242,47 @@ static int e_hold_last_step(EHold *h)
 }
 
 /**
+ * e_hold_back_to_press - Put the pointer back on the cell the press was on.
+ * @press: the pointer as the press left it, before the level read.
+ *
+ * The level read that found the button up published the cell the release was
+ * read on.  The step that follows is the press's, so it is handed with the
+ * press's cell, in cells and in the eighths a display reports.
+ */
+static void e_hold_back_to_press(const struct mouse *press)
+{
+ extern struct mouse e_mouse;
+
+ e_mouse.x = press->x;
+ e_mouse.y = press->y;
+ s_hold_eighths_x = press->x * E_HOLD_CELL_SUBDIV;
+ s_hold_eighths_y = press->y * E_HOLD_CELL_SUBDIV;
+}
+
+/**
+ * e_hold_click_step - The click's own step, its release read before it.
+ * @h: the hold; @press: the pointer as the press left it.
+ *
+ * The press and its release reached the editor in one read, so a repeating
+ * hold finds no button down before it took a step.  The hold counts time and
+ * the click was over before the repeat delay began: the caller gets the one
+ * step the press asks for, on the cell pressed, and the call after it ends
+ * the hold as a release.  What the user gets: a click on a scrollbar arrow
+ * moves one step, however fast the button came up and however late a loaded
+ * machine delivered it, and the steps the editor says it took are the steps
+ * its caller took.
+ * Return: the mask the step is handed with.
+ */
+static int e_hold_click_step(EHold *h, const struct mouse *press)
+{
+ e_hold_back_to_press(press);
+ h->why = E_HOLD_STEP_LAST;
+ h->steps++;
+ e_hold_note_step(h, E_HOLD_MASK_BUTTON_UP);
+ return E_HOLD_MASK_BUTTON_UP;
+}
+
+/**
  * e_hold_first_turn_released - The first level read found the button up.
  * @h: the hold; @pace: how the caller steps;
  * @press: the pointer as the press left it, before the level read.
@@ -244,8 +291,8 @@ static int e_hold_last_step(EHold *h)
  * over when the hold begins.  What the user gets: a drag still goes from the
  * cell pressed to the cell let go on, as two steps, when the hold follows the
  * pointer, so a selection, a window or a menu title is not left on the cell
- * pressed.  Otherwise (the release is on the cell pressed, a repeating hold,
- * a lost display) the hold simply ends.
+ * pressed, and a repeating hold still takes its click's own step.  Otherwise
+ * (the release is on the cell pressed, a lost display) the hold simply ends.
  * Return: the press's mask for the step on the press's cell, 0 when the hold
  * is over.
  */
@@ -253,8 +300,14 @@ static int e_hold_first_turn_released(EHold *h, EHoldPace pace, const struct mou
 {
  extern struct mouse e_mouse;
 
- if (pace == E_HOLD_REPEAT || h->level_lost || press->k == 0
-     || (e_mouse.x == press->x && e_mouse.y == press->y))
+ if (h->level_lost)
+ {
+  e_hold_read_ended(h);
+  return 0;
+ }
+ if (pace == E_HOLD_REPEAT)
+  return e_hold_click_step(h, press);
+ if (press->k == 0 || (e_mouse.x == press->x && e_mouse.y == press->y))
  {
   e_hold_read_ended(h);
   return 0;
@@ -263,10 +316,7 @@ static int e_hold_first_turn_released(EHold *h, EHoldPace pace, const struct mou
  h->release_y = e_mouse.y;
  h->release_eighths_x = s_hold_eighths_x;
  h->release_eighths_y = s_hold_eighths_y;
- e_mouse.x = press->x;
- e_mouse.y = press->y;
- s_hold_eighths_x = press->x * E_HOLD_CELL_SUBDIV;
- s_hold_eighths_y = press->y * E_HOLD_CELL_SUBDIV;
+ e_hold_back_to_press(press);
  h->why = E_HOLD_STEP_FIRST;
  h->release_pending = 1;
  h->steps++;

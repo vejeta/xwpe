@@ -214,6 +214,36 @@ static int a_repeat_gets_no_step_at_release(void)
 	return 0;
 }
 
+/* A click whose press and release reached the editor in one read, so the
+ * first level read finds the button up before the hold took a step.  The
+ * click is over before the repeat delay began, so the caller gets the one
+ * step the press asks for and the call after it ends the hold by the release.
+ * A hold that ends with no step counts no step for a cursor the click moved
+ * by one, and the editor's own word about the hold (its trace) then says the
+ * click did nothing.  A plain click carries no modifier, which is what the
+ * graphical readers publish in e_mouse.k.
+ * Return: 0 when it holds, 1 when it does not. */
+static int a_click_read_with_its_release_steps_once(void)
+{
+	static const int masks[] = { 0 };
+	static const int cells[] = { 5 };
+	char steps[64];
+	int by_release;
+
+	e_mouse.x = 5;
+	e_mouse.y = 0;
+	e_mouse.k = 0;
+	script_set(masks, cells, 1);
+	script_run(E_HOLD_REPEAT, steps, sizeof steps, &by_release);
+	if (strcmp(steps, "5 ") != 0 || !by_release)
+	{
+		printf("FAIL: a click read with its release stepped on \"%s\" (by release %d), not 5 by release\n",
+		       steps, by_release);
+		return 1;
+	}
+	return 0;
+}
+
 /* One case of a press whose release was already read when the hold began:
  * the pace, the cell the release is on, and the cells the caller must step
  * on before the hold ends by the release. */
@@ -227,7 +257,8 @@ struct first_read_case
 /* A press, its motion and its release read together: the hold's first level
  * read already finds the button up.  A hold that follows the pointer steps on
  * the press's cell and then on the release's, once each; a release on the
- * press's cell and a repeating hold step on nothing more.
+ * press's cell steps on nothing more.  A repeating hold counts time, not
+ * place: it steps on the press's cell alone, its click's own step.
  * Return: 0 when it holds, 1 when it does not. */
 static int a_release_in_the_first_read_steps_on_press_then_release(void)
 {
@@ -235,7 +266,7 @@ static int a_release_in_the_first_read_steps_on_press_then_release(void)
 		{ E_HOLD_ON_EVENT, 7, "5 7 " },
 		{ E_HOLD_EVENT_OR_TICK, 7, "5 7 " },
 		{ E_HOLD_ON_EVENT, 5, "" },
-		{ E_HOLD_REPEAT, 7, "" },
+		{ E_HOLD_REPEAT, 7, "5 " },
 	};
 	static const int masks[] = { 0 };
 	int rc = 0;
@@ -300,6 +331,7 @@ int main(void)
 	fk_u_hold_wait = scripted_wait;
 	rc |= the_release_cell_is_stepped_on();
 	rc |= a_repeat_gets_no_step_at_release();
+	rc |= a_click_read_with_its_release_steps_once();
 	rc |= a_release_in_the_first_read_steps_on_press_then_release();
 	if (rc == 0)
 		printf("test_hold: OK\n");

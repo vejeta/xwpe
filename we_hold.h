@@ -49,9 +49,11 @@ typedef enum                       /* why e_hold_next returned */
  E_HOLD_STEP_FIRST,                /* the hold goes on: the first step */
  E_HOLD_STEP_EVENT,                /* ... the pointer said something */
  E_HOLD_STEP_TICK,                 /* ... the repeat deadline came */
- E_HOLD_STEP_LAST,                 /* ... the button came up on a cell no step
-                                      has been on: one more step there, then
-                                      the call after it ends the hold */
+ E_HOLD_STEP_LAST,                 /* ... the button came up and one step is
+                                      still the caller's: on a cell no step
+                                      has been on, or a click's own when its
+                                      release was read first.  The call after
+                                      it ends the hold */
  E_HOLD_END_RELEASE,               /* over: the button came up */
  E_HOLD_END_TOP,                   /* over: another window is on top */
  E_HOLD_END_LAID_OUT,              /* over: the desk has a new size */
