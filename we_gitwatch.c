@@ -1838,7 +1838,7 @@ static int gw_packed_line_new_unknown(const char *line, size_t len, const char *
  * @now: the file as it is; @start: as it was (NULL when absent); @dropped:
  * receives the removed refs' lines.
  * A ref outside heads, tags, remotes and stash that the start's file did not
- * list is a ref a command made (refs/replace/* above all: a replaced object
+ * list is a ref a command made (one under refs/replace above all: a replaced object
  * shows other content to the user's git).  Its peeled line goes with it.
  * Return: a malloc'd text, or NULL when nothing was removed or out of memory.
  */
