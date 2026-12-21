@@ -23,6 +23,8 @@ we_gitwatch.c|r2:gw_copy_out|1|keep|a held file's copy in the watch's own held f
 we_gitwatch.c|r2:gw_ledger|1|keep|the ledger line of a held entry, in the watch's own held folder
 we_gitwatch.c|r2:gw_replace_file|1|keep|the start's own bytes put back into a file of git's data under a name of its own and renamed over it, below a folder descriptor, never through a link
 we_contain.c|r24a:contain_additive_entry|2|keep|the device and inode of an entry of the workspace's top, written into the option the helper compares with the entry at its name before it grants it (a link or another file put there since is refused); a look of one moment, handed over at once, kept nowhere
+we_pin.h|r24a:wpe_pin_id|2|keep|the device and inode of a place of the sandbox's view, taken without following a link and handed to the view at once, to be compared inside the sandbox with the place at that name before the command runs; nothing is remembered across starts
+we_contain.c|r8:contain_swap_seam|3|keep|a test seam that renames a folder of a test's own tree aside and puts a link at its name, armed only in a test run: no text of the user's
 we_contain_lock.c|r24a:lock_grant_id|2|keep|compares the device and inode of an entry with the ones the editor listed a moment before, only to refuse an entry that is not the one listed; nothing is kept
 we_contain_lock.c|r2:lock_ctx_make|1|keep|the helper's own canary file, made in a folder of its own that no profile gives, to show that a truncation outside the view is refused: no text of the user's
 we_contain_lock.c|r2:lock_try_devshm|1|keep|a canary file in /dev/shm, made and removed at once to show that the host's shared memory folder is refused: no text of the user's

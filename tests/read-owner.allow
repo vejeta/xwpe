@@ -17,6 +17,7 @@
 
 # The sandbox's view of what it must show (we_contain.c): the owner of the
 # containment links without the read owner (the C test links it alone).
+we_pin.h|r22b:wpe_pin_step|1|keep|opens one name below a folder of a place's path with O_PATH and O_NOFOLLOW only, to find out whether it is a link and what it is; nothing is read through the descriptor
 we_contain_lock.c|r22b:lock_grant|1|keep|opens a place of the helper's profile with O_PATH only, to name it in a Landlock rule; nothing is read through the descriptor
 we_contain_lock.c|r22b:lock_grant_id|1|keep|opens an entry the editor listed with O_PATH and O_NOFOLLOW only, to name it in a Landlock rule if it is still that entry; nothing is read through the descriptor
 we_contain.c|r22c:contain_additive_dir|1|keep|lists a folder of the workspace once, with lstat of each entry, to grant the entries to the helper by identity; the folder is the user's own workspace and its names reach no reader

@@ -1041,6 +1041,14 @@ project that leads out counts as outside) and judges where a path really lands:
     your home (`/home`, say) is too wide to protect, so no command, hosted
     engine or `xwpe-contain` run starts in it, and the line asks you to open a
     project folder (your home itself, or a folder inside it, is accepted);
+  - only the folders it was planned to see: when a start is planned, every
+    folder the sandbox will show is looked at without following a link that
+    you could have made, and its identity is kept. A folder that has become a
+    link (or lies below one) by then is not shown: the command is not started
+    and the row says `[AI] not started: <folder> was replaced while the
+    command was being started, so nothing was run. Start it again once nothing
+    is changing that folder.` Links that the system itself made (`/bin`,
+    `/lib64` on a merged `/usr`) are followed;
   - none of the places where a home keeps credentials, even when something
     bound over them holds them (a workspace that is your home, a granted
     folder that holds `~/.ssh`): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`,

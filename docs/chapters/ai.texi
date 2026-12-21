@@ -1111,6 +1111,15 @@ engine or @command{xwpe-contain} run starts in it.  The line names the
 workspace and asks you to open a project folder.  Your home itself, or a
 folder inside it, is accepted.
 
+A command sees only the folders it was planned to see.  When a start is
+planned, every folder the sandbox will show is looked at without following a
+link that you could have made, and its identity is kept.  A folder that has
+become a link, or lies below one, by then is not shown: the command is not
+started, and the row says @samp{[AI] not started: @var{folder} was replaced
+while the command was being started, so nothing was run.  Start it again once
+nothing is changing that folder.}  Links that the system itself made
+(@file{/bin} and @file{/lib64} on a merged @file{/usr}) are followed.
+
 The places where a home keeps credentials are hidden even when something bound
 over them holds them, as when the workspace is your home or a granted folder
 holds @file{~/.ssh}: @file{~/.ssh}, @file{~/.gnupg}, @file{~/.aws},

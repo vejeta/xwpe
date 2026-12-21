@@ -329,6 +329,7 @@ noinst_HEADERS = \
   we_runmark.h \
   we_runhash.h \
   we_contain_proto.h \
+  we_pin.h \
   we_contain_lock.h \
   we_startcmd.h \
   we_startplan.h \

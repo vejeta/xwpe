@@ -1851,6 +1851,11 @@ Changes
   process number alone.  Rows: tests/test_procid.c, tests/test_journal.c,
   tests/test_ai_contain.c.
 
+* The sandbox no longer shows another folder when a running program swaps
+  one of its folders for a link while a command is being planned: the
+  command is not started and the pane names the folder.  Links that the
+  system made (`/bin`, `/lib64`) still work.
+
 * A program on your PATH that is a link to a file somewhere else (for
   example `~/.local/bin/tool -> ~/mytools/tool`, `~/bin/t -> ~/src/t/build/t`,
   or a link in a folder in /tmp to a file of your home) is no longer shown

@@ -473,7 +473,9 @@ typedef struct WpeContainView {
  WpeContainList rw;              /* more read-write places (the repository's folders, a scratch folder) */
  WpeContainList ro;              /* more read-only places (toolchains, AIContainRead, settings) */
  WpeContainList sockets;         /* a socket, bound read-write (the signing agent) */
- WpeContainList overlays;        /* git folders shown as read-only with a private upper layer: a write (a filter's
+ WpeContainList pins;            /* the identity of every place the host's tree gives the sandbox, as "DEV:INO:PATH", once
+                                    for each path, in the order the helper will be told them (contain_view_pin) */
+ WpeContainList overlays;       /* git folders shown as read-only with a private upper layer: a write (a filter's
                                     own store, as git-lfs keeps) lands in the upper and is dropped with it */
  WpeContainList overlay_uppers;  /* the upper layer of each overlay, same order */
  WpeContainList overlay_works;   /* the work folder of each overlay, same order */
@@ -600,9 +602,19 @@ typedef struct WpeContainSystem {
 } WpeContainSystem;
 void wpe_contain_system(WpeContainSystem *s);
 
+/* The two points of a start where a test replaces a folder of the view with a link, as a program that
+   can write the folder above it would: before the view's places are pinned, and after (the second is
+   used by the helper's check).  Armed for one start by wpe_contain_test_swap_arm. */
+#define WPE_CONTAIN_SWAP_BEFORE_PIN 1
+#define WPE_CONTAIN_SWAP_AFTER_PIN  2
+/* Arm the swap of @place at @point: the next start renames @place to "@place.aside" and puts a link to
+   @target at its name, once.  @place NULL disarms.  For the unit tests only. */
+void wpe_contain_test_swap_arm(int point, const char *place, const char *target);
+
 /* Seams for the unit tests of the names owner (the functions behind them are static). */
 int wpe_contain_test_view_make(WpeContainView *v, const WpeContainProfile *p, const WpeContainSystem *sys,
                                const WpeChildSpec *spec, const WpeContainNamesIn *in);
+int wpe_contain_test_view_pin(WpeContainView *v);
 int wpe_contain_test_name_ask(WpeContainView *v, const char *raw, WpeContainNameHow how, const char *key);
 int wpe_contain_test_names_lay(WpeContainView *v);
 const char *wpe_contain_test_name_why_not(WpeContainView *v, const char *real, WpeContainNameHow how);
@@ -780,6 +792,7 @@ typedef struct {
  char refusal[WPE_CONTAIN_NOTE_MAX]; /* storage of child.refusal when the start is refused */
  int strict_refused;             /* 1 when the refusal is Strict's: the system cannot hold what the profile asks */
  int host_refused;               /* 1 when the refusal is the host plan's: this system cannot hold the command (floor, hidden folder, view) */
+ WpeContainList pins;            /* the view's pins ("DEV:INO:PATH"), kept in order so a place can be named from its number */
 } WpeContainPlan;
 
 /* The environment a profile gives its child, from @from (the editor's

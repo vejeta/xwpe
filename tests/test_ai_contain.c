@@ -46,6 +46,7 @@
 #include "../we_gitwatch.h"
 #include "../we_journal.h"
 #include "../we_optkeys.h"
+#include "../we_pin.h"
 #include "../we_places.h"
 #include "nnp_expect.h"
 #include "../we_testseam.h"
@@ -8344,6 +8345,390 @@ static void test_a_program_the_helper_cannot_execute_is_told_as_not_run_with_its
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 }
 
+/* ---- the pin: a place of the sandbox is the folder that was planned --------------------------- */
+
+/** pin_expect - The entry the view should hold for @path: "DEV:INO:PATH" of what a stat of it says. */
+static int pin_expect(char *out, size_t n, const char *path)
+{
+	struct stat st;
+
+	if (stat(path, &st) != 0)
+		return -1;
+	snprintf(out, n, "%llu:%llu:%s", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino, path);
+	return 0;
+}
+
+/** pin_count_of - How many pins of @v are of @path. */
+static size_t pin_count_of(const WpeContainView *v, const char *path)
+{
+	const char *kept;
+	size_t i, n = 0;
+
+	for (i = 0; i < v->pins.n; i++) {
+		kept = wpe_pin_entry_path(v->pins.v[i]);
+		if (kept && strcmp(kept, path) == 0)
+			n++;
+	}
+	return n;
+}
+
+/** pin_is_exact - Is there exactly one pin of @path, and is it the identity a stat of the place gives? */
+static int pin_is_exact(const WpeContainView *v, const char *path)
+{
+	char want[PATH_MAX + 64];
+	size_t i;
+
+	if (pin_expect(want, sizeof want, path) != 0 || pin_count_of(v, path) != 1)
+		return 0;
+	for (i = 0; i < v->pins.n; i++)
+		if (strcmp(v->pins.v[i], want) == 0)
+			return 1;
+	return 0;
+}
+
+/** pin_is_link - Is @path a link (not followed)? */
+static int pin_is_link(const char *path)
+{
+	struct stat st;
+
+	return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
+}
+
+/** pin_put_back - Undo a swap: remove the link at @place and give it back the folder renamed to "@place.aside". */
+static void pin_put_back(const char *place)
+{
+	char aside[PATH_MAX + 8];
+
+	snprintf(aside, sizeof aside, "%s.aside", place);
+	unlink(place);
+	if (rename(aside, place) != 0)
+		printf("FAIL: put back %s: %s\n", place, strerror(errno));
+}
+
+/** pin_places - Every distinct place of @v in pin order into @out (at most @max); the count. */
+static size_t pin_places(const WpeContainView *v, const char **out, size_t max)
+{
+	const WpeContainList *lists[6];
+	size_t i, k, j, n = 0;
+	int dup;
+
+	lists[0] = &v->system;
+	lists[1] = &v->roots;
+	lists[2] = &v->grants;
+	lists[3] = &v->rw;
+	lists[4] = &v->ro;
+	lists[5] = &v->sockets;
+	for (i = 0; i < 6; i++)
+		for (k = 0; k < lists[i]->n && n < max; k++) {
+			dup = 0;
+			for (j = 0; j < n; j++)
+				dup = dup || strcmp(out[j], lists[i]->v[k]) == 0;
+			if (!dup)
+				out[n++] = lists[i]->v[k];
+		}
+	if (v->helper && v->helper[0] && n < max) {
+		dup = 0;
+		for (j = 0; j < n; j++)
+			dup = dup || strcmp(out[j], v->helper) == 0;
+		if (!dup)
+			out[n++] = v->helper;
+	}
+	return n;
+}
+
+#define PIN_PLACES_MAX 64
+
+/* @scenario SC-ai-contain-pin-places */
+static void test_a_view_pins_every_place_it_binds(void)
+{
+	WpeContainView v;
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	const char *places[PIN_PLACES_MAX], *kept;
+	char root[PATH_MAX], ws[PATH_MAX], grant[PATH_MAX], readf[PATH_MAX], cargo[PATH_MAX], pathdir[PATH_MAX];
+	char target[PATH_MAX], sock[PATH_MAX], helper[PATH_MAX], path[PATH_MAX * 2], *saved_path;
+	size_t i, n;
+
+	if (!the_host_mount_table_is_there("a view pins every place it binds"))
+		return;
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_path(ws, sizeof ws, root, "ws");
+	hv_path(grant, sizeof grant, root, "data");
+	hv_path(readf, sizeof readf, root, "real");
+	hv_path(cargo, sizeof cargo, root, "home/.cargo");
+	hv_path(pathdir, sizeof pathdir, root, "home/pbin");
+	hv_path(target, sizeof target, root, "real2");
+	hv_path(sock, sizeof sock, root, "run/agent");
+	hv_path(helper, sizeof helper, root, "T/x/xwpe-contain");
+	hv_dirs(root, "home/.cargo");
+	hv_dirs(root, "home/pbin");
+	mk_file(helper, "helper");
+	chk("the agent's socket is made", test_plant_socket(sock), 0);
+	snprintf(granted_folder, sizeof granted_folder, "%s", grant);
+	wpe_contain_grants_set(one_grant);
+	setenv(WPE_CONTAIN_ENV_READ, readf, 1);
+	saved_path = getenv("PATH") ? strdup(getenv("PATH")) : NULL;
+	snprintf(path, sizeof path, "%s:/usr/bin:/bin", pathdir);
+	setenv("PATH", path, 1);
+	memset(&spec, 0, sizeof spec);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	snprintf(sys.helper, sizeof sys.helper, "%s", helper);
+	sys.supervised = 1;
+	spec.cwd = ws;
+	chk("the assistant's view is made", wpe_contain_test_view_make(&v, &wpe_contain_tool, &sys, &spec, NULL), 0);
+	chk_true("and not refused", v.refused_why == NULL);
+	chk_true("the workspace is shown", list_has(&v.roots, ws));
+	chk_true("the granted folder is shown", list_has(&v.grants, grant));
+	chk_true("the folder listed to read is shown", list_has(&v.ro, readf));
+	chk_true("the toolchain home is shown", list_has(&v.ro, cargo));
+	chk_true("the PATH folder is shown", list_has(&v.ro, pathdir));
+	chk_true("the helper is the view's", v.helper && strcmp(v.helper, helper) == 0);
+	wpe_contain_list_add(&v.ro, target);
+	wpe_contain_list_add(&v.sockets, sock);
+	wpe_contain_list_free(&v.pins);
+	chk("the places added by hand are pinned too", wpe_contain_test_view_pin(&v), 0);
+	chk_true("and not refused", v.refused_why == NULL);
+	n = pin_places(&v, places, PIN_PLACES_MAX);
+	chk_true("the lists hold places of each kind", n > 8);
+	chk("one pin for each distinct place, no more", (long)v.pins.n, (long)n);
+	for (i = 0; i < n; i++) {
+		chk_true(places[i], pin_is_exact(&v, places[i]));
+		kept = i < v.pins.n ? wpe_pin_entry_path(v.pins.v[i]) : NULL;
+		chk_true("the pins are in the order of the lists, the helper last", kept && strcmp(kept, places[i]) == 0);
+	}
+	wpe_contain_view_free(&v);
+	if (saved_path) {
+		setenv("PATH", saved_path, 1);
+		free(saved_path);
+	} else {
+		unsetenv("PATH");
+	}
+	unsetenv(WPE_CONTAIN_ENV_READ);
+	wpe_contain_grants_set(NULL);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-pin-swap-before */
+static void test_a_place_that_became_a_link_before_the_pin_refuses_the_view(void)
+{
+	WpeContainView v;
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	WpeContainPlan plan;
+	char root[PATH_MAX], ws[PATH_MAX], readf[PATH_MAX], home[PATH_MAX], *argv[4];
+	int planned;
+
+	if (!the_host_mount_table_is_there("a place that became a link before the pin"))
+		return;
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_path(ws, sizeof ws, root, "ws");
+	hv_path(readf, sizeof readf, root, "real");
+	hv_path(home, sizeof home, root, "home");
+	setenv(WPE_CONTAIN_ENV_READ, readf, 1);
+	memset(&spec, 0, sizeof spec);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	spec.cwd = ws;
+	wpe_contain_test_swap_arm(WPE_CONTAIN_SWAP_BEFORE_PIN, readf, home);
+	chk("the view is made", wpe_contain_test_view_make(&v, &wpe_contain_tool, &sys, &spec, NULL), 0);
+	chk_true("the swap happened: the folder is a link to the home", pin_is_link(readf));
+	chk_true("the view is refused", v.refused_why != NULL);
+	chk_true("with the sentence that names the folder", strstr(v.refused_say, readf) != NULL &&
+	         strstr(v.refused_say, "was replaced while the command was being started, so nothing was run.") != NULL);
+	chk_true("and says what to do next", strstr(v.refused_say, "Start it again once nothing is changing that folder.") != NULL);
+	wpe_contain_view_free(&v);
+	wpe_contain_test_swap_arm(WPE_CONTAIN_SWAP_BEFORE_PIN, NULL, NULL);
+	pin_put_back(readf);
+	if (a_sandbox_is_there()) {
+		wpe_contain_test_swap_arm(WPE_CONTAIN_SWAP_BEFORE_PIN, readf, home);
+		spec_sh(&spec, argv, "echo x", ws);
+		planned = wpe_contain_plan_make(&plan, &wpe_contain_tool, &spec);
+		chk("the plan is made", planned, 0);
+		chk_true("it refuses the start with the same sentence", plan.child.refusal &&
+		         strstr(plan.child.refusal, readf) != NULL && strstr(plan.child.refusal, "was replaced") != NULL);
+		chk_true("and makes no vector", plan.wrap == NULL);
+		wpe_contain_plan_free(&plan);
+		wpe_contain_test_swap_arm(WPE_CONTAIN_SWAP_BEFORE_PIN, NULL, NULL);
+		setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	}
+	unsetenv(WPE_CONTAIN_ENV_READ);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-pin-link-above */
+static void test_a_link_above_a_place_refuses_the_pin_and_a_system_link_does_not(void)
+{
+	char root[PATH_MAX], above[PATH_MAX], aside[PATH_MAX], home[PATH_MAX], place[PATH_MAX];
+	unsigned long long dev = 0, ino = 0, want_dev = 0, want_ino = 0;
+	struct stat st, lst;
+	int rc;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_dirs(root, "po/tool/bin");
+	hv_dirs(root, "home/tool/bin");
+	hv_path(above, sizeof above, root, "po");
+	hv_path(aside, sizeof aside, root, "po.aside");
+	hv_path(home, sizeof home, root, "home");
+	hv_path(place, sizeof place, root, "po/tool/bin");
+	chk("before the swap the place is pinned", wpe_pin_id(place, &dev, &ino), 0);
+	chk("rename the folder above aside", rename(above, aside), 0);
+	chk("and put a link to a home with the same inner name at its name", symlink(home, above), 0);
+	chk_true("a stat of the place now succeeds and says a folder (it follows the link above)",
+	         stat(place, &st) == 0 && S_ISDIR(st.st_mode));
+	chk_true("and lstat of the last name says a folder too, not a link",
+	         lstat(place, &lst) == 0 && S_ISDIR(lst.st_mode));
+	errno = 0;
+	rc = wpe_pin_id(place, &dev, &ino);
+	chk("the pin refuses it", rc, -1);
+	chk("with ELOOP", errno, ELOOP);
+	if (lstat("/bin", &lst) == 0 && S_ISLNK(lst.st_mode) && stat("/usr/bin", &st) == 0) {
+		chk("a system link (/bin) is pinned", wpe_pin_id("/bin", &dev, &ino), 0);
+		want_dev = (unsigned long long)st.st_dev;
+		want_ino = (unsigned long long)st.st_ino;
+		chk_true("with the identity of what it leads to (/usr/bin)", dev == want_dev && ino == want_ino);
+	} else {
+		test_observation(0, "a system link is pinned", "this system's /bin is not a link to /usr/bin (no merged /usr)");
+	}
+	rm_tree(root);
+}
+
+/* @scenario SC-ai-contain-pin-user-link-0555 */
+static void test_a_link_in_a_folder_the_user_owns_is_not_followed_even_without_write_bits(void)
+{
+	char root[PATH_MAX], held[PATH_MAX], lnk[PATH_MAX], place[PATH_MAX], home[PATH_MAX];
+	unsigned long long dev = 0, ino = 0;
+	int rc;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_dirs(root, "held");
+	hv_dirs(root, "home/sub");
+	hv_path(held, sizeof held, root, "held");
+	hv_path(lnk, sizeof lnk, root, "held/lnk");
+	hv_path(home, sizeof home, root, "home");
+	hv_path(place, sizeof place, root, "held/lnk/sub");
+	chk("a link to the home is made in the user's folder", symlink(home, lnk), 0);
+	chk("and the folder loses its write bits", chmod(held, 0555), 0);
+	errno = 0;
+	rc = wpe_pin_id(place, &dev, &ino);
+	chk("the pin refuses the link although nobody can write the folder by its mode", rc, -1);
+	chk("with ELOOP", errno, ELOOP);
+	chmod(held, 0755);
+	rm_tree(root);
+}
+
+/* @scenario SC-ai-contain-pin-store-profile */
+static void test_a_store_profile_reached_through_user_links_is_pinned_at_its_real_path(void)
+{
+	WpeContainView v;
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	char root[PATH_MAX], ws[PATH_MAX], store_bin[PATH_MAX], profile[PATH_MAX], link_into[PATH_MAX], nix[PATH_MAX];
+	char path[PATH_MAX * 2], *saved_path, store_env[PATH_MAX], written[PATH_MAX];
+
+	if (!the_host_mount_table_is_there("a store profile reached through user links"))
+		return;
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_dirs(root, "fake/store/abc-env/bin");
+	hv_dirs(root, "fake/var/profiles");
+	hv_path(ws, sizeof ws, root, "ws");
+	hv_path(store_bin, sizeof store_bin, root, "fake/store/abc-env/bin");
+	hv_path(store_env, sizeof store_env, root, "fake/store/abc-env");
+	hv_path(link_into, sizeof link_into, root, "fake/var/profiles/p-1-link");
+	hv_path(profile, sizeof profile, root, "fake/var/profiles/p");
+	hv_path(nix, sizeof nix, root, "home/.nix-profile");
+	hv_path(written, sizeof written, root, "home/.nix-profile/bin");
+	chk("the generation link leads to the store", symlink(store_env, link_into), 0);
+	chk("the profile link leads to the generation", symlink("p-1-link", profile), 0);
+	chk("the home's link leads to the profile", symlink(profile, nix), 0);
+	saved_path = getenv("PATH") ? strdup(getenv("PATH")) : NULL;
+	snprintf(path, sizeof path, "%s:/usr/bin:/bin", written);
+	setenv("PATH", path, 1);
+	memset(&spec, 0, sizeof spec);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	spec.cwd = ws;
+	chk("the view is made", wpe_contain_test_view_make(&v, &wpe_contain_tool, &sys, &spec, NULL), 0);
+	chk_true("and not refused", v.refused_why == NULL);
+	chk_true("the folder is shown at its real path in the store", list_has(&v.ro, store_bin));
+	chk_true("pinned there with its identity", pin_is_exact(&v, store_bin));
+	chk_true("the name as the user wrote it is no place", pin_count_of(&v, written) == 0);
+	wpe_contain_view_free(&v);
+	if (saved_path) {
+		setenv("PATH", saved_path, 1);
+		free(saved_path);
+	} else {
+		unsetenv("PATH");
+	}
+	hv_restore(root);
+}
+
+/** pin_open_descriptors - How many descriptors this process holds, as /proc/self/fd lists them. */
+static long pin_open_descriptors(void)
+{
+	DIR *d = opendir("/proc/self/fd");
+	struct dirent *e;
+	long n = 0;
+
+	if (!d)
+		return -1;
+	while ((e = readdir(d)) != NULL)
+		if (e->d_name[0] != '.')
+			n++;
+	closedir(d);
+	return n;
+}
+
+#define PIN_MANY_PLACES 20
+
+/* @scenario SC-ai-contain-pin-no-descriptor */
+static void test_making_a_view_leaves_no_descriptor_open(void)
+{
+	WpeContainView v;
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	char root[PATH_MAX], ws[PATH_MAX], rel[64], place[PATH_MAX];
+	long before, after;
+	int i;
+
+	if (!the_host_mount_table_is_there("making a view leaves no descriptor open"))
+		return;
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_path(ws, sizeof ws, root, "ws");
+	memset(&spec, 0, sizeof spec);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	spec.cwd = ws;
+	for (i = 0; i < PIN_MANY_PLACES; i++) {
+		snprintf(rel, sizeof rel, "many/p%d", i);
+		hv_dirs(root, rel);
+	}
+	before = pin_open_descriptors();
+	chk("the view is made", wpe_contain_test_view_make(&v, &wpe_contain_tool, &sys, &spec, NULL), 0);
+	for (i = 0; i < PIN_MANY_PLACES; i++) {
+		snprintf(rel, sizeof rel, "many/p%d", i);
+		hv_path(place, sizeof place, root, rel);
+		wpe_contain_list_add(&v.ro, place);
+	}
+	chk("twenty places are added and pinned", wpe_contain_test_view_pin(&v), 0);
+	chk_true("and every one is in the pins", v.pins.n >= PIN_MANY_PLACES);
+	wpe_contain_view_free(&v);
+	after = pin_open_descriptors();
+	chk_true("the descriptors counted", before > 0 && after > 0);
+	chk("the same number of descriptors is open after as before", after, before);
+	hv_restore(root);
+}
+
 int main(int argc, char **argv)
 {
 	char self[PATH_MAX];
@@ -8365,6 +8750,13 @@ int main(int argc, char **argv)
 	   rows of the sandbox itself lift the seam. */
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 	wpe_test_seams_begin_from("test_ai_contain", "1", NULL, NULL);   /* a test run: the seam may lower a hosted program too */
+	/* the rows of the pin first: they make views and plans of their own and need no row's leftovers */
+	test_a_view_pins_every_place_it_binds();
+	test_a_place_that_became_a_link_before_the_pin_refuses_the_view();
+	test_a_link_above_a_place_refuses_the_pin_and_a_system_link_does_not();
+	test_a_link_in_a_folder_the_user_owns_is_not_followed_even_without_write_bits();
+	test_a_store_profile_reached_through_user_links_is_pinned_at_its_real_path();
+	test_making_a_view_leaves_no_descriptor_open();
 	make_root();
 	{
 		char ws[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], prog[PATH_MAX];

@@ -173,25 +173,58 @@ scan_bind_sites() {
         print $0
     }'
 }
-# Rule 13b (over the text with its literals kept): a bind has one name.  Every contain_vec_add3 of
-# a bind option has the same text as its third and fourth argument (the null device and a link are
-# the two other shapes), and no bind option is added alone or with one argument, so a folder can
-# never be bound at a second name and then escape the masks.  Line based: a call split over two
-# lines is not read whole here; the vector shape unit of test_ai_contain (the real view's vector, one
-# name per bind) is the backstop for that shape.
-scan_bind_names() {
-  awk -F: '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
-    line ~ /^(static|int|void)[^;]*\(/ { next }
-    line ~ /contain_vec_add3[[:space:]]*\(/ {
-      s = line; sub(/.*contain_vec_add3[[:space:]]*\(/, "", s)
-      split(s, p, ",")
-      opt = p[2]; x = p[3]; y = p[4]
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", opt); gsub(/^[[:space:]]+|[[:space:]]+$/, "", x)
-      sub(/\).*/, "", y); gsub(/^[[:space:]]+|[[:space:]]+$/, "", y)
-      if (opt == "CONTAIN_BW_SYMLINK" || x == "CONTAIN_NULL_DEVICE") next
-      if (x != y) print $0
+# statements: the lines "file:line:text" of a blanked file joined into one line for each C statement
+# ("file:line:text" of its first line, the text of the rest appended after a space).  A statement
+# ends at a line that ends in ";", "{" or "}", at a preprocessor line and at a blank line; a function
+# header is a statement of its own.  So a rule reads a call whole however the source breaks it.
+statements() {
+  awk -F: '{
+      line = $0; pre = $0
+      sub(/^[^:]*:[0-9]+:/, "", line)
+      match(pre, /^[^:]*:[0-9]+:/); pre = substr(pre, 1, RLENGTH)
+      t = line; gsub(/^[[:space:]]+|[[:space:]]+$/, "", t)
+      if (t == "") { if (buf != "") print first buf; buf = ""; next }
+      if (buf == "") first = pre
+      buf = buf (buf == "" ? "" : " ") t
+      if (t ~ /^#/ || t ~ /[;{}][[:space:]]*$/) { print first buf; buf = "" }
     }
-    line ~ /contain_vec_add2?[[:space:]]*\([^,]*,[[:space:]]*CONTAIN_BW_(BIND|RO)[[:space:]]*[,)]/ { print $0 }'
+    END { if (buf != "") print first buf }'
+}
+# Rule 13b (over the text with its literals kept, read a statement at a time): a bind has one name.
+# Every contain_vec_add3 of a bind option has the same text as its third and fourth argument (the
+# null device and a link are the two other shapes), and no bind option is added alone or with one
+# argument, so a folder can never be bound at a second name and then escape the masks.  A call split
+# over several lines, or several calls in one statement, are read whole.
+scan_bind_names() {
+  statements | awk '
+    function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+    # the arguments of the call whose text starts right after its "(": into arg[1..n]; n
+    function call_args(s, arg,   i, c, depth, n, cur, inq, len) {
+      n = 0; depth = 0; cur = ""; inq = 0; len = length(s)
+      for (i = 1; i <= len; i++) {
+        c = substr(s, i, 1)
+        if (inq) { cur = cur c; if (c == "\\") { i++; cur = cur substr(s, i, 1) } else if (c == "\"") inq = 0; continue }
+        if (c == "\"") inq = 1
+        else if (c == "(") depth++
+        else if (c == ")") { if (depth == 0) break; depth-- }
+        else if (c == "," && depth == 0) { arg[++n] = trim(cur); cur = ""; continue }
+        cur = cur c
+      }
+      arg[++n] = trim(cur)
+      return n
+    }
+    {
+      stmt = $0; sub(/^[^:]*:[0-9]+:/, "", stmt)
+      if (stmt ~ /^(static|int|void)[^;]*\(/ && stmt !~ /;[[:space:]]*$/) next
+      rest = stmt
+      while (match(rest, /contain_vec_add3[[:space:]]*\(/)) {
+        after = substr(rest, RSTART + RLENGTH)
+        n = call_args(after, arg)
+        if (!(arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE") && arg[3] != arg[4]) { print $0; break }
+        rest = after
+      }
+      if (stmt ~ /contain_vec_add2?[[:space:]]*\([^,]*,[[:space:]]*CONTAIN_BW_(BIND|RO)[[:space:]]*[,)]/) print $0
+    }'
 }
 # Rule 13c (over the text with its literals kept): the bubblewrap words that bind or lay a name are
 # spelled only in their #define lines, so a call cannot sidestep rule 13 by writing the word out.
@@ -322,6 +355,36 @@ check_view_checked() {
     *contain_view_verify*) ;;
     *) echo "we_contain.c: contain_view_make does not call contain_view_verify" ;;
   esac
+}
+# Rule 63 (line based, like 58): every list the bind vector takes from the host's tree is passed to
+# contain_view_pin.  A function that adds a bind (contain_argv_system, contain_argv_binds,
+# contain_argv_places, contain_argv_program) names the lists it reads as v->NAME on the line of the bind
+# option; each NAME must be read by contain_view_pin too, so a place added to the vector and not to
+# the pin is a place whose replacement by a link nobody would see.  Masks (the null device) are not
+# places of the host's tree.
+check_pin_lists() {
+  src=$(blank we_contain.c | sed -e 's/^[^:]*:[0-9]*://')
+  pin=$(printf '%s\n' "$src" |
+        awk '$0 ~ /^static int contain_view_pin\(/ && $0 !~ /;[[:space:]]*$/ { on = 1 } on { print } on && /^}/ { exit }')
+  if [ -z "$pin" ]; then
+    echo "we_contain.c: contain_view_pin is not there"
+    return
+  fi
+  for fn in contain_argv_system contain_argv_binds contain_argv_places contain_argv_program; do
+    printf '%s\n' "$src" |
+      awk -v f="$fn" '$0 ~ "^static int " f "\\(" && $0 !~ /;[[:space:]]*$/ { on = 1 } on { print } on && /^}/ { exit }' |
+      grep -E 'CONTAIN_BW_(BIND|RO)|contain_bind_take' | grep -v CONTAIN_NULL_DEVICE |
+      grep -oE -e '->[a-z_]+' | sed -e 's/^->//' | sort -u |
+      while read -r name; do
+        printf '%s\n' "$pin" | grep -qE -e "->$name([^a-z_]|\$)" ||
+          echo "we_contain.c: $fn binds v->$name from the host's tree and contain_view_pin does not pin it"
+      done
+  done
+}
+# Rule 66: every open in the pin's header is close-on-exec, so no descriptor of a host folder reaches
+# the command.  A statement (a call split over lines is read whole) that opens without O_CLOEXEC.
+scan_pin_opens() {
+  statements | grep -E '(^|[^A-Za-z0-9_])(open|openat|openat2)[[:space:]]*\(' | grep -v 'O_CLOEXEC'
 }
 # Rule 58 (line based: it reads the order of the calls as they stand in the text, so a call spelled
 # through a pointer or a macro is not seen).  In each view maker no call that adds a place stands after
@@ -896,6 +959,63 @@ EOF
   return $nbad
 }
 
+# selftest_pin_rules: the canaries of rules 13b (a statement, not a line), 63 and 66, the pin.
+selftest_pin_rules() {
+  td=$1; nbad=0
+  # 13b: a bind with two names split over two lines is named, the same bind with one name is not, and
+  # two calls in one statement are both read.
+  printf 'static int rogue(ContainVec *a)\n{\n return contain_vec_add3(a, CONTAIN_BW_BIND,\n                         src,\n                         name);\n}\n' > "$td/c.c"
+  if [ -z "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan does not see a two-line alias bind (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int fine(ContainVec *a)\n{\n return contain_vec_add3(a, CONTAIN_BW_BIND,\n                         b[i].path,\n                         b[i].path);\n}\n' > "$td/c.c"
+  if [ -n "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan names a two-line bind that has one name" >&2
+    nbad=1
+  fi
+  printf 'static int rogue(ContainVec *a)\n{\n if (contain_vec_add3(a, CONTAIN_BW_RO, x, x) ||\n     contain_vec_add3(a, CONTAIN_BW_RO, y, z))\n  return -1;\n return 0;\n}\n' > "$td/c.c"
+  if [ -z "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan does not read the second call of a statement (blind)" >&2
+    nbad=1
+  fi
+  # 66: an open without O_CLOEXEC in the pin's header, on one line and over two.
+  printf 'static inline int f(void)\n{\n return openat(fd, x, O_PATH | O_NOFOLLOW);\n}\n' > "$td/c.h"
+  if [ -z "$(blank "$td/c.h" | scan_pin_opens)" ]; then
+    echo "check-contain-sites: the pin-open scan does not see an open without O_CLOEXEC (blind)" >&2
+    nbad=1
+  fi
+  printf 'static inline int f(void)\n{\n return openat(fd, x,\n               O_PATH | O_NOFOLLOW);\n}\n' > "$td/c.h"
+  if [ -z "$(blank "$td/c.h" | scan_pin_opens)" ]; then
+    echo "check-contain-sites: the pin-open scan does not see a two-line open without O_CLOEXEC (blind)" >&2
+    nbad=1
+  fi
+  printf 'static inline int f(void)\n{\n return openat(fd, x,\n               O_PATH | O_NOFOLLOW | O_CLOEXEC);\n}\nstatic inline int wpe_pin_open(const char *p)\n{\n return wpe_pin_open(p);\n}\n' > "$td/c.h"
+  if [ -n "$(blank "$td/c.h" | scan_pin_opens)" ]; then
+    echo "check-contain-sites: the pin-open scan names a close-on-exec open or a call of wpe_pin_open" >&2
+    nbad=1
+  fi
+  # 63: a list the vector binds and the pin does not read is named; one the pin reads is not, and a
+  # list whose name starts with another's (ro and roots) is not taken for it.
+  mkdir -p "$td/p"
+  printf 'static int contain_argv_binds(ContainVec *a, const WpeContainView *v)\n{\n for (i = 0; i < v->extra.n; i++)\n  contain_bind_take(b, &n, CONTAIN_BW_BIND, v->extra.v[i]);\n return 0;\n}\nstatic int contain_view_pin(WpeContainView *v)\n{\n const WpeContainList *lists[] = { &v->roots, &v->ro };\n return 0;\n}\n' > "$td/p/we_contain.c"
+  if [ -z "$(cd "$td/p" && check_pin_lists)" ]; then
+    echo "check-contain-sites: the pin-list scan does not see a bound list the pin leaves out (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int contain_argv_binds(ContainVec *a, const WpeContainView *v)\n{\n for (i = 0; i < v->ro.n; i++)\n  contain_bind_take(b, &n, CONTAIN_BW_RO, v->ro.v[i]);\n return 0;\n}\nstatic int contain_view_pin(WpeContainView *v)\n{\n const WpeContainList *lists[] = { &v->roots };\n return 0;\n}\n' > "$td/p/we_contain.c"
+  if [ -z "$(cd "$td/p" && check_pin_lists)" ]; then
+    echo "check-contain-sites: the pin-list scan takes the pin of roots for the pin of ro (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int contain_argv_binds(ContainVec *a, const WpeContainView *v)\n{\n for (i = 0; i < v->ro.n; i++)\n  contain_bind_take(b, &n, CONTAIN_BW_RO, v->ro.v[i]);\n return contain_vec_add3(a, CONTAIN_BW_RO, CONTAIN_NULL_DEVICE, v->mask_files.v[i]);\n}\nstatic int contain_view_pin(WpeContainView *v)\n{\n const WpeContainList *lists[] = { &v->ro };\n return 0;\n}\n' > "$td/p/we_contain.c"
+  if [ -n "$(cd "$td/p" && check_pin_lists)" ]; then
+    echo "check-contain-sites: the pin-list scan names a list the pin reads, or a mask" >&2
+    nbad=1
+  fi
+  return $nbad
+}
+
 # selftest_dot_structure: exercise definition-scoped exemptions and the walker list.
 selftest_dot_structure() {
   t=$1
@@ -1243,6 +1363,7 @@ EOF
   fi
   selftest_name_rules "$T" || bad=1
   selftest_view_rules "$T" || bad=1
+  selftest_pin_rules "$T" || bad=1
   mkdir "$T/g"
   printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return 0;\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n return 0;\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return 0;\n}\n' > "$T/g/we_contain.c"
   if [ -z "$(cd "$T/g" && check_derived_gate)" ] || [ -z "$(cd "$T/g" && check_view_checked)" ]; then
@@ -1699,6 +1820,9 @@ report 60 "the check of a view read outside its verify (a view maker returns mem
   "$(blank we_contain.c | scan_check_readers)"
 report 61 "the mount table's file spelled outside contain_mounts_read, or a file description's mount number outside contain_mount_id_of:" \
   "$({ blank_keep $ALL_FILES | scan_outside 'mountinfo' 'contain_mounts_read[(]'; blank_keep $ALL_FILES | scan_outside 'fdinfo' 'contain_mount_id_of[(]'; })"
+report 63 "a list the bind vector takes from the host's tree and contain_view_pin does not pin:" "$(check_pin_lists)"
+report 66 "an open in we_pin.h without O_CLOEXEC (a descriptor of a host folder would reach the command):" \
+  "$(blank we_pin.h | scan_pin_opens)"
 report 62 "a place gate that does not ask the other paths of the hidden places (contain_name_why_place is the one that does), or contain_hidden_why asked by another function:" \
   "$({ blank we_contain.c | scan_hidden_why_callers; check_hidden_why_doors; })"
 report 16 "the one way to start skips the lease or the watch:" "$(check_start_leases)"
