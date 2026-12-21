@@ -297,14 +297,18 @@ EOF
 # normalise: the name as the source spells it.  One leading "_" (Mach-O),
 # a "$..." suffix (macOS versioned names) and "@..." (versioned ELF).  The
 # fortified "__poll_chk" form is folded to "poll" by nm_undefined_names in
-# tests/objsyms.sh.  Reads imports on stdin, prints names.
+# tests/objsyms.sh, and a libc-private spelling (NetBSD's __nanosleep50 for
+# nanosleep) by its objsyms_source_name, so a rule and a keep line find the
+# call on every system.  Reads imports on stdin, prints names.
 normalise() {
-  nm_undefined_names | awk '
+  nm_undefined_names | awk "$OBJSYMS_AWK_LIB"'
     {
       n = $0
       sub(/@.*/, "", n)
       sub(/\$.*/, "", n)
       print n
+      s = objsyms_source_name(n)
+      if (s != n) print s
       if (n ~ /^_/) { m = n; sub(/^_/, "", m); print m }
     }'
 }
