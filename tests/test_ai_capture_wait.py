@@ -5,9 +5,10 @@ editor waits for them in one place that serves the loop, says after a second wha
 lets Esc stop the whole family; a stretch that must not be cut (the end of a commit) holds Esc off.  What
 was typed before the box is kept and given back after it.
 
-A slow git is a stand-in first on PATH, beside the workspace, that waits while a file of the row's exists
-and otherwise runs the real git; the row decides when it is held and when it is let go, so no row waits
-for a clock.  Starts are counted from the editor's own trace (`agent tool pid=`).
+A slow git is a stand-in first on PATH, beside the workspace, that waits while the row holds it and
+otherwise runs the real git.  What a row holds is a family of commands, the one the editor is waiting for:
+the editor says the family of every command it starts in its own trace, so the hold is armed before the
+editor starts and the row waits at that line, never for a clock and never for a count of the starts.
 """
 import errno
 import os
@@ -17,6 +18,7 @@ import stat
 
 from host_tools import needs
 import gui_owner
+from git_standin import GitStandin
 import host_git
 from wpe_driver import WpeSession, ALT, wait_until, wait_box_keys, pane_logical_lines, pane_rows
 from build_config import requires
@@ -93,8 +95,10 @@ def _starts(trace):
 
 def _env(tmp_path, standin, command, more=None, late=False):
     """The editor's environment.  With @late the model's replies come LATE_REPLY_MS late, so a row can hold
-    git between the run's command and the review."""
-    trace = tmp_path / "trace.txt"
+    git between the run's command and the review.  The trace is the stand-in's own file when it has one: the
+    stand-in reads the family of each start the editor writes there, so the row and the stand-in read one
+    file."""
+    trace = standin.trace_path if hasattr(standin, "trace_path") else tmp_path / "trace.txt"
     reply = "@@TURN@@".join(["TOOL run_command %s" % command, "DONE ran it"])
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
            "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(tmp_path / "state"),
@@ -166,67 +170,42 @@ def quiet_release(fifo):
         os.close(fd)
 
 
-def starts_through_run(trace_text):
-    """How many tool starts the trace shows through the run's command: the starts before the run's approval
-    (the checkpoint's gits) and the run's own command, the first start after it.  A start after that is the
-    review round's first git and is not counted, however early the reader saw it.  None until the run's
-    command has started."""
-    seen = 0
-    approved = False
-    for line in trace_text.splitlines():
-        if APPROVED in line:
-            approved = True
-        elif line.startswith(PID):
-            seen += 1
-            if approved:
-                return seen
-    return None
-
-
 class Held:
-    """A session whose review round is held: the run's last turn comes late, git is held when the run's
-    command is done, so the round's first git is the one held.  `self.n0` is the number of starts before it."""
+    """A session whose review round is held: the stand-in holds the round's family and is armed before the
+    editor starts, so the round's first git is the one held whatever the editor starts before it, and no
+    moment of the row is picked by a count or a clock.  `round_started` waits at the editor's own start line
+    and returns the pid the editor named."""
 
     def __init__(self, tmp_path, command=RUN_EDIT, repo=_repo, more=None, quiet_hold=False):
         self.tmp_path = tmp_path
         self.ws = tmp_path / "ws"
         repo(self.ws)
-        self.standin = Standin(tmp_path)
+        self.standin = GitStandin(tmp_path)
         self.quiet_fifo = None
         if quiet_hold:
             self.quiet_fifo = quiet_hold_fifo(tmp_path)
             more = dict(more or {}, XWPE_UI_HOLD=quiet_hold_spec(self.quiet_fifo))
         self.env, self.trace = _env(tmp_path, self.standin, command, more, late=True)
+        self.standin.hold_family(gui_owner.ROUND_BOX)
         self.s = None
 
     def __enter__(self):
         self.s = WpeSession(str(self.ws), ORIG, env_extra=self.env, cols=160, rows=40).__enter__()
         _launch(self.s)
-        assert wait_until(self.s, lambda: APPROVED in _trace_text(self.trace), 60, what="the run's command to start"), \
-            _trace_text(self.trace)[-500:]
-        self.standin.hold()                         # before the run's command can end: the round's first git is two late replies away
-        assert wait_until(self.s, lambda: starts_through_run(_trace_text(self.trace)) is not None, 30,
-                          what="the run's command to be started"), _trace_text(self.trace)[-500:]
-        self.n0 = starts_through_run(_trace_text(self.trace))   # counted from the text: a git the reader saw early is not in it
         return self
 
     def round_started(self):
-        """Wait until the held git of the review round has started."""
-        assert wait_until(self.s, lambda: len(_starts(self.trace)) > self.n0, 60, what="the round's first git"), \
-            _trace_text(self.trace)[-500:]
+        """Wait until the review round's first git has started and is the git the stand-in holds, and return
+        the pid the editor named for it."""
+        held = gui_owner.family_started(self.trace, gui_owner.ROUND_BOX, 60)
+        gui_owner.wait_for(self.standin.held_pids, "the round's git to wait on the hold", 30,
+                           state_fn=lambda: _trace_text(self.trace)[-400:])
+        self.standin.assert_held_under(held)
+        return held
 
     def __exit__(self, *exc):
         self.standin.release()
         return self.s.__exit__(*exc)
-
-
-def test_the_start_count_stops_at_the_runs_command_when_the_rounds_git_is_already_in_the_trace():
-    """A reader that is late sees the approval, the run's command and the round's first git together: the
-    count through the run's command is 11 (ten checkpoint starts and the command), not 12."""
-    lines = ["%s%d n=%d" % (PID, 1000 + n, n) for n in range(1, 11)]
-    lines += [APPROVED + " printf x", PID + "1035 n=11", "agent turn 2", PID + "1220 n=12"]
-    assert starts_through_run("\n".join(lines)) == 11
-    assert starts_through_run("\n".join(lines[:10] + [APPROVED + " printf x"])) is None
 
 
 # @scenario SC-ai-capture-wait-3
@@ -251,15 +230,15 @@ def test_esc_in_a_review_rounds_wait_stops_the_round(tmp_path):
     """The review's first git is held: after a second the box says what it waits for, one Esc stops the
     round, and not one more git is started."""
     with Held(tmp_path) as h:
-        h.round_started()
-        held_pid = int(_starts(h.trace)[h.n0])
+        held_pid = h.round_started()
         _wait_words(h.s, "reading the changes", what="the round's box")
         h.s.key(ESC, delay=0.8)
         assert wait_until(h.s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped"), \
             "Esc did not stop the held git (pid %d)" % held_pid
         assert wait_until(h.s, lambda: ROUND_CLOSED in _trace_text(h.trace), GONE_S,
                           what="the box to close")
-        assert len(_starts(h.trace)) == h.n0 + 1, "git was started after Esc:\n" + _trace_text(h.trace)[-600:]
+        assert gui_owner.starts_after(h.trace, held_pid) == [], \
+            "git was started after Esc:\n" + _trace_text(h.trace)[-600:]
         assert "reading the changes" not in " ".join(_screen(h.s).split())
         h.standin.release()
 
@@ -286,7 +265,7 @@ def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is
     assert holds and "kept=3 refused=0 stop=0" in holds[0], _ui(tmp_path, "keys")
     # the box's own turn took the x (counted in "ignored" below), so nothing was left for the release to drop
     assert any("dropped=0 back=3" in l for l in _ui(tmp_path, "keys release round-wait")), _ui(tmp_path, "keys")
-    assert "changeset round wait ignored=1" in _trace_text(tmp_path / "trace.txt"), "x was not counted as ignored"
+    assert "changeset round wait ignored=1" in _trace_text(h.trace), "x was not counted as ignored"
     assert any(l.startswith("ask review dropped=3") for l in _ui(tmp_path, "ask review")), _ui(tmp_path, "ask")
 
 
@@ -370,8 +349,7 @@ def test_esc_does_not_cut_the_end_of_a_commit_and_the_box_says_so(tmp_path):
 def test_sigterm_with_git_held_in_a_review_round_ends_the_editor_and_leaves_no_git(tmp_path):
     """SIGTERM while the round waits: the editor ends within the usual bound, whatever git was held."""
     with Held(tmp_path) as h:
-        h.round_started()
-        held_pid = int(_starts(h.trace)[h.n0])
+        held_pid = h.round_started()
         h.s.proc.send_signal(15)
         assert h.s.ended_within(END_S), "the editor outlived SIGTERM while the review's git was held"
         assert wait_until(h.s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to go with the editor")
