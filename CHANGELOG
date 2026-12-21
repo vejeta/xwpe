@@ -20,6 +20,19 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The Metals Doctor window no longer shows its status icons as raw text such
+  as "&#10060;" or "&#9989;".  On a UTF-8 terminal they show as the icons; on
+  a terminal that cannot draw them they show as [x], [ok] and [!].  Every
+  decimal or hex character entity in the report is decoded too, as are
+  &amp;, &lt;, &gt;, &quot;, &apos; and &nbsp;; one that stands for a
+  control stays as written, and a character that reorders text is shown as
+  \uNNNN, never sent to the screen as such.
+* A combining accent or a zero-width joiner in a file no longer breaks the
+  console screen.  The text after it used to move to the next row and the
+  window frame fell apart; the mark now keeps its own cell.
+* A wide character (an emoji, a CJK letter) that falls on the last column of
+  a window is no longer drawn over the scroll bar.  That cell stays blank;
+  scroll right to read the character.
 * Page Up and Page Down no longer pass over lines.  A page step from the
   first or the last row of a window used to centre the view on the cursor
   and skip half a window of text, and the first Page Down from the top of a

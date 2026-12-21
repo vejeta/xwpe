@@ -10,6 +10,8 @@
 #include <poll.h>
 #include <time.h>
 #include <limits.h>
+#include <stdint.h>
+#include <wchar.h>
 #include <sys/types.h>
 
 #include "we_lsp.h"
@@ -18,6 +20,7 @@
 #include "we_startplan.h"        /* the server starts through its start plan */
 #include "we_dap_proto.h"        /* e_dap_reader: shared Content-Length framing */
 #include "we_fdloop.h"           /* wpe_fd_readable_now */
+#include "we_shown.h"            /* how a character of a pushed text is shown */
 
 #define LSP_SERVER_WHAT "the language server"   /* in the owner's lines */
 
@@ -247,15 +250,279 @@ static struct json_object *obj_obj(struct json_object *o, const char *k)
  return NULL;
 }
 
-/* Strip HTML to readable plain text: tags are removed, a handful of block tags
-   become line breaks, and the common entities are decoded.  Used to turn the
-   Metals Doctor (HTML) into text we can show in a window.  Output is never
-   longer than the input.  Returns a malloc'd string (caller frees), or NULL. */
-static char *lsp_html_to_text(const char *html)
-{
- size_t n = strlen(html), o = 0, i;
- char *out = malloc(n + 1);
+/* ---- HTML to window text ----------------------------------------------- */
 
+#define LSP_CP_LAST        0x10ffffL  /* the last code point */
+#define LSP_CP_VS16        0xfe0fL    /* emoji presentation selector */
+#define LSP_CP_SURR_LO     0xd800L
+#define LSP_CP_SURR_HI     0xdfffL
+#define LSP_CP_CHECK       0x2705L    /* white heavy check mark */
+#define LSP_CP_CROSS       0x274cL    /* cross mark */
+#define LSP_CP_WARNING     0x26a0L    /* warning sign */
+#define LSP_ENT_NAME_LETTERS 8        /* letters a name may have */
+#define LSP_ENT_DIGITS_MAX 8          /* digits of a numeric entity */
+#define LSP_ENT_HEX_BASE   16
+#define LSP_ENT_DEC_BASE   10
+#define LSP_MARK_UNKNOWN   '?'        /* what the screen shows for a glyph it cannot */
+#define LSP_WIDTH_WIDE     2          /* the cells of a wide character */
+#define LSP_NBSP_AS        ' '
+
+/* A character entity name and what it stands for. */
+typedef struct { const char *name; long cp; } lsp_named_entity;
+
+static const lsp_named_entity lsp_named_entities[] = {
+ { "amp", '&' }, { "lt", '<' }, { "gt", '>' }, { "quot", '"' },
+ { "apos", '\'' }, { "nbsp", LSP_NBSP_AS },
+};
+
+/* The word a status icon is shown as where the terminal cannot show it. */
+typedef struct { long cp; const char *word; } lsp_icon_word_t;
+
+static const lsp_icon_word_t lsp_icon_words[] = {
+ { LSP_CP_CHECK, "[ok]" }, { LSP_CP_CROSS, "[x]" }, { LSP_CP_WARNING, "[!]" },
+};
+
+/**
+ * lsp_named_entity_cp - The character a name such as "amp" stands for.
+ * @name: the letters between '&' and ';'; @len: how many.
+ * Return: the code point, or 0 for a name not known.
+ */
+static long lsp_named_entity_cp(const char *name, size_t len)
+{
+ size_t k;
+
+ for (k = 0; k < sizeof lsp_named_entities / sizeof lsp_named_entities[0]; k++)
+  if (strlen(lsp_named_entities[k].name) == len &&
+      !strncmp(lsp_named_entities[k].name, name, len))
+   return lsp_named_entities[k].cp;
+ return 0;
+}
+
+/** lsp_is_letter - Is @c one of the ASCII letters a name is made of? */
+static int lsp_is_letter(char c)
+{
+ return (c | 0x20) >= 'a' && (c | 0x20) <= 'z';
+}
+
+/**
+ * lsp_digit_value -The value of a digit of @base, or -1 when @c is not one.
+ */
+static int lsp_digit_value(char c, int base)
+{
+ int v = -1;
+
+ if (c >= '0' && c <= '9')
+  v = c - '0';
+ else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f')
+  v = (c | 0x20) - 'a' + LSP_ENT_DEC_BASE;
+ return v < base ? v : -1;
+}
+
+/**
+ * lsp_entity_value_step - The value of an entity's digits after one more.
+ * @cp: the value so far; @base: 10 or 16; @digit: the digit's value.
+ *
+ * A value past the last code point stays just past it, so eight hex digits
+ * never overflow a 32-bit long and the entity is still told to name no
+ * character.
+ * Return: the new value, at most LSP_CP_LAST + 1.
+ */
+static long lsp_entity_value_step(long cp, int base, int digit)
+{
+ if (cp > LSP_CP_LAST)
+  return LSP_CP_LAST + 1;
+ cp = cp * base + digit;
+ if (cp > LSP_CP_LAST)
+  return LSP_CP_LAST + 1;
+ return cp;
+}
+
+/**
+ * lsp_numeric_entity_cp - The code point of "&#65;" or "&#x41;".
+ * @s: the text from the '&'; @avail: its length; @len: receives the length
+ * of the entity.
+ * Return: the code point, or 0 when it is not a whole entity of one to
+ * LSP_ENT_DIGITS_MAX digits and a ';', or names no character (zero, past the
+ * last code point, a surrogate).
+ */
+static long lsp_numeric_entity_cp(const char *s, size_t avail, size_t *len)
+{
+ int hex = avail > 2 && (s[2] == 'x' || s[2] == 'X');
+ int base = hex ? LSP_ENT_HEX_BASE : LSP_ENT_DEC_BASE;
+ size_t k = hex ? 3 : 2, digits = 0;
+ long cp = 0;
+
+ while (k < avail && digits < LSP_ENT_DIGITS_MAX && lsp_digit_value(s[k], base) >= 0)
+ {
+  cp = lsp_entity_value_step(cp, base, lsp_digit_value(s[k], base));
+  k++;
+  digits++;
+ }
+ if (!digits || k >= avail || s[k] != ';')
+  return 0;
+ *len = k + 1;
+ if (cp > LSP_CP_LAST || (cp >= LSP_CP_SURR_LO && cp <= LSP_CP_SURR_HI))
+  return 0;
+ return cp;
+}
+
+/**
+ * lsp_entity_parse - The character the entity at @s stands for.
+ * @s: the text from a '&'; @avail: its length; @len: receives the entity's
+ * length.  One decoder for the named and the numeric forms, decimal and hex.
+ * Return: the code point, or 0 for text that is no entity or names no
+ * character: it is then shown as written.
+ */
+static long lsp_entity_parse(const char *s, size_t avail, size_t *len)
+{
+ size_t k = 1;
+
+ if (avail > 1 && s[1] == '#')
+  return lsp_numeric_entity_cp(s, avail, len);
+ while (k < avail && k <= LSP_ENT_NAME_LETTERS && lsp_is_letter(s[k]))
+  k++;
+ if (k >= avail || s[k] != ';' || k == 1)
+  return 0;
+ *len = k + 1;
+ return lsp_named_entity_cp(s + 1, k - 1);
+}
+
+/**
+ * lsp_icon_word - The word for a status icon, or NULL for another character.
+ */
+static const char *lsp_icon_word(long cp)
+{
+ size_t k;
+
+ for (k = 0; k < sizeof lsp_icon_words / sizeof lsp_icon_words[0]; k++)
+  if (lsp_icon_words[k].cp == cp)
+   return lsp_icon_words[k].word;
+ return NULL;
+}
+
+/**
+ * lsp_is_spent_selector - Is @cp the emoji selector that follows a symbol
+ * already shown?
+ * @symbol: set when the last thing written was a symbol.
+ *
+ * The selector only asks for the colour form of the symbol before it and takes
+ * no cell of its own, so the symbol is written without it.  A selector on its
+ * own stays, as every other character of no column does.
+ */
+static int lsp_is_spent_selector(long cp, int symbol)
+{
+ return symbol && cp == LSP_CP_VS16;
+}
+
+/**
+ * lsp_screen_draws - Can the screen draw @cp as itself?
+ * @utf8: the screen takes UTF-8 (wpe_shown_locale_is_utf8).
+ *
+ * Yes on a UTF-8 screen for a character of up to two cells, a mark of no
+ * column (a combining accent, a joiner) included, as a file shows it.  A
+ * character the locale knows no width for would be blanked by the screen,
+ * so the user gets a stand-in instead.
+ * Return: 1 when it is drawn as itself.
+ */
+static int lsp_screen_draws(long cp, int utf8)
+{
+ int w = wcwidth((wchar_t)cp);
+
+ return utf8 && w >= 0 && w <= LSP_WIDTH_WIDE;
+}
+
+/**
+ * lsp_put_unit - Copy the shown form of a unit to @out.
+ * Return: the bytes written.
+ */
+static size_t lsp_put_unit(char *out, const WpeShownUnit *u)
+{
+ memcpy(out, u->text, (size_t)u->len);
+ return (size_t)u->len;
+}
+
+/**
+ * lsp_put_codepoint - Write one character of the report as the window shows it.
+ * @out: room for WPE_SHOWN_UNIT_MAX bytes; @cp: the character; @utf8: the
+ * screen takes UTF-8; @symbol: set to 1 when a non-ASCII symbol was written.
+ *
+ * The window never gets a byte the screen cannot take.  What is written out
+ * is the shared classifier's (we_shown.h) answer: a character that reorders
+ * or hides text becomes \uNNNN.  A character the screen can draw is written
+ * as it is; any other is the word of its icon ("[ok]", "[x]", "[!]") or a
+ * '?'.  A control is not written (return 0), so its entity stays as it was.
+ * Return: the bytes written.
+ */
+static size_t lsp_put_codepoint(char *out, long cp, int utf8, int *symbol)
+{
+ const char *word;
+ unsigned char enc[E_UTF8_MAX_BYTES];
+ WpeShownUnit u;
+ int nb;
+
+ *symbol = 0;
+ if (cp < WPE_SHOWN_BLANK || (cp >= WPE_SHOWN_DEL && cp <= WPE_SHOWN_C1_LAST))
+  return 0;
+ nb = e_utf8_encode((int)cp, enc);
+ u = wpe_shown_unit(enc, nb);
+ if (u.kind != WPE_SHOWN_GLYPH || nb == 1)
+  return lsp_put_unit(out, &u);
+ *symbol = 1;
+ if (lsp_screen_draws(cp, utf8))
+  return lsp_put_unit(out, &u);
+ word = lsp_icon_word(cp);
+ if (!word)
+ {  out[0] = LSP_MARK_UNKNOWN;  return 1;  }
+ memcpy(out, word, strlen(word));
+ return strlen(word);
+}
+
+/**
+ * lsp_put_raw - Write the character that starts at @s, as it came in the text.
+ * @out: room for WPE_SHOWN_UNIT_MAX bytes; @avail: the bytes that may be read;
+ * @step: receives the bytes read.
+ *
+ * A line feed stays, a tab is a blank, any other control byte and any byte
+ * that is no character are written as the shared classifier writes them
+ * (^X, \xnn), and a character goes through the same rule as an entity's.
+ * Return: the bytes written.
+ */
+static size_t lsp_put_raw(char *out, const unsigned char *s, size_t avail,
+                          int utf8, int *symbol, size_t *step)
+{
+ WpeShownUnit u = wpe_shown_unit(s, avail > INT_MAX ? INT_MAX : (int)avail);
+ long cp;
+
+ *step = (size_t)u.bytes;
+ if (s[0] == '\n')
+ {  out[0] = '\n';  *symbol = 0;  return 1;  }
+ if (s[0] == '\t')
+ {  out[0] = ' ';  *symbol = 0;  return 1;  }
+ if (u.kind == WPE_SHOWN_GLYPH && u.bytes > 1)
+ {
+  cp = e_utf8_to_codepoint((unsigned char *)s, u.bytes);
+  if (lsp_is_spent_selector(cp, *symbol))
+   return 0;
+  return lsp_put_codepoint(out, cp, utf8, symbol);
+ }
+ *symbol = 0;
+ return lsp_put_unit(out, &u);
+}
+
+/* Strip HTML to readable plain text: tags are removed, a handful of block tags
+   become line breaks, and every entity is decoded by one decoder (see
+   e_lsp_html_to_text in we_lsp.h).  Used to turn the Metals Doctor (HTML) into
+   text we can show in a window.  Returns a malloc'd string (caller frees), or
+   NULL. */
+char *e_lsp_html_to_text(const char *html)
+{
+ size_t n = strlen(html), o = 0, i, step;
+ char *out;
+ int utf8 = wpe_shown_locale_is_utf8(), symbol = 0;
+
+ if (n > (SIZE_MAX - 1) / WPE_SHOWN_UNIT_MAX)
+  return(NULL);
+ out = malloc(n * WPE_SHOWN_UNIT_MAX + 1);
  if (!out)
   return(NULL);
  for (i = 0; i < n; )
@@ -277,30 +544,20 @@ static char *lsp_html_to_text(const char *html)
   }
   if (html[i] == '&')                      /* entity */
   {
-   if (!strncmp(html + i, "&amp;", 5))  { out[o++] = '&';  i += 5; continue; }
-   if (!strncmp(html + i, "&lt;", 4))   { out[o++] = '<';  i += 4; continue; }
-   if (!strncmp(html + i, "&gt;", 4))   { out[o++] = '>';  i += 4; continue; }
-   if (!strncmp(html + i, "&quot;", 6)) { out[o++] = '"';  i += 6; continue; }
-   if (!strncmp(html + i, "&nbsp;", 6)) { out[o++] = ' ';  i += 6; continue; }
-   if (html[i + 1] == '#')               /* numeric: &#NN; or &#xHH; */
-   {
-    int code = 0, hex = (html[i + 2] == 'x' || html[i + 2] == 'X');
-    size_t j = i + 2 + (hex ? 1 : 0);
-    while (j < n && html[j] != ';')
-    {
-     char c = html[j];
-     if (hex)
-      code = code * 16 + (c <= '9' ? c - '0' :
-                          (c | 0x20) - 'a' + 10);
-     else if (c >= '0' && c <= '9')
-      code = code * 10 + (c - '0');
-     j++;
-    }
-    if (j < n && code > 0 && code < 128)
-    {  out[o++] = (char)code;  i = j + 1;  continue;  }
-   }
+   size_t elen = 0;
+   long cp = lsp_entity_parse(html + i, n - i, &elen);
+   size_t wrote = 0;
+
+   if (cp > 0 && lsp_is_spent_selector(cp, symbol))
+   {  i += elen;  continue;  }
+   if (cp > 0)
+    wrote = lsp_put_codepoint(out + o, cp, utf8, &symbol);
+   if (wrote)
+   {  o += wrote;  i += elen;  continue;  }
   }
-  out[o++] = html[i++];
+  o += lsp_put_raw(out + o, (const unsigned char *)html + i, n - i, utf8,
+                   &symbol, &step);
+  i += step;
  }
  out[o] = '\0';
  return(out);
@@ -633,7 +890,7 @@ static void lsp_dispatch_client_command(e_lsp_session *s, struct json_object *m)
  html = a0 ? json_object_get_string(a0) : NULL;
  if (!html || !*html)
   return;
- text = lsp_html_to_text(html);
+ text = e_lsp_html_to_text(html);
  s->host.on_show_text("Metals Doctor", text ? text : html, s->host.ud);
  free(text);
 }

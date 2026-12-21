@@ -454,14 +454,22 @@ void wpe_grid_restore_rect(const SCREENCELL *saved,
  * A wide (two column) glyph also marks its own cell CELL_WIDE and, when
  * @has_room, writes a blank in the next cell tagged CELL_WIDE_SPACER.  It owns
  * the wide-cell lead and spacer invariant for the editor's text, the project
- * view, the terminal pane and every text e_pr_text draws.
+ * view, the terminal pane and every text e_pr_text draws.  A wide glyph with
+ * no room for its second half (the last column of a window) is a blank: drawn
+ * there, it would cover the scroll bar or the frame beside it, so the user
+ * sees the window's edge where it belongs and scrolls to read the glyph.
  * Return: the extra column (@cw - 1) the caller's column counter must advance,
  * 0 for a glyph of one column.
  */
 int e_put_wide_cell(int sx, int sy, int wc, int cw, int frb, int has_room)
 {
+ if (cw > 1 && !has_room)
+ {
+  e_pr_char(sx, sy, ' ', frb);
+  return 0;
+ }
  e_pr_char(sx, sy, wc, frb);
- if (cw > 1 && has_room)
+ if (cw > 1)
  {
   e_pt_flags(sx, sy, CELL_WIDE);
   e_pr_char(sx + 1, sy, ' ', frb);

@@ -516,7 +516,9 @@ When Metals has something to report about the build (its @dfn{Doctor}), xwpe
 shows it as text in a dedicated @samp{Metals Doctor} window (a one-line note in
 @samp{Messages} says it updated; the editor file keeps focus).  It is @emph{not}
 opened in an external web browser, so a headless or remote session stays
-self-contained.  The Doctor is also the place to look when hover/completion act
+self-contained.  Its status icons show as the icons on a UTF-8 terminal and
+as @samp{[ok]}, @samp{[x]} and @samp{[!]} on one that cannot draw them.  The
+Doctor is also the place to look when hover/completion act
 up: if it reports a presentation-compiler crash
 (@code{java.lang.AssertionError: asTerm called on not-a-Term}), pin a stable LTS
 Scala -- @code{//> using scala 3.3.7} -- rather than a bleeding-edge default.

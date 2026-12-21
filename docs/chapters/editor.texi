@@ -81,6 +81,12 @@ always stands between characters: @key{Page Up}, @key{Page Down},
 @kbd{Ctrl-K Y} on a block inside one row leaves the cursor where the
 deleted block began.
 
+A wide character (an emoji, a CJK letter) takes two columns.  When it
+falls on the last column of a window, that column stays blank rather than
+covering the scroll bar; scroll right to read it.  A combining accent or a
+zero-width joiner takes a column of its own on the console, so the text
+after it and the window frame stay in place.
+
 @kbd{Ctrl-U} undoes and @kbd{Ctrl-R} redoes one action at a time: an
 @key{Return} or a @key{Tab} with the indent it brought, a @key{Backspace}
 that re-indented a line, a deleted line, a replacement, every replacement

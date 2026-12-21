@@ -1273,13 +1273,14 @@ DOCTOR_REPORT = "DOCTORREPORT"
 CLANGD_NAME = "clangd"
 
 
-def install_doctor_server(tmp_path):
-    """A clangd on the PATH of the editor that pushes the Doctor report."""
+def install_doctor_server(tmp_path, report=DOCTOR_REPORT):
+    """A clangd on the PATH of the editor that pushes the Doctor report
+    @report (HTML, between the heading tags)."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     server = bindir / CLANGD_NAME
     server.write_text(FAKE_DOCTOR_SERVER % {
-        "python": sys.executable, "report": DOCTOR_REPORT,
+        "python": sys.executable, "report": report,
         "sent": str(tmp_path / DOCTOR_SENT)})
     server.chmod(0o755)
     return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", ""))}

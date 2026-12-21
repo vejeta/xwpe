@@ -10,14 +10,38 @@ Run: cd tests && source .venv/bin/activate && pytest -v test_utf8_border.py
 
 import os
 import pty
+import unicodedata
 
 import pyte
 import pytest
+from wcwidth import wcwidth
 
 import gui_owner
 
 # Workaround for pyte bug with ncurses CSI sequences
 class SafeScreen(pyte.Screen):
+    def draw(self, data):
+        """A character of no column that is not a combining mark (the
+        zero-width joiner) rides in the cell before it, as xterm and VTE
+        draw it.  pyte's own draw drops it and the rest of the write with
+        it, which no terminal does."""
+        start = 0
+        for k, ch in enumerate(data):
+            if wcwidth(ch) == 0 and not unicodedata.combining(ch):
+                if k > start:
+                    super().draw(data[start:k])
+                self._fold_into_previous(ch)
+                start = k + 1
+        if start < len(data):
+            super().draw(data[start:])
+
+    def _fold_into_previous(self, ch):
+        """@ch joins the cell left of the cursor; the cursor stays."""
+        if self.cursor.x:
+            line = self.buffer[self.cursor.y]
+            last = line[self.cursor.x - 1]
+            line[self.cursor.x - 1] = last._replace(data=last.data + ch)
+
     def set_margins(self, *args, **kwargs):
         kwargs.pop('private', None)
         super().set_margins(*args, **kwargs)
@@ -287,6 +311,57 @@ class TestKeymap:
         # Should see file content (at least partial)
         assert 'cnica' in content or 'ASCII' in content, \
             f"File content not visible: {content[:200]}"
+
+
+ZERO_WIDTH_TEXT = ("e\u0301x a\u200db \U0001F468\u200d\U0001F4BB end\n"
+                   "line2\n")
+
+
+def cells_of(line):
+    """The screen cells a captured row covers: a mark of no column rides in
+    the cell of the character before it and adds none."""
+    return len("".join(ch for ch in line if wcwidth(ch) != 0))
+
+
+def test_a_mark_of_no_column_keeps_the_frame(tmp_path):
+    """A combining accent and a zero-width joiner each have a cell of the
+    window's grid; the terminal is sent a cell for each, so the text after
+    them stays on its row and the frame on the right stays in its column.
+    Sent alone, the terminal folds the mark into the cell before it and
+    every later cell of the screen lands one column to the left."""
+    name = tmp_path / "zw.txt"
+    name.write_text(ZERO_WIDTH_TEXT, encoding="utf-8")
+    lines = run_wpe_capture(str(name), cols=80, rows=24, wait=2.0)
+    first = next((i for i, l in enumerate(lines) if "x a" in l), None)
+    assert first is not None, "\n".join(lines)
+    assert "end" in lines[first], \
+        "the text after the marks left its row:\n%s" % "\n".join(lines)
+    assert lines[first + 1].startswith("xline2"), \
+        "the next line moved:\n%s" % "\n".join(lines)
+    frame = {cells_of(l) for l in lines[first:first + 6]}
+    assert len(frame) == 1, \
+        "the right frame is not in one column: %r\n%s" \
+        % (sorted(frame), "\n".join(lines))
+
+
+EDGE_COLS = 80
+EDGE_TEXT_CELLS = 78        # a file window's text columns at 80 columns
+
+
+def test_a_wide_emoji_on_the_last_text_column_keeps_the_scroll_bar(tmp_path):
+    """A file line whose emoji would start on the window's last text column:
+    the emoji has no room for its second cell there, so the cell is blank and
+    the scroll bar beside it keeps its column, as on the rows below it."""
+    name = tmp_path / "edge.txt"
+    name.write_text("A" * (EDGE_TEXT_CELLS - 1) + "\U0001F600Z\nend\n",
+                    encoding="utf-8")
+    lines = run_wpe_capture(str(name), cols=EDGE_COLS, rows=24, wait=2.0)
+    edge = next((i for i, l in enumerate(lines) if "AAAA" in l), None)
+    assert edge is not None, "\n".join(lines)
+    assert "\U0001F600" not in lines[edge], \
+        "half an emoji is drawn on the edge:\n%s" % "\n".join(lines)
+    assert cells_of(lines[edge]) == EDGE_COLS, \
+        "the scroll bar lost its column:\n%s" % "\n".join(lines)
 
 
 class TestWideChars:

@@ -12,6 +12,7 @@ import subprocess
 
 import pytest
 from build_config import requires
+from wcwidth import wcwidth
 
 pytest.importorskip("pyte")
 
@@ -32,6 +33,12 @@ SENTENCE_START = "more than the question can show"
 
 
 pytestmark = requires("enable-ai")
+
+
+def screen_cells(row):
+    """The cells a captured row covers: a mark of no column is drawn in a cell
+    with the character before it, so it adds no cell of its own."""
+    return len("".join(ch for ch in row if wcwidth(ch) != 0))
 
 
 def _command(size, seen, tail, middle=None):
@@ -235,7 +242,7 @@ def test_combining_marks_in_a_command_are_written_out_in_the_question(tmp_path):
     assert "ZQXTAIL" in screen and "printf A > seen" in screen, screen
     assert screen.count("F1 Help") == 1, screen
     for row in screen.split("\n"):
-        assert len(row) <= 80, "a row runs past the border: " + row
+        assert screen_cells(row) <= 80, "a row runs past the border: " + row
 
 
 CYRILLIC_WORD = "привет"

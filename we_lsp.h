@@ -571,6 +571,16 @@ char *e_lsp_join_lines(const char *const *lines, int n);
  * unit-testable. */
 int e_lsp_doc_is_new(char **last, const char *body);
 
+/* A server-pushed HTML document (the Metals Doctor) as the text of a window:
+ * tags dropped, block tags as line breaks, every entity decoded through one
+ * decoder.  A status icon (check mark, cross, warning) is drawn as itself on a
+ * UTF-8 terminal that has the cells for it and as "[ok]", "[x]" or "[!]"
+ * elsewhere; an entity that names a control or no character at all stays as
+ * written, and a character that reorders or hides text (we_shown.h decides
+ * which) is written \uNNNN, from an entity or raw.  The text holds no control
+ * byte but a line feed.  Returns a malloc'd string (caller frees) or NULL. */
+char *e_lsp_html_to_text(const char *html);
+
 /* The semantic-tokens decoder, e_lsp_semantic_decode, is the owner's of the
  * server's columns (we_lsp_pos.h). */
 

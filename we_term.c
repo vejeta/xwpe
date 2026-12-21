@@ -11,6 +11,7 @@
 #include "we_keydec.h"        /* the decoder that keeps a half arrived character whole */
 #include "we_testseam.h"      /* the crash a test asked for */
 #include "we_fmt.h"           /* the owner of a sentence written into storage */
+#include "we_shown.h"         /* whether the screen takes UTF-8 */
 #ifdef UNIX
 
 #include <errno.h>
@@ -332,9 +333,7 @@ static int e_t_unicode_term = 1;
    serial console) takes the ASCII chrome fallback. */
 static void e_t_detect_unicode(void)
 {
- const char *cs = nl_langinfo(CODESET);
- e_t_unicode_term = (cs != NULL &&
-   (strstr(cs, "UTF-8") || strstr(cs, "UTF8") || strstr(cs, "utf8")));
+ e_t_unicode_term = wpe_shown_locale_is_utf8();
 }
 
 /* The decoder of the keyboard's bytes.  It lives as long as the terminal
@@ -1928,6 +1927,34 @@ static void e_t_advance_cursor(int x, int y, int width)
  }
 }
 
+#ifdef NCURSES
+#define E_T_CELL_WCHARS 3     /* a blank, a mark of no column, the end */
+
+/**
+ * e_t_cell_wchars - The characters one screen cell of @c is sent as.
+ * @wc: receives them, ended by 0.
+ *
+ * The window's grid gives a combining accent or a zero-width joiner a cell
+ * of its own (e_utf8_glyph_at), as the graphical backends draw it.  Sent
+ * alone, the terminal folds such a mark into the cell before it, so every
+ * later cell of the screen lands one column to the left and the frame breaks
+ * apart.  The mark goes out on a blank of its own instead, and the text and
+ * the frame stay where the grid put them.
+ */
+static void e_t_cell_wchars(int c, wchar_t wc[E_T_CELL_WCHARS])
+{
+ if (wcwidth((wchar_t)c) == 0)
+ {
+  wc[0] = L' ';
+  wc[1] = (wchar_t)c;
+  wc[2] = 0;
+  return;
+ }
+ wc[0] = (wchar_t)c;
+ wc[1] = 0;
+}
+#endif
+
 int e_t_refresh()
 {
  int x = cur_x, y = cur_y, i, j, c;
@@ -1985,8 +2012,9 @@ int e_t_refresh()
     {
      /* Wide character: output via add_wch for proper positioning */
      cchar_t cc;
-     wchar_t wc[2] = { (wchar_t)c, 0 };
+     wchar_t wc[E_T_CELL_WCHARS];
      int cw = wcwidth((wchar_t)c);
+     e_t_cell_wchars(c, wc);
      setcchar(&cc, wc, A_NORMAL, 0, NULL);
      add_wch(&cc);
      /* Skip placeholder cells for wide chars (emoji, CJK = 2 columns) */

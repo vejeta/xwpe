@@ -14,6 +14,7 @@
 #ifndef WE_SHOWN_H
 #define WE_SHOWN_H
 
+#include <langinfo.h>
 #include <string.h>
 
 #include "we_utf8.h"
@@ -83,6 +84,24 @@ static inline int wpe_shown_is_format_char(unsigned long cp)
  if (cp == WPE_SHOWN_LRM || cp == WPE_SHOWN_RLM) return 1;
  if (cp == WPE_SHOWN_ALM || cp == WPE_SHOWN_BOM) return 1;
  return 0;
+}
+
+/**
+ * wpe_shown_locale_is_utf8 - Does the screen take characters as UTF-8?
+ *
+ * Decided from the codeset of the locale the editor runs in (setlocale ran
+ * at start): UTF-8 there means a character past ASCII is drawn as itself;
+ * anything else (the C locale, ISO-8859-*, a serial console) gets an ASCII
+ * stand-in.  The terminal's chrome and every text that picks a stand-in ask
+ * here, so the two never disagree.
+ * Return: 1 for a UTF-8 codeset.
+ */
+static inline int wpe_shown_locale_is_utf8(void)
+{
+ const char *cs = nl_langinfo(CODESET);
+
+ return cs != NULL &&
+        (strstr(cs, "UTF-8") || strstr(cs, "UTF8") || strstr(cs, "utf8"));
 }
 
 /** shown_put_hex - Write @c as \xnn (lower-case) at @dst: four characters. */
