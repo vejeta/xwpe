@@ -58,6 +58,7 @@ void wpe_render_cairo_start_threads(void);
 #include "we_rundir.h"
 #include "we_keymap.h"
 #include "we_fmt.h"
+#include "we_crash_say.h"
 #include "we_paint.h"
 #include "we_testseam.h"
 
@@ -757,32 +758,6 @@ static int wpe_crash_file_open(void)
   return(-1);
  return(open(wpe_crash_file, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
              WPE_CRASH_FILE_MODE));
-}
-
-/**
- * wpe_crash_say - Add one line to the crash file.
- * Used only when the editor is going down on a signal: a line that did not
- * fit its buffer is left out, never written cut.  A partial write goes on
- * and an interrupted one is retried, so the file ends at a whole line.
- * Return: 0, or -1 when the line could not be written (the caller adds no
- * more lines).
- */
-static int wpe_crash_say(int fd, const char *line)
-{
- size_t left = strlen(line);
-
- while (left > 0)
- {
-  ssize_t put = write(fd, line, left);
-
-  if (put < 0 && errno == EINTR)
-   continue;
-  if (put <= 0)
-   return(-1);
-  line += put;
-  left -= (size_t) put;
- }
- return(0);
 }
 
 void WpeSignalUnknown(int sig)

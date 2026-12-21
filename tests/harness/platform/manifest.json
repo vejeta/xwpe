@@ -37,6 +37,10 @@
   {"id": "SC-platform-job-cut-13", "requirement": "The cut of a run holding an editor ends the editor", "layer": "ncurses", "test": "tests/test_job_cut.py::test_the_cut_of_a_run_holding_an_editor_ends_the_editor", "status": "new", "needs": ["pytest-xdist", "pytest-rerunfailures"]},
   {"id": "SC-platform-job-cut-14", "requirement": "A run that keeps forking while it is killed is ended within a bound and nothing of it is left", "layer": "ncurses", "test": "tests/test_job_cut.py::test_a_run_that_keeps_forking_while_it_is_killed_is_ended_within_a_bound", "status": "new"},
   {"id": "SC-platform-job-cut-15", "requirement": "The kill gives up after its bound and names what it could not end", "layer": "ncurses", "test": "tests/test_job_cut.py::test_the_kill_gives_up_after_its_bound_and_names_what_it_could_not_end", "status": "new"},
-  {"id": "SC-platform-job-cut-16", "requirement": "A run gets every cut signal at its default and an empty mask whatever the tool inherited", "layer": "ncurses", "test": "tests/test_job_cut.py::test_a_run_gets_every_cut_signal_at_its_default_and_an_empty_mask", "status": "new"}
+  {"id": "SC-platform-job-cut-16", "requirement": "A run gets every cut signal at its default and an empty mask whatever the tool inherited", "layer": "ncurses", "test": "tests/test_job_cut.py::test_a_run_gets_every_cut_signal_at_its_default_and_an_empty_mask", "status": "new"},
+  {"id": "SC-platform-crash-line-01", "requirement": "A crash file's line that a write took short is written whole: the writer goes on with the rest of it", "layer": "c-unit", "test": "test_crash_say", "status": "new"},
+  {"id": "SC-platform-crash-line-02", "requirement": "A crash file's line whose write was interrupted is tried again and written whole", "layer": "c-unit", "test": "test_crash_say", "status": "new"},
+  {"id": "SC-platform-crash-line-03", "requirement": "A write that fails ends the crash file's line: the writer says so and writes nothing more", "layer": "c-unit", "test": "test_crash_say", "status": "new"},
+  {"id": "SC-platform-crash-line-04", "requirement": "A write that takes no byte ends the crash file's line at once, so the writer never loops for ever", "layer": "c-unit", "test": "test_crash_say", "status": "new"}
  ]
 }
