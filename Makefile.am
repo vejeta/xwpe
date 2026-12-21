@@ -2692,6 +2692,7 @@ EXTRA_DIST = \
   tests/harness/skew.py \
   tests/program_gate.py \
   tests/test-waits.allow \
+  tests/one-shot-reads.allow \
   tests/harness/suite_plan.py \
   tests/harness/suite-timings.json \
   tests/test-real-tools.allow \
