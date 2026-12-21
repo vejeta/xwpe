@@ -125,7 +125,8 @@ the part that actually matters to us:
   set in `dap_process_event`), because gdb tags its banner and
   pending-breakpoint chatter as `stdout` during launch/configuration, before
   that event.  gdb, lldb-dap and dlv all send it; the first stop and
-  `e_dap_forward_output` open the gate for an adapter that does not.
+  `e_dap_forward_output` open the gate for an adapter that does not (Bloop's
+  scala-debug-adapter sends none).
 
 `dap_wfd()`/`dap_rfd()` abstract the transport fd so the message pump is
 transport-neutral; `dap_spawn` (TCP, appends `--client-addr`) and
