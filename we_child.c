@@ -175,6 +175,15 @@ static long wpe_child_rest_serial;
    while its pid is 0. */
 static WpeChild wpe_child_detached[WPE_CHILD_MAX];
 
+/* Children whose slot was let go before they were reaped: one given up on
+   (stuck in the kernel past the kill grace) and one killed with no record to
+   follow it.  They are still this process's children, and the reaper that
+   takes only the owner's own children (a program with no editor around it)
+   would otherwise never reap them: the zombie would hold its group, and so a
+   record of the table, until the program ends.  A pid is kept here until a
+   reaper takes it, so it never names another process.  0 while free. */
+static volatile sig_atomic_t wpe_child_unreaped[WPE_CHILD_MAX];
+
 /* The self-pipe: the handler writes one byte when a watched child ends; the
    fd loop watches the read end while any slot is taken. */
 #define WPE_CHILD_WAKE_DRAIN 64
@@ -897,6 +906,72 @@ static int wpe_child_watch_note(pid_t pid, int status)
 }
 
 /**
+ * wpe_child_unreaped_keep - Keep reaping a child whose slot is let go before
+ * it was reaped.
+ * @pid: the child.  SIGCHLD held.
+ *
+ * What the user gets: a program the editor gave up on, or killed with nothing
+ * left to follow it, does not stay a zombie once it ends, holding its group
+ * open so that the editor counts it as still running and refuses a start
+ * with "too many programs running".  With every entry taken (as many children
+ * stuck in the kernel as there are slots) it is not kept; a reaper that takes
+ * every child (the editor's) still reaps it.
+ */
+static void wpe_child_unreaped_keep(pid_t pid)
+{
+ int i;
+
+ for (i = 0; i < WPE_CHILD_MAX; i++)
+ {
+  if (wpe_child_unreaped[i] == 0)
+  {
+   wpe_child_unreaped[i] = pid;
+   return;
+  }
+ }
+}
+
+/**
+ * wpe_child_unreaped_forget - A child let go of has been reaped: nothing
+ * waits for its number any more.
+ * @pid: a child just reaped, by any reaper.
+ *
+ * Async-signal-safe.  Done by every reaper, so a number a reaper has taken is
+ * never waited for again, whatever process has it next.
+ */
+static void wpe_child_unreaped_forget(pid_t pid)
+{
+ int i;
+
+ for (i = 0; i < WPE_CHILD_MAX; i++)
+ {
+  if (wpe_child_unreaped[i] == pid)
+   wpe_child_unreaped[i] = 0;
+ }
+}
+
+/**
+ * wpe_child_unreaped_reap - Reap the children let go of that have ended.
+ *
+ * For the reaper that takes only the owner's own children: these are the
+ * owner's too, though no slot follows them.  Async-signal-safe.
+ */
+static void wpe_child_unreaped_reap(void)
+{
+ int i, status;
+
+ for (i = 0; i < WPE_CHILD_MAX; i++)
+ {
+  pid_t pid = wpe_child_unreaped[i];
+
+  if (pid <= 0)
+   continue;
+  if (waitpid(pid, &status, WNOHANG) == pid)
+   wpe_child_unreaped[i] = 0;
+ }
+}
+
+/**
  * wpe_child_note_ended - The SIGCHLD handler reaped @pid.
  * @pid: the child; @status: its wait status.
  *
@@ -905,6 +980,7 @@ static int wpe_child_watch_note(pid_t pid, int status)
  */
 void wpe_child_note_ended(pid_t pid, int status)
 {
+ wpe_child_unreaped_forget(pid);
  wpe_child_watch_note(pid, status);
 }
 
@@ -933,7 +1009,8 @@ void wpe_child_reap_now(void)
  * A program with no editor around it (a sync layer, a C test) also forks
  * processes it waits for itself, and a reaper that took every status would
  * leave that wait with ECHILD.  This one asks for each followed child by
- * its number, so nothing else is touched.  Async-signal-safe.
+ * its number, and for each child let go of before it was reaped, so nothing
+ * else is touched.  Async-signal-safe.
  */
 static void wpe_child_reap_owned(void)
 {
@@ -948,6 +1025,7 @@ static void wpe_child_reap_owned(void)
   if (waitpid(pid, &status, WNOHANG) == pid)
    wpe_child_note_ended(pid, status);
  }
+ wpe_child_unreaped_reap();
 }
 
 /**
@@ -1836,12 +1914,16 @@ static void wpe_child_rest_leader_gone(WpeChildRest *r, int stage, long due_ms)
  *
  * Reported, given up on or let go: the slot is freed, and the group it led
  * keeps its record, which decides what becomes of the members.  A child that
- * leads no group has no record.
+ * leads no group has no record.  A child not reaped yet (given up on, or
+ * killed with nothing to follow it) is still reaped when it ends.  SIGCHLD
+ * held.
  */
 static void wpe_child_slot_close(WpeChildSlot *w, int stage, long due_ms)
 {
  WpeChildRest *r = wpe_child_rest_find(w->pid);
 
+ if (!w->ended)
+  wpe_child_unreaped_keep(w->pid);
  wpe_child_slot_free(w);
  if (r)
   wpe_child_rest_leader_gone(r, stage, due_ms);

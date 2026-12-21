@@ -127,6 +127,7 @@ int wpe_child_rest_census_for_test(int say);
 static int fails;
 static pid_t read_pid(int fd);
 static void until_gone(pid_t pid);
+static void reap_if_left(pid_t pid);
 static void kill_known(pid_t pid);
 static void kill_group_known(pid_t id);
 
@@ -1089,8 +1090,11 @@ static void test_a_child_no_record_can_follow_is_killed_and_its_group_followed(v
 	wpe_child_end_detached(&r.c, SIGTERM);
 	wpe_child_detached_fill_for_test(0);
 	chk("the caller's record holds no process", r.c.pid, 0);
-	/* No slot follows the leader any more: its reaping is the test's. */
-	test_wait_child(leader, SLACK_BASE_MS);   /* scaled by the helper */
+	/* No slot follows the leader any more, but it is still the owner's to
+	   reap: nobody else will. */
+	until_gone(leader);
+	chk_true("the owner reaps the leader it killed", child_pid_reaped(leader));
+	reap_if_left(leader);
 	deadline = now_ms() + WPE_CHILD_END_KILL_MS + SLACK_MS;
 	while (!wpe_child_rest_gone(leader) && now_ms() < deadline)
 		wpe_fd_poll(LOOP_SLICE_MS);
@@ -1300,6 +1304,15 @@ static void until_gone(pid_t pid)
 
 	while (!child_pid_reaped(pid) && now_ms() < deadline)
 		wpe_fd_poll(LOOP_SLICE_MS);
+}
+
+/** reap_if_left - Reap this process's child @pid when the owner left it a
+ * zombie, so a row that found it so leaves no group behind for the rows
+ * after it to count. */
+static void reap_if_left(pid_t pid)
+{
+	if (pid > 0 && !child_pid_reaped(pid))
+		test_wait_child(pid, SLACK_BASE_MS);   /* scaled by the helper */
 }
 
 /** loop_while_ending - Run the loop until no end is on the ladder, or @ms. */
@@ -2814,7 +2827,10 @@ static void test_a_table_of_kept_jobs_is_not_dropped_to_make_room(void)
 /* A child that goes through the whole ladder and is given up on has its
  * group killed, not kept: the record says "killed" and the group is signalled.
  * SIGCHLD is held for the wait so the killed child stays a zombie the owner
- * has not reaped, which is how a child "does not end" for the ladder. */
+ * has not reaped, which is how a child "does not end" for the ladder.  Once
+ * it does end, the owner reaps it all the same, also with the reaper that
+ * takes only its own children: a zombie nobody reaps would hold its group,
+ * and so a record of the table, until the program ends. */
 static void test_a_child_given_up_on_has_its_group_killed_not_kept(void)
 {
 	static Run r;
@@ -2837,7 +2853,9 @@ static void test_a_child_given_up_on_has_its_group_killed_not_kept(void)
 	chk_true("as one given up on", r.how == WPE_CHILD_ENDED_UNKNOWN);
 	chk_true("the owner said it did not end", strstr(said, DID_NOT_END) != NULL);
 	chk_true("the group was killed", traced_rest(leader, "killed"));
-	test_wait_child(leader, SLACK_BASE_MS);   /* scaled by the helper; the zombie the held signal left */
+	until_gone(leader);
+	chk_true("the owner reaps what it gave up on once it has ended", child_pid_reaped(leader));
+	reap_if_left(leader);
 	chk("once it is reaped the group is gone", wpe_child_rest_gone(leader), 1);
 	close_ends(&r);
 	trace_end();
@@ -2896,21 +2914,30 @@ static void test_a_group_it_may_not_signal_is_not_empty(void)
 	wpe_child_rest_open_for_test(g, 0);
 }
 
+/** run_row - Run one row under the hang guard of its case, armed afresh: a
+ * row that waits out the end ladder several times on a loaded machine is
+ * given the case's whole time, never what the rows before it left over. */
+static void run_row(void (*row)(void))
+{
+	test_watchdog_rearm_case();
+	row();
+}
+
 static void test_what_a_start_leaves_follows_its_policy(void)
 {
 	/* The rows wait out the grace several times: the group has its own
 	   bound, as the reaper's has. */
 	test_watchdog_case("test_child (what a start's policy makes of what its "
 	                   "group leaves): a child's end never came", HANG_SECONDS);
-	test_a_start_that_says_nothing_of_what_it_leaves_is_refused();
-	test_what_a_helper_leaves_is_ended_at_its_leaders_end();
-	test_a_job_an_assistant_command_left_is_kept_until_the_editor_ends();
-	test_a_signal_that_ends_the_editor_kills_a_job_an_assistant_command_left();
-	test_an_asked_end_ends_what_an_assistant_command_left();
-	test_what_the_users_program_left_and_what_is_shared_are_spared();
-	test_a_table_of_kept_jobs_is_not_dropped_to_make_room();
-	test_a_child_given_up_on_has_its_group_killed_not_kept();
-	test_a_group_it_may_not_signal_is_not_empty();
+	run_row(test_a_start_that_says_nothing_of_what_it_leaves_is_refused);
+	run_row(test_what_a_helper_leaves_is_ended_at_its_leaders_end);
+	run_row(test_a_job_an_assistant_command_left_is_kept_until_the_editor_ends);
+	run_row(test_a_signal_that_ends_the_editor_kills_a_job_an_assistant_command_left);
+	run_row(test_an_asked_end_ends_what_an_assistant_command_left);
+	run_row(test_what_the_users_program_left_and_what_is_shared_are_spared);
+	run_row(test_a_table_of_kept_jobs_is_not_dropped_to_make_room);
+	run_row(test_a_child_given_up_on_has_its_group_killed_not_kept);
+	run_row(test_a_group_it_may_not_signal_is_not_empty);
 }
 
 int main(int argc, char **argv)
@@ -2932,66 +2959,66 @@ int main(int argc, char **argv)
 	test_watchdog_case("test_child (the owner's start, signal and end of a "
 	                   "child): a child's end never came", HANG_SECONDS);
 
-	test_twenty_children_ending_at_once_each_report_their_status();
-	test_a_child_that_ignores_sigterm_is_killed_after_the_grace();
-	test_end_returns_at_once_and_the_loop_keeps_running();
-	test_a_child_reaped_before_it_was_watched_cannot_happen();
-	test_signal_after_the_end_reaches_nobody();
-	test_signal_between_reap_and_report_reaches_nobody();
-	test_release_leaves_no_callback_and_the_owner_still_follows_the_child();
-	test_a_released_child_is_still_ended_by_the_editors_end();
+	run_row(test_twenty_children_ending_at_once_each_report_their_status);
+	run_row(test_a_child_that_ignores_sigterm_is_killed_after_the_grace);
+	run_row(test_end_returns_at_once_and_the_loop_keeps_running);
+	run_row(test_a_child_reaped_before_it_was_watched_cannot_happen);
+	run_row(test_signal_after_the_end_reaches_nobody);
+	run_row(test_signal_between_reap_and_report_reaches_nobody);
+	run_row(test_release_leaves_no_callback_and_the_owner_still_follows_the_child);
+	run_row(test_a_released_child_is_still_ended_by_the_editors_end);
 	test_watchdog_case("test_child (a sandbox child let go of or ended detached): "
 	                   "a child's end never came", HANG_SECONDS);
-	test_a_released_sandbox_child_leaves_no_descriptor_to_its_record();
-	test_a_released_sandbox_child_nobody_follows_closes_its_descriptors();
-	test_an_ended_detached_sandbox_child_moves_its_descriptors_to_the_follower();
-	test_an_ended_detached_sandbox_child_nobody_follows_closes_its_descriptors();
-	test_no_slot_fails_the_start_with_nothing_left_running();
-	test_a_full_loop_fails_the_start_with_nothing_left_open();
-	test_the_group_not_only_the_shell_is_ended();
-	test_a_member_deaf_to_sigterm_is_killed_after_its_leader_ended();
-	test_the_rest_of_a_group_whose_leader_ended_is_ended_after_the_grace();
-	test_a_group_the_editor_did_not_start_is_never_signalled();
-	test_a_group_left_running_keeps_its_record_until_a_look_finds_it_empty();
-	test_the_editors_end_reaches_an_ending_group_and_spares_a_left_one();
-	test_an_ending_group_that_emptied_is_not_waited_for();
-	test_an_end_reaped_and_not_yet_reported_is_still_owed();
-	test_a_helpers_end_is_owed_between_the_reap_and_the_report();
-	test_an_emptied_group_is_not_owed_between_the_reap_and_the_report();
-	test_a_child_no_record_can_follow_is_killed_and_its_group_followed();
-	test_a_reaped_leader_unfollowed_still_has_its_group_killed();
-	test_the_editors_end_looks_before_it_kills();
-	test_a_table_of_groups_that_may_not_be_dropped_refuses_the_start();
-	test_a_full_table_drops_the_oldest_leftover_and_says_so();
-	test_a_named_process_is_ended_alone_after_the_grace();
-	test_a_third_end_gives_the_kernel_its_kill_grace();
-	test_a_detached_child_is_ended_with_nobody_called_back();
-	test_a_child_on_a_pty_has_it_as_its_terminal();
-	test_signals_reach_only_the_leader_when_asked();
-	test_a_side_pty_is_the_debuggers_and_no_other_childs();
-	test_a_pty_child_without_a_session_is_refused_before_the_fork();
-	test_a_child_whose_terminal_is_taken_says_so_on_it();
-	test_the_terminal_refusal_is_said_with_say_failed_off();
-	test_a_dead_tty_fd_is_refused_before_the_fork();
-	test_a_tty_fd_that_is_no_terminal_is_refused_before_the_fork();
-	test_a_run_menu_program_owns_its_terminal();
-	test_a_name_of_another_terminal_is_never_opened_by_the_child();
-	test_a_tty_fd_child_has_the_editors_pty();
-	test_a_tty_fd_child_names_the_directory_on_its_terminal();
-	test_the_parent_keeps_no_slave_after_a_pty_start();
-	test_a_tty_fd_is_left_open_for_its_caller();
-	test_a_program_that_may_run_without_says_so_and_runs();
-	test_the_handlers_end_every_child_and_its_group();
-	test_a_child_in_the_editors_group_is_signalled_alone();
-	test_a_named_process_is_signalled_only_while_its_child_runs();
-	test_a_wait_inside_an_end_report_gets_the_next_end();
-	test_the_owner_says_when_its_own_kill_ended_the_child();
-	test_capture_ends_a_command_at_its_deadline_with_a_status();
-	test_capture_reads_an_output_larger_than_a_pipe_buffer();
-	test_a_command_into_a_file_takes_its_names_as_arguments();
-	test_a_slow_capture_is_named_with_its_deadline();
-	test_a_short_command_the_user_cancels_is_ended_at_once();
-	test_a_probe_is_not_ended_by_the_users_cancel();
+	run_row(test_a_released_sandbox_child_leaves_no_descriptor_to_its_record);
+	run_row(test_a_released_sandbox_child_nobody_follows_closes_its_descriptors);
+	run_row(test_an_ended_detached_sandbox_child_moves_its_descriptors_to_the_follower);
+	run_row(test_an_ended_detached_sandbox_child_nobody_follows_closes_its_descriptors);
+	run_row(test_no_slot_fails_the_start_with_nothing_left_running);
+	run_row(test_a_full_loop_fails_the_start_with_nothing_left_open);
+	run_row(test_the_group_not_only_the_shell_is_ended);
+	run_row(test_a_member_deaf_to_sigterm_is_killed_after_its_leader_ended);
+	run_row(test_the_rest_of_a_group_whose_leader_ended_is_ended_after_the_grace);
+	run_row(test_a_group_the_editor_did_not_start_is_never_signalled);
+	run_row(test_a_group_left_running_keeps_its_record_until_a_look_finds_it_empty);
+	run_row(test_the_editors_end_reaches_an_ending_group_and_spares_a_left_one);
+	run_row(test_an_ending_group_that_emptied_is_not_waited_for);
+	run_row(test_an_end_reaped_and_not_yet_reported_is_still_owed);
+	run_row(test_a_helpers_end_is_owed_between_the_reap_and_the_report);
+	run_row(test_an_emptied_group_is_not_owed_between_the_reap_and_the_report);
+	run_row(test_a_child_no_record_can_follow_is_killed_and_its_group_followed);
+	run_row(test_a_reaped_leader_unfollowed_still_has_its_group_killed);
+	run_row(test_the_editors_end_looks_before_it_kills);
+	run_row(test_a_table_of_groups_that_may_not_be_dropped_refuses_the_start);
+	run_row(test_a_full_table_drops_the_oldest_leftover_and_says_so);
+	run_row(test_a_named_process_is_ended_alone_after_the_grace);
+	run_row(test_a_third_end_gives_the_kernel_its_kill_grace);
+	run_row(test_a_detached_child_is_ended_with_nobody_called_back);
+	run_row(test_a_child_on_a_pty_has_it_as_its_terminal);
+	run_row(test_signals_reach_only_the_leader_when_asked);
+	run_row(test_a_side_pty_is_the_debuggers_and_no_other_childs);
+	run_row(test_a_pty_child_without_a_session_is_refused_before_the_fork);
+	run_row(test_a_child_whose_terminal_is_taken_says_so_on_it);
+	run_row(test_the_terminal_refusal_is_said_with_say_failed_off);
+	run_row(test_a_dead_tty_fd_is_refused_before_the_fork);
+	run_row(test_a_tty_fd_that_is_no_terminal_is_refused_before_the_fork);
+	run_row(test_a_run_menu_program_owns_its_terminal);
+	run_row(test_a_name_of_another_terminal_is_never_opened_by_the_child);
+	run_row(test_a_tty_fd_child_has_the_editors_pty);
+	run_row(test_a_tty_fd_child_names_the_directory_on_its_terminal);
+	run_row(test_the_parent_keeps_no_slave_after_a_pty_start);
+	run_row(test_a_tty_fd_is_left_open_for_its_caller);
+	run_row(test_a_program_that_may_run_without_says_so_and_runs);
+	run_row(test_the_handlers_end_every_child_and_its_group);
+	run_row(test_a_child_in_the_editors_group_is_signalled_alone);
+	run_row(test_a_named_process_is_signalled_only_while_its_child_runs);
+	run_row(test_a_wait_inside_an_end_report_gets_the_next_end);
+	run_row(test_the_owner_says_when_its_own_kill_ended_the_child);
+	run_row(test_capture_ends_a_command_at_its_deadline_with_a_status);
+	run_row(test_capture_reads_an_output_larger_than_a_pipe_buffer);
+	run_row(test_a_command_into_a_file_takes_its_names_as_arguments);
+	run_row(test_a_slow_capture_is_named_with_its_deadline);
+	run_row(test_a_short_command_the_user_cancels_is_ended_at_once);
+	run_row(test_a_probe_is_not_ended_by_the_users_cancel);
 	test_what_a_start_leaves_follows_its_policy();
 
 	if (fails) {
