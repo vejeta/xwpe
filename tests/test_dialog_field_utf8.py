@@ -191,3 +191,50 @@ def test_a_field_draws_the_cursor_after_a_wide_letter(tmp_path):
     assert plain_caret == letters.index("abc") + 3, (
         "the premise: three letters of one cell leave the caret at %d:\n%s"
         % (plain_caret, "\n".join(plain)))
+
+
+RLO = "\u202e"      # drawn as the six cells \u202e
+HISTORY_BUTTON = "v"
+
+
+def _new_text_cells(workdir, typed):
+    """The cells of the New Text row after typing @typed and Home.
+
+    A cell that holds the second half of a wide letter reads ''."""
+    with WpeSession(workdir, "foo\n") as w:
+        w.menu(ALT.SEARCH, "r")
+        w.key("foo")
+        w.key(NEW_TEXT)
+        w.key(typed, delay=0.4)
+        w.key(HOME, delay=0.4)
+        rows = w.display()
+        y = next(i for i, r in enumerate(rows) if "New Text" in r)
+        return [w.screen.buffer[y][x].data for x in range(w.screen.columns)]
+
+
+# @scenario SC-dialog-field-utf8-08
+EDGE = [
+    # 27 letters leave three cells: the six of \u202e do not fit.
+    ("escape", "a" * 27 + RLO + "b"),
+    # 29 letters leave one cell: the two of a wide letter do not fit.
+    ("wide", "a" * 29 + CJK + "b"),
+]
+
+
+@pytest.mark.parametrize("label,typed", EDGE, ids=[e[0] for e in EDGE])
+def test_a_field_keeps_a_character_that_does_not_fit_inside_it(tmp_path, label, typed):
+    """A character at the field's right edge that does not fit whole is left
+    out of the view, as a wide letter on a window's last column is.  Drawn
+    anyway, it ran over the field's scroll marker and the history button
+    beside the field."""
+    plain = _new_text_cells(str(tmp_path), "a" * 31)
+    got = _new_text_cells(str(tmp_path), typed)
+    shown = "".join(c or "@" for c in plain)
+    button = shown.index(HISTORY_BUTTON, shown.index("aaa"))
+    marker = button - 2
+    assert got[button:] == plain[button:], (
+        "the cells from the history button on changed:\n%r\n%r"
+        % ("".join(c or "@" for c in got), "".join(c or "@" for c in plain)))
+    assert got[marker] != "", (
+        "the field's marker cell holds half of a wide letter:\n%r"
+        % "".join(c or "@" for c in got))

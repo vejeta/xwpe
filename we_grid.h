@@ -161,6 +161,11 @@ int e_put_blank_cells(int sx, int sy, int cells, int last, int frb);
    counts for it. */
 int e_pr_shown_unit(int x, int y, const WpeShownUnit *u, int attr);
 
+/* Draw one unit as e_pr_shown_unit does, in at most @room cells: a unit that
+   does not fit whole is blanks up to the edge.  Every writer with a right
+   edge (a field, a list row) draws through it.  Return the cells taken. */
+int e_pr_shown_unit_in(int x, int y, const WpeShownUnit *u, int attr, int room);
+
 /* The cells a text is drawn in, for a picture of it: the name a drag carries,
    a rectangle saved for a repaint.  Return the cells written, at most @room. */
 int wpe_cells_of_text(SCREENCELL *cells, int room, const char *text, int attr);

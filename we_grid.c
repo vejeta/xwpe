@@ -873,6 +873,27 @@ int e_pr_shown_unit(int sx, int y, const WpeShownUnit *u, int attr)
 }
 
 /**
+ * e_pr_shown_unit_in - Draw one unit of a text at (@sx, @y) in at most @room
+ * cells.
+ * @u: a unit of wpe_shown_cluster; @attr: its attribute.
+ *
+ * What the user gets: a field, a list row or a caption that ends in a wide
+ * letter or an escape (^X, \u202e) stops at its own edge.  A unit that does
+ * not fit whole is blanks up to that edge, as a wide letter on a window's last
+ * column is, and never runs over the frame, the scroll marker or the button
+ * beside it.
+ * Return: the cells taken, at most @room.
+ */
+int e_pr_shown_unit_in(int sx, int y, const WpeShownUnit *u, int attr, int room)
+{
+ if (room < 1)
+  return 0;
+ if (u->cells > room)
+  return e_put_blank_cells(sx, y, room, sx + room - 1, attr);
+ return e_pr_shown_unit(sx, y, u, attr);
+}
+
+/**
  * text_cell_colour - The attribute of the character at @index of a text.
  * Return: @col_hot for the one at @hot, @col for the others.
  */

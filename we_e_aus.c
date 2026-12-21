@@ -162,8 +162,9 @@ int e_pr_str_wsd(int x, int y, char *str, int col, int b2, int n2, int col2,
   WpeShownUnit u = wpe_shown_cluster((const unsigned char *)str + at,
                                      WPE_SHOWN_UNIT_READ);
   int attr = (at >= b2 && at < b2+n2) ? col2 : col;
+  int room = nd - (x + cells) + 1;
 
-  cells += e_pr_shown_unit(x + cells, y, &u, attr);
+  cells += e_pr_shown_unit_in(x + cells, y, &u, attr, room);
   at += u.bytes;
  }
  for (i = x + cells; i <= nd; i++)
@@ -219,7 +220,7 @@ int e_schr_nchar(char *s, int x, int y, int n, int max, int frb)
  {
   WpeShownUnit u = wpe_shown_cluster(us + pos, WPE_SHOWN_UNIT_READ);
 
-  col += e_pr_shown_unit(x+col, y, &u, frb);
+  col += e_pr_shown_unit_in(x+col, y, &u, frb, max-1-col);
   pos += u.bytes;
  }
  for (; col < max; col++)
@@ -242,7 +243,7 @@ void e_pr_nstr(int x, int y, int n, char *str, int col, int col2)
   WpeShownUnit u = wpe_shown_cluster((const unsigned char *)str + at,
                                      WPE_SHOWN_UNIT_READ);
 
-  cells += e_pr_shown_unit(x+cells, y, &u, col);
+  cells += e_pr_shown_unit_in(x+cells, y, &u, col, n-1-cells);
   at += u.bytes;
  }
  if (cells < n-1)
