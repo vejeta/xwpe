@@ -8495,14 +8495,10 @@ static void test_a_view_pins_every_place_it_binds(void)
 	chk_true("the lists hold places of each kind", n > 8);
 	chk("one pin for each distinct place, no more", (long)v.pins.n, (long)n);
 	for (i = 0; i < n; i++) {
-		char real[PATH_MAX];
-
-		/* a system link (/bin) is pinned by the real folder it leads to, which is what the helper opens inside */
-		if (!realpath(places[i], real))
-			snprintf(real, sizeof real, "%s", places[i]);
-		chk_true(places[i], pin_is_exact(&v, real));
+		/* a system link (/bin) is pinned at the path the vector binds, with the identity of what it leads to */
+		chk_true(places[i], pin_is_exact(&v, places[i]));
 		kept = i < v.pins.n ? wpe_pin_entry_path(v.pins.v[i]) : NULL;
-		chk_true("the pins are in the order of the lists, the helper last", kept && strcmp(kept, real) == 0);
+		chk_true("the pins are in the order of the lists, the helper last", kept && strcmp(kept, places[i]) == 0);
 	}
 	wpe_contain_view_free(&v);
 	if (saved_path) {
@@ -9056,6 +9052,91 @@ static void test_a_place_an_overlay_shows_is_pinned_but_not_checked_inside_and_t
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 }
 
+/** vector_binds_at - Does @vec bind a host place (--bind or --ro-bind) at exactly @path? */
+static int vector_binds_at(char *const *vec, const char *path)
+{
+	size_t i;
+
+	for (i = 0; vec[i] && vec[i + 1] && vec[i + 2]; i++)
+		if ((strcmp(vec[i], "--bind") == 0 || strcmp(vec[i], "--ro-bind") == 0) && strcmp(vec[i + 2], path) == 0)
+			return 1;
+	return 0;
+}
+
+/** same_entry_is_bound - Is the place of the --same entry @entry one that @vec binds at that very path? */
+static int same_entry_is_bound(char *const *vec, const char *entry)
+{
+	const char *place = wpe_pin_entry_path(entry);
+
+	return place && vector_binds_at(vec, place);
+}
+
+/** count_linked_system - How many system places of @v are reached through a link on this host (/bin on a merged /usr). */
+static size_t count_linked_system(const WpeContainView *v)
+{
+	char real[PATH_MAX];
+	size_t i, n = 0;
+
+	for (i = 0; i < v->system.n; i++)
+		if (realpath(v->system.v[i], real) && strcmp(real, v->system.v[i]) != 0)
+			n++;
+	return n;
+}
+
+/** count_unbound_entries - How many --same entries of @vec name a path the vector binds nowhere; each is noted. */
+static size_t count_unbound_entries(char *const *vec)
+{
+	const char *entries[SAME_MAX];
+	size_t n = same_entries(vec, entries, SAME_MAX), k, unbound = 0;
+
+	chk_true("the helper is told places", n > 0);
+	for (k = 0; k < n; k++)
+		if (!same_entry_is_bound(vec, entries[k])) {
+			printf("note: compared but not bound at that path: %s\n", entries[k]);
+			unbound++;
+		}
+	return unbound;
+}
+
+/* @scenario SC-ai-contain-pin-names-the-bound-path */
+static void test_every_place_the_helper_checks_is_a_place_the_vector_binds(void)
+{
+	WpeContainView v;
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	char tree[PATH_MAX], ws[PATH_MAX], readf[PATH_MAX];
+	char *prog[] = { "/bin/sh", "-c", "true", NULL }, **vec;
+
+	if (hv_tree(tree, sizeof tree))
+		return;
+	hv_environment(tree);
+	hv_path(ws, sizeof ws, tree, "ws");
+	hv_path(readf, sizeof readf, tree, "real");
+	memset(&spec, 0, sizeof spec);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	snprintf(sys.helper, sizeof sys.helper, "%s/xwpe-contain", tree);
+	mk_file(sys.helper, "helper");
+	sys.supervised = 1;
+	spec.cwd = ws;
+	setenv(WPE_CONTAIN_ENV_READ, readf, 1);
+	chk("the view is made", wpe_contain_test_view_make(&v, &wpe_contain_tool, &sys, &spec, NULL), 0);
+	chk_true("and not refused", v.refused_why == NULL);
+	if (count_linked_system(&v) == 0)
+		printf("note: no system folder is a link on this host, so the row sees real paths only\n");
+	vec = wpe_contain_ns_argv(&v, prog);
+	chk_true("a vector is made", vec != NULL);
+	if (vec) {
+		chk("every place the helper compares is the path bubblewrap mounts, never a second reading of it",
+		    (long)count_unbound_entries(vec), 0);
+		wpe_contain_env_free(vec);
+	}
+	wpe_contain_view_free(&v);
+	unsetenv(WPE_CONTAIN_ENV_READ);
+	hv_restore(tree);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
 /* @scenario SC-ai-contain-bind-swap-p1b-many */
 static void test_a_view_with_more_places_than_the_word_can_number_is_refused(void)
 {
@@ -9364,6 +9445,7 @@ int main(int argc, char **argv)
 	test_a_changed_word_is_its_own_outcome_and_forgets_nothing();
 	test_the_changed_number_names_the_place_when_the_view_merged_two_mentions();
 	test_a_place_an_overlay_shows_is_pinned_but_not_checked_inside_and_the_plan_agrees();
+	test_every_place_the_helper_checks_is_a_place_the_vector_binds();
 	test_a_view_with_more_places_than_the_word_can_number_is_refused();
 	test_a_root_run_editor_follows_the_links_of_the_systems_folders_only();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */

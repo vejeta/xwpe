@@ -7218,14 +7218,18 @@ static void contain_pin_refuse_many(WpeContainView *v)
  * contain_pin_one - Keep the identity of one place, once for each path.
  * @v: the view; @path: the place as it will be bound.
  *
- * The entry names the place by its real path: inside the sandbox a system link (/bin) is one that
- * bubblewrap made in a folder the user owns, which the helper's walk would refuse, and the real
- * folder it leads to has the same identity.  The identity is of what the walk found.
+ * The entry names the place by the very path the vector binds, and the identity is of what the walk
+ * found there.  The helper walks that same path inside the sandbox, where it is the mount bubblewrap
+ * made (a system link such as /bin is bound as a folder at /bin), so it compares what was mounted.
+ * The path is never read a second time to name the entry: a program that swapped the place between
+ * the walk and a second reading could make the entry name another folder, which it had moved there
+ * with the planned identity, and the helper would then compare that folder while bubblewrap bound the
+ * link's target at the planned path.
  * Return: CONTAIN_PIN_OK, CONTAIN_PIN_CHANGED (the view carries the refusal) or CONTAIN_PIN_MEMORY.
  */
 static int contain_pin_one(WpeContainView *v, const char *path)
 {
- char entry[WPE_PATH_SIZE + 2 * WPE_FMT_DIGITS(unsigned long long) + 4], real[WPE_PATH_SIZE];
+ char entry[WPE_PATH_SIZE + 2 * WPE_FMT_DIGITS(unsigned long long) + 4];
  unsigned long long dev, ino;
 
  if (contain_pin_listed(v, path))
@@ -7240,11 +7244,7 @@ static int contain_pin_one(WpeContainView *v, const char *path)
   contain_pin_refuse(v, path);
   return CONTAIN_PIN_CHANGED;
  }
- if (!realpath(path, real))
-  contain_path_set(real, sizeof real, path);
- if (contain_pin_listed(v, real))
-  return CONTAIN_PIN_OK;
- if (WPE_FMT_WHOLE(entry, "%llu:%llu:%s", dev, ino, real) != WPE_FMT_OK) {
+ if (WPE_FMT_WHOLE(entry, "%llu:%llu:%s", dev, ino, path) != WPE_FMT_OK) {
   contain_pin_refuse(v, path);
   return CONTAIN_PIN_CHANGED;
  }
