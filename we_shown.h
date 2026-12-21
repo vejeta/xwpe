@@ -88,14 +88,27 @@ static inline int wpe_shown_is_format_char(unsigned long cp)
  return 0;
 }
 
-/* The invisible characters that join nothing: the zero-width space, the word
-   joiner and the invisible operators (U+2060 to U+2064), and the Mongolian
-   free variation selectors and vowel separator (U+180B to U+180E). */
+/* The invisible characters that join nothing: the zero-width space; the word
+   joiner, the invisible operators and the deprecated symmetric swapping and
+   digit shape controls (U+2060 to U+206F, the isolates among them reorder
+   text and are format characters first); the Mongolian free variation
+   selectors and vowel separator (U+180B to U+180E); the Hangul fillers; the
+   shorthand and musical format controls; and the language tag.  Apart from
+   the Mongolian selectors, these are every character glibc gives width 0
+   that Unicode's grapheme rules (UAX #29) do not let join the character
+   before it. */
 #define WPE_SHOWN_ZWSP          0x200bUL
 #define WPE_SHOWN_INVISIBLE_FIRST 0x2060UL
-#define WPE_SHOWN_INVISIBLE_LAST  0x2064UL
+#define WPE_SHOWN_INVISIBLE_LAST  0x206fUL
 #define WPE_SHOWN_MONGOLIAN_FIRST 0x180bUL
 #define WPE_SHOWN_MONGOLIAN_LAST  0x180eUL
+#define WPE_SHOWN_HANGUL_FILLER   0x3164UL
+#define WPE_SHOWN_HALFWIDTH_HANGUL_FILLER 0xffa0UL
+#define WPE_SHOWN_SHORTHAND_FIRST 0x1bca0UL
+#define WPE_SHOWN_SHORTHAND_LAST  0x1bca3UL
+#define WPE_SHOWN_MUSIC_FIRST     0x1d173UL
+#define WPE_SHOWN_MUSIC_LAST      0x1d17aUL
+#define WPE_SHOWN_LANGUAGE_TAG    0xe0001UL
 
 /**
  * wpe_shown_is_invisible_char - Is a code point an invisible character that
@@ -105,9 +118,11 @@ static inline int wpe_shown_is_format_char(unsigned long cp)
  * libc gives these width 0, as it does an accent, so width alone cannot tell
  * them apart.  A zero-width space in source code that joined the letter before
  * it could no longer be seen, stepped onto or deleted alone, so it keeps a
- * cell of its own, as it does today.  The joiner, the non-joiner and the
- * variation selectors are not in the set: they belong to the letter before
- * them, as in emoji and Indic words.  The cluster rule in we_utf8.h asks here.
+ * cell of its own, as it does today; so does a Hangul filler, which looks
+ * like nothing and would hide inside a name.  The joiner, the non-joiner, the
+ * variation selectors and the emoji tags are not in the set: they belong to
+ * the letter before them, as in emoji and Indic words.  The cluster rule in
+ * we_utf8.h asks here.
  * Return: 1 for such a character.
  */
 static inline int wpe_shown_is_invisible_char(unsigned long cp)
@@ -115,6 +130,10 @@ static inline int wpe_shown_is_invisible_char(unsigned long cp)
  if (cp == WPE_SHOWN_ZWSP) return 1;
  if (cp >= WPE_SHOWN_INVISIBLE_FIRST && cp <= WPE_SHOWN_INVISIBLE_LAST) return 1;
  if (cp >= WPE_SHOWN_MONGOLIAN_FIRST && cp <= WPE_SHOWN_MONGOLIAN_LAST) return 1;
+ if (cp == WPE_SHOWN_HANGUL_FILLER || cp == WPE_SHOWN_HALFWIDTH_HANGUL_FILLER) return 1;
+ if (cp >= WPE_SHOWN_SHORTHAND_FIRST && cp <= WPE_SHOWN_SHORTHAND_LAST) return 1;
+ if (cp >= WPE_SHOWN_MUSIC_FIRST && cp <= WPE_SHOWN_MUSIC_LAST) return 1;
+ if (cp == WPE_SHOWN_LANGUAGE_TAG) return 1;
  return 0;
 }
 

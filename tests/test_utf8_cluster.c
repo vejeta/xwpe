@@ -10,8 +10,9 @@
  *    blank, so it is seen, reached and deleted;
  *  - going right, going left and asking where a column falls always name the
  *    same places, on any row, however broken its bytes are;
- *  - a zero-width space does not join the letter before it, so it keeps its
- *    cell, while a joiner and a variation selector do join;
+ *  - a zero-width space, or any invisible character that joins nothing (a
+ *    format control, a Hangul filler), does not join the letter before it,
+ *    so it keeps its cell, while a joiner and a variation selector do join;
  *  - a screen that knows no accents (the C locale) gives every code point
  *    its own cell;
  *  - a number that is no character never gets columns or bytes.
@@ -39,6 +40,8 @@
 #define CP_DEVA_KA 0x915
 #define CP_ZWSP 0x200B
 #define CP_WORD_JOINER 0x2060
+#define CP_ZWJ 0x200D
+#define CP_ZWNJ 0x200C
 
 static int fails;
 
@@ -285,6 +288,8 @@ static void test_a_joiner_and_a_selector_join(void)
 {
   static const char heart[] = "\xE2\x9D\xA4\xEF\xB8\x8F";
   static const char virama[] = "\xE0\xA4\x95\xE0\xA5\x8D";
+  static const char zwj[] = "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9";
+  static const char zwnj[] = "\xD9\x85\xE2\x80\x8C\xDB\x8C";
   EUtf8Cluster c;
 
   chk_int("a variation selector joins: one cluster", cluster_of(heart, 6, &c), 6);
@@ -293,6 +298,45 @@ static void test_a_joiner_and_a_selector_join(void)
   chk_int("a virama joins: one cluster", cluster_of(virama, 6, &c), 6);
   chk_int("a virama joins: the base", c.base, CP_DEVA_KA);
   chk_int("a virama joins: its mark", c.nmarks, 1);
+  chk_int("a zero-width joiner joins the emoji before it", cluster_of(zwj, 11, &c), 7);
+  chk_int("a zero-width joiner joins: its mark", c.marks[0], CP_ZWJ);
+  chk_int("a zero-width non-joiner joins the letter before it", cluster_of(zwnj, 7, &c), 5);
+  chk_int("a zero-width non-joiner joins: its mark", c.marks[0], CP_ZWNJ);
+}
+
+/* Characters the locale gives no column that join nothing (Unicode's
+   grapheme rules call them controls, or letters of their own): the symmetric
+   swapping and digit shape controls, the shorthand and musical format
+   controls, the language tag, and the Hangul fillers. */
+static const int invisible_non_marks[] = {
+  0x206A, 0x206F, 0x3164, 0xFFA0, 0x1BCA0, 0x1BCA3, 0x1D173, 0x1D17A, 0xE0001
+};
+
+/** Every invisible character that joins nothing keeps a cell of its own. */
+static void test_an_invisible_character_is_not_a_mark(void)
+{
+  unsigned char row[MAX_ROW];
+  EUtf8Cluster c;
+  size_t k;
+  int n, ok = 1;
+
+  for (k = 0; k < sizeof invisible_non_marks / sizeof invisible_non_marks[0]; k++)
+  {
+    row[0] = 'a';
+    n = 1 + e_utf8_encode(invisible_non_marks[k], row + 1);
+    row[n++] = 'b';
+    if (e_utf8_cluster_at(row, n, &c) != 1)
+    {
+      printf("FAIL: U+%04X joined the letter before it\n", invisible_non_marks[k]);
+      ok = 0;
+    }
+    if (e_utf8_cluster_at(row + 1, n - 1, &c) != n - 2 || c.nmarks != 0)
+    {
+      printf("FAIL: U+%04X is not a cluster of its own\n", invisible_non_marks[k]);
+      ok = 0;
+    }
+  }
+  chk_int("an invisible character that joins nothing is not a mark", ok, 1);
 }
 
 /** A number that is no character has no columns and no bytes. */
@@ -325,6 +369,7 @@ int main(void)
   test_last_scalar_steps_into_a_cluster();
   test_a_zero_width_space_is_not_a_mark();
   test_a_joiner_and_a_selector_join();
+  test_an_invisible_character_is_not_a_mark();
   test_nothing_past_unicode_has_columns();
   test_no_mark_in_a_locale_that_knows_none();
   if (fails)
