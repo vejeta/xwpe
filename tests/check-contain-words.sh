@@ -239,7 +239,9 @@ fi
 
 BAD=$(cd "$SRCDIR" && for f in *.c; do
   [ "$f" = we_child.c ] || named_field "$f"
-  case $f in we_ai*.c) named_ai_field "$f" ;; esac
+  # the open parenthesis of the pattern keeps the case whole inside $( ):
+  # OpenBSD's ksh ends the command substitution at a pattern's bare ")"
+  case $f in (we_ai*.c) named_ai_field "$f" ;; esac
   [ "$f" = we_contain.c ] || assigned "$f"
 done)
 if [ -n "$BAD" ]; then
