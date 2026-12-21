@@ -720,12 +720,41 @@ static void test_a_whole_text_with_the_mark_is_saved_with_one(void)
  size_t n;
 
  chk("the text is taken",
-     e_eol_replace_all(b, BOM "ab\ncd\nef\n", E_BUFFER_STEP_NEW, E_EOL_ROWS), E_BUFFER_OK);
+     e_eol_replace_with_file(b, BOM "ab\ncd\nef\n", E_BUFFER_STEP_NEW, E_EOL_ROWS,
+                             E_EOL_FILE_SAVED), E_BUFFER_OK);
  chk_bytes("the first row", (const char *) b->bf[0].s, (size_t) b->bf[0].len, LIT("ab"));
  out = written(b, 1, &n);
  chk_bytes("one mark", out, n, LIT(BOM "ab\ncd\nef\n"));
  free(out);
  free_buffer(b);
+}
+
+/* A window shown its file's bytes as saved (a revert to a copy without the
+   mark) writes them back as the disk has them, no mark added; bytes taken
+   as the window's own change (a tool's write the user has not saved) keep
+   the signature the file was read with. */
+static void test_a_saved_window_follows_its_files_mark(void)
+{
+ WpeEolInfo info;
+ BUFFER *saved_b = read_bytes(LIT(BOM "ab\n"), WIDTH, &info);
+ BUFFER *taken_b = read_bytes(LIT(BOM "ab\n"), WIDTH, &info);
+ char *out;
+ size_t n;
+
+ chk("the saved bytes are taken",
+     e_eol_replace_with_file(saved_b, "cd\n", E_BUFFER_STEP_NEW, E_EOL_ROWS, E_EOL_FILE_SAVED),
+     E_BUFFER_OK);
+ out = written(saved_b, 1, &n);
+ chk_bytes("a window that is its file", out, n, LIT("cd\n"));
+ free(out);
+ chk("the changed bytes are taken",
+     e_eol_replace_with_file(taken_b, "cd\n", E_BUFFER_STEP_NEW, E_EOL_ROWS, E_EOL_FILE_TAKEN),
+     E_BUFFER_OK);
+ out = written(taken_b, 1, &n);
+ chk_bytes("a change keeps the file's mark", out, n, LIT(BOM "cd\n"));
+ free(out);
+ free_buffer(saved_b);
+ free_buffer(taken_b);
 }
 
 /* The mark belongs to the file read: a buffer made fresh for a new file has
@@ -750,8 +779,31 @@ static void test_the_mark_follows_the_file_read(void)
  free_buffer(fresh);
 }
 
+/* Text that is not a file (what another program copied, a server's or the
+   assistant's edit) is text all through: a mark at its start is a character
+   the user pastes, and the window's file keeps the signature it was read
+   with. */
+static void test_a_pasted_text_keeps_its_leading_mark(void)
+{
+ WpeEolInfo info;
+ BUFFER *b = read_bytes(LIT("x\n"), WIDTH, &info);
+ char *out;
+ size_t n;
+
+ chk("the text is taken",
+     e_eol_replace_all(b, BOM "p\n", E_BUFFER_STEP_NEW, E_EOL_NORMALIZE), E_BUFFER_OK);
+ chk_bytes("the first row holds the mark", (const char *) b->bf[0].s, (size_t) b->bf[0].len,
+           LIT(BOM "p"));
+ out = written(b, 1, &n);
+ chk_bytes("written once, as a character", out, n, LIT(BOM "p\n"));
+ free(out);
+ free_buffer(b);
+}
+
 int main(void)
 {
+ test_a_pasted_text_keeps_its_leading_mark();
+ test_a_saved_window_follows_its_files_mark();
  test_a_leading_byte_order_mark_is_not_text_and_is_saved_back();
  test_a_byte_order_mark_inside_the_text_is_text();
  test_the_mark_follows_the_file_read();

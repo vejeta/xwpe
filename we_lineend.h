@@ -58,10 +58,21 @@ typedef struct WpeEolInfo {
 #define E_BOM_NONE            0
 #define E_BOM_HAD             1
 
+/* What a window does with a file's bytes it takes whole. */
+typedef enum {
+ E_EOL_FILE_SAVED,  /* it now shows exactly what the file holds: the
+                       signature follows the bytes, mark or no mark */
+ E_EOL_FILE_TAKEN   /* it takes them as a change of its own: a leading mark
+                       is the signature, bytes without one keep the
+                       signature the file was read with */
+} WpeEolFileBytes;
+
 STRING *e_eol_lines(const unsigned char *bytes, size_t n, int mx_x, WpeEolPolicy policy,
                     WpeEolInfo *info, int *count);
 size_t  e_eol_normalize(char *out, const char *in, size_t len);
 int     e_eol_replace_all(BUFFER *b, const char *text, WpeBufferStep step, WpeEolPolicy policy);
+int     e_eol_replace_with_file(BUFFER *b, const char *bytes, WpeBufferStep step,
+                                WpeEolPolicy policy, WpeEolFileBytes kind);
 int     e_eol_append_text(BUFFER *b, const char *text, int skip_blank, WpeEolPolicy policy);
 int     e_eol_append_rows(BUFFER *b, const char *text, WpeEolPolicy policy);
 void    e_eol_nul_sentence(int count, char *buf, size_t size);

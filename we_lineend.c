@@ -578,25 +578,6 @@ STRING *e_eol_lines(const unsigned char *bytes, size_t n, int mx_x, WpeEolPolicy
 }
 
 /**
- * eol_whole_text_bom - Keep the byte order mark that starts a whole new text
- * of a buffer as the buffer's signature.
- * @b: the buffer; @text: its whole new text.
- *
- * What the user gets: a file put back from a checkpoint and shown again in
- * its window does not show its mark as a character of the first line, and
- * the next save writes one mark, not two.  A text without the mark leaves
- * what the buffer knew of its file as it was.
- * Return: @text past the mark.
- */
-static const char *eol_whole_text_bom(BUFFER *b, const char *text)
-{
- if (strncmp(text, (const char *) eol_bom, E_BOM_LEN) != 0)
-  return(text);
- b->bom = E_BOM_HAD;
- return(text + E_BOM_LEN);
-}
-
-/**
  * e_eol_replace_all - Make a buffer hold some text, changing only the lines
  * that differ.
  * @b: the buffer; @text: the whole new text; @step: how the change counts
@@ -606,9 +587,10 @@ static const char *eol_whole_text_bom(BUFFER *b, const char *text)
  * What the user gains: a tool's rewrite of a file (an accepted Edit, a
  * server's reformat) leaves every line it did not touch as it was, a
  * carriage return kept as text included, so the next Save does not change a
- * line nobody edited.  A whole text that starts with the byte order mark is
- * a file's bytes (a window reloaded after a revert): the mark is the
- * signature again (eol_whole_text_bom).  Return: as e_buffer_replace_all.
+ * line nobody edited.  The text is text all through: a byte order mark at
+ * its start (pasted from another program) is a character, and the file's
+ * own signature stays as it was read.  A file's bytes go in with
+ * e_eol_replace_with_file.  Return: as e_buffer_replace_all.
  */
 int e_eol_replace_all(BUFFER *b, const char *text, WpeBufferStep step, WpeEolPolicy policy)
 {
@@ -617,11 +599,53 @@ int e_eol_replace_all(BUFFER *b, const char *text, WpeBufferStep step, WpeEolPol
 
  if (text == NULL)
   text = "";
- text = eol_whole_text_bom(b, text);
  lines = e_eol_lines((const unsigned char *) text, strlen(text), b->mx.x, policy, NULL, &n);
  if (n < 0)
   return(E_BUFFER_NOMEM);
  return(e_buffer_replace_rows(b, lines, n, step));
+}
+
+/**
+ * eol_file_bom_take - Record the signature of a file's bytes a buffer has
+ * just taken.
+ * @b: the buffer; @had: the bytes started with the mark; @kind: as
+ * e_eol_replace_with_file's.
+ */
+static void eol_file_bom_take(BUFFER *b, int had, WpeEolFileBytes kind)
+{
+ if (had)
+  b->bom = E_BOM_HAD;
+ else if (kind == E_EOL_FILE_SAVED)
+  b->bom = E_BOM_NONE;
+}
+
+/**
+ * e_eol_replace_with_file - Make a buffer hold its file's bytes again,
+ * changing only the lines that differ.
+ * @b: the buffer; @bytes: the whole file, as a string; @step, @policy: as
+ * e_eol_replace_all's; @kind: E_EOL_FILE_SAVED when the window now shows
+ * exactly what its file holds (a revert, a put-back), E_EOL_FILE_TAKEN when
+ * it takes the bytes as a change of its own.
+ *
+ * What the user gets: a file put back from a checkpoint and shown again in
+ * its window does not show its byte order mark as a character of the first
+ * line, and the next save writes one mark, not two.  A window that shows
+ * its file as saved writes the file back as it is on the disk, mark or no
+ * mark; bytes without the mark taken as a change leave the signature the
+ * file was read with.  Return: as e_eol_replace_all.
+ */
+int e_eol_replace_with_file(BUFFER *b, const char *bytes, WpeBufferStep step,
+                            WpeEolPolicy policy, WpeEolFileBytes kind)
+{
+ int had = (bytes != NULL && strncmp(bytes, (const char *) eol_bom, E_BOM_LEN) == 0);
+ int r;
+
+ if (had)
+  bytes += E_BOM_LEN;
+ r = e_eol_replace_all(b, bytes, step, policy);
+ if (r != E_BUFFER_NOMEM)
+  eol_file_bom_take(b, had, kind);
+ return(r);
 }
 
 /**

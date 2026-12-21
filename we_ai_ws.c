@@ -3908,14 +3908,19 @@ static int ws_review_idents_differ(int final)
  * modified, so the user is asked before losing it; the bytes the file holds
  * on the disk leave the window saved, so an apply, a put-back or a revert
  * that the editor itself wrote does not make the editor write a recovery
- * file of a window that is the file, nor refuse the next `c` as unsaved.
- * The undo step is kept either way.  The caller shows the window.
+ * file of a window that is the file, nor refuse the next `c` as unsaved,
+ * and its next save writes the file's byte order mark only when the disk's
+ * bytes have one.  The undo step is kept either way.  The caller shows the
+ * window.
  */
 static void ws_window_take_text(FENSTER *w, const char *text, int on_disk)
 {
  BUFFER *b = e_window_text(w);
+ WpeEolFileBytes kind = E_EOL_FILE_TAKEN;
 
- if (e_eol_replace_all(b, text, E_BUFFER_STEP_NEW, E_EOL_ROWS) == E_BUFFER_NOMEM)
+ if (on_disk)
+  kind = E_EOL_FILE_SAVED;
+ if (e_eol_replace_with_file(b, text, E_BUFFER_STEP_NEW, E_EOL_ROWS, kind) == E_BUFFER_NOMEM)
   wpe_buffer_say_nomem(b, "the new text");
  e_buffer_cursor_set(b, b->b.y, b->b.x);
  if (on_disk) w->save = 0;
