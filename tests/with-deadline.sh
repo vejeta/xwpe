@@ -43,21 +43,31 @@
 # The group is made by the first of three ways that a child of its own
 # measures to work here.  Each way is measured before it is used, because a
 # shell takes an option and still refuses what the option asks for, and
-# because a system may not ship the program:
-#   set -m   a background child of a job control shell leads a process group
-#       of its own.  A shell with no controlling terminal turns job control
-#       off although it takes the option (dash on Linux: "can't access tty;
-#       job control turned off").  bash needs no terminal and works.
+# because a system may not ship the program.  The two that make a session
+# come first: a session has no terminal, so nothing in the tree can be
+# stopped for reading or writing one.
 #   setsid   setsid(1) keeps the PID it was given when its caller does not
 #       already lead a group, and forks when the caller does, which leaves the
 #       number of the new group unknown to the shell.
 #   python   WITH_DEADLINE_PYTHON (default python3) runs os.setsid() and then
 #       execvp, so the PID stays the command's.  The BSD CI names the
 #       interpreter its packages installed, which is not always on PATH as
-#       python3.
+#       python3.  macOS and the BSDs ship no setsid(1).
+#   set -m   a background child of a job control shell leads a process group
+#       of its own.  A shell with no controlling terminal turns job control
+#       off although it takes the option (dash on Linux: "can't access tty;
+#       job control turned off").  bash needs no terminal and works, but
+#       hands the job its caller's input, so the command reads the empty
+#       file as it does without job control.
 # Where no way works there is no group to signal.  The wrapper then says NO
 # PROCESS GROUP at the deadline and signals the command's PID, as it does
 # without WITH_DEADLINE_GROUP.  Nothing is ever ended by name.
+#
+# The tree gets TERM at the deadline and KILL after the pause, like the
+# command alone.  When the command ends on TERM but something of its group
+# is still running, the wrapper waits the rest of the pause for it and then
+# sends the group KILL: a group that still has a member keeps its number, so
+# the KILL cannot reach another program's group.
 
 if [ $# -lt 2 ]; then
 	echo "usage: with-deadline.sh SECS COMMAND [ARG...]" >&2
@@ -99,10 +109,20 @@ group_pgid() {
 }
 
 # group_running PGID - the processes of the group PGID that are still running,
-# PID and command name only.
+# PID and command name only.  A zombie has ended: only its parent's reaping
+# is left, and a member that outlived its parent is reaped by whoever
+# inherits it.
 group_running() {
-	ps -A -o pid=,pgid=,comm= 2>/dev/null |
-		awk -v g="$1" '$2 == g { print $1, $3 }'
+	ps -A -o pid=,pgid=,state=,comm= 2>/dev/null |
+		awk -v g="$1" '$2 == g && $3 !~ /^Z/ { print $1, $4 }'
+}
+
+# tree_left - the group the deadline signalled still has a running member.
+# It stays empty in the default mode, where no group is signalled.
+tree_left() {
+	[ -s "$flag/pgid" ] || return 1
+	read -r left_pgid < "$flag/pgid"
+	[ -n "$(group_running "$left_pgid")" ]
 }
 
 # group_probe STARTER... - a child that STARTER runs leads a process group of
@@ -127,10 +147,6 @@ group_probe() {
 # subshell, so what a way needs (job control) does not reach the caller before
 # the way is chosen.
 group_way() {
-	if (set -m 2>/dev/null; group_probe) 2>/dev/null; then
-		echo jobctl
-		return 0
-	fi
 	if command -v setsid > /dev/null 2>&1 &&
 		(group_probe setsid) 2>/dev/null; then
 		echo setsid
@@ -139,6 +155,10 @@ group_way() {
 	if command -v "$python_bin" > /dev/null 2>&1 &&
 		(group_probe "$python_bin" -c "$GROUP_PY") 2>/dev/null; then
 		echo python
+		return 0
+	fi
+	if (set -m 2>/dev/null; group_probe) 2>/dev/null; then
+		echo jobctl
 		return 0
 	fi
 	return 1
@@ -150,7 +170,7 @@ if [ "$group" -gt 0 ]; then
 fi
 
 case $way in
-jobctl) set -m 2>/dev/null; "$@" & ;;
+jobctl) set -m 2>/dev/null; "$@" < /dev/null & ;;
 setsid) setsid "$@" & ;;
 python) "$python_bin" -c "$GROUP_PY" "$@" & ;;
 *) "$@" & ;;
@@ -159,18 +179,18 @@ pid=$!
 
 (
 	# pause SECS - sleep, and tell the parent which sleep this is so that it
-	# can end it.  Returns 1 when the parent said the command is done: the
-	# parent writes $flag/done first and reads $flag/sleeper after, this
-	# side writes $flag/sleeper first and reads $flag/done after, so at
+	# can end it.  Returns 1 when the parent said nothing is left to end:
+	# the parent writes $flag/cut first and reads $flag/sleeper after, this
+	# side writes $flag/sleeper first and reads $flag/cut after, so at
 	# least one of them sees the other, whichever runs first.
 	pause() {
 		sleep "$1" &
 		sleeper=$!
 		echo "$sleeper" > "$flag/sleeper"
-		[ -e "$flag/done" ] && kill "$sleeper" 2>/dev/null
+		[ -e "$flag/cut" ] && kill "$sleeper" 2>/dev/null
 		wait "$sleeper" 2>/dev/null
 		: > "$flag/sleeper"
-		[ -e "$flag/done" ] && return 1
+		[ -e "$flag/cut" ] && return 1
 		return 0
 	}
 	# end_it SIGNAL - the group when the command leads one of its own, the
@@ -207,9 +227,15 @@ pid=$!
 	elif [ "$group" -gt 0 ]; then
 		echo "NO PROCESS GROUP: the command led no group of its own here, so pid $pid alone was signalled and what it started may still be running" > "$flag/running"
 	fi
+	[ -n "$pgid" ] && echo "$pgid" > "$flag/pgid"
 	end_it TERM
 	pause "$grace" || exit 0
-	end_it KILL
+	# A command the parent has collected may have left its number to
+	# another program; its group is signalled only while a member keeps
+	# that number taken.
+	if [ ! -e "$flag/done" ] || tree_left; then
+		end_it KILL
+	fi
 ) >/dev/null 2>&1 </dev/null &
 watcher=$!
 
@@ -217,10 +243,15 @@ wait "$pid"
 rc=$?
 
 : > "$flag/done"
-sleeper=
-# The watcher may remove the record between the test and the read.
-{ read -r sleeper < "$flag/sleeper"; } 2>/dev/null
-[ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
+# A tree that outlived its command keeps the rest of the pause and then
+# gets KILL; otherwise the watcher has nothing left to end.
+if ! tree_left; then
+	: > "$flag/cut"
+	sleeper=
+	# The watcher may remove the record between the test and the read.
+	{ read -r sleeper < "$flag/sleeper"; } 2>/dev/null
+	[ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
+fi
 wait "$watcher" 2>/dev/null
 
 if [ -e "$flag/fired" ]; then

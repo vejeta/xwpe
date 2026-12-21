@@ -1,7 +1,7 @@
 #!/bin/sh
 # check-with-deadline.sh -- tests/with-deadline.sh ends a command that hangs.
 #
-# Five rows, run under /bin/sh (dash on Debian, ksh on OpenBSD): the script
+# Seven rows, run under /bin/sh (dash on Debian, ksh on OpenBSD): the script
 # must not need bash.
 #
 #   1. A command that dies on TERM, under a 1 s deadline: exit 124, the
@@ -19,6 +19,13 @@
 #      running.  A system that starts no process group for a child of its
 #      /bin/sh reads SKIP: the wrapper says so in a line of its own, and the
 #      row then proves nothing.
+#   6. Group mode, a command that dies on TERM and leaves a child that
+#      ignores TERM: KILL still reaches the child after the pause, so the
+#      tree ends although its leader ended first.
+#   7. Group mode reads nothing of the caller's input, as the default mode
+#      does not: under bash, where job control makes the group, a command
+#      that reads its input sees the end at once (with a terminal it would
+#      be stopped for reading it).
 #
 # The bounds follow from the arithmetic of the script, and are not tuned:
 #
@@ -266,6 +273,58 @@ case $OUT in
 	fi
 	;;
 esac
+
+# Row 6.  The leader dies on TERM, its child ignores TERM (an ignored signal
+# stays ignored through exec).  The wrapper sees its command gone at once, and
+# the child must still get KILL after the pause.
+PIDFILE=$DIR/pid6
+GCPID=$DIR/gcpid6
+INNER=$DIR/inner6
+cat > "$INNER" <<EOF
+trap '' TERM  # workdir: a test child that must ignore TERM
+echo \$\$ > '$GCPID'
+exec sleep 30
+EOF
+group_run "echo \$\$ > '$PIDFILE'; /bin/sh '$INNER' & exec sleep 30"
+check_timeout "row 6 (group mode, child ignores TERM)"
+command_gone "row 6 (group mode, child ignores TERM)" "$PIDFILE"
+CHILD=$(cat "$GCPID" 2>/dev/null)
+case $OUT in
+*"NO PROCESS GROUP"*)
+	echo "SKIP: row 6 (group mode, child ignores TERM): no process group here"
+	[ -n "$CHILD" ] && kill -KILL "$CHILD" 2>/dev/null
+	;;
+*)
+	if [ -z "$CHILD" ]; then
+		fail "row 6 (group mode, child ignores TERM): the child never started"
+	elif child_running "$CHILD"; then
+		fail "row 6 (group mode, child ignores TERM): the child (pid $CHILD) outlived the pause after its leader ended"
+		kill -KILL "$CHILD" 2>/dev/null
+	fi
+	;;
+esac
+
+# Row 7.  Group mode under bash, with no setsid(1) and no interpreter on the
+# PATH it gets, so that job control is the way: the command's input is the
+# empty file, as an asynchronous command's is without job control.  bash
+# hands a job its caller's input, and a command that reads a terminal from a
+# background group is stopped.
+BASH_BIN=$(command -v bash 2>/dev/null)
+if [ -z "$BASH_BIN" ]; then
+	echo "SKIP: row 7 (group mode, input): no bash here"
+else
+	mkdir "$DIR/bin7"
+	for tool in sh ps awk mktemp dirname sleep rm cat; do  # workdir: the tools the wrapper itself runs, on a PATH of their own
+		ln -s "$(command -v "$tool")" "$DIR/bin7/$tool"
+	done
+	OUT=$(echo caller-input | PATH=$DIR/bin7 WITH_DEADLINE_GROUP=1 \
+		WITH_DEADLINE_PYTHON=$DIR/no-interpreter "$BASH_BIN" "$SCRIPT" 5 \
+		/bin/sh -c 'read -r x; echo "input=[$x]"' 2>&1)
+	case $OUT in
+	*"input=[]"*) ;;
+	*) fail "row 7 (group mode, input): the command read the caller's input: $OUT" ;;
+	esac
+fi
 
 if [ "$BAD" -eq 0 ]; then
 	echo "PASS: with-deadline.sh ends a hung command (124, TIMEOUT line, gone) at the deadline, waits the pause only for a command that ignores TERM, keeps a normal status, $GROUP_ROW"
