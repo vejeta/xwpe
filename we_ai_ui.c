@@ -6020,15 +6020,48 @@ static void ai_in_delete(void)
 }
 
 /**
+ * ai_in_cols_between - The columns the characters of the input from byte
+ * @from to byte @to take, a character being what Left and Right step over.
+ */
+static int ai_in_cols_between(int from, int to)
+{
+ int cols = 0;
+
+ while (from < to)
+ {
+  EUtf8Cluster c;
+
+  from += e_utf8_cluster_at((const unsigned char *)g_ai_input + from,
+                            g_ai_input_len - from, &c);
+  cols += c.cols;
+ }
+ return cols;
+}
+
+/**
  * ai_in_caret_on_line - Put the caret at column @col of the line [@bol, @eol].
  *
- * A shorter line takes the caret at its end, as the arrows do in the editor.
+ * What the user gets: Up and Down keep the column the caret is seen in, and
+ * the caret always stands between two characters: a line whose letters take
+ * more bytes than the line the caret came from never takes it inside one,
+ * where the next key typed would break that letter.  A shorter line takes
+ * the caret at its end, as the arrows do in the editor.
  */
 static void ai_in_caret_on_line(int bol, int eol, int col)
 {
- g_ai_input_pos = bol + col;
- if (g_ai_input_pos > eol)
-  g_ai_input_pos = eol;
+ int pos = bol, at = 0;
+
+ while (pos < eol)
+ {
+  int next = ai_in_next(pos);
+  int cols = ai_in_cols_between(pos, next);
+
+  if (at + cols > col)
+   break;
+  at += cols;
+  pos = next;
+ }
+ g_ai_input_pos = pos;
 }
 
 /**
@@ -6041,7 +6074,7 @@ static void ai_in_caret_on_line(int bol, int eol, int col)
 static int ai_in_vmove(int dir)
 {
  int bol = ai_in_bol(g_ai_input_pos);
- int col = g_ai_input_pos - bol;
+ int col = ai_in_cols_between(bol, g_ai_input_pos);
  int eol;
  if (dir < 0) {
   if (bol == 0)

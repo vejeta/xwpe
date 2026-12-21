@@ -127,3 +127,38 @@ def test_the_composer_steps_over_an_accent(tmp_path):
     assert _composer_letters(rows) == "Zex", (
         "the input row holds %r, wanted the Z before the letter and its "
         "accent:\n%s" % (_composer_letters(rows), "\n".join(rows)))
+
+
+UP = "\033[A"
+CTRL_J = "\n"            # a new line in the input
+EURO = "\u20ac"          # three bytes, one cell
+
+
+def _composer_rows(rows):
+    """The input's lines as drawn: the row after the prompt and the rows
+    below it, trailing blanks off."""
+    for at, row in enumerate(rows):
+        if INPUT_PROMPT in row:
+            first = row[row.find(INPUT_PROMPT) + len(INPUT_PROMPT):]
+            return [first.rstrip(" a\u2592\u25ae")] + [
+                r[2:].rstrip(" a\u2592\u25ae") for r in rows[at + 1:at + 2]]
+    return []
+
+
+# @scenario SC-ai-chat-25
+def test_up_keeps_the_caret_between_characters(tmp_path):
+    """Up keeps the caret's column as the screen shows it.  From the end of
+    the second line "ab" (column 2) it goes to column 2 of "\u20acx", after
+    the x; a caret moved by bytes landed inside the euro sign's three bytes
+    and the Z typed there broke it."""
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                    env_extra=COMPOSER_ENV, filename="t.c") as s:
+        s.key(ALT.AI); s.key("a", delay=0.6)
+        for k in (EURO, "x", CTRL_J, "a", "b", UP, "Z"):
+            s.key(k, delay=0.3)
+        rows = s.display()
+        assert s.alive(), "wpe died in the input row:\n%s" % "\n".join(rows)
+    lines = _composer_rows(rows)
+    assert lines and lines[0] == EURO + "xZ", (
+        "the input's first line is %r, wanted %r:\n%s"
+        % (lines[0] if lines else None, EURO + "xZ", "\n".join(rows)))
