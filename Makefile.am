@@ -2114,7 +2114,7 @@ test_ai_ownnames_CFLAGS = $(TEST_CFLAGS)
 # the limits and the report, and, through the owner of children (we_child.c,
 # with the refusal of an assistant start that names no profile on), what a
 # started child really gets.
-test_ai_contain_SOURCES = tests/test_ai_contain.c we_optkeys.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
+test_ai_contain_SOURCES = tests/test_ai_contain.c tests/nnp_expect.h we_optkeys.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
 test_ai_contain_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
@@ -2379,6 +2379,7 @@ EXTRA_DIST = \
   tests/test_journal.c \
   tests/test_procid.c \
   tests/procid_expect.h \
+  tests/nnp_expect.h \
   tests/test_rundir.c \
   tests/test_treedrop.c \
   tests/test_ai_contain_d185.py \

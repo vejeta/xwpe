@@ -47,6 +47,7 @@
 #include "../we_journal.h"
 #include "../we_optkeys.h"
 #include "../we_places.h"
+#include "nnp_expect.h"
 #include "../we_testseam.h"
 #include "../we_runmark.h"
 #include "../we_runhash.h"
@@ -5095,6 +5096,12 @@ static void test_the_note_is_said_once_per_session_and_not_for_a_program_that_is
 }
 
 /* @scenario SC-ai-contain-env-off-unit */
+/*
+ * The seam (main) lowers the system to no namespace, so a hosted program the mode holds gets the
+ * floor alone and its report says why nothing more holds it: `why` is filled only then, and empty
+ * when the mode is Off.  That is the witness on every system; `privs` adds the system's own word
+ * (nnp_expect.h), the only one where no-new-privileges exists.
+ */
 static void test_off_in_the_environment_holds_a_hosted_program_and_off_in_the_file_lets_it_go(void)
 {
 	WpeContainReport tool, host;
@@ -5104,11 +5111,13 @@ static void test_off_in_the_environment_holds_a_hosted_program_and_off_in_the_fi
 	wpe_contain_report(&wpe_contain_tool, &tool);
 	wpe_contain_report(&wpe_contain_host_command, &host);
 	chk_true("Off in the environment lets the assistant's own commands go", strcmp(tool.privs, "none") == 0);
-	chk_true("but not a hosted program", strcmp(host.privs, "nonewprivs") == 0);
+	chk_true("but not a hosted program: its report says why only the floor holds it", host.why[0] != '\0');
+	chk_true("and gives this system's privs word for a held program", strcmp(host.privs, NNP_EXPECT_HELD_PRIVS) == 0);
 	unsetenv(WPE_CONTAIN_ENV_MODE);
 	wpe_contain_mode_set(WPE_CONTAIN_MODE_OFF);
 	wpe_contain_report(&wpe_contain_host_command, &host);
-	chk_true("Off in the user's own file lets the hosted program go", strcmp(host.privs, "none") == 0);
+	chk_true("Off in the user's own file lets the hosted program go", host.why[0] == '\0');
+	chk_true("and says no privs word either", strcmp(host.privs, "none") == 0);
 	wpe_contain_mode_set(WPE_CONTAIN_MODE_STANDARD);
 }
 
