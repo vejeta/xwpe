@@ -100,9 +100,13 @@ struct e_dap_session {
  int           pty_master;    /* TCP only: master of the adapter's controlling pty;
                                  the debuggee's stdout/stderr arrive here.  -1 in
                                  stdio mode (output comes via DAP events). */
- int           forward_output;/* stdio: forward stdout/stderr "output" events to
-                                 the host (set once the program is running, so the
-                                 adapter's own startup banner is not echoed). */
+ int           forward_output;/* stdout/stderr "output" events are the program's
+                                 own words and go to the host.  The `process`
+                                 event that says the debuggee runs sets it, and
+                                 for an adapter that sends none the first stop
+                                 does; before it the adapter's own start-up
+                                 words arrive under the same categories and
+                                 stay out. */
  int           launch_mode_debug;/* launch arg "mode":"debug" (dlv builds the pkg);
                                  0 for adapters launched on a prebuilt binary (gdb). */
  int           minimal_launch; /* BSP/Bloop: launch carries no program/mode (the
@@ -901,9 +905,9 @@ static void dap_breakpoint_event(e_dap_session *s, struct json_object *body)
  * @s: the session; @file, @line: the top frame's source (NULL, 0 when it
  * has none, e.g. Go's pre-main entry stop).
  *
- * The program's own output is forwarded from the first stop on: gdb's
- * banner and pending-breakpoint chatter during the start would otherwise
- * clutter Messages.
+ * The program's own output is forwarded from here on for an adapter that
+ * never said the debuggee runs (no `process` event); one that does say it
+ * started forwarding earlier, at that event.
  */
 static void dap_tell_stopped(e_dap_session *s, const char *file, int line)
 {
@@ -1142,6 +1146,66 @@ static void dap_dispatch(e_dap_session *s, struct json_object *m)
   dap_handle_event(s, m);
 }
 
+/* The output categories that carry the debuggee's own words.  An adapter
+   talks about itself under another one ("console": dlv's banner, lldb-dap's
+   word for the program's exit). */
+#define DAP_OUT_STDOUT "stdout"
+#define DAP_OUT_STDERR "stderr"
+
+/**
+ * dap_output_is_programs - Does this output event carry the program's words?
+ * @cat: the event's category, NULL when it named none.
+ *
+ * Return: 1 for the two categories a program writes to, 0 for the adapter's.
+ */
+static int dap_output_is_programs(const char *cat)
+{
+ if (!cat)
+  return 0;
+ return strcmp(cat, DAP_OUT_STDOUT) == 0 || strcmp(cat, DAP_OUT_STDERR) == 0;
+}
+
+/**
+ * dap_output_event - One "output" event: the program's words to the host.
+ * @s: the session; @body: the event's body.
+ *
+ * An adapter that has no pty for the program (gdb, lldb-dap, the JVM's)
+ * carries what the program prints here, so the user reads it in Messages
+ * whatever the program printed and whenever it printed it.  Only the
+ * program's own words go on: an adapter says its own under the same
+ * categories while it starts (gdb's banner and its word for a mark it has
+ * not placed yet, dlv's word for the build it began), and those stop at the
+ * event that says the debuggee runs.  An adapter with a pty for the program
+ * (dlv) sends the program's own words there instead, not here.
+ */
+static void dap_output_event(e_dap_session *s, struct json_object *body)
+{
+ const char *txt = obj_str(body, "output");
+
+ if (!s->forward_output || !txt || !s->host.on_output)
+  return;
+ if (!dap_output_is_programs(obj_str(body, "category")))
+  return;
+ s->host.on_output(txt, s->host.ud);
+}
+
+/**
+ * dap_process_event - The adapter named the debuggee: it runs from here on.
+ * @s: the session; @body: the `process` event's body.
+ *
+ * gdb, lldb-dap and dlv all send this after the last word of their own that
+ * they tag as the program's, and the two stdio ones send it before the first
+ * line the program prints, so it is where the program's output starts: what
+ * a program prints on its way to its first breakpoint reaches the user
+ * instead of being dropped.  The event also names the process, which Quit
+ * ends when the adapter would leave it running.
+ */
+static void dap_process_event(e_dap_session *s, struct json_object *body)
+{
+ s->forward_output = 1;
+ dap_note_program_pid(s, body);
+}
+
 /* Handle an unsolicited event (output / stopped / breakpoint / terminated /
    exited). */
 static void dap_handle_event(e_dap_session *s, struct json_object *m)
@@ -1152,26 +1216,13 @@ static void dap_handle_event(e_dap_session *s, struct json_object *m)
  if (!ev)
   return;
  if (!strcmp(ev, "output"))
- {
-  /* TCP transport (dlv): the debuggee's output reaches us through the pty
-     (see e_dap_drain_output), so the only "output" events are the adapter
-     talking about itself -- drop them.  Stdio transport (gdb/lldb -dap):
-     there is no pty, so the program's stdout/stderr DO arrive here --
-     forward them, but only once the program is running (forward_output),
-     or the adapter's startup banner (also category "stdout" for gdb) would
-     be echoed into Messages. */
-  const char *cat = obj_str(body, "category");
-  const char *txt = obj_str(body, "output");
-  int is_program = cat && (!strcmp(cat, "stdout") || !strcmp(cat, "stderr"));
-  if (s->forward_output && is_program && txt && s->host.on_output)
-   s->host.on_output(txt, s->host.ud);
- }
+  dap_output_event(s, body);
  else if (!strcmp(ev, "stopped"))
   dap_stop_event(s, body);
  else if (!strcmp(ev, "breakpoint"))
   dap_breakpoint_event(s, body);
  else if (!strcmp(ev, "process"))
-  dap_note_program_pid(s, body);
+  dap_process_event(s, body);
  else if (!strcmp(ev, "terminated") || !strcmp(ev, "exited"))
  {
   if (!strcmp(ev, "exited"))

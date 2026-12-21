@@ -275,6 +275,140 @@ out:
  return rc;
 }
 
+/* ---- what the program prints before its first stop ---------------------- */
+
+/* Line 3 is the breakpoint; line 2 prints while the program still runs. */
+#define EARLY_LINE      3
+#define EARLY_WORD      "early:"   /* the program's own first word          */
+#define SEEN_TEXT_MAX   512        /* what the host was given, kept in order */
+
+static const char *EARLY_SRC =
+ "fn main() {\n"
+ "    println!(\"early: before the stop\");\n"
+ "    let n = 5;\n"                            /* line 3: the breakpoint */
+ "    println!(\"late: {}\", n);\n"
+ "}\n";
+
+/* What the host was told, and when: the order of the program's own line
+   and of the first stop is what this row is about. */
+struct out_seen {
+ int  stops;
+ int  line;
+ int  before_stop;      /* on_output calls while nothing had stopped yet */
+ char text[SEEN_TEXT_MAX];
+};
+
+static void out_stopped(const char *file, int line, const char *reason,
+                        void *ud)
+{
+ struct out_seen *o = ud;
+
+ (void)file;
+ (void)reason;
+ o->stops++;
+ o->line = line;
+}
+
+static void out_output(const char *text, void *ud)
+{
+ struct out_seen *o = ud;
+ size_t have = strlen(o->text);
+
+ if (!text)
+  return;
+ if (o->stops == 0)
+  o->before_stop++;
+ if (have < sizeof(o->text) - 1)
+  snprintf(o->text + have, sizeof(o->text) - have, "%s", text);
+}
+
+static void out_host(e_dap_host *host, struct out_seen *o)
+{
+ memset(o, 0, sizeof(*o));
+ memset(host, 0, sizeof(*host));
+ host->on_stopped = out_stopped;
+ host->on_output = out_output;
+ host->ud = o;
+}
+
+/**
+ * build_early - Write and compile the program the output row debugs.
+ * @dir: the scratch dir; @src, @bin: its two paths, told back to the caller.
+ * Return: 0 when the binary is there, -1 when it could not be built.
+ */
+static int build_early(const char *dir, char *src, char *bin)
+{
+ char cmd[800];
+ FILE *f;
+
+ snprintf(src, 300, "%s/early.rs", dir);
+ snprintf(bin, 300, "%s/early", dir);
+ if (!(f = fopen(src, "w")))
+  return -1;
+ fputs(EARLY_SRC, f);
+ fclose(f);
+ snprintf(cmd, sizeof(cmd), "rustc -g -o %s %s 2>/dev/null", bin, src);
+ if (system(cmd) != 0)
+  return -1;
+ return 0;
+}
+
+/**
+ * early_output_row - What a program prints before it stops reaches the host,
+ * and reaches it before the stop is told.
+ * @dir: the scratch dir the program is built in.
+ *
+ * lldb-dap has no pty for the program: its words arrive as "output" events,
+ * and the event that says the debuggee runs comes before the first of them,
+ * so the user reads in Messages what the program printed on its way to the
+ * breakpoint instead of losing it.
+ * Return: 0 when the row passed, or when it skipped for want of a tool.
+ */
+static int early_output_row(const char *dir)
+{
+ char *argv[] = { "lldb-dap", NULL };
+ char src[300], bin[300];
+ struct out_seen o;
+ e_dap_host host;
+ e_dap_session *s;
+ int rc = 0;
+
+ if (!have_tools())
+ {
+  printf("SKIP: lldb-dap, output printed before the first stop: lldb-dap "
+         "and rustc are required\n");
+  return 0;
+ }
+ if (build_early(dir, src, bin) != 0)
+ { rc = fail("rustc -g build of early.rs"); goto out; }
+ out_host(&host, &o);
+ s = e_dap_open_stdio(argv, bin, NULL, dir, &host);
+ if (!s)
+ { rc = fail("e_dap_open_stdio for the early-output row"); goto out; }
+ e_dap_add_breakpoint(s, src, EARLY_LINE);
+ if (e_dap_run(s) != 0)
+ { rc = fail("the early-output row did not run"); goto close; }
+ if (o.line != EARLY_LINE)
+ { printf("  (stopped at %d)\n", o.line);
+   rc = fail("the early-output row did not stop at its breakpoint");
+   goto close; }
+ if (o.before_stop == 0)
+ { rc = fail("output printed before the first breakpoint never reached "
+             "the host"); goto close; }
+ if (!strstr(o.text, EARLY_WORD))
+ { printf("  (the host was given: %s)\n", o.text);
+   rc = fail("the host did not get the program's own early line");
+   goto close; }
+ printf("PASS: lldb-dap, output printed before the first breakpoint reaches "
+        "the host: %d call(s) before the stop\n", o.before_stop);
+close:
+ e_dap_close(s);
+out:
+ unlink(src);
+ unlink(bin);
+ return rc;
+}
+
 int main(void)
 {
  char dir[] = "/tmp/xwpe-daplldb-XXXXXX";
@@ -345,6 +479,8 @@ close:
   rc = live_breakpoint_row(dir);
  if (rc == 0)
   rc = ending_editor_row(dir);
+ if (rc == 0)
+  rc = early_output_row(dir);
 out:
  unlink(rs);
  unlink(bin);

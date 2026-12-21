@@ -177,6 +177,230 @@ out:
  return rc;
 }
 
+/* ---- what the program prints before its first stop ---------------------- */
+
+/* Line 3 is the breakpoint; line 2 prints while the program still runs. */
+#define EARLY_LINE      3
+#define EARLY_WORD      "early:"   /* the program's own first word          */
+#define GDB_BANNER      "GNU gdb"  /* the adapter's own first line          */
+#define GDB_PENDING     "pending"  /* its word for a mark it has not placed */
+#define SEEN_TEXT_MAX   512        /* what the host was given, kept in order */
+
+static const char *EARLY_SRC =
+ "fn main() {\n"
+ "    println!(\"early: before the stop\");\n"
+ "    let n = 5;\n"                            /* line 3: the breakpoint */
+ "    println!(\"late: {}\", n);\n"
+ "}\n";
+
+/* What the host was told, and when: the order of the program's own line
+   and of the first stop is what these rows are about. */
+struct out_seen {
+ int  stops;
+ int  line;
+ int  ended;
+ int  before_stop;      /* on_output calls while nothing had stopped yet */
+ char text[SEEN_TEXT_MAX];
+};
+
+static void out_stopped(const char *file, int line, const char *reason,
+                        void *ud)
+{
+ struct out_seen *o = ud;
+
+ (void)file;
+ (void)reason;
+ o->stops++;
+ o->line = line;
+}
+
+static void out_output(const char *text, void *ud)
+{
+ struct out_seen *o = ud;
+ size_t have = strlen(o->text);
+
+ if (!text)
+  return;
+ if (o->stops == 0)
+  o->before_stop++;
+ if (have < sizeof(o->text) - 1)
+  snprintf(o->text + have, sizeof(o->text) - have, "%s", text);
+}
+
+static void out_ended(void *ud) { ((struct out_seen *)ud)->ended = 1; }
+
+static void out_host(e_dap_host *host, struct out_seen *o)
+{
+ memset(o, 0, sizeof(*o));
+ memset(host, 0, sizeof(*host));
+ host->on_stopped = out_stopped;
+ host->on_output = out_output;
+ host->on_terminated = out_ended;
+ host->ud = o;
+}
+
+/**
+ * build_early - Write and compile the program the output rows debug.
+ * @dir: the scratch dir; @src, @bin: its two paths, told back to the caller.
+ * Return: 0 when the binary is there, -1 when it could not be built.
+ */
+static int build_early(const char *dir, char *src, char *bin)
+{
+ char cmd[800];
+ FILE *f;
+
+ snprintf(src, 300, "%s/early.rs", dir);
+ snprintf(bin, 300, "%s/early", dir);
+ if (!(f = fopen(src, "w")))
+  return -1;
+ fputs(EARLY_SRC, f);
+ fclose(f);
+ snprintf(cmd, sizeof(cmd), "rustc -g -o %s %s 2>/dev/null", bin, src);
+ if (system(cmd) != 0)
+  return -1;
+ return 0;
+}
+
+/**
+ * early_output_row - What a program prints before it stops reaches the host,
+ * and reaches it before the stop is told.
+ * @dir, @src, @bin: the scratch dir and the program's source and binary.
+ *
+ * gdb has no pty for the program: its words arrive as "output" events, and
+ * the event that says the debuggee runs comes before the first of them, so
+ * the user reads in Messages what the program printed on its way to the
+ * breakpoint instead of losing it.
+ * Return: 0 when the row passed.
+ */
+static int early_output_row(const char *dir, const char *src, const char *bin)
+{
+ char *argv[] = { "gdb", "--interpreter=dap", NULL };
+ struct out_seen o;
+ e_dap_host host;
+ e_dap_session *s;
+ int rc = 0;
+
+ out_host(&host, &o);
+ s = e_dap_open_stdio(argv, bin, NULL, dir, &host);
+ if (!s)
+  return fail("e_dap_open_stdio for the early-output row");
+ e_dap_add_breakpoint(s, src, EARLY_LINE);
+ if (e_dap_run(s) != 0)
+ { rc = fail("the early-output row did not run"); goto close; }
+ if (o.line != EARLY_LINE)
+ { printf("  (stopped at %d)\n", o.line);
+   rc = fail("the early-output row did not stop at its breakpoint");
+   goto close; }
+ if (o.before_stop == 0)
+ { rc = fail("output printed before the first breakpoint never reached "
+             "the host"); goto close; }
+ if (!strstr(o.text, EARLY_WORD))
+ { printf("  (the host was given: %s)\n", o.text);
+   rc = fail("the host did not get the program's own early line");
+   goto close; }
+ printf("PASS: gdb-dap, output printed before the first breakpoint reaches "
+        "the host: %d call(s) before the stop\n", o.before_stop);
+close:
+ e_dap_close(s);
+ return rc;
+}
+
+/**
+ * banner_row - The adapter's own start-up words are not program output.
+ * @dir, @src, @bin: the scratch dir and the program's source and binary.
+ *
+ * gdb tags its banner and its word for a mark it has not placed yet as
+ * category "stdout", the program's own category, and sends both before it
+ * says the debuggee runs; neither belongs in Messages.
+ * Return: 0 when the row passed.
+ */
+static int banner_row(const char *dir, const char *src, const char *bin)
+{
+ char *argv[] = { "gdb", "--interpreter=dap", NULL };
+ struct out_seen o;
+ e_dap_host host;
+ e_dap_session *s;
+ int rc = 0;
+
+ out_host(&host, &o);
+ s = e_dap_open_stdio(argv, bin, NULL, dir, &host);
+ if (!s)
+  return fail("e_dap_open_stdio for the banner row");
+ e_dap_add_breakpoint(s, src, EARLY_LINE);
+ if (e_dap_run(s) != 0)
+ { rc = fail("the banner row did not run"); goto close; }
+ if (strstr(o.text, GDB_BANNER) || strstr(o.text, GDB_PENDING))
+ { printf("  (the host was given: %s)\n", o.text);
+   rc = fail("the adapter's start-up words, its banner or its pending mark, "
+             "reached the host as program output"); goto close; }
+ printf("PASS: gdb-dap, the adapter's start banner is not program output\n");
+close:
+ e_dap_close(s);
+ return rc;
+}
+
+/**
+ * ended_output_row - A program that ends without ever stopping keeps its
+ * output.
+ * @dir, @bin: the scratch dir and the program's binary.
+ *
+ * With no breakpoint there is no stop to open the output on, and the
+ * program's whole output would be lost; the user reads it in Messages like
+ * any other program's.
+ * Return: 0 when the row passed.
+ */
+static int ended_output_row(const char *dir, const char *bin)
+{
+ char *argv[] = { "gdb", "--interpreter=dap", NULL };
+ struct out_seen o;
+ e_dap_host host;
+ e_dap_session *s;
+ int rc = 0;
+
+ out_host(&host, &o);
+ s = e_dap_open_stdio(argv, bin, NULL, dir, &host);
+ if (!s)
+  return fail("e_dap_open_stdio for the ended row");
+ if (e_dap_run(s) != 0)
+ { rc = fail("the ended row did not run to the program's end"); goto close; }
+ if (!o.ended)
+ { rc = fail("the adapter never said the program ended"); goto close; }
+ if (o.stops != 0)
+ { rc = fail("a program with no breakpoint stopped anyway"); goto close; }
+ if (!strstr(o.text, EARLY_WORD))
+ { printf("  (the host was given: %s)\n", o.text);
+   rc = fail("a program that ended without a stop lost its output");
+   goto close; }
+ printf("PASS: gdb-dap, a program that ends without a stop keeps its "
+        "output\n");
+close:
+ e_dap_close(s);
+ return rc;
+}
+
+/**
+ * output_rows - The rows about what a program prints under gdb's DAP.
+ * @dir: the scratch dir they build their program in.
+ * Return: 0 when all three passed.
+ */
+static int output_rows(const char *dir)
+{
+ char src[300], bin[300];
+ int rc = 0;
+
+ if (build_early(dir, src, bin) != 0)
+  rc = fail("rustc -g build of early.rs");
+ if (rc == 0)
+  rc = early_output_row(dir, src, bin);
+ if (rc == 0)
+  rc = banner_row(dir, src, bin);
+ if (rc == 0)
+  rc = ended_output_row(dir, bin);
+ unlink(src);
+ unlink(bin);
+ return rc;
+}
+
 int main(void)
 {
  char dir[] = "/tmp/xwpe-dapgdb-XXXXXX";
@@ -252,6 +476,8 @@ close:
  e_dap_close(s);
  if (rc == 0)
   rc = live_breakpoint_row(dir);
+ if (rc == 0)
+  rc = output_rows(dir);
 out:
  unlink(rs);
  unlink(bin);

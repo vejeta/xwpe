@@ -730,8 +730,10 @@ int e_dap_run_to_first_stop(e_dap_session *s)
   return 0;
  }
  st = e_dap_wait_stop(s, 0);
- /* Program output is forwarded from here on even without a stop (the
-    program ended first); the engine did it itself for a stop. */
+ /* The last resort, for an adapter that named no process and never stopped:
+    its program's output is forwarded from here on instead of being dropped.
+    An adapter that named its process, or that stopped, was forwarded
+    earlier by the engine itself. */
  e_dap_forward_output(s);
  if (st == E_DAP_RUN_STOPPED)
   return 0;

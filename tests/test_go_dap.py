@@ -15,7 +15,7 @@ import re
 from host_tools import needs
 import time
 
-from wpe_driver import WpeSession
+from wpe_driver import WpeSession, wait_screen, wait_until
 
 # Iterative factorial: `fact` grows 1 -> 1 -> 2 -> 6 -> 24 -> 120 as the loop
 # runs, so a watch on it shows several distinct values while stepping.
@@ -169,25 +169,22 @@ def test_go_dap_step_past_end_exits_cleanly(tmp_path):
 
 
 def test_go_dap_program_output_in_messages(tmp_path):
-    """The debuggee's stdout reaches Messages (DAP output events, category
-    stdout), while the adapter's own console chatter is filtered out.  Run with
-    no breakpoint and continue to the end."""
+    """The debuggee's stdout reaches Messages, while the adapter's own console
+    chatter is filtered out.  The two presses of Run are what a user makes:
+    the first starts the session (dlv builds the package, then stops at the
+    entry), the second continues to the end, where the program prints."""
     _write_go_module(tmp_path)
     with WpeSession(str(tmp_path), PROG, filename="main.go", wait=2.0) as w:
-        w.key(CTRL_G, "r", delay=6.0)        # stops at the entry (dlv builds first)
-        time.sleep(2.0)
-        w._drain(2.0)
-        # Continue until the program prints; tolerate a cold `go build` by
-        # retrying with a generous per-iteration wait.
-        for _ in range(8):
-            w.key(CTRL_G, "r", delay=2.5)
-            w._drain(1.5)
-            if "factorial:" in _text(w):
-                break
+        w.key(CTRL_G, "r", delay=1.0)        # start: dlv builds, stops at main
+        assert wait_until(w, lambda: _mark_line(w) is not None, tmo=60,
+                          what="the entry stop dlv reports"), \
+            "the Go DAP session never stopped at its entry:\n%s" % _text(w)
+        w.key(CTRL_G, "r", delay=1.0)        # continue to the program's end
+        assert wait_screen(w, "result: 120", tmo=30), \
+            "program stdout (result: 120) did not reach Messages:\n%s" \
+            % _text(w)
         assert w.alive(), "wpe died running the Go program to completion"
         text = _text(w)
-        assert "result: 120" in text, \
-            "program stdout (result: 120) did not reach Messages:\n%s" % text
         assert "dlv help" not in text, \
             "dlv adapter banner leaked into Messages:\n%s" % text
 

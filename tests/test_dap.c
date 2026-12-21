@@ -955,6 +955,57 @@ static void test_only_a_launched_local_program_is_named(void)
  end_session(s, conn, lfd, &rd);
 }
 
+/* Send one `output` event of @category carrying @text (JSON text: the
+   caller escapes it), and pump it as the editor's loop does. */
+static void output_event(int conn, e_dap_session *s, const char *category,
+                         const char *text)
+{
+ char buf[ADAPTER_BUF];
+
+ snprintf(buf, sizeof buf,
+          "{\"seq\":3,\"type\":\"event\",\"event\":\"output\","
+          "\"body\":{\"category\":\"%s\",\"output\":\"%s\"}}", category, text);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "an output event ended the run");
+}
+
+/* An adapter says its own words under the program's categories while it
+ * starts (gdb's banner and its pending mark, dlv's word for the build it
+ * began), and names the debuggee when it starts it.  That event, not the
+ * first stop, tells the two apart, so what a program prints on its way to
+ * its first breakpoint reaches the user, and the adapter's start-up words
+ * stay out.  The adapters' order was measured on the wire: gdb, lldb-dap and
+ * dlv all send the event after their own words and before the program's. */
+static void test_program_output_starts_at_the_process_event(void)
+{
+ char body[ADAPTER_BUF / 4];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ output_event(conn, s, "stdout", "banner\\n");
+ CHECK(r.out[0] == '\0', "an adapter's own word, sent before it said the "
+                         "debuggee runs, was taken for the program's");
+ snprintf(body, sizeof body,
+          "{\"name\":\"p\",\"systemProcessId\":%d,"
+          "\"isLocalProcess\":true,\"startMethod\":\"launch\"}", PID_LAUNCHED);
+ process_event(conn, s, body);
+ output_event(conn, s, "stdout", "early\\n");
+ CHECK(strstr(r.out, "early") != NULL, "what a program printed before its "
+                                       "first stop was dropped");
+ output_event(conn, s, "console", "chatter\\n");
+ CHECK(strstr(r.out, "chatter") == NULL, "an adapter's word under its own "
+                                         "category was taken for output");
+ end_session(s, conn, lfd, &rd);
+}
+
 /* The breakpoint answer of TEST_FILE lines 6 (pending) and 9 (verified). */
 static void answer_breakpoints_pending(char *dst, size_t sz, int seq)
 {
@@ -2918,6 +2969,7 @@ int main(int argc, char **argv)
  RUN(test_start_refused);
  RUN(test_pump_going_stopped_ended);
  RUN(test_only_a_launched_local_program_is_named);
+ RUN(test_program_output_starts_at_the_process_event);
  RUN(test_late_breakpoints_during_stack_trace);
  RUN(test_frame_path_longer_than_1023_is_kept_whole);
  RUN(test_events_during_evaluate_are_delivered);
@@ -2970,7 +3022,8 @@ int main(int argc, char **argv)
         "events during waits, stop before its resume answer, pause, stops "
         "read with the start's last answer, an answer read with evaluate's, "
         "refused continue, evaluate's frame, no block before ready, end in "
-        "mid-message, the program named only when launched here), quit (answered, silent, SIGTERM before SIGKILL, "
+        "mid-message, the program named only when launched here, its output "
+        "from the event that names it), quit (answered, silent, SIGTERM before SIGKILL, "
         "a late stop location, an adapter that floods, during the start, "
         "a forgotten session's timers) and requests by callback (an answer "
         "among events, a late answer dropped, the deadline, the next one's "

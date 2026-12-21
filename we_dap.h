@@ -188,7 +188,9 @@ int  e_dap_start_give_up(e_dap_session *s);
 void e_dap_start_hold_after_initialize(e_dap_session *s);
 int  e_dap_start_go_on(e_dap_session *s);
 /* Forward the program's output to on_output from now on, also before any
- * stop (a program that ends before its first stop). */
+ * stop.  The engine already does this at the event that says the debuggee
+ * runs, so a caller needs it only for an adapter that sends no such event
+ * and a program that ends before its first stop. */
 void e_dap_forward_output(e_dap_session *s);
 /* The adapter's PID when it is this process's child, else 0 (Scala: the
  * build server hosts it). */

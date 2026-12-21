@@ -138,7 +138,7 @@ tests/test_file_manager_folder.py WS=20
 tests/test_find_regex_owner.py WS=2
 tests/test_ga68.py WS=2
 tests/test_ga68_debug.py WS=3
-tests/test_go_dap.py WS=5
+tests/test_go_dap.py WS=4
 tests/test_gopls_lsp.py WS=4
 tests/test_gui_owner.py WS=9
 tests/test_hold_drag_ends.py WS=1
@@ -272,7 +272,7 @@ tests/x11/test_write_owner.py WS=1
 # the owner's waits; what is left is counted here.
 tests/test_ai_host_nudge.py WT=1
 tests/test_ai_scroll.py WT=1
-tests/test_go_dap.py WT=2
+tests/test_go_dap.py WT=1
 tests/test_run_kind.py WT=1
 # Rule WU, measured on the tree.  Each site calls an owner wait that returns
 # False when its time runs out (wait_until, wait_screen, wait_trace,
