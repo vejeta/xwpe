@@ -169,6 +169,7 @@ extern const WpeContainProfile wpe_contain_local_model;   /* an engine that talk
    reported the way the wrapper reports it, which the end-ladder rows catch).
    The report names it when set. */
 #define WPE_CONTAIN_ENV_FORCE    "XWPE_AI_CONTAIN_FORCE"
+#define WPE_CONTAIN_ENV_SWAP     "XWPE_AI_CONTAIN_SWAP"   /* test seam: "<before|after>:<place>:<target>", one swap of a place for a link (test runs only) */
 #define WPE_CONTAIN_FORCE_NONE      "none"
 #define WPE_CONTAIN_FORCE_NO_PASTA  "no-pasta"
 #define WPE_CONTAIN_FORCE_NAIVE_PID1 "naive-pid1"
@@ -475,6 +476,7 @@ typedef struct WpeContainView {
  WpeContainList sockets;         /* a socket, bound read-write (the signing agent) */
  WpeContainList pins;            /* the identity of every place the host's tree gives the sandbox, as "DEV:INO:PATH", once
                                     for each path, in the order the helper will be told them (contain_view_pin) */
+ const char *profile_name;       /* the profile's name ("tool", "git"): the test swap seam asks it, nothing else does */
  WpeContainList overlays;       /* git folders shown as read-only with a private upper layer: a write (a filter's
                                     own store, as git-lfs keeps) lands in the upper and is dropped with it */
  WpeContainList overlay_uppers;  /* the upper layer of each overlay, same order */
@@ -615,6 +617,8 @@ void wpe_contain_system(WpeContainSystem *s);
 /* Arm the swap of @place at @point: the next start renames @place to "@place.aside" and puts a link to
    @target at its name, once.  @place NULL disarms.  For the unit tests only. */
 void wpe_contain_test_swap_arm(int point, const char *place, const char *target);
+/* Lower the most places a view may have (the helper's word numbers 65536), or restore it with 0. */
+void wpe_contain_test_pins_max(size_t most);
 
 /* Seams for the unit tests of the names owner (the functions behind them are static). */
 int wpe_contain_test_view_make(WpeContainView *v, const WpeContainProfile *p, const WpeContainSystem *sys,
@@ -839,6 +843,8 @@ void wpe_contain_git_pin_forget(void);
 int  wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
                            const WpeChildSpec *spec);
 void wpe_contain_plan_free(WpeContainPlan *plan);
+/* The plan's list of the view's pins, as wpe_contain_plan_make keeps it (for the unit tests). */
+int  wpe_contain_test_plan_pins(WpeContainPlan *plan, const WpeContainView *v);
 
 /* The one way an assistant child is started: the profile's plan is made in the
    parent, the start is made as the assistant's (origin and containment set

@@ -1047,8 +1047,13 @@ project that leads out counts as outside) and judges where a path really lands:
     link (or lies below one) by then is not shown: the command is not started
     and the row says `[AI] not started: <folder> was replaced while the
     command was being started, so nothing was run. Start it again once nothing
-    is changing that folder.` Links that the system itself made (`/bin`,
-    `/lib64` on a merged `/usr`) are followed;
+    is changing that folder.` The same is checked again inside the finished
+    sandbox, by `xwpe-contain` before the command runs: a folder that was
+    swapped for a link (or for any other folder) after the plan, while the
+    command was being started, is not shown either, and the row says the same
+    sentence. Links that the system itself made (`/bin`, `/lib64` on a merged
+    `/usr`) are followed, and an editor run as root follows those that root's
+    own folders hold;
   - none of the places where a home keeps credentials, even when something
     bound over them holds them (a workspace that is your home, a granted
     folder that holds `~/.ssh`): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`,

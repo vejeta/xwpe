@@ -93,6 +93,23 @@
 #define WPE_CONTAIN_NORUN_FLAG   0x20000000
 #define WPE_CONTAIN_NORUN_ERRNO_MASK 0xffff
 
+/* A place of the sandbox that is not the folder the editor planned.  The editor lists the identity
+   of every place the host's tree gives the sandbox as one option each:
+
+     --same DEV:INO:PATH
+
+   in the order of the plan's list of pins.  Before it does anything else the helper opens each PATH
+   inside the sandbox the way the editor did (we_pin.h) and compares the device and inode.  A
+   difference means a program replaced the place between the plan and the mount: the helper writes
+   CHANGED with the number (from 0) of the first entry that differs and ends, and the command is not
+   run.  The word is above every wait status (16 bits), above no other flag and below STARTED, and
+   only the helper can write it.  The number has 16 bits, so a view of more places than
+   WPE_CONTAIN_SAME_MAX is refused when it is planned. */
+#define WPE_CONTAIN_OPT_SAME         "--same"
+#define WPE_CONTAIN_CHANGED_FLAG     0x08000000
+#define WPE_CONTAIN_CHANGED_MASK     0xffff
+#define WPE_CONTAIN_SAME_MAX         (WPE_CONTAIN_CHANGED_MASK + 1)
+
 /* The helper's sentences about a command it did not run.  One text: the
    helper says them on its own stream, the editor builds the result of a start
    that did not run the command from them, and a child the editor starts

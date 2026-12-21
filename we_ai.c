@@ -723,7 +723,8 @@ static void ai_capture_take_end(struct wpe_ai_capture *c, int wstatus, int how)
  else
   c->status = AI_CAPTURE_SIGNAL_BASE + SIGKILL;
  if (c->typed_refusal && how == WPE_CHILD_ENDED &&
-     (c->child.outcome == WPE_CHILD_OUTCOME_UNSTARTED || c->child.outcome == WPE_CHILD_OUTCOME_REFUSED))
+     (c->child.outcome == WPE_CHILD_OUTCOME_UNSTARTED || c->child.outcome == WPE_CHILD_OUTCOME_REFUSED ||
+      c->child.outcome == WPE_CHILD_OUTCOME_CHANGED))
   c->status = WPE_FACE_EXIT_REFUSED;
 }
 

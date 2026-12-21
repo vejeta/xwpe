@@ -15,6 +15,8 @@
 #include <stddef.h>
 #include <sys/types.h>
 
+#include "we_path.h"
+
 struct WpeStartPlan;
 
 /* At most sixteen at once: the debugger or an adapter, jdb's program, four
@@ -95,6 +97,9 @@ typedef enum {
                                     outside it; the group alone until then */
 } WpeChildReach;
 
+/* Room for one pin as the plan writes it: two numbers, two colons and a path. */
+#define WPE_CHILD_PLACE_SIZE (WPE_PATH_SIZE + 64)
+
 /* How an assistant child is held, prepared in the parent by we_contain.c and
    only read in the child: the program to run (resolved to an absolute path,
    never searched for after the fork), the environment it is given instead of
@@ -119,6 +124,10 @@ typedef struct WpeChildContain {
                                     status comes back */
  int unstarted_note;             /* WPE_CHILD_NOTE_*: what the plan knows that explains a start the
                                     sandbox never began (WpeChild.unstarted_note carries it to the end) */
+ char *const *places;            /* the places the plan pinned ("DEV:INO:PATH", in the order of the
+                                    helper's --same entries), or NULL: the start keeps a copy, so
+                                    the end can name the place the helper found replaced */
+ size_t places_n;                /* how many */
  int words_apart;                /* the programs the sandbox puts before the command write on
                                     the child's standard error, which the owner reads apart
                                     and sends to the trace (the helper stream, see
@@ -246,8 +255,12 @@ typedef struct {
                                     start */
  int outcome;                    /* WPE_CHILD_OUTCOME_*: what the helper's channel said
                                     about the start, set when the end is reported */
- int outcome_arg;                /* NORUN: the errno; REFUSED: the missing holds */
- int unstarted_note;             /* WPE_CHILD_NOTE_*: copied from the plan at the start, said if the
+ int outcome_arg;                /* NORUN: the errno; REFUSED: the missing holds; CHANGED: the number of the place */
+ char *places;                   /* a supervised child: the plan's pins, each text ended by a NUL, kept
+                                    until the end is reported (or the child given up) */
+ size_t places_n;                /* how many texts */
+ char changed_place[WPE_CHILD_PLACE_SIZE];  /* CHANGED: the text of the place that was replaced */
+ int unstarted_note;            /* WPE_CHILD_NOTE_*: copied from the plan at the start, said if the
                                     sandbox never began */
  int helper_stream;              /* err_fd is the owner's, not the caller's: the sandbox's
                                     own words, read at the child's end into the trace and
@@ -271,6 +284,7 @@ void wpe_child_helper_stream_line(const char *text, size_t len);
 #define WPE_CHILD_OUTCOME_UNSTARTED 4   /* the helper said nothing: a wrapper failed before it ran */
 #define WPE_CHILD_OUTCOME_LOST      5   /* started, and no end word: the helper was killed */
 #define WPE_CHILD_OUTCOME_ENDED     6   /* the editor ended it (a deadline, Esc): never "not run" */
+#define WPE_CHILD_OUTCOME_CHANGED   7   /* the helper found a planned place replaced and ran nothing (outcome_arg: its number) */
 
 /* The end of a child started with wpe_child_start: reported once, from the
    fd loop.  @how is WPE_CHILD_ENDED, or WPE_CHILD_ENDED_UNKNOWN for one the

@@ -1117,8 +1117,13 @@ link that you could have made, and its identity is kept.  A folder that has
 become a link, or lies below one, by then is not shown: the command is not
 started, and the row says @samp{[AI] not started: @var{folder} was replaced
 while the command was being started, so nothing was run.  Start it again once
-nothing is changing that folder.}  Links that the system itself made
-(@file{/bin} and @file{/lib64} on a merged @file{/usr}) are followed.
+nothing is changing that folder.}  The same is checked again inside the
+finished sandbox, by @command{xwpe-contain} before the command runs: a folder
+swapped for a link, or for any other folder, after the plan and while the
+command was being started is not shown either, and the row says the same
+sentence.  Links that the system itself made (@file{/bin} and @file{/lib64} on
+a merged @file{/usr}) are followed, and an editor run as root follows those
+that root's own folders hold.
 
 The places where a home keeps credentials are hidden even when something bound
 over them holds them, as when the workspace is your home or a granted folder

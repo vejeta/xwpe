@@ -1852,9 +1852,11 @@ Changes
   tests/test_ai_contain.c.
 
 * The sandbox no longer shows another folder when a running program swaps
-  one of its folders for a link while a command is being planned: the
-  command is not started and the pane names the folder.  Links that the
-  system made (`/bin`, `/lib64`) still work.
+  one of its folders for a link while a command is being planned or
+  started: the command is not started and the pane names the folder.  The
+  sandbox's first process looks at every folder again before it runs the
+  command.  Links that the system made (`/bin`, `/lib64`) still work, and so
+  does an editor run as root.
 
 * When your workspace holds a place the assistant's commands must not see
   (your home with `~/.config/gh` in it, say), a command can no longer

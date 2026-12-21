@@ -49,6 +49,7 @@
 
 #include "we_contain_lock.h"
 #include "we_contain_proto.h"
+#include "we_pin.h"
 #include "we_platform.h"
 #ifdef WPE_CONTAIN_FACE
 #include "we_contain_face.h"
@@ -63,6 +64,7 @@
 #define HELPER_READ_MAX 32              /* control bytes read at once */
 #define HELPER_PROBE_LINE_MAX 512       /* the probe's one line */
 #define HELPER_NULL_DEVICE "/dev/null"
+#define HELPER_SAY_CHANGED "xwpe-contain: a place was replaced after it was planned, so nothing is run: "
 #define HELPER_KEPT_MIN 3               /* the kept copy of the helper stream lies above the standard three */
 #define HELPER_MARKS_MAX 100000         /* the most lines --say-mark writes */
 #define HELPER_WORDS_STDERR (-1)        /* the helper's words go to the descriptor 2 it was started with */
@@ -78,6 +80,12 @@ typedef struct {
  int err;                               /* HELPER_ERR_* */
  long marks;                            /* lines --say-mark writes on the helper stream */
 } HelperStreams;
+
+/* The places the editor planned (--same entries, "DEV:INO:PATH"), as the command line gave them. */
+typedef struct {
+ const char **entry;                    /* each points into argv */
+ int n;
+} HelperPlaces;
 
 static volatile sig_atomic_t helper_child_ended;
 static int helper_words_fd = HELPER_WORDS_STDERR;   /* where helper_say writes: see helper_command_streams */
@@ -489,21 +497,45 @@ static int helper_streams_option(HelperStreams *streams, char **argv, int argc, 
 }
 
 /**
+ * helper_same_option - Read one --same entry: a place the editor planned.
+ * @places: receives it; @argv, @argc: the command line; @i: where the word is, moved past what was read.
+ * Return: 1 when the word was one (and was read), 0 when it is not one, -1 for one that is no entry
+ * or past the most the channel's word can number.
+ */
+static int helper_same_option(HelperPlaces *places, char **argv, int argc, int *i)
+{
+ if (strcmp(argv[*i], WPE_CONTAIN_OPT_SAME) != 0)
+  return 0;
+ if (*i + 1 >= argc || places->n >= WPE_CONTAIN_SAME_MAX || !wpe_pin_entry_path(argv[*i + 1]))
+  return -1;
+ places->entry[places->n++] = argv[*i + 1];
+ *i += 2;
+ return 1;
+}
+
+/**
  * helper_read_profile - Read the restrictions that precede the "--".
  * @argc, @argv: the command line; @lock: receives the profile; @streams:
- * receives the stream options; @first: receives the index of the command's
- * first word.
+ * receives the stream options; @places: receives the places the editor
+ * planned (its entry list is allocated here); @first: receives the index of
+ * the command's first word.
  * Return: 0, or -1 for a word that is no option or a missing command.
  */
 static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, HelperStreams *streams,
-                               int *first)
+                               HelperPlaces *places, int *first)
 {
  int i = 2, mine;
 
  memset(lock, 0, sizeof *lock);
  memset(streams, 0, sizeof *streams);
+ memset(places, 0, sizeof *places);
+ places->entry = calloc((size_t)argc, sizeof *places->entry);
+ if (!places->entry)
+  return -1;
  while (i < argc && strcmp(argv[i], WPE_CONTAIN_HELPER_SEP) != 0) {
   mine = helper_streams_option(streams, argv, argc, &i);
+  if (mine == 0)
+   mine = helper_same_option(places, argv, argc, &i);
   if (mine < 0)
    return -1;
   if (mine == 0 && wpe_lock_option(lock, argv, argc, &i) <= 0)
@@ -513,6 +545,59 @@ static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, Help
   return -1;
  *first = i + 1;
  return 0;
+}
+
+/**
+ * helper_place_differs - Is the place of one --same entry not the folder the editor planned?
+ * @entry: "DEV:INO:PATH".
+ * Return: 1 when the place, opened inside the sandbox the way the editor opened it (we_pin.h), is
+ * gone, is a link the user could have made, or has another device or inode; 0 when it is the same.
+ */
+static int helper_place_differs(const char *entry)
+{
+ unsigned long long want_dev, want_ino, dev, ino;
+ char *end;
+
+ want_dev = strtoull(entry, &end, 10);
+ if (*end != ':')
+  return 1;
+ want_ino = strtoull(end + 1, &end, 10);
+ if (*end != ':')
+  return 1;
+ if (wpe_pin_id(end + 1, &dev, &ino) != 0)
+  return 1;
+ return dev != want_dev || ino != want_ino;
+}
+
+/**
+ * helper_first_changed - The first planned place that is not what it was planned to be.
+ * @places: the --same entries.  Return: its number in the editor's list, or -1 when every place is the same.
+ */
+static int helper_first_changed(const HelperPlaces *places)
+{
+ int i;
+
+ for (i = 0; i < places->n; i++)
+  if (helper_place_differs(places->entry[i]))
+   return i;
+ return -1;
+}
+
+/**
+ * helper_give_up_changed - End without running the command: a place was replaced after the plan.
+ * @places: the --same entries; @which: the number of the one that differs.
+ *
+ * What the user gets: a command that is never shown another folder.  The channel gets the CHANGED
+ * word with the number, and the editor writes the sentence that names the folder; the helper's own
+ * words, with the place, go to the helper stream for the trace.
+ */
+static int helper_give_up_changed(const HelperPlaces *places, int which)
+{
+ helper_say(HELPER_SAY_CHANGED);
+ helper_say(wpe_pin_entry_path(places->entry[which]));
+ helper_say("\n");
+ helper_tell(WPE_CONTAIN_CHANGED_FLAG | (which & WPE_CONTAIN_CHANGED_MASK));
+ return WPE_CONTAIN_HELPER_LOCK_FAILED;
 }
 
 /**
@@ -614,9 +699,10 @@ int main(int argc, char **argv)
  WpeLockProfile lock;
  WpeLockResult held;
  HelperStreams streams;
+ HelperPlaces places;
  pid_t command;
  const pid_t start_parent = getppid();   /* before anything can orphan this helper */
- int status, first = 0, step, err, report[2];
+ int status, first = 0, step, err, report[2], changed;
 
 #ifdef WPE_CONTAIN_FACE
  if (wpe_face_wanted(argc, argv))
@@ -625,7 +711,7 @@ int main(int argc, char **argv)
  if (argc >= 2 && strcmp(argv[1], WPE_LOCK_OPT_PROBE) == 0)
   return helper_probe(argc, argv);
  if (argc < 4 || strcmp(argv[1], WPE_CONTAIN_HELPER_STAGE2) != 0 ||
-     helper_read_profile(argc, argv, &lock, &streams, &first) != 0) {
+     helper_read_profile(argc, argv, &lock, &streams, &places, &first) != 0) {
   helper_say(HELPER_USAGE);
   return 2;
  }
@@ -633,6 +719,12 @@ int main(int argc, char **argv)
     process's memory or attach to it (the channel to the editor and the
     group's end are its own). */
  wpe_platform_not_dumpable();
+ /* First of all, before the restrictions and before any place is read: the sandbox is finished, and
+    each place it shows must be the folder the editor planned. */
+ changed = helper_first_changed(&places);
+ if (changed >= 0)
+  return helper_give_up_changed(&places, changed);
+ free(places.entry);
  if (helper_restrict(&lock, &held) != 0)
   return helper_give_up(held.missing);
  step = lock.step;

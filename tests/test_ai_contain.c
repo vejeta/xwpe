@@ -8495,9 +8495,14 @@ static void test_a_view_pins_every_place_it_binds(void)
 	chk_true("the lists hold places of each kind", n > 8);
 	chk("one pin for each distinct place, no more", (long)v.pins.n, (long)n);
 	for (i = 0; i < n; i++) {
-		chk_true(places[i], pin_is_exact(&v, places[i]));
+		char real[PATH_MAX];
+
+		/* a system link (/bin) is pinned by the real folder it leads to, which is what the helper opens inside */
+		if (!realpath(places[i], real))
+			snprintf(real, sizeof real, "%s", places[i]);
+		chk_true(places[i], pin_is_exact(&v, real));
 		kept = i < v.pins.n ? wpe_pin_entry_path(v.pins.v[i]) : NULL;
-		chk_true("the pins are in the order of the lists, the helper last", kept && strcmp(kept, places[i]) == 0);
+		chk_true("the pins are in the order of the lists, the helper last", kept && strcmp(kept, real) == 0);
 	}
 	wpe_contain_view_free(&v);
 	if (saved_path) {
@@ -8800,6 +8805,339 @@ static void test_the_way_to_each_nested_place_inside_a_writable_place_is_bound_o
 	wpe_contain_view_free(&v);
 }
 
+/* ---- the helper's check: a place replaced after the plan --------------------------------------- */
+
+/* The words of the channel (we_contain_proto.h) as a shell prints them: CHANGED is 0x08000000 and the
+   low bits are the number of the place; a wait status of exit 0 is four zero bytes. */
+#define FAKE_CHANGED_3   "\\003\\000\\000\\010"
+#define FAKE_STATUS_0    "\\000\\000\\000\\000"
+#define CHANGED_NUMBER   3
+#define CHANGED_PLACES   5
+
+static int refused_told;
+
+/** count_refused - The callback the owner of the containment gives the child owner: counts how often it was told. */
+static void count_refused(unsigned missing)
+{
+	(void)missing;
+	refused_told++;
+}
+
+/** run_fake_helper_places - A stand-in helper that writes @script's words, started with @n places kept for it. */
+static int run_fake_helper_places(const char *script, char *const *places, size_t n, Run *r)
+{
+	extern char **environ;
+	WpeChildSpec spec;
+	WpeChildContain fake;
+	char *argv[4];
+	char *const shell[] = { FAKE_HELPER_SHELL, "-c", (char *)script, NULL };
+	int rc;
+
+	memset(r, 0, sizeof *r);
+	spec_sh(&spec, argv, script, root);
+	memset(&fake, 0, sizeof fake);
+	fake.name = "the stand-in helper";
+	fake.prog = FAKE_HELPER_SHELL;
+	fake.envp = environ;
+	fake.argv = shell;
+	fake.supervised = 1;
+	fake.places = places;
+	fake.places_n = n;
+	spec.origin = WPE_CHILD_ORIGIN_AI;
+	spec.rest = wpe_contain_tool.rest;
+	spec.reach = wpe_contain_tool.reach;
+	spec.contain = &fake;
+	rc = wpe_child_start(&spec, &r->c, on_ended, r);
+	if (rc == 0)
+		wait_for_end(r, "the stand-in helper's end");
+	return rc;
+}
+
+/* @scenario SC-ai-contain-bind-swap-p1b-word */
+static void test_a_changed_word_is_its_own_outcome_and_forgets_nothing(void)
+{
+	char *places[CHANGED_PLACES] = { "1:1:/p/zero", "1:2:/p/one", "1:3:/p/two", "1:4:/p/three", "1:5:/p/four" };
+	const char *scripts[] = {
+		"printf '" FAKE_CHANGED_3 "' >&0; exit 126",
+		"printf '" FAKE_CHANGED_3 FAKE_STATUS_0 "' >&0; exit 126"
+	};
+	char text[OUTCOME_TEXT_MAX];
+	size_t i;
+	Run r;
+
+	for (i = 0; i < sizeof scripts / sizeof scripts[0]; i++) {
+		reset_notes();
+		refused_told = 0;
+		wpe_child_refused_set(count_refused);
+		chk("the start is made", run_fake_helper_places(scripts[i], places, CHANGED_PLACES, &r), 0);
+		chk("the outcome is the CHANGED one", r.c.outcome, WPE_CHILD_OUTCOME_CHANGED);
+		chk("with the number of the place", r.c.outcome_arg, CHANGED_NUMBER);
+		chk("the owner of the containment was not told to forget what it learned", refused_told, 0);
+		chk("the status is not taken as the command's: the child ends as one that was not run (126)",
+		    WIFEXITED(r.status) ? WEXITSTATUS(r.status) : -1, EXIT_NOT_HELD);
+		chk("the editor writes the sentence", wpe_contain_outcome_text(&r.c, FAKE_HELPER_SHELL, text, sizeof text), 1);
+		chk_true("it names the place that has that number in the plan's list",
+		         strstr(text, "[AI] not started: /p/three was replaced while the command was being started, so nothing was run. "
+		                      "Start it again once nothing is changing that folder.") != NULL);
+		chk_true("and the start is not traced as a sandbox that never began", strstr(traced, "contain start unstarted") == NULL);
+		if (r.c.out_fd != WPE_CHILD_NO_FD) {
+			close(r.c.out_fd);
+			r.c.out_fd = WPE_CHILD_NO_FD;
+		}
+		wpe_child_refused_set(NULL);
+	}
+	chk_true("the word has no bit a wait status can have",
+	         (WPE_CONTAIN_CHANGED_FLAG & 0xffff) == 0 && WPE_CONTAIN_CHANGED_FLAG < WPE_CONTAIN_STARTED_FLAG);
+	chk_true("and the number has sixteen bits", WPE_CONTAIN_CHANGED_MASK == 0xffff);
+}
+
+/** changed_view_run - Run a vector of @v under the real bubblewrap and helper; the child, ended, is in @r.
+    The child is given the plan's list of the places (wpe_contain_plan_make's), made from the view. */
+static int changed_view_run(WpeContainView *v, Run *r)
+{
+	extern char **environ;
+	WpeChildSpec spec;
+	WpeChildContain contain;
+	WpeContainPlan plan;
+	char *argv[4], *prog[] = { "/bin/sh", "-c", "true", NULL };
+	char **vec = wpe_contain_ns_argv(v, prog);
+	int rc;
+
+	if (!vec)
+		return -1;
+	memset(&plan, 0, sizeof plan);
+	if (wpe_contain_test_plan_pins(&plan, v) != 0) {
+		wpe_contain_env_free(vec);
+		return -1;
+	}
+	memset(r, 0, sizeof *r);
+	spec_sh(&spec, argv, "true", root);
+	memset(&contain, 0, sizeof contain);
+	contain.name = "a view under test";
+	contain.prog = v->bwrap;
+	contain.envp = environ;
+	contain.argv = vec;
+	contain.supervised = 1;
+	contain.places = plan.pins.v;
+	contain.places_n = plan.pins.n;
+	spec.origin = WPE_CHILD_ORIGIN_AI;
+	spec.rest = wpe_contain_tool.rest;
+	spec.reach = wpe_contain_tool.reach;
+	spec.contain = &contain;
+	rc = wpe_child_start(&spec, &r->c, on_ended, r);
+	if (rc == 0)
+		wait_for_end(r, "the end of a command in a view under test");
+	wpe_contain_plan_free(&plan);
+	wpe_contain_env_free(vec);
+	return rc;
+}
+
+/* @scenario SC-ai-contain-bind-swap-p1b-merged */
+static void test_the_changed_number_names_the_place_when_the_view_merged_two_mentions(void)
+{
+	WpeContainView v;
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	char tree[PATH_MAX], ws[PATH_MAX], both[PATH_MAX], readf[PATH_MAX], home[PATH_MAX], text[OUTCOME_TEXT_MAX];
+	Run r;
+
+	if (!a_sandbox_is_there())
+		return;
+	if (hv_tree(tree, sizeof tree))
+		return;
+	hv_environment(tree);
+	hv_path(ws, sizeof ws, tree, "ws");
+	hv_path(both, sizeof both, tree, "data");
+	hv_path(readf, sizeof readf, tree, "real2");
+	hv_path(home, sizeof home, tree, "home");
+	wpe_contain_system_forget();
+	wpe_contain_system(&sys);
+	memset(&spec, 0, sizeof spec);
+	spec.cwd = ws;
+	chk("the assistant's view is made", wpe_contain_test_view_make(&v, &wpe_contain_tool, &sys, &spec, NULL), 0);
+	wpe_contain_list_add(&v.rw, both);
+	wpe_contain_list_add(&v.ro, both);
+	wpe_contain_list_add(&v.ro, readf);
+	wpe_contain_list_free(&v.pins);
+	chk("the places are pinned", wpe_contain_test_view_pin(&v), 0);
+	chk_true("the folder named twice is pinned once", pin_count_of(&v, both) == 1);
+	chk_true("and the read folder after it is pinned", pin_count_of(&v, readf) == 1);
+	{
+		char aside[PATH_MAX + 8];
+
+		snprintf(aside, sizeof aside, "%s.aside", readf);
+		chk("the read folder is renamed aside", rename(readf, aside), 0);
+		chk("and a link to the home stands at its name", symlink(home, readf), 0);
+	}
+	reset_notes();
+	chk("the start is made", changed_view_run(&v, &r), 0);
+	chk("the helper said a place was replaced", r.c.outcome, WPE_CHILD_OUTCOME_CHANGED);
+	chk("the sentence is written", wpe_contain_outcome_text(&r.c, "/bin/sh", text, sizeof text), 1);
+	chk_true("it names the read folder, not the place before it in the unmerged lists",
+	         strstr(text, readf) != NULL && strstr(text, both) == NULL && strstr(text, "was replaced while the command") != NULL);
+	if (r.c.out_fd != WPE_CHILD_NO_FD)
+		close(r.c.out_fd);
+	wpe_contain_view_free(&v);
+	hv_restore(tree);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/** same_entries - The --same entries of a vector in order, into @out (at most @max); how many. */
+static size_t same_entries(char *const *vec, const char **out, size_t max)
+{
+	size_t i, n = 0;
+
+	for (i = 0; vec[i] && vec[i + 1]; i++)
+		if (strcmp(vec[i], WPE_CONTAIN_OPT_SAME) == 0 && n < max)
+			out[n++] = vec[i + 1];
+	return n;
+}
+
+#define SAME_MAX 128
+
+/* @scenario SC-ai-contain-bind-swap-p1b-overlay */
+static void test_a_place_an_overlay_shows_is_pinned_but_not_checked_inside_and_the_plan_agrees(void)
+{
+	WpeContainView v;
+	WpeContainPlan plan;
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	char tree[PATH_MAX], ws[PATH_MAX], layered[PATH_MAX], inner[PATH_MAX], upper[PATH_MAX], work[PATH_MAX];
+	char *prog[] = { "/bin/sh", "-c", "true", NULL }, **vec;
+	const char *entries[SAME_MAX];
+	size_t n, k;
+	int under_overlay = 0;
+
+	if (hv_tree(tree, sizeof tree))
+		return;
+	hv_environment(tree);
+	hv_path(ws, sizeof ws, tree, "ws");
+	hv_path(layered, sizeof layered, tree, "T/x");
+	hv_path(inner, sizeof inner, tree, "T/x/sub");
+	hv_path(upper, sizeof upper, tree, "T/sub");
+	hv_path(work, sizeof work, tree, "real");
+	hv_dirs(tree, "T/x/sub");
+	memset(&spec, 0, sizeof spec);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	snprintf(sys.helper, sizeof sys.helper, "%s/xwpe-contain", tree);
+	mk_file(sys.helper, "helper");
+	sys.supervised = 1;
+	spec.cwd = ws;
+	chk("the view is made", wpe_contain_test_view_make(&v, &wpe_contain_tool, &sys, &spec, NULL), 0);
+	wpe_contain_list_add(&v.ro, layered);
+	wpe_contain_list_add(&v.ro, inner);
+	wpe_contain_list_add(&v.overlays, layered);
+	wpe_contain_list_add(&v.overlay_uppers, upper);
+	wpe_contain_list_add(&v.overlay_works, work);
+	wpe_contain_list_free(&v.pins);
+	chk("the places are pinned", wpe_contain_test_view_pin(&v), 0);
+	chk_true("the overlaid place is pinned (the editor refuses a link there)", pin_count_of(&v, layered) == 1);
+	chk_true("and so is a place below it", pin_count_of(&v, inner) == 1);
+	vec = wpe_contain_ns_argv(&v, prog);
+	chk_true("a vector is made", vec != NULL);
+	memset(&plan, 0, sizeof plan);
+	chk("the plan keeps its list", wpe_contain_test_plan_pins(&plan, &v), 0);
+	if (vec) {
+		n = same_entries(vec, entries, SAME_MAX);
+		for (k = 0; k < n; k++)
+			if (strstr(entries[k], layered) != NULL)
+				under_overlay = 1;
+		chk_true("the helper is not told to compare a place an overlay shows", !under_overlay);
+		chk("the helper is told one place for each pin of the plan's list", (long)n, (long)plan.pins.n);
+		for (k = 0; k < n && k < plan.pins.n; k++)
+			chk_true("in the same order, so the number it answers names the same place", strcmp(entries[k], plan.pins.v[k]) == 0);
+		chk_true("and fewer than the view pinned", plan.pins.n < v.pins.n);
+		wpe_contain_env_free(vec);
+	}
+	wpe_contain_plan_free(&plan);
+	wpe_contain_view_free(&v);
+	hv_restore(tree);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* @scenario SC-ai-contain-bind-swap-p1b-many */
+static void test_a_view_with_more_places_than_the_word_can_number_is_refused(void)
+{
+	WpeContainView v;
+	char tree[PATH_MAX], place[PATH_MAX], rel[64];
+	int i;
+
+	if (hv_tree(tree, sizeof tree))
+		return;
+	chk_true("the limit is what a sixteen-bit number can name", WPE_CONTAIN_SAME_MAX == WPE_CONTAIN_CHANGED_MASK + 1);
+	wpe_contain_test_pins_max(3);
+	memset(&v, 0, sizeof v);
+	for (i = 0; i < 4; i++) {
+		snprintf(rel, sizeof rel, "many/p%d", i);
+		hv_dirs(tree, rel);
+		hv_path(place, sizeof place, tree, rel);
+		wpe_contain_list_add(&v.ro, place);
+	}
+	chk("a view of four places is pinned (and refused) under a limit of three", wpe_contain_test_view_pin(&v), 0);
+	chk_true("the view is refused", v.refused_why != NULL);
+	chk_true("with the sentence that says what to do", strstr(v.refused_say, "more folders than the sandbox can check") != NULL &&
+	         strstr(v.refused_say, "List fewer folders") != NULL);
+	chk("no more than the limit were pinned", (long)v.pins.n, 3);
+	wpe_contain_view_free(&v);
+	memset(&v, 0, sizeof v);
+	for (i = 0; i < 3; i++) {
+		snprintf(rel, sizeof rel, "many/p%d", i);
+		hv_path(place, sizeof place, tree, rel);
+		wpe_contain_list_add(&v.ro, place);
+	}
+	chk("a view of exactly the limit is pinned", wpe_contain_test_view_pin(&v), 0);
+	chk_true("and not refused", v.refused_why == NULL);
+	wpe_contain_view_free(&v);
+	wpe_contain_test_pins_max(0);
+	rm_tree(tree);
+}
+
+/** folder_is_roots - Does root own the open folder @fd, with no group or other write bit? */
+static int folder_is_roots(int fd)
+{
+	struct stat st;
+
+	return fstat(fd, &st) == 0 && (st.st_uid == 0 || st.st_uid == WPE_PIN_OVERFLOW_UID) &&
+	       !(st.st_mode & (S_IWGRP | S_IWOTH));
+}
+
+/* @scenario SC-ai-contain-bind-swap-p1b-root */
+static void test_a_root_run_editor_follows_the_links_of_the_systems_folders_only(void)
+{
+	char tree[PATH_MAX], mine[PATH_MAX];
+	int usr, sticky, own, slash;
+
+	if (hv_tree(tree, sizeof tree))
+		return;
+	hv_path(mine, sizeof mine, tree, "ws");
+	usr = open("/usr", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	slash = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	sticky = open("/tmp", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	own = open(mine, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	chk_true("the folders are open", usr >= 0 && slash >= 0 && sticky >= 0 && own >= 0);
+	if (!folder_is_roots(usr) || !folder_is_roots(slash)) {
+		test_observation(0, "for root, the system's folders are followed",
+		                 "/usr or / is not owned by uid 0 here (a user namespace shows the host's root as nobody)");
+	} else {
+		chk("for root, /usr (root's, nobody else may write it) is the system's: its links are followed",
+		    wpe_pin_folder_is_the_users_as(usr, 0), 0);
+		chk("and so is /", wpe_pin_folder_is_the_users_as(slash, 0), 0);
+	}
+	chk("for root, /tmp (root's, but anyone may write it) is not: a link there is not followed",
+	    wpe_pin_folder_is_the_users_as(sticky, 0), 1);
+	if (geteuid() != 0) {
+		chk("for root, a folder of an ordinary user is not the system's", wpe_pin_folder_is_the_users_as(own, 0), 1);
+		chk("for an ordinary user, /usr is the system's too", wpe_pin_folder_is_the_users_as(usr, geteuid()), 0);
+		chk("and the folder the user owns is theirs", wpe_pin_folder_is_the_users_as(own, geteuid()), 1);
+	}
+	close(usr);
+	close(slash);
+	close(sticky);
+	close(own);
+	rm_tree(tree);
+}
+
 int main(int argc, char **argv)
 {
 	char self[PATH_MAX];
@@ -9023,6 +9361,11 @@ int main(int argc, char **argv)
 	test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_contained();
 	test_the_seam_cannot_unhold_a_hosted_program_outside_a_test_run();
 	test_the_way_to_each_nested_place_inside_a_writable_place_is_bound_onto_itself();
+	test_a_changed_word_is_its_own_outcome_and_forgets_nothing();
+	test_the_changed_number_names_the_place_when_the_view_merged_two_mentions();
+	test_a_place_an_overlay_shows_is_pinned_but_not_checked_inside_and_the_plan_agrees();
+	test_a_view_with_more_places_than_the_word_can_number_is_refused();
+	test_a_root_run_editor_follows_the_links_of_the_systems_folders_only();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

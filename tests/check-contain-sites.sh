@@ -380,6 +380,57 @@ check_pin_lists() {
           echo "we_contain.c: $fn binds v->$name from the host's tree and contain_view_pin does not pin it"
       done
   done
+  check_pin_chains "$src" "$pin"
+}
+# Beside rule 63: the folders on the way to a nested place are a list of their own (a local one, made by
+# wpe_contain_view_chains), bound by contain_argv_binds and so pinned too: contain_view_pin must ask
+# contain_pin_chains, which must ask wpe_contain_view_chains.
+check_pin_chains() {
+  binds=$(printf '%s\n' "$1" |
+          awk '$0 ~ "^static int contain_argv_binds\\(" && $0 !~ /;[[:space:]]*$/ { on = 1 } on { print } on && /^}/ { exit }')
+  case $binds in
+    *contain_bind_take*chains*) ;;
+    *) return ;;
+  esac
+  printf '%s\n' "$2" | grep -qE 'contain_pin_chains[[:space:]]*\(' ||
+    echo "we_contain.c: contain_argv_binds binds the chains and contain_view_pin does not pin them"
+  printf '%s\n' "$1" |
+    awk '$0 ~ "^static int contain_pin_chains\\(" && $0 !~ /;[[:space:]]*$/ { on = 1 } on { print } on && /^}/ { exit }' |
+    grep -qE 'wpe_contain_view_chains[[:space:]]*\(' ||
+    echo "we_contain.c: contain_pin_chains does not ask wpe_contain_view_chains for the folders the vector binds"
+}
+# Rule 65: the helper is told the places the editor planned, by one function.  The namespace vector's helper
+# (contain_argv_program) asks for the --same entries, contain_argv_helper adds them through contain_argv_same,
+# and that function is the only one that spells the option, from the view's pins.
+check_same_entries() {
+  body=$(fn_body contain_argv_program we_contain.c)
+  case $body in
+    *contain_argv_helper\(a,\ v,\ 1\)*) ;;
+    *) echo "we_contain.c: contain_argv_program adds the helper without the --same entries" ;;
+  esac
+  body=$(fn_body contain_argv_helper we_contain.c)
+  case $body in
+    *contain_argv_same\(*) ;;
+    *) echo "we_contain.c: contain_argv_helper does not add the --same entries (contain_argv_same)" ;;
+  esac
+  body=$(fn_body contain_argv_same we_contain.c)
+  case $body in
+    *WPE_CONTAIN_OPT_SAME*v-\>pins*) ;;
+    *) echo "we_contain.c: contain_argv_same does not write --same from the view's pins" ;;
+  esac
+  case $body in
+    *contain_pin_watched\(*) ;;
+    *) echo "we_contain.c: contain_argv_same does not ask contain_pin_watched which pins the helper compares" ;;
+  esac
+  all=$(grep -c 'WPE_CONTAIN_OPT_SAME' we_contain.c)
+  mine=$(printf '%s\n' "$body" | grep -c 'WPE_CONTAIN_OPT_SAME')
+  [ "$all" = "$mine" ] || echo "we_contain.c: --same is spelled outside contain_argv_same"
+  # the plan's list of places is numbered by the same question, or a number would name another place
+  body=$(fn_body contain_plan_pins_keep we_contain.c)
+  case $body in
+    *contain_pin_watched\(*) ;;
+    *) echo "we_contain.c: contain_plan_pins_keep does not ask contain_pin_watched (its numbers would not match the helper's)" ;;
+  esac
 }
 # Rule 66: every open in the pin's header is close-on-exec, so no descriptor of a host folder reaches
 # the command.  A statement (a call split over lines is read whole) that opens without O_CLOEXEC.
@@ -1033,6 +1084,23 @@ selftest_pin_rules() {
     echo "check-contain-sites: the pin-list scan names a list the pin reads, or a mask" >&2
     nbad=1
   fi
+  # 63, the chains: the vector binds them, so the pin must ask for them, through the one function that does.
+  CHAIN_BIND='static int contain_argv_binds(ContainVec *a, const WpeContainView *v)\n{\n for (i = 0; i < chains.n; i++)\n  contain_bind_take(b, &n, CONTAIN_BW_BIND, chains.v[i]);\n return 0;\n}\n'
+  printf "${CHAIN_BIND}static int contain_view_pin(WpeContainView *v)\n{\n const WpeContainList *lists[] = { &v->roots };\n return 0;\n}\n" > "$td/p/we_contain.c"
+  if [ -z "$(cd "$td/p" && check_pin_lists)" ]; then
+    echo "check-contain-sites: the pin-list scan does not see bound chains that the pin leaves out (blind)" >&2
+    nbad=1
+  fi
+  printf "${CHAIN_BIND}static int contain_pin_chains(WpeContainView *v)\n{\n return 0;\n}\nstatic int contain_view_pin(WpeContainView *v)\n{\n rc = contain_pin_chains(v);\n return 0;\n}\n" > "$td/p/we_contain.c"
+  if [ -z "$(cd "$td/p" && check_pin_lists)" ]; then
+    echo "check-contain-sites: the pin-list scan does not see a chain pin that never asks for the chains (blind)" >&2
+    nbad=1
+  fi
+  printf "${CHAIN_BIND}static int contain_pin_chains(WpeContainView *v)\n{\n return wpe_contain_view_chains(v, &chains);\n}\nstatic int contain_view_pin(WpeContainView *v)\n{\n rc = contain_pin_chains(v);\n return 0;\n}\n" > "$td/p/we_contain.c"
+  if [ -n "$(cd "$td/p" && check_pin_lists)" ]; then
+    echo "check-contain-sites: the pin-list scan names a pin that asks for the chains" >&2
+    nbad=1
+  fi
   return $nbad
 }
 
@@ -1402,6 +1470,41 @@ EOF
   printf "int wpe_contain_view_chains(const WpeContainView *v)\n{\n$CHAIN_LISTS$CHAIN_FILES return 0;\n}\nstatic int contain_argv_binds(ContainVec *a)\n{\n return 0;\n}\n" > "$T/g/we_contain.c"
   if [ -z "$(cd "$T/g" && check_chain_owner)" ]; then
     echo "check-contain-sites: the chain scan does not see binds that skip the chains (blind)" >&2
+    bad=1
+  fi
+  # Rule 65: the namespace vector's helper gets the --same entries, from the one function that writes them.
+  SAME_PROGRAM='static int contain_argv_program(ContainVec *a)\n{\n return contain_argv_helper(a, v, 1);\n}\n'
+  SAME_HELPER='static int contain_argv_helper(ContainVec *a)\n{\n return (same \&\& contain_argv_same(a, v));\n}\n'
+  SAME_KEEP='static int contain_plan_pins_keep(WpeContainPlan *plan)\n{\n if (contain_pin_watched(v, i))\n  return wpe_contain_list_add(\&plan->pins, v->pins.v[i]);\n return 0;\n}\n'
+  SAME_EMITTER='static int contain_argv_same(ContainVec *a)\n{\n if (contain_pin_watched(v, i))\n  return contain_vec_add2(a, WPE_CONTAIN_OPT_SAME, v->pins.v[i]);\n return 0;\n}\n'"$SAME_KEEP"
+  printf "$SAME_PROGRAM$SAME_HELPER$SAME_EMITTER" > "$T/g/we_contain.c"
+  if [ -n "$(cd "$T/g" && check_same_entries)" ]; then
+    echo "check-contain-sites: the --same scan names a vector that carries the entries" >&2
+    bad=1
+  fi
+  printf 'static int contain_argv_program(ContainVec *a)\n{\n return contain_argv_helper(a, v, 0);\n}\n%s%s' "$SAME_HELPER" "$SAME_EMITTER" > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_same_entries)" ]; then
+    echo "check-contain-sites: the --same scan does not see a helper added without the entries (blind)" >&2
+    bad=1
+  fi
+  printf "$SAME_PROGRAM"'static int contain_argv_helper(ContainVec *a)\n{\n return 0;\n}\n'"$SAME_EMITTER" > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_same_entries)" ]; then
+    echo "check-contain-sites: the --same scan does not see a helper builder that skips the emitter (blind)" >&2
+    bad=1
+  fi
+  printf "$SAME_PROGRAM$SAME_HELPER$SAME_EMITTER"'static int rogue(ContainVec *a)\n{\n return contain_vec_add(a, WPE_CONTAIN_OPT_SAME);\n}\n' > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_same_entries)" ]; then
+    echo "check-contain-sites: the --same scan does not see the option spelled outside its one writer (blind)" >&2
+    bad=1
+  fi
+  printf "$SAME_PROGRAM$SAME_HELPER"'static int contain_argv_same(ContainVec *a)\n{\n return contain_vec_add2(a, WPE_CONTAIN_OPT_SAME, v->pins.v[i]);\n}\n'"$SAME_KEEP" > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_same_entries)" ]; then
+    echo "check-contain-sites: the --same scan does not see an emitter that compares every pin (blind)" >&2
+    bad=1
+  fi
+  printf "$SAME_PROGRAM$SAME_HELPER"'static int contain_argv_same(ContainVec *a)\n{\n if (contain_pin_watched(v, i))\n  return contain_vec_add2(a, WPE_CONTAIN_OPT_SAME, v->pins.v[i]);\n return 0;\n}\nstatic int contain_plan_pins_keep(WpeContainPlan *plan)\n{\n return wpe_contain_list_add(\&plan->pins, v->pins.v[i]);\n}\n' > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_same_entries)" ]; then
+    echo "check-contain-sites: the --same scan does not see a plan list that is not numbered like the helper's (blind)" >&2
     bad=1
   fi
   printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return 0;\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n return 0;\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return 0;\n}\n' > "$T/g/we_contain.c"
@@ -1864,6 +1967,8 @@ report 66 "an open in we_pin.h without O_CLOEXEC (a descriptor of a host folder 
   "$(blank we_pin.h | scan_pin_opens)"
 report 62 "a place gate that does not ask the other paths of the hidden places (contain_name_why_place is the one that does), or contain_hidden_why asked by another function:" \
   "$({ blank we_contain.c | scan_hidden_why_callers; check_hidden_why_doors; })"
+report 65 "the helper of the namespace vector is not told the places the editor planned (--same, written by contain_argv_same only):" \
+  "$(check_same_entries)"
 report 67 "the way to a nested place is not held (a list of nested places is not given to contain_chain_place, or the binds skip chains):" \
   "$(check_chain_owner)"
 report 16 "the one way to start skips the lease or the watch:" "$(check_start_leases)"

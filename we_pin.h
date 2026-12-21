@@ -48,11 +48,43 @@
 /* The room for the names still to walk: the place's path and the target of one link. */
 #define WPE_PIN_TODO_SIZE (2 * WPE_PATH_SIZE + 2)
 
+/* The owner shown for a file whose real owner has no number in this user namespace (the default
+   overflow user id). */
+#define WPE_PIN_OVERFLOW_UID 65534
+
 #ifndef AT_EMPTY_PATH
 #define AT_EMPTY_PATH 0x1000
 #endif
 
 #if WPE_PIN_AVAILABLE
+
+/**
+ * wpe_pin_folder_is_the_users_as - The judgement of wpe_pin_folder_is_the_users for a given user.
+ * @dirfd: the folder, opened with O_PATH; @euid: the user the editor runs as (a test gives 0).
+ *
+ * What the user gets: an editor run as the real root still starts.  Root can write every folder, so
+ * for it the system's folders are those that root owns and that nobody else can write (no group or
+ * other write bit): /bin, /lib64 and /usr stay followed, a folder a less privileged program can
+ * write is not.  The owner the kernel shows for a folder that is not mapped into a user namespace
+ * (WPE_PIN_OVERFLOW_UID, what root's folders look like to an editor that is root only inside one)
+ * counts as root's.  A root-run editor cannot be protected from root itself; the class is about a
+ * writer with less rights than the editor.
+ * Return: 1 when the folder is the user's (links in it are not followed), 0 when it is the system's.
+ */
+static inline int wpe_pin_folder_is_the_users_as(int dirfd, uid_t euid)
+{
+ struct stat st;
+
+ if (fstat(dirfd, &st) != 0)
+  return 1;
+ if (euid == 0)
+  return !((st.st_uid == 0 || st.st_uid == WPE_PIN_OVERFLOW_UID) && !(st.st_mode & (S_IWGRP | S_IWOTH)));
+ if (st.st_uid == euid)
+  return 1;
+ if (faccessat(dirfd, "", W_OK, AT_EMPTY_PATH | AT_EACCESS) == 0)
+  return 1;
+ return !(errno == EACCES || errno == EROFS || errno == EPERM);
+}
 
 /**
  * wpe_pin_folder_is_the_users - Could a program running as the user change what is in this folder?
@@ -62,21 +94,13 @@
  * never followed, and a link the system made (/bin, /lib64) is.  Owned by the user is enough, as
  * the owner can chmod it.  Otherwise the answer is the kernel's: mode, ACL and groups.  An answer
  * the kernel cannot give counts as "the user's", the side that refuses.  Inside a user namespace the
- * host's root folders show as an unmapped owner and are the system's too; an editor run as the real
- * root owns the system folders and so refuses their links.
+ * host's root folders show as an unmapped owner and are the system's too.  For an editor run as the
+ * real root see wpe_pin_folder_is_the_users_as.
  * Return: 1 when the folder is the user's (links in it are not followed), 0 when it is the system's.
  */
 static inline int wpe_pin_folder_is_the_users(int dirfd)
 {
- struct stat st;
-
- if (fstat(dirfd, &st) != 0)
-  return 1;
- if (st.st_uid == geteuid())
-  return 1;
- if (faccessat(dirfd, "", W_OK, AT_EMPTY_PATH | AT_EACCESS) == 0)
-  return 1;
- return !(errno == EACCES || errno == EROFS || errno == EPERM);
+ return wpe_pin_folder_is_the_users_as(dirfd, geteuid());
 }
 
 /**

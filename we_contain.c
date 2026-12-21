@@ -2258,11 +2258,63 @@ static int contain_argv_streams(ContainVec *a, const WpeContainView *v)
  return contain_vec_add2(a, WPE_CONTAIN_OPT_SAY_MARK, count);
 }
 
-/** contain_argv_helper - The helper and the restrictions it puts on itself, up to the command. */
-static int contain_argv_helper(ContainVec *a, const WpeContainView *v)
+/**
+ * contain_pin_watched - Does the helper compare pin number @i of the view inside the sandbox?
+ * @v: the view; @i: the index of a pin.
+ * Return: 1 for a place the sandbox shows as it is, 0 for one that an overlay shows (the place itself
+ * or one below it).
+ *
+ * What the user gets: a start is never refused for a folder whose identity cannot be read from inside.
+ * Inside an overlay a folder has the overlay's device and not its own (measured), so the hooks' form,
+ * which lays a private layer over the workspace and the git folders, would be refused every time.  An
+ * overlaid place is still pinned by the editor, which refuses a link there, but its lower folder is not
+ * held against a swap after the plan until the overlay's own watch lands.  The one question both the
+ * helper's entries (contain_argv_same) and the plan's list (contain_plan_pins_keep) ask, so the number
+ * the helper answers names the same place in both.
+ */
+static int contain_pin_watched(const WpeContainView *v, size_t i)
+{
+ const char *place = wpe_pin_entry_path(v->pins.v[i]);
+ size_t k;
+
+ if (!place)
+  return 0;
+ for (k = 0; k < v->overlays.n; k++)
+  if (contain_inside(place, v->overlays.v[k]))
+   return 0;
+ return 1;
+}
+
+/**
+ * contain_argv_same - The places the helper looks at inside the sandbox before it runs anything.
+ * @a: the vector; @v: the view.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: the sandbox never runs a command in a view whose folder was replaced after the
+ * plan.  One option for each watched pin of the view (contain_pin_watched), in the order of v->pins,
+ * which is also the order the plan keeps them in (contain_plan_pins_keep), so the number the helper
+ * answers names the same place.  The only function that writes the helper's --same entries.
+ */
+static int contain_argv_same(ContainVec *a, const WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->pins.n; i++)
+  if (contain_pin_watched(v, i) && contain_vec_add2(a, WPE_CONTAIN_OPT_SAME, v->pins.v[i]))
+   return -1;
+ return 0;
+}
+
+/**
+ * contain_argv_helper - The helper and the restrictions it puts on itself, up to the command.
+ * @a: the vector; @v: the view; @same: 1 for the step in namespaces, where the helper also checks the
+ * places the plan pinned (the step without bubblewrap makes its rules on the places itself).
+ */
+static int contain_argv_helper(ContainVec *a, const WpeContainView *v, int same)
 {
  return contain_vec_add(a, v->helper) || contain_vec_add(a, WPE_CONTAIN_HELPER_STAGE2) ||
-        contain_argv_lock(a, v) || contain_argv_streams(a, v) || contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
+        contain_argv_lock(a, v) || contain_argv_streams(a, v) || (same && contain_argv_same(a, v)) ||
+        contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
 }
 
 /* The last stage of a sandbox that has no helper (the namespace step without one): the shell that
@@ -2309,7 +2361,7 @@ static int contain_argv_program(ContainVec *a, const WpeContainView *v, char *co
   return -1;
  if (contain_vec_add(a, CONTAIN_BW_END))
   return -1;
- if (v->helper && v->helper[0] && contain_argv_helper(a, v))
+ if (v->helper && v->helper[0] && contain_argv_helper(a, v, 1))
   return -1;
  if (contain_argv_shell_streams(a, v))
   return -1;
@@ -2330,7 +2382,7 @@ char **wpe_contain_host_argv(const WpeContainView *v, char *const *program)
 {
  ContainVec a = { NULL, 0, 0 };
 
- if (!v->helper || !v->helper[0] || contain_argv_helper(&a, v) || contain_argv_command(&a, program)) {
+ if (!v->helper || !v->helper[0] || contain_argv_helper(&a, v, 0) || contain_argv_command(&a, program)) {
   wpe_contain_env_free(a.v);
   return NULL;
  }
@@ -4986,6 +5038,7 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
  pasta = contain_net_uses_pasta(v->net);
  if (v->net == WPE_CONTAIN_NET_ENDPOINT)
   v->forward_port = contain_endpoint_port(p);
+ v->profile_name = p->name;
  v->bwrap = sys->bwrap;
  v->pasta = pasta ? sys->pasta_path : NULL;
  v->ip = pasta ? sys->ip_path : NULL;
@@ -7018,6 +7071,71 @@ void wpe_contain_test_swap_arm(int point, const char *place, const char *target)
  contain_path_set(contain_swap_target, sizeof contain_swap_target, target ? target : "");
 }
 
+/* The environment form of the same swap, for tests of the running editor:
+   "<point>:<place>:<target>[:<profile>]" with the point "before" or "after" (the pin) and, when given,
+   the name of the profile whose start it is for ("tool": the assistant's commands, not the checkpoint's
+   git that starts first).  It fires once in the process, and only in a test run. */
+#define CONTAIN_SWAP_ENV_BEFORE "before"
+#define CONTAIN_SWAP_ENV_AFTER  "after"
+static int contain_swap_env_done;
+
+/**
+ * contain_swap_env_point - The point a word of WPE_CONTAIN_ENV_SWAP names.
+ * @word: "before" or "after" (ended by the colon).  Return: WPE_CONTAIN_SWAP_*, or 0 for another word.
+ */
+static int contain_swap_env_point(const char *word, size_t len)
+{
+ if (len == strlen(CONTAIN_SWAP_ENV_BEFORE) && strncmp(word, CONTAIN_SWAP_ENV_BEFORE, len) == 0)
+  return WPE_CONTAIN_SWAP_BEFORE_PIN;
+ if (len == strlen(CONTAIN_SWAP_ENV_AFTER) && strncmp(word, CONTAIN_SWAP_ENV_AFTER, len) == 0)
+  return WPE_CONTAIN_SWAP_AFTER_PIN;
+ return 0;
+}
+
+/** contain_swap_part - Copy the @len bytes at @from into @out of @n bytes; an empty text when they do not fit. */
+static void contain_swap_part(char *out, size_t n, const char *from, size_t len)
+{
+ if (len >= n) {
+  out[0] = '\0';
+  return;
+ }
+ memcpy(out, from, len);
+ out[len] = '\0';
+}
+
+/**
+ * contain_swap_env_take - Arm the swap the environment names when the start is at @point.
+ * @point: WPE_CONTAIN_SWAP_*.
+ * Return: 1 when the swap of the environment is for this point and was loaded as the armed one (it
+ * is then spent), 0 otherwise.
+ *
+ * What the test gets: a swap between the plan and the start in a running editor, where no C test can
+ * reach, with no timing: the place is renamed aside at the exact point.
+ */
+static int contain_swap_env_take(int point, const char *profile)
+{
+ const char *e = getenv(WPE_CONTAIN_ENV_SWAP);
+ const char *colon, *sep, *name;
+ size_t target_len;
+
+ if (contain_swap_env_done || !e || !*e)
+  return 0;
+ colon = strchr(e, ':');
+ if (!colon || contain_swap_env_point(e, (size_t)(colon - e)) != point)
+  return 0;
+ sep = strchr(colon + 1, ':');
+ if (!sep)
+  return 0;
+ name = strchr(sep + 1, ':');
+ target_len = name ? (size_t)(name - sep - 1) : strlen(sep + 1);
+ if (name && (!profile || strcmp(name + 1, profile) != 0))
+  return 0;
+ contain_swap_env_done = 1;
+ contain_swap_part(contain_swap_place, sizeof contain_swap_place, colon + 1, (size_t)(sep - colon - 1));
+ contain_swap_part(contain_swap_target, sizeof contain_swap_target, sep + 1, target_len);
+ return 1;
+}
+
 /**
  * contain_swap_seam - Replace the armed place by a link when the start reaches the armed point.
  * @point: where the start is.
@@ -7025,11 +7143,13 @@ void wpe_contain_test_swap_arm(int point, const char *place, const char *target)
  * A test of the pin needs the swap a racing program makes, at an exact moment: the place is renamed
  * aside and a link to the target stands at its name.  It fires once, and only in a test run.
  */
-static void contain_swap_seam(int point)
+static void contain_swap_seam(int point, const char *profile)
 {
  char aside[WPE_PATH_SIZE + 8];
 
- if (contain_swap_at != point || !wpe_test_seams_on())
+ if (!wpe_test_seams_on())
+  return;
+ if (contain_swap_at != point && !contain_swap_env_take(point, profile))
   return;
  contain_swap_at = 0;
  if (WPE_FMT_WHOLE(aside, "%s.aside", contain_swap_place) != WPE_FMT_OK)
@@ -7065,25 +7185,66 @@ static void contain_pin_refuse(WpeContainView *v, const char *path)
  WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_CHANGED_FMT, path);
 }
 
+/* The sentence for a view of more places than the helper's word can number. */
+#define CONTAIN_WHY_PLACES_MANY "shows more folders than the sandbox can check"
+#define CONTAIN_SAY_PLACES_MANY \
+ "[AI] not started: the command would be shown more folders than the sandbox can check. " \
+ "List fewer folders to read or write."
+
+/* The most places a view may have: what the helper's word can number.  A unit test lowers it
+   (wpe_contain_test_pins_max) so the row does not need sixty-five thousand folders. */
+static size_t contain_pins_max = WPE_CONTAIN_SAME_MAX;
+
+/** wpe_contain_test_pins_max - Lower the most places a view may have, or restore the real limit with 0. */
+void wpe_contain_test_pins_max(size_t most)
+{
+ contain_pins_max = most ? most : WPE_CONTAIN_SAME_MAX;
+}
+
+/**
+ * contain_pin_refuse_many - Refuse the view: it has more places than the helper's channel can number.
+ * @v: the view.
+ *
+ * What the user gets: a view is never run with places the sandbox cannot check; one sentence says
+ * what to do (list fewer folders).
+ */
+static void contain_pin_refuse_many(WpeContainView *v)
+{
+ contain_host_refuse(v, "", CONTAIN_WHY_PLACES_MANY, CONTAIN_KEY_VIEW);
+ WPE_FMT_SHOWN(v->refused_say, "%s", CONTAIN_SAY_PLACES_MANY);
+}
+
 /**
  * contain_pin_one - Keep the identity of one place, once for each path.
  * @v: the view; @path: the place as it will be bound.
+ *
+ * The entry names the place by its real path: inside the sandbox a system link (/bin) is one that
+ * bubblewrap made in a folder the user owns, which the helper's walk would refuse, and the real
+ * folder it leads to has the same identity.  The identity is of what the walk found.
  * Return: CONTAIN_PIN_OK, CONTAIN_PIN_CHANGED (the view carries the refusal) or CONTAIN_PIN_MEMORY.
  */
 static int contain_pin_one(WpeContainView *v, const char *path)
 {
- char entry[WPE_PATH_SIZE + 2 * WPE_FMT_DIGITS(unsigned long long) + 4];
+ char entry[WPE_PATH_SIZE + 2 * WPE_FMT_DIGITS(unsigned long long) + 4], real[WPE_PATH_SIZE];
  unsigned long long dev, ino;
 
  if (contain_pin_listed(v, path))
   return CONTAIN_PIN_OK;
+ if (v->pins.n >= contain_pins_max) {
+  contain_pin_refuse_many(v);
+  return CONTAIN_PIN_CHANGED;
+ }
  if (wpe_pin_id(path, &dev, &ino) != 0) {
   if (errno == ENOMEM)
    return CONTAIN_PIN_MEMORY;
   contain_pin_refuse(v, path);
   return CONTAIN_PIN_CHANGED;
  }
- if (WPE_FMT_WHOLE(entry, "%llu:%llu:%s", dev, ino, path) != WPE_FMT_OK) {
+ if (!realpath(path, real))
+  contain_path_set(real, sizeof real, path);
+ if (contain_pin_listed(v, real))
+  return CONTAIN_PIN_OK;
+ if (WPE_FMT_WHOLE(entry, "%llu:%llu:%s", dev, ino, real) != WPE_FMT_OK) {
   contain_pin_refuse(v, path);
   return CONTAIN_PIN_CHANGED;
  }
@@ -7102,6 +7263,24 @@ static int contain_pin_list(WpeContainView *v, const WpeContainList *l)
 }
 
 /**
+ * contain_pin_chains - Pin the folders on the way to a nested place, which the bind vector binds onto themselves.
+ * @v: the view.  Return: as contain_pin_one, the first that is not OK.
+ */
+static int contain_pin_chains(WpeContainView *v)
+{
+ WpeContainList chains = { NULL, 0, 0 };
+ int rc;
+
+ if (wpe_contain_view_chains(v, &chains) != 0) {
+  wpe_contain_list_free(&chains);
+  return CONTAIN_PIN_MEMORY;
+ }
+ rc = contain_pin_list(v, &chains);
+ wpe_contain_list_free(&chains);
+ return rc;
+}
+
+/**
  * contain_view_pin - Keep the identity of every place the host's tree gives the sandbox.
  * @v: the view, complete and checked.
  * Return: 0 (the view is made, and carries its refusal when a place is not what was planned), or -1
@@ -7110,7 +7289,8 @@ static int contain_pin_list(WpeContainView *v, const WpeContainList *l)
  * What the user gets: a program that swaps a folder for a link while a command is being planned
  * cannot make the sandbox show another folder; the start is refused with the folder named.  The
  * places are the lists the bind vector reads (system, the workspace, grants, the other writable and
- * read-only places, sockets) and the helper's own file.  The pins are in that order, once for each
+ * read-only places, sockets), the folders on the way to nested places (wpe_contain_view_chains) and
+ * the helper's own file.  The pins are in that order, once for each
  * path: the helper and the plan number them the same way.
  */
 static int contain_view_pin(WpeContainView *v)
@@ -7121,9 +7301,11 @@ static int contain_view_pin(WpeContainView *v)
 
  if (!WPE_PIN_AVAILABLE || v->refused_why)
   return 0;
- contain_swap_seam(WPE_CONTAIN_SWAP_BEFORE_PIN);
+ contain_swap_seam(WPE_CONTAIN_SWAP_BEFORE_PIN, v->profile_name);
  for (i = 0; i < sizeof lists / sizeof *lists && rc == CONTAIN_PIN_OK; i++)
   rc = contain_pin_list(v, lists[i]);
+ if (rc == CONTAIN_PIN_OK)
+  rc = contain_pin_chains(v);
  if (rc == CONTAIN_PIN_OK && v->helper && v->helper[0])
   rc = contain_pin_one(v, v->helper);
  return rc == CONTAIN_PIN_MEMORY ? -1 : 0;
@@ -10151,9 +10333,15 @@ static int contain_plan_pins_keep(WpeContainPlan *plan, const WpeContainView *v)
  size_t i;
 
  for (i = 0; i < v->pins.n; i++)
-  if (wpe_contain_list_add(&plan->pins, v->pins.v[i]) != 0)
+  if (contain_pin_watched(v, i) && wpe_contain_list_add(&plan->pins, v->pins.v[i]) != 0)
    return -1;
  return 0;
+}
+
+/** wpe_contain_test_plan_pins - contain_plan_pins_keep for the unit tests: the plan's list of places for a view. */
+int wpe_contain_test_plan_pins(WpeContainPlan *plan, const WpeContainView *v)
+{
+ return contain_plan_pins_keep(plan, v);
 }
 
 /**
@@ -10191,6 +10379,9 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   wrap_err = plan->wrap ? 0 : errno;
   plan->wrapper = strdup(contain_wrapper_program(&v, sys));
   rc = (plan->wrap && plan->wrapper && contain_plan_pins_keep(plan, &v) == 0) ? 0 : -1;
+  plan->child.places = plan->pins.v;
+  plan->child.places_n = plan->pins.n;
+  contain_swap_seam(WPE_CONTAIN_SWAP_AFTER_PIN, v.profile_name);
   plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
   plan->child.unstarted_note = v.overlay_deep ? WPE_CHILD_NOTE_OVERLAY_DEEP : WPE_CHILD_NOTE_NONE;
   if (contain_links_said_for(p))
@@ -10698,6 +10889,8 @@ static void contain_on_helper_refused(unsigned missing)
 #define CONTAIN_TRACE_UNSTARTED "contain start unstarted"
 #define CONTAIN_TRACE_UNSTARTED_DEEP "contain start unstarted: overlay options past the mount page"
 #define CONTAIN_TRACE_LOST "contain end word missing"
+#define CONTAIN_TRACE_CHANGED "contain start changed place="
+#define CONTAIN_PLACE_UNNAMED "a folder of the sandbox"   /* the place a replaced-folder sentence names when the child kept no list */
 #define CONTAIN_SAY_UNSTARTED "[AI] this command was not run: the sandbox could not be started\n"
 #define CONTAIN_SAY_OVERLAY_DEEP \
  "[AI] this command was not run: the workspace path is too deep for the sandbox's private copy of git on this " \
@@ -10766,6 +10959,24 @@ static void contain_say_unstarted(int note, char *buf, size_t n)
 }
 
 /**
+ * contain_say_changed - The sentence of a start the helper ended because a place was replaced.
+ * @c: the child, with the place the helper found; @buf, @n: receive the sentence.
+ *
+ * What the user gets: the same one sentence as a view refused at the plan (CONTAIN_SAY_CHANGED_FMT),
+ * naming the folder and saying what to do next.  Nothing about the system is forgotten: a replaced
+ * folder says nothing about what this system can hold.
+ */
+static void contain_say_changed(const WpeChild *c, char *buf, size_t n)
+{
+ const char *place = wpe_pin_entry_path(c->changed_place);
+
+ if (!place)
+  place = CONTAIN_PLACE_UNNAMED;
+ contain_trace_outcome(CONTAIN_TRACE_CHANGED, c->outcome_arg);
+ wpe_fmt_shown(buf, n, CONTAIN_SAY_CHANGED_FMT, place);
+}
+
+/**
  * wpe_contain_outcome_text - The sentence for a start that did not run the command.
  * @c: a supervised child whose end was reported; @prog: the program it was
  * to run; @buf, @n: receive the sentence.
@@ -10789,6 +11000,9 @@ int wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, siz
   return 1;
  case WPE_CHILD_OUTCOME_REFUSED:
   contain_say_not_held((unsigned)c->outcome_arg, buf, n);
+  return 1;
+ case WPE_CHILD_OUTCOME_CHANGED:
+  contain_say_changed(c, buf, n);
   return 1;
  case WPE_CHILD_OUTCOME_UNSTARTED:
   contain_say_unstarted(c->unstarted_note, buf, n);

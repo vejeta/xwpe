@@ -62,6 +62,7 @@ extern char **environ;           /* a contained child's environment replaces it 
 #define WPE_CHILD_RUN_FAILED_PRE   WPE_CONTAIN_SAY_NO_RUN
 #define WPE_CHILD_RUN_FAILED_POST  WPE_CONTAIN_SAY_NO_RUN_END
 #define WPE_CHILD_CHANNEL_WORDS    4   /* the most words the helper writes: STARTED and the end, or one */
+#define WPE_CHILD_STATUS_WORD_MASK 0xffff   /* a wait status has 16 bits: a word with another bit set is no status */
 #define WPE_CHILD_SAID_END         "\r\n"
 #define WPE_CHILD_REASON_FALLBACK  "error "   /* an errno with no prepared text */
 #define WPE_CHILD_LINE_MAX    128        /* a line for the status row */
@@ -434,6 +435,65 @@ static void wpe_child_channel_close(int sv[2])
 }
 
 /**
+ * wpe_child_places_keep - Keep a copy of the places the plan pinned, so the end can name the one the helper found replaced.
+ * @c: the child just started under a helper; @contain: the plan's child record, or NULL.
+ *
+ * The plan is freed when the start returns, long before the end, so the child holds the texts itself
+ * until its end is reported.  Out of memory keeps nothing: the end then names no folder.
+ */
+static void wpe_child_places_keep(WpeChild *c, const WpeChildContain *contain)
+{
+ size_t i, total = 0;
+ char *at;
+
+ if (!contain || !contain->places || contain->places_n == 0)
+  return;
+ for (i = 0; i < contain->places_n; i++)
+  total += strlen(contain->places[i]) + 1;
+ c->places = malloc(total);
+ if (!c->places)
+  return;
+ at = c->places;
+ for (i = 0; i < contain->places_n; i++)
+ {
+  size_t len = strlen(contain->places[i]) + 1;
+
+  memcpy(at, contain->places[i], len);
+  at += len;
+ }
+ c->places_n = contain->places_n;
+}
+
+/** wpe_child_places_drop - Let go of the copy of the plan's places (and say none is kept). */
+static void wpe_child_places_drop(WpeChild *c)
+{
+ free(c->places);
+ c->places = NULL;
+ c->places_n = 0;
+}
+
+/**
+ * wpe_child_place_take - Copy the text of place number @n into c->changed_place.
+ * @c: the child whose helper reported a replaced place; @n: its number in the plan's list.
+ * Nothing is written when the child kept no such place.
+ */
+static void wpe_child_place_take(WpeChild *c, int n)
+{
+ const char *at = c->places;
+ size_t i, len;
+
+ c->changed_place[0] = '\0';
+ if (!at || n < 0 || (size_t)n >= c->places_n)
+  return;
+ for (i = 0; i < (size_t)n; i++)
+  at += strlen(at) + 1;
+ len = strlen(at);
+ if (len >= sizeof c->changed_place)
+  return;
+ memcpy(c->changed_place, at, len + 1);
+}
+
+/**
  * wpe_child_channel_release - The child is over: let go of the editor's end
  * of its channel.
  * @c: the child.
@@ -443,6 +503,7 @@ static void wpe_child_channel_close(int sv[2])
  */
 static void wpe_child_channel_release(WpeChild *c)
 {
+ wpe_child_places_drop(c);
  if (c->ctl_fd == WPE_CHILD_NO_FD)
   return;
  close(c->ctl_fd);
@@ -489,6 +550,22 @@ static void wpe_child_channel_norun(WpeChild *c, int raw, int *status)
 }
 
 /**
+ * wpe_child_channel_changed - The helper found a place of the sandbox replaced and ran nothing.
+ * @c: the child; @raw: the word (CHANGED and the number of the place); @status: receives exit 126.
+ *
+ * Not a refusal: a replaced folder says nothing about what this system can hold, so the owner of the
+ * containment is not told to forget what it learned.  The place is named from the child's own copy
+ * of the plan's list before that copy is let go.
+ */
+static void wpe_child_channel_changed(WpeChild *c, int raw, int *status)
+{
+ c->outcome = WPE_CHILD_OUTCOME_CHANGED;
+ c->outcome_arg = raw & WPE_CONTAIN_CHANGED_MASK;
+ wpe_child_place_take(c, c->outcome_arg);
+ *status = WPE_CONTAIN_HELPER_LOCK_FAILED << WPE_CHILD_STATUS_SHIFT;
+}
+
+/**
  * wpe_child_channel_words - Keep what the helper wrote, as a typed outcome.
  * @c: the child, whose channel was just read; @words, @count: the words, in
  * the order the helper wrote them; @by_editor: the editor ended the child
@@ -513,9 +590,11 @@ static void wpe_child_channel_words(WpeChild *c, const int *words, int count,
    wpe_child_channel_refused(c, words[i], status);
   else if (words[i] & WPE_CONTAIN_NORUN_FLAG)
    wpe_child_channel_norun(c, words[i], status);
+  else if (words[i] & WPE_CONTAIN_CHANGED_FLAG)
+   wpe_child_channel_changed(c, words[i], status);
   else if (words[i] & WPE_CONTAIN_STARTED_FLAG)
    started = 1;
-  else
+  else if (c->outcome == WPE_CHILD_OUTCOME_NONE && (words[i] & ~WPE_CHILD_STATUS_WORD_MASK) == 0)
   {
    *status = words[i];
    ended = 1;
@@ -3450,6 +3529,7 @@ static void wpe_child_drop_ends(WpeChild *c)
  wpe_child_close_fd(c->err_fd);
  wpe_child_close_fd(c->pty_fd);
  wpe_child_close_fd(c->ctl_fd);
+ wpe_child_places_drop(c);
  wpe_child_reset(c);
 }
 
@@ -3751,6 +3831,7 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  wpe_child_take_ends(c, p, spec);
  wpe_child_take_pty(c, &t);
  c->ctl_fd = sv[0];
+ wpe_child_places_keep(c, spec->contain);
  if (sv[1] != WPE_CHILD_NO_FD)
   close(sv[1]);
  w = wpe_child_slot_take(pid);
