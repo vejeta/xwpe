@@ -117,6 +117,64 @@ static void test_marks_past_the_limit(void)
   chk_int("marks past the limit are kept, not drawn: cols", c.cols, 1);
 }
 
+/* How many marks the unit rows put after a letter: more than the grid draws
+   and more than one unit's text could hold if every mark were copied. */
+#define MARKS_PAST_THE_UNIT 10
+
+/* @lead (@lead_bytes of it) then MARKS_PAST_THE_UNIT acute accents in @row.
+   Return: the bytes written. */
+static int letter_with_many_marks(char *row, const char *lead, int lead_bytes)
+{
+  int n, k;
+
+  memcpy(row, lead, (size_t)lead_bytes);
+  n = lead_bytes;
+  for (k = 0; k < MARKS_PAST_THE_UNIT; k++)
+  {
+    row[n++] = (char)0xCC;
+    row[n++] = (char)0x81;
+  }
+  row[n] = '\0';
+  return n;
+}
+
+/* The unit of @row read with every byte it has, checked against @want_len
+   bytes of drawn text and @want_cells cells. */
+static void chk_unit_of_many_marks(const char *what, const char *row, int n,
+                                   int want_len, int want_cells)
+{
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)row, n);
+  char label[MAX_ROW * 2];
+
+  snprintf(label, sizeof label, "%s: bytes read", what);
+  chk_int(label, u.bytes, n);
+  snprintf(label, sizeof label, "%s: text within the unit", what);
+  chk_int(label, u.len <= (int)sizeof u.text, 1);
+  snprintf(label, sizeof label, "%s: the letter and the marks drawn", what);
+  chk_int(label, u.len, want_len);
+  snprintf(label, sizeof label, "%s: cells", what);
+  chk_int(label, u.cells, want_cells);
+}
+
+/** A unit of a shown text reads every mark of its letter but holds only the
+    ones drawn, so a name with a pile of accents (a file name, a title, a
+    message) is measured as one cell and never overruns the unit. */
+static void test_a_unit_holds_the_marks_it_draws(void)
+{
+  char row[MAX_ROW];
+  int n;
+
+  n = letter_with_many_marks(row, "e", 1);
+  chk_unit_of_many_marks("a letter with many marks", row, n,
+                         1 + E_CLUSTER_MAX_MARKS * 2, 1);
+  n = letter_with_many_marks(row, "\xE4\xB8\xAD", 3);
+  chk_unit_of_many_marks("a wide letter with many marks", row, n,
+                         3 + E_CLUSTER_MAX_MARKS * 2, 2);
+  n = letter_with_many_marks(row, "", 0);
+  chk_unit_of_many_marks("many marks alone", row, n,
+                         E_CLUSTER_MAX_MARKS * 2, 1);
+}
+
 /* Rows of bytes the walks run over: stray and cut bytes, a tab, a control, a
    reordering character, an invisible one, overlong forms, wide letters and
    marks everywhere. */
@@ -365,6 +423,7 @@ int main(void)
   test_a_wide_letter_and_a_mark();
   test_marks_alone();
   test_marks_past_the_limit();
+  test_a_unit_holds_the_marks_it_draws();
   test_floor_before_and_at_agree();
   test_last_scalar_steps_into_a_cluster();
   test_a_zero_width_space_is_not_a_mark();

@@ -264,18 +264,39 @@ static inline WpeShownUnit shown_unit_format(unsigned long cp, int bytes)
  return u;
 }
 
-/** shown_unit_glyph - A character that is drawn as it is. */
+/**
+ * shown_unit_glyph - A character that is drawn as it is.
+ * @s: its first byte; @bytes: the bytes of the text it reads; @drawn: the
+ * first of them that are drawn, at most WPE_SHOWN_UNIT_MAX; @cells: its cells.
+ */
 static inline WpeShownUnit shown_unit_glyph(const unsigned char *s, int bytes,
-                                            int cells)
+                                            int drawn, int cells)
 {
  WpeShownUnit u;
 
  u.kind = WPE_SHOWN_GLYPH;
  u.bytes = bytes;
  u.cells = cells;
- u.len = bytes;
- memcpy(u.text, s, (size_t)bytes);
+ u.len = drawn;
+ memcpy(u.text, s, (size_t)drawn);
  return u;
+}
+
+/**
+ * shown_unit_letter - A letter drawn as it is: with its marks for a reader
+ * that takes clusters (@marks non-zero), or its first @first bytes alone.
+ *
+ * What the user gets: a letter with more accents than a cell draws is read
+ * whole, so the next unit starts after its last accent, but only the accents
+ * drawn are held, so a pile of them never runs past the unit.
+ */
+static inline WpeShownUnit shown_unit_letter(const unsigned char *s,
+                                             const EUtf8Cluster *c, int marks,
+                                             int first, int cells)
+{
+ if (!marks)
+  return shown_unit_glyph(s, first, first, cells);
+ return shown_unit_glyph(s, c->bytes, c->drawn_bytes, cells);
 }
 
 /**
@@ -295,14 +316,14 @@ static inline WpeShownUnit shown_unit_of(const unsigned char *s,
  if (s[0] < WPE_SHOWN_BLANK || s[0] == WPE_SHOWN_DEL)
   return shown_unit_control(s[0]);
  if (s[0] < WPE_SHOWN_ASCII_END)
-  return shown_unit_glyph(s, marks ? c->bytes : 1, 1);
+  return shown_unit_letter(s, c, marks, 1, 1);
  if (n < 2 || cp == 0)
   return shown_unit_hex(s, 1);
  if (cp >= WPE_SHOWN_C1_FIRST && cp <= WPE_SHOWN_C1_LAST)
   return shown_unit_hex(s, n);
  if (wpe_shown_is_format_char((unsigned long)cp))
   return shown_unit_format((unsigned long)cp, n);
- return shown_unit_glyph(s, marks ? c->bytes : n, c->cols);
+ return shown_unit_letter(s, c, marks, n, c->cols);
 }
 
 /**

@@ -578,6 +578,7 @@ void wpe_cluster_of_scalar(EUtf8Cluster *c, int cp, int cols)
 
  c->bytes = 0;
  c->base_bytes = 0;
+ c->drawn_bytes = 0;
  c->cols = cols;
  c->base = cp;
  c->nmarks = 0;

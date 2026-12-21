@@ -310,6 +310,7 @@ static inline int e_utf8_char_before(const unsigned char *s, int pos, int len)
 typedef struct {
  int bytes;                       /* every byte of the cluster, all marks */
  int base_bytes;                  /* the bytes of the cluster's first code point */
+ int drawn_bytes;                 /* the bytes of the base and the marks kept to draw */
  int cols;                        /* 1 or 2, never 0 */
  int base;                        /* what to draw; ' ' for marks alone; 0 = no character */
  int nmarks;                      /* marks kept to draw, 0..E_CLUSTER_MAX_MARKS */
@@ -442,6 +443,7 @@ static inline int e_utf8_cluster_at(const unsigned char *s, int avail,
 
  c->bytes = 0;
  c->base_bytes = 0;
+ c->drawn_bytes = 0;
  c->cols = 1;
  c->base = 0;
  c->nmarks = 0;
@@ -452,12 +454,14 @@ static inline int e_utf8_cluster_at(const unsigned char *s, int avail,
  n = e_utf8_scalar_at(s, avail, &cp);
  c->bytes = n;
  c->base_bytes = n;
+ c->drawn_bytes = n;
  if (cp != E_UTF8_NO_CHARACTER)
   c->base = cp;
  at = n;
  if (e_utf8_is_mark(cp))
  {
   c->base = WPE_SHOWN_BLANK;
+  c->drawn_bytes = 0;
   at = 0;
  }
  else if (!e_utf8_takes_marks(cp))
@@ -474,7 +478,10 @@ static inline int e_utf8_cluster_at(const unsigned char *s, int avail,
   if (!e_utf8_is_mark(mark))
    break;
   if (c->nmarks < E_CLUSTER_MAX_MARKS)
+  {
    c->marks[c->nmarks++] = mark;
+   c->drawn_bytes = at + mn;
+  }
   at += mn;
  }
  c->bytes = at;
@@ -490,8 +497,8 @@ static inline int e_utf8_cluster_at(const unsigned char *s, int avail,
  * it, and the same rule that reads a row of the editor's text decides which
  * of them are one character here: a cell is drawn whole, and a cell no
  * program filled is a blank.  Marks past E_CLUSTER_MAX_MARKS are dropped, as
- * they are in a row.  The cluster has no text of its own: @c->bytes and
- * @c->base_bytes stay 0.
+ * they are in a row.  The cluster has no text of its own: @c->bytes,
+ * @c->base_bytes and @c->drawn_bytes stay 0.
  * Return: the code points the cluster took, from 0 to @count.
  */
 static inline int e_utf8_cluster_of_scalars(const int *cps, int count,
@@ -501,6 +508,7 @@ static inline int e_utf8_cluster_of_scalars(const int *cps, int count,
 
  c->bytes = 0;
  c->base_bytes = 0;
+ c->drawn_bytes = 0;
  c->cols = 1;
  c->base = WPE_SHOWN_BLANK;
  c->nmarks = 0;
