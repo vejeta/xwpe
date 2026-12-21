@@ -25,6 +25,7 @@
 
 #include "../edit.h"
 #include "../we_winkind.h"
+#include "../we_sanitize.h"
 
 #define EXIT_SKIPPED 77
 #define REPORT_SIZE 8192

@@ -371,6 +371,7 @@ noinst_HEADERS = \
   we_waitline.h \
   we_progrow.h \
   we_winkind.h \
+  we_sanitize.h \
   we_synrow.h \
   we_cancel.h \
   we_pmsg.h \
@@ -1555,6 +1556,10 @@ TESTS += tests/check-esc-owner.sh
 # no sleeps; the credential read nowhere else.
 TESTS += tests/check-egress-owner.sh
 
+# One place that asks "built with AddressSanitizer" (we_sanitize.h): no unit
+# names the compiler's own macro, so gcc and clang sanitizer builds agree.
+TESTS += tests/check-sanitize-owner.sh
+
 # One owner of what network a hosted program gets (we_contain.c), and one route
 # table builder whose every line fails the start: a profile that names its own
 # network, a caller that picks a twin by the web switch or a route line that
@@ -2452,6 +2457,7 @@ EXTRA_DIST = \
   tests/session-end.allow \
   tests/check-esc-owner.sh \
   tests/check-egress-owner.sh \
+  tests/check-sanitize-owner.sh \
   tests/esc-owner.allow \
   tests/check-waitline-owner.sh \
   tests/check-fd-reads.sh \

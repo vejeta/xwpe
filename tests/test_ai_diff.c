@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <sys/resource.h>
 #include "we_ai.h"
+#include "../we_sanitize.h"
 
 static int fail;
 static void check(int cond, const char *msg)
@@ -321,7 +322,7 @@ int main(void)
   check(wpe_ai_replace_size(SIZE_MAX - 1, 0, 0, 0, &size) && size == SIZE_MAX, "replace size: exactly SIZE_MAX fits");
  }
 
-#ifndef __SANITIZE_ADDRESS__
+#ifndef WPE_BUILT_WITH_ASAN
 /* The limit that makes an allocation fail: the address space where the
    system has one, else the data size, which OpenBSD (no RLIMIT_AS) applies
    to malloc's anonymous mappings too. */

@@ -33,18 +33,13 @@
 #define WE_WINKIND_H
 
 #include <stddef.h>
+#include "we_sanitize.h"
 
 /* A sanitizer build poisons a window from its end to its reap, so a touch of
-   an ended window is a report with a stack and not a stale read.  GCC names
-   the build with __SANITIZE_ADDRESS__; clang 19 (FreeBSD 15.1) names it
-   only through __has_feature.  The test of the poison asks this macro, so
-   it runs under either compiler. */
-#if defined(__SANITIZE_ADDRESS__)
+   an ended window is a report with a stack and not a stale read.  The test
+   of the poison asks this macro, so it runs under either compiler. */
+#ifdef WPE_BUILT_WITH_ASAN
 #define WPE_WINDOW_POISON 1
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-#define WPE_WINDOW_POISON 1
-#endif
 #endif
 
 struct FNST;

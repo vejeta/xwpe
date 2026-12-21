@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "../we_debreq.h"
+#include "../we_sanitize.h"
 
 #define SENT_MAX      32
 #define LOG_MAX       16
@@ -1199,7 +1200,7 @@ static void test_sixty_refused_steps_run_in_one_frame(void)
 	feed(&w.rq, &w.io, "ok\n" PROMPT);
 	chk_int("D3: finished once", ch.finished_calls, 1);
 	chk_int("D3: ended well", ch.finished_ok, 1);
-#ifdef __SANITIZE_ADDRESS__
+#ifdef WPE_BUILT_WITH_ASAN
 	/* Skipped under AddressSanitizer: it moves locals of each call onto a
 	   fake stack, so the addresses of two builders say nothing about
 	   whether the chain nested.  The plain build keeps the check. */

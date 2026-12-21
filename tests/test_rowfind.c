@@ -71,6 +71,7 @@
 #include "../we_rowfind_dialect.h"
 #include "../we_rowfind_fold.h"
 #include "../we_utf8.h"
+#include "../we_sanitize.h"
 #include "test_watchdog.h"
 
 #ifndef MAP_ANON
@@ -516,7 +517,7 @@ static unsigned char *row_copy(const void *bytes, int len)
 /* The bytes readable behind a guarded row: the line break, which is the
    contract.  A sanitizer's build keeps a NUL after the break, as row_copy
    does. */
-#ifdef __SANITIZE_ADDRESS__
+#ifdef WPE_BUILT_WITH_ASAN
 #define GUARD_TAIL 2
 #else
 #define GUARD_TAIL 1
@@ -2522,7 +2523,7 @@ static int perf_wanted(void)
 {
  const char *e = getenv("ROWFIND_NO_PERF");
 
-#if defined(__SANITIZE_ADDRESS__) || defined(WPE_ROWFIND_TEST_UTFCHECK)
+#if defined(WPE_BUILT_WITH_ASAN) || defined(WPE_ROWFIND_TEST_UTFCHECK)
  return(0);   /* a sanitizer, or an engine that checks every text again, is no speed to bound */
 #endif
  return(!(e != NULL && e[0] == '1'));
@@ -3099,7 +3100,7 @@ static void no_byte_behind_body(void)
  * that searches a row with an unmapped page behind it does not die. */
 static void no_byte_behind_rows(void)
 {
-#ifdef __SANITIZE_ADDRESS__
+#ifdef WPE_BUILT_WITH_ASAN
  skip_row("no byte behind the row", "a build without a sanitizer");
 #else
  run_isolated("no byte behind the row", no_byte_behind_body);
