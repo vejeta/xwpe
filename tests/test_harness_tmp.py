@@ -22,7 +22,9 @@ import sys
 
 import pytest
 
+import gui_owner
 import harness_tmp
+import procinfo
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 PYTHON = sys.executable
@@ -878,3 +880,24 @@ def test_f3_with_TMPDIR_unset_the_killed_sessions_folders_are_in_one_root_in_tmp
         assert names == [] and not any(os.path.exists(path) for path in paths)
     finally:
         remove_recorded(paths)
+
+
+# @scenario SC-harness-tmp-F8
+def test_f8_a_program_that_ends_before_its_watch_is_asked_is_ended_not_an_error(tmp_path):
+    """Every session launches short programs (the `sh -c true` above); one
+    that has ended, and is not reaped yet, when the owner asks for its watch
+    reads as ended on every system's watch, never as an error that stops the
+    session before its record."""
+    proc = start_child("live", make_parent(tmp_path))
+    try:
+        read_line(proc)
+        proc.stdin.close()
+        gui_owner.wait_for(lambda: procinfo.run_state(proc.pid) == procinfo.ZOMBIE,
+                           "the program to end, not reaped", CHILD_TIMEOUT_S)
+        watch = gui_owner.watch_process(proc.pid)
+        try:
+            assert watch.wait(0), "an ended program's watch says it still runs"
+        finally:
+            watch.close()
+    finally:
+        end_child(proc)

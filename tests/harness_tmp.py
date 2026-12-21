@@ -79,7 +79,7 @@ RUNTIME_SOCKET_NAME_MAX = len("/wl-") + 7
 SHORT_PARENT = "/tmp"
 GROUP_PREFIX = "o"
 RUNTIME_PREFIX = "rt"
-PROC_SELF_FD = "/proc/self/fd"      # an open handle's own path, to change its mode
+PROC_SELF_FD = "/proc/self/fd"      # an open handle's own path, to change its mode (Linux)
 
 # The folder the harness uses for its bulk, read once at import: a row that
 # changes TMPDIR later does not move the root.
@@ -170,7 +170,8 @@ def _remove_tree(path):
 
 
 def _chmod_real_folder_by_parent(folder):
-    """_chmod_real_folder for a system without O_PATH: the folder is reached
+    """_chmod_real_folder for a system where an O_PATH handle has no path
+    (no O_PATH, or no /proc): the folder is reached
     as an entry of its parent's open handle, never by a path that a link could
     redirect.  A link is refused by the look (lstat) and again by the change
     (follow_symlinks=False, refused where the system cannot do it without
@@ -194,16 +195,24 @@ def _chmod_real_folder_by_parent(folder):
     return True
 
 
+def _o_path_handles_have_a_path():
+    """True where an O_PATH handle can be named by a path to change its mode:
+    O_PATH and /proc/self/fd both exist (Linux).  FreeBSD has O_PATH and no
+    /proc, OpenBSD has neither, so both need the route through the parent."""
+    return hasattr(os, "O_PATH") and os.path.isdir(PROC_SELF_FD)
+
+
 def _chmod_real_folder(folder):
     """Give the user the bits on @folder when it is a folder, never when it is
-    a link: the path is opened with O_NOFOLLOW (a link is refused) and the
-    mode is set through that open handle, so a link put in its place after
-    the check leads nowhere.  False when it is not a folder or cannot be
-    opened.  Where the system has no O_PATH the change goes through the
-    parent's handle instead."""
-    o_path = getattr(os, "O_PATH", None)
-    if o_path is None:
+    a link, so the sweep can empty what a killed session left read-only.
+    Where an O_PATH handle has a path, the folder is opened with O_PATH and
+    O_NOFOLLOW (a link is refused) and the mode is set through that handle,
+    so a link put in its place after the check leads nowhere.  Elsewhere the
+    change goes through the parent's handle.  False when it is not a folder
+    or cannot be changed."""
+    if not _o_path_handles_have_a_path():
         return _chmod_real_folder_by_parent(folder)
+    o_path = os.O_PATH
     flags = o_path | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
         handle = os.open(folder, flags)

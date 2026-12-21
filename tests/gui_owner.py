@@ -1896,11 +1896,22 @@ class _KqueueWatch:
     def __init__(self, pid):
         self.pid = pid
         self.kq = select.kqueue()
+        self.ended = not self._register_exit(pid)
+
+    def _register_exit(self, pid):
+        """Ask the kernel for pid's exit event.  False when the process has
+        already ended: OpenBSD and NetBSD refuse the watch with ESRCH for a
+        process that exited and is not reaped yet (FreeBSD reports its exit
+        at once), so a short program that ends before the watch is asked is
+        ended, not an error that stops the session."""
         event = select.kevent(pid, filter=select.KQ_FILTER_PROC,
                               flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
                               fflags=select.KQ_NOTE_EXIT)
-        self.kq.control([event], 0, 0)
-        self.ended = False
+        try:
+            self.kq.control([event], 0, 0)
+        except ProcessLookupError:
+            return False
+        return True
 
     def signal(self, sig):
         """Send sig while the watch holds; an ended process is not an error."""
