@@ -110,7 +110,7 @@ run_selected_tests() {
   set -f
   getconf PATH_MAX /
   getconf NAME_MAX /
-  WPE_BIN="$PWD/wpe" tests/with-deadline.sh 2400 $PY -m pytest -v --tb=long -p no:cacheprovider $SELECTED_TESTS
+  WPE_BIN="$PWD/wpe" WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 2400 $PY -m pytest -v --tb=long -p no:cacheprovider $SELECTED_TESTS
 }
 
 # run_xvfb_smoke: the X11 smoke test.  FreeBSD installs the server as a
@@ -118,7 +118,7 @@ run_selected_tests() {
 # their base sets and skip the step when it is not on the PATH.
 run_xvfb_smoke() {
   if [ "$os" = freebsd ] || command -v Xvfb >/dev/null 2>&1; then
-    tests/with-deadline.sh 300 sh contrib/bsd-test/xvfb_smoke.sh "$PWD" > bsd-out/xvfb.log 2>&1 \
+    WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 300 sh contrib/bsd-test/xvfb_smoke.sh "$PWD" > bsd-out/xvfb.log 2>&1 \
       || { rc=1; tail -20 bsd-out/xvfb.log; }
   fi
 }
@@ -126,6 +126,14 @@ run_xvfb_smoke() {
 rc=0
 os_environment "$os"
 [ -n "$PY" ] || { echo "ci-run: no python3 installed by the prepare step"; exit 1; }
+# A deadline in group mode (WITH_DEADLINE_GROUP=1, below) starts its command in
+# a process group of its own.  The wrapper measures at run time which way it
+# can: job control, setsid(1) or an interpreter.  A /bin/sh with no terminal
+# has no job control, and where setsid(1) is missing too the interpreter is the
+# way left, so it gets the one the packages installed: they do not always put it
+# on PATH as python3.
+WITH_DEADLINE_PYTHON=$PY
+export WITH_DEADLINE_PYTHON
 write_env_log
 
 autoreconf -fi > bsd-out/autoreconf.log 2>&1 || { tail -20 bsd-out/autoreconf.log; exit 1; }
@@ -133,7 +141,7 @@ autoreconf -fi > bsd-out/autoreconf.log 2>&1 || { tail -20 bsd-out/autoreconf.lo
   --enable-ai --enable-ai-agent-host > bsd-out/configure.log 2>&1 \
   || { tail -30 bsd-out/configure.log; exit 1; }
 grep -E 'math library|libvterm|X11|ncursesw|AI' bsd-out/configure.log
-tests/with-deadline.sh 600 gmake -j"$(sysctl -n hw.ncpu)" > bsd-out/build.log 2>&1 \
+WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 600 gmake -j"$(sysctl -n hw.ncpu)" > bsd-out/build.log 2>&1 \
   || { grep -nE 'error:|undefined|ld:' bsd-out/build.log | head -40; exit 1; }
 append_nm_to_env_log
 
@@ -148,9 +156,16 @@ fi
 # 1677 s and 458 s, NetBSD 11.1 1351 s and 419 s, OpenBSD 8.0 2619 s and
 # 910 s).  A loaded machine gets the wait scale the Linux jobs use, which
 # widens only the timing bounds the rows document as load-dependent.
+# The outer deadline runs in group mode, so a `gmake check` that reaches it
+# ends with its sub-makes and the tests they were running, and its verdict
+# names them: a signal to the top make alone left those writing into
+# check.log after the verdict, and the FreeBSD job of run 50780956220
+# printed NO SUMMARY over a log that ended with 226 passes and no failure.
+# The per-test runner stays in the default mode, where a test's children
+# are the test's own.
 XWPE_TEST_WAIT_SCALE=${XWPE_TEST_WAIT_SCALE:-3}
 export XWPE_TEST_WAIT_SCALE
-tests/with-deadline.sh 2700 gmake -j"$(sysctl -n hw.ncpu)" check \
+WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 2700 gmake -j"$(sysctl -n hw.ncpu)" check \
   LOG_COMPILER="$PWD/tests/with-deadline.sh 300" > bsd-out/check.log 2>&1
 check_rc=$?
 echo "gmake check exit status: $check_rc"
@@ -164,10 +179,10 @@ cp test-suite.log test_*.log tests/*.log bsd-out/ 2>/dev/null
 sh tests/bsd-known-failures.sh "$os" bsd-out/check.log "$check_rc" > bsd-out/known-failures.log 2>&1 || rc=1
 cat bsd-out/known-failures.log
 { cc -O2 -o /tmp/probe contrib/bsd-test/sgr_mouse_probe.c -lutil \
-  && tests/with-deadline.sh 300 /tmp/probe ./we xterm-256color; } \
+  && WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 300 /tmp/probe ./we xterm-256color; } \
   > bsd-out/probe.log 2>&1 || { rc=1; tail -20 bsd-out/probe.log; }
 run_xvfb_smoke
-WPE_BIN="$PWD/wpe" tests/with-deadline.sh 600 $PY -m pytest -q -p no:cacheprovider \
+WPE_BIN="$PWD/wpe" WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 600 $PY -m pytest -q -p no:cacheprovider \
   tests/test_menu_file.py tests/test_option_file_sections.py tests/test_file_manager_folder.py \
   tests/test_harness_tmp.py > bsd-out/pytest.log 2>&1 \
   || { rc=1; tail -20 bsd-out/pytest.log; }

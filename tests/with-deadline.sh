@@ -21,12 +21,43 @@
 # script cannot keep the caller's pipe open (the test's `$( )` reads until
 # every writer has closed).
 #
-# The signals go to the command's PID only, not to its process group: under
-# dash a non-interactive shell cannot start a job as a group leader, and the
-# debug adapters the tests start run in their own session anyway.  A child
-# the command itself started and did not wait for can therefore outlive it;
-# those are left to the runner (the CI job ends them) and the test's own
-# watchdog (tests/test_watchdog.h) is what ends them in a normal run.
+# By default the signals go to the command's PID only, not to its process
+# group: under dash a non-interactive shell cannot start a job as a group
+# leader, and the debug adapters the tests start run in their own session
+# anyway.  A child the command itself started and did not wait for can
+# therefore outlive it; those are left to the runner (the CI job ends them)
+# and the test's own watchdog (tests/test_watchdog.h) is what ends them in a
+# normal run.
+#
+# WITH_DEADLINE_GROUP=1 asks for the whole tree instead of the command.  The
+# command then runs in a process group of its own, the deadline signals that
+# group, and the wrapper notes the processes of the group that are still
+# running before it signals them and prints them with the verdict (PID and
+# command name, from ps), so that the log says what hung.  A `gmake check`
+# that reached its deadline used to leave its sub-make and the test it was
+# running alive, and they went on writing into the log after the verdict: a
+# FreeBSD run read NO SUMMARY over a log that ended with 226 passes and no
+# failure.  The automake test runner does not set the variable, because a
+# test's children are the test's own and its watchdog is what ends them.
+#
+# The group is made by the first of three ways that a child of its own
+# measures to work here.  Each way is measured before it is used, because a
+# shell takes an option and still refuses what the option asks for, and
+# because a system may not ship the program:
+#   set -m   a background child of a job control shell leads a process group
+#       of its own.  A shell with no controlling terminal turns job control
+#       off although it takes the option (dash on Linux: "can't access tty;
+#       job control turned off").  bash needs no terminal and works.
+#   setsid   setsid(1) keeps the PID it was given when its caller does not
+#       already lead a group, and forks when the caller does, which leaves the
+#       number of the new group unknown to the shell.
+#   python   WITH_DEADLINE_PYTHON (default python3) runs os.setsid() and then
+#       execvp, so the PID stays the command's.  The BSD CI names the
+#       interpreter its packages installed, which is not always on PATH as
+#       python3.
+# Where no way works there is no group to signal.  The wrapper then says NO
+# PROCESS GROUP at the deadline and signals the command's PID, as it does
+# without WITH_DEADLINE_GROUP.  Nothing is ever ended by name.
 
 if [ $# -lt 2 ]; then
 	echo "usage: with-deadline.sh SECS COMMAND [ARG...]" >&2
@@ -40,11 +71,90 @@ case $grace in
 *[!0-9]* | "") grace=2 ;;
 esac
 
+group=${WITH_DEADLINE_GROUP:-0}
+case $group in
+*[!0-9]* | "") group=0 ;;
+esac
+[ "$group" -gt 0 ] || group=0
+python_bin=${WITH_DEADLINE_PYTHON:-python3}
+
 . "$(dirname "$0")/workdir.sh"
 work_dir with-deadline 2
 flag=$WORK
 
-"$@" &
+# The python way: a new session, then the command in the interpreter's place,
+# so the PID the shell was given is the command's.  A caller that already
+# leads a group cannot leave it (setsid answers EPERM) and has no need to: its
+# group is its own.
+GROUP_PY='import os, sys
+try:
+	os.setsid()
+except OSError:
+	pass
+os.execvp(sys.argv[1], sys.argv[1:])'
+
+# group_pgid PID - the process group of PID, or nothing when ps cannot say.
+group_pgid() {
+	ps -o pgid= -p "$1" 2>/dev/null | awk 'NR == 1 { print $1 }'
+}
+
+# group_running PGID - the processes of the group PGID that are still running,
+# PID and command name only.
+group_running() {
+	ps -A -o pid=,pgid=,comm= 2>/dev/null |
+		awk -v g="$1" '$2 == g { print $1, $3 }'
+}
+
+# group_probe STARTER... - a child that STARTER runs leads a process group of
+# its own.  The child reports its PID and its group and ends, and the probe
+# waits for it, so a starter that makes the group only after its own start (an
+# interpreter) is not measured too early.  The report goes to a file of the
+# flag folder: a probe child that outlives the probe holds no descriptor of
+# the caller, and a starter that forks (setsid(1) does, when its caller
+# already leads a group) leaves the probe with a report that never came, which
+# is the answer the probe owes.
+group_probe() {
+	: > "$flag/probe"
+	"$@" /bin/sh -c 'echo $$; ps -o pgid= -p $$' > "$flag/probe" 2>/dev/null &
+	probe=$!
+	wait "$probe" 2>/dev/null
+	awk 'NR == 1 { pid = $1 } NR == 2 { pgid = $1 }
+		END { exit !(pid != "" && pid == pgid) }' < "$flag/probe"
+}
+
+# group_way - the name of the way that makes a group here: jobctl, setsid,
+# python, or nothing when this system has no way.  Each is probed in a
+# subshell, so what a way needs (job control) does not reach the caller before
+# the way is chosen.
+group_way() {
+	if (set -m 2>/dev/null; group_probe) 2>/dev/null; then
+		echo jobctl
+		return 0
+	fi
+	if command -v setsid > /dev/null 2>&1 &&
+		(group_probe setsid) 2>/dev/null; then
+		echo setsid
+		return 0
+	fi
+	if command -v "$python_bin" > /dev/null 2>&1 &&
+		(group_probe "$python_bin" -c "$GROUP_PY") 2>/dev/null; then
+		echo python
+		return 0
+	fi
+	return 1
+}
+
+way=
+if [ "$group" -gt 0 ]; then
+	way=$(group_way)
+fi
+
+case $way in
+jobctl) set -m 2>/dev/null; "$@" & ;;
+setsid) setsid "$@" & ;;
+python) "$python_bin" -c "$GROUP_PY" "$@" & ;;
+*) "$@" & ;;
+esac
 pid=$!
 
 (
@@ -63,11 +173,43 @@ pid=$!
 		[ -e "$flag/done" ] && return 1
 		return 0
 	}
+	# end_it SIGNAL - the group when the command leads one of its own, the
+	# command's PID when it does not.  A signal to a group that is the
+	# caller's would end the caller, and a signal to a number that no group
+	# answers would end nothing, so the only group this script signals is
+	# one whose number is the command's own PID.
+	end_it() {
+		if [ -n "$pgid" ]; then
+			kill -"$1" "-$pgid" 2>/dev/null
+		else
+			kill -"$1" "$pid" 2>/dev/null
+		fi
+	}
 	pause "$secs" || exit 0
 	: > "$flag/fired"
-	kill -TERM "$pid" 2>/dev/null
+	# The group is read here and not when the command starts: setsid(1) and
+	# an interpreter make it after the fork, and a read at the start can see
+	# the command still in the caller's group.
+	pgid=
+	if [ -n "$way" ]; then
+		pgid=$(group_pgid "$pid")
+		[ "$pgid" = "$pid" ] || pgid=
+	fi
+	# What the deadline found goes to the flag folder and not to a
+	# descriptor of the caller: the watcher holds none of them (see the
+	# header), so the parent is what prints it with the verdict.
+	if [ -n "$pgid" ]; then
+		running=$(group_running "$pgid")
+		if [ -n "$running" ]; then
+			echo "STILL RUNNING at the deadline, in the group of pid $pgid (pid, command):" > "$flag/running"
+			printf '%s\n' "$running" >> "$flag/running"
+		fi
+	elif [ "$group" -gt 0 ]; then
+		echo "NO PROCESS GROUP: the command led no group of its own here, so pid $pid alone was signalled and what it started may still be running" > "$flag/running"
+	fi
+	end_it TERM
 	pause "$grace" || exit 0
-	kill -KILL "$pid" 2>/dev/null
+	end_it KILL
 ) >/dev/null 2>&1 </dev/null &
 watcher=$!
 
@@ -82,6 +224,7 @@ sleeper=
 wait "$watcher" 2>/dev/null
 
 if [ -e "$flag/fired" ]; then
+	[ -s "$flag/running" ] && cat "$flag/running"
 	echo "TIMEOUT: $* after $secs s"
 	exit 124
 fi

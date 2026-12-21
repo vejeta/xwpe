@@ -1842,6 +1842,11 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A test run that ends at its deadline now stops as a whole.  The CI's
+  `gmake check` is ended with the sub-make and the test it was running, and
+  the log names what was still going.  Before, the deadline reached the top
+  make only, and the suite wrote on into the log after the verdict.
+
 * A dialog you moved with Alt-F2 or the mouse now stays where you put it
   when the terminal or the window changes size, as a window does in Turbo
   Vision.  It used to jump back to the centre.  If the new size leaves no

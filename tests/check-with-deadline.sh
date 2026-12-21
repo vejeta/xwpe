@@ -1,7 +1,7 @@
 #!/bin/sh
 # check-with-deadline.sh -- tests/with-deadline.sh ends a command that hangs.
 #
-# Four rows, run under /bin/sh (dash on Debian, ksh on OpenBSD): the script
+# Five rows, run under /bin/sh (dash on Debian, ksh on OpenBSD): the script
 # must not need bash.
 #
 #   1. A command that dies on TERM, under a 1 s deadline: exit 124, the
@@ -13,6 +13,12 @@
 #   3. A command that ends by itself keeps its own exit status.
 #   4. The script holds no pipe of the caller open after it returns: a
 #      reader of its output sees the end of the stream at once.
+#   5. WITH_DEADLINE_GROUP=1: a command that leaves a child behind when it
+#      dies is ended with that child at the deadline, the child writes
+#      nothing after the verdict, and the verdict names what was still
+#      running.  A system that starts no process group for a child of its
+#      /bin/sh reads SKIP: the wrapper says so in a line of its own, and the
+#      row then proves nothing.
 #
 # The bounds follow from the arithmetic of the script, and are not tuned:
 #
@@ -28,6 +34,11 @@
 #   (with-deadline.sh reads it from WITH_DEADLINE_GRACE).
 #   Row 2 returns at DEADLINE + GRACE + SLACK, and not before DEADLINE +
 #   GRACE: KILL does not come early.
+#   Row 5 returns at DEADLINE + SLACK + START, START being what a group start
+#   costs and measured on the machine that runs the row: the wrapper tries
+#   every way of making a group on a child of its own before it runs the
+#   command, and where /bin/sh has no job control and the system has no
+#   setsid(1) the way that works is an interpreter start.
 #
 # The clock counts milliseconds where date(1) can (GNU date: %N).  Where it
 # cannot (BSD date prints a literal N), it counts whole seconds, and every
@@ -95,6 +106,22 @@ timed_run() {
 	ELAPSED_MS=$((END - START))
 }
 
+# group_run CODE - run with-deadline.sh in group mode (WITH_DEADLINE_GROUP=1)
+# with a 1 s deadline on /bin/sh -c CODE; sets OUT, RC, OUTFILE and
+# ELAPSED_MS.  The output goes to a file of its own, not to a command
+# substitution: a child that the deadline leaves behind holds a pipe open, and
+# the row must return when the wrapper does.
+group_run() {
+	OUTFILE=$DIR/out5
+	START=$(now_ms)
+	WITH_DEADLINE_GROUP=1 WITH_DEADLINE_GRACE=$GRACE_S /bin/sh "$SCRIPT" 1 \
+		/bin/sh -c "$1" > "$OUTFILE" 2>&1
+	RC=$?
+	END=$(now_ms)
+	ELAPSED_MS=$((END - START))
+	OUT=$(cat "$OUTFILE")
+}
+
 # command_gone ROW PIDFILE - the command's PID, written by the command
 # itself, no longer names a running process.
 command_gone() {
@@ -107,6 +134,19 @@ command_gone() {
 	else
 		fail "$1: the command never started"
 	fi
+}
+
+# child_running PID - PID is in the process table and is not a zombie.  A
+# child of a group the deadline ended is not the wrapper's own, so whoever
+# inherits it collects it, and where nothing does (a container whose pid 1
+# does not reap) it stays a zombie: ended, and still in the table.
+child_running() {
+	kill -0 "$1" 2>/dev/null || return 1
+	state=$(ps -p "$1" -o state= 2>/dev/null | awk 'NR == 1 { print $1 }')
+	case $state in
+	"" | Z*) return 1 ;;
+	esac
+	return 0
 }
 
 # check_timeout ROW - exit 124 and the TIMEOUT line, for the last timed_run.
@@ -161,7 +201,73 @@ if [ "$ELAPSED_MS" -gt "$((SLACK_MS + GRAIN_MS))" ]; then
 	fail "row 4: a command that ended at once held the caller's pipe for $ELAPSED_MS ms (wanted at most $SLACK_MS ms)"
 fi
 
+# What a group start costs on this machine: the wrapper measures every way of
+# making a group on a child of its own before it runs the command (see its
+# header), so row 5 allows that cost on top of the deadline.
+START=$(now_ms)
+WITH_DEADLINE_GROUP=1 /bin/sh "$SCRIPT" 30 /bin/sh -c 'exit 0' > /dev/null 2>&1
+END=$(now_ms)
+GROUP_START_MS=$((END - START))
+
+# Row 5.  Group mode ends the whole tree.  The command leaves a child behind
+# when it dies, so a deadline that reaches the command only leaves that child
+# to write on after the verdict: what the BSD CI printed as NO SUMMARY over a
+# log that went on filling.  In group mode both end at the deadline, the child
+# writes nothing, and the verdict names what was still running.  The child is
+# a script of its own so that the word it writes is nowhere in the command
+# text, which the TIMEOUT line prints.
+PIDFILE=$DIR/pid5
+GCPID=$DIR/gcpid5
+LATE=$DIR/late5
+INNER=$DIR/inner5
+cat > "$INNER" <<EOF
+echo \$\$ > '$GCPID'
+sleep 2
+echo late > '$LATE'
+echo late
+EOF
+group_run "echo \$\$ > '$PIDFILE'; /bin/sh '$INNER' & exec sleep 30"
+GROUP_ROW="and in group mode ends the child a hung command leaves behind"
+check_timeout "row 5 (group mode)"
+check_between "row 5 (group mode)" "$DEADLINE_MS" \
+	"$((DEADLINE_MS + SLACK_MS + GROUP_START_MS))"
+command_gone "row 5 (group mode)" "$PIDFILE"
+CHILD=$(cat "$GCPID" 2>/dev/null)
+case $OUT in
+*"NO PROCESS GROUP"*)
+	echo "SKIP: row 5 (group mode): this system starts no process group for a child of /bin/sh, so the deadline reached the command only"
+	GROUP_ROW="and group mode was not measured here"
+	[ -n "$CHILD" ] && kill -KILL "$CHILD" 2>/dev/null
+	;;
+*)
+	if [ -z "$CHILD" ]; then
+		fail "row 5 (group mode): the child never started"
+	elif child_running "$CHILD"; then
+		fail "row 5 (group mode): the child (pid $CHILD) outlived the deadline"
+		# It is still there: let it write, so the row shows the write
+		# that follows the verdict, then end it.
+		TRIES=0
+		while [ $TRIES -lt 3 ] && [ ! -e "$LATE" ]; do
+			sleep 1
+			TRIES=$((TRIES + 1))
+		done
+		kill -KILL "$CHILD" 2>/dev/null
+		OUT=$(cat "$OUTFILE")
+	fi
+	if [ -e "$LATE" ]; then
+		fail "row 5 (group mode): the child the deadline left wrote after the verdict"
+	fi
+	case $OUT in
+	*late*) fail "row 5 (group mode): the child the deadline left printed late after the verdict" ;;
+	esac
+	if [ -n "$CHILD" ] &&
+		! printf '%s\n' "$OUT" | awk -v p="$CHILD" '$1 == p { found = 1 } END { exit !found }'; then
+		fail "row 5 (group mode): the verdict does not name the child (pid $CHILD) that was still running"
+	fi
+	;;
+esac
+
 if [ "$BAD" -eq 0 ]; then
-	echo "PASS: with-deadline.sh ends a hung command (124, TIMEOUT line, gone) at the deadline, waits the pause only for a command that ignores TERM, and keeps a normal status"
+	echo "PASS: with-deadline.sh ends a hung command (124, TIMEOUT line, gone) at the deadline, waits the pause only for a command that ignores TERM, keeps a normal status, $GROUP_ROW"
 fi
 exit "$BAD"
