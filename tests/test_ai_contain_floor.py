@@ -594,7 +594,10 @@ NAMESPACE_AT_ONCE = 4               # helpers per round, one per core of a lane
 # helper's own process number: what the first process of every namespace took.
 FIRST_PROCESS_CANARY = b"\0xwpe-canary-1"
 UNIX_BACKLOG_FULL = 2               # connections that fill a listen(1) queue on Linux
-needs_pid_namespaces = needs("unshare", "fact:namespaces")
+# The rows start the helper under `unshare`, not bubblewrap: a host may refuse a plain user
+# namespace to it (an AppArmor rule for unprivileged namespaces) while bubblewrap, which has its own
+# profile, still starts, so the fact these rows lean on is the plain one.
+needs_pid_namespaces = needs("unshare", "fact:plain-userns")
 
 
 def namespaced_started(helper_bin, *args):
