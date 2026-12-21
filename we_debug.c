@@ -3428,16 +3428,19 @@ static void e_d_activate_messages_window(void)
  * e_d_cursor_at_row_end - Put the screen position of the end of row @y of
  * Messages in @row and @col.
  * @mf: the Messages window; @y: a row of its text; @row, @col: the result.
+ *
+ * What the user gets: the answer a waiting program reads is typed right
+ * after the program's half line.  The column is the one the window drew the
+ * row's end in, asked of the walk that draws it, so a tab, a wide letter and
+ * an accent move the cursor as far as they move the text.
  */
 static void e_d_cursor_at_row_end(FENSTER *mf, int y, int *row, int *col)
 {
  BUFFER *b = e_window_text(mf);
  SCHIRM *s = e_window_screen(mf);
- extern int e_utf8_visual_len(unsigned char *, int);
 
  *row = mf->a.y + 1 + (y - s->c.y);
- *col = mf->a.x + 1 +
-  e_utf8_visual_len((unsigned char *)wpe_row_bytes(b, y, NULL), wpe_row_len(b, y));
+ *col = mf->a.x + 1 + e_buffer_col_of(b, y, wpe_row_len(b, y));
 }
 
 /**
