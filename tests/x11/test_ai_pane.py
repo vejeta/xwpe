@@ -39,7 +39,9 @@ ACCENT = "\u0301"
 # A letter no frame piece, bar or row of the editor's own chrome is drawn
 # with, so every one of them in the pane is the reply's.
 LETTER = "z"
-CLUSTERS = 60
+# More letters than the terminal row's sixty: the graphical screen is wider,
+# and the reply must take several of the pane's rows to be wrapped at all.
+CLUSTERS = 150
 PANE_NAME = "AI"
 REPLY_S = 20                 # the answer of one key while the reply streams
 REPLY_TRIES = 12             # dumps taken until the pane holds the reply
@@ -55,10 +57,16 @@ WRAP_ENV = {
 
 
 def _pane_letters(dump):
-    """The reply's letters in the rows the pane holds, wrapped or not."""
+    """The reply's letters the editor drew inside the pane's frame.
+
+    The cells are read from the dump's screen rows, so a letter a row holds
+    but the painter cut at the pane's edge is not counted."""
     for window in dump.windows.values():
         if window.name == PANE_NAME:
-            return sum(line.count(LETTER.encode()) for _end, line in window.lines)
+            _cy, _cx, top, left, bottom, right = window.view
+            return sum(1 for row in range(top + 1, bottom)
+                       for col, char in dump.screen_cells(row)
+                       if left < col < right and char == LETTER)
     return 0
 
 

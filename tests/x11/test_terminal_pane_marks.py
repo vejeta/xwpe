@@ -24,6 +24,7 @@ pytest.importorskip("pyte", reason="the dump reader needs the terminal driver's 
 from build_config import requires_gui  # noqa: E402
 from conftest import XWPE_BIN  # noqa: E402,F401  (the layer's binary)
 from edit_model.gui_session import GuiEditSession  # noqa: E402
+from gui_owner import wait_for  # noqa: E402
 
 ACCENT = "\u0301"
 MARK = "Q"                    # finds the program's own rows on the screen
@@ -31,6 +32,7 @@ WORD = MARK + "e" + ACCENT + "x"
 WRITTEN = MARK + "\u00e9" + "x"     # the same word, precomposed
 BUILD_S = 90                  # the build and the run, on an idle machine
 SCREEN_S = 30
+OUTPUT_POLL_S = 0.5           # between two looks at the User Screen
 CTRL_F9 = "\033[20;5~"        # Run: build and run the program
 ALT_F5 = "\033[15;3~"         # the User Screen
 RETURN = "\r"
@@ -64,6 +66,30 @@ def _word_cells(cells):
             if at <= col <= at + 2 and char != " "]
 
 
+def _user_screen_once_run(ses):
+    """The dump of the User Screen once it holds the program's output.
+
+    Ctrl-F9 builds and runs in the background, so the key is answered while
+    the build is still going, and on a loaded machine Alt-F5 then finds no
+    output yet and says so in a box.  The event waited for is the editor's
+    own answer to Alt-F5: the screen holds the precomposed word, the last
+    thing the program prints.  Return closes the box (or the screen) that
+    did not hold it."""
+    found = []
+
+    def shown():
+        dump = ses.send([ALT_F5], timeout=SCREEN_S)
+        if _row_of(dump, WRITTEN) is not None:
+            found.append(dump)
+            return True
+        ses.send([RETURN], timeout=SCREEN_S)
+        return False
+
+    wait_for(shown, "the program's output on the User Screen", BUILD_S,
+             poll=OUTPUT_POLL_S)
+    return found[0]
+
+
 # @scenario SC-terminal-pane-cluster-01
 @requires_gui("libvterm")
 @pytest.mark.parametrize("xwpe", [PANE_ROW], indirect=True)
@@ -72,7 +98,7 @@ def test_a_program_s_accent_is_shown(xwpe):
     for the pair, and the letter after it in the next one."""
     ses = GuiEditSession(xwpe, "t.c")
     ses.send([CTRL_F9], timeout=BUILD_S)
-    dump = ses.send([ALT_F5], timeout=SCREEN_S)
+    dump = _user_screen_once_run(ses)
     try:
         cells = _row_of(dump, WORD)
         assert cells is not None, "the program's word is not on the screen: %r" % (
