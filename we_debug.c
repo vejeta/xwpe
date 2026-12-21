@@ -1425,13 +1425,16 @@ static int e_d_output_show(int open_messages)
  * @bytes: what it printed; @n: how many bytes.
  *
  * What the user sees: the text on the User Screen (Alt-F5) and in Messages,
- * the same bytes in the same order, whichever way the debugger got them.
+ * the same bytes in the same order, whichever way the debugger got them,
+ * and drawn in Messages whoever read it: the text the stop's own read takes
+ * shows at the stop, not at some later repaint.
  */
 static void e_d_program_wrote(const char *bytes, int n)
 {
  if (e_d_prog_output_take(bytes, n) < 0 && e_p_m_buffer != NULL)
   wpe_buffer_say_nomem(e_p_m_buffer, "the program's output");
- e_d_output_show(0);
+ if (e_d_output_show(0))
+  e_d_output_request_paint();
 }
 
 /**
@@ -1463,9 +1466,23 @@ static int e_d_pty_take(int max_reads)
  return total;
 }
 
+/**
+ * e_d_messages_redraw - Show what the program printed in Messages, scrolled
+ * to its last row.
+ * @mf: the Messages window.
+ *
+ * What the user sees: the output as it comes, in Messages; under a window
+ * the user zoomed over it, Messages stays under it and gets the text
+ * without being drawn over the zoomed window.
+ */
 static void e_d_messages_redraw(FENSTER *mf)
 {
  e_messages_scroll_to_bottom(mf);
+ if (e_window_covered(mf))
+ {
+  e_window_show_written(mf);
+  return;
+ }
  e_ed_rahmen(mf, 1);
  e_schirm(mf, 1);
  e_cursor(mf, 1);
@@ -3431,7 +3448,8 @@ static void e_d_cursor_at_row_end(FENSTER *mf, int y, int *row, int *col)
  * What the user sees: with a program that printed half a line ("x = ") the
  * cursor is at the end of that row, where the answer will appear; the owner
  * of the line says where it is.  Without one it is at the end of the last
- * row, or at the start of the row below a row that is not empty.
+ * row, or at the start of the row below a row that is not empty.  Under a
+ * window the user zoomed over Messages, the cursor stays in that window.
  */
 static void e_d_messages_place_cursor(FENSTER *mf)
 {
@@ -3441,6 +3459,7 @@ static void e_d_messages_place_cursor(FENSTER *mf)
  int row, col, y, len;
 
  if (last < 0) return;
+ if (e_window_covered(mf)) return;
  if (wpe_progrow_cursor(b, &y, &len))
   e_d_cursor_at_row_end(mf, y, &row, &col);
  else if (wpe_row_len(b, last) > 0)
@@ -3498,13 +3517,9 @@ static void e_d_messages_show_output(void *data)
  */
 static void e_d_on_pty_readable(int fd, void *data)
 {
- int n;
-
  (void)data;
- n = e_d_pty_take(E_D_READS_PER_WAKE);
+ e_d_pty_take(E_D_READS_PER_WAKE);   /* the door asks for the paint */
  e_d_pty_unwatch_if_hung(fd);
- if (n > 0)
-  e_d_output_request_paint();
 }
 
 /**
@@ -10059,7 +10074,6 @@ static void e_d_dap_on_output(const char *text, void *ud)
  if (!text || g_dap_closing)
   return;
  e_d_program_wrote(text, (int)strlen(text));
- e_d_output_request_paint();
 }
 
 /**
@@ -17051,7 +17065,7 @@ static void e_d_a68g_wrote_line(const char *line, int len, int ended)
 static int e_d_a68g_scan(const char *buf, int mid_line)
 {
  char _ln[E_D_LINE_MAX];
- int _bi = 0, _line = -1, _wrote = 0;
+ int _bi = 0, _line = -1;
 
  while (buf[_bi])
  {
@@ -17068,13 +17082,8 @@ static int e_d_a68g_scan(const char *buf, int mid_line)
    e_ds_take_cli_stop_line(&e_d_session, DEB_A68G, _ln);
   }
   else if (!e_d_a68g_is_metadata(_ln))
-  {
    e_d_a68g_wrote_line(buf + _from, _li, e_d_a68g_line_ended(buf, _bi));
-   _wrote = 1;
-  }
  }
- if (_wrote)
-  e_d_output_request_paint();
  return(_line);
 }
 
@@ -32094,7 +32103,8 @@ static int e_lsp_inlay_refresh_pending(FENSTER *f)
 /**
  * e_lsp_overlay_repaint - Show an overlay just taken on the language
  * server's window; flushed, since this may run from the loop with no key
- * after it (worksheet results).
+ * after it (worksheet results).  A file the user has put behind another
+ * window gets its colours without being drawn over the window in front.
  */
 static void e_lsp_overlay_repaint(void)
 {
@@ -32102,9 +32112,7 @@ static void e_lsp_overlay_repaint(void)
 
  if (!f || !DTMD_ISTEXT(f->dtmd))
   return;
- e_schirm(f, 1);
- e_cursor(f, 0);
- e_refresh();
+ e_window_show_written(f);
 }
 
 /**
@@ -32478,10 +32486,8 @@ static void e_lsp_diag_show(void *data)
  if (!g_lsp_fenster)
   return;
  if (DTMD_ISTEXT(g_lsp_fenster->dtmd))
- {
-  e_schirm(g_lsp_fenster, 1);       /* redraw text so marks appear/clear */
-  e_cursor(g_lsp_fenster, 0);       /* keep the caret where it was */
- }
+  e_window_show_written(g_lsp_fenster);   /* redraw text so marks appear/clear,
+                                             never over a window in front */
  if (g_lsp_last_err == g_lsp_said_err && g_lsp_last_warn == g_lsp_said_warn)
   return;                           /* totals unchanged -- skip the status line */
  g_lsp_said_err = g_lsp_last_err;

@@ -33,6 +33,21 @@ Bugs fixed in 1.6.x:
 * A wide character (an emoji, a CJK letter) that falls on the last column of
   a window is no longer drawn over the scroll bar.  That cell stays blank;
   scroll right to read the character.
+* The Metals Doctor report no longer appears inside the window of the file
+  you are editing.  When Metals sent a new report while its window was
+  behind your file, for example just after a format, the report's lines were
+  drawn over your file, so the file looked replaced by the report although
+  its text was intact.  The report now updates in its own window only, and
+  the problem marks and semantic colours of a file behind another window
+  are no longer drawn over the window in front.
+* A zoomed window stays whole.  Messages lines (language server status,
+  build output, the debugged program's output) and the assistant's replies
+  used to be drawn over a window you had zoomed, and each Messages line
+  shrank the zoomed window under its frame.  They now go to their windows
+  behind it and are there when you unzoom.
+* The cursor stays in the window you are typing in when a language server
+  writes to Messages or to another window; it used to jump there until
+  your next key.
 * Page Up and Page Down no longer pass over lines.  A page step from the
   first or the last row of a window used to centre the view on the cursor
   and skip half a window of text, and the first Page Down from the top of a

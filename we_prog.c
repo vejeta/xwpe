@@ -3687,12 +3687,7 @@ void e_messages_show_tail(ECNT *cn)
  }
  e_buffer_cursor_set(e_window_text(mf), e_window_text(mf)->mxlines - 1, 0);
  e_messages_scroll_to_bottom(mf);
- e_schirm(mf, 0);
- if (mf != cn->f[cn->mxedt])
-  e_cursor(cn->f[cn->mxedt], 0);
- else
-  e_cursor(mf, 0);
- e_refresh();
+ e_window_show_written(mf);
 }
 
 /**
@@ -7837,16 +7832,11 @@ static int e_p_message_now(char *str, FENSTER *f, int sw)
   e_rep_win_tree(cn);
  else
  {
-  /* Repaint just this window: async writers (LSP fd-loop callbacks, the
-     debugger's notices) call us with sw=0 from outside the input
-     loop, so without a paint here the buffer update is invisible until the
-     next keystroke.  The previous WpeIsXwin() gate only redrew under X11 --
-     ncurses (the test harness, the common shell case) silently swallowed the
-     update.  Always paint; e_schirm + e_refresh are cheap and safe in both
-     modes, mirroring the debugger's e_d_messages_redraw pattern. */
-  e_schirm(f, 0);
-  e_cursor(f, 0);
-  e_refresh();
+  /* Show just this window: async writers (LSP fd-loop callbacks, the
+     debugger's notices) call us with sw=0 from outside the input loop, so
+     without a paint here the line is invisible until the next keystroke.
+     Messages under a zoomed window stays under it. */
+  e_window_show_written(f);
  }
  return(0);
 }
@@ -7882,9 +7872,7 @@ static void e_view_line_replay_window(void *data)
 
  if (!wf)
   return;
- e_schirm(wf, 0);
- e_cursor(wf, 0);
- e_refresh();
+ e_window_show_written(wf);
 }
 
 /**

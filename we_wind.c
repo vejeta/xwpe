@@ -323,6 +323,16 @@ static int e_strip_split_row(ECNT *cn, const FENSTER *self, int default_split)
 }
 
 /**
+ * e_strip_clamp_bottom - Keep a window's lower corner on or above a row.
+ * @end: the lower right corner; @split_y: the last row it may take.
+ */
+static void e_strip_clamp_bottom(POINT *end, int split_y)
+{
+ if (end->y > split_y)
+  end->y = split_y;
+}
+
+/**
  * e_strip_clamp_editors - Keep every file window above the strip.
  * @cn: the desktop.
  * @self: the window being placed; it is never clamped.
@@ -332,7 +342,9 @@ static int e_strip_split_row(ECNT *cn, const FENSTER *self, int default_split)
  * The docked panes are placed by the strip itself and must be skipped exactly
  * as in the split computation: clamping one of them (positioning Watches with
  * Messages open) would collapse it to e.y = split_y with a.y = split_y + 1, an
- * inverted one-row window.
+ * inverted one-row window.  A zoomed window keeps the whole desk the user
+ * gave it; the size it returns to when unzoomed is the one kept above the
+ * strip, so a line in Messages never shrinks a zoomed file under its frame.
  */
 static void e_strip_clamp_editors(ECNT *cn, const FENSTER *self, int split_y)
 {
@@ -342,8 +354,10 @@ static void e_strip_clamp_editors(ECNT *cn, const FENSTER *self, int split_y)
  {
   if (cn->f[j] == self) continue;
   if (e_win_is_bottom_docked(cn->f[j])) continue;
-  if (cn->f[j]->e.y > split_y)
-   cn->f[j]->e.y = split_y;
+  if (cn->f[j]->zoom)
+   e_strip_clamp_bottom(&cn->f[j]->se, split_y);
+  else
+   e_strip_clamp_bottom(&cn->f[j]->e, split_y);
  }
 }
 
@@ -3437,6 +3451,96 @@ int e_rep_win_tree(ECNT *cn)
  e_cursor(cn->f[i], 1);
  end_repaint();
  return(0);
+}
+
+static void e_ed_free_stack_views(ECNT *cn);
+
+/**
+ * e_window_overlapped - Does a window nearer the front cover part of the
+ * window in slot @at?
+ * @cn: the desk; @at: the slot (1 to mxedt).
+ *
+ * The panes of the bottom strip (Messages, Watches, the assistant) take
+ * turns in it: the one written last is shown, as the strip always did, so
+ * one never counts as covering another.  A file window over the strip, a
+ * zoomed one, does.
+ * Return: 1 when one of the windows above it shares a cell with it.
+ */
+static int e_window_overlapped(const ECNT *cn, int at)
+{
+ const FENSTER *f = cn->f[at];
+ int docked = e_win_is_bottom_docked(f);
+ int i;
+
+ for (i = at + 1; i <= cn->mxedt; i++)
+ {
+  const FENSTER *o = cn->f[i];
+
+  if (docked && e_win_is_bottom_docked(o))
+   continue;
+  if (o->a.x <= f->e.x && o->e.x >= f->a.x &&
+      o->a.y <= f->e.y && o->e.y >= f->a.y)
+   return(1);
+ }
+ return(0);
+}
+
+/**
+ * e_window_covered - Is part of a window hidden by a window nearer the front?
+ * @f: the window; one that is not on the desk is not covered.
+ *
+ * For a writer that also puts the caret or a frame on the window it wrote:
+ * a window the user cannot see whole gets neither.
+ * Return: 1 when a window above it shares a cell with it.
+ */
+int e_window_covered(FENSTER *f)
+{
+ int at = e_window_slot(WpeEditor, f);
+
+ if (at < 1)
+  return(0);
+ return(e_window_overlapped(WpeEditor, at));
+}
+
+/**
+ * e_window_show_written - Show the new text of a window the editor wrote to
+ * by itself: a report window's new line (a language server's Doctor), the
+ * problem marks the server published for a file.
+ * @f: the window written to; one that was closed meanwhile is not drawn.
+ *
+ * What the user gets: the new text appears at once wherever the window can
+ * be seen, and a window behind the one the user works in is never drawn over
+ * it, so the Doctor report the server pushes into its window behind a file
+ * does not show inside that file's frame as if the file had been replaced.
+ * A window nothing covers is drawn alone; one partly covered is drawn with
+ * the desk, in the order of the stack, and the windows in front take a new
+ * picture of what is under them, so moving, unzooming or closing one shows
+ * the new text and not the old.  Either way the caret stays in the
+ * window in front, where the user's next key goes.  The trace names each
+ * paint and the window it was for.
+ */
+void e_window_show_written(FENSTER *f)
+{
+ ECNT *cn = WpeEditor;
+ int at = e_window_slot(cn, f);
+
+ if (at < 1)
+  return;
+ if (e_window_overlapped(cn, at))
+ {
+  wpe_ui_trace("paint written \"%s\" slot=%d of %d: covered, the desk",
+               e_window_title_text(f), at, cn->mxedt);
+  e_ed_free_stack_views(cn);         /* the pictures under the windows in
+                                        front still hold the old text */
+  e_rep_win_tree(cn);
+  e_refresh();
+  return;
+ }
+ wpe_ui_trace("paint written \"%s\" slot=%d of %d: alone",
+              e_window_title_text(f), at, cn->mxedt);
+ e_schirm(f, 0);
+ e_cursor(cn->f[cn->mxedt], 0);
+ e_refresh();
 }
 
 /**

@@ -123,8 +123,6 @@ site|we_debug.c|e_d_stack_show_end|e_switch_window|1|M2|reached from e_d_gdb_sho
 site|we_debug.c|e_d_start_run_pressed|e_refresh|1|M2|reached from e_d_gu_set_up_finished
 site|we_debug.c|e_d_start_session_ready|e_refresh_editor_bars|1|M2|reached from e_d_gu_set_up_finished
 site|we_debug.c|e_lsp_on_show_text|e_switch_window|2|M2|reached from e_lsp_on_show_text
-site|we_debug.c|e_lsp_overlay_repaint|e_refresh|1|M2|reached from e_lsp_on_fd_readable
-site|we_debug.c|e_lsp_overlay_repaint|e_schirm|1|M2|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_lsp_raise_source|e_switch_window|1|M2|reached from e_lsp_ui_signature
 site|we_debug.c|e_lsp_rq_waiting_clear|e_pr_uul|1|M2|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_lsp_rq_waiting_clear|e_refresh|1|M2|reached from e_lsp_on_fd_readable
@@ -181,8 +179,6 @@ site|we_prog.c|e_build_settle_top|e_zlsplt|1|M5|reached from e_build_chain_end
 site|we_prog.c|e_build_step_end|e_close_view|1|M5|reached from e_build_on_tick
 site|we_prog.c|e_comp_start|e_switch_window|1|M5|reached from e_d_step_next
 site|we_prog.c|e_err_show_row_in_messages|e_schirm|1|M5|reached from e_d_step_next
-site|we_prog.c|e_messages_show_tail|e_refresh|1|M5|reached from e_d_compile_on_ended
-site|we_prog.c|e_messages_show_tail|e_schirm|1|M5|reached from e_d_compile_on_ended
 site|we_prog.c|e_prj_compile_file|e_close_view|1|M5|reached from e_prj_step_done
 site|we_prog.c|e_run_drain_pty|e_refresh|1|M5|reached from e_run_after_make
 site|we_prog.c|e_run_drain_pty|e_schirm|1|M5|reached from e_run_after_make
@@ -212,6 +208,9 @@ site|we_wind.c|e_repaint_desk_nopic|ini_repaint|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_size_move|e_ed_rahmen|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_size_move|e_schirm|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_startcmd_say|e_refresh|1|M5|reached from e_p_make_after_link
+site|we_wind.c|e_window_show_written|e_refresh|2|M2|took the sites of e_lsp_overlay_repaint and e_messages_show_tail; reached from e_d_dap_stopped
+site|we_wind.c|e_window_show_written|e_rep_win_tree|1|M2|took the sites of e_lsp_overlay_repaint and e_messages_show_tail; reached from e_d_dap_stopped
+site|we_wind.c|e_window_show_written|e_schirm|1|M2|took the sites of e_lsp_overlay_repaint and e_messages_show_tail; reached from e_d_dap_stopped
 site|we_winkind.c|e_window_raise|e_switch_window|1|M5|reached from ai_plan_finish
 
 # ---- Ctrl-B, the project window: e_prog_switch calls e_show_project by name, and the

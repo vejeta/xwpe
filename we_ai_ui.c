@@ -1610,7 +1610,7 @@ static void ai_pane_draw(FENSTER *wf)
 
  ai_pane_reflow(wf);                 /* the rows at the pane's present width */
  ai_pane_place_view(wf, pane_focused);
- e_schirm(wf, 0);
+ e_window_show_written(wf);          /* never over a zoomed window in front */
  e_cursor(caret, 0);
  e_refresh();
 }
