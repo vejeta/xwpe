@@ -255,11 +255,14 @@ typedef struct {
                                     start */
  int outcome;                    /* WPE_CHILD_OUTCOME_*: what the helper's channel said
                                     about the start, set when the end is reported */
- int outcome_arg;                /* NORUN: the errno; REFUSED: the missing holds; CHANGED: the number of the place */
+ int outcome_arg;                /* NORUN: the errno; REFUSED: the missing holds; CHANGED, and UNSTARTED
+                                    with a place the owner of the containment found replaced: the number
+                                    of that place */
  char *places;                   /* a supervised child: the plan's pins, each text ended by a NUL, kept
-                                    until the end is reported (or the child given up) */
+                                    until the end is read (or the child given up); a start no helper
+                                    spoke for is judged against them first (wpe_child_unstarted_set) */
  size_t places_n;                /* how many texts */
- char changed_place[WPE_CHILD_PLACE_SIZE];  /* CHANGED: the text of the place that was replaced */
+ char changed_place[WPE_CHILD_PLACE_SIZE];  /* CHANGED, and UNSTARTED with a replaced place: its text */
  int unstarted_note;            /* WPE_CHILD_NOTE_*: copied from the plan at the start, said if the
                                     sandbox never began */
  int helper_stream;              /* err_fd is the owner's, not the caller's: the sandbox's
@@ -296,6 +299,17 @@ typedef void (*WpeChildEndedFn)(WpeChild *c, int status, int how, void *data);
    own message on the channel calls it, never a command's exit status. */
 typedef void (*WpeChildRefusedFn)(unsigned missing);
 void wpe_child_refused_set(WpeChildRefusedFn fn);
+
+/* The owner of the containment is told of a start no helper spoke for, while the child still holds
+   the plan's places: it looks at them once more and keeps in @c what its sentence of the end needs
+   (wpe_child_place_keep, @c->outcome_arg), because the places are let go as soon as the end is read.
+   A wrapper that ends before the helper runs says nothing of why, and one reason is a folder replaced
+   after the plan, which the wrapper would not bind at all. */
+typedef void (*WpeChildUnstartedFn)(WpeChild *c);
+void wpe_child_unstarted_set(WpeChildUnstartedFn fn);
+/* Keep the text of one place the start failed on in @c->changed_place, which outlives @c->places.
+   A text that does not fit is not kept: the sentence then names no folder. */
+void wpe_child_place_keep(WpeChild *c, const char *entry);
 #define WPE_CHILD_STATUS_SHIFT 8     /* where a wait status keeps the exit number */
 
 int  wpe_child_start(const WpeChildSpec *spec, WpeChild *c,

@@ -1057,7 +1057,10 @@ project that leads out counts as outside) and judges where a path really lands:
     sandbox, by `xwpe-contain` before the command runs: a folder that was
     swapped for a link (or for any other folder) after the plan, while the
     command was being started, is not shown either, and the row says the same
-    sentence. Links that the system itself made (`/bin`, `/lib64` on a merged
+    sentence. A folder swapped for a link that leads nowhere ends the
+    sandbox's own wrapper before the helper ever runs, and the row names that
+    folder too, instead of only saying that the sandbox could not be started.
+    Links that the system itself made (`/bin`, `/lib64` on a merged
     `/usr`) are followed, and an editor run as root follows those that root's
     own folders hold;
   - none of the places where a home keeps credentials, even when something
@@ -1319,7 +1322,14 @@ project that leads out counts as outside) and judges where a path really lands:
   (`contained: namespaces, net off`). The sandbox's first process is a small
   helper, `xwpe-contain`, found in the editor's libexec folder or beside the
   editor: it passes the editor's polite end to the command, reaps what it
-  leaves, and reports how it ended.
+  leaves, and reports how it ended. A helper that lies where a command can
+  write it (an editor run from its build tree, with that tree as its
+  workspace) is copied once per session into a folder of the editor's own that
+  no view shows, and every start of the session runs that copy: a command can
+  still replace the file it found, for a later session, but not the checker of
+  the session it is running in. A copy that cannot be run stops every start
+  with a row that names the helper and the copy; the file a command can write
+  is never run instead.
 - **`xwpe-contain` on a command line.** The same program holds a command you
   name, by the same code the editor uses for its own commands, so an
   evaluation run and an editor run are contained alike:
@@ -1579,8 +1589,11 @@ project that leads out counts as outside) and judges where a path really lands:
   newer than version N: it masks what the kernel has, it is not an older
   kernel), `landlock=none` and `seccomp=none` (the helper loads no Landlock
   rules, or no filter), `start-abi=N` (the cap applies to the start only, not to
-  the helper's probe), `no-pasta`, `naive-pid1`, `helper-word` (the helper
-  writes one fixed line of its own before the command, `helper-word=N` writes
+  the helper's probe), `no-pasta`, `naive-pid1`, `helper-noexec` (the session's
+  copy of a helper that lies where a command can write it cannot be run, as in a
+  run folder mounted noexec: every start is refused with a row that names the
+  helper and the copy), `helper-word` (the helper writes one fixed line of its
+  own before the command, `helper-word=N` writes
   N; it shows that the sandbox's words stay out of the result).
   `XWPE_AI_EGRESS_TEST_UPSTREAM=<host>=127.0.0.1:<port>` (tests only, the
   environment and never a config file) sends that one listed host name of the
@@ -1626,6 +1639,13 @@ project that leads out counts as outside) and judges where a path really lands:
   command. The file-size limit ends a writer that passes it with SIGXFSZ; raise
   it with `XWPE_AI_CONTAIN_FSIZE` (0 for none). A limit above the one the
   editor inherited is lowered to the inherited one.
+  Where `xwpe-contain` is missing, the folders a command sees are the ones the
+  sandbox bound and nothing looks at them again before the command runs: the
+  report says `places are not checked (xwpe-contain is missing)`, and the first
+  command of a session says it in the pane. A command can also change a file of
+  the workspace for a later session, the editor's own program and the helper it
+  found there among them; that is true of every file a command may write, and is
+  no part of the sandbox's promise.
 - **Starting in your home folder.** An engine (the `claude` backend, a hosted
   engine) never runs a program from a `PATH` folder inside the workspace. When
   the workspace is your home folder, `~/.local/bin` is inside it and is

@@ -571,17 +571,13 @@ static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, Help
 static int helper_place_open(const char *entry, int *fd)
 {
  unsigned long long want_dev, want_ino;
+ const char *path;
  struct stat st;
- char *end;
  int opened;
 
- want_dev = strtoull(entry, &end, 10);
- if (*end != ':')
+ if (!wpe_pin_entry_split(entry, &want_dev, &want_ino, &path))
   return HELPER_PLACE_CHANGED;
- want_ino = strtoull(end + 1, &end, 10);
- if (*end != ':')
-  return HELPER_PLACE_CHANGED;
- opened = wpe_pin_open(end + 1);
+ opened = wpe_pin_open(path);
  if (opened < 0 && (errno == EMFILE || errno == ENFILE))
   return HELPER_PLACE_NO_ROOM;
  if (opened < 0)

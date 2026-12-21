@@ -31,6 +31,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -332,6 +333,52 @@ static inline const char *wpe_pin_entry_path(const char *entry)
  return colon ? colon + 1 : NULL;
 }
 
+/**
+ * wpe_pin_entry_split - The three parts of one pin, "DEV:INO:PATH".
+ * @entry: one pin as the editor writes it for the helper; @dev, @ino: receive the identity it kept;
+ * @path: receives the place it names.
+ *
+ * What the user gets: the editor and the sandbox's first process read an entry the same way, so a
+ * place cannot be one thing to the side that pinned it and another to the side that compares it.
+ * Return: 1 when @entry is an entry, 0 for text that is not one.
+ */
+static inline int wpe_pin_entry_split(const char *entry, unsigned long long *dev,
+                                      unsigned long long *ino, const char **path)
+{
+ char *end;
+
+ *dev = strtoull(entry, &end, 10);
+ if (*end != ':')
+  return 0;
+ *ino = strtoull(end + 1, &end, 10);
+ if (*end != ':')
+  return 0;
+ *path = end + 1;
+ return 1;
+}
+
+/**
+ * wpe_pin_entry_same - Is the place an entry names still the one that was pinned?
+ * @entry: one pin, "DEV:INO:PATH".
+ *
+ * What the user gets: one answer to "is this the place the plan meant", asked the way the sandbox's
+ * first process asks it.  A place that is gone, that is now a link the user could have made, or that
+ * holds another folder answers no.  No descriptor is kept.
+ * Return: 1 when the walk finds the same device and inode, 0 otherwise, and for text that is not an
+ * entry.
+ */
+static inline int wpe_pin_entry_same(const char *entry)
+{
+ unsigned long long want_dev, want_ino, dev, ino;
+ const char *path;
+
+ if (!wpe_pin_entry_split(entry, &want_dev, &want_ino, &path))
+  return 0;
+ if (wpe_pin_id(path, &dev, &ino) != 0)
+  return 0;
+ return dev == want_dev && ino == want_ino;
+}
+
 #else /* no O_PATH: nothing is pinned */
 
 static inline int wpe_pin_open(const char *path)
@@ -354,6 +401,24 @@ static inline const char *wpe_pin_entry_path(const char *entry)
 {
  (void)entry;
  return NULL;
+}
+
+static inline int wpe_pin_entry_split(const char *entry, unsigned long long *dev,
+                                      unsigned long long *ino, const char **path)
+{
+ (void)entry;
+ (void)dev;
+ (void)ino;
+ (void)path;
+ return 0;
+}
+
+/* Nothing is pinned where there is no O_PATH, so no entry ever asks this: the neutral answer is
+   "unchanged", which refuses no start. */
+static inline int wpe_pin_entry_same(const char *entry)
+{
+ (void)entry;
+ return 1;
 }
 
 #endif

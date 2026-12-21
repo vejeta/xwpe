@@ -1967,6 +1967,27 @@ Changes
   and the original removed, as between two disks, and a rename inside the
   folder works as before.
 
+* A command can no longer replace the checker that holds the next one.  An
+  editor run from its build tree, with that tree as its workspace, finds the
+  sandbox's helper `xwpe-contain` where a command can write it, and on a
+  system without bubblewrap (where the helper is not mounted read-only) a
+  program could rename a file of its own over it: the next command then ran
+  with no wall at all.  The editor now copies such a helper once per session
+  into a folder of its own that no sandbox shows, and runs that copy; a
+  helper in a system folder is used where it lies.  A copy that cannot be run
+  refuses every start with a row that names the helper and the copy, instead
+  of running the file a command can write.  A command can still replace the
+  file it found, for a later session, as it can replace any file of the
+  workspace.
+
+* Two rows of the assistant pane now say more.  A folder swapped for a link
+  that leads nowhere ends the sandbox wrapper before its first process runs,
+  and the row used to say only that the sandbox could not be started; it now
+  names the folder, as it does for one the helper found replaced.  And on a
+  system with no `xwpe-contain` the report and the line the first command of
+  a session says in the pane now carry `places are not checked (xwpe-contain
+  is missing)`, instead of reading as a system that holds everything.
+
 * A program on your PATH that is a link to a file somewhere else (for
   example `~/.local/bin/tool -> ~/mytools/tool`, `~/bin/t -> ~/src/t/build/t`,
   or a link in a folder in /tmp to a file of your home) is no longer shown

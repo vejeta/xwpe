@@ -40,6 +40,7 @@
 #include "../we_child.h"
 #include "../we_contain.h"
 #include "../we_contain_lock.h"
+#include "../we_contain_proto.h"
 #include "../we_fdloop.h"
 #include "../we_gitscan.h"
 #include "../we_gitfacts.h"
@@ -5764,6 +5765,99 @@ static void test_the_header_word_flash_and_notice_follow_what_is_held(void)
 	wpe_contain_notice_reset();
 }
 
+/* @scenario SC-ai-contain-no-helper-unchecked */
+static void test_without_the_helper_the_notice_says_places_are_not_checked(void)
+{
+	char notice[800], line[400];
+	WpeContainReport r;
+	WpeContainSystem sys;
+
+	clear_settings();
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	wpe_contain_system_forget();
+	wpe_contain_system(&sys);
+	if (!sys.namespaces) {
+		printf("SKIP: the notice of a sandbox without its helper: %s\n", sys.why);
+		setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+		return;
+	}
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NAIVE_PID1, 1);
+	wpe_contain_report(&wpe_contain_tool, &r);
+	chk_true("a sandbox without its helper still holds the files", r.held == 1);
+	chk_true("and the report says which check it cannot make",
+	         strcmp(r.unchecked, WPE_CONTAIN_UNCHECKED_NO_HELPER) == 0);
+	wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
+	chk_true("the report line says the sandbox has no first process of its own",
+	         strstr(line, WPE_CONTAIN_PID_UNSUPERVISED) != NULL);
+	wpe_contain_notice_reset();
+	chk_true("the honesty line of the session says it too",
+	         wpe_contain_notice_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_NONE) != NULL &&
+	         strstr(notice, WPE_CONTAIN_UNCHECKED_NO_HELPER) != NULL);
+	wpe_contain_notice_reset();
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	wpe_contain_system_forget();
+	wpe_contain_report(&wpe_contain_tool, &r);
+	chk_true("with the helper back there is nothing to say", r.unchecked[0] == '\0');
+	wpe_contain_notice_reset();
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* @scenario SC-ai-contain-helper-installed */
+static void test_an_installed_helper_is_used_where_it_lies(void)
+{
+	char room[PATH_MAX], installed[PATH_MAX], out[PATH_MAX], copy[PATH_MAX], why[200];
+
+	snprintf(room, sizeof room, "%s/helper-room", root);
+	make_dir(room);
+	wpe_run_dir_set(room);
+	hv_dirs(root, "usr/libexec/xwpe");
+	hv_path(installed, sizeof installed, root, "usr/libexec/xwpe/" WPE_CONTAIN_HELPER_NAME);
+	mk_file(installed, "helper");
+	chk("a helper in a folder the system owns is used where it lies",
+	    wpe_contain_helper_run_in(installed, 0, out, sizeof out, why, sizeof why), 0);
+	chk_true("and is the path that was given", strcmp(out, installed) == 0);
+	snprintf(copy, sizeof copy, "%s/%s", room, WPE_CONTAIN_HELPER_NAME);
+	chk_true("no copy of it was made in the editor's room", access(copy, F_OK) != 0);
+	wpe_run_dir_set(root);
+}
+
+/* @scenario SC-ai-contain-helper-copy-noexec */
+static void test_a_session_copy_that_cannot_run_refuses_with_a_sentence(void)
+{
+	char room[PATH_MAX], tree[PATH_MAX], helper[PATH_MAX], ws[PATH_MAX], out[PATH_MAX], why[200];
+	WpeContainView v;
+	WpeContainSystem sys;
+	WpeChildSpec spec;
+
+	snprintf(room, sizeof room, "%s/helper-noexec", root);
+	make_dir(room);
+	wpe_run_dir_set(room);
+	snprintf(tree, sizeof tree, "%s/tree", root);
+	make_dir(tree);
+	snprintf(helper, sizeof helper, "%s/%s", tree, WPE_CONTAIN_HELPER_NAME);
+	mk_file(helper, "helper");
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_HELPER_NOEXEC, 1);
+	chk("a helper in a folder a command can write is copied, and a copy that cannot be run is refused",
+	    wpe_contain_helper_run_in(helper, 1, out, sizeof out, why, sizeof why), -1);
+	chk_true("the sentence names the helper", strstr(why, helper) != NULL);
+	chk_true("and the copy this session would have run", strstr(why, room) != NULL);
+	snprintf(out, sizeof out, "%s/%s", room, WPE_CONTAIN_HELPER_NAME);
+	chk_true("no copy that cannot be run is left in the room", access(out, F_OK) != 0);
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	snprintf(sys.helper_refusal, sizeof sys.helper_refusal, "%s", why);
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&spec, 0, sizeof spec);
+	spec.cwd = ws;
+	chk("a view of a system that cannot run its helper is made",
+	    wpe_contain_test_view_make(&v, &wpe_contain_tool, &sys, &spec, NULL), 0);
+	chk_true("and refused with that sentence",
+	         v.refused_why != NULL && strcmp(v.refused_say, why) == 0);
+	wpe_contain_view_free(&v);
+	wpe_run_dir_set(root);
+}
+
 /* A system as the probe would measure it, for the rows of the probe line. */
 static void probe_system(WpeContainSystem *s, int namespaces, int pasta, int supervised, const char *landlock)
 {
@@ -9577,6 +9671,9 @@ int main(int argc, char **argv)
 	test_a_limit_that_is_not_a_positive_number_is_ignored_by_the_proxy();
 	test_the_system_answers_for_the_seam_and_keeps_its_answer();
 	test_the_header_word_flash_and_notice_follow_what_is_held();
+	test_without_the_helper_the_notice_says_places_are_not_checked();
+	test_an_installed_helper_is_used_where_it_lies();
+	test_a_session_copy_that_cannot_run_refuses_with_a_sentence();
 	test_the_probe_line_names_what_the_system_gives_and_the_package_it_lacks();
 	test_the_probe_line_names_packages_only_on_linux();
 	test_the_probe_line_keeps_its_hint_at_the_dialogs_width();

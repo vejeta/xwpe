@@ -275,7 +275,7 @@ pkglibexec_PROGRAMS = xwpe-contain
 # the same owner as the editor's own commands, so it links that owner.
 xwpe_contain_SOURCES = xwpe-contain.c we_contain_lock.c we_contain_lock.h we_contain_proto.h \
   we_contain_face.c we_contain_face.h we_contain_face_hooks.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c \
-  we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c \
+  we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c \
   we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
 xwpe_contain_CFLAGS = $(AM_CFLAGS) $(SECCOMP_CFLAGS) -DWPE_CONTAIN_FACE
 xwpe_contain_LDADD = $(SECCOMP_LIBS) $(UTIL_LIBS) $(PTHREAD_LIBS)
@@ -2184,19 +2184,19 @@ test_ai_ownnames_CFLAGS = $(TEST_CFLAGS)
 # with the refusal of an assistant start that names no profile on), what a
 # started child really gets.  It also links the helper's lock owner (we_contain_lock.c),
 # for the rows that show a rule is made on the folder the helper compared.
-test_ai_contain_SOURCES = tests/test_ai_contain.c tests/nnp_expect.h we_optkeys.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c we_contain_lock.c
+test_ai_contain_SOURCES = tests/test_ai_contain.c tests/nnp_expect.h we_optkeys.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c we_contain_lock.c
 test_ai_contain_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 # The command line of xwpe-contain (we_contain_face.c): read strictly, nothing started.
 # The test includes we_contain_face.c itself (it hooks the face's two sleeps), so it is not listed.
-test_ai_contain_face_SOURCES = tests/test_ai_contain_face.c we_contain_face_hooks.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
+test_ai_contain_face_SOURCES = tests/test_ai_contain_face.c we_contain_face_hooks.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
 test_ai_contain_face_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_face_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_face_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 # The seeded fuzz of the pin: a place of the sandbox swapped for a link between the plan and the
 # bind never widens the view (the real bubblewrap and the real helper).
-test_ai_contain_pin_fuzz_SOURCES = tests/test_ai_contain_pin_fuzz.c we_optkeys.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
+test_ai_contain_pin_fuzz_SOURCES = tests/test_ai_contain_pin_fuzz.c we_optkeys.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c
 test_ai_contain_pin_fuzz_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_pin_fuzz_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_pin_fuzz_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)

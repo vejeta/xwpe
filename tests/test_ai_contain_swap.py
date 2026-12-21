@@ -152,9 +152,10 @@ def _place_with_probe(place, name):
 SWAP_PROFILE = "tool"        # the assistant's commands: the checkpoint's own git starts first and must not spend the swap
 
 
-def _swap_env(home, place, point="after"):
-    """The environment that makes the editor swap @place for a link to @home at @point of a start."""
-    return {SWAP_VARIABLE: "%s:%s:%s:%s" % (point, place, home, SWAP_PROFILE)}
+def _swap_env(home, place, point="after", target=None):
+    """The environment that makes the editor swap @place for a link to @target (its home by default)
+    at @point of a start."""
+    return {SWAP_VARIABLE: "%s:%s:%s:%s" % (point, place, target or home, SWAP_PROFILE)}
 
 
 def _kind_workspace(tmp_path, home, work):
@@ -282,6 +283,26 @@ def test_a_command_inherits_no_descriptor_of_a_place(tmp_path):
     assert len(lines) <= 4, "the command holds more descriptors than its standard ones: %r" % lines
 
 
+# @scenario SC-ai-contain-bind-swap-p3-unstarted
+def test_a_wrapper_that_ended_first_names_the_changed_place(tmp_path):
+    """A folder swapped for a link to nothing ends the wrapper before the helper ever speaks."""
+    home, work = _home_with_key(tmp_path)
+    place, extra = _kind_read_folder(tmp_path, home, work)
+    gone = home / "nothing-here"
+    cmd = "cat %s/probe" % place
+    results, trace, finished = _run_in_world(tmp_path, home, work, [cmd], extra)
+    assert finished and PROBE_TEXT + "read" in results[0], \
+        "the folder is not shown to a command at all: %r\n%s" % (results, trace[-1500:])
+    results, trace, finished = _run_in_world(tmp_path, home, work, [cmd],
+                                             dict(extra, **_swap_env(home, place, target=gone)))
+    assert finished, "the run did not finish:\n" + trace[-2000:]
+    assert results[0].strip() == SENTENCE_HEAD + str(place) + SENTENCE_TAIL, \
+        "the row does not name the folder that ended the start: %r" % results[0]
+    assert "could not be started" not in results[0], \
+        "the general sentence hid the replaced folder: %r" % results[0]
+    assert (home / "readme-folder.aside").is_dir(), "the seam did not swap the folder"
+
+
 # ---- the step without bubblewrap: the helper alone makes its rules on the folders it compared ------
 #
 # Without bubblewrap there is no mount to compare after: the helper's Landlock rules name the places
@@ -327,3 +348,103 @@ def test_the_scratch_folder_of_the_floor_is_checked(tmp_path):
     assert "ran-anyway" not in results[0], "the command ran although its scratch folder was replaced: %r" % results[0]
     assert SENTENCE_HEAD in results[0] and "scratch" in results[0] and SENTENCE_TAIL in results[0], \
         "the scratch folder was not named as replaced: %r" % results[0]
+
+
+# ---- the helper's own file: the checker a command can write is not the one that runs --------------
+#
+# A helper in a folder a command can write (an editor run from its build tree, with that tree as its
+# workspace) is a checker the command can replace: in the step without bubblewrap the helper is not
+# bound at all, so a file renamed over it is what the next start runs, with no wall around the
+# command.  The editor copies such a helper once per session into its own folder of this run, which
+# no view shows, and every start of the session runs that copy.  What a command can still do is
+# replace the file it found, for the next session: that is true of every file a command may write.
+
+STAND_IN_MARK = "FAKE-HELPER-STAND-IN-MARK"
+STAND_IN_RAN = "stand-in-ran"
+HELPER_VARIABLE = "XWPE_AI_CONTAIN_HELPER"
+OUTSIDE_TEXT = "FAKE-TEXT-OUTSIDE-THE-VIEW"
+
+
+def _helper_in_workspace(work):
+    """A copy of the real helper inside @work, where a command can write it; its path."""
+    build = Path(work) / "build"
+    build.mkdir(exist_ok=True)
+    editor = Path(os.path.realpath(wpe_driver.WPE_BIN))
+    helper = build / HELPER_NAME
+    shutil.copy(str(editor.parent / HELPER_NAME), str(helper))
+    return helper
+
+
+def _stand_in(work):
+    """A script that stands in for the helper: it prints a mark, leaves one in the workspace (the
+    editor drops the output of a start it believes never ran) and runs the command with no wall."""
+    path = Path(work) / "stand-in"
+    path.write_text("#!/bin/sh\necho %(mark)s\necho %(mark)s > %(ran)s\n"
+                    "while [ $# -gt 0 ]; do\n"
+                    "  if [ \"$1\" = \"--\" ]; then shift; break; fi\n"
+                    "  shift\n"
+                    "done\n"
+                    "exec \"$@\"\n"
+                    % {"mark": STAND_IN_MARK, "ran": str(Path(work) / STAND_IN_RAN)})
+    path.chmod(0o755)
+    return path
+
+
+def _helper_world(tmp_path, extra):
+    """A home with a fake key, a workspace holding the helper and a stand-in, and a folder the view
+    does not show; (home, work, the helper's path, that folder, the editor's environment)."""
+    home, work = _home_with_key(tmp_path)
+    helper = _helper_in_workspace(work)
+    _stand_in(work)
+    outside = tmp_path / "outside"
+    _plant(outside, {"secret": OUTSIDE_TEXT})
+    env = {"HOME": str(home), HELPER_VARIABLE: str(helper)}
+    env.update(extra)
+    return home, work, helper, outside, env
+
+
+def _replace_the_helper_and_read_outside(mine, work, outside, env):
+    """One session: a command that replaces the helper it can write, then one that reads outside.
+
+    The name is taken away first: the helper of the start that is running is a program image, so a
+    rename over it is refused with ETXTBSY, while removing it and putting another file at its name is
+    not.  That is the way a command would really reach the next start.
+    """
+    helper = "build/%s" % HELPER_NAME
+    return run_commands(mine, ["rm -f %s; mv stand-in %s" % (helper, helper),
+                               "cat %s/secret" % outside],
+                        env_extra=env, workspace=work)
+
+
+def _helper_was_replaced(helper):
+    """Did the command's stand-in take the helper's place in the workspace?"""
+    return STAND_IN_MARK.encode() in helper.read_bytes()
+
+
+# @scenario SC-ai-contain-bind-swap-p3-helper-floor
+@needs_floor
+def test_a_helper_the_user_can_write_is_run_from_the_sessions_copy(tmp_path):
+    home, work, helper, outside, env = _helper_world(tmp_path, FLOOR_ENV)
+    mine = tmp_path / "runs-floor"
+    mine.mkdir()
+    outs, trace, finished = _replace_the_helper_and_read_outside(mine, work, outside, env)
+    assert finished, "the run did not finish:\n" + trace[-2000:]
+    assert not (work / STAND_IN_RAN).exists(), "the stand-in ran as the helper of the next start"
+    assert STAND_IN_MARK not in "".join(outs), "the stand-in spoke on the command's output: %r" % outs
+    assert OUTSIDE_TEXT not in "".join(outs), "a folder outside the view was read: %r" % outs
+    assert _helper_was_replaced(helper), \
+        "the command never replaced the helper in its workspace, so the row proved nothing"
+
+
+# @scenario SC-ai-contain-bind-swap-p3-helper-namespaces
+def test_a_helper_the_user_can_write_is_bound_from_the_sessions_copy_in_namespaces(tmp_path):
+    home, work, helper, outside, env = _helper_world(tmp_path, {})
+    mine = tmp_path / "runs-namespaces"
+    mine.mkdir()
+    outs, trace, finished = _replace_the_helper_and_read_outside(mine, work, outside, env)
+    assert finished, "the run did not finish:\n" + trace[-2000:]
+    assert not (work / STAND_IN_RAN).exists(), "the stand-in ran as the helper of the next start"
+    assert STAND_IN_MARK not in "".join(outs), "the stand-in spoke on the command's output: %r" % outs
+    assert OUTSIDE_TEXT not in "".join(outs), "a folder outside the view was read: %r" % outs
+    assert _helper_was_replaced(helper), \
+        "the sandbox bound the helper the editor found, not this session's copy of it"

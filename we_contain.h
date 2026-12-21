@@ -170,6 +170,7 @@ extern const WpeContainProfile wpe_contain_local_model;   /* an engine that talk
    The report names it when set. */
 #define WPE_CONTAIN_ENV_FORCE    "XWPE_AI_CONTAIN_FORCE"
 #define WPE_CONTAIN_ENV_SWAP     "XWPE_AI_CONTAIN_SWAP"   /* test seam: "<before|after>:<place>:<target>", one swap of a place for a link (test runs only) */
+#define WPE_CONTAIN_ENV_HELPER   "XWPE_AI_CONTAIN_HELPER" /* test seam: the helper to run instead of the one found, so a row can put it where a command can write it */
 #define WPE_CONTAIN_FORCE_NONE      "none"
 #define WPE_CONTAIN_FORCE_NO_PASTA  "no-pasta"
 #define WPE_CONTAIN_FORCE_NAIVE_PID1 "naive-pid1"
@@ -184,13 +185,16 @@ extern const WpeContainProfile wpe_contain_local_model;   /* an engine that talk
    did not expect.  Words are comma separated: "no-bwrap,abi=5".
    "helper-word" (or "helper-word=N"): the helper writes one (N) fixed line on
    its own stream before the command starts, so a row can tell the words of the
-   sandbox's programs from the command's output. */
+   sandbox's programs from the command's output.
+   "helper-noexec": the session's copy of a helper that lies where a command can
+   write it cannot be run, as in a private folder of this run mounted noexec. */
 #define WPE_CONTAIN_FORCE_NO_BWRAP   "no-bwrap"
 #define WPE_CONTAIN_FORCE_ABI        "abi="
 #define WPE_CONTAIN_FORCE_START_ABI  "start-abi="
 #define WPE_CONTAIN_FORCE_NO_LANDLOCK "landlock=none"
 #define WPE_CONTAIN_FORCE_NO_FILTER  "seccomp=none"
 #define WPE_CONTAIN_FORCE_HELPER_WORD "helper-word"
+#define WPE_CONTAIN_FORCE_HELPER_NOEXEC "helper-noexec"
 
 /* The file-size limit: large enough for a big link or a debug build, small
    enough to stop `yes > f`.  0 given by the user means no limit. */
@@ -239,6 +243,8 @@ typedef struct {
  char egress_seam[256];          /* the egress proxy's test seams (WPE_CONTAIN_ENV_EGRESS_*) that are set, as "NAME=value ...", or "" */
  char why[320];                  /* why the files are not held on this system (the
                                     sysctl, the missing package), or "" */
+ char unchecked[96];             /* what a sandbox that is held still cannot do, as a sentence
+                                    (WPE_CONTAIN_UNCHECKED_NO_HELPER), or "" */
  int held;                       /* 1 when the files and the network are both held */
  const char *git;                /* "" | rw (git work) | ro (a repository is read-only as a whole) */
  char landlock_buf[WPE_CONTAIN_LANDLOCK_TEXT]; /* what `landlock` points at when the helper reports a version:
@@ -379,6 +385,11 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
 const char *wpe_contain_word(int engine);
 /* What the report's "pid" says of a sandbox whose first process is not the helper. */
 #define WPE_CONTAIN_PID_UNSUPERVISED "ns(unsupervised)"
+/* What the report says of a sandbox with no helper: the folders it shows are the ones bubblewrap
+   bound, and nothing looks at them again inside before the command runs. */
+#define WPE_CONTAIN_UNCHECKED_NO_HELPER "places are not checked (xwpe-contain is missing)"
+/* The same when a helper was found but this session cannot run it (its own copy cannot be run). */
+#define WPE_CONTAIN_UNCHECKED_COPY "places are not checked (the session's copy of xwpe-contain cannot be run)"
 /* The line under the Containment radio in Options > AI: what this system can
    hold ("this system: namespaces, landlock 6, seccomp (libseccomp), pasta"),
    the package to install for a tool it lacks, "none (<system>): environment
@@ -459,6 +470,9 @@ typedef struct WpeContainView {
  int net_ipv6;                   /* the pasta network carries IPv6, so the table lists both families (0 until the
                                     network gets an IPv6 address of its own) */
  const char *helper;             /* xwpe-contain, the sandbox's first process, or NULL for none */
+ const char *helper_found;       /* the helper as it was found on disk, when this session runs its own copy of
+                                    it (else NULL): the way down to that file stays held, because a later
+                                    session reads the helper there */
  int as_pid1;                    /* the command (or the helper) is the sandbox's first process: no
                                     init of bwrap's own between it and the editor's orders */
  char home[WPE_PATH_SIZE];      /* the user's home folder, emptied inside, or "" */
@@ -603,11 +617,24 @@ typedef struct WpeContainSystem {
  char lock_lacks_ns[WPE_LOCK_LOST_MAX];  /* ... and for one whose network is a namespace's business */
  char bwrap[WPE_PATH_SIZE];
  char pasta_path[WPE_PATH_SIZE];
- char helper[WPE_PATH_SIZE];
+ char helper[WPE_PATH_SIZE];     /* the helper this session runs: its own copy of the one found, when that
+                                    lies where a command can write it (wpe_contain_helper_run_in) */
+ char helper_found[WPE_PATH_SIZE]; /* the helper as it was found on disk, when `helper` is a copy of it, else "" */
+ char helper_refusal[200];       /* why the helper that was found cannot be run this session (its copy cannot
+                                    be run), as the sentence a start is refused with, or "" */
  char ip_path[WPE_PATH_SIZE];    /* the program that blackholes routes for the open network */
  char why[200];                  /* what is missing, as a sentence, or "" */
 } WpeContainSystem;
 void wpe_contain_system(WpeContainSystem *s);
+
+/* The helper this session runs, for one found at @found whose folder is, or is not, one a program
+   running as the user can write (we_pin.h judges that in a real run; a row gives the answer).  A
+   helper in a folder the system owns is used where it lies.  One in a folder a command can write is
+   copied once per session into the editor's own folder of this run, which no view shows, and a copy
+   that cannot be run refuses the start with the sentence in @why (NULL for none) instead of falling
+   back to the file a command can write.  0 with @out filled, or -1 with @why. */
+int wpe_contain_helper_run_in(const char *found, int folder_is_the_users, char *out, size_t n,
+                              char *why, size_t whyn);
 
 /* The two points of a start where a test replaces a folder of the view with a link, as a program that
    can write the folder above it would: before the view's places are pinned, and after (the second is

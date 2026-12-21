@@ -482,6 +482,24 @@ static void wpe_child_places_drop(WpeChild *c)
 }
 
 /**
+ * wpe_child_place_keep - Keep the text of one place the start failed on in c->changed_place.
+ * @c: the child; @entry: the place's text of the plan's list ("DEV:INO:PATH"), or NULL.
+ *
+ * The copy of the plan's places is let go as soon as the end is read, so the text of the place a start
+ * failed on is kept in the child's own field, which the report of the end still reads.  Nothing is
+ * written for a place that does not fit; the sentence then names no folder.
+ */
+void wpe_child_place_keep(WpeChild *c, const char *entry)
+{
+ size_t len = entry ? strlen(entry) : 0;
+
+ c->changed_place[0] = '\0';
+ if (!entry || len >= sizeof c->changed_place)
+  return;
+ memcpy(c->changed_place, entry, len + 1);
+}
+
+/**
  * wpe_child_place_take - Copy the text of place number @n into c->changed_place.
  * @c: the child whose helper reported a replaced place; @n: its number in the plan's list.
  * Nothing is written when the child kept no such place.
@@ -489,17 +507,15 @@ static void wpe_child_places_drop(WpeChild *c)
 static void wpe_child_place_take(WpeChild *c, int n)
 {
  const char *at = c->places;
- size_t i, len;
+ size_t i;
 
- c->changed_place[0] = '\0';
- if (!at || n < 0 || (size_t)n >= c->places_n)
+ if (!at || n < 0 || (size_t)n >= c->places_n) {
+  wpe_child_place_keep(c, NULL);
   return;
+ }
  for (i = 0; i < (size_t)n; i++)
   at += strlen(at) + 1;
- len = strlen(at);
- if (len >= sizeof c->changed_place)
-  return;
- memcpy(c->changed_place, at, len + 1);
+ wpe_child_place_keep(c, at);
 }
 
 /**
@@ -525,6 +541,14 @@ static WpeChildRefusedFn wpe_child_refused_fn;
 void wpe_child_refused_set(WpeChildRefusedFn fn)
 {
  wpe_child_refused_fn = fn;
+}
+
+static WpeChildUnstartedFn wpe_child_unstarted_fn;
+
+/** wpe_child_unstarted_set - See we_child.h. */
+void wpe_child_unstarted_set(WpeChildUnstartedFn fn)
+{
+ wpe_child_unstarted_fn = fn;
 }
 
 /**
@@ -622,6 +646,23 @@ static void wpe_child_channel_words(WpeChild *c, const int *words, int count,
 }
 
 /**
+ * wpe_child_unstarted_places - A start no helper spoke for: let the owner of the containment look at
+ * the plan's places once more, before they are let go.
+ * @c: the child.
+ *
+ * What the user gets: a wrapper that ends before the helper runs says nothing of why, and one reason
+ * is a folder replaced after the plan, which the wrapper would not bind at all.  The owner of the
+ * containment names that folder then, in the child's own field, exactly as the helper names one it
+ * found replaced (wpe_child_place_take).
+ */
+static void wpe_child_unstarted_places(WpeChild *c)
+{
+ if (c->outcome != WPE_CHILD_OUTCOME_UNSTARTED || !wpe_child_unstarted_fn)
+  return;
+ wpe_child_unstarted_fn(c);
+}
+
+/**
  * wpe_child_channel_status - Take the exact wait status the helper wrote.
  * @c: a child whose end was just reported; @status: replaced when the helper
  * wrote one; @by_editor: the editor ended the child.
@@ -645,6 +686,7 @@ static void wpe_child_channel_status(WpeChild *c, int *status, int by_editor)
  while (n < 0 && errno == EINTR);
  wpe_child_channel_words(c, words, n > 0 ? (int)(n / (ssize_t)sizeof words[0]) : 0,
                          by_editor || c->killed_by_end, status);
+ wpe_child_unstarted_places(c);
  wpe_child_channel_release(c);
 }
 

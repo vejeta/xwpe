@@ -25,6 +25,7 @@
 
 #include "we_ai_egress.h"
 #include "we_fdloop.h"
+#include "we_fileop.h"
 #include "we_fmt.h"
 #include "we_gitfacts.h"
 #include "we_gitscan.h"
@@ -1879,7 +1880,9 @@ static int contain_chain_place(WpeContainList *chains, const WpeContainView *v, 
  * show it.  The vector binds each of these folders onto itself, so a rename
  * of any of them is refused; a rename of a file into or out of one becomes a
  * copy.  The masks, the read-only mentions and the helper's own file are the
- * nested places.  The view's pin lists these folders as binds too.
+ * nested places.  A helper this session runs from a copy of its own is one
+ * too: the file it was found at is the one a later session reads, so the way
+ * down to it stays held.  The view's pin lists these folders as binds too.
  * Return: 0, or -1 out of memory.
  */
 int wpe_contain_view_chains(const WpeContainView *v, WpeContainList *chains)
@@ -1898,8 +1901,10 @@ int wpe_contain_view_chains(const WpeContainView *v, WpeContainList *chains)
  for (i = 0; i < v->ro.n; i++)
   if (contain_chain_place(chains, v, v->ro.v[i]))
    return -1;
- if (v->helper && v->helper[0])
-  return contain_chain_place(chains, v, v->helper);
+ if (v->helper && v->helper[0] && contain_chain_place(chains, v, v->helper))
+  return -1;
+ if (v->helper_found && contain_chain_place(chains, v, v->helper_found))
+  return -1;
  return 0;
 }
 
@@ -2961,16 +2966,257 @@ static int contain_exe_dir_helper(char *out, size_t n)
 #define WPE_CONTAIN_HELPER_DIR "/usr/libexec/xwpe"
 #endif
 
+/** contain_helper_seam - The helper a test names instead of the one found: 1 when it is there and runs. */
+static int contain_helper_seam(char *out, size_t n)
+{
+ const char *path = getenv(WPE_CONTAIN_ENV_HELPER);
+ char real[WPE_PATH_SIZE];
+
+ if (!wpe_test_seams_on() || !path || !path[0] || !realpath(path, real) || !contain_is_runnable(real))
+  return 0;
+ contain_path_set(out, n, real);
+ return out[0] != '\0';
+}
+
 /** contain_helper_find - Where xwpe-contain is: the installed folder first,
  * then beside the editor.  The first one that exists and runs is the one. */
 static int contain_helper_find(char *out, size_t n)
 {
  char cand[WPE_PATH_SIZE];
 
+ if (contain_helper_seam(out, n))
+  return 1;
  if (wpe_path_join(cand, sizeof cand, WPE_CONTAIN_HELPER_DIR, WPE_CONTAIN_HELPER_NAME) == 0 &&
      contain_is_runnable(cand))
   return wpe_path_copy(out, n, cand) == 0;
  return contain_exe_dir_helper(out, n);
+}
+
+/* ---- the helper this session runs ------------------------------------------------------------
+   A helper that lies where a program running as the user can write it is a checker a command can
+   replace: in the step without bubblewrap the helper is not bound at all, so a command whose
+   workspace holds it can rename a file of its own over it and the next start runs with no wall.
+   Such a helper is copied once per session into the editor's private folder of this run, which no
+   view shows (contain_check_run_hidden refuses one that would), and every start of the session runs
+   that copy.  A helper in a folder the system owns is used where it lies. */
+
+#define CONTAIN_HELPER_COPY_MODE  0700
+/* A helper past this is not the editor's own: the read owner refuses it whole, so a file a program
+   planted at the helper's name cannot fill the editor's folder of this run with its copy. */
+#define CONTAIN_HELPER_COPY_MOST  ((size_t)32 << 20)
+
+/* What taking the session's copy of a helper came to. */
+#define CONTAIN_HELPER_COPIED  0
+#define CONTAIN_HELPER_NO_ROOM 1     /* the editor has no private folder of this run: nowhere to copy to */
+#define CONTAIN_HELPER_REFUSED 2     /* a copy could not be made, or cannot be run */
+
+/* Why a start is refused for a helper whose copy cannot be run, and the whole sentence: the helper as
+   it was found, and the copy. */
+#define CONTAIN_WHY_HELPER_COPY "the helper lies where a command can write it and its copy cannot be run"
+#define CONTAIN_SAY_HELPER_COPY_FMT \
+ "[AI] not started: the sandbox's helper %s lies in a folder a command can write, and the copy this " \
+ "session would run (%s) cannot be run. Install the editor where its helper's folder is the system's."
+
+static char contain_helper_copy[WPE_PATH_SIZE];   /* the copy this session runs, "" until it is made */
+
+/**
+ * contain_helper_copy_runs - Can the session's copy at @path be run?
+ *
+ * The seam answers no whatever the file is, for the row of a room that cannot run one (mounted
+ * noexec): a copy that cannot be run refuses the start instead of sending it back to the file a
+ * command can write.
+ */
+static int contain_helper_copy_runs(const char *path)
+{
+ if (contain_force_is(WPE_CONTAIN_FORCE_HELPER_NOEXEC))
+  return 0;
+ return contain_is_runnable(path);
+}
+
+/**
+ * contain_helper_copy_path - Where the session's copy of the helper lies.
+ * @out, @n: receive it.  Return: CONTAIN_HELPER_COPIED, or CONTAIN_HELPER_NO_ROOM when the editor has
+ * no private folder of this run, CONTAIN_HELPER_REFUSED when the path does not fit.
+ *
+ * The folder is asked of its owner and judged there, so a folder that is not the user's own is no
+ * room for a helper.
+ */
+static int contain_helper_copy_path(char *out, size_t n)
+{
+ WpeOwnDir d;
+ WpeWriteOutcome o;
+ char room[WPE_PATH_SIZE];
+
+ if (wpe_own_dir(WPE_OWN_RUN, NULL, WPE_OWN_LOOK, &d, &o) != 0 || !realpath(d.path, room))
+  return CONTAIN_HELPER_NO_ROOM;
+ if (wpe_path_join(out, n, room, WPE_CONTAIN_HELPER_NAME) != 0)
+  return CONTAIN_HELPER_REFUSED;
+ return CONTAIN_HELPER_COPIED;
+}
+
+/**
+ * contain_helper_copy_folder - Open the folder that holds the helper, the way the pin opens a place.
+ * @found: the helper as it was found; @dir: a buffer that receives its folder; @leaf: receives the
+ * helper's own name inside @dir.
+ * Return: a close-on-exec descriptor of the folder, or -1 with errno.
+ *
+ * What the user gets: the helper is read below a folder no link a program planted leads through, so
+ * what is copied is the file that was looked at.
+ */
+static int contain_helper_copy_folder(const char *found, char *dir, char **leaf)
+{
+ char *slash;
+
+ if (wpe_path_copy(dir, WPE_PATH_SIZE, found) != 0)
+  return -1;
+ slash = strrchr(dir, '/');
+ if (!slash || slash == dir) {
+  errno = EINVAL;
+  return -1;
+ }
+ *slash = '\0';
+ *leaf = slash + 1;
+ return wpe_pin_open(dir);
+}
+
+/** contain_helper_copy_refused - A copy that is no help: take it away again, and refuse the start. */
+static int contain_helper_copy_refused(void)
+{
+ wpe_write_own_remove(WPE_OWN_RUN, NULL, WPE_CONTAIN_HELPER_NAME);
+ return CONTAIN_HELPER_REFUSED;
+}
+
+/**
+ * contain_helper_copy_take - Make the copy of @found this session runs.
+ * @found: the helper as it was found; @out, @n: receive the copy's path, also when it is refused, so the
+ * sentence can name it.
+ * Return: CONTAIN_HELPER_COPIED, CONTAIN_HELPER_NO_ROOM or CONTAIN_HELPER_REFUSED.
+ *
+ * Every step is an owner's.  The read owner judges what the name holds before a byte is read, so a
+ * link, a pipe nobody writes to, a device that never ends or a file past the bound is refused and not
+ * waited on.  The write owner makes the file of the editor's own with O_EXCL and O_NOFOLLOW and hands
+ * back the file it made, and the owner of the file operations gives that very file the execute bit a
+ * helper needs.  A copy that cannot be run is taken away again: the next start of a session tries once
+ * more.
+ */
+static int contain_helper_copy_take(const char *found, char *out, size_t n)
+{
+ WpeFileOpOutcome mode_out;
+ WpeWriteOutcome write_out;
+ WpeReadOutcome read_out;
+ const WpeSeen *shown;
+ WpeReadAsk ask;
+ char dir[WPE_PATH_SIZE], *leaf = NULL;
+ char *bytes;
+ size_t len = 0;
+ int dirfd, rc;
+
+ rc = contain_helper_copy_path(out, n);
+ if (rc != CONTAIN_HELPER_COPIED)
+  return rc;
+ dirfd = contain_helper_copy_folder(found, dir, &leaf);
+ if (dirfd < 0)
+  return CONTAIN_HELPER_REFUSED;
+ ask = WPE_READ_ASK_AT(WPE_READ_ASK_FOLDER_BOUNDED("the sandbox helper", CONTAIN_HELPER_COPY_MOST), dirfd);
+ bytes = wpe_read_text(leaf, &ask, &len, &read_out);
+ close(dirfd);
+ if (!bytes)
+  return CONTAIN_HELPER_REFUSED;
+ rc = wpe_write_own_bytes(WPE_OWN_RUN, NULL, WPE_CONTAIN_HELPER_NAME, bytes, len, &write_out);
+ free(bytes);
+ if (rc != 0)
+  return CONTAIN_HELPER_REFUSED;
+ shown = &write_out.written;
+ if (wpe_fileop_chmod_shown(out, shown, NULL, CONTAIN_HELPER_COPY_MODE, &mode_out) != 0)
+  return contain_helper_copy_refused();
+ if (!contain_helper_copy_runs(out))
+  return contain_helper_copy_refused();
+ return CONTAIN_HELPER_COPIED;
+}
+
+/**
+ * wpe_contain_helper_run_in - The helper this session runs, for one found at @found.
+ * @found: the helper as it was found on disk; @folder_is_the_users: whether the folder that holds it is
+ * one a program running as the user could write (we_pin.h judges it in a real run); @out, @n: receive
+ * the path to run; @why, @whyn: receive the sentence of a helper that cannot be run (NULL for none).
+ * Return: 0 with @out filled, or -1 with the sentence in @why.
+ *
+ * What the user gets: a helper in a folder the system owns (/usr/libexec/xwpe) is used where it lies.
+ * One in a folder a command can write (an editor run from its build tree, with that tree as the
+ * workspace) is copied once per session into the editor's own folder of this run and every start of the
+ * session runs that copy, so a command that replaces the file it found changes nothing of the session
+ * that is running, and a `make` in between leaves the editor and its helper with one protocol.  A copy
+ * that cannot be run refuses every start with a sentence: the file a command can write is never run
+ * instead.  An editor with no private folder of this run has nowhere to copy to and runs the helper
+ * where it found it; the editor itself never starts without one.
+ */
+int wpe_contain_helper_run_in(const char *found, int folder_is_the_users, char *out, size_t n,
+                              char *why, size_t whyn)
+{
+ char path[WPE_PATH_SIZE];
+ int rc;
+
+ if (out && n)
+  out[0] = '\0';
+ if (!folder_is_the_users) {
+  contain_path_set(out, n, found);
+  return 0;
+ }
+ if (contain_helper_copy[0] && contain_helper_copy_runs(contain_helper_copy)) {
+  contain_path_set(out, n, contain_helper_copy);
+  return 0;
+ }
+ rc = contain_helper_copy_take(found, path, sizeof path);
+ if (rc == CONTAIN_HELPER_NO_ROOM) {
+  contain_path_set(out, n, found);
+  return 0;
+ }
+ if (rc != CONTAIN_HELPER_COPIED) {
+  if (why)
+   wpe_fmt_shown(why, whyn, CONTAIN_SAY_HELPER_COPY_FMT, found, path);
+  return -1;
+ }
+ contain_path_set(contain_helper_copy, sizeof contain_helper_copy, path);
+ contain_path_set(out, n, path);
+ return 0;
+}
+
+/**
+ * contain_helper_folder_is_the_users - Could a program running as the user write the folder of @found?
+ * @found: the helper as it was found.  Return: 1 when it could (so the helper is copied for this
+ * session), 0 when the folder is the system's.
+ *
+ * The folder is opened the way the pin opens a place, so a link above it that a program could have
+ * planted counts as the user's: the safe side, which copies.
+ */
+static int contain_helper_folder_is_the_users(const char *found)
+{
+ char dir[WPE_PATH_SIZE], *slash;
+ int dirfd, users;
+
+ if (wpe_path_copy(dir, sizeof dir, found) != 0)
+  return 1;
+ slash = strrchr(dir, '/');
+ if (!slash || slash == dir)
+  return 1;
+ *slash = '\0';
+ dirfd = wpe_pin_open(dir);
+ if (dirfd < 0)
+  return 1;
+ users = wpe_pin_folder_is_the_users(dirfd);
+ close(dirfd);
+ return users;
+}
+
+/**
+ * contain_helper_run - The helper this session runs, for one found at @found.
+ * @found: the helper as contain_helper_find saw it; @out, @n: receive the path to run; @why, @whyn:
+ * receive the sentence of a helper whose copy cannot be run.
+ * Return: 0 with @out filled, or -1 with the sentence in @why.
+ */
+static int contain_helper_run(const char *found, char *out, size_t n, char *why, size_t whyn)
+{
+ return wpe_contain_helper_run_in(found, contain_helper_folder_is_the_users(found), out, n, why, whyn);
 }
 
 /* What a cached answer was made from: the wrapper as a look found it (the
@@ -3201,12 +3447,21 @@ static void contain_lock_probe(WpeContainSystem *s)
  */
 static void contain_system_probe(WpeContainSystem *s)
 {
+ char found[WPE_PATH_SIZE];
  int have_ip;
 
  memset(s, 0, sizeof *s);
- if (contain_helper_find(s->helper, sizeof s->helper)) {
-  s->supervised = 1;
-  contain_lock_probe(s);
+ if (contain_helper_find(found, sizeof found)) {
+  contain_path_set(s->helper_found, sizeof s->helper_found, found);
+  if (contain_helper_run(found, s->helper, sizeof s->helper,
+                         s->helper_refusal, sizeof s->helper_refusal) != 0)
+   s->helper[0] = '\0';       /* no helper this session can run: a view that wants one is refused */
+  else {
+   if (strcmp(s->helper, found) == 0)
+    s->helper_found[0] = '\0';    /* the session runs the helper where it lies: there is no copy of it */
+   s->supervised = 1;
+   contain_lock_probe(s);
+  }
  }
  if (!contain_wrapper_find(CONTAIN_BWRAP_NAME, s->bwrap, sizeof s->bwrap)) {
   WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_NO_BWRAP);
@@ -5051,6 +5306,8 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
   v->helper = sys->supervised ? sys->helper : NULL;
   v->as_pid1 = sys->supervised || sys->naive_pid1;
  }
+ if (sys->helper_found[0])
+  v->helper_found = sys->helper_found;
  v->streams = contain_spec_streams(spec);
  v->marks = contain_seam_marks();
 }
@@ -7363,7 +7620,28 @@ static int contain_pin_floor(WpeContainView *v)
 }
 
 /**
- * contain_view_make -What a profile's command is shown on this system.
+ * contain_view_helper_refused - Refuse a view whose helper this session cannot run.
+ * @v: the view, begun; @p: the profile; @sys: what the system gives.
+ * Return: 1 when the view is refused and carries the sentence, 0 when the start goes on.
+ *
+ * What the user gets: a helper that lies where a command can write it is copied for the session, and a
+ * copy that cannot be run stops every start with a sentence that names the helper and the copy.  The
+ * file a command can write is never run instead: that is the checker a command could have replaced.  A
+ * profile that wants no file view, and an engine whose files are the host's, never had a helper and are
+ * not refused here.
+ */
+static int contain_view_helper_refused(WpeContainView *v, const WpeContainProfile *p,
+                                       const WpeContainSystem *sys)
+{
+ if (!sys->helper_refusal[0] || p->view == WPE_CONTAIN_VIEW_NONE || p->view == WPE_CONTAIN_VIEW_HOST)
+  return 0;
+ contain_host_refuse(v, "", CONTAIN_WHY_HELPER_COPY, CONTAIN_KEY_VIEW);
+ WPE_FMT_SHOWN(v->refused_say, "%s", sys->helper_refusal);
+ return 1;
+}
+
+/**
+ * contain_view_make - What a profile's command is shown on this system.
  * @v: receives the view (free it with wpe_contain_view_free); @p: the profile;
  * @sys: what the system gives; @spec: the start; @in: the program as resolved and the PATH the
  * child is given (the host view asks for their folders; NULL for none).
@@ -7376,6 +7654,8 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
  int made;
 
  contain_view_begin(v, p, sys, spec);
+ if (contain_view_helper_refused(v, p, sys))
+  return 0;
  if (p->view == WPE_CONTAIN_VIEW_HOST) {
   made = contain_view_host_files(v, p, spec, in);
   return made ? made : contain_view_pin(v);
@@ -9148,6 +9428,25 @@ static void contain_report_git(const WpeContainProfile *p, WpeContainReport *r)
   r->git = p->with_git ? "rw" : "ro";
 }
 
+/**
+ * contain_report_unchecked - What a sandbox that is held still cannot do for want of its helper.
+ * @sys: what the system gives; @r: the report.
+ *
+ * What the user gets: the folders a command sees are the ones bubblewrap bound, and the helper is what
+ * looks at them again inside before the command runs.  Without it the sandbox still holds, and the
+ * report and the honesty line say which check is not made, instead of leaving a broken install looking
+ * like a complete one.
+ */
+static void contain_report_unchecked(const WpeContainSystem *sys, WpeContainReport *r)
+{
+ if (sys->supervised)
+  return;
+ if (sys->helper_refusal[0])
+  WPE_FMT_SHOWN(r->unchecked, "%s", WPE_CONTAIN_UNCHECKED_COPY);
+ else
+  WPE_FMT_SHOWN(r->unchecked, "%s", WPE_CONTAIN_UNCHECKED_NO_HELPER);
+}
+
 /** contain_report_namespaces - The report of a command held in namespaces. */
 static void contain_report_namespaces(const WpeContainProfile *p, const WpeContainSystem *sys,
                                       WpeContainReport *r)
@@ -9160,6 +9459,7 @@ static void contain_report_namespaces(const WpeContainProfile *p, const WpeConta
  r->pid = sys->supervised ? "ns" : WPE_CONTAIN_PID_UNSUPERVISED;
  r->credentials = "none";
  r->held = 1;
+ contain_report_unchecked(sys, r);
  contain_report_git(p, r);
  if (r->net[0] == 'o' && r->net[1] == 'p') {
   char server[48];
@@ -9773,13 +10073,42 @@ static void contain_notice_for_commands(char *buf, size_t n)
 }
 
 /**
+ * contain_notice_engine_said - Does the notice say the engine that is not held yet?
+ * @tool: the report of the assistant's commands; @cli: the report of the engine in use; @engine: as for
+ * wpe_contain_word.
+ * Return: 1 when the engine's own line is the one to say.
+ */
+static int contain_notice_engine_said(const WpeContainReport *tool, const WpeContainReport *cli, int engine)
+{
+ return tool->held && engine == WPE_CONTAIN_IN_USE_ENGINE && !cli->held;
+}
+
+/**
+ * contain_notice_unchecked - The line for commands that are held but whose places the sandbox cannot check.
+ * @tool: the report of the assistant's commands; @buf, @n: where it goes.
+ *
+ * What the user gets: a broken install does not look like a complete one.  The line says what is held,
+ * as the report line does, and then the one check that needs the helper and is not made, once, before
+ * the first command of the session.
+ */
+static void contain_notice_unchecked(const WpeContainReport *tool, char *buf, size_t n)
+{
+ char line[400];
+
+ wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
+ wpe_fmt_shown(buf, n, "[AI] containment on this system: your commands run in a sandbox (%s), but %s",
+               line, tool->unchecked);
+}
+
+/**
  * wpe_contain_notice_once - The sentence for the first command of a session.
  * @buf, @n: where it goes; @engine: the backend in use starts an engine.
  *
  * Says what the assistant's commands, or its engine, still reach on this
  * system, in the words the user needs before trusting the dial: it is the
  * honest line the containment owes.  Nothing is said when everything in use is
- * held (the status flash says what is held then).  Returned once per session.
+ * held (the status flash says what is held then), except that a sandbox whose
+ * helper is not there says which check that leaves out.  Returned once per session.
  * Return: @buf, or NULL when the session already said it or there is nothing to say.
  */
 const char *wpe_contain_notice_once(char *buf, size_t n, int engine)
@@ -9791,15 +10120,19 @@ const char *wpe_contain_notice_once(char *buf, size_t n, int engine)
   return NULL;
  wpe_contain_report(&wpe_contain_tool, &tool);
  wpe_contain_report(contain_engine_profile(engine), &cli);
- if (tool.held && (!engine || cli.held || engine == WPE_CONTAIN_IN_USE_COMMAND))
+ if (tool.held && !tool.unchecked[0] && !contain_notice_engine_said(&tool, &cli, engine))
   return NULL;                 /* the user's own command not held is said by the note for a hosted program */
  contain_notice_said = 1;
  if (!tool.held) {
   contain_notice_for_commands(buf, n);
   return buf;
  }
- wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
- snprintf(buf, n, CONTAIN_NOTICE_ENGINE, line, contain_notice_engine_net(&cli));
+ if (contain_notice_engine_said(&tool, &cli, engine)) {
+  wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
+  snprintf(buf, n, CONTAIN_NOTICE_ENGINE, line, contain_notice_engine_net(&cli));
+  return buf;
+ }
+ contain_notice_unchecked(&tool, buf, n);
  return buf;
 }
 
@@ -10996,8 +11329,83 @@ static void contain_trace_outcome(const char *head, int arg)
 }
 
 /**
+ * contain_say_changed_place - The sentence that names a place which is not the one the plan pinned.
+ * @entry: that place's entry of the plan ("DEV:INO:PATH", or text that is not one); @which: its number
+ * in the plan's list, for the trace; @buf, @n: receive the sentence.
+ *
+ * What the user gets: one sentence for a replaced folder, whichever side found it (the sandbox's first
+ * process, or the editor when a wrapper ended before that process spoke), naming the folder and saying
+ * what to do next.
+ */
+static void contain_say_changed_place(const char *entry, int which, char *buf, size_t n)
+{
+ const char *place = wpe_pin_entry_path(entry);
+
+ if (!place)
+  place = CONTAIN_PLACE_UNNAMED;
+ contain_trace_outcome(CONTAIN_TRACE_CHANGED, which);
+ wpe_fmt_shown(buf, n, CONTAIN_SAY_CHANGED_FMT, place);
+}
+
+/**
+ * contain_say_changed - The sentence of a start that ran nothing because a place was replaced.
+ * @c: the child, with the place the helper found (or the editor did, for a wrapper that ended first);
+ * @buf, @n: receive the sentence.
+ *
+ * What the user gets: the same one sentence as a view refused at the plan (CONTAIN_SAY_CHANGED_FMT),
+ * naming the folder and saying what to do next.  Nothing about the system is forgotten: a replaced
+ * folder says nothing about what this system can hold.
+ */
+static void contain_say_changed(const WpeChild *c, char *buf, size_t n)
+{
+ contain_say_changed_place(c->changed_place, c->outcome_arg, buf, n);
+}
+
+/**
+ * contain_unstarted_changed - The place of an unstarted start that is no longer the one the plan pinned.
+ * @c: the child, with the plan's list of places; @which: receives that place's number.
+ * Return: the plan's entry of the first place whose identity now differs, or NULL when every one is
+ * still the place that was planned.
+ */
+static const char *contain_unstarted_changed(const WpeChild *c, int *which)
+{
+ const char *at = c->places;
+ size_t i;
+
+ for (i = 0; at && i < c->places_n; i++) {
+  if (!wpe_pin_entry_same(at)) {
+   *which = (int)i;
+   return at;
+  }
+  at += strlen(at) + 1;
+ }
+ return NULL;
+}
+
+/**
+ * contain_on_unstarted - A wrapper ended before the helper spoke: look at the plan's places once more.
+ * @c: the child, whose copy of the plan's places is let go as soon as its end is read.
+ *
+ * What the user gets: a folder replaced for a link is one bubblewrap refuses to bind at all ("no source
+ * path"), so such a start ends with the wrapper's own status and no word from the helper.  The folder is
+ * named then, exactly as the helper names one it found replaced, instead of the user reading only that
+ * the sandbox could not be started while a program moves that folder about.
+ */
+static void contain_on_unstarted(WpeChild *c)
+{
+ const char *changed;
+ int which = -1;
+
+ changed = contain_unstarted_changed(c, &which);
+ if (!changed)
+  return;
+ c->outcome_arg = which;
+ wpe_child_place_keep(c, changed);
+}
+
+/**
  * contain_say_unstarted - The sentence of a start no helper answered.
- * @note: WPE_CHILD_NOTE_*, what the plan knew; @buf, @n: receive it.
+ * @c: the child, with what the plan knew and the place contain_on_unstarted found; @buf, @n: receive it.
  *
  * The network or namespace wrapper failed before the helper ran, so what
  * this system gives is not what the editor learned: the next start is judged
@@ -11006,35 +11414,24 @@ static void contain_trace_outcome(const char *head, int arg)
  * What the user gets: when the plan had to start with a private copy of git
  * whose mount options pass one page (a workspace path too deep), the sentence
  * says that and what to do, instead of only that the sandbox did not start.
+ * When a planned place is not the place that was pinned, that folder is named
+ * as replaced and nothing about this system is forgotten: the wrapper ended on
+ * the folder, not on a wall this system lacks.
  */
-static void contain_say_unstarted(int note, char *buf, size_t n)
+static void contain_say_unstarted(const WpeChild *c, char *buf, size_t n)
 {
+ if (c->changed_place[0]) {
+  contain_say_changed(c, buf, n);
+  return;
+ }
  contain_trace_outcome(CONTAIN_TRACE_UNSTARTED, -1);
  wpe_contain_system_forget();
- if (note == WPE_CHILD_NOTE_OVERLAY_DEEP) {
+ if (c->unstarted_note == WPE_CHILD_NOTE_OVERLAY_DEEP) {
   wpe_child_trace_note(CONTAIN_TRACE_UNSTARTED_DEEP);
   wpe_fmt_shown(buf, n, "%s", CONTAIN_SAY_OVERLAY_DEEP);
   return;
  }
  wpe_fmt_shown(buf, n, "%s", CONTAIN_SAY_UNSTARTED);
-}
-
-/**
- * contain_say_changed - The sentence of a start the helper ended because a place was replaced.
- * @c: the child, with the place the helper found; @buf, @n: receive the sentence.
- *
- * What the user gets: the same one sentence as a view refused at the plan (CONTAIN_SAY_CHANGED_FMT),
- * naming the folder and saying what to do next.  Nothing about the system is forgotten: a replaced
- * folder says nothing about what this system can hold.
- */
-static void contain_say_changed(const WpeChild *c, char *buf, size_t n)
-{
- const char *place = wpe_pin_entry_path(c->changed_place);
-
- if (!place)
-  place = CONTAIN_PLACE_UNNAMED;
- contain_trace_outcome(CONTAIN_TRACE_CHANGED, c->outcome_arg);
- wpe_fmt_shown(buf, n, CONTAIN_SAY_CHANGED_FMT, place);
 }
 
 /**
@@ -11066,7 +11463,7 @@ int wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, siz
   contain_say_changed(c, buf, n);
   return 1;
  case WPE_CHILD_OUTCOME_UNSTARTED:
-  contain_say_unstarted(c->unstarted_note, buf, n);
+  contain_say_unstarted(c, buf, n);
   return 1;
  case WPE_CHILD_OUTCOME_LOST:
   contain_trace_outcome(CONTAIN_TRACE_LOST, -1);
@@ -11113,6 +11510,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  int in_sandbox, private_tmp, egress = CONTAIN_EGRESS_READY;
 
  memset(plan, 0, sizeof *plan);
+ wpe_child_unstarted_set(contain_on_unstarted);
  contain_system_for(p, &sys);
  in_sandbox = contain_in_namespaces(p, &sys);
  private_tmp = in_sandbox && p->view != WPE_CONTAIN_VIEW_HOST;

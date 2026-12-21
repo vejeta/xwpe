@@ -1127,7 +1127,10 @@ nothing is changing that folder.}  The same is checked again inside the
 finished sandbox, by @command{xwpe-contain} before the command runs: a folder
 swapped for a link, or for any other folder, after the plan and while the
 command was being started is not shown either, and the row says the same
-sentence.  Links that the system itself made (@file{/bin} and @file{/lib64} on
+sentence.  A folder swapped for a link that leads nowhere ends the sandbox's
+own wrapper before the helper ever runs, and the row names that folder too,
+instead of only saying that the sandbox could not be started.  Links that the
+system itself made (@file{/bin} and @file{/lib64} on
 a merged @file{/usr}) are followed, and an editor run as root follows those
 that root's own folders hold.
 
@@ -1373,7 +1376,14 @@ default style, and @code{AIContainRead} shows more.  The first command of a sess
 flashes what holds it on the bar (@samp{contained: namespaces, net off}).  The
 sandbox's first process is a small helper, @command{xwpe-contain}, found in
 the editor's libexec folder or beside the editor: it passes the editor's polite
-end to the command, reaps what it leaves, and reports how it ended.
+end to the command, reaps what it leaves, and reports how it ended.  A helper
+that lies where a command can write it (an editor run from its build tree, with
+that tree as its workspace) is copied once per session into a folder of the
+editor's own that no view shows, and every start of the session runs that copy:
+a command can still replace the file it found, for a later session, but not the
+checker of the session it is running in.  A copy that cannot be run stops every
+start with a row that names the helper and the copy; the file a command can
+write is never run instead.
 
 @cindex xwpe-contain, command line
 @strong{@command{xwpe-contain} on a command line.}  The same program holds a
@@ -1673,7 +1683,10 @@ helper restrictions), @samp{no-bwrap} (the helper alone), @samp{abi=N}
 older kernel), @samp{landlock=none} and @samp{seccomp=none} (the helper loads
 no Landlock rules, or no filter), @samp{start-abi=N} (the cap applies to the
 start only, not to the helper's probe of the system), @samp{no-pasta},
-@samp{naive-pid1}, @samp{helper-word} (the helper writes one fixed line of
+@samp{naive-pid1}, @samp{helper-noexec} (the session's copy of a helper that
+lies where a command can write it cannot be run, as in a run folder mounted
+noexec: every start is refused with a row that names the helper and the copy),
+@samp{helper-word} (the helper writes one fixed line of
 its own before the command; @samp{helper-word=@var{n}} writes @var{n}), which
 shows that the sandbox's words stay out of the result.
 @env{XWPE_AI_EGRESS_TEST_UPSTREAM}=@var{host}=127.0.0.1:@var{port} (tests only,
@@ -1725,7 +1738,14 @@ makes a set-user-ID program give no extra rights, so @command{sudo},
 @command{su}, @command{pkexec}, @command{fusermount} (sshfs, AppImage) and
 @command{newuidmap} (rootless podman) do not work inside an assistant
 command.  The file-size limit ends a writer that passes it with SIGXFSZ; raise
-it with @env{XWPE_AI_CONTAIN_FSIZE} (0 for none).
+it with @env{XWPE_AI_CONTAIN_FSIZE} (0 for none).  Where
+@command{xwpe-contain} is missing, the folders a command sees are the ones the
+sandbox bound and nothing looks at them again before the command runs: the
+report says @samp{places are not checked (xwpe-contain is missing)}, and the
+first command of a session says it in the pane.  A command can also change a
+file of the workspace for a later session, the editor's own program and the
+helper it found there among them; that is true of every file a command may
+write, and is no part of the sandbox's promise.
 
 @strong{Starting in your home folder.}  An engine (the @command{claude}
 backend, a hosted engine) never runs a program from a @env{PATH} folder inside
