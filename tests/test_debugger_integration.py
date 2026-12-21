@@ -31,7 +31,7 @@ import procinfo
 from host_tools import require, require_absent
 from mode_premise import file_mode_is_obeyed
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE, server_program, wait_until,
-                        stop_waits_behind_notice,
+                        stop_waits_behind_notice, ui_trace_tail,
                         CURRENT_LINE_BG, BREAKPOINT_BG,
                         UNCONFIRMED_BREAKPOINT_FG, incoherence,
                         late_reader_c_program, paste_text, end_paste_until,
@@ -274,6 +274,17 @@ def _wait_for(w, predicate, timeout):
 
 def _screen(w):
     return "\n".join(w.display(drain=0))
+
+
+def _wait_failed(w, what):
+    """The text of a debugger wait that ran out: @what, the screen, the status
+    row and the tail of the editor's own trace.  A debugger command key typed
+    while the debugger answers is refused, kept or taken by one owner, and
+    only its lines say which of the three a red met: without them the row
+    says "the stop never came" for a key the editor refused, for one it kept
+    and for an answer that never arrived, and the three need three fixes."""
+    return "%s:\n%s\nstatus row: %s\n%s" % (
+        what, _screen(w), _bottom_bar(w), ui_trace_tail(w.ui_trace))
 
 
 def _children(w, name):
@@ -1669,6 +1680,7 @@ def _says_the_program_is_running(w):
                      STEP_TIMEOUT_S), \
         "Ctrl-G K should be refused with a line on the status row:\n%s" \
         % _screen(w)
+    # with the refusal: we_debug.c e_d_refuse_while_running
     assert " Stack " not in _screen(w), \
         "no Stack window should open:\n%s" % _screen(w)
 
@@ -1806,9 +1818,11 @@ def test_pdb_keys_reach_the_editor_while_the_program_runs(tmp_path):
         assert spec["gate"].arrived(w, program_gate.STAY_PASS), \
             "the program should be held at its stay line before Ctrl-G K"
         w.key(CTRL_G, "k", delay=0.8)
-        assert RUNNING_REFUSAL in _screen(w), \
+        assert _wait_for(w, lambda: RUNNING_REFUSAL in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Ctrl-G K should be refused with a line on the status row:\n%s" \
             % _screen(w)
+        # with the refusal: we_debug.c e_d_refuse_while_running
         assert " Stack " not in _screen(w), \
             "no Stack window should open:\n%s" % _screen(w)
 
@@ -1839,7 +1853,8 @@ def test_pdb_text_typed_while_the_program_runs_goes_into_the_file(tmp_path):
         assert spec["gate"].arrived(w, program_gate.STAY_PASS), \
             "the program should be held at its stay line before Ctrl-G K"
         w.key(CTRL_G, "k", delay=0.8)
-        assert PDB_RUNNING_LINE in _screen(w), \
+        assert _wait_for(w, lambda: PDB_RUNNING_LINE in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Ctrl-G K should say %r under pdb:\n%s" \
             % (PDB_RUNNING_LINE, _screen(w))
         w.key(TYPED_WHILE_RUNNING, delay=0.8)
@@ -2109,6 +2124,7 @@ def test_show_stack_while_the_program_runs_is_refused(tmp_path):
                          STEP_TIMEOUT_S), \
             "Ctrl-G K should be refused with a line on the status row:\n%s" \
             % _screen(w)
+        # with the refusal: we_debug.c e_d_refuse_while_running
         assert " Stack " not in _screen(w), \
             "no Stack window should open:\n%s" % _screen(w)
         _answer_the_blocked_program(w)
@@ -2156,6 +2172,7 @@ def test_a_refused_step_stays_said_while_the_program_prints(tmp_path):
             "F8 should be refused with a line on the status row:\n%s" \
             % _screen(w)
         w._drain(CHATTY_OUTPUT_PAINTS_S)
+        # with the refusal kept until the next key: we_prog.c e_status_say_until_key
         assert RUNNING_REFUSAL in _screen(w), \
             "the refusal should stay while the program prints:\n%s" \
             % _screen(w)
@@ -2869,9 +2886,11 @@ def test_keys_reach_the_editor_while_the_program_runs_under_every_adapter(
             w.key(CTRL_G, "r", delay=0.5)
             w._drain(RUNNING_SETTLE_S)
             w.key(CTRL_G, "k", delay=0.8)
-            assert PDB_RUNNING_LINE in _screen(w), \
+            assert _wait_for(w, lambda: PDB_RUNNING_LINE in _screen(w),
+                             STEP_TIMEOUT_S), \
                 "Ctrl-G K should be refused with the Quit-only line:\n%s" \
                 % _screen(w)
+            # with the refusal: we_debug.c e_d_refuse_while_running
             assert " Stack " not in _screen(w), \
                 "no Stack window should open:\n%s" % _screen(w)
             w.key(*TYPED_WHILE_RUNNING, delay=0.15)
@@ -2921,6 +2940,7 @@ def _keys_reach_the_editor_while_the_watch_is_owed(w):
     assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
         "the waiting line should end with the kept Show stack:\n%s" \
         % _screen(w)
+    # with the kept key on the waiting line: we_debug.c e_d_waiting_compose
     assert " Stack " not in _screen(w), \
         "Ctrl-G K must wait for the adapter's answer:\n%s" % _screen(w)
     w.key(ALT_1, delay=0.4)
@@ -6166,7 +6186,7 @@ def _stop_in_the_function(w, body_line, start_timeout):
     w.key(CTRL_G, "b", delay=0.5)
     w.key(CTRL_G, "r", delay=1.0)
     assert _wait_for(w, lambda: _mark_line(w) == body_line, start_timeout), \
-        "Ctrl-G R should stop on line %d:\n%s" % (body_line, _screen(w))
+        _wait_failed(w, "Ctrl-G R should stop on line %d" % body_line)
 
 
 def _shows_the_stack(w, body_line, inner, outer, call_line, start_timeout):
@@ -6227,12 +6247,12 @@ def _ends_with_one_line(w, body_line, end_line, ended, start_timeout):
     w.key(CTRL_G, "r", delay=0.5)
     assert _wait_for(w, lambda: end_line in _messages_lines(w),
                      GOTO_TIMEOUT_S), \
-        "Messages should say %r:\n%s" % (end_line, _screen(w))
+        _wait_failed(w, "Messages should say %r" % end_line)
     assert _no_modal(w), "the end should open no box:\n%s" % _screen(w)
     assert _wait_for(w, ended, GOTO_TIMEOUT_S), \
-        "the session should end with the program:\n%s" % _screen(w)
+        _wait_failed(w, "the session should end with the program")
     assert _wait_for(w, lambda: _mark_line(w) is None, STEP_TIMEOUT_S), \
-        "no line should stay marked:\n%s" % _screen(w)
+        _wait_failed(w, "no line should stay marked")
     assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
 
 
@@ -6592,9 +6612,11 @@ def test_jdb_keys_reach_the_editor_while_the_program_runs(tmp_path):
         assert spec["gate"].arrived(w, program_gate.STAY_PASS), \
             "the program should be held at its stay line before Ctrl-G K"
         w.key(CTRL_G, "k", delay=0.8)
-        assert RUNNING_REFUSAL in _screen(w), \
+        assert _wait_for(w, lambda: RUNNING_REFUSAL in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Ctrl-G K should be refused with a line on the status row:\n%s" \
             % _screen(w)
+        # with the refusal: we_debug.c e_d_refuse_while_running
         assert " Stack " not in _screen(w), \
             "no Stack window should open:\n%s" % _screen(w)
 
@@ -6803,7 +6825,8 @@ def test_jdb_text_typed_while_the_program_runs_reaches_it(tmp_path):
                     wait=1.5) as w:
         _start_jdb_reading_program(w)
         w.key(CTRL_G, "k", delay=0.8)
-        assert JDB_RUNNING_LINE in _screen(w), \
+        assert _wait_for(w, lambda: JDB_RUNNING_LINE in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Ctrl-G K should say %r under jdb:\n%s" \
             % (JDB_RUNNING_LINE, _screen(w))
         w.key(JDB_TYPED_LINE, delay=0.4)
@@ -7020,7 +7043,8 @@ def test_jdb_program_output_like_a_stop_is_not_taken_for_one(tmp_path):
             "the program's stop-like lines should be in Messages:\n%s" \
             % _screen(w)
         w.key(CTRL_G, "k", delay=0.8)
-        assert RUNNING_REFUSAL in _screen(w), \
+        assert _wait_for(w, lambda: RUNNING_REFUSAL in _screen(w),
+                         STEP_TIMEOUT_S), \
             "the program still runs: Ctrl-G K should be refused:\n%s" \
             % _screen(w)
         w.key(JDB_FAKE_STOP_ANSWER, delay=0.4)
@@ -7258,6 +7282,7 @@ def test_jdb_vm_that_ends_before_connecting_says_why(tmp_path):
         assert _wait_for(w, lambda: _messages_hold(w, FAKE_JAVA_GONE_LINE),
                          JDB_START_TIMEOUT_S), \
             "Messages should say the VM ended:\n%s" % _screen(w)
+        # with the VM's end line: we_debug.c e_d_jdb_vm_gone_line
         assert _messages_hold(w, FAKE_JAVA_FAILS_SAYS), \
             "Messages should show what the VM said:\n%s" % _screen(w)
         assert _wait_for(w, lambda: not procinfo.descendants(w.proc.pid),
@@ -7324,8 +7349,10 @@ def test_jdb_listen_line_with_no_port_keeps_jdbs_line_and_drops_the_wait(
         assert _wait_for(w, lambda: _messages_hold(w, STAND_IN_JDB_NO_PORT_NAMED),
                          JDB_START_TIMEOUT_S), \
             "Messages should say no port was named:\n%s" % _screen(w)
+        # with the reason line: we_debug.c e_d_jdb_start_on_listen_line
         assert _messages_hold(w, STAND_IN_JDB_NO_PORT), \
             "jdb's own line should stay in Messages:\n%s" % _screen(w)
+        # with the reason line: we_debug.c e_d_start_end
         assert not _messages_hold(w, WAITING_ROW), \
             "the waiting row should be gone:\n%s" % _screen(w)
         assert _message_index(w, STAND_IN_JDB_NO_PORT) < \
@@ -7349,6 +7376,7 @@ def test_jdb_listen_line_ending_in_cr_lf_still_names_its_port(tmp_path):
         assert _wait_for(w, lambda: _messages_hold(w, VM_REFUSED_CONNECT),
                          JDB_START_TIMEOUT_S), \
             "the VM should have been started for the port:\n%s" % _screen(w)
+        # with the VM's line: we_debug.c e_d_jdb_start_on_listen_line
         assert not _messages_hold(w, STAND_IN_JDB_NO_PORT_NAMED), \
             "the port was valid:\n%s" % _screen(w)
 
@@ -7391,6 +7419,7 @@ def test_jdb_vm_that_cannot_enter_its_directory_says_why(
                              JDB_START_TIMEOUT_S), \
                 "Messages should say the VM cannot enter its directory:\n%s" \
                 % _screen(w)
+            # with the sentence: we_child.c wpe_child_stop_saying
             assert _messages_hold(w, VM_PERMISSION_DENIED), \
                 "and why:\n%s" % _screen(w)
     finally:
@@ -7423,6 +7452,7 @@ def test_jdb_end_names_the_exit_code_of_a_failing_program(tmp_path):
         assert _wait_for(w, lambda: _messages_hold(w, JDB_EXIT3_END),
                          STEP_TIMEOUT_S), \
             "Messages should say %r:\n%s" % (JDB_EXIT3_END, _screen(w))
+        # with the end line: we_debug.c e_d_jdb_end_session
         assert not _messages_hold(w, JDB_PLAIN_END), \
             "the plain line would hide the code:\n%s" % _screen(w)
 
@@ -7442,6 +7472,7 @@ def test_jdb_end_names_the_signal_that_killed_the_program(tmp_path):
         assert _wait_for(w, lambda: _messages_hold(w, JDB_KILLED_END),
                          STEP_TIMEOUT_S), \
             "Messages should say %r:\n%s" % (JDB_KILLED_END, _screen(w))
+        # with the end line: we_debug.c e_d_jdb_end_session
         assert not _messages_hold(w, JDB_PLAIN_END), \
             "the plain line would hide the signal:\n%s" % _screen(w)
 
@@ -7502,7 +7533,8 @@ def test_jdb_keeps_the_keys_while_a_java_wrapper_outlives_the_vm(tmp_path):
         _says_the_program_is_running(w)
         assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
         w.key(CTRL_G, "r", delay=0.8)
-        assert RUNNING_REFUSAL in _screen(w), \
+        assert _wait_for(w, lambda: RUNNING_REFUSAL in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Ctrl-G R should say the program runs:\n%s" % _screen(w)
         assert not _children(w, "jdb"), \
             "Ctrl-G R should start no new session:\n%s" % _screen(w)
@@ -7536,6 +7568,7 @@ def test_jdb_end_line_waits_for_a_java_wrapper_and_gives_its_status(tmp_path):
         assert gate.arrived(w, 1), \
             "the wrapper should be waiting after the VM:\n%s" % _screen(w)
         assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
+        # with the wrapper held at its gate: we_debug.c e_d_jdb_end_session
         assert not _messages_hold(w, JDB_WRAPPER_END), \
             "the end line should wait for the wrapper:\n%s" % _screen(w)
         gate.open(1)
@@ -8610,9 +8643,11 @@ def test_the_program_under_gdb_does_not_inherit_ignored_signals(tmp_path):
         assert _wait_for(w, lambda: _messages_hold(w, "SIGPIPE_IGNORED="),
                          START_TIMEOUT_S), \
             "the program should print its signal mask:\n%s" % _screen(w)
+        # with the program's text: we_debug.c e_d_program_wrote
         assert _messages_hold(w, "SIGINT_IGNORED=0"), \
             "the program must not inherit an ignored SIGINT:\n%s" \
             % _screen(w)
+        # with the program's text: we_debug.c e_d_program_wrote
         assert _messages_hold(w, "SIGPIPE_IGNORED=0"), \
             "the program must not inherit an ignored SIGPIPE:\n%s" \
             % _screen(w)
@@ -11135,6 +11170,7 @@ def test_gdb_keys_reach_the_editor_while_it_answers(tmp_path):
         assert _status_row_says(w, WAITING_FOR_WHERE, STEP_TIMEOUT_S), \
             "the waiting line should be on the status row:\n%s" \
             % _screen(w)
+        # with the kept key on the waiting line: we_debug.c e_d_waiting_compose
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for gdb's answer, not ask it:\n%s" \
             % _screen(w)
@@ -11747,6 +11783,7 @@ def test_gdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
             "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
+        # with the kept key on the waiting line: we_debug.c e_d_waiting_compose
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for gdb's answer, not ask it:\n%s" \
             % _screen(w)
@@ -12163,6 +12200,7 @@ def test_pdb_keys_reach_the_editor_while_it_answers(tmp_path):
         assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
             "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
+        # with the kept key on the waiting line: we_debug.c e_d_waiting_compose
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for pdb's answer, not ask it:\n%s" \
             % _screen(w)
@@ -12335,6 +12373,7 @@ def test_pdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
             "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
+        # with the kept key on the waiting line: we_debug.c e_d_waiting_compose
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for pdb's answer, not ask it:\n%s" \
             % _screen(w)
@@ -12832,6 +12871,7 @@ def test_jdb_keys_reach_the_editor_while_it_answers(tmp_path):
         assert _status_row_says(w, WAITING_FOR_JDB_WATCH, STEP_TIMEOUT_S), \
             "the waiting line should be on the status row:\n%s" \
             % _screen(w)
+        # with the kept key on the waiting line: we_debug.c e_d_waiting_compose
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for jdb's answer, not ask it:\n%s" \
             % _screen(w)
@@ -12956,6 +12996,7 @@ def test_jdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
             "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
+        # with the kept key on the waiting line: we_debug.c e_d_waiting_compose
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for jdb's answer, not ask it:\n%s" \
             % _screen(w)
@@ -13460,6 +13501,7 @@ def test_a68g_keys_reach_the_editor_while_it_answers(tmp_path):
         assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
             "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
+        # with the kept key on the waiting line: we_debug.c e_d_waiting_compose
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for a68g's answer, not ask it:\n%s" \
             % _screen(w)
@@ -13585,6 +13627,7 @@ def test_a68g_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         assert _status_row_says(w, KEPT_STACK_TAIL, STEP_TIMEOUT_S), \
             "the waiting line should end with the kept Show stack:\n%s" \
             % _screen(w)
+        # with the kept key on the waiting line: we_debug.c e_d_waiting_compose
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for a68g's answer, not ask it:\n%s" \
             % _screen(w)
@@ -13890,8 +13933,10 @@ def test_gdb_program_output_like_a_record_does_not_end_an_answer(
         w.key(CTRL_G, "r", delay=1.0)
         assert _wait_for(w, lambda: _mark_line(w) == RECORD_LOOKALIKE_BREAK,
                          START_TIMEOUT_S), \
-            "the run should stop, marked, on line %d (mark on %s):\n%s" \
-            % (RECORD_LOOKALIKE_BREAK, _mark_line(w), _screen(w))
+            _wait_failed(w, "the run should stop, marked, on line %d "
+                         "(mark on %s)" % (RECORD_LOOKALIKE_BREAK,
+                                            _mark_line(w)))
+        # with the stop: we_debug.c e_d_drain_pty_to_messages
         assert _messages_hold(w, "*stopped,reason"), \
             "the program's look-alike lines belong in Messages:\n%s" \
             % _screen(w)
@@ -13900,6 +13945,87 @@ def test_gdb_program_output_like_a_record_does_not_end_an_answer(
                          STEP_TIMEOUT_S), \
             "the watch should show the program's own value %r:\n%s" \
             % (RECORD_LOOKALIKE_VALUE, _screen(w))
+
+
+# The look-alike program with a gate of the row's own (tests/program_gate.py)
+# before the first printf and one between the two, so the row decides when
+# each part is printed: which of the two reads of the terminal takes which
+# line no longer depends on the clock or on the load of the host.  The first
+# gate is what lets the row close Messages before the program prints, so the
+# split happens with no Messages window open, as a user who closed it sees it.
+RECORD_LOOKALIKE_SPLIT_PROG = (
+    "#include <stdio.h>\n"
+    "#include <unistd.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  int x = 7;\n"
+    + program_gate.MARKER + "\n"
+    "  printf(\"(gdb)\\n*stopped,reason=\\\"exited\\\",exit-code=\\\"01\\\"\\n\");\n"
+    "  fflush(stdout);\n"
+    + program_gate.MARKER + "\n"
+    "  printf(\"1^done,value=\\\"99\\\"\\n(gdb)\\n\");\n"
+    "  fflush(stdout);\n"
+    "  x = x + 1;\n"
+    "  return x;\n"
+    "}\n"
+)
+RECORD_LOOKALIKE_SPLIT_BREAK = 12     # x = x + 1;
+# The row of the first printf, which the terminal holds while the program
+# waits, and the four rows the program prints.
+RECORD_LOOKALIKE_FIRST_ROW = '*stopped,reason="exited",exit-code="01"'
+RECORD_LOOKALIKE_ROWS = ["(gdb)", RECORD_LOOKALIKE_FIRST_ROW,
+                         '1^done,value="99"', "(gdb)"]
+
+
+# @scenario SC-debug-66
+def test_gdb_program_output_held_between_two_reads_reaches_messages(
+        tmp_path, gdb_interface):
+    """The program waits, prints two lines, waits again, prints two more and
+    stops on the breakpoint, with Messages closed from before its first line.
+    The editor takes the first two out of the terminal while the program runs
+    and the rest at the stop, so at the stop Messages holds all four of the
+    program's look-alike rows in the order it printed them, and not only the
+    two the stop's own read took."""
+    _need("gcc", "gdb")
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_markers(RECORD_LOOKALIKE_SPLIT_PROG, "c")
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
+        _go_to_line(w, RECORD_LOOKALIKE_SPLIT_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert gate.arrived(w, 1), \
+            "the program should wait before it prints anything:\n%s" \
+            % _screen(w)
+        _close_messages_if_open(w)
+        gate.open(1)
+        assert gate.arrived(w, 2), \
+            "the program should print its first two lines and wait between " \
+            "them:\n%s" % _screen(w)
+        # with the program held at its gate: tests/wpe_driver.py wait_until
+        assert " Messages " not in _screen(w), \
+            "the premise of the split: the program's first two lines were read " \
+            "with no Messages window open, and reading them opened none:\n%s" \
+            % _screen(w)
+        w.key(ALT_F5, delay=0.2)
+        assert _wait_for(w, lambda: USER_SCREEN_PROMPT in _screen(w),
+                         USER_SCREEN_OPEN_S), \
+            "Alt-F5 should open the User Screen while the program waits at " \
+            "the gate:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: RECORD_LOOKALIKE_FIRST_ROW in _screen(w),
+                         USER_SCREEN_OPEN_S), \
+            "the editor should have taken the first part out of the terminal " \
+            "before the row lets the program go on:\n%s" % _screen(w)
+        w.key("\r", delay=0.8)
+        assert _wait_for(w, lambda: USER_SCREEN_PROMPT not in _screen(w),
+                         USER_SCREEN_OPEN_S), \
+            "a key should return to the editor:\n%s" % _screen(w)
+        gate.open(2)
+        assert _wait_for(w,
+                         lambda: _mark_line(w) == RECORD_LOOKALIKE_SPLIT_BREAK,
+                         START_TIMEOUT_S), \
+            "the run should stop, marked, on line %d (mark on %s):\n%s" \
+            % (RECORD_LOOKALIKE_SPLIT_BREAK, _mark_line(w), _screen(w))
+        _assert_program_rows(w, RECORD_LOOKALIKE_ROWS)
 
 
 # A program that prints in two parts, held between them (tests/program_gate.py):

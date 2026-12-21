@@ -76,6 +76,18 @@ Swept: the sites left are counted in the allow file and the count may only fall.
 The self-test fails when the product (we_ai.c) no longer writes the two formats or
 the owner's words for the families that have no box are not the product's.
 
+Rule WO: in tests/test_debugger_integration.py an assert whose test reads the
+screen or Messages through a reader (_messages_hold, _messages_lines, _screen,
+display) and is not the value of an owner wait is a one-shot read: it takes what
+the screen holds now for what a wait for ANOTHER state promised.  It needs, on
+the line above, either an owner wait whose predicate reads the same way for the
+same needle, or a comment `# with <what>: <file> <function>` naming the editor
+function that keeps the two in order; a promise whose file or function the tree
+does not have is named at the comment's own line.  Swept, in its own allow file
+(tests/one-shot-reads.allow): the sites left are counted and the count may only
+fall.  The self-test plants a bare read, a read of another needle than the wait
+above it, and two broken promises.
+
 Rule WP: the C side has one reader of the scale in the product and one in
 the tests.  we_dap_sync.c stretches a wait for an adapter's answer and
 tests/test_watchdog.h every bound a C test arms; each is its owner's.  The
@@ -138,8 +150,9 @@ comment above WL_KEEPS.  Two files keep a loop and are checked instead of
 counted (WL_KEEPS).  It is swept: the row states the event and its seconds,
 the owner runs the loop.
 
-Rules WS, WD, WE, WF, WR, WK, WT, WU and WL are the swept ones: their sites are counted per file
-in tests/test-waits.allow and a count may only fall.  WF reads the text of a
+Rules WS, WD, WE, WF, WR, WK, WT, WU, WL and WO are the swept ones: their sites
+are counted per file in tests/test-waits.allow (WO in tests/one-shot-reads.allow)
+and a count may only fall.  WF reads the text of a
 program or of a stand-in script a row runs, and that text may hold no sleep
 and read no clock: the program runs the same at every scale while the row's
 wait stretches, so a program that times itself is a race no row can see.
@@ -207,10 +220,14 @@ AMBIGUOUS_NOTES = {}
 RULE_LOOP_KEEP = "WLK"
 # Where the editor is is said by its start lines, read by one owner (see rule WG).
 RULE_START_LINE = "WG"
+# A read of the editor made once, after a wait for another state, says where
+# the editor's promise is (see observe_sites).
+RULE_OBSERVE = "WO"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
          RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS,
          RULE_WAIT_TURN, RULE_WAIT_VALUE, RULE_WAIT_NEEDLE, RULE_LOOP_WAIT,
-         RULE_AMBIGUOUS, RULE_LOOP_KEEP, RULE_DERIVED, RULE_START_LINE)
+         RULE_AMBIGUOUS, RULE_LOOP_KEEP, RULE_DERIVED, RULE_START_LINE,
+         RULE_OBSERVE)
 # The owner waits that return a false value when their time runs out, instead
 # of raising (rule WU).  The self-test fails unless this tuple is what the two
 # owners' source does.
@@ -4608,6 +4625,216 @@ START_LINE_CANARIES = {
 }
 
 
+# Rule WO: a row reads the editor once, after a wait for ANOTHER state, and
+# takes what it sees for what the waited state promises.  The read is sound
+# only when the editor promises the two in order, so the row says where: a
+# comment `# with <what>: <file> <function>` on the line above the read names
+# the function that keeps the order, and that function has to exist in that
+# file.  A read whose own wait stands directly above it, with the same reader
+# and the same needle, is the same paint and needs no comment.  A read that
+# is the value of an owner wait is not a one-shot read at all.
+# It is swept: the sites left are counted in the allow file and the count may
+# only fall.
+# What WO cannot see: a read behind a helper of the row's own (_no_modal,
+# _messages_rows), and a promise whose function still exists but no longer
+# keeps the order it is named for.
+RULE_OBSERVE_FILES = (os.path.join("tests", "test_debugger_integration.py"),)
+# The readers of the screen and of Messages a row calls by name.
+OBSERVE_READERS = ("_messages_hold", "_messages_lines", "_screen", "display")
+# The promise comment on the line above a one-shot read.
+OBSERVE_PROMISE = re.compile(
+    r"^#\s*with\s+[^:]+:\s*(?P<file>[\w.+-]+(?:/[\w.+-]+)*)\s+"
+    r"(?P<function>\w+)\s*$")
+# The allow file of rule WO: the one-shot reads a sweep has not classified.
+OBSERVE_ALLOW_FILE = os.path.join("tests", "one-shot-reads.allow")
+_STATEMENT_LISTS = ("body", "orelse", "finalbody")
+
+
+def _statement_lists(tree):
+    """Every list of statements in @tree: a module's, a function's, and the
+    block of an if, a with, a for, a while or a try, so that "the statement
+    above" is the one above in the block the read sits in."""
+    blocks = []
+    for node in ast.walk(tree):
+        for name in _STATEMENT_LISTS:
+            block = getattr(node, name, None)
+            if (isinstance(block, list)
+                    and all(isinstance(s, ast.stmt) for s in block)):
+                blocks.append(block)
+    return blocks
+
+
+def _observe_reads(node):
+    """[(the reader's name, its call)] of the reader calls in @node."""
+    return [(_called_name(sub), sub) for sub in ast.walk(node)
+            if isinstance(sub, ast.Call) and _called_name(sub) in OBSERVE_READERS]
+
+
+def _observe_wait_call(node):
+    """True for a call of an owner wait, or of a row's own wrapper of one
+    (`_wait_for`): rule WO asks whether a read is the value of a wait, so it
+    has to know every spelling the owners and the rows use, including the
+    waits whose name holds no "wait" (holds_within, ended_within,
+    end_paste_until)."""
+    if not isinstance(node, ast.Call):
+        return False
+    name = _called_name(node)
+    return bool(name) and (name in OWNER_WAITS or name in RETURNING_WAITS
+                           or _is_wait_call(node))
+
+
+def _waited_reads(node):
+    """The ids of the reader calls of @node that are the value of an owner
+    wait: they sit in a lambda handed to a wait, so the owner looks again."""
+    waited = set()
+    for call in ast.walk(node):
+        if not _observe_wait_call(call):
+            continue
+        for arg in call.args:
+            if not isinstance(arg, ast.Lambda):
+                continue
+            waited.update(id(sub) for sub in ast.walk(arg)
+                          if isinstance(sub, ast.Call)
+                          and _called_name(sub) in OBSERVE_READERS)
+    return waited
+
+
+def _strings_of(node):
+    """The string constants of @node: the needles a read looks for."""
+    return {sub.value for sub in ast.walk(node)
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str)}
+
+
+def _wait_above(block, index):
+    """(the readers, the needles) of the owner waits of the statement above
+    @index in @block: what a read of the same state with the same needle is
+    the second look at."""
+    readers, needles = set(), set()
+    if index == 0:
+        return readers, needles
+    for call in ast.walk(block[index - 1]):
+        if not _observe_wait_call(call):
+            continue
+        for arg in call.args:
+            if not isinstance(arg, ast.Lambda):
+                continue
+            readers.update(name for name, _call in _observe_reads(arg))
+            needles |= _strings_of(arg)
+    return readers, needles
+
+
+def _promise_above(lines, lineno):
+    """The match of the promise comment on the line above the statement that
+    starts at @lineno, or None."""
+    if lineno < 2 or lineno - 2 >= len(lines):
+        return None
+    return OBSERVE_PROMISE.match(lines[lineno - 2].strip())
+
+
+def _names_a_function(root, rel, name):
+    """True when the file @rel of the tree at @root holds @name outside its
+    comments: a promise has to name something that is there to be read."""
+    text = _read_text(root, rel)
+    if not text:
+        return False
+    if rel.endswith(".py"):
+        return re.search(r"^\s*(?:async\s+)?def\s+%s\s*\(" % re.escape(name),
+                         text, re.M) is not None
+    return re.search(r"\b%s\s*\(" % re.escape(name),
+                     C_COMMENT.sub(_blank, text)) is not None
+
+
+def observe_sites(facts, lines, root):
+    """The lines of rule WO in one parsed row file: an assert whose test reads
+    the screen or Messages once, with neither an owner wait of the same read
+    above it nor a promise comment, and a promise comment that names a file or
+    a function the tree does not have."""
+    sites = []
+    for block in _statement_lists(facts.tree):
+        for index, node in enumerate(block):
+            if not isinstance(node, ast.Assert):
+                continue
+            promise = _promise_above(lines, node.lineno)
+            if promise is not None:
+                if not _names_a_function(root, promise.group("file"),
+                                         promise.group("function")):
+                    sites.append(node.lineno - 1)
+                continue
+            waited = _waited_reads(node.test)
+            wanted = [read for read in _observe_reads(node.test)
+                      if id(read[1]) not in waited]
+            if not wanted:
+                continue
+            readers, needles = _wait_above(block, index)
+            if all(name in readers for name, _call in wanted) \
+                    and _strings_of(node.test) & needles:
+                continue
+            sites.append(node.lineno)
+    return sorted(set(sites))
+
+
+# Rule WO: the bare read and the two broken promises are named; the read of a
+# wait, the read its wait above already made, the read under a promise that
+# names a function of the tree and the call of a helper are not.
+OBSERVE_CANARIES = {
+    "test_debugger_integration.py": (
+        'def test_a_bare_read(w):\n'
+        '    assert _messages_hold(w, "x"), _screen(w)\n'
+        '\n'
+        '\n'
+        'def test_a_read_that_is_a_wait(w):\n'
+        '    assert wait_until(w, lambda: _messages_hold(w, "x"), 5)\n'
+        '\n'
+        '\n'
+        'def test_a_read_its_wait_above_made(w):\n'
+        '    assert wait_until(w, lambda: _messages_hold(w, "x"), 5)\n'
+        '    assert _messages_hold(w, "x")\n'
+        '\n'
+        '\n'
+        'def test_a_read_of_another_needle(w):\n'
+        '    assert wait_until(w, lambda: _messages_hold(w, "y"), 5)\n'
+        '    assert _messages_hold(w, "x")\n'
+        '\n'
+        '\n'
+        'def test_a_read_under_a_promise(w):\n'
+        '    # with the stop: we_canary.c e_d_canary_drain\n'
+        '    assert _messages_hold(w, "x")\n'
+        '\n'
+        '\n'
+        'def test_a_promise_with_no_such_function(w):\n'
+        '    # with the stop: we_canary.c e_d_canary_absent\n'
+        '    assert _messages_hold(w, "x")\n'
+        '\n'
+        '\n'
+        'def test_a_promise_with_no_such_file(w):\n'
+        '    # with the stop: we_absent.c e_d_canary_drain\n'
+        '    assert _screen(w)\n'
+        '\n'
+        '\n'
+        'def test_a_helper_the_rule_does_not_read(w):\n'
+        '    assert _no_modal(w)\n', [2, 16, 25, 30]),
+    "we_canary.c": ('static void e_d_canary_drain(void)\n'
+                    '{\n'
+                    '}\n', None),
+}
+
+
+def _observe_canaries_ok(found):
+    """True when the file of OBSERVE_CANARIES is named for rule WO at exactly
+    the lines listed."""
+    ok = True
+    for name, (_text, want) in sorted(OBSERVE_CANARIES.items()):
+        if not name.endswith(".py"):
+            continue
+        rel = os.path.join("tests", name)
+        have = found.get((rel, RULE_OBSERVE), [])
+        if have != want:
+            sys.stderr.write("check_test_waits: rule %s canary %s named lines "
+                             "%s, want %s\n" % (RULE_OBSERVE, rel, have, want))
+            ok = False
+    return ok
+
+
 def scan(root):
     """{(file, rule): [line, ...]} of the offences in the tree at @root."""
     found = {}
@@ -4640,6 +4867,11 @@ def scan(root):
             found[(rel, RULE_LOOP_KEEP)] = [1]
     for rel, lines in start_line_sites(files).items():
         found[(rel, RULE_START_LINE)] = lines
+    for rel in RULE_OBSERVE_FILES:
+        if rel in files:
+            lines = observe_sites(files[rel], sources[rel].splitlines(), root)
+            if lines:
+                found[(rel, RULE_OBSERVE)] = lines
     found.update(c_offences(root))
     return found
 
@@ -4661,13 +4893,23 @@ def report(found):
 # in the allow file and the count may only fall.
 SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM,
                RULE_WAIT_READS, RULE_BOX_KEYS, RULE_WAIT_TURN, RULE_WAIT_VALUE,
-               RULE_LOOP_WAIT, RULE_DERIVED, RULE_START_LINE)
+               RULE_LOOP_WAIT, RULE_DERIVED, RULE_START_LINE, RULE_OBSERVE)
 
 
-def read_allow(root):
-    """{(file, rule): count} from the allow file (`file rule count`)."""
+# The allow file each of these swept rules counts its sites in; every other
+# swept rule is counted in ALLOW_FILE.
+ALLOW_FILES = {RULE_OBSERVE: OBSERVE_ALLOW_FILE}
+
+
+def _allow_file_of(rule):
+    """The allow file that counts the sites of @rule."""
+    return ALLOW_FILES.get(rule, ALLOW_FILE)
+
+
+def _read_one_allow(root, rel):
+    """{(file, rule): count} from the allow file @rel of @root."""
     allowed = {}
-    path = os.path.join(root, ALLOW_FILE)
+    path = os.path.join(root, rel)
     if not os.path.exists(path):
         return allowed
     with open(path, encoding="utf-8") as fh:
@@ -4678,6 +4920,14 @@ def read_allow(root):
             for pair in words[1:]:
                 rule, count = pair.split("=")
                 allowed[(words[0], rule)] = int(count)
+    return allowed
+
+
+def read_allow(root):
+    """{(file, rule): count} from every allow file the check reads."""
+    allowed = {}
+    for rel in dict.fromkeys((ALLOW_FILE,) + tuple(ALLOW_FILES.values())):
+        allowed.update(_read_one_allow(root, rel))
     return allowed
 
 
@@ -4695,7 +4945,7 @@ def over_the_allowance(found, allowed):
                             ", ".join(map(str, found[(rel, rule)]))))
         elif have < count:
             lines.append("%s: rule %s has %d site(s) and %s lists %d: lower it"
-                         % (rel, rule, have, ALLOW_FILE, count))
+                         % (rel, rule, have, _allow_file_of(rule), count))
     return lines
 
 
@@ -4732,6 +4982,12 @@ def _canaries():
                     for name, canary in WAIT_LOOP_CANARIES.items()})
     planted.update({os.path.join("tests", name): canary
                     for name, canary in START_LINE_CANARIES.items()})
+    planted.update({os.path.join("tests", name): (text, RULE_OBSERVE)
+                    for name, (text, _lines) in OBSERVE_CANARIES.items()
+                    if name.endswith(".py")})
+    planted.update({name: (text, rule)
+                    for name, (text, rule) in OBSERVE_CANARIES.items()
+                    if not name.endswith(".py")})
     return planted
 
 
@@ -4852,6 +5108,7 @@ def selftest():
             _plant(root, rel, text)
         found = scan(root)
         ok = _helper_canaries_ok(found) and ok
+        ok = _observe_canaries_ok(found) and ok
         for rel, (_text, rule) in sorted(planted.items()):
             hit = {r for (f, r) in found if f == rel}
             # The other rules' canaries wait with a bare call to keep to their

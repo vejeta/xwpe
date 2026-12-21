@@ -1,0 +1,17 @@
+# The sites of rule WO (tests/check_test_waits.py) that a sweep has not
+# classified yet, counted per file: `file WO=n`.  A count may only fall.
+#
+#   WO  an assert whose test reads the screen or Messages once
+#       (_messages_hold, _messages_lines, _screen, display) and is not the
+#       value of an owner wait.  The read takes what the screen holds now for
+#       what a wait for ANOTHER state promised, so it needs, on the line
+#       above, either an owner wait that read the same way for the same
+#       needle, or a comment `# with <what>: <file> <function>` naming the
+#       editor function that keeps the two in order.  A read that is the
+#       value of an owner wait is not counted: the owner looks again.
+#
+# A site leaves this file one at a time, when its row says where the editor's
+# promise is or the read moves into a wait of its own.  An absence that no
+# editor line ends becomes a holds_within window, which is a sample and says
+# so; it is not annotated away.
+tests/test_debugger_integration.py WO=81
