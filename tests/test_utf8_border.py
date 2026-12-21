@@ -19,12 +19,21 @@ from wcwidth import wcwidth
 import gui_owner
 
 # Workaround for pyte bug with ncurses CSI sequences
+WIDE_COLUMNS = 2
+
+
+def _is_wide(data):
+    """True when a cell holds a letter two columns wide."""
+    return bool(data) and wcwidth(data[0]) == WIDE_COLUMNS
+
+
 class SafeScreen(pyte.Screen):
     def draw(self, data):
         """A character of no column that is not a combining mark (the
         zero-width joiner) rides in the cell before it, as xterm and VTE
         draw it.  pyte's own draw drops it and the rest of the write with
         it, which no terminal does."""
+        first_row = self.cursor.y
         start = 0
         for k, ch in enumerate(data):
             if wcwidth(ch) == 0 and not unicodedata.combining(ch):
@@ -34,6 +43,30 @@ class SafeScreen(pyte.Screen):
                 start = k + 1
         if start < len(data):
             super().draw(data[start:])
+        for y in range(first_row, self.cursor.y + 1):
+            self._mend_wide_halves(y)
+
+    @property
+    def display(self):
+        """The rows as text, after every row is mended as a terminal keeps
+        it (a cursor move or an erase can also split a wide letter)."""
+        for y in range(self.lines):
+            self._mend_wide_halves(y)
+        return super().display
+
+    def _mend_wide_halves(self, y):
+        """A wide letter whose half was overwritten is gone, and its other
+        half is a blank, as xterm and VTE draw it.  pyte keeps the stale
+        half, shows the wrong letter, and fails to read a right half with
+        no left one."""
+        line = self.buffer[y]
+        for x in range(self.columns):
+            data = line[x].data
+            stray_right = data == "" and not (x and _is_wide(line[x - 1].data))
+            lone_left = _is_wide(data) and (x + 1 == self.columns
+                                            or line[x + 1].data != "")
+            if stray_right or lone_left:
+                line[x] = line[x]._replace(data=" ")
 
     def _fold_into_previous(self, ch):
         """@ch joins the cell left of the cursor; the cursor stays."""
@@ -321,6 +354,19 @@ def cells_of(line):
     """The screen cells a captured row covers: a mark of no column rides in
     the cell of the character before it and adds none."""
     return len("".join(ch for ch in line if wcwidth(ch) != 0))
+
+
+@pytest.mark.parametrize("over_col, expected", [(0, "a  "), (1, " a ")])
+def test_a_half_overwritten_wide_letter_leaves_a_blank(over_col, expected):
+    """A narrow letter written over either half of a wide one leaves the
+    other half blank, as xterm and VTE do; the screen reads without
+    failing."""
+    screen = SafeScreen(3, 1)
+    stream = pyte.Stream(screen)
+    stream.feed("\u4e2d")
+    stream.feed("\x1b[1;%dH" % (over_col + 1))
+    stream.feed("a")
+    assert screen.display[0] == expected
 
 
 def test_a_mark_of_no_column_keeps_the_frame(tmp_path):
