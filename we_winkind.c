@@ -12,15 +12,7 @@
 #include "edit.h"
 #include "we_winkind.h"
 
-/* A sanitizer build poisons a window from its end to its reap, so a touch of
-   an ended window is a report with a stack and not a stale read. */
-#if defined(__SANITIZE_ADDRESS__)
-#define WPE_WINDOW_POISON 1
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-#define WPE_WINDOW_POISON 1
-#endif
-#endif
+/* WPE_WINDOW_POISON (we_winkind.h): a sanitizer build poisons ended windows. */
 #ifdef WPE_WINDOW_POISON
 #include <sanitizer/asan_interface.h>
 #endif

@@ -151,7 +151,7 @@ static int run_row(int (*row)(void), char *report, size_t size)
 
 int main(void)
 {
-#if !defined(__SANITIZE_ADDRESS__)
+#if !defined(WPE_WINDOW_POISON)
  printf("test_winlife_poison: skipped, not built with a sanitizer\n");
  return(EXIT_SKIPPED);
 #else
