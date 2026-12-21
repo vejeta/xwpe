@@ -10,10 +10,14 @@
  */
 #include <stdio.h>
 #include "linebuf.h"
+#include <fcntl.h>
 #include <locale.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <poll.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <wchar.h>
 
@@ -1897,6 +1901,159 @@ static void test_text_drawer_writes_what_the_fit_counts(void)
 	chk("a blank after the shown form", cell_ch(DRAW_X + i), ' ');
 }
 
+/* ---- the one trace writer: its size limit and its descriptors -------------
+   A trace is a file the user asked for, so what he loses when it cannot be
+   written is the line, never the editor and the text in it; and a program the
+   editor starts never holds a descriptor of it. */
+
+/* How many of the process's own descriptors a scan looks at. */
+#define TRACE_FD_SCAN_MAX 256
+
+/* How many SIGXFSZ the row's handler saw: a writer that wears the size guard
+   ignores the signal, so the count stays 0 and the line is simply lost. */
+static int size_signals_seen;
+
+static void size_signal_counted(int sig)
+{
+	(void)sig;
+	size_signals_seen++;
+}
+
+/* The bytes the trace file holds, or -1 when there is no trace file. */
+static long trace_file_size(void)
+{
+	struct stat st;
+
+	if (stat(TRACE_FILE, &st) != 0)
+		return(-1);
+	return((long)st.st_size);
+}
+
+/* Does the process hold a descriptor of the trace file?  1 when one of its
+   descriptors is that file, 0 when none is, -1 when there is no file to be.
+   The scan is by number, not by /proc, so it reads the same on every system. */
+static int trace_descriptor_held(void)
+{
+	struct stat want, got;
+	int fd, held = 0;
+
+	if (stat(TRACE_FILE, &want) != 0)
+		return(-1);
+	for (fd = 0; fd < TRACE_FD_SCAN_MAX; fd++) {
+		if (fstat(fd, &got) != 0)
+			continue;
+		if (got.st_dev == want.st_dev && got.st_ino == want.st_ino)
+			held = 1;
+	}
+	return(held);
+}
+
+/* A trace file that reached the session's size limit (`ulimit -f`): the line
+   the writer was asked for is lost and the editor goes on.  Without the write
+   owner's guard the same write raises SIGXFSZ, whose default action ends the
+   editor with the user's unsaved text in it -- which is what a long traced
+   session did to every editor a size-limited row started. */
+static void test_a_trace_line_past_a_size_limit_costs_the_line(void)
+{
+	struct rlimit limit, saved;
+	struct sigaction count, before;
+	long size, after;
+	int lost, signals, rc, set_rc;
+
+	reset();
+	trace_begin();
+	wpe_ui_trace("a line before the limit");
+	size = trace_file_size();
+	chk("the line before the limit is in the file", trace_has("before the limit"), 1);
+	if (size < 0) {
+		printf("FAIL: no trace file to limit\n");
+		fails++;
+		trace_end();
+		return;
+	}
+	/* The signal counted, not left at its default: a writer that does not
+	   wear the guard then says so instead of ending the test. */
+	size_signals_seen = 0;
+	memset(&count, 0, sizeof count);
+	count.sa_handler = size_signal_counted;
+	sigemptyset(&count.sa_mask);
+	sigaction(SIGXFSZ, &count, &before);
+	rc = getrlimit(RLIMIT_FSIZE, &saved);
+	chk("the size limit the session has is read", rc, 0);
+	limit = saved;
+	limit.rlim_cur = (rlim_t)size;
+	fflush(NULL);       /* nothing of the test's own is written inside the limit */
+	set_rc = setrlimit(RLIMIT_FSIZE, &limit);
+	/* One line under the limit, and what it did is read out at once: the
+	   limit is back before anything is said, so this row's own failure is
+	   written in full and not cut by the limit it set. */
+	wpe_ui_trace("a line past the limit");
+	lost = trace_has("past the limit");
+	signals = size_signals_seen;
+	after = trace_file_size();
+	setrlimit(RLIMIT_FSIZE, &saved);
+	sigaction(SIGXFSZ, &before, NULL);
+	chk("the limit came down to the file's size", set_rc, 0);
+	chk("the line past the limit is lost", lost, 0);
+	chk("and the write raised no signal the writer left at its default",
+	    signals, 0);
+	chk("the file kept the line written before the limit",
+	    (int)(after == size), 1);
+	trace_end();
+}
+
+/* The guard is worn for the length of the write and no longer: a program the
+   editor starts later must not inherit an ignored SIGXFSZ, or a size limit
+   the user set would silently not apply to it. */
+static void test_a_trace_line_puts_the_size_signal_back(void)
+{
+	struct sigaction after;
+
+	reset();
+	trace_begin();
+	wpe_ui_trace("one line");
+	sigaction(SIGXFSZ, NULL, &after);
+	chk("SIGXFSZ is back at its default once the line is out",
+	    (int)(after.sa_handler == SIG_DFL), 1);
+	trace_end();
+}
+
+/* A writer that opens the file for each line leaves no descriptor behind, so
+   a program the editor starts cannot inherit one and write into the trace. */
+static void test_a_trace_line_leaves_no_descriptor_of_the_file(void)
+{
+	reset();
+	trace_begin();
+	wpe_ui_trace("one line");
+	chk("the line reached the file", trace_has("one line"), 1);
+	chk("no descriptor of the process is the trace file",
+	    trace_descriptor_held(), 0);
+	trace_end();
+}
+
+/* The flags every trace file is opened with carry close-on-exec: for a writer
+   that keeps one open (a language server's wire, a trace build's own lines) as
+   much as for the one that opens per line, a program the editor starts never
+   inherits a descriptor that writes into the user's trace.  The per-line
+   writer's own descriptor is not observable from outside -- it is closed
+   before the call returns, which the row above reads. */
+static void test_the_trace_open_flags_close_the_descriptor_on_exec(void)
+{
+	int fd, flags;
+
+	reset();
+	trace_begin();
+	fd = open(TRACE_FILE, O_WRONLY | WPE_TRACE_OPEN_AT_END, WPE_TRACE_FILE_MODE);
+	chk("a trace file opens with the writer's flags", fd >= 0, 1);
+	if (fd >= 0) {
+		flags = fcntl(fd, F_GETFD);
+		chk("a program the editor starts does not inherit it",
+		    (flags & FD_CLOEXEC) != 0, 1);
+		close(fd);
+	}
+	trace_end();
+}
+
 int main(void)
 {
 	test_nothing_is_idle_before_the_desk_is_known();
@@ -1968,6 +2125,10 @@ int main(void)
 	test_text_drawer_lights_the_hot_character();
 	test_text_drawer_pads_to_its_field();
 	test_text_drawer_writes_what_the_fit_counts();
+	test_a_trace_line_past_a_size_limit_costs_the_line();
+	test_a_trace_line_puts_the_size_signal_back();
+	test_a_trace_line_leaves_no_descriptor_of_the_file();
+	test_the_trace_open_flags_close_the_descriptor_on_exec();
 	if (fails) {
 		printf("test_paint: %d failure(s)\n", fails);
 		return 1;

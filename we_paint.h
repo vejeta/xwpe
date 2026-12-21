@@ -12,10 +12,20 @@
    gated.
 
    The owner is plain C: it knows the editor's desk only through the hooks
-   of WpePaintDesk, so it can be tested on its own. */
+   of WpePaintDesk, so it can be tested on its own.
+
+   The owner also holds the editor's one trace-line writer, and the flags
+   every trace file is opened with: a trace that reaches the session's file
+   size limit costs the line and never the editor, and a program the editor
+   starts never inherits a descriptor of it.  A writer that keeps its file
+   open (a language server's wire, a trace build's own lines) opens it with
+   the same flags and writes under the same guard. */
 
 #ifndef WE_PAINT_H
 #define WE_PAINT_H
+
+#include <fcntl.h>
+#include <stdarg.h>
 
 /* Distinct paints kept while a box is up; one more is refused, and the
    status row names it once the editor is back. */
@@ -166,6 +176,20 @@ void wpe_ui_trace(const char *fmt, ...)
     __attribute__((format(printf, 1, 2)))
 #endif
     ;
+/* The editor's one trace-line writer, and how a trace file is opened: the
+   caller says O_WRONLY, and these say that the line goes at the end of what
+   is there, that the file is made when it is not there, and that a program
+   the editor starts never inherits the descriptor.  Spelled once here, so the
+   writer of one line and a writer that keeps its file open (a language
+   server's wire, a trace build's own lines) cannot drift apart; a kept file
+   is written under the same size guard as one line is.  @path is the name a
+   trace variable holds; NULL or "" means no trace at all, so a caller hands
+   the variable over as it read it. */
+#define WPE_TRACE_OPEN_AT_END (O_APPEND | O_CREAT | O_CLOEXEC)
+/* The bits a new trace file is asked to be, before the umask takes its share:
+   a file of the user who traced the run, and of nobody else. */
+#define WPE_TRACE_FILE_MODE 0666
+void wpe_trace_vline(const char *path, const char *fmt, va_list ap);
 void wpe_paint_modal_enter(const char *what);
 void wpe_paint_modal_leave(void);
 int  wpe_paint_modal_depth(void);

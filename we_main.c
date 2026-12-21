@@ -322,18 +322,9 @@ static char *e_xdg_config_file(void)
  */
 static void e_binding_trace(int code, int style, int context, int action)
 {
- const char *path = getenv("XWPE_UI_TRACE");
- FILE *tf;
-
  (void)style;
- if (!path)
-  return;
- tf = fopen(path, "a");
- if (!tf)
-  return;
- fprintf(tf, "binding context=%s code=%d action=%s\n", wpe_context_name(context),
-         wpe_key_number(code), wpe_action_name((WpeAction)action));
- fclose(tf);
+ wpe_ui_trace("binding context=%s code=%d action=%s", wpe_context_name(context),
+              wpe_key_number(code), wpe_action_name((WpeAction)action));
 }
 
 /**

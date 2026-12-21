@@ -31556,7 +31556,12 @@ static void e_lsp_say_path_too_long(FENSTER *f)
    text last synced for diagnostics and the overlays, the file on disk for a
    location in another file.  One server line is one buffer row. */
 
-static void e_lsp_ui_trace(const char *fmt, ...);   /* XWPE_UI_TRACE diag (below) */
+/* The server's diagnostic lines are lines of the editor's one trace
+   ($XWPE_UI_TRACE, we_paint.c): which action ran and what key or word it saw,
+   read from a headless recording instead of guessed.  The wpe-vs-we binary
+   mix-up was found exactly this way.  Nothing is written when the variable is
+   not set. */
+#define e_lsp_ui_trace wpe_ui_trace
 
 /* The text last handed to the server (via didOpen or didChange).  Used so a sync
    with no edits is a no-op: a needless didChange bumps the document version, and
@@ -32494,8 +32499,6 @@ static void e_lsp_on_diag(const char *path, int line, e_lsp_units ch_units,
  if (g_lsp_fenster)
   e_d_p_message(buf, g_lsp_fenster, 1);
 }
-
-static void e_lsp_ui_trace(const char *fmt, ...);   /* XWPE_UI_TRACE diag (below) */
 
 /* What the screen's owner calls the server's problems in its trace. */
 #define E_LSP_DIAG_WHAT "the language server's problems"
@@ -34780,26 +34783,6 @@ static int e_lsp_ui_type_definition(FENSTER *f)
  return(e_lsp_ui_jump(f, E_LSP_LOCATE_TYPE_DEFINITION, "type definition"));
 }
 
-/* e_lsp_ui_trace - append a printf-style diagnostic line to the file named by
-   $XWPE_UI_TRACE.  A no-op (and zero cost) unless that env var is set.  Used to
-   confirm, from a headless VHS/pyte recording, WHICH Alt-Q action ran and what
-   key/word it saw -- the data-not-guesswork tool for demo debugging (the
-   wpe-vs-we binary mix-up was found exactly this way). */
-static void e_lsp_ui_trace(const char *fmt, ...)
-{
- const char *tp = getenv("XWPE_UI_TRACE");
- FILE *tf;
- va_list ap;
-
- if (!tp || !(tf = fopen(tp, "a")))
-  return;
- va_start(ap, fmt);
- vfprintf(tf, fmt, ap);
- va_end(ap);
- fputc('\n', tf);
- fclose(tf);
-}
-
 /* ---- hover / signature cursor tooltip ----------------------------------- *
  * A small, non-modal box anchored AT THE CURSOR that shows one piece of LSP
  * info (a hover blurb, or a call signature).  Unlike the centered e_message box
@@ -35013,9 +34996,7 @@ static int e_lsp_ui_hover(FENSTER *f)
  BUFFER *b = e_window_text(f);
  e_lsp_ask_t *a;
 
- { const char *tp = getenv("XWPE_UI_TRACE");
-   if (tp) { FILE *tf = fopen(tp, "a");
-     if (tf) { fprintf(tf, "e_lsp_ui_hover ENTER\n"); fclose(tf); } } }
+ e_lsp_ui_trace("e_lsp_ui_hover ENTER");
  if (e_lsp_ensure(f) < 0)
   return(-1);
  e_lsp_sync(f);

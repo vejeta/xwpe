@@ -1938,19 +1938,11 @@ void wpe_ai_config_init(void)
 /* ----- observability ----------------------------------------------------- */
 void wpe_ai_trace(const char *fmt, ...)
 {
- const char *path = getenv("XWPE_AI_TRACE");
- FILE *tf;
  va_list ap;
- if (!path || !*path)
-  return;
- tf = fopen(path, "a");
- if (!tf)
-  return;
+
  va_start(ap, fmt);
- vfprintf(tf, fmt, ap);
+ wpe_trace_vline(getenv("XWPE_AI_TRACE"), fmt, ap);
  va_end(ap);
- fputc('\n', tf);
- fclose(tf);
 }
 
 /* ===================== backend request/response shaping =================== */

@@ -522,9 +522,7 @@ static void e_p_make_after_link(FENSTER *f, int result, void *data)
  */
 int e_p_make_then(FENSTER *f, e_build_cont done, void *data)
 {
- { const char *tp = getenv("XWPE_UI_TRACE");
-   if (tp) { FILE *tf = fopen(tp, "a");
-     if (tf) { fprintf(tf, "e_p_make ENTER\n"); fclose(tf); } } }
+ wpe_ui_trace("e_p_make ENTER");
  if (e_build_chain_begin(f, done, data))
   return(-1);
  WpeMouseChangeShape(WpeWorkingShape);
@@ -1573,10 +1571,7 @@ static void e_run_after_make(FENSTER *f, int result, void *data)
  */
 int e_run(FENSTER *f)
 {
- { const char *tp = getenv("XWPE_UI_TRACE");
-   if (tp) { FILE *tf = fopen(tp, "a");
-     if (tf) { fprintf(tf, "e_run ENTER datnam=%s\n",
-              f && f->datnam ? f->datnam : "?"); fclose(tf); } } }
+ wpe_ui_trace("e_run ENTER datnam=%s", f && f->datnam ? f->datnam : "?");
  if (e_build_busy())
  {
   e_build_refuse(f);
@@ -3080,12 +3075,9 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
  char **arg = NULL, fstr[WPE_PATH_SIZE], ostr[WPE_PATH_SIZE];
  char cwd_saved[WPE_PATH_SIZE];
  int i, file = -1, len, argc, cwd_chg = 0;
- { const char *tp = getenv("XWPE_UI_TRACE");
-   if (tp) { FILE *tf = fopen(tp, "a");
-     if (tf) { fprintf(tf, "e_comp ENTER datnam=%s\n",
-              f && f->datnam ? f->datnam : "?"); fclose(tf); } } }
  struct stat obuf[1];
 
+ wpe_ui_trace("e_comp ENTER datnam=%s", f && f->datnam ? f->datnam : "?");
  e__project = e_project_is_open();
  if (e__project)
  {

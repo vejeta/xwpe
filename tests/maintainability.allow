@@ -59,10 +59,9 @@ extern we_xterm.c 2 T14
 # where they use it
 getenv we_ai_host.c 1 C6
 getenv we_ai_ui.c 3 C6
-getenv we_debug.c 4 C6
+getenv we_debug.c 2 C6
 getenv we_edit.c 1 C6
 getenv we_lsp.c 1 C6
-getenv we_prog.c 3 C6
 getenv we_render_cairo.c 1 C6
 getenv we_render_wayland.c 1 C6
 getenv we_unix.c 2 C6

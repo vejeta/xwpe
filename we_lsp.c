@@ -8,6 +8,7 @@
 #include <signal.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <time.h>
 #include <limits.h>
 #include <stdint.h>
@@ -20,7 +21,9 @@
 #include "we_startplan.h"        /* the server starts through its start plan */
 #include "we_dap_proto.h"        /* e_dap_reader: shared Content-Length framing */
 #include "we_fdloop.h"           /* wpe_fd_readable_now */
+#include "we_paint.h"            /* WPE_TRACE_OPEN_FLAGS: the wire trace's open */
 #include "we_shown.h"            /* how a character of a pushed text is shown */
+#include "we_write.h"            /* the size guard every trace line wears */
 
 #define LSP_SERVER_WHAT "the language server"   /* in the owner's lines */
 
@@ -797,19 +800,53 @@ static void lsp_answer_request(e_lsp_session *s, struct json_object *m)
   lsp_reply(s, id, NULL);
 }
 
-/* The wire-trace file (XWPE_LSP_TRACE=path), opened once, or NULL when unset. */
+/* The wire-trace file (XWPE_LSP_TRACE=path), opened once, or NULL when unset.
+   Kept open because every message of the connection is a line, and opened
+   with the trace writer's own flags, so a program the editor starts never
+   inherits the descriptor.  The open is spelled here instead of calling the
+   writer of we_paint.c because this file's own unit tests link it without the
+   screen owner. */
 static FILE *lsp_trace_file(void)
 {
  static FILE *fp = NULL;
  static int opened = 0;
+ const char *path;
+ int fd;
+
  if (!opened)
  {
-  const char *tp = getenv("XWPE_LSP_TRACE");
-  if (tp)
-   fp = fopen(tp, "a");
   opened = 1;
+  path = getenv("XWPE_LSP_TRACE");
+  if (path && *path)
+  {
+   fd = open(path, O_WRONLY | WPE_TRACE_OPEN_AT_END, WPE_TRACE_FILE_MODE);
+   if (fd >= 0)
+   {
+    fp = fdopen(fd, "a");
+    if (!fp)
+     close(fd);
+   }
+  }
  }
  return fp;
+}
+
+/* One line of the wire trace, flushed and written under the write owner's
+   size guard: a trace of a run that ended badly says as much as the editor
+   knew when it ended, and a file that has reached the session's size limit
+   costs the line instead of the editor. */
+static void lsp_trace_write(FILE *fp, const char *fmt, ...)
+{
+ va_list ap;
+
+ if (!fp)
+  return;
+ wpe_write_guard_enter();
+ va_start(ap, fmt);
+ vfprintf(fp, fmt, ap);
+ va_end(ap);
+ fflush(fp);
+ wpe_write_guard_leave();
 }
 
 /* Log one message read (its id/method) so a stuck request can be diagnosed
@@ -820,10 +857,9 @@ static void lsp_trace_message(int want_id, struct json_object *id,
  FILE *fp = lsp_trace_file();
  if (!fp)
   return;
- fprintf(fp, "[%ld want=%d] id=%s method=%s\n", lsp_now_ms(), want_id,
-         id ? json_object_get_string(id) : "-",
-         method ? json_object_get_string(method) : "-");
- fflush(fp);
+ lsp_trace_write(fp, "[%ld want=%d] id=%s method=%s\n", lsp_now_ms(), want_id,
+                 id ? json_object_get_string(id) : "-",
+                 method ? json_object_get_string(method) : "-");
 }
 
 /* Log the params of a server notification that carries news the editor does
@@ -838,9 +874,8 @@ static void lsp_trace_notification(struct json_object *m)
 
  if (!fp || !meth || !strcmp(meth, "textDocument/publishDiagnostics"))
   return;
- fprintf(fp, "[%ld NOTE] %s params=%.400s\n", lsp_now_ms(), meth,
-         params ? json_object_to_json_string(params) : "{}");
- fflush(fp);
+ lsp_trace_write(fp, "[%ld NOTE] %s params=%.400s\n", lsp_now_ms(), meth,
+                 params ? json_object_to_json_string(params) : "{}");
 }
 
 /* Log a request we send (method + params) so the trace shows exactly what was
@@ -850,9 +885,8 @@ static void lsp_trace_request(int id, const char *method, struct json_object *pa
  FILE *fp = lsp_trace_file();
  if (!fp || id < 0 || !method)
   return;
- fprintf(fp, "[%ld SEND id=%d] %s params=%s\n", lsp_now_ms(), id, method,
-         params ? json_object_to_json_string(params) : "{}");
- fflush(fp);
+ lsp_trace_write(fp, "[%ld SEND id=%d] %s params=%s\n", lsp_now_ms(), id, method,
+                 params ? json_object_to_json_string(params) : "{}");
 }
 
 /* Log the result of the response we were waiting for, so an empty answer
@@ -864,9 +898,8 @@ static void lsp_trace_response(int want_id, struct json_object *m)
  if (!fp)
   return;
  result = m ? obj_obj(m, "result") : NULL;
- fprintf(fp, "[%ld RESP id=%d] result=%s\n", lsp_now_ms(), want_id,
-         result ? json_object_to_json_string(result) : "(null)");
- fflush(fp);
+ lsp_trace_write(fp, "[%ld RESP id=%d] result=%s\n", lsp_now_ms(), want_id,
+                 result ? json_object_to_json_string(result) : "(null)");
 }
 
 /* Render a server-pushed client command.  The only one we act on is the Metals
@@ -1671,10 +1704,9 @@ static void lsp_capture_encoding(e_lsp_session *s, struct json_object *m)
  s->encoding = e_lsp_encoding_parse(answer);
  if (!fp)
   return;
- fprintf(fp, "[%ld ENC] positionEncoding=%s -> %s%s\n", lsp_now_ms(),
-         answer ? answer : "absent", e_lsp_encoding_name(s->encoding),
-         e_lsp_encoding_answer_is_known(answer) ? "" : " (not offered)");
- fflush(fp);
+ lsp_trace_write(fp, "[%ld ENC] positionEncoding=%s -> %s%s\n", lsp_now_ms(),
+                 answer ? answer : "absent", e_lsp_encoding_name(s->encoding),
+                 e_lsp_encoding_answer_is_known(answer) ? "" : " (not offered)");
 }
 
 /**
@@ -1934,9 +1966,8 @@ static void lsp_trace_save(const char *uri, int with_text)
 
  if (!fp)
   return;
- fprintf(fp, "[%ld SAVE] textDocument/didSave uri=%s text=%d\n", lsp_now_ms(),
-         uri, with_text);
- fflush(fp);
+ lsp_trace_write(fp, "[%ld SAVE] textDocument/didSave uri=%s text=%d\n",
+                 lsp_now_ms(), uri, with_text);
 }
 
 /**

@@ -131,9 +131,12 @@ we_testdump.o write 1 keep the test's dump pipe, not a child
 # writers: bytes for a child go through wpe_fd_write (we_fdloop.c).
 we_ai.o write 1 keep the test backend's temporary file, not a child
 we_ai_http.o write 1 keep a server's socket, not a child: written from the loop's wake-ups, a TLS write retried with the same buffer
+we_paint.o write 1 keep the editor's one trace line: a regular file a trace variable names, written and closed again, not a child
 we_startcmd.o fdopen 1 keep the remembered answers' store, a regular file checked on its descriptor, not a child
 we_read.o fdopen 1 keep the read owner's one descriptor stream: a regular file judged on its descriptor before a byte is read, not a child
 we_write.o fdopen 1 keep the write owner's one stream: the file a write goes to, opened without cutting it so its bits can be read first, which a list printed line by line is also given; files the user named, not a child
+we_lsp.o fdopen 1 keep the language server's wire trace: a regular file the trace variable names, opened with close-on-exec and kept open, not a child
+we_trace.o fdopen 1 keep a trace build's own lines: the regular file WPE_TRACE_FILE names, opened with close-on-exec and kept open, not a child
 
 # the text: every line a window adds or removes goes through its owner
 # (we_buffer.c), and the check allows no line for its names.

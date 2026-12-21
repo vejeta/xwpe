@@ -16,8 +16,10 @@
 #ifndef WE_WRITE_H
 #define WE_WRITE_H
 
+#include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/types.h>
 #include "we_path.h"
 #include "we_seen.h"
@@ -647,8 +649,65 @@ void wpe_write_kept_merge(WpeModeKept *to, const WpeModeKept *from);
 /* "setgid bit", "setuid and setgid bits"; and why they were not kept. */
 void wpe_write_bits_words(char *out, size_t n, mode_t bits);
 void wpe_write_bits_reason(char *out, size_t n, const WpeModeKept *k);
-void wpe_write_guard_enter(void);
-void wpe_write_guard_leave(void);
+
+/* --- SIGXFSZ: the one policy of every byte the editor writes ---------------
+
+   A write past the file size limit (`ulimit -f`) ends the process, so it
+   would take the editor and the text the user has not saved with it.
+   Ignored for the length of the write, the same write is EFBIG: a failure
+   the writer reports, and the editor goes on.  The pair lives here and not
+   in we_write.c because the bytes it covers are written by more than one
+   unit -- this owner's, the File Manager's copy of a file (we_fileop.c) and
+   a trace line the user asked for (we_paint.c) -- and one policy is spelled
+   once.  Both halves are inline, so the count and the disposition to put
+   back belong to the unit that writes; a half puts back what its partner
+   found, which is what an outer guard of another unit put in place. */
+
+/** One unit's guard: how many of its writes are open, and the disposition of
+    SIGXFSZ to put back when the last of them ends. */
+typedef struct {
+ int held;
+ struct sigaction saved;
+} WpeWriteGuard;
+
+/** wpe_write_guard_state - The one guard of the unit that writes. */
+static inline WpeWriteGuard *wpe_write_guard_state(void)
+{
+ static WpeWriteGuard state;
+
+ return(&state);
+}
+
+/**
+ * wpe_write_guard_enter - Ignore SIGXFSZ for the length of the caller's write.
+ *
+ * What the user gets: a file size limit that is reached costs him the bytes
+ * that did not fit, never the editor and the text still in it.  Only around
+ * the write, and put back after, so a program the editor starts later does
+ * not inherit an ignored signal.
+ */
+static inline void wpe_write_guard_enter(void)
+{
+ WpeWriteGuard *g = wpe_write_guard_state();
+ struct sigaction ign;
+
+ if (g->held++ > 0)
+  return;
+ memset(&ign, 0, sizeof ign);
+ ign.sa_handler = SIG_IGN;
+ sigemptyset(&ign.sa_mask);
+ sigaction(SIGXFSZ, &ign, &g->saved);
+}
+
+/** wpe_write_guard_leave - Put SIGXFSZ back as wpe_write_guard_enter found it. */
+static inline void wpe_write_guard_leave(void)
+{
+ WpeWriteGuard *g = wpe_write_guard_state();
+
+ if (--g->held > 0)
+  return;
+ sigaction(SIGXFSZ, &g->saved, NULL);
+}
 
 /* The one message. */
 void wpe_write_say(struct FNST *f, const WpeWriteOutcome *o, WpeWriteThen then);

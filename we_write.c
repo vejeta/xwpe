@@ -71,37 +71,10 @@ enum {
 
 /* --- SIGXFSZ -------------------------------------------------------------- */
 
-static int write_fsize_depth;
-static struct sigaction write_fsize_old;
-
-/**
- * wpe_write_guard_enter - Ignore SIGXFSZ for the length of the owner's write.
- *
- * A write past the file size limit would kill the editor with the text in
- * it; ignored, it is EFBIG, a failed outcome the user is told about.  Only
- * around the owner's own writes and put back after, so a program the editor
- * starts later does not inherit an ignored signal.  The File Manager's copy
- * (we_fileop.c) wears the same guard around its bytes.
- */
-void wpe_write_guard_enter(void)
-{
- struct sigaction ign;
-
- if (write_fsize_depth++ > 0)
-  return;
- memset(&ign, 0, sizeof ign);
- ign.sa_handler = SIG_IGN;
- sigemptyset(&ign.sa_mask);
- sigaction(SIGXFSZ, &ign, &write_fsize_old);
-}
-
-/** wpe_write_guard_leave - Put SIGXFSZ back as wpe_write_guard_enter found it. */
-void wpe_write_guard_leave(void)
-{
- if (--write_fsize_depth > 0)
-  return;
- sigaction(SIGXFSZ, &write_fsize_old, NULL);
-}
+/* The guard this owner's writes wear is the one policy of we_write.h
+   (wpe_write_guard_enter, wpe_write_guard_leave): the File Manager's copy of
+   a file and a trace line the user asked for wear it too, and they are
+   written by other units. */
 
 /* --- small helpers -------------------------------------------------------- */
 
