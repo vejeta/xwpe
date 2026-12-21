@@ -1350,7 +1350,12 @@ project that leads out counts as outside) and judges where a path really lands:
   own), `terminal` (none can be opened, none is held), `filter`, `nnp`, and
   `lifetime` (the helper ends every process of the command's own when it ends,
   even one that started a session of its own). `xwpe-contain --probe` prints
-  what it measured (`held=`); `--probe --canaries` lists each attempt. The
+  what it measured (`held=`); `--probe --canaries` lists each attempt. What it
+  tries to reach is its own and carries a random name, so the helpers of two
+  editors on one host (even in two containers) never test against each
+  other's, and no other program can take the name first. No attempt waits: a
+  full listener or a named pipe where a protected place goes (a `.git` link to
+  a pipe) is a hold not shown, and the start is refused instead of hanging. The
   `signal` hold is shown with a witness, a process of your own user that the
   helper makes before it restricts itself: a signal to it must work before and
   be refused after, so a refusal that was already there (a parent that belongs

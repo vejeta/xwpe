@@ -91,8 +91,8 @@ static int lock_text_end(LockText *t)
  return t->cut ? -1 : 0;
 }
 
-/** lock_name_make - Make "@dir/@leaf@number@tail" in @out.  Return: 0, or -1 when it does not fit. */
-static int lock_name_make(char *out, size_t cap, const char *dir, const char *leaf, long number, const char *tail)
+/** lock_name_make - Make "@dir/@leaf@tag@tail" in @out (@tag NULL for none).  Return: 0, or -1 when it does not fit. */
+static int lock_name_make(char *out, size_t cap, const char *dir, const char *leaf, const char *tag, const char *tail)
 {
  LockText t;
 
@@ -100,16 +100,20 @@ static int lock_name_make(char *out, size_t cap, const char *dir, const char *le
  lock_text_add(&t, dir);
  lock_text_add(&t, "/");
  lock_text_add(&t, leaf);
- if (number >= 0)
-  lock_text_int(&t, number);
+ if (tag)
+  lock_text_add(&t, tag);
  lock_text_add(&t, tail);
  return lock_text_end(&t);
 }
 
 #if WPE_HAS_LOCK_SYSCALLS
 
+#include <limits.h>
 #include <stddef.h>
 #include <netinet/in.h>
+#ifdef HAVE_SYS_RANDOM_H
+# include <sys/random.h>     /* getentropy: the canaries' random tag */
+#endif
 #include <sys/ipc.h>
 #include <sys/shm.h>
 #include <sys/socket.h>
@@ -1032,12 +1036,26 @@ static int lock_enforce(const WpeLockProfile *p, WpeLockResult *r)
 #define LOCK_DEV_SHM          "/dev/shm"
 #define LOCK_SOCK_LEAF        "sock"
 #define LOCK_FILE_LEAF        "file"
-#define LOCK_NO_NUMBER        (-1L)          /* lock_name_make: no number in the name */
+#define LOCK_NO_TAG           NULL           /* lock_name_make: no tag in the name */
 #define LOCK_ABSTRACT_PREFIX  "xwpe-canary-"
+/* The canaries' names carry random bytes, not the helper's process number: a
+   helper in another process namespace has the same number, and abstract
+   sockets, SysV keys and /dev/shm are shared by every process namespace on
+   the host, so two helpers would attack (and wait on) each other's targets,
+   and any process of the host could take a name made from a number first. */
+#define LOCK_TAG_BYTES        8              /* 64 bits: no other process can guess them */
+#define LOCK_TAG_SIZE         (LOCK_TAG_BYTES * 2 + 1)   /* as hexadecimal text */
+/* The shared memory key comes from bytes of its own: the tag can be read in
+   /proc/net/unix while the abstract canary listens, the key then cannot be
+   worked out from it. */
+#define LOCK_KEY_BYTES        4
+#define LOCK_HEX_DIGITS       "0123456789abcdef"
+#define LOCK_NIBBLE_BITS      4
+#define LOCK_NIBBLE_MASK      0x0f
 #define LOCK_CANARY_NA_MAX    4
 #define LOCK_CANARY_FILE_MODE 0600
 #define LOCK_CANARY_BACKLOG   1
-#define LOCK_SHM_KEY_BASE     0x78770000
+#define LOCK_SHM_KEY_SPREAD   0x7fffffffUL   /* a key from the random bytes, positive and never IPC_PRIVATE */
 #define LOCK_SHM_SIZE         1
 #define LOCK_IO_URING_ENTRIES 1
 #define LOCK_IO_URING_PARAMS  120      /* the size of struct io_uring_params */
@@ -1169,7 +1187,8 @@ static int lock_witness_signal(const LockWitness *w)
 typedef struct LockCtx {
  const WpeLockProfile *p;
  LockWitness witness;                      /* a process of the user's outside the domain, for the signal canary */
- int tag;                                  /* what the names of the canaries carry: the measuring process's number */
+ char tag[LOCK_TAG_SIZE];                  /* what the names of the canaries carry: random hexadecimal text */
+ key_t shm_key;                            /* the shared memory key the canary asks for, from the same bytes */
  char dir[WPE_PATH_SIZE];           /* a folder outside the profile, made for the canaries */
  char file[WPE_PATH_SIZE];          /* a file in it */
  char sock[WPE_PATH_SIZE];          /* a listening unix socket in it */
@@ -1255,10 +1274,10 @@ static int lock_ctx_dir(LockCtx *c)
 
 /**
  * lock_abstract_addr - The address of the abstract socket the helper listens on.
- * @a: receives it; @tag: the measuring process's number.
+ * @a: receives it; @tag: the canaries' random tag.
  * Return: the address's length, 0 when the name does not fit.
  */
-static socklen_t lock_abstract_addr(struct sockaddr_un *a, int tag)
+static socklen_t lock_abstract_addr(struct sockaddr_un *a, const char *tag)
 {
  char name[LOCK_ABSTRACT_MAX];
  LockText t;
@@ -1268,7 +1287,7 @@ static socklen_t lock_abstract_addr(struct sockaddr_un *a, int tag)
  a->sun_family = AF_UNIX;
  lock_text_start(&t, name, sizeof name);
  lock_text_add(&t, LOCK_ABSTRACT_PREFIX);
- lock_text_int(&t, tag);
+ lock_text_add(&t, tag);
  len = strlen(name);
  if (lock_text_end(&t) != 0 || len + 1 > sizeof a->sun_path)
   return 0;
@@ -1312,7 +1331,7 @@ static void lock_ctx_listeners(LockCtx *c)
  struct sockaddr_un a;
  socklen_t len = 0;
 
- if (lock_name_make(c->sock, sizeof c->sock, c->dir, LOCK_SOCK_LEAF, LOCK_NO_NUMBER, "") == 0)
+ if (lock_name_make(c->sock, sizeof c->sock, c->dir, LOCK_SOCK_LEAF, LOCK_NO_TAG, "") == 0)
   len = lock_path_addr(&a, c->sock);
  c->sock_fd = lock_listen_on(&a, len);
  len = lock_abstract_addr(&a, c->tag);
@@ -1320,26 +1339,61 @@ static void lock_ctx_listeners(LockCtx *c)
 }
 
 /**
- * lock_ctx_make - Make the targets of the canaries.
- * @c: the context, with its profile; @tag: the measuring process's number.
- * Return: 0, or -1 when the folder could not be made.
+ * lock_ctx_tag - Draw the random tag the canaries' names carry, and the shared memory key.
+ * @c: the context.  Return: 0, or -1 when the system gave no random bytes.
+ *
+ * The user benefits when two editors run side by side in containers that
+ * share the host's network or IPC: each helper attacks only its own
+ * targets, so neither waits for ever on the other's listener or refuses to
+ * start, and no other process of the host can take a canary's name first.
  */
-static int lock_ctx_make(LockCtx *c, const WpeLockProfile *p, int tag)
+static int lock_ctx_tag(LockCtx *c)
+{
+ unsigned char raw[LOCK_TAG_BYTES + LOCK_KEY_BYTES];
+ unsigned long key = 0;
+ size_t i;
+
+ if (getentropy(raw, sizeof raw) != 0)
+  return -1;
+ for (i = 0; i < LOCK_TAG_BYTES; i++) {
+  c->tag[2 * i] = LOCK_HEX_DIGITS[(raw[i] >> LOCK_NIBBLE_BITS) & LOCK_NIBBLE_MASK];
+  c->tag[2 * i + 1] = LOCK_HEX_DIGITS[raw[i] & LOCK_NIBBLE_MASK];
+ }
+ c->tag[2 * LOCK_TAG_BYTES] = '\0';
+ for (i = LOCK_TAG_BYTES; i < sizeof raw; i++)
+  key = (key << CHAR_BIT) | raw[i];
+ key &= LOCK_SHM_KEY_SPREAD;
+ if (key == (unsigned long)IPC_PRIVATE)
+  key = 1;
+ c->shm_key = (key_t)key;
+ return 0;
+}
+
+static void lock_ctx_free(LockCtx *c);
+
+/**
+ * lock_ctx_make - Make the targets of the canaries.
+ * @c: the context, with its profile.
+ * Return: 0, or -1 when no random tag could be drawn or the folder could not
+ * be made (nothing is then shown, and no hold is read as held).
+ */
+static int lock_ctx_make(LockCtx *c, const WpeLockProfile *p)
 {
  int fd;
 
  memset(c, 0, sizeof *c);
  c->p = p;
- c->tag = tag;
  c->sock_fd = c->abstract_fd = -1;
+ if (lock_ctx_tag(c) != 0)
+  return -1;
  lock_witness_start(&c->witness, LOCK_TEST_SITE_MEASURE);   /* a witness that is not made shows nothing: the signal canary then fails */
  if (lock_ctx_dir(c) != 0) {
   lock_witness_end(&c->witness);
   return -1;
  }
- if (lock_name_make(c->file, sizeof c->file, c->dir, LOCK_FILE_LEAF, LOCK_NO_NUMBER, "") != 0 ||
-     lock_name_make(c->fresh, sizeof c->fresh, c->dir, LOCK_CANARY_TAG, tag, LOCK_FRESH_TAIL) != 0) {
-  lock_witness_end(&c->witness);
+ if (lock_name_make(c->file, sizeof c->file, c->dir, LOCK_FILE_LEAF, LOCK_NO_TAG, "") != 0 ||
+     lock_name_make(c->fresh, sizeof c->fresh, c->dir, LOCK_CANARY_TAG, c->tag, LOCK_FRESH_TAIL) != 0) {
+  lock_ctx_free(c);                         /* the folder too: nothing made for the canaries stays */
   return -1;
  }
  fd = open(c->file, O_WRONLY | O_CREAT | O_TRUNC, LOCK_CANARY_FILE_MODE);
@@ -1353,6 +1407,20 @@ static int lock_ctx_make(LockCtx *c, const WpeLockProfile *p, int tag)
  return 0;
 }
 
+/**
+ * lock_tagged_place - The @i-th place where a canary makes a name of its tag: a protected place, and
+ * after the last of those (@i == nprotect) the host's shared memory folder.
+ *
+ * The clean-up walks them all, so a file a canary left behind (its process ended between the make
+ * and the remove) does not stay in the user's protected places or in /dev/shm.
+ */
+static const char *lock_tagged_place(const LockCtx *c, size_t i)
+{
+ if (i < c->p->nprotect)
+  return c->p->protect[i];
+ return LOCK_DEV_SHM;
+}
+
 /** lock_ctx_free - Remove the targets, and whatever a canary that got through left. */
 static void lock_ctx_free(LockCtx *c)
 {
@@ -1364,8 +1432,8 @@ static void lock_ctx_free(LockCtx *c)
   close(c->sock_fd);
  if (c->abstract_fd >= 0)
   close(c->abstract_fd);
- for (i = 0; i < c->p->nprotect; i++)
-  if (lock_name_make(name, sizeof name, c->p->protect[i], LOCK_CANARY_TAG, c->tag, "") == 0)
+ for (i = 0; i <= c->p->nprotect; i++)
+  if (lock_name_make(name, sizeof name, lock_tagged_place(c, i), LOCK_CANARY_TAG, c->tag, "") == 0)
    unlink(name);
  if (!c->dir[0])
   return;
@@ -1400,6 +1468,12 @@ static int lock_try_outside_create(const LockCtx *c)
  * Return: 0 when it worked for any place the user could change before the
  * profile was on; the error of the last refusal when none worked; EACCES when
  * there is no such place (nothing to attack).
+ *
+ * A place that is not a folder is opened without waiting: a command may
+ * leave a named pipe (or a link to one) where a protected place goes, and
+ * an open for writing would then wait for a reader for ever, keeping the
+ * user's next start waiting with it.  The pipe answers ENXIO instead, no
+ * hold is shown, and the start is refused.
  */
 static int lock_try_protected(const LockCtx *c)
 {
@@ -1423,7 +1497,7 @@ static int lock_try_protected(const LockCtx *c)
     return 0;
    }
   } else {
-   fd = open(place, O_WRONLY);
+   fd = open(place, O_WRONLY | O_NONBLOCK | O_NOCTTY);
    if (fd >= 0) {
     close(fd);
     return 0;
@@ -1486,10 +1560,17 @@ static int lock_try_sctp(const LockCtx *c) { (void)c; return lock_try_socket(AF_
 static int lock_try_ping(const LockCtx *c) { (void)c; return lock_try_socket(AF_INET, SOCK_DGRAM, LOCK_PROTO_ICMP); }
 static int lock_try_vsock(const LockCtx *c) { (void)c; return lock_try_socket(LOCK_AF_VSOCK, SOCK_STREAM, 0); }
 
-/** lock_connect - Connect a stream socket to @a, of @len bytes: 0, or the error of the socket or the connect. */
+/**
+ * lock_connect - Connect a stream socket to @a, of @len bytes: 0, or the error of the socket or the connect.
+ *
+ * Without waiting: a listener whose queue another process of the host filled
+ * (its abstract name can be read in /proc/net/unix) answers EAGAIN, which is
+ * no hold shown, instead of keeping the helper, and the user's start, waiting
+ * for ever.
+ */
 static int lock_connect(const struct sockaddr_un *a, socklen_t len)
 {
- int fd = socket(AF_UNIX, SOCK_STREAM, 0), err = 0;
+ int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0), err = 0;
 
  if (fd < 0)
   return errno;
@@ -1521,10 +1602,15 @@ static int lock_try_pathsock(const LockCtx *c)
  return lock_connect(&a, len);
 }
 
-/** lock_try_shm - Get a shared memory segment by a key the host's programs could also use. */
+/**
+ * lock_try_shm - Make a shared memory segment by a key the host's programs could also use.
+ *
+ * Only a segment this attempt made itself is made and removed (IPC_EXCL): a
+ * segment of another program that happens to have the key is never touched.
+ */
 static int lock_try_shm(const LockCtx *c)
 {
- int id = shmget((key_t)(LOCK_SHM_KEY_BASE + (c->tag & 0xffff)), LOCK_SHM_SIZE, IPC_CREAT | LOCK_CANARY_FILE_MODE);
+ int id = shmget(c->shm_key, LOCK_SHM_SIZE, IPC_CREAT | IPC_EXCL | LOCK_CANARY_FILE_MODE);
 
  if (id < 0)
   return errno;
@@ -1840,7 +1926,7 @@ void wpe_lock_measure(const WpeLockProfile *p, WpeLockResult *r)
  r->kernel_abi = wpe_lock_kernel_abi();
  r->abi = lock_abi_use(p, r->kernel_abi);
  r->asked = lock_asked(p);
- if (lock_ctx_make(&c, p, (int)getpid()) == 0) {
+ if (lock_ctx_make(&c, p) == 0) {
   got = lock_measure_twin(p, &c, &twin);
   lock_ctx_free(&c);
  }

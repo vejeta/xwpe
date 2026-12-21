@@ -204,6 +204,18 @@ Bugs fixed in 1.6.x:
 * The hosted engine's file request that names a home folder (`~/.bashrc`,
   `~`, `~user/x`) is now refused at every dial, instead of being taken for
   a file inside the workspace and passed at the edits and auto dials.
+* Two editors whose helpers share the host's network or shared memory (two
+  containers, two process namespaces) no longer stop each other's assistant
+  commands on a system without bubblewrap.  Before, the helpers took the same
+  names for the targets they test the sandbox against, so one could wait for
+  ever or refuse with "this system does not hold host-ipc".  The names are now
+  random, so no other program can take them first either, and the shared
+  memory test never removes a segment that another program made.
+* On a system without bubblewrap, a named pipe left in the workspace where a
+  place the sandbox keeps unchanged goes (a `.git` link to a pipe, which an
+  earlier assistant command could make) no longer makes the next assistant
+  command wait for ever before it starts.  The start is refused instead,
+  naming `inside-ro`, until the pipe is removed.
 * `xwpe-contain` no longer misses a stop signal (Ctrl-C, a timeout) that
   arrives just before it goes to sleep to wait for the command or for room in
   a full output pipe: the lane now ends at once instead of staying blocked

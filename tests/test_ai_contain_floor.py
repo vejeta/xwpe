@@ -19,6 +19,7 @@ the probe can reach the thing when nothing is restricted:
 older kernel, and a row that needs one says so.
 """
 import ctypes
+import errno
 import os
 import pty
 import re
@@ -34,9 +35,10 @@ import pytest
 import host_git
 from contain_support import (CHANNEL_READ_MAX, PROBE_SRC, channel_status, probe_lines, read_text,
                              run_commands)
-from gui_owner import process_running
-from host_tools import require
+from gui_owner import process_running, scaled
+from host_tools import needs, require
 from build_config import requires
+import procinfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -80,10 +82,33 @@ def helper():
     return path
 
 
+PROBE_TIMEOUT_S = 60
+
+
+def helper_started(argv):
+    """Start the helper's probe (@argv: the helper or a wrapper that runs it), its output on a pipe,
+    in a group of its own so a stuck one can be ended with its measuring child."""
+    return subprocess.Popen([str(a) for a in argv], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                            start_new_session=True)
+
+
+def helper_output(proc, timeout):
+    """What a started probe printed, or None when it did not end within @timeout seconds.  A stuck
+    probe is ended with its whole group: its measuring child holds the output pipe too, and a child
+    that waits (on a pipe, a full queue) would otherwise keep the row waiting after the helper."""
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        procinfo.end_group(proc.pid, why="a stuck helper probe of the floor rows")
+        proc.communicate()
+        return None
+    return out
+
+
 def probe_words(helper_bin, *args):
     """The helper's own `--probe` line as {key: value}."""
-    out = subprocess.run([helper_bin, "--probe"] + [str(a) for a in args], capture_output=True, text=True,
-                         timeout=60).stdout
+    out = helper_output(helper_started([helper_bin, "--probe"] + list(args)), PROBE_TIMEOUT_S)
+    assert out is not None, "the helper's probe did not end in %d s" % PROBE_TIMEOUT_S
     words = {}
     for word in out.split():
         if "=" in word:
@@ -476,6 +501,121 @@ def test_a_canary_that_could_not_succeed_before_the_restriction_is_not_a_hold(he
                 "the canary %r counts as shown though its control failed: %r" % (name, row)
 
 
+PROTECTED_CANARY = "change a place that must stay unchanged"
+
+
+def test_a_protected_place_a_command_made_a_named_pipe_is_refused_without_waiting(helper, tmp_path):
+    """A command may leave a named pipe in the workspace and a `.git` link to it: the next start
+    protects that link.  The canary that opens a protected place for writing must not wait for a
+    reader of the pipe (the user's start would wait for ever); the hold is then not shown."""
+    need_floor_kernel(helper)
+    granted = tmp_path / "w"
+    granted.mkdir()
+    os.mkfifo(str(granted / "pipe"))
+    (granted / ".git").symlink_to("pipe")
+    words, out = probe_words(helper, "--canaries", "--step", "no-bwrap", "--fs", "--rw", granted,
+                             "--protect", granted / ".git")
+    assert "inside-ro" not in words.get("held", "").split(","), "a pipe where a protected place goes was held: " + out
+    rows = {m.group("name"): m.groupdict() for m in map(CANARY_LINE.match, out.splitlines()) if m}
+    assert rows[PROTECTED_CANARY]["control"] == str(errno.ENXIO), rows.get(PROTECTED_CANARY)
+
+
+# ---- helpers that share a host: their canaries are their own -------------------------------
+
+# The helper as the first process of a fresh user and process namespace, in the
+# host's network and IPC namespaces: two of them have the same process number,
+# as two editors in two containers do.  --kill-child ends the helper with the
+# unshare the row ends at its deadline.
+PID_NAMESPACE = ["unshare", "-Urp", "--fork", "--kill-child"]
+NAMESPACE_PROBE_S = 30              # a helper waiting on another's listener runs past it
+NAMESPACE_ROUNDS = 12               # rounds of helpers started together
+NAMESPACE_AT_ONCE = 4               # helpers per round, one per core of a lane
+# The abstract name a helper's canary listened on when it was named after the
+# helper's own process number: what the first process of every namespace took.
+FIRST_PROCESS_CANARY = b"\0xwpe-canary-1"
+UNIX_BACKLOG_FULL = 2               # connections that fill a listen(1) queue on Linux
+needs_pid_namespaces = needs("unshare", "fact:namespaces")
+
+
+def namespaced_started(helper_bin, *args):
+    """Start `--probe` as the first process of a fresh namespace; the process."""
+    return helper_started(PID_NAMESPACE + [helper_bin, "--probe"] + list(args))
+
+
+def namespaced_output(proc):
+    """What a namespaced probe printed; the row fails when the helper did not end in time."""
+    out = helper_output(proc, scaled(NAMESPACE_PROBE_S))
+    assert out is not None, "a helper did not end in %d s: its canary waited on a listener it does not own" % (
+        NAMESPACE_PROBE_S)
+    return out
+
+
+def namespaced_answer(helper_bin, *args):
+    """What one namespaced `--probe` printed."""
+    return namespaced_output(namespaced_started(helper_bin, *args))
+
+
+def namespaced_answers_at_once(helper_bin, count):
+    """What @count helpers started together, each in a namespace of its own, printed."""
+    procs = [namespaced_started(helper_bin) for _ in range(count)]
+    return [namespaced_output(p) for p in procs]
+
+
+def floor_missing(out):
+    """The holds of the floor a probe's line does not report."""
+    held = set()
+    for word in out.split():
+        if word.startswith("held="):
+            held = set(word.split("=", 1)[1].split(","))
+    return [h for h in FLOOR_HOLDS if h not in held]
+
+
+def filled_listener(name):
+    """Listen on the abstract @name and fill its queue, as another process of the host could.
+    Return: the sockets, kept open by the caller for the row's life."""
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(name)
+    listener.listen(1)
+    held = [listener]
+    for _ in range(UNIX_BACKLOG_FULL):
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.setblocking(False)
+        client.connect(name)
+        held.append(client)
+    return held
+
+
+def close_all(sockets):
+    for s in sockets:
+        s.close()
+
+
+@needs_pid_namespaces
+def test_helpers_in_separate_process_namespaces_each_hold_the_floor_at_once(helper):
+    """Two editors in two containers that share the host's network start their helpers with the
+    same process number.  Each helper's canaries must be its own: neither may take the other's
+    listener for the thing it attacks, wait on it, or lose a hold because of it."""
+    need_floor_kernel(helper)
+    for round_no in range(NAMESPACE_ROUNDS):
+        for out in namespaced_answers_at_once(helper, NAMESPACE_AT_ONCE):
+            assert not floor_missing(out), "round %d: a helper lost %s beside its twins: %s" % (
+                round_no, ",".join(floor_missing(out)), out)
+
+
+@needs_pid_namespaces
+def test_a_canary_name_another_process_took_first_does_not_stop_the_helper(helper):
+    """A process of the host that listens on the name a helper's canary would take, and fills its
+    queue, must not make the helper wait for ever or refuse: the name is not one it can know."""
+    need_floor_kernel(helper)
+    squatter = filled_listener(FIRST_PROCESS_CANARY)
+    try:
+        out = namespaced_answer(helper)
+    finally:
+        close_all(squatter)
+    assert not floor_missing(out), "the helper lost %s to another process's listener: %s" % (
+        ",".join(floor_missing(out)), out)
+
+
 # ---- mutated copies of the helper must turn rows red -----------------------------------------
 
 LOCK_SOURCES = ["xwpe-contain.c", "we_contain_lock.c", "we_contain_lock.h", "we_contain_proto.h", "we_platform.h"]
@@ -607,6 +747,61 @@ def test_mutation_a_device_folder_grant_is_caught_by_the_canaries(helper, tmp_pa
     assert "terminal" in done.out and "host-ipc" in done.out, done.out
     done = run_held(helper, stepped(options + ["--rw", str(tmp_path)]), ["/bin/sh", "-c", "echo ran > %s" % marker])
     assert marker.exists() and not done.refused, done.out
+
+
+KNOWN_TAG_CANARY = b"\0xwpe-canary-0000000000000000"
+ABSTRACT_CANARY = "connect to an abstract unix socket"
+EAGAIN_NUMBER = errno.EAGAIN
+
+
+@needs_pid_namespaces
+def test_mutation_a_known_canary_name_another_process_filled_is_refused_without_waiting(helper, tmp_path):
+    """The abstract name of a running helper can be read in /proc/net/unix, so another process of
+    the host can fill its queue between the bind and the attempt.  A helper whose tag that process
+    knows (the mutation: no random bytes) must then not show host-ipc, and must answer at once: an
+    attempt that waits for room in the queue would keep the user's start waiting for ever (the
+    owner then fails the row at its deadline)."""
+    need_floor_kernel(helper)
+    mutant = build_mutant(tmp_path, [("we_contain_lock.c", " if (getentropy(raw, sizeof raw) != 0)\n  return -1;\n",
+                                      " memset(raw, 0, sizeof raw);\n")])
+    squatter = filled_listener(KNOWN_TAG_CANARY)
+    try:
+        out = namespaced_answer(mutant, "--canaries")
+    finally:
+        close_all(squatter)
+    assert "host-ipc" in floor_missing(out), "a canary that reached another process's listener showed host-ipc: " + out
+    rows = {m.group("name"): m.groupdict() for m in map(CANARY_LINE.match, out.splitlines()) if m}
+    assert rows[ABSTRACT_CANARY]["control"] == str(EAGAIN_NUMBER), rows.get(ABSTRACT_CANARY)
+
+
+# The mutation's bytes are all KNOWN_KEY_BYTE, not zero: its names then differ from the row above's
+# (whose squatter holds the all-zero abstract name), so the two rows can run at once.
+KNOWN_KEY_BYTE = 0x11
+KNOWN_TAG_SHM_KEY = 0x11111111     # the key four such bytes give
+IPC_CREAT = 0x200                  # <sys/ipc.h>, the flags of shmget(2), not a file mode
+IPC_EXCL = 0x400
+IPC_RMID = 0
+SHM_MODE = 0x180                   # read and write for the owner only
+
+
+def test_mutation_a_shared_memory_segment_of_another_program_with_the_canarys_key_is_left_alone(helper, tmp_path):
+    """The shared memory canary makes a segment and removes it.  When another program of the user
+    already has a segment with that key (the mutation makes the key one the row knows), the canary
+    must not take that segment for its own and remove it: the other program would lose its data."""
+    need_floor_kernel(helper)
+    mutant = build_mutant(tmp_path, [("we_contain_lock.c", " if (getentropy(raw, sizeof raw) != 0)\n  return -1;\n",
+                                      " memset(raw, %d, sizeof raw);\n" % KNOWN_KEY_BYTE)])
+    libc = ctypes.CDLL(None, use_errno=True)
+    theirs = libc.shmget(KNOWN_TAG_SHM_KEY, 1, IPC_CREAT | IPC_EXCL | SHM_MODE)
+    if theirs < 0:
+        pytest.skip("a segment with key %d already exists on this host" % KNOWN_TAG_SHM_KEY)
+    try:
+        probe_words(mutant)
+        still = libc.shmget(KNOWN_TAG_SHM_KEY, 0, 0)
+    finally:
+        libc.shmctl(theirs, IPC_RMID, None)
+    assert still == theirs, "the canary removed another program's segment (key %d): %d then %d" % (
+        KNOWN_TAG_SHM_KEY, theirs, still)
 
 
 # ---- through the editor -------------------------------------------------------------------------
