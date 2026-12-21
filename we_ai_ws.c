@@ -2870,6 +2870,56 @@ WpeAiWindowFile wpe_ai_window_file_state(FENSTER *f, const char *real, const Wpe
 }
 
 /**
+ * ws_file_bom - Does the file the assistant writes have a byte order mark?
+ * @w: the window open on the file, or NULL; @real: the file; @x: what the
+ * look saw there.
+ *
+ * What the user gets: the mark is the window's when one holds the file (the
+ * user may have dropped it with File > UTF-8 BOM), else the file's own on the
+ * disk, so a write of a file no window holds keeps it as a Save would.
+ * Return: E_BOM_HAD or E_BOM_NONE.
+ */
+static int ws_file_bom(FENSTER *w, const char *real, const WpeWriteExpect *x)
+{
+ BUFFER *b = NULL;
+ WpeReadOutcome o;
+ char *head;
+ int bom = E_BOM_NONE;
+
+ if (w)
+  b = e_window_text(w);
+ if (b)
+  return b->bom;
+ if (w || !x || !x->exists)
+  return E_BOM_NONE;
+ head = wpe_path_read_judged(real, E_EOL_SIGNATURE_BYTES, WPE_READ_CUT, NULL, &o);
+ if (head && e_eol_signature_len(head) > 0)
+  bom = E_BOM_HAD;
+ free(head);
+ return bom;
+}
+
+/**
+ * wpe_ai_signed_write_text - The assistant's whole text for a file, with the
+ * file's byte order mark first.
+ * @f: any window of the editor; @real/@x: the place the look resolved and
+ * what it saw there; @text: the model's text; @made: receives a malloc'd
+ * copy that starts with the mark, or NULL when @text goes as it is.
+ *
+ * What the user gets: the box under ask shows the bytes the write puts in
+ * the file, so a first line the model left alone but wrote without the mark
+ * is not shown as changed, and the write keeps the mark, as a Save does.
+ * Return: 0, or -1 when memory ran out.
+ */
+int wpe_ai_signed_write_text(FENSTER *f, const char *real, const WpeWriteExpect *x,
+                             const char *text, char **made)
+{
+ FENSTER *w = ws_window_of_file(f, real, x);
+
+ return e_eol_signed_text(ws_file_bom(w, real, x), text, made);
+}
+
+/**
  * wpe_ai_write_judged_file - Put the assistant's text in the file the scope judged: a Save.
  * @f: any window of the editor; @real: the place the look resolved, written
  * exactly as it is and never resolved again; @text: the file's whole new
@@ -2901,9 +2951,8 @@ WpeAiWindowFile wpe_ai_window_file_state(FENSTER *f, const char *real, const Wpe
  * Save does; the pass after a Yes gives that identity back in @asked and
  * writes the text as a copy, and the window follows the file now there.
  * With no window open on the file there is no one to ask and a file under
- * the name is the file.  A window's file read with a byte order mark is
- * written with it, though the model read the text without it
- * (e_eol_signed_text).
+ * the name is the file.  A file with a byte order mark (ws_file_bom) is
+ * written with it, though the model's text lacks it (e_eol_signed_text).
  * Return: 0 when the file holds @text, -1 when not (@o says why, or says
  * to ask).
  */
@@ -2917,7 +2966,7 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
  char *made = NULL;
  int rc;
 
- if (w && e_eol_signed_text(e_window_text(w), text, &made) != 0)
+ if (e_eol_signed_text(ws_file_bom(w, real, x), text, &made) != 0)
  {
   memset(o, 0, sizeof *o);
   o->err = ENOMEM;

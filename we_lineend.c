@@ -221,7 +221,7 @@ static void eol_classify(const unsigned char *p, size_t n, WpeEolInfo *info)
 }
 
 /* The UTF-8 byte order mark, U+FEFF as the first bytes of a file. */
-#define E_BOM_LEN 3
+#define E_BOM_LEN E_EOL_SIGNATURE_BYTES
 static const unsigned char eol_bom[E_BOM_LEN] = { 0xef, 0xbb, 0xbf };
 
 /**
@@ -955,24 +955,25 @@ static void eol_bom_put(EolSink *k, const BUFFER *b, int ya, int xa, int ye, int
 }
 
 /**
- * e_eol_signed_text - The bytes of a whole new text for a buffer's file,
- * with the byte order mark the file was read with.
- * @b: the buffer of the window open on the file; @text: the file's whole new
- * text, as a tool made it from the window's text (which holds no mark).
+ * e_eol_signed_text - The bytes of a whole new text for a file, with the
+ * byte order mark the file has.
+ * @bom: E_BOM_HAD when the file has the mark (the buffer of its window, or
+ * its bytes on the disk when no window holds it), else E_BOM_NONE; @text: the
+ * file's whole new text, which a tool may have made without the mark.
  * @made: receives a malloc'd copy that starts with the mark when the file
  * needs one (the caller writes and frees it), else NULL: @text goes as it is.
  *
- * What the user gets: the assistant's write of an open file keeps the file's
- * encoding signature, as the user's own Save does, though the model never
- * saw the mark.  A text that already starts with the mark gets no second.
+ * What the user gets: the assistant's write of a file keeps the file's
+ * encoding signature, as the user's own Save does, though the model dropped
+ * the mark.  A text that already starts with the mark gets no second.
  * Return: 0, or -1 when memory ran out (nothing is to be written).
  */
-int e_eol_signed_text(const BUFFER *b, const char *text, char **made)
+int e_eol_signed_text(int bom, const char *text, char **made)
 {
  size_t n = strlen(text);
 
  *made = NULL;
- if (b->bom != E_BOM_HAD || e_eol_signature_len(text) > 0)
+ if (bom != E_BOM_HAD || e_eol_signature_len(text) > 0)
   return(0);
  if ((*made = malloc(E_BOM_LEN + n + 1)) == NULL)
   return(-1);

@@ -809,12 +809,12 @@ static void test_a_tools_text_for_a_file_with_the_mark_is_signed(void)
  BUFFER *none = read_bytes(LIT("a\n"), WIDTH, &info);
  char *made;
 
- chk("signed", e_eol_signed_text(had, "b\n", &made), 0);
+ chk("signed", e_eol_signed_text(had->bom, "b\n", &made), 0);
  chk_bytes("the mark goes first", made ? made : "", made ? strlen(made) : 0, LIT(BOM "b\n"));
  free(made);
- chk("already signed", e_eol_signed_text(had, BOM "b\n", &made), 0);
+ chk("already signed", e_eol_signed_text(had->bom, BOM "b\n", &made), 0);
  chk("no second mark", made == NULL, 1);
- chk("no mark read", e_eol_signed_text(none, "b\n", &made), 0);
+ chk("no mark read", e_eol_signed_text(none->bom, "b\n", &made), 0);
  chk("none added", made == NULL, 1);
  free_buffer(had);
  free_buffer(none);

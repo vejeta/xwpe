@@ -17420,11 +17420,39 @@ static char *ai_agent_write_stopped(ai_async_op *op, const char *result)
  return strdup(result);
 }
 
+/* What the model reads when the signed copy of its text could not be made. */
+#define AI_WRITE_SIGN_NO_MEMORY "out of memory: the file was not written"
+
+/**
+ * ai_agent_sign_content - Put the file's byte order mark before the model's text.
+ * @f: the window the pane belongs to; @real/@look: the place the look
+ * resolved and what it saw there; @contentp: the malloc'd text, replaced by
+ * its signed copy when the file has the mark (wpe_ai_signed_write_text).
+ *
+ * What the user gets: the box under ask, the write and its review all hold
+ * the same bytes, so a mark the model dropped is neither shown as removed
+ * nor removed.
+ * Return: 0, or -1 when memory ran out (the text is left as it was).
+ */
+static int ai_agent_sign_content(FENSTER *f, const char *real, const WpeWriteExpect *look,
+                                 char **contentp)
+{
+ char *made;
+
+ if (wpe_ai_signed_write_text(f, real, look, *contentp, &made) != 0) return -1;
+ if (!made) return 0;
+ free(*contentp);
+ *contentp = made;
+ return 0;
+}
+
 /**
  * ai_agent_commit_write - Approve and write `content` to `path`, reloading it if open.
  * @op: the running agent task (its window owns the pane); @tool: write_file or
  * apply_patch, for the deny line; @path: the file, as the agent named it;
- * @content: its new text, NULL when the model sent none.
+ * @contentp: its new text, malloc'd by the caller, which frees what it holds
+ * after (NULL when the model sent none); a file with a byte order mark gets
+ * the signed copy in its place (ai_agent_sign_content).
  *
  * Shared by write_file and apply_patch so both go through the same review: a
  * file inside the workspace follows the permission dial (ai_agent_approve_write),
@@ -17450,8 +17478,9 @@ static char *ai_agent_write_stopped(ai_async_op *op, const char *result)
  * continuation hands the model its result).
  */
 static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char *path,
-                                   const char *content, int *waits)
+                                   char **contentp, int *waits)
 {
+ char *content = *contentp;
  FENSTER *f = op->f;
  char real[WPE_PATH_RESOLVED_MAX], sentence[WPE_WRITE_SENTENCE_MAX], *result;
  WpeWriteExpect look;
@@ -17468,6 +17497,9 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
   return ai_agent_report_write_moved(f, path);
  if (looked != 0) where = wpe_ai_scope_judge(f, path, WPE_SCOPE_WRITE, NULL, 0);
  if (looked == 0) window = wpe_ai_window_file_state(f, real, &look);
+ if (looked == 0 && ai_agent_sign_content(f, real, &look, contentp) != 0)
+  return ai_tool_error_alloc(AI_WRITE_SIGN_NO_MEMORY);
+ content = *contentp;
  replaced = window != WPE_AI_WINDOW_FILE_UNCHANGED;
  refused = replaced && !wpe_write_replacement_may_be_asked(real);
  if (refused) window = WPE_AI_WINDOW_FILE_UNCHANGED;   /* a refused replacement is never asked about */
@@ -19112,7 +19144,7 @@ static enum ai_tool_step ai_agent_tool_write_file(ai_async_op *op, const char *p
  char *content = NULL, *result;
  int waits;
  if (firstnl) content = ai_tool_body_content(firstnl);   /* final newline included */
- result = ai_agent_commit_write(op, AI_TOOL_WRITE_FILE, path, content, &waits);
+ result = ai_agent_commit_write(op, AI_TOOL_WRITE_FILE, path, &content, &waits);
  free(content);
  if (waits) return ai_step_waits(text);
  return ai_step_result(text, result);
@@ -19151,7 +19183,7 @@ static enum ai_tool_step ai_agent_apply_patch(ai_async_op *op, const char *path,
  if (!old) return ai_step_result(text, ai_read_refusal_result(real, &o, AI_PATCH_NO_FILE_RESULT));
  if (!firstnl) result = strdup(AI_PATCH_NO_BLOCKS_RESULT);
  else if (!ai_apply_search_replace(old, firstnl + 1, &newc, perr, sizeof perr)) result = ai_tool_error_alloc(perr);
- else result = ai_agent_commit_write(op, AI_TOOL_APPLY_PATCH, path, newc, &waits);
+ else result = ai_agent_commit_write(op, AI_TOOL_APPLY_PATCH, path, &newc, &waits);
  free(old);
  free(newc);
  if (waits) return ai_step_waits(text);

@@ -875,6 +875,11 @@ typedef enum {
  WPE_AI_WINDOW_FILE_CHANGED
 } WpeAiWindowFile;
 WpeAiWindowFile wpe_ai_window_file_state(struct FNST *f, const char *real, const WpeWriteExpect *x);
+/* The assistant's whole text for the file at @real with the file's byte
+ * order mark first: @made gets a malloc'd copy, or NULL when @text goes as it
+ * is.  0, or -1 out of memory.  See we_ai_ws.c. */
+int   wpe_ai_signed_write_text(struct FNST *f, const char *real, const WpeWriteExpect *x,
+                               const char *text, char **made);
 /* Write a whole file the assistant's way: a Save, at the place the look
  * resolved (@real, written as it is, the last link not followed) and into
  * the file the look saw (@x).  0 when the file holds @text, -1 with the

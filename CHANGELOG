@@ -33,9 +33,10 @@ Bugs fixed in 1.6.x:
 * A file that starts with a UTF-8 byte order mark (Windows editors write
   one) no longer shows the mark before its first line: the line starts at
   its first letter and Home goes there.  Save writes the mark back, so the
-  file keeps it, and so does the assistant's write of an open file.  A B
-  left of the line-ending letter in the window's bottom frame says the file
-  has the mark, and File > UTF-8 BOM takes it away or adds it.
+  file keeps it, and so does the assistant's write of the file.  A B left
+  of the line-ending letter in the window's bottom frame says the file has
+  the mark, and File > UTF-8 BOM takes it away or adds it.  In a read-only
+  window it and File > Line Breaks say the window is read-only.
 * A right-to-left override, an embedding or isolate, a direction mark or a
   byte order mark inside a file is no longer sent to the terminal or to the
   graphical window as itself, where a screen that reorders text could show

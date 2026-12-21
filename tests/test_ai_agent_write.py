@@ -951,9 +951,9 @@ BOM = b"\xef\xbb\xbf"
 
 
 def test_agent_write_keeps_the_files_byte_order_mark(tmp_path):
-    """The model reads an open file's text without its byte order mark (the
-    window does not show it); its write of the whole file still starts with
-    the mark, as the user's own Save does."""
+    """The model's whole text for an open file lacks the file's byte order
+    mark (the window does not hold it); the write still starts with the
+    mark, as the user's own Save does."""
     t = tmp_path / "t.c"
     trace = _trace_of(tmp_path)
     with WpeSession(str(tmp_path), BOM + OLD.encode(), env_extra=_agent_env(trace, NEW_REPLY),
@@ -963,3 +963,46 @@ def test_agent_write_keeps_the_files_byte_order_mark(tmp_path):
         written = t.read_bytes()
         s.key("a", delay=0.5)
     assert written == BOM + b"int main(void){return 7;}\n", "%r" % written
+
+
+def test_agent_write_keeps_the_mark_of_a_file_no_window_holds(tmp_path):
+    """A file with a byte order mark that no window holds: the model's whole
+    text without the mark is still written with it, as a Save of the file
+    would, and r puts the old bytes back, mark and all.  A file the write
+    makes gets no mark."""
+    t = tmp_path / "t.c"
+    t.write_bytes(BOM + OLD.encode())
+    trace = _trace_of(tmp_path)
+    turns = ("TOOL write_file t.c\nint main(void){return 7;}\n@@END"
+             "@@TURN@@TOOL write_file n.c\nint n;\n@@END"
+             "@@TURN@@DONE changed t.c")
+    with WpeSession(str(tmp_path), "int u;\n", env_extra=_agent_env(trace, turns),
+                    filename="u.c") as s:
+        _ask(s, "change the return value in t.c")
+        _wait_review(s, trace)
+        written = t.read_bytes()
+        made = (tmp_path / "n.c").read_bytes()
+        _revert_review(s, trace)
+    assert written == BOM + b"int main(void){return 7;}\n", "%r" % written
+    assert made == b"int n;\n", "%r" % made
+    assert t.read_bytes() == BOM + OLD.encode(), "r did not give the mark back: %r" % t.read_bytes()
+
+
+def test_under_ask_the_box_shows_the_mark_the_write_keeps(tmp_path):
+    """Under ask the box shows what the write puts in the file: the model's
+    text lacks the file's byte order mark and the write keeps it, so the
+    first line, which the model did not change, is not shown as changed."""
+    t = tmp_path / "t.c"
+    t.write_bytes(BOM + b"int a;\nint b;\n")
+    trace = _trace_of(tmp_path)
+    turns = "TOOL write_file t.c\nint a;\nint c;\n@@END@@TURN@@DONE ok"
+    with WpeSession(str(tmp_path), "int u;\n", env_extra=_agent_env(trace, turns, "ask"),
+                    filename="u.c") as s:
+        _ask(s, "change b in t.c")
+        assert _wait_screen(s, "int c;"), _trace_text(trace)
+        box = s.display()
+        s.key("y", delay=1.0)
+        assert _wait_trace(s, trace, "agent done"), _trace_text(trace)
+    first_changed = [r for r in box if "+int a;" in r or "-int a;" in r or "-\\ufeff" in r]
+    assert not first_changed, "the box shows the first line changed:\n" + "\n".join(box)
+    assert t.read_bytes() == BOM + b"int a;\nint c;\n", "%r" % t.read_bytes()

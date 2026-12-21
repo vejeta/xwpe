@@ -59,6 +59,9 @@ typedef struct WpeEolInfo {
    mark to write. */
 #define E_BOM_NONE            0
 #define E_BOM_HAD             1
+/* The bytes of the UTF-8 byte order mark: enough of a file to tell whether
+   it starts with one. */
+#define E_EOL_SIGNATURE_BYTES 3
 
 /* What a window does with a file's bytes it takes whole. */
 typedef enum {
@@ -85,7 +88,7 @@ int     e_eol_read_bytes_into(const unsigned char *bytes, size_t n, BUFFER *b, i
 size_t  e_eol_text(BUFFER *b, int ya, int xa, int ye, int xe, int eol, int keep_final,
                    char **out);
 int     e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final);
-int     e_eol_signed_text(const BUFFER *b, const char *text, char **made);
+int     e_eol_signed_text(int bom, const char *text, char **made);
 size_t  e_eol_signature_len(const char *text);
 int     e_eol_default(const ECNT *cn);
 void    e_eol_set_default(ECNT *cn, int data_key);

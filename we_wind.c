@@ -2371,16 +2371,16 @@ int e_pr_filetype(FENSTER *f)
  * @f: the window.
  *
  * The style is the line-ending owner's; this is the window's part: a window
- * that is not a text file, or is closed to changes, keeps its style, and the
- * frame shows the new letter and the modified star at once, so the user sees
- * what the next Save will write.
+ * that is not a text file, or is closed to changes, keeps its style (a closed
+ * window says why), and the frame shows the new letter and the modified star
+ * at once, so the user sees what the next Save will write.
  * Return: 0, as a menu command does.
  */
 int e_window_eol_toggle(FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
 
- if (b == NULL || wpe_window_read_only(f))
+ if (b == NULL || wpe_window_refuses_edit(f))
   return(0);
  if (e_eol_change(b, e_eol_other(b)))
  {
@@ -2398,14 +2398,15 @@ int e_window_eol_toggle(FENSTER *f)
  * What the user gets: as in other editors' "Save with Encoding", a file can
  * lose the signature a tool does not want, or get the one a Windows tool
  * needs.  A window that is not a text file, or is closed to changes, keeps
- * its mark; the frame shows the B and the modified star at once.
+ * its mark (a closed window says why); the frame shows the B and the
+ * modified star at once.
  * Return: 0, as a menu command does.
  */
 int e_window_bom_toggle(FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
 
- if (b == NULL || wpe_window_read_only(f))
+ if (b == NULL || wpe_window_refuses_edit(f))
   return(0);
  e_eol_bom_toggle(b);
  e_pr_filetype(f);

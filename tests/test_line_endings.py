@@ -697,3 +697,21 @@ def test_file_utf8_bom_drops_and_adds_the_mark(tmp_path):
         added = s.disk("t.txt")
     assert dropped == b"a\nb\n", dropped
     assert added == BOM + b"a\nb\n", added
+
+
+READ_ONLY_SAY = "Read-only window: the text is unchanged"
+
+
+@pytest.mark.parametrize("key", [BOM_KEY, LINE_BREAKS_KEY])
+def test_a_read_only_window_keeps_its_mark_and_style_and_says_so(tmp_path, key):
+    """File > UTF-8 BOM and File > Line Breaks in a read-only window change
+    nothing, as every other edit there, and say why, so the user does not
+    take the silence for a change the next Save would write."""
+    with EditSession(str(tmp_path), BOM + b"a\r\nb\r\n", filename="t.txt",
+                     file_mode=0o444) as s:
+        s.send([FILE_MENU, key])
+        said = s.display()[-1]
+        assert _frame_cell(s, FRAME_BOM_COL) == LETTER_BOM, s.display()
+        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_CRLF, s.display()
+        assert _frame_cell(s, FRAME_MODIFIED_COL) != "*", s.display()
+    assert READ_ONLY_SAY in said, said
