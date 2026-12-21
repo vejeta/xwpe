@@ -23,6 +23,7 @@ import errno
 import os
 import pty
 import re
+import resource
 import shutil
 import signal
 import socket
@@ -33,8 +34,8 @@ import tempfile
 import pytest
 
 import host_git
-from contain_support import (CHANNEL_READ_MAX, PROBE_SRC, channel_status, probe_lines, read_text,
-                             run_commands)
+from contain_support import (CHANNEL_READ_MAX, NORUN_FLAG, PROBE_SRC, channel_status, probe_lines,
+                             read_text, run_commands)
 from gui_owner import process_running, scaled
 from host_tools import needs, require
 from build_config import requires
@@ -154,12 +155,14 @@ class Held:
         return probe_lines(self.out)
 
 
-def run_held(helper_bin, options, command, timeout=RUN_TIMEOUT_S):
-    """Run @command under `--stage2 @options --` with the channel on the standard input."""
+def run_held(helper_bin, options, command, timeout=RUN_TIMEOUT_S, preexec=None):
+    """Run @command under `--stage2 @options --` with the channel on the standard input
+    (@preexec, when given, runs in the helper's process before it starts)."""
     mine, theirs = socket.socketpair()
     try:
         proc = subprocess.Popen([helper_bin, "--stage2"] + list(options) + ["--"] + [str(c) for c in command],
-                                stdin=theirs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                stdin=theirs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                preexec_fn=preexec)
         theirs.close()
         out, _ = proc.communicate(timeout=timeout)
         data = mine.recv(CHANNEL_READ_MAX)
@@ -436,6 +439,63 @@ def test_an_entry_that_is_another_file_since_it_was_listed_is_not_granted(helper
     done = run_held(helper, stepped(options, "--ro", str(folder), "--rw-id", listed),
                     floor_probe(place, "write", entry))
     assert done.lines().get("write") != "ok" and entry.read_text() == "b", done.out
+
+
+# ---- the places the editor planned (--same) ------------------------------------------------
+
+PLACES_MANY = 200                # more planned places than the low descriptor limit leaves room for
+LOW_DESCRIPTOR_LIMIT = 64        # a soft limit on open descriptors below that; the hard one is kept
+
+
+def low_descriptor_limit():
+    """In the helper's process before it starts: the soft limit on open descriptors lowered, as a
+    user's shell or service may leave it."""
+    hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    resource.setrlimit(resource.RLIMIT_NOFILE, (LOW_DESCRIPTOR_LIMIT, hard))
+
+
+def many_planned_places(tmp_path):
+    """PLACES_MANY folders, each granted read-only and planned (--same) with its identity: the options."""
+    extra = []
+    for number in range(PLACES_MANY):
+        folder = tmp_path / ("place%03d" % number)
+        folder.mkdir()
+        extra += ["--ro", str(folder), "--same", identity(str(folder))]
+    return extra
+
+
+def test_many_planned_places_start_under_a_low_descriptor_limit_and_the_command_keeps_it(helper, tmp_path):
+    """The helper holds every planned place open from the comparison to the rule made on it.  A view
+    of more places than the soft limit on open descriptors leaves room for still starts, with no place
+    called replaced, and the command gets the limit the user had."""
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    extra = many_planned_places(tmp_path)
+    done = run_held(helper, stepped(options, *extra), ["/bin/sh", "-c", "ulimit -Sn"], preexec=low_descriptor_limit)
+    assert "was replaced" not in done.out and not done.refused, \
+        "an unchanged place was called replaced for want of descriptors: %s" % done.out
+    assert done.status == 0 and done.out.split() == [str(LOW_DESCRIPTOR_LIMIT)], \
+        "the command did not run with the user's own limit on open descriptors: %r %r" % (done.status, done.out)
+
+
+def no_descriptor_room():
+    """In the helper's process before it starts: both limits on open descriptors below the places."""
+    resource.setrlimit(resource.RLIMIT_NOFILE, (LOW_DESCRIPTOR_LIMIT, LOW_DESCRIPTOR_LIMIT))
+
+
+def test_places_beyond_the_hard_descriptor_limit_are_not_called_replaced(helper, tmp_path):
+    """When even the hard limit leaves no room to hold every planned place, nothing runs, and the
+    start says it could not run for want of open files: no folder nobody touched is named replaced."""
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    marker = tmp_path / "ran.txt"
+    extra = many_planned_places(tmp_path)
+    done = run_held(helper, stepped(options, *extra), ["/bin/sh", "-c", "echo ran > %s" % marker],
+                    preexec=no_descriptor_room)
+    assert not marker.exists(), "the command ran with places that were not compared: %s" % done.out
+    assert "was replaced" not in done.out, "an unchanged place was called replaced: %s" % done.out
+    assert done.status == NORUN_FLAG | errno.EMFILE, \
+        "the channel does not say the command could not run for want of open files: %r %s" % (done.status, done.out)
 
 
 def protected_in_granted(helper_bin, tmp_path):

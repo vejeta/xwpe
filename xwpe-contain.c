@@ -43,6 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/select.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -65,6 +66,11 @@
 #define HELPER_PROBE_LINE_MAX 512       /* the probe's one line */
 #define HELPER_NULL_DEVICE "/dev/null"
 #define HELPER_SAY_CHANGED "xwpe-contain: a place was replaced after it was planned, so nothing is run: "
+#define HELPER_SAY_NO_ROOM "xwpe-contain: the planned places cannot all be held open at once, so nothing is run\n"
+#define HELPER_FDS_SPARE 64             /* descriptors besides the places: standard ones, channel, ruleset, canaries */
+#define HELPER_PLACE_SAME    0          /* helper_place_open: the planned place, held open */
+#define HELPER_PLACE_CHANGED 1          /* ... gone, a link the user could have made, or another identity */
+#define HELPER_PLACE_NO_ROOM 2          /* ... not opened: no descriptor was left */
 #define HELPER_KEPT_MIN 3               /* the kept copy of the helper stream lies above the standard three */
 #define HELPER_MARKS_MAX 100000         /* the most lines --say-mark writes */
 #define HELPER_WORDS_STDERR (-1)        /* the helper's words go to the descriptor 2 it was started with */
@@ -87,6 +93,9 @@ typedef struct {
  const char **entry;                    /* each points into argv */
  WpeLockPinned *opened;                 /* the place of each entry and its descriptor, -1 when not opened */
  int n;
+ int no_room;                           /* 1 when an entry could not be opened for want of a descriptor */
+ struct rlimit limit;                   /* the soft and hard limit on descriptors the helper was started with */
+ int raised;                            /* 1 when the soft limit was raised to hold the places */
 } HelperPlaces;
 
 static volatile sig_atomic_t helper_child_ended;
@@ -553,9 +562,11 @@ static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, Help
 /**
  * helper_place_open - Open one --same entry the way the editor did, and compare it with the plan.
  * @entry: "DEV:INO:PATH"; @fd: receives the descriptor of the place when it is the planned one.
- * Return: 1 when the place, opened inside the sandbox the way the editor opened it (we_pin.h), is
- * gone, is a link the user could have made, or has another device or inode; 0 when it is the same
- * (@fd is then open and close-on-exec, the helper's to keep and to close).
+ * Return: HELPER_PLACE_CHANGED when the place, opened inside the sandbox the way the editor opened it
+ * (we_pin.h), is gone, is a link the user could have made, or has another device or inode;
+ * HELPER_PLACE_NO_ROOM when no descriptor was left to open it, which says nothing of the place;
+ * HELPER_PLACE_SAME when it is the same (@fd is then open and close-on-exec, the helper's to keep and
+ * to close).
  */
 static int helper_place_open(const char *entry, int *fd)
 {
@@ -566,20 +577,61 @@ static int helper_place_open(const char *entry, int *fd)
 
  want_dev = strtoull(entry, &end, 10);
  if (*end != ':')
-  return 1;
+  return HELPER_PLACE_CHANGED;
  want_ino = strtoull(end + 1, &end, 10);
  if (*end != ':')
-  return 1;
+  return HELPER_PLACE_CHANGED;
  opened = wpe_pin_open(end + 1);
+ if (opened < 0 && (errno == EMFILE || errno == ENFILE))
+  return HELPER_PLACE_NO_ROOM;
  if (opened < 0)
-  return 1;
+  return HELPER_PLACE_CHANGED;
  if (fstat(opened, &st) != 0 || (unsigned long long)st.st_dev != want_dev ||
      (unsigned long long)st.st_ino != want_ino) {
   close(opened);
-  return 1;
+  return HELPER_PLACE_CHANGED;
  }
  *fd = opened;
- return 0;
+ return HELPER_PLACE_SAME;
+}
+
+/**
+ * helper_room_for_places - Let this process hold every planned place open at once.
+ * @places: the --same entries; their count decides the room, and the limit the helper was started
+ * with is kept in @places to be given back.
+ *
+ * What the user gets: a view with more folders than the soft limit on open descriptors leaves room
+ * for still starts, and no unchanged folder is called replaced because a descriptor ran out.  The
+ * soft limit is raised only as far as the hard one allows, and only when the places need it.
+ */
+static void helper_room_for_places(HelperPlaces *places)
+{
+ struct rlimit want;
+ rlim_t need = (rlim_t)places->n + HELPER_FDS_SPARE;
+
+ places->raised = 0;
+ if (getrlimit(RLIMIT_NOFILE, &places->limit) != 0)
+  return;
+ if (places->limit.rlim_cur == RLIM_INFINITY || places->limit.rlim_cur >= need)
+  return;
+ want = places->limit;
+ want.rlim_cur = need;
+ if (want.rlim_max != RLIM_INFINITY && want.rlim_cur > want.rlim_max)
+  want.rlim_cur = want.rlim_max;
+ places->raised = setrlimit(RLIMIT_NOFILE, &want) == 0;
+}
+
+/**
+ * helper_room_give_back - Put back the soft limit on open descriptors the helper was started with.
+ * @places: what helper_room_for_places kept.
+ *
+ * What the user gets: the command runs with the limit the user's session gave it, not the room the
+ * helper took to hold the places.  Called once the places are closed, before the command exists.
+ */
+static void helper_room_give_back(const HelperPlaces *places)
+{
+ if (places->raised)
+  setrlimit(RLIMIT_NOFILE, &places->limit);
 }
 
 /**
@@ -605,22 +657,40 @@ static void helper_close_places(HelperPlaces *places)
  * @places: the --same entries; each place that is the planned one gets its descriptor in @places->opened.
  * Return: its number in the editor's list, or -1 when every place is the same.  The descriptors stay
  * open: the rules of the profile are made on them (WpeLockProfile.pinned), never from the path again.
+ * A place that could not be opened for want of a descriptor ends the look too, with @places->no_room
+ * set: it was not found changed.
  */
 static int helper_first_changed(HelperPlaces *places)
 {
- int i;
+ int i, rc;
 
  for (i = 0; i < places->n; i++) {
   places->opened[i].path = wpe_pin_entry_path(places->entry[i]);
   places->opened[i].fd = -1;
  }
  for (i = 0; i < places->n; i++) {
-  if (helper_place_open(places->entry[i], &places->opened[i].fd)) {
+  rc = helper_place_open(places->entry[i], &places->opened[i].fd);
+  if (rc != HELPER_PLACE_SAME) {
    helper_close_places(places);
+   places->no_room = rc == HELPER_PLACE_NO_ROOM;
    return i;
   }
  }
  return -1;
+}
+
+/**
+ * helper_give_up_no_room - End without running the command: the planned places could not all be
+ * held open, so they could not all be compared.
+ *
+ * What the user gets: the start says it could not run the command for want of open files, never that
+ * a folder nobody touched was replaced.
+ */
+static int helper_give_up_no_room(void)
+{
+ helper_say(HELPER_SAY_NO_ROOM);
+ helper_tell(WPE_CONTAIN_NORUN_FLAG | (EMFILE & WPE_CONTAIN_NORUN_ERRNO_MASK));
+ return WPE_CONTAIN_HELPER_EXEC_FAILED;
 }
 
 /**
@@ -761,7 +831,10 @@ int main(int argc, char **argv)
  wpe_platform_not_dumpable();
  /* First of all, before the restrictions and before any place is read: the sandbox is finished, and
     each place it shows must be the folder the editor planned. */
+ helper_room_for_places(&places);
  changed = helper_first_changed(&places);
+ if (changed >= 0 && places.no_room)
+  return helper_give_up_no_room();
  if (changed >= 0)
   return helper_give_up_changed(&places, changed);
  /* The rules of the profile are made on the descriptors just compared, so nothing is resolved again
@@ -770,6 +843,7 @@ int main(int argc, char **argv)
  lock.npinned = (size_t)places.n;
  err = helper_restrict(&lock, &held);
  helper_close_places(&places);
+ helper_room_give_back(&places);
  free(places.entry);
  free(places.opened);
  if (err != 0)
