@@ -109,3 +109,38 @@ def test_a_header_without_its_end_mark_is_reported_at_its_row(tmp_path):
         assert _position(s) == (3, 6)
     finally:
         s.close()
+
+
+DOWN = "\033[B"
+END = "\033[F"
+WHEEL_UP = "\033[<64;10;10M"     # SGR report of the wheel turned up
+LINK_ROW = HBG + "abc" + HED + HBG + "def" + HED + "XYZ"
+LINK_ROW_SHOWN = "abcdefXYZ"     # what the user reads: the marks take no cell
+
+
+def _end_of_shown_row(session):
+    """The screen column just past the shown link row, and the cursor's
+    column, as the terminal has them."""
+    rows = session.display(drain=0.3)
+    hits = [r.find(LINK_ROW_SHOWN) for r in rows if LINK_ROW_SHOWN in r]
+    assert hits, "the link row is not on the screen:\n%s" % "\n".join(rows)
+    return hits[0] + len(LINK_ROW_SHOWN), session.screen.cursor.x
+
+
+def test_a_wheel_turn_keeps_the_cursor_after_the_last_link(tmp_path):
+    """The marks of a help page's links take no cell, so the cursor at the
+    end of a row of links stands right after its last character, and a turn
+    of the wheel, which places the cursor again without moving it, leaves it
+    there instead of two cells right for every mark before it."""
+    s = _open_page(str(tmp_path), [LINK_ROW])
+    try:
+        s.key(DOWN, END, delay=0.8)
+        end, typed = _end_of_shown_row(s)
+        assert typed == end, "after End the cursor is in column %d, the " \
+            "row ends at %d" % (typed, end)
+        s.key(WHEEL_UP, delay=0.8)
+        end, wheeled = _end_of_shown_row(s)
+        assert wheeled == end, "after the wheel the cursor is in column " \
+            "%d, the row ends at %d" % (wheeled, end)
+    finally:
+        s.close()

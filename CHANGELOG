@@ -37,6 +37,14 @@ Bugs fixed in 1.6.x:
 * A combining accent or a zero-width joiner in a file no longer breaks the
   console screen.  The text after it used to move to the next row and the
   window frame fell apart; the mark now keeps its own cell.
+* On X11 and Wayland, an accent with no letter before it is drawn inside
+  its own cell, as on the console, instead of over the character after it.
+* A window scrolled right so that its left edge falls inside a wide letter
+  (a CJK letter, an emoji) or a tab shows blanks for the part still in view.
+  It used to show a stray character there, such as a soft hyphen.
+* On a help page, the cursor stays on its character when you turn the mouse
+  wheel or move the window.  It used to jump two columns right for every
+  link before it on the row.
 * A wide character (an emoji, a CJK letter) that falls on the last column of
   a window is no longer drawn over the scroll bar.  That cell stays blank;
   scroll right to read the character.
