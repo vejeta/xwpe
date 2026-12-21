@@ -70,7 +70,12 @@ Bugs fixed in 1.6.x:
   manager, and a program's own accent was dropped from its screen.  The
   keys of a field and of the assistant's input row now step over a letter
   and its accent together, and a paste into a field is cut between
-  letters.
+  letters.  A wide letter or a character shown as an escape that does not
+  fit at a field's right edge is left out of view instead of being drawn
+  over the field's edge and the button beside it.
+* Up and Down in the assistant's input keep the column the caret is seen
+  in.  On a line with letters such as the euro sign the caret used to land
+  inside a letter, and the next key typed broke it.
 * A wide character (an emoji, a CJK letter) that falls on the last column of
   a window is no longer drawn over the scroll bar.  That cell stays blank;
   scroll right to read the character.
