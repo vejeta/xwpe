@@ -1276,10 +1276,18 @@ project that leads out counts as outside) and judges where a path really lands:
   yet show what git work did to your
   branches or undo it, and a command that deletes commits by hand is not
   reported. Setting `safe.bareRepository` to `explicit`
-  in your own git config is recommended. A link on your `PATH` that leads into
-  a wide folder (your home, a folder directly below it, another user's home)
-  brings only the program file, and a folder that holds your configuration,
-  data, state or cache folder is never shown. The edit hook sees only the
+  in your own git config is recommended. A program on your `PATH` that is a
+  link is followed only inside the folder tree its own `bin` folder belongs
+  to (npm's `bin/x -> ../lib/node_modules/...`, ghcup, pipx, uv, Homebrew).
+  A link that leads anywhere else (`~/.local/bin/tool -> ~/mytools/tool`,
+  `~/bin/t -> ~/src/t/build/t`, a link in a folder in /tmp to a file of your
+  home), or into a settings folder or a place your credentials are kept in,
+  is not followed: the program is not found and the folder it leads to is
+  not shown. The pane says once which folder to add to `AIContainRead` (the
+  assistant's commands) or `AIHostRead` (your hosted command); listing your
+  home instead shows it read-only with its credential places hidden. A
+  folder that holds your configuration, data, state or cache folder is never
+  shown. The edit hook sees only the
   folder of your configuration named like its program (and `~/.clang-format`,
   `~/.editorconfig`, `~/.prettierrc*`), not the rest of it; a formatter that
   keeps its settings elsewhere formats in its default style, and
@@ -1461,7 +1469,8 @@ project that leads out counts as outside) and judges where a path really lands:
   switches off the assistant's own commands.
   The programs under your home that its `PATH` names, and the toolchain folders
   (`~/.cargo`, `~/.rustup`, `~/.sdkman`, `~/.nvm`, `~/.local/bin`,
-  `~/.local/share/pipx`, `~/.pyenv`, `~/go`), are shown read-only, so its
+  `~/.local/share/pipx`, `~/.local/share/uv/tools`, `~/.local/share/uv/python`,
+  `~/.pyenv`, `~/go`), are shown read-only, so its
   tools still run. Anything else it needs from your home, a script or a data
   folder, you list: `AIHostRead` (folders, colon separated, read-only) and
   `AIHostWrite` (folders it may also change), in your own config file, as the

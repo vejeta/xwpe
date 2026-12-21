@@ -63,6 +63,7 @@ static int contain_check_reach(const WpeContainView *v);
 static int contain_check_reach_covered(const WpeContainView *v);
 static const char *contain_place_why_not(const WpeContainView *v, const char *place, int shown);
 static const char *contain_name_why_place(const WpeContainView *v, const char *real);
+static int contain_runtime_touches(const char *real);
 static void contain_say_reach(WpeContainView *v, const char *real, const char *why, const char *key);
 static int contain_cover_reach(WpeContainView *v);
 static int contain_credential_listed_note(WpeContainView *v, const char *real);
@@ -1442,6 +1443,8 @@ void wpe_contain_view_free(WpeContainView *v)
  wpe_contain_list_free(&v->additive_roots);
  wpe_contain_list_free(&v->hidden);
  wpe_contain_list_free(&v->credential_listed);
+ wpe_contain_list_free(&v->links_unshown);
+ wpe_contain_list_free(&v->links_unshown_from);
  contain_reach_free(v);
 }
 
@@ -3223,7 +3226,8 @@ unsigned wpe_contain_test_system_reads(void)
    when they are there, so an empty home does not mean a compiler, an
    interpreter or a module cache that cannot be found. */
 static const char *const contain_toolchain_homes[] = {
- ".cargo", ".rustup", ".sdkman", ".nvm", ".local/bin", ".local/share/pipx", ".pyenv", "go", NULL
+ ".cargo", ".rustup", ".sdkman", ".nvm", ".local/bin", ".local/share/pipx", ".local/share/uv/tools",
+ ".local/share/uv/python", ".pyenv", "go", NULL
 };
 
 /* Hidden in every sandbox whatever is bound over them: the places a home
@@ -3801,42 +3805,171 @@ static int contain_link_gate(WpeContainView *v, const char *dir)
  return 0;
 }
 
+#define CONTAIN_LINK_TREE_BIN "bin"     /* the PATH folder name whose parent is a tool's own install tree */
+
 /**
- * contain_link_target_add - Show what a link on the PATH leads to, as little
- * as the gate allows.
+ * contain_link_tree_is_settings - Is @tree a settings folder itself: an XDG base folder or the
+ * configuration home?
+ * @v: the view; @tree: a real path.  Return: 1 when it is.
+ *
+ * What the user gets: ~/.config/bin on the PATH does not make every program's settings a tool's own
+ * tree, so its links show no other program's tokens.  A tree inside a settings folder (a tool's own,
+ * ~/.config/composer/vendor) is a tree as any other.
+ */
+static int contain_link_tree_is_settings(WpeContainView *v, const char *tree)
+{
+ size_t i;
+
+ contain_gate_prepare(v);
+ for (i = 0; i < v->gate_bases.n; i++)
+  if (strcmp(tree, v->gate_bases.v[i]) == 0)
+   return 1;
+ return v->gate_config[0] && strcmp(tree, v->gate_config) == 0;
+}
+
+/**
+ * contain_link_tree - The folder tree a PATH folder's links may lead into.
+ * @v: the view; @folder: the PATH folder (real path); @tree: receives the tree.
+ * Return: 1 with @tree set, or 0 when the folder has no tree: it is not named bin, its parent is "/"
+ * or a first-level folder, a home, a folder above one or another user's home beside it, a place the
+ * view hides (/var/tmp, a runtime folder) or one that holds such a place, a settings folder itself
+ * (an XDG base folder, the configuration home), a place the masks hide or one that holds such a
+ * place, or a place the first reason refuses (a second mount of the home).
+ *
+ * What the user gets: a tool's own links (npm's bin -> ../lib/node_modules, ghcup's bin -> ../ghc,
+ * Homebrew's bin -> ../Cellar) still lead to what they always did, and a link that points anywhere
+ * else in the home or the system brings nothing with it.
+ */
+static int contain_link_tree(WpeContainView *v, const char *folder, char *tree, size_t n)
+{
+ const char *slash = strrchr(folder, '/');
+ size_t i;
+
+ if (!slash || strcmp(slash + 1, CONTAIN_LINK_TREE_BIN) != 0 || (size_t)(slash - folder) + 1 > n)
+  return 0;
+ memcpy(tree, folder, (size_t)(slash - folder));
+ tree[slash - folder] = '\0';
+ if (contain_components(tree) < 2 || contain_name_why_place(v, tree))
+  return 0;
+ contain_gate_prepare(v);
+ for (i = 0; i < v->gate_homes.n; i++)
+  if (contain_inside(v->gate_homes.v[i], tree) || contain_dirname_is(tree, v->gate_homes.v[i]))
+   return 0;     /* a home, a folder above one, or another user's home beside it */
+ for (i = 0; i < v->hidden.n; i++)
+  if (contain_inside(v->hidden.v[i], tree))
+   return 0;     /* a place the view hides, or one that holds it: its links would show what it hides */
+ if (contain_link_tree_is_settings(v, tree))
+  return 0;
+ return !contain_mask_hit(v, v->home, tree);
+}
+
+/**
+ * contain_link_crosses - Does the way from @tree down to @real pass a settings folder?
+ * @v: the view; @tree: the link's tree; @real: the target, inside the tree.
+ * Return: 1 when an XDG base folder or the configuration home holds the target but not the tree.
+ * A tree that is itself inside a settings folder (~/.config/composer/vendor) crosses nothing on its
+ * way down.
+ */
+static int contain_link_crosses(WpeContainView *v, const char *tree, const char *real)
+{
+ size_t i;
+
+ contain_gate_prepare(v);
+ for (i = 0; i < v->gate_bases.n; i++)
+  if (contain_inside(real, v->gate_bases.v[i]) && !contain_inside(tree, v->gate_bases.v[i]))
+   return 1;
+ return v->gate_config[0] && contain_inside(real, v->gate_config) && !contain_inside(tree, v->gate_config);
+}
+
+/**
+ * contain_link_hidden - A PATH link leads into a place the masks hide or a runtime folder (an agent's
+ * sockets), or to a folder of its tree the gate does not show whole (the tree itself, through
+ * `x -> ..`): not shown, and not offered.
+ * @v: the view.  Return: 0.  Counted only: the pane does not suggest listing a credential place.
+ * (No line per link in the trace: a PATH folder can hold thousands.)
+ */
+static int contain_link_hidden(WpeContainView *v)
+{
+ v->names_dropped++;
+ return 0;
+}
+
+/**
+ * contain_link_unshown - Remember a PATH link whose target the view does not show, for the pane.
+ * @v: the view; @link: the link as found in its PATH folder; @real: the target's real path.
+ * Return: 0, or -1 out of memory.  The folder that holds the target is what the user would list; the
+ * pane names the first ones once per session (wpe_contain_link_note_once).
+ */
+static int contain_link_unshown(WpeContainView *v, const char *link, const char *real)
+{
+ char dir[WPE_PATH_SIZE];
+ char *slash;
+
+ contain_path_set(dir, sizeof dir, real);
+ slash = strrchr(dir, '/');
+ if (slash && slash != dir)
+  *slash = '\0';
+ v->names_dropped++;
+ if (contain_list_push(&v->links_unshown, dir) || contain_list_push(&v->links_unshown_from, link))
+  return -1;
+ return 0;
+}
+
+/**
+ * contain_link_candidate - Show @cand read-only when it lies inside the link's @tree and the gate allows it.
+ * Return: 1 when shown (@rc holds the list's answer), 0 when it was not a candidate.
+ */
+static int contain_link_candidate(WpeContainView *v, const char *tree, const char *cand, int *rc)
+{
+ if (!cand[0] || !contain_inside(cand, tree) || !contain_link_gate(v, cand))
+  return 0;
+ *rc = contain_list_add_existing(&v->ro, cand);
+ return 1;
+}
+
+/**
+ * contain_link_target_add - Show what a link on the PATH leads to, only inside the link's own tree.
  * @v: the view; @link: the link; @folder: the PATH folder it is in.
  *
- * Three candidates, the first that passes the gate is shown read-only: the
- * folder above the target's bin (an environment of its own), the target's
- * folder, the target program alone.  ~/.local/bin/mytool -> ~/bin/mytool gives
- * the one file, and the pane says the folder was too wide to show.
+ * A link is content of its folder, not a place the user listed: a target the view shows already is
+ * left as it is (a workspace stays writable, a listed home stays read-only with its masks); a target
+ * outside the link's tree (contain_link_tree), or reached through a settings folder or a hidden place
+ * on the way, is not shown and the pane names its folder once.  Inside the tree three candidates, the
+ * first the gate allows is shown read-only: the folder above the target's bin (an environment of its
+ * own), the target's folder, the target program alone.  The last goes through the gate too, so a link
+ * to the tree itself or to a folder the gate refuses (`~/.local/bin/x -> ..`) shows nothing.
  * Return: 0, or -1 out of memory.
  */
 static int contain_link_target_add(WpeContainView *v, const char *link, const char *folder)
 {
- char real[WPE_PATH_SIZE], dir[WPE_PATH_SIZE], up[WPE_PATH_SIZE], *slash, *base;
+ char real[WPE_PATH_SIZE], tree[WPE_PATH_SIZE], dir[WPE_PATH_SIZE], up[WPE_PATH_SIZE], *slash, *base;
+ int rc = 0;
 
  if (!realpath(link, real) || contain_inside(real, folder) || contain_target_shown(v, real) ||
      contain_under_any(&v->ro, real))
   return 0;
+ if (contain_mask_hit(v, v->home, real) || contain_runtime_touches(real))
+  return contain_link_hidden(v);
+ if (!contain_link_tree(v, folder, tree, sizeof tree) || !contain_inside(real, tree) ||
+     contain_link_crosses(v, tree, real))
+  return contain_link_unshown(v, link, real);
  contain_path_set(dir, sizeof dir, real);
  slash = strrchr(dir, '/');
  if (!slash || slash == dir)
   return 0;
  *slash = '\0';
  base = strrchr(dir, '/');
- if (base && base != dir && strcmp(base + 1, "bin") == 0) {
+ up[0] = '\0';
+ if (base && base != dir && strcmp(base + 1, CONTAIN_LINK_TREE_BIN) == 0) {
   contain_path_set(up, sizeof up, dir);
   *strrchr(up, '/') = '\0';
-  if (up[0] && contain_link_gate(v, up))
-   return contain_list_add_existing(&v->ro, up);
  }
- if (contain_link_gate(v, dir))
-  return contain_list_add_existing(&v->ro, dir);
- if (v->home[0] && contain_mask_hit(v, v->home, real))
-  return 0;     /* the program itself lies in a place that is hidden: not shown at all */
+ if (contain_link_candidate(v, tree, up, &rc) || contain_link_candidate(v, tree, dir, &rc))
+  return rc;
+ if (!contain_link_candidate(v, tree, real, &rc))
+  return contain_link_hidden(v);
  v->narrowed++;
- return contain_list_add_existing(&v->ro, real);
+ return rc;
 }
 
 /** contain_path_links_add - Show what each link of the shown PATH folder @real leads to. */
@@ -9417,6 +9550,88 @@ int wpe_contain_lane_credential_note(const WpeContainLane *lane, char *buf, size
  return said;
 }
 
+#define CONTAIN_LINK_NOTE_HEAD  "[AI] not shown to the command: "
+#define CONTAIN_LINK_NOTE_ITEM  "%s%s (PATH link %s)"
+#define CONTAIN_LINK_NOTE_MORE  " and %zu more"
+#define CONTAIN_LINK_NOTE_TAIL  ". List the folder in %s to show it."
+#define CONTAIN_LINK_NOTE_NAMES 2        /* the folders the line names (a pane line holds two long paths); the rest are counted */
+
+static WpeContainList contain_link_dirs;   /* the folders PATH links led to that a start did not show ... */
+static WpeContainList contain_link_froms;  /* ... the links, same order */
+static const char *contain_link_key;       /* ... and the key that would list them */
+static int contain_link_said;              /* the note was said in this session */
+
+/**
+ * contain_links_unshown_keep - Keep, for the pane, what a start's view left out of the PATH links.
+ * @v: the view of a start.  Only the first start that left something out is kept, until it is said.
+ */
+static void contain_links_unshown_keep(const WpeContainView *v)
+{
+ size_t i;
+
+ if (contain_link_said || contain_link_dirs.n || !v->links_unshown.n)
+  return;
+ contain_link_key = v->host_files ? CONTAIN_KEY_HOST_READ : CONTAIN_KEY_READ;
+ for (i = 0; i < v->links_unshown.n; i++)
+  if (contain_list_push(&contain_link_dirs, v->links_unshown.v[i]) ||
+      contain_list_push(&contain_link_froms, v->links_unshown_from.v[i]))
+   return;
+}
+
+/**
+ * contain_links_said_for - Is @p a profile whose left-out PATH links the pane tells the user about?
+ * The assistant's own commands and a hosted program (AIHostCommand, the claude CLI) are what the user
+ * runs and lists folders for; the editor's own git and hook runs are machinery with a PATH of its own.
+ */
+static int contain_links_said_for(const WpeContainProfile *p)
+{
+ return p->view == WPE_CONTAIN_VIEW_TOOL || p->view == WPE_CONTAIN_VIEW_HOST;
+}
+
+/** wpe_contain_test_links_unshown_keep - See we_contain.h. */
+void wpe_contain_test_links_unshown_keep(const WpeContainView *v)
+{
+ contain_links_unshown_keep(v);
+}
+
+/** contain_link_name_of - The program name of a PATH link (its last component), as the user types it. */
+static const char *contain_link_name_of(const char *link)
+{
+ const char *slash = strrchr(link, '/');
+
+ return slash ? slash + 1 : link;
+}
+
+/** contain_link_note_text - The note's words: the first folders left out, the links, the key. */
+static void contain_link_note_text(char *buf, size_t n)
+{
+ WpeFmtText t;
+ size_t i;
+
+ wpe_fmt_begin_shown(&t, buf, n);
+ wpe_fmt_add(&t, "%s", CONTAIN_LINK_NOTE_HEAD);
+ for (i = 0; i < contain_link_dirs.n && i < CONTAIN_LINK_NOTE_NAMES; i++)
+  wpe_fmt_add(&t, CONTAIN_LINK_NOTE_ITEM, i ? CONTAIN_PROBE_SEP : "", contain_link_dirs.v[i],
+              contain_link_name_of(contain_link_froms.v[i]));
+ if (contain_link_dirs.n > CONTAIN_LINK_NOTE_NAMES)
+  wpe_fmt_add(&t, CONTAIN_LINK_NOTE_MORE, contain_link_dirs.n - CONTAIN_LINK_NOTE_NAMES);
+ wpe_fmt_add(&t, CONTAIN_LINK_NOTE_TAIL, contain_link_key);
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED)
+  buf[0] = '\0';
+}
+
+/** wpe_contain_link_note_once - See we_contain.h. */
+int wpe_contain_link_note_once(char *buf, size_t n)
+{
+ if (contain_link_said || !contain_link_dirs.n)
+  return 0;
+ contain_link_note_text(buf, n);
+ contain_link_said = 1;
+ wpe_contain_list_free(&contain_link_dirs);
+ wpe_contain_list_free(&contain_link_froms);
+ return buf[0] != '\0';
+}
+
 /** wpe_contain_notice_reset - Let the notice be said again (the tests). */
 void wpe_contain_notice_reset(void)
 {
@@ -9424,6 +9639,9 @@ void wpe_contain_notice_reset(void)
  contain_notice_said = 0;
  contain_hosted_said = 0;
  contain_home_said = 0;
+ contain_link_said = 0;
+ wpe_contain_list_free(&contain_link_dirs);
+ wpe_contain_list_free(&contain_link_froms);
 }
 
 /* ---- the plan, and the one way to start ------------------------------------ */
@@ -9671,6 +9889,8 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   rc = (plan->wrap && plan->wrapper) ? 0 : -1;
   plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
   plan->child.unstarted_note = v.overlay_deep ? WPE_CHILD_NOTE_OVERLAY_DEEP : WPE_CHILD_NOTE_NONE;
+  if (contain_links_said_for(p))
+   contain_links_unshown_keep(&v);
   if (rc == 0 && p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_plan_env_hook_caches(plan, &v) != 0)
    rc = -1;
  }

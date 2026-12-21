@@ -4992,22 +4992,24 @@ static void test_the_vector_of_every_kind_of_name_has_the_one_owner_shape(void)
 #define SC_LINKS_PER_DIR  60       /* links into each of them */
 #define SC_LINKS_REFUSED  20       /* links into the home itself, which the gate refuses */
 
-/** sc_fill - Make the PATH folder of @root/path: SC_LINKS_PER_DIR links into each of SC_DIRS_ALLOWED folders
- * and SC_LINKS_REFUSED links into the home. */
+#define SC_PATH_FOLDER "opt/tools/bin"   /* a tool's own bin: its links may lead into opt/tools */
+
+/** sc_fill - Make the PATH folder @root/opt/tools/bin: SC_LINKS_PER_DIR links into each of SC_DIRS_ALLOWED
+ * folders of its own tree and SC_LINKS_REFUSED links into the home, outside the tree. */
 static void sc_fill(const char *root)
 {
 	char rel[PATH_MAX], target[PATH_MAX], name[PATH_MAX];
 	int d, k;
 
-	hv_dirs(root, "tools/path");
+	hv_dirs(root, SC_PATH_FOLDER);
 	for (d = 0; d < SC_DIRS_ALLOWED; d++) {
-		snprintf(rel, sizeof rel, "dirs/d%02d", d);
+		snprintf(rel, sizeof rel, "opt/tools/dirs/d%02d", d);
 		hv_dirs(root, rel);
 		for (k = 0; k < SC_LINKS_PER_DIR; k++) {
-			snprintf(rel, sizeof rel, "dirs/d%02d/f%02d", d, k);
+			snprintf(rel, sizeof rel, "opt/tools/dirs/d%02d/f%02d", d, k);
 			hv_path(target, sizeof target, root, rel);
 			mk_file(target, "x");
-			snprintf(name, sizeof name, "tools/path/l%02d-%02d", d, k);
+			snprintf(name, sizeof name, SC_PATH_FOLDER "/l%02d-%02d", d, k);
 			hv_link(root, target, name);
 		}
 	}
@@ -5015,7 +5017,7 @@ static void sc_fill(const char *root)
 		snprintf(rel, sizeof rel, "home/h%02d", k);
 		hv_path(target, sizeof target, root, rel);
 		mk_file(target, "x");
-		snprintf(name, sizeof name, "tools/path/h%02d", k);
+		snprintf(name, sizeof name, SC_PATH_FOLDER "/h%02d", k);
 		hv_link(root, target, name);
 	}
 }
@@ -5033,15 +5035,180 @@ static void test_a_path_folder_of_thousands_of_links_is_judged_once_for_each_fol
 	sc_fill(root);
 	hv_view(&v, root);
 	v.host_files = 0;
-	hv_path(folder, sizeof folder, root, "tools/path");
+	hv_path(folder, sizeof folder, root, SC_PATH_FOLDER);
 	wpe_contain_test_gate_counts_reset();
 	chk("the folder is shown", wpe_contain_test_path_folder_add(&v, folder), 0);
 	wpe_contain_test_gate_counts(&lookups, &calls);
 	chk("the homes, the XDG bases and the configuration home are read once for the view", (long)lookups, 1);
-	chk("each folder the links lead into is judged once, the refused one once too", (long)calls,
-	    SC_DIRS_ALLOWED + 1);
+	chk("each folder of the tree the links lead into is judged once", (long)calls, SC_DIRS_ALLOWED);
 	chk_true("and what the gate allowed is shown", v.ro.n >= SC_DIRS_ALLOWED + 1);
+	chk("every link into the home, outside the tree, is in the not-shown list", (long)v.links_unshown.n,
+	    SC_LINKS_REFUSED);
 	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-path-link-note-unit */
+static void test_the_links_left_out_are_said_once_with_their_folder_and_the_key_to_list_it(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], folder[PATH_MAX], home[PATH_MAX], line[1024], more[64];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	sc_fill(root);
+	hv_view(&v, root);
+	v.host_files = 0;
+	hv_path(folder, sizeof folder, root, SC_PATH_FOLDER);
+	hv_path(home, sizeof home, root, "home");
+	wpe_contain_notice_reset();
+	chk("nothing is said before a start left something out", wpe_contain_link_note_once(line, sizeof line), 0);
+	chk("the folder is shown", wpe_contain_test_path_folder_add(&v, folder), 0);
+	wpe_contain_test_links_unshown_keep(&v);
+	chk("the first start that left links out is said", wpe_contain_link_note_once(line, sizeof line), 1);
+	chk_true("in the pane's words", strncmp(line, "[AI] not shown to the command: ", 31) == 0);
+	chk_true("naming the folder the link leads to", strstr(line, home) != NULL);
+	chk_true("and the link by the name the user types", strstr(line, "(PATH link h") != NULL);
+	snprintf(more, sizeof more, " and %d more", SC_LINKS_REFUSED - 2);
+	chk_true("two are named and the rest counted", strstr(line, more) != NULL);
+	chk_true("the assistant's commands list it under AIContainRead", strstr(line, "in AIContainRead to show it") != NULL);
+	wpe_contain_test_links_unshown_keep(&v);
+	chk("a later start says nothing again", wpe_contain_link_note_once(line, sizeof line), 0);
+	wpe_contain_notice_reset();
+	v.host_files = 1;
+	wpe_contain_test_links_unshown_keep(&v);
+	wpe_contain_link_note_once(line, sizeof line);
+	chk_true("the hosted command lists it under AIHostRead", strstr(line, "in AIHostRead to show it") != NULL);
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
+/** ht_plan_wraps - Make and free the plan of @p for /bin/true in @ws.  Return: 1 when the plan wraps the start
+ * in a view (bubblewrap is there), else 0. */
+static int ht_plan_wraps(const WpeContainProfile *p, const char *ws)
+{
+	WpeContainPlan plan;
+	WpeChildSpec spec;
+	char *argv[] = { "/bin/true", NULL };
+	int wraps;
+
+	memset(&spec, 0, sizeof spec);
+	memset(&plan, 0, sizeof plan);
+	spec.argv = argv;
+	spec.cwd = ws;
+	wraps = wpe_contain_plan_make(&plan, p, &spec) == 0 && plan.wrap != NULL;
+	wpe_contain_plan_free(&plan);
+	return wraps;
+}
+
+/* @scenario SC-ai-contain-path-link-note-machinery */
+static void test_the_editors_own_hook_start_keeps_no_link_note(void)
+{
+	char root[PATH_MAX], ws[PATH_MAX], path[PATH_MAX * 2], target[PATH_MAX], line[1024];
+	const char *old = getenv("PATH");
+	char saved[PATH_MAX * 4];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	snprintf(saved, sizeof saved, "%s", old ? old : "/usr/bin:/bin");
+	hv_dirs(root, "opt/q");
+	hv_path(target, sizeof target, root, "home/h.txt");
+	mk_file(target, "x");
+	hv_link(root, target, "opt/q/h");
+	hv_path(ws, sizeof ws, root, "ws");
+	snprintf(path, sizeof path, "%s/opt/q:/usr/bin:/bin", root);
+	setenv("PATH", path, 1);
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	unsetenv(WPE_CONTAIN_ENV_MODE);
+	wpe_contain_mode_set(WPE_CONTAIN_MODE_STANDARD);
+	wpe_contain_system_forget();
+	wpe_contain_notice_reset();
+	if (ht_plan_wraps(&wpe_contain_hook, ws)) {
+		chk("a hook start that left a PATH link out keeps no note: the user did not run it",
+		    wpe_contain_link_note_once(line, sizeof line), 0);
+		chk_true("the assistant's own command does", ht_plan_wraps(&wpe_contain_tool, ws) &&
+		         wpe_contain_link_note_once(line, sizeof line) == 1);
+	} else
+		printf("SKIP: no sandbox view on this machine, the machinery's link note is not checked\n");
+	wpe_contain_notice_reset();
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_contain_system_forget();
+	setenv("PATH", saved, 1);
+	hv_restore(root);
+}
+
+/** ht_tree_shows - Does a PATH folder @rel/bin whose link `x -> ../agent/sock` stays in its tree show the
+ * tree's agent folder, when the view hides @hidden (a path below @root)? */
+static int ht_tree_shows(const char *root, const char *rel, const char *hidden)
+{
+	WpeContainView v;
+	char p[PATH_MAX], folder[PATH_MAX], agent[PATH_MAX];
+	int shown;
+
+	snprintf(p, sizeof p, "%s/agent", rel);
+	hv_dirs(root, p);
+	snprintf(p, sizeof p, "%s/agent/sock", rel);
+	hv_path(agent, sizeof agent, root, p);
+	mk_file(agent, "SOCK");
+	snprintf(p, sizeof p, "%s/bin", rel);
+	hv_dirs(root, p);
+	hv_path(folder, sizeof folder, root, p);
+	snprintf(p, sizeof p, "%s/bin/x", rel);
+	hv_link(root, "../agent/sock", p);
+	hv_view(&v, root);
+	v.host_files = 0;
+	hv_path(p, sizeof p, root, hidden);
+	wpe_contain_list_add(&v.hidden, p);
+	chk("the folder is shown", wpe_contain_test_path_folder_add(&v, folder), 0);
+	snprintf(p, sizeof p, "%s/agent", rel);
+	hv_path(agent, sizeof agent, root, p);
+	shown = list_has(&v.ro, agent);
+	wpe_contain_view_free(&v);
+	return shown;
+}
+
+/* @scenario SC-ai-contain-path-link-note-runtime */
+static void test_a_link_into_the_runtime_folder_is_not_offered_in_the_note(void)
+{
+	WpeContainView v;
+	char root[PATH_MAX], folder[PATH_MAX], run[PATH_MAX], sock[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_dirs(root, "run/gnupg");
+	hv_path(sock, sizeof sock, root, "run/gnupg/S.gpg-agent");
+	mk_file(sock, "AGENT");
+	hv_dirs(root, "opt/t/bin");
+	hv_link(root, sock, "opt/t/bin/gpg-agent");
+	hv_path(run, sizeof run, root, "run");
+	setenv("XDG_RUNTIME_DIR", run, 1);
+	hv_view(&v, root);
+	v.host_files = 0;
+	hv_path(folder, sizeof folder, root, "opt/t/bin");
+	chk("the folder is shown", wpe_contain_test_path_folder_add(&v, folder), 0);
+	chk_true("the agent's folder is not shown", !list_has(&v.ro, sock) && !list_has(&v.ro, run));
+	chk("and the note does not offer the agent's folder to list", (long)v.links_unshown.n, 0);
+	wpe_contain_view_free(&v);
+	unsetenv("XDG_RUNTIME_DIR");
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-path-link-hidden-tree-unit */
+static void test_a_bin_folder_whose_tree_is_a_hidden_place_or_holds_one_gives_its_links_nothing(void)
+{
+	char root[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	chk_true("a tree that is an ordinary folder shows its own agent folder", ht_tree_shows(root, "opt/a", "elsewhere"));
+	chk_true("a tree that is a hidden place (/var/tmp, a runtime folder) shows nothing",
+	         !ht_tree_shows(root, "p/rt", "p/rt"));
+	chk_true("a tree that holds a hidden place shows nothing", !ht_tree_shows(root, "q/r", "q/r/u"));
+	chk_true("a tree inside a hidden place is the tool's own (/tmp/x/bin)", ht_tree_shows(root, "z/x", "z"));
 	hv_restore(root);
 }
 
@@ -8369,6 +8536,10 @@ int main(int argc, char **argv)
 	test_a_word_of_the_command_line_in_the_home_is_not_shown_unless_listed();
 	test_the_vector_of_every_kind_of_name_has_the_one_owner_shape();
 	test_a_path_folder_of_thousands_of_links_is_judged_once_for_each_folder_it_leads_into();
+	test_the_links_left_out_are_said_once_with_their_folder_and_the_key_to_list_it();
+	test_a_bin_folder_whose_tree_is_a_hidden_place_or_holds_one_gives_its_links_nothing();
+	test_the_editors_own_hook_start_keeps_no_link_note();
+	test_a_link_into_the_runtime_folder_is_not_offered_in_the_note();
 	test_a_view_the_check_refuses_is_a_refusal_with_words_and_memory_is_the_only_failure();
 	test_a_place_listed_inside_a_credential_place_beside_a_wider_one_is_refused();
 	test_the_other_paths_of_a_folder_are_read_from_the_mount_table();

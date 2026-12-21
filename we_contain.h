@@ -414,6 +414,12 @@ int wpe_contain_home_note_once(int engine, char *buf, size_t n);
    Said once per session: 1 with the text in @buf, then 0.  The hosted command's AIHostRead keeps
    refusing such a place, so it has no note. */
 int wpe_contain_credential_note_once(int engine, char *buf, size_t n);
+/* The note for a program on the PATH that is a link out of its own folder tree (or into a settings or
+   credential folder on the way): the command was not shown where it leads, and the note names that
+   folder, the link, and the key to list it under (AIHostRead for the hosted command, AIContainRead
+   for the assistant's commands).  Said once per session, after the first start that left one out:
+   1 with the text in @buf, then 0. */
+int wpe_contain_link_note_once(char *buf, size_t n);
 /* Do the mount options of an overlay of these folders fit in one page?  Bubblewrap before
    0.12 passes them in one page (the editor then shows a git folder read-only past it);
    0.13 has no such limit.  1 when they fit, else 0. */
@@ -501,6 +507,8 @@ typedef struct WpeContainView {
  WpeContainList link_targets;    /* ... to these places, in the same order */
  unsigned uid, gid;              /* the user's own numbers inside (0: not asked for) */
  int narrowed;                   /* PATH links shown as the program file alone */
+ WpeContainList links_unshown;   /* the folders PATH links lead to that were not shown (out of the link's tree) ... */
+ WpeContainList links_unshown_from; /* ... and the link that led to each, same order */
  char room[WPE_PATH_SIZE];       /* a git view: the room of this start ("" for any other view) */
  int room_used_before;           /* ... and whether an earlier start had already been given it */
  WpeContainList rooms_ro;        /* ... and the stores and held rooms it was given to read, by room folder */
@@ -636,6 +644,8 @@ unsigned wpe_contain_test_system_reads(void);
 void wpe_contain_test_gate_counts(unsigned *lookups, unsigned *calls);
 void wpe_contain_test_gate_counts_reset(void);
 int wpe_contain_test_path_folder_add(WpeContainView *v, const char *folder);
+/* Keep a view's left-out PATH link folders for the pane, as a start does.  See wpe_contain_link_note_once. */
+void wpe_contain_test_links_unshown_keep(const WpeContainView *v);
 const char *const *wpe_contain_test_mask_home(void);
 const char *const *wpe_contain_test_mask_config(void);
 /* The probe line of a system the caller gives, and @os, its name from uname (for "none (<os>)"). */

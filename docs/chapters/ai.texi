@@ -1334,9 +1334,17 @@ outside as deleted); the assistant is told, and read-only git still works
 there.  The editor does not
 yet show what git work did to your branches or undo it, and a command that
 deletes commits by hand is not reported.  Setting @samp{safe.bareRepository} to
-@samp{explicit} in your own git config is recommended.  A link on your
-@env{PATH} that leads into a wide folder (your home, a folder directly below
-it, another user's home) brings only the program file, and a folder that holds
+@samp{explicit} in your own git config is recommended.  A program on your
+@env{PATH} that is a link is followed only inside the folder tree its own
+@file{bin} folder belongs to (npm's @file{bin/x -> ../lib/node_modules/...},
+ghcup, pipx, uv, Homebrew).  A link that leads anywhere else
+(@file{~/.local/bin/tool -> ~/mytools/tool}, @file{~/bin/t ->
+~/src/t/build/t}, a link in a folder in @file{/tmp} to a file of your home), or
+into a settings folder or a place your credentials are kept in, is not
+followed: the program is not found and the folder it leads to is not shown.
+The pane says once which folder to add to @code{AIContainRead} (the assistant's
+commands) or @code{AIHostRead} (your hosted command); listing your home instead
+shows it read-only with its credential places hidden.  A folder that holds
 your configuration, data, state or cache folder is never shown.  The edit hook
 sees only the folder of your configuration named like its program (and
 @file{~/.clang-format}, @file{~/.editorconfig}, @file{~/.prettierrc*}), not the
@@ -1552,7 +1560,8 @@ program go; @env{XWPE_AI_CONTAIN=off} in the environment does not, it only
 switches off the assistant's own commands.  The programs under your
 home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
 @file{~/.rustup}, @file{~/.sdkman}, @file{~/.nvm}, @file{~/.local/bin},
-@file{~/.local/share/pipx}, @file{~/.pyenv}, @file{~/go}), are shown read-only,
+@file{~/.local/share/pipx}, @file{~/.local/share/uv/tools},
+@file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}), are shown read-only,
 so its tools still run.  Anything else it needs from your home, a script or a
 data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
 (it may also change them): the fields @strong{Host reads (Alt-R)} and

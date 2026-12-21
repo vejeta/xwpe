@@ -176,7 +176,9 @@ scan_bind_sites() {
 # Rule 13b (over the text with its literals kept): a bind has one name.  Every contain_vec_add3 of
 # a bind option has the same text as its third and fourth argument (the null device and a link are
 # the two other shapes), and no bind option is added alone or with one argument, so a folder can
-# never be bound at a second name and then escape the masks.
+# never be bound at a second name and then escape the masks.  Line based: a call split over two
+# lines is not read whole here; the vector shape unit of test_ai_contain (the real view's vector, one
+# name per bind) is the backstop for that shape.
 scan_bind_names() {
   awk -F: '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
     line ~ /^(static|int|void)[^;]*\(/ { next }
@@ -289,15 +291,28 @@ scan_git_place() {
 }
 # Rule 14: the functions that show a place the editor derived call the gate.
 check_derived_gate() {
-  for fn in contain_path_folder_add contain_link_target_add contain_link_gate; do
+  for fn in contain_path_folder_add contain_link_target_add contain_link_candidate contain_link_gate; do
     body=$(awk -v f="$fn" '$0 ~ "^static int " f "\\(" { on = 1 } on { print } on && /^}/ { exit }' we_contain.c)
-    # a link's target goes through contain_link_gate, which asks contain_place_gate once for each folder
-    [ "$fn" = contain_link_target_add ] && body=$(printf '%s\n' "$body" | sed -e 's/contain_link_gate/contain_place_gate/g')
+    # a link's target goes through contain_link_candidate, which asks contain_link_gate, which asks
+    # contain_place_gate once for each folder
+    [ "$fn" = contain_link_target_add ] && body=$(printf '%s\n' "$body" | sed -e 's/contain_link_candidate/contain_place_gate/g')
+    [ "$fn" = contain_link_candidate ] && body=$(printf '%s\n' "$body" | sed -e 's/contain_link_gate/contain_place_gate/g')
     case $body in
       *contain_place_gate*) ;;
       *) echo "we_contain.c: $fn shows a derived place without contain_place_gate" ;;
     esac
   done
+  check_link_tree_first
+}
+# Beside rule 14 (line based, like 13b): a PATH link's target is shown only inside the link's own
+# tree, so in contain_link_target_add the call to contain_link_tree stands before any line that adds
+# a place (contain_list_add_existing).
+check_link_tree_first() {
+  awk '/^static int contain_link_target_add\(/ { on = 1 } on { print } on && /^}/ { exit }' we_contain.c |
+    awk '/contain_link_tree\(/ && !tree { tree = NR }
+         /contain_list_add_existing\(/ && !add { add = NR }
+         END { if (!tree || (add && add < tree))
+                 print "we_contain.c: contain_link_target_add shows a PATH link target before contain_link_tree" }'
 }
 # Rule 15: the view is checked once it is made (by its verify, which turns a failed check into a
 # refusal with words; rule 60 keeps the check itself out of the makers).
@@ -1265,7 +1280,12 @@ EOF
     echo "check-contain-sites: the look-bracket scan names a bracketed look" >&2
     bad=1
   fi
-  printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n return contain_link_gate(v);\n}\nstatic int contain_link_gate(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return contain_view_verify(v);\n}\n' > "$T/g/we_contain.c"
+  printf 'static int contain_link_target_add(WpeContainView *v)\n{\n contain_list_add_existing(&v->ro, x);\n if (!contain_link_tree(v)) return 0;\n return contain_link_gate(v);\n}\n' > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_link_tree_first)" ]; then
+    echo "check-contain-sites: the link-tree scan does not see a target shown before its tree is asked (blind)" >&2
+    bad=1
+  fi
+  printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n if (!contain_link_tree(v)) return 0;\n if (contain_link_candidate(v)) return 0;\n return contain_list_add_existing(&v->ro, x);\n}\nstatic int contain_link_candidate(WpeContainView *v)\n{\n return contain_link_gate(v);\n}\nstatic int contain_link_gate(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return contain_view_verify(v);\n}\n' > "$T/g/we_contain.c"
   if [ -n "$(cd "$T/g" && check_derived_gate)" ] || [ -n "$(cd "$T/g" && check_view_checked)" ]; then
     echo "check-contain-sites: the gate or view-check scan names a function that calls it" >&2
     bad=1

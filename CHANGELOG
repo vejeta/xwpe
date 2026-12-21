@@ -1814,6 +1814,20 @@ Changes
   newer editor alone.  On the other systems the record is still tied to the
   process number alone.  Rows: tests/test_procid.c, tests/test_journal.c,
   tests/test_ai_contain.c.
+
+* A program on your PATH that is a link to a file somewhere else (for
+  example `~/.local/bin/tool -> ~/mytools/tool`, `~/bin/t -> ~/src/t/build/t`,
+  or a link in a folder in /tmp to a file of your home) is no longer shown
+  to the assistant's commands or to your hosted command, and neither is the
+  folder it leads to: the program is not found there.  Before, such a link
+  could show a file or a folder of your home that you had not listed.  The
+  pane tells you once which folder to add to `AIContainRead` (the
+  assistant's commands) or `AIHostRead` (your hosted command).  Links inside
+  a tool's own install tree (npm, ghcup, pipx, uv, Homebrew: `bin/x ->
+  ../lib/...`) work as before, and the tools uv installs now run in your
+  hosted command too.  A home you list to read is shown read-only with its
+  credential places hidden, and links into it work.
+
 * Your home is now empty for the assistant's commands and for your hosted
   command at every path where the same folder is mounted, not only at the
   one the editor knows it by: a bind of the home at another path, a part of
@@ -2278,7 +2292,7 @@ Changes
   start while it runs, and a socket that was in the workspace when it began
   can be reached from inside.  One command of the assistant runs
   in the workspace at a time and git never prunes in the sandbox.  A link on
-  your PATH into a wide folder brings only the program file, and the edit
+  your PATH is followed only inside its own install tree, and the edit
   hook sees only its own settings folder, not the rest of your
   configuration.  The pane header says
   `contained`, and the first command of a session flashes what holds it

@@ -3663,6 +3663,25 @@ static void ai_contain_credential_once(FENSTER *f)
 }
 
 /**
+ * ai_contain_link_once - Say once per session which folders a PATH link led to that the command was
+ * not shown.
+ * @f: the window whose pane shows it.
+ *
+ * A program on the PATH that is a link out of its own install tree is not found inside the sandbox;
+ * the pane names the folder and the key to list it under, so the user reads why a tool is missing
+ * and the one line that brings it back.
+ */
+static void ai_contain_link_once(FENSTER *f)
+{
+ char line[AI_CONTAIN_NOTICE_MAX];
+
+ if (!wpe_contain_link_note_once(line, sizeof line))
+  return;
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ wpe_ai_trace("agent containment link note said");
+}
+
+/**
  * ai_contain_notice_once - Tell the user, once per session, what the
  * assistant's commands can still reach.
  * @f: the window whose pane shows it.
@@ -3683,6 +3702,7 @@ static void ai_contain_notice_once(FENSTER *f)
  ai_contain_hosted_once(f);
  ai_contain_home_once(f);
  ai_contain_credential_once(f);
+ ai_contain_link_once(f);
  if (!wpe_contain_notice_once(line, sizeof line, ai_engine_in_use()))
   return;
  ai_pane(f, line, AI_ROLE_ERROR, 1);
@@ -18040,7 +18060,9 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
   ai_agent_show_git_running(f, arg);
  else
   ai_agent_show_running(f, AI_TOOL_RUN_COMMAND);
- return ai_tool_command_start(arg, 1, with_git, text);
+ step = ai_tool_command_start(arg, 1, with_git, text);
+ ai_contain_link_once(f);      /* the command's view is made: what it left out of the PATH links */
+ return step;
 }
 
 /* ---- the web page or the command a tool step waits for ---------------------
@@ -22502,6 +22524,7 @@ int e_ai_host(FENSTER *f)
     snprintf(l, sizeof l, "[agent] engine: %.80s - session started (Esc at the prompt ends it)",
              host_engine_name());
     ai_pane(f, l, AI_ROLE_MACHINERY, 1); }
+  ai_contain_link_once(f);         /* the start's view is made: what it left out of the PATH links */
   host_note_web_unenforceable(f);
   wpe_ai_trace("host start policy=%s adapter=%d", wpe_ai_policy_name(e_ai_policy), e_ai_host_adapter);
  }

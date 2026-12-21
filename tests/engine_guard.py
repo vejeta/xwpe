@@ -164,6 +164,8 @@ STUB_EXIT_CODE = 127
 # A shell's status for a command it cannot find, given by a farm wrapper that
 # can see none of the machine's files of its name.
 NOT_FOUND_EXIT_CODE = 127
+DENY_TREE = "deny"                # the deny folder's tree: the stub, and the folder of links to it
+DENY_BIN = "bin"
 # The tree this suite runs from.  Its own folders are the row's wherever the
 # tree is checked out: the stand-ins of tests/stubs are files of the tree, not
 # programs of the machine, and a CI runner puts its workspace under the real
@@ -342,7 +344,10 @@ class ToolFarm:
         self.machine = machine
         self.log = os.path.join(root, BLOCKER_LOG_NAME)
         open(self.log, "ab").close()
-        self._stub = os.path.join(root, STUB_NAME)
+        # The stub lives in the deny folder's own tree (DENY_TREE/bin links to DENY_TREE/deny-stub):
+        # a sandbox follows a PATH link only inside the tree its bin folder belongs to.
+        os.makedirs(os.path.join(root, DENY_TREE))
+        self._stub = os.path.join(root, DENY_TREE, STUB_NAME)
         with open(self._stub, "w", encoding="utf-8") as fh:
             fh.write(stub_text(self.log))
         os.chmod(self._stub, 0o755)
@@ -408,7 +413,7 @@ class ToolFarm:
         """The folder with one stub for every program name of the machine
         (it comes after the tools folder, so a tool of the farm wins)."""
         if self._deny is None:
-            folder = os.path.join(self.root, "deny")
+            folder = os.path.join(self.root, DENY_TREE, DENY_BIN)
             os.makedirs(folder)
             for name in self.machine.programs:
                 os.symlink(self._stub, os.path.join(folder, name))

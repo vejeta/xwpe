@@ -306,23 +306,38 @@ def test_a_repository_made_at_the_root_of_the_workspace_is_set_aside(tmp_path):
 
 # @scenario SC-ai-contain-126
 def test_a_program_folder_directly_below_the_home_is_not_shown_whole(tmp_path):
-    """Gate rule 3: ~/.local/bin/tool -> ~/mytools/tool must show the program
-    alone, not the folder ~/mytools with what else it holds."""
+    """Gate rule 3: ~/.local/bin/tool -> ~/mytools/tool shows nothing of ~/mytools:
+    the link leads out of the tree of its bin folder, so the program is not found
+    and the pane names ~/mytools as the folder to list.  Listed in AIContainRead,
+    the folder is shown read-only as the user chose, and the program runs."""
+    from wpe_driver import pane_text_with_history
     home = tmp_path / "home"
     (home / ".local" / "bin").mkdir(parents=True)
     (home / "mytools").mkdir()
     (home / "mytools" / "private.txt").write_text("private\n")
     tool = home / "mytools" / "tool"
-    tool.write_text("#!/bin/sh\necho tool\n")
+    tool.write_text("#!/bin/sh\necho toolran\n")
     tool.chmod(0o755)
     os.symlink(str(tool), str(home / ".local" / "bin" / "tool"))
     ws = tmp_path / "ws"
     ws.mkdir()
     path = "%s:%s" % (home / ".local" / "bin", os.environ.get("PATH", "/usr/bin:/bin"))
+    named = "%s (PATH link tool)" % (home / "mytools")
+    listed_in = "in AIContainRead to show it."
+    panes = []
     outs, _, _ = run_commands(tmp_path, ["cat %s/mytools/private.txt 2>&1; echo r=$?" % home, "tool 2>&1"],
-                              workspace=ws, env_extra={"HOME": str(home), "PATH": path})
+                              workspace=ws, env_extra={"HOME": str(home), "PATH": path},
+                              session=lambda s: panes.append("\n".join(pane_text_with_history(s, [named, listed_in]))))
     assert "r=0" not in outs[0], outs[0]
-    assert "tool" in outs[1], outs[1]
+    assert "toolran" not in outs[1], "a link out of its tree ran: " + outs[1]
+    assert named in panes[0] and listed_in in panes[0], panes[0]
+    ws2 = tmp_path / "ws2"
+    ws2.mkdir()
+    outs, _, _ = run_commands(tmp_path / "ws2", ["cat %s/mytools/private.txt 2>&1; echo r=$?" % home, "tool 2>&1"],
+                              workspace=ws2, env_extra={"HOME": str(home), "PATH": path,
+                                                        "XWPE_AI_CONTAIN_READ": str(home / "mytools")})
+    assert "toolran" in outs[1], "the folder listed in AIContainRead did not bring the program: " + outs[1]
+    assert "r=0" in outs[0], "the user listed ~/mytools, so its files are read: " + outs[0]
 
 
 # @scenario SC-ai-contain-127
