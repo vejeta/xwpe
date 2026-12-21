@@ -223,6 +223,57 @@ void wpe_http_hostport(char *out, size_t sz, const char *host, int port)
 #define KEYNET_V6_LINK_B1       0x80
 #define KEYNET_HOST_MAX         256
 #define KEYNET_LOCAL_SUFFIX     ".local"
+#define KEYNET_V4_OCTETS        4
+#define KEYNET_V4_OCTET_MAX     255
+#define KEYNET_V4_DIGITS_MAX    3
+
+/**
+ * keynet_v4_octet - Read one octet of a dotted quad: decimal, 0 to 255, no leading zero.
+ * @s: where the octet starts; @value: receives it.
+ * Return: the number of digits read, or 0 when the text there is no such octet.
+ */
+static int keynet_v4_octet(const char *s, unsigned *value)
+{
+ int n = 0;
+ *value = 0;
+ while (n < KEYNET_V4_DIGITS_MAX && s[n] >= '0' && s[n] <= '9') {
+  *value = *value * 10 + (unsigned)(s[n] - '0');
+  n++;
+ }
+ if (n == 0 || (s[n] >= '0' && s[n] <= '9')) return 0;
+ if (n > 1 && s[0] == '0') return 0;
+ if (*value > KEYNET_V4_OCTET_MAX) return 0;
+ return n;
+}
+
+/**
+ * keynet_v4_dotted_quad - Read a host written as a plain dotted quad.
+ * @h: the host as typed; @a: receives the four bytes.
+ *
+ * What the user gets: an API key never crosses the network in clear to a
+ * public address written to look private.  The resolver the client connects
+ * through reads "010.0.0.1" as octal, 8.0.0.1, while the C library's
+ * inet_pton on some systems (OpenBSD) reads the same text as 10.0.0.1, so
+ * only four decimal octets with no leading zero count as an address here;
+ * every other spelling is judged as a name and refused.
+ * Return: 1 with @a filled, 0 for any other text.
+ */
+static int keynet_v4_dotted_quad(const char *h, unsigned char *a)
+{
+ int i, n;
+ unsigned v;
+ for (i = 0; i < KEYNET_V4_OCTETS; i++) {
+  if (i > 0) {
+   if (*h != '.') return 0;
+   h++;
+  }
+  n = keynet_v4_octet(h, &v);
+  if (n == 0) return 0;
+  a[i] = (unsigned char)v;
+  h += n;
+ }
+ return *h == '\0';
+}
 
 /**
  * keynet_v4_private - Is a dotted IPv4 address this machine or a private network?
@@ -301,7 +352,7 @@ int wpe_http_endpoint_may_carry_key(const char *url, char *host, size_t hostsz)
  if (keynet_split_host(url + (https ? 8 : 7), https, h, sizeof h) != 0) return 0;
  if (host && hostsz) (void) wpe_fmt_shown(host, hostsz, "%s", h);
  if (https) return 1;
- if (inet_pton(AF_INET, h, addr) == 1) return keynet_v4_private(addr);
+ if (keynet_v4_dotted_quad(h, addr)) return keynet_v4_private(addr);
  if (inet_pton(AF_INET6, h, addr) == 1) return keynet_v6_private(addr);
  return keynet_name_private(h);
 }

@@ -491,6 +491,8 @@ static void test_key_goes_clear_only_to_this_machine_or_a_private_network(void)
   { "http://2130706433/v1", 0 },
   { "http://0x7f.1/v1", 0 },
   { "http://010.0.0.1/v1", 0 },
+  { "http://0127.0.0.1/v1", 0 },
+  { "http://10.0.0.01/v1", 0 },
   { "http://[::ffff:8.8.8.8]/v1", 0 },
   { "http://[::ffff:10.0.0.1]/v1", 0 },
   { "http://localhost./v1", 0 },
