@@ -1,6 +1,6 @@
 """A trace file that reached the size limit costs a line, not the editor.
 
-A trace line of the editor goes through one writer (we_paint.c), which
+A trace line of the editor goes through one writer (we_traceline.c), which
 ignores SIGXFSZ for the length of its write as the owner of the user's text
 does: a write past the limit is EFBIG, the line is lost and the editor goes
 on.  Each row here starts the editor under `ulimit -f` with a trace file
@@ -19,7 +19,7 @@ pytest.importorskip("pyte")
 
 import wpe_driver                                    # noqa: E402
 from build_config import requires                    # noqa: E402
-from wpe_driver import ALT, WpeSession               # noqa: E402
+from wpe_driver import ALT, WpeSession, wait_screen  # noqa: E402
 
 F2 = "\033OQ"                  # Save
 ESC = "\033"
@@ -27,18 +27,7 @@ KIB = 1024
 LIMIT_KIB = 2                  # the session's file size limit, in KiB
 TRACE_BYTES = 8 * KIB          # the trace file is already past that limit
 SEED = "alpha\n"
-
-# What keeps the screen-trace row below from asserting yet: the buffer owner
-# still has its own copy of the trace writer (wpe_buffer_trace, we_edit.c),
-# which writes the splice and syntax lines of every file it loads to
-# $XWPE_UI_TRACE with no size guard, so an editor under a limit dies of
-# SIGXFSZ while it opens the window, before a row can type anything.  The row
-# runs as it stands the day that copy writes through wpe_ui_trace; until then
-# the same writer is held under a size limit by tests/test_paint.c.
-BUFFER_TRACE_BLOCK = (
-    "we_edit.c's own copy of the trace writer (wpe_buffer_trace) still opens "
-    "$XWPE_UI_TRACE itself: an editor under a file size limit dies loading the "
-    "window, so this row cannot assert the one writer's guard yet")
+MOCK_REPLY = "answered under the limit"   # the assistant's answer, found on screen
 
 
 def _write_executable(path, text):
@@ -89,7 +78,6 @@ def test_an_editor_under_a_size_limit_survives_a_long_trace(tmp_path, monkeypatc
     """The screen trace names a file already past the limit: the editor's
     first trace line is lost, and the editor still takes the key, saves the
     text and answers the next one."""
-    pytest.skip(BUFFER_TRACE_BLOCK)
     work, env = _folders(tmp_path)
     env.update(_limited_editor(tmp_path, monkeypatch, LIMIT_KIB))
     env["XWPE_UI_TRACE"] = _trace_past_the_limit(work)
@@ -103,7 +91,8 @@ def test_an_editor_under_a_size_limit_survives_a_long_trace(tmp_path, monkeypatc
         assert s.alive(), "the editor died on the key after the save"
         again = s.saved_text(F2)
     assert saved.startswith("Xalpha"), "the first save lost the typed text: %r" % saved
-    assert again.startswith("YXalpha"), "the second save lost the typed text: %r" % again
+    # The cursor stays after the X the save kept, so Y follows it.
+    assert again.startswith("XYalpha"), "the second save lost the typed text: %r" % again
     assert os.path.getsize(env["XWPE_UI_TRACE"]) == TRACE_BYTES, \
         "the trace file grew past the limit the session runs under"
 
@@ -119,20 +108,20 @@ def test_an_assistant_trace_past_the_limit_does_not_end_the_editor(tmp_path,
     env["XWPE_AI_TRACE"] = _trace_past_the_limit(work)
     env["XWPE_AI_ENABLE"] = "1"
     env["XWPE_AI_BACKEND"] = "mock"
-    env["XWPE_AI_MOCK_REPLY"] = "ok"
+    env["XWPE_AI_MOCK_REPLY"] = MOCK_REPLY
     with WpeSession(work, SEED, env_extra=env) as s:
         s.key(ALT.AI)
         s.key("g")
         s.key("do the task")
-        s.key("\r", delay=1.6)
-        s._drain(1.5)
+        s.key("\r")
+        answered = wait_screen(s, MOCK_REPLY)
         assert s.alive(), "the editor died writing an assistant trace line past the limit"
         shown = "\n".join(s.display())
-        s.key(ESC, delay=0.6)
+        s.key(ESC)
         s.key("X")
         assert s.alive(), "the editor died on the key after the assistant's turn"
         saved = s.saved_text(F2)
-    assert "ok" in shown, "the assistant's answer never reached the screen:\n%s" % shown
+    assert answered, "the assistant's answer never reached the screen:\n%s" % shown
     assert saved.startswith("Xalpha"), "the save lost the typed text: %r" % saved
     assert os.path.getsize(env["XWPE_AI_TRACE"]) == TRACE_BYTES, \
         "the assistant's trace file grew past the limit the session runs under"

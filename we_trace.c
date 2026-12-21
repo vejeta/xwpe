@@ -6,62 +6,54 @@
 
 #ifdef WPE_TRACE
 
-#include <fcntl.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
-#include <unistd.h>
 
-#include "we_paint.h"   /* WPE_TRACE_OPEN_FLAGS, WPE_TRACE_FILE_MODE */
-#include "we_write.h"   /* the size guard every trace line wears */
+#include "we_fmt.h"        /* a record is built whole before it is written */
+#include "we_traceline.h"  /* the one writer of a trace file */
 
-/* wpe_trace_file -- the lazily-opened append handle for the trace file.
+/* wpe_trace_file -- the lazily-opened append descriptor of the trace file.
  * Opened once, on the first trace, and only when $WPE_TRACE_FILE names a file
  * the user chose: with no name the trace is off, so a name fixed in a shared
- * folder is never written by a trace build.  It is opened with the trace
- * writer's own flags, so a program the editor starts never inherits the
- * descriptor.  Returns NULL (tracing silently off) if there is no name or the
- * file cannot be opened, and does not retry. */
-static FILE *wpe_trace_file(void)
+ * folder is never written by a trace build.  Opened by the one trace writer,
+ * so a program the editor starts never inherits the descriptor.  Returns -1
+ * (tracing silently off) if there is no name or the file cannot be opened,
+ * and does not retry. */
+static int wpe_trace_file(void)
 {
-    static FILE *fp = NULL;
+    static int fd = -1;
     static int tried = 0;
 
     if (!tried) {
-        const char *path = getenv("WPE_TRACE_FILE");
-        int fd;
-
         tried = 1;
-        if (path && *path) {
-            fd = open(path, O_WRONLY | WPE_TRACE_OPEN_AT_END,
-                      WPE_TRACE_FILE_MODE);
-            if (fd >= 0) {
-                fp = fdopen(fd, "a");
-                if (!fp)
-                    close(fd);
-            }
-        }
+        fd = wpe_trace_open(getenv("WPE_TRACE_FILE"));
     }
-    return fp;
+    return fd;
 }
 
-/* One record, flushed and written under the write owner's size guard: a trace
- * file that reached the session's limit costs the record, never the editor and
- * the text in it. */
+/* One record, built whole and written by the one trace writer: a trace file
+ * that reached the session's limit costs the record, never the editor and the
+ * text in it. */
 void wpe_trace_write(const char *category, const char *fmt, ...)
 {
-    FILE *fp = wpe_trace_file();
+    int fd = wpe_trace_file();
+    WpeFmtText text;
+    char *record;
+    size_t len = 0;
     va_list ap;
 
-    if (!fp)
+    if (fd < 0)
         return;
-    wpe_write_guard_enter();
-    fprintf(fp, "[%s] ", category ? category : "?");
+    wpe_fmt_begin_heap(&text);
+    wpe_fmt_add(&text, "[%s] ", category ? category : "?");
     va_start(ap, fmt);
-    vfprintf(fp, fmt, ap);
+    wpe_fmt_vadd(&text, fmt, ap);
     va_end(ap);
-    fflush(fp);
-    wpe_write_guard_leave();
+    record = wpe_fmt_end_heap(&text, &len);
+    if (!record)
+        return;
+    wpe_trace_put(fd, record, len);
+    free(record);
 }
 
 #endif /* WPE_TRACE */

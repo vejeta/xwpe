@@ -33,7 +33,8 @@
 #include "we_ai_http.h"
 #include "we_ai_wait.h"  /* the one wait of the assistant for a command it ran for itself */
 #include "we_fmt.h"
-#include "we_ai_path.h"      /* a kept result is read back through the read owner */
+#include "we_traceline.h"    /* the assistant's trace lines: the one trace writer */
+#include "we_ai_path.h"     /* a kept result is read back through the read owner */
 #include "we_ai_toolread.h"  /* the size of one window of lines */
 #include "we_read.h"
 #include "we_optval.h"   /* one line of a trace is an escaped value */

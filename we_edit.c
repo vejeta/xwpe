@@ -18,7 +18,8 @@
 #include "we_numtext.h"
 #include "we_testdump.h"
 #include "we_fmt.h"      /* the owner of a sentence written into storage */
-#include "we_cancel.h"   /* the one owner of the key that ends an activity */
+#include "we_traceline.h" /* the buffer owner's trace lines: the one trace writer */
+#include "we_cancel.h"  /* the one owner of the key that ends an activity */
 #include "we_waitline.h" /* the one owner of the waiting lines of Messages */
 #include "we_ai.h"       /* the assistant's key hooks (guarded by WPE_AI) */
 
@@ -6618,19 +6619,15 @@ void e_status_keep_nomem(const char *what)
 /**
  * wpe_buffer_trace - Write one line about the buffer owner to the file
  * $XWPE_UI_TRACE names, so a test can count the records of one action.
+ * The line goes through the one trace writer, so a trace past the session's
+ * file size limit costs the line and not the editor.
  */
 void wpe_buffer_trace(const char *fmt, ...)
 {
- const char *path = getenv("XWPE_UI_TRACE");
- FILE *tf;
  va_list ap;
 
- if (!path || !(tf = fopen(path, "a")))
-  return;
  va_start(ap, fmt);
- vfprintf(tf, fmt, ap);
+ wpe_trace_vline(getenv("XWPE_UI_TRACE"), fmt, ap);
  va_end(ap);
- fputc('\n', tf);
- fclose(tf);
 }
 

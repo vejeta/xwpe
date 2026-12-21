@@ -32,6 +32,11 @@ Bugs fixed in 1.6.x:
 * A model server whose name resolves to no address is now told as
   "no address for host ..." instead of "cannot connect to ... (Connection
   refused)", which said the server was down when no connection was tried.
+* A trace file (`XWPE_UI_TRACE`, `XWPE_AI_TRACE`, `XWPE_LSP_TRACE`,
+  `XWPE_WL_FRAME_TRACE`) that has grown past the session's file size limit
+  (`ulimit -f`) no longer ends the editor with your unsaved text in it.  The
+  trace line that does not fit is lost and the editor goes on.  A program
+  the editor starts no longer inherits an open trace file either.
 * An `http://` endpoint that gets your API key in clear text must now write
   its private address as four decimal numbers with no leading zero, on every
   system.  Systems read a spelling such as `http://010.0.0.1/` differently

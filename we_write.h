@@ -658,7 +658,7 @@ void wpe_write_bits_reason(char *out, size_t n, const WpeModeKept *k);
    the writer reports, and the editor goes on.  The pair lives here and not
    in we_write.c because the bytes it covers are written by more than one
    unit -- this owner's, the File Manager's copy of a file (we_fileop.c) and
-   a trace line the user asked for (we_paint.c) -- and one policy is spelled
+   a trace line the user asked for (we_traceline.c) -- and one policy is spelled
    once.  Both halves are inline, so the count and the disposition to put
    back belong to the unit that writes; a half puts back what its partner
    found, which is what an outer guard of another unit put in place. */

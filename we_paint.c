@@ -8,22 +8,18 @@
    they were asked for, by the key loop before it waits for the next key:
    the one point that is outside every box, however the user got back. */
 
-#include <errno.h>
-#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "we_paint.h"
 #include "we_fdloop.h"
-#include "we_fmt.h"        /* a trace line is built whole, of any length */
 #include "we_grid.h"       /* wpe_paint_cells, wpe_paint_writes */
 #include "keys.h"          /* WPE_TOP_CHANGED: the one code a box throws away */
 #include "unixkeys.h"      /* WPE_ESC: the key that stops a wait */
 #include "we_testseam.h"   /* the test's paint-refuse fault */
-#include "we_write.h"      /* the one size guard every write of the editor wears */
+#include "we_traceline.h"  /* the one writer of a trace file */
 
 typedef struct
 {
@@ -108,81 +104,6 @@ static int wpe_paint_callback_under_slot(int depth);
 
 /* The screen owner's own lines go through the editor's one trace writer. */
 #define wpe_paint_trace wpe_ui_trace
-
-/**
- * trace_open - Open the file a trace line goes to.
- * @path: the name a trace variable holds, or NULL or "" for no trace at all.
- * Return: the descriptor, or -1 when there is no trace to write.
- */
-static int trace_open(const char *path)
-{
- if (!path || !*path)
-  return(-1);
- return(open(path, O_WRONLY | WPE_TRACE_OPEN_AT_END, WPE_TRACE_FILE_MODE));
-}
-
-/**
- * trace_put_all - Put every byte of one trace line on the file.
- * @fd: the open trace file; @line: the bytes; @len: how many of them.
- *
- * A write that stopped half way goes on from where it stopped and a signal
- * that interrupted it is no failure, so the line reaches the file whole.  A
- * file that cannot take it -- past the session's size limit, or full -- costs
- * the line and nothing else.
- */
-static void trace_put_all(int fd, const char *line, size_t len)
-{
- size_t done = 0;
- ssize_t put;
-
- while (done < len)
- {
-  put = write(fd, line + done, len - done);
-  if (put < 0 && errno == EINTR)
-   continue;
-  if (put <= 0)
-   return;
-  done += (size_t)put;
- }
-}
-
-/**
- * wpe_trace_vline - Write one trace line to the file @path names.
- * @path: the trace file, or NULL or "" for no trace at all; @fmt: the line,
- * without its newline; @ap: its arguments.
- *
- * What the user gets: the line he asked a trace for, and nothing else
- * changed.  A trace file that reached the session's size limit, or a disk
- * that is full, costs that line and never the editor or the text in it: the
- * write wears the write owner's size guard, which puts the signal back as it
- * found it once the line is out.  The file is opened, written and closed for
- * each line, so a program the editor starts never holds a descriptor of it.
- */
-void wpe_trace_vline(const char *path, const char *fmt, va_list ap)
-{
- WpeFmtText text;
- char *line;
- size_t len = 0;
- int fd;
-
- if (!path || !*path)
-  return;
- wpe_fmt_begin_heap(&text);
- wpe_fmt_vadd(&text, fmt, ap);
- wpe_fmt_add_bytes(&text, "\n", 1);
- line = wpe_fmt_end_heap(&text, &len);
- if (!line)
-  return;
- fd = trace_open(path);
- if (fd >= 0)
- {
-  wpe_write_guard_enter();
-  trace_put_all(fd, line, len);
-  wpe_write_guard_leave();
-  close(fd);
- }
- free(line);
-}
 
 /**
  * wpe_ui_trace - Write one line to the file $XWPE_UI_TRACE names.

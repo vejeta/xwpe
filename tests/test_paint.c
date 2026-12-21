@@ -22,6 +22,7 @@
 #include <wchar.h>
 
 #include "../we_paint.h"
+#include "../we_traceline.h"
 #include "../we_fdloop.h"
 #include "../we_grid.h"
 #include "../keys.h"
@@ -2043,7 +2044,7 @@ static void test_the_trace_open_flags_close_the_descriptor_on_exec(void)
 
 	reset();
 	trace_begin();
-	fd = open(TRACE_FILE, O_WRONLY | WPE_TRACE_OPEN_AT_END, WPE_TRACE_FILE_MODE);
+	fd = wpe_trace_open(TRACE_FILE);
 	chk("a trace file opens with the writer's flags", fd >= 0, 1);
 	if (fd >= 0) {
 		flags = fcntl(fd, F_GETFD);
@@ -2051,6 +2052,64 @@ static void test_the_trace_open_flags_close_the_descriptor_on_exec(void)
 		    (flags & FD_CLOEXEC) != 0, 1);
 		close(fd);
 	}
+	trace_end();
+}
+
+/* One record onto a trace file a writer keeps open, through the one writer. */
+static void kept_trace_put(int fd, const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	wpe_trace_vput(fd, fmt, ap);
+	va_end(ap);
+}
+
+/* A trace kept open for every message (a language server's wire, a trace
+   build's own records) reaches the size limit like any other: the record is
+   lost and the editor goes on, as for a line the writer opens itself. */
+static void test_a_kept_trace_record_past_a_size_limit_costs_the_record(void)
+{
+	struct rlimit limit, saved;
+	struct sigaction count, before;
+	long size, after;
+	int fd, lost, signals, set_rc;
+
+	reset();
+	trace_begin();
+	fd = wpe_trace_open(TRACE_FILE);
+	chk("a kept trace file opens", fd >= 0, 1);
+	if (fd < 0) {
+		trace_end();
+		return;
+	}
+	kept_trace_put(fd, "a record before the limit\n");
+	size = trace_file_size();
+	chk("the record before the limit is in the file",
+	    trace_has("record before the limit"), 1);
+	size_signals_seen = 0;
+	memset(&count, 0, sizeof count);
+	count.sa_handler = size_signal_counted;
+	sigemptyset(&count.sa_mask);
+	sigaction(SIGXFSZ, &count, &before);
+	getrlimit(RLIMIT_FSIZE, &saved);
+	limit = saved;
+	limit.rlim_cur = (rlim_t)size;
+	fflush(NULL);       /* nothing of the test's own is written inside the limit */
+	set_rc = setrlimit(RLIMIT_FSIZE, &limit);
+	kept_trace_put(fd, "a record past the limit\n");
+	lost = trace_has("record past the limit");
+	signals = size_signals_seen;
+	after = trace_file_size();
+	setrlimit(RLIMIT_FSIZE, &saved);
+	sigaction(SIGXFSZ, &before, NULL);
+	close(fd);
+	chk("the limit came down to the kept file's size", set_rc, 0);
+	chk("the kept record past the limit is lost", lost, 0);
+	chk("and the kept write raised no signal the writer left at its default",
+	    signals, 0);
+	chk("the kept file kept the record written before the limit",
+	    (int)(after == size), 1);
 	trace_end();
 }
 
@@ -2129,6 +2188,7 @@ int main(void)
 	test_a_trace_line_puts_the_size_signal_back();
 	test_a_trace_line_leaves_no_descriptor_of_the_file();
 	test_the_trace_open_flags_close_the_descriptor_on_exec();
+	test_a_kept_trace_record_past_a_size_limit_costs_the_record();
 	if (fails) {
 		printf("test_paint: %d failure(s)\n", fails);
 		return 1;

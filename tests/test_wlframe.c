@@ -28,13 +28,17 @@
  *                    ceiling's grid, and the rest is remainder
  *   lone event       a read that brings only a frame-queue event returns at
  *                    once (a real libwayland connection over a socket pair)
+ *   frame trace      a trace file past the session's size limit costs the
+ *                    line, never the editor
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 
 #include "../we_wayland.h"
 #include "../we_render.h"
@@ -626,6 +630,82 @@ static void test_lone_frame_event_is_read_without_blocking(void)
 	WpeWl.display = NULL;
 }
 
+/* ---- the frame trace under a file size limit ---- */
+
+#define FRAME_TRACE_FILE "test_wlframe.trace"
+/* The frame trace a long session leaves: longer than the limit set below. */
+#define FRAME_TRACE_SEED_BYTES 4096
+
+/* How many SIGXFSZ the row's handler saw: a writer that wears the size guard
+   ignores the signal, so the count stays 0. */
+static int frame_size_signals;
+
+static void frame_size_signal_counted(int sig)
+{
+	(void)sig;
+	frame_size_signals++;
+}
+
+/* The bytes the frame trace holds, or -1 when there is none. */
+static long frame_trace_size(void)
+{
+	struct stat st;
+
+	if (stat(FRAME_TRACE_FILE, &st) != 0)
+		return(-1);
+	return((long)st.st_size);
+}
+
+/* A frame trace that is already past the session's file size limit: the
+   lines of a configure are lost and the editor goes on.  Without the size
+   guard the first line raised SIGXFSZ, whose default action ends the editor
+   with the user's unsaved text in it. */
+static void test_a_frame_trace_past_a_size_limit_costs_the_line(void)
+{
+	struct rlimit limit, saved;
+	struct sigaction count, before;
+	char seed[FRAME_TRACE_SEED_BYTES];
+	long size, after;
+	int cols, rows, set_rc, signals;
+	FILE *f;
+
+	memset(seed, 'x', sizeof seed);
+	f = fopen(FRAME_TRACE_FILE, "w");
+	if (!f) {
+		printf("FAIL: no frame trace file to limit\n");
+		fails++;
+		return;
+	}
+	fwrite(seed, 1, sizeof seed, f);
+	fclose(f);
+	size = frame_trace_size();
+	setenv("XWPE_WL_FRAME_TRACE", FRAME_TRACE_FILE, 1);
+	fresh();
+	frame_size_signals = 0;
+	memset(&count, 0, sizeof count);
+	count.sa_handler = frame_size_signal_counted;
+	sigemptyset(&count.sa_mask);
+	sigaction(SIGXFSZ, &count, &before);
+	getrlimit(RLIMIT_FSIZE, &saved);
+	limit = saved;
+	limit.rlim_cur = (rlim_t)size;
+	fflush(NULL);       /* nothing of the test's own is written inside the limit */
+	set_rc = setrlimit(RLIMIT_FSIZE, &limit);
+	queue_configure(1000, 750, FULLSCREEN_ACTIVE, 1);
+	wpe_wlframe_apply(&cols, &rows);
+	signals = frame_size_signals;
+	after = frame_trace_size();
+	setrlimit(RLIMIT_FSIZE, &saved);
+	sigaction(SIGXFSZ, &before, NULL);
+	unsetenv("XWPE_WL_FRAME_TRACE");
+	unlink(FRAME_TRACE_FILE);
+	fresh();
+	chk("the limit came down to the frame trace's size", set_rc, 0);
+	chk("a configure's trace line raised no signal left at its default",
+	    signals, 0);
+	chk("the frame trace did not grow past the limit", (int)(after == size), 1);
+}
+
 int main(void)
 {
 	test_fit_table();
@@ -639,6 +719,7 @@ int main(void)
 	test_a_buffer_the_protocol_cannot_carry_is_refused();
 	test_a_buffer_wider_than_the_ceiling_carries_the_ceiling();
 	test_lone_frame_event_is_read_without_blocking();
+	test_a_frame_trace_past_a_size_limit_costs_the_line();
 	if (fails)
 		printf("%d failure(s)\n", fails);
 	else

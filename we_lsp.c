@@ -21,9 +21,8 @@
 #include "we_startplan.h"        /* the server starts through its start plan */
 #include "we_dap_proto.h"        /* e_dap_reader: shared Content-Length framing */
 #include "we_fdloop.h"           /* wpe_fd_readable_now */
-#include "we_paint.h"            /* WPE_TRACE_OPEN_FLAGS: the wire trace's open */
 #include "we_shown.h"            /* how a character of a pushed text is shown */
-#include "we_write.h"            /* the size guard every trace line wears */
+#include "we_traceline.h"        /* the wire trace: the one trace writer */
 
 #define LSP_SERVER_WHAT "the language server"   /* in the owner's lines */
 
@@ -800,53 +799,38 @@ static void lsp_answer_request(e_lsp_session *s, struct json_object *m)
   lsp_reply(s, id, NULL);
 }
 
-/* The wire-trace file (XWPE_LSP_TRACE=path), opened once, or NULL when unset.
-   Kept open because every message of the connection is a line, and opened
-   with the trace writer's own flags, so a program the editor starts never
-   inherits the descriptor.  The open is spelled here instead of calling the
-   writer of we_paint.c because this file's own unit tests link it without the
-   screen owner. */
-static FILE *lsp_trace_file(void)
+/* The wire-trace file (XWPE_LSP_TRACE=path), opened once, or -1 when unset.
+   Kept open because every message of the connection is a line; opened by the
+   one trace writer, so a program the editor starts never inherits it. */
+static int lsp_trace_file(void)
 {
- static FILE *fp = NULL;
+ static int fd = -1;
  static int opened = 0;
- const char *path;
- int fd;
 
  if (!opened)
  {
   opened = 1;
-  path = getenv("XWPE_LSP_TRACE");
-  if (path && *path)
-  {
-   fd = open(path, O_WRONLY | WPE_TRACE_OPEN_AT_END, WPE_TRACE_FILE_MODE);
-   if (fd >= 0)
-   {
-    fp = fdopen(fd, "a");
-    if (!fp)
-     close(fd);
-   }
-  }
+  fd = wpe_trace_open(getenv("XWPE_LSP_TRACE"));
  }
- return fp;
+ return fd;
 }
 
-/* One line of the wire trace, flushed and written under the write owner's
-   size guard: a trace of a run that ended badly says as much as the editor
-   knew when it ended, and a file that has reached the session's size limit
-   costs the line instead of the editor. */
-static void lsp_trace_write(FILE *fp, const char *fmt, ...)
+/* One line of the wire trace, written whole by the one trace writer as it
+   happens: a trace of a run that ended badly says as much as the editor knew
+   when it ended, and a file that has reached the session's size limit costs
+   the line instead of the editor. */
+static void lsp_trace_write(int fd, const char *fmt, ...)
+#ifdef __GNUC__
+    __attribute__((format(printf, 2, 3)))
+#endif
+    ;
+static void lsp_trace_write(int fd, const char *fmt, ...)
 {
  va_list ap;
 
- if (!fp)
-  return;
- wpe_write_guard_enter();
  va_start(ap, fmt);
- vfprintf(fp, fmt, ap);
+ wpe_trace_vput(fd, fmt, ap);
  va_end(ap);
- fflush(fp);
- wpe_write_guard_leave();
 }
 
 /* Log one message read (its id/method) so a stuck request can be diagnosed
@@ -854,10 +838,10 @@ static void lsp_trace_write(FILE *fp, const char *fmt, ...)
 static void lsp_trace_message(int want_id, struct json_object *id,
                               struct json_object *method)
 {
- FILE *fp = lsp_trace_file();
- if (!fp)
+ int fd = lsp_trace_file();
+ if (fd < 0)
   return;
- lsp_trace_write(fp, "[%ld want=%d] id=%s method=%s\n", lsp_now_ms(), want_id,
+ lsp_trace_write(fd, "[%ld want=%d] id=%s method=%s\n", lsp_now_ms(), want_id,
                  id ? json_object_get_string(id) : "-",
                  method ? json_object_get_string(method) : "-");
 }
@@ -868,13 +852,13 @@ static void lsp_trace_message(int want_id, struct json_object *id,
    the editor shows them. */
 static void lsp_trace_notification(struct json_object *m)
 {
- FILE *fp = lsp_trace_file();
+ int fd = lsp_trace_file();
  const char *meth = obj_str(m, "method");
  struct json_object *params = obj_obj(m, "params");
 
- if (!fp || !meth || !strcmp(meth, "textDocument/publishDiagnostics"))
+ if (fd < 0 || !meth || !strcmp(meth, "textDocument/publishDiagnostics"))
   return;
- lsp_trace_write(fp, "[%ld NOTE] %s params=%.400s\n", lsp_now_ms(), meth,
+ lsp_trace_write(fd, "[%ld NOTE] %s params=%.400s\n", lsp_now_ms(), meth,
                  params ? json_object_to_json_string(params) : "{}");
 }
 
@@ -882,10 +866,10 @@ static void lsp_trace_notification(struct json_object *m)
    asked -- e.g. the line/character of a go-to-definition. */
 static void lsp_trace_request(int id, const char *method, struct json_object *params)
 {
- FILE *fp = lsp_trace_file();
- if (!fp || id < 0 || !method)
+ int fd = lsp_trace_file();
+ if (fd < 0 || id < 0 || !method)
   return;
- lsp_trace_write(fp, "[%ld SEND id=%d] %s params=%s\n", lsp_now_ms(), id, method,
+ lsp_trace_write(fd, "[%ld SEND id=%d] %s params=%s\n", lsp_now_ms(), id, method,
                  params ? json_object_to_json_string(params) : "{}");
 }
 
@@ -893,12 +877,12 @@ static void lsp_trace_request(int id, const char *method, struct json_object *pa
    (the cause of a spurious "No definition found") is visible. */
 static void lsp_trace_response(int want_id, struct json_object *m)
 {
- FILE *fp = lsp_trace_file();
+ int fd = lsp_trace_file();
  struct json_object *result;
- if (!fp)
+ if (fd < 0)
   return;
  result = m ? obj_obj(m, "result") : NULL;
- lsp_trace_write(fp, "[%ld RESP id=%d] result=%s\n", lsp_now_ms(), want_id,
+ lsp_trace_write(fd, "[%ld RESP id=%d] result=%s\n", lsp_now_ms(), want_id,
                  result ? json_object_to_json_string(result) : "(null)");
 }
 
@@ -1699,12 +1683,12 @@ static void lsp_capture_encoding(e_lsp_session *s, struct json_object *m)
 {
  struct json_object *caps = obj_obj(obj_obj(m, "result"), "capabilities");
  const char *answer = obj_str(caps, "positionEncoding");
- FILE *fp = lsp_trace_file();
+ int fd = lsp_trace_file();
 
  s->encoding = e_lsp_encoding_parse(answer);
- if (!fp)
+ if (fd < 0)
   return;
- lsp_trace_write(fp, "[%ld ENC] positionEncoding=%s -> %s%s\n", lsp_now_ms(),
+ lsp_trace_write(fd, "[%ld ENC] positionEncoding=%s -> %s%s\n", lsp_now_ms(),
                  answer ? answer : "absent", e_lsp_encoding_name(s->encoding),
                  e_lsp_encoding_answer_is_known(answer) ? "" : " (not offered)");
 }
@@ -1962,11 +1946,11 @@ int e_lsp_did_change(e_lsp_session *s, const char *path, const char *text)
     traced otherwise), so a trace shows whether the save reached the server. */
 static void lsp_trace_save(const char *uri, int with_text)
 {
- FILE *fp = lsp_trace_file();
+ int fd = lsp_trace_file();
 
- if (!fp)
+ if (fd < 0)
   return;
- lsp_trace_write(fp, "[%ld SAVE] textDocument/didSave uri=%s text=%d\n",
+ lsp_trace_write(fd, "[%ld SAVE] textDocument/didSave uri=%s text=%d\n",
                  lsp_now_ms(), uri, with_text);
 }
 

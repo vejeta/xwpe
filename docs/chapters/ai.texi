@@ -2649,7 +2649,11 @@ Environment overrides (handy for scripts and tests): @env{XWPE_AI_ENABLE},
 @env{XWPE_AI_CAFILE}, @env{XWPE_AI_POLICY}, @env{XWPE_AI_AGENT_ENGINE}
 (@code{builtin}/@code{claude-code}), @env{XWPE_AI_HOST_CMD} (the agent CLI to
 host), @env{XWPE_AI_HOST_ADAPTER} (@code{claude-code}/@code{text}), and
-@env{XWPE_AI_TRACE} (a path to log assistant events to).  API keys are read from the standard environment variable first
+@env{XWPE_AI_TRACE} (a path to log assistant events to).  A trace file that
+has grown past the session's file size limit (@command{ulimit -f}) costs the
+line that does not fit, never the editor, and a program the editor starts
+never inherits it; the same holds for @env{XWPE_UI_TRACE},
+@env{XWPE_LSP_TRACE} and @env{XWPE_WL_FRAME_TRACE}.  API keys are read from the standard environment variable first
 (@env{ANTHROPIC_API_KEY}, @env{OPENAI_API_KEY}), then from @code{@var{NAME}_FILE},
 then from @file{~/.config/xwpe/anthropic-api-key} (or @file{openai-api-key}, or a
 provider's own @file{openai-api-key-@var{name}}); the @code{claudecli} backend

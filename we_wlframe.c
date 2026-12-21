@@ -34,6 +34,7 @@
 #include "we_render.h"       /* WpeRender: the renderer to re-point */
 #include "we_wayland.h"      /* WpeWl: the handles this file owns */
 #include "we_wlframe.h"
+#include "we_traceline.h"    /* the frame trace: the one trace writer */
 
 /* The colour of the strip between the last cell and the buffer's edge, and
    of a buffer before the first frame: X11's BlackPixel and Borland blue. */
@@ -80,20 +81,16 @@ static struct {
  * Someone chasing a window that came up at the wrong size, or a compositor
  * that closed the editor, reads there which configure came, which buffer
  * answered it and what was committed.  Nothing is opened when the variable
- * is not set.
+ * is not set.  The line goes through the one trace writer, so a trace past
+ * the session's file size limit costs the line and not the editor.
  */
 static void wlf_trace(const char *fmt, ...)
 {
- FILE *tf;
  va_list ap;
 
- if (!F.trace_path || !*F.trace_path || !(tf = fopen(F.trace_path, "a")))
-  return;
  va_start(ap, fmt);
- vfprintf(tf, fmt, ap);
+ wpe_trace_vline(F.trace_path, fmt, ap);
  va_end(ap);
- fputc('\n', tf);
- fclose(tf);
 }
 
 /**

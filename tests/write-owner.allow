@@ -82,15 +82,11 @@ we_child.c|r2:wpe_child_tty_open_named|1|keep|a child's terminal, opened by its 
 we_child.c|r2:wpe_child_stdout_to_file|1|keep|a child's output file
 we_debug.c|r2:e_d_script_connect|2|keep|the debugger's own pty and pipe
 we_debug.c|r2:e_d_script_write|1|keep|the script handed to the debugger
-we_edit.c|r2:wpe_buffer_trace|1|keep|a behaviour trace
 we_fl_unix.c|r2:e_man_run|1|keep|the temporary output of the man command
-we_lsp.c|r2:lsp_trace_file|2|keep|a trace kept open, with close-on-exec, and every line written under the size guard
-we_paint.c|r2:trace_open|1|keep|the editor's one trace line: the file a trace variable names, opened with close-on-exec, written and closed again
 we_startcmd.c|r2:startcmd_write_stream|1|keep|the start command's own store, made new by mkstemp in its private folder and written through that descriptor
-we_trace.c|r2:wpe_trace_file|2|keep|the file WPE_TRACE_FILE names: the user's own redirect, and no default name; kept open with close-on-exec and every record written under the size guard
+we_traceline.c|r2:wpe_trace_open|1|keep|the editor's one trace writer: the file a trace variable names, opened with close-on-exec, every record written under the size guard
 we_unix.c|r2:wpe_crash_file_open|1|keep|the crash log, made new (O_EXCL, O_NOFOLLOW) under a name of its own per process
 we_wayland.c|r2:wpe_wl_dump_ppm|1|keep|a test screen dump
-we_wlframe.c|r2:wlf_trace|1|keep|a frame trace
 we_xterm.c|r2:e_x_system_script|1|keep|the script of the external terminal
 we_xterm.c|r2:wpe_x_dump_ppm|1|keep|a test screen dump
 
