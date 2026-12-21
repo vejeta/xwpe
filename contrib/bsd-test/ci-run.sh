@@ -143,7 +143,15 @@ if [ -n "$SELECTED_TESTS" ]; then
 fi
 
 # Every test runs under with-deadline.sh: base timeout(1) has no KILL.
-tests/with-deadline.sh 2700 gmake check LOG_COMPILER="$PWD/tests/with-deadline.sh 300" > bsd-out/check.log 2>&1
+# The tests run one per CPU: one after another the suite outgrew the
+# deadline (4-CPU VMs, serial against -j4, the same results: FreeBSD 15.1
+# 1677 s and 458 s, NetBSD 11.1 1351 s and 419 s, OpenBSD 8.0 2619 s and
+# 910 s).  A loaded machine gets the wait scale the Linux jobs use, which
+# widens only the timing bounds the rows document as load-dependent.
+XWPE_TEST_WAIT_SCALE=${XWPE_TEST_WAIT_SCALE:-3}
+export XWPE_TEST_WAIT_SCALE
+tests/with-deadline.sh 2700 gmake -j"$(sysctl -n hw.ncpu)" check \
+  LOG_COMPILER="$PWD/tests/with-deadline.sh 300" > bsd-out/check.log 2>&1
 check_rc=$?
 echo "gmake check exit status: $check_rc"
 grep -cE '^(PASS|FAIL|SKIP|ERROR|TIMEOUT):' bsd-out/check.log
