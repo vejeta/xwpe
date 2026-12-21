@@ -121,9 +121,11 @@ the part that actually matters to us:
   (dlv *requires* a tty — it runs the inferior in foreground and `tcsetpgrp`s its
   stdin, which fails on a plain pipe with "inappropriate ioctl for device".)
 * **stdio**: no pty; the engine forwards `output` events of category
-  `stdout`/`stderr` — but only **after the first stop** (`forward_output`),
-  because gdb tags its banner and pending-breakpoint chatter as `stdout` during
-  launch/configuration and that would otherwise clutter Messages.
+  `stdout`/`stderr` from the adapter's `process` event on (`forward_output`,
+  set in `dap_process_event`), because gdb tags its banner and
+  pending-breakpoint chatter as `stdout` during launch/configuration, before
+  that event.  gdb, lldb-dap and dlv all send it; the first stop and
+  `e_dap_forward_output` open the gate for an adapter that does not.
 
 `dap_wfd()`/`dap_rfd()` abstract the transport fd so the message pump is
 transport-neutral; `dap_spawn` (TCP, appends `--client-addr`) and
@@ -231,7 +233,7 @@ The cheap way to re-derive any of these is `DAP_TRACE`-style logging in
    `\n` is cooked to `\r\n`.
 5. **gdb defers the launch response** (see lifecycle) — don't block on it.
 6. **gdb banner / pending-breakpoint chatter is category `stdout`** — forward
-   program output only after the first stop.
+   program output from the `process` event on, not before.
 7. **`e_dap_close` hung on gdb** — gdb ptracing a stopped inferior ignores
    SIGTERM; reap with SIGTERM → 200 ms grace → SIGKILL (`PTRACE_O_EXITKILL`
    takes the inferior down too).

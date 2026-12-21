@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Under the debugger, what a program prints before it first stops, or when it
+  never stops at all, now shows in Messages.  It was dropped with gdb,
+  lldb-dap and Delve when the program ran without a terminal of its own.
 * An `http://` endpoint that gets your API key in clear text must now write
   its private address as four decimal numbers with no leading zero, on every
   system.  Systems read a spelling such as `http://010.0.0.1/` differently
