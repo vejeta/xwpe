@@ -303,6 +303,8 @@ typedef struct BFF {
  int final_break;      /* E_FINAL_BREAK_HAD: the file ended on a line break; zero: it did not */
  int nul_dropped;      /* how many NUL bytes of the file were left out when it was read
                           (a row cannot hold one); the first Save asks, and clears it */
+ int bom;              /* E_BOM_HAD: the file started with a UTF-8 byte order mark,
+                          kept out of the rows and written back by a save */
 } BUFFER;
 
 typedef struct SCHRM {

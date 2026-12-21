@@ -30,8 +30,12 @@ Bugs fixed in 1.6.x:
   the rule followed each C library's own reading, which on NetBSD also took
   an address with a trailing blank.  Such a spelling is refused now; write
   `http://10.0.0.1/`.
+* A file that starts with a UTF-8 byte order mark (Windows editors write
+  one) no longer shows the mark before its first line: the line starts at
+  its first letter and Home goes there.  Save writes the mark back, so the
+  file keeps it.
 * A right-to-left override, an embedding or isolate, a direction mark or a
-  byte order mark in a file is no longer sent to the terminal or to the
+  byte order mark inside a file is no longer sent to the terminal or to the
   graphical window as itself, where a screen that reorders text could show
   the line in another order than the file holds it.  The cell shows the
   replacement character instead, one column wide; the cursor steps over it

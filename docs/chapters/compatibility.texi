@@ -948,6 +948,16 @@ and its line break are kept.  The status row says how many were left out,
 Block > Read says the same, and the first Save of such a file asks before
 it writes the file without them (No leaves the file on disk as it is).
 
+@item A byte order mark at the start of a file
+@cindex byte order mark
+The original knew nothing of UTF-8 and showed the three bytes of the mark a
+Windows editor puts at the start of a file as three letters before the
+first line's text.  The mark is now the file's signature: it is not shown,
+the first line starts at its first letter, and Save writes the mark back,
+as other editors do.  A mark inside the text, and a character that reorders
+the text around it, shows as the replacement character, one column wide,
+so a line never reads in another order than the file holds it.
+
 @item Closing a window whose save fails
 @cindex close, failed save
 The original closed the window after Yes to @samp{Do you want to save File ?}

@@ -76,3 +76,34 @@ def test_the_file_keeps_the_control_bytes(xwpe):
     xwpe.save()
     saved = xwpe.saved_text()
     assert saved == "Z" + SOURCE, "%r" % saved[:40]
+
+
+# A file that starts with the byte order mark, then the same line twice.
+BOM_SOURCE = "\ufeffab\nab\n"
+FIRST_COLUMN = 0
+
+
+def same_cell(image, col, a, b):
+    """Do the cells of column @col on lines @a and @b hold the same pixels?"""
+    first = image.crop(cell_box(col, a))
+    second = image.crop(cell_box(col, b))
+    return ImageChops.difference(first, second).getbbox() is None
+
+
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BOM_SOURCE}], indirect=True)
+def test_a_leading_byte_order_mark_is_not_drawn_and_is_saved_back(xwpe):
+    """The first line is drawn as the second: its `b` in the second text
+    column and nothing after it (the first column holds the cursor, so it
+    is not compared); a Z typed at the start goes before the `a`, and the
+    save writes the mark back first."""
+    image = xwpe.screenshot()
+    assert has_ink(image, FIRST_COLUMN, 1), \
+        "the layout is not the one this row measures: no `a` on line 1"
+    assert same_cell(image, MIDDLE_COLUMN, 0, 1), \
+        "the first line's `b` is not in the second column"
+    assert not has_ink(image, LAST_COLUMN, 0), \
+        "the first line takes a column more than its text"
+    xwpe.type("Z")
+    xwpe.save()
+    saved = xwpe.saved_text()
+    assert saved == "\ufeffZab\nab\n", "%r" % saved[:20]

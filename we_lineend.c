@@ -220,6 +220,37 @@ static void eol_classify(const unsigned char *p, size_t n, WpeEolInfo *info)
  info->final_break = (n > 0 && p[n - 1] == WPE_WR) ? E_FINAL_BREAK_HAD : E_FINAL_BREAK_NONE;
 }
 
+/* The UTF-8 byte order mark, U+FEFF as the first bytes of a file. */
+#define E_BOM_LEN 3
+static const unsigned char eol_bom[E_BOM_LEN] = { 0xef, 0xbb, 0xbf };
+
+/**
+ * eol_take_file_bytes - Read what a file's bytes say about themselves, and
+ * step over the byte order mark that starts them.
+ * @p, @n: the bytes; on return they no longer hold a leading mark.
+ * @info: receives the line-break counts (eol_classify) and the mark.
+ *
+ * What the user gets: a file saved by an editor that writes the mark (the
+ * Windows editors do) opens with its first line starting at its first
+ * letter, as in every other editor: no stand-in before it, Home goes
+ * before the letter, and a search for the line's first word finds it.  The
+ * mark is the file's encoding signature, so it is kept with the buffer and
+ * Save writes it back.  A mark anywhere else is a character of the text.
+ */
+static void eol_take_file_bytes(const unsigned char **p, size_t *n, WpeEolInfo *info)
+{
+ int bom = E_BOM_NONE;
+
+ if (*n >= E_BOM_LEN && memcmp(*p, eol_bom, E_BOM_LEN) == 0)
+ {
+  *p += E_BOM_LEN;
+  *n -= E_BOM_LEN;
+  bom = E_BOM_HAD;
+ }
+ eol_classify(*p, *n, info);
+ info->bom = bom;
+}
+
 /**
  * eol_cr_is_break - Is the carriage return just read part of a line break?
  * @src: the text, positioned after that CR; @crlf: the file's style is CRLF;
@@ -376,7 +407,9 @@ static void eol_free_rows(EolRows *rl)
  * step, its modified mark shows it, and the breakpoints below it move down.
  * A CRLF file keeps its style in @info and a carriage return that is not
  * part of a CR LF break stays in its row, so saving the file writes back
- * what was read.  A refusal for want of memory leaves the buffer as it was.
+ * what was read.  A byte order mark that starts the file is not text: @info
+ * says it was there (eol_take_file_bytes); a file put into a line brings its
+ * text only.  A refusal for want of memory leaves the buffer as it was.
  * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
  */
 int e_eol_read_file_into(FILE *fp, BUFFER *b, int x, int y, int manpage, WpeEolInfo *info,
@@ -421,7 +454,7 @@ int e_eol_read_bytes_into(const unsigned char *bytes, size_t n, BUFFER *b, int x
  rl.mx_x = b->mx.x;
  if (x > wpe_row_len(b, y))
   x = wpe_row_len(b, y);
- eol_classify(bytes, n, info);
+ eol_take_file_bytes(&bytes, &n, info);
  src.p = bytes;
  src.n = n;
  src.i = 0;
@@ -529,7 +562,7 @@ STRING *e_eol_lines(const unsigned char *bytes, size_t n, int mx_x, WpeEolPolicy
   info = &mine;
  memset(&rl, 0, sizeof(rl));
  rl.mx_x = mx_x;
- eol_classify(bytes, n, info);
+ eol_take_file_bytes(&bytes, &n, info);
  src.p = bytes;
  src.n = n;
  src.i = 0;
@@ -545,6 +578,25 @@ STRING *e_eol_lines(const unsigned char *bytes, size_t n, int mx_x, WpeEolPolicy
 }
 
 /**
+ * eol_whole_text_bom - Keep the byte order mark that starts a whole new text
+ * of a buffer as the buffer's signature.
+ * @b: the buffer; @text: its whole new text.
+ *
+ * What the user gets: a file put back from a checkpoint and shown again in
+ * its window does not show its mark as a character of the first line, and
+ * the next save writes one mark, not two.  A text without the mark leaves
+ * what the buffer knew of its file as it was.
+ * Return: @text past the mark.
+ */
+static const char *eol_whole_text_bom(BUFFER *b, const char *text)
+{
+ if (strncmp(text, (const char *) eol_bom, E_BOM_LEN) != 0)
+  return(text);
+ b->bom = E_BOM_HAD;
+ return(text + E_BOM_LEN);
+}
+
+/**
  * e_eol_replace_all - Make a buffer hold some text, changing only the lines
  * that differ.
  * @b: the buffer; @text: the whole new text; @step: how the change counts
@@ -554,15 +606,19 @@ STRING *e_eol_lines(const unsigned char *bytes, size_t n, int mx_x, WpeEolPolicy
  * What the user gains: a tool's rewrite of a file (an accepted Edit, a
  * server's reformat) leaves every line it did not touch as it was, a
  * carriage return kept as text included, so the next Save does not change a
- * line nobody edited.  Return: as e_buffer_replace_all.
+ * line nobody edited.  A whole text that starts with the byte order mark is
+ * a file's bytes (a window reloaded after a revert): the mark is the
+ * signature again (eol_whole_text_bom).  Return: as e_buffer_replace_all.
  */
 int e_eol_replace_all(BUFFER *b, const char *text, WpeBufferStep step, WpeEolPolicy policy)
 {
  STRING *lines;
  int n;
 
- lines = e_eol_lines((const unsigned char *) (text ? text : ""), text ? strlen(text) : 0,
-                     b->mx.x, policy, NULL, &n);
+ if (text == NULL)
+  text = "";
+ text = eol_whole_text_bom(b, text);
+ lines = e_eol_lines((const unsigned char *) text, strlen(text), b->mx.x, policy, NULL, &n);
  if (n < 0)
   return(E_BUFFER_NOMEM);
  return(e_buffer_replace_rows(b, lines, n, step));
@@ -819,6 +875,30 @@ char *e_eol_buffer_text(BUFFER *b)
 }
 
 /**
+ * eol_range_is_whole - Is a range the buffer's whole text?
+ * @b: the buffer; @ya, @xa, @ye, @xe: the range (see eol_walk).
+ */
+static int eol_range_is_whole(const BUFFER *b, int ya, int xa, int ye, int xe)
+{
+ return(xa == 0 && ya == 0 && xe >= E_BUFFER_ROW_END(b) && ye >= b->mxlines - 1);
+}
+
+/**
+ * eol_bom_put - Start a file with the byte order mark its buffer was read
+ * with, when the write is the whole text.
+ * @k: the sink of the file; @b: the buffer; the range as e_eol_write's.
+ *
+ * What the user gets: Save keeps a file's encoding signature, so a file a
+ * Windows tool wrote with one is saved byte for byte where the user changed
+ * nothing.  A block written to another file is text, and gets no mark.
+ */
+static void eol_bom_put(EolSink *k, const BUFFER *b, int ya, int xa, int ye, int xe)
+{
+ if (b->bom == E_BOM_HAD && eol_range_is_whole(b, ya, xa, ye, xe))
+  eol_sink_put(k, eol_bom, E_BOM_LEN);
+}
+
+/**
  * e_eol_write - Write a range of the buffer to a file in the buffer's own
  * line-break style.
  * @fp: the file; @b: the buffer; @ya, @xa, @ye, @xe: the range (see
@@ -826,7 +906,9 @@ char *e_eol_buffer_text(BUFFER *b)
  * none.
  *
  * Saving changes only the lines the user changed: a CRLF file is written
- * CRLF, an LF file LF, a carriage return kept as text where it was.
+ * CRLF, an LF file LF, a carriage return kept as text where it was, and a
+ * file that started with a byte order mark starts with it again
+ * (eol_bom_put).
  * Return: 0, or -1 when a write failed.
  */
 int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final)
@@ -835,6 +917,7 @@ int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_fi
 
  memset(&k, 0, sizeof(k));
  k.fp = fp;
+ eol_bom_put(&k, b, ya, xa, ye, xe);
  eol_walk(&k, b, ya, xa, ye, xe, b->eol, keep_final);
  return(k.failed ? -1 : 0);
 }
@@ -885,6 +968,7 @@ void e_eol_buffer_fresh(BUFFER *b, const ECNT *cn)
  b->eol = e_eol_default(cn);
  b->final_break = E_FINAL_BREAK_NONE;
  b->nul_dropped = 0;
+ b->bom = E_BOM_NONE;
 }
 
 /**
@@ -905,7 +989,7 @@ void e_eol_nul_sentence(int count, char *buf, size_t size)
 
 /**
  * e_eol_buffer_adopt - Keep what a file's bytes said of their line endings
- * with the buffer they were read into.
+ * and of their byte order mark with the buffer they were read into.
  * @b: the buffer; @cn: the editor; @info: what the read found.
  *
  * A file with no line break at all (empty, or one line without one) says
@@ -919,6 +1003,7 @@ void e_eol_buffer_adopt(BUFFER *b, const ECNT *cn, const WpeEolInfo *info)
   b->eol = info->eol;
  b->final_break = info->final_break;
  b->nul_dropped = info->nul;
+ b->bom = info->bom;
 }
 
 /**

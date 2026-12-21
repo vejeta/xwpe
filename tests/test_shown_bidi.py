@@ -10,7 +10,9 @@ character as the replacement character, one column wide, in the editor's text
 These rows write a line with each such character into a file, open it, and
 read what the editor sent to the terminal (the bytes) and what the terminal
 shows (the screen), then step over the character with the keys and save.  A
-program's output in Messages goes through the same cell write.
+program's output in Messages goes through the same cell write.  A byte order
+mark at the very start of a file is the file's encoding signature, not text:
+it is not shown, and Save writes it back.
 """
 import pytest
 
@@ -112,3 +114,44 @@ def test_program_output_in_messages_shows_the_stand_in(tmp_path):
             % sent[max(0, at - 6):at + 9]
         assert row_of(screen, "out" + STAND_IN + "put") is not None, \
             "no stand-in in the output row:\n" + shot
+
+
+# A file that starts with the UTF-8 byte order mark: an encoding signature,
+# not a character of the text.
+BOM_BYTES = b"\xef\xbb\xbf"
+BOM_SEED = BOM_BYTES + b"ab\nsecond\n"
+
+
+@pytest.mark.parametrize("filename", FILES)
+def test_a_leading_byte_order_mark_is_not_shown(tmp_path, filename):
+    """The first line of a file that starts with a byte order mark reads `ab`
+    from the window's first text column, with no stand-in before it, and
+    nothing of the mark goes to the terminal."""
+    with WpeSession(str(tmp_path), BOM_SEED, filename=filename) as w:
+        screen = w.display()
+        shot = "\n".join(screen)
+        sent = bytes(w.raw)
+        assert BOM_BYTES not in sent, "the mark went to the terminal"
+        assert row_of(screen, STAND_IN) is None, \
+            "the mark is shown as a stand-in:\n" + shot
+        first = row_of(screen, "ab")
+        assert first is not None, "the first line is not shown:\n" + shot
+        second = row_of(screen, "second")
+        assert second is not None and \
+            first.index("ab") == second.index("second"), \
+            "the first line does not start in the text's first column:\n" \
+            + shot
+
+
+@pytest.mark.parametrize("filename", FILES)
+def test_a_leading_byte_order_mark_is_saved_back(tmp_path, filename):
+    """X typed at the start of the first line goes before `ab`, and the save
+    writes the byte order mark back first, then `Xab`: the file keeps its
+    signature and the user's edit lands where the user saw the cursor."""
+    with WpeSession(str(tmp_path), BOM_SEED, filename=filename) as w:
+        w.key(HOME, delay=0.3)
+        w.key("X", delay=0.3)
+        w.save()
+        saved = w.disk()
+    expected = BOM_BYTES + b"Xab\nsecond\n"
+    assert saved == expected, "%r != %r" % (saved, expected)

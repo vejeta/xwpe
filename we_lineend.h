@@ -6,7 +6,10 @@
    Saving a file changes only the lines the user changed.  A buffer has one
    line-ending style, decided when its file is read and kept with it; a
    carriage return that is not part of a CR LF break is a byte of the text.
-   Nothing but this owner turns file bytes into rows or rows into file bytes. */
+   A UTF-8 byte order mark that starts a file is its signature, not text: it
+   is kept with the buffer and written back first by a save of the whole
+   text.  Nothing but this owner turns file bytes into rows or rows into file
+   bytes. */
 
 #ifndef WE_LINEEND_H
 #define WE_LINEEND_H
@@ -46,7 +49,14 @@ typedef struct WpeEolInfo {
  int mixed;        /* 1: CR LF and bare LF both occur */
  int lone_cr;      /* how many CR bytes are not before an LF */
  int nul;          /* how many NUL bytes were dropped (a row is a C string) */
+ int bom;          /* E_BOM_HAD: the bytes began with the UTF-8 byte order mark,
+                      which was kept out of the text */
 } WpeEolInfo;
+
+/* BUFFER.bom and WpeEolInfo.bom.  Zero is NONE: a buffer nobody set has no
+   mark to write. */
+#define E_BOM_NONE            0
+#define E_BOM_HAD             1
 
 STRING *e_eol_lines(const unsigned char *bytes, size_t n, int mx_x, WpeEolPolicy policy,
                     WpeEolInfo *info, int *count);

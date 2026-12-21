@@ -89,7 +89,7 @@ after it and the window frame stay in place.
 
 A character that reorders the text around it (a right-to-left override or
 embedding, an isolate, a direction mark @samp{U+200E}, @samp{U+200F} or
-@samp{U+061C}, and the byte order mark) is shown as the replacement
+@samp{U+061C}, and a byte order mark inside the text) is shown as the replacement
 character @samp{U+FFFD}, one column wide, on the console and in the
 graphical windows alike, so a line cannot read in another order than the
 file holds it.  The cursor steps over it as over any other character, and
@@ -181,6 +181,16 @@ step: @kbd{Ctrl-U} takes back the last change of the text and leaves the
 style, and the command again gives the first style back.  A read-only window
 keeps its style.  Text put into the window from another file, the clipboard
 or the assistant takes the style of the window it lands in.
+
+@cindex byte order mark
+A file that starts with the UTF-8 byte order mark (Windows editors write
+one) opens with its first line starting at its first letter: the mark is
+the file's signature, not a character of the text, so it is not shown,
+@key{Home} goes before the first letter and a search for the first word
+finds it.  Save writes the mark back first, so the file keeps it.  A block
+written to another file, a copy to the clipboard and the text the assistant
+reads do not hold it.  Block > Read (@kbd{Ctrl-K R}) of such a file brings
+its text without the mark.
 
 @section Block operations
 

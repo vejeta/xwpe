@@ -93,13 +93,27 @@ static BUFFER *read_bytes(const char *bytes, size_t n, int mx_x, WpeEolInfo *inf
  return(b);
 }
 
+/* What Save's file writer puts into a file for a range of the buffer. */
+static char *write_range(BUFFER *b, int ya, int xa, int ye, int xe, int keep_final, size_t *n)
+{
+ FILE *fp = tmpfile();
+ long len;
+ char *out;
+
+ chk("the range is written", e_eol_write(fp, b, ya, xa, ye, xe, keep_final), 0);
+ len = ftell(fp);
+ rewind(fp);
+ out = malloc((size_t) len + 1);
+ *n = fread(out, 1, (size_t) len, fp);
+ out[*n] = '\0';
+ fclose(fp);
+ return(out);
+}
+
 /* What a save of the whole buffer writes. */
 static char *written(BUFFER *b, int keep_final, size_t *n)
 {
- char *out;
-
- *n = e_eol_text(b, 0, 0, b->mxlines - 1, E_BUFFER_ROW_END(b), b->eol, keep_final, &out);
- return(out);
+ return(write_range(b, 0, 0, b->mxlines - 1, E_BUFFER_ROW_END(b), keep_final, n));
 }
 
 static void chk_bytes(const char *what, const char *got, size_t gn, const char *want, size_t wn)
@@ -642,8 +656,106 @@ static void test_a_block_as_clipboard_text_starts_at_its_column(void)
  free_buffer(b);
 }
 
+/* The UTF-8 byte order mark, the signature a file may start with. */
+#define BOM "\xef\xbb\xbf"
+
+/* What Save writes for the range, keeping the file's own ending. */
+static char *saved(BUFFER *b, int ya, int xa, int ye, int xe, size_t *n)
+{
+ return(write_range(b, ya, xa, ye, xe, 1, n));
+}
+
+/* A file that starts with the mark: the first row starts after it, a save
+   of the whole text writes it back first, and the text the rest of the
+   editor reads (the assistant, the clipboard) does not hold it. */
+static void test_a_leading_byte_order_mark_is_not_text_and_is_saved_back(void)
+{
+ WpeEolInfo info;
+ BUFFER *b = read_bytes(LIT(BOM "ab\r\ncd\r\n"), WIDTH, &info);
+ char *out;
+ size_t n;
+
+ chk_bytes("the first row", (const char *) b->bf[0].s, (size_t) b->bf[0].len, LIT("ab"));
+ out = saved(b, 0, 0, b->mxlines - 1, E_BUFFER_ROW_END(b), &n);
+ chk_bytes("a save writes the mark back", out, n, LIT(BOM "ab\r\ncd\r\n"));
+ free(out);
+ out = e_eol_buffer_text(b);
+ chk_bytes("the whole text as the editor reads it", out, strlen(out), LIT("ab\ncd\n"));
+ free(out);
+ out = saved(b, 1, 0, b->mxlines - 1, E_BUFFER_ROW_END(b), &n);
+ chk_bytes("a part below the first line has no mark", out, n, LIT("cd\r\n"));
+ free(out);
+ free_buffer(b);
+}
+
+/* The mark anywhere but at the file's first byte is a character of the
+   text, kept where it is; a file without the mark is saved without one. */
+static void test_a_byte_order_mark_inside_the_text_is_text(void)
+{
+ static const char *files[] = { "a" BOM "b\n", "\n" BOM "x\n", "plain\n" };
+ size_t i;
+
+ for (i = 0; i < sizeof files / sizeof files[0]; i++) {
+  WpeEolInfo info;
+  BUFFER *b = read_bytes(files[i], strlen(files[i]), WIDTH, &info);
+  char *out;
+  size_t n;
+
+  out = saved(b, 0, 0, b->mxlines - 1, E_BUFFER_ROW_END(b), &n);
+  chk_bytes("written back as it was", out, n, files[i], strlen(files[i]));
+  free(out);
+  free_buffer(b);
+ }
+}
+
+/* A window reloaded from its file's bytes (a revert puts the file back, the
+   window takes the disk's text whole): the mark at the start of that text is
+   the signature again, not a character of the first line, so the next save
+   writes one mark, not two. */
+static void test_a_whole_text_with_the_mark_is_saved_with_one(void)
+{
+ WpeEolInfo info;
+ BUFFER *b = read_bytes(LIT(BOM "ab\ncd\n"), WIDTH, &info);
+ char *out;
+ size_t n;
+
+ chk("the text is taken",
+     e_eol_replace_all(b, BOM "ab\ncd\nef\n", E_BUFFER_STEP_NEW, E_EOL_ROWS), E_BUFFER_OK);
+ chk_bytes("the first row", (const char *) b->bf[0].s, (size_t) b->bf[0].len, LIT("ab"));
+ out = written(b, 1, &n);
+ chk_bytes("one mark", out, n, LIT(BOM "ab\ncd\nef\n"));
+ free(out);
+ free_buffer(b);
+}
+
+/* The mark belongs to the file read: a buffer made fresh for a new file has
+   none, and a file read without one is saved without one. */
+static void test_the_mark_follows_the_file_read(void)
+{
+ WpeEolInfo info;
+ BUFFER *b = read_bytes(LIT(BOM "old\n"), WIDTH, &info);
+ BUFFER *fresh = read_bytes(LIT("new\n"), WIDTH, &info);
+ char *out;
+ size_t n;
+
+ e_eol_buffer_fresh(b, &no_options);
+ out = saved(b, 0, 0, b->mxlines - 1, E_BUFFER_ROW_END(b), &n);
+ /* fresh also records no final break, so none is written */
+ chk_bytes("a fresh buffer has no mark", out, n, LIT("old"));
+ free(out);
+ out = saved(fresh, 0, 0, fresh->mxlines - 1, E_BUFFER_ROW_END(fresh), &n);
+ chk_bytes("a file without the mark", out, n, LIT("new\n"));
+ free(out);
+ free_buffer(b);
+ free_buffer(fresh);
+}
+
 int main(void)
 {
+ test_a_leading_byte_order_mark_is_not_text_and_is_saved_back();
+ test_a_byte_order_mark_inside_the_text_is_text();
+ test_the_mark_follows_the_file_read();
+ test_a_whole_text_with_the_mark_is_saved_with_one();
  test_a_block_as_clipboard_text_starts_at_its_column();
  test_the_frame_letter_and_the_style_change();
  test_the_whole_buffer_as_text_joins_a_folded_line();
