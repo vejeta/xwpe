@@ -89,17 +89,30 @@ MARKER_COUNT = model.MARKER_COUNT
 
 
 class Drawer:
-    """The next action of a walk, as ``(keymap name, argument)``."""
+    """The next action of a walk, as ``(keymap name, argument)``.
 
-    def __init__(self, rng, weights=None):
+    Every step the drawer hands out is kept in ``drawn``, in order, so the
+    walk it served is a seed and a step list that run it again the same:
+    that list is what a shrunk reproduction is made of (shrink.py).
+    """
+
+    def __init__(self, rng, weights=None, steps=None):
         self.rng = rng
         w = weights or WEIGHTS
         self.kinds = sorted(w)
         self.weights = [w[k] for k in self.kinds]
-        self.queue = []
+        self.queue = list(steps) if steps else []
+        self.drawn = []
 
     def next(self, st):
-        """The next step for the state @st (the model's, before the step)."""
+        """The next step for the state @st (the model's, before the step),
+        kept in ``drawn``."""
+        step = self.take(st)
+        self.drawn.append(step)
+        return step
+
+    def take(self, st):
+        """The next step itself: the queue's, else one drawn for @st."""
         if self.queue:
             return self.queue.pop(0)
         if st.ins & model.INS_LITERAL:
@@ -133,6 +146,13 @@ class Drawer:
         m = self.rng.randint(0, REDO_RUN_MAX)
         self.queue = [("undo", None)] * (n - 1) + [("redo", None)] * m
         return "undo", None
+
+
+def replay(rng, steps, weights=None):
+    """A drawer that hands out @steps, in order, and draws nothing else: one
+    walk again from a step list, which is how a shrunk reproduction runs and
+    how a found disagreement is handed to a row."""
+    return Drawer(rng, weights, steps)
 
 
 # ---- coverage --------------------------------------------------------------------

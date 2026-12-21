@@ -1,20 +1,40 @@
-"""Rows the edit-model lockstep found, each the shortest keys that show
-the editor breaking what the manual says, independent of the model.
+"""Rows for the disagreements the edit-model walks found, each independent of
+the model: the keys written out, and the field that differed.
 
-Each row is an incoherence until the editor is fixed: it asserts what the
-manual promises and is recorded as xfail, so ``pytest -rxX`` lists it.
+A row the editor has to answer for asserts what the manual or the
+compatibility chapter promises and carries an incoherence marker, so it is
+xfail until the editor is fixed and ``pytest -rxX`` lists it.  A row the
+model got wrong asserts what the editor does, and is green: it keeps the
+behaviour the model was fixed to predict.
 """
 import pytest
 
 pytest.importorskip("pyte")
 
-from edit_model.oracle import BACKSPACE, DOWN, END, ESC, HOME, RIGHT, UP, ctrl  # noqa: E402
+from edit_model import option_row  # noqa: E402
+from edit_model.oracle import (BACKSPACE, DOWN, END, ENTER, ESC, HOME,  # noqa: E402
+                               RIGHT, SHIFT_RIGHT, UP, alt, ctrl)
 from edit_model.oracle import EditSession  # noqa: E402
 from edit_model.render import render_disk  # noqa: E402
+from wpe_driver import incoherence  # noqa: E402
 
 NARROW_RC = "[General]\nMaxColumn : 20\n"
 # Two lines that the file reader wraps at Max. Columns 20 into soft rows.
 WRAPPED = "one two three four five six\nseven-eight nine ten\n"
+# The array's default options: the programming layer's two bits (8 and 16)
+# and auto-indent by the file's kind (128).
+DEFAULTS_RC = "[General]\nOptions2 : 152\nMaxColumn : 118\nTab : 8\nNumUndo : 10\n"
+# The array's "mixed" file: 31 rows, one of them near the window's width.
+SEED_MIXED = option_row.FILE_TEXT["mixed"]
+
+
+def leave_box(session, dump):
+    """The dump of the editor reading keys in the text again: a box the step
+    left open (a Replace's "Replaced N") is closed with Esc, sent on its own
+    as the editor reads a lone Esc."""
+    if dump.ctx != "edit":
+        return session.send([ESC])
+    return dump
 
 
 # @scenario SC-edit-model-17
@@ -109,3 +129,51 @@ def test_undo_brings_back_the_empty_last_row_a_backspace_removed(tmp_path, seed)
         s.send([BACKSPACE])
         w = s.send([ctrl("u")]).win
     assert w.lines == rows and w.cursor[0] == len(rows) - 1
+
+
+# @scenario SC-edit-model-77
+@incoherence("Ctrl-U of a joined line leaves the later selection grown over the row it brought back")
+def test_undo_of_a_joined_line_gives_the_block_back_as_it_was(tmp_path):
+    """Change All, two Returns at the top of the file, a Backspace that joins
+    the empty second row away, Shift-Right and Ctrl-U. The compatibility
+    chapter's 'Undo of Ctrl-Y' puts the cursor and the block back where they
+    were before the deletion: nothing was selected then, so nothing is
+    selected now, and the block stays where the Change All left it."""
+    with EditSession(str(tmp_path), SEED_MIXED, filename="t.c",
+                     xwperc=DEFAULTS_RC) as s:
+        # replace_all (b'a', b'ZZ')
+        s.send([alt("s"), "r", "a", alt("n"), "Z", "Z", alt("p"), alt("g"), alt("a")])
+        leave_box(s, s.last)
+        s.send([ESC + ctrl("a")])  # file_start
+        s.send([ENTER])  # enter
+        # replace_all (b'a', b'ZZ')
+        s.send([alt("s"), "r", "a", alt("n"), "Z", "Z", alt("p"), alt("g"), alt("a")])
+        leave_box(s, s.last)
+        s.send([ENTER])  # enter
+        s.send([BACKSPACE])  # backspace
+        s.send([SHIFT_RIGHT])  # shift_right
+        s.send([ctrl("u")])  # undo
+        w = s.last.win
+    assert (w.mb, w.me) == ((32, 10), (32, 10)), (w.mb, w.me)
+
+
+# @scenario SC-edit-model-78
+def test_backspace_below_a_blank_indent_leaves_the_cursor_at_the_rows_start(tmp_path):
+    """In a C file, where auto-indent is on, a row of four blanks with a row
+    of text below it and the cursor at the start of that row.  Backspace
+    there is a key in an indent, which the manual's Automatic Indentation
+    gives a rule of its own: the blank row goes whole, the text row comes up
+    with the indent it had, and the cursor stands at its start.  One Ctrl-U
+    gives the blank row back, and the cursor with it."""
+    with EditSession(str(tmp_path), "int f(void)\n{\n    \n    return 0;\n}\n",
+                     filename="t.c") as s:
+        assert s.last.win.flg & 1, "auto-indent is not on for a C file"
+        s.send([DOWN, DOWN, DOWN, HOME])
+        assert s.last.win.cursor == (3, 0), s.last.win.cursor
+        w = s.send([BACKSPACE]).win
+        assert w.lines == [("H", b"int f(void)"), ("H", b"{"),
+                           ("H", b"    return 0;"), ("H", b"}")], w.lines
+        assert w.cursor == (2, 0), w.cursor
+        back = s.send([ctrl("u")]).win
+    assert back.lines[2] == ("H", b"    "), back.lines
+    assert back.cursor == (3, 0), back.cursor

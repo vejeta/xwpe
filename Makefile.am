@@ -2926,7 +2926,9 @@ EXTRA_DIST = \
   tests/edit_model/oracle.py \
   tests/edit_model/probe.py \
   tests/edit_model/render.py \
+  tests/edit_model/rows.py \
   tests/edit_model/selfcheck.py \
+  tests/edit_model/shrink.py \
   tests/edit_model/walk.py \
   tests/eval/lanes/external.py \
   tests/eval/lanes/__init__.py \
@@ -3262,6 +3264,7 @@ EXTRA_DIST = \
   tests/test_edit_model_machine.py \
   tests/test_edit_model_rows.py \
   tests/test_edit_model_rules.py \
+  tests/test_edit_model_shrink.py \
   tests/test_edit_model_tab_width.py \
   tests/test_edit_model_utf8_positions.py \
   tests/test_empty_desktop.py \

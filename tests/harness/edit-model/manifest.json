@@ -1011,6 +1011,63 @@
    "layer": "ncurses",
    "test": "tests/test_edit_model_lockstep.py::test_the_undo_marks_sequences_the_walks_found_have_no_disagreement",
    "status": "new"
+  },
+  {
+   "id": "SC-edit-model-72",
+   "requirement": "The search for the shortest keys of a disagreement finds the smallest step list that still shows it",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_shrink.py::test_the_smallest_step_list_of_a_failure_two_steps_apart_is_found",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-73",
+   "requirement": "A search whose sessions run out stops with the shortest list it had, which still shows the disagreement",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_shrink.py::test_a_spent_bound_leaves_the_shortest_list_that_still_shows_the_failure",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-74",
+   "requirement": "A search left half done continues from its state without starting a session for a candidate it already asked",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_shrink.py::test_a_state_file_carries_the_step_list_the_target_and_the_record",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-75",
+   "requirement": "A candidate whose option row has no key for one of its steps is refused before a session is started for it",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_shrink.py::test_a_step_the_key_style_has_no_key_for_is_never_replayed",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-76",
+   "requirement": "The option row of a shrunk disagreement is the nearest to the defaults that still shows it",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_shrink.py::test_the_option_row_moves_toward_the_defaults_while_the_disagreement_stays",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-77",
+   "requirement": "Ctrl-U of a line a Backspace joined gives the block back as it was before the deletion",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_rows.py::test_undo_of_a_joined_line_gives_the_block_back_as_it_was",
+   "status": "new",
+   "known": "INCOHERENCE: Ctrl-U of a joined line leaves the later selection grown over the row it brought back"
+  },
+  {
+   "id": "SC-edit-model-78",
+   "requirement": "Backspace at the start of a row below a blank indent takes the blank row away and leaves the cursor at the start of the row it pulled up",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_rows.py::test_backspace_below_a_blank_indent_leaves_the_cursor_at_the_rows_start",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-79",
+   "requirement": "A walk runs again from the step list it was drawn as, and draws nothing else",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_shrink.py::test_a_walk_runs_again_from_the_step_list_it_was_drawn_as",
+   "status": "new"
   }
  ]
 }
