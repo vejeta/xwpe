@@ -42,12 +42,13 @@ C1 we_vterm.c:e_vt_paint_cell  moves: the terminal pane's cells
 C1 we_wind.c:e_ed_rahmen  moves: the padlock glyph in the frame
 C1 we_wind.c:e_pr_line  moves: the text window's painter
 
-# C2: wcwidth outside the owner.
+# C2: wcwidth or the C library's decoder outside the owner.
 C2 we_lsp.c:lsp_screen_draws  moves: the width of a Doctor icon
 C2 we_startcmd.c:startcmd_has_no_column  moves: a width-0 character in a command to approve
 C2 we_term.c:e_t_cell_wchars  moves: the advance of the terminal cursor
 C2 we_term.c:e_t_refresh  moves: the advance of the terminal cursor and the sanitiser
 C2 we_wind.c:e_ed_rahmen  moves: the padlock glyph in the frame
+C2 we_wind.c:e_startcmd_rows  moves: a command to approve is wrapped by characters, not by cells
 
 # C3: reads of a row by code point.
 C3 we_ai_ui.c:ai_in_next  moves: the composer's steps

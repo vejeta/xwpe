@@ -20,30 +20,35 @@
 #   C1  a name the cluster rule retires: e_utf8_glyph_at, e_utf8_visual_step,
 #       e_utf8_glyph_floor, e_put_wide_cell, e_t_cell_wchars;
 #   C2  a call of wcwidth or wcswidth (the width of a code point comes from
-#       e_utf8_scalar_cols);
+#       e_utf8_scalar_cols), or of the C library's own decoder (mblen,
+#       mbrlen, mbtowc, mbrtowc, mbstowcs, mbsrtowcs, mbsnrtowcs), which
+#       counts code points by the locale instead;
 #   C3  a read of a row by code point: e_utf8_seq_len, e_utf8_charlen,
 #       e_utf8_char_before, e_utf8_to_codepoint, e_utf8_is_continuation,
-#       e_utf8_scalar_is_valid, UTF8_IS_LEAD (ask e_utf8_cluster_at or
-#       e_utf8_cluster_before instead, or say why the site reads code points);
+#       e_utf8_scalar_is_valid, e_utf8_scalar_at, UTF8_IS_LEAD (ask
+#       e_utf8_cluster_at or e_utf8_cluster_before instead, or say why the
+#       site reads code points);
 #   C4  a hand-written lead or continuation byte test (0xC0 against 0x80,
 #       0xE0 against 0xC0 and the like);
 #   C5  CELL_WIDE or CELL_WIDE_SPACER written, or WPE_CELL_CLUSTER_FIRST named,
 #       outside the grid owner (we_grid.c, we_grid.h);
 #   C6  column arithmetic with the tab width (% tabn, % f->ed->tabn).
-#   C7  a line of the allow file that no longer matches anything, or more
-#       lines than ALLOW_MAX below.
+#   C7  a line of the allow file that no longer matches anything, or another
+#       number of lines than ALLOW_MAX below.
 #
 # tests/cluster.allow, one line per function and rule:
 #
 #   RULE file:function  reason, and the pass that moves it
 #
-# The file only shrinks: ALLOW_MAX is the number of lines it has, a new line
-# needs a reviewed change of this script, and a stale line is an error.
+# The file only shrinks: ALLOW_MAX is the number of lines it has, exactly, so
+# deleting a line also lowers it, a new line needs a reviewed change of this
+# script, and a stale line is an error.
 #
 # Canaries (--selftest, and at the start of every run): a planted copy of the
 # sources with one offence of each rule, a stale allow line, one line too
-# many, and the legal lines (comment, string, the owner header); a scan that
-# does not name every offence, or names a legal line, fails as blind.
+# many, one too few, and the legal lines (comment, string, the owner header);
+# a scan that does not name every offence, or names a legal line, fails as
+# blind.
 #
 # Exit: 0 clean, 1 offenders or a blind scanner.
 
@@ -53,7 +58,7 @@ LIST=0
 BAD=1
 # The number of lines tests/cluster.allow has.  Lower it when a line goes;
 # raising it is a reviewed change of this script.
-ALLOW_LIMIT=88
+ALLOW_LIMIT=89
 ALLOW_MAX=0
 
 while [ $# -gt 0 ]; do
@@ -100,23 +105,15 @@ function hit(rule, code) {
   gsub(/[ \t]+/, " ", code)
   printf "%s\t%s\t%s\t%d\t%s\n", rule, FILENAME, func_now, FNR, substr(code, 1, 70)
 }
-function word(code, names,   n, a, i, re) {
-  n = split(names, a, " ")
-  for (i = 1; i <= n; i++) {
-    re = "(^|[^A-Za-z0-9_])" a[i] "([^A-Za-z0-9_]|$)"
-    if (code ~ re) return 1
-  }
-  return 0
-}
 FNR == 1 { blank_incom = 0; inmacro = 0; macro_done = 0; func_now = "-" }
 {
   code = blank_c($0, 2)
   track(code)
-  if (word(code, "e_utf8_glyph_at e_utf8_visual_step e_utf8_glyph_floor e_put_wide_cell e_t_cell_wchars"))
+  if (code ~ /(^|[^A-Za-z0-9_])(e_utf8_glyph_at|e_utf8_visual_step|e_utf8_glyph_floor|e_put_wide_cell|e_t_cell_wchars)([^A-Za-z0-9_]|$)/)
     hit("C1", code)
-  if (code ~ /(^|[^A-Za-z0-9_])wcs?width[ \t]*\(/)
+  if (code ~ /(^|[^A-Za-z0-9_])(wcs?width|mbr?len|mbr?towc|mbs(n?r)?towcs)[ \t]*\(/)
     hit("C2", code)
-  if (word(code, "e_utf8_seq_len e_utf8_charlen e_utf8_char_before e_utf8_to_codepoint e_utf8_is_continuation e_utf8_scalar_is_valid UTF8_IS_LEAD"))
+  if (code ~ /(^|[^A-Za-z0-9_])(e_utf8_seq_len|e_utf8_charlen|e_utf8_char_before|e_utf8_to_codepoint|e_utf8_is_continuation|e_utf8_scalar_is_valid|e_utf8_scalar_at|UTF8_IS_LEAD)([^A-Za-z0-9_]|$)/)
     hit("C3", code)
   if (code ~ /&[ \t]*0[xX][cC]0[ \t]*\)[ \t]*[!=]=[ \t]*0[xX]80/ ||
       code ~ /&[ \t]*0[xX][eE]0[ \t]*\)[ \t]*[!=]=[ \t]*0[xX][cC]0/ ||
@@ -128,7 +125,7 @@ FNR == 1 { blank_incom = 0; inmacro = 0; macro_done = 0; func_now = "-" }
     if (code ~ /(^|[^A-Za-z0-9_])CELL_WIDE(_SPACER)?([^A-Za-z0-9_]|$)/ &&
         (code ~ /\|=/ || code ~ /&=/ || code ~ /flags[ \t]*=[^=]/ || code ~ /e_pr_[a-z_]*\(/))
       hit("C5", code)
-    if (word(code, "WPE_CELL_CLUSTER_FIRST"))
+    if (code ~ /(^|[^A-Za-z0-9_])WPE_CELL_CLUSTER_FIRST([^A-Za-z0-9_]|$)/)
       hit("C5", code)
   }
   if (code ~ /%[ \t]*[A-Za-z0-9_>.()-]*tabn/)
@@ -154,7 +151,8 @@ run_scan() {
 }
 
 # judge ALLOWFILE FOUND: the offences not covered by a line of ALLOWFILE, a
-# stale allow line, and a file with more lines than ALLOW_MAX.
+# stale allow line, and a file with another number of lines than ALLOW_MAX
+# (fewer lines leave a slot a new line could take unseen).
 judge() {
   printf '%s\n' "$2" | awk -F '\t' -v allow="$1" -v max="$ALLOW_MAX" '
     BEGIN {
@@ -176,6 +174,7 @@ judge() {
     END {
       for (k in akey) if (!(k in used)) print "stale allow line, delete it: " aline[k]
       if (na > max) print "the allow file has " na " lines, ALLOW_MAX is " max ": it only shrinks"
+      if (na < max) print "the allow file has " na " lines, ALLOW_MAX is " max ": lower ALLOW_LIMIT to " na
     }'
 }
 
@@ -189,7 +188,9 @@ plant() {
     printf 'static int legal_string(void)\n{\n return puts("e_utf8_seq_len(s, n) wcwidth(c)");\n}\n'
     printf 'static int planted_c1(void)\n{\n return e_utf8_glyph_at(0, 0, 0, 0);\n}\n'
     printf 'static int planted_c2(int c)\n{\n return wcwidth(c);\n}\n'
+    printf 'static int planted_c2_mb(const char *s)\n{\n return mbrtowc(0, s, 4, 0);\n}\n'
     printf 'static int planted_c3(const unsigned char *s)\n{\n return e_utf8_seq_len(s, 4);\n}\n'
+    printf 'static int planted_scalar_c3(const unsigned char *s, int *cp)\n{\n return e_utf8_scalar_at(s, 4, cp);\n}\n'
     printf 'static int planted_c4(int c)\n{\n return (c & 0xC0) == 0x80;\n}\n'
     printf 'static int planted_c4_lead(int c)\n{\n return c >= 0xC0;\n}\n'
     printf 'static void planted_c5(int n)\n{\n schirm[n].flags |= CELL_WIDE;\n}\n'
@@ -214,7 +215,8 @@ selftest() {
   for want in "C1	we_planted.c	planted_c1" "C2	we_planted.c	planted_c2" \
               "C3	we_planted.c	planted_c3" "C4	we_planted.c	planted_c4	" \
               "C4	we_planted.c	planted_c4_lead" "C5	we_planted.c	planted_c5" \
-              "C6	we_planted.c	planted_c6" "C3	we_planted.c	PLANTED_C3"; do
+              "C6	we_planted.c	planted_c6" "C3	we_planted.c	PLANTED_C3" \
+              "C2	we_planted.c	planted_c2_mb" "C3	we_planted.c	planted_scalar_c3"; do
     if ! grep -q -- "$want" "$WORK/found.txt"; then
       echo "check-cluster: SELFTEST FAILED, not named: $want"
       missing=1
@@ -240,6 +242,14 @@ selftest() {
       missing=1
     fi
   done
+  ALLOW_MAX=3
+  verdict=$(judge "$WORK/tests/cluster.allow" "$found")
+  printf '%s\n' "$verdict" > "$WORK/verdict-short.txt"
+  if ! grep -q -- "lower ALLOW_LIMIT to 2" "$WORK/verdict-short.txt"; then
+    echo "check-cluster: SELFTEST FAILED, a deleted line left a free slot unseen"
+    cat "$WORK/verdict-short.txt"
+    missing=1
+  fi
   if [ $missing -ne 0 ]; then
     cat "$WORK/found.txt" "$WORK/verdict.txt"
     exit 1
