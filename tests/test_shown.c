@@ -4,7 +4,8 @@
  *  - a character that reorders the text around it (a right-to-left
  *    override, an isolate, a direction mark, the byte order mark) is drawn as
  *    the replacement character, never as itself;
- *  - every other character, a frame code and a blank, stays what it is;
+ *  - every other character, a frame code and a blank, stays what it is, and
+ *    so does a cell handle past the last code point;
  *  - the characters that must keep their look (the zero-width joiner and
  *    non-joiner, a combining accent) are not in the set.
  * Always runs; run it under ASan+UBSan too.
@@ -59,6 +60,25 @@ static void test_other_characters_stay(void)
  chk_int("a frame code stays", wpe_shown_cell_char(-1), -1);
 }
 
+/* A cell may hold a value past the last code point: a handle that names a
+   letter with its marks.  The first such value and a far one. */
+#define CELL_HANDLE_FIRST 0x110000
+#define CELL_HANDLE_FAR   0x7fffff00
+#define CODE_RLO          0x202e
+
+/** A value past Unicode is a cell's handle, not a character: kept as it is,
+    so a letter drawn with its marks is never turned into the stand-in. */
+static void test_a_cell_handle_stays(void)
+{
+ chk_int("the first handle stays", wpe_shown_cell_char(CELL_HANDLE_FIRST),
+         CELL_HANDLE_FIRST);
+ chk_int("a handle whose low bits name a control stays",
+         wpe_shown_cell_char(CELL_HANDLE_FIRST + CODE_RLO),
+         CELL_HANDLE_FIRST + CODE_RLO);
+ chk_int("a far handle stays", wpe_shown_cell_char(CELL_HANDLE_FAR),
+         CELL_HANDLE_FAR);
+}
+
 /** The stand-in is not itself replaced, and takes one column (one cell). */
 static void test_the_stand_in_is_one_column(void)
 {
@@ -77,6 +97,7 @@ int main(void)
 {
  test_format_chars_become_the_stand_in();
  test_other_characters_stay();
+ test_a_cell_handle_stays();
  test_the_stand_in_is_one_column();
  if (fails)
   return 1;

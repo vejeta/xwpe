@@ -9,11 +9,12 @@ character as the replacement character, one column wide, in the editor's text
 
 These rows write a line with each such character into a file, open it, and
 read what the editor sent to the terminal (the bytes) and what the terminal
-shows (the screen), then step over the character with the keys and save.
+shows (the screen), then step over the character with the keys and save.  A
+program's output in Messages goes through the same cell write.
 """
 import pytest
 
-from wpe_driver import WpeSession
+from wpe_driver import WpeSession, wait_until
 
 HOME, RIGHT = "\033[H", "\033[C"
 STAND_IN = "\ufffd"
@@ -74,3 +75,40 @@ def test_the_cursor_steps_over_it_as_one_cell_and_save_keeps_the_bytes(
         saved = w.disk()
     expected = ("ab" + ch + "Xcd\nsecond\n").encode("utf-8")
     assert saved == expected, "%r != %r" % (saved, expected)
+
+
+CTRL_F9 = "\033[20;5~"            # Run
+RUN_END_S = 40                    # compile, link, run and report
+RETURN_LINE = "Return-Code: 0"
+# A program that prints a right-to-left override between two words.  The
+# source holds only the escape, so the control itself reaches the screen
+# only from the program's output in Messages.
+SRC_PRINTS_OVERRIDE = r'''
+#include <stdio.h>
+int main(void)
+{
+    printf("out\xe2\x80\xaeput\n");
+    return 0;
+}
+'''
+
+
+def test_program_output_in_messages_shows_the_stand_in(tmp_path):
+    """A program that prints `out<RLO>put` shows `out�put` in Messages, and
+    no U+202E goes to the terminal: the output window is drawn through the
+    same cell write as a file."""
+    rlo = "\u202e"
+    with WpeSession(str(tmp_path), SRC_PRINTS_OVERRIDE, filename="t.c",
+                    wait=1.5) as w:
+        w.key(CTRL_F9, delay=0.5)
+        ended = wait_until(w, lambda: RETURN_LINE in "\n".join(
+            w.display(drain=0)), RUN_END_S)
+        screen = w.display()
+        shot = "\n".join(screen)
+        assert ended, "the program's end was not reported:\n" + shot
+        sent = bytes(w.raw)
+        at = sent.find(rlo.encode("utf-8"))
+        assert at < 0, "U+202E went to the terminal as itself: %r" \
+            % sent[max(0, at - 6):at + 9]
+        assert row_of(screen, "out" + STAND_IN + "put") is not None, \
+            "no stand-in in the output row:\n" + shot
