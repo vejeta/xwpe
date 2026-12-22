@@ -265,6 +265,17 @@ int  wpe_paint_desk_work_waits(void);
    notice starts again.  Nothing is noted for 0, WPE_RESIZE or
    WPE_TOP_CHANGED. */
 void wpe_paint_key_read(int c);
+/* Silence is counted in ticks by a timer that runs while a question waits for
+   a key: WPE_PAINT_QUIET_TICKS ticks of WPE_PAINT_QUIET_TICK_MS is one second,
+   longer than the pause before a held key repeats and shorter than anybody
+   takes to read a question.  Every press starts the count again.  A tick is
+   owed once to a process that was stopped, so a busy editor is never taken
+   for a user who waited. */
+#define WPE_PAINT_QUIET_TICK_MS 100
+#define WPE_PAINT_QUIET_TICKS   10
+/* Does the key just read repeat the thing the user did before it (the same
+   key, with less than a second of a question's waiting between)? */
+int wpe_paint_key_repeats(void);
 /* A paste ended with no key for the reader: ask the loop round once when
    work is kept.  Returns WPE_TOP_CHANGED or 0. */
 int  wpe_paint_paste_ended(void);

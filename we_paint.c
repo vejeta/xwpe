@@ -132,6 +132,15 @@ static int           paint_notice_dropped = 0;
 /* The clock of the quiet wait: when the owner last saw the user type, and the
    loop's timer that brings it round once the pause is long enough. */
 static int64_t       paint_key_ms = 0;
+/* The key of the last thing the user did (read, or dropped as a question
+   opened), and whether the key just read repeats it.  Silence is counted by
+   a timer that ticks while a question waits for a key and that every press
+   of the user starts again: a process that was stopped for a while is owed
+   one tick when it runs again, never the whole of its stop. */
+static int           paint_last_key = 0;
+static int           paint_key_repeats = 0;
+static int           paint_quiet_ticks = 0;
+static int           paint_quiet_timer = WPE_TIMER_NONE;
 static int           paint_notice_timer = WPE_TIMER_NONE;
 
 static void wpe_paint_callback_enter(void);
@@ -443,6 +452,96 @@ static void paint_key_seen(void)
 }
 
 /**
+ * paint_key_is_text - Is this key a character of text (a letter, a digit, a sign)?
+ * @c: the key.
+ */
+static int paint_key_is_text(int c)
+{
+ return c >= ' ' && c != 0x7f && c < WPE_KEY_BASE;
+}
+
+/**
+ * paint_key_can_answer - Could a question take this key as its answer?
+ * @c: the key.
+ *
+ * Only text and Enter: a click, a wheel step and a key that moves in a box
+ * (an arrow, a page key, F6) answer nothing, so none of them is the last key
+ * a repeat is judged against; each is still a press, and starts the silence
+ * of the question again.
+ */
+static int paint_key_can_answer(int c)
+{
+ return paint_key_is_text(c) || c == WPE_CR || c == WPE_WR;
+}
+
+/**
+ * paint_key_noted - The user did this thing (a key read, or dropped): note it.
+ * @c: the key.
+ * @reads: whether a reader took it, and so asks whether it repeats the last.
+ *
+ * A terminal cannot tell a held key from a new press.  A key repeats the one
+ * before it when it is the same key and the question waiting for it counted
+ * fewer than WPE_PAINT_QUIET_TICKS ticks of silence since that one.
+ */
+static void paint_key_noted(int c, int reads)
+{
+ if (!paint_key_can_answer(c))
+ {
+  paint_key_repeats = 0;       /* a wheel step, a click or a moving key cannot answer: it is not the last key */
+  paint_quiet_ticks = 0;       /* but it is a press: the silence of the question starts again */
+  paint_key_seen();
+  return;
+ }
+ if (reads)
+  paint_key_repeats = (c == paint_last_key && paint_quiet_ticks < WPE_PAINT_QUIET_TICKS);
+ paint_last_key = c;
+ paint_quiet_ticks = 0;
+ paint_key_seen();
+}
+
+/**
+ * wpe_paint_key_repeats - Does the key just read repeat the thing the user did before it?
+ *
+ * What the user gets: a question can tell a key that keeps coming because it
+ * is held, or pressed twice in a hurry, from one the user presses after reading
+ * it: the second is a key that came after a full second of the question
+ * waiting with nothing to read.  A busy editor does not count as silence.
+ */
+int wpe_paint_key_repeats(void)
+{
+ return paint_key_repeats;
+}
+
+static void paint_quiet_end(void);
+
+/** paint_quiet_tick - One tick of silence while a question waits for a key. */
+static void paint_quiet_tick(void *data)
+{
+ (void)data;
+ if (paint_quiet_ticks < WPE_PAINT_QUIET_TICKS)
+  paint_quiet_ticks++;
+ if (paint_quiet_ticks >= WPE_PAINT_QUIET_TICKS)
+  paint_quiet_end();           /* nothing left to count: the loop is not woken any more */
+}
+
+/** paint_quiet_begin - A question starts waiting for a key: the ticks run. */
+static void paint_quiet_begin(void)
+{
+ if (paint_quiet_timer != WPE_TIMER_NONE)
+  return;
+ paint_quiet_timer = wpe_timer_add(WPE_PAINT_QUIET_TICK_MS, 1, paint_quiet_tick, NULL);
+}
+
+/** paint_quiet_end - The question has its key: the ticks stop. */
+static void paint_quiet_end(void)
+{
+ if (paint_quiet_timer == WPE_TIMER_NONE)
+  return;
+ wpe_timer_del(paint_quiet_timer);
+ paint_quiet_timer = WPE_TIMER_NONE;
+}
+
+/**
  * wpe_paint_key_read - The editor's reader took a key: the pause starts again.
  * @c: what the reader returned.
  *
@@ -455,7 +554,7 @@ void wpe_paint_key_read(int c)
 {
  if (c == 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED)
   return;
- paint_key_seen();
+ paint_key_noted(c, 1);
 }
 
 /**
@@ -1299,6 +1398,7 @@ static int paint_keys_drop_released(int *pasted)
   dropped++;
   if (k.pasted)
    *pasted = 1;
+  paint_key_noted(k.key, 0);     /* a key dropped as the question opened is a press */
  }
  if (paint_desk.paste_back)
   paint_desk.paste_back(WPE_PASTE_BACK_DECODER);
@@ -1341,6 +1441,8 @@ int wpe_paint_ask_settle(WpeAsk *ask)
  ask->shown = 1;
  if (ask->series)
   return 0;
+ if (paint_desk_known && paint_desk.typed_take && paint_hold_depth == 0)
+  paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);   /* so each key dropped is known */
  if (paint_desk_known && paint_desk.settle_and_drop)
   ask->dropped = paint_desk.settle_and_drop(wpe_paint_label(ask->what),
                                             &pasted);
@@ -1399,6 +1501,7 @@ int wpe_paint_ask_key(WpeAsk *ask)
  if (paint_desk_known && paint_desk.question_begins)
   paint_desk.question_begins(wpe_paint_label(ask->what), ask->dropped,
                              ask->pasted);
+ paint_quiet_begin();
  do
  {
   c = wpe_paint_modal_getch();
@@ -1407,6 +1510,7 @@ int wpe_paint_ask_key(WpeAsk *ask)
    ask->pasted = 1;
  }
  while (streaming);
+ paint_quiet_end();
  if (paint_desk_known && paint_desk.question_ends)
   paint_desk.question_ends();
  return c;
@@ -1486,7 +1590,7 @@ int wpe_paint_take_key(int want)
   return 0;
  c = paint_desk.take_key(want);
  if (c)
-  paint_key_seen();
+  paint_key_noted(c, 1);
  return c;
 }
 
