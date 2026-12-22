@@ -256,9 +256,8 @@ def test_compositor_end_during_a_scrollbar_drag_saves_and_exits(xserver, xwpe):
     xwpe.owned.expect_display_loss()
     xwpe.owned.expect_exit(code=1)
     taken = owner_api.seed_text(xwpe, _numbered_lines(), "the numbered lines")
-    for _ in range(DRAG_LINES + 20):        # the thumb is at the top
-        xwpe.key_now("Up")
-    owner_api.keys_taken(xwpe, taken + DRAG_LINES + 20, "the Up keys")
+    owner_api.send_keys_paced(xwpe, "Up", DRAG_LINES + 20, taken,
+                              "the Up keys")      # the thumb is at the top
     xwpe.door.pointer(THUMB_X, THUMB_Y, window=xwpe.wid)
     time.sleep(0.2)
     with xwpe.door.held_button(1):
@@ -275,6 +274,43 @@ def test_compositor_end_during_a_scrollbar_drag_saves_and_exits(xserver, xwpe):
     assert line is not None and line.startswith(LOST_LINE), xwpe.owned.log_text()
     with open(xwpe.srcfile + ".ESV") as fh:
         assert "L%02dxxxx" % (DRAG_LINES - 1) in fh.read()
+
+
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
+def test_compositor_end_during_a_drag_keeps_the_typed_keys_in_order(xserver, xwpe):
+    """A burst is typed while the scrollbar thumb is held down (the editor is
+    in its drag loop), and the compositor ends in the same drag: the text the .ESV file holds from the burst is a
+    prefix of what was typed, in order and whole, and the keys it holds plus
+    the keys the line counts as not applied are every key sent."""
+    xwpe.owned.expect_display_loss()
+    xwpe.owned.expect_exit(code=1)
+    taken = owner_api.seed_text(xwpe, _numbered_lines(), "the numbered lines")
+    owner_api.send_keys_paced(xwpe, "Up", DRAG_LINES + 20, taken,
+                              "the Up keys")
+    xwpe.door.pointer(THUMB_X, THUMB_Y, window=xwpe.wid)
+    with xwpe.door.held_button(1):
+        # No pointer motion: a motion the editor reads between two keys moves
+        # the cursor, as a drag should, and the burst would be split by it.
+        for i in range(BURST_LINES):
+            xwpe.type_now("k%02dx" % i)
+            xwpe.key_now("Return")
+        xserver.compositor.end()
+        code = _wait_exit(xwpe)
+    assert code == 1, "exit code %r, wanted 1" % code
+    line = _lost_line(xwpe)
+    assert line is not None and line.startswith(LOST_LINE), xwpe.owned.log_text()
+    found = NOT_APPLIED.search(line)
+    not_applied = int(found.group(1)) if found else 0
+    with open(xwpe.srcfile + ".ESV") as fh:
+        saved = fh.read()
+    # The cursor sat at the start of the first numbered line, so what was
+    # typed is everything before that line, a last key line cut or whole.
+    first_numbered = saved.index("L00xxxx")
+    kept = saved[:first_numbered]
+    assert _burst_text().startswith(kept), "burst out of order:\n" + saved
+    assert len(kept) + not_applied == BURST_KEYS, (
+        "%d keys in the file and %d counted, %d typed:\n%s"
+        % (len(kept), not_applied, BURST_KEYS, saved))
 
 
 TRACE_NAME = "ui.trace"           # relative: the editor's folder is the row's own

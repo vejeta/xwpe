@@ -3584,6 +3584,23 @@ def test_seed_text_returns_once_the_editor_shows_the_text(owner, stand_in_editor
 
 
 # @scenario SC-harness-owner-04
+def test_seed_text_types_a_long_line_in_pieces_the_compositor_can_hold(
+        owner, stand_in_editor):
+    """No single send of a seed holds more than SEED_AHEAD_KEYS keys: a
+    compositor whose client has not read for about 85 key events ends the
+    client's connection, so a 300 key line typed whole was lost under load."""
+    length = 3 * gui_owner.SEED_AHEAD_KEYS + 5
+    editor = stand_in_editor(length + 1)
+    sends = []
+    send = editor.type_now
+    editor.type_now = lambda text: (sends.append(len(text)), send(text))[1]
+    taken = gui_owner.seed_text(editor, "H" * length + "\n")
+    assert taken == length + 1, taken
+    assert max(sends) <= gui_owner.SEED_AHEAD_KEYS, sends
+    assert sum(sends) == length, sends
+
+
+# @scenario SC-harness-owner-04
 def test_seed_text_names_the_keys_lost_and_the_line_that_differs(owner, stand_in_editor):
     """An editor that took fewer keys than were sent fails the wait with both
     counts and the first line that differs: whose fault it is shows at once."""

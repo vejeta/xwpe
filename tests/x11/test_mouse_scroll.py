@@ -20,7 +20,7 @@ from conftest import changed_pixels
 # is what gui_owner.seed_text and keys_taken wait on.
 STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
 UP_KEYS_TO_TOP = 70
-LEFT_KEYS_TO_COLUMN_0 = 400
+HOME_KEYS_TO_COLUMN_0 = 1       # Home: the start of the line, one key, not 300 Left keys
 
 
 def _seed_lines(xwpe, n=50):
@@ -83,9 +83,8 @@ def test_hscrollbar_thumb_drag_scrolls(xwpe):
     far right -- a typed marker lands at a high column.  (The line is all 'H',
     so it looks identical scrolled; the cursor column is the ground truth.)"""
     taken = owner_api.seed_text(xwpe, "H" * 300, "the long line")
-    for _ in range(LEFT_KEYS_TO_COLUMN_0):
-        xwpe.key_now("Left")               # cursor -> column 0 (thumb at left)
-    owner_api.keys_taken(xwpe, taken + LEFT_KEYS_TO_COLUMN_0, "the Left keys")
+    owner_api.send_keys_paced(xwpe, "Home", HOME_KEYS_TO_COLUMN_0, taken,
+                              "the Home key")  # cursor -> column 0 (thumb at left)
     xwpe.drag(220, 516, 850, 516)          # horizontal thumb: left -> right
     xwpe.type("HMARK")
     xwpe.save()

@@ -4659,7 +4659,11 @@ def _type_lines(editor, text, state, want, timeout):
     """Type @text a line at a time through the session's own calls (a Return
     key for each line end: xdotool's type gives the editor no Return for a
     newline), waiting for the editor each time it falls SEED_AHEAD_KEYS behind
-    the keys sent (_seed_catch_up).  Returns how many keys were sent.
+    the keys sent (_seed_catch_up).  A line longer than that is typed in
+    pieces of that size: a compositor that is not read for a few hundred
+    key events ends the client's connection (weston: "Data too big for
+    buffer"), so a 300 key line sent whole left an editor busy at its start
+    with the connection lost.  Returns how many keys were sent.
 
     The editor's dump is read by the state dump's own reader thread, so no
     line is long enough to hold the editor in a write.  @state is that dump,
@@ -4668,9 +4672,11 @@ def _type_lines(editor, text, state, want, timeout):
     lines = text.split("\n")
     sent = 0
     for number, line in enumerate(lines):
-        if line:
-            editor.type_now(line)
-            sent += len(line)
+        for start in range(0, len(line), SEED_AHEAD_KEYS):
+            piece = line[start:start + SEED_AHEAD_KEYS]
+            editor.type_now(piece)
+            sent += len(piece)
+            _seed_catch_up(state, sent, want, timeout)
         if number < len(lines) - 1:
             editor.key_now("Return")
             sent += 1
@@ -4733,6 +4739,25 @@ def keys_taken(editor, count, what="the keys", timeout=SEED_WAIT_S):
              state_fn=lambda: "the editor counted %d keys in %d dumps"
              % (state.keys, state.dumps))
     return state.keys
+
+
+def send_keys_paced(editor, key, count, taken_before, what="the keys",
+                    timeout=SEED_WAIT_S):
+    """Send @count presses of @key and return once the editor has taken them
+    all (@taken_before: its count of keys before the first), never more than
+    SEED_AHEAD_KEYS ahead of it.
+
+    What the row gains: a run of cursor keys is not left to pile up in a
+    compositor whose client is busy; a compositor that is not read for about
+    85 key events ends the client's connection.  Returns the editor's count."""
+    sent = 0
+    while sent < count:
+        editor.key_now(key)
+        sent += 1
+        if sent % SEED_AHEAD_KEYS == 0:
+            keys_taken(editor, taken_before + sent - SEED_AHEAD_KEYS, what,
+                       timeout)
+    return keys_taken(editor, taken_before + count, what, timeout)
 
 
 def _pidfd_getfd(pidfd, target_fd):
