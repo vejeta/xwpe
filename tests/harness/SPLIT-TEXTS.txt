@@ -1,0 +1,36 @@
+# The scenario ids whose rows carry different requirement texts, counted per
+# capability: `capability TX=n`.
+#
+# Several rows may share one id when they are cases of one requirement (the
+# same scenario on another layer, or one case each of a list), and then their
+# texts may differ.  One id for two different scenarios is refused, and
+# tests/harness/harness.py check cannot judge that from the words, so it
+# counts the ids of each capability whose rows differ in text and fails when a
+# capability has more than its count here.  An id held by two capabilities is
+# refused outright and has no count.
+#
+# How to use it: a new row that reuses an id with other words is a problem
+# until you give it the words of the oldest row (when it is the same
+# requirement) or a new id, in the manifest and in the @scenario tag of its
+# test (when it is another scenario).  Do not raise a count to make the check
+# pass.  When a sweep gives an id one text or splits it, lower the count of its
+# capability; when it reaches 0, delete the line.  A count may only fall, and a
+# line the tree no longer needs is itself a problem.
+ai-agent-tools-and-policy TX=7
+ai-chat-pane TX=1
+ai-menu-and-popups TX=2
+ai-runtime TX=5
+buffer-owner TX=1
+debugger-integration TX=2
+dialog-engine TX=1
+display-owner TX=6
+edit-model TX=9
+held-button TX=46
+line-endings TX=1
+macos-platform TX=3
+modern-keymap TX=9
+number-fields TX=1
+term-key-reader TX=4
+terminal-owner TX=3
+unsaved-text TX=21
+window-closed TX=2

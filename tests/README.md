@@ -486,7 +486,19 @@ a `tests/**/test_ai_*.py` file that is in no manifest
 and not listed in `tests/harness/UNMAPPED.txt`, and a scenario tag of a row
 file (a Python row, a C unit or a shell checker) that no manifest claims and
 whose file is not counted in `tests/harness/UNCLAIMED.txt`, where a count may
-only fall. Run it with the interpreter the
+only fall.
+
+One scenario id names one scenario of one capability. An id that two
+capabilities hold is an error, with no allowance. Several rows may share an id
+inside a capability when they are cases of one requirement (the same scenario
+on another layer, or one case each of a list), and their texts may then differ.
+A machine cannot tell that from the words, so the check counts, per capability,
+the ids whose rows have different texts, against `tests/harness/SPLIT-TEXTS.txt`:
+a count may only fall, and a line the tree no longer needs is a problem. A new
+row that reuses an id takes the words of the oldest row, or a new id (in the
+manifest and in the `@scenario` tag of its test) when it is another scenario.
+
+Run it with the interpreter the
 suite uses, because a `python3` without pyte collects nothing and every row then
 reads as drift.
 

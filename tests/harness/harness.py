@@ -51,7 +51,10 @@ Sub-commands (all stdlib, no third-party imports, so CI can run it bare):
                                      listed in tests/harness/UNMAPPED.txt,
                                      every scenario tag a row file carries is
                                      claimed by a manifest or counted in
-                                     tests/harness/UNCLAIMED.txt, and the suite
+                                     tests/harness/UNCLAIMED.txt, no id is held
+                                     by two capabilities, the ids whose rows
+                                     differ in text stay within the counts of
+                                     tests/harness/SPLIT-TEXTS.txt, and the suite
                                      still fits in the jobs of the CI plan
                                      (tests/harness/suite_plan.py fit)
 
@@ -832,6 +835,115 @@ def unclaimed_tag_problems(manifests, allowed=None, root=TOP):
     return problems
 
 
+# The record of the ids whose rows carry different requirement texts, counted
+# per capability: `capability TX=count`.  A count may only fall.
+SPLIT_TEXTS_RECORD = os.path.join(HERE, "SPLIT-TEXTS.txt")
+# The rule letters the record counts an id under.
+SPLIT_TEXTS_RULE = "TX"
+
+
+def requirement_text(scenario):
+    """The requirement words of one manifest row, its blanks folded, so a
+    line break in the file is not a different text."""
+    return " ".join(scenario.get("requirement", "").split())
+
+
+def capabilities_by_id(manifests):
+    """{scenario id: [capability, ...]} of every id a manifest holds, each
+    capability once and in name order."""
+    holders = {}
+    for capability, manifest in sorted(manifests.items()):
+        for scenario in manifest["scenarios"]:
+            names = holders.setdefault(scenario["id"], [])
+            if capability not in names:
+                names.append(capability)
+    return holders
+
+
+def split_text_ids(manifests):
+    """{capability: [id, ...]} of the ids whose rows, inside that capability,
+    carry more than one requirement text."""
+    found = {}
+    for capability, manifest in sorted(manifests.items()):
+        texts = {}
+        for scenario in manifest["scenarios"]:
+            texts.setdefault(scenario["id"], set()).add(requirement_text(scenario))
+        split = sorted(one for one, words in texts.items() if len(words) > 1)
+        if split:
+            found[capability] = split
+    return found
+
+
+def read_split_texts(path=SPLIT_TEXTS_RECORD):
+    """{capability: count} from the record of the ids with several texts.
+
+    A line is `capability TX=count`; a comment and a blank line are nothing,
+    and a pair whose rule is not TX belongs to another record."""
+    allowed = {}
+    if not os.path.exists(path):
+        return allowed
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            words = line.split()
+            if not words or words[0].startswith("#"):
+                continue
+            for pair in words[1:]:
+                rule, _, count = pair.partition("=")
+                if rule == SPLIT_TEXTS_RULE:
+                    allowed[words[0]] = int(count)
+    return allowed
+
+
+def shared_id_problems(manifests):
+    """The ids two capabilities both hold.  One id names one scenario, and a
+    scenario belongs to one capability, so there is no allowance: the report
+    of one capability would answer for the other's row."""
+    problems = []
+    for one, holders in sorted(capabilities_by_id(manifests).items()):
+        if len(holders) > 1:
+            problems.append("%s is held by %s: one id names one scenario of one "
+                            "capability, give one of them a new id"
+                            % (one, " and ".join(holders)))
+    return problems
+
+
+def split_text_problems(manifests, allowed=None):
+    """The capabilities with more ids of several texts than their count.
+
+    Rows may share an id when they are cases of one requirement: the same
+    scenario on another layer, or one case each of a list, and then the texts
+    may differ.  One id for two different scenarios is refused, and a machine
+    cannot judge that from the words, so the record counts, per capability, the
+    ids whose rows differ in their text.  A count may only fall: give the rows
+    one wording, or a new id when they are different scenarios, and lower the
+    count.  A line the tree no longer needs is a problem too."""
+    found = split_text_ids(manifests)
+    if allowed is None:
+        allowed = read_split_texts()
+    record = os.path.relpath(SPLIT_TEXTS_RECORD, TOP)
+    problems = []
+    for capability, ids in sorted(found.items()):
+        allowance = allowed.get(capability, 0)
+        if len(ids) > allowance:
+            problems.append("%s: %d id(s) with rows of different requirement texts (%s), "
+                            "allowed %d; give the rows one wording, or a new id if they "
+                            "are different scenarios, or count them in %s"
+                            % (capability, len(ids), named_tags(ids), allowance, record))
+    for capability, count in sorted(allowed.items()):
+        have = len(found.get(capability, []))
+        if have < count:
+            problems.append("%s: allowed %d id(s) with different requirement texts but "
+                            "the tree has %d; lower the count in %s"
+                            % (capability, count, have, record))
+    return problems
+
+
+def scenario_id_problems(manifests, allowed=None):
+    """Every problem of the ids the manifests hold: an id in two capabilities
+    and an id whose rows differ in text past the record."""
+    return shared_id_problems(manifests) + split_text_problems(manifests, allowed)
+
+
 def known_problems(manifests):
     """The rows whose ``known`` text is not one a skip may carry.
 
@@ -996,6 +1108,7 @@ def cmd_check():
     problems.extend(known_problems(manifests))
     problems.extend(c_unit_scenario_tag_problems(manifests))
     problems.extend(unclaimed_tag_problems(manifests))
+    problems.extend(scenario_id_problems(manifests))
     fit_found, fit_notes = tree_fit_report()
     problems.extend(fit_found)
     allowed = unmapped_allowed()

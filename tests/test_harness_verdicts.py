@@ -263,6 +263,77 @@ def test_the_record_counts_the_tags_of_a_file_and_skips_its_comments(tmp_path):
     assert harness.read_unclaimed(str(record)) == {"tests/t.py": 3}
 
 
+def test_an_id_two_capabilities_hold_is_named_and_no_count_allows_it():
+    """One id names one scenario of one capability: the report of one would
+    answer for the row of the other.  The record of texts has no say here."""
+    manifests = {"cap-a": {"scenarios": [scenario(id="SC-x-01")]},
+                 "cap-b": {"scenarios": [scenario(id="SC-x-01"), scenario(id="SC-y-01")]}}
+    problems = harness.scenario_id_problems(manifests, {"cap-a": 5, "cap-b": 5})
+    shared = [one for one in problems if "SC-x-01" in one]
+    assert len(shared) == 1, problems
+    assert "cap-a" in shared[0] and "cap-b" in shared[0], shared
+    assert not any("SC-y-01" in one for one in problems), problems
+
+
+def test_an_id_whose_rows_differ_in_text_is_named_past_its_count():
+    """Rows that share an id are cases of one requirement, and a machine
+    cannot tell that from the words, so the capability's count of such ids is
+    what the check holds: one more id with two texts is named."""
+    manifests = {"cap": {"scenarios": [
+        scenario(id="SC-x-01", requirement="Find a word"),
+        scenario(id="SC-x-01", requirement="Find a word backward"),
+        scenario(id="SC-x-02", requirement="Change All"),
+        scenario(id="SC-x-02", requirement="Change All again")]}}
+    problems = harness.scenario_id_problems(manifests, {"cap": 1})
+    assert len(problems) == 1, problems
+    assert "cap" in problems[0] and "SC-x-01" in problems[0] and "SC-x-02" in problems[0], problems
+    assert "allowed 1" in problems[0], problems
+
+
+def test_an_id_whose_rows_differ_in_text_inside_the_count_is_not_a_problem():
+    manifests = {"cap": {"scenarios": [
+        scenario(id="SC-x-01", requirement="Find a word"),
+        scenario(id="SC-x-01", requirement="The same on X11")]}}
+    assert harness.scenario_id_problems(manifests, {"cap": 1}) == []
+
+
+def test_rows_of_one_id_with_one_text_are_not_counted_and_blanks_are_not_words():
+    manifests = {"cap": {"scenarios": [
+        scenario(id="SC-x-01", requirement="Find  a word"),
+        scenario(id="SC-x-01", requirement="Find a\nword"),
+        scenario(id="SC-x-02", requirement="Change All")]}}
+    assert harness.scenario_id_problems(manifests, {}) == []
+
+
+def test_a_count_of_texts_the_tree_no_longer_needs_is_named():
+    """A count may only fall: a sweep that gave the rows one text leaves a
+    line that would let the next id with two texts in unseen."""
+    manifests = {"cap": {"scenarios": [
+        scenario(id="SC-x-01", requirement="Find a word"),
+        scenario(id="SC-x-01", requirement="Find a word")]},
+        "gone": {"scenarios": [scenario(id="SC-z-01")]}}
+    problems = harness.scenario_id_problems(manifests, {"cap": 1, "gone": 2})
+    assert len(problems) == 2, problems
+    assert any("cap" in one and "allowed 1" in one and "has 0" in one for one in problems), problems
+    assert any("gone" in one and "allowed 2" in one for one in problems), problems
+
+
+def test_the_record_of_texts_counts_the_ids_of_a_capability_and_skips_its_comments(tmp_path):
+    record = tmp_path / "SPLIT-TEXTS.txt"
+    record.write_text("# a comment\n\ncap TX=3\nother TX=1 SC=9\n")
+    assert harness.read_split_texts(str(record)) == {"cap": 3, "other": 1}
+
+
+def test_the_check_reads_the_ids_of_the_manifests(monkeypatch, capsys):
+    """The command, not only the function, carries the rule: a problem the
+    id check finds is printed and fails the run."""
+    monkeypatch.setattr(harness, "collected_items", lambda: (set(), {}))
+    monkeypatch.setattr(harness, "scenario_id_problems",
+                        lambda manifests: ["PLANTED id problem"])
+    assert harness.cmd_check() == 1
+    assert "PLANTED id problem" in capsys.readouterr().out
+
+
 def test_a_c_unit_id_no_tag_of_its_file_carries_is_named(tmp_path):
     """A manifest row of the c-unit layer names cases of one C file, which
     carries the id as a tag: an id the manifest renames and the file does not
