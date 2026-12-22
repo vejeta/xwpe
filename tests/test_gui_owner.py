@@ -4019,5 +4019,32 @@ def test_every_door_gives_the_editor_the_test_seams_guard(owner, tmp_path, reque
     assert run.stdout.decode().split("\n")[0] == "XWPE_TEST_SEAMS=1"
 
 
+SAYS_TWO_THINGS = "echo said; echo complained >&2"
+
+
+def _say_two_things(owner, tmp_path, stdio):
+    """Start a shell that writes one word to each stream with @stdio, text
+    mode, wait for it, end it, and return (stdout, stderr or None)."""
+    owned = owner.launch(["/bin/sh", "-c", SAYS_TWO_THINGS],
+                         {"PATH": os.environ["PATH"]}, str(tmp_path),
+                         str(tmp_path), "tool", "two things", stdio=stdio,
+                         text=True)
+    out, err = owned.proc.communicate(timeout=gui_owner.scaled(READY_S))
+    owned.end()
+    return out, err
+
+
+# @scenario SC-harness-owner-113
+def test_a_launched_process_can_have_its_error_written_into_its_output(owner, tmp_path):
+    out, err = _say_two_things(owner, tmp_path, gui_owner.PIPES_MERGED)
+    assert sorted(out.split()) == ["complained", "said"] and err is None, (out, err)
+
+
+# @scenario SC-harness-owner-114
+def test_a_launched_process_can_give_the_row_a_pipe_of_its_own_for_its_error(owner, tmp_path):
+    out, err = _say_two_things(owner, tmp_path, gui_owner.PIPES_ALL)
+    assert out.split() == ["said"] and err.split() == ["complained"], (out, err)
+
+
 if __name__ == "__main__":
     _run_standin(sys.argv[1:])

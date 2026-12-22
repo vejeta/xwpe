@@ -87,6 +87,7 @@ def test_closing_the_terminal_keeps_typed_work(tmp_path):
     """The terminal window goes away: the pty hangs up and the kernel sends
     SIGHUP to the editor, whose controlling terminal it was."""
     with WpeSession(str(tmp_path), "") as w:
+        w.owned.expect_exit()       # it saves and leaves with a failure code
         type_into_buffer(w)
         os.close(w.master_fd)
         try:

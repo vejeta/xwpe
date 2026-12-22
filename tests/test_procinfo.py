@@ -563,7 +563,7 @@ def test_a_relative_argument_is_resolved_against_the_childs_folder(tmp_path):
     try:
         prog = procinfo.program("tool", path=str(work))
         facts = _until(lambda: procinfo.child_facts(child.pid),
-                       lambda f: f and f.argv_files)
+                       lambda f: f and os.path.realpath(tool) in f.argv_files)
         runs = prog.runs(facts)
     finally:
         child.stdin.close()

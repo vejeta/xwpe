@@ -75,6 +75,7 @@ def test_wpe_exits_when_its_stdin_is_at_end_of_file(tmp_path):
         owned, master = start_wpe(str(tmp_path), keyboard)
     finally:
         os.close(keyboard)
+    owned.expect_exit()             # it ends by itself with a failure code
     try:
         code = exit_code_within(owned, EXIT_DEADLINE_S)
         assert code is not None, "wpe still running %.1fs after its input ended" % gui_owner.scaled(EXIT_DEADLINE_S)
@@ -87,6 +88,7 @@ def test_wpe_exits_when_its_stdin_is_at_end_of_file(tmp_path):
 def test_typed_work_is_kept_when_the_input_ends_after_it(tmp_path):
     read_end, write_end = os.pipe()
     owned, master = start_wpe(str(tmp_path), read_end)
+    owned.expect_exit()             # it saves and ends with a failure code
     os.close(read_end)
     try:
         drain_screen(FIRST_PAINT_S)

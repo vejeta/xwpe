@@ -201,6 +201,8 @@ STDIN_FD, STDOUT_FD = 0, 1
 # the third way is an int: the slave side of a pty the row reads.
 LOG = "log"          # stdout and stderr to <log_dir>/<kind>.log, stdin empty
 PIPES = "pipes"      # stdin and stdout pipes for the row, stderr to the log
+PIPES_MERGED = "pipes-merged"   # stdin and stdout pipes, stderr written into stdout
+PIPES_ALL = "pipes-all"         # stdin, stdout and stderr pipes for the row
 
 # Which step of the child's setup failed, written by the child to a pipe the
 # launcher reads, so each failure is reported in its own words.
@@ -2656,8 +2658,11 @@ class Owner:
     def launch(self, argv, env, cwd, log_dir, kind, label, request=None,
                daemons=None, ladder_s=SERVICE_GRACE_S, pass_fds=(),
                detached_from_terminal=False, stdio=LOG, stdin_fd=None,
-               controlling_tty=False, core_limit=None):
+               controlling_tty=False, core_limit=None, text=False):
         """Start argv as an owned process and return it.
+
+        text reads and writes the pipes as text lines (proc.stdout.readline()
+        gives str), for a row that talks to a stand-in in words.
 
         core_limit sets the process's core file size limit before it runs
         (0: no core file); a row that ends a process with a crash signal on
@@ -2669,7 +2674,9 @@ class Owner:
         proc.stdout), stderr goes to the log.  An int: the slave side of a
         pty the row reads, as when it is started from a shell, so the row
         sees every byte it writes there.  stdin_fd replaces the standard
-        input alone (a row that feeds a pipe and closes it).
+        input alone (a row that feeds a pipe and closes it).  PIPES_MERGED
+        writes stderr into the stdout pipe, and PIPES_ALL gives the row a
+        stderr pipe of its own (proc.stderr).
 
         controlling_tty makes the pty the process's controlling terminal,
         as a shell does: the process is a session leader and takes the
@@ -2712,7 +2719,7 @@ class Owner:
                                     stdout=stdout_arg, stderr=stderr_arg,
                                     start_new_session=new_session,
                                     process_group=None if new_session else 0,
-                                    pass_fds=pass_fds,
+                                    pass_fds=pass_fds, text=text,
                                     preexec_fn=_child_setup(os.getpid(),
                                                             controlling_tty,
                                                             stage_write,
@@ -3099,6 +3106,12 @@ def _stream_args(stdio, stdin_fd, log):
     """(stdin, stdout, stderr) for Popen, from the launcher's stdio."""
     if stdio == PIPES:
         stdin_arg, stdout_arg, stderr_arg = subprocess.PIPE, subprocess.PIPE, log
+    elif stdio == PIPES_MERGED:
+        stdin_arg, stdout_arg, stderr_arg = (subprocess.PIPE, subprocess.PIPE,
+                                             subprocess.STDOUT)
+    elif stdio == PIPES_ALL:
+        stdin_arg, stdout_arg, stderr_arg = (subprocess.PIPE, subprocess.PIPE,
+                                             subprocess.PIPE)
     elif stdio == LOG:
         stdin_arg, stdout_arg, stderr_arg = (subprocess.DEVNULL, log,
                                              subprocess.STDOUT)
@@ -3815,13 +3828,11 @@ class OwnedProcess:
         graphical editor (kind xwpe) fails for a crash signal, a failure
         code nobody declared, or any signal but SIGTERM and SIGHUP while it
         was found already dead.  A terminal editor (kind wpe) fails for a
-        crash signal only, whether it died by itself or while the owner's
-        ladder ended it.  The terminal rule is narrower on purpose: terminal
-        rows end the editor with SIGKILL, and with the loss of its input
-        (exit code 1), as a way of testing it, and no row has been audited
-        for its exit codes.  Out of scope, its own class: auditing terminal
-        rows for exit codes; revisit with the first terminal row that hides a
-        wrong exit code.  A process of any other kind is not judged, unless
+        crash signal, whether it died by itself or while the owner's ladder
+        ended it, and, found already dead before the row ended it, for a
+        failure code or a signal nobody declared (expect_exit); the owner's
+        own SIGKILL at the end is not judged.  A process of any other kind
+        is not judged, unless
         a display cycle asked for it (judge_service_exit)."""
         if self.crash_declared is not None:
             return self._declared_crash_error()
@@ -3881,12 +3892,17 @@ class OwnedProcess:
         return "\n".join("  " + line for line in lines[-SERVICE_LOG_TAIL_LINES:])
 
     def _terminal_exit_error(self):
-        """The error when a terminal editor died of a crash signal."""
+        """The error when a terminal editor died of a crash signal, or was
+        found ended by itself before the row ended it with a failure code or
+        a signal the row did not declare (expect_exit); a quiet exit 0 or a
+        SIGTERM or SIGHUP the row sent is how rows end it."""
         for code in (self.early_returncode, self.final_returncode):
             if code is not None and code < 0 and -code in CRASH_SIGNALS:
                 return UnexpectedExit("%s: the editor killed by %s (log %s)"
                                       % (self.label,
                                          signal.Signals(-code).name, self.log))
+        if self.early_returncode is not None:
+            return self._early_exit_error()
         return None
 
     def _graphical_exit_error(self):
