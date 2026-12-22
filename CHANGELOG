@@ -271,6 +271,13 @@ Bugs fixed in 1.6.x:
   they were.  A project's install lines survive CR LF line ends, a project
   with NUL bytes is saved (the line with them is left out and said), and a
   containment word with a blank at its end is the word.
+* The project file is written through the same side-file function as the
+  options, after the question about another file.  A folder that takes no
+  new file no longer gets it written in place: the project is not saved, the
+  box names Save As.  A side file left by an editor that ended is removed at
+  the next save and start.  A provider that could not be saved is not saved
+  as the active one, and a server whose model names are all unusable is said
+  to have names that cannot be used.
 * A project folder's xwperc can no longer move the info folders (InfoDir) or
   choose the debug adapter (DAPAdapter): both stay in your own file.
 * A model server that answers with no models says which server was asked and

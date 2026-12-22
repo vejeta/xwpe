@@ -379,6 +379,15 @@ WPE_WRITE_RESULT int wpe_write_text(const char *path, const char *text, WpeWrite
    back from its old bytes if that fails.  drop removes an uncommitted file.
    Several files are made first and committed together by a caller that must
    keep them agreeing. */
+/* The question before the write: may the file at @path be written?  The same
+   judgement as wpe_write_stream_open_own makes (@own, @asked, the outcome),
+   but nothing is cut: the file is looked at and left as it is (a file made
+   only to be looked at is removed again).  Return: 0 when it may be written,
+   or -1 with the outcome set as the stream open sets it (o->ask_overwrite
+   with o->asked on the first pass, a refusal, or the system's reason). */
+int wpe_write_judge_own(const char *path, int flags, const WpeFileIdentity *own,
+                        const WpeFileIdentity *asked, WpeWriteOutcome *o);
+
 typedef struct {
  char path[WPE_PATH_SIZE];     /* the file the user named */
  char target[WPE_PATH_SIZE];   /* the file replaced: the link's target when it is a link */
@@ -387,10 +396,17 @@ typedef struct {
  int in_place;                 /* a file with another name too, or another user's */
  char *old;                    /* its old bytes, put back if the write fails */
  size_t old_len;
+ WpeSeen written;              /* the file as the commit left it, for a holder of the file */
 } WpeWriteAside;
 WPE_WRITE_RESULT int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags,
                                           const char *text, WpeWriteOutcome *o);
 WPE_WRITE_RESULT int wpe_write_aside_commit(WpeWriteAside *a, const char *text, WpeWriteOutcome *o);
+/* A side file an editor that ended left beside @path (its name is the file's,
+   the mark, a process number and a counter, nothing else): removed when it is
+   a regular file of this user and the process is gone, by @alive, which the
+   caller gives (the journal's own rule).  Never read as options; no other name
+   is touched. */
+void wpe_write_aside_sweep(const char *path, int (*alive)(long long pid));
 void wpe_write_aside_drop(WpeWriteAside *a);
 
 /* The editor's own folders and the files it keeps in them: the conversation,

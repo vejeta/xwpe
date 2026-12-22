@@ -131,8 +131,17 @@ old ones and replace them together: when either cannot be written (a full
 disk, a folder that takes no new file), neither changes and a box says why.
 When your own file cannot be read, the keys still never go into the
 folder's file, and the status line says they were not saved.  The project
-file (@file{.prj}) is checked for room the same way before it is written,
-but a folder that takes no new file still saves it in place.
+file (@file{.prj}) is written the same way, after the question about another
+file (when the name leads to a file that is not the project's, you are asked
+first, before anything is written).  A folder that takes no new file does not
+get the project written in place, where a full disk could cut it: the project
+is not saved, the file stays as it was, the list stays in its window and the
+box names @samp{Save As}.  A side file an editor that ended left behind
+(@file{xwperc.xwpe-new.@var{pid}.@var{n}}, with no such editor running) is
+removed at the next save and at the next start; it is never read as options.
+A provider that could not be saved is never saved as the active one.  A model
+server whose names all hold control characters is said to have names that
+cannot be used.
 @samp{Save Options} into any other file you name writes every key there.
 When the start folder's @file{xwperc} is a link, a pipe, a device, or larger
 than 1 MiB, xwpe does not read it: a box at start says so, for example

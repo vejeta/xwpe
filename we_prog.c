@@ -24,6 +24,7 @@
 #include "we_pmsg.h"
 #include "we_layout.h"
 #include "we_optline.h"  /* a text of the project file is written as one line or not at all */
+#include "we_child.h"    /* wpe_child_process_exists: is the editor that left a side file gone */
 #include "we_fmt.h"
 
 #ifdef PROG
@@ -11040,9 +11041,11 @@ static void e_prj_say_write_refused(FENSTER *f, const WpeWriteOutcome *o)
  * @f: a window of the desktop; @path: the project's file; @ask: how a
  * question is shaped and where its answer goes, or NULL; @o: receives the
  * outcome.
- * Return: the stream, or NULL (the outcome says why; a user who was asked
- * and did not say Yes leaves o->status WPE_WRITE_DECLINED and nothing was
- * opened or cut).
+ * Return: 0 when the file may be written, or -1 (the outcome says why; a
+ * user who was asked and did not say Yes leaves o->status
+ * WPE_WRITE_DECLINED).  Nothing is opened for writing or cut: this is the
+ * question that comes before anything is written, and the text is then
+ * given to the write owner's side-file function.
  *
  * What the user gets: a project list is written into the file the editor
  * read as the project, or into one the user said Yes about, and into no
@@ -11051,14 +11054,14 @@ static void e_prj_say_write_refused(FENSTER *f, const WpeWriteOutcome *o)
  * another file; after a Yes the second pass writes only the file the user
  * was asked about.
  */
-static FILE *e_prj_write_open(FENSTER *f, const char *path, PrjAsk *ask, WpeWriteOutcome *o)
+static int e_prj_write_open(FENSTER *f, const char *path, PrjAsk *ask, WpeWriteOutcome *o)
 {
- FILE *fp = wpe_write_stream_open_own(path, e_prj_write_flags(), e_prj_hold_expect_write(path), NULL, o);
+ int rc = wpe_write_judge_own(path, e_prj_write_flags(), e_prj_hold_expect_write(path), NULL, o);
  WpeFileIdentity asked;
  PrjAnswer answer;
 
- if (fp != NULL || !o->ask_overwrite)
-  return(fp);
+ if (rc == 0 || !o->ask_overwrite)
+  return(rc);
  asked = o->asked;           /* the second pass clears the outcome the file was named in */
  answer = e_prj_ask_write_other(f, path, o->unsure, ask != NULL && ask->closing);
  if (ask != NULL)
@@ -11067,9 +11070,9 @@ static FILE *e_prj_write_open(FENSTER *f, const char *path, PrjAsk *ask, WpeWrit
  {
   o->ask_overwrite = 0;
   o->status = WPE_WRITE_DECLINED;
-  return(NULL);
+  return(-1);
  }
- return(wpe_write_stream_open_own(path, e_prj_write_flags(), e_prj_hold_expect_write(path), &asked, o));
+ return(wpe_write_judge_own(path, e_prj_write_flags(), e_prj_hold_expect_write(path), &asked, o));
 }
 
 /* The project's save in progress: what could not be written as a line of the
@@ -11330,26 +11333,27 @@ static char *e_prj_render(void)
 }
 
 /**
- * e_prj_room_missing - Would the disk take the whole project text?
- * @path: the project's file; @body: its text; @o: receives the reason.
- * Return: 1 when the disk has no room for it (nothing was touched), else 0.
+ * e_prj_say_not_made - Say that the project was not written, and where else to put it.
+ * @f: a window of the desktop; @o: the outcome of the side file.
  *
- * What the user gets: a full disk or a quota never leaves a .prj cut short.
- * The whole text is written into a new file beside it first, through the
- * write owner, and that file is taken away at once, so the room it held is
- * free for the write itself; only an answer of "no room" stops the save, so a
- * folder that takes no new file still saves as before.
+ * What the user gets: a full disk, a quota or a folder that takes no new
+ * file leaves the .prj as it was, the project list stays in its window, and
+ * the box names Save As, which writes it somewhere that can take it.
  */
-static int e_prj_room_missing(const char *path, const char *body, WpeWriteOutcome *o)
+static void e_prj_say_not_made(FENSTER *f, const WpeWriteOutcome *o)
 {
- WpeWriteAside a;
+ char base[WPE_WRITE_SENTENCE_MAX], text[WPE_WRITE_SENTENCE_MAX + 128];
 
- if (wpe_write_aside_make(&a, path, e_prj_write_flags(), body, o) == 0)
+ if (o->replaced_by_link)
  {
-  wpe_write_aside_drop(&a);
-  return(0);
+  e_prj_say_write_refused(f, o);
+  return;
  }
- return(o->err == ENOSPC || o->err == EDQUOT || o->err == EFBIG);
+ if (wpe_write_sentence(base, sizeof base, o, WPE_WRITE_THEN_PROJECT_KEPT) < 0)
+  return;
+ if (WPE_FMT_SHOWN(text, "%s Use Save As to write it elsewhere.", base) < 0)
+  return;
+ e_message(0, text, f);
 }
 
 /**
@@ -11365,9 +11369,9 @@ static int e_prj_room_missing(const char *path, const char *body, WpeWriteOutcom
  */
 static int e_prj_write(FENSTER *f, PrjAsk *ask)
 {
- FILE *fp;
  char *path, *body;
  WpeWriteOutcome o;
+ WpeWriteAside side;
  int ret = 0;
 
  path = e_prj_open_path(f->ed);
@@ -11376,6 +11380,7 @@ static int e_prj_write(FENSTER *f, PrjAsk *ask)
   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
   return(-1);
  }
+ wpe_write_aside_sweep(path, wpe_child_process_exists);
  e_prj_old_load(path);
  body = e_prj_render();
  if (body == NULL)
@@ -11386,15 +11391,9 @@ static int e_prj_write(FENSTER *f, PrjAsk *ask)
   return(-1);
  }
  e_prj_old_free();
- if (e_prj_room_missing(path, body, &o))
- {
-  free(body);
-  e_prj_say_write_refused(f, &o);
-  FREE(path);
-  return(-1);
- }
- fp = e_prj_write_open(f, path, ask, &o);
- if (fp == NULL)
+ /* The question comes first, before anything is written; then the text is
+    given to the side-file function. */
+ if (e_prj_write_open(f, path, ask, &o) != 0)
  {
   free(body);
   if (o.status != WPE_WRITE_DECLINED)
@@ -11402,16 +11401,19 @@ static int e_prj_write(FENSTER *f, PrjAsk *ask)
   FREE(path);
   return(-1);
  }
- wpe_optline_put_built(fp, body);
- free(body);
- if (wpe_write_stream_close(fp, &o) != 0)
+ if (wpe_write_aside_make(&side, path, e_prj_write_flags(), body, &o) != 0 ||
+     wpe_write_aside_commit(&side, body, &o) != 0)
  {
-  wpe_write_say(f, &o, WPE_WRITE_THEN_PROJECT_KEPT);
-  ret = -1;
+  wpe_write_aside_drop(&side);
+  free(body);
+  e_prj_say_not_made(f, &o);
+  FREE(path);
+  return(-1);
  }
- else
-  e_prj_say_refused(f);
- e_prj_hold_take(&o.written, path);
+ wpe_write_aside_drop(&side);
+ free(body);
+ e_prj_say_refused(f);
+ e_prj_hold_take(&side.written, path);
  FREE(path);
  return(ret);
 }

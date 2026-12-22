@@ -86,6 +86,12 @@ int wpe_optline_put(WpeOptLineW *w, FILE *fp, const char *key, const char *value
 int wpe_optline_put_extra(WpeOptLineW *w, FILE *fp, const char *key, const char *value,
                           int tab_ok);
 
+/** Write the line the file had for @key in this section, as it was, and say
+    nothing: for a setting that names something another refusal left out (the
+    active provider is the one last saved whole).
+    Return: 0 when there was a line, -1 when the file had none (nothing is written). */
+int wpe_optline_put_old(WpeOptLineW *w, FILE *fp, const char *key);
+
 /** As wpe_optline_put for a value already in its stored form (the codec of
     we_optval.h writes a line break as two bytes, so the form holds none).  A
     line break left in it is refused all the same.
@@ -133,10 +139,6 @@ int wpe_optline_put_header(WpeOptLineW *w, FILE *fp, const char *name);
     break, a carriage return, a backslash and the quotes are escaped, so the
     text comes back as it was and never ends or continues the line. */
 void wpe_optline_put_quoted(WpeOptLineW *w, FILE *fp, const char *key, const char *text);
-
-/** Put into @fp a text the owner's functions already made line by line (the
-    project file is made in memory first, so the disk's room can be proven). */
-void wpe_optline_put_built(FILE *fp, const char *text);
 
 /** The keys refused so far, "AIModel, Project", or "" when none. */
 const char *wpe_optline_refused(const WpeOptLineW *w);

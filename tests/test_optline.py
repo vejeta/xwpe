@@ -595,6 +595,88 @@ def test_a_cr_that_ends_one_read_is_still_a_line_end(tmp_path, pad):
     assert (head + flags) in text.splitlines(), text
 
 
+# @scenario SC-optline-36
+@pytest.mark.skipif(os.geteuid() == 0, reason="needs a user whom modes stop")
+def test_a_project_in_a_folder_that_takes_no_new_file_is_not_saved_and_says_save_as(tmp_path):
+    work = tmp_path / "w"
+    sub = work / "sub"
+    sub.mkdir(parents=True)
+    (work / "main.c").write_text("int x;\n")
+    (work / "xwperc").write_text("[Programming]\nProject : sub/p.prj\n")
+    (sub / "p.prj").write_text(_project_text([("CMP", "gcc"), ("LDFLAGS", "-lm")]))
+    before = (sub / "p.prj").read_bytes()
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": ""}
+    sub.chmod(0o555)
+    try:
+        with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+            s.key(ALT.PROJECT, delay=0.6)
+            s.key("a", delay=0.8)
+            s.key("\r", delay=0.8)
+            s.key("\r", delay=1.0)
+            shown = _screen(s)
+        names = sorted(os.listdir(str(sub)))
+    finally:
+        sub.chmod(0o755)
+    assert "Save As" in shown, shown
+    assert (sub / "p.prj").read_bytes() == before
+    assert names == ["p.prj"], names
+
+
+# @scenario SC-optline-37
+def test_a_side_file_of_a_dead_editor_is_removed_and_no_other_name_is(tmp_path):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC)
+    cfg = persist.cfg_dir(home)
+    dead = os.path.join(cfg, "xwperc.xwpe-new.2147483000.0")
+    alive = os.path.join(cfg, "xwperc.xwpe-new.%d.0" % os.getpid())
+    decoy = os.path.join(cfg, "xwperc.xwpe-new.notapid")
+    other = os.path.join(cfg, "xwperc.keep")
+    for name in (dead, alive, decoy, other):
+        with open(name, "w") as fh:
+            fh.write("[General]\nTab : 99\n")
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        _save_ok(s)
+    left = sorted(os.listdir(cfg))
+    assert "xwperc.xwpe-new.2147483000.0" not in left, left
+    for name in (alive, decoy, other):
+        assert os.path.basename(name) in left, left
+    assert "Tab : 99" not in persist.read_xwperc(home)
+
+
+# @scenario SC-optline-38
+def test_a_server_whose_only_names_are_unusable_is_said_so(tmp_path):
+    srv, port = _models_server([BAD_NAME, "x\ny"])
+    home = str(tmp_path / "home")
+    try:
+        _seed(home, port)
+        with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+            persist.open_dialog(s)
+            s.key("\033m", delay=1.3)
+            shown = _screen(s)
+    finally:
+        srv.shutdown()
+    assert "names of the models" in shown and "cannot be" in shown, shown
+    assert "lists no models" not in shown, shown
+
+
+# @scenario SC-optline-39
+def test_a_provider_that_could_not_be_saved_is_not_the_active_one(tmp_path):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC + ["AIProvider : odd|http://good/v1|goodmodel|",
+                                     "AIProviderName : odd"])
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_MODEL="m|x") as s:
+        persist.open_dialog(s)
+        _save_provider_as(s, "other")
+        s.key("\033o", delay=0.8)
+        if SENTENCE_START in _screen(s):
+            s.key("\r", delay=0.5)
+    saved = persist.read_xwperc(home)
+    assert persist.xwperc_value(saved, "AIProviderName") == "odd", saved
+    assert persist.provider_lines(saved) == ["AIProvider : odd|http://good/v1|goodmodel|"], saved
+
+
 # @scenario SC-optline-35
 def test_a_folder_value_the_user_already_has_is_dropped_without_a_word(tmp_path):
     work = tmp_path / "proj"

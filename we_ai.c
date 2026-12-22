@@ -3280,7 +3280,7 @@ static int ai_listing_names(int backend, const char *body, char ***names,
  struct json_object *o, *arr, *it, *nm;
  const char *key = "models", *field = "name";      /* ollama /api/tags */
  char **list = NULL;
- int i, cnt = 0, len;
+ int i, cnt = 0, len, unusable = 0;
  *names = NULL;
  o = json_tokener_parse(body);
  if (backend == WPE_AI_OPENAI) { key = "data"; field = "id"; }
@@ -3307,9 +3307,18 @@ static int ai_listing_names(int backend, const char *body, char ***names,
     list[cnt] = ai_listed_name_copy(json_object_get_string(nm),
                                     (size_t)json_object_get_string_len(nm));
    if (list[cnt]) cnt++;
+   else if (json_object_get_type(nm) == json_type_string) unusable++;
   }
  }
  json_object_put(o);
+ if (cnt == 0 && unusable > 0) {
+  /* The server has models, but every name holds a control byte: say so,
+     not that it lists none. */
+  if (errbuf) (void)wpe_fmt_shown(errbuf, errsz,
+                                  "the names of the models this server lists cannot be used");
+  free(list);
+  return -1;
+ }
  *names = list;
  return cnt;
 }

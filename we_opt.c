@@ -23,6 +23,7 @@
 #include "we_fit.h"       /* the owner of a text wider than its cells */
 #include "we_optkeys.h"   /* the keys a start folder may not set; OPT_SECTION_PROGRAMMING */
 #include "we_optline.h"   /* the one owner of a text value written as a line */
+#include "we_child.h"     /* wpe_child_process_exists: is the editor that left a side file gone */
 #include <ctype.h>
 #include <limits.h>
 #include <sys/types.h>
@@ -1971,17 +1972,39 @@ static void e_opt_write_contain(FILE *opt_file)
  * read back as other values (or as another setting), so it is left as the
  * file had it and the save says so; the other profiles are saved.
  */
-static void e_opt_write_providers(FILE *opt_file)
+static int e_opt_write_providers(FILE *opt_file)
 {
- int i, np = wpe_ai_provider_count();
+ int i, np = wpe_ai_provider_count(), active_left_out = 0;
 
  for (i = 0; i < np; i++) {
   const struct wpe_ai_provider *p = wpe_ai_provider_get(i);
   const char *fields[E_OPT_PROVIDER_FIELDS] = {p->name, p->endpoint, p->model, p->cafile};
 
-  (void)wpe_optline_put_joined(&e_opt_w, opt_file, E_OPT_KEY_PROVIDER, fields,
-                               E_OPT_PROVIDER_FIELDS);
+  if (wpe_optline_put_joined(&e_opt_w, opt_file, E_OPT_KEY_PROVIDER, fields,
+                             E_OPT_PROVIDER_FIELDS) != 0 &&
+      e_ai_provider && strcmp(p->name, e_ai_provider) == 0)
+   active_left_out = 1;
  }
+ return active_left_out;
+}
+
+/**
+ * e_opt_write_provider_name - Write the profiles and then the active one's name.
+ * @opt_file: the file being written.
+ *
+ * What the user gets: a profile that could not be saved is never the active
+ * one in the file; the name the file had stays, the last one saved whole.
+ */
+static void e_opt_write_provider_name(FILE *opt_file)
+{
+ int active_left_out = e_opt_write_providers(opt_file);
+ const char *name = "";
+
+ if (active_left_out && wpe_optline_put_old(&e_opt_w, opt_file, "AIProviderName") == 0)
+  return;
+ if (!active_left_out && e_ai_provider)
+  name = e_ai_provider;
+ e_opt_put_name(opt_file, "AIProviderName", name);
 }
 
 #ifdef WPE_AI_AGENT_HOST
@@ -2185,8 +2208,7 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_MAX) != WPE_AI_PROJECT_MAX_DEFAULT ||
      (e_ai_project_max_named & WPE_AI_NAMED_FILE))
   fprintf(opt_file, "AIProjectInstructionsMax : %d\n", wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_MAX));
- e_opt_put_name(opt_file, "AIProviderName", e_ai_provider ? e_ai_provider : "");
- e_opt_write_providers(opt_file);
+ e_opt_write_provider_name(opt_file);
  e_opt_put_text(opt_file, "AIPolicy", wpe_ai_policy_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_POLICY)));
  /* The web switch is written only once it has been answered (the notice's y,
     or Options > AI), so an xwperc that never named it keeps asking; and it
@@ -3645,6 +3667,21 @@ static unsigned long e_opt_told_sig;
 #define E_OPT_REFUSED_TEXT_MAX (WPE_OPTLINE_REFUSED_MAX + 200)
 
 /**
+ * e_opt_sweep_sides - Remove the side files an earlier editor left beside an option file.
+ * @path: the option file; NULL is none.
+ *
+ * What the user gets: an editor that ended between the two renames of a save
+ * leaves no file behind for good.  Only a name of the side-file form, a regular
+ * file of the user's own and a process that is gone are removed; the file is
+ * never read as options.
+ */
+static void e_opt_sweep_sides(const char *path)
+{
+ if (path && path[0])
+  wpe_write_aside_sweep(path, wpe_child_process_exists);
+}
+
+/**
  * e_opt_old_user_lines - Put the user's own file first among the old lines.
  * @path: the file this save writes.
  *
@@ -3682,6 +3719,9 @@ static void e_opt_save_begin(const char *path)
  e_opt_lines folder = {NULL, 0};
  int i;
 
+ e_opt_sweep_sides(path);
+ if (e_opt_user_file)
+  e_opt_sweep_sides(e_opt_user_file);
  e_opt_lines_free(&e_opt_old_file);
  e_opt_old_user_lines(path);
  if (e_opt_lines_load(path, &folder) != 0)
@@ -4597,6 +4637,9 @@ int e_opt_read(ECNT *cn)
   e_opt_note_own_values();
   e_opt_drop_equal_folder_keys();
  }
+ e_opt_sweep_sides(cn->optfile);
+ if (e_opt_user_file)
+  e_opt_sweep_sides(e_opt_user_file);
  return e_opt_bad.count > 0 ? ERR_READ_OPF : 0;
 }
 

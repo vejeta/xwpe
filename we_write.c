@@ -12,6 +12,8 @@
 /* This file defines the functions the type check of we_write.h wraps. */
 #define WPE_WRITE_DEFINING_SHOWN 1
 
+#include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -4900,7 +4902,10 @@ int wpe_write_text(const char *path, const char *text, WpeWriteOutcome *o)
 }
 
 /** The name of a file written aside: beside its target, the process and a number. */
-#define WRITE_ASIDE_FMT "%s.xwpe-new.%ld.%d"
+#define WRITE_ASIDE_MARK ".xwpe-new."
+#define WRITE_ASIDE_FMT "%s" WRITE_ASIDE_MARK "%ld.%d"
+/** The most a process number a side file's name may hold (past it, not ours). */
+#define WRITE_ASIDE_PID_MAX 100000000000LL
 /** The permission bits an aside file takes from the file it will replace. */
 #define WRITE_ASIDE_MODE_BITS 0777
 /** The mode an aside file has from its first byte: the user's alone. */
@@ -5158,7 +5163,72 @@ int wpe_write_aside_commit(WpeWriteAside *a, const char *text, WpeWriteOutcome *
  a->made = 0;
  free(a->old);
  a->old = NULL;
+ if (wpe_seen_look_name(a->target, 1, &a->written) != 0)
+  wpe_seen_forget(&a->written);
  return(0);
+}
+
+/**
+ * write_aside_pid_of - The process a side file's name says made it.
+ * @leaf: a name in the folder; @base: the file's own name.
+ * Return: the process number, or -1 when the name is none of ours.
+ *
+ * A side file is "<name>.xwpe-new.<pid>.<number>", all digits after the mark.
+ */
+static long long write_aside_pid_of(const char *leaf, const char *base)
+{
+ size_t n = strlen(base);
+ const char *p;
+ long long pid = 0;
+
+ if (strncmp(leaf, base, n) != 0 || strncmp(leaf + n, WRITE_ASIDE_MARK, strlen(WRITE_ASIDE_MARK)) != 0)
+  return(-1);
+ p = leaf + n + strlen(WRITE_ASIDE_MARK);
+ if (!isdigit((unsigned char)*p))
+  return(-1);
+ while (isdigit((unsigned char)*p) && pid < WRITE_ASIDE_PID_MAX)
+  pid = pid * 10 + (*p++ - '0');
+ if (*p++ != '.' || !isdigit((unsigned char)*p))
+  return(-1);
+ while (isdigit((unsigned char)*p))
+  p++;
+ return(*p == '\0' ? pid : -1);
+}
+
+/** wpe_write_aside_sweep - See we_write.h. */
+void wpe_write_aside_sweep(const char *path, int (*alive)(long long pid))
+{
+ char dir[WPE_PATH_SIZE], full[WPE_PATH_SIZE];
+ const char *slash = strrchr(path, '/'), *base = (slash ? slash + 1 : path);
+ struct dirent *e;
+ struct stat st;
+ DIR *d;
+
+ int dlen = (slash == NULL) ? 0 : (int)(slash - path);
+ const char *top = (slash == NULL) ? "." : "/";
+
+ if (dlen == 0)
+ {
+  if (WPE_FMT_WHOLE(dir, "%s", top) != WPE_FMT_OK)
+   return;
+ }
+ else if (WPE_FMT_WHOLE(dir, "%.*s", dlen, path) != WPE_FMT_OK)
+  return;
+ d = opendir(dir);
+ if (d == NULL)
+  return;
+ while ((e = readdir(d)) != NULL)
+ {
+  long long pid = write_aside_pid_of(e->d_name, base);
+
+  if (pid < 0 || pid == (long long)getpid() || alive(pid))
+   continue;
+  if (WPE_FMT_WHOLE(full, "%s/%s", dir, e->d_name) != WPE_FMT_OK)
+   continue;
+  if (lstat(full, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid())
+   (void)unlink(full);
+ }
+ closedir(d);
 }
 
 /** wpe_write_aside_drop - See we_write.h. */
@@ -5316,6 +5386,42 @@ FILE *wpe_write_stream_open_own(const char *path, int flags, const WpeFileIdenti
  write_stream_read_back(&t, o);
  o->status = WPE_WRITE_WRITTEN;
  return(t.fp);
+}
+
+/** wpe_write_judge_own - See we_write.h. */
+int wpe_write_judge_own(const char *path, int flags, const WpeFileIdentity *own,
+                        const WpeFileIdentity *asked, WpeWriteOutcome *o)
+{
+ WriteAim aim;
+ WriteTarget t;
+ WriteReplacedPolicy accepted;
+ const WriteReplacedPolicy *policy = write_stream_policy(own, asked, &accepted);
+ int err, created;
+
+ memset(o, 0, sizeof *o);
+ o->status = WPE_WRITE_FAILED;
+ write_set_path(o, path);
+ write_aim_make(&aim, write_stream_kind(own), own, policy, write_open_how_of(flags));
+ err = write_target_open(path, &aim, &t, o);
+ if (err != 0)
+ {
+  o->err = write_open_failure(path, &aim, err, o);
+  return(-1);
+ }
+ created = t.created;
+ if (t.purpose == WRITE_PURPOSE_REPLACED && aim.replaced.how != WRITE_REPLACED_AS_COPY &&
+     !write_replaced_may_go_on(&t, &aim.replaced, o))
+ {
+  fclose(t.fp);
+  if (created)
+   (void)unlink(path);
+  return(-1);
+ }
+ fclose(t.fp);
+ if (created)
+  (void)unlink(path);
+ o->status = WPE_WRITE_WRITTEN;
+ return(0);
 }
 
 /**

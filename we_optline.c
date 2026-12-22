@@ -254,6 +254,17 @@ int wpe_optline_put_extra(WpeOptLineW *w, FILE *fp, const char *key, const char 
  return 0;
 }
 
+/** wpe_optline_put_old - See we_optline.h. */
+int wpe_optline_put_old(WpeOptLineW *w, FILE *fp, const char *key)
+{
+ const char *old = optline_old_line(w, key, NULL);
+
+ if (old == NULL)
+  return -1;
+ fprintf(fp, "%s\n", old);
+ return 0;
+}
+
 /** wpe_optline_put_encoded - See we_optline.h. */
 int wpe_optline_put_encoded(WpeOptLineW *w, FILE *fp, const char *key, const char *stored)
 {
@@ -468,12 +479,6 @@ void wpe_optline_put_quoted(WpeOptLineW *w, FILE *fp, const char *key, const cha
    fputc(*text, fp);
  }
  fputs("'\n", fp);
-}
-
-/** wpe_optline_put_built - See we_optline.h. */
-void wpe_optline_put_built(FILE *fp, const char *text)
-{
- fputs(text, fp);
 }
 
 /** wpe_optline_put_comment - See we_optline.h. */
