@@ -196,6 +196,7 @@ extern const WpeContainProfile wpe_contain_local_model;   /* an engine that talk
 #define WPE_CONTAIN_FORCE_NO_FILTER  "seccomp=none"
 #define WPE_CONTAIN_FORCE_HELPER_WORD "helper-word"
 #define WPE_CONTAIN_FORCE_HELPER_NOEXEC "helper-noexec"
+#define WPE_CONTAIN_FORCE_OLD_PASTA "old-pasta"   /* a pasta that refuses the options that forward names */
 
 /* The file-size limit: large enough for a big link or a debug build, small
    enough to stop `yes > f`.  0 given by the user means no limit. */
@@ -210,6 +211,9 @@ int  wpe_contain_mode_file(void);          /* the mode the file chose, for savin
 void wpe_contain_lookups_set(int on);      /* AIContainLookups: the file's choice (on is the default) */
 int  wpe_contain_lookups_from_name(const char *name);   /* "off", "0", "no" or "false" is 0, anything else 1 */
 const char *wpe_contain_lookups_name(int on);           /* "on" or "off", as the config file writes it */
+/* The first value that was no known word, as it was read (the file's line or the variable), once: 1 and the
+   word in @word, then 0.  The value was read as off; the pane says so. */
+int  wpe_contain_lookups_unread(char *word, size_t n);
 int  wpe_contain_lookups(void);            /* the effective choice: the environment wins */
 int  wpe_contain_lookups_file(void);       /* what the file chose, for saving */
 /* The word the header gives the web switch: "web", or "web(addresses)" when the network is open and
@@ -276,6 +280,8 @@ typedef struct {
  int mode;                             /* WPE_CONTAIN_DNS_* */
  char host[WPE_CONTAIN_DNS_HOST];      /* FORWARD: the host's resolver, as pasta is told it */
  const char *why;                      /* NONE: a fixed phrase */
+ int sealed;                           /* the command reads our file or nothing as /etc/resolv.conf: the network may stay open */
+ int applies;                          /* the profile's network is the open one, so names are judged */
  char file[WPE_PATH_SIZE];             /* the resolver file the command is shown, "" for none */
  char target[WPE_PATH_SIZE];           /* where it is bound inside */
 } WpeContainDns;
@@ -624,6 +630,7 @@ int wpe_contain_view_chains(const WpeContainView *v, WpeContainList *chains);
 typedef struct WpeContainSystem {
  int namespaces;                 /* a sandbox of user, pid, ipc, uts and network namespaces starts */
  int pasta;                      /* pasta can give a network namespace the outside world */
+ int pasta_forward;              /* ... and takes the options that forward names to the machine's resolver */
  int supervised;                 /* the helper is there: the sandbox ends as it should */
  int naive_pid1;                 /* the test seam: the command is the first process, without the helper */
  int lock;                       /* the helper answered --probe: it restricts the command itself */
@@ -688,8 +695,12 @@ int wpe_contain_test_view_make(WpeContainView *v, const WpeContainProfile *p, co
 int wpe_contain_test_view_pin(WpeContainView *v);
 /* The names decision for a resolver file and a state folder the test names, and the place a resolver
    file is bound at inside; the report's word for a decision.  Return: the mode. */
-int wpe_contain_test_dns_decide(WpeContainDns *n, const char *resolv, const char *state, int lookups_on);
-const char *wpe_contain_test_dns_target(const char *resolv, char *out, size_t n);
+int wpe_contain_test_dns_decide(WpeContainDns *n, const char *resolv, const char *place, int lookups_on,
+                                int can_forward);
+int wpe_contain_test_dns_target(const char *resolv, char *out, size_t n);   /* 0 bind, 1 nothing, -1 cannot */
+int wpe_contain_test_dns_ensure(const WpeContainDns *n);
+int wpe_contain_test_masked(const WpeContainView *v, const char *path);
+void wpe_contain_test_check_dns(WpeContainView *v);
 const char *wpe_contain_test_dns_word(const WpeContainDns *n, char *out, size_t size);
 int wpe_contain_test_name_ask(WpeContainView *v, const char *raw, WpeContainNameHow how, const char *key);
 int wpe_contain_test_names_lay(WpeContainView *v);

@@ -123,6 +123,36 @@ flags_missing() {
   fi
 }
 
+# The whole flag table, as it is expected to be: nothing added at the end (pasta takes the last of a repeated
+# option, so a second --map-host-loopback would map the machine back in), nothing changed.
+FLAGS_EXPECTED='"--config-net", "--quiet", "--foreground", "--no-map-gw", "--map-host-loopback", "none", "--map-guest-addr", "none", "-4", "-a", "192.0.2.2", "-n", "24", "-g", "192.0.2.1", "-t", "none", "-u", "none", "-U", "none", NULL'
+
+# flags_exact FILE: the flag table is not the expected one, however many times an option is given in it.
+flags_exact() {
+  block=$(awk '/contain_pasta_flags\[\] *=/ { on = 1; next } on && /};/ { exit } on { print }' "$1" | tr '\n' ' ' | tr -s ' ' | sed 's/^ //; s/ $//')
+  if [ "$block" != "$FLAGS_EXPECTED" ]; then
+    echo "$1: contain_pasta_flags is not the expected table: $block"
+  fi
+}
+
+# option_counts FILE: each pasta option word is spelled exactly once in FILE, defines included.
+option_counts() {
+  for word in '"--dns"' '"--dns-forward"' '"--dns-host"' '"--map-host-loopback"' '"--map-guest-addr"' '"--no-map-gw"'; do
+    count=$(grep -c -F -e "$word" "$1")
+    if [ "$count" != 1 ]; then
+      echo "$1: $word is spelled $count times, once is the rule"
+    fi
+  done
+}
+
+# option_elsewhere DIR: another C file of the editor that spells a pasta option.
+option_elsewhere() {
+  for f in "$1"/*.c; do
+    case $f in */we_contain.c) continue ;; esac
+    grep -HnF -e '"--dns' -e '"--map-host-loopback"' -e '"--map-guest-addr"' -e '"--no-map-gw"' "$f" 2>/dev/null
+  done
+}
+
 # addr_text FILE: the forward address, as text.
 addr_text() { sed -n 's/^#define CONTAIN_DNS_ADDR[[:space:]]*"\([0-9.]*\)".*/\1/p' "$1"; }
 
@@ -241,6 +271,12 @@ expect_named '--dns none after the forward' "$NONE_LAST" dns_order
 expect_named '-T auto' "$TOP_AUTO" flags_missing
 expect_named 'the gateway mapped in' "$GATEWAY_OPEN" flags_missing
 expect_named 'the host loopback mapped in' "$LOOPBACK_MAPPED" flags_missing
+REPEATED_FLAG=$(cat_file c13.c "$(printf '%s\n' "$FLAGS_OK" | swap '"-t", "none", "-u", "none", "-U", "none", NULL' '"-t", "none", "-u", "none", "-U", "none", "--map-host-loopback", "192.0.2.9", NULL')")
+SECOND_DEFINE=$(cat_file c14.c '#define CONTAIN_DNS_OPT_FORWARD "--dns-forward"
+#define OTHER "--dns-forward"')
+expect_named 'a flag repeated at the end of the table (the last one wins)' "$REPEATED_FLAG" flags_exact
+expect_named 'a second definition of an option word' "$SECOND_DEFINE" option_counts
+expect_quiet 'the table as expected' "$WELL_FORMED" flags_exact
 expect_named 'a forward address inside a refused range' "$IN_LAN" addr_scope
 expect_named 'a forward address outside pasta'"'"'s network' "$OUT_OF_LINK" addr_scope
 IDENTITY_TRACED=$(cat_file c10.c ' wpe_ai_trace("who %s", f->user_email);')
@@ -277,6 +313,12 @@ fi
 BAD=$(for f in we_contain.c we_ai_ws.c we_gitfacts.c we_ai.c we_ai_ui.c; do [ -f "$SRCDIR/$f" ] && identity_said "$SRCDIR/$f"; done)
 if [ -n "$BAD" ]; then
   echo "check-contain-names: the identity handed to git work is named by a trace, pane or format call:" >&2
+  echo "$BAD" >&2
+  exit 1
+fi
+BAD=$(flags_exact "$CONTAIN"; option_counts "$CONTAIN"; option_elsewhere "$SRCDIR")
+if [ -n "$BAD" ]; then
+  echo "check-contain-names: a pasta option is repeated, spelled twice or given in another file:" >&2
   echo "$BAD" >&2
   exit 1
 fi

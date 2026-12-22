@@ -3835,7 +3835,7 @@ static int dns_decided(WpeContainDns *n, const char *text, int lookups_on)
 	char path[PATH_MAX];
 
 	resolv_text(path, sizeof path, text);
-	return wpe_contain_test_dns_decide(n, path, root, lookups_on);
+	return wpe_contain_test_dns_decide(n, path, root, lookups_on, 1);
 }
 
 /* @scenario SC-ai-contain-names-decide */
@@ -3862,6 +3862,15 @@ static void test_the_names_decision_takes_the_first_ipv4_resolver_wherever_it_is
 	    WPE_CONTAIN_DNS_NONE);
 }
 
+/** dns_decided_pasta - dns_decided for a pasta that does (or does not) take the forward options. */
+static int dns_decided_pasta(WpeContainDns *n, const char *text, int lookups_on, int can_forward)
+{
+	char path[PATH_MAX];
+
+	resolv_text(path, sizeof path, text);
+	return wpe_contain_test_dns_decide(n, path, root, lookups_on, can_forward);
+}
+
 /* @scenario SC-ai-contain-names-decide-files */
 static void test_the_names_decision_gives_the_file_the_command_is_shown(void)
 {
@@ -3880,13 +3889,20 @@ static void test_the_names_decision_gives_the_file_the_command_is_shown(void)
 	dns_decided(&n, "nameserver ::1\n", 1);
 	chk_true("nothing to forward shows the file with no server too", strcmp(n.file, want) == 0);
 	resolv_text(path, sizeof path, "nameserver 127.0.0.53\n");
-	chk("with no state folder there is no place for the file",
-	    wpe_contain_test_dns_decide(&n, path, "", 1), WPE_CONTAIN_DNS_NONE);
+	chk("with no place for the file there are no names",
+	    wpe_contain_test_dns_decide(&n, path, "", 1, 1), WPE_CONTAIN_DNS_NONE);
 	chk_true("and it says so", strcmp(n.why, "no place for the resolver file") == 0 && n.file[0] == '\0');
-	chk("lookups off with no state folder is still addresses only",
-	    wpe_contain_test_dns_decide(&n, path, "", 0), WPE_CONTAIN_DNS_OFF);
+	chk("the machine's file would be read, so the network cannot stay open", n.sealed, 0);
+	chk("lookups off with no place for the file is the same: off cannot be kept",
+	    wpe_contain_test_dns_decide(&n, path, "", 0, 1), WPE_CONTAIN_DNS_NONE);
+	chk("and not sealed", n.sealed, 0);
 	chk("a resolver file that is not there is none",
-	    wpe_contain_test_dns_decide(&n, "/nonexistent/resolv.conf", root, 1), WPE_CONTAIN_DNS_NONE);
+	    wpe_contain_test_dns_decide(&n, "/nonexistent/resolv.conf", root, 1, 1), WPE_CONTAIN_DNS_NONE);
+	chk_true("the command reads nothing, so the network may stay open", n.sealed == 1 && n.file[0] == '\0' &&
+	         strcmp(n.why, "no resolver file") == 0);
+	chk("a pasta that cannot forward gives addresses only", dns_decided_pasta(&n, "nameserver 1.1.1.1\n", 1, 0),
+	    WPE_CONTAIN_DNS_NONE);
+	chk_true("and says why", strcmp(n.why, "this pasta cannot forward names") == 0 && n.sealed == 1 && n.file[0]);
 }
 
 /** dns_link - Make the link @name in the test folder with the text @to; its path in @out. */
@@ -3904,21 +3920,24 @@ static void dns_link(char *out, size_t n, const char *name, const char *to)
 static void test_the_resolver_file_is_bound_where_the_sandbox_will_read_it(void)
 {
 	char file[PATH_MAX], first[PATH_MAX], target[PATH_MAX];
-	const char *why;
 
 	resolv_text(file, sizeof file, "nameserver 127.0.0.53\n");
 	chk_true("a regular file is bound over itself",
-	         wpe_contain_test_dns_target(file, target, sizeof target) == NULL && strcmp(target, file) == 0);
+	         wpe_contain_test_dns_target(file, target, sizeof target) == 0 && strcmp(target, file) == 0);
 	dns_link(first, sizeof first, "link1", "/run/resolv.conf");
 	chk_true("a link that ends in /run is bound at its end, never on the link",
-	         wpe_contain_test_dns_target(first, target, sizeof target) == NULL && strcmp(target, "/run/resolv.conf") == 0);
-	dns_link(first, sizeof first, "link3", "/usr/lib/resolv.conf");
-	why = wpe_contain_test_dns_target(first, target, sizeof target);
-	chk_true("a link that ends in the read-only system cannot be followed, and says so",
-	         why && strcmp(why, "the resolver file is a link the sandbox cannot follow") == 0);
+	         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strcmp(target, "/run/resolv.conf") == 0);
+	dns_link(first, sizeof first, "link3", "/usr/lib/xwpe-no-such-resolv.conf");
+	chk("a link that ends where nothing is ends at nothing",
+	    wpe_contain_test_dns_target(first, target, sizeof target), 1);
+	dns_link(first, sizeof first, "link5", "/etc/hostname");
+	chk_true("a link that ends at a regular file of the system is bound at that end",
+	         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strcmp(target, "/etc/hostname") == 0);
+	dns_link(first, sizeof first, "link6", "/etc");
+	chk("a link that ends at a folder cannot be held", wpe_contain_test_dns_target(first, target, sizeof target), -1);
 	dns_link(first, sizeof first, "link4", "link1");
 	chk_true("a link to a place the sandbox empties (this folder is one) is bound there",
-	         wpe_contain_test_dns_target(first, target, sizeof target) == NULL && strstr(target, "/link1") != NULL);
+	         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strstr(target, "/link1") != NULL);
 }
 
 /** dns_chain - Make @count links in @dir, each leading to the next, the last to /run/resolv.conf; @first gets the first. */
@@ -3961,7 +3980,6 @@ static void dns_chain_clear(const char *dir, int count)
 static void test_a_chain_of_links_is_followed_up_to_eight_in_a_folder_the_sandbox_does_not_empty(void)
 {
 	char dir[] = "/dev/shm/xwpe-dns-XXXXXX", first[PATH_MAX], target[PATH_MAX];
-	const char *why;
 
 	if (!mkdtemp(dir)) {
 		printf("note: no folder in /dev/shm for the link chain rows: %s\n", strerror(errno));
@@ -3969,17 +3987,20 @@ static void test_a_chain_of_links_is_followed_up_to_eight_in_a_folder_the_sandbo
 	}
 	dns_chain(dir, 3, first, sizeof first);
 	chk_true("a chain of three links is followed to its end in /run",
-	         wpe_contain_test_dns_target(first, target, sizeof target) == NULL && strcmp(target, "/run/resolv.conf") == 0);
+	         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strcmp(target, "/run/resolv.conf") == 0);
 	dns_chain_clear(dir, 3);
-	dns_chain(dir, 12, first, sizeof first);
-	why = wpe_contain_test_dns_target(first, target, sizeof target);
-	chk_true("a chain of twelve is not followed", why != NULL);
-	dns_chain_clear(dir, 12);
+	dns_chain(dir, 8, first, sizeof first);
+	chk_true("a chain of eight links is followed",
+	         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strcmp(target, "/run/resolv.conf") == 0);
+	dns_chain_clear(dir, 8);
+	dns_chain(dir, 9, first, sizeof first);
+	chk("a chain of nine links is not", wpe_contain_test_dns_target(first, target, sizeof target), -1);
+	dns_chain_clear(dir, 9);
 	dns_chain(dir, 1, first, sizeof first);
-	chk_true("and one of a single link is", wpe_contain_test_dns_target(first, target, sizeof target) == NULL);
+	chk_true("and one of a single link is", wpe_contain_test_dns_target(first, target, sizeof target) == 0);
 	dns_chain_clear(dir, 1);
 	chk_true("a link that leads to itself is not followed", symlink("chain0", first) == 0 &&
-	         wpe_contain_test_dns_target(first, target, sizeof target) != NULL);
+	         wpe_contain_test_dns_target(first, target, sizeof target) == -1);
 	unlink(first);
 	rmdir(dir);
 }
@@ -4014,6 +4035,107 @@ static void dns_view(WpeContainView *v, int net, int mode, const char *host)
 	snprintf(v->dns.target, sizeof v->dns.target, "/etc/resolv.conf");
 }
 
+/* @scenario SC-ai-contain-names-parse */
+static void test_the_resolver_line_is_read_whole_and_a_comment_is_a_comment(void)
+{
+	WpeContainDns n;
+	char text[1024], filler[400];
+
+	chk("a cut address is no address", dns_decided(&n, "nameserver 192.168.100.1001\n", 1), WPE_CONTAIN_DNS_NONE);
+	chk("and the valid line after it is the one used", dns_decided(&n, "nameserver 192.168.100.1001\nnameserver 10.0.0.9\n", 1),
+	    WPE_CONTAIN_DNS_FORWARD);
+	chk_true("it is named", strcmp(n.host, "10.0.0.9") == 0);
+	memset(filler, 'x', sizeof filler - 1);
+	filler[sizeof filler - 1] = '\0';
+	snprintf(text, sizeof text, "#%s nameserver 10.77.0.2\n", filler);
+	chk("a comment longer than the line buffer is one comment, not a line that ends in a server",
+	    dns_decided(&n, text, 1), WPE_CONTAIN_DNS_NONE);
+	snprintf(text, sizeof text, "; nameserver 10.77.0.2\n  # nameserver 10.77.0.3\n");
+	chk("a comment is read as a comment, whatever starts it", dns_decided(&n, text, 1), WPE_CONTAIN_DNS_NONE);
+	snprintf(text, sizeof text, "#%s\nnameserver 10.0.0.8\n", filler);
+	chk("the line after a long comment is read", dns_decided(&n, text, 1), WPE_CONTAIN_DNS_FORWARD);
+	chk("a last line with no newline is read", dns_decided(&n, "nameserver 10.0.0.7", 1), WPE_CONTAIN_DNS_FORWARD);
+}
+
+/* @scenario SC-ai-contain-names-ensure */
+static void test_the_resolver_file_is_written_once_per_content(void)
+{
+	WpeContainDns n;
+	struct stat a, b;
+	FILE *fp;
+
+	dns_decided(&n, "nameserver 127.0.0.53\n", 1);
+	chk("the file is made", wpe_contain_test_dns_ensure(&n), 0);
+	chk("and is there", stat(n.file, &a), 0);
+	chk("a second call finds it made", wpe_contain_test_dns_ensure(&n), 0);
+	chk("and replaces nothing", stat(n.file, &b), 0);
+	chk_true("it is the same file (no rewrite, no new name)", a.st_ino == b.st_ino && a.st_mtime == b.st_mtime);
+	fp = fopen(n.file, "w");
+	if (fp) {
+		fputs("nameserver 9.9.9.9\n", fp);
+		fclose(fp);
+	}
+	chk("a file with other text is put right", wpe_contain_test_dns_ensure(&n), 0);
+	fp = fopen(n.file, "r");
+	if (fp) {
+		char got[64] = "";
+
+		if (!fgets(got, sizeof got, fp))
+			got[0] = '\0';
+		fclose(fp);
+		chk_true("with ours", strcmp(got, "nameserver 192.0.2.3\n") == 0);
+	}
+}
+
+/* @scenario SC-ai-contain-names-masked */
+static void test_a_second_path_of_a_hidden_place_is_masked_beside_the_resolver_file(void)
+{
+	WpeContainView v;
+
+	dns_view(&v, WPE_CONTAIN_NET_OPEN, WPE_CONTAIN_DNS_FORWARD, "127.0.0.53");
+	chk("the resolver file's own path is covered by ours", wpe_contain_test_masked(&v, "/etc/resolv.conf"), 1);
+	chk("a second path of a hidden place beside it is not, so it is masked", wpe_contain_test_masked(&v, "/etc/other-path"), 0);
+	chk("and a path under a mask folder is masked as ever", wpe_contain_test_masked(&v, "/home/u/ws/.ssh/key"), 1);
+	v.net = WPE_CONTAIN_NET_OFF;
+	chk("with the network off nothing is exempt", wpe_contain_test_masked(&v, "/etc/resolv.conf"), 0);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-names-check */
+static void test_a_resolver_file_that_would_be_made_in_a_folder_the_command_writes_gives_no_open_network(void)
+{
+	WpeContainView v;
+
+	dns_view(&v, WPE_CONTAIN_NET_OPEN, WPE_CONTAIN_DNS_FORWARD, "127.0.0.53");
+	snprintf(v.dns.target, sizeof v.dns.target, "/home/u/ws/xwpe-no-such-resolv");
+	wpe_contain_test_check_dns(&v);
+	chk("the network is not given", v.net, WPE_CONTAIN_NET_OFF);
+	chk_true("and the view says why", v.dns.sealed == 0 && v.dns.why && v.dns.file[0] == '\0' && v.pasta == NULL);
+	wpe_contain_view_free(&v);
+	dns_view(&v, WPE_CONTAIN_NET_OPEN, WPE_CONTAIN_DNS_FORWARD, "127.0.0.53");
+	wpe_contain_test_check_dns(&v);
+	chk("a target outside every place the command writes keeps the network", v.net, WPE_CONTAIN_NET_OPEN);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-names-values */
+static void test_the_setting_reads_blanks_off_and_says_a_word_it_does_not_know_once(void)
+{
+	char word[80];
+
+	chk("on is on", wpe_contain_lookups_from_name("on"), 1);
+	chk("blanks around a value are not part of it", wpe_contain_lookups_from_name("  Yes \t"), 1);
+	chk("off with blanks is off", wpe_contain_lookups_from_name("OFF   "), 0);
+	chk("a variable with a blank before off is off", wpe_contain_lookups_from_name(" off"), 0);
+	chk("nothing at all is the default", wpe_contain_lookups_from_name("  "), 1);
+	chk("no unknown word was kept so far", wpe_contain_lookups_unread(word, sizeof word), 0);
+	chk("a word that is no known one is off, on the safe side", wpe_contain_lookups_from_name("of"), 0);
+	chk("and is said once, as it was read", wpe_contain_lookups_unread(word, sizeof word) && strcmp(word, "of") == 0, 1);
+	chk("and no more", wpe_contain_lookups_unread(word, sizeof word), 0);
+	chk("another unknown word after it is off too", wpe_contain_lookups_from_name("disabled"), 0);
+	chk("and not said again", wpe_contain_lookups_unread(word, sizeof word), 0);
+}
+
 /* @scenario SC-ai-contain-names-argv */
 static void test_the_forward_is_six_words_in_one_order_and_the_flags_that_keep_the_machine_out_stay(void)
 {
@@ -4042,12 +4164,19 @@ static void test_the_forward_is_six_words_in_one_order_and_the_flags_that_keep_t
 	         at_pair(a, "--map-host-loopback", "none") > 0 && at_pair(a, "--map-guest-addr", "none") > 0 &&
 	         at(a, "--no-map-gw", 0) > 0 && at_pair(a, "-t", "none") > 0 && at_pair(a, "-u", "none") > 0 &&
 	         at_pair(a, "-U", "none") > 0 && at_pair(a, "-T", "none") > 0 && at(a, "-4", 0) > 0);
+	chk("and each is given once, however the vector is read: no second mapping of the machine's loopback",
+	    count_of(a, "--map-host-loopback") + count_of(a, "--map-guest-addr") + count_of(a, "--no-map-gw") +
+	    count_of(a, "-t") + count_of(a, "-u") + count_of(a, "-U") + count_of(a, "-T") + count_of(a, "-4"), 8);
+	chk("no mapping option carries a word that maps", count_of(a, "auto") + count_of(a, "192.0.2.9") +
+	    count_of(a, "gateway") + count_of(a, "host"), 0);
 	tmpfs_run = at_pair(a, "--tmpfs", "/run");
 	bind = at_pair(a, "--ro-bind", "/state/ai-names/forward");
 	workspace = at_bind(a, "--bind", "/home/u/ws");
-	chk_true("the resolver file is bound over the target, after the private /run and before the workspace",
+	chk_true("the resolver file is bound over the target, after the private /run and every place",
 	         tmpfs_run > 0 && bind > tmpfs_run && a[bind + 2] && strcmp(a[bind + 2], "/etc/resolv.conf") == 0 &&
-	         bind < workspace);
+	         bind > workspace);
+	chk_true("and before the masks, which stay last",
+	         bind < at_pair(a, "--tmpfs", "/home/u/ws/.ssh"));
 	wpe_contain_env_free(a);
 	wpe_contain_view_free(&v);
 }
@@ -10664,6 +10793,11 @@ int main(int argc, char **argv)
 	test_the_report_word_says_off_or_why_and_nothing_when_names_resolve();
 	test_the_forward_is_six_words_in_one_order_and_the_flags_that_keep_the_machine_out_stay();
 	test_addresses_only_and_nothing_to_forward_still_say_dns_none_and_show_the_empty_file();
+	test_the_resolver_line_is_read_whole_and_a_comment_is_a_comment();
+	test_the_resolver_file_is_written_once_per_content();
+	test_a_second_path_of_a_hidden_place_is_masked_beside_the_resolver_file();
+	test_a_resolver_file_that_would_be_made_in_a_folder_the_command_writes_gives_no_open_network();
+	test_the_setting_reads_blanks_off_and_says_a_word_it_does_not_know_once();
 #if WPE_HAS_NETLINK_ROUTES
 	test_the_machine_is_read_whole_or_not_at_all();
 	test_the_dump_takes_every_table_but_the_local_one_and_no_default_route();

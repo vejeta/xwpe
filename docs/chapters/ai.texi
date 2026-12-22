@@ -1250,11 +1250,17 @@ commands; the addresses behind them stay blocked.  The file a command reads as
 with its search list.  With no IPv4 name server the pane says so at the first
 command after the switch goes on, and the containment report carries
 @samp{dns=none(no IPv4 name server)}; numeric addresses work either way.
-@code{AIContainLookups : off} (the box @samp{Names in commands}) gives addresses
-only on purpose: the report says @samp{dns=off}.  A lane (@command{xwpe-contain})
-has no state folder, so it has no resolver file of its own: its report says
-@samp{dns=none(no place for the resolver file)} and its commands read this
-machine's file as before.
+@code{AIContainLookups : off} (the box @samp{Names in commands}) takes away this
+machine's resolver and the ordinary lookup, and the report says @samp{dns=off};
+a program that asks a public name server by its address can still look a name
+up, because the routes cannot tell ports apart: turn web access off to stop all
+of it.  A lane (@command{xwpe-contain}) keeps its resolver file in a folder of
+its own, so off and the forward mean the same there as in the editor.  The
+command always reads our file or none as @file{/etc/resolv.conf}: where that
+cannot be had (the system's file ends in a folder, or nowhere to make ours) the
+command gets no network at all, the report says @samp{net=off} with
+@samp{dns=none(@dots{})}, and the pane says why.  A pasta that does not know the
+options that forward names gives addresses only.
 
 @strong{What a command's result holds.}  Only what the command and the
 programs it started wrote, its errors with its output.  The programs the
@@ -1788,6 +1794,8 @@ start only, not to the helper's probe of the system), @samp{no-pasta},
 @samp{naive-pid1}, @samp{helper-noexec} (the session's copy of a helper that
 lies where a command can write it cannot be run, as in a run folder mounted
 noexec: every start is refused with a row that names the helper and the copy),
+@samp{old-pasta} (the network wrapper is taken for one that does not know the
+options that forward names: commands get addresses only),
 @samp{helper-word} (the helper writes one fixed line of
 its own before the command; @samp{helper-word=@var{n}} writes @var{n}), which
 shows that the sandbox's words stay out of the result.
@@ -2699,7 +2707,10 @@ default, @code{standard}, is never written.
 @item AIContainLookups
 @code{on} (default) or @code{off}: whether a command on the open network can look names up through
 this machine's resolver (@pxref{Containment}).  @code{off} gives addresses only: a name fails at
-once and a numeric address still works.  Only your own file may set it (a project's @file{xwperc}
+once and a numeric address still works (a program that asks a public name server by its address can
+still look a name up: turn web access off to stop all of it).  Blanks around the value are not part
+of it, @code{on}, @code{1}, @code{yes} and @code{true} are on, and any other word is read as @code{off}
+and said once in the pane, with the word as it was read.  Only your own file may set it (a project's @file{xwperc}
 that names it is told it may not); @env{XWPE_AI_CONTAIN_LOOKUPS} (@code{on} or @code{off})
 overrides it for one session.  Set from the @samp{Names in commands} box of @samp{Options},
 @samp{AI} (@kbd{Alt-N}); the choice holds from the next command, and only @code{off} is written.

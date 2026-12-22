@@ -3779,6 +3779,10 @@ static void ai_status_text(char *buf, size_t n)
 
 static void ai_contain_flash_once(FENSTER *f);
 
+/* What the pane says once about a value of AIContainLookups that is no known word: the word as it was read. */
+#define AI_LOOKUPS_WORD_MAX 80
+#define AI_LOOKUPS_UNREAD_FMT "[AI] AIContainLookups \"%s\" is not on or off: read as off (names are not looked up in commands)."
+
 /**
  * ai_contain_dns_once - Say once per session, when the web switch is on and
  * the system lists no IPv4 name server the sandbox can forward to, that
@@ -3792,8 +3796,13 @@ static void ai_contain_flash_once(FENSTER *f);
 static void ai_contain_dns_once(FENSTER *f)
 {
  static int said;
- char line[AI_CONTAIN_NOTICE_MAX];
+ char line[AI_CONTAIN_NOTICE_MAX], word[AI_LOOKUPS_WORD_MAX];
 
+ (void)wpe_contain_lookups();       /* reads the file's value and the variable: a word that is no known one is kept */
+ if (wpe_contain_lookups_unread(word, sizeof word)) {
+  WPE_FMT_SHOWN(line, AI_LOOKUPS_UNREAD_FMT, word);
+  ai_pane(f, line, AI_ROLE_ERROR, 1);
+ }
  if (said || wpe_ai_web_state() != WPE_AI_WEB_ON || !wpe_contain_dns_line(line, sizeof line))
   return;
  said = 1;
@@ -15328,6 +15337,11 @@ static void ai_opt_report_user_changes(const struct ai_opt_opened *was)
 #define AI_OPT_LOOKUPS_X     36
 #define AI_OPT_LOOKUPS_Y     3
 #define AI_OPT_LOOKUPS_LABEL "Names in commands"
+#define AI_OPT_LOOKUPS_LABEL_ENV "Names in commands (env)"
+/* What the pane says when the box changed the setting: when it holds. */
+#define AI_OPT_LOOKUPS_NOTE_MAX 220
+#define AI_OPT_LOOKUPS_NOTE_FMT \
+  "[AI] names in commands: %s from the next command on; an engine that is running keeps its network until its next start."
 /* The switches of the dialog in the order they are added (the Ok read takes this one by its number). */
 #define AI_OPT_SSTR_LOOKUPS  2
 
@@ -15437,6 +15451,22 @@ static void ai_opt_contain_apply(int chosen, int opened)
  wpe_ai_trace("options containment=%s", wpe_contain_mode_name(mode));
 }
 
+/** ai_opt_lookups_env_set - Does the environment choose whether names are looked up this session? */
+static int ai_opt_lookups_env_set(void)
+{
+ const char *e = getenv(WPE_CONTAIN_ENV_LOOKUPS);
+
+ return e && e[strspn(e, " \t")];
+}
+
+/** ai_opt_lookups_label - The box's label: it says when the environment decides this session. */
+static const char *ai_opt_lookups_label(void)
+{
+ if (ai_opt_lookups_env_set())
+  return AI_OPT_LOOKUPS_LABEL_ENV;
+ return AI_OPT_LOOKUPS_LABEL;
+}
+
 /**
  * ai_opt_lookups_apply - Keep the choice the user made in the "Names in commands" box.
  * @chosen: the box (non-zero is ticked); @opened: what the dialog opened with.
@@ -15445,14 +15475,17 @@ static void ai_opt_contain_apply(int chosen, int opened)
  * XWPE_AI_CONTAIN_LOOKUPS never turns that value into configuration by pressing Ok.  The choice is
  * read again at every command, so it holds from the next one.
  */
-static void ai_opt_lookups_apply(int chosen, int opened)
+static void ai_opt_lookups_apply(FENSTER *f, int chosen, int opened)
 {
  int on = chosen != 0;
+ char line[AI_OPT_LOOKUPS_NOTE_MAX];
 
  if (on == opened)
   return;
  wpe_contain_lookups_set(on);
  wpe_ai_trace("options lookups=%s", wpe_contain_lookups_name(on));
+ WPE_FMT_SHOWN(line, AI_OPT_LOOKUPS_NOTE_FMT, wpe_contain_lookups_name(on));
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
 }
 
 /* Options -> AI...: the settings home.  Enable checkbox, Backend radio, a Model
@@ -15481,7 +15514,7 @@ int e_ai_options(FENSTER *f)
  ai_opt_opened_take(&opened);
  contain_opened = wpe_contain_mode();
  lookups_opened = wpe_contain_lookups() ? 1 : 0;
- bcur =ai_opt_backend_row(e_ai_backend);
+ bcur = ai_opt_backend_row(e_ai_backend);
  ai_opt_mlabel();
  ai_opt_plabel();
 
@@ -15518,7 +15551,7 @@ int e_ai_options(FENSTER *f)
  /* Under the web box, on the row that was blank: whether a command on the open network can look a
     name up through this machine's resolver.  It shows the state in force, always, also while web
     access is off (it has no effect until it is on), so the dialog never says what is not true. */
- e_add_sswstr(AI_OPT_LOOKUPS_X, AI_OPT_LOOKUPS_Y, 0, AltN, wpe_contain_lookups() ? 1 : 0, AI_OPT_LOOKUPS_LABEL, o);
+ e_add_sswstr(AI_OPT_LOOKUPS_X, AI_OPT_LOOKUPS_Y, 0, AltN, lookups_opened, (char *)ai_opt_lookups_label(), o);
 
  /* --- Backend (left) + Permission (right), side by side.  Every radio needs a
         UNIQUE non-zero sw (sw==0 means "no field", unreachable).  Add order sets
@@ -15595,7 +15628,7 @@ int e_ai_options(FENSTER *f)
   wpe_ai_cfg_user_changed(WPE_AI_CFG_WEB);
   e_ai_web = WPE_AI_WEB_OFF;
  }
- ai_opt_lookups_apply(o->sstr[AI_OPT_SSTR_LOOKUPS]->num, lookups_opened);
+ ai_opt_lookups_apply(f, o->sstr[AI_OPT_SSTR_LOOKUPS]->num, lookups_opened);
  e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;
  ai_opt_contain_apply(o->pstr[contain_group]->num, contain_opened);
  new_be = ai_opt_backend_from_radio(o->pstr[0]->num);

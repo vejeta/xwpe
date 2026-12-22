@@ -49,7 +49,7 @@ LOOKUP_ONLY = "python3 %s --quick --lookup %%s" % PROBE
 
 
 def run_on_stub_host(tmp_path, monkeypatch, commands, env_extra=None, resolv_text=None, probe=False,
-                     config=None, project=None, before=None, session=None):
+                     config=None, project=None, before=None, session=None, setup=None):
     """The result of each of @commands, run with the network open on a stub host.
 
     @tmp_path: the row's folder; the stub host's scripts live in a folder of
@@ -75,6 +75,8 @@ def run_on_stub_host(tmp_path, monkeypatch, commands, env_extra=None, resolv_tex
         env_extra = dict(env_extra or {}, XDG_CONFIG_HOME="")
     if project is not None:
         (workspace / "xwperc").write_text("[Programming]\n" + "\n".join(project) + "\n")
+    if setup is not None:
+        setup(workspace)
     monkeypatch.setattr(wpe_driver, "WPE_BIN", host.editor)
     texts = [c % host.name if "%s" in c else c for c in commands]
     results, trace, done = run_for_results(tmp_path, texts, env_extra=dict(WEB_ON, **(env_extra or {})),

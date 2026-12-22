@@ -30,7 +30,9 @@ FAST_FAILURE_S = 2.0
 DIALOG_ROWS_MAX = 22     # the box and its frame: the room an 80x24 terminal leaves with the menu bar and the line below
 ALT_NAMES = "\033n"
 ALT_OK = "\033o"
-NO_PLACE = "dns=none(no place for the resolver file)"
+PLANTED = "search planted.example\nnameserver 127.0.0.53\noptions edns0\n"
+FORWARDED = "nameserver 192.0.2.3\n"
+UNREAD_NEEDLE = 'AIContainLookups "of" is not on or off: read as off'
 
 
 def header_of(text):
@@ -162,12 +164,92 @@ def test_the_first_use_web_notice_says_what_commands_can_do_with_names_in_force(
     assert first + " " + second in text, text
 
 
-# @scenario SC-ai-contain-lookups-lane
-def test_a_lane_has_no_state_folder_so_its_report_says_no_place_for_the_resolver_file(face, workspace, tmp_path):
+def lane(face, workspace, tmp_path, env=None, resolv_text=None, command=("/bin/cat", "/etc/resolv.conf")):
+    """The face on the open network inside a stub host: (the report line, what the command wrote)."""
     folder = tmp_path / "stubface"
     folder.mkdir()
     host = stub_host(folder, helper_path())
-    done = face(["--workspace", str(workspace), "--net", "open", "--report", "--", "/bin/true"],
-                wrap=lambda argv: [host.editor] + argv[1:])
-    line = done.stdout.splitlines()[0] if done.stdout else done.stderr
-    assert " net=open " in line and NO_PLACE in line, line
+    if resolv_text is not None:
+        (folder / "stub-resolv.conf").write_text(resolv_text)
+    done = face(["--workspace", str(workspace), "--net", "open", "--report", "--"] + list(command),
+                env=env, wrap=lambda argv: [host.editor] + argv[1:])
+    lines = done.stdout.splitlines()
+    return (lines[0] if lines else done.stderr), "\n".join(lines[1:]) + "\n"
+
+
+# @scenario SC-ai-contain-lookups-lane
+def test_a_lane_has_no_state_folder_and_gets_the_forward_by_a_folder_of_its_own(face, workspace, tmp_path):
+    line, shown = lane(face, workspace, tmp_path, resolv_text=PLANTED)
+    assert " net=open " in line and " dns=" not in line, line
+    assert shown == FORWARDED, "the lane reads another file than ours: " + shown
+
+
+# @scenario SC-ai-contain-lookups-lane-off
+def test_off_means_the_same_in_a_lane_and_the_report_says_so(face, workspace, tmp_path):
+    line, shown = lane(face, workspace, tmp_path, env={"XWPE_AI_CONTAIN_LOOKUPS": " off "}, resolv_text=PLANTED)
+    assert " net=open " in line and " dns=off" in line, line
+    assert "planted" not in shown and "nameserver" not in shown.replace("# no name server", ""), shown
+
+
+# @scenario SC-ai-contain-lookups-listed-etc
+def test_a_folder_the_user_lists_that_holds_etc_does_not_show_the_machines_resolver_file(tmp_path, monkeypatch):
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [RESOLV_FILE], resolv_text=PLANTED,
+                                        config=["AIContainRead : /etc", "AIContainLookups : off"])
+    assert "planted" not in outs[0] and "127.0.0.53" not in outs[0], "the machine's file is shown: " + outs[0]
+    assert "nameserver" not in outs[0].replace("# no name server", ""), outs[0]
+
+
+# @scenario SC-ai-contain-lookups-unread
+def test_a_value_that_is_no_known_word_is_off_and_said_once(tmp_path, monkeypatch):
+    seen_text = []
+
+    def keep(s):
+        seen_text.append("\n".join(pane_text_with_history(s, [UNREAD_NEEDLE])))
+
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [LOOKUP_ONLY, LOOKUP_ONLY], probe=True,
+                                        config=["AIContainLookups : of"], session=keep)
+    assert probe_lines(outs[0]).get("lookup") == "fail", "an unknown word was taken for on: " + outs[0]
+    assert seen_text[0].count(UNREAD_NEEDLE) == 1, "the word was not said exactly once:\n" + seen_text[0]
+
+
+# @scenario SC-ai-contain-lookups-old-pasta
+def test_a_pasta_without_the_forward_options_gives_addresses_only_not_a_refusal(tmp_path, monkeypatch):
+    """The seam old-pasta stands for a pasta that refuses --dns-host (the wrapper is found in fixed folders, so a
+    stand-in on the PATH is not taken): the probe tries the forward, then the plain network."""
+    env = {"XWPE_AI_CONTAIN_FORCE": "old-pasta"}
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, ["echo hello", RESOLV_FILE], env_extra=env)
+    assert outs[0].strip() == "hello", "the command was not run: " + outs[0]
+    assert "nameserver" not in outs[1].replace("# no name server", ""), outs[1]
+    assert "agent containment dns none" in seen, seen[-400:]
+
+
+def plant_names_file(workspace):
+    """A file where the editor's folder for the resolver file must be: the file cannot be made."""
+    state = workspace / ".local" / "state" / "xwpe"
+    state.mkdir(parents=True)
+    (state / "ai-names").write_text("planted\n")
+
+
+# @scenario SC-ai-contain-lookups-state-planted
+def test_a_resolver_file_that_cannot_be_made_gives_no_network_and_the_notice_says_why(tmp_path, monkeypatch):
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [LOOKUP_ONLY], probe=True, setup=plant_names_file)
+    assert probe_lines(outs[0]).get("lookup") == "fail", "a name resolved with no resolver file: " + outs[0]
+    assert "agent containment dns none" in seen, "nothing said why there is no network: " + seen[-400:]
+
+
+# @scenario SC-ai-contain-lookups-uncontained
+@pytest.mark.parametrize("force", [{"XWPE_AI_CONTAIN": "off"}, {"XWPE_AI_CONTAIN_FORCE": "no-pasta"}])
+def test_where_the_network_is_not_the_sandboxs_own_the_pane_says_nothing_of_names(tmp_path, monkeypatch, force):
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, ["echo hello"], env_extra=force,
+                                        resolv_text="nameserver ::1\n")
+    assert outs[0].strip() == "hello", outs[0]
+    assert "agent containment dns none" not in seen, "the pane judged names for a network that is not pasta's: " + seen[-400:]
+
+
+# @scenario SC-ai-contain-lookups-env-label
+def test_the_box_says_when_the_environment_decides(tmp_path):
+    with wpe_driver.WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                               env_extra={"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XDG_CONFIG_HOME": "",
+                                          "XWPE_AI_CONTAIN_LOOKUPS": "off"}) as s:
+        rows = open_options(s)
+    assert any("Names in commands (env)" in row for row in rows), "\n".join(rows)

@@ -2649,7 +2649,13 @@ Changes
   only, a name fails at once, from the next command.  The first-use web
   notice tells you that commands can then reach the internet and look names
   up, and the pane header says "web(addresses)" while they cannot.  A
-  project's xwperc may not set it.
+  project's xwperc may not set it.  Off takes away this machine's resolver and
+  the ordinary lookup; a program that asks a public name server by its address
+  can still look a name up, so turn web access off to stop all of it.  A value
+  that is no known word is off, and the pane says so once.  The command reads
+  our resolver file or none, whatever the system's file is (a link, a folder
+  you listed that holds /etc): where that cannot be had the command gets no
+  network and the pane says why; an older network wrapper gives addresses only.
 
 * Commits the assistant makes now carry your git identity.  The sandbox's
   home is empty, so git there had no name and address of its own and guessed

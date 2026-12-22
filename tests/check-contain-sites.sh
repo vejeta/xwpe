@@ -247,7 +247,7 @@ scan_bind_names() {
       while (match(rest, /contain_vec_add3[[:space:]]*\(/)) {
         after = substr(rest, RSTART + RLENGTH)
         n = call_args(after, arg)
-        if (!(arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE" || arg[3] == "v->dns.file") && arg[3] != arg[4]) { print $0; break }
+        if (!(arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE" || (arg[2] == "CONTAIN_BW_RO" && arg[3] == "v->dns.file")) && arg[3] != arg[4]) { print $0; break }
         rest = after
       }
       if (stmt ~ /contain_vec_add2?[[:space:]]*\([^,]*,[[:space:]]*CONTAIN_BW_(BIND|RO)[[:space:]]*[,)]/) print $0
@@ -756,7 +756,7 @@ scan_mkdir_in_git_line() {
 }
 # Rule 35: a room's folder is made by mkdtemp in the one function that makes rooms.
 scan_mkdtemp() {
-  scan_outside '(^|[^A-Za-z0-9_])mkdtemp[[:space:]]*[(]' 'contain_room_made_at[(]'
+  scan_outside '(^|[^A-Za-z0-9_])mkdtemp[[:space:]]*[(]' 'contain_room_made_at[(]|contain_dns_own_folder[(]'
 }
 # Rule 36: a room is made only where a start is made.  Only a maker that exists is listed
 # (ws_git_run_with, the commit's stage); the pass that adds the hooks' wait adds its own name here.
@@ -817,7 +817,7 @@ scan_pthread_exit() {
   grep -E '(^|[^A-Za-z0-9_])pthread_exit[[:space:]]*[(]'
 }
 scan_record_write() {
-  scan_outside '(^|[^A-Za-z0-9_])wpe_write_record[[:space:]]*[(]' 'wpe_contain_room_write_in[(]|wpe_journal_write_whole[(]|contain_dns_file_write[(]'
+  scan_outside '(^|[^A-Za-z0-9_])wpe_write_record[[:space:]]*[(]' 'wpe_contain_room_write_in[(]|wpe_journal_write_whole[(]|contain_dns_file_ensure[(]'
 }
 # Rule 40: the hooks' changes the user accepted are written to the project by the apply plan alone.  A file
 # is written through ws_restore_before_image only by the revert's two restores and by the plan's own write
@@ -1016,6 +1016,7 @@ clean|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, CONT
 clean|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_SYMLINK, target, name);
 clean|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, v->dns.file, v->dns.target);
 named|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_RO, v->dns.other, v->dns.target);
+named|scan_bind_names|blank_keep| return contain_vec_add3(a, CONTAIN_BW_BIND, v->dns.file, v->dns.target);
 named|scan_bind_words|blank_keep| return contain_vec_add3(a, "--bind", src, name);
 named|scan_bind_words|blank_keep| return contain_vec_add3(a, "--symlink", src, name);
 clean|scan_bind_words|blank_keep| #define CONTAIN_BW_BIND     "--bind"
@@ -1734,6 +1735,7 @@ rwadd|scan_rw_adds|rc = contain_list_add_existing(&v->rw, scratch);|contain_git_
 rwadd|scan_rw_adds|rc = wpe_contain_list_add(&v->rw, dir);|contain_git_entry
 rwadd|scan_rw_adds|if (contain_list_add_existing(&v->rw, contain_lane->rw.v[i]))|contain_lane_places
 mkdtemp|scan_mkdtemp|char *p = mkdtemp(tpl);|contain_room_made_at
+mkdtemp|scan_mkdtemp|char *p = mkdtemp(tpl);|contain_dns_own_folder
 roommake|scan_room_make|rc = wpe_contain_room_make(&room, WPE_ROOM_START);|ws_git_run_with
 roommake|scan_room_make|rc = wpe_contain_room_make(&s->room, WPE_ROOM_HELD);|ws_stage_make
 roommake|scan_room_make|rc = wpe_contain_room_make(&w->room, WPE_ROOM_START);|ws_hook_wait_begin
@@ -1743,7 +1745,7 @@ treedrop|scan_tree_drop|rc = wpe_tree_drop(path, dev, ino, 0700, 0, lost, n);|co
 treedropbelow|scan_tree_drop|rc = wpe_tree_drop_below(fd, dev, 0, lost, n);|wpe_contain_room_seal
 recordwrite|scan_record_write|rc = wpe_write_record(path, text, len, &o);|wpe_journal_write_whole
 recordwrite|scan_record_write|rc = wpe_write_record(path, bytes, len, &o);|wpe_contain_room_write_in
-recordwrite|scan_record_write|rc = wpe_write_record(n->file, text, strlen(text), &o);|contain_dns_file_write
+recordwrite|scan_record_write|rc = wpe_write_record(n->file, text, strlen(text), &o);|contain_dns_file_ensure
 applywrite|scan_apply_write|rc = ws_restore_before_image(f, full, text, len);|ws_apply_item_write
 applywrite|scan_apply_write|rc = ws_restore_before_image(f, it->full, it->old, it->old_len);|ws_apply_item_put_back
 hookstart|scan_hook_capture_start|w->cap = wpe_ai_capture_start_hooks(line, 600, done, w);|ws_hook_wait_begin

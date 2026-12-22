@@ -1191,10 +1191,16 @@ project that leads out counts as outside) and judges where a path really lands:
   server the pane says so at the first command after the switch goes on, and
   the containment report carries `dns=none(no IPv4 name server)`; numeric
   addresses work either way. `AIContainLookups : off` (the box *Names in
-  commands*) gives addresses only on purpose: the report says `dns=off`. A lane
-  (`xwpe-contain`) has no state folder, so it has no resolver file of its own:
-  its report says `dns=none(no place for the resolver file)` and its commands
-  read this machine's file as before.
+  commands*) takes away this machine's resolver and the ordinary lookup, and
+  the report says `dns=off`; a program that asks a public name server by its
+  address can still look a name up, because the routes cannot tell ports apart:
+  turn web access off to stop all of it. A lane (`xwpe-contain`) keeps its
+  resolver file in a folder of its own, so off and the forward mean the same
+  there as in the editor. The command always reads our file or none as
+  `/etc/resolv.conf`: where that cannot be had (the system's file ends in a
+  folder, or nowhere to make ours) the command gets no network at all, the
+  report says `net=off` with `dns=none(...)`, and the pane says why. A pasta
+  that does not know the options that forward names gives addresses only.
   A command's result holds only what the command and its own programs wrote,
   its errors with its output. What the programs the sandbox puts in front of
   it (`pasta`, `bwrap`, the helper) write goes to the trace, one
@@ -1700,7 +1706,9 @@ project that leads out counts as outside) and judges where a path really lands:
   the helper's probe), `no-pasta`, `naive-pid1`, `helper-noexec` (the session's
   copy of a helper that lies where a command can write it cannot be run, as in a
   run folder mounted noexec: every start is refused with a row that names the
-  helper and the copy), `helper-word` (the helper writes one fixed line of its
+  helper and the copy), `old-pasta` (the network wrapper is taken for one that
+  does not know the options that forward names: commands get addresses only),
+  `helper-word` (the helper writes one fixed line of its
   own before the command, `helper-word=N` writes
   N; it shows that the sandbox's words stay out of the result).
   `XWPE_AI_EGRESS_TEST_UPSTREAM=<host>=127.0.0.1:<port>` (tests only, the
