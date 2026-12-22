@@ -927,6 +927,70 @@ static int traced_rest(pid_t id, const char *decision)
 	return strstr(traced, want) != NULL;
 }
 
+/* The instant the owner traced for the signal named @word ("term", "kill") on
+ * the editor's clock; 0 when none was traced. */
+static int traced_signal_at(const char *word, long *at)
+{
+	char want[TRACE_LINE_MAX];
+	const char *line;
+
+	snprintf(want, sizeof want, "child end signal %s at_ms=", word);
+	line = strstr(traced, want);
+	if (!line)
+		return 0;
+	return sscanf(line + strlen(want), "%ld", at) == 1;
+}
+
+/* A signal of the end ladder is traced with its instant on the editor's
+ * clock, so a row can judge the grace from the editor and not from its own
+ * clock: SIGTERM at the end, SIGKILL one grace later. */
+static void test_the_ladder_traces_its_signals_on_the_editors_clock(void)
+{
+	static Run r;
+	long t0, term_at = 0, kill_at = 0;
+
+	trace_begin();
+	chk("start", start_sh(&r, DEAF_TO_TERM), 0);
+	chk_true("it said it is deaf to SIGTERM", read_pid(r.c.out_fd) > 0);
+	t0 = now_ms();
+	wpe_child_end(&r.c, SIGTERM);
+	loop_until_ended(&r, 1, WPE_CHILD_END_GRACE_MS + SLACK_MS);
+	chk_true("SIGTERM is traced", traced_signal_at("term", &term_at));
+	chk_true("SIGKILL is traced", traced_signal_at("kill", &kill_at));
+	chk_true("SIGTERM went when the end was asked", term_at >= t0 && term_at - t0 < SLACK_BOUND_MS);
+	chk_true("SIGKILL went a grace later", kill_at - term_at >= WPE_CHILD_END_GRACE_MS);
+	chk_true("and not much later", kill_at - term_at < WPE_CHILD_END_GRACE_MS + SLACK_BOUND_MS);
+	close_ends(&r);
+	trace_end();
+}
+
+/* The same for the rest of a group whose leader has ended. */
+static void test_the_ladder_of_a_group_left_behind_traces_its_signals(void)
+{
+	static Run r;
+	pid_t leader, bg;
+	long t0, deadline, term_at = 0, kill_at = 0;
+
+	trace_begin();
+	chk("start", start_sh(&r, LEADER_GONE_MEMBER_DEAF), 0);
+	leader = r.c.pid;
+	bg = read_pid(r.c.out_fd);
+	chk_true("the member's pid", bg > 0);
+	loop_until_ended(&r, 1, SLACK_MS);
+	t0 = now_ms();
+	wpe_child_rest_end(leader, SIGTERM);
+	deadline = t0 + WPE_CHILD_END_GRACE_MS + SLACK_MS;
+	while (!child_pid_reaped(bg) && now_ms() < deadline)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk_true("SIGTERM is traced", traced_signal_at("term", &term_at));
+	chk_true("SIGKILL is traced", traced_signal_at("kill", &kill_at));
+	chk_true("SIGTERM went when the end was asked", term_at >= t0 && term_at - t0 < SLACK_BOUND_MS);
+	chk_true("SIGKILL went a grace later", kill_at - term_at >= WPE_CHILD_END_GRACE_MS);
+	chk_true("and not much later", kill_at - term_at < WPE_CHILD_END_GRACE_MS + SLACK_BOUND_MS);
+	close_ends(&r);
+	trace_end();
+}
+
 /* What a shell that ends at once leaves behind, as an assistant's command
  * that put something in the background does. */
 static void start_left_behind(Run *r, pid_t *leader, pid_t *member)
@@ -3022,6 +3086,8 @@ int main(int argc, char **argv)
 
 	run_row(test_twenty_children_ending_at_once_each_report_their_status);
 	run_row(test_a_child_that_ignores_sigterm_is_killed_after_the_grace);
+	run_row(test_the_ladder_traces_its_signals_on_the_editors_clock);
+	run_row(test_the_ladder_of_a_group_left_behind_traces_its_signals);
 	run_row(test_end_returns_at_once_and_the_loop_keeps_running);
 	run_row(test_a_child_reaped_before_it_was_watched_cannot_happen);
 	run_row(test_signal_after_the_end_reaches_nobody);

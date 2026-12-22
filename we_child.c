@@ -251,6 +251,33 @@ void wpe_child_say_note(const char *line)
   wpe_child_say_hook(line);
 }
 
+/* The trace line of a signal of the end ladder, with its instant on the
+   editor's clock (the one the loop's timers and the other traces read). */
+#define WPE_CHILD_END_SIGNAL_FMT "child end signal %s at_ms=%ld id=%d"
+
+/**
+ * wpe_child_trace_end_signal - Trace the instant a signal of the end ladder goes.
+ * @sig: the signal; @id: the child's process number or the group's.
+ *
+ * Lets a test or a reader of the trace judge the grace between SIGTERM and
+ * SIGKILL on the editor's own clock, not on the clock of whoever watches.
+ * Nothing happens when no trace is set.
+ */
+static void wpe_child_trace_end_signal(int sig, int id)
+{
+ char line[WPE_CHILD_LINE_MAX];
+ const char *name = "signal";
+
+ if (!wpe_child_trace_hook)
+  return;
+ if (sig == SIGKILL)
+  name = "kill";
+ else if (sig == SIGTERM)
+  name = "term";
+ (void)WPE_FMT_SHOWN(line, WPE_CHILD_END_SIGNAL_FMT, name, (long)wpe_clock_ms(), id);
+ wpe_child_trace_hook(line);
+}
+
 /**
  * wpe_child_named - What a child is called in a sentence: its own name, or
  * "a program" for a start that named nothing.
@@ -1521,6 +1548,7 @@ static void wpe_child_rest_signal(const WpeChildRest *r, int sig)
 
  if (target <= 0)
   return;
+ wpe_child_trace_end_signal(sig, (int)r->id);
  if (r->kind == WPE_CHILD_REST_GROUP)
   target = -target;
  kill(target, sig);
@@ -4261,6 +4289,7 @@ static void wpe_child_end_signal(WpeChild *c, int sig)
 {
  if (sig == SIGKILL)
   c->killed_by_end = 1;
+ wpe_child_trace_end_signal(sig, (int)c->pid);
  wpe_child_signal(c, sig);
 }
 
