@@ -183,6 +183,9 @@ def check_other_marks(w, rows):
     if pos in POS_CLASSES:
         bad.append((POS_CLASSES[pos], "the editor found position %d (%s) off the text"
                     % (pos, POS_CLASSES[pos])))
+    start, end = getattr(w, "fm", ((-1, -1), (-1, -1)))
+    if start[0] >= 0 and end < start:
+        bad.append(("find-mark", "the find hit ends %s before it starts %s" % (end, start)))
     for n, (x, y) in enumerate(bookmarks(w)):
         if y < 0:
             continue

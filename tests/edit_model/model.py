@@ -111,9 +111,13 @@ F_CLIP = "clipboard"     # the text of the clipboard window
 F_MARKERS = "markers"    # the ten markers Ctrl-K 0..9 set
 F_STATUS = "status"      # what the status row says after the key
 F_EOL = "eol"            # the file's line-ending style, lf or crlf
+F_FIND = "find-mark"     # the find hit's start and end, (row, column) each
 FIELDS = (F_TEXT, F_CURSOR, F_MARKS, F_ANCHOR, F_MODE, F_SAVE, F_STEPS,
           F_BREAKPOINTS, F_DISK, F_AUTOSAVE, F_BOX, F_CLIP, F_MARKERS, F_STATUS,
-          F_EOL)
+          F_EOL, F_FIND)
+# The find hit when none is shown: the editor marks one only while Replace
+# asks about it, and a walk puts every question away before it compares.
+NO_FIND_MARK = ((-1, -1), (-1, -1))
 
 # What the status row says when Undo or Redo has nothing to take back (edit.h
 # E_SAY_NO_UNDO, E_SAY_NO_REDO); it was an Error box before the menus said it.
@@ -326,6 +330,9 @@ _rule("eol_toggle_marks_modified", SOURCE_MANUAL, EDITOR + " Line breaks",
       "File > Line Breaks gives the file the other style and counts as one "
       "changed line, so the window shows the modified star at once; it is not "
       "an undo step.", (F_EOL, F_SAVE, F_STEPS))
+_rule("find_mark_at_rest", SOURCE_CODE, "we_block.c e_rep_search_past_hit; we_wind.c:4401",
+      "The find hit is marked only while Replace asks about it; after a key "
+      "the walk has put the question away and no hit is shown.", (F_FIND,))
 _rule("eol_toggle_refused_locked", SOURCE_MANUAL, EDITOR + ":167-171,199",
       "A window closed to changes keeps its style: the command is refused and "
       "the status row says the text is unchanged.",
@@ -620,6 +627,7 @@ class State:
         #                         put on a line that nothing was typed on yet
         self.final_break = True  # the file on disk ended on a line break (False: it did not)
         self.eol = EOL_LF        # the line-ending style Save writes after a hard row
+        self.fm = NO_FIND_MARK   # the find hit shown (no walk key leaves one)
 
     # -- reading ---------------------------------------------------------------
     @property
@@ -1447,7 +1455,7 @@ def _after_key(st, name, pre):
     """What the key loop does after every key: the anchor, the clamp, the
     column memory, and the autosave check before the next key."""
     st.ks = (st.y, st.x)
-    st.fired.append("anchor_after_key")
+    st.fired.extend(["anchor_after_key", "find_mark_at_rest"])
     st.mb = _mark_inside(st.rows, st.mb)
     st.me = _mark_inside(st.rows, st.me)
     _settle_markers(st)

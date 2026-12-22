@@ -176,6 +176,9 @@ class Window:
         # start, 4 find end, 5 anchor) that is not a place of the text; -1
         # for none (an editor without the field says none)
         self.pos = int(kv.get("pos", "-1"))
+        # the find hit's start and end as (row, column) pairs, ((-1, -1),
+        # (-1, -1)) when none is shown; an editor without the field says none
+        self.fm = tuple(_pair(p) for p in kv.get("fm", "-1,-1/-1,-1").split("/"))
         # the file's line-ending style (lf or crlf) and whether it ended on
         # a line break (1) or not (0); an editor without the fields says
         # an LF file that did

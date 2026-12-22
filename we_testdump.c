@@ -301,13 +301,26 @@ static void dump_markers(DumpBuf *d, SCHIRM *s)
 }
 
 /**
+ * dump_find_mark - Add the window's find hit as its start and its end, row
+ * and column each (-1,-1 for a hit that is not shown), the way mb= and me=
+ * give the block.
+ */
+static void dump_find_mark(DumpBuf *d, SCHIRM *s)
+{
+ if (s->fa.y < 0)
+  dump_printf(d, "-1,-1/-1,-1");
+ else
+  dump_printf(d, "%d,%d/%d,%d", s->fa.y, s->fa.x, s->fe.y, s->fe.x);
+}
+
+/**
  * dump_window_head - Add the W line of window @n.
  *
  * Its rows= field is the first row wider than Max. Columns or not
  * ended as a row ends (-1 for none), so a key that left a row past the
  * margin is seen at the key, even where the primitive wrote it in place.
- * Its last field, pos=, names the first position that is not a place of the
- * text (-1 for none).
+ * Its pos= field names the first position that is not a place of the text
+ * (-1 for none), and fm= gives the find hit's start and end.
  */
 static void dump_window_head(DumpBuf *d, int n, FENSTER *f)
 {
@@ -326,8 +339,9 @@ static void dump_window_head(DumpBuf *d, int n, FENSTER *f)
  dump_markers(d, s);
  dump_printf(d, " brp=");
  dump_breakpoints(d, f);
- dump_printf(d, " ud=%d rd=%d rows=%d pos=%d", dump_steps(b->ud), dump_steps(b->rd),
+ dump_printf(d, " ud=%d rd=%d rows=%d pos=%d fm=", dump_steps(b->ud), dump_steps(b->rd),
              e_buffer_rows_check(b), e_buffer_first_misplaced(b));
+ dump_find_mark(d, s);
  dump_printf(d, " eol=%s final=%d nul=%d\n", e_eol_name(b), b->final_break, b->nul_dropped);
 }
 

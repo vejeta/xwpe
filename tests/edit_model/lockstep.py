@@ -216,6 +216,7 @@ def compare(pred, d, session, action, check_screen, filename=FILENAME):
     differ(model.F_BREAKPOINTS, pred.brp_rows(), sorted(w.brp))
     differ(model.F_CLIP, list(pred.clip), model.clipboard_rows(d.windows.get(0)))
     differ(model.F_MARKERS, list(pred.pt), [model._dump_marker(p) for p in w.pt])
+    differ(model.F_FIND, pred.fm, w.fm)
     if pred.save_known:         # Undo and Redo add the replayed characters to the count
         differ(model.F_AUTOSAVE, pred.autosaved, bool(d.autosaved))
     if d.autosaved and pred.autosaved:
