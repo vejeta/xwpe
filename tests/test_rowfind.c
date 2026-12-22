@@ -3188,6 +3188,10 @@ static const BoundRow bound_table[] = {
    WPE_ROWFIND_BACKWARD, SW_WORD }
 };
 
+/* The steps a refused text may go past its bound: the callouts of the match that was running when the
+   count crossed it (each costs the callout and the bytes the engine moved since the last). */
+#define BOUND_OVERSHOOT_MAX (1ULL << 16)
+
 /** bound_row - One row of the bound table through the owner: its answer, its
  * sentence and the work it counted, to the digit. */
 static void bound_row(const BoundRow *b)
@@ -3217,27 +3221,31 @@ static void bound_row(const BoundRow *b)
   snprintf(msg, sizeof msg, "bound %s: counted %llu, want %llu", b->name, wpe_rowfind_test_cost(), b->cost);
   fail(msg);
  }
+ if (b->want_rc == -1)
+ {
+  /* A refused text is stopped by the count, not by a clock: it was refused at the bound, so the
+     engine went over its work at least up to it and never past it by more than the last steps. */
+  unsigned long long fixed = WPE_ROWFIND_WORK_FIXED, per_byte = WPE_ROWFIND_WORK_PER_BYTE;
+  unsigned long long cost = wpe_rowfind_test_cost();
+
+  checks++;
+  if (cost < fixed || cost > fixed + per_byte * (unsigned long long)len + BOUND_OVERSHOOT_MAX)
+  {
+   snprintf(msg, sizeof msg, "bound %s: refused at %llu steps, the bound is %llu plus %llu a byte of %d",
+            b->name, cost, fixed, per_byte, len);
+   fail(msg);
+  }
+ }
  free(row);
 }
 
-/** bound_table_rows - Every row of the table, and how long the slow ones took
- * to be refused. */
+/** bound_table_rows - Every row of the table. */
 static void bound_table_rows(void)
 {
  size_t k;
- double t0;
 
  for (k = 0; k < sizeof bound_table / sizeof bound_table[0]; k++)
- {
-  t0 = now_ms();
   bound_row(&bound_table[k]);
-  if (bound_table[k].want_rc == -1)
-  {
-   checks++;
-   if (perf_wanted() && now_ms() - t0 > 3000.0)
-    fail("a refused text took more than three seconds to be refused");
-  }
- }
 }
 
 /** limit_row - The row of 9999 bytes `(a|b)*y` with a limit of the engine set
