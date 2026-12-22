@@ -21,6 +21,7 @@
 
 #define DAP_GROW_FIRST 8        /* entries a grown list starts with         */
 #define DAP_READ_CHUNK 4096
+#define DAP_NO_REASON_WORDS "the debugger gave no reason"
 #define DAP_NO_FD    (-1)
 #define DAP_NO_SEQ   (-1)
 #define DAP_REASON_MAX   32
@@ -800,18 +801,28 @@ static void dap_bp_ids_free(e_dap_session *s)
  * @bp: the breakpoint as the adapter sent it; @verified: whether it took it.
  *
  * Its "message" when it gave one; for one it did not take, its "reason"
- * ("pending", "failed") otherwise, so the user can be told why.
+ * ("pending", "failed") otherwise, so the user can be told why.  An adapter
+ * that answers "not verified" with neither gets DAP_NO_REASON_WORDS: the
+ * user reads that the debugger gave no reason, not a hollow mark with
+ * nothing said (the Scala adapter answers a comment line so).  A "pending"
+ * reason is kept as it is: the adapter may verify it later with a
+ * `breakpoint` event, so it is not told as a refusal.  No answer for the
+ * line at all gives NULL: nothing is said and the mark stays hollow.
  * Return: the text, or NULL.
  */
 static const char *dap_bp_message(struct json_object *bp, int verified)
 {
  const char *msg = obj_str(bp, "message");
+ const char *reason;
 
  if (msg && *msg)
   return msg;
- if (!verified)
-  return obj_str(bp, "reason");
- return NULL;
+ if (verified)
+  return NULL;
+ reason = obj_str(bp, "reason");
+ if (reason && *reason)
+  return reason;
+ return DAP_NO_REASON_WORDS;
 }
 
 /**

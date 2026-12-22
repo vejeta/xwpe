@@ -10134,15 +10134,13 @@ SCALA_STOP_LINE = 3
 
 
 # @scenario SC-debug-07
-@pytest.mark.xfail(strict=True, reason=(
-    "the line stays hollow but the status row says nothing: for a "
-    "breakpoint in a comment the editor gets no message and no reason out "
-    "of the Scala adapter's answer (dap_bp_message, we_dap.c), or no answer "
-    "at all; the raw answer was not captured. What the editor should say "
-    "then is the user's decision"))
 def test_a_refused_breakpoint_stays_hollow_and_says_why_under_scala(tmp_path):
     """The Scala adapter takes no breakpoint on a comment line: the line
-    stays hollow and the status row says why."""
+    stays hollow and the status row says so with its place.  The adapter
+    answers setBreakpoints (captured 2026-12-22) with
+    {"success": true, "body": {"breakpoints": [{"id": 2, "verified": false,
+    "line": 3, "message": ""}]}}: not verified, an empty message and no
+    reason, so the row says the debugger gave none."""
     _need("scala-cli")
     workdir = str(tmp_path)
     (tmp_path / "q.scala").write_text(
@@ -10156,7 +10154,8 @@ def test_a_refused_breakpoint_stays_hollow_and_says_why_under_scala(tmp_path):
             _go_to_line(w, SCALA_COMMENT_LINE)
             w.key(CTRL_G, "b", delay=1.0)
             _assert_says_why_it_is_hollow(w, SCALA_COMMENT_TEXT,
-                                          "Breakpoint at line %d"
+                                          "Breakpoint at line %d not confirmed:"
+                                          " the debugger gave no reason"
                                           % SCALA_COMMENT_LINE)
             _quit_ends_the_scala_program(w, workdir)
     finally:

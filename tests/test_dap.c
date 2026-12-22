@@ -1155,6 +1155,46 @@ static void test_late_breakpoints_during_stack_trace(void)
  end_session(s, conn, lfd, &rd);
 }
 
+/* @scenario SC-debug-07 */
+/* The Scala adapter answers a breakpoint in a comment with "verified":false
+   and an empty "message", no "reason": the user is told the debugger gave
+   none, so the hollow mark is not left unexplained. */
+static void test_a_breakpoint_not_taken_with_no_words_says_so(void)
+{
+ static const int lines[] = { 6 };
+ char a1[ADAPTER_BUF / 2], a2[ADAPTER_BUF / 2];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_frame frames[BP_SEEN_MAX];
+ e_dap_session *s;
+ struct json_object *m;
+ int conn = -1, lfd = -1, seq;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = stopped_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ CHECK(e_dap_set_file_breakpoints_async(s, TEST_FILE, lines, 1) == 0,
+       "async setBreakpoints refused at a stop");
+ seq = expect_request(conn, &rd, "setBreakpoints");
+ answer_body(a1, sizeof a1, seq, "setBreakpoints",
+             "{\"breakpoints\":[{\"id\":1,\"verified\":false,"
+             "\"line\":6,\"message\":\"\"}]}");
+ answer_stack(a2, sizeof a2, seq + 1, 6);
+ put_two(conn, a1, a2);
+ CHECK(e_dap_stack_trace(s, frames, BP_SEEN_MAX) == 2,
+       "stackTrace lost its own answer");
+ m = take_request(conn, &rd, "stackTrace");
+ if (m)
+  json_object_put(m);
+ CHECK(r.bp_calls == 1 && !r.bp_verified[0], "the answer was not told");
+ CHECK(!strcmp(r.bp_msg[0], "the debugger gave no reason"),
+       "an answer with no words was told with none");
+ end_session(s, conn, lfd, &rd);
+}
+
 /* @scenario SC-path-debug-08 */
 /* The source path of a frame is a path, kept at its own length: one of 1100
    bytes (over the 1023 the frame's array held) comes back whole from the Stack
@@ -3631,6 +3671,7 @@ int main(int argc, char **argv)
  RUN(test_only_a_launched_local_program_is_named);
  RUN(test_program_output_starts_at_the_process_event);
  RUN(test_late_breakpoints_during_stack_trace);
+ RUN(test_a_breakpoint_not_taken_with_no_words_says_so);
  RUN(test_frame_path_longer_than_1023_is_kept_whole);
  RUN(test_events_during_evaluate_are_delivered);
  RUN(test_late_breakpoints_during_the_stops_location);
