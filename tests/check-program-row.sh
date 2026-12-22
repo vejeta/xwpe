@@ -66,8 +66,9 @@
 #     wpe_progrow_end: the end of a session, the end of a start's wait and
 #     the line said after the program's own text are where the unfinished row
 #     stops being the program's.  e_d_say_after_output also reads the
-#     program's terminal (e_d_pty_take) before it says that line, so the last
-#     bytes the program printed come above it.  No row sees either: the
+#     program's terminal (e_d_pty_take) and shows what it read
+#     (e_d_output_show) before it says that line, so the last bytes the
+#     program printed come above it.  No row sees either: the
 #     reader on the fd loop takes the text first in practice, and the build
 #     has opened Messages before the session, so what is left is written with
 #     the window closed and the line still comes below it.  The scan guards
@@ -142,7 +143,8 @@ RUN_START_ENDS=2
 REQUIRED_END='e_d_quit_state e_d_start_watch e_d_say_after_output'
 SAY_AFTER_OUTPUT=e_d_say_after_output
 PTY_READ=e_d_pty_take
-WATCH="$OWNER_CALLS $STATE $GONE $TERMINAL_NAMES read $CAPTURE_TAKE $CAPTURE_NAMES $CAPTURE_VAR $DOOR $SAY_NAMES $PTY_READ"
+OUTPUT_SHOW=e_d_output_show
+WATCH="$OWNER_CALLS $STATE $GONE $TERMINAL_NAMES read $CAPTURE_TAKE $CAPTURE_NAMES $CAPTURE_VAR $DOOR $SAY_NAMES $PTY_READ $OUTPUT_SHOW"
 
 . "$(dirname "$0")/workdir.sh"
 work_dir program-row $BAD
@@ -242,7 +244,7 @@ aggregate() {
         -v say_names="$SAY_NAMES" -v run_drain="$RUN_DRAIN" \
         -v run_start="$RUN_START" -v run_start_ends="$RUN_START_ENDS" \
         -v required_end="$REQUIRED_END" -v say_after="$SAY_AFTER_OUTPUT" \
-        -v pty_read="$PTY_READ" '
+        -v pty_read="$PTY_READ" -v output_show="$OUTPUT_SHOW" '
     function add(rule, text) { out[rule, ++count[rule]] = text }
     function in_list(list, word,   n, i, parts) {
       n = split(list, parts, " ")
@@ -343,6 +345,8 @@ aggregate() {
         add("P11", "P11: " file ":" fn " does not call wpe_progrow_end; the row of the program must end there")
       if (fn == say_after && held[key, pty_read] < 1)
         add("P11", "P11: " file ":" fn " says its line without reading the terminal of the program (" pty_read ") first")
+      if (fn == say_after && held[key, output_show] < 1)
+        add("P11", "P11: " file ":" fn " says its line without showing the program'"'"'s text (" output_show ") first")
     }
     END {
       for (k = 1; k <= nkeys; k++) { rule_p1(order[k]); rule_p2(order[k]); rule_p4(order[k]); rule_p10(order[k]); rule_p11(order[k]) }
@@ -524,6 +528,9 @@ else
   # P11: the line after the output that ends the row but says its line
   # without reading the terminal of the program first.
   canary P11 we_prog.c 'static void e_d_say_after_output(void)\n{\n wpe_progrow_end();\n}'
+  # P11: the same function that reads the terminal and ends the row but never
+  # shows the text it read, so Messages stays closed under the line.
+  canary P11 we_prog.c 'static void e_d_say_after_output(void)\n{\n e_d_pty_take(1);\n wpe_progrow_end();\n}'
   canary P7 we_debug.c 'static void e_d_run_begin(void)\n{\n wpe_progrow_end();\n}'
   canary P7 we_debug.c 'static void e_d_async_reset(void)\n{\n wpe_progrow_cursor(0, 0, 0);\n}'
   # P8: a backend without a line, a line naming no row, a line for no backend.
