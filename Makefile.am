@@ -2560,6 +2560,7 @@ EXTRA_DIST = \
   tests/test_ai_door_facts.py \
   tests/test_ai_bak_owner.py \
   tests/test_ai_changeset_hosted.py \
+  tests/test_ai_steps_at_turn.py \
   tests/test_ai_changeset_record.py \
   tests/test_read_owner.c \
   tests/test_read_waits.py \
@@ -3117,6 +3118,7 @@ EXTRA_DIST = \
   tests/harness/held-button/manifest.json \
   tests/harness/help-buffers/manifest.json \
   tests/harness/install-script/manifest.json \
+  tests/harness/key-work/manifest.json \
   tests/harness/line-endings/manifest.json \
   tests/harness/list-entry/manifest.json \
   tests/harness/macos-platform/manifest.json \
