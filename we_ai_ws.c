@@ -4740,7 +4740,8 @@ int wpe_ai_scope_unplaced_too_long(const char *path)
  * that cannot be made absolute (too long, no working directory) is outside:
  * the tool would still be attempted, so the safe answer is to ask.  The words
  * a box uses for it come from wpe_ai_scope_unplaced_too_long.  With no
- * root, or the root "/", nothing is outside.
+ * root (none, or one the system cannot hold) nothing is inside: the answer is
+ * outside, before any protection.  With the root "/", nothing is outside.
  */
 int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, size_t sz)
 {
@@ -4751,11 +4752,11 @@ int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, siz
  int where, ngrants = 0;
  if (real && sz) real[0] = '\0';
  wpe_path_git_ask_set(ws_ask_git_about_write);   /* the one answerer for a repository's hooks (path.c reads no config) */
- if (!root || !path) { free(root); return WPE_SCOPE_INSIDE; }
- rp = ws_absolute_unfolded(root, rootabs, sizeof rootabs);
+ if (!path) { free(root); return WPE_SCOPE_INSIDE; }
+ rp = root ? ws_absolute_unfolded(root, rootabs, sizeof rootabs) : NULL;
  pp = ws_absolute_unfolded(path, pathabs, sizeof pathabs);
  free(root);
- if (!rp) return WPE_SCOPE_INSIDE;
+ if (!rp) return WPE_SCOPE_OUTSIDE;              /* no usable root: nothing is inside, so the caller asks */
  if (!pp) return WPE_SCOPE_OUTSIDE;
  if (access == WPE_SCOPE_READ) ws_collect_read_grants(&grants, &ngrants);
  where = wpe_scope_classify(rp, (const char *const *)grants, ngrants, pp, access,

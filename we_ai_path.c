@@ -488,17 +488,18 @@ int wpe_path_lies_in(const char *dir, const char *rpath)
  * a read of the same file stays an ordinary read inside.
  *
  * Return: WPE_SCOPE_INSIDE, WPE_SCOPE_GRANTED, WPE_SCOPE_OUTSIDE or, for a
- * write only, WPE_SCOPE_PROTECTED.  A path is inside when it cannot be told
- * (no root, a root that cannot be followed, or the root "/", below which
- * nothing is outside).
+ * write only, WPE_SCOPE_PROTECTED.  With no root, or a root that cannot be
+ * followed, nothing is inside: the answer is outside, so the caller asks.
+ * Below the root "/" nothing is outside.  A missing path is inside.
  */
 int wpe_scope_classify(const char *root, const char *const *grants, int ngrants,
                        const char *path, int access, char *real, size_t sz)
 {
  char rroot[WPE_PATH_RESOLVED_MAX], rpath[WPE_PATH_RESOLVED_MAX];
  if (real && sz) real[0] = '\0';
- if (!root || !path) return WPE_SCOPE_INSIDE;
- if (wpe_path_resolve(root, rroot, sizeof rroot) != WPE_PATH_RESOLVED) return WPE_SCOPE_INSIDE;
+ if (!root) return WPE_SCOPE_OUTSIDE;       /* no workspace: nothing is inside it */
+ if (!path) return WPE_SCOPE_INSIDE;
+ if (wpe_path_resolve(root, rroot, sizeof rroot) != WPE_PATH_RESOLVED) return WPE_SCOPE_OUTSIDE;
  if (strlen(rroot) <= 1) return WPE_SCOPE_INSIDE;
  if (wpe_path_resolve(path, rpath, sizeof rpath) != WPE_PATH_RESOLVED) return WPE_SCOPE_OUTSIDE;
  if (real && strlen(rpath) < sz) memcpy(real, rpath, strlen(rpath) + 1);

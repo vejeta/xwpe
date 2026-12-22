@@ -966,6 +966,10 @@ git did not answer in time`. What you type in the first second is kept and
 reaches the editor after the box closes; what you type while the box is up is
 ignored.
 
+With no workspace folder (none, or a path too long for the system) nothing is
+inside the workspace: every write is asked about, and the guards of the
+editor's own folders are not skipped.
+
 Esc in the review's reading of the changes ends it with `you stopped it`, in
 the pane and in the note beside the rows. It is never worded as git not
 answering. What was not read is listed as changed, and `r` keeps it.

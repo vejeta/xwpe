@@ -171,9 +171,9 @@ static void run_cases(void)
   fail("root with a trailing slash, sibling", "a sibling judged inside");
  under_base(path, sizeof path, "ws/sub/x.txt");
  if (wpe_path_lands_outside("/", path, NULL, 0) != INSIDE) fail("root /", "nothing is outside /");
- if (wpe_path_lands_outside(NULL, path, NULL, 0) != INSIDE) fail("no root", "cannot be told, so inside");
+ if (wpe_path_lands_outside(NULL, path, NULL, 0) != OUTSIDE) fail("no root", "no root means nothing is inside");
  if (wpe_path_lands_outside(ws, NULL, NULL, 0) != INSIDE) fail("no path", "cannot be told, so inside");
- if (wpe_path_lands_outside("ws", path, NULL, 0) != INSIDE) fail("relative root", "cannot be told, so inside");
+ if (wpe_path_lands_outside("ws", path, NULL, 0) != OUTSIDE) fail("relative root", "no usable root means nothing is inside");
  if (wpe_path_lands_outside(ws, "ws/sub/x.txt", NULL, 0) != OUTSIDE) fail("relative path", "not followable, so outside");
 }
 

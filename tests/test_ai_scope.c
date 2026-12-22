@@ -222,8 +222,12 @@ static void classify_cases(void)
  under_base(path, sizeof path, "ws/inside.txt");
  if (wpe_scope_classify("/", NULL, 0, path, WPE_SCOPE_READ, NULL, 0) != WPE_SCOPE_INSIDE)
   fail("root /", "nothing is outside /");
- if (wpe_scope_classify(NULL, NULL, 0, path, WPE_SCOPE_READ, NULL, 0) != WPE_SCOPE_INSIDE)
-  fail("no root", "cannot be told, so inside");
+ if (wpe_scope_classify(NULL, NULL, 0, path, WPE_SCOPE_READ, NULL, 0) != WPE_SCOPE_OUTSIDE)
+  fail("no root", "no root means nothing is inside");
+ if (wpe_scope_classify(NULL, NULL, 0, path, WPE_SCOPE_WRITE, NULL, 0) != WPE_SCOPE_OUTSIDE)
+  fail("no root, written", "no root means nothing is inside");
+ if (wpe_scope_classify("ws", NULL, 0, path, WPE_SCOPE_WRITE, NULL, 0) != WPE_SCOPE_OUTSIDE)
+  fail("root that cannot be followed", "no usable root means nothing is inside");
  if (wpe_scope_classify(ws, NULL, 0, "ws/inside.txt", WPE_SCOPE_READ, NULL, 0) != WPE_SCOPE_OUTSIDE)
   fail("relative path", "not followable, so outside");
  root_grant_cases();
