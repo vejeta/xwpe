@@ -5102,7 +5102,7 @@ static void e_row_remeasure(BUFFER *b, int y)
  */
 int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
 {
- int len, i, j;
+ int len, i, j, ended_line;
 
  if (e_buffer_change_refused(b))
   return(E_CHAR_REFUSED);
@@ -5111,7 +5111,8 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
  if (e_char_change_open(b, y, x, n, 0, 'r'))
   return(E_CHAR_REFUSED);
  len = wpe_row_len(b, y);
- if (wpe_row_ends_line(b, y)) len++;
+ ended_line = wpe_row_ends_line(b, y);
+ if (ended_line) len++;
  for (j = x; j <= len - n; ++j) *(b->bf[y].s+j) = wpe_row_byte(b, y, j+n)
   ;
  if (len > n)
@@ -5140,8 +5141,9 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
    e_buffer_row_head_joined(b, y, len - n, i);
    e_del_nchar(b, s, 0, y+1, i);
   }
-  /* The row below survived the join (the line wrapped): it goes on row y. */
-  if (y + 1 < b->mxlines && wpe_row_byte(b, y, wpe_row_len(b, y)) == '\0')
+  /* Two lines were joined and the row below survived (the line wrapped): it
+     was a line and now goes on row y. */
+  if (ended_line && y + 1 < b->mxlines && wpe_row_byte(b, y, wpe_row_len(b, y)) == '\0')
    e_buffer_row_became_continuation(b, y + 1);
  }
  if (y < b->mxlines)
