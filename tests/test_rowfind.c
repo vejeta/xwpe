@@ -2074,6 +2074,11 @@ static void cf_pinned_rows(void)
  cf_expect_find(". takes A stroke whole", ".", SW_REGEX, "\xC8\xBA a", 1, 0, 2);
  cf_expect_find("[^ ] after E acute, a fold that keeps its length", "[^ ]", SW_REGEX,
                 "\xC3\x89 abc", 1, 0, 2);
+ /* a character the owner folds never hides a hit that stands behind it */
+ cf_expect_find("e acute behind Z with hook, Case sensitive on", "\xC3\xA9", SW_CASE,
+                "\xC9\x80\xC3\xA9.", 1, 2, 4);
+ cf_expect_find("e acute behind Z with hook, Case sensitive off", "\xC3\xA9", 0,
+                "\xC9\x80\xC3\xA9.", 1, 2, 4);
 }
 
 /** cf_titlecase_rows - The titlecase letters (U+01C5 and three more) are in
