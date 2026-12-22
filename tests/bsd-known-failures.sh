@@ -111,6 +111,26 @@ fx_g|flaky row g1|reason g1 (listed 2026-11-16)|BT11|flaky
 fx_h|flaky cause h|reason h (listed 2026-11-16)|BT11|flaky
 fx_h|flaky effect h1|reason h1 (listed 2026-11-16)|BT11|flaky|flaky cause h
 fx_h|flaky effect h2$|reason h2 (listed 2026-11-16)|BT11|flaky|flaky cause h;other cause
+fx_h|other cause|reason oc (listed 2026-11-16)|BT11|flaky
+EOF
+      ;;
+    selftest_needsnone)
+      # Fixture list: a flaky line that needs a row no flaky line of its test names.
+      cat <<'EOF'
+fx_b|flaky row b|reason b (listed 2026-11-16)|BT11|flaky|no such cause
+EOF
+      ;;
+    selftest_needsother)
+      # Fixture list: the cause is a label of another test's flaky line.
+      cat <<'EOF'
+fx_c|flaky cause c|reason c (listed 2026-11-16)|BT11|flaky
+fx_b|flaky row b|reason b (listed 2026-11-16)|BT11|flaky|flaky cause c
+EOF
+      ;;
+    selftest_needsself)
+      # Fixture list: a flaky line that needs itself.
+      cat <<'EOF'
+fx_b|flaky row b|reason b (listed 2026-11-16)|BT11|flaky|flaky row b
 EOF
       ;;
     selftest_badflaky)
@@ -325,6 +345,23 @@ check_flaky_lines() {
       else if ($4 !~ /^(BT11|BT12|BT13a|BT20)$/) why = "the finding " $4 " is not in the process-end race class (BT11, BT12, BT13a, BT20)"
       else if ($3 !~ /listed [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/) why = "the reason lacks the listing date (listed YYYY-MM-DD)"
       if (why != "") printf "REFUSED LIST LINE: %s: %s: %s\n", $1, $2, why
+      if ($5 == "flaky") {
+        n_flaky++; f_test[n_flaky] = $1; f_label[n_flaky] = $2; f_needs[n_flaky] = (NF == 6 ? $6 : "")
+        is_label[$1 SUBSEP $2] = 1
+      }
+    }
+    # A cause row a line needs is the label of another flaky line of the same test: a name no line
+    # carries could never fail, and the consequence would then never count.
+    END {
+      for (i = 1; i <= n_flaky; i++) {
+        if (f_needs[i] == "") continue
+        n = split(f_needs[i], cause, ";")
+        for (k = 1; k <= n; k++) {
+          if (cause[k] == f_label[i]) printf "REFUSED LIST LINE: %s: %s: it needs itself (%s)\n", f_test[i], f_label[i], cause[k]
+          else if (!((f_test[i] SUBSEP cause[k]) in is_label))
+            printf "REFUSED LIST LINE: %s: %s: it needs %s, which is no flaky line of the same test\n", f_test[i], f_label[i], cause[k]
+        }
+      }
     }
   '
 }
@@ -438,6 +475,9 @@ selftest() {
   selftest_flaky_lines_refused "notflaky" "a fifth field that is not flaky" "the fifth field must be flaky"
   selftest_flaky_lines_refused "toomany" "a seventh field" "too many fields"
   selftest_flaky_lines_refused "shortlabel" "a label under 8 characters" "label is shorter than"
+  selftest_flaky_lines_refused "needsnone" "a needs label no flaky line carries" "which is no flaky line of the same test"
+  selftest_flaky_lines_refused "needsother" "a needs label that is another test's" "which is no flaky line of the same test"
+  selftest_flaky_lines_refused "needsself" "a line that needs itself" "it needs itself"
 
   for os in freebsd openbsd netbsd; do
     out=$(check_flaky_lines "$os")
