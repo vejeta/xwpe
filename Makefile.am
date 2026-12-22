@@ -2039,6 +2039,13 @@ TESTS += tests/check-box-layout.sh
 # reference in docs/chapters is the table's own output.
 TESTS += tests/check-keymap.sh tests/check-keymap-docs.sh
 
+# A key a document names in a marked form (@kbd{} in a chapter, a backtick in
+# a page) is a key of one of the styles, and a menu letter the interface
+# chapter gives is a letter of that menu: tests/check-key-docs.sh reads both
+# from the table's own dump, proves itself on canaries, and names what it
+# cannot list in tests/check-key-docs.allow with the reason.
+TESTS += tests/check-key-docs.sh
+
 # One owner of which numbers are text and which are keys: we_keycode.h.  Every
 # key constant lies in the key space, no key number is spelled by hand, and
 # no reader folds a key variable with a bare number a typed letter can have;
@@ -2788,6 +2795,8 @@ EXTRA_DIST = \
   tests/menus \
   docs/chapters/menus-generated.texi \
   tests/check-keymap-docs.sh \
+  tests/check-key-docs.sh \
+  tests/check-key-docs.allow \
   tests/test_keymap_docs.py \
   docs/chapters/keys-cua-1.6.txt \
   docs/chapters/keys-since-1.6.txt \

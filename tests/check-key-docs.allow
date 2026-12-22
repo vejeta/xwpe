@@ -1,0 +1,30 @@
+# check-key-docs.allow -- key names a document uses that the key table
+# (tools/keymap-texi --dump) does not list, each with its reason.  One line:
+#
+#   name | reason
+#
+# A line whose name no document uses is stale and fails the check.  A name the
+# table does list never belongs here.  Each key below was pressed in the
+# built editor or read in the decoder (we_keymap.c) when it was written down.
+#
+Alt-Q ? | the language server menu: a row of the table with no name, so the dump has none
+Alt-Left | the decoder reads it as Ctrl-Left in every style (we_keymap.c), so the table has one row for both
+Alt-Right | the decoder reads it as Ctrl-Right in every style
+Alt-Home | the decoder reads it as Ctrl-Home in every style
+Alt-End | the decoder reads it as Ctrl-End in every style
+Alt-Ctrl-A | Borland style: start of the text, read by the cursor code with Alt and Ctrl together, not a table row
+Alt-Ctrl-E | Borland style: end of the text, as Alt-Ctrl-A
+Alt-Ctrl-P | Borland style: first row of the window, as Alt-Ctrl-A
+Alt-Ctrl-N | Borland style: last row of the window, as Alt-Ctrl-A
+Shift-Alt-Up | read as Shift-PgUp in both styles (we_keymap.c row Alt-Shift-Up), so no row of the table
+Shift-Alt-Down | read as Shift-PgDn in both styles
+Shift-F1 | a key the decoder reads and no style binds, named where the Linux console remaps it
+Shift-F10 | as Shift-F1
+Ctrl-J | the assistant pane's own key for a line break in the input row (we_ai_ui.c), not a table row
+Ctrl-Pause | the PC keyboard's name for the key that sends Ctrl-Break
+Ctrl-M | named as the key a legacy terminal cannot tell from Enter, and as ^M, a carriage return in a program's output
+Ctrl-I | named as the key a legacy terminal cannot tell from Tab
+Shift-e | a capital letter typed after a dead key, not a command key
+Ctrl-Alt-F2 | the Linux console's own switch to a text console, not an xwpe key
+Option-F | the macOS Option key chord, which the system types as a character
+Cmd-X | the macOS Command key, which a terminal never passes on
