@@ -2437,6 +2437,14 @@ Changes
   without a word before.  Rows: tests/test_wlsock.c,
   tests/wayland/test_socket_reader.py.
 
+* After the assistant has read a file or a page, a web search or fetch you did
+  not type asks first, even at the auto dial: the question names the host and
+  what was read before ("contact example.org after reading file notes.txt"),
+  and a y covers that host for the rest of the run, so it is asked once per host
+  and not once per request.  It applies to the chat, the agent, the plan and
+  the hosted engine's WebFetch and WebSearch.  A URL or query you typed
+  yourself, a run that read nothing and a run with web access off ask nothing.
+
 * New `install.sh` at the top of the source tree: `sh install.sh` finds your
   package manager (apt, dnf, zypper, pacman, Homebrew, pkg, pkg_add or pkgin),
   prints every command it will run and which of them need sudo, asks, then

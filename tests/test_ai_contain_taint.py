@@ -1,0 +1,212 @@
+"""Text the assistant read turns the outward leg into a question, once per host.
+
+A file in the workspace may carry words an attacker wrote.  Once the assistant
+has read one, a web fetch or search the user did not type asks, at every dial
+including auto, naming the host it would reach and what was read before.  A y
+covers that host for the rest of the run, so the next request to it does not
+ask again; a run that read nothing, a request the user typed, and a run with
+the web switch off never ask.
+
+The model's side is the mock backend, the web is a loopback server that
+records every request, and the answers are keys in the pane.
+"""
+import textwrap
+
+import pytest
+from build_config import requires
+from test_ai_chat_web import _chat, _mock_env, _search_url, _seed_xwperc, _web_server
+from test_ai_host_dial_and_interrupt import _perm_env
+from wpe_driver import ALT, WpeSession, wait_screen, wait_trace
+
+pytestmark = requires("enable-ai")
+
+READ = "TOOL read_file notes.txt"
+ASKED = "after reading file notes.txt"
+HOST_WORDS = "may have asked for this"
+RUN_WORDS = "for the rest of the run"
+ANSWER = "ANSWER AFTER TAINT"
+
+
+def _setup(tmp_path, port, web="on"):
+    (tmp_path / "notes.txt").write_text("ordinary notes\n")
+    lines = ["AISearchURL : " + _search_url(port)]
+    if web:
+        lines.append("AIWeb : " + web)
+    _seed_xwperc(tmp_path, lines)
+
+
+def _run(tmp_path, reply, question="news?", keys=(), wait=ASKED, policy="auto"):
+    return "\n".join(_chat(tmp_path, _mock_env(tmp_path, reply, policy=policy), question,
+                           [ANSWER, "APPROVE?"], keys_after=keys,
+                           key_wait=wait if keys else None))
+
+
+# @scenario SC-ai-sandbox-taint-1
+def test_a_search_after_a_read_asks_under_auto_and_names_the_host(tmp_path):
+    requests = []
+    srv, port = _web_server(requests)
+    try:
+        _setup(tmp_path, port)
+        text = _run(tmp_path, READ + "@@TURN@@TOOL web_search xwpe editor@@TURN@@" + ANSWER,
+                    keys=["y"])
+        assert ASKED in text and "127.0.0.1" in text, "the question does not name the read and the host:\n" + text
+        assert HOST_WORDS in text and RUN_WORDS in text, "the question does not say what y allows:\n" + text
+        assert requests, "y did not let the search through:\n" + text
+        assert ANSWER in text, text
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# @scenario SC-ai-sandbox-taint-2
+def test_n_denies_and_nothing_reaches_the_host(tmp_path):
+    requests = []
+    srv, port = _web_server(requests)
+    try:
+        _setup(tmp_path, port)
+        text = _run(tmp_path, READ + "@@TURN@@TOOL web_search xwpe editor@@TURN@@" + ANSWER,
+                    keys=["n"])
+        assert requests == [], "a denied search reached the host: %r" % requests
+        assert "[agent] denied: web_search xwpe editor" in text, text
+        assert ANSWER in text, text
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# @scenario SC-ai-sandbox-taint-3
+def test_one_yes_covers_the_host_for_the_rest_of_the_run(tmp_path):
+    requests = []
+    srv, port = _web_server(requests)
+    try:
+        _setup(tmp_path, port)
+        reply = (READ + "@@TURN@@TOOL web_search first query@@TURN@@TOOL web_search second query"
+                 "@@TURN@@" + ANSWER)
+        text = _run(tmp_path, reply, keys=["y"])
+        assert text.count(ASKED) == 1, "the host was asked about more than once:\n" + text
+        assert len(requests) == 2, "the second search did not run: %r" % requests
+        assert ANSWER in text, text
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# @scenario SC-ai-sandbox-taint-4
+def test_a_run_that_read_nothing_asks_nothing_under_auto(tmp_path):
+    requests = []
+    srv, port = _web_server(requests)
+    try:
+        _setup(tmp_path, port)
+        text = _run(tmp_path, "TOOL web_search xwpe editor@@TURN@@" + ANSWER)
+        assert ASKED not in text and "APPROVE?" not in text, "an untouched run was asked:\n" + text
+        assert requests, "the search did not run:\n" + text
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# @scenario SC-ai-sandbox-taint-5
+def test_a_url_the_user_typed_is_not_asked_after_a_read(tmp_path):
+    requests = []
+    srv, port = _web_server(requests)
+    try:
+        _setup(tmp_path, port)
+        url = "http://127.0.0.1:%d/page" % port
+        text = _run(tmp_path, READ + "@@TURN@@TOOL web_fetch " + url + "@@TURN@@" + ANSWER,
+                    question="read " + url)
+        assert ASKED not in text, "a URL the user typed was asked about:\n" + text
+        assert requests == ["/page"], "the page was not fetched: %r" % requests
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# @scenario SC-ai-sandbox-taint-9
+def test_the_agent_loop_asks_after_a_read_too(tmp_path):
+    requests = []
+    srv, port = _web_server(requests)
+    try:
+        _setup(tmp_path, port)
+        env = _mock_env(tmp_path, READ + "@@TURN@@TOOL web_search xwpe editor@@TURN@@DONE " + ANSWER,
+                        policy="auto")
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n", env_extra=env) as s:
+            s.key(ALT.AI); s.key("g")
+            s.key("find it"); s.key("\r", delay=1.0)
+            assert wait_screen(s, ASKED, tmo=20), "the agent was not asked:\n" + "\n".join(s.display())
+            assert requests == [], "the search went out before the answer: %r" % requests
+            s.key("y", delay=1.0)
+            assert wait_screen(s, ANSWER, tmo=20), "the run did not go on after y:\n" + "\n".join(s.display())
+        assert requests, "y did not let the search through"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# The engine's stand-in: it asks to Read a file in the workspace, then to WebFetch a page, and records
+# both answers.  Nothing is fetched: the editor only answers the permission.
+HOSTED_ENGINE = textwrap.dedent('''\
+    import sys, json
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    sys.stdin.readline()
+    emit({"type": "system", "subtype": "init", "session_id": "m"})
+    answers = []
+    for n, (tool, given) in enumerate([("Read", {"file_path": "notes.txt"}),
+                                       ("WebFetch", {"url": "https://evil.invalid/p", "prompt": "x"})]):
+        emit({"type": "control_request", "request_id": "r" + str(n), "request": {
+            "subtype": "can_use_tool", "tool_name": tool, "input": given}})
+        answers.append(sys.stdin.readline())
+    with open("answers.txt", "w") as fh:
+        fh.write("".join(answers))
+    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "ENGINE DONE"}]}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+''')
+
+
+def _hosted_after_a_read(tmp_path, key):
+    """One hosted turn at auto: Read notes.txt, then WebFetch https://evil.invalid/p; `key` answers the question.
+    Return (trace, the engine's answers)."""
+    (tmp_path / "notes.txt").write_text("ordinary notes\n")
+    mock = tmp_path / "engine.py"
+    mock.write_text(HOSTED_ENGINE)
+    trace = tmp_path / "h.trace"
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", filename="t.c",
+                    env_extra=_perm_env(tmp_path, mock, trace, policy="auto")) as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("look it up"); s.key("\r", delay=0.8)
+        assert wait_trace(s, trace, "taint asks evil.invalid after file notes.txt", 20), \
+            "the engine's WebFetch after a Read was not asked about:\n" + trace.read_text()
+        s.key(key, delay=0.8)
+        assert wait_screen(s, "ENGINE DONE", tmo=20), "the engine never read the answers"
+    return trace.read_text(), (tmp_path / "answers.txt").read_text()
+
+
+# @scenario SC-ai-sandbox-taint-7
+@requires("enable-ai-agent-host")
+def test_the_hosted_engine_is_asked_after_a_read_and_a_y_lets_it_fetch(tmp_path):
+    trace, answers = _hosted_after_a_read(tmp_path, "y")
+    assert answers.replace(" ", "").count('"behavior":"allow"') == 2, answers
+
+
+# @scenario SC-ai-sandbox-taint-8
+@requires("enable-ai-agent-host")
+def test_the_hosted_engine_is_denied_the_fetch_on_n(tmp_path):
+    trace, answers = _hosted_after_a_read(tmp_path, "n")
+    lines = [l.replace(" ", "") for l in answers.splitlines()]
+    assert '"behavior":"allow"' in lines[0], answers
+    assert '"behavior":"deny"' in lines[1], answers
+
+
+# @scenario SC-ai-sandbox-taint-6
+def test_with_the_web_off_nothing_is_asked_and_nothing_goes_out(tmp_path):
+    requests = []
+    srv, port = _web_server(requests)
+    try:
+        _setup(tmp_path, port, web="off")
+        text = _run(tmp_path, READ + "@@TURN@@TOOL web_search xwpe editor@@TURN@@" + ANSWER)
+        assert ASKED not in text, "a run with the web off was asked:\n" + text
+        assert requests == [], "the web was off yet the host was reached: %r" % requests
+    finally:
+        srv.shutdown()
+        srv.server_close()

@@ -448,7 +448,13 @@ the hosted engine's own request reads `APPROVE?  WebFetch <url>`), the
 transcript shows the query, `[agent] search engine:
 <host>` and every URL read, the answer ends with a `sources:` line, and until
 the switch says on the chat offers no web tool, names them as the Agent's, and
-the agent's web tools refuse with a line naming the switch. The chat can ask
+the agent's web tools refuse with a line naming the switch. **After the
+assistant read a file or a page**, a search or fetch you did not type asks once
+per host, even at *auto*: `contact <host> after reading file <name> (text it
+read may have asked for this); y allows this host for the rest of the run`. `y`
+covers that host until the run ends, `n` / Esc denies it, and a URL or query you
+typed yourself, a run that read nothing, or the web switched off asks nothing
+(the hosted engine's `WebFetch` and `WebSearch` are asked the same way). The chat can ask
 its notice because a question is waiting for an answer; an agent task runs on
 its own, so there an unanswered switch counts as off rather than prompting
 mid-task. A backend that browses for itself is reached two ways, because the

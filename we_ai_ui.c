@@ -30,6 +30,7 @@
 #include "we_ai_budget.h"
 #include "we_ai_loop.h"
 #include "we_ai_toolcall.h"
+#include "we_ai_taint.h"
 #include "we_ai_toolread.h"
 #include "we_contain.h"
 #include "we_waitline.h"
@@ -501,6 +502,7 @@ static void ai_chat_set_pending(ai_chat_session *s, const char *seed)
 
 /* read-only tool helpers (defined in the Agent section) + the turn starter */
 static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg);
+static void ai_taint_note_file(const char *path);
 static char *ai_tool_error_alloc(const char *reason);
 /* A tool's command runs on the loop like a web tool's page: the step answers
    AI_STEP_WAITS and the task named by ai_page_owner goes on when it is done. */
@@ -5488,6 +5490,7 @@ static enum ai_tool_step ai_tool_run_readonly(FENSTER *f, const char *lead, cons
   return ai_step_result(text, ai_tool_command_refuse(f, lead, tool, how, bytes));
  if (!ai_scope_read_gate(f, tool, arg, &refused))
   return ai_readonly_gate_refused(cmd, refused, text);
+ if (!strcmp(tool, AI_TOOL_GREP) || !strcmp(tool, AI_TOOL_GREP_IN)) ai_taint_note_file(arg);   /* it shows lines of files */
  step = ai_tool_command_start(cmd, 0, 0, text);
  free(cmd);
  if (step == AI_STEP_WAITS)
@@ -6363,6 +6366,7 @@ static void ai_chat_launch(FENSTER *f, const char *text)
  ai_chat_echo_question(f, text);
  ai_say_old_session_file(f);
  wpe_ai_session_append(WPE_AI_TURN_USER, tosend);
+ wpe_ai_taint_begin(text);
  free(expanded);
  s = calloc(1, sizeof *s);
  if (!s) return;
@@ -17350,10 +17354,13 @@ static char *ai_read_result(const char *arg)
 static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg)
 {
  char *refused = ai_tool_missing_argument(tool, arg);
+ char *got;
  if (refused) return refused;
- if (!strcmp(tool, AI_TOOL_READ_FILES)) return ai_read_files(f, arg);
  if (!strcmp(tool, AI_TOOL_READ_RESULT)) return ai_read_result(arg);
- return ai_read_file_lines(f, arg, WPE_AI_READ_BYTES_MAX);
+ if (!strcmp(tool, AI_TOOL_READ_FILES)) got = ai_read_files(f, arg);
+ else got = ai_read_file_lines(f, arg, WPE_AI_READ_BYTES_MAX);
+ if (got && strncmp(got, AI_TOOL_ERROR_HEAD, strlen(AI_TOOL_ERROR_HEAD)) != 0) ai_taint_note_file(arg);
+ return got;
 }
 
 /* Room for a pane line that names a tool and its argument. */
@@ -17834,17 +17841,32 @@ static int ai_agent_approve_fields(FENSTER *f, const char *what, const char *con
  * model are told why.
  * Return: 1 when approved.
  */
+static int ai_approval_ask_text(FENSTER *f, const char *what, const char *noun, char **refusal);
+
 static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char *noun,
                             char **refusal)
 {
- char *shown;
- enum ai_answer answer;
- WpeAsk ask = WPE_ASK("approve");
  if (refusal) *refusal = NULL;
  if (ai_dial_passes(is_run)) {
   ai_agent_note_auto_approved(f, what);
   return 1;
  }
+ return ai_approval_ask_text(f, what, noun, refusal);
+}
+
+/**
+ * ai_approval_ask_text - Put @what to the user as a question and wait for the answer, whatever the dial says.
+ * @f, @noun, @refusal: as in ai_agent_approve; @what: the question's words, shown whole.
+ *
+ * The one place a question is put: the dial's approval asks through it, and so does the question that
+ * follows text the assistant read (ai_taint_gate), which no dial position passes.
+ * Return: 1 when the user allowed it.
+ */
+static int ai_approval_ask_text(FENSTER *f, const char *what, const char *noun, char **refusal)
+{
+ char *shown;
+ enum ai_answer answer;
+ WpeAsk ask = WPE_ASK("approve");
  shown = ai_approval_text(what);
  if (!shown) {
   ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
@@ -20725,6 +20747,59 @@ static const char *ai_search_url_template(void)
 static int ai_web_is_off(void);
 static char *ai_agent_refuse_web(FENSTER *f, const char *tool, const char *arg);
 static void ai_agent_note_search_engine(FENSTER *f, const char *surl);
+static void ai_url_host(const char *url, char *out, size_t n);
+
+/* The question that follows text the assistant read: which host, what was read before, what y allows. */
+#define AI_TAINT_QUESTION_FMT \
+  "contact %s after reading %s (text it read may have asked for this); " \
+  "y allows this host for the rest of the run: %s %s"
+/* What the pane says when the question could not be built. */
+#define AI_TAINT_NO_MEMORY "out of memory: the question about reaching a host could not be built; it was not asked"
+
+/**
+ * ai_taint_gate - Before the outward leg opens after text was read: ask once per host.
+ * @f: the window the pane belongs to; @tool/@arg: the web tool and its URL or query;
+ * @host: the host the request reaches; @refusal: receives what the model reads when the user said no
+ * (or the question could not be put), else NULL.
+ *
+ * What the user gets: once the assistant has read a file or a page, a fetch or search he did not type
+ * asks, even at auto, naming the host and what was read before, and a y covers that host for the rest of
+ * the run.  A run that read nothing, a request the user typed and a host he allowed pass untouched.
+ * Return: 1 to go on, 0 when the request must not run.
+ */
+static int ai_taint_gate(FENSTER *f, const char *tool, const char *arg, const char *host, char **refusal)
+{
+ char *what;
+ int ok;
+ if (refusal) *refusal = NULL;
+ if (!wpe_ai_taint_asks(arg, host)) return 1;
+ what = wpe_fmt_dup(AI_TAINT_QUESTION_FMT, host, wpe_ai_taint_source(), tool, arg);
+ if (!what) {
+  ai_approval_refuse(f, AI_TAINT_NO_MEMORY, refusal);
+  return 0;
+ }
+ wpe_ai_trace("taint asks %s after %s", host, wpe_ai_taint_source());
+ ok = ai_approval_ask_text(f, what, AI_NOUN_REQUEST, refusal);
+ free(what);
+ if (ok) wpe_ai_taint_allow(host);
+ return ok;
+}
+
+/** ai_taint_note_file - A file or a folder's text was read: from here on the outward leg asks.  @path: what was named. */
+static void ai_taint_note_file(const char *path)
+{
+ char source[WPE_AI_TAINT_SOURCE_MAX];
+ (void)WPE_FMT_SHOWN(source, "file %s", path);
+ wpe_ai_taint_read(source);
+}
+
+/** ai_taint_note_web - A page of @host is about to be read: its text counts as read too. */
+static void ai_taint_note_web(const char *host)
+{
+ char source[WPE_AI_TAINT_SOURCE_MAX];
+ (void)WPE_FMT_SHOWN(source, "web %s", host);
+ wpe_ai_taint_read(source);
+}
 
 /**
  * ai_agent_tool_web_fetch - Read a web page for the model.
@@ -20740,11 +20815,15 @@ static void ai_agent_note_search_engine(FENSTER *f, const char *surl);
  */
 static enum ai_tool_step ai_agent_tool_web_fetch(FENSTER *f, const char *arg, char **text)
 {
- char *refusal;
+ char *refusal, host[WPE_AI_TAINT_HOST_MAX];
  if (ai_web_is_off())
   return ai_step_result(text, ai_agent_refuse_web(f, AI_TOOL_WEB_FETCH, arg));
+ ai_url_host(arg, host, sizeof host);
+ if (!ai_taint_gate(f, AI_TOOL_WEB_FETCH, arg, host, &refusal))
+  return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_FETCH, arg, refusal));
  if (!ai_agent_approve(f, arg, 1, AI_NOUN_URL, &refusal))
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_FETCH, arg, refusal));
+ ai_taint_note_web(host);
  ai_agent_show_running(f, AI_TOOL_WEB_FETCH);
  return ai_agent_fetch_as_text(arg, "fetch failed", text);
 }
@@ -20777,12 +20856,16 @@ static void ai_search_url_for_query(const char *arg, char *out, size_t n)
  */
 static enum ai_tool_step ai_agent_tool_web_search(FENSTER *f, const char *arg, char **text)
 {
- char surl[AI_URL_MAX], *refusal;
+ char surl[AI_URL_MAX], *refusal, host[WPE_AI_TAINT_HOST_MAX];
  if (ai_web_is_off())
   return ai_step_result(text, ai_agent_refuse_web(f, AI_TOOL_WEB_SEARCH, arg));
+ ai_search_url_for_query(arg, surl, sizeof surl);
+ ai_url_host(surl, host, sizeof host);
+ if (!ai_taint_gate(f, AI_TOOL_WEB_SEARCH, arg, host, &refusal))
+  return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_SEARCH, arg, refusal));
  if (!ai_agent_approve(f, arg, 1, AI_NOUN_QUERY, &refusal))
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_SEARCH, arg, refusal));
- ai_search_url_for_query(arg, surl, sizeof surl);
+ ai_taint_note_web(host);
  ai_agent_note_search_engine(f, surl);
  ai_agent_show_running(f, AI_TOOL_WEB_SEARCH);
  return ai_agent_fetch_as_text(surl, "search failed", text);
@@ -21988,6 +22071,7 @@ static int ai_agent_launch(FENSTER *f, const char *goal, const char *extra,
  ai_async_op *op;
  if (!ai_agent_ready(f, resume, goal)) return 0;
  ai_messages_start_run(f);          /* one run per Messages window, as F9 does */
+ wpe_ai_taint_begin(goal);
  ai_agent_announce_task(f, goal);
  wpe_ai_session_load(f);
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;
@@ -22951,6 +23035,7 @@ static void ai_plan_launch(FENSTER *f, const char *task)
 
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;               /* xwpe owns every edit */
  wpe_ai_session_load(f);
+ wpe_ai_taint_begin(task);
  pd = calloc(1, sizeof *pd);
  if (!pd) return;
  pd->nsc = wpe_ai_scope_files(f, e_project_is_open(), 1, &pd->scope);
@@ -24738,6 +24823,41 @@ static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const ch
  return host_cover_allowed_write(f, cls, name, act, path, ok, why, whysz);
 }
 
+/* What the box calls the host of the engine's own search, whose address the editor does not see. */
+#define HOST_TAINT_SEARCH_HOST "the web (WebSearch)"
+
+/**
+ * host_taint_lets - Does a request of the engine pass the question that follows text it read?
+ * @f: the window the pane belongs to; @tool/@shown: the CLI's tool and its short argument.
+ * Return: 1 when the tool is not a web tool, nothing was read, or the user allowed the host.
+ */
+static int host_taint_lets(FENSTER *f, const char *tool, const char *shown)
+{
+ char host[WPE_AI_TAINT_HOST_MAX];
+ char *refusal;
+ int ok;
+ if (!ai_host_tool_is_web(tool)) return 1;
+ if (!strcmp(tool, HOST_TOOL_WEBFETCH)) ai_url_host(shown, host, sizeof host);
+ else (void)WPE_FMT_SHOWN(host, "%s", HOST_TAINT_SEARCH_HOST);
+ ok = ai_taint_gate(f, tool, shown, host, &refusal);
+ free(refusal);
+ return ok;
+}
+
+/**
+ * host_taint_learns - The engine was allowed a tool: what it reads from now on counts as read.
+ * @cls: the tool's class; @tool/@shown: the CLI's tool and argument; @act: the request read whole.
+ */
+static void host_taint_learns(enum host_tool_class cls, const char *tool, const char *shown, const wpe_host_act *act)
+{
+ char host[WPE_AI_TAINT_HOST_MAX];
+ if (cls == HOST_TOOL_CLASS_READ) ai_taint_note_file(act->path ? act->path : shown);
+ if (!strcmp(tool, HOST_TOOL_WEBFETCH)) {
+  ai_url_host(shown, host, sizeof host);
+  ai_taint_note_web(host);
+ }
+}
+
 /**
  * host_ev_permission - The CLI asks to use a tool; the scope, the dial and the user decide.
  * @tool: the CLI's tool name; @arg: its short argument; @act: the request read
@@ -24774,7 +24894,9 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
   return 0;
  }
  g_host_in_prompt = 1;
- ok = host_permission_answer(f, cls, name, shown, act, why, whysz);
+ ok = host_taint_lets(f, tool, shown);
+ if (ok) ok = host_permission_answer(f, cls, name, shown, act, why, whysz);
+ if (ok) host_taint_learns(cls, tool, shown, act);
  g_host_in_prompt = 0;
  wpe_host_restart_silence(g_host);      /* the time the box and the check were up was the user's, not the engine's quiet */
  if (!ok && !why[0]) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
@@ -25206,6 +25328,7 @@ int e_ai_host(FENSTER *f)
   wpe_ai_trace("host start policy=%s adapter=%d", wpe_ai_policy_name(e_ai_policy), e_ai_host_adapter);
  }
  host_echo_task(f, task);
+ wpe_ai_taint_begin(task);
  if (wpe_host_send(g_host, task) != 0) {
   host_end_after_exit("[agent] send failed - session ended");
   return 0;
