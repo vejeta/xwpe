@@ -308,6 +308,23 @@ def test_a_number_before_the_ending_belongs_to_the_file_not_the_editor(tmp_path)
     assert not (tmp_path / "mount").exists(), os.listdir(str(tmp_path))
 
 
+# @scenario SC-editor-end-55
+def test_recovery_opens_the_copy_of_every_unnamed_window(tmp_path):
+    """Three windows File > New made left Noname.ESV, Noname.ESV.2 and
+    Noname.ESV.3: they are three windows, not three versions of one file, so
+    -r opens all three, and a save of one asks for a name."""
+    for name, text in (("Noname.ESV", "text one"), ("Noname.ESV.2", "text two"),
+                       ("Noname.ESV.3", "text three")):
+        (tmp_path / name).write_text(text + "\n")
+    seen = ""
+    with _session(tmp_path, "other\n", "other.txt", args=("-r",)) as w:
+        for number in (1, 2, 3, 4):
+            w.key(ALT_WINDOW % number, delay=0.6)
+            seen += _blob(w)
+    for text in ("text one", "text two", "text three"):
+        assert text in seen, (text, seen)
+
+
 # @scenario SC-editor-end-43
 def test_recovery_with_no_file_there_saves_without_a_question(tmp_path):
     """a.c.ESV and no a.c: wpe -r, F2 writes a.c with no question."""

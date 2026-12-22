@@ -2270,6 +2270,9 @@ static void e_recover_into_clipboard(FENSTER *f)
  (void)e_window_close(f);
 }
 
+/** The title File > New gives a window: its copies are windows, not versions. */
+#define E_RECOVER_UNNAMED_TITLE "Noname"
+
 /** The lowest number a numbered copy carries (NAME.ESV.2). */
 #define E_RECOVER_FIRST_NUMBER 2
 
@@ -2390,10 +2393,14 @@ int e_recover(ECNT *cn)
  {
   time_t copy_time = e_recover_time(files->name[i]);
   char original[WPE_PATH_SIZE];
+  int unnamed;
 
   if (e_recover_original(files->name[i], original, sizeof original) == 0)
    continue;                    /* the pattern also lists names that are no copy's */
-  if (!e_recover_is_newest(files, i))
+  /* Windows with no name are not versions of one file: every copy is a
+     window of its own, so every one is opened. */
+  unnamed = (strcmp(original, E_RECOVER_UNNAMED_TITLE) == 0);
+  if (!unnamed && !e_recover_is_newest(files, i))
   {
    wpe_fmt_add(&older_text, " %s", files->name[i]);
    older_count++;
@@ -2414,6 +2421,8 @@ int e_recover(ECNT *cn)
   wpe_write_identity_forget(&f->file_id);
   f->file_gen = 0;
   f->file_hash = 0;                  /* the digest e_edit took was the copy's, not the file's */
+  if (unnamed)
+   wpe_write_window_set_unnamed(f);  /* its first save asks for a name, as File > New's does */
   if (e_recover_is_clipboard_copy(files->name[i]))
   {
    e_recover_into_clipboard(f);
