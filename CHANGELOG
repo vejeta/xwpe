@@ -55,6 +55,11 @@ Bugs fixed in 1.6.x:
   set it and a stray one could stop it in the first file.  Each file's list
   now goes out as its own request before the program runs, and a line the
   adapter refuses is marked in the file it belongs to.
+* Deleting or moving a block that starts at the first column of a wrapped row
+  left that line cut in two: its first rows stayed marked as going on, with an
+  empty row after them.  What is left of the line is now wrapped again as the
+  file reader would, so it is one row when it fits.  The file written was the
+  same.  Rows: tests/test_edit_model_followups.py.
 * Tab with auto-indent now lines up with the nearest line above that has text,
   as the manual says, in screen columns.  It used to compare a byte count with
   a column, so after a tab in the indent it put in blanks where a tab belongs,

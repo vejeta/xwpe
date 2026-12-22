@@ -1128,6 +1128,58 @@ static int e_blk_move_whole(WpeBlockOp *op, int row_from, int n, int row_to)
  return(y_to);
 }
 
+/* The soft-wrapped rows above a block that starts at a row's first column
+   which are rewritten with the line the cut leaves: two keep the parts of
+   the splice within WPE_BLK_PARTS_MAX; a longer chain keeps its earlier rows
+   as they are, and they go on into the rewritten ones. */
+#define WPE_BLK_SOFT_ABOVE_MAX 2
+
+/**
+ * e_blk_soft_rows_above - How many soft-wrapped rows above the first row of
+ * the block of @op go on into it, at most WPE_BLK_SOFT_ABOVE_MAX; none when
+ * the block is dropped in its own buffer at or above its last row.
+ */
+static int e_blk_soft_rows_above(const WpeBlockOp *op)
+{
+ BUFFER *b = op->bv;
+ int n = 0, r = op->k.kay;
+
+ /* a block dropped in its own buffer above itself lands in rows the
+    rewrite would take: those rows stay as they are */
+ if (op->bz == op->bv && op->y <= op->k.key)
+  return(0);
+ while (n < WPE_BLK_SOFT_ABOVE_MAX && r > 0 && wpe_row_has(b, r) &&
+        wpe_row_byte(b, r - 1, wpe_row_len(b, r - 1)) == '\0')
+ {
+  n++;
+  r--;
+ }
+ return(n);
+}
+
+/**
+ * e_blk_cut_source_below_soft - A block that starts at the first column of a
+ * row that goes on a soft-wrapped line: what is left of that line is its
+ * rows above and the rest of the block's last line, wrapped again where the
+ * file reader would wrap it, so it does not keep a soft row with an empty
+ * row after it.
+ * @above: the soft rows above the block's first row (e_blk_soft_rows_above);
+ * @block_rows_left: how many of the block's rows are still in the buffer,
+ * 2 (its first and last) or 1 (the lines before the last have been moved).
+ */
+static void e_blk_cut_source_below_soft(WpeBlockOp *op, int above, int block_rows_left)
+{
+ const WpeBlock *k = &op->k;
+ WpeBufferPart parts[WPE_BLK_PARTS_MAX];
+ int i;
+
+ for (i = 0; i < above; i++)
+  parts[i] = e_blk_part(op->bv, k->kay - above + i, 0, WPE_BLK_TO_END);
+ parts[above] = e_blk_part(op->bv, k->key, k->kex, WPE_BLK_TO_END);
+ e_blk_put_line(op, op->bv, k->kay - above, above + block_rows_left, parts, above + 1,
+                k->key);
+}
+
 /**
  * e_blk_cut_source - Add the splices that take a moved block's partial
  * lines out of the buffer it leaves, joining what is left of its first and
@@ -1149,6 +1201,12 @@ static void e_blk_cut_source(WpeBlockOp *op)
   e_blk_put_line(op, op->bv, k->kay, 2, parts, 2, k->key);
   return;
  }
+ y = e_blk_soft_rows_above(op);
+ if (y > 0)
+ {
+  e_blk_cut_source_below_soft(op, y, 2);
+  return;
+ }
  y = e_blk_row_now(op, op->bv, k->kay);
  e_buffer_txn_delete_lines(&op->t, op->bv, y, 1, E_BUFFER_STEP_COVERED);
  e_blk_note(op, op->bv, y, 1, 0);
@@ -1167,9 +1225,15 @@ static void e_blk_move_starting_whole(WpeBlockOp *op)
 {
  const WpeBlock *k = &op->k;
  WpeBufferPart parts[WPE_BLK_PARTS_MAX];
+ int above = e_blk_soft_rows_above(op);
 
  e_blk_set_landed(op, e_blk_move_whole(op, k->kay, k->key - k->kay, op->y));
  e_blk_end_at_line_front(op);
+ if (above > 0)
+ {
+  e_blk_cut_source_below_soft(op, above, 1);
+  return;
+ }
  if (k->kex == 0)
   return;
  parts[0] = e_blk_part(op->bv, k->key, k->kex, WPE_BLK_TO_END);
