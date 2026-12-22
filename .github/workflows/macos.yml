@@ -76,6 +76,22 @@ jobs:
           make -j"$(sysctl -n hw.ncpu)"
           ./we --version
 
+      - name: Probes of this system's facts (print only, never fail the job)
+        # Builds and runs small programs that print what this system does
+        # where a row's outcome hangs on it: poll() on a fifo, ESC and a letter
+        # through ncurses and through the editor, the size of an unread
+        # terminal queue, select() on a terminal's master, what ps says of a
+        # job's children once its leader ended.  They run before the long
+        # suites so their facts are in the log whatever those suites do, and
+        # the output is uploaded with the test logs.
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          [ -x /tmp/ptenv/bin/python ] || python3 -m venv /tmp/ptenv
+          /tmp/ptenv/bin/pip install --quiet pyte==0.8.2 pytest || true
+          PYTHON_FOR_PROBES=/tmp/ptenv/bin/python WPE_BIN="$PWD/wpe" \
+            python3 .github/macos-probes/run.py "$RUNNER_TEMP/probes" || true
+
       - name: Build every check program (names each that does not compile)
         timeout-minutes: 15
         run: make -k check TESTS= 2>&1 | tee check-programs.log || true
@@ -517,6 +533,7 @@ jobs:
             ${{ runner.temp }}/ui-trace-${{ github.run_id }}-${{ github.run_attempt }}.log
             ${{ runner.temp }}/pyte-console.xml
             ${{ runner.temp }}/e0-macos/
+            ${{ runner.temp }}/probes/*.txt
           if-no-files-found: ignore
 
   assistant:

@@ -4461,13 +4461,19 @@ static int ai_mock_delay_ms(void)
 /**
  * ai_mock_hold_wait - Wait for the test's writer on the hold's fifo, unless
  * the editor is asked to end.
- * @fd: the fifo, opened for reading without blocking.
+ * @fd: the fifo, opened for reading and writing.
  *
  * A held editor still ends on SIGTERM or SIGHUP: the wait watches the
  * end-request pipe beside the fifo, so the signal wakes it at once and the fd
  * loop then saves and ends.  A signal that interrupts the poll (a resize) is
- * no end and the wait goes on.  The writer's open and close is what releases
- * the hold; nothing here waits for a time.
+ * no end and the wait goes on.  A byte the test writes is what releases the
+ * hold; nothing here waits for a time.  The fifo is held open for writing by
+ * the editor itself, so it has a writer from the start and poll never reports
+ * its hang-up: a fifo opened for reading alone reads as "hung up" at once on
+ * a system that reports the hang-up of a fifo no writer has opened yet
+ * (POSIX poll: POLLHUP is set when the last writer has closed, and says
+ * nothing of a fifo that never had one), which would end the hold before it
+ * began.
  */
 static void ai_mock_hold_wait(int fd)
 {
@@ -4495,8 +4501,8 @@ static void ai_mock_hold_wait(int fd)
  * literal: it is kept to hold each point once.
  *
  * With the test backend, and $XWPE_AI_MOCK_HOLD set to "<point>=<fifo>",
- * the editor stops once at that point until the test opens the named fifo
- * for writing.  The trace says "mock hold <point>" first, so the test knows
+ * the editor stops once at that point until the test writes a byte into the
+ * named fifo.  The trace says "mock hold <point>" first, so the test knows
  * the editor is stopped and types its keys then: they are queued, not read,
  * when the question that follows is drawn.  It is the hold that a question's
  * type-ahead rows stand on; no row waits for a time, and the real backends
@@ -4520,7 +4526,7 @@ void wpe_ai_mock_hold(const char *point)
  if (slot < 3)
   done[slot] = point;
  wpe_ai_trace("mock hold %s", point);
- fd = open(spec + plen + 1, O_RDONLY | O_NONBLOCK);
+ fd = open(spec + plen + 1, O_RDWR | O_NONBLOCK);
  if (fd < 0)
   return;
  ai_mock_hold_wait(fd);

@@ -18,6 +18,7 @@ we_prog.c|r4:e_prj_save_file|1|P3|a build save
 we_prog.c|r4:e_run_sh|1|P3|a build save
 
 # not the user's text
+we_ai.c|r2:wpe_ai_mock_hold|1|keep|the test backend's hold opens the fifo a test named in its own environment for reading and writing, so it is never at end of file; nothing is written to it and no text of the user's
 we_gitwatch.c|r2:gw_copy_out|1|keep|a held file's copy in the watch's own held folder, made exclusively, never through a link
 we_gitwatch.c|r2:gw_ledger|1|keep|the ledger line of a held entry, in the watch's own held folder
 we_gitwatch.c|r2:gw_replace_file|1|keep|the start's own bytes put back into a file of git's data under a name of its own and renamed over it, below a folder descriptor, never through a link

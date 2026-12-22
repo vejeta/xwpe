@@ -67,6 +67,8 @@ PASTE_BEGIN, PASTE_END = "\033[200~", "\033[201~"
 IGNORED_KEYS = ("[AI] keys typed before this", "question were ignored")
 IGNORED_PASTE = ("[AI] pasted text ignored:", "answer the question first")
 KEYS_FIRST_ROW = "answer the review first:"
+RELEASE_BYTE = b"r"      # what lets the held editor go on
+STATE_TAIL_BYTES = 1500  # how much of each trace a timeout shows
 
 
 pytestmark = [
@@ -140,11 +142,18 @@ class Held:
     def screen(self):
         return "\n".join(self.s.display())
 
+    def state(self):
+        """What the editor was doing when a wait ran out: the end of its two
+        traces and its screen, so a timeout says more than a false value."""
+        self.pump()
+        return "assistant trace:\n%s\neditor trace:\n%s\nscreen:\n%s" % (
+            self.ai()[-STATE_TAIL_BYTES:], self.ui()[-STATE_TAIL_BYTES:], self.screen())
+
     def wait(self, event, what, timeout=WAIT_S):
         def ev():
             self.pump()
             return event()
-        return wait_for(ev, what, timeout)
+        return wait_for(ev, what, timeout, state_fn=self.state)
 
     def next_dump(self, pred, what, timeout=WAIT_S):
         """The first dump the editor writes from now on that @pred accepts."""
@@ -157,7 +166,7 @@ class Held:
                     self.s._drain_screen_now()   # the screen of the dump's moment
                     return d
             return None
-        return wait_for(ev, what, timeout)
+        return wait_for(ev, what, timeout, state_fn=self.state)
 
     # -- driving -------------------------------------------------------------
     def start_run(self, request):
@@ -190,6 +199,7 @@ class Held:
                     return None
                 raise
         fd = wait_for(open_writer, "the held editor to read its fifo", WAIT_S)
+        os.write(fd, RELEASE_BYTE)
         os.close(fd)
 
     def question(self, what):
