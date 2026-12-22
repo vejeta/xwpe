@@ -399,6 +399,11 @@ _rule("replay_cursor_from_records", SOURCE_CODE,
       "deleted or replaced (the replay's own place stays, as decided for "
       "undo_cursor_behind_text).",
       (F_CURSOR,))
+_rule("replay_view_from_record", SOURCE_CODE,
+      "we_buffer.c buffer_replay_view_back",
+      "The replay of a plain line record sets the block and the cursor the record "
+      "kept: the editor says them in the record's place in its dump.",
+      (F_MARKS, F_CURSOR))
 _rule("redo_line_record_block", SOURCE_CODE,
       "we_buffer.c buffer_splice_commit, buffer_replay_view_back",
       "A line record that a replay pushes keeps the block the window had when "
@@ -593,6 +598,7 @@ class Step:
         #                         soft rows it leaves are the editor's to say
         self.redo_cursor = None  # where Redo leaves the cursor, when the action says
         self.marks_at_undo = None  # the block the window had when Ctrl-U took the step back
+        self.redo_pieces = None  # the records the Undo pushed for the Redo, once it ran
         self.pieces = None     # the records the editor says the action made, as
         #                         [(kind, numbers)] (oracle.Window.recs_ud), once it did
         self.redo_keeps_cursor = False  # Redo puts the rows and the block back and
@@ -2422,6 +2428,8 @@ CHANGE_CODES = tuple(ord(c) for c in CHAR_RECORD_KINDS)
 
 
 INVERSE_CHANGE = {"a": "r", "r": "a", "s": "s", "p": "p"}
+# E_UNDO_REDO_VIEW | E_UNDO_CURSOR_VIEW (we_buffer.h): the record's flags
+RECORD_OWN_VIEW = 8 | 16
 # The line commands keep a cursor of their own for each side of the step
 # (the record is flagged E_UNDO_CURSOR_VIEW): the replay's place does not stand.
 CURSOR_VIEW_STEPS = ("comment_toggle", "comment_add", "comment_remove", "move_line_up",
@@ -2472,6 +2480,21 @@ def _record_run(step, redo=False):
     if change not in "rs" or end <= start:
         return None
     return start, end
+
+
+def _record_view(pieces):
+    """What the replay of a plain line record restores (buffer_replay_view_back):
+    the block it found and the cursor of the moment it was made, as the
+    editor says it keeps them: ((begin, end), cursor), or None when the
+    pieces are not one plain line record."""
+    if not pieces or len(pieces) != 1:
+        return None
+    kind, nums = pieces[0]
+    if kind != "R" or len(nums) < 23 or nums[3] != 0:
+        return None
+    if nums[18] & RECORD_OWN_VIEW:
+        return None     # the step keeps a cursor and a block of its own for each side
+    return ((tuple(nums[12:14]), tuple(nums[14:16])), tuple(nums[16:18]))
 
 
 def _is_plain_line_record(step):
@@ -2659,6 +2682,22 @@ def _undo(st):
         st.fired.extend(["undo_marks_span"])
         _marks_on_inserted(st, step.after.rows, step.before.rows,
                            (step.before.mb, step.before.me), _acted_at(step))
+    _view_from_line_record(st, step.pieces, step)
+
+
+def _view_from_line_record(st, pieces, step):
+    """A plain line record's replay sets the block and the cursor the record
+    kept (buffer_replay_view_back), whatever the action was; the editor says
+    them in its records."""
+    view = _record_view(pieces)
+    if view is None or step.action.name == "block_move" or step.action.name in CURSOR_VIEW_STEPS:
+        return
+    st.fired.append("replay_view_from_record")
+    (st.mb, st.me), (y, x) = view
+    if y >= len(st.rows):       # the row the record names is gone: e_buffer_cursor_set clamps
+        y = max(len(st.rows) - 1, 0)
+        x = 0
+    st.y, st.x = y, x
 
 
 def _redo(st):
@@ -2735,6 +2774,7 @@ def _redo(st):
     else:
         _marks_on_inserted(st, step.before.rows, step.after.rows,
                            (step.after.mb, step.after.me), _acted_at(step))
+    _view_from_line_record(st, step.redo_pieces, step)
     step.redo_marks = (st.mb, st.me)     # the block this Redo left, for the Undo after it
 
 

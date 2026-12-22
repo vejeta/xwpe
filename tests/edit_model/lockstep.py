@@ -513,6 +513,10 @@ class Walk:
             if wrong:
                 self.lose(i, name, "the record is wrong: " + wrong, st, s)
                 return False
+        if (action.name == "undo" and pred.redo and d.win is not None and not here
+                and pred.redo[-1] is not (st.redo[-1] if st.redo else None)):
+            # what the Redo will replay: the record the Undo pushed, as it stands now
+            pred.redo[-1].redo_pieces = list(d.win.recs_rd)
         self.state = pred
         return True
 
