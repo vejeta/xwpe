@@ -1831,7 +1831,8 @@ static char *startplan_stamp(const char *path);
 static int startplan_read_whole(const char *content, ssize_t got, off_t size);
 
 #define STARTPLAN_REFUSAL_MAX 1100
-#define STARTPLAN_CHANGED_FMT "%s changed while the question was open, so the start was not made."
+#define STARTPLAN_CHANGED_WORDS "changed while the question was open, so the start was not made."
+#define STARTPLAN_CHANGED_FMT "%s " STARTPLAN_CHANGED_WORDS
 /* What the last refused start said, for the box the site shows. */
 static char startplan_last_refusal[STARTPLAN_REFUSAL_MAX];
 
@@ -1848,6 +1849,16 @@ const char *wpe_startplan_last_refusal(void)
 
 /* The file the last refusal names, so a site fits it into its box. */
 static char startplan_last_refusal_path[WPE_STARTPLAN_PATH_MAX];
+
+/**
+ * wpe_startplan_last_refusal_words - What the last refusal says of its file,
+ * without the file's name, or "": a site puts the name on a row of its own,
+ * fitted to its box, and these words under it.
+ */
+const char *wpe_startplan_last_refusal_words(void)
+{
+ return startplan_last_refusal_path[0] ? STARTPLAN_CHANGED_WORDS : "";
+}
 
 /** wpe_startplan_last_refusal_file - The file the last refusal names, or "". */
 const char *wpe_startplan_last_refusal_file(void)

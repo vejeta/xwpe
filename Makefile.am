@@ -3771,6 +3771,7 @@ EXTRA_DIST = \
   tests/x11/test_stack_bottom_row.py \
   tests/x11/test_startcmd.py \
   tests/x11/test_startplan_boxes.py \
+  tests/x11/test_startplan_short.py \
   tests/x11/test_startplan_debug.py \
   tests/x11/test_startplan.py \
   tests/x11/test_startplan_run.py \

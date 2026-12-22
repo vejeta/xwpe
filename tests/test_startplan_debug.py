@@ -24,6 +24,7 @@ Each folder file runs `touch` on a marker when the debugger runs it, so each
 row is red on an editor that starts the debugger without the question.
 """
 import os
+import re
 
 from host_tools import needs
 from wpe_driver import ALT, WpeSession, wait_screen, wait_until
@@ -80,6 +81,28 @@ class Folder:
     def touch_line(self, marker=None):
         """A line that touches @marker (the folder's "ran") when run."""
         return "touch %s" % (marker or self.ran)
+
+
+ERROR_BOX_PLACED = re.compile(r"layout placed (?:an error box|a dialog) at (\d+),(\d+) (\d+)x(\d+)")
+
+
+def _error_box_text(s, folder):
+    """What the error box on the screen says, its rows joined: a sentence the
+    box wraps is read whole, whatever the path in it makes of the wrap."""
+    placed = ERROR_BOX_PLACED.findall(folder.traced())
+    if not placed:
+        return ""
+    left, top, width, height = (int(v) for v in placed[-1])
+    rows = s.display()
+    inner = [rows[y][left + 1:left + width - 1].strip()
+             for y in range(top + 1, min(top + height - 1, len(rows)))]
+    return " ".join(r for r in inner if r)
+
+
+def _said_in_error_box(s, folder, words, timeout):
+    """True once the error box says @words."""
+    return wait_until(s, lambda: words in _error_box_text(s, folder), timeout,
+                      what="the error box's sentence")
 
 
 def _screen(s):

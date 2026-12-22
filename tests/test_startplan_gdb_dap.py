@@ -25,7 +25,8 @@ from mode_premise import file_mode_is_obeyed
 from wpe_driver import WpeSession, wait_screen
 from test_startplan_debug import (CTRL_G, ENTER, ESC, RUN_IT, USE_MINE, RAN_WAIT,
                                   SETTLE, BOX_WAIT, Folder, _debug_box, _own_line_joined,
-                                  _plan_lines, _screen, _wait)
+                                  _error_box_text, _plan_lines, _said_in_error_box, _screen,
+                                  _wait)
 
 pytestmark = needs("rustc", "gdb")
 
@@ -172,7 +173,7 @@ def test_gdb_dap_a_gdbinit_changed_while_the_box_is_open_does_not_run(tmp_path):
         _debug_box(s, BOX_TITLE)
         (folder.ws / ".gdbinit").write_text("shell %s\n# changed\n" % folder.touch_line())
         s.key(RUN_IT, delay=0.8)
-        said = wait_screen(s, CHANGED_WORDS, tmo=BOX_WAIT)
+        said = _said_in_error_box(s, folder, CHANGED_WORDS, BOX_WAIT)
         screen = _screen(s)
         s._drain(SETTLE)
     assert not folder.ran.exists(), "the changed file ran"
@@ -242,7 +243,7 @@ def test_gdb_dap_an_embedded_script_changed_while_the_box_is_open_does_not_run(t
         extra = "# changed\n" if how == "longer" else ""
         (folder.ws / "emb.py").write_text(PY_TOUCH % str(emb) + extra)
         s.key(RUN_IT, delay=0.8)
-        said = wait_screen(s, CHANGED_WORDS, tmo=BOX_WAIT)
+        said = _said_in_error_box(s, folder, CHANGED_WORDS, BOX_WAIT)
         screen = _screen(s)
     assert asked, "the question did not show the script:\n" + screen
     assert said, "the refusal was not said:\n" + screen
@@ -268,7 +269,7 @@ def test_gdb_dap_a_listed_file_replaced_by_one_the_box_could_not_show_is_refused
             file_mode_is_obeyed(str(tmp_path), 0o000, os.O_RDONLY)
             path.chmod(0)
         s.key(RUN_IT, delay=0.8)
-        said = wait_screen(s, CHANGED_WORDS, tmo=BOX_WAIT)
+        said = _said_in_error_box(s, folder, CHANGED_WORDS, BOX_WAIT)
         screen = _screen(s)
         s._drain(SETTLE)
     assert said, "the refusal was not said:\n" + screen
@@ -354,10 +355,9 @@ def test_gdb_dap_the_refusal_fits_its_box_with_a_long_folder_name(tmp_path):
         _debug_box(s, BOX_TITLE)
         (folder.ws / ".gdbinit").write_text("shell %s\n# changed\n" % folder.touch_line())
         s.key(RUN_IT, delay=0.8)
-        said = wait_screen(s, "so the start was", tmo=BOX_WAIT)
-        screen = _screen(s)
-    flat = " ".join(screen.split())
-    assert said and ".gdbinit" in flat and "changed while the question was open" in flat, screen
+        said = _said_in_error_box(s, folder, "so the start was not made", BOX_WAIT)
+        text = _error_box_text(s, folder)
+    assert said and ".gdbinit" in text and "changed while the question was open" in text, text
 
 
 # A Rust program that loads the shared library of its folder, and the library.

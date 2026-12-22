@@ -9420,7 +9420,7 @@ static int e_d_debugger_start(WpeStartPlan *plan, const WpeStartIo *io)
 
 #define E_D_REFUSAL_BOX_MAX    1100
 #define E_D_REFUSAL_BOX_MARGIN 12    /* columns the box keeps from the screen's edges */
-#define E_D_REFUSAL_BOX_CELLS  60
+#define E_D_REFUSAL_BOX_CELLS  56    /* the box wraps at about 59: the name fits one row */
 
 /**
  * e_d_say_start_failed - Say that a debugger did not start, and why when the
@@ -9433,7 +9433,8 @@ static int e_d_debugger_start(WpeStartPlan *plan, const WpeStartIo *io)
 static void e_d_say_start_failed(FENSTER *f, const char *fallback)
 {
  const char *why = wpe_startplan_last_refusal();
- char fitted[E_D_REFUSAL_BOX_MAX];
+ char path[E_D_REFUSAL_BOX_MAX], text[E_D_REFUSAL_BOX_MAX];
+ const char *file = wpe_startplan_last_refusal_file();
  int cells = MAXSCOL - E_D_REFUSAL_BOX_MARGIN;
 
  if (!why[0])
@@ -9443,8 +9444,9 @@ static void e_d_say_start_failed(FENSTER *f, const char *fallback)
  }
  if (cells > E_D_REFUSAL_BOX_CELLS)
   cells = E_D_REFUSAL_BOX_CELLS;
- (void)wpe_fit_around(fitted, sizeof fitted, cells, why, wpe_startplan_last_refusal_file());
- e_error(fitted, 0, f->fb);
+ (void)wpe_fit_around(path, sizeof path, cells, file, file);   /* the file's name on a row of its own */
+ WPE_FMT_SHOWN(text, "%s %s", path, wpe_startplan_last_refusal_words());
+ e_message(0, text, f);          /* a message box wraps its words; an error box cuts them */
  e_status_say_until_key(f, why);
 }
 

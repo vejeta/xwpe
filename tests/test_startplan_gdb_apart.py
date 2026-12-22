@@ -36,6 +36,7 @@ from host_tools import needs
 from wpe_driver import ALT, WAIT_SCALE, WpeSession, wait_screen, write_user_store
 from test_startplan_debug import (BOX_TEXT_W, CTRL_G, ENTER, ESC, RUN_IT, SEED_C,
                                   USE_MINE, RAN_WAIT, SETTLE, BOX_WAIT, Folder, _debug_box,
+                                  _said_in_error_box,
                                   _own_line_joined, _plan_lines, _screen, _wait)
 
 needs_gdb = needs("gcc", "gdb")
@@ -664,7 +665,7 @@ def test_gdb_a_file_changed_while_the_box_is_open_is_not_run(tmp_path, interface
         changed = folder.ws / name
         changed.write_text(changed.read_text() + "# changed\n")
         s.key(RUN_IT, delay=0.8)
-        said = wait_screen(s, "changed while the question", tmo=STOP_S)
+        said = _said_in_error_box(s, folder, "changed while the question was open", STOP_S)
         screen = _screen(s)
         s._drain(SETTLE)
     assert said, "the refusal was not said:\n" + screen

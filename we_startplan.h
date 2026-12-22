@@ -358,6 +358,7 @@ const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool);
 int wpe_startplan_adapter_run(WpeStartPlan *p, const char *tool);
 const char *wpe_startplan_last_refusal(void);
 const char *wpe_startplan_last_refusal_file(void);
+const char *wpe_startplan_last_refusal_words(void);
 void wpe_startplan_last_refusal_clear(void);
 int wpe_startplan_word_is_guard(const WpeStartPlan *p, int index);
 int wpe_startplan_guarded(const WpeStartPlan *p);
