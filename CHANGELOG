@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The last lines a program prints under a debug adapter are no longer lost
+  when it ends.  gdb's adapter reports the end of the program from one
+  thread and the program's output from another, so the output could come
+  after the end and was dropped.  The session now goes on reading until the
+  adapter has said it has nothing more, and Messages shows everything the
+  program printed before "Program exited".
 * Breakpoints you set in more than one source file before Run now arm in
   their own files under dlv, lldb-dap, gdb's DAP mode and the Scala
   adapter.  Every line used to go to the adapter under the first file's

@@ -859,6 +859,22 @@ static void end_session(e_dap_session *s, int conn, int lfd, e_dap_reader *rd)
  e_dap_reader_free(rd);
 }
 
+/* The program's end is told once the adapter can send no more: the engine
+   asks `disconnect` and the end comes with its answer. */
+static void adapter_answers_the_end(int conn, e_dap_reader *rd,
+                                    e_dap_session *s, struct seen *r)
+{
+ char buf[ADAPTER_BUF];
+ int seq;
+
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING,
+       "the end was told before the adapter could send no more");
+ CHECK(!r->ended, "the end was told before the adapter's last word");
+ seq = expect_request(conn, rd, "disconnect");
+ answer_plain(buf, sizeof buf, seq, "disconnect", 1);
+ put_msg(conn, buf);
+}
+
 /* @scenario SC-debug-05 */
 static void test_pump_going_stopped_ended(void)
 {
@@ -896,8 +912,68 @@ static void test_pump_going_stopped_ended(void)
  snprintf(buf, sizeof buf,
           "{\"seq\":5,\"type\":\"event\",\"event\":\"terminated\"}");
  put_msg(conn, buf);
+ adapter_answers_the_end(conn, &rd, s, &r);
  CHECK(pump_when_readable(s) == E_DAP_RUN_ENDED, "pump did not answer ENDED");
  CHECK(r.ended && e_dap_ended(s), "the end was not told");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* The order the host was told things in, for the end-after-output row. */
+static char told_order[64];
+
+static void order_output(const char *text, void *ud)
+{
+ (void)ud;
+ if (strstr(text, "late"))
+  strncat(told_order, "output ", sizeof told_order - strlen(told_order) - 1);
+}
+
+static void order_terminated(void *ud)
+{
+ (void)ud;
+ strncat(told_order, "end", sizeof told_order - strlen(told_order) - 1);
+}
+
+/* gdb's adapter sends `exited` and `terminated` from one thread and the
+   program's output from another, so an `output` event may come after them.
+   The host is told the output first, and the end after it, when the
+   adapter answers `disconnect`.  @scenario SC-debug-05 */
+static void test_output_after_the_end_events_reaches_the_host_first(void)
+{
+ char buf[ADAPTER_BUF];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, seq;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ host.on_output = order_output;
+ host.on_terminated = order_terminated;
+ told_order[0] = '\0';
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ put_msg(conn, "{\"seq\":3,\"type\":\"event\",\"event\":\"process\","
+               "\"body\":{\"name\":\"p\",\"isLocalProcess\":false}}");
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "a process event ended the run");
+ put_two(conn, "{\"seq\":4,\"type\":\"event\",\"event\":\"exited\","
+               "\"body\":{\"exitCode\":0}}",
+         "{\"seq\":5,\"type\":\"event\",\"event\":\"terminated\"}");
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING,
+       "the end was told before the adapter could send no more");
+ seq = expect_request(conn, &rd, "disconnect");
+ put_msg(conn, "{\"seq\":6,\"type\":\"event\",\"event\":\"output\","
+               "\"body\":{\"category\":\"stdout\",\"output\":\"late\\n\"}}");
+ answer_plain(buf, sizeof buf, seq, "disconnect", 1);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING ||
+       e_dap_ended(s), "the output was not read");
+ while (!e_dap_ended(s))
+  CHECK(pump_when_readable(s) != E_DAP_RUN_STOPPED, "a stop at the end");
+ CHECK(!strcmp(told_order, "output end"),
+       "the host must be told the output, then the end");
  end_session(s, conn, lfd, &rd);
 }
 
@@ -950,6 +1026,7 @@ static void test_only_a_launched_local_program_is_named(void)
  process_event(conn, s, buf);
  CHECK(e_dap_program_pid(s) == PID_LAUNCHED, "the launched program was not named");
  put_msg(conn, "{\"seq\":4,\"type\":\"event\",\"event\":\"terminated\"}");
+ adapter_answers_the_end(conn, &rd, s, &r);
  CHECK(pump_when_readable(s) == E_DAP_RUN_ENDED, "pump did not answer ENDED");
  CHECK(e_dap_program_pid(s) == 0, "an ended program is still named");
  end_session(s, conn, lfd, &rd);
@@ -1214,6 +1291,10 @@ static void put_stop_before_resume_answer(int conn, int resume_seq, int line)
  answer_stack(m, sizeof m, resume_seq + 1, line);
  n += frame(buf + n, m);
  n += frame(buf + n, "{\"seq\":9,\"type\":\"event\",\"event\":\"terminated\"}");
+ /* The engine asks `disconnect` at the end: the third request after the
+    continue (the stack of the stop is the second). */
+ answer_plain(m, sizeof m, resume_seq + 2, "disconnect", 1);
+ n += frame(buf + n, m);
  put(conn, buf, n);
 }
 
@@ -3202,6 +3283,7 @@ int main(int argc, char **argv)
  RUN(test_a_request_ends_at_its_budget);
  RUN(test_the_run_wait_ends_at_its_budget);
  RUN(test_the_start_machine_holds_on_a_slow_wire);
+ RUN(test_output_after_the_end_events_reaches_the_host_first);
  RUN(test_start_sends_one_setbreakpoints_per_file);
  RUN(test_start_without_breakpoints_sends_no_setbreakpoints);
  RUN(test_a_request_bigger_than_the_pipe_is_flushed_by_the_wait);

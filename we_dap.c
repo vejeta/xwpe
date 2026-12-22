@@ -145,6 +145,8 @@ struct e_dap_session {
  int           frame_id;      /* current top frame (for evaluate)   */
  int           ended;
  int           program_ended; /* `terminated` or `exited` said so    */
+ int           end_pending;   /* it did; the host is told of the end when
+                                 the adapter can send no more output   */
  int           exit_known;    /* the `exited` event named a code      */
  int           exit_code;     /* that code                           */
  int           program_pid;   /* the `process` event's systemProcessId:
@@ -1071,10 +1073,13 @@ static void dap_close_write_side(e_dap_session *s)
  * words go.  It is told nothing more will be asked (some adapters exit on
  * that), and e_dap_close waits for its exit before reaping it.
  */
+static void dap_program_end_finish(e_dap_session *s);
+
 static void dap_disconnect_answered(e_dap_session *s)
 {
  dap_close_write_side(s);
  s->disconnect_done = 1;
+ dap_program_end_finish(s);
 }
 
 /**
@@ -1215,6 +1220,62 @@ static void dap_process_event(e_dap_session *s, struct json_object *body)
  dap_note_program_pid(s, body);
 }
 
+/**
+ * dap_program_end_finish - Nothing more can come after the program's end:
+ * the session is ended and the host is told, after the last output.
+ * @s: the session.
+ */
+static void dap_program_end_finish(e_dap_session *s)
+{
+ if (!s->end_pending)
+  return;
+ s->end_pending = 0;
+ s->ended = 1;
+ if (s->host.on_terminated)
+  s->host.on_terminated(s->host.ud);
+}
+
+/**
+ * dap_end_waits_for_output - Can the adapter still send the program's
+ * output after saying the program ended?
+ * @s: the session.
+ *
+ * gdb's adapter sends `exited` and `terminated` from its own thread while
+ * another thread reads the program's output, so an `output` event may come
+ * after them.  Only the answer to `disconnect` (or the end of the
+ * transport) says nothing more is coming.  Not while the start is not done
+ * or when Quit has already asked.
+ * Return: 1 to wait for that answer.
+ */
+static int dap_end_waits_for_output(const e_dap_session *s)
+{
+ if (s->eof || s->input_lost || s->run == DAP_RUN_DISCONNECTING)
+  return 0;
+ return s->step >= DAP_STEP_READY;
+}
+
+/**
+ * dap_program_end_event - The adapter said the program ended.
+ * @s: the session; @ev: "exited" or "terminated"; @body: the event's body.
+ *
+ * The session goes on taking the adapter's messages: the end is told to the
+ * host when the answer to the `disconnect` the engine sends here comes, or
+ * the transport ends, so the program's last words reach the host first.
+ */
+static void dap_program_end_event(e_dap_session *s, const char *ev,
+                                  struct json_object *body)
+{
+ if (!strcmp(ev, "exited"))
+  dap_note_exit_code(s, body);
+ s->program_ended = 1;
+ if (s->end_pending || s->ended)
+  return;
+ s->end_pending = 1;
+ if (dap_end_waits_for_output(s) && e_dap_disconnect(s) == 0)
+  return;
+ dap_program_end_finish(s);
+}
+
 /* Handle an unsolicited event (output / stopped / breakpoint / terminated /
    exited). */
 static void dap_handle_event(e_dap_session *s, struct json_object *m)
@@ -1233,14 +1294,7 @@ static void dap_handle_event(e_dap_session *s, struct json_object *m)
  else if (!strcmp(ev, "process"))
   dap_process_event(s, body);
  else if (!strcmp(ev, "terminated") || !strcmp(ev, "exited"))
- {
-  if (!strcmp(ev, "exited"))
-   dap_note_exit_code(s, body);
-  s->ended = 1;
-  s->program_ended = 1;
-  if (s->host.on_terminated)
-   s->host.on_terminated(s->host.ud);
- }
+  dap_program_end_event(s, ev, body);
 }
 
 /* ---- reading: one shared path for the pump and the requests ------------ */
@@ -1535,6 +1589,7 @@ void e_dap_requests_cancel(e_dap_session *s, E_D_REQ_END why)
 static void dap_transport_ended(e_dap_session *s)
 {
  s->eof = 1;
+ dap_program_end_finish(s);
  s->ended = 1;
  e_dap_requests_cancel(s, E_D_REQ_GONE);
 }
