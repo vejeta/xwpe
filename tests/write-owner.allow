@@ -38,7 +38,7 @@ we_contain_lock.c|r8:lock_try_devshm|1|keep|removes the canary file just made in
 we_contain_lock.c|r8:lock_try_outside_create|1|keep|removes the canary file just made outside the view: no text of the user's
 we_contain_lock.c|r8:lock_try_protected_one|1|keep|removes the canary name just made in a place that must stay unchanged: no text of the user's
 we_contain.c|r8:contain_overlay_layers|3|keep|makes the empty folders of one overlay's layers inside the start's own room: no text of the user's is written
-we_contain.c|r8:contain_dns_own_drop|2|keep|takes away the folder the editor made for its own resolver file and the folder it holds, at the end of the process: files of the editor's own, no text of the user's
+we_contain.c|r8:contain_dns_own_drop|3|keep|takes away the folder the editor made for its own resolver file and the folder it holds, at the end of the process: files of the editor's own, no text of the user's
 we_contain.c|r9:contain_dns_file_holds|1|keep|opens the resolver file the editor made itself, only to compare its text before writing it: no text of the user's is read or written
 we_contain.c|r8:contain_dns_step|1|keep|reads the text of a link of the resolver file to find where the sandbox will see it: nothing is made, moved or removed
 we_contain.c|r8:contain_walk_follow_link|1|keep|reads the text of a link the view shows, to walk the rest of a name as the kernel will: nothing is made, moved or removed
