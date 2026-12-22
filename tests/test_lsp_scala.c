@@ -22,6 +22,7 @@
 #define CODE_LENS_REFRESH_WAIT_MS 120000 /* ends the moment the server's refresh arrives */
 #define RETRY_PAUSE_MS 2000L  /* between two asks of a server still indexing */
 #define HOVER_PAUSE_MS 3000L    /* between two hovers while the first build import runs */
+#define INDEX_ASKS     60       /* asks of a server that indexes on a busy machine; ends at the first answer */
 
 static const char *SCALA_SRC =
  "object Factorial:\n"
@@ -167,7 +168,7 @@ int main(void)
  /* hover on `f` in `var f = 1L` (line 2, char 8) -> type Long.  Retry while
     the presentation compiler warms. */
  hov = NULL;
- for (int t = 0; t < 8 && !hov; t++)
+ for (int t = 0; t < INDEX_ASKS && !hov; t++)
  {
   hov = e_lsp_hover(s, scala, 2, COL(8));
   if (!hov) test_sleep_ms(HOVER_PAUSE_MS);
@@ -209,7 +210,7 @@ int main(void)
  /* signature help inside println( ... ) on line 7 -> a signature label */
  {
   char *sg = NULL;
-  for (int t = 0; t < 5 && !sg; t++)
+  for (int t = 0; t < INDEX_ASKS && !sg; t++)
   { sg = e_lsp_signature_help(s, scala, 7, COL(12)); if (!sg) test_sleep_ms(RETRY_PAUSE_MS); }
   if (sg) { printf("  SIGNATURE: %s\n", sg); free(sg); }
   else printf("  SIGNATURE: (none -- not fatal)\n");
@@ -258,7 +259,7 @@ int main(void)
  {
   char ip[1024]; int il = -1, ok = 0, t;
   e_lsp_units ic = COL(0);
-  for (t = 0; t < 6 && !ok; t++)
+  for (t = 0; t < INDEX_ASKS && !ok; t++)
   { ok = (e_lsp_implementation(s, scala, 10, COL(6), ip, sizeof(ip), &il, &ic) == 0);
     if (!ok) test_sleep_ms(RETRY_PAUSE_MS); }
   if (!ok) { rc = fail("implementation of Greeter.greet returned nothing"); goto close; }
@@ -270,7 +271,7 @@ int main(void)
  {
   char tp[1024]; int tl = -1, ok = 0, t;
   e_lsp_units tc = COL(0);
-  for (t = 0; t < 6 && !ok; t++)
+  for (t = 0; t < INDEX_ASKS && !ok; t++)
   { ok = (e_lsp_type_definition(s, scala, 15, COL(4), tp, sizeof(tp), &tl, &tc) == 0);
     if (!ok) test_sleep_ms(RETRY_PAUSE_MS); }
   if (!ok) { rc = fail("type definition of theGreeter returned nothing"); goto close; }
@@ -366,7 +367,7 @@ int main(void)
  {
   e_lsp_symbol ch[64];
   int nc = 0, t, k, found = 0;
-  for (t = 0; t < 8 && nc < 1; t++)
+  for (t = 0; t < INDEX_ASKS && nc < 1; t++)
   { nc = e_lsp_call_hierarchy(s, scala, 16, COL(4), 1/*outgoing*/, ch, 64);
     if (nc < 1) test_sleep_ms(RETRY_PAUSE_MS); }
   printf("  CALL-HIERARCHY caller outgoing: %d%s%s\n", nc, nc > 0 ? ", e.g. " : "",
@@ -397,7 +398,7 @@ int main(void)
  {
   e_lsp_symbol th[64];
   int nt = 0, t, k, found = 0;
-  for (t = 0; t < 8 && nt < 1; t++)
+  for (t = 0; t < INDEX_ASKS && nt < 1; t++)
   { nt = e_lsp_type_hierarchy(s, scala, 12, COL(6), 0/*supertypes*/, th, 64);
     if (nt < 1) test_sleep_ms(RETRY_PAUSE_MS); }
   printf("  TYPE-HIERARCHY Hello supertypes: %d%s%s\n", nt, nt > 0 ? ", e.g. " : "",
@@ -428,7 +429,7 @@ int main(void)
  {
   e_lsp_range sr[64];
   int ns = 0, t, k, nested = 1;
-  for (t = 0; t < 6 && ns < 1; t++)
+  for (t = 0; t < INDEX_ASKS && ns < 1; t++)
   { ns = e_lsp_selection_range(s, scala, 5, COL(6), sr, 64); if (ns < 1) test_sleep_ms(RETRY_PAUSE_MS); }
   printf("  SELECTION-RANGE at f: %d range(s)\n", ns);
   if (ns < 1) { rc = fail("selection range returned nothing at f"); goto close; }
