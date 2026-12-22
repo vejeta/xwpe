@@ -272,10 +272,10 @@ def test_read_only_folder(tmp_path):
         os.chmod(os.path.dirname(p), 0o500)
         persist.open_dialog(s)
         s.key("\033o", delay=0.9)
-        wait_screen(s, "Cannot write")    # the box wraps the rest by the path's length
+        came = wait_screen(s, "Cannot write")    # the box wraps the rest by the path's length
         shown = screen(s)
         os.chmod(os.path.dirname(p), 0o700)
-    assert "Cannot write" in shown, shown
+    assert came and "Cannot write" in shown, shown
     assert read(p) == before
     assert os.listdir(os.path.dirname(p)) == ["xwperc"]
 
