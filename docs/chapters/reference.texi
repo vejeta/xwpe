@@ -285,11 +285,14 @@ and the editor's clipboard otherwise (as @kbd{Ctrl-V}).
 
 @table @kbd
 @item Alt-X
-Quit from xwpe (@kbd{Ctrl-Q} in the Modern style as well).  If
-files have unsaved changes, xwpe prompts for each: @samp{Yes} to save,
-@samp{No} to discard, @key{ESC} to cancel the quit (no further files are
-closed).  When a file cannot be written, the error is shown and the quit
-stops there, with that window still open.  (Documented since v1.4.)
+Quit from xwpe (@kbd{Ctrl-Q} in the Modern style as well).  xwpe asks
+once, before anything is closed.  One file with unsaved changes gets
+@samp{Yes} to save, @samp{No} to discard, @key{ESC} to cancel.  More than
+one thing to save is one box: @samp{Save all and quit}, @samp{Quit without
+saving} or @samp{Cancel} (@key{ESC}); Cancel leaves every window and
+session as it was.  When a file cannot be written, the error is shown and
+the editor stays open.  The Editor chapter, section Leaving the editor,
+has the details.
 @end table
 
 @section The Modern keybindings

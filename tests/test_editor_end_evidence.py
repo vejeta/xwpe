@@ -155,8 +155,6 @@ def _question(w, tmo=ASK_S):
 
 
 # @scenario SC-editor-end-60
-@incoherence("a quit ends the debug session before the save question is asked",
-            strict=True)
 def test_quit_esc_keeps_a_stopped_debug_session(tmp_path):
     """Quit with a debug session stopped at its breakpoint and one unsaved
     file, Esc at the save question: the session is still there, stopped where
@@ -211,8 +209,6 @@ def _written(folder):
 
 
 # @scenario SC-editor-end-61
-@incoherence("a quit closes every window above the one that answered Esc",
-            strict=True)
 def test_quit_esc_keeps_every_unsaved_window(tmp_path):
     """Three unsaved files, Quit, the first question given up and Esc at the
     next: all three windows are still open and none of the files was written.

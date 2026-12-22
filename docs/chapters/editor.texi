@@ -831,3 +831,43 @@ If entered before the first visible character on a line, the line is
 re-indented to match the most recent previous line that started at a
 lesser column.
 @end table
+
+@section Leaving the editor
+
+@cindex quit
+@cindex leaving the editor
+@cindex unsaved changes, at quit
+
+@kbd{Alt-X} (@kbd{Ctrl-Q} in the Modern style) asks once, before anything
+is closed or stopped.  With nothing to save the editor ends at once.  With
+one file that has unsaved changes you get the question that file has
+always had: @samp{File NAME NOT saved!  Do you want to save File ?}, with
+@samp{Yes}, @samp{No} and @samp{Cancel}.
+
+With more than one thing to save (several files, or a file and a project
+list that was not written) one box says what is waiting, one line for each
+kind, with the number of files and as many names as fit:
+
+@example
+3 files have unsaved changes: a.c, b.c, c.c
+@end example
+
+Its three buttons say what they do:
+
+@table @asis
+@item Save all and quit (@kbd{S})
+Writes every file and the project list, then ends the editor.
+@kbd{Enter} presses this button when unsaved work is all that is waiting.
+@item Quit without saving (@kbd{Q})
+Ends the editor and writes nothing.  The project file stays as it was.
+@item Cancel (@kbd{Esc})
+Leaves the editor exactly as it was: every window open in the same order,
+the cursor where it was, a debug session at its stop, a running build
+still running.
+@end table
+
+If a file cannot be written, the box that reports it names the file, the
+editor stays open, and the files that were written are no longer waiting.
+A window whose text has no file (text that came from a pipe) cannot be
+written by @samp{Save all and quit}: the editor stays open and the status
+row names the key that opens Save As.  Save it, then quit again.

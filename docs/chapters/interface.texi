@@ -111,7 +111,7 @@ command gets the file's name as its argument and has a minute to take
 the file; a command that takes longer than a second is named on the
 status row with that limit.
 @item Q -- Quit
-Exit xwpe.  Prompts to save unsaved files.
+Exit xwpe.  Asks once about unsaved files and an unwritten project list.
 @end table
 
 @subsection Edit menu (@kbd{Alt-E})

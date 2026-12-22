@@ -18,6 +18,7 @@
 #include "we_startcmd.h"
 #include "we_startplan.h"
 #include "we_fit.h"
+#include "we_endwork.h"
 #include "we_shown.h"
 #include <stdarg.h>
 #include <wchar.h>
@@ -909,6 +910,58 @@ void e_say_path_refused(FENSTER *f, const char *what, const char *path, int err)
  e_say_read_refused(f, what, path, &o);
 }
 
+/* One button of a message box: what it says, the key that presses it (an
+   Alt letter, or WPE_ESC for Cancel) and what the box answers for it. */
+typedef struct {
+ const char *label;
+ int key;
+ int answer;
+} E_MsgButton;
+
+/* A message box's buttons, left to right, and the answer for a key that
+   names none of them (a resize, a closed box): the one that does nothing. */
+typedef struct {
+ const E_MsgButton *button;
+ int count;
+ int fallback;
+} E_MsgTable;
+
+/* The answers the quit box gives, besides the Yes/No/Cancel ones. */
+#define E_MSG_SAVE_ALL WPE_ENDWORK_ANSWER_SAVE
+#define E_MSG_DROP     WPE_ENDWORK_ANSWER_DROP
+#define E_MSG_STAY     WPE_ENDWORK_ANSWER_STAY
+
+static const E_MsgButton e_msg_ok_buttons[] = {
+ { "Ok", AltO, 'Y' }
+};
+static const E_MsgButton e_msg_ask_buttons[] = {
+ { "Yes", AltY, 'Y' }, { "No", AltN, 'N' }, { "Cancel", WPE_ESC, WPE_ESC }
+};
+static const E_MsgButton e_msg_quit_buttons[] = {
+ { "Save all and quit", AltS, E_MSG_SAVE_ALL },
+ { "Quit without saving", AltQ, E_MSG_DROP },
+ { "Cancel", WPE_ESC, E_MSG_STAY }
+};
+static const E_MsgButton e_msg_quit_only_buttons[] = {
+ { "Quit", AltQ, E_MSG_DROP }, { "Cancel", WPE_ESC, E_MSG_STAY }
+};
+
+#define E_MSG_TABLE(buttons, fallback) \
+ { buttons, (int)(sizeof(buttons) / sizeof((buttons)[0])), fallback }
+static const E_MsgTable e_msg_ok = E_MSG_TABLE(e_msg_ok_buttons, 'Y');
+static const E_MsgTable e_msg_ask = E_MSG_TABLE(e_msg_ask_buttons, WPE_ESC);
+static const E_MsgTable e_msg_quit = E_MSG_TABLE(e_msg_quit_buttons, E_MSG_STAY);
+static const E_MsgTable e_msg_quit_only =
+ E_MSG_TABLE(e_msg_quit_only_buttons, E_MSG_STAY);
+
+/* The columns around a row of buttons: the first starts this far in, the last
+   ends this far from the frame, and two buttons leave this gap between. */
+#define E_MSG_BUTTONS_LEFT   4
+#define E_MSG_BUTTONS_RIGHT  3
+#define E_MSG_BUTTONS_GAP    2
+#define E_MSG_FRAME_COLS     6    /* the frame and the margins around the text */
+#define E_MSG_LONE_PAD       2    /* a lone button sits this much left of centre */
+
 /**
  * e_message_box_refused_by_test - Does a test ask this message box not to draw?
  *
@@ -932,32 +985,22 @@ static int e_message_box_refused_by_test(void)
 #define E_MESSAGE_NOT_DRAWN (-1)
 
 /**
- * e_message_answer - What a message box's run means to the caller that asked.
- * @ret: the key the box ended with, or E_MESSAGE_NOT_DRAWN when it was not
- * drawn; @question: 0 for a notice (Ok alone), else a question (Yes, No and
- * Cancel).
- * Return: 'Y', 'N' or WPE_ESC.
- *
- * What the user gets: a question nobody saw, because no memory was there
- * for its box, is never a Yes.  Only the Yes button and its key answer 'Y'
- * and only No answers 'N'; everything else, a box not drawn included, is
- * WPE_ESC, the Cancel every caller of a question already has, so "save?",
- * "overwrite?", "replace?" and "quit without saving?" leave the text, the
- * window and the other file as they are instead of doing what a Yes would.
- * A notice has nothing to cancel and answers as it always did: 'Y' for
- * anything but Esc, a box not drawn included.
+ * e_message_button_x - The column of one button of a table.
+ * @t: the table; @i: the button; @w: the frame's width.
+ * Return: the first button at the left, the last at the right, a button
+ * between them (or a lone one) in the middle.
  */
-static int e_message_answer(int ret, int question)
+static int e_message_button_x(const E_MsgTable *t, int i, int w)
 {
- if (ret == WPE_ESC)
-  return(WPE_ESC);
- if (!question)
-  return('Y');
- if (ret == AltY)
-  return('Y');
- if (ret == AltN)
-  return('N');
- return(WPE_ESC);
+ int len = (int)strlen(t->button[i].label);
+
+ if (t->count == 1)
+  return((w - len - E_MSG_LONE_PAD) / 2);
+ if (i == 0)
+  return(E_MSG_BUTTONS_LEFT);
+ if (i == t->count - 1)
+  return(w - E_MSG_BUTTONS_RIGHT - len);
+ return((w - len) / 2);
 }
 
 #define E_MESSAGE_ONE_OFF 0
@@ -999,27 +1042,112 @@ static int e_message_box_guarded(int sw, int series)
 }
 
 /**
- * e_message_box - The message box: Ok, or Yes, No and Cancel, with a default.
- * @sw: 0 for Ok alone, else the three buttons of a question; @str: the text;
- * @f: the window it is shown over; @crsw: the key Enter answers with (AltO,
- * AltY or AltN); @series: E_MESSAGE_SERIES for a box that is one of a row the
- * user answers on purpose (it keeps the keys typed before it), else
- * E_MESSAGE_ONE_OFF.
- * Return: what e_message_answer makes of the box's run, so 'Y', 'N' or
- * WPE_ESC; a box that could not be made is a question nobody answered.
+ * e_message_buttons_overlap - Do two buttons of a table touch in a frame of
+ * width @w, or come closer than the gap?
+ * @t: the table; @w: the frame's width.
+ * Return: 1 when they do, else 0.
  */
-static int e_message_box(int sw, char *str, FENSTER *f, int crsw, int series)
+static int e_message_buttons_overlap(const E_MsgTable *t, int w)
+{
+ int i, end;
+
+ for (i = 1; i < t->count; i++)
+ {
+  end = e_message_button_x(t, i - 1, w) + (int)strlen(t->button[i - 1].label);
+  if (end + E_MSG_BUTTONS_GAP > e_message_button_x(t, i, w))
+   return(1);
+ }
+ return(0);
+}
+
+/**
+ * e_message_buttons_width - The columns a table's buttons need in one row.
+ * @t: the table.
+ * Return: the room from the frame's left edge to its right.
+ */
+static int e_message_buttons_width(const E_MsgTable *t)
+{
+ int i, w = E_MSG_BUTTONS_LEFT + E_MSG_BUTTONS_RIGHT;
+
+ for (i = 0; i < t->count; i++)
+  w += (int)strlen(t->button[i].label) + (i ? E_MSG_BUTTONS_GAP : 0);
+ while (e_message_buttons_overlap(t, w))
+  w++;
+ return(w);
+}
+
+/**
+ * e_message_table_answer - What a message box answers for the key it ended on.
+ * @t: the table the box was made from; @ret: the key the box returned.
+ * Return: the answer of the button @ret presses, else the table's fallback.
+ *
+ * The one mapping of every message box, a function of its table: Yes, No and
+ * Cancel, Ok and the quit box all answer through it.  A question nobody saw,
+ * because no memory was there for its box (@ret E_MESSAGE_NOT_DRAWN), is
+ * never a Yes: its fallback is the Cancel every caller of a question already
+ * has, so "save?", "overwrite?", "replace?" and "quit without saving?" leave
+ * the text, the window and the other file as they are.  A notice (Ok alone)
+ * has nothing to cancel and answers 'Y' for anything but Esc, a box not drawn
+ * included.
+ */
+static int e_message_table_answer(const E_MsgTable *t, int ret)
+{
+ int i;
+
+ for (i = 0; i < t->count; i++)
+  if (t->button[i].key == ret)
+   return(t->button[i].answer);
+ if (ret == WPE_ESC)
+  return(WPE_ESC);        /* Esc on a box with no Cancel button */
+ return(t->fallback);
+}
+
+/**
+ * e_message_add_buttons - Put a table's buttons on a box.
+ * @o: the box, its frame placed; @t: the table.
+ */
+static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
+{
+ int i, w = o->xe - o->xa;
+
+ for (i = 0; i < t->count; i++)
+  e_add_bttstr(e_message_button_x(t, i, w), o->ye - o->ya - 2,
+               t->button[i].key == WPE_ESC ? -1 : 0, t->button[i].key,
+               (char *)t->button[i].label, NULL, o);
+}
+
+/**
+ * e_message_box - The message box: its text and the buttons of a table.
+ * @t: the buttons; @title: the frame's title, NULL for "Message"; @str: the
+ * text; @f: the window it is shown over; @crsw: the key Enter answers with,
+ * and the button the focus starts on when it is not the first; @series:
+ * E_MESSAGE_SERIES for a box that is one of a row the user answers on purpose
+ * (it keeps the keys typed before it), else E_MESSAGE_ONE_OFF.
+ * Return: the table's answer for the button pressed (Esc is the Cancel
+ * button's key); a box that could not be made or drawn is a question nobody
+ * answered, and answers through the table's fallback.
+ *
+ * Ok, Yes/No/Cancel and the quit box are one box with one layout: only the
+ * table differs.  The frame is widened when the buttons need more room than
+ * the text.
+ */
+static int e_message_box(const E_MsgTable *t, const char *title, char *str,
+                         FENSTER *f, int crsw, int series)
 {
  int i, ret, mxlen = 0, anz = 0;
  char **s;
  W_OPTSTR *o = e_init_opt_kst(f);
 
  if (!o)
-  return(e_message_answer(E_MESSAGE_NOT_DRAWN, sw));
+  return(e_message_table_answer(t, E_MESSAGE_NOT_DRAWN));
 
- o->guarded = e_message_box_guarded(sw, series);
+ /* Only the Yes/No/Cancel question is one the program opened for the user and so waits for a quiet
+    second; the quit question is one the user asked for, and his next press answers it. */
+ o->guarded = e_message_box_guarded(t == &e_msg_ask, series);
  s = StringToStringArray(str, &mxlen, e_message_box_min_width(o->guarded), &anz);
  e_message_fit_rows(s, &anz);
+ if (mxlen + E_MSG_FRAME_COLS < e_message_buttons_width(t))
+  mxlen = e_message_buttons_width(t) - E_MSG_FRAME_COLS;
 
  o->ye = MAXSLNS - 6;
  o->ya = o->ye - anz - 5;
@@ -1028,27 +1156,17 @@ static int e_message_box(int sw, char *str, FENSTER *f, int crsw, int series)
  o->guard_row = anz + 2;          /* the blank row above the buttons */
 
  o->bgsw = 0;
- o->name = "Message";
+ o->name = title ? (char *)title : "Message";
  for (i = 0; i < anz; i++)
  {
   e_add_txtstr((o->xe-o->xa-wpe_fit_cells(s[i]))/2, 2+i, s[i], o);
   FREE(s[i]);
  }
  FREE(s);
- if (!sw)
- {
-  o->crsw = AltO;
-  e_add_bttstr((o->xe-o->xa-4)/2, o->ye-o->ya-2, 0, AltO, "Ok", NULL, o);
- }
- else
- {
-  o->crsw = crsw;
-  if (crsw == AltN)
-   o->bgsw = AltN;        /* the focus starts on No: Enter presses the focused button */
-  e_add_bttstr(4, o->ye-o->ya-2, 0, AltY, "Yes", NULL, o);
-  e_add_bttstr((o->xe-o->xa-2)/2, o->ye-o->ya-2, 0, AltN, "No", NULL, o);
-  e_add_bttstr(o->xe-o->xa-9, o->ye-o->ya-2, -1, WPE_ESC, "Cancel", NULL, o);
- }
+ o->crsw = crsw;
+ if (crsw != t->button[0].key)
+  o->bgsw = crsw;         /* the focus starts there: Enter presses the focused button */
+ e_message_add_buttons(o, t);
  if (e_message_box_refused_by_test())
  {
   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
@@ -1059,13 +1177,15 @@ static int e_message_box(int sw, char *str, FENSTER *f, int crsw, int series)
  else
   ret = e_opt_kst_message(o);
  freeostr(o);
- return(e_message_answer(ret, sw));
+ return(e_message_table_answer(t, ret));
 }
 
 /*   message with selection        */
 int e_message(int sw, char *str, FENSTER *f)
 {
- return(e_message_box(sw, str, f, sw ? AltY : AltO, E_MESSAGE_ONE_OFF));
+ if (sw)
+  return(e_message_box(&e_msg_ask, NULL, str, f, AltY, E_MESSAGE_ONE_OFF));
+ return(e_message_box(&e_msg_ok, NULL, str, f, AltO, E_MESSAGE_ONE_OFF));
 }
 
 /**
@@ -1080,7 +1200,7 @@ int e_message(int sw, char *str, FENSTER *f)
  */
 int e_message_series(char *str, FENSTER *f)
 {
- return(e_message_box(1, str, f, AltY, E_MESSAGE_SERIES));
+ return(e_message_box(&e_msg_ask, NULL, str, f, AltY, E_MESSAGE_SERIES));
 }
 
 /**
@@ -1094,7 +1214,7 @@ int e_message_series(char *str, FENSTER *f)
  */
 int e_message_default_no(char *str, FENSTER *f)
 {
- return(e_message_box(1, str, f, AltN, E_MESSAGE_ONE_OFF));
+ return(e_message_box(&e_msg_ask, NULL, str, f, AltN, E_MESSAGE_ONE_OFF));
 }
 
 /* The question a folder's command gets: its frame, and the room it takes. */
@@ -3500,6 +3620,33 @@ static void e_close_remove_copies(FENSTER *f)
 }
 
 /**
+ * e_window_has_unsaved_work - Has this window text that a quit would lose?
+ * @f: a window of the desk.
+ * Return: 1 for a text window whose changes are not on disk (or came from a
+ * pipe and are on no disk), else 0.
+ *
+ * What the user gets: one answer to "is this window unsaved?" for the window
+ * that asks at close and for the quit that asks once for all of them.  A file
+ * manager, a project list and what the editor writes itself never count.
+ */
+int e_window_has_unsaved_work(const FENSTER *f)
+{
+ if (f->dtmd == DTMD_FILEMANAGER || f->dtmd == DTMD_DATA)
+  return(0);
+ return(f->save != 0 && f->ins != 8 && wpe_write_window_asks_at_close(f));
+}
+
+/**
+ * e_unsaved_question_text - The question a single unsaved file is asked in.
+ * @text/@n: the storage; @f: the window.
+ */
+static void e_unsaved_question_text(char *text, size_t n, const FENSTER *f)
+{
+ (void)wpe_fmt_shown(text, n, "File %s NOT saved!\nDo you want to save File ?",
+                     f->datnam);
+}
+
+/**
  * e_end_confirm - The questions asked before a window ends.
  * @f: the window about to end, still whole.
  *
@@ -3525,9 +3672,9 @@ static int e_end_confirm(FENSTER *f)
 #endif
   return(0);
  }
- if (f->save != 0 && f->ins != 8 && wpe_write_window_asks_at_close(f))
+ if (e_window_has_unsaved_work(f))
  {
-  snprintf(text, sizeof(text), "File %s NOT saved!\nDo you want to save File ?", f->datnam);
+  e_unsaved_question_text(text, sizeof(text), f);
   c = e_message(1, text, f);
   if (c == WPE_ESC)
    return(1);
@@ -3715,6 +3862,266 @@ static void e_end_repaint_top(FENSTER *top)
  e_refresh();
 }
 
+/* The names of unsaved windows in the quit box's line: each is cut to this
+   many cells, and the room kept for ", and N more" when names are left out. */
+#define E_QUIT_NAME_CELLS  20
+#define E_QUIT_MORE_CELLS  16
+/* A line of the quit box is at most this many cells, and at least this many
+   whatever the screen: the box wraps at four fifths of the screen's width. */
+#define E_QUIT_LINE_CELLS_MAX  120
+#define E_QUIT_LINE_CELLS_MIN  20
+#define E_QUIT_LINE_MARGIN     2
+
+/**
+ * e_quit_line_cells - The widest a line of the quit box may be on this screen.
+ * Return: four fifths of the screen's columns less a margin, so no line
+ * wraps and the buttons keep their row.
+ */
+static int e_quit_line_cells(void)
+{
+ int cells = (int)(0.8 * MAXSCOL) - E_QUIT_LINE_MARGIN;
+
+ if (cells > E_QUIT_LINE_CELLS_MAX)
+  cells = E_QUIT_LINE_CELLS_MAX;
+ if (cells < E_QUIT_LINE_CELLS_MIN)
+  cells = E_QUIT_LINE_CELLS_MIN;
+ return(cells);
+}
+
+/**
+ * e_unsaved_count - How many windows have text a quit would lose.
+ * Return: their number.  Only reads: the loop may call it at any time.
+ */
+static int e_unsaved_count(void)
+{
+ ECNT *cn = WpeEditor;
+ int i, n = 0;
+
+ if (cn == NULL)
+  return(0);
+ for (i = 1; i <= cn->mxedt; i++)
+  if (e_window_has_unsaved_work(cn->f[i]))
+   n++;
+ return(n);
+}
+
+/**
+ * e_unsaved_say - The quit box's line about unsaved windows.
+ * @out/@n: the storage; @count: how many windows are unsaved.
+ *
+ * "2 files have unsaved changes: a.c, b.c": the count first and whole, then
+ * as many names as fit the line, each cut by the fit owner, then
+ * ", and N more".
+ */
+static void e_unsaved_say(char *out, size_t n, int count)
+{
+ char name[WPE_FIT_SIZE(E_QUIT_NAME_CELLS)];
+ ECNT *cn = WpeEditor;
+ int i, shown = 0, room = e_quit_line_cells();
+ WpeFmtText text;
+
+ wpe_fmt_begin_shown(&text, out, n);
+ if (count == 1)
+  wpe_fmt_add(&text, "1 file has unsaved changes:");
+ else
+  wpe_fmt_add(&text, "%d files have unsaved changes:", count);
+ for (i = 1; cn != NULL && i <= cn->mxedt; i++)
+ {
+  int need, reserve;
+
+  if (!e_window_has_unsaved_work(cn->f[i]))
+   continue;
+  (void)wpe_fit_path(name, sizeof name, cn->f[i]->datnam, E_QUIT_NAME_CELLS, 0);
+  need = wpe_fit_cells(out) + 2 + wpe_fit_cells(name);
+  reserve = (count - shown > 1) ? E_QUIT_MORE_CELLS : 0;
+  if (shown > 0 && need + reserve > room)
+   break;
+  if (shown == 0)
+   wpe_fmt_add(&text, " %s", name);
+  else
+   wpe_fmt_add(&text, ", %s", name);
+  shown++;
+ }
+ if (shown < count)
+  wpe_fmt_add(&text, ", and %d more", count - shown);
+ if (wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED)
+  out[0] = '\0';
+}
+
+/**
+ * e_unsaved_settle - Write the unsaved windows, or leave them.
+ * @save: 1 to write them, 0 to leave them for the close.
+ * Return: 0, or 1 when the quit must not go on: a file was refused (its own
+ * box said why) or a window has no file to write into (the status row says
+ * so).
+ *
+ * Each window is written with e_save, never e_saveall.  A window that
+ * failed does not stop the others: they are written and no longer pending.
+ * A window from a pipe has no file; Save As is a window of its own the
+ * main loop runs, so the quit stays off and the user saves it and quits
+ * again.
+ */
+static int e_unsaved_settle(int save)
+{
+ ECNT *cn = WpeEditor;
+ FENSTER *no_file = NULL;
+ int i, failed = 0;
+
+ if (!save || cn == NULL)
+  return(0);
+ for (i = 1; i <= cn->mxedt; i++)
+ {
+  FENSTER *f = cn->f[i];
+
+  if (!e_window_has_unsaved_work(f))
+   continue;
+  if (wpe_write_window_is_from_pipe(f))
+   no_file = f;
+  else if (e_save(f) != WPE_WRITE_WRITTEN)
+   failed = 1;
+ }
+ if (no_file != NULL)
+ {
+  e_close_say_save_first(no_file);
+  failed = 1;
+ }
+ return(failed);
+}
+
+/**
+ * e_endwork_unsaved_window - The unsaved window a single-file quit asks about.
+ * Return: the first one, or NULL.
+ */
+static FENSTER *e_endwork_unsaved_window(void)
+{
+ ECNT *cn = WpeEditor;
+ int i;
+
+ for (i = 1; cn != NULL && i <= cn->mxedt; i++)
+  if (e_window_has_unsaved_work(cn->f[i]))
+   return(cn->f[i]);
+ return(NULL);
+}
+
+/**
+ * e_endwork_box_one_file - The box a single unsaved file has always had.
+ * @over: the window it is shown over.
+ * Return: Yes saves, No leaves the file, Esc and Cancel stay.
+ */
+static WpeEndworkAnswer e_endwork_box_one_file(FENSTER *over)
+{
+ FENSTER *f = e_endwork_unsaved_window();
+ char text[256];
+ int c;
+
+ if (f == NULL)
+  return(WPE_ENDWORK_ANSWER_STAY);
+ e_unsaved_question_text(text, sizeof text, f);
+ c = e_message(1, text, over);
+ if (c == 'Y')
+  return(WPE_ENDWORK_ANSWER_SAVE);
+ if (c == 'N')
+  return(WPE_ENDWORK_ANSWER_DROP);
+ return(WPE_ENDWORK_ANSWER_STAY);
+}
+
+/**
+ * e_endwork_key_of - The key that presses a quit box's default button.
+ * @q: the question.
+ * Return: Esc for Cancel, else the key of the button that saves or quits.
+ */
+static int e_endwork_key_of(const WpeEndworkQuestion *q)
+{
+ if (q->default_answer == WPE_ENDWORK_ANSWER_STAY)
+  return(WPE_ESC);
+ if (q->default_answer == WPE_ENDWORK_ANSWER_SAVE)
+  return(AltS);
+ return(AltQ);
+}
+
+/**
+ * e_endwork_box_list - The box that says what is pending, one line a kind.
+ * @q: the question; @over: the window it is shown over.
+ * Return: the button pressed: "Save all and quit", "Quit without saving",
+ * or Cancel (and Esc).
+ */
+static WpeEndworkAnswer e_endwork_box_list(const WpeEndworkQuestion *q, FENSTER *over)
+{
+ static char text[WPE_ENDWORK_KINDS_MAX * (WPE_FIT_SIZE(E_QUIT_LINE_CELLS_MAX) + 1)];
+ char line[WPE_FIT_SIZE(E_QUIT_LINE_CELLS_MAX)];
+ const E_MsgTable *table = q->save_shown ? &e_msg_quit : &e_msg_quit_only;
+ WpeFmtText joined;
+ int i, answer;
+
+ wpe_fmt_begin_shown(&joined, text, sizeof text);
+ for (i = 0; i < q->count; i++)
+ {
+  (void)wpe_fit_start(line, sizeof line, q->lines[i], e_quit_line_cells());
+  wpe_fmt_add(&joined, "%s%s", i ? "\n" : "", line);
+ }
+ if (wpe_fmt_end(&joined, NULL) == WPE_FMT_FAILED)
+  return(WPE_ENDWORK_ANSWER_STAY);
+ answer = e_message_box(table, q->title, text, over, e_endwork_key_of(q), E_MESSAGE_ONE_OFF);
+ if (answer == E_MSG_SAVE_ALL)
+  return(WPE_ENDWORK_ANSWER_SAVE);
+ if (answer == E_MSG_DROP)
+  return(WPE_ENDWORK_ANSWER_DROP);
+ return(WPE_ENDWORK_ANSWER_STAY);
+}
+
+/**
+ * e_endwork_box - Show the one question of a quit.
+ * @q: what is pending, as the owner built it.
+ * Return: what the user chose; Esc is Cancel.
+ */
+static WpeEndworkAnswer e_endwork_box(WpeEndworkQuestion *q)
+{
+ ECNT *cn = WpeEditor;
+ FENSTER *over;
+
+ if (cn == NULL)
+  return(WPE_ENDWORK_ANSWER_STAY);
+ over = cn->f[cn->mxedt];
+ if (q->form == WPE_ENDWORK_ONE_FILE)
+  return(e_endwork_box_one_file(over));
+ return(e_endwork_box_list(q, over));
+}
+
+/** Say a start-up failure of the end-work registry on the terminal. */
+static void e_endwork_voice(const char *line)
+{
+ fprintf(stderr, "xwpe: %s\n", line);
+}
+
+/** Put a line of the end-work owner in the editor's trace. */
+static void e_endwork_trace(const char *line)
+{
+ wpe_ui_trace("%s", line);
+}
+
+/**
+ * e_endwork_register_windows - Name the work the windows hold: unsaved text.
+ *
+ * Called with the window owner's other start-up, before the first window.
+ * Also tells the end-work owner where to show its question, say its
+ * failures and trace.
+ */
+static void e_endwork_register_windows(void)
+{
+ static const WpeEndworkKind unsaved = {
+  .id = WPE_ENDWORK_UNSAVED_ID,
+  .fate = WPE_ENDWORK_SAVED,
+  .count = e_unsaved_count,
+  .say = e_unsaved_say,
+  .settle = e_unsaved_settle
+ };
+
+ wpe_endwork_voice_set(e_endwork_voice);
+ wpe_endwork_trace_set(e_endwork_trace);
+ wpe_endwork_box_set(e_endwork_box);
+ (void)wpe_endwork_register(&unsaved);
+}
+
 /**
  * e_window_end_install - Give the owner of a window's end what it needs.
  *
@@ -3733,6 +4140,7 @@ void e_window_end_install(void)
  end.repaint_top = e_end_repaint_top;
  e_window_end_hooks_set(&end);
  e_window_notice_hook_set(e_end_notices);
+ e_endwork_register_windows();
 }
 
 /*    Toggle among windows  */

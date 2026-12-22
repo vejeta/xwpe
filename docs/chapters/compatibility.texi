@@ -56,6 +56,18 @@ answer could be lost or a letter typed into the source.
 @section When the editor ends during a debug session
 
 @table @asis
+@item Quit asks once, before it ends anything
+@cindex quit, one question
+The original ended the debugger first, then asked about each file with
+unsaved changes in turn, closing the windows above it as it went.  Esc at
+the fourth question left the editor open with three windows already closed
+and the debug session gone.  xwpe asks before it does anything: one file
+keeps its question, and more than one thing to save is one box with
+@samp{Save all and quit}, @samp{Quit without saving} and @samp{Cancel}.
+@samp{Cancel} and @key{Esc} leave windows, cursor and debug session as
+they were.  The reason is that a quit nobody can take back should be
+decided once, on what is waiting.
+
 @item The debugger at the editor's end
 @cindex debugger, at the editor's end
 The original sent the debugger signal 7 when it ended during a session,

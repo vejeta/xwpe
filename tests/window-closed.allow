@@ -9,7 +9,7 @@ we_edit.c|r1|e_key_inserts_text|1|which control keys count as text in which ins 
 we_fl_fkt.c|r1|e_saveall|1|a read-only window is never offered for saving
 we_fl_unix.c|r1|WpeHandleFileManager|1|the File Manager's Save button
 we_mouse.c|r1|e_edt_mouse|1|Help link navigation, not an edit refusal
-we_wind.c|r1|e_end_confirm|1|a read-only window is never offered for saving
 we_wind.c|r1|e_end_release_text|1|releasing the Help viewer's own data at close
 we_wind.c|r1|e_pr_filetype|1|the frame's markers and buttons
+we_wind.c|r1|e_window_has_unsaved_work|1|a read-only window is never offered for saving
 we_wind.c|r1|e_win_kind_of|1|the frame's markers and buttons

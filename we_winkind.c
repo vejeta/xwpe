@@ -1163,6 +1163,38 @@ int e_window_is_open(const ECNT *cn, const FENSTER *f)
 }
 
 /**
+ * window_close - End a window, with its question or without.
+ * @f: the window to end; @ask: 1 to ask the save question first (the
+ * confirm hook), 0 when it was answered already.
+ * Return: WPE_CLOSE_GONE or WPE_CLOSE_KEPT, as e_window_close.
+ */
+static WpeCloseAnswer window_close(FENSTER *f, int ask)
+{
+ ECNT *cn;
+ int slot;
+
+ if (!f || window_is_ended(f))
+  return(WPE_CLOSE_GONE);
+ cn = f->ed;
+ slot = e_window_slot(cn, f);
+ if (slot == 0)
+  return(f == cn->f[0] ? WPE_CLOSE_KEPT : WPE_CLOSE_GONE);
+ if (slot != cn->mxedt && winkind_end.raise)
+  winkind_end.raise(f, cn->edt[slot]);
+ if (e_window_top(cn) != f)
+  return(WPE_CLOSE_KEPT);
+ if (f == cn->f[0])
+ {
+  clipboard_view_end(cn);
+  return(WPE_CLOSE_GONE);
+ }
+ if (ask && winkind_end.confirm && winkind_end.confirm(f))
+  return(WPE_CLOSE_KEPT);
+ window_end(cn, f);
+ return(WPE_CLOSE_GONE);
+}
+
+/**
  * e_window_close - End a window, and say whether it is gone.
  * @f: the window to end, whatever is on top; NULL and a window that already
  * ended answer GONE and are not read.
@@ -1183,28 +1215,21 @@ int e_window_is_open(const ECNT *cn, const FENSTER *f)
  */
 WpeCloseAnswer e_window_close(FENSTER *f)
 {
- ECNT *cn;
- int slot;
+ return(window_close(f, 1));
+}
 
- if (!f || window_is_ended(f))
-  return(WPE_CLOSE_GONE);
- cn = f->ed;
- slot = e_window_slot(cn, f);
- if (slot == 0)
-  return(f == cn->f[0] ? WPE_CLOSE_KEPT : WPE_CLOSE_GONE);
- if (slot != cn->mxedt && winkind_end.raise)
-  winkind_end.raise(f, cn->edt[slot]);
- if (e_window_top(cn) != f)
-  return(WPE_CLOSE_KEPT);
- if (f == cn->f[0])
- {
-  clipboard_view_end(cn);
-  return(WPE_CLOSE_GONE);
- }
- if (winkind_end.confirm && winkind_end.confirm(f))
-  return(WPE_CLOSE_KEPT);
- window_end(cn, f);
- return(WPE_CLOSE_GONE);
+/**
+ * e_window_close_answered - End a window whose question was already asked.
+ * @f: the window to end.
+ *
+ * What the user gets: after one "Save all and quit" or "Quit without
+ * saving" every window ends without asking its own question again.  Used
+ * only by the quit, after the one question said GO.
+ * Return: as e_window_close.
+ */
+WpeCloseAnswer e_window_close_answered(FENSTER *f)
+{
+ return(window_close(f, 0));
 }
 
 /**

@@ -101,7 +101,7 @@ we_e_aus.c:e_pasted_control_byte:* 6 dialog field editing
 we_e_aus.c:e_schreib_leiste_lines:* 43 dialog field editing
 we_e_aus.c:e_schreib_zif:* 9 dialog field editing
 we_fl_fkt.c:e_help_options:* 1 dialog field editing
-we_fl_fkt.c:e_quit:* 1 dialog field editing
+we_fl_fkt.c:e_quit:* 2 dialog field editing
 we_fl_unix.c:e_funct:* 1 dialog field editing
 we_fl_unix.c:e_funct_in:* 1 dialog field editing
 we_fl_unix.c:WpeDirDelOptions:* 7 dialog field editing
@@ -205,8 +205,10 @@ we_wind.c:e_error_read_answer:* 1 dialog field editing
 we_wind.c:e_error_run:* 2 dialog field editing
 we_paint.c:paint_key_can_answer:WPE_CR 1 dialog field editing
 we_wind.c:e_message:* 2 dialog field editing
-we_wind.c:e_message_answer:* 5 dialog field editing
-we_wind.c:e_message_box:* 7 dialog field editing
+we_wind.c:e_say_path_refused:* 11 dialog field editing
+we_wind.c:e_message_add_buttons:* 1 dialog field editing
+we_wind.c:e_message_table_answer:* 2 dialog field editing
+we_wind.c:e_endwork_key_of:* 3 dialog field editing
 we_wind.c:e_message_series:* 1 dialog field editing
 we_wind.c:e_message_default_no:* 3 dialog field editing
 we_wind.c:e_opt_sec_box:* 14 dialog field editing

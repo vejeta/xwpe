@@ -284,6 +284,10 @@ void e_window_notice_hook_set(void (*tell)(struct FNST *f));
  */
 WpeCloseAnswer e_window_close(struct FNST *f);
 
+/* The same end without the save question: for the quit, after its one
+   question said GO.  Nothing else calls it. */
+WpeCloseAnswer e_window_close_answered(struct FNST *f);
+
 /* Close the window the user sees.  The argument supplies the desk; the
    visible top, not that argument, is the window that ends. */
 int e_window_close_top(struct FNST *f);

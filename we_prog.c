@@ -26,6 +26,7 @@
 #include "we_optline.h"  /* a text of the project file is written as one line or not at all */
 #include "we_child.h"    /* wpe_child_process_exists: is the editor that left a side file gone */
 #include "we_fmt.h"
+#include "we_endwork.h"
 
 #ifdef PROG
 
@@ -6300,6 +6301,69 @@ int e_run_kind_default(const struct e_s_prog *p)
  return(E_RUN_PROGRAM);
 }
 
+/**
+ * e_project_unsaved_count - Has the open project's list unsaved changes?
+ * Return: 1 when it has, else 0.  Only reads.
+ */
+static int e_project_unsaved_count(void)
+{
+ if (WpeEditor == NULL)
+  return(0);
+ return(e_find_dirty_project_window(WpeEditor) > 0);
+}
+
+/**
+ * e_project_unsaved_say - The quit box's line about the project list.
+ * @out/@n: the storage; @count: unused, there is one project.
+ */
+static void e_project_unsaved_say(char *out, size_t n, int count)
+{
+ (void)count;
+ (void)wpe_fmt_shown(out, n, "The project list has unsaved changes.");
+}
+
+/**
+ * e_project_unsaved_settle - Write the project list, or leave the file as it is.
+ * @save: 1 to write the list, 0 to leave the project file untouched.
+ * Return: 0, or 1 when the file refuses (its own box said why) and the quit
+ * must not go on.
+ */
+static int e_project_unsaved_settle(int save)
+{
+ int i;
+
+ if (!save || WpeEditor == NULL)
+  return(0);
+ i = e_find_dirty_project_window(WpeEditor);
+ if (i <= 0)
+  return(0);
+ return(e_prj_save_before_close(WpeEditor->f[i]) != 0);
+}
+
+/**
+ * e_endwork_register_project - Name the work the project holds: an unwritten list.
+ *
+ * Called once, where the project's own state is set up.  What the user gets:
+ * a quit says the project list has changes and "Save all and quit" writes
+ * it; "Quit without saving" leaves the project file as it was.
+ */
+static void e_endwork_register_project(void)
+{
+ static const WpeEndworkKind project = {
+  .id = "project",
+  .fate = WPE_ENDWORK_SAVED,
+  .count = e_project_unsaved_count,
+  .say = e_project_unsaved_say,
+  .settle = e_project_unsaved_settle
+ };
+ static int registered;
+
+ if (registered)
+  return;
+ registered = 1;
+ (void)wpe_endwork_register(&project);
+}
+
 int e_ini_prog(ECNT *cn)
 {
  int i;
@@ -6461,6 +6525,7 @@ int e_ini_prog(ECNT *cn)
  else
   e_prog_switch_apply(e_prog.comp[9], E_FILE_SWITCH_A68G);
  e_copy_prog(&e_s_prog, e_prog.comp[0]);
+ e_endwork_register_project();
  return(0);
 }
 

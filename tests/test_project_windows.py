@@ -487,10 +487,10 @@ def _project_windows(text):
 
 # @scenario SC-unsaved-text-17
 def test_quit_with_a_refused_project_list_keeps_the_editor_and_the_text(tmp_path):
-    """Alt-X with a project list the file refuses: the writer's box, and
-    the editor goes on with the text window's typed text.  The refusal used to
-    read as "closed", so the loop went on and the editor ended without ever
-    asking about t.c."""
+    """Alt-X with a project list the file refuses and an unsaved t.c: one
+    box names both, "Save all and quit" writes t.c, the writer's box says the
+    list is refused, and the editor stays with the project window.  Once the
+    file takes the list, the next quit has only the list to save and ends."""
     _need_unwritable_prj(tmp_path)
     prj = tmp_path / 'd.prj'
     with _session(tmp_path) as w:
@@ -498,6 +498,8 @@ def test_quit_with_a_refused_project_list_keeps_the_editor_and_the_text(tmp_path
         _refuse_d_list(w, prj)
         try:
             w.key(KEY_ALT_X, delay=2.0)
+            question = _screen_text(w)
+            w.key('s', delay=2.0)
             box = _screen_text(w)
             alive_after_box = w.alive()
             w.key(KEY_ESC, delay=1.5)
@@ -506,21 +508,20 @@ def test_quit_with_a_refused_project_list_keeps_the_editor_and_the_text(tmp_path
         finally:
             os.chmod(str(prj), 0o600)
         assert alive_after_box and alive, after
-        w.key(KEY_ALT_1, delay=1.0)
-        text_window = _screen_text(w)
         w.key(KEY_ALT_X, delay=2.0)         # the file takes the list now
-        question = _screen_text(w)
-        w.key('n', delay=2.0)
+        second = _screen_text(w)
+        w.key('s', delay=2.0)
         # the editor takes a moment to leave
         ended = gui_owner.holds_within(lambda: not w.alive(), "the editor to leave",
                                        10, poll=0.5)
+    assert 'The project list has unsaved changes' in question, question
+    assert '2 files' not in question and 'file has unsaved' in question, question
     assert 'Cannot write' in box and 'still in its window' in box, box
-    assert 'NOT saved' not in box, box
     assert _project_windows(after) == 1, after
-    assert 'Qint main' in text_window, text_window
-    assert (tmp_path / 't.c').read_text() == SEED_TEXT
-    assert 'NOT saved' in question, question
+    assert 'file has unsaved' not in second, second
+    assert 'The project list has unsaved changes' in second, second
     assert ended
+    assert (tmp_path / 't.c').read_text() == 'Q' + SEED_TEXT
     assert 'extra.c' not in prj.read_text(), prj.read_text()
 
 

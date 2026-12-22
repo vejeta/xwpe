@@ -1,0 +1,282 @@
+"""What Alt-X asks and does: one question, then the end.
+
+The quit asks once, before anything is ended, about everything the editor
+holds (unsaved windows, an unwritten project list).  A single unsaved file
+keeps the box it has always had; anything else is one box with three buttons
+that say what they do: "Save all and quit", "Quit without saving", "Cancel".
+Cancel and Esc keep the editor exactly as it was.
+
+Run: tests/.venv/bin/python -m pytest -q tests/test_editor_end.py
+"""
+import os
+
+import pytest
+
+pytest.importorskip("pyte")
+
+from mode_premise import file_mode_is_obeyed  # noqa: E402
+from test_editor_end_evidence import (  # noqa: E402
+    ASK_S, EDITOR_END_S, ESC, ENTER, SETTLED_S, THREE_SEEDS, _blob, _file_text,
+    _premise, _question, _windows_open, _written)
+from test_child_ends import _open_file  # noqa: E402
+from test_project_windows import (  # noqa: E402
+    PRJ_TEXT, _open_d_prj, _screen_text, _session)
+from test_pipe_window import (  # noqa: E402
+    F2, PIPE_ENV, SAVE_AS_BOX, SEED as PIPE_SEED, _name_into_box,
+    _text_of, _wait_said)
+from wpe_driver import ALT, WpeSession, wait_until  # noqa: E402
+
+TRACE = "ui.trace"
+ASK_LINE = "endwork ask kinds="
+SAVE_ALL = "Save all and quit"
+QUIT_NOW = "Quit without saving"
+CANCEL = "Cancel"
+OLD_BOX = "NOT saved!"
+MANY_COLS = 100
+NOT_A_FILE = "This window is not a file:"   # the status row, with the key that saves it
+ALT_X = "\033x"
+
+
+def _trace_lines(tmp_path):
+    """What the editor's trace holds, one string per line."""
+    try:
+        with open(str(tmp_path / TRACE)) as fh:
+            return fh.read().splitlines()
+    except OSError:
+        return []
+
+
+def _asks(tmp_path):
+    """The `endwork ask` lines of the trace: one per question shown."""
+    return [line for line in _trace_lines(tmp_path) if ASK_LINE in line]
+
+
+def _session3(tmp_path, env=None):
+    """A session with a.c, b.c and c.c open and changed (a '1', '2' and '3'
+    typed in front of each)."""
+    for name, seed, _key in THREE_SEEDS[1:]:
+        (tmp_path / name).write_text(seed)
+    extra = {"XWPE_UI_TRACE": str(tmp_path / TRACE)}
+    if env:
+        extra.update(env)
+    return WpeSession(str(tmp_path), THREE_SEEDS[0][1],
+                      filename=THREE_SEEDS[0][0], wait=1.5, env_extra=extra,
+                      cols=MANY_COLS)
+
+
+def _change_three(w):
+    """Open the other two files and type the row's letter into each."""
+    names = tuple(name for name, _seed, _key in THREE_SEEDS)
+    for name, _seed, key in THREE_SEEDS:
+        if name != names[0]:
+            _open_file(w, name)
+        w.key(key, delay=0.4)
+    _premise(_windows_open(w, names) == list(names),
+             "the row needs three open windows:\n%s" % _blob(w))
+    return names
+
+
+def _quit_box(w):
+    """Quit from the menu and wait for the box that names its buttons."""
+    w.menu(ALT.FILE, "q", delay=0.0)
+    _premise(wait_until(w, lambda: SAVE_ALL in _blob(w), ASK_S,
+                        what="the quit box"),
+             "the quit box never came:\n%s" % _blob(w))
+
+
+def _typed_text(name):
+    """What a file holds once the row typed its letter in front."""
+    for entry, seed, key in THREE_SEEDS:
+        if entry == name:
+            return key + seed
+    raise KeyError(name)
+
+
+# @scenario SC-editor-end-01
+@pytest.mark.parametrize("answer", ["yes", "no", "esc"])
+def test_one_unsaved_file_keeps_its_old_box(tmp_path, answer):
+    """One unsaved file, Quit: the box the editor always had, word for word.
+    Yes writes the file and ends, No ends and writes nothing, Esc stays."""
+    seed = "int main(void){return 0;}\n"
+    keys = {"yes": "y", "no": "n", "esc": ESC}
+    with WpeSession(str(tmp_path), seed, wait=1.5) as w:
+        w.key("X", delay=0.4)
+        w.menu(ALT.FILE, "q", delay=0.0)
+        _premise(_question(w), "no question came:\n%s" % _blob(w))
+        blob = _blob(w)
+        assert "File t.c NOT saved!" in blob \
+            and "Do you want to save File ?" in blob, blob
+        assert SAVE_ALL not in blob, "the list box was shown for one file:\n" + blob
+        w.key(keys[answer], delay=0.4)
+        if answer == "esc":
+            assert w.alive() and "t.c" in _blob(w), _blob(w)
+            assert (tmp_path / "t.c").read_text() == seed
+            return
+        code = w.ended_within(EDITOR_END_S)
+    assert code == 0, code
+    expected = "X" + seed if answer == "yes" else seed
+    assert (tmp_path / "t.c").read_text() == expected
+
+
+# @scenario SC-editor-end-02
+def test_save_all_writes_three_files_and_ends(tmp_path):
+    """Three unsaved files, Quit, S: one question, three files written, exit 0.
+    The box names its three buttons and they all fit the screen."""
+    with _session3(tmp_path) as w:
+        names = _change_three(w)
+        _quit_box(w)
+        blob = _blob(w)
+        assert QUIT_NOW in blob and CANCEL in blob, blob
+        row = [line for line in w.display(drain=0) if SAVE_ALL in line][0]
+        assert QUIT_NOW in row and CANCEL in row and len(row.rstrip()) <= MANY_COLS, row
+        w.key("s", delay=0.4)
+        code = w.ended_within(EDITOR_END_S)
+    assert code == 0, code
+    assert len(_asks(tmp_path)) == 1, _trace_lines(tmp_path)
+    for name in names:
+        assert _file_text(tmp_path, name) == _typed_text(name), name
+
+
+# @scenario SC-editor-end-03
+def test_quit_without_saving_writes_nothing(tmp_path):
+    """Three unsaved files, Quit, Q: no file changed, no .ESV, exit 0."""
+    with _session3(tmp_path) as w:
+        _change_three(w)
+        _quit_box(w)
+        w.key("q", delay=0.4)
+        code = w.ended_within(EDITOR_END_S)
+    assert code == 0, code
+    assert not _written(tmp_path), _written(tmp_path)
+    assert not [n for n in os.listdir(str(tmp_path)) if n.endswith(".ESV")]
+
+
+# @scenario SC-editor-end-04
+def test_esc_at_the_box_keeps_everything(tmp_path):
+    """Three unsaved files, Quit, Esc: three windows, nothing written, no new
+    file, and the editor still answers."""
+    with _session3(tmp_path) as w:
+        names = _change_three(w)
+        before = sorted(os.listdir(str(tmp_path)))
+        _quit_box(w)
+        w.key(ESC, delay=0.4)
+        left = _windows_open(w, names)
+        assert w.alive() and left == list(names), _blob(w)
+        assert SAVE_ALL not in _blob(w), _blob(w)
+        assert not _written(tmp_path), _written(tmp_path)
+        assert sorted(os.listdir(str(tmp_path))) == before
+
+
+# @scenario SC-editor-end-05
+def test_enter_saves_when_only_unsaved_work_is_pending(tmp_path):
+    """Nothing but unsaved text is pending: Enter is the button that loses
+    nothing, "Save all and quit"."""
+    with _session3(tmp_path) as w:
+        names = _change_three(w)
+        _quit_box(w)
+        w.key(ENTER, delay=0.4)
+        code = w.ended_within(EDITOR_END_S)
+    assert code == 0, code
+    for name in names:
+        assert _file_text(tmp_path, name) == _typed_text(name), name
+
+
+# @scenario SC-editor-end-06
+def test_a_read_only_file_keeps_the_editor(tmp_path):
+    """Three unsaved files, b.c cannot be written, Quit, S: the write owner's
+    box names it, the editor stays, a.c and c.c were written and are no longer
+    pending."""
+    for name, seed, _key in THREE_SEEDS[1:]:
+        (tmp_path / name).write_text(seed)
+    file_mode_is_obeyed(str(tmp_path), 0o400, os.O_WRONLY)
+    with _session3(tmp_path) as w:
+        names = _change_three(w)
+        os.chmod(str(tmp_path / "b.c"), 0o400)
+        try:
+            _quit_box(w)
+            w.key("s", delay=0.4)
+            assert wait_until(w, lambda: "b.c" in _blob(w) and
+                              SAVE_ALL not in _blob(w), SETTLED_S,
+                              what="the refusal"), _blob(w)
+            said = _blob(w)
+            w.key(ESC, delay=0.6)
+            assert w.alive() and _windows_open(w, names) == list(names), _blob(w)
+        finally:
+            os.chmod(str(tmp_path / "b.c"), 0o600)
+        assert _file_text(tmp_path, "a.c") == _typed_text("a.c"), said
+        assert _file_text(tmp_path, "c.c") == _typed_text("c.c"), said
+        assert _file_text(tmp_path, "b.c") == "int b;\n", said
+        assert len(_asks(tmp_path)) == 1, _trace_lines(tmp_path)
+
+
+# @scenario SC-editor-end-07
+def test_a_window_without_a_file_keeps_the_editor(tmp_path):
+    """A changed window from a pipe and a changed file, Quit, S: the file is
+    written, the editor stays, no box opens, and the status row says the
+    window is not a file."""
+    (tmp_path / "b.c").write_text("int b;\n")
+    kept = tmp_path / "kept.txt"
+    extra = {"XWPE_UI_TRACE": str(tmp_path / TRACE)}
+    extra.update(PIPE_ENV)
+    with WpeSession(str(tmp_path), PIPE_SEED, wait=1.5, env_extra=extra,
+                    cols=MANY_COLS) as w:
+        # The first window becomes a file by Save As, then changes again; the
+        # second window, opened later, is a pipe window with a change.
+        w.key("X", delay=0.4)
+        w.saved_text(F2, lands=False, delay=1.0)
+        _wait_said(w, SAVE_AS_BOX)
+        _name_into_box(w, "kept.txt")
+        _premise(wait_until(w, lambda: _text_of(kept) == "X" + PIPE_SEED,
+                            SETTLED_S, what="Save As"), _blob(w))
+        w.key("Z", delay=0.4)
+        _open_file(w, "b.c")
+        w.key("Y", delay=0.4)
+        _quit_box(w)
+        assert "2 files have unsaved changes" in _blob(w), _blob(w)
+        w.key("s", delay=0.4)
+        assert wait_until(w, lambda: NOT_A_FILE in _blob(w), SETTLED_S,
+                          what="the status row"), _blob(w)
+        blob = _blob(w)
+        assert w.alive() and SAVE_ALL not in blob and SAVE_AS_BOX not in blob, blob
+        assert _text_of(kept) == "XZ" + PIPE_SEED, _text_of(kept)
+        # The editor still answers: the window that is left asks its own
+        # question, which an editor that went on to end could not.
+        w.menu(ALT.FILE, "q", delay=0.0)
+        assert _question(w), _blob(w)
+        w.key(ESC, delay=0.4)
+    assert (tmp_path / "b.c").read_text() == "int b;\n"
+
+
+def _dirty_project(w, tmp_path):
+    """Open d.prj and delete a member while the file refuses the write, so
+    the project window holds a list the file does not."""
+    prj = tmp_path / "d.prj"
+    _open_d_prj(w)
+    os.chmod(str(prj), 0o400)
+    try:
+        w.key("\033d", delay=1.5)
+        w.key(ESC, delay=1.0)
+    finally:
+        os.chmod(str(prj), 0o600)
+    _premise("Project: d.prj" in _screen_text(w), "the project window is not open")
+    _premise(prj.read_text() == PRJ_TEXT, "the refused write changed the file")
+
+
+# @scenario SC-editor-end-08
+@pytest.mark.parametrize("answer", ["save", "quit"])
+def test_an_unwritten_project_list_follows_the_answer(tmp_path, answer):
+    """A project list the file does not hold yet: the quit names it. S writes
+    the list, Q leaves the project file as it was."""
+    file_mode_is_obeyed(str(tmp_path), 0o400, os.O_WRONLY)
+    with _session(tmp_path, args=()) as w:
+        _dirty_project(w, tmp_path)
+        w.key(ALT_X, delay=0.0)         # the project window's own Quit
+        assert wait_until(w, lambda: "project list has unsaved" in _blob(w),
+                          ASK_S, what="the quit box"), _blob(w)
+        w.key("s" if answer == "save" else "q", delay=0.4)
+        code = w.ended_within(EDITOR_END_S)
+    assert code == 0, code
+    text = (tmp_path / "d.prj").read_text()
+    if answer == "save":
+        assert "extra.c" not in text, text
+    else:
+        assert text == PRJ_TEXT, text

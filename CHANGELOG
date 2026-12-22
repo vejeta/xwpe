@@ -2551,6 +2551,20 @@ Changes
   `\xnn` for each such byte, instead of one replacement mark.  The bytes in
   the field are kept as they are and read back unchanged.
 
+* Alt-X now asks once, before it closes or stops anything.  Before, it ended
+  the debug session first, then asked about each file with unsaved changes in
+  turn, and Esc at the fourth question left the editor open with three
+  windows already closed.  Now one file with unsaved changes keeps its
+  question, and more than one (several files, or a project list that was not
+  written) is one box with the number of files and their names and three
+  buttons: Save all and quit, Quit without saving, and Cancel.  Cancel and
+  Esc leave windows, cursor, the debug session and a running build exactly as
+  they were; Enter saves when saved work is all that is waiting.  A file that
+  cannot be written keeps the editor open and names the file; a window whose
+  text came from a pipe has no file, so the editor stays open and the status
+  row names the key that opens Save As.  Rows: tests/test_editor_end.py,
+  tests/test_editor_end_evidence.py.
+
 * A mistyped assistant answer timeout no longer changes how long the editor
   waits for a model.  `AIAnswerTimeout` in xwperc and `XWPE_AI_TIMEOUT` for
   one session are read as whole seconds from 1 to 86400 (a day), the way

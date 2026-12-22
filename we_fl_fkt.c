@@ -15,6 +15,7 @@
 #include "we_rowfind.h"
 #include "we_fit.h"
 #include "we_ai.h"
+#include "we_endwork.h"
 #ifdef WPE_AI
 #include "we_contain.h"
 #endif
@@ -109,14 +110,21 @@ int e_quit(FENSTER *f)
  ECNT *cn = f->ed;
 #ifdef DEBUGGER
  extern int rfildes[], e_d_swtch;
+#endif
 
+ /* Ask once, before anything is ended: an answer that is not GO leaves the
+    windows, their order, the cursor, the debug session and a running build
+    exactly as they were. */
+ if (wpe_endwork_ask() != WPE_ENDWORK_GO)
+  return(WPE_ESC);
+#ifdef DEBUGGER
  e_d_quit_basic(f);
 #endif
  for (i = cn->mxedt; i > 0; i--)
  {
   FENSTER *top = cn->f[cn->mxedt];
 
-  if (e_window_close(top) == WPE_CLOSE_KEPT)
+  if (e_window_close_answered(top) == WPE_CLOSE_KEPT)
    return(WPE_ESC);
  }
  if (cn->autosv & 1)
