@@ -175,6 +175,29 @@ def test_a_block_ctrl_k_b_left_open_stays_open_over_the_option_dialog_and_a_mark
         assert (st.mb, st.me) == ((0, 2), (0, 2)), "the model"
 
 
+# @scenario SC-edit-model-26
+def test_a_block_indent_that_wraps_a_row_still_shifts_the_whole_block(tmp_path):
+    """Ctrl-K I shifts every line of the block; an indent that makes a row of
+    the block wrap pushes the block's end down by the row it added, and the
+    last line of the block is still shifted.  Keys: Max. Columns 60, a block
+    from the first column of the first row to the start of the row after
+    "cc" over "aa", a line of 59 characters, "bb", "cc", then Ctrl-K I."""
+    from edit_model.oracle import DOWN, HOME
+    words = " ".join("w%03d" % i for i in range(12))
+    text = "aa\n" + words + "\nbb\ncc\ndd\nee\n"
+    rc = "[General]\nMaxColumn : 60\nTab : 8\n"
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc=rc) as s:
+        s.send([ESC + ctrl("a"), ctrl("k"), "b"] + [DOWN] * 4 + [HOME, ctrl("k"), "k"])
+        w = s.last.win
+        st = model.state_from_window(w, model.Options.from_xwperc(rc))
+        st.view = w.view
+        want = model.apply(st, model.Action("block_indent"))
+        got = s.send([ctrl("k"), "i"]).win
+    assert [d for _e, d in got.lines][-3:] == [b"    cc", b"dd", b"ee"], "the editor"
+    assert list(got.lines) == want.lines(), "the model"
+    assert (got.mb, got.me) == (want.mb, want.me) == ((0, 0), (5, 0))
+
+
 WRAPPED = " ".join("w%03d" % i for i in range(30))
 WRAP_WIDTH = "[General]\nMaxColumn : 60\n"
 

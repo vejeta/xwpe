@@ -769,7 +769,7 @@ def _block_indent(st, action):
     rows = Rows(st)
     markers = list(st.pt)     # the shift works on a copy of the rows: the markers wait
     tstr = b" " * n
-    for i in _block_rows(st):
+    for i in _block_rows_as_they_go(st, rows):     # a row the indent wraps pushes the end down
         j = _first_visible_c(rows, i)
         if n > 0:
             rows.ins_nchar(tstr, j, i)
