@@ -1531,7 +1531,17 @@ static int e_move_block_prepare(WpeBlockOp *op, int x, int y, BUFFER *bv, BUFFER
  */
 static void e_blk_mark_source_left(WpeBlockOp *op)
 {
- e_buffer_cursor_set(op->bv, op->k.kay, op->k.kax);
+ int y = op->k.kay, x = op->k.kax;
+
+ if (y >= op->bv->mxlines)
+ {
+  /* the block began on a row the rows left after it no longer have (the
+     start of a wrapped line's last row, which the cut joined back): it
+     began where the text now ends */
+  y = op->bv->mxlines - 1;
+  x = wpe_row_len(op->bv, y);
+ }
+ e_buffer_cursor_set(op->bv, y, x);
  e_buffer_mark_from(op->bv, E_BUFFER_MARK_BEGIN, E_BUFFER_POS_CURSOR);
  e_buffer_mark_from(op->bv, E_BUFFER_MARK_END, E_BUFFER_POS_CURSOR);
 }

@@ -342,6 +342,27 @@ def test_the_dump_says_how_the_last_action_was_cut_in_records(tmp_path):
 
 
 # @scenario SC-edit-model-26
+def test_a_block_that_began_on_the_last_row_of_a_wrapped_line_leaves_the_cursor_where_it_began(
+        tmp_path):
+    """Ctrl-K Y of a block from the start of the last row of a wrapped line to
+    the end of the text: the cut joins the line back, so the block began where
+    the text now ends, and the cursor stands there, not at the start of that
+    row."""
+    rc = "[General]\nMaxColumn : 40\nTab : 8\n"
+    line = " ".join("word%02d" % i for i in range(12))
+    with EditSession(str(tmp_path), line + "\n", filename="t.txt", xwperc=rc) as s:
+        st = model.state_from_window(s.last.win, model.Options.from_xwperc(rc),
+                                     clip=s.last.windows.get(0))
+        for action in ("down", "home", "block_begin", "file_end", "block_end", "block_delete"):
+            st.view = s.last.win.view
+            st = model.apply(st, model.Action(action))
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+    assert list(got.lines) == st.lines()
+    assert got.cursor == (st.y, st.x) and got.cursor[1] > 0, (got.cursor, (st.y, st.x))
+    assert got.mb == got.me == got.cursor
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("key", ["up", "page_up", "shift_page_up", "shift_up"])
 def test_a_byte_that_is_no_character_is_four_columns_wide_for_the_column_a_move_keeps(
         tmp_path, key):

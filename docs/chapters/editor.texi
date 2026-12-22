@@ -86,8 +86,9 @@ whole UTF-8 character, or one byte that starts no character.  The cursor
 always stands between characters: @key{Page Up}, @key{Page Down},
 @kbd{Ctrl-Y} and Goto Line keep the screen column, as @key{Up} and
 @key{Down} do, and land on the character that stands under it.
-@kbd{Ctrl-K Y} on a block inside one row leaves the cursor where the
-deleted block began.
+@kbd{Ctrl-K Y} leaves the cursor where the deleted block began, also when
+the block began on the last row of a wrapped line and ran to the end of the
+text: the cursor then stands at the end of what is left of the line.
 
 A wide character (an emoji, a CJK letter) takes two columns.  When it
 falls on the last column of a window, that column stays blank rather than
