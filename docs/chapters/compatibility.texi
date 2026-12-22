@@ -570,7 +570,11 @@ the block should show what the key did, never only its last piece.
 @item Undo of Ctrl-Y
 The original marked the restored line as a block and left the cursor at
 its start.  Undo now puts the cursor and the block back where they were
-before the deletion, so a block the deletion did not touch survives.
+before the deletion, so a block the deletion did not touch survives.  A
+@key{Backspace} that takes an empty line away gives the block back the same
+way, and Redo gives back the block the key left: a deletion of whole lines
+brings no text of its own to mark, so a block you marked after the key never
+grows over the line the Undo brings back.
 
 @item The block's end on a deleted line
 When the line holding the end of the block was deleted, the original moved
@@ -867,7 +871,9 @@ just after the line break, and after any key no mark, and no place a
 Shift key selects from, is past the end of its row.  So a Shift selection
 made after typing at the end of a line in overwrite mode no longer lets
 @kbd{Ctrl-O H}, @kbd{U} or @kbd{M} put a byte behind the line break,
-where Save lost it.
+where Save lost it.  A deletion that took a whole empty line gives no text
+back to mark, so its @kbd{Ctrl-U} gives the block back where you had it
+before the key, as the Undo of @kbd{Ctrl-Y} does.
 
 @item The tenth marker
 @cindex markers, ten

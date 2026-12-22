@@ -324,6 +324,10 @@ Bugs fixed in 1.6.x:
 * Block > Write of a block that starts and ends inside one line now writes
   only the marked part ("world" out of "hello world"), not the whole line from
   its first column.
+* Undo of a Backspace that took an empty line away now gives the block back
+  where you had it before the key, and Redo gives back the block the key left,
+  as the Undo of Ctrl-Y always has.  A selection you made after that Backspace
+  no longer grows over the line the Undo brings back.
 * A syntax_def with a negative or absurdly large word count in a language no
   longer makes the editor crash or write outside its memory at start-up.  That
   language is given up with the usual "Error reading syntax_def" box, the

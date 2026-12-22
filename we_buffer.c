@@ -1754,6 +1754,24 @@ static void buffer_step_block_pass(const Undo *from, Undo *to)
  to->flags |= E_UNDO_STEP_BLOCK;
 }
 
+/**
+ * buffer_replay_block_pass - The record a replay of the one record @from
+ * pushed onto the other list (@to) keeps the block @from found as the block
+ * its own replay gives back.
+ *
+ * A commit reads a record's block from the window, which during a replay is
+ * the block the user had at the key, not the one the change it replays left.
+ * Without this pass a Redo of a change of whole rows alone, which has no text
+ * to mark, would give that block back instead of the block the action left.
+ */
+static void buffer_replay_block_pass(const Undo *from, Undo *to)
+{
+ if (to == NULL || !(from->flags & E_UNDO_BLOCK_KEPT))
+  return;
+ to->a = from->blk_left[0];
+ to->e = from->blk_left[1];
+}
+
 /* ---- syntax state ---- */
 
 static void buffer_syntax_note(BUFFER *b, int lo, int hi)
@@ -4286,6 +4304,30 @@ static void buffer_change_block_restore(BUFFER *b, const Undo *rec, const Buffer
  buffer_block_set(b, found);
 }
 
+/**
+ * buffer_change_rows_block_back - The block a replay of change record @rec
+ * gives back when the change moved whole rows and no byte.
+ *
+ * A Backspace that takes an empty row away is such a change: its replay
+ * brings a row back with nothing in it, so there is no text of its own to
+ * mark, and what the carry leaves is the block the user made after the
+ * action, grown or shrunk by the row the key moved.  The user gets their
+ * block back where they had it before the action (Undo) or where the action
+ * left it (Redo), as the replay of a row record with no change bracket
+ * (Ctrl-Y) always has, so a selection made after a join never grows over the
+ * row an Undo brings back.
+ */
+static void buffer_change_rows_block_back(BUFFER *b, const Undo *rec)
+{
+ POINT found[WPE_BLOCK_ENDS];
+
+ if (rec->n_in != 0 || rec->n_out != 0 || !(rec->flags & E_UNDO_BLOCK_KEPT))
+  return;
+ found[0] = rec->a;
+ found[1] = rec->e;
+ buffer_block_set(b, found);
+}
+
 /* How many bytes from the first byte of row @span position @p lies, a line
    break one byte. */
 static int buffer_span_offset(const BUFFER *b, int span, const POINT *p)
@@ -4357,7 +4399,8 @@ static void buffer_carry_put(BUFFER *b, const Undo *rec, const BufferCarry *c)
    bytes, and the cursor and the block stand where the kind of change puts
    them.  A typed or overwritten change ends with the cursor at the change
    and the block as it was; a deletion or a replacement ends with the cursor
-   behind the text that came back, the block on it. */
+   behind the text that came back, the block on it; a change of whole rows
+   alone has no text to mark and gives the block the record kept back. */
 static void buffer_change_view_back(BUFFER *b, const Undo *rec, const BufferCarry *c)
 {
  POINT blk[WPE_BLOCK_ENDS];
@@ -4368,6 +4411,7 @@ static void buffer_change_view_back(BUFFER *b, const Undo *rec, const BufferCarr
  if (rec->change == 'a' || rec->change == 'p')
  {
   e_buffer_cursor_set(b, rec->start_back.y, rec->start_back.x);
+  buffer_change_rows_block_back(b, rec);
   return;
  }
  e_buffer_cursor_set(b, rec->end_back.y, rec->end_back.x);
@@ -4376,7 +4420,9 @@ static void buffer_change_view_back(BUFFER *b, const Undo *rec, const BufferCarr
   blk[0] = rec->start_back;
   blk[1] = rec->end_back;
   buffer_block_set(b, blk);
+  return;
  }
+ buffer_change_rows_block_back(b, rec);
 }
 
 /* A replay of a change record counts what the change did, the bytes taken
@@ -6930,7 +6976,7 @@ static int buffer_replay_step(BUFFER *b, Undo *top, int *taken)
 {
  WpeBufferTxn t;
  BufferRunView v;
- Undo *rec = top;
+ Undo *rec = top, *pushed;
  POINT span[BUFFER_BLOCK_MARKS];
  int r, inserted = 0;
 
@@ -6957,7 +7003,10 @@ static int buffer_replay_step(BUFFER *b, Undo *top, int *taken)
   *taken = 0;
   return(r);
  }
- buffer_step_block_pass(top, buffer_replay_pushed_head(b));
+ pushed = buffer_replay_pushed_head(b);
+ buffer_step_block_pass(top, pushed);
+ if (*taken == 1)
+  buffer_replay_block_pass(top, pushed);   /* one record: its inverse is the one pushed */
  if (top->flags & E_UNDO_CURSOR_VIEW)
  {
   buffer_step_block_after_replay(b, top, NULL);   /* the step's own block, not the text it brought */

@@ -16,7 +16,6 @@ from edit_model.oracle import (BACKSPACE, DOWN, END, ENTER, ESC, HOME,  # noqa: 
                                RIGHT, SHIFT_RIGHT, UP, alt, ctrl)
 from edit_model.oracle import EditSession  # noqa: E402
 from edit_model.render import render_disk  # noqa: E402
-from wpe_driver import incoherence  # noqa: E402
 
 NARROW_RC = "[General]\nMaxColumn : 20\n"
 # Two lines that the file reader wraps at Max. Columns 20 into soft rows.
@@ -26,6 +25,9 @@ WRAPPED = "one two three four five six\nseven-eight nine ten\n"
 DEFAULTS_RC = "[General]\nOptions2 : 152\nMaxColumn : 118\nTab : 8\nNumUndo : 10\n"
 # The array's "mixed" file: 31 rows, one of them near the window's width.
 SEED_MIXED = option_row.FILE_TEXT["mixed"]
+# Three rows with a blank one in the middle: what a Backspace that takes a
+# whole row away walks through.
+SEED_BLANK_ROW = "ab\n\ncd\n"
 
 
 def leave_box(session, dump):
@@ -132,7 +134,6 @@ def test_undo_brings_back_the_empty_last_row_a_backspace_removed(tmp_path, seed)
 
 
 # @scenario SC-edit-model-77
-@incoherence("Ctrl-U of a joined line leaves the later selection grown over the row it brought back")
 def test_undo_of_a_joined_line_gives_the_block_back_as_it_was(tmp_path):
     """Change All, two Returns at the top of the file, a Backspace that joins
     the empty second row away, Shift-Right and Ctrl-U. The compatibility
@@ -177,3 +178,61 @@ def test_backspace_below_a_blank_indent_leaves_the_cursor_at_the_rows_start(tmp_
         back = s.send([ctrl("u")]).win
     assert back.lines[2] == ("H", b"    "), back.lines
     assert back.cursor == (3, 0), back.cursor
+
+
+# @scenario SC-edit-model-80
+def test_undo_of_a_join_that_took_a_blank_row_gives_back_the_block_you_had(tmp_path):
+    """Down onto a blank row, Backspace, Shift-Right, Ctrl-U.  A Backspace
+    that takes a blank row away moves whole rows and no byte, so its Undo
+    has no text of its own to mark: the block goes back where it was before
+    the key, as the Undo of Ctrl-Y does, and the selection made after the
+    key never grows over the row the Undo brings back."""
+    with EditSession(str(tmp_path), SEED_BLANK_ROW, filename="t.txt",
+                     xwperc=DEFAULTS_RC) as s:
+        before = (s.last.win.mb, s.last.win.me)
+        assert before[0] == before[1], before
+        s.send([DOWN])
+        assert s.last.win.lines[1] == ("H", b""), s.last.win.lines
+        s.send([BACKSPACE])
+        assert s.last.win.lines == [("H", b"ab"), ("H", b"cd")], s.last.win.lines
+        s.send([SHIFT_RIGHT])
+        assert s.last.win.mb != s.last.win.me, (s.last.win.mb, s.last.win.me)
+        w = s.send([ctrl("u")]).win
+    assert w.lines == [("H", b"ab"), ("H", b""), ("H", b"cd")], w.lines
+    assert w.cursor == (1, 0), w.cursor
+    assert (w.mb, w.me) == before, (w.mb, w.me, before)
+
+
+# @scenario SC-edit-model-81
+def test_redo_of_that_join_gives_back_the_block_the_key_left(tmp_path):
+    """The same keys and one Ctrl-R: a Redo gives back the block the action
+    left, whatever was marked in between, so the two keys in turn keep
+    giving the same two blocks."""
+    with EditSession(str(tmp_path), SEED_BLANK_ROW, filename="t.txt",
+                     xwperc=DEFAULTS_RC) as s:
+        s.send([DOWN])
+        left = s.send([BACKSPACE]).win
+        s.send([SHIFT_RIGHT])
+        s.send([ctrl("u")])
+        w = s.send([ctrl("r")]).win
+    assert w.lines == left.lines, (w.lines, left.lines)
+    assert w.cursor == left.cursor, (w.cursor, left.cursor)
+    assert (w.mb, w.me) == (left.mb, left.me), (w.mb, w.me, left.mb, left.me)
+
+
+# @scenario SC-edit-model-82
+def test_redo_of_that_join_gives_the_block_back_after_a_later_selection(tmp_path):
+    """Down onto a blank row, Backspace, Shift-Right, Ctrl-U, Shift-Right and
+    Ctrl-R: the Redo gives back the block the key left even though the user
+    marked something else between the two keys."""
+    with EditSession(str(tmp_path), SEED_BLANK_ROW, filename="t.txt",
+                     xwperc=DEFAULTS_RC) as s:
+        s.send([DOWN])
+        left = s.send([BACKSPACE]).win
+        s.send([SHIFT_RIGHT])
+        s.send([ctrl("u")])
+        s.send([SHIFT_RIGHT])
+        assert s.last.win.mb != s.last.win.me, (s.last.win.mb, s.last.win.me)
+        w = s.send([ctrl("r")]).win
+    assert w.lines == left.lines, (w.lines, left.lines)
+    assert (w.mb, w.me) == (left.mb, left.me), (w.mb, w.me, left.mb, left.me)

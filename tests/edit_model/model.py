@@ -216,7 +216,8 @@ _rule("backspace_char", SOURCE_MANUAL, HELP + ":592-593",
       "character).", (F_TEXT, F_CURSOR))
 _rule("backspace_joins", SOURCE_MANUAL, EDITOR + ":68",
       "Backspace at the start of a line joins it to the line above.", (F_TEXT,))
-_rule("backspace_cursor_rows", SOURCE_CODE, "we_edit.c:961-990",
+_rule("backspace_cursor_rows", SOURCE_CODE,
+      "we_edit.c e_backspace_empty_row:2073-2089, e_backspace_at_row_start:2112-2124",
       "After a join or an empty line's deletion the cursor is at the end of "
       "the row above, one byte before it when that row is soft.", (F_CURSOR,))
 _rule("backspace_autoindent", SOURCE_MANUAL, HELP + ":2055-2058",
@@ -355,7 +356,7 @@ _rule("undo_text", SOURCE_MANUAL, HELP + ":683; " + EDITOR + ":58-71",
       "Ctrl-U undoes the last change: the text as it was.", (F_TEXT, F_BREAKPOINTS))
 _rule("redo_text", SOURCE_MANUAL, HELP + ":686",
       "Ctrl-R undoes the last undo.", (F_TEXT, F_BREAKPOINTS))
-_rule("undo_line_cursor", SOURCE_MANUAL, EDITOR + ":64-65",
+_rule("undo_line_cursor", SOURCE_MANUAL, EDITOR + ":117-119",
       "Undo of a deleted line puts the cursor and the block back as they "
       "were.", (F_CURSOR, F_MARKS))
 _rule("undo_cursor_snapshot", SOURCE_DESIGN, "this model: Undo as a snapshot",
@@ -366,8 +367,9 @@ _rule("undo_marks_live", SOURCE_CODE,
       "(1.5.30a we_edit.c:2260-2263)",
       "Undo of a typed character, inserted or written over one byte, keeps "
       "the block where it is, moved only by the bytes the replay takes out; "
-      "the manual (editor.texi:89-92) names the marks only for actions of "
-      "several pieces.", (F_MARKS,))
+      "the manual (editor.texi:120-124) names the block of an action of "
+      "several pieces, and :117-119 the one of a deleted line, and a typed "
+      "character is neither.", (F_MARKS,))
 _rule("undo_marks_span", SOURCE_CODE, "we_buffer.c replay of 'a' and 'r' records",
       "Undo of a deletion marks the text it brings back (a line break it "
       "brings back ends the block at the start of the next row, never past "
