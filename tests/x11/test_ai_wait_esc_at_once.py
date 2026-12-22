@@ -3,7 +3,7 @@
 The box says its seconds again only when they change.  It used to say them at every turn: the display
 server answered each paint, the answer woke the wait, and after two wakes with no key the wait stopped
 listening until its second ended, so an Esc could wait a whole second.  The row waits, with no clock of its
-own, for the box to say its first second (the trace line the product writes then), and asks that the wait
+own, for the box to say its fourth second (the trace line the product writes then), and asks that the wait
 never went deaf in that time.  The same module runs under native Wayland through
 tests/wayland/test_ai_wait_esc_at_once.py.  The traces sit beside the row's folder, as in the sibling modules.
 """
@@ -16,7 +16,6 @@ from build_config import requires_gui
 from conftest import wait_for
 import gui_owner
 import host_git
-from test_ai_contain_d185_hooks import SLOW
 
 TRACE_NAME = "../esc-ai.trace"
 UI_NAME = "../esc-ui.trace"
@@ -26,7 +25,9 @@ ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
 ENV.update(IDENT)
 WAIT_S = 60
-FIRST_SECOND = 1
+# A hook of the row's own: it runs until Esc stops it, however many seconds the row waits, and names no time.
+HOOK = "#!/bin/sh\nwhile :; do :; done\n"
+FOURTH_SECOND = 4            # the answers to each second's paint must not add up over several seconds
 
 
 def _git(folder, *args):
@@ -42,7 +43,7 @@ def _git(folder, *args):
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_esc_in_the_hooks_box_is_taken_at_once_under_x11(xwpe):
-    """The hooks box has said its first second and the wait never stopped listening for keys; Esc then stops the
+    """The hooks box has said its fourth second and the wait never stopped listening for keys; Esc then stops the
     hooks."""
     folder = pathlib.Path(os.path.dirname(xwpe.srcfile))
     ai_path = (folder / TRACE_NAME).resolve()
@@ -54,7 +55,7 @@ def test_esc_in_the_hooks_box_is_taken_at_once_under_x11(xwpe):
 
     _git(folder, "init", "-q")
     (folder / ".husky").mkdir()
-    (folder / ".husky" / "pre-commit").write_text(SLOW)
+    (folder / ".husky" / "pre-commit").write_text(HOOK)
     (folder / ".husky" / "pre-commit").chmod(0o755)
     _git(folder, "add", "t.c", ".husky")
     _git(folder, "commit", "-q", "--no-verify", "-m", "seed")
@@ -67,7 +68,7 @@ def test_esc_in_the_hooks_box_is_taken_at_once_under_x11(xwpe):
     xwpe.key("c", delay=1.5)
     xwpe.key("Return", delay=0.5)
     wait_for(lambda: gui_owner.box_open_line(gui_owner.HOOKS_BOX) in ai(), "the hooks' box", WAIT_S)
-    wait_for(lambda: gui_owner.box_said_seconds(ai(), gui_owner.HOOKS_BOX, FIRST_SECOND), "the box's first second", WAIT_S)
+    wait_for(lambda: gui_owner.box_said_seconds(ai(), gui_owner.HOOKS_BOX, FOURTH_SECOND), "the box's fourth second", WAIT_S)
     assert gui_owner.box_deaf_line(gui_owner.HOOKS_BOX) not in ai(), ai()[-600:]
     xwpe.key("Escape", delay=0.3)
     wait_for(lambda: "changeset hooks stopped" in ai(), "the hooks stopped", WAIT_S)

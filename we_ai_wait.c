@@ -290,7 +290,7 @@ static void ai_wait_open(WpeAiWaitScope *owner)
  ai_wait_box_start_ms = owner->start_ms;
  ai_wait_body(body, sizeof body);
  WPE_FMT_SHOWN(ai_wait_painted, "%s", body);     /* the box opens with these words */
- ai_wait_box =ai_wait_box_make(w->title, body, ai_level_holding() ? AI_WAIT_KEYS_HELD : w->keys);
+ ai_wait_box = ai_wait_box_make(w->title, body, ai_level_holding() ? AI_WAIT_KEYS_HELD : w->keys);
  if (!ai_wait_box) wpe_ai_trace("%s wait refused after=%ld", w->trace, ai_wait_now_ms() - owner->start_ms);   /* a box that did not open says so: the next line names why */
  if (!ai_wait_box && !(owner->flags & WPE_AI_WAIT_VOICE_NOW)) {
   ai_wait_box_refused = owner;
@@ -383,6 +383,7 @@ static void ai_wait_paint(void)
 {
  char body[64];
 
+ if (!ai_wait_box) return;                    /* the box could not open (the keys are still held): nothing is on the screen to say */
  ai_wait_body(body, sizeof body);
  if (strcmp(body, ai_wait_painted) == 0) return;
  WPE_FMT_SHOWN(ai_wait_painted, "%s", body);
@@ -451,7 +452,7 @@ static void ai_wait_relay(void)
 {
  ai_wait_laid_cols = MAXSCOL;
  ai_wait_laid_rows = MAXSLNS;
- WPE_FMT_SHOWN(ai_wait_painted, "%s", "");   /* the new layout is empty of words: the next paint says them */
+ WPE_FMT_SHOWN(ai_wait_painted, "%s", "");   /* the words are painted again after a new layout, to be sure they are on the screen */
  wpe_ai_wait_box_relayout(ai_wait_box);
  wpe_ai_trace("%s wait relaid", ai_wait_box_owner->words->trace);
 }
@@ -565,6 +566,7 @@ static int ai_wait_turn(WpeAiWaitRun *r)
  if (!ai_wait_box_owner || r->empty_wakes >= AI_WAIT_EMPTY_WAKES) rc = wpe_fd_wait_serving(ai_wait_over, ai_wait_words_in_use()->what, -1, NULL, slice);
  else                                                       rc = wpe_fd_wait_for(ai_wait_over, slice, ai_wait_words_in_use()->what);
  r->woke_for_input = rc == WPE_WAIT_INPUT;
+ if (rc == WPE_WAIT_TIMEOUT) r->empty_wakes = 0;   /* a slice that ended by its time: the answers to each second's paint do not add up, so the wait is not deaf again */
  ai_wait_trace_long_turn("slice", ai_wait_now_ms() - t0, slice);
  if (rc == WPE_WAIT_TIMEOUT && ai_wait_now_ms() - t0 + AI_WAIT_SLICE_SLACK_MS < slice) {
   wpe_ai_trace("%s lost after=%ld slice=%ld", ai_wait_words_in_use()->trace, ai_wait_now_ms() - t0, slice);   /* the wait ended on a short slice: after= is what it waited */
