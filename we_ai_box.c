@@ -16,6 +16,9 @@
 #define BOX_GROW         2
 
 /** One source line: its clean text, its colour and where its rows are. */
+/* Source lines gone over by a layout, and by a measure: what a test counts instead of seconds. */
+static long box_lines_laid, box_lines_measured;
+
 typedef struct {
  char *text;
  int   attr;
@@ -312,8 +315,10 @@ void wpe_box_wrap(WpeBoxRows *b, int width)
  if (width < WPE_BOX_WIDTH_MIN) width = WPE_BOX_WIDTH_MIN;
  box_rows_drop(b);
  b->width = width;
- for (i = 0; i < b->n_lines; i++)
+ for (i = 0; i < b->n_lines; i++) {
+  box_lines_laid++;
   if (box_layout_line(b, &b->line[i], width) != 0) break;
+ }
  b->painted = calloc((size_t)(b->n_rows ? b->n_rows : 1), 1);
  for (s = 0; s < b->n_sec; s++) {
   BoxSection *sec = &b->sec[s];
@@ -322,6 +327,61 @@ void wpe_box_wrap(WpeBoxRows *b, int width)
   sec->nrows = 0;
   for (i = 0; i < sec->n_lines; i++) sec->nrows += b->line[sec->first_line + i].nrows;
  }
+}
+
+/**
+ * box_text_rows - How many rows a source line takes at a width.
+ * @text: the line; @width: the columns of a row.
+ *
+ * The same breaks box_layout_line makes (between units, the continuation mark taking the first
+ * column of every later row), counted and not written.
+ */
+static int box_text_rows(const char *text, int width)
+{
+ const unsigned char *s = (const unsigned char *)text;
+ size_t total = strlen(text), i = 0;
+ int cells = 0, rows = 1;
+
+ while (i < total) {
+  WpeShownUnit u = wpe_shown_cluster(s + i, (int)(total - i));
+
+  if (cells + u.cells > width) {
+   rows++;
+   cells = 1;
+  }
+  cells += u.cells;
+  i += (size_t)u.bytes;
+ }
+ return rows;
+}
+
+/**
+ * wpe_box_section_rows_at - How many rows a section takes at a width, without laying the box out.
+ * @b: the rows; @section: its index; @width: the columns of a row, as wpe_box_wrap takes it.
+ * Return: the rows the section has after wpe_box_wrap(@b, @width), 0 when there is no such section.
+ *
+ * What the user gets: a box that measures each item as it builds the rows (the head of a long diff,
+ * a line at a time) waits for that item alone, not for a new layout of everything added before it.
+ */
+int wpe_box_section_rows_at(const WpeBoxRows *b, int section, int width)
+{
+ const BoxSection *sec;
+ int i, rows = 0;
+
+ if (section < 0 || section >= b->n_sec) return 0;
+ if (width < WPE_BOX_WIDTH_MIN) width = WPE_BOX_WIDTH_MIN;
+ sec = &b->sec[section];
+ for (i = 0; i < sec->n_lines; i++) {
+  box_lines_measured++;
+  rows += box_text_rows(b->line[sec->first_line + i].text, width);
+ }
+ return rows;
+}
+
+/** wpe_box_lines_laid - How many source lines every layout and every measure has gone over, since the start. */
+long wpe_box_lines_laid(void)
+{
+ return box_lines_laid + box_lines_measured;
 }
 
 /** wpe_box_row_count - How many rows the layout has (0 before the first wrap). */

@@ -7305,10 +7305,9 @@ static int ws_present_lines_add(const FENSTER *f, WpeBoxRows *rows, int sec, con
 
   if (max_rows > 0) take = ws_present_head_bytes(p, len, (size_t)max_rows * (size_t)width);
   if (len && ws_present_line_add(f, rows, sec, p, len, take) != 0) return -1;
-  if (max_rows > 0) {
-   wpe_box_wrap(rows, width);
-   if (wpe_box_section_rows(rows, sec) >= max_rows) return 0;
-  }
+  /* The rows of this item alone are counted: a layout of the whole box for each line made the question
+     over many long items take the square of their number. */
+  if (max_rows > 0 && wpe_box_section_rows_at(rows, sec, width) >= max_rows) return 0;
   p += len;
   if (*p == '\n') p++;
  }

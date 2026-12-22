@@ -45,6 +45,12 @@ int         wpe_box_line(WpeBoxRows *b, int section, const char *text, size_t le
 /* Lay every source line out as rows of @width columns.  A line that was shown stays shown. */
 void        wpe_box_wrap(WpeBoxRows *b, int width);
 
+/* The rows a section has after wpe_box_wrap(@b, @width), counted without laying the box out. */
+int         wpe_box_section_rows_at(const WpeBoxRows *b, int section, int width);
+
+/* The source lines every layout and measure has gone over since the start (a test counts steps with it). */
+long        wpe_box_lines_laid(void);
+
 int         wpe_box_row_count(const WpeBoxRows *b);
 
 /* The text of a row, padded to the width, and its colour; NULL when @row is outside the rows. */

@@ -237,6 +237,57 @@ static void test_empty_line_and_natural_width(void)
  wpe_box_rows_free(b);
 }
 
+/* The rows a section is measured to have are the rows the layout gives it, for any text and width, and the
+   measure goes over the lines of that section alone, so measuring item after item is not a square. */
+static void test_measure_equals_layout_and_costs_its_section_only(void)
+{
+ static const char *const texts[] = {
+  "", "short", "twelve chars", "a line that is longer than the narrowest box can hold in one row",
+  "caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e wide and accented text going over several rows of a box",
+  "tab\there and \x01 control and \xff invalid bytes", "e\xcc\x81\xcc\x82 marks after a letter"};
+ static const int widths[] = {1, 2, 5, 10, 20, 37, 80};
+ const int n_texts = (int)(sizeof texts / sizeof *texts), n_widths = (int)(sizeof widths / sizeof *widths);
+ int w, t, same = 1, items = 400;
+ long before;
+ WpeBoxRows *b;
+
+ for (w = 0; w < n_widths; w++) {
+  b = wpe_box_rows_new();
+  for (t = 0; t < n_texts; t++) {
+   int sec = wpe_box_section(b, t % 2 ? "heading" : NULL);
+   int again;
+
+   for (again = 0; again <= t; again++) put(b, sec, texts[(t + again) % n_texts]);
+  }
+  for (t = 0; t < n_texts; t++) {
+   int measured = wpe_box_section_rows_at(b, t, widths[w]);
+   wpe_box_wrap(b, widths[w]);
+   if (measured != wpe_box_section_rows(b, t)) same = 0;
+  }
+  wpe_box_rows_free(b);
+ }
+ check(same, "the rows a section is measured to have are the rows the layout gives it");
+
+ b = wpe_box_rows_new();
+ for (t = 0; t < items; t++) {
+  int sec = wpe_box_section(b, "item");
+  int line;
+
+  before = wpe_box_lines_laid();
+  for (line = 0; line < 20; line++) {
+   put(b, sec, "+a diff line of an item that is long enough to take two rows of a narrow box");
+   (void)wpe_box_section_rows_at(b, sec, 37);
+  }
+  if (wpe_box_lines_laid() - before != 20L * 21 / 2 + 20L) {   /* lines 1..20 of this section, plus its heading each time */
+   check(0, "measuring an item goes over the lines of that item alone");
+   wpe_box_rows_free(b);
+   return;
+  }
+ }
+ check(1, "measuring an item goes over the lines of that item alone, however many items came before");
+ wpe_box_rows_free(b);
+}
+
 int main(void)
 {
  if (!setlocale(LC_ALL, "C.UTF-8")) setlocale(LC_ALL, "en_US.UTF-8");
@@ -249,6 +300,7 @@ int main(void)
  test_rewrap_keeps_shown_and_forgets_partial();
  test_sections();
  test_empty_line_and_natural_width();
+ test_measure_equals_layout_and_costs_its_section_only();
  printf(fail ? "SOME TESTS FAILED\n" : "ALL OK\n");
  return fail;
 }
