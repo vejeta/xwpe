@@ -61,6 +61,13 @@
 #     read to wpe_progrow_write and says no line itself; e_run_with_pty ends
 #     the program's row twice, before the run and after it.  A run whose
 #     text is shown another way splits its half line again.
+#  P11 The row is ended where the program's text ends.  e_d_quit_state,
+#     e_d_start_watch and e_d_say_after_output each call wpe_progrow_end:
+#     the end of a session, the end of a start's wait and the line said after
+#     the program's own text are where the unfinished row stops being the
+#     program's.  A call taken out of one of them is not missed by any row
+#     (the fd loop's reader of the program's terminal usually wins the race
+#     against it), so the scan is what guards it.
 #
 # The allow file, tests/program-row.allow, has lines  name|count|reason.
 # The backends file, tests/program-row.backends, has lines  DEB_NAME|row.
@@ -125,6 +132,8 @@ SAY_NAMES='e_d_p_message e_view_append e_view_append_line'
 RUN_DRAIN=e_run_drain_pty
 RUN_START=e_run_with_pty
 RUN_START_ENDS=2
+# P11: the functions of the debugger that end the program's row themselves.
+REQUIRED_END='e_d_quit_state e_d_start_watch e_d_say_after_output'
 WATCH="$OWNER_CALLS $STATE $GONE $TERMINAL_NAMES read $CAPTURE_TAKE $CAPTURE_NAMES $CAPTURE_VAR $DOOR $SAY_NAMES"
 
 . "$(dirname "$0")/workdir.sh"
@@ -223,7 +232,8 @@ aggregate() {
         -v take_ok="$TAKE_OK" -v capture_ok="$CAPTURE_OK" \
         -v capture_var="$CAPTURE_VAR" -v door="$DOOR" \
         -v say_names="$SAY_NAMES" -v run_drain="$RUN_DRAIN" \
-        -v run_start="$RUN_START" -v run_start_ends="$RUN_START_ENDS" '
+        -v run_start="$RUN_START" -v run_start_ends="$RUN_START_ENDS" \
+        -v required_end="$REQUIRED_END" '
     function add(rule, text) { out[rule, ++count[rule]] = text }
     function in_list(list, word,   n, i, parts) {
       n = split(list, parts, " ")
@@ -313,12 +323,24 @@ aggregate() {
           add("P10", "P10: " file ":" fn " ends the program'"'"'s row fewer than " run_start_ends " times (at the start and at the end of the run)")
       }
     }
+    # P11: a function that ends the row of the program calls the owner'"'"'s end.
+    function rule_p11(key,   parts, file, fn) {
+      split(key, parts, "\t"); file = parts[1]; fn = parts[2]
+      if (!in_list(required_end, fn)) return
+      p11_seen[fn] = 1
+      if (held[key, "wpe_progrow_end"] < 1)
+        add("P11", "P11: " file ":" fn " does not call wpe_progrow_end; the row of the program must end there")
+    }
     END {
-      for (k = 1; k <= nkeys; k++) { rule_p1(order[k]); rule_p2(order[k]); rule_p4(order[k]); rule_p10(order[k]) }
+      for (k = 1; k <= nkeys; k++) { rule_p1(order[k]); rule_p2(order[k]); rule_p4(order[k]); rule_p10(order[k]); rule_p11(order[k]) }
       if (nkeys > 0 && !p10_seen[run_drain])
         add("P10", "P10: " run_drain " not found in the scanned tree (the scan is blind)")
       if (nkeys > 0 && !p10_seen[run_start])
         add("P10", "P10: " run_start " not found in the scanned tree (the scan is blind)")
+      nend = split(required_end, req, " ")
+      for (i = 1; i <= nend; i++)
+        if (nkeys > 0 && !p11_seen[req[i]])
+          add("P11", "P11: " req[i] " not found in the scanned tree (the scan is blind)")
       ngone = split(gone, g, " ")
       for (i = 1; i <= ngone; i++) {
         have = total[g[i]] + 0
@@ -331,7 +353,7 @@ aggregate() {
       for (k = 1; k <= nallow; k++)
         if (!in_list(gone, allow_name[k]))
           add("P9", "P9: stale allow line, " allow_name[k] " is not a name of the gone list")
-      nrules = split("P1 P2 P3 P4 P5 P6 P7 P9 P10", ord, " ")
+      nrules = split("P1 P2 P3 P4 P5 P6 P7 P9 P10 P11", ord, " ")
       for (r = 1; r <= nrules; r++)
         for (k = 1; k <= count[ord[r]]; k++) print out[ord[r], k]
     }' >> "$agg_out"
@@ -479,6 +501,13 @@ else
   # P10: a drain that shows the text itself, and a run that ends the row once.
   canary P10 we_debug.c 'static void e_run_drain_pty(void)\n{\n e_view_append(0, "x");\n}'
   canary P10 we_debug.c 'static int e_run_with_pty(void)\n{\n wpe_progrow_end();\n return 0;\n}'
+  # P11: a required end of the row that says its line but forgets the call.
+  # The name is planted in a source that has no such function, because the
+  # count of the real one would hide an offender planted beside it, and the
+  # body holds a watched name so the scan sees the function at all.
+  canary P11 we_prog.c 'static void e_d_say_after_output(void)\n{\n e_d_p_message("x", 0, 0);\n}'
+  canary P11 we_prog.c 'static void e_d_quit_state(void)\n{\n e_d_p_message("x", 0, 0);\n}'
+  canary P11 we_prog.c 'static void e_d_start_watch(void)\n{\n e_d_p_message("x", 0, 0);\n}'
   canary P7 we_debug.c 'static void e_d_run_begin(void)\n{\n wpe_progrow_end();\n}'
   canary P7 we_debug.c 'static void e_d_async_reset(void)\n{\n wpe_progrow_cursor(0, 0, 0);\n}'
   # P8: a backend without a line, a line naming no row, a line for no backend.
@@ -535,5 +564,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-program-row: ok (10 rules, every one with canaries)"
+echo "check-program-row: ok (11 rules, every one with canaries)"
 exit 0
