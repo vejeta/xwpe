@@ -210,6 +210,24 @@ def test_h11_a_new_task_counts_from_nothing(tmp_path):
 
 
 @needs_host
+@pytest.mark.parametrize("key,behavior", [("y", '"allow"'), ("n", '"deny"')])
+def test_h5_a_question_after_the_line_is_answered_and_the_turn_goes_on(tmp_path, key, behavior):
+    """The fourth read and a request to write arrive in one piece."""
+    write = {"file_path": "new.txt", "content": "hello\n"}
+    ask = {"type": "control_request", "request_id": "r1", "request": {
+        "subtype": "can_use_tool", "tool_name": "Write", "tool_use_id": "t9", "input": write}}
+    batch = [use(i, "Read", {"file_path": "t.c"}) for i in range(4)] + [use(9, "Write", write), ask]
+
+    def answer(s, trace):
+        assert wait_trace(s, trace, "box diff-box settled", 20), gui_owner.trace_text(trace)
+        s.key(key, delay=0.5)
+    trace, words, log = host(tmp_path, [{"do": "batch", "o": batch}, {"do": "answer"}], policy="ask", act=answer)
+    assert trace.count("host loop said") == 1, trace
+    assert "host interrupt" not in trace, trace
+    assert behavior in log and "TURN finished" in log, log
+
+
+@needs_host
 def test_h13_a_question_open_while_reads_arrive_is_never_cut(tmp_path):
     ask = {"type": "control_request", "request_id": "r1", "request": {
         "subtype": "can_use_tool", "tool_name": "Write", "tool_use_id": "t9",
@@ -318,6 +336,33 @@ def test_a15_a_plan_reads_again_what_the_user_typed(tmp_path):
     assert "ZZZ" in t, t
 
 
+def test_a18_a_window_opened_again_with_other_text_is_read_again(tmp_path):
+    """The file's window is closed, a program rewrites the file, the user opens
+    it again: a new window that may sit where the old one was."""
+    trace = tmp_path / "ai.trace"
+    (tmp_path / "o.c").write_text("int o;\n")
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+           "XWPE_AI_MOCK_REPLY": "@@TURN@@".join(["TOOL read_file t.c"] * 2 + ["prose"]),
+           "XWPE_AI_TRACE": str(trace)}
+    env.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 9000))
+    with WpeSession(str(tmp_path), SEED, cols=200, env_extra=env, filename="t.c") as s:
+        s.key("\033OR", delay=1.0)
+        s.key("o.c"); s.key("\r", delay=1.0)
+        s.key(ALT.AI); s.key("f"); s._drain(0.5)
+        s.key("study"); s.key("\r", delay=0.8)
+        assert wait_trace(s, trace, "mock request", POLL, 2)
+        s.key("\0331", delay=0.8)
+        s.key("\x17", delay=1.0)
+        (tmp_path / "t.c").write_text("int b = 2;\n")
+        s.key("\033OR", delay=1.0)
+        s.key("t.c"); s.key("\r", delay=1.0)
+        assert wait_screen(s, "int b = 2;", 12), "\n".join(s.display())
+        assert wait_trace(s, trace, "agent end reason=", POLL, 1), gui_owner.trace_text(trace)
+    t = gui_owner.trace_text(trace)
+    assert "agent skip" not in t, t
+    assert _model_was_told(t, "int b = 2;"), t
+
+
 def test_a12_a_plan_reads_an_unchanged_window_once(tmp_path):
     t, _ = run(tmp_path, ["TOOL read_file t.c"] * 2 + ["prose"], None, plan=True)
     assert t.count("agent skip tool=read_file") == 1, t
@@ -354,10 +399,11 @@ def test_a17_a_plan_then_an_agent_begin_from_nothing(tmp_path):
     assert t.count("end reason=loop") == 2 and t.count("agent skip") == 4, t
 
 
-def test_a4_a_b_a_b_is_stopped(tmp_path):
+@pytest.mark.parametrize("plan", [False, True])
+def test_a4_a_b_a_b_is_stopped(tmp_path, plan):
     (tmp_path / "a.txt").write_text("a\n")
     (tmp_path / "b.txt").write_text("b\n")
-    t, _ = run(tmp_path, ["TOOL read_file a.txt", "TOOL read_file b.txt"] * 6 + ["DONE no"])
+    t, _ = run(tmp_path, ["TOOL read_file a.txt", "TOOL read_file b.txt"] * 6 + ["DONE no"], plan=plan)
     assert "reason=loop" in t, t
 
 

@@ -643,8 +643,8 @@ the system resolver.
 with no file written and no command run since, is not run again: the pane says
 `[agent] skipped a repeated <tool> <argument>` and the model reads `(you
 already ran this exact <tool>; nothing has been written since; take the next
-step)`. Two requests are the same when the tool and the first 300 characters of
-the argument match, white space aside. A command is never skipped; one whose
+step)`. Two requests are the same when the tool and the argument match, white
+space aside (of a command, its first 300 characters). A command is never skipped; one whose
 output is byte for byte what the same command printed before, with no write
 between, is answered with `(same output as N turns ago)`. The fourth call in a
 row of the same request (three repeats), or the sixth repeat among the last ten

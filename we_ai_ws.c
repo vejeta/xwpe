@@ -580,10 +580,10 @@ char *wpe_ai_read_scope_file(FENSTER *f, const char *path)
  * @state: receives the number (never 0), or NULL for none.
  *
  * What the user gets: a plan's read is asked about once, taken once, and
- * known by one number without hashing a big window again: an open window's
- * number is its count of changes (the text itself is not walked), a file on
- * the disk is its text's hash (at most 200000 bytes).  Two reads that give
- * the same number saw the same text.
+ * known by one number, the hash of the text it got.  A window's own count of
+ * changes would not do: a window closed and opened again can sit at the same
+ * address with the count begun anew, and other text would pass as already
+ * read.  Two reads that give the same number saw the same text.
  * Return: malloc'd text, or NULL when the file is neither open nor on disk.
  */
 char *wpe_ai_read_scope_file_state(FENSTER *f, const char *path, unsigned long *state)
@@ -592,17 +592,9 @@ char *wpe_ai_read_scope_file_state(FENSTER *f, const char *path, unsigned long *
  const char *full = ws_absolute_path(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
  char *text;
- if (w) {
-  BUFFER *b = e_window_text(w);
-  unsigned long parts[3];
-  parts[0] = (unsigned long)(size_t)w;
-  parts[1] = b->text_serial;
-  parts[2] = (unsigned long)b->mxlines;
-  if (state) *state = wpe_ai_loop_stamp(0, parts, sizeof parts);
-  return ws_window_text(w);
- }
- text = ws_read_file(full, 200000);
- if (state) *state = wpe_ai_loop_stamp(1, text ? text : "", text ? strlen(text) : 0);
+ if (w) text = ws_window_text(w);
+ else   text = ws_read_file(full, 200000);
+ if (state) *state = wpe_ai_loop_stamp(0,text ? text : "", text ? strlen(text) : 0);
  return text;
 }
 

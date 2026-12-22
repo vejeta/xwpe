@@ -1,13 +1,12 @@
-"""The assistant's pane rows at the edge of their memory.
+"""Long lines in the assistant's pane end the run cleanly.
 
-A pane row has room for the bytes of Max. Columns (the assistant's pane: 400),
-the line break and the zero after them, and the pane writes its rows whole
-(a status on the stream row, a tool's request line) or cut at the width.  The
-rows here put one line at, just under and just over each of those limits, as
-an assistant reply and as the query of a web search that goes out to a stand-in
-on 127.0.0.1, so the sanitizer build (wpe-asan) and a malloc that fills freed
-memory (MALLOC_PERTURB_) read every byte a row's writer touches.  The editor
-must still be alive and say what the model asked.
+The rows here send lines as long as a pane row's memory (Max. Columns, 400
+bytes), one less and one more, and around the wrapper's segment room, as an
+assistant reply and as the query of a web search that goes out to a stand-in
+on 127.0.0.1.  The wrapper cuts a line at 80 columns before it reaches a row,
+so these rows hold the wrapper and not the row's own memory: a row wider than
+its room is tested where the room is given, in tests/test_splice.c (cases 25
+and 42), which the sanitizer build stops at the first byte too many.
 """
 import pytest
 from build_config import requires

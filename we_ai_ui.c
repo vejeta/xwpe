@@ -21035,8 +21035,7 @@ static void ai_plan_feed_result(ai_async_op *op, char *result)
  * A file outside the workspace is asked about first, as in the chat and the
  * agent, so a plan cannot read what they could not: nothing of the file is
  * looked at before the answer.  The text is taken once and serves as the
- * state and as the result; an open window's state is its count of changes, so
- * a big window is not walked again for the question.
+ * state (its hash) and as the result.
  * Return: AI_STEP_RESULT.
  */
 static enum ai_tool_step ai_plan_read_file(ai_async_op *op, const char *tool, const char *arg,

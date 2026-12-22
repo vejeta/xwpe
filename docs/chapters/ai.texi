@@ -412,8 +412,8 @@ file or a page (@code{read_file}, @code{read_files}, @code{web_fetch},
 and no command run since, is not run again: the pane says
 @samp{[agent] skipped a repeated @var{tool} @var{argument}} and the model reads
 that it already ran that exact call and should take the next step.  Two calls
-are the same when the tool and the first 300 characters of the argument match,
-white space aside.  A command is never skipped; one that prints what it printed
+are the same when the tool and the argument match, white space aside (of a
+command, its first 300 characters).  A command is never skipped; one that prints what it printed
 before with no write between is answered @samp{(same output as @var{N} turns
 ago)}.  The fourth call in a row of the same request (three repeats), or the sixth
 repeat among the last ten calls,
