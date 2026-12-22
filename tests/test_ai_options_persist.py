@@ -26,7 +26,7 @@ import subprocess
 import pytest
 import procinfo
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, title_pos
+from wpe_driver import WpeSession, ALT, WPE_BIN, title_pos, wait_screen
 
 pytestmark = requires("enable-ai")
 
@@ -121,6 +121,9 @@ def open_dialog(s):
     """Options > AI; returns the rendered dialog rows."""
     s.key(ALT.OPTIONS, delay=0.5)
     s.key("i", delay=0.6)
+    # A busy machine draws the dialog after the key's delay, not within it: the
+    # keys are in the editor's queue and the dialog comes, so wait for it.
+    wait_screen(s, "AI settings")
     disp = s.display()
     assert dialog_open(disp), "the AI settings dialog did not open:\n" + "\n".join(disp)
     return disp
