@@ -31,8 +31,3 @@ F4|we_opt.c|"%.*s", room, text|1|site 13
 
 # Site 15: the language server's name on the bottom bar.
 F4|we_bars.c|keep, server, mark|1|site 15
-
-# Site 18: the command palette's own glyph code.
-F7|we_cmdpal.c|palette_glyph|3|site 18
-F7|we_cmdpal.c|palette_columns|6|site 18
-F7|we_cmdpal.c|palette_put_control|2|site 18
