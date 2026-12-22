@@ -274,3 +274,27 @@ def test_a_double_click_on_the_model_field_leaves_its_list_open(tmp_path):
         srv.shutdown()
     assert any(LIST_HINT in r for r in listed), \
         "a double click on the Model field left no list open:\n" + "\n".join(listed)
+
+
+# @scenario SC-hold-title-01
+@pytest.mark.parametrize("how", ["click", "tap"])
+@pytest.mark.parametrize("opener", ["key", "click"])
+def test_a_press_on_the_open_dropdowns_own_title_closes_it_for_good(tmp_path, how, opener):
+    # As Turbo Vision does: the second press on File closes the dropdown, and it
+    # stays closed (it was said to close and open again).
+    with WpeSession(str(tmp_path), SEED, rows=ROWS, cols=COLS, env_extra=ENV) as s:
+        bar = s.display(drain=0.3)[0]
+        x = bar.index("File") + 1
+        if opener == "key":
+            s.key("\033f", delay=0.6)
+        else:
+            _click(s, x, 0, SETTLE)
+        assert "File-Manager" in "\n".join(s.display(drain=0.4)), "the File menu did not open"
+        if how == "tap":
+            _tap(s, x, 0)
+        else:
+            _click(s, x, 0, SETTLE)
+        assert wait_until(s, lambda: "File-Manager" not in "\n".join(s.display(drain=0))), \
+            "the second press on File did not close the dropdown"
+        later = s.display(drain=0.8)
+    assert "File-Manager" not in "\n".join(later), "the File dropdown opened again"
