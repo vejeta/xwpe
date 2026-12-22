@@ -11012,7 +11012,7 @@ static void ai_op_feed_gauge(ai_async_op *op)
   return;
  op->spin.out_tok = ai_op_tokens_of_reply(op);
  op->spin.ctx_tok = op->ctx_last;
- op->spin.win_tok = wpe_ai_window_known() ? wpe_ai_window_tokens() : 0;
+ op->spin.win_tok = wpe_ai_window_known() ? wpe_ai_window_of_model(op->model) : 0;   /* the model that answers: the fallback's window once the task moved */
 }
 
 /* ----- what the wait says: the glue of the owner we_ai_live.c ------------ */
@@ -11445,7 +11445,7 @@ static void ai_op_note_turn(ai_async_op *op)
   reason = u->reason;
  wpe_ai_trace("agent turn=%d tokens_in=%ld tokens_out=%ld ctx=%d est_before=%zu "
               "reason=%s ms=%ld fold=%d cached=%ld cpt=%d prompt=%ld ctx_used=%ld",
-              op->turns, in, out, wpe_ai_window_tokens(),
+              op->turns, in, out, wpe_ai_window_of_model(op->model),
               ai_ml_bytes(&op->ml) / WPE_AI_BYTES_PER_TOKEN, reason,
               ai_now_ms() - op->turn_start_ms, op->folds, u->cached, wpe_ai_cpt_milli(),
               u->prompt, op->ctx_last);

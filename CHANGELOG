@@ -176,6 +176,10 @@ Bugs fixed in 1.6.x:
   where Ollama's thinking is.  The Connection line of Options > AI names the
   servers that speak this shape, and the manual has a llama.cpp section beside
   Ollama's.
+* When a task outgrew the model's window and moved to the AIModelFallback
+  model, the context figure beside the spinner and the trace's `ctx=` kept
+  naming the first model's window, so the gauge read "ctx 9k/8k" for a model
+  that holds 32k.  They now name the window of the model that answers.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.

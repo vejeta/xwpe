@@ -328,6 +328,15 @@ def test_a_task_that_outgrows_a_small_window_moves_to_the_larger_fallback_model(
     assert "agent end reason=done" in trace, trace
 
 
+# @scenario SC-ai-agent-140
+def test_after_a_move_to_the_fallback_the_trace_and_the_gauge_name_its_window(tmp_path):
+    """The turn the fallback answers is sized by the fallback's window, so `ctx=` of its trace line (the
+    figure the gauge shows beside the tokens used) is 16384 and not the configured model's 4096."""
+    _stub_run(tmp_path, fallback=True, windows={"small": 4096, "big": 16384})
+    windows = [int(n) for n in re.findall(r"agent turn=\d+ .* ctx=(\d+) ", _trace(tmp_path))]
+    assert windows == [4096, 16384], (windows, _trace(tmp_path))
+
+
 # @scenario SC-ai-agent-126
 def test_a_fallback_whose_window_the_server_reports_as_small_is_not_moved_to(tmp_path):
     models, screen = _stub_run(tmp_path, fallback=True, windows={"small": 4096, "big": 4096})
