@@ -61,6 +61,11 @@ Bugs fixed in 1.6.x:
   set it and a stray one could stop it in the first file.  Each file's list
   now goes out as its own request before the program runs, and a line the
   adapter refuses is marked in the file it belongs to.
+* A row of a program file with tabs in it was cut at Max. Columns screen
+  columns, though Max. Columns counts bytes: a row of 52 bytes that two tabs
+  made 68 columns wide lost its last letters in a window 79 columns wide.  It
+  is drawn to the edge of the window now, as a text file always was.  Rows:
+  tests/test_edit_model_followups.py.
 * Show Endmark in a program file (C and the others painted with colours) left
   out the mark after a row as wide as Max. Columns: a row that goes on showed
   no backslash and a full line showed no dollar sign, though the window had

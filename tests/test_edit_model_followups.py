@@ -135,6 +135,19 @@ def test_show_endmark_marks_a_row_as_wide_as_max_columns(tmp_path, name):
     assert rows[4].endswith("z" * 60 + "$"), rows[4]
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("name", ["t.txt", "t.c"])
+def test_a_row_with_tabs_is_drawn_to_the_edge_of_the_window(tmp_path, name):
+    """Max. Columns counts the bytes of a row, tabs take more columns: a row
+    of 52 bytes that two tabs make 68 columns wide is drawn whole in a window
+    79 columns wide, in a C file as in a text file."""
+    row = "\t\t" + "abcdefghi " * 5
+    with EditSession(str(tmp_path), row + "\n", filename=name,
+                     xwperc="[General]\nMaxColumn : 60\nTab : 8\n") as s:
+        shown = s.display()[2][1:78].rstrip()
+    assert shown == (" " * 16 + "abcdefghi " * 5).rstrip(), shown
+
+
 WRAPPED = " ".join("w%03d" % i for i in range(30))
 WRAP_WIDTH = "[General]\nMaxColumn : 60\n"
 

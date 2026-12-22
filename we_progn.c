@@ -318,7 +318,7 @@ void e_pr_c_line(int y, FENSTER *f)
   }
  if (fsw)
   hollow = e_d_brk_drawn_hollow(f->datnam, y + 1);
- for (j = s->c.x; i < wpe_row_len(b, y) && j < NUM_COLS_ON_SCREEN_SAFE + s->c.x - 1; i++, j++)
+ for (j = s->c.x; i < wpe_row_len(b, y) && j < NUM_COLS_ON_SCREEN + s->c.x - 1; i++, j++)
  {
   frb = e_syntax_colour_at(s, &walk, i, wpe_row_len(b, y));
   if ( y == s->da.y && i >= s->da.x && i < s->de.x )
@@ -330,7 +330,7 @@ void e_pr_c_line(int y, FENSTER *f)
   else if ( y == s->fa.y && i >= s->fa.x && i < s->fe.x )
    frb = s->fb->ek.fb;
 #else
- for (j = s->c.x; i < wpe_row_len(b, y) && j < NUM_COLS_ON_SCREEN_SAFE + s->c.x - 1; i++, j++)
+ for (j = s->c.x; i < wpe_row_len(b, y) && j < NUM_COLS_ON_SCREEN + s->c.x - 1; i++, j++)
  {
   frb = e_syntax_colour_at(s, &walk, i, wpe_row_len(b, y));
   if ( y == s->fa.y && i >= s->fa.x && i < s->fe.x )
