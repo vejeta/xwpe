@@ -29,8 +29,8 @@ What changed from the old recording: a row now holds all 120 characters
 of Max. Columns, and the wrap comes with the next character typed. Before,
 a row took only 118 and the 119th wrapped it.
 
-To decide: the blank where the line wrapped stays at the end of the first
-row (it is still in the file, between `w021` and `w022`).
+Decided: as recorded. The blank where the line wrapped stays at the end of
+the first row (it is still in the file, between `w021` and `w022`).
 
 ## enter_autoindent (C file, auto-indent on)
 
@@ -48,8 +48,8 @@ its indent; this golden does not press Ctrl-U, so it does not show that.
   `    b` before the `b`. Return: `    $` stays above and `    b` goes down
   with its indent, cursor before the `b`.
 
-To decide: a Return leaves the line of blanks it indented as it was
-(`    $`), so pressing Return twice leaves trailing blanks in the file.
+Decided: as recorded. A Return leaves the line of blanks it indented as it
+was (`    $`), so pressing Return twice leaves trailing blanks in the file.
 
 ## backspace_joins (plain text)
 
@@ -132,10 +132,13 @@ user decides first. `[` and `]` mark the selection in the pictures.
 - Ctrl-K X marks the whole text. Typing `x` leaves `x|$`. Ctrl-U brings all
   three lines back and the whole text marked.
 
-To decide: after that Ctrl-U the cursor stands at the start of the second
-line, not at the start of the text. It is where the owner left it after
-putting the first line back, the same rule the open question about where
-Ctrl-U leaves the cursor already names; the model follows the editor.
+Left out of the approved list: the modified count after that Ctrl-U is
+`save=116` in the recording and `save=56` in the editor now (after the
+typed `x` it is 38 in both): the editor was changed after the recording
+and now adds only the bytes the Undo brings back. The golden has to be
+recorded again with the tree's generator before it is approved; the
+cursor (behind the text that came back, as the editor does it, D283) and
+the block agree with the model.
 
 ## sel_block_line_then_type
 
@@ -164,6 +167,10 @@ Pascal.
   at the start of the second line, one step. Ctrl-U brings back both lines
   and the selection; Ctrl-R breaks the line again.
 
+Left out of the approved list, for the reason given under
+sel_block_all_then_type: the modified count after Ctrl-U is `save=90` in the
+recording and `save=50` in the editor now. Record it again first.
+
 ## sel_tab_one_line_replaces
 
 - `h[el]lo`: Tab replaces the two letters by a tab. Home, Shift-Down marks
@@ -185,9 +192,9 @@ Pascal.
   Result: `    int a = 1;$ $     b$ $ $` with the indent kept only on the line
   typed on; every empty line is empty.
 
-To decide: Ctrl-U after Up brings the four blanks back with the cursor
-move (one step). After it the blanks are no longer taken off when the
-cursor leaves again.
+Decided: as recorded. Ctrl-U after Up brings the four blanks back with the
+cursor move (one step). After it the blanks are no longer taken off when
+the cursor leaves again.
 
 ## Save and the final line break (tests/test_selection_mode.py)
 
@@ -196,8 +203,8 @@ These are not traces: the file on disk is what they show.
 - save_keeps_no_final_newline (Keep Final newline on): a file `a\nb` with no
   final line break is saved as `a\nb`. With it off (Borland), as `a\nb\n`.
 - save_empty_stays_empty (on): an empty file is saved empty. Off: `\n`.
-  To decide: the second is the one odd case the editor has always had; the
-  user may want it changed for the Borland style too.
+  Decided: as recorded. The second is the one odd case the editor has
+  always had.
 - save_new_file_as_typed (on): a new file in which `q` was typed is saved
   as `q`. Off: `q\n`.
 
@@ -220,8 +227,8 @@ agrees with all four.
   carriage return. `x` typed on the first row, then Save: the disk is
   `xa CR LF b CR LF`.
 
-To decide: the file stays CRLF as read; the original did the same (it read
-any file with a carriage return as DOS).
+Decided: as recorded. The file stays CRLF as read; the original did the
+same (it read any file with a carriage return as DOS).
 
 ## save_mixed_untouched (plain text)
 
@@ -230,16 +237,17 @@ any file with a carriage return as DOS).
   the screen `^M`). `x` typed, then Save: only the first row changes on disk
   (`xa CR LF b LF c CR LF`).
 
-To decide: the original made this whole file CRLF on its first Save; this
-keeps each line as it was, so Save changes only the lines you changed.
+Decided: as recorded. The original made this whole file CRLF on its first
+Save; this keeps each line as it was, so Save changes only the lines you
+changed.
 
 ## save_lone_cr_kept (plain text)
 
 - `a CR b LF`. The carriage return is not before a line break, so it stays
   in the row (`a^Mb`). `x` typed, then Save: `xa CR b LF` on disk.
 
-To decide: the original dropped the carriage return; this writes it back
-where it was.
+Decided: as recorded. The original dropped the carriage return; this writes
+it back where it was.
 
 ## eol_toggle_to_lf (plain text)
 
@@ -247,8 +255,9 @@ where it was.
   once, the window counts one changed line (`save=10`) and no undo step is
   made (`ud=0`). Save writes `a LF b LF` and clears the count.
 
-To decide: Ctrl-U after the command takes back the last change of the text
-and leaves the style (the command again gives the first style back).
+Decided: as recorded. Ctrl-U after the command takes back the last change
+of the text and leaves the style (the command again gives the first style
+back).
 
 ## Line commands, Modern style: two goldens offered
 
@@ -277,8 +286,8 @@ manual is docs/chapters/editor.texi, "Comment, move and copy lines".
   (`y=5 x=7`, `mb=2,9`), and Ctrl-Y as they were after it (`y=5 x=1`,
   `mb=2,6`). Shift-Up then shortens the same selection to `y=4`.
 
-To decide: nothing; this follows the decision that a line command keeps the
-cursor on its text and the block on its lines (the design's row 2).
+Decided: as recorded. This follows the decision that a line command keeps
+the cursor on its text and the block on its lines (the design's row 2).
 
 ## move_line_down_with_breakpoint (C file, Modern style)
 
@@ -292,5 +301,5 @@ cursor on its text and the block on its lines (the design's row 2).
   copy, and the copy has no breakpoint (the breakpoints stay on the first
   `a`, row 1, and on `c`, now row 3).
 
-To decide: nothing; a breakpoint travels with its line (the design's
+Decided: as recorded. A breakpoint travels with its line (the design's
 rule `line_identity`) and a copy carries none.
