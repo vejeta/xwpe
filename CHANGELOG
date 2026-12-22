@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The copy of a program's output that Alt-F5 replays no longer grows
+  without end.  It keeps the last megabyte; when the oldest text goes, a
+  first line says "[earlier output was dropped]".
 * Go to cursor as the first command now runs to the cursor's line under pdb
   and a68g (it ran to the end of the program), and under a debug adapter
   the cursor's line goes out with the start, so a line the program reaches

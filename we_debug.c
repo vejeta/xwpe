@@ -26,6 +26,7 @@
 #include "we_startplan.h"
 #include "we_waitline.h"
 #include "we_progrow.h"
+#include "we_outtrim.h"
 
 #ifdef DEBUGGER
 
@@ -288,6 +289,9 @@ char e_d_pty_slave_name[128];
    program and whatever it started have ended.  Set by the readers of the
    master, cleared when the pty is opened or closed. */
 static int e_d_pty_hung = 0;
+/* The most the capture of a program's output holds (Alt-F5 replays it): past
+   it the oldest text gives way, with a line at the top that says so. */
+#define E_D_PROG_OUTPUT_MAX (1024 * 1024)
 char *e_d_prog_output = NULL;
 int e_d_prog_output_len = 0;
 int e_d_prog_output_cap = 0;
@@ -1287,6 +1291,10 @@ static int e_d_prog_output_take(const char *data, int len)
 {
  if (e_d_prog_output_reserve(len + 1) < 0)
   return(-1);
+ if (e_d_prog_output_len + len + 1 > E_D_PROG_OUTPUT_MAX &&
+     e_d_prog_output_reserve((int)strlen(WPE_OUTTRIM_MARK) + 1) == 0)
+  wpe_outtrim_make_room(e_d_prog_output, &e_d_prog_output_len,
+                        &e_d_prog_shown, E_D_PROG_OUTPUT_MAX, len);
  memcpy(e_d_prog_output + e_d_prog_output_len, data, len);
  e_d_prog_output_len += len;
  e_d_prog_output[e_d_prog_output_len] = '\0';

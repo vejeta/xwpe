@@ -78,6 +78,7 @@ we_SOURCES = \
   we_cancel.c \
   we_waitline.c \
   we_progrow.c \
+  we_outtrim.c \
   we_pmsg.c \
   we_buffer.c \
   we_closed.c \
@@ -375,6 +376,7 @@ noinst_HEADERS = \
   we_buffer.h \
   we_waitline.h \
   we_progrow.h \
+  we_outtrim.h \
   we_winkind.h \
   we_sanitize.h \
   we_synrow.h \
@@ -1090,6 +1092,9 @@ test_mousedrain_CFLAGS = $(TEST_CFLAGS)
 test_gpm_ended_SOURCES = tests/test_gpm_ended.c we_gpm.c
 test_gpm_ended_CFLAGS = $(AM_CFLAGS)
 
+test_outtrim_SOURCES = tests/test_outtrim.c we_outtrim.c
+test_outtrim_CFLAGS = $(TEST_CFLAGS)
+
 # The string a signal handler writes to give the terminal back: we_termrelease.c
 # only, no curses, always runs.
 test_termrelease_SOURCES = tests/test_termrelease.c we_termrelease.c
@@ -1299,6 +1304,10 @@ TESTS += tests/check-seen-rows.sh
 # The console mouse stops being watched when gpmd ends.
 check_PROGRAMS += test_gpm_ended
 TESTS += test_gpm_ended
+
+# The capture of a program's output keeps its newest text below a size.
+check_PROGRAMS += test_outtrim
+TESTS += test_outtrim
 
 # The window owner alone ends and releases windows.  F1-F6 check the old name,
 # drop/reap sites, structured uses after close, persistent holder notices,

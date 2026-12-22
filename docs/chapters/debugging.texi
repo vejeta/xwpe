@@ -801,7 +801,9 @@ colour, cursor positioning, a TUI, a progress bar).  For that, the
 Borland @dfn{User Screen} on @kbd{Alt-F5} replays the program's own
 full screen verbatim, then returns to the editor on any key.  Pressed
 while the program runs, it shows what the program has printed so far,
-without waiting for it to stop printing.  This works
+without waiting for it to stop printing.  The editor keeps the last
+megabyte of what a program prints for it: past that the oldest text is
+dropped, and a first line says so.  This works
 in the console (@command{wpe}) and in @command{xwpe} on X11 and on
 Wayland.  @command{xwpe} has no terminal to hand back, so it interprets
 the program's output with an embedded terminal and paints the result in
