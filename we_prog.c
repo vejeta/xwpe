@@ -8958,6 +8958,10 @@ static void e_prj_skip_comment_rest(FILE *fp, char *str)
    overflows nothing, and the user is told once the project is read. */
 static int e_prj_nul_lines;
 
+/* The project the user was told of a NUL line in: said once per project, not
+   at each read of it (Add reads the project again), until another is opened. */
+static char e_prj_nul_told[WPE_PATH_SIZE];
+
 /**
  * e_prj_fgets - Read one line of a project file, or the first @size - 1 bytes of it.
  * @buf: the room; @size: its size; @fp: the file.
@@ -9142,7 +9146,11 @@ static int e_prj_parse_vars(FENSTER *f, FILE *fp)
  }
  if (e_prj_nul_lines > 0)
  {
-  e_message(0, "The project file holds a line with a NUL byte. The line was left out.", f);
+  if (strcmp(e_prj_nul_told, e_prog.project) != 0)
+  {
+   e_message(0, "The project file holds a line with a NUL byte. The line was left out.", f);
+   wpe_fmt_shown(e_prj_nul_told, WPE_FMT_ARRAY_SIZE(e_prj_nul_told), "%s", e_prog.project);
+  }
   e_prj_nul_lines = 0;
  }
  return(0);
@@ -11114,6 +11122,7 @@ static void e_prj_forget_told(void)
 {
  e_prj_told[0] = '\0';
  e_prj_told_sig = 0;
+ e_prj_nul_told[0] = '\0';
 }
 
 /**

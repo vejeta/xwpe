@@ -269,7 +269,8 @@ Bugs fixed in 1.6.x:
   group, and for a link goes beside the link's target, so the link lives.
   Where no such file can be made the save says so and leaves the options as
   they were.  A project's install lines survive CR LF line ends, a project
-  with NUL bytes is saved (the line with them is left out and said), and a
+  with NUL bytes is saved (the line with them is left out and said once per
+  project, not at each read of it), and a
   containment word with a blank at its end is the word.
 * The project file is written through the same side-file function as the
   options, after the question about another file.  A folder that takes no
