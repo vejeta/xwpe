@@ -613,7 +613,11 @@ key that sets the wait. The model
 list (Alt-M) has its own 5 s deadline; the picker opens at once and says
 `listing models from host:port ... (Esc cancels)` until the list fills it,
 Up/Down/PgUp/PgDn typed meanwhile move the selection once it is there, and
-Esc abandons it with `listing cancelled`. A list that a field of Options > AI
+Esc abandons it with `listing cancelled`. The model list and the provider list
+take the mouse as the menus do: a click on a row chooses it, the wheel moves
+the selection three rows, and a click off the list closes it. Both show every
+entry there is (a server's whole reply, every saved provider); they used to
+stop at 32. A list that a field of Options > AI
 opens drops down from that field, as a history list does: the model list under
 the Model field, the provider list (Alt-V) under the Provider field, each with
 its text at the field's own column, and above the field when the rows below it

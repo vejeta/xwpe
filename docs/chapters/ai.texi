@@ -255,7 +255,10 @@ the dialog (@key{Alt-M}) has its own deadline of 5 seconds; the picker opens
 at once and says @samp{listing models from @var{host}:@var{port} @dots{} (Esc
 cancels)} until the list fills it.  Up, Down, PgUp and PgDn typed meanwhile
 move the selection once the list is there, and @key{Esc} abandons it with
-@samp{listing cancelled}.  A web page the agent or the chat reads
+@samp{listing cancelled}.  The model list and the provider list take the mouse
+as the menus do: a click on a row chooses it, the wheel moves the selection
+three rows, and a click off the list closes it.  Both show every entry there
+is, a server's whole reply and every saved provider.  A web page the agent or the chat reads
 (@code{web_fetch}, @code{web_search}) is read the same way, with the editor
 taking keys, and @key{Esc} ends the task.  The host name itself is looked up
 before the deadline starts: a numeric address or @code{localhost} resolves at

@@ -55,13 +55,14 @@ we_ai_ui.c:e_ai_opt_advanced:* 12 dialog field editing
 we_ai_ui.c:ai_adv_add_host_folders:* 4 dialog field editing
 we_ai_ui.c:e_ai_options:* 23 dialog field editing
 we_ai_ui.c:e_ai_opt_pick_model:* 1 dialog field editing
-we_ai_ui.c:e_ai_pick:* 5 dialog field editing
+we_ai_ui.c:e_ai_pick:* 7 dialog field editing
+we_ai_ui.c:ai_list_mouse:WPE_ESC 1 dialog field editing
 we_ai_ui.c:ai_mp_refresh:AltM 1 dialog field editing
 we_ai_ui.c:ai_mp_rows_shown:AltM 1 dialog field editing
 we_ai_ui.c:ai_mp_reason_wrap:AltM 1 dialog field editing
 we_ai_ui.c:e_ai_opt_pick_provider:AltV 1 dialog field editing
 we_ai_ui.c:ai_mp_key:* 1 dialog field editing
-we_ai_ui.c:ai_pick_move:* 4 dialog field editing
+we_ai_ui.c:ai_pick_move:* 6 dialog field editing
 we_ai_ui.c:e_ai_prompt:* 10 dialog field editing
 we_ai_ws.c:ws_review_answer:* 1 dialog field editing
 we_ai_ws.c:ws_review_commit:* 1 dialog field editing
@@ -329,7 +330,7 @@ we_ai_ui.c:ai_chat_key_is_printable:* 9 AI pane text keys
 we_ai_ui.c:ai_complete_insert:* 1 AI pane text keys
 we_ai_ui.c:ai_conv_after_process:* 1 AI pane text keys
 we_ai_ui.c:ai_edit_done:* 2 AI pane text keys
-we_ai_ui.c:ai_mp_key_listed:* 6 AI pane text keys
+we_ai_ui.c:ai_mp_key_listed:* 8 AI pane text keys
 we_ai_ui.c:ai_mp_key_listing:* 6 AI pane text keys
 we_ai_ui.c:ai_plan_finish:* 1 AI pane text keys
 we_ai_ui.c:ai_utf8_continues:* 1 AI pane text keys

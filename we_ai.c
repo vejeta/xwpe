@@ -3359,7 +3359,7 @@ int wpe_ai_list_models_now(int backend, char **names, int max)
  return WPE_AI_LIST_ONLINE;
 }
 
-/* The most names one listing hands over. */
+/* The most names a backend lists without asking a server. */
 #define AI_LIST_NAMES_MAX WPE_AI_MODELS_MAX
 /* The most headers a listing request carries. */
 #define AI_LIST_HEADERS_MAX 8
@@ -3377,42 +3377,55 @@ struct wpe_ai_listing {
 
 /**
  * ai_listing_names - Read the model names out of a listing's JSON body.
- * @backend: whose shape the body has; @body: the JSON; @names, @max: the list
- * to fill; @errbuf, @errsz: the reason when the body is not a listing.
+ * @backend: whose shape the body has; @body: the JSON; @names: receives a
+ * malloc'd array of malloc'd names, as many as the reply holds (NULL when
+ * there are none); @errbuf, @errsz: the reason when the body is not a listing.
+ *
+ * What the user gains: every model the server lists is offered, however many.
  *
  * Return: how many names were read, or -1.
  */
-static int ai_listing_names(int backend, const char *body, char **names, int max,
+static int ai_listing_names(int backend, const char *body, char ***names,
                             char *errbuf, size_t errsz)
 {
  struct json_object *o, *arr, *it, *nm;
  const char *key = "models", *field = "name";      /* ollama /api/tags */
+ char **list = NULL;
  int i, cnt = 0, len;
+ *names = NULL;
  o = json_tokener_parse(body);
  if (!o) { if (errbuf) snprintf(errbuf, errsz, "unexpected model-list reply"); return -1; }
  if (backend == WPE_AI_OPENAI) { key = "data"; field = "id"; }
  if (json_object_object_get_ex(o, key, &arr)) {
   len = json_object_array_length(arr);
-  for (i = 0; i < len && cnt < max; i++) {
+  if (len > 0) list = calloc((size_t)len, sizeof *list);
+  if (len > 0 && !list) {
+   json_object_put(o);
+   if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory");
+   return -1;
+  }
+  for (i = 0; i < len; i++) {
    it = json_object_array_get_idx(arr, i);
    if (json_object_object_get_ex(it, field, &nm))
-    names[cnt++] = ai_strdup(json_object_get_string(nm));
+    list[cnt++] = ai_strdup(json_object_get_string(nm));
   }
  }
  json_object_put(o);
+ *names = list;
  return cnt;
 }
 
 /**
  * ai_listing_answer - Turn the listing's GET into names, or the reason none came.
- * @l: the listing; @got: how the GET ended; @names: room for
- * AI_LIST_NAMES_MAX; @why, @whysz: the reason when there are none.
+ * @l: the listing; @got: how the GET ended; @names: receives the names (see
+ * ai_listing_names); @why, @whysz: the reason when there are none.
  *
  * Return: the number of names, or -1.
  */
 static int ai_listing_answer(const struct wpe_ai_listing *l, const wpe_http_got *got,
-                             char **names, char *why, size_t whysz)
+                             char ***names, char *why, size_t whysz)
 {
+ *names = NULL;
  if (got->how != WPE_HTTP_GOT_DONE) {
   snprintf(why, whysz, "%s", got->why);
   return -1;
@@ -3421,7 +3434,7 @@ static int ai_listing_answer(const struct wpe_ai_listing *l, const wpe_http_got 
   ai_listing_http_error(got->status, got->body, got->phrase, why, whysz);
   return -1;
  }
- return ai_listing_names(l->backend, got->body, names, AI_LIST_NAMES_MAX, why, whysz);
+ return ai_listing_names(l->backend, got->body, names, why, whysz);
 }
 
 /**
@@ -3445,11 +3458,11 @@ static void ai_listing_trace(const char *path, int rc, int status, int nh,
 static void ai_listing_got(const wpe_http_got *got, void *ud)
 {
  struct wpe_ai_listing *l = ud;
- char *names[AI_LIST_NAMES_MAX];
+ char **names = NULL;
  char why[AI_LISTING_WHY_MAX];
  int n, i, rc = 0;
  why[0] = '\0';
- n = ai_listing_answer(l, got, names, why, sizeof why);
+ n = ai_listing_answer(l, got, &names, why, sizeof why);
  if (got->how != WPE_HTTP_GOT_DONE)
   rc = -1;
  ai_listing_trace(l->path, rc, got->status, l->nh, why,
@@ -3458,6 +3471,7 @@ static void ai_listing_got(const wpe_http_got *got, void *ud)
  l->done(n, names, why, l->ud);
  for (i = 0; i < n; i++)
   free(names[i]);
+ free(names);
  free(l);
 }
 

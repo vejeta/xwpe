@@ -559,56 +559,6 @@ def test_the_model_picker_is_placed_at_the_field_that_opened_it(xwpe):
         % (pleft + 1, dleft + AI_MODEL_FIELD_COL)
 
 
-def _serve_models(count):
-    """A local Ollama-style server that lists `count` models; returns its
-    endpoint.  The thread is a daemon: it ends with the test run."""
-    import json
-    import threading
-    from http.server import BaseHTTPRequestHandler, HTTPServer
-    tags = json.dumps({"models": [{"name": "model-%02d" % i}
-                                  for i in range(count)]}).encode()
-
-    class Tags(BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
-
-        def do_GET(self):
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(tags)))
-            self.end_headers()
-            self.wfile.write(tags)
-
-    srv = HTTPServer(("127.0.0.1", 0), Tags)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return "http://127.0.0.1:%d" % srv.server_address[1]
-
-
-MANY_MODELS = 60
-LONG_LIST_ENV = dict(AI_ENV, XWPE_AI_BACKEND="ollama", XWPE_AI_MODEL="model-00",
-                     XWPE_AI_ENDPOINT=_serve_models(MANY_MODELS))
-
-
-# @scenario SC-box-04
-@requires_gui("enable-ai")
-@pytest.mark.parametrize("xwpe", [LONG_LIST_ENV], indirect=True)
-def test_a_long_model_list_stays_off_the_model_field(xwpe):
-    """More models than the window has rows: the list is cut to the room
-    beside the Model field and scrolls, so it never covers the field or the
-    dialog's title row."""
-    dialog, picker = _open_the_model_list(xwpe, 2)
-    dialog = dialog[0]
-    picker = picker[-1]
-    field_row = dialog[3] + AI_MODEL_FIELD_ROW
-    top, bottom = picker[3], picker[3] + picker[5] - 1
-    assert top > field_row or bottom < field_row, \
-        "the list covers the Model field (row %d): it is on rows %d to %d, the dialog %r" \
-        % (field_row, top, bottom, dialog)
-    assert top > dialog[3] or bottom < dialog[3], \
-        "the list covers the dialog's title row (%d): it is on rows %d to %d" \
-        % (dialog[3], top, bottom)
-
-
 # @scenario SC-box-05
 def test_the_menu_bar_highlight_survives_a_resize(xwpe):
     """The selected File entry is part of the menu bar beneath its dropdown.

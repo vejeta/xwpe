@@ -550,7 +550,8 @@ wpe_ai_fetch *wpe_ai_web_fetch_start(const char *url, size_t maxbytes,
 void          wpe_ai_web_fetch_cancel(wpe_ai_fetch *f);
 
 /* ----- the models a backend offers ----------------------------------------- */
-/* The most names one listing hands over. */
+/* The most names a backend lists without asking a server (an endpoint's own
+ * list has no such bound: it is as long as the reply). */
 #define WPE_AI_MODELS_MAX 32
 /* wpe_ai_list_models_now / wpe_ai_ensure_model_now: the list is the server's. */
 #define WPE_AI_LIST_ONLINE (-2)

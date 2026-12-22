@@ -13436,6 +13436,39 @@ static int ai_picker_list_rows(int key, int n, int frame_rows)
  return rows;
 }
 
+/* What a click in a picker's list means besides a row. */
+#define AI_LIST_MOUSE_OUTSIDE (-1)   /* off the box: closes it, as in the menus */
+#define AI_LIST_MOUSE_NONE    (-2)   /* on the frame or cut short: nothing to do */
+/* The most rows the click lookup can name (a row's marker fits an OPTK code). */
+#define AI_LIST_MOUSE_ROWS_MAX 120
+
+/**
+ * ai_list_mouse - Which row of a picker's list a click chose.
+ * @box: the picker's box; @top: the first row shown; @vis: the rows shown;
+ * @n: the rows the list has.
+ *
+ * What the user gains: a click chooses the row under it and a click off the
+ * box closes the list, as in the menu dropdowns, whose click owner
+ * (e_m2_mouse) reads it; both pickers share this one reading.
+ *
+ * Return: the row's index, AI_LIST_MOUSE_OUTSIDE or AI_LIST_MOUSE_NONE.
+ */
+static int ai_list_mouse(const WpeBox *box, int top, int vis, int n)
+{
+ OPTK rows[AI_LIST_MOUSE_ROWS_MAX];
+ int i, c;
+
+ if (vis > AI_LIST_MOUSE_ROWS_MAX) vis = AI_LIST_MOUSE_ROWS_MAX;
+ memset(rows, 0, sizeof rows);
+ for (i = 0; i < vis; i++)
+  rows[i].o = (char)(i + 1);              /* the row's place in the box, from 1 */
+ c = e_m2_mouse(box->at.bx_left, box->at.bx_top, box->at.bx_right,
+                box->at.bx_bottom, rows);
+ if (c == WPE_ESC) return AI_LIST_MOUSE_OUTSIDE;
+ if (c >= 1 && c <= vis && top + c - 1 < n) return top + c - 1;
+ return AI_LIST_MOUSE_NONE;
+}
+
 /* e_ai_pick - a SCROLLABLE single-choice list in a boxed overlay.  Up/Down move
  * the selection, PgUp/PgDn page, Enter confirms, Esc cancels; the selected row is
  * highlighted.  Unlike a fixed radio group it has no length cap, so a backend
@@ -13550,6 +13583,8 @@ static WpeBoxDrawn ai_pick_move(ai_pick_box *s, int c)
  else if (c == CDO) { if (s->sel < s->n - 1) s->sel++; }
  else if (c == BUP) { s->sel -= s->vis; if (s->sel < 0) s->sel = 0; }
  else if (c == BDO) { s->sel += s->vis; if (s->sel > s->n - 1) s->sel = s->n - 1; }
+ else if (c == WPE_SCROLL_UP) { s->sel -= WPE_WHEEL_LINES; if (s->sel < 0) s->sel = 0; }
+ else if (c == WPE_SCROLL_DOWN) { s->sel += WPE_WHEEL_LINES; if (s->sel > s->n - 1) s->sel = s->n - 1; }
  if (s->box.pic) e_close_view((PIC *)s->box.pic, 1);
  s->box.pic = NULL;
  return wpe_box_redraw(&s->box);
@@ -13586,7 +13621,14 @@ static int e_ai_pick(FENSTER *f, const char *title, const char *const *labels,
  fk_cursor(0);
  for (;;) {
   int c = wpe_paint_modal_getch();
-  if (c == CUP || c == CDO || c == BUP || c == BDO) {
+  if (c == -1) {                       /* a click */
+   int row = ai_list_mouse(&s.box, s.top, s.vis, s.n);
+   if (row == AI_LIST_MOUSE_OUTSIDE) break;
+   if (row >= 0) { ret = row; break; }
+   continue;
+  }
+  if (c == CUP || c == CDO || c == BUP || c == BDO ||
+      c == WPE_SCROLL_UP || c == WPE_SCROLL_DOWN) {
    if (ai_pick_move(&s, c) != WPE_BOX_DRAWN) break;
    continue;
   }
@@ -13708,7 +13750,7 @@ typedef struct {
  FENSTER        *f;
  wpe_ai_listing *listing;                 /* out while state is AI_MP_LISTING */
  int             state;
- char           *names[WPE_AI_MODELS_MAX];
+ char          **names;                   /* the models, as many as the reply held */
  int             n;
  int             sel, top, vis;
  int             moves;                   /* rows typed ahead (Up -1, Down +1) */
@@ -14000,7 +14042,8 @@ static void ai_mp_take_names(ai_model_picker *p, char **names, int n)
 {
  int i;
  p->n = 0;
- for (i = 0; i < n && i < WPE_AI_MODELS_MAX; i++) {
+ p->names = calloc((size_t)(n > 0 ? n : 1), sizeof *p->names);
+ for (i = 0; p->names && i < n; i++) {
   p->names[p->n] = strdup(names[i]);
   if (p->names[p->n]) p->n++;
  }
@@ -14019,7 +14062,7 @@ static void ai_mp_take_names(ai_model_picker *p, char **names, int n)
            e_ai_endpoint ? e_ai_endpoint : "?");
  else
   snprintf(p->title, sizeof p->title, "Model (%d available)", p->n);
- p->state = AI_MP_LISTED;
+ if (p->n > 0) p->state = AI_MP_LISTED;
 }
 
 /**
@@ -14058,7 +14101,9 @@ static void ai_mp_listed(int n, char **names, const char *why, void *ud)
  p->listing = NULL;
  if (n > 0)
   ai_mp_take_names(p, names, n);
- else {
+ if (p->state != AI_MP_LISTED && n > 0)
+  why = "out of memory";
+ if (p->state != AI_MP_LISTED) {
   ai_mp_keep_reason(p, why);
   p->state = AI_MP_FAILED;
  }
@@ -14092,8 +14137,30 @@ static int ai_mp_key_listed(ai_model_picker *p, int c)
  else if (c == CDO) p->sel++;
  else if (c == BUP) p->sel -= p->vis;
  else if (c == BDO) p->sel += p->vis;
+ else if (c == WPE_SCROLL_UP) p->sel -= WPE_WHEEL_LINES;
+ else if (c == WPE_SCROLL_DOWN) p->sel += WPE_WHEEL_LINES;
  ai_mp_clamp(p);
  return AI_MP_GO_ON;
+}
+
+/**
+ * ai_mp_click - A click while the picker shows its box.
+ * @p: the picker.  Return: AI_MP_*.
+ *
+ * In the list a click chooses the row under it and a click off the box closes
+ * the list; while the list is awaited or says why it is empty the click is
+ * read to its end and only the closing box reacts.
+ */
+static int ai_mp_click(ai_model_picker *p)
+{
+ int row = ai_list_mouse(&p->box, p->top, p->vis, p->n);
+
+ if (p->state == AI_MP_FAILED) return AI_MP_CLOSED;
+ if (p->state != AI_MP_LISTED) return AI_MP_GO_ON;
+ if (row == AI_LIST_MOUSE_OUTSIDE) return AI_MP_CLOSED;
+ if (row < 0) return AI_MP_GO_ON;
+ p->sel = row;
+ return AI_MP_CHOSEN;
 }
 
 /**
@@ -14103,6 +14170,7 @@ static int ai_mp_key_listed(ai_model_picker *p, int c)
 static int ai_mp_key(ai_model_picker *p, int c)
 {
  if (c == WPE_RESIZE) return AI_MP_GO_ON;      /* the owner has laid the box out again */
+ if (c == -1) return ai_mp_click(p);
  if (p->state == AI_MP_LISTING) return ai_mp_key_listing(p, c);
  if (p->state == AI_MP_LISTED) return ai_mp_key_listed(p, c);
  return AI_MP_CLOSED;                          /* the reason box: any key closes */
@@ -14183,6 +14251,8 @@ static void ai_mp_free(ai_model_picker *p)
  wpe_ai_list_models_cancel(p->listing);
  p->listing = NULL;
  for (i = 0; i < p->n; i++) free(p->names[i]);
+ free(p->names);
+ p->names = NULL;
  p->n = 0;
 }
 
@@ -14563,16 +14633,18 @@ static void ai_opt_save_provider_as(FENSTER *f)
 static int e_ai_opt_pick_provider(FENSTER *f)
 {
  int np = wpe_ai_provider_count();
- const char *labels[34];
- char names[32][WPE_AI_PROVIDER_NAME_MAX + 1];
- int i, n = 0, sel, key_typed;
- for (i = 0; i < np && n < 32; i++) {
-  snprintf(names[n], sizeof names[n], "%s", wpe_ai_provider_get(i)->name);
-  labels[n] = names[n];
-  n++;
+ const char **labels = calloc((size_t)np + 1, sizeof *labels);
+ int i, sel, key_typed;
+ if (!labels) {
+  e_error(e_msg[ERR_LOWMEM], 1, f->fb);
+  fk_cursor(0);
+  return -1;
  }
- labels[n++] = "[ + Save current as... ]";
- sel = e_ai_pick(f, "AI providers", labels, n, 0, AltV);
+ for (i = 0; i < np; i++)
+  labels[i] = wpe_ai_provider_get(i)->name;
+ labels[np] = "[ + Save current as... ]";
+ sel = e_ai_pick(f, "AI providers", labels, np + 1, 0, AltV);
+ free(labels);
  if (sel < 0) { fk_cursor(0); return -1; }
  key_typed = ai_opt_commit_connection_fields(g_ai_opt_dlg);
  if (sel < np)

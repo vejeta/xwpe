@@ -147,7 +147,6 @@ FMT|we_ai_ui.c|e_ai_host|2|move
 FMT|we_ai_ui.c|e_ai_menu_items|4|move
 FMT|we_ai_ui.c|e_ai_menu_read_folders|1|move
 FMT|we_ai_ui.c|e_ai_opt_pick_model|1|move
-FMT|we_ai_ui.c|e_ai_opt_pick_provider|1|move
 FMT|we_ai_ui.c|ai_pick_draw|1|move
 FMT|we_ai_ui.c|e_ai_prompt1|1|move
 FMT|we_ai_ui.c|e_ai_prompt|1|move
