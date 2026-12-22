@@ -2883,6 +2883,7 @@ EXTRA_DIST = \
   tests/test_go_dap.py \
   tests/test_rust_dap.py \
   tests/test_scala_dap.py \
+  tests/test_scala_pin_jdk.py \
   tests/test_dap_scala.c \
   tests/test_scala_lsp.py \
   tests/test_scala_lsp_complete.py \

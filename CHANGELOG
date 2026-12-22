@@ -1969,6 +1969,13 @@ Changes
   window that becomes closed while Replace is asking stops the Replace
   before its next replacement, with the reason on the status row.  Rows:
   tests/test_window_closed.py.
+* Scala on a too-new JDK now judges the java the Scala tools really run.
+  They use the one in JAVA_HOME when it is set and the one on PATH only
+  when it is not, but the editor looked at the PATH one when JAVA_HOME named
+  a JDK 24 or newer: with an older java on PATH it said nothing and the
+  tools still started on the new JDK.  It now pins an installed LTS JDK for
+  that case too, or says in Messages that the JDK in JAVA_HOME is too new.
+  Rows: tests/test_scala_pin_jdk.py.
 
 * Native Wayland keeps a wheel rolled, or a mouse clicked, faster than the
   editor reads.  The clicks and wheel steps that reach the editor together

@@ -32835,6 +32835,28 @@ static void e_scala_trace_jdk(const char *java)
  wpe_ui_trace("scala jdk %s", java);
 }
 
+/** The first JDK feature version the Scala 3 compiler cannot run on. */
+#define E_SCALA_JDK_TOO_NEW 24
+
+/**
+ * e_scala_launch_java - Which java the Scala tools will run.
+ * @out: room for a path; @sz: its size.
+ *
+ * scala-cli starts its JVM from JAVA_HOME when that is set, and from the java
+ * on PATH only when it is not, so the version to judge, the line for the
+ * trace and the words said to the user are all about this one java: the
+ * user's JAVA_HOME/bin/java, else E_SCALA_JDK_ON_PATH.
+ */
+static void e_scala_launch_java(char *out, size_t sz)
+{
+ const char *jh = getenv("JAVA_HOME");
+
+ if (jh && *jh && wpe_path_join(out, sz, jh, "bin/java") == 0)
+  return;
+ if (wpe_path_copy(out, sz, E_SCALA_JDK_ON_PATH))
+  out[0] = '\0';                       /* cannot happen: "java" fits */
+}
+
 /* Pin the JVM a Scala tool runs on away from a too-new default JDK.  The Scala 3
    compiler crashes at start-up on JDK >= 24 ("asTerm called on not-a-Term"),
    which silently breaks whatever drives it: for @who "Metals" the presentation
@@ -32848,33 +32870,26 @@ static void e_scala_trace_jdk(const char *java)
    already fine or no LTS JDK is installed. */
 static void e_scala_pin_jdk(FENSTER *f, const char *who)
 {
- const char *jh = getenv("JAVA_HOME");
- char jbin[WPE_PATH_SIZE], jdk[WPE_PATH_SIZE], msg[WPE_PATH_SIZE + 200];
+ char java[WPE_PATH_SIZE], jbin[WPE_PATH_SIZE], jdk[WPE_PATH_SIZE];
+ char msg[2 * WPE_PATH_SIZE + 200];
  char *newpath;
  const char *oldpath;
  size_t newlen;
  int major;
 
- if (jh && *jh && wpe_path_join(jbin, sizeof jbin, jh, "bin/java") == 0)
+ e_scala_launch_java(java, sizeof java);
+ major = e_jdk_major(java);
+ if (major < E_SCALA_JDK_TOO_NEW)
  {
-  if (e_jdk_major(jbin) <= 23)
-  {
-   e_scala_trace_jdk(jbin);      /* user pinned a usable JAVA_HOME: respect it */
-   return;
-  }
- }
- major = e_jdk_major("java");    /* the default on PATH */
- if (major < 24)
- {
-  e_scala_trace_jdk(E_SCALA_JDK_ON_PATH);  /* default is fine, or unknown */
+  e_scala_trace_jdk(java);       /* the java the tools run is fine, or unknown */
   return;
  }
  if (!e_find_supported_jdk(jdk, sizeof(jdk)))
  {
-  e_scala_trace_jdk(E_SCALA_JDK_ON_PATH);
-  snprintf(msg, sizeof(msg), "%s: default JDK %d is too new for the Scala "
-           "compiler and no LTS JDK (17/21) was found -- set JAVA_HOME to one.",
-           who, major);
+  e_scala_trace_jdk(java);
+  snprintf(msg, sizeof(msg), "%s: JDK %d is too new for the Scala compiler "
+           "and no LTS JDK (17/21) was found -- set JAVA_HOME to one "
+           "(the tools run %s).", who, major, java);
   e_d_p_message(msg, f, 1);
   return;
  }
@@ -32892,8 +32907,8 @@ static void e_scala_pin_jdk(FENSTER *f, const char *who)
   setenv("PATH", newpath, 1);
   free(newpath);
  }
- snprintf(msg, sizeof(msg), "%s: pinned JAVA_HOME=%s (default JDK %d is too "
-          "new for the Scala compiler).", who, jdk, major);
+ snprintf(msg, sizeof(msg), "%s: pinned JAVA_HOME=%s (%s is JDK %d, too new "
+          "for the Scala compiler).", who, jdk, java, major);
  e_d_p_message(msg, f, 1);
 }
 

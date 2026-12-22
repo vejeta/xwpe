@@ -52,7 +52,8 @@ instant.
 > go-to-definition -- runs on **Metals' JVM**, i.e. whatever `JAVA_HOME` points
 > at. On a too-new default (e.g. OpenJDK 26) the Scala 3 presentation compiler
 > crashes (`asTerm called on not-a-Term`) and navigation silently returns empty.
-> xwpe auto-pins `JAVA_HOME` to an installed LTS when the default is too new and
+> xwpe auto-pins `JAVA_HOME` to an installed LTS when the JDK the tools run
+> (the one in `JAVA_HOME` if it is set, else the one on `PATH`) is too new and
 > tells you in Messages; set it yourself if none is installed. Full notes in the
 > **Language servers** chapter of the manual (`info xwpe`, or **Help -> Info**).
 

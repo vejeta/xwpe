@@ -1595,12 +1595,14 @@ class WpeSession(procinfo.ChildAsker):
             os.makedirs(_xd, exist_ok=True)
             shutil.copyfile(_synt, os.path.join(_xd, "syntax_def"))
         extra_env = session_env_extra(env_extra)
-        if filename.endswith(SERVER_PROGRAM_SUFFIXES):
-            # The editor says which java it chose in its trace; a session on
-            # a Scala file always has one, unless the row names its own.
-            extra_env.setdefault("XWPE_UI_TRACE",
-                                 os.path.join(workdir, SERVER_TRACE_NAME))
         owner = gui_owner.current()
+        if filename.endswith(SERVER_PROGRAM_SUFFIXES) \
+                and "XWPE_UI_TRACE" not in owner.merged_env(extra_env):
+            # The editor says which java it chose in its trace; a session on
+            # a Scala file always has one, unless the row names its own (in
+            # its extra_env or in its row_env).
+            extra_env["XWPE_UI_TRACE"] = os.path.join(workdir,
+                                                      SERVER_TRACE_NAME)
         self.input_fd = self.master_fd
         stdin_arg = None           # the pty: the editor's input is a terminal
         if not stdin_is_terminal:
