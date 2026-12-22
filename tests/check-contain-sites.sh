@@ -176,9 +176,28 @@ scan_bind_sites() {
 # statements: the lines "file:line:text" of a blanked file joined into one line for each C statement
 # ("file:line:text" of its first line, the text of the rest appended after a space).  A statement
 # ends at a line that ends in ";", "{" or "}", at a preprocessor line and at a blank line; a function
-# header is a statement of its own.  So a rule reads a call whole however the source breaks it.
+# header is a statement of its own, so a definition whose body shares the header's line gives two
+# statements and a rule that skips a header still reads that body.  So a rule reads a call whole
+# however the source breaks it.
 statements() {
-  awk -F: '{
+  awk -F: '
+    # end_statement(text) : print the statement text ends and return the body
+    # that follows a function header in it, which is a statement of its own.
+    # The return is empty when text was one statement.
+    function end_statement(text,   at, head) {
+      at = index(text, "{")
+      if (at > 1) {
+        head = substr(text, 1, at - 1)
+        gsub(/[[:space:]]+$/, "", head)
+        if (head ~ /^(static|int|void|const|char)[^;]*\)$/) {
+          print first head " {"
+          return substr(text, at + 1)
+        }
+      }
+      print first text
+      return ""
+    }
+    {
       line = $0; pre = $0
       sub(/^[^:]*:[0-9]+:/, "", line)
       match(pre, /^[^:]*:[0-9]+:/); pre = substr(pre, 1, RLENGTH)
@@ -186,7 +205,13 @@ statements() {
       if (t == "") { if (buf != "") print first buf; buf = ""; next }
       if (buf == "") first = pre
       buf = buf (buf == "" ? "" : " ") t
-      if (t ~ /^#/ || t ~ /[;{}][[:space:]]*$/) { print first buf; buf = "" }
+      if (t ~ /^#/) { print first buf; buf = ""; next }
+      if (t ~ /[;{}][[:space:]]*$/) {
+        body = end_statement(buf)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", body)
+        buf = ""
+        if (body != "") print first body
+      }
     }
     END { if (buf != "") print first buf }'
 }
@@ -194,7 +219,9 @@ statements() {
 # Every contain_vec_add3 of a bind option has the same text as its third and fourth argument (the
 # null device and a link are the two other shapes), and no bind option is added alone or with one
 # argument, so a folder can never be bound at a second name and then escape the masks.  A call split
-# over several lines, or several calls in one statement, are read whole.
+# over several lines, or several calls in one statement, are read whole.  Only a function header is
+# skipped: a statement that ends in ";" or in "}" is read, so the body of a definition whose header
+# shared its line is read too.
 scan_bind_names() {
   statements | awk '
     function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
@@ -215,7 +242,7 @@ scan_bind_names() {
     }
     {
       stmt = $0; sub(/^[^:]*:[0-9]+:/, "", stmt)
-      if (stmt ~ /^(static|int|void)[^;]*\(/ && stmt !~ /;[[:space:]]*$/) next
+      if (stmt ~ /^(static|int|void)[^;]*\(/ && stmt !~ /[;}][[:space:]]*$/) next
       rest = stmt
       while (match(rest, /contain_vec_add3[[:space:]]*\(/)) {
         after = substr(rest, RSTART + RLENGTH)
@@ -1072,6 +1099,31 @@ selftest_pin_rules() {
     echo "check-contain-sites: the bind-name scan does not read the second call of a statement (blind)" >&2
     nbad=1
   fi
+  # 13b: a definition whose body shares its header line is read like any other, so an alias bind
+  # written that way is named and a bind of one name is not.
+  printf 'static int rogue(ContainVec *a) { return contain_vec_add3(a, CONTAIN_BW_BIND, src, name); }\n' > "$td/c.c"
+  if [ -z "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan does not see an alias bind in a one-line definition (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int fine(ContainVec *a) { return contain_vec_add3(a, CONTAIN_BW_BIND, b[i].path, b[i].path); }\n' > "$td/c.c"
+  if [ -n "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan names a one-line bind that has one name" >&2
+    nbad=1
+  fi
+  # 13b: the body of a one-line definition is read whatever it starts with, so a body that starts
+  # with a type word is not taken for the header.
+  printf 'static int rogue(ContainVec *a) { int rc = contain_vec_add3(a, CONTAIN_BW_BIND, src, name); return rc; }\n' > "$td/c.c"
+  if [ -z "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan takes the body of a one-line definition for its header (blind)" >&2
+    nbad=1
+  fi
+  # 13b: the definition of the call itself, written on one line, is a header and not a bind.
+  printf 'static int contain_vec_add3(ContainVec *a, const char *opt, const char *x, const char *y) { return 0; }\n' > "$td/c.c"
+  if [ -n "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan names the one-line definition of contain_vec_add3" >&2
+    nbad=1
+  fi
   # 66: an open without O_CLOEXEC in the pin's header, on one line and over two.
   printf 'static inline int f(void)\n{\n return openat(fd, x, O_PATH | O_NOFOLLOW);\n}\n' > "$td/c.h"
   if [ -z "$(blank "$td/c.h" | scan_pin_opens)" ]; then
@@ -1702,6 +1754,18 @@ hookroomread|scan_hook_room_read|return r->hookexit != NULL;|ws_hook_room_change
 hookcachehost|scan_hook_cache_host|ok = contain_hook_cache_host(c, host, sizeof host);|contain_hook_caches_show
 hookcachehost|scan_hook_cache_host|ok = contain_hook_cache_host(c, host, sizeof host);|contain_plan_env_hook_caches
 EOF
+  # A definition whose body shares its header line is read like any other body: the room's answers
+  # read there are named (rule 49), and the owner's own one-line definition is not.
+  printf 'static int rogue(WsHookRun *r) { return r->hookexit != NULL; }\n' > "$T/c.c"
+  if [ -z "$(blank "$T/c.c" | scan_hook_room_read)" ]; then
+    echo "check-contain-sites: the room-read scan does not see a read in a one-line definition (blind)" >&2
+    bad=1
+  fi
+  printf 'static int ws_hook_room_changes(WsHookRun *r) { return r->hookexit != NULL; }\n' > "$T/c.c"
+  if [ -n "$(blank "$T/c.c" | scan_hook_room_read)" ]; then
+    echo "check-contain-sites: the room-read scan names a one-line definition of its owner" >&2
+    bad=1
+  fi
   # Rule 51: a clean form that decides from status alone is named; the whole form is not.
   printf '#define WS_CLEAN_FMT \\\n "cd %%s" WS_GIT_WORD " ls-files --error-unmatch" \\\n WS_GIT_WORD " status --porcelain=v1"\n' > "$T/c.c"
   if [ -z "$(blank_keep "$T/c.c" | scan_clean_form)" ]; then
