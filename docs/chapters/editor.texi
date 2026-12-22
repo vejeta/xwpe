@@ -136,7 +136,11 @@ breakpoints and both Undo and Redo stay as they were, and the status row
 says so.  An action refused because its rows would not fit a line (wider
 than Max.@: Columns) is not made either, and the status row says that.
 Change All that asks before each replacement stops at the one it
-cannot make, as @key{Esc} would, and says so.  Change All without a prompt
+cannot make, as @key{Esc} would, and says so.  A question whose box cannot
+be drawn, for want of memory for the screen behind it, is no answer at all:
+it counts as @key{Esc}, so a file is not saved, written over or replaced on
+a question you never saw, and the box says @samp{Not Enough Memory}.
+Change All without a prompt
 needs memory for a copy of the text it searches; when there is not enough,
 nothing is replaced and the status row says so.  The assistant's pane, when it cannot get a row, does the same:
 it keeps what it shows and the status row says so.

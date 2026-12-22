@@ -871,14 +871,65 @@ void e_say_path_refused(FENSTER *f, const char *what, const char *path, int err)
 }
 
 /**
+ * e_message_box_refused_by_test - Does a test ask this message box not to draw?
+ *
+ * Only with the test guard and XWPE_TEST_FAULT=message-not-drawn:N: the Nth
+ * message box of the run is not drawn, as when no memory is there for its
+ * background, so a row can show what a caller does with a question nobody
+ * answered.
+ */
+static int e_message_box_refused_by_test(void)
+{
+ static int boxes;
+ int nth = wpe_test_fault_count(WPE_TEST_FAULT_MESSAGE_NOT_DRAWN);
+
+ if (nth == 0)
+  return(0);
+ boxes++;
+ return(boxes == nth);
+}
+
+/* What e_message_box gives back when there was no box to answer. */
+#define E_MESSAGE_NOT_DRAWN (-1)
+
+/**
+ * e_message_answer - What a message box's run means to the caller that asked.
+ * @ret: the key the box ended with, or E_MESSAGE_NOT_DRAWN when it was not
+ * drawn; @question: 0 for a notice (Ok alone), else a question (Yes, No and
+ * Cancel).
+ * Return: 'Y', 'N' or WPE_ESC.
+ *
+ * What the user gets: a question he never saw, because no memory was there
+ * for its box, is never a Yes.  Only the Yes button and its key answer 'Y'
+ * and only No answers 'N'; everything else, a box not drawn included, is
+ * WPE_ESC, the Cancel every caller of a question already has, so "save?",
+ * "overwrite?", "replace?" and "quit without saving?" leave the text, the
+ * window and the other file as they are instead of doing what a Yes would.
+ * A notice has nothing to cancel and answers as it always did: 'Y' for
+ * anything but Esc, a box not drawn included.
+ */
+static int e_message_answer(int ret, int question)
+{
+ if (ret == WPE_ESC)
+  return(WPE_ESC);
+ if (!question)
+  return('Y');
+ if (ret == AltY)
+  return('Y');
+ if (ret == AltN)
+  return('N');
+ return(WPE_ESC);
+}
+
+/**
  * e_message_box - The message box: Ok, or Yes, No and Cancel, with a default.
  * @sw: 0 for Ok alone, else the three buttons of a question; @str: the text;
  * @f: the window it is shown over; @crsw: the key Enter answers with (AltO,
  * AltY or AltN); @series: E_MESSAGE_SERIES for a box that is one of a row the
  * user answers on purpose (it keeps the keys typed before it), else
  * E_MESSAGE_ONE_OFF.
- * Return: -1 when the box could not be made; for a question 'Y', 'N' or
- * WPE_ESC (Cancel and Esc); for an Ok anything but 'N'.
+ * Return: what e_message_answer makes of the box's run, so 'Y', 'N' or
+ * WPE_ESC; a box that could not be made is a question nobody answered.
  */
 #define E_MESSAGE_ONE_OFF 0
 #define E_MESSAGE_SERIES  1
@@ -889,7 +940,7 @@ static int e_message_box(int sw, char *str, FENSTER *f, int crsw, int series)
  W_OPTSTR *o = e_init_opt_kst(f);
 
  if (!o)
-  return(-1);
+  return(e_message_answer(E_MESSAGE_NOT_DRAWN, sw));
 
  s = StringToStringArray(str, &mxlen, 22, &anz);
  e_message_fit_rows(s, &anz);
@@ -921,12 +972,17 @@ static int e_message_box(int sw, char *str, FENSTER *f, int crsw, int series)
   e_add_bttstr((o->xe-o->xa-2)/2, o->ye-o->ya-2, 0, AltN, "No", NULL, o);
   e_add_bttstr(o->xe-o->xa-9, o->ye-o->ya-2, -1, WPE_ESC, "Cancel", NULL, o);
  }
- if (series == E_MESSAGE_SERIES)
+ if (e_message_box_refused_by_test())
+ {
+  e_error(e_msg[ERR_LOWMEM], 0, f->fb);
+  ret = E_MESSAGE_NOT_DRAWN;
+ }
+ else if (series == E_MESSAGE_SERIES)
   ret = e_opt_kst_series(o);
  else
   ret = e_opt_kst_message(o);
  freeostr(o);
- return(ret == WPE_ESC ? WPE_ESC : (ret == AltN ? 'N' : 'Y'));
+ return(e_message_answer(ret, sw));
 }
 
 /*   message with selection        */
@@ -938,7 +994,7 @@ int e_message(int sw, char *str, FENSTER *f)
 /**
  * e_message_series - One question of a row the user answers on purpose.
  * @str: the question; @f: the window it is shown over.
- * Return: 'Y', 'N', or WPE_ESC for Cancel and Esc.
+ * Return: 'Y', 'N', or WPE_ESC for Cancel, Esc and a box not drawn.
  *
  * For "Replace this occurrence?" of Find/Replace, asked once per hit: the
  * user may type "y y n" at once and each key answers the box that follows,
@@ -953,7 +1009,7 @@ int e_message_series(char *str, FENSTER *f)
 /**
  * e_message_default_no - A question whose Enter answers No.
  * @str: the question; @f: the window it is shown over.
- * Return: 'Y', 'N', or WPE_ESC for Cancel and Esc.
+ * Return: 'Y', 'N', or WPE_ESC for Cancel, Esc and a box not drawn.
  *
  * For a question whose Yes writes into a file that is not the one the user
  * opened: a hand that presses Enter without reading it leaves that file as

@@ -445,6 +445,24 @@ its right edge would otherwise leave the screen.  The reason: the menu you
 are navigating must remain visible and every complete row usable.
 @end table
 
+@section What a question answers when its box is not drawn
+
+@table @asis
+@item A question nobody saw
+@cindex out of memory, message box
+@cindex question with no answer
+The original read a message box's answer as Yes unless it was No or Esc, so
+a question it could not draw, for want of memory for the screen behind it,
+answered Yes: the window was saved and closed, Save As wrote over the file
+it meant to ask about, and Change All replaced the occurrence it had found.
+xwpe answers Yes only for the Yes button and its key; a box that was not
+drawn is @key{Esc}, the Cancel every question has, and the box that says
+@samp{Not Enough Memory} is the sign.  The reason: a question you never saw
+is not a question you answered, and what a Yes then does is the one thing
+you cannot take back.  A box that only tells you something (Ok alone)
+answers as it did.
+@end table
+
 @section The size of the screen
 
 @table @asis

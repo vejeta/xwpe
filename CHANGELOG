@@ -20,6 +20,17 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A question the editor could not show you no longer counts as Yes.  A
+  message box needs memory for the screen behind it; when there is none the
+  box is not drawn, the question is never asked, and that answer used to be
+  read as Yes.  So "Do you want to save File ?" saved the window and closed
+  it, Save As wrote over the file it was about to ask about, and Change All
+  replaced the occurrence it had found.  Only the Yes button and its key
+  answer Yes now, and a box that was not drawn takes the Cancel every
+  question has: the text, the window and the other file stay as they are and
+  the editor says "Not Enough Memory".  A box that only tells you something
+  (Ok alone) answers as it did before.  Rows:
+  tests/test_question_not_drawn.py.
 * Under the debugger, what a program prints before it first stops, or when it
   never stops at all, now shows in Messages.  It was dropped with gdb and
   lldb-dap as debug adapters, which give the program no terminal of its own.
