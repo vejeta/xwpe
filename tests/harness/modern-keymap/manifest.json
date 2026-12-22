@@ -1091,6 +1091,14 @@
    "status": "new"
   },
   {
+   "id": "SC-palette-44",
+   "requirement": "A listed name with a joiner, a variation selector or zero-width spaces keeps the box's right border in one column",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_joiner_a_selector_and_an_invisible_space_keep_the_box_whole",
+   "status": "new",
+   "note": "guard: green on the head before the change; the palette already draws these by the cluster rule"
+  },
+  {
    "id": "SC-modern-keymap-19",
    "requirement": "The status row after the first-run choice of Modern names the key of the palette",
    "layer": "ncurses",

@@ -720,3 +720,41 @@ def test_a_pile_of_accents_in_a_listed_name_shows_its_tail(tmp_path):
     assert ".txt" in shown, \
         "the accents took a cell each and pushed the name's tail out of the " \
         "box: %r" % cells
+
+
+INVISIBLE_NAMES = ["a\u200dz.txt", "b\ufe0fz.txt", "c" + "\ufe0f" * 30 + "z.txt",
+                   "d" + "\u200b" * 12 + "z.txt", "plainz.txt"]
+BOX_BORDER = "x"
+
+
+def _border_columns(w, names):
+    """The columns of the box's right border on the rows that list @names,
+    read from the cells the terminal holds."""
+    columns = {}
+    for y, row in enumerate(w.display(drain=0)):
+        if "z.txt" not in row.replace("\ufe0f", "").replace("\u200b", ""):
+            continue
+        cells = _cells(w, y)
+        borders = [x for x, c in enumerate(cells) if c == BOX_BORDER]
+        columns[y] = borders[-1]
+    return columns
+
+
+# @scenario SC-palette-44
+def test_a_joiner_a_selector_and_an_invisible_space_keep_the_box_whole(tmp_path):
+    """Names with a joiner, a variation selector (alone and in a pile) and
+    zero-width spaces are listed, and the box's right border stands in one
+    column on every row, however many cells the invisible characters have."""
+    for name in INVISIBLE_NAMES:
+        (tmp_path / name).write_text("x\n")
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key("z.txt", delay=0.6)
+        columns = _border_columns(w, INVISIBLE_NAMES)
+        shown = _screen(w)
+        w.key(ESC, delay=0.4)
+    # The names and the line the query was typed on.
+    assert len(columns) == len(INVISIBLE_NAMES) + 1, \
+        "not every name is listed (%r):\n%s" % (columns, shown)
+    assert len(set(columns.values())) == 1, \
+        "the box's right border is not in one column: %r\n%s" % (columns, shown)
