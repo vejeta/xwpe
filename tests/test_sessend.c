@@ -38,6 +38,9 @@ static int drains_seen;
 static int fails_seen;
 static int tells_seen;
 static int closes_seen;
+static int busy_at_fail_seen;    /* wpe_sessend_busy inside the last fail_all  */
+static int busy_at_told_seen;    /* wpe_sessend_busy inside the last told      */
+static E_D_REQ_END fail_why_seen; /* what the last fail_all was told           */
 
 /* One test session: what a client holds, and what the owner did to it. */
 typedef struct test_session {
@@ -58,6 +61,11 @@ typedef struct test_session {
  int told_at_drain;        /* the tells seen when the drain ended           */
  int busy_at_fail;         /* wpe_sessend_busy inside fail_all              */
  int fail_closes;          /* fail_all asks to close the session            */
+ int fail_polls;           /* fail_all runs this many nested loop passes    */
+ int told_frees;           /* told reaps the session and frees it           */
+ int drain_sends;          /* the drain hands over a message that is sent   */
+ int drain_sent_result;    /* ... and this is what it answered              */
+ int drain_over;           /* wpe_sessend_over inside the drain             */
 } test_session;
 
 /* A continuation of the table's failure may ask for the session's close:
@@ -72,6 +80,16 @@ static void note_order(test_session *s, char step)
  s->order[s->order_n] = '\0';
 }
 
+/** loop_passes_nested - @n passes of the fd loop, run from inside a callback
+ * of the owner, as a continuation that opens a box runs them. */
+static void loop_passes_nested(int n)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  wpe_fd_poll(0);
+}
+
 /** on_drain - What a client's reader does at an end the loop brought: hand
  * over what the child already wrote.  The row's flags stand for the answers,
  * the end of the output and the lost reply a real dispatch can meet. */
@@ -82,13 +100,10 @@ static void on_drain(void *session)
  s->drain_calls++;
  drains_seen++;
  note_order(s, 'D');
- if (s->drain_polls > 0)
- {
-  int i;
-
-  for (i = 0; i < s->drain_polls; i++)
-   wpe_fd_poll(0);
- }
+ loop_passes_nested(s->drain_polls);
+ s->drain_over = wpe_sessend_over(&s->end);
+ if (s->drain_sends)
+  s->drain_sent_result = wpe_sessend_wrote(&s->end, WPE_FD_WRITE_SENT);
  if (s->drain_writes)
   s->drain_write_result = wpe_sessend_wrote(&s->end, WPE_FD_WRITE_CLOSED);
  if (s->drain_reports_child)
@@ -106,8 +121,11 @@ static void on_fail_all(void *session, E_D_REQ_END why)
  s->fail_calls++;
  fails_seen++;
  s->fail_why = why;
+ fail_why_seen = why;
  note_order(s, 'F');
  s->busy_at_fail = wpe_sessend_busy(&s->end);
+ busy_at_fail_seen = s->busy_at_fail;
+ loop_passes_nested(s->fail_polls);
  if (s->fail_closes)
   session_close_asked(s);
 }
@@ -122,6 +140,13 @@ static void on_told(void *session, WpeSessEndCause cause)
  s->told_at = tells_seen;
  s->told_cause = cause;
  note_order(s, 'T');
+ busy_at_told_seen = wpe_sessend_busy(&s->end);
+ if (s->told_frees)
+ {
+  /* A host that reaps the session in its tell: nothing of it is read after. */
+  wpe_sessend_release(&s->end);
+  free(s);
+ }
 }
 
 /** on_closed - The session's memory goes back: a close asked inside one of
@@ -191,6 +216,9 @@ static void counters_reset(void)
  fails_seen = 0;
  tells_seen = 0;
  closes_seen = 0;
+ busy_at_fail_seen = -1;
+ busy_at_told_seen = -1;
+ fail_why_seen = E_D_REQ_CANCELLED;
 }
 
 static int told_once(void *ctx)
@@ -207,6 +235,18 @@ static int a_close_finished(void *ctx)
 {
  (void)ctx;
  return closes_seen >= 1;
+}
+
+static int a_tell_came(void *ctx)
+{
+ (void)ctx;
+ return tells_seen >= 1;
+}
+
+static int a_table_failed(void *ctx)
+{
+ (void)ctx;
+ return fails_seen >= 1;
 }
 
 typedef struct {
@@ -1031,6 +1071,250 @@ static int test_a_close_asked_inside_a_continuation_waits_for_the_loop(void)
  return rc;
 }
 
+/* S-7b.  A loop pass run inside fail_all (a box a continuation opens) does
+   not tell the host while the session's own call is on the stack: a host that
+   reaps the session in its tell would free it under fail_all.  The tell comes
+   from a later pass, with no owner call on the stack.
+   Breaks when: sessend_tell_owed serves an end whose depth is above 0. */
+static int test_a_pass_inside_fail_all_does_not_tell_under_the_call(void)
+{
+ test_session *s = session_new(&session_ops);
+ int rc = 0;
+
+ counters_reset();
+ if (!s)
+ {
+  printf("FAIL: S-7b: no session\n");
+  return 1;
+ }
+ s->fail_polls = ROW_PASSES;
+ s->told_frees = 1;
+ wpe_sessend_child_ended(&s->end);
+ if (tells_seen != 0)
+ {
+  /* The host reaped the session under the engine's own call. */
+  printf("FAIL: S-7b: the host was told under fail_all (busy %d)\n",
+         busy_at_told_seen);
+  return 1;
+ }
+ if (!test_loop_until(a_tell_came, NULL, ROW_BOUND_MS))
+ {
+  printf("FAIL: S-7b: the host was never told\n");
+  session_free(s);
+  return 1;
+ }
+ if (busy_at_told_seen != 0 || tells_seen != 1 || fails_seen != 1)
+ {
+  printf("FAIL: S-7b: told %d times with busy %d, table failed %d times\n",
+         tells_seen, busy_at_told_seen, fails_seen);
+  rc = 1;
+ }
+ test_loop_passes(ROW_PASSES);
+ if (tells_seen != 1 || fails_seen != 1)
+ {
+  printf("FAIL: S-7b: after three more passes %d tells and %d failures\n",
+         tells_seen, fails_seen);
+  rc = 1;
+ }
+ return rc;
+}
+
+/* S-11.  A stop or a release that comes after a lost message still fails the
+   table the loop owed, once, with the cause it was owed with; a close the
+   loop finishes does the same and not what a stop tells.
+   Breaks when: wpe_sessend_stop, wpe_sessend_release or
+   sessend_close_from_loop leaves an owed failure behind. */
+static int test_a_stop_or_release_fails_the_table_a_lost_message_owed(void)
+{
+ test_session *stopped = session_new(&session_ops);
+ test_session *released = session_new(&session_ops);
+ test_session *closed = session_new(&cancel_ops);
+ int rc = 0;
+
+ if (!stopped || !released || !closed)
+ {
+  printf("FAIL: S-11: no session\n");
+  if (stopped) session_free(stopped);
+  if (released) session_free(released);
+  if (closed) session_free(closed);
+  return 1;
+ }
+ counters_reset();
+ wpe_sessend_wrote(&stopped->end, WPE_FD_WRITE_CLOSED);
+ wpe_sessend_mute(&stopped->end);
+ wpe_sessend_stop(&stopped->end);
+ wpe_sessend_release(&stopped->end);
+ test_loop_passes(ROW_PASSES);
+ if (fails_seen != 1 || fail_why_seen != E_D_REQ_GONE)
+ {
+  printf("FAIL: S-11: a stop after a lost message failed the table %d times with %d\n",
+         fails_seen, (int)fail_why_seen);
+  rc = 1;
+ }
+ session_free(stopped);
+ counters_reset();
+ wpe_sessend_wrote(&released->end, WPE_FD_WRITE_CLOSED);
+ wpe_sessend_release(&released->end);
+ test_loop_passes(ROW_PASSES);
+ if (fails_seen != 1 || fail_why_seen != E_D_REQ_GONE)
+ {
+  printf("FAIL: S-11: a release after a lost message failed the table %d times with %d\n",
+         fails_seen, (int)fail_why_seen);
+  rc = 1;
+ }
+ session_free(released);
+ counters_reset();
+ wpe_sessend_enter(&closed->end);
+ wpe_sessend_wrote(&closed->end, WPE_FD_WRITE_CLOSED);
+ session_close_asked(closed);
+ wpe_sessend_leave(&closed->end);
+ if (!test_loop_until(a_close_finished, NULL, ROW_BOUND_MS))
+ {
+  printf("FAIL: S-11: the loop never finished the close\n");
+  session_free(closed);
+  return 1;
+ }
+ if (fails_seen != 1 || fail_why_seen != E_D_REQ_GONE || tells_seen != 0)
+ {
+  printf("FAIL: S-11: a close after a lost message failed the table %d times with %d "
+         "and %d tells came\n", fails_seen, (int)fail_why_seen, tells_seen);
+  rc = 1;
+ }
+ return rc;
+}
+
+/* S-8b.  A message handed over while the drain runs is refused whatever the
+   write answered, and the session reads as over: no request is registered on
+   a session that is ending.
+   Breaks when: wpe_sessend_over answers no during the drain, or
+   wpe_sessend_wrote answers 0 for a message sent inside it. */
+static int test_the_drain_takes_no_new_message(void)
+{
+ test_session *s = session_new(&session_ops);
+ int rc = 0;
+
+ counters_reset();
+ if (!s)
+ {
+  printf("FAIL: S-8b: no session\n");
+  return 1;
+ }
+ s->drain_sends = 1;
+ s->drain_sent_result = 0;
+ wpe_sessend_child_ended(&s->end);
+ if (s->drain_sent_result != -1)
+ {
+  printf("FAIL: S-8b: a message sent inside the drain answered %d\n",
+         s->drain_sent_result);
+  rc = 1;
+ }
+ if (!s->drain_over)
+ {
+  printf("FAIL: S-8b: the session read as live inside the drain\n");
+  rc = 1;
+ }
+ if (!test_loop_until(told_once, s, ROW_BOUND_MS))
+ {
+  printf("FAIL: S-8b: the host was never told\n");
+  rc = 1;
+ }
+ session_free(s);
+ return rc;
+}
+
+/* S-9b.  A reader that dispatches outside an owner call brackets the dispatch
+   with wpe_sessend_enter and wpe_sessend_leave: a close asked inside it waits,
+   and the loop gives the memory back after the leave.
+   Breaks when: wpe_sessend_enter does not raise the depth, or
+   wpe_sessend_leave does not owe the deferred close. */
+static int test_a_close_asked_between_enter_and_leave_waits_for_the_loop(void)
+{
+ test_session *s = session_new(&session_ops);
+ int rc = 0;
+
+ counters_reset();
+ if (!s)
+ {
+  printf("FAIL: S-9b: no session\n");
+  return 1;
+ }
+ wpe_sessend_enter(&s->end);
+ if (!wpe_sessend_busy(&s->end))
+ {
+  printf("FAIL: S-9b: a call between enter and leave reads as no call\n");
+  rc = 1;
+ }
+ session_close_asked(s);
+ wpe_sessend_leave(&s->end);
+ if (closes_seen != 0)
+ {
+  printf("FAIL: S-9b: the memory went back inside the leave\n");
+  return 1;
+ }
+ if (!test_loop_until(a_close_finished, NULL, ROW_BOUND_MS))
+ {
+  printf("FAIL: S-9b: the loop never finished the close\n");
+  session_free(s);
+  return 1;
+ }
+ if (closes_seen != 1 || fails_seen != 1 || tells_seen != 0)
+ {
+  printf("FAIL: S-9b: the close ran %d times, the table failed %d, %d tells\n",
+         closes_seen, fails_seen, tells_seen);
+  rc = 1;
+ }
+ return rc;
+}
+
+/* S-9c.  A table owed by a lost message is failed from the loop, and a
+   continuation that asks to close the session there waits too: fail_all runs
+   with an owner call on the stack, the close is finished once from the loop.
+   Breaks when: sessend_fail_now does not raise the depth around fail_all. */
+static int test_a_close_asked_in_the_owed_failure_waits_for_the_loop(void)
+{
+ test_session *s = session_new(&session_ops);
+ int rc = 0;
+
+ counters_reset();
+ if (!s)
+ {
+  printf("FAIL: S-9c: no session\n");
+  return 1;
+ }
+ s->fail_closes = 1;
+ if (wpe_sessend_wrote(&s->end, WPE_FD_WRITE_CLOSED) != -1)
+ {
+  printf("FAIL: S-9c: a lost message was taken\n");
+  rc = 1;
+ }
+ if (!test_loop_until(a_table_failed, NULL, ROW_BOUND_MS))
+ {
+  printf("FAIL: S-9c: the loop never failed the table\n");
+  session_free(s);
+  return 1;
+ }
+ if (busy_at_fail_seen != 1)
+ {
+  /* The continuation's close freed the session inside fail_all. */
+  printf("FAIL: S-9c: the owed failure ran with no owner call on the stack\n");
+  return 1;
+ }
+ if (!test_loop_until(a_close_finished, NULL, ROW_BOUND_MS))
+ {
+  printf("FAIL: S-9c: the loop never finished the close\n");
+  session_free(s);
+  return 1;
+ }
+ test_loop_passes(ROW_PASSES);
+ if (closes_seen != 1 || fails_seen != 1 || tells_seen != 0)
+ {
+  printf("FAIL: S-9c: the close ran %d times, the table failed %d, %d tells\n",
+         closes_seen, fails_seen, tells_seen);
+  rc = 1;
+ }
+ return rc;
+}
+
 int main(void)
 {
  int rc = 0;
@@ -1049,6 +1333,11 @@ int main(void)
  rc |= test_a_nested_pass_in_the_drain_does_not_deliver_the_tell();
  rc |= test_a_nested_signal_during_the_drain_keeps_its_precedence();
  rc |= test_a_close_asked_inside_a_continuation_waits_for_the_loop();
+ rc |= test_a_pass_inside_fail_all_does_not_tell_under_the_call();
+ rc |= test_a_stop_or_release_fails_the_table_a_lost_message_owed();
+ rc |= test_the_drain_takes_no_new_message();
+ rc |= test_a_close_asked_between_enter_and_leave_waits_for_the_loop();
+ rc |= test_a_close_asked_in_the_owed_failure_waits_for_the_loop();
  test_watchdog_disarm();
  if (rc == 0)
   printf("test_sessend: OK\n");

@@ -96,8 +96,12 @@ static void sessend_depth_leave(WpeSessEnd *e)
 {
  if (e->se_depth > 0)
   e->se_depth--;
- if (e->se_depth == 0 && e->se_closing)
+ if (e->se_depth != 0)
+  return;
+ if (e->se_closing)
   sessend_owe_close(e);
+ else if (e->se_linked)
+  wpe_loop_owe();
 }
 
 /** sessend_note_nested - A signal that came while the drain ran.  The end of
@@ -204,6 +208,27 @@ static void sessend_fail_now(WpeSessEnd *e, E_D_REQ_END why)
  sessend_depth_leave(e);
 }
 
+/** sessend_fail_owed - A table whose failure the loop still owes is failed
+ * now, with what the end owed it.  A session that is closed before the loop
+ * came round must not leave its requests untold. */
+static void sessend_fail_owed(WpeSessEnd *e)
+{
+ if (!e->se_job_fail)
+  return;
+ e->se_job_fail = 0;
+ sessend_fail_now(e, e->se_fail_why);
+}
+
+/** sessend_stop_for_close - A close ends a session that is still live: the
+ * table is failed with what a stop of this client tells. */
+static void sessend_stop_for_close(WpeSessEnd *e)
+{
+ if (e->se_cause == WPE_SESSEND_LIVE)
+  e->se_cause = WPE_SESSEND_STOPPED;
+ sessend_unwatch_input(e);
+ sessend_fail_now(e, e->se_ops->stopped_as);
+}
+
 /** sessend_close_from_loop - Finish a close that was asked inside an engine
  * call: the table, then the session's memory.  The tell is dropped with it,
  * since a host is never told of an end it is making. */
@@ -215,13 +240,10 @@ static void sessend_close_from_loop(WpeSessEnd *e)
  e->se_job_close = 0;
  e->se_job_tell = 0;
  e->se_closing = 0;
- if (!e->se_failed)
- {
-  if (e->se_cause == WPE_SESSEND_LIVE)
-   e->se_cause = WPE_SESSEND_STOPPED;
-  sessend_unwatch_input(e);
-  sessend_fail_now(e, ops->stopped_as);
- }
+ if (e->se_job_fail)
+  sessend_fail_owed(e);
+ else if (!e->se_failed)
+  sessend_stop_for_close(e);
  sessend_unlink(e);
  /* Nothing of @e is read after this: the client gives its memory back. */
  if (ops->closed)
@@ -231,10 +253,7 @@ static void sessend_close_from_loop(WpeSessEnd *e)
 /** sessend_fail_from_loop - Fail a table whose end came from inside a send. */
 static void sessend_fail_from_loop(WpeSessEnd *e)
 {
- E_D_REQ_END why = e->se_fail_why;
-
- e->se_job_fail = 0;
- sessend_fail_now(e, why);
+ sessend_fail_owed(e);
 }
 
 /** sessend_tell_from_loop - Tell the host, once, with no engine frame under
@@ -251,14 +270,29 @@ static void sessend_tell_from_loop(WpeSessEnd *e)
  ops->told(session, cause);
 }
 
+/** sessend_next_served - The first owed end with no owner call on the stack:
+ * what is owed to a session that is still inside one of its own calls waits,
+ * and its call asks the loop again when it returns. */
+static WpeSessEnd *sessend_next_served(void)
+{
+ WpeSessEnd *e;
+
+ for (e = sessend_owed; e; e = e->se_next)
+  if (e->se_depth == 0)
+   return e;
+ return NULL;
+}
+
 /** sessend_tell_owed - The loop's owed call: what every ended session still
  * owes, one job at a time, in the order the ends happened.  A job may end
- * another session or close this one, so the list is read again after each. */
+ * another session or close this one, so the list is read again after each.
+ * No job runs under a call of its own session, so a host that reaps the
+ * session in its tell never frees it under the engine. */
 static void sessend_tell_owed(void)
 {
  WpeSessEnd *e;
 
- while ((e = sessend_owed) != NULL)
+ while ((e = sessend_next_served()) != NULL)
  {
   if (e->se_job_close)
    sessend_close_from_loop(e);
@@ -395,8 +429,6 @@ int wpe_sessend_wrote(WpeSessEnd *e, int write_result)
   return -1;
  if (write_result == WPE_FD_WRITE_SENT || write_result == WPE_FD_WRITE_QUEUED)
   return 0;
- if (e->se_taking)
-  return -1;
  sessend_signal(e, WPE_SESSEND_INPUT_LOST, SESSEND_NO_DRAIN, SESSEND_AT_A_CALL);
  return -1;
 }
@@ -439,7 +471,10 @@ void wpe_sessend_stop(WpeSessEnd *e)
  if (e->se_depth > 1)
   e->se_closing = 1;
  else
+ {
   sessend_end(e, WPE_SESSEND_STOPPED, SESSEND_NO_DRAIN, SESSEND_FROM_LOOP);
+  sessend_fail_owed(e);
+ }
  sessend_depth_leave(e);
 }
 
@@ -465,14 +500,40 @@ void wpe_sessend_release(WpeSessEnd *e)
   return;
  }
  sessend_unwatch_input(e);
+ sessend_depth_enter(e);
+ sessend_fail_owed(e);
+ sessend_depth_leave(e);
  sessend_unlink(e);
 }
 
+/**
+ * wpe_sessend_enter - A client's own call into the session begins: until the
+ * matching wpe_sessend_leave, a close asked from anywhere waits for the loop.
+ * A reader that dispatches continuations outside any owner call (a DONE from
+ * what it just read) brackets the dispatch with this pair, so a continuation
+ * that closes the session never frees it under the reader.
+ */
+void wpe_sessend_enter(WpeSessEnd *e)
+{
+ sessend_depth_enter(e);
+}
+
+/**
+ * wpe_sessend_leave - The call that began with wpe_sessend_enter returned.
+ * A close asked inside it, and whatever the loop owes the session, is served
+ * from the loop once the outermost call has returned.
+ */
+void wpe_sessend_leave(WpeSessEnd *e)
+{
+ sessend_depth_leave(e);
+}
+
 /** wpe_sessend_over - Has this session ended?  A close it asked for and the
- * loop has not finished counts: no message, request or start goes to it. */
+ * loop has not finished counts, and so does the drain: no message, request or
+ * start goes to a session that is ending. */
 int wpe_sessend_over(const WpeSessEnd *e)
 {
- return e->se_cause != WPE_SESSEND_LIVE || e->se_closing;
+ return e->se_cause != WPE_SESSEND_LIVE || e->se_closing || e->se_taking;
 }
 
 /** wpe_sessend_cause - How it ended, for the client's sentence. */

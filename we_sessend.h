@@ -68,7 +68,8 @@ typedef struct {
  /* The session's memory may be given back now: a close that was asked while
     an engine call was on the stack is finished here, from the loop, and not
     inside the call.  NULL for a client that never closes from inside one of
-    its own continuations. */
+    its own continuations; a client that does must set it, or the session's
+   memory is never given back. */
  void (*closed)(void *session);
 } WpeSessEndOps;
 
@@ -139,8 +140,22 @@ void wpe_sessend_mute(WpeSessEnd *e);
 void wpe_sessend_release(WpeSessEnd *e);
 
 /** wpe_sessend_over - Has this session ended?  A client refuses a message, a
- * request and a start on the answer. */
+ * request and a start on the answer.  It also answers yes while the drain
+ * runs, so a dispatch inside the drain writes nothing and registers no request
+ * on a session that is ending: a drain must not read it to decide whether to
+ * read. */
 int  wpe_sessend_over(const WpeSessEnd *e);
+
+/** wpe_sessend_enter - A client's own call into the session begins.  A reader
+ * that dispatches continuations outside any call of the owner brackets the
+ * dispatch with enter and leave: a close asked inside it waits for the loop,
+ * and wpe_sessend_busy answers yes. */
+void wpe_sessend_enter(WpeSessEnd *e);
+
+/** wpe_sessend_leave - The call that began with wpe_sessend_enter returned.
+ * The outermost leave finishes a close asked inside it from the loop, and
+ * lets the loop serve what it owes the session. */
+void wpe_sessend_leave(WpeSessEnd *e);
 
 /** wpe_sessend_cause - How it ended, for the client's sentence. */
 WpeSessEndCause wpe_sessend_cause(const WpeSessEnd *e);
