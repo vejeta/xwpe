@@ -13,7 +13,7 @@ import pytest
 PTY = {"XWPE_TEST_PTY": True}
 
 
-# @scenario SC-term-11
+# @scenario SC-term-14
 @pytest.mark.parametrize("xwpe", [PTY], indirect=True)
 def test_a_first_editor_with_a_terminal_is_ended_by_alt_x(xwpe):
     xwpe.key("alt+x", delay=1.0)
@@ -21,6 +21,6 @@ def test_a_first_editor_with_a_terminal_is_ended_by_alt_x(xwpe):
     assert xwpe.proc.returncode == 0
 
 
-# @scenario SC-term-11
+# @scenario SC-term-14
 def test_b_the_next_plain_editor_still_gets_its_window(xwpe):
     assert xwpe.proc.poll() is None, "the editor after the Alt-X row quit at once"

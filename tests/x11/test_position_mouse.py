@@ -61,7 +61,7 @@ def shift_click_then_delete_block(xwpe, col):
     return xwpe.saved_text()
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-84
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BLOCK_SOURCE}], indirect=True)
 def test_shift_click_behind_the_block_moves_its_end(xwpe):
     """The block is `bé` (columns 2 to 4).  A Shift click on the `d` (column
@@ -70,7 +70,7 @@ def test_shift_click_behind_the_block_moves_its_end(xwpe):
     assert shift_click_then_delete_block(xwpe, 6) == "aéd\n"
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-84
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BLOCK_SOURCE}], indirect=True)
 def test_shift_click_before_the_block_moves_its_begin(xwpe):
     """The same block with the cursor back on its begin (column 2); a Shift
@@ -82,7 +82,7 @@ def test_shift_click_before_the_block_moves_its_begin(xwpe):
     assert shift_click_then_delete_block(xwpe, 1) == "acéd\n"
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-84
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BLOCK_SOURCE}], indirect=True)
 def test_shift_click_inside_the_block_from_its_end_moves_the_end(xwpe):
     """The cursor is on the block's end (column 4) when a Shift click lands
@@ -92,7 +92,7 @@ def test_shift_click_inside_the_block_from_its_end_moves_the_end(xwpe):
     assert shift_click_then_delete_block(xwpe, 3) == "aébcéd\n"
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-84
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BLOCK_SOURCE}], indirect=True)
 def test_shift_click_inside_the_block_from_its_begin_moves_the_begin_side(xwpe):
     """The cursor is back on the block's begin (column 2) when the Shift click
@@ -104,7 +104,7 @@ def test_shift_click_inside_the_block_from_its_begin_moves_the_begin_side(xwpe):
     assert shift_click_then_delete_block(xwpe, 3) == "aéécéd\n"
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-84
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": WIDE_SOURCE}], indirect=True)
 def test_a_scrollbar_drag_keeps_a_cursor_that_is_still_in_view(wide_rows, xwpe):
     """The cursor stands on column 100 of a row of 150 accented letters (200

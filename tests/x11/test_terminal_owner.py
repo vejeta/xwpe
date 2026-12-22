@@ -112,7 +112,7 @@ def test_options_open_and_close_write_nothing_to_the_terminal(xwpe):
         % (len(written), written[:200])
 
 
-# @scenario SC-term-11
+# @scenario SC-term-12
 @pytest.mark.parametrize("xwpe", [dict(PTY, **STATE_ROW)], indirect=True)
 def test_sigterm_writes_nothing_to_the_terminal(xwpe):
     """SIGTERM after an Options box was opened and closed: the unsaved work
@@ -138,7 +138,7 @@ def test_sigterm_writes_nothing_to_the_terminal(xwpe):
     assert os.path.exists(saved), "the unsaved work was not written to an .ESV"
 
 
-# @scenario SC-term-11
+# @scenario SC-term-13
 @pytest.mark.parametrize("xwpe", [PTY], indirect=True)
 def test_alt_x_writes_nothing_to_the_terminal(xwpe):
     """Alt-X after an Options box was opened and closed: the editor ends and

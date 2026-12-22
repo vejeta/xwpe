@@ -63,7 +63,7 @@ def _wide_for_gcc_row(tmp_path):
                     at_least=WIDE_AT_LEAST)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-83
 def test_the_compiler_column_after_accented_letters_lands_on_the_token(tmp_path):
     """gcc counts a screen column, so on a row with three `é` before the
     blamed token the column is three less than the byte.  F9 puts the cursor on
@@ -104,7 +104,7 @@ def _click(s, col, row):
     return s.send([NOTHING])
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-83
 def test_a_click_in_messages_after_quotes_lands_on_the_character_clicked(tmp_path):
     """gcc's rows in Messages carry typographic quotes of three bytes each.  A
     click on the `u` of `undef_q` puts the Messages cursor on that letter, not
@@ -126,7 +126,7 @@ def test_a_click_in_messages_after_quotes_lands_on_the_character_clicked(tmp_pat
         _assert_no_position_trace(s)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-83
 def test_bracket_match_over_accented_letters_lands_on_the_bracket(tmp_path):
     """Ctrl-O K from a bracket goes to its partner; the partner of the `(` on
     a row that starts with accented letters is the `)` byte, a whole place."""
@@ -141,7 +141,7 @@ def test_bracket_match_over_accented_letters_lands_on_the_bracket(tmp_path):
 BEAUTIFY_C = "int main(void)\n{\nx = 1; /* ééé */\n}\n"
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-83
 def test_the_reformatter_puts_the_cursor_back_on_a_character(tmp_path):
     """The reformatter indents `x = 1;` by three bytes, so the byte column the
     cursor had falls inside an `é` of the comment.  The cursor goes back on the
@@ -162,7 +162,7 @@ AI_ORIG = "éé\nabc\n"
 AI_REPLY = "€x\nabc\n"
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-83
 @requires("enable-ai")
 def test_an_assistant_edit_that_covers_the_cursor_leaves_it_on_a_character(tmp_path):
     """The cursor stands after the first `é` (byte 2) when the assistant's
