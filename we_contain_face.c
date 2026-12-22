@@ -594,6 +594,7 @@ static void face_spec(WpeChildSpec *spec, char **argv)
  spec->group = WPE_CHILD_OWN_SESSION;
  spec->stdin_null = 1;
  spec->stderr_to_stdout = 1;
+ spec->say_failed = 1;      /* a command that cannot start is said, and ends 127 or 126 */
  spec->die_with_editor = 1;
  spec->side_pty_slave = WPE_CHILD_NO_FD;
  spec->tty_fd = WPE_CHILD_NO_FD;

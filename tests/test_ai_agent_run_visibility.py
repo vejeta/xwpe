@@ -182,13 +182,15 @@ def test_agent_quick_command_shows_running_line_and_completes(tmp_path):
 
 FAILED_LINE_HEAD = "[agent] run_command failed, exit status"
 MISSING_PROGRAM = "no_such_program_rmfile"
+NOT_EXECUTABLE = "plain_file_no_x"      # in the workspace, mode 0600
 
 
 # @scenario SC-ai-agent-40
 @pytest.mark.parametrize("command,status,words", [
     (MISSING_PROGRAM, 127, "not found"),
+    ("./" + NOT_EXECUTABLE, 126, "ermission denied"),
     ("echo half way; exit 3", 3, "half way"),
-], ids=["program_not_found", "nonzero_exit"])
+], ids=["program_not_found", "program_not_executable", "nonzero_exit"])
 def test_agent_failed_command_says_its_status_whatever_the_model_answers(tmp_path, command, status, words):
     """A command that fails (a program the sandbox does not show, a non-zero
     exit) is said in the pane with its status and its first words, even when
@@ -196,6 +198,9 @@ def test_agent_failed_command_says_its_status_whatever_the_model_answers(tmp_pat
     that looks done and a review that says nothing changed."""
     reply = "TOOL run_command %s@@TURN@@DONE it ran" % command
     head = "%s %d: " % (FAILED_LINE_HEAD, status)
+    plain = tmp_path / NOT_EXECUTABLE
+    plain.write_text("x\n")
+    plain.chmod(0o600)
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, reply, "auto")) as s:
         s.key(ALT.AI); s.key("g")
         s.key("run it"); s.key("\r", delay=1.6)

@@ -47,6 +47,7 @@ extern char **environ;           /* a contained child's environment replaces it 
 
 #define WPE_CHILD_EXEC_FAILED 1          /* a command that could not run */
 #define WPE_CHILD_SAID_FAILED 127        /* one that said why, as a shell's */
+#define WPE_CHILD_SAID_NOT_RUN 126       /* a program found that cannot be run */
 #define WPE_CHILD_TTY_PATH_SIZE   WPE_PATH_SIZE  /* a terminal's path */
 /* The first half of every sentence a child says about itself: what could not
    be done.  The reason follows, then a line end; the parent prepares the
@@ -2985,14 +2986,15 @@ static WPE_CHILD_NORETURN void wpe_child_stop(const WpeChildWords *w, int stage)
  * wpe_child_stop_saying - In the child: a step failed.  The editor is told;
  * a spec that names its failures (say_failed) has the sentence written where
  * the user reads the program's output and ends as a shell ends a command it
- * cannot run (127), any other spec ends silently (1).
+ * cannot run (@said_code), any other spec ends silently (1).
  * @spec: the child; @w: the words; @stage: WPE_CHILD_STAGE_*; @head: the
- * sentence's head.
+ * sentence's head; @said_code: the exit of a spec that says why.
  */
 static WPE_CHILD_NORETURN void wpe_child_stop_saying(const WpeChildSpec *spec,
                                                      const WpeChildWords *w,
                                                      int stage,
-                                                     const WpeChildHead *head)
+                                                     const WpeChildHead *head,
+                                                     int said_code)
 {
  int err = errno;
 
@@ -3000,7 +3002,24 @@ static WPE_CHILD_NORETURN void wpe_child_stop_saying(const WpeChildSpec *spec,
  if (!spec->say_failed)
   _exit(WPE_CHILD_EXEC_FAILED);
  wpe_child_utter(w, head, err);
- _exit(WPE_CHILD_SAID_FAILED);
+ _exit(said_code);
+}
+
+/**
+ * wpe_child_exec_code - The exit of a child whose program could not be
+ * started, as a shell tells it: 127 for a program that is not there, 126 for
+ * one that is there and cannot be run (not executable, a bad format, ...).
+ * @err: the errno of the failed exec.
+ *
+ * The user sees the number where a command's exit is shown (the sandbox's
+ * command line, the assistant's run_command result), so a program with the
+ * wrong permissions is not told as one that is missing.
+ */
+static int wpe_child_exec_code(int err)
+{
+ if (err == ENOENT || err == ENOTDIR)
+  return(WPE_CHILD_SAID_FAILED);
+ return(WPE_CHILD_SAID_NOT_RUN);
 }
 
 /** wpe_child_dup_null - In the child: /dev/null on @fd, opened @flags. */
@@ -3173,7 +3192,8 @@ static void wpe_child_io_tty_path(const WpeChildSpec *spec,
  {
   /* Said on the editor's own fd 2, where the child still is: no dup2 has run. */
   wpe_child_stop_saying(spec, w, WPE_CHILD_STAGE_TTY_OPEN,
-                        w->said ? &w->said->tty_failed : NULL);
+                        w->said ? &w->said->tty_failed : NULL,
+                        WPE_CHILD_SAID_FAILED);
  }
  dup2(fd, WPE_CHILD_FD_IN);
  dup2(fd, STDOUT_FILENO);
@@ -3578,7 +3598,8 @@ wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
  wpe_child_close_others(k);
  if (spec->cwd && chdir(spec->cwd) != 0)
   wpe_child_stop_saying(spec, w, WPE_CHILD_STAGE_DIR,
-                        w->said ? &w->said->dir : NULL);
+                        w->said ? &w->said->dir : NULL,
+                        WPE_CHILD_SAID_FAILED);
  if (spec->contain && wpe_child_contain_limits(spec->contain) != 0)
   wpe_child_stop(w, WPE_CHILD_STAGE_LIMITS);
  if (w->echo)
@@ -3604,7 +3625,8 @@ wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
   wpe_child_write_all(STDERR_FILENO, w->failed, w->failed_len);
  errno = exec_err;
  wpe_child_stop_saying(spec, w, WPE_CHILD_STAGE_EXEC,
-                       w->said ? &w->said->run : NULL);
+                       w->said ? &w->said->run : NULL,
+                       wpe_child_exec_code(exec_err));
 }
 
 /**

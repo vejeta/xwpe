@@ -149,6 +149,29 @@ def test_the_exit_number_is_the_commands_and_the_faces_own_are_apart(face, works
 
 
 # @scenario SC-ai-contain-face-refused
+@pytest.mark.parametrize("env", [{}, {"XWPE_AI_CONTAIN_FORCE": "none"}], ids=["system", "no_sandbox"])
+def test_a_command_that_cannot_start_ends_as_a_shell_tells_it_with_or_without_a_sandbox(
+        face, workspace, env):
+    """127 and "cannot run" for a program that is not there, 126 for one that
+    is there and cannot be run, with the sentence, whether the system holds
+    the command or not."""
+    base = ["--workspace", str(workspace)]
+    missing = face(base + ["--", "/nonexistent/prog"], env=env)
+    assert missing.returncode == EXIT_NOT_FOUND, (missing.returncode, missing.stderr)
+    # With no sandbox the child says it in the stream of its own output, which
+    # the face relays on its standard output; with one, the face says it.
+    said = missing.stdout + missing.stderr
+    assert "cannot run /nonexistent/prog" in said, said
+    plain = workspace / "plain"
+    plain.write_text("x")
+    plain.chmod(stat.S_IRUSR | stat.S_IWUSR)
+    refused = face(base + ["--", str(plain)], env=env)
+    assert refused.returncode == EXIT_NOT_RUN, (refused.returncode, refused.stderr)
+    said = refused.stdout + refused.stderr
+    assert "cannot run %s" % plain in said, said
+
+
+# @scenario SC-ai-contain-face-refused
 @pytest.mark.parametrize("options,word", [
     (["--discard", "/tmp/x"], "--discard"),
     (["--swap", "/tmp/a:/tmp/b"], "--swap"),

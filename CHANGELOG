@@ -2128,6 +2128,14 @@ Changes
   each cut with a mark; the blank rows between them go when the screen is
   too short for them.  Use mine and Cancel are drawn and answer down to
   40 columns by 12 rows.  Rows: tests/test_startplan_gdb_apart.py.
+* A command that cannot be started now ends as a shell tells it, with a
+  sentence, on a system with no sandbox as well: 127 for a program that is
+  not there and 126 for one that is there and cannot be run (not executable).
+  xwpe-contain ended such a command with 1 and no word on a system
+  that holds nothing.  A program the Run menu or the debugger starts that
+  exists but cannot be run now ends 126 instead of 127.  Rows:
+  tests/test_ai_contain_face.py and tests/test_ai_agent_run_visibility.py.
+
 * The jump to an error lands on the character the compiler names with clang
   too.  clang counts its column in bytes, gcc 11 and later in screen columns,
   and on a line with an accented letter before the error the cursor stood a
