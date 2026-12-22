@@ -161,7 +161,87 @@ def check_inside(w):
             bad.append(("breakpoints", "breakpoint row %d outside %d rows" % (r, len(rows))))
     if len(set(w.brp)) != len(w.brp):
         bad.append(("breakpoints", "a breakpoint row twice: %s" % w.brp))
+    bad += check_other_marks(w, rows)
     return bad
+
+
+# What the dump's pos= names when the position that is not a place is not
+# the cursor or a block mark (those are read from the rows above).
+POS_FIND_START, POS_FIND_END, POS_ANCHOR, POS_AUTOINDENT = 3, 4, 5, 6
+POS_CLASSES = {POS_FIND_START: "find-mark", POS_FIND_END: "find-mark",
+               POS_ANCHOR: "anchor", POS_AUTOINDENT: "indent"}
+
+
+def check_other_marks(w, rows):
+    """The positions beside the cursor and the block: the find mark, the
+    anchor and the pending auto-indent are places of the text (the editor's
+    own check, the dump's pos=), and each bookmark that is set names a row
+    of the text and the start of a glyph (the editor settles them before the
+    next key)."""
+    bad = []
+    pos = getattr(w, "pos", -1)
+    if pos in POS_CLASSES:
+        bad.append((POS_CLASSES[pos], "the editor found position %d (%s) off the text"
+                    % (pos, POS_CLASSES[pos])))
+    for n, (x, y) in enumerate(bookmarks(w)):
+        if y < 0:
+            continue
+        if not _pos_ok(y, x, rows, False):
+            bad.append(("markers", "bookmark %d (%d,%d) outside the text" % (n, y, x)))
+        elif not _on_boundary(rows[y][1], x):
+            bad.append(("markers", "bookmark %d (%d,%d) inside a character" % (n, y, x)))
+    return bad
+
+
+def bookmarks(w):
+    """The ten bookmarks of dump window @w as (x, y) pairs, (-1, -1) for one
+    that is not set."""
+    return list(getattr(w, "pt", []))
+
+
+def settled_bookmarks(pt, rows):
+    """Where bookmarks @pt (as the dump gives them) stand once the text is
+    @rows: a bookmark keeps its place when the text changes, and the editor
+    settles it before the next key onto a row of the text and the start of a
+    glyph.  (The manual: a marker over text that has changed goes to the
+    character that stands there now.)"""
+    from edit_model import model
+    out = []
+    for x, y in pt:
+        if y >= 0 and rows:
+            y = min(y, len(rows) - 1)
+            x = model.utf8_glyph_floor(rows[y][1], x)
+        out.append((x, y))
+    return out
+
+
+# The keys that put a bookmark somewhere: Ctrl-K <digit> sets bookmark 0 at
+# the cursor in the walk; every other key leaves them where they were.
+SET_BOOKMARK_KINDS = {"ctrl_k_0": 0}
+
+
+def check_markers_stay(kind, before, after):
+    """The rule for the bookmarks after a key, whether the edit was before
+    them, inside their row or after them: each stands where it stood,
+    settled onto the text as it is now; Ctrl-K 0 sets bookmark 0 at the
+    cursor.  [("markers", detail)]."""
+    if literal_mode(before):
+        return []
+    want = settled_bookmarks(bookmarks(before), _rows(after))
+    if kind in SET_BOOKMARK_KINDS and not after.ro:
+        want[SET_BOOKMARK_KINDS[kind]] = (after.x, after.y)
+    got = bookmarks(after)
+    if got != want:
+        return [("markers", "bookmarks %s, expected %s" % (got, want))]
+    return []
+
+
+def check_anchor_at_rest(w):
+    """After a key the anchor of Shift marking is the cursor (the key loop
+    sets it after every key).  [("anchor", detail)]."""
+    if w.ks != w.cursor:
+        return [("anchor", "anchor %s is not the cursor %s" % (w.ks, w.cursor))]
+    return []
 
 
 # The dump's rows= when the editor's own check found every row in shape.
@@ -428,10 +508,14 @@ def expected_marks(direction, kind, want, other):
     return mine
 
 
-def compare_windows(when, want, got, marks=None):
+def compare_windows(when, want, got, marks=None, came_from=None):
     """Check 1: the dump an undo probe gets back against the one it should
     (text, breakpoint rows, cursor, and the marks when @marks says what
-    they should be), and the result inside the text."""
+    they should be), and the result inside the text.  Every position the
+    window holds is compared: the block marks (@marks), the bookmarks (each
+    where @came_from, the dump the replay started from, had it, settled onto
+    the text now), the anchor (on the cursor) and, through the result
+    inside the text, the find mark."""
     if got is None:
         return [("text", "%s no text window" % when)]
     bad = []
@@ -443,6 +527,13 @@ def compare_windows(when, want, got, marks=None):
         bad.append(("cursor", "%s: cursor %s, expected %s" % (when, got.cursor, want.cursor)))
     if marks is not None and (got.mb, got.me) != marks:
         bad.append(("marks", "%s: marks %s, expected %s" % (when, (got.mb, got.me), marks)))
+    if came_from is not None:
+        kept = settled_bookmarks(bookmarks(came_from), _rows(got))
+        if bookmarks(got) != kept:
+            bad.append(("markers", "%s: bookmarks %s, expected %s"
+                        % (when, bookmarks(got), kept)))
+    for cls, detail in check_anchor_at_rest(got):
+        bad.append((cls, "%s: %s" % (when, detail)))
     for cls, detail in check_inside(got):
         bad.append((cls, "%s: %s" % (when, detail)))
     return bad
@@ -594,6 +685,8 @@ class Walk:
         self.last_fresh = fresh
         self.last_kinds = record_kinds(trace)
         found = check_lock(kind, before, after)
+        found += check_markers_stay(kind, before, after)
+        found += check_anchor_at_rest(after)
         found += check_says_so(kind, before, after, self.status_before, status_row(disp),
                                self.idle_status, says=s.last.says)
         found += check_utf8_stays_valid(_rows(before), _rows(after))
@@ -631,17 +724,19 @@ class Walk:
             u = self.send([UNDO] * n).win
             self.session.trace_since_last()
             self.compare(i, kind, "after Ctrl-U", before, u,
-                         None if record is None else expected_marks("undo", record, before, after))
+                         None if record is None else expected_marks("undo", record, before, after),
+                         after)
             r = self.send([REDO] * n).win
             self.session.trace_since_last()
             self.compare(i, kind, "after Ctrl-R", after, r,
-                         None if record is None else expected_marks("redo", record, after, before))
+                         None if record is None else expected_marks("redo", record, after, before),
+                         u)
         except (ChannelTimeout, ChannelMiscount) as e:
             self.note(i, kind, "liveness", "undo probe: %s" % e)
             self.start()
 
-    def compare(self, i, kind, when, want, got, marks=None):
-        for cls, detail in compare_windows(when, want, got, marks):
+    def compare(self, i, kind, when, want, got, marks=None, came_from=None):
+        for cls, detail in compare_windows(when, want, got, marks, came_from):
             self.note(i, kind, cls, detail)
 
     def run(self):

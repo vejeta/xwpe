@@ -281,7 +281,8 @@ def model_free_checks(before, w, seed_stray=frozenset(), clip=None, written=()):
     inside = selfcheck.check_inside(w)
     for cls, detail in inside:
         out.append((FIELD_INSIDE, "inside the text", detail))
-    seen_by_model = any(cls in ("cursor", "marks") for cls, _detail in inside)
+    seen_by_model = any(cls in ("cursor", "marks") + tuple(selfcheck.POS_CLASSES.values())
+                        for cls, _detail in inside)
     if w.pos != POS_NONE and not seen_by_model:
         # the editor's own check names a position the dump's rows do not
         # show wrong by themselves (the find mark, the anchor)

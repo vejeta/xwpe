@@ -128,6 +128,8 @@ def _window(lines, **kw):
               "ks": "0,0", "ins": 1, "flg": 0, "save": 0,
               "view": "0,0,1,0,20,79", "pt": "-1,-1", "brp": "-", "ud": 0, "rd": 0}
     fields.update(kw)
+    if "ks" not in kw:
+        fields["ks"] = "%s,%s" % (fields["y"], fields["x"])    # the anchor rests on the cursor
     w = Window(["W", "1", "t.c"] + ["%s=%s" % kv for kv in fields.items()])
     w.lines = list(lines)
     return w
@@ -444,6 +446,57 @@ def test_valid_text_stays_valid_in_the_clipboard_and_in_what_is_saved():
     assert selfcheck.check_saved_utf8("autosave", good, b"caf\xc3")[0][0] == "encoding"
     seed = selfcheck.stray_bytes(b"caf\xe9")
     assert selfcheck.check_saved_utf8("Save", [("H", b"x")], b"caf\xe9\n", seed) == []
+
+
+MARK_ROWS = [("H", b"abcdef"), ("H", b"ghijkl"), ("H", b"mnopqr")]
+
+
+# @scenario SC-edit-model-28
+def test_a_bookmark_stays_where_it_was_whatever_the_edit_does_around_it():
+    """The manual: each marker keeps its own place and one over text that
+    has changed goes to the character that stands there now.  After a key
+    that is not Ctrl-K <digit> the markers are where they were, settled onto
+    the text as it is: an edit before it, in its row or after it moves none;
+    a row that went takes it to the last row; Ctrl-K 0 sets marker 0 at the
+    cursor."""
+    before = _window(MARK_ROWS, y=1, x=3, pt="3,1/-1,-1")
+    typed = _window([("H", b"abcdef"), ("H", b"gXhijkl"), ("H", b"mnopqr")], y=1, x=2,
+                    pt="3,1/-1,-1")
+    assert selfcheck.check_markers_stay("type_ascii", before, typed) == []
+    moved = _window([("H", b"abcdef"), ("H", b"gXhijkl"), ("H", b"mnopqr")], y=1, x=2,
+                    pt="4,1/-1,-1")
+    found = selfcheck.check_markers_stay("type_ascii", before, moved)
+    assert [c for c, _d in found] == ["markers"], "a marker that followed the text"
+    gone = _window([("H", b"abcdef")], y=0, x=0, pt="3,0/-1,-1")
+    assert selfcheck.check_markers_stay("ctrl_k_x", before, gone) == [], \
+        "a marker over a row that went stands on the last row"
+    off = _window([("H", b"abcdef")], y=0, x=0, pt="3,1/-1,-1")
+    assert selfcheck.check_markers_stay("ctrl_k_x", before, off)[0][0] == "markers"
+    set0 = _window(MARK_ROWS, y=2, x=1, pt="1,2/-1,-1")
+    assert selfcheck.check_markers_stay("ctrl_k_0", before, set0) == []
+    assert selfcheck.check_markers_stay("ctrl_o_0", before, set0)[0][0] == "markers"
+
+
+# @scenario SC-edit-model-28
+def test_the_window_compare_holds_the_bookmarks_the_anchor_and_the_find_mark():
+    """A Ctrl-U or Ctrl-R gives back text, cursor and block marks, and now
+    also leaves every bookmark where it was (settled onto that text), the
+    anchor on the cursor, and the find mark on a place of the text."""
+    want = _window(MARK_ROWS, y=1, x=3, ks="1,3", pt="3,1/-1,-1")
+    came_from = _window([("H", b"abcdef")], y=0, x=0, ks="0,0", pt="3,1/-1,-1")
+    got = _window(MARK_ROWS, y=1, x=3, ks="1,3", pt="3,1/-1,-1")
+    assert selfcheck.compare_windows("after Ctrl-U", want, got, None, came_from) == []
+    wrong_pt = _window(MARK_ROWS, y=1, x=3, ks="1,3", pt="0,0/-1,-1")
+    assert [c for c, _d in selfcheck.compare_windows("after Ctrl-U", want, wrong_pt,
+                                                     None, came_from)] == ["markers"]
+    wrong_anchor = _window(MARK_ROWS, y=1, x=3, ks="0,0", pt="3,1/-1,-1")
+    assert [c for c, _d in selfcheck.compare_windows("after Ctrl-U", want, wrong_anchor,
+                                                     None, came_from)] == ["anchor"]
+    lost_find = _window(MARK_ROWS, y=1, x=3, ks="1,3", pt="3,1/-1,-1", pos=3)
+    assert [c for c, _d in selfcheck.check_inside(lost_find)] == ["find-mark"]
+    assert [c for c, _d in selfcheck.check_inside(
+        _window(MARK_ROWS, y=1, x=3, ks="1,3", pt="9,9/-1,-1"))] == ["markers"], \
+        "a bookmark the text no longer has, left unsettled"
 
 
 # @scenario SC-edit-model-28
