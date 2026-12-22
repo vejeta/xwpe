@@ -209,7 +209,7 @@ const char *wpe_contain_mode_name(int mode);
 int  wpe_contain_mode(void);               /* the effective mode: the environment wins */
 int  wpe_contain_mode_file(void);          /* the mode the file chose, for saving */
 void wpe_contain_lookups_set(int on);      /* AIContainLookups: the file's choice (on is the default) */
-int  wpe_contain_lookups_from_name(const char *name);   /* "off", "0", "no" or "false" is 0, anything else 1 */
+int  wpe_contain_lookups_from_name(const char *name);   /* "on", "1", "yes", "true" or nothing is 1; any other word is 0 (off) */
 const char *wpe_contain_lookups_name(int on);           /* "on" or "off", as the config file writes it */
 /* The first value that was no known word, as it was read (the file's line or the variable), once: 1 and the
    word in @word, then 0.  The value was read as off; the pane says so. */
@@ -687,7 +687,8 @@ void wpe_contain_test_pins_max(size_t most);
    them.  They are personal data and are written nowhere.  Return: 0, or -1 out of memory. */
 int  wpe_contain_git_identity_set(const char *name, const char *email);
 void wpe_contain_git_identity_clear(void);
-size_t wpe_contain_test_env_room(const WpeContainProfile *p);   /* the room the environment keeps, for the tests */
+size_t wpe_contain_test_env_room(const WpeContainProfile *p);
+char **wpe_contain_test_env_make(const WpeContainProfile *p, char *const *from, const char *workspace, int in_sandbox);   /* the room the environment keeps, for the tests */
 
 /* Seams for the unit tests of the names owner (the functions behind them are static). */
 int wpe_contain_test_view_make(WpeContainView *v, const WpeContainProfile *p, const WpeContainSystem *sys,
@@ -700,7 +701,7 @@ int wpe_contain_test_dns_decide(WpeContainDns *n, const char *resolv, const char
 int wpe_contain_test_dns_target(const char *resolv, char *out, size_t n);   /* 0 bind, 1 nothing, -1 cannot */
 int wpe_contain_test_dns_ensure(const WpeContainDns *n);
 int wpe_contain_test_masked(const WpeContainView *v, const char *path);
-void wpe_contain_test_check_dns(WpeContainView *v);
+int wpe_contain_test_check_dns(const WpeContainView *v);   /* -1 when a name laid after our file would cover it */
 const char *wpe_contain_test_dns_word(const WpeContainDns *n, char *out, size_t size);
 int wpe_contain_test_name_ask(WpeContainView *v, const char *raw, WpeContainNameHow how, const char *key);
 int wpe_contain_test_names_lay(WpeContainView *v);

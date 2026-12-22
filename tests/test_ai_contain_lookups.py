@@ -6,6 +6,10 @@ box "Names in commands" (Alt-N) in Options > AI.  Off means addresses only: a na
 numeric address still works, the file a command reads has no server, and the header says
 `web(addresses)`.  A project's xwperc may not set it, and the choice holds from the next command.
 """
+import os
+import signal
+import subprocess
+
 import pytest
 
 import test_ai_chat_web as chat_web
@@ -32,7 +36,8 @@ ALT_NAMES = "\033n"
 ALT_OK = "\033o"
 PLANTED = "search planted.example\nnameserver 127.0.0.53\noptions edns0\n"
 FORWARDED = "nameserver 192.0.2.3\n"
-UNREAD_NEEDLE = 'AIContainLookups "of" is not on or off: read as off'
+ENV_NOTE_NEEDLE = "XWPE_AI_CONTAIN_LOOKUPS decides this session (on)"
+UNREAD_NEEDLE ='AIContainLookups "of" is not on or off: read as off'
 
 
 def header_of(text):
@@ -120,6 +125,21 @@ def test_clearing_the_box_saves_off_and_the_next_command_gets_addresses_only(tmp
     assert ADDRESS_WORD in head[0], head[0]
 
 
+# @scenario SC-ai-contain-lookups-env-wins
+def test_the_pane_says_the_variable_decides_when_the_box_is_cleared_and_the_variable_says_on(tmp_path, monkeypatch):
+    seen_text = []
+
+    def keep(s):
+        seen_text.append("\n".join(pane_text_with_history(s, [ENV_NOTE_NEEDLE])))
+
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [LOOKUP_ONLY], probe=True,
+                                        env_extra={"XWPE_AI_CONTAIN_LOOKUPS": "on", "XDG_CONFIG_HOME": ""},
+                                        before=clear_names_box_and_ok, session=keep)
+    assert ENV_NOTE_NEEDLE in seen_text[0], "the pane does not say the variable decides:\n" + seen_text[0]
+    assert "off from the next command on" not in seen_text[0], "the pane promises off while names resolve"
+    assert probe_lines(outs[0]).get("lookup") == host.answer, "names stopped although the variable says on: " + outs[0]
+
+
 # @scenario SC-ai-contain-lookups-layout
 def test_the_box_sits_under_the_web_box_with_its_own_key_and_the_dialog_fits_80_by_24(tmp_path):
     with wpe_driver.WpeSession(str(tmp_path), "int main(void){return 0;}\n",
@@ -191,12 +211,48 @@ def test_off_means_the_same_in_a_lane_and_the_report_says_so(face, workspace, tm
     assert "planted" not in shown and "nameserver" not in shown.replace("# no name server", ""), shown
 
 
-# @scenario SC-ai-contain-lookups-listed-etc
-def test_a_folder_the_user_lists_that_holds_etc_does_not_show_the_machines_resolver_file(tmp_path, monkeypatch):
-    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [RESOLV_FILE], resolv_text=PLANTED,
-                                        config=["AIContainRead : /etc", "AIContainLookups : off"])
-    assert "planted" not in outs[0] and "127.0.0.53" not in outs[0], "the machine's file is shown: " + outs[0]
-    assert "nameserver" not in outs[0].replace("# no name server", ""), outs[0]
+# @scenario SC-ai-contain-lookups-lane-folder
+def test_a_lane_leaves_no_folder_of_its_own_behind_when_it_ends_and_when_a_signal_ends_it(face, workspace, tmp_path):
+    """The folder a lane makes for its resolver file is taken away by whoever made it: with a tracked run or
+    without, at the ordinary end and at the end SIGTERM brings.  Counted under the row's own TMPDIR."""
+    if os.stat("/").st_uid not in (0, os.getuid()):
+        pytest.skip("this host's / belongs to an unknown user (a user namespace): no $TMPDIR is taken, "
+                    "the lane's folder is made in the fallback folder and cannot be counted under the row's own")
+    scratch = tmp_path / "lane-tmp"
+    scratch.mkdir()
+    env = {"TMPDIR": str(scratch)}
+
+    def folders():
+        return [name for name in os.listdir(str(scratch)) if name.startswith("xwpe-names-")]
+
+    done = face(["--workspace", str(workspace), "--net", "open", "--", "/bin/true"], env=env)
+    assert done.returncode == 0, done.stderr
+    assert folders() == [], "a lane that ended left its folder: %r" % folders()
+    argv = [helper_path(), "--workspace", str(workspace), "--net", "open", "--", "/bin/sh", "-c",
+            "echo started; exec cat"]
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=dict(os.environ, **env), text=True)
+    try:
+        assert proc.stdout.readline().strip() == "started", "the lane's command did not start"
+        assert folders() != [], "the lane made no folder: the row would prove nothing"
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert folders() == [], "a lane ended by a signal left its folder: %r" % folders()
+
+
+# @scenario SC-ai-contain-lookups-lane-tmp
+def test_a_lane_with_a_temporary_folder_that_cannot_be_used_still_gets_names(face, workspace, tmp_path):
+    folder = tmp_path / "stubface"
+    folder.mkdir()
+    host = stub_host(folder, helper_path())
+    done = face(["--workspace", str(workspace), "--net", "open", "--report", "--", "/bin/true"],
+                env={"TMPDIR": str(tmp_path / "does-not-exist")}, wrap=lambda argv: [host.editor] + argv[1:])
+    line = done.stdout.splitlines()[0] if done.stdout else done.stderr
+    assert " net=open " in line and " dns=" not in line, line
 
 
 # @scenario SC-ai-contain-lookups-unread

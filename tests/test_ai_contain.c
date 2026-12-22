@@ -386,7 +386,7 @@ static void test_the_identity_is_in_the_environment_of_git_work_only(void)
 	for (from_n = 0; from[from_n]; from_n++)
 		;
 	for (i = 0; work[i]; i++) {
-		char **v = wpe_contain_env_make(work[i], (char *const *)from, "/nonexistent-ws");
+		char **v = wpe_contain_test_env_make(work[i], (char *const *)from, "/nonexistent-ws", 1);
 
 		chk_true("a vector is made for git work", v != NULL);
 		if (!v)
@@ -405,7 +405,7 @@ static void test_the_identity_is_in_the_environment_of_git_work_only(void)
 		wpe_contain_env_free(v);
 	}
 	for (i = 0; other[i]; i++) {
-		char **v = wpe_contain_env_make(other[i], (char *const *)from, "/nonexistent-ws");
+		char **v = wpe_contain_test_env_make(other[i], (char *const *)from, "/nonexistent-ws", 1);
 
 		chk_true("a vector is made", v != NULL);
 		if (!v)
@@ -418,9 +418,17 @@ static void test_the_identity_is_in_the_environment_of_git_work_only(void)
 	chk_true("the report does not carry the identity", !strstr(line, ID_NAME) && !strstr(line, ID_EMAIL));
 	chk("an empty name is not handed", wpe_contain_git_identity_set("", ""), 0);
 	{
-		char **v = wpe_contain_env_make(&wpe_contain_tool_git, (char *const *)from, "/nonexistent-ws");
+		char **v = wpe_contain_test_env_make(&wpe_contain_tool_git, (char *const *)from, "/nonexistent-ws", 1);
 
 		chk_true("so the exported empty one stays as it is", v && has(v, "GIT_AUTHOR_NAME") && !*has(v, "GIT_AUTHOR_NAME"));
+		wpe_contain_env_free(v);
+	}
+	chk("the identity is taken again", wpe_contain_git_identity_set(ID_NAME, ID_EMAIL), 0);
+	{
+		char **v = wpe_contain_test_env_make(&wpe_contain_tool_git, (char *const *)from, "/nonexistent-ws", 0);
+
+		chk_true("a command that is not in the sandbox gets none: git reads the user's own configuration there",
+		         v && !env_text_has(v, ID_NAME) && !env_text_has(v, ID_EMAIL));
 		wpe_contain_env_free(v);
 	}
 	wpe_contain_git_identity_clear();
@@ -3936,8 +3944,18 @@ static void test_the_resolver_file_is_bound_where_the_sandbox_will_read_it(void)
 	dns_link(first, sizeof first, "link6", "/etc");
 	chk("a link that ends at a folder cannot be held", wpe_contain_test_dns_target(first, target, sizeof target), -1);
 	dns_link(first, sizeof first, "link4", "link1");
-	chk_true("a link to a place the sandbox empties (this folder is one) is bound there",
-	         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strstr(target, "/link1") != NULL);
+	chk_true("a link to a link is followed to the end in /run",
+	         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strcmp(target, "/run/resolv.conf") == 0);
+	dns_link(first, sizeof first, "link7", "xwpe-absent-file");
+	chk("a link to a file that is not there, in a folder like the workspace under /var/tmp, ends at nothing: our file is not made there",
+	    wpe_contain_test_dns_target(first, target, sizeof target), 1);
+	{
+		WpeContainDns n;
+
+		chk("the decision for it is none", wpe_contain_test_dns_decide(&n, first, root, 1, 1), WPE_CONTAIN_DNS_NONE);
+		chk_true("it keeps the network open with no file bound: judged once, here, and nothing takes it away later",
+		         n.sealed == 1 && n.file[0] == '\0' && n.target[0] == '\0');
+	}
 }
 
 /** dns_chain - Make @count links in @dir, each leading to the next, the last to /run/resolv.conf; @first gets the first. */
@@ -4088,6 +4106,9 @@ static void test_the_resolver_file_is_written_once_per_content(void)
 }
 
 /* @scenario SC-ai-contain-names-masked */
+/* The C case of the argv above is the only hold of a folder the user lists that holds /etc (ours after every
+   place, before the masks): no terminal row can go red with the old order, because the stub host mounts its
+   own file over /etc/resolv.conf and that mount shows through whatever the order is. */
 static void test_a_second_path_of_a_hidden_place_is_masked_beside_the_resolver_file(void)
 {
 	WpeContainView v;
@@ -4102,19 +4123,23 @@ static void test_a_second_path_of_a_hidden_place_is_masked_beside_the_resolver_f
 }
 
 /* @scenario SC-ai-contain-names-check */
-static void test_a_resolver_file_that_would_be_made_in_a_folder_the_command_writes_gives_no_open_network(void)
+static void test_a_name_laid_after_the_resolver_file_over_it_refuses_the_view_and_takes_no_network_away(void)
 {
 	WpeContainView v;
 
 	dns_view(&v, WPE_CONTAIN_NET_OPEN, WPE_CONTAIN_DNS_FORWARD, "127.0.0.53");
-	snprintf(v.dns.target, sizeof v.dns.target, "/home/u/ws/xwpe-no-such-resolv");
-	wpe_contain_test_check_dns(&v);
-	chk("the network is not given", v.net, WPE_CONTAIN_NET_OFF);
-	chk_true("and the view says why", v.dns.sealed == 0 && v.dns.why && v.dns.file[0] == '\0' && v.pasta == NULL);
+	chk("a view with nothing laid over the file is held", wpe_contain_test_check_dns(&v), 0);
+	wpe_contain_list_add(&v.links, "/etc/resolv.conf");
+	chk("a link laid after our file, at its place, refuses the view", wpe_contain_test_check_dns(&v), -1);
+	chk("and the check takes nothing away: the network is what it was judged to be", v.net, WPE_CONTAIN_NET_OPEN);
 	wpe_contain_view_free(&v);
 	dns_view(&v, WPE_CONTAIN_NET_OPEN, WPE_CONTAIN_DNS_FORWARD, "127.0.0.53");
-	wpe_contain_test_check_dns(&v);
-	chk("a target outside every place the command writes keeps the network", v.net, WPE_CONTAIN_NET_OPEN);
+	wpe_contain_list_add(&v.name_dirs, "/etc");
+	chk("an empty folder laid over a folder that holds it does too", wpe_contain_test_check_dns(&v), -1);
+	wpe_contain_view_free(&v);
+	dns_view(&v, WPE_CONTAIN_NET_OPEN, WPE_CONTAIN_DNS_FORWARD, "127.0.0.53");
+	wpe_contain_list_add(&v.links, "/etc/hostname");
+	chk("a link at another path of /etc leaves it alone", wpe_contain_test_check_dns(&v), 0);
 	wpe_contain_view_free(&v);
 }
 
@@ -10796,7 +10821,7 @@ int main(int argc, char **argv)
 	test_the_resolver_line_is_read_whole_and_a_comment_is_a_comment();
 	test_the_resolver_file_is_written_once_per_content();
 	test_a_second_path_of_a_hidden_place_is_masked_beside_the_resolver_file();
-	test_a_resolver_file_that_would_be_made_in_a_folder_the_command_writes_gives_no_open_network();
+	test_a_name_laid_after_the_resolver_file_over_it_refuses_the_view_and_takes_no_network_away();
 	test_the_setting_reads_blanks_off_and_says_a_word_it_does_not_know_once();
 #if WPE_HAS_NETLINK_ROUTES
 	test_the_machine_is_read_whole_or_not_at_all();

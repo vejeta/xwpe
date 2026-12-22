@@ -15339,7 +15339,9 @@ static void ai_opt_report_user_changes(const struct ai_opt_opened *was)
 #define AI_OPT_LOOKUPS_LABEL "Names in commands"
 #define AI_OPT_LOOKUPS_LABEL_ENV "Names in commands (env)"
 /* What the pane says when the box changed the setting: when it holds. */
-#define AI_OPT_LOOKUPS_NOTE_MAX 220
+#define AI_OPT_LOOKUPS_NOTE_MAX 260
+#define AI_OPT_LOOKUPS_ENV_NOTE_FMT \
+  "[AI] names in commands: XWPE_AI_CONTAIN_LOOKUPS decides this session (%s); the setting saved is %s, and holds when the variable is gone."
 #define AI_OPT_LOOKUPS_NOTE_FMT \
   "[AI] names in commands: %s from the next command on; an engine that is running keeps its network until its next start."
 /* The switches of the dialog in the order they are added (the Ok read takes this one by its number). */
@@ -15484,7 +15486,11 @@ static void ai_opt_lookups_apply(FENSTER *f, int chosen, int opened)
   return;
  wpe_contain_lookups_set(on);
  wpe_ai_trace("options lookups=%s", wpe_contain_lookups_name(on));
- WPE_FMT_SHOWN(line, AI_OPT_LOOKUPS_NOTE_FMT, wpe_contain_lookups_name(on));
+ if (ai_opt_lookups_env_set())
+  WPE_FMT_SHOWN(line, AI_OPT_LOOKUPS_ENV_NOTE_FMT, wpe_contain_lookups_name(wpe_contain_lookups()),
+                wpe_contain_lookups_name(on));
+ else
+  WPE_FMT_SHOWN(line, AI_OPT_LOOKUPS_NOTE_FMT, wpe_contain_lookups_name(on));
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
 }
 

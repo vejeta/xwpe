@@ -1196,11 +1196,16 @@ project that leads out counts as outside) and judges where a path really lands:
   address can still look a name up, because the routes cannot tell ports apart:
   turn web access off to stop all of it. A lane (`xwpe-contain`) keeps its
   resolver file in a folder of its own, so off and the forward mean the same
-  there as in the editor. The command always reads our file or none as
-  `/etc/resolv.conf`: where that cannot be had (the system's file ends in a
-  folder, or nowhere to make ours) the command gets no network at all, the
-  report says `net=off` with `dns=none(...)`, and the pane says why. A pasta
-  that does not know the options that forward names gives addresses only.
+  there as in the editor. With the network open the command reads our file
+  or none as `/etc/resolv.conf`: a link is followed to its end (up to 8) and
+  ours is bound there, a file that is not there is not made, and a link that
+  ends in a folder cannot be held. Where it cannot be had, or ours cannot be
+  made, the command gets no network at all (the machine's file is then no way
+  to anywhere), the report says `net=off` with `dns=none(...)`, the header
+  says `web(no network)` and the pane says why. A pasta that does not know the
+  options that forward names gives addresses only. In `AIContainLookups` the
+  words `on`, `1`, `yes` and `true` mean on, `off`, `0`, `no` and `false` mean
+  off, and any other word is read as off and said once in the pane.
   A command's result holds only what the command and its own programs wrote,
   its errors with its output. What the programs the sandbox puts in front of
   it (`pasta`, `bwrap`, the helper) write goes to the trace, one

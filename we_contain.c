@@ -5746,6 +5746,7 @@ static int contain_name_holds_emptied(const char *real)
 #define CONTAIN_WHY_PLACE_HOLDS   "holds another mount of a place the sandbox hides"
 #define CONTAIN_WHY_REACH_UNREAD  "could not tell where else your home can be read"
 #define CONTAIN_WHY_CHECK_REACH   "would show a second path to a place the command may not see"
+#define CONTAIN_WHY_CHECK_DNS     "would lay a name over the resolver file the command is shown"
 #define CONTAIN_YOUR_HOME_WORDS   "your home"
 #define CONTAIN_SAY_SECOND_FMT \
  "[AI] not started: %s lists %s, which is %s at another mount. List %s instead."
@@ -8652,34 +8653,27 @@ static int contain_check_reach(const WpeContainView *v)
 
 /**
  * contain_check_dns - With the network open, /etc/resolv.conf as the command sees it ends at our file or at nothing.
- * @v: the view, its places laid.
+ * @v: the view, its places laid.  Return: 0, or -1 when something laid after our file covers it.
  *
- * The view binds ours last (before the masks), so no place can cover it; what is left is a file that would
- * have to be made inside a folder the command writes (the end of the link is in the workspace and is not
- * there yet).  Then the network is not given, and the view says why: it keeps the open one only where
- * the rule holds.  The case nobody listed ends here too: any end the view cannot hold is no open network.
+ * What the network is was judged before the view (contain_network_in_force: the walk of the system's file, the
+ * place for ours, the write), and the pane, the notice, the header and the command all took it from there.
+ * This check takes nothing away: it holds what the order of the binds gives.  Ours is bound after every place,
+ * and the masks that follow hide it (the command then reads nothing); only a name laid after them, a link or
+ * an empty folder for a ".." to climb, could stand where our file is, and a view that has one there is refused.
  */
-static void contain_check_dns(WpeContainView *v)
+static int contain_check_dns(const WpeContainView *v)
 {
- struct stat st;
  size_t i;
- int writable = 0;
 
  if (v->net != WPE_CONTAIN_NET_OPEN || !v->dns.target[0])
-  return;
- for (i = 0; i < v->roots.n; i++)
-  writable = writable || contain_inside(v->dns.target, v->roots.v[i]);
- for (i = 0; i < v->rw.n; i++)
-  writable = writable || contain_inside(v->dns.target, v->rw.v[i]);
- if (writable && lstat(v->dns.target, &st) != 0) {
-  v->net = WPE_CONTAIN_NET_OFF;
-  v->pasta = NULL;
-  v->ip = NULL;
-  v->dns.sealed = 0;
-  v->dns.mode = WPE_CONTAIN_DNS_NONE;
-  v->dns.why = CONTAIN_DNS_WHY_LINK;
-  v->dns.file[0] = v->dns.target[0] = v->dns.host[0] = '\0';
- }
+  return 0;
+ for (i = 0; i < v->links.n; i++)
+  if (contain_inside(v->dns.target, v->links.v[i]))
+   return -1;
+ for (i = 0; i < v->name_dirs.n; i++)
+  if (contain_inside(v->dns.target, v->name_dirs.v[i]))
+   return -1;
+ return 0;
 }
 
 /**
@@ -8701,7 +8695,8 @@ static const char *contain_view_check(WpeContainView *v, const WpeContainProfile
  int rc;
 
  *memory = 0;
- contain_check_dns(v);
+ if (contain_check_dns(v))
+  return CONTAIN_WHY_CHECK_DNS;
  if (contain_check_reach(v))
   return CONTAIN_WHY_CHECK_REACH;
  if (contain_check_place_names(v))
@@ -9453,15 +9448,17 @@ static int contain_env_add_identity_one(char **vec, size_t *n, const char *fmt, 
 
 /**
  * contain_env_add_identity - The identity git would commit as, for git work and nothing else.
- * @vec, @n: the vector; @p: the profile.  Return: 0, or -1 out of memory.
+ * @vec, @n: the vector; @p: the profile; @in_sandbox: the command runs in namespaces.  Return: 0, or -1 out of memory.
  *
  * What the user gets: a commit the assistant makes in a repository carries the name and address their own
  * git uses there, even though the sandbox's home is empty.  A plain command, a hook, an engine and the
- * editor's own git get nothing.  An exported value that is not empty is kept, each name on its own.
+ * editor's own git get nothing, and neither does a command that is not in the sandbox: its home is the
+ * user's own and git reads their configuration by itself, repository by repository.  An exported value
+ * that is not empty is kept, each name on its own.
  */
-static int contain_env_add_identity(char **vec, size_t *n, const WpeContainProfile *p)
+static int contain_env_add_identity(char **vec, size_t *n, const WpeContainProfile *p, int in_sandbox)
 {
- if (!p->with_git || p->view == WPE_CONTAIN_VIEW_GIT)
+ if (!in_sandbox || !p->with_git || p->view == WPE_CONTAIN_VIEW_GIT)
   return 0;
  return contain_env_add_identity_one(vec, n, "GIT_AUTHOR_NAME=%s", "GIT_AUTHOR_NAME", contain_identity_name) ||
         contain_env_add_identity_one(vec, n, "GIT_AUTHOR_EMAIL=%s", "GIT_AUTHOR_EMAIL", contain_identity_email) ||
@@ -9493,6 +9490,12 @@ static size_t contain_env_room(const WpeContainProfile *p)
         contain_list_len(contain_git_facts_env) + contain_list_len(contain_git_view_env(p));
 }
 
+/** wpe_contain_test_env_make - The environment of @p as a command in namespaces (@in_sandbox) or not has it, for the unit tests. */
+char **wpe_contain_test_env_make(const WpeContainProfile *p, char *const *from, const char *workspace, int in_sandbox)
+{
+ return contain_env_build(p, from, workspace, in_sandbox);
+}
+
 /** wpe_contain_test_env_room - contain_env_room for the unit tests. */
 size_t wpe_contain_test_env_room(const WpeContainProfile *p)
 {
@@ -9513,7 +9516,7 @@ static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile
  if (in_sandbox && p->with_git && p->view != WPE_CONTAIN_VIEW_GIT &&
      contain_env_append_list(vec, n, contain_git_work_env) != 0)
   return -1;
- if (contain_env_add_identity(vec, n, p) != 0)
+ if (contain_env_add_identity(vec, n, p, in_sandbox) != 0)
   return -1;
  if (p->view != WPE_CONTAIN_VIEW_GIT)
   return 0;
@@ -9625,6 +9628,7 @@ static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSyst
 #define CONTAIN_DNS_TEXT_FORWARD "nameserver " CONTAIN_DNS_ADDR "\n"
 #define CONTAIN_DNS_TEXT_EMPTY   "# no name server: a name is not looked up here, an address is used as it is\n"
 #define CONTAIN_DNS_OWN_TEMPLATE "xwpe-names-XXXXXX"
+#define CONTAIN_DNS_PRIVATE    "/run"
 #define CONTAIN_DNS_FILE_MAX   256     /* the room a resolver file of ours is read in: it is shorter */
 #define CONTAIN_DNS_PROBE_HOST "127.0.0.1"
 #define CONTAIN_DNS_LINKS_MAX  8
@@ -9672,15 +9676,16 @@ static int contain_dns_first_ipv4(const char *resolv, char *out, size_t n)
  return found;
 }
 
-/** contain_dns_in_private - Does @path lie in a folder the sandbox makes empty (/run, /tmp, /var/tmp)? */
+/**
+ * contain_dns_in_private - Does @path lie in /run, the folder the sandbox makes empty for the system's runtime files?
+ *
+ * Only /run: a resolver file that a link sends there (systemd-resolved's, resolvconf's) is made in the sandbox
+ * where nothing is.  /tmp and /var/tmp are empty too, but the user's workspace may be shown there, and a file
+ * bound at a path that is not there would be made in it; a link that ends there is bound only where the file is.
+ */
 static int contain_dns_in_private(const char *path)
 {
- size_t i;
-
- for (i = 0; contain_host_private[i]; i++)
-  if (strcmp(path, contain_host_private[i]) != 0 && contain_inside(path, contain_host_private[i]))
-   return 1;
- return 0;
+ return strcmp(path, CONTAIN_DNS_PRIVATE) != 0 && contain_inside(path, CONTAIN_DNS_PRIVATE);
 }
 
 /**
@@ -9766,6 +9771,53 @@ static int contain_dns_target(const char *resolv, char *out, size_t n)
    face of xwpe-contain): made below the temporary folder on first use, taken away at the end. */
 static char contain_dns_own[WPE_PATH_SIZE];
 
+/* The three paths the end of the process takes away, kept as text so a signal's end can do it too: the two
+   files of the resolver file and the folder that holds them. */
+#define CONTAIN_DNS_OWN_PATHS 3
+static char contain_dns_own_paths[CONTAIN_DNS_OWN_PATHS][WPE_PATH_SIZE];
+
+/** contain_dns_own_name_paths - Write down the paths of the files and the folder the end takes away. */
+static void contain_dns_own_name_paths(void)
+{
+ char dir[WPE_PATH_SIZE];
+
+ if (wpe_path_join(dir, sizeof dir, contain_dns_own, CONTAIN_DNS_SUB) != 0)
+  return;
+ if (wpe_path_join(contain_dns_own_paths[0], WPE_PATH_SIZE, dir, CONTAIN_DNS_FILE_FORWARD) != 0)
+  contain_dns_own_paths[0][0] = '\0';
+ if (wpe_path_join(contain_dns_own_paths[1], WPE_PATH_SIZE, dir, CONTAIN_DNS_FILE_EMPTY) != 0)
+  contain_dns_own_paths[1][0] = '\0';
+ if (wpe_path_copy(contain_dns_own_paths[2], WPE_PATH_SIZE, dir) != 0)
+  contain_dns_own_paths[2][0] = '\0';
+}
+
+/** contain_dns_own_signal - An end by a signal: take the folder away as the ordinary end does, then die of the signal. */
+static void contain_dns_own_signal(int sig)
+{
+ contain_dns_own_drop();
+ signal(sig, SIG_DFL);
+ raise(sig);
+}
+
+/**
+ * contain_dns_own_register - See to the end of the folder just made: at the process's ordinary end, and at
+ * the end a signal brings where the process has no handler of its own for it (the editor has; a lane has not).
+ */
+static void contain_dns_own_register(void)
+{
+ static const int signals[] = { SIGTERM, SIGINT, SIGHUP };
+ struct sigaction have, ours;
+ size_t i;
+
+ atexit(contain_dns_own_drop);
+ memset(&ours, 0, sizeof ours);
+ ours.sa_handler = contain_dns_own_signal;
+ sigemptyset(&ours.sa_mask);
+ for (i = 0; i < sizeof signals / sizeof signals[0]; i++)
+  if (sigaction(signals[i], NULL, &have) == 0 && have.sa_handler == SIG_DFL)
+   sigaction(signals[i], &ours, NULL);
+}
+
 /**
  * contain_dns_own_folder - The private folder of this process for the resolver file, made on first use.
  * @out, @n: receive it.  Return: 1 when there is one, else 0.
@@ -9775,26 +9827,30 @@ static int contain_dns_own_folder(char *out, size_t n)
  char base[WPE_PATH_SIZE], tpl[WPE_PATH_SIZE];
 
  if (!contain_dns_own[0]) {
-  if (wpe_tmp_base(base, sizeof base) != 0 || wpe_path_join(tpl, sizeof tpl, base, CONTAIN_DNS_OWN_TEMPLATE) != 0 ||
+  if (wpe_tmp_base(base, sizeof base) < 0 || wpe_path_join(tpl, sizeof tpl, base, CONTAIN_DNS_OWN_TEMPLATE) != 0 ||
       !mkdtemp(tpl) || wpe_path_copy(contain_dns_own, sizeof contain_dns_own, tpl) != 0)
    return 0;
+  contain_dns_own_name_paths();
+  contain_dns_own_register();     /* whoever makes the folder sees to its end, with a tracked run or without */
  }
  return wpe_path_copy(out, n, contain_dns_own) == 0;
 }
 
-/** contain_dns_own_drop - Take away the files and the folder of contain_dns_own_folder, at the end of the process. */
+/**
+ * contain_dns_own_drop - Take away the files and the folders of contain_dns_own_folder, at the end of the
+ * process (and at a signal's end: only calls a signal may make).
+ */
 static void contain_dns_own_drop(void)
 {
- static const char *const leaves[] = { CONTAIN_DNS_FILE_FORWARD, CONTAIN_DNS_FILE_EMPTY, NULL };
- char dir[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
  int i;
 
- if (!contain_dns_own[0] || wpe_path_join(dir, sizeof dir, contain_dns_own, CONTAIN_DNS_SUB) != 0)
+ if (!contain_dns_own[0])
   return;
- for (i = 0; leaves[i]; i++)
-  if (wpe_path_join(file, sizeof file, dir, leaves[i]) == 0)
-   wpe_write_record_remove(file);
- rmdir(dir);
+ for (i = 0; i < CONTAIN_DNS_OWN_PATHS - 1; i++)
+  if (contain_dns_own_paths[i][0])
+   unlink(contain_dns_own_paths[i]);
+ if (contain_dns_own_paths[CONTAIN_DNS_OWN_PATHS - 1][0])
+  rmdir(contain_dns_own_paths[CONTAIN_DNS_OWN_PATHS - 1]);
  rmdir(contain_dns_own);
  contain_dns_own[0] = '\0';
 }
@@ -10018,9 +10074,9 @@ int wpe_contain_test_dns_ensure(const WpeContainDns *n)
 }
 
 /** wpe_contain_test_check_dns - contain_check_dns for the unit tests. */
-void wpe_contain_test_check_dns(WpeContainView *v)
+int wpe_contain_test_check_dns(const WpeContainView *v)
 {
- contain_check_dns(v);
+ return contain_check_dns(v);
 }
 
 /** wpe_contain_test_masked - contain_masked for the unit tests. */

@@ -2655,7 +2655,10 @@ Changes
   that is no known word is off, and the pane says so once.  The command reads
   our resolver file or none, whatever the system's file is (a link, a folder
   you listed that holds /etc): where that cannot be had the command gets no
-  network and the pane says why; an older network wrapper gives addresses only.
+  network, the pane says why and its header reads "web(no network)"; an older
+  network wrapper gives addresses only.  A lane no longer leaves a folder of its
+  own in the temporary folder when it ends, by a signal or not.  Git work gets
+  your identity only inside the sandbox.
 
 * Commits the assistant makes now carry your git identity.  The sandbox's
   home is empty, so git there had no name and address of its own and guessed

@@ -1255,12 +1255,15 @@ machine's resolver and the ordinary lookup, and the report says @samp{dns=off};
 a program that asks a public name server by its address can still look a name
 up, because the routes cannot tell ports apart: turn web access off to stop all
 of it.  A lane (@command{xwpe-contain}) keeps its resolver file in a folder of
-its own, so off and the forward mean the same there as in the editor.  The
-command always reads our file or none as @file{/etc/resolv.conf}: where that
-cannot be had (the system's file ends in a folder, or nowhere to make ours) the
-command gets no network at all, the report says @samp{net=off} with
-@samp{dns=none(@dots{})}, and the pane says why.  A pasta that does not know the
-options that forward names gives addresses only.
+its own, so off and the forward mean the same there as in the editor.  With the
+network open the command reads our file or none as @file{/etc/resolv.conf}: a
+link is followed to its end (up to eight) and ours is bound there, a file that is
+not there is not made, and a link that ends in a folder cannot be held.  Where it
+cannot be had, or ours cannot be made, the command gets no network at all (the
+machine's file is then no way to anywhere), the report says @samp{net=off} with
+@samp{dns=none(@dots{})}, the header says @samp{web(no network)} and the pane says
+why.  A pasta that does not know the options that forward names gives addresses
+only.
 
 @strong{What a command's result holds.}  Only what the command and the
 programs it started wrote, its errors with its output.  The programs the

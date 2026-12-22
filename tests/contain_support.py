@@ -202,6 +202,7 @@ def probe_lines(text):
 EMPTIED_FOLDERS = ("/tmp", "/var/tmp", "/run", "/dev")   # what the hosted command's view empties
 HOME_BASE_ENV = "XWPE_TEST_HOME_BASE"
 HOME_BASE_BELOW_TREE = "_host_home"                          # below tests/, ignored by git, not shipped
+HOME_BASE_UNDER_USER = ".cache/xwpe-test-homes"              # below the user's home, when the tree itself is in an emptied folder
 NO_HOME_OUTSIDE = "no home outside the folders the sandbox empties (set XWPE_TEST_HOME_BASE)"
 
 
@@ -223,9 +224,16 @@ def home_outside_emptied(request):
     import pytest
 
     base = os.environ.get(HOME_BASE_ENV) or os.path.join(HERE, HOME_BASE_BELOW_TREE)
+    if _in_emptied(base) and not os.environ.get(HOME_BASE_ENV):
+        import pwd
+        try:
+            user_home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            user_home = os.path.expanduser("~")
+        base = os.path.join(user_home, HOME_BASE_UNDER_USER)   # a tree under /tmp: a base of the user's own
     os.makedirs(base, exist_ok=True)
     if _in_emptied(base):
-        pytest.skip(NO_HOME_OUTSIDE)
+        pytest.skip(NO_HOME_OUTSIDE)     # no folder outside the emptied ones exists on this host: the row cannot run
     path = tempfile.mkdtemp(prefix="home-", dir=base)
     request.addfinalizer(lambda: shutil.rmtree(path, ignore_errors=True))
     return path

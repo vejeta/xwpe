@@ -12,6 +12,9 @@ from build_config import requires
 from contain_support import GIT_MARK, home_outside_emptied, run_commands
 from host_tools import needs
 from test_ai_contain_git_escapes import _git, _host, _repo
+from wpe_driver import pane_text_with_history
+
+PANE_END = "done"
 
 pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
@@ -38,7 +41,7 @@ def user_home(tmp_path, request, config=None):
 CONFIGURED = "[user]\n\tname = %s\n\temail = %s\n" % (NAME, EMAIL)
 
 
-def run(tmp_path, home, commands, env=None, setup=None):
+def run(tmp_path, home, commands, env=None, setup=None, session=None):
     """Run @commands through the pane, in a repository, as the user whose home is @home.
 
     @setup: a function of the workspace run after the repository is made.  Returns (outputs, trace, ws)."""
@@ -48,7 +51,7 @@ def run(tmp_path, home, commands, env=None, setup=None):
         setup(ws)
     full = {"HOME": home, "XDG_CONFIG_HOME": "", "XDG_STATE_HOME": str(tmp_path / "state"), "GIT_CONFIG_NOSYSTEM": "1"}
     full.update(env or {})
-    outs, trace, _ = run_commands(tmp_path, commands, workspace=ws, env_extra=full)
+    outs, trace, _ = run_commands(tmp_path, commands, workspace=ws, env_extra=full, session=session)
     return outs, trace, ws
 
 
@@ -102,11 +105,20 @@ def tree_text(tmp_path, skip):
 # @scenario SC-ai-contain-identity-4
 def test_the_identity_reaches_git_work_only_and_is_written_nowhere(tmp_path, request):
     home = user_home(tmp_path, request, CONFIGURED)
-    outs, trace, ws = run(tmp_path, home, [COMMIT, "env", GIT_MARK + "git log -1 --format=%s"], env=EXPORTED_EMPTY)
+    pane = []
+
+    def keep(s):
+        pane.append("\n".join(pane_text_with_history(s, [PANE_END])))
+
+    commands = [COMMIT, FOUR_NAMES + "; true", GIT_MARK + FOUR_NAMES + "; true", "env", GIT_MARK + "git log -1 --format=%s"]
+    outs, trace, ws = run(tmp_path, home, commands, session=keep)
     assert "commit=0" in outs[0], outs[0]
+    assert outs[1].strip().splitlines()[0] == "0", "a plain command has the four names: " + outs[1]
+    assert outs[2].strip().splitlines()[0] == "4", "git work lacks one of the four names: " + outs[2]
     for planted in (NAME, EMAIL):
-        assert planted not in outs[1], "a plain command's environment holds the identity: " + planted
-        assert planted not in outs[0] + outs[2], "the model's messages hold the identity: " + planted
+        assert planted not in outs[3], "a plain command's environment holds the identity: " + planted
+        assert planted not in "".join(outs), "the model's messages hold the identity: " + planted
+        assert planted not in pane[0], "the pane's text holds the identity: " + planted
     skip = {str(ws / ".git"), str(tmp_path / "hosthome")}
     for path, data in tree_text(tmp_path, skip):
         for planted in (NAME, EMAIL):
@@ -116,9 +128,16 @@ def test_the_identity_reaches_git_work_only_and_is_written_nowhere(tmp_path, req
 # @scenario SC-ai-contain-identity-5
 def test_with_no_identity_anywhere_nothing_is_handed(tmp_path, request):
     home = user_home(tmp_path, request, "")
-    outs, trace, ws = run(tmp_path, home, [GIT_MARK + FOUR_NAMES + "; true"])
+    outs, trace, ws = run(tmp_path, home, [GIT_MARK + FOUR_NAMES + "; true", COMMIT])
     assert outs[0].strip().splitlines()[0] == "0", "something was handed with no identity: " + outs[0]
     assert "commit identity not handed: none is configured" in trace, trace[-400:]
+    # git's own answer is unchanged: it commits as it guesses, or refuses; either way no planted identity
+    # was handed, and what the commit holds is what the user's own git says for the same repository.
+    if "commit=0" in outs[1]:
+        status, own = _host(ws, tmp_path / "hosthome", *SHOW)
+        assert status == 0 and NAME not in own and EMAIL not in own, own
+    else:
+        assert "commit=0" not in outs[1], outs[1]
 
 
 # @scenario SC-ai-contain-identity-nested
