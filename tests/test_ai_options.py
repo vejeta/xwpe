@@ -107,13 +107,7 @@ def test_ai_options_model_picker_scrolls_and_selects(tmp_path):
         "the dialog is not centred on screen:\n" + joined
 
 
-def _ollama_up():
-    import urllib.request
-    try:
-        urllib.request.urlopen("http://localhost:11434/api/tags", timeout=3).read()
-        return True
-    except Exception:
-        return False
+OLLAMA_DEFAULT_PORT = 11434   # where the editor looks for Ollama when told no better
 
 
 # @scenario SC-ai-options-21
@@ -157,12 +151,25 @@ def test_model_picker_follows_selected_backend_radio(tmp_path):
 
 
 # @scenario SC-ai-options-16
-@pytest.mark.skipif(not _ollama_up(), reason="no local Ollama for the model list")
 def test_ollama_ignores_leftover_openai_endpoint(tmp_path):
     # Regression: the endpoint field is shared, so switching the Backend radio to
     # Ollama leaves an OpenAI base (e.g. Groq's https .../openai/v1) in it.  Ollama
     # serves /api/... at the host root, so that base would 404.  Alt-M must fall
     # back to the local Ollama server (and the picker title must name it).
+    # The editor asks the default Ollama address, so the row takes it with a
+    # stand-in of its own; when something else already holds it, the row is
+    # skipped without a single request to it.
+    try:
+        stand_in, _ = _fake_ollama_server(["stand-in-model"], OLLAMA_DEFAULT_PORT)
+    except OSError:
+        pytest.skip("the default Ollama port is in use: no request is sent to it")
+    try:
+        _leftover_openai_endpoint_row(tmp_path)
+    finally:
+        stand_in.shutdown()
+
+
+def _leftover_openai_endpoint_row(tmp_path):
     home = str(tmp_path / "home")
     cfg = os.path.join(home, ".config", "xwpe")
     os.makedirs(cfg)
@@ -756,10 +763,10 @@ NO_PROVIDER_CAPTION = "(none - pick/save)"
 DEFAULT_MODEL_CAPTION = "(backend default)"
 
 
-def _fake_ollama_server(names):
+def _fake_ollama_server(names, port=0):
     """A throwaway local Ollama server: GET /api/tags lists ``names``.  An
-    empty list is what a fresh Ollama answers.  Returns (server, port); call
-    server.shutdown() when done."""
+    empty list is what a fresh Ollama answers.  Port 0 is a free one.
+    Returns (server, port); call server.shutdown() when done."""
     import threading, json
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -776,7 +783,7 @@ def _fake_ollama_server(names):
             self.end_headers()
             self.wfile.write(tags)
 
-    srv = HTTPServer(("127.0.0.1", 0), H)
+    srv = HTTPServer(("127.0.0.1", port), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, srv.server_address[1]
 
