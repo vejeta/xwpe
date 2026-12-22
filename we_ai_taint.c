@@ -1,5 +1,6 @@
 /* we_ai_taint.c -- text read in a conversation, and the hosts the user allowed after it.  See we_ai_taint.h. */
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -46,14 +47,15 @@ void wpe_ai_taint_begin(const char *user_text)
 void wpe_ai_taint_typed_add(const char *text)
 {
  size_t have = taint_user_text ? strlen(taint_user_text) : 0;
+ size_t room = have + strlen(text ? text : "") + 2;
  char *more;
 
  if (!text || !*text) return;
- more = realloc(taint_user_text, have + strlen(text) + 2);
+ more = realloc(taint_user_text, room);
  if (!more) return;
  taint_user_text = more;
  if (have) taint_user_text[have++] = '\n';
- strcpy(taint_user_text + have, text);
+ snprintf(taint_user_text + have, room - have, "%s", text);
 }
 
 void wpe_ai_taint_read(const char *source)
