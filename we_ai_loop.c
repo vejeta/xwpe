@@ -56,6 +56,25 @@ static unsigned long lp_output_hash(const char *s, size_t len)
  return h ? h : 1;
 }
 
+unsigned long wpe_ai_loop_stamp(unsigned long seed, const void *bytes, size_t n)
+{
+ const unsigned char *p = bytes;
+ unsigned long h = seed ? seed : LP_FNV_BASIS;
+ size_t i;
+ for (i = 0; i < n; i++) h = lp_hash_byte(h, p[i]);
+ return h ? h : 1;
+}
+
+/**
+ * lp_subject_hash - The hash that names the file a read is about.
+ * @subject: the path, or NULL.  Return: the hash, 0 for no subject.
+ */
+static unsigned long lp_subject_hash(const char *subject)
+{
+ if (!subject || !*subject) return 0;
+ return wpe_ai_loop_stamp(0, subject, strlen(subject));
+}
+
 void wpe_ai_loop_init(struct wpe_ai_loop *l)
 {
  memset(l, 0, sizeof *l);
@@ -73,15 +92,16 @@ static int lp_is_pure_read(enum wpe_ai_loop_kind kind)
 
 /**
  * lp_repeats_recent - Was this read made lately with nothing changed since?
- * @l: the run's memory; @sig: the read's signature.
- * Return: 1 when one of the last WPE_AI_LOOP_RECENT calls has the signature
- * and the generation the workspace has now.
+ * @l: the run's memory; @sig: the read's signature; @stamp: the state of the
+ * files it looks at, 0 when unknown.
+ * Return: 1 when one of the last WPE_AI_LOOP_RECENT calls has the signature,
+ * the generation the workspace has now and the same stamp.
  */
-static int lp_repeats_recent(const struct wpe_ai_loop *l, unsigned long sig)
+static int lp_repeats_recent(const struct wpe_ai_loop *l, unsigned long sig, unsigned long stamp)
 {
  int i, seen = 0;
  for (i = l->used - 1; i >= 0 && seen < WPE_AI_LOOP_RECENT; i--, seen++)
-  if (l->ring[i].sig == sig && l->ring[i].gen == l->gen)
+  if (l->ring[i].sig == sig && l->ring[i].gen == l->gen && l->ring[i].stamp == stamp)
    return 1;
  return 0;
 }
@@ -102,12 +122,21 @@ static void lp_push(struct wpe_ai_loop *l, const struct wpe_ai_loop_call *call)
 enum wpe_ai_loop_verdict wpe_ai_loop_begin(struct wpe_ai_loop *l, enum wpe_ai_loop_kind kind,
                                            const char *tool, const char *arg)
 {
+ return wpe_ai_loop_begin_read(l, kind, tool, arg, NULL, 0);
+}
+
+enum wpe_ai_loop_verdict wpe_ai_loop_begin_read(struct wpe_ai_loop *l, enum wpe_ai_loop_kind kind,
+                                                const char *tool, const char *arg,
+                                                const char *subject, unsigned long stamp)
+{
  struct wpe_ai_loop_call call;
  call.sig = lp_signature(tool, arg);
+ call.stamp = stamp;
+ call.subject = lp_subject_hash(subject);
  call.out = 0;
  call.writes = l->writes;
  call.gen = l->gen;
- call.counted = lp_is_pure_read(kind) && lp_repeats_recent(l, call.sig);
+ call.counted = lp_is_pure_read(kind) && lp_repeats_recent(l, call.sig, stamp);
  lp_push(l, &call);
  l->calls++;
  l->look_mask = ((l->look_mask << 1) | (kind == WPE_AI_LOOP_LOOK)) & LP_WINDOW_MASK;
@@ -136,6 +165,51 @@ static int lp_same_output_before(const struct wpe_ai_loop *l, int cur, unsigned 
  return 0;
 }
 
+void wpe_ai_loop_note_write(struct wpe_ai_loop *l)
+{
+ l->writes++;
+ l->gen++;
+ l->wrote_mask |= 1u;
+}
+
+/**
+ * lp_same_text_before - How long ago was this file read with this very text?
+ * @l: the run's memory; @cur: the ring index of the read just finished;
+ * @out: the hash of its text.
+ *
+ * Only the last WPE_AI_LOOP_RECENT calls are looked at, and only reads of the
+ * same file with no write and no command between: another range of a file
+ * that shows other lines is new, and so is a file that changed.
+ * Return: the number of calls back, 0 when the text is new.
+ */
+static int lp_same_text_before(const struct wpe_ai_loop *l, int cur, unsigned long out)
+{
+ int i, seen = 0;
+ for (i = cur - 1; i >= 0 && seen < WPE_AI_LOOP_RECENT; i--, seen++)
+  if (l->ring[i].subject == l->ring[cur].subject && l->ring[i].out == out &&
+      l->ring[i].gen == l->ring[cur].gen)
+   return cur - i;
+ return 0;
+}
+
+/**
+ * lp_read_end - Close a read: say whether it showed the text of an earlier one.
+ * @l: the run's memory; @cur: the ring index of the read; @result, @len: its text.
+ * Return: the number of calls back the same text was shown, 0 when it is new
+ * or the read is not about one file.
+ */
+static int lp_read_end(struct wpe_ai_loop *l, int cur, const char *result, size_t len)
+{
+ unsigned long out;
+ int ago;
+ if (!l->ring[cur].subject || !result) return 0;
+ out = lp_output_hash(result, len);
+ ago = lp_same_text_before(l, cur, out);
+ l->ring[cur].out = out;
+ if (ago) l->ring[cur].counted = 1;
+ return ago;
+}
+
 int wpe_ai_loop_end(struct wpe_ai_loop *l, enum wpe_ai_loop_kind kind,
                     const char *result, size_t len, int wrote_ok)
 {
@@ -143,14 +217,14 @@ int wpe_ai_loop_end(struct wpe_ai_loop *l, enum wpe_ai_loop_kind kind,
  unsigned long out;
  if (cur < 0) return 0;
  if (kind == WPE_AI_LOOP_WRITE && wrote_ok) {
-  l->writes++;
-  l->gen++;
-  l->wrote_mask |= 1u;
+  wpe_ai_loop_note_write(l);
   return 0;
  }
+ if (lp_is_pure_read(kind)) return lp_read_end(l, cur, result, len);
  if (kind != WPE_AI_LOOP_COMMAND) return 0;
  l->gen++;
- out = lp_output_hash(result ? result : "", result ? len : 0);
+ if (!result) return 0;
+ out = lp_output_hash(result, len);
  ago = lp_same_output_before(l, cur, out);
  l->ring[cur].out = out;
  if (ago) l->ring[cur].counted = 1;

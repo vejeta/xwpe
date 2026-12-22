@@ -423,6 +423,17 @@ After eight reads among the last fifteen calls and no write, the next result
 also tells the model to make the change or reply DONE, once per fifteen calls.
 @code{AIAgentMaxSteps} sets how many tool calls a run may make.
 
+The same watch runs in the study of a Multi-file edit, where a repeated read
+is answered and stopped the same way, and in a hosted engine's turn.  The
+editor does not run the engine's tools, so it cannot answer a hosted read from
+memory: the pane says @samp{[agent] asked again: @var{tool} @var{argument}
+(nothing has changed since)}, and the fourth call in a row interrupts the turn
+as @key{Esc} would, with the same stop line.  A read is a repeat only while the
+file is as it was: a file you saved, or a program wrote, since the model read it
+is read again.  A file asked for under different line ranges is a repeat only
+when the ranges show the same text; reading a long file in parts that differ is
+never stopped.
+
 @cindex AI, error lines
 Every failure names where it happened and why:
 @itemize @bullet

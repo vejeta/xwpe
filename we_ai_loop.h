@@ -3,9 +3,11 @@
  * A local model that cannot find what it looks for asks for the same read
  * again and again, or reads for twenty turns and never writes.  This owner
  * keeps a short memory of the run's tool calls, says when a read repeats one
- * made before anything was written (so it is answered without being run),
- * when a command printed the same thing twice with no write between, when
- * the run is stuck, and when it has read enough.  It holds no editor state
+ * made before anything was written and while its files are as they were (so
+ * it is answered without being run), when a file was read again under another
+ * range and showed the same text, when a command printed the same thing twice
+ * with no write between, when the run is stuck, and when it has read enough.
+ * The agent's run, a plan's study and a hosted engine's turn all use it.  It holds no editor state
  * and knows no tool names (the caller says what kind of tool a call is), so
  * every figure here is checked by a unit test.
  */
@@ -37,6 +39,8 @@
 #define WPE_AI_LOOP_SAME_FMT    "(same output as %d turns ago)"
 /* The nudge added to the next result once the run has read enough. */
 #define WPE_AI_LOOP_NUDGE       "Enough reading: make the change now, or reply DONE with what you found."
+/* The same for a plan, whose way to act is to propose. */
+#define WPE_AI_LOOP_NUDGE_PLAN  "Enough reading: propose the change now (PROPOSE blocks, then @@PLAN-DONE), or say what you found."
 
 /* What a tool does to the workspace, as the caller classifies it. */
 enum wpe_ai_loop_kind {
@@ -55,7 +59,9 @@ enum wpe_ai_loop_verdict {
 
 struct wpe_ai_loop_call {
   unsigned long sig;          /* hash of the signature                           */
-  unsigned long out;          /* hash of a command's output, 0 until known       */
+  unsigned long stamp;        /* what the read looked at (its files' state), 0 when unknown */
+  unsigned long subject;      /* hash of the file a read is about, 0 when none    */
+  unsigned long out;          /* hash of the output (a command's, a read's), 0 until known */
   unsigned      writes;       /* the write count when the call was made          */
   unsigned      gen;          /* the workspace generation when it was made       */
   int           counted;      /* a repeat that counts toward "stuck"             */
@@ -84,11 +90,39 @@ enum wpe_ai_loop_verdict wpe_ai_loop_begin(struct wpe_ai_loop *l, enum wpe_ai_lo
                                            const char *tool, const char *arg);
 
 /**
+ * Record a read about to start, with what the caller knows of the files it
+ * looks at.  @subject names the one file the read is about (a path, NULL for
+ * a read that is not about one file); @stamp is the state of the files the
+ * read looks at (their times and sizes, or their text), 0 when unknown.
+ * A read repeats an earlier one only when the stamp is the same too, so a
+ * file the user or a program changed since is read again.
+ */
+enum wpe_ai_loop_verdict wpe_ai_loop_begin_read(struct wpe_ai_loop *l, enum wpe_ai_loop_kind kind,
+                                                const char *tool, const char *arg,
+                                                const char *subject, unsigned long stamp);
+
+/**
+ * The hash of a state, to be given as a stamp: fold @n bytes into @seed
+ * (0 starts a new one).  Never returns 0.
+ */
+unsigned long wpe_ai_loop_stamp(unsigned long seed, const void *bytes, size_t n);
+
+/**
+ * Record a write the caller saw land without running the call itself (a
+ * hosted engine writes its own files).  The workspace moves on.
+ */
+void wpe_ai_loop_note_write(struct wpe_ai_loop *l);
+
+/**
  * Record how the call just begun ended.  A successful write or a command
  * moves the workspace on.  A command's output is compared with the last run
  * of the same command: byte for byte the same with no write between makes it
- * a counted repeat.  Returns how many calls ago that output was seen, 0 when
- * it is new (or for any other kind).
+ * a counted repeat.  A read about one file (wpe_ai_loop_begin_read) is
+ * compared with the earlier reads of that same file: the same text again,
+ * whatever range asked for it, is a counted repeat; other text is not.
+ * A NULL @result is an output nobody saw (a hosted engine's): nothing is
+ * compared.  Returns how many calls ago that output was seen, 0 when it is
+ * new (or for any other kind).
  */
 int  wpe_ai_loop_end(struct wpe_ai_loop *l, enum wpe_ai_loop_kind kind,
                      const char *result, size_t len, int wrote_ok);

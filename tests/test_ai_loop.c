@@ -132,6 +132,81 @@ static void test_stuck_six_of_ten(void)
  }
 }
 
+/* A read of the file @path as the caller sees it: the state it looked at
+ * (@stamp) and the text it showed. */
+static int file_read(struct wpe_ai_loop *l, const char *arg, const char *path,
+                     unsigned long stamp, const char *text)
+{
+ if (wpe_ai_loop_begin_read(l, WPE_AI_LOOP_LOOK, "read_file", arg, path, stamp) == WPE_AI_LOOP_SKIP)
+  return -1;
+ return wpe_ai_loop_end(l, WPE_AI_LOOP_LOOK, text, strlen(text), 0);
+}
+
+static void test_changed_file_is_read_again(void)
+{
+ struct wpe_ai_loop l;
+ wpe_ai_loop_init(&l);
+ check(file_read(&l, "a.c", "/w/a.c", 11, "one") == 0, "the first read shows new text");
+ check(file_read(&l, "a.c", "/w/a.c", 11, "one") == -1, "the same file in the same state is skipped");
+ check(file_read(&l, "a.c", "/w/a.c", 12, "two") == 0, "a file changed since is read again, not skipped");
+ check(file_read(&l, "a.c", "/w/a.c", 12, "two") == -1, "and then it repeats");
+}
+
+static void test_same_text_under_another_range(void)
+{
+ struct wpe_ai_loop l;
+ wpe_ai_loop_init(&l);
+ check(file_read(&l, "a.c", "/w/a.c", 5, "x\ny\n") == 0, "the whole file is new");
+ check(file_read(&l, "a.c:1-50", "/w/a.c", 5, "x\ny\n") == 1,
+       "another range that shows the same text is named, one call back");
+ check(file_read(&l, "a.c:1-60", "/w/a.c", 5, "x\ny\n") == 1, "and again");
+ check(file_read(&l, "a.c:1-70", "/w/a.c", 5, "x\ny\n") == 1, "and again");
+ check(wpe_ai_loop_stuck(&l), "the original and three repeats stick the run");
+}
+
+static void test_a_file_read_in_parts_is_not_a_loop(void)
+{
+ struct wpe_ai_loop l;
+ char arg[24], text[24];
+ int i, again = 0;
+ wpe_ai_loop_init(&l);
+ for (i = 0; i < 12; i++) {
+  snprintf(arg, sizeof arg, "big.c:%d-%d", i * 200 + 1, i * 200 + 200);
+  snprintf(text, sizeof text, "lines %d", i);
+  again += file_read(&l, arg, "/w/big.c", 9, text);
+  check(!wpe_ai_loop_stuck(&l), "parts that differ are honest work");
+ }
+ check(again == 0, "no part is named a repeat");
+}
+
+static void test_another_file_with_the_same_text_is_not_a_repeat(void)
+{
+ struct wpe_ai_loop l;
+ wpe_ai_loop_init(&l);
+ file_read(&l, "a.c", "/w/a.c", 1, "(empty)");
+ check(file_read(&l, "b.c", "/w/b.c", 2, "(empty)") == 0, "two files that print the same are two reads");
+}
+
+static void test_a_write_makes_the_same_text_new(void)
+{
+ struct wpe_ai_loop l;
+ wpe_ai_loop_init(&l);
+ file_read(&l, "a.c", "/w/a.c", 3, "x");
+ wpe_ai_loop_note_write(&l);
+ check(file_read(&l, "a.c:1-9", "/w/a.c", 3, "x") == 0, "after a write the same text counts as new");
+}
+
+static void test_output_nobody_saw(void)
+{
+ struct wpe_ai_loop l;
+ wpe_ai_loop_init(&l);
+ wpe_ai_loop_begin(&l, WPE_AI_LOOP_COMMAND, "Bash", "make");
+ check(wpe_ai_loop_end(&l, WPE_AI_LOOP_COMMAND, NULL, 0, 0) == 0, "a command with no output seen");
+ wpe_ai_loop_begin(&l, WPE_AI_LOOP_COMMAND, "Bash", "make");
+ check(wpe_ai_loop_end(&l, WPE_AI_LOOP_COMMAND, NULL, 0, 0) == 0,
+       "two commands whose output nobody saw are not called the same");
+}
+
 static void test_nudge(void)
 {
  struct wpe_ai_loop l;
@@ -171,6 +246,12 @@ int main(void)
  test_edit_test_cycle();
  test_stuck();
  test_stuck_six_of_ten();
+ test_changed_file_is_read_again();
+ test_same_text_under_another_range();
+ test_a_file_read_in_parts_is_not_a_loop();
+ test_another_file_with_the_same_text_is_not_a_repeat();
+ test_a_write_makes_the_same_text_new();
+ test_output_nobody_saw();
  test_nudge();
  if (fail) {
   printf("%d failed\n", fail);

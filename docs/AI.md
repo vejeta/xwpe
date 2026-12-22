@@ -657,6 +657,18 @@ many tool calls a run may make is `AIAgentMaxSteps` (`XWPE_AI_AGENT_MAX_STEPS`
 for one session; 1 to 1000, default 40; a plan run gets four more); a run that
 reaches it ends with `[AI] reached the step limit`.
 
+The same watch runs in a Multi-file edit's study (its reads are told and
+stopped the same way, with `[Multi-file edit] skipped a repeated ...` and the
+same stop line) and in a hosted engine's turn. The editor does not run the
+engine's tools, so a hosted read cannot be answered from memory: the pane says
+`[agent] asked again: <tool> <argument> (nothing has changed since)`, and the
+fourth call in a row interrupts the turn as Esc would, with the same `[AI] the
+run is repeating ... - stopped (loop)` line; the session stays up. A read is
+only a repeat while the file is as it was: a file you saved or a program wrote
+since the model read it is read again. A file asked for under different ranges
+is a repeat only when the ranges show the same text (`(same output as N turns
+ago)`); reading a long file in parts that differ is never stopped.
+
 **A reply cut by the output limit.** When the server says it stopped at the
 limit (`length`; Claude's `max_tokens`), the reply is never acted on and never
 joins the conversation. An agent or plan run asks the same turn again with

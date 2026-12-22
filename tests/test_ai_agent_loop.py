@@ -152,6 +152,65 @@ def test_a_write_that_failed_leaves_the_read_skippable(tmp_path):
     assert trace.count("agent skip tool=read_file arg=a.txt") == 1, trace
 
 
+# The reply of the scripted model arrives this long after its request, so a
+# row has time to change a file between two of the model's calls.
+MOCK_DELAY_MS = "2500"
+
+
+def _run_changing(tmp_path, turns, change):
+    """Run the agent on the scripted turns; once the model has its first
+    answer (its second request is out) call @change(), then let it end."""
+    (tmp_path / "a.txt").write_text("one\n")
+    env_extra = _env(tmp_path, turns)
+    env_extra["XWPE_AI_MOCK_DELAY_MS"] = MOCK_DELAY_MS
+    with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env_extra) as s:
+        s.key(ALT.AI); s.key("g", delay=0.5)
+        s.key("look around"); s.key("\r", delay=0.8)
+        assert wait_trace(s, tmp_path / "ai.trace", "mock request", POLL_S, 2), _trace(tmp_path)
+        change()
+        assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S, 1), _trace(tmp_path)
+        screen = _screen(s)
+    return _trace(tmp_path), screen
+
+
+# @scenario SC-ai-agent-128
+def test_a_file_changed_since_it_was_read_is_read_again(tmp_path):
+    def user_edits():
+        (tmp_path / "a.txt").write_text("changed by the user\n")
+    trace, screen = _run_changing(tmp_path, ["TOOL read_file a.txt"] * 2 + ["DONE ok"], user_edits)
+    assert "agent skip" not in trace, trace
+    assert trace.count("agent tool=read_file") == 2, trace
+    assert any("changed by the user" in m for m in _last_messages(trace)), trace
+    assert "agent end reason=done" in trace, trace
+
+
+# @scenario SC-ai-agent-128
+def test_the_same_file_unchanged_is_still_skipped_after_a_delay(tmp_path):
+    trace, screen = _run_changing(tmp_path, ["TOOL read_file a.txt"] * 2 + ["DONE ok"], lambda: None)
+    assert trace.count("agent skip tool=read_file arg=a.txt") == 1, trace
+
+
+# @scenario SC-ai-agent-128
+def test_the_same_text_asked_under_other_ranges_is_a_repeat(tmp_path):
+    turns = ["TOOL read_file a.txt", "TOOL read_file a.txt:1-50",
+             "TOOL read_file a.txt:1-60", "TOOL read_file a.txt:1-70", "DONE never reached"]
+    trace, screen = _run(tmp_path, turns)
+    assert any("(same output as 1 turns ago)" in m for m in _last_messages(trace)), trace
+    assert "agent end reason=loop" in trace, trace
+    assert "[AI] the run is repeating read_file a.txt:1-70 - stopped (loop)" in screen, screen
+
+
+# @scenario SC-ai-agent-128
+def test_a_long_file_read_in_parts_is_honest_work(tmp_path):
+    (tmp_path / "big.txt").write_text("".join("line %d\n" % i for i in range(1, 61)))
+    reads = ["TOOL read_file big.txt:%d-%d" % (i * 10 + 1, i * 10 + 10) for i in range(6)]
+    trace, screen = _run(tmp_path, reads + ["DONE ok"])
+    assert trace.count("agent tool=read_file") == 6, trace
+    assert not any("same output" in m for m in _last_messages(trace)), trace
+    assert "agent skip" not in trace, trace
+    assert "agent end reason=done" in trace, trace
+
+
 # @scenario SC-ai-agent-130
 @pytest.mark.parametrize("value", ["0", "-3", "abc", "99999", "20 steps"])
 def test_a_bad_step_limit_keeps_forty(tmp_path, value):

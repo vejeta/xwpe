@@ -35,6 +35,7 @@
 #include "we_pmsg.h"
 #include "we_layout.h"
 #include "we_page.h"       /* the rows a page step moves */
+#include "we_platform.h"   /* WPE_STAT_MTIM: a file's times under every system */
 
 #include <stdlib.h>
 #include <string.h>
@@ -20151,9 +20152,9 @@ static void ai_agent_feed_result(ai_async_op *op, char *result)
  * dial and its result becomes the next turn.  Runs from the conversation
  * driver with the spinner paused, so an approval question can wait for keys.
  * Return: 1 when the agent is done, 0 to keep going, AI_PROCESS_WAITS when
- * the tool's page is read on the loop (ai_agent_page_done goes on then).
+ * the tool's page is read on the loop (ai_run_page_done goes on then).
  */
-static void ai_agent_page_done(ai_async_op *op, char *result,
+static void ai_run_page_done(ai_async_op *op, char *result,
                                const char *tool, const char *arg);
 static int ai_agent_refuse_line(ai_async_op *op, const char *act, const WpeToolLine *tl,
                                 enum wpe_tool_take how);
@@ -20202,11 +20203,11 @@ static int ai_agent_refuse_line(ai_async_op *op, const char *act, const WpeToolL
 #define AI_LOOP_SKIP_RESULT_MAX 160
 
 /**
- * ai_agent_loop_kind - What a tool does to the workspace, for the loop detector.
+ * ai_run_loop_kind - What a tool does to the workspace, for the loop detector.
  * @tool: the name after "TOOL ".
  * Return: the kind: files read, web read, write, command, or neither.
  */
-static enum wpe_ai_loop_kind ai_agent_loop_kind(const char *tool)
+static enum wpe_ai_loop_kind ai_run_loop_kind(const char *tool)
 {
  if (ai_tool_is_shell_readonly(tool) || ai_tool_is_read(tool)) return WPE_AI_LOOP_LOOK;
  if (!strcmp(tool, AI_TOOL_WEB_FETCH) || !strcmp(tool, AI_TOOL_WEB_SEARCH)) return WPE_AI_LOOP_WEB;
@@ -20232,33 +20233,43 @@ static char *ai_agent_append_note(char *result, const char *note)
 }
 
 /**
- * ai_agent_nudge_if_due - Tell a run that has only read for a while to act.
+ * ai_run_is_plan - Is this run a plan's study?
+ * @op: the running task.  Return: 1 for a plan, 0 for an agent.
+ */
+static int ai_run_is_plan(const ai_async_op *op)
+{
+ return op->kind && !strcmp(op->kind, AI_KIND_PLAN);
+}
+
+/**
+ * ai_run_nudge_if_due - Tell a run that has only read for a while to act.
  * @op: the running agent task; @result: the malloc'd result about to be sent,
  * taken over.
  * Return: @result, with the nudge after it when the run has read eight times
  * in its last fifteen calls and written nothing (said once per fifteen calls).
  */
-static char *ai_agent_nudge_if_due(ai_async_op *op, char *result)
+static char *ai_run_nudge_if_due(ai_async_op *op, char *result)
 {
  if (!wpe_ai_loop_wants_nudge(&op->loop)) return result;
  wpe_ai_trace("agent nudge calls=%d", op->loop.calls);
+ if (ai_run_is_plan(op)) return ai_agent_append_note(result, WPE_AI_LOOP_NUDGE_PLAN);
  return ai_agent_append_note(result, WPE_AI_LOOP_NUDGE);
 }
 
 /**
- * ai_agent_remember_repeat - Keep the call that just counted as a repeat.
+ * ai_run_remember_repeat - Keep the call that just counted as a repeat.
  * @op: the running agent task; @tool, @arg: the call.
  *
  * What the user gets: when a run is stopped for repeating, the line names
  * the call that repeated, not whatever new call happened to be the last one.
  */
-static void ai_agent_remember_repeat(ai_async_op *op, const char *tool, const char *arg)
+static void ai_run_remember_repeat(ai_async_op *op, const char *tool, const char *arg)
 {
  (void) WPE_FMT_SHOWN(op->repeated, "%s %s", tool, arg);
 }
 
 /**
- * ai_agent_loop_note - Say what the loop detector makes of a tool that has just run.
+ * ai_run_loop_note - Say what the loop detector makes of a tool that has just run.
  * @op: the running agent task; @kind: the tool's kind; @tool, @arg: the call;
  * @result: its malloc'd result, taken over.
  *
@@ -20268,7 +20279,7 @@ static void ai_agent_remember_repeat(ai_async_op *op, const char *tool, const ch
  * result also carries the nudge to make the change or reply DONE.
  * Return: the malloc'd result the model reads.
  */
-static char *ai_agent_loop_note(ai_async_op *op, enum wpe_ai_loop_kind kind,
+static char *ai_run_loop_note(ai_async_op *op, enum wpe_ai_loop_kind kind,
                                 const char *tool, const char *arg, char *result)
 {
  int wrote = kind == WPE_AI_LOOP_WRITE && result &&
@@ -20276,15 +20287,15 @@ static char *ai_agent_loop_note(ai_async_op *op, enum wpe_ai_loop_kind kind,
  int ago = wpe_ai_loop_end(&op->loop, kind, result, result ? strlen(result) : 0, wrote);
  char same[AI_LOOP_SKIP_RESULT_MAX];
  if (ago) {
-  ai_agent_remember_repeat(op, tool, arg);
+  ai_run_remember_repeat(op, tool, arg);
   (void) WPE_FMT_SHOWN(same, WPE_AI_LOOP_SAME_FMT, ago);
   result = ai_agent_append_note(result, same);
  }
- return ai_agent_nudge_if_due(op, result);
+ return ai_run_nudge_if_due(op, result);
 }
 
 /**
- * ai_agent_stop_if_looping - End the run when its calls say it is stuck.
+ * ai_run_stop_if_looping - End the run when its calls say it is stuck.
  * @op: the running agent task; @tool, @arg: the call that was just answered.
  *
  * What the user gets: a run that keeps asking for the same thing stops with
@@ -20292,7 +20303,7 @@ static char *ai_agent_loop_note(ai_async_op *op, enum wpe_ai_loop_kind kind,
  * every step; the files it wrote are offered for review as at any end.
  * Return: 1 when the run is over (end reason set), else 0.
  */
-static int ai_agent_stop_if_looping(ai_async_op *op, const char *tool, const char *arg)
+static int ai_run_stop_if_looping(ai_async_op *op, const char *tool, const char *arg)
 {
  char line[AI_LOOP_LINE_MAX];
  if (!wpe_ai_loop_stuck(&op->loop)) return 0;
@@ -20306,29 +20317,156 @@ static int ai_agent_stop_if_looping(ai_async_op *op, const char *tool, const cha
 }
 
 /**
- * ai_agent_answer_repeat - Answer a read that repeats one made before anything changed.
- * @op: the running agent task; @tl: the request, freed here.
+ * ai_run_lead - The word that opens the pane lines of a run.
+ * @op: the running task.  Return: "[agent]" for an agent, the plan's own for a plan.
+ */
+static const char *ai_run_lead(const ai_async_op *op)
+{
+ if (ai_run_is_plan(op)) return AI_MULTIFILE_PREFIX;
+ return AI_LEAD_AGENT;
+}
+
+/**
+ * ai_run_answer_repeat - Answer a read that repeats one made before anything changed.
+ * @op: the running task (an agent's or a plan's); @tool, @arg: the request.
  *
  * What the user gets: the read is not run again; the pane says it was
  * skipped and the model is told to take the next step.  When this is the
  * call that makes the run stuck, the run ends instead.
  * Return: 1 when the run is over, else 0 (keep going).
  */
-static int ai_agent_answer_repeat(ai_async_op *op, WpeToolLine *tl)
+static int ai_run_answer_repeat(ai_async_op *op, const char *tool, const char *arg)
 {
  char line[AI_LOOP_LINE_MAX], told[AI_LOOP_SKIP_RESULT_MAX];
  int stop;
- ai_agent_remember_repeat(op, tl->tool, tl->arg);
- stop = ai_agent_stop_if_looping(op, tl->tool, tl->arg);
+ ai_run_remember_repeat(op, tool, arg);
+ stop = ai_run_stop_if_looping(op, tool, arg);
  if (!stop) {
-  (void) WPE_FMT_SHOWN(line, "[agent] skipped a repeated %s %s", tl->tool, tl->arg);
+  (void) WPE_FMT_SHOWN(line, "%s skipped a repeated %s %s", ai_run_lead(op), tool, arg);
   ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
-  wpe_ai_trace("agent skip tool=%s arg=%s", tl->tool, tl->arg);
-  (void) WPE_FMT_SHOWN(told, WPE_AI_LOOP_SKIP_FMT, tl->tool);
-  ai_agent_feed_result(op, ai_agent_nudge_if_due(op, strdup(told)));
+  wpe_ai_trace("agent skip tool=%s arg=%s", tool, arg);
+  (void) WPE_FMT_SHOWN(told, WPE_AI_LOOP_SKIP_FMT, tool);
+  ai_agent_feed_result(op, ai_run_nudge_if_due(op, strdup(told)));
  }
- wpe_tool_line_free(tl);
  return stop;
+}
+
+/* What the loop detector needs to know of a read: the file it is about and
+   the state of the files it looks at. */
+struct ai_loop_view {
+ char          subject[WPE_PATH_RESOLVED_MAX];
+ unsigned long stamp;
+};
+
+/**
+ * ai_loop_stamp_file - Fold the state of a file (identity, size, times) into a stamp.
+ * @stamp: the stamp so far, 0 to start; @place: the file's resolved path.
+ * Return: the new stamp; a file that is not there is its name alone, so its
+ * appearing is a change.
+ */
+static unsigned long ai_loop_stamp_file(unsigned long stamp, const char *place)
+{
+ struct stat st;
+ struct timespec mt, ct;
+ long parts[6];
+ stamp = wpe_ai_loop_stamp(stamp, place, strlen(place));
+ if (stat(place, &st) != 0) return stamp;
+ mt = WPE_STAT_MTIM(&st);
+ ct = WPE_STAT_CTIM(&st);
+ parts[0] = (long)st.st_ino;
+ parts[1] = (long)st.st_size;
+ parts[2] = (long)mt.tv_sec;
+ parts[3] = (long)mt.tv_nsec;
+ parts[4] = (long)ct.tv_sec;
+ parts[5] = (long)ct.tv_nsec;
+ return wpe_ai_loop_stamp(stamp, parts, sizeof parts);
+}
+
+/**
+ * ai_loop_view_file - The view of a read of one file on the disk.
+ * @v: receives the view; @file: the path the model named, without a range.
+ */
+static void ai_loop_view_file(struct ai_loop_view *v, const char *file)
+{
+ char real[WPE_PATH_RESOLVED_MAX];
+ const char *place = ai_read_place(file, real, sizeof real);
+ (void) WPE_FMT_SHOWN(v->subject, "%s", place);
+ v->stamp = ai_loop_stamp_file(0, place);
+}
+
+/**
+ * ai_loop_view_files - The view of a read of several files: their states together.
+ * @v: receives the view; @arg: the words the model named.
+ */
+static void ai_loop_view_files(struct ai_loop_view *v, const char *arg)
+{
+ char word[WPE_PATH_SIZE], file[WPE_PATH_SIZE], real[WPE_PATH_RESOLVED_MAX];
+ const char *rest = arg;
+ WpeToolRange range;
+ int n = 0;
+ while (n < WPE_AI_READ_FILES_MAX && wpe_toolread_word(rest, word, sizeof word, &rest) == 0) {
+  if (wpe_toolread_split(word, file, sizeof file, &range) == 0)
+   v->stamp = ai_loop_stamp_file(v->stamp, ai_read_place(file, real, sizeof real));
+  n++;
+ }
+}
+
+/**
+ * ai_loop_view_open_text - The view of a plan's read: the text the editor has now.
+ * @op: the plan; @v: receives the view; @path: the path the model named.
+ *
+ * A plan reads the open window before the disk, so the state is the text, and
+ * what the user typed since the last read makes it read again.
+ */
+static void ai_loop_view_open_text(ai_async_op *op, struct ai_loop_view *v, const char *path)
+{
+ char *text = wpe_ai_read_scope_file(op->f, path);
+ (void) WPE_FMT_SHOWN(v->subject, "%s", path);
+ v->stamp = wpe_ai_loop_stamp(0, text ? text : "", text ? strlen(text) : 0);
+ free(text);
+}
+
+/**
+ * ai_loop_view_of - What the loop detector needs to know of a call before it runs.
+ * @op: the running task; @tool, @arg: the call; @v: receives the view.
+ *
+ * What the user gets: a file that changed since the model read it (by the
+ * user, by a program) is read again instead of being answered as already
+ * read, and a file read in parts is told apart by what each part shows.
+ * Calls that do not read files have no view (empty subject, stamp 0).
+ */
+static void ai_loop_view_of(ai_async_op *op, const char *tool, const char *arg,
+                            struct ai_loop_view *v)
+{
+ char file[WPE_PATH_SIZE];
+ WpeToolRange range;
+ v->subject[0] = '\0';
+ v->stamp = 0;
+ if (!strcmp(tool, AI_TOOL_READ_FILES)) {
+  ai_loop_view_files(v, arg);
+  return;
+ }
+ if (strcmp(tool, AI_TOOL_READ_FILE) != 0) return;
+ if (ai_run_is_plan(op)) {
+  ai_loop_view_open_text(op, v, arg);
+  return;
+ }
+ if (wpe_toolread_split(arg, file, sizeof file, &range) != 0) return;
+ ai_loop_view_file(v, file);
+}
+
+/**
+ * ai_run_call_repeats - Record a tool call about to run: is it a repeat to answer without running?
+ * @op: the running task (an agent's or a plan's); @kind: the call's kind; @tool, @arg: the call.
+ * Return: 1 when a read repeats one made lately with nothing changed since.
+ */
+static int ai_run_call_repeats(ai_async_op *op, enum wpe_ai_loop_kind kind,
+                               const char *tool, const char *arg)
+{
+ struct ai_loop_view view;
+ ai_loop_view_of(op, tool, arg, &view);
+ return wpe_ai_loop_begin_read(&op->loop, kind, tool, arg, view.subject, view.stamp)
+        == WPE_AI_LOOP_SKIP;
 }
 
 /**
@@ -20340,12 +20478,15 @@ static int ai_agent_run_line(ai_async_op *op, WpeToolLine *tl)
 {
  char *result;
  enum ai_tool_step step;
- enum wpe_ai_loop_kind kind = ai_agent_loop_kind(tl->tool);
+ enum wpe_ai_loop_kind kind = ai_run_loop_kind(tl->tool);
  int stop;
  ai_agent_show_tool(op->f, tl->tool, tl->arg);
- if (wpe_ai_loop_begin(&op->loop, kind, tl->tool, tl->arg) == WPE_AI_LOOP_SKIP)
-  return ai_agent_answer_repeat(op, tl);
- if (!ai_page_owner(op, ai_agent_page_done, tl->tool, tl->arg)) {
+ if (ai_run_call_repeats(op, kind, tl->tool, tl->arg)) {
+  stop = ai_run_answer_repeat(op, tl->tool, tl->arg);
+  wpe_tool_line_free(tl);
+  return stop;
+ }
+ if (!ai_page_owner(op, ai_run_page_done, tl->tool, tl->arg)) {
   wpe_tool_line_free(tl);
   ai_agent_feed_result(op, ai_page_no_memory());
   return 0;                                     /* nothing ran: the model may resend */
@@ -20356,28 +20497,28 @@ static int ai_agent_run_line(ai_async_op *op, WpeToolLine *tl)
   return AI_PROCESS_WAITS;                      /* the page goes on from the loop */
  }
  ai_page_forget();                              /* the step answered: no task waits */
- result = ai_agent_loop_note(op, kind, tl->tool, tl->arg, result);
- stop = ai_agent_stop_if_looping(op, tl->tool, tl->arg);
+ result = ai_run_loop_note(op, kind, tl->tool, tl->arg, result);
+ stop = ai_run_stop_if_looping(op, tl->tool, tl->arg);
  wpe_tool_line_free(tl);
  ai_agent_feed_result(op, result);
  return stop;                                   /* 1 ends a run that goes round, 0 keeps going */
 }
 
 /**
- * ai_agent_page_done - The page a tool step waited for has come.
+ * ai_run_page_done - The page a tool step waited for has come.
  * @op: the agent task; @result: what the model reads, taken over;
  * @tool, @arg: the request (unused: the pane already named it).
  *
  * The run goes on exactly as after any other tool: the result is the next
  * turn's input and the next turn starts.
  */
-static void ai_agent_page_done(ai_async_op *op, char *result,
+static void ai_run_page_done(ai_async_op *op, char *result,
                                const char *tool, const char *arg)
 {
- enum wpe_ai_loop_kind kind = ai_agent_loop_kind(tool);
+ enum wpe_ai_loop_kind kind = ai_run_loop_kind(tool);
  int stop;
- result = ai_agent_loop_note(op, kind, tool, arg, result);
- stop = ai_agent_stop_if_looping(op, tool, arg);
+ result = ai_run_loop_note(op, kind, tool, arg, result);
+ stop = ai_run_stop_if_looping(op, tool, arg);
  ai_agent_feed_result(op, result);
  ai_conv_after_process(op, stop);
 }
@@ -20910,20 +21051,6 @@ static void ai_plan_feed_result(ai_async_op *op, char *result)
 }
 
 /**
- * ai_plan_command_done - The list_dir or grep a plan turn waited for is done.
- * @op: the plan task; @result: its output, taken over; @tool, @arg: unused.
- *
- * The study goes on exactly as after a tool that answered at once.
- */
-static void ai_plan_command_done(ai_async_op *op, char *result,
-                                 const char *tool, const char *arg)
-{
- (void)tool; (void)arg;
- ai_plan_feed_result(op, result);
- ai_conv_after_process(op, 0);
-}
-
-/**
  * ai_plan_read_file - Read a file for a plan turn, behind the scope gate.
  * @op: the plan task; @arg: the path the model named.
  * @text: receives the file's text, the refusal, or NULL for a file that could
@@ -20951,6 +21078,8 @@ static enum ai_tool_step ai_plan_read_file(ai_async_op *op, const char *arg, cha
  * there means "no text" (a file that could not be read), which the plan feeds
  * as an empty result.
  * Return: AI_STEP_WAITS while a command runs, else AI_STEP_RESULT.
+ * What a command that ran on the loop answers goes through the same loop
+ * detector as every other run's (ai_run_page_done).
  */
 static enum ai_tool_step ai_plan_run_tool(ai_async_op *op, const char *tool, const char *arg,
                                           char **text)
@@ -20958,7 +21087,7 @@ static enum ai_tool_step ai_plan_run_tool(ai_async_op *op, const char *tool, con
  if (!strcmp(tool, "read_file"))
   return ai_plan_read_file(op, arg, text);
  if (!strcmp(tool, AI_TOOL_LIST_DIR) || !strcmp(tool, AI_TOOL_GREP)) {
-  if (!ai_page_owner(op, ai_plan_command_done, tool, arg))
+  if (!ai_page_owner(op, ai_run_page_done, tool, arg))
    return ai_step_result(text, ai_page_no_memory());
   return ai_tool_run_readonly(op->f, AI_MULTIFILE_PREFIX, tool, arg, text);
  }
@@ -21005,22 +21134,36 @@ static int ai_plan_refuse_line(ai_async_op *op, const char *reply, const WpeTool
  * The pane names the tool, the tool runs, and its result becomes the next
  * turn's input; a list_dir or grep runs on the loop, so a search over a large
  * tree leaves the editor taking keys and the plan goes on when it is done.
- * Return: AI_PROCESS_WAITS while a command runs, else 0 to keep going.
+ * A study that asks for the same thing again is told so and then stopped,
+ * as an agent's run is (ai_run_stop_if_looping).
+ * Return: AI_PROCESS_WAITS while a command runs, 1 when the study is stopped
+ * for going round, else 0 to keep going.
  */
 static int ai_plan_take_tool_turn(ai_async_op *op, WpeToolLine *tl)
 {
  char *result, paneln[640];
  enum ai_tool_step step;
+ enum wpe_ai_loop_kind kind = ai_run_loop_kind(tl->tool);
+ int stop;
  snprintf(paneln, sizeof paneln, AI_MULTIFILE_PREFIX " %s %s", tl->tool, tl->arg);
  ai_pane(op->f, paneln, AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("plan tool=%s arg=%s", tl->tool, tl->arg);
+ if (ai_run_call_repeats(op, kind, tl->tool, tl->arg)) {
+  stop = ai_run_answer_repeat(op, tl->tool, tl->arg);
+  wpe_tool_line_free(tl);
+  return stop;
+ }
  step = ai_plan_run_tool(op, tl->tool, tl->arg, &result);
- wpe_tool_line_free(tl);
- if (step == AI_STEP_WAITS)
+ if (step == AI_STEP_WAITS) {
+  wpe_tool_line_free(tl);
   return AI_PROCESS_WAITS;                    /* the command goes on from the loop */
+ }
  ai_page_forget();                            /* the step answered: no task waits */
+ result = ai_run_loop_note(op, kind, tl->tool, tl->arg, result);
+ stop = ai_run_stop_if_looping(op, tl->tool, tl->arg);
+ wpe_tool_line_free(tl);
  ai_plan_feed_result(op, result);
- return 0;
+ return stop;
 }
 
 /* One plan turn: read-only tools while studying, then accumulate PROPOSE blocks
@@ -21557,6 +21700,7 @@ static void ai_plan_launch(FENSTER *f, const char *task)
  op->f = f; op->cn = cn; op->save_id = save_id;
  op->kind = AI_KIND_PLAN;
  op->max_iter = e_ai_agent_max_steps + AI_PLAN_EXTRA_STEPS;
+ wpe_ai_loop_init(&op->loop);
  op->process = ai_plan_process;
  op->finish = ai_plan_finish;
  op->ud = pd; op->free_ud = ai_plan_free_data;
@@ -21618,6 +21762,8 @@ static int       g_host_fd = -1;        /* child stdout on the fd-loop */
 static int       g_host_turn;           /* a turn is streaming */
 static int       g_host_in_prompt;      /* a permission y/n modal is up */
 static int       g_host_interrupting;   /* Esc asked the engine to stop its turn */
+static struct wpe_ai_loop g_host_loop;  /* what the engine's tool calls this turn say about a run that goes round */
+static char      g_host_repeated[AI_LOOP_REPEATED_MAX]; /* "tool arg" of the call that last counted as a repeat */
 static int       g_host_deadline = WPE_TIMER_NONE; /* one-shot timer: the engine's time to comply */
 static int       g_host_deadline_due;   /* it ran out while a permission modal was up */
 
@@ -22041,12 +22187,15 @@ void wpe_ai_host_shutdown(void) { if (g_host) e_ai_host_end(NULL); }
 static void host_ev_text(const char *text, void *ud)
 { ai_pane_multiline((FENSTER *)ud, text, AI_ROLE_ASSISTANT, 0); }
 
+static void host_loop_call(FENSTER *f, const char *tool, const char *arg);
+
 static void host_ev_tool(const char *tool, const char *arg, void *ud)
 {
  char l[720];
  snprintf(l, sizeof l, "[agent] %s %.640s", tool, arg ? arg : "");
  ai_pane((FENSTER *)ud, l, AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("host tool=%s arg=%s", tool, arg ? arg : "");
+ host_loop_call((FENSTER *)ud, tool, arg ? arg : "");
 }
 
 static void host_ev_file(const char *path, void *ud)
@@ -22149,6 +22298,71 @@ static int ai_host_tool_is_web(const char *name)
 {
  if (!name) return 0;
  return !strcmp(name, HOST_TOOL_WEBFETCH) || !strcmp(name, HOST_TOOL_WEBSEARCH);
+}
+
+/**
+ * host_loop_kind - What a CLI tool does to the workspace, for the loop detector.
+ * @name: the tool the engine named.
+ * Return: the kind the built-in loop gives the same sort of tool.
+ */
+static enum wpe_ai_loop_kind host_loop_kind(const char *name)
+{
+ enum host_tool_class cls = ai_host_tool_class(name);
+ if (ai_host_tool_is_web(name)) return WPE_AI_LOOP_WEB;
+ if (cls == HOST_TOOL_CLASS_READ) return WPE_AI_LOOP_LOOK;
+ if (cls == HOST_TOOL_CLASS_WRITE) return WPE_AI_LOOP_WRITE;
+ if (cls == HOST_TOOL_CLASS_COMMAND) return WPE_AI_LOOP_COMMAND;
+ return WPE_AI_LOOP_OTHER;
+}
+
+/**
+ * host_loop_begin_turn - A new task goes to the engine: its calls are counted from nothing.
+ */
+static void host_loop_begin_turn(void)
+{
+ wpe_ai_loop_init(&g_host_loop);
+ g_host_repeated[0] = '\0';
+}
+
+/**
+ * host_loop_stop - End a hosted turn that goes round in circles.
+ * @f: the pane's window.
+ *
+ * What the user gets: the pane names the call the engine keeps asking for and
+ * the turn is interrupted as Esc would, so the engine stops where it stands
+ * and the session stays up for the next task.
+ */
+static void host_loop_stop(FENSTER *f)
+{
+ char line[AI_LOOP_LINE_MAX];
+ (void) WPE_FMT_SHOWN(line, "[AI] the run is repeating %s - stopped (loop)", g_host_repeated);
+ ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ wpe_ai_trace("host end reason=%s", AI_END_LOOP);
+ wpe_ai_host_interrupt();
+}
+
+/**
+ * host_loop_call - Count a tool the engine is about to run, and stop a turn that repeats itself.
+ * @f: the pane's window; @tool, @arg: the call, as the engine reports it.
+ *
+ * The engine runs its own tools, so a repeated read cannot be answered here
+ * as the built-in loop does; the pane says the read was asked again with
+ * nothing changed, and the fourth call in a row ends the turn.  A write the
+ * engine made (host_ev_written) and any command it ran make a read new again.
+ */
+static void host_loop_call(FENSTER *f, const char *tool, const char *arg)
+{
+ enum wpe_ai_loop_kind kind = host_loop_kind(tool);
+ char line[AI_LOOP_LINE_MAX];
+ if (g_host_interrupting) return;
+ if (wpe_ai_loop_begin(&g_host_loop, kind, tool, arg) == WPE_AI_LOOP_SKIP) {
+  (void) WPE_FMT_SHOWN(g_host_repeated, "%s %s", tool, arg);
+  (void) WPE_FMT_SHOWN(line, "[agent] asked again: %s %s (nothing has changed since)", tool, arg);
+  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+  wpe_ai_trace("host repeat tool=%s arg=%s", tool, arg);
+ }
+ if (kind == WPE_AI_LOOP_COMMAND) wpe_ai_loop_end(&g_host_loop, kind, NULL, 0, 0);
+ if (wpe_ai_loop_stuck(&g_host_loop)) host_loop_stop(f);
 }
 
 /**
@@ -23207,6 +23421,7 @@ static void host_ev_written(const char *path, const char *sha, void *ud)
 {
  FENSTER *f = ud;
  char place[WPE_PATH_RESOLVED_MAX];
+ wpe_ai_loop_note_write(&g_host_loop);
  if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) {
   host_say_unplaced_edit(f, path);
   return;
@@ -23532,6 +23747,7 @@ int e_ai_host(FENSTER *f)
   return 0;
  }
  g_host_turn = 1;
+ host_loop_begin_turn();
  host_live_begin();
  ai_pane(f, "[agent] working... (Esc interrupts the turn)", AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("host send");
