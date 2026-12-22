@@ -10,7 +10,7 @@ import pytest
 
 import test_ai_options_persist as persist
 import test_optline as ol
-from wpe_driver import WpeSession, ALT
+from wpe_driver import WpeSession, ALT, wait_screen
 
 SMALL = os.environ.get("VSET_SMALL", "")
 RC = ["AIBackend : 1", "AIEndpoint : http://127.0.0.1:1/v1", "AIPolicy : ask", "AIContain : strict"]
@@ -267,14 +267,20 @@ def test_read_only_folder(tmp_path):
     home = str(tmp_path / "home")
     persist.write_xwperc(home, RC)
     p = persist.xwperc_path(home)
+    before = read(p)
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
         os.chmod(os.path.dirname(p), 0o500)
-        shown = save(s)
+        persist.open_dialog(s)
+        s.key("\033o", delay=0.9)
+        wait_screen(s, "Cannot write")    # the box wraps the rest by the path's length
+        shown = screen(s)
         os.chmod(os.path.dirname(p), 0o700)
-    assert b"[General]" in read(p), shown
-    assert "not saved" not in shown
+    assert "Cannot write" in shown, shown
+    assert read(p) == before
+    assert os.listdir(os.path.dirname(p)) == ["xwperc"]
 
 
+@pytest.mark.skipif(not os.environ.get("VSET_SHIM"), reason="needs the shim of tests/run-settings-rows.sh")
 @pytest.mark.parametrize("nth", ["1", "2"])
 @pytest.mark.parametrize("how", ["die", "fail"])
 def test_interrupted_pair(tmp_path, nth, how):
