@@ -846,7 +846,7 @@ int e_error(char *text, int sw, FARBE *f)
 #define E_MESSAGE_ELLIPSIS    "..."
 /* Fewer lines than this for the words of a cut question and nobody can tell
    what is asked: the box then takes Esc alone. */
-#define E_MESSAGE_READABLE_ROWS 2
+#define E_MESSAGE_READABLE_ROWS 3
 
 /**
  * e_message_fit_rows - Cut the text of a question to the rows the screen has.
@@ -855,13 +855,13 @@ int e_error(char *text, int sw, FARBE *f)
  *
  * A path or a command of thousands of characters wraps into more lines than
  * the screen has rows, and the box then had no room left for its buttons: the
- * user could only press Esc.  The lines that do not fit are left out and the
- * last one shown ends in "...", so the buttons are always on the screen and
- * the words that come first (which file, what is lost) are cut last.
+ * user could only press Esc.  The lines in the middle are left out and a line
+ * of "..." stands in their place, so the buttons are always on the screen, the
+ * first lines (which file) and the last line (what is asked) are shown.
  * Return: 1 when the screen is so low that the question cannot be read: fewer
  * than E_MESSAGE_READABLE_ROWS lines are left for its words and some are
- * cut.  A question that only lost the end of a long path is still readable
- * and keeps its buttons.
+ * cut (the one line left then ends in "...").  A question whose middle only
+ * was cut is still readable and keeps its buttons.
  */
 static int e_message_fit_rows(char **s, int *anz, int reserved)
 {
@@ -874,6 +874,20 @@ static int e_message_fit_rows(char **s, int *anz, int reserved)
  if (*anz <= room)
   return(0);
  unreadable = (room < E_MESSAGE_READABLE_ROWS);
+ if (!unreadable)
+ {
+  /* The middle goes: the first lines name the file, the last line is what is
+     asked, and both stay on the screen. */
+  int head = room - 2;
+  char *last = s[*anz - 1];
+
+  for (i = head; i < *anz - 1; i++)
+   FREE(s[i]);
+  s[head] = WpeStrdup(E_MESSAGE_ELLIPSIS);
+  s[head + 1] = last;
+  *anz = room;
+  return(0);
+ }
  for (i = room; i < *anz; i++)
   FREE(s[i]);
  cut = wpe_fmt_dup("%s%s", s[room - 1], E_MESSAGE_ELLIPSIS);

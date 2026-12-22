@@ -411,6 +411,25 @@ def test_a_program_that_gives_back_the_size_and_time_is_still_asked_about(tmp_pa
 CUT_SCREENS =((80, 8), (40, 8), (80, 9))   # columns and lines too small for the question
 
 
+# @scenario SC-editor-end-56
+def test_a_question_that_is_cut_in_the_middle_still_shows_what_it_asks(tmp_path):
+    """At 80 by 11 the question about a file with a long name another program
+    wrote is cut, and what is cut is its middle: the start of the name and the
+    end of the question ("anyway?") are both on the screen, so the buttons
+    answer words the user read.  It used to cut the end, and Y answered."""
+    name = "a" * 150 + ".c"
+    (tmp_path / name).write_text("int a;\n")
+    with WpeSession(str(tmp_path), "int a;\n", filename=name, wait=1.5, cols=80, rows=11) as w:
+        w.key("X", delay=0.4)
+        (tmp_path / name).write_text("outside\n")
+        w.saved_text(F2, lands=False, delay=1.0, path=str(tmp_path / name))
+        assert wait_until(w, lambda: "anyway?" in _blob(w), SETTLED_S,
+                          what="the end of the question"), _blob(w)
+        assert "aaaa" in _blob(w) and "..." in _blob(w), _blob(w)
+        w.key("\033", delay=0.4)
+    assert _read(tmp_path / name) == "outside\n"
+
+
 # @scenario SC-editor-end-35
 @pytest.mark.parametrize("cols,rows", CUT_SCREENS)
 def test_a_question_whose_words_are_cut_takes_no_answer_but_esc(tmp_path, cols, rows):
