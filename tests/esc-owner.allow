@@ -108,6 +108,7 @@ K4|loop|WpeHandleFileManager|we_fl_unix.c|WpeDrawFileManager|2|the File Manager'
 K4|word|e_pr_ed_beispiel|we_opt.c|e_pr_ed_beispiel|1|an example line drawn in a dialog, not a promise of this editor
 K4|claim|the build|we_prog.c|E_BUILD_BUSY_LINE|1|the refusal of a second build, said from any window
 K4|claim|the build|we_prog.c|E_BUILD_WAIT_FMT|1|the build's waiting line in Messages
+K4|loop|e_t_event_leaves_paste|we_term.c|E_T_PASTE_NOTE|1|the terminal reader's own line while a paste has lost its end mark: Esc ends the paste
 # ---- K5: every function that mentions a key -------------------------------
 K5|loop|we_ai_ui.c|ai_agent_read_yes_no|1|the agent's yes/no box reads the key: Esc is no
 K5|loop|we_ai_ui.c|ai_box_key_decision|2|an assistant box reads the key and returns it as its answer

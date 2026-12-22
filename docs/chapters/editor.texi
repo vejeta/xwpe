@@ -408,6 +408,15 @@ selection as their keys do.  With nothing marked, Cut, Copy and Delete say
 @samp{The clipboard is empty}.  No box opens and no key is needed to dismiss
 anything.
 
+@cindex bracketed paste
+A paste sent by a terminal ends when its end mark comes.  Silence never ends
+it, however long: a slow line that stops inside a paste and goes on is still
+your text, so a pasted @kbd{n} or @kbd{Enter} answers no question.  If the
+terminal lost the end mark, a key that begins with @key{Esc} (@key{Esc}
+itself, an arrow, an @key{Alt} key) ends the paste and does nothing else.
+After one second without a byte the status row says @samp{Paste not
+finished: Esc ends it}; the line goes when bytes come again or the paste ends.
+
 @section Search and replace
 
 @cindex search

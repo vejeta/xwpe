@@ -238,6 +238,17 @@ static int e_t_paste_swallows_lf(int c)
    had when it was typed, and the readers see that (e_t_paste_given_back). */
 static int s_t_decoder_paste = 0;
 
+/* A paste is over when its end mark comes, or when a key that begins with
+   Esc and is no paste mark comes.  Silence never ends it, however long: a
+   cell pasted slowly over a bad line is still the user's text.  After this
+   long without a byte the status row says why the keys are text. */
+#define E_T_PASTE_SILENT_MS 1000L
+#define E_T_PASTE_NOTE "Paste not finished: Esc ends it"
+/* When a byte of the streaming paste last came, on the loop's clock. */
+static long s_t_paste_last_ms = 0;
+/* The note is on the status row. */
+static int s_t_paste_note_shown = 0;
+
 /**
  * e_t_paste_decoding - Is a paste streaming, as the decoder sees the bytes?
  *
@@ -259,8 +270,62 @@ int e_t_paste_decoding(void)
 static void e_t_paste_set(int on)
 {
  s_t_decoder_paste = on;
+ s_t_paste_last_ms = (long)wpe_clock_ms();
  if (wpe_paint_keys_kept() == 0)
   g_bracketed_paste = on;
+}
+
+/**
+ * e_t_paste_note_clear - Take the "paste not finished" note off the status row.
+ *
+ * What the user gets: the note goes when bytes come again or the paste ends,
+ * and the key hints are back.
+ */
+static void e_t_paste_note_clear(void)
+{
+ if (!s_t_paste_note_shown)
+  return;
+ s_t_paste_note_shown = 0;
+ e_status_drop_held_line(E_T_PASTE_NOTE);
+ if (WpeEditor && WpeEditor->fb)
+ {
+  e_pr_uul(WpeEditor->fb);
+  e_refresh();
+ }
+}
+
+/**
+ * e_t_paste_note_due - Say on the status row that the paste has gone silent.
+ *
+ * What the user gets: a terminal that lost the end mark leaves its keys as
+ * text; after one second without a byte the row says so and says what ends
+ * it, so the user is never left with a dead keyboard and no reason.
+ */
+static void e_t_paste_note_due(void)
+{
+ if (!s_t_decoder_paste || s_t_paste_note_shown)
+  return;
+ if ((long)wpe_clock_ms() < s_t_paste_last_ms + E_T_PASTE_SILENT_MS)
+  return;
+ s_t_paste_note_shown = 1;
+ if (WpeEditor == NULL || WpeEditor->fb == NULL)
+  return;
+ /* The bottom row is the editor's even while a box is open over the text, so
+    the note is drawn at once, not kept until the screen is free. */
+ e_status_hold(E_T_PASTE_NOTE);
+ e_status_paint(WpeEditor->fb, E_T_PASTE_NOTE);
+ e_refresh();
+}
+
+/**
+ * e_t_paste_over - The decoder's paste is over.
+ *
+ * What the user gets: what is typed after it is typed keys.
+ */
+static void e_t_paste_over(void)
+{
+ s_t_decoder_paste = 0;
+ e_t_paste_note_clear();
 }
 
 /**
@@ -300,7 +365,7 @@ static int e_t_paste_ended(void)
 {
  int key;
 
- s_t_decoder_paste = 0;
+ e_t_paste_over();
  key = e_t_paste_end_run();
  if (key != 0)
   return(key);
@@ -2303,6 +2368,34 @@ static int e_t_curses_tag(int c)
 #endif
 
 /**
+ * e_t_paste_deadline - When the note of a silent paste is due.
+ * Return: the loop clock's millisecond, or -1 when none is due.
+ */
+static long e_t_paste_deadline(void)
+{
+ if (!s_t_decoder_paste || s_t_paste_note_shown)
+  return(-1);
+ return(s_t_paste_last_ms + E_T_PASTE_SILENT_MS);
+}
+
+/**
+ * e_t_input_deadline - The first time the keyboard needs the loop to wake:
+ * the decoder's half arrived key, or the note of a silent paste.
+ * Return: the loop clock's millisecond, or -1 for none.
+ */
+static long e_t_input_deadline(void)
+{
+ long key_at = wpe_keydec_deadline(&s_t_keydec);
+ long paste_at = e_t_paste_deadline();
+
+ if (paste_at < 0)
+  return(key_at);
+ if (key_at < 0 || paste_at < key_at)
+  return(paste_at);
+ return(key_at);
+}
+
+/**
  * e_t_next_byte - Take the next byte, or curses key code, off the keyboard.
  * @mode: E_T_READ_NO_WAIT to take only what is already typed, E_T_READ_BLOCK
  *   to hold the editor until a byte comes.
@@ -2318,7 +2411,7 @@ static int e_t_next_byte(int mode)
 {
  int c;
 #ifdef NCURSES
- long deadline = wpe_keydec_deadline(&s_t_keydec);
+ long deadline = e_t_input_deadline();
  long left;
  int wait = 0;
 
@@ -2539,6 +2632,11 @@ static int e_t_feed_token(int mode)
  c = e_t_next_byte(mode);
  if (c == E_T_NO_BYTE)
   return(E_T_FED_NONE);
+ if (s_t_decoder_paste)
+ {
+  s_t_paste_last_ms = e_t_clock();
+  e_t_paste_note_clear();
+ }
  if (e_t_is_passing(c))
   wpe_keydec_feed_passing(&s_t_keydec, c);
  else if (s_t_looking)
@@ -2575,7 +2673,7 @@ static void e_t_keydec_timer_fired(void *data)
  */
 static int e_t_keydec_timer_sync(void)
 {
- long deadline = wpe_keydec_deadline(&s_t_keydec);
+ long deadline = e_t_input_deadline();
  long left;
 
  wpe_timer_del(s_t_keydec_timer);
@@ -2589,12 +2687,15 @@ static int e_t_keydec_timer_sync(void)
  if (s_t_keydec_timer > 0)
   return(0);
  s_t_keydec_timer = WPE_TIMER_NONE;
+ if (wpe_keydec_deadline(&s_t_keydec) < 0)
+  return(0);
  wpe_keydec_expire_now(&s_t_keydec);
  return(1);
 }
 
 static int e_t_read_key(int mode);
 static int e_t_event_key(const WpeKeyDecEvent *ev);
+static int e_t_event_leaves_paste(const WpeKeyDecEvent *ev);
 static int e_t_read_turn(int mode, WpeKeyDecEvent *ev);
 static void e_t_unread_key(int key);
 #if MOUSE
@@ -2795,9 +2896,9 @@ static int e_t_typed_one(int *key)
  e_t_owed_clicks_drop();
  if (!e_t_next_typed_event(&ev))
   return WPE_TYPED_NONE;
- if (ev.kind == WPE_KEYDEC_PASTE_END)
+ if (ev.kind == WPE_KEYDEC_PASTE_END || e_t_event_leaves_paste(&ev))
  {
-  s_t_decoder_paste = 0;
+  e_t_paste_over();
   return WPE_TYPED_PASTE_END;
  }
  decoded = e_t_event_key(&ev);
@@ -3118,7 +3219,7 @@ static int e_t_key_sleep(WpeKeyDecEvent *ev)
  */
 static int e_t_hold_bound_ms(void)
 {
- long deadline = wpe_keydec_deadline(&s_t_keydec);
+ long deadline = e_t_input_deadline();
  long left;
 
  if (deadline < 0)
@@ -3210,6 +3311,7 @@ static int e_t_read_turn(int mode, WpeKeyDecEvent *ev)
    return(1);
   if (e_t_feed_token(mode) != E_T_FED_NONE)
    continue;
+  e_t_paste_note_due();
   step = e_t_turn_wait(mode, ev, &slept);
   if (step == E_T_TURN_EVENT)
    return(1);
@@ -3649,6 +3751,28 @@ static int e_t_mouse_event_key(const WpeKeyDecEvent *ev)
 }
 
 /**
+ * e_t_event_leaves_paste - Does this event end the paste that streams?
+ * @ev: an event the decoder made.
+ *
+ * What the user gets: a terminal that lost the end mark is not left with
+ * keys that are text for ever.  A key that begins with Esc and is no paste
+ * mark (Esc alone, an arrow, an Alt key) ends the paste and does nothing
+ * else.  A character, a mouse report and a resize are the paste's own.
+ * Return: non-zero when a paste streams and the event ends it.
+ */
+static int e_t_event_leaves_paste(const WpeKeyDecEvent *ev)
+{
+ if (!s_t_decoder_paste)
+  return(0);
+ if (ev->kind == WPE_KEYDEC_KEY)
+  return(ev->decided != 0 && ev->decided != E_T_KEY_AS_GIVEN);
+ if (ev->kind == WPE_KEYDEC_CURSES)
+  return(e_t_curses_value(ev->curses) != KEY_RESIZE &&
+         e_t_curses_value(ev->curses) != KEY_MOUSE);
+ return(0);
+}
+
+/**
  * e_t_event_key - The editor's key for one event of the decoder.
  * @ev: an event the decoder made, or one the reader gives itself.
  *
@@ -3666,6 +3790,8 @@ static int e_t_event_key(const WpeKeyDecEvent *ev)
  int key;
 
  s_t_mouse_report_dropped = 0;
+ if (e_t_event_leaves_paste(ev))
+  return(e_t_paste_ended());
  switch (ev->kind)
  {
   case WPE_KEYDEC_KEY:

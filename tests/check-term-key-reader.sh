@@ -30,8 +30,9 @@
 #     we_keycode.h, we_keymap.h, keys.h and the two standard headers
 #     stddef.h and string.h, and calls nothing that reads, waits or tells
 #     the time.
-#  R6 the deadline has three users: wpe_keydec_deadline( is called only in
-#     e_t_keydec_timer_sync, e_t_hold_bound_ms and e_t_next_byte.
+#  R6 the deadline has few users: wpe_keydec_deadline( is called only in
+#     e_t_keydec_timer_sync, e_t_hold_bound_ms, e_t_next_byte and
+#     e_t_input_deadline (which joins it with the note of a silent paste).
 #  R7 a turn answers 0 in one place: "return(0)" appears once in e_t_read_turn.
 #  R9 the resets.  e_t_keydec_reset( is called in e_t_terminal_hand_over,
 #     e_t_terminal_take_back and e_t_terminal_release, and wpe_keydec_reset(
@@ -138,8 +139,8 @@ scan() {
     }' "$2"
   calls "$kd" "$(call_re "$KEYDEC_FORBIDDEN")" "-" |
     sed 's/^/R5: the decoder reads, waits or tells the time, in /'
-  calls "$tab" "$(call_re 'wpe_keydec_deadline')" "e_t_keydec_timer_sync e_t_hold_bound_ms e_t_next_byte" |
-    sed 's/^/R6: a user of the deadline outside the three, in /'
+  calls "$tab" "$(call_re 'wpe_keydec_deadline')" "e_t_keydec_timer_sync e_t_hold_bound_ms e_t_next_byte e_t_input_deadline" |
+    sed 's/^/R6: a user of the deadline outside its owners, in /'
   n=$(in_function "$tab" e_t_read_turn '(^|[^A-Za-z0-9_])return[ \t]*[(][ \t]*0[ \t]*[)]')
   [ "$n" -eq 1 ] || echo "R7: e_t_read_turn answers 0 in $n places, not one"
   for f in e_t_terminal_hand_over e_t_terminal_take_back e_t_terminal_release; do

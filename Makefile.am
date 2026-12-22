@@ -2852,6 +2852,7 @@ EXTRA_DIST = \
   tests/x11/test_test_seams.py \
   tests/test_refused_terminal.py \
   tests/test_mouse_order.py \
+  tests/test_paste_end_lost.py \
   tests/test_term_key_reader.py \
   tests/wayland/test_test_seams.py \
   tests/test_key_burst.py \

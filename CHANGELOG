@@ -152,6 +152,13 @@ Bugs fixed in 1.6.x:
   row, Save over a file that was replaced) answers at once, as before.  Rows:
   tests/test_start_question_net.py, tests/test_message_box_net.py and their
   X11 and Wayland twins.
+* A paste in a terminal whose end mark never came made every later key count
+  as pasted text with no way out and no word about it.  Silence still never
+  ends a paste, so a slow line cannot turn the rest of a paste into commands.
+  Now a key that begins with Esc (Esc itself, an arrow, an Alt key) ends the
+  paste and does nothing else, and after one second without a byte the status
+  row says "Paste not finished: Esc ends it" until bytes come again or the
+  paste ends.
 * Under sdb, Enter on a frame in the Stack window whose file name is wider
   than the window gave a "Can't find file" box.  The frame is read whole, as
   under dbx and xdb, and its line is shown in its file.
