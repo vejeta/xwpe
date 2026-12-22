@@ -11,7 +11,7 @@
 # the door.
 #
 #   check-callback-paints.sh [--strict] [--list] [--allow FILE] [--srcdir DIR]
-#                            [--selftest]
+#                            [--selftest] [--roots FUNCTION]
 #
 # The source is scanned (comments and the contents of literals blanked with
 # tests/blank-c.awk, one function at a time), so a macro or a wrapper cannot
@@ -94,6 +94,9 @@
 # --strict ignores every site, reader and replay line whose pass is not
 # `keep` (the goal).
 # --list prints what was found as allow-file lines to start from.
+# --roots FUNCTION prints every callback root and every replay root that
+# reaches FUNCTION, each with one chain (root > ... > FUNCTION).  A function
+# whose callers have all been moved behind a key door prints nothing.
 #
 # What it cannot see: a pointer kept in a local and called later, and a
 # positional initialiser (the member has no name, so the function is a root
@@ -106,6 +109,9 @@ STRICT=0
 LIST=0
 SELFTEST=0
 ALLOW=
+ROOTS_OF=
+# The canaries the script plants: a count below it means one was removed.
+CANARIES_WANTED=23
 SRCDIR=${srcdir:-.}
 HERE=$(dirname "$0")
 BAD=1
@@ -115,6 +121,7 @@ while [ $# -gt 0 ]; do
     --strict) STRICT=1 ;;
     --list) LIST=1 ;;
     --selftest) SELFTEST=1 ;;
+    --roots) shift; ROOTS_OF=$1 ;;
     --allow) shift; ALLOW=$1 ;;
     --srcdir) shift; SRCDIR=$1 ;;
     *) echo "check-callback-paints: unknown argument $1" >&2; exit $BAD ;;
@@ -130,9 +137,11 @@ work_dir callback-paints $BAD
 PRIMS='e_schirm e_rep_win_tree ini_repaint e_switch_window e_refresh_editor_bars e_repaint_desk e_ed_rahmen e_firstl e_pr_str e_pr_uul e_pr_line e_zlsplt e_std_rahmen e_open_view e_close_view e_edit e_close_window e_pr_char e_pt_col e_refresh e_u_refresh e_pr_text e_put_cluster_cell'
 # The door: the first argument of these is a replay, not a callback.
 DOOR='wpe_paint_request wpe_paint_show'
-# The turn door: the first argument is the key loop's work, neither a root
-# nor an edge.
-TURN_DOOR='wpe_paint_at_turn'
+# The key doors: the first argument is work that reads keys, which the owner
+# runs at the user's key and at the key loop's turn only (the turn's two
+# requests, the key gate, the editor's end).  It is neither a root nor an
+# edge, for every rule.
+KEY_DOORS='wpe_paint_at_turn wpe_paint_at_every_turn wpe_paint_key_work wpe_paint_end_work'
 # The key readers: the owner's reads, and the raw one of the display table.
 READERS='wpe_paint_modal_getch wpe_paint_window_getch wpe_paint_letter_getch wpe_paint_loop_key wpe_paint_loop_user_key wpe_paint_ask_key wpe_paint_box_key wpe_paint_keys_wait_key e_getch'
 # Files that are the owner or a display: they draw by right.
@@ -174,7 +183,7 @@ exempt_roots() {
 # EXEMPT is the list of exempted roots, in the variable of that name.
 scan() {
   awk -v prims="$PRIMS" -v door="$DOOR" -v exempt="$EXEMPT" \
-      -v turndoor="$TURN_DOOR" -v readers="$READERS" \
+      -v turndoor="$KEY_DOORS" -v readers="$READERS" -v rootsof="$ROOTS_OF" \
       -v hook="$HOOK_PREFIX" -v menufiles="$MENU_FILES" "$BLANK_C"'
     BEGIN {
       n = split(prims, a, " "); for (i = 1; i <= n; i++) isprim[a[i]] = 1
@@ -400,6 +409,7 @@ scan() {
         for (i = 1; i <= memn[kp[2]]; i++)
           if (memv[kp[2], i] in rdefs) add_redge(kp[1], memv[kp[2], i])
       }
+      if (rootsof != "") print_roots_of(rootsof)
       for (f in rn) {
         walk_roots(f)
         if (gk1 + gk2 == 0) continue
@@ -411,10 +421,12 @@ scan() {
     }
 
     # walk_roots - the distinct callback roots (gk1) and replay roots (gk2)
-    # that reach function f, and one example of each.
+    # that reach function f, and one example of each.  The parent of every
+    # function reached (the next one on its way to f) is kept in wpar, so a
+    # chain from a root to f can be written.
     function walk_roots(f,   head, tail, g, h, i) {
       walk_stamp++
-      wq[1] = f; wmark[f] = walk_stamp; head = 1; tail = 1
+      wq[1] = f; wmark[f] = walk_stamp; wpar[f] = ""; head = 1; tail = 1
       gk1 = 0; gk2 = 0; gex1 = "-"; gex2 = "-"
       while (head <= tail) {
         g = wq[head++]
@@ -423,8 +435,24 @@ scan() {
         for (i = 1; i <= radjn[g]; i++) {
           h = radjv[g, i]
           if (wmark[h] == walk_stamp) continue
-          wmark[h] = walk_stamp; wq[++tail] = h
+          wmark[h] = walk_stamp; wpar[h] = g; wq[++tail] = h
         }
+      }
+      wlast = tail
+    }
+
+    # print_roots_of - every callback root and every replay root that reaches
+    # function f, each with one chain, root first and f last.  What a pass
+    # that moves a reader behind a key door must see empty.
+    function print_roots_of(f,   head, g, chain, p) {
+      walk_roots(f)
+      for (head = 1; head <= wlast; head++) {
+        g = wq[head]
+        if (!(g in cbroot) && !(g in rpl)) continue
+        chain = g; p = wpar[g]
+        while (p != "") { chain = chain " > " p; p = wpar[p] }
+        if (g in cbroot) printf "ROOTSOF\tcallback\t%s\n", chain
+        if (g in rpl) printf "ROOTSOF\treplay\t%s\n", chain
       }
     }
   ' "$@"
@@ -527,10 +555,15 @@ canary_fail() {
 #   read1   planted_reader must be named by K1 (reached by a callback)
 #   read2   planted_reader must be named by K2 and not by K1 (a replay)
 #   quiet   neither the paint rule nor K1 nor K2 may name anything
+#   chain   --roots planted_reader must print cb > middle > planted_reader
 canary() {
+  CANARIES=$((CANARIES + 1))
   plant "$1" "$3"
   EXEMPT=
+  ROOTS_SAVED=$ROOTS_OF
+  if [ "$2" = chain ]; then ROOTS_OF=planted_reader; else ROOTS_OF=; fi
   scan "$WORK/plant.$1/we_plant.c" > "$WORK/plant.$1/facts"
+  ROOTS_OF=$ROOTS_SAVED
   case $2 in
     named)
       grep -q 'SITE.*planted_painter' "$WORK/plant.$1/facts" ||
@@ -548,7 +581,11 @@ canary() {
         canary_fail "$1" "the planted reader was not named by K2 alone" ;;
     quiet)
       ! grep -q -e SITE -e READ "$WORK/plant.$1/facts" ||
-        canary_fail "$1" "a turn door argument was named" ;;
+        canary_fail "$1" "a key door argument was named" ;;
+    chain)
+      awk -F'\t' '$1 == "ROOTSOF" && $2 == "callback" && $3 == "cb > middle > planted_reader" { f = 1 } END { exit !f }' \
+        "$WORK/plant.$1/facts" ||
+        canary_fail "$1" "--roots did not print the planted chain" ;;
   esac
 }
 
@@ -557,6 +594,7 @@ canary() {
 # line) or "clean".  A blind-scanner line is no offence here: the planted
 # source holds two callbacks.
 judge_canary() {
+  CANARIES=$((CANARIES + 1))
   printf '%s\n' "$3" > "$WORK/plant.$1.allow"
   judge "$WORK/plant.rootsplant/facts" "$WORK/plant.$1.allow" > "$WORK/plant.$1.out"
   if grep -q '^[VAS]:' "$WORK/plant.$1.out"; then found=dirty; else found=clean; fi
@@ -568,6 +606,7 @@ judge_canary() {
 # looks at.
 run_canaries() {
   CANARY_BAD=0
+  CANARIES=0
   canary direct named 'static void planted_painter(void *d) { e_schirm(0, 0); }
 void start(void) { e_fd_watch(3, 1, planted_painter, 0, "x"); }'
   canary chain named 'static void planted_painter(void) { e_pr_char(0, 0, 0, 0, 0); }
@@ -627,6 +666,23 @@ static void cb(void) { wpe_paint_request(planted_reader, 0, "x"); }'
   canary turnarg quiet 'static void planted_painter(void *d) { e_schirm(0, 0); wpe_paint_modal_getch(); }
 static void cb(void *d) { wpe_paint_at_turn(planted_painter, 0, "x"); }
 void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
+  # The key gate and the editor's end take work that reads keys the way the
+  # turn does: the function given to them is no root and no edge.
+  canary gatearg quiet 'static void planted_painter(void *d) { e_schirm(0, 0); wpe_paint_modal_getch(); }
+static void cb(void *d) { wpe_paint_key_work(planted_painter, 0, "x"); }
+void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
+  canary endarg quiet 'static void planted_painter(void *d) { e_schirm(0, 0); wpe_paint_modal_getch(); }
+static void cb(void *d) { wpe_paint_end_work(planted_painter, 0, "x"); }
+void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
+  # A reader given to the gate and also called by name from a callback is
+  # still reached by that callback.
+  canary gateandcall read1 'static void planted_reader(void) { wpe_paint_modal_getch(); }
+static void cb(void *d) { wpe_paint_key_work(planted_reader, 0, "x"); planted_reader(); }
+void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
+  canary rootschain chain 'static void planted_reader(void) { wpe_paint_modal_getch(); }
+static void middle(void) { planted_reader(); }
+static void cb(void *d) { middle(); }
+void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
   # Two callbacks reach one reader: the roots number is 2.
   canary rootsplant read1 'static void planted_reader(void) { wpe_paint_modal_getch(); }
 static void cb_one(void *d) { planted_reader(); }
@@ -636,6 +692,9 @@ void start(void) { e_fd_watch(3, 1, cb_one, 0, "x"); wpe_timer_add(cb_two, 0); }
   judge_canary rootsfell dirty 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|3|keep|planted'
   judge_canary rootsequal clean 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|2|keep|planted'
   judge_canary rootsstar clean 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|*|keep|planted'
+  if [ "$CANARIES" != "$CANARIES_WANTED" ]; then
+    canary_fail count "$CANARIES planted, $CANARIES_WANTED wanted: one was removed"
+  fi
   [ "$CANARY_BAD" = 0 ]
 }
 
@@ -644,7 +703,7 @@ if ! run_canaries; then
   exit $BAD
 fi
 if [ "$SELFTEST" = 1 ]; then
-  echo "check-callback-paints: ok (19 canaries)"
+  echo "check-callback-paints: ok ($CANARIES canaries)"
   exit 0
 fi
 
@@ -652,6 +711,11 @@ EXEMPT=$(exempt_roots "$ALLOW" 2>/dev/null)
 FILES=$(source_files "$SRCDIR")
 # shellcheck disable=SC2086
 scan $FILES > "$WORK/facts"
+
+if [ -n "$ROOTS_OF" ]; then
+  awk -F'\t' '$1 == "ROOTSOF" { print $2 ": " $3 }' "$WORK/facts"
+  exit 0
+fi
 
 if [ "$LIST" = 1 ]; then
   list_sites "$WORK/facts"
@@ -664,5 +728,5 @@ if [ -s "$WORK/problems" ]; then
   sort "$WORK/problems"
   exit $BAD
 fi
-echo "check-callback-paints: ok ($(grep -c '^ROOT' "$WORK/facts") callbacks, 19 canaries)"
+echo "check-callback-paints: ok ($(grep -c '^ROOT' "$WORK/facts") callbacks, $CANARIES canaries)"
 exit 0

@@ -15,6 +15,7 @@
 
 #include "we_paint.h"
 #include "we_fdloop.h"
+#include "we_fmt.h"        /* a kept notice's text, cut where a character ends */
 #include "we_grid.h"       /* wpe_paint_cells, wpe_paint_writes */
 #include "keys.h"          /* WPE_TOP_CHANGED: the one code a box throws away */
 #include "unixkeys.h"      /* WPE_ESC: the key that stops a wait */
@@ -26,7 +27,8 @@ typedef struct
  WpePaintReplay fn;
  void          *data;
  const char    *what;
- int            at_turn;   /* work that reads keys: only the key loop's turn runs it */
+ int            at_turn;    /* work that reads keys: only the key loop's turn runs it */
+ int            needs_text; /* it runs only with a text window on top */
 } WpePaintEntry;
 
 /* What a slot of the owner's stack is: a box on the screen, a loop that owns
@@ -47,6 +49,17 @@ typedef enum
                             its chosen action) */
  PAINT_OWNER_LOOP        /* a loop that reads keys of its own */
 } PaintOwner;
+
+/* Where code that asks for work that reads keys is.  The key gate runs the
+   work at PAINT_AT_KEY only; the other three name the place it was kept out
+   of, in the trace and in the net that looks at boxes. */
+typedef enum
+{
+ PAINT_AT_KEY,           /* the user's own key, or the key loop's turn */
+ PAINT_AT_CALLBACK,      /* a callback that started after the innermost slot took the screen */
+ PAINT_AT_REPLAY,        /* a paint replay at its own level */
+ PAINT_AT_LOOP_WORK      /* the loop's own work between two keys */
+} PaintKeyPlace;
 
 /* How many callbacks one run can track for the stray net; deeper ones are
    not tracked (and not counted). */
@@ -76,9 +89,13 @@ static int           paint_replay_active = 0;
 static int           paint_replay_depth = 0;
 static int           paint_replay_callbacks = 0;
 /* The key loop's turn: how many requests for it were kept, how many of them
-   the last turn had seen when it ended, and whether a turn is running. */
+   the last turn had seen when it ended, and whether a turn is running.  The
+   desk pair counts the requests that need no text window, which every key
+   loop serves and a display's wait ends for however the desk looks. */
 static unsigned long paint_turns_asked = 0;
 static unsigned long paint_turns_seen = 0;
+static unsigned long paint_turns_desk_asked = 0;
+static unsigned long paint_turns_desk_seen = 0;
 static int           paint_turn_running = 0;
 /* Boxes and loops that took the screen where they should not have: from a
    callback, and from a paint replay.  The net only looks and counts. */
@@ -93,6 +110,27 @@ static unsigned long paint_activity_excused = 0;
 static unsigned long paint_callback_mark[PAINT_CALLBACK_TRACK_MAX];
 static int           paint_callback_tracked[PAINT_CALLBACK_TRACK_MAX];
 static int           paint_strays = 0;
+/* The editor's end: what it runs at, and how many callbacks were running when
+   it began, so its own boxes pass the gate and a callback that starts later
+   does not open one over them. */
+static int           paint_ending = 0;
+static int           paint_end_callbacks = 0;
+static int           paint_key_work_refused = 0;
+/* Notices kept for the key loop's turn, oldest first, and how many a full
+   store refused.  No allocation: the box that reports a lack of memory is the
+   first user of the store. */
+typedef struct
+{
+ char text[WPE_PAINT_NOTICE_TEXT];
+ int  kind;
+} PaintNotice;
+static PaintNotice   paint_notices[WPE_PAINT_NOTICE_MAX];
+static int           paint_notice_n = 0;
+static int           paint_notice_dropped = 0;
+/* The clock of the quiet wait: when the owner last saw the user type, and the
+   loop's timer that brings it round once the pause is long enough. */
+static int64_t       paint_key_ms = 0;
+static int           paint_notice_timer = WPE_TIMER_NONE;
 
 static void wpe_paint_callback_enter(void);
 static void wpe_paint_callback_leave(void);
@@ -101,6 +139,7 @@ static void wpe_paint_work_end(void);
 static int wpe_paint_innermost_slot(void);
 static int wpe_paint_in_own_replay(void);
 static int wpe_paint_callback_under_slot(int depth);
+static int wpe_paint_desk_idle(void);
 
 /* The screen owner's own lines go through the editor's one trace writer. */
 #define wpe_paint_trace wpe_ui_trace
@@ -198,6 +237,24 @@ static unsigned long wpe_paint_top_count(void)
 }
 
 /**
+ * wpe_paint_desk_idle - May work that needs no text window run now?
+ *
+ * True when no box, menu or prefix owns the screen and no command has the
+ * terminal (the editor is not inside its nested wait).  The File Manager, a
+ * list window and the empty desk have key loops of their own with no text
+ * window on top: what the owner keeps for a turn and needs no text for (a
+ * notice's box, what follows a build) runs there too, instead of waiting for
+ * the user to come back to a text window.
+ * Return: non-zero when the desk is idle.
+ */
+static int wpe_paint_desk_idle(void)
+{
+ if (paint_depth > 0)
+  return 0;
+ return wpe_fd_waiting_for() == NULL;
+}
+
+/**
  * wpe_paint_idle - May content be drawn now?
  *
  * True when no box, menu or prefix owns the screen, no command has the
@@ -209,11 +266,55 @@ static unsigned long wpe_paint_top_count(void)
  */
 int wpe_paint_idle(void)
 {
- if (paint_depth > 0)
-  return 0;
- if (wpe_fd_waiting_for() != NULL)
+ if (!wpe_paint_desk_idle())
   return 0;
  return wpe_paint_text_on_top();
+}
+
+/**
+ * paint_key_place_name - What a trace line calls a place work was kept out of.
+ * @where: the place.
+ */
+static const char *paint_key_place_name(PaintKeyPlace where)
+{
+ if (where == PAINT_AT_CALLBACK)
+  return "a callback";
+ if (where == PAINT_AT_REPLAY)
+  return "a paint replay";
+ if (where == PAINT_AT_LOOP_WORK)
+  return "loop work";
+ return "a key";
+}
+
+/**
+ * paint_key_work_where - Where the code asking for work that reads keys is.
+ *
+ * One answer for the key gate and for the net that looks at boxes, so the two
+ * can never disagree about the same box.  In this order: the editor's end (its
+ * own box and the save questions it opens are the user's last keys, and only a
+ * callback that started after the end did is kept out), a callback that
+ * started after the innermost slot took the screen, a paint replay at its own
+ * level, and the loop's own work between two keys.  Anything else is the
+ * handling of the user's own key, the turn included.
+ * Return: the place.
+ */
+static PaintKeyPlace paint_key_work_where(void)
+{
+ int depth = wpe_paint_innermost_slot();
+
+ if (paint_ending)
+ {
+  if (paint_callbacks <= paint_end_callbacks)
+   return PAINT_AT_KEY;
+  return PAINT_AT_CALLBACK;
+ }
+ if (wpe_paint_callback_under_slot(depth))
+  return PAINT_AT_CALLBACK;
+ if (wpe_paint_in_own_replay())
+  return PAINT_AT_REPLAY;
+ if (paint_loop_work > 0)
+  return PAINT_AT_LOOP_WORK;
+ return PAINT_AT_KEY;
 }
 
 /**
@@ -225,24 +326,30 @@ int wpe_paint_idle(void)
  * turn.  One that starts inside a callback, or inside a paint replay that is
  * not the turn's, is the defect a tooltip opened by a language server's
  * answer was: the user then sees the descriptor stop being read while the box
- * is up.  This only looks: the trace says `modal under a callback` or `modal
- * under a paint replay`, and the counts let a test hold that none came.
+ * is up, and a box opened by the loop's own work takes keys nobody meant for
+ * it.  This only looks: the trace says `modal under a callback`, `modal under
+ * a paint replay` or `modal under loop work`, and the counts let a test hold
+ * that none came.  The editor's own end is none of them.
  * Called before the slot is taken, so the enclosing slot is the innermost.
  */
 static void wpe_paint_modal_stray_look(const char *what)
 {
- int depth = wpe_paint_innermost_slot();
+ PaintKeyPlace where = paint_key_work_where();
 
- if (wpe_paint_callback_under_slot(depth))
+ if (where == PAINT_AT_CALLBACK)
  {
   paint_modal_under_callback++;
   wpe_paint_trace("modal under a callback %s", wpe_paint_label(what));
+  return;
  }
- if (wpe_paint_in_own_replay())
+ if (where == PAINT_AT_REPLAY)
  {
   paint_modal_under_replay++;
   wpe_paint_trace("modal under a paint replay %s", wpe_paint_label(what));
+  return;
  }
+ if (where == PAINT_AT_LOOP_WORK)
+  wpe_paint_trace("modal under loop work %s", wpe_paint_label(what));
 }
 
 /**
@@ -259,6 +366,302 @@ int wpe_paint_modal_under_callback_count(void)
 int wpe_paint_modal_under_replay_count(void)
 {
  return paint_modal_under_replay;
+}
+
+/* ---- work that reads keys: the gate ---- */
+
+/**
+ * wpe_paint_key_work_may - May work that reads keys start here?
+ *
+ * The one question every opener of a box asks instead of guessing: from the
+ * handling of the user's own key and from the key loop's turn the answer is
+ * yes, and from a callback, a paint replay or the loop's own work it is no.
+ * An opener that has the user's words (a message box that says "not asked")
+ * asks this and keeps its own notice; an opener that has none gives its work
+ * to wpe_paint_key_work.
+ * Return: non-zero when a box may open here.
+ */
+int wpe_paint_key_work_may(void)
+{
+ return paint_key_work_where() == PAINT_AT_KEY;
+}
+
+/**
+ * wpe_paint_key_work - The key gate: run work that reads keys, or keep it out.
+ * @fn: the work; @data: its argument, which may live on the caller's stack
+ * because the gate never keeps it; @what: names the work in the trace.
+ *
+ * What the user gets: no box, dialog or nested key loop ever starts inside a
+ * callback, a paint replay or the loop's own work, so the loop under it is
+ * never held, its descriptors never stop being read inside themselves, and a
+ * key he typed is never eaten by a box he did not ask for.  The caller decides
+ * what a refusal means for its kind of box: a notice is kept for the turn, a
+ * question is not asked and answers its cancel, the editor's end goes through
+ * wpe_paint_end_work instead.
+ * Return: WPE_KEY_WORK_RAN when @fn ran, WPE_KEY_WORK_REFUSED when it did not.
+ */
+WpeKeyWork wpe_paint_key_work(WpePaintReplay fn, void *data, const char *what)
+{
+ PaintKeyPlace where = paint_key_work_where();
+
+ if (!fn)
+  return WPE_KEY_WORK_REFUSED;
+ if (where != PAINT_AT_KEY)
+ {
+  paint_key_work_refused++;
+  wpe_paint_trace("key work kept out %s (%s)", wpe_paint_label(what),
+                  paint_key_place_name(where));
+  return WPE_KEY_WORK_REFUSED;
+ }
+ fn(data);
+ return WPE_KEY_WORK_RAN;
+}
+
+/**
+ * wpe_paint_key_work_refused_count - How many times the gate kept work out.
+ *
+ * For a test that holds the count: a refusal is the contract, not a fault, so
+ * what a row reads is how often it happened and where the trace says it did.
+ */
+int wpe_paint_key_work_refused_count(void)
+{
+ return paint_key_work_refused;
+}
+
+/**
+ * wpe_paint_end_work - The editor's last work: run it now, wherever it is asked.
+ * @fn: the work, which does not return; @data: its argument; @what: its name
+ * in the trace.
+ *
+ * What the user gets: a serious error still shows its box, still offers to
+ * save every changed window and still writes its emergency files, even when it
+ * arrives from inside a callback where no other box may open.  While the end
+ * runs, its own boxes and the questions of the save pass the gate, and a
+ * callback that starts later opens none: the second end goes straight to the
+ * emergency save and the exit, so no box is ever drawn over the one the user
+ * is answering.
+ * Return: 0 without running @fn when an end is already under way, else 1.
+ */
+int wpe_paint_end_work(WpePaintReplay fn, void *data, const char *what)
+{
+ if (!fn || paint_ending)
+  return 0;
+ paint_ending = 1;
+ paint_end_callbacks = paint_callbacks;
+ wpe_paint_trace("editor ends %s", wpe_paint_label(what));
+ fn(data);
+ /* The work does not return: it asks the last questions and leaves.  One that
+    does return has not ended the editor, so boxes may open again. */
+ paint_ending = 0;
+ return 1;
+}
+
+/**
+ * wpe_paint_ending - Is the editor's end under way?
+ */
+int wpe_paint_ending(void)
+{
+ return paint_ending;
+}
+
+/* ---- the notices kept for the key loop's turn ---- */
+
+/**
+ * paint_key_seen - The owner saw the user type: the quiet wait starts again.
+ *
+ * A notice is a box the user did not ask for, and a box drops what was typed
+ * before it and swallows every key that is not its answer, so a burst typed as
+ * the notice arrives would be lost to it.  The turn already reads every key
+ * typed before it; this is the other half: the notice waits for a pause.  What
+ * counts is a key the user typed for the editor, taken out of the display by a
+ * hold, by the turn or by a loop that must not wait.  A box's own answer is
+ * not one: the notice that follows the box opens between two keys, as it
+ * always has.
+ */
+static void paint_key_seen(void)
+{
+ paint_key_ms = wpe_clock_ms();
+}
+
+/**
+ * paint_notice_quiet_over - Has nothing been typed for the quiet wait?
+ */
+static int paint_notice_quiet_over(void)
+{
+ return wpe_clock_ms() - paint_key_ms >= WPE_PAINT_NOTICE_QUIET_MS;
+}
+
+/**
+ * paint_notice_quiet_fire - The pause is long enough: bring the key loop round.
+ *
+ * A timer of the loop, never a sleep: it ends a display's wait the way a
+ * request for the turn does, so an editor nobody types in still shows what a
+ * background task reported, and an editor in a nested key loop shows it when
+ * that loop is over.
+ */
+static void paint_notice_quiet_fire(void *data)
+{
+ (void)data;
+ paint_notice_timer = WPE_TIMER_NONE;
+ paint_turns_desk_asked++;
+ wpe_paint_trace("notice quiet over");
+}
+
+/**
+ * paint_notice_quiet_arm - Ask the loop to come round when the quiet wait ends.
+ */
+static void paint_notice_quiet_arm(void)
+{
+ int64_t left = WPE_PAINT_NOTICE_QUIET_MS - (wpe_clock_ms() - paint_key_ms);
+
+ if (paint_notice_timer != WPE_TIMER_NONE)
+  wpe_timer_del(paint_notice_timer);
+ if (left < 1)
+  left = 1;
+ paint_notice_timer = wpe_timer_add((long)left, 0, paint_notice_quiet_fire,
+                                    NULL);
+}
+
+/**
+ * paint_notice_quiet_stop - Nothing is kept any more: the wait's timer goes.
+ *
+ * Without it the editor would keep waking for a notice it has shown, and an
+ * idle editor would not sleep until the next key.
+ */
+static void paint_notice_quiet_stop(void)
+{
+ if (paint_notice_timer == WPE_TIMER_NONE)
+  return;
+ wpe_timer_del(paint_notice_timer);
+ paint_notice_timer = WPE_TIMER_NONE;
+}
+
+/**
+ * paint_notice_owed - A notice is kept: the key loop must come round for it.
+ *
+ * Counted with the requests that need no text window, so a display's wait ends
+ * for it however the desk looks: the File Manager's, a list window's and the
+ * empty desk's loops serve it as the text window's does.
+ */
+static void paint_notice_owed(void)
+{
+ paint_turns_desk_asked++;
+ paint_notice_quiet_arm();
+}
+
+/**
+ * paint_notice_same - Is this text and kind kept already?
+ * @text: the notice; @kind: what its box answers.
+ */
+static int paint_notice_same(const char *text, int kind)
+{
+ int i;
+
+ for (i = 0; i < paint_notice_n; i++)
+ {
+  if (paint_notices[i].kind == kind &&
+      strcmp(paint_notices[i].text, text) == 0)
+   return 1;
+ }
+ return 0;
+}
+
+/**
+ * wpe_paint_notice_keep - Keep a notice for the key loop's turn.
+ * @text: what the user is to read; @kind: what its box answers, which travels
+ * with the text to the desk's hook.
+ *
+ * What the user gets: an error a background task reports is never dropped and
+ * never lands on the dialog he is typing in.  It is kept here, shown as the
+ * same box between two keys, oldest first, and printed on the terminal when an
+ * end no key started comes first.  The store is static and small: the box that
+ * reports a lack of memory is its first user, so it may need no memory.  The
+ * same text kept twice is kept once, and a notice past the store is counted
+ * and named, so nothing is lost silently.
+ * Return: WPE_NOTICE_KEPT, WPE_NOTICE_SAME or WPE_NOTICE_FULL.
+ */
+WpeNoticeKept wpe_paint_notice_keep(const char *text, int kind)
+{
+ PaintNotice *slot;
+
+ if (!text)
+  text = "";
+ if (paint_notice_same(text, kind))
+ {
+  wpe_paint_trace("notice kept already %.40s", text);
+  return WPE_NOTICE_SAME;
+ }
+ if (paint_notice_n >= WPE_PAINT_NOTICE_MAX)
+ {
+  paint_notice_dropped++;
+  wpe_paint_trace("notice refused %.40s (%d kept)", text, paint_notice_dropped);
+  return WPE_NOTICE_FULL;
+ }
+ slot = &paint_notices[paint_notice_n++];
+ slot->kind = kind;
+ WPE_FMT_SHOWN(slot->text, "%s", text);
+ wpe_paint_trace("notice kept for the turn %.40s", slot->text);
+ paint_notice_owed();
+ return WPE_NOTICE_KEPT;
+}
+
+/**
+ * wpe_paint_notices_kept - How many notices wait for the key loop's turn.
+ */
+int wpe_paint_notices_kept(void)
+{
+ return paint_notice_n;
+}
+
+/**
+ * paint_notice_count_line - The line that says what a full store refused.
+ * @out: receives it; @n: its bytes; @kind: receives its kind.
+ * Return: 1, the line is always owed while the count stands.
+ */
+static int paint_notice_count_line(char *out, size_t n, int *kind)
+{
+ wpe_fmt_shown(out, n, "%d more messages could not be kept",
+               paint_notice_dropped);
+ paint_notice_dropped = 0;
+ if (kind)
+  *kind = WPE_PAINT_NOTICE_COUNT;
+ return 1;
+}
+
+/**
+ * wpe_paint_notice_take - The oldest notice kept, taken.
+ * @out: receives the text; @n: its bytes; @kind: receives the kind its keeper
+ * gave, or NULL when the caller does not show a box for it.
+ *
+ * The key loop's turn takes one per round and gives it to the desk's hook, so
+ * the user answers one box at a time; the editor's end takes what is left and
+ * prints it after the screen is given back.  Once every kept notice has been
+ * taken, the count of what a full store refused is owed as one more notice, so
+ * a user who sees nine boxes knows the tenth was lost and how many went with
+ * it.
+ * Return: 1 when @out was filled, 0 when nothing is owed.
+ */
+int wpe_paint_notice_take(char *out, size_t n, int *kind)
+{
+ PaintNotice notice;
+ int i;
+
+ if (paint_notice_n == 0)
+ {
+  if (paint_notice_dropped == 0)
+   return 0;
+  return paint_notice_count_line(out, n, kind);
+ }
+ notice = paint_notices[0];
+ for (i = 1; i < paint_notice_n; i++)
+  paint_notices[i - 1] = paint_notices[i];
+ paint_notice_n--;
+ wpe_fmt_shown(out, n, "%s", notice.text);
+ if (kind)
+  *kind = notice.kind;
+ if (paint_notice_n == 0 && paint_notice_dropped == 0)
+  paint_notice_quiet_stop();
+ return 1;
 }
 
 /**
@@ -545,7 +948,9 @@ static int paint_kept_room(void)
  * @k: it.
  *
  * Nothing older is ever dropped to make room: past the ceiling, or when
- * memory is refused, the newest is the one that is not kept.
+ * memory is refused, the newest is the one that is not kept.  A thing the user
+ * did starts the quiet wait again, so a notice kept for the turn waits for a
+ * pause in the typing.
  */
 static void paint_kept_add(const WpeTypedKey *k)
 {
@@ -556,6 +961,7 @@ static void paint_kept_add(const WpeTypedKey *k)
  }
  paint_kept[paint_kept_head + paint_kept_n] = *k;
  paint_kept_n++;
+ paint_key_seen();
 }
 
 /** paint_kept_pop - Take the oldest kept thing; 1 when there was one. */
@@ -987,11 +1393,16 @@ int wpe_paint_ask_pasted(const WpeAsk *ask)
  */
 int wpe_paint_take_key(int want)
 {
+ int c;
+
  if (want == WPE_PAINT_ANY_KEY)
   wpe_paint_loop_check_read();
  if (!paint_desk_known || !paint_desk.take_key)
   return 0;
- return paint_desk.take_key(want);
+ c = paint_desk.take_key(want);
+ if (c)
+  paint_key_seen();
+ return c;
 }
 
 /**
@@ -1152,16 +1563,19 @@ int wpe_paint_loop_user_key(const WpeLoop *loop, WpeLoopRead how)
 }
 
 /**
- * wpe_paint_find - The queue slot of the paint (@fn, @data), or -1.
+ * wpe_paint_find - The queue slot of the paint (@fn, @data, @at_turn,
+ * @needs_text), or -1.
  */
-static int wpe_paint_find(WpePaintReplay fn, void *data, int at_turn)
+static int wpe_paint_find(WpePaintReplay fn, void *data, int at_turn,
+                          int needs_text)
 {
  int i;
 
  for (i = 0; i < paint_queued; i++)
  {
   if (paint_queue[i].fn == fn && paint_queue[i].data == data &&
-      paint_queue[i].at_turn == at_turn)
+      paint_queue[i].at_turn == at_turn &&
+      paint_queue[i].needs_text == needs_text)
    return i;
  }
  return -1;
@@ -1191,7 +1605,9 @@ static int wpe_paint_test_refuses(void)
 }
 
 /**
- * wpe_paint_keep - Keep a paint for the key loop.
+ * wpe_paint_keep_as - Keep a paint, or work for the key loop's turn.
+ * @at_turn: non-zero for work that reads keys, which only the turn runs.
+ * @needs_text: non-zero when it runs only with a text window on top.
  *
  * The same paint asked for twice is kept once, in its first place: the
  * user sees the latest state once, not every step.  A full queue refuses
@@ -1199,9 +1615,10 @@ static int wpe_paint_test_refuses(void)
  * Return: WPE_PAINT_DEFERRED, or WPE_PAINT_REFUSED.
  */
 static WpePaintVerdict wpe_paint_keep_as(WpePaintReplay fn, void *data,
-                                         const char *what, int at_turn)
+                                         const char *what, int at_turn,
+                                         int needs_text)
 {
- if (wpe_paint_find(fn, data, at_turn) >= 0)
+ if (wpe_paint_find(fn, data, at_turn, needs_text) >= 0)
  {
   wpe_paint_trace("paint deferred %s (already kept)", wpe_paint_label(what));
   return WPE_PAINT_DEFERRED;
@@ -1217,6 +1634,7 @@ static WpePaintVerdict wpe_paint_keep_as(WpePaintReplay fn, void *data,
  paint_queue[paint_queued].data = data;
  paint_queue[paint_queued].what = what;
  paint_queue[paint_queued].at_turn = at_turn;
+ paint_queue[paint_queued].needs_text = needs_text;
  paint_queued++;
  wpe_paint_trace("paint deferred %s", wpe_paint_label(what));
  return WPE_PAINT_DEFERRED;
@@ -1226,11 +1644,43 @@ static WpePaintVerdict wpe_paint_keep_as(WpePaintReplay fn, void *data,
 static WpePaintVerdict wpe_paint_keep(WpePaintReplay fn, void *data,
                                       const char *what)
 {
- return wpe_paint_keep_as(fn, data, what, 0);
+ return wpe_paint_keep_as(fn, data, what, 0, 1);
 }
 
 /**
- * wpe_paint_at_turn - Ask for work that reads keys, to run at the key loop's turn.
+ * paint_at_turn_as - Ask for work that reads keys, to run at a key loop's turn.
+ * @fn: the work; @data: tells two entries of the same function apart and
+ * nothing else (the work looks its state up when it runs, so nothing here can
+ * die before it); @what: names it in the trace and on the status row;
+ * @needs_text: non-zero when the work draws in a text window and must wait for
+ * one, zero when every key loop may run it.
+ *
+ * A request ends a display's wait once, so the loop comes round for it: a
+ * request that needs no text window ends the wait of a loop that has none, as
+ * the File Manager's and the empty desk's do.
+ * Return: WPE_PAINT_DEFERRED or WPE_PAINT_REFUSED, never WPE_PAINT_NOW.
+ */
+static WpePaintVerdict paint_at_turn_as(WpePaintReplay fn, void *data,
+                                        const char *what, int needs_text)
+{
+ WpePaintVerdict verdict;
+
+ if (!fn)
+  return WPE_PAINT_REFUSED;
+ verdict = wpe_paint_keep_as(fn, data, what, 1, needs_text);
+ if (verdict != WPE_PAINT_DEFERRED)
+  return verdict;
+ if (needs_text)
+  paint_turns_asked++;
+ else
+  paint_turns_desk_asked++;
+ wpe_paint_trace("paint at turn kept %s", wpe_paint_label(what));
+ return verdict;
+}
+
+/**
+ * wpe_paint_at_turn - Ask for work that reads keys, to run at the key loop's
+ * turn of a text window.
  * @fn: the work; @data: tells two entries of the same function apart and
  * nothing else (the work looks its state up when it runs, so nothing here can
  * die before it); @what: names it in the trace and on the status row.
@@ -1239,22 +1689,33 @@ static WpePaintVerdict wpe_paint_keep(WpePaintReplay fn, void *data,
  * is shown between two keys, with no callback running and the descriptor that
  * brought it being read again, instead of from inside the callback that read
  * it.  The work never runs in the caller.  The same entry asked twice is kept
- * once, in its first place; a full queue refuses it and says so once.
+ * once, in its first place; a full queue refuses it and says so once.  It
+ * waits for a text window, because what it draws belongs in one.
  * Return: WPE_PAINT_DEFERRED or WPE_PAINT_REFUSED, never WPE_PAINT_NOW.
  */
 WpePaintVerdict wpe_paint_at_turn(WpePaintReplay fn, void *data,
                                   const char *what)
 {
- WpePaintVerdict verdict;
+ return paint_at_turn_as(fn, data, what, 1);
+}
 
- if (!fn)
-  return WPE_PAINT_REFUSED;
- verdict = wpe_paint_keep_as(fn, data, what, 1);
- if (verdict != WPE_PAINT_DEFERRED)
-  return verdict;
- paint_turns_asked++;
- wpe_paint_trace("paint at turn kept %s", wpe_paint_label(what));
- return verdict;
+/**
+ * wpe_paint_at_every_turn - Ask for work that reads keys and needs no text
+ * window, to run at the turn of any key loop.
+ * @fn: the work; @data: tells two entries of the same function apart and
+ * nothing else; @what: names it in the trace and on the status row.
+ *
+ * What the user gets: what follows a build, and a notice a background task
+ * reported, run when the File Manager, a list window or the empty desk is in
+ * front too, instead of waiting for a text window that the user may never
+ * bring back.  The window on top stays on top: the work is asked of the loop
+ * that is running, and the window the report left there is the one it finds.
+ * Return: WPE_PAINT_DEFERRED or WPE_PAINT_REFUSED, never WPE_PAINT_NOW.
+ */
+WpePaintVerdict wpe_paint_at_every_turn(WpePaintReplay fn, void *data,
+                                        const char *what)
+{
+ return paint_at_turn_as(fn, data, what, 0);
 }
 
 /**
@@ -1714,6 +2175,61 @@ static int wpe_paint_turn_may_run(void)
 }
 
 /**
+ * paint_turn_entry_idle - May an entry of the turn's queue run now?
+ * @needs_text: whether the work draws in a text window.
+ *
+ * Work that needs no text window runs at the turn of every key loop, so a
+ * notice or what follows a build is not held until the user brings a text
+ * window back on top.  Work that draws in one waits for it, as a paint does.
+ * Return: non-zero when the entry may run.
+ */
+static int paint_turn_entry_idle(int needs_text)
+{
+ if (needs_text)
+  return wpe_paint_idle();
+ return wpe_paint_desk_idle();
+}
+
+/**
+ * wpe_paint_turn_show_notice - Show the oldest notice kept, when the user has
+ * stopped typing.
+ *
+ * What the user gets: an error a background task reported opens as the same
+ * box it would have been, between two keys, in whatever window he is in: the
+ * File Manager, a list window and the empty desk have loops of their own and
+ * serve it too.  One notice per round of the turn, so he answers one box at a
+ * time and the rest are still there when he has; and no notice opens while he
+ * is typing, because a box drops what was typed before it and swallows every
+ * key that is not its answer.
+ * Return: 1 when a notice was given to the desk, 0 when none is owed or it
+ * must wait.
+ */
+static int wpe_paint_turn_show_notice(void)
+{
+ char text[WPE_PAINT_NOTICE_TEXT];
+ int kind = WPE_PAINT_NOTICE_COUNT;
+
+ if (paint_notice_n == 0 && paint_notice_dropped == 0)
+  return 0;
+ if (!paint_turn_entry_idle(0))
+  return 0;
+ if (!wpe_paint_turn_may_run())
+  return 0;
+ if (!paint_notice_quiet_over())
+ {
+  paint_notice_quiet_arm();
+  return 0;
+ }
+ if (!paint_desk_known || !paint_desk.show_notice)
+  return 0;
+ if (!wpe_paint_notice_take(text, sizeof text, &kind))
+  return 0;
+ wpe_paint_trace("paint turn notice");
+ paint_desk.show_notice(text, kind);
+ return 1;
+}
+
+/**
  * wpe_paint_turn_run_first - Run the oldest kept entry if it is turn work and may run.
  *
  * The entry is taken off before it runs, so one that asks for itself is kept
@@ -1727,7 +2243,9 @@ static int wpe_paint_turn_run_first(void)
 {
  WpePaintEntry e;
 
- if (paint_queued == 0 || !paint_queue[0].at_turn || !wpe_paint_idle())
+ if (paint_queued == 0 || !paint_queue[0].at_turn)
+  return 0;
+ if (!paint_turn_entry_idle(paint_queue[0].needs_text))
   return 0;
  if (!wpe_paint_turn_may_run())
   return 0;
@@ -1740,18 +2258,22 @@ static int wpe_paint_turn_run_first(void)
 /**
  * wpe_paint_turn - The key loop's turn: run what waits, oldest first.
  *
- * Called from the top of the key loop only, between two keys: no callback is
- * running, no descriptor is busy, no display reader is on the stack and no
- * box owns the screen.  Paints that came behind a box are drawn, and work that
- * reads keys (a tooltip, a list, a menu the language server's answer opens) is
- * run, in the order asked, while the editor stays idle.  A turn that finds
- * work it must not run yet (a key to read first, a callback running) leaves
- * it kept.  When it ends it notes how many requests it has seen, so a display
- * wait only ends early for a request made after it.
+ * Called from the top of every key round, between two keys: the text window's
+ * loop, the File Manager's, a list window's and the empty desk's.  No callback
+ * is running, no descriptor is busy, no display reader is on the stack and no
+ * box owns the screen.  Paints that came behind a box are drawn, a notice a
+ * background task reported is shown as its box, and work that reads keys (a
+ * tooltip, a list, a menu the language server's answer opens) is run, in the
+ * order asked, while the editor stays idle.  A turn that finds work it must
+ * not run yet (a key to read first, a callback running, a window the work
+ * needs that is not on top) leaves it kept.  When it ends it notes how many
+ * requests it has seen, so a display wait only ends early for a request made
+ * after it.
  */
 void wpe_paint_turn(void)
 {
  int runs = 0;
+ int ran;
 
  if (!paint_turn_running && !paint_running)
  {
@@ -1764,10 +2286,14 @@ void wpe_paint_turn(void)
     wpe_paint_trace("paint replay bound reached");
     break;
    }
-  } while (wpe_paint_turn_run_first());
+   ran = wpe_paint_turn_show_notice();
+   if (wpe_paint_turn_run_first())
+    ran = 1;
+  } while (ran);
   paint_turn_running = 0;
  }
  paint_turns_seen = paint_turns_asked;
+ paint_turns_desk_seen = paint_turns_desk_asked;
 }
 
 /**
@@ -1781,6 +2307,7 @@ WpeWaitMark wpe_paint_wait_begin(void)
 
  mark.top = wpe_paint_top_count();
  mark.turns = paint_turns_seen;
+ mark.desk = paint_turns_desk_seen;
  return mark;
 }
 
@@ -1789,12 +2316,15 @@ WpeWaitMark wpe_paint_wait_begin(void)
  * that the key loop must go round for?
  * @before: the mark wpe_paint_wait_begin gave.
  *
- * What the user gets: the window they were in is back when a build ends, and
- * an answer's tooltip opens at once, with no key pressed.  One rule for the
- * three displays.  Only the editor's own loop, at depth 0, is told; a box
- * keeps both behind itself.  A request for the turn counts once, when it was
- * asked after the last turn, and only while the editor is idle, so a reader
- * that is told cannot spin on an entry that stays kept.
+ * What the user gets: the window they were in is back when a build ends, an
+ * answer's tooltip opens at once with no key pressed, and an error a
+ * background task reported opens when they have stopped typing, in whatever
+ * window they are in.  One rule for the three displays.  Only the editor's own
+ * loop, at depth 0, is told; a box keeps both behind itself.  A request counts
+ * once, when it was asked after the last turn, and only while the editor can
+ * serve it, so a reader that is told cannot spin on an entry that stays kept:
+ * a request that needs no text window is counted with no text window on top,
+ * every other one only while the editor is idle.
  * Return: WPE_TOP_CHANGED, or 0.
  */
 int wpe_paint_wait_notice(const WpeWaitMark *before)
@@ -1803,6 +2333,11 @@ int wpe_paint_wait_notice(const WpeWaitMark *before)
   return 0;
  if (wpe_paint_top_count() != before->top)
   return WPE_TOP_CHANGED;
+ if (paint_turns_desk_asked != before->desk && wpe_paint_desk_idle())
+ {
+  wpe_paint_trace("wait notice turn");
+  return WPE_TOP_CHANGED;
+ }
  if (paint_turns_asked != before->turns && wpe_paint_idle())
  {
   wpe_paint_trace("wait notice turn");

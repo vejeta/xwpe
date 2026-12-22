@@ -1982,6 +1982,22 @@ static unsigned long e_paint_top_count(void)
 }
 
 /**
+ * e_paint_show_notice - A notice the key loop's turn shows.
+ * @text: what the user is to read; @kind: what its box answers.
+ *
+ * The screen's owner calls this from the turn of a key loop, with no callback
+ * running and nothing on the screen, which is where a box that says what a
+ * background task reported belongs: the File Manager, a list window and the
+ * empty desk serve it as a text window does.  Nothing keeps a notice yet, so
+ * there is nothing to show.
+ */
+static void e_paint_show_notice(const char *text, int kind)
+{
+ (void)text;
+ (void)kind;
+}
+
+/**
  * e_paint_desk_ready - Tell the screen's owner how to see the editor's
  * desk, and the window kind's owner how a refusal is said.  Called once,
  * before anything is drawn.
@@ -1994,7 +2010,8 @@ void e_paint_desk_ready(void)
   e_paint_paste_streaming, e_paint_question_begins, e_paint_question_ends,
   e_paint_handed_key, e_paint_take_resize, e_paint_flush,
   e_paint_read_window_key, e_paint_settle_typed, e_paint_typed_take,
-  e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key
+  e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key,
+  e_paint_show_notice
  };
 
  wpe_paint_desk_set(&desk);

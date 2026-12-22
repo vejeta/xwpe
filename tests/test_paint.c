@@ -24,6 +24,7 @@
 #include "../we_paint.h"
 #include "../we_traceline.h"
 #include "../we_fdloop.h"
+#include "../we_fmt.h"
 #include "../we_grid.h"
 #include "../keys.h"
 
@@ -203,13 +204,34 @@ static void desk_say_keys_lost(int count) { keys_lost_said += count; }
 
 static int desk_fold_box_key(int raw) { return raw; }
 
+/* ---- the notices the turn shows ---- */
+
+/* What the desk's hook was given, oldest first.  The hook opens the box a
+   notice is shown as and leaves it up, as the error box stays up until the
+   user answers it, so a row sees one notice per round of the turn and closes
+   the box itself. */
+#define NOTICE_LOG_MAX 16
+static char notice_text[NOTICE_LOG_MAX][WPE_PAINT_NOTICE_TEXT];
+static int notice_kind[NOTICE_LOG_MAX];
+static int notices_shown = 0;
+
+static void desk_show_notice(const char *text, int kind)
+{
+	if (notices_shown < NOTICE_LOG_MAX) {
+		snprintf(notice_text[notices_shown], WPE_PAINT_NOTICE_TEXT, "%s", text);
+		notice_kind[notices_shown] = kind;
+	}
+	notices_shown++;
+	wpe_paint_modal_enter("a notice's box");
+}
+
 static const WpePaintDesk desk = {
 	desk_text_on_top, desk_read_key, desk_box_opens, desk_say_lost,
 	desk_take_key, desk_top_count, desk_settle_and_drop,
 	desk_paste_streaming, desk_question_begins, desk_question_ends,
 	NULL, NULL, desk_flush, NULL,
 	desk_settle_typed, desk_typed_take, desk_paste_back, desk_say_keys_lost,
-	desk_fold_box_key
+	desk_fold_box_key, desk_show_notice
 };
 
 /* ---- the paints: each appends its letter to the log ---- */
@@ -260,6 +282,46 @@ static void paint_asks_for_itself(void *data)
 
 /* ---- helpers ---- */
 
+/* The pause a kept notice waits for, let pass on the loop's own clock: a row
+   that keeps a notice waits as an editor nobody types in does, so what it
+   asserts is the turn's and not the clock's.  The loop wakes for its own
+   timers before the pause is over, and an editor then goes round and waits
+   again, so the row does the same until the clock says the pause has passed. */
+#define QUIET_SLACK_MS 100
+
+static void notices_pause_timer(void *data)
+{
+	(void)data;
+}
+
+static void notices_pause(void)
+{
+	int64_t until = wpe_clock_ms() + WPE_PAINT_NOTICE_QUIET_MS + QUIET_SLACK_MS;
+	int64_t left;
+
+	/* The loop sleeps only while it has something to wait for. */
+	wpe_timer_add(WPE_PAINT_NOTICE_QUIET_MS + QUIET_SLACK_MS, 0,
+	              notices_pause_timer, NULL);
+	left = until - wpe_clock_ms();
+	while (left > 0) {
+		wpe_fd_poll((int)left);
+		left = until - wpe_clock_ms();
+	}
+}
+
+/* Give the next row a clean store and a clean log of what was shown. */
+static void notices_clean(void)
+{
+	char out[WPE_PAINT_NOTICE_TEXT];
+	int kind;
+
+	while (wpe_paint_notice_take(out, sizeof out, &kind))
+		;
+	notices_shown = 0;
+	notice_text[0][0] = '\0';
+	notice_kind[0] = 0;
+}
+
 static void reset(void)
 {
 	text_on_top = 1;
@@ -268,6 +330,7 @@ static void reset(void)
 	top_moves_in_the_read = 0;
 	while (wpe_paint_modal_depth() > 0)
 		wpe_paint_modal_leave();
+	notices_clean();
 	wpe_paint_replay_if_idle();
 	order[0] = '\0';
 	lost_said[0] = '\0';
@@ -1421,6 +1484,7 @@ static void turn_clean(void)
 {
 	script_clear();
 	drain_kept();
+	notices_clean();
 	wpe_paint_loop_work(0);
 	wpe_paint_turn();
 	order[0] = '\0';
@@ -1771,6 +1835,661 @@ static void test_u10_a_turn_that_cannot_run_still_notes_what_it_saw(void)
 	wpe_paint_at_turn(turn_work_goes_round_the_loop, NULL, "turn work that goes round");
 	wpe_paint_turn();
 	chk("a turn nested in turn work: the wait is not ended", notice_in_turn_work, 0);
+	turn_clean();
+}
+
+/* ---- work that reads keys goes through one gate (U11 to U20) ----
+
+   What the user would see go wrong if a rule broke: a box that opens over the
+   dialog he is typing in and eats the letters of the next word, a key loop
+   started inside a callback so the descriptor under it stops being read and
+   the callback runs again inside itself, an error a background task reported
+   that never reaches the screen, or one that opens while he is typing. */
+
+/* The gate's work: it logs its letter, as a box that opens would. */
+static void key_work_runs(void *data)
+{
+	log_letter(*(const char *)data);
+}
+
+/* What the gate answered where a row put it. */
+static int gate_verdict = -1;
+static int gate_under_a_box = -1;
+static int gate_before_a_box = -1;
+static int gate_in_the_box = -1;
+
+static void callback_asks_the_gate(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	gate_verdict = wpe_paint_key_work(key_work_runs, (void *)&A, "the gate's work");
+}
+
+static void callback_asks_the_gate_under_a_box(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	gate_under_a_box = wpe_paint_key_work(key_work_runs, (void *)&A, "under a box");
+}
+
+/* A callback that opens a box and then asks the gate from the box's own key
+   path: the box's slot keeps the count of the callback that opened it, so the
+   work is the user's and not the callback's. */
+static void callback_opens_a_box_then_asks(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	gate_before_a_box = wpe_paint_key_work(key_work_runs, (void *)&A, "before the box");
+	wpe_paint_modal_enter("a box the callback opened");
+	gate_in_the_box = wpe_paint_key_work(key_work_runs, (void *)&B, "the box's own key path");
+	wpe_paint_modal_leave();
+}
+
+static void replay_asks_the_gate(void *data)
+{
+	(void)data;
+	gate_verdict = wpe_paint_key_work(key_work_runs, (void *)&A, "the gate's work");
+}
+
+static void turn_work_asks_the_gate(void *data)
+{
+	(void)data;
+	gate_verdict = wpe_paint_key_work(key_work_runs, (void *)&B, "the gate's work");
+}
+
+/* @scenario SC-key-work-u11 */
+/* U11: the gate runs the work at a key and at the key loop's turn; inside a
+   callback, a paint replay and the loop's own work it does not run it, counts
+   once and traces the place.  Mutation: the gate always runs. */
+static void test_u11_the_gate_runs_key_work_at_a_key_and_at_the_turn_only(void)
+{
+	int refused;
+
+	reset();
+	trace_begin();
+	refused = wpe_paint_key_work_refused_count();
+	chk("at the user's key the work may run", wpe_paint_key_work_may(), 1);
+	chk("and the gate runs it",
+	    wpe_paint_key_work(key_work_runs, (void *)&A, "the gate's work"), WPE_KEY_WORK_RAN);
+	chk_str("once", order, "A");
+	chk("nothing was kept out", wpe_paint_key_work_refused_count() - refused, 0);
+
+	order[0] = '\0';
+	gate_verdict = -1;
+	run_fd_callback(callback_asks_the_gate);
+	chk("in a callback the gate keeps the work out", gate_verdict, WPE_KEY_WORK_REFUSED);
+	chk_str("and the work did not run", order, "");
+	chk("it counted once", wpe_paint_key_work_refused_count() - refused, 1);
+	chk("the trace names the place",
+	    trace_has("key work kept out the gate's work (a callback)"), 1);
+
+	gate_verdict = -1;
+	wpe_paint_request(replay_asks_the_gate, NULL, "a replay that asks the gate");
+	chk("in a paint replay the gate keeps the work out", gate_verdict, WPE_KEY_WORK_REFUSED);
+	chk("and counted it", wpe_paint_key_work_refused_count() - refused, 2);
+	chk("the trace names the place",
+	    trace_has("key work kept out the gate's work (a paint replay)"), 1);
+
+	gate_verdict = -1;
+	wpe_paint_loop_work(1);
+	chk("in the loop's own work the work may not run", wpe_paint_key_work_may(), 0);
+	chk("and the gate keeps it out",
+	    wpe_paint_key_work(key_work_runs, (void *)&A, "the gate's work"), WPE_KEY_WORK_REFUSED);
+	wpe_paint_loop_work(0);
+	chk("the trace names the place",
+	    trace_has("key work kept out the gate's work (loop work)"), 1);
+
+	order[0] = '\0';
+	gate_verdict = -1;
+	wpe_paint_at_turn(turn_work_asks_the_gate, NULL, "turn work that asks the gate");
+	wpe_paint_turn();
+	chk("at the key loop's turn the gate runs it", gate_verdict, WPE_KEY_WORK_RAN);
+	chk_str("once", order, "B");
+	chk("and counted no more refusals", wpe_paint_key_work_refused_count() - refused, 3);
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u12 */
+/* U12: a box a callback opens with no slot on the screen, and one a callback
+   that started under a box opens, are both kept out; a box opened by the box's
+   own key path, while the callback that opened it is the slot's own, runs.
+   Mutation: the look compares with 0 instead of the slot's callback count. */
+static void test_u12_the_gate_compares_with_the_slot_that_owns_the_screen(void)
+{
+	reset();
+	trace_begin();
+	gate_verdict = -1;
+	run_fd_callback(callback_asks_the_gate);
+	chk("a callback with no slot on the screen is kept out", gate_verdict, WPE_KEY_WORK_REFUSED);
+
+	wpe_paint_modal_enter("a box the user's key opened");
+	gate_under_a_box = -1;
+	run_fd_callback(callback_asks_the_gate_under_a_box);
+	chk("a callback that started under a box is kept out", gate_under_a_box, WPE_KEY_WORK_REFUSED);
+	wpe_paint_modal_leave();
+
+	order[0] = '\0';
+	gate_before_a_box = gate_in_the_box = -1;
+	run_fd_callback(callback_opens_a_box_then_asks);
+	chk("the same callback is kept out before its box", gate_before_a_box, WPE_KEY_WORK_REFUSED);
+	chk("its own box's key path runs the work", gate_in_the_box, WPE_KEY_WORK_RAN);
+	chk_str("only the box's own work ran", order, "B");
+	chk("and no box is left open", wpe_paint_modal_depth(), 0);
+	trace_end();
+	turn_clean();
+}
+
+/* The notices a row keeps, and what the gate kept out of them. */
+static WpeNoticeKept notice_kept[2];
+
+static void callback_keeps_two_notices(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	notice_kept[0] = wpe_paint_notice_keep("the first thing a task reported", 1);
+	notice_kept[1] = wpe_paint_notice_keep("the second thing a task reported", 2);
+	wpe_paint_request(paint_letter, (void *)&A, "a paint asked beside the notices");
+}
+
+/* @scenario SC-key-work-u13 */
+/* U13: a notice kept in a callback is shown by the key loop's turn, not at the
+   callback's end and not by a paint request; two notices come in the order
+   kept, one per round of the turn.  Mutation: the callback's end shows them. */
+static void test_u13_a_kept_notice_is_shown_by_the_turn_in_order(void)
+{
+	reset();
+	trace_begin();
+	notices_pause();          /* a row above typed: the pause is the owner's */
+	run_fd_callback(callback_keeps_two_notices);
+	chk("both notices are kept", wpe_paint_notices_kept(), 2);
+	chk("and both were kept, not shown", notice_kept[0] == WPE_NOTICE_KEPT &&
+	    notice_kept[1] == WPE_NOTICE_KEPT, 1);
+	chk("the callback's end showed none", notices_shown, 0);
+	chk_str("it drew the paint it asked for", order, "A");
+	wpe_paint_request(paint_letter, (void *)&B, "a paint after the callback");
+	chk("and a paint request shows none", notices_shown, 0);
+	chk_str("it drew that paint too", order, "AB");
+
+	order[0] = '\0';
+	wpe_paint_turn();
+	chk("the turn showed the first", notices_shown, 1);
+	chk_str("in the order kept", notice_text[0], "the first thing a task reported");
+	chk("with the kind its keeper gave", notice_kind[0], 1);
+	chk("and its box is up, so the second waits", wpe_paint_modal_depth(), 1);
+	chk("one notice per round", wpe_paint_notices_kept(), 1);
+	chk("the trace says the notice was kept",
+	    trace_has("notice kept for the turn the first thing a task reported"), 1);
+	chk("and that the turn showed it", trace_has("paint turn notice"), 1);
+	wpe_paint_modal_leave();
+	wpe_paint_turn();
+	chk("the next round shows the second", notices_shown, 2);
+	chk_str("in the order kept", notice_text[1], "the second thing a task reported");
+	chk("with its kind", notice_kind[1], 2);
+	chk("and the store is empty", wpe_paint_notices_kept(), 0);
+	wpe_paint_modal_leave();
+	trace_end();
+	turn_clean();
+}
+
+/* A text of 300 bytes with a two-byte letter where the store's cut falls, so
+   the row holds that no character is split: 251 letters, the letter, 47 more. */
+#define NOTICE_CUT_AT      251
+#define NOTICE_TWO_BYTES   "\xc3\xb1"
+#define NOTICE_LONG_LEN    300
+static char notice_names[WPE_PAINT_NOTICE_MAX][24];
+static char notice_long[NOTICE_LONG_LEN + 1];
+
+/* Build the long text: NOTICE_CUT_AT letters, a two-byte letter, then the rest. */
+static void notice_long_make(void)
+{
+	int at = 0;
+	int i;
+
+	for (i = 0; i < NOTICE_CUT_AT; i++)
+		notice_long[at++] = 'x';
+	notice_long[at++] = (char)0xc3;
+	notice_long[at++] = (char)0xb1;
+	while (at < NOTICE_LONG_LEN)
+		notice_long[at++] = 'y';
+	notice_long[at] = '\0';
+}
+
+/* @scenario SC-key-work-u14 */
+/* U14: the same notice twice is kept once; a notice past the store is counted
+   and the count is said once the last kept notice has been taken; a text
+   longer than the store is cut where a character ends and marked.  Mutation:
+   the store keeps the same text twice. */
+static void test_u14_the_notice_store_dedupes_counts_and_cuts(void)
+{
+	char out[WPE_PAINT_NOTICE_TEXT];
+	char say[LOG_MAX];
+	int kind = -1;
+	int i;
+
+	reset();
+	for (i = 0; i < WPE_PAINT_NOTICE_MAX; i++)
+		snprintf(notice_names[i], sizeof notice_names[i], "notice %d", i);
+	chk("the first is kept", wpe_paint_notice_keep(notice_names[0], 1), WPE_NOTICE_KEPT);
+	chk("the same text and kind again is kept once",
+	    wpe_paint_notice_keep(notice_names[0], 1), WPE_NOTICE_SAME);
+	chk("one notice waits", wpe_paint_notices_kept(), 1);
+	chk("the same text of another kind is its own notice",
+	    wpe_paint_notice_keep(notice_names[0], 2), WPE_NOTICE_KEPT);
+	for (i = 1; i < WPE_PAINT_NOTICE_MAX - 1; i++) {
+		snprintf(say, sizeof say, "notice %d is kept", i);
+		chk(say, wpe_paint_notice_keep(notice_names[i], 1), WPE_NOTICE_KEPT);
+	}
+	chk("the store is full", wpe_paint_notices_kept(), WPE_PAINT_NOTICE_MAX);
+	chk("the ninth is not kept",
+	    wpe_paint_notice_keep("the ninth thing a task reported", 3), WPE_NOTICE_FULL);
+	chk("and the store did not grow", wpe_paint_notices_kept(), WPE_PAINT_NOTICE_MAX);
+	for (i = 0; i < WPE_PAINT_NOTICE_MAX; i++) {
+		snprintf(say, sizeof say, "the notice taken %d", i);
+		chk(say, wpe_paint_notice_take(out, sizeof out, &kind), 1);
+		chk_str(say, out, notice_names[i < 2 ? 0 : i - 1]);
+		snprintf(say, sizeof say, "the kind of the notice taken %d", i);
+		chk(say, kind, i == 1 ? 2 : 1);
+	}
+	chk("the count of what was lost is owed once",
+	    wpe_paint_notice_take(out, sizeof out, &kind), 1);
+	chk_str("and says how many went", out, "1 more messages could not be kept");
+	chk("with the kind of a plain notice", kind, WPE_PAINT_NOTICE_COUNT);
+	chk("and nothing is owed after it", wpe_paint_notice_take(out, sizeof out, &kind), 0);
+
+	notice_long_make();
+	chk("a long text is kept", wpe_paint_notice_keep(notice_long, 4), WPE_NOTICE_KEPT);
+	chk("and taken", wpe_paint_notice_take(out, sizeof out, &kind), 1);
+	chk("its kind travels with it", kind, 4);
+	chk("the cut text fits the store", (int)strlen(out) < WPE_PAINT_NOTICE_TEXT, 1);
+	chk("and ends with the mark",
+	    strcmp(out + strlen(out) - strlen(WPE_FMT_CUT_MARK), WPE_FMT_CUT_MARK), 0);
+	chk("the character the cut fell in is not half there",
+	    (int)(strstr(out, NOTICE_TWO_BYTES) == NULL), 1);
+	chk("the letters before the cut are all there", out[NOTICE_CUT_AT - 1], 'x');
+	chk("and none of the letters after it", (int)(strchr(out, 'y') == NULL), 1);
+	notices_clean();
+}
+
+/* @scenario SC-key-work-u15 */
+/* U15: a notice kept while a display's reader waits at depth 0 ends that wait
+   once, and not while a box owns the screen.  Mutation: keeping a notice does
+   not ask the loop round. */
+static void test_u15_a_kept_notice_ends_a_display_wait_once(void)
+{
+	WpeWaitMark mark;
+
+	reset();
+	trace_begin();
+	wpe_paint_turn();
+	mark = wpe_paint_wait_begin();
+	chk("nothing kept: the wait goes on", wpe_paint_wait_notice(&mark), 0);
+	chk("a notice kept while the reader waits",
+	    wpe_paint_notice_keep("a task reported this", 1), WPE_NOTICE_KEPT);
+	chk("ends the wait, so the loop comes round for it",
+	    wpe_paint_wait_notice(&mark), WPE_TOP_CHANGED);
+	chk("the trace says why", trace_has("wait notice turn"), 1);
+	notices_pause();
+	wpe_paint_turn();
+	chk("the turn showed it", notices_shown, 1);
+	wpe_paint_modal_leave();
+	mark = wpe_paint_wait_begin();
+	chk("once: the turn has seen it", wpe_paint_wait_notice(&mark), 0);
+
+	mark = wpe_paint_wait_begin();
+	wpe_paint_modal_enter("a box the user's key opened");
+	chk("a notice kept while a box is up",
+	    wpe_paint_notice_keep("a task reported this under a box", 1), WPE_NOTICE_KEPT);
+	chk("ends no wait of the box's reader", wpe_paint_wait_notice(&mark), 0);
+	wpe_paint_modal_leave();
+	chk("the loop under the box is told once the screen is back",
+	    wpe_paint_wait_notice(&mark), WPE_TOP_CHANGED);
+	notices_pause();
+	wpe_paint_turn();
+	chk("and shows what was kept", notices_shown, 2);
+	wpe_paint_modal_leave();
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u16 */
+/* U16: a key typed before the turn is read before the notice is shown. */
+static void test_u16_a_key_typed_before_the_turn_is_read_before_the_notice(void)
+{
+	WpeTypedKey k;
+
+	reset();
+	trace_begin();
+	script_clear();
+	notices_pause();
+	script_add(WPE_TYPED_KEY, 'x', 0);
+	chk("the notice is kept", wpe_paint_notice_keep("a task reported this", 1), WPE_NOTICE_KEPT);
+	wpe_paint_turn();
+	chk("the key typed before the turn is read first", notices_shown, 0);
+	chk("and is kept for the editor's reader", wpe_paint_keys_kept(), 1);
+	chk("the reader gets it", wpe_paint_keys_next(&k) && k.key == 'x', 1);
+	chk("the trace says the turn waited", trace_has("paint turn waits for keys"), 1);
+	notices_pause();
+	wpe_paint_turn();
+	chk("the notice is shown once the key has been handled", notices_shown, 1);
+	wpe_paint_modal_leave();
+	trace_end();
+	turn_clean();
+}
+
+/* The four places work that reads keys can be asked from, in the order
+   place_run takes them: what the gate answers, what the look that counts
+   boxes counts, and what it writes.  One table, so the gate and the look can
+   never disagree about a place. */
+enum { PLACE_KEY, PLACE_CALLBACK, PLACE_REPLAY, PLACE_LOOP_WORK };
+
+typedef struct
+{
+	const char *name;
+	int may;
+	int counts_callback;
+	int counts_replay;
+	const char *trace;      /* NULL when the look writes nothing */
+} KeyPlace;
+
+static const KeyPlace key_places[] = {
+	{ "the user's key", 1, 0, 0, NULL },
+	{ "a callback", 0, 1, 0, "modal under a callback the place's box" },
+	{ "a paint replay", 0, 0, 1, "modal under a paint replay the place's box" },
+	{ "loop work", 0, 0, 0, "modal under loop work the place's box" },
+};
+#define KEY_PLACES ((int)(sizeof key_places / sizeof key_places[0]))
+
+/* What the place answered and counted. */
+static int place_may = -1;
+static int place_callback = -1;
+static int place_replay = -1;
+
+/* Ask the gate and open a box, from inside the place the row put us in. */
+static void place_ask_and_open(void)
+{
+	place_may = wpe_paint_key_work_may();
+	place_callback = wpe_paint_modal_under_callback_count();
+	place_replay = wpe_paint_modal_under_replay_count();
+	wpe_paint_modal_enter("the place's box");
+	place_callback = wpe_paint_modal_under_callback_count() - place_callback;
+	place_replay = wpe_paint_modal_under_replay_count() - place_replay;
+}
+
+static void place_in_a_callback(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	place_ask_and_open();
+}
+
+static void place_in_a_replay(void *data)
+{
+	(void)data;
+	place_ask_and_open();
+}
+
+/* Put the row in one of the four places, ask the gate and open a box there. */
+static void place_run(int which)
+{
+	if (which == PLACE_CALLBACK) {
+		run_fd_callback(place_in_a_callback);
+		wpe_paint_modal_leave();
+		return;
+	}
+	if (which == PLACE_REPLAY) {
+		wpe_paint_request(place_in_a_replay, NULL, "a replay that opens a box");
+		wpe_paint_modal_leave();
+		return;
+	}
+	if (which == PLACE_LOOP_WORK) {
+		wpe_paint_loop_work(1);
+		place_ask_and_open();
+		wpe_paint_loop_work(0);
+		wpe_paint_modal_leave();
+		return;
+	}
+	place_ask_and_open();
+	wpe_paint_modal_leave();
+}
+
+/* @scenario SC-key-work-u18 */
+/* U18: the gate and the look that counts boxes answer from one predicate, so
+   they agree about all four places. */
+static void test_u18_the_stray_look_and_the_gate_agree(void)
+{
+	char say[LOG_MAX];
+	int i;
+
+	for (i = 0; i < KEY_PLACES; i++) {
+		reset();
+		trace_begin();
+		place_may = place_callback = place_replay = -1;
+		place_run(i);
+		snprintf(say, sizeof say, "%s: the gate", key_places[i].name);
+		chk(say, place_may, key_places[i].may);
+		snprintf(say, sizeof say, "%s: the look counts a callback", key_places[i].name);
+		chk(say, place_callback, key_places[i].counts_callback);
+		snprintf(say, sizeof say, "%s: the look counts a replay", key_places[i].name);
+		chk(say, place_replay, key_places[i].counts_replay);
+		if (key_places[i].trace)
+			chk("the look names the place", trace_has(key_places[i].trace), 1);
+		else
+			chk("the look names no place", trace_has("modal under"), 0);
+		trace_end();
+	}
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u19 */
+/* U19: a notice kept while keys arrive is not shown until the pause has
+   passed with none: a box drops what was typed before it and swallows every
+   key that is not its answer, so a burst typed as the notice arrives would be
+   lost to it.  Mutation: the turn shows a kept notice with no pause. */
+static void test_u19_a_notice_waits_until_typing_stops(void)
+{
+	WpeTypedKey k;
+
+	reset();
+	trace_begin();
+	script_clear();
+	notices_pause();
+	chk("the notice is kept", wpe_paint_notice_keep("a task reported this", 1), WPE_NOTICE_KEPT);
+	script_add(WPE_TYPED_KEY, 'x', 0);
+	wpe_paint_turn();
+	chk("a key typed as it arrives is read first", notices_shown, 0);
+	chk("and is the reader's", wpe_paint_keys_next(&k) && k.key == 'x', 1);
+	wpe_paint_turn();
+	chk("the notice waits for the pause", notices_shown, 0);
+	script_add(WPE_TYPED_KEY, 'y', 0);
+	wpe_paint_turn();
+	chk("a second key is read first too", notices_shown, 0);
+	chk("and is the reader's", wpe_paint_keys_next(&k) && k.key == 'y', 1);
+	wpe_fd_poll(WPE_PAINT_NOTICE_QUIET_MS / 4);
+	wpe_paint_turn();
+	chk("the second key started the pause again", notices_shown, 0);
+	notices_pause();
+	wpe_paint_turn();
+	chk("once nothing has been typed for the pause the notice is shown", notices_shown, 1);
+	chk_str("whole", notice_text[0], "a task reported this");
+	wpe_paint_modal_leave();
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u20 */
+/* U20: a turn entry asked as needing no text window runs at a turn called with
+   no text window on top, one that needs a text window stays kept until one is
+   back, and a notice is shown there too.  Mutation: every entry needs a text
+   window. */
+static void test_u20_only_text_work_waits_for_a_text_window(void)
+{
+	WpeWaitMark mark;
+
+	reset();
+	trace_begin();
+	notices_pause();
+	text_on_top = 0;          /* the File Manager, a list window or the empty desk */
+	wpe_paint_turn();
+	mark = wpe_paint_wait_begin();
+	chk("work that needs no text window is kept",
+	    wpe_paint_at_every_turn(paint_letter, (void *)&A, "what follows a build"),
+	    WPE_PAINT_DEFERRED);
+	chk("and ends a display's wait with no text window on top",
+	    wpe_paint_wait_notice(&mark), WPE_TOP_CHANGED);
+	wpe_paint_turn();
+	chk_str("its loop runs it", order, "A");
+
+	mark = wpe_paint_wait_begin();
+	chk("work that needs a text window is kept too",
+	    wpe_paint_at_turn(paint_letter, (void *)&B, "a language server's answer"),
+	    WPE_PAINT_DEFERRED);
+	chk("and ends no wait of a loop that has none",
+	    wpe_paint_wait_notice(&mark), 0);
+	wpe_paint_turn();
+	chk_str("so it stays kept", order, "A");
+
+	chk("a notice is kept", wpe_paint_notice_keep("a task reported this", 1), WPE_NOTICE_KEPT);
+	wpe_paint_turn();
+	chk("and shown with no text window on top", notices_shown, 1);
+	chk("its box owns the screen until the user answers it", wpe_paint_modal_depth(), 1);
+	wpe_paint_modal_leave();
+
+	text_on_top = 1;
+	wpe_paint_turn();
+	chk_str("the work that needs a text window runs once one is back", order, "AB");
+	trace_end();
+	turn_clean();
+}
+
+/* ---- the editor's end (U17, U17b) ----
+
+   The end never comes back in the editor.  The work a row gives it does, and
+   the owner then lets boxes open again, so the next row starts as the editor
+   does. */
+
+static int end_ran = 0;
+static int end_ending = -1;
+static int end_verdict = -1;
+static int end_second = -1;
+static int end_box = -1;
+static int end_later = -1;
+static int end_replay_gate = -1;
+static int end_strays = 0;
+
+/* The end's box: it opens where the gate runs it, and the look that counts
+   boxes under a callback does not count it. */
+static void end_box_opens(void *data)
+{
+	(void)data;
+	wpe_paint_modal_enter("the end's box");
+	end_strays = wpe_paint_modal_under_callback_count() - end_strays;
+}
+
+static void callback_asks_the_gate_after_the_end(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	end_later = wpe_paint_key_work(key_work_runs, (void *)&B, "a callback that starts later");
+}
+
+/* The end's own work: it does not return in the editor, and here it stands for
+   the box, the save questions and the exit. */
+static void end_work_opens_its_box(void *data)
+{
+	(void)data;
+
+	end_ran++;
+	end_ending = wpe_paint_ending();
+	gate_verdict = -1;
+	wpe_paint_request(replay_asks_the_gate, NULL, "a replay under the end");
+	end_replay_gate = gate_verdict;
+	end_strays = wpe_paint_modal_under_callback_count();
+	end_box = wpe_paint_key_work(end_box_opens, NULL, "the end's own box");
+	run_fd_callback(callback_asks_the_gate_after_the_end);
+	end_second = wpe_paint_end_work(end_work_opens_its_box, NULL, "a second end");
+}
+
+static void callback_ends_the_editor(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	end_verdict = wpe_paint_end_work(end_work_opens_its_box, NULL, "a serious error");
+	wpe_paint_modal_leave();      /* the user answered the end's box */
+}
+
+/* @scenario SC-key-work-u17 */
+/* U17: the end runs its work inside a callback, its own box passes the gate
+   and is no stray, a box asked from a paint replay under the end passes too
+   (the ending test comes before the replay's), a callback that starts later is
+   kept out, and a second end answers 0 without running its work.  Mutation:
+   the predicate does not test the end. */
+static void test_u17_the_end_runs_now_and_only_once(void)
+{
+	reset();
+	trace_begin();
+	chk("before the end nothing is ending", wpe_paint_ending(), 0);
+	run_fd_callback(callback_ends_the_editor);
+	chk("the end ran its work inside the callback", end_ran, 1);
+	chk("and says it ran", end_verdict, 1);
+	chk("the editor was ending while the work ran", end_ending, 1);
+	chk("and is not once the work has returned", wpe_paint_ending(), 0);
+	chk("its own box passed the gate", end_box, WPE_KEY_WORK_RAN);
+	chk("a box asked from a replay under the end passed too", end_replay_gate, WPE_KEY_WORK_RAN);
+	chk("a callback that started later was kept out", end_later, WPE_KEY_WORK_REFUSED);
+	chk("a second end did not run its work", end_second, 0);
+	chk("and the end's work ran once", end_ran, 1);
+	chk("the end's own box is no stray", end_strays, 0);
+	chk("the trace names the end", trace_has("editor ends a serious error"), 1);
+	chk("no box is left open", wpe_paint_modal_depth(), 0);
+	trace_end();
+	turn_clean();
+}
+
+static int endr_box = -1;
+static int endr_replays = -1;
+static int endr_callbacks = -1;
+
+/* The end's box, opened from the end that a paint replay started. */
+static void endr_box_opens(void *data)
+{
+	(void)data;
+	wpe_paint_modal_enter("the end's box under a replay");
+}
+
+static void endr_work(void *data)
+{
+	(void)data;
+	endr_replays = wpe_paint_modal_under_replay_count();
+	endr_callbacks = wpe_paint_modal_under_callback_count();
+	endr_box = wpe_paint_key_work(endr_box_opens, NULL, "the end's box under a replay");
+	endr_replays = wpe_paint_modal_under_replay_count() - endr_replays;
+	endr_callbacks = wpe_paint_modal_under_callback_count() - endr_callbacks;
+	wpe_paint_modal_leave();
+}
+
+static void replay_ends_the_editor(void *data)
+{
+	(void)data;
+	wpe_paint_end_work(endr_work, NULL, "an end from a replay");
+}
+
+/* @scenario SC-key-work-u17b */
+/* U17b: an end that a paint replay started opens its own boxes: the ending
+   test stands before the replay test in the predicate.  Mutation: the ending
+   test stands after the replay test. */
+static void test_u17b_an_end_from_a_paint_replay_opens_its_own_boxes(void)
+{
+	reset();
+	trace_begin();
+	endr_box = -1;
+	wpe_paint_request(replay_ends_the_editor, NULL, "a replay that ends the editor");
+	chk("the end's box passed the gate", endr_box, WPE_KEY_WORK_RAN);
+	chk("the stray look counted no replay", endr_replays, 0);
+	chk("and no callback", endr_callbacks, 0);
+	chk("the trace names the end", trace_has("editor ends an end from a replay"), 1);
+	chk("no box is left open", wpe_paint_modal_depth(), 0);
+	trace_end();
 	turn_clean();
 }
 
@@ -2180,6 +2899,17 @@ int main(void)
 	test_u8_turn_work_runs_outside_the_replay_bracket();
 	test_u9_a_paint_and_turn_work_with_the_same_data_stay_two();
 	test_u10_a_turn_that_cannot_run_still_notes_what_it_saw();
+	test_u11_the_gate_runs_key_work_at_a_key_and_at_the_turn_only();
+	test_u12_the_gate_compares_with_the_slot_that_owns_the_screen();
+	test_u13_a_kept_notice_is_shown_by_the_turn_in_order();
+	test_u14_the_notice_store_dedupes_counts_and_cuts();
+	test_u15_a_kept_notice_ends_a_display_wait_once();
+	test_u16_a_key_typed_before_the_turn_is_read_before_the_notice();
+	test_u18_the_stray_look_and_the_gate_agree();
+	test_u19_a_notice_waits_until_typing_stops();
+	test_u20_only_text_work_waits_for_a_text_window();
+	test_u17_the_end_runs_now_and_only_once();
+	test_u17b_an_end_from_a_paint_replay_opens_its_own_boxes();
 	test_text_drawer_puts_one_character_in_one_cell();
 	test_text_drawer_lights_the_hot_character();
 	test_text_drawer_pads_to_its_field();

@@ -25,6 +25,22 @@
 /* Paints run by one replay: one that keeps asking for itself is a bug and
    must not hold the key loop. */
 #define WPE_PAINT_REPLAY_MAX  (4 * WPE_PAINT_DEFER_MAX)
+/* Notices kept for the key loop's turn, and the bytes of one.  The store is
+   static: the box that reports a lack of memory is its first user, so it may
+   not need memory itself.  A notice past the store is counted and the count
+   is said, so nothing is lost silently. */
+#define WPE_PAINT_NOTICE_MAX  8
+#define WPE_PAINT_NOTICE_TEXT 256
+/* Milliseconds with nothing typed after which a kept notice may open its box.
+   A notice is a box the user did not ask for, and a box drops what was typed
+   before it and swallows every key that is not its answer, so the notice
+   waits for a pause in the typing: the turn runs between any two keys, and a
+   burst the user is in the middle of stays his.  The pause is measured on the
+   loop's own clock and its timer, never by sleeping. */
+#define WPE_PAINT_NOTICE_QUIET_MS 250
+/* The kind of the line that says how many notices the store refused: it is
+   the owner's own text, and its box is the plain notice box. */
+#define WPE_PAINT_NOTICE_COUNT 0
 
 typedef void (*WpePaintReplay)(void *data);
 
@@ -118,6 +134,10 @@ typedef struct
  /* The key a box reads: what a display reported, folded as every box's key
     is (a key the style binds to nothing is the key it stands for). */
  int  (*fold_box_key)(int raw);
+ /* A notice the key loop's turn shows: the text kept and the kind its keeper
+    gave, which is what its box answers.  Called from the turn only, so the
+    box it opens is the box the user's own key would have opened. */
+ void (*show_notice)(const char *text, int kind);
 } WpePaintDesk;
 
 /* How a loop that owns the screen without a box reads. */
@@ -198,17 +218,27 @@ int  wpe_paint_loop_user_key(const WpeLoop *loop, WpeLoopRead how);
 WpePaintVerdict wpe_paint_request(WpePaintReplay fn, void *data,
                                   const char *what);
 /* Work that reads keys (a box, a tooltip, a menu): ask for the key loop's
-   turn.  Never runs @fn in the caller. */
+   turn.  Never runs @fn in the caller.  It runs only with a text window on
+   top, because what it draws belongs in one. */
 WpePaintVerdict wpe_paint_at_turn(WpePaintReplay fn, void *data,
                                   const char *what);
-/* The key loop's turn: draw what waited and run the work asked for the turn.
-   Called from e_eingabe only, between two keys. */
+/* The same for work that needs no text window (what follows a build, a
+   notice's box): every key loop runs it at its turn, the File Manager's, a
+   list window's and the empty desk's included, so it never waits for a text
+   window to come back on top. */
+WpePaintVerdict wpe_paint_at_every_turn(WpePaintReplay fn, void *data,
+                                        const char *what);
+/* The key loop's turn: draw what waited, show what was kept for the user to
+   read and run the work asked for the turn.  Called at the top of every key
+   round, between two keys: the text window's loop, the File Manager's, a list
+   window's and the empty desk's. */
 void wpe_paint_turn(void);
 /* A display reader's wait: note what it has seen before, ask after. */
 typedef struct
 {
  unsigned long top;     /* how often what is on top had changed */
  unsigned long turns;   /* the requests for the turn the last turn had seen */
+ unsigned long desk;    /* ... the requests that need no text window */
 } WpeWaitMark;
 WpeWaitMark wpe_paint_wait_begin(void);
 int  wpe_paint_wait_notice(const WpeWaitMark *before);   /* 0 or WPE_TOP_CHANGED */
@@ -217,6 +247,57 @@ int  wpe_paint_wait_notice(const WpeWaitMark *before);   /* 0 or WPE_TOP_CHANGED
 int  wpe_paint_modal_under_callback_count(void);
 int  wpe_paint_modal_under_replay_count(void);
 int  wpe_paint_in_callback(void);
+
+/* ---- work that reads keys: the gate, the editor's end, the notices ---- */
+
+/* What the key gate answers: the work ran, or it was kept out of a place
+   where a key loop must not start. */
+typedef enum
+{
+ WPE_KEY_WORK_RAN,
+ WPE_KEY_WORK_REFUSED
+} WpeKeyWork;
+
+/* May work that reads keys start here?  The one question every opener of a
+   box asks, so the answer is the owner's and never the opener's own guess. */
+int wpe_paint_key_work_may(void);
+/* The key gate: run work that reads keys (a box, a dialog, a loop of its own)
+   from the user's own key and from the key loop's turn, and nowhere else.
+   @data may live on the caller's stack: the gate never keeps it.  A refusal
+   is traced and counted, and the caller does what its kind of box says: a
+   notice is kept, a question is not asked, the editor's end goes its own way
+   (wpe_paint_end_work). */
+WpeKeyWork wpe_paint_key_work(WpePaintReplay fn, void *data, const char *what);
+/* How many times the gate kept work out, for a test that holds the count. */
+int wpe_paint_key_work_refused_count(void);
+/* The editor's last work: runs @fn now, wherever it is called from, so out of
+   memory inside a callback still shows its box and still offers to save.
+   While it runs, no callback that starts later opens a box over it.  @fn does
+   not return.
+   Return: 0 without running it when an end is already under way, else 1. */
+int wpe_paint_end_work(WpePaintReplay fn, void *data, const char *what);
+/* Is the editor's end under way? */
+int wpe_paint_ending(void);
+
+/* What a kept notice became: kept, already kept (the same text and kind), or
+   refused because the store is full (the count is said once the last kept
+   notice has been shown). */
+typedef enum
+{
+ WPE_NOTICE_KEPT,
+ WPE_NOTICE_SAME,
+ WPE_NOTICE_FULL
+} WpeNoticeKept;
+
+/* Keep a notice the key loop's turn shows as the box it is, oldest first, and
+   the editor's end prints when no key started it.  @kind is what its box
+   answers, and travels with the text to the desk's hook. */
+WpeNoticeKept wpe_paint_notice_keep(const char *text, int kind);
+/* How many notices are kept. */
+int wpe_paint_notices_kept(void);
+/* The oldest notice kept, taken; then the count of what a full store refused.
+   Return: 1 when @out was filled, 0 when nothing is owed. */
+int wpe_paint_notice_take(char *out, size_t n, int *kind);
 
 /* For code reached from the user's key, from a callback and from a replay:
    the owner decides now or later (see wpe_paint_show in we_paint.c). */
