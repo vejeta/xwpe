@@ -353,6 +353,13 @@ def test_a_parametrized_node_is_covered_by_the_row_that_names_its_test():
     assert not harness.row_covers("tests/t.py::t", "tests/t.py::t_other")
 
 
+def test_a_case_whose_parameter_holds_colons_is_found():
+    """An IPv6 address as a parameter holds the separator of a node id."""
+    assert harness.junit_key("tests/t.py::TestC::t[::1]") == ("tests.t.TestC", "t[::1]")
+    raw = {("tests.t", "t[::1]"): "PASS", ("tests.t", "t[127.0.0.1]"): "FAIL"}
+    assert harness.junit_lookup(raw, "tests/t.py::t[::1]") == "PASS"
+
+
 FILE_ROW = "tests/t.py"
 FILE_CASES = {("tests.t", "test_a"): "PASS",
               ("tests.t", "test_b[one]"): "PASS",

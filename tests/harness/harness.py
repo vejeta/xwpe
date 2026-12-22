@@ -268,9 +268,11 @@ def junit_key(test_id):
 
     ``tests/x.py::test_a`` -> ("tests.x", "test_a");
     ``tests/x.py::TestY::test_a`` -> ("tests.x.TestY", "test_a").
+    A parameter may hold ``::`` (an IPv6 address), so the id is cut before it.
     """
-    parts = test_id.split("::")
-    path, classes, name = parts[0], parts[1:-1], parts[-1]
+    node, bracket, parameter = test_id.partition("[")
+    parts = node.split("::")
+    path, classes, name = parts[0], parts[1:-1], parts[-1] + bracket + parameter
     module = path[:-3] if path.endswith(".py") else path
     return ".".join([module.replace("/", ".")] + classes), name
 
