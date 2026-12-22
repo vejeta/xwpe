@@ -200,10 +200,7 @@ static int ckf_same_namespace(const char *text)
  */
 static int ckf_owner_is_gone(const char *text, unsigned long long pid, const WpeProcidStart *start, const char *boot)
 {
- char now[WPE_JOURNAL_BOOT_MAX];
-
- wpe_procid_boot(now, sizeof now);
- if (wpe_procid_other_boot(boot, now)) return 1;
+ if (wpe_journal_owner_other_boot(boot)) return 1;
  if (!ckf_same_namespace(text)) return 0;
  return !wpe_journal_owner_alive(pid, start, boot);
 }

@@ -71,6 +71,9 @@ int  wpe_journal_owner_take(char **w, size_t n, unsigned long long *pid, WpeProc
 /* Is the editor with these three facts still the same process?  Another boot, a pid
    that is gone, or a pid with another start time is not.  The only definition. */
 int  wpe_journal_owner_alive(unsigned long long pid, const WpeProcidStart *start, const char *boot);
+/* Is @boot (a record's boot word) the id of another boot of this machine?  1 only for two real ids that
+   differ: an editor of another boot is gone for sure, whatever its pid is now. */
+int  wpe_journal_owner_other_boot(const char *boot);
 /* Register the replay of @kind (a second call for a kind replaces it).  0, or -1 when the table is full. */
 int  wpe_journal_kind(const char *kind, WpeJournalReplay replay);
 /* Look at every record of @folder once: a record of a running editor is left, of any other

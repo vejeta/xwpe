@@ -32,6 +32,7 @@ we_contain_lock.c|r2:lock_try_open|1|keep|opens the pseudo-terminal multiplexer 
 we_contain_lock.c|r2:lock_try_outside_create|1|keep|a canary file made outside the view and removed at once to show that a file cannot be made there: no text of the user's
 we_contain_lock.c|r2:lock_try_protected_one|2|keep|a canary name made in a place that must stay unchanged (or the place opened for writing, nothing written) to show that it is refused: no text of the user's
 we_contain_lock.c|r24a:lock_rule_writes|6|keep|compares the device and inode of a protected program that is running, and of each folder above it, with the places the profile lets be written, all looked at in the same moment; nothing is kept
+we_procid.c|r8:wpe_procid_namespace|1|keep|reads where the system's pid namespace link leads (readlink of /proc/self/ns/pid); nothing is made, moved or removed: no text of the user's
 we_contain_lock.c|r8:lock_try_running_program|1|keep|renames a protected program that is running onto its own name, which changes nothing, to show that its name cannot be taken: no text of the user's
 we_contain_lock.c|r8:lock_ctx_free|5|keep|removes the helper's own canary files and folder, and the name a canary that got through left in a protected place: no text of the user's
 we_contain_lock.c|r8:lock_try_devshm|1|keep|removes the canary file just made in /dev/shm: no text of the user's

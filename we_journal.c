@@ -132,6 +132,15 @@ int wpe_journal_owner_alive(unsigned long long pid, const WpeProcidStart *start,
  return wpe_procid_same_start(start, &running.start) != 0;
 }
 
+/** wpe_journal_owner_other_boot - See we_journal.h. */
+int wpe_journal_owner_other_boot(const char *boot)
+{
+ char now[WPE_JOURNAL_BOOT_MAX];
+
+ wpe_procid_boot(now, sizeof now);
+ return wpe_procid_other_boot(boot, now) != 0;
+}
+
 /** wpe_journal_u - See we_journal.h. */
 int wpe_journal_u(const char *s, unsigned long long *out)
 {
