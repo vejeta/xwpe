@@ -96,7 +96,14 @@ flag=$WORK
 # so the PID the shell was given is the command's.  A caller that already
 # leads a group cannot leave it (setsid answers EPERM) and has no need to: its
 # group is its own.
-GROUP_PY='import os, sys
+GROUP_PY='import os, signal, sys
+# The interpreter ignores SIGPIPE and SIGXFSZ for itself when it starts, and
+# an ignored signal stays ignored through exec: the command would run with
+# the size limit and the broken pipe turned into errors, which no setsid(1)
+# or job control start does.  They go back to their default.
+for name in ("SIGPIPE", "SIGXFSZ"):
+	if hasattr(signal, name):
+		signal.signal(getattr(signal, name), signal.SIG_DFL)
 try:
 	os.setsid()
 except OSError:

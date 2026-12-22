@@ -1,7 +1,7 @@
 #!/bin/sh
 # check-with-deadline.sh -- tests/with-deadline.sh ends a command that hangs.
 #
-# Seven rows, run under /bin/sh (dash on Debian, ksh on OpenBSD): the script
+# Eight rows, run under /bin/sh (dash on Debian, ksh on OpenBSD): the script
 # must not need bash.
 #
 #   1. A command that dies on TERM, under a 1 s deadline: exit 124, the
@@ -26,6 +26,9 @@
 #      does not: under bash, where job control makes the group, a command
 #      that reads its input sees the end at once (with a terminal it would
 #      be stopped for reading it).
+#   8. Group mode through the interpreter (no setsid(1) on the PATH): the
+#      command does not start with SIGPIPE or SIGXFSZ ignored, which the
+#      interpreter sets for itself and exec keeps.
 #
 # The bounds follow from the arithmetic of the script, and are not tuned:
 #
@@ -269,7 +272,7 @@ case $OUT in
 	esac
 	if [ -n "$CHILD" ] &&
 		! printf '%s\n' "$OUT" | awk -v p="$CHILD" '$1 == p { found = 1 } END { exit !found }'; then
-		fail "row 5 (group mode): the verdict does not name the child (pid $CHILD) that was still running"
+		fail "row 5 (group mode): the verdict does not name the child (pid $CHILD) that was still running; the verdict read: $(printf '%s' "$OUT" | tr '\n' '|')"
 	fi
 	;;
 esac
@@ -299,6 +302,10 @@ case $OUT in
 		fail "row 6 (group mode, child ignores TERM): the child never started"
 	elif child_running "$CHILD"; then
 		fail "row 6 (group mode, child ignores TERM): the child (pid $CHILD) outlived the pause after its leader ended"
+		# What the wrapper's own listing says about the group, whole, so
+		# a system whose ps refuses a keyword or an option shows it here.
+		echo "ps -p: $(ps -p "$CHILD" -o pid=,pgid=,state=,comm= 2>&1 | tr '\n' '|')"
+		echo "ps -A: $(ps -A -o pid=,pgid=,state=,comm= 2>&1 | awk -v c="$CHILD" 'NR <= 3 || $1 == c' | tr '\n' '|')"
 		kill -KILL "$CHILD" 2>/dev/null
 	fi
 	;;
@@ -323,6 +330,35 @@ else
 	case $OUT in
 	*"input=[]"*) ;;
 	*) fail "row 7 (group mode, input): the command read the caller's input: $OUT" ;;
+	esac
+fi
+
+# Row 8.  Group mode starts the command with the signals as the caller has
+# them, whichever way makes the group.  With no setsid(1) on the PATH the
+# interpreter does, and an interpreter ignores SIGPIPE and SIGXFSZ for itself:
+# the BSD CI ran every test with the size limit ignored, so rows that ask
+# whether the editor puts it back found it ignored from the start.
+. "$(dirname "$0")/compiler.sh"
+PY_BIN=$(command -v python3 2>/dev/null)
+SIGSTATE_C=$SRCDIR/tests/sigstate.c
+if [ -z "$PY_BIN" ] || [ ! -f "$SIGSTATE_C" ]; then
+	echo "SKIP: row 8 (group mode, signals): no python3 or no sigstate.c here"
+elif ! test_cc -o "$DIR/sigstate" "$SIGSTATE_C" > /dev/null 2>&1; then
+	echo "SKIP: row 8 (group mode, signals): sigstate.c does not build here"
+else
+	mkdir "$DIR/bin8"
+	for tool in sh ps awk mktemp dirname sleep rm cat; do  # workdir: the tools the wrapper itself runs, on a PATH of their own
+		ln -s "$(command -v "$tool")" "$DIR/bin8/$tool"
+	done
+	OUT=$(PATH=$DIR/bin8 WITH_DEADLINE_GROUP=1 WITH_DEADLINE_PYTHON=$PY_BIN \
+		/bin/sh "$SCRIPT" 5 "$DIR/sigstate" 2>&1)
+	case $OUT in
+	*"IGNORED:"*) ;;
+	*) fail "row 8 (group mode, signals): sigstate said nothing: $OUT" ;;
+	esac
+	case $OUT in
+	*"IGNORED:"*XFSZ* | *"IGNORED:"*PIPE*)
+		fail "row 8 (group mode, signals): the command started with a signal ignored: $OUT" ;;
 	esac
 fi
 
