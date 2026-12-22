@@ -239,6 +239,36 @@ def test_a_breakpoint_of_a_line_that_a_delete_joins_goes_and_comes_back_with_und
         assert again.brp_rows() == [1, 3]
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("name", ["t.txt", "t.c"])
+@pytest.mark.parametrize("where,right", [("end of the row", 99), ("middle of the row", 2)])
+def test_the_block_after_the_undo_of_a_return_follows_the_row_that_goes(
+        tmp_path, where, right, name):
+    """Return puts one break in a row (no indent, one record): Ctrl-U takes it
+    out and the block that was marked after it moves with the rows the replay
+    puts back.  A mark on the new second row goes to the start of the first row
+    when the Return was at the end of the row, and to where the break stood
+    when it was in the middle.  Keys: Return, Ctrl-K B at the first row, the
+    start of the second row, Ctrl-K K at the end of the second, Ctrl-U."""
+    from edit_model.oracle import DOWN, END, HOME, RIGHT
+    text = "int a;\nabcdef\nzz\n"
+    with EditSession(str(tmp_path), text, filename=name) as s:
+        move = [END] if right == 99 else [HOME] + [RIGHT] * right
+        s.send([DOWN] + move)
+        st = model.state_from_window(s.last.win, model.Options.from_xwperc(None),
+                                     clip=s.last.windows.get(0))
+        for name, arg in (("enter", None), ("up", None), ("block_begin", None), ("down", None),
+                          ("end", None), ("block_end", None)):
+            st.view = s.last.win.view
+            st = model.apply(st, model.Action(name, arg))
+            s.send(keymap.keys_for(keymap.STYLE_OLD, name, arg))
+        st.view = s.last.win.view
+        st = model.apply(st, model.Action("undo"))
+        got = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo")).win
+    assert list(got.lines) == st.lines()
+    assert (got.mb, got.me) == (st.mb, st.me), (got.mb, got.me, st.mb, st.me)
+
+
 WRAPPED = " ".join("w%03d" % i for i in range(30))
 WRAP_WIDTH = "[General]\nMaxColumn : 60\n"
 

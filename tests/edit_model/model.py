@@ -2159,6 +2159,21 @@ def _keep_cursor(st, where):
     st.y, st.x = y, utf8_glyph_floor(st.rows[y].data, x)
 
 
+def _marks_after_rows_record_undone(live_marks, r0):
+    """The live block after the Undo of a Return at the end of row @r0: the
+    row it made goes, a mark on it goes to the start of the row that now
+    stands there, a mark below moves up a row (buffer_mark_move)."""
+    out = []
+    for y, c in live_marks:
+        if y == r0 + 1:
+            out.append((r0 + 1, 0))
+        elif y > r0 + 1:
+            out.append((y - 1, c))
+        else:
+            out.append((y, c))
+    return tuple(out)
+
+
 def _marks_after_taking_out(live_rows, live_marks, new_rows, start, end):
     """The block @live_marks on @live_rows after the text from @start to
     @end (as the live rows hold it) is taken out, leaving @new_rows: a mark
@@ -2508,17 +2523,25 @@ def _undo(st):
     elif step.line_record:
         st.fired.append("undo_line_cursor")
         st.mb, st.me = step.before.mb, step.before.me
-    elif step.action.name == "enter" and live_marks == getattr(step, "redo_marks", None):
-        # the live block is the one the Redo made of the text it put in:
-        # that text goes, no run comes back, so it is the block before
+    elif step.action.name == "enter" and step.after.cursor[1] > 0:
+        # a Return that put an indent in is an action of several pieces: the
+        # text it took back brings no run of text, so the block is the one
+        # before the action (editor chapter)
         st.fired.extend(["undo_marks_span"])
         st.mb, st.me = step.before.mb, step.before.me
     elif step.action.name == "enter":
         # the break and its indent go: the live block moves as the text taken
         # out moves it, which stands between the cursor before and after
         st.fired.extend(["undo_marks_live"])
-        st.mb, st.me = _marks_after_taking_out(live_rows, live_marks, step.before.rows,
-                                               step.before.cursor, step.after.cursor)
+        r0, x0 = step.before.cursor
+        if 0 <= r0 < len(step.before.rows) and x0 >= len(step.before.rows[r0].data):
+            # a Return at the end of a row is one rows record, and the replay
+            # moves a mark on the row it removes to the start of the row that
+            # now follows (we_buffer.c buffer_mark_move)
+            st.mb, st.me = _marks_after_rows_record_undone(live_marks, r0)
+        else:
+            st.mb, st.me = _marks_after_taking_out(live_rows, live_marks, step.before.rows,
+                                                   step.before.cursor, step.after.cursor)
     else:
         st.fired.extend(["undo_marks_span"])
         _marks_on_inserted(st, step.after.rows, step.before.rows,
