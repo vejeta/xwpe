@@ -277,11 +277,12 @@ def test_review_commit_in_a_git_tree_makes_a_commit(tmp_path):
                GIT_COMMITTER_NAME="p", GIT_COMMITTER_EMAIL="p@x")
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _start_agent(s, "write one", delay=1.0)
-        assert _seen_within(s, REVIEW_PROMPT, 20), _screen(s)
+        assert _seen_within(s, REVIEW_PROMPT, 20), _screen(s) + "\n-- trace --\n" + _trace(tmp_path)[-1500:]
         s.key("c", delay=1.0)
         prompt = _screen(s)
         s.key("\r", delay=1.5)
-        assert _seen_within(s, FOLLOWUP_LINE, TURN_POLL_S), _screen(s)
+        assert _seen_within(s, FOLLOWUP_LINE, TURN_POLL_S), \
+            _screen(s) + "\n-- trace --\n" + _trace(tmp_path)[-1500:]
     txt = _trace(tmp_path)
     log = host_git.run(["-C", str(tmp_path), "log", "--oneline"],
                        stdout=subprocess.PIPE, text=True).stdout

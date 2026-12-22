@@ -136,6 +136,7 @@ def test_quitting_with_a_changed_composer_does_not_ask_to_save_it(tmp_path):
             "Alt-X was never answered:\n%s" % _screen(w)
         screen = _screen(w)
         assert "NOT saved" not in screen, screen
+        assert w.alive(), "the editor ended at the first Alt-X; its last screen:\n%s" % screen
         w.key("n", delay=0.8)           # the composer's own "send it?" box, if it came
         w.key("\033x", delay=1.5)
         assert wait_until(w, lambda: _quit_answered(w), STATE_WAIT_S), \

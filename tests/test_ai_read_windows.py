@@ -172,7 +172,8 @@ def test_a_result_over_4_MiB_keeps_the_first_4_MiB_and_says_so(tmp_path):
     assert len(files) == 1, files
     assert os.path.getsize(files[0]) == SPILL_BYTES_MAX, os.path.getsize(files[0])
     assert "the first 4 MiB are kept: read_result 1:" in results[-1], results[-1][:300]
-    assert results[-1].rstrip().endswith(str(HUGE_SEQ_LAST)), "the tail is the command's own last line"
+    assert results[-1].rstrip().endswith(str(HUGE_SEQ_LAST)), \
+        "the tail is the command's own last line, not %r" % results[-1][-200:]
 
 
 # @scenario SC-ai-agent-111

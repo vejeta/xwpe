@@ -58,6 +58,7 @@ import collections
 import contextlib
 import ctypes
 import errno
+import faulthandler
 import fcntl
 import functools
 import os
@@ -74,6 +75,7 @@ import tempfile
 import termios
 import threading
 import time
+import traceback
 import weakref
 
 import harness_tmp
@@ -1082,6 +1084,9 @@ ROW_RETRY_S = 0.2
 ROW_BUDGET_VAR = "XWPE_ROW_BUDGET_S"
 
 
+ROW_STACK_FRAMES = 12      # frames of the row's stack kept in a cut's message
+
+
 class RowClock:
     """The budget of the running row: a hung row ends with its name and its
     budget, and the editor it held is ended whole.
@@ -1150,7 +1155,7 @@ class RowClock:
             return
         caller = sys._getframe(1)
         if not self._holds_a_section(caller, caller.f_code):
-            self._expire()
+            self._expire(caller)
 
     def _holds_a_section(self, frame, skip):
         """True when a frame of the owner's file, or of a registered
@@ -1169,16 +1174,27 @@ class RowClock:
         if self._holds_a_section(frame, None):
             signal.setitimer(signal.ITIMER_REAL, ROW_RETRY_S)
             return
-        self._expire()
+        self._expire(frame)
 
-    def _expire(self):
-        """End the row with RowOverBudget, naming it and what it waited for."""
+    def _expire(self, frame=None):
+        """End the row with RowOverBudget, naming it, what it waited for and
+        where it stood.
+
+        A row cut while "nothing the owner knows of" was awaited is stuck
+        outside any wait (a blocking write, a read, a join).  The message
+        carries the row's own stack at the cut, and every thread's stack goes
+        to the job's standard error through faulthandler, so a log says which
+        call it was in."""
         self.pending = False
         signal.setitimer(signal.ITIMER_REAL, 0)
         waited = self.last_wait or "nothing the owner knows of"
+        stack = "".join(traceback.format_stack(frame, limit=ROW_STACK_FRAMES)) if frame else ""
+        if sys.__stderr__ is not None:
+            faulthandler.dump_traceback(file=sys.__stderr__, all_threads=True)
         raise RowOverBudget(
             "RowOverBudget: %s ran past its budget of %.1f s (scale %.1f); "
-            "last wait: %s" % (self.row, self.budget_s, wait_scale(), waited))
+            "last wait: %s\nthe row stood at:\n%s" % (self.row, self.budget_s, wait_scale(),
+                                                       waited, stack))
 
 
 ROW_CLOCK = RowClock()
