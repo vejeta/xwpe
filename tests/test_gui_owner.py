@@ -3485,6 +3485,15 @@ DUMP_TOP_TEXT = (b"S 7 ctx=edit top=2 autosaved=0 says=0\n"
                  b"E 7\n")
 DUMP_TOP_WANTS = b"one\ntwo x\\y\nwrapped\n"
 
+# A dump whose top window says where its frame is (the W line of
+# we_testdump.c): the cursor on text row 5, the frame from row 1 down to row
+# 22 and from column 0 to column 99.
+DUMP_VIEW = (b"S 3 ctx=edit top=1 autosaved=0 says=0\n"
+             b"W 1 t.c ro=0 mx=80 y=5 x=2 mb=-1,-1 me=-1,-1 ks=-1,-1 ins=1 flg=0 "
+             b"save=0 view=4,2,1,0,22,99 pt= brp=-\n"
+             b"L 1 H one\n"
+             b"E 3\n")
+
 
 def _state_dump():
     """A StateDump on a pipe nobody writes, fed by the row."""
@@ -3504,6 +3513,26 @@ def test_the_state_dump_reader_gives_the_top_windows_text_whole(piece):
             state.feed(DUMP_TOP_TEXT[at:at + piece])
         assert (state.keys, state.dumps) == (7, 1)
         assert state.text == DUMP_TOP_WANTS, state.text
+    finally:
+        state.close()
+
+
+# @scenario SC-harness-owner-04
+def test_the_state_dump_reader_gives_the_top_windows_frame_and_arrows():
+    """A row aims at the scroll arrows of the window from the cells its frame
+    has in the dump, not from the size of the grid: the down arrow is the cell
+    above the bottom frame at the right frame, the up arrow the cell under
+    the top frame."""
+    state = _state_dump()
+    try:
+        state.feed(DUMP_VIEW)
+        window = state.window
+        assert window is not None, "the dump named no window frame"
+        assert (window.row, window.top, window.left, window.bottom, window.right) \
+            == (5, 1, 0, 22, 99)
+        assert window.down_arrow == (99, 21) and window.up_arrow == (99, 2)
+        state.feed(DUMP_TOP_TEXT)
+        assert state.window is None, "a window the dump gave no frame for kept one"
     finally:
         state.close()
 

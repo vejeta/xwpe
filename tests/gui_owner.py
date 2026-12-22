@@ -4098,6 +4098,31 @@ SHOWN_BYTES = 60
 
 # The records of a dump that a seed reads (the format is in we_testdump.h).
 _DUMP_START, _DUMP_LINE, _DUMP_END = b"S ", b"L ", b"E "
+_DUMP_WINDOW = b"W "
+# The fields of a window's W line a row reads: the cursor's text row and the
+# window's frame (view=cursor row, cursor column, top, left, bottom, right).
+_DUMP_ROW = re.compile(r" y=(-?\d+) x=(-?\d+) ")
+_DUMP_VIEW = re.compile(r" view=(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+) ")
+
+
+class WindowView:
+    """What the dump says of the top window's place: the text row the cursor
+    is on (`row`) and the cells of its frame (`top`, `left`, `bottom`,
+    `right`), so a row can aim at the window's own scroll arrows by cell: the
+    down arrow is the cell above the bottom frame at `right`, the up arrow the
+    cell under the top frame."""
+
+    def __init__(self, row, top, left, bottom, right):
+        self.row, self.top, self.left = row, top, left
+        self.bottom, self.right = bottom, right
+
+    @property
+    def down_arrow(self):
+        return (self.right, self.bottom - 1)
+
+    @property
+    def up_arrow(self):
+        return (self.right, self.top + 1)
 
 
 def _open_state_pipe(size=None):
@@ -4290,9 +4315,11 @@ class StateDump:
         self.keys = 0
         self.dumps = 0
         self.text = None
+        self.window = None            # the top window's WindowView, or None
         self._seq = 0
         self._top = None
         self._windows = {}
+        self._views = {}
         # A dump has begun and not ended: its lines belong to the state being
         # read, so none of it may be cut away (feed).
         self._open = False
@@ -4364,7 +4391,10 @@ class StateDump:
             fields = dict(f.split("=", 1) for f in head[2:] if "=" in f)
             self._top = int(fields.get("top", "-1"))
             self._windows = {}
+            self._views = {}
             self._open = True
+        elif line.startswith(_DUMP_WINDOW):
+            self._record_window(line)
         elif line.startswith(_DUMP_LINE):
             number, rest = line[2:].split(b" ", 1)
             self._windows.setdefault(int(number), []).append(
@@ -4375,6 +4405,19 @@ class StateDump:
             self._open = False
             lines = self._windows.get(self._top)
             self.text = None if lines is None else _window_text(lines)
+            self.window = self._views.get(self._top)
+
+    def _record_window(self, line):
+        """The W line of a window: its cursor row and the cells of its frame."""
+        text = line.decode("latin-1")
+        number = int(text[2:].split(" ", 1)[0])
+        row = _DUMP_ROW.search(text)
+        view = _DUMP_VIEW.search(text)
+        if row is None or view is None:
+            return
+        _cursor_row, _cursor_col, top, left, bottom, right = (
+            int(v) for v in view.groups())
+        self._views[number] = WindowView(int(row.group(1)), top, left, bottom, right)
 
     def start_drain(self):
         """Start the reader thread of the pipe, once.

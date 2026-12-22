@@ -8,6 +8,8 @@ scale.  The Wayland twin (tests/wayland/test_click_popup_gui.py) runs this
 module under its own fixture.
 """
 import pytest
+
+import gui_owner as owner_api
 from build_config import requires_gui
 from conftest import changed_pixels, _real_sleep
 from gui_owner import wait_for
@@ -31,6 +33,59 @@ def _steady_clicks(xwpe, count, gap):
     for _ in range(count):
         xwpe.door.click(1)
         _real_sleep(gap)
+
+
+ABOUT_KEYS = ("alt+f", "Left", "a")      # File, the System menu, About
+ABOUT_OPENED = "modal enter depth=3 the About box"
+STATE_ENV = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True,
+             "XWPE_TEST_UI_TRACE": True}
+SEEDED_LINES = 40
+CLICKS_AFTER_ABOUT = 9         # the first closes About, two are dropped, six act
+LINES_THE_ARROW_MOVES = 6
+
+
+def _trace_has(xwpe, needle):
+    try:
+        with open(xwpe.ui_trace) as fh:
+            return needle in fh.read()
+    except OSError:
+        return False
+
+
+# @scenario SC-box-04
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [STATE_ENV], indirect=True)
+@pytest.mark.parametrize("gap", [0.12, 0.25])      # a click itself takes a tenth
+def test_steady_clicks_on_the_scroll_arrow_after_about_act(xwpe, gap):
+    """About closed by a click on the text's down arrow, then steady clicks on
+    it: the second and third are dropped with the first, the rest move the
+    cursor down a line each.  The arrow's cell is the one the editor says its
+    window has (the state dump's frame of the window), not one worked out from
+    the size of the grid."""
+    taken = owner_api.seed_text(
+        xwpe, "".join("L%02d\n" % i for i in range(SEEDED_LINES)), "the numbered lines")
+    for _ in range(SEEDED_LINES + 2):
+        xwpe.key_now("Up")
+    owner_api.keys_taken(xwpe, taken + SEEDED_LINES + 2, "the Up keys")
+    state = owner_api._state_of(xwpe)
+
+    def window():
+        state.pump()
+        return state.window
+
+    owner_api.wait_for(lambda: window() is not None, "the window's frame in the dump", WAIT_S)
+    frame = window()
+    column, row = frame.down_arrow
+    before = frame.row
+    xwpe.key(*ABOUT_KEYS)
+    owner_api.wait_for(lambda: _trace_has(xwpe, ABOUT_OPENED), "About to open", WAIT_S)
+    _pointer_to(xwpe, column * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2)
+    _steady_clicks(xwpe, CLICKS_AFTER_ABOUT, gap)
+    owner_api.wait_for(lambda: window() is not None and
+                       window().row - before >= LINES_THE_ARROW_MOVES,
+                       "the arrow's clicks to move the cursor %d lines" % LINES_THE_ARROW_MOVES,
+                       WAIT_S, state_fn=lambda: "the cursor row %s, from %d" % (
+                           window().row if window() else None, before))
 
 
 # @scenario SC-box-04
