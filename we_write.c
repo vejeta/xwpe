@@ -5080,7 +5080,7 @@ static int write_aside_resolve(WpeWriteAside *a, int flags, WpeWriteOutcome *o)
  }
  if (write_aside_chain(a->path, a->target, sizeof a->target) != 0)
  {
-  write_aside_failed(a, ELOOP, o);
+  write_aside_failed(a, ENAMETOOLONG, o);
   return(-1);
  }
  return(0);
@@ -5244,7 +5244,7 @@ static int write_aside_reserve(int fd, off_t have, size_t want)
  off_t at = have;
  int err = posix_fallocate(fd, 0, (off_t)want);
 
- if (err != EOPNOTSUPP && err != EINVAL && err != ENOSYS)
+ if (err == 0 || err == ENOSPC || err == EDQUOT || err == EFBIG)
   return(err);
  while ((size_t)at < want)
  {
