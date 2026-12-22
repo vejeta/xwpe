@@ -41,6 +41,7 @@ ALT_X = "\033x"
 F4 = "\033OS"                  # Search > Find
 SAVE_QUESTION = "Do you want to save"
 SIGTERM_END_S = 20
+MOST_BOXES_AT_QUIT = 12        # the store holds eight, and a count line follows
 END_S = 30
 
 
@@ -395,6 +396,53 @@ def on_disk(path, text):
         return path.read_text().startswith(text)
     except OSError:
         return False
+
+
+def test_a_burst_of_errors_gives_one_box_and_the_rest_go_to_messages(tmp_path):
+    """Four errors told at once and a key typed: one box, closed by the key,
+    which goes into the text; the other three are in Messages and the status
+    row counts them, with no further box."""
+    s, desk = editor(tmp_path, "callback-says:7@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, "said burst 1"), shown(s)
+        s.key("z")
+        assert wait_screen(s, "(and 3 more, in Messages)"), shown(s)
+        assert wait_screen(s, "zint main"), shown(s)
+        disp = "\n".join(s.display(drain=1.0))
+        assert "said burst 2" in disp and "said burst 4" in disp, disp
+        assert desk.text().count(BOX) == 1, desk.text()
+
+
+def test_a_burst_past_the_store_says_how_many_were_left_out(tmp_path):
+    """Twelve errors told at once: the store keeps eight and says "4 more
+    messages could not be kept" in a box of its own after the last of them."""
+    s, desk = editor(tmp_path, "callback-says:8@1")
+    with s:
+        desk.ask()
+        for _ in range(12):
+            if wait_screen(s, "could not be kept", 3):
+                break
+            s.key(ESC)
+        assert "4 more messages could not be kept" in shown(s), shown(s)
+        s.key(ESC)
+
+
+def test_alt_x_under_a_stream_of_errors_reaches_the_save_question(tmp_path):
+    """A different error every round of the loop and Alt-X: the editor shows
+    only what was kept when Alt-X was pressed, then asks to save."""
+    s, desk = editor(tmp_path, "callback-says:9@1")
+    with s:
+        s.key("x")
+        desk.ask()
+        assert wait_screen(s, "said burst"), shown(s)
+        s.key(ALT_X)
+        for _ in range(MOST_BOXES_AT_QUIT):
+            if SAVE_QUESTION in shown(s):
+                break
+            s.key(RETURN)
+        assert SAVE_QUESTION in shown(s), shown(s)
+        s.key(ESC)
 
 
 def printed_after_exit(s):

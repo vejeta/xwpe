@@ -2571,6 +2571,11 @@ static const char *e_test_says_text = E_TEST_SAYS_TEXT;
 #define E_TEST_SAYS_SERIOUS   4
 #define E_TEST_SAYS_REPLAY    5
 #define E_TEST_SAYS_HOSTILE   6
+#define E_TEST_SAYS_BURST     7      /* four errors at once                       */
+#define E_TEST_SAYS_BURST_MANY 8     /* more than the store of kept notices holds */
+#define E_TEST_SAYS_STREAM    9      /* one more at every round, for ever         */
+#define E_TEST_SAYS_BURST_COUNT      4
+#define E_TEST_SAYS_BURST_MANY_COUNT 12
 #define E_TEST_SAYS_HOSTILE_TEXT "\033]0;OWNED\007\033[31mred"
 
 /** e_test_says_error - e_error(text, 0): the notice, and what it answered. */
@@ -2617,13 +2622,59 @@ static void e_test_says_replay(void)
  wpe_paint_request(e_test_says_from_replay, NULL, "test callback says");
 }
 
+/** The words of the numbered errors of a burst and a stream. */
+#define E_TEST_SAYS_NUMBERED_FMT "said burst %d"
+#define E_TEST_SAYS_TEXT_MAX     64
+
+/**
+ * e_test_says_numbered - Tell the next numbered error: e_error(text, 0).
+ *
+ * Each one has words of its own, so the kept store does not take two for one.
+ */
+static void e_test_says_numbered(void)
+{
+ static int sequence = 0;
+ char text[E_TEST_SAYS_TEXT_MAX];
+
+ sequence++;
+ WPE_FMT_SHOWN(text, E_TEST_SAYS_NUMBERED_FMT, sequence);
+ e_error(text, 0, WpeEditor->fb);
+}
+
+/** e_test_says_burst - Tell @count numbered errors in one callback. */
+static void e_test_says_burst(int count)
+{
+ int i;
+
+ for (i = 0; i < count; i++)
+  e_test_says_numbered();
+}
+
+/**
+ * e_test_says_stream_tick - Tell one more numbered error, and again at the
+ * next round of the loop, until the editor ends.
+ * @data: unused.
+ */
+static void e_test_says_stream_tick(void *data)
+{
+ (void)data;
+ e_test_says_numbered();
+ wpe_timer_add(E_TEST_SAYS_POLL_MS, 0, e_test_says_stream_tick, NULL);
+}
+
 /**
  * e_test_says_piece - Say the piece a fault names, once.
  * @kind: E_TEST_SAYS_*.
  */
 static void e_test_says_piece(int kind)
 {
- if (kind == E_TEST_SAYS_ERROR || kind == E_TEST_SAYS_HOSTILE)
+ if (kind == E_TEST_SAYS_BURST)
+  e_test_says_burst(E_TEST_SAYS_BURST_COUNT);
+ else if (kind == E_TEST_SAYS_BURST_MANY)
+  e_test_says_burst(E_TEST_SAYS_BURST_MANY_COUNT);
+ else if (kind == E_TEST_SAYS_STREAM)
+  e_test_says_stream_tick(NULL);
+ else if (kind == E_TEST_SAYS_ERROR || kind == E_TEST_SAYS_HOSTILE)
   e_test_says_error();
  else if (kind == E_TEST_SAYS_MESSAGE)
   e_test_says_message();

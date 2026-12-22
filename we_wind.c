@@ -856,17 +856,31 @@ static int e_error_read_notice(WpeBox *box)
  * status row says it until the next message, so an error that a key closed
  * before it was read is still there to read.
  */
+static char e_notice_status_line[WPE_PAINT_NOTICE_TEXT + 40];
+
+/**
+ * e_notice_status_turn - Say the line of a box that closed unread.
+ * @data: unused.
+ *
+ * Run at the key loop's turn, after the key that closed the box was handled,
+ * so that key does not take the line away before it is read.
+ */
+static void e_notice_status_turn(void *data)
+{
+ (void)data;
+ e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], e_notice_status_line);
+}
+
 static void e_notice_record(const char *text, int more)
 {
  FENSTER *f = WpeEditor->f[WpeEditor->mxedt];
- char line[WPE_PAINT_NOTICE_TEXT + 40];
 
  e_d_p_message_behind(text, f);
  if (more > 0)
-  WPE_FMT_SHOWN(line, "%s" E_NOTICE_ASIDE_MORE, text, more);
+  WPE_FMT_SHOWN(e_notice_status_line, "%s" E_NOTICE_ASIDE_MORE, text, more);
  else
-  WPE_FMT_SHOWN(line, "%s", text);
- e_status_say_until_key(f, line);
+  WPE_FMT_SHOWN(e_notice_status_line, "%s", text);
+ wpe_paint_at_every_turn(e_notice_status_turn, NULL, "the status of a notice");
 }
 
 /**
@@ -880,14 +894,11 @@ static void e_notice_record(const char *text, int more)
 static void e_notice_record_rest(const char *text)
 {
  char more[WPE_PAINT_NOTICE_TEXT];
- int kind, n = 0;
+ int kind;
 
+ e_notice_record(text, wpe_paint_notices_kept());
  while (wpe_paint_notice_take(more, sizeof more, &kind))
- {
   e_d_p_message_behind(more, WpeEditor->f[WpeEditor->mxedt]);
-  n++;
- }
- e_notice_record(text, n);
 }
 
 /**
