@@ -91,6 +91,7 @@
     {"id": "SC-ai-edit-47", "requirement": "Agent patches reach the buffer", "layer": "ncurses", "test": "tests/test_ai_apply_patch.py::test_apply_patch_ask_denies_on_escape_and_keeps_disk_unchanged", "status": "new"},
     {"id": "SC-ai-edit-48", "requirement": "Agent patches reach the buffer", "layer": "ncurses", "test": "tests/test_ai_edit_hook_contracts.py::test_agent_write_with_hook_is_one_undo_step_and_disk_keeps_the_write", "status": "new"},
     {"id": "SC-ai-edit-48", "requirement": "Agent patches reach the buffer", "layer": "ncurses", "test": "tests/test_ai_edit_hook_contracts.py::test_agent_write_pane_says_the_undo_is_buffer_only", "status": "new"},
+    {"id": "SC-ai-edit-65", "requirement": "A hook that writes by rename does not make the next save ask whether the file was replaced", "layer": "ncurses", "test": "tests/test_ai_edit_hook_contracts.py::test_a_hook_that_writes_by_rename_does_not_make_the_next_save_ask_if_the_file_was_replaced", "status": "new"},
     {"id": "SC-ai-edit-49", "requirement": "Post-edit hook", "layer": "config-file", "test": "tests/test_ai_edit_hook.py::test_edit_hook_runs_after_write", "status": "covered"},
     {"id": "SC-ai-edit-50", "requirement": "Post-edit hook", "layer": "ncurses", "test": "tests/test_ai_edit_hook_contracts.py::test_accepted_edit_runs_the_hook_and_one_undo_reverts_both", "status": "new"},
     {"id": "SC-ai-edit-51", "requirement": "Post-edit hook", "layer": "ncurses", "test": "tests/test_ai_edit_hook_contracts.py::test_hook_receives_a_path_with_spaces_intact", "status": "new"},

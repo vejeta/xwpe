@@ -4227,6 +4227,9 @@ static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
  char *text = ws_read_file(path, WS_RELOAD_MAX);
  if (!text) return 0;
  ws_window_take_text(w, text, on_disk);
+ /* The window now holds what this file read: a formatter that renamed a new file over the name put another
+    inode there, and the window's next save is the one of the file it just read, not of a replaced one. */
+ (void)wpe_write_identity_of_name(w->dirct, w->datnam, &w->file_id);
  e_window_show_replaced_text(w);
  free(text);
  return 1;

@@ -23,7 +23,7 @@ from build_config import requires
 import gui_owner
 from deep_folder import folder_of_length, held
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
-    wait_box_keys, wait_screen, wait_trace, home_beside
+    wait_box_keys, wait_screen, wait_trace, home_beside, F2_KEY
 
 CTRL_U = "\x15"
 ESC = "\033"
@@ -124,6 +124,26 @@ def test_agent_write_with_hook_is_one_undo_step_and_disk_keeps_the_write(tmp_pat
         disk = fh.read()
     assert "return 1;" in disk and MARK in disk, \
         "Ctrl-U must leave the disk with the agent's text and the hook's rewrite:\n" + disk
+
+
+# @scenario SC-ai-edit-65
+def test_a_hook_that_writes_by_rename_does_not_make_the_next_save_ask_if_the_file_was_replaced(tmp_path):
+    """A formatter that writes a new file beside the old one and renames it over the name puts a new inode
+    under the window's name.  The editor did that with its own hook, so a Save of the window afterwards
+    is not a file somebody else replaced: it saves, and asks nothing."""
+    hook = _hook_script(tmp_path, 'cp "$1" "$1.new" && printf %%s %s >> "$1.new" && mv "$1.new" "$1"' % MARK)
+    home = _home_with_hook(tmp_path, hook)
+    env = _agent_env(home, "t.c", AGENT_TEXT, tmp_path / "a.trace")
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        _run_agent_write(s, tmp_path, "a.trace")
+        assert MARK in "\n".join(s.display()), "the hook's rewrite did not reach the buffer"
+        s.key("Z", delay=0.3)                  # a change of the user's own
+        s.key(F2_KEY, delay=0.8)
+        s._drain(0.6)
+        shown = "\n".join(s.display())
+    assert "was replaced on disk" not in shown, "the editor's own hook was taken for somebody else:\n" + shown
+    with open(os.path.join(str(tmp_path), "t.c")) as fh:
+        assert "Z" in fh.read(), "the save did not land"
 
 
 # @scenario SC-ai-edit-48

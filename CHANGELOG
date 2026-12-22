@@ -176,6 +176,11 @@ Bugs fixed in 1.6.x:
   where Ollama's thinking is.  The Connection line of Options > AI names the
   servers that speak this shape, and the manual has a llama.cpp section beside
   Ollama's.
+* With a post-edit hook whose formatter writes a new file and renames it over
+  the old one (many do), the next Save of the file an assistant had just
+  written asked "was replaced on disk since this window read it" about the
+  editor's own hook.  The window now takes the file the hook left as the one
+  it read, and the Save goes through.
 * When a task outgrew the model's window and moved to the AIModelFallback
   model, the context figure beside the spinner and the trace's `ctx=` kept
   naming the first model's window, so the gauge read "ctx 9k/8k" for a model
