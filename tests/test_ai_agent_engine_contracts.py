@@ -25,6 +25,8 @@ import os
 import textwrap
 import time
 
+import pytest
+
 import procinfo
 from build_config import requires
 from wpe_driver import (WpeSession, ALT, pane_text_with_history,
@@ -475,6 +477,21 @@ def test_hosted_engine_argv_under_auto(tmp_path):
     assert argv[argv.index("--permission-mode") + 1] == "manual", argv
     assert "--permission-prompts" in argv and "--permission-prompt-tool" in argv, argv
     _assert_web_denied(argv)
+
+
+# @scenario SC-ai-agent-50
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("policy", ["ask", "edits", "auto"])
+def test_hosted_engine_reads_only_the_users_own_settings(tmp_path, policy):
+    """The folder's settings files (.claude/settings.json, settings.local.json) are not a source of
+    the hosted engine's rules: an allow rule there would let it write without asking the editor,
+    which has to copy the file first.  The one source left is the user's own.  That the real engine
+    honours the value is not proven here (no engine is started); the argv is what the editor
+    controls, and this stand-in records it."""
+    rows, argv, hf, _, _ = _host_run(tmp_path, policy)
+    assert "--setting-sources" in argv, argv
+    assert argv[argv.index("--setting-sources") + 1] == "user", argv
+    assert "project" not in argv and "local" not in argv, argv
 
 
 # @scenario SC-ai-agent-50

@@ -38,6 +38,11 @@ Bugs fixed in 1.6.x:
 * Under sdb, Enter on a frame in the Stack window whose file name is wider
   than the window gave a "Can't find file" box.  The frame is read whole, as
   under dbx and xdb, and its line is shown in its file.
+* A folder could carry a `.claude/settings.json` whose allow rules let the
+  hosted assistant write files without asking you.  The built-in `claude` is
+  now started to read only your own user settings, so the folder's settings no
+  longer decide what it may write.  (Rules in your own settings still apply;
+  a command of your own in AIHostCommand is run as you wrote it.)
 * The question about a notebook cell the hosted assistant wants to change
   showed only the new source.  It now shows the cell as it is in the notebook
   beside the source that replaces it, as for a file.  A notebook that cannot

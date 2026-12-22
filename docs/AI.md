@@ -347,7 +347,10 @@ is not taken for the CLI's and is kept at its next write.  With `replace_all`, a
 `Edit` changes every place its text is in when the CLI writes, which can be more
 places than the box showed.
 This covers a write the CLI asks the editor about; a write its own settings
-allow is not asked. Your `n` shows `[agent] denied: <tool> <arg>` and the CLI
+allow is not asked. The built-in `claude` is started to read its settings from
+your own user settings only (`--setting-sources user`), so a `.claude/settings.json`
+or `settings.local.json` that came with a folder cannot allow writes for you;
+a rule you put in your own settings still can. Your `n` shows `[agent] denied: <tool> <arg>` and the CLI
 reads "Denied by the user"; a request refused for another reason shows that
 reason in the pane and the CLI reads it. It is
 built as a generic "host an agent CLI that speaks stream-json" (Claude Code

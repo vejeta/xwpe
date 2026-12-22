@@ -33,11 +33,11 @@
 #include <json-c/json.h>
 
 #define HOST_MAX_EDITS 32
-/* Room for the hosted CLI's argument vector.  The longest build today is 37
-   words (the fixed flags, a model and a resume id, the web deny list, and
+/* Room for the hosted CLI's argument vector.  The longest build today is 39
+   words (the fixed flags, the settings source, a model and a resume id, the web deny list, and
    --add-dir with WPE_HOST_ADD_DIR_MAX folders), and the NULL; the isolation
    flags a later pass adds bring six more, which still fit. */
-#define HOST_ARGV_WORDS_LONGEST 37
+#define HOST_ARGV_WORDS_LONGEST 39
 #define HOST_ARGV_ISOLATION_WORDS 6
 #define HOST_ARGV_MAX  48
 _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WORDS,
@@ -50,6 +50,10 @@ _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WOR
    written before the editor could copy it, and a bypass is the one setting the
    editor cannot hold to the workspace, so there is only this one. */
 #define HOST_MODE_ASK   "manual"
+/* The flag that names where the CLI reads its settings from, and the one source the editor lets it
+   read: the user's own. */
+#define HOST_SETTINGS_SOURCES_FLAG "--setting-sources"
+#define HOST_SETTINGS_SOURCES_USER "user"
 /* How the hosted engine is named in the owner's and the writer's lines, and
    what ends it when it stops reading. */
 #define HOST_WHAT      "the agent"
@@ -1812,6 +1816,10 @@ static void host_argv(char **argv, const char *hostcmd, const char *model,
   argv[a++] = HOST_MODE_ASK;
   argv[a++] = "--permission-prompts"; argv[a++] = "host";
   argv[a++] = "--permission-prompt-tool"; argv[a++] = "stdio";
+  /* The engine's own rules come from the user's settings only.  The folder's settings files
+     (project and local) are written by whoever made the folder, and an allow rule there would
+     let the engine write without asking, before the editor could copy the file. */
+  argv[a++] = HOST_SETTINGS_SOURCES_FLAG; argv[a++] = HOST_SETTINGS_SOURCES_USER;
   /* The folders the user already allowed the assistant to read, so the CLI
      does not escalate a read the editor would let through.  Variadic: it takes
      words up to the next flag, so it comes before the one that ends the line. */
