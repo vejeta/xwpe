@@ -351,15 +351,20 @@ void e_line_make_hard_empty(BUFFER *b, int y)
  * ones.  Return: E_BUFFER_OK, or E_BUFFER_NOMEM with the buffer as fresh as
  * it was.
  */
+/* How the reading of a file's text is named on the bottom row. */
+#define E_EDIT_OPEN_WORK "Open"
 static int e_edit_read_file(FENSTER *f, FILE *fp)
 {
  BUFFER *b = e_window_text(f);
  int history = b->history, r;
  POINT end;
  WpeEolInfo info;
+ WpeWork work;
 
  b->history = E_BUFFER_NO_HISTORY;
+ e_work_begin(&work, E_EDIT_OPEN_WORK, 0);
  r = e_read_file_into(fp, b, 0, 0, f->dtmd == DTMD_HELP, &info, &end);
+ e_work_end(&work);
  b->history = history;
  if (r == E_BUFFER_OK)
   e_eol_buffer_adopt(b, f->ed, &info);
@@ -417,16 +422,29 @@ static void e_edit_drop_window(ECNT *cn, FENSTER *f)
  e_window_discard(f);
 }
 
+/* What the bottom row says when the user stopped the reading of a file. */
+#define E_EDIT_STOPPED_FMT  "Open stopped: %s was not opened"
+#define E_EDIT_STOPPED_ROOM 512
+
 /**
  * e_edit_refuse_file - The file of a window being opened could not be read
- * for want of memory: the window is not opened and the status row says so.
- * @cn: the editor; @f: the window; @fp: its file, closed here.
+ * for want of memory, or the user stopped it: the window is not opened and the
+ * status row says so.
+ * @cn: the editor; @f: the window; @fp: its file, closed here; @why: the
+ * owner's answer of the read (E_BUFFER_STOPPED, else memory).
  */
-static void e_edit_refuse_file(ECNT *cn, FENSTER *f, FILE *fp)
+static void e_edit_refuse_file(ECNT *cn, FENSTER *f, FILE *fp, int why)
 {
+ char line[E_EDIT_STOPPED_ROOM];
+
+ if (why == E_BUFFER_STOPPED)
+  WPE_FMT_SHOWN(line, E_EDIT_STOPPED_FMT, e_window_file_name(f));
  fclose(fp);
  e_edit_drop_window(cn, f);
- e_say_nomem_until_key("opening the file");
+ if (why == E_BUFFER_STOPPED)
+  e_status_say_when_free(line);
+ else
+  e_say_nomem_until_key("opening the file");
 }
 
 /* What the old numbering of a window's kind meant to the open: a window that
@@ -992,6 +1010,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
  char *complete_fname;
  int i, j;
  WpeReadOutcome read_why;       /* what the read owner said of the file */
+ int read_r;                    /* what reading its text answered */
  WpeReadAsk read_ask = WPE_READ_ASK_LOAD("file");
  struct stat buf[1];
  BUFFER *new_text;               /* the text this window is given */
@@ -1176,9 +1195,9 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
  FREE(complete_fname);
 
  colours_wanted = e_edit_hold_states(f);
- if (fp != NULL && e_edit_read_file(f, fp) != E_BUFFER_OK)
+ if (fp != NULL && (read_r = e_edit_read_file(f, fp)) != E_BUFFER_OK)
  {
-  e_edit_refuse_file(cn, f, fp);
+  e_edit_refuse_file(cn, f, fp, read_r);
   return(-1);
  }
  if (fp != NULL)

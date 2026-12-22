@@ -336,6 +336,8 @@ static int eol_read_bytes(EolSrc *src, EolRows *rl, int crlf, int manpage, WpeEo
    return(E_BUFFER_NOMEM);
   if (n != 1)
    break;
+  if (c == WPE_WR && wpe_buffer_work_stop())
+   return(E_BUFFER_STOPPED);
   if (c == WPE_WR)
    r = eol_line_end(rl, WPE_WR);
   else
@@ -397,6 +399,12 @@ static int eol_slurp(FILE *fp, unsigned char **bytes, size_t *n)
  *bytes = NULL;
  for (;;)
  {
+  if (wpe_buffer_work_stop())
+  {
+   free(*bytes);
+   *bytes = NULL;
+   return(E_BUFFER_STOPPED);
+  }
   if (used > (size_t) INT_MAX - E_EOL_READ_CHUNK - 1 ||
       e_buffer_bytes_reserve(bytes, &cap, (int) used + E_EOL_READ_CHUNK + 1) != E_BUFFER_OK)
   {
@@ -449,8 +457,9 @@ int e_eol_read_file_into(FILE *fp, BUFFER *b, int x, int y, int manpage, WpeEolI
  size_t n;
  int r;
 
- if (eol_slurp(fp, &bytes, &n) != E_BUFFER_OK)
-  return(E_BUFFER_NOMEM);
+ r = eol_slurp(fp, &bytes, &n);
+ if (r != E_BUFFER_OK)
+  return(r);
  r = e_eol_read_bytes_into(bytes, n, b, x, y, manpage, info, end);
  free(bytes);
  return(r);
@@ -488,12 +497,17 @@ int e_eol_read_bytes_into(const unsigned char *bytes, size_t n, BUFFER *b, int x
  src.p = bytes;
  src.n = n;
  src.i = 0;
- if (eol_head_line(&rl, y, x) != E_BUFFER_OK ||
-     eol_read_bytes(&src, &rl, info->eol == E_EOL_CRLF, manpage, info, y, end) != E_BUFFER_OK ||
-     (x > 0 && eol_tail_line(&rl, y, x) != E_BUFFER_OK))
+ r = eol_head_line(&rl, y, x);
+ if (r == E_BUFFER_OK)
+  r = eol_read_bytes(&src, &rl, info->eol == E_EOL_CRLF, manpage, info, y, end);
+ if (r == E_BUFFER_OK && x > 0)
+  r = eol_tail_line(&rl, y, x);
+ if (r == E_BUFFER_OK && wpe_buffer_work_finish())
+  r = E_BUFFER_STOPPED;                 /* the last ask: the buffer is not touched yet */
+ if (r != E_BUFFER_OK)
  {
   eol_free_rows(&rl);
-  return(E_BUFFER_NOMEM);
+  return(r == E_BUFFER_STOPPED ? r : E_BUFFER_NOMEM);
  }
  free(rl.cur);
  if (x > 0)
