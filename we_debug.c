@@ -6712,6 +6712,7 @@ typedef struct
 #define E_D_BRK_ASKED     3
 
 static void e_d_brk_path_of(ECNT *cn, const char *file, char *out, size_t size);
+static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs);
 static void e_d_brk_jdb_class(const char *file, char *out, size_t size);
 static int e_d_brk_arm(ECNT *cn, int i);
 static int e_d_brk_disarm(ECNT *cn, const char *file, int line, int id);
@@ -12153,12 +12154,11 @@ static int e_d_dap_start(FENSTER *f)
     full path the adapter can resolve. */
  for (i = 0; i < e_d_nbrpts; i++)
  {
-  char *full = e_mkfilename(f->dirct, e_d_sbrpts[i]);
-  if (e_dap_add_breakpoint(g_dap, full ? full : e_d_sbrpts[i],
-                           e_d_ybrpts[i]) < 0)
+  char full[WPE_PATH_SIZE];
+
+  e_d_brk_path_of(f->ed, e_d_sbrpts[i], full, sizeof full);
+  if (e_dap_add_breakpoint(g_dap, full, e_d_ybrpts[i]) < 0)
    refused++;
-  if (full)
-   FREE(full);
  }
  if (refused > 0)
   e_error(E_D_DAP_BRK_NOMEM_LINE, 0, f->fb);
@@ -19085,6 +19085,35 @@ static void e_d_brk_judge_line(E_D_BRK_ANSWER *ans, const char *line,
 }
 
 /**
+ * e_d_dap_file_lines - The breakpoint lines of the file at @path, as the
+ * user's list has them, whatever name each entry gives the file.
+ * @cn: the editor; @path: the file's full path; @out: receives them, room
+ * for every entry of the list.
+ *
+ * One list per file by what the file is (e_d_brk_same_file): a file open
+ * under two names (a link) has one list, each line once, so the adapter's
+ * whole-list replacement never drops what the other name marked.
+ * Return: how many lines.
+ */
+static int e_d_dap_file_lines(ECNT *cn, const char *path, int *out)
+{
+ int i, k, n = 0, seen;
+
+ for (i = 0; i < e_d_nbrpts; i++)
+ {
+  if (e_d_brk_is_start_entry(i) || !e_d_brk_same_file(cn, e_d_sbrpts[i], path))
+   continue;
+  seen = 0;
+  for (k = 0; k < n; k++)
+   if (out[k] == e_d_ybrpts[i])
+    seen = 1;
+  if (!seen)
+   out[n++] = e_d_ybrpts[i];
+ }
+ return(n);
+}
+
+/**
  * e_d_dap_send_file_breakpoints - Give the adapter @file's breakpoints as
  * the user's list has them, with @extra_line too when it is not 0.
  * @path: the file's full path.
@@ -19104,9 +19133,7 @@ static int e_d_dap_send_file_breakpoints(const char *file, const char *path,
  int *brk_lines = MALLOC(sizeof(int) * (e_d_nbrpts + 1));
  int i, n = 0, ret;
 
- for (i = 0; i < e_d_nbrpts; i++)
-  if (!strcmp(e_d_sbrpts[i], file))
-   brk_lines[n++] = e_d_ybrpts[i];
+ n = e_d_dap_file_lines(WpeEditor, path, brk_lines);
  if (extra_line > 0 && !e_d_user_brk_on(file, extra_line))
   brk_lines[n++] = extra_line;
  ret = e_dap_set_file_breakpoints_async(g_dap, path, brk_lines, n);
@@ -19462,10 +19489,8 @@ static int e_d_dap_sync_file_live(ECNT *cn, const char *file)
  int i, n = 0, ret;
 
  snprintf(name, sizeof(name), "%s", file);
- for (i = 0; i < e_d_nbrpts; i++)
-  if (!strcmp(e_d_sbrpts[i], name))
-   brk_lines[n++] = e_d_ybrpts[i];
  e_d_brk_path_of(cn, name, path, sizeof(path));
+ n = e_d_dap_file_lines(cn, path, brk_lines);
  ret = e_dap_set_file_breakpoints_async(g_dap, path, brk_lines, n);
  FREE(brk_lines);
  if (ret < 0)
@@ -22614,7 +22639,10 @@ static void e_d_dap_close_begin(e_dap_session *s, e_bsp_session *bsp)
  if (e_dap_disconnect(s) == 0)
  {
   e_d_dap_close_end_program(s, WPE_CHILD_NO_SIGNAL);
+  e_dap_end_give_up(s);        /* a program's end still waited for is Quit's */
   e_d_dap_close_await_answer(c);
+  if (e_dap_fd(s) < 0 || e_dap_disconnect_answered(s))
+   e_d_dap_close_answered(c);  /* it answered, or ended, before Quit asked */
   return;
  }
  e_d_dap_close_end_program(s, SIGTERM);

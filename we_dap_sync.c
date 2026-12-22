@@ -396,6 +396,31 @@ static int sync_resolved(void)
  return sl.call->done;
 }
 
+/** sync_more_to_read - Is something waiting on @fd, without waiting? */
+static int sync_more_to_read(int fd)
+{
+ return wpe_fd_readable_now(fd) == WPE_FD_READABLE;
+}
+
+/**
+ * sync_read_the_rest - The adapter has left while the program's end waits
+ * for its last output: take what is still on the transport, then tell the
+ * end once.
+ */
+static void sync_read_the_rest(void)
+{
+ if (sl.mode == SYNC_ON_START || !e_dap_end_pending(sl.s))
+  return;
+ while (sl.fd != SYNC_NO_FD && e_dap_end_pending(sl.s) &&
+        sync_more_to_read(sl.fd))
+  sync_on_transport(sl.fd, NULL);
+ if (!e_dap_end_pending(sl.s))
+  return;
+ e_dap_end_give_up(sl.s);
+ if (sl.mode == SYNC_ON_RUN || sl.mode == SYNC_ON_QUIT)
+  sl.st = e_dap_run_pump(sl.s);
+}
+
 /**
  * sync_adapter_left - Has the adapter exited, with its last words still to
  * be read?
@@ -404,8 +429,10 @@ static int sync_resolved(void)
  * the transport shows it: a grandchild holding the adapter's pipes open
  * keeps it from ever reaching its end.  What the adapter wrote before it
  * left is read once more, never while a reverse-TCP adapter has not dialled
- * in (accepting would wait).  Whatever the adapter then has not said, it
- * will not.
+ * in (accepting would wait).  When the program's end is waiting for the
+ * adapter's last output, that is read to what is there, one chunk after
+ * another, and the end is told after it: an adapter that has left says no
+ * more, whatever a grandchild holding its pipe may keep open.
  * Return: 1 when it has left and that read has been made.
  */
 static int sync_adapter_left(void)
@@ -418,6 +445,7 @@ static int sync_adapter_left(void)
   if (sl.fd != SYNC_NO_FD &&
       !(sl.mode == SYNC_ON_START && e_dap_start_dialling(sl.s)))
    sync_on_transport(sl.fd, NULL);
+  sync_read_the_rest();
  }
  return 1;
 }

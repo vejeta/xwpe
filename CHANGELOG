@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A breakpoint in a file of another folder is armed at the start under a
+  debug adapter (it was looked for in the folder of the window on top), and
+  a file open under two names (a link) keeps every line you marked in it:
+  the adapter is given one list for the file.
 * The copy of a program's output that Alt-F5 replays no longer grows
   without end.  It keeps the last megabyte; when the oldest text goes, a
   first line says "[earlier output was dropped]".

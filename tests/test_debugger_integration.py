@@ -3275,6 +3275,207 @@ def test_go_to_cursor_as_the_first_command_stops_at_the_cursor_under_dlv(
         assert _children(w, "dlv"), "dlv should still run the session"
 
 
+# ---- the end of a program under a stdio adapter ---------------------------
+#
+# A gdb stand-in: answers every request, and after configurationDone says
+# the program printed one line, exited with code 3 and terminated.  What it
+# does at `disconnect` is its mode: "leave" writes 30 KB of output after the
+# answer and exits (gdb's output thread after the writer's answer), "stay"
+# answers and goes on, "hang" never answers.
+FAKE_GDB_DAP = r'''#!%(python)s -I
+import json, os, sys
+MODE = %(mode)r
+out = sys.stdout.buffer
+inp = sys.stdin.buffer
+
+def read_message():
+    head = b""
+    while not head.endswith(b"\r\n\r\n"):
+        c = inp.read(1)
+        if not c:
+            return None
+        head += c
+    size = int(head.split(b":")[1])
+    return json.loads(inp.read(size))
+
+def send(obj):
+    data = json.dumps(obj).encode()
+    out.write(b"Content-Length: %%d\r\n\r\n" %% len(data) + data)
+    out.flush()
+
+def event(name, body=None):
+    send(dict(seq=0, type="event", event=name, body=body or {}))
+
+def answer(request):
+    send(dict(seq=0, type="response", request_seq=request["seq"],
+              command=request["command"], success=True, body={}))
+
+while True:
+    request = read_message()
+    if request is None:
+        break
+    command = request["command"]
+    if command == "disconnect":
+        if MODE == "hang":
+            continue
+        answer(request)
+        if MODE == "leave":
+            for i in range(300):
+                event("output", {"category": "stdout",
+                                 "output": "%%03d %%s\n" %% (i, "x" * 96)})
+            event("output", {"category": "stdout", "output": "LASTWORD\n"})
+            os._exit(0)
+        continue
+    answer(request)
+    if command == "configurationDone":
+        event("process", {"name": "p", "isLocalProcess": False})
+        event("output", {"category": "stdout", "output": "FIRSTWORD\n"})
+        event("exited", {"exitCode": 3})
+        event("terminated")
+'''
+END_NOT_ANSWERED = "did not answer"
+
+
+def _fake_gdb_session(tmp_path, mode):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    _write_script(bindir / "gdb", FAKE_GDB_DAP % {
+        "python": sys.executable, "mode": mode})
+    _write_script(bindir / "rustc", FAKE_RUSTC)
+    env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
+           "XWPE_DAP_ADAPTER": "gdb"}
+    return WpeSession(str(tmp_path), DAP_RUST_PROG, filename="main.rs",
+                      wait=1.5, env_extra=env)
+
+
+def _run_to_the_program_end(w):
+    w.key(CTRL_G, "r", delay=1.0)
+    assert _wait_for(w, lambda: "Program exited with code 3" in _screen(w),
+                     START_TIMEOUT_S), \
+        "Messages should say the program exited with code 3:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("mode", ["leave", "stay"])
+def test_a_normal_end_under_a_stdio_adapter_says_nothing_of_disconnect(
+        tmp_path, mode):
+    """The program prints, exits and the adapter is done (it left after a
+    burst of output, or it stays): Messages ends with the exit once, and no
+    line says the adapter did not answer `disconnect`."""
+    with _fake_gdb_session(tmp_path, mode) as w:
+        _run_to_the_program_end(w)
+        assert _screen(w).count("Program exited") == 1, \
+            "the end is told once:\n%s" % _screen(w)
+        w._drain(DAP_QUIET_S + 3)
+        assert END_NOT_ANSWERED not in _screen(w), \
+            "a normal end must not say the adapter did not answer:\n%s" \
+            % _screen(w)
+        if mode == "leave":
+            assert "LASTWORD" in _screen(w) or w.alive(), \
+                "the adapter's last output should be in Messages:\n%s" \
+                % _screen(w)
+
+
+# @scenario SC-debug-05
+def test_an_adapter_that_hangs_after_the_program_end_is_told_within_the_bound(
+        tmp_path):
+    """The adapter never answers `disconnect`: the program's end is still
+    told, once, within the bound, and the editor takes keys meanwhile."""
+    with _fake_gdb_session(tmp_path, "hang") as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        w.key(ALT_1, delay=0.4)
+        w.key("Q", delay=0.3)               # a key typed during the wait
+        assert _wait_for(w, lambda: "Program exited with code 3" in _screen(w),
+                         START_TIMEOUT_S), \
+            "the end should be told though the adapter never answers:\n%s" \
+            % _screen(w)
+        assert _screen(w).count("Program exited") == 1, \
+            "the end is told once:\n%s" % _screen(w)
+        w.save()
+        assert "Q" in w.text(), "the key typed during the wait was lost"
+
+
+# ---- breakpoints of files in other folders and under two names -----------
+
+SUB_GO_MAIN = (
+    "package main\n"
+    "\n"
+    "import (\n"
+    "\t\"fmt\"\n"
+    "\t\"dapdemo/sub\"\n"
+    ")\n"
+    "\n"
+    "func main() {\n"
+    "\tfmt.Println(\"start\")\n"
+    "\tsub.Helper()\n"
+    "\tfmt.Println(\"end\")\n"
+    "}\n"
+)
+SUB_GO_UTIL = (
+    "package sub\n"
+    "\n"
+    "import \"fmt\"\n"
+    "\n"
+    "func Helper() {\n"
+    "\tfmt.Println(\"in sub helper\")\n"
+    "}\n"
+)
+SUB_GO_END_LINE = 11        # fmt.Println("end") in main.go
+SUB_GO_UTIL_LINE = 6        # fmt.Println("in sub helper") in sub/util.go
+
+
+# @scenario SC-debug-05
+def test_a_breakpoint_in_a_file_of_another_folder_stops_there_under_dlv(
+        tmp_path):
+    """main.go and sub/util.go, a breakpoint in each before Run: the run
+    stops in sub/util.go first.  The file was named from the top window's
+    folder, so the adapter never found it."""
+    _need("dlv", "go")
+    (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "util.go").write_text(SUB_GO_UTIL)
+    with WpeSession(str(tmp_path), SUB_GO_MAIN, filename="main.go",
+                    wait=2.0) as w:
+        _toggle_breakpoint_at(w, SUB_GO_END_LINE)
+        _open_source_in_folder(w, "sub", "util.go")
+        _toggle_breakpoint_at(w, SUB_GO_UTIL_LINE)
+        w.key(ALT_1, delay=0.5)             # Run from main.go's folder
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "in sub helper"),
+                         START_TIMEOUT_S), \
+            "Ctrl-G R should stop in sub/util.go first (mark on %r):\n%s" \
+            % (_marked_text(w), _screen(w))
+
+
+# @scenario SC-debug-05
+def test_a_file_open_under_two_names_keeps_every_marked_line_under_dlv(
+        tmp_path):
+    """util.go and ln/alias.go, a link to it, each with a breakpoint: the
+    adapter has one list for the file, with both lines, so both stop."""
+    _need("dlv", "go")
+    (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    (tmp_path / "util.go").write_text(TWO_GO_UTIL)
+    (tmp_path / "ln").mkdir()
+    os.symlink("../util.go", str(tmp_path / "ln" / "alias.go"))
+    with WpeSession(str(tmp_path), TWO_GO_MAIN, filename="main.go",
+                    wait=2.0) as w:
+        _open_source_file(w, "util.go")
+        _toggle_breakpoint_at(w, TWO_GO_UTIL_LINE)
+        _open_source_in_folder(w, "ln", "alias.go")
+        _toggle_breakpoint_at(w, TWO_GO_UTIL_EARLY)
+        w.key(ALT_1, delay=0.5)             # Run from main.go's folder
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, TWO_GO_EARLY_TEXT),
+                         START_TIMEOUT_S), \
+            "Ctrl-G R should stop on the alias's line (mark on %r):\n%s" \
+            % (_marked_text(w), _screen(w))
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, TWO_GO_UTIL_TEXT),
+                         START_TIMEOUT_S), \
+            "Continue should stop on util.go's line too (mark on %r):\n%s" \
+            % (_marked_text(w), _screen(w))
+
+
 # A dlv stand-in that answers every request and writes each one to a log
 # (the command, and for setBreakpoints the file and its lines), so a row can
 # read what the editor sent and in which order.
@@ -15410,6 +15611,16 @@ def _two_go_session(tmp_path):
 def _open_source_file(w, name):
     """F3, the file's name, Enter: the file is the window on top."""
     w.key(F3, delay=1.2)
+    w.key(name, delay=0.6)
+    w.key("\r", delay=1.2)
+
+
+def _open_source_in_folder(w, folder, name):
+    """F3, the folder's name and Enter (the dialog goes into it), then the
+    file's name and Enter: the file is the window on top."""
+    w.key(F3, delay=1.2)
+    w.key(folder + "/", delay=0.6)
+    w.key("\r", delay=1.0)
     w.key(name, delay=0.6)
     w.key("\r", delay=1.2)
 

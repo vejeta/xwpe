@@ -515,6 +515,9 @@ static long cpu_ms(void)
 #define FAKE_LIFETIME_S      30    /* a fake ends by itself after this      */
 #define FAKE_ENDWORDS "endwords"   /* the program ends; an output follows the disconnect answer; it then ends */
 #define FAKE_ENDHANG  "endhang"    /* the program ends; it answers disconnect and never ends */
+#define FAKE_ENDBURST "endburst"   /* a burst of output after the answer, then it leaves */
+#define FAKE_ENDHOLD  "endhold"    /* the same, a process of its own keeps its stdout open */
+#define FAKE_BURST_OUTPUTS 400
 #define FAKE_REAP_MS         5000  /* wait for a fake that was killed       */
 #define FAKE_DIE     "die"         /* reads initialize and leaves, status 3 */
 #define FAKE_HOLDER  "holder"      /* the same, a process keeps its stdout  */
@@ -1957,12 +1960,29 @@ static int fake_end_words(const char *mode, e_dap_reader *rd)
   }
   json_object_put(m);
  }
- if (!strcmp(mode, FAKE_ENDWORDS))
+ if (!strcmp(mode, FAKE_ENDBURST) || !strcmp(mode, FAKE_ENDHOLD))
+ {
+  int i;
+
+  if (!strcmp(mode, FAKE_ENDHOLD) && fork() == 0)
+  {
+   test_lifetime_arm(FAKE_HOLDER_LIFETIME_S);   /* keeps the pipe open */
+   for (;;)
+    pause();
+  }
+  for (i = 0; i < FAKE_BURST_OUTPUTS; i++)
+   fake_event_say("{\"seq\":5,\"type\":\"event\",\"event\":\"output\","
+            "\"body\":{\"category\":\"stdout\",\"output\":\"line\\n\"}}");
+ }
+ if (!strcmp(mode, FAKE_ENDWORDS) || !strcmp(mode, FAKE_ENDBURST) ||
+     !strcmp(mode, FAKE_ENDHOLD))
  {
   fake_event_say("{\"seq\":5,\"type\":\"event\",\"event\":\"output\","
            "\"body\":{\"category\":\"stdout\",\"output\":\"late\\n\"}}");
   e_dap_reader_free(rd);
-  return 0;
+  if (!strcmp(mode, FAKE_ENDWORDS))
+   return 0;
+  _exit(0);
  }
  for (;;)
   pause();
@@ -1990,7 +2010,8 @@ static int fake_adapter(const char *mode, const char *marker)
   e_dap_reader_free(&rd);
   return 1;
  }
- if (!strcmp(mode, FAKE_ENDWORDS) || !strcmp(mode, FAKE_ENDHANG))
+ if (!strcmp(mode, FAKE_ENDWORDS) || !strcmp(mode, FAKE_ENDHANG) ||
+     !strcmp(mode, FAKE_ENDBURST) || !strcmp(mode, FAKE_ENDHOLD))
   return fake_end_words(mode, &rd);
  if (!strcmp(mode, FAKE_DIE) || !strcmp(mode, FAKE_HOLDER))
   return fake_leave(mode, &rd);
@@ -2073,6 +2094,38 @@ static void test_stdio_end_is_told_at_the_adapters_end(void)
        "the output after the answer, then the end, once");
  CHECK(e_dap_ended(s), "the session did not end");
  e_dap_close(s);
+}
+
+/* An adapter that leaves after a burst of output, or leaves while a process
+   of its own keeps its output open: the last line comes, then the end, once,
+   whatever the adapter's exit and the burst's size. @scenario SC-debug-05 */
+static void run_the_end_after_a_burst(const char *mode)
+{
+ e_dap_host host;
+ e_dap_session *s;
+
+ memset(&host, 0, sizeof host);
+ host.on_output = order_output;
+ host.on_terminated = order_terminated;
+ told_order[0] = '\0';
+ s = fake_session_host(mode, &host);
+ CHECK(s != NULL, "the fake adapter did not answer initialize");
+ if (!s)
+  return;
+ CHECK(e_dap_run(s) == 0, "the run did not end with the program");
+ CHECK(!strcmp(told_order, "output end"),
+       "the last output, then the end, once");
+ e_dap_close(s);
+}
+
+static void test_the_end_follows_a_burst_of_output(void)
+{
+ run_the_end_after_a_burst(FAKE_ENDBURST);
+}
+
+static void test_the_end_is_told_when_a_process_holds_the_output(void)
+{
+ run_the_end_after_a_burst(FAKE_ENDHOLD);
 }
 
 /* An adapter that answers `disconnect` and never ends: the program's end is
@@ -3306,6 +3359,47 @@ static void test_start_holds_more_breakpoints_than_any_bound(void)
  e_dap_reader_free(&rd);
 }
 
+/* Taking off a file's last breakpoint empties the file's list at the
+   adapter: the ids it gave that file are forgotten with it, so a later
+   `breakpoint` event that reuses an id is told under the place it names. */
+static void test_the_last_breakpoint_of_a_file_forgets_its_ids(void)
+{
+ char buf[ADAPTER_BUF], path[TEXT_MAX];
+ int lines[LINES_SEEN_MAX], n, seq, conn = -1, lfd = -1;
+ int eight[1] = { 8 };
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ CHECK(e_dap_set_file_breakpoints_async(s, FIRST_SOURCE, eight, 1) == 0,
+       "the list was not sent");
+ seq = expect_set_breakpoints(conn, &rd, path, lines, &n);
+ answer_body(buf, sizeof buf, seq, "setBreakpoints",
+             "{\"breakpoints\":[{\"id\":5,\"verified\":true}]}");
+ put_msg(conn, buf);
+ pump_when_readable(s);
+ CHECK(e_dap_set_file_breakpoints_async(s, FIRST_SOURCE, NULL, 0) == 0,
+       "the empty list was not sent");
+ seq = expect_set_breakpoints(conn, &rd, path, lines, &n);
+ answer_plain(buf, sizeof buf, seq, "setBreakpoints", 1);
+ put_msg(conn, buf);
+ pump_when_readable(s);
+ put_msg(conn, "{\"seq\":9,\"type\":\"event\",\"event\":\"breakpoint\","
+               "\"body\":{\"reason\":\"changed\",\"breakpoint\":{\"id\":5,"
+               "\"verified\":true,\"line\":3,\"source\":{\"path\":"
+               "\"" SECOND_SOURCE "\"}}}}");
+ pump_when_readable(s);
+ CHECK(!strcmp(r.bp_file, SECOND_SOURCE) && r.bp_line[0] == 3,
+       "an id of a file that has no breakpoint left was still its");
+ end_session(s, conn, lfd, &rd);
+}
+
 /* A start with breakpoints in no file asks for none: the entry stop, then
    configurationDone. */
 static void test_start_without_breakpoints_sends_no_setbreakpoints(void)
@@ -3477,8 +3571,11 @@ int main(int argc, char **argv)
  RUN(test_output_after_the_end_events_reaches_the_host_first);
  RUN(test_stdio_end_is_told_at_the_adapters_end);
  RUN(test_stdio_end_is_told_within_the_bound);
+ RUN(test_the_end_follows_a_burst_of_output);
+ RUN(test_the_end_is_told_when_a_process_holds_the_output);
  RUN(test_start_sends_one_setbreakpoints_per_file);
  RUN(test_start_holds_more_breakpoints_than_any_bound);
+ RUN(test_the_last_breakpoint_of_a_file_forgets_its_ids);
  RUN(test_start_without_breakpoints_sends_no_setbreakpoints);
  RUN(test_a_request_bigger_than_the_pipe_is_flushed_by_the_wait);
  RUN(test_the_end_request_gives_up_the_start_at_once);

@@ -204,9 +204,15 @@ static const e_d_dap_lang DAP_LANGS[] = {
 ## Session lifecycle and its per-adapter quirks
 
 Canonical flow: `initialize` → (`initialized` event) → `launch` →
-`setBreakpoints` → `configurationDone` → `stopped` → `stackTrace`/`evaluate` →
-`continue`/`next`/… → `terminated`.  Adapters differ in the fine print, and the
-engine handles both:
+one `setBreakpoints` per source file → `configurationDone` → `stopped` →
+`stackTrace`/`evaluate` → `continue`/`next`/… → `exited`/`terminated`.  The
+program's end is not the session's: gdb sends `exited` and `terminated` from one
+thread and the program's output from another, so `output` can follow them.
+The engine then sends `disconnect` itself and tells the host of the end when
+the adapter's output has ended (a stdio adapter: gdb, lldb-dap) or when it has
+answered (an adapter that stays, a socket server: dlv, the JVM's), and at
+E_DAP_DISCONNECT_MS at the latest when it does neither.  Adapters differ in the
+fine print, and the engine handles both:
 
 * **Launch response timing.**  dlv replies to `launch` *immediately*; gdb defers
   it until *after* `configurationDone` (per spec).  Blocking on the launch

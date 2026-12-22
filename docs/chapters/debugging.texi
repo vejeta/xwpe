@@ -803,7 +803,9 @@ full screen verbatim, then returns to the editor on any key.  Pressed
 while the program runs, it shows what the program has printed so far,
 without waiting for it to stop printing.  The editor keeps the last
 megabyte of what a program prints for it: past that the oldest text is
-dropped, and a first line says so.  This works
+dropped, and a first line says so.  Under a debug adapter the program's end
+is told once the adapter has sent all the program printed; an adapter that
+does not answer holds it for two seconds at most.  This works
 in the console (@command{wpe}) and in @command{xwpe} on X11 and on
 Wayland.  @command{xwpe} has no terminal to hand back, so it interprets
 the program's output with an embedded terminal and paints the result in

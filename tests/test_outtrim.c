@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "../we_outtrim.h"
+#include "linebuf.h"
 
 #define CAP      4096
 #define ROOM     (64 * 2000)   /* room for the whole flood: a trim that does nothing fails a check, not memory */

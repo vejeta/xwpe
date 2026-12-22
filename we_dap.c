@@ -879,8 +879,13 @@ static void dap_breakpoints_answered(e_dap_session *s, const char *file,
  int refused = dap_response_refused(m);
  int i;
 
- if (!file || (!lines && n > 0) || n <= 0)
+ if (!file || (!lines && n > 0))
   return;
+ if (n <= 0)
+ {
+  dap_bp_ids_forget_file(s, file);     /* the file's last breakpoint is gone */
+  return;
+ }
  verified = malloc(sizeof(int) * (size_t)n);
  msg = malloc(sizeof(char *) * (size_t)n);
  if (!verified || !msg)

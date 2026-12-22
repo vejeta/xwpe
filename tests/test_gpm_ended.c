@@ -23,6 +23,7 @@ int main(void)
 
 #include "edit.h"
 #include "we_fdloop.h"
+#include "linebuf.h"
 
 #define MOUSE_FD 9
 
