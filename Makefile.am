@@ -2705,6 +2705,8 @@ EXTRA_DIST = \
   tests/write-owner.allow \
   tests/test_write_owner.c \
   tests/test_endwork.c \
+  tests/test_editor_end_evidence.py \
+  tests/x11/test_editor_end_evidence.py \
   tests/test_ai_session.c \
   tests/test_fileop.c \
   tests/check-debug-command.sh \
