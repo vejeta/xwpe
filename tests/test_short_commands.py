@@ -22,7 +22,7 @@ import gui_owner
 import program_gate
 from host_tools import needs
 from wpe_driver import (WpeSession, WPE_BIN, XWPE_LIB_DIR, ALT,
-                        wait_until)
+                        wait_until, watch_for)
 
 F1 = "\033OP"                      # Help
 CTRL_F9 = "\033[20;5~"             # Run
@@ -436,3 +436,50 @@ def test_an_unpack_that_never_ends_is_named_and_ended_at_its_deadline(tmp_path):
                          UNPACK_DEADLINE_S + SAYS_S), \
             "the unpack should be ended at its deadline"
         assert w.alive()
+
+
+# A print command that waits at the gate until the row opens it: the editor
+# waits for it while the row types.
+GATED_PRINT = '''#!/bin/sh
+echo $$ > "%(dir)s/print.pid"
+@@GATE@@
+'''
+QUIT_KEY = "\033x"              # Alt-X: quits an editor whose text is unchanged
+KEY_WATCH_S = 1.0               # the window that proves the key waits
+
+
+def _gated_print_setup(tmp_path):
+    """The user's print command as a program that waits at a gate; returns
+    its gate and pid file."""
+    gate = program_gate.ProgramGate(tmp_path)
+    stub = tmp_path / "gatedprint"
+    _write_executable(str(stub),
+                      gate.fill_markers(GATED_PRINT % {"dir": str(tmp_path)}, "sh"))
+    _options(tmp_path, "[General]\nPrintCmd : %s\n" % stub)
+    return gate, tmp_path / "print.pid"
+
+
+# @scenario SC-debug-113
+def test_a_key_typed_while_a_short_command_runs_reaches_the_editor_after_it(tmp_path):
+    """File > Print runs a command that stays at its gate.  While the editor
+    waits for it, the user types Alt-X: the console's keyboard waits for the
+    editor (we_fdloop.c, wpe_fd_wait_serving leaves it unread), so the key
+    neither ends the editor during the wait nor is lost.  Once the command
+    ends, the editor reads the key and quits.  This is the terminal's twin
+    of what tests/x11/test_short_command_cancel.py pins on a display."""
+    gate, pid_file = _gated_print_setup(tmp_path)
+    with WpeSession(str(tmp_path), _seed(), filename=HOSTILE_FILE) as w:
+        w.menu(ALT.FILE, "p", delay=0.8)
+        w.key(PRINT_ANSWER, delay=0.6)
+        assert _wait_for(w, lambda: _read(str(pid_file)), PRINTED_S), \
+            "the print command never ran:\n%s" % _screen(w)
+        pid = int(_read(str(pid_file)).strip())
+        w.key(QUIT_KEY, delay=0.2)
+        watch_for(w, KEY_WATCH_S, lambda: None)
+        assert w.alive(), \
+            "the editor read the key during the wait:\n%s" % _screen(w)
+        assert _pid_alive(pid), "the command ended by itself: the row proves nothing"
+        gate.open(1)
+        assert wait_until(w, lambda: not w.alive(), ENDED_S,
+                          what="the editor to read the key typed while it waited"), \
+            "the key typed during the wait was lost:\n%s" % _screen(w)
