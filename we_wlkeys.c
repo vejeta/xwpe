@@ -19,6 +19,9 @@
 /* A key is its code alone: text and keys do not share a number (we_keycode.h),
    so nothing more has to be remembered about it. */
 static int *keys;
+static unsigned long *holds;      /* the hold of each key, as the display knew it when it came */
+static int last_code;             /* the key last taken, and its hold */
+static unsigned long last_hold;
 static int capacity;
 static int head;
 static int count;
@@ -83,6 +86,7 @@ static int wlkeys_next_capacity(void)
 static int wlkeys_grow(void)
 {
  int *bigger;
+ unsigned long *bigger_holds;
  int want = wlkeys_next_capacity();
  int i;
 
@@ -93,10 +97,21 @@ static int wlkeys_grow(void)
  bigger = malloc((size_t)want * sizeof *bigger);
  if (bigger == NULL)
   return 0;
+ bigger_holds = malloc((size_t)want * sizeof *bigger_holds);
+ if (bigger_holds == NULL)
+ {
+  free(bigger);
+  return 0;
+ }
  for (i = 0; i < count; i++)
+ {
   bigger[i] = keys[(head + i) % capacity];
+  bigger_holds[i] = holds[(head + i) % capacity];
+ }
  free(keys);
+ free(holds);
  keys = bigger;
+ holds = bigger_holds;
  capacity = want;
  head = 0;
  growths_made++;
@@ -116,6 +131,11 @@ static void wlkeys_refuse(void)
 
 void wpe_wlkeys_add(int code)
 {
+ wpe_wlkeys_add_held(code, 0);
+}
+
+void wpe_wlkeys_add_held(int code, unsigned long hold)
+{
  if (code == 0)
   return;
  n_added++;
@@ -125,6 +145,7 @@ void wpe_wlkeys_add(int code)
   return;
  }
  keys[(head + count) % capacity] = code;
+ holds[(head + count) % capacity] = hold;
  count++;
 }
 
@@ -135,6 +156,8 @@ int wpe_wlkeys_next(void)
  if (count == 0)
   return 0;
  code = keys[head];
+ last_code = code;
+ last_hold = holds[head];
  head = (head + 1) % capacity;
  count--;
  n_taken++;
@@ -149,8 +172,13 @@ static void wlkeys_remove_at(int at)
 {
  int i;
 
+ last_code = keys[(head + at) % capacity];
+ last_hold = holds[(head + at) % capacity];
  for (i = at; i + 1 < count; i++)
+ {
   keys[(head + i) % capacity] = keys[(head + i + 1) % capacity];
+  holds[(head + i) % capacity] = holds[(head + i + 1) % capacity];
+ }
  count--;
 }
 
@@ -205,10 +233,19 @@ void wpe_wlkeys_counts(long *added, long *taken, long *refused, long *dropped)
  *dropped = n_dropped;
 }
 
+unsigned long wpe_wlkeys_last_hold(int code)
+{
+ return (code == last_code) ? last_hold : 0;
+}
+
 void wpe_wlkeys_end(void)
 {
  free(keys);
+ free(holds);
  keys = NULL;
+ holds = NULL;
+ last_code = 0;
+ last_hold = 0;
  capacity = 0;
  head = 0;
  count = 0;

@@ -1271,11 +1271,18 @@ static void paint_kept_add(const WpeTypedKey *k)
 }
 
 /** paint_kept_pop - Take the oldest kept thing; 1 when there was one. */
+/* The key last handed out of the kept queue and its hold, until a box asks:
+   a reader of the kept keys gets the hold the key had when it was taken. */
+static int           paint_popped_key = 0;
+static unsigned long paint_popped_hold = 0;
+
 static int paint_kept_pop(WpeTypedKey *out)
 {
  if (paint_kept_n == 0)
   return 0;
  *out = paint_kept[paint_kept_head];
+ paint_popped_key = out->key;
+ paint_popped_hold = out->hold;
  paint_kept_head++;
  paint_kept_n--;
  if (paint_ahead_n > 0)
@@ -1776,8 +1783,13 @@ int wpe_paint_held_key(int c)
  {
   /* A window display tells it by the release: the key that asked, still the
      same hold (no release, no new press) is a repeat of it. */
-  return paint_opener_hold != 0 && c == paint_box_opener &&
-         paint_desk.key_hold(c) == paint_opener_hold;
+  unsigned long now = paint_desk.key_hold(c);
+
+  if (paint_popped_key == c && paint_popped_hold != 0)
+   now = paint_popped_hold;      /* it waited in the kept keys: the hold it had when taken */
+  paint_popped_key = 0;
+  paint_popped_hold = 0;
+  return paint_opener_hold != 0 && c == paint_box_opener && now == paint_opener_hold;
  }
  if (paint_held_on)
  {

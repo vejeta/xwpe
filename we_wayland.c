@@ -1057,6 +1057,10 @@ static void wl_repeat_key_released(uint32_t key)
  */
 static unsigned long e_w_key_hold(int key)
 {
+ unsigned long stamped = wpe_wlkeys_last_hold(key);
+
+ if (stamped != 0)
+  return stamped;               /* the hold the key came with, whatever was let go since */
  return (g_wl_hold_code != 0 && key == g_wl_hold_key) ? g_wl_hold_id : 0;
 }
 
@@ -1234,7 +1238,7 @@ static int wl_key_press(xkb_keycode_t code)
   xwc = keysym_to_xwpe(sym, text, length, ctrl, shift, alt, 0);
  WPE_TRACE("wayland", "kbd_key sym=0x%x u8len=%d ctrl=%d shift=%d alt=%d -> %d\n",
            (unsigned)sym, length, ctrl, shift, alt, xwc);
- wpe_wlkeys_add(xwc);
+ wpe_wlkeys_add_held(xwc, g_wl_hold_id);
  return xwc;
 }
 
@@ -1252,9 +1256,9 @@ static void kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
  }
  if (!WpeWl.xkb_state)
   return;
+ g_wl_hold_id++;                 /* before the key is queued: it carries this hold */
  g_wl_hold_key = wl_key_press(code);
  g_wl_hold_code = key;
- g_wl_hold_id++;
  /* Hold-to-repeat: arm for keys xkb marks repeatable (arrows, letters, dead
     keys), whatever the press decoded to, never for modifiers/locks.  A new
     repeatable key replaces the previous. */

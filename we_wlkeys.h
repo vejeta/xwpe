@@ -41,6 +41,14 @@
     code is a character or a key is in its number (we_keycode.h). */
 void wpe_wlkeys_add(int code);
 
+/** The same, with the hold the key came with (0 for none): the number of the
+    press that began the hold of the key the user holds down, so a repeat read
+    after its release is still told as a repeat. */
+void wpe_wlkeys_add_held(int code, unsigned long hold);
+
+/** The hold of the key last taken out of the queue, when it is @code, else 0. */
+unsigned long wpe_wlkeys_last_hold(int code);
+
 /** The oldest key, taken; 0 when none waits. */
 int wpe_wlkeys_next(void);
 

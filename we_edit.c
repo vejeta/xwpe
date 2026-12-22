@@ -1947,6 +1947,7 @@ static int e_paint_typed_fill(WpeTypedKey *out, int key, int kind)
  if (kind != WPE_TYPED_KEY && kind != WPE_TYPED_WHEEL)
   return(kind);
  out->key = key;
+ out->hold = (kind == WPE_TYPED_KEY && e_u_key_hold) ? (*e_u_key_hold)(key) : 0;
  out->pasted = e_t_paste_decoding() != 0;
  e_key_note_click(out);
  return(kind);
