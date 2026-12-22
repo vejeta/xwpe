@@ -89,6 +89,22 @@ def assert_cut_clean(status, text, marks, budget):
 
 
 # @scenario SC-platform-row-clock-01
+def test_a_standard_error_that_cannot_take_the_dump_does_not_replace_the_cut(monkeypatch):
+    """The cut writes every thread's stack to the job's standard error; where
+    that fails (a closed descriptor), the exception must not take the place of
+    the RowOverBudget the row is cut with."""
+    import faulthandler
+
+    def refused(*args, **kwargs):
+        raise OSError("standard error is closed")
+    monkeypatch.setattr(faulthandler, "dump_traceback", refused)
+    clock = gui_owner.RowClock()
+    clock.row = "a row"
+    clock.budget_s = 1.0
+    with pytest.raises(gui_owner.RowOverBudget, match="ran past its budget"):
+        clock._expire(sys._getframe())
+
+
 def test_a_row_that_waits_forever_holding_an_editor_is_cut_and_the_editor_ended(tmp_path):
     status, text, marks = inner_run(
         tmp_path, ["test_a_row_holding_an_editor_waits_forever"], BUDGET_S)

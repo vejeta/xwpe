@@ -1190,7 +1190,10 @@ class RowClock:
         waited = self.last_wait or "nothing the owner knows of"
         stack = "".join(traceback.format_stack(frame, limit=ROW_STACK_FRAMES)) if frame else ""
         if sys.__stderr__ is not None:
-            faulthandler.dump_traceback(file=sys.__stderr__, all_threads=True)
+            try:
+                faulthandler.dump_traceback(file=sys.__stderr__, all_threads=True)
+            except (OSError, ValueError, RuntimeError):
+                pass        # a standard error that cannot take it: the cut still says why
         raise RowOverBudget(
             "RowOverBudget: %s ran past its budget of %.1f s (scale %.1f); "
             "last wait: %s\nthe row stood at:\n%s" % (self.row, self.budget_s, wait_scale(),

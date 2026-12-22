@@ -1041,6 +1041,36 @@ def test_a_project_build_stops_at_the_first_file_with_errors(tmp_path):
 MAKE_ONE_ERROR = "all:\n\tgcc -c t.c\n"
 
 
+MAKE_381_OUTPUT = ("t.c:3:13: error: 'undef_q' undeclared (first use in this function)\n"
+                   "make: *** [all] Error 1\n")
+
+
+# @scenario SC-compile-01
+def test_a_make_that_names_no_makefile_line_is_not_counted_and_the_jump_stays(tmp_path):
+    """GNU make 3.81, which macOS ships, ends a failed recipe with "make: ***
+    [all] Error 1" and no makefile line.  A stand-in make that prints exactly
+    that: the count is one error, the cursor is on the compiler's column, and
+    Alt-T has no other place to go."""
+    stand_in = tmp_path / "bin"
+    stand_in.mkdir()
+    (tmp_path / "out.txt").write_text(MAKE_381_OUTPUT)
+    program = stand_in / "make"
+    program.write_text("#!/bin/sh\ncat out.txt\nexit 2\n")
+    program.chmod(0o755)
+    (tmp_path / "Makefile").write_text("all:\n\t@false\n")
+    env = {"PATH": "%s:%s" % (stand_in, os.environ["PATH"])}
+    with WpeSession(str(tmp_path), UNDEF_AT_3_C, filename="t.c", cols=wide_for(tmp_path),
+                    rows=24, env_extra=env) as w:
+        w.key(ALT_K, delay=BUILD_WAIT)
+        assert wait_screen(w, "1 error, 0 warnings", tmo=FIND_TIMEOUT), screen_text(w)
+        w.key("Z", delay=0.5)
+        w.key(ALT_T, delay=1.0)
+        w.key("Y", delay=0.5)
+        w.save()
+        line = w.text().splitlines()[2]
+    assert line == "    int a = YZundef_q;", line
+
+
 # @scenario SC-compile-01
 @needs("fact:make-names-its-line")
 def test_makes_own_error_line_is_not_counted_and_the_count_is_on_the_status_row(tmp_path):
