@@ -32,7 +32,9 @@ BLANK_C=$(awk '{ print }' "$HERE/blank-c.awk")
 . "$HERE/workdir.sh"
 work_dir window-life 1
 
-SRCDIR=.
+# make check runs this from the build folder with automake's srcdir set: the
+# sources are read there, not in the folder the scan runs from.
+SRCDIR=${srcdir:-.}
 LIST=0
 SELFTEST=0
 while [ $# -gt 0 ]; do
