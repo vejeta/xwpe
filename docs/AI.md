@@ -1202,7 +1202,12 @@ project that leads out counts as outside) and judges where a path really lands:
   there as in the editor. With the network open the command reads our file
   or none as `/etc/resolv.conf`: a link is followed to its end (up to 8) and
   ours is bound there, a file that is not there is not made, and a link that
-  ends in a folder cannot be held. Where it cannot be had, or ours cannot be
+  ends in a folder cannot be held. The address names are forwarded to is taken
+  only from a file no command can have written: a link that leads to, or
+  through, the workspace, a folder you granted or any place you can write
+  yourself is not trusted, whether the file is there or not. The system's own
+  links (systemd-resolved, resolvconf, NetworkManager, WSL) are not affected.
+  Where it cannot be had, or ours cannot be
   made, the command gets no network at all (the machine's file is then no way
   to anywhere), the report says `net=off` with `dns=none(...)`, the header
   says `web(no network)` and the pane says why. A pasta that does not know the
