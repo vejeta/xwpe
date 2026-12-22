@@ -31,6 +31,7 @@ SHIFT_DOWN, SHIFT_UP = "\x1b[1;2B", "\x1b[1;2A"
 DOWN, UP, END = "\x1b[B", "\x1b[A", "\x1b[F"
 CTRL_K, CTRL_C_BYTE, CTRL_U_BYTE, CTRL_Z, CTRL_A, CTRL_N = "\x0b", "\x03", "\x15", "\x1a", "\x01", "\x0e"
 F9 = "\x1b[20~"                        # Modern: toggle breakpoint
+F1 = "\x1bOP"                          # the help viewer
 SAY_NO_MARK = "No comment mark is known for this kind of file"
 SAY_FIRST = "Already on the first line"
 SAY_LAST = "Already on the last line"
@@ -815,6 +816,25 @@ def test_alt_down_does_not_say_read_only_in_the_messages_window(tmp_path):
         # shortens the text by a row at the foot: the rows left are the same
         assert len(back) >= len(before) - 1 and back == before[:len(back)], \
             "the text of Messages changed:\n%r\n%r" % (before, back)
+
+
+# @scenario SC-modern-keymap-15
+def test_alt_arrows_page_the_help_viewer_instead_of_refusing_a_move(tmp_path):
+    """F1 opens the help viewer, the other window nobody types into: Alt-Down
+    pages it as the console always did, Alt-Up brings the same page back, and
+    neither says the window is read-only."""
+    with WpeSession(str(tmp_path), "abc\n", filename="t.c", env_extra=MODERN) as w:
+        w.key(F1, delay=1.0)
+        opened = w.display()
+        assert any("<BSP> Back" in row for row in opened), "\n".join(opened)
+        w.key(ALT_DOWN, delay=0.6)
+        down = w.display()
+        assert down != opened, "Alt-Down did not page the help viewer:\n" + "\n".join(down)
+        assert READ_ONLY_SAY not in "\n".join(down), "\n".join(down)
+        w.key(ALT_UP, delay=0.6)
+        up = w.display()
+        assert READ_ONLY_SAY not in "\n".join(up), "\n".join(up)
+        assert up == opened, "Alt-Up did not bring the first page back:\n" + "\n".join(up)
 
 
 # @scenario SC-modern-keymap-17
