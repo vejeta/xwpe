@@ -3151,6 +3151,7 @@ EXTRA_DIST = \
   tests/eval/lanes/xwpe_mock.py \
   tests/eval/lanes/xwpe_ollama.py \
   tests/eval/README.md \
+  tests/eval/baseline.py \
   tests/eval/fixture_proofs.py \
   tests/eval/run.py \
   tests/eval/score.py \

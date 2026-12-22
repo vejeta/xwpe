@@ -23,6 +23,23 @@ with `./wpe` built (`--enable-ai`):
   `$XWPE_AI_MODEL`), `--runs N` per task and model, `--deadline-s` per run
   (default 1500 s local, 120 s mock).
 
+### The baseline on a local model: one command
+
+    tests/.venv/bin/python tests/eval/baseline.py MODEL
+
+`baseline.py` checks before it asks the model for anything: `./wpe` is built,
+the server answers at `--endpoint`, and the server holds MODEL (it asks for the
+list of models and nothing else; a missing model says `ollama pull MODEL`).
+It prints the plan and the exact `run.py` line, then runs it: the self-test
+with the scripted backend (about a minute and a half), then every task on the
+model, one run each. The table, one row per task, is `tests/eval/out/<stamp>.md`
+and its path is the last line printed. `--dry-run` stops after the plan;
+`--tasks`, `--runs` and `--deadline-s` are passed on.
+
+The most it can take is the self-test plus tasks times runs times the deadline:
+15 tasks at the default 25 minutes is 6h17. A run that ends early takes
+less; the first table says how much less, and a smaller `--deadline-s` bounds it.
+
 The binary must be named `wpe`: under the name `we` the editor's programming
 layer, including the assistant prefix, is off and every run would measure
 nothing.

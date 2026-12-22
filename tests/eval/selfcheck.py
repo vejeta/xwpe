@@ -9,10 +9,15 @@
 * E02's held-out program fails the fixes that only look right;
 * a lane directory is loaded by path, and a run that raises still gives a row.
 """
+import contextlib
+import http.server
+import io
+import json
 import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -607,6 +612,105 @@ class MultiStepFixtures(unittest.TestCase):
             self.assertEqual(ctx.session["policy"], "ask")
         finally:
             runner.remove_scratch(ctx.scratch)
+
+
+class StubServer(threading.Thread):
+    """A loopback model server that answers the list of its models and records every path it was asked."""
+
+    def __init__(self, names):
+        super().__init__(daemon=True)
+        asked = self.asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                asked.append(self.path)
+                body = json.dumps({"models": [{"name": n} for n in names]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_POST = do_GET
+
+        self.httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = "http://127.0.0.1:%d" % self.httpd.server_address[1]
+
+    def run(self):
+        self.httpd.serve_forever()
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class BaselineCommand(unittest.TestCase):
+    """baseline.py checks what a run needs before a model is asked for anything, and says the plan."""
+
+    def setUp(self):
+        import baseline
+        self.baseline = baseline
+        self.folder = tempfile.mkdtemp(prefix="xwpe-eval-bl-")
+        self.binary = os.path.join(self.folder, "wpe")
+        write(self.binary, "#!/bin/sh\n")
+        os.chmod(self.binary, 0o755)
+
+    def tearDown(self):
+        shutil.rmtree(self.folder)
+
+    def call(self, *words, models=("qwen3:32b",)):
+        server = StubServer(models)
+        server.start()
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = self.baseline.main(list(words) + ["--endpoint", server.url, "--bin", self.binary])
+        finally:
+            server.stop()
+        return status, out.getvalue(), err.getvalue(), server.asked
+
+    def test_a_model_the_server_does_not_hold_stops_the_run_and_says_how_to_get_it(self):
+        status, out, err, asked = self.call("nonesuch:7b", "--dry-run")
+        self.assertEqual(status, 2)
+        self.assertIn("holds no model called nonesuch:7b", err)
+        self.assertIn("ollama pull nonesuch:7b", err)
+        self.assertEqual(out, "")
+
+    def test_a_server_that_does_not_answer_stops_the_run(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = self.baseline.main(["m", "--dry-run", "--endpoint", "http://127.0.0.1:1", "--bin", self.binary])
+        self.assertEqual(status, 2)
+        self.assertIn("no model server answers", err.getvalue())
+
+    def test_a_binary_that_is_not_built_stops_the_run(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = self.baseline.main(["m", "--dry-run", "--bin", os.path.join(self.folder, "nowhere", "wpe")])
+        self.assertEqual(status, 2)
+        self.assertIn("not built", err.getvalue())
+
+    def test_the_plan_names_the_line_and_the_longest_time_and_asks_the_server_only_for_its_list(self):
+        status, out, err, asked = self.call("qwen3:32b", "--dry-run")
+        self.assertEqual(status, 0, err)
+        self.assertIn("--lanes local --models qwen3:32b --runs 1", out)
+        self.assertIn("%d task(s)" % len(runner.all_tasks()), out)
+        self.assertIn("at most 6h17", out)               # 120 s of self-test and every task at the 25 minute bound
+        self.assertEqual(set(asked), {"/api/tags"}, "a dry run touched the server beyond its list of models")
+
+    def test_a_subset_and_a_deadline_change_the_plan(self):
+        status, out, err, asked = self.call("qwen3:32b", "--dry-run", "--tasks", "E01,E02", "--deadline-s", "600")
+        self.assertEqual(status, 0, err)
+        self.assertIn("--tasks E01,E02", out)
+        self.assertIn("--deadline-s 600", out)
+        self.assertIn("2 task(s)", out)
+        self.assertIn("at most 0h22", out)
+
+    def test_a_name_without_a_tag_finds_the_latest(self):
+        status, out, err, asked = self.call("tiny", "--dry-run", models=("tiny:latest",))
+        self.assertEqual(status, 0, err)
 
 
 if __name__ == "__main__":
