@@ -65,8 +65,14 @@ _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WOR
    the user is told the review may miss a file the engine wrote. */
 #define HOST_EDIT_LOST_LINE  "[agent] an edit could not be tracked (out of memory): the review may not list it"
 
+/* Who answered no to a request for a held edit: nobody yet, the user at a question, or the editor
+   by itself (a file over the size limit, an old text that is not there, a place it cannot judge). */
+#define HOST_DENIED_NOT        0
+#define HOST_DENIED_BY_USER    1
+#define HOST_DENIED_BY_EDITOR  2
+
 struct wpe_host {
- WpeChild        child;                 /* the CLI, on the children's owner   */
+ WpeChild       child;                 /* the CLI, on the children's owner   */
  int             in_fd;                 /* child stdin  (we write user turns) */
  int             out_fd;                /* child stdout (stream-json events)  */
  wpe_http_stream hs;                    /* incremental line framer            */
@@ -78,14 +84,13 @@ struct wpe_host {
  /* Edit tools announced and not yet answered: the tool_use id (NULL when the
     tool gave none) and the file, until the CLI's tool_result for that id says
     how it ended.  The list grows with the turn, so no edit is left out. */
- struct host_announced { char *id; char *path; char sha[WPE_RUNHASH_HEX]; } *announced;
+ struct host_announced {
+  char *id; char *path; char sha[WPE_RUNHASH_HEX];
+  int denied;      /* HOST_DENIED_*: a request for this edit was answered no */
+  int seen;        /* the engine's tool_use was read; 0 for an entry a denial made first */
+ } *announced;
  int             nannounced;
  int             announced_cap;
- /* Edits the user denied that carried an id, kept until the turn ends so a result that reports
-    one as done anyway is told to the editor, not taken for an ordinary write. */
- struct host_announced *denied;
- int             ndenied;
- int             denied_cap;
  int             announce_calls;        /* edits announced so far, for the test seam */
  int             announce_lost;        /* an edit could not be held this turn (no memory) */
  int             heard;                 /* the engine wrote anything at all on stdout */
@@ -1353,6 +1358,9 @@ static int host_announce_refused(wpe_host *h)
  return h->announce_calls >= from;
 }
 
+static int host_meet_denial(wpe_host *h, const char *id, const char *path);
+static void host_hold(wpe_host *h, const char *id, const char *path, const char *sha, int denied, int seen);
+
 /**
  * host_announce_edit - Hold an edit tool until its result says the file was written.
  * @h: the session; @id: the tool_use id; @path: the file the tool names; @sha: the digest of the
@@ -1367,10 +1375,45 @@ static int host_announce_refused(wpe_host *h)
  */
 static void host_announce_edit(wpe_host *h, const char *id, const char *path, const char *sha)
 {
+ if (!path || !path[0]) return;
+ if (host_meet_denial(h, id, path)) return;
+ host_hold(h, id, path, sha, HOST_DENIED_NOT, 1);
+}
+
+/**
+ * host_meet_denial - Does a denial that came before this edit's announcement already answer it?
+ * @h: the session; @id/@path: the edit the engine announces.
+ * Return: 1 when it did (the held entry now counts as announced), 0 when not.
+ *
+ * What the user gets: an engine that sends its request before its tool_use still has the edit it
+ * was refused ended, not told as written.
+ */
+static int host_meet_denial(wpe_host *h, const char *id, const char *path)
+{
+ int i;
+ if (!id || !id[0]) return 0;
+ for (i = 0; i < h->nannounced; i++) {
+  struct host_announced *e = &h->announced[i];
+  if (e->seen || !e->denied || !e->id || strcmp(e->id, id)) continue;
+  if (e->path[0] && strcmp(e->path, path)) continue;
+  e->seen = 1;
+  return 1;
+ }
+ return 0;
+}
+
+/**
+ * host_hold - Add one entry to the held edits: copies of its id and file, the list grown as needed.
+ * @h: the session; @id: the tool id or NULL; @path: the file (may be empty for an entry a denial
+ * made); @sha: the digest or NULL; @denied: HOST_DENIED_*; @seen: whether the tool_use was read.
+ *
+ * An entry that cannot be held (no memory) sets announce_lost, which the turn's end says in the pane.
+ */
+static void host_hold(wpe_host *h, const char *id, const char *path, const char *sha, int denied, int seen)
+{
  struct host_announced *grown;
  char *idcopy = NULL, *pathcopy;
  int refused;
- if (!path || !path[0]) return;
  refused = host_announce_refused(h);
  if (h->nannounced >= h->announced_cap) {
   int cap = h->announced_cap ? h->announced_cap * 2 : 8;
@@ -1389,6 +1432,8 @@ static void host_announce_edit(wpe_host *h, const char *id, const char *path, co
  h->announced[h->nannounced].id = idcopy;
  h->announced[h->nannounced].path = pathcopy;
  WPE_FMT_SHOWN(h->announced[h->nannounced].sha, "%s", sha ? sha : "");
+ h->announced[h->nannounced].denied = denied;
+ h->announced[h->nannounced].seen = seen;
  h->nannounced++;
 }
 
@@ -1406,7 +1451,7 @@ void wpe_host_edit_landing(wpe_host *h, const char *path, const char *text)
  int i;
  if (!h || !path || !text) return;
  for (i = 0; i < h->nannounced; i++) {
-  if (h->announced[i].sha[0] || strcmp(h->announced[i].path, path)) continue;
+  if (h->announced[i].denied || h->announced[i].sha[0] || strcmp(h->announced[i].path, path)) continue;
   wpe_runhash_sha256_hex(text, strlen(text), h->announced[i].sha);
   return;
  }
@@ -1420,96 +1465,76 @@ static void host_announced_drop(wpe_host *h, int i)
  h->announced[i] = h->announced[--h->nannounced];
 }
 
-/** host_denied_forget - Forget every denied edit the turn kept: the turn is over, no result can come. */
-static void host_denied_forget(wpe_host *h)
-{
- while (h->ndenied > 0) {
-  h->ndenied--;
-  free(h->denied[h->ndenied].id);
-  free(h->denied[h->ndenied].path);
- }
-}
-
 /** host_announced_discard - Forget every held edit, telling the editor of none, and clear the lost mark. */
 static void host_announced_discard(wpe_host *h)
 {
  while (h->nannounced > 0) host_announced_drop(h, h->nannounced - 1);
- host_denied_forget(h);
  h->announce_lost = 0;
 }
 
-/** host_announced_by_id - The held edit the engine's own tool id @id names, or -1 for none. */
+/** host_announced_by_id_path - The edit not yet refused that the engine's tool id @id names for @path, or -1. */
+static int host_announced_by_id_path(wpe_host *h, const char *id, const char *path)
+{
+ int i;
+ if (!id || !id[0] || !path) return -1;
+ for (i = 0; i < h->nannounced; i++) {
+  struct host_announced *e = &h->announced[i];
+  if (!e->denied && e->id && !strcmp(e->id, id) && !strcmp(e->path, path)) return i;
+ }
+ return -1;
+}
+
+/** host_announced_by_id - The first edit not yet refused that the engine's tool id @id names, or -1. */
 static int host_announced_by_id(wpe_host *h, const char *id)
 {
  int i;
  if (!id || !id[0]) return -1;
  for (i = 0; i < h->nannounced; i++)
-  if (h->announced[i].id && !strcmp(h->announced[i].id, id)) return i;
+  if (!h->announced[i].denied && h->announced[i].id && !strcmp(h->announced[i].id, id)) return i;
  return -1;
 }
 
-/** host_announced_by_path - The held edit that has no id and names @path, or -1 for none. */
+/** host_announced_by_path - The first edit not yet refused that names @path, with an id or without, or -1. */
 static int host_announced_by_path(wpe_host *h, const char *path)
 {
  int i;
  if (!path || !path[0]) return -1;
  for (i = 0; i < h->nannounced; i++)
-  if (!h->announced[i].id && !strcmp(h->announced[i].path, path)) return i;
+  if (!h->announced[i].denied && !strcmp(h->announced[i].path, path)) return i;
  return -1;
 }
 
 /**
- * host_denied_keep - Remember the held edit at @i as one the user denied, by its id and file.
- * @h: the session; @i: the index of a held edit that has an id.
- *
- * What the user gets: if the engine's result for that id later says the edit was done, the pane
- * says an edit the user refused was reported as done.  The note lives only until the turn ends.
- * When it cannot be kept for want of memory the turn's end says the review may miss a file.
- */
-static void host_denied_keep(wpe_host *h, int i)
-{
- struct host_announced *grown, *to;
- char *idcopy, *pathcopy;
- if (h->ndenied >= h->denied_cap) {
-  int cap = h->denied_cap ? h->denied_cap * 2 : 4;
-  grown = realloc(h->denied, (size_t)cap * sizeof *grown);
-  if (!grown) { h->announce_lost = 1; return; }
-  h->denied = grown;
-  h->denied_cap = cap;
- }
- idcopy = strdup(h->announced[i].id);
- pathcopy = strdup(h->announced[i].path);
- if (!idcopy || !pathcopy) {
-  free(idcopy); free(pathcopy);
-  h->announce_lost = 1;
-  return;
- }
- to = &h->denied[h->ndenied++];
- to->id = idcopy;
- to->path = pathcopy;
- WPE_FMT_SHOWN(to->sha, "%s", h->announced[i].sha);
-}
-
-/**
- * host_announced_denied - The user said no to an edit: forget the held edit the denial answers.
+ * host_announced_denied - An edit's request was answered no: end the held edit it asked about.
  * @h: the session; @id: the tool id the permission request carried, NULL when it carried none;
- * @path: the file the request names, NULL when it names none.
+ * @path: the file the request names, NULL when it names none; @by: HOST_DENIED_BY_USER when the
+ * user was asked and said no, HOST_DENIED_BY_EDITOR when the editor refused by itself.
  *
  * An edit that gave no tool id is told at the turn's end as written, and one with an id when its
  * result arrives.  One whose permission was denied wrote nothing, so neither may say "written with
- * no copy" for it.  The id is the engine's own name for the tool it asked about, so the denial
- * drops that edit however the request spelled the file; only a request with no id is left to match
- * one held edit by its path, and that one has no id either.  An edit with an id is kept apart until
- * its result: if that says done, the user is told a refused edit was reported as done.
+ * no copy" for it.  The id is the engine's own name for the tool it asked about: the edit is the
+ * one with that id and that file, else the one with that id however the request spelled the file.
+ * Only a request with no id is matched by its file, whether the held edit has an id or not.  An
+ * edit with an id stays held and marked until its result: if that says done, the editor is told a
+ * refused edit was reported as done.  One without an id is dropped.  A request that finds nothing
+ * (it came before the engine's announcement, or names an id nothing holds) leaves a marked entry,
+ * so its announcement is met and no other edit of the same file is touched.
  * One entry goes per denial, so an unasked edit of the same file in the same turn is still told.
  */
-static void host_announced_denied(wpe_host *h, const char *id, const char *path)
+static void host_announced_denied(wpe_host *h, const char *id, const char *path, int by)
 {
- int at = host_announced_by_id(h, id);
- if (at < 0) at = host_announced_by_path(h, path);
- if (at < 0) return;
- if (h->announced[at].id) host_denied_keep(h, at);
- host_announced_drop(h, at);
+ int at = host_announced_by_id_path(h, id, path);
+ if (at < 0) at = host_announced_by_id(h, id);
+ if (at < 0 && !(id && id[0])) at = host_announced_by_path(h, path);
+ if (at < 0) {
+  if (id && id[0]) host_hold(h, id, path ? path : "", NULL, by, 0);
+  return;
+ }
+ if (!h->announced[at].id) {
+  host_announced_drop(h, at);
+  return;
+ }
+ h->announced[at].denied = by;
 }
 
 /**
@@ -1526,10 +1551,9 @@ static void host_announced_end_turn(wpe_host *h, const wpe_host_events *ev, void
 {
  while (h->nannounced > 0) {
   struct host_announced *last = &h->announced[h->nannounced - 1];
-  if (!last->id && ev->on_file_written) ev->on_file_written(last->path, last->sha[0] ? last->sha : NULL, ud);
+  if (!last->id && !last->denied && ev->on_file_written) ev->on_file_written(last->path, last->sha[0] ? last->sha : NULL, ud);
   host_announced_drop(h, h->nannounced - 1);
  }
- host_denied_forget(h);
  if (h->announce_lost && ev->on_notice) ev->on_notice(HOST_EDIT_LOST_LINE, ud);
  h->announce_lost = 0;
 }
@@ -1542,24 +1566,21 @@ static void host_announced_end_turn(wpe_host *h, const wpe_host_events *ev, void
  * An edit the user denied, or one that failed, comes back as an error and writes nothing, so
  * the editor is not told of it and no file is listed as changed that was not.  A denied edit
  * whose result says it was done is never an ordinary written edit: the editor is told, through
- * on_denied_written, that an edit the user refused was reported as done.
+ * on_denied_written, that an edit the user (or the editor) refused was reported as done.
  */
 static void host_resolve_edit(wpe_host *h, const char *id, int is_error,
                               const wpe_host_events *ev, void *ud)
 {
  int i;
  for (i = 0; id && i < h->nannounced; i++) {
-  if (!h->announced[i].id || strcmp(h->announced[i].id, id)) continue;
-  if (!is_error && ev->on_file_written) ev->on_file_written(h->announced[i].path, h->announced[i].sha[0] ? h->announced[i].sha : NULL, ud);
+  struct host_announced *e = &h->announced[i];
+  if (!e->id || strcmp(e->id, id)) continue;
+  if (e->denied) {
+   if (!is_error && ev->on_denied_written) ev->on_denied_written(e->path, e->denied == HOST_DENIED_BY_USER, ud);
+  } else if (!is_error && ev->on_file_written) {
+   ev->on_file_written(e->path, e->sha[0] ? e->sha : NULL, ud);
+  }
   host_announced_drop(h, i);
-  return;
- }
- for (i = 0; id && i < h->ndenied; i++) {
-  if (strcmp(h->denied[i].id, id)) continue;
-  if (!is_error && ev->on_denied_written) ev->on_denied_written(h->denied[i].path, h->denied[i].sha[0] ? h->denied[i].sha : NULL, ud);
-  free(h->denied[i].id);
-  free(h->denied[i].path);
-  h->denied[i] = h->denied[--h->ndenied];
   return;
  }
 }
@@ -2112,7 +2133,8 @@ static void host_handle_line(wpe_host *h, const char *line,
    allow = ev->on_permission
      ? ev->on_permission(tool, host_tool_arg(tool, inp), &cx.act, why, sizeof why, ud) : 0;
    host_act_free(&cx);
-   if (!allow && host_is_edit_tool(tool)) host_announced_denied(h, useid, host_tool_path(inp));
+   if (!allow && host_is_edit_tool(tool))
+    host_announced_denied(h, useid, host_tool_path(inp), why[0] ? HOST_DENIED_BY_EDITOR : HOST_DENIED_BY_USER);
    host_answer_permission(h, reqid, allow, inp, why);
   }
  }
@@ -2206,7 +2228,6 @@ void wpe_host_free(wpe_host *h)
  wpe_http_stream_free(&h->hs);
  host_announced_discard(h);
  free(h->announced);
- free(h->denied);
  free(h);
 }
 

@@ -22619,6 +22619,10 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
  return ok;
 }
 
+/* The longest name of a file one pane sentence about an engine's edit carries: a longer path is cut
+   to it and ends in "...", so the words of the sentence are never the part that is cut. */
+#define HOST_SHOWN_PATH_ROOM 200
+
 /**
  * host_say_unplaced_edit - Say that an edit the engine reported names a place the editor cannot judge.
  * @f: the window the pane belongs to; @path: the path the engine's edit named, or NULL.
@@ -22630,7 +22634,8 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
 static void host_say_unplaced_edit(FENSTER *f, const char *path)
 {
  char line[WPE_AI_REFUSAL_LINE_MAX];
- const char *named = path ? path : "";
+ char named[HOST_SHOWN_PATH_ROOM] = "";
+ (void)WPE_FMT_SHOWN(named, "%s", path ? path : "");
  wpe_ai_trace("host edit names no place the editor can judge: %s", named);
  if (WPE_FMT_SHOWN(line, "an edit named %s, a place the editor cannot judge: the review may not "
                          "list it", named) != WPE_FMT_FAILED)
@@ -22659,25 +22664,33 @@ static void host_ev_written(const char *path, const char *sha, void *ud)
 }
 
 /**
- * host_ev_denied_written - The engine reported as done an edit the user refused.
- * @path: the file the refused edit named; @ud: the pane's window.
+ * host_ev_denied_written - The engine reported as done an edit that was refused.
+ * @path: the file the refused edit named; @by_user: 1 when the user was asked and said no, 0 when
+ * the editor refused by itself; @ud: the pane's window.
  *
  * What the user gets: a refused edit is never listed as an ordinary written edit, but when the
- * engine says it was done anyway the pane says so plainly, naming the file, and the review lists
- * the file as changed with no copy, as it does for any write the editor could not copy first.
+ * engine says it was done anyway the pane says so plainly, naming the file (cut and marked when it
+ * is long), in words true of who refused it.  When the file changed (the checkpoint looked at it
+ * and it is no longer that file) the review lists it as changed with no copy, as for any write the
+ * editor could not copy first; when it did not, the pane says it is as it was.
  */
-static void host_ev_denied_written(const char *path, const char *sha, void *ud)
+static void host_ev_denied_written(const char *path, int by_user, void *ud)
 {
  FENSTER *f = ud;
  char line[WPE_AI_REFUSAL_LINE_MAX];
+ char named[HOST_SHOWN_PATH_ROOM] = "";
  char place[WPE_PATH_RESOLVED_MAX];
- if (WPE_FMT_SHOWN(line, "an edit you refused was reported as done: %s", path ? path : "") != WPE_FMT_FAILED)
+ const char *refuser = by_user ? "you" : "the editor";
+ (void)WPE_FMT_SHOWN(named, "%s", path ? path : "");
+ if (WPE_FMT_SHOWN(line, "an edit %s refused was reported as done: %s", refuser, named) != WPE_FMT_FAILED)
   wpe_ai_pane_error(f, line);
  if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) {
   host_say_unplaced_edit(f, path);
   return;
  }
- wpe_ai_checkpoint_changed(f, place, WPE_AI_WRITER_HOSTED);
+ if (wpe_ai_checkpoint_changed(f, place, WPE_AI_WRITER_HOSTED)) return;
+ if (WPE_FMT_SHOWN(line, "%s is as it was", named) != WPE_FMT_FAILED)
+  wpe_ai_pane_error(f, line);
 }
 
 static const wpe_host_events g_host_ev = {

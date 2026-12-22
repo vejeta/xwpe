@@ -965,7 +965,7 @@ WpeAiCover wpe_ai_checkpoint_before_write(struct FNST *f, const char *real, WpeA
 void  wpe_ai_checkpoint_wrote(struct FNST *f, const char *path, WpeAiWriter who, const char *sha);
 /* The same listing for a file whose new bytes are not known to be the writer's: nothing is noted
  * as the writer's own text, so a later write keeps the text it replaces in a .bak. */
-void  wpe_ai_checkpoint_changed(struct FNST *f, const char *path, WpeAiWriter who);
+int   wpe_ai_checkpoint_changed(struct FNST *f, const char *path, WpeAiWriter who);
 /* After the run: compute what changed on disk, write it to Messages as
  * `path:line: [AI] ...` lines registered for Alt-T / Alt-V, and run the
  * review loop (a = keep all, r = revert all, f = file by file, c = commit). */

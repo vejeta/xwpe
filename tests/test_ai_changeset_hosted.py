@@ -63,7 +63,9 @@ HOST_TURN_ENDED = "host result is_error=0"
 # named), "says_written" (its result reports the edit as done whatever the editor answered)
 # and "ask_path" (its request spells the file another way than its tool_use did).  "old" is the
 # text an Edit says it replaces (default the file as it is) and "nowrite" makes an engine report
-# an edit done without writing it.  "noid"
+# an edit done without writing it.  "ask_noid" leaves the id out of the request only, "ask_id"
+# gives the request an id no tool has, "ask_first" sends the request before the tool_use and
+# "use_id" gives two edits one tool id.  "noid"
 # leaves the id out of the tool_use and out of the request, as an engine that gives none.
 STUB = textwrap.dedent('''\
     import os, sys, json
@@ -79,8 +81,10 @@ STUB = textwrap.dedent('''\
                 old = ""
             return {"file_path": e["path"], "old_string": e.get("old", old), "new_string": e["text"]}
         return {"file_path": e["path"], "content": e["text"]}
+    def uid(n, e):                               # the id of the tool: its own, or one two edits share
+        return e.get("use_id") or "toolu_%%d" %% n
     def use(n, e):
-        blk = {"type": "tool_use", "id": "toolu_%%d" %% n, "name": e["tool"],
+        blk = {"type": "tool_use", "id": uid(n, e), "name": e["tool"],
                "input": keys(e)}
         if e.get("noid"):
             del blk["id"]
@@ -90,8 +94,10 @@ STUB = textwrap.dedent('''\
         if e.get("ask_path") is not None:      # the request spells the file another way
             inp["file_path"] = e["ask_path"]
         req = {"subtype": "can_use_tool", "tool_name": e["tool"], "input": inp}
-        if not e.get("noid"):
-            req["tool_use_id"] = "toolu_%%d" %% n   # the id of the tool the request asks about
+        if e.get("ask_id"):                      # an id no tool of the turn has
+            req["tool_use_id"] = e["ask_id"]
+        elif not e.get("noid") and not e.get("ask_noid"):
+            req["tool_use_id"] = uid(n, e)       # the id of the tool the request asks about
         emit({"type": "control_request", "request_id": "r%%d" %% n, "request": req})
         line = sys.stdin.readline()
         if PLAN.get("said"):                     # what the editor told the engine, for a row to read
@@ -115,9 +121,9 @@ STUB = textwrap.dedent('''\
             return
         with open(e["path"], "w") as fh:
             fh.write(e["text"])
-    def result(n, ok):
+    def result(n, e, ok):
         emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result",
-              "tool_use_id": "toolu_%%d" %% n, "is_error": not ok,
+              "tool_use_id": uid(n, e), "is_error": not ok,
               "content": "done" if ok else "Denied by the user"}]}})
     sys.stdin.readline()
     emit({"type": "system", "subtype": "init", "session_id": "m"})
@@ -125,17 +131,21 @@ STUB = textwrap.dedent('''\
     if PLAN["batch"]:
         for n, e in enumerate(edits): use(n, e)
         for e in edits: write(e)
-        for n, e in enumerate(edits): result(n, True)
+        for n, e in enumerate(edits): result(n, e, True)
     else:
         for n, e in enumerate(edits):
             if e.get("early"): use(n, e)         # announced before any is asked about
         for n, e in enumerate(edits):
             pre(e)
-            if not e.get("early"): use(n, e)
-            ok = ask(n, e) if e["ask"] else True
+            if e.get("ask_first") and e["ask"]:  # its request comes before its tool_use
+                ok = ask(n, e)
+                use(n, e)
+            else:
+                if not e.get("early"): use(n, e)
+                ok = ask(n, e) if e["ask"] else True
             said_done = ok or bool(e.get("says_written"))   # an engine that writes and reports done anyway
             if said_done and not e.get("nowrite"): write(e)
-            result(n, said_done)
+            result(n, e, said_done)
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "STUBDONE"}]}})
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
     for _line in sys.stdin:                  # a session stays open until the editor ends it
@@ -558,18 +568,20 @@ def test_a_denied_edit_the_engine_reports_done_is_told_as_refused(tmp_path):
 # @scenario SC-ai-checkpoint-hosted-20
 def test_a_denied_edit_reported_done_on_a_file_with_no_copy_is_listed_changed_no_copy(tmp_path):
     """big.bin is one byte over what a before image holds, so the checkpoint holds no copy.  The
-    user answers n, the engine writes it and reports it done anyway: the pane says an edit the user
-    refused was reported as done, and the review lists big.bin as changed, no copy.  The editor
-    refuses a write of a file that size itself, so no box is shown."""
+    editor refuses a write of a file that size itself, so no box is shown and nobody was asked:
+    the engine writes it and reports it done anyway, and the pane says an edit the editor refused
+    was reported as done (not one you refused), and the review lists big.bin as changed, no copy."""
     def prepare():
         (tmp_path / "big.bin").write_bytes(b"y" * (TOO_LARGE_BYTES + 1))
     edit = _edit("big.bin")
     edit["ask_path"] = str(tmp_path / "big.bin")
     edit["says_written"] = True
     with _hosted_run(tmp_path, "snapshot", "ask", [edit], prepare=prepare) as (s, trace):
-        pane = _pane(s, ["an edit you refused was reported as done"])
+        pane = _pane(s, ["an edit the editor refused was reported as done"])
         rows = _messages(s)
-    assert "an edit you refused was reported as done" in pane.replace("\n", ""), pane
+    flat = pane.replace("\n", "")
+    assert "an edit the editor refused was reported as done" in flat, pane
+    assert "you refused" not in flat, "the pane says the user refused what nobody asked:\n" + pane
     assert _changed_row("big.bin", rows), "big.bin is not listed as changed, no copy:\n" + rows
 
 
@@ -877,3 +889,98 @@ def test_a_refused_edit_reported_done_does_not_take_the_users_bytes_for_the_engi
         kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
     assert written == SECOND_TEXT, "the engine's Write did not land"
     assert kept == USER_EDIT, "the user's text is in no file: u.c.bak is %r" % kept
+
+
+REFUSED_DONE = "an edit you refused was reported as done"
+
+
+def _refused_and_reported_done(tmp_path, edits, prepare=None, policy="ask", answer="n"):
+    """The pane (flat), the trace and the review of a run whose engine reports refused edits done."""
+    def seed():
+        _user_file(tmp_path / "notes")
+        _user_file(tmp_path / "other")
+        if prepare:
+            prepare()
+    with _hosted_run(tmp_path, "snapshot", policy, edits, prepare=seed, answer=answer) as (s, trace):
+        pane = _pane(s, ["host", "notes"])
+        rows = _messages(s)
+        text = _full_trace(trace)
+    return pane.replace("\n", ""), text, rows
+
+
+# @scenario SC-ai-checkpoint-hosted-22
+def test_a_refused_edit_reported_done_with_nothing_written_leaves_the_file_as_it_was(tmp_path):
+    """The user answers n and the engine reports the edit done without writing it.  The pane says
+    the report and that the file is as it was; nothing is told to the checkpoint as written and
+    the review stays empty."""
+    edit = dict(_edit("notes"), says_written=True, nowrite=True)
+    flat, text, rows = _refused_and_reported_done(tmp_path, [edit])
+    assert REFUSED_DONE in flat, flat
+    assert "notes is as it was" in flat, "the pane does not say the file is as it was:\n" + flat
+    assert WROTE_NO_COPY not in flat, "the pane says a file was written that was not:\n" + flat
+    assert "checkpoint wrote" not in text, "an unchanged file was told as written:\n" + text
+    assert "no files changed" in rows, "the review is not empty:\n" + rows
+
+
+# @scenario SC-ai-checkpoint-hosted-23
+def test_the_words_for_a_refused_edit_say_who_refused_it(tmp_path):
+    """An Edit whose old text is not in the file is refused by the editor with no box, the engine
+    reports it done: the pane says the editor refused it, never that the user did."""
+    edit = dict(_edit("notes", tool="Edit"), old="a text that is not in the file\n",
+                says_written=True, nowrite=True)
+    flat, text, rows = _refused_and_reported_done(tmp_path, [edit], policy="auto", answer=None)
+    assert "an edit the editor refused was reported as done" in flat, flat
+    assert "you refused" not in flat, "the pane says the user refused what nobody asked:\n" + flat
+
+
+# @scenario SC-ai-checkpoint-hosted-24
+def test_a_path_too_long_to_hold_keeps_the_sentence_and_loses_the_path_end(tmp_path):
+    """The engine names a path of 6000 bytes.  The pane keeps the words of the sentence and the cut
+    path ends in `...`, where the path used to take the whole line and the words were lost."""
+    edit = dict(_edit("~/" + "d" * 6000, ask=False), elsewhere=True)
+    with _hosted_run(tmp_path, "snapshot", "auto", [edit]) as (s, trace):
+        pane = _pane(s, ["a place the editor cannot judge"])
+    flat = pane.replace("\n", "")
+    assert "a place the editor cannot judge: the review may not list it" in flat, "the sentence is lost:\n" + pane
+    assert "..." in flat, "the cut path is not marked:\n" + pane
+
+
+# @scenario SC-ai-checkpoint-hosted-25
+def test_a_denial_whose_request_has_no_id_ends_the_edit_that_has_one(tmp_path):
+    """The engine's tool_use carries an id and its request none.  The denial finds the edit by its
+    file, so it is not told as an ordinary write when the engine reports it done."""
+    edit = dict(_edit("notes"), says_written=True, ask_noid=True)
+    flat, text, rows = _refused_and_reported_done(tmp_path, [edit])
+    assert REFUSED_DONE in flat, "the refused edit was not told as refused:\n" + flat
+
+
+# @scenario SC-ai-checkpoint-hosted-26
+def test_a_denial_that_comes_before_the_tool_use_ends_the_edit_when_it_arrives(tmp_path):
+    """The engine sends its request before its tool_use.  The denial is met by the announcement."""
+    edit = dict(_edit("notes"), says_written=True, ask_first=True)
+    flat, text, rows = _refused_and_reported_done(tmp_path, [edit])
+    assert REFUSED_DONE in flat, "the refused edit was not told as refused:\n" + flat
+
+
+# @scenario SC-ai-checkpoint-hosted-27
+def test_a_denial_naming_an_id_nothing_holds_leaves_an_unasked_edit_of_the_file_told(tmp_path):
+    """An edit with no id was written without asking.  A denial then names an id no tool has, for
+    the same file.  The denial ends nothing it cannot name: the unasked write is still told."""
+    unasked = dict(_edit("notes", ask=False), noid=True)
+    asked = dict(_edit("notes"), ask_id="toolu_nothing_holds_this")
+    flat, text, rows = _refused_and_reported_done(tmp_path, [unasked, asked])
+    assert WROTE_NO_COPY in flat, "the unasked write was dropped by a denial that named another id:\n" + flat
+    assert len(re.findall(r"checkpoint wrote", text)) == 1, text
+
+
+# @scenario SC-ai-checkpoint-hosted-28
+def test_a_denial_of_one_of_two_edits_that_share_an_id_names_the_refused_file(tmp_path):
+    """Two edits carry one tool id.  The second is refused by the editor (its old text is not in
+    the file) and reported done.  The pane names that file, not the first."""
+    first = dict(_edit("notes"), use_id="toolu_shared")
+    second = dict(_edit("other", tool="Edit"), use_id="toolu_shared", old="a text that is not there\n",
+                  says_written=True, nowrite=True)
+    flat, text, rows = _refused_and_reported_done(tmp_path, [first, second], policy="auto", answer=None)
+    said = "an edit the editor refused was reported as done: "
+    assert said in flat, flat
+    assert flat.split(said, 1)[1].startswith("other"), "the pane names the wrong file:\n" + flat

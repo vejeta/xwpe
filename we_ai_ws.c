@@ -2504,12 +2504,20 @@ void wpe_ai_checkpoint_wrote(FENSTER *f, const char *path, WpeAiWriter who, cons
  * as for any write the editor learned of afterwards.  Unlike wpe_ai_checkpoint_wrote it does not
  * take the bytes on disk for the text the engine's own write left: whose bytes they are is not
  * known (an edit the user refused, reported as done), so the next write over them keeps the text
- * in a .bak instead of losing the user's own.
+ * in a .bak instead of losing the user's own.  A file the checkpoint looked at and that is still
+ * the file it looked at did not change: nothing is listed or said, and the answer is 0, so the
+ * caller can say the engine's report was only a report.  Any other file is listed, answer 1.
+ * Return: 0 when the file is as the checkpoint saw it, 1 otherwise.
  */
-void wpe_ai_checkpoint_changed(FENSTER *f, const char *path, WpeAiWriter who)
+int wpe_ai_checkpoint_changed(FENSTER *f, const char *path, WpeAiWriter who)
 {
- if (!ck_mode || !ck_rec) return;
+ WsDoorFacts x;
+ if (!ck_mode || !ck_rec) return 1;
+ ws_door_facts(path, &x);
+ if (x.then == WPE_CK_THEN_LISTED && wpe_seen_known(&x.now) &&
+     wpe_seen_judge_untouched(&x.seen, &x.now) == WPE_SEEN_SAME) return 0;
  ws_declare_changed(f, path, who);
+ return 1;
 }
 
 /* The checkpoint is one family the user waits for: its gits share one box, one Esc and one limit
