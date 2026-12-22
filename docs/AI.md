@@ -711,9 +711,12 @@ are never folded and stay the same bytes from turn to turn. The pane says
 messages and the newest exchange alone do not fit, the run moves to the
 `AIModelFallback` model if its window is larger (`[agent] the task does not fit
 this model's window (8k): using big (32k)`), and otherwise ends with `[AI] this
-task does not fit the model's window` and the three ways out: a larger
-`AIContextTokens`, a shorter task or project instructions, or a model with a
-larger window as `AIModelFallback` (`agent end reason=window`); nothing is sent
+task does not fit the model's window` and the ways out that apply: a larger
+`AIContextTokens`, a shorter task or project instructions, and about
+`AIModelFallback` one of three things: set one with a larger window, when none
+is set; the one set has no larger window or its window could not be read, when
+that is why the task did not move; or that the fallback was tried and its
+window is too small as well (`agent end reason=window`); nothing is sent
 first. The fallback model is used only when the server itself told its window
 (its profile is read when the task starts); a window nobody could read is not
 trusted. A server that answers that the prompt is too long (Ollama and

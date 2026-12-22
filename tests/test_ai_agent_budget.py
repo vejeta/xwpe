@@ -20,7 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace, wait_until
+from wpe_driver import (WpeSession, ALT, WPE_BIN, wait_trace, wait_until, pane_rows,
+                        pane_logical_lines)
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 40
@@ -54,6 +55,12 @@ def _wait_trace(s, tmp_path, needle, count=1):
 
 def _screen(s):
     return "\n".join(s.display())
+
+
+def _flat(screen):
+    """The screen with every run of blanks and line breaks as one space, so a
+    sentence the pane wrapped reads as written."""
+    return " ".join(screen.split())
 
 
 def _agent(s, task):
@@ -290,7 +297,8 @@ def _stub_run(tmp_path, fallback, windows=None):
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             _agent(s, "read the data file")
             assert _wait_trace(s, tmp_path, "agent end reason="), _trace(tmp_path)
-            screen = _screen(s)
+            disp = s.display()
+            screen = "\n".join(pane_logical_lines(pane_rows(disp)))     # the pane's own lines, unwrapped
         return list(srv.models), screen
     finally:
         srv.stop()
@@ -313,6 +321,9 @@ def test_a_fallback_whose_window_the_server_reports_as_small_is_not_moved_to(tmp
     assert models == ["small"], models
     assert "agent fallback" not in trace, trace
     assert "agent end reason=window" in trace, trace
+    said = _flat(screen)
+    assert "AIModelFallback (big) is set but its window (4k) is no larger" in said, screen
+    assert "set AIModelFallback to a model" not in said, screen
 
 
 # @scenario SC-ai-agent-126
@@ -324,6 +335,9 @@ def test_a_fallback_whose_window_nobody_could_read_is_not_trusted(tmp_path):
     assert models == ["small"], models
     assert "agent fallback" not in trace, trace
     assert "agent end reason=window" in trace, trace
+    said = _flat(screen)
+    assert "AIModelFallback (big) is set but the server did not tell its window" in said, screen
+    assert "set AIModelFallback to a model" not in said, screen
 
 
 # @scenario SC-ai-agent-126
@@ -334,6 +348,7 @@ def test_a_task_that_outgrows_a_small_window_with_no_fallback_is_refused(tmp_pat
     assert "agent refuse reason=window" in trace, trace
     assert "agent end reason=window" in trace, trace
     assert "AIContextTokens" in screen and "AIModelFallback" in screen, screen
+    assert "set AIModelFallback to a model with a larger window" in _flat(screen), screen
 
 
 def _chat_investigation_reply():

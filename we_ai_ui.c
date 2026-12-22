@@ -12072,7 +12072,8 @@ static void ai_conv_after_process(ai_async_op *op, int r);
 
 /* Room for the pane lines of a fold and of a refusal. */
 #define AI_FOLD_LINE_MAX   200
-#define AI_REFUSE_LINE_MAX 480
+#define AI_REFUSE_LINE_MAX 640
+#define AI_REFUSE_ADVICE_MAX 200   /* the fallback sentence of the refusal */
 /* Tokens in a "k", as the pane reads window sizes. */
 #define AI_TOKENS_PER_K    1024
 
@@ -12300,25 +12301,59 @@ static void ai_budget_fold(ai_async_op *op, size_t limit)
 }
 
 /**
+ * ai_refuse_advice - Say what the user can really do about a task that does not fit.
+ * @op: the refused task; @out, @size: the sentence's buffer.
+ *
+ * What the user gets: the way out that applies now. With no AIModelFallback
+ * set it says to set one; with one set it says why the task did not move
+ * to it (its window was never read, or is no larger), and a task already on
+ * the fallback is told that model's window is too small as well.
+ */
+static void ai_refuse_advice(const ai_async_op *op, char *out, size_t size)
+{
+ const char *fb = e_ai_model_fallback;
+ char win[16];
+ if (op->model) {
+  snprintf(out, size, "AIModelFallback (%.60s) was tried and its window is too small as well",
+           op->model);
+  return;
+ }
+ if (!fb || !*fb || (e_ai_model && !strcmp(fb, e_ai_model))) {
+  snprintf(out, size, "set AIModelFallback to a model with a larger window");
+  return;
+ }
+ if (!wpe_ai_window_measured(fb)) {
+  snprintf(out, size, "AIModelFallback (%.60s) is set but the server did not tell its window, "
+           "so the task cannot move to it: check the model name", fb);
+  return;
+ }
+ wpe_ai_tokens_short(wpe_ai_window_of_model(fb), win, sizeof win);
+ snprintf(out, size, "AIModelFallback (%.60s) is set but its window (%s) is no larger: "
+          "choose a model with more room", fb, win);
+}
+
+/**
  * ai_budget_refuse - End a task that does not fit the window, in words that say what to do.
  * @op: the task; @need: the bytes the next turn needs; @have: the bytes the window allows.
  *
- * What the user gets: a line that names the numbers and the three ways out
- * (a larger window, a shorter task, a larger-window fallback model), and
- * nothing is sent to a model that would have cut the start of the task.
+ * What the user gets: a line that names the numbers and the ways out that
+ * apply (a larger window, a shorter task, and what the fallback model
+ * setting can or cannot do now), and nothing is sent to a model that would
+ * have cut the start of the task.
  */
 static void ai_budget_refuse(ai_async_op *op, size_t need, size_t have)
 {
- char line[AI_REFUSE_LINE_MAX], win[16];
+ char line[AI_REFUSE_LINE_MAX], win[16], advice[AI_REFUSE_ADVICE_MAX];
  wpe_ai_tokens_short(wpe_ai_window_of_model(op->model), win, sizeof win);
  wpe_ai_trace("agent refuse reason=window need=%ld have=%ld", wpe_ai_tokens_for_bytes(need),
               wpe_ai_tokens_for_bytes(have));
  if (e_window_is_open(op->cn, op->f)) {
+  ai_refuse_advice(op, advice, sizeof advice);
   WPE_FMT_SHOWN(line, "[AI] this task does not fit the model's window (ctx %s): the next "
                 "request needs about %ldk tokens and %ldk are free. Raise AIContextTokens, "
-                "shorten the task or the project instructions, or set AIModelFallback to a "
-                "model with a larger window", win, wpe_ai_tokens_for_bytes(need) / AI_TOKENS_PER_K,
-                wpe_ai_tokens_for_bytes(have) / AI_TOKENS_PER_K);
+                "shorten the task or the project instructions; %s", win,
+                wpe_ai_tokens_for_bytes(need) / AI_TOKENS_PER_K,
+                wpe_ai_tokens_for_bytes(have) / AI_TOKENS_PER_K, advice);
   ai_pane(op->f, line, AI_ROLE_ERROR, 0);
  }
  if (!op->run_start)

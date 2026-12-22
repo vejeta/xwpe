@@ -326,7 +326,10 @@ When the task's own messages and the newest exchange do not fit, the run moves
 to the @code{AIModelFallback} model if the server itself reported a larger window
 for it, and otherwise ends
 with @samp{[AI] this task does not fit the model's window}, which names the
-three ways out (@samp{agent end reason=window}).  A server that answers that the
+ways out that apply (@samp{agent end reason=window}).  About
+@code{AIModelFallback} it says to set one when none is set, and when one is
+set it says why the task did not move to it: its window is no larger, or the
+server did not tell it, or it was tried and is too small as well.  A server that answers that the
 prompt is too long gets the conversation folded to half and asked again once.
 The chat's investigation is
 cut to the same room and always keeps the newest question you typed.
