@@ -30,6 +30,16 @@
 #define RUN_TRACE_FAILED_FMT   "run folder: %s cannot hold it (%s), using %s"
 #define RUN_TRACE_LOST_FMT     "run folder: could not be removed: %s"
 
+/** What the user reads when TMPDIR could not hold the folder (the editor goes on, in the folder named last)
+ * and when no folder could be made at all (the editor ends).  Each says the folder, the reason and the way out. */
+#define RUN_TMPDIR_ENV         "TMPDIR"
+#define RUN_TROUBLE_FMT        "TMPDIR %s: %s. Using %s; set TMPDIR to a folder you can write, with room."
+#define RUN_FAILURE_FMT        "xwpe: cannot make its temporary folder in %s: %s. " \
+                               "Free some room there, or set TMPDIR to a folder you can write."
+#define RUN_FAILURE_UNKNOWN    "xwpe: cannot make its temporary folder. Set TMPDIR to a folder you can write, with room."
+static char run_trouble[WPE_PATH_SIZE * 2];
+static char run_failure[WPE_PATH_SIZE * 2];
+
 /** What the editor tells the user when something of the folder stayed. */
 #define RUN_STAY_FMT           "xwpe: the temporary folder could not be removed: %s\n"
 
@@ -243,6 +253,59 @@ static void run_record_write(const char *path)
 }
 
 /**
+ * run_trouble_note - Keep what the user has to be told when the folder is not made where TMPDIR names.
+ * @named: the folder TMPDIR named (or the base that could not hold it); @why: the reason, in words;
+ * @used: the folder the editor made it in instead.
+ */
+static void run_trouble_note(const char *named, const char *why, const char *used)
+{
+ if (WPE_FMT_WHOLE(run_trouble, RUN_TROUBLE_FMT, named ? named : "", why ? why : "",
+                    used ? used : "") != WPE_FMT_OK)
+  run_trouble[0] = '\0';
+}
+
+/**
+ * run_tried_note - Keep the last folder the editor tried to make its folder in, and why it could not.
+ * @base: the folder; @err: the errno of the refusal.
+ */
+static void run_tried_note(const char *base, int err)
+{
+ if (WPE_FMT_WHOLE(run_failure, RUN_FAILURE_FMT, base, strerror(err)) != WPE_FMT_OK)
+  run_failure[0] = '\0';
+}
+
+/**
+ * wpe_run_folder_trouble - The line to tell the user when TMPDIR could not hold the folder.
+ * @buf/@n: receive it.
+ * Return: 0 with the line, -1 when nothing needs saying.
+ *
+ * What the user gets: a TMPDIR that names no folder, or one he cannot write or that is full, no
+ * longer sends his scratch files to /tmp in silence: the line names what TMPDIR said, why it was not
+ * used, where the folder is made instead, and what to do.
+ */
+int wpe_run_folder_trouble(char *buf, size_t n)
+{
+ if (run_trouble[0] == '\0')
+  return -1;
+ return wpe_fmt_shown(buf, n, "%s", run_trouble) == WPE_FMT_FAILED ? -1 : 0;
+}
+
+/**
+ * wpe_run_folder_failure - The sentence for an editor that cannot make its folder anywhere.
+ * @buf/@n: receive it.
+ * Return: 0 with the sentence, -1 when it could not be made.
+ *
+ * What the user gets: the folder that refused, the system's reason and what to do, where there was
+ * a bare "Xwpe: : Read-only file system" with no folder in it.
+ */
+int wpe_run_folder_failure(char *buf, size_t n)
+{
+ if (run_failure[0] == '\0')
+  return wpe_fmt_whole(buf, n, "%s", RUN_FAILURE_UNKNOWN) == WPE_FMT_OK ? 0 : -1;
+ return wpe_fmt_whole(buf, n, "%s", run_failure) == WPE_FMT_OK ? 0 : -1;
+}
+
+/**
  * wpe_run_folder_begin - Make the editor's temporary folder for this run.
  *
  * A user who sets $TMPDIR gets the folder there, and a stale or unsafe
@@ -258,16 +321,24 @@ int wpe_run_folder_begin(void)
  if (taken < 0 || wpe_tmp_fallback(fallback, sizeof fallback) != 0)
   return -1;
  if (taken == WPE_TMP_BASE_REFUSED)
+ {
   wpe_ui_trace(RUN_TRACE_REFUSED_FMT, why, base);
+  run_trouble_note(getenv(RUN_TMPDIR_ENV), why, base);
+ }
  if (run_folder_make_in(base, path, sizeof path) != 0)
  {
   int why = errno;
 
+  run_tried_note(base, why);
   if (strcmp(base, fallback) == 0)
    return -1;
   wpe_ui_trace(RUN_TRACE_FAILED_FMT, base, strerror(why), fallback);
+  run_trouble_note(base, strerror(why), fallback);
   if (run_folder_make_in(fallback, path, sizeof path) != 0)
+  {
+   run_tried_note(fallback, errno);
    return -1;
+  }
  }
  run_folder_publish(path);
  if (run_lock_take(path))

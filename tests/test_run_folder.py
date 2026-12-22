@@ -16,6 +16,10 @@ import stat
 
 import pytest
 
+import gui_owner
+import host_tools
+import wpe_driver
+from host_tools import needs
 from wpe_driver import WpeSession, wait_until
 
 TRACE_NAME = "ui.trace"
@@ -30,6 +34,12 @@ QUIT_DEADLINE_S = 10
 WORLD_WRITABLE = 0o777
 READ_ONLY = 0o500
 REFUSED_LINE = "run folder: TMPDIR refused"
+# What the bottom row says when TMPDIR could not hold the folder (the front of a long line is cut).
+STATUS_USING = "Using /tmp"
+STATUS_ADVICE = "set TMPDIR to a folder you can write"
+FAILURE_NAMES = "cannot make its temporary folder in /tmp: Read-only file system"
+FAILURE_ADVICE = "set TMPDIR to a folder you can write"
+UNSHARE_TIMEOUT_S = 30
 # How long an editor is given to end after a signal, and how long a save
 # that cannot finish is watched to show that it waits (before the scale).
 SIGNAL_END_DEADLINE_S = 10
@@ -110,6 +120,11 @@ def fall_back_and_start(tmp_path, bad_tmpdir):
             assert not folder.startswith(bad_tmpdir)
             assert REFUSED_LINE in trace_text(trace)
             assert PAINTED in "\n".join(w.display()), "the editor did not paint"
+            # The user is told, on the bottom row: where the folder is instead and what to do.
+            said = wait_until(w, lambda: STATUS_ADVICE in "\n".join(w.display(drain=0)), 10,
+                              what="the status row to say TMPDIR was not used")
+            assert said, "TMPDIR was set aside in silence:\n" + "\n".join(w.display(drain=0))
+            assert STATUS_USING in "\n".join(w.display(drain=0))
             quit_editor(w)
         assert not os.path.exists(folder), "the quit left " + folder
     finally:
@@ -339,3 +354,24 @@ def test_a_trace_shared_with_other_editors_does_not_name_another_editors_folder(
                 == os.path.realpath(first.owned.env["TMPDIR"]), first.run_folder()
             assert os.path.realpath(os.path.dirname(second.run_folder())) \
                 == os.path.realpath(second.owned.env["TMPDIR"]), second.run_folder()
+
+
+# @scenario SC-run-folder-03
+@needs("fact:bind-mount", "unshare", "mount")
+def test_a_start_that_can_make_no_folder_says_the_folder_and_the_way_out(tmp_path):
+    """/tmp is a folder the editor cannot write (made so in a mount of its own),
+    and TMPDIR names none: the editor ends and the user reads the folder that
+    refused, the system's reason and what to do, where there was a bare
+    "Xwpe: : Read-only file system"."""
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    steps = [host_tools.bind_step(closed, "/tmp"),
+             [host_tools.mount_program(), "-o", "remount,bind,ro", "/tmp"]]
+    starter = host_tools.own_mounts_editor(tmp_path, "/bin/sh", steps)
+    done = gui_owner.run_tool([starter, "-c", 'exec "$0" t.c 2>&1', wpe_driver.WPE_BIN],
+                              UNSHARE_TIMEOUT_S, input=b"", cwd=str(tmp_path),
+                              extra_env={"TERM": "xterm", "XWPE_LIB": wpe_driver.XWPE_LIB_DIR})
+    text = done.stdout.decode("utf-8", "replace")
+    assert FAILURE_NAMES in text, text[-400:]
+    assert FAILURE_ADVICE in text, text[-400:]
+    assert "Xwpe: :" not in text, text[-400:]

@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A TMPDIR that names no folder, or one you cannot write, no longer sends the
+  editor's scratch files to /tmp in silence: the bottom row says what TMPDIR
+  said, why it was not used and where the folder is instead, and what to do.
+  When no folder can be made at all (a full or read-only /tmp), the editor ends
+  with a sentence that names the folder that refused, the system's reason and
+  the way out, where it said "Xwpe: : Read-only file system".
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.

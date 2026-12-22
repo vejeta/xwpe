@@ -21,6 +21,14 @@
    fails). */
 int wpe_run_folder_begin(void);
 
+/* The line to tell the user when TMPDIR could not hold the folder and it was made elsewhere (what TMPDIR
+   said, why, where, what to do).  0 with the line, -1 when there is nothing to say. */
+int wpe_run_folder_trouble(char *buf, size_t n);
+
+/* The sentence for a start that could not make its folder anywhere: the folder that refused, the
+   reason, what to do.  0 with it, -1 when it could not be made. */
+int wpe_run_folder_failure(char *buf, size_t n);
+
 /* "<run folder>/<leaf>" into @buf.  0, or -1 when there is no folder (before
    the begin, or in a test that made none) or the path does not fit. */
 int wpe_run_path(char *buf, size_t n, const char *leaf);

@@ -445,6 +445,23 @@ static void e_fit_home_start(void)
  wpe_fit_set_home(home);
 }
 
+/**
+ * e_run_folder_say_trouble - Tell the user, once at the start, that TMPDIR could not hold the folder.
+ * @cn: the editor.
+ *
+ * What the user gets: a TMPDIR that names no folder, or one he cannot write or that is full, is said
+ * on the bottom row until the next key (what it said, why, where the folder is instead, what to do),
+ * where the scratch files used to go to /tmp with no word.
+ */
+static void e_run_folder_say_trouble(ECNT *cn)
+{
+ char line[WPE_PATH_SIZE * 2];
+
+ if (!cn || !cn->f[0] || wpe_run_folder_trouble(line, sizeof line) != 0)
+  return;
+ e_status_say_until_key(cn->f[0], line);
+}
+
 int main(int argc, char **argv)
 {
  FARBE *fb;
@@ -519,7 +536,12 @@ int main(int argc, char **argv)
  if (!(user_shell = getenv("SHELL"))) user_shell = DEF_SHELL;
  if (wpe_run_folder_begin() != 0)
  {
-  perror("Xwpe: ");
+  char sentence[WPE_PATH_SIZE * 2];
+
+  if (wpe_run_folder_failure(sentence, sizeof sentence) == 0)
+   fprintf(stderr, "%s\n", sentence);
+  else
+   perror("Xwpe: ");
   return 1;
  }
  wpe_run_folders_sweep();
@@ -591,6 +613,7 @@ int main(int argc, char **argv)
  else if (err > 0) e_error(e_msg[err], 0, cn->fb);
  e_opt_say_ignored_keys(cn);
  e_number_say_refused(cn);   /* joined to the line above, when there is one */
+ e_run_folder_say_trouble(cn);   /* a TMPDIR that could not hold the folder, said once on the status row */
  e_opt_say_file_missing(cn, E_OPT_NOT_READ);
  if (e_keys_notice_wanted()) e_keys_notice_shown(cn);
  if (new_profile && e_keys_ask_allowed()) e_keys_first_run(cn);
