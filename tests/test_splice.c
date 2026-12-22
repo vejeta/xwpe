@@ -643,6 +643,84 @@ static void case_a_step_is_not_reopened_after_a_change_that_kept_no_record(void)
  fixture_free();
 }
 
+/* A closed step that changed nothing, with its token. */
+static void empty_closed_step(WpeStepToken *t)
+{
+ e_buffer_step_begin(&buf);
+ e_buffer_step_end(&buf);
+ e_buffer_step_token(&buf, t);
+}
+
+/* @scenario SC-buffer-01 */
+static void case_a_later_change_is_joined_has_a_step_of_its_own_or_is_refused(void)
+{
+ WpeStepToken t;
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ resume_closed_step(&t);
+ chk("74 joined", e_buffer_step_later_begin(&buf, &t), E_BUFFER_STEP_JOINED);
+ chk("74 joined: a step is open", buf.step_depth, 1);
+ e_buffer_step_end(&buf);
+ fixture_free();
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ empty_closed_step(&t);
+ chk("74 own step after a step that changed nothing",
+     e_buffer_step_later_begin(&buf, &t), E_BUFFER_STEP_OWN);
+ chk("74 own: a step is open", buf.step_depth, 1);
+ e_buffer_step_end(&buf);
+ fixture_free();
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ empty_closed_step(&t);
+ e_buffer_cover_begin(&buf, NULL);      /* a change that kept no record */
+ e_buffer_delete_lines(&buf, 2, 1, E_BUFFER_STEP_NEW);
+ e_buffer_cover_end(&buf);
+ chk("74 refused after a change that kept no record",
+     e_buffer_step_later_begin(&buf, &t), E_BUFFER_STEP_REFUSED);
+ chk("74 refused: nothing is open", buf.step_depth, 0);
+ fixture_free();
+}
+
+/* @scenario SC-buffer-01 */
+static void case_an_undo_or_redo_with_nothing_to_take_back_leaves_a_token_good(void)
+{
+ WpeStepToken t;
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ resume_closed_step(&t);
+ chk("75 nothing to redo", buf.rd == NULL, 1);
+ e_buffer_redo(&buf, &scr);
+ chk("75 a redo with nothing to give back leaves the token good",
+     e_buffer_step_resume(&buf, &t), 1);
+ e_buffer_step_end(&buf);
+ fixture_free();
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ empty_closed_step(&t);
+ chk("75 nothing to undo", buf.ud == NULL, 1);
+ e_buffer_undo(&buf, &scr);
+ chk("75 an undo with nothing to take back leaves the token good",
+     e_buffer_step_later_begin(&buf, &t), E_BUFFER_STEP_OWN);
+ e_buffer_step_end(&buf);
+ fixture_free();
+}
+
+/* @scenario SC-buffer-01 */
+static void case_an_own_step_is_refused_while_a_step_is_open(void)
+{
+ WpeStepToken t;
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ empty_closed_step(&t);
+ e_buffer_step_begin(&buf);
+ chk("76 refused while a step is open", e_buffer_step_later_begin(&buf, &t),
+     E_BUFFER_STEP_REFUSED);
+ chk("76 and the open step is not nested", buf.step_depth, 1);
+ e_buffer_step_end(&buf);
+ fixture_free();
+}
+
 /* @scenario SC-buffer-01 */
 static void case_a_step_that_changed_nothing_is_never_reopened(void)
 {
@@ -4070,6 +4148,9 @@ int main(void)
  case_a_closed_step_is_reopened_for_a_later_change();
  case_a_step_is_not_reopened_after_the_list_moved();
  case_a_step_is_not_reopened_after_a_change_that_kept_no_record();
+ case_a_later_change_is_joined_has_a_step_of_its_own_or_is_refused();
+ case_an_undo_or_redo_with_nothing_to_take_back_leaves_a_token_good();
+ case_an_own_step_is_refused_while_a_step_is_open();
  case_a_step_that_changed_nothing_is_never_reopened();
  case_a_reopened_step_gives_back_the_block_from_before();
  case_covered_deletion_and_the_pocket();

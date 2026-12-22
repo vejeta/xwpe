@@ -6201,7 +6201,7 @@ int e_buffer_step_resume(BUFFER *b, const WpeStepToken *t)
  * rewrite no Ctrl-U takes back is seen too.
  * Return: 1 when nothing changed the text since the token, else 0.
  */
-int e_buffer_step_text_same(const BUFFER *b, const WpeStepToken *t)
+static int e_buffer_step_text_same(const BUFFER *b, const WpeStepToken *t)
 {
  if (b == NULL || t == NULL)
   return(0);
@@ -6219,13 +6219,14 @@ int e_buffer_step_text_same(const BUFFER *b, const WpeStepToken *t)
  * themselves in between, so their change is never written over.  The caller
  * puts its text in and closes the step.
  * Return: E_BUFFER_STEP_JOINED or E_BUFFER_STEP_OWN with a step open,
- * E_BUFFER_STEP_REFUSED with nothing open.
+ * E_BUFFER_STEP_REFUSED with nothing opened (also when a step is open
+ * already: that one belongs to somebody else).
  */
 int e_buffer_step_later_begin(BUFFER *b, const WpeStepToken *t)
 {
  if (b == NULL || t == NULL)
   return(E_BUFFER_STEP_REFUSED);
- if (!e_buffer_step_text_same(b, t))
+ if (b->step_depth != 0 || !e_buffer_step_text_same(b, t))
   return(E_BUFFER_STEP_REFUSED);
  if (t->usable)
  {
@@ -7506,7 +7507,6 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  int view, cursor_view;
  POINT view_at, cursor_before, cursor_after;
 
- b->text_serial++;          /* records come off a list: a token handed out before is stale */
  if (*list == NULL)
   return(E_BUFFER_NOTHING);
  b->replay_moved = 0;
@@ -7523,6 +7523,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  if (r == E_BUFFER_OK)
  {
   buffer_records_drop(list, taken);
+  b->text_serial++;          /* records came off a list: a token handed out before is stale */
   buffer_undo_step_left(b, replaying);
   buffer_marks_inside(b);
   buffer_block_close(b);     /* the step set the block's ends: a block Ctrl-K B left open is ended */
