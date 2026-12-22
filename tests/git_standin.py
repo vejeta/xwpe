@@ -18,6 +18,7 @@ import os
 
 import gui_owner
 import host_git
+import procinfo
 
 
 class HoldOnAnotherStart(gui_owner.OwnerFailure):
@@ -89,17 +90,12 @@ class GitStandin:
         self.writer = None
 
     def held_pids(self):
-        """The pids of the processes that wait on the fifo now, found by the inode of what they hold open
-        (no command line or environment is read)."""
+        """The pids of the processes that wait on the fifo now, found by what they hold open: the inode
+        through /proc, or the path through lsof where there is no /proc (procinfo.holders_of; no command
+        line or environment is read)."""
         if self.writer is None:
             return []
-        want = os.fstat(self.writer)
-        found = []
-        for name in os.listdir("/proc"):
-            if not name.isdigit() or int(name) == os.getpid():
-                continue
-            found.extend(_pid_holding(int(name), want))
-        return sorted(set(found))
+        return procinfo.holders_of(self.fifo)
 
     def assert_held_under(self, pid):
         """Raise HoldOnAnotherStart unless a git is held and every held git descends from @pid, the leader
@@ -112,39 +108,12 @@ class GitStandin:
             raise HoldOnAnotherStart("git %s is held but is not under the start %d the row meant" % (stray, pid))
 
 
-def _pid_holding(pid, want):
-    """[pid] when the process @pid has the file whose stat is @want open, else []."""
-    folder = "/proc/%d/fd" % pid
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return []
-    for name in names:
-        try:
-            got = os.stat(os.path.join(folder, name))
-        except OSError:
-            continue
-        if (got.st_dev, got.st_ino) == (want.st_dev, want.st_ino):
-            return [pid]
-    return []
-
-
-def parent_of(pid):
-    """The parent pid of @pid from /proc, or 0 when the process is gone."""
-    try:
-        with open("/proc/%d/stat" % pid, encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-    except OSError:
-        return 0
-    return int(text.rsplit(")", 1)[1].split()[1])
-
-
 def descends_from(pid, ancestor):
-    """True when @ancestor is @pid or one of its parents."""
+    """True when @ancestor is @pid or one of its parents (procinfo.parent_of: /proc or ps)."""
     seen = set()
-    while pid > 1 and pid not in seen:
+    while pid and pid > 1 and pid not in seen:
         if pid == ancestor:
             return True
         seen.add(pid)
-        pid = parent_of(pid)
+        pid = procinfo.parent_of(pid)
     return False

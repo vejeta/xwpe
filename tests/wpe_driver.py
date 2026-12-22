@@ -348,6 +348,119 @@ def editor_codeset(env):
     return _probed_codeset(tuple(sorted(locale_env(env).items())))
 
 
+# Whether the editor's own setlocale(LC_ALL, "") takes the environment: the C
+# library says so by what it returns, with no codeset name to compare.
+LOCALE_RESOLVES_PROBE = (
+    "import ctypes, locale\n"
+    "libc = ctypes.CDLL(None)\n"
+    "libc.setlocale.restype = ctypes.c_char_p\n"
+    "libc.setlocale(locale.LC_ALL, b'C')\n"
+    "print(1 if libc.setlocale(locale.LC_ALL, b'') is not None else 0)\n")
+LOCALE_LIST_TIMEOUT_S = 30
+# Locale names a row passes through as they are: they exist on every system
+# or are the one name no system has.
+LOCALES_AS_NAMED = ("", "C", "POSIX")
+
+
+class LocaleNotHere(Exception):
+    """No locale of this system has the codeset a row asks for; the text names
+    the language and the codeset, for the row's skip."""
+
+
+@functools.lru_cache(maxsize=None)
+def _locale_resolves(locale_items):
+    env = dict(locale_items)
+    env.update(CODESET_PROBE_ENV)
+    done = subprocess.run([sys.executable, "-S", "-c", LOCALE_RESOLVES_PROBE],
+                          env=env, cwd="/", capture_output=True, text=True,
+                          timeout=CODESET_PROBE_TIMEOUT_S, check=True)
+    return done.stdout.strip() == "1"
+
+
+def editor_locale_resolves(env):
+    """Does the editor's setlocale(LC_ALL, "") take the environment @env?  False
+    when a locale it names is not on this system, whatever codeset name the C
+    locale of that system reports."""
+    return _locale_resolves(tuple(sorted(locale_env(env).items())))
+
+
+@functools.lru_cache(maxsize=None)
+def _system_locale_names():
+    """The names `locale -a` lists on this system, asked once."""
+    try:
+        done = subprocess.run(["locale", "-a"], capture_output=True, text=True,
+                              timeout=LOCALE_LIST_TIMEOUT_S, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    return tuple(done.stdout.split())
+
+
+def _codec_name(codeset):
+    """Python's name for a codeset spelled as a system spells it, None when
+    Python does not know it.  glibc's locale names run the family and the
+    number together (iso885915, koi8r), which Python's lookup does not take, so
+    the spellings with the dash put back are tried as well."""
+    spelled = [codeset,
+               re.sub(r"^(iso)-?(8859)-?(\d+)$", r"\1-\2-\3", codeset, flags=re.I),
+               re.sub(r"^(koi8|tis)-?(\w)$", r"\1-\2", codeset, flags=re.I)]
+    for name in spelled:
+        try:
+            return codecs.lookup(name).name
+        except LookupError:
+            continue
+    return None
+
+
+def _locale_has_codec(name, codec):
+    """Does the locale @name exist here with the codeset whose Python name is
+    @codec?"""
+    env = {"LC_ALL": name}
+    return (editor_locale_resolves(env)
+            and _codec_name(editor_codeset(env)) == codec)
+
+
+def locale_with_codec(name, codec):
+    """The spelling this system gives the locale of @name's language and
+    territory with the codeset @codec (a Python codec name), None when it has
+    none.  A row names a locale as glibc spells it (de_DE, en_US.iso885915,
+    ru_RU.koi8r); macOS spells the same locales de_DE.ISO8859-1,
+    en_US.ISO8859-15 and ru_RU.KOI8-R and has no bare de_DE, so the system
+    is asked which name has the codeset and the row types in that one."""
+    if _locale_has_codec(name, codec):
+        return name
+    language = name.split(".")[0].split("@")[0]
+    for candidate in _system_locale_names():
+        if candidate.split(".")[0].split("@")[0] == language \
+                and _locale_has_codec(candidate, codec):
+            return candidate
+    return None
+
+
+def system_locale_env(env, bare_codec=None, missing=()):
+    """The environment @env with every locale a row names in glibc spelling
+    replaced by the name this system has for it.  The codeset a name asks for
+    is the one it spells after the dot ("iso885915", "koi8r", "UTF-8"), else
+    @bare_codec for a name with none (de_DE).  C, POSIX and the names in
+    @missing, which no system has, stay as they are.  Raises LocaleNotHere
+    when this system has no locale of that language with that codeset."""
+    result = dict(env)
+    for key, value in env.items():
+        if not (key.startswith(LOCALE_VARIABLE_PREFIX) or key in LOCALE_VARIABLES):
+            continue
+        if value in LOCALES_AS_NAMED or value in missing:
+            continue
+        suffix = value.split(".", 1)[1].split("@")[0] if "." in value else None
+        codec = _codec_name(suffix) if suffix else bare_codec
+        if codec is None:
+            raise LocaleNotHere("%s: no codeset to look for" % value)
+        spelled = locale_with_codec(value, codec)
+        if spelled is None:
+            raise LocaleNotHere("no locale of %s with codeset %s on this system"
+                                % (value.split(".")[0], codec))
+        result[key] = spelled
+    return result
+
+
 def typing_codec(env):
     """The codec a terminal in the locale of the editor's environment @env
     sends typed text in: "utf-8" for a UTF-8 locale and for C or POSIX (the

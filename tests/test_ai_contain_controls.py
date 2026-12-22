@@ -14,12 +14,18 @@ Every assertion reads the config file on disk, the marks the dialog draws, the
 pane's words or the editor's own trace, never the sources and never which
 widget has the focus.
 """
+import os
+
 import pytest
 import test_ai_options_persist as persist
 from contain_support import agent_env, read_text, wait_until_done, SEED
 from host_tools import needs
 from build_config import requires
 from wpe_driver import WpeSession, ALT, pane_text_with_history
+
+# The system's own name, as the editor words it in the report line: the
+# kernel's (Linux, Darwin, FreeBSD).
+SYSTEM_NAME = os.uname().sysname
 
 pytestmark = requires("enable-ai")
 
@@ -138,7 +144,7 @@ def test_the_line_under_the_radio_says_a_system_that_holds_nothing(tmp_path):
     with _session(tmp_path, home, **NO_SANDBOX) as s:
         disp = persist.open_dialog(s)
         row = persist.row_with(disp, "this system:")
-        assert "this system: none (Linux): environment and limits only" in row, "\n".join(disp)
+        assert "this system: none (%s): environment and limits only" % SYSTEM_NAME in row, "\n".join(disp)
         persist.press_cancel(s)
 
 
@@ -179,12 +185,12 @@ def test_the_menu_row_prints_the_report_into_the_pane(tmp_path):
         menu = _open_info(s)
         text = "\n".join(pane_text_with_history(s, [
             "[AI] containment: standard (Options > AI, AIContain)",
-            "[AI] this system: none (Linux): environment and limits only",
+            "[AI] this system: none (%s): environment and limits only" % SYSTEM_NAME,
             "[AI] commands: fs=none net=uncontrolled",
             "[AI] test seam: XWPE_AI_CONTAIN_FORCE=none"]))
     assert "Containment info" in menu and "Alt-A I" in menu, menu
     assert "[AI] containment: standard (Options > AI, AIContain)" in text, text
-    assert "[AI] this system: none (Linux): environment and limits only" in text, text
+    assert "[AI] this system: none (%s): environment and limits only" % SYSTEM_NAME in text, text
     assert "[AI] commands: fs=none net=uncontrolled" in text, text
     assert "[AI] test seam: XWPE_AI_CONTAIN_FORCE=none" in text, text
     assert "agent containment info lines=" in read_text(tmp_path / "ai.trace")

@@ -60,26 +60,30 @@ def test_paste_wide_chars_into_editor(tmp_path):
 MISSING_LOCALE = "xx_YY.iso885915"
 LOCALES_IN_C = ("C", MISSING_LOCALE)
 LOCALE_LETTERS = [
-    ("de_DE", "é"),                  # named without its codeset: ISO-8859-1
-    ("en_US.iso885915", "€"),
-    ("ru_RU", "ж"),                  # ISO-8859-5
-    ("ru_RU.koi8r", "ж"),
-    ("C", "é"),
-    (MISSING_LOCALE, "é"),           # not on any machine: the editor is in C
+    ("de_DE", "é", "iso8859-1"),     # named without its codeset
+    ("en_US.iso885915", "€", None),
+    ("ru_RU", "ж", "iso8859-5"),
+    ("ru_RU.koi8r", "ж", None),
+    ("C", "é", None),
+    (MISSING_LOCALE, "é", None),     # not on any machine: the editor is in C
 ]
-# The codeset of the C locale, where a locale that is not there leaves it.
-C_CODESET = "ANSI_X3.4-1968"
 
 
-@pytest.mark.parametrize("locale,ch", LOCALE_LETTERS,
-                         ids=[pair[0] for pair in LOCALE_LETTERS])
-def test_a_letter_typed_in_the_sessions_locale_is_one_letter(tmp_path, locale, ch):
+@pytest.mark.parametrize("locale,ch,bare_codec", LOCALE_LETTERS,
+                         ids=[row[0] for row in LOCALE_LETTERS])
+def test_a_letter_typed_in_the_sessions_locale_is_one_letter(tmp_path, locale, ch,
+                                                             bare_codec):
     """A terminal sends a letter in its locale's codeset, and the driver
     types it so: the editor holds exactly that one letter, never the
-    letters of its UTF-8 bytes read one by one."""
-    codeset = wpe_driver.editor_codeset({"LC_ALL": locale})
-    if locale not in LOCALES_IN_C and codeset == C_CODESET:
-        pytest.skip("no %s locale on this machine" % locale)
+    letters of its UTF-8 bytes read one by one.  The locale is spelled as
+    the system spells it (macOS: de_DE.ISO8859-1), asked by its codeset."""
+    try:
+        named = wpe_driver.system_locale_env({"LC_ALL": locale}, bare_codec,
+                                             missing=(MISSING_LOCALE,))
+    except wpe_driver.LocaleNotHere as gone:
+        pytest.skip(str(gone))
+    locale = named["LC_ALL"]
+    codeset = wpe_driver.editor_codeset(named)
     with WpeSession(str(tmp_path), "", filename="t.txt",
                     env_extra={"LC_ALL": locale}) as s:
         s.key("A" + ch + "B", delay=0.25)

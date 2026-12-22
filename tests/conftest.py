@@ -239,6 +239,9 @@ def pytest_runtest_setup(item):
     # process: the tool farm's live opt-out is allowed by the file's name.
     gui_owner.current().begin_row(item.nodeid, item.path)
     for mark in item.iter_markers("wpe_requires"):
+        absent = build_config.absent_binary(mark.kwargs.get("binary"))
+        if absent:
+            pytest.skip(absent)
         try:
             lacking = build_config.missing(mark.args, mark.kwargs.get("binary"))
         except build_config.BuildUnknown as err:

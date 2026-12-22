@@ -642,6 +642,7 @@ def test_a_mask_named_through_a_linked_parent_hides_the_real_place(face, workspa
 
 
 # @scenario SC-ai-contain-face-helper-alone
+@needs("fact:landlock-6")
 @pytest.mark.parametrize("options", [["--rw", "{shared}"], ["--ro", "{shared}"], ["--net", "off"]])
 def test_a_helper_alone_holds_the_places_and_the_net_off_a_lane_asks_for(face, workspace, tmp_path, options):
     shared = tmp_path / "shared"
@@ -654,6 +655,7 @@ def test_a_helper_alone_holds_the_places_and_the_net_off_a_lane_asks_for(face, w
 
 
 # @scenario SC-ai-contain-face-helper-alone
+@needs("fact:landlock-6")
 def test_a_helper_alone_writes_in_the_place_it_was_given_and_nowhere_else(face, workspace, request):
     given = pathlib.Path(home_outside_emptied(request)) / "given"
     other = pathlib.Path(home_outside_emptied(request)) / "other"

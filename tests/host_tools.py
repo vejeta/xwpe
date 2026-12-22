@@ -725,6 +725,17 @@ def _ask_address_space_limit():
     return ADDRESS_SPACE_ANSWERS.get(word, UNKNOWN_FORMAT % "the probe said nothing")
 
 
+def _ask_file_holders():
+    """`yes` when the host can say which processes hold a file open: a Linux
+    procfs with the descriptor folders, or lsof(8) on the path.  macOS and the
+    BSDs have no procfs, and a minimal image may have no lsof."""
+    if sys.platform.startswith("linux") and os.path.isdir(os.path.join(PROC_ROOT, "self", "fd")):
+        return YES
+    if shutil.which("lsof"):
+        return YES
+    return "no procfs and no lsof to say which processes hold a file"
+
+
 MOUNT_PROGRAMS = ("/usr/bin/mount", "/bin/mount")
 
 
@@ -1088,6 +1099,7 @@ FACTS = collections.OrderedDict([
     ("bind-mount", Fact(_ask_bind_mount, "a bind mount made in own mounts, then a command run as the user")),
     ("address-space-limit", Fact(_ask_address_space_limit, "this system enforces an address-space limit (RLIMIT_AS)")),
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
+    ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
     ("resolver", Fact(_ask_resolver, "the shape of the resolver file")),
     ("git-guessed-identity", Fact(_ask_git_guessed_identity, "git invents an identity for a bare account")),
@@ -1108,6 +1120,7 @@ DECLARABLE = {
     "bind-mount": "this host cannot make a bind mount in own mounts and run a command as the user: %s",
     "address-space-limit": "this system does not enforce an address-space limit: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
+    "file-holders": "this host cannot say which processes hold a file open: %s",
 }
 
 

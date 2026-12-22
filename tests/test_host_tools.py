@@ -244,7 +244,7 @@ def test_the_scan_for_which_calls_sees_each_spelling(tmp_path):
 
 FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "landlock-6", "landlock-9", "landlock-10", "plain-userns",
               "bind-mount",
-              "address-space-limit", "stub-host",
+              "address-space-limit", "stub-host", "file-holders",
               "renamed-tool-runs", "resolver", "git-guessed-identity",
               "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git", "bubblewrap"]
 MULTICALL_SLEEP = '#!/bin/sh\ncase "${0##*/}" in sleep) exit 0;; *) exit 1;; esac\n'
@@ -333,8 +333,11 @@ def test_every_program_the_facts_start_by_name_is_declared_to_the_tool_farm(owne
     for name, text in STUB_STAND_INS.items():
         plant_program(folder, name, text % {"log": shlex.quote(str(log)),
                                             "pids": shlex.quote(str(pids))})
-    only_on_path(monkeypatch, folder)
-    assert owner.fact("stub-host") == owner.YES
+    with monkeypatch.context() as scoped:
+        only_on_path(scoped, folder)
+        assert owner.fact("stub-host") == owner.YES
+    # The harness reads the process table with the system's own ps, which is
+    # not one of the programs the fact starts and so is not on the stand-ins' PATH.
     for pid in [int(word) for word in pids.read_text().split()]:
         collect_orphan(pid)
         assert procinfo.run_state(pid) == procinfo.GONE, \
@@ -744,12 +747,9 @@ def test_the_named_process_is_found_by_its_name_and_outlives_ignored_signals():
     """The process of named_process_lines is found by `pgrep -x NAME`, and the
     TERM, HUP and INT the shell ignored before the start do not end it."""
     import signal
-    import shutil
     import host_tools
     import procinfo
-    if not shutil.which("unshare"):
-        pytest.skip("no unshare on this host")
-    why = host_tools.fact_reason("plain-userns")
+    why = host_tools.fact_reason("plain-userns")    # also says "no unshare on this host"
     if why:
         pytest.skip(why)
     script = named_process_room_script(NAMED_PROCESS)

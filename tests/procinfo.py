@@ -907,7 +907,11 @@ def all_ended(pids):
 
 
 def parent_of(pid):
-    """The parent PID of pid (from /proc), or None once it is gone."""
+    """The parent PID of pid, or None once it is gone.  Linux answers from
+    /proc; elsewhere ps(1) does."""
+    if not has_procfs():
+        parent = _ps_field(pid, "ppid")
+        return int(parent) if parent and parent.isdigit() else None
     fields = _proc_stat_fields(pid)
     if fields is None:
         return None
@@ -1209,6 +1213,47 @@ def descriptor_targets(pid):
     if has_procfs():
         return _proc_descriptor_targets(pid)
     return _lsof_descriptor_targets(pid)
+
+
+def _proc_holders_of(want):
+    """The pids that hold the file whose stat is @want open, found by the
+    inode of what each descriptor points at, from /proc."""
+    found = []
+    for entry in os.listdir(PROC_ROOT):
+        if not entry.isdigit():
+            continue
+        folder = os.path.join(PROC_ROOT, entry, "fd")
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            try:
+                got = os.stat(os.path.join(folder, name))
+            except OSError:
+                continue
+            if (got.st_dev, got.st_ino) == (want.st_dev, want.st_ino):
+                found.append(int(entry))
+                break
+    return found
+
+
+def holders_of(path):
+    """The pids of the processes that hold the file at @path open, this one
+    excluded (no command line or environment is read).
+
+    A row that waits for a program to block on a fifo finds it by what it
+    holds.  Linux answers from /proc by inode; elsewhere lsof(8) names the
+    holders of the path, and Unanswerable says so where it is not installed."""
+    if has_procfs():
+        found = _proc_holders_of(os.stat(path))
+    else:
+        out = _tool_output(["lsof", "-t", "--", str(path)])
+        if out is None:
+            raise Unanswerable("lsof -t %s: this system (%s) has no lsof to ask "
+                               "which processes hold the file" % (path, sys.platform))
+        found = [int(word) for word in out.split() if word.isdigit()]
+    return sorted(set(found) - {os.getpid()})
 
 
 def _proc_inet_sockets(pid):

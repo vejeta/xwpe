@@ -14,6 +14,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+import deep_folder
 from build_config import requires
 from wpe_driver import WpeSession, ALT,wait_until, incoherence
 
@@ -89,7 +90,10 @@ def _padded_command(tmp_path, total, first="a", last="z"):
 
 def _long_relative_path(tmp_path, total, name="deep.txt", text="LINE_FILE_TEXT\n"):
     """Create <folders of 200 bytes>/<name> under tmp_path; return its relative
-    path, `total` bytes long."""
+    path, `total` bytes long.  A system whose path limit is below the whole
+    path (macOS and the BSDs hold 1024 bytes) cannot have such a file, and the
+    row skips, naming the limit."""
+    deep_folder.held(tmp_path, len(str(tmp_path)) + len(os.sep) + total)
     parts = []
     room = total - len(name) - 1
     while room > 0:

@@ -294,20 +294,18 @@ def test_a_session_that_left_something_does_not_hide_the_rows_own_failure(
 # A locale no machine has: setlocale(LC_ALL, "") fails on it and the editor
 # stays in the C locale.
 MISSING_LOCALE = "xx_YY.iso885915"
-# The codeset of the C locale, where the C library lands when a locale is
-# not there.
-C_CODESET = "ANSI_X3.4-1968"
 
 
-def _need_locales(env):
-    """Skip the row when a locale its environment @env names is not on this
-    machine (the row would then test the C locale)."""
-    for name, value in env.items():
-        if value in ("C", "POSIX", MISSING_LOCALE) or not value:
-            continue
-        if name.startswith("LC_") or name == "LANG":
-            if wpe_driver.editor_codeset({"LC_ALL": value}) == C_CODESET:
-                pytest.skip("no %s locale on this machine" % value)
+def _system_env(env, bare_codec=None):
+    """The environment @env with each locale spelled as this system spells it
+    (macOS has de_DE.ISO8859-1 where glibc has de_DE), or a skip that names the
+    language and the codeset this system has no locale for: the row would
+    otherwise test the C locale."""
+    try:
+        return wpe_driver.system_locale_env(env, bare_codec,
+                                            missing=(MISSING_LOCALE,))
+    except wpe_driver.LocaleNotHere as gone:
+        pytest.skip(str(gone))
 
 
 # Each environment is the one the editor runs with, as the owner gives it.
@@ -335,8 +333,51 @@ def _need_locales(env):
     ({"LC_CTYPE": "en_US.iso885915", "LC_MESSAGES": MISSING_LOCALE}, "utf-8"),
 ], ids=lambda value: str(value))
 def test_the_driver_types_in_the_codeset_the_editor_resolves(env, codec):
-    _need_locales(env)
-    assert wpe_driver.typing_codec(env) == codec
+    assert wpe_driver.typing_codec(_system_env(env, bare_codec=codec)) == codec
+
+
+# What `locale -a` lists on macOS for the languages the rows name: every
+# locale has its codeset in its name, spelled in capitals, and none is bare.
+MAC_LOCALES = ("C", "POSIX", "de_DE.ISO8859-1", "de_DE.ISO8859-15", "de_DE.UTF-8",
+               "en_US.ISO8859-15", "en_US.UTF-8", "ru_RU.KOI8-R", "ru_RU.ISO8859-5",
+               "th_TH.ISO8859-11", "th_TH.UTF-8")
+
+
+@pytest.fixture
+def mac_locales(monkeypatch):
+    """The driver's three questions to the system answered as macOS answers
+    them: which names exist, whether the C library takes one, its codeset."""
+    def resolves(env):
+        return env["LC_ALL"] in MAC_LOCALES
+
+    def codeset(env):
+        name = env["LC_ALL"]
+        return name.split(".", 1)[1] if "." in name and name in MAC_LOCALES else "US-ASCII"
+
+    monkeypatch.setattr(wpe_driver, "_system_locale_names", lambda: MAC_LOCALES)
+    monkeypatch.setattr(wpe_driver, "editor_locale_resolves", resolves)
+    monkeypatch.setattr(wpe_driver, "editor_codeset", codeset)
+
+
+@pytest.mark.parametrize("env,bare,spelled", [
+    ({"LC_ALL": "de_DE"}, "iso8859-1", "de_DE.ISO8859-1"),
+    ({"LC_ALL": "en_US.iso885915"}, None, "en_US.ISO8859-15"),
+    ({"LC_ALL": "ru_RU"}, "iso8859-5", "ru_RU.ISO8859-5"),
+    ({"LC_ALL": "ru_RU.koi8r"}, None, "ru_RU.KOI8-R"),
+    ({"LC_ALL": "en_US.UTF-8"}, None, "en_US.UTF-8"),
+])
+def test_a_locale_is_spelled_as_the_system_spells_the_codeset_asked(mac_locales, env, bare, spelled):
+    assert wpe_driver.system_locale_env(env, bare)["LC_ALL"] == spelled
+
+
+def test_a_locale_the_system_has_no_codeset_of_is_a_named_absence(mac_locales):
+    with pytest.raises(wpe_driver.LocaleNotHere, match="th_TH.*tis-620"):
+        wpe_driver.system_locale_env({"LC_ALL": "th_TH.tis620"})
+
+
+def test_c_posix_and_a_locale_no_machine_has_stay_as_named(mac_locales):
+    env = {"LC_ALL": "C", "LANG": "POSIX", "LC_CTYPE": MISSING_LOCALE}
+    assert wpe_driver.system_locale_env(env, missing=(MISSING_LOCALE,)) == env
 
 
 def test_only_the_locale_variables_decide_the_codeset():
@@ -348,20 +389,18 @@ def test_only_the_locale_variables_decide_the_codeset():
 
 
 def test_a_letter_is_one_byte_in_a_one_byte_locale_and_utf8_elsewhere():
-    _need_locales({"LC_ALL": "en_US.iso885915"})
-    latin = wpe_driver.typing_codec({"LC_ALL": "en_US.iso885915"})
+    latin = wpe_driver.typing_codec(_system_env({"LC_ALL": "en_US.iso885915"}))
     assert wpe_driver.typed_bytes("é", latin) == b"\xe9"
     assert wpe_driver.typed_bytes("é", "utf-8") == b"\xc3\xa9"
 
 
 def test_a_letter_the_codeset_lacks_is_a_row_error_not_utf8():
-    _need_locales({"LC_ALL": "en_US.iso885915"})
-    latin = wpe_driver.typing_codec({"LC_ALL": "en_US.iso885915"})
+    latin = wpe_driver.typing_codec(_system_env({"LC_ALL": "en_US.iso885915"}))
     with pytest.raises(wpe_driver.TypedTextError, match="no byte for"):
         wpe_driver.typed_bytes("㩀", latin)
 
 
 def test_a_codeset_of_several_bytes_to_a_letter_is_refused():
-    _need_locales({"LC_ALL": "ja_JP.eucJP"})
+    env = _system_env({"LC_ALL": "ja_JP.eucJP"})
     with pytest.raises(wpe_driver.TypedTextError, match="several bytes"):
-        wpe_driver.typing_codec({"LC_ALL": "ja_JP.eucJP"})
+        wpe_driver.typing_codec(env)

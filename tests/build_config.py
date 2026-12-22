@@ -70,6 +70,19 @@ def _ask(path):
                        "(not built, or not this tree's editor)" % (path, LINE_PREFIX))
 
 
+def absent_binary(binary):
+    """The skip reason when a row names a build of its own (@binary, the
+    graphical editor) and this job did not make it, else None.
+
+    A job that builds only the terminal editor (the macOS console job) has no
+    `xwpe` beside `wpe`: that is a fact about the job, said by name.  The
+    terminal editor itself is never excused here: a row that cannot ask it
+    what it was built with still fails."""
+    if binary is None or os.path.exists(os.path.abspath(binary)):
+        return None
+    return NOT_BUILT + "no %s beside this job's editor" % os.path.basename(binary)
+
+
 def features(binary=None):
     """{word: bool} for the binary, asked once per binary and kept.
 

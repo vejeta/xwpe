@@ -130,6 +130,7 @@ def _armed(tmp_path, family, last_family, match=""):
 
 
 # @scenario SC-ai-capture-wait-start-lines
+@needs("fact:file-holders")
 def test_the_stand_in_holds_the_family_it_is_told_and_lets_go_on_release(tmp_path):
     """A git whose last start line names the held family waits (the held process is found by what it holds
     open, no sleep), and runs the real git once the row releases."""
@@ -144,6 +145,7 @@ def test_the_stand_in_holds_the_family_it_is_told_and_lets_go_on_release(tmp_pat
 
 
 # @scenario SC-ai-capture-wait-start-lines
+@needs("fact:file-holders")
 def test_the_stand_in_does_not_hold_another_family(tmp_path):
     """The checkpoint's git is not the round's: with the round held, a git whose last start line names the
     checkpoint runs at once."""
@@ -156,6 +158,7 @@ def test_the_stand_in_does_not_hold_another_family(tmp_path):
 
 
 # @scenario SC-ai-capture-wait-start-lines
+@needs("fact:file-holders")
 def test_the_stand_in_reads_the_last_start_line_and_a_match_inside_the_family(tmp_path):
     """The last start line decides (an older start of the held family does not), and a match holds only the
     git that has that argument."""
@@ -173,6 +176,7 @@ def test_the_stand_in_reads_the_last_start_line_and_a_match_inside_the_family(tm
 
 
 # @scenario SC-ai-capture-wait-start-lines
+@needs("fact:file-holders")
 def test_a_held_git_that_is_not_under_the_start_the_row_meant_is_named(tmp_path):
     """The check of a hold: the git that waits must descend from the leader the editor said it started.  One
     that does not (the stand-in read the line of another start) is a named failure, not a wrong pass."""
@@ -192,6 +196,7 @@ def test_a_held_git_that_is_not_under_the_start_the_row_meant_is_named(tmp_path)
 
 
 # @scenario SC-ai-capture-wait-start-lines
+@needs("fact:file-holders")
 def test_no_git_held_is_named_when_the_row_asks_who_holds(tmp_path):
     standin = _armed(tmp_path, ROUND_BOX, CHECKPOINT_BOX.hold)
     try:
