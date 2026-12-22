@@ -626,6 +626,24 @@ static void case_a_step_is_not_reopened_after_the_list_moved(void)
 }
 
 /* @scenario SC-buffer-01 */
+static void case_a_step_is_not_reopened_after_a_change_that_kept_no_record(void)
+{
+ char before[4096];
+ WpeStepToken t;
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ resume_closed_step(&t);
+ snprintf(before, sizeof before, "%s", text_of());
+ e_buffer_cover_begin(&buf, NULL);      /* a change no Ctrl-U takes back */
+ e_buffer_delete_lines(&buf, 2, 1, E_BUFFER_STEP_NEW);
+ e_buffer_cover_end(&buf);
+ chk("73 the text changed", strcmp(before, text_of()) != 0, 1);
+ chk("73 and kept no record", list_len(buf.ud), 2);
+ chk("73 refused after a change that kept no record", e_buffer_step_resume(&buf, &t), 0);
+ fixture_free();
+}
+
+/* @scenario SC-buffer-01 */
 static void case_a_step_that_changed_nothing_is_never_reopened(void)
 {
  WpeStepToken t;
@@ -4051,6 +4069,7 @@ int main(void)
  case_a_step_is_one_undo();
  case_a_closed_step_is_reopened_for_a_later_change();
  case_a_step_is_not_reopened_after_the_list_moved();
+ case_a_step_is_not_reopened_after_a_change_that_kept_no_record();
  case_a_step_that_changed_nothing_is_never_reopened();
  case_a_reopened_step_gives_back_the_block_from_before();
  case_covered_deletion_and_the_pocket();

@@ -281,7 +281,8 @@ typedef struct BFF {
  int step_refused;     /* the open step's first change was refused for want of memory:
                           every other change of the step is refused too */
  int undo_steps;       /* actions on ud: the bound cuts when one more comes */
- unsigned list_serial; /* counts every record linked or taken off, for step tokens */
+ unsigned text_serial; /* counts every change of the text, recorded or not, and every
+                          record linked or taken off: what a step token compares */
  POINT step_blk[WPE_BLOCK_ENDS]; /* the block when the open step began */
  int replaying;        /* the list a replay's inverses go to (E_BUFFER_REPLAY_*) */
  Undo *pocket;         /* the outermost cover's record: rows a covered deletion removes */

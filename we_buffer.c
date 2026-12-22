@@ -2108,7 +2108,7 @@ static void buffer_undo_bound_keep(BUFFER *b, const Undo *rec)
    list bounded by the user's number of undo steps. */
 static void buffer_record_link(BUFFER *b, Undo *rec)
 {
- b->list_serial++;          /* a token handed out before is stale */
+ b->text_serial++;          /* a token handed out before is stale */
  if (b->step_depth > 0)
  {
   if (b->step_pushed > 0)
@@ -2597,6 +2597,8 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
   buffer_line_record_trace(b, m->rec);
   m->rec = NULL;
  }
+ else
+  b->text_serial++;   /* a change no record names: a token handed out before is stale */
  wpe_buffer_trace("buffer splice y=%d del=%d ins=%d step=%s covered=%d", y, n_del,
                   n_ins, buffer_step_name(step), b->covered);
  buffer_splice_mem_free(m);
@@ -6155,7 +6157,7 @@ void e_buffer_step_begin(BUFFER *b)
 void e_buffer_step_token(BUFFER *b, WpeStepToken *t)
 {
  t->usable = b->step_depth == 0 && b->step_pushed >= 1;
- t->serial = b->list_serial;
+ t->serial = b->text_serial;
  t->blk[0] = b->step_blk[0];
  t->blk[1] = b->step_blk[1];
 }
@@ -6173,12 +6175,12 @@ void e_buffer_step_token(BUFFER *b, WpeStepToken *t)
  * the block it had before the action, so a Ctrl-U that brings back no text
  * gives the user that block.
  * Return: 1 when the step is open again; 0 when the token is not usable,
- * a record was linked or taken off since (anything else changed the text
- * meanwhile) or a step is open, and nothing was done.
+ * the text changed since (a record linked or taken off, or a change that
+ * kept no record) or a step is open, and nothing was done.
  */
 int e_buffer_step_resume(BUFFER *b, const WpeStepToken *t)
 {
- if (!t->usable || t->serial != b->list_serial || b->step_depth != 0)
+ if (!t->usable || t->serial != b->text_serial || b->step_depth != 0)
   return(0);
  b->step_blk[0] = t->blk[0];
  b->step_blk[1] = t->blk[1];
@@ -6186,6 +6188,53 @@ int e_buffer_step_resume(BUFFER *b, const WpeStepToken *t)
  b->step_refused = 0;
  b->step_depth = 1;
  return(1);
+}
+
+/**
+ * e_buffer_step_text_same - Is the text still as the step left it?
+ * @b: the buffer; @t: a token e_buffer_step_token gave for its last step.
+ *
+ * What the user gets: text that arrives in a second moment (a formatter's
+ * copy of a file the assistant just changed) is not put over a change the
+ * user made in between, and the caller asks the owner instead of reading the
+ * buffer's counters.  A change that kept no record counts as a change, so a
+ * rewrite no Ctrl-U takes back is seen too.
+ * Return: 1 when nothing changed the text since the token, else 0.
+ */
+int e_buffer_step_text_same(const BUFFER *b, const WpeStepToken *t)
+{
+ if (b == NULL || t == NULL)
+  return(0);
+ return(t->serial == b->text_serial);
+}
+
+/**
+ * e_buffer_step_later_begin - Open the step a later change of the text
+ * belongs to.
+ * @b: the buffer; @t: the token of the step an action just closed.
+ *
+ * What the user gets: a change that arrives in a second moment (the text a
+ * formatter made of a file the assistant just wrote) is one Ctrl-U with the
+ * action it follows, and is refused instead when the user changed the text
+ * themselves in between, so their change is never written over.  The caller
+ * puts its text in and closes the step.
+ * Return: E_BUFFER_STEP_JOINED or E_BUFFER_STEP_OWN with a step open,
+ * E_BUFFER_STEP_REFUSED with nothing open.
+ */
+int e_buffer_step_later_begin(BUFFER *b, const WpeStepToken *t)
+{
+ if (b == NULL || t == NULL)
+  return(E_BUFFER_STEP_REFUSED);
+ if (!e_buffer_step_text_same(b, t))
+  return(E_BUFFER_STEP_REFUSED);
+ if (t->usable)
+ {
+  if (!e_buffer_step_resume(b, t))
+   return(E_BUFFER_STEP_REFUSED);
+  return(E_BUFFER_STEP_JOINED);
+ }
+ e_buffer_step_begin(b);
+ return(E_BUFFER_STEP_OWN);
 }
 
 /* Does a step just closed on @b hold several pieces of the user's own
@@ -7441,7 +7490,7 @@ static void buffer_replay_cut(BUFFER *b, Undo **list, int replaying)
  *list = NULL;
  if (replaying == E_BUFFER_REPLAY_UNDO)
   b->undo_steps = 0;
- b->list_serial++;
+ b->text_serial++;
  b->replay_moved = 0;
  wpe_buffer_say_undo(b, E_BUFFER_SAY_UNDO_MOVED);
 }
@@ -7457,7 +7506,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  int view, cursor_view;
  POINT view_at, cursor_before, cursor_after;
 
- b->list_serial++;          /* records come off a list: a token handed out before is stale */
+ b->text_serial++;          /* records come off a list: a token handed out before is stale */
  if (*list == NULL)
   return(E_BUFFER_NOTHING);
  b->replay_moved = 0;
@@ -7522,7 +7571,7 @@ void e_buffer_history_drop(BUFFER *b)
  b->ud = NULL;
  b->rd = NULL;
  b->undo_steps = 0;
- b->list_serial++;
+ b->text_serial++;
 }
 
 /**

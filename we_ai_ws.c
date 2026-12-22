@@ -4849,22 +4849,21 @@ int wpe_ai_window_fold_file_into_last_step(FENSTER *w, const char *path, const W
 {
  BUFFER *b = e_window_text(w);
  char *text = ws_read_file(path, WS_RELOAD_MAX);
- int joined = WPE_AI_FOLD_JOINED;
+ int later, joined;
 
  if (!text) return WPE_AI_FOLD_REFUSED;
- if (t->usable && !e_buffer_step_resume(b, t))
-  joined = WPE_AI_FOLD_REFUSED;
- else if (!t->usable && t->serial != b->list_serial)
-  joined = WPE_AI_FOLD_REFUSED;
- else if (!t->usable) {
-  e_buffer_step_begin(b);
-  joined = WPE_AI_FOLD_OWN_STEP;
+ later = e_buffer_step_later_begin(b, t);
+ if (later == E_BUFFER_STEP_REFUSED) {
+  free(text);
+  return WPE_AI_FOLD_REFUSED;
  }
- if (joined != WPE_AI_FOLD_REFUSED) {
-  ws_window_take_text(w, text, 0);
-  e_buffer_step_end(b);
- }
+ ws_window_take_text(w, text, 0);
+ e_buffer_step_end(b);
  free(text);
+ if (later == E_BUFFER_STEP_OWN)
+  joined = WPE_AI_FOLD_OWN_STEP;
+ else
+  joined = WPE_AI_FOLD_JOINED;
  return joined;
 }
 

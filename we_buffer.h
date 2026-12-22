@@ -364,11 +364,17 @@ void   e_buffer_step_end(BUFFER *b);
 /* What the owner hands out when a step closes, to join a later change to it. */
 typedef struct WpeStepToken {
  int      usable;              /* the step added at least one record */
- unsigned serial;              /* the buffer's record count at that moment */
+ unsigned serial;              /* the buffer's text identity at that moment */
  POINT    blk[WPE_BLOCK_ENDS]; /* the block as it was before the step */
 } WpeStepToken;
 void   e_buffer_step_token(BUFFER *b, WpeStepToken *t);   /* right after e_buffer_step_end */
 int    e_buffer_step_resume(BUFFER *b, const WpeStepToken *t);
+int    e_buffer_step_text_same(const BUFFER *b, const WpeStepToken *t);
+/* What e_buffer_step_later_begin tells its caller. */
+#define E_BUFFER_STEP_REFUSED  0  /* the text changed since the token: no step is open */
+#define E_BUFFER_STEP_JOINED   1  /* the step is open again: one Ctrl-U takes back both */
+#define E_BUFFER_STEP_OWN      2  /* the step changed nothing: a step of its own is open */
+int    e_buffer_step_later_begin(BUFFER *b, const WpeStepToken *t);
 int    e_buffer_depth_check(BUFFER *b);
 
 Undo  *e_buffer_record_new(int kind);
