@@ -573,6 +573,14 @@ lands, also after you have clicked into the file window to work there;
 typing in the input row returns the view to the prompt so the next key lands
 in the input.
 
+@cindex AI, a long prompt
+A prompt longer than the pane is wide goes on in rows of its own under the
+@samp{> } row, broken between words as the replies are, so you read all of it
+while you type and the transcript above it stays where it is.  @key{Up},
+@key{Down}, @key{Home} and @key{End} still go by the lines you broke with
+@kbd{Ctrl-J}, not by the rows the pane made.  When the pane is made wider or
+narrower the prompt is laid out again.
+
 @cindex AI, pane colours
 The pane tells who wrote a line by its colour, taken from the colour scheme,
 with the prefix as the second cue.  In the default scheme your own lines

@@ -3292,6 +3292,7 @@ EXTRA_DIST = \
   tests/test_ai_identity.py \
   tests/test_ai_inputbar.py \
   tests/test_ai_input_utf8.py \
+  tests/test_ai_input_wrap.py \
   tests/test_ai_journeys.py \
   tests/test_ai_key_clear_text.py \
   tests/test_ai_pane.py \
@@ -3588,6 +3589,7 @@ EXTRA_DIST = \
   tests/wayland/test_dialog_field_utf8.py \
   tests/wayland/test_drag_keys.py \
   tests/wayland/test_empty_list_enter.py \
+  tests/wayland/test_ai_input_wrap.py \
   tests/wayland/test_file_manager_folder.py \
   tests/wayland/test_file_manager_names.py \
   tests/wayland/test_gdb_long_record.py \
@@ -3715,6 +3717,7 @@ EXTRA_DIST = \
   tests/x11/test_empty_list_enter.py \
   tests/x11/test_expose.py \
   tests/x11/test_file_manager_close.py \
+  tests/x11/test_ai_input_wrap.py \
   tests/x11/test_file_manager_folder.py \
   tests/x11/test_file_manager_names.py \
   tests/x11/test_font_query.py \

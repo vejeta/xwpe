@@ -233,6 +233,11 @@ Bugs fixed in 1.6.x:
   push them to the right, because the row was padded by bytes.  The
   directory tree draws the branch of each folder as lines and corners
   again, where it had shown the codes ^I^J^G.
+* A long question typed into the assistant's input row no longer scrolls
+  the whole pane sideways, which left only the tail of every line of the
+  conversation on the screen until you pressed Enter.  The question goes on
+  in rows of its own under the "> " row, broken between words, and the
+  conversation stays where it is.
 * A wide character (an emoji, a CJK letter) that falls on the last column of
   a window is no longer drawn over the scroll bar.  That cell stays blank;
   scroll right to read the character.

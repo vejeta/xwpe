@@ -157,6 +157,11 @@ past that is refused and the status row reads `Input at its limit (32768 bytes)`
 until the next key; a paste that crosses the limit keeps what fits and shows
 the same line. A long paste is painted once, when it ends.
 
+A prompt longer than the pane is wide goes on in rows of its own under the
+`> ` row, broken between words as the replies are, so you read all of it and
+the transcript above it stays where it is. Up, Down, Home and End go by the
+lines you broke with `Ctrl-J`, not by the rows the pane made.
+
 **Saving the transcript**: the pane is read-only, but `F2` (Borland keys), `Ctrl-S` (Modern keys) or *File > Save*
 with the pane focused saves its transcript. The first time it asks a file name
 in the Save As dialog, titled `Save transcript`; the file is UTF-8 text, each

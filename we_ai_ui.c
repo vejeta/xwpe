@@ -44,6 +44,7 @@
 #include <stdint.h>
 #include <time.h>
 #include <errno.h>
+#include <limits.h>
 
 #define AI_CTX_MAX   16000     /* cap the current-file context we send        */
 /* The bytes one request may hold, in the input row, the composer and the
@@ -853,8 +854,11 @@ static int ai_pane_text_cols(const char *text)
 }
 
 /**
- * ai_wrap_cut - Where the next row of `p` ends when wrapped at `width` columns.
+ * ai_wrap_cut_n - Where the next row of `p` ends when wrapped at `width`
+ * columns, reading no more than `avail` bytes of it.
  * @p: the text still to be placed.
+ * @avail: the bytes of `p` that are the text: the input's lines are cut out
+ * of one buffer, so a line ends at its own break and not at the buffer's end.
  * @width: the columns a row may use.
  * @max_bytes: the bytes a row of the pane's buffer may hold.
  * @cut: out, bytes of `p` that make the next row.
@@ -871,10 +875,11 @@ static int ai_pane_text_cols(const char *text)
  * bytes than the buffer keeps in one row (ai_pane_row_bytes), so the
  * buffer never splits a row again and the rows counted are the rows kept.
  */
-static int ai_wrap_cut(const char *p, int width, int max_bytes, int *cut)
+static int ai_wrap_cut_n(const char *p, int avail, int width, int max_bytes,
+                         int *cut)
 {
  int col = 0, i = 0, lastspace = -1;
- while (p[i]) {                                 /* consume up to `width` columns */
+ while (i < avail && p[i]) {                    /* consume up to `width` columns */
   int cols;
   int n = ai_pane_glyph_cols(p + i, col, &cols);
   if (col + cols > width || i + n > max_bytes) break;
@@ -882,12 +887,20 @@ static int ai_wrap_cut(const char *p, int width, int max_bytes, int *cut)
   col += cols;
   i += n;
  }
- if (!p[i]) { *cut = i; return 0; }             /* the rest fits */
+ if (i >= avail || !p[i]) { *cut = i; return 0; }   /* the rest fits */
  if (i == 0) i = e_utf8_seq_len((const unsigned char *)p, E_UTF8_MAX_BYTES);   /* a glyph wider than the row */
  if (p[i] == ' ') { *cut = i + 1; return 1; }   /* the break space hangs past the margin */
  if (lastspace > 0) { *cut = lastspace + 1; return 1; }   /* break after a space */
  *cut = i;                                      /* a hard cut inside a long word */
  return 1;
+}
+
+/**
+ * ai_wrap_cut - ai_wrap_cut_n over the whole NUL-terminated text @p.
+ */
+static int ai_wrap_cut(const char *p, int width, int max_bytes, int *cut)
+{
+ return ai_wrap_cut_n(p, INT_MAX, width, max_bytes, cut);
 }
 
 /* A task or a question longer than the room its pane line has is written with
@@ -1405,6 +1418,118 @@ static int ai_pane_bottom_offset(FENSTER *wf)
  return bottom;
 }
 
+static int ai_in_eol(int p);                     /* defined below */
+
+/* The cells the input keeps free at the end of a row: the break space a
+   wrapped row hangs past its last word, and the cell the caret stands in
+   after the last character. */
+#define AI_INPUT_SPARE_CELLS 2
+
+/* Room in a rendered input row beyond the prompt text: the prefix, the
+   terminator and a margin. */
+#define AI_INPUT_ROW_PAD     8
+
+/* One row of the input region: the bytes of the input it shows. */
+typedef struct {
+ int start;           /* the first byte of the input on the row */
+ int len;             /* the bytes on the row */
+ int eol;             /* the end of the '\n' line the row belongs to */
+ int begun;           /* the walk has made its first row */
+} AiInputRow;
+
+/**
+ * ai_input_text_cols - The columns of typed text one input row holds.
+ * @wf: the pane.
+ *
+ * What the user gets: a long prompt is broken into the pane's own rows at
+ * the width the reply is wrapped at, less the prompt and the cells the
+ * caret and a break space need, so the caret is always on the screen and
+ * the pane never scrolls sideways to follow it.
+ * Return: the columns.
+ */
+static int ai_input_text_cols(FENSTER *wf)
+{
+ return ai_pane_width(wf) - AI_INPUT_PREFIX_LEN - AI_INPUT_SPARE_CELLS;
+}
+
+/**
+ * ai_input_rows_next - Step a walk of the input's rows to the next row.
+ * @wf: the pane; @r: the walk, zeroed to begin.
+ *
+ * A line of the prompt that is wider than a row goes on in the rows under
+ * it, cut by the wrapper that cuts the transcript (ai_wrap_cut_n), so the
+ * input breaks at the words the reply does; each '\n' the user typed starts
+ * a new row.
+ * Return: 1 with the row in @r, 0 when the input has no more rows.
+ */
+static int ai_input_rows_next(FENSTER *wf, AiInputRow *r)
+{
+ int end, cut;
+
+ if (!r->begun) {
+  r->begun = 1;
+  r->start = 0;
+  r->eol = ai_in_eol(0);
+ } else {
+  end = r->start + r->len;
+  if (end < r->eol) {
+   r->start = end;
+  } else if (end < g_ai_input_len) {
+   r->start = end + 1;
+   r->eol = ai_in_eol(r->start);
+  } else {
+   return 0;
+  }
+ }
+ ai_wrap_cut_n(g_ai_input + r->start, r->eol - r->start,
+               ai_input_text_cols(wf),
+               ai_pane_row_bytes(wf) - AI_INPUT_ROW_PAD, &cut);
+ r->len = cut;
+ return 1;
+}
+
+/**
+ * ai_input_row_count - The rows the input text needs at the pane's width.
+ * @wf: the pane.
+ */
+static int ai_input_row_count(FENSTER *wf)
+{
+ AiInputRow r = {0};
+ int rows = 0;
+
+ while (ai_input_rows_next(wf, &r))
+  rows++;
+ return rows;
+}
+
+/**
+ * ai_input_caret_row - The input row the caret is on.
+ * @wf: the pane.
+ * @row: out, the row's number within the input region.
+ * @start: out, the first byte of the input on that row.
+ *
+ * A caret at the end of a row that goes on in the next one stands at the
+ * start of that next row, where the next character typed will appear.
+ */
+static void ai_input_caret_row(FENSTER *wf, int *row, int *start)
+{
+ AiInputRow r = {0};
+ int idx = -1;
+
+ *row = 0;
+ *start = 0;
+ while (ai_input_rows_next(wf, &r)) {
+  int end = r.start + r.len;
+  idx++;
+  *row = idx;
+  *start = r.start;
+  if (g_ai_input_pos < end)
+   return;
+  if (g_ai_input_pos == end && end == r.eol)
+   return;
+ }
+}
+
 /**
  * ai_input_caret - Where the pane caret goes while the user types.
  * @wf: the pane.
@@ -1421,19 +1546,12 @@ static int ai_pane_bottom_offset(FENSTER *wf)
 static void ai_input_caret(FENSTER *wf, int *cy, int *cx)
 {
  int rows = g_ai_input_rows;
- int line_idx = 0, bcol = 0, i;
+ int row_idx, row_start;
  if (rows <= 0)
   rows = 1;
- for (i = 0; i < g_ai_input_pos && i < g_ai_input_len; i++) {
-  if (g_ai_input[i] == '\n') {
-   line_idx++;
-   bcol = 0;
-  } else {
-   bcol++;
-  }
- }
- *cy = e_window_text(wf)->mxlines - rows + line_idx;
- *cx = AI_INPUT_PREFIX_LEN + bcol;
+ ai_input_caret_row(wf, &row_idx, &row_start);
+ *cy = e_window_text(wf)->mxlines - rows + row_idx;
+ *cx = AI_INPUT_PREFIX_LEN + g_ai_input_pos - row_start;
 }
 
 /**
@@ -1567,6 +1685,10 @@ static void ai_pane_pull_up_past_end(FENSTER *wf)
  */
 static void ai_pane_place_view(FENSTER *wf, int pane_focused)
 {
+ /* Every row of the pane, the prompt included, fits the pane's width, so the
+    pane never shows a sideways view of itself: a view left over from a
+    caret that once stood past the edge would show only the tails of rows. */
+ e_window_screen(wf)->c.x = 0;
  if (ai_pane_keeps_browsed_view()) {
   /* Browsing the transcript, focused or not: the caret rests on a history
      line and the view follows it.  Do NOT move the caret back to the input or
@@ -1854,20 +1976,6 @@ static void ai_pane_set_last_as(FENSTER *wf, const char *text, int role)
 }
 
 /**
- * ai_input_line_count - Rows the input region needs for the text in it.
- *
- * One per line break and one more: an empty input still has its "> " row.
- */
-static int ai_input_line_count(void)
-{
- const char *p;
- int want = 1;
- for (p = g_ai_input; *p; p++)
-  if (*p == '\n') want++;
- return want;
-}
-
-/**
  * ai_input_drop_last_row - Take the pane's last row out of the input region.
  * @b: the pane buffer, whose last row belongs to the input region.
  *
@@ -1908,10 +2016,6 @@ static int ai_input_fit_rows(BUFFER *b, int want)
  return(r);
 }
 
-/* Room in a rendered input row beyond the prompt text: the prefix, the
-   terminator and a margin. */
-#define AI_INPUT_ROW_PAD     8
-
 /**
  * ai_input_put_row - Paint one line of the input text as pane row @y.
  * @wf: the pane.
@@ -1934,39 +2038,46 @@ static void ai_input_put_row(FENSTER *wf, int y, int first,
  else
   prefix = AI_INPUT_INDENT;
  snprintf(row, cap, "%s%.*s", prefix, len, text);
- ai_pane_set_line(wf, y, row);
+ if (!wpe_row_is(e_window_text(wf), y, row))     /* a long prompt is not rewritten row by row at each key */
+  ai_pane_set_line(wf, y, row);
  free(row);
+}
+
+/**
+ * ai_input_layout - Lay the input text out in the pane's last rows.
+ * @wf: the pane.
+ *
+ * The region is the pane's last g_ai_input_rows rows: one for each '\n'
+ * line of the text, and more under a line that is wider than the pane, so a
+ * long prompt reads in full and the transcript above it stays where it is.
+ * An empty input still has its "> " row.  Nothing is painted.
+ */
+static void ai_input_layout(FENSTER *wf)
+{
+ BUFFER *b = e_window_text(wf);
+ int want = ai_input_row_count(wf);
+ AiInputRow r = {0};
+ int i = 0;
+
+ if (ai_input_fit_rows(b, want) != E_BUFFER_OK)
+  return;                     /* the status row says the rows were refused */
+ while (ai_input_rows_next(wf, &r)) {
+  ai_input_put_row(wf, b->mxlines - want + i, r.start == 0,
+                   g_ai_input + r.start, r.len);
+  i++;
+ }
 }
 
 /**
  * ai_input_render - Redraw the input region from the input text.
  * @wf: the pane.
  *
- * The region is the pane's last g_ai_input_rows rows; the text may hold
- * '\n'-separated lines, one row each.  Every change to the input ends here,
- * so what the user sees is always the text that Enter would send.
+ * Every change to the input ends here, so what the user sees is always the
+ * text that Enter would send.
  */
 static void ai_input_render(FENSTER *wf)
 {
- BUFFER *b = e_window_text(wf);
- int want = ai_input_line_count();
- const char *p = g_ai_input;
- int i;
-
- if (ai_input_fit_rows(b, want) != E_BUFFER_OK)
-  return;                     /* the status row says the rows were refused */
- for (i = 0; i < want; i++) {
-  const char *nl = strchr(p, '\n');
-  int seglen;
-  if (nl)
-   seglen = (int)(nl - p);
-  else
-   seglen = (int)strlen(p);
-  ai_input_put_row(wf, b->mxlines - want + i, i == 0, p, seglen);
-  if (!nl)
-   break;
-  p = nl + 1;
- }
+ ai_input_layout(wf);
  ai_pane_paint(wf);
 }
 
@@ -2386,6 +2497,8 @@ static void ai_pane_reflow(FENSTER *wf)
  g_ai_rows_width = width;
  g_ai_rows_live_stale = live;
  g_ai_rows_unwrapped = 0;
+ if (g_ai_chat_focus)
+  ai_input_layout(wf);                          /* the prompt at the new width too */
  ai_pane_view_after_reflow(wf, held, top_line, b->mxlines != rows_before);
 }
 
