@@ -11,12 +11,14 @@ after its first buffers it stops reading xwpe's pipe too.  The copied text is
 bigger than every pipe in the chain, so a blocking write in the editor
 stalls for as long as the reader does.
 
-What these rows cannot reach headlessly: a SLOW OWNER on the paste side (the
-editor reading from another client's pipe).  A Wayland client that owns the
-selection needs an input serial from a real seat, and wl-copy writes at once,
-so the idle-silence end of that wait and the editor staying responsive
-during it are a manual line of WAYLAND-TESTING.txt.  The paste rows of
-test_clipboard.py guard that the loop-driven read still pastes.
+What these rows cannot reach headlessly: an owner that trickles its bytes on
+the paste side (the editor reading from another client's pipe).  A Wayland
+client that owns the selection needs an input serial from a real seat, and
+wl-copy writes at once, so a paste that is still waiting while a build keeps
+printing stays a manual line of WAYLAND-TESTING.txt.  An owner that says
+nothing at all is automated in test_clipboard.py, as a stopped
+`wl-copy --foreground`; the paste rows there guard that the loop-driven read
+still pastes.
 """
 import subprocess
 

@@ -160,11 +160,14 @@ things the emulated pipeline does not cover:
       runs.  The Messages window keeps filling during the paste, a key typed
       meanwhile is kept for after it, and an owner that goes silent ends the
       paste after about two seconds (about one second under X11) with what
-      came.  Not automated: a client that owns a Wayland selection needs an
-      input serial from a real seat, and wl-copy answers at once; the X11
-      owner of tests/x11/test_clipboard_slow_owner.py only proves the paste
-      still lands, not that a build is served meanwhile.  The stalled READER
-      is automated (tests/wayland/test_clipboard_slow_peer.py).
+      came.  The silent owner is automated on both displays: a stopped
+      `wl-copy --foreground` (tests/wayland/test_clipboard.py) and a client
+      the row builds (tests/x11/test_clipboard_slow_owner.py).  What no row
+      reaches is an owner that trickles its bytes: wl-copy answers at once,
+      and a client that owns a Wayland selection needs an input serial from a
+      real seat, so nothing automated shows a build's output arriving while
+      the paste is still waiting.  The stalled READER is automated
+      (tests/wayland/test_clipboard_slow_peer.py).
   [ ] Debugger in an external xterm (X11, Debug options "Full Screen"):
       start a session; the editor answers keys during the first fifth of a
       second and then takes the keyboard back from the xterm.  The settle is
