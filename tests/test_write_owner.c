@@ -2389,6 +2389,47 @@ static void test_a_save_with_no_descriptor_and_no_read_says_it_may_not_have_kept
  chk_has("the sentence says it may not have been kept", say, "sticky bit may not have been kept");
 }
 
+/* @scenario SC-write-owner-E-17: a stream whose file cannot be read when the
+   stream ends names no bit.  The sentence says that a bit stays only when the
+   file was read after the last byte went in, never on the reading at the
+   open, and a bit nobody could read is not claimed either.  The nine-bit call
+   is refused at the open, so the bit is on the file then, and every fstat
+   fails from there on.  Red when the close keeps the bits the open found. */
+static void test_a_stream_whose_file_cannot_be_read_at_the_close_names_no_bit(void)
+{
+ WpeWriteOutcome o;
+ char p[512], say[1024];
+ FILE *fp;
+ int took;
+
+ make_dir();
+ if (!test_premise_special_bits(dir, S_ISVTX, "a stream that cannot be read back",
+                                "this user cannot set the sticky bit in the test folder"))
+  return;
+ put_file("u.txt", "old\n", 01664);
+ path_of(p, sizeof p, "u.txt");
+ fakechmod_set(FAKECHMOD_REFUSE, 07777);
+ fp = wpe_write_stream_open(p, &o);
+ chk_int("the stream opens", fp != NULL, 1);
+ if (fp == NULL)
+ {
+  fakechmod_set(FAKECHMOD_OFF, 0);
+  return;
+ }
+ chk_int("the open found the bit staying", (long)o.file_stays.lost, (long)S_ISVTX);
+ fstat_fails_after_refusal = 1;
+ fputs("streamed\n", fp);
+ chk_int("the stream closes", wpe_write_stream_close(fp, &o), 0);
+ took = fstat_fake_off();
+ fakechmod_set(FAKECHMOD_OFF, 0);
+ if (!test_observation(took, "a stream that cannot be read back",
+                       "fstat is not interposable in this C library"))
+  return;
+ chk_int("nothing stays", (long)o.file_stays.lost, 0);
+ (void)wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_KEPT);
+ chk_int("it says nothing of the bit", (long)strlen(say), 0);
+}
+
 /* The backup is a copy of old text: no setuid, setgid or sticky bit at any
    moment, whatever the file had. */
 static void test_the_backup_never_has_the_special_bits(void)
@@ -7616,6 +7657,7 @@ int main(void)
  test_a_stream_does_not_name_a_bit_the_file_lost_before_the_close();
  test_a_save_whose_file_cannot_be_read_back_says_it_may_not_have_kept_the_bit();
  test_a_save_with_no_descriptor_and_no_read_says_it_may_not_have_kept_the_bit();
+ test_a_stream_whose_file_cannot_be_read_at_the_close_names_no_bit();
  test_the_backup_never_has_the_special_bits();
  test_the_nine_bits_of_a_save_are_unchanged();
  test_a_restore_keeps_the_special_bits();

@@ -142,7 +142,6 @@ def test_save_as_of_the_transcript_over_a_plain_file_says_saved(tmp_path):
     assert "saved pane.txt" in after[-1], after[-1]
 
 
-
 # @scenario SC-ai-chat-61
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write a 0444 file")
 def test_a_second_f2_onto_a_file_made_read_only_names_the_reason(tmp_path):
