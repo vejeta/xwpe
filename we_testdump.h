@@ -65,6 +65,9 @@ void wpe_test_dump_idle(void);
 void wpe_test_replay_done(void);
 /* A key a waiting box kept is given to a reader: counted as a key the test sent. */
 void wpe_test_dump_key_given_back(int c);
+/* How many slots own the screen now, for the callback-says seam to find the
+   moment its fault names. */
+int  wpe_test_slots_owned(void);
 void wpe_test_ctx_enter(WpeTestCtx kind, const char *title);
 void wpe_test_ctx_leave(void);
 /* A question is read: its name, the presses it ignored and whether pasted

@@ -997,3 +997,14 @@ void wpe_test_dump_note_autosave(void)
 {
  dump_autosaved = 1;
 }
+
+/**
+ * wpe_test_slots_owned - How many slots own the screen now.
+ *
+ * What a test seam reads to say its piece from inside a callback at the
+ * moment a row asks for: on the key loop, under a dialog, under a panel.
+ */
+int wpe_test_slots_owned(void)
+{
+ return wpe_paint_modal_depth();
+}

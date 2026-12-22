@@ -1,0 +1,85 @@
+"""X11 and Wayland: an error told by a callback is shown at the key loop's turn.
+
+The terminal rows are in tests/test_callback_says.py; this is their twin for the
+graphical editor, and the same module runs under the native Wayland backend
+through tests/wayland/test_callback_says.py.
+
+A graphical row cannot read the screen, so it reads the editor's trace: "notice
+kept for the turn" is the text kept, "paint turn notice" the turn showing it,
+"modal enter depth=1 an error box" its box.  No box may open inside the
+callback ("modal under a callback") and none may open over a dialog.
+Self-skips if the graphical harness is missing.
+"""
+import pytest
+from build_config import requires_gui
+from conftest import wait_for
+from desk_work_rig import Desk
+
+SEED = "int main(void){return 0;}\n"
+WAIT_S = 30
+KEPT = "notice kept for the turn"
+TURN_NOTICE = "paint turn notice"
+ERROR_BOX = "modal enter depth=1 an error box"
+UNDER_CALLBACK = "modal under a callback"
+STATE_TAIL = 1500
+
+
+class Rig(Desk):
+    """The shared Desk for one callback-says fault, built by the fixture."""
+
+    def __init__(self, fault):
+        self.fault = fault
+        self.fifo = None
+
+    def __call__(self, tmp_path):
+        Desk.__init__(self, tmp_path)
+        return {"XWPE_UI_TRACE": self.trace,
+                "XWPE_UI_HOLD": "callback-says-quiet=%s" % self.fifo,
+                "XWPE_TEST_FAULT": self.fault}
+
+    def state(self):
+        return "trace tail:\n%s" % self.text()[-STATE_TAIL:]
+
+
+def _param(fault):
+    return {"XWPE_TEST_ENV_FOR": Rig(fault), "XWPE_TEST_SOURCE": SEED}
+
+
+def _rig_of(request):
+    return request.node.callspec.params["xwpe"]["XWPE_TEST_ENV_FOR"]
+
+
+# @scenario SC-callback-says-x11-01
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [_param("callback-says:1@1")], indirect=True)
+def test_an_error_said_by_a_callback_opens_at_the_turn(xwpe, request):
+    """With no key pressed the box opens at the turn: the text was kept, the
+    turn showed it, and nothing opened inside the callback."""
+    rig = _rig_of(request)
+    rig.ask()
+    wait_for(lambda: ERROR_BOX in rig.text(), "the error box to open", WAIT_S,
+             state_fn=rig.state)
+    trace = rig.text()
+    assert trace.index(KEPT) < trace.index(TURN_NOTICE) < trace.index(ERROR_BOX), trace
+    assert UNDER_CALLBACK not in trace, trace
+    xwpe.key("Return", delay=1.0)
+    assert xwpe.proc.poll() is None, rig.state()
+
+
+# @scenario SC-callback-says-x11-02
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [_param("callback-says:1@3")], indirect=True)
+def test_an_error_said_under_a_dialog_waits_for_it_to_close(xwpe, request):
+    """No box over the Find dialog; it opens after the dialog is closed."""
+    rig = _rig_of(request)
+    xwpe.key("F4", delay=1.5)
+    rig.ask()
+    wait_for(lambda: KEPT in rig.text(), "the text to be kept", WAIT_S,
+             state_fn=rig.state)
+    assert ERROR_BOX not in rig.text(), rig.state()
+    xwpe.key("Escape", delay=1.0)
+    wait_for(lambda: ERROR_BOX in rig.text(), "the box to open after the dialog",
+             WAIT_S, state_fn=rig.state)
+    assert UNDER_CALLBACK not in rig.text(), rig.state()
+    xwpe.key("Return", delay=1.0)
+    assert xwpe.proc.poll() is None, rig.state()

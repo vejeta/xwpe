@@ -554,6 +554,18 @@ stop that comes while @kbd{Ctrl-G} waits for its letter is shown after
 the command: the letter is taken for the program as you saw it, still
 running.
 
+@cindex error, told by a background job
+An error that a background job reports (a language server, a build, the
+debugger) does not open its box on top of what you are typing or reading.
+xwpe keeps the text and shows the same error box between two keys, over
+whatever window you are in, the File Manager, a list and the empty desk
+included, once you have not typed for a quarter of a second.  Your keys
+are never taken for the box.  If you quit with @kbd{Alt-X} first, the
+kept errors are shown before xwpe asks to save.  A serious error still
+ends the editor at once, wherever it was told: xwpe offers to save, and
+a second serious error told meanwhile saves your windows and leaves with
+the reason printed on the terminal.
+
 @cindex run, what waits for it
 The program you start with @kbd{Ctrl-F9} keeps the screen too, while it
 runs in Messages: an assistant reply that lands meanwhile does not open its

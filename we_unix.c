@@ -1674,6 +1674,8 @@ static void e_exit_teardown(void)
  (*WpeDisplayEnd)();
 }
 
+static void e_notices_print_kept(void);
+
 /**
  * e_exit_session - The one way the editor ends.
  * @keep_work: write the windows with unsaved changes to .ESV files first.
@@ -1690,7 +1692,43 @@ static void e_exit_session(int keep_work)
  if (keep_work)
   e_err_save();
  e_exit_teardown();
+ e_notices_print_kept();  /* after the display's end, where the user can read them */
  wpe_run_folder_end();    /* last: the teardown above still writes below it */
+}
+
+/* Why the editor ended on a second serious error, for the line after
+   "Error-Exit!": the box of the first still asks, so nobody has read this. */
+#define E_EXIT_REASON_MAX 256
+static char e_exit_reason[E_EXIT_REASON_MAX];
+
+/**
+ * e_exit_reason_set - Keep the words of the error that ends the editor.
+ * @text: what went wrong.
+ *
+ * Printed after the terminal is restored, beside the .ESV files that were
+ * written, so a second serious error told while the first one asks is not
+ * lost.
+ */
+void e_exit_reason_set(const char *text)
+{
+ if (text == NULL)
+  return;
+ WPE_FMT_SHOWN(e_exit_reason, "%s", text);
+}
+
+/**
+ * e_notices_print_kept - Print the notices nobody has seen, as the editor ends.
+ *
+ * What a background task reported and the key loop's turn never showed (the
+ * editor ended first, by a signal or a lost display) is on the terminal the
+ * user returns to, as the .ESV lines are.
+ */
+static void e_notices_print_kept(void)
+{
+ char text[WPE_PAINT_NOTICE_TEXT];
+
+ while (wpe_paint_notice_take(text, sizeof text, NULL))
+  fprintf(stderr, "%s\n", text);
 }
 
 void e_exit(int n)
@@ -1699,6 +1737,8 @@ void e_exit(int n)
  if (n != 0)
  {
   printf("\nError-Exit!   Code: %d!\n", n);
+  if (e_exit_reason[0] != '\0')
+   printf("%s\n", e_exit_reason);
   e_err_save_report();
  }
  exit(n);

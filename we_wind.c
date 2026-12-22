@@ -845,30 +845,103 @@ int e_error_around(char *text, const char *path, int sw, FARBE *f)
  return(e_error(text, sw, f));
 }
 
+/* What an error box says it is to the screen's owner, and the least @sw that
+   ends the editor (a serious or a fatal error). */
+#define E_ERROR_WHAT      "an error box"
+#define E_ERROR_END_WHAT  "a serious error"
+#define E_ERROR_ENDS      1
+
+/* An error as its caller said it. */
+typedef struct
+{
+ char  *text;
+ int    sw;
+ FARBE *f;
+} EErrorSay;
+
+/**
+ * e_error_box_work - Put the error box up and wait for its answer.
+ * @data: the EErrorSay.
+ *
+ * The box reads keys, so it runs only where the screen's owner lets work that
+ * reads keys run (wpe_paint_key_work, wpe_paint_end_work).
+ */
+static void e_error_box_work(void *data)
+{
+ EErrorSay *say = (EErrorSay *)data;
+
+ wpe_test_ctx_enter(WPE_TEST_CTX_MESSAGE, NULL);
+ e_error_run(say->text, say->sw, say->f);
+ wpe_test_ctx_leave();
+}
+
+/**
+ * e_error_end - A serious or fatal error: the box, the save question, the exit.
+ * @say: the error.  Does not return.
+ *
+ * The end runs now, whatever is running.  A second end that starts while the
+ * first still asks goes straight to the emergency save and the exit, with the
+ * reason for the user to read after the screen is given back.
+ */
+static void e_error_end(EErrorSay *say)
+{
+ if (wpe_paint_end_work(e_error_box_work, say, E_ERROR_END_WHAT))
+  return;
+ e_exit_reason_set(say->text);
+ WpeExit(say->sw);
+}
+
 /* e_error - public entry to the message box (errors and plain "Message" notes,
    e.g. an LSP action's "No references found", shown right after the action while
-   the server may still be streaming).  It runs its own getch loop over a box that
-   pushes no window; the box is opened through the layout owner (wpe_box_open),
-   which brackets the async LSP fd-loop's painting with the modal-depth guard, so
-   a server update arriving behind the box cannot draw under it and corrupt it,
-   and lays the box out again when the screen changes size.  The box asks a
-   question, so it reads its key through the screen owner's question reader:
-   a key typed before the box was shown does not dismiss it, and the user has
-   read what it says before it goes away.  A fatal error (sw >= 1) closes its
-   box and exits from e_error_run. */
+   the server may still be streaming).  The box runs its own getch loop over a
+   box that pushes no window, so it opens only from the user's own key or at
+   the key loop's turn (the screen's key gate).  Told by a callback, a replay or
+   a paint, the text is kept and shown at the turn, as the same box, between two
+   keys: the caller gets what it always got, its own @sw, whether the user has
+   answered or not, and none reads the user's answer.  A serious or fatal error
+   (sw >= 1) never waits for a turn: it ends the editor now, from wherever it is
+   told.  The box is opened through the layout owner (wpe_box_open), which lays
+   it out again when the screen changes size, and reads its key through the
+   screen owner's question reader, so a key typed before it does not dismiss it. */
 int e_error(char *text, int sw, FARBE *f)
 {
- int ret;
+ EErrorSay say;
+
 #ifdef UNIX
  /* The editor is ending and writing its .ESV files: nobody can answer the
     box, and its terminal may be gone.  The save reports the failure. */
  if (e_emergency_save_running())
   return(sw);
 #endif
- wpe_test_ctx_enter(WPE_TEST_CTX_MESSAGE, NULL);
- ret = e_error_run(text, sw, f);
- wpe_test_ctx_leave();
- return(ret);
+ say.text = text;
+ say.sw = sw;
+ say.f = f;
+ if (sw >= E_ERROR_ENDS)
+  e_error_end(&say);
+ else if (wpe_paint_key_work(e_error_box_work, &say, E_ERROR_WHAT) ==
+          WPE_KEY_WORK_REFUSED)
+  wpe_paint_notice_keep(text, sw);
+ return(sw);
+}
+
+/**
+ * e_notices_show - The user is quitting: show every kept notice as its box.
+ *
+ * Alt-X typed in the same burst as a notice makes the turn wait for keys, so
+ * without this the notice would only be printed on the terminal after the
+ * screen is given back, which a graphical editor started from a desktop does
+ * not show.  Does nothing when the editor is ending for another reason: the
+ * end prints what is left.
+ */
+void e_notices_show(void)
+{
+ char text[WPE_PAINT_NOTICE_TEXT];
+ int kind;
+
+ if (wpe_paint_ending() || !wpe_paint_key_work_may())
+  return;
+ while (wpe_paint_notice_take(text, sizeof text, &kind))
+  e_error(text, kind, WpeEditor->fb);
 }
 
 /* The rows of a question box that are not text (its frame, the blanks and

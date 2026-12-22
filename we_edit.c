@@ -2402,8 +2402,8 @@ static unsigned long e_paint_top_count(void)
  *
  * The screen's owner calls this between two keys, with no callback running and
  * nothing over the screen, which is where the box of what a background task
- * reported belongs.  Nothing in the editor keeps a notice yet but the test's
- * desk-work seam.
+ * reported belongs: e_error keeps the notice of an error a callback, a replay
+ * or a paint told, and so does the test's desk-work seam.
  */
 static void e_paint_show_notice(const char *text, int kind)
 {
@@ -2555,6 +2555,126 @@ static void e_write_work_end(void)
   e_work_end(&e_write_works[e_write_work_open]);
 }
 
+/* The callback-says seam (we_testseam.h): a timer of the loop says one piece,
+   from inside its own callback, the first time the screen has the number of
+   slots the fault's @k names.  With XWPE_UI_HOLD=callback-says-quiet=<fifo>
+   the timer starts when the test writes to the fifo, so a row can put its
+   window in front first; the again row starts with the editor. */
+#define E_TEST_SAYS_HOLD      "callback-says"
+#define E_TEST_SAYS_TEXT      "said by a callback"
+#define E_TEST_SAYS_POLL_MS   20
+#define E_TEST_SAYS_ERROR     1
+#define E_TEST_SAYS_MESSAGE   2
+#define E_TEST_SAYS_QUESTION  3
+#define E_TEST_SAYS_SERIOUS   4
+#define E_TEST_SAYS_REPLAY    5
+
+/** e_test_says_error - e_error(text, 0): the notice, and what it answered. */
+static void e_test_says_error(void)
+{
+ int answer = e_error(E_TEST_SAYS_TEXT, 0, WpeEditor->fb);
+
+ wpe_ui_trace("test callback says kind=%d answer=%d", E_TEST_SAYS_ERROR, answer);
+}
+
+/** e_test_says_message - e_message(0, text): the Ok box, and what it answered. */
+static void e_test_says_message(void)
+{
+ int answer = e_message(0, E_TEST_SAYS_TEXT, WpeEditor->f[WpeEditor->mxedt]);
+
+ wpe_ui_trace("test callback says kind=%d answer=%d", E_TEST_SAYS_MESSAGE, answer);
+}
+
+/** e_test_says_question - e_message(1, text): a question, and its answer. */
+static void e_test_says_question(void)
+{
+ int answer = e_message(1, E_TEST_SAYS_TEXT, WpeEditor->f[WpeEditor->mxedt]);
+
+ wpe_ui_trace("test callback says kind=%d answer=%d", E_TEST_SAYS_QUESTION, answer);
+}
+
+/** e_test_says_serious - e_error(text, 1): it does not return. */
+static void e_test_says_serious(void)
+{
+ wpe_ui_trace("test callback says kind=%d", E_TEST_SAYS_SERIOUS);
+ e_error(E_TEST_SAYS_TEXT, 1, WpeEditor->fb);
+}
+
+/** e_test_says_from_replay - The error said from a paint replay. */
+static void e_test_says_from_replay(void *data)
+{
+ (void)data;
+ e_test_says_error();
+}
+
+/** e_test_says_replay - Ask a paint replay that says the error. */
+static void e_test_says_replay(void)
+{
+ wpe_paint_request(e_test_says_from_replay, NULL, "test callback says");
+}
+
+/**
+ * e_test_says_piece - Say the piece a fault names, once.
+ * @kind: E_TEST_SAYS_*.
+ */
+static void e_test_says_piece(int kind)
+{
+ if (kind == E_TEST_SAYS_ERROR)
+  e_test_says_error();
+ else if (kind == E_TEST_SAYS_MESSAGE)
+  e_test_says_message();
+ else if (kind == E_TEST_SAYS_QUESTION)
+  e_test_says_question();
+ else if (kind == E_TEST_SAYS_SERIOUS)
+  e_test_says_serious();
+ else if (kind == E_TEST_SAYS_REPLAY)
+  e_test_says_replay();
+}
+
+static void e_test_says_poll(void *data);
+
+/** e_test_says_arm - Look again after a short poll of the loop. */
+static void e_test_says_arm(WpeTestFault fault)
+{
+ wpe_timer_add(E_TEST_SAYS_POLL_MS, 0, e_test_says_poll,
+               (void *)(long)fault);
+}
+
+/**
+ * e_test_says_poll - The seam's timer: say the piece when the screen has the
+ * slots the fault's @k names, else look again.
+ * @data: the fault.
+ */
+static void e_test_says_poll(void *data)
+{
+ WpeTestFault fault = (WpeTestFault)(long)data;
+ int slots = wpe_test_fault_entry(fault) - 1;
+
+ if (wpe_test_slots_owned() != slots)
+ {
+  e_test_says_arm(fault);
+  return;
+ }
+ e_test_says_piece(wpe_test_fault_count(fault));
+}
+
+/** e_test_says_start - The test lifted the hold: the first fault begins, in
+    the callback that saw the fifo written. */
+static void e_test_says_start(void)
+{
+ e_test_says_poll((void *)(long)WPE_TEST_FAULT_CALLBACK_SAYS);
+}
+
+/** e_test_says_ready - Arm the seam's faults. */
+static void e_test_says_ready(void)
+{
+ if (wpe_test_fault_count(WPE_TEST_FAULT_CALLBACK_SAYS) != 0 &&
+     !wpe_paint_hold_watch(E_TEST_SAYS_HOLD, e_test_says_start))
+  e_test_says_arm(WPE_TEST_FAULT_CALLBACK_SAYS);
+ if (wpe_test_fault_count(WPE_TEST_FAULT_CALLBACK_SAYS_AGAIN) != 0)
+  e_test_says_arm(WPE_TEST_FAULT_CALLBACK_SAYS_AGAIN);
+}
+
 /**
  * e_paint_desk_ready - Tell the screen's owner how to see the editor's
  * desk, and the window kind's owner how a refusal is said.  Called once,
@@ -2580,6 +2700,7 @@ void e_paint_desk_ready(void)
  wpe_write_work_stop = e_work_stop;
  if (wpe_test_fault_count(WPE_TEST_FAULT_DESK_WORK) != 0)
   wpe_paint_hold_watch(E_TEST_DESK_HOLD, e_paint_test_desk_work);
+ e_test_says_ready();
  /* One voice for every refusal of a command that needs text, so a prefix
     letter, a function key and a menu row all say it the same way and only
     once for the key the user pressed. */

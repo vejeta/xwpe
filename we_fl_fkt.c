@@ -141,6 +141,7 @@ int e_quit(FENSTER *f)
 #ifdef DEBUGGER
  e_d_quit_basic(f);
 #endif
+ e_notices_show();   /* what a task reported is read before the editor is left */
  for (i = cn->mxedt; i > 0; i--)
  {
   FENSTER *top = cn->f[cn->mxedt];

@@ -3694,6 +3694,9 @@ EXTRA_DIST = \
   tests/test_edit_model_undo_cursor.py \
   tests/test_edit_model_utf8_positions.py \
   tests/desk_work_rig.py \
+  tests/test_callback_says.py \
+  tests/x11/test_callback_says.py \
+  tests/wayland/test_callback_says.py \
   tests/test_desk_work.py \
   tests/x11/test_desk_work.py \
   tests/wayland/test_desk_work.py \
