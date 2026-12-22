@@ -1,0 +1,235 @@
+"""The start question takes a plain key only after a second of silence.
+
+A folder's command is asked about before it runs ("Run it" for the Arguments a
+start folder sets).  The question opens after a build, and a user who types on
+meanwhile used to answer it with a letter, an Enter or a Tab of his text: the
+plain letter of a button is its answer.  The question the program opens for him
+now takes a plain key, Enter included, only after a second in which no key of
+any kind was read, counted from its opening; a key that comes sooner is
+dropped and costs the wait, and the box says how to go on.  Esc and Alt with a
+letter answer at once, and so does a question that opened at the very moment
+of his own key.  Rows are run with both key styles.  The graphical twins are
+tests/x11/test_start_question_net.py and tests/wayland/test_start_question_net.py.
+"""
+import os
+import re
+import shutil
+import stat
+
+import pytest
+from host_tools import needs
+from wpe_driver import ALT, WpeSession, wait_screen
+from test_startcmd import BOX_TITLE as PRINT_BOX_TITLE, Folder as PrintFolder
+from test_startplan_debug import (CTRL_G, ESC, RUN_IT, SEED_C, SETTLE, BOX_WAIT, Folder,
+                                  _screen, _wait)
+
+needs_gdb = needs("gcc", "gdb")
+SLOW_GCC = '#!/bin/sh\nsleep 3\nexec %s "$@"\n'      # a build that takes a while
+WAIT_WORDS = "Wait a second, then press it again"
+ASKED = "startcmd ask debug/gdb"
+SILENCE_S = 1.3            # a second of no key at all, and a little more
+KEYS = ["borland", "modern"]
+# What a user types on with: each is one unit that is repeated every 70 ms.
+TYPING = {
+    "letters": list("here is run "),
+    "held_r": ["r"],
+    "held_enter": ["\r"],
+    "backspace": ["\x7f"],
+    "tab_in_text": ["\t", "r", "u"],
+    "arrows_in_text": ["\033[B", "r", "u"],
+    "cyrillic": ["\u0438", "\u0443", "r"],
+}
+
+
+def _slow_build_path(tmp_path):
+    """A PATH whose gcc is a stand-in that takes three seconds, then builds."""
+    fake = tmp_path / "slowbin"
+    fake.mkdir()
+    (fake / "gcc").write_text(SLOW_GCC % shutil.which("gcc"))
+    (fake / "gcc").chmod(stat.S_IRWXU)
+    return "%s:%s" % (fake, os.environ.get("PATH", "/usr/bin:/bin"))
+
+
+def _session(folder, tmp_path, keys="borland", slow=True, rows=30, cols=80):
+    """A session on t.c in a folder whose Arguments end gdb's run command with a
+    shell command of their own; the build takes a while unless @slow is off."""
+    (folder.ws / "xwperc").write_text("[Programming]\nArguments : x ; touch %s\n" % folder.ran)
+    env = {"HOME": str(folder.home), "XWPE_UI_TRACE": str(folder.trace), "XWPE_KEYS": keys}
+    if slow:
+        env["PATH"] = _slow_build_path(tmp_path)
+    return WpeSession(str(folder.ws), SEED_C, filename="t.c", env_extra=env, rows=rows, cols=cols)
+
+
+def _start(s, keys):
+    """The user's own command key: Run/Continue in the style he uses."""
+    if keys == "modern":
+        s.key("\033[15~", delay=0.1)          # F5
+    else:
+        s.key(CTRL_G, "r", delay=0.1)
+
+
+def _answers(folder):
+    return re.findall(r"startcmd answer debug/gdb (\S+)", folder.traced())
+
+
+def _asked(s, folder):
+    return _wait(s, lambda: ASKED in folder.traced(), BOX_WAIT)
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("keys", KEYS)
+@pytest.mark.parametrize("what", sorted(TYPING))
+def test_typing_on_answers_nothing(tmp_path, what, keys):
+    """The user types through the build and for two seconds after the box
+    opens: no letter, Enter, Tab, arrow or held key answers it."""
+    folder = Folder(tmp_path)
+    unit = TYPING[what]
+    with _session(folder, tmp_path, keys) as s:
+        _start(s, keys)
+        i = after = 0
+        while after < 30 and i < 300:
+            s.key(unit[i % len(unit)], delay=0.07)
+            i += 1
+            after += 1 if ASKED in folder.traced() else 0
+        assert ASKED in folder.traced(), "the question never opened:\n" + folder.traced()
+        screen = _screen(s)
+        answered = _answers(folder)
+        s.key(ESC, delay=0.8)
+        refused = _wait(s, lambda: "cancel" in _answers(folder), BOX_WAIT)
+    assert answered == [], "typed keys answered the question: %s" % answered
+    assert WAIT_WORDS in screen, "the box did not say how to go on:\n" + screen
+    assert refused and not folder.ran.exists(), folder.traced()
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("keys", KEYS)
+def test_a_paste_answers_nothing(tmp_path, keys):
+    """A bracketed paste before and after the question opens is text."""
+    folder = Folder(tmp_path)
+    paste = "\033[200~run it\r\trun\033[201~"
+    with _session(folder, tmp_path, keys) as s:
+        _start(s, keys)
+        s.key(paste, delay=0.3)
+        assert _asked(s, folder), folder.traced()
+        s.key(paste, delay=0.8)
+        answered = _answers(folder)
+        s.key(ESC, delay=0.8)
+        _wait(s, lambda: "cancel" in _answers(folder), BOX_WAIT)
+    assert answered == [] and not folder.ran.exists(), folder.traced()
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("gap", [0.0, 0.15, 0.5])
+def test_a_user_who_begins_to_type_as_it_opens_answers_nothing(tmp_path, gap):
+    """He types "here", the box opens, and he goes on @gap seconds later: the
+    second of silence is counted from his last key, so "run" answers nothing."""
+    folder = Folder(tmp_path)
+    with _session(folder, tmp_path) as s:
+        _start(s, "borland")
+        for letter in "here":
+            s.key(letter, delay=0.1)
+        assert _asked(s, folder), folder.traced()
+        if gap:
+            s._drain(gap)
+        for letter in "run":
+            s.key(letter, delay=0.05)
+        s._drain(0.6)
+        answered = _answers(folder)
+        s.key(ESC, delay=0.8)
+        _wait(s, lambda: "cancel" in _answers(folder), BOX_WAIT)
+    assert answered == [] and not folder.ran.exists(), folder.traced()
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("keys", KEYS)
+def test_a_user_who_waits_answers_with_his_first_key(tmp_path, keys):
+    """He asked, read, and pressed nothing for a second: the plain letter of
+    Run it answers, and the words that say how to go on were never shown."""
+    folder = Folder(tmp_path)
+    with _session(folder, tmp_path, keys) as s:
+        _start(s, keys)
+        assert _asked(s, folder), folder.traced()
+        s._drain(SILENCE_S)
+        screen = _screen(s)
+        s.key("r", delay=0.8)
+        answered = _wait(s, lambda: "run" in _answers(folder), BOX_WAIT)
+    assert WAIT_WORDS not in screen, screen
+    assert answered, "the plain letter after a second of silence did not answer:\n" + folder.traced()
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("answer,expect", [(ESC, "cancel"), (RUN_IT, "run")])
+def test_esc_and_alt_answer_at_once_while_he_types(tmp_path, answer, expect):
+    """Typed text does not hold back Esc or Alt with a letter."""
+    folder = Folder(tmp_path)
+    with _session(folder, tmp_path) as s:
+        _start(s, "borland")
+        for letter in "here":
+            s.key(letter, delay=0.1)
+        assert _asked(s, folder), folder.traced()
+        s.key(answer, delay=0.8)
+        done = _wait(s, lambda: expect in _answers(folder), BOX_WAIT)
+    assert done, "%r did not answer at once: %s" % (answer, folder.traced())
+
+
+# @scenario SC-debug-115
+@needs_gdb
+def test_a_click_answers_at_once_while_he_types(tmp_path):
+    """A click on a button is an answer whatever he typed before."""
+    folder = Folder(tmp_path)
+    with _session(folder, tmp_path) as s:
+        _start(s, "borland")
+        for letter in "here":
+            s.key(letter, delay=0.1)
+        assert _asked(s, folder), folder.traced()
+        s._drain(0.4)
+        rows = s.display()
+        y = max(i for i, row in enumerate(rows) if "Run it" in row and "Cancel" in row)
+        x = rows[y].index("Cancel") + 2
+        for tail in "Mm":
+            s.key("\033[<0;%d;%d%s" % (x, y + 1, tail), delay=0.3)
+        done = _wait(s, lambda: "cancel" in _answers(folder), BOX_WAIT)
+    assert done, "a click did not answer: " + folder.traced()
+
+
+# @scenario SC-debug-115
+@needs_gdb
+def test_a_question_opened_in_the_turn_of_his_own_key_answers_at_once(tmp_path):
+    """File > Print, Yes: the box that asks about the folder's print command
+    opens in the turn of his key, with nothing waited for, so its plain
+    letter answers at once."""
+    folder = PrintFolder(tmp_path)
+    (folder.ws / "xwperc").write_text("[General]\nPrintCmd : %s\n" % folder.fake)
+    with folder.session() as s:
+        s.menu(ALT.FILE, "p", delay=0.8)
+        s.key("y", delay=0.8)
+        assert wait_screen(s, PRINT_BOX_TITLE, tmo=BOX_WAIT), _screen(s)
+        assert WAIT_WORDS not in _screen(s)
+        s.key("r", delay=0.8)
+        ran = _wait(s, folder.marker.exists, BOX_WAIT)
+    assert ran, "the plain letter of a box opened by his own key did not answer it"
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("size", [(80, 24), (80, 16), (60, 15), (40, 12)])
+def test_the_wait_line_has_a_row_of_its_own_on_a_short_screen(tmp_path, size):
+    """On a screen as small as 40x12 the box keeps its Folder row and says how
+    to go on when a key came too soon."""
+    folder = Folder(tmp_path)
+    cols, rows = size
+    with _session(folder, tmp_path, rows=rows, cols=cols) as s:
+        _start(s, "borland")
+        for letter in "here":
+            s.key(letter, delay=0.1)
+        assert _asked(s, folder), folder.traced()
+        s.key("r", delay=0.3)
+        screen = _screen(s)
+        s.key(ESC, delay=0.6)
+    assert "Folder:" in screen, screen
+    assert WAIT_WORDS[:20] in screen, screen

@@ -320,6 +320,9 @@ int wpe_paint_ask_dropped_key(const struct WpeAsk *ask);
 /* How many text keys are waiting to be read right now (typed before a question
    is drawn); they stay queued, a question's first read drops them. */
 int wpe_paint_keys_waiting_text(void);
+/* Does a box opening now open in the turn of the key loop that took the key
+   just read?  Then it answers his own key and is not held back. */
+int wpe_paint_opens_in_key_turn(void);
 /* A paste ended with no key for the reader: ask the loop round once when
    work is kept.  Returns WPE_TOP_CHANGED or 0. */
 int  wpe_paint_paste_ended(void);

@@ -2848,6 +2848,8 @@ EXTRA_DIST = \
   tests/x11/test_socket_reader.py \
   tests/wayland/test_grid.py \
   tests/wayland/test_surface_bound.py \
+  tests/wayland/test_message_box_net.py \
+  tests/wayland/test_start_question_net.py \
   tests/wayland/test_display_lost.py \
   tests/x11/test_display_lost.py \
   tests/check-child-fds.sh \
@@ -3007,6 +3009,9 @@ EXTRA_DIST = \
   tests/test_mouse_sgr_raw.py \
   tests/test_truecolor_console.py \
   tests/test_scrollbar.py \
+  tests/test_message_box_net.py \
+  tests/test_start_question_net.py \
+  tests/stubs/slowbuild/gcc \
   tests/test_compile.py \
   tests/test_make_output.py \
   tests/hold_rows.py \
@@ -3097,6 +3102,8 @@ EXTRA_DIST = \
   tests/x11/test_syntax_row_owner.py \
   tests/test_syntax_apostrophe.py \
   tests/x11/test_syntax_apostrophe.py \
+  tests/x11/test_message_box_net.py \
+  tests/x11/test_start_question_net.py \
   tests/test_syntax_directive.py \
   tests/x11/test_syntax_directive.py \
   tests/wayland/syntax_band.py \

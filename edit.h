@@ -540,6 +540,10 @@ typedef struct {
  struct WpeAsk *ask;   /* the question this box asks, NULL for one the user
                           types or moves in (we_paint.h): a message box asks,
                           a dialog does not */
+ int guard_row;        /* its row (from the box's top) for the line that says how
+                          to answer a key that came too soon */
+ int guarded;          /* a question the program opened for him: a plain key
+                          answers it only after a second of silence */
 } W_OPTSTR;
 
 typedef struct wpeOptionSection {

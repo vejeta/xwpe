@@ -57,6 +57,18 @@ Bugs fixed in 1.6.x:
   (hundreds) opened after many seconds, and slower with each file added.  The
   box now measures each file once: over 400 files it opens in a few seconds
   where it took a quarter of a minute, with the same rows.
+* A question the editor opens by itself, when you did not just ask for it,
+  no longer takes the text you are typing for an answer.  The question that
+  asks before a folder's command runs ("Run it") and every Yes/No box that
+  comes up late (a build that ended, an assistant's reply that came after a
+  wait) take a plain key, Enter included, only after a second in which you
+  pressed nothing, counted from the moment the box opened; every key counts,
+  a Tab or an arrow among them.  A key that comes sooner is dropped, and the
+  box says "Wait a second, then press it again".  Esc, Alt with a letter and
+  a click answer at once.  A box opened in the turn of your own key (a menu
+  row, Save over a file that was replaced) answers at once, as before.  Rows:
+  tests/test_start_question_net.py, tests/test_message_box_net.py and their
+  X11 and Wayland twins.
 * Under sdb, Enter on a frame in the Stack window whose file name is wider
   than the window gave a "Can't find file" box.  The frame is read whole, as
   under dbx and xdb, and its line is shown in its file.

@@ -5351,6 +5351,8 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->f = f;
  o->pic = NULL;
  o->ask = NULL;      /* a box the user types or moves in, until it asks */
+ o->guarded = 0;     /* until its opener says the program opened it for him */
+ o->guard_row = 0;
  return(o);
 }
 
@@ -5983,6 +5985,50 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
   r->sw = OPT_ACTIVATE;
 }
 
+/* The words of a question that dropped a key, in the row above its buttons;
+   the way out comes first. */
+#define E_OPT_WAIT_WORDS "Wait a second, then press it again"
+
+/**
+ * e_opt_key_answers_at_once - Does this key answer a guarded question with no wait?
+ * @c: what the reader returned.
+ *
+ * What the user gets: Esc, Alt with a letter and a click answer at once,
+ * always (a click is a negative code, a new size, nothing and a change of
+ * the window on top are no key).  Every other key waits for the silence.
+ * Return: 1 when it answers at once.
+ */
+static int e_opt_key_answers_at_once(int c)
+{
+ static const int alt_letters[] = {
+  AltA, AltB, AltC, AltD, AltE, AltF, AltG, AltH, AltI, AltJ, AltK, AltL, AltM,
+  AltN, AltO, AltP, AltQ, AltR, AltS, AltT, AltU, AltV, AltW, AltX, AltY, AltZ
+ };
+ size_t i;
+
+ if (c <= 0 || c == WPE_ESC || c == WPE_RESIZE || c == WPE_TOP_CHANGED)
+  return 1;
+ for (i = 0; i < sizeof alt_letters / sizeof alt_letters[0]; i++)
+  if (c == alt_letters[i])
+   return 1;
+ return 0;
+}
+
+/**
+ * e_opt_say_wait - Tell a user whose key was dropped how to answer.
+ * @o: the guarded question.
+ *
+ * What the user gets: one short line above the buttons, shown only when a
+ * key was dropped, that says to wait a second and press it again.
+ */
+static void e_opt_say_wait(W_OPTSTR *o)
+{
+ int x = (o->xe - o->xa - (int)strlen(E_OPT_WAIT_WORDS)) / 2;
+
+ e_pr_text(o->xa + x, o->ya + o->guard_row, E_OPT_WAIT_WORDS, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
+ e_refresh();
+}
+
 /**
  * e_opt_read_key - Wait for the focused widget's next key or mouse action.
  *
@@ -5992,8 +6038,19 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
  */
 static int e_opt_read_key(W_OPTSTR *o)
 {
- int c = e_opt_getch(o);
+ int c;
 
+ for (;;)
+ {
+  c = e_opt_getch(o);
+  if (e_opt_key_answers_at_once(c))
+   break;
+  if (!o->guarded)
+   break;                      /* his own key opened it: it answers at once */
+  if (wpe_paint_key_after_silence())
+   break;
+  e_opt_say_wait(o);          /* a plain key came too soon: it costs only the wait */
+ }
 #if MOUSE
  if (c < 0)
   c = e_opt_mouse(o, c);

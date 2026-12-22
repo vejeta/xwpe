@@ -139,6 +139,12 @@ static unsigned long paint_user_events = 0;
    stopped for a while is owed one tick when it runs again, never the whole of
    its stop. */
 static int           paint_key_silent = 0;
+/* The last key that could answer (a letter or Enter), and the turns of the key
+   loop that ran when the last key was read: what a question the user opened
+   asks to tell his own key from one still held. */
+static int           paint_last_key = 0;
+static unsigned long paint_turns_run = 0;         /* the turns of the key loop that ran */
+static unsigned long paint_turns_at_key = 0;      /* ... when the last key was read */
 static int           paint_quiet_ticks = 0;
 static int           paint_quiet_need = WPE_PAINT_QUIET_TICKS;   /* ticks that make a second of silence */
 static int           paint_quiet_timer = WPE_TIMER_NONE;
@@ -495,6 +501,10 @@ static void paint_key_noted(int c, int reads)
 
  if (reads)
   paint_key_silent = silent;
+ if (reads)
+  paint_turns_at_key = paint_turns_run;
+ if (paint_key_can_answer(c))
+  paint_last_key = c;
  /* Once the second has passed, a key that only moves (an arrow, a page key, Tab,
     the wheel) does not start it again: that is how a long diff is read.  A
     letter, Enter and any text do; before the second has passed, every key does. */
@@ -514,6 +524,21 @@ static void paint_key_noted(int c, int reads)
 int wpe_paint_key_after_silence(void)
 {
  return paint_key_silent;
+}
+
+/**
+ * wpe_paint_opens_in_key_turn - Does a box opening now answer the key just read?
+ *
+ * What the user gets: a question the program opens in the very turn of the
+ * key loop that took his own key (a menu row, F9 with nothing to wait for)
+ * answers him at once; one that comes in a later turn (a build's end, a
+ * reply, a stop) is held back until he stops typing.  It is a fact of the
+ * loop, not a time: a slow machine does not change it.
+ * Return: 1 when no turn of the key loop ran since the last key was read.
+ */
+int wpe_paint_opens_in_key_turn(void)
+{
+ return paint_turns_run == paint_turns_at_key;
 }
 
 static void paint_quiet_end(void);
@@ -2778,6 +2803,7 @@ int wpe_paint_turn(void)
  int ran;
  int total = 0;
 
+ paint_turns_run++;
  if (!paint_turn_running && !paint_running)
  {
   paint_turn_running = 1;

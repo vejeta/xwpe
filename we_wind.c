@@ -921,6 +921,28 @@ static int e_message_answer(int ret, int question)
  return(WPE_ESC);
 }
 
+#define E_MESSAGE_ONE_OFF 0
+#define E_MESSAGE_SERIES  1
+
+/* A guarded question is wide enough for the line that says how to answer it. */
+#define E_MESSAGE_GUARDED_WIDTH 36
+
+/**
+ * e_message_box_guarded - Is this question one the program opened for the user?
+ * @sw: 0 for a notice, else a question; @series: E_MESSAGE_SERIES for a row
+ * of questions the user answers on purpose.
+ * Return: 1 when a Yes/No question opens later than the user's own key.
+ *
+ * What the user gets: a Yes/No box that comes up after a wait (a reply that
+ * came late, a build that ended) takes a plain key, Enter included, only
+ * after a second in which he pressed nothing, so text he is typing never
+ * answers it.  A box his own key opened at once answers him at once.
+ */
+static int e_message_box_guarded(int sw, int series)
+{
+ return sw && series != E_MESSAGE_SERIES && !wpe_paint_opens_in_key_turn();
+}
+
 /**
  * e_message_box - The message box: Ok, or Yes, No and Cancel, with a default.
  * @sw: 0 for Ok alone, else the three buttons of a question; @str: the text;
@@ -931,8 +953,6 @@ static int e_message_answer(int ret, int question)
  * Return: what e_message_answer makes of the box's run, so 'Y', 'N' or
  * WPE_ESC; a box that could not be made is a question nobody answered.
  */
-#define E_MESSAGE_ONE_OFF 0
-#define E_MESSAGE_SERIES  1
 static int e_message_box(int sw, char *str, FENSTER *f, int crsw, int series)
 {
  int i, ret, mxlen = 0, anz = 0;
@@ -942,13 +962,15 @@ static int e_message_box(int sw, char *str, FENSTER *f, int crsw, int series)
  if (!o)
   return(e_message_answer(E_MESSAGE_NOT_DRAWN, sw));
 
- s = StringToStringArray(str, &mxlen, 22, &anz);
+ o->guarded = e_message_box_guarded(sw, series);
+ s = StringToStringArray(str, &mxlen, o->guarded ? E_MESSAGE_GUARDED_WIDTH : 22, &anz);
  e_message_fit_rows(s, &anz);
 
  o->ye = MAXSLNS - 6;
  o->ya = o->ye - anz - 5;
  o->xa = (MAXSCOL - mxlen - 6)/2;
  o->xe = o->xa + mxlen + 6;
+ o->guard_row = anz + 2;          /* the blank row above the buttons */
 
  o->bgsw = 0;
  o->name = "Message";
@@ -1031,7 +1053,8 @@ int e_message_default_no(char *str, FENSTER *f)
 #define E_STARTCMD_BOX_MAX_W    76   /* the widest the box gets            */
 #define E_STARTCMD_MARGIN       3    /* columns from the frame to the text */
 #define E_STARTCMD_INDENT       2    /* the command's own indent           */
-#define E_STARTCMD_CHROME_ROWS  5    /* frame twice, the question, the folder, the buttons */
+#define E_STARTCMD_CHROME_ROWS  6    /* frame twice, the question, the folder, the row that says
+                                        how to answer a key that came too soon, the buttons */
 #define E_STARTCMD_GAP_ROWS     5    /* the blank rows between the parts, when kept */
 #define E_STARTCMD_LEAST_BODY_ROWS 2 /* a row of the command and one of the user's own */
 #define E_STARTCMD_SCREEN_ROWS  2    /* the menu bar and the status row    */
@@ -1660,7 +1683,9 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
  e_startcmd_add_own(o, y, own_text, own_drawn);
  snprintf(line, sizeof line, E_STARTCMD_FOLDER_FMT, v->folder);
  e_startcmd_add_line(o, y + own_shown, line, text_w, v->folder);
- e_startcmd_add_buttons(o, y + own_shown + 1 + 2 * gap, whole, v->offer_mine);
+ o->guarded = !wpe_paint_opens_in_key_turn();
+ o->guard_row = y + own_shown + 1;       /* the row under Folder: */
+ e_startcmd_add_buttons(o, y + own_shown + 2 + 2 * gap, whole, v->offer_mine);
  wpe_ui_trace("startcmd ask %s %s%s", v->key, shown, whole ? "" : " (too long)");
  ret = e_opt_kst_message(o);
  freeostr(o);

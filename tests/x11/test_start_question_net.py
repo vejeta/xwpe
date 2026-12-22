@@ -1,0 +1,104 @@
+"""The start question takes a plain key only after a second of silence, on X11.
+
+The question that asks before a folder's Arguments reach gdb opens after the
+program is built.  A user who types on meanwhile ("here is", Enter, Tab, a held
+key) must not run the program with them: the question takes a plain key only
+after a second in which no key was read, Esc and Alt with a letter answer at
+once, and a user who waits answers with his first key.  Both key styles run.
+The Wayland twin (tests/wayland/test_start_question_net.py) runs these same
+bodies; the terminal rows are in tests/test_start_question_net.py.
+"""
+import os
+
+import pytest
+from host_tools import needs
+
+from conftest import _sleep
+from test_startplan_debug import (ASK_WAIT_S, RAN_WAIT_S, SESSION, SETTLE_S, _trace, _wait,
+                                  folder_arguments)  # noqa: F401
+
+TYPE_PAUSE_S = 0.05            # between two typed keys: the build is still going
+SILENCE_S = 1.4                # a second in which no key was read, and a little more
+# A compiler that takes three seconds, first on the PATH: the question opens late.
+SLOW_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "stubs", "slowbuild")
+SLOW_PATH = "%s:/usr/local/bin:/usr/bin:/bin" % os.path.normpath(SLOW_BIN)
+BORLAND = dict(SESSION, PATH=SLOW_PATH)
+MODERN = dict(BORLAND, XWPE_KEYS="modern")
+BOTH = [BORLAND, MODERN]
+STYLES = ["borland", "modern"]
+
+
+def _is_modern():
+    """Whether the row runs in the modern key style (its id says so)."""
+    return "modern" in os.environ["PYTEST_CURRENT_TEST"]
+
+
+def _command_key(xwpe, modern):
+    """The user's own command key: Run/Continue in the style he uses."""
+    if modern:
+        xwpe.key("F5", delay=0.05)
+    else:
+        xwpe.key("ctrl+g", "r", delay=0.05)
+
+
+def _asked(folder):
+    return _wait(lambda: "startcmd ask debug/gdb" in _trace(folder), ASK_WAIT_S)
+
+
+def _answered(folder, what):
+    return "startcmd answer debug/gdb %s" % what in _trace(folder)
+
+
+# @scenario SC-debug-115
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("xwpe", BOTH, indirect=True, ids=STYLES)
+@pytest.mark.parametrize("typing", [["h", "e", "r", "e", "space", "r", "u", "n"], ["Return"],
+                                    ["Tab", "r"], ["Down", "r"], ["r"], ["BackSpace"]],
+                         ids=["letters", "enter", "tab", "arrow", "held_r", "backspace"])
+def test_typing_on_answers_nothing(folder_arguments, xwpe, typing):
+    """The user types through the build and two seconds after the box opens."""
+    _sleep(SETTLE_S)
+    _command_key(xwpe, _is_modern())
+    i = after = 0
+    while after < 30 and i < 300:
+        xwpe.key(typing[i % len(typing)], delay=TYPE_PAUSE_S)
+        i += 1
+        after += 1 if "startcmd ask debug/gdb" in _trace(folder_arguments) else 0
+    assert "startcmd ask debug/gdb" in _trace(folder_arguments), _trace(folder_arguments)
+    assert not any(_answered(folder_arguments, w) for w in ("run", "use", "cancel")), \
+        _trace(folder_arguments)
+    xwpe.key("Escape", delay=0.4)
+    assert _wait(lambda: _answered(folder_arguments, "cancel"), ASK_WAIT_S), \
+        _trace(folder_arguments)
+    _sleep(RAN_WAIT_S)
+    assert not (folder_arguments / "ran").exists(), "the typed text ran the program"
+    assert xwpe.proc.poll() is None, "xwpe died answering the question"
+
+
+# @scenario SC-debug-115
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("xwpe", [BORLAND], indirect=True, ids=["borland"])
+def test_alt_answers_at_once_while_he_types(folder_arguments, xwpe):
+    """Alt-R answers Run it at once, whatever he typed before."""
+    _sleep(SETTLE_S)
+    _command_key(xwpe, False)
+    for letter in "here":
+        xwpe.key(letter, delay=TYPE_PAUSE_S)
+    assert _asked(folder_arguments), _trace(folder_arguments)
+    xwpe.key("alt+r", delay=0.4)
+    assert _wait(lambda: _answered(folder_arguments, "run"), ASK_WAIT_S), \
+        _trace(folder_arguments)
+
+
+# @scenario SC-debug-115
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("xwpe", BOTH, indirect=True, ids=STYLES)
+def test_a_user_who_waits_answers_with_his_first_key(folder_arguments, xwpe):
+    """Nothing typed: after a second of silence the plain letter answers."""
+    _sleep(SETTLE_S)
+    _command_key(xwpe, _is_modern())
+    assert _asked(folder_arguments), _trace(folder_arguments)
+    _sleep(SILENCE_S)
+    xwpe.key("r", delay=0.4)
+    assert _wait(lambda: _answered(folder_arguments, "run"), ASK_WAIT_S), \
+        _trace(folder_arguments)

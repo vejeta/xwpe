@@ -256,6 +256,14 @@ has more lines than the screen holds, the list is cut with a mark and a
 count; the sentence that says why @samp{Run it} is not offered stays
 whole below it.
 
+A question that opens by itself (a build ended and the question follows)
+takes a plain key, @key{Enter} included, only after a second in which you
+pressed no key at all, counted from the moment it opened, so text you are
+typing for the file never answers it.  A key that comes sooner is dropped
+and the box says to wait a second and press it again.  @key{Esc}, @key{Alt}
+with a letter and a click answer at once.  A question that opens in the turn
+of your own key answers at once.
+
 For a build (@kbd{Alt-M}, @kbd{Alt-C}, and a project's build) the question
 is about the whole build at once, not only the compiler: where the
 object and the program are written (@code{Exedir}, @code{Executable},

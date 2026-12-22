@@ -1,0 +1,6 @@
+#!/bin/sh
+# A compiler that takes three seconds before it builds, so a row can type while
+# the program is built and the question that follows opens late.
+sleep 3
+real=$(PATH=/usr/local/bin:/usr/bin:/bin command -v gcc)
+exec "$real" "$@"
