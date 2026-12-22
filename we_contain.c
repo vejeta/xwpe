@@ -1003,6 +1003,35 @@ static WpeContainRoom *contain_given;          /* the room the next start of the
 static const WpeContainRoom *contain_given_ro[CONTAIN_GIVEN_RO_MAX + 1];   /* the stores and held rooms it reads */
 static int contain_rooms_real(char *out, size_t n);
 
+/** What one start was given: its room and the rooms it may read, held aside while something else may start. */
+typedef struct {
+ WpeContainRoom *room;
+ const WpeContainRoom *read_only[CONTAIN_GIVEN_RO_MAX + 1];
+} ContainGiven;
+
+/**
+ * contain_given_hold - Take what the next start was given out of the globals.
+ * @h: receives it.
+ *
+ * What the user gets: a replay that starts a git of its own, run inside a start, and a start a callback
+ * makes while the first one waits, cannot take that start's room (the inner start gives and consumes
+ * its own), so both get theirs.
+ */
+static void contain_given_hold(ContainGiven *h)
+{
+ h->room = contain_given;
+ memcpy(h->read_only, contain_given_ro, sizeof h->read_only);
+ contain_given = NULL;
+ contain_given_ro[0] = NULL;
+}
+
+/** contain_given_back - Put back what contain_given_hold took. */
+static void contain_given_back(const ContainGiven *h)
+{
+ contain_given = h->room;
+ memcpy(contain_given_ro, h->read_only, sizeof contain_given_ro);
+}
+
 #define CONTAIN_GIT_PROFILE_PREFIX "git"       /* every profile of the editor's own git begins so */
 #define CONTAIN_PROBE_PROFILE      "probe"
 
@@ -12878,12 +12907,15 @@ static void contain_lease_wait_trace(long ms, int left)
 static int contain_lease_wait_let_go(void)
 {
  int64_t began = wpe_clock_ms();
+ ContainGiven held;
  int left;
 
  if (!contain_lease_let_go_only())
   return 0;
+ contain_given_hold(&held);                  /* a start a callback makes meanwhile gives and consumes its own room */
  wpe_fd_wait_serving(contain_lease_free, CONTAIN_LET_GO_WAIT_WHAT, WPE_CHILD_NO_FD, NULL,
                      CONTAIN_LET_GO_WAIT_MS);
+ contain_given_back(&held);                  /* before a refusal, which forgets what this start was given */
  left = contain_lease_free();
  contain_lease_wait_trace((long)(wpe_clock_ms() - began), left);
  return left;
@@ -13054,34 +13086,6 @@ static ContainRun *contain_run_make(const WpeContainProfile *p, const WpeChildSp
   atexit(contain_at_exit);
  }
  return run;
-}
-
-/** What one start was given: its room and the rooms it may read, held aside while something else may start. */
-typedef struct {
- WpeContainRoom *room;
- const WpeContainRoom *read_only[CONTAIN_GIVEN_RO_MAX + 1];
-} ContainGiven;
-
-/**
- * contain_given_hold - Take what the next start was given out of the globals.
- * @h: receives it.
- *
- * What the user gets: a replay that starts a git of its own, run inside a start, cannot take that
- * start's room (the inner start gives and consumes its own), so both get theirs.
- */
-static void contain_given_hold(ContainGiven *h)
-{
- h->room = contain_given;
- memcpy(h->read_only, contain_given_ro, sizeof h->read_only);
- contain_given = NULL;
- contain_given_ro[0] = NULL;
-}
-
-/** contain_given_back - Put back what contain_given_hold took. */
-static void contain_given_back(const ContainGiven *h)
-{
- contain_given = h->room;
- memcpy(contain_given_ro, h->read_only, sizeof contain_given_ro);
 }
 
 /**

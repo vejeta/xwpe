@@ -1162,6 +1162,92 @@ static void test_a_let_go_command_that_outlives_the_end_ladder_still_refuses_the
 	free(wpe_contain_notes_take());
 }
 
+/* What a callback of the loop starts while another start waits: the way the assistant's tool step and its
+   file hooks start commands from inside a wait. */
+#define INNER_START_MS 50       /* the loop's timer: well inside the 0.4 s the command let go takes to leave */
+
+typedef struct {
+	const WpeContainProfile *profile;
+	const char *script;
+	char ws[PATH_MAX];
+	Run run;
+	int rc, err, ran;
+} InnerStart;
+
+/** inner_start_now - The timer's callback: start the command this row asked for, from inside the wait. */
+static void inner_start_now(void *data)
+{
+	InnerStart *in = data;
+	WpeChildSpec spec;
+	char *argv[4];
+
+	in->ran++;
+	spec_sh(&spec, argv, in->script, in->ws);
+	in->rc = wpe_contain_start(in->profile, &spec, &in->run.c, on_ended, &in->run);
+	in->err = errno;
+}
+
+/** inner_start_arm - Make the start happen once, from the loop, while the start in hand waits. */
+static void inner_start_arm(InnerStart *in, const WpeContainProfile *profile, const char *script, const char *ws)
+{
+	memset(in, 0, sizeof *in);
+	in->profile = profile;
+	in->script = script;
+	snprintf(in->ws, sizeof in->ws, "%s", ws);
+	(void)wpe_timer_add(INNER_START_MS, 0, inner_start_now, in);
+}
+
+/* @scenario SC-ai-contain-wait-keeps-room */
+static void test_a_start_made_during_the_wait_does_not_take_the_waiting_starts_room(void)
+{
+	WpeChildSpec spec;
+	WpeContainRoom room;
+	char *argv[4], ws[PATH_MAX], script[3 * PATH_MAX], ready[PATH_MAX], left[PATH_MAX], out[OUT_MAX];
+	Run first, outer;
+	InnerStart inner;
+	int rc, i;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(ready, sizeof ready, "%s/ws/room-ready", root);
+	snprintf(left, sizeof left, "%s/ws/room-left", root);
+	unlink(ready);
+	unlink(left);
+	memset(&first, 0, sizeof first);
+	memset(&outer, 0, sizeof outer);
+	reset_notes();
+	snprintf(script, sizeof script, LET_GO_LEAVE_FMT, ready, left);
+	spec_sh(&spec, argv, script, ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("the command the editor is about to let go starts", rc, 0);
+	waited = &first;
+	for (i = 0; i < 100 && access(ready, F_OK) != 0; i++)
+		wpe_fd_wait_for(run_ended, 100, "the command to be ready");
+	let_go_and_end(&first);
+	reset_notes();
+	chk("a room is made for the start that waits", wpe_contain_room_make(&room, WPE_ROOM_START), 0);
+	inner_start_arm(&inner, &wpe_contain_cli_text, "echo inner", ws);
+	wpe_contain_start_gives(&room, NULL);
+	spec_sh(&spec, argv, "echo outer", ws);
+	rc = wpe_contain_start(&wpe_contain_git, &spec, &outer.c, on_ended, &outer);      /* a git of the editor's own writes into the room it was given */
+	wpe_contain_start_gives(NULL, NULL);
+	chk_true("a start was made from the loop while it waited", inner.ran == 1 && strstr(traced, LET_GO_WAITED) != NULL);
+	chk("the start that waited still starts with the room it was given", rc, 0);
+	chk("and the start made meanwhile started too", inner.rc, 0);
+	if (rc == 0) {
+		wait_for_end(&outer, "the command that waited");
+		read_all(&outer, out, sizeof out);
+	}
+	if (inner.rc == 0) {
+		wait_for_end(&inner.run, "the command started meanwhile");
+		read_all(&inner.run, out, sizeof out);
+	}
+	wpe_contain_room_drop(&room);
+	let_go_drop_output(&first);
+	free(wpe_contain_notes_take());
+}
+
 /** until_output_closed - Block until the shell has exited, without reaping it: the owner's report is still owed.
     The output closes first and the shell exits a moment later, so the exit itself is waited for. */
 static void until_output_closed(Run *r)
@@ -10005,6 +10091,7 @@ int main(int argc, char **argv)
 	test_a_start_waits_for_a_command_the_editor_let_go();
 	test_a_command_the_user_started_still_refuses_the_next_start();
 	test_a_let_go_command_that_outlives_the_end_ladder_still_refuses_the_start();
+	test_a_start_made_during_the_wait_does_not_take_the_waiting_starts_room();
 	test_a_start_refused_before_its_plan_carries_no_older_refusal_words();
 	test_a_start_is_announced_before_the_child_exists();
 	test_the_watchs_own_git_run_starts_inside_the_look_and_the_look_runs_once();
