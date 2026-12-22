@@ -39,7 +39,7 @@
    the lower folder the way belongs to. */
 typedef struct {
  int  wd;
- char next[NAME_MAX + 1];
+ char next[WPE_NAME_SIZE];
  int  lower;
 } HoldWatch;
 
@@ -153,8 +153,7 @@ static int hold_add_watch(HoldState *h, int fd, uint32_t mask, const char *next,
   return -1;
  h->watch[h->nwatch].wd = wd;
  h->watch[h->nwatch].lower = lower;
- strncpy(h->watch[h->nwatch].next, next, NAME_MAX);
- h->watch[h->nwatch].next[NAME_MAX] = '\0';
+ (void)wpe_fmt_shown(h->watch[h->nwatch].next, sizeof h->watch[h->nwatch].next, "%s", next);
  h->nwatch++;
  return 0;
 }
@@ -184,14 +183,13 @@ static int hold_user_can_write(int fd)
  */
 static int hold_watch_way(HoldState *h, const char *lower, int which)
 {
- char prefix[WPE_PATH_SIZE];
+ char prefix[WPE_PATH_SIZE] = "";
  const char *at = lower;
- size_t len;
+ size_t len, plen = 0;
 
- prefix[0] = '\0';
  for (;;) {
   const char *slash;
-  char next[NAME_MAX + 1];
+  char next[WPE_NAME_SIZE];
   int fd, last, rc;
 
   while (*at == '/')
@@ -214,10 +212,11 @@ static int hold_watch_way(HoldState *h, const char *lower, int which)
    return -1;
   if (last)
    return 0;
-  if (strlen(prefix) + 1 + len >= sizeof prefix)
+  if (plen + 1 + len >= sizeof prefix)
    return 1;
-  strcat(prefix, "/");
-  memcpy(prefix + strlen(prefix), next, len + 1);
+  memcpy(prefix + plen, "/", 1);
+  memcpy(prefix + plen + 1, next, len + 1);
+  plen += 1 + len;
   at += len;
  }
 }
