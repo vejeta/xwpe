@@ -8,8 +8,12 @@ request to end it is served with the button down and a new size stops the
 repeat.  Native Wayland runs the same rows (tests/wayland/test_hold_repeat.py);
 the terminal's twin is tests/test_hold_repeat.py.
 
-The rows run WITHOUT the state dump: a spinning editor blocks on the dump's
-full pipe and reads as idle there.  What moved is read from the screen.
+The rows that watch pixels run WITHOUT the state dump: a spinning editor
+blocks on the dump's full pipe and reads as idle there.  What moved is read
+from the screen.  The rows that read where the cursor is wait for the
+editor's own count of the inputs they sent, a button press among them: a
+dump newer than the last one the row saw can be the dump a click provoked,
+and not the answer to the key that asked.
 """
 import signal
 import time
@@ -49,6 +53,12 @@ LOOK_S = 1.0                      # how long a row watches the view stay
 RESIZE_WAIT_S = 3.0               # for the window manager to take a new size
 STEP_WAIT_S = 10.0               # for the first step of a pressed arrow to show
 DUMP_WAIT_S = 10.0               # for the editor's word on where its cursor is
+ASK_KEY = "Right"                # the key a cursor read sends: the editor writes its
+                                 # state as it comes back to read a key
+ASK_STEP = 1                     # the columns that key moves the cursor, so a read says
+                                 # the place the cursor has once the key was taken too
+ONE_INPUT = 1                    # a key or a button press: one input the editor counts taken
+SEEDED_COLUMN = 0                # the column a text the editor was seeded with starts on
 CELL_PX = 16                      # more than a cell: the pointer changes cell
 WANDER_REPORTS = 60              # pointer moves sent one after the other, no pause
 UP_ARROW = (1019, 40)             # on the vertical scrollbar's ends
@@ -64,7 +74,8 @@ SMALL_W, SMALL_H = 640, 480       # the editor's window, smaller than the screen
 
 
 def _point(xwpe, where):
-    """The pointer to @where, in the editor's window."""
+    """The pointer to @where, in the editor's window.  A move is no input the
+    editor counts: its key reader never returns one."""
     _door(xwpe).pointer(where[0], where[1], window=_window(xwpe))
 
 
@@ -75,8 +86,10 @@ def _position_picture(xwpe):
 
 def _hold_on(xwpe, where):
     """Move to @where and press, returning the context that keeps the
-    button down."""
+    button down.  The press is one of the inputs the editor counts, as a key
+    is, so a read that follows waits for the editor's count to cover it."""
     _point(xwpe, where)
+    _note_input(xwpe)
     return _door(xwpe).held_button(1)
 
 
@@ -94,35 +107,63 @@ def _wait_for_the_first_step(xwpe, before):
                        "the pressed arrow to move the cursor", STEP_WAIT_S)
 
 
-def _cursor(xwpe):
-    """(line, column) of the cursor, 0-based, as the editor says it.
+def _inputs_sent(xwpe):
+    """How many inputs this row has sent the editor: every key and every
+    button press, which the editor counts alike (we_testdump.c,
+    dump_return_is_sent_key).  A pointer move is not one."""
+    return getattr(xwpe, "inputs_sent", 0)
 
-    The editor writes its state each time it is about to read a key, so one
-    harmless key (Right, taken back off the column) makes it say where the
-    cursor is once the hold is over."""
+
+def _note_input(xwpe):
+    """Note one more input this row sent the editor -- a key or a button
+    press, which the editor counts alike -- and return the tally: the count
+    the editor's own has to reach before one of its dumps is the answer to
+    what the row sent."""
+    xwpe.inputs_sent = _inputs_sent(xwpe) + ONE_INPUT
+    return xwpe.inputs_sent
+
+
+def _dump_count(dump):
+    """The inputs the editor had taken when it wrote @dump: the count its
+    head line carries."""
+    return int(dump[0].split(" ")[1])
+
+
+def _cursor(xwpe):
+    """(line, column) of the cursor, 0-based, as the editor says it once it
+    has taken every input this row sent, the key that asks included.
+
+    The editor writes its state each time it comes back to read a key, and
+    the count in that state is the inputs it has taken.  So the read sends
+    its key and waits for the dump whose count covers every input the row
+    sent: the dump a click provoked, which the editor writes before that key
+    reaches it, carries a lower count and cannot be taken for the answer,
+    however long the editor takes to write it.  The place the answer says is
+    the one the cursor has after the key that asked (ASK_STEP)."""
     state = gui_owner._state_of(xwpe)
     state.keep_whole()
-    state.pump()
-    taken = state.keys
     del state.whole[:]
-    xwpe.key_now("Right")
+    xwpe.key_now(ASK_KEY)
+    asked = _note_input(xwpe)
 
     def said():
         state.pump()
-        return [d for d in state.whole if int(d[0].split(" ")[1]) > taken]
+        return [d for d in state.whole if _dump_count(d) >= asked]
 
     dumps = gui_owner.wait_for(said, "the editor's word on its cursor", DUMP_WAIT_S)
     window = Dump(dumps[-1]).win
-    return window.y, window.x - 1
+    return window.y, window.x
 
 
 def _line(xwpe):
-    """The line the cursor is on, 0-based."""
+    """The line the cursor is on, 0-based: the read's own key does not move
+    it."""
     return _cursor(xwpe)[0]
 
 
 def _column(xwpe):
-    """The column the cursor is on, 0-based."""
+    """The column the cursor is on, 0-based, once the read's own key stepped
+    it too (ASK_STEP)."""
     return _cursor(xwpe)[1]
 
 
@@ -177,8 +218,9 @@ def test_held_horizontal_arrows_repeat_and_stop_at_the_release(xwpe):
     right = _column(xwpe)
     assert right - start >= MIN_STEPS, "the held right arrow moved the cursor %d columns" % (right - start)
     later = _column(xwpe)
-    assert later == right + 1, \
-        "the cursor went on after the release: column %d, then %d" % (right, later)
+    assert later == right + ASK_STEP, \
+        "the cursor went on after the release: column %d, then %d, and the read's own key steps it %d" % (
+            right, later, ASK_STEP)
     _held_for(xwpe, LEFT_ARROW, 2 * HOLD_S)
     left = _column(xwpe)
     assert right - left >= MIN_STEPS, "the held left arrow went from column %d to %d" % (right, left)
@@ -218,17 +260,21 @@ def test_a_click_on_a_vertical_arrow_moves_one_line(xwpe):
 # @scenario SC-hold-repeat-09
 @pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
 def test_a_click_on_a_horizontal_arrow_moves_one_column(xwpe):
-    """A click on the right arrow: exactly one column.  The cursor is read
-    only once the editor's trace says it has ended the hold of the click, so
-    the read cannot come before the click's step."""
+    """A click on the right arrow: exactly one column.  Each read waits for
+    the editor's count of the inputs the row sent, the click's press among
+    them, and the trace says the click's hold ended: the read comes neither
+    before the click's step nor before its end."""
     start = _column(xwpe)
+    assert start == SEEDED_COLUMN + ASK_STEP, \
+        "the seeded text starts on column %d and the read's own key steps the cursor: column %d" % (
+            SEEDED_COLUMN, start)
     _click(xwpe, RIGHT_ARROW)
     gui_owner.wait_for(lambda: last_repeat_hold(_trace_text(xwpe)) is not None,
                        "the editor to trace the hold of the click", DUMP_WAIT_S)
     column = _column(xwpe)
-    assert column == start + 2, \
-        "column %d after the click on the right arrow, from column %d (the click's step and the key that asked make %d)" % (
-            column, start, start + 2)
+    assert column == start + ASK_STEP + 1, \
+        "column %d after the click on the right arrow, from column %d (the click's step and the step the first read's key left make %d)" % (
+            column, start, ASK_STEP + 1)
 
 
 # @scenario SC-hold-repeat-10
