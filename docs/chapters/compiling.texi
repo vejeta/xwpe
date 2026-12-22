@@ -32,10 +32,12 @@ are omitted.  Only files modified since the last compilation are
 recompiled; an object or program that xwpe did not build in this folder
 (one that came with a clone, say) counts as not built, and is built once.
 
-@item F9 or Alt-M (Make)
+@item Alt-M (Make)
 Recompile all modified files and link the executable.  This is the
-most common command, and the bottom row of a source window names it
-(@samp{F9 Build}).  The program is named after the source without its
+most common command, and the bottom row of a source window names its key
+(@samp{F9 Build} in the Borland keys, where @key{F9} is Make too;
+@kbd{Ctrl-Shift-B} is Make in the Modern keys, where @key{F9} sets a
+breakpoint).  This chapter writes @kbd{Alt-M}, which both styles have.  The program is named after the source without its
 extension, taken off at the last dot (@file{t.c} makes @file{t.e},
 @file{a.b.c} makes @file{a.b.e}), whatever the length of the name, up to
 what the system allows for a file name.  It is written in the output
@@ -109,7 +111,7 @@ it grows.
 
 @kbd{Esc} cancels the build.  The compiler and everything it started
 are stopped, Messages ends with @samp{build cancelled}, and no later
-step runs: a cancelled @kbd{F9} links nothing, and a cancelled
+step runs: a cancelled @kbd{Alt-M} links nothing, and a cancelled
 @kbd{Ctrl-F9} runs nothing.  A build that ignores the request to stop
 is killed 2 seconds later; one still there a second after that is named
 on the status row (@samp{the build did not end}).  A second build key pressed while one runs
@@ -159,15 +161,15 @@ were in.
 
 @cindex nothing to build
 @cindex up to date
-When there is nothing to do, because the program (for @kbd{F9}) or the
+When there is nothing to do, because the program (for @kbd{Alt-M}) or the
 object file (for @kbd{Alt-C}) is newer than its sources and xwpe built it
 in this folder, Messages starts afresh with one line, for example
 @samp{nothing to build: t.e is up to date}, and the keys stay in the
 source window.  What xwpe built is remembered in your state folder
 (@file{$XDG_STATE_HOME/xwpe/built-outputs}), never in the project, so the
-first @kbd{F9} or @kbd{Ctrl-F9} in a fresh clone, or in a folder built
+first @kbd{Alt-M} or @kbd{Ctrl-F9} in a fresh clone, or in a folder built
 elsewhere, compiles and links once.  When that record cannot be read or
-written, the status row says so once and every @kbd{F9} builds.
+written, the status row says so once and every @kbd{Alt-M} builds.
 
 @subsection Walking the errors
 
@@ -235,7 +237,7 @@ a needless recompile.
 The example @file{docs/examples/headers_test.c} demonstrates this: it
 includes the real header @file{headers_test.h}, mentions @file{fake.h}
 inside a @code{//} comment, and includes @file{disabled.h} inside an
-@code{#if 0} block.  Editing @file{headers_test.h} and pressing @key{F9}
+@code{#if 0} block.  Editing @file{headers_test.h} and pressing @kbd{Alt-M}
 recompiles; editing @file{fake.h} or @file{disabled.h} does not.
 
 @section Configuring the compiler
@@ -262,7 +264,7 @@ starts that file; an absolute name is written below the folder too
 @file{.//tmp/prog}) and at its own path only when @code{Exedir} is
 empty.  A compiler of style @code{Other} (fpc, javac,
 rustc) writes its own program where it runs, in the source's folder;
-@kbd{F9} does not pass it the @code{Executable Name}, so a name you set
+@kbd{Alt-M} does not pass it the @code{Executable Name}, so a name you set
 there is only the name @kbd{Ctrl-F9} starts.
 @item @strong{Compiler Style}: @code{GNU} or @code{Other}.
 @code{GNU} uses the built-in @code{file:line:column:} pattern.
@@ -280,7 +282,7 @@ program otherwise.
 
 When an @file{xwperc} in the folder you started in sets a language's
 compiler line, and it is not yours or the built-in one, the first
-@key{F9}, @kbd{Alt-C} or debug build shows the whole line (the
+@kbd{Alt-M}, @kbd{Alt-C} or debug build shows the whole line (the
 program, its options, the linker options and the output name) and asks
 @samp{Run it}, @samp{Use mine} or @samp{Cancel}; the answer is kept for
 that folder and line.  A project file's @code{CMP}, @code{CMPFLAGS} and
@@ -321,7 +323,7 @@ The table lists the default entries; Go and Rust have entries too (see
 the note below).
 
 @cindex no compiler entry
-@kbd{F9} on a file whose extension has no entry says, for example,
+@kbd{Alt-M} on a file whose extension has no entry says, for example,
 @samp{no compiler entry for .xyz; add one in Options > Compiler}.
 
 @subsection Default compilers (v1.6.3)
@@ -352,7 +354,7 @@ the note below).
 @item Algol 68 @tab ga68 / a68g @tab .a68 .alg @tab (by toolchain) @tab
   Two source-incompatible toolchains; xwpe picks one per file from its
   dialect (see below).  ga68 (GCC front-end) compiles a native binary;
-  a68g (Algol 68 Genie) interprets, with @code{--norun} for the F9 check.
+  a68g (Algol 68 Genie) interprets, with @code{--norun} for the Make check.
 @item Scala @tab scalac @tab .scala @tab @code{file:line:} @tab
   Uses @code{-deprecation}.  scalac writes the class files itself, so
   there is no link step; Ctrl-F9 starts the class with @code{scala T},
@@ -641,7 +643,7 @@ other, because they use opposite @dfn{stropping} regimes (how reserved
 @itemize @bullet
 @item
 @strong{ga68} -- the GNU Algol 68 front-end (part of GCC).  A native
-compiler: @key{F9} Make builds and links a real executable, which
+compiler: Make (@kbd{Alt-M}) builds and links a real executable, which
 @kbd{Ctrl-F9} runs and gdb debugs.  Uses the @emph{modern} regime.
 @item
 @strong{a68g} -- Algol 68 Genie, an interpreter with a built-in monitor.
@@ -693,7 +695,7 @@ At a glance:
 @item Comments @tab @code{@{ @dots{} @}} @tab @code{# @dots{} #} or @code{CO @dots{} CO}
 @item Print a line @tab @code{puts ("@dots{}'n")} @tab @code{print ((@dots{}, new line))}
 @item Toolchain @tab GCC Algol 68 front-end @tab Algol 68 Genie interpreter
-@item Make (@key{F9}) @tab compiles + links a binary @tab @code{a68g --norun} (check only)
+@item Make (@kbd{Alt-M}) @tab compiles + links a binary @tab @code{a68g --norun} (check only)
 @item Debug @tab gdb on the binary; breaks at @code{__algol68_main}
   @tab @code{a68g --monitor} on the source
 @item Diagnostics @tab GCC @code{file:line:column:} @tab the source line, numbered (no file name)
@@ -754,7 +756,7 @@ manually first to see its error output, then construct the pattern.
 
 @subsubsection Debugging a pattern
 
-If error navigation does not work (Alt-T/Alt-V do nothing after F9):
+If error navigation does not work (Alt-T/Alt-V do nothing after Alt-M):
 
 @enumerate
 @item

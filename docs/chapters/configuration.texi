@@ -186,7 +186,7 @@ has more lines than the screen holds, the list is cut with a mark and a
 count; the sentence that says why @samp{Run it} is not offered stays
 whole below it.
 
-For a build (@kbd{F9}, @kbd{Alt-C}, and a project's build) the question
+For a build (@kbd{Alt-M}, @kbd{Alt-C}, and a project's build) the question
 is about the whole build at once, not only the compiler: where the
 object and the program are written (@code{Exedir}, @code{Executable},
 a project's @code{EXENAME} and @code{LIBNAME}, with every link in the

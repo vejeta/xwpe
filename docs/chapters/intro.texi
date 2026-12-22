@@ -59,7 +59,7 @@ Syntax highlighting for C, C++, Fortran, Pascal, Java, Perl, Python,
 shell scripts, and other languages (configurable via @file{syntax_def}).
 
 @item
-Compile from within the editor (@key{F9}).  Errors are parsed and the
+Compile from within the editor (@kbd{Alt-M}).  Errors are parsed and the
 cursor jumps to the corresponding source line.
 
 @item

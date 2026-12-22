@@ -189,7 +189,7 @@ switch focus to that window.  Workaround: use @key{F6} to cycle
 between windows.
 
 @item Cursor jumps to Messages after successful compilation
-After F9 with no errors, the cursor moves to the Messages window
+After a build with no errors, the cursor moves to the Messages window
 instead of staying in the editor.  Workaround: press @key{F6} to
 return to the editor.
 
@@ -234,7 +234,7 @@ that line).  Closing something gives its room back at once.
 
 @item macOS captures the function keys (@key{F8}/@key{F9}@dots{})
 On macOS the top-row keys default to Mission Control, brightness and
-volume, so @key{F9} (Make) and @key{F8} (step) never reach xwpe, and
+volume, so @key{F9} (Make in the Borland keys) and @key{F8} (step) never reach xwpe, and
 @kbd{Ctrl-F2}--@kbd{Ctrl-F8} can be taken by the system's keyboard-focus
 shortcuts (@pxref{Reference}, ``Whether a key reaches xwpe'').  Either
 enable @samp{Use F1, F2, etc.@: keys as standard function keys} in

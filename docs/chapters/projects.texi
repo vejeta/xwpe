@@ -226,7 +226,7 @@ With a project open, the build cycle works as follows:
 @table @kbd
 @item Alt-C (Compile)
 Compile the current file only.
-@item F9 (Make)
+@item Alt-M (Make)
 Recompile all modified files and link the executable.
 @item Ctrl-F9 (Run)
 Build and then execute the program.
