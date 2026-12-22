@@ -148,6 +148,33 @@ def test_a_row_with_tabs_is_drawn_to_the_edge_of_the_window(tmp_path, name):
     assert shown == (" " * 16 + "abcdefghi " * 5).rstrip(), shown
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("between", [("option_set", ("tabn", 8)), ("marker_set", 3)])
+def test_a_block_ctrl_k_b_left_open_stays_open_over_the_option_dialog_and_a_marker(
+        tmp_path, between):
+    """Selection block mode: Ctrl-K B starts a block that stays open until
+    Ctrl-K K, and a move does not collapse it.  The option dialog and a
+    marker key write no block end, so the block is still open after them:
+    Page Down leaves it empty at the place Ctrl-K B put it.  Keys: Ctrl-K B,
+    the dialog (Tabstops 8) or Ctrl-K 3, then Page Down."""
+    from edit_model import covering
+    row = next(r for r in covering.load()
+               if r.lv["block"] == "selection" and r.lv["keys"] == "old"
+               and r.lv["window"] == "file")
+    rc = "[General]\nOptions2 : %d\n" % row.options2()
+    text = "".join("line %02d of the text\n" % i for i in range(40))
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc=rc) as s:
+        st = model.state_from_window(s.last.win, model.Options.from_xwperc(rc),
+                                     clip=s.last.windows.get(0))
+        for name, arg in (("right", None), ("right", None), ("block_begin", None), between,
+                          ("page_down", None)):
+            st.view = s.last.win.view
+            st = model.apply(st, model.Action(name, arg))
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, name, arg)).win
+        assert (got.mb, got.me) == ((0, 2), (0, 2)), "the editor"
+        assert (st.mb, st.me) == ((0, 2), (0, 2)), "the model"
+
+
 WRAPPED = " ".join("w%03d" % i for i in range(30))
 WRAP_WIDTH = "[General]\nMaxColumn : 60\n"
 

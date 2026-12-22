@@ -1352,7 +1352,9 @@ def _writes_block_ends(st, name):
     if name in SHIFT_MOVES or name in ("undo", "redo"):
         return True
     if name in blocks.BLOCK_ACTIONS:
-        return name not in ("block_goto_begin", "block_goto_end", "edit_copy")
+        # the option dialog and the marker keys write no block end either
+        return name not in ("block_goto_begin", "block_goto_end", "edit_copy", "option_set",
+                            "marker_set", "marker_goto")
     if name in lines.LINE_ACTIONS:
         return False            # the line commands end the open block where they set it
     return name in EDITS and _selection_for(st, name) is not None
