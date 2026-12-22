@@ -4582,6 +4582,35 @@ def test_gdb_stack_bottom_row_names_the_whole_path_of_the_frame(tmp_path):
 
 
 # @scenario SC-debug-33
+def test_gdb_stack_enter_on_a_wrapped_line_follows_its_frame(tmp_path):
+    """The cursor is on a line of frame #1's row that the window wrapped, so
+    that line holds no frame number of its own: Enter follows the frame the
+    line belongs to, marks its line in the source and opens no box."""
+    _need("gcc", "gdb")
+    trace = str(tmp_path / "ui.trace")
+    with _long_folder_session(tmp_path, trace) as w:
+        _stop_two_calls_deep_under_a_long_path(w)
+        assert _cursor_on_frame(w, 1), \
+            "the cursor should reach frame #1:\n%s" % _screen(w)
+        for _ in range(PGDN_MAX):
+            if _frame_under_the_cursor(w) is None:
+                break
+            w.key(DOWN, delay=0.1)
+        assert _frame_under_the_cursor(w) is None, \
+            "the cursor should reach a line the window wrapped:\n%s" \
+            % _screen(w)
+        w.key("\r", delay=0.8)
+        assert _wait_for(w, lambda: _mark_line(w) == LONG_ROW_CALLER_LINE
+                         and ERROR_BOX_TITLE not in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "Enter should mark line %d of the frame's file and open no " \
+            "Error box (mark %s):\n%s" \
+            % (LONG_ROW_CALLER_LINE, _mark_line(w), _screen(w))
+        assert _no_modal(w), \
+            "no box should be left waiting for a key:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-33
 def test_gdb_stack_bottom_row_tells_two_files_named_p_c_apart(tmp_path):
     """Both frames read "p.c:N"; the bottom row names a/p.c for the first and
     b/p.c for the second, changing as the cursor moves."""
