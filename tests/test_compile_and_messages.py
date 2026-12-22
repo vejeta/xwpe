@@ -18,7 +18,7 @@ import time
 import pytest
 
 import deep_folder
-from host_tools import require
+from host_tools import needs, require
 from wpe_driver import (WAIT_SCALE, WpeSession, wait_screen, watch_for,
                         COMPILER_LINE_TAIL, active_window_title, cols_for,
                         late_reader_c_program, paste_text, end_paste_until,
@@ -1042,6 +1042,7 @@ MAKE_ONE_ERROR = "all:\n\tgcc -c t.c\n"
 
 
 # @scenario SC-compile-01
+@needs("fact:make-names-its-line")
 def test_makes_own_error_line_is_not_counted_and_the_count_is_on_the_status_row(tmp_path):
     """make prints the compiler's error and then its own "*** [Makefile:2:
     all] Error 1" line.  The count says 1 error, not 2; make's line stays a

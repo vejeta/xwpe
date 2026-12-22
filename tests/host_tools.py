@@ -423,7 +423,7 @@ SYSTEM_BINDS = ("/usr", "/etc", "/bin", "/lib", "/lib64", "/sbin")
 FACT_TIMEOUT_S = 20
 # The programs the facts start by their name on PATH, besides the stub host's
 # (STUB_PROGRAMS); FACT_TOOLS, below them, is the whole list.
-FACT_NAMED_TOOLS = ("unshare", "sleep", "git")
+FACT_NAMED_TOOLS = ("unshare", "sleep", "git", "make")
 YES = "yes"
 NO = "no"
 GIT_VERSION_LINE = re.compile(r"git version \S+")
@@ -723,6 +723,29 @@ def _ask_address_space_limit():
         return UNKNOWN_FORMAT % "the probe did not run"
     word = done.stdout.decode("utf-8", "replace").strip()
     return ADDRESS_SPACE_ANSWERS.get(word, UNKNOWN_FORMAT % "the probe said nothing")
+
+
+MAKE_NAMES_ITS_LINE = re.compile(r"\[Makefile:\d+: all\]")
+
+
+def _ask_make_names_its_line():
+    """`yes` when make writes a failed recipe as "make: *** [Makefile:2: all]
+    Error 1", with the makefile's line (GNU make 4.0 and later); GNU make 3.81,
+    which macOS ships, writes "[all]" and names no line."""
+    make = shutil.which("make")
+    if not make:
+        return MISSING_FORMAT % "make"
+    with tempfile.TemporaryDirectory(prefix="fact-make-") as folder:
+        with open(os.path.join(folder, "Makefile"), "w") as fh:
+            fh.write("all:\n\t@false\n")
+        try:
+            done = subprocess.run([make, "-C", folder], capture_output=True, text=True,
+                                  stdin=subprocess.DEVNULL, timeout=FACT_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError):
+            return UNKNOWN_FORMAT % "make did not run"
+    if MAKE_NAMES_ITS_LINE.search(done.stdout + done.stderr):
+        return YES
+    return "make's line for a failed recipe names no line of the makefile"
 
 
 def _ask_file_holders():
@@ -1099,6 +1122,7 @@ FACTS = collections.OrderedDict([
     ("bind-mount", Fact(_ask_bind_mount, "a bind mount made in own mounts, then a command run as the user")),
     ("address-space-limit", Fact(_ask_address_space_limit, "this system enforces an address-space limit (RLIMIT_AS)")),
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
+    ("make-names-its-line", Fact(_ask_make_names_its_line, "make names the makefile's line of a failed recipe")),
     ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
     ("resolver", Fact(_ask_resolver, "the shape of the resolver file")),
@@ -1120,6 +1144,7 @@ DECLARABLE = {
     "bind-mount": "this host cannot make a bind mount in own mounts and run a command as the user: %s",
     "address-space-limit": "this system does not enforce an address-space limit: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
+    "make-names-its-line": "this make does not name the line of a failed recipe (GNU make 4.0 or later needed): %s",
     "file-holders": "this host cannot say which processes hold a file open: %s",
 }
 

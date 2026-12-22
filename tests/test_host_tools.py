@@ -244,7 +244,7 @@ def test_the_scan_for_which_calls_sees_each_spelling(tmp_path):
 
 FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "landlock-6", "landlock-9", "landlock-10", "plain-userns",
               "bind-mount",
-              "address-space-limit", "stub-host", "file-holders",
+              "address-space-limit", "stub-host", "make-names-its-line", "file-holders",
               "renamed-tool-runs", "resolver", "git-guessed-identity",
               "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git", "bubblewrap"]
 MULTICALL_SLEEP = '#!/bin/sh\ncase "${0##*/}" in sleep) exit 0;; *) exit 1;; esac\n'

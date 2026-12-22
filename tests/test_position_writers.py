@@ -251,15 +251,37 @@ def test_a_click_in_messages_after_quotes_lands_on_the_character_clicked(tmp_pat
         s.send([F9])
         time.sleep(5.0)
         s.send([F6])
-        row, col = _messages_row_of(s, "error: expected", "undef_q")
-        d = _click(s, col, row)
-        messages = [w for w in d.windows.values() if w.name == "Messages"]
-        assert messages, "no Messages window: " + d.raw[:300]
-        m = messages[0]
-        assert m.pos == -1, "Messages cursor off a place: %r" % (m.cursor,)
-        line = m.lines[m.y][1]
-        assert line[m.x:m.x + 7] == b"undef_q", "cursor %r on %r" % (m.cursor, line)
-        _assert_no_position_trace(s)
+        _click_on_undef_q(s)
+
+
+def _click_on_undef_q(s):
+    """Click the `undef_q` of the first error row of Messages and assert the
+    Messages cursor stands on that word.  The compiler's own words before it
+    differ (gcc: "expected ... before", clang: "unknown type name"), so the row
+    is found by "error:"."""
+    row, col = _messages_row_of(s, "error:", "undef_q")
+    d = _click(s, col, row)
+    messages = [w for w in d.windows.values() if w.name == "Messages"]
+    assert messages, "no Messages window: " + d.raw[:300]
+    m = messages[0]
+    assert m.pos == -1, "Messages cursor off a place: %r" % (m.cursor,)
+    line = m.lines[m.y][1]
+    assert line[m.x:m.x + 7] == b"undef_q", "cursor %r on %r" % (m.cursor, line)
+    _assert_no_position_trace(s)
+
+
+# @scenario SC-edit-model-83
+def test_a_click_in_messages_on_clangs_text_lands_on_the_character_clicked(tmp_path):
+    """clang's row reads "unknown type name 'undef_q'" with straight quotes
+    and no gcc wording: the click lands on the word all the same, and the
+    build's own text is the only difference from the gcc row above."""
+    _stand_in_build(tmp_path, BYTE_COLUMN, [GUTTER_SNIPPET, GUTTER_CARET], True)
+    with EditSession(str(tmp_path), STRING_THEN_TOKEN_C, cols=_wide_for_gcc_row(tmp_path),
+                     rows=60) as s:
+        s.send([ALT_K])
+        time.sleep(5.0)
+        s.send([F6])
+        _click_on_undef_q(s)
 
 
 # @scenario SC-edit-model-83
