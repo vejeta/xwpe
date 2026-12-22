@@ -11265,14 +11265,17 @@ static void ai_chat_op_end(ai_chat_session *s)
  * the turn starts by itself whichever way the turn ended.  The pane is painted
  * once more: its stream row is no longer live, so the rows a task wrote whole
  * while it was are laid out at the pane's width now, and what a task said last
- * is read whole instead of staying clipped until the next key.
+ * is read whole instead of staying clipped until the next key.  The session is
+ * freed before that paint, so the window it began in is read first.
  */
 static void ai_chat_turn_over(ai_chat_session *s)
 {
+ FENSTER *began_in = s->ref;
+
  s->active = 0;
  ai_chat_op_end(s);
  ai_chat_finish(s);
- ai_pane_paint(s->ref);
+ ai_pane_paint(began_in);
  ai_queue_run();
 }
 

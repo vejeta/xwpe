@@ -899,7 +899,7 @@ static int e_message_box_refused_by_test(void)
  * Cancel).
  * Return: 'Y', 'N' or WPE_ESC.
  *
- * What the user gets: a question he never saw, because no memory was there
+ * What the user gets: a question nobody saw, because no memory was there
  * for its box, is never a Yes.  Only the Yes button and its key answer 'Y'
  * and only No answers 'N'; everything else, a box not drawn included, is
  * WPE_ESC, the Cancel every caller of a question already has, so "save?",
