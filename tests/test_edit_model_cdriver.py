@@ -7,7 +7,10 @@ splice, a delete, a split, a copy, Undo, Redo, new marks and breakpoints)
 and an ``OwnerModel`` the same, and compare after each.  The short rows
 below must agree exactly; the longer walks list what differs.
 """
+import contextlib
 import os
+import threading
+from concurrent import futures
 
 import pytest
 
@@ -18,6 +21,8 @@ from edit_model import cdriver  # noqa: E402
 STEPS = int(os.environ.get("EDIT_MODEL_C_STEPS", "3000"))
 AGREE_STEPS = 1500
 WIDTHS = (20, 40)
+WORKERS = 6
+SECOND_MAKER_S = 0.5        # how long a make holds the door for one that must not come
 
 
 @pytest.fixture(scope="module")
@@ -70,21 +75,35 @@ def test_a_driver_older_than_its_sources_is_never_used(tmp_path, monkeypatch):
 
 
 # @scenario SC-edit-model-34
-def test_workers_that_ask_for_a_stale_driver_at_once_build_it_once(tmp_path):
-    """Several pytest workers reach the driver at the same moment: one builds
-    it under the lock, the others wait and find it current, and none gets an
-    error or a half-made file."""
-    import subprocess
-    import sys
-    top = cdriver.TOP
-    os.utime(os.path.join(top, "tests", "edit_driver.c"), None)     # the driver is now stale
-    code = ("import sys; sys.path.insert(0, %r); from edit_model import cdriver; "
-            "p = cdriver.build(); print(p is not None and cdriver.is_current(p))"
-            % os.path.join(top, "tests"))
-    workers = [subprocess.Popen([sys.executable, "-I", "-c", code], stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True) for _ in range(6)]
-    results = [w.communicate(timeout=300) for w in workers]
-    assert [out.strip() for out, _err in results] == ["True"] * 6, results
+def test_workers_that_ask_for_a_stale_driver_at_once_build_it_once(tmp_path, monkeypatch):
+    """Several workers reach the driver at the same moment: one builds it
+    under the lock, the others wait and find it current, and none gets an
+    error or a half-made file.  The tree here is a folder of the row's own
+    and its make a stand-in, so the driver other rows run is not touched."""
+    built = tmp_path / "edit_driver"
+    (tmp_path / "source.c").write_text("")
+    makes = []
+    second_maker = threading.Barrier(2)
+
+    def make(cmd, **_kw):
+        makes.append(cmd)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            second_maker.wait(SECOND_MAKER_S)       # met only when the lock let two in
+        built.write_bytes(b"")
+
+    monkeypatch.setattr(cdriver, "TOP", str(tmp_path))
+    monkeypatch.setattr(cdriver, "DRIVER_SOURCES", ("source.c",))
+    monkeypatch.setattr(cdriver.subprocess, "run", make)
+    together = threading.Barrier(WORKERS)
+
+    def ask(_worker):
+        together.wait()
+        return cdriver.build()
+
+    with futures.ThreadPoolExecutor(WORKERS) as pool:
+        results = list(pool.map(ask, range(WORKERS)))
+    assert results == [str(built)] * WORKERS, results
+    assert len(makes) == 1, makes
 
 
 # @scenario SC-edit-model-34

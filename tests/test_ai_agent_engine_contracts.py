@@ -678,10 +678,15 @@ def test_hosted_engine_that_ends_at_its_start_says_so_with_its_status_and_the_op
         s.key("hello"); s.key("\r", delay=0.5)
         reported = wait_until(s, lambda: "host end notice=" in _trace(tmp_path), 20,
                               what="the end of the session to be reported")
-        text = " ".join("\n".join(pane_text_with_history(s, ["ended at its start"])).split())
-    assert reported, "the end of the session was never reported:\n" + _trace(tmp_path)
-    assert "ended at its start with no word of its own (%s)" % status in text, text
+        text = " ".join("\n".join(pane_text_with_history(
+            s, ["ended at its start with no word of its own",
+                "may not know an option the editor gives it"])).split())
+    trace = _trace(tmp_path)
+    assert reported, "the end of the session was never reported:\n" + trace
+    assert "ended at its start with no word of its own" in text, text
     assert "may not know an option the editor gives it" in text, text
+    # the status is a parameter of the row: read from the notice the pane was given
+    assert "no word of its own (%s)" % status in trace, trace
 
 
 # @scenario SC-ai-agent-53
