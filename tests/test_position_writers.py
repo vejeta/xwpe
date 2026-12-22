@@ -317,7 +317,13 @@ def _click_on_undef_q(s):
     """Click the `undef_q` of the first error row of Messages and assert the
     Messages cursor stands on that word.  The compiler's own words before it
     differ (gcc: "expected ... before", clang: "unknown type name"), so the row
-    is found by "error:"."""
+    is found by "error:".  The click waits for Messages to be the active window
+    (F6 was read), seen in a dump, not for a text on the screen."""
+    def messages_is_active():
+        d = s.send([NOTHING])
+        return d.win is not None and d.win.name == "Messages"
+    gui_owner.wait_for(messages_is_active, "Messages to be the active window",
+                       BUILD_COUNT_WAIT_S, state_fn=lambda: "\n".join(s.display()))
     row, col = _messages_row_of(s, "error:", "undef_q")
     d = _click(s, col, row)
     messages = [w for w in d.windows.values() if w.name == "Messages"]

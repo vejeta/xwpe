@@ -2880,6 +2880,7 @@ EXTRA_DIST = \
   tests/procinfo-record.sh \
   tests/test_procwitness.py \
   tests/build_config.py \
+  tests/test_absent_binary.py \
   tests/test_config_aware_menu.py \
   tests/test_menu_edit.py \
   tests/test_menu_search.py \

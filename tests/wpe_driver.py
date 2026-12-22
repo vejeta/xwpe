@@ -390,9 +390,28 @@ def _system_locale_names():
     try:
         done = subprocess.run(["locale", "-a"], capture_output=True, text=True,
                               timeout=LOCALE_LIST_TIMEOUT_S, check=True)
-    except (OSError, subprocess.SubprocessError):
-        return ()
+    except (OSError, subprocess.SubprocessError) as err:
+        raise LocaleLookupBroken("`locale -a` did not run: %s" % err)
     return tuple(done.stdout.split())
+
+
+class LocaleLookupBroken(RuntimeError):
+    """The system's own locale tools did not answer.  Not a missing locale: a
+    row that meets it is an error, never a skip, so a broken lookup cannot
+    pass for a host that lacks the locale."""
+
+
+def _system_charmap(name):
+    """The codeset the system's own `locale charmap` gives the locale @name,
+    judged by the system and not by the driver's editor_codeset, which the rows
+    test."""
+    env = dict(os.environ, LC_ALL=name)
+    try:
+        done = subprocess.run(["locale", "charmap"], capture_output=True, text=True,
+                              timeout=LOCALE_LIST_TIMEOUT_S, check=True, env=env)
+    except (OSError, subprocess.SubprocessError) as err:
+        raise LocaleLookupBroken("`locale charmap` did not run for %s: %s" % (name, err))
+    return done.stdout.strip()
 
 
 def _codec_name(codeset):
@@ -414,9 +433,8 @@ def _codec_name(codeset):
 def _locale_has_codec(name, codec):
     """Does the locale @name exist here with the codeset whose Python name is
     @codec?"""
-    env = {"LC_ALL": name}
-    return (editor_locale_resolves(env)
-            and _codec_name(editor_codeset(env)) == codec)
+    return (editor_locale_resolves({"LC_ALL": name})
+            and _codec_name(_system_charmap(name)) == codec)
 
 
 def locale_with_codec(name, codec):
@@ -1948,16 +1966,27 @@ class WpeSession(procinfo.ChildAsker):
         harness and the editor, on any system."""
         for k in keys:
             data = typed_bytes(k, self.typing_codec)
-            if len(data) <= PASTE_CHUNK:
-                os.write(self.input_fd, data)
-            else:
-                # A key longer than a chunk (a path typed past a field) goes as
-                # a paste, written as the editor's terminal takes it with its
-                # output read meanwhile: one blocking write of more than the
-                # terminal's input queue holds (macOS keeps about 1 KB, Linux
-                # about 20) waits for an editor that waits for its own output
-                # to be read, and the row hangs past its budget.
-                self.paste(k, lambda: None)
+            done = 0
+            deadline = time.time() + PASTE_TIMEOUT_S * WAIT_SCALE
+            # All that is left is written at once, as one write when the
+            # terminal takes it (an escape sequence and a character are never
+            # cut), and the editor's output is read only when the terminal is
+            # full: a blocking write of more than its input queue holds (macOS
+            # keeps about 1 KB, Linux about 20) waits for an editor that waits
+            # for its own output to be read, and the row hangs past its budget.
+            os.set_blocking(self.input_fd, False)
+            try:
+                while done < len(data) and time.time() < deadline:
+                    try:
+                        done += os.write(self.input_fd, data[done:])
+                    except BlockingIOError:
+                        select.select([], [self.input_fd], [], PASTE_POLL_S)
+                        self._drain(PASTE_POLL_S)
+            finally:
+                os.set_blocking(self.input_fd, True)
+            if done < len(data):
+                raise TypedTextError("the terminal took %d of the %d bytes of a key "
+                                     "within %d s" % (done, len(data), PASTE_TIMEOUT_S))
             self._drain(delay)
         return self
 

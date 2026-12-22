@@ -75,12 +75,21 @@ def absent_binary(binary):
     graphical editor) and this job did not make it, else None.
 
     A job that builds only the terminal editor (the macOS console job) has no
-    `xwpe` beside `wpe`: that is a fact about the job, said by name.  The
-    terminal editor itself is never excused here: a row that cannot ask it
+    `xwpe` beside `wpe`: that is a fact about the job, said by name, and the
+    terminal editor's own "built with" line says it has neither X nor
+    Wayland.  A build that has one of them and lost its graphical editor (a
+    link not made, a mistyped XWPE_BIN) is not excused: the row errors.  The
+    terminal editor itself is never excused either: a row that cannot ask it
     what it was built with still fails."""
     if binary is None or os.path.exists(os.path.abspath(binary)):
         return None
-    return NOT_BUILT + "no %s beside this job's editor" % os.path.basename(binary)
+    try:
+        have = features()
+    except BuildUnknown:
+        return None
+    if have.get("with-x") or have.get("with-wayland"):
+        return None
+    return NOT_BUILT + "no %s: this build has neither X nor Wayland" % os.path.basename(binary)
 
 
 def features(binary=None):

@@ -356,7 +356,8 @@ def mac_locales(monkeypatch):
 
     monkeypatch.setattr(wpe_driver, "_system_locale_names", lambda: MAC_LOCALES)
     monkeypatch.setattr(wpe_driver, "editor_locale_resolves", resolves)
-    monkeypatch.setattr(wpe_driver, "editor_codeset", codeset)
+    monkeypatch.setattr(wpe_driver, "_system_charmap",
+                        lambda name: codeset({"LC_ALL": name}))
 
 
 @pytest.mark.parametrize("env,bare,spelled", [
@@ -373,6 +374,18 @@ def test_a_locale_is_spelled_as_the_system_spells_the_codeset_asked(mac_locales,
 def test_a_locale_the_system_has_no_codeset_of_is_a_named_absence(mac_locales):
     with pytest.raises(wpe_driver.LocaleNotHere, match="th_TH.*tis-620"):
         wpe_driver.system_locale_env({"LC_ALL": "th_TH.tis620"})
+
+
+def test_a_lookup_that_cannot_run_is_an_error_and_not_a_missing_locale(monkeypatch):
+    """The system's own tools failing is no sign the locale is absent: it must
+    not read as a skip."""
+    def broken(name):
+        raise wpe_driver.LocaleLookupBroken("locale charmap did not run")
+    monkeypatch.setattr(wpe_driver, "editor_locale_resolves", lambda env: True)
+    monkeypatch.setattr(wpe_driver, "_system_charmap", broken)
+    monkeypatch.setattr(wpe_driver, "_system_locale_names", lambda: ("de_DE.ISO8859-1",))
+    with pytest.raises(wpe_driver.LocaleLookupBroken):
+        wpe_driver.system_locale_env({"LC_ALL": "de_DE"}, "iso8859-1")
 
 
 def test_c_posix_and_a_locale_no_machine_has_stay_as_named(mac_locales):
@@ -392,6 +405,19 @@ def test_a_letter_is_one_byte_in_a_one_byte_locale_and_utf8_elsewhere():
     latin = wpe_driver.typing_codec(_system_env({"LC_ALL": "en_US.iso885915"}))
     assert wpe_driver.typed_bytes("é", latin) == b"\xe9"
     assert wpe_driver.typed_bytes("é", "utf-8") == b"\xc3\xa9"
+
+
+def test_a_long_key_of_escape_sequences_is_never_cut_inside_one(tmp_path):
+    """85 Right and one Down in one key are 258 bytes, more than a paste's
+    chunk: cut inside the Down's sequence the editor would type "[B" into the
+    file.  The key goes in one write, so the Z lands on the second line."""
+    right, down = "\033[C", "\033[B"
+    with wpe_driver.WpeSession(str(tmp_path), "a" * 100 + "\n" + "b" * 100 + "\n",
+                               filename="t.txt") as w:
+        w.key(right * 85 + down + "Z", delay=0.8)
+        w.save()
+        lines = w.text().splitlines()
+    assert lines == ["a" * 100, "b" * 85 + "Z" + "b" * 15], lines
 
 
 def test_a_letter_the_codeset_lacks_is_a_row_error_not_utf8():
