@@ -268,11 +268,15 @@ def screenless_disagreements(pred, ctx, says):
     return out
 
 
-def model_free_checks(before, w, seed_stray=frozenset()):
+def model_free_checks(before, w, seed_stray=frozenset(), clip=None, written=()):
     """What the editor's own dumps alone can say about one step, with no
     model: the cursor and the marks inside the text, and the soft rule that
-    text which was valid UTF-8 stays valid (the stray bytes of the file's own
-    text, @seed_stray, are not a broken character).  [(field, wanted, got)]."""
+    text which was valid UTF-8 stays valid, in the text, in the clipboard
+    (@clip, the clipboard window's rows after the key) and in a file the key
+    wrote (@written: (what, bytes) of a Save or an autosave); the stray
+    bytes of the file's own text, @seed_stray, are not a broken character.
+    An Undo or a Redo is a step like any other here.  [(field, wanted,
+    got)]."""
     out = []
     inside = selfcheck.check_inside(w)
     for cls, detail in inside:
@@ -286,6 +290,14 @@ def model_free_checks(before, w, seed_stray=frozenset()):
     for cls, detail in selfcheck.check_utf8_stays_valid(before.lines(), list(w.lines),
                                                         seed_stray):
         out.append((FIELD_UTF8, "valid UTF-8", detail))
+    if clip is not None:
+        for cls, detail in selfcheck.check_clipboard_utf8(before.clip, clip, seed_stray):
+            out.append((FIELD_UTF8, "valid UTF-8", detail))
+    for what, data in written:
+        if data is not None:
+            for cls, detail in selfcheck.check_saved_utf8(what, before.lines(), data,
+                                                          seed_stray):
+                out.append((FIELD_UTF8, "valid UTF-8", detail))
     for cls, detail in selfcheck.check_rows_fit(w):
         out.append((FIELD_ROW_WIDTH, "rows within Max. Columns", detail))
     return out
@@ -441,7 +453,9 @@ class Walk:
         found = check_typed_bytes_kept(st, action, d.win)
         found += compare(pred, d, s, action, screen and i % SCREEN_EVERY == 0,
                          self.filename)
-        found += model_free_checks(st, d.win, self.seed_stray)
+        found += model_free_checks(st, d.win, self.seed_stray,
+                                   model.clipboard_rows(d.windows.get(0)),
+                                   self.written_files(s, action, d))
         if screen:
             found += status_disagreements(pred, status, self.prev_status)
             self.prev_status = pred.status
@@ -458,6 +472,16 @@ class Walk:
                          clip=d.windows.get(0), rebase_steps=rebase)
         self.state = pred
         return True
+
+    def written_files(self, s, action, d):
+        """[(what, bytes)] of the files this key made the editor write: the
+        file a Save wrote, the .ASV an autosave wrote."""
+        out = []
+        if action.name == "save":
+            out.append(("Save", s.disk()))
+        if d.autosaved:
+            out.append(("autosave", s.disk(self.filename + ".ASV")))
+        return out
 
     def lose(self, i, name, message, st, s):
         """Record that the editor stopped answering at step @i.  No crash is

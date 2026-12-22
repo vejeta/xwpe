@@ -428,6 +428,42 @@ def test_the_undo_probe_compares_the_marks_by_the_kind_of_record():
 
 
 # @scenario SC-edit-model-28
+def test_valid_text_stays_valid_in_the_clipboard_and_in_what_is_saved():
+    """The soft rule reaches the clipboard and the files a key writes: a
+    clipboard that was valid and now holds half a character, a Save or an
+    autosave that wrote half a character, are reported with where they
+    were; whole characters, and a stray byte the file itself held, are
+    not."""
+    good = [("H", "café".encode())]
+    assert selfcheck.check_clipboard_utf8(good, [("H", "caf".encode())]) == []
+    assert selfcheck.check_clipboard_utf8(good, [("H", b"caf\xc3")])[0][0] == "encoding"
+    assert "clipboard" in selfcheck.check_clipboard_utf8(good, [("H", b"caf\xc3")])[0][1]
+    assert selfcheck.check_saved_utf8("Save", good, "café\n".encode()) == []
+    bad = selfcheck.check_saved_utf8("Save", good, b"caf\xc3\n")
+    assert bad[0][0] == "encoding" and "Save" in bad[0][1]
+    assert selfcheck.check_saved_utf8("autosave", good, b"caf\xc3")[0][0] == "encoding"
+    seed = selfcheck.stray_bytes(b"caf\xe9")
+    assert selfcheck.check_saved_utf8("Save", [("H", b"x")], b"caf\xe9\n", seed) == []
+
+
+# @scenario SC-edit-model-28
+def test_the_walk_checks_the_clipboard_and_the_saved_file_at_every_step():
+    """The lockstep walk's model-free checks name a broken character in the
+    clipboard and in a file the key wrote, as the class of the soft rule."""
+    import types
+    from edit_model import lockstep
+    rows = [("H", "café".encode())]
+    before = types.SimpleNamespace(lines=lambda: rows, clip=rows)
+    w = _window(rows)
+    assert lockstep.model_free_checks(before, w, clip=rows,
+                                      written=[("Save", "café\n".encode())]) == []
+    broken = lockstep.model_free_checks(before, w, clip=[("H", b"caf\xc3")])
+    assert [f[0] for f in broken] == [lockstep.FIELD_UTF8] and "clipboard" in broken[0][2]
+    broken = lockstep.model_free_checks(before, w, written=[("autosave", b"caf\xc3")])
+    assert [f[0] for f in broken] == [lockstep.FIELD_UTF8] and "autosave" in broken[0][2]
+
+
+# @scenario SC-edit-model-28
 def test_the_utf8_check_reports_a_byte_the_key_left_alone_in_a_character():
     """The soft rule: text that was valid UTF-8 stays valid.  A Backspace
     that deletes one byte of a two-byte letter breaks it and is reported;

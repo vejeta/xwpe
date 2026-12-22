@@ -323,6 +323,23 @@ def check_utf8_stays_valid(before_lines, after_lines, seed_stray=frozenset()):
     return []
 
 
+def check_clipboard_utf8(before_rows, after_rows, seed_stray=frozenset()):
+    """The soft rule (9) for the clipboard: a clipboard that held valid
+    UTF-8 still does after a key (a Copy or a Cut that took half a
+    character would break it).  @before_rows and @after_rows are the
+    clipboard window's rows as (end, bytes).  [("encoding", detail)]."""
+    return [(cls, "clipboard: " + detail) for cls, detail
+            in check_utf8_stays_valid(before_rows, after_rows, seed_stray)]
+
+
+def check_saved_utf8(what, before_rows, data, seed_stray=frozenset()):
+    """The soft rule (9) for a file a key wrote (@what: Save or autosave):
+    when the text before the key was valid UTF-8, the bytes written are.
+    @data is the file as read back.  [("encoding", detail)]."""
+    return [(cls, "%s wrote: %s" % (what, detail)) for cls, detail
+            in check_utf8_stays_valid(before_rows, [("S", data)], seed_stray)]
+
+
 def check_disk(kind, disk, after):
     """Check 7's second half: after Save, the file is the dump's text."""
     if kind != "save":
@@ -504,6 +521,7 @@ class Walk:
         self.session = s
         self.start_ms.append(s.start_ms)
         self.history = []
+        self.clip_before = _rows(s.last.windows.get(0))
         self.idle_status = status_row(s.display())
         s.trace_since_last()
 
@@ -579,10 +597,16 @@ class Walk:
         found += check_says_so(kind, before, after, self.status_before, status_row(disp),
                                self.idle_status, says=s.last.says)
         found += check_utf8_stays_valid(_rows(before), _rows(after))
+        clip_now = _rows(s.last.windows.get(0))
+        found += check_clipboard_utf8(self.clip_before, clip_now)
+        self.clip_before = clip_now
         if kind == "save":
             found += check_disk(kind, s.disk(), after)
+            found += check_saved_utf8("Save", _rows(before), s.disk() or b"")
         if s.last.autosaved:
             found += check_autosave(True, s.disk(FILENAME + ".ASV"), after)
+            found += check_saved_utf8("autosave", _rows(before),
+                                      s.disk(FILENAME + ".ASV") or b"")
         for cls, detail in found:
             self.note(i, kind, cls, detail)
 
