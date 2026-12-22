@@ -720,6 +720,10 @@ static void test_w8_the_mask(void)
 	sigaddset(&one, SIGUSR2);
 	pthread_sigmask(SIG_BLOCK, &one, NULL);
 	pthread_sigmask(SIG_SETMASK, NULL, &before);
+	/* The reader of the row before is joined, but the system can still list
+	   it for a moment, with every signal blocked: its mask is not the one
+	   this row judges. */
+	WAIT_FOR(!reader_blocked_mask(&mask));
 	chk(wpe_wlsock_start(d) == 0, "W8 the reader starts");
 	pthread_sigmask(SIG_SETMASK, NULL, &after);
 	for (sig = 1; sig < NSIG; sig++)

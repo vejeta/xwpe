@@ -15,6 +15,7 @@ UI_TRACE = "ui.trace"            # relative: the editor runs in the row's folder
 HOLD_FIFO = "../so-hold.fifo"    # beside the row's folder, not inside the workspace
 OPENED_NAME = "other.txt"
 MOVES = 1500
+MOVES_PER_CALL = 50              # of the sender, as in the Wayland twin
 TYPED = "z"
 ENV = {
     "XWPE_UI_TRACE": UI_TRACE,
@@ -48,8 +49,9 @@ def test_pointer_moves_while_held_do_not_end_the_editor(xwpe):
     xwpe.key_now("Return")
     wait_for(lambda: "hold file-open" in _read(os.path.join(folder, UI_TRACE)),
              "the editor to stop where it opens a file", WAIT_S)
-    for i in range(MOVES):
-        xwpe.door.pointer(100 + (i % 7) * 30, 100 + (i % 5) * 30, window=xwpe.win)
+    places = [(100 + (i % 7) * 30, 100 + (i % 5) * 30) for i in range(MOVES)]
+    for start in range(0, MOVES, MOVES_PER_CALL):
+        xwpe.door.pointer_through(places[start:start + MOVES_PER_CALL], xwpe.win)
     assert xwpe.proc.poll() is None, "the editor ended while it was held"
     release_fifo_hold(fifo, WAIT_S)
     xwpe.type(TYPED, delay=0.6)

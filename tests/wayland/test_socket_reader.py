@@ -27,8 +27,19 @@ test_compositor_end_while_held_counts_every_key
     The compositor ends while held with keys typed: the line counts every
     one of them.
 
+test_compositor_killed_while_held_counts_every_key
+    The same when the compositor is killed and leaves requests unread.
+
+test_a_resize_among_moves_while_held_is_taken
+    A resize given while held, followed by many moves, is applied after the
+    release.  Red before the reader: the compositor ended the connection.
+
 test_a_key_pair_typed_while_held_is_one_key
     A key pressed and released while held gives one character.
+
+test_a_release_beside_the_timer_s_expiry_ends_the_repeat
+    A key let go while the editor is stopped in its wait: one key.  Red when
+    the due repeat is given before the socket is read.
 
 test_an_idle_editor_uses_no_processor_time
     The reader sleeps while idle, and also while parked after the end of
@@ -37,8 +48,10 @@ test_an_idle_editor_uses_no_processor_time
 test_the_reader_blocks_sigchld
     The reader thread is named and blocks SIGCHLD.
 """
+import contextlib
 import os
 import re
+import signal
 
 import pytest
 
@@ -54,16 +67,23 @@ WAIT_S = 30.0
 OPEN_KEYS = ("F3",)
 OPENED_NAME = "other.txt"
 MOVES = 1500                        # 2 events each: far past what the socket holds
+MOVES_PER_CALL = 50                 # of the sender: a process for each move cost the row minutes
 MOVE_BYTES_FLOOR = 8                # the least a move can be on the wire
 LETTERS = 400                       # the compositor ended the connection after about 140
 TAKE_S = 90.0                       # the editor repaints for each of them
 TYPED_KEYS = 40
 KEYS_PER_GROUP = 4                  # "kNNx"
+HELD_SIZE = (700, 450)              # smaller than the window the row starts with
 IDLE_S = 2.0
-IDLE_CPU_SHARE = 0.25               # of one processor, over IDLE_S
+IDLE_CPU_SHARE = 0.05               # of one processor, over IDLE_S; measured: idle 0.00, a
+                                    # spin on a crowded machine only 0.21
 READER_NAME = "wl-reader"
 SIGCHLD_BIT = 1 << 16
 HOLD_LINE = "hold file-open"
+KEY_TAKEN = "wl keys added=1 taken=1 "
+TAKEN_POLL_S = 0.01                 # the press must be seen before its repeat comes (600 ms)
+REPEAT_LINE = "wl key repeat give "
+TIMER_LINE = re.compile(r"^wl key repeat timer fd=(\d+)$", re.M)
 HELD_LINE = re.compile(r"wl reader held (\d+) bytes")
 
 
@@ -113,9 +133,17 @@ class Held:
         return max([int(n) for n in HELD_LINE.findall(self.ui())] or [0])
 
 
+def _repeat_timer_ticks(held):
+    """How often the editor's repeat timer expired unread, by the kernel."""
+    found = TIMER_LINE.search(held.ui())
+    assert found, "the editor did not trace its key-repeat timer"
+    return procinfo.timer_expirations(held.x.proc.pid, int(found.group(1)))
+
+
 def _move_the_pointer(xwpe, moves):
-    for i in range(moves):
-        xwpe.door.pointer(100 + (i % 7) * 30, 100 + (i % 5) * 30, window=xwpe.wid)
+    places = [(100 + (i % 7) * 30, 100 + (i % 5) * 30) for i in range(moves)]
+    for start in range(0, moves, MOVES_PER_CALL):
+        xwpe.door.pointer_through(places[start:start + MOVES_PER_CALL], xwpe.wid)
 
 
 @pytest.mark.parametrize("xwpe", [HELD_ROW], indirect=True)
@@ -170,6 +198,41 @@ def test_compositor_end_while_held_counts_every_key(xserver, xwpe):
 
 
 @pytest.mark.parametrize("xwpe", [HELD_ROW], indirect=True)
+def test_compositor_killed_while_held_counts_every_key(xserver, xwpe):
+    """The compositor is killed, with no word to its clients, while the
+    editor is held with keys typed: the line counts every key."""
+    xwpe.owned.expect_display_loss()
+    xwpe.owned.expect_exit(code=1)
+    h = Held(xwpe)
+    h.begin()
+    for i in range(TYPED_KEYS // KEYS_PER_GROUP):
+        xwpe.type_now("k%02dx" % i)
+    xserver.compositor.watch.signal(signal.SIGKILL)
+    xserver.compositor.end()
+    h.release()
+    code = _wait_exit(xwpe)
+    assert code == 1, "exit code %r, wanted 1" % code
+    found = NOT_APPLIED.search(_lost_line(xwpe) or "")
+    assert found, "no count of the keys not applied: %s" % xwpe.owned.log_text()
+    assert int(found.group(1)) == TYPED_KEYS, xwpe.owned.log_text()
+
+
+@pytest.mark.parametrize("xwpe", [HELD_ROW], indirect=True)
+def test_a_resize_among_moves_while_held_is_taken(xwpe):
+    """The window is resized while held, then the pointer moves more often
+    than the socket holds: after the release the frame has the new size."""
+    h = Held(xwpe)
+    h.begin()
+    xwpe.door.resize(xwpe.wid, *HELD_SIZE)
+    _move_the_pointer(xwpe, MOVES)
+    assert xwpe.proc.poll() is None, "the editor ended while it was held"
+    h.release()
+    wait_for(lambda: xwpe.screenshot().size == HELD_SIZE,
+             "the frame to take the size given while held", WAIT_S,
+             state_fn=lambda: xwpe.screenshot().size)
+
+
+@pytest.mark.parametrize("xwpe", [HELD_ROW], indirect=True)
 def test_a_key_pair_typed_while_held_is_one_key(xwpe):
     """A key pressed and released while held, delivered together after the
     release, gives one character and no repeat."""
@@ -178,6 +241,29 @@ def test_a_key_pair_typed_while_held_is_one_key(xwpe):
     xwpe.key_now("a")
     h.release()
     owner_api.wait_text(xwpe, "a" + owner_api.LAST_LINE_BREAK, "one key")
+
+
+@pytest.mark.parametrize("xwpe", [HELD_ROW], indirect=True)
+def test_a_release_beside_the_timer_s_expiry_ends_the_repeat(xwpe):
+    """The editor sleeps in its wait with a key held, and is stopped there;
+    the key is let go and the repeat timer expires.  Continued, it wakes for
+    the timer and reads the release before it gives a repeat: one key."""
+    h = Held(xwpe)
+    with contextlib.ExitStack() as pressed:
+        pressed.enter_context(xwpe.door.held_key("a"))
+        wait_for(lambda: KEY_TAKEN in h.ui(), "the editor to take the press", WAIT_S,
+                 poll=TAKEN_POLL_S)
+        with owner_api.held(xwpe) as hold:
+            wait_for(lambda: procinfo.run_state(xwpe.proc.pid) == "T", "the editor to stop", WAIT_S)
+            before = h.ui().count(REPEAT_LINE)
+            pressed.close()
+            wait_for(lambda: hold.queued_bytes() > 0, "the release to reach the socket", WAIT_S)
+            wait_for(lambda: _repeat_timer_ticks(h) > 0, "the repeat timer to expire", WAIT_S)
+    owner_api.wait_text(xwpe, "a" * (1 + before) + owner_api.LAST_LINE_BREAK,
+                        "the press and the repeats given before the stop")
+    xwpe.key_now("b")
+    owner_api.wait_text(xwpe, "a" * (1 + before) + "b" + owner_api.LAST_LINE_BREAK,
+                        "no repeat after the release")
 
 
 @pytest.mark.parametrize("xwpe", [HELD_ROW], indirect=True)

@@ -346,6 +346,16 @@ class Door:
             args += [WINDOW_OPTION, str(window)]
         self._run(*(args + [str(x), str(y)]))
 
+    def pointer_through(self, places, window):
+        """Move the pointer through @places, (x, y) relative to @window, in
+        one call of the sender: a mouse that keeps moving, without a process
+        for each place."""
+        self._require_pointer("a pointer move")
+        args = []
+        for x, y in places:
+            args += ["mousemove", WINDOW_OPTION, str(window), str(x), str(y)]
+        self._run(*args)
+
     def click(self, button=1, repeat=1):
         """Click @button where the pointer is.  Never sent to a window: a
         button event sent to a compositor's window aborts it."""
