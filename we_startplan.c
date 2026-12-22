@@ -2902,16 +2902,14 @@ static int startplan_elf_fits(const startplan_elf *e, uint64_t off, uint64_t n)
 }
 
 /**
- * startplan_elf_read - Read @n bytes of the file at @off.
- * Return: 0, or -1 when they are not all inside the file.
+ * startplan_pread - Read exactly @n bytes of the file at @off.
+ * Return: 0, or -1 when the file ends or fails before they are all read.
  */
-static int startplan_elf_read(int fd, const startplan_elf *e, uint64_t off, void *buf, size_t n)
+static int startplan_pread(int fd, uint64_t off, void *buf, size_t n)
 {
  size_t done = 0;
  ssize_t got;
 
- if (!startplan_elf_fits(e, off, n))
-  return -1;
  while (done < n)
  {
   got = pread(fd, (char *)buf + done, n - done, (off_t)(off + done));
@@ -2920,6 +2918,17 @@ static int startplan_elf_read(int fd, const startplan_elf *e, uint64_t off, void
   done += (size_t)got;
  }
  return 0;
+}
+
+/**
+ * startplan_elf_read - Read @n bytes of the file at @off.
+ * Return: 0, or -1 when they are not all inside the file.
+ */
+static int startplan_elf_read(int fd, const startplan_elf *e, uint64_t off, void *buf, size_t n)
+{
+ if (!startplan_elf_fits(e, off, n))
+  return -1;
+ return startplan_pread(fd, off, buf, n);
 }
 
 /**
@@ -3063,34 +3072,435 @@ static int startplan_elf_find(int fd, const startplan_elf *e, const char *names,
  return 0;
 }
 
+/* The parts of a Mach-O file the section reader reads (<mach-o/loader.h>,
+   <mach-o/fat.h>).  A thin file is a header, then load commands; the
+   segment commands list sections, each with the offset and size of its
+   bytes from the start of the image.  A universal file is a table of
+   slices, each a thin image, always big-endian.  Every number is read byte
+   by byte and checked against the bytes the file (or the slice) has.  A
+   Mach-O section's name holds 16 characters, so gdb's ".debug_gdb_scripts"
+   is "__debug_gdb_scri". */
+#define STARTPLAN_MACHO_NAME_LEN        16
+#define STARTPLAN_MACHO_HEADER_32       28
+#define STARTPLAN_MACHO_HEADER_64       32
+#define STARTPLAN_MACHO_NCMDS_AT        16
+#define STARTPLAN_MACHO_SIZEOFCMDS_AT   20
+#define STARTPLAN_MACHO_CMD_LEN         8
+#define STARTPLAN_MACHO_CMDS_MAX        65536
+#define STARTPLAN_MACHO_LC_SEGMENT      0x1
+#define STARTPLAN_MACHO_LC_SEGMENT_64   0x19
+#define STARTPLAN_MACHO_SEG_32          56
+#define STARTPLAN_MACHO_SEG_64          72
+#define STARTPLAN_MACHO_NSECTS_AT_32    48
+#define STARTPLAN_MACHO_NSECTS_AT_64    64
+#define STARTPLAN_MACHO_SECT_32         68
+#define STARTPLAN_MACHO_SECT_64         80
+#define STARTPLAN_MACHO_SECT_SIZE_AT_32 36
+#define STARTPLAN_MACHO_SECT_SIZE_AT_64 40
+#define STARTPLAN_MACHO_SECT_OFF_AT_32  40
+#define STARTPLAN_MACHO_SECT_OFF_AT_64  48
+#define STARTPLAN_MACHO_SECT_FLAGS_32   56
+#define STARTPLAN_MACHO_SECT_FLAGS_64   64
+#define STARTPLAN_MACHO_TYPE_MASK       0xff
+#define STARTPLAN_MACHO_ZEROFILL        0x1     /* S_ZEROFILL: no bytes in the file */
+#define STARTPLAN_MACHO_GB_ZEROFILL     0xc
+#define STARTPLAN_MACHO_TLS_ZEROFILL    0x12
+#define STARTPLAN_FAT_NARCH_AT          4
+#define STARTPLAN_FAT_TABLE_AT          8
+#define STARTPLAN_FAT_ARCH_32           20
+#define STARTPLAN_FAT_ARCH_64           32
+#define STARTPLAN_FAT_OFFSET_AT         8
+#define STARTPLAN_FAT_SIZE_AT_32        12
+#define STARTPLAN_FAT_SIZE_AT_64        16
+/* No universal file has more slices than this; a Java class file, which
+   starts with the same four bytes, has its version in the next four, 45 or
+   more, so a count from here up is a class file. */
+#define STARTPLAN_FAT_ARCH_MAX          44
+#define STARTPLAN_MAGIC_LEN             4
+#define STARTPLAN_COMPARE_CHUNK         4096
+
+#define STARTPLAN_SECTION_NONE   WPE_STARTPLAN_SECTION_NONE
+#define STARTPLAN_SECTION_FOUND  WPE_STARTPLAN_SECTION_FOUND
+
+/* One Mach-O image: a whole thin file, or one slice of a universal one. */
+typedef struct {
+ int wide;                   /* 64-bit                                              */
+ int big;                    /* big-endian                                          */
+ uint64_t base;              /* where the image starts in the file                  */
+ uint64_t size;              /* how many bytes it has                               */
+ uint64_t ncmds;
+ uint64_t cmds_size;
+} startplan_macho;
+
+/* The section being collected, over every slice of the file. */
+typedef struct {
+ char want[STARTPLAN_MACHO_NAME_LEN + 1];   /* its name as a Mach-O writes it    */
+ unsigned char *out;
+ size_t max;
+ uint64_t total;                            /* the bytes of every distinct copy  */
+ uint64_t at[STARTPLAN_FAT_ARCH_MAX];       /* where each copy lies in the file  */
+ uint64_t len[STARTPLAN_FAT_ARCH_MAX];
+ int copies;
+} startplan_macho_take;
+
 /**
- * wpe_startplan_elf_section - Read a named section of an ELF program.
- * @file: the program; @name: the section (".debug_gdb_scripts"); @out/@max:
- * receive its first bytes; @size: receives its whole size.
+ * startplan_macho_read - Read @n bytes of an image at @off.
+ * Return: 0, or -1 when they are not all inside the image.
+ */
+static int startplan_macho_read(int fd, const startplan_macho *m, uint64_t off, void *buf, size_t n)
+{
+ if (n > m->size || off > m->size - n)
+  return -1;
+ return startplan_pread(fd, m->base + off, buf, n);
+}
+
+/**
+ * startplan_macho_kind - Say what the first four bytes of a file are.
+ * @magic: them; @m: receives the class and the byte order of a thin file.
+ * Return: 1 for a thin Mach-O file, 2 for a universal one, 0 for neither.
+ */
+static int startplan_macho_kind(const unsigned char *magic, startplan_macho *m)
+{
+ if (memcmp(magic, STARTPLAN_FAT_MAGIC, STARTPLAN_MAGIC_LEN) == 0 ||
+     memcmp(magic, STARTPLAN_FAT_MAGIC_64, STARTPLAN_MAGIC_LEN) == 0)
+  return 2;
+ m->wide = memcmp(magic, STARTPLAN_MACHO_MAGIC_64, STARTPLAN_MAGIC_LEN) == 0 ||
+           memcmp(magic, STARTPLAN_MACHO_MAGIC_64_SW, STARTPLAN_MAGIC_LEN) == 0;
+ m->big = memcmp(magic, STARTPLAN_MACHO_MAGIC_32, STARTPLAN_MAGIC_LEN) == 0 ||
+          memcmp(magic, STARTPLAN_MACHO_MAGIC_64, STARTPLAN_MAGIC_LEN) == 0;
+ return m->wide || m->big || memcmp(magic, STARTPLAN_MACHO_MAGIC_32_SW, STARTPLAN_MAGIC_LEN) == 0;
+}
+
+/**
+ * startplan_macho_open_image - Read the header of a thin image.
+ * @fd: the file; @m: its base and size set, receives the rest.
+ * Return: 0, or -1 when the header is not whole or its load commands claim
+ * more room or more commands than the image has.
+ */
+static int startplan_macho_open_image(int fd, startplan_macho *m)
+{
+ unsigned char h[STARTPLAN_MACHO_HEADER_64];
+ size_t len;
+
+ if (startplan_macho_read(fd, m, 0, h, STARTPLAN_MAGIC_LEN) != 0 ||
+     startplan_macho_kind(h, m) != 1)
+  return -1;
+ len = m->wide ? STARTPLAN_MACHO_HEADER_64 : STARTPLAN_MACHO_HEADER_32;
+ if (startplan_macho_read(fd, m, 0, h, len) != 0)
+  return -1;
+ m->ncmds = startplan_elf_num(h + STARTPLAN_MACHO_NCMDS_AT, 4, m->big);
+ m->cmds_size = startplan_elf_num(h + STARTPLAN_MACHO_SIZEOFCMDS_AT, 4, m->big);
+ if (m->cmds_size > m->size - len || m->ncmds > STARTPLAN_MACHO_CMDS_MAX ||
+     m->ncmds * STARTPLAN_MACHO_CMD_LEN > m->cmds_size)
+  return -1;
+ return 0;
+}
+
+/**
+ * startplan_macho_is_zerofill - Does a section of this type have no bytes in the file?
+ */
+static int startplan_macho_is_zerofill(unsigned long flags)
+{
+ unsigned long type = flags & STARTPLAN_MACHO_TYPE_MASK;
+
+ return type == STARTPLAN_MACHO_ZEROFILL || type == STARTPLAN_MACHO_GB_ZEROFILL ||
+        type == STARTPLAN_MACHO_TLS_ZEROFILL;
+}
+
+/**
+ * startplan_macho_same - Do two places of the file hold the same @n bytes?
+ * Return: 1 when they do, 0 when they differ, -1 when one cannot be read.
+ */
+static int startplan_macho_same(int fd, uint64_t a, uint64_t b, uint64_t n)
+{
+ unsigned char x[STARTPLAN_COMPARE_CHUNK], y[STARTPLAN_COMPARE_CHUNK];
+ size_t step;
+
+ while (n > 0)
+ {
+  step = n < sizeof x ? (size_t)n : sizeof x;
+  if (startplan_pread(fd, a, x, step) != 0 || startplan_pread(fd, b, y, step) != 0)
+   return -1;
+  if (memcmp(x, y, step) != 0)
+   return 0;
+  a += step;
+  b += step;
+  n -= step;
+ }
+ return 1;
+}
+
+/**
+ * startplan_macho_copy_known - Is a section's text already taken from another slice?
+ * Return: 1 when it is, 0 when it is new, -1 when the file cannot be read.
+ */
+static int startplan_macho_copy_known(int fd, const startplan_macho_take *t, uint64_t at,
+                                      uint64_t len)
+{
+ int i, same;
+
+ for (i = 0; i < t->copies; i++)
+ {
+  if (t->len[i] != len)
+   continue;
+  if ((same = startplan_macho_same(fd, t->at[i], at, len)) != 0)
+   return same;
+ }
+ return 0;
+}
+
+/**
+ * startplan_macho_take_bytes - Take a section's bytes, once for each distinct text.
+ * @m: the image; @off/@len: the section's place in it.
+ * Return: 1 when taken or already taken from a slice, -1 when the bytes are
+ * not all in the file.
+ */
+static int startplan_macho_take_bytes(int fd, const startplan_macho *m, startplan_macho_take *t,
+                                      uint64_t off, uint64_t len)
+{
+ uint64_t room = t->total < t->max ? t->max - t->total : 0;
+ size_t put = t->total < t->max ? (size_t)t->total : t->max;
+ int known;
+
+ if (len > m->size || off > m->size - len)
+  return -1;
+ if ((known = startplan_macho_copy_known(fd, t, m->base + off, len)) != 0)
+  return known;
+ if (t->copies >= STARTPLAN_FAT_ARCH_MAX)
+  return -1;
+ if (startplan_pread(fd, m->base + off, t->out + put, (size_t)(len < room ? len : room)) != 0)
+  return -1;
+ t->at[t->copies] = m->base + off;
+ t->len[t->copies++] = len;
+ t->total += len;
+ return 1;
+}
+
+/**
+ * startplan_macho_section_is - Is a section header's name the one wanted?
+ */
+static int startplan_macho_section_is(const unsigned char *name, const char *want)
+{
+ size_t len = strlen(want);
+
+ return memcmp(name, want, len) == 0 &&
+        (len == STARTPLAN_MACHO_NAME_LEN || name[len] == '\0');
+}
+
+/**
+ * startplan_macho_section_at - Look at one section header of a segment.
+ * @pos: where it starts in the image.
+ * Return: 1 when it is the wanted section and its bytes are taken, 0 when
+ * it is another (or has no bytes in the file), -1 when it cannot be read.
+ */
+static int startplan_macho_section_at(int fd, const startplan_macho *m, startplan_macho_take *t,
+                                      uint64_t pos)
+{
+ unsigned char b[STARTPLAN_MACHO_SECT_64];
+ size_t len = m->wide ? STARTPLAN_MACHO_SECT_64 : STARTPLAN_MACHO_SECT_32;
+ unsigned size_at = m->wide ? STARTPLAN_MACHO_SECT_SIZE_AT_64 : STARTPLAN_MACHO_SECT_SIZE_AT_32;
+ unsigned off_at = m->wide ? STARTPLAN_MACHO_SECT_OFF_AT_64 : STARTPLAN_MACHO_SECT_OFF_AT_32;
+ unsigned flags_at = m->wide ? STARTPLAN_MACHO_SECT_FLAGS_64 : STARTPLAN_MACHO_SECT_FLAGS_32;
+ unsigned size_len = m->wide ? 8 : 4;
+
+ if (startplan_macho_read(fd, m, pos, b, len) != 0)
+  return -1;
+ if (!startplan_macho_section_is(b, t->want))
+  return 0;
+ if (startplan_macho_is_zerofill(startplan_elf_num(b + flags_at, 4, m->big)))
+  return 0;
+ return startplan_macho_take_bytes(fd, m, t, startplan_elf_num(b + off_at, 4, m->big),
+                                   startplan_elf_num(b + size_at, size_len, m->big));
+}
+
+/**
+ * startplan_macho_segment - Look through the sections of one segment command.
+ * @pos/@cmdsize: where the command starts in the image and what it claims.
+ * Return: 1 when the wanted section was taken, 0 when it is not here, -1
+ * when the command claims more than it holds or cannot be read.
+ */
+static int startplan_macho_segment(int fd, const startplan_macho *m, startplan_macho_take *t,
+                                   uint64_t pos, uint64_t cmdsize)
+{
+ unsigned char b[STARTPLAN_MACHO_SEG_64];
+ uint64_t seg = m->wide ? STARTPLAN_MACHO_SEG_64 : STARTPLAN_MACHO_SEG_32;
+ uint64_t sect = m->wide ? STARTPLAN_MACHO_SECT_64 : STARTPLAN_MACHO_SECT_32;
+ uint64_t nsects, i;
+ int rc;
+
+ if (cmdsize < seg || startplan_macho_read(fd, m, pos, b, (size_t)seg) != 0)
+  return -1;
+ nsects = startplan_elf_num(b + (m->wide ? STARTPLAN_MACHO_NSECTS_AT_64 : STARTPLAN_MACHO_NSECTS_AT_32),
+                            4, m->big);
+ if (nsects > (cmdsize - seg) / sect)
+  return -1;
+ for (i = 0; i < nsects; i++)
+ {
+  if ((rc = startplan_macho_section_at(fd, m, t, pos + seg + i * sect)) != 0)
+   return rc;
+ }
+ return 0;
+}
+
+/**
+ * startplan_macho_image - Look through the load commands of a thin image.
+ * Return: 1 when the wanted section was taken, 0 when the image has none,
+ * -1 when its commands lie about their size or count, or it is cut short.
+ */
+static int startplan_macho_image(int fd, startplan_macho *m, startplan_macho_take *t)
+{
+ unsigned char c[STARTPLAN_MACHO_CMD_LEN];
+ uint64_t pos, end, cmd, cmdsize, i;
+ int rc;
+
+ if (startplan_macho_open_image(fd, m) != 0)
+  return -1;
+ pos = m->wide ? STARTPLAN_MACHO_HEADER_64 : STARTPLAN_MACHO_HEADER_32;
+ end = pos + m->cmds_size;
+ for (i = 0; i < m->ncmds; i++)
+ {
+  if (startplan_macho_read(fd, m, pos, c, sizeof c) != 0)
+   return -1;
+  cmd = startplan_elf_num(c, 4, m->big);
+  cmdsize = startplan_elf_num(c + 4, 4, m->big);
+  if (cmdsize < sizeof c || cmdsize > end - pos)
+   return -1;
+  if (cmd == (m->wide ? STARTPLAN_MACHO_LC_SEGMENT_64 : STARTPLAN_MACHO_LC_SEGMENT) &&
+      (rc = startplan_macho_segment(fd, m, t, pos, cmdsize)) != 0)
+   return rc;
+  pos += cmdsize;
+ }
+ return 0;
+}
+
+/**
+ * startplan_macho_slice - Look through one slice of a universal file.
+ * @off/@len: where it lies in the file.
+ * Return: as startplan_macho_image; a slice that is a static library has no
+ * section (0), and one that is nothing known cannot be read (-1).
+ */
+static int startplan_macho_slice(int fd, uint64_t file_size, startplan_macho_take *t, uint64_t off,
+                                 uint64_t len)
+{
+ startplan_macho m;
+ unsigned char magic[sizeof STARTPLAN_AR_MAGIC - 1];
+
+ if (len < sizeof magic || len > file_size || off > file_size - len)
+  return -1;
+ if (startplan_pread(fd, off, magic, sizeof magic) != 0)
+  return -1;
+ if (memcmp(magic, STARTPLAN_AR_MAGIC, sizeof magic) == 0)
+  return 0;
+ memset(&m, 0, sizeof m);
+ m.base = off;
+ m.size = len;
+ return startplan_macho_image(fd, &m, t);
+}
+
+/**
+ * startplan_macho_universal - Look through every slice of a universal file.
+ * @file_size: the file's size.
+ * Return: 1 when the wanted section was taken from a slice, 0 when no slice
+ * has it (or the file is a Java class file), -1 when the table or any slice
+ * cannot be read whole.
+ */
+static int startplan_macho_universal(int fd, uint64_t file_size, startplan_macho_take *t)
+{
+ unsigned char h[STARTPLAN_FAT_TABLE_AT], a[STARTPLAN_FAT_ARCH_64];
+ uint64_t count, ent, off, len, i;
+ int wide, rc, found = 0;
+
+ if (startplan_pread(fd, 0, h, sizeof h) != 0)
+  return -1;
+ wide = memcmp(h, STARTPLAN_FAT_MAGIC_64, STARTPLAN_MAGIC_LEN) == 0;
+ count = startplan_elf_num(h + STARTPLAN_FAT_NARCH_AT, 4, 1);
+ if (!wide && count > STARTPLAN_FAT_ARCH_MAX)
+  return 0;
+ ent = wide ? STARTPLAN_FAT_ARCH_64 : STARTPLAN_FAT_ARCH_32;
+ if (count == 0 || count > STARTPLAN_FAT_ARCH_MAX || file_size < sizeof h ||
+     count * ent > file_size - sizeof h)
+  return -1;
+ for (i = 0; i < count; i++)
+ {
+  if (startplan_pread(fd, sizeof h + i * ent, a, (size_t)ent) != 0)
+   return -1;
+  off = startplan_elf_num(a + STARTPLAN_FAT_OFFSET_AT, wide ? 8 : 4, 1);
+  len = startplan_elf_num(a + (wide ? STARTPLAN_FAT_SIZE_AT_64 : STARTPLAN_FAT_SIZE_AT_32),
+                          wide ? 8 : 4, 1);
+  if ((rc = startplan_macho_slice(fd, file_size, t, off, len)) < 0)
+   return -1;
+  found |= rc;
+ }
+ return found;
+}
+
+/**
+ * startplan_macho_want - Write a section's name as a Mach-O file spells it.
+ * @name: gdb's name for it (".debug_gdb_scripts"); @t: receives it.
  *
- * The user is shown what gdb would run out of the program before it starts,
- * so the debug box can name a script that travels inside the executable and
- * not only one that lies beside it.  The file is read with its own header's
- * numbers only after each is checked against the file's size: a program
- * that is not ELF, is cut short, or whose headers point past its end has no
- * such section.
+ * A leading dot becomes two underscores and the name is cut at 16 characters.
+ */
+static void startplan_macho_want(const char *name, startplan_macho_take *t)
+{
+ char full[WPE_PATH_SIZE];
+
+ if (*name == '.')
+  snprintf(full, sizeof full, "__%s", name + 1);
+ else
+  snprintf(full, sizeof full, "%s", name);
+ snprintf(t->want, sizeof t->want, "%.*s", STARTPLAN_MACHO_NAME_LEN, full);
+}
+
+/**
+ * startplan_macho_section - Read a named section of a Mach-O program.
+ * @fd: the file, which starts with a Mach-O magic; @kind: 1 thin, 2 universal;
+ * @size: receives the whole size of the section's bytes, every slice's.
+ * Return: STARTPLAN_SECTION_FOUND, STARTPLAN_SECTION_NONE, or
+ * WPE_STARTPLAN_SECTION_UNREAD.
+ */
+static int startplan_macho_section(int fd, int kind, const char *name, unsigned char *out,
+                                   size_t max, size_t *size)
+{
+ startplan_macho_take t;
+ startplan_macho m;
+ struct stat st;
+ int rc;
+
+ if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0)
+  return WPE_STARTPLAN_SECTION_UNREAD;
+ memset(&t, 0, sizeof t);
+ startplan_macho_want(name, &t);
+ t.out = out;
+ t.max = max;
+ if (kind == 2)
+  rc = startplan_macho_universal(fd, (uint64_t)st.st_size, &t);
+ else
+ {
+  memset(&m, 0, sizeof m);
+  m.size = (uint64_t)st.st_size;
+  rc = startplan_macho_image(fd, &m, &t);
+ }
+ if (rc < 0)
+  return WPE_STARTPLAN_SECTION_UNREAD;
+ if (rc == 0)
+  return STARTPLAN_SECTION_NONE;
+ *size = (size_t)t.total;
+ return STARTPLAN_SECTION_FOUND;
+}
+
+/**
+ * startplan_elf_scan - Read a named section of an open ELF program.
+ * @fd: the file; the rest as wpe_startplan_program_section.
  * Return: 1 when the section is there, else 0.
  */
-int wpe_startplan_elf_section(const char *file, const char *name, unsigned char *out, size_t max,
-                              size_t *size)
+static int startplan_elf_scan(int fd, const char *name, unsigned char *out, size_t max, size_t *size)
 {
- WpeReadAsk ask = WPE_READ_ASK_SCAN(STARTPLAN_PROGRAM_WHAT);
- WpeReadOutcome o;
  startplan_elf e;
  startplan_elf_section s;
  char *names;
  size_t len = 0, take;
- int fd, found = 0;
+ int found = 0;
 
- if (!file || !name || !out || !size)
-  return 0;
- if ((fd = wpe_read_open(file, &ask, &o)) < 0)
-  return 0;
  if (startplan_elf_open_header(fd, &e) && (names = startplan_elf_names(fd, &e, &len)) != NULL)
  {
   if (startplan_elf_find(fd, &e, names, len, name, &s))
@@ -3104,6 +3514,48 @@ int wpe_startplan_elf_section(const char *file, const char *name, unsigned char 
   }
   free(names);
  }
+ return found;
+}
+
+/**
+ * wpe_startplan_program_section - Read a named section of a program.
+ * @file: the program; @name: the section (".debug_gdb_scripts"); @out/@max:
+ * receive its first bytes; @size: receives its whole size.
+ *
+ * The user is shown what gdb would run out of the program before it starts,
+ * so the debug box can name a script that travels inside the executable and
+ * not only one that lies beside it.  The program is ELF (Linux, the BSDs) or
+ * Mach-O (macOS: thin in either byte order and class, or universal, every
+ * slice read; the section's bytes of slices that differ follow each other).
+ * The file is read with its own header's numbers only after each is checked
+ * against the file's size.  An ELF program that is cut short, or whose
+ * headers point past its end, has no such section.  A Mach-O file that
+ * begins as one but whose commands or slices lie or are cut short could not
+ * be read, which is not the same as carrying none: the section may be in the
+ * part nobody could read.
+ * Return: STARTPLAN_SECTION_FOUND, STARTPLAN_SECTION_NONE (not a program, or
+ * it carries none) or WPE_STARTPLAN_SECTION_UNREAD.
+ */
+int wpe_startplan_program_section(const char *file, const char *name, unsigned char *out,
+                                  size_t max, size_t *size)
+{
+ WpeReadAsk ask = WPE_READ_ASK_SCAN(STARTPLAN_PROGRAM_WHAT);
+ WpeReadOutcome o;
+ startplan_macho probe;
+ unsigned char magic[STARTPLAN_MAGIC_LEN];
+ int fd, kind, found = STARTPLAN_SECTION_NONE;
+
+ if (!file || !name || !out || !size)
+  return STARTPLAN_SECTION_NONE;
+ if ((fd = wpe_read_open(file, &ask, &o)) < 0)
+  return STARTPLAN_SECTION_NONE;
+ memset(&probe, 0, sizeof probe);
+ if (startplan_pread(fd, 0, magic, sizeof magic) != 0)
+  found = STARTPLAN_SECTION_NONE;     /* shorter than any magic: not a program */
+ else if (memcmp(magic, STARTPLAN_ELF_MAGIC, STARTPLAN_MAGIC_LEN) == 0)
+  found = startplan_elf_scan(fd, name, out, max, size);
+ else if ((kind = startplan_macho_kind(magic, &probe)) != 0)
+  found = startplan_macho_section(fd, kind, name, out, max, size);
  close(fd);
  return found;
 }
@@ -3177,6 +3629,23 @@ static void startplan_embedded_put_reason(WpeStartPath *s, int err)
   s->refused = err;
 }
 
+/** What the box shows of a program whose scripts could not be looked for. */
+#define STARTPLAN_PROGRAM_UNREAD "(the program could not be read whole, so what it carries is unknown)"
+
+/**
+ * startplan_embedded_unread - Say that a program could not be read whole.
+ * @s: the path, its content allocated and empty.
+ *
+ * Not the same as a program that carries no scripts: it may carry some in the
+ * part nobody could read.  The path is listed with that sentence, so the
+ * plan asks and Run it is withheld, since a script nobody saw is never run.
+ */
+static void startplan_embedded_unread(WpeStartPath *s)
+{
+ startplan_embedded_put(s, STARTPLAN_PROGRAM_UNREAD, strlen(STARTPLAN_PROGRAM_UNREAD));
+ s->refused = EIO;
+}
+
 /* Content hashed into a file's stamp when it is no longer than this. */
 #define STARTPLAN_STAMP_HASH_MAX 65536
 #define STARTPLAN_GDB_SCRIPTS_SECTION ".debug_gdb_scripts"
@@ -3221,10 +3690,14 @@ static char *startplan_stamp(const char *path)
  WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(STARTPLAN_STARTUP_WHAT, (size_t)STARTPLAN_STAMP_HASH_MAX);
  WpeReadOutcome o;
  size_t got = 0, size = 0;
+ int found;
 
  if (access(path, F_OK) != 0)
   return startplan_dup(STARTPLAN_STAMP_ABSENT);
- if (wpe_startplan_elf_section(path, STARTPLAN_GDB_SCRIPTS_SECTION, raw, sizeof raw, &size))
+ found = wpe_startplan_program_section(path, STARTPLAN_GDB_SCRIPTS_SECTION, raw, sizeof raw, &size);
+ if (found == WPE_STARTPLAN_SECTION_UNREAD)
+  return startplan_dup(STARTPLAN_STAMP_TOO_LONG);
+ if (found == WPE_STARTPLAN_SECTION_FOUND)
  {
   if (size > sizeof raw)
    return startplan_dup(STARTPLAN_STAMP_TOO_LONG);
@@ -3421,12 +3894,14 @@ static int startplan_add_embedded_startup(WpeStartPlan *p, const startplan_start
  unsigned char raw[WPE_STARTPLAN_READS_MAX];
  WpeStartPath *s;
  size_t size = 0;
+ int found;
 
  if (!program || !*program)
   return 0;
  if (startplan_program_paths(p, program, "", full, given, sizeof given) < 0)
   return 0;
- if (!wpe_startplan_elf_section(full, row->file, raw, sizeof raw, &size))
+ found = wpe_startplan_program_section(full, row->file, raw, sizeof raw, &size);
+ if (found == WPE_STARTPLAN_SECTION_NONE)
   return 0;
  if (WPE_FMT_WHOLE(shown, "%s (%s)", given, row->file) != WPE_FMT_OK)
   return 0;
@@ -3443,7 +3918,9 @@ static int startplan_add_embedded_startup(WpeStartPlan *p, const startplan_start
   s->too_long = 1;
   return 1;
  }
- if (size > sizeof raw)
+ if (found == WPE_STARTPLAN_SECTION_UNREAD)
+  startplan_embedded_unread(s);
+ else if (size > sizeof raw)
   s->too_long = 1;
  else
   startplan_embedded_text(s, startplan_base(p), real, raw, size);

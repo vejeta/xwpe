@@ -324,8 +324,13 @@ void wpe_startplan_trace_set(void (*trace)(const char *line));
 int wpe_startplan_tool_reads(WpeStartPlan *p, const char *tool);
 int wpe_startplan_tool_reads_of(WpeStartPlan *p, const char *tool, const char *program);
 int wpe_startplan_tool_reads_known(const char *tool);
-int wpe_startplan_elf_section(const char *file, const char *name, unsigned char *out,
-                              size_t max, size_t *size);
+/* What wpe_startplan_program_section finds: the section, none (or not a program),
+   or a program that begins as Mach-O but could not be read whole. */
+#define WPE_STARTPLAN_SECTION_UNREAD (-1)
+#define WPE_STARTPLAN_SECTION_NONE   0
+#define WPE_STARTPLAN_SECTION_FOUND  1
+int wpe_startplan_program_section(const char *file, const char *name, unsigned char *out,
+                                  size_t max, size_t *size);
 int wpe_startplan_input(WpeStartPlan *p, const char *text, int from, const char *source);
 int wpe_startplan_line_ok(const char *value);
 int wpe_startplan_reads_too_long(const WpeStartPlan *p);

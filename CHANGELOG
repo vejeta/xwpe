@@ -3755,7 +3755,11 @@ Changes
   gdb loads from beside the program under the same settings
   (<program>-gdb.py, -gdb.gdb, -gdb.scm), or carries inside the program
   (its .debug_gdb_scripts section), Ctrl-G R shows its lines first
-  and asks.  gdb now starts in an empty folder of its own, removed when
+  and asks.  This holds on macOS too: a Mach-O program, thin or universal
+  (every slice is read), lists its scripts the same way.  A program that
+  begins as Mach-O but could not be read whole (cut short, or its headers
+  claim more than the file holds) is listed with "could not be read", and
+  Run it is not offered for it.  gdb now starts in an empty folder of its own, removed when
   the session ends, and moves to the program's folder afterwards, so it
   reads no init file there; its auto-load trust is gdb's own default
   whatever your ~/.gdbinit set (your own init still runs), so the

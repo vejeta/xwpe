@@ -983,7 +983,7 @@ static int elf_read(const elf_image *e, size_t len, const char *section, unsigne
  file_in(path, sizeof path, proj, "t.elf");
  write_bytes(path, (const char *)e->b, len);
  *size = 0;
- return wpe_startplan_elf_section(path, section, out, max, size);
+ return wpe_startplan_program_section(path, section, out, max, size);
 }
 
 static const char ELF_PAYLOAD[] = "\001emb.py\0";
@@ -1024,15 +1024,15 @@ static void case_elf_not_elf(void)
 
  file_in(path, sizeof path, proj, "t.elf");
  write_file(path, "#!/bin/sh\necho not a program\n");
- expect_int("a script is not ELF", wpe_startplan_elf_section(path, ELF_SECTION_NAME, out,
-                                                           sizeof out, &size), 0);
+ expect_int("a script is not ELF", wpe_startplan_program_section(path, ELF_SECTION_NAME, out,
+                                                              sizeof out, &size), 0);
  write_file(path, "");
- expect_int("an empty file has no section", wpe_startplan_elf_section(path, ELF_SECTION_NAME, out,
-                                                                    sizeof out, &size), 0);
- expect_int("a file that is not there has none", wpe_startplan_elf_section(
+ expect_int("an empty file has no section", wpe_startplan_program_section(path, ELF_SECTION_NAME,
+                                                                       out, sizeof out, &size), 0);
+ expect_int("a file that is not there has none", wpe_startplan_program_section(
             "/nonexistent/t.elf", ELF_SECTION_NAME, out, sizeof out, &size), 0);
- expect_int("a folder has none", wpe_startplan_elf_section(proj, ELF_SECTION_NAME, out,
-                                                         sizeof out, &size), 0);
+ expect_int("a folder has none", wpe_startplan_program_section(proj, ELF_SECTION_NAME, out,
+                                                            sizeof out, &size), 0);
  elf_make(&e, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
  e.b[4] = 3;
  expect_int("an unknown class is no section", elf_read(&e, e.len, ELF_SECTION_NAME, out,
@@ -1264,6 +1264,466 @@ static void case_embedded_absent(void)
  expect_int("and a plan of the user's own words runs", wpe_startplan_judge(p), WPE_PLAN_CLEAN);
  wpe_startplan_free(p);
  unlink(exe);
+}
+
+/* Mach-O files built byte by byte, so the reader runs on any system.  A thin
+   image is a header, a UUID command, one segment command with two sections
+   (a __text with no match, then __debug_gdb_scri), then the section's bytes.
+   Both classes, both byte orders; a universal file holds copies of them. */
+#define MACHO_ROOM        16384
+#define MACHO_UUID_SIZE   24
+#define MACHO_UUID_CMD    0x1b
+#define MACHO_SEGMENTS    2
+#define MACHO_SECTION_NAME "__debug_gdb_scri"
+#define MACHO_SLICE_ALIGN 64
+
+typedef struct {
+ unsigned char b[MACHO_ROOM];
+ size_t len;
+ int wide, big;
+ size_t hdr, seg_at, seg, sect, sect_at[MACHO_SEGMENTS], data_at;
+} macho_image;
+
+/* The bytes of the first four, as the file holds them. */
+static void macho_magic(unsigned char *b, int wide, int big)
+{
+ static const unsigned char be32[] = { 0xfe, 0xed, 0xfa, 0xce }, le32[] = { 0xce, 0xfa, 0xed, 0xfe };
+ static const unsigned char be64[] = { 0xfe, 0xed, 0xfa, 0xcf }, le64[] = { 0xcf, 0xfa, 0xed, 0xfe };
+ const unsigned char *m = wide ? (big ? be64 : le64) : (big ? be32 : le32);
+
+ memcpy(b, m, 4);
+}
+
+static void macho_make(macho_image *m, int wide, int big, const char *payload, size_t plen)
+{
+ size_t cmds, i;
+ unsigned char *s;
+
+ memset(m, 0, sizeof *m);
+ m->wide = wide;
+ m->big = big;
+ m->hdr = wide ? 32 : 28;
+ m->seg = wide ? 72 : 56;
+ m->sect = wide ? 80 : 68;
+ m->seg_at = m->hdr + MACHO_UUID_SIZE;
+ cmds = MACHO_UUID_SIZE + m->seg + MACHO_SEGMENTS * m->sect;
+ m->data_at = m->hdr + cmds;
+ m->len = m->data_at + plen;
+ macho_magic(m->b, wide, big);
+ elf_put(m->b + 16, 4, big, 2);
+ elf_put(m->b + 20, 4, big, cmds);
+ elf_put(m->b + m->hdr, 4, big, MACHO_UUID_CMD);
+ elf_put(m->b + m->hdr + 4, 4, big, MACHO_UUID_SIZE);
+ elf_put(m->b + m->seg_at, 4, big, wide ? 0x19 : 0x1);
+ elf_put(m->b + m->seg_at + 4, 4, big, m->seg + MACHO_SEGMENTS * m->sect);
+ memcpy(m->b + m->seg_at + 8, "__DATA", 6);
+ elf_put(m->b + m->seg_at + (wide ? 64 : 48), 4, big, MACHO_SEGMENTS);
+ for (i = 0; i < MACHO_SEGMENTS; i++)
+ {
+  m->sect_at[i] = m->seg_at + m->seg + i * m->sect;
+  s = m->b + m->sect_at[i];
+  memcpy(s, i == 0 ? "__text" : MACHO_SECTION_NAME, i == 0 ? 6 : 16);
+  memcpy(s + 16, "__DATA", 6);
+  elf_put(s + (wide ? 40 : 36), wide ? 8 : 4, big, i == 0 ? 0 : plen);
+  elf_put(s + (wide ? 48 : 40), 4, big, m->data_at);
+ }
+ memcpy(m->b + m->data_at, payload, plen);
+}
+
+/* Where the fields of the wanted section's header lie. */
+static unsigned char *macho_sect(macho_image *m, unsigned at)
+{
+ return m->b + m->sect_at[1] + at;
+}
+
+static unsigned macho_size_at(const macho_image *m) { return m->wide ? 40 : 36; }
+static unsigned macho_off_at(const macho_image *m) { return m->wide ? 48 : 40; }
+static unsigned macho_flags_at(const macho_image *m) { return m->wide ? 64 : 56; }
+static unsigned macho_size_len(const macho_image *m) { return m->wide ? 8 : 4; }
+static unsigned macho_nsects_at(const macho_image *m) { return m->wide ? 64 : 48; }
+
+/* A universal file of @n slices (the images, or any bytes). */
+typedef struct {
+ const unsigned char *bytes;
+ size_t len;
+} macho_slice;
+
+static size_t macho_fat_make(unsigned char *out, int wide, unsigned count, const macho_slice *slice)
+{
+ size_t ent = wide ? 32 : 20, at = 8 + count * ent, off;
+ unsigned i;
+
+ memset(out, 0, MACHO_ROOM);
+ memcpy(out, wide ? "\xca\xfe\xba\xbf" : "\xca\xfe\xba\xbe", 4);
+ elf_put(out + 4, 4, 1, count);
+ for (i = 0; i < count; i++)
+ {
+  off = (at + MACHO_SLICE_ALIGN - 1) / MACHO_SLICE_ALIGN * MACHO_SLICE_ALIGN;
+  elf_put(out + 8 + i * ent + 8, wide ? 8 : 4, 1, off);
+  elf_put(out + 8 + i * ent + (wide ? 16 : 12), wide ? 8 : 4, 1, slice[i].len);
+  memcpy(out + off, slice[i].bytes, slice[i].len);
+  at = off + slice[i].len;
+ }
+ return at;
+}
+
+/* The bytes as a file; the section @name read from it. */
+static int macho_read_named(const char *name, const void *bytes, size_t len, unsigned char *out,
+                            size_t max, size_t *size)
+{
+ char path[PATH_ROOM];
+
+ file_in(path, sizeof path, proj, "t.macho");
+ write_bytes(path, (const char *)bytes, len);
+ *size = 0;
+ return wpe_startplan_program_section(path, name, out, max, size);
+}
+
+static int macho_read(const void *bytes, size_t len, unsigned char *out, size_t max, size_t *size)
+{
+ return macho_read_named(ELF_SECTION_NAME, bytes, len, out, max, size);
+}
+
+static void case_macho_kinds(void)
+{
+ static const int wide[] = { 0, 1, 0, 1 }, big[] = { 0, 0, 1, 1 };
+ static const char *const name[] = { "32-bit little", "64-bit little", "32-bit big", "64-bit big" };
+ unsigned char out[MACHO_ROOM];
+ char what[TEXT_ROOM];
+ macho_image m;
+ size_t size;
+ int i;
+
+ for (i = 0; i < 4; i++)
+ {
+  macho_make(&m, wide[i], big[i], ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  snprintf(what, sizeof what, "%s-endian Mach-O: the section is found", name[i]);
+  expect_int(what, macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_FOUND);
+  expect_int("with its whole size", (int)size, (int)ELF_PAYLOAD_LEN);
+  expect_int("and its bytes", memcmp(out, ELF_PAYLOAD, ELF_PAYLOAD_LEN), 0);
+  expect_int("another section's name is not it", macho_read_named(".nothing", m.b, m.len, out,
+                                                                sizeof out, &size),
+             WPE_STARTPLAN_SECTION_NONE);
+  expect_int("a name of 16 characters is the section's own", macho_read_named(".debug_gdb_scripts_x",
+             m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_FOUND);
+ }
+ macho_make(&m, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ expect_int("a short buffer is filled and the size is still the whole",
+            macho_read(m.b, m.len, out, 3, &size), WPE_STARTPLAN_SECTION_FOUND);
+ expect_int("the size", (int)size, (int)ELF_PAYLOAD_LEN);
+ elf_put(macho_sect(&m, macho_flags_at(&m)), 4, 0, 0x1);
+ expect_int("a zero-fill section has no bytes in the file: none",
+            macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_NONE);
+ macho_make(&m, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ elf_put(m.b + 16, 4, 0, 0);
+ elf_put(m.b + 20, 4, 0, 0);
+ m.len = m.hdr;
+ expect_int("a header with no load commands carries none",
+            macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_NONE);
+ macho_make(&m, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ elf_put(m.b + 16, 4, 0, 1);
+ expect_int("a count that stops before the segment never reaches it: none",
+            macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_NONE);
+}
+
+static void case_macho_not_macho(void)
+{
+ static const char java_class[] = "\xca\xfe\xba\xbe\x00\x00\x00\x3d" "constant pool";
+ unsigned char out[MACHO_ROOM];
+ char path[PATH_ROOM];
+ size_t size;
+
+ file_in(path, sizeof path, proj, "t.macho");
+ write_file(path, "#!/bin/sh\necho not a program\n");
+ expect_int("a script is none", wpe_startplan_program_section(path, ELF_SECTION_NAME, out,
+                                                            sizeof out, &size), WPE_STARTPLAN_SECTION_NONE);
+ write_file(path, "\xfe\xed\xfa");
+ expect_int("three bytes are no magic", wpe_startplan_program_section(path, ELF_SECTION_NAME, out,
+                                                                    sizeof out, &size),
+            WPE_STARTPLAN_SECTION_NONE);
+ write_file(path, "\xcf\xfa\xed\xfe");
+ expect_int("a magic and nothing else could not be read", wpe_startplan_program_section(
+            path, ELF_SECTION_NAME, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+ write_bytes(path, java_class, sizeof java_class);
+ expect_int("a Java class file, which starts like a universal file, carries none",
+            wpe_startplan_program_section(path, ELF_SECTION_NAME, out, sizeof out, &size),
+            WPE_STARTPLAN_SECTION_NONE);
+ unlink(path);
+}
+
+/* A file cut at any length, from its magic on, could not be read: it never
+   reads as one that carries none, and never as one that does. */
+static void macho_cut_everywhere(const unsigned char *bytes, size_t len, const char *what)
+{
+ unsigned char out[MACHO_ROOM];
+ size_t size, cut;
+ int bad = 0;
+
+ for (cut = 4; cut < len; cut++)
+  if (macho_read(bytes, cut, out, sizeof out, &size) != WPE_STARTPLAN_SECTION_UNREAD)
+   bad++;
+ expect_int(what, bad, 0);
+}
+
+static void case_macho_cut_short(void)
+{
+ static const int wide[] = { 0, 1, 0, 1 }, big[] = { 0, 0, 1, 1 };
+ unsigned char fat[MACHO_ROOM];
+ macho_image m, n;
+ macho_slice slice[2];
+ size_t len;
+ int i;
+
+ for (i = 0; i < 4; i++)
+ {
+  macho_make(&m, wide[i], big[i], ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  macho_cut_everywhere(m.b, m.len, "a thin file cut at any length could not be read");
+ }
+ macho_make(&m, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ macho_make(&n, 0, 1, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ slice[0].bytes = m.b;
+ slice[0].len = m.len;
+ slice[1].bytes = n.b;
+ slice[1].len = n.len;
+ len = macho_fat_make(fat, 0, 2, slice);
+ macho_cut_everywhere(fat, len, "a universal file cut at any length could not be read");
+ len = macho_fat_make(fat, 1, 2, slice);
+ macho_cut_everywhere(fat, len, "a 64-bit universal file cut at any length could not be read");
+}
+
+/* A byte of a good file set to each value that a liar would use: the reader
+   must answer, never fault.  The sanitizers watch each read. */
+static void macho_every_byte_lies(const unsigned char *bytes, size_t len)
+{
+ static const unsigned char lie[] = { 0x00, 0x01, 0x7f, 0x80, 0xff };
+ unsigned char out[MACHO_ROOM], copy[MACHO_ROOM];
+ size_t size, at;
+ unsigned k;
+ int answer, wrong = 0;
+
+ for (at = 0; at < len; at++)
+  for (k = 0; k < sizeof lie; k++)
+  {
+   memcpy(copy, bytes, len);
+   copy[at] = lie[k];
+   answer = macho_read(copy, len, out, sizeof out, &size);
+   if (answer != WPE_STARTPLAN_SECTION_NONE && answer != WPE_STARTPLAN_SECTION_FOUND &&
+       answer != WPE_STARTPLAN_SECTION_UNREAD)
+    wrong++;
+   if (answer == WPE_STARTPLAN_SECTION_FOUND && size > sizeof copy)
+    wrong++;
+  }
+ expect_int("every byte of the file set to a lie gets an answer", wrong, 0);
+}
+
+static void case_macho_every_byte_lies(void)
+{
+ unsigned char fat[MACHO_ROOM];
+ macho_image m, n;
+ macho_slice slice[2];
+ size_t len;
+
+ macho_make(&m, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ macho_every_byte_lies(m.b, m.len);
+ macho_make(&n, 0, 1, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ macho_every_byte_lies(n.b, n.len);
+ slice[0].bytes = m.b;
+ slice[0].len = m.len;
+ slice[1].bytes = n.b;
+ slice[1].len = n.len;
+ len = macho_fat_make(fat, 0, 2, slice);
+ macho_every_byte_lies(fat, len);
+ len = macho_fat_make(fat, 1, 2, slice);
+ macho_every_byte_lies(fat, len);
+}
+
+static void case_macho_liars(void)
+{
+ unsigned char out[MACHO_ROOM];
+ macho_image m;
+ size_t size;
+ int w;
+
+ for (w = 0; w < 2; w++)
+ {
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(m.b + 16, 4, 0, 0xFFFFFFFFu);
+  expect_int("a count of 4 billion commands could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(m.b + 16, 4, 0, 65535);
+  expect_int("a count of commands that do not fit their bytes could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(m.b + 20, 4, 0, 0xFFFFFFFFu);
+  expect_int("a command area of 4 GB in a small file could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(m.b + m.hdr + 4, 4, 0, 0);
+  expect_int("a command of size 0, which would never end, could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(m.b + m.hdr + 4, 4, 0, 4);
+  expect_int("a command smaller than its own two numbers could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(m.b + m.hdr + 4, 4, 0, 0xFFFFFFFFu);
+  expect_int("a command longer than the command area could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(m.b + m.seg_at + 4, 4, 0, m.seg - 4);
+  expect_int("a segment smaller than a segment header could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(m.b + m.seg_at + macho_nsects_at(&m), 4, 0, 0xFFFFFFFFu);
+  expect_int("4 billion sections in a small segment could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(m.b + m.seg_at + macho_nsects_at(&m), 4, 0, MACHO_SEGMENTS + 1);
+  expect_int("one section more than the segment holds could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(macho_sect(&m, macho_off_at(&m)), 4, 0, m.len + 1000);
+  expect_int("a section whose bytes start past the end could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(macho_sect(&m, macho_size_at(&m)), macho_size_len(&m), 0,
+          w ? 0xFFFFFFFFFFFFFFF0ULL : 0xFFFFFFFFu);
+  expect_int("a section of an impossible size could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+  macho_make(&m, w, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(macho_sect(&m, macho_off_at(&m)), 4, 0, 0xFFFFFFF0u);
+  expect_int("a section whose end wraps could not be read",
+             macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+ }
+}
+
+static void case_macho_universal(void)
+{
+ static const char other[] = "\001other.py\0";
+ unsigned char fat[MACHO_ROOM], out[MACHO_ROOM], bare[MACHO_ROOM];
+ macho_image a, b, none;
+ macho_slice slice[3];
+ size_t len, size;
+ int w;
+
+ macho_make(&a, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ macho_make(&b, 1, 0, other, sizeof other - 1);
+ macho_make(&none, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ memcpy(macho_sect(&none, 0), "__other_section_", 16);
+ slice[0].bytes = a.b;
+ slice[0].len = a.len;
+ slice[1].bytes = a.b;
+ slice[1].len = a.len;
+ for (w = 0; w < 2; w++)
+ {
+  len = macho_fat_make(fat, w, 2, slice);
+  expect_int("a universal file whose slices carry the same script: found",
+             macho_read(fat, len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_FOUND);
+  expect_int("once, not once for each slice", (int)size, (int)ELF_PAYLOAD_LEN);
+ }
+ slice[1].bytes = b.b;
+ slice[1].len = b.len;
+ len = macho_fat_make(fat, 0, 2, slice);
+ expect_int("slices with different scripts: found",
+            macho_read(fat, len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_FOUND);
+ expect_int("the size is of both", (int)size, (int)(ELF_PAYLOAD_LEN + sizeof other - 1));
+ expect_int("the first slice's bytes come first", memcmp(out, ELF_PAYLOAD, ELF_PAYLOAD_LEN), 0);
+ expect_int("then the second's", memcmp(out + ELF_PAYLOAD_LEN, other, sizeof other - 1), 0);
+ slice[0].bytes = none.b;
+ slice[0].len = none.len;
+ len = macho_fat_make(fat, 0, 2, slice);
+ expect_int("a slice with none and a slice with one: found",
+            macho_read(fat, len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_FOUND);
+ len = macho_fat_make(fat, 0, 1, slice);
+ expect_int("every slice with none carries none",
+            macho_read(fat, len, out, sizeof out, &size) == WPE_STARTPLAN_SECTION_FOUND, 0);
+ slice[0].bytes = a.b;
+ slice[0].len = a.len - 1;
+ slice[1].bytes = b.b;
+ slice[1].len = b.len;
+ len = macho_fat_make(fat, 0, 2, slice);
+ expect_int("a slice cut short could not be read, though another slice has it",
+            macho_read(fat, len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+ slice[0].bytes = (const unsigned char *)"not a program at all";
+ slice[0].len = 20;
+ len = macho_fat_make(fat, 0, 1, slice);
+ expect_int("a slice that is no known file could not be read",
+            macho_read(fat, len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+ slice[0].bytes = (const unsigned char *)"!<arch>\nlibrary members";
+ slice[0].len = 23;
+ len = macho_fat_make(fat, 0, 1, slice);
+ expect_int("a slice that is a static library carries none",
+            macho_read(fat, len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_NONE);
+ slice[0].bytes = a.b;
+ slice[0].len = a.len;
+ len = macho_fat_make(fat, 0, 1, slice);
+ elf_put(fat + 4, 4, 1, 0);
+ expect_int("a universal file of no slices could not be read",
+            macho_read(fat, len, bare, sizeof bare, &size), WPE_STARTPLAN_SECTION_UNREAD);
+ elf_put(fat + 4, 4, 1, 40);
+ expect_int("a table of 40 slices in a small file could not be read",
+            macho_read(fat, len, bare, sizeof bare, &size), WPE_STARTPLAN_SECTION_UNREAD);
+ len = macho_fat_make(fat, 1, 1, slice);
+ elf_put(fat + 4, 4, 1, 0xFFFFFFFFu);
+ expect_int("a 64-bit universal file of 4 billion slices could not be read",
+            macho_read(fat, len, bare, sizeof bare, &size), WPE_STARTPLAN_SECTION_UNREAD);
+ len = macho_fat_make(fat, 0, 1, slice);
+ elf_put(fat + 8 + 8, 4, 1, len + 100);
+ expect_int("a slice that starts past the end could not be read",
+            macho_read(fat, len, bare, sizeof bare, &size), WPE_STARTPLAN_SECTION_UNREAD);
+ len = macho_fat_make(fat, 0, 1, slice);
+ elf_put(fat + 8 + 8, 4, 1, 0xFFFFFFF0u);
+ elf_put(fat + 8 + 12, 4, 1, 0x100);
+ expect_int("a slice whose end wraps could not be read",
+            macho_read(fat, len, bare, sizeof bare, &size), WPE_STARTPLAN_SECTION_UNREAD);
+}
+
+/* gdb's plan in proj for t.e, a Mach-O file made of @bytes. */
+static WpeStartPlan *macho_plan(const void *bytes, size_t len)
+{
+ char path[PATH_ROOM];
+
+ file_in(path, sizeof path, proj, "t.e");
+ write_bytes(path, (const char *)bytes, len);
+ return gdb_plan_of("t.e");
+}
+
+static void case_macho_plan(void)
+{
+ char py[PATH_ROOM];
+ macho_image m;
+ WpeStartPlan *p;
+
+ file_in(py, sizeof py, proj, "emb.py");
+ write_file(py, "open('ran','w').close()\n");
+ macho_make(&m, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ p = macho_plan(m.b, m.len);
+ expect_int("a Mach-O program's gdb script section is listed", p->npath, 1);
+ expect_str("as the program with its section", p->npath ? p->path[0].path : "",
+            "./t.e (.debug_gdb_scripts)");
+ expect_str("its text is the name and the file's lines", p->npath ? p->path[0].content : "",
+            "emb.py\nopen('ran','w').close()\n");
+ expect_int("so the plan asks", wpe_startplan_judge(p), WPE_PLAN_ASK);
+ wpe_startplan_free(p);
+ unlink(py);
+
+ p = macho_plan(m.b, m.len - 1);
+ expect_int("a program cut short is still listed", p->npath, 1);
+ expect_has("and says it could not be read", p->npath ? p->path[0].content : "",
+            "could not be read");
+ expect_int("the reason is kept", p->npath ? p->path[0].refused : 0, EIO);
+ expect_int("Run it is withheld", wpe_startplan_reads_too_long(p), 1);
+ expect_int("and the plan asks", wpe_startplan_judge(p), WPE_PLAN_ASK);
+ wpe_startplan_free(p);
+
+ macho_make(&m, 1, 0, "", 0);
+ elf_put(m.b + 16, 4, 0, 1);
+ p = macho_plan(m.b, m.len);
+ expect_int("a Mach-O program with no scripts lists nothing", p->npath, 0);
+ wpe_startplan_free(p);
+ file_in(py, sizeof py, proj, "t.e");
+ unlink(py);
 }
 
 /* A start-up file or a script the system will not let the editor read is
@@ -3350,6 +3810,13 @@ int main(void)
  case_elf_bad_sections();
  case_embedded_listed();
  case_embedded_absent();
+ case_macho_kinds();
+ case_macho_not_macho();
+ case_macho_cut_short();
+ case_macho_liars();
+ case_macho_universal();
+ case_macho_plan();
+ case_macho_every_byte_lies();
  case_startup_refused();
  case_operand_in();
  case_input();

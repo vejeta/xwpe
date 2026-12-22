@@ -65,7 +65,7 @@ we_prog.c|r22g:e_algol68_sniff|1|keep|reads the first 200 lines with constant me
 we_prog.c|r22g:e_check_header|1|keep|reads 120 bytes at a time with constant memory and a regular file ends; a bound in memory would remove the only brake the include recursion has
 we_progn.c|r22g:e_aopen_stream|1|keep|reads a line at a time with constant memory and a regular file ends
 we_startplan.c|r22g:startplan_is_build_output|1|keep|reads the first bytes of a build product from the descriptor, and no link is followed
-we_startplan.c|r22g:wpe_startplan_elf_section|1|keep|reads fixed-size headers and sized sections of a program from the descriptor
+we_startplan.c|r22g:wpe_startplan_program_section|1|keep|reads fixed-size headers and sized sections of a program, ELF or Mach-O, from the descriptor
 we_write.c|r22b:write_keep_open|1|keep|the write owner's own judged open of the file whose text it keeps, for reading only, never created
 we_write.c|r22b:write_backup_source|1|keep|the write owner's own judged open of the file it backs up
 we_write.c|r22b:write_open_in|2|keep|the write owner's one open of the file it writes, by path or by name in a folder held open; opened for writing, never read by name

@@ -947,7 +947,11 @@ to run.  A file the system will not let the editor read is not offered
 either: its line says the system's reason in parentheses, such as
 @samp{(Permission denied)}, and the same holds for a script a program
 carries inside itself that names a file closed to reading
-(@samp{(not found)} when the file is not there).  The same file in your home folder is yours and is not asked
+(@samp{(not found)} when the file is not there).  The scripts inside a program
+are found in ELF programs (Linux, the BSDs) and in Mach-O programs (macOS, thin
+or universal, every slice).  A program that begins as a Mach-O file but cannot be
+read whole is listed with @samp{could not be read}, since it may carry scripts
+in the part nobody could read, and is not offered to run.  The same file in your home folder is yours and is not asked
 about, nor is the folder's file when the folder is your home folder.
 
 @cindex gdb, started apart from the folder
