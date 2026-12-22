@@ -2544,6 +2544,17 @@ Changes
   mount.8.ESV is a copy of mount.8, as before, and wpe -r never takes it for a
   second copy of mount.  Rows: tests/test_editor_end_changed.py.
 
+* Smaller end-of-work fixes.  A SIMPLE_BACKUP_SUFFIX of .ai-bak (the assistant's
+  ending) makes no copy for a save and the status row says why.  wpe -r opens
+  the copy of every window File > New made (Noname.ESV, Noname.ESV.2, ...), not
+  only the newest, and a save of one asks for a name.  A question too long for
+  the screen is cut in its middle, so its first lines and what it asks stay on
+  the screen, and a screen with room for fewer than three lines takes Esc
+  alone.  When all 36 names of a rescue copy are taken the newest text
+  replaces the oldest copy and the report names it.  In a build that checks
+  headers, No at the question about a header builds nothing.  Rows:
+  tests/test_bak_stem.py, tests/test_editor_end_changed.py.
+
 * The copy the assistant or a hosted engine keeps of your text now ends in
   .ai-bak (t.c.ai-bak, and t.c.2.ai-bak when that name stands), and the copy
   a save keeps always ends in .bak, so no name of one can be a name of the
