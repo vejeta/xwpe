@@ -651,16 +651,17 @@ def known_incoherence_text(known):
     return known.startswith(KNOWN_XFAIL_PREFIX) and bool(known[len(KNOWN_XFAIL_PREFIX):].strip())
 
 
-def extract_scenario_tags(c_file_path):
-    """Extract @scenario tags from a C test file.
+def extract_scenario_tags(path):
+    """The scenario ids one row file tags itself with, as a set.
 
-    Returns a set of scenario IDs found in @scenario tags.
+    A C unit, a Python row and a shell checker each name the scenario it
+    asserts in a comment; the tag is the same in all three, and a file that
+    is not there carries none.
     """
-    import re
     tags = set()
-    if not os.path.exists(c_file_path):
+    if not os.path.exists(path):
         return tags
-    with open(c_file_path, encoding="utf-8") as fh:
+    with open(path, encoding="utf-8") as fh:
         content = fh.read()
     # A tag is "@scenario SC-<name>-<nn>", alone in its comment, followed by
     # a colon and a sentence, or inside a block comment's " * " lines.
@@ -727,8 +728,9 @@ def c_unit_test_source(test_name, root=TOP):
 UNCLAIMED_RECORD = os.path.join(HERE, "UNCLAIMED.txt")
 # The rule letter the record counts a tag under.
 UNCLAIMED_RULE = "SC"
-# The kinds of file that carry tags: a row of any Python layer and a C unit.
-TAG_FILE_KINDS = (".py", ".c")
+# The kinds of file that carry tags: a row of any Python layer, a C unit and
+# a shell checker (a manifest maps some c-unit rows to tests/check-*.sh).
+TAG_FILE_KINDS = (".py", ".c", ".sh")
 # The folders below tests/ that hold no row: an interpreter of the suite's own
 # and the caches Python leaves beside it.
 UNTAGGED_FOLDERS = (".venv", "__pycache__")

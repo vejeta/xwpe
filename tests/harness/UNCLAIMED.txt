@@ -1,12 +1,12 @@
 # The scenario tags no manifest claims yet, counted per row file: `file SC=n`.
 #
 # tests/harness/harness.py check reads the tags of every row file below tests/
-# (a Python row of any layer, and a C unit) and fails when no manifest holds a
-# row of that id, unless the file's count is here.  A tag nothing claims is a
-# behaviour the suite asserts and no capability documents: that capability's
-# report is silent about it, a gate that runs the capability never runs it on
-# purpose, and an id no manifest holds can be given to a second row without the
-# check seeing it.
+# (a Python row of any layer, a C unit and a shell checker) and fails when no
+# manifest holds a row of that id, unless the file's count is here.  A tag
+# nothing claims is a behaviour the suite asserts and no capability documents:
+# that capability's report is silent about it, a gate that runs the capability
+# never runs it on purpose, and an id no manifest holds can be given to a
+# second row without the check seeing it.
 #
 # Every line is transitional.  When a manifest claims some of a file's tags,
 # lower its count; when it claims them all, delete the line.  A count may only

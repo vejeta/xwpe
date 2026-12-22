@@ -224,6 +224,15 @@ def test_a_c_unit_tag_no_manifest_claims_is_named(tmp_path):
     assert len(problems) == 1 and "SC-c-unit-01" in problems[0], problems
 
 
+def test_a_shell_checker_tag_no_manifest_claims_is_named(tmp_path):
+    """A manifest maps some c-unit rows to a shell checker, which tags itself
+    like any row file, so the rule reads it too."""
+    planted_row_file(tmp_path, "check-t.sh", "SC-shell-01")
+    problems = harness.unclaimed_tag_problems({"cap": {"scenarios": []}}, {},
+                                              root=str(tmp_path))
+    assert len(problems) == 1 and "SC-shell-01" in problems[0], problems
+
+
 def test_a_count_that_covers_the_unclaimed_tags_is_not_a_problem(tmp_path):
     planted_row_file(tmp_path, "t.py", "SC-a-01", "SC-a-02")
     problems = harness.unclaimed_tag_problems({}, {"tests/t.py": 2}, root=str(tmp_path))
