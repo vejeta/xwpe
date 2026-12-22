@@ -181,7 +181,10 @@ mark, as @samp{\@w{}u202e}), so it cannot paint over the question or read
 in another order than it runs.  The build server and the install lines
 have no command of yours to run instead: @samp{Use mine} runs nothing.  A command
 too long for the screen is shown in part with its length, and
-@samp{Run it} is not offered: read it in the file first.
+@samp{Run it} is not offered: read it in the file first.  When the plan
+has more lines than the screen holds, the list is cut with a mark and a
+count; the sentence that says why @samp{Run it} is not offered stays
+whole below it.
 
 For a build (@kbd{F9}, @kbd{Alt-C}, and a project's build) the question
 is about the whole build at once, not only the compiler: where the

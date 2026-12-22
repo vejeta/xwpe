@@ -2038,6 +2038,12 @@ Changes
   short when the folders have long names: the user reads the second folder
   whole.  Rows: tests/test_ai_contain.c.
 
+* The question a debug start asks, when its lines are more than the screen
+  holds, always says why Run it is not offered.  The sentence was one of the
+  lines and was cut off with the others; it now keeps its own rows below
+  them, whole, and the list of lines gives way, with a mark and a count.
+  Rows: tests/test_startplan_gdb_apart.py.
+
 * Esc in a waiting box of the assistant is taken at once under X11 and
   Wayland.  The box said its seconds at every turn, the display server
   answered each time, and the wait then stopped listening for keys until

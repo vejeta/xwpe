@@ -34,8 +34,8 @@ import pytest
 
 from host_tools import needs
 from wpe_driver import ALT, WAIT_SCALE, WpeSession, wait_screen, write_user_store
-from test_startplan_debug import (CTRL_G, ENTER, ESC, RUN_IT, SEED_C, USE_MINE,
-                                  RAN_WAIT, SETTLE, BOX_WAIT, Folder, _debug_box,
+from test_startplan_debug import (BOX_TEXT_W, CTRL_G, ENTER, ESC, RUN_IT, SEED_C,
+                                  USE_MINE, RAN_WAIT, SETTLE, BOX_WAIT, Folder, _debug_box,
                                   _own_line_joined, _plan_lines, _screen, _wait)
 
 needs_gdb = needs("gcc", "gdb")
@@ -525,3 +525,49 @@ def test_gdb_a_refused_pin_stops_the_start_and_nothing_else_is_sent(tmp_path, in
     stopped = [l for l in folder.traced().splitlines() if "startplan stop " in l]
     assert stopped and PIN_REFUSED_REASON in stopped[0], "the box did not give gdb's reason: %s" % stopped
     assert sends == [PINS[interface]], "lines were given to a gdb that refused the pin: %s" % sends
+
+
+REASON_HEAD = "Run it is not offered:"
+REASON_WHOLE = ("Run it is not offered: a start-up file whose path the debugger "
+                "cannot be given safely")
+LONG_SCRIPT_LINES = 40     # more rows than a 30-row screen leaves the plan's lines
+
+
+def _reason_joined(rows):
+    """The sentence that says why Run it is missing, from its first row, each
+    wrap mark taken off, joined."""
+    start = next(i for i, r in enumerate(rows) if REASON_HEAD in r)
+    col = rows[start].index(REASON_HEAD)
+    out = []
+    for r in rows[start:]:
+        seg = r[col:col + BOX_TEXT_W].rstrip()
+        if not seg.endswith("\\"):
+            out.append(seg)
+            break
+        out.append(seg[:-1])
+    return "".join(out)
+
+
+# @scenario SC-debug-115
+@needs_gdb
+def test_gdb_the_reason_run_it_is_missing_is_whole_when_the_box_overflows(tmp_path):
+    """A folder gdb cannot be given, and a script beside the program longer
+    than the screen: the list of lines gives way, with a mark and a count, and
+    the sentence that says why Run it is missing is still there whole."""
+    folder = GdbFolder(tmp_path, "cli")
+    folder.ws = tmp_path / "a:b"
+    folder.ws.mkdir()
+    folder.ran = folder.ws / "ran"
+    seed, title = folder.beside()
+    (folder.ws / "t.e-gdb.py").write_text(
+        "".join("# line %d of the script\n" % n for n in range(LONG_SCRIPT_LINES))
+        + PY_TOUCH % str(folder.ran))
+    with folder.session(seed) as s:
+        box = _debug_box(s, title)
+        rows = s.display()
+        s.key(ESC, delay=0.8)
+        s._drain(SETTLE)
+    assert "more lines (not all of the plan fits)" in box, box
+    assert _reason_joined(rows) == REASON_WHOLE, box
+    assert not folder.ran.exists(), "gdb ran the script beside the program"
+

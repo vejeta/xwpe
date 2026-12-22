@@ -1205,6 +1205,29 @@ static void e_startcmd_add_own(W_OPTSTR *o, int y, char **rows, int n)
 }
 
 /**
+ * e_startcmd_reason_rows - The sentence that says why an answer is missing,
+ * as the rows the box draws.
+ * @reason: the sentence, or NULL; @width: characters per row; @shown:
+ * receives the printable form the rows were cut from (the caller frees it);
+ * @rows: receives the malloc'd rows (e_startcmd_free_rows frees them).
+ *
+ * What the user gets: the reason Run it is not offered is read whole.  It
+ * goes on in the next row when it is wider than the box and keeps its place
+ * when the plan's lines are many; the lines give way to it, not it to them.
+ * Return: the number of rows, 0 for no reason or out of memory.
+ */
+static int e_startcmd_reason_rows(const char *reason, int width, char **shown, char ***rows)
+{
+ *shown = NULL;
+ *rows = NULL;
+ if (!reason || !*reason)
+  return(0);
+ if (!(*shown = e_startcmd_shown(reason)))
+  return(0);
+ return(e_startcmd_rows(*shown, width, rows));
+}
+
+/**
  * e_startcmd_add_command - The command's rows, or as many as fit.
  * @o: the box; @y: the first row; @rows/@nrows: the cut command;
  * @room: the rows the screen leaves; @c: the command; @width: the room.
@@ -1271,6 +1294,7 @@ typedef struct {
  int nextra;
  int offer_mine;       /* the user has a plan of his own "Use mine" can start  */
  int withhold_run;     /* something the plan runs is not shown whole            */
+ const char *reason;   /* why Run it is missing, or NULL: kept whole, below the lines */
 } e_startcmd_view;
 
 /* A row between the plan's lines and the user's own setting. */
@@ -1532,9 +1556,9 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
 {
  W_OPTSTR *o;
  char title[E_STARTCMD_LINE_MAX], line[E_STARTCMD_LINE_MAX];
- char *shown, **rows = NULL, **own_text = NULL;
+ char *shown, *reason_shown = NULL, **rows = NULL, **own_text = NULL, **reason_text = NULL;
  int width, text_w, nrows, room, shown_rows, whole, y, ret, nextra, extra_rows;
- int own_rows, own_shown;
+ int own_rows, own_shown, reason_rows;
  E_STARTCMD c;
 
  if (!(shown = e_startcmd_shown(v->text)))
@@ -1551,7 +1575,8 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
  own_shown = own_rows < E_STARTCMD_OWN_ROWS_MAX ? own_rows : E_STARTCMD_OWN_ROWS_MAX;
  if (own_shown < 1)
   own_shown = 1;
- room = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_FIXED_ROWS - (own_shown - 1);
+ reason_rows = e_startcmd_reason_rows(v->reason, text_w, &reason_shown, &reason_text);
+ room = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_FIXED_ROWS - (own_shown - 1) - reason_rows;
  nextra = e_startcmd_extra_rows(v, room);
  extra_rows = nextra ? nextra + E_STARTCMD_EXTRA_GAP : 0;
  room -= extra_rows;
@@ -1562,10 +1587,10 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
   shown_rows = 1;
  o->xa = (MAXSCOL - width) / 2;
  o->xe = o->xa + width;
- o->ya = (MAXSLNS - shown_rows - extra_rows - E_STARTCMD_FIXED_ROWS - (own_shown - 1)) / 2;
+ o->ya = (MAXSLNS - shown_rows - extra_rows - reason_rows - E_STARTCMD_FIXED_ROWS - (own_shown - 1)) / 2;
  if (o->ya < 1)
   o->ya = 1;
- o->ye = o->ya + shown_rows + extra_rows + E_STARTCMD_FIXED_ROWS + (own_shown - 1) - 1;
+ o->ye = o->ya + shown_rows + extra_rows + reason_rows + E_STARTCMD_FIXED_ROWS + (own_shown - 1) - 1;
  o->bgsw = 0;
  e_startcmd_title(title, sizeof title, v->source, o->xa, o->xe);
  o->name = title;
@@ -1578,6 +1603,8 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
  y = 4 + shown_rows + 1;
  e_startcmd_add_extra(o, y, v, nextra, text_w);
  y += extra_rows;
+ e_startcmd_add_own(o, y, reason_text, reason_rows);
+ y += reason_rows;
  if (own_shown < own_rows)
   e_startcmd_add_own(o, y, own_text, own_shown);
  else
@@ -1590,6 +1617,9 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
  freeostr(o);
  e_startcmd_free_rows(rows, nrows);
  e_startcmd_free_rows(own_text, own_rows);
+ e_startcmd_free_rows(reason_text, reason_rows);
+ if (reason_shown)
+  FREE(reason_shown);
  FREE(shown);
  if (ret == E_STARTCMD_RUN_KEY && whole)
   return(WPE_STARTCMD_RUN);
@@ -2148,8 +2178,6 @@ static void e_startplan_lines_of(e_startplan_lines *l, const WpeStartPlan *p)
   e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_INSIDE_FMT, inside, p->file);
  e_startplan_lines_debugs(l, p);
  e_startplan_lines_runs(l, p);
- if (p->load_refused)
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_NO_RUN_IT_FMT, p->load_refused);
  e_startplan_lines_input(l, p);
  if (p->runs_code)
   e_startplan_line_add(l, E_STARTPLAN_KEEP_START, "%s", p->runs_code);
@@ -2188,10 +2216,16 @@ static int e_startplan_ask(FENSTER *f, WpeStartPlan *p, const E_STARTPLAN_SHOW *
 {
  e_startplan_lines l = { NULL, NULL, NULL, 0 };
  e_startcmd_view v;
- char head[E_STARTCMD_LINE_MAX];
+ char head[E_STARTCMD_LINE_MAX], reason[E_STARTCMD_LINE_MAX];
  int ret;
 
  e_startplan_lines_of(&l, p);
+ reason[0] = '\0';
+ if (p->load_refused)
+ {
+  WPE_FMT_SHOWN(reason, E_STARTPLAN_NO_RUN_IT_FMT, p->load_refused);
+  wpe_ui_trace("startplan line %s", reason);
+ }
  if (heading)
   snprintf(head, sizeof head, "%s", heading);
  else
@@ -2209,6 +2243,7 @@ static int e_startplan_ask(FENSTER *f, WpeStartPlan *p, const E_STARTPLAN_SHOW *
  v.nextra = l.n;
  v.offer_mine = wpe_startplan_own_usable(p);
  v.withhold_run = wpe_startplan_reads_too_long(p);
+ v.reason = reason;
  ret = e_startcmd_show(f, &v);
  e_startplan_lines_free(&l);
  return(ret);
