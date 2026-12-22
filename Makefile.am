@@ -1353,6 +1353,15 @@ TESTS += tests/check-start-plan.sh
 # what is tracked on purpose and not shipped is in tests/dist-files.allow.
 TESTS += tests/check-dist-files.sh
 
+# install.sh installs packages, so it is tried only against stand-ins that
+# record their calls: tests/check-install-script.sh runs it for every system it
+# knows, with a sudo that refuses, a step that fails, paths with blanks and
+# --dry-run, and its canaries change one line of the script and need a row to
+# turn red.  tests/check-install-pages.sh holds that its table of package names
+# is the one the install pages and the README print.
+TESTS += tests/check-install-script.sh
+TESTS += tests/check-install-pages.sh
+
 # The suite's runner picks its python from PY, an existing tests/.venv or the
 # system, and reaches the network only when XWPE_TEST_BOOTSTRAP=1 asks it to.
 # tests/check-run-tests-python.sh runs a copy of it against a stand-in python3
@@ -2350,6 +2359,7 @@ endif
 
 # --- Extra files for distribution ---
 EXTRA_DIST = \
+  install.sh \
   contrib/xwpe-env \
   contrib/setup.sh \
   contrib/bsd-test/README.md \
@@ -3077,6 +3087,7 @@ EXTRA_DIST = \
   tests/harness/harness.py \
   tests/harness/held-button/manifest.json \
   tests/harness/help-buffers/manifest.json \
+  tests/harness/install-script/manifest.json \
   tests/harness/line-endings/manifest.json \
   tests/harness/list-entry/manifest.json \
   tests/harness/macos-platform/manifest.json \
@@ -3740,6 +3751,8 @@ EXTRA_DIST = \
   tests/x11/test_status_row_fit.py \
   tests/x11/test_write_owner.py \
   tests/check-dist-files.sh \
+  tests/check-install-script.sh \
+  tests/check-install-pages.sh \
   tests/check-run-tests-python.sh \
   tests/dist-files.allow \
   BUILDING.md \

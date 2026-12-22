@@ -15,9 +15,12 @@ decoder -- all no-ops on Linux.
 Build it like any autotools project, with the platform's package manager for the
 deps and `--without-gpm` (GPM is Linux-only); X is in the base system:
 
+`sh install.sh` in a source checkout runs these steps for you: it lists every
+command first (with `sudo` or `doas` where it needs root) and asks.
+
 ```sh
 # FreeBSD:  pkg install autoconf automake pkgconf cairo pango json-c pcre2 libvterm
-# OpenBSD:  pkg_add  autoconf automake cairo pango json-c pcre2 libvterm   (curses is base)
+# OpenBSD:  pkg_add -I metaauto autoconf%2.73 automake%1.19 cairo pango json-c pcre2 libvterm   (curses is base)
 # NetBSD:   pkgin install autoconf automake pkgconf cairo pango json-c pcre2 libvterm03 ncurses
 autoreconf -fi
 ./configure --without-gpm      # add --without-x for the terminal-only wpe

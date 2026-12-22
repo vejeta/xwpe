@@ -13,6 +13,10 @@
 # It does NOT install the optional compilers / language servers -- those are a
 # per-language choice; the README "External tools" section lists them.
 #
+# install.sh at the top of the tree installs and builds with a list of the
+# commands and a question first and never edits shell files; this script is
+# the one that also builds the XQuartz window and wires the shell profile.
+#
 # Usage:
 #   sh contrib/setup.sh              # do it
 #   sh contrib/setup.sh --dry-run    # print every command, run nothing
@@ -31,7 +35,7 @@ for a in "$@"; do
     --dry-run)   dry=1 ;;
     --skip-deps) skip_deps=1 ;;
     -h|--help)
-      sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
       exit 0 ;;
     *) echo "setup.sh: unknown option '$a' (try --help)" >&2; exit 2 ;;
   esac

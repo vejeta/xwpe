@@ -41,7 +41,10 @@ fixes, and a 13-chapter Texinfo manual.
 
 ## Install
 
-Pick your platform &mdash; each guide has the package (where one exists yet) and
+In a source checkout, `sh install.sh` finds your package manager, lists every command it will run
+(and which need `sudo`), asks, then installs the build needs and builds xwpe. `--dry-run` only prints.
+
+Or pick your platform &mdash; each guide has the package (where one exists yet) and
 the from-source steps. Packaging for the major distributions is landing now;
 until a package reaches your distro, the from-source build works everywhere.
 

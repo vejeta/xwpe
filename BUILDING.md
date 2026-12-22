@@ -23,17 +23,25 @@ optional (Linux-console mouse; not on macOS).
 ## One command (Linux, macOS or BSD)
 
 ```sh
-sh contrib/setup.sh             # deps -> build -> install -> wire your shell
-sh contrib/setup.sh --dry-run   # ...or print exactly what it will run, first
+sh install.sh             # deps -> build -> install, after listing every command and asking
+sh install.sh --dry-run   # ...or only print what it would run
 ```
 
-It installs the build dependencies with whatever package manager it finds
-(Linux: apt / dnf / zypper / pacman / emerge; macOS: Homebrew; the BSDs: pkg /
-pkg_add / pkgin), builds and installs xwpe, and adds the environment helper to
-your shell profile. It does **not** install the optional language servers --
-those are in [docs/ide-setup.md](docs/ide-setup.md). Re-open your terminal when
-it finishes. (It is a short, readable POSIX script:
-[`contrib/setup.sh`](contrib/setup.sh).)
+[`install.sh`](install.sh) finds the package manager (apt, dnf, zypper,
+pacman, Homebrew, pkg, pkg_add, pkgin), prints every command and which of them
+need `sudo`, asks, installs the build dependencies the install pages name
+(`docs/install/`), then configures, builds and installs this source. It offers
+the system's own xwpe package first where one exists (`apt`, or an AUR helper).
+`--yes` skips the question, `--prefix DIR` sets where it installs (default
+`/usr/local`, `~/.local` on macOS), `--no-gui` leaves out the X11 libraries,
+`--no-ai` leaves out the assistant and its sandbox packages. It never runs as
+root by itself, downloads nothing, adds no repository and does not touch your
+shell files. On macOS it builds the terminal `wpe` only.
+
+The older [`contrib/setup.sh`](contrib/setup.sh) also builds the XQuartz window
+on macOS, handles Gentoo's `emerge`, and adds the environment helper to your
+shell profile (`sh contrib/xwpe-env --persist`). Neither script installs the
+optional language servers -- those are in [docs/ide-setup.md](docs/ide-setup.md).
 
 ## Or do it by hand
 

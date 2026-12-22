@@ -6,6 +6,9 @@ will install it directly. Until then (and on Leap), build from source.
 
 ## Build from source
 
+`sh install.sh` in a source checkout does the steps below: it lists every
+command first and asks.
+
 ```sh
 sudo zypper install gcc make autoconf automake pkg-config texinfo \
   ncurses-devel libX11-devel libXft-devel cairo-devel pango-devel \

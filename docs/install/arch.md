@@ -11,6 +11,10 @@ Or build from source directly.
 
 ## Build from source
 
+`sh install.sh` in a source checkout does the steps below: it lists every
+command first, asks, and offers the AUR package when `yay` or `paru` is
+installed.
+
 ```sh
 sudo pacman -S --needed base-devel autoconf automake pkgconf texinfo \
   ncurses libx11 libxft cairo pango libvterm json-c pcre2 gpm zlib

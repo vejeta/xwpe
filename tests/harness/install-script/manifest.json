@@ -1,0 +1,11 @@
+{
+ "capability": "install-script",
+ "scenarios": [
+  {"id": "SC-install-01", "requirement": "install.sh runs the dependency install, configure, make and make install of each system it knows (apt, dnf, zypper, pacman, brew, pkg, pkg_add, pkgin), under sudo or doas only where a step needs root", "layer": "c-unit", "test": "tests/check-install-script.sh", "status": "new"},
+  {"id": "SC-install-02", "requirement": "It lists every command first and asks; --yes does not ask, a no or no answer runs nothing, --dry-run runs nothing and writes nothing", "layer": "c-unit", "test": "tests/check-install-script.sh", "status": "new"},
+  {"id": "SC-install-03", "requirement": "A refused sudo, a failing install and a failing make stop the run with the command named and what to do", "layer": "c-unit", "test": "tests/check-install-script.sh", "status": "new"},
+  {"id": "SC-install-04", "requirement": "A source tree or a prefix with blanks or a quote in its name reaches configure as one argument; a prefix the user cannot write gets make install under sudo", "layer": "c-unit", "test": "tests/check-install-script.sh", "status": "new"},
+  {"id": "SC-install-05", "requirement": "It never runs as root, downloads nothing into a shell, adds no repository or tap and writes no shell file", "layer": "c-unit", "test": "tests/check-install-script.sh", "status": "new"},
+  {"id": "SC-install-06", "requirement": "Its package table is the one the install pages and the README print, and each page names the script", "layer": "c-unit", "test": "tests/check-install-pages.sh", "status": "new"}
+ ]
+}

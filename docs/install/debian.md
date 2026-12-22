@@ -11,6 +11,9 @@ to track the latest), build from source -- it is four lines.
 
 ## Build from source
 
+`sh install.sh` in a source checkout does the steps below: it lists every
+command first, asks, and offers the package above when your archive has it.
+
 ```sh
 sudo apt install build-essential autoconf automake pkg-config texinfo \
   libncurses-dev libx11-dev libxft-dev libcairo2-dev libpango1.0-dev \

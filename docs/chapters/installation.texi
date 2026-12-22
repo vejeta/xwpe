@@ -118,8 +118,10 @@ which this configuration leaves out.
 
 For the XQuartz fallback add @code{cairo pango libx11 libxft} and install
 XQuartz, then configure with @option{--with-x}.  This build has the Cairo
-renderer and the User Screen.  The repository's @file{contrib/setup.sh} automates the whole
-dependency-install-and-build for both Debian/Ubuntu and macOS; see the
+renderer and the User Screen.  In a source checkout, @command{sh install.sh} installs the build
+dependencies with the system's package manager and builds xwpe; it prints
+every command first and asks.  @file{contrib/setup.sh} also builds this
+XQuartz variant and wires your shell profile; see the
 README's @samp{Building & installing} section for the full list and the
 keyboard notes (the function keys are grabbed by macOS -- use the
 @kbd{Alt-}@var{letter} equivalents).

@@ -2008,6 +2008,19 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* New `install.sh` at the top of the source tree: `sh install.sh` finds your
+  package manager (apt, dnf, zypper, pacman, Homebrew, pkg, pkg_add or pkgin),
+  prints every command it will run and which of them need sudo, asks, then
+  installs the build dependencies the install pages name and builds and
+  installs xwpe.  `--dry-run` only prints, `--yes` does not ask, `--prefix`,
+  `--no-gui` and `--no-ai` set what is built.  It offers the system's xwpe
+  package first where one exists (apt, or an AUR helper), never runs as root
+  by itself, downloads nothing, adds no repository and does not touch your
+  shell files.  On macOS it builds the terminal editor.  The OpenBSD line of
+  docs/install/bsd.md now names the versions of autoconf and automake that
+  pkg_add needs.  Rows: tests/check-install-script.sh,
+  tests/check-install-pages.sh.
+
 * Search > Replace in a window whose text cannot change (a file opened
   read-only, the clipboard viewer, Help, Messages, or a window waiting for
   the assistant) now says so at once, as every other editing command does,

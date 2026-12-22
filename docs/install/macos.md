@@ -31,9 +31,12 @@ xwpe` will install `wpe`.
 
 ## From source
 
-The [`contrib/setup.sh`](../../contrib/setup.sh) one-shot helper does the build
-steps below for you (`sh contrib/setup.sh` -- `--dry-run` to preview,
-`--skip-deps` if Homebrew is already populated).
+`sh install.sh` in a source checkout installs the Homebrew packages of the
+first block below and builds the terminal `wpe` into `~/.local`; it lists every
+command first and asks (`--dry-run` to preview). The
+[`contrib/setup.sh`](../../contrib/setup.sh) helper also builds the XQuartz
+window and wires your shell profile (`--dry-run` to preview, `--skip-deps` if
+Homebrew is already populated).
 
 Build with Homebrew's keg-only `ncurses` (the `PKG_CONFIG_PATH` line points
 `configure` at it), and install to a user-writable prefix so `make install`
