@@ -1318,6 +1318,13 @@
    "id": "SC-modern-keymap-15",
    "requirement": "Alt-Up and Alt-Down move the lines in Modern and page in Borland, and page in a window whose text cannot change",
    "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_alt_arrows_page_the_help_viewer_instead_of_refusing_a_move",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines in Modern and page in Borland, and page in a window whose text cannot change",
+   "layer": "ncurses",
    "test": "tests/test_line_commands.py::test_a_move_by_name_in_a_read_only_file_says_so_and_changes_nothing",
    "status": "covered"
   },
@@ -1340,6 +1347,13 @@
    "requirement": "Every bottom bar fits 80 columns in both styles",
    "layer": "ncurses",
    "test": "tests/test_bottom_bar_fit.py::test_the_bar_ends_with_a_whole_quit_entry_at_80_columns",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-21",
+   "requirement": "Every bottom bar fits 80 columns in both styles",
+   "layer": "ncurses",
+   "test": "tests/test_bottom_bar_fit.py::test_the_assistant_bar_ends_with_a_whole_quit_entry_at_80_columns",
    "status": "covered"
   },
   {
