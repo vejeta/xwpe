@@ -308,7 +308,6 @@ tests/test_ai_runtime.py WU=13
 tests/test_ai_tool_children.py WU=1
 tests/test_ai_tool_line.py WU=3
 tests/test_ai_tool_line_asked.py WU=9
-tests/test_debugger_integration.py WU=4
 tests/test_debugger_watchdog.py WU=1
 tests/test_error_patterns.py WU=1
 tests/test_file_manager_copy.py WU=1

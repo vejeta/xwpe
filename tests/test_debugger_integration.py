@@ -637,7 +637,8 @@ def _start_silent_session(w):
     assert _wait_for(w, lambda: "starting gdb" in _screen(w), START_TIMEOUT_S), \
         "a waiting line should say the debugger is starting:\n%s" % _screen(w)
     # The script becomes `cat` only once its shell has run the exec.
-    _wait_for(w, lambda: _children(w, "cat"), STEP_TIMEOUT_S)
+    assert _wait_for(w, lambda: _children(w, "cat"), STEP_TIMEOUT_S), \
+        "the silent debugger never became a cat:\n%s" % _screen(w)
     pids = _children(w, "cat")
     assert len(pids) == 1, "expected one silent debugger, saw %s" % pids
     return pids[0]
@@ -779,7 +780,8 @@ def _start_silent_adapter(w, transport):
     assert _wait_for(w, lambda: "starting %s" % adapter in _screen(w),
                      START_TIMEOUT_S), \
         "a waiting line should say the adapter is starting:\n%s" % _screen(w)
-    _wait_for(w, lambda: _children(w, "cat"), STEP_TIMEOUT_S)
+    assert _wait_for(w, lambda: _children(w, "cat"), STEP_TIMEOUT_S), \
+        "the silent adapter never became a cat:\n%s" % _screen(w)
     pids = _children(w, "cat")
     assert len(pids) == 1, "expected one silent adapter, saw %s" % pids
     return pids[0]
@@ -919,7 +921,8 @@ def _dlv_pid(w, tmp_path):
     pidfile = tmp_path / DLV_PIDFILE
     assert _wait_for(w, pidfile.exists, STEP_TIMEOUT_S), \
         "the dlv stand-in never ran:\n%s" % _screen(w)
-    _wait_for(w, lambda: pidfile.read_text().strip() != "", STEP_TIMEOUT_S)
+    assert _wait_for(w, lambda: pidfile.read_text().strip() != "", STEP_TIMEOUT_S), \
+        "the dlv stand-in wrote no pid:\n%s" % _screen(w)
     return int(pidfile.read_text())
 
 
@@ -13235,8 +13238,9 @@ def test_gdb_breakpoint_given_up_at_the_start_is_not_set_twice(tmp_path):
         _go_to_line(w, GDB_PASSES_LINE)
         w.key(CTRL_G, "b", delay=0.6)
         w.key(CTRL_G, "r", delay=1.0)
-        _wait_for(w, lambda: "^Brk Pause" not in _bottom_bar(w),
-                  STEP_TIMEOUT_S)
+        assert _wait_for(w, lambda: "^Brk Pause" not in _bottom_bar(w),
+                         STEP_TIMEOUT_S), \
+            "the bottom bar still offers Pause:\n%s" % _screen(w)
         w._drain(NOTHING_MORE_S)
         assert _mark_line(w) != GDB_PASSES_LINE, \
             "with its mark off, the line must not stop the program again " \
