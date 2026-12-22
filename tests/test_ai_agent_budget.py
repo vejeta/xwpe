@@ -359,7 +359,7 @@ def _turn_ratios(trace):
     return [int(n) for n in re.findall(r"agent turn=\d+ .* cpt=(\d+)", trace)]
 
 
-# @scenario SC-ai-agent-126
+# @scenario SC-ai-agent-134
 def test_the_learned_bytes_per_token_belong_to_one_model(tmp_path):
     """small learns a ratio on turn 1; the task then moves to big, which starts
     from the default and learns its own: it does not inherit small's figure."""

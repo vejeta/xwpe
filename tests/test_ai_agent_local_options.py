@@ -334,7 +334,7 @@ def test_openai_body_asks_for_counts_and_the_counts_are_read(tmp_path):
     assert "agent turn=1 tokens_in=321 tokens_out=12" in _trace(tmp_path), _trace(tmp_path)
 
 
-# @scenario SC-ai-runtime-32
+# @scenario SC-ai-agent-135
 def test_claude_prompt_is_the_input_and_both_cache_parts(tmp_path):
     """Claude's input_tokens leave out what it read from and wrote to its cache.  The prompt, the
     ratio and the gauge's context figure all read the three together; the cost counts keep the
@@ -364,7 +364,7 @@ def test_claude_prompt_is_the_input_and_both_cache_parts(tmp_path):
     assert re.search(r"agent turn=1 .* cached=900 cpt=\d+ prompt=1000 ctx_used=1077", trace), trace
 
 
-# @scenario SC-ai-runtime-32
+# @scenario SC-ai-agent-135
 def test_ollama_prompt_includes_what_it_had_cached(tmp_path):
     usage = {"prompt_eval_count": 701, "eval_count": 23, "prompt_eval_cached_count": 600}
     show = {"model_info": {"qwen3.context_length": 32768}}

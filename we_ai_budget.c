@@ -43,7 +43,7 @@ int wpe_ai_cpt_milli(void)
 void wpe_ai_cpt_reset(void)
 {
  g_cpt_milli = WPE_AI_CPT_START_MILLI;
- g_cpt_model[0] = '\0';
+ memset(g_cpt_model, 0, sizeof g_cpt_model);
  g_cpt_slot_n = 0;
 }
 
@@ -74,7 +74,7 @@ static void bg_cpt_put(void)
   bg_cpt_take(i);
  if (g_cpt_slot_n == BG_MODELS_MAX)
   bg_cpt_take(0);
- snprintf(g_cpt_slots[g_cpt_slot_n].name, sizeof g_cpt_slots[0].name, "%s", g_cpt_model);
+ (void)WPE_FMT_SHOWN(g_cpt_slots[g_cpt_slot_n].name, "%s", g_cpt_model);
  g_cpt_slots[g_cpt_slot_n].milli = g_cpt_milli;
  g_cpt_slot_n++;
 }
@@ -83,13 +83,13 @@ void wpe_ai_cpt_use_model(const char *model)
 {
  char name[WPE_AI_CPT_MODEL_MAX];
  int i;
- snprintf(name, sizeof name, "%s", model ? model : "");
+ (void)WPE_FMT_SHOWN(name, "%s", model ? model : "");
  if (!strcmp(name, g_cpt_model))
   return;
  bg_cpt_put();
  i = bg_cpt_find(name);
  g_cpt_milli = i >= 0 ? bg_cpt_take(i) : WPE_AI_CPT_START_MILLI;
- snprintf(g_cpt_model, sizeof g_cpt_model, "%s", name);
+ (void)WPE_FMT_SHOWN(g_cpt_model, "%s", name);
 }
 
 /**

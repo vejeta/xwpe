@@ -197,7 +197,7 @@ def _notebook_request(**more):
     return tool_input
 
 
-# @scenario SC-ai-agent-51
+# @scenario SC-ai-agent-137
 def test_w5b_a_notebook_edit_shows_the_cell_it_replaces_beside_the_new_one(tmp_path):
     tool_input = _notebook_request()
     trace, answer, pane, seen, ws = _ask_box(tmp_path, "NotebookEdit", tool_input, "ask", _yes,
@@ -207,7 +207,7 @@ def test_w5b_a_notebook_edit_shows_the_cell_it_replaces_beside_the_new_one(tmp_p
     _sent(tool_input, answer)
 
 
-# @scenario SC-ai-agent-51
+# @scenario SC-ai-agent-137
 def test_w5c_a_cell_that_is_inserted_has_no_old_side(tmp_path):
     tool_input = _notebook_request(cell_id="c0", edit_mode="insert")
     trace, answer, pane, seen, ws = _ask_box(tmp_path, "NotebookEdit", tool_input, "ask", _yes,
@@ -217,7 +217,7 @@ def test_w5c_a_cell_that_is_inserted_has_no_old_side(tmp_path):
     _sent(tool_input, answer)
 
 
-# @scenario SC-ai-agent-51
+# @scenario SC-ai-agent-137
 @pytest.mark.parametrize("name, data, why", [
     ("n.ipynb", "this is not json", "not a notebook the editor can read"),
     ("n.ipynb", NOTEBOOK, "no cell of the notebook has that id"),

@@ -37,6 +37,7 @@ static struct json_object *parse(const char *text)
  return o;
 }
 
+/* @scenario SC-ai-agent-135 */
 static void row_ollama_includes_the_cached_part(void)
 {
  wpe_ai_usage u;

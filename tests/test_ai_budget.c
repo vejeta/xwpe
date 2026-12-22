@@ -120,6 +120,7 @@ static void test_ledger(void)
        "the ledger takes at most a quarter");
 }
 
+/* @scenario SC-ai-agent-134 */
 static void teach(const char *model, int turns)
 {
  int i;

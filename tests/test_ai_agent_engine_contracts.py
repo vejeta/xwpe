@@ -486,7 +486,7 @@ def test_hosted_engine_argv_under_auto(tmp_path):
     _assert_web_denied(argv)
 
 
-# @scenario SC-ai-agent-50
+# @scenario SC-ai-agent-138
 @requires("enable-ai-agent-host")
 @pytest.mark.parametrize("policy", ["ask", "edits", "auto"])
 def test_hosted_engine_reads_only_the_users_own_settings(tmp_path, policy):
@@ -506,7 +506,7 @@ def _first_turn_sent(tmp_path):
     return open(str(tmp_path / "host.stdin")).readline()
 
 
-# @scenario SC-ai-agent-50
+# @scenario SC-ai-agent-138
 @requires("enable-ai-agent-host")
 @pytest.mark.parametrize("files, named, other", [
     ({"CLAUDE.md": "CLAUDEMDRULE use tabs\n"}, "CLAUDE.md", "AGENTSRULE"),
@@ -526,7 +526,7 @@ def test_hosted_first_turn_carries_the_project_instructions(tmp_path, files, nam
     assert "project memory %s bytes=" % named in _trace(tmp_path), _trace(tmp_path)
 
 
-# @scenario SC-ai-agent-50
+# @scenario SC-ai-agent-138
 @requires("enable-ai-agent-host")
 def test_hosted_project_instructions_follow_the_setting_and_go_once(tmp_path):
     _host_run(tmp_path, "ask", files={"AGENTS.md": "AGENTSRULE\n"}, more_env={"XWPE_AI_PROJECT_INSTRUCTIONS": "off"})

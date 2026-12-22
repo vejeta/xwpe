@@ -103,7 +103,7 @@ CELL_REQUEST = {"tool": "NotebookEdit", "input": {"notebook_path": "n.ipynb", "n
                                                    "edit_mode": "replace"}}
 
 
-# @scenario SC-ai-agent-51
+# @scenario SC-ai-agent-137
 @requires_gui("enable-ai", "enable-ai-agent-host")
 @pytest.mark.parametrize("xwpe", [_env("ask")], indirect=True)
 def test_a_notebook_edit_shows_the_cell_it_replaces_under_x11(xwpe):

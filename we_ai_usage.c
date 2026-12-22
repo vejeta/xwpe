@@ -138,17 +138,17 @@ void wpe_ai_usage_read_openai(struct json_object *o, struct json_object *c0, wpe
 void wpe_ai_usage_read_claude(struct json_object *o, const char *type, wpe_ai_usage *u)
 {
  struct json_object *msg, *use, *d, *sr;
- long in, read, created;
+ long in, from_cache, created;
  if (type && !strcmp(type, "message_start") &&
      json_object_object_get_ex(o, "message", &msg) &&
      json_object_object_get_ex(msg, "usage", &use)) {
   in = wpe_ai_json_long(use, "input_tokens");
-  read = wpe_ai_json_long(use, "cache_read_input_tokens");
+  from_cache = wpe_ai_json_long(use, "cache_read_input_tokens");
   created = wpe_ai_json_long(use, "cache_creation_input_tokens");
   usage_set_long(u, &u->in, in);
-  usage_set_long(u, &u->cached, read);
-  if (in >= 0 && (read >= 0 || created >= 0))
-   u->prompt = in + (read > 0 ? read : 0) + (created > 0 ? created : 0);
+  usage_set_long(u, &u->cached, from_cache);
+  if (in >= 0 && (from_cache >= 0 || created >= 0))
+   u->prompt = in + (from_cache > 0 ? from_cache : 0) + (created > 0 ? created : 0);
  }
  if (type && !strcmp(type, "message_delta")) {
   if (json_object_object_get_ex(o, "usage", &use))
