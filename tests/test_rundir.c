@@ -16,7 +16,6 @@
 #define _GNU_SOURCE        /* RTLD_NEXT, for the stand-ins below */
 #endif
 #include <dirent.h>
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -31,6 +30,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "interpose.h"
 #include "linebuf.h"
 #include "test_pathlimit.h"
 #include "test_watchdog.h"
@@ -61,17 +61,11 @@ static char said[SAY_SIZE];
 
 /* Stand-ins for three calls of the system, to see what the editor asks of the disk, of the lock and of the
    machine's name: the test's own definitions win over the library's for every file linked in, and each
-   hands the call on to the library's own (found with dlsym, which every system the tests run on has).
+   hands the call on to the library's own (WPE_REAL, tests/interpose.h).
    They count (fsync) or refuse (flock, gethostname) on request. */
 static int fsync_calls;
 static int flock_refused;
 static int hostname_refused;
-
-/** real_call - The library's own @name, found once. */
-static void *real_call(const char *name)
-{
-	return dlsym(RTLD_NEXT, name);
-}
 
 int fsync(int fd)
 {
@@ -79,7 +73,7 @@ int fsync(int fd)
 
 	fsync_calls++;
 	if (!real)
-		real = (int (*)(int))real_call("fsync");
+		real = WPE_REAL(fsync);
 	return real(fd);
 }
 
@@ -92,7 +86,7 @@ int flock(int fd, int operation)
 		return -1;
 	}
 	if (!real)
-		real = (int (*)(int, int))real_call("flock");
+		real = WPE_REAL(flock);
 	return real(fd, operation);
 }
 
@@ -105,9 +99,10 @@ int gethostname(char *name, size_t n)
 		return -1;
 	}
 	if (!real)
-		real = (int (*)(char *, size_t))real_call("gethostname");
+		real = WPE_REAL(gethostname);
 	return real(name, n);
 }
+
 static char root[TEST_DIR_PATH_SIZE];     /* the test folder every other one is made in */
 
 /* The editor's trace: the lines are kept so a row can read them. */

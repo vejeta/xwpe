@@ -271,6 +271,6 @@ def test_a_reply_that_lands_during_a_run_is_shown_when_the_run_ends(tmp_path):
         assert _wait_for(w, lambda: REVIEW_BOX in _screen(w), RUN_END_S), \
             "once the program has ended the review should open:\n%s" \
             % _screen(w)
-        assert "paint replay the assistant's reply" in _read(str(trace)), \
+        assert "paint turn the assistant's reply" in _read(str(trace)), \
             _read(str(trace))
         assert w.alive(), "wpe died after the run"
