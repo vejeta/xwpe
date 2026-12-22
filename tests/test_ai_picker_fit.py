@@ -68,6 +68,7 @@ def test_read_folders_picker_tells_two_folders_of_one_start_apart(tmp_path):
 
 LONG_PART = 30                      # cells of each of two folders above the granted one
 WIDE_COLS = 150
+FRAME_COLS = 12                      # the list's border, margin and scroll column
 TAIL_NAME = "tail_one"
 BYTE_PART = 200                      # bytes of each of three folders: a path of 600 bytes and more
 
@@ -78,7 +79,10 @@ def test_read_folders_picker_is_laid_out_again_when_the_screen_grows(tmp_path):
     list was opened on; made 150 columns wide with the list open, the list is
     as wide as the folder and shows it whole."""
     out = _deep_folder(tmp_path, ["w" * LONG_PART, "v" * LONG_PART], "out_dir")
-    tree, state = _two_folders_run(tmp_path, out=out, widen_to=WIDE_COLS)
+    # The screen is made wide enough for the folder wherever the run's folder
+    # is (a user's path is as long as it is): the folder and the list's frame.
+    wide = max(WIDE_COLS, len(str(out)) + FRAME_COLS)
+    tree, state = _two_folders_run(tmp_path, out=out, widen_to=wide)
     assert str(tree.out) in state["box"], \
         "the list was not laid out again for the wider screen:\n" + state["screen"]
 
