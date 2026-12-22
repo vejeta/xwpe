@@ -367,7 +367,7 @@ fi
 # an empty listing as a group with no member: the child that ignores TERM
 # still gets KILL after the pause, and the command still ends 124.
 mkdir "$DIR/bin9"
-for tool in sh awk mktemp dirname sleep rm cat kill setsid; do
+for tool in sh awk mktemp dirname sleep rm cat kill setsid; do  # workdir: the tools the wrapper runs, on a PATH of their own
 	[ -n "$(command -v "$tool")" ] && ln -s "$(command -v "$tool")" "$DIR/bin9/$tool"
 done
 REAL_PS=$(command -v ps)
