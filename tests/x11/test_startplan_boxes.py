@@ -18,7 +18,7 @@ from test_startplan_debug import (ASK_WAIT_S, BOX_PX_MIN, RAN_WAIT_S, SETTLE_S, 
                                   _trace, _wait, program_script)
 
 CELL_W, CELL_H = 8, 17         # a cell of the graphical editor, in pixels
-GUARD_LINE = "No other file in the folder runs, even one your ~/.gdbinit trusts."
+GUARD_LINE = "No other file of the folder, nor one your ~/.gdbinit trusts, runs."
 PLACED = re.compile(r"layout placed a dialog at (\d+),(\d+) (\d+)x(\d+)")
 USE_MINE_FROM_LEFT = 4         # the middle of "Use mine", from the middle of the box
 BUTTONS_FROM_BOTTOM = 2        # the buttons' row, from the row after the box's last
