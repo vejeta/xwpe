@@ -198,6 +198,47 @@ def test_a_block_indent_that_wraps_a_row_still_shifts_the_whole_block(tmp_path):
     assert (got.mb, got.me) == (want.mb, want.me) == ((0, 0), (5, 0))
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("first_len", [
+    10,
+    pytest.param(36, marks=pytest.mark.xfail(strict=True, reason=(
+        "known editor defect: e_del_nchar (we_edit.c) joins the lines by turning the "
+        "first row soft and leaves the second row, its breakpoint with it, as a "
+        "continuation row; no record of the char change holds the breakpoint, so "
+        "dropping it there would lose it for Undo"))),
+])
+def test_a_breakpoint_of_a_line_that_a_delete_joins_goes_and_comes_back_with_undo(
+        tmp_path, first_len):
+    """Editor chapter: a breakpoint on a line that was joined to the one above
+    comes back with Undo, so while the lines are one it is on none.  When the
+    joined line is too long it wraps, and what was the second line is now a
+    row that goes on the first; no breakpoint stands on it.  Keys: Max.
+    Columns 40, breakpoints on "int main" and on "return", the cursor at the
+    end of the first row, Delete, Ctrl-U."""
+    from edit_model.oracle import END
+    rc = "[General]\nMaxColumn : 40\nTab : 8\n"
+    text = "x" * first_len + "\nint main(void)\n{\nreturn 0;\n}\n"
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc=rc) as s:
+        for name in ("down", "toggle_breakpoint", "down", "down", "toggle_breakpoint",
+                     "file_start"):
+            s.send(keymap.keys_for(keymap.STYLE_OLD, name))
+        w = s.send([END]).win
+        st = model.state_from_window(w, model.Options.from_xwperc(rc), clip=s.last.windows.get(0))
+        st.view = w.view
+        after = model.apply(st, model.Action("delete"))
+        got = s.send(keymap.keys_for(keymap.STYLE_OLD, "delete")).win
+        want_rows = [r for r in range(len(got.lines))]
+        rows_now = [i for i, (e, _d) in enumerate(got.lines)]
+        assert want_rows == rows_now
+        continuation = [i for i in got.brp if i > 0 and got.lines[i - 1][0] == "S"]
+        assert continuation == [], "the editor: a breakpoint on a row that goes on"
+        assert after.brp_rows() == sorted(got.brp), "the model"
+        back = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo")).win
+        assert sorted(back.brp) == [1, 3]
+        again = model.apply(after, model.Action("undo"))
+        assert again.brp_rows() == [1, 3]
+
+
 WRAPPED = " ".join("w%03d" % i for i in range(30))
 WRAP_WIDTH = "[General]\nMaxColumn : 60\n"
 
