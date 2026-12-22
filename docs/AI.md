@@ -1256,11 +1256,14 @@ project that leads out counts as outside) and judges where a path really lands:
   `[git]` on such a command before it starts and the bar flashes `git
   writable`. Only one command of the assistant runs in the workspace at a
   time. A command you stopped keeps the workspace until it has really left,
-  so nothing it writes in those moments lands in the next command's view;
-  the next command waits for it and then starts, which takes a moment and
-  needs no key of yours. A second command is refused with a line in the pane
-  while a command you started still runs, and while a command you stopped has
-  not left when the editor's own end of it runs out. When a command's end is reported
+  so it never runs at the same time as the next command (what it already
+  wrote is there for the next command to see); the next command waits for it
+  and then starts. The wait lasts at most about three seconds from the moment
+  you stopped it. After a second a waiting box says what is awaited, and Esc
+  stops the wait and the commands that would follow it. A second command is
+  refused with a line in the pane while a command you started still runs, and
+  when a command you stopped has not left within those three seconds, which
+  also refuses every later command at once. When a command's end is reported
   the editor looks again: a link named `.git` and a repository made in a folder
   that already existed (a bare one loses only its new `HEAD`)
   are set aside in a folder the sandbox never
