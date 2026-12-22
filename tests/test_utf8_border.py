@@ -261,7 +261,7 @@ class TestBorderAlignment:
         )
         borders = self.find_right_border_col(lines)
         if not borders:
-            pytest.skip("No borders found in capture")
+            pytest.fail("No borders found in capture")
         cols = list(borders.values())
         # All borders should be within 1 column of each other
         assert max(cols) - min(cols) <= 1, \
@@ -275,7 +275,7 @@ class TestBorderAlignment:
         )
         borders = self.find_right_border_col(lines)
         if not borders:
-            pytest.skip("No borders found in capture")
+            pytest.fail("No borders found in capture")
         cols = list(borders.values())
         assert max(cols) - min(cols) <= 1, \
             f"Border misalignment on accent file: {borders}"
@@ -288,7 +288,7 @@ class TestBorderAlignment:
         )
         borders = self.find_right_border_col(lines)
         if not borders:
-            pytest.skip("No borders found in capture")
+            pytest.fail("No borders found in capture")
         cols = list(borders.values())
         assert max(cols) - min(cols) <= 1, \
             f"Border misalignment on cyrillic file: {borders}"
@@ -445,7 +445,7 @@ class TestWideChars:
         # All lines should be same length (borders aligned)
         content_lines = [l for l in lines if l.strip() and len(l) >= 70]
         if len(content_lines) < 3:
-            pytest.skip("Not enough content lines")
+            pytest.fail("Not enough content lines")
         lengths = [len(l) for l in content_lines]
         # Allow up to 4 columns difference (2 per wide emoji, pyte captures
         # wide chars as 1 cell instead of 2, causing shorter apparent lines)

@@ -36,7 +36,7 @@ def test_chat_prompt_includes_diagnostics(tmp_path):
             s, lambda: lsp.exists() and "diagnostic" in lsp.read_text().lower(), 45,
             what="the diagnostics of clangd")
         if not got_diagnostics:
-            pytest.skip("clangd delivered no diagnostics in time")
+            pytest.fail("clangd delivered no diagnostics in time")
         s.key("\033", delay=0.4)                            # close any hover popup
         s.key(ALT.AI); s.key("a", delay=0.6)
         s.key("fix the errors"); s.key("\r", delay=1.5); s._drain(1.5)

@@ -109,7 +109,7 @@ def test_the_language_server_tooltip_is_placed_again_after_a_resize(xwpe):
         xwpe.key("alt+q", delay=0.4)
         xwpe.key("h", delay=3.0)
         if not _times_placed(xwpe, LSP_TIP_NAME):
-            pytest.skip("clangd returned no hover yet (cold start)")
+            pytest.fail("clangd returned no hover (cold start)")
         _size(xwpe, SMALL_W, SMALL_H)
         assert xwpe.proc.poll() is None, "xwpe died on the resize under the tooltip"
         placed = _placements(xwpe, LSP_TIP_NAME)

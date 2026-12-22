@@ -1211,7 +1211,7 @@ def test_the_language_server_tooltip_is_placed_again_after_a_resize(tmp_path):
         w.key("h", delay=3.0)
         w._drain(1.0)
         if not any("Hover" in r for r in w.display()):
-            pytest.skip("clangd returned no hover yet (cold start)")
+            pytest.fail("clangd returned no hover (cold start)")
         before = len(_placed(trace, "the language-server tooltip"))
         w.resize(60, 30, delay=1.5)
         shown = w.display()

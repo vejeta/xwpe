@@ -188,7 +188,7 @@ def test_clangd_inlay_hint_is_a_distinct_chip(tmp_path):
 
         text = _text(w)
         if "Inlay hints: none" in text:
-            pytest.skip("clangd returned no inlay hints yet (cold start)")
+            pytest.fail("clangd returned no inlay hints (cold start)")
         assert "Inlay hints: ON" in text, \
             "inlay toggle did not turn on:\n%s" % text
 
@@ -323,7 +323,7 @@ def test_hover_is_a_cursor_tooltip_not_a_modal_box(tmp_path):
 
         rows = w.display()
         if not any("Hover" in r for r in rows):
-            pytest.skip("clangd returned no hover yet (cold start)")
+            pytest.fail("clangd returned no hover (cold start)")
         assert any("compute" in r or "int" in r for r in rows), \
             "hover tooltip did not show the symbol type:\n%s" % "\n".join(rows)
         # a tooltip, not the old modal box: no centered " OK " button
@@ -379,7 +379,7 @@ def test_diagnostic_navigation_jumps_between_problems(tmp_path):
         w.key("e", delay=10.0)            # start clangd; wait for diagnostics
         w._drain(3.0)
         if "2 error" not in _text(w):
-            pytest.skip("clangd has not published both diagnostics yet")
+            pytest.fail("clangd has not published both diagnostics")
 
         # Alt-Q . -> first error (line 2); its message shows in the tooltip
         w.key(ALT_Q, delay=0.4)
@@ -446,7 +446,7 @@ def test_completion_drops_down_at_the_cursor(tmp_path):
         w._drain(1.0)
         rows = w.display()
         if not any("Complete" in r for r in rows):
-            pytest.skip("clangd returned no completions yet (cold start)")
+            pytest.fail("clangd returned no completions (cold start)")
         # member names of std::vector show up in the list...
         assert any(("begin" in r or "assign" in r or "push_back" in r) for r in rows), \
             "completion dropdown is missing the member list:\n%s" % "\n".join(rows)
@@ -507,7 +507,7 @@ def test_code_actions_drop_down_at_the_cursor(tmp_path):
         w._drain(1.0)
         row = _row_of(w, "Code actions")
         if row < 0:
-            pytest.skip("clangd offered no code action here (version/cold start)")
+            pytest.fail("clangd offered no code action here (version/cold start)")
         # the picker dropped at the cursor, NOT at the corner: the default
         # e_lsp_pick parks its title around screen row 3; anchored at a cursor on
         # line ~8 it appears well below that.
@@ -540,12 +540,12 @@ def test_alt_q_chains_through_the_diagnostic_tooltip(tmp_path):
         w.key(ALT_Q, delay=0.4)
         w.key(".", delay=2.5)             # jump to the problem -> tooltip, cursor on it
         if not _problem_tooltip_open(w):
-            pytest.skip("clangd has not published the diagnostic yet")
+            pytest.fail("clangd has not published the diagnostic")
         # chain: Alt-Q A WHILE the tooltip is up -> should open code actions
         w.key(ALT_Q, delay=0.4)
         w.key("a", delay=4.0)
         if not any("Code actions" in r for r in w.display()):
-            pytest.skip("clangd offered no quick-fix at the cursor")
+            pytest.fail("clangd offered no quick-fix at the cursor")
         assert any("Code actions" in r for r in w.display()), \
             "Alt-Q A did not chain through the tooltip into the code-action "\
             "picker:\n%s" % _text(w)
@@ -573,14 +573,14 @@ def test_undo_of_a_quick_fix_remarks_diagnostics(tmp_path):
         w.key(ALT_Q, delay=0.4)
         w.key("a", delay=4.0)             # code actions
         if not any("Code actions" in r for r in w.display()):
-            pytest.skip("clangd offered no quick-fix")
+            pytest.fail("clangd offered no quick-fix")
         w.key("\r", delay=3.0)            # apply 'did you mean result'
         w._drain(3.0)
         # the fix cleared the error: Alt-Q . now reports nothing (non-syncing probe)
         w.key(ALT_Q, delay=0.4)
         w.key(".", delay=2.0)
         if not any("No problems" in r for r in w.display()):
-            pytest.skip("the quick-fix did not clear the diagnostic (clangd variance)")
+            pytest.fail("the quick-fix did not clear the diagnostic")
         w.key("\033", delay=0.5)          # dismiss the "No problems" box
 
         # UNDO the fix; the buffer is dirty again -> the re-sync must re-mark it
@@ -664,7 +664,7 @@ def test_clangd_problem_jump_lands_on_the_symbol_after_wide_text(tmp_path):
     with WpeSession(str(tmp_path), UNI_PROG, filename="demo.c", wait=2.0) as w:
         _start_clangd(w)
         if "1 error" not in _text(w):
-            pytest.skip("clangd has not published the diagnostic yet")
+            pytest.fail("clangd has not published the diagnostic")
         w.key(ALT_Q, delay=0.4)
         w.key(".", delay=2.5)
         w._drain(0.8)
@@ -709,7 +709,7 @@ def test_clangd_hover_names_the_symbol_after_wide_text(tmp_path):
         w._drain(1.0)
         rows = w.display()
         if not any("Hover" in r for r in rows):
-            pytest.skip("clangd returned no hover yet (cold start)")
+            pytest.fail("clangd returned no hover (cold start)")
         body = "\n".join(rows)
         assert "variable total" in body, \
             "the hover should say `variable total`:\n%s" % body

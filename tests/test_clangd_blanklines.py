@@ -69,7 +69,7 @@ def test_clangd_format_keeps_blank_lines(tmp_path):
         # bodies.  If it did not engage in this environment, skip rather than
         # fail -- the rebuild logic is covered by the C round-trip test.
         if not any(r == "  return 11;" for r in rows):
-            pytest.skip("clangd format did not rewrite the buffer here "
+            pytest.fail("clangd format did not rewrite the buffer "
                         "(Alt-Q dispatch / formatter unavailable)")
 
         body = [i for i, r in enumerate(rows) if r == "  return 11;"]

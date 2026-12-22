@@ -116,7 +116,7 @@ class TestScrollbarInitialLoad:
         )
         positions = find_border_char_positions(lines)
         if len(positions) < 3:
-            pytest.skip("Not enough borders found")
+            pytest.fail("Not enough borders found")
         cols = [pos for pos, char in positions.values()]
         assert max(cols) - min(cols) <= 1, \
             f"Border misalignment on load: {positions}"
@@ -157,7 +157,7 @@ class TestScrollbarDuringScroll:
         )
         positions = find_border_char_positions(lines)
         if len(positions) < 3:
-            pytest.skip("Not enough borders found")
+            pytest.fail("Not enough borders found")
         cols = [pos for pos, char in positions.values()]
         assert max(cols) - min(cols) <= 1, \
             f"Border misalignment after PageDown: {positions}"
@@ -203,7 +203,7 @@ class TestScrollbarAtEndOfFile:
         # At least the visible content lines should have borders
         content_lines = [i for i in range(2, 28) if lines[i].strip()]
         if not content_lines:
-            pytest.skip("No content visible at end of file")
+            pytest.fail("No content visible at end of file")
         missing = [i for i in content_lines if i not in positions]
         assert len(missing) <= 2, \
             f"Lines without border at end of file: {missing}"
@@ -238,7 +238,7 @@ class TestScrollbarAtEndOfFile:
         )
         positions = find_border_char_positions(lines)
         if len(positions) < 3:
-            pytest.skip("Not enough borders found")
+            pytest.fail("Not enough borders found")
         cols = [pos for pos, char in positions.values()]
         assert max(cols) - min(cols) <= 1, \
             f"Border misalignment at end of file: {positions}"
