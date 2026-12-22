@@ -458,7 +458,7 @@ def test_program_output_goes_to_messages_and_the_user_screen(tmp_path):
         assert not any("OUTMARK 9" in row for row in source), \
             "program output must not be written into the source window"
         w.key(ALT_F5, delay=1.0)
-        assert "OUTMARK 9" in _screen(w), \
+        assert _wait_for(w, lambda: "OUTMARK 9" in _screen(w), STEP_TIMEOUT_S), \
             "Alt-F5 should show the program's output:\n%s" % _screen(w)
         w.key("\r", delay=0.8)
         assert "Debug" in w.display(drain=0)[0], "a key should return to the editor"
@@ -2591,7 +2591,8 @@ def test_a68g_output_while_a_box_is_open_opens_no_window_over_it(tmp_path):
         w.key(CTRL_G, "r", delay=0.5)
         w.key(F6, delay=0.5)             # Messages on top
         w.key(CTRL_W, delay=0.5)
-        assert " Messages " not in _screen(w), \
+        assert _wait_for(w, lambda: " Messages " not in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Ctrl-W should have closed Messages:\n%s" % _screen(w)
         w.key(F3, delay=0.8)
         gate.open(1)                     # the program prints now
@@ -3018,6 +3019,9 @@ SCALA_SLOW_WATCH_PROG = (
     "    val x = 3\n"
     "    println(x)\n"
 )
+SCALA_SLOW_WATCH_PROG = program_gate.sleeping_program(
+    SCALA_SLOW_WATCH_PROG, "the watch is slow to evaluate: the sleep is what "
+    "the row proves")
 SCALA_SLOW_WATCH_LINE = 7
 SCALA_SLOW_WATCH = "slow()"
 SCALA_SLOW_WATCH_S = 90       # the expression is compiled, then sleeps
@@ -3277,7 +3281,8 @@ def test_output_with_messages_closed_leaves_the_editor_idle_under_an_adapter(
             "the stop on line %d should be marked (mark on %s):\n%s" \
             % (run.done, _mark_line(w), _screen(w))
         w.key(ALT_F5, delay=1.0)
-        assert DAP_TICK_LAST_LINE in _screen(w), \
+        assert _wait_for(w, lambda: DAP_TICK_LAST_LINE in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Alt-F5 should show what the program printed:\n%s" % _screen(w)
         w.key("\r", delay=0.8)
 
@@ -4009,7 +4014,8 @@ def test_gdb_output_with_messages_closed_leaves_the_editor_idle(tmp_path):
         w.key(CTRL_G, "r", delay=0.3)
         w.key(F6, delay=0.3)             # Messages on top
         w.key(CTRL_W, delay=0.3)
-        assert " Messages " not in _screen(w), \
+        assert _wait_for(w, lambda: " Messages " not in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Ctrl-W should have closed Messages:\n%s" % _screen(w)
         _assert_idle(w, CPU_SAMPLE_S, "while the program prints")
         gate.open(1)                     # the last line, then the stop
@@ -4018,7 +4024,8 @@ def test_gdb_output_with_messages_closed_leaves_the_editor_idle(tmp_path):
             "the stop on line %d should be marked (mark on %s):\n%s" \
             % (TICKING_AFTER_LINE, _mark_line(w), _screen(w))
         w.key(ALT_F5, delay=1.0)
-        assert TICKING_LAST_LINE in _screen(w), \
+        assert _wait_for(w, lambda: TICKING_LAST_LINE in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Alt-F5 should show what the program printed:\n%s" % _screen(w)
         w.key("\r", delay=0.8)
 
@@ -4079,7 +4086,8 @@ def test_jdb_start_with_messages_closed_leaves_the_editor_idle(tmp_path):
                          JDB_TALK_START_S), \
             "the start should wait for the VM:\n%s" % _screen(w)
         w.key(CTRL_W, delay=0.5)         # Messages is on top while it starts
-        assert " Messages " not in _screen(w), \
+        assert _wait_for(w, lambda: " Messages " not in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Ctrl-W should have closed Messages:\n%s" % _screen(w)
         w._drain(JDB_TALK_QUIET_S)       # the launcher prints, unread, from here
         _assert_idle(w, CPU_SAMPLE_S, "while the java launcher prints")
@@ -4237,6 +4245,9 @@ THREAD_GATE_PROG = (
     "  return 0;\n"
     "}\n"
 )
+THREAD_GATE_PROG = program_gate.sleeping_program(
+    THREAD_GATE_PROG, "the threads run on their own clock while the row "
+    "stops them: the sleep is the subject")
 THREAD_GATE_FIRST = 13      # pthread_create(...)
 THREAD_GATE_AFTER = 16      # n++;
 
@@ -4398,7 +4409,8 @@ def _assert_the_stop_is_shown_and_f8_steps(w, how):
 
 def _open_the_file_manager(w):
     w.key(F3, delay=0.5)
-    assert FILE_MANAGER_FIELD in _screen(w), \
+    assert _wait_for(w, lambda: FILE_MANAGER_FIELD in _screen(w),
+                     STEP_TIMEOUT_S), \
         "the File Manager should be open:\n%s" % _screen(w)
 
 
@@ -4447,7 +4459,8 @@ def test_a_stop_while_the_file_manager_is_open_shows_in_a_file_opened(
         w.key("\r", delay=1.2)
         _assert_the_stop_is_shown_and_f8_steps(w, "Opening %s" % OPENED_FILE)
         w.key(ALT_0, delay=0.8)
-        assert OPENED_FILE in _screen(w), \
+        assert _wait_for(w, lambda: OPENED_FILE in _screen(w),
+                         STEP_TIMEOUT_S), \
             "%s should be open, listed in the Window list:\n%s" \
             % (OPENED_FILE, _screen(w))
 
@@ -4508,7 +4521,8 @@ def test_a_stop_while_the_window_list_is_open_waits_for_it(tmp_path):
                     filename="p.c", wait=1.5) as w:
         _run_on_towards_the_second_stop(w, gate)
         w.key(ALT_0, delay=0.8)
-        assert WINDOW_LIST_TITLE in _screen(w), \
+        assert _wait_for(w, lambda: WINDOW_LIST_TITLE in _screen(w),
+                         STEP_TIMEOUT_S), \
             "the Window list should be open:\n%s" % _screen(w)
         _let_the_program_stop(w, gate)
         assert WINDOW_LIST_TITLE in _screen(w), \
@@ -5672,7 +5686,7 @@ def test_a_click_on_the_bottom_row_runs_no_entry_while_it_shows_a_path(tmp_path)
         assert _wait_for(w, lambda: _bottom_path_ends(w, "p.c:3"),
                          STEP_TIMEOUT_S), _screen(w)
         _click_the_close_entry(w)
-        assert " Stack " in _screen(w), \
+        assert _wait_for(w, lambda: " Stack " in _screen(w), STEP_TIMEOUT_S), \
             "the click on the path closed the Stack window:\n%s" % _screen(w)
         assert _bottom_path_ends(w, "p.c:3"), \
             "the path is still on the row:\n%s" % _screen(w)
@@ -5876,7 +5890,8 @@ def test_the_end_of_the_program_names_its_exit_code(tmp_path):
         w.key(CTRL_G, "r", delay=0.3)
         assert _wait_for(w, lambda: "Program exited" in _screen(w),
                          STEP_TIMEOUT_S), _screen(w)
-        assert "Program exited with code 11" in _screen(w), \
+        assert _wait_for(w, lambda: "Program exited with code 11" in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Messages should name the exit code 11 (gdb says 013):\n%s" \
             % _screen(w)
 
@@ -6037,7 +6052,8 @@ def test_jdb_stop_in_a_package_class_opens_its_source(tmp_path):
                          STEP_TIMEOUT_S), \
             "F7 should mark \"%s\" in com/x/Q.java:\n%s" \
             % (JAVA_PKG_CALLEE_TEXT, _screen(w))
-        assert "package com.x;" in _screen(w), _screen(w)
+        assert _wait_for(w, lambda: "package com.x;" in _screen(w),
+                         STEP_TIMEOUT_S), _screen(w)
         assert "Can't find" not in _screen(w), _screen(w)
 
 
@@ -6261,7 +6277,7 @@ def test_f4_stays_search_with_no_session(tmp_path):
     _need("gcc")
     with _c_session(tmp_path) as w:
         w.key(F4, delay=0.6)
-        assert "Find" in _screen(w), \
+        assert _wait_for(w, lambda: "Find" in _screen(w), STEP_TIMEOUT_S), \
             "F4 with no session should open Find:\n%s" % _screen(w)
 
 
@@ -8885,6 +8901,9 @@ GDB_LOOP_PROG = (
     "  return 0;\n"
     "}\n"
 )
+GDB_LOOP_PROG = program_gate.sleeping_program(
+    GDB_LOOP_PROG, "Pause interrupts the sleep(3) and it returns early: the "
+    "sleep is what the row proves")
 GDB_LOOP_BREAK_LINE = 6           # printf("READY\n")
 GDB_LOOP_SLEEP_LINE = 9           # sleep(3)
 GDB_LOOP_MID_PROG = (
@@ -8902,6 +8921,9 @@ GDB_LOOP_MID_PROG = (
     "  return 0;\n"
     "}\n"
 )
+GDB_LOOP_MID_PROG = program_gate.sleeping_program(
+    GDB_LOOP_MID_PROG, "the sleep returns the seconds left when Pause "
+    "interrupts it, and the program adds them: the sleep is the subject")
 # program, the line Pause marks, the line F8 must mark next
 GDB_F8_AFTER_PAUSE = {
     "returns-to-a-line-start": (GDB_LOOP_PROG, GDB_LOOP_SLEEP_LINE,
@@ -8969,7 +8991,10 @@ PY_TICK_PROG = (
     "        f.write('x')\n"
     "    time.sleep(0.2)\n"
 )
-PY_TICK_MORE = 5                  # ticks that prove the loop runs again
+PY_TICK_PROG = program_gate.sleeping_program(
+    PY_TICK_PROG, "the script ticks on its own: the file's growth is what "
+    "shows the loop runs")
+PY_TICK_MORE = 5                 # ticks that prove the loop runs again
 
 
 def _ticks(path):
@@ -9056,6 +9081,8 @@ PY_NESTED_PROG = (
     "    tick(path)\n"
     "outer(%r)\n"
 )
+PY_NESTED_PROG = program_gate.sleeping_program(
+    PY_NESTED_PROG, "the loop runs on its own while the editor interrupts it")
 PY_NESTED_MARKER = "77"
 PY_NESTED_CALLER_ROW = 1          # "#1  outer", under the loop's "#0  tick"
 PDB_HANDLER = "sigint_handler"
@@ -9157,7 +9184,10 @@ PY_OWN_HANDLER_PROG = (
     "    time.sleep(0.1)\n"
     "x = 1\n"
 )
-PY_OWN_HANDLER_FIRST_LINE = 3     # print('ready')
+PY_OWN_HANDLER_PROG = program_gate.sleeping_program(
+    PY_OWN_HANDLER_PROG, "the script installs its handler after the run has "
+    "begun and the interrupt lands in its sleep: the sleep is the subject")
+PY_OWN_HANDLER_FIRST_LINE = 3    # print('ready')
 PY_OWN_HANDLER_NEXT_LINE = 8      # x = 1, the next breakpoint
 
 
@@ -10335,6 +10365,9 @@ GDB_LIVE_PROG = (
     "  }\n"
     "}\n"
 )
+GDB_LIVE_PROG = program_gate.sleeping_program(
+    GDB_LIVE_PROG, "the program runs freely while the editor interrupts it "
+    "to set a breakpoint: the sleep is the subject")
 PY_LIVE_PROG = (
     "import time\n"
     "print('ready', flush=True)\n"
@@ -10343,6 +10376,9 @@ PY_LIVE_PROG = (
     "    time.sleep(1)\n"
     "    n += 1\n"
 )
+PY_LIVE_PROG = program_gate.sleeping_program(
+    PY_LIVE_PROG, "the script runs freely while the editor interrupts it to "
+    "set a breakpoint: the sleep is the subject")
 
 # One case per backend: the program (it loops without end), the line of the
 # breakpoint it first stops on, and the line of the loop's body the user marks
@@ -10948,7 +10984,7 @@ def _assert_gdb_answers_the_stack(w):
     w.key(CTRL_G, "k", delay=0.8)
     assert _wait_for(w, lambda: " Stack " in _screen(w), STEP_TIMEOUT_S), \
         "gdb should still answer the Stack window:\n%s" % _screen(w)
-    assert "main" in _screen(w), \
+    assert _wait_for(w, lambda: "main" in _screen(w), STEP_TIMEOUT_S), \
         "the Stack window should show main:\n%s" % _screen(w)
 
 
@@ -11187,6 +11223,9 @@ while True:
             sys.exit(0)
         from_gdb(data)
 '''.lstrip()
+GDB_STAND_IN_SOURCE = program_gate.sleeping_program(
+    GDB_STAND_IN_SOURCE, "the stand-in holds gdb's answer a moment on "
+    "purpose: the delay is what the row proves")
 
 # The loop's own breakpoint is on its first line; the program raises SIGINT
 # by itself once, on its sixth pass.
@@ -12271,6 +12310,9 @@ while True:
 child.stdin.close()
 os._exit(child.wait())
 '''
+FAKE_JDB_INTERLEAVE = program_gate.sleeping_program(
+    FAKE_JDB_INTERLEAVE, "the stand-in writes the hit, waits a gap and then "
+    "writes the answer inside it: the gap is what the row proves")
 
 
 # @scenario SC-debug-07
@@ -14470,7 +14512,10 @@ JDB_SECOND_THREAD_PROG = (
     "    }\n"
     "}\n"
 )
-JDB_SECOND_THREAD_STOP_LINE = 15   # main stops here first
+JDB_SECOND_THREAD_PROG = program_gate.sleeping_program(
+    JDB_SECOND_THREAD_PROG, "a second thread ticks on its own while the main "
+    "thread stops: the sleep is the subject")
+JDB_SECOND_THREAD_STOP_LINE = 15  # main stops here first
 JDB_SECOND_THREAD_LINE = 8         # the other thread's breakpoint
 JDB_SLOW_WATCH = "P.slow()"
 WAITING_FOR_JDB_SLOW = "waiting for jdb to answer `print P.slow()`"
@@ -15628,7 +15673,7 @@ def test_gdb_text_printed_while_stopped_reaches_messages_at_alt_f5(
         _stopped_after_the_fork(w)
         _child_printed(w, gate, 1)
         w.key(ALT_F5, delay=1.0)
-        assert "AAA" in _screen(w), \
+        assert _wait_for(w, lambda: "AAA" in _screen(w), STEP_TIMEOUT_S), \
             "Alt-F5 should show what the child printed:\n%s" % _screen(w)
         w.key("\r", delay=0.8)
         _assert_program_rows(w, ["AAA", "BB"])
@@ -15702,14 +15747,16 @@ def test_gdb_stop_opens_the_messages_the_user_closed_when_the_program_printed(
             "the program should be held at the gate:\n%s" % _screen(w)
         w.key(ALT_2, delay=0.3)          # Messages on top
         w.key(CTRL_W, delay=0.3)
-        assert " Messages " not in _screen(w), \
+        assert _wait_for(w, lambda: " Messages " not in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Ctrl-W should have closed Messages:\n%s" % _screen(w)
         gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == CLOSED_MESSAGES_BREAK,
                          START_TIMEOUT_S), \
             "the run should stop on line %d (mark on %s):\n%s" \
             % (CLOSED_MESSAGES_BREAK, _mark_line(w), _screen(w))
-        assert " Messages " in _screen(w), \
+        assert _wait_for(w, lambda: " Messages " in _screen(w),
+                         STEP_TIMEOUT_S), \
             "the stop should open the Messages the program printed in:\n%s" \
             % _screen(w)
         _assert_program_rows(w, ["AAA", "BB"])
@@ -16022,7 +16069,8 @@ def _close_messages(w):
     """Messages on top, then closed."""
     w.key(ALT_2, delay=0.3)
     w.key(CTRL_W, delay=0.3)
-    assert " Messages " not in _screen(w), \
+    assert _wait_for(w, lambda: " Messages " not in _screen(w),
+                     STEP_TIMEOUT_S), \
         "Ctrl-W should have closed Messages:\n%s" % _screen(w)
 
 
@@ -16048,7 +16096,8 @@ def test_gdb_a_frame_picked_with_messages_closed_does_not_open_it(
             "a frame picked by the user should not open Messages:\n%s" \
             % _screen(w)
         assert _step(w, F8, CHILD_PRINT_AFTER), _screen(w)
-        assert " Messages " in _screen(w), \
+        assert _wait_for(w, lambda: " Messages " in _screen(w),
+                         STEP_TIMEOUT_S), \
             "the stop should open the Messages the child printed in:\n%s" \
             % _screen(w)
         assert _messages_hold(w, "AAA") and _messages_hold(w, "BB"), \
@@ -16076,7 +16125,8 @@ def test_gdb_a_stop_does_not_open_the_messages_the_user_has_seen(
         assert _messages_hold(w, "BB"), \
             "Messages should open and hold the child's text:\n%s" % _screen(w)
         w.key(CTRL_W, delay=0.3)         # Messages is on top: close it
-        assert " Messages " not in _screen(w), \
+        assert _wait_for(w, lambda: " Messages " not in _screen(w),
+                         STEP_TIMEOUT_S), \
             "Ctrl-W should have closed Messages:\n%s" % _screen(w)
         assert _step(w, F8, CHILD_PRINT_AFTER), _screen(w)
         assert " Messages " not in _screen(w), \

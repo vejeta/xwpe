@@ -322,6 +322,23 @@ class ProgramGate:
                                   "the program to pass gate %d" % n, tmo)
 
 
+def sleeping_program(text, why):
+    """@text, a program or stand-in script whose own sleep or clock is what
+    its row proves, and @why that is so.
+
+    A program that waits for the row should wait at a gate (ProgramGate); a
+    gate would change what a row proves when the subject is the sleep itself:
+    a Pause that interrupts a sleep and returns early, a loop that keeps
+    running while the editor interrupts it, a stand-in that answers slowly on
+    purpose.  Such a program says so here, with the reason, and the wait rule
+    (tests/check_test_waits.py, rule WF) leaves its sleep alone: the text is
+    returned as it is.  Written as `NAME = sleeping_program(NAME, "why")` on
+    the line after the text of a module-level program, or around the text."""
+    if not why or not why.strip():
+        raise ValueError("a sleeping program says why its sleep is the subject")
+    return text
+
+
 def close_all():
     """Close every gate of the row that ended.  Run by the autouse fixture of
     tests/conftest.py, so it also runs when the row failed."""

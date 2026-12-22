@@ -14,4 +14,4 @@
 # promise is or the read moves into a wait of its own.  An absence that no
 # editor line ends becomes a holds_within window, which is a sample and says
 # so; it is not annotated away.
-tests/test_debugger_integration.py WO=81
+tests/test_debugger_integration.py WO=61

@@ -665,6 +665,22 @@ CANARIES = {
                            'PROG = f"  Thread.sleep({n});"\n', RULE_PROGRAM),
     "program_rust.py": ('PROG = "std::thread::sleep(std::time::Duration::from_secs(8));"\n',
                         RULE_PROGRAM),
+    "program_sleeping_call.py": ('import program_gate\n'
+                                 'PROG = program_gate.sleeping_program(\n'
+                                 '    "while True:\\n    time.sleep(2)\\n", "the interrupt lands in it")\n',
+                                 None),
+    "program_sleeping_name.py": ('import program_gate\n'
+                                 'PROG = (\n'
+                                 '    "#include <unistd.h>\\n"\n'
+                                 '    "int main(void) { sleep(3); }\\n"\n'
+                                 ')\n'
+                                 'PROG = program_gate.sleeping_program(PROG, "a Pause interrupts the sleep")\n',
+                                 None),
+    "program_sleeping_other.py": ('import program_gate\n'
+                                  'ONE = "sleep 1\\n"\n'
+                                  'ONE = program_gate.sleeping_program(ONE, "why")\n'
+                                  'TWO = "while :; do sleep 5; done\\n"\n',
+                                  RULE_PROGRAM),
     "program_shell.py": ('SCRIPT = "#!/bin/sh\\necho up\\nsleep 30\\n"\n', RULE_PROGRAM),
     "program_shell_chained.py": ('SCRIPT = "trap : TERM; while :; do sleep $N; done"\n',
                                  RULE_PROGRAM),
@@ -1986,6 +2002,40 @@ def _duration_names():
         names.update(re.findall(r'"(\w*%s)"' % suffix, text))
     _DURATIONS.append(names)
     return names
+
+
+SLEEPING_PROGRAM = "sleeping_program"
+
+
+def _sleeping_names(tree):
+    """The names a module hands to sleeping_program(NAME, "why") and binds
+    again (`NAME = program_gate.sleeping_program(NAME, "why")`): the program
+    texts that say their sleep is what the row proves."""
+    names = set()
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
+                and _called_name(node.value) == SLEEPING_PROGRAM
+                and len(node.value.args) == 2
+                and isinstance(node.value.args[0], ast.Name)):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and \
+                        target.id == node.value.args[0].id:
+                    names.add(target.id)
+    return names
+
+
+def _is_sleeping_text(node, parents, sleeping_names):
+    """True when the string @node is an argument of sleeping_program(...), or
+    the text assigned to a name that is handed to it."""
+    parent = parents.get(id(node))
+    while parent is not None and not isinstance(parent, ast.stmt):
+        if isinstance(parent, ast.Call) and _called_name(parent) == SLEEPING_PROGRAM:
+            return True
+        parent = parents.get(id(parent))
+    if isinstance(parent, ast.Assign):
+        return any(isinstance(t, ast.Name) and t.id in sleeping_names
+                   for t in parent.targets)
+    return False
 
 
 def _is_duration_api_argument(node, parents):
@@ -4367,6 +4417,7 @@ def _extra_offences(tree, rel, found, durations, helpers=((), {})):
     docs = _docstring_nodes(tree)
     parents = {id(child): parent for parent in ast.walk(tree)
                for child in ast.iter_child_nodes(parent)}
+    sleeping_names = _sleeping_names(tree)
     owns_clock = rel in CLOCK_OWNERS
     if not owns_clock:
         found[RULE_DERIVED].extend(
@@ -4392,7 +4443,8 @@ def _extra_offences(tree, rel, found, durations, helpers=((), {})):
                 if not _is_duration_api_argument(node, parents):
                     found[RULE_DURATION].append(line)
             if rel not in PROGRAM_TEXT_EXEMPT and (
-                    PROGRAM_SLEEP.search(text) or PROGRAM_CLOCK.search(text)):
+                    PROGRAM_SLEEP.search(text) or PROGRAM_CLOCK.search(text)) \
+                    and not _is_sleeping_text(node, parents, sleeping_names):
                 found[RULE_PROGRAM].append(line)
         if _builds_a_product_name(node, durations):
             found[RULE_DURATION].append(line)
