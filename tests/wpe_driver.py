@@ -1947,22 +1947,19 @@ class WpeSession(procinfo.ChildAsker):
         written to the pty as given: no keyboard layer lies between the
         harness and the editor, on any system."""
         for k in keys:
-            self._write_key(k)
+            data = typed_bytes(k, self.typing_codec)
+            if len(data) <= PASTE_CHUNK:
+                os.write(self.input_fd, data)
+            else:
+                # A key longer than a chunk (a path typed past a field) goes as
+                # a paste, written as the editor's terminal takes it with its
+                # output read meanwhile: one blocking write of more than the
+                # terminal's input queue holds (macOS keeps about 1 KB, Linux
+                # about 20) waits for an editor that waits for its own output
+                # to be read, and the row hangs past its budget.
+                self.paste(k, lambda: None)
             self._drain(delay)
         return self
-
-    def _write_key(self, key):
-        """Write one key's bytes to the editor's terminal.  A key longer than
-        a chunk (a path typed past a field) goes as a paste, written as the
-        editor's terminal takes it with its output read meanwhile: one blocking
-        write of more than the terminal's input queue holds (macOS keeps about
-        1 KB, Linux about 20) waits for an editor that waits for its own output
-        to be read, and the row hangs past its budget."""
-        data = typed_bytes(key, self.typing_codec)
-        if len(data) <= PASTE_CHUNK:
-            os.write(self.input_fd, data)
-            return
-        self.paste(key, lambda: None)
 
     def burst(self, *keys, delay=0.45):
         """Send every key in ONE write, with no drain between them, then

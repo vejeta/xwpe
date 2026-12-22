@@ -22,6 +22,7 @@ pytest.importorskip("pyte")
 from build_config import requires  # noqa: E402
 from edit_model import selfcheck  # noqa: E402
 from edit_model.oracle import DOWN, HOME, RIGHT, EditSession, alt, ctrl  # noqa: E402
+import gui_owner
 from host_tools import require  # noqa: E402
 from wpe_driver import (ALT, COMPILER_LINE_TAIL, WPE_BIN, WpeSession,  # noqa: E402
                         cols_for, wait_screen)
@@ -82,6 +83,7 @@ def test_the_compiler_column_after_accented_letters_lands_on_the_token(tmp_path)
 
 
 ALT_K = "\033k"            # Run > Execute Make
+BUILD_COUNT_WAIT_S = 30    # the build's count of its error shows within this
 ERROR_ROW = "t.c:3:%d: error: unknown type name 'undef_q'"
 SNIPPET = '    char *s = "ééé" undef_q;'
 CARET = " " * 20 + "^~~~~~~"
@@ -279,7 +281,8 @@ def test_a_click_in_messages_on_clangs_text_lands_on_the_character_clicked(tmp_p
     with EditSession(str(tmp_path), STRING_THEN_TOKEN_C, cols=_wide_for_gcc_row(tmp_path),
                      rows=60) as s:
         s.send([ALT_K])
-        time.sleep(5.0)
+        gui_owner.wait_for(lambda: "1 error" in "\n".join(s.display()),
+                           "the build's count of its error", BUILD_COUNT_WAIT_S)
         s.send([F6])
         _click_on_undef_q(s)
 
