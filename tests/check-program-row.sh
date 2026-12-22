@@ -61,13 +61,17 @@
 #     read to wpe_progrow_write and says no line itself; e_run_with_pty ends
 #     the program's row twice, before the run and after it.  A run whose
 #     text is shown another way splits its half line again.
-#  P11 The row is ended where the program's text ends.  e_d_quit_state,
-#     e_d_start_watch and e_d_say_after_output each call wpe_progrow_end:
-#     the end of a session, the end of a start's wait and the line said after
-#     the program's own text are where the unfinished row stops being the
-#     program's.  A call taken out of one of them is not missed by any row
-#     (the fd loop's reader of the program's terminal usually wins the race
-#     against it), so the scan is what guards it.
+#  P11 The line after the output reads it first and ends the row.
+#     e_d_quit_state, e_d_start_watch and e_d_say_after_output each call
+#     wpe_progrow_end: the end of a session, the end of a start's wait and
+#     the line said after the program's own text are where the unfinished row
+#     stops being the program's.  e_d_say_after_output also reads the
+#     program's terminal (e_d_pty_take) before it says that line, so the last
+#     bytes the program printed come above it.  No row sees either: the
+#     reader on the fd loop takes the text first in practice, and the build
+#     has opened Messages before the session, so what is left is written with
+#     the window closed and the line still comes below it.  The scan guards
+#     both.
 #
 # The allow file, tests/program-row.allow, has lines  name|count|reason.
 # The backends file, tests/program-row.backends, has lines  DEB_NAME|row.
@@ -132,9 +136,13 @@ SAY_NAMES='e_d_p_message e_view_append e_view_append_line'
 RUN_DRAIN=e_run_drain_pty
 RUN_START=e_run_with_pty
 RUN_START_ENDS=2
-# P11: the functions of the debugger that end the program's row themselves.
+# P11: the functions of the debugger that end the program's row themselves,
+# the one of them that says a line after the output, and the read of the
+# program's terminal that must come before that line.
 REQUIRED_END='e_d_quit_state e_d_start_watch e_d_say_after_output'
-WATCH="$OWNER_CALLS $STATE $GONE $TERMINAL_NAMES read $CAPTURE_TAKE $CAPTURE_NAMES $CAPTURE_VAR $DOOR $SAY_NAMES"
+SAY_AFTER_OUTPUT=e_d_say_after_output
+PTY_READ=e_d_pty_take
+WATCH="$OWNER_CALLS $STATE $GONE $TERMINAL_NAMES read $CAPTURE_TAKE $CAPTURE_NAMES $CAPTURE_VAR $DOOR $SAY_NAMES $PTY_READ"
 
 . "$(dirname "$0")/workdir.sh"
 work_dir program-row $BAD
@@ -233,7 +241,8 @@ aggregate() {
         -v capture_var="$CAPTURE_VAR" -v door="$DOOR" \
         -v say_names="$SAY_NAMES" -v run_drain="$RUN_DRAIN" \
         -v run_start="$RUN_START" -v run_start_ends="$RUN_START_ENDS" \
-        -v required_end="$REQUIRED_END" '
+        -v required_end="$REQUIRED_END" -v say_after="$SAY_AFTER_OUTPUT" \
+        -v pty_read="$PTY_READ" '
     function add(rule, text) { out[rule, ++count[rule]] = text }
     function in_list(list, word,   n, i, parts) {
       n = split(list, parts, " ")
@@ -323,13 +332,17 @@ aggregate() {
           add("P10", "P10: " file ":" fn " ends the program'"'"'s row fewer than " run_start_ends " times (at the start and at the end of the run)")
       }
     }
-    # P11: a function that ends the row of the program calls the owner'"'"'s end.
+    # P11: a function that ends the row of the program calls the end of the
+    # owner, and the one that says a line after the output reads the terminal
+    # of the program before that line.
     function rule_p11(key,   parts, file, fn) {
       split(key, parts, "\t"); file = parts[1]; fn = parts[2]
       if (!in_list(required_end, fn)) return
       p11_seen[fn] = 1
       if (held[key, "wpe_progrow_end"] < 1)
         add("P11", "P11: " file ":" fn " does not call wpe_progrow_end; the row of the program must end there")
+      if (fn == say_after && held[key, pty_read] < 1)
+        add("P11", "P11: " file ":" fn " says its line without reading the terminal of the program (" pty_read ") first")
     }
     END {
       for (k = 1; k <= nkeys; k++) { rule_p1(order[k]); rule_p2(order[k]); rule_p4(order[k]); rule_p10(order[k]); rule_p11(order[k]) }
@@ -508,6 +521,9 @@ else
   canary P11 we_prog.c 'static void e_d_say_after_output(void)\n{\n e_d_p_message("x", 0, 0);\n}'
   canary P11 we_prog.c 'static void e_d_quit_state(void)\n{\n e_d_p_message("x", 0, 0);\n}'
   canary P11 we_prog.c 'static void e_d_start_watch(void)\n{\n e_d_p_message("x", 0, 0);\n}'
+  # P11: the line after the output that ends the row but says its line
+  # without reading the terminal of the program first.
+  canary P11 we_prog.c 'static void e_d_say_after_output(void)\n{\n wpe_progrow_end();\n}'
   canary P7 we_debug.c 'static void e_d_run_begin(void)\n{\n wpe_progrow_end();\n}'
   canary P7 we_debug.c 'static void e_d_async_reset(void)\n{\n wpe_progrow_cursor(0, 0, 0);\n}'
   # P8: a backend without a line, a line naming no row, a line for no backend.
