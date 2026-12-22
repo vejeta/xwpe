@@ -13847,6 +13847,8 @@ typedef struct {
  WpeBox             box;
 } ai_pick_box;
 
+static int ai_pick_widest(const ai_pick_box *s);   /* defined below */
+
 /**
  * ai_pick_refresh - Say what size and rule the list picker asks for on this screen.
  * @box: the picker's box.
@@ -13859,7 +13861,10 @@ typedef struct {
 static void ai_pick_refresh(WpeBox *box)
 {
  ai_pick_box *s = box->self;
- int boxw = s->maxw + AI_PICK_SIDE_COLS;
+ int boxw;
+
+ s->maxw = ai_pick_widest(s);          /* as wide as the screen now lets the labels be */
+ boxw = s->maxw + AI_PICK_SIDE_COLS;
  if (boxw > MAXSCOL - AI_PICK_SIDE_COLS) boxw = MAXSCOL - AI_PICK_SIDE_COLS;
  s->vis = ai_picker_list_rows(s->field_key, s->n, AI_PICK_FRAME_ROWS);
  box->place.w = boxw + 1;
@@ -23591,8 +23596,6 @@ static int e_ai_menu_divider(FENSTER *f) { (void)f; return 0; }
    words of the flash that says one was withdrawn. */
 #define AI_GRANT_PICK_TITLE "Read folders (Enter withdraws)"
 #define AI_GRANT_WITHDRAWN_FLASH " AI: that folder is no longer open for reading"
-/* Room for one folder label in that picker. */
-#define AI_GRANT_LABEL_MAX 600
 
 /**
  * e_ai_menu_read_folders - List the folders opened for reading and withdraw one.
@@ -23604,18 +23607,15 @@ static int e_ai_menu_divider(FENSTER *f) { (void)f; return 0; }
  */
 static int e_ai_menu_read_folders(FENSTER *f)
 {
- char label[WPE_AI_GRANTS_MAX][AI_GRANT_LABEL_MAX];
  const char *labels[WPE_AI_GRANTS_MAX];
  int n = wpe_ai_scope_grant_count(), i, sel;
  if (n > WPE_AI_GRANTS_MAX) n = WPE_AI_GRANTS_MAX;
  if (n <= 0) return 0;
- for (i = 0; i < n; i++) {
-  snprintf(label[i], sizeof label[i], "%s", wpe_ai_scope_grant_at(i));
-  labels[i] = label[i];
- }
+ for (i = 0; i < n; i++)
+  labels[i] = wpe_ai_scope_grant_at(i);       /* the folder itself, at its own length */
  sel = e_ai_pick(f, AI_GRANT_PICK_TITLE, labels, n, 0, AI_PICKER_NO_FIELD, 1);
  if (sel < 0) return 0;
- wpe_ai_trace("agent read folder withdrawn %s", label[sel]);
+ wpe_ai_trace("agent read folder withdrawn %s", labels[sel]);
  wpe_ai_scope_grant_withdraw(sel);
  wpe_ai_flash(f, AI_GRANT_WITHDRAWN_FLASH);
  return 0;

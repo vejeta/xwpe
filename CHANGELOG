@@ -241,7 +241,9 @@ Bugs fixed in 1.6.x:
   and ends in "..." where it used to stop without a sign.
 * The Read folders list of the assistant shows a long folder by its end,
   as wide as the screen allows, instead of cutting it after 44 characters.
-  Two folders that started alike used to read the same.
+  Two folders that started alike used to read the same.  The list is laid
+  out again when the screen changes its width, and a folder of more than 600
+  bytes keeps its end.
 * In the File Manager the size and the date of every name stand in one
   column.  A name written with an accent as a separate mark (the way macOS
   writes it), a name of Chinese letters or one that is not UTF-8 used to
