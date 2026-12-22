@@ -45,7 +45,7 @@ noproto we_wayland.c 4 T14
 # row 4: the header is the one place a declaration lives
 extern we_ai_http.c 1 T14
 extern we_debug.c 4 T14
-extern we_e_aus.c 5 T14
+extern we_e_aus.c 1 T14
 extern we_edit.c 1 T14
 extern we_fl_unix.c 1 T14
 extern we_main.c 1 T14
