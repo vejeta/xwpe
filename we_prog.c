@@ -4691,25 +4691,59 @@ static int e_err_column_index(int n)
  return(err_li[n].x - 1);
 }
 
+/* The tab stops a compiler counts display columns with (gcc's -ftabstop). */
+#define E_ERR_COMPILER_TAB 8
+
+/**
+ * e_err_byte_of_display_column - The byte a compiler's display column names.
+ * @text: the source row; @len: its bytes; @col: the 0-based column.
+ *
+ * The compiler's columns and the editor's are not the same everywhere: a
+ * byte that is no character takes one column for the compiler and four in
+ * the editor, which shows it as \xnn, and a tab stops every eight columns
+ * for the compiler whatever the editor's own tabs are.  So the row is walked
+ * with the compiler's widths, and the user lands on its token also in a file
+ * that is not UTF-8.
+ * Return: the byte, @len for a column past the end.
+ */
+static int e_err_byte_of_display_column(const unsigned char *text, int len, int col)
+{
+ EUtf8Cluster cluster;
+ int at = 0, i = 0;
+
+ while (i < len && at < col)
+ {
+  if (text[i] == '\t')
+  {
+   at += E_ERR_COMPILER_TAB - at % E_ERR_COMPILER_TAB;
+   i++;
+   continue;
+  }
+  i += e_utf8_cluster_at(text + i, len - i, &cluster);
+  at += cluster.cols;
+ }
+ return(i);
+}
+
 /**
  * e_err_land_on_column - Put the cursor of @b, already on the error's line,
  * on the character row @n's column names.
  * @b: the source buffer; @n: a row of the error list.
  *
- * A column counted in display columns goes through the owner that walks
- * tabs and wide characters; one counted in bytes goes to that byte, which
- * the owner brings back to the start of the character it falls in.  The
- * user's cursor is then on the compiler's token whichever unit the compiler
- * counts in, also on a line with an accented letter before the error.
+ * A column counted in display columns is walked with the compiler's widths;
+ * one counted in bytes goes to that byte, which the owner brings back to the
+ * start of the character it falls in.  The user's cursor is then on the
+ * compiler's token whichever unit the compiler counts in, also on a line
+ * with an accented letter before the error.
  */
 static void e_err_land_on_column(BUFFER *b, int n)
 {
  int col = e_err_column_index(n);
 
- if (err_li[n].colunit == E_COL_UNIT_BYTE)
-  e_buffer_cursor_set(b, b->b.y, col);
- else
-  e_buffer_cursor_set_col(b, b->b.y, col);
+ if (err_li[n].colunit != E_COL_UNIT_BYTE)
+  col = e_err_byte_of_display_column(wpe_row_bytes(b, b->b.y, NULL),
+    wpe_row_len(b, b->b.y), col);
+ e_buffer_cursor_set(b, b->b.y, col);
 }
 
 /* How many Messages rows after a compiler's message are searched for the
