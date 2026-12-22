@@ -166,6 +166,10 @@ Bugs fixed in 1.6.x:
   out and the status row says how many bytes were left out. A terminal
   without bracketed paste sends the bytes as typed keys, as before.
   Rows: tests/test_paste_crlf.py, tests/test_ai_chat_input_paste_limit.py.
+* A reply that is only the model's thought (its reasoning, with no answer
+  after it) is shown and nothing more: a `TOOL` line, a plan, a new file or
+  a suggestion written inside a thought is never run, applied or offered. In
+  the chat the thought shows as it is, with no tool run from it.
 * llama.cpp's server (and vLLM and LM Studio) through the OpenAI-compatible
   backend now gives the editor its window as Ollama does: it is read from the
   server's list of models (`meta.n_ctx`, `max_model_len`,

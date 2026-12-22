@@ -650,6 +650,11 @@ void  wpe_ai_live_probe_cancel(wpe_ai_live_probe *p);
 int   wpe_ai_stream_pump(wpe_ai_stream *st,
                          void (*cb)(const char *delta, void *ud), void *ud,
                          int *done);
+/* 1 when the turn's whole text is a thought (reasoning, thinking,
+ * reasoning_content): what the pump then hands to cb is that thought, to be
+ * shown and never acted on (no tool call, plan, new file or suggestion is
+ * taken from it).  Valid while cb runs and after the turn is complete. */
+int   wpe_ai_stream_thought_only(const wpe_ai_stream *st);
 int   wpe_ai_stream_http_status(wpe_ai_stream *st);
 /* What the finished stream's server said about the reply (the three backends
  * differ in where it sits).  *u is cleared first; u->have is 0 when the server

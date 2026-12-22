@@ -3523,6 +3523,7 @@ EXTRA_DIST = \
   tests/test_ai_pane.py \
   tests/test_ai_line_endings.py \
   tests/test_ai_live.py \
+  tests/test_ai_llamacpp.py \
   tests/test_ai_lsp_bar.py \
   tests/test_ai_menu_door_contracts.py \
   tests/test_ai_menu_dropdown_contracts.py \
@@ -3591,6 +3592,7 @@ EXTRA_DIST = \
   tests/test_ai_toggle.py \
   tests/test_ai_tool_children.py \
   tests/test_ai_tool_feedback.py \
+  tests/test_ai_tool_forms.py \
   tests/test_ai_tool_line_asked.py \
   tests/test_ai_tool_tty.py \
   tests/test_ai_transcript_save.py \

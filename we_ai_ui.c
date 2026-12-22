@@ -95,6 +95,7 @@ typedef struct {
  int            decided;       /* what this turn's reply is (enum ai_reply_kind) */
  int            hide_tool;     /* a TOOL line begun after a preamble is being
                                   hidden: show its dim status, not the raw line   */
+ int            thought;       /* the turn is only a thought: shown whole, no tool line taken from it */
  int            fell_back;     /* this chat already retried with the fallback model */
  size_t         shown;         /* bytes of `full` already painted (decided==1)   */
  int            web_declined;  /* the user answered the web notice with "not now":
@@ -3397,7 +3398,7 @@ static int ai_chat_paint_char(ai_chat_session *s, FENSTER *wf, char c)
 {
  if (!ai_chat_pending_append(s, c))
   return 0;
- if (!s->hide_tool && s->plen == WPE_TOOL_MARKER_LEN &&
+ if (!s->thought && !s->hide_tool && s->plen == WPE_TOOL_MARKER_LEN &&
      wpe_tool_line_at(s->pending))
   s->hide_tool = 1;                        /* this fresh line is a tool call */
  if (!s->hide_tool)
@@ -3436,6 +3437,10 @@ static void ai_delta_cb(const char *delta, void *ud)
  size_t i;
 
  ai_chat_keep_full(s, delta, strlen(delta));
+ if (wpe_ai_stream_thought_only(s->st)) {
+  s->thought = 1;                        /* shown as it is, never read for a TOOL line */
+  s->decided = AI_REPLY_ANSWER;
+ }
  if (!ai_chat_reply_streams(s))
   return;
  wf = ai_pane_win(s->ref);
@@ -3855,7 +3860,7 @@ static void ai_chat_reply_done(ai_chat_session *s)
  has_text = (s->full != NULL && s->flen > 0);
  if (has_text && ai_chat_end_cut_reply(s))
   return;
- if (has_text && ai_chat_take_tool_turn(s))
+ if (has_text && !s->thought && ai_chat_take_tool_turn(s))
   return;
  if (!has_text && ai_chat_end_empty_reply(s))
   return;
@@ -6065,6 +6070,7 @@ static void ai_chat_next_turn(ai_chat_session *s)
  s->started = 0;
  s->decided = AI_REPLY_UNDECIDED;
  s->hide_tool = 0;
+ s->thought = 0;
  s->shown = 0;
  s->flen = 0; if (s->full) s->full[0] = '\0';
  ai_chat_set_pending(s, AI_REPLY_PREFIX);     /* reply streams after "AI: " */
@@ -10767,6 +10773,8 @@ struct ai_async_op {
  time_t   start;
  char    *acc;               /* current turn's reply collected from the stream */
  size_t   acc_len, acc_cap;
+ char    *thought;           /* what a turn of only thought said: shown, never acted on */
+ size_t   thought_len, thought_cap;
  int      had_error;          /* the finished turn was a backend failure         */
  char    *err_msg;            /* the backend's own words for that failure, kept
                                 from the stream before it is freed               */
@@ -10946,21 +10954,43 @@ void wpe_ai_report_window_locked(FENSTER *f)
  wpe_ai_flash(f, " The assistant is working on this window (Esc cancels)");
 }
 
+/**
+ * ai_collect_add - Append @delta to a growing text.
+ * @text, @len, @cap: the text, its length and its room; @delta: the bytes.
+ */
+static void ai_collect_add(char **text, size_t *len, size_t *cap, const char *delta)
+{
+ size_t dl = strlen(delta);
+ if (*len + dl + 1 > *cap) {
+  size_t nc = *cap ? *cap : 1024;
+  char *nb;
+  while (*len + dl + 1 > nc) nc *= 2;
+  nb = realloc(*text, nc);
+  if (!nb) return;
+  *text = nb; *cap = nc;
+ }
+ memcpy(*text + *len, delta, dl);
+ *len += dl;
+ (*text)[*len] = '\0';
+}
+
+static wpe_ai_stream *ai_op_stream(ai_async_op *op);
+
+/**
+ * ai_op_collect - Collect the turn's reply; a thought goes aside.
+ * @delta: what arrived; @ud: the task.
+ *
+ * A turn that was only a thought leaves the reply empty, so no tool call,
+ * plan, new file or suggestion is ever taken from it: every task reads
+ * `acc`, and the thought is kept apart for the pane.
+ */
 static void ai_op_collect(const char *delta, void *ud)
 {
  ai_async_op *op = ud;
- size_t dl = strlen(delta);
- if (op->acc_len + dl + 1 > op->acc_cap) {
-  size_t nc = op->acc_cap ? op->acc_cap : 1024;
-  char *nb;
-  while (op->acc_len + dl + 1 > nc) nc *= 2;
-  nb = realloc(op->acc, nc);
-  if (!nb) return;
-  op->acc = nb; op->acc_cap = nc;
- }
- memcpy(op->acc + op->acc_len, delta, dl);
- op->acc_len += dl;
- op->acc[op->acc_len] = '\0';
+ if (wpe_ai_stream_thought_only(ai_op_stream(op)))
+  ai_collect_add(&op->thought, &op->thought_len, &op->thought_cap, delta);
+ else
+  ai_collect_add(&op->acc, &op->acc_len, &op->acc_cap, delta);
 }
 
 /**
@@ -11593,6 +11623,7 @@ static void ai_op_free(ai_async_op *op)
  wpe_ai_ledger_free(&op->ledger);
  free(op->model);
  free(op->acc);
+ free(op->thought);
  free(op->err_msg);
  free(op->sent_text);
  free(op);
@@ -13846,6 +13877,8 @@ static void ai_conv_next_turn(ai_async_op *op)
  op->fd = wpe_ai_stream_fd(op->st);
  op->acc_len = 0;
  if (op->acc) op->acc[0] = '\0';
+ op->thought_len = 0;
+ if (op->thought) op->thought[0] = '\0';
  free(op->err_msg);
  op->err_msg = NULL;
  ai_stream_watch(op->fd, op->st, ai_conv_fd_cb, op);
@@ -14332,6 +14365,24 @@ static void ai_conv_on_exceeded(ai_async_op *op)
  ai_conv_next_turn(op);
 }
 
+#define AI_THOUGHT_ONLY_LINE "[AI] the model only thought; nothing is run or written from a thought:"
+
+/**
+ * ai_conv_show_thought - Show a turn that was only a thought, and nothing else of it.
+ * @op: the task whose turn is complete.
+ *
+ * What the user gets: the model's reasoning is on the pane, and nothing is
+ * run, written or planned from it (the reply handed to the task is empty).
+ */
+static void ai_conv_show_thought(ai_async_op *op)
+{
+ if (!op->thought || !op->thought[0]) return;
+ if (!e_window_is_open(op->cn, op->f)) return;
+ ai_pane(op->f, AI_THOUGHT_ONLY_LINE, AI_ROLE_MACHINERY, 0);
+ ai_pane_multiline(op->f, op->thought, AI_ROLE_MACHINERY, 0);
+ wpe_ai_trace("thought only (%zu bytes): nothing taken from it", op->thought_len);
+}
+
 /* A turn's reply is complete: hand it to process(), then continue or finish. */
 static void ai_conv_on_reply(ai_async_op *op)
 {
@@ -14357,6 +14408,7 @@ static void ai_conv_on_reply(ai_async_op *op)
   return;
  }
  op->exceeded = 0;                  /* an answer of any kind: "twice in a row" starts again */
+ ai_conv_show_thought(op);
  if (wpe_ai_usage_is_cut(&op->usage)) {
   ai_conv_on_cut(op);
   return;

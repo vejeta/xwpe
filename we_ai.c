@@ -5708,8 +5708,13 @@ static void ai_stream_hand_over_thinking(struct wpe_ai_stream *st,
 {
  if (st->got_content || st->think_used) return;
  if (!st->think || !st->think_len) return;
+ st->think_used = 1;                /* before the sink reads it: it asks the stream what this is */
  if (cb) cb(st->think, ud);
- st->think_used = 1;
+}
+
+int wpe_ai_stream_thought_only(const wpe_ai_stream *st)
+{
+ return st && st->think_used && !st->got_content;
 }
 
 int wpe_ai_stream_pump(wpe_ai_stream *st,
