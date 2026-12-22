@@ -227,7 +227,47 @@ static struct {
  int pty_fd;        /* the program's pty on the loop, or SYNC_NO_FD */
  int end_fd;        /* the end request on the loop, or SYNC_NO_FD */
  int drained;       /* the transport was read once after the adapter left */
-} sl = { NULL, 0, NULL, 0, 0, SYNC_NO_FD, SYNC_NO_FD, SYNC_NO_FD, 0 };
+ int end_timer;    /* the loop's timer that gives up waiting for the adapter's
+                       last output once the program's end is said, or 0   */
+} sl = { NULL, 0, NULL, 0, 0, SYNC_NO_FD, SYNC_NO_FD, SYNC_NO_FD, 0, 0 };
+
+/**
+ * sync_on_end_timer - The adapter neither said it had no more output nor
+ * ended within the bound: the program's end is told now, once.
+ */
+static void sync_on_end_timer(void *data)
+{
+ (void)data;
+ sl.end_timer = 0;
+ e_dap_end_give_up(sl.s);
+ sl.st = e_dap_run_pump(sl.s);
+}
+
+/**
+ * sync_note_end_pending - Start the bound of the wait for the adapter's last
+ * output once the program's end has been said.
+ *
+ * The engine has no clock here, so the loop that waits keeps the bound with
+ * one of its timers: E_DAP_DISCONNECT_MS, the same as Quit's wait for the
+ * adapter's answer.
+ */
+static void sync_note_end_pending(void)
+{
+ if (sl.end_timer || !e_dap_end_pending(sl.s))
+  return;
+ sl.end_timer = wpe_timer_add(E_DAP_DISCONNECT_MS, 0, sync_on_end_timer, NULL);
+ if (sl.end_timer < 0)
+  sl.end_timer = 0;
+}
+
+/** sync_end_timer_stop - Take the end's timer off the loop. */
+static void sync_end_timer_stop(void)
+{
+ if (!sl.end_timer)
+  return;
+ wpe_timer_del(sl.end_timer);
+ sl.end_timer = 0;
+}
 
 /**
  * sync_unwatch - Take descriptor @*slot off the loop.
@@ -285,6 +325,7 @@ static void sync_on_transport(int fd, void *data)
  if (sl.mode == SYNC_ON_RUN || sl.mode == SYNC_ON_QUIT)
  {
   sl.st = e_dap_run_pump(sl.s);
+  sync_note_end_pending();
   if (sl.st != E_DAP_RUN_GOING || e_dap_fd(sl.s) < 0)
    sync_unwatch(&sl.fd);
   return;
@@ -420,6 +461,8 @@ static void sync_loop_begin(e_dap_session *s, int mode, int fd,
  sl.st = st;
  sl.phase = phase;
  sl.drained = 0;
+ sl.end_timer = 0;
+ sync_note_end_pending();
  sl.fd = SYNC_NO_FD;
  sl.pty_fd = SYNC_NO_FD;
  sl.end_fd = SYNC_NO_FD;
@@ -437,6 +480,7 @@ static void sync_loop_begin(e_dap_session *s, int mode, int fd,
 /** sync_loop_end - Take what the wait watched off the loop. */
 static void sync_loop_end(void)
 {
+ sync_end_timer_stop();
  sync_unwatch(&sl.fd);
  sync_unwatch(&sl.pty_fd);
  sync_unwatch(&sl.end_fd);

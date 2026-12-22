@@ -208,6 +208,12 @@ int  e_dap_adapter_end_status(const e_dap_session *s, int *status);
 /* Did the adapter say the program ended (`terminated` or `exited`), as
  * opposed to a transport that just ended? */
 int  e_dap_program_said_ended(const e_dap_session *s);
+/* The program's end is said but not told yet: the session waits, for at
+ * most E_DAP_DISCONNECT_MS, until the adapter can send no more output.  A
+ * host whose clock the engine does not have gives up with e_dap_end_give_up
+ * (it tells the end, once). */
+int  e_dap_end_pending(const e_dap_session *s);
+void e_dap_end_give_up(e_dap_session *s);
 
 /* Record a source breakpoint to install on Run (DAP sets breakpoints per file
  * just before the program starts). */

@@ -9876,6 +9876,8 @@ static int            g_dap_entry_func = 0;      /* the editor set an entry
 static char           g_dap_adapter_name[64] = "";/* "dlv", "gdb", ...: what
                                                     the start's lines name   */
 #define E_D_DAP_START_FAILED_LINE "Could not start the debug adapter."
+#define E_D_DAP_BRK_NOMEM_LINE \
+ "Not enough memory: some breakpoints were not given to the debug adapter."
 #define E_D_DAP_ERROR_MAX 2048
 static char g_dap_start_error[E_D_DAP_ERROR_MAX] = ""; /* why the adapter
                                                     refused the start      */
@@ -12059,7 +12061,7 @@ static int e_d_dap_start(FENSTER *f)
  char dir[WPE_PATH_SIZE], binary[WPE_PATH_SIZE];
  char *const *adapter;
  const char *program;
- int i, dlen, compiled;
+ int i, dlen, compiled, refused = 0;
 
  if (g_dap)
   return(0);
@@ -12143,10 +12145,14 @@ static int e_d_dap_start(FENSTER *f)
  for (i = 0; i < e_d_nbrpts; i++)
  {
   char *full = e_mkfilename(f->dirct, e_d_sbrpts[i]);
-  e_dap_add_breakpoint(g_dap, full ? full : e_d_sbrpts[i], e_d_ybrpts[i]);
+  if (e_dap_add_breakpoint(g_dap, full ? full : e_d_sbrpts[i],
+                           e_d_ybrpts[i]) < 0)
+   refused++;
   if (full)
    FREE(full);
  }
+ if (refused > 0)
+  e_error(E_D_DAP_BRK_NOMEM_LINE, 0, f->fb);
  e_deb_type = DEB_DAP;
  snprintf(g_dap_adapter_name, sizeof(g_dap_adapter_name), "%s", adapter[0]);
  e_d_dr_begin();
@@ -21534,11 +21540,15 @@ static void e_d_dr_after_engine(void);
 static void e_d_dr_on_timer(void *data)
 {
  int which = (int)(intptr_t)data;
+ int owed_end;
 
  e_d_dr.timer[which] = E_D_GA_NO_TIMER;
  if (!g_dap)
   return;
+ owed_end = e_dap_end_pending(g_dap);
  e_dap_request_timer(g_dap, which);
+ if (owed_end && !e_dap_end_pending(g_dap) && e_d_run_going())
+  e_d_run_on_answer(g_dap_run_fd, NULL);   /* the end given up on is read */
  e_d_dr_after_engine();
 }
 

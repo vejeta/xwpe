@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A debug adapter takes as many breakpoints as you set.  More than 64 in a
+  file, or breakpoints in more than 32 files, were dropped in silence at
+  the start: the mark showed in the margin and the program never stopped
+  there.  There is no such limit now, and a start that runs out of memory
+  says so.
 * The last lines a program prints under a debug adapter are no longer lost
   when it ends.  gdb's adapter reports the end of the program from one
   thread and the program's output from another, so the output could come

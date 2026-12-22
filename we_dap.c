@@ -19,14 +19,12 @@
 #include "we_dap_proto.h"
 #include "we_fdloop.h"
 
-#define DAP_MAX_BP   64
-#define DAP_MAX_START_FILES 32  /* source files with a breakpoint at the start */
+#define DAP_GROW_FIRST 8        /* entries a grown list starts with         */
 #define DAP_READ_CHUNK 4096
 #define DAP_NO_FD    (-1)
 #define DAP_NO_SEQ   (-1)
 #define DAP_REASON_MAX   32
 #define DAP_PENDING_MAX  64     /* requests whose answer has an owner      */
-#define DAP_BP_IDS_MAX   256    /* adapter breakpoint ids remembered       */
 #define DAP_NO_ID        (-1)
 /* The reason a stop is reported with when the adapter refused to resume:
    the program is where it was, and the host marks it there again. */
@@ -85,8 +83,9 @@ typedef struct {
 /* The breakpoints the user set in one source file before Run. */
 typedef struct {
  char *file;                  /* its absolute path                          */
- int   lines[DAP_MAX_BP];
+ int  *lines;                 /* its breakpoint lines, grown as they come   */
  int   n;
+ int   cap;                   /* lines the array holds                      */
 } dap_start_file;
 
 /* An adapter breakpoint id and the line the host asked for, so a later
@@ -96,6 +95,34 @@ typedef struct {
  int   line;
  char *file;
 } dap_bp_id;
+
+/**
+ * dap_grow - Make room in a list that has no bound but memory.
+ * @array: the list's pointer; @cap: the entries it holds; @need: the
+ * entries wanted; @size: one entry's size.
+ *
+ * Doubles, so a thousand breakpoints cost a handful of reallocations.
+ * Return: 1 when the list holds @need entries, 0 when memory is short (the
+ * list is unchanged).
+ */
+static int dap_grow(void **array, int *cap, int need, size_t size)
+{
+ void *bigger;
+ int ncap = *cap;
+
+ if (need <= *cap)
+  return 1;
+ if (ncap < DAP_GROW_FIRST)
+  ncap = DAP_GROW_FIRST;
+ while (ncap < need)
+  ncap *= 2;
+ bigger = realloc(*array, (size_t)ncap * size);
+ if (!bigger)
+  return 0;
+ *array = bigger;
+ *cap = ncap;
+ return 1;
+}
 
 /* Two transports.  Reverse-TCP (Delve): DAP on a socket, the debuggee's output
    on a separate pty we read.  Stdio (gdb/lldb -dap): DAP flows over the adapter's
@@ -152,9 +179,10 @@ struct e_dap_session {
  int           program_pid;   /* the `process` event's systemProcessId:
                                  the program, on this machine; 0 when the
                                  adapter named none (Bloop's does not)  */
- dap_start_file bp_start[DAP_MAX_START_FILES]; /* the start's breakpoints,
-                                 one list per source file                  */
+ dap_start_file *bp_start;    /* the start's breakpoints, one list per
+                                 source file, grown as they come          */
  int           bp_start_n;    /* lists in bp_start                          */
+ int           bp_start_cap;  /* lists the array holds                      */
  int           bp_start_next; /* the list whose setBreakpoints is out       */
  int           eof;           /* the transport reached its end              */
  int           input_lost;    /* a request could not be handed to the adapter:
@@ -166,8 +194,9 @@ struct e_dap_session {
  int           disconnect_done;/* disconnect answered, nothing left to wait */
  char          stop_reason[DAP_REASON_MAX];
  dap_pending   pending[DAP_PENDING_MAX];
- dap_bp_id     bp_ids[DAP_BP_IDS_MAX];
+ dap_bp_id    *bp_ids;       /* adapter breakpoint ids, grown as they come */
  int           bp_ids_n;
+ int           bp_ids_cap;
  /* Requests whose answer goes to a callback (e_dap_request): the host's
     clock and timers, and which of them the waiting line and the deadline
     are counted for. */
@@ -725,9 +754,10 @@ static void dap_bp_ids_remember(e_dap_session *s, int id, const char *file,
 {
  char *copy;
 
- if (id == DAP_NO_ID || s->bp_ids_n >= DAP_BP_IDS_MAX)
+ if (id == DAP_NO_ID || dap_bp_ids_find(s, id))
   return;
- if (dap_bp_ids_find(s, id))
+ if (!dap_grow((void **)&s->bp_ids, &s->bp_ids_cap, s->bp_ids_n + 1,
+               sizeof(*s->bp_ids)))
   return;
  copy = strdup(file);
  if (!copy)
@@ -760,6 +790,9 @@ static void dap_bp_ids_free(e_dap_session *s)
 {
  while (s->bp_ids_n > 0)
   free(s->bp_ids[--s->bp_ids_n].file);
+ free(s->bp_ids);
+ s->bp_ids = NULL;
+ s->bp_ids_cap = 0;
 }
 
 /**
@@ -840,16 +873,22 @@ static void dap_breakpoints_answered(e_dap_session *s, const char *file,
                                      const int *lines, int n,
                                      struct json_object *m)
 {
- int verified[DAP_MAX_BP];
- const char *msg[DAP_MAX_BP];
+ int *verified;
+ const char **msg;
  struct json_object *list = obj_obj(obj_obj(m, "body"), "breakpoints");
  int refused = dap_response_refused(m);
  int i;
 
- if (!file || (!lines && n > 0))
+ if (!file || (!lines && n > 0) || n <= 0)
   return;
- if (n > DAP_MAX_BP)
-  n = DAP_MAX_BP;
+ verified = malloc(sizeof(int) * (size_t)n);
+ msg = malloc(sizeof(char *) * (size_t)n);
+ if (!verified || !msg)
+ {
+  free(verified);
+  free(msg);
+  return;
+ }
  dap_bp_ids_forget_file(s, file);
  for (i = 0; i < n; i++)
   dap_bp_entry_read(s, file, lines[i], dap_bp_list_item(list, i),
@@ -858,6 +897,8 @@ static void dap_breakpoints_answered(e_dap_session *s, const char *file,
   for (i = 0; i < n; i++)
    msg[i] = dap_refusal_text(m);
  dap_tell_breakpoints(s, file, lines, verified, msg, n);
+ free(verified);
+ free(msg);
 }
 
 /**
@@ -1075,11 +1116,29 @@ static void dap_close_write_side(e_dap_session *s)
  */
 static void dap_program_end_finish(e_dap_session *s);
 
+/**
+ * dap_adapter_stays - Does the adapter go on after it answers `disconnect`?
+ * @s: the session.
+ *
+ * A server on a socket (dlv, the JVM's build server) stays up for the next
+ * client, so its answer is the last word it sends about this program: its
+ * output comes by the pty or before the answer.  A stdio adapter (gdb,
+ * lldb-dap) ends after the answer, and what its other threads queued
+ * before that is still written after the answer (gdb's output reader is
+ * never joined and shares the write queue with the answer), so only the
+ * end of its output says nothing more is coming.
+ */
+static int dap_adapter_stays(const e_dap_session *s)
+{
+ return s->sock >= 0;
+}
+
 static void dap_disconnect_answered(e_dap_session *s)
 {
  dap_close_write_side(s);
  s->disconnect_done = 1;
- dap_program_end_finish(s);
+ if (dap_adapter_stays(s))
+  dap_program_end_finish(s);
 }
 
 /**
@@ -1220,6 +1279,8 @@ static void dap_process_event(e_dap_session *s, struct json_object *body)
  dap_note_program_pid(s, body);
 }
 
+static void dap_arm(const e_dap_session *s, int which, long ms);
+
 /**
  * dap_program_end_finish - Nothing more can come after the program's end:
  * the session is ended and the host is told, after the last output.
@@ -1231,6 +1292,7 @@ static void dap_program_end_finish(e_dap_session *s)
   return;
  s->end_pending = 0;
  s->ended = 1;
+ dap_arm(s, E_D_TIMER_DEADLINE, E_D_TIMER_OFF);
  if (s->host.on_terminated)
   s->host.on_terminated(s->host.ud);
 }
@@ -1242,10 +1304,12 @@ static void dap_program_end_finish(e_dap_session *s)
  *
  * gdb's adapter sends `exited` and `terminated` from its own thread while
  * another thread reads the program's output, so an `output` event may come
- * after them.  Only the answer to `disconnect` (or the end of the
- * transport) says nothing more is coming.  Not while the start is not done
- * or when Quit has already asked.
- * Return: 1 to wait for that answer.
+ * after them.  What says nothing more is coming is the end of the
+ * adapter's output after `disconnect` (gdb, lldb-dap), or its answer for an
+ * adapter that stays (see dap_adapter_stays).  What gdb queues after it
+ * writes its last line is gdb's own loss and cannot be seen from here.  Not
+ * while the start is not done or when Quit has already asked.
+ * Return: 1 to wait for that.
  */
 static int dap_end_waits_for_output(const e_dap_session *s)
 {
@@ -1272,8 +1336,22 @@ static void dap_program_end_event(e_dap_session *s, const char *ev,
   return;
  s->end_pending = 1;
  if (dap_end_waits_for_output(s) && e_dap_disconnect(s) == 0)
+ {
+  dap_arm(s, E_D_TIMER_DEADLINE, E_DAP_DISCONNECT_MS);
   return;
+ }
  dap_program_end_finish(s);
+}
+
+int e_dap_end_pending(const e_dap_session *s)
+{
+ return s && s->end_pending;
+}
+
+void e_dap_end_give_up(e_dap_session *s)
+{
+ if (s)
+  dap_program_end_finish(s);
 }
 
 /* Handle an unsolicited event (output / stopped / breakpoint / terminated /
@@ -1452,6 +1530,8 @@ static void dap_calls_time(e_dap_session *s)
   s->head_seq = DAP_NO_SEQ;
   s->waiting_shown = 0;
   dap_disarm_all(s);
+  if (s->end_pending)
+   dap_arm(s, E_D_TIMER_DEADLINE, E_DAP_DISCONNECT_MS);
   return;
  }
  if (p->seq == s->head_seq)
@@ -1639,6 +1719,11 @@ void e_dap_request_timer(e_dap_session *s, int which)
 
  if (!s || !s->rio)
   return;
+ if (which == E_D_TIMER_DEADLINE && s->end_pending)
+ {
+  dap_program_end_finish(s);    /* the adapter neither answered nor ended */
+  return;
+ }
  p = dap_pending_find(s, s->head_seq);
  if (!p || p->kind != DAP_REQ_CALL)
   return;                       /* a timer of a request that has ended */
@@ -1861,7 +1946,7 @@ int e_dap_stage_breakpoints(e_dap_session *s, const char *file,
 {
  char abspath[WPE_PATH_SIZE];
 
- if (!s || !file || count < 0 || count > DAP_MAX_BP)
+ if (!s || !file || count < 0)
   return 0;
  dap_absolute_path(file, abspath);
  if (!dap_stage(s, "setBreakpoints", dap_breakpoints_args(abspath, lines, count),
@@ -1943,7 +2028,9 @@ static int dap_run_state(const e_dap_session *s)
 {
  if (s->run == DAP_RUN_DISCONNECTING)
  {
-  if (s->eof || s->disconnect_done)
+  if (s->end_pending)
+   return E_DAP_RUN_GOING;       /* the program's end is not told yet */
+  if (s->eof || s->disconnect_done || s->ended)
    return E_DAP_RUN_ENDED;
   return E_DAP_RUN_GOING;
  }
@@ -2942,7 +3029,7 @@ e_dap_session *e_dap_start_tcp(const char *host, int port, const char *program,
  * dap_start_file_for - The start's breakpoint list of @path, made when the
  * file has none yet.
  * @s: the session; @path: the file's absolute path.
- * Return: the list, or NULL when there is no room for another file.
+ * Return: the list, or NULL when memory is short.
  */
 static dap_start_file *dap_start_file_for(e_dap_session *s, const char *path)
 {
@@ -2952,13 +3039,14 @@ static dap_start_file *dap_start_file_for(e_dap_session *s, const char *path)
  for (i = 0; i < s->bp_start_n; i++)
   if (!strcmp(s->bp_start[i].file, path))
    return &s->bp_start[i];
- if (s->bp_start_n >= DAP_MAX_START_FILES)
+ if (!dap_grow((void **)&s->bp_start, &s->bp_start_cap, s->bp_start_n + 1,
+               sizeof(*s->bp_start)))
   return NULL;
  sf = &s->bp_start[s->bp_start_n];
+ memset(sf, 0, sizeof(*sf));
  sf->file = strdup(path);
  if (!sf->file)
   return NULL;
- sf->n = 0;
  s->bp_start_n++;
  return sf;
 }
@@ -2970,7 +3058,13 @@ static dap_start_file *dap_start_file_for(e_dap_session *s, const char *path)
 static void dap_start_files_free(e_dap_session *s)
 {
  while (s->bp_start_n > 0)
-  free(s->bp_start[--s->bp_start_n].file);
+ {
+  free(s->bp_start[--s->bp_start_n].lines);
+  free(s->bp_start[s->bp_start_n].file);
+ }
+ free(s->bp_start);
+ s->bp_start = NULL;
+ s->bp_start_cap = 0;
 }
 
 /* The path is made absolute (see dap_absolute_path) so the adapter finds
@@ -2984,7 +3078,9 @@ int e_dap_add_breakpoint(e_dap_session *s, const char *file, int line)
   return -1;
  dap_absolute_path(file, abspath);
  sf = dap_start_file_for(s, abspath);
- if (!sf || sf->n >= DAP_MAX_BP)
+ if (!sf)
+  return -1;
+ if (!dap_grow((void **)&sf->lines, &sf->cap, sf->n + 1, sizeof(int)))
   return -1;
  sf->lines[sf->n++] = line;
  return 0;
@@ -3075,7 +3171,7 @@ int e_dap_set_file_breakpoints_async(e_dap_session *s, const char *file,
 
  if (!s || s->ended || s->eof || s->step < DAP_STEP_READY)
   return -1;
- if (s->run == DAP_RUN_DISCONNECTING || n < 0 || n > DAP_MAX_BP)
+ if (s->run == DAP_RUN_DISCONNECTING || n < 0)
   return -1;
  dap_absolute_path(file, abspath);
  seq = dap_send_owned(s, "setBreakpoints",

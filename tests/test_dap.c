@@ -513,6 +513,8 @@ static long cpu_ms(void)
 #define PUMP_BLOCK_GUARD_S   2     /* a pump that blocks is a failure       */
 #define FAKE_MUTE    "mute"        /* reads its input, never writes, keeps stdout open */
 #define FAKE_LIFETIME_S      30    /* a fake ends by itself after this      */
+#define FAKE_ENDWORDS "endwords"   /* the program ends; an output follows the disconnect answer; it then ends */
+#define FAKE_ENDHANG  "endhang"    /* the program ends; it answers disconnect and never ends */
 #define FAKE_REAP_MS         5000  /* wait for a fake that was killed       */
 #define FAKE_DIE     "die"         /* reads initialize and leaves, status 3 */
 #define FAKE_HOLDER  "holder"      /* the same, a process keeps its stdout  */
@@ -1914,6 +1916,58 @@ static int fake_slow_reader(e_dap_reader *rd)
  return 0;
 }
 
+/* Write one framed message of the fake's own. */
+static void fake_event_say(const char *body)
+{
+ char buf[ADAPTER_BUF];
+ size_t n = frame(buf, body);
+
+ if (write(STDOUT_FILENO, buf, n) != (ssize_t)n)
+  _exit(2);
+}
+
+/* A stdio adapter whose program ends at once: after configurationDone it
+   names the process and says `exited` and `terminated`.  Asked to
+   disconnect it answers; ENDWORDS then writes one more output, as gdb's
+   output thread can after the answer, and ends (its output closes);
+   ENDHANG never ends. */
+static int fake_end_words(const char *mode, e_dap_reader *rd)
+{
+ struct json_object *m;
+ const char *cmd;
+ int seq;
+
+ while ((m = next_request(STDIN_FILENO, rd)) != NULL)
+ {
+  cmd = str_field(m, "command");
+  seq = req_seq(m);
+  fake_reply(seq, cmd);
+  if (!strcmp(cmd, "configurationDone"))
+  {
+   fake_event_say("{\"seq\":2,\"type\":\"event\",\"event\":\"process\","
+            "\"body\":{\"name\":\"p\",\"isLocalProcess\":false}}");
+   fake_event_say("{\"seq\":3,\"type\":\"event\",\"event\":\"exited\","
+            "\"body\":{\"exitCode\":0}}");
+   fake_event_say("{\"seq\":4,\"type\":\"event\",\"event\":\"terminated\"}");
+  }
+  if (!strcmp(cmd, "disconnect"))
+  {
+   json_object_put(m);
+   break;
+  }
+  json_object_put(m);
+ }
+ if (!strcmp(mode, FAKE_ENDWORDS))
+ {
+  fake_event_say("{\"seq\":5,\"type\":\"event\",\"event\":\"output\","
+           "\"body\":{\"category\":\"stdout\",\"output\":\"late\\n\"}}");
+  e_dap_reader_free(rd);
+  return 0;
+ }
+ for (;;)
+  pause();
+}
+
 static int fake_adapter(const char *mode, const char *marker)
 {
  e_dap_reader rd;
@@ -1936,6 +1990,8 @@ static int fake_adapter(const char *mode, const char *marker)
   e_dap_reader_free(&rd);
   return 1;
  }
+ if (!strcmp(mode, FAKE_ENDWORDS) || !strcmp(mode, FAKE_ENDHANG))
+  return fake_end_words(mode, &rd);
  if (!strcmp(mode, FAKE_DIE) || !strcmp(mode, FAKE_HOLDER))
   return fake_leave(mode, &rd);
  if (!strcmp(mode, FAKE_SLOWREAD))
@@ -1978,6 +2034,71 @@ static e_dap_session *fake_session(const char *mode, const char *marker)
  argv[3] = (char *)marker;
  argv[4] = NULL;
  return e_dap_open_stdio(argv, "/tmp/p", NULL, NULL, NULL);
+}
+
+/* Open a session on the fake adapter with a host; NULL when it did not
+   answer. */
+static e_dap_session *fake_session_host(const char *mode, const e_dap_host *h)
+{
+ char *argv[5];
+
+ argv[0] = self_path;
+ argv[1] = FAKE_FLAG;
+ argv[2] = (char *)mode;
+ argv[3] = "-";
+ argv[4] = NULL;
+ return e_dap_open_stdio(argv, "/tmp/p", NULL, NULL, h);
+}
+
+/* A stdio adapter (gdb's, lldb-dap) ends after it answers `disconnect`, and
+   what its other threads queued is still written after the answer: the
+   program's last output comes after the answer and before the adapter's
+   end.  The host is told the output, then the end, once.
+   @scenario SC-debug-05 */
+static void test_stdio_end_is_told_at_the_adapters_end(void)
+{
+ e_dap_host host;
+ e_dap_session *s;
+
+ memset(&host, 0, sizeof host);
+ host.on_output = order_output;
+ host.on_terminated = order_terminated;
+ told_order[0] = '\0';
+ s = fake_session_host(FAKE_ENDWORDS, &host);
+ CHECK(s != NULL, "the fake adapter did not answer initialize");
+ if (!s)
+  return;
+ CHECK(e_dap_run(s) == 0, "the run did not end with the program");
+ CHECK(!strcmp(told_order, "output end"),
+       "the output after the answer, then the end, once");
+ CHECK(e_dap_ended(s), "the session did not end");
+ e_dap_close(s);
+}
+
+/* An adapter that answers `disconnect` and never ends: the program's end is
+   told at the bound (E_DAP_DISCONNECT_MS), once. @scenario SC-debug-05 */
+static void test_stdio_end_is_told_within_the_bound(void)
+{
+ e_dap_host host;
+ e_dap_session *s;
+ long began, took;
+
+ memset(&host, 0, sizeof host);
+ host.on_output = order_output;
+ host.on_terminated = order_terminated;
+ told_order[0] = '\0';
+ s = fake_session_host(FAKE_ENDHANG, &host);
+ CHECK(s != NULL, "the fake adapter did not answer initialize");
+ if (!s)
+  return;
+ began = ms_now();
+ CHECK(e_dap_run(s) == 0, "the run did not end with the program");
+ took = ms_now() - began;
+ CHECK(!strcmp(told_order, "end"), "the end is told once");
+ CHECK(took >= E_DAP_DISCONNECT_MS - QUIT_SLACK_MS &&
+       took <= E_DAP_DISCONNECT_MS + QUIT_SLACK_MS * 2,
+       "the end is told at the bound");
+ e_dap_close(s);
 }
 
 /* Never leave the fake behind, whatever the engine did. */
@@ -2962,6 +3083,7 @@ static void test_the_run_wait_ends_at_its_budget(void)
  */
 
 #define START_FILES_MAX  4
+#define LINES_SEEN_MAX   128    /* lines of one request the helper copies */
 #define FIRST_SOURCE     "/xwpe-test-none/a.go"
 #define SECOND_SOURCE    "/xwpe-test-none/b.go"
 #define SECOND_REFUSED_LINE 40
@@ -3017,7 +3139,8 @@ static int expect_set_breakpoints(int fd, e_dap_reader *rd, char *path,
   snprintf(path, TEXT_MAX, "%s", json_object_get_string(p));
  if (json_object_object_get_ex(m, "arguments", &args) &&
      json_object_object_get_ex(args, "breakpoints", &list))
-  for (i = 0; i < (int)json_object_array_length(list) && i < BP_SEEN_MAX; i++)
+  for (i = 0; i < (int)json_object_array_length(list) && i < LINES_SEEN_MAX;
+       i++)
   {
    struct json_object *b = json_object_array_get_idx(list, i), *l;
 
@@ -3052,7 +3175,7 @@ static size_t answer_taken_but(char *dst, int seq, int n, int refused,
 static void test_start_sends_one_setbreakpoints_per_file(void)
 {
  char buf[ADAPTER_BUF], path[TEXT_MAX];
- int lines[BP_SEEN_MAX], n, seq, port = 0, lfd, conn;
+ int lines[LINES_SEEN_MAX], n, seq, port = 0, lfd, conn;
  struct told_file told;
  e_dap_host host;
  e_dap_reader rd;
@@ -3109,6 +3232,74 @@ static void test_start_sends_one_setbreakpoints_per_file(void)
        told.line[1][1] == SECOND_REFUSED_LINE && told.verified[1][0] &&
        !told.verified[1][1],
        "the second file's refused line is told under the second file");
+ e_dap_close(s);
+ close(conn);
+ close(lfd);
+ e_dap_reader_free(&rd);
+}
+
+#define MANY_LINES_IN_ONE_FILE 70   /* more than any fixed list held */
+#define MANY_FILES             40
+
+/* Seventy breakpoints in one file and one in each of forty others: every
+   line goes out, and a file that already holds seventy takes a line more
+   while the session runs. */
+static void test_start_holds_more_breakpoints_than_any_bound(void)
+{
+ char buf[ADAPTER_BUF], path[TEXT_MAX], want[TEXT_MAX];
+ int lines[LINES_SEEN_MAX], n, seq, i, port = 0, lfd, conn, again[MANY_LINES_IN_ONE_FILE + 1];
+ e_dap_reader rd;
+ e_dap_session *s;
+ int big_seen = 0, others_seen = 0;
+
+ e_dap_reader_init(&rd);
+ lfd = listen_local(&port);
+ CHECK(lfd >= 0, "cannot listen on 127.0.0.1");
+ s = e_dap_start_tcp("127.0.0.1", port, "/tmp/p", NULL, NULL);
+ conn = accept_engine(lfd);
+ CHECK(s != NULL && conn >= 0, "loopback session not connected");
+ if (!s || conn < 0)
+  return;
+ for (i = 1; i <= MANY_LINES_IN_ONE_FILE; i++)
+  CHECK(e_dap_add_breakpoint(s, FIRST_SOURCE, i) == 0,
+        "a breakpoint of the long list was refused");
+ for (i = 0; i < MANY_FILES; i++)
+ {
+  snprintf(want, sizeof want, "/xwpe-test-none/many%d.go", i);
+  CHECK(e_dap_add_breakpoint(s, want, 3) == 0,
+        "a file's breakpoint was refused");
+ }
+ seq = expect_request(conn, &rd, "initialize");
+ put(conn, buf, response(buf, seq, "initialize", 1, ""));
+ pump_start_when_readable(s);
+ seq = expect_request(conn, &rd, "launch");
+ n = (int)response(buf, seq, "launch", 1, "");
+ n += (int)frame(buf + n, INITIALIZED_EVENT);
+ put(conn, buf, (size_t)n);
+ pump_start_when_readable(s);
+ for (i = 0; i < 1 + MANY_FILES; i++)
+ {
+  seq = expect_set_breakpoints(conn, &rd, path, lines, &n);
+  if (!strcmp(path, FIRST_SOURCE))
+   big_seen = (n == MANY_LINES_IN_ONE_FILE && lines[n - 1] == n);
+  else if (n == 1 && lines[0] == 3)
+   others_seen++;
+  put(conn, buf, response(buf, seq, "setBreakpoints", 1, ""));
+  pump_start_when_readable(s);
+ }
+ CHECK(big_seen, "the seventy lines of one file did not go out whole");
+ CHECK(others_seen == MANY_FILES, "a file of the forty lost its line");
+ seq = expect_request(conn, &rd, "configurationDone");
+ put(conn, buf, response(buf, seq, "configurationDone", 1, ""));
+ CHECK(pump_start_when_readable(s) == E_DAP_START_READY, "start not ready");
+ for (i = 0; i <= MANY_LINES_IN_ONE_FILE; i++)
+  again[i] = i + 1;
+ CHECK(e_dap_set_file_breakpoints_async(s, FIRST_SOURCE, again,
+                                        MANY_LINES_IN_ONE_FILE + 1) == 0,
+       "a list past seventy was refused while the session runs");
+ seq = expect_set_breakpoints(conn, &rd, path, lines, &n);
+ CHECK(n == MANY_LINES_IN_ONE_FILE + 1, "the live list lost a line");
+ (void)seq;
  e_dap_close(s);
  close(conn);
  close(lfd);
@@ -3284,7 +3475,10 @@ int main(int argc, char **argv)
  RUN(test_the_run_wait_ends_at_its_budget);
  RUN(test_the_start_machine_holds_on_a_slow_wire);
  RUN(test_output_after_the_end_events_reaches_the_host_first);
+ RUN(test_stdio_end_is_told_at_the_adapters_end);
+ RUN(test_stdio_end_is_told_within_the_bound);
  RUN(test_start_sends_one_setbreakpoints_per_file);
+ RUN(test_start_holds_more_breakpoints_than_any_bound);
  RUN(test_start_without_breakpoints_sends_no_setbreakpoints);
  RUN(test_a_request_bigger_than_the_pipe_is_flushed_by_the_wait);
  RUN(test_the_end_request_gives_up_the_start_at_once);
