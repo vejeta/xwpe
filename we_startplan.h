@@ -165,6 +165,9 @@ typedef struct {
  int on_refusal;             /* an input line: WPE_REFUSAL_*                          */
  char *file;                 /* an input line of a start-up file: that file as the
                                 box lists it, or NULL                                */
+ int guard;                  /* one of the editor's own words that keeps the rest of
+                                the folder out (the pin, an admit): the box names
+                                what they do in a line and not in the command       */
 } WpeStartWord;
 
 /* One path the start touches by the editor's hand. */
@@ -354,6 +357,10 @@ int wpe_startplan_row_is_apart(const char *key, const char *program_tool);
 const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool);
 int wpe_startplan_adapter_run(WpeStartPlan *p, const char *tool);
 const char *wpe_startplan_last_refusal(void);
+const char *wpe_startplan_last_refusal_file(void);
+void wpe_startplan_last_refusal_clear(void);
+int wpe_startplan_word_is_guard(const WpeStartPlan *p, int index);
+int wpe_startplan_guarded(const WpeStartPlan *p);
 int wpe_startplan_env_count(const WpeStartPlan *p);
 const char *wpe_startplan_env_at(const WpeStartPlan *p, int index);
 int wpe_startplan_editor_inputs(const WpeStartPlan *p);

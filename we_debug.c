@@ -11,6 +11,7 @@
 #include "progr.h"
 #include "we_fdloop.h"
 #include "we_dap.h"
+#include "we_fit.h"
 #include "we_bsp.h"
 #include "we_lsp.h"
 #include "we_layout.h"
@@ -8813,6 +8814,8 @@ static WpeStartPlan *e_d_plan_own_debugger(FENSTER *f, int own)
  */
 static int e_d_plan_word_shown(const WpeStartPlan *p, int i)
 {
+ if (wpe_startplan_word_is_guard(p, i))
+  return(0);
  return(!(wpe_startplan_is_apart(p) && p->word[i].role == WPE_WORD_OPERAND));
 }
 
@@ -9404,6 +9407,10 @@ static int e_d_debugger_start(WpeStartPlan *plan, const WpeStartIo *io)
  return(0);
 }
 
+#define E_D_REFUSAL_BOX_MAX    1100
+#define E_D_REFUSAL_BOX_MARGIN 12    /* columns the box keeps from the screen's edges */
+#define E_D_REFUSAL_BOX_CELLS  60
+
 /**
  * e_d_say_start_failed - Say that a debugger did not start, and why when the
  * plan refused it for a reason the user can act on.
@@ -9415,13 +9422,18 @@ static int e_d_debugger_start(WpeStartPlan *plan, const WpeStartIo *io)
 static void e_d_say_start_failed(FENSTER *f, const char *fallback)
 {
  const char *why = wpe_startplan_last_refusal();
+ char fitted[E_D_REFUSAL_BOX_MAX];
+ int cells = MAXSCOL - E_D_REFUSAL_BOX_MARGIN;
 
  if (!why[0])
  {
   e_error((char *)fallback, 0, f->fb);
   return;
  }
- e_error((char *)why, 0, f->fb);
+ if (cells > E_D_REFUSAL_BOX_CELLS)
+  cells = E_D_REFUSAL_BOX_CELLS;
+ (void)wpe_fit_around(fitted, sizeof fitted, cells, why, wpe_startplan_last_refusal_file());
+ e_error(fitted, 0, f->fb);
  e_status_say_until_key(f, why);
 }
 
@@ -9691,6 +9703,7 @@ int e_exec_deb(FENSTER *f, const char *prog)
 
  if (e_d_swtch)
   return(1);
+ wpe_startplan_last_refusal_clear();
  if (!(plan = e_d_plan_approved(f, prog, &use_own_debugger)))
  {
   if (use_own_debugger)
@@ -11383,6 +11396,7 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
  e_dap_session *s;
 
  e_d_dap_plan_cancelled = 0;
+ wpe_startplan_last_refusal_clear();
  e_dap_set_planner(e_d_dap_plan);
  if (lang->stdio)
   s = e_dap_start_stdio(adapter, program, lang->entry_func, dir, &g_dap_host);

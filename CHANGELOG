@@ -2061,8 +2061,13 @@ Changes
   beside a library) could run with no question.  The start pins gdb's
   auto-load trust and admits each file the box listed; a listed file that
   changed while the question was open, in any gdb start, is not run, and the
-  box says which file.  Rows: tests/test_startplan_gdb_dap.py and
-  tests/test_startplan_gdb_apart.py.
+  box says which file, with a long path fitted to the box; a file only given
+  a new time is not a change.  The box no longer shows the editor's own
+  switches in the command (one line says no other file of the folder runs,
+  nor one your own ~/.gdbinit trusts, which is no longer loaded from outside
+  the folder), so Run it stays offered on an 80x24 screen, and it no longer
+  says gdb runs a listed file only if your settings allow it.  Rows:
+  tests/test_startplan_gdb_dap.py and tests/test_startplan_gdb_apart.py.
 
 * The question for gdb as a debug adapter (Rust over DAP) lists every file
   gdb would load: the folder's .gdbinit, the scripts beside the program and

@@ -963,8 +963,10 @@ folder only what the box showed and you chose @samp{Run it} for.  The editor
 pins gdb's auto-load trust to gdb's own default (the places of the system
 stay) and then admits each file the box listed by its resolved path, so a
 file that was not shown does not run, whatever its name, wherever gdb looks
-for it and whenever it appeared; the safe-path your own @file{~/.gdbinit}
-sets does not apply.  A file the box showed and that changed while the
+for it and whenever it appeared.  The safe-path your own @file{~/.gdbinit}
+sets does not apply: what it trusts outside the folder, such as a folder of
+pretty-printers, is not loaded, and the box says so; the places gdb trusts
+by default stay.  A file the box showed and that changed while the
 question was open is not run: the start is refused and says which file.
 With nothing listed there is no question and nothing of the folder runs.
 
@@ -1031,9 +1033,8 @@ command is said at the start instead of after its 30 seconds.
 @tab Only when you choose @samp{Run it}, loaded by xwpe's own commands.
 @samp{Use mine} loads none of them.
 @item gdb as a Rust adapter @tab @file{.gdbinit}
-@tab Only if your gdb settings allow auto-load from this folder (the
-auto-load safe-path).  The box says so, and offers @samp{Use mine}, which
-starts gdb with none of the folder's files.
+@tab Only when you choose @samp{Run it}, which admits the files the box
+listed.  @samp{Use mine} starts gdb with none of the folder's files.
 @item lldb-dap @tab @file{.lldbinit}
 @tab Only if your @file{~/.lldbinit} sets @code{target.load-cwd-lldbinit}.
 @item dbx @tab @file{.dbxinit} @tab Always.

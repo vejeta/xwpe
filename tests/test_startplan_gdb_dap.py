@@ -53,8 +53,16 @@ class DapFolder(Folder):
         (self.home / ".gdbinit").write_text(HOME_INIT % self.home_ran)
         (self.ws / ".gdbinit").write_text("shell %s\n" % self.touch_line())
 
-    def session(self, seed=SEED_RS, filename="main.rs"):
-        return super().session(filename, seed)
+    def session(self, seed=SEED_RS, filename="main.rs", size=None):
+        if size is None:
+            return super().session(filename, seed)
+        env = {"HOME": str(self.home), "XWPE_UI_TRACE": str(self.trace)}
+        return WpeSession(str(self.ws), seed, filename=filename, env_extra=env,
+                          cols=size[0], rows=size[1])
+
+    def trust_nothing(self):
+        """The user's own ~/.gdbinit trusts no folder."""
+        (self.home / ".gdbinit").write_text("shell touch %s\n" % self.home_ran)
 
     def canary(self):
         """The real gdb started in the folder fires both markers, or skip."""
@@ -234,6 +242,91 @@ def test_gdb_dap_an_embedded_script_changed_while_the_box_is_open_does_not_run(t
     assert asked, "the question did not show the script:\n" + screen
     assert said, "the refusal was not said:\n" + screen
     assert not emb.exists(), "the changed script ran"
+
+
+# @scenario SC-debug-115
+def test_gdb_dap_run_it_runs_the_file_when_the_users_gdb_trusts_no_folder(tmp_path):
+    """The listed file is admitted whatever the user's own safe-path says, so
+    the box no longer says gdb runs it only if his settings allow it."""
+    folder = DapFolder(tmp_path)
+    folder.trust_nothing()
+    with folder.session() as s:
+        box = _debug_box(s, BOX_TITLE)
+        s.key(RUN_IT, delay=0.8)
+        ran = _wait(s, folder.ran.exists, STOP_S)
+    assert "allow auto-load from this" not in " ".join(box.split()), box
+    assert ran, "Run it did not run the file it showed:\n" + folder.traced()
+
+
+# @scenario SC-debug-115
+def test_gdb_dap_run_it_is_offered_at_80x24_with_two_files_listed(tmp_path):
+    """The editor's own words keep the rest of the folder out and are not in
+    the command shown: Run it is offered however many files are listed, and
+    it runs both."""
+    folder = DapFolder(tmp_path)
+    late = tmp_path / "beside-ran"
+    name, text = PLANTED["beside_py"]
+    (folder.ws / name).write_text(text % str(late))
+    with folder.session(size=(80, 24)) as s:
+        box = _debug_box(s, BOX_TITLE)
+        buttons = [r for r in box.splitlines() if "Use mine" in r and "Cancel" in r]
+        assert buttons and "Run it" in buttons[0], box
+        assert "No other file of the folder, nor one your ~/.gdbinit trusts, runs." in \
+            " ".join(box.split()), box
+        s.key(RUN_IT, delay=0.8)
+        both = _wait(s, lambda: folder.ran.exists() and late.exists(), STOP_S)
+    assert both, "Run it did not run both files:\n" + folder.traced()
+
+
+def _touch_all(folder):
+    """Give every file of the folder a new time and the same text."""
+    for entry in folder.ws.iterdir():
+        if entry.is_file():
+            os.utime(str(entry), (1000000, 1000000))
+
+
+# @scenario SC-debug-115
+@pytest.mark.parametrize("kind", ["file", "text"])
+def test_gdb_dap_a_new_time_with_the_same_text_is_no_change(tmp_path, kind):
+    """The time of a script file, or of the program that carries a script,
+    changes while the box is open and the text does not: Run it runs it."""
+    folder = DapFolder(tmp_path)
+    (folder.ws / ".gdbinit").unlink()
+    marker = tmp_path / "emb-ran"
+    if kind == "file":
+        (folder.ws / "emb.py").write_text(PY_TOUCH % str(marker))
+        seed = _embedded_seed("emb.py")
+    else:
+        raw = b"\x04inline\n" + (PY_TOUCH % str(marker)).encode().rstrip(b"\n") + b"\x00"
+        literal = "".join("\\x%02x" % b for b in raw)
+        seed = ('fn main() {}\n#[used]\n#[link_section = ".debug_gdb_scripts"]\n'
+                'static S: [u8; %d] = *b"%s";\n' % (len(raw), literal))
+    with folder.session(seed=seed) as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        asked = wait_screen(s, "debug_gdb_scripts", tmo=BOX_WAIT)
+        _touch_all(folder)
+        s.key(RUN_IT, delay=0.8)
+        ran = _wait(s, marker.exists, STOP_S)
+        screen = _screen(s)
+    assert asked, "the question did not show the script:\n" + screen
+    assert ran, "a new time with the same text was refused:\n" + screen
+
+
+# @scenario SC-debug-115
+def test_gdb_dap_the_refusal_fits_its_box_with_a_long_folder_name(tmp_path):
+    """A long path in the sentence gives way and the words around it stay."""
+    folder = DapFolder(tmp_path)
+    folder.ws = tmp_path / ("w" * 60) / ("x" * 60)
+    folder.ws.mkdir(parents=True)
+    (folder.ws / ".gdbinit").write_text("shell %s\n" % folder.touch_line())
+    with folder.session() as s:
+        _debug_box(s, BOX_TITLE)
+        (folder.ws / ".gdbinit").write_text("shell %s\n# changed\n" % folder.touch_line())
+        s.key(RUN_IT, delay=0.8)
+        said = wait_screen(s, "so the start was", tmo=BOX_WAIT)
+        screen = _screen(s)
+    flat = " ".join(screen.split())
+    assert said and ".gdbinit" in flat and "changed while the question was open" in flat, screen
 
 
 # @scenario SC-debug-115

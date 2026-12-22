@@ -18,6 +18,8 @@
 
 /* The nouns of a refusal; the plan says nothing of one, it reads less. */
 #define STARTPLAN_STARTUP_WHAT "start-up file"
+/* What a file that is gone stamps as: it runs nothing, so it is no change to refuse. */
+#define STARTPLAN_STAMP_ABSENT "absent"
 #define STARTPLAN_PRODUCT_WHAT "build product"
 #define STARTPLAN_PROGRAM_WHAT "program"
 
@@ -1841,6 +1843,25 @@ const char *wpe_startplan_last_refusal(void)
  return startplan_last_refusal;
 }
 
+/* The file the last refusal names, so a site fits it into its box. */
+static char startplan_last_refusal_path[WPE_STARTPLAN_PATH_MAX];
+
+/** wpe_startplan_last_refusal_file - The file the last refusal names, or "". */
+const char *wpe_startplan_last_refusal_file(void)
+{
+ return startplan_last_refusal_path;
+}
+
+/**
+ * wpe_startplan_last_refusal_clear - Forget the last refusal: a site calls it
+ * where a start begins, so a later failure never shows an old sentence.
+ */
+void wpe_startplan_last_refusal_clear(void)
+{
+ startplan_last_refusal[0] = '\0';
+ startplan_last_refusal_path[0] = '\0';
+}
+
 /**
  * startplan_refuse - Say why a step of a planned action did not start.
  * @p: the plan; @why: the reason; @word: the word, or NULL.
@@ -1894,7 +1915,7 @@ int wpe_startplan_start(WpeStartPlan *p, char *const argv[], const WpeStartIo *i
   return -1;
  if (!(run = startplan_running(p)))
   return startplan_refuse(p, WPE_STARTPLAN_REFUSE_JUDGE, NULL);
- startplan_last_refusal[0] = '\0';
+ wpe_startplan_last_refusal_clear();
  if (startplan_apart_breach(run))
   return startplan_refuse(p, startplan_apart_breach(run), NULL);
  if (!wpe_startplan_covers(run, argv, &bad))
@@ -1902,6 +1923,7 @@ int wpe_startplan_start(WpeStartPlan *p, char *const argv[], const WpeStartIo *i
  if ((bad = startplan_reads_changed(run)) != NULL)
  {
   WPE_FMT_SHOWN(startplan_last_refusal, STARTPLAN_CHANGED_FMT, bad);
+  WPE_FMT_SHOWN(startplan_last_refusal_path, "%s", bad);
   return startplan_refuse(p, WPE_STARTPLAN_REFUSE_CHANGED, bad);
  }
  for (n = 0; argv[n]; n++)
@@ -2632,7 +2654,8 @@ static const char *startplan_reads_changed(const WpeStartPlan *run)
   for (a = 0; s->embedded && a < s->nadmit; a++)
   {
    stamp = startplan_stamp(s->admit[a]);
-   changed = !stamp || strcmp(stamp, s->admit_stamp[a]) != 0;
+   changed = !stamp || (strcmp(stamp, STARTPLAN_STAMP_ABSENT) != 0 &&
+                        strcmp(stamp, s->admit_stamp[a]) != 0);
    free(stamp);
    if (changed)
     return s->admit[a];
@@ -2641,7 +2664,7 @@ static const char *startplan_reads_changed(const WpeStartPlan *run)
    continue;
   memset(&now, 0, sizeof now);
   startplan_read_startup(&now, s->resolved);
-  changed = !now.content || strcmp(now.content, s->content) != 0;
+  changed = now.content && !now.refused && !now.too_long && strcmp(now.content, s->content) != 0;
   free(now.content);
   if (changed)
    return s->resolved;
@@ -3140,33 +3163,46 @@ static void startplan_embedded_put_reason(WpeStartPath *s, int err)
 /* Content hashed into a file's stamp when it is no longer than this. */
 #define STARTPLAN_STAMP_HASH_MAX 65536
 #define STARTPLAN_STAMP_LEN      96
+#define STARTPLAN_GDB_SCRIPTS_SECTION ".debug_gdb_scripts"
 #define STARTPLAN_FNV_OFFSET     2166136261u
 #define STARTPLAN_FNV_PRIME      16777619u
 
 /**
- * startplan_stamp - What a file is now: its size, its time and, for a small
- * file, a hash of its text, so a file edited while the box is open reads
- * differently.
+ * startplan_stamp - What a file is now, by its text: a hash of a script's
+ * text, or of the section a program carries, never a time.
  * @path: the file.
+ *
+ * A time that changed with the same text is no change, and a program larger
+ * than a script's limit counts by the section its scripts are in, so a change
+ * past the first part of it is seen.
  * Return: the stamp (malloc'd), or NULL out of memory.
  */
 static char *startplan_stamp(const char *path)
 {
- char text[STARTPLAN_STAMP_LEN], *body;
+ char text[STARTPLAN_STAMP_LEN], *body = NULL;
+ unsigned char raw[WPE_STARTPLAN_READS_MAX];
  WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(STARTPLAN_STARTUP_WHAT, (size_t)STARTPLAN_STAMP_HASH_MAX);
  WpeReadOutcome o;
+ const unsigned char *bytes;
  unsigned int hash = STARTPLAN_FNV_OFFSET;
- struct stat st;
- size_t got = 0, i;
+ size_t got = 0, size = 0, i;
 
- if (stat(path, &st) != 0)
-  return startplan_dup("absent");
- body = wpe_read_text(path, &ask, &got, &o);
- for (i = 0; body && i < got; i++)
-  hash = (hash ^ (unsigned char)body[i]) * STARTPLAN_FNV_PRIME;
+ if (access(path, F_OK) != 0)
+  return startplan_dup(STARTPLAN_STAMP_ABSENT);
+ if (wpe_startplan_elf_section(path, STARTPLAN_GDB_SCRIPTS_SECTION, raw, sizeof raw, &size))
+ {
+  bytes = raw;
+  got = size < sizeof raw ? size : sizeof raw;
+ }
+ else
+ {
+  body = wpe_read_text(path, &ask, &got, &o);
+  bytes = (const unsigned char *)body;
+ }
+ for (i = 0; bytes && i < got; i++)
+  hash = (hash ^ bytes[i]) * STARTPLAN_FNV_PRIME;
  free(body);
- if (WPE_FMT_WHOLE(text, "%lld:%lld:%u", (long long)st.st_size, (long long)st.st_mtime,
-                   hash) != WPE_FMT_OK)
+ if (WPE_FMT_WHOLE(text, "%zu:%u", got, hash) != WPE_FMT_OK)
   return NULL;
  return startplan_dup(text);
 }
@@ -4764,6 +4800,42 @@ const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool)
 #define STARTPLAN_ADMIT_FMT "add-auto-load-safe-path %s"
 
 /**
+ * startplan_guard_word - Add one of the editor's own words that keeps the
+ * rest of the folder out of gdb: the box names it in a line, not in the
+ * command.
+ * Return: 0, or -1 out of memory.
+ */
+static int startplan_guard_word(WpeStartPlan *p, const char *text)
+{
+ if (wpe_startplan_word(p, text, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
+  return -1;
+ p->word[p->nword - 1].guard = 1;
+ return 0;
+}
+
+/** wpe_startplan_word_is_guard - Is word @index one the box names in a line? */
+int wpe_startplan_word_is_guard(const WpeStartPlan *p, int index)
+{
+ return p && index >= 0 && index < p->nword && p->word[index].guard;
+}
+
+/**
+ * wpe_startplan_guarded - Does the start keep the rest of the folder out of
+ * gdb?  True for a gdb adapter with guard words and for a gdb that starts
+ * apart; the box then says what stays out.
+ */
+int wpe_startplan_guarded(const WpeStartPlan *p)
+{
+ int i;
+
+ for (i = 0; p && i < p->nword; i++)
+  if (p->word[i].guard)
+   return 1;
+ return p && p->row && startplan_row_apart(p->row) &&
+        (p->row->load == STARTPLAN_LOAD_GDB || p->row->load == STARTPLAN_LOAD_MI);
+}
+
+/**
  * startplan_run_admit - Give gdb one file the box showed, by its own path.
  * @p: the plan; @path: the file's resolved path.
  * Return: 0, or -1 out of memory or for a path gdb cannot be given safely
@@ -4783,9 +4855,9 @@ static int startplan_run_admit(WpeStartPlan *p, const char *path)
   p->load_refused = WPE_STARTPLAN_LOAD_REFUSED;
   return 0;
  }
- if (wpe_startplan_word(p, STARTPLAN_IEX, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
+ if (startplan_guard_word(p, STARTPLAN_IEX) < 0)
   return -1;
- return wpe_startplan_word(p, cmd, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
+ return startplan_guard_word(p, cmd);
 }
 
 /**
@@ -4809,14 +4881,14 @@ int wpe_startplan_adapter_run(WpeStartPlan *p, const char *tool)
 
  if (!p || !tool || strcmp(tool, STARTPLAN_GDB_TOOL) != 0)
   return 0;
- if (wpe_startplan_word(p, STARTPLAN_IEX, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0 ||
-     wpe_startplan_word(p, STARTPLAN_GDB_PIN, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
+ if (startplan_guard_word(p, STARTPLAN_IEX) < 0 || startplan_guard_word(p, STARTPLAN_GDB_PIN) < 0)
   return -1;
  for (i = 0; i < p->npath; i++)
  {
   s = &p->path[i];
   if (s->role != WPE_PATH_READS)
    continue;
+  p->path[i].note = NULL;       /* the admit makes Run it run the file whatever the user set */
   if (!s->embedded && wpe_startplan_resolve(s->path, startplan_base(p), real, sizeof real) < 0)
   {
    p->load_refused = WPE_STARTPLAN_LOAD_REFUSED;

@@ -1871,6 +1871,8 @@ void e_startcmd_typed(const char *folder, const char *key, const char *text)
 #define E_STARTPLAN_WITH_RUN_REFUSED_FMT "With Run it: %s (%s)"
 #define E_STARTPLAN_DEBUGS_FMT   "Debugs: %s"
 #define E_STARTPLAN_ENV_FMT      "Sets in its environment: %s"
+#define E_STARTPLAN_GUARD_LINE \
+ "No other file of the folder, nor one your ~/.gdbinit trusts, runs."
 #define E_STARTPLAN_NO_RUN_IT_FMT "Run it is not offered: %s"
 #define E_STARTPLAN_RUNS_LINE_FMT "    %s"
 #define E_STARTPLAN_THEN_FMT     "Then runs: %s"
@@ -2177,6 +2179,21 @@ static void e_startplan_lines_debugs(e_startplan_lines *l, const WpeStartPlan *p
 }
 
 /**
+ * e_startplan_lines_guard - What a start of gdb keeps out, in two lines, since
+ * the words that do it are not in the command shown.
+ * @l: the lines; @p: the plan.
+ *
+ * What the user gets: the box says that nothing else of the folder runs, and
+ * that what his own ~/.gdbinit trusts outside the folder is not loaded.
+ */
+static void e_startplan_lines_guard(e_startplan_lines *l, const WpeStartPlan *p)
+{
+ if (!wpe_startplan_guarded(p))
+  return;
+ e_startplan_line_add(l, E_STARTPLAN_KEEP_START, "%s", E_STARTPLAN_GUARD_LINE);
+}
+
+/**
  * e_startplan_lines_env - Each variable the plan adds to the child's
  * environment, in a line of its own, so the user reads it before he answers.
  * @l: the lines; @p: the plan.
@@ -2242,6 +2259,7 @@ static void e_startplan_lines_of(e_startplan_lines *l, const WpeStartPlan *p)
   e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_INSIDE_FMT, inside, p->file);
  e_startplan_lines_debugs(l, p);
  e_startplan_lines_env(l, p);
+ e_startplan_lines_guard(l, p);
  e_startplan_lines_runs(l, p);
  e_startplan_lines_input(l, p);
  if (p->runs_code)
