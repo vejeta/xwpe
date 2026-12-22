@@ -2456,6 +2456,8 @@ static int ai_window_of(const char *model)
   w = e_ai_context_tokens;
  else if (known && known->num_ctx > 0)
   w = known->num_ctx;
+ else if (e_ai_backend != WPE_AI_OLLAMA && known && known->window > 0)
+  w = known->window;          /* a server of the OpenAI shape holds the window it started with: that is it */
  if (known && known->window > 0 && known->window < w)
   w = known->window;
  return w;
@@ -2481,7 +2483,9 @@ int wpe_ai_window_known(void)
 {
  if (e_ai_backend == WPE_AI_OLLAMA)
   return 1;
- return ai_configured_window_usable();
+ if (ai_configured_window_usable())
+  return 1;
+ return e_ai_backend == WPE_AI_OPENAI && wpe_ai_window_measured(e_ai_model ? e_ai_model : "");
 }
 
 void wpe_ai_tokens_short(int tokens, char *buf, size_t n)
@@ -2887,7 +2891,9 @@ static void ai_parse_line(int backend, const char *line, size_t len,
        many deltas before any content -- and a reply can be reasoning-only.  Keep
        it as the fallback (same as Ollama's "thinking") so such a turn shows the
        reasoning rather than nothing ("(no answer)"). */
-    if (think && json_object_object_get_ex(d, "reasoning", &rsn)) {
+    /* llama-server names the same stream reasoning_content (its default reasoning format). */
+    if (think && (json_object_object_get_ex(d, "reasoning", &rsn) ||
+                  json_object_object_get_ex(d, "reasoning_content", &rsn))) {
      const char *s = json_object_get_string(rsn);
      if (s && *s) *think = ai_strdup(s);
     }
@@ -3447,7 +3453,20 @@ struct wpe_ai_profile_get {
  wpe_ai_profile_fn done;
  void             *ud;
  char             *model;
+ int               openai;     /* 1: a server of the OpenAI shape, asked at /models then at /props */
+ int               props;      /* 1: the /props question is the one in flight */
 };
+
+/* The fields in which servers of the OpenAI shape say the window a model is served at.  llama-server
+   (meta.n_ctx, the window of one slot; n_ctx_train is the model's own, not the server's), vLLM
+   (max_model_len), LM Studio (loaded_context_length). */
+#define AI_OPENAI_META "meta"
+#define AI_OPENAI_META_WINDOW "n_ctx"
+#define AI_OPENAI_VLLM_WINDOW "max_model_len"
+#define AI_OPENAI_LMSTUDIO_WINDOW "loaded_context_length"
+/* llama-server's own question for the same figure, when its list carries no meta. */
+#define AI_PROPS_PATH "/props"
+#define AI_PROPS_SETTINGS "default_generation_settings"
 
 /**
  * ai_window_from_json - The window a JSON number names, or 0 when it names none.
@@ -3489,6 +3508,67 @@ static int ai_profile_context_length(struct json_object *o)
    found = ai_window_from_json(val);
  }
  return found;
+}
+
+/**
+ * ai_window_of_entry - The window one entry of a server's list of models says, or 0.
+ * @entry: one element of `data`.
+ *
+ * The three shapes are told apart by the field each uses; an entry that names none says nothing.
+ */
+static int ai_window_of_entry(struct json_object *entry)
+{
+ struct json_object *meta, *val;
+ int w = 0;
+ if (json_object_get_type(entry) != json_type_object)
+  return 0;
+ if (json_object_object_get_ex(entry, AI_OPENAI_META, &meta) &&
+     json_object_get_type(meta) == json_type_object &&
+     json_object_object_get_ex(meta, AI_OPENAI_META_WINDOW, &val))
+  w = ai_window_from_json(val);
+ if (!w && json_object_object_get_ex(entry, AI_OPENAI_VLLM_WINDOW, &val))
+  w = ai_window_from_json(val);
+ if (!w && json_object_object_get_ex(entry, AI_OPENAI_LMSTUDIO_WINDOW, &val))
+  w = ai_window_from_json(val);
+ return w;
+}
+
+/**
+ * ai_profile_window_from_list - The window the server's list of models gives @model.
+ * @o: the answer of /models; @model: the model's name.
+ * Return: tokens, or 0 when the list says none.
+ *
+ * The entry named @model; a server that serves one model and names it otherwise (an alias, a path) is
+ * read through its only entry.
+ */
+static int ai_profile_window_from_list(struct json_object *o, const char *model)
+{
+ struct json_object *data, *entry, *id;
+ size_t i, n;
+ if (!json_object_object_get_ex(o, "data", &data) || json_object_get_type(data) != json_type_array)
+  return 0;
+ n = json_object_array_length(data);
+ for (i = 0; i < n; i++) {
+  entry = json_object_array_get_idx(data, i);
+  if (json_object_get_type(entry) == json_type_object && json_object_object_get_ex(entry, "id", &id) &&
+      json_object_get_type(id) == json_type_string && !strcmp(json_object_get_string(id), model))
+   return ai_window_of_entry(entry);
+ }
+ return n == 1 ? ai_window_of_entry(json_object_array_get_idx(data, 0)) : 0;
+}
+
+/**
+ * ai_profile_window_from_props - The window llama-server's /props gives.
+ * @o: the answer; return tokens, or 0.
+ */
+static int ai_profile_window_from_props(struct json_object *o)
+{
+ struct json_object *settings, *val;
+ if (!json_object_object_get_ex(o, AI_PROPS_SETTINGS, &settings) ||
+     json_object_get_type(settings) != json_type_object ||
+     !json_object_object_get_ex(settings, AI_OPENAI_META_WINDOW, &val))
+  return 0;
+ return ai_window_from_json(val);
 }
 
 /**
@@ -3588,6 +3668,63 @@ static void ai_profile_pin_unknown(const char *model)
  ai_profile_remember(model, 0, 0, 0);
 }
 
+static void ai_profile_got(const wpe_http_got *got, void *ud);
+
+/**
+ * ai_profile_openai_finish - The window of a server of the OpenAI shape is known, or is not: tell the owner.
+ * @p: the pending ask, freed here; @window: tokens, 0 when no answer named one; @why: the reason when the
+ * server did not answer.
+ */
+static void ai_profile_openai_finish(struct wpe_ai_profile_get *p, int window, const char *why)
+{
+ if (window > 0)
+  wpe_ai_trace("profile model=%s window=%d effective=%d", p->model, window, window);
+ else
+  wpe_ai_trace("profile model=%s says no window%s%s", p->model, why[0] ? ": " : "", why);
+ ai_profile_remember(p->model, window, 0, 0);
+ p->get = NULL;
+ p->done(window, why, p->ud);
+ free(p->model);
+ free(p);
+}
+
+/**
+ * ai_profile_openai_got - A server of the OpenAI shape answered /models or /props.
+ * @got: the answer; @p: the pending ask.
+ *
+ * What the user gets: the window of llama.cpp, vLLM and LM Studio is known as Ollama's is, with no
+ * setting, so the gauge, the fold and the refusal use it.  The list is read first; when it names no
+ * window llama-server's /props is asked once.  A server that says nothing leaves the window as the
+ * user's setting or the default gives it.
+ */
+static void ai_profile_openai_got(const wpe_http_got *got, struct wpe_ai_profile_get *p)
+{
+ struct json_object *o = NULL;
+ int window = 0;
+ char why[AI_LISTING_WHY_MAX] = "", err[AI_LISTING_WHY_MAX] = "", *hdrs[AI_LIST_HEADERS_MAX + 1];
+ int i, nh;
+ if (got->how == WPE_HTTP_GOT_DONE && got->status == 200)
+  o = json_tokener_parse(got->body);
+ if (o) {
+  window = p->props ? ai_profile_window_from_props(o) : ai_profile_window_from_list(o, p->model);
+  json_object_put(o);
+ } else if (got->why && *got->why) {
+  WPE_FMT_SHOWN(why, "%s", got->why);
+ }
+ if (window > 0 || p->props || !o) {
+  ai_profile_openai_finish(p, window, why);
+  return;
+ }
+ p->props = 1;                                       /* the list named none: llama-server's /props, once */
+ nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
+ hdrs[nh] = NULL;
+ p->get = wpe_http_get_start(e_ai_endpoint, AI_PROPS_PATH, (const char *const *)hdrs, WPE_AI_PROFILE_WAIT_MS, 0,
+                             ai_profile_got, p, err, sizeof err);
+ for (i = 0; i < nh; i++) free(hdrs[i]);
+ if (!p->get)
+  ai_profile_openai_finish(p, 0, err);
+}
+
 /**
  * ai_profile_got - /api/show answered: remember the window, tell the owner.
  * @got: the answer; @ud: the pending ask.
@@ -3599,6 +3736,10 @@ static void ai_profile_got(const wpe_http_got *got, void *ud)
  int window = 0, num_ctx, think;
  char why[AI_LISTING_WHY_MAX];
  why[0] = '\0';
+ if (p->openai) {
+  ai_profile_openai_got(got, p);
+  return;
+ }
  if (got->how == WPE_HTTP_GOT_DONE && got->status == 200)
   o = json_tokener_parse(got->body);
  if (o) {
@@ -3641,7 +3782,7 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, wpe_ai_profile_f
   done(known->window, "", ud);            /* already asked about this model */
   return NULL;
  }
- if (e_ai_backend != WPE_AI_OLLAMA || !*model) {
+ if ((e_ai_backend != WPE_AI_OLLAMA && e_ai_backend != WPE_AI_OPENAI) || !*model) {
   done(0, "", ud);                        /* nothing to ask the server */
   return NULL;
  }
@@ -3650,6 +3791,7 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, wpe_ai_profile_f
  p->done = done;
  p->ud = ud;
  p->model = ai_strdup(model);
+ p->openai = e_ai_backend == WPE_AI_OPENAI;
  b = json_object_new_object();
  json_object_object_add(b, "model", json_object_new_string(model));
  body = ai_strdup(json_object_to_json_string_ext(b, JSON_C_TO_STRING_PLAIN));
@@ -3657,10 +3799,16 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, wpe_ai_profile_f
  nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
  hdrs[nh] = NULL;
  err[0] = '\0';
- ai_make_path(e_ai_backend, "/api/show", path, sizeof path);
- p->get = wpe_http_request_start("POST", e_ai_endpoint, path, body,
-                                 (const char *const *)hdrs, WPE_AI_PROFILE_WAIT_MS, 0,
-                                 ai_profile_got, p, err, sizeof err);
+ if (p->openai) {
+  ai_make_path(e_ai_backend, "/models", path, sizeof path);
+  p->get = wpe_http_request_start("GET", e_ai_endpoint, path, NULL, (const char *const *)hdrs,
+                                  WPE_AI_PROFILE_WAIT_MS, 0, ai_profile_got, p, err, sizeof err);
+ } else {
+  ai_make_path(e_ai_backend, "/api/show", path, sizeof path);
+  p->get = wpe_http_request_start("POST", e_ai_endpoint, path, body,
+                                  (const char *const *)hdrs, WPE_AI_PROFILE_WAIT_MS, 0,
+                                  ai_profile_got, p, err, sizeof err);
+ }
  free(body);
  for (i = 0; i < nh; i++) free(hdrs[i]);
  if (!p->get) {

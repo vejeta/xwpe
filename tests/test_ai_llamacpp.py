@@ -1,0 +1,235 @@
+"""The editor works with llama.cpp's server as it does with Ollama: no setting, no key.
+
+A stand-in of llama-server answers with the shape of the real one (copied once from the machine's own
+server, with no generation): `/v1/models` carries `data[].meta.n_ctx`, `/props` carries
+`default_generation_settings.n_ctx`, a request with no key is served, a reasoning model streams
+`reasoning_content`, and a prompt past the window is refused with `exceeds the available context size`.
+Other servers of the same shape say the window their own way (vLLM `max_model_len`, LM Studio
+`loaded_context_length`).  The rows read the editor's trace, which says the window each turn was sized for.
+"""
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from build_config import requires
+from wpe_driver import WpeSession, ALT, wait_trace, pane_rows, pane_logical_lines
+
+SEED = "int main(void){return 0;}\n"
+POLL_S = 40
+MODEL = "qwen4-35b-a3b"
+WINDOW = 65536
+SLIDE = 100
+SLIDES = 5
+
+pytestmark = requires("enable-ai")
+
+# What llama-server answers at /v1/models (the machine's own, kept as it was, the window per slot).
+LLAMA_ENTRY = {"id": MODEL, "aliases": [MODEL], "tags": [], "object": "model",
+               "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+               "created": 1797981801, "owned_by": "llamacpp",
+               "meta": {"vocab_type": 2, "n_vocab": 248320, "n_ctx": WINDOW, "n_ctx_train": 1048576,
+                        "n_embd": 2048, "n_params": 56376690560, "size": 32025533952,
+                        "ftype": "IQ4_XS - 4.25 bpw"}}
+LLAMA_PROPS = {"default_generation_settings": {"params": {"seed": 4294967295, "temperature": 1.0},
+                                               "n_ctx": WINDOW}, "total_slots": 2, "model_alias": MODEL}
+EXCEEDED = {"error": {"code": 400, "type": "exceed_context_size_error", "n_prompt_tokens": 70000,
+                      "n_ctx": WINDOW,
+                      "message": "request (70000 tokens) exceeds the available context size (%d tokens), "
+                                 "try increasing it" % WINDOW}}
+
+
+def vllm_entry(window):
+    return {"id": MODEL, "object": "model", "created": 1, "owned_by": "vllm", "root": MODEL,
+            "max_model_len": window}
+
+
+def lmstudio_entry(window):
+    return {"id": MODEL, "object": "model", "owned_by": "organization_owner",
+            "loaded_context_length": window, "max_context_length": 4 * window}
+
+
+class Llama(threading.Thread):
+    """A llama-server stand-in on the loopback: lists, props, chat; records what it was asked."""
+
+    def __init__(self, entry=None, props=None, replies=None, exceed_over=0, listing_extra=None):
+        super().__init__(daemon=True)
+        self.entry = LLAMA_ENTRY if entry is None else entry
+        self.props = props
+        self.replies = replies or ["DONE ok"]
+        self.exceed_over = exceed_over
+        self.paths = []
+        self.authorization = []
+        self.bodies = []
+        self.exceeded = 0
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def log_message(self, *a):
+                pass
+
+            def _json(self, status, obj):
+                body = json.dumps(obj).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                outer.paths.append(self.path)
+                outer.authorization.append(self.headers.get("Authorization", ""))
+                if self.path.endswith("/v1/models"):
+                    data = [] if outer.entry == [] else [outer.entry]
+                    self._json(200, {"models": [], "object": "list", "data": data})
+                elif self.path == "/props" and outer.props is not None:
+                    self._json(200, outer.props)
+                else:
+                    self._json(404, {"error": {"code": 404, "message": "File Not Found"}})
+
+            def do_POST(self):
+                outer.paths.append(self.path)
+                outer.authorization.append(self.headers.get("Authorization", ""))
+                n = int(self.headers.get("Content-Length", 0))
+                raw = self.rfile.read(n).decode("utf-8", "replace")
+                outer.bodies.append(raw)
+                if outer.exceed_over and len(raw) > outer.exceed_over:
+                    outer.exceeded += 1
+                    self._json(400, EXCEEDED)
+                    return
+                i = len(outer.bodies) - outer.exceeded - 1
+                text = outer.replies[min(i, len(outer.replies) - 1)]
+                deltas = text if isinstance(text, list) else [{"content": text}]
+                body = "".join("data: %s\n\n" % json.dumps({"choices": [{"delta": d}]}) for d in deltas)
+                body += 'data: {"choices":[{"delta":{},"finish_reason":"stop"}],' \
+                        '"usage":{"prompt_tokens":120,"completion_tokens":12}}\n\ndata: [DONE]\n\n'
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+
+    @property
+    def url(self):
+        return "http://127.0.0.1:%d/v1" % self.httpd.server_address[1]
+
+    def run(self):
+        self.httpd.serve_forever()
+
+    def stop(self):
+        self.httpd.shutdown()
+
+
+def _env(tmp_path, srv, **more):
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "openai", "XWPE_AI_ENDPOINT": srv.url,
+           "XWPE_AI_MODEL": MODEL, "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+    env.update(more)
+    return env
+
+
+def _trace(tmp_path):
+    t = tmp_path / "ai.trace"
+    return t.read_text() if t.exists() else ""
+
+
+def _data_file(tmp_path):
+    lines = ["line %03d of the data file, padded out to some length" % i for i in range(1, 6 * SLIDE)]
+    (tmp_path / "data.txt").write_text("\n".join(lines) + "\n")
+
+
+def _run_agent(tmp_path, srv, task="read the data file", **more):
+    """One agent run against @srv, to its end; (trace, pane text as logical lines)."""
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv, **more)) as s:
+        s.key(ALT.AI); s.key("g", delay=0.5)
+        s.key(task); s.key("\r", delay=0.8)
+        assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S), _trace(tmp_path)
+        pane = "\n".join(pane_logical_lines(pane_rows(s.display())))
+    return _trace(tmp_path), pane
+
+
+def _windows(trace):
+    return [int(n) for n in re.findall(r"agent turn=\d+ .* ctx=(\d+) ", trace)]
+
+
+@pytest.fixture
+def server():
+    made = []
+
+    def make(**how):
+        srv = Llama(**how)
+        srv.start()
+        made.append(srv)
+        return srv
+    yield make
+    for srv in made:
+        srv.stop()
+
+
+# @scenario SC-ai-agent-150
+@pytest.mark.parametrize("entry", [LLAMA_ENTRY, vllm_entry(WINDOW), lmstudio_entry(WINDOW)],
+                         ids=["llama.cpp", "vllm", "lm-studio"])
+def test_the_window_is_read_from_the_servers_list_of_models(tmp_path, server, entry):
+    """No AIContextTokens: the gauge, the fold and the refusal are sized for the window the server says."""
+    srv = server(entry=entry)
+    trace, _ = _run_agent(tmp_path, srv)
+    assert _windows(trace) == [WINDOW], trace
+    assert "profile model=%s window=%d" % (MODEL, WINDOW) in trace, trace
+
+
+# @scenario SC-ai-agent-150
+def test_a_list_with_no_meta_is_followed_by_props(tmp_path, server):
+    srv = server(entry={"id": MODEL, "object": "model"}, props=LLAMA_PROPS)
+    trace, _ = _run_agent(tmp_path, srv)
+    assert _windows(trace) == [WINDOW], trace
+    assert "/props" in srv.paths, srv.paths
+
+
+# @scenario SC-ai-agent-150
+def test_a_server_that_says_nothing_about_its_window_stays_as_it_was(tmp_path, server):
+    srv = server(entry={"id": MODEL, "object": "model"})
+    trace, _ = _run_agent(tmp_path, srv)
+    windows = _windows(trace)
+    assert len(windows) == 1 and windows[0] != WINDOW, trace
+    assert "agent end reason=done" in trace, trace
+
+
+# @scenario SC-ai-agent-150
+def test_a_window_the_user_set_is_kept_when_it_is_smaller(tmp_path, server):
+    srv = server()
+    trace, _ = _run_agent(tmp_path, srv, XWPE_AI_CONTEXT_TOKENS="16384")
+    assert _windows(trace) == [16384], trace
+
+
+# @scenario SC-ai-agent-150
+def test_a_turn_with_no_key_set_is_served_and_sends_no_authorization(tmp_path, server):
+    srv = server()
+    trace, pane = _run_agent(tmp_path, srv, OPENAI_API_KEY="")
+    assert "agent end reason=done" in trace, trace
+    assert srv.bodies, "the server was never asked for a turn"
+    assert not any(srv.authorization), srv.authorization
+
+
+# @scenario SC-ai-agent-150
+def test_a_reasoning_server_shows_its_reasoning_when_it_says_nothing_else(tmp_path, server):
+    """llama-server streams the chain of thought as reasoning_content: where Ollama's thinking goes."""
+    srv = server(replies=[[{"reasoning_content": "weighing the two ways "},
+                           {"reasoning_content": "REASONWORDS"}]])
+    trace, pane = _run_agent(tmp_path, srv)
+    assert "REASONWORDS" in pane, "the reasoning of the server was dropped:\n" + pane
+    assert "(no answer)" not in pane, pane
+
+
+# @scenario SC-ai-agent-150
+def test_a_prompt_past_the_window_is_folded_and_sent_again_as_ollamas_is(tmp_path, server):
+    """The server's words ("exceeds the available context size") are met as Ollama's are."""
+    _data_file(tmp_path)
+    reads = ["TOOL read_file data.txt:%d-%d" % (1 + i * SLIDE, (i + 1) * SLIDE) for i in range(SLIDES)]
+    srv = server(replies=reads + ["DONE read it"], exceed_over=14000)
+    trace, pane = _run_agent(tmp_path, srv)
+    assert srv.exceeded, "the stand-in never refused a body: %s" % [len(b) for b in srv.bodies]
+    assert "agent exceeded n=1" in trace and "agent fold dropped=" in trace, trace
+    assert "agent end reason=done" in trace, trace

@@ -166,6 +166,14 @@ Bugs fixed in 1.6.x:
   out and the status row says how many bytes were left out. A terminal
   without bracketed paste sends the bytes as typed keys, as before.
   Rows: tests/test_paste_crlf.py, tests/test_ai_chat_input_paste_limit.py.
+* llama.cpp's server (and vLLM and LM Studio) through the OpenAI-compatible
+  backend now gives the editor its window as Ollama does: it is read from the
+  server's list of models (`meta.n_ctx`, `max_model_len`,
+  `loaded_context_length`, else llama-server's /props), so the context gauge,
+  the folding of a long task and the refusal of one that cannot fit work with
+  no AIContextTokens set.  A server that says nothing leaves things as they
+  were.  The reasoning such a server streams as `reasoning_content` is shown
+  where Ollama's thinking is.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.
