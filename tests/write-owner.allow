@@ -18,8 +18,7 @@ we_prog.c|r4:e_prj_save_file|1|P3|a build save
 we_prog.c|r4:e_run_sh|1|P3|a build save
 
 # not the user's text
-we_edit.c|r2:wpe_paint_hold_watch|1|keep|the test hold the loop watches, opened for reading and writing so it is never at end of file; nothing is written to it and no text of the user's
-we_testseam.c|r2:wpe_test_hold_on_fifo|1|keep|the one hold on a fifo a test named in its own environment, opened for reading and writing so it is never at end of file; nothing is written to it and no text of the user's
+we_testseam.c|r2:wpe_test_hold_open|1|keep|the one hold on a fifo a test named in its own environment, opened for reading and then for writing so it is never at end of file; nothing is written to it and no text of the user's
 we_gitwatch.c|r2:gw_copy_out|1|keep|a held file's copy in the watch's own held folder, made exclusively, never through a link
 we_gitwatch.c|r2:gw_ledger|1|keep|the ledger line of a held entry, in the watch's own held folder
 we_gitwatch.c|r2:gw_replace_file|1|keep|the start's own bytes put back into a file of git's data under a name of its own and renamed over it, below a folder descriptor, never through a link

@@ -47,6 +47,7 @@ we_fl_unix.c|r22a:WpeGrepFile|1|P3c|every entry of a folder
 
 # not a name a user, a folder, a model or a server chose
 we_debug.c|r22a:e_d_debugger_pid_read|1|keep|a file the editor wrote in its own 0700 temporary folder
+we_testseam.c|r22b:wpe_test_hold_open|1|keep|the hold's fifo, named by a test in its own environment and opened without blocking, with a trace on; nothing is read from it but the release, and no user, model or server chooses that name
 we_debug.c|r22b:e_d_script_connect|4|keep|the debugger's own pipes and terminal, in the editor's 0700 temporary folder
 we_debug.c|r22c:e_find_supported_jdk|1|keep|lists fixed system folders for a JDK and opens no file
 we_debug.o|r22k:glob|1|keep|e_find_supported_jdk

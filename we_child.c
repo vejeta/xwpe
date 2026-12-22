@@ -39,6 +39,7 @@
 #include "we_childsig.h"
 #include "we_contain_proto.h"
 #include "we_path.h"
+#include "we_read.h"
 #include "we_fmt.h"
 #include "we_fdloop.h"
 #include "we_testseam.h"
@@ -2570,27 +2571,30 @@ typedef struct {
  */
 int wpe_child_bad_interpreter(const char *prog, char *interp, size_t n)
 {
- char head[WPE_CHILD_SHEBANG_MAX];
- ssize_t got;
- size_t from = 2, to = 0;
- int fd;
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT("program", WPE_CHILD_SHEBANG_MAX);
+ WpeReadOutcome outcome;
+ char *head;
+ size_t got = 0, from = 2, to = 0;
 
  if (!prog || !strchr(prog, '/') || n < 2)
   return(0);
- fd = open(prog, O_RDONLY);
- if (fd < 0)
+ /* The look is the files owner's: a regular file only, opened without
+    waiting, so a fifo or a device of that name never blocks the editor. */
+ head = wpe_read_text(prog, &ask, &got, &outcome);
+ if (!head)
   return(0);
- got = read(fd, head, sizeof head - 1);
- close(fd);
  if (got < 3 || head[0] != '#' || head[1] != '!')
+ {
+  free(head);
   return(0);
- head[got] = '\0';
- while (head[from] == ' ' || head[from] == '\t')
+ }
+ while (from < got && (head[from] == ' ' || head[from] == '\t'))
   from++;
- while (head[from] && head[from] != ' ' && head[from] != '\t' && head[from] != '\n' &&
+ while (from < got && head[from] != ' ' && head[from] != '\t' && head[from] != '\n' &&
         to < n - 1)
   interp[to++] = head[from++];
  interp[to] = '\0';
+ free(head);
  return(to > 0 && access(interp, F_OK) != 0);
 }
 

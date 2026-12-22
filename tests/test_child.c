@@ -46,6 +46,7 @@
 #include "../we_fdloop.h"
 #define TEST_WANT_CHILD_STATE   /* the process table, for "has it ended" and "is it reaped" */
 #include "test_watchdog.h"
+#include "testdir.h"
 
 extern char **environ;  /* the sandbox child's environment; macOS's unistd.h does not declare it */
 
@@ -2923,6 +2924,34 @@ static void run_row(void (*row)(void))
 	row();
 }
 
+/* A program named by a fifo is never opened to look for its interpreter: a
+   plain open of a fifo with no writer waits for ever, and the editor looks at
+   every program it says a sentence for.  The watchdog ends a row that waits. */
+static void test_a_fifo_named_as_a_program_is_not_opened_to_look_for_its_interpreter(void)
+{
+	char dir[TEST_DIR_PATH_SIZE], path[TEST_DIR_PATH_SIZE], interp[PATH_MAX];
+	FILE *fh;
+
+	if (test_dir_make(dir, sizeof dir, "bad-interp") != 0)
+		return;
+	if (test_path_join(path, sizeof path, dir, "fifo") != 0)
+		return;
+	chk("the fifo is made", mkfifo(path, 0600), 0);
+	chk("a fifo has no interpreter to look for",
+	    wpe_child_bad_interpreter(path, interp, sizeof interp), 0);
+	if (test_path_join(path, sizeof path, dir, "script") != 0)
+		return;
+	fh = fopen(path, "w");
+	if (fh != NULL) {
+		fputs("#!/nonexistent/interp\n", fh);
+		fclose(fh);
+	}
+	chk("a script whose interpreter is absent is found",
+	    wpe_child_bad_interpreter(path, interp, sizeof interp), 1);
+	chk_true("and the interpreter is named", strcmp(interp, "/nonexistent/interp") == 0);
+	test_dir_remove_tree(dir);
+}
+
 static void test_what_a_start_leaves_follows_its_policy(void)
 {
 	/* The rows wait out the grace several times: the group has its own
@@ -2998,6 +3027,7 @@ int main(int argc, char **argv)
 	run_row(test_a_side_pty_is_the_debuggers_and_no_other_childs);
 	run_row(test_a_pty_child_without_a_session_is_refused_before_the_fork);
 	run_row(test_a_child_whose_terminal_is_taken_says_so_on_it);
+	run_row(test_a_fifo_named_as_a_program_is_not_opened_to_look_for_its_interpreter);
 	run_row(test_the_terminal_refusal_is_said_with_say_failed_off);
 	run_row(test_a_dead_tty_fd_is_refused_before_the_fork);
 	run_row(test_a_tty_fd_that_is_no_terminal_is_refused_before_the_fork);
