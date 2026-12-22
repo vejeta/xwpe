@@ -18,6 +18,7 @@
 #include "linebuf.h"
 #include <locale.h>
 #include <string.h>
+#include <fontconfig/fontconfig.h>
 
 #include "../we_render_glyphs.h"
 
@@ -145,6 +146,16 @@ static void row_plain(void)
       ink_inside("a", 1) == ink_inside("a", 0));
 }
 
+/* Pango, cairo and fontconfig keep their font caches until the process ends.
+ * Given back here, so a run that looks for leaks sees this test's own and
+ * not theirs.  The font map goes first: it holds what the other two keep. */
+static void libraries_let_go(void)
+{
+  pango_cairo_font_map_set_default(NULL);
+  cairo_debug_reset_static_data();
+  FcFini();
+}
+
 int main(void)
 {
   PangoFontDescription *desc;
@@ -177,6 +188,7 @@ int main(void)
   g_object_unref(layout);
   cairo_destroy(cr);
   cairo_surface_destroy(probe);
+  libraries_let_go();
   if (fails)
   {
     printf("test_glyph_ink: %d check(s) failed\n", fails);

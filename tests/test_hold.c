@@ -11,6 +11,7 @@
  */
 #include <stdio.h>
 #include "linebuf.h"
+#include <stdlib.h>
 #include <string.h>
 
 #include "../edit.h"
@@ -24,15 +25,25 @@ int (*fk_mouse)(int g[]);
 int (*fk_u_grab_pointer)(int on);
 EHoldWake (*fk_u_hold_wait)(int bound_ms);
 
-static char log_text[256];
+static char log_text[1024];
 static unsigned long top = 1;
 static int buttons = 1;
 static int waits = 0;
 
+/* What the stubs saw, a blank after each word.  Every hold of the file adds
+ * to it, so a word with no room left ends the test here with its own words
+ * instead of running past the array. */
 static void say(const char *what)
 {
-	strncat(log_text, what, sizeof log_text - strlen(log_text) - 2);
-	strncat(log_text, " ", sizeof log_text - strlen(log_text) - 1);
+	size_t len = strlen(log_text);
+	size_t room = sizeof log_text - len;
+
+	if (strlen(what) + 2 > room)
+	{
+		printf("FAIL: the log of the stubs is full at \"%s\"\n", what);
+		exit(1);
+	}
+	snprintf(log_text + len, room, "%s ", what);
 }
 
 static int stub_mouse(int g[])
