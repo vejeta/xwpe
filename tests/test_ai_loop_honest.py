@@ -443,6 +443,21 @@ def test_a9_parts_that_show_the_same_lines_are_honest_work(tmp_path):
     assert "reason=done" in t, t
 
 
+def test_a18_ranges_that_overlap_and_show_other_text_never_count(tmp_path):
+    (tmp_path / "w.txt").write_text("".join("row %03d of the file\n" % i for i in range(1, 161)))
+    reads = ["TOOL read_file w.txt:%d-%d" % (i * 7 + 1, i * 7 + 100) for i in range(9)]
+    t, _ = run(tmp_path, reads + ["DONE ok"])
+    assert "agent skip" not in t and "same output" not in t and "reason=done" in t, t
+
+
+def test_a19_ranges_past_the_end_again_and_again_are_going_round(tmp_path):
+    (tmp_path / "w.txt").write_text("".join("row %03d of the file\n" % i for i in range(1, 51)))
+    reads = ["TOOL read_file w.txt:1-%d" % (200 + i) for i in range(8)]
+    t, words = run(tmp_path, reads + ["DONE never"])
+    assert "reason=loop" in t, t
+    assert "the run is repeating read_file w.txt:1-203 - stopped (loop)" in words, words
+
+
 def test_a13_a_plan_asks_about_a_file_outside_before_it_looks_at_it(tmp_path):
     out = tmp_path.parent / (tmp_path.name + "-outside.txt")
     out.write_text("secret\n")

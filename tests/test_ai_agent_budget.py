@@ -73,10 +73,24 @@ def _chat(s, question):
     s.key(question); s.key("\r", delay=0.8)
 
 
+# The window of lines one read gives, and how many windows the file has.
+SLIDE_LINES = 100
+SLIDE_MOST = 64
+
+
 def _data_file(tmp_path):
-    """data.txt: 100 numbered lines that read back as a result of about 6 KB."""
-    lines = ["line %03d of the data file, padded out to some length" % i for i in range(1, 101)]
+    """data.txt: numbered lines; a window of 100 of them reads back as a result of about 6 KB."""
+    lines = ["line %03d of the data file, padded out to some length" % i
+             for i in range(1, SLIDE_LINES + SLIDE_MOST + 1)]
     (tmp_path / "data.txt").write_text("\n".join(lines) + "\n")
+
+
+def _slide(i):
+    """The read of the window that starts i lines down: it overlaps the one before
+    and shows other text, so the run never takes it for a repeat.  (A range past the
+    end of a short file gives the same text every time, and asking for it again and
+    again is going round.)"""
+    return "TOOL read_file data.txt:%d-%d" % (i + 1, i + SLIDE_LINES)
 
 
 def _bodies(trace):
@@ -88,8 +102,8 @@ def _bodies(trace):
 def _long_run_reply():
     """A write first, so the ledger has a file to name, then many reads."""
     turns = ["TOOL write_file out.txt\nhello\n@@END"]
-    # Each read names a range of its own, so none is a repeat the run skips.
-    turns += ["TOOL read_file data.txt:1-%d" % (200 + i) for i in range(READS)]
+    # Each read shows other lines, so none is a repeat the run skips.
+    turns += [_slide(i) for i in range(READS)]
     turns += ["DONE all read"]
     return "@@TURN@@".join(turns)
 
@@ -146,7 +160,7 @@ def test_the_newest_result_is_always_sent_and_the_ledger_names_the_written_file(
     ledgers = re.findall(r"mock ledger=(.*)", trace)
     assert ledgers, "no request carried a ledger:\n" + trace
     assert "Files written so far: out.txt" in ledgers[-1], ledgers[-1]
-    assert "read_file data.txt:1-200 -> " in ledgers[-1], ledgers[-1]
+    assert "read_file data.txt:1-100 -> " in ledgers[-1], ledgers[-1]
     assert "wrote out.txt" in ledgers[-1], ledgers[-1]
 
 
@@ -156,7 +170,7 @@ def test_without_a_known_window_nothing_is_folded(tmp_path):
     run is not folded and no request is held to a budget, even with an
     answer room that would leave a known window no input at all."""
     _data_file(tmp_path)
-    reads = ["TOOL read_file data.txt:1-%d" % (200 + i) for i in range(8)]   # none a repeat
+    reads = [_slide(i) for i in range(8)]   # none a repeat
     reply = "@@TURN@@".join(reads + ["DONE ok"])
     env = _env(tmp_path, reply, XWPE_AI_MAX_OUTPUT_TOKENS="30000")
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
@@ -383,7 +397,7 @@ def test_a_cut_that_raises_the_answer_room_past_the_window_ends_the_run_never_se
     answer and leave no input.  The room stays inside the window, and a window
     with no input room left is a refusal, never a budget switched off."""
     _data_file(tmp_path)
-    reads = ["TOOL read_file data.txt:1-%d" % (200 + i) for i in range(12)]   # none a repeat
+    reads = [_slide(i) for i in range(12)]   # none a repeat
     reply = "@@TURN@@".join(reads + ["DONE ok"])
     env = _window_env(tmp_path, reply, room=4096)
     env["XWPE_AI_MOCK_CUT"] = "1"
@@ -434,7 +448,7 @@ def test_a_fold_never_pairs_a_call_with_the_wrong_result_in_a_multi_file_edit(tm
 def _exceed_run(tmp_path, replies=None, **stub):
     """A 32k-window Ollama that refuses what the editor thinks fits."""
     _data_file(tmp_path)
-    srv = _Stub(replies or ["TOOL read_file data.txt:1-%d" % (100 + i) for i in range(5)] + ["DONE read it"],
+    srv = _Stub(replies or [_slide(i) for i in range(5)] + ["DONE read it"],
                 windows={"small": 32768}, **stub)
     srv.start()
     try:
@@ -495,7 +509,7 @@ def test_an_answer_between_two_too_long_answers_starts_the_count_again(tmp_path)
     more room, too long again: the server did answer in between, so this is
     the first such answer again and not the second in a row.  (Only one
     exchange is left to fold, so the run still ends, but on the first answer.)"""
-    reads = ["TOOL read_file data.txt:1-%d" % (100 + i) for i in range(7)]   # none a repeat
+    reads = [_slide(i) for i in range(7)]   # none a repeat
     srv = _exceed_run(tmp_path, replies=reads + ["DONE read it"],
                       special={5: "exceed", 6: "cut", 7: "exceed"})
     trace = _trace(tmp_path)
