@@ -2556,6 +2556,78 @@ typedef struct {
  char text[WPE_CHILD_REASON_SIZE];
 } WpeChildReason;
 
+/* How much of a script is read to find its interpreter's name. */
+#define WPE_CHILD_SHEBANG_MAX 256
+
+/**
+ * wpe_child_bad_interpreter - Is @prog a script whose interpreter is not there?
+ * @prog: a path; @interp, @n: receive the interpreter's path.
+ *
+ * exec reports ENOENT both for a program that is missing and for a script
+ * whose "#!" line names a program that is missing; only the second has a file
+ * to look at.  A shell tells them apart (bash: "bad interpreter", 126).
+ * Return: 1 when @prog starts with "#!" and the interpreter named is absent.
+ */
+int wpe_child_bad_interpreter(const char *prog, char *interp, size_t n)
+{
+ char head[WPE_CHILD_SHEBANG_MAX];
+ ssize_t got;
+ size_t from = 2, to = 0;
+ int fd;
+
+ if (!prog || !strchr(prog, '/') || n < 2)
+  return(0);
+ fd = open(prog, O_RDONLY);
+ if (fd < 0)
+  return(0);
+ got = read(fd, head, sizeof head - 1);
+ close(fd);
+ if (got < 3 || head[0] != '#' || head[1] != '!')
+  return(0);
+ head[got] = '\0';
+ while (head[from] == ' ' || head[from] == '\t')
+  from++;
+ while (head[from] && head[from] != ' ' && head[from] != '\t' && head[from] != '\n' &&
+        to < n - 1)
+  interp[to++] = head[from++];
+ interp[to] = '\0';
+ return(to > 0 && access(interp, F_OK) != 0);
+}
+
+/**
+ * wpe_child_exec_code - The exit of a child whose program could not be
+ * started, as a shell tells it: 127 for a program that is not there (no file,
+ * or a folder in its path that is none), 126 for one that is there and cannot
+ * be run (not executable, a bad format, ...).
+ * @err: the errno of the failed exec.
+ *
+ * The user sees the number where a command's exit is shown (the sandbox's
+ * command line, the assistant's run_command result), so a program with the
+ * wrong permissions is not told as one that is missing.
+ */
+static int wpe_child_exec_code(int err)
+{
+ if (err == ENOENT || err == ENOTDIR)
+  return(WPE_CHILD_SAID_FAILED);
+ return(WPE_CHILD_SAID_NOT_RUN);
+}
+
+/**
+ * wpe_child_exec_exit - The exit of a start that could not exec @prog, the
+ * one rule for the child that has no sandbox and the face that has one.
+ * @prog: the program; @err: the errno of the failed exec.
+ * Return: 126 for a script whose interpreter is missing, else as
+ * wpe_child_exec_code.
+ */
+int wpe_child_exec_exit(const char *prog, int err)
+{
+ char interp[WPE_PATH_SIZE];
+
+ if (err == ENOENT && wpe_child_bad_interpreter(prog, interp, sizeof interp))
+  return(WPE_CHILD_SAID_NOT_RUN);
+ return(wpe_child_exec_code(err));
+}
+
 /* Everything a child can say about itself, in the words the user reads: the
    four heads and the reason of each errno above. */
 typedef struct {
@@ -2563,6 +2635,8 @@ typedef struct {
  WpeChildHead run;               /* "cannot run <program>: " */
  WpeChildHead tty_failed;        /* "cannot give <what> a terminal: " */
  WpeChildHead tty_without;       /* "<what> runs without a controlling terminal: " */
+ WpeChildHead bad_run;           /* "cannot run <program>: bad interpreter <path>: " */
+ int has_bad_run;                /* the program is a script whose interpreter is absent */
  WpeChildReason reason[WPE_CHILD_REASONS];
 } WpeChildSaid;
 
@@ -2658,6 +2732,25 @@ static void wpe_child_reason_make(WpeChildReason *r, int err)
  r->len = strlen(r->text);
 }
 
+/* The longest interpreter path a sentence names. */
+#define WPE_CHILD_INTERP_SHOWN 60
+
+/**
+ * wpe_child_bad_run_make - In the parent: the sentence for a script whose
+ * interpreter is missing, when @prog is one, as bash says it.
+ * @s: the sentences; @prog: the program.
+ */
+static void wpe_child_bad_run_make(WpeChildSaid *s, const char *prog)
+{
+ char interp[WPE_PATH_SIZE], post[WPE_CHILD_INTERP_SHOWN + 32];
+
+ s->has_bad_run = wpe_child_bad_interpreter(prog, interp, sizeof interp);
+ if (!s->has_bad_run)
+  return;
+ (void)WPE_FMT_SHOWN(post, ": bad interpreter %.*s: ", WPE_CHILD_INTERP_SHOWN, interp);
+ wpe_child_head_make(&s->bad_run, WPE_CHILD_RUN_FAILED_PRE, post, prog);
+}
+
 /**
  * wpe_child_said_make - In the parent: the sentences a child may say, for a
  * program that is to have a terminal or whose failures are named to the user
@@ -2680,6 +2773,7 @@ static WpeChildSaid *wpe_child_said_make(const WpeChildSpec *spec)
                      WPE_CHILD_TTY_FAILED_POST, spec->what);
  wpe_child_head_make(&s->tty_without, WPE_CHILD_TTY_WITHOUT_PRE,
                      WPE_CHILD_TTY_WITHOUT_POST, spec->what);
+ wpe_child_bad_run_make(s, spec->argv[0]);
  for (i = 0; i < WPE_CHILD_REASONS; i++)
   wpe_child_reason_make(&s->reason[i], wpe_child_said_errnos[i]);
  return(s);
@@ -3005,22 +3099,6 @@ static WPE_CHILD_NORETURN void wpe_child_stop_saying(const WpeChildSpec *spec,
  _exit(said_code);
 }
 
-/**
- * wpe_child_exec_code - The exit of a child whose program could not be
- * started, as a shell tells it: 127 for a program that is not there, 126 for
- * one that is there and cannot be run (not executable, a bad format, ...).
- * @err: the errno of the failed exec.
- *
- * The user sees the number where a command's exit is shown (the sandbox's
- * command line, the assistant's run_command result), so a program with the
- * wrong permissions is not told as one that is missing.
- */
-static int wpe_child_exec_code(int err)
-{
- if (err == ENOENT || err == ENOTDIR)
-  return(WPE_CHILD_SAID_FAILED);
- return(WPE_CHILD_SAID_NOT_RUN);
-}
 
 /** wpe_child_dup_null - In the child: /dev/null on @fd, opened @flags. */
 static void wpe_child_dup_null(int fd, int flags)
@@ -3624,6 +3702,9 @@ wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
  if (w->failed)
   wpe_child_write_all(STDERR_FILENO, w->failed, w->failed_len);
  errno = exec_err;
+ if (w->said && w->said->has_bad_run && exec_err == ENOENT)
+  wpe_child_stop_saying(spec, w, WPE_CHILD_STAGE_EXEC, &w->said->bad_run,
+                        WPE_CHILD_SAID_NOT_RUN);
  wpe_child_stop_saying(spec, w, WPE_CHILD_STAGE_EXEC,
                        w->said ? &w->said->run : NULL,
                        wpe_child_exec_code(exec_err));

@@ -11509,11 +11509,17 @@ static void contain_say_unstarted(const WpeChild *c, char *buf, size_t n)
  */
 int wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, size_t n)
 {
+ char interp[WPE_PATH_SIZE];
+
  switch (c->outcome) {
  case WPE_CHILD_OUTCOME_NORUN:
   contain_trace_outcome(CONTAIN_TRACE_NORUN, c->outcome_arg);
-  wpe_fmt_shown(buf, n, "%s%s%s%s\n", WPE_CONTAIN_SAY_NO_RUN, prog, WPE_CONTAIN_SAY_NO_RUN_END,
-                strerror(c->outcome_arg));
+  if (c->outcome_arg == ENOENT && wpe_child_bad_interpreter(prog, interp, sizeof interp))
+   wpe_fmt_shown(buf, n, "%s%s%sbad interpreter %s: %s\n", WPE_CONTAIN_SAY_NO_RUN, prog,
+                 WPE_CONTAIN_SAY_NO_RUN_END, interp, strerror(c->outcome_arg));
+  else
+   wpe_fmt_shown(buf, n, "%s%s%s%s\n", WPE_CONTAIN_SAY_NO_RUN, prog, WPE_CONTAIN_SAY_NO_RUN_END,
+                 strerror(c->outcome_arg));
   return 1;
  case WPE_CHILD_OUTCOME_REFUSED:
   contain_say_not_held((unsigned)c->outcome_arg, buf, n);

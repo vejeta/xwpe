@@ -377,6 +377,13 @@ int  wpe_child_reap_install(void);
 void wpe_child_end_from_handler(void);
 int  wpe_child_fd_private(int fd);
 
+/* A start whose exec failed: is @prog a script whose interpreter is missing
+   (its path in @interp), and the exit a shell would give (127 not there, 126
+   there but cannot be run, 126 for that script).  One rule for a child with
+   no sandbox and for the one the helper starts. */
+int  wpe_child_bad_interpreter(const char *prog, char *interp, size_t n);
+int  wpe_child_exec_exit(const char *prog, int err);
+
 /* The wake pipe and the SIGCHLD hold wpe_child_start is built on.  There is
    no pid-based watch: a caller that stops caring about a child releases it
    (wpe_child_release), so the owner keeps following what it let go of. */

@@ -172,6 +172,25 @@ def test_a_command_that_cannot_start_ends_as_a_shell_tells_it_with_or_without_a_
 
 
 # @scenario SC-ai-contain-face-refused
+@pytest.mark.parametrize("env", [{}, {"XWPE_AI_CONTAIN_FORCE": "none"}], ids=["system", "no_sandbox"])
+def test_a_path_through_a_file_is_not_found_and_a_script_without_its_interpreter_says_so(
+        face, workspace, env):
+    """A folder in the path that is a file ends 127 like a missing program, with
+    or without a sandbox; a script that is there whose interpreter is not ends
+    126 and names the interpreter, as bash does."""
+    base = ["--workspace", str(workspace)]
+    through = face(base + ["--", "/etc/passwd/x"], env=env)
+    assert through.returncode == EXIT_NOT_FOUND, (through.returncode, through.stderr)
+    script = workspace / "noint.sh"
+    script.write_text("#!/nonexistent/interp\necho hi\n")
+    script.chmod(stat.S_IRWXU)
+    done = face(base + ["--", str(script)], env=env)
+    said = done.stdout + done.stderr
+    assert done.returncode == EXIT_NOT_RUN, (done.returncode, said)
+    assert "bad interpreter /nonexistent/interp" in said, said
+
+
+# @scenario SC-ai-contain-face-refused
 @pytest.mark.parametrize("options,word", [
     (["--discard", "/tmp/x"], "--discard"),
     (["--swap", "/tmp/a:/tmp/b"], "--swap"),

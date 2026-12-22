@@ -642,7 +642,7 @@ static int face_outcome_code(const WpeChild *c, const FaceRun *run, const char *
  if (wpe_contain_outcome_text(c, prog, said, sizeof said)) {
   fputs(said, stderr);
   if (c->outcome == WPE_CHILD_OUTCOME_NORUN)
-   return c->outcome_arg == ENOENT ? WPE_FACE_EXIT_NOT_FOUND : WPE_FACE_EXIT_NOT_RUN;
+   return wpe_child_exec_exit(prog, c->outcome_arg);   /* 127 or 126: the child's own rule */
   return WPE_FACE_EXIT_REFUSED;
  }
  return face_exit_code(run->status);
