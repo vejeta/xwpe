@@ -4009,6 +4009,23 @@ static int buffer_txn_span_settles(const WpeBufferTxnSpan *span, int *y)
 static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBufferTxnSpan *span,
                                 int y, const STRING **line, int *has_row);
 
+/* How deep the view is asking for a line to decide a breakpoint: the row
+   above only needs its bytes, so that look does not apply the rule again
+   (it would walk the items again for every row above, and again for those). */
+static int buffer_view_depth;
+
+/* The line at row @y as the items before @sp leave it. */
+static int buffer_txn_line_before(WpeBufferTxn *t, BUFFER *b, const WpeBufferTxnSplice *sp, int y,
+                                  const STRING **line)
+{
+ int has_row, r;
+
+ buffer_view_depth++;
+ r = buffer_txn_view_from(t, b, sp->prev, &sp->before, y, line, &has_row);
+ buffer_view_depth--;
+ return(r);
+}
+
 static int buffer_txn_view(WpeBufferTxn *t, BUFFER *b, int y, const STRING **line,
                            int *has_row)
 {
@@ -4027,19 +4044,17 @@ static int buffer_txn_view(WpeBufferTxn *t, BUFFER *b, int y, const STRING **lin
 static int buffer_txn_below_goes(WpeBufferTxn *t, BUFFER *b, const WpeBufferTxnSplice *sp)
 {
  const STRING *l;
- int lines = buffer_txn_item_lines(sp), above_old, above_new, hr, y_above;
+ int lines = buffer_txn_item_lines(sp), above_old, above_new, y_above;
 
  if (sp->detach || buffer_brp(sp->b) == NULL ||
      (sp->m.rec == NULL && sp->step != E_BUFFER_STEP_REPLAY))
   return(0);
  above_old = 1;
  y_above = sp->n_del > 0 ? sp->y + sp->n_del - 1 : sp->y - 1;
- if (y_above >= 0 &&
-     buffer_txn_view_from(t, b, sp->prev, &sp->before, y_above, &l, &hr) == E_BUFFER_OK)
+ if (y_above >= 0 && buffer_txn_line_before(t, b, sp, y_above, &l) == E_BUFFER_OK)
   above_old = buffer_row_ends_line(l);
  above_new = above_old;
- if (lines == 0 && sp->y > 0 &&
-     buffer_txn_view_from(t, b, sp->prev, &sp->before, sp->y - 1, &l, &hr) == E_BUFFER_OK)
+ if (lines == 0 && sp->y > 0 && buffer_txn_line_before(t, b, sp, sp->y - 1, &l) == E_BUFFER_OK)
   above_new = buffer_row_ends_line(l);
  else if (lines == 0)
   above_new = 1;
@@ -4061,7 +4076,7 @@ static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBuff
 {
  const STRING *found = NULL, *above_before;
  WpeBufferTxnSplice *sp;
- int rel, row = 0, *brp, dropped = 0, kept = 0, above_row;
+ int rel, row = 0, *brp, dropped = 0, kept = 0;
 
  sp = NULL;
  for (; i >= 0; i = sp->prev)
@@ -4080,7 +4095,8 @@ static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBuff
   }
   if (y >= sp->y + buffer_txn_item_lines(sp))
   {
-   if (y == sp->y + buffer_txn_item_lines(sp) && !dropped && buffer_txn_below_goes(t, b, sp))
+   if (y == sp->y + buffer_txn_item_lines(sp) && !dropped && buffer_view_depth == 0 &&
+       buffer_txn_below_goes(t, b, sp))
    {
     dropped = 1;           /* the row below the item stops being a line */
     kept = row;
@@ -4093,9 +4109,8 @@ static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBuff
    found = buffer_txn_item_line(sp, rel);
   if (buffer_txn_item_row(sp, rel))
    row = 1;
-  if (rel > 0 && rel < buffer_txn_item_changed(sp) && !dropped &&
-      buffer_txn_view_from(t, b, sp->prev, &sp->before, sp->y + rel - 1, &above_before,
-                           &above_row) == E_BUFFER_OK &&
+  if (rel > 0 && rel < buffer_txn_item_changed(sp) && !dropped && buffer_view_depth == 0 &&
+      buffer_txn_line_before(t, b, sp, sp->y + rel - 1, &above_before) == E_BUFFER_OK &&
       buffer_row_ends_line(above_before) &&
       !buffer_row_ends_line(buffer_txn_item_line(sp, rel - 1)))
   {

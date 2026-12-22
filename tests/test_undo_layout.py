@@ -170,7 +170,10 @@ def run_actions(session, case):
     made an Undo step, the snapshot before and after.  Return the list of
     (action, before, after)."""
     for row in case.get("bp", []):
-        session.send(nav_keys((row, COLUMN_HOME)) + [CTRL_G, "b"])
+        here = session.send(nav_keys((row, COLUMN_HOME)))
+        if row > 0 and here.win.lines[row - 1][0] == "S":
+            continue            # a breakpoint is on a line, never on a row that goes on
+        session.send([CTRL_G, "b"])
     steps = []
     for nav, name in case["acts"]:
         before_nav = session.send(nav_keys(nav))
