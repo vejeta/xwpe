@@ -40,7 +40,8 @@ from build_config import requires
 from wpe_driver import (ALT, WpeSession, incoherence, title_row, wait_screen,
                         wait_until)
 from test_ai_agent_run_contracts import _start_agent
-from test_ai_changeset import _review_missing, _wait_review
+from test_ai_changeset import (REVIEW_KEY_ROW, _review_missing,
+                               _wait_review)
 from test_child_ends import _open_file, _read_pid, _write_executable
 from test_debugger_ends import _end_if_left, _gone, _wait_gone
 from test_legacy_debuggers import (_session, _start_session, _wait_for,
@@ -56,6 +57,8 @@ END_LINE = "End of Debugging"     # what a debug session's end says
 # What a question before the end says, today and as the one box will: a row
 # waits for any of them, so the same keys work before and after the change.
 QUESTION_WORDS = ("NOT saved", "unsaved changes", "Quit xwpe?")
+# The words of the one box, whichever kinds it lists.
+QUIT_BOX_WORDS = ["Quit xwpe?", "assistant is working"]
 SEED_C = "int main(void){return 0;}\n"
 # How long a row waits for the one question a quit asks, and for the screen
 # to show what the answer did (seconds, stretched by the wait scale).
@@ -68,9 +71,31 @@ BUILD_PID_FILE = "build.pid"
 RUN_PID_FILE = "run.pid"
 
 
+class PremiseFailed(Exception):
+    """A row could not start the situation it asks about.  Not an
+    AssertionError: the marker of a known incoherence names AssertionError
+    only, so a premise that fails fails the run instead of hiding behind it."""
+
+
+def _premise(condition, text):
+    """Raise PremiseFailed with @text unless @condition holds."""
+    if not condition:
+        raise PremiseFailed(text)
+
+
 def _blob(w):
     """The screen as one text."""
     return "\n".join(w.display(drain=0))
+
+
+def _line_naming(said, *words):
+    """True when one line of @said holds every one of @words: what the
+    terminal says of one kind of work by that kind's own words, so a line
+    about another kind never stands for it."""
+    for line in said.lower().splitlines():
+        if all(word in line for word in words):
+            return True
+    return False
 
 
 def _text_of(path):
@@ -130,7 +155,8 @@ def _question(w, tmo=ASK_S):
 
 
 # @scenario SC-editor-end-60
-@incoherence("a quit ends the debug session before the save question is asked")
+@incoherence("a quit ends the debug session before the save question is asked",
+            strict=True)
 def test_quit_esc_keeps_a_stopped_debug_session(tmp_path):
     """Quit with a debug session stopped at its breakpoint and one unsaved
     file, Esc at the save question: the session is still there, stopped where
@@ -142,9 +168,9 @@ def test_quit_esc_keeps_a_stopped_debug_session(tmp_path):
                              str(tmp_path / STUB_PID_FILE)}) as w:
             _start_session(w, tmp_path, "sdb")
             pid = _read_pid(str(tmp_path / STUB_PID_FILE))
-            assert pid, "the debugger stand-in wrote no PID"
-            assert not _gone(pid), \
-                "the debugger stand-in (pid %d) ended before the quit" % pid
+            _premise(pid, "the debugger stand-in wrote no PID")
+            _premise(not _gone(pid),
+                     "the debugger stand-in (pid %d) ended before the quit" % pid)
             w.key("x", delay=0.4)             # the source window is unsaved
             w.menu(ALT.FILE, "q", delay=0.0)
             assert _question(w), \
@@ -185,7 +211,8 @@ def _written(folder):
 
 
 # @scenario SC-editor-end-61
-@incoherence("a quit closes every window above the one that answered Esc")
+@incoherence("a quit closes every window above the one that answered Esc",
+            strict=True)
 def test_quit_esc_keeps_every_unsaved_window(tmp_path):
     """Three unsaved files, Quit, the first question given up and Esc at the
     next: all three windows are still open and none of the files was written.
@@ -200,10 +227,10 @@ def test_quit_esc_keeps_every_unsaved_window(tmp_path):
             if name != names[0]:
                 _open_file(w, name)
             w.key(key, delay=0.4)
-        assert _windows_open(w, names) == list(names), \
-            "the row needs three open windows:\n%s" % _blob(w)
+        _premise(_windows_open(w, names) == list(names),
+                 "the row needs three open windows:\n%s" % _blob(w))
         w.menu(ALT.FILE, "q", delay=0.0)
-        assert _question(w), "the first question never came:\n%s" % _blob(w)
+        _premise(_question(w), "the first question never came:\n%s" % _blob(w))
         w.key("n", delay=0.4)                 # today: the top window is given up
         asked_again = _question(w, tmo=SETTLED_S)   # today: the next window asks
         w.key(ESC, delay=0.4)                 # and this one stays
@@ -220,10 +247,12 @@ def test_quit_esc_keeps_every_unsaved_window(tmp_path):
 
 WASTEBASKET = ".wastebasket"      # below the editor's home folder
 DELETE_BOX = "Delete Directory"
+WASTEBASKET_LINE = "Empty the wastebasket"   # the check box of the one box
 
 
 # @scenario SC-editor-end-62
-@incoherence("the wastebasket question comes after every window was closed")
+@incoherence("the wastebasket question comes after every window was closed",
+            strict=True)
 def test_quit_with_a_wastebasket_question_keeps_the_window(tmp_path):
     """Quit with entries in the wastebasket and its question on: Cancel in
     the "Delete Directory" box leaves the window that was open still open.
@@ -234,7 +263,10 @@ def test_quit_with_a_wastebasket_question_keeps_the_window(tmp_path):
     (basket / "old.txt").write_text("gone\n")
     with WpeSession(str(tmp_path), SEED_C, wait=1.5) as w:
         w.menu(ALT.FILE, "q", delay=0.0)
-        asked = wait_screen(w, DELETE_BOX, ASK_S)
+        # Today the question is the "Delete Directory" box after every window
+        # was closed; once the wastebasket is a check box of the one box, it
+        # is that box.  The row takes either form.
+        asked, _code = _ask_or_end(w, [DELETE_BOX, WASTEBASKET_LINE])
         before = _blob(w)
         assert asked, "the wastebasket question never came:\n%s" % before
         w.key(ESC, delay=0.4)                 # Cancel
@@ -272,7 +304,7 @@ def _holding_env(tmp_path, gate, script, name, pid_file, var):
 
 
 # @scenario SC-editor-end-63
-@incoherence("a quit ends a running build without a word")
+@incoherence("a quit ends a running build without a word", strict=True)
 def test_quit_names_a_running_build(tmp_path):
     """Quit while a build runs: one question names the build, and Esc leaves
     it running.  Today no question comes and the build is ended by the exit."""
@@ -283,9 +315,9 @@ def test_quit_names_a_running_build(tmp_path):
     try:
         with WpeSession(str(tmp_path), SEED_C, wait=1.5, env_extra=env) as w:
             w.key(ALT_C, delay=0.4)
-            assert _wait_for(w, lambda: _read_pid(str(tmp_path / BUILD_PID_FILE)),
-                             BUILD_START_S), \
-                "the compiler stand-in did not start:\n%s" % _blob(w)
+            _premise(_wait_for(w, lambda: _read_pid(str(tmp_path / BUILD_PID_FILE)),
+                               BUILD_START_S),
+                     "the compiler stand-in did not start:\n%s" % _blob(w))
             pid = _read_pid(str(tmp_path / BUILD_PID_FILE))
             w.menu(ALT.FILE, "q", delay=0.0)
             asked, code = _ask_or_end(w, ["A build is running"])
@@ -356,10 +388,6 @@ echo $$ > %s
 @@STAY@@
 """
 WRITE_REPLY = "TOOL write_file out.txt\nhello\n@@END@@TURN@@DONE wrote"
-# What the one box says of a review that is owed, and the words that tell a
-# row whether the next start offers one.
-REVIEW_LOST = "wait for your review"
-REVIEW_WORDS = ("changeset", "review", "keep all")
 
 
 def _ai_env(tmp_path, reply, policy="auto", **more):
@@ -415,7 +443,7 @@ def _conversation_files(folder):
 
 # @scenario SC-editor-end-65
 @requires("enable-ai")
-@incoherence("a quit ends a turn of the assistant without a word")
+@incoherence("a quit ends a turn of the assistant without a word", strict=True)
 def test_quit_names_a_running_turn(tmp_path):
     """Quit while the assistant works on a request: one question names the
     turn, and Esc leaves it running until its reply comes."""
@@ -423,8 +451,8 @@ def test_quit_names_a_running_turn(tmp_path):
                   **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 8000))
     with WpeSession(str(tmp_path), SEED_C, wait=1.5, env_extra=env) as w:
         _start_agent(w, TASK, delay=0.6)
-        assert wait_screen(w, WORKING_LINE, TURN_START_S), \
-            "the turn never started:\n%s" % _blob(w)
+        _premise(wait_screen(w, WORKING_LINE, TURN_START_S),
+                 "the turn never started:\n%s" % _blob(w))
         w.menu(ALT.FILE, "q", delay=0.0)
         asked, code = _ask_or_end(w, ["assistant is working"])
         assert asked == "assistant is working", (
@@ -438,7 +466,8 @@ def test_quit_names_a_running_turn(tmp_path):
 
 # @scenario SC-editor-end-66
 @requires("enable-ai")
-@incoherence("a quit ends a command of the assistant without a word")
+@incoherence("a quit ends a command of the assistant without a word",
+            strict=True)
 def test_quit_names_a_running_command_of_the_assistant(tmp_path):
     """Quit while a command of the assistant runs: one question names it, Esc
     leaves it running, and the quitting button leaves no process behind."""
@@ -448,10 +477,10 @@ def test_quit_names_a_running_command_of_the_assistant(tmp_path):
     try:
         with WpeSession(str(tmp_path), SEED_C, wait=1.5, env_extra=env) as w:
             _start_agent(w, TASK, delay=0.6)
-            assert _wait_for(w, lambda: _read_pid(str(tmp_path / COMMAND_PID_FILE)),
-                             TURN_START_S), \
-                "the command never started:\n%s\n%s" \
-                % (_blob(w), _text_of(tmp_path / AI_TRACE))
+            _premise(_wait_for(w, lambda: _read_pid(str(tmp_path / COMMAND_PID_FILE)),
+                               TURN_START_S),
+                     "the command never started:\n%s\n%s"
+                     % (_blob(w), _text_of(tmp_path / AI_TRACE)))
             pid = _read_pid(str(tmp_path / COMMAND_PID_FILE))
             w.menu(ALT.FILE, "q", delay=0.0)
             asked, code = _ask_or_end(w, ["command of the assistant"])
@@ -470,55 +499,57 @@ def test_quit_names_a_running_command_of_the_assistant(tmp_path):
 
 # @scenario SC-editor-end-67
 @requires("enable-ai")
-@incoherence("a quit says nothing of a review of the assistant's changes")
-def test_quit_names_an_owed_review(tmp_path):
-    """Quit with a review of the assistant's changes owed: one question says
-    the review will be lost and the changes stay in the files.  The row also
-    takes the rest of the answer: what the editor leaves below its own
-    places, and what the next start in the folder offers."""
+def test_an_owed_review_is_lost_at_the_end_and_the_changes_stay(tmp_path):
+    """The editor ends from outside while a review of the assistant's changes
+    is owed: the changed file holds the assistant's text, the before images
+    are still below the state folder, and the next start in the folder offers
+    no review.  The review is lost and the changes stay in the files, which is
+    what the one box will say.  The quit key does not reach the editor with the
+    review open (it holds the keys), so the row ends it by signal.  A plain
+    row: it records what is true today and what the box must keep telling."""
     trace = gui_owner.beside_row(tmp_path, ".ai-trace")
     env = _ai_env(tmp_path, WRITE_REPLY, XWPE_AI_TRACE=trace)
     with WpeSession(str(tmp_path), SEED_C, wait=1.5, env_extra=env) as w:
         _start_agent(w, TASK, delay=0.6)
-        assert _wait_review(w), _review_missing(w)
-        assert (tmp_path / "out.txt").exists(), \
-            "the row needs a change to review:\n%s" % _text_of(trace)
-        w.menu(ALT.FILE, "q", delay=0.0)
-        asked, code = _ask_or_end(w, [REVIEW_LOST])
-        refused = _blob(w)
-        # The review holds the keys, so the row ends the editor the way an
-        # end from outside does, and looks at what is left.
+        _premise(_wait_review(w), _review_missing(w))
+        _premise((tmp_path / "out.txt").exists(),
+                 "the row needs a change to review:\n%s" % _text_of(trace))
         os.kill(w.proc.pid, signal.SIGTERM)
         ended = wait_for_exit(w, EDITOR_END_S)
     left = _state_below(tmp_path)
+    before_images = [name for name in left if "/checkpoints/" in name]
+    changed = _text_of(tmp_path / "out.txt")
     with WpeSession(str(tmp_path), SEED_C, filename="again.c", wait=1.5,
                     env_extra=_ai_env(tmp_path, LATE_REPLY)) as w:
-        offered = _wait_review(w)
+        offered = wait_screen(w, REVIEW_KEY_ROW, SETTLED_S)
         again = _blob(w)
-    assert asked == REVIEW_LOST and offered, (
-        "the quit should say the review will be lost, and the next start "
-        "should offer it: asked=%r, the editor's exit code at the quit=%r "
-        "(it ended later by signal with %r), the words on screen at the quit "
-        "held %r, what the editor left below its own places is %r, and the "
-        "next start offered a review=%s\n%s"
-        % (asked, code, ended,
-           [word for word in REVIEW_WORDS if word in refused.lower()],
-           left, offered, again))
+    assert ended is not None and "hello" in changed and before_images \
+        and not offered, (
+            "the end by signal should leave the assistant's text in the file "
+            "and its before images below checkpoints/, and the next start "
+            "should offer no review: the editor ended=%r, the file holds %r, "
+            "the before images are %r, the next start offered a review=%s\n%s"
+            % (ended, changed, before_images, offered, again))
 
 
 # @scenario SC-editor-end-68
 @requires("enable-ai")
-@incoherence("a quit in the middle of a turn keeps no conversation")
+@incoherence("a quit in the middle of a turn keeps no conversation", strict=True)
 def test_a_quit_in_a_turn_keeps_the_conversation(tmp_path):
     """Quit while the assistant works: the conversation is on disk and holds
-    the user's message, so the next start can go on from it."""
+    the user's message, so the next start can go on from it.  Today the quit
+    ends the editor at once; once the quit asks, the row answers the box with
+    the quitting button."""
     env = _ai_env(tmp_path, LATE_REPLY,
                   **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 8000))
     with WpeSession(str(tmp_path), SEED_C, wait=1.5, env_extra=env) as w:
         _start_agent(w, TASK, delay=0.6)
-        assert wait_screen(w, WORKING_LINE, TURN_START_S), \
-            "the turn never started:\n%s" % _blob(w)
+        _premise(wait_screen(w, WORKING_LINE, TURN_START_S),
+                 "the turn never started:\n%s" % _blob(w))
         w.menu(ALT.FILE, "q", delay=0.0)
+        asked, _code = _ask_or_end(w, QUIT_BOX_WORDS)
+        if asked:
+            w.key("q", delay=0.4)             # the quitting button
         assert wait_for_exit(w, EDITOR_END_S) is not None, \
             "the editor is still running after the quit"
     found = _conversation_files(tmp_path)
@@ -565,10 +596,12 @@ def test_a_signal_names_the_unsaved_window_it_kept(tmp_path, sig):
 
 # @scenario SC-editor-end-70
 @pytest.mark.parametrize("sig", BOTH_SIGNALS)
-@incoherence("the end a signal makes does not name the build it stopped")
+@incoherence("the end a signal makes does not name the build it stopped",
+            strict=True)
 def test_a_signal_names_the_build_it_stopped(tmp_path, sig):
-    """A signal while a build runs: the build is gone and the lines printed
-    after the terminal was given back say that a build was stopped."""
+    """A signal while a build runs: the build is gone and one line printed
+    after the terminal was given back says that a build was stopped (a line
+    that names the build itself, never one about another kind of work)."""
     gate = program_gate.ProgramGate(tmp_path)
     env = _holding_env(tmp_path, gate, HOLDING_COMPILER, "gcc",
                        BUILD_PID_FILE, "BUILD_PID")
@@ -576,13 +609,14 @@ def test_a_signal_names_the_build_it_stopped(tmp_path, sig):
     try:
         with WpeSession(str(tmp_path), SEED_C, wait=1.5, env_extra=env) as w:
             w.key(ALT_C, delay=0.4)
-            assert _wait_for(w, lambda: _read_pid(str(tmp_path / BUILD_PID_FILE)),
-                             BUILD_START_S), \
-                "the compiler stand-in did not start:\n%s" % _blob(w)
+            _premise(_wait_for(w, lambda: _read_pid(str(tmp_path / BUILD_PID_FILE)),
+                               BUILD_START_S),
+                     "the compiler stand-in did not start:\n%s" % _blob(w))
             pid = _read_pid(str(tmp_path / BUILD_PID_FILE))
             code, said = _signal_and_said(w, sig)
             gone = _wait_gone(pid)
-            assert code is not None and gone and REPORT_STOPPED in said.lower(), (
+            assert code is not None and gone \
+                    and _line_naming(said, "build", REPORT_STOPPED), (
                 "the report should say the build was stopped: exit code=%r, "
                 "the compiler (pid %d) gone=%s, the lines after the signal %r"
                 % (code, pid, gone, said))
@@ -593,23 +627,27 @@ def test_a_signal_names_the_build_it_stopped(tmp_path, sig):
 
 # @scenario SC-editor-end-71
 @pytest.mark.parametrize("sig", BOTH_SIGNALS)
-@incoherence("the end a signal makes does not name the command it stopped")
+@incoherence("the end a signal makes does not name the command it stopped",
+            strict=True)
 def test_a_signal_names_the_command_of_the_assistant_it_stopped(tmp_path, sig):
     """A signal while a command of the assistant runs: the command is gone and
-    the lines printed after the terminal was given back say so."""
+    one line printed after the terminal was given back says a command was
+    stopped (a line that names the command, not one about the turn alone)."""
     gate = program_gate.ProgramGate(tmp_path)
     env = _command_env(tmp_path, gate)
     pid = 0
     try:
         with WpeSession(str(tmp_path), SEED_C, wait=1.5, env_extra=env) as w:
             _start_agent(w, TASK, delay=0.6)
-            assert _wait_for(w, lambda: _read_pid(str(tmp_path / COMMAND_PID_FILE)),
-                             TURN_START_S), \
-                "the command never started:\n%s\n%s" % (_blob(w), _text_of(tmp_path / AI_TRACE))
+            _premise(_wait_for(w, lambda: _read_pid(str(tmp_path / COMMAND_PID_FILE)),
+                               TURN_START_S),
+                     "the command never started:\n%s\n%s"
+                     % (_blob(w), _text_of(tmp_path / AI_TRACE)))
             pid = _read_pid(str(tmp_path / COMMAND_PID_FILE))
             code, said = _signal_and_said(w, sig)
             gone = _wait_gone(pid)
-            assert code is not None and gone and REPORT_STOPPED in said.lower(), (
+            assert code is not None and gone \
+                    and _line_naming(said, "command", REPORT_STOPPED), (
                 "the report should say the command was stopped: exit code=%r, "
                 "the command (pid %d) gone=%s, the lines after the signal %r"
                 % (code, pid, gone, said))

@@ -593,15 +593,19 @@ class ALT:
 INCOHERENCE_PREFIX = gui_owner.INCOHERENCE_PREFIX
 
 
-def incoherence(reason):
+def incoherence(reason, strict=False):
     """Mark a test that asserts behaviour we believe SHOULD hold but which
     currently does not (an incoherence found during coverage).  Recorded as
     xfail so CI stays green; `pytest -rxX` prints the review queue.
 
     Only a failed assertion is the known incoherence.  A crash, a timeout
     or a refusal inside the row is a different failure and must fail the
-    run, not hide behind the marker, so the xfail names AssertionError."""
-    return pytest.mark.xfail(reason=INCOHERENCE_PREFIX + reason, strict=False,
+    run, not hide behind the marker, so the xfail names AssertionError.
+
+    With @strict a row that starts to pass fails the run: the pass that
+    fixes the behaviour must take the marker off, so a fix is never silent.
+    The default stays as it was for the rows that do not ask for it."""
+    return pytest.mark.xfail(reason=INCOHERENCE_PREFIX + reason, strict=strict,
                              raises=AssertionError)
 
 
