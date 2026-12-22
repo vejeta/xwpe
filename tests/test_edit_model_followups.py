@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("pyte")
 
 from edit_model import keymap, model  # noqa: E402
-from edit_model.oracle import END, ESC, EditSession, ctrl  # noqa: E402
+from edit_model.oracle import END, ESC, RIGHT, EditSession, ctrl  # noqa: E402
 
 MODEL_WIDTH = 120            # Max. Columns of a window, the default
 
@@ -23,6 +23,76 @@ def _state(rows, y=0, x=0, flg=0):
     st.y, st.x = y, x
     st.mb = st.me = (y, x)
     return st
+
+
+# @scenario SC-edit-model-26
+def test_the_dump_gives_the_find_hit_and_the_checks_hold_it_to_the_text(tmp_path):
+    """The window's find hit is in the dump (fm=: start and end, row and
+    column): none before a Find, the word's place while Replace asks about
+    the hit it found (the mark is only shown then).  The self-check
+    reports a hit that ends before it starts."""
+    from edit_model import selfcheck
+    from edit_model.oracle import ENTER, Window, alt
+    with EditSession(str(tmp_path), "one\ntwo\nthree\n", filename="t.txt") as s:
+        assert s.last.win.fm == ((-1, -1), (-1, -1))
+        s.send([alt("s"), "r", "t", "w", "o", alt("n"), "2"])
+        d = s.send([ENTER])                 # Replace asks about the hit it found
+        assert d.ctx == "message" and d.win.fm == ((1, 0), (1, 3)), d.win.fm
+        assert selfcheck.check_other_marks(d.win, d.win.lines) == []
+    w = Window(["W", "1", "t.c"] + ["%s=%s" % kv for kv in {
+        "ro": 0, "mx": 120, "y": 0, "x": 0, "mb": "0,0", "me": "0,0", "ks": "0,0", "ins": 1,
+        "flg": 0, "save": 0, "view": "0,0,1,0,20,79", "pt": "-1,-1", "brp": "-", "ud": 0,
+        "rd": 0, "fm": "1,3/1,0"}.items()])
+    w.lines = [("H", b"abc"), ("H", b"abcdef")]
+    assert [c for c, _d in selfcheck.check_other_marks(w, w.lines)] == ["find-mark"]
+
+
+# @scenario SC-edit-model-26
+def test_typing_the_byte_that_is_already_there_changes_and_counts_nothing(tmp_path):
+    """Compatibility chapter: a key that types the byte that is already
+    there changes nothing and does not mark the window as modified.  Keys:
+    Insert (overwrite mode), Right, then Space over the space of "a b"."""
+    from edit_model.oracle import INSERT
+    st = _state([b"a b"], 0, 1)
+    st.ins = 0                       # overwrite
+    after = model.apply(st, model.Action("type", b" "))
+    assert (after.save, after.ud, after.lines()) == (st.save, st.ud, st.lines()), "the model"
+    assert (after.y, after.x) == (0, 2)
+    with EditSession(str(tmp_path), "a b\n", filename="t.txt") as s:
+        s.send([INSERT, RIGHT])
+        before = s.last.win
+        got = s.send([" "]).win
+    assert (got.save, got.ud, list(got.lines)) == (before.save, before.ud, list(before.lines))
+    assert got.cursor == (0, 2), "the editor"
+
+
+WRAPPED = " ".join("w%03d" % i for i in range(30))
+WRAP_WIDTH = "[General]\nMaxColumn : 60\n"
+
+
+def _rows(pairs):
+    return [(e, d) for e, d in pairs]
+
+
+# @scenario SC-edit-model-26
+def test_a_block_cut_from_the_start_of_a_wrapped_row_leaves_one_line(tmp_path):
+    """Compatibility chapter, Where a moved or pasted block wraps: a line a
+    block delete makes, with the rows its soft-wrapped line goes on to, is
+    wrapped where the file reader would.  Keys: in a line of 30 words at
+    Max. Columns 60, Down Down Home, Ctrl-K B, Esc Ctrl-E, Ctrl-K K,
+    Ctrl-K Y.  What is left of the line fits in one row: the row is hard and
+    no empty row follows it."""
+    from edit_model.oracle import DOWN, HOME
+    text = "head\n" + WRAPPED + "\ntail\n"
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc=WRAP_WIDTH) as s:
+        s.send([DOWN, DOWN, HOME, ctrl("k"), "b", ESC + ctrl("e"), ctrl("k"), "k"])
+        w = s.last.win
+        st = model.state_from_window(w, model.Options.from_xwperc(WRAP_WIDTH))
+        st.view = w.view
+        want = model.apply(st, model.Action("block_delete")).lines()
+        got = s.send([ctrl("k"), "y"]).win.lines
+    assert want == [("H", b"head"), ("H", (" ".join("w%03d" % i for i in range(12)) + " ").encode())]
+    assert list(got) == want
 
 
 # @scenario SC-edit-model-26
