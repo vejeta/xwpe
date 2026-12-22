@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "we_outtrim.h"
+#include "we_utf8.h"
 
 /**
  * wpe_outtrim_line_start - Where the first whole line of @buf from @from on
@@ -22,15 +23,20 @@ static int wpe_outtrim_line_start(const char *buf, int from, int end)
 
 /**
  * wpe_outtrim_char_start - Where the first whole character of @buf from
- * @from on begins (a UTF-8 continuation byte is not a start).  The newest
+ * @from on begins, as the editor's one reader of characters says
+ * (we_utf8.h): a base and its combining marks are not cut apart.  The newest
  * text is never dropped for want of a line to cut at: a progress display
  * that never ends a line is cut at a character.
  */
 static int wpe_outtrim_char_start(const char *buf, int from, int end)
 {
- while (from < end && ((unsigned char)buf[from] & 0xC0) == 0x80)
-  from++;
- return(from);
+ const unsigned char *s = (const unsigned char *)buf;
+ EUtf8Cluster c;
+ int at = e_utf8_cluster_floor(s, end, from);
+
+ if (at < from && at < end)
+  at += e_utf8_cluster_at(s + at, end - at, &c);
+ return(at);
 }
 
 int wpe_outtrim_make_room(char *buf, int *len, int *shown, int max, int extra)

@@ -3283,7 +3283,7 @@ def test_go_to_cursor_as_the_first_command_stops_at_the_cursor_under_dlv(
 # answer and exits (gdb's output thread after the writer's answer), "stay"
 # answers and goes on, "hang" never answers.
 FAKE_GDB_DAP = r'''#!%(python)s -I
-import json, os, sys, time
+import json, os, signal, sys
 MODE = %(mode)r
 out = sys.stdout.buffer
 inp = sys.stdin.buffer
@@ -3334,7 +3334,7 @@ while True:
         event("terminated")
 if MODE == "stay":
     while True:          # answered, and stays, with or without its input
-        time.sleep(3600)
+        signal.pause()
 '''
 END_NOT_ANSWERED = "did not answer"
 
@@ -3367,10 +3367,11 @@ def test_a_normal_end_under_a_stdio_adapter_says_nothing_of_disconnect(
     line says the adapter did not answer `disconnect`."""
     with _fake_gdb_session(tmp_path, mode) as w:
         _run_to_the_program_end(w)
-        assert _screen(w).count("Program exited") == 1, \
+        assert _wait_for(w, lambda: _screen(w).count("Program exited") == 1,
+                         STEP_TIMEOUT_S), \
             "the end is told once:\n%s" % _screen(w)
-        w._drain(DAP_QUIET_S + 3)
-        assert END_NOT_ANSWERED not in _screen(w), \
+        assert not _wait_for(w, lambda: END_NOT_ANSWERED in _screen(w),
+                             DAP_QUIET_S + 3), \
             "a normal end must not say the adapter did not answer:\n%s" \
             % _screen(w)
         if mode == "leave":
@@ -3395,7 +3396,8 @@ def test_an_adapter_that_hangs_after_the_program_end_is_told_within_the_bound(
                          START_TIMEOUT_S), \
             "the end should be told though the adapter never answers:\n%s" \
             % _screen(w)
-        assert _screen(w).count("Program exited") == 1, \
+        assert _wait_for(w, lambda: _screen(w).count("Program exited") == 1,
+                         STEP_TIMEOUT_S), \
             "the end is told once:\n%s" % _screen(w)
         w.save()
         assert "Q" in w.text(), "the key typed during the wait was lost"
