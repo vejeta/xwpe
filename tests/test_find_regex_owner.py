@@ -115,7 +115,7 @@ def test_a_case_insensitive_search_folds_letters_beyond_ascii(tmp_path, plain):
 
 # ---- zero-width hits are positions ----
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-85
 def test_a_line_start_is_a_place_to_find(tmp_path):
     with EditSession(str(tmp_path), "abc\nxyz\n") as s:
         s.send([RIGHT])
@@ -123,7 +123,7 @@ def test_a_line_start_is_a_place_to_find(tmp_path):
         assert w.cursor == (1, 0), "cursor %s" % (w.cursor,)
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-85
 def test_search_again_goes_from_line_start_to_line_start(tmp_path):
     with EditSession(str(tmp_path), "abc\nxyz\nqrs\n") as s:
         s.send([RIGHT])
@@ -133,7 +133,7 @@ def test_search_again_goes_from_line_start_to_line_start(tmp_path):
         assert w.cursor == (2, 0), "cursor %s" % (w.cursor,)
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-85
 def test_an_empty_hit_is_found_once_per_place_and_the_cursor_may_come_back(tmp_path):
     """Find `^` at the start of the text finds it there; Search Again moves
     on; back at that place, Search Again finds it there once more."""
@@ -146,7 +146,7 @@ def test_an_empty_hit_is_found_once_per_place_and_the_cursor_may_come_back(tmp_p
             assert w.cursor == cursor, "after %r: cursor %s" % (key, w.cursor)
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-85
 def test_a_cursor_that_left_an_empty_hit_finds_it_again_when_it_comes_back(tmp_path):
     """Find `^` stays at the start of the text.  The user moves down and
     back up, and Search Again finds the line start there once more, as a
@@ -160,7 +160,7 @@ def test_a_cursor_that_left_an_empty_hit_finds_it_again_when_it_comes_back(tmp_p
         assert w.cursor == (0, 0), "cursor %s" % (w.cursor,)
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-85
 def test_a_find_confirmed_again_in_its_dialog_starts_afresh(tmp_path):
     """Find `^` stays at the start of the text.  The Find dialog opened again
     and confirmed with the same text is a new search, so it finds that place
@@ -174,7 +174,7 @@ def test_a_find_confirmed_again_in_its_dialog_starts_afresh(tmp_path):
         assert w.cursor == (1, 0), "cursor %s" % (w.cursor,)
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-86
 def test_a_change_all_after_a_find_starts_at_the_cursor(tmp_path):
     """Find `^` stays at the start of the text; a Change All from the
     Replace dialog is a new search and writes at that line start too.  The
@@ -185,7 +185,7 @@ def test_a_change_all_after_a_find_starts_at_the_cursor(tmp_path):
         assert _change_all(s, "^", "// ") == b"// ab\n// cd\n"
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-86
 @pytest.mark.parametrize("seed,pattern,new,disk", [
     ("ab\ncd\n", "^", "// ", b"// ab\n// cd\n"),
     ("ab\ncd\n", "$", "Z", b"abZ\ncdZ\n"),
@@ -199,7 +199,7 @@ def test_change_all_writes_at_every_place_an_expression_matches_empty(tmp_path, 
         assert _change_all(s, pattern, new, ALT_R) == disk
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-86
 @pytest.mark.parametrize("pattern,disk", [("^a", b"ab\n"), ("^.", b"ab\n")],
                          ids=["anchored-letter", "anchored-dot"])
 def test_change_all_takes_a_line_start_once(tmp_path, pattern, disk):
@@ -210,14 +210,14 @@ def test_change_all_takes_a_line_start_once(tmp_path, pattern, disk):
         assert _change_all(s, pattern, "", ALT_R) == disk
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-86
 def test_change_all_backward_writes_at_every_line_start(tmp_path):
     with EditSession(str(tmp_path), "ab\ncd\n") as s:
         s.send([DOWN, END])
         assert _change_all(s, "^", "Z", ALT_R, ALT_B) == b"Zab\nZcd\n"
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-86
 @pytest.mark.parametrize("seed,pattern", [("ab\ncd\n", "^"), ("ab\ncd", "$")],
                          ids=["bol", "eol-of-a-last-row-without-a-line-break"])
 def test_an_empty_hit_replaced_by_nothing_changes_nothing(tmp_path, seed, pattern):
@@ -232,7 +232,7 @@ def test_an_empty_hit_replaced_by_nothing_changes_nothing(tmp_path, seed, patter
         assert (w.save, w.ud) == (before.save, before.ud), (w.save, w.ud)
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-86
 @pytest.mark.parametrize("prompt", [False, True], ids=["whole", "with-prompt"])
 def test_one_undo_takes_back_a_change_all_of_an_empty_hit(tmp_path, prompt):
     with EditSession(str(tmp_path), "ab\ncd\n") as s:
@@ -241,7 +241,7 @@ def test_one_undo_takes_back_a_change_all_of_an_empty_hit(tmp_path, prompt):
         assert w.lines == [("H", b"ab"), ("H", b"cd")], w.lines
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-86
 def test_change_all_reads_the_text_it_has_made(tmp_path):
     """Change All looks on the rows as the replacements leave them, as
     Replace does one at a time: after the first `a` is gone the next one
@@ -255,7 +255,7 @@ def test_change_all_reads_the_text_it_has_made(tmp_path):
 WRAPPED = "a " + "y" * 39 + " b\n"
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-85
 @pytest.mark.parametrize("pattern,cursor", [
     ("^y", (0, 0)), ("y $", (0, 0)), ("^a", (0, 1)), ("b$", (2, 1)),
 ], ids=["no-start-at-a-wrap", "no-end-at-a-wrap", "control-start", "control-end"])
@@ -270,7 +270,7 @@ def _each_line(lines, make):
     return "".join(make(line) + "\n" for line in lines).encode()
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-86
 @pytest.mark.parametrize("pattern,new,make", [
     ("^", "// ", lambda line: "// " + line),
     ("$", "Z", lambda line: line + "Z"),
@@ -282,7 +282,7 @@ def test_change_all_on_wrapped_lines_writes_at_the_line_ends_only(tmp_path, patt
         assert _change_all(s, pattern, new, ALT_R) == _each_line(lines, make)
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-86
 def test_change_all_of_a_wrap_width_of_text_goes_in_once_per_line(tmp_path):
     lines = [WRAPPED.rstrip("\n"), "cd"]
     new = "Q" * 40
@@ -361,7 +361,7 @@ def test_a_latin1_byte_taken_into_the_find_text_is_found(tmp_path):
         assert w.cursor == (0, 4), "cursor %s" % (w.cursor,)
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-87
 def test_an_empty_find_text_finds_nothing(tmp_path):
     with EditSession(str(tmp_path), "abc\n") as s:
         s.send([RIGHT])
@@ -370,7 +370,7 @@ def test_an_empty_find_text_finds_nothing(tmp_path):
         assert NOT_FOUND in _screen(s)
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-87
 def test_change_all_of_an_empty_find_text_ends(tmp_path):
     """It used to run for ever: the editor stopped answering."""
     with EditSession(str(tmp_path), "abc\n") as s:
@@ -381,7 +381,7 @@ def test_change_all_of_an_empty_find_text_ends(tmp_path):
         assert s.disk() == b"abc\n"
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-87
 def test_a_text_that_is_no_expression_says_why(tmp_path):
     with EditSession(str(tmp_path), "abc\n") as s:
         _find(s, "(", ALT_R)
@@ -399,7 +399,7 @@ RUNAWAY = "a+a+b"          # two runs of a before a b: a long row of a's with no
 RUNAWAY_ROW = "a" * 9997 + "cb"
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-87
 def test_find_says_a_row_needs_too_many_steps_and_does_not_say_not_found(tmp_path):
     with EditSession(str(tmp_path), RUNAWAY_ROW + "\n", xwperc=LONG_COLUMNS_RC) as s:
         _find(s, RUNAWAY, ALT_R, ALT_C)
@@ -407,7 +407,7 @@ def test_find_says_a_row_needs_too_many_steps_and_does_not_say_not_found(tmp_pat
         assert REFUSED_STEPS in screen and NOT_FOUND not in screen, screen
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-87
 def test_change_all_keeps_what_it_changed_and_says_it_stopped_at_a_refused_row(tmp_path):
     """The first row has a hit and the second needs too many steps: the first
     is replaced, and the second is not taken for a row with no occurrence."""
@@ -422,7 +422,7 @@ def test_change_all_keeps_what_it_changed_and_says_it_stopped_at_a_refused_row(t
         assert s.disk() == b"xZ\n" + RUNAWAY_ROW.encode() + b"\n"
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-87
 def test_replace_with_prompt_says_it_stopped_at_a_refused_row(tmp_path):
     """Replace with Prompt on: Y on the first hit replaces it, the next row
     needs too many steps, and after the summary the sentence says the work
@@ -440,7 +440,7 @@ def test_replace_with_prompt_says_it_stopped_at_a_refused_row(tmp_path):
         assert s.disk() == b"xZ\n" + RUNAWAY_ROW.encode() + b"\n"
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-87
 def test_find_of_an_interval_after_an_empty_group_back_reference_answers(tmp_path):
     """The C library's engine died on `()\\1{1,2}+` after eleven seconds, and
     took the editor with it."""
@@ -483,7 +483,7 @@ def test_grep_lists_a_file_by_the_rules_of_find(tmp_path, seed, text, opts, list
     assert found == listed, screen
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-87
 def test_grep_of_a_text_that_is_no_expression_says_why(tmp_path):
     with WpeSession(str(tmp_path), "ab\n", filename="t.c", wait=2.0) as w:
         w.key(ALT.FILE, "g", delay=1.2)
@@ -494,7 +494,7 @@ def test_grep_of_a_text_that_is_no_expression_says_why(tmp_path):
         assert "Message" in screen, screen
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-87
 def test_grep_says_a_line_needed_too_many_steps_and_the_file_was_left_out(tmp_path):
     """A file whose line the search refuses is not taken for a file with no
     occurrence: the list is empty and the sentence says why."""
@@ -509,7 +509,7 @@ def test_grep_says_a_line_needed_too_many_steps_and_the_file_was_left_out(tmp_pa
         assert REFUSED_STEPS in screen, screen
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-87
 def test_grep_lists_a_file_whose_line_is_a_megabyte_long(tmp_path):
     """The longest line an honest search needs is a hit, not a refusal: a
     megabyte of `ab` repeated, ended by `by`, is found by `(a|b)*y`."""
@@ -519,7 +519,7 @@ def test_grep_lists_a_file_whose_line_is_a_megabyte_long(tmp_path):
     assert REFUSED_STEPS not in screen and "too much memory" not in screen, screen
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-87
 def test_grep_whole_words_lists_a_file_whose_line_has_a_long_run_before_the_word(tmp_path):
     """60000 letters that touch a `b`, then the word `a`: Whole Words is
     decided in one search, so the line is a hit and not "too many steps"."""
@@ -549,7 +549,7 @@ CHANGE_ALL_ROWS = 100000
 CHANGE_ALL_LIMIT_S = 60
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-86
 def test_change_all_over_a_hundred_thousand_rows_ends_soon(tmp_path):
     """The search is a few percent of the command: Change All "foo" by "bar"
     over 100000 rows of 80 bytes takes seconds, not minutes."""

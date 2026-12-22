@@ -96,7 +96,7 @@ def test_find_via_f4(xwpe):
 # The find mark is painted by shared code from the hit's two ends; a hit of no
 # characters paints nothing and leaves the cursor at the line start.
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-85
 def test_find_of_a_line_start_puts_the_cursor_there(xwpe):
     """`^` is a place: from the middle of line 1 the cursor goes to the start
     of line 2, so a marker typed there starts that line."""
@@ -113,7 +113,7 @@ def test_find_of_a_line_start_puts_the_cursor_there(xwpe):
         "Find ^ should leave the cursor at the start of line 2, got %r" % lines[:2]
 
 
-# @scenario SC-edit-model-56
+# @scenario SC-edit-model-86
 def test_change_all_writes_at_every_line_start(xwpe):
     """Change All of `^` by "// " writes once at the start of every line, and
     what it wrote reaches the file."""

@@ -35,7 +35,7 @@ def _answer_report(s, keys):
     return s.disk()
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-56
 @pytest.mark.parametrize("seed,keys,pattern,cursor", [
     ("abc\n", [], "a", (0, 1)),
     ("abbc\n", [], "b+", (0, 3)),
@@ -53,7 +53,7 @@ def test_forward_hit_is_what_matched(tmp_path, seed, keys, pattern, cursor):
         assert w.cursor == cursor, "cursor %s" % (w.cursor,)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-85
 def test_an_empty_hit_is_a_place_and_search_again_goes_past_it(tmp_path):
     """`b*` on "abab" matches empty at the cursor: that place is the hit, and
     Search Again goes on to the `b` behind it."""
@@ -64,7 +64,7 @@ def test_an_empty_hit_is_a_place_and_search_again_goes_past_it(tmp_path):
         assert w.cursor == (0, 2), "cursor %s" % (w.cursor,)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-56
 def test_backward_hit_is_the_last_one_before_the_cursor(tmp_path):
     with EditSession(str(tmp_path), "abab\n") as s:
         s.send([END])
@@ -72,7 +72,7 @@ def test_backward_hit_is_the_last_one_before_the_cursor(tmp_path):
         assert w.cursor == (0, 3), "cursor %s" % (w.cursor,)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-56
 def test_search_again_goes_on_to_the_next_regular_expression_hit(tmp_path):
     with EditSession(str(tmp_path), "abab\n") as s:
         w = _find(s, "a")
@@ -81,21 +81,21 @@ def test_search_again_goes_on_to_the_next_regular_expression_hit(tmp_path):
         assert w.cursor == (0, 3), "cursor %s" % (w.cursor,)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-56
 def test_replace_with_a_regular_expression_changes_only_the_match(tmp_path):
     with EditSession(str(tmp_path), "abc\n") as s:
         disk = _answer_report(s, [alt("s"), "r", "b", ALT_R, ALT_N, "Z", ALT_P, ALT_A])
         assert disk == b"aZc\n", disk
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-56
 def test_change_all_with_a_regular_expression_changes_every_match(tmp_path):
     with EditSession(str(tmp_path), "abbc\nbb\n") as s:
         disk = _answer_report(s, [alt("s"), "r", "b", "+", ALT_R, ALT_N, "Z", ALT_P, ALT_A])
         assert disk == b"aZc\nZ\n", disk
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-56
 def test_case_sensitive_dollar_matches_at_the_end_of_the_row(tmp_path):
     """The row's newline is not text: `c$` with Case sensitive on finds the
     `c` that ends the row, as it does with the option off."""
@@ -109,7 +109,7 @@ def _change_all(s, pattern, new, *extra):
                           + [ALT_N] + list(new) + [ALT_P, ALT_A])
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-86
 @pytest.mark.parametrize("seed,pattern,new,extra,disk", [
     ("abc\nxyz\n", "^", "", [], b"abc\nxyz\n"),
     ("abc\n", "x*", "", [], b"abc\n"),
@@ -128,7 +128,7 @@ def test_change_all_never_stands_still_on_an_empty_hit(tmp_path, seed, pattern, 
         assert _change_all(s, pattern, new, *extra) == disk
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-85
 @pytest.mark.parametrize("pattern,extra,first,again", [
     ("^", [], (1, 0), (1, 0)),
     ("q*", [], (0, 1), (0, 2)),

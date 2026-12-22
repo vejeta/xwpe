@@ -352,7 +352,7 @@ def _open_b_while_d_refuses(tmp_path):
     return first, second, after
 
 
-# @scenario SC-unsaved-text-17
+# @scenario SC-unsaved-text-73
 def test_open_project_while_the_old_one_cannot_be_written_keeps_the_old_one(tmp_path):
     """Open b.prj while d.prj's list is refused by its file: the writer's box,
     then "b.prj was not opened."; one project window, d.prj's, and no window
@@ -365,7 +365,7 @@ def test_open_project_while_the_old_one_cannot_be_written_keeps_the_old_one(tmp_
     assert after.split('F1 Help')[0].count('Project: d.prj') == 1, after
 
 
-# @scenario SC-unsaved-text-17
+# @scenario SC-unsaved-text-73
 def test_open_project_while_the_old_one_cannot_be_written_leaves_the_new_file_alone(tmp_path):
     """The old project's list is written into the old project's file or
     nowhere, never into the project being opened: b.prj is as it was.  On the
@@ -564,7 +564,7 @@ def _open_via_file_manager(w, name):
     w.key(CLEAR_NAME + name + KEY_RETURN, delay=2.0)
 
 
-# @scenario SC-unsaved-text-17
+# @scenario SC-unsaved-text-73
 def test_open_prj_from_the_file_manager_around_a_refused_close_keeps_the_old(tmp_path):
     """F3 on b.prj while d.prj's list is refused: the writer's box, then
     "b.prj was not opened."; one project window, d.prj; b.prj and d.prj as
@@ -606,7 +606,7 @@ def _saved_option(tmp_path, key):
     return None
 
 
-# @scenario SC-unsaved-text-17
+# @scenario SC-unsaved-text-73
 def test_open_prj_from_the_file_manager_when_the_old_one_is_clean(tmp_path):
     """The control: F3 on b.prj with d.prj clean opens b.prj."""
     (tmp_path / 'b.prj').write_text(B_TEXT)
@@ -620,7 +620,7 @@ def test_open_prj_from_the_file_manager_when_the_old_one_is_clean(tmp_path):
     assert 'Project: d.prj' not in text.split('F1 Help')[0], text
 
 
-# @scenario SC-unsaved-text-17
+# @scenario SC-unsaved-text-74
 def test_a_missing_prj_on_the_command_line_is_refused_not_made_up(tmp_path):
     """`wpe missing.prj t.c`: "Project file not found: <path>" and no
     project window; t.c is open.  Control: an existing d.prj opens."""
@@ -638,7 +638,7 @@ def test_a_missing_prj_on_the_command_line_is_refused_not_made_up(tmp_path):
     assert 'Project: d.prj' in text, text
 
 
-# @scenario SC-unsaved-text-17
+# @scenario SC-unsaved-text-74
 def test_opening_the_open_project_brings_it_forward_without_a_release(tmp_path):
     """Open Project d.prj while d.prj is open with a list its file
     refuses: no "was not opened", no second refusal; the project window is in
@@ -662,7 +662,7 @@ def test_opening_the_open_project_brings_it_forward_without_a_release(tmp_path):
     assert 'extra.c' not in prj.read_text(), prj.read_text()
 
 
-# @scenario SC-unsaved-text-17
+# @scenario SC-unsaved-text-74
 def test_opening_the_open_project_after_its_file_was_replaced(tmp_path):
     """d.prj is replaced on disk by a rename (a new inode) while it is
     open and dirty; Open Project d.prj brings the open project forward and
@@ -688,7 +688,7 @@ def test_opening_the_open_project_after_its_file_was_replaced(tmp_path):
     assert _project_windows(text) == 1, text
 
 
-# @scenario SC-unsaved-text-17
+# @scenario SC-unsaved-text-73
 def test_new_project_that_cannot_be_written_leaves_the_open_project(tmp_path):
     """New Project in a folder closed to writing while d.prj is open and
     clean: the box says no project was created; d.prj's window is still
@@ -853,7 +853,7 @@ def test_a_relative_project_is_still_the_same_one_from_its_own_window_folder(tmp
     assert 'extra.c' not in text and 't.c' in text, text
 
 
-# @scenario SC-unsaved-text-17
+# @scenario SC-unsaved-text-74
 def test_a_prj_member_opened_from_the_project_window_opens_as_text(tmp_path):
     """Enter on a .prj member inside the project window opens it as a text
     window and leaves the project and its window alone (it used to release

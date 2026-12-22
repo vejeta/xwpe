@@ -341,7 +341,7 @@ def test_block_move_of_a_one_byte_block_cannot_split_a_character(tmp_path):
         _assert_no_position_trace(s)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-88
 def test_backspace_below_a_soft_row_takes_its_last_character_whole(tmp_path):
     """Backspace at the start of the row below a row that goes on without a
     line break takes the whole last character of that row: an `é` at the
@@ -355,7 +355,7 @@ def test_backspace_below_a_soft_row_takes_its_last_character_whole(tmp_path):
         _assert_on_glyphs(w, s)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-88
 def test_goto_line_keeps_the_screen_column_and_lands_on_a_character(tmp_path):
     """Goto Line from the Search menu keeps the column the cursor was on, as
     Up and Down do: one column right on `ab` is after the `é` of the row it
@@ -367,7 +367,7 @@ def test_goto_line_keeps_the_screen_column_and_lands_on_a_character(tmp_path):
         _assert_on_glyphs(w, s)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-88
 def test_ctrl_y_keeps_the_screen_column_over_a_tab(tmp_path):
     """The cursor at the end of a row that starts with a tab is on screen
     column 10; the row that comes up under it is five columns wide, so the
@@ -381,7 +381,7 @@ def test_ctrl_y_keeps_the_screen_column_over_a_tab(tmp_path):
         _assert_on_glyphs(w, s)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-88
 def test_ctrl_y_lands_on_the_character_under_the_column(tmp_path):
     with _session(tmp_path, "ab\néx\n") as s:
         s.send([RIGHT])
@@ -401,7 +401,7 @@ def _sgr(button, col, row, press=True):
 STATUS_ARROW_RIGHT = (78, 21)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-88
 def test_the_status_bar_arrow_steps_one_character(tmp_path):
     """A click on the right arrow of the status bar moves the cursor one
     character, not one byte: on a row of ten `é` the byte step would leave it
@@ -473,7 +473,7 @@ def test_block_delete_on_another_row_puts_the_cursor_at_the_block(tmp_path):
         _assert_on_glyphs(w, s)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-88
 def test_ctrl_left_stops_at_a_word_behind_a_character_of_several_bytes(tmp_path):
     """Ctrl-Left from the end of `¿Qu` lands on the `Q`, after the `¿` that
     starts the row, and Ctrl-O T from there deletes only the word: the walk
@@ -502,7 +502,7 @@ def test_a_shift_selection_that_goes_back_past_its_start_is_a_normal_block(tmp_p
         _assert_no_position_trace(s)
 
 
-# @scenario SC-edit-model-53
+# @scenario SC-edit-model-88
 def test_delete_that_fuses_stray_bytes_leaves_the_cursor_before_the_character(tmp_path):
     """A Latin-1 file: the lone bytes C3 and A9 around an `x` become one
     character when the `x` goes; the cursor that stood between them stands

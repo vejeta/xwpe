@@ -446,35 +446,35 @@
    "status": "new"
   },
   {
-   "id": "SC-edit-model-53",
+   "id": "SC-edit-model-88",
    "requirement": "Backspace at the start of the row below a row without a line break takes that row's last character whole",
    "layer": "ncurses",
    "test": "tests/test_edit_model_utf8_positions.py::test_backspace_below_a_soft_row_takes_its_last_character_whole",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-53",
+   "id": "SC-edit-model-88",
    "requirement": "Goto Line keeps the screen column and lands on a character",
    "layer": "ncurses",
    "test": "tests/test_edit_model_utf8_positions.py::test_goto_line_keeps_the_screen_column_and_lands_on_a_character",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-53",
+   "id": "SC-edit-model-88",
    "requirement": "Ctrl-Y keeps the screen column over a tab, and lands on the character under it",
    "layer": "ncurses",
    "test": "tests/test_edit_model_utf8_positions.py::test_ctrl_y_keeps_the_screen_column_over_a_tab",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-53",
+   "id": "SC-edit-model-88",
    "requirement": "Ctrl-Y lands on a character of the row that comes up",
    "layer": "ncurses",
    "test": "tests/test_edit_model_utf8_positions.py::test_ctrl_y_lands_on_the_character_under_the_column",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-53",
+   "id": "SC-edit-model-88",
    "requirement": "A deletion that fuses stray bytes into one character leaves the cursor before it",
    "layer": "ncurses",
    "test": "tests/test_edit_model_utf8_positions.py::test_delete_that_fuses_stray_bytes_leaves_the_cursor_before_the_character",
@@ -670,105 +670,105 @@
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-85",
    "requirement": "A line start is a place Find goes to",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_a_line_start_is_a_place_to_find",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-85",
    "requirement": "Search Again goes from line start to line start",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_search_again_goes_from_line_start_to_line_start",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-85",
    "requirement": "An empty hit is found once per place, and again when the cursor comes back",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_an_empty_hit_is_found_once_per_place_and_the_cursor_may_come_back",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-85",
    "requirement": "A cursor that left an empty hit finds it again when it comes back",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_a_cursor_that_left_an_empty_hit_finds_it_again_when_it_comes_back",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-85",
    "requirement": "A Find confirmed again in its dialog starts afresh",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_a_find_confirmed_again_in_its_dialog_starts_afresh",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-86",
    "requirement": "A Change All after a Find starts at the cursor",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_a_change_all_after_a_find_starts_at_the_cursor",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-86",
    "requirement": "Change All takes a line start once",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_change_all_takes_a_line_start_once",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-86",
    "requirement": "Change All writes at every place an expression matches empty",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_change_all_writes_at_every_place_an_expression_matches_empty",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-86",
    "requirement": "Change All backward writes at every line start",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_change_all_backward_writes_at_every_line_start",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-86",
    "requirement": "An empty hit replaced by nothing changes neither the text nor the modified mark",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_an_empty_hit_replaced_by_nothing_changes_nothing",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-86",
    "requirement": "One Ctrl-U takes back a Change All of an empty hit, with and without Prompt on Replace",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_one_undo_takes_back_a_change_all_of_an_empty_hit",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-86",
    "requirement": "Change All looks on the rows as its replacements leave them",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_change_all_reads_the_text_it_has_made",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-85",
    "requirement": "A wrapped row has no line start or end inside its line",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_a_wrapped_row_has_no_line_start_or_end_inside_the_line",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-86",
    "requirement": "Change All on wrapped lines writes at the line ends only",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_change_all_on_wrapped_lines_writes_at_the_line_ends_only",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-86",
    "requirement": "Change All of a wrap width of text goes in once per line",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_change_all_of_a_wrap_width_of_text_goes_in_once_per_line",
@@ -817,21 +817,21 @@
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-87",
    "requirement": "An empty Find text finds nothing",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_an_empty_find_text_finds_nothing",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-87",
    "requirement": "Change All of an empty Find text ends",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_change_all_of_an_empty_find_text_ends",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-87",
    "requirement": "A Find text that is no expression says why",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_a_text_that_is_no_expression_says_why",
@@ -845,43 +845,43 @@
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-87",
    "requirement": "Grep of a text that is no expression says why",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_grep_of_a_text_that_is_no_expression_says_why",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
+   "id": "SC-edit-model-86",
    "requirement": "Change All over a hundred thousand rows ends soon",
    "layer": "ncurses",
    "test": "tests/test_find_regex_owner.py::test_change_all_over_a_hundred_thousand_rows_ends_soon",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
-   "requirement": "Find of a line start puts the cursor there, in the X11 window",
+   "id": "SC-edit-model-85",
+   "requirement": "Find of a line start puts the cursor there",
    "layer": "x11",
    "test": "tests/x11/test_menu_search.py::test_find_of_a_line_start_puts_the_cursor_there",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
-   "requirement": "Change All writes at every line start, in the X11 window",
+   "id": "SC-edit-model-86",
+   "requirement": "Change All writes at every line start",
    "layer": "x11",
    "test": "tests/x11/test_menu_search.py::test_change_all_writes_at_every_line_start",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
-   "requirement": "The same, in the Wayland window",
+   "id": "SC-edit-model-85",
+   "requirement": "Find of a line start puts the cursor there",
    "layer": "wayland",
    "test": "tests/wayland/test_menu_search.py::test_find_of_a_line_start_puts_the_cursor_there",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-56",
-   "requirement": "The same, in the Wayland window",
+   "id": "SC-edit-model-86",
+   "requirement": "Change All writes at every line start",
    "layer": "wayland",
    "test": "tests/wayland/test_menu_search.py::test_change_all_writes_at_every_line_start",
    "status": "new"

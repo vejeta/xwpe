@@ -63,7 +63,7 @@ def _file_refuses_writing(folder):
     return refuses
 
 
-# @scenario SC-unsaved-text-17
+# @scenario SC-unsaved-text-75
 def test_save_options_into_a_read_only_file_says_why(tmp_path):
     """The xwperc is 0400 after the editor started (it was read at start):
     Options > Save names the file and the reason and says the options were
@@ -113,7 +113,7 @@ def _limited_editor(tmp_path, monkeypatch, kib):
     return env
 
 
-# @scenario SC-unsaved-text-17
+# @scenario SC-unsaved-text-75
 def test_save_options_that_stops_after_the_open_says_the_file_may_be_cut_short(
         tmp_path, monkeypatch):
     """The file opens (and is emptied) but no byte fits under the size limit:
