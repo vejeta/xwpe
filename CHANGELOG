@@ -227,6 +227,10 @@ Bugs fixed in 1.6.x:
   drawn to its next stop, ran past the pane's edge and you never saw its
   end.  The pane also lays its rows out again as soon as the task that
   wrote them ends, instead of at your next key.
+* When the Java debugger cannot start its VM in a folder (permission denied
+  and the like), Messages says "cannot enter <folder>: <reason>" in one row,
+  with a long folder shown by its last names.  It used to name the whole
+  folder, and the window clipped the reason.
 * The Model and Provider buttons of the assistant's settings show a name in
   the cells it takes, and cut one that is too long between letters with "...".
 * The lists of models and providers in the assistant's settings are as wide

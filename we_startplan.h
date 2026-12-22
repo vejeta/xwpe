@@ -233,6 +233,7 @@ typedef struct {
  int echo_argv;
  const char *exec_failed;
  const char *what;
+ const char *said_cwd;
 } WpeStartIo;
 
 typedef struct WpeStartPlan {

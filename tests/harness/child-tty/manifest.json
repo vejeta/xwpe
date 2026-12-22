@@ -11,5 +11,7 @@
   {"id": "SC-child-tty-08", "requirement": "A program that may run without a controlling terminal, refused one by the system, says so on the pty and runs on it", "layer": "c-unit", "test": "test_child", "status": "new"},
   {"id": "SC-child-tty-09", "requirement": "A tty_fd stays the caller's: the owner neither closes it nor keeps a copy of it", "layer": "c-unit", "test": "test_child", "status": "new"},
   {"id": "SC-child-tty-10", "requirement": "A pty name that leads to another terminal and cannot be proved by the parent is handed to the child, which does not open it and has its own terminal through the carrier", "layer": "c-unit", "test": "test_child", "status": "new"}
+,
+  {"id": "SC-child-tty-11", "requirement": "The sentence of a child that cannot enter its folder names the folder its maker fitted to the row the words are read on, and the reason follows it", "layer": "c-unit", "test": "test_child", "status": "new"}
  ]
 }

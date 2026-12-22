@@ -41,6 +41,7 @@
 #include "we_path.h"
 #include "we_read.h"
 #include "we_fmt.h"
+#include "we_utf8.h"
 #include "we_fdloop.h"
 #include "we_testseam.h"
 
@@ -2717,7 +2718,8 @@ static char *wpe_child_line_make(const char *prefix, char *const *argv,
  * or NULL for "a program".
  *
  * A subject too long for the head is cut, never the fixed text: the reader
- * always sees where the reason begins.
+ * always sees where the reason begins.  The subject is cut at a character,
+ * never inside one.
  */
 static void wpe_child_head_make(WpeChildHead *h, const char *pre,
                                 const char *post, const char *subject)
@@ -2729,7 +2731,11 @@ static void wpe_child_head_make(WpeChildHead *h, const char *pre,
  room = sizeof h->text - 1 - pre_len - post_len;
  n = strlen(subject);
  if (n > room)
+ {
   n = room;
+  while (n > 0 && e_utf8_is_continuation((unsigned char)subject[n]))
+   n--;
+ }
  memcpy(h->text, pre, pre_len);
  memcpy(h->text + pre_len, subject, n);
  memcpy(h->text + pre_len + n, post, post_len);
@@ -2773,12 +2779,13 @@ static void wpe_child_bad_run_make(WpeChildSaid *s, const char *prog)
 static WpeChildSaid *wpe_child_said_make(const WpeChildSpec *spec)
 {
  WpeChildSaid *s = malloc(sizeof *s);
+ const char *folder = spec->said_cwd ? spec->said_cwd : spec->cwd;
  int i;
 
  if (!s)
   return(NULL);
  wpe_child_head_make(&s->dir, WPE_CHILD_DIR_FAILED_PRE,
-                     WPE_CHILD_DIR_FAILED_POST, spec->cwd ? spec->cwd : "");
+                     WPE_CHILD_DIR_FAILED_POST, folder ? folder : "");
  wpe_child_head_make(&s->run, WPE_CHILD_RUN_FAILED_PRE,
                      WPE_CHILD_RUN_FAILED_POST, spec->argv[0]);
  wpe_child_head_make(&s->tty_failed, WPE_CHILD_TTY_FAILED_PRE,

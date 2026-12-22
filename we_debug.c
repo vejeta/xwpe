@@ -9260,6 +9260,36 @@ static WpeStartPlan *e_d_jdb_vm_plan(const char *agent)
  return(p);
 }
 
+/* The least cells of its folder the VM's "cannot enter" sentence keeps. */
+#define E_D_JDB_SAID_FOLDER_MIN 12
+/* The most cells a folder is fitted to; a wider Messages row takes it whole. */
+#define E_D_JDB_SAID_FOLDER_MAX 400
+
+/**
+ * e_d_jdb_vm_said_folder - The VM's folder as its "cannot enter" sentence
+ * names it.
+ * @out: WPE_FIT_SIZE(E_D_JDB_SAID_FOLDER_MAX) bytes.
+ *
+ * What the user gets: the sentence and its reason are read on one row of
+ * Messages, with the folder cut to show its last names, where a row as long
+ * as the folder had the window clip the reason.
+ * Return: the folder fitted, or NULL when Messages is not open (the folder
+ * is then named whole).
+ */
+static const char *e_d_jdb_vm_said_folder(char *out)
+{
+ int cells = e_build_messages_cells(WpeEditor) - WPE_CHILD_DIR_SAID_ROOM;
+
+ if (e_build_messages_cells(WpeEditor) <= 0 || !e_d_jdb_vm.dir[0])
+  return(NULL);
+ if (cells < E_D_JDB_SAID_FOLDER_MIN)
+  cells = E_D_JDB_SAID_FOLDER_MIN;
+ if (cells > E_D_JDB_SAID_FOLDER_MAX)
+  cells = E_D_JDB_SAID_FOLDER_MAX;
+ wpe_fit_path(out, WPE_FIT_SIZE(E_D_JDB_SAID_FOLDER_MAX), e_d_jdb_vm.dir, cells, 1);
+ return(out);
+}
+
 /**
  * e_d_jdb_vm_fork - Start the Java program's VM, which connects to jdb.
  * @port: the loopback port jdb listens on.
@@ -9278,6 +9308,7 @@ static int e_d_jdb_vm_fork(int port)
  char agent[E_D_JDB_AGENT_MAX];
  WpeStartPlan *plan;
  WpeStartIo io;
+ char folder[WPE_FIT_SIZE(E_D_JDB_SAID_FOLDER_MAX)];
  int rc;
 
  snprintf(agent, sizeof agent, E_D_JDB_AGENT_FMT, port);
@@ -9291,6 +9322,7 @@ static int e_d_jdb_vm_fork(int port)
  io.say_failed = 1;
  io.side_pty_slave = WPE_CHILD_NO_FD;
  io.what = e_d_jdb_vm.main_class;
+ io.said_cwd = e_d_jdb_vm_said_folder(folder);
  rc = wpe_startplan_start_words(plan, &io, &e_d_jdb_vm.child, e_d_jdb_vm_on_end, NULL);
  wpe_startplan_free(plan);
  if (rc != 0)

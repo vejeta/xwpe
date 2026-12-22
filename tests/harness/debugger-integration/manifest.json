@@ -574,6 +574,7 @@
   {"id": "SC-debug-138", "requirement": "The debugger's other prompts and the lines of a start are said", "layer": "wayland", "test": "tests/wayland/test_debugger_chain_outcome.py::test_pdb_left_at_another_prompt_by_the_home_pdbrc_is_said", "status": "new", "needs": ["weston", "python3"]},
   {"id": "SC-debug-139", "requirement": "One owner of input, of children, of writes and of keys", "layer": "c-unit", "test": "test_lsp_requests", "status": "new", "needs": []},
   {"id": "SC-debug-140", "requirement": "One owner of input, of children, of writes and of keys", "layer": "ncurses", "test": "tests/test_lsp_on_the_loop.py::test_a_save_tells_a_server_that_asked_for_saves", "status": "new", "needs": []},
-  {"id": "SC-debug-140", "requirement": "One owner of input, of children, of writes and of keys", "layer": "ncurses", "test": "tests/test_lsp_on_the_loop.py::test_a_save_sends_nothing_to_a_server_that_did_not_ask", "status": "new", "needs": []}
+  {"id": "SC-debug-140", "requirement": "One owner of input, of children, of writes and of keys", "layer": "ncurses", "test": "tests/test_lsp_on_the_loop.py::test_a_save_sends_nothing_to_a_server_that_did_not_ask", "status": "new", "needs": []},
+  {"id": "SC-debug-17", "requirement": "Starting and ending a session", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_jdb_vm_that_cannot_enter_a_long_folder_says_why_on_one_row", "status": "new", "needs": ["javac"]}
  ]
 }

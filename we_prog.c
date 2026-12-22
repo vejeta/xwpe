@@ -3645,6 +3645,22 @@ FENSTER *e_build_messages(ECNT *cn)
 }
 
 /**
+ * e_build_messages_cells - The cells of a row of the Messages window.
+ * @cn: the desktop.
+ *
+ * What a sentence that is to be read in Messages is fitted to: the window's
+ * text columns, as it is now.  Return: the cells, 0 when Messages is not open.
+ */
+int e_build_messages_cells(ECNT *cn)
+{
+ FENSTER *mf = e_build_messages(cn);
+
+ if (!mf)
+  return(0);
+ return(mf->e.x - mf->a.x - 1);
+}
+
+/**
  * e_build_wait_line_say - Say "building ... Ns (Esc cancels)" at the foot of
  * Messages.
  *

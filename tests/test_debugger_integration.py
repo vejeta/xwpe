@@ -8068,6 +8068,47 @@ def test_jdb_vm_that_cannot_enter_its_directory_says_why(
         tmp_path.chmod(0o755)
 
 
+LONG_FOLDER_PART = 70      # cells of each of two folders above the one the VM cannot enter
+NARROW_COLS = 80           # a Messages row that a path of 150 bytes does not fit
+
+
+# @scenario SC-debug-17
+def test_jdb_vm_that_cannot_enter_a_long_folder_says_why_on_one_row(
+        tmp_path, tmp_path_factory):
+    """The folder is longer than a Messages row: the sentence keeps the
+    folder's last name and the reason, both on the one row."""
+    _need("javac")
+    folder = tmp_path / ("p" * LONG_FOLDER_PART) / ("q" * LONG_FOLDER_PART) / "last-name"
+    folder.mkdir(parents=True)
+    gate = program_gate.ProgramGate(tmp_path_factory.mktemp("jdbgate"))
+    body = ("D='%s'\n"
+            "trap 'chmod 755 \"$D\"; exit 0' TERM\n"
+            "chmod 000 \"$D\"\n"
+            "echo '%s'\n"
+            % (folder, STAND_IN_JDB_LISTEN % _unused_port())
+            + gate.stay_line("sh") + "\n")
+    env = _stand_in_jdb_env(tmp_path, body)
+    # The session's home is its own folder; the folder named here is not below
+    # a home, or the sentence would shorten it to ~/.
+    env["HOME"] = str(tmp_path_factory.mktemp("jdbhome"))
+    try:
+        with WpeSession(str(folder), JAVA_PROG, filename="P.java",
+                        wait=1.5, cols=NARROW_COLS, env_extra=env) as w:
+            _jdb_breakpoints_and_run(w, [JAVA_BREAK_LINE])
+            assert _wait_for(w, lambda: _messages_hold(w, VM_CANNOT_ENTER),
+                             JDB_START_TIMEOUT_S), \
+                "Messages should say the VM cannot enter its directory:\n%s" \
+                % _screen(w)
+            one_row = [line for line in _messages_lines(w)
+                       if VM_CANNOT_ENTER in line and "last-name" in line
+                       and VM_PERMISSION_DENIED in line]
+            assert one_row, \
+                "the sentence, the folder's last name and the reason are " \
+                "not on one Messages row:\n%s" % _screen(w)
+    finally:
+        folder.chmod(0o755)
+
+
 # The program ends with a failure code.
 JDB_EXIT3_PROG = (
     "public class P {\n"

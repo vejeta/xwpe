@@ -779,8 +779,11 @@ switching, no flicker.  For gdb, output is captured via a
 pseudoterminal (pty): the program's stdout is redirected to a pty
 slave and xwpe reads the pty master.  Under jdb the editor starts the
 Java VM itself on that pty, so the program's output reaches Messages
-the same way, as it prints.  For pdb, output is extracted from the
-debugger's command pipe.
+the same way, as it prints.  When that VM cannot be started (its folder
+cannot be entered, java cannot be run), Messages says so in one row,
+@samp{cannot enter <folder>: Permission denied}; a folder longer than the
+row is shown by its last names so that the reason is always on the row.
+For pdb, output is extracted from the debugger's command pipe.
 
 Press @kbd{Ctrl-G P} (or @samp{Debug @result{} Program output}) to
 view the Messages buffer with full scroll.  The output accumulates

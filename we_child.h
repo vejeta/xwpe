@@ -199,6 +199,11 @@ typedef struct {
  const char *exec_failed;        /* written before argv when exec fails, or NULL
                                     (the same: prepared bytes) */
  const char *what;               /* "the build": every line the user reads names it */
+ const char *said_cwd;          /* the folder as "cannot enter <folder>: " names it,
+                                    or NULL for cwd as it is: a maker that knows the
+                                    row the words are read on (the debugger's
+                                    Messages) fits the folder to it, so the reason
+                                    after it is on that row */
  const struct WpeStartPlan *plan; /* what the editor decided this child is (we_startplan.c),
                                     or NULL for a start not converted yet */
  int origin;                     /* WPE_CHILD_ORIGIN_*: who asked for the child */
@@ -399,5 +404,10 @@ int  wpe_child_sigchld_install(void (*handler)(int));
 void WpeChildSignalBlock(sigset_t *saved);
 void WpeChildSignalRestore(const sigset_t *saved);
 int  WpeChildEnded(int pid, int *status);
+
+/* The cells "cannot enter <folder>: <reason>" takes besides the folder: its
+   fixed words and the longest reason the sentence names ("Too many levels of
+   symbolic links"). */
+#define WPE_CHILD_DIR_SAID_ROOM 50
 
 #endif /* WE_CHILD_H */

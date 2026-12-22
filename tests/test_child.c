@@ -94,6 +94,7 @@ extern char **environ;  /* the sandbox child's environment; macOS's unistd.h doe
 #define SIDE_PTY_SCRIPT_MAX 256
 #define SIDE_PTY_NAME_MAX  64
 #define NO_SUCH_DIR        "/nonexistent/xwpe-test-no-such-dir"
+#define NO_SUCH_DIR_END    "/xwpe-test-no-such-dir"   /* its last name: what a fitted folder keeps */
 #define SAID_FAILED_EXIT   127   /* the child named why it could not run */
 #define TTY_PROBE_ARG      "--tty-probe"
 #define TTY_WAIT_MS        test_scaled_ms(3000)
@@ -1977,6 +1978,37 @@ static void test_a_tty_fd_child_names_the_directory_on_its_terminal(void)
 	close(master);
 }
 
+/* The folder the sentence names is the one the maker fitted to the row the
+ * words are read on (said_cwd), not the working folder as it is, and the
+ * reason follows it on the same row.  The folder is a long one of two-byte
+ * letters here: the head is made whole, never cut inside a letter. */
+/* @scenario SC-child-tty-11 */
+static void test_the_sentence_names_the_folder_fitted_for_its_row(void)
+{
+	static Run bad;
+	WpeChildSpec spec;
+	char *argv[4], buf[READ_PID_MAX * 4], name[SIDE_PTY_NAME_MAX];
+	int master, slave;
+
+	chk("a pty", wpe_child_pty_make(&master, &slave, name, sizeof name), 0);
+	memset(&bad, 0, sizeof bad);
+	spec_sh(&spec, argv, PTY_PROBE);
+	spec.io = WPE_CHILD_IO_TTY_PATH;
+	spec.tty_fd = slave;
+	spec.say_failed = 1;
+	spec.cwd = NO_SUCH_DIR;
+	spec.said_cwd = "..." NO_SUCH_DIR_END;
+	chk("start in no directory", wpe_child_start(&spec, &bad.c, on_ended, &bad), 0);
+	close(slave);
+	read_line(master, buf, sizeof buf);
+	chk_true("the fitted folder is named, with the reason after it",
+	         strstr(buf, "cannot enter ..." NO_SUCH_DIR_END ": ") != NULL);
+	chk_true("the folder as it is is not named",
+	         strstr(buf, NO_SUCH_DIR) == NULL);
+	loop_until_ended(&bad, 1, SLACK_MS);
+	close(master);
+}
+
 /* After a pty start the editor holds the master and nothing else: no copy
  * of the program's end.  Warmed by one start first, which opens the owner's
  * wake pipe. */
@@ -3035,6 +3067,7 @@ int main(int argc, char **argv)
 	run_row(test_a_name_of_another_terminal_is_never_opened_by_the_child);
 	run_row(test_a_tty_fd_child_has_the_editors_pty);
 	run_row(test_a_tty_fd_child_names_the_directory_on_its_terminal);
+	run_row(test_the_sentence_names_the_folder_fitted_for_its_row);
 	run_row(test_the_parent_keeps_no_slave_after_a_pty_start);
 	run_row(test_a_tty_fd_is_left_open_for_its_caller);
 	run_row(test_a_program_that_may_run_without_says_so_and_runs);

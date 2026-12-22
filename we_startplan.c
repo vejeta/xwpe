@@ -1766,6 +1766,7 @@ static void startplan_spec(WpeChildSpec *spec, const WpeStartIo *io, char *const
  spec->echo_argv = io->echo_argv;
  spec->exec_failed = io->exec_failed;
  spec->what = io->what;
+ spec->said_cwd = io->said_cwd;
 }
 
 extern char **environ;
