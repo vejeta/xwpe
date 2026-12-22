@@ -227,6 +227,12 @@ Bugs fixed in 1.6.x:
   drawn to its next stop, ran past the pane's edge and you never saw its
   end.  The pane also lays its rows out again as soon as the task that
   wrote them ends, instead of at your next key.
+* In the File Manager the size and the date of every name stand in one
+  column.  A name written with an accent as a separate mark (the way macOS
+  writes it), a name of Chinese letters or one that is not UTF-8 used to
+  push them to the right, because the row was padded by bytes.  The
+  directory tree draws the branch of each folder as lines and corners
+  again, where it had shown the codes ^I^J^G.
 * A wide character (an emoji, a CJK letter) that falls on the last column of
   a window is no longer drawn over the scroll bar.  That cell stays blank;
   scroll right to read the character.

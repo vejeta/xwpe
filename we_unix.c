@@ -59,6 +59,7 @@ void wpe_render_cairo_start_threads(void);
 #include "we_rundir.h"
 #include "we_keymap.h"
 #include "we_fmt.h"
+#include "we_fit.h"
 #include "we_crash_say.h"
 #include "we_paint.h"
 #include "we_testseam.h"
@@ -2035,6 +2036,30 @@ static void e_file_info_date(time_t when, int known, char *out, size_t n)
   e_file_info_no_date(out, n);
 }
 
+/* The cells the name column of a File Manager row has before the size. */
+#define E_FILE_INFO_NAME_CELLS 13
+
+/**
+ * e_file_info_name_pad - The blanks that bring a name to the name column.
+ * @filen: the file's name.
+ *
+ * What the user gets: the size and the date stand in the same columns on
+ * every row, whatever the names are made of.  The name is measured in the
+ * cells it is drawn in (a letter and its accent are one, a wide letter two,
+ * a byte that is no character the four of its \xnn), not in bytes, so a row
+ * of macOS-made names, of Chinese ones or of a Latin-1 one lines up with the
+ * rest.
+ * Return: the blanks, 0 for a name that fills the column.
+ */
+static int e_file_info_name_pad(const char *filen)
+{
+ int pad = E_FILE_INFO_NAME_CELLS - wpe_fit_cells(filen);
+
+ if (pad < 0)
+  return(0);
+ return(pad);
+}
+
 char *e_file_info(const WpeFileLook *look, char *filen, char *str, size_t size, int *num, int sw)
 {
  const WpeSeen *seen = look != NULL ? &look->seen : NULL;
@@ -2045,7 +2070,7 @@ char *e_file_info(const WpeFileLook *look, char *filen, char *str, size_t size, 
  time_t when = known ? wpe_seen_mtime(seen) : 0;
 
  e_file_info_date(when, known, date, sizeof date);
- snprintf(str, size, "%c%c%c%c%c%c%c%c%c%c  %-13s  %6lld  %s",
+ snprintf(str, size, "%c%c%c%c%c%c%c%c%c%c  %s%*s  %6lld  %s",
    known && wpe_seen_kind(seen) == S_IFDIR ? 'd' : '-',
    mode & 0400 ? 'r' : '-',
    mode & 0200 ? 'w' : '-',
@@ -2056,7 +2081,7 @@ char *e_file_info(const WpeFileLook *look, char *filen, char *str, size_t size, 
    mode & 04 ? 'r' : '-',
    mode & 02 ? 'w' : '-',
    mode & 01 ? 'x' : '-',
-   filen,
+   filen, e_file_info_name_pad(filen), "",
    (long long) bytes, date);
  if (sw & 1) *num = when;
  else if (sw & 2) *num = bytes;

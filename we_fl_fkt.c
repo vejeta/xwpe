@@ -355,6 +355,26 @@ int e_file_window(int sw, FLWND *fw, int ft, int fz)
    return(0);
 }
 
+/**
+ * e_pr_list_row - Draw one row of a File Manager list in its colour.
+ * @fw: the list; @i: the row; @from: the byte the list is scrolled to;
+ * @col: the colour of the row.
+ *
+ * The directory tree (the list with no type-ahead column) starts each row
+ * with the drawing of its branch, which goes to the screen as lines and
+ * corners; every other list is names, drawn in the cells they take.
+ */
+static void e_pr_list_row(FLWND *fw, int i, int from, int col)
+{
+ char *text = *(fw->df->name + i) + from;
+ int y = fw->ya + i - fw->ia;
+
+ if (fw->srcha < 0)
+  e_pr_tree_nstr(fw->xa+1, y, fw->xe-fw->xa, text, col, col);
+ else
+  e_pr_nstr(fw->xa+1, y, fw->xe-fw->xa, text, col, col);
+}
+
 int e_pr_file_window(FLWND *fw, int c, int sw, int ft, int fz, int fs)
 {
 #ifdef NEWSTYLE
@@ -370,15 +390,15 @@ int e_pr_file_window(FLWND *fw, int c, int sw, int ft, int fz, int fs)
     len = 0;
    if (i == fw->nf && c && len >= fw->ja)
    {
-    e_pr_nstr(fw->xa+1, fw->ya+i-fw->ia, fw->xe-fw->xa, *(fw->df->name+i)+fw->ja, fz, fz);
+    e_pr_list_row(fw, i, fw->ja, fz);
 #ifdef NEWSTYLE
     xrt = 1;
 #endif
    }
    else if (i == fw->nf && len >= fw->ja)
-    e_pr_nstr(fw->xa+1, fw->ya+i-fw->ia, fw->xe-fw->xa, *(fw->df->name+i)+fw->ja, fs, fs);
+    e_pr_list_row(fw, i, fw->ja, fs);
    else if (len >= fw->ja)
-    e_pr_nstr(fw->xa+1, fw->ya+i-fw->ia, fw->xe-fw->xa, *(fw->df->name+i)+fw->ja, ft, ft);
+    e_pr_list_row(fw, i, fw->ja, ft);
    else if (len < fw->ja)
     e_blk(fw->xe-fw->xa-1, fw->xa+1, fw->ya+i-fw->ia, ft);
 /*

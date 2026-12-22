@@ -783,6 +783,7 @@ void e_pr_str(int x, int y, const char *str, int col, int b2, int n2, int col2,
 int e_pr_zstring(char *s, int x, int y, int n, int fb);
 int e_schr_nchar(char *s, int x, int y, int n, int max, int frb);
 void e_pr_nstr(int x, int y, int n, char *str, int col, int col2);
+void e_pr_tree_nstr(int x, int y, int n, char *str, int col, int col2);
 int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs);
 int e_schreib_leiste(char *s, int x, int y, int n, int max, int ft, int fs);
 int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft, int fs,

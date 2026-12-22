@@ -99,7 +99,12 @@ combining accent or a zero-width joiner takes a column of its own on the
 console, so the text after it and the window frame stay in place.  In a
 window's title, a dialog's field, a list of names and the screen of a
 program you ran, a letter and the accent typed after it share the one cell
-they are drawn in, and the keys step over the pair.
+they are drawn in, and the keys step over the pair.  The File Manager's
+lists are drawn the same way: the size and the date of every name stand in
+one column, whether the name is plain, written with an accent as a mark
+(as macOS writes it), made of wide letters or not UTF-8 at all (its bytes
+then show as @samp{\xe9}), and the directory tree draws the branch of each
+folder as lines and corners.
 
 A dialog's field shows a byte that is not valid UTF-8 as @samp{\xe9}
 (the byte's value in hex), four cells for each byte, and one key step

@@ -3439,6 +3439,7 @@ EXTRA_DIST = \
   tests/test_file_manager_copy.py \
   tests/test_file_manager_folder.py \
   tests/test_file_manager_layout.py \
+  tests/test_file_manager_names.py \
   tests/test_file_manager_rows.py \
   tests/test_file_manager_typeahead.py \
   tests/test_file_shell.py \
@@ -3588,6 +3589,7 @@ EXTRA_DIST = \
   tests/wayland/test_drag_keys.py \
   tests/wayland/test_empty_list_enter.py \
   tests/wayland/test_file_manager_folder.py \
+  tests/wayland/test_file_manager_names.py \
   tests/wayland/test_gdb_long_record.py \
   tests/wayland/test_legacy_debuggers.py \
   tests/wayland/test_hold_end.py \
@@ -3714,6 +3716,7 @@ EXTRA_DIST = \
   tests/x11/test_expose.py \
   tests/x11/test_file_manager_close.py \
   tests/x11/test_file_manager_folder.py \
+  tests/x11/test_file_manager_names.py \
   tests/x11/test_font_query.py \
   tests/x11/test_gdb_long_record.py \
   tests/x11/test_hold_end.py \
