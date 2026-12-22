@@ -26,10 +26,20 @@ SLOW_GAP = 0.25
 SETTLE = 1.0
 
 
+def _pause(s, seconds):
+    """Let `seconds` of the editor's own time pass while reading what it
+    writes.  The pause between two clicks is part of what is tested (the
+    double-click time is the editor's, not a deadline of the machine), so it
+    does not follow the wait scale; only the waits for the editor do."""
+    s._read_for(seconds, seconds + SETTLE)
+
+
 def _click(s, x, y, gap=CLICK_GAP, button=0):
     """One click on the 0-based cell (x, y): the press and the release in two reads."""
-    s.key(SGR_PRESS % (button, x + 1, y + 1), delay=PRESS_GAP)
-    s.key("\033[<%d;%d;%dm" % (button, x + 1, y + 1), delay=gap)
+    s.key(SGR_PRESS % (button, x + 1, y + 1), delay=0)
+    _pause(s, PRESS_GAP)
+    s.key("\033[<%d;%d;%dm" % (button, x + 1, y + 1), delay=0)
+    _pause(s, gap)
 
 
 def _clicks(s, x, y, n, gap=CLICK_GAP):
@@ -103,7 +113,8 @@ def test_quick_clicks_along_the_menu_bar_all_act(tmp_path, gap):
         previous = None
         for title in ("File", "Edit", "Search", "Block", "Options", "Window"):
             x = bar.index(title) + 1
-            s.key((SGR_PRESS % (0, x + 1, 1)) + ("\033[<0;%d;%dm" % (x + 1, 1)), delay=gap)
+            s.key((SGR_PRESS % (0, x + 1, 1)) + ("\033[<0;%d;%dm" % (x + 1, 1)), delay=0)
+            _pause(s, gap)
             now = s.display(drain=0)
             if previous is not None and now == previous:
                 lost.append(title)
@@ -193,3 +204,73 @@ def test_a_list_row_and_the_mark_beside_it_both_act(tmp_path, gap):
         _click(s, x, y, 0.8)
     row = _list_and_containment(tmp_path, clicks_on)
     assert "(*) Off" in row, "the click on the Off mark was lost: " + row
+
+
+def _first_line_number(rows):
+    """The number in the first text row of the window ("int line07 = ...")."""
+    for r in rows[2:]:
+        hit = re.search(r"int line(\d+)", r)
+        if hit:
+            return int(hit.group(1))
+    raise AssertionError("no text row on the screen:\n" + "\n".join(rows[:8]))
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("gap", [0.12, SLOW_GAP + 0.05])
+def test_steady_clicks_after_a_popup_are_not_lost(tmp_path, gap):
+    # About closed by a click on the text's down arrow, then eight clicks on
+    # the arrow, a few tenths apart: the popup's click is forgotten after the
+    # second click it dropped, so a triple click goes whole and the fourth acts.
+    # (the arrow moves the cursor down a line a click)
+    with WpeSession(str(tmp_path), SEED, rows=ROWS, cols=COLS, env_extra=ENV) as s:
+        start = s.display(drain=0.3)
+        before = s.screen.cursor.y
+        y = max(i for i, r in enumerate(start) if len(r) >= COLS and r[COLS - 1] == "v")
+        s.key("\033#", delay=0.6)
+        s.key("\r", delay=0.8)                       # the first row, About
+        assert wait_screen(s, "Kruse"), "About did not open"
+        _clicks(s, COLS - 1, y, 9, gap)   # the first, off About, closes it
+        s.display(drain=0.6)
+        after = s.screen.cursor.y
+    assert after - before >= 6, \
+        "eight steady clicks on the arrow moved the cursor %d lines, not six or more" % (after - before)
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("gap", [0.12, SLOW_GAP + 0.05])
+def test_steady_clicks_on_a_menu_title_keep_acting(tmp_path, gap):
+    with WpeSession(str(tmp_path), SEED, rows=ROWS, cols=COLS, env_extra=ENV) as s:
+        bar = s.display(drain=0.3)[0]
+        x = bar.index("File") + 1
+        states = [s.display(drain=0)]
+        for _ in range(8):
+            _click(s, x, 0, gap)
+            states.append(s.display(drain=0))
+        s.key("", delay=0.5)
+    changes = sum(1 for a, b in zip(states, states[1:]) if a != b)
+    # opens on the first click, closes on the fourth, opens on the seventh
+    assert changes >= 3, "eight steady clicks on File changed the screen %d times" % changes
+
+
+# @scenario SC-ai-options-19
+def test_a_double_click_on_the_model_field_leaves_its_list_open(tmp_path):
+    # The first click opens the list under the field; the second, a moment
+    # later on the same field, is part of the same double click and must not
+    # close what the first opened.
+    names = ["model-%02d" % i for i in range(10)]
+    srv, port = _fake_ollama_server(names)
+    try:
+        with WpeSession(str(tmp_path), SEED, rows=ROWS, cols=COLS,
+                        env_extra=_ollama_env("http://127.0.0.1:%d" % port, names[0])) as s:
+            s.key("\033o", delay=0.5)
+            s.key("i", delay=0.6)
+            assert wait_screen(s, MODEL_FIELD_LABEL), "the AI settings dialog did not open"
+            shown = s.display(drain=0.3)
+            y = next(i for i, r in enumerate(shown) if MODEL_FIELD_LABEL in r)
+            x = shown[y].index(names[0]) + 2          # on the button's caption
+            _clicks(s, x, y, 2)
+            listed = s.display(drain=0.6)
+    finally:
+        srv.shutdown()
+    assert any(LIST_HINT in r for r in listed), \
+        "a double click on the Model field left no list open:\n" + "\n".join(listed)

@@ -23,6 +23,11 @@
    cell beside it, either side. */
 #define E_DCLICK_CELLS 1
 
+/* A double click, and a triple click, are the clicks dropped after the one
+   that closed or opened a popup: after this many the next click acts, so
+   somebody who clicks steadily on one place is not kept waiting for a pause. */
+#define E_DCLICK_DROPS 2
+
 /** A monotonic clock in milliseconds, for the double click. */
 long e_click_now_ms(void);
 

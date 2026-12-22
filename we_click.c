@@ -27,6 +27,7 @@ static long s_popup_click_ms;
 static int  s_popup_click_row;
 static int  s_popup_click_col;
 static int  s_click_col;
+static int  s_popup_dropped;      /* clicks dropped after this popup's click */
 
 long e_click_now_ms(void)
 {
@@ -34,6 +35,16 @@ long e_click_now_ms(void)
 
  clock_gettime(CLOCK_MONOTONIC, &ts);
  return((long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L);
+}
+
+/**
+ * e_click_box_events - How many boxes were opened or closed so far.
+ *
+ * A rise while a click was handled says the click opened or closed a popup.
+ */
+static unsigned long e_click_box_events(void)
+{
+ return wpe_box_closed_count() + wpe_box_opened_count();
 }
 
 /**
@@ -46,9 +57,10 @@ static void e_click_note_closed(void)
  if (!s_click_known)
   return;
  s_click_known = 0;
- if (wpe_box_closed_count() == s_click_closed)
+ if (e_click_box_events() == s_click_closed)
   return;
  s_popup_click_known = 1;
+ s_popup_dropped = 0;
  s_popup_click_ms = s_click_ms;
  s_popup_click_row = s_click_row;
  s_popup_click_col = s_click_col;
@@ -97,6 +109,8 @@ int e_click_drop(int c)
  if (e_click_is_second(now, e_mouse.y, e_mouse.x))
  {
   s_popup_click_ms = now;        /* the third click of the run goes with the second */
+  if (++s_popup_dropped >= E_DCLICK_DROPS)
+   s_popup_click_known = 0;      /* a triple click is over: the next click acts */
   e_hold_until_release("the second click of one that closed a popup");
   return 1;                      /* press, drags and release: all of it is dropped */
  }
@@ -105,7 +119,7 @@ int e_click_drop(int c)
  s_click_known = 1;
  s_click_ms = now;
  s_click_row = e_mouse.y;
- s_click_closed = wpe_box_closed_count();
+ s_click_closed = e_click_box_events();
  return 0;
 }
 #else

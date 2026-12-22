@@ -81,7 +81,11 @@ Bugs fixed in 1.6.x:
   same cell or the one beside it, within half a second) is dropped whole, with
   its release and a third click of the run, also when its row opened a dialog.
   Clicks along the menu bar, a list row and another mark on the same screen
-  row, and any click after that time act at once.
+  row, and any click after that time act at once.  The rule drops the second
+  and the third click only: somebody who clicks steadily on one place (a
+  scroll arrow, a menu title) has the fourth click act without a pause.  A
+  double click on the Model or Provider field leaves its list open, as the
+  first click opened it.
 * The model and provider lists take the mouse as the menus do: a click chooses
   the row under it, the wheel moves the selection, and a click off the list
   closes it.  They also list every model a server offers and every saved

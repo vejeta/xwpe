@@ -21,6 +21,7 @@ static int           layout_desk_known;
 static WpeBox       *layout_stack[WPE_LAYOUT_STACK_MAX];
 static int           layout_open;       /* boxes in the stack */
 static unsigned long layout_closed;     /* boxes closed since the editor started */
+static unsigned long layout_opened;     /* boxes opened since the editor started */
 static unsigned      layout_generation = 1;
 static int           layout_pending;
 static int           layout_old_scol, layout_old_slns;
@@ -393,6 +394,7 @@ WpeBoxDrawn wpe_box_open(WpeBox *box)
  box->open = WPE_BOX_OPEN;
  layout_stack[box->slot] = box;
  layout_open++;
+ layout_opened++;
  wpe_box_put(box);
  verdict = wpe_box_draw(box);
  if (verdict != WPE_BOX_DRAWN)
@@ -435,6 +437,18 @@ void wpe_box_close(WpeBox *box)
 unsigned long wpe_box_closed_count(void)
 {
  return layout_closed;
+}
+
+/**
+ * wpe_box_opened_count - How many boxes have been opened so far.
+ *
+ * What the click owner reads, with the closed count: a click that opened a
+ * popup (a list under a field) is also the first click of a double click, and
+ * the second must not close what the first opened.
+ */
+unsigned long wpe_box_opened_count(void)
+{
+ return layout_opened;
 }
 
 /**
