@@ -25,6 +25,8 @@ static unsigned long s_click_closed;
 static int  s_popup_click_known;
 static long s_popup_click_ms;
 static int  s_popup_click_row;
+static int  s_popup_click_col;
+static int  s_click_col;
 
 long e_click_now_ms(void)
 {
@@ -49,16 +51,33 @@ static void e_click_note_closed(void)
  s_popup_click_known = 1;
  s_popup_click_ms = s_click_ms;
  s_popup_click_row = s_click_row;
+ s_popup_click_col = s_click_col;
 }
 
 /**
  * e_click_is_second - Is a press the second click of the one that closed a popup?
- * @now: the clock; @row: the row of the press.
+ * @now: the clock; @row, @col: the cell of the press.
+ *
+ * The place is the cell the popup was closed on, and the cell beside it on
+ * either side, as a hand's double click lands; the same row farther along is
+ * another thing (the next entry of the menu bar, a mark beside a list row).
  */
-static int e_click_is_second(long now, int row)
+static int e_click_is_second(long now, int row, int col)
 {
+ int dx = col - s_popup_click_col;
+
  return s_popup_click_known && row == s_popup_click_row &&
+        dx >= -E_DCLICK_CELLS && dx <= E_DCLICK_CELLS &&
         now - s_popup_click_ms <= E_DCLICK_MS;
+}
+
+/**
+ * e_click_is_notice - Is a key the reader took only a notice, not a key typed?
+ * @c: the key.
+ */
+static int e_click_is_notice(int c)
+{
+ return c == 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED;
 }
 
 int e_click_drop(int c)
@@ -69,16 +88,20 @@ int e_click_drop(int c)
  e_click_note_closed();
  if (c >= 0)
  {
+  if (e_click_is_notice(c))
+   return 0;                     /* a notice is no key: the double click goes on */
   s_popup_click_known = 0;       /* a key ends the double click */
   return 0;
  }
  now = e_click_now_ms();
- if (e_click_is_second(now, e_mouse.y))
+ if (e_click_is_second(now, e_mouse.y, e_mouse.x))
  {
-  s_popup_click_known = 0;       /* a third press starts a new click */
-  return 1;
+  s_popup_click_ms = now;        /* the third click of the run goes with the second */
+  e_hold_until_release("the second click of one that closed a popup");
+  return 1;                      /* press, drags and release: all of it is dropped */
  }
  s_popup_click_known = 0;
+ s_click_col = e_mouse.x;
  s_click_known = 1;
  s_click_ms = now;
  s_click_row = e_mouse.y;

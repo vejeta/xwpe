@@ -2869,6 +2869,7 @@ EXTRA_DIST = \
   tests/test_window_menu.py \
   tests/test_block.py \
   tests/test_block_asan.py \
+  tests/test_click_popup.py \
   tests/test_clipboard_osc52.py \
   tests/wpe_driver.py \
   tests/typed_keymap.py \

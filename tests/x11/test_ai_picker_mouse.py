@@ -95,16 +95,15 @@ def _open_the_dialog(xwpe):
              "the AI settings dialog to be placed", WAIT_S)
 
 
-def _settled(xwpe, box):
-    """The pixels of `box` once two screenshots in a row agree."""
-    last = [xwpe.screenshot().crop(box)]
-
-    def same():
+def _painted(xwpe, box, blank):
+    """The pixels of `box` once the editor has painted it: they differ from
+    the same box of `blank`, a screenshot taken before the thing was opened.
+    The trace says a box is placed before its frame is painted, so the wait
+    is for the painted pixels and not for a quiet screen."""
+    def drawn():
         now = xwpe.screenshot().crop(box)
-        agreed = changed_pixels(last[0], now) == 0
-        last[0] = now
-        return now if agreed else None
-    return wait_for(same, "the dialog to be drawn", WAIT_S)
+        return now if changed_pixels(blank.crop(box), now) > 0 else None
+    return wait_for(drawn, "the box to be painted", WAIT_S)
 
 
 def _open_the_list(xwpe, dialog_open=False):
@@ -167,11 +166,12 @@ AI_OK_BUTTON_COL = 27            # on the Ok button, on the row above the bottom
 def test_two_separate_clicks_both_act(xwpe):
     """A click that chooses a row, then a click on the dialog: both do what
     they say, the second is no double click."""
+    blank = xwpe.screenshot()
     _open_the_dialog(xwpe)
     dleft, dtop, dwidth, _ = _dialog_place(xwpe)
     row, col = dtop + AI_CONTAINMENT_ROW, dleft + AI_OFF_MARK_COL
     kept = (dleft * CELL_W, row * CELL_H, (dleft + dwidth) * CELL_W, (row + 1) * CELL_H)
-    before = _settled(xwpe, kept)
+    before = _painted(xwpe, kept, blank)
     place = _open_the_list(xwpe, dialog_open=True)
     xwpe.click(*_row_pixel(place, 2))
     _chosen(xwpe, "model-02")
@@ -180,14 +180,14 @@ def test_two_separate_clicks_both_act(xwpe):
              "the click on the Off mark to change it", WAIT_S)
 
 
-def _double_click(xwpe, px, py):
-    """Both clicks of a double click: the pointer goes there and the button
-    is pressed twice with nothing between, as a hand does it."""
+def _multi_click(xwpe, px, py, count):
+    """`count` clicks in a row: the pointer goes there and the button is
+    pressed and let go `count` times with nothing between, as a hand does it."""
     window = getattr(xwpe, "win", None) or xwpe.wid
     xwpe.door.pointer(px, py, window=window)
     xwpe.door.pointer(px + 1, py, window=window)
-    xwpe.door.click(1)
-    xwpe.door.click(1)
+    for _ in range(count):
+        xwpe.door.click(1)
 
 
 def _dialog_place(xwpe):
@@ -201,11 +201,12 @@ def _dialog_place(xwpe):
 # @scenario SC-ai-options-19
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
-@pytest.mark.parametrize("over", ["containment", "ok"])
-def test_a_double_click_on_a_list_row_leaves_what_lies_under_it(xwpe, over):
-    """The first click chooses the row and closes the list, the second lands
-    on what the list covered: over the Containment marks it changed the
-    setting, over Ok it closed the dialog."""
+@pytest.mark.parametrize("over,count", [("containment", 2), ("ok", 2), ("containment", 3)])
+def test_a_double_click_on_a_list_row_leaves_what_lies_under_it(xwpe, over, count):
+    """The first click chooses the row and closes the list, the second (and a
+    third) lands on what the list covered: over the Containment marks it
+    changed the setting, over Ok it closed the dialog."""
+    blank = xwpe.screenshot()
     _open_the_dialog(xwpe)
     dleft, dtop, dwidth, dheight = _dialog_place(xwpe)
     if over == "containment":
@@ -215,16 +216,19 @@ def test_a_double_click_on_a_list_row_leaves_what_lies_under_it(xwpe, over):
         row, col = dtop + dheight - 2, dleft + AI_OK_BUTTON_COL
         kept = (dleft * CELL_W, dtop * CELL_H, (dleft + dwidth) * CELL_W,
                 (dtop + AI_MODEL_FIELD_ROW) * CELL_H)
-    shown = _settled(xwpe, kept)
+    shown = _painted(xwpe, kept, blank)
+    before_list = xwpe.screenshot()
     left, top, width, height = _open_the_list(xwpe, dialog_open=True)
     assert top < row < top + height and left < col < left + width, \
         "the list does not lie over the %s row" % over
-    frame = (left * CELL_W, top * CELL_H, (left + width) * CELL_W, (top + 1) * CELL_H)
-    frame_open = _settled(xwpe, frame)
-    _double_click(xwpe, col * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2)
+    # the list's bottom row: only the list paints there, the waiting box is shorter
+    bottom = (left * CELL_W, (top + height - 1) * CELL_H,
+              (left + width) * CELL_W, (top + height) * CELL_H)
+    _painted(xwpe, bottom, before_list)
+    _multi_click(xwpe, col * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2, count)
     wait_for(lambda: _count(xwpe, AI_TRACE, "model set") > 0,
              "a model to be chosen by the first click", WAIT_S)
-    wait_for(lambda: changed_pixels(frame_open, xwpe.screenshot().crop(frame)) > 0,
+    wait_for(lambda: changed_pixels(before_list.crop(bottom), xwpe.screenshot().crop(bottom)) == 0,
              "the list to leave the screen", WAIT_S)
     assert changed_pixels(shown, xwpe.screenshot().crop(kept)) == 0, \
         "the second click changed what lay under the list (%s)" % over

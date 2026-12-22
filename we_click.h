@@ -19,6 +19,10 @@
    click, the usual desktop interval. */
 #define E_DCLICK_MS 500L
 
+/* The second click of a double click lands on the cell of the first or on the
+   cell beside it, either side. */
+#define E_DCLICK_CELLS 1
+
 /** A monotonic clock in milliseconds, for the double click. */
 long e_click_now_ms(void);
 

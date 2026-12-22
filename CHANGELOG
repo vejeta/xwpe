@@ -74,8 +74,11 @@ Bugs fixed in 1.6.x:
 * The second click of a double click that closed a menu, a list, a message or
   a dialog no longer lands on what that popup covered: over the Containment
   marks it changed a safety setting, over Ok or Cancel it closed the dialog.
-  A click on the same row within half a second of the one that closed a popup
-  is dropped; a click elsewhere, or later, acts at once.
+  The second click of a double click on the place that closed a popup (the
+  same cell or the one beside it, within half a second) is dropped whole, with
+  its release and a third click of the run, also when its row opened a dialog.
+  Clicks along the menu bar, a list row and another mark on the same screen
+  row, and any click after that time act at once.
 * The model and provider lists take the mouse as the menus do: a click chooses
   the row under it, the wheel moves the selection, and a click off the list
   closes it.  They also list every model a server offers and every saved

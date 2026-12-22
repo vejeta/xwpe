@@ -426,10 +426,11 @@ void wpe_box_close(WpeBox *box)
 }
 
 /**
- * wpe_box_closed_count - How many boxes have been closed so far.
+ * wpe_box_closed_count - How many boxes have been closed or hidden so far.
  *
  * What the click owner reads: a count that went up while a click was handled
- * says the click closed a popup (a menu, a list, a message, a dialog).
+ * says the click closed a popup (a menu, a list, a message, a dialog) or ran
+ * a row of a menu, which hides its dropdown while the row's dialog runs.
  */
 unsigned long wpe_box_closed_count(void)
 {
@@ -449,7 +450,10 @@ unsigned long wpe_box_closed_count(void)
 void wpe_box_hide(WpeBox *box)
 {
  if (box->open == WPE_BOX_OPEN)
+ {
   wpe_box_set_open(box, WPE_BOX_HIDDEN_OPEN);
+  layout_closed++;             /* off the screen: a click that runs its row is over with it */
+ }
 }
 
 /**
