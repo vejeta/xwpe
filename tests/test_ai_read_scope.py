@@ -35,15 +35,13 @@ from build_config import requires
 from wpe_driver import (WpeSession, ALT, WPE_BIN, box_text,
                         wait_screen, wait_until)
 
-# The picker draws each folder in a row as wide as its box (e_ai_pick keeps
-# the box to the width of its hint line, 51 columns, so a longer path is cut
-# at the picker's edge).  The box-only row is judged on what the picker shows
-# of the folder: its first PICKER_LABEL_COLS characters, which is the whole
-# path when it is that short.  The screen holds the path elsewhere too (the
+# The picker draws each folder in a row as wide as the screen lets its box be,
+# and a folder that does not fit is cut so that its end stays (e_ai_pick, a
+# list of folders).  The box-only row is judged on what the picker shows of
+# the folder: its last PICKER_TAIL_COLS characters, which is the whole path
+# when the screen holds it.  The screen holds the path elsewhere too (the
 # pane's own line), so the picker's own text is read, not the whole screen.
-# What the user needs, the folder's distinguishing tail, is the second row.
 PICKER_TITLE = "Read folders (Enter withdraws)"
-PICKER_LABEL_COLS = 48
 PICKER_TAIL_COLS = 24
 
 SEED = "int main(void){return 0;}\n"
@@ -280,7 +278,7 @@ def test_yes_for_this_folder_opens_it_and_the_menu_withdraws_it(tmp_path):
     assert "reads: 1 folder" in screen or "Read folders: 1" in state["menu"], \
         "the folder is not shown in the assistant's status:\n" + state["menu"]
     assert "Read folders" in state["menu"], state["menu"]
-    assert str(tree.out)[:PICKER_LABEL_COLS] in state["picker_box"], \
+    assert str(tree.out)[-PICKER_TAIL_COLS:] in state["picker_box"], \
         "the picker does not list the folder:\n" + state["picker"]
     assert "Read folders" not in state["menu_after"], \
         "the folder is still open after it was withdrawn:\n" + state["menu_after"]
