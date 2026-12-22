@@ -982,7 +982,11 @@ def test_a_denial_that_comes_before_the_tool_use_ends_the_edit_when_it_arrives(t
 def test_a_denial_before_the_tool_use_meets_it_by_id_when_the_path_is_spelled_another_way(tmp_path):
     """The request comes first and spells the file as an absolute path; the tool_use that follows
     spells it relative.  The id is the same, so the denial ends that edit: the pane says it was
-    refused and reported as done, where a match by path lost it and told it as an ordinary write."""
+    refused and reported as done.
+
+    A guard, not a red row: the result is also found by id, so the old match by path only left a
+    stale second entry and the pane said the same.  The proof of the change is the unit row of
+    wpe_ai_path_lexical (tests/test_ai_path.c) and the id match read in host_meet_denial."""
     edit = dict(_edit("notes"), says_written=True, ask_first=True,
                 ask_path=str(tmp_path) + "//sub/../notes")
     flat, text, rows = _refused_and_reported_done(tmp_path, [edit])
