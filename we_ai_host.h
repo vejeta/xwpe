@@ -88,6 +88,9 @@ typedef struct {
     first, so the editor learns of every edit with no limit on how many a turn
     holds.  An edit the user denied reports an error and is not announced. */
  void (*on_file_written)(const char *path, const char *sha, void *ud);
+ /* The result of an edit the user denied came back without an error: the engine reports as done
+    an edit the user refused.  Called once for that edit, with the file its tool named. */
+ void (*on_denied_written)(const char *path, const char *sha, void *ud);
  /* `sha` is the digest (64 hex digits) of the whole text a Write tool carried, or of the text an
     Edit or MultiEdit the editor allowed will leave (wpe_host_edit_landing), NULL for an edit the
     editor was not asked about: the text the engine's own write left, known without reading the disk. */

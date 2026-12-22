@@ -22620,25 +22620,64 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
 }
 
 /**
+ * host_say_unplaced_edit - Say that an edit the engine reported names a place the editor cannot judge.
+ * @f: the window the pane belongs to; @path: the path the engine's edit named, or NULL.
+ *
+ * What the user gets: an edit at a place the editor cannot form (a `~` the engine expanded itself, a
+ * path too long to hold) is no row of the review and has no copy, and the pane says so, where it used
+ * to say nothing and the user could not tell whether the review had missed a file the engine wrote.
+ */
+static void host_say_unplaced_edit(FENSTER *f, const char *path)
+{
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+ const char *named = path ? path : "";
+ wpe_ai_trace("host edit names no place the editor can judge: %s", named);
+ if (WPE_FMT_SHOWN(line, "an edit named %s, a place the editor cannot judge: the review may not "
+                         "list it", named) != WPE_FMT_FAILED)
+  wpe_ai_pane_error(f, line);
+}
+
+/**
  * host_ev_written - The engine's edit came back done: tell the checkpoint a file was written.
  * @path: the file the edit tool named; @ud: the pane's window.
  *
  * What the user gets: a file the engine edited that the checkpoint holds no copy of is said once
  * in the pane and the review lists it as changed, no copy, where it used to be silent.  An edit
  * the editor copied before it said yes needs nothing here.  Called once per edit as its result
- * arrives, so a turn with any number of edits is told in full.
+ * arrives, so a turn with any number of edits is told in full.  An edit whose path names no place
+ * the editor can judge cannot be a row of the review, and says so instead of being dropped.
  */
 static void host_ev_written(const char *path, const char *sha, void *ud)
 {
  FENSTER *f = ud;
  char place[WPE_PATH_RESOLVED_MAX];
- if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) return;
+ if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) {
+  host_say_unplaced_edit(f, path);
+  return;
+ }
  wpe_ai_checkpoint_wrote(f, place, WPE_AI_WRITER_HOSTED, sha);
+}
+
+/**
+ * host_ev_denied_written - The engine reported as done an edit the user refused.
+ * @path: the file the refused edit named; @ud: the pane's window.
+ *
+ * What the user gets: a refused edit is never listed as an ordinary written edit, but when the
+ * engine says it was done anyway the pane says so plainly, naming the file, and the review lists
+ * the file as changed with no copy, as it does for any write the editor could not copy first.
+ */
+static void host_ev_denied_written(const char *path, const char *sha, void *ud)
+{
+ FENSTER *f = ud;
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+ if (WPE_FMT_SHOWN(line, "an edit you refused was reported as done: %s", path ? path : "") != WPE_FMT_FAILED)
+  wpe_ai_pane_error(f, line);
+ host_ev_written(path, sha, ud);
 }
 
 static const wpe_host_events g_host_ev = {
  host_ev_text, host_ev_tool, host_ev_file, host_ev_notice, host_ev_result,
- host_ev_permission, host_ev_written
+ host_ev_permission, host_ev_written, host_ev_denied_written
 };
 
 /**

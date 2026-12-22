@@ -37,7 +37,14 @@ pytestmark = [
 
 NEEDS_GIT = needs("git")
 WAIT_S = 30
-TOO_LARGE_BYTES = 4000000        # the most one before image holds
+def _before_image_max():
+    """The most one before image holds, read from the product's own constant."""
+    header = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "we_ai_path.h")
+    with open(header) as fh:
+        return int(re.search(r"#define\s+WPE_AI_BEFORE_IMAGE_MAX\s+(\d+)", fh.read()).group(1))
+
+
+TOO_LARGE_BYTES = _before_image_max()
 NEW_TEXT = "NEW TEXT OF THE FILE, LONGER THAN WHAT WAS THERE\n"
 MARKS = r"(?:\[[^\]]*\] )*"
 DIFF_ROW = r"%s:\d+: " + MARKS + r"\[AI\] \+\d+ -\d+"
@@ -51,6 +58,11 @@ HOST_TURN_ENDED = "host result is_error=0"
 # it was allowed (or when no request was made), then the tool_result.  Batch: every tool_use,
 # then every write, then every result, with no request, the way an engine that does not ask
 # edits.  The stub never writes outside its own folder, the workspace.
+# Three more keys of one edit stand for an engine the editor cannot follow: "elsewhere" (it
+# wrote a place the stub cannot reach, so it writes nothing here and only reports the path it
+# named), "says_written" (its result reports the edit as done whatever the editor answered)
+# and "ask_path" (its request spells the file another way than its tool_use did).  "noid"
+# leaves the id out of the tool_use and out of the request, as an engine that gives none.
 STUB = textwrap.dedent('''\
     import os, sys, json
     PLAN = json.loads(%(plan)r)
@@ -72,9 +84,13 @@ STUB = textwrap.dedent('''\
             del blk["id"]
         emit({"type": "assistant", "message": {"content": [blk]}})
     def ask(n, e):
-        emit({"type": "control_request", "request_id": "r%%d" %% n, "request": {
-              "subtype": "can_use_tool", "tool_name": e["tool"],
-              "input": keys(e)}})
+        inp = keys(e)
+        if e.get("ask_path") is not None:      # the request spells the file another way
+            inp["file_path"] = e["ask_path"]
+        req = {"subtype": "can_use_tool", "tool_name": e["tool"], "input": inp}
+        if not e.get("noid"):
+            req["tool_use_id"] = "toolu_%%d" %% n   # the id of the tool the request asks about
+        emit({"type": "control_request", "request_id": "r%%d" %% n, "request": req})
         line = sys.stdin.readline()
         if PLAN.get("said"):                     # what the editor told the engine, for a row to read
             try:
@@ -93,6 +109,8 @@ STUB = textwrap.dedent('''\
             with open(e["path"], "w") as fh:
                 fh.write(e["before"])
     def write(e):
+        if e.get("elsewhere"):                 # it wrote a place the stub cannot reach
+            return
         with open(e["path"], "w") as fh:
             fh.write(e["text"])
     def result(n, ok):
@@ -113,8 +131,9 @@ STUB = textwrap.dedent('''\
             pre(e)
             if not e.get("early"): use(n, e)
             ok = ask(n, e) if e["ask"] else True
-            if ok: write(e)
-            result(n, ok)
+            said_done = ok or bool(e.get("says_written"))   # an engine that writes and reports done anyway
+            if said_done: write(e)
+            result(n, said_done)
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "STUBDONE"}]}})
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
     for _line in sys.stdin:                  # a session stays open until the editor ends it
@@ -488,6 +507,88 @@ def test_a_denial_drops_one_held_edit_not_every_edit_of_the_file(tmp_path):
         text = _full_trace(trace)
     assert "host permission tool=Write allow=0" in text, text
     assert len(re.findall(r"checkpoint wrote", text)) == 1, "the checkpoint was not told exactly once:\n" + text
+
+
+# @scenario SC-ai-checkpoint-hosted-17
+def test_an_edit_at_a_place_the_editor_cannot_judge_is_said_not_left_silent(tmp_path):
+    """The engine names a `~` path: it expanded the path itself and wrote where the editor cannot
+    follow, so the review can hold no row for the file.  The pane says the place cannot be judged
+    and that the review may not list it, where it used to say nothing at all."""
+    edit = _edit("~/notes", ask=False)
+    edit["elsewhere"] = True
+    with _hosted_run(tmp_path, "snapshot", "auto", [edit]) as (s, trace):
+        pane = _pane(s, ["a place the editor cannot judge", "the review may not list it"])
+        rows = _messages(s)
+        text = _full_trace(trace)
+    flat = pane.replace("\n", "")
+    assert "a place the editor cannot judge" in flat, "the pane does not say the write it cannot place:\n" + pane
+    assert "the review may not list it" in flat, "the pane does not say the review may miss it:\n" + pane
+    assert "~/notes" in flat, "the pane does not name the path the engine gave:\n" + pane
+    assert "no place the editor can judge: ~/notes" in text, "the trace does not name it:\n" + text
+    assert "checkpoint wrote" not in text, "a place the editor cannot judge was told to the checkpoint:\n" + text
+    assert not _changed_row("notes", rows), "the review lists a file the editor cannot place:\n" + rows
+
+
+# @scenario SC-ai-checkpoint-hosted-18
+def test_a_denied_edit_the_engine_reports_done_is_told_as_refused(tmp_path):
+    """Under the ask dial the user answers n to a Write whose request spells the file by its whole
+    path while its tool_use spelled it by its name, and the engine then reports the edit as done.
+    The denial ends the held edit by the id its request carried, so the edit is never told as an
+    ordinary write, but the pane says plainly that an edit the user refused was reported as done,
+    naming the file, and the review lists the file as changed with no copy."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    edit = _edit("notes")
+    edit["ask_path"] = str(tmp_path / "notes")
+    edit["says_written"] = True
+    with _hosted_run(tmp_path, "snapshot", "ask", [edit], prepare=prepare, answer="n") as (s, trace):
+        pane = _pane(s, ["an edit you refused was reported as done"])
+        rows = _messages(s)
+        text = _full_trace(trace)
+    flat = pane.replace("\n", "")
+    assert "host permission tool=Write allow=0" in text, text
+    assert "an edit you refused was reported as done" in flat, "the pane does not say it:\n" + pane
+    assert "notes" in flat.split("an edit you refused was reported as done", 1)[1], "the file is not named:\n" + pane
+    assert len(re.findall(r"checkpoint wrote", text)) == 1, "the checkpoint was not told exactly once:\n" + text
+    assert _changed_row("notes", rows), "the review does not list notes as changed, no copy:\n" + rows
+
+
+# @scenario SC-ai-checkpoint-hosted-20
+def test_a_denied_edit_reported_done_on_a_file_with_no_copy_is_listed_changed_no_copy(tmp_path):
+    """big.bin is one byte over what a before image holds, so the checkpoint holds no copy.  The
+    user answers n, the engine writes it and reports it done anyway: the pane says an edit the user
+    refused was reported as done, and the review lists big.bin as changed, no copy.  The editor
+    refuses a write of a file that size itself, so no box is shown."""
+    def prepare():
+        (tmp_path / "big.bin").write_bytes(b"y" * (TOO_LARGE_BYTES + 1))
+    edit = _edit("big.bin")
+    edit["ask_path"] = str(tmp_path / "big.bin")
+    edit["says_written"] = True
+    with _hosted_run(tmp_path, "snapshot", "ask", [edit], prepare=prepare) as (s, trace):
+        pane = _pane(s, ["an edit you refused was reported as done"])
+        rows = _messages(s)
+    assert "an edit you refused was reported as done" in pane.replace("\n", ""), pane
+    assert _changed_row("big.bin", rows), "big.bin is not listed as changed, no copy:\n" + rows
+
+
+# @scenario SC-ai-checkpoint-hosted-19
+def test_a_denied_edit_whose_result_is_an_error_says_nothing_new(tmp_path):
+    """The normal denial: the request spells the file another way than the tool_use, the user
+    answers n and the engine's result is an error.  The id ends the edit: no `checkpoint wrote`,
+    no refusal line, no written line in the pane, an empty review."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    edit = _edit("notes")
+    edit["ask_path"] = str(tmp_path / "notes")
+    with _hosted_run(tmp_path, "snapshot", "ask", [edit], prepare=prepare, answer="n") as (s, trace):
+        pane = _pane(s, ["host", "notes"])
+        text = _full_trace(trace)
+    flat = pane.replace("\n", "")
+    assert "host permission tool=Write allow=0" in text, text
+    assert "checkpoint wrote" not in text, "a denied edit was told as written:\n" + text
+    assert "an edit you refused was reported as done" not in flat, pane
+    assert WROTE_NO_COPY not in flat, "the pane says a denied edit was written:\n" + pane
+    assert "changeset empty" in text, "the review is not empty:\n" + text
 
 
 # --- the .bak of a hosted write: the same door answer and the same write owner as the tool's ------

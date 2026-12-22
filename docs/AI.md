@@ -248,7 +248,14 @@ wrote it, with no permission flags, so what it asks about is its own choice.
 An edit the CLI makes without asking (its own settings allow it, or one of its
 hooks makes it) is listed as `changed, no copy` when git does not track the file
 or the workspace has no git; a file git tracks is an ordinary diff row that `r`
-restores from git. Its file tools (`Read`, `Grep`, `Glob`, `LS`, `Write`, `Edit`,
+restores from git. An edit the engine reports at a place the editor cannot judge
+(a `~` it expanded itself, a path too long to hold) is no row of the review and
+has no copy: the pane says `an edit named <path>, a place the editor cannot
+judge: the review may not list it`. An edit you refused is never listed as
+written: the refusal ends it by the id the request carried, so the way the
+request spelled the file decides nothing. If the engine reports it as done
+anyway, the pane says `an edit you refused was reported as done: <path>` and the
+review lists the file as `changed, no copy`. Its file tools (`Read`, `Grep`, `Glob`, `LS`, `Write`, `Edit`,
 `MultiEdit`, `NotebookEdit`) are judged by the path they name with the workspace
 scope below: beyond it a read or a write asks, even under *auto*; inside it a
 read is never asked, at any dial, as for the editor's own read tools; a file

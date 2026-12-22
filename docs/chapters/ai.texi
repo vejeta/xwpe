@@ -1986,7 +1986,15 @@ runs exactly as you wrote it, with no permission flags, so what it asks about is
 its own choice.  An edit the CLI makes without asking (its own settings allow
 it, or one of its hooks makes it) is listed as @samp{changed, no copy} when git
 does not track the file or the workspace has no git; a file git tracks is an
-ordinary diff row that @kbd{r} restores from git.
+ordinary diff row that @kbd{r} restores from git.  An edit the engine reports at
+a place the editor cannot judge (a @samp{~} it expanded itself, a path too long
+to hold) is no row of the review and has no copy: the pane says @samp{an edit
+named @var{path}, a place the editor cannot judge: the review may not list it}.
+An edit you refused is never listed as written: the refusal ends it by the id
+the request carried, so the way the request spelled the file decides nothing.
+If the engine reports it as done anyway, the pane says @samp{an edit you refused
+was reported as done: @var{path}} and the review lists the file as
+@samp{changed, no copy}.
 The CLI's file tools (@code{Read},
 @code{Grep}, @code{Glob}, @code{LS}, @code{Write}, @code{Edit},
 @code{MultiEdit}, @code{NotebookEdit}) are judged by the path they name, with
