@@ -120,10 +120,55 @@ static void test_ledger(void)
        "the ledger takes at most a quarter");
 }
 
+static void teach(const char *model, int turns)
+{
+ int i;
+ wpe_ai_cpt_use_model(model);
+ for (i = 0; i < turns; i++) wpe_ai_cpt_learn(1, 1000000);
+}
+
+static void test_per_model(void)
+{
+ int i;
+ wpe_ai_cpt_reset();
+ teach("big-claude", 50);
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_MAX_MILLI, "the first model learned 4.5");
+ wpe_ai_cpt_use_model("local-qwen");
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_START_MILLI, "a model not seen starts at 3.0, not at the last model's figure");
+ teach("local-qwen", 50);
+ for (i = 0; i < 50; i++) wpe_ai_cpt_learn(1000000, 1);
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_MIN_MILLI, "the second model learned 2.0");
+ wpe_ai_cpt_use_model("big-claude");
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_MAX_MILLI, "going back finds the first model's figure");
+ wpe_ai_cpt_use_model(NULL);
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_START_MILLI, "no model is a model of its own");
+ for (i = 0; i < 20; i++) {
+  char name[16];
+  snprintf(name, sizeof name, "m%d", i);
+  teach(name, 50);
+ }
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_MAX_MILLI, "the active model keeps its figure with a full table");
+ wpe_ai_cpt_use_model("big-claude");
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_START_MILLI, "the oldest model is forgotten, never a wrong figure kept");
+ wpe_ai_cpt_reset();
+}
+
+static void test_learn_turn(void)
+{
+ wpe_ai_cpt_reset();
+ wpe_ai_cpt_learn_turn(1, 800, 1000000);
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_START_MILLI, "a turn answered from the cache teaches nothing");
+ wpe_ai_cpt_learn_turn(1, 0, 1000000);
+ check(wpe_ai_cpt_milli() > WPE_AI_CPT_START_MILLI, "a turn with nothing cached teaches");
+ wpe_ai_cpt_reset();
+}
+
 int main(void)
 {
  test_estimate();
  test_learn();
+ test_per_model();
+ test_learn_turn();
  test_plan();
  test_context_exceeded();
  test_ledger();

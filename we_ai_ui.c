@@ -10645,6 +10645,17 @@ static size_t ai_ml_bytes(const struct ai_mlist *m)
 }
 
 /**
+ * ai_op_model_name - The model @op talks to: its fallback when it moved, else the configured one.
+ * Return: a name, "" when none is set; never NULL.
+ */
+static const char *ai_op_model_name(const ai_async_op *op)
+{
+ if (op->model)
+  return op->model;
+ return e_ai_model ? e_ai_model : "";
+}
+
+/**
  * ai_op_note_turn - Count a finished turn: the trace line and the run's totals.
  * @op: the multi-turn task (Agent, Plan); called before the reply joins the
  * conversation, so the estimate is of what was sent.
@@ -10661,23 +10672,24 @@ static void ai_op_note_turn(ai_async_op *op)
  long in = -1, out = -1;
  op->turns++;
  ai_placement_ask(op->f);
+ wpe_ai_cpt_use_model(ai_op_model_name(op));
  if (u->have) {
   in = u->in;
   out = u->out;
   op->tokens_in += in;
   op->tokens_out += out;
   op->ctx_last = in + out;
-  wpe_ai_cpt_learn(in, ai_ml_bytes(&op->ml));   /* the ratio of this model */
+  wpe_ai_cpt_learn_turn(in, u->cached, ai_ml_bytes(&op->ml));   /* the ratio of this model */
  }
  if (op->had_error)
   reason = "error";
  else if (u->reason[0])
   reason = u->reason;
  wpe_ai_trace("agent turn=%d tokens_in=%ld tokens_out=%ld ctx=%d est_before=%zu "
-              "reason=%s ms=%ld fold=%d cached=%ld",
+              "reason=%s ms=%ld fold=%d cached=%ld cpt=%d",
               op->turns, in, out, wpe_ai_window_tokens(),
               ai_ml_bytes(&op->ml) / WPE_AI_BYTES_PER_TOKEN, reason,
-              ai_now_ms() - op->turn_start_ms, op->folds, u->cached);
+              ai_now_ms() - op->turn_start_ms, op->folds, u->cached, wpe_ai_cpt_milli());
 }
 
 /**
@@ -12426,7 +12438,9 @@ static int ai_budget_move_up(ai_async_op *op, size_t need)
  */
 static int ai_budget_make_room(ai_async_op *op)
 {
- size_t budget = ai_budget_bytes_for(ai_budget_room(op), op->model), need;
+ size_t budget, need;
+ wpe_ai_cpt_use_model(ai_op_model_name(op));     /* the budget and the gauge speak for this model */
+ budget = ai_budget_bytes_for(ai_budget_room(op), op->model);
  if (!wpe_ai_window_known())
   return 1;                          /* no window to keep; a budget of 0 in a known one refuses below */
  if (ai_ml_bytes(&op->ml) > budget / 100 * WPE_AI_FOLD_PERCENT)

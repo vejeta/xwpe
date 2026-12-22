@@ -1,4 +1,5 @@
 /* we_ai_budget.c -- see we_ai_budget.h. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -22,7 +23,17 @@
 #define BG_ERROR_SCAN_MAX 1024   /* the bytes of a server's error text that are read */
 #define BG_UTF8_MAX 4       /* the most bytes of one character */
 
-static int g_cpt_milli = WPE_AI_CPT_START_MILLI;
+#define BG_MODELS_MAX 8        /* the models whose ratio is kept besides the active one */
+
+typedef struct {
+ char name[WPE_AI_CPT_MODEL_MAX];
+ int milli;
+} bg_cpt_slot;
+
+static int g_cpt_milli = WPE_AI_CPT_START_MILLI;     /* the ratio of the active model */
+static char g_cpt_model[WPE_AI_CPT_MODEL_MAX];       /* the active model's name */
+static bg_cpt_slot g_cpt_slots[BG_MODELS_MAX];       /* the others, oldest first */
+static int g_cpt_slot_n;
 
 int wpe_ai_cpt_milli(void)
 {
@@ -32,6 +43,53 @@ int wpe_ai_cpt_milli(void)
 void wpe_ai_cpt_reset(void)
 {
  g_cpt_milli = WPE_AI_CPT_START_MILLI;
+ g_cpt_model[0] = '\0';
+ g_cpt_slot_n = 0;
+}
+
+/** bg_cpt_find - The slot of @name among the models set aside, -1 when none. */
+static int bg_cpt_find(const char *name)
+{
+ int i;
+ for (i = 0; i < g_cpt_slot_n; i++)
+  if (!strcmp(g_cpt_slots[i].name, name))
+   return i;
+ return -1;
+}
+
+/** bg_cpt_take - Remove slot @i from the set-aside models and return its ratio. */
+static int bg_cpt_take(int i)
+{
+ int milli = g_cpt_slots[i].milli;
+ memmove(&g_cpt_slots[i], &g_cpt_slots[i + 1], (size_t)(g_cpt_slot_n - i - 1) * sizeof g_cpt_slots[0]);
+ g_cpt_slot_n--;
+ return milli;
+}
+
+/** bg_cpt_put - Set the active model's ratio aside; the oldest one goes when the table is full. */
+static void bg_cpt_put(void)
+{
+ int i = bg_cpt_find(g_cpt_model);
+ if (i >= 0)
+  bg_cpt_take(i);
+ if (g_cpt_slot_n == BG_MODELS_MAX)
+  bg_cpt_take(0);
+ snprintf(g_cpt_slots[g_cpt_slot_n].name, sizeof g_cpt_slots[0].name, "%s", g_cpt_model);
+ g_cpt_slots[g_cpt_slot_n].milli = g_cpt_milli;
+ g_cpt_slot_n++;
+}
+
+void wpe_ai_cpt_use_model(const char *model)
+{
+ char name[WPE_AI_CPT_MODEL_MAX];
+ int i;
+ snprintf(name, sizeof name, "%s", model ? model : "");
+ if (!strcmp(name, g_cpt_model))
+  return;
+ bg_cpt_put();
+ i = bg_cpt_find(name);
+ g_cpt_milli = i >= 0 ? bg_cpt_take(i) : WPE_AI_CPT_START_MILLI;
+ snprintf(g_cpt_model, sizeof g_cpt_model, "%s", name);
 }
 
 /**
@@ -69,6 +127,13 @@ void wpe_ai_cpt_learn(long prompt_tokens, size_t bytes)
  if (step == 0 && sample != g_cpt_milli)
   step = sample > g_cpt_milli ? 1 : -1;     /* always reaches the figure it is moving to */
  g_cpt_milli += (int)step;
+}
+
+void wpe_ai_cpt_learn_turn(long prompt_tokens, long cached, size_t bytes)
+{
+ if (cached > 0)
+  return;         /* the count leaves out what the server had cached: a ratio from it is too high */
+ wpe_ai_cpt_learn(prompt_tokens, bytes);
 }
 
 long wpe_ai_tokens_for_bytes(size_t bytes)

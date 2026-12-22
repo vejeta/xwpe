@@ -25,6 +25,8 @@
 #define WPE_AI_CPT_START_MILLI 3000
 #define WPE_AI_CPT_MIN_MILLI   2000
 #define WPE_AI_CPT_MAX_MILLI   4500
+/* The longest model name the ratios tell apart (longer ones share a prefix). */
+#define WPE_AI_CPT_MODEL_MAX   96
 /* The most bytes one estimate counts; a larger figure is clamped, so the
  * arithmetic below never overflows. */
 #define WPE_AI_BUDGET_BYTES_CAP (1L << 30)
@@ -49,8 +51,21 @@
 int  wpe_ai_cpt_milli(void);
 /** Learn from a turn: the server counted @prompt_tokens for @bytes sent. */
 void wpe_ai_cpt_learn(long prompt_tokens, size_t bytes);
-/** Forget what was learned (a new model, a test). */
+/** Forget everything that was learned, for every model (a test). */
 void wpe_ai_cpt_reset(void);
+/**
+ * Make @model the one the estimate and the gauge speak for: each model keeps
+ * the ratio it learned, a model not seen yet starts at WPE_AI_CPT_START_MILLI,
+ * so a change of model never leaves another model's figure in the gauge.
+ * NULL is the unnamed model.
+ */
+void wpe_ai_cpt_use_model(const char *model);
+/**
+ * Learn from a finished turn like wpe_ai_cpt_learn, but a turn the server
+ * answered partly from its cache (@cached > 0) teaches nothing: its count
+ * leaves out the cached part and would push the ratio too high.
+ */
+void wpe_ai_cpt_learn_turn(long prompt_tokens, long cached, size_t bytes);
 /** The tokens @bytes are estimated to be, rounded up. */
 long wpe_ai_tokens_for_bytes(size_t bytes);
 /** The bytes @tokens are estimated to be (0 for a figure that is not positive). */
