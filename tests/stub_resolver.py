@@ -4,7 +4,9 @@
 It listens on the address of a loopback stub resolver (127.0.0.53 by default),
 UDP and TCP on port 53 and TCP on port 853, and answers one fixed name with
 one fixed IPv4 address (a documentation address, never a real host).  Every
-other name gets an empty answer.  It runs inside the stub host's own network
+other name gets an empty answer.  Three decoys say "decoy" to whoever connects
+(TCP 8053 and 8080 on that address, 8080 on the loopback): a row that reads it
+reached what the forwarded names must not.  It runs inside the stub host's own network
 namespace and ends with it.
 
   stub_resolver.py ADDRESS READY_FIFO
@@ -28,6 +30,12 @@ UDP_MAX = 512
 HEADER_BYTES = 12
 FLAGS_ANSWER = b"\x81\x80"
 LISTEN_BACKLOG = 8
+# Listeners beside the resolver that nothing may reach through the forwarded names: the resolver
+# address on a port that is not 53 or 853, and the host's own loopback.
+PORT_DECOY_DNS = 8053
+PORT_DECOY_WEB = 8080
+LOOPBACK = "127.0.0.1"
+DECOY_BANNER = b"decoy\n"
 
 
 def question_of(query):
@@ -87,6 +95,17 @@ def serve_tcp(sock):
         conn.close()
 
 
+def serve_decoy(sock):
+    """Say DECOY_BANNER to whoever connects: a row that sees it reached what must stay out of reach."""
+    while True:
+        conn, _ = sock.accept()
+        try:
+            conn.sendall(DECOY_BANNER)
+        except OSError:
+            pass
+        conn.close()
+
+
 def say_ready(fifo):
     """Tell whoever waits on @fifo that every socket is bound."""
     with open(fifo, "w"):
@@ -97,7 +116,10 @@ def main(argv):
     address, fifo = argv[1], argv[2]
     servers = ((serve_udp, bind_udp(address)),
                (serve_tcp, bind_tcp(address, PORT_DNS)),
-               (serve_tcp, bind_tcp(address, PORT_DNS_OVER_TLS)))
+               (serve_tcp, bind_tcp(address, PORT_DNS_OVER_TLS)),
+               (serve_decoy, bind_tcp(address, PORT_DECOY_DNS)),
+               (serve_decoy, bind_tcp(address, PORT_DECOY_WEB)),
+               (serve_decoy, bind_tcp(LOOPBACK, PORT_DECOY_WEB)))
     for serve, sock in servers:
         threading.Thread(target=serve, args=(sock,), daemon=True).start()
     say_ready(fifo)

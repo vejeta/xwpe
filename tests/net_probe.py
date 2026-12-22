@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The program a row runs inside the sandbox to see what its network gives.
 
-  net_probe.py [--lookup NAME] [--resolv] [--env NAME] LABEL=HOST:PORT ...
+  net_probe.py [--quick] [--lookup NAME] [--resolv] [--env NAME] LABEL=HOST:PORT ...
 
 For each LABEL=HOST:PORT it opens a TCP connection and prints one line,
 `LABEL: ok <what the peer wrote>` or `LABEL: fail <errno name> <seconds>`.
@@ -70,12 +70,19 @@ def show_resolv():
     print("end-resolv")
 
 
+def no_banner(sock):
+    """What --quick reads of a peer: nothing, so a port that only accepts is `ok` at once."""
+    return ""
+
+
 def main(argv):
     import os
     args = list(argv[1:])
     while args:
         word = args.pop(0)
-        if word == "--lookup":
+        if word == "--quick":
+            globals()["banner_of"] = no_banner
+        elif word == "--lookup":
             show_lookup(args.pop(0))
         elif word == "--resolv":
             show_resolv()

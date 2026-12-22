@@ -1176,11 +1176,17 @@ project that leads out counts as outside) and judges where a path really lands:
   is not in that engine's list until its next start. Without `pasta`
   the network stays off. The open network is on for every command for as long
   as the web switch is on, not only for the command that needed it. Names
-  resolve inside a command only when the system's name server is outside the
-  blocked ranges: with systemd-resolved (127.0.0.53), a router on your LAN or a
-  Tailscale resolver (100.100.100.100) a lookup fails and only numeric
-  addresses work. The pane says so at the first command after the switch goes
-  on, and the containment report carries `dns=blocked`.
+  resolve inside a command through this machine's resolver, whatever it is
+  (systemd-resolved on 127.0.0.53, a router on your LAN, a Tailscale resolver, a
+  public one): the sandbox asks one address of its own, which is forwarded to the
+  first IPv4 name server of this machine on ports 53 and 853, and nothing else of
+  the machine is reachable that way. What the resolver answers (the names of
+  your LAN or your tailnet) is visible to commands; the addresses behind them
+  stay blocked. The file a command reads as `/etc/resolv.conf` is the sandbox's
+  own, one line, never this machine's with its search list. With no IPv4 name
+  server the pane says so at the first command after the switch goes on, and
+  the containment report carries `dns=none(no IPv4 name server)`; numeric
+  addresses work either way.
   A command's result holds only what the command and its own programs wrote,
   its errors with its output. What the programs the sandbox puts in front of
   it (`pasta`, `bwrap`, the helper) write goes to the trace, one

@@ -3780,12 +3780,13 @@ static void ai_contain_flash_once(FENSTER *f);
 
 /**
  * ai_contain_dns_once - Say once per session, when the web switch is on and
- * every name server is in a range the sandbox blocks, that names do not
- * resolve inside commands.
+ * the system lists no IPv4 name server the sandbox can forward to, that
+ * names do not resolve inside commands.
  * @f: the window whose pane shows it.
  *
  * Without this a command's curl fails with a bare resolver error and the user
- * cannot tell why the open network does not work by name.
+ * cannot tell why the open network does not work by name.  Nothing is said
+ * when names resolve, and nothing when the user turned lookups off.
  */
 static void ai_contain_dns_once(FENSTER *f)
 {
@@ -3796,7 +3797,7 @@ static void ai_contain_dns_once(FENSTER *f)
   return;
  said = 1;
  ai_pane(f, line, AI_ROLE_ERROR, 1);
- wpe_ai_trace("agent containment dns blocked");
+ wpe_ai_trace("agent containment dns none");
 }
 
 /**

@@ -70,7 +70,6 @@ def test_the_claude_engine_reaches_a_host_of_its_own_choosing_with_no_proxy_set(
 
 
 # @scenario SC-ai-hosted-net-names
-@known_red("hosted-open-net H1: on a stub-resolver desktop a hosted program resolves no name")
 def test_a_hosted_program_resolves_names_and_reads_the_sandboxs_resolver_file(tmp_path, monkeypatch):
     net_host_for(tmp_path, monkeypatch)
     got, _ = run_chat(tmp_path, XWPE_AI_WEB="1", XWPE_STUB_LOOKUP="stub.test", XWPE_STUB_RESOLV="1")
@@ -79,7 +78,6 @@ def test_a_hosted_program_resolves_names_and_reads_the_sandboxs_resolver_file(tm
 
 
 # @scenario SC-ai-hosted-net-names-lan
-@known_red("hosted-open-net H1: with the uplink's router as the resolver a hosted program resolves no name")
 def test_a_hosted_program_resolves_names_through_a_lan_resolver(tmp_path, monkeypatch):
     net_host_for(tmp_path, monkeypatch, resolver="lan")
     got, _ = run_chat(tmp_path, XWPE_AI_WEB="1", XWPE_STUB_LOOKUP="stub.test")

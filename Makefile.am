@@ -1497,6 +1497,15 @@ TESTS += tests/check-host-write-act.sh
 # or when the stream options or the shell form are spelled in a second place.
 TESTS += tests/check-contain-words.sh
 
+# One owner of what the open network gives a command for names: the forward to
+# the machine's resolver is the one exception to "nothing of the machine is
+# mapped in", and tests/check-contain-names.sh fails when the resolver file is
+# named, or pasta's name options are spelled, outside their owner, when
+# `--dns none` comes after the forward, when a flag that keeps the machine out
+# changes, or when the forward address leaves pasta's own network or lies in a
+# refused range.
+TESTS += tests/check-contain-names.sh
+
 # One owner of how a tool step of the assistant ended (we_ai_step.h): the
 # outcome is an enum, the text travels through an out-parameter, and no code
 # tells a waiting step from a finished one by the identity of a pointer.
@@ -2471,6 +2480,7 @@ EXTRA_DIST = \
   tests/test_ai_git_question.py \
   tests/test_ai_git_question_write.py \
   tests/check-contain-words.sh \
+  tests/check-contain-names.sh \
   tests/check-contain-lock.sh \
   tests/check-contain-face.sh \
   tests/test_ai_contain_face.py \

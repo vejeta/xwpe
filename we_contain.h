@@ -249,8 +249,8 @@ typedef struct {
  const char *git;                /* "" | rw (git work) | ro (a repository is read-only as a whole) */
  char landlock_buf[WPE_CONTAIN_LANDLOCK_TEXT]; /* what `landlock` points at when the helper reports a version:
                                     "11", or "2(lacks truncate,ioctl-dev,...)" for an older kernel */
- char dns[80];                   /* "blocked" with the first name server when every one is in a
-                                    blackholed range on the open network, else "" */
+ char dns[80];                   /* the open network's names: "" when they resolve, "off" when the user
+                                    turned lookups off, "none(<why>)" when no resolver can be forwarded */
  const char *signal;             /* ns | landlock-scope | none: who stops a command signalling the user's programs */
  const char *dev;                /* own | minimal | host: the device files a command sees */
  char holds[WPE_HOLDS_TEXT_MAX]; /* the holds this start has, measured by the helper (we_contain_proto.h), "" when none */
@@ -258,12 +258,18 @@ typedef struct {
  char ipc_buf[24];               /* ... and `ipc` */
 } WpeContainReport;
 
-/* The first name server of the system when every one of them is inside the
-   ranges the open network blackholes (names then do not resolve in a
-   command); "" when a name server is reachable or none is configured. */
-int wpe_contain_dns_blocked(char *server, size_t n);
-/* The same for a resolver file and machine facts the caller names (NULL facts: read the machine); the test seam. */
-int wpe_contain_dns_blocked_in(const char *resolv, const WpeNetFacts *facts, char *server, size_t n);
+/* What the open network gives a command for names (one decision for the view, the report and the notice). */
+#define WPE_CONTAIN_DNS_OFF     0   /* addresses only: the setting says so (a view built by hand is this too) */
+#define WPE_CONTAIN_DNS_FORWARD 1   /* names resolve through one forwarded address to the host's first IPv4 resolver */
+#define WPE_CONTAIN_DNS_NONE    2   /* the editor cannot forward one: dns.why says why */
+#define WPE_CONTAIN_DNS_HOST    16  /* "255.255.255.255" with its end */
+typedef struct {
+ int mode;                             /* WPE_CONTAIN_DNS_* */
+ char host[WPE_CONTAIN_DNS_HOST];      /* FORWARD: the host's resolver, as pasta is told it */
+ const char *why;                      /* NONE: a fixed phrase */
+ char file[WPE_PATH_SIZE];             /* the resolver file the command is shown, "" for none */
+ char target[WPE_PATH_SIZE];           /* where it is bound inside */
+} WpeContainDns;
 /* What the watch after a command set aside since the last call, as lines
    (malloc'd; NULL when nothing), and the look at commands that ended without
    being reported (let go, time limit, the editor leaving). */
@@ -554,6 +560,7 @@ typedef struct WpeContainView {
  int streams;                    /* WPE_CONTAIN_STREAMS_*: what the command's standard error is made, the sandbox's own
                                     words staying on descriptor 2 (the helper stream) */
  long marks;                     /* the seam helper-word: lines the helper writes on the helper stream before the command */
+ WpeContainDns dns;              /* a pasta network: what the command gets for names (zero: addresses only) */
 } WpeContainView;
 /* What the last stage of the sandbox makes of the command's standard error. */
 #define WPE_CONTAIN_STREAMS_MERGED 0   /* nothing: the command keeps descriptor 2 (a view the tests build) */
@@ -661,6 +668,11 @@ void wpe_contain_test_pins_max(size_t most);
 int wpe_contain_test_view_make(WpeContainView *v, const WpeContainProfile *p, const WpeContainSystem *sys,
                                const WpeChildSpec *spec, const WpeContainNamesIn *in);
 int wpe_contain_test_view_pin(WpeContainView *v);
+/* The names decision for a resolver file and a state folder the test names, and the place a resolver
+   file is bound at inside; the report's word for a decision.  Return: the mode. */
+int wpe_contain_test_dns_decide(WpeContainDns *n, const char *resolv, const char *state, int lookups_on);
+const char *wpe_contain_test_dns_target(const char *resolv, char *out, size_t n);
+const char *wpe_contain_test_dns_word(const WpeContainDns *n, char *out, size_t size);
 int wpe_contain_test_name_ask(WpeContainView *v, const char *raw, WpeContainNameHow how, const char *key);
 int wpe_contain_test_names_lay(WpeContainView *v);
 const char *wpe_contain_test_name_why_not(WpeContainView *v, const char *real, WpeContainNameHow how);

@@ -82,6 +82,8 @@ static char **contain_env_build(const WpeContainProfile *p, char *const *from,
                                 const char *workspace, int in_sandbox);
 static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile *p,
                                   const char *workspace, int in_sandbox);
+static void contain_dns_view(WpeContainDns *n, int lookups_on);
+static int contain_lookups_in_force(void);
 
 /* ---- the caches of hook managers (RC19) ------------------------------------------------------
    The user's hooks run with an empty home and no network, so a manager that keeps its installed
@@ -1614,7 +1616,17 @@ static const char *const contain_pasta_flags[] = {
  "-a", "192.0.2.2", "-n", "24", "-g", "192.0.2.1",
  "-t", "none", "-u", "none", "-U", "none", NULL
 };
-#define CONTAIN_PASTA_OUT_PORTS "-T"     /* ports of the namespace's loopback that reach the host's loopback */
+/* A command asks its names of one address inside pasta's own link, forwarded to the host's first IPv4
+   resolver wherever that is.  The address lies beside the guest (192.0.2.2) and the gateway (192.0.2.1),
+   on-link and in no refused range, so the routes never judge it.  This is the one exception to "no
+   mapping of the host": two ports (53 and 853) of the resolver's address, and nothing else; -T, -U,
+   --map-host-loopback and --no-map-gw above stay as they are.  The option words and their order are one
+   fact: `--dns none` after `--dns-host` switches the forward off (measured), so it comes first. */
+#define CONTAIN_DNS_ADDR        "192.0.2.3"
+#define CONTAIN_DNS_OPT_NONE    "--dns"
+#define CONTAIN_DNS_OPT_FORWARD "--dns-forward"
+#define CONTAIN_DNS_OPT_HOST    "--dns-host"
+#define CONTAIN_PASTA_OUT_PORTS "-T"    /* ports of the namespace's loopback that reach the host's loopback */
 #define CONTAIN_PASTA_NO_PORT   "none"
 #define CONTAIN_ROUTE_DEFAULT   "default"
 #define CONTAIN_PORT_TEXT       8        /* a port number as text, with its end */
@@ -1746,6 +1758,22 @@ static int contain_argv_flags(ContainVec *a, const WpeContainView *v)
  return 0;
 }
 
+/**
+ * contain_argv_dns_bind - Show the command the resolver file the editor made, over the system's own.
+ * @a: the vector; @v: the view.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: /etc/resolv.conf inside a command with the network open is the one line that
+ * names the forwarded address (or no server at all), never the system's file with its servers and the
+ * search list of the user's networks.  Made after the private /run, so a file the system keeps there
+ * is bound at its end; before the places and the masks, so their order holds.
+ */
+static int contain_argv_dns_bind(ContainVec *a, const WpeContainView *v)
+{
+ if (v->net != WPE_CONTAIN_NET_OPEN || !v->dns.file[0] || !v->dns.target[0])
+  return 0;
+ return contain_vec_add3(a, CONTAIN_BW_RO, v->dns.file, v->dns.target);
+}
+
 /** contain_argv_system - The system, a minimal /dev and /proc of its own, and empty /tmp, /var/tmp and /run. */
 static int contain_argv_system(ContainVec *a, const WpeContainView *v)
 {
@@ -1757,7 +1785,9 @@ static int contain_argv_system(ContainVec *a, const WpeContainView *v)
      contain_vec_add2(a, CONTAIN_BW_TMPFS, "/var/tmp") ||
      contain_vec_add2(a, CONTAIN_BW_TMPFS, "/run"))
   return -1;
- return contain_vec_add3(a, CONTAIN_BW_SYMLINK, "../run", "/var/run");
+ if (contain_vec_add3(a, CONTAIN_BW_SYMLINK, "../run", "/var/run"))
+  return -1;
+ return contain_argv_dns_bind(a, v);
 }
 
 /** contain_argv_masks - Hide what the table hides, over everything bound before. */
@@ -2806,6 +2836,27 @@ static int contain_argv_pasta_port(ContainVec *a, const WpeContainView *v)
 }
 
 /**
+ * contain_argv_dns_options - What pasta is told about names: nothing of the system's resolver ever,
+ * and with the open network one forwarded address.
+ * @a: the vector; @v: the view.  Return: 0, or -1 out of memory.
+ *
+ * `--dns none` comes first and stays in every form: it stops pasta reading and complaining about the
+ * system's resolver file, and the forward options after it are what forward (after them it would
+ * switch the forward off).  The forward is to the one address the resolver file inside names, from the
+ * host's first IPv4 resolver, ports 53 and 853 only.  An endpoint's network has no names: its proxy
+ * resolves for it.
+ */
+static int contain_argv_dns_options(ContainVec *a, const WpeContainView *v)
+{
+ if (contain_vec_add2(a, CONTAIN_DNS_OPT_NONE, CONTAIN_PASTA_NO_PORT))
+  return -1;
+ if (v->net != WPE_CONTAIN_NET_OPEN || v->dns.mode != WPE_CONTAIN_DNS_FORWARD)
+  return 0;
+ return contain_vec_add2(a, CONTAIN_DNS_OPT_FORWARD, CONTAIN_DNS_ADDR) ||
+        contain_vec_add2(a, CONTAIN_DNS_OPT_HOST, v->dns.host);
+}
+
+/**
  * contain_argv_pasta_words - pasta, its options, its forwarded port and the shell that
  * runs @script and then the rest.
  * @a: the vector; @v: the view; @script: the route script.
@@ -2820,7 +2871,7 @@ static int contain_argv_pasta_words(ContainVec *a, const WpeContainView *v, cons
  for (i = 0; contain_pasta_flags[i]; i++)
   if (contain_vec_add(a, contain_pasta_flags[i]))
    return -1;
- if (contain_argv_pasta_port(a, v))
+ if (contain_argv_dns_options(a, v) || contain_argv_pasta_port(a, v))
   return -1;
  if (contain_vec_add(a, CONTAIN_BW_END) || contain_vec_add(a, CONTAIN_SHELL) ||
      contain_vec_add(a, "-c") || contain_vec_add(a, script) || contain_vec_add(a, "sh"))
@@ -2877,6 +2928,8 @@ static int contain_argv_host_files(ContainVec *a, const WpeContainView *v)
   if (contain_vec_add2(a, CONTAIN_BW_TMPFS, contain_host_private[i]))
    return -1;
  if (v->home[0] && contain_vec_add2(a, CONTAIN_BW_TMPFS, v->home))
+  return -1;
+ if (contain_argv_dns_bind(a, v))
   return -1;
  if (contain_argv_binds(a, v) || contain_argv_masks(a, v))
   return -1;
@@ -3378,6 +3431,8 @@ static int contain_probe_view(WpeContainView *v, const char *bwrap, const char *
  v->net_facts = &contain_probe_facts;
  v->net = pasta ? WPE_CONTAIN_NET_OPEN : WPE_CONTAIN_NET_OFF;
  v->streams = WPE_CONTAIN_STREAMS_OUT;      /* all the probe's output is the sandbox's own words: the trace has them */
+ if (pasta)
+  contain_dns_view(&v->dns, 0);               /* the probe asks nothing by name, and binds what a start binds */
  return contain_view_system(v);
 }
 
@@ -5369,6 +5424,8 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
   v->helper_found = sys->helper_found;
  v->streams = contain_spec_streams(spec);
  v->marks = contain_seam_marks();
+ if (v->net == WPE_CONTAIN_NET_OPEN)
+  contain_dns_view(&v->dns, contain_lookups_in_force());
 }
 
 /**
@@ -8341,11 +8398,20 @@ static int contain_check_sockets(const WpeContainView *v, const WpeContainProfil
  return v->sockets.n == 0 || p->signing != WPE_CONTAIN_SIGN_NONE ? 0 : -1;
 }
 
-/** contain_masked - Is @path hidden by a mask of the view (a folder mask at or above it, or its file mask)? */
+/**
+ * contain_masked - Is what lies at @path hidden from the command: by a mask of the view (a folder mask at
+ * or above it, or its file mask), or by the resolver file the editor binds over it?
+ *
+ * A system whose resolver file is a link or a mount of a place the sandbox empties (a second path of a
+ * hidden place) shows nothing of it: the command reads the editor's file there, and a mask laid after the
+ * bind would hide that file too.
+ */
 static int contain_masked(const WpeContainView *v, const char *path)
 {
  size_t i;
 
+ if (v->net == WPE_CONTAIN_NET_OPEN && v->dns.file[0] && v->dns.target[0] && strcmp(v->dns.target, path) == 0)
+  return 1;
  if (contain_under_any(&v->mask_dirs, path))
   return 1;
  for (i = 0; i < v->mask_files.n; i++)
@@ -9287,115 +9353,270 @@ static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSyst
 #define CONTAIN_RESOLV_FILE "/etc/resolv.conf"
 #define CONTAIN_RESOLV_KEY  "nameserver"
 
-/**
- * contain_table_refuses - Does the table refuse the IPv4 address @text?
- * @t: the table (IPv4 prefixes are what is asked); @text: "a.b.c.d".
- */
-static int contain_table_refuses(const ContainTable *t, const char *text)
+/* ---- names on the open network ---------------------------------------------------- */
+
+#define CONTAIN_DNS_SUB       "ai-names"
+#define CONTAIN_DNS_FILE_FORWARD "forward"
+#define CONTAIN_DNS_FILE_EMPTY   "empty"
+#define CONTAIN_DNS_TEXT_FORWARD "nameserver " CONTAIN_DNS_ADDR "\n"
+#define CONTAIN_DNS_TEXT_EMPTY   "# no name server: a name is not looked up here, an address is used as it is\n"
+#define CONTAIN_DNS_LINKS_MAX  8
+#define CONTAIN_DNS_LINE_MAX   256
+#define CONTAIN_DNS_WORD_MAX   80
+#define CONTAIN_DNS_WHY_NO_SERVER "no IPv4 name server"
+#define CONTAIN_DNS_WHY_NO_PLACE  "no place for the resolver file"
+#define CONTAIN_DNS_WHY_LINK      "the resolver file is a link the sandbox cannot follow"
+
+/** contain_dns_first_ipv4 - The first IPv4 "nameserver" of the file @resolv, as text, or none.
+ * Return: 1 when there is one (@out holds it).  A line that is not a plain IPv4 address (an IPv6
+ * server, a comment, 0.0.0.0) is not one: the sandbox has only IPv4. */
+static int contain_dns_first_ipv4(const char *resolv, char *out, size_t n)
 {
- WpeNetPrefix host;
- char whole[CONTAIN_PREFIX_TEXT];
+ FILE *fp = fopen(resolv, "r");
+ char line[CONTAIN_DNS_LINE_MAX];
+ int found = 0;
+
+ if (!fp)
+  return 0;
+ while (!found && fgets(line, sizeof line, fp)) {
+  char key[32], addr[WPE_CONTAIN_DNS_HOST];
+  struct in_addr in;
+
+  if (sscanf(line, "%31s %15s", key, addr) != 2 || strcmp(key, CONTAIN_RESOLV_KEY) != 0)
+   continue;
+  if (inet_pton(AF_INET, addr, &in) == 1 && in.s_addr != 0)
+   found = wpe_fmt_whole(out, n, "%s", addr) == WPE_FMT_OK;
+ }
+ fclose(fp);
+ return found;
+}
+
+/** contain_dns_in_private - Does @path lie in a folder the sandbox makes empty (/run, /tmp, /var/tmp)? */
+static int contain_dns_in_private(const char *path)
+{
  size_t i;
 
- if (WPE_FMT_WHOLE(whole, "%s/32", text) != WPE_FMT_OK || wpe_net_prefix_parse(&host, whole) != 0 ||
-     host.family != AF_INET)
-  return 0;
- for (i = 0; i < t->n; i++)
-  if (wpe_net_prefix_covers(&t->v[i].prefix, &host))
+ for (i = 0; contain_host_private[i]; i++)
+  if (strcmp(path, contain_host_private[i]) != 0 && contain_inside(path, contain_host_private[i]))
    return 1;
  return 0;
 }
 
 /**
- * contain_dns_table - The table the name servers are judged by: the one the open network is made from.
- * @t: receives it (free it with contain_table_free); @facts: what the machine is, or NULL to read it now.
- *
- * Judged by the same table as the routes, so a name server on the machine's own public network or
- * behind a VPN route counts as refused.  A machine whose facts cannot be read, or whose table does not
- * fit, is judged by the fixed ranges alone: the sentence this serves explains a failure, it does not
- * decide a start.
- * Return: 0, or -1 out of memory.
+ * contain_dns_step - Take one link of the resolver file: where its text leads, with the folder it lies
+ * in made real (so a "/var/run" or a climb out of /etc is the folder the sandbox will make).
+ * @link: the link; @out, @n: receive the path.
+ * Return: 0, or -1 when the link cannot be read, its folder does not exist or the path does not fit.
  */
-static int contain_dns_table(ContainTable *t, const WpeNetFacts *facts)
+static int contain_dns_step(const char *link, char *out, size_t n)
 {
- WpeNetFacts own, none;
- int rc;
+ char text[WPE_PATH_SIZE], joined[WPE_PATH_SIZE], real[WPE_PATH_SIZE], folder[WPE_PATH_SIZE];
+ ssize_t len = readlink(link, text, sizeof text - 1);
+ char *slash;
+ int made;
 
- memset(&own, 0, sizeof own);
- memset(&none, 0, sizeof none);
- if (!facts && wpe_net_facts_read(&own, 0) == 0)
-  facts = &own;
- if (!facts)
-  facts = &none;
- if (contain_table_begin(t) != CONTAIN_TABLE_OK) {
-  wpe_net_facts_free(&own);
+ if (len <= 0)
   return -1;
- }
- rc = contain_refused_table(t, facts, 0);
- if (rc != CONTAIN_TABLE_OK) {
-  t->n = 0;
-  rc = contain_refused_table(t, &none, 0);
- }
- wpe_net_facts_free(&own);
- return rc == CONTAIN_TABLE_OK ? 0 : -1;
+ text[len] = '\0';
+ made = WPE_FMT_WHOLE(folder, "%s", link);
+ slash = strrchr(folder, '/');
+ if (made != WPE_FMT_OK || !slash)
+  return -1;
+ *slash = '\0';
+ if (text[0] == '/')
+  made = WPE_FMT_WHOLE(joined, "%s", text);
+ else
+  made = WPE_FMT_WHOLE(joined, "%s/%s", folder, text);
+ if (made != WPE_FMT_OK)
+  return -1;
+ slash = strrchr(joined, '/');
+ if (!slash)
+  return -1;
+ *slash = '\0';
+ if (!realpath(joined[0] ? joined : "/", real))
+  return -1;
+ if (strcmp(real, "/") == 0)
+  real[0] = '\0';
+ return wpe_fmt_whole(out, n, "%s/%s", real, slash + 1) == WPE_FMT_OK ? 0 : -1;
 }
 
 /**
- * wpe_contain_dns_blocked_in - wpe_contain_dns_blocked for a resolver file and facts the caller names
- * (a test's own, so no machine is read).
- * @resolv: the file of "nameserver" lines; @facts: what the machine is, or NULL to read it now;
- * @server, @n: receive the first name server when blocked.
+ * contain_dns_target - Where the resolver file is bound inside, as the sandbox will see /etc/resolv.conf.
+ * @resolv: the path the command reads it at; @out, @n: receive the place.
+ * Return: NULL, or the fixed phrase that says why it cannot be bound.
+ *
+ * A regular file is bound over itself.  A link is followed (at most CONTAIN_DNS_LINKS_MAX, relative
+ * ones against their folder) to the first place in a folder the sandbox empties, and the file is bound
+ * there, never on the link (bubblewrap refuses a link as a destination).  A link that ends anywhere
+ * else would need a file made in a read-only system folder: no names then.
  */
-int wpe_contain_dns_blocked_in(const char *resolv, const WpeNetFacts *facts, char *server, size_t n)
+static const char *contain_dns_target(const char *resolv, char *out, size_t n)
 {
- FILE *fp = fopen(resolv, "r");
- char line[256], first[64] = "";
- int total = 0, blocked = 0;
- ContainTable table;
+ char here[WPE_PATH_SIZE], next[WPE_PATH_SIZE];
+ struct stat st;
+ int hops;
 
- if (!fp)
-  return 0;
- if (contain_dns_table(&table, facts) != 0) {
-  fclose(fp);
-  return 0;
+ if (WPE_FMT_WHOLE(here, "%s", resolv) != WPE_FMT_OK)
+  return CONTAIN_DNS_WHY_LINK;
+ for (hops = 0; hops <= CONTAIN_DNS_LINKS_MAX; hops++) {
+  if (hops > 0 && contain_dns_in_private(here))
+   return wpe_fmt_whole(out, n, "%s", here) == WPE_FMT_OK ? NULL : CONTAIN_DNS_WHY_LINK;
+  if (lstat(here, &st) != 0)
+   return CONTAIN_DNS_WHY_LINK;
+  if (S_ISREG(st.st_mode) && hops == 0)
+   return wpe_fmt_whole(out, n, "%s", here) == WPE_FMT_OK ? NULL : CONTAIN_DNS_WHY_LINK;
+  if (!S_ISLNK(st.st_mode) || contain_dns_step(here, next, sizeof next) != 0)
+   return CONTAIN_DNS_WHY_LINK;
+  memcpy(here, next, sizeof here);
  }
- while (fgets(line, sizeof line, fp)) {
-  char key[32], addr[64];
+ return CONTAIN_DNS_WHY_LINK;
+}
 
-  if (sscanf(line, "%31s %63s", key, addr) != 2 || strcmp(key, CONTAIN_RESOLV_KEY) != 0)
-   continue;
-  if (strchr(addr, ':'))
-   continue;
-  total++;
-  if (contain_table_refuses(&table, addr)) {
-   blocked++;
-   if (!first[0])
-    contain_path_set(first, sizeof first, addr);
-  }
- }
- fclose(fp);
- contain_table_free(&table);
- if (total == 0 || blocked != total)
+/** contain_dns_file_path - The path of the resolver file made for a mode, in the state folder @state ("" for none). */
+static void contain_dns_file_path(WpeContainDns *n, const char *state)
+{
+ char dir[WPE_PATH_SIZE];
+ const char *leaf = CONTAIN_DNS_FILE_EMPTY;
+
+ if (n->mode == WPE_CONTAIN_DNS_FORWARD)
+  leaf = CONTAIN_DNS_FILE_FORWARD;
+ n->file[0] = '\0';
+ if (!state[0] || wpe_path_join(dir, sizeof dir, state, CONTAIN_DNS_SUB) != 0)
+  return;
+ if (wpe_path_join(n->file, sizeof n->file, dir, leaf) != 0)
+  n->file[0] = '\0';
+}
+
+/**
+ * contain_dns_decide - What the open network gives a command for names: the one decision.
+ * @n: receives it; @resolv: the system's resolver file; @state: the editor's state folder, where the
+ * file the command is shown is made ("" for none); @lookups_on: the setting.
+ * Return: the mode.
+ *
+ * What the user gets: with lookups on, names resolve on every machine that lists an IPv4 resolver,
+ * wherever it is (a loopback stub, the router, a VPN's, a public one), by one forwarded address and
+ * nothing else of the machine reachable.  With lookups off, or with nothing to forward, a command asks
+ * the empty file it is shown, is refused at once, and a numeric address still works.
+ */
+static int contain_dns_decide(WpeContainDns *n, const char *resolv, const char *state, int lookups_on)
+{
+ const char *unbound;
+
+ memset(n, 0, sizeof *n);
+ if (state[0])
+  unbound = contain_dns_target(resolv, n->target, sizeof n->target);
+ else
+  unbound = CONTAIN_DNS_WHY_NO_PLACE;
+ if (!lookups_on)
+  n->mode = WPE_CONTAIN_DNS_OFF;
+ else if (!contain_dns_first_ipv4(resolv, n->host, sizeof n->host))
+  n->mode = WPE_CONTAIN_DNS_NONE;
+ else if (unbound)
+  n->mode = WPE_CONTAIN_DNS_NONE;
+ else
+  n->mode = WPE_CONTAIN_DNS_FORWARD;
+ if (n->mode == WPE_CONTAIN_DNS_NONE)
+  n->why = n->host[0] ? unbound : CONTAIN_DNS_WHY_NO_SERVER;
+ if (n->mode != WPE_CONTAIN_DNS_FORWARD)
+  n->host[0] = '\0';
+ if (unbound)
+  n->target[0] = '\0';
+ else
+  contain_dns_file_path(n, state);
+ return n->mode;
+}
+
+/**
+ * contain_dns_file_write - Make the resolver file the command is shown, once per mode in the state folder.
+ * @n: the decision.  Return: 0, or -1 when it cannot be written (the caller then forwards nothing).
+ *
+ * Written whole under a temporary name and renamed, so two editors never bind a half file.  No
+ * `search` and no `options`: the system's search list names the user's networks.
+ */
+static int contain_dns_file_write(const WpeContainDns *n)
+{
+ WpeWriteOutcome o;
+ char dir[WPE_PATH_SIZE], *slash;
+ const char *text = CONTAIN_DNS_TEXT_EMPTY;
+
+ if (!n->file[0])
   return 0;
- if (server && n)
-  contain_path_set(server, n, first);
+ if (n->mode == WPE_CONTAIN_DNS_FORWARD)
+  text = CONTAIN_DNS_TEXT_FORWARD;
+ if (WPE_FMT_WHOLE(dir, "%s", n->file) != WPE_FMT_OK)
+  return -1;
+ slash = strrchr(dir, '/');
+ if (!slash)
+  return -1;
+ *slash = '\0';
+ if (wpe_write_record_folder(dir) != 0)
+  return -1;
+ return wpe_write_record(n->file, text, strlen(text), &o);
+}
+
+/**
+ * contain_dns_system - contain_dns_decide for this system: its resolver file and the editor's state folder.
+ * The one place the system's resolver file is named.
+ */
+static int contain_dns_system(WpeContainDns *n, int lookups_on)
+{
+ return contain_dns_decide(n, CONTAIN_RESOLV_FILE, contain_state, lookups_on);
+}
+
+/** contain_lookups_in_force - Are names looked up inside a command on the open network? */
+static int contain_lookups_in_force(void)
+{
  return 1;
 }
 
 /**
- * wpe_contain_dns_blocked - Would a lookup fail inside a command on the open network?
- * @server, @n: receive the first name server when so.
+ * contain_dns_view - Decide the names of a view and make the file it shows.
+ * @n: receives the decision; @lookups_on: the setting.
  *
- * Names resolve only when some name server of the system lies outside what the open network
- * refuses: the fixed ranges, this machine's own addresses and networks and every route it has.
- * systemd-resolved (127.0.0.53), a router on the LAN, a resolver behind a VPN route and a
- * Tailscale resolver (100.100.100.100) are all inside it.  A name server that is not IPv4 is not
- * counted (the sandbox has only IPv4).
- * Return: 1 when every IPv4 name server is blocked (and there is one).
+ * A file that cannot be made turns a forward into "none": the command then asks nothing by name and
+ * the user is told why.
  */
-int wpe_contain_dns_blocked(char *server, size_t n)
+static void contain_dns_view(WpeContainDns *n, int lookups_on)
 {
- return wpe_contain_dns_blocked_in(CONTAIN_RESOLV_FILE, NULL, server, n);
+ contain_dns_system(n, lookups_on);
+ if (contain_dns_file_write(n) == 0)
+  return;
+ n->mode = WPE_CONTAIN_DNS_NONE;
+ n->why = CONTAIN_DNS_WHY_NO_PLACE;
+ n->host[0] = '\0';
+ n->file[0] = '\0';
+}
+
+/**
+ * contain_dns_word - The report's word for a decision: "" when names resolve, "off", or "none(<why>)".
+ * @n: the decision; @out, @size: receive it.  Return: @out.
+ */
+static const char *contain_dns_word(const WpeContainDns *n, char *out, size_t size)
+{
+ out[0] = '\0';
+ if (n->mode == WPE_CONTAIN_DNS_OFF)
+  wpe_fmt_shown(out, size, "off");
+ else if (n->mode == WPE_CONTAIN_DNS_NONE)
+  wpe_fmt_shown(out, size, "none(%s)", n->why);
+ return out;
+}
+
+/** wpe_contain_test_dns_decide - contain_dns_decide for the unit tests. */
+int wpe_contain_test_dns_decide(WpeContainDns *n, const char *resolv, const char *state, int lookups_on)
+{
+ return contain_dns_decide(n, resolv, state, lookups_on);
+}
+
+/** wpe_contain_test_dns_target - contain_dns_target for the unit tests. */
+const char *wpe_contain_test_dns_target(const char *resolv, char *out, size_t n)
+{
+ return contain_dns_target(resolv, out, n);
+}
+
+/** wpe_contain_test_dns_word - contain_dns_word for the unit tests. */
+const char *wpe_contain_test_dns_word(const WpeContainDns *n, char *out, size_t size)
+{
+ return contain_dns_word(n, out, size);
 }
 
 /** ContainGitFacts - What one scan of the workspace says about git work there. */
@@ -9464,12 +9685,12 @@ int wpe_contain_git_scan_partial(const char *workspace)
 /** wpe_contain_dns_line - See we_contain.h. */
 const char *wpe_contain_dns_line(char *buf, size_t n)
 {
- char server[48];
+ WpeContainDns d;
 
- if (!wpe_contain_dns_blocked(server, sizeof server))
+ if (contain_dns_system(&d, contain_lookups_in_force()) != WPE_CONTAIN_DNS_NONE)
   return NULL;
- wpe_fmt_shown(buf, n, "[AI] web is on, but this system's name server (%s) is in a range the sandbox "
-               "blocks: names do not resolve inside commands, numeric addresses do.", server);
+ wpe_fmt_shown(buf, n, "[AI] web is on, but names cannot be looked up inside commands (%s): "
+               "numeric addresses work.", d.why);
  return buf;
 }
 
@@ -9506,6 +9727,23 @@ static void contain_report_unchecked(const WpeContainSystem *sys, WpeContainRepo
   WPE_FMT_SHOWN(r->unchecked, "%s", WPE_CONTAIN_UNCHECKED_NO_HELPER);
 }
 
+/**
+ * contain_report_dns - What the report says of names: nothing when they resolve, "off" when the user
+ * turned lookups off, "none(<why>)" when no resolver can be forwarded.
+ * @r: the report, its network already set; only an open network has names to say.
+ */
+static void contain_report_dns(WpeContainReport *r)
+{
+ WpeContainDns d;
+ char word[CONTAIN_DNS_WORD_MAX];
+
+ if (!r->net || strcmp(r->net, "open") != 0)
+  return;
+ contain_dns_system(&d, contain_lookups_in_force());
+ contain_dns_word(&d, word, sizeof word);
+ WPE_FMT_SHOWN(r->dns, "%s", word);
+}
+
 /** contain_report_namespaces - The report of a command held in namespaces. */
 static void contain_report_namespaces(const WpeContainProfile *p, const WpeContainSystem *sys,
                                       WpeContainReport *r)
@@ -9520,12 +9758,7 @@ static void contain_report_namespaces(const WpeContainProfile *p, const WpeConta
  r->held = 1;
  contain_report_unchecked(sys, r);
  contain_report_git(p, r);
- if (r->net[0] == 'o' && r->net[1] == 'p') {
-  char server[48];
-
-  if (wpe_contain_dns_blocked(server, sizeof server))
-   WPE_FMT_SHOWN(r->dns, "blocked(%s)", server);
- }
+ contain_report_dns(r);
 }
 
 /**
@@ -9545,6 +9778,7 @@ static void contain_report_host_files(const WpeContainProfile *p, const WpeConta
   r->net = "open";
  else
   r->net = "endpoint";
+ contain_report_dns(r);
  r->ipc = "netns";
  r->signal = "ns";
  r->dev = "own";
