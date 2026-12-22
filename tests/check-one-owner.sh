@@ -1248,12 +1248,14 @@ else
   problem "canary: we_rowfind.c not found under $SRCDIR"
 fi
 
-# The owner and its dialect read nothing of the process's locale: the
-# answer to a Find is the same under every locale, so neither file names
-# setlocale or nl_langinfo (uselocale, newlocale and the case mapping are
-# refused above for every file).  The canary: a fixture with two planted
-# names, a comment and a string that only talk of them is counted exactly,
-# and each owner file is found.
+# The owner, its dialect and their headers read nothing of the process's
+# locale: the answer to a Find is the same under every locale, so none of
+# them names setlocale or nl_langinfo (uselocale, newlocale and the case
+# mapping are refused above for every file).  A header is scanned as a source
+# is, because a #define there is as much a reading of the locale as a call in
+# a .c file.  The canaries: a fixture with two planted names, a comment and a
+# string that only talk of them is counted exactly, a header fixture whose
+# #define names one is counted exactly, and each owner file is found.
 ROWFIND_LOCALE_RE='setlocale|nl_langinfo'
 cat > "$WORK/localefixture.c" <<'EOF'
  setlocale(LC_ALL, "");
@@ -1265,12 +1267,29 @@ EOF
 strip_c "$WORK/localefixture.c" > "$WORK/localefixture.stripped"
 [ "$(count_words "$ROWFIND_LOCALE_RE" "$WORK/localefixture.stripped")" -eq 2 ] ||
   problem "canary: the owner's locale rule counts $(count_words "$ROWFIND_LOCALE_RE" "$WORK/localefixture.stripped") names in its fixture, not 2 (the rule is blind or too wide)"
+cat > "$WORK/localefixture.h" <<'EOF'
+#define ROWFIND_CODESET nl_langinfo(CODESET)
+/* setlocale in a comment */
+#define ROWFIND_NOTE "setlocale"
+EOF
+strip_c "$WORK/localefixture.h" > "$WORK/localefixture-h.stripped"
+[ "$(count_words "$ROWFIND_LOCALE_RE" "$WORK/localefixture-h.stripped")" -eq 1 ] ||
+  problem "canary: the owner's locale rule counts $(count_words "$ROWFIND_LOCALE_RE" "$WORK/localefixture-h.stripped") names in its header fixture, not 1 (the rule is blind or too wide)"
 for owner_file in we_rowfind.o we_rowfind_dialect.o; do
   if owner_source=$(stripped_source "$owner_file"); then
     [ "$(count_words "$ROWFIND_LOCALE_RE" "$owner_source")" -eq 0 ] ||
       problem "${owner_file%.o}.c names setlocale or nl_langinfo (Find means the same in every locale)"
   else
     problem "canary: ${owner_file%.o}.c not found under $SRCDIR"
+  fi
+done
+for owner_header in we_rowfind.h we_rowfind_dialect.h we_rowfind_fold.h; do
+  if [ -f "$SRCDIR/$owner_header" ]; then
+    strip_c "$SRCDIR/$owner_header" > "$WORK/stripped/$owner_header"
+    [ "$(count_words "$ROWFIND_LOCALE_RE" "$WORK/stripped/$owner_header")" -eq 0 ] ||
+      problem "$owner_header names setlocale or nl_langinfo (Find means the same in every locale)"
+  else
+    problem "canary: $owner_header not found under $SRCDIR"
   fi
 done
 
