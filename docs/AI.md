@@ -659,7 +659,7 @@ a setting whose text cannot be one line of `xwperc` is not saved, keeps the
 value the file had, and one sentence names it. A server that answers with no models at all says
 which server was asked and what to do next: `Ollama at http://localhost:11434
 has no models.  Install one with: ollama pull <name>` for Ollama, and
-`http://host:port/v1 lists no models` for an OpenAI-compatible server. The
+`The server at http://host:port/v1 has no model loaded` for an OpenAI-compatible server. The
 reason box shows the whole reason over as many rows as it needs, so the step it
 ends with is not cut, and the same line goes to the AI pane when it is open
 (a closed pane is not opened for it). A server that

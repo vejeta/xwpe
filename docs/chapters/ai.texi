@@ -510,8 +510,8 @@ is shown in a message box over the dialog; @key{Esc} closes it and leaves the
 dialog as it was.
 @item A server that answers the model list with no models at all says which
 server was asked and what to do next: @samp{Ollama at @var{url} has no models.
-Install one with: ollama pull @var{name}} for Ollama, and @samp{@var{url}
-lists no models} for an OpenAI-compatible server.  The reason box shows the
+Install one with: ollama pull @var{name}} for Ollama, and @samp{The server at
+@var{url} has no model loaded} for an OpenAI-compatible server.  The reason box shows the
 whole reason over as many rows as it needs, so the step it ends with is not
 cut, and the same line goes to the AI pane when it is open (a closed pane is
 not opened for it).  A server that refuses the listing or cannot be reached keeps its own reason; neither is told as an empty list.

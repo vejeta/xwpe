@@ -15978,7 +15978,7 @@ static void ai_mp_keep_reason(ai_model_picker *p, const char *why)
   WPE_FMT_SHOWN(p->why, "Ollama at %s has no models.  Install one with: "
                         "ollama pull <name>", at);
  else if (e_ai_backend == WPE_AI_OPENAI)
-  WPE_FMT_SHOWN(p->why, "%s lists no models", at);
+  WPE_FMT_SHOWN(p->why, "The server at %s has no model loaded", at);
  else
   WPE_FMT_SHOWN(p->why, "no models found");
 }

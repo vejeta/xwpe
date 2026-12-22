@@ -1205,8 +1205,9 @@ def test_empty_openai_compatible_list_names_the_server(tmp_path):
     finally:
         srv.shutdown()
     body = _box_body(failed, _box_frame(failed, "Model", CLOSE_HINT))
-    assert _says(body, "%s lists no models" % endpoint), \
+    assert _says(body, "The server at %s has no model loaded" % endpoint), \
         "the reason box does not name the server that listed nothing:\n%r" % body
+    assert not _says(body, "lists no models"), "an empty list is told as a list: %r" % body
 
 
 # @scenario SC-ai-options-21
