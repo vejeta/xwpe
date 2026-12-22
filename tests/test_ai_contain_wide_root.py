@@ -126,6 +126,7 @@ def test_the_command_line_refuses_a_workspace_that_holds_the_home_and_runs_nothi
 
 
 # @scenario SC-ai-contain-wide-root-host
+@requires("enable-ai-agent-host")      # the hosted command is the agent host's; a build without it has none
 def test_a_hosted_command_whose_workspace_holds_the_home_is_refused_and_nothing_starts(tmp_path):
     run = hosted.Run(tmp_path, home=tmp_path / "home", open_as=tmp_path, wait_for_report=False,
                      needles=[SAID_TOO_WIDE, SAID_NEXT])
