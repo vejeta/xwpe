@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -58,7 +59,7 @@ static char said[SAY_SIZE];
 
 /* Stand-ins for three calls of the system, to see what the editor asks of the disk, of the lock and of the
    machine's name: the test's own definitions win over the library's for every file linked in, and each
-   hands the call on to the library's own (WPE_REAL, tests/interpose.h).
+   hands the call on to the library's own (found by interpose.h, the one owner of that lookup).
    They count (fsync) or refuse (flock, gethostname) on request. */
 static int fsync_calls;
 static int flock_refused;
@@ -67,6 +68,7 @@ static int hostname_refused;
 int fsync(int fd)
 {
 	static int (*real)(int);
+	WPE_HOOK_GUARD(fsync);
 
 	fsync_calls++;
 	if (!real)
@@ -77,6 +79,7 @@ int fsync(int fd)
 int flock(int fd, int operation)
 {
 	static int (*real)(int, int);
+	WPE_HOOK_GUARD(flock);
 
 	if (flock_refused) {
 		errno = ENOLCK;
@@ -90,6 +93,7 @@ int flock(int fd, int operation)
 int gethostname(char *name, size_t n)
 {
 	static int (*real)(char *, size_t);
+	WPE_HOOK_GUARD(gethostname);
 
 	if (hostname_refused) {
 		errno = EFAULT;
@@ -99,7 +103,6 @@ int gethostname(char *name, size_t n)
 		real = WPE_REAL(gethostname);
 	return real(name, n);
 }
-
 static char root[TEST_DIR_PATH_SIZE];     /* the test folder every other one is made in */
 
 /* The editor's trace: the lines are kept so a row can read them. */
