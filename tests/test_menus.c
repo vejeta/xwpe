@@ -186,10 +186,9 @@ static void test_filter(void)
 
 static int hot_exception(const WpeMenuRow *r)
 {
-	/* Three rows of the editor before the table: their hot letter is not
+	/* Two rows of the editor before the table: their hot letter is not
 	 * the letter the stem points at.  Kept as they were. */
-	return !strcmp(r->stem, "Goto cursor") || !strcmp(r->stem, "File-Manager") ||
-	       (r->menu == WPE_MENU_HELP && !strcmp(r->stem, "Next"));
+	return !strcmp(r->stem, "Goto cursor") || !strcmp(r->stem, "File-Manager");
 }
 
 /* The rules of the rows: the hot index lies in the stem and points at the
@@ -206,8 +205,7 @@ static void test_row_rules(void)
 			 toupper((unsigned char)r[i].stem[r[i].hot]) != toupper((unsigned char)r[i].letter))
 			failstr("hot index not at the hot letter", r[i].stem, "the letter");
 		for (j = i + 1; j < n; j++)
-			if (r[j].menu == r[i].menu && r[j].letter == r[i].letter && r[i].letter &&
-			    !(r[i].menu == WPE_MENU_HELP && r[j].letter == 'G'))
+			if (r[j].menu == r[i].menu && r[j].letter == r[i].letter && r[i].letter)
 				failstr("two rows with one letter", r[i].stem, r[j].stem);
 	}
 }

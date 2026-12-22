@@ -167,6 +167,6 @@ items that are not always there.
 @item Info @tab @kbd{I} @tab  @tab  @tab 
 @item Goto                <CR> @tab @kbd{G} @tab  @tab  @tab 
 @item Back               <BSP> @tab @kbd{B} @tab  @tab  @tab 
-@item Next @tab @kbd{G} @tab @kbd{Alt-F8}, @kbd{Alt-T} @tab @kbd{Alt-F8}, @kbd{Alt-T} @tab 
+@item Next @tab @kbd{N} @tab @kbd{Alt-F8}, @kbd{Alt-T} @tab @kbd{Alt-F8}, @kbd{Alt-T} @tab 
 @item Prev. @tab @kbd{P} @tab @kbd{Alt-F7}, @kbd{Alt-V} @tab @kbd{Alt-F7}, @kbd{Alt-V} @tab 
 @end multitable

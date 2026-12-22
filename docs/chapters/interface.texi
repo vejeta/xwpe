@@ -341,9 +341,8 @@ Browse GNU info nodes.
 Jump to a specific help page.
 @item B -- Back
 Return to the previous help page.
-@item G -- Next
-Go to the next help page.  Goto and Next have the same letter, as in the
-original; pick Next with the cursor keys.
+@item N -- Next
+Go to the next help page.
 @item P -- Previous
 Go to the previous help page.
 @end table

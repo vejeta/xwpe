@@ -272,7 +272,7 @@ static const WpeMenuRow wpe_rows[] = {
  WORDS(WPE_MENU_HELP, "Info                    ", 0, 'I', e_info),
  WORDS(WPE_MENU_HELP, "Goto                <CR>", 0, 'G', e_hp_ret),
  WORDS(WPE_MENU_HELP, "Back               <BSP>", 0, 'B', e_hp_back),
- BOUND(WPE_MENU_HELP, "Next", 0, 'G', e_hp_next, HELP_NEXT, WPE_CTXM_HELP),
+ BOUND(WPE_MENU_HELP, "Next", 0, 'N', e_hp_next, HELP_NEXT, WPE_CTXM_HELP),
  BOUND(WPE_MENU_HELP, "Prev.", 0, 'P', e_hp_prev, HELP_PREV, WPE_CTXM_HELP)
 };
 
