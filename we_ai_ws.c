@@ -555,8 +555,6 @@ static FENSTER *ws_find_window(FENSTER *f, const char *path)
  return NULL;
 }
 
-static const char *ws_absolute_path(const char *path, char *buf, size_t sz);
-
 /**
  * wpe_ai_read_scope_file - A workspace file as the editor has it now.
  * @f: any window of the editor; @path: the file, as the model named it.
@@ -589,7 +587,7 @@ char *wpe_ai_read_scope_file(FENSTER *f, const char *path)
 char *wpe_ai_read_scope_file_state(FENSTER *f, const char *path, unsigned long *state)
 {
  char abs[WPE_PATH_SIZE];
- const char *full = ws_absolute_path(path, abs, sizeof abs);
+ const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
  char *text;
  if (w) text = ws_window_text(w);
@@ -3186,22 +3184,6 @@ typedef struct {
     (STAYED for an edit, whose rows come from a diff). */
 typedef struct { char *path; int line; char *text; WpeCkVerdictKind kind; } ws_change;
 
-/* Collapse runs of '/' to a single '/' in place, so paths built from a scope
-   list (which may carry a "dir//name" from a trailing-slash join) compare equal
-   to the plainly-spelled ones -- otherwise the same file shows up twice in the
-   changeset and reverts match only one spelling. */
-static void ws_path_norm(char *p)
-{
- char *r = p, *w = p;
- int prev_slash = 0;
- for (; *r; r++) {
-  if (*r == '/' && prev_slash) continue;
-  *w++ = *r;
-  prev_slash = (*r == '/');
- }
- *w = '\0';
-}
-
 /**
  * ws_is_run_backup - Is this file a .bak that one of the assistant's writes made?
  * @path: a file as the review or the revert names it.
@@ -3248,7 +3230,7 @@ static void ws_add_change(ws_change **c, int *n, int *cap, const char *path,
  int i;
  if (ws_is_run_backup(path)) { free(np); return; }
  text = ws_row_text(path, text, row, sizeof row);
- if (np) ws_path_norm(np);
+ if (np) wpe_path_collapse_slashes(np);
  for (i = 0; i < *n; i++)                       /* drop a duplicate for the same spot */
   if ((*c)[i].line == line && np && (*c)[i].path && !strcmp((*c)[i].path, np))
    { free(np); return; }
@@ -4102,67 +4084,6 @@ static void ws_reload_window(FENSTER *f, const char *path)
 }
 
 /**
- * ws_path_resolve_dots - Fold the "." and ".." segments of an absolute path in place.
- * @p: an absolute path with single slashes (see ws_path_norm).
- *
- * A proposal for "../outside.c" and the window table's "/home/u/outside.c"
- * must name the same file, for the counts to come from the open buffer and
- * for the workspace check to see where the file really goes.  Lexical only:
- * no symbolic link is followed and the file need not exist, since a proposal
- * may be the one creating it.
- */
-static void ws_path_resolve_dots(char *p)
-{
- char *r = p, *w = p;
- if (*r != '/') return;
- while (*r) {
-  char *seg = r;                        /* at the '/' that opens a segment */
-  size_t n;
-  r++;
-  while (*r && *r != '/') r++;
-  n = (size_t)(r - seg - 1);            /* the segment without its slash   */
-  if (n == 0) continue;                 /* "//" or a trailing slash        */
-  if (n == 1 && seg[1] == '.') continue;
-  if (n == 2 && seg[1] == '.' && seg[2] == '.') {
-   while (w > p && *--w != '/') ;       /* drop the segment before it      */
-   continue;
-  }
-  memmove(w, seg, n + 1);
-  w += n + 1;
- }
- if (w == p) *w++ = '/';
- *w = '\0';
-}
-
-/**
- * ws_absolute_path - The path a tool gave, as the window table knows it.
- * @path: as the tool wrote it; @buf/@sz: room for the resolved path.
- *
- * ws_find_window compares against the window's ABSOLUTE path, but a tool may
- * name a file relative to the editor's working directory, or through ".."
- * segments; resolving it here means a relative write still finds and
- * refreshes the window the user is looking at, a Multi-file count is taken
- * from that window, and the workspace check compares like with like.
- *
- * Return: `buf` when resolved, else `path` itself (no working directory, or
- * a path too long for the buffer).
- */
-static const char *ws_absolute_path(const char *path, char *buf, size_t sz)
-{
- char cwd[WPE_PATH_SIZE];
- if (!path) return path;
- if (path[0] == '/') {
-  if (wpe_path_copy(buf, sz, path) != 0) return path;
- } else {
-  if (!getcwd(cwd, sizeof cwd)) return path;
-  if (wpe_path_join(buf, sz, cwd, path) != 0) return path;
- }
- ws_path_norm(buf);
- ws_path_resolve_dots(buf);
- return buf;
-}
-
-/**
  * ws_absolute_unfolded - Make a path absolute without folding its dots.
  * @path: as the model wrote it; @buf/@sz: room for the result.
  *
@@ -4766,7 +4687,7 @@ int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, siz
  where = ws_protect_own_places(where, access, resolved);
  where = ws_protect_start_folder(where, access, resolved);
  ws_facts_say_given_up(f);                       /* a question to git this judgement gave up: the pane says what the mark means */
- lexical = ws_absolute_path(path, lexbuf, sizeof lexbuf);
+ lexical = wpe_path_absolute_folded(path, lexbuf, sizeof lexbuf);
  if (real && sz && resolved[0] && lexical && strcmp(resolved, lexical) != 0)
   snprintf(real, sz, "%s", resolved);
  return where;
@@ -4794,25 +4715,9 @@ void wpe_ai_path_real(FENSTER *f, const char *path, char *real, size_t sz)
  free(root);
  pp = ws_absolute_unfolded(path, pathabs, sizeof pathabs);
  if (!pp || wpe_path_resolve(pp, resolved, sizeof resolved) != WPE_PATH_RESOLVED) return;
- lexical = ws_absolute_path(path, lexbuf, sizeof lexbuf);
+ lexical = wpe_path_absolute_folded(path, lexbuf, sizeof lexbuf);
  if (real && sz && lexical && strcmp(resolved, lexical) != 0)
   (void)wpe_fmt_shown(real, sz, "%s", resolved);
-}
-
-/**
- * wpe_ai_path_lexical - The path a request names, written once in the one form the record uses.
- * @path: as the engine wrote it, absolute; @out/@sz: room for the result.
- * Return: 0 with the path in @out, -1 when it does not fit.
- *
- * What the user gets: `./notes` and `sub/../notes` are the same file as `notes`, so the copy is
- * filed and the review lists it under one name, one row, instead of one row per spelling.
- */
-int wpe_ai_path_lexical(const char *path, char *out, size_t sz)
-{
- char lexbuf[WPE_PATH_RESOLVED_MAX];
- const char *lexical = ws_absolute_path(path, lexbuf, sizeof lexbuf);
- if (!lexical || lexical != lexbuf) return -1;  /* ws_absolute_path gave @path back unfolded */
- return wpe_fmt_whole(out, sz, "%s", lexical) == WPE_FMT_OK ? 0 : -1;
 }
 
 /**
@@ -4856,7 +4761,7 @@ int wpe_ai_path_outside_workspace(FENSTER *f, const char *path)
 int wpe_ai_reload_open_window(FENSTER *f, const char *path)
 {
  char abs[WPE_PATH_SIZE];
- const char *full = ws_absolute_path(path, abs, sizeof abs);
+ const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
  if (!w) return 0;
  return ws_window_reload_undoable(w, full, 0);
@@ -4875,7 +4780,7 @@ int wpe_ai_reload_open_window(FENSTER *f, const char *path)
 FENSTER *wpe_ai_open_window(FENSTER *f, const char *path)
 {
  char abs[WPE_PATH_SIZE];
- const char *full = ws_absolute_path(path, abs, sizeof abs);
+ const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
  return ws_find_window(f, full);
 }
 
@@ -4893,7 +4798,7 @@ FENSTER *wpe_ai_open_window(FENSTER *f, const char *path)
 char *wpe_ai_open_window_snapshot(FENSTER *f, const char *path)
 {
  char abs[WPE_PATH_SIZE];
- const char *full = ws_absolute_path(path, abs, sizeof abs);
+ const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
 
  if (!ws_find_window(f, full)) return NULL;
  return ws_read_file(full, WS_RELOAD_MAX);
@@ -4909,7 +4814,7 @@ char *wpe_ai_open_window_snapshot(FENSTER *f, const char *path)
 int wpe_ai_open_window_put_text(FENSTER *f, const char *path, const char *text)
 {
  char abs[WPE_PATH_SIZE];
- const char *full = ws_absolute_path(path, abs, sizeof abs);
+ const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
 
  if (!w) return 0;

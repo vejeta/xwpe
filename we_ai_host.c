@@ -1382,25 +1382,39 @@ static void host_announce_edit(wpe_host *h, const char *id, const char *path, co
 }
 
 /**
+ * host_unseen_denial - The held denial of tool id @id whose tool_use has not been read, or -1.
+ * @path: the file it must also name, or NULL to match by the id alone.
+ */
+static int host_unseen_denial(wpe_host *h, const char *id, const char *path)
+{
+ int i;
+ if (!id || !id[0]) return -1;
+ for (i = 0; i < h->nannounced; i++) {
+  struct host_announced *e = &h->announced[i];
+  if (e->seen || !e->denied || !e->id || strcmp(e->id, id)) continue;
+  if (path && e->path[0] && strcmp(e->path, path)) continue;
+  return i;
+ }
+ return -1;
+}
+
+/**
  * host_meet_denial - Does a denial that came before this edit's announcement already answer it?
  * @h: the session; @id/@path: the edit the engine announces.
  * Return: 1 when it did (the held entry now counts as announced), 0 when not.
  *
  * What the user gets: an engine that sends its request before its tool_use still has the edit it
- * was refused ended, not told as written.
+ * was refused ended, not told as written, whatever way the two spell the file: the tool id is the
+ * engine's own name for the edit, so it decides, and the spelling only picks among denials that
+ * share one id.
  */
 static int host_meet_denial(wpe_host *h, const char *id, const char *path)
 {
- int i;
- if (!id || !id[0]) return 0;
- for (i = 0; i < h->nannounced; i++) {
-  struct host_announced *e = &h->announced[i];
-  if (e->seen || !e->denied || !e->id || strcmp(e->id, id)) continue;
-  if (e->path[0] && strcmp(e->path, path)) continue;
-  e->seen = 1;
-  return 1;
- }
- return 0;
+ int i = host_unseen_denial(h, id, path);
+ if (i < 0) i = host_unseen_denial(h, id, NULL);
+ if (i < 0) return 0;
+ h->announced[i].seen = 1;
+ return 1;
 }
 
 /**

@@ -978,6 +978,17 @@ def test_a_denial_that_comes_before_the_tool_use_ends_the_edit_when_it_arrives(t
     assert REFUSED_DONE in flat, "the refused edit was not told as refused:\n" + flat
 
 
+# @scenario SC-ai-checkpoint-hosted-33
+def test_a_denial_before_the_tool_use_meets_it_by_id_when_the_path_is_spelled_another_way(tmp_path):
+    """The request comes first and spells the file as an absolute path; the tool_use that follows
+    spells it relative.  The id is the same, so the denial ends that edit: the pane says it was
+    refused and reported as done, where a match by path lost it and told it as an ordinary write."""
+    edit = dict(_edit("notes"), says_written=True, ask_first=True,
+                ask_path=str(tmp_path) + "//sub/../notes")
+    flat, text, rows = _refused_and_reported_done(tmp_path, [edit])
+    assert REFUSED_DONE in flat, "the refused edit was lost for its other spelling:\n" + flat
+
+
 # @scenario SC-ai-checkpoint-hosted-27
 def test_a_denial_naming_an_id_nothing_holds_leaves_an_unasked_edit_of_the_file_told(tmp_path):
     """An edit with no id was written without asking.  A denial then names an id no tool has, for

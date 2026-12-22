@@ -1111,3 +1111,98 @@ int wpe_path_fold_taken(const char *dir, const char *key)
  closedir(d);
  return taken;
 }
+
+/**
+ * wpe_path_collapse_slashes - Collapse runs of '/' to a single '/' in place.
+ * @p: the path.
+ *
+ * Paths built from a scope list (which may carry a "dir//name" from a trailing-slash join) compare
+ * equal to the plainly spelled ones, so the same file does not show twice in the review and a
+ * revert does not match only one spelling.
+ */
+void wpe_path_collapse_slashes(char *p)
+{
+ char *r = p, *w = p;
+ int prev_slash = 0;
+ for (; *r; r++) {
+  if (*r == '/' && prev_slash) continue;
+  *w++ = *r;
+  prev_slash = (*r == '/');
+ }
+ *w = '\0';
+}
+
+/**
+ * wpe_path_fold_dots - Fold the "." and ".." segments of an absolute path in place.
+ * @p: an absolute path with single slashes (see wpe_path_collapse_slashes).
+ *
+ * A proposal for "../outside.c" and the window table's "/home/u/outside.c" must name the same
+ * file, for the counts to come from the open buffer and for the workspace check to see where the
+ * file really goes.  Lexical only: no symbolic link is followed and the file need not exist,
+ * since a proposal may be the one creating it.
+ */
+void wpe_path_fold_dots(char *p)
+{
+ char *r = p, *w = p;
+ if (*r != '/') return;
+ while (*r) {
+  char *seg = r;                        /* at the '/' that opens a segment */
+  size_t n;
+  r++;
+  while (*r && *r != '/') r++;
+  n = (size_t)(r - seg - 1);            /* the segment without its slash   */
+  if (n == 0) continue;                 /* "//" or a trailing slash        */
+  if (n == 1 && seg[1] == '.') continue;
+  if (n == 2 && seg[1] == '.' && seg[2] == '.') {
+   while (w > p && *--w != '/') ;       /* drop the segment before it      */
+   continue;
+  }
+  memmove(w, seg, n + 1);
+  w += n + 1;
+ }
+ if (w == p) *w++ = '/';
+ *w = '\0';
+}
+
+/**
+ * wpe_path_absolute_folded - The path a tool gave, as the window table knows it.
+ * @path: as the tool wrote it; @buf/@sz: room for the folded path.
+ *
+ * The window table compares against a window's ABSOLUTE path, but a tool may name a file relative
+ * to the editor's working directory, or through ".." segments; folding it here means a relative
+ * write still finds and refreshes the window the user is looking at, a Multi-file count is taken
+ * from that window, and the workspace check compares like with like.
+ *
+ * Return: @buf when folded, else @path itself (no working directory, or a path too long for the
+ * buffer).
+ */
+const char *wpe_path_absolute_folded(const char *path, char *buf, size_t sz)
+{
+ char cwd[WPE_PATH_SIZE];
+ if (!path) return path;
+ if (path[0] == '/') {
+  if (wpe_path_copy(buf, sz, path) != 0) return path;
+ } else {
+  if (!getcwd(cwd, sizeof cwd)) return path;
+  if (wpe_path_join(buf, sz, cwd, path) != 0) return path;
+ }
+ wpe_path_collapse_slashes(buf);
+ wpe_path_fold_dots(buf);
+ return buf;
+}
+
+/**
+ * wpe_ai_path_lexical - The path a request names, written once in the one form the record uses.
+ * @path: as the engine wrote it; @out/@sz: room for the result.
+ * Return: 0 with the path in @out, -1 when it does not fit.
+ *
+ * What the user gets: `./notes` and `sub/../notes` are the same file as `notes`, so the copy is
+ * filed and the review lists it under one name, one row, instead of one row per spelling.
+ */
+int wpe_ai_path_lexical(const char *path, char *out, size_t sz)
+{
+ char lexbuf[WPE_PATH_RESOLVED_MAX];
+ const char *lexical = wpe_path_absolute_folded(path, lexbuf, sizeof lexbuf);
+ if (!lexical || lexical != lexbuf) return -1;  /* the fold gave @path back unfolded */
+ return wpe_fmt_whole(out, sz, "%s", lexical) == WPE_FMT_OK ? 0 : -1;
+}

@@ -98,4 +98,12 @@ int  wpe_path_git_safe(const char *rel, const char **why);
 void wpe_path_fold_key(const char *rel, char *key, size_t n);
 int  wpe_path_fold_taken(const char *dir, const char *key);
 
+/* The one lexical spelling of a place: runs of '/' made one, "." and ".." folded, no link followed.
+   wpe_ai_path_lexical gives it for a request's path (relative ones against the working directory),
+   0 when it fits @out, -1 when it does not. */
+void wpe_path_collapse_slashes(char *p);
+void wpe_path_fold_dots(char *p);
+const char *wpe_path_absolute_folded(const char *path, char *buf, size_t sz);
+int  wpe_ai_path_lexical(const char *path, char *out, size_t sz);
+
 #endif

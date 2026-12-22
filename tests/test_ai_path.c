@@ -421,10 +421,53 @@ static void row_fold_taken(void)
  if (wpe_path_fold_taken(dir, key)) fail("fold taken", "a folder that is not there holds a name");
 }
 
+/* One spelling of a place: @path folded must be @want, or refused when @want is NULL. */
+static void lexical_row(const char *path, const char *want)
+{
+ char out[PATH_ROOM];
+ int rc = wpe_ai_path_lexical(path, out, sizeof out);
+ if (!want) {
+  if (rc == 0) fail("lexical", "a path that cannot be folded was given a spelling");
+  return;
+ }
+ if (rc != 0) fail("lexical", "a foldable path was refused");
+ else if (strcmp(out, want) != 0) {
+  printf("FAIL lexical: %s gave %s, wanted %s\n", path, out, want);
+  failures++;
+ }
+}
+
+/* @scenario SC-ai-checkpoint-hosted-34 */
+/* The spellings of one file all fold to the one the record uses; a link is not followed. */
+static void row_lexical_spellings(void)
+{
+ char want[PATH_ROOM], in[PATH_ROOM], small[8], was[PATH_ROOM];
+ under_base(want, sizeof want, "ws/notes");
+ lexical_row(want, want);
+ snprintf(in, sizeof in, "%s/./notes", ws); lexical_row(in, want);
+ snprintf(in, sizeof in, "%s//notes", ws); lexical_row(in, want);
+ snprintf(in, sizeof in, "%s/sub/../notes", ws); lexical_row(in, want);
+ snprintf(in, sizeof in, "%s/a/b/../../notes", ws); lexical_row(in, want);
+ snprintf(in, sizeof in, "%s/notes/", ws); lexical_row(in, want);
+ lexical_row("/", "/");
+ lexical_row("/..", "/");
+ snprintf(in, sizeof in, "%s/../../../../../../../../../../../../notes", ws);
+ lexical_row(in, "/notes");
+ under_base(want, sizeof want, "wslink/notes");
+ lexical_row(want, want);                      /* a link is a name, not folded into its target */
+ if (!getcwd(was, sizeof was) || chdir(ws) != 0) { fail("lexical", "cannot enter the workspace"); return; }
+ under_base(want, sizeof want, "ws/notes");
+ lexical_row("notes", want);
+ lexical_row("./sub/../notes", want);
+ if (chdir(was) != 0) fail("lexical", "cannot leave the workspace");
+ if (wpe_ai_path_lexical(want, small, sizeof small) == 0) fail("lexical", "a path that does not fit was given");
+}
+
 int main(void)
 {
  build_tree();
  run_cases();
+ row_lexical_spellings();
  row_git_safe_spellings();
  row_fold_keys();
  row_fold_taken();
