@@ -736,6 +736,7 @@ APPLY_BOX = BoxFamily("changeset apply", "apply-wait")
 APPLY_REPLAY_BOX = BoxFamily("apply replay", "apply-replay-wait")
 LOOK_LEAVING_BOX = BoxFamily("look leaving", "look-leaving")
 DOOR_CHECK_BOX = BoxFamily("door check", "door-check-wait")
+LEASE_BOX = BoxFamily("lease wait", "lease-wait")
 
 # The two families a start can have without a box of its own: a waited run
 # outside every level ("kept-wait") and a run nobody waits for, the assistant's

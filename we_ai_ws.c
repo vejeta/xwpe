@@ -4441,7 +4441,38 @@ static int ws_look_own(void)
  return wpe_ai_wait_in_look();
 }
 
+static const WpeAiWaitWords ws_words_lease = {
+ "the command you stopped", " Waiting ", "waiting for the command you stopped to leave", WS_WAIT_KEYS,
+ "lease wait", "lease-wait"
+};
+
+/**
+ * ws_lease_wait - Wait for a command the editor let go to leave the workspace, as every other wait of the assistant.
+ * @bind: gives the flag the layer sets when the wait is over.
+ * Return: WPE_CONTAIN_WAIT_OVER, or WPE_CONTAIN_WAIT_STOPPED when Esc or the editor's end cut it short.
+ *
+ * What the user gets: a start that has to wait for the command they just stopped says so in the waiting
+ * box once a second has passed, Esc stops it, a window is drawn and resized meanwhile, and the other keys
+ * typed stay queued for their reader.
+ */
+static int ws_lease_wait(void (*bind)(int *done))
+{
+ WpeAiWaitScope scope;
+ WpeAiWaitRun run;
+ int how;
+
+ wpe_ai_wait_run_init(&run);
+ bind(&run.done);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_lease, 0);
+ how = wpe_ai_wait_run(&run);
+ wpe_ai_wait_scope_leave(&scope);
+ if (how == WPE_AI_WAIT_STOPPED || how == WPE_AI_WAIT_ENDING)
+  return WPE_CONTAIN_WAIT_STOPPED;
+ return WPE_CONTAIN_WAIT_OVER;
+}
+
 static const WpeContainLookWaiter ws_look_waiter = {
+ .wait_for   = ws_lease_wait,
  .look_begin = ws_look_begin,
  .look_end   = ws_look_end,
  .look_state = ws_look_state,

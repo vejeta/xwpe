@@ -257,7 +257,7 @@ reader|we_ai_ui.c|ai_agent_read_yes_no|wpe_paint_ask_key|1|4|M4|the agent's perm
 reader|we_ai_ui.c|ai_mp_run|wpe_paint_modal_getch|1|1|M4|the model picker, reached from an options button
 reader|we_ai_ui.c|ai_web_notice|wpe_paint_ask_key|1|1|M4|the web-fetch notice, asked from the assistant's fd callback
 reader|we_ai_ui.c|wpe_ai_box_ask|wpe_paint_ask_key|1|17|M4|the assistant's yes/no box, reached from many reply paths
-reader|we_ai_wait.c|ai_wait_keys|wpe_paint_keys_wait_key|1|15|M4|the capture wait's key reader (the write door's question to git is one more root)
+reader|we_ai_wait.c|ai_wait_keys|wpe_paint_keys_wait_key|1|26|M4|the capture wait's key reader (the write door's question to git is one more root; so is the start of any command that waits for the command the user stopped)
 reader|we_ai_ws.c|ws_review_key|wpe_paint_ask_key|1|10|M4|the changeset review's question
 # The program's run after a build.
 reader|we_prog.c|e_run_serve_key|wpe_paint_loop_user_key|1|1|M5|the Run loop's key, started by the build's end

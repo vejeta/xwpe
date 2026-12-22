@@ -1407,7 +1407,12 @@ static char *ai_run_capture(const char *cmd, int timeout_s, int *status,
  }
  wpe_ai_wait_run_init(&run);
  run.cap = ai_capture_start_with(c, cmd, wpe_ai_wait_run_done, &run, profile);
- if (!run.cap) return ai_capture_not_started(status, timed_out, ai_capture_start_failure(had_run));
+ if (!run.cap) {
+  WpeContainNotMade why = ai_capture_start_failure(had_run);
+
+  if (why == WPE_CONTAIN_NOT_MADE_STOPPED) return ai_capture_stopped(status, timed_out);   /* Esc ended the wait for the command that was stopped */
+  return ai_capture_not_started(status, timed_out, why);
+ }
  wpe_ai_wait_run(&run);
  if (!run.done) return ai_capture_stopped(status, timed_out);
  ai_capture_report(status, run.status, timed_out, run.timed_out);

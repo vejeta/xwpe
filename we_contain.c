@@ -11725,6 +11725,7 @@ static int contain_run_group_gone(ContainRun *run)
 static void contain_run_finish(ContainRun *run);
 static void contain_run_settle(ContainRun *run);
 static void contain_on_ended(WpeChild *c, int status, int how, void *data);
+static void contain_lease_wake(void);
 
 /**
  * contain_run_report_owed - Will the child owner still report this run's end to it?
@@ -12670,6 +12671,7 @@ static void contain_run_drop(ContainRun *run)
   if (contain_runs[i] == run)
    contain_runs[i] = NULL;
  free(run);
+ contain_lease_wake();                       /* the view this run held is free: a start that waits for it goes on */
 }
 
 /**
@@ -12916,15 +12918,106 @@ static int contain_lease_wait_over(void)
 
 /**
  * contain_lease_wait_trace - Say in the trace how a start's wait for a command let go went.
- * @ms: how long the wait took; @left: 1 when the workspace was free afterwards, 0 when the wait ran
- * out with the command still in it.
+ * @ms: how long the wait took; @free_now: 1 when the workspace was free afterwards, 0 when the wait
+ * ran out, or was stopped, with a command still in it.
  */
-static void contain_lease_wait_trace(long ms, int left)
+static void contain_lease_wait_trace(long ms, int free_now)
 {
  char line[sizeof CONTAIN_TRACE_LET_GO_WAITED + 24];
 
- if (WPE_FMT_SHOWN(line, "%s%ld left=%d", CONTAIN_TRACE_LET_GO_WAITED, ms, left) == WPE_FMT_OK)
+ if (WPE_FMT_SHOWN(line, "%s%ld free=%d", CONTAIN_TRACE_LET_GO_WAITED, ms, free_now) == WPE_FMT_OK)
   wpe_child_trace_note(line);
+}
+
+/** How a start's wait for a command let go came out: the view is free, a command still holds it, or the user stopped the wait. */
+enum { CONTAIN_LEASE_BUSY, CONTAIN_LEASE_FREE, CONTAIN_LEASE_STOPPED };
+
+/** One wait that goes through the assistant's wait: the flag its loop looks at, and the timer of its bound. */
+typedef struct ContainLeaseWait {
+ int *done;                           /* set to 1 when the wait is over; NULL until the waiter binds it */
+ int timer;                           /* the loop's timer that ends the wait at the bound */
+ struct ContainLeaseWait *under;      /* the wait this one was made inside of, if any */
+} ContainLeaseWait;
+
+static ContainLeaseWait *contain_lease_waits;
+
+/**
+ * contain_lease_state_over - Is the waiting start's condition true now: the view is free, or a command that is not let go holds it?
+ * Looks at the table only: no reap and no look, so it is safe from inside the end of a run.
+ */
+static int contain_lease_state_over(void)
+{
+ size_t i;
+ int held = 0;
+
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++) {
+  ContainRun *run = contain_runs[i];
+
+  if (!run || !run->leased)
+   continue;
+  if (!run->detached)
+   return 1;
+  held = 1;
+ }
+ return !held;
+}
+
+/**
+ * contain_lease_wake - The view changed hands: end every wait whose condition is true now.
+ *
+ * What the user gets: the start that waits goes on at the moment the stopped command's record is
+ * gone, from the loop's own event for its end, not on a poll.
+ */
+static void contain_lease_wake(void)
+{
+ ContainLeaseWait *w;
+
+ if (!contain_lease_state_over())
+  return;
+ for (w = contain_lease_waits; w; w = w->under)
+  if (w->done)
+   *w->done = 1;
+}
+
+/** contain_lease_wait_on_timer - The loop's timer: the end ladder's span has passed, so the wait is over. */
+static void contain_lease_wait_on_timer(void *data)
+{
+ ContainLeaseWait *w = data;
+
+ w->timer = WPE_TIMER_NONE;
+ if (w->done)
+  *w->done = 1;
+}
+
+/** contain_lease_wait_bind - Give the innermost wait the flag the assistant's wait looks at. */
+static void contain_lease_wait_bind(int *done)
+{
+ contain_lease_waits->done = done;
+}
+
+/**
+ * contain_lease_wait_through_waiter - Wait for the view through the assistant's wait.
+ * @span: the most the wait lasts, in milliseconds.
+ * Return: WPE_CONTAIN_WAIT_OVER, or WPE_CONTAIN_WAIT_STOPPED.
+ *
+ * What the user gets: the waiting box after its usual second, Esc to stop it, and a window that is drawn
+ * and resized while it lasts.  The wait ends by the events the layer owns: the record of the command
+ * being freed, a running command taking the view, and a timer for the bound.
+ */
+static int contain_lease_wait_through_waiter(long span)
+{
+ ContainLeaseWait w;
+ int how;
+
+ w.done = NULL;
+ w.under = contain_lease_waits;
+ w.timer = wpe_timer_add(span, 0, contain_lease_wait_on_timer, &w);
+ contain_lease_waits = &w;
+ how = contain_look_waiter->wait_for(contain_lease_wait_bind);
+ contain_lease_waits = w.under;
+ if (w.timer != WPE_TIMER_NONE)
+  wpe_timer_del(w.timer);
+ return how;
 }
 
 /**
@@ -12933,32 +13026,38 @@ static void contain_lease_wait_trace(long ms, int left)
  * What the user gets: stopping a command and then asking the assistant for the next thing in the same
  * workspace works, instead of answering "could not run command" for the tens of milliseconds the
  * stopped command takes to leave.  The stopped command keeps the workspace's one writable view until
- * it has really left, so nothing it writes in those milliseconds lands in the next command's view; the
- * wait is the loop's own and the owner's reap of that command is what wakes it, so the editor goes on
- * serving everything else on the loop, and a key typed meanwhile is held for the reader that owns it,
- * Esc among them, as it is during every short command this same start already waits for.  A command
- * the user started still refuses the start at once, and a let-go command that is still in the
- * workspace when the end ladder's span has passed refuses it too, with the sentence it always had.
- * Return: 1 when the view is free and the start may go on, 0 when the start is refused as busy.
+ * it has really left, so it never runs at the same time as the next command.  The wait goes through the
+ * assistant's own wait when it set one: the waiting box after its usual second, Esc to stop it, the
+ * display served, other keys kept for their reader.  Without one it is the loop's own wait.  Either way
+ * the end of that command's record is what wakes it.  A command the user started still refuses the
+ * start at once, and a let-go command that is still in the workspace when the end ladder's span, counted
+ * from the moment it was let go, has passed refuses it too, with the sentence it always had.
+ * Return: CONTAIN_LEASE_FREE when the view is free and the start may go on, CONTAIN_LEASE_BUSY when the
+ * start is refused as busy, CONTAIN_LEASE_STOPPED when the user stopped the wait.
  */
 static int contain_lease_wait_let_go(void)
 {
  int64_t began = wpe_clock_ms();
  ContainGiven held;
  long span;
- int left;
+ int how = WPE_CONTAIN_WAIT_OVER, free_now;
 
  if (!contain_lease_let_go_only())
-  return 0;
+  return CONTAIN_LEASE_BUSY;
  span = contain_lease_let_go_span_left();
  if (span <= 0)
-  return 0;                                  /* the ladder's span for it has passed: it was waited for already */
+  return CONTAIN_LEASE_BUSY;                 /* the ladder's span for it has passed: it was waited for already */
  contain_given_hold(&held);                  /* a start a callback makes meanwhile gives and consumes its own room */
- wpe_fd_wait_serving(contain_lease_wait_over, CONTAIN_LET_GO_WAIT_WHAT, WPE_CHILD_NO_FD, NULL, span);
+ if (contain_look_waiter && contain_look_waiter->wait_for)
+  how = contain_lease_wait_through_waiter(span);
+ else
+  wpe_fd_wait_serving(contain_lease_wait_over, CONTAIN_LET_GO_WAIT_WHAT, WPE_CHILD_NO_FD, NULL, span);
  contain_given_back(&held);                  /* before a refusal, which forgets what this start was given */
- left = contain_lease_free();
- contain_lease_wait_trace((long)(wpe_clock_ms() - began), left);
- return left;
+ free_now = contain_lease_free();
+ contain_lease_wait_trace((long)(wpe_clock_ms() - began), free_now);
+ if (how == WPE_CONTAIN_WAIT_STOPPED)
+  return CONTAIN_LEASE_STOPPED;
+ return free_now ? CONTAIN_LEASE_FREE : CONTAIN_LEASE_BUSY;
 }
 
 /** contain_run_slot - A free place in the table of runs, or -1. */
@@ -13121,6 +13220,7 @@ static ContainRun *contain_run_make(const WpeContainProfile *p, const WpeChildSp
  }
  run->leased = views;
  contain_runs[slot] = run;
+ contain_lease_wake();               /* a running command has the view: a start that waits for one let go is refused now */
  if (!contain_atexit_set) {
   contain_atexit_set = 1;
   atexit(contain_at_exit);
@@ -13258,10 +13358,15 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
   contain_notes_add(CONTAIN_BUSY_NOTE, NULL);
   return contain_start_refused(WPE_CONTAIN_NOT_MADE_BUSY, EBUSY);       /* while a look waits, only its own questions start: it must see what the command left, nothing else */
  }
- if (contain_has_writable_view(p) && !contain_token_covers(p) && contain_lease_held() &&
-     !contain_lease_wait_let_go()) {
-  contain_notes_add(CONTAIN_BUSY_NOTE, NULL);
-  return contain_start_refused(WPE_CONTAIN_NOT_MADE_BUSY, EBUSY);       /* one command in the workspace at a time: a command the editor let go is waited for first */
+ if (contain_has_writable_view(p) && !contain_token_covers(p) && contain_lease_held()) {
+  int waited = contain_lease_wait_let_go();          /* one command in the workspace at a time: a command the editor let go is waited for first */
+
+  if (waited == CONTAIN_LEASE_STOPPED)
+   return contain_start_refused(WPE_CONTAIN_NOT_MADE_STOPPED, ECANCELED);
+  if (waited == CONTAIN_LEASE_BUSY) {
+   contain_notes_add(CONTAIN_BUSY_NOTE, NULL);
+   return contain_start_refused(WPE_CONTAIN_NOT_MADE_BUSY, EBUSY);
+  }
  }
  if (p && wpe_contain_plan_make(&plan, p, spec) != 0)
   return contain_start_refused(WPE_CONTAIN_NOT_MADE_SYSTEM, errno);

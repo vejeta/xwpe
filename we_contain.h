@@ -312,7 +312,16 @@ void  wpe_contain_watch_hook_set(WpeContainWatchHook fn, void *data);
 #define WPE_CONTAIN_LOOK_STOPPED 2     /* Esc, or the editor's end */
 #define WPE_CONTAIN_LOOK_LATE    3     /* a question ran out of time */
 
+/* How the assistant's wait for a command the editor let go ended (the waiter's wait_for). */
+#define WPE_CONTAIN_WAIT_OVER    0     /* the layer set the flag it was given: the wait is over */
+#define WPE_CONTAIN_WAIT_STOPPED 1     /* Esc, or the editor's end: the start is not made */
+
 typedef struct {
+ /* Waits on the loop, as every other wait of the assistant does (the box after its quiet second, Esc,
+    the display), until the flag the layer gives through @bind is set.  The layer sets it when the view
+    is free, when a running command takes it, or when the bound runs out.  NULL: the layer waits on the
+    loop itself, with no box and no key. */
+ int  (*wait_for)(void (*bind)(int *done));
  void (*look_begin)(int when);   /* a look begins: WPE_CONTAIN_LOOK_BEFORE .. _LEAVING */
  int  (*look_end)(void);         /* leaves the innermost look; WHOLE, STOPPED or LATE */
  int  (*look_state)(void);       /* the innermost look as it stands, not left; NONE when none is open */
@@ -896,7 +905,8 @@ typedef enum {
  WPE_CONTAIN_NOT_MADE_PLAN_OTHER,    /* any other refusal the plan carried (workspace path too long, no program, a stderr of its own) */
  WPE_CONTAIN_NOT_MADE_BUSY,          /* a look or another command holds the workspace */
  WPE_CONTAIN_NOT_MADE_RECORD,        /* the record of the run could not be written, or no place was left */
- WPE_CONTAIN_NOT_MADE_SYSTEM         /* fork, pipe, memory, git work not available, no profile */
+ WPE_CONTAIN_NOT_MADE_SYSTEM,        /* fork, pipe, memory, git work not available, no profile */
+ WPE_CONTAIN_NOT_MADE_STOPPED        /* the user pressed Esc, or the editor is ending, while the start waited for a command let go */
 } WpeContainNotMade;
 
 /* The reason the last wpe_contain_start did not make its start (NONE when it did). */

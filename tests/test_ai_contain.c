@@ -1081,7 +1081,7 @@ static void test_a_start_waits_for_a_command_the_editor_let_go(void)
 	chk_true("and it started only once the one let go had really left, so nothing that command wrote lands in the second view",
 	         !gone(left));
 	chk_true("the trace says the start waited for it", strstr(traced, LET_GO_WAITED) != NULL);
-	chk_true("and that the workspace was free when the wait ended", strstr(traced, "left=1") != NULL);
+	chk_true("and that the workspace was free when the wait ended", strstr(traced, "free=1") != NULL);
 	wait_for_end(&second, "the command that waited for the one let go");
 	read_all(&second, out, sizeof out);
 	chk_true("and it is the second command that ran", strstr(out, "second") != NULL);
@@ -1155,7 +1155,7 @@ static void test_a_let_go_command_that_outlives_the_end_ladder_still_refuses_the
 	chk_true("with the sentence a busy workspace always had", notes != NULL && strstr(notes, "still ending in this workspace") != NULL);
 	free(notes);
 	chk_true("and the trace says the wait ran out with the command still there",
-	         strstr(traced, LET_GO_WAITED) != NULL && strstr(traced, "left=0") != NULL);
+	         strstr(traced, LET_GO_WAITED) != NULL && strstr(traced, "free=0") != NULL);
 	/* The span belongs to the command let go, not to each start: the next start is refused at once. */
 	reset_notes();
 	spec_sh(&spec, argv, "echo third", ws);
@@ -1303,6 +1303,149 @@ static void test_a_start_that_waits_is_refused_at_once_when_a_live_command_takes
 		read_all(&outer, out, sizeof out);
 	}
 	let_go_drop_output(&first);
+	free(wpe_contain_notes_take());
+}
+
+/* The assistant's wait, as the layer's own tests have it: a loop wait on the flag the layer gives, or an Esc at once. */
+#define LEASE_TEST_WAIT_MS 10000
+static int lease_waits, lease_wait_stops;
+static const int *lease_flag;
+
+static int lease_flag_set(void)
+{
+	return *lease_flag != 0;
+}
+
+static int lease_wait_for(void (*bind)(int *done))
+{
+	int flag = 0;
+
+	lease_waits++;
+	bind(&flag);
+	if (lease_wait_stops)
+		return WPE_CONTAIN_WAIT_STOPPED;
+	lease_flag = &flag;
+	wpe_fd_wait_for(lease_flag_set, LEASE_TEST_WAIT_MS, "the start's wait for the command that was let go");
+	return WPE_CONTAIN_WAIT_OVER;
+}
+
+static const WpeContainLookWaiter lease_test_waiter = { .wait_for = lease_wait_for };
+
+/** lease_waiter_on - The row's waiter is the assistant's wait; @stops 1 makes it answer Esc at once. */
+static void lease_waiter_on(int stops)
+{
+	lease_waits = 0;
+	lease_wait_stops = stops;
+	wpe_contain_look_waiter_set(&lease_test_waiter);
+}
+
+/* @scenario SC-ai-contain-wait-through-waiter */
+static void test_a_start_waits_through_the_assistants_wait_when_there_is_one(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], script[3 * PATH_MAX], ready[PATH_MAX], left[PATH_MAX], out[OUT_MAX];
+	Run first, second;
+	int rc, i;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(ready, sizeof ready, "%s/ws/waiter-ready", root);
+	snprintf(left, sizeof left, "%s/ws/waiter-left", root);
+	unlink(ready);
+	unlink(left);
+	memset(&first, 0, sizeof first);
+	memset(&second, 0, sizeof second);
+	reset_notes();
+	snprintf(script, sizeof script, LET_GO_LEAVE_FMT, ready, left);
+	spec_sh(&spec, argv, script, ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("the command the editor is about to let go starts", rc, 0);
+	waited = &first;
+	for (i = 0; i < 100 && access(ready, F_OK) != 0; i++)
+		wpe_fd_wait_for(run_ended, 100, "the command to be ready");
+	let_go_and_end(&first);
+	reset_notes();
+	lease_waiter_on(0);
+	spec_sh(&spec, argv, "echo second", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
+	wpe_contain_look_waiter_set(NULL);
+	chk("the next command starts", rc, 0);
+	chk("through the assistant's wait, once", lease_waits, 1);
+	chk_true("and only after the one let go had left", !gone(left));
+	chk_true("the trace says the workspace was free when the wait ended", strstr(traced, "free=1") != NULL);
+	wait_for_end(&second, "the command that waited");
+	read_all(&second, out, sizeof out);
+	let_go_drop_output(&first);
+	free(wpe_contain_notes_take());
+}
+
+/* @scenario SC-ai-contain-wait-stopped */
+static void test_a_wait_the_user_stops_ends_the_start_as_stopped(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], out[OUT_MAX];
+	Run first, second;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&first, 0, sizeof first);
+	memset(&second, 0, sizeof second);
+	reset_notes();
+	free(wpe_contain_notes_take());
+	spec_sh(&spec, argv, LET_GO_STAY_SCRIPT, ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("the command starts", rc, 0);
+	wpe_contain_run_let_go(first.c.pid);
+	reset_notes();
+	lease_waiter_on(1);
+	spec_sh(&spec, argv, "echo second", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
+	wpe_contain_look_waiter_set(NULL);
+	chk("the start is not made", rc, -1);
+	chk("the reason is that the user stopped it", wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_STOPPED);
+	chk("with ECANCELED", errno, ECANCELED);
+	chk("the assistant's wait was asked once", lease_waits, 1);
+	chk_true("and no busy line was said for it", wpe_contain_notes_take() == NULL);
+	wpe_child_end(&first.c, SIGKILL);
+	wait_for_end(&first, "the command that stayed");
+	read_all(&first, out, sizeof out);
+	free(wpe_contain_notes_take());
+}
+
+/* @scenario SC-ai-contain-wait-through-waiter-bound */
+static void test_the_bound_holds_through_the_assistants_wait_too(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], out[OUT_MAX];
+	Run first, second;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&first, 0, sizeof first);
+	memset(&second, 0, sizeof second);
+	reset_notes();
+	free(wpe_contain_notes_take());
+	spec_sh(&spec, argv, LET_GO_STAY_SCRIPT, ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("the command starts", rc, 0);
+	wpe_contain_run_let_go(first.c.pid);
+	reset_notes();
+	lease_waiter_on(0);
+	spec_sh(&spec, argv, "echo second", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
+	wpe_contain_look_waiter_set(NULL);
+	chk("the start is refused when the ladder's span has passed", rc, -1);
+	chk("as busy", wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_BUSY);
+	chk("after one wait through the assistant's", lease_waits, 1);
+	chk_true("and the trace says the command was still there", strstr(traced, "free=0") != NULL);
+	wpe_child_end(&first.c, SIGKILL);
+	wait_for_end(&first, "the command that stayed");
+	read_all(&first, out, sizeof out);
 	free(wpe_contain_notes_take());
 }
 
@@ -10151,6 +10294,9 @@ int main(int argc, char **argv)
 	test_a_let_go_command_that_outlives_the_end_ladder_still_refuses_the_start();
 	test_a_start_made_during_the_wait_does_not_take_the_waiting_starts_room();
 	test_a_start_that_waits_is_refused_at_once_when_a_live_command_takes_the_view();
+	test_a_start_waits_through_the_assistants_wait_when_there_is_one();
+	test_a_wait_the_user_stops_ends_the_start_as_stopped();
+	test_the_bound_holds_through_the_assistants_wait_too();
 	test_a_start_refused_before_its_plan_carries_no_older_refusal_words();
 	test_a_start_is_announced_before_the_child_exists();
 	test_the_watchs_own_git_run_starts_inside_the_look_and_the_look_runs_once();

@@ -26,6 +26,9 @@ we_ai_ws.c|b:ws_look_begin|1|keep|opens the level of a look in the assistant's o
 we_ai_ws.c|b:ws_look_end|1|keep|leaves the level of a look; no file or record is touched
 we_ai_ws.c|e:ws_look_begin|1|keep|opens the level of a look in the assistant's one wait; no file or record is touched
 we_ai_ws.c|e:ws_look_end|1|keep|leaves the level of a look; no file or record is touched
+we_ai_ws.c|a:ws_lease_wait|3|keep|the wait for the command the user stopped, as a level of the assistant's one wait (box and stop); no file or record is touched
+we_ai_ws.c|b:ws_lease_wait|2|keep|the wait for the command the user stopped, as a level of the assistant's one wait (box and stop); no file or record is touched
+we_ai_ws.c|e:ws_lease_wait|3|keep|the wait for the command the user stopped, as a level of the assistant's one wait (box and stop); no file or record is touched
 we_ai_ws.c|a:ws_revert_all|2|keep|the revert's level of the one wait (box and stop); the revert itself is ws_revert_path
 we_ai_ws.c|b:ws_revert_all|2|keep|the revert's level of the one wait (box and stop); the revert itself is ws_revert_path
 we_ai_ws.c|e:ws_revert_all|2|keep|the revert's level of the one wait (box and stop); the revert itself is ws_revert_path
