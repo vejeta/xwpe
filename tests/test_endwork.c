@@ -11,7 +11,7 @@
  * cancelling; a kind silently missing because the table was full; a set that
  * changed while the box was open settled without being asked again.
  */
-/* @scenario SC-editor-end-73 */
+/* @scenario SC-editor-end-89 */
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>

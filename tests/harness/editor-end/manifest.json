@@ -76,7 +76,7 @@
   {"id": "SC-editor-end-71", "requirement": "A signal names the command of the assistant it stopped", "layer": "ncurses", "test": "tests/test_editor_end_evidence.py::test_a_signal_names_the_command_of_the_assistant_it_stopped", "status": "new", "needs": ["python3"], "known": "INCOHERENCE: the end a signal makes does not name the command it stopped"},
   {"id": "SC-editor-end-72", "requirement": "The breakpoints of a project are kept across a restart", "layer": "ncurses", "test": "tests/test_editor_end_evidence.py::test_the_breakpoints_of_a_project_are_kept_across_a_restart", "status": "new", "needs": ["python3"]},
   {"id": "SC-editor-end-73", "requirement": "The close button of the window with the quit question open leaves it alone", "layer": "x11", "test": "tests/x11/test_editor_end_evidence.py::test_the_close_button_with_the_quit_question_open_leaves_it_alone", "status": "new", "needs": ["Xvfb", "xdotool"]},
-  {"id": "SC-editor-end-73", "requirement": "The owner of pending work reads each count as the work stands", "layer": "c-unit", "test": "test_endwork", "status": "new"},
+  {"id": "SC-editor-end-89", "requirement": "The owner of pending work reads each count as the work stands", "layer": "c-unit", "test": "test_endwork", "status": "new"},
   {"id": "SC-editor-end-74", "requirement": "The kinds are asked in registration order", "layer": "c-unit", "test": "test_endwork", "status": "new"},
   {"id": "SC-editor-end-75", "requirement": "A kind with no work has no line", "layer": "c-unit", "test": "test_endwork", "status": "new"},
   {"id": "SC-editor-end-76", "requirement": "The buttons and the default follow what is pending", "layer": "c-unit", "test": "test_endwork", "status": "new"},
