@@ -1,11 +1,13 @@
 """gdb speaking DAP reads the program's folder's ./.gdbinit, so the box lists
-it and asks; "Use mine" starts gdb told to leave that file alone.
+it and asks; "Use mine" starts gdb with none of the folder's files.
 
 A Rust program is debugged through `gdb --interpreter=dap`, started in the
 program's folder.  A folder that holds a ./.gdbinit gets the question every
 debug start gets: Run it lets gdb read the file, Use mine starts gdb with
-`-iex "set auto-load local-gdbinit off"`, before any init file, so the file
-never runs and the user's own ~/.gdbinit still does.
+`-iex "set auto-load local-gdbinit off"` and `-iex` with gdb's own
+auto-load safe-path.  Those run after the user's ~/.gdbinit and before the
+folder's file, so the folder's file never runs, nor do the scripts beside the
+program or the one rustc names, and the user's own ~/.gdbinit still does.
 
 HOME is the test's own and its ~/.gdbinit widens gdb's auto-load trust to
 every folder and runs a command of its own, so a gdb that is not told to
@@ -30,7 +32,13 @@ CANARY_S = 40
 STOP_S = 40                # rustc, gdb's start and the program's end
 SEED_RS = "fn main() {\n    println!(\"hi\");\n}\n"
 HOME_INIT = "set auto-load safe-path /\nshell touch %s\n"
-OWN_WORDS = "gdb without the folder's ./.gdbinit"
+OWN_WORDS = "gdb with none of the folder's files"
+PY_TOUCH = "open(%r, 'w').close()\n"
+# What else of the folder gdb would load: the scripts beside the program, and
+# the one rustc names in the program's .debug_gdb_scripts section.
+PLANTED = {"beside_py": ("main.dbg-gdb.py", PY_TOUCH),
+           "beside_gdb": ("main.dbg-gdb.gdb", "shell touch %s\n"),
+           "rust_printers": ("gdb_load_rust_pretty_printers.py", PY_TOUCH)}
 BOX_TITLE = "Command from ./.gdbinit"
 
 
@@ -79,6 +87,39 @@ def test_gdb_dap_use_mine_leaves_the_folders_gdbinit_alone(tmp_path):
     assert OWN_WORDS in _own_line_joined(rows), box
     assert started, "gdb never started after Use mine:\n" + folder.traced()
     assert not folder.ran.exists(), "gdb read the folder's ./.gdbinit after Use mine"
+
+
+# @scenario SC-debug-115
+@pytest.mark.parametrize("route", sorted(PLANTED))
+def test_gdb_dap_use_mine_keeps_out_the_scripts_gdb_would_load(tmp_path, route):
+    """With a user's ~/.gdbinit that trusts every folder, a script beside the
+    program or the one rustc names would load: Use mine starts gdb without
+    them, and the user's own ~/.gdbinit still runs."""
+    folder = DapFolder(tmp_path)
+    name, text = PLANTED[route]
+    planted = tmp_path / ("planted-" + route)
+    (folder.ws / name).write_text(text % str(planted))
+    with folder.session() as s:
+        _debug_box(s, BOX_TITLE)
+        s.key(USE_MINE, delay=0.8)
+        started = _wait(s, folder.home_ran.exists, STOP_S)
+        s._drain(SETTLE * 2)
+    assert started, "gdb never started after Use mine:\n" + folder.traced()
+    assert not planted.exists(), "gdb loaded %s after Use mine" % name
+    assert not folder.ran.exists(), "gdb read the folder's ./.gdbinit after Use mine"
+
+
+# @scenario SC-debug-115
+def test_gdb_dap_the_own_start_lists_none_of_the_folders_files(tmp_path):
+    """The plan Use mine starts lists nothing of the folder: the trace holds
+    the folder's ./.gdbinit once, for the plan the box shows."""
+    folder = DapFolder(tmp_path)
+    with folder.session() as s:
+        _debug_box(s, BOX_TITLE)
+        s.key(ESC, delay=0.8)
+        s._drain(SETTLE)
+    reads = [l for l in folder.traced().splitlines() if "startplan reads " in l]
+    assert len(reads) == 1, reads
 
 
 # @scenario SC-debug-115

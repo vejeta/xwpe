@@ -960,9 +960,12 @@ system allows is given to gdb whole, in one command.
 @cindex gdb, as a debug adapter
 gdb as a debug adapter (the DAP client, for @file{.rs}) still starts in the
 program's folder.  When that folder holds a @file{.gdbinit}, the box lists it
-and offers @samp{Use mine}, which starts gdb without the folder's
-@file{.gdbinit} (gdb is told, before any init file, not to read it) and
-leaves your own init files as they are.
+and offers @samp{Use mine}, which starts gdb with none of the folder's
+files: the @file{.gdbinit}, the scripts beside the program and the ones
+inside it, or that its language names.  gdb is told so after your own
+@file{~/.gdbinit} has run and before the folder's file would, so your own
+init files still run, and a safe-path or @code{local-gdbinit} they set does
+not apply to this start.
 
 @cindex pdb, jdb, started apart from the folder
 pdb and jdb are started the same way, in an empty folder of their own.
@@ -1016,7 +1019,8 @@ command is said at the start instead of after its 30 seconds.
 @samp{Use mine} loads none of them.
 @item gdb as a Rust adapter @tab @file{.gdbinit}
 @tab Only if your gdb settings allow auto-load from this folder (the
-auto-load safe-path).  The box says so, and offers no @samp{Use mine} yet.
+auto-load safe-path).  The box says so, and offers @samp{Use mine}, which
+starts gdb with none of the folder's files.
 @item lldb-dap @tab @file{.lldbinit}
 @tab Only if your @file{~/.lldbinit} sets @code{target.load-cwd-lldbinit}.
 @item dbx @tab @file{.dbxinit} @tab Always.

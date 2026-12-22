@@ -3301,11 +3301,14 @@ static void case_adapter_own(void)
  const char *words = wpe_startplan_adapter_own(own, "gdb");
 
  expect_str("gdb as an adapter names its own start",
-            words, "gdb without the folder's ./.gdbinit");
- expect_int("with the switch and its command", own->nword, 2);
+            words, "gdb with none of the folder's files");
+ expect_int("with two switches and their commands", own->nword, 4);
  expect_str("the switch", own->word[0].text, "-iex");
  expect_str("and the command that turns the folder's init off", own->word[1].text,
             "set auto-load local-gdbinit off");
+ expect_str("the switch again", own->word[2].text, "-iex");
+ expect_str("and the pin of gdb's auto-load trust", own->word[3].text,
+            "set auto-load safe-path $debugdir:$datadir/auto-load");
  wpe_startplan_free(own);
  own = wpe_startplan_new(WPE_START_DEBUG_ADAPTER, "lldb");
  expect_int("lldb-dap has no such start", wpe_startplan_adapter_own(own, "lldb") == NULL, 1);

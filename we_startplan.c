@@ -4604,11 +4604,11 @@ int wpe_startplan_row_is_apart(const char *key, const char *program_tool)
 }
 
 /* gdb speaking DAP starts in the program's folder until its row moves to a
-   folder of its own, so "Use mine" tells it, before any init file, to leave
-   that folder's ./.gdbinit alone. */
+   folder of its own, so "Use mine" tells it, after the user's own init file
+   and before the folder's, to leave that folder's files alone. */
 #define STARTPLAN_GDB_TOOL            "gdb"
 #define STARTPLAN_GDB_LOCAL_INIT_OFF  "set auto-load local-gdbinit off"
-#define STARTPLAN_GDB_ADAPTER_OWN     "gdb without the folder's ./.gdbinit"
+#define STARTPLAN_GDB_ADAPTER_OWN     "gdb with none of the folder's files"
 
 /**
  * wpe_startplan_adapter_own - Make a debug adapter's plan the start "Use
@@ -4616,8 +4616,12 @@ int wpe_startplan_row_is_apart(const char *key, const char *program_tool)
  * @own: the adapter's plan, listing nothing of the folder; @tool: the
  * adapter's tool ("gdb", "lldb", "dlv").
  *
- * Only gdb has a switch against the folder's start-up file: -iex runs
- * before the init files and the folder's ./.gdbinit is then not read.  The
+ * Only gdb has a switch against the folder's files.  -iex runs after the
+ * user's own ~/.gdbinit and before the folder's ./.gdbinit, so the first
+ * word turns that file off and the second pins gdb's auto-load trust to its
+ * own default, which keeps out the scripts beside the program, the ones
+ * inside it and the ones its language names, as the console's start does.
+ * The user's own safe-path therefore does not apply to this start.  The
  * words are the owner's, with every other gdb switch.
  * Return: what the box says the start does, or NULL when this adapter has
  * no such start (@own is left as it was).
@@ -4630,6 +4634,10 @@ const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool)
   return NULL;
  if (wpe_startplan_word(own, STARTPLAN_GDB_LOCAL_INIT_OFF, WPE_WORD_OPTION, WPE_FROM_EDITOR,
                         NULL) < 0)
+  return NULL;
+ if (wpe_startplan_word(own, STARTPLAN_IEX, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
+  return NULL;
+ if (wpe_startplan_word(own, STARTPLAN_GDB_PIN, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
   return NULL;
  return STARTPLAN_GDB_ADAPTER_OWN;
 }
