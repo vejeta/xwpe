@@ -276,6 +276,9 @@ void wpe_paint_key_read(int c);
 /* Does the key just read repeat the thing the user did before it (the same
    key, with less than a second of a question's waiting between)? */
 int wpe_paint_key_repeats(void);
+/* Did the key just read come after a full second in which no key of any kind
+   was read while a question waited? */
+int wpe_paint_key_after_silence(void);
 /* A paste ended with no key for the reader: ask the loop round once when
    work is kept.  Returns WPE_TOP_CHANGED or 0. */
 int  wpe_paint_paste_ended(void);

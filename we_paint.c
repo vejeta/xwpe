@@ -139,6 +139,7 @@ static int64_t       paint_key_ms = 0;
    one tick when it runs again, never the whole of its stop. */
 static int           paint_last_key = 0;
 static int           paint_key_repeats = 0;
+static int           paint_key_after_quiet = 0;   /* the key just read came after the whole second */
 static int           paint_quiet_ticks = 0;
 static int           paint_quiet_timer = WPE_TIMER_NONE;
 static int           paint_notice_timer = WPE_TIMER_NONE;
@@ -485,6 +486,8 @@ static int paint_key_can_answer(int c)
  */
 static void paint_key_noted(int c, int reads)
 {
+ if (reads)
+  paint_key_after_quiet = (paint_quiet_ticks >= WPE_PAINT_QUIET_TICKS);
  if (!paint_key_can_answer(c))
  {
   paint_key_repeats = 0;       /* a wheel step, a click or a moving key cannot answer: it is not the last key */
@@ -510,6 +513,20 @@ static void paint_key_noted(int c, int reads)
 int wpe_paint_key_repeats(void)
 {
  return paint_key_repeats;
+}
+
+/**
+ * wpe_paint_key_after_silence - Did the key just read come after a full second of silence?
+ *
+ * What the user gets: a question that the program opened for him answers to
+ * a plain key only when he waited and read it: no key of any kind came for a
+ * second since the question opened or since his last press, so a user who
+ * types on, holds a key or tabs through his text answers nothing by accident.
+ * Return: 1 when the key came after the whole second.
+ */
+int wpe_paint_key_after_silence(void)
+{
+ return paint_key_after_quiet;
 }
 
 static void paint_quiet_end(void);
