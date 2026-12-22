@@ -25,8 +25,9 @@ ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
 ENV.update(IDENT)
 WAIT_S = 60
-# A hook of the row's own: it runs until Esc stops it, however many seconds the row waits, and names no time.
-HOOK = "#!/bin/sh\nwhile :; do :; done\n"
+# A hook of the row's own: it waits until Esc stops it, however many seconds the row takes, names no time and
+# takes no processor from the rows beside it.
+HOOK = "#!/bin/sh\nexec tail -f /dev/null\n"
 FOURTH_SECOND = 4            # the answers to each second's paint must not add up over several seconds
 
 
