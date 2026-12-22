@@ -1641,6 +1641,8 @@ static int e_keys_ask_box(FENSTER *f)
  for (i = 0; i < E_KEYS_ASK_LINES; i++)
   e_add_txtstr((o->xe - o->xa - (int)strlen(text[i])) / 2, 2 + i, text[i], o);
  o->crsw = AltM;
+ o->guarded = !wpe_paint_opens_in_key_turn();   /* it opens by itself at the first start */
+ o->guard_row = 2 + 1;                          /* the blank line under the question */
  e_add_bttstr(E_KEYS_ASK_MODERN_X, o->ye - o->ya - E_KEYS_ASK_BUTTON_ROW_UP, 0, AltM, "Modern", NULL, o);
  e_add_bttstr(E_KEYS_ASK_BORLAND_X, o->ye - o->ya - E_KEYS_ASK_BUTTON_ROW_UP, 0, AltB, "Borland", NULL, o);
  e_add_bttstr(o->xe - o->xa - E_KEYS_ASK_CANCEL_BACK, o->ye - o->ya - E_KEYS_ASK_BUTTON_ROW_UP, -1,
@@ -5988,6 +5990,10 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
 /* The words of a question that dropped a key, in the row above its buttons;
    the way out comes first. */
 #define E_OPT_WAIT_WORDS "Wait a second, then press it again"
+/* ... and for a box too narrow for it (40 columns). */
+#define E_OPT_WAIT_SHORT "Wait a second, press again"
+/* ... and for a key he still holds from before it opened. */
+#define E_OPT_HELD_WORDS "Let go of the key first"
 
 /**
  * e_opt_key_answers_at_once - Does this key answer a guarded question with no wait?
@@ -6000,32 +6006,38 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
  */
 static int e_opt_key_answers_at_once(int c)
 {
- static const int alt_letters[] = {
-  AltA, AltB, AltC, AltD, AltE, AltF, AltG, AltH, AltI, AltJ, AltK, AltL, AltM,
-  AltN, AltO, AltP, AltQ, AltR, AltS, AltT, AltU, AltV, AltW, AltX, AltY, AltZ
- };
- size_t i;
-
- if (c <= 0 || c == WPE_ESC || c == WPE_RESIZE || c == WPE_TOP_CHANGED)
-  return 1;
- for (i = 0; i < sizeof alt_letters / sizeof alt_letters[0]; i++)
-  if (c == alt_letters[i])
-   return 1;
- return 0;
+ return wpe_paint_key_answers_at_once(c) || wpe_key_is_alt_letter(c);
 }
 
 /**
- * e_opt_say_wait - Tell a user whose key was dropped how to answer.
- * @o: the guarded question.
+ * e_opt_say - Tell a user whose key was dropped how to go on.
+ * @o: the question; @words: what to say, in the row it keeps for it.
  *
- * What the user gets: one short line above the buttons, shown only when a
- * key was dropped, that says to wait a second and press it again.
+ * What the user gets: one short line, shown only when a key was dropped (it
+ * came too soon, or it is a key he still holds), whose first words are the
+ * way out.  A box too narrow for the whole line gets the short one.
  */
-static void e_opt_say_wait(W_OPTSTR *o)
+static void e_opt_say(W_OPTSTR *o, const char *words)
 {
- int x = (o->xe - o->xa - (int)strlen(E_OPT_WAIT_WORDS)) / 2;
+ char row[MAXSCOL + 1];
+ int inner = o->xe - o->xa - 1;          /* the cells between the frames */
+ int len = (int)strlen(words);
+ int x;
 
- e_pr_text(o->xa + x, o->ya + o->guard_row, E_OPT_WAIT_WORDS, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
+ if (inner < 1)
+  return;
+ if (len > inner && strcmp(words, E_OPT_WAIT_WORDS) == 0)
+  words = E_OPT_WAIT_SHORT;
+ len = (int)strlen(words);
+ if (inner > MAXSCOL)
+  inner = MAXSCOL;
+ if (len > inner)
+  len = inner;                           /* a narrow box shows what fits */
+ x = (inner - len) / 2;
+ memset(row, ' ', (size_t)inner);
+ memcpy(row + x, words, (size_t)len);
+ row[inner] = '\0';
+ e_pr_text(o->xa + 1, o->ya + o->guard_row, row, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
  e_refresh();
 }
 
@@ -6046,10 +6058,17 @@ static int e_opt_read_key(W_OPTSTR *o)
   if (e_opt_key_answers_at_once(c))
    break;
   if (!o->guarded)
-   break;                      /* his own key opened it: it answers at once */
+  {
+   /* His own key opened it: a new press of any key answers at once; only the
+      key that asked, still held, does not. */
+   if (o->ask == NULL || o->ask->series || !wpe_paint_held_key(c))
+    break;
+   e_opt_say(o, E_OPT_HELD_WORDS);
+   continue;
+  }
   if (wpe_paint_key_after_silence())
    break;
-  e_opt_say_wait(o);          /* a plain key came too soon: it costs only the wait */
+  e_opt_say(o, E_OPT_WAIT_WORDS);   /* a plain key came too soon: it costs only the wait */
  }
 #if MOUSE
  if (c < 0)

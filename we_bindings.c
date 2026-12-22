@@ -992,6 +992,20 @@ static const WpeBinding *wpe_find_row(WpeAction action, int style, unsigned flag
  return(NULL);
 }
 
+int wpe_key_is_alt_letter(int c)
+{
+ static const int alt_letters[] = {
+  AltA, AltB, AltC, AltD, AltE, AltF, AltG, AltH, AltI, AltJ, AltK, AltL, AltM,
+  AltN, AltO, AltP, AltQ, AltR, AltS, AltT, AltU, AltV, AltW, AltX, AltY, AltZ
+ };
+ size_t i;
+
+ for (i = 0; i < sizeof alt_letters / sizeof alt_letters[0]; i++)
+  if (c == alt_letters[i])
+   return(1);
+ return(0);
+}
+
 const char *wpe_binding_key_name(WpeAction action, int style)
 {
  static char name[64];

@@ -1,0 +1,105 @@
+"""A question the user opens with his own key answers a new press at once.
+
+Only a key still held from before the box opened is not an answer.  On the
+terminal a held key arrives as a series of equal keys a few milliseconds
+apart, so the first key in the box that is the key that opened it, with another
+equal one behind it, is dropped with the series and the box says so; a single
+press of that key answers.  Any other key answers at once.  Rows here are the
+other side of tests/test_question_typeahead.py: the answers that must not be
+lost (a row of "Replace this occurrence?", an Enter on "Overwrite it?" and on
+a box that only says something, Tab to No and Enter), the held key, and the
+first-run "Which keys do you want?" that opens by itself.
+"""
+import os
+
+import pytest
+
+pytest.importorskip("pyte")
+
+from edit_model.oracle import ENTER, F2, EditSession, alt  # noqa: E402
+from test_question_typeahead import (CONFIRM_ASK, CTRL_W, OLD_TEXT, OVERWRITE_ASK,  # noqa: E402
+                                     SEED_TEXT, WAIT_S, _blob, _next_dump)
+
+HELD_WORDS = "Let go of the key first"
+TAB = "\t"
+
+
+def test_a_row_of_confirmations_answered_with_pauses_is_all_taken(tmp_path):
+    """Four hits, a y for each pressed after the box showed: every one is a
+    new press of the key that answered the box before, and all four are replaced."""
+    with EditSession(str(tmp_path), "a\na\na\na\n") as s:
+        d = s.send([alt("s"), "r", "a", alt("n"), "b", alt("a")])
+        assert d.ctx == "message" and CONFIRM_ASK in _blob(s), _blob(s)
+        for _ in range(4):
+            s.send(["y"])
+        assert CONFIRM_ASK not in _blob(s), "a confirmation lost its y:\n" + _blob(s)
+        s.send([ENTER, F2])
+        assert s.disk() == b"b\nb\nb\nb\n", s.disk()
+
+
+def test_enter_on_the_overwrite_question_answers_it(tmp_path):
+    """Save As over a file that exists: the Enter that submitted the name
+    opened the box, and a new Enter on its focused button answers it."""
+    work = str(tmp_path)
+    target = os.path.join(work, "x.c")
+    with open(target, "w") as fh:
+        fh.write(OLD_TEXT)
+    with EditSession(work, SEED_TEXT) as s:
+        os.write(s.master_fd, (alt("f") + "a").encode())
+        _next_dump(s, lambda d: d.ctx == "filemanager", "the Save As manager")
+        os.write(s.master_fd, ("x.c" + ENTER).encode())
+        _next_dump(s, lambda d: d.ctx == "message" and OVERWRITE_ASK in _blob(s),
+                   "the overwrite question", WAIT_S)
+        os.write(s.master_fd, ENTER.encode())
+        _next_dump(s, lambda d: d.ctx != "message", "the Enter to answer the question")
+        with open(target) as fh:
+            assert fh.read() == OLD_TEXT, "Enter on the default No wrote the file"
+
+
+def test_enter_dismisses_the_not_found_box(tmp_path):
+    """A search that finds nothing says so; the Enter that started it is spent,
+    and a new Enter takes the box away."""
+    with EditSession(str(tmp_path), SEED_TEXT) as s:
+        os.write(s.master_fd, (alt("s") + "f" + "zzzz" + ENTER).encode())
+        _next_dump(s, lambda d: d.ctx == "message", "the not-found box")
+        os.write(s.master_fd, ENTER.encode())
+        _next_dump(s, lambda d: d.ctx != "message", "the box to go away")
+
+
+def test_tab_to_no_then_enter_answers_no(tmp_path):
+    """Ctrl-W over an edited file: Tab moves to No, Enter on it gives the edits
+    up.  The Tab is a different key from the one that opened the box, so
+    nothing it does is held back."""
+    with EditSession(str(tmp_path), SEED_TEXT) as s:
+        s.send(["X"])
+        os.write(s.master_fd, CTRL_W.encode())
+        _next_dump(s, lambda d: d.ctx == "message", "the close question")
+        os.write(s.master_fd, TAB.encode())
+        os.write(s.master_fd, ENTER.encode())
+        _next_dump(s, lambda d: d.ctx != "message", "the question to close")
+        assert s.disk() == SEED_TEXT.encode()
+
+
+def test_the_key_that_opened_the_box_still_held_does_not_answer_it(tmp_path):
+    """The Enter that submitted the Save As name, held down: the series of
+    Enter it keeps sending does not answer "Overwrite it?" and the box says
+    so; the same key pressed once more later does."""
+    work = str(tmp_path)
+    target = os.path.join(work, "x.c")
+    with open(target, "w") as fh:
+        fh.write(OLD_TEXT)
+    with EditSession(work, SEED_TEXT) as s:
+        os.write(s.master_fd, (alt("f") + "a").encode())
+        _next_dump(s, lambda d: d.ctx == "filemanager", "the Save As manager")
+        os.write(s.master_fd, ("x.c" + ENTER).encode())
+        _next_dump(s, lambda d: d.ctx == "message" and OVERWRITE_ASK in _blob(s),
+                   "the overwrite question", WAIT_S)
+        os.write(s.master_fd, (ENTER * 4).encode())     # the key still held: a series
+        _next_dump(s, lambda d: d.ctx == "message" and HELD_WORDS in _blob(s),
+                   "the box to say the key is held", WAIT_S)
+        with open(target) as fh:
+            assert fh.read() == OLD_TEXT, "a held Enter replaced the file"
+        os.write(s.master_fd, ENTER.encode())           # a new press
+        _next_dump(s, lambda d: d.ctx != "message", "the question to close")
+        with open(target) as fh:
+            assert fh.read() == SEED_TEXT, "the new press did not answer"

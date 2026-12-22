@@ -802,6 +802,7 @@ int e_error(char *text, int sw, FARBE *f)
 /* The rows of a question box that are not text (its frame, the blanks and
    the buttons: six) and the two the screen keeps for the menu bar and the
    status row: the text gets what is left. */
+#define E_MESSAGE_FRAME_COLS  8   /* the box is its widest row plus 6, and leaves a column each side */
 #define E_MESSAGE_FRAME_ROWS  8
 #define E_MESSAGE_ELLIPSIS    "..."
 
@@ -928,6 +929,22 @@ static int e_message_answer(int ret, int question)
 #define E_MESSAGE_GUARDED_WIDTH 36
 
 /**
+ * e_message_box_min_width - How wide a message box is at least.
+ * @guarded: whether it is a question the program opened for the user.
+ *
+ * A guarded question is wide enough for its line, but never wider than the
+ * screen with both frames: on a 40-column screen it takes what is left.
+ */
+static int e_message_box_min_width(int guarded)
+{
+ int room = MAXSCOL - E_MESSAGE_FRAME_COLS;
+
+ if (!guarded)
+  return 22;
+ return E_MESSAGE_GUARDED_WIDTH < room ? E_MESSAGE_GUARDED_WIDTH : room;
+}
+
+/**
  * e_message_box_guarded - Is this question one the program opened for the user?
  * @sw: 0 for a notice, else a question; @series: E_MESSAGE_SERIES for a row
  * of questions the user answers on purpose.
@@ -963,7 +980,7 @@ static int e_message_box(int sw, char *str, FENSTER *f, int crsw, int series)
   return(e_message_answer(E_MESSAGE_NOT_DRAWN, sw));
 
  o->guarded = e_message_box_guarded(sw, series);
- s = StringToStringArray(str, &mxlen, o->guarded ? E_MESSAGE_GUARDED_WIDTH : 22, &anz);
+ s = StringToStringArray(str, &mxlen, e_message_box_min_width(o->guarded), &anz);
  e_message_fit_rows(s, &anz);
 
  o->ye = MAXSLNS - 6;

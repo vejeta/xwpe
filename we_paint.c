@@ -514,6 +514,21 @@ static void paint_key_noted(int c, int reads)
 }
 
 /**
+ * wpe_paint_key_answers_at_once - Does this key answer a question that was opened for him with no wait?
+ * @c: what the reader returned.
+ *
+ * What the user gets: Esc and a click answer at once, always (a click is a
+ * negative code; a new size, nothing and a change of the window on top are no
+ * key at all); the box's reader adds Alt with a letter, which the key table
+ * names.  Every other key waits for the silence.
+ * Return: 1 when it answers at once.
+ */
+int wpe_paint_key_answers_at_once(int c)
+{
+ return c <= 0 || c == WPE_ESC || c == WPE_RESIZE || c == WPE_TOP_CHANGED;
+}
+
+/**
  * wpe_paint_key_after_silence - Did the key just read come after a full second of the open question?
  *
  * What the user gets: a question can take a plain key as its answer only from
@@ -1708,6 +1723,64 @@ static void wpe_paint_ask_trace_drop(const WpeAsk *ask)
  * to say what was ignored calls this first, says it, then reads.
  * Return: how many key and button presses were ignored.
  */
+/* The key that asked the question being opened, whether the next key read is
+   the first in the box, and whether a held series is being dropped. */
+static int paint_box_opener = 0;
+static int paint_box_first = 0;
+static int paint_held_on = 0;
+
+/**
+ * paint_next_key_equals - Does the next key to come equal @c, within the held-key pause?
+ * @c: the key.
+ *
+ * The keys already typed are looked at first, then the display is asked for a
+ * key within WPE_PAINT_HELD_MS milliseconds (a poll, never a sleep).  The key
+ * found stays kept, so the box's next read takes it.
+ * Return: 1 when it is the same key.
+ */
+static int paint_next_key_equals(int c)
+{
+ const WpeTypedKey *k;
+
+ if (!paint_desk_known || !paint_desk.typed_take || paint_hold_depth > 0)
+  return 0;
+ paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
+ if (paint_kept_n == 0 && paint_desk.wait_input && paint_desk.wait_input(WPE_PAINT_HELD_MS))
+  paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
+ if (paint_kept_n == 0)
+  return 0;
+ k = &paint_kept[paint_kept_head];
+ return k->mouse_k == 0 && !k->paste_end && k->key == c;
+}
+
+/**
+ * wpe_paint_held_key - Is this key one he still holds from before the question opened?
+ * @c: the key a question the user opened read.
+ *
+ * What the user gets: a new press of any key answers his own question at
+ * once; only the key that asked it, still held, does not: a held key on a
+ * terminal arrives as a series of equal keys, so the first key in the box,
+ * the same as the one that opened it and followed within a moment by another
+ * equal one, starts a series that is dropped until it stops.  A single press
+ * of that key answers.
+ * Return: 1 when the key is dropped.
+ */
+int wpe_paint_held_key(int c)
+{
+ if (paint_held_on)
+ {
+  paint_held_on = paint_next_key_equals(c);
+  return 1;
+ }
+ if (!paint_box_first)
+  return 0;
+ paint_box_first = 0;
+ if (c != paint_box_opener || !paint_next_key_equals(c))
+  return 0;
+ paint_held_on = 1;
+ return 1;
+}
+
 int wpe_paint_ask_settle(WpeAsk *ask)
 {
  int pasted = 0;
@@ -1715,6 +1788,9 @@ int wpe_paint_ask_settle(WpeAsk *ask)
  if (ask->shown)
   return ask->dropped;
  ask->shown = 1;
+ paint_box_opener = paint_last_key;
+ paint_box_first = 1;
+ paint_held_on = 0;
  if (ask->series)
   return 0;
  paint_drop_text = 0;

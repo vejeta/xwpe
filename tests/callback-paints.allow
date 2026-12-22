@@ -159,6 +159,8 @@ site|we_opt.c|e_opt_draw_widgets|e_pr_str|5|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_draw_widgets|e_pr_text|1|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_move|e_close_view|1|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_move|e_std_rahmen|3|M5|reached from e_prj_ob_svas
+site|we_opt.c|e_opt_say|e_pr_text|1|keep|the question's own key loop says a dropped key in its own row, while the box waits for his next key; a question a callback opens (a reply, a stop) is that box
+site|we_opt.c|e_opt_say|e_refresh|1|keep|the one refresh of that row, in the box's own loop
 site|we_opt.c|e_opt_say_file_missing|e_refresh|1|M5|reached from e_layout_say_no_memory
 site|we_opt.c|e_opt_say_move_failed|e_refresh|1|M5|reached from e_layout_say_no_memory
 site|we_prog.c|e_build_chain_report|e_schirm|1|M5|reached from e_build_chain_end

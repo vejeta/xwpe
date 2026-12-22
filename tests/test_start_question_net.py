@@ -13,8 +13,6 @@ tests/x11/test_start_question_net.py and tests/wayland/test_start_question_net.p
 """
 import os
 import re
-import shutil
-import stat
 
 import pytest
 from host_tools import needs
@@ -24,7 +22,9 @@ from test_startplan_debug import (CTRL_G, ESC, RUN_IT, SEED_C, SETTLE, BOX_WAIT,
                                   _screen, _wait)
 
 needs_gdb = needs("gcc", "gdb")
-SLOW_GCC = '#!/bin/sh\nsleep 3\nexec %s "$@"\n'      # a build that takes a while
+# A compiler that takes three seconds, first on the PATH: the question opens late.
+SLOW_BIN = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "stubs", "slowbuild"))
 WAIT_WORDS = "Wait a second, then press it again"
 ASKED = "startcmd ask debug/gdb"
 SILENCE_S = 1.3            # a second of no key at all, and a little more
@@ -43,11 +43,7 @@ TYPING = {
 
 def _slow_build_path(tmp_path):
     """A PATH whose gcc is a stand-in that takes three seconds, then builds."""
-    fake = tmp_path / "slowbin"
-    fake.mkdir()
-    (fake / "gcc").write_text(SLOW_GCC % shutil.which("gcc"))
-    (fake / "gcc").chmod(stat.S_IRWXU)
-    return "%s:%s" % (fake, os.environ.get("PATH", "/usr/bin:/bin"))
+    return "%s:%s" % (SLOW_BIN, os.environ.get("PATH", "/usr/bin:/bin"))
 
 
 def _session(folder, tmp_path, keys="borland", slow=True, rows=30, cols=80):

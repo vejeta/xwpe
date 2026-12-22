@@ -3010,6 +3010,7 @@ EXTRA_DIST = \
   tests/test_truecolor_console.py \
   tests/test_scrollbar.py \
   tests/test_message_box_net.py \
+  tests/test_question_own_key.py \
   tests/test_start_question_net.py \
   tests/stubs/slowbuild/gcc \
   tests/test_compile.py \

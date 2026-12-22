@@ -73,6 +73,9 @@ we_ai_wait.c:ai_wait_keys:WPE_RESIZE 1 not yet in the table, context assistant w
 we_paint.c:wpe_paint_keys_wait_key:WPE_RESIZE 1 the screen owner reads for a loop
 we_paint.c:wpe_paint_keys_wait_key:WPE_ESC 1 the cancel key has its own owner
 we_paint.c:paint_key_is_esc:WPE_ESC 1 the cancel key has its own owner
+we_paint.c:paint_key_can_answer:WPE_CR 1 dialog field editing
+we_paint.c:wpe_paint_key_answers_at_once:WPE_ESC 1 the cancel key has its own owner
+we_paint.c:wpe_paint_key_answers_at_once:WPE_RESIZE 1 the screen owner reads for a loop
 we_paint.c:wpe_paint_keys_next:WPE_RESIZE 1 the screen owner reads for a loop
 we_ai_ui.c:wpe_ai_pane_browse_key:* 4 AI pane text keys
 we_ai_ckrec.c:wpe_ckrec_header:* 2 AI pane text keys

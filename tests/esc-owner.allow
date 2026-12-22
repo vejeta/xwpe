@@ -37,6 +37,7 @@ K4|loop|ai_wait_open|we_ai_wait.c|AI_WAIT_KEYS_HELD|1|the waiting box's key row 
 K4|loop|ws_hook_present|we_ai_ws.c|ws_hook_report_output|1|the output box's key row: Esc closes it
 K5|result|we_paint.c|paint_keys_take_all|2|takes what a long work's keys are, and tells the first Esc (Ctrl-C for a folder operation) that stops it; the presses before it go
 K5|result|we_paint.c|paint_key_is_esc|1|says whether a key a display gave is the key that stops a waiting box, folded as every box's key is; a pasted byte never is
+K5|result|we_paint.c|wpe_paint_key_answers_at_once|1|says that Esc and a click answer a guarded question at once, whatever was typed before it
 K5|result|we_paint.c|wpe_paint_keys_wait_key|1|answers, once, at the box's first turn, the key a hold took out of the kept keys because it stops the wait
 K5|result|we_ai_wait.c|ai_wait_keys|1|takes what was typed while the assistant waits for a command (the hooks first) and answers 1 for Esc: the wait's own key, taken with every other key because the terminal gives none by name
 K4|claim|the assistant's task|edit.h|E_SAY_ASSISTANT_BUSY|1|the line a locked window says when it refuses a key

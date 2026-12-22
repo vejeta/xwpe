@@ -164,6 +164,10 @@ typedef struct
     window): the line kept until a key is read gives way.  The text window's
     loop does the same itself; a box's key is not one of these. */
  void (*key_to_window)(void);
+ /* Does the display get a key within @ms milliseconds?  Polls the input
+    descriptor, never sleeps.  NULL where the display tells a held key by its
+    release; then a held key is not told here. */
+ int (*wait_input)(int ms);
 } WpePaintDesk;
 
 /* How a loop that owns the screen without a box reads. */
@@ -320,6 +324,16 @@ int wpe_paint_ask_dropped_key(const struct WpeAsk *ask);
 /* How many text keys are waiting to be read right now (typed before a question
    is drawn); they stay queued, a question's first read drops them. */
 int wpe_paint_keys_waiting_text(void);
+/* Does this key answer a guarded question at once: Esc, Alt with a letter,
+   a click, a new size? */
+int wpe_paint_key_answers_at_once(int c);
+/* How long a held key's next key is waited for on the terminal, in ms: a held
+   key repeats faster than this, a second press by hand never does. */
+#define WPE_PAINT_HELD_MS 100
+/* Is the key a question the user opened read one he still holds from before
+   it opened (the same as the key that asked, with another equal one behind
+   it)?  Then it and the series it starts are dropped. */
+int wpe_paint_held_key(int c);
 /* Does a box opening now open in the turn of the key loop that took the key
    just read?  Then it answers his own key and is not held back. */
 int wpe_paint_opens_in_key_turn(void);

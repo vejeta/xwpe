@@ -2001,6 +2001,28 @@ static int e_paint_typed_look(WpeTypedKey *out)
  return(e_paint_typed_fill(out, key, kind));
 }
 
+/**
+ * e_paint_wait_input - Does the terminal get a key within @ms milliseconds?
+ * @ms: how long to look.
+ *
+ * What the user gets: a held key on the terminal comes as a series of equal
+ * keys a few milliseconds apart; the owner asks this to tell a key he holds
+ * from one he pressed.  A window system tells a held key by its release and
+ * never asks.
+ * Return: 1 when the input descriptor has something to read.
+ */
+static int e_paint_wait_input(int ms)
+{
+ struct pollfd p;
+
+ if (WpeIsXwin() || !isatty(0))
+  return(0);
+ p.fd = 0;
+ p.events = POLLIN;
+ p.revents = 0;
+ return(poll(&p, 1, ms) > 0 && (p.revents & POLLIN));
+}
+
 /** e_paint_paste_back - The owner gives a kept paste back: see e_u_paste_given_back. */
 static int e_paint_paste_back(int state)
 {
@@ -2263,7 +2285,7 @@ void e_paint_desk_ready(void)
   e_paint_read_window_key, e_paint_settle_typed, e_paint_typed_take,
   e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key,
   e_paint_show_notice, e_paint_top_window, e_paint_layout_serial,
-  e_paint_typed_look, e_paint_key_to_window
+  e_paint_typed_look, e_paint_key_to_window, e_paint_wait_input
  };
 
  wpe_paint_desk_set(&desk);

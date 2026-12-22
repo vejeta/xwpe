@@ -247,6 +247,8 @@ tests/x11/test_session_owner.py WS=1
 tests/x11/test_short_command_cancel.py WE=1 WS=5
 tests/x11/test_short_command_repaint.py WS=3
 tests/x11/test_signal_save.py WE=1
+tests/x11/test_message_box_net.py WS=7
+tests/x11/test_start_question_net.py WS=5
 tests/x11/test_startcmd.py WS=2
 tests/x11/test_startplan.py WS=3
 tests/x11/test_startplan_boxes.py WS=6
