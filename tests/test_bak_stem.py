@@ -91,6 +91,21 @@ def test_two_saves_never_share_a_copy_whatever_the_names(tmp_path, first, second
     assert copies == sorted([old_first, old_second]), (copies, sorted(os.listdir(str(tmp_path))))
 
 
+# @scenario SC-editor-end-54
+def test_a_suffix_that_is_the_assistants_ending_makes_no_save_copy(tmp_path):
+    """SIMPLE_BACKUP_SUFFIX=.ai-bak would make a Save's copy a name the assistant
+    keeps your text in.  F2 writes the file, makes no t.c.ai-bak, and says why."""
+    (tmp_path / "t.c").write_text("old\n")
+    with WpeSession(str(tmp_path), "old\n", filename="t.c", wait=1.5, cols=120,
+                    env_extra={"SIMPLE_BACKUP_SUFFIX": ".ai-bak"}) as w:
+        w.key("X", delay=0.4)
+        w.saved_text(F2, lands=True, delay=1.0, path=str(tmp_path / "t.c"))
+        shown = "\n".join(w.display())
+    assert _read(tmp_path / "t.c").startswith("X"), _read(tmp_path / "t.c")
+    assert not (tmp_path / "t.c.ai-bak").exists(), sorted(os.listdir(str(tmp_path)))
+    assert "SIMPLE_BACKUP_SUFFIX is .ai-bak" in shown, shown
+
+
 # @scenario SC-editor-end-49
 def test_a_file_alone_in_its_stem_keeps_the_usual_bak(tmp_path):
     """t.c alone: F2 leaves t.bak, as before."""

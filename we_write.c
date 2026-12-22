@@ -1507,6 +1507,12 @@ static int write_backup_name_save(const char *path, char *out, size_t n)
  len = strlen(bak);
  /* A user's own SIMPLE_BACKUP_SUFFIX names every copy by adding it to the whole
     name, so two files cannot meet; the plain .bak name can. */
+ if (len >= strlen(WRITE_WHOLE_NAME_SUFFIX) &&
+     strcmp(bak + len - strlen(WRITE_WHOLE_NAME_SUFFIX), WRITE_WHOLE_NAME_SUFFIX) == 0)
+ {
+  FREE(bak);
+  return(WPE_WRITE_BACKUP_SUFFIX_ERR);     /* SIMPLE_BACKUP_SUFFIX is the assistant's ending */
+ }
  if (len >= strlen(WRITE_SAVE_BAK_SUFFIX) &&
      strcmp(bak + len - strlen(WRITE_SAVE_BAK_SUFFIX), WRITE_SAVE_BAK_SUFFIX) == 0 &&
      write_save_names_collide(path))
@@ -6744,6 +6750,19 @@ int wpe_write_replacement_refused_sentence(const char *path, int unsure, char *o
 }
 
 /**
+ * write_backup_why - The words for a backup that was not made.
+ * @err: the outcome's backup_err.
+ * Return: the system's words for an errno, or the sentence for a user's
+ * SIMPLE_BACKUP_SUFFIX that is the assistant's ending.
+ */
+static const char *write_backup_why(int err)
+{
+ if (err == WPE_WRITE_BACKUP_SUFFIX_ERR)
+  return("SIMPLE_BACKUP_SUFFIX is .ai-bak, which only the assistant's copy may end in");
+ return(strerror(err));
+}
+
+/**
  * write_written_sentence - Say how a save that worked left the file, when
  * there is something to say.
  * @out, @n: the room; @o: the outcome.
@@ -6771,14 +6790,14 @@ static void write_written_sentence(char *out, size_t n, const WpeWriteOutcome *o
  }
  if (bits[0] == '\0')
  {
-  snprintf(out, n, "%s written; no backup was made: %s.", base, strerror(o->backup_err));
+  snprintf(out, n, "%s written; no backup was made: %s.", base, write_backup_why(o->backup_err));
   return;
  }
  if (o->backup_err == 0)
   snprintf(out, n, "%s written, but %s.", base, bits);
  else
   snprintf(out, n, "%s written, but %s; no backup was made: %s.", base, bits,
-           strerror(o->backup_err));
+           write_backup_why(o->backup_err));
 }
 
 /**
@@ -6804,7 +6823,7 @@ int wpe_write_written_clause(char *out, size_t n, const WpeWriteOutcome *o)
  used = strlen(out);
  if (o->backup_err != 0)
   (void)wpe_fmt_shown(out + used, n - used, "%sno backup was made: %s", used > 0 ? "; " : "",
-                      strerror(o->backup_err));
+                      write_backup_why(o->backup_err));
  return((int)strlen(out));
 }
 

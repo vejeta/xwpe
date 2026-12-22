@@ -626,6 +626,11 @@ WPE_WRITE_RESULT int wpe_write_save_text_ask(const char *path, const char *text,
     name can be @path itself (a file called t.bak): that write makes no copy. */
 int wpe_write_backup_name(const char *path, int flags, char *out, size_t n);
 
+/** The backup_err of a Save whose copy would have ended in the assistant's
+    .ai-bak because the user's SIMPLE_BACKUP_SUFFIX says so: the copy is
+    refused, so the two kinds of name never meet, and the sentence says why. */
+#define WPE_WRITE_BACKUP_SUFFIX_ERR 9001
+
 /** wpe_write_assistant_copy_name - The same for the two copies the assistant
     or a hosted engine keeps (WPE_WRITE_OLD_TEXT_HELD, WPE_WRITE_BACKUP_WHOLE_NAME):
     made from the file's name alone, with no look at the folder.  Return: 0,
