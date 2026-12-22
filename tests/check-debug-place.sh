@@ -85,8 +85,21 @@ work_dir debug-place $BAD
 problem() { echo "$*" >> "$WORK/problems"; }
 
 # strip_comments FILE - the file's lines with comments blanked, string
-# literals kept, one output line per input line.
+# literals kept, one output line per input line.  The answer depends on the
+# bytes of the file only, so it is made once for each content: the scans of
+# the canaries read copies of the tree that differ in one file, and reading
+# every file character by character again for each of them took minutes.
 strip_comments() {
+  sc_key=$(cksum < "$1" | awk '{ print $1 "-" $2 }')
+  mkdir -p "$WORK/strip"
+  if [ ! -f "$WORK/strip/$sc_key" ]; then
+    strip_comments_read "$1" > "$WORK/strip/$sc_key.$$" &&
+      mv "$WORK/strip/$sc_key.$$" "$WORK/strip/$sc_key"
+  fi
+  cat "$WORK/strip/$sc_key"
+}
+
+strip_comments_read() {
   awk '
     BEGIN { incom = 0 }
     {
@@ -140,7 +153,9 @@ statements() {
 
 # scanned DIR - the top level sources that send to a debugger, one per line.
 scanned() {
-  for f in "$1"/*.c; do
+  # A call that is not in the raw text is not in the stripped text either, so
+  # one grep over every file leaves only the few that need the comment strip.
+  for f in $(grep -l -E "(^|[^A-Za-z0-9_])($SENDERS)[[:space:]]*\(" "$1"/*.c 2>/dev/null); do
     [ -f "$f" ] || continue
     case ${f##*/} in "$OWNER_SOURCE") continue ;; esac
     strip_comments "$f" | grep -q -E "(^|[^A-Za-z0-9_])($SENDERS)[[:space:]]*\(" &&
@@ -237,9 +252,20 @@ scan_tree() {
   rm -rf "$t"
 }
 
+# copy_tree DIR - a tree of the sources.  Each file is a link to the real one:
+# a canary changes one file, which it first makes a copy of its own with
+# own_file, so the real sources are never written through a link.
 copy_tree() {
   mkdir -p "$1"
-  for f in "$SRCDIR"/*.c "$SRCDIR"/*.h; do [ -f "$f" ] && cp "$f" "$1/"; done
+  src_abs=$(cd "$SRCDIR" && pwd)
+  for f in "$src_abs"/*.c "$src_abs"/*.h; do [ -f "$f" ] && ln -s "$f" "$1/"; done
+}
+
+# own_file TREE FILE - FILE of the tree copied from the link, ready to be
+# changed.
+own_file() {
+  rm -f "$1/$2"
+  cp "$SRCDIR/$2" "$1/$2"
 }
 
 # canary RULE FILE LINE - the rule must name the offender planted in a copy.
@@ -251,6 +277,7 @@ canary() {
     problem "canary $rule: $file not found under $SRCDIR (the scan is blind)"
     return
   fi
+  own_file "$WORK/copy" "$file"
   printf '%s\n' "$line" >> "$WORK/copy/$file"
   scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allowed"
   grep -q "^$rule:" "$WORK/canary.out" ||
@@ -262,6 +289,7 @@ canary() {
 canary_without() {
   rm -rf "$WORK/copy"
   copy_tree "$WORK/copy"
+  rm -f "$WORK/copy/$ENGINE_SOURCE"
   grep -v "$OWNER_CALL" "$SRCDIR/$ENGINE_SOURCE" > "$WORK/copy/$ENGINE_SOURCE"
   scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allowed"
   grep -q '^R3:' "$WORK/canary.out" ||

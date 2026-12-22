@@ -68,6 +68,26 @@ problem() { echo "$*" >> "$WORK/problems"; }
 # strip_comments FILE - the file's lines with comments blanked, string
 # literals kept, one output line per input line.
 strip_comments() {
+  # The answer depends on the bytes of the file only, so it is made once for
+  # each content: every canary scans a tree that differs in one file, and
+  # reading every file character by character again for each took minutes.
+  strip_path "$1"
+  cat "$SC_PATH"
+}
+
+# strip_path FILE - SC_PATH is the file that holds strip_comments of FILE,
+# SC_KEY the key of its content.
+strip_path() {
+  set -- "$1" $(cksum < "$1")
+  SC_KEY=$2-$3
+  SC_PATH=$WORK/strip/$SC_KEY
+  if [ ! -f "$SC_PATH" ]; then
+    mkdir -p "$WORK/strip"
+    strip_comments_read "$1" > "$SC_PATH.$$" && mv "$SC_PATH.$$" "$SC_PATH"
+  fi
+}
+
+strip_comments_read() {
   awk '
     BEGIN { incom = 0 }
     {
@@ -108,75 +128,83 @@ struct_arrays() {
     inside { buf = buf $0 "\n" }' "$1"
 }
 
+# file_findings REL STRIPPED - what rules 1 to 4 find in one source: REL is
+# its name under the tree, STRIPPED its text without comments.  Rule 2 reads
+# every file, rules 1, 3 and 4 the top level ones other than the owner.
+file_findings() {
+  rel=$1; s=$2
+  # 2. the old ceilings stay gone
+  grep -n -w -E "$GONE" "$s" | while IFS= read -r hit; do
+    echo "R2: a ceiling the owner removed is back: $rel:${hit%%:*}"
+  done
+  case $rel in */*|"$OWNER_SOURCE"|"$OWNER_HEADER") return 0 ;; esac
+  # 1. no fixed MI buffer outside the owner
+  grep -n -E '\[[^]]*E_GDBMI_[A-Z_]*[^]]*\]' "$s" | while IFS= read -r hit; do
+    echo "R1: an array sized by E_GDBMI_ outside the owner: $rel:${hit%%:*}"
+  done
+  # 3. the bound is defined once and compared only by the owner
+  grep -n -E "^[[:space:]]*#[[:space:]]*define[[:space:]]+$BOUND([^A-Za-z0-9_]|\$)" "$s" |
+    while IFS= read -r hit; do
+      echo "R3: $BOUND is defined outside $OWNER_HEADER: $rel:${hit%%:*}"
+    done
+  grep -n -w "$BOUND" "$s" | grep -v -F '? 1 : -1]' |
+    grep -v -E "^[0-9]+:[[:space:]]*#" | while IFS= read -r hit; do
+      echo "R3: $BOUND is used outside the owner and a compile-time check: $rel:${hit%%:*}"
+    done
+  # 4. two callers of the parser
+  awk -v rel="$rel" -v ok="$PARSER_CALLERS" '
+    BEGIN { n = split(ok, a, " "); for (i = 1; i <= n; i++) allowed[a[i]] = 1 }
+    /^[A-Za-z_][A-Za-z0-9_ \t\*]*[ \t\*][A-Za-z_][A-Za-z0-9_]*[ \t]*\(/ && $0 !~ /;[ \t]*$/ {
+      s = $0; sub(/[ \t]*\(.*$/, "", s); sub(/^.*[ \t\*]/, "", s); fn = s }
+    /(^|[^A-Za-z0-9_])(e_gdbmi_parse_span|e_gdbmi_parse_line|e_gdbmi_read_result)[ \t]*\(/ {
+      if (!(fn in allowed))
+        print "R4: the parser is called outside " ok ": " rel ":" NR " in " fn }
+    /(^|[^A-Za-z0-9_])e_gdbmi_console_join[ \t]*\(/ {
+      if (fn != "e_d_gm_version_answered")
+        print "R4: e_gdbmi_console_join is called outside e_d_gm_version_answered: " rel ":" NR " in " fn }
+  ' "$s"
+}
+
 # scan_tree DIR OUT - run the three rules on the sources under DIR; the
 # findings go to OUT, one per line.
 scan_tree() {
   dir=$1; out=$2
   t=$(mktemp -d "$WORK/scan.XXXXXX")
-  mkdir "$t/s" "$t/s/tests"
-  : > "$out"; : > "$t/top"; : > "$t/all"
+  mkdir "$t/s"
+  : > "$out"
+  # Rules 1 to 4 read one file at a time: what they find in a file depends on
+  # its bytes and its name only, so it is made once for each content.
   for f in "$dir"/*.c "$dir"/*.h "$dir"/tests/*.c "$dir"/tests/*.h; do
     [ -f "$f" ] || continue
     rel=${f#"$dir"/}
-    strip_comments "$f" > "$t/s/$rel"
-    echo "$rel" >> "$t/all"
-    case $rel in */*) ;; *) echo "$rel" >> "$t/top" ;; esac
+    strip_path "$f"
+    case $rel in tests/*) tag=tests_${rel#tests/} ;; *) tag=$rel ;; esac
+    found=$WORK/found/$SC_KEY.$tag
+    if [ ! -f "$found" ]; then
+      mkdir -p "$WORK/found"
+      file_findings "$rel" "$SC_PATH" > "$found.$$" && mv "$found.$$" "$found"
+    fi
+    [ -s "$found" ] && cat "$found" >> "$out"
   done
 
   # 1. no fixed MI buffer outside the owner
-  [ -f "$t/s/$OWNER_HEADER" ] && grep -q "E_GDBMI_RECORD" "$t/s/$OWNER_HEADER" ||
+  : > "$t/s/$OWNER_HEADER"
+  [ -f "$dir/$OWNER_HEADER" ] && strip_comments "$dir/$OWNER_HEADER" > "$t/s/$OWNER_HEADER"
+  [ -s "$t/s/$OWNER_HEADER" ] && grep -q "E_GDBMI_RECORD" "$t/s/$OWNER_HEADER" ||
     echo "R1: $OWNER_HEADER does not define E_GDBMI_RECORD (the scan is blind or the owner is gone)" >> "$out"
-  while IFS= read -r rel; do
-    case $rel in "$OWNER_SOURCE"|"$OWNER_HEADER") continue ;; esac
-    grep -n -E '\[[^]]*E_GDBMI_[A-Z_]*[^]]*\]' "$t/s/$rel" | while IFS= read -r hit; do
-      echo "R1: an array sized by E_GDBMI_ outside the owner: $rel:${hit%%:*}"
-    done >> "$out"
-  done < "$t/top"
   for name in E_GDBMI_RECORD E_GDBMI_SPLIT; do
     struct_arrays "$t/s/$OWNER_HEADER" "$name" | while IFS= read -r row; do
       echo "R1: $name holds a fixed array in $OWNER_HEADER:$row"
     done >> "$out"
   done
 
-  # 2. the old ceilings stay gone
-  while IFS= read -r rel; do
-    grep -n -w -E "$GONE" "$t/s/$rel" | while IFS= read -r hit; do
-      echo "R2: a ceiling the owner removed is back: $rel:${hit%%:*}"
-    done >> "$out"
-  done < "$t/all"
-
   # 3. one bound: defined once, compared only by the owner
   n=$(grep -c -E "^[[:space:]]*#[[:space:]]*define[[:space:]]+$BOUND([^A-Za-z0-9_]|\$)" "$t/s/$OWNER_HEADER")
   [ "$n" = 1 ] || echo "R3: $BOUND is defined $n times in $OWNER_HEADER, it should be once" >> "$out"
-  while IFS= read -r rel; do
-    case $rel in "$OWNER_SOURCE"|"$OWNER_HEADER") continue ;; esac
-    grep -n -E "^[[:space:]]*#[[:space:]]*define[[:space:]]+$BOUND([^A-Za-z0-9_]|\$)" "$t/s/$rel" |
-      while IFS= read -r hit; do
-        echo "R3: $BOUND is defined outside $OWNER_HEADER: $rel:${hit%%:*}"
-      done >> "$out"
-    grep -n -w "$BOUND" "$t/s/$rel" | grep -v -F '? 1 : -1]' |
-      grep -v -E "^[0-9]+:[[:space:]]*#" | while IFS= read -r hit; do
-        echo "R3: $BOUND is used outside the owner and a compile-time check: $rel:${hit%%:*}"
-      done >> "$out"
-  done < "$t/top"
-  # 4. two callers of the parser
-  while IFS= read -r rel; do
-    case $rel in "$OWNER_SOURCE"|"$OWNER_HEADER") continue ;; esac
-    awk -v rel="$rel" -v ok="$PARSER_CALLERS" '
-      BEGIN { n = split(ok, a, " "); for (i = 1; i <= n; i++) allowed[a[i]] = 1 }
-      /^[A-Za-z_][A-Za-z0-9_ \t\*]*[ \t\*][A-Za-z_][A-Za-z0-9_]*[ \t]*\(/ && $0 !~ /;[ \t]*$/ {
-        s = $0; sub(/[ \t]*\(.*$/, "", s); sub(/^.*[ \t\*]/, "", s); fn = s }
-      /(^|[^A-Za-z0-9_])(e_gdbmi_parse_span|e_gdbmi_parse_line|e_gdbmi_read_result)[ \t]*\(/ {
-        if (!(fn in allowed))
-          print "R4: the parser is called outside " ok ": " rel ":" NR " in " fn }
-      /(^|[^A-Za-z0-9_])e_gdbmi_console_join[ \t]*\(/ {
-        if (fn != "e_d_gm_version_answered")
-          print "R4: e_gdbmi_console_join is called outside e_d_gm_version_answered: " rel ":" NR " in " fn }
-    ' "$t/s/$rel" >> "$out"
-  done < "$t/top"
 
   # 6. the engine's cut is counted
-  if [ -f "$t/s/we_debreq.c" ]; then
+  if [ -f "$dir/we_debreq.c" ]; then
+    strip_comments "$dir/we_debreq.c" > "$t/s/we_debreq.c"
     awk -v ok="$CUTTERS" '
       BEGIN { n = split(ok, a, " "); for (i = 1; i <= n; i++) allowed[a[i]] = 1 }
       /^[A-Za-z_][A-Za-z0-9_ \t\*]*[ \t\*][A-Za-z_][A-Za-z0-9_]*[ \t]*\(/ && $0 !~ /;[ \t]*$/ {
@@ -193,10 +221,21 @@ scan_tree() {
   rm -rf "$t"
 }
 
+# copy_tree DIR - a tree of the sources.  Each file is a link to the real one:
+# a canary changes one file, which it first makes a copy of its own with
+# own_file, so the real sources are never written through a link.
 copy_tree() {
   mkdir -p "$1/tests"
-  for f in "$SRCDIR"/*.c "$SRCDIR"/*.h; do [ -f "$f" ] && cp "$f" "$1/"; done
-  for f in "$SRCDIR"/tests/*.c "$SRCDIR"/tests/*.h; do [ -f "$f" ] && cp "$f" "$1/tests/"; done
+  src_abs=$(cd "$SRCDIR" && pwd)
+  for f in "$src_abs"/*.c "$src_abs"/*.h; do [ -f "$f" ] && ln -s "$f" "$1/"; done
+  for f in "$src_abs"/tests/*.c "$src_abs"/tests/*.h; do [ -f "$f" ] && ln -s "$f" "$1/tests/"; done
+}
+
+# own_file TREE FILE - FILE of the tree copied from the link, ready to be
+# changed.
+own_file() {
+  rm -f "$1/$2"
+  cp "$SRCDIR/$2" "$1/$2"
 }
 
 # canary RULE FILE LINE - the rule must name the offender planted in a copy.
@@ -208,6 +247,7 @@ canary() {
     problem "canary $rule: $file not found under $SRCDIR (the scan is blind)"
     return
   fi
+  own_file "$WORK/copy" "$file"
   printf '%s\n' "$line" >> "$WORK/copy/$file"
   scan_tree "$WORK/copy" "$WORK/canary.out"
   grep -q "^$rule:" "$WORK/canary.out" ||
@@ -231,6 +271,7 @@ canary_in_struct() {
       next
     }
     { print }' "$WORK/copy/$OWNER_HEADER" > "$WORK/planted.h"
+  rm -f "$WORK/copy/$OWNER_HEADER"
   cp "$WORK/planted.h" "$WORK/copy/$OWNER_HEADER"
   scan_tree "$WORK/copy" "$WORK/canary.out"
   grep -q "^R1:.*$1 holds a fixed array" "$WORK/canary.out" ||
