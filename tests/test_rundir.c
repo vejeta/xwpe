@@ -1170,10 +1170,21 @@ static void test_a_pid_taken_by_another_program_does_not_keep_a_dead_editors_fol
 {
 	char dead[TEST_DIR_PATH_SIZE], owner[WPE_PATH_SIZE], line[WPE_PATH_SIZE * 4], pid[24];
 
+	char later_start[WPE_PROCID_START_MAX];
+	WpeProcidStart mine;
+
+	/* The start this process has, one later: of the shape this system reads (the bare tick count of
+	   Linux, a lettered word elsewhere), so the sweep compares it and finds another program's start.
+	   A start of "1" is of another shape off Linux, never compared, and the folder is kept by design. */
+	wpe_procid_own_start(&mine);
+	mine.value += 1;
+	if (!test_observation(mine.value > 1 && wpe_procid_start_put(later_start, sizeof later_start, &mine) == 0,
+	                      "a pid taken by another program", "this system gives no start time for a process"))
+		return;
 	if (make_sub(dead, sizeof dead, "xwpe_Reuse1", OWNER_ONLY) != 0)
 		return;
 	snprintf(pid, sizeof pid, "%ld", (long)getpid());
-	owner_of_nobody(owner, sizeof owner, pid, WRONG_START);
+	owner_of_nobody(owner, sizeof owner, pid, later_start);
 	folder_line(line, sizeof line, dead);
 	record_plant(1, owner, line, 1);
 	wpe_run_folders_sweep();
@@ -1376,6 +1387,22 @@ static void dead_owner(char *out, size_t n)
 	owner_of_nobody(out, n, pid, WRONG_START);
 }
 
+/** folder_made_below_takes_setgid - Does a folder made in the setgid folder @tmp take the setgid bit itself?
+ * The row that follows is about the editor's folder in such a place: where the system gives the new folder no
+ * such bit, there is no mode 2700 to find, and the row says so by name instead of failing. */
+static int folder_made_below_takes_setgid(const char *tmp)
+{
+	char probe[TEST_DIR_PATH_SIZE];
+	struct stat st;
+	int took;
+
+	if (test_path_join(probe, sizeof probe, tmp, "probe_setgid") != 0 || mkdir(probe, OWNER_ONLY) != 0)
+		return 0;
+	took = stat(probe, &st) == 0 && (st.st_mode & S_ISGID) != 0;
+	rmdir(probe);
+	return took;
+}
+
 /* @scenario SC-run-folder-52 */
 static void test_a_tmpdir_with_the_setgid_bit_does_not_hide_the_folder(void)
 {
@@ -1385,7 +1412,15 @@ static void test_a_tmpdir_with_the_setgid_bit_does_not_hide_the_folder(void)
 
 	if (tmp_for_row("sw-setgid", tmp, sizeof tmp) != 0)
 		return;
-	if (chmod(tmp, SETGID_FOLDER) != 0 || editor_start(&e, tmp, 0, 0) != 0) {
+	if (chmod(tmp, SETGID_FOLDER) != 0)
+		return;
+	if (!test_observation(folder_made_below_takes_setgid(tmp), "a TMPDIR with the setgid bit",
+	                      "this system gives a folder made in a setgid folder no setgid bit (only Linux does)")) {
+		chmod(tmp, OWNER_ONLY);
+		end_below_root("sw-setgid");
+		return;
+	}
+	if (editor_start(&e, tmp, 0, 0) != 0) {
 		chk("the row's folder takes the setgid bit and an editor starts in it", -1, 0);
 		return;
 	}
