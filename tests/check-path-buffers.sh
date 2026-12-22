@@ -86,10 +86,11 @@
 #     cause, whether or not the function names errno, since a table entry can
 #     never carry the reason.  The entries are read from messages.h (the
 #     name of each index) and the three initializers (the words of each
-#     index); a count that differs from the defines fails the scan.  A name
-#     the table words match that is about something other than a path is
-#     listed in TABLE_NOT_A_PATH below.  R11a keeps the project's own
-#     sentences in the project reporter.
+#     index); an entry written as an object-like macro, in the table's own
+#     file or in a header, is read as what the macro stands for; a count that
+#     differs from the defines fails the scan.  A name the table words match
+#     that is about something other than a path is listed in TABLE_NOT_A_PATH
+#     below.  R11a keeps the project's own sentences in the project reporter.
 # 14. A window the editor writes opens through e_window_view_open or
 #     e_window_pane_open.  A call of e_edit whose second argument is a string
 #     literal other than "", "Help", "Messages", "Watches" or "Stack", or a
@@ -262,10 +263,51 @@ strip_comments() {
     { print blank_c($0, 1) }' "$1"
 }
 
+# obj_macros DIR - "name<TAB>body" for every object-like macro the headers of
+# DIR and the files that hold a message table of TABLE_FILES define, a body
+# continued over lines joined with blanks.  An entry of a message table can be
+# such a macro, and the only places it can be defined are the table's own file
+# and the headers it includes, so what an entry says is what the macro it names
+# stands for.
+obj_macros() {
+  obj_dir=$1
+  shift
+  for obj_spec in $TABLE_FILES; do
+    obj_f="$obj_dir/${obj_spec#*:}"
+    [ -f "$obj_f" ] && set -- "$@" "$obj_f"
+  done
+  for obj_f in "$obj_dir"/*.h; do
+    [ -f "$obj_f" ] && set -- "$@" "$obj_f"
+  done
+  [ $# -gt 0 ] || return 0
+  awk "$BLANK_C"'
+    FNR == 1 { blank_incom = 0; cont = 0; body = "" }
+    {
+      line = blank_c($0, 1)
+      if (cont) body = body " " line
+      else if (line ~ /^[ \t]*#[ \t]*define[ \t]+[A-Za-z_]/) {
+        s = line; sub(/^[ \t]*#[ \t]*define[ \t]+/, "", s)
+        name = s; sub(/[^A-Za-z0-9_].*$/, "", name)
+        body = substr(s, length(name) + 1)
+      } else next
+      if (body ~ /\\[ \t]*$/) { sub(/[ \t]*\\[ \t]*$/, "", body); cont = 1 }
+      else {
+        cont = 0
+        # an object-like macro: its body follows the name, not a parameter list
+        if (body ~ /^[ \t]/) {
+          b = body; gsub(/^[ \t]+|[ \t]+$/, "", b)
+          if (b != "") print name "\t" b
+        }
+      }
+    }' "$@"
+}
+
 # table_words DIR - the message table entries of the sources in DIR whose
 # words guess a cause (not found, cannot open, access, find or read), as
-# "table|NAME" lines in the file TW names.  A problem of the reading itself (a
-# file or a table that is not there, an entry count that differs from the
+# "table|NAME" lines in the file TW names.  An entry written as an object-like
+# macro is read as what the macro stands for, so a table whose words moved into
+# a macro is still read.  A problem of the reading itself (a file or a table
+# that is not there, an entry count that differs from the
 # number of defines) goes as an R11c line into the file TW_PROBLEMS names, so a
 # scan that cannot see the tables fails instead of passing blind.  The result
 # is kept per DIR and read again for the same DIR: a canary tree has no tables,
@@ -291,16 +333,35 @@ table_words() {
       t != "" && /^#[ \t]*define[ \t]+ERR_[A-Za-z0-9_]+[ \t]+[0-9]+/ { print t "|" $2 "|" $3 }' \
       "$tw_dir/messages.h" > "$tw_work/defs"
     : > "$tw_work/entries"
+    obj_macros "$tw_dir" > "$tw_work/objmac"
     for spec in $TABLE_FILES; do
       tab=${spec%%:*}; file=${spec#*:}
       if [ ! -f "$tw_dir/$file" ]; then
         echo "R11c: $file is missing in $tw_dir: the table $tab cannot be read" >> "$TW_PROBLEMS"
         continue
       fi
-      strip_comments "$tw_dir/$file" | awk -v tab="$tab" '
-        function flush() {
+      strip_comments "$tw_dir/$file" | awk -v tab="$tab" -v objmac="$tw_work/objmac" '
+        BEGIN {
+          while ((getline mline < objmac) > 0) {
+            at = index(mline, "\t")
+            obj[substr(mline, 1, at - 1)] = substr(mline, at + 1)
+          }
+          close(objmac)
+        }
+        # entry_words(text) : what a table entry says.  An entry that names an
+        # object-like macro says what the macro stands for, however many macros
+        # it takes to reach the words.
+        function entry_words(text,   hops, t) {
+          t = text; gsub(/^[ \t\n]+|[ \t\n]+$/, "", t)
+          for (hops = 0; hops < 8 && (t in obj); hops++) {
+            t = obj[t]; gsub(/^[ \t\n]+|[ \t\n]+$/, "", t)
+          }
+          return t
+        }
+        function flush(   said) {
           if (entry ~ /[^ \t\n]/) {
-            if (entry ~ /([Nn]ot found|Can[\\\047]*t (open|access|find|read))/) print "HIT|" tab "|" idx
+            said = entry_words(entry)
+            if (said ~ /([Nn]ot found|Can[\\\047]*t (open|access|find|read))/) print "HIT|" tab "|" idx
             idx++
           }
           entry = ""
@@ -1460,6 +1521,53 @@ quiet_canary() {
   return 0
 }
 
+# table_canary WANT MACRO [PLACE] - plant a tree of message tables whose second
+# e_msg entry is the object-like macro MACRO, beside one literal entry whose
+# words guess a cause, and fail unless the table reader answers WANT for the
+# macro's entry: "named" when the words the macro stands for guess a cause,
+# "clean" when they do not.  PLACE "header" defines the macro in a header the
+# table's file includes, as a table's words often are; without it the macro is
+# defined in the table's own file.
+table_canary() {
+  tw_want=$1; tw_macro=$2; tw_place=$3
+  tw_t=$(mktemp -d "$WORK/tables.XXXXXX")
+  printf '%s\n' \
+    '/* errors defined in e_msg */' \
+    '#define ERR_TABLE_GUESS 0' \
+    '#define ERR_TABLE_PLANTED 1' \
+    '/* errors defined in e_p_msg */' \
+    '#define ERR_TABLE_P 0' \
+    '/* errors defined in e_d_msg */' \
+    '#define ERR_TABLE_D 0' > "$tw_t/messages.h"
+  printf '%s\n' 'char *e_p_msg[] = { "Return-Code: %d" };' > "$tw_t/we_prog.c"
+  printf '%s\n' 'char *e_d_msg[] = { "No Source-Code" };' > "$tw_t/we_debug.c"
+  if [ "$tw_place" = header ]; then
+    printf '%s\n' "$tw_macro" > "$tw_t/planted.h"
+    printf '%s\n' '#include "planted.h"' > "$tw_t/we_main.c"
+  else
+    printf '%s\n' "$tw_macro" > "$tw_t/we_main.c"
+  fi
+  printf '%s\n' 'char *e_msg[] = { "The file was not found", E_TABLE_PLANTED_FMT };' >> "$tw_t/we_main.c"
+  table_words "$tw_t"
+  if [ -s "$TW_PROBLEMS" ]; then
+    echo "canary R11c: the planted message tables could not be read:"
+    cat "$TW_PROBLEMS"
+    rm -rf "$tw_t"
+    return 1
+  fi
+  if grep -q '^e_msg|ERR_TABLE_PLANTED$' "$TW"; then
+    tw_got=named
+  else
+    tw_got=clean
+  fi
+  rm -rf "$tw_t"
+  if [ "$tw_got" != "$tw_want" ]; then
+    echo "canary R11c: a table entry written as a macro was $tw_got, wanted $tw_want: $tw_macro"
+    return 1
+  fi
+  return 0
+}
+
 # probe_attribute - the compiler is the other half of rule 3.  With
 # warn_unused_result on the owner's declarations a refusal ignored anywhere
 # is a diagnostic; the C library declares many functions the same way, so the
@@ -1722,6 +1830,15 @@ PLANT_CODE2=
 canary R11c 'void planted(FENSTER *f, const char *p) { struct stat st; int i = ERR_ACCFILE; if (stat(p, &st) != 0) e_error(e_msg[i], 0, f->fb); }' || blind=1
 canary R11c 'void planted(FENSTER *f, const char *p) { struct stat st; char **m = e_msg; if (stat(p, &st) != 0) e_error(m[ERR_ACCFILE], 0, f->fb); }' || blind=1
 quiet_canary R11c 'void planted(FENSTER *f, const char *p) { struct stat st; char **m = e_msg; if (stat(p, &st) != 0) e_error(m[ERR_LOWMEM], 0, f->fb); }' || blind=1
+# An entry of a message table written as an object-like macro says what the
+# macro stands for, in the table's own file or in a header it includes, and
+# however many macros it takes to reach the words.
+table_canary named '#define E_TABLE_PLANTED_FMT "The name was not found"' || blind=1
+table_canary named '#define E_TABLE_PLANTED_FMT "The name was not found"' header || blind=1
+table_canary named '#define E_TABLE_PLANTED_WORDS "The name was not found"
+#define E_TABLE_PLANTED_FMT E_TABLE_PLANTED_WORDS' || blind=1
+table_canary clean '#define E_TABLE_PLANTED_FMT "Return-Code: %d"' || blind=1
+table_canary clean '#define E_TABLE_PLANTED_FMT "Return-Code: %d"' header || blind=1
 # Second-order bypasses of rule 14: a ?: , a macro of a literal macro, a
 # structure that holds the literal.
 canary R14 'void planted(ECNT *cn, int x) { e_edit(cn, x ? "Doctor" : "Messages"); }' || blind=1
