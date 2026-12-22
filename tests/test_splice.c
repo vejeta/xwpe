@@ -1720,6 +1720,194 @@ static void case_the_view_reads_pending_lines(void)
  fixture_free();
 }
 
+/* A buffer of @n rows "L0".."L<n-1>", with no history. */
+static void fixture_rows(int n)
+{
+ STRING *lines = malloc((size_t) n * sizeof(STRING));
+ char name[16];
+ int i;
+
+ if (lines == NULL)
+  exit(2);
+ fixture(1, E_BUFFER_HISTORY_FULL);
+ for (i = 0; i < n; i++) {
+  snprintf(name, sizeof name, "L%d", i);
+  lines[i] = line_of(&buf, name);
+ }
+ e_buffer_splice(&buf, 0, 1, lines, n, NULL, 0, E_BUFFER_STEP_COVERED);
+ free(lines);
+ e_buffer_history_drop(&buf);
+ win.save = 0;
+ hooks_reset();
+}
+
+/* Items the steps row prepares, each one row changed, and the walk steps
+   it may cost: a step or two for each row looked at, never one per item. */
+#define VIEW_ITEMS        2000
+#define VIEW_STEPS_PER_ITEM  4
+
+/* The rows of an Undo of an indent lie in order, and each record is
+   replayed against the ones before it: looking at the row the next item
+   changes costs a step or two, whichever way the records run. */
+/* @scenario SC-buffer-06 */
+static void case_the_view_of_many_rows_in_order_is_linear(void)
+{
+ const STRING *l;
+ WpeBufferTxn t;
+ int i, row, bad = 0;
+
+ fixture_rows(VIEW_ITEMS);
+ e_buffer_txn_begin(&t);
+ e_buffer_test_view_walked(1);
+ for (i = 0; i < VIEW_ITEMS; i++) {
+  if (e_buffer_txn_line(&t, &buf, i, &l, &row) != E_BUFFER_OK)
+   bad++;
+  e_buffer_txn_splice(&t, &buf, i, 1, one_line("x"), 1, E_BUFFER_STEP_COVERED);
+ }
+ chk("30 rows read in order are all read", bad, 0);
+ chk("30 a pass from the top costs a few steps a row",
+     e_buffer_test_view_walked(1) <= VIEW_STEPS_PER_ITEM * VIEW_ITEMS, 1);
+ e_buffer_txn_abort(&t);
+ fixture_free();
+
+ fixture_rows(VIEW_ITEMS);
+ e_buffer_txn_begin(&t);
+ for (i = VIEW_ITEMS - 1; i >= 0; i--) {
+  if (e_buffer_txn_line(&t, &buf, i, &l, &row) != E_BUFFER_OK)
+   bad++;
+  e_buffer_txn_splice(&t, &buf, i, 1, one_line("x"), 1, E_BUFFER_STEP_COVERED);
+ }
+ chk("30 rows read from the bottom are all read", bad, 0);
+ chk("30 a pass from the bottom costs a few steps a row",
+     e_buffer_test_view_walked(1) <= VIEW_STEPS_PER_ITEM * VIEW_ITEMS, 1);
+ e_buffer_txn_abort(&t);
+ fixture_free();
+}
+
+static int make_change(int y, int x, int n_out, int n_in, int kind, int n_del,
+                       const char **spec, int n);
+
+/* One step of VIEW_ITEMS one-row records, as an indent makes, undone and
+   redone: the steps counted are those of the whole key (the records'
+   rows, the span of what came back), not of one function. */
+/* @scenario SC-buffer-06 */
+static void case_an_undo_and_redo_of_many_rows_cost_a_few_steps_a_row(void)
+{
+ const char *spec[] = {"x"};
+ long undo_steps, redo_steps;
+ int i, same;
+ char *want, *now;
+
+ fixture_rows(VIEW_ITEMS);
+ want = e_buffer_to_text(&buf);
+ e_buffer_step_begin(&buf);
+ for (i = 0; i < VIEW_ITEMS; i++)
+  chk("32 a change of one row", make_change(i, 1, 0, 1, 'a', 1, spec, 1), E_BUFFER_CHANGE_KEPT);
+ e_buffer_step_end(&buf);
+ e_buffer_test_view_walked(1);
+ chk("32 the step is undone", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ undo_steps = e_buffer_test_view_walked(1);
+ now = e_buffer_to_text(&buf);
+ same = strcmp(now, want) == 0;
+ free(now);
+ chk("32 ... to the text it was", same, 1);
+ chk("32 ... in a few steps a row", undo_steps <= VIEW_STEPS_PER_ITEM * VIEW_ITEMS, 1);
+ chk("32 the step is redone", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ redo_steps = e_buffer_test_view_walked(1);
+ chk("32 ... in a few steps a row", redo_steps <= VIEW_STEPS_PER_ITEM * VIEW_ITEMS, 1);
+ printf("NOTE 32: view steps for %d rows: undo %ld, redo %ld\n", VIEW_ITEMS, undo_steps,
+        redo_steps);
+ free(want);
+ fixture_free();
+}
+
+/* The view with the shortcut and the view that looks at every item answer
+   alike for every row, for random items that overlap, insert, delete and
+   empty the buffer, with breakpoints, after each item. */
+#define VIEW_SEEDS      400
+#define VIEW_MAX_ITEMS  9
+#define VIEW_BASE_ROWS  10
+
+static unsigned view_rand(unsigned *state)
+{
+ *state = *state * 1103515245u + 12345u;
+ return((*state >> 16) & 0x7fff);
+}
+
+static STRING *view_lines(int n, int seed)
+{
+ STRING *lines;
+ char name[16];
+ int i;
+
+ if (n <= 0)
+  return(NULL);
+ lines = malloc((size_t) n * sizeof(STRING));
+ if (lines == NULL)
+  exit(2);
+ for (i = 0; i < n; i++) {
+  snprintf(name, sizeof name, "n%d_%d", seed, i);
+  lines[i] = line_of(&buf, name);
+ }
+ return(lines);
+}
+
+/* Does every row, and one past each end, read alike with and without the
+   shortcut?  Return: how many rows differ. */
+static int view_rows_differ(WpeBufferTxn *t)
+{
+ const STRING *l1, *l2;
+ int y, r1, r2, h1, h2, bad = 0;
+
+ for (y = -1; y <= VIEW_BASE_ROWS + 3 * VIEW_MAX_ITEMS + 1; y++) {
+  e_buffer_test_view_exact(0);
+  r1 = e_buffer_txn_line(t, &buf, y, &l1, &h1);
+  e_buffer_test_view_exact(1);
+  r2 = e_buffer_txn_line(t, &buf, y, &l2, &h2);
+  e_buffer_test_view_exact(0);
+  if (r1 != r2 || (r1 == E_BUFFER_OK && (l1 != l2 || h1 != h2)))
+   bad++;
+ }
+ return(bad);
+}
+
+/* @scenario SC-buffer-06 */
+static void case_the_view_with_the_shortcut_answers_as_the_full_walk(void)
+{
+ int rows[3] = {1, 4, 8};
+ int seed, k, y, n_del, n_ins, bad = 0, items = 0;
+ unsigned st;
+ WpeBufferTxn t;
+
+ for (seed = 0; seed < VIEW_SEEDS; seed++) {
+  st = (unsigned) seed * 7919u + 1u;
+  fixture(VIEW_BASE_ROWS, E_BUFFER_HISTORY_FULL);
+  brp_set(3, rows);
+  e_buffer_txn_begin(&t);
+  for (k = 0; k < 2 + (int) (view_rand(&st) % (VIEW_MAX_ITEMS - 1)); k++) {
+   y = (int) (view_rand(&st) % (VIEW_BASE_ROWS + 1));
+   n_del = (int) (view_rand(&st) % 4);
+   n_ins = (int) (view_rand(&st) % 4);
+   if (view_rand(&st) % 7 == 0) {
+    y = 0;
+    n_del = VIEW_BASE_ROWS + 3 * VIEW_MAX_ITEMS;
+    n_ins = 0;
+   }
+   if (view_rand(&st) % 9 == 0 && n_del > 0 && y < VIEW_BASE_ROWS)
+    e_buffer_txn_move_lines(&t, &buf, y, 1, &buf, 0);
+   else
+    e_buffer_txn_splice(&t, &buf, y, n_del, view_lines(n_ins, seed), n_ins,
+                        E_BUFFER_STEP_COVERED);
+   bad += view_rows_differ(&t);
+   items++;
+  }
+  e_buffer_txn_abort(&t);
+  fixture_free();
+ }
+ chk("31 the shortcut reads every row as the full walk", bad, 0);
+ chk("31 the seeds made items", items > VIEW_SEEDS, 1);
+}
+
 /* Splices held in a transaction itself, and the ones past them that take
    memory: one each for the first growth, then one each item. */
 #define GROW_ITEMS        (E_BUFFER_TXN_SPLICES + 8)
@@ -4181,6 +4369,9 @@ int main(void)
  case_lines_from_parts();
  case_a_refused_move_changes_nothing();
  case_the_view_reads_pending_lines();
+ case_the_view_of_many_rows_in_order_is_linear();
+ case_an_undo_and_redo_of_many_rows_cost_a_few_steps_a_row();
+ case_the_view_with_the_shortcut_answers_as_the_full_walk();
  case_a_transaction_grows_past_its_inline_slots();
  case_a_shell_is_an_owner_allocation();
  case_a_shell_counts_its_refusals();

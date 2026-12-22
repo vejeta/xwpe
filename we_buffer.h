@@ -239,6 +239,18 @@ typedef struct {
 #define E_BUFFER_ITEM_REPLAY   1   /* the lines of a line record, put back by Undo or Redo */
 #define E_BUFFER_ITEM_REWRITE  2   /* the lines a shell holds after a replay ran on it */
 
+/* What the items of one buffer, from the first to some item, tell the view
+   about a row without a walk: the lowest row any of them starts at, the
+   row from which a row of the view is only moved by their net growth, that
+   growth, and whether one of them is half of a move. */
+typedef struct {
+ int items;
+ int min_y;
+ int clear_from;
+ int growth;
+ int moves;
+} WpeBufferTxnSpan;
+
 /* One splice of a transaction, prepared and waiting to commit. */
 typedef struct {
  BUFFER *b;
@@ -261,6 +273,8 @@ typedef struct {
  BUFFER *shell;       /* a rewrite: the shell whose lines it adopts */
  int g_top, g_bot;    /* ... the shell's guard rows above and below the span (0 or 1) */
  BufferSpliceMem m;
+ WpeBufferTxnSpan before; /* what the items of its buffer before it tell the view */
+ int prev;                /* the item of its buffer before it, or -1 */
 } WpeBufferTxnSplice;
 
 /* A buffer a transaction changes: its line count as the items so far leave
@@ -268,6 +282,8 @@ typedef struct {
 typedef struct {
  BUFFER *b;
  int lines;
+ WpeBufferTxnSpan span;   /* of all its items so far */
+ int last;                /* the newest of its items, or -1 */
  Undo *pocket;
  int brp_rows, pocket_rows;
 } WpeBufferTxnBuffer;
@@ -414,6 +430,11 @@ void   wpe_buffer_trace(const char *fmt, ...);
 
 int    e_str_len(const unsigned char *s);
 void   e_buffer_test_fail_allocs(int n);
+/* Tests only: how many items the transaction's view walked (an Undo of many
+   rows must cost a step or two a row), and whether it walks every item as
+   it did before the span shortcut, to compare the two. */
+long   e_buffer_test_view_walked(int reset);
+void   e_buffer_test_view_exact(int on);
 /* Tests only: how many records the bound on Ctrl-U walked (the pieces of
    the action a user is in must cost it nothing). */
 long   e_buffer_test_trim_walked(int reset);

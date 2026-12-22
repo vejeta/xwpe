@@ -3315,6 +3315,39 @@ STRING *e_buffer_lines_copy(BUFFER *src, int from, int n, BUFFER *dst, int *n_ou
    its own until then. */
 #define BUFFER_TXN_NOT_LANDED (-1)
 
+/* No item before this one, in the chain of a buffer's items. */
+#define BUFFER_TXN_NO_ITEM (-1)
+
+/* tests only: how many items the view looked at, and whether it looks at
+   every one (the walk it had before the span shortcut) */
+static long buffer_view_walked;
+static int buffer_view_exact;
+
+/**
+ * e_buffer_test_view_walked - How many items the transaction's view looked
+ * at since the last reset.
+ *
+ * Only the C test calls it: an Undo of many rows is linear when each row
+ * costs a step or two, and a count shows that without a clock.
+ */
+long e_buffer_test_view_walked(int reset)
+{
+ long walked = buffer_view_walked;
+
+ if (reset)
+  buffer_view_walked = 0;
+ return(walked);
+}
+
+/**
+ * e_buffer_test_view_exact - Make the view look at every item (@on), as it
+ * did before the span shortcut, so a test can compare the two answers.
+ */
+void e_buffer_test_view_exact(int on)
+{
+ buffer_view_exact = on;
+}
+
 /**
  * e_buffer_txn_begin - Start a change of several splices.
  * @t: on the caller's stack, for one change.
@@ -3387,6 +3420,7 @@ static WpeBufferTxnBuffer *buffer_txn_buffer(WpeBufferTxn *t, BUFFER *b)
  memset(e, 0, sizeof(*e));
  e->b = b;
  e->lines = b->mxlines;
+ e->last = BUFFER_TXN_NO_ITEM;
  return(e);
 }
 
@@ -3419,6 +3453,36 @@ static int buffer_txn_rows_bound(BUFFER *b, int n_del)
  return(n_del);
 }
 
+static int buffer_txn_is_move(const WpeBufferTxnSplice *sp);
+static int buffer_txn_item_lines(const WpeBufferTxnSplice *sp);
+
+/* One more item of its buffer: the span of the items so far takes it in,
+   and the item keeps the span as it was before it, so the view can stop
+   its walk at any item.  A row of the view, below the item in the walk, is
+   moved by the item alone (neither inside it nor above it) from the row
+   where the item ends in its own coordinates, which the items before it
+   moved by their growth: clear_from keeps the largest such row, counted
+   back to the rows of the view as they stand after every item. */
+static void buffer_txn_span_join(WpeBufferTxn *t, WpeBufferTxnBuffer *e, WpeBufferTxnSplice *sp)
+{
+ WpeBufferTxnSpan *s = &e->span;
+ int lines = buffer_txn_item_lines(sp);
+ int end;
+
+ sp->before = *s;
+ sp->prev = e->last;
+ s->growth += lines - sp->n_del;
+ end = sp->y + lines - s->growth;
+ if (s->items == 0 || sp->y < s->min_y)
+  s->min_y = sp->y;
+ if (s->items == 0 || end > s->clear_from)
+  s->clear_from = end;
+ if (buffer_txn_is_move(sp))
+  s->moves = 1;
+ s->items++;
+ e->last = t->nsp;
+}
+
 /* Prepare one splice of the change in the next free slot: its memory is
    taken, its buffer's count moves on.  Return: E_BUFFER_OK or
    E_BUFFER_NOMEM (nothing kept). */
@@ -3445,6 +3509,7 @@ static int buffer_txn_take(WpeBufferTxn *t, WpeBufferTxnBuffer *e, WpeBufferTxnS
   e->pocket = sp->pocket;
   e->pocket_rows += rows;
  }
+ buffer_txn_span_join(t, e, sp);
  t->nsp++;
  return(E_BUFFER_OK);
 }
@@ -3623,6 +3688,8 @@ static void buffer_txn_untake(WpeBufferTxn *t, WpeBufferTxnBuffer *e)
 {
  WpeBufferTxnSplice *sp = &t->sp[--t->nsp];
 
+ e->span = sp->before;
+ e->last = sp->prev;
  e->lines -= sp->n_ins - sp->n_del;
  if (sp->m.need_canon)
   e->lines--;
@@ -3845,35 +3912,78 @@ static int buffer_txn_item_row(const WpeBufferTxnSplice *sp, int rel)
  return(buffer_brk_holds(sp->brk, sp->nbrk, rel, sp->n_ins));
 }
 
-/* The line count of b as the items so far leave it. */
-static int buffer_txn_lines_now(WpeBufferTxn *t, BUFFER *b)
+/* The entry of b in the transaction, or NULL while no item changes it. */
+static WpeBufferTxnBuffer *buffer_txn_entry(WpeBufferTxn *t, BUFFER *b)
 {
  int i;
 
  for (i = 0; i < t->nbuf; i++)
   if (t->buf[i].b == b)
-   return(t->buf[i].lines);
+   return(&t->buf[i]);
+ return(NULL);
+}
+
+/* The line count of b as the items so far leave it. */
+static int buffer_txn_lines_now(WpeBufferTxn *t, BUFFER *b)
+{
+ WpeBufferTxnBuffer *e = buffer_txn_entry(t, b);
+
+ if (e != NULL)
+  return(e->lines);
  return(b->mxlines);
+}
+
+/* Can the walk stop before the items @span covers?  Then every one of them
+   leaves row *y where it is, or every one moves it by the growth of them
+   all; *y is moved here.  A half of a move never lets it stop: the view
+   cannot read behind one. */
+static int buffer_txn_span_settles(const WpeBufferTxnSpan *span, int *y)
+{
+ if (span->items == 0 || buffer_view_exact)
+  return(span->items == 0);
+ if (*y < span->min_y)
+  return(1);
+ if (span->moves || *y - span->growth < span->clear_from)
+  return(0);
+ *y -= span->growth;
+ return(1);
 }
 
 /* The line at row y of b once every item prepared so far commits, and
    whether a breakpoint stands on it then.  Walks the items of b from the
    newest down, each moving y to where the line stood before it; a changed
-   row keeps the breakpoint of the line below it in that walk.  Return:
+   row keeps the breakpoint of the line below it in that walk.  The walk
+   stops as soon as the items left cannot touch the row (all start below
+   it) or only move it (all end above it), so the rows of one Undo, which
+   lie in order, cost a step or two each.  Return:
    E_BUFFER_OK, or E_BUFFER_RANGE for a row past the end or behind a move. */
 static int buffer_txn_view(WpeBufferTxn *t, BUFFER *b, int y, const STRING **line,
                            int *has_row)
 {
  const STRING *found = NULL;
+ const WpeBufferTxnSpan *span;
+ WpeBufferTxnBuffer *e = buffer_txn_entry(t, b);
  WpeBufferTxnSplice *sp;
  int i, rel, row = 0, *brp;
 
  if (y < 0 || y >= buffer_txn_lines_now(t, b))
   return(E_BUFFER_RANGE);
- for (i = t->nsp - 1; i >= 0; i--)
+ sp = NULL;
+ span = NULL;
+ i = BUFFER_TXN_NO_ITEM;
+ if (e != NULL)
  {
+  span = &e->span;
+  i = e->last;
+ }
+ for (; i >= 0; i = sp->prev)
+ {
+  if (buffer_txn_span_settles(span, &y))
+   break;
+  buffer_view_walked++;
   sp = &t->sp[i];
-  if (sp->b != b || y < sp->y)
+  span = &sp->before;
+  if (y < sp->y)
    continue;
   if (buffer_txn_is_move(sp))
   {

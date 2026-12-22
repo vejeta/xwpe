@@ -39,6 +39,12 @@ Bugs fixed in 1.6.x:
   AIModelFallback" when you have set it.  The line now says what is true: no
   fallback is set, the one set has no larger window, the server did not tell
   its window, or the fallback was tried and is too small as well.
+* Undo and Redo of a change over many rows no longer slow down with the
+  number of rows. On a text of 200,000 lines, Undo of Beautify took almost
+  a minute of processor time and Undo of a block indent about 20 seconds;
+  each row now costs a step or two, so they take a second or less. The text,
+  cursor, block, breakpoints and bookmarks after Undo and Redo are the same
+  as before. Rows: the view cases of tests/test_splice.c.
 * When a debug adapter dies, the line that says so names how it ended
   ("gdb ended unexpectedly (exit status 137)") every time.  The adapter's
   output can close a moment before the editor learns of its end, and the line
