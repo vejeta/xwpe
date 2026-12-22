@@ -237,3 +237,67 @@ def test_finish_says_the_debugger_has_no_such_command(backend, chosen, xwpe):
         "the editor should say %r; it said %r" \
         % (words, [t for t in _traced(xwpe) if "said" in t])
     assert len(_sent(backend)) == before, _sent(backend)[before:]
+
+
+# The breakpoint rows run under dbx alone: what the editor does with a
+# breakpoint changed while the program runs, or refused, is one code under
+# sdb, dbx and xdb and under the three displays.  What a display adds is the
+# key that reaches it (Ctrl-G chords) and the row that says it, and both are
+# read here through the trace.  The watch rows have no display path of their
+# own: the list and its window are drawn by the owner every window uses.
+LATER_LINE = 9                 # where the stand-in's program is when paused
+ARMED_LINE = 11
+RUNNING_SESSIONS = [("dbx", dict(_backend_env("dbx"),
+                                 XWPE_STUB_CONTINUE_RUNS_ON="1",
+                                 XWPE_STUB_INTERRUPT_AT=str(LATER_LINE)))]
+REFUSING_SESSIONS = [("dbx", dict(_backend_env("dbx"),
+                                  XWPE_STUB_REFUSE_LINE=str(ARMED_LINE)))]
+
+
+def _move_to_the_armed_line(xwpe):
+    for _ in range(ARMED_LINE - BREAK_LINE):
+        xwpe.key("Down", delay=0.1)
+
+
+# @scenario SC-debug-07
+@needs("gcc")
+@pytest.mark.parametrize("backend,xwpe", RUNNING_SESSIONS,
+                         indirect=["xwpe"], ids=["dbx"])
+def test_a_breakpoint_removed_while_running_is_told_at_the_next_stop(
+        backend, chosen, xwpe):
+    """A line unmarked while the program runs is told to the debugger at the
+    next stop (Pause here), not before."""
+    _stopped_on_the_break_line(backend, xwpe)
+    _move_to_the_armed_line(xwpe)
+    xwpe.key("ctrl+g", "b", delay=0.6)
+    xwpe.key("ctrl+g", "r", delay=0.6)
+    assert _wait(lambda: "cont" in _sent(backend), STOP_WAIT_S), \
+        "dbx should be told to go on: %r" % (_sent(backend),)
+    before = len(_sent(backend))
+    xwpe.key("ctrl+g", "b", delay=0.8)
+    assert len(_sent(backend)) == before, \
+        "nothing should be sent to the busy dbx: %r" % (_sent(backend)[before:],)
+    xwpe.key("ctrl+g", "i", delay=0.6)
+    stop = "stop shown line %d" % LATER_LINE
+    assert _wait(lambda: stop in _traced(xwpe), STOP_WAIT_S), \
+        "Pause should stop on line %d: %r" % (LATER_LINE, _traced(xwpe)[-5:])
+    assert _wait(lambda: "delete 2" in _sent(backend)[before:], STOP_WAIT_S), \
+        "the stop should tell dbx to drop the breakpoint: %r" \
+        % (_sent(backend)[before:],)
+
+
+# @scenario SC-debug-07
+@needs("gcc")
+@pytest.mark.parametrize("backend,xwpe", REFUSING_SESSIONS,
+                         indirect=["xwpe"], ids=["dbx"])
+def test_a_refused_breakpoint_says_why(backend, chosen, xwpe):
+    """dbx refuses a breakpoint at a stop: the row says the line is not set
+    and gives dbx's words."""
+    _stopped_on_the_break_line(backend, xwpe)
+    _move_to_the_armed_line(xwpe)
+    xwpe.key("ctrl+g", "b", delay=0.8)
+    words = "breakpoint said Breakpoint at line %d not set: no code at line %d" \
+        % (ARMED_LINE, ARMED_LINE)
+    assert _wait(lambda: words in _traced(xwpe), STOP_WAIT_S), \
+        "the editor should say %r; it said %r" \
+        % (words, [t for t in _traced(xwpe) if "said" in t])
