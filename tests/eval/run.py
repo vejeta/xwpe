@@ -54,7 +54,7 @@ REPO_ROOT = os.path.dirname(TESTS_DIR)
 sys.path.insert(0, HERE)
 
 import score  # noqa: E402
-from lanes import external, xwpe_common, xwpe_mock, xwpe_ollama  # noqa: E402
+from lanes import external, xwpe_common, xwpe_mock, xwpe_ollama, xwpe_openai  # noqa: E402
 
 SCRATCH_ROOT = "/var/tmp"
 SCRATCH_PREFIX = "xwpe-eval-"
@@ -63,8 +63,10 @@ MODEL_ENV = "XWPE_AI_MODEL"
 LANE_DIR_ENV = "XWPE_EVAL_LANE_DIR"
 LANE_MOCK = "mock"
 LANE_LOCAL = "local"
+# The editor against a model server of the OpenAI shape (llama.cpp's): the endpoint names it.
+LANE_OPENAI = "openai"
 LANE_ALL = "all"
-BUILTIN_LANES = (LANE_MOCK, LANE_LOCAL, LANE_ALL)
+BUILTIN_LANES = (LANE_MOCK, LANE_LOCAL, LANE_OPENAI, LANE_ALL)
 DEFAULT_TASK_CAP_USD = 0.50
 DEFAULT_BUDGET_REQUESTS = 400
 DEFAULT_TASK_MAX_REQUESTS = 80
@@ -213,6 +215,31 @@ class OllamaGuard:
                    timeout=UNLOAD_TIMEOUT_S)
         self.loaded_by_us.discard(model)
         print("unloaded: %s" % model, flush=True)
+
+
+class ServerGuard:
+    """The guard of a server that speaks the OpenAI shape (llama.cpp's).
+
+    Such a server holds the model it was started with: there is no list of
+    resident models to wait on, nothing the runner loads and so nothing it may
+    unload, and no window to ask for.  The runner makes no call to it; the
+    editor does the asking."""
+
+    def __init__(self, endpoint):
+        self.endpoint = endpoint.rstrip("/")
+        self.windows = {}
+
+    def wait_until_free(self, model):
+        return None
+
+    def was_loaded(self, model):
+        return True
+
+    def note_loaded(self, model, was_loaded_before):
+        return None
+
+    def unload_ours(self, model):
+        return None
 
 
 # -- one run -----------------------------------------------------------------
@@ -384,13 +411,13 @@ def server_down_note(exc):
 
 
 def run_local_lanes(driver, lanes, tasks, models, runs, deadline_s, endpoint,
-                    results):
+                    results, guard_class=OllamaGuard):
     """The lanes that use the local model server, model by model.
 
     ``lanes`` is a list of ``(name, run)`` pairs; every lane runs a model
     before the next model is loaded, so its weights are loaded once and the
     lanes see the same window (see ``check_window``)."""
-    guard = OllamaGuard(endpoint)
+    guard = guard_class(endpoint)
     for model in models:
         try:
             busy = guard.wait_until_free(model)
@@ -639,6 +666,11 @@ def lane_problem(wanted, extra, models, args):
             and args.budget_usd is None:
         return "hosted lanes (and --lanes all) need --budget-usd"
     expanded = expand_lanes(wanted, extra)
+    if LANE_OPENAI in expanded and LANE_LOCAL in expanded:
+        return "the openai and local lanes talk to different servers: run them apart"
+    if LANE_OPENAI in expanded and not models:
+        return ("the openai lane needs a model: pass --models or set %s"
+                % MODEL_ENV)
     if LANE_LOCAL in expanded and not models:
         return ("the local lane needs a model: pass --models or set %s"
                 % MODEL_ENV)
@@ -661,6 +693,8 @@ def local_lane_list(wanted, extra):
     lanes = []
     if LANE_LOCAL in wanted:
         lanes.append((xwpe_ollama.LANE, xwpe_ollama.run))
+    if LANE_OPENAI in wanted:
+        lanes.append((xwpe_openai.LANE, xwpe_openai.run))
     lanes += [(m.LANE, m.run) for m in local_extra(wanted, extra)]
     return lanes
 
@@ -701,8 +735,9 @@ def main(argv):
         deadline = args.deadline_s or LOCAL_DEADLINE_S
         local_lanes = local_lane_list(wanted, extra)
         if local_lanes:
+            guard_class = ServerGuard if LANE_OPENAI in wanted else OllamaGuard
             run_local_lanes(driver, local_lanes, tasks, models, args.runs,
-                            deadline, args.endpoint, results)
+                            deadline, args.endpoint, results, guard_class)
         for name in wanted:
             module = extra.get(name)
             if module is not None and not getattr(module, "LOCAL", False):

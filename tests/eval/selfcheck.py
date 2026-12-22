@@ -620,6 +620,10 @@ class StubServer(threading.Thread):
     def __init__(self, names):
         super().__init__(daemon=True)
         asked = self.asked = []
+        self.sent_authorization = []
+        self.body_override = None
+        sent = self.sent_authorization
+        outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -627,7 +631,13 @@ class StubServer(threading.Thread):
 
             def do_GET(self):
                 asked.append(self.path)
-                body = json.dumps({"models": [{"name": n} for n in names]}).encode()
+                sent.append(self.headers.get("Authorization", ""))
+                if self.path.endswith("/v1/models"):            # the OpenAI shape, llama.cpp's
+                    body = json.dumps({"object": "list", "data": [{"id": n} for n in names]}).encode()
+                else:                                            # the Ollama shape
+                    body = json.dumps({"models": [{"name": n} for n in names]}).encode()
+                if outer.body_override is not None:
+                    body = outer.body_override
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -649,9 +659,17 @@ class StubServer(threading.Thread):
 class BaselineCommand(unittest.TestCase):
     """baseline.py checks what a run needs before a model is asked for anything, and says the plan."""
 
+    SECRET = "sk-selfcheck-not-a-key-9f3a"
+
     def setUp(self):
         import baseline
+        from unittest import mock
         self.baseline = baseline
+        # The machine's own OPENAI_* names must not reach a row.
+        cleaned = {k: v for k, v in os.environ.items() if not k.startswith("OPENAI_")}
+        patch = mock.patch.dict(os.environ, cleaned, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.folder = tempfile.mkdtemp(prefix="xwpe-eval-bl-")
         self.binary = os.path.join(self.folder, "wpe")
         write(self.binary, "#!/bin/sh\n")
@@ -711,6 +729,118 @@ class BaselineCommand(unittest.TestCase):
     def test_a_name_without_a_tag_finds_the_latest(self):
         status, out, err, asked = self.call("tiny", "--dry-run", models=("tiny:latest",))
         self.assertEqual(status, 0, err)
+
+    def call_server(self, *words, models=("qwen-q4.gguf",), env=None, url_suffix="/v1"):
+        """A dry run against a stand-in of the OpenAI shape; (status, out, err, server)."""
+        server = StubServer(models)
+        server.start()
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                with unittest.mock.patch.dict(os.environ, env or {}):
+                    status = self.baseline.main(["--server", server.url + url_suffix, "--bin", self.binary,
+                                                 "--dry-run"] + list(words))
+        finally:
+            server.stop()
+        return status, out.getvalue(), err.getvalue(), server
+
+    def test_the_openai_shape_asks_v1_models_once_and_runs_the_openai_lane(self):
+        status, out, err, server = self.call_server("qwen-q4.gguf")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(server.asked, ["/v1/models"], "the server was asked for more than its list, once")
+        self.assertIn("--lanes openai --models qwen-q4.gguf", out)
+        self.assertIn("(openai shape)", out)
+
+    def test_a_server_that_holds_no_model_may_say_null_for_its_list(self):
+        server = StubServer(())
+        server.body_override = b'{"object": "list", "data": null}'
+        server.start()
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = self.baseline.main(["m", "--server", server.url + "/v1", "--bin", self.binary, "--dry-run"])
+        finally:
+            server.stop()
+        self.assertEqual(status, 2)
+        self.assertIn("holds no model called m (it holds: none)", err.getvalue())
+
+    def test_a_bare_address_gets_the_v1_prefix(self):
+        status, out, err, server = self.call_server("qwen-q4.gguf", url_suffix="")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(server.asked, ["/v1/models"])
+
+    def test_without_a_model_the_environment_or_the_only_one_listed_is_used(self):
+        status, out, err, server = self.call_server()
+        self.assertEqual(status, 0, err)
+        self.assertIn("--models qwen-q4.gguf", out)
+        status, out, err, server = self.call_server(env={"OPENAI_MODEL": "other.gguf"}, models=("other.gguf", "b"))
+        self.assertEqual(status, 0, err)
+        self.assertIn("--models other.gguf", out)
+        status, out, err, server = self.call_server(models=("a", "b"))
+        self.assertEqual(status, 2)
+        self.assertIn("say which model to run: the server lists a, b", err)
+
+    def test_a_model_the_openai_server_does_not_list_stops_the_run(self):
+        status, out, err, server = self.call_server("nonesuch")
+        self.assertEqual(status, 2)
+        self.assertIn("holds no model called nonesuch", err)
+        self.assertNotIn("ollama pull", err)
+
+    def test_the_key_goes_to_the_server_for_the_list_and_is_never_printed(self):
+        status, out, err, server = self.call_server("qwen-q4.gguf", env={"OPENAI_API_KEY": self.SECRET})
+        self.assertEqual(status, 0, err)
+        self.assertEqual(server.sent_authorization, ["Bearer " + self.SECRET])
+        self.assertNotIn(self.SECRET, out + err)
+        status, out, err, server = self.call_server("nonesuch", env={"OPENAI_API_KEY": self.SECRET})
+        self.assertNotIn(self.SECRET, out + err)
+
+    def test_the_address_the_environment_names_is_used_when_it_is_this_machines(self):
+        server = StubServer(("env.gguf",))
+        server.start()
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                with unittest.mock.patch.dict(os.environ, {"OPENAI_BASE_URL": server.url + "/v1"}):
+                    status = self.baseline.main(["--bin", self.binary, "--dry-run"])
+        finally:
+            server.stop()
+        self.assertEqual(status, 0, err.getvalue())
+        self.assertIn("--lanes openai --models env.gguf", out.getvalue())
+        self.assertEqual(server.asked, ["/v1/models"])
+
+    def test_an_address_that_is_not_this_machine_is_refused_unless_remote_is_given(self):
+        for words in (["--server", "https://api.example.org/v1"], ["--endpoint", "http://192.0.2.7:11434"]):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = self.baseline.main(["m", "--dry-run", "--bin", self.binary] + words)
+            self.assertEqual(status, 2, words)
+            self.assertIn("is not this machine's own address; pass --remote", err.getvalue())
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with unittest.mock.patch.dict(os.environ, {"OPENAI_BASE_URL": "https://api.example.org/v1"}):
+                status = self.baseline.main(["m", "--dry-run", "--bin", self.binary])
+        self.assertEqual(status, 2, "the environment named a server that is not this machine's")
+        self.assertIn("pass --remote", err.getvalue())
+        args = self.baseline.parse(["m", "--server", "https://api.example.org/v1", "--remote"])
+        self.assertIsNone(self.baseline.server_of(args)[2], "--remote lets the address through")
+
+    def test_an_address_with_a_login_in_it_is_always_refused(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = self.baseline.main(["m", "--dry-run", "--remote", "--bin", self.binary,
+                                         "--server", "http://user:%s@127.0.0.1:8080/v1" % self.SECRET])
+        self.assertEqual(status, 2)
+        self.assertNotIn(self.SECRET, out.getvalue() + err.getvalue())
+
+    def test_the_openai_lane_runs_with_a_guard_that_asks_the_server_nothing(self):
+        guard = runner.ServerGuard("http://127.0.0.1:1/v1")      # nothing listens there: any call would raise
+        self.assertIsNone(guard.wait_until_free("m"))
+        self.assertTrue(guard.was_loaded("m"))
+        self.assertIsNone(guard.note_loaded("m", True))
+        guard.unload_ours("m")
+        self.assertIn(runner.LANE_OPENAI, runner.BUILTIN_LANES)
+        self.assertIsNotNone(runner.lane_problem([runner.LANE_OPENAI, runner.LANE_LOCAL], {}, ["m"],
+                                                 type("A", (), {"lane_dir": "", "budget_usd": None})()))
 
 
 if __name__ == "__main__":

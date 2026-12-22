@@ -25,11 +25,23 @@ with `./wpe` built (`--enable-ai`):
 
 ### The baseline on a local model: one command
 
-    tests/.venv/bin/python tests/eval/baseline.py MODEL
+    tests/.venv/bin/python tests/eval/baseline.py [MODEL] [--server URL | --endpoint URL]
+
+The server's shape decides the lane. `--server URL` is a server of the OpenAI
+shape (llama.cpp's; its list of models is `/v1/models`) and runs the lane
+`openai`; with neither option the address the environment already names
+(`OPENAI_BASE_URL`) is used when it is this machine's own, and MODEL may be
+left out (`OPENAI_MODEL`, else the one model the server lists). `--endpoint URL`,
+or nothing, is Ollama (`/api/tags`, default http://localhost:11434, MODEL
+required) and runs the lane `local`. An address that is not this machine's is
+refused unless `--remote` is given, and an address with a user name or password
+in it always. The server's key is `OPENAI_API_KEY` of the environment: it is
+sent to the server only to ask for the list, and to the editor, and is never
+printed or stored.
 
 `baseline.py` checks before it asks the model for anything: `./wpe` is built,
-the server answers at `--endpoint`, and the server holds MODEL (it asks for the
-list of models and nothing else; a missing model says `ollama pull MODEL`).
+the server answers, and the server holds MODEL (it asks for the list of models,
+once, and nothing else; a missing Ollama model says `ollama pull MODEL`).
 It prints the plan and the exact `run.py` line, then runs it: the self-test
 with the scripted backend (about a minute and a half), then every task on the
 model, one run each. The table, one row per task, is `tests/eval/out/<stamp>.md`
