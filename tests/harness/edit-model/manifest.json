@@ -187,9 +187,9 @@
   },
   {
    "id": "SC-edit-model-26",
-   "requirement": "The manual's rule for Tab with auto-indent is in the model and its conflict with the code is on the user's list",
+   "requirement": "Tab with auto-indent goes to the screen column of the nearest line above with text, in the model and in the editor, as the manual says",
    "layer": "ncurses",
-   "test": "tests/test_edit_model_blocks.py::test_a_tab_with_auto_indent_has_a_manual_rule_that_the_code_contradicts",
+   "test": "tests/test_edit_model_blocks.py::test_a_tab_with_auto_indent_is_a_manual_rule_with_no_conflict_left",
    "status": "new"
   },
   {
