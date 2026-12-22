@@ -40,7 +40,9 @@ check_file() {
 }
 
 if [ "$selftest" = 1 ]; then
-  tmp=$(mktemp -d "${TMPDIR:-/var/tmp}/lsp-ws-close.XXXXXX") || exit 2
+  . "$(dirname "$0")/workdir.sh"
+  work_dir lsp-ws-close
+  tmp=$WORK
   printf 'static void e_lsp_focus_worksheet(FENSTER *f)\n{\n e_lsp_did_open(g, p, t);\n}\n' > "$tmp/open_only.c"
   printf 'static void e_lsp_focus_worksheet(FENSTER *f)\n{\n e_lsp_did_close(g, p);\n e_lsp_did_open(g, p, t);\n}\n' > "$tmp/good.c"
   printf 'static void e_lsp_focus_worksheet(FENSTER *f)\n{\n e_lsp_did_open(g, p, t);\n e_lsp_did_close(g, p);\n}\n' > "$tmp/late.c"
