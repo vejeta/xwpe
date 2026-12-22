@@ -511,10 +511,13 @@ def expected_marks(direction, kind, want, other):
     return mine
 
 
-def compare_windows(when, want, got, marks=None, came_from=None):
+def compare_windows(when, want, got, marks=None, came_from=None, cursor=True):
     """Check 1: the dump an undo probe gets back against the one it should
-    (text, breakpoint rows, cursor, and the marks when @marks says what
-    they should be), and the result inside the text.  Every position the
+    (text, breakpoint rows, the cursor when @cursor, and the marks when @marks
+    says what they should be), and the result inside the text.  The undo
+    probe of the walk does not ask for the cursor: where Ctrl-U and Ctrl-R
+    leave it is decided (the editor's replay, D283) and the model, not this
+    check without a model, says where.  Every position the
     window holds is compared: the block marks (@marks), the bookmarks (each
     where @came_from, the dump the replay started from, had it, settled onto
     the text now), the anchor (on the cursor) and, through the result
@@ -526,7 +529,7 @@ def compare_windows(when, want, got, marks=None, came_from=None):
         bad.append(("text", "%s: %s" % (when, _row_diff(_rows(want), _rows(got)))))
     if want.brp != got.brp:
         bad.append(("breakpoints", "%s: rows %s, expected %s" % (when, got.brp, want.brp)))
-    if want.cursor != got.cursor:
+    if cursor and want.cursor != got.cursor:
         bad.append(("cursor", "%s: cursor %s, expected %s" % (when, got.cursor, want.cursor)))
     if marks is not None and (got.mb, got.me) != marks:
         bad.append(("marks", "%s: marks %s, expected %s" % (when, (got.mb, got.me), marks)))
@@ -720,26 +723,22 @@ class Walk:
         if self.last_fresh > after.ud:
             return                  # the bound dropped steps of this very op
         self.probes += 1
-        # The marks rule is written for one record; a step of several keeps
-        # only the text, cursor and breakpoint checks.
-        record = self.last_kinds[0] if n == 1 and len(self.last_kinds) == 1 else None
+        # Without a model the probe asks for the text, the breakpoints and
+        # the positions inside the text, not for where the replay leaves the
+        # cursor and the block (the model's rules, undo_cursor_behind_text).
         try:
             u = self.send([UNDO] * n).win
             self.session.trace_since_last()
-            self.compare(i, kind, "after Ctrl-U", before, u,
-                         None if record is None else expected_marks("undo", record, before, after),
-                         after)
+            self.compare(i, kind, "after Ctrl-U", before, u, None, after)
             r = self.send([REDO] * n).win
             self.session.trace_since_last()
-            self.compare(i, kind, "after Ctrl-R", after, r,
-                         None if record is None else expected_marks("redo", record, after, before),
-                         u)
+            self.compare(i, kind, "after Ctrl-R", after, r, None, u)
         except (ChannelTimeout, ChannelMiscount) as e:
             self.note(i, kind, "liveness", "undo probe: %s" % e)
             self.start()
 
     def compare(self, i, kind, when, want, got, marks=None, came_from=None):
-        for cls, detail in compare_windows(when, want, got, marks, came_from):
+        for cls, detail in compare_windows(when, want, got, marks, came_from, cursor=False):
             self.note(i, kind, cls, detail)
 
     def run(self):

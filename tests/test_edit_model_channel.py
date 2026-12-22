@@ -452,6 +452,21 @@ MARK_ROWS = [("H", b"abcdef"), ("H", b"ghijkl"), ("H", b"mnopqr")]
 
 
 # @scenario SC-edit-model-28
+def test_the_undo_probe_leaves_the_cursor_to_the_model():
+    """Where Ctrl-U and Ctrl-R leave the cursor is decided (the editor's
+    replay, behind the text that came back): the probe, which has no model,
+    compares text, breakpoints and positions inside the text, not the cursor;
+    a caller that asks for it still gets it."""
+    want = _window(ROWS, y=1, x=2)
+    moved = _window(ROWS, y=0, x=2)
+    assert [c for c, _d in selfcheck.compare_windows("after Ctrl-U", want, moved)] == ["cursor"]
+    assert selfcheck.compare_windows("after Ctrl-U", want, moved, cursor=False) == []
+    lost = _window(OTHER_ROWS, y=0, x=2)
+    assert [c for c, _d in selfcheck.compare_windows("after Ctrl-U", want, lost,
+                                                     cursor=False)] == ["text"]
+
+
+# @scenario SC-edit-model-28
 def test_a_bookmark_stays_where_it_was_whatever_the_edit_does_around_it():
     """The manual: each marker keeps its own place and one over text that
     has changed goes to the character that stands there now.  After a key
