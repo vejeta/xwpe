@@ -30,7 +30,6 @@ line-endings TX=1
 macos-platform TX=3
 modern-keymap TX=9
 number-fields TX=1
-term-key-reader TX=4
 terminal-owner TX=3
 unsaved-text TX=21
 window-closed TX=2
