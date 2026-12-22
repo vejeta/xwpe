@@ -119,7 +119,6 @@ FMT|we_ai_ui.c|ai_project_memory_say_refusal|1|move
 FMT|we_ai_ui.c|ai_ready_label|2|move
 FMT|we_ai_ui.c|ai_ready_listed|1|move
 FMT|we_ai_ui.c|ai_ready_reached|1|move
-FMT|we_ai_ui.c|ai_ready_say_failed|3|move
 FMT|we_ai_ui.c|ai_reply_confirm_question|1|move
 FMT|we_ai_ui.c|ai_review_hint|1|move
 FMT|we_ai_ui.c|ai_review_title|2|move
@@ -146,7 +145,7 @@ FMT|we_ai_ui.c|ai_transcript_sentence|2|move
 FMT|we_ai_ui.c|ai_web_notice|1|move
 FMT|we_ai_ui.c|e_ai_complete|1|move
 FMT|we_ai_ui.c|e_ai_fix_build|1|move
-FMT|we_ai_ui.c|e_ai_host|3|move
+FMT|we_ai_ui.c|e_ai_host|2|move
 FMT|we_ai_ui.c|e_ai_menu_items|4|move
 FMT|we_ai_ui.c|e_ai_menu_read_folders|1|move
 FMT|we_ai_ui.c|e_ai_opt_pick_model|1|move
@@ -168,7 +167,6 @@ FMT|we_ai_ws.c|ws_git_show_checked|3|move
 FMT|we_ai_ws.c|ws_mode_record|2|move
 FMT|we_ai_ws.c|ws_mode_recorded|1|move
 FMT|we_ai_ws.c|ws_output_reason|1|move
-FMT|we_ai_ws.c|ws_say_failed|1|move
 FMT|we_ai_ws.c|ws_say_kept_unseen|1|move
 FMT|we_ai_ws.c|ws_say_left_out|1|move
 FMT|we_ai_ws.c|ws_session_place|2|move

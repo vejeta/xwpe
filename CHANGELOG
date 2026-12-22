@@ -155,6 +155,15 @@ Bugs fixed in 1.6.x:
   A question of accented letters wraps between letters, and a control
   character or a stray byte in a message or error box is written out
   (^[, \xe9) instead of reaching the terminal.
+* A message that says why the assistant refused something now names the
+  whole folder and the whole reason.  Those messages were written into
+  lines of a fixed size (400 bytes for the reason a task cannot start,
+  1700 for a workspace failure), so with a deep folder the pane said that
+  the engine "is in /a/very/long/path, which is inside the workspace: an
+  engine does" and stopped there: the words that tell you what to do were
+  the words that went missing, and a message that names a path twice was
+  dropped whole.  A message that holds a path is now as long as the path
+  owner allows, or built in memory of its own.
 * The File Manager and the Save As window are centred again when the
   terminal is resized, at the place and size they open with on a screen of
   that size, and a message over them follows.  They used to be scaled with

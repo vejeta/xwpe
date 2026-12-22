@@ -10742,8 +10742,16 @@ void wpe_ai_cancel(void)
  * editable meanwhile, as for a queued request.  On a local server the
  * connect settles within the same loop pass. */
 
-/* Room for the waiting line and the reason of a check before a task. */
+/* Room for the waiting line of a check before a task. */
 #define AI_MODEL_LINE_MAX 400
+
+/* Room for the reason a start refused, before a task or of the hosted
+   engine.  Every owner that answers builds its sentence whole and hands it
+   over here; the longest of them is a containment note, which names the
+   folder an engine was found in and the option that allows it.  A shorter
+   line cut that remedy off a long folder, so the reason is as big as the
+   note that fills it (we_contain.h). */
+#define AI_START_WHY_MAX WPE_CONTAIN_NOTE_MAX
 
 /* Where the check before a task stands, as it ends. */
 enum { AI_READY_STEP_READY = 0, AI_READY_STEP_WAITS, AI_READY_STEP_FAILED };
@@ -10760,7 +10768,7 @@ typedef struct {
  int                   ready;      /* the task may start                          */
  int                   unreachable;/* the failure is the server's absence         */
  char                  label[AI_MODEL_LINE_MAX];   /* the waiting line           */
- char                  why[AI_MODEL_LINE_MAX];     /* the reason it cannot start */
+ char                  why[AI_START_WHY_MAX];      /* the reason it cannot start */
 } ai_ready_wait;
 
 /* The task now starting was just cleared by its check; it does not ask again. */
@@ -10786,19 +10794,45 @@ static void ai_ready_wait_free(void *ud)
 }
 
 /**
+ * ai_ready_lead - The words the failure line starts with.
+ * @w: the check.
+ * Return: the task's own lead, or the one for a server that is not there.
+ */
+static const char *ai_ready_lead(const ai_ready_wait *w)
+{
+ if (w->unreachable)
+  return w->words->unavailable;
+ return w->words->lead;
+}
+
+/**
+ * ai_ready_reason - The reason the check kept.
+ * @w: the check.
+ * Return: that reason, or the task's words for a check that gave none.
+ */
+static const char *ai_ready_reason(const ai_ready_wait *w)
+{
+ if (w->unreachable || w->why[0])
+  return w->why;
+ return w->words->none;
+}
+
+/**
  * ai_ready_say_failed - Tell the user why the task cannot start.
  * @f: the window the task was asked from; @w: the check.
+ *
+ * What the user gets: the whole reason, however long the folder it names.
+ * The line is built in memory of its own and the pane wraps it, so the remedy
+ * at its end is read and not cut off by a line of a fixed size.
  */
 static void ai_ready_say_failed(FENSTER *f, const ai_ready_wait *w)
 {
- char line[AI_MODEL_LINE_MAX + 32];
- if (w->unreachable)
-  snprintf(line, sizeof line, "%s%s", w->words->unavailable, w->why);
- else if (w->why[0])
-  snprintf(line, sizeof line, "%s%s", w->words->lead, w->why);
- else
-  snprintf(line, sizeof line, "%s%s", w->words->lead, w->words->none);
+ char *line = wpe_fmt_dup("%s%s", ai_ready_lead(w), ai_ready_reason(w));
+
+ if (!line)
+  return;
  ai_pane(f, line, AI_ROLE_ERROR, 1);
+ free(line);
 }
 
 /**
@@ -22512,6 +22546,8 @@ void wpe_ai_host_interrupt(void)
 
 /* Room for the hosted engine's echo of the user's task in the pane. */
 #define HOST_ECHO_LINE_MAX 1100
+/* What a start that gave no reason is said with. */
+#define AI_HOST_NO_REASON "?"
 /* The pane line when the editor's loop has no room to read the agent: its
    output would never arrive, so the session ends before the task is sent. */
 #define HOST_UNWATCHED_LINE \
@@ -22531,10 +22567,42 @@ static void host_echo_task(FENSTER *f, const char *task)
  ai_pane(f, l, AI_ROLE_USER, 0);
 }
 
+/**
+ * host_start_reason - The reason a start gave for not starting the engine.
+ * @err: the reason, empty when the start gave none.
+ * Return: that reason, or the word that stands for none.
+ */
+static const char *host_start_reason(const char *err)
+{
+ if (err[0])
+  return err;
+ return AI_HOST_NO_REASON;
+}
+
+/**
+ * host_say_start_failed - Say in the pane why the hosted engine did not start.
+ * @f: the pane's window; @err: the reason the start gave, empty for none.
+ *
+ * What the user gets: the whole reason, however long the folder it names.  The
+ * line is built in memory of its own and the pane wraps it, so the remedy at
+ * its end (the option that allows the folder) is read and not cut off by a
+ * line of a fixed size.
+ */
+static void host_say_start_failed(FENSTER *f, const char *err)
+{
+ char *line = wpe_fmt_dup("[agent] could not start %s: %s", host_engine_name(),
+                          host_start_reason(err));
+
+ if (!line)
+  return;
+ ai_pane(f, line, AI_ROLE_ERROR, 1);
+ free(line);
+}
+
 int e_ai_host(FENSTER *f)
 {
  static char task[AI_PROMPT_BUF];
- char err[320], stopped[AI_CK_SENTENCE_MAX];
+ char err[AI_START_WHY_MAX], stopped[AI_CK_SENTENCE_MAX];
 
  if (!wpe_ai_enabled()) {
   ai_pane(f, AI_OFF_LINE, AI_ROLE_MACHINERY, 1);
@@ -22569,10 +22637,7 @@ int e_ai_host(FENSTER *f)
   ai_contain_notice_once(f);
   g_host = host_start_session(f, err, sizeof err);
   if (!g_host) {
-   char l[360];
-   snprintf(l, sizeof l, "[agent] could not start %.80s: %.240s",
-            host_engine_name(), err[0] ? err : "?");
-   ai_pane(f, l, AI_ROLE_ERROR, 1);
+   host_say_start_failed(f, err);
    return 0;
   }
   g_host_win = f; g_host_cn = f->ed;

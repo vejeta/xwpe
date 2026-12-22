@@ -211,12 +211,17 @@ static int ws_state_file_path(const char *sub, const char *leaf, char *path, siz
  * not one, a file left read-only, a workspace that refused).  Every failure
  * this layer reports comes through here, so one shape covers whatever refused:
  * the kernel, a command the workspace owns, or a checkpoint holding nothing.
+ * The sentence is built in memory of its own: it names a path, and a line of a
+ * fixed size cut the reason off a long one.
  */
 static void ws_say_failed(FENSTER *f, const char *what, const char *path, const char *reason)
 {
- char line[1700];
- snprintf(line, sizeof line, "could not %s %s: %s", what, path, reason);
+ char *line = wpe_fmt_dup("could not %s %s: %s", what, path, reason);
+
+ if (!line)
+  return;
  wpe_ai_pane_error(f, line);
+ free(line);
 }
 
 /**
@@ -5277,16 +5282,20 @@ static int ws_take_away_git(FENSTER *f, const char *path, const char *rel)
  * The file's attributes name a filter program, and no program runs in a
  * restore: the stored bytes were written, so a file kept in another form in
  * the work tree (a git-lfs pointer's content, a smudged text) is to be
- * checked out by the user's own git.
+ * checked out by the user's own git.  The sentence names the file twice, so it
+ * is built in memory of its own: a line of a fixed size dropped the whole
+ * message for a long path, and a file the user was not told about looks like
+ * one that went back as the work tree had it.
  */
 static void ws_say_restored_raw(FENSTER *f, const char *path)
 {
- char line[1700];
+ char *line = wpe_fmt_dup("restored %s as git stores it: a filter of yours is named for it and was not run. "
+                          "Run `git checkout -- %s` yourself to apply it.", path, path);
 
- if (WPE_FMT_WHOLE(line, "restored %s as git stores it: a filter of yours is named for it and was not run. "
-                   "Run `git checkout -- %s` yourself to apply it.", path, path) != WPE_FMT_OK)
+ if (!line)
   return;
  wpe_ai_pane_error(f, line);
+ free(line);
 }
 
 /** ws_git_reply_is_none - Did a question get no answer (the sandbox refused it, or git did not answer)? */
@@ -10950,14 +10959,17 @@ static void ws_say_run_summary(FENSTER *f, const char **marks, int n)
 
 /**
  * ws_row_line - The text of one review row, with its mark when a tool of yours runs the file.
- * @line/@sz: receive it; @c: the row; @mark: its mark, or NULL.
+ * @c: the row; @mark: its mark, or NULL.
+ *
+ * The row is built in memory of its own: it spells a path and its counts, and
+ * a line of a fixed size cut the counts off a long path.
+ * Return: the row (free it), or NULL when memory ran out.
  */
-static void ws_row_line(char *line, size_t sz, const ws_change *c, const char *mark)
+static char *ws_row_line(const ws_change *c, const char *mark)
 {
  if (mark)
-  wpe_fmt_shown(line, sz, "%s:%d: [%s] %s", ws_path_under_root(c->path, ck_dir), c->line, mark, c->text);
- else
-  wpe_fmt_shown(line, sz, "%s:%d: %s", ws_path_under_root(c->path, ck_dir), c->line, c->text);
+  return wpe_fmt_dup("%s:%d: [%s] %s", ws_path_under_root(c->path, ck_dir), c->line, mark, c->text);
+ return wpe_fmt_dup("%s:%d: %s", ws_path_under_root(c->path, ck_dir), c->line, c->text);
 }
 
 /**
@@ -10971,13 +10983,15 @@ static void ws_row_line(char *line, size_t sz, const ws_change *c, const char *m
  */
 static void ws_show_rows(FENSTER *f, ws_change *c, const char **marks, int n)
 {
- char line[1400];
  char **files = malloc((size_t)n * sizeof *files);
  int *lines = malloc((size_t)n * sizeof *lines), nj = 0, i;
  char **texts = malloc((size_t)n * sizeof *texts);
  for (i = 0; i < n; i++) {
-  ws_row_line(line, sizeof line, &c[i], marks ? marks[i] : NULL);
-  e_d_p_message(line, f, 0);
+  char *line = ws_row_line(&c[i], marks ? marks[i] : NULL);
+  if (line) {
+   e_d_p_message(line, f, 0);
+   free(line);
+  }
   if (wpe_ckrec_kind_is_gone(c[i].kind)) continue;
   files[nj] = c[i].path; lines[nj] = c[i].line; texts[nj] = c[i].text;
   nj++;

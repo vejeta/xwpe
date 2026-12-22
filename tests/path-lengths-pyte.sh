@@ -83,20 +83,17 @@ BAD=2
 # dropping the file name and cutting by bytes, is the other open product
 # question, we_wind.c e_std_rahmen: its row is marked as an incoherence in
 # tests/test_compile_and_messages.py.)  The contain rows that the 255 byte cut
-# of AIContainPathAllow made red are green since that cut is gone.  One stays:
-# the dropped-folder note is cut in a 400 byte line (path-buffers class).  The
+# of AIContainPathAllow made red are green since that cut is gone, and so is
+# the dropped-folder note since the reason a start refused is as long as the
+# note that fills it and the pane line is built in memory of its own.  The
 # hosted rows that once ended on the farm's deny stub, and the hosted row that
 # the farm refused for a missing path, passed in a full run at 300 bytes and
 # are off the list.
-EXPECTED_RED='tests/test_debugger_integration.py::test_jdb_vm_that_cannot_enter_its_directory_says_why|the box that says jdb cannot enter a folder keeps the path and loses the reason when the path is long
-tests/test_ai_contain_credentials.py::test_an_engine_in_a_dropped_workspace_folder_is_named_in_the_pane|CONTAIN_NOTE_CUT'
-
-# The reason the line above names by a word (a line is "id|WORD").
-REASON_NOTE_CUT="the note that names a dropped engine folder is written into a 400 byte line (we_ai_ui.c ai_ready_say_failed, AI_MODEL_LINE_MAX) and cut at a long folder, so the pane loses the folder's end and the words that follow it; product, path-buffers class (a sentence that holds a path, cut)"
+EXPECTED_RED='tests/test_debugger_integration.py::test_jdb_vm_that_cannot_enter_its_directory_says_why|the box that says jdb cannot enter a folder keeps the path and loses the reason when the path is long'
 
 # expected_with_reasons - EXPECTED_RED, a word standing for its full reason.
 expected_with_reasons() {
-  printf '%s\n' "$EXPECTED_RED" | sed -e "s#|CONTAIN_NOTE_CUT\$#|$REASON_NOTE_CUT#"
+  printf '%s\n' "$EXPECTED_RED"
 }
 
 while [ $# -gt 0 ]; do
