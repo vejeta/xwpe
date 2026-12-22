@@ -22,7 +22,8 @@ import sys
 
 import pytest
 
-from contain_support import CHANNEL_READ_MAX, PROBE_SRC, channel_status, probe_lines
+import gui_owner
+from contain_support import CHANNEL_READ_MAX, PROBE_SRC, channel_status, probe_lines, start_owned
 from host_tools import needs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -97,8 +98,8 @@ def run_held(helper_path, options, command, timeout=RUN_TIMEOUT_S):
     """Run @command under `--stage2 @options --` with the channel on stdin."""
     mine, theirs = socket.socketpair()
     try:
-        proc = subprocess.Popen([helper_path, "--stage2"] + list(options) + ["--"] + list(command),
-                                stdin=theirs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        proc = start_owned([helper_path, "--stage2"] + list(options) + ["--"] + list(command),
+                           gui_owner.PIPES_MERGED, stdin_fd=theirs.fileno())
         theirs.close()
         out, _ = proc.communicate(timeout=timeout)
         data = mine.recv(CHANNEL_READ_MAX)

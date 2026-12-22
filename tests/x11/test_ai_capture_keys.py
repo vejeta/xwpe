@@ -44,11 +44,8 @@ TEXT_PX = (300, 150)            # a pixel inside the text window
 
 def _git(folder, *args):
     """Run git in @folder as the row's author, with its own home, and return what it printed."""
-    env = dict(os.environ)
-    env.update(IDENT)
-    env["HOME"] = str(folder.parent / "hosthome")
-    env.pop("GIT_DIR", None)
-    return host_git.run(["-C", str(folder), *args], env=env, check=True,
+    return host_git.run(["-C", str(folder), *args], home=folder.parent / "hosthome",
+                        extra=IDENT, check=True,
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
 
 

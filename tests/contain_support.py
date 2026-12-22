@@ -89,6 +89,18 @@ def wait_until_done(s, trace_path):
                       what="the run to be done")
 
 
+def start_owned(argv, stdio, stdin_fd=None, text=False):
+    """Start @argv through the owner with the pipes @stdio says and return
+    the process: its end is on the row's ledger, so a helper or a witness a
+    row forgot is ended and named."""
+    import gui_owner
+    owner = gui_owner.current()
+    home = owner.tool_home()
+    return owner.launch(list(argv), gui_owner.tool_env(), home, home, "tool",
+                        os.path.basename(str(argv[0])), stdio=stdio,
+                        stdin_fd=stdin_fd, text=text).proc
+
+
 def run_commands(tmp_path, commands, env_extra=None, workspace=None, session=None):
     """Run each shell command as the model's `run_command`, one after the
     other, and return what each wrote (stdout and stderr), in order.

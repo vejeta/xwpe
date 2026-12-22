@@ -1000,6 +1000,27 @@
   {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_the_signing_decision_on_the_command_line_is_the_rows_own", "status": "new", "needs": ["git"]},
   {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_the_repositorys_own_user_is_an_identity_of_the_row", "status": "new", "needs": ["git"]},
   {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_a_command_that_writes_no_commit_is_not_asked_for_one", "status": "new", "needs": ["git"]},
-  {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_a_commit_made_in_a_home_with_no_identity_and_no_guessing_works_when_the_row_names_its_own", "status": "new", "needs": ["git"]}
+  {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_a_commit_made_in_a_home_with_no_identity_and_no_guessing_works_when_the_row_names_its_own", "status": "new", "needs": ["git"]},
+  {
+   "id": "SC-harness-owner-113",
+   "requirement": "A launched process can have its error written into its output pipe",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_a_launched_process_can_have_its_error_written_into_its_output",
+   "status": "new"
+  },
+  {
+   "id": "SC-harness-owner-114",
+   "requirement": "A launched process can give the row a pipe of its own for its error",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_a_launched_process_can_give_the_row_a_pipe_of_its_own_for_its_error",
+   "status": "new"
+  },
+  {
+   "id": "SC-harness-owner-115",
+   "requirement": "A row that gives git no environment gets the owner's and no copy of the machine's",
+   "layer": "ncurses",
+   "test": "tests/test_host_git.py::test_a_row_that_gives_no_environment_gets_the_owners_and_no_copy_of_the_machines",
+   "status": "new"
+  }
  ]
 }

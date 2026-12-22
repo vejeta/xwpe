@@ -104,10 +104,18 @@ def test_family_started_fails_at_its_deadline_with_the_tail_of_the_trace(tmp_pat
     assert "round-wait" in str(caught.value) and "checkpoint-wait" in str(caught.value), str(caught.value)
 
 
+def _owned(argv, stdio=gui_owner.PIPES_MERGED, text=True):
+    """Start @argv through the owner, its output (stderr too) on a pipe, and
+    return the process: the row's end finds it ended, or ends it."""
+    owner = gui_owner.current()
+    home = owner.tool_home()
+    return owner.launch(argv, gui_owner.tool_env(), home, home, "tool",
+                        os.path.basename(argv[0]), stdio=stdio, text=text).proc
+
+
 def _run_standin(standin, *args):
     """Start the stand-in git with @args, its output on a pipe."""
-    return subprocess.Popen([str(standin.dir / "git"), *args], stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True)
+    return _owned([str(standin.dir / "git"), *args])
 
 
 def _answers(proc):
@@ -181,9 +189,8 @@ def test_a_held_git_that_is_not_under_the_start_the_row_meant_is_named(tmp_path)
     """The check of a hold: the git that waits must descend from the leader the editor said it started.  One
     that does not (the stand-in read the line of another start) is a named failure, not a wrong pass."""
     standin = _armed(tmp_path, ROUND_BOX, ROUND_BOX.hold)
-    leader = subprocess.Popen(["/bin/sh", "-c", "%s --version; true" % (standin.dir / "git")],
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    other = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    leader = _owned(["/bin/sh", "-c", "%s --version; true" % (standin.dir / "git")])
+    other = _owned(["cat"], text=False)
     try:
         gui_owner.wait_for(standin.held_pids, "the stand-in to wait on the hold", DEADLINE_S)
         standin.assert_held_under(leader.pid)

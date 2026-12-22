@@ -302,3 +302,18 @@ def test_a_commit_made_in_a_home_with_no_identity_and_no_guessing_works_when_the
     assert shown.stdout.strip() == "t|t@t|t|t@t", shown.stdout
     guessed = host_git.run(["-C", str(folder), "var", "GIT_COMMITTER_IDENT"], env=env, capture_output=True, text=True)
     assert guessed.returncode != 0, "git guessed an identity here, so this row cannot stand for the runner"
+
+
+# @scenario SC-harness-owner-115
+def test_a_row_that_gives_no_environment_gets_the_owners_and_no_copy_of_the_machines(
+        tmp_path, monkeypatch):
+    """The user's git settings, session and keys never reach a row's git: its
+    environment is the owner's tool environment with the home the row names,
+    git's fixed settings and the row's additions in words."""
+    monkeypatch.setenv("HOST_GIT_CANARY", "machine")
+    env = host_git.environment(home=tmp_path, extra={"ADDED": "word"})
+    assert "HOST_GIT_CANARY" not in env, "the machine's environment was copied"
+    assert env["HOME"] == str(tmp_path) and env["ADDED"] == "word", env
+    assert env["GIT_CONFIG_NOSYSTEM"] == "1" and env["GIT_TERMINAL_PROMPT"] == "0", env
+    made = host_git.environment()
+    assert os.path.isdir(made["HOME"]), "no home was made for a row that named none"

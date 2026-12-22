@@ -42,11 +42,8 @@ def _host_home(folder):
 
 def _git(folder, *args):
     """Run git in @folder as the row's author, with its own home."""
-    env = dict(os.environ)
-    env.update(IDENT)
-    env["HOME"] = _host_home(folder)
-    env.pop("GIT_DIR", None)
-    host_git.run(["-C", str(folder), *args], env=env, check=True,
+    host_git.run(["-C", str(folder), *args], home=_host_home(folder),
+                 extra=IDENT, check=True,
                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 

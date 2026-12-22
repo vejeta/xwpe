@@ -973,7 +973,7 @@ def needs_editor(test):
 def git(ws, *args):
     host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false"] + list(args),
                  cwd=str(ws), check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                 env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null"))
+                 extra={"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"})
 
 
 def workspace(tmp_path, repo=False):

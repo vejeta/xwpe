@@ -11,10 +11,11 @@ returns.  The work is the same, so no row's meaning changes.
 What it does and does not touch:
 
 - It puts two settings on git's command line, in front of the row's own
-  words.  It never reads or writes the environment, a repository's config or
-  a home: the row's `GIT_CONFIG_*` names, its home and its repository reach
-  git as the row made them, and a row that gives one of the two keys itself
-  wins (git takes the last).
+  words.  It never writes a repository's config or a home.  A row that
+  gives env= has its `GIT_CONFIG_*` names, its home and its repository reach
+  git as the row made them; one that does not gets environment() (the
+  owner's tool environment, never a copy of the machine's).  A row that
+  gives one of the two keys itself wins (git takes the last).
 - The command line is the only place that holds against every home: a
   global file that asks for detached upkeep, and a row's own config table,
   both lose to it.
@@ -154,12 +155,46 @@ def check_row_commit(words, how):
                               "or give the row an env with its own home)" % command)
 
 
-def run(words, **how):
-    """subprocess.run of argv(words); how is passed on unchanged (env, cwd,
-    check, stdout, timeout), so a row keeps its own environment and gets back
-    the CompletedProcess it always got.  A command that writes a commit must
-    name its identity and its signing itself (check_row_commit)."""
+# What git is given besides the owner's tool environment: no settings of the
+# machine's system folder, no prompt, no pager, and the row's own author and
+# committer.
+ROW_ENVIRONMENT = {
+    "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+    "GIT_PAGER": "cat", "PAGER": "cat",
+    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+}
+# The home of a row that names none, under the owner's tool folder (which the
+# owner removes with the run).
+HOME_FOLDER = "git-home"
+# The most a row's git takes when the row gives no deadline.
+DEFAULT_TIMEOUT_S = 120
+
+
+def environment(home=None, extra=None):
+    """The environment of a row's git: the owner's tool environment with
+    ROW_ENVIRONMENT and the row's additions in words, and HOME the folder
+    given, or one made under the owner's tool folder.  Never a copy of the
+    machine's environment, so none of the user's git settings reach a row;
+    a row that relies on a setting says it in extra."""
+    import gui_owner
+    if home is None:
+        home = os.path.join(gui_owner.current().tool_home(), HOME_FOLDER)
+        os.makedirs(home, exist_ok=True)
+    return gui_owner.tool_env(home=str(home),
+                              extra_env=dict(ROW_ENVIRONMENT, **(extra or {})))
+
+
+def run(words, home=None, extra=None, **how):
+    """subprocess.run of argv(words).  A row that gives env= keeps it and
+    gets back the CompletedProcess it always got; one that does not gets
+    environment(home, extra) and a deadline.  A command that writes a commit
+    must take its identity and its signing from the one or the other, never
+    from the machine (check_row_commit)."""
+    if "env" not in how:
+        how["env"] = environment(home, extra)
     check_row_commit(words, how)
+    how.setdefault("timeout", DEFAULT_TIMEOUT_S)
     return subprocess.run(argv(words), **how)
 
 

@@ -344,25 +344,18 @@ def test_the_start_folder_stays_protected_after_the_file_manager_moves_the_edito
     assert not target.exists(), "a refused write to the start folder's instructions landed"
 
 
-def _git_env(home):
-    """A git that reads the user's own files only: the HOME the session runs with and nothing else."""
-    env = dict(os.environ, HOME=str(home), GIT_CONFIG_NOSYSTEM="1")
-    env.pop("GIT_CONFIG_GLOBAL", None)
-    env.pop("XDG_CONFIG_HOME", None)
-    return env
-
-
 def _real_repo(ws, home=None):
-    """A repository git itself accepts, at `ws`."""
+    """A repository git itself accepts, at `ws`; git reads the files of the
+    HOME the session runs with and nothing else."""
     ws.mkdir(parents=True, exist_ok=True)
-    host_git.run(["init", "-q", str(ws)], check=True, env=_git_env(home or ws.parent / "home"),
+    host_git.run(["init", "-q", str(ws)], check=True, home=home or ws.parent / "home",
                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _git_set(ws, key, value):
     """Set a key in the repository's own config."""
     host_git.run(["-C", str(ws), "config", key, value], check=True,
-                 env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
+                 home=ws.parent / "home", stdout=subprocess.DEVNULL)
 
 
 # @scenario SC-ai-agent-105
@@ -504,10 +497,10 @@ def _agent_write_state_store(tmp_path, with_git, force):
         (ws / "t.c").write_text(SEED)       # a commit, or the checkpoint takes no git mode
         host_git.run(["-C", str(ws), *host_git.IDENTITY,
                       "-c", "commit.gpgsign=false", "add", "t.c"], check=True,
-                     env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
+                     home=ws.parent / "home", stdout=subprocess.DEVNULL)
         host_git.run(["-C", str(ws), *host_git.IDENTITY,
                       "-c", "commit.gpgsign=false", "commit", "-qm", "seed"], check=True,
-                     env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
+                     home=ws.parent / "home", stdout=subprocess.DEVNULL)
     ws.mkdir(parents=True, exist_ok=True)
     target = ws / STATE_STORE_REL
     target.parent.mkdir(parents=True, exist_ok=True)

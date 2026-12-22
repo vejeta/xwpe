@@ -58,11 +58,8 @@ tests/macos_gui_smoke.py HO 1 the standalone smoke runs outside pytest, where no
 tests/test_ai_contain_end_all.py HO 2 a sibling sleeper started next to the helper in a fresh namespace, to see that kill(-1) does not reach it
 tests/test_ai_contain_face.py HO 3 the sandbox command line under test, started with the row's own environment and a pipe the row reads
 tests/test_ai_contain_floor.py HO 5 the sandbox helper under test and the stand-ins it signals, started with a socket pair on standard input which the owner cannot give
-tests/test_ai_contain_process.py HO 1 the witness program of the sandbox rows, with pipes the row talks to
-tests/test_ai_contain_stage2.py HO 2 the sandbox helper under test with a socket pair on standard input
-tests/test_ai_contain_words.py HO 1 the sandbox helper under test with a socket pair on standard input
+tests/test_ai_contain_stage2.py HO 1 a sibling sleeper of the user's that the sandboxed command is told to signal
 tests/test_describe_children.py HO 2 children of pytest whose wait the row controls: a sleeping child and children that end and stay unreaped (zombies), which the owner would reap
-tests/test_git_standin.py HO 3 the stand-in git script under test, held on a fifo while the row proves it waits
 tests/test_gui_owner.py HO 17 the owner's own rows start stand-ins and canaries to prove what the owner does with them
 tests/test_harness_tmp.py HO 2 sessions of the harness folder owner that the row kills or keeps alive
 tests/test_host_tools.py HO 1 the private /tmp room of the named-process fact, read through its pipes
@@ -76,16 +73,6 @@ tests/harness/harness.py HE 1 a collection-only run outside pytest, which needs 
 tests/harness/job_cut.py HE 1 the environment of the run the job's cut tool starts, outside pytest
 tests/harness/skew.py HE 1 the environment of a whole pytest run at one scale, outside pytest
 tests/macos_gui_smoke.py HE 4 the standalone smoke runs outside pytest on the Mac's own session and XQuartz display
-tests/test_ai_changeset_gitfacts.py HE 1 the environment of the user's git through tests/host_git.py, which a design of its own moves
 tests/test_ai_contain_credentials.py HE 1 prlimit around a nested pytest, started with the machine's environment (the inner row starts its editor through the owner)
-tests/test_ai_contain_floor.py HE 1 the environment of the user's git through tests/host_git.py, which a design of its own moves
-tests/test_ai_workspace_protected.py HE 1 the environment of the user's git through tests/host_git.py, which a design of its own moves
 tests/test_harness_tmp.py HE 1 a session of the harness folder owner that is given a TMPDIR of its own
 tests/test_procwitness.py HE 2 the witness and its recorder run the system's ps, lsof, fstat and procstat and need the machine's PATH
-tests/x11/test_ai_capture_keys.py HE 1 the environment of the user's git through tests/host_git.py, which a design of its own moves
-tests/x11/test_ai_capture_wait.py HE 1 the environment of the user's git through tests/host_git.py, which a design of its own moves
-tests/x11/test_ai_contain_d185_commit_fixes.py HE 1 the environment of the user's git through tests/host_git.py, which a design of its own moves
-tests/x11/test_ai_contain_d185_hooks.py HE 1 the environment of the user's git through tests/host_git.py, which a design of its own moves
-tests/x11/test_ai_contain_lease_wait.py HE 1 the environment of the user's git through tests/host_git.py, which a design of its own moves
-tests/x11/test_ai_git_question.py HE 1 the environment of the user's git through tests/host_git.py, which a design of its own moves
-tests/x11/test_ai_wait_esc_at_once.py HE 1 the environment of the user's git through tests/host_git.py, which a design of its own moves

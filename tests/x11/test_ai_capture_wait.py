@@ -135,11 +135,8 @@ def _param(late):
 
 def _host(folder, *args):
     """Run the user's git on the host in @folder as the row's author, with its own home."""
-    env = dict(os.environ)
-    env.update(IDENT)
-    env["HOME"] = str(folder.parent / "hosthome")
-    env.pop("GIT_DIR", None)
-    return host_git.run(["-C", str(folder), *args], env=env, check=True,
+    return host_git.run(["-C", str(folder), *args], home=folder.parent / "hosthome",
+                        extra=IDENT, check=True,
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
 
 

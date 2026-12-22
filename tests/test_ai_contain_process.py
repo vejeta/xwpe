@@ -13,11 +13,11 @@ a lock the test can take once the command's processes are gone.  A tree with
 no sandbox signals the witness and keeps the daemon, so each row is red there.
 """
 import fcntl
-import subprocess
 import sys
 
 import pytest
-from contain_support import run_commands
+import gui_owner
+from contain_support import run_commands, start_owned
 from build_config import requires
 from host_tools import needs
 from wpe_driver import wait_until
@@ -77,8 +77,8 @@ WITNESS_ASK_S = 10
 
 def _witness_started():
     """Start the witness and wait for its "ready"; the process."""
-    witness = subprocess.Popen([sys.executable, "-I", "-c", WITNESS_PROGRAM], stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, text=True)
+    witness = start_owned([sys.executable, "-I", "-c", WITNESS_PROGRAM],
+                          gui_owner.PIPES, text=True)
     assert witness.stdout.readline().strip() == WITNESS_READY, "the witness did not start"
     return witness
 

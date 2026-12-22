@@ -19,12 +19,12 @@ import errno
 import os
 import re
 import socket
-import subprocess
 import sys
 
 import pytest
 
-from contain_support import (CHANNEL_READ_MAX, NORUN_ERRNO_MASK, NORUN_FLAG, REFUSED_FLAG, STARTED_FLAG,
+import gui_owner
+from contain_support import (start_owned, CHANNEL_READ_MAX, NORUN_ERRNO_MASK, NORUN_FLAG, REFUSED_FLAG, STARTED_FLAG,
                              channel_words, read_text, run_for_results)
 from host_tools import require
 from test_ai_contain_floor import FORCE, helper_path, need_editor_floor, step_view, stepped
@@ -67,8 +67,8 @@ def run_helper(helper_bin, options, command):
     """Run @command under `--stage2 @options --` with the channel on the standard input."""
     mine, theirs = socket.socketpair()
     try:
-        proc = subprocess.Popen([helper_bin, "--stage2"] + list(options) + ["--"] + [str(c) for c in command],
-                                stdin=theirs, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = start_owned([helper_bin, "--stage2"] + list(options) + ["--"] + [str(c) for c in command],
+                           gui_owner.PIPES_ALL, stdin_fd=theirs.fileno())
         theirs.close()
         out, err = proc.communicate(timeout=RUN_TIMEOUT_S)
         data = mine.recv(CHANNEL_READ_MAX)

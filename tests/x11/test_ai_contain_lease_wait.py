@@ -32,11 +32,8 @@ WAIT_S = 60
 
 
 def _git(folder, *args):
-    env = dict(os.environ)
-    env.update(IDENT)
-    env["HOME"] = str(folder.parent / "hosthome")
-    env.pop("GIT_DIR", None)
-    return host_git.run(["-C", str(folder), *args], env=env, check=True,
+    return host_git.run(["-C", str(folder), *args], home=folder.parent / "hosthome",
+                        extra=IDENT, check=True,
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
 
 
