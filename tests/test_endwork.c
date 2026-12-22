@@ -93,6 +93,25 @@ static int stub_settle_calls[STUB_SLOTS];
 static int stub_settle_answer[STUB_SLOTS];
 static int stub_keep_calls[STUB_SLOTS];
 
+/* What a settle does to the world, as a save does: with @clears a SAVED kind's
+   work is gone after its first settle; the first settle of the row may also
+   make another file unsaved (the loop runs under a save's own question), by
+   giving a slot a new sentence while its count stays. */
+static int stub_settle_clears[STUB_SLOTS];
+static int effect_slot;
+static char effect_say[WPE_ENDWORK_LINE_MAX];
+
+static void settle_effect(int slot)
+{
+ if (stub_settle_clears[slot])
+  stub_count[slot] = 0;
+ if (effect_slot >= 0) {
+  snprintf(stub_says[effect_slot], sizeof stub_says[0], "%s", effect_say);
+  stub_count[effect_slot] = 1;
+  effect_slot = -1;
+ }
+}
+
 #define STUB_KIND(N)                                                          \
 static int stub_count_##N(void)                                               \
 { stub_count_calls[N]++; return stub_count[N]; }                              \
@@ -101,7 +120,7 @@ static void stub_say_##N(char *out, size_t n, int count)                      \
   snprintf(out, n, "%s", stub_says[N]); }                                     \
 static int stub_settle_##N(int answer)                                        \
 { stub_settle_calls[N]++; stub_settle_answer[N] = answer;                     \
-  return stub_settle_rc[N]; }                                                 \
+  settle_effect(N); return stub_settle_rc[N]; }                               \
 static void stub_keep_##N(void) { stub_keep_calls[N]++; }
 
 STUB_KIND(0)
@@ -153,6 +172,11 @@ static int box_change_slot, box_change_to;
 static int box_say_slot;
 static char box_say_to[WPE_ENDWORK_LINE_MAX];
 
+/* A second ask while the box is open: on the first call the stand-in asks
+   again and keeps what that answered, and how many times the box was shown
+   by then. */
+static int box_nest, nested_rc, nested_box_calls;
+
 static void box_reset(void)
 {
  int i;
@@ -172,6 +196,9 @@ static void box_reset(void)
  box_change_to = 0;
  box_say_slot = -1;
  box_say_to[0] = '\0';
+ box_nest = 0;
+ nested_rc = -1;
+ nested_box_calls = -1;
 }
 
 static WpeEndworkAnswer stub_box(WpeEndworkQuestion *q)
@@ -192,6 +219,10 @@ static WpeEndworkAnswer stub_box(WpeEndworkQuestion *q)
   stub_count[box_change_slot] = box_change_to;
  if (call == 0 && box_say_slot >= 0)
   snprintf(stub_says[box_say_slot], sizeof stub_says[0], "%s", box_say_to);
+ if (call == 0 && box_nest) {
+  nested_rc = wpe_endwork_ask();
+  nested_box_calls = box_calls;
+ }
  q->choice = box_choices[at];
  return box_answers[at];
 }
@@ -251,7 +282,9 @@ static void stub_reset(void)
   stub_settle_calls[i] = 0;
   stub_settle_answer[i] = -1;
   stub_keep_calls[i] = 0;
+  stub_settle_clears[i] = 0;
  }
+ effect_slot = -1;
  box_reset();
  voice_reset();
  trace_reset();
@@ -489,6 +522,7 @@ static void test_the_answer_settles_each_kind_as_its_fate_says(void)
  stub_register(2, "debug", WPE_ENDWORK_KEPT, STUB_KEEP);
  stub_register(3, "build", WPE_ENDWORK_ENDED, STUB_ENDED_BY | STUB_KEEP);
  stub_count[0] = stub_count[1] = stub_count[2] = stub_count[3] = 1;
+ stub_settle_clears[0] = 1;          /* a save leaves nothing unsaved */
  box_answers[0] = WPE_ENDWORK_ANSWER_SAVE;
  box_choices[0] = 1;
  wpe_endwork_box_set(stub_box);
@@ -673,9 +707,8 @@ static void test_a_changed_set_is_asked_again(void)
          stub_settle_calls[0], 1);
  row_end();
 
- /* A kind whose work ended under the box: the set is not the one the user
-    answered, so it is asked again, and the kind that went to zero is never
-    settled. */
+ /* A kind whose work only ended under the box is not asked about again, and
+    is never settled. */
  row_start();
  stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE);
  stub_register(1, "wastebasket", WPE_ENDWORK_CHOICE, STUB_SETTLE);
@@ -685,10 +718,59 @@ static void test_a_changed_set_is_asked_again(void)
  box_change_to = 0;
  wpe_endwork_box_set(stub_box);
  chk_int("the answer ends the editor", wpe_endwork_ask(), WPE_ENDWORK_GO);
- chk_int("a set that shrank is asked again", box_calls, 2);
- chk_int("and the second question holds the one kind left", box_count, 1);
+ chk_int("work that ended is not asked about again", box_calls, 1);
  chk_int("the kind that went to zero was not settled", stub_settle_calls[1], 0);
  chk_int("the one that is left was settled once", stub_settle_calls[0], 1);
+ row_end();
+
+ /* The check box the user ticked is on the second box too. */
+ row_start();
+ stub_register(0, "wastebasket", WPE_ENDWORK_CHOICE, STUB_SETTLE);
+ stub_register(1, "build", WPE_ENDWORK_ENDED, STUB_ENDED_BY);
+ stub_count[0] = 3;
+ stub_count[1] = 1;
+ box_choices[0] = 1;
+ box_change_slot = 1;
+ box_change_to = 2;
+ wpe_endwork_box_set(stub_box);
+ chk_int("the answer ends the editor", wpe_endwork_ask(), WPE_ENDWORK_GO);
+ chk_int("the box was shown twice", box_calls, 2);
+ chk_int("the second box has the check box ticked", box_choice_seen, 1);
+ row_end();
+
+ /* A second ask under the open box answers STAY and shows no second box. */
+ row_start();
+ stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE);
+ stub_count[0] = 1;
+ box_nest = 1;
+ wpe_endwork_box_set(stub_box);
+ chk_int("the outer answer ends the editor", wpe_endwork_ask(), WPE_ENDWORK_GO);
+ chk_int("the second ask answered STAY", nested_rc, WPE_ENDWORK_STAY);
+ chk_int("and showed no box of its own", nested_box_calls, 1);
+ chk_int("the saved kind settled once, for the set the user saw",
+         stub_settle_calls[0], 1);
+ row_end();
+
+ /* Work that appears while a file is being saved is asked about before
+    anything cannot be undone: the choice is settled only after the second
+    answer. */
+ row_start();
+ stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE);
+ stub_register(1, "wastebasket", WPE_ENDWORK_CHOICE, STUB_SETTLE);
+ stub_count[0] = 1;
+ stub_count[1] = 2;
+ snprintf(stub_says[0], sizeof stub_says[0], "File a.c has unsaved changes");
+ stub_settle_clears[0] = 1;
+ effect_slot = 0;                   /* another file becomes unsaved meanwhile */
+ snprintf(effect_say, sizeof effect_say, "File b.c has unsaved changes");
+ box_answers[0] = WPE_ENDWORK_ANSWER_SAVE;
+ box_answers[1] = WPE_ENDWORK_ANSWER_SAVE;
+ wpe_endwork_box_set(stub_box);
+ chk_int("the answer ends the editor", wpe_endwork_ask(), WPE_ENDWORK_GO);
+ chk_int("the new file was asked about", box_calls, 2);
+ chk_str("with its name", box_lines[0], "File b.c has unsaved changes");
+ chk_int("both saves ran", stub_settle_calls[0], 2);
+ chk_int("the removal ran once, after the last save", stub_settle_calls[1], 1);
  row_end();
 
  /* The same count of another file: the name changed under the box, so the

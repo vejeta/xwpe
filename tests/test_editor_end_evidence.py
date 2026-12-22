@@ -268,7 +268,7 @@ def test_quit_with_a_wastebasket_question_keeps_the_window(tmp_path):
         # is that box.  The row takes either form.
         asked, _code = _ask_or_end(w, [DELETE_BOX, WASTEBASKET_LINE])
         before = _blob(w)
-        assert asked, "the wastebasket question never came:\n%s" % before
+        _premise(asked, "the wastebasket question never came:\n%s" % before)
         w.key(ESC, delay=0.4)                 # Cancel
         left = _windows_open(w, ("t.c",))
         assert w.alive() and left, (

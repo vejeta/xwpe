@@ -40,6 +40,9 @@ static WpeEndworkBox endwork_box;
 static WpeEndworkVoice endwork_voice;
 static WpeEndworkTrace endwork_trace;
 
+/* 1 while a question is open: a second ask under it answers STAY. */
+static int endwork_asking;
+
 /** The pending kinds at one moment: which they are, how much each has, and
     each one's sentence in the form the screen shows.  Static, so a question
     costs neither stack nor an allocation at the end of a session. */
@@ -218,30 +221,62 @@ static void endwork_set_read(EndworkSet *set)
 }
 
 /**
- * endwork_set_same - Is what is pending the same as what was asked about?
- * @a/@b: two readings.
- * Return: 1 when the same kinds have the same counts and the same sentences.
- *
- * The loop runs under the box, so a build can end, a reply arrive or the
- * assistant start a command while the user reads.  A set that changed in any
- * way (a kind came, went, grew, shrank, or names another file) is asked about
- * again with its new lines and nothing is done: the user answers what they
- * saw, never what they did not.
+ * endwork_set_find - Where a kind is in a reading.
+ * @set: the reading; @at: the kind's index in the registry.
+ * Return: its place in @set, or -1 when the kind has no work in it.
  */
-static int endwork_set_same(const EndworkSet *a, const EndworkSet *b)
+static int endwork_set_find(const EndworkSet *set, int at)
 {
  int i;
 
- if (a->n != b->n)
-  return(0);
- for (i = 0; i < a->n; i++)
+ for (i = 0; i < set->n; i++)
+  if (set->at[i] == at)
+   return(i);
+ return(-1);
+}
+
+/**
+ * endwork_work_new - Is there work now that the user was not asked about?
+ * @asked: what the box showed; @now: what is pending now.
+ * Return: 1 when a kind pending now was not in the box, or has another count
+ * or another sentence (a file other than the one named); else 0.
+ *
+ * The loop runs under the box, so a build can end, a reply arrive or the
+ * assistant start a command while the user reads.  New or changed work is
+ * asked about again with its new lines and nothing is done: the user answers
+ * what they saw, never what they did not.  Work that only ended under the
+ * box is not asked about again; it is simply left out of what is settled.
+ */
+static int endwork_work_new(const EndworkSet *asked, const EndworkSet *now)
+{
+ int i, k;
+
+ for (i = 0; i < now->n; i++)
  {
-  if (a->at[i] != b->at[i] || a->counts[i] != b->counts[i])
-   return(0);
-  if (strcmp(a->lines[i], b->lines[i]) != 0)
-   return(0);
+  k = endwork_set_find(asked, now->at[i]);
+  if (k < 0)
+   return(1);
+  if (asked->counts[k] != now->counts[i])
+   return(1);
+  if (strcmp(asked->lines[k], now->lines[i]) != 0)
+   return(1);
  }
- return(1);
+ return(0);
+}
+
+/**
+ * endwork_saved_left - Is a SAVED kind still pending?
+ * @set: a reading taken after the saves of a "save" answer.
+ * Return: 1 when one is: its work appeared while the file was being saved.
+ */
+static int endwork_saved_left(const EndworkSet *set)
+{
+ int i;
+
+ for (i = 0; i < set->n; i++)
+  if (endwork_kinds[set->at[i]].fate == WPE_ENDWORK_SAVED)
+   return(1);
+ return(0);
 }
 
 /**
@@ -362,33 +397,30 @@ static int endwork_settle_arg(WpeEndworkFate fate, WpeEndworkAnswer answer,
 }
 
 /**
- * endwork_settle - Do what the answer said, kind by kind.
- * @set: the pending kinds as the user saw them (read again at GO, so a kind
- * that went to zero is not in it); @answer: the box's; @choice: the check
- * box's state.
+ * endwork_settle - Do what the answer said for the kinds of one fate.
+ * @set: the pending kinds, read at GO (so a kind that went to zero is not in
+ * it); @fate: SAVED or CHOICE; @answer: the box's; @choice: the check box's
+ * state.
  * Return: 0, or 1 when a kind refused (it has said why itself) and the quit
  * is off.
  *
- * In registration order: every SAVED kind with the answer, then every CHOICE
- * kind with the check box's state.
+ * In registration order.  The SAVED kinds are settled first and the CHOICE
+ * kinds only after the set was read again, because a removal cannot be
+ * undone.
  */
-static int endwork_settle(const EndworkSet *set, WpeEndworkAnswer answer,
-                          int choice)
+static int endwork_settle(const EndworkSet *set, WpeEndworkFate fate,
+                          WpeEndworkAnswer answer, int choice)
 {
- static const WpeEndworkFate order[] = { WPE_ENDWORK_SAVED, WPE_ENDWORK_CHOICE };
- int k, i;
+ int i;
 
- for (k = 0; k < 2; k++)
+ for (i = 0; i < set->n; i++)
  {
-  for (i = 0; i < set->n; i++)
-  {
-   const WpeEndworkKind *kind = &endwork_kinds[set->at[i]];
+  const WpeEndworkKind *kind = &endwork_kinds[set->at[i]];
 
-   if (kind->fate != order[k] || !kind->settle)
-    continue;
-   if (kind->settle(endwork_settle_arg(order[k], answer, choice)) != 0)
-    return(1);
-  }
+  if (kind->fate != fate || !kind->settle)
+   continue;
+  if (kind->settle(endwork_settle_arg(fate, answer, choice)) != 0)
+   return(1);
  }
  return(0);
 }
@@ -404,6 +436,70 @@ static int endwork_end_now(void)
  return(WPE_ENDWORK_GO);
 }
 
+/* What one round of the question answers besides GO and STAY: work that the
+   user was not asked about appeared, so the box is shown again. */
+#define ENDWORK_AGAIN 2
+
+/**
+ * endwork_answered - Do what a "save" or "drop" answer says.
+ * @answer: the box's; @choice: the check box's state.
+ * Return: GO, STAY (a kind refused), or ENDWORK_AGAIN.
+ *
+ * The set is read again at GO and, after the saves, once more: a save can
+ * ask a question of its own and the loop runs under it, so work can appear
+ * while a file is written.  New or changed work, or a SAVED kind that is
+ * still pending after a "save", asks again before anything cannot be undone;
+ * only then are the CHOICE kinds settled.
+ */
+static int endwork_answered(WpeEndworkAnswer answer, int choice)
+{
+ endwork_set_read(&endwork_now_set);
+ if (endwork_work_new(&endwork_asked_set, &endwork_now_set))
+  return(ENDWORK_AGAIN);
+ if (endwork_settle(&endwork_now_set, WPE_ENDWORK_SAVED, answer, choice) != 0)
+  return(WPE_ENDWORK_STAY);
+ endwork_set_read(&endwork_now_set);
+ if (endwork_work_new(&endwork_asked_set, &endwork_now_set))
+  return(ENDWORK_AGAIN);
+ if (answer == WPE_ENDWORK_ANSWER_SAVE && endwork_saved_left(&endwork_now_set))
+  return(ENDWORK_AGAIN);
+ if (endwork_settle(&endwork_now_set, WPE_ENDWORK_CHOICE, answer, choice) != 0)
+  return(WPE_ENDWORK_STAY);
+ endwork_trace_word("endwork settled", "");
+ return(endwork_end_now());
+}
+
+/**
+ * endwork_round - Show the question once and act on the answer.
+ * @choice: the check box's state, carried from the box before; updated.
+ * Return: GO, STAY or ENDWORK_AGAIN.
+ */
+static int endwork_round(int *choice)
+{
+ WpeEndworkQuestion question;
+ WpeEndworkAnswer answer;
+
+ endwork_set_read(&endwork_asked_set);
+ if (endwork_asked_set.n == 0)
+  return(endwork_end_now());    /* nothing to ask: the editor ends */
+ endwork_question_build(&endwork_asked_set, *choice, &question);
+ endwork_trace_ask(endwork_asked_set.n);
+ if (!endwork_box)
+ {
+  /* No way to ask: nothing is ended and the editor stays. */
+  endwork_say("the editor cannot ask what to do with the work that is "
+              "pending: nothing was ended");
+  endwork_trace_word("endwork answer=", "stay");
+  return(WPE_ENDWORK_STAY);
+ }
+ answer = endwork_box(&question);
+ *choice = question.choice;
+ endwork_trace_word("endwork answer=", endwork_answer_word(answer));
+ if (answer == WPE_ENDWORK_ANSWER_STAY)
+  return(WPE_ENDWORK_STAY);
+ return(endwork_answered(answer, *choice));
+}
+
 /**
  * wpe_endwork_ask - Ask the one question and settle the answer.
  * Return: WPE_ENDWORK_GO when the editor may end, WPE_ENDWORK_STAY when it
@@ -414,44 +510,23 @@ static int endwork_end_now(void)
  * before the answer.  With nothing pending there is no box at all and the
  * editor ends as it does today.  STAY leaves the editor exactly as it was:
  * a cancelled question, a save that failed and a missing box write nothing.
- * GO means every settle the answer calls for has run, then every keep.  If
- * what is pending changed in any way while the box was open, the box is shown
- * again and nothing is done.
+ * GO means every settle the answer calls for has run, then every keep.  New
+ * or changed work that appeared while the box was open is asked about again;
+ * work that only ended is not.  A second ask while one is open answers STAY
+ * and touches nothing: the box on the screen is the one the user answers.
  */
 int wpe_endwork_ask(void)
 {
- WpeEndworkQuestion question;
- WpeEndworkAnswer answer;
- int choice = 0;
+ int choice = 0, result;
 
- for (;;)
- {
-  endwork_set_read(&endwork_asked_set);
-  if (endwork_asked_set.n == 0)
-   return(endwork_end_now());   /* nothing to ask: the editor ends */
-  endwork_question_build(&endwork_asked_set, choice, &question);
-  endwork_trace_ask(endwork_asked_set.n);
-  if (!endwork_box)
-  {
-   /* No way to ask: nothing is ended and the editor stays. */
-   endwork_say("the editor cannot ask what to do with the work that is "
-               "pending: nothing was ended");
-   endwork_trace_word("endwork answer=", "stay");
-   return(WPE_ENDWORK_STAY);
-  }
-  answer = endwork_box(&question);
-  choice = question.choice;
-  endwork_trace_word("endwork answer=", endwork_answer_word(answer));
-  if (answer == WPE_ENDWORK_ANSWER_STAY)
-   return(WPE_ENDWORK_STAY);
-  endwork_set_read(&endwork_now_set);
-  if (!endwork_set_same(&endwork_asked_set, &endwork_now_set))
-   continue;                  /* the set changed under the box: ask again */
-  if (endwork_settle(&endwork_now_set, answer, choice) != 0)
-   return(WPE_ENDWORK_STAY);
-  endwork_trace_word("endwork settled", "");
-  return(endwork_end_now());
- }
+ if (endwork_asking)
+  return(WPE_ENDWORK_STAY);
+ endwork_asking = 1;
+ do
+  result = endwork_round(&choice);
+ while (result == ENDWORK_AGAIN);
+ endwork_asking = 0;
+ return(result);
 }
 
 /**
@@ -514,4 +589,5 @@ void wpe_endwork_test_forget(void)
  endwork_box = NULL;
  endwork_voice = NULL;
  endwork_trace = NULL;
+ endwork_asking = 0;
 }
