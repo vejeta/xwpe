@@ -8,10 +8,10 @@ numeric address still works, the file a command reads has no server, and the hea
 """
 import os
 import signal
-import subprocess
 
 import pytest
 
+import gui_owner
 import test_ai_chat_web as chat_web
 import wpe_driver
 from build_config import requires
@@ -31,6 +31,7 @@ NUMERIC = "python3 -c 'import socket; print(socket.gethostbyname(\"203.0.113.7\"
 ADDRESS_WORD = "web(addresses)"
 HEADER_NEEDLE = "[AI: mock"
 FAST_FAILURE_S = 2.0
+LANE_END_S = 30          # a lane told to end takes its folder away and goes
 DIALOG_ROWS_MAX = 22     # the box and its frame: the room an 80x24 terminal leaves with the menu bar and the line below
 ALT_NAMES = "\033n"
 ALT_OK = "\033o"
@@ -237,17 +238,15 @@ def test_a_lane_leaves_no_folder_of_its_own_behind_when_it_ends_and_when_a_signa
     assert folders() == [], "a lane that ended left its folder: %r" % folders()
     argv = [helper_path(), "--workspace", str(workspace), "--net", "open", "--", "/bin/sh", "-c",
             "echo started; exec cat"]
-    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            env=dict(os.environ, **env), text=True)
+    lane_run = gui_owner.current().launch(argv, gui_owner.tool_env(extra_env=env), None, str(tmp_path),
+                                          "tool", "a lane that a signal ends", stdio=gui_owner.PIPES)
     try:
-        assert proc.stdout.readline().strip() == "started", "the lane's command did not start"
+        assert lane_run.proc.stdout.readline().strip() == b"started", "the lane's command did not start"
         assert folders() != [], "the lane made no folder: the row would prove nothing"
-        proc.send_signal(signal.SIGTERM)
-        proc.wait(timeout=30)
+        lane_run.proc.send_signal(signal.SIGTERM)
+        lane_run.proc.wait(timeout=gui_owner.scaled(LANE_END_S))
     finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+        lane_run.end()
     assert folders() == [], "a lane ended by a signal left its folder: %r" % folders()
 
 
