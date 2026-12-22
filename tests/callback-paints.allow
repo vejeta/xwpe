@@ -118,7 +118,7 @@ site|we_debug.c|e_make_breakpoint|e_schirm|1|M2|reached from e_breakpoint
 site|we_debug.c|e_run_debug|e_refresh_editor_bars|1|M2|reached from e_d_step_next
 site|we_debug.c|e_start_debug|e_switch_window|2|M2|reached from e_d_step_next
 site|we_e_aus.c|e_cls|e_pr_char|1|M5|reached from e_layout_say_no_memory
-site|we_e_aus.c|e_pr_nstr_lead|e_pr_char|4|M5|reached from e_prj_ob_svas
+site|we_e_aus.c|e_pr_nstr_cut|e_pr_char|3|M5|reached from e_prj_ob_svas
 site|we_e_aus.c|e_pr_str_wsd|e_pr_char|2|M5|reached from e_prj_ob_svas
 site|we_e_aus.c|e_pr_zstring|e_pr_char|2|M5|reached from e_prj_ob_svas
 site|we_e_aus.c|e_field_show_text|e_pr_char|2|M5|reached from e_prj_ob_svas

@@ -222,11 +222,6 @@ int WpeDllInit(int *argc, char **argv)
  RE5 = 5;
  RE6 = 6;
  WBT = 1;
- ctree[0] = "\016\022\030";
- ctree[1] = "\016\022\022";
- ctree[2] = "\016\030\022";
- ctree[3] = "\025\022\022";
- ctree[4] = "\016\022\022";
  WpeXInit(argc, argv);
  return 0;
 }

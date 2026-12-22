@@ -783,8 +783,7 @@ void e_pr_str(int x, int y, const char *str, int col, int b2, int n2, int col2,
 int e_pr_zstring(char *s, int x, int y, int n, int fb);
 int e_schr_nchar(char *s, int x, int y, int n, int max, int frb);
 void e_pr_nstr(int x, int y, int n, char *str, int col, int col2);
-void e_pr_tree_nstr(int x, int y, int n, char *str, int col, int col2);
-int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs);
+void e_pr_nstr_cut(int x, int y, int n, char *str, int col, int col2, int cut);int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs);
 int e_schreib_leiste(char *s, int x, int y, int n, int max, int ft, int fs);
 int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft, int fs,
                            int lines_key);
@@ -1143,6 +1142,11 @@ W_O_SPSWSTR **e_add_spswstr(int n, int x, int y, int nc, int sw,
 W_O_PSWSTR **e_add_pswstr(int n, int x, int y, int nc, int sw, int num,
   char *header, W_OPTSTR *o);
 int e_opt_set_button_header(W_O_BTTSTR *b, const char *text);
+/* The branch drawn before a folder of the File Manager's tree, as text
+   ("├──"), and where the folder's name starts in a row that begins with it. */
+#define E_TREE_BRANCHES 5
+const char *e_tree_branch(int which);
+int e_tree_name_at(const char *row);
 W_O_BTTSTR **e_add_bttstr(int x, int y, int nc, int sw, char *header,
   int (*fkt)(FENSTER *f), W_OPTSTR *o);
 int freeostr(W_OPTSTR *o);
@@ -1284,7 +1288,14 @@ struct dirfile *e_find_dir(char *sufile, int sw);
 /* Room for one row of the file manager's list: the mode, a name of up to
    WPE_NAME_MAX bytes, the size and the date. */
 #define E_FILE_INFO_ROW_SIZE (WPE_NAME_SIZE + 64)
-char *e_file_info(const WpeFileLook *look, char *filen, char *str, size_t size, int *num, int sw);
+/* The name column of a File Manager row: at least 13 cells, as wide as the
+   longest name of the list, at most 22 (the list shows 30 cells of a row once
+   scrolled past its mode, so the size stays in view beside the name); a
+   longer name is cut with "...". */
+#define E_FILE_INFO_NAME_CELLS 13
+#define E_FILE_INFO_NAME_MAX 22
+int e_file_info_name_cells(char **names, int n);
+char *e_file_info(const WpeFileLook *look, char *filen, char *str, size_t size, int *num, int sw, int column);
 void ini_repaint(ECNT *cn);
 void end_repaint(void);
 int e_frb_t_menue(int sw, struct WpeBox *parent, FENSTER *f, int md);

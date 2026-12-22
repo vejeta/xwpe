@@ -172,7 +172,62 @@ FARBE *u_fb, *x_fb;
 
 char MCI, MCA, RD1, RD2, RD3, RD4, RD5, RD6, WBT;
 char RE1, RE2, RE3, RE4, RE5, RE6;
-char *ctree[5];
+
+/* The branches of the directory tree, in the order the tree asks for them:
+   a folder on the way down with the next one below it, the last of them, the
+   last with folders in it, a folder under the current one and the last of
+   those.  Text, drawn by the one row writer like the names after it. */
+static const char *const e_tree_branch_unicode[E_TREE_BRANCHES] = {
+ "\xe2\x94\x94\xe2\x94\x80\xe2\x94\xac",   /* U+2514 U+2500 U+252C */
+ "\xe2\x94\x94\xe2\x94\x80\xe2\x94\x80",   /* U+2514 U+2500 U+2500 */
+ "\xe2\x94\x94\xe2\x94\xac\xe2\x94\x80",   /* U+2514 U+252C U+2500 */
+ "\xe2\x94\x9c\xe2\x94\x80\xe2\x94\x80",   /* U+251C U+2500 U+2500 */
+ "\xe2\x94\x94\xe2\x94\x80\xe2\x94\x80"
+};
+static const char *const e_tree_branch_plain[E_TREE_BRANCHES] = {
+ "+-+", "+--", "++-", "+--", "+--"
+};
+
+/**
+ * e_tree_branch - The branch drawn before a folder of the tree.
+ * @which: 0 to E_TREE_BRANCHES - 1, as WpeGraphicalDirTree asks.
+ *
+ * Lines and corners where the screen shows Unicode, as the frames of the
+ * windows do, and + - where it does not.  Always three cells.
+ */
+const char *e_tree_branch(int which)
+{
+ if (wpe_shown_locale_is_utf8())
+  return(e_tree_branch_unicode[which]);
+ return(e_tree_branch_plain[which]);
+}
+
+/**
+ * e_tree_name_at - Where the folder's name starts in a row of the tree.
+ * @row: the row: blanks, a branch and the name; the first row has no branch.
+ *
+ * The one place that knows what a row of the tree begins with, so a name
+ * dragged from the tree is the folder's and never the branch's.
+ * Return: the byte of the name.
+ */
+int e_tree_name_at(const char *row)
+{
+ int at = 0, i;
+
+ while (row[at] == ' ')
+  at++;
+ for (i = 0; i < E_TREE_BRANCHES; i++)
+ {
+  size_t n = strlen(e_tree_branch_unicode[i]);
+
+  if (!strncmp(row + at, e_tree_branch_unicode[i], n))
+   return(at + (int)n);
+  n = strlen(e_tree_branch_plain[i]);
+  if (!strncmp(row + at, e_tree_branch_plain[i], n))
+   return(at + (int)n);
+ }
+ return(at);
+}
 
 int col_num = 0;
 char *att_no;
@@ -2036,32 +2091,48 @@ static void e_file_info_date(time_t when, int known, char *out, size_t n)
   e_file_info_no_date(out, n);
 }
 
-/* The cells the name column of a File Manager row has before the size. */
-#define E_FILE_INFO_NAME_CELLS 13
-
 /**
- * e_file_info_name_pad - The blanks that bring a name to the name column.
- * @filen: the file's name.
+ * e_file_info_name_cells - The cells of the name column of a File Manager
+ * list that holds the names @names.
+ * @names: the list's names; @n: how many.
  *
- * What the user gets: the size and the date stand in the same columns on
- * every row, whatever the names are made of.  The name is measured in the
- * cells it is drawn in (a letter and its accent are one, a wide letter two,
- * a byte that is no character the four of its \xnn), not in bytes, so a row
- * of macOS-made names, of Chinese ones or of a Latin-1 one lines up with the
- * rest.
- * Return: the blanks, 0 for a name that fills the column.
+ * What the user gets: the size and the date stand in one column on every row,
+ * whatever the names are made of.  The column is as wide as the longest name,
+ * at least E_FILE_INFO_NAME_CELLS and at most E_FILE_INFO_NAME_MAX cells; a
+ * name longer than that is cut with the editor's mark (see e_file_info).
+ * Names are measured in the cells they are drawn in (a letter and its accent
+ * are one, a wide letter two, a byte that is no character the four of its
+ * \xnn), not in bytes.
  */
-static int e_file_info_name_pad(const char *filen)
+int e_file_info_name_cells(char **names, int n)
 {
- int pad = E_FILE_INFO_NAME_CELLS - wpe_fit_cells(filen);
+ int i, cells = E_FILE_INFO_NAME_CELLS;
 
- if (pad < 0)
-  return(0);
- return(pad);
+ for (i = 0; i < n; i++)
+  if (wpe_fit_cells(names[i]) > cells)
+   cells = wpe_fit_cells(names[i]);
+ if (cells > E_FILE_INFO_NAME_MAX)
+  cells = E_FILE_INFO_NAME_MAX;
+ return(cells);
 }
 
-char *e_file_info(const WpeFileLook *look, char *filen, char *str, size_t size, int *num, int sw)
+/**
+ * e_file_info_name - A name as its column shows it, and the blanks after it.
+ * @filen: the file's name; @column: the column's cells; @shown: receives the
+ * name, WPE_FIT_SIZE(E_FILE_INFO_NAME_MAX) bytes.
+ * Return: the blanks that bring the name to the column.
+ */
+static int e_file_info_name(const char *filen, int column, char *shown)
 {
+ WpeFit fit = wpe_fit_start(shown, WPE_FIT_SIZE(E_FILE_INFO_NAME_MAX), filen, column);
+
+ return(column - fit.cells);
+}
+
+char *e_file_info(const WpeFileLook *look, char *filen, char *str, size_t size, int *num, int sw, int column)
+{
+ char shown[WPE_FIT_SIZE(E_FILE_INFO_NAME_MAX)];
+ int pad = e_file_info_name(filen, column, shown);
  const WpeSeen *seen = look != NULL ? &look->seen : NULL;
  char date[sizeof E_FILE_INFO_NO_DATE + 8];
  int known = look != NULL && look->known;
@@ -2081,7 +2152,7 @@ char *e_file_info(const WpeFileLook *look, char *filen, char *str, size_t size, 
    mode & 04 ? 'r' : '-',
    mode & 02 ? 'w' : '-',
    mode & 01 ? 'x' : '-',
-   filen, e_file_info_name_pad(filen), "",
+   shown, pad, "",
    (long long) bytes, date);
  if (sw & 1) *num = when;
  else if (sw & 2) *num = bytes;

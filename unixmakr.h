@@ -39,7 +39,6 @@ extern char *att_no, *att_so, *att_ul, *att_rv, *att_bl, *att_dm, *att_bo;
 extern int cur_x, cur_y;
 extern char *user_shell;
 
-extern char *ctree[5];
 
 /*
  * Screen buffer: cchar_t based (Gold Standard UTF-8 support).

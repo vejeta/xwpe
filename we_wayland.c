@@ -3141,11 +3141,6 @@ int WpeWaylandInit(int *argc, char **argv)
  RD1 = 1; RD2 = 2; RD3 = 3; RD4 = 4; RD5 = 5; RD6 = 6;
  RE1 = 1; RE2 = 2; RE3 = 3; RE4 = 4; RE5 = 5; RE6 = 6;
  WBT = 1;
- ctree[0] = "\016\022\030";
- ctree[1] = "\016\022\022";
- ctree[2] = "\016\030\022";
- ctree[3] = "\025\022\022";
- ctree[4] = "\016\022\022";
 
  WPE_TRACE("wayland", "native backend up: %dx%d, %dx%d cells\n",
            WpeWl.width, WpeWl.height, MAXSCOL, MAXSLNS);

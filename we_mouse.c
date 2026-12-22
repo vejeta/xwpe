@@ -582,10 +582,7 @@ static void e_fl_name_start(EFlCarry *d)
   c = fw->srcha;
  else
  {
-  for (c = 0; name[c] && (name[c] <= 32 || name[c] >= 127); c++)
-   ;
-  if (!WpeIsXwin())
-   c += 3;
+  c = e_tree_name_at(name);
  }
  d->c = c;
  for (d->clen = 0; name[c + d->clen] && name[c + d->clen] != ' '; d->clen++)

@@ -245,9 +245,12 @@ Bugs fixed in 1.6.x:
 * In the File Manager the size and the date of every name stand in one
   column.  A name written with an accent as a separate mark (the way macOS
   writes it), a name of Chinese letters or one that is not UTF-8 used to
-  push them to the right, because the row was padded by bytes.  The
-  directory tree draws the branch of each folder as lines and corners
-  again, where it had shown the codes ^I^J^G.
+  push them to the right, because the row was padded by bytes.  The name
+  column is as wide as the longest name (13 to 22 cells; a longer name is
+  cut with "..."), so a long name no longer pushes only its own size.  The
+  directory tree draws the branch of each folder as text (├── └── └┬─, or
+  +-- without Unicode), where it had shown the codes ^I^J^G on one display
+  and nothing on another.
 * A long question typed into the assistant's input row no longer scrolls
   the whole pane sideways, which left only the tail of every line of the
   conversation on the screen until you pressed Enter.  The question goes on

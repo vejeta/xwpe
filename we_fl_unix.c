@@ -2608,7 +2608,7 @@ struct dirfile *WpeGraphicalFileList(struct dirfile *df, const WpeFileLooks *loo
 {
  struct dirfile *edf;
  char           *stmp, str[E_FILE_INFO_ROW_SIZE];
- int             i, *num;
+ int             i, *num, column;
  const WpeFileLook *look;
 
  /* allocate the same structure as the argument */
@@ -2627,10 +2627,11 @@ struct dirfile *WpeGraphicalFileList(struct dirfile *df, const WpeFileLooks *loo
   if ((num = MALLOC(df->anz * sizeof(int))) == NULL)
    e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
 
+  column = e_file_info_name_cells(df->name, df->anz);
   for (i = 0; i < df->anz; i++)
   {
    look = (looks != NULL && i < looks->n) ? looks->row + i : NULL;
-   e_file_info(look, *(df->name + i), str, sizeof str, num + i, sw);
+   e_file_info(look, *(df->name + i), str, sizeof str, num + i, sw, column);
    if ((*(edf->name + i) = MALLOC(strlen(str) + 1)) == NULL)
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
    strcpy(*(edf->name + i), str);
@@ -2692,7 +2693,6 @@ static const char *WpeTreeRootText(const char *first)
 
 struct dirfile *WpeGraphicalDirTree(struct dirfile *cd, struct dirfile *dd, ECNT *cn)
 {
-  extern char    *ctree[5];
   struct dirfile *edf;
   const char     *glyph;
   int             i = 0;
@@ -2713,11 +2713,11 @@ struct dirfile *WpeGraphicalDirTree(struct dirfile *cd, struct dirfile *dd, ECNT
       else
       {
         if(i == cd->anz - 1 && dd->anz < 1)
-          glyph = ctree[1];
+          glyph = e_tree_branch(1);
         else if(i == cd->anz - 1)
-          glyph = ctree[2];
+          glyph = e_tree_branch(2);
         else
-          glyph = ctree[0];
+          glyph = e_tree_branch(0);
         *(edf->name + i) = WpeTreeLabel(2 * (i - 1), "", glyph, *(cd->name + i));
       }
       if(*(edf->name + i) == NULL)
@@ -2727,9 +2727,9 @@ struct dirfile *WpeGraphicalDirTree(struct dirfile *cd, struct dirfile *dd, ECNT
     for(; i < cd->anz + dd->anz; i++)
     {
       if(i == cd->anz + dd->anz - 1)
-        glyph = ctree[4];
+        glyph = e_tree_branch(4);
       else
-        glyph = ctree[3];
+        glyph = e_tree_branch(3);
       *(edf->name + i) = WpeTreeLabel(2 * (cd->anz - 2), " ", glyph, *(dd->name + (i - cd->anz)));
       if(*(edf->name + i) == NULL)
         e_error(e_msg[ERR_LOWMEM], 1, cn->fb);

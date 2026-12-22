@@ -231,56 +231,32 @@ int e_schr_nchar(char *s, int x, int y, int n, int max, int frb)
  return(col);
 }
 
-/* The bytes of the branch drawing a directory tree row carries in front of
-   its folder's name: three characters the screen's own backend gives a code
-   below a blank to (the tree's lines and corners). */
-#define E_TREE_GLYPH_BYTES 3
-
 /**
- * e_tree_lead_bytes - The bytes at the start of a directory tree row that
- * are its indentation and its branch drawing, not the folder's name.
- * @str: the row.
- *
- * What the user gets: the branch drawn as lines and corners, and a folder
- * whose name holds a control byte still shown as ^X.  The drawing is the
- * blanks and then at most E_TREE_GLYPH_BYTES control codes; what follows is
- * the name.
- * Return: the bytes.
- */
-static int e_tree_lead_bytes(const char *str)
-{
- int at = 0, glyph = 0;
-
- while (str[at] == ' ')
-  at++;
- while (glyph < E_TREE_GLYPH_BYTES && str[at + glyph] != '\0' &&
-        (unsigned char)str[at + glyph] < WPE_SHOWN_BLANK)
-  glyph++;
- return at + glyph;
-}
-
-/**
- * e_pr_nstr_lead - Write a row's text in @n - 1 cells, its first @lead bytes
- * as the screen's own codes and the rest as shown text.
+ * e_pr_nstr - Write a list row's text in @n - 1 cells, in the shown form.
  * @x, @y: the first cell; @n: the cells including the blank on either side;
  * @str: the text; @col, @col2: the colours of the text and of the fill.
  *
- * The one writer of a list row: the text after the lead is drawn by the
- * cluster rule, so a name above ASCII, a letter with its accents, a wide
- * letter and a byte that is no character take the cells they show in.
+ * The one writer of a list row, the directory tree's branches included (they
+ * are text): the cluster rule draws a name above ASCII, a letter with its
+ * accents, a wide letter and a byte that is no character in the cells they
+ * show in.
  */
-static void e_pr_nstr_lead(int x, int y, int n, const char *str, int col,
-                           int col2, int lead)
+void e_pr_nstr(int x, int y, int n, char *str, int col, int col2)
 {
- int at = 0, cells = 0;
+ e_pr_nstr_cut(x, y, n, str, col, col2, 0);
+}
 
- e_pr_char(x-1, y, ' ', col);
- while (at < lead && str[at] != '\0' && cells < n-1)
- {
-  e_pr_char(x+cells, y, (unsigned char)str[at], col);
-  cells++;
-  at++;
- }
+/**
+ * e_pr_nstr_cut - e_pr_nstr, the first @cut cells of the row left blank.
+ * @cut: the cells of a wide letter that a list scrolled sideways has cut
+ * through: the part of it that is still in view is shown as blanks.
+ */
+void e_pr_nstr_cut(int x, int y, int n, char *str, int col, int col2, int cut)
+{
+ int at = 0, cells = cut, k;
+
+ for (k = -1; k < cut; k++)
+  e_pr_char(x+k, y, ' ', col);
  while (str[at] != '\0' && cells < n-1)
  {
   WpeShownUnit u = wpe_shown_cluster((const unsigned char *)str + at,
@@ -293,29 +269,6 @@ static void e_pr_nstr_lead(int x, int y, int n, const char *str, int col,
   e_pr_char(x+cells, y, ' ', col);
  for (cells++; cells < n-1; cells++)
   e_pr_char(x+cells, y, ' ', col2);
-}
-
-/**
- * e_pr_nstr - Write a list row's text in @n - 1 cells, in the shown form.
- * @x, @y: the first cell; @n: the cells including the blank on either side;
- * @str: the text; @col, @col2: the colours of the text and of the fill.
- */
-void e_pr_nstr(int x, int y, int n, char *str, int col, int col2)
-{
- e_pr_nstr_lead(x, y, n, str, col, col2, 0);
-}
-
-/**
- * e_pr_tree_nstr - Write a row of the File Manager's directory tree.
- * @x, @y, @n, @str, @col, @col2: as e_pr_nstr.
- *
- * The row starts with the branch the tree is drawn with; it is put on the
- * screen as the lines and corners they stand for, and the folder's name after
- * it in its shown form.
- */
-void e_pr_tree_nstr(int x, int y, int n, char *str, int col, int col2)
-{
- e_pr_nstr_lead(x, y, n, str, col, col2, e_tree_lead_bytes(str));
 }
 
 /*

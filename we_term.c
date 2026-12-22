@@ -566,11 +566,6 @@ int WpeDllInit(int *argc, char **argv)
  RE5 = '\05';
  RE6 = '\06';
  WBT = '\13';
- ctree[0] = "\11\12\07";   /*  07 -> 30  */
- ctree[1] = "\11\12\12";	/*  11 -> 16  */
- ctree[2] = "\11\07\12";   /*  12 -> 22  */
- ctree[3] = "\10\12\12";   /*  10 -> 25  */
- ctree[4] = "\11\12\12";
 /*
  RD1 = '+';
  RD2 = '+';
@@ -586,11 +581,6 @@ int WpeDllInit(int *argc, char **argv)
  RE5 = '.';
  RE6 = ':';
  WBT = '#';
- ctree[0] = "|__";
- ctree[1] = "|__";
- ctree[2] = "|__";
- ctree[3] = "|__";
- ctree[4] = "|__";
 */
  return 0;
 }

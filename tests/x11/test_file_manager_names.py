@@ -23,10 +23,14 @@ from edit_model.gui_session import GuiEditSession  # noqa: E402
 F3 = "\033OR"
 ACCENT = "\u0301"
 NAMES = ["plain.txt", "cafe" + ACCENT + "_mac.txt", "caf\u00e9_nfc.txt",
-         "\u4e2d\u6587name.txt", "j\u200dn.txt"]
+         "\u4e2d\u6587name.txt", "j\u200dn.txt",
+         "longer_than_13.txt"]          # wider than the column's least width
 BAD_NAME = b"b\xe9d.txt"
 SHOWN_BAD = "b\\xe9d.txt"
 EXTENSION = "txt"
+# What a folder of the tree is drawn after: a corner or tee and its lines.
+BRANCHES = ("\u2514\u2500\u2500", "\u251c\u2500\u2500", "\u2514\u2500\u252c",
+            "\u2514\u252c\u2500")
 SIZE_DIGIT = re.compile(r"\d")
 ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
 
@@ -90,3 +94,5 @@ def test_the_directory_tree_draws_its_branches_not_their_codes(xwpe):
         before = text.split("treesub")[0]
         assert "^I" not in before and "^N" not in before and "^J" not in before, \
             "a branch is shown as control codes: %r" % text
+        assert before.rstrip().endswith(BRANCHES), \
+            "the folder is not drawn after a corner or tee and its line: %r" % text

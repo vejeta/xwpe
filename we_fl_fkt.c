@@ -12,6 +12,7 @@
 #include "we_buffer.h"
 #include "we_lineend.h"
 #include "we_rowfind.h"
+#include "we_fit.h"
 #include "we_ai.h"
 #ifdef WPE_AI
 #include "we_contain.h"
@@ -224,7 +225,7 @@ int e_fl_sel_len(FLWND *fw)
 {
    if(fw->df->anz <= 0) return(0);
    if(fw->nf < 0 || fw->nf >= fw->df->anz) return(0);
-   return(strlen(*(fw->df->name + fw->nf)));
+   return(wpe_fit_cells(*(fw->df->name + fw->nf)));
 }
 
 /**
@@ -356,23 +357,49 @@ int e_file_window(int sw, FLWND *fw, int ft, int fz)
 }
 
 /**
+ * e_fl_row_edge - Where a row of a list starts when the list is scrolled
+ * @from cells to the left.
+ * @row: the row's text; @cut: receives the cells of the character the edge
+ * falls inside that stay blank, 0 when it falls between characters.
+ * Return: the byte of the first character shown whole.
+ */
+static int e_fl_row_edge(const char *row, int from, int *cut)
+{
+ int at = 0, cells = 0;
+
+ *cut = 0;
+ while (row[at] != '\0' && cells < from)
+ {
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)row + at,
+                                     WPE_SHOWN_UNIT_READ);
+
+  if (cells + u.cells > from)
+   *cut = cells + u.cells - from;
+  cells += u.cells;
+  at += u.bytes;
+ }
+ return at;
+}
+
+/**
  * e_pr_list_row - Draw one row of a File Manager list in its colour.
  * @fw: the list; @i: the row; @from: the byte the list is scrolled to;
  * @col: the colour of the row.
  *
- * The directory tree (the list with no type-ahead column) starts each row
- * with the drawing of its branch, which goes to the screen as lines and
- * corners; every other list is names, drawn in the cells they take.
+ * @from is a number of cells, not of bytes: a list scrolled sideways moves
+ * every row by the same cells, whatever its names are made of, and a wide
+ * letter the edge falls inside leaves its cells blank.  Every list is text:
+ * the directory tree's rows begin with their branch ("├──"), written by the
+ * same writer as the names after it.
  */
 static void e_pr_list_row(FLWND *fw, int i, int from, int col)
 {
- char *text = *(fw->df->name + i) + from;
- int y = fw->ya + i - fw->ia;
+ const char *row = *(fw->df->name + i);
+ int cut;
+ int at = e_fl_row_edge(row, from, &cut);
 
- if (fw->srcha < 0)
-  e_pr_tree_nstr(fw->xa+1, y, fw->xe-fw->xa, text, col, col);
- else
-  e_pr_nstr(fw->xa+1, y, fw->xe-fw->xa, text, col, col);
+ e_pr_nstr_cut(fw->xa + 1, fw->ya + i - fw->ia, fw->xe - fw->xa,
+               (char *)row + at, col, col, cut);
 }
 
 int e_pr_file_window(FLWND *fw, int c, int sw, int ft, int fz, int fs)
@@ -386,7 +413,7 @@ int e_pr_file_window(FLWND *fw, int c, int sw, int ft, int fz, int fs)
  {
   for (; i < fw->df->anz && i-fw->ia < fw->ye-fw->ya; i++)
   {
-   if ((len=strlen(*(fw->df->name+i))) < 0)
+   if ((len=wpe_fit_cells(*(fw->df->name+i))) < 0)
     len = 0;
    if (i == fw->nf && c && len >= fw->ja)
    {

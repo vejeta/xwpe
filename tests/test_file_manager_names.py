@@ -34,8 +34,16 @@ NAMES = [
     "j\u200dn.txt",                        # a zero-width joiner
     "vs\ufe0f_sel.txt",                    # a variation selector
 ]
-# Every name here takes at most the name column's 13 cells, as shown: a longer
-# name pushes its own size to the right, which is not what is measured.
+LONG_NAMES = [
+    "plain.txt",
+    "longer_than_13.txt",                  # wider than the column's least width
+    "c" * 50 + ".txt",                     # wider than the column's greatest
+    "\u4e2d\u6587\u4e2d\u6587\u4e2d\u6587\u4e2d\u6587.txt",   # eight wide cells
+]
+# What a folder of the tree is drawn after: a corner or tee and its lines.
+BRANCHES = ("\u2514\u2500\u2500", "\u251c\u2500\u2500", "\u2514\u2500\u252c",
+            "\u2514\u252c\u2500")
+CUT_MARK = ["."] * 3                       # where the greatest width cuts a name
 BAD_NAME = b"b\xe9d.txt"
 SHOWN_BAD = "b\\xe9d.txt"                  # the dialogs' rule: \xnn per byte
 EXTENSION = ["t", "x", "t"]
@@ -55,10 +63,11 @@ def _row_text(cells):
 
 def _size_column(cells):
     """The column of the first digit of a name's size, which is the first
-    digit cell after the name's '.txt'; None for a row that is no such name."""
+    digit cell after the name's '.txt' or the mark that cut it; None for a row
+    that is no such name."""
     last_txt = None
     for x in range(FILES_FROM, len(cells) - 2):
-        if cells[x:x + 3] == EXTENSION:
+        if cells[x:x + 3] in (EXTENSION, CUT_MARK):
             last_txt = x + 2
     if last_txt is None:
         return None
@@ -68,20 +77,21 @@ def _size_column(cells):
     return None
 
 
-def _populate(folder):
-    """The folder the rows list: every name above, and one that is not UTF-8."""
-    for name in NAMES:
+def _populate(folder, names, bad=True):
+    """The folder the rows list: @names, and one that is not UTF-8."""
+    for name in names:
         with open(os.path.join(folder, name), "w") as fh:
             fh.write("x\n")
-    fd = os.open(os.path.join(os.fsencode(folder), BAD_NAME),
-                 os.O_CREAT | os.O_WRONLY)
-    os.close(fd)
+    if bad:
+        fd = os.open(os.path.join(os.fsencode(folder), BAD_NAME),
+                     os.O_CREAT | os.O_WRONLY)
+        os.close(fd)
 
 
-def _file_manager(tmp_path):
+def _file_manager(tmp_path, names=None, bad=True):
     """The File Manager on @tmp_path's names: the screen rows' cells and
     text, read with the list on screen."""
-    _populate(str(tmp_path))
+    _populate(str(tmp_path), NAMES if names is None else names, bad)
     with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
         w.key(F3, delay=1.5)
         text = w.display()
@@ -95,15 +105,45 @@ def test_size_and_date_stand_in_one_column_whatever_the_names_are(tmp_path):
     """Every name listed is followed by its size in the same column, a letter
     and its accent being one cell and a wide letter two."""
     text, cells = _file_manager(tmp_path)
+    found = _size_columns(cells)
+    assert len(found) == len(NAMES) + 1, \
+        "not every name is listed: %r\n%s" % (found, "\n".join(text))
+    assert len(set(found.values())) == 1, \
+        "the size is not in one column: %r\n%s" % (found, "\n".join(text))
+
+
+def _size_columns(cells):
+    """{the start of the row's name: the column of its size} for every row."""
     found = {}
     for y in range(ROWS):
         col = _size_column(cells[y])
         if col is not None:
             found[_row_text(cells[y][FILES_FROM:FILES_FROM + 24]).strip()] = col
-    assert len(found) == len(NAMES) + 1, \
+    return found
+
+
+# @scenario SC-fm-names-04
+def test_the_name_column_is_as_wide_as_the_longest_name_up_to_a_limit(tmp_path):
+    """A name wider than thirteen cells widens the column of every row, a
+    name wider than the limit is cut with a mark of three dots, and the size
+    stands in one column on every row."""
+    text, cells = _file_manager(tmp_path, LONG_NAMES, bad=False)
+    found = _size_columns(cells)
+    assert len(found) == len(LONG_NAMES), \
         "not every name is listed: %r\n%s" % (found, "\n".join(text))
     assert len(set(found.values())) == 1, \
         "the size is not in one column: %r\n%s" % (found, "\n".join(text))
+    shown = "\n".join(_row_text(cells[y]) for y in range(ROWS))
+    assert "longer_than_13.txt" in shown, "the long name is cut:\n" + shown
+    assert "c" * 50 not in shown and "c" * 15 + "..." in shown, \
+        "the longest name is not cut with the mark:\n" + shown
+    plain = next(y for y in range(ROWS) if "plain.txt" in _row_text(cells[y]))
+    start = cells[plain].index("p", FILES_FROM)
+    # name column, two blanks and the size's right-aligned digits: 13 cells
+    # put the first digit 20 cells after the name's start, the widened column
+    # (22 cells here) 29.
+    assert found[next(iter(found))] - start >= 25, \
+        "the column was not widened for the long names:\n" + shown
 
 
 # @scenario SC-fm-names-02
@@ -136,6 +176,12 @@ def test_the_directory_tree_draws_its_branches_not_their_codes(tmp_path):
     assert any("sub" in row for row in tree), "the tree lacks sub:\n" + "\n".join(text)
     assert not any("^I" in row or "^N" in row or "^J" in row for row in tree), \
         "a branch is shown as control codes:\n" + "\n".join(text)
+    for folder in ("sub", "caf\u00e9dir"):
+        row = next(r for r in tree if folder in unicodedata.normalize("NFC", r))
+        branch = unicodedata.normalize("NFC", row).split(folder)[0].rstrip()
+        assert branch.endswith(BRANCHES), \
+            "%s is not drawn after a line and a corner or tee:\n%s" \
+            % (folder, "\n".join(text))
     assert any("caf\u00e9dir" in unicodedata.normalize("NFC", row)
                for row in tree), \
         "the folder's name is not whole:\n" + "\n".join(text)
