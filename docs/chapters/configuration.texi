@@ -44,6 +44,19 @@ It is normally written by xwpe itself when you choose
 @strong{Warning}: if you hand-edit @file{xwperc}, any comments you add
 will be erased the next time xwpe saves the options.
 
+@cindex xwperc, a text with a line break
+@cindex xwperc, a setting that was not saved
+A value is one line.  A text that holds a line break or another control
+character (a model name a server sent, the name of a folder, a provider's
+address) cannot be written as one line, because what follows the break would
+be read as a setting of its own.  Such a setting is not written.  The file
+keeps the value it had for it, everything else is saved, and one sentence
+says which setting was not saved.  xwpe goes on with the value you chose for
+the rest of the session.  A saved provider is one line of four values joined
+by @samp{|}, so a provider with a @samp{|} in its address, model or
+certificate file is left out the same way.  A model name with a control
+character is not offered in the model list.
+
 @cindex xwperc, a number outside its range
 @cindex Tab, xwperc key
 A number key (@code{MaxColumn}, @code{Tab}, @code{MaxChanges},

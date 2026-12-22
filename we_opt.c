@@ -22,6 +22,7 @@
 #include "we_fmt.h"       /* the owner of a sentence written into storage */
 #include "we_fit.h"       /* the owner of a text wider than its cells */
 #include "we_optkeys.h"   /* the keys a start folder may not set; OPT_SECTION_PROGRAMMING */
+#include "we_optline.h"   /* the one owner of a text value written as a line */
 #include <ctype.h>
 #include <limits.h>
 #include <sys/types.h>
@@ -35,6 +36,58 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value);
 int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file);
 int WpeReadLanguage(ECNT *cn, char *section, char *option, char *value);
 int WpeWriteLanguage(ECNT *cn, char *section, FILE *opt_file);
+
+/* The save in progress: the file as it was and the settings it could not
+   take (see we_optline.h).  Every text value of the option file is written
+   through e_opt_put_text, e_opt_put_name or e_opt_put_extra. */
+static WpeOptLineW e_opt_w;
+
+/** A tab is part of a command line or a path, so a text key may hold one. */
+#define E_OPT_TAB_OK 1
+/** A name (a model, a provider) holds no tab. */
+#define E_OPT_TAB_NO 0
+
+/**
+ * e_opt_put_text - Write a text setting as a line of the option file.
+ * @fp: the file; @key: the setting; @value: its text.
+ *
+ * What the user gets: a value that cannot be one line (it holds a line break
+ * or another control byte) never becomes a setting of its own; the file keeps
+ * the setting's earlier value and the save says so.
+ */
+static void e_opt_put_text(FILE *fp, const char *key, const char *value)
+{
+ (void)wpe_optline_put(&e_opt_w, fp, key, value, E_OPT_TAB_OK);
+}
+
+/**
+ * e_opt_put_name - Write a name (model, provider) as a line of the option file.
+ * @fp: the file; @key: the setting; @value: the name.
+ */
+static void e_opt_put_name(FILE *fp, const char *key, const char *value)
+{
+ (void)wpe_optline_put(&e_opt_w, fp, key, value, E_OPT_TAB_NO);
+}
+
+/**
+ * e_opt_put_extra - Write one of several lines of the same key.
+ * @fp: the file; @key: the setting; @value: this line's text.
+ */
+static void e_opt_put_extra(FILE *fp, const char *key, const char *value)
+{
+ (void)wpe_optline_put_extra(&e_opt_w, fp, key, value, E_OPT_TAB_OK);
+}
+
+/**
+ * e_opt_put_key_char - Write a one-character setting (a language's hot key).
+ * @fp: the file; @key: the setting; @c: the character.
+ */
+static void e_opt_put_key_char(FILE *fp, const char *key, char c)
+{
+ char text[2] = {c, '\0'};
+
+ e_opt_put_text(fp, key, text);
+}
 
 #define E_HLP_NUM 26
 char *e_hlp_str[E_HLP_NUM];
@@ -1630,7 +1683,8 @@ int WpeReadGeneral(ECNT *cn, char *section, char *option, char *value)
 
 int WpeWriteGeneral(ECNT *cn, char *section, FILE *opt_file)
 {
- fprintf(opt_file, "Version : %s\n", VERSION);
+ wpe_optline_section(&e_opt_w, section);
+ e_opt_put_text(opt_file, "Version", VERSION);
  fprintf(opt_file, "Data : %d\n", e_eol_data_key(cn));
  fprintf(opt_file, "Autosave : %d\n", cn->autosv);
  e_number_write(cn, WPE_NUM(WPE_NUM_MAXCOL), opt_file);
@@ -1641,9 +1695,9 @@ int WpeWriteGeneral(ECNT *cn, char *section, FILE *opt_file)
  fprintf(opt_file, "Options2 : %d\n", e_keys_edopt_for_file(cn));
  if (e_keys_notice_seen)
   fprintf(opt_file, "KeysNotice : 1\n");
- fprintf(opt_file, "InfoDir : %s\n", info_file);
+ e_opt_put_text(opt_file, "InfoDir", info_file);
  e_number_write(cn, WPE_NUM(WPE_NUM_AUTOINDENT), opt_file);
- fprintf(opt_file, "PrintCmd : %s\n", cn->print_cmd);
+ e_opt_put_text(opt_file, "PrintCmd", cn->print_cmd);
  return 0;
 }
 
@@ -1882,24 +1936,64 @@ static void e_ai_read_provider(const char *value)
 static void e_opt_write_contain(FILE *opt_file)
 {
  if (wpe_contain_mode_file() != WPE_CONTAIN_MODE_STANDARD)
-  fprintf(opt_file, "AIContain : %s\n", wpe_contain_mode_name(wpe_contain_mode_file()));
+  e_opt_put_text(opt_file, "AIContain", wpe_contain_mode_name(wpe_contain_mode_file()));
  if (!wpe_contain_lookups_file())
-  fprintf(opt_file, "AIContainLookups : %s\n", wpe_contain_lookups_name(wpe_contain_lookups_file()));
+  e_opt_put_text(opt_file, "AIContainLookups", wpe_contain_lookups_name(wpe_contain_lookups_file()));
  if (wpe_contain_keep_names_file())
-  fprintf(opt_file, "AIContainEnv : %s\n", wpe_contain_keep_names_file());
+  e_opt_put_text(opt_file, "AIContainEnv", wpe_contain_keep_names_file());
  if (wpe_contain_path_allow_file())
-  fprintf(opt_file, "AIContainPathAllow : %s\n", wpe_contain_path_allow_file());
+  e_opt_put_text(opt_file, "AIContainPathAllow", wpe_contain_path_allow_file());
  if (wpe_contain_read_file())
-  fprintf(opt_file, "AIContainRead : %s\n", wpe_contain_read_file());
+  e_opt_put_text(opt_file, "AIContainRead", wpe_contain_read_file());
  if (wpe_contain_host_names_file())
-  fprintf(opt_file, "AIHostEnv : %s\n", wpe_contain_host_names_file());
+  e_opt_put_text(opt_file, "AIHostEnv", wpe_contain_host_names_file());
  if (wpe_contain_host_read_file())
-  fprintf(opt_file, "AIHostRead : %s\n", wpe_contain_host_read_file());
+  e_opt_put_text(opt_file, "AIHostRead", wpe_contain_host_read_file());
  if (wpe_contain_host_write_file())
-  fprintf(opt_file, "AIHostWrite : %s\n", wpe_contain_host_write_file());
+  e_opt_put_text(opt_file, "AIHostWrite", wpe_contain_host_write_file());
  if (wpe_contain_egress_hosts_file())
-  fprintf(opt_file, "AIEgressHosts : %s\n", wpe_contain_egress_hosts_file());
+  e_opt_put_text(opt_file, "AIEgressHosts", wpe_contain_egress_hosts_file());
 }
+
+/** The key a saved provider profile is written under. */
+#define E_OPT_KEY_PROVIDER "AIProvider"
+/** How many values a provider profile joins on its line. */
+#define E_OPT_PROVIDER_FIELDS 4
+
+/**
+ * e_opt_write_providers - Write every saved provider profile.
+ * @opt_file: the file being written.
+ *
+ * A profile is one line of four values joined by "|".  A profile whose name,
+ * address, model or certificate file holds a "|" or a control byte would be
+ * read back as other values (or as another setting), so it is left as the
+ * file had it and the save says so; the other profiles are saved.
+ */
+static void e_opt_write_providers(FILE *opt_file)
+{
+ int i, np = wpe_ai_provider_count();
+
+ for (i = 0; i < np; i++) {
+  const struct wpe_ai_provider *p = wpe_ai_provider_get(i);
+  const char *fields[E_OPT_PROVIDER_FIELDS] = {p->name, p->endpoint, p->model, p->cafile};
+
+  (void)wpe_optline_put_joined(&e_opt_w, opt_file, E_OPT_KEY_PROVIDER, fields,
+                               E_OPT_PROVIDER_FIELDS);
+ }
+}
+
+#ifdef WPE_AI_AGENT_HOST
+/**
+ * e_opt_engine_word - The word an agent engine is saved as.
+ * @engine: WPE_AI_ENGINE_*.
+ */
+static const char *e_opt_engine_word(int engine)
+{
+ if (engine == WPE_AI_ENGINE_CLAUDE_HOST)
+  return "claude-code";
+ return "builtin";
+}
+#endif
 #endif
 
 int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
@@ -2013,10 +2107,11 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
 
 int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
 {
- fprintf(opt_file, "Arguments : %s\n", e_prog.arguments);
- fprintf(opt_file, "Project : %s\n", e_prog.project);
- fprintf(opt_file, "Exedir : %s\n", e_prog.exedir);
- fprintf(opt_file, "IncludePath : %s\n", e_prog.sys_include);
+ wpe_optline_section(&e_opt_w, section);
+ e_opt_put_text(opt_file, "Arguments", e_prog.arguments);
+ e_opt_put_text(opt_file, "Project", e_prog.project);
+ e_opt_put_text(opt_file, "Exedir", e_prog.exedir);
+ e_opt_put_text(opt_file, "IncludePath", e_prog.sys_include);
  fprintf(opt_file, "Debugger : %d\n", e_deb_type);
  fprintf(opt_file, "DAPAdapter : %d\n", e_dap_adapter);
 #ifdef WPE_AI
@@ -2024,24 +2119,24 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
     layer, which answers with the file's own value while the environment still
     overrides it: a one-session override never lands in xwperc. */
  fprintf(opt_file, "AIBackend : %d\n", wpe_ai_cfg_int_to_save(WPE_AI_CFG_BACKEND));
- fprintf(opt_file, "AIEndpoint : %s\n", wpe_ai_cfg_str_to_save(WPE_AI_CFG_ENDPOINT));
- fprintf(opt_file, "AIModel : %s\n", wpe_ai_cfg_str_to_save(WPE_AI_CFG_MODEL));
+ e_opt_put_text(opt_file, "AIEndpoint", wpe_ai_cfg_str_to_save(WPE_AI_CFG_ENDPOINT));
+ e_opt_put_name(opt_file, "AIModel", wpe_ai_cfg_str_to_save(WPE_AI_CFG_MODEL));
  if (e_ai_model_fallback && *e_ai_model_fallback)
-  fprintf(opt_file, "AIModelFallback : %s\n", e_ai_model_fallback);
+  e_opt_put_name(opt_file, "AIModelFallback", e_ai_model_fallback);
  if (e_ai_edit_hook && *e_ai_edit_hook)
-  fprintf(opt_file, "AIEditHook : %s\n", e_ai_edit_hook);
+  e_opt_put_text(opt_file, "AIEditHook", e_ai_edit_hook);
  if (e_ai_host_command && *e_ai_host_command)
-  fprintf(opt_file, "AIHostCommand : %s\n", e_ai_host_command);
+  e_opt_put_text(opt_file, "AIHostCommand", e_ai_host_command);
  /* Roots the user wrote by hand are kept when the file is rewritten; the
     editor never adds one itself. */
  if (e_ai_read_roots && *e_ai_read_roots)
-  fprintf(opt_file, "AIReadRoots : %s\n", e_ai_read_roots);
+  e_opt_put_text(opt_file, "AIReadRoots", e_ai_read_roots);
  e_opt_write_contain(opt_file);
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_HOST_ADAPTER) == WPE_AI_HOST_ADAPTER_TEXT)
-  fprintf(opt_file, "AIHostAdapter : text\n");
- fprintf(opt_file, "AICAFile : %s\n", wpe_ai_cfg_str_to_save(WPE_AI_CFG_CAFILE));
+  e_opt_put_text(opt_file, "AIHostAdapter", "text");
+ e_opt_put_text(opt_file, "AICAFile", wpe_ai_cfg_str_to_save(WPE_AI_CFG_CAFILE));
  if (*wpe_ai_cfg_str_to_save(WPE_AI_CFG_SEARCH_URL))
-  fprintf(opt_file, "AISearchURL : %s\n", wpe_ai_cfg_str_to_save(WPE_AI_CFG_SEARCH_URL));
+  e_opt_put_text(opt_file, "AISearchURL", wpe_ai_cfg_str_to_save(WPE_AI_CFG_SEARCH_URL));
  /* The tool time limit is written only when the user set one, so an xwperc
     that never named it stays as it was. */
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_TIMEOUT) != WPE_AI_TOOL_TIMEOUT_DEFAULT)
@@ -2062,8 +2157,8 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
   fprintf(opt_file, "AIStallNotice : %d\n",
           wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_NOTICE));
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY) != WPE_AI_LIVE_POLICY_ASK)
-  fprintf(opt_file, "AIStallPolicy : %s\n",
-          wpe_ai_stall_policy_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY)));
+  e_opt_put_text(opt_file, "AIStallPolicy",
+                 wpe_ai_stall_policy_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY)));
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_AGENT_MAX_STEPS) != WPE_AI_STEPS_DEFAULT)
   fprintf(opt_file, "AIAgentMaxSteps : %d\n",
           wpe_ai_cfg_int_to_save(WPE_AI_CFG_AGENT_MAX_STEPS));
@@ -2074,42 +2169,31 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_MAX_OUTPUT) != WPE_AI_OUTPUT_DEFAULT)
   fprintf(opt_file, "AIMaxOutputTokens : %d\n", wpe_ai_cfg_int_to_save(WPE_AI_CFG_MAX_OUTPUT));
  if (*wpe_ai_cfg_str_to_save(WPE_AI_CFG_KEEP_ALIVE))
-  fprintf(opt_file, "AIKeepAlive : %s\n", wpe_ai_cfg_str_to_save(WPE_AI_CFG_KEEP_ALIVE));
+  e_opt_put_text(opt_file, "AIKeepAlive", wpe_ai_cfg_str_to_save(WPE_AI_CFG_KEEP_ALIVE));
  if (*wpe_ai_cfg_str_to_save(WPE_AI_CFG_TEMPERATURE))
-  fprintf(opt_file, "AITemperature : %s\n", wpe_ai_cfg_str_to_save(WPE_AI_CFG_TEMPERATURE));
+  e_opt_put_text(opt_file, "AITemperature", wpe_ai_cfg_str_to_save(WPE_AI_CFG_TEMPERATURE));
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_THINK) != WPE_AI_THINK_AUTO)
-  fprintf(opt_file, "AIThink : %s\n",
-          wpe_ai_think_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_THINK)));
+  e_opt_put_text(opt_file, "AIThink",
+                 wpe_ai_think_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_THINK)));
  /* The same for where the project instructions go and how much of the file the
     prompt carries: written only when the user moved them off the defaults. */
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_SCOPE) != WPE_AI_PROJECT_AGENT)
-  fprintf(opt_file, "AIProjectInstructions : %s\n",
-          wpe_ai_project_scope_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_SCOPE)));
+  e_opt_put_text(opt_file, "AIProjectInstructions",
+                 wpe_ai_project_scope_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_SCOPE)));
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_MAX) != WPE_AI_PROJECT_MAX_DEFAULT ||
      (e_ai_project_max_named & WPE_AI_NAMED_FILE))
   fprintf(opt_file, "AIProjectInstructionsMax : %d\n", wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_MAX));
- fprintf(opt_file, "AIProviderName : %s\n", e_ai_provider ? e_ai_provider : "");
- {
-  int i, np = wpe_ai_provider_count();
-  for (i = 0; i < np; i++) {
-   const struct wpe_ai_provider *p = wpe_ai_provider_get(i);
-   fprintf(opt_file, "AIProvider : %s|%s|%s|%s\n", p->name, p->endpoint,
-           p->model ? p->model : "", p->cafile ? p->cafile : "");
-  }
- }
- fprintf(opt_file, "AIPolicy : %s\n",
-         wpe_ai_policy_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_POLICY)));
+ e_opt_put_name(opt_file, "AIProviderName", e_ai_provider ? e_ai_provider : "");
+ e_opt_write_providers(opt_file);
+ e_opt_put_text(opt_file, "AIPolicy", wpe_ai_policy_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_POLICY)));
  /* The web switch is written only once it has been answered (the notice's y,
     or Options > AI), so an xwperc that never named it keeps asking; and it
     goes through the config layer like every other overridable key, so a
     one-session XWPE_AI_WEB never becomes configuration on its own. */
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_WEB) != WPE_AI_WEB_UNSET)
-  fprintf(opt_file, "AIWeb : %s\n",
-          wpe_ai_web_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_WEB)));
+  e_opt_put_text(opt_file, "AIWeb", wpe_ai_web_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_WEB)));
 #ifdef WPE_AI_AGENT_HOST
- fprintf(opt_file, "AIAgentEngine : %s\n",
-         wpe_ai_cfg_int_to_save(WPE_AI_CFG_AGENT_ENGINE) == WPE_AI_ENGINE_CLAUDE_HOST
-           ? "claude-code" : "builtin");
+ e_opt_put_text(opt_file, "AIAgentEngine", e_opt_engine_word(wpe_ai_cfg_int_to_save(WPE_AI_CFG_AGENT_ENGINE)));
 #endif
 #endif
  return 0;
@@ -2261,26 +2345,30 @@ int WpeWriteLanguage(ECNT *cn, char *section, FILE *opt_file)
   ;
  if (i < e_prog.num)
  {
-  fprintf(opt_file, "Compiler : %s\n", e_prog.comp[i]->compiler);
-  fprintf(opt_file, "CompilerOptions : %s\n", e_prog.comp[i]->comp_str);
-  fprintf(opt_file, "Libraries : %s\n", e_prog.comp[i]->libraries);
-  fprintf(opt_file, "Executable : %s\n", e_prog.comp[i]->exe_name);
+  wpe_optline_section(&e_opt_w, section);
+  e_opt_put_text(opt_file, "Compiler", e_prog.comp[i]->compiler);
+  e_opt_put_text(opt_file, "CompilerOptions", e_prog.comp[i]->comp_str);
+  e_opt_put_text(opt_file, "Libraries", e_prog.comp[i]->libraries);
+  e_opt_put_text(opt_file, "Executable", e_prog.comp[i]->exe_name);
   for (j = WpeExpArrayGetSize(e_prog.comp[i]->filepostfix); j; j--)
-   fprintf(opt_file, "FileExtension : %s\n", e_prog.comp[i]->filepostfix[j - 1]);
+   e_opt_put_extra(opt_file, "FileExtension", e_prog.comp[i]->filepostfix[j - 1]);
   str_tmp = WpeStringToValue(e_prog.comp[i]->intstr);
-  fprintf(opt_file, "MessageString : %s\n", str_tmp);
+  (void)wpe_optline_put_encoded(&e_opt_w, opt_file, "MessageString", str_tmp);
   WpeFree(str_tmp);
   if (e_prog.comp[i]->start_symbol && e_prog.comp[i]->start_symbol[0])
-   fprintf(opt_file, "StartSymbol : %s\n", e_prog.comp[i]->start_symbol);
+   e_opt_put_text(opt_file, "StartSymbol", e_prog.comp[i]->start_symbol);
   fprintf(opt_file, "CompilerSwitch : %d\n", e_prog.comp[i]->comp_sw);
-  fprintf(opt_file, E_OPT_KEY_RUN " : %s\n", e_run_kind_name(e_run_kind_of(e_prog.comp[i])));
-  fprintf(opt_file, "Key : %c\n", e_prog.comp[i]->key);
+  e_opt_put_text(opt_file, E_OPT_KEY_RUN, e_run_kind_name(e_run_kind_of(e_prog.comp[i])));
+  e_opt_put_key_char(opt_file, "Key", e_prog.comp[i]->key);
   fprintf(opt_file, "X : %d\n", e_prog.comp[i]->x);
  }
  return 0;
 }
 
 static void e_opt_move_user_only_keys(ECNT *cn);
+static void e_opt_save_begin(const char *path);
+static void e_opt_save_end(void);
+static void e_opt_say_refused(FENSTER *f);
 static int e_opt_write_flags(const char *path);
 static void e_opt_say_not_saved(FENSTER *f, const WpeWriteOutcome *o);
 static void e_opt_bad_forgive(void);
@@ -2327,6 +2415,29 @@ int e_opt_say_file_missing(ECNT *cn, const char *what)
  return(1);
 }
 
+/**
+ * e_opt_save_languages - Write the section of every language.
+ * @cn: the editor; @fp: the option file being written.
+ *
+ * A language whose name cannot be read back as a section name is left out
+ * and the save says so, so its lines never land in another section.
+ */
+static void e_opt_save_languages(ECNT *cn, FILE *fp)
+{
+ char *str_line;
+ int i;
+
+ for (i = 0; i < e_prog.num; i++)
+ {
+  str_line = wpe_fmt_dup("%s/%s", OPT_SECTION_LANGUAGE, e_prog.comp[i]->language);
+  if (str_line == NULL)
+   continue;
+  if (wpe_optline_put_header(&e_opt_w, fp, str_line) == 0)
+   WpeWriteLanguage(cn, str_line, fp);
+  free(str_line);
+ }
+}
+
 /*   save options    */
 int e_save_opt(FENSTER *f)
 {
@@ -2344,54 +2455,49 @@ int e_save_opt(FENSTER *f)
  str_line[i] = '\0';
  if (access(str_line, 0)) mkdir(str_line, 0700);
  FREE(str_line);
+ e_opt_save_begin(cn->optfile);
  fp = wpe_write_stream_open_flags(cn->optfile, e_opt_write_flags(cn->optfile), &o);
  if (fp == NULL)
  {
+  e_opt_save_end();
   e_opt_say_not_saved(f, &o);
   return(-1);
  }
  str_line = OPT_SECTION_GENERAL;
- fprintf(fp, "[%s]\n", str_line);
+ (void)wpe_optline_put_header(&e_opt_w, fp, str_line);
  WpeWriteGeneral(cn, str_line, fp);
  str_line = MALLOC(strlen(OPT_SECTION_COLOR) + 10);
  strcpy(str_line, OPT_SECTION_COLOR);
  if (u_fb)
  {
   strcat(str_line, "/Term");
-  fprintf(fp, "[%s]\n", str_line);
+  (void)wpe_optline_put_header(&e_opt_w, fp, str_line);
   WpeWriteColor(cn, str_line, fp);
  }
  if (x_fb)
  {
   strcpy(str_line + strlen(OPT_SECTION_COLOR), "/X11");
-  fprintf(fp, "[%s]\n", str_line);
+  (void)wpe_optline_put_header(&e_opt_w, fp, str_line);
   WpeWriteColor(cn, str_line, fp);
  }
  FREE(str_line);
  str_line = OPT_SECTION_PROGRAMMING;
- fprintf(fp, "[%s]\n", str_line);
+ (void)wpe_optline_put_header(&e_opt_w, fp, str_line);
  WpeWriteProgramming(cn, str_line, fp);
- str_line = MALLOC(strlen(OPT_SECTION_LANGUAGE) + 2);
- strcpy(str_line, OPT_SECTION_LANGUAGE);
- strcat(str_line, "/");
- for (i = 0; i < e_prog.num; i++)
- {
-  str_line = REALLOC(str_line, strlen(OPT_SECTION_LANGUAGE) + strlen(e_prog.comp[i]->language) + 2);
-  strcpy(str_line + strlen(OPT_SECTION_LANGUAGE) + 1, e_prog.comp[i]->language);
-  fprintf(fp, "[%s]\n", str_line);
-  WpeWriteLanguage(cn, str_line, fp);
- }
- FREE(str_line);
+ e_opt_save_languages(cn, fp);
  if (wpe_write_stream_close(fp, &o) != 0)
  {
   /* The file was emptied by the open: the sentence says it may be cut
      short, and the user-only keys are not moved out of a file that did
      not get written. */
+  e_opt_save_end();
   wpe_write_say(f, &o, WPE_WRITE_THEN_NO_OPTIONS);
   return(-1);
  }
  e_opt_move_user_only_keys(cn);
  e_opt_bad_forgive();
+ e_opt_say_refused(f);
+ e_opt_save_end();
  return 0;
 }
 
@@ -3451,6 +3557,56 @@ static WPE_WRITE_RESULT int e_opt_lines_store(const char *path, const e_opt_line
  if (!fp) return -1;
  for (i = 0; i < l->n; i++) fprintf(fp, "%s\n", l->line[i]);
  return wpe_write_stream_close(fp, o);
+}
+
+/* The lines the option file held before the save in progress. */
+static e_opt_lines e_opt_old_file;
+
+/** The sentence that says which settings a save could not take. */
+#define E_OPT_REFUSED_FMT \
+ "Not saved: %s. The text of a setting cannot hold a line break or another " \
+ "control character, so the file keeps what it had for it. Everything else was saved."
+/** The room of that sentence: the names it lists, and the words. */
+#define E_OPT_REFUSED_TEXT_MAX (WPE_OPTLINE_REFUSED_MAX + 200)
+
+/**
+ * e_opt_save_begin - Start a save: remember the file as it is.
+ * @path: the option file.
+ *
+ * What the user gets: a setting whose text cannot be written as a line keeps
+ * the value the file had, so a save never loses a good value for a bad one.
+ */
+static void e_opt_save_begin(const char *path)
+{
+ e_opt_lines_free(&e_opt_old_file);
+ if (e_opt_lines_load(path, &e_opt_old_file) != 0)
+  e_opt_lines_free(&e_opt_old_file);
+ wpe_optline_begin(&e_opt_w, (const char *const *)e_opt_old_file.line, e_opt_old_file.n);
+}
+
+/**
+ * e_opt_save_end - End a save: let go of the old lines.
+ */
+static void e_opt_save_end(void)
+{
+ e_opt_lines_free(&e_opt_old_file);
+ wpe_optline_begin(&e_opt_w, NULL, 0);
+}
+
+/**
+ * e_opt_say_refused - Say which settings the save could not take.
+ * @f: a window of the desktop.
+ *
+ * One sentence, only when a text could not be written as a line: the user
+ * learns that the rest was saved and which setting kept its old value.
+ */
+static void e_opt_say_refused(FENSTER *f)
+{
+ char text[E_OPT_REFUSED_TEXT_MAX];
+
+ if (e_opt_w.nrefused == 0 || !f) return;
+ if (WPE_FMT_SHOWN(text, E_OPT_REFUSED_FMT, wpe_optline_refused(&e_opt_w)) < 0) return;
+ e_message(0, text, f);
 }
 
 /**

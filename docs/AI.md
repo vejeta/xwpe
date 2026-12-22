@@ -559,7 +559,10 @@ is not accepted.
 
 The model list is queried live where possible (Ollama `/api/tags`, OpenAI
 `/v1/models`) and shown in the picker; the Claude CLI offers its aliases
-(default/sonnet/opus/haiku). A server that answers with no models at all says
+(default/sonnet/opus/haiku). A name with a line break or another control
+character is not a model name and is not offered (the reason is in the trace);
+a setting whose text cannot be one line of `xwperc` is not saved, keeps the
+value the file had, and one sentence names it. A server that answers with no models at all says
 which server was asked and what to do next: `Ollama at http://localhost:11434
 has no models.  Install one with: ollama pull <name>` for Ollama, and
 `http://host:port/v1 lists no models` for an OpenAI-compatible server. The

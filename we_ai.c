@@ -39,6 +39,7 @@
 #include "we_ai_toolread.h"  /* the size of one window of lines */
 #include "we_read.h"
 #include "we_optval.h"   /* one line of a trace is an escaped value */
+#include "we_optline.h"  /* a model name a server lists must be a name */
 #include "we_child.h"    /* every command and CLI the assistant runs */
 #include "we_contain.h"  /* ... started only through its profile */
 #include "we_contain_face.h"   /* WPE_FACE_EXIT_REFUSED */
@@ -3245,6 +3246,24 @@ struct wpe_ai_listing {
 };
 
 /**
+ * ai_listed_name_copy - Keep a model name a server listed, if it is a name.
+ * @name: what the server sent.
+ * Return: a malloc'd copy, or NULL when it is not a name.
+ *
+ * What the user gets: a name with a line break or another control byte is
+ * never offered, so it can never be picked and saved as a line of the option
+ * file that then reads as other settings.  The reason is in the trace.
+ */
+static char *ai_listed_name_copy(const char *name)
+{
+ if (!wpe_optline_name_ok(name)) {
+  wpe_ai_trace("model listing: a name with a control byte or no name was left out");
+  return NULL;
+ }
+ return ai_strdup(name);
+}
+
+/**
  * ai_listing_names - Read the model names out of a listing's JSON body.
  * @backend: whose shape the body has; @body: the JSON; @names: receives a
  * malloc'd array of malloc'd names, as many as the reply holds (NULL when
@@ -3284,7 +3303,7 @@ static int ai_listing_names(int backend, const char *body, char ***names,
    it = json_object_array_get_idx(arr, i);
    if (json_object_object_get_ex(it, field, &nm) &&
        json_object_get_type(nm) == json_type_string)
-    list[cnt] = ai_strdup(json_object_get_string(nm));
+    list[cnt] = ai_listed_name_copy(json_object_get_string(nm));
    if (list[cnt]) cnt++;
   }
  }

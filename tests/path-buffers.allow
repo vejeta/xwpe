@@ -147,7 +147,7 @@ COPY|we_main.c|e_info_search_path|1|sized|the destination is allocated at its so
 COPY|we_main.c|main|1|checked|the option file's name into a copy allocated at its length
 COPY|we_opt.c|e_opt_save|1|sized|the destination is allocated at its sources' length just before
 COPY|we_opt.c|e_opt_set_button_header|1|sized|the destination is made at the new caption's length just before
-COPY|we_opt.c|e_save_opt|7|sized|the destination is allocated at its sources' length just before
+COPY|we_opt.c|e_save_opt|4|sized|the destination is allocated at its sources' length just before
 COPY|we_opt.c|e_opt_note_ignored_key|2|checked|the length is tested against the array before the copy
 COPY|we_opt.c|e_opt_lines_add_copy|1|sized|the destination is allocated at its sources' length just before
 COPY|we_opt.c|e_add_txtstr|1|sized|the destination is allocated at its sources' length just before
