@@ -2016,6 +2016,11 @@ Changes
   between the menu bar and the status line.  A dialog you did not move is
   still centred.  The same on the terminal, X11 and Wayland.
 
+* The sentence the assistant gives when the sandbox's helper cannot be run
+  from its copy, and the sentences that name two folders, are no longer cut
+  short when the folders have long names: the user reads the second folder
+  whole.  Rows: tests/test_ai_contain.c.
+
 * The editor no longer crashes when an assistant command ends in the same
   moment as the check of what an earlier command left, or as a room is
   dropped, or as you stop it.  The record of a command is no longer freed

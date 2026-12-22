@@ -5932,19 +5932,21 @@ static void test_an_installed_helper_is_used_where_it_lies(void)
 	wpe_run_dir_set(root);
 }
 
-/* @scenario SC-ai-contain-helper-copy-noexec */
-static void test_a_session_copy_that_cannot_run_refuses_with_a_sentence(void)
+/** helper_noexec_refusal_check - A session copy of the helper that cannot be run refuses with a whole sentence.
+    @folder: the name of the editor's private folder under the row's root; a long one makes a sentence that
+    names two long paths, which no field of the layer may cut. */
+static void helper_noexec_refusal_check(const char *folder)
 {
-	char room[PATH_MAX], tree[PATH_MAX], helper[PATH_MAX], ws[PATH_MAX], out[PATH_MAX], why[200];
+	char room[PATH_MAX], tree[PATH_MAX], helper[PATH_MAX], ws[PATH_MAX], out[PATH_MAX], why[WPE_CONTAIN_NOTE_MAX];
 	WpeContainView v;
 	WpeContainSystem sys;
 	WpeChildSpec spec;
 
 	wpe_contain_helper_copy_reset();      /* the first start of a session: no copy is made yet */
-	snprintf(room, sizeof room, "%s/helper-noexec", root);
+	snprintf(room, sizeof room, "%s/%s", root, folder);
 	make_dir(room);
 	wpe_run_dir_set(room);
-	snprintf(tree, sizeof tree, "%s/tree", root);
+	snprintf(tree, sizeof tree, "%s/%s-tree", root, folder);
 	make_dir(tree);
 	snprintf(helper, sizeof helper, "%s/%s", tree, WPE_CONTAIN_HELPER_NAME);
 	mk_file(helper, "helper");
@@ -5953,6 +5955,8 @@ static void test_a_session_copy_that_cannot_run_refuses_with_a_sentence(void)
 	    wpe_contain_helper_run_in(helper, 1, out, sizeof out, why, sizeof why), -1);
 	chk_true("the sentence names the helper", strstr(why, helper) != NULL);
 	chk_true("and the copy this session would have run", strstr(why, room) != NULL);
+	chk_true("and the sentence is whole: it ends as it was written",
+	         strstr(why, "is the system's.") != NULL);
 	snprintf(out, sizeof out, "%s/%s", room, WPE_CONTAIN_HELPER_NAME);
 	chk_true("no copy that cannot be run is left in the room", access(out, F_OK) != 0);
 	unsetenv(WPE_CONTAIN_ENV_FORCE);
@@ -5968,6 +5972,23 @@ static void test_a_session_copy_that_cannot_run_refuses_with_a_sentence(void)
 	         v.refused_why != NULL && strcmp(v.refused_say, why) == 0);
 	wpe_contain_view_free(&v);
 	wpe_run_dir_set(root);
+}
+
+/** The name of the long folder of the row below: well over what the field of the sentence once held. */
+#define HELPER_LONG_FOLDER \
+	"helper-noexec-in-a-folder-with-a-very-long-name-0123456789-0123456789-0123456789-0123456789-" \
+	"0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789"
+
+/* @scenario SC-ai-contain-helper-copy-noexec */
+static void test_a_session_copy_that_cannot_run_refuses_with_a_sentence(void)
+{
+	helper_noexec_refusal_check("helper-noexec");
+}
+
+/* @scenario SC-ai-contain-helper-copy-noexec-long */
+static void test_the_helper_refusal_names_both_paths_whole_in_a_long_folder(void)
+{
+	helper_noexec_refusal_check(HELPER_LONG_FOLDER);
 }
 
 /* @scenario SC-ai-contain-helper-copy-once */
@@ -9826,6 +9847,7 @@ int main(int argc, char **argv)
 	test_without_the_helper_the_notice_says_places_are_not_checked();
 	test_an_installed_helper_is_used_where_it_lies();
 	test_a_session_copy_that_cannot_run_refuses_with_a_sentence();
+	test_the_helper_refusal_names_both_paths_whole_in_a_long_folder();
 	test_a_session_copy_that_went_away_is_not_made_again_from_the_writable_helper();
 	test_the_probe_line_names_what_the_system_gives_and_the_package_it_lacks();
 	test_the_probe_line_names_packages_only_on_linux();

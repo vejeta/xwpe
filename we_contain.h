@@ -514,12 +514,12 @@ typedef struct WpeContainView {
  char refused_place[WPE_PATH_SIZE]; /* host command: the first listed folder the place gate refused ("" for none) ... */
  const char *refused_why;        /* ... the words that say why, and */
  const char *refused_key;        /* ... the key that listed it */
- char refused_say[640];          /* the whole sentence of a refusal that names two paths ("" for the plan's own format) */
+ char refused_say[WPE_CONTAIN_NOTE_MAX]; /* the whole sentence of a refusal that names two paths ("" for the plan's own format) */
  WpeContainList hidden;          /* the real paths the view keeps hidden at every path that reaches them */
  WpeContainReach *others;        /* the other paths of those places, made once for the view */
  size_t others_n, others_cap;
  int hidden_made;
- char reach_failed[160];         /* the words when the mount table could not be read or understood ("" for none) */
+ char reach_failed[WPE_CONTAIN_NOTE_MAX]; /* the words when the mount table could not be read or understood ("" for none) */
  WpeContainList credential_listed; /* credential places the user named themself in a place list: shown, and said in the pane */
  WpeContainList links;           /* names recreated as links after the masks ... */
  WpeContainList link_targets;    /* ... to these places, in the same order */
@@ -620,7 +620,7 @@ typedef struct WpeContainSystem {
  char helper[WPE_PATH_SIZE];     /* the helper this session runs: its own copy of the one found, when that
                                     lies where a command can write it (wpe_contain_helper_run_in) */
  char helper_found[WPE_PATH_SIZE]; /* the helper as it was found on disk, when `helper` is a copy of it, else "" */
- char helper_refusal[200];       /* why the helper that was found cannot be run this session (its copy cannot
+ char helper_refusal[WPE_CONTAIN_NOTE_MAX];   /* why the helper that was found cannot be run this session (its copy cannot
                                     be run), as the sentence a start is refused with, or "" */
  char ip_path[WPE_PATH_SIZE];    /* the program that blackholes routes for the open network */
  char why[200];                  /* what is missing, as a sentence, or "" */
