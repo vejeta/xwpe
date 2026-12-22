@@ -19,6 +19,7 @@ from wpe_driver import WpeSession, wait_until  # noqa: E402
 EXIT_DEADLINE_S = 10
 EXIT_TURN_S = 0.1    # how often the end of the editor is looked for
 VICTIM_TEXT = "keep me\n"
+RUN_RECORDS = "run"  # the state folder's place for the records of run folders
 
 
 def _state_env(tmp_path):
@@ -70,4 +71,5 @@ def test_a_crash_does_not_write_through_a_planted_link(tmp_path):
         assert _crash(w) == -signal.SIGSEGV
     assert victim.read_text() == VICTIM_TEXT, "the crash wrote through the planted link"
     assert os.path.islink(planted)
-    assert os.listdir(folder) == [os.path.basename(planted)]
+    # The record of the run folder is there too: a crash leaves it for the next start.
+    assert [n for n in os.listdir(folder) if n != RUN_RECORDS] == [os.path.basename(planted)]
