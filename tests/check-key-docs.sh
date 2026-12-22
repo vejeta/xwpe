@@ -105,7 +105,7 @@ names() {
       line = $0
       while (match(line, /@kbd\{[^{}]*\}/)) {
         pick(substr(line, RSTART + 5, RLENGTH - 6))
-        line = substr(line, RSTART + RLENGTH)
+        line = substr(line, RSTART + RLENGTH)   # linear: one line of a page
       }
       next
     }
@@ -113,7 +113,7 @@ names() {
       line = $0
       while (match(line, /`[^`]+`/)) {
         span = substr(line, RSTART + 1, RLENGTH - 2)
-        line = substr(line, RSTART + RLENGTH)
+        line = substr(line, RSTART + RLENGTH)   # linear: one line of a page
         # the key at the front of the span: a key, then perhaps one character
         if (span ~ /^(Ctrl|Alt|Shift)-[^ ]+ [^ ]( |$)/) { split(span, w, " "); span = w[1] " " w[2] }
         else if (span ~ /^Sun [A-Z][a-z]+( |$)/) { split(span, w, " "); span = w[1] " " w[2] }
@@ -135,7 +135,7 @@ help_names() {
       line = $0; sub(/^ +/, "", line)
       cut = index(line, "  ")
       if (cut > 0) {
-        tail = substr(line, cut); sub(/^ +/, "", tail)
+        tail = substr(line, cut); sub(/^ +/, "", tail)   # linear: one line of the help
         line = substr(line, 1, cut - 1)
         # a chord is written with two blanks before its letter: Ctrl K  B
         if (line ~ /^(Ctrl|Alt) [KOGQA]$/ && tail ~ /^[A-Za-z0-9?,.]( |$)/) line = line " " substr(tail, 1, 1)
