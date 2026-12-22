@@ -1148,7 +1148,9 @@ class Rows:
             self.del_nchar(x, y, self._char_bytes_at(x, y))
             self.ins_nchar(bytes([c]), x, y)
             self.st.x -= 1
-        else:
+        elif self.bufs[y][x] != c:
+            # a byte typed over itself changes nothing and is not counted
+            # (compatibility chapter: it does not mark the window modified)
             self.count(SAVE_PER_CHAR)
             self.bufs[y][x] = c
         self.st.x += 1
