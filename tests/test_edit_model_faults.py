@@ -1,0 +1,104 @@
+"""The fault sweep: an action that runs out of memory is made whole or not at
+all, at every allocation it takes.
+
+For each of the text owner's fault points (XWPE_TEST_FAULT=<point>:<n>, the
+allocations refused from the n-th of the first such action on) the keys that
+reach it are run on the editor with n = 1, 2, ... until the action goes
+through.  A refused run leaves the text, the cursor, the block and both undo
+lists as they were and says so on the status row; a run that went through
+gives the text and the block the model predicts.  The point counts: n stops
+at the first run that is not refused, and the sweep fails when that is not
+reached within the bound.
+
+Each point is one row, in the keys of the Borland style, with the Modern
+style for the comment commands and the Selection block mode for a
+replacement.
+"""
+import pytest
+
+pytest.importorskip("pyte")
+
+from edit_model import keymap, model  # noqa: E402
+from edit_model.oracle import EditSession  # noqa: E402
+
+TEXT = ("int main(void)\n{\n    int a = 1;\n    foo(a);\n    bar(a);\n    baz(a);\n"
+        "    return 0;\n}\n")
+SELECTION_RC = "[General]\nOptions2 : 1048\n"
+# The most allocations an action here takes; a sweep that is still refused at
+# this n has found an action that never goes through.
+SWEEP_BOUND = 60
+
+SELECTION_BLOCK = [("down", None), ("shift_down", None), ("shift_down", None)]
+MARK_THREE_ROWS = [("down", None), ("block_begin", None), ("down", None), ("down", None),
+                   ("block_end", None)]
+# point: (key style, xwperc, the keys before, the action under the fault)
+POINTS = {
+    "block-move": (keymap.STYLE_OLD, None, MARK_THREE_ROWS + [("down", None), ("down", None),
+                                                               ("right", None)],
+                   ("block_move", None)),
+    "block-copy": (keymap.STYLE_OLD, None, MARK_THREE_ROWS + [("down", None), ("down", None),
+                                                               ("right", None)],
+                   ("block_copy", None)),
+    "shift": (keymap.STYLE_OLD, None, MARK_THREE_ROWS, ("block_indent", None)),
+    "help-marks": (keymap.STYLE_OLD, None,
+                   [("down", None), ("down", None), ("block_begin", None), ("right", None),
+                    ("right", None),
+                    ("right", None), ("block_end", None)], ("help_highlight", None)),
+    "enter": (keymap.STYLE_OLD, None, [("down", None), ("down", None), ("end", None)],
+              ("enter", None)),
+    "indent": (keymap.STYLE_OLD, None, [("down", None), ("down", None), ("home", None)],
+               ("tab", None)),
+    "replace": (keymap.STYLE_OLD, SELECTION_RC, SELECTION_BLOCK, ("type", b"Q")),
+    "undo": (keymap.STYLE_OLD, None, [("down", None), ("type", b"x"), ("type", b"y")],
+             ("undo", None)),
+    "redo": (keymap.STYLE_OLD, None, [("down", None), ("type", b"x"), ("undo", None)],
+             ("redo", None)),
+    "comment": (keymap.STYLE_MODERN, None, [("down", None), ("down", None), ("down", None)],
+                ("comment_toggle", None)),
+    "change-all": (keymap.STYLE_OLD, None, [],
+                   ("replace_all", (b"a", b"Q"))),
+}
+
+
+def _send(s, style, name, arg):
+    return s.send(keymap.keys_for(style, name, arg)).win
+
+
+def _same_state(a, b):
+    return (list(a.lines), a.cursor, a.mb, a.me, a.ud, a.rd) == \
+        (list(b.lines), b.cursor, b.mb, b.me, b.ud, b.rd)
+
+
+@pytest.mark.parametrize("point", sorted(POINTS))
+def test_an_action_is_made_whole_or_not_at_all_at_every_allocation(tmp_path, point):
+    style, rc, before_keys, (name, arg) = POINTS[point]
+    rc = rc if rc is not None else keymap.xwperc_for(style)
+    refused = 0
+    for n in range(1, SWEEP_BOUND + 1):
+        env = {"XWPE_TEST_FAULT": "%s:%d" % (point, n)}
+        folder = tmp_path / ("n%d" % n)
+        folder.mkdir()
+        with EditSession(str(folder), TEXT, filename="t.c", xwperc=rc,
+                         env_extra=env) as s:
+            st = model.state_from_window(s.last.win, model.Options.from_xwperc(rc),
+                                         clip=s.last.windows.get(0))
+            for k_name, k_arg in before_keys:
+                _send(s, style, k_name, k_arg)
+                st.view = s.last.win.view
+                st = model.apply(st, model.Action(keymap.model_action(k_name), k_arg))
+            start = s.last.win
+            st.view = start.view
+            want = model.apply(st, model.Action(keymap.model_action(name), arg))
+            got = _send(s, style, name, arg)
+            says_nomem = model.STATUS_NOMEM in "\n".join(s.display()[-2:])
+            if says_nomem:
+                refused += 1
+                assert _same_state(got, start), \
+                    "%s refused at allocation %d changed the window" % (point, n)
+                continue
+            assert list(got.lines) == want.lines(), \
+                "%s at n=%d: the text is neither as it was nor as the action makes it" % (point, n)
+            break
+    else:
+        pytest.fail("%s was still refused at n=%d" % (point, SWEEP_BOUND))
+    assert refused >= 1, "%s never took an allocation the hook could refuse" % point
