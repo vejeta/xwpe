@@ -158,3 +158,19 @@ def test_the_help_page_on_the_second_style_names_no_key_the_table_does_not_bind(
             named.append(m.group(0))
     wrong = [k for k in named if k not in spelled]
     assert not wrong, "the Help page names keys the table does not bind: %r" % wrong
+
+
+OLD_OPTION_FILE = b"/.xwpe/xwperc"
+OPTION_FILE_PATH = b"\x0f~/.config/xwpe/xwperc\x05"
+
+
+def test_the_help_page_names_the_option_file_the_editor_reads():
+    """The personal option file is ~/.config/xwpe/xwperc (under $XDG_CONFIG_HOME
+    when that is set), as we_main.c reads it; the Help page named a folder the
+    editor has not read since 1.6.  The path keeps its emphasis bytes, so the
+    viewer shows it as it shows the other names."""
+    with open(HELP, "rb") as fh:
+        text = fh.read()
+    assert OLD_OPTION_FILE not in text, "the Help page names the old option file place"
+    assert text.count(OPTION_FILE_PATH) == 2, "the personal option file is not named with its emphasis"
+    assert b"$XDG_CONFIG_HOME" in text, "the Help page does not say where $XDG_CONFIG_HOME moves it"

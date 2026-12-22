@@ -176,7 +176,7 @@
 
        -sf file
               file  will  be  used instead of the personal option
-              file, $HOME/.xwpe/xwperc.
+              file, ~/.config/xwpe/xwperc.
 
        -so    The default options are used. The option file  will
               not be read.
@@ -207,10 +207,11 @@
      The initialization files
 
      On  startup  (subject  to  the  -sf and -so options), xwpe
-     reads the personal initialization file $HOME/.xwpe/xwperc.
+     reads the personal initialization file ~/.config/xwpe/xwperc.
      If  no  such  file  exists, the system wide initialization
      file, /usr/local/lib/xwpe/xwperc,  is  read.   If  neither
-     file exists, the default options will be used.
+     file exists, the default options will be used.  A set
+     $XDG_CONFIG_HOME takes the place of ~/.config.
 
      xwperc  is a text file written by the programming environ-
      ment.  Although modification by hand is possible  comments

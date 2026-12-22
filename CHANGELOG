@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The Help page named $HOME/.xwpe/xwperc as the personal option file, a place
+  the editor has not read since 1.6.  It names ~/.config/xwpe/xwperc and says
+  that $XDG_CONFIG_HOME takes the place of ~/.config.
 * A TMPDIR that names no folder, or one you cannot write, no longer sends the
   editor's scratch files to /tmp in silence: the bottom row says what TMPDIR
   said, why it was not used and where the folder is instead, and what to do.
