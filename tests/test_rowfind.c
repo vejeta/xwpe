@@ -2557,40 +2557,95 @@ static int exhaust_backward(const FIND *fd, const unsigned char *row, int len, i
 #define PERF_UNIT_BYTES 5
 #define PERF_UNIT_ROW_LEN 20000
 #define PERF_UNIT_HITS 4000
-#define PERF_EXHAUST_BOUND_MS 50.0
+/* How many times the work of a plain read of the row for each hit (the yardstick below) a search backward to
+   exhaustion may cost.  The search is allowed to look at the row once for each hit, as the yardstick does; a
+   search that converts or checks the whole row for each hit costs a multiple of that, well past this.  The
+   yardstick is run on the same machine, so a slow or a loaded one moves both and a bound in milliseconds,
+   which failed at 108 ms on OpenBSD against 1.3 ms here, is not needed. */
+#define PERF_YARDSTICK_RATIO_MAX 40.0
+#define PERF_RUNS 3
+#define PERF_YARDSTICK_FLOOR_MS 0.2
+
+/** perf_yardstick_ms - The time to read a row of PERF_UNIT_ROW_LEN bytes once for each of its hits.
+ * It is a compare of the row with a copy of itself, the cheapest thing a search can do for each hit. */
+static double perf_yardstick_ms(void)
+{
+ unsigned char *a = malloc(PERF_UNIT_ROW_LEN), *b = malloc(PERF_UNIT_ROW_LEN);
+ volatile int sink = 0;
+ double best = 0, t0, ms;
+ int run, hit;
+
+ memset(a, 'b', PERF_UNIT_ROW_LEN);
+ memset(b, 'b', PERF_UNIT_ROW_LEN);
+ for (run = 0; run < PERF_RUNS; run++)
+ {
+  t0 = now_ms();
+  for (hit = 0; hit < PERF_UNIT_HITS; hit++)
+  {
+   b[hit % PERF_UNIT_ROW_LEN] = (unsigned char)('b' + (hit & 1));   /* the compare cannot be hoisted */
+   sink += memcmp(a, b, PERF_UNIT_ROW_LEN);
+  }
+  ms = now_ms() - t0;
+  if (run == 0 || ms < best)
+   best = ms;
+ }
+ free(a);
+ free(b);
+ return(best > PERF_YARDSTICK_FLOOR_MS ? best : PERF_YARDSTICK_FLOOR_MS);
+}
+
+/** perf_exhaust_ms - The least of PERF_RUNS runs of backward-to-exhaustion over a row of one unit.
+ * @fd: the search; @unit: PERF_UNIT_BYTES bytes, the last one the `a` found once per unit; @len: the row's
+ * length; @hits: receives the hits of the last run. */
+static double perf_exhaust_ms(const FIND *fd, const unsigned char unit[PERF_UNIT_BYTES], int len, int *hits)
+{
+ unsigned char *row = malloc((size_t)len + 2);
+ double best = 0, t0, ms;
+ int i, run, calls;
+
+ for (i = 0; i < len; i++)
+  row[i] = unit[i % PERF_UNIT_BYTES];
+ row[len] = '\n';
+ row[len + 1] = '\0';
+ for (run = 0; run < PERF_RUNS; run++)
+ {
+  calls = 0;
+  t0 = now_ms();
+  *hits = exhaust_backward(fd, row, len, &calls);
+  ms = now_ms() - t0;
+  if (run == 0 || ms < best)
+   best = ms;
+ }
+ free(row);
+ return(best);
+}
 
 /** perf_unit_row - Backward to exhaustion over a long row made of one unit.
  * @what: names the row in the log; @unit: PERF_UNIT_BYTES bytes, the last one
- * the `a` that is found once per unit.
+ * the `a` that is found once per unit; @fd: the search.
  *
  * A Change All from the end of a long Latin-1 file, or of one with accented
- * letters, must cost the window of each step and not the whole row: the same
- * bound as the ASCII row, whatever the row holds. */
-static void perf_unit_row(const char *what, const unsigned char unit[PERF_UNIT_BYTES])
+ * letters, must cost the window of each step and not the whole row, whatever
+ * the row holds.  The time is held against a yardstick of the same machine,
+ * not against a number of milliseconds. */
+static void perf_unit_row(const char *what, const unsigned char unit[PERF_UNIT_BYTES], const FIND *fd)
 {
- unsigned char *row = malloc((size_t)PERF_UNIT_ROW_LEN + 2);
- int i, calls = 0, hits;
- double t0, ms;
+ int hits;
+ double yard = perf_yardstick_ms();
+ double ms = perf_exhaust_ms(fd, unit, PERF_UNIT_ROW_LEN, &hits);
  char msg[200];
 
- for (i = 0; i < PERF_UNIT_ROW_LEN; i++)
-  row[i] = unit[i % PERF_UNIT_BYTES];
- row[PERF_UNIT_ROW_LEN] = '\n';
- row[PERF_UNIT_ROW_LEN + 1] = '\0';
- t0 = now_ms();
- hits = exhaust_backward(fd_for("a", SW_CASE), row, PERF_UNIT_ROW_LEN, &calls);
- ms = now_ms() - t0;
- printf("perf [%s]: backward to exhaustion, 20000 bytes, %s: %d hits in %.1f ms\n",
-        pass_name, what, hits, ms);
+ printf("perf [%s]: backward to exhaustion, 20000 bytes, %s: %d hits in %.1f ms (a read of the row for each hit: %.1f ms)\n",
+        pass_name, what, hits, ms, yard);
  checks++;
  if (hits != PERF_UNIT_HITS)
   fail("perf: wrong number of hits");
- if (perf_wanted() && ms > PERF_EXHAUST_BOUND_MS)
+ if (perf_wanted() && ms > PERF_YARDSTICK_RATIO_MAX * yard)
  {
-  snprintf(msg, sizeof msg, "perf: backward over %s took %.1f ms, bound 50", what, ms);
+  snprintf(msg, sizeof msg, "perf: backward over %s took %.1f ms, more than %.0f times the %.1f ms of a read of "
+           "the row for each hit", what, ms, PERF_YARDSTICK_RATIO_MAX, yard);
   fail(msg);
  }
- free(row);
 }
 
 static void perf_forward_rows(void);
@@ -2603,41 +2658,20 @@ static void perf_rows(void)
  char msg[200];
 
  /* the shape the review measured: 20000 bytes, 4000 hits, backward to the start */
- len = 20000;
- row = malloc((size_t)len + 2);
- for (i = 0; i < len; i++)
-  row[i] = (i % 5 == 4) ? 'a' : 'b';
- row[len] = '\n';
- row[len + 1] = '\0';
  {
+  static const unsigned char ascii_unit[PERF_UNIT_BYTES] = { 'b', 'b', 'b', 'b', 'a' };
   static const unsigned sws[] = { SW_CASE, SW_CASE | SW_REGEX, 0 };
   static const char *names[] = { "plain", "regular", "plain ICASE" };
 
   for (i = 0; i < 3; i++)
-  {
-   calls = 0;
-   t0 = now_ms();
-   hits = exhaust_backward(fd_for("a", sws[i]), row, len, &calls);
-   ms = now_ms() - t0;
-   printf("perf [%s]: backward to exhaustion, 20000 bytes, %s: %d hits in %.1f ms\n",
-          pass_name, names[i], hits, ms);
-   checks++;
-   if (hits != 4000)
-    fail("perf: wrong number of hits");
-   if (perf_wanted() && ms > 50.0)
-   {
-    snprintf(msg, sizeof msg, "perf: backward %s took %.1f ms, bound 50", names[i], ms);
-    fail(msg);
-   }
-  }
+   perf_unit_row(names[i], ascii_unit, fd_for("a", sws[i]));
  }
- free(row);
  {
   static const unsigned char latin1_unit[PERF_UNIT_BYTES] = { 0xE9, 'b', 'b', 'b', 'a' };
   static const unsigned char utf8_unit[PERF_UNIT_BYTES] = { 0xC3, 0xA9, 'b', 'b', 'a' };
 
-  perf_unit_row("Latin-1 bytes", latin1_unit);
-  perf_unit_row("accented letters", utf8_unit);
+  perf_unit_row("Latin-1 bytes", latin1_unit, fd_for("a", SW_CASE));
+  perf_unit_row("accented letters", utf8_unit, fd_for("a", SW_CASE));
  }
  /* the 2000-byte shape: every byte a hit of `.`, and `a*` on a row of a */
  len = 2000;
