@@ -22,6 +22,7 @@
 #include "../we_endwork.h"
 #include "../we_fit.h"
 #include "../we_places.h"
+#include "linebuf.h"
 #include "seam_arm.h"
 
 /** What the seam owner is told this test is called. */
