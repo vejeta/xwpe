@@ -102,3 +102,19 @@ def test_the_close_button_with_the_quit_question_open_leaves_it_alone(xserver, x
         "the second close should leave the one question as it is: the "
         "editor's exit status %r, pixels changed since the question %d, the "
         "file on disk unchanged=%s" % (ended, moved, on_disk == before_text))
+
+
+# @scenario SC-editor-end-90
+def test_esc_after_the_close_button_paints_the_whole_screen_again(xserver, xwpe):
+    """The window manager's close with an unsaved file opens the question; Esc
+    gives it up.  The screen is the one from before the question, cursor, scroll
+    bars and all: nothing of the box or of a half drawn frame is left."""
+    xwpe.type(TYPED)
+    plain = xwpe.screenshot()
+    _close_as_the_window_manager(xserver, int(xwpe.win))
+    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) > QUESTION_PIXELS,
+             "the question to be on screen", ANSWER_S)
+    xwpe.key("Escape")
+    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) <= SAME_PIXELS,
+             "the screen to be as it was before the question", ANSWER_S)
+    assert xwpe.proc.poll() is None

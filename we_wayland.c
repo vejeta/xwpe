@@ -2695,7 +2695,7 @@ static int e_w_getch(void)
    extern int e_quit(FENSTER *);
    WpeWl.running = 1;
    e_quit(WpeEditor->f[WpeEditor->mxedt]);
-   e_refresh();
+   e_paint_after_close_box();
    continue;
   }
   wait_mark = wpe_paint_wait_begin();

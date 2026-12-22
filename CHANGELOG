@@ -2550,8 +2550,12 @@ Changes
   only the newest, and a save of one asks for a name.  A question too long for
   the screen is cut in its middle, so its first lines and what it asks stay on
   the screen, and a screen with room for fewer than three lines takes Esc
-  alone.  In a build that checks
-  headers, No at the question about a header builds nothing.  Rows:
+  alone.  When all 36 names of a rescue copy are taken the newest text
+  replaces the oldest copy and the report names it.  In a build that checks
+  headers, No at the question about a header builds nothing.  After the
+  close button of the window (X11, Wayland) opened the quit question and
+  Esc gave it up, the screen kept the bars as plain cells and lost the
+  cursor; it is painted whole again.  Rows:
   tests/test_bak_stem.py, tests/test_editor_end_changed.py.
 
 * The copy the assistant or a hosted engine keeps of your text now ends in

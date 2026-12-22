@@ -2494,6 +2494,7 @@ int e_x_getch()
         report.xclient.data.l[0] == WpeXInfo.delete_atom))
      {
       e_quit(WpeEditor->f[WpeEditor->mxedt]);
+      e_paint_after_close_box();
      }
     }
     break;

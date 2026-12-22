@@ -5160,6 +5160,35 @@ void e_window_thumbs_show(FENSTER *f)
    1, f->fb->em.fb, b->mx.x, f->e.x - f->a.x - 1, s->c.x, e_thumb_cell_h);
 }
 
+/**
+ * e_paint_after_close_box - Paint the window on top again once the quit that
+ * a window manager's close request ran has been answered.
+ *
+ * The close request runs the quit's boxes inside the read of events, where the
+ * loop that waits for a key does not paint.  Cancel gave the screen back as the
+ * box saved it, with the window's bars as plain cells and no cursor.  The
+ * frame, the bars and the cursor are drawn as a key would leave them, so a user
+ * who gives the question up finds the screen whole.  Called by every display
+ * that takes the close request in its event read (X11, Wayland).
+ */
+void e_paint_after_close_box(void)
+{
+ FENSTER *top;
+
+ if (WpeEditor == NULL || WpeEditor->mxedt < 1)
+  return;
+ top = WpeEditor->f[WpeEditor->mxedt];
+ if (top == NULL || !DTMD_ISTEXT(top->dtmd))
+ {
+  e_refresh();
+  return;
+ }
+ e_ed_rahmen(top, 1);
+ fk_cursor(1);                  /* the box hid it */
+ e_cursor(top, 1);
+ e_refresh();
+}
+
 void e_cursor(FENSTER *f, int sw)
 {
  BUFFER *b = e_window_text(f);
