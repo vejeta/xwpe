@@ -2388,7 +2388,7 @@ static int buffer_splice_prepare(BUFFER *b, int y, int n_del, int n_ins, int nbr
                                  int records, int detach, Undo *pocket_room,
                                  BufferSpliceMem *m)
 {
- int rows_out = brp_count_in(buffer_brp(b), y, y + n_del);
+ int rows_out = brp_count_in(buffer_brp(b), y, y + n_del + 1);   /* and the row below it */
 
  if (buffer_splice_take(b, b->mxlines, n_del, n_ins, nbrk, rows_out, records, detach, m)
      != E_BUFFER_OK)
@@ -2414,25 +2414,53 @@ static int buffer_row_stops_being_line(const BUFFER *b, int y, int rel, const ST
  return(buffer_row_ends_line(&b->bf[y + rel - 1]) && !buffer_row_ends_line(&lines[rel - 1]));
 }
 
+/* Is the row just below the span a line now and, once @lines stand in the
+   span, a row that goes on the one above?  That happens when the span ends
+   as a line did and ends as a row that goes on after it: a join whose line
+   wraps, Ctrl-Y on the last row of a line, a Return at a wrap.  The row above
+   the first row of an empty span, or of a span that puts in no row, is the
+   row above the span. */
+static int buffer_row_below_stops_being_line(const BUFFER *b, int y, int n_del, int n_ins,
+                                             const STRING *lines)
+{
+ int above_old, above_new;
+
+ if (y + n_del >= b->mxlines)
+  return(0);
+ above_old = n_del > 0 ? buffer_row_ends_line(&b->bf[y + n_del - 1])
+                       : (y <= 0 || buffer_row_ends_line(&b->bf[y - 1]));
+ above_new = n_ins > 0 ? buffer_row_ends_line(&lines[n_ins - 1])
+                       : (y <= 0 || buffer_row_ends_line(&b->bf[y - 1]));
+ if (n_ins > 0 && lines[n_ins - 1].len == 0)
+  above_new = 1;       /* a row with nothing in it is a blank line the caller is about to fill */
+ return(above_old && !above_new);
+}
+
 /* The margin: rows on removed lines leave it (into the record, the pocket,
    the detach's hands, or nobody), and so do the rows that stop being a line
-   (a join whose line wraps), whatever joins them; rows below move, rows from
-   brk[] arrive.  @lines: the rows of the span to come, not in the table yet. */
+   (a join whose line wraps), whatever joins them, the row below the span
+   among them; rows below move, rows from brk[] arrive.  @lines: the rows of
+   the span to come, not in the table yet.  @replaying: the record being
+   replayed may name the row below the span. */
 static void buffer_brp_move(BUFFER *b, int y, int n_del, int n_ins, int changed,
                             const STRING *lines, const int *brk, int nbrk, BufferSpliceMem *m,
-                            Undo *pocket, int *brk_out, int *nbrk_out)
+                            Undo *pocket, int *brk_out, int *nbrk_out, int replaying)
 {
  int *brp = buffer_brp(b);
- int i, k, row, goes;
+ int i, k, row, goes, below_goes = 0;
 
  if (brp == NULL)
   return;
+ if (brk_out == NULL && (m->rec != NULL || replaying))
+  below_goes = buffer_row_below_stops_being_line(b, y, n_del, n_ins, lines);
  for (i = 1, k = 1; i <= brp[0]; i++)
  {
   row = brp[i];
   goes = (row >= y + changed && row < y + n_del);
   if (row >= y && row < y + changed)
    goes = buffer_row_stops_being_line(b, y, row - y, lines);
+  if (row == y + n_del && below_goes)
+   goes = 1;
   if (goes)
   {
    m->removed[m->nremoved++] = row;
@@ -2452,8 +2480,10 @@ static void buffer_brp_move(BUFFER *b, int y, int n_del, int n_ins, int changed,
  for (i = 0; i < nbrk && brk != NULL; i++)
  {
   row = y + brk[i];
-  if (brk[i] < 0 || brk[i] >= n_ins || brp_has(brp, row))
+  if (brk[i] < 0 || brk[i] > n_ins || brp_has(brp, row))
    continue;
+  if (brk[i] == n_ins && !(replaying && row < b->mxlines + n_ins - n_del))
+   continue;       /* only a replay gives back the row below the span, and it has one */
   brp[++brp[0]] = row;
   m->added[m->nadded++] = row;
  }
@@ -2572,7 +2602,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
   buffer_brp_rewrite(b, y, n_del, n_ins, brk, nbrk, m);
  else
   buffer_brp_move(b, y, n_del, n_ins, brp_changed, lines, brk, nbrk, m, pocket, brk_out,
-                  nbrk_out);
+                  nbrk_out, step == E_BUFFER_STEP_REPLAY);
  for (i = 0; i < n_del; i++)
  {
   if (m->rec != NULL)
@@ -3469,7 +3499,7 @@ static int buffer_txn_rows_bound(BUFFER *b, int n_del)
 {
  if (buffer_brp(b) == NULL)
   return(0);
- return(n_del);
+ return(n_del + 1);       /* the row below the span may stop being a line */
 }
 
 static int buffer_txn_is_move(const WpeBufferTxnSplice *sp);
@@ -3976,25 +4006,64 @@ static int buffer_txn_span_settles(const WpeBufferTxnSpan *span, int *y)
    it) or only move it (all end above it), so the rows of one Undo, which
    lie in order, cost a step or two each.  Return:
    E_BUFFER_OK, or E_BUFFER_RANGE for a row past the end or behind a move. */
+static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBufferTxnSpan *span,
+                                int y, const STRING **line, int *has_row);
+
 static int buffer_txn_view(WpeBufferTxn *t, BUFFER *b, int y, const STRING **line,
                            int *has_row)
 {
- const STRING *found = NULL;
- const WpeBufferTxnSpan *span;
  WpeBufferTxnBuffer *e = buffer_txn_entry(t, b);
- WpeBufferTxnSplice *sp;
- int i, rel, row = 0, *brp;
 
  if (y < 0 || y >= buffer_txn_lines_now(t, b))
   return(E_BUFFER_RANGE);
- sp = NULL;
- span = NULL;
- i = BUFFER_TXN_NO_ITEM;
- if (e != NULL)
+ if (e == NULL)
+  return(buffer_txn_view_from(t, b, BUFFER_TXN_NO_ITEM, NULL, y, line, has_row));
+ return(buffer_txn_view_from(t, b, e->last, &e->span, y, line, has_row));
+}
+
+/* Does item @sp make the row just below its span stop being a line, as the
+   commit does (buffer_row_below_stops_being_line)?  The rows above the span
+   are read as the items before it leave them. */
+static int buffer_txn_below_goes(WpeBufferTxn *t, BUFFER *b, const WpeBufferTxnSplice *sp)
+{
+ const STRING *l;
+ int lines = buffer_txn_item_lines(sp), above_old, above_new, hr, y_above;
+
+ if (sp->detach || buffer_brp(sp->b) == NULL ||
+     (sp->m.rec == NULL && sp->step != E_BUFFER_STEP_REPLAY))
+  return(0);
+ above_old = 1;
+ y_above = sp->n_del > 0 ? sp->y + sp->n_del - 1 : sp->y - 1;
+ if (y_above >= 0 &&
+     buffer_txn_view_from(t, b, sp->prev, &sp->before, y_above, &l, &hr) == E_BUFFER_OK)
+  above_old = buffer_row_ends_line(l);
+ above_new = above_old;
+ if (lines == 0 && sp->y > 0 &&
+     buffer_txn_view_from(t, b, sp->prev, &sp->before, sp->y - 1, &l, &hr) == E_BUFFER_OK)
+  above_new = buffer_row_ends_line(l);
+ else if (lines == 0)
+  above_new = 1;
+ if (lines > 0)
  {
-  span = &e->span;
-  i = e->last;
+  l = buffer_txn_item_line(sp, lines - 1);
+  above_new = buffer_row_ends_line(l) || l->len == 0;
  }
+ return(above_old && !above_new);
+}
+
+/* The walk of buffer_txn_view from item @i (the newest to look at) with the
+   span the items up to it make, for row @y as they leave it.  A row an item
+   changed in place keeps its breakpoint unless it stops being a line, the
+   rule the commit has (buffer_row_stops_being_line): the view asks for the
+   row above as it stood before the item. */
+static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBufferTxnSpan *span,
+                                int y, const STRING **line, int *has_row)
+{
+ const STRING *found = NULL, *above_before;
+ WpeBufferTxnSplice *sp;
+ int rel, row = 0, *brp, dropped = 0, kept = 0, above_row;
+
+ sp = NULL;
  for (; i >= 0; i = sp->prev)
  {
   if (buffer_txn_span_settles(span, &y))
@@ -4011,6 +4080,11 @@ static int buffer_txn_view(WpeBufferTxn *t, BUFFER *b, int y, const STRING **lin
   }
   if (y >= sp->y + buffer_txn_item_lines(sp))
   {
+   if (y == sp->y + buffer_txn_item_lines(sp) && !dropped && buffer_txn_below_goes(t, b, sp))
+   {
+    dropped = 1;           /* the row below the item stops being a line */
+    kept = row;
+   }
    y += sp->n_del - buffer_txn_item_lines(sp);
    continue;
   }
@@ -4019,10 +4093,19 @@ static int buffer_txn_view(WpeBufferTxn *t, BUFFER *b, int y, const STRING **lin
    found = buffer_txn_item_line(sp, rel);
   if (buffer_txn_item_row(sp, rel))
    row = 1;
+  if (rel > 0 && rel < buffer_txn_item_changed(sp) && !dropped &&
+      buffer_txn_view_from(t, b, sp->prev, &sp->before, sp->y + rel - 1, &above_before,
+                           &above_row) == E_BUFFER_OK &&
+      buffer_row_ends_line(above_before) &&
+      !buffer_row_ends_line(buffer_txn_item_line(sp, rel - 1)))
+  {
+   dropped = 1;            /* the row stops being a line: its breakpoint is away */
+   kept = row;
+  }
   if (rel >= buffer_txn_item_changed(sp))
   {
    *line = found;
-   *has_row = row;
+   *has_row = dropped ? kept : row;
    return(E_BUFFER_OK);
   }
  }
@@ -4034,7 +4117,7 @@ static int buffer_txn_view(WpeBufferTxn *t, BUFFER *b, int y, const STRING **lin
  if (brp != NULL && brp_has(brp, y))
   row = 1;
  *line = found;
- *has_row = row;
+ *has_row = dropped ? kept : row;
  return(E_BUFFER_OK);
 }
 
@@ -5444,7 +5527,7 @@ static int buffer_swap_reserve(BUFFER *b, int head, const BufferDiff *d, Undo *p
   hk = &d->hunks[h];
   if (hk->n_ins > hk->n_del)
    grow += hk->n_ins - hk->n_del;
-  rows += brp_count_in(buffer_brp(b), head + hk->old_at, head + hk->old_at + hk->n_del);
+  rows += brp_count_in(buffer_brp(b), head + hk->old_at, head + hk->old_at + hk->n_del + 1);
  }
  if (buffer_grow(b, b->mxlines + grow) != E_BUFFER_OK)
   return(E_BUFFER_NOMEM);

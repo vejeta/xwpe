@@ -1488,8 +1488,10 @@ static void case_lines_from_parts(void)
 /* What the move below takes from the owner: the record, four for the line
    that moves whole, three or four for each line built, the margin's room,
    and the table's growth for the line that stands there for a moment
-   before the two ends join (the fixture's table holds MAXLINES - 2). */
-#define MOVE_ALLOCATIONS 18
+   before the two ends join (the fixture's table holds MAXLINES - 2), and
+   the rooms for the row below a span that holds a breakpoint, which may
+   stop being a line (two more, in the two splices of the move). */
+#define MOVE_ALLOCATIONS 20
 
 /* A block move as the block code builds it for a block from inside one
    line to inside another, dropped inside a line below it in the same
@@ -3292,8 +3294,9 @@ static void case_the_owners_check_agrees_with_the_rule(void)
    its margin: 9), the split (its 'a' record, its new line and the rows it
    moves: 3), the join (its 'r' record and text, the deletion's removed rows
    and the pocket's room: 4), the rows of the rewrite (1), the rewrite item
-   (its rows, removed, added: 3) and the room on the window's margin (1). */
-#define ACTION_ALLOCATIONS 27
+   (its rows, removed, added: 3), the room on the window's margin (1) and
+   the room for the row below a span that holds a breakpoint (1). */
+#define ACTION_ALLOCATIONS 28
 
 static void action_fixture(void)
 {

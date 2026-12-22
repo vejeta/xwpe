@@ -306,24 +306,42 @@ class OwnerModel:
             return k < len(old) and not joined
         built = [[e, d, old[k][2] if stays(k) else self.new_id()]
                  for k, (d, e) in enumerate(new)]
+        below = self.row_below_goes_on(y, old, new)
         self.rows[y:y + n_del] = built
         if not self.rows:
             self.rows = [[SOFT, b"", self.new_id()]]
             built = list(self.rows)
+        if below and y + len(built) < len(self.rows):
+            self.rows[y + len(built)][2] = self.new_id()
         self.move_marks(y, n_del, len(built))
         self.push(before)
         return RC_OK
+
+    def row_below_goes_on(self, y, old, new):
+        """Does the row just below the rows @old replaced by @new (as
+        (data, end) pairs) stop being a line: the last of the rows that stood
+        above it ended a line and the last of the rows that stand there now
+        goes on (a row with nothing in it is a blank the caller fills)?"""
+        above = self.rows[y - 1][0] if y > 0 else HARD
+        was = old[-1][0] if old else above
+        now = above
+        if new:
+            now = new[-1][1] if new[-1][0] else HARD
+        return was == HARD and now == SOFT
 
     def op_delete(self, y, n):
         if y < 0 or y >= len(self.rows) or n <= 0:
             return RC_RANGE
         n = min(n, len(self.rows) - y)
         before = self.snap()
+        below = self.row_below_goes_on(y, self.rows[y:y + n], [])
         del self.rows[y:y + n]
         ins = 0
         if not self.rows:
             self.rows = [[SOFT, b"", self.new_id()]]
             ins = 1
+        elif below and y < len(self.rows):
+            self.rows[y][2] = self.new_id()
         self.move_marks(y, n, ins)
         self.push(before)
         return RC_OK
@@ -388,7 +406,10 @@ class OwnerModel:
             return RC_RANGE
         before = self.snap()
         copies = [[e, d, self.new_id()] for e, d, _i in self.rows[y_from:y_from + n]]
+        below = self.row_below_goes_on(y_to, [], [(d, e) for e, d, _i in copies])
         self.rows[y_to:y_to] = copies
+        if below and y_to + len(copies) < len(self.rows):
+            self.rows[y_to + len(copies)][2] = self.new_id()
         self.marks_known = False
         self.push(before)
         return RC_OK
@@ -506,7 +527,9 @@ class OwnerWalk:
             return ["mark", str(a), str(rng.randint(0, len(m.rows[a][1]))),
                     str(b), str(rng.randint(0, len(m.rows[b][1])))]
         if kind == "brp":
-            return ["brp"] + [str(r) for r in sorted(rng.sample(range(n), rng.randint(0, min(3, n))))]
+            # a breakpoint is on a line, never on a row that goes on the one above
+            lines = [r for r in range(n) if r == 0 or m.rows[r - 1][0] == HARD]
+            return ["brp"] + [str(r) for r in sorted(rng.sample(lines, rng.randint(0, min(3, len(lines)))))]
         return [kind]
 
     def run(self):

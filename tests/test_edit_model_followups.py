@@ -341,6 +341,57 @@ def test_the_dump_says_how_the_last_action_was_cut_in_records(tmp_path):
         assert w.recs_rd == [], "a new change empties the Redo list"
 
 
+def _margin_after(tmp_path, text, setup, keys, rc="[General]\nMaxColumn : 40\nTab : 8\n"):
+    """Run @setup (keys the margin and the cursor are set with, not compared),
+    then @keys on the editor and the model together; the breakpoint rows after
+    each, and the text, as [(action, editor rows, model rows)]."""
+    out = []
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc=rc) as s:
+        for name in setup:
+            s.send(keymap.keys_for(keymap.STYLE_OLD, name))
+        st = model.state_from_window(s.last.win, model.Options.from_xwperc(rc),
+                                     clip=s.last.windows.get(0))
+        for name in keys:
+            st.view = s.last.win.view
+            st = model.apply(st, model.Action(name))
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, name)).win
+            on_row = [i for i in got.brp if i > 0 and got.lines[i - 1][0] == "S"]
+            out.append((name, sorted(got.brp), st.brp_rows(), on_row, list(got.lines) == st.lines()))
+    return out
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("case", ["ctrl_y_on_the_last_row_of_a_wrapped_line",
+                                  "return_at_the_wrap_then_a_breakpoint_then_undo"])
+def test_a_breakpoint_never_ends_on_a_row_that_goes_on_the_row_above(tmp_path, case):
+    """editor.texi: a breakpoint is on a line, never on a row that goes on.
+    Where the row that would go on lies just below the rows a change replaced
+    (Ctrl-Y of the last row of a wrapped line, a Return at the wrap whose
+    Undo joins the line back), the breakpoint leaves the margin with the
+    change and Ctrl-U or Ctrl-R gives it back or takes it away again, in the
+    editor and in the model."""
+    long_line = "w" * 45
+    if case.startswith("ctrl_y"):
+        text = long_line + "\nbelow\nend\n"
+        setup = ["down", "down", "toggle_breakpoint", "up", "up", "down"]   # breakpoint on "below"
+        # the cursor is on row 1, the 5 letters that go on the first row
+        keys = ["delete_line", "undo", "redo", "undo"]
+        got = _margin_after(tmp_path, text, setup, keys)
+        assert [a for a, *_ in got] == keys
+        for action, editor, mine, on_row, same_text in got:
+            assert on_row == [], (action, "a breakpoint on a row that goes on", editor)
+            assert editor == mine and same_text, (action, editor, mine)
+        assert got[1][1] == [2], "Undo gives the breakpoint back on its line"
+    else:
+        text = long_line + "\nend\n"
+        setup = ["down", "home"]                                         # row 1, after the wrap
+        keys = ["enter", "toggle_breakpoint", "undo"]
+        got = _margin_after(tmp_path, text, setup, keys)
+        for action, editor, mine, on_row, same_text in got:
+            assert on_row == [], (action, "a breakpoint on a row that goes on", editor)
+            assert editor == mine and same_text, (action, editor, mine)
+
+
 # @scenario SC-edit-model-26
 def test_a_block_that_began_on_the_last_row_of_a_wrapped_line_leaves_the_cursor_where_it_began(
         tmp_path):
