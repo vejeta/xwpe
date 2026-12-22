@@ -626,6 +626,13 @@ WPE_WRITE_RESULT int wpe_write_save_text_ask(const char *path, const char *text,
     name can be @path itself (a file called t.bak): that write makes no copy. */
 int wpe_write_backup_name(const char *path, int flags, char *out, size_t n);
 
+/** wpe_write_assistant_copy_name - The same for the two copies the assistant
+    or a hosted engine keeps (WPE_WRITE_OLD_TEXT_HELD, WPE_WRITE_BACKUP_WHOLE_NAME):
+    made from the file's name alone, with no look at the folder.  Return: 0,
+    ENAMETOOLONG, or EINVAL for any other flags (a Save's name needs the
+    folder: wpe_write_backup_name). */
+int wpe_write_assistant_copy_name(const char *path, int flags, char *out, size_t n);
+
 /** wpe_write_keep_old_text - Copy a file to its `.bak` and write nothing.
     @path: the file; @flags: WPE_WRITE_BACKUP_WHOLE_NAME and
     WPE_WRITE_BACKUP_REQUIRED or 0 (WPE_WRITE_NOFOLLOW as for a write; with

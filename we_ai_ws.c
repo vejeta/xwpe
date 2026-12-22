@@ -2962,7 +2962,7 @@ static void ws_note_written(const char *real, const WpeWriteOutcome *o)
 static int ws_own_copy_name(const char *real, const WsWritePlan *p, char *own, size_t n)
 {
  if (!(p->flags & WPE_WRITE_OLD_TEXT_HELD)) return -1;
- return wpe_write_backup_name(real, p->flags, own, n);
+ return wpe_write_assistant_copy_name(real, p->flags, own, n);
 }
 
 /**
@@ -3185,7 +3185,7 @@ static int ws_unkept_refusal(const char *real, const WpeWriteOutcome *o, char *o
 {
  char bak[WPE_PATH_SIZE];
  int why = o->backup_err ? o->backup_err : o->err;
- if (wpe_write_backup_name(real, WPE_WRITE_BACKUP_WHOLE_NAME, bak, sizeof bak) != 0) WPE_FMT_SHOWN(bak, "%s", real);
+ if (wpe_write_assistant_copy_name(real, WPE_WRITE_BACKUP_WHOLE_NAME, bak, sizeof bak) != 0) WPE_FMT_SHOWN(bak, "%s", real);
  return wpe_ckrec_unkept_sentence(out, n, real, bak, strerror(why), why);
 }
 

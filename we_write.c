@@ -1521,6 +1521,31 @@ static int write_backup_name_save(const char *path, char *out, size_t n)
 }
 
 /**
+ * wpe_write_assistant_copy_name - The name of the copy the assistant or a hosted
+ * engine keeps, which needs no look at the folder.
+ * @path: the file; @flags: WPE_WRITE_OLD_TEXT_HELD or WPE_WRITE_BACKUP_WHOLE_NAME;
+ * @out, @n: receive the name.
+ * Return: 0, ENAMETOOLONG, or EINVAL when the flags name neither copy.
+ *
+ * The editor's own copy and the `.ai-bak` copy are made from the file's name
+ * alone, so the assistant's checkpoint asks this and never reads a folder.
+ */
+int wpe_write_assistant_copy_name(const char *path, int flags, char *out, size_t n)
+{
+ int err;
+
+ if (flags & WPE_WRITE_OLD_TEXT_HELD)
+  err = write_backup_name_own(path, out, n);
+ else if (flags & WPE_WRITE_BACKUP_WHOLE_NAME)
+  err = write_backup_name_whole(path, out, n);
+ else
+  err = EINVAL;
+ if (err != 0 && n > 0)
+  out[0] = '\0';
+ return(err);
+}
+
+/**
  * wpe_write_backup_name - See we_write.h.
  */
 int wpe_write_backup_name(const char *path, int flags, char *out, size_t n)
