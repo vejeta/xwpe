@@ -4,9 +4,9 @@ A program that runs under the debugger and prints half a line leaves the
 cursor at the end of that row of Messages, where the answer the user types
 will appear (e_d_cursor_at_row_end, we_debug.c).  The row's columns were
 counted by a rule of their own while the window draws the row with the walk
-every text window uses, which still puts an accent on a cell of its own
-until the window draws a letter with its accents in one cell.  Counting the
-letter and its accent once put the cursor on the row's last character.
+every text window uses, which draws a letter with its accents in one cell.
+Counting the letter and its accent once puts the cursor on the cell right
+after the row's last character.
 
 The program prints Qe<accent>x and waits, so its half line stays on the
 screen: the cursor must stand on the cell right after the x, however many
@@ -14,6 +14,8 @@ cells the window draws the letter and its accent in.
 
 Run: WPE_BIN=$PWD/wpe pytest tests/test_messages_cluster.py
 """
+import unicodedata
+
 import pytest
 
 from host_tools import needs
@@ -70,7 +72,7 @@ def test_the_messages_cursor_counts_an_accent_once(tmp_path):
     and its accent as the cells the window draws them in."""
     cursor, row, last = _row_and_cursor(str(tmp_path), ACCENT_ROW)
     shown = [c.encode("unicode_escape") for c in row]
-    assert ACCENT in "".join(row), (
-        "the premise: the accent is drawn in the row %r" % shown)
+    assert unicodedata.normalize("NFD", row[1]) == "e" + ACCENT, (
+        "the premise: the accent rides in the letter's cell, in %r" % shown)
     assert cursor == last + 1, (
         "the cursor is at column %d, the row %r ends at %d" % (cursor, shown, last + 1))

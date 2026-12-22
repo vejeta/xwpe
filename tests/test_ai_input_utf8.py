@@ -12,6 +12,8 @@ Runs only against a --enable-ai build (Alt-A is compiled out otherwise).
 import os
 import re
 import subprocess
+import unicodedata
+
 import pytest
 from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN
@@ -106,6 +108,9 @@ def _composer_letters(rows):
         if at < 0:
             continue
         text = re.split(r"  +", row[at + len(INPUT_PROMPT):])[0]
+        # A letter and its accent share a cell; the screen reader composes
+        # them, so the accent is taken off again to read the letters typed.
+        text = unicodedata.normalize("NFD", text)
         return "".join(ch for ch in text if ch.isalpha())
     return ""
 

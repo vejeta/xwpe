@@ -346,8 +346,14 @@ class TestKeymap:
             f"File content not visible: {content[:200]}"
 
 
-ZERO_WIDTH_TEXT = ("e\u0301x a\u200db \U0001F468\u200d\U0001F4BB end\n"
+# A letter with its accent, a letter with a joiner, a wide letter.  A wide
+# character followed by a joiner is left out: the terminal driver of these
+# rows (pyte) puts the joiner over the wide character's cell and loses it,
+# although the bytes the editor sends are the character and the joiner.
+ZERO_WIDTH_TEXT = ("e\u0301x a\u200db \U0001F4BB end\n"
                    "line2\n")
+# An accent and a joiner with no letter before them, at the start of a row.
+ALONE_TEXT = "\u0301x end\n\u200dy end\n"
 
 
 def cells_of(line):
@@ -395,14 +401,28 @@ def test_a_mark_alone_is_shown_on_its_blank(tmp_path):
     reaches the terminal as a blank with that mark, so the user still sees
     the accent and the joiner the file holds, not an empty cell."""
     name = tmp_path / "zw.txt"
+    name.write_text(ALONE_TEXT, encoding="utf-8")
+    lines = run_wpe_capture(str(name), cols=80, rows=24, wait=2.0)
+    accent = next((l for l in lines if "x end" in l), None)
+    joiner = next((l for l in lines if "y end" in l), None)
+    assert accent is not None and joiner is not None, "\n".join(lines)
+    assert " \u0301x end" in accent, \
+        "the accent alone is not on a blank on the screen:\n%s" % accent
+    assert " \u200dy end" in joiner, \
+        "the joiner alone is not on a blank on the screen:\n%s" % joiner
+
+
+def test_a_letter_with_its_accent_or_joiner_is_one_cell(tmp_path):
+    """The accent typed after a letter and the joiner after a letter are in
+    that letter's cell, not on a cell of their own: the text after them
+    stands where the cells put it."""
+    name = tmp_path / "zw.txt"
     name.write_text(ZERO_WIDTH_TEXT, encoding="utf-8")
     lines = run_wpe_capture(str(name), cols=80, rows=24, wait=2.0)
-    first = next((i for i, l in enumerate(lines) if "x a" in l), None)
+    first = next((l for l in lines if "x a" in l), None)
     assert first is not None, "\n".join(lines)
-    assert "\u0301" in lines[first], \
-        "the accent of e\\u0301 is not on the screen:\n%s" % lines[first]
-    assert "\u200d" in lines[first], \
-        "the joiner of a\\u200db is not on the screen:\n%s" % lines[first]
+    assert "\u00e9x a\u200db" in unicodedata.normalize("NFC", first), \
+        "the letters and their accent or joiner are not one cell each:\n%s" % first
 
 
 EDGE_COLS = 80
