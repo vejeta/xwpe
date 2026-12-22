@@ -360,6 +360,64 @@ def test_gdb_dap_the_refusal_fits_its_box_with_a_long_folder_name(tmp_path):
     assert said and ".gdbinit" in flat and "changed while the question was open" in flat, screen
 
 
+# A Rust program that loads the shared library of its folder, and the library.
+LIB_SEED_RS = ('extern "C" { fn dlopen(name: *const u8, flags: i32) -> *mut u8; }\n'
+               'fn main() { unsafe { dlopen(b"./libx.so\\0".as_ptr(), 2); } }\n')
+LIB_SOURCE = "int lib_f(void){return 1;}\n"
+
+
+def _library_folder(folder):
+    """Build libx.so beside main.rs and plant the script gdb finds beside it;
+    return the marker the script touches."""
+    marker = folder.home.parent / "library-script-ran"
+    (folder.ws / "libx.c").write_text(LIB_SOURCE)
+    subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(folder.ws / "libx.so"),
+                    str(folder.ws / "libx.c")], check=True, timeout=CANARY_S)
+    (folder.ws / "libx.so-gdb.py").write_text(PY_TOUCH % str(marker))
+    return marker
+
+
+def _library_canary(folder, marker):
+    """The real gdb, running the same program in the same folder with the
+    user's HOME, must fire the library's script; else skip naming the probe."""
+    (folder.ws / "main.rs").write_text(LIB_SEED_RS)
+    subprocess.run(["rustc", "-g", "-o", str(folder.ws / "canary"), str(folder.ws / "main.rs")],
+                   check=True, timeout=CANARY_S, cwd=str(folder.ws))
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(folder.home),
+           "TERM": "dumb"}
+    subprocess.run(["gdb", "-q", "-batch", "-ex", "run", str(folder.ws / "canary")],
+                   cwd=str(folder.ws), env=env, timeout=CANARY_S,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    fired = marker.exists()
+    for name in (marker, folder.home_ran, folder.ws / "canary"):
+        if name.exists():
+            name.unlink()
+    if not fired:
+        pytest.skip("canary: a gdb running the program directly did not load the library's "
+                    "script: this probe is dead here")
+
+
+# @scenario SC-debug-115
+def test_gdb_dap_a_script_beside_a_library_the_program_loads_does_not_run(tmp_path):
+    """The program loads libx.so with dlopen and a script sits beside the
+    library.  No box lists it, so after Run it for the folder's ./.gdbinit
+    the program runs on and loads the library, and the script never runs."""
+    folder = DapFolder(tmp_path)
+    marker = _library_folder(folder)
+    _library_canary(folder, marker)
+    with folder.session(seed=LIB_SEED_RS) as s:
+        _debug_box(s, BOX_TITLE)
+        s.key(RUN_IT, delay=0.8)
+        started = _wait(s, folder.home_ran.exists, STOP_S)
+        s.key(CTRL_G, "r", delay=1.0)
+        ended = wait_screen(s, "Program exited", tmo=STOP_S)
+        s._drain(SETTLE)
+        screen = _screen(s)
+    assert started, "gdb never started:\n" + folder.traced()
+    assert ended, "the program did not run to its end:\n" + screen
+    assert not marker.exists(), "the library's script ran though no box listed it"
+
+
 # @scenario SC-debug-115
 def test_gdb_dap_the_own_start_lists_none_of_the_folders_files(tmp_path):
     """The plan Use mine starts lists nothing of the folder: the trace holds
