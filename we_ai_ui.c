@@ -12338,22 +12338,22 @@ static void ai_refuse_advice(const ai_async_op *op, char *out, size_t size)
  const char *fb = e_ai_model_fallback;
  char win[16];
  if (op->model) {
-  snprintf(out, size, "AIModelFallback (%.60s) was tried and its window is too small as well",
-           op->model);
+  wpe_fmt_shown(out, size, "AIModelFallback (%.60s) was tried and its window is too small as well",
+                op->model);
   return;
  }
  if (!fb || !*fb || (e_ai_model && !strcmp(fb, e_ai_model))) {
-  snprintf(out, size, "set AIModelFallback to a model with a larger window");
+  wpe_fmt_shown(out, size, "set AIModelFallback to a model with a larger window");
   return;
  }
  if (!wpe_ai_window_measured(fb)) {
-  snprintf(out, size, "AIModelFallback (%.60s) is set but the server did not tell its window, "
-           "so the task cannot move to it: check the model name", fb);
+  wpe_fmt_shown(out, size, "AIModelFallback (%.60s) is set but the server did not tell its window, "
+                "so the task cannot move to it: check the model name", fb);
   return;
  }
  wpe_ai_tokens_short(wpe_ai_window_of_model(fb), win, sizeof win);
- snprintf(out, size, "AIModelFallback (%.60s) is set but its window (%s) is no larger: "
-          "choose a model with more room", fb, win);
+ wpe_fmt_shown(out, size, "AIModelFallback (%.60s) is set but its window (%s) is no larger: "
+               "choose a model with more room", fb, win);
 }
 
 /**
