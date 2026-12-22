@@ -5,6 +5,7 @@ the backend's live model list and the permission policy -- each marking the
 value in use -- plus an Enable checkbox.  Ok applies the choices to the session
 (Save Options persists).  Uses claudecli so the model list is deterministic.
 """
+import errno
 import os
 import re
 import subprocess
@@ -156,17 +157,25 @@ def test_ollama_ignores_leftover_openai_endpoint(tmp_path):
     # Ollama leaves an OpenAI base (e.g. Groq's https .../openai/v1) in it.  Ollama
     # serves /api/... at the host root, so that base would 404.  Alt-M must fall
     # back to the local Ollama server (and the picker title must name it).
-    # The editor asks the default Ollama address, so the row takes it with a
-    # stand-in of its own; when something else already holds it, the row is
-    # skipped without a single request to it.
+    # The editor asks "localhost", which is ::1 before 127.0.0.1, so the row
+    # takes both addresses of the default Ollama port with stand-ins of its
+    # own; when something else already holds either, the row is skipped
+    # without a single request to it.  A machine with no IPv6 has no ::1 to
+    # hold, and only the IPv4 address is.
+    stand_ins = []
     try:
-        stand_in, _ = _fake_ollama_server(["stand-in-model"], OLLAMA_DEFAULT_PORT)
-    except OSError:
-        pytest.skip("the default Ollama port is in use: no request is sent to it")
-    try:
+        for host in ("127.0.0.1", "::1"):
+            try:
+                stand_ins.append(_fake_ollama_server(["stand-in-model"],
+                                                     OLLAMA_DEFAULT_PORT, host)[0])
+            except OSError as exc:
+                if exc.errno == errno.EADDRINUSE:
+                    pytest.skip("the default Ollama port is taken on %s: no request is sent to it" % host)
         _leftover_openai_endpoint_row(tmp_path)
     finally:
-        stand_in.shutdown()
+        for stand_in in stand_ins:
+            stand_in.shutdown()
+            stand_in.server_close()
 
 
 def _leftover_openai_endpoint_row(tmp_path):
@@ -763,12 +772,16 @@ NO_PROVIDER_CAPTION = "(none - pick/save)"
 DEFAULT_MODEL_CAPTION = "(backend default)"
 
 
-def _fake_ollama_server(names, port=0):
+def _fake_ollama_server(names, port=0, host="127.0.0.1"):
     """A throwaway local Ollama server: GET /api/tags lists ``names``.  An
-    empty list is what a fresh Ollama answers.  Port 0 is a free one.
+    empty list is what a fresh Ollama answers.  Port 0 is a free one; a
+    ``host`` with a colon ("::1") is an IPv6 address.
     Returns (server, port); call server.shutdown() when done."""
-    import threading, json
+    import socket, threading, json
     from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class HTTPServer6(HTTPServer):
+        address_family = socket.AF_INET6
 
     tags = json.dumps({"models": [{"name": n} for n in names]}).encode()
 
@@ -783,7 +796,8 @@ def _fake_ollama_server(names, port=0):
             self.end_headers()
             self.wfile.write(tags)
 
-    srv = HTTPServer(("127.0.0.1", port), H)
+    serving = HTTPServer6 if ":" in host else HTTPServer
+    srv = serving((host, port), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, srv.server_address[1]
 
