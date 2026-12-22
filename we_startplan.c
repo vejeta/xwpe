@@ -283,6 +283,9 @@ void wpe_startplan_free(WpeStartPlan *p)
   free(p->value[i].expanded);
  }
  free(p->word);
+ for (i = 0; i < p->nenv; i++)
+  free(p->env[i]);
+ free(p->env);
  free(p->path);
  free(p->value);
  free(p->name);
@@ -1384,6 +1387,8 @@ static char *startplan_build_text(const WpeStartPlan *p)
  startplan_put_reads(p, &b);
  for (i = 0; i < p->ninput; i++)
   startplan_put(&b, "then ", p->input[i].text);
+ for (i = 0; i < p->nenv; i++)
+  startplan_put(&b, "env ", p->env[i]);
  for (i = 0; i < p->ninit; i++)
   startplan_put(&b, "init ", p->init[i].text);
  if (p->runs_code)
@@ -1755,6 +1760,63 @@ static void startplan_spec(WpeChildSpec *spec, const WpeStartIo *io, char *const
  spec->what = io->what;
 }
 
+extern char **environ;
+
+/**
+ * startplan_env_make - The environment a plan's child gets: the editor's own
+ * with the plan's list put in, a name the plan sets replacing the editor's.
+ * @run: the plan that runs.
+ * Return: the vector (the caller frees the vector, not its strings), or NULL
+ * when the plan adds nothing, or out of memory (then @run->nenv is not 0).
+ */
+static char **startplan_env_make(const WpeStartPlan *run)
+{
+ char **out;
+ size_t have = 0, n = 0, len;
+ int i, k, replaced;
+
+ if (run->nenv == 0)
+  return NULL;
+ while (environ && environ[have])
+  have++;
+ if (!(out = calloc(have + (size_t)run->nenv + 1, sizeof *out)))
+  return NULL;
+ for (i = 0; (size_t)i < have; i++)
+ {
+  replaced = 0;
+  for (k = 0; k < run->nenv && !replaced; k++)
+  {
+   len = (size_t)(strchr(run->env[k], '=') - run->env[k]) + 1;
+   replaced = strncmp(environ[i], run->env[k], len) == 0;
+  }
+  if (!replaced)
+   out[n++] = environ[i];
+ }
+ for (k = 0; k < run->nenv; k++)
+  out[n++] = run->env[k];
+ return out;
+}
+
+/**
+ * wpe_startplan_env_count - How many variables the plan adds to its child's
+ * environment.
+ */
+int wpe_startplan_env_count(const WpeStartPlan *p)
+{
+ return p ? p->nenv : 0;
+}
+
+/**
+ * wpe_startplan_env_at - One variable the plan adds, as "NAME=value".
+ * Return: the text, or NULL past the last.
+ */
+const char *wpe_startplan_env_at(const WpeStartPlan *p, int index)
+{
+ if (!p || index < 0 || index >= p->nenv)
+  return NULL;
+ return p->env[index];
+}
+
 static const char *startplan_apart_breach(const WpeStartPlan *p);
 
 /**
@@ -1803,7 +1865,7 @@ int wpe_startplan_start(WpeStartPlan *p, char *const argv[], const WpeStartIo *i
  const WpeStartPlan *run;
  const char *bad;
  WpeChildSpec spec;
- char **words;
+ char **words, **env;
  int i, n, rc;
 
  if (!p || !io)
@@ -1818,11 +1880,19 @@ int wpe_startplan_start(WpeStartPlan *p, char *const argv[], const WpeStartIo *i
   ;
  if (!(words = calloc((size_t)n + 1, sizeof *words)))
   return -1;
+ env = startplan_env_make(run);
+ if (run->nenv > 0 && !env)
+ {
+  free(words);
+  return -1;
+ }
  for (i = 0; i < n; i++)
   words[i] = startplan_holds(run, argv[i]);
  startplan_spec(&spec, io, words, run);
  spec.cwd = run->cwd ? run->cwd : p->cwd;
+ spec.env = env;
  rc = wpe_child_start(&spec, c, ended, data);
+ free(env);
  free(words);
  return rc;
 }
@@ -4229,6 +4299,138 @@ static int startplan_contain_apart(WpeStartPlan *p, const startplan_row *row, co
  return rc;
 }
 
+/* How Python reads PYTHONIOENCODING: "encoding", ":handler" or
+   "encoding:handler", each part optional.  A path that is not UTF-8 reaches
+   the editor as the bytes the folder has when the handler is surrogateescape
+   (backslashreplace would not give them back). */
+#define STARTPLAN_PY_IOENCODING "PYTHONIOENCODING"
+#define STARTPLAN_PY_HANDLER    "surrogateescape"
+#define STARTPLAN_PY_SPLIT      ':'
+
+/**
+ * startplan_utf8_valid - Is @s well-formed UTF-8 (no overlong form, no
+ * surrogate, nothing past U+10FFFF)?
+ */
+static int startplan_utf8_valid(const char *s)
+{
+ const unsigned char *u = (const unsigned char *)s;
+ unsigned long cp;
+ int more, i;
+
+ while (*u)
+ {
+  if (*u < 0x80)
+  {
+   u++;
+   continue;
+  }
+  if (*u >= 0xc2 && *u <= 0xdf)
+   more = 1, cp = *u & 0x1f;
+  else if (*u >= 0xe0 && *u <= 0xef)
+   more = 2, cp = *u & 0x0f;
+  else if (*u >= 0xf0 && *u <= 0xf4)
+   more = 3, cp = *u & 0x07;
+  else
+   return 0;
+  for (i = 1; i <= more; i++)
+  {
+   if ((u[i] & 0xc0) != 0x80)
+    return 0;
+   cp = (cp << 6) | (u[i] & 0x3f);
+  }
+  if ((more == 2 && (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff))) ||
+      (more == 3 && (cp < 0x10000 || cp > 0x10ffff)))
+   return 0;
+  u += more + 1;
+ }
+ return 1;
+}
+
+/**
+ * startplan_names_not_utf8 - Does the plan name a folder or file whose name
+ * is not valid UTF-8?
+ */
+static int startplan_names_not_utf8(const WpeStartPlan *p)
+{
+ int i;
+
+ if ((p->program_dir && !startplan_utf8_valid(p->program_dir)) ||
+     (p->cwd && !startplan_utf8_valid(p->cwd)))
+  return 1;
+ for (i = 0; i < p->npath; i++)
+  if (!startplan_utf8_valid(p->path[i].path) ||
+      (p->path[i].resolved && !startplan_utf8_valid(p->path[i].resolved)))
+   return 1;
+ return 0;
+}
+
+/**
+ * startplan_env_add - Put "NAME=value" in the plan's environment list.
+ * Return: 0, or -1 out of memory.
+ */
+static int startplan_env_add(WpeStartPlan *p, const char *name, const char *value)
+{
+ char **grown = realloc(p->env, ((size_t)p->nenv + 1) * sizeof *p->env);
+ size_t room = strlen(name) + strlen(value) + 2;
+
+ if (!grown)
+  return -1;
+ p->env = grown;
+ if (!(p->env[p->nenv] = malloc(room)))
+  return -1;
+ snprintf(p->env[p->nenv], room, "%s=%s", name, value);
+ startplan_trace("startplan env %s", p->env[p->nenv]);
+ p->nenv++;
+ return 0;
+}
+
+/**
+ * startplan_env_pdb - The environment pdb needs for a path that is not UTF-8.
+ * @p: the plan, its program and folders named.
+ *
+ * pdb writes the stop line with the path in it, and under a UTF-8 locale its
+ * output refuses a byte no UTF-8 text has and pdb ends.  The error handler
+ * surrogateescape writes the byte back as it is, so the editor reads the
+ * folder's own bytes.  Only a start that names such a path gets it: pdb runs
+ * the user's program in the same process, so every other start keeps the
+ * environment it has.  What the user set stays: an encoding is kept and only
+ * the handler is added, and a handler the user named is left alone.
+ * Return: 0, or -1 out of memory.
+ */
+static int startplan_env_pdb(WpeStartPlan *p)
+{
+ const char *set = getenv(STARTPLAN_PY_IOENCODING);
+ const char *split;
+ char value[WPE_STARTPLAN_PATH_MAX];
+ size_t head;
+
+ if (!startplan_names_not_utf8(p))
+  return 0;
+ if (!set)
+  set = "";
+ split = strchr(set, STARTPLAN_PY_SPLIT);
+ if (split && split[1])
+  return 0;
+ head = split ? (size_t)(split - set) : strlen(set);
+ if (head + sizeof STARTPLAN_PY_HANDLER + 2 > sizeof value)
+  return 0;
+ memcpy(value, set, head);
+ snprintf(value + head, sizeof value - head, "%c%s", STARTPLAN_PY_SPLIT, STARTPLAN_PY_HANDLER);
+ return startplan_env_add(p, STARTPLAN_PY_IOENCODING, value);
+}
+
+/**
+ * startplan_env_of_row - What a start apart adds to its child's environment.
+ * @p: the plan; @row: its row.
+ * Return: 0, or -1 out of memory.
+ */
+static int startplan_env_of_row(WpeStartPlan *p, const startplan_row *row)
+{
+ if (row->load == STARTPLAN_LOAD_PDB)
+  return startplan_env_pdb(p);
+ return 0;
+}
+
 /**
  * startplan_make_debug_folder - Make the empty folder a debugger that starts
  * apart runs in, and make it the plan's working folder.
@@ -4301,6 +4503,8 @@ int wpe_startplan_contain(WpeStartPlan *p, const char *key, const char *program_
   p->contain_refused = WPE_STARTPLAN_REFUSE_DEBUG_MEMORY;
   return -1;
  }
+ while (p->nenv > 0)
+  free(p->env[--p->nenv]);
  if (!apart)
  {
   startplan_trace("startplan contain %s apart=0 dir=%s", key, real);
@@ -4314,7 +4518,14 @@ int wpe_startplan_contain(WpeStartPlan *p, const char *key, const char *program_
  if (startplan_make_debug_folder(p) < 0)
   return -1;
  startplan_trace("startplan contain %s apart=1 dir=%s", key, p->debug_dir);
- return startplan_contain_apart(p, row, program);
+ if (startplan_contain_apart(p, row, program) < 0)
+  return -1;
+ if (startplan_env_of_row(p, row) < 0)
+ {
+  p->contain_refused = WPE_STARTPLAN_REFUSE_DEBUG_MEMORY;
+  return -1;
+ }
+ return 0;
 }
 
 /**

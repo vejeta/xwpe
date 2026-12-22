@@ -203,6 +203,9 @@ typedef struct {
  const WpeChildContain *contain; /* how an assistant child is held (we_contain.c),
                                     or NULL: required for WPE_CHILD_ORIGIN_AI,
                                     never set for a user's start */
+ char *const *env;               /* the whole environment the child gets, NULL-terminated,
+                                    made by the parent (the start plan's list added to
+                                    the editor's); NULL: the editor's own, as it is */
  void (*about_to_start)(void *ud); /* an assistant start (wpe_contain_start): called
                                     once, at the last point before the fork, after
                                     every look the start asked for has run, so

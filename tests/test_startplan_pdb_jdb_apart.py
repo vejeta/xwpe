@@ -616,12 +616,12 @@ def test_jdb_a_folder_with_a_blank_has_no_run_it(tmp_path):
 # A folder name that is not UTF-8: Latin-1 "cafe" with an acute e.
 LATIN1_NAME = os.fsdecode(b"caf\xe9")
 LATIN1_IN_THE_MOVE = "caf\\xe9"     # pdb is given the folder as Python bytes
-# How pdb writes its output: a path with a byte no UTF-8 text has is written
-# through (the editor reads the bytes), or the strict writer of a UTF-8
-# locale cannot write it.
-PDB_OUTPUT_THROUGH = {"PYTHONIOENCODING": "utf-8:surrogateescape", "PYTHONUTF8": "0"}
-PDB_OUTPUT_STRICT = {"PYTHONIOENCODING": "utf-8:strict", "PYTHONUTF8": "0"}
-PDB_ENDED = "pdb ended unexpectedly"
+# What a UTF-8 locale gives pdb: an encoding and no error handler, so its
+# output refuses a byte no UTF-8 text has unless the editor adds a handler.
+PDB_STRICT = {"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "0"}
+ENV_BOX_LINE = "Sets in its environment: PYTHONIOENCODING=:surrogateescape"
+SEED_FIVE_PY = "a = 1\nb = 2\nc = 3\nd = 4\nprint('caf\u00e9 end')\n"
+F8 = "\033[19~"
 
 
 def _latin1_pdb_folder(tmp_path):
@@ -645,10 +645,11 @@ def test_pdb_a_folder_whose_name_is_not_utf8_is_given_to_pdb_as_python_bytes(tmp
     the user asked, and the folder's file runs under Run it only."""
     folder, title = _latin1_pdb_folder(tmp_path)
     key = RUN_IT if answer == "run_it" else USE_MINE
-    with folder.session(extra=PDB_OUTPUT_THROUGH) as s:
-        _start_pdb(s, folder, title, key)
+    with folder.session(extra=PDB_STRICT) as s:
+        box = _start_pdb(s, folder, title, key)
         ran = _wait(s, folder.ran.exists, RAN_WAIT) if answer == "run_it" else False
     moves = [x for x in _traced_sends(folder) if "chdir(" in x]
+    assert "Sets in its environment: PYTHONIOENCODING=utf-8:surrogateescape" in box, box
     assert len(moves) == 1 and LATIN1_IN_THE_MOVE in moves[0], _traced_sends(folder)
     if answer == "run_it":
         assert ran, "Run it did not load the folder's .pdbrc:\n" + folder.traced()
@@ -658,17 +659,118 @@ def test_pdb_a_folder_whose_name_is_not_utf8_is_given_to_pdb_as_python_bytes(tmp
 
 # @scenario SC-debug-117
 @needs_pdb
-def test_pdb_that_cannot_write_the_folders_name_is_said_to_have_ended(tmp_path):
-    """Under a UTF-8 locale pdb itself cannot write such a path when it stops
-    and ends: the editor says pdb ended, and shows no session that is not
-    there."""
-    folder, title = _latin1_pdb_folder(tmp_path)
-    with folder.session(extra=PDB_OUTPUT_STRICT) as s:
-        _break_in_the_script(s)
-        _debug_box(s, title)
-        s.key(USE_MINE, delay=0.8)
-        said = wait_screen(s, PDB_ENDED, tmo=STOP_S)
+def test_pdb_in_a_folder_that_is_not_utf8_runs_a_whole_session(tmp_path):
+    """Run to a breakpoint, the stop shown in the program's window, a step, a
+    second breakpoint set and hit, and the program's end, in a folder whose
+    name pdb's strict output could not write."""
+    folder = PdbFolder(tmp_path)
+    folder.ws = tmp_path / LATIN1_NAME
+    folder.ws.mkdir()
+    with folder.session(seed=SEED_FIVE_PY, extra=PDB_STRICT) as s:
+        s.key(DOWN, DOWN, delay=0.1)
+        s.key(CTRL_G, "b", delay=0.4)                     # line 3
+        s.key(CTRL_G, "r", delay=1.0)
+        stopped = _wait(s, lambda: s.mark_line() == 3, STOP_S)
+        in_window = "t.py" in s.display()[1]
+        s.key(F8, delay=0.8)
+        stepped = _wait(s, lambda: s.mark_line() == 4, STOP_S)
+        s.key(DOWN, delay=0.1)
+        s.key(CTRL_G, "b", delay=0.4)                     # line 5
+        s.key(CTRL_G, "r", delay=1.0)
+        hit = _wait(s, lambda: s.mark_line() == 5, STOP_S)
+        s.key(CTRL_G, "r", delay=1.0)
+        ended = wait_screen(s, "Program exited", tmo=STOP_S)
+        screen = _screen(s)
+    assert stopped and in_window, "no stop at line 3 in t.py:\n" + screen
+    assert stepped, "the step did not reach line 4:\n" + screen
+    assert hit, "the second breakpoint was not hit:\n" + screen
+    assert ended, "the program's end was not said:\n" + screen
+    assert "pdb ended unexpectedly" not in screen, screen
+
+
+STAND_IN_PYTHON = """#!/bin/sh
+if [ "$1" = "-m" ] && [ "$2" = "pdb" ]; then
+  if [ "${PYTHONIOENCODING+set}" = set ]; then
+    printf 'set:%s\\n' "$PYTHONIOENCODING" > "$ENV_SEEN"
+  else
+    printf 'unset\\n' > "$ENV_SEEN"
+  fi
+fi
+exec @REAL@ "$@"
+"""
+ENV_CASES = [
+    # (the folder, what the user set or None, what pdb is given)
+    ("utf8", None, "unset"),
+    ("utf8", "latin-1", "set:latin-1"),
+    ("latin1", None, "set::surrogateescape"),
+    ("latin1", "utf-8", "set:utf-8:surrogateescape"),
+    ("latin1", "utf-8:", "set:utf-8:surrogateescape"),
+    ("latin1", "latin-1:replace", "set:latin-1:replace"),
+    ("latin1", "utf-8:strict", "set:utf-8:strict"),
+]
+
+
+# @scenario SC-debug-117
+@needs_pdb
+@pytest.mark.parametrize("where,user,given", ENV_CASES)
+def test_pdb_is_given_an_error_handler_only_for_a_folder_that_is_not_utf8(
+        tmp_path, where, user, given):
+    """A stand-in python3 writes the environment pdb was started with.  A UTF-8
+    folder leaves it exactly as the user has it; a folder that is not UTF-8
+    adds the handler to what the user set (an encoding is kept, a handler of
+    their own is left alone)."""
+    folder = PdbFolder(tmp_path)
+    if where == "latin1":
+        folder.ws = tmp_path / LATIN1_NAME
+        folder.ws.mkdir()
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    seen = tmp_path / "env-seen"
+    (fake / "python3").write_text(STAND_IN_PYTHON.replace("@REAL@", shutil.which("python3")))
+    (fake / "python3").chmod(stat.S_IRWXU)
+    extra = {"PATH": "%s:%s" % (fake, os.environ.get("PATH", "/usr/bin:/bin")),
+             "ENV_SEEN": str(seen)}
+    if user is not None:
+        extra["PYTHONIOENCODING"] = user
+    with folder.session(extra=extra) as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        assert _wait(s, seen.exists, STOP_S), folder.traced()
+        s._drain(SETTLE)
+    assert seen.read_text().strip() == given, seen.read_text()
+    added = given not in ("unset", "set:%s" % user)
+    assert ("startplan env PYTHONIOENCODING=" in folder.traced()) == added, folder.traced()
+
+
+# @scenario SC-debug-118
+@needs_jdb
+def test_jdb_in_a_folder_that_is_not_utf8_fails_in_the_build_and_says_so(tmp_path):
+    """javac cannot open a source whose folder name is not UTF-8 (the JVM
+    maps file names through UTF-8), so the build fails before jdb is asked
+    for: the failure is said in Messages and no session is shown."""
+    folder = JdbFolder(tmp_path)
+    folder.ws = tmp_path / LATIN1_NAME
+    folder.ws.mkdir()
+    with folder.session() as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        said = wait_screen(s, "the build failed", tmo=STOP_S)
         screen = _screen(s)
         marked = _stopped(s)
-    assert said, "the editor did not say pdb ended:\n" + screen
-    assert not marked, "a stop was shown for a pdb that ended"
+    assert said, "the build failure was not said:\n" + screen
+    assert not marked and "startplan contain jdb" not in folder.traced(), folder.traced()
+
+
+# @scenario SC-debug-117
+@needs_pdb
+def test_a_program_in_a_utf8_folder_sees_the_output_it_always_saw(tmp_path):
+    """The program runs in pdb's own process: its stdout encoding and handler
+    in a UTF-8 folder are what the same python gives without the editor."""
+    folder = PdbFolder(tmp_path)
+    seed = ("import sys\nopen('seen', 'w').write(repr((sys.stdout.encoding, sys.stdout.errors)))\n"
+            "print('caf\\u00e9')\n")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    want = subprocess.run(["python3", "-c", "import sys;print(repr((sys.stdout.encoding, sys.stdout.errors)),end='')"],
+                          env=env, capture_output=True, text=True, timeout=CANARY_S).stdout
+    with folder.session(seed=seed, extra={"PYTHONIOENCODING": "utf-8"}) as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        assert _wait(s, lambda: (folder.ws / "seen").exists(), STOP_S), folder.traced()
+    assert (folder.ws / "seen").read_text() == want

@@ -253,6 +253,8 @@ typedef struct WpeStartPlan {
  char *launch_cwd;           /* the program's folder for an adapter's launch request */
  WpeStartWord *init; int ninit; /* an adapter's launch init commands                 */
  WpeStartWord *word;  int nword;
+ char **env;  int nenv;      /* "NAME=value" the child gets besides the editor's own
+                                environment: only we_startplan.c fills it         */
  WpeStartPath *path;  int npath;
  WpeStartValue *value; int nvalue;
  WpeStartWord *input; int ninput; /* what the editor writes to the tool's input after
@@ -348,6 +350,8 @@ const char *wpe_startplan_debugger_of(const WpeStartPlan *p);
 const char *wpe_startplan_program_path(const WpeStartPlan *p);
 int wpe_startplan_row_is_apart(const char *key, const char *program_tool);
 const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool);
+int wpe_startplan_env_count(const WpeStartPlan *p);
+const char *wpe_startplan_env_at(const WpeStartPlan *p, int index);
 int wpe_startplan_editor_inputs(const WpeStartPlan *p);
 int wpe_startplan_input_outcome(const WpeStartPlan *p, int index);
 const char *wpe_startplan_input_file(const WpeStartPlan *p, int index);

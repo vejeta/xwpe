@@ -3583,6 +3583,8 @@ wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
   wpe_child_stop(w, WPE_CHILD_STAGE_LIMITS);
  if (w->echo)
   wpe_child_write_all(STDERR_FILENO, w->echo, w->echo_len);
+ if (spec->env)
+  environ = (char **)spec->env;   /* the parent built it: the editor's own is untouched */
  /* A bare name the parent listed is tried path by path, as the search does. */
  for (i = 0; ; i++)
  {

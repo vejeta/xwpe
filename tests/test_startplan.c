@@ -3258,6 +3258,40 @@ static void teardown(void)
  expect_int("the run's own folder was removed whole", test_dir_remove_tree(base), 0);
 }
 
+/* pdb's output handler: added only for a plan that names a path that is not
+   UTF-8, to what the user set, and never to a handler the user named. */
+static void case_pdb_env(void)
+{
+ char odd[PATH_ROOM];
+ WpeStartPlan *p;
+
+ file_in(odd, sizeof odd, base, "caf\xe9");
+ make_dir(odd);
+ unsetenv("PYTHONIOENCODING");
+ p = contained_plan(WPE_START_DEBUGGER, "pdb", "pdb", NULL, proj, NULL);
+ expect_int("a UTF-8 folder adds nothing", wpe_startplan_env_count(p), 0);
+ end_plan(p);
+ p = contained_plan(WPE_START_DEBUGGER, "pdb", "pdb", NULL, odd, NULL);
+ expect_int("a folder that is not UTF-8 adds one variable", wpe_startplan_env_count(p), 1);
+ expect_str("the handler alone when the user set nothing", wpe_startplan_env_at(p, 0),
+            "PYTHONIOENCODING=:surrogateescape");
+ end_plan(p);
+ setenv("PYTHONIOENCODING", "latin-1", 1);
+ p = contained_plan(WPE_START_DEBUGGER, "pdb", "pdb", NULL, odd, NULL);
+ expect_str("the user's encoding is kept", wpe_startplan_env_at(p, 0),
+            "PYTHONIOENCODING=latin-1:surrogateescape");
+ end_plan(p);
+ setenv("PYTHONIOENCODING", "utf-8:strict", 1);
+ p = contained_plan(WPE_START_DEBUGGER, "pdb", "pdb", NULL, odd, NULL);
+ expect_int("a handler the user named is left alone", wpe_startplan_env_count(p), 0);
+ end_plan(p);
+ p = contained_plan(WPE_START_DEBUGGER, "gdb", "gdb", NULL, odd, NULL);
+ expect_int("gdb gets no such variable", wpe_startplan_env_count(p), 0);
+ end_plan(p);
+ unsetenv("PYTHONIOENCODING");
+ rmdir(odd);
+}
+
 /* "Use mine" for gdb speaking DAP: the owner builds the words that leave the
    folder's ./.gdbinit alone, and names the start for the box; an adapter with
    no such switch gets nothing and its plan is left as it was. */
@@ -3284,6 +3318,7 @@ int main(void)
  test_watchdog_arm("test_startplan", MAIN_GUARD_S);
  setup();
  case_adapter_own();
+ case_pdb_env();
  case_operand();
  case_folder_option();
  case_clean();

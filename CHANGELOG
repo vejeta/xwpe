@@ -2038,12 +2038,15 @@ Changes
   short when the folders have long names: the user reads the second folder
   whole.  Rows: tests/test_ai_contain.c.
 
-* A start folder whose name is not valid UTF-8 is known to work for gdb
-  (console and MI) and for pdb: the box lists the folder's file, the move
-  into the folder is given by its own bytes, and Run it and Use mine do what
-  they say.  pdb under a UTF-8 locale cannot write such a name when it stops
-  and ends, which the editor says.  Rows: tests/test_startplan_gdb_apart.py
-  and tests/test_startplan_pdb_jdb_apart.py.
+* A start folder whose name is not valid UTF-8 works for gdb (console and
+  MI) and for pdb: the box lists the folder's file, the move into the folder
+  is given by its own bytes, and Run it and Use mine do what they say.  pdb
+  used to end when it printed the name under a UTF-8 locale; the start now
+  gives it PYTHONIOENCODING with the error handler surrogateescape, keeping
+  an encoding you set and leaving a handler you set alone, and the box says
+  so.  Every other pdb start has the environment it always had.  Java cannot
+  compile in such a folder and says the build failed.  Rows:
+  tests/test_startplan_gdb_apart.py and tests/test_startplan_pdb_jdb_apart.py.
 
 * gdb as a debug adapter (Rust over DAP) offers Use mine again.  When the
   program's folder holds a .gdbinit the box lists it, and Use mine starts

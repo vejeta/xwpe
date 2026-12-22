@@ -265,8 +265,11 @@ never a script run unseen.  Whether lldb-dap runs @file{./.lldbinit}, and
 the debuggers other than gdb, pdb and jdb in general, still start in the
 folder and depend on their own settings; the box says so and asks either way.  The
 debugger is found on your @env{PATH}, as your shell finds it.  A folder whose
-name is not valid UTF-8 is given to gdb and pdb byte for byte.  pdb under
-a UTF-8 locale cannot write such a name when it stops, and ends: the editor
+name is not valid UTF-8 is given to gdb and pdb byte for byte.  For pdb the
+start adds @code{PYTHONIOENCODING} with the error handler
+@code{surrogateescape} (the box says so), since pdb would otherwise end
+printing the name; the program you debug and the programs it starts inherit
+that variable.  Java cannot compile in such a folder: the build fails and
 says so.
 
 @item Run, Make and the language servers run the folder's own code
