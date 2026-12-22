@@ -225,23 +225,54 @@ def test_gdb_dap_a_script_that_appears_while_the_box_is_open_does_not_run(tmp_pa
 
 
 # @scenario SC-debug-115
-def test_gdb_dap_an_embedded_script_changed_while_the_box_is_open_does_not_run(tmp_path):
+@pytest.mark.parametrize("how", ["longer", "same_length"])
+def test_gdb_dap_an_embedded_script_changed_while_the_box_is_open_does_not_run(tmp_path, how):
     """A script the program carries, shown with its lines, edited while the
-    box is open: the start is refused and says which file."""
+    box is open, to a longer text or to another text of the very same length:
+    the start is refused and says which file."""
     folder = DapFolder(tmp_path)
     (folder.ws / ".gdbinit").unlink()
     emb = tmp_path / "emb-ran"
-    (folder.ws / "emb.py").write_text(PY_TOUCH % str(tmp_path / "emb-first"))
+    first = tmp_path / ("emb-first" if how == "longer" else "emb-rbn")
+    (folder.ws / "emb.py").write_text(PY_TOUCH % str(first))
     with folder.session(seed=_embedded_seed("emb.py")) as s:
         s.key(CTRL_G, "r", delay=1.0)
         asked = wait_screen(s, "emb.py", tmo=BOX_WAIT)
-        (folder.ws / "emb.py").write_text(PY_TOUCH % str(emb) + "# changed\n")
+        extra = "# changed\n" if how == "longer" else ""
+        (folder.ws / "emb.py").write_text(PY_TOUCH % str(emb) + extra)
         s.key(RUN_IT, delay=0.8)
         said = wait_screen(s, CHANGED_WORDS, tmo=BOX_WAIT)
         screen = _screen(s)
     assert asked, "the question did not show the script:\n" + screen
     assert said, "the refusal was not said:\n" + screen
     assert not emb.exists(), "the changed script ran"
+
+
+OVER_THE_LIMIT = 70000      # more than a start-up file is read or kept
+
+
+# @scenario SC-debug-115
+@pytest.mark.parametrize("how", ["over_the_limit", "unreadable"])
+def test_gdb_dap_a_listed_file_replaced_by_one_the_box_could_not_show_is_refused(tmp_path, how):
+    """The box showed ./.gdbinit whole.  While it was open the file became
+    one longer than the limit, or one the editor may not read: nothing the
+    user saw is what gdb would read, so the start is refused."""
+    folder = DapFolder(tmp_path)
+    with folder.session() as s:
+        _debug_box(s, BOX_TITLE)
+        path = folder.ws / ".gdbinit"
+        if how == "over_the_limit":
+            path.write_text("shell %s\n%s\n" % (folder.touch_line(), "#" * OVER_THE_LIMIT))
+        else:
+            path.chmod(0)
+            if os.access(str(path), os.R_OK):
+                pytest.skip("this user reads a file whose read bits are off")
+        s.key(RUN_IT, delay=0.8)
+        said = wait_screen(s, CHANGED_WORDS, tmo=BOX_WAIT)
+        screen = _screen(s)
+        s._drain(SETTLE)
+    assert said, "the refusal was not said:\n" + screen
+    assert not folder.ran.exists(), "the replaced file ran"
 
 
 # @scenario SC-debug-115

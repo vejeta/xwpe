@@ -20,6 +20,8 @@
 #define STARTPLAN_STARTUP_WHAT "start-up file"
 /* What a file that is gone stamps as: it runs nothing, so it is no change to refuse. */
 #define STARTPLAN_STAMP_ABSENT "absent"
+/* What a stamp is when the text or the section is longer than what is kept. */
+#define STARTPLAN_STAMP_TOO_LONG "too long"
 #define STARTPLAN_PRODUCT_WHAT "build product"
 #define STARTPLAN_PROGRAM_WHAT "program"
 
@@ -1826,6 +1828,7 @@ const char *wpe_startplan_env_at(const WpeStartPlan *p, int index)
 static const char *startplan_apart_breach(const WpeStartPlan *p);
 static const char *startplan_reads_changed(const WpeStartPlan *run);
 static char *startplan_stamp(const char *path);
+static int startplan_read_whole(const char *content, ssize_t got, off_t size);
 
 #define STARTPLAN_REFUSAL_MAX 1100
 #define STARTPLAN_CHANGED_FMT "%s changed while the question was open, so the start was not made."
@@ -2655,16 +2658,18 @@ static const char *startplan_reads_changed(const WpeStartPlan *run)
   {
    stamp = startplan_stamp(s->admit[a]);
    changed = !stamp || (strcmp(stamp, STARTPLAN_STAMP_ABSENT) != 0 &&
-                        strcmp(stamp, s->admit_stamp[a]) != 0);
+                        strcmp(stamp, s->admit_stamp[a]) != 0);   /* too long never equals a text */
    free(stamp);
    if (changed)
     return s->admit[a];
   }
   if (s->embedded || s->too_long || s->refused || !s->content)
    continue;
+  if (access(s->resolved, F_OK) != 0)
+   continue;                    /* gone: it runs nothing, and the debugger says so itself */
   memset(&now, 0, sizeof now);
   startplan_read_startup(&now, s->resolved);
-  changed = now.content && !now.refused && !now.too_long && strcmp(now.content, s->content) != 0;
+  changed = !now.content || now.refused || now.too_long || strcmp(now.content, s->content) != 0;
   free(now.content);
   if (changed)
    return s->resolved;
@@ -3162,49 +3167,68 @@ static void startplan_embedded_put_reason(WpeStartPath *s, int err)
 
 /* Content hashed into a file's stamp when it is no longer than this. */
 #define STARTPLAN_STAMP_HASH_MAX 65536
-#define STARTPLAN_STAMP_LEN      96
 #define STARTPLAN_GDB_SCRIPTS_SECTION ".debug_gdb_scripts"
-#define STARTPLAN_FNV_OFFSET     2166136261u
-#define STARTPLAN_FNV_PRIME      16777619u
 
 /**
- * startplan_stamp - What a file is now, by its text: a hash of a script's
- * text, or of the section a program carries, never a time.
+ * startplan_hex - The bytes as hexadecimal text, malloc'd.
+ * @bytes/@n: what to write.
+ * Return: the text, or NULL out of memory.
+ */
+static char *startplan_hex(const unsigned char *bytes, size_t n)
+{
+ static const char digits[] = "0123456789abcdef";
+ char *out = malloc(2 * n + 1);
+ size_t i;
+
+ if (!out)
+  return NULL;
+ for (i = 0; i < n; i++)
+ {
+  out[2 * i] = digits[bytes[i] >> 4];
+  out[2 * i + 1] = digits[bytes[i] & 15];
+ }
+ out[2 * n] = '\0';
+ return out;
+}
+
+/**
+ * startplan_stamp - What a file is now, by its text itself: a script's text,
+ * or the section a program carries, never a time and never a digest, so a
+ * stamp holds the file to what was shown.
  * @path: the file.
  *
- * A time that changed with the same text is no change, and a program larger
- * than a script's limit counts by the section its scripts are in, so a change
- * past the first part of it is seen.
+ * A time that changed with the same text is no change.  A text or a section
+ * longer than what is kept is STARTPLAN_STAMP_TOO_LONG, which never equals
+ * what was shown, so it is refused and not compared by its first part.
  * Return: the stamp (malloc'd), or NULL out of memory.
  */
 static char *startplan_stamp(const char *path)
 {
- char text[STARTPLAN_STAMP_LEN], *body = NULL;
+ char *body, *stamp;
  unsigned char raw[WPE_STARTPLAN_READS_MAX];
  WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(STARTPLAN_STARTUP_WHAT, (size_t)STARTPLAN_STAMP_HASH_MAX);
  WpeReadOutcome o;
- const unsigned char *bytes;
- unsigned int hash = STARTPLAN_FNV_OFFSET;
- size_t got = 0, size = 0, i;
+ size_t got = 0, size = 0;
 
  if (access(path, F_OK) != 0)
   return startplan_dup(STARTPLAN_STAMP_ABSENT);
  if (wpe_startplan_elf_section(path, STARTPLAN_GDB_SCRIPTS_SECTION, raw, sizeof raw, &size))
  {
-  bytes = raw;
-  got = size < sizeof raw ? size : sizeof raw;
+  if (size > sizeof raw)
+   return startplan_dup(STARTPLAN_STAMP_TOO_LONG);
+  return startplan_hex(raw, size);
  }
- else
+ body = wpe_read_text(path, &ask, &got, &o);
+ if (!body)
+  return startplan_dup(STARTPLAN_STAMP_TOO_LONG);
+ if (!startplan_read_whole(body, (ssize_t)got, o.size))
  {
-  body = wpe_read_text(path, &ask, &got, &o);
-  bytes = (const unsigned char *)body;
+  free(body);
+  return startplan_dup(STARTPLAN_STAMP_TOO_LONG);
  }
- for (i = 0; bytes && i < got; i++)
-  hash = (hash ^ bytes[i]) * STARTPLAN_FNV_PRIME;
+ stamp = startplan_hex((const unsigned char *)body, got);
  free(body);
- if (WPE_FMT_WHOLE(text, "%zu:%u", got, hash) != WPE_FMT_OK)
-  return NULL;
- return startplan_dup(text);
+ return stamp;
 }
 
 /**
