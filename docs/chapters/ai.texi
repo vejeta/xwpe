@@ -236,6 +236,16 @@ defaults to the local Ollama port, which also answers @code{/v1/models}, so unti
 you point it at your own server the model list (and the picker's title) shows
 that Ollama endpoint.
 
+For llama.cpp, start its server with @command{llama-server -m model.gguf -c 65536
+--port 8080}, set the endpoint to @code{http://localhost:8080/v1} and pick the
+model.  A server on this machine needs no key, and none is sent.  The editor
+reads the model's window from the server's list of models (@code{meta.n_ctx},
+for vLLM @code{max_model_len}, for LM Studio @code{loaded_context_length}, else
+llama-server's @code{/props}), so the gauge, the folding of a long task and the
+refusal of one that cannot fit work with no @code{AIContextTokens}; the reasoning
+the server streams is shown where Ollama's thinking is, and a prompt it refuses
+as past its context is folded and sent again once.
+
 @cindex AI, API key over http
 Over @code{https://} the API key goes to any host.  Over plain @code{http://}
 it goes only to your own machine (@code{localhost}, @code{127.x.x.x},

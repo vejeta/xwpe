@@ -17061,7 +17061,7 @@ int e_ai_options(FENSTER *f)
  /* Say plainly that the Connection block is for the HTTP backends only, so a
     populated Endpoint/CA does not look "mixed" when Claude CLI/API (which ignore
     them) is the selected backend. */
- e_add_txtstr(3, 10, "Connection - Ollama / OpenAI-compatible backends ONLY:", o);
+ e_add_txtstr(3, 10, "Connection - Ollama, OpenAI-compatible (llama.cpp, LM Studio, vLLM):", o);
  e_add_txtstr(5, 11, "Provider (Alt-V):", o);
  e_add_bttstr(22, 11, 0, AltV, g_ai_opt_plabel, e_ai_opt_pick_provider, o);
  e_add_wrstr(5, 12, 22, 12, 40, 255, -1, AltU, "Endpoint (Alt-U):",

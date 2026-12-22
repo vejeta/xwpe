@@ -612,6 +612,27 @@ was opened from (and its marked block) as context, never its own transcript.
 | **Claude API** | Anthropic Messages API | `--enable-ai-tls` + `XWPE_AI_KEY` |
 | **Claude CLI** | the `claude` command as a subprocess | a Claude Code login (`claude`, no key/TLS) |
 
+### llama.cpp (and LM Studio, vLLM)
+
+llama.cpp's own server works through the OpenAI-compatible backend, with no key
+and no setting beyond the endpoint. One command starts it:
+
+```sh
+llama-server -m model.gguf -c 65536 --port 8080
+```
+
+In Options > AI choose **OpenAI-compatible**, set the Endpoint to
+`http://localhost:8080/v1` and pick the model. A server on this machine needs no
+key, and none is sent. The editor reads the model's window from the server's
+list of models (`meta.n_ctx`, for vLLM `max_model_len`, for LM Studio
+`loaded_context_length`, else llama-server's `/props`), so the gauge beside the
+spinner, the folding of a long task and the refusal of one that cannot fit
+use it without `AIContextTokens`; a server that says nothing leaves the window
+to that setting or the default. The reasoning llama-server streams is shown
+where Ollama's thinking is, and a prompt the server refuses as past its
+context ("exceeds the available context size") is folded and sent again once, as
+for Ollama.
+
 **Your API key and `http://`.** Over `https://` the key goes to any host. Over
 plain `http://` it goes only to your own machine (`localhost`, `127.x.x.x`,
 `[::1]`) or a private network (`10.x`, `172.16` to `172.31`, `192.168.x`,

@@ -657,3 +657,18 @@ def test_ok_keeps_a_number_the_editor_refused_as_the_file_had_it(tmp_path):
     saved = read_xwperc(home)
     assert "NumUndo : 500\n" in saved and "[General]" in saved, \
         "Ok did not keep the refused number:\n" + saved
+
+
+# @scenario SC-ai-agent-150
+def test_the_connection_line_names_the_servers_the_openai_backend_serves(tmp_path):
+    """The Backend choice has no room for more than its name beside the Permission radio, so the
+    Connection line says which servers speak that shape: a user of llama.cpp or LM Studio finds it."""
+    home = os.path.join(str(tmp_path), "home")
+    os.makedirs(home)
+    with session(tmp_path, home) as s:
+        s._drain(0.5)
+        disp = open_dialog(s)
+    text = "\n".join(disp)
+    assert "OpenAI-compatible (llama.cpp, LM Studio, vLLM)" in text, text
+    width = max(len(row.rstrip()) for row in disp if "OpenAI-compatible (llama.cpp" in row)
+    assert width <= 80, "the line is wider than the screen: %d" % width

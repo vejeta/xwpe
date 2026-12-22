@@ -173,7 +173,9 @@ Bugs fixed in 1.6.x:
   the folding of a long task and the refusal of one that cannot fit work with
   no AIContextTokens set.  A server that says nothing leaves things as they
   were.  The reasoning such a server streams as `reasoning_content` is shown
-  where Ollama's thinking is.
+  where Ollama's thinking is.  The Connection line of Options > AI names the
+  servers that speak this shape, and the manual has a llama.cpp section beside
+  Ollama's.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.
