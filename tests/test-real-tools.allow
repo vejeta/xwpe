@@ -34,6 +34,7 @@ tests/test_modern_keys.py T1 1 the modern-keys dump tool built from this tree
 tests/test_procinfo.py T1 7 stand-ins of the process-table rows
 tests/test_procwitness.py T1 2 the witness the rows start, and the recorder, which runs the system's own ps, lsof, fstat and procstat and so needs the machine's PATH and not the farm's
 tests/test_startplan_gdb_apart.py T1 1 runs gdb (a baseline tool) directly in the row's folder with the machine's PATH and the row's HOME, to see whether its markers fire
+tests/test_startplan_gdb_dap.py T1 1 builds, with the machine's rustc, the Rust program the canary then runs directly under gdb in the row's folder to see whether the library's script fires
 tests/wayland/test_clipboard.py T1 5 wl-copy and wl-paste of the compositor under test
 tests/wayland/test_clipboard_slow_peer.py T1 2 wl-paste of the compositor under test: one probe of the offered types, and the reader whose output nobody reads (the owner's tools read a child's output, which would end the stall)
 tests/x11/conftest.py T1 5 xmodmap, xwd and xprop of the display under test

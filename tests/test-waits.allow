@@ -254,6 +254,7 @@ tests/x11/test_short_command_repaint.py WS=3
 tests/x11/test_signal_save.py WE=1
 tests/x11/test_startcmd.py WS=2
 tests/x11/test_startplan.py WS=3
+tests/x11/test_startplan_boxes.py WS=6
 tests/x11/test_startplan_debug.py WS=25
 tests/x11/test_startplan_run.py WS=5
 tests/x11/test_syntax_algol68.py WS=5
