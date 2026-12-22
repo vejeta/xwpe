@@ -921,7 +921,9 @@ read-only and the clipboard viewer: @kbd{Ctrl-K I} indented it,
 or command that would change text in a closed window is now refused,
 including Cut, Delete, Move, Paste, Block > Read and Undo, because the
 window says it cannot be changed.  The status row explains once for that
-key: @samp{Read-only window: the text is unchanged}.
+key: @samp{Read-only window: the text is unchanged}.  Search > Replace says
+it before its dialog opens, so there is no dialog to fill in and no box that
+counts the occurrences it could not replace.
 
 Typing, @key{Backspace}, @key{Del}, @key{Enter}, @key{Tab} and Borland's
 deletion keys are refused too; one bracketed paste says the line once.

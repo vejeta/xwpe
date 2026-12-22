@@ -287,15 +287,16 @@ def test_a_refused_command_in_a_locked_window_says_so_on_the_status_row():
 
 
 # @scenario SC-edit-model-21
-def test_change_all_in_a_locked_window_finds_but_replaces_nothing():
-    """The box says how many were found and that none was replaced, with the
-    read-only words; a string not there is not found as in any window."""
+def test_change_all_in_a_locked_window_is_refused_before_its_dialog():
+    """Replace asks first: the status row says the text is unchanged, no box
+    comes up, whether or not the string is there."""
     st = _state()
     st.ins = model.INS_READONLY
-    done = _do(st, A("replace_all", (b"a", b"Q")))
-    assert _rows(done) == _rows(st) and done.ud == 0
-    assert done.box == "Found 6 Replaced 0 " + model.STATUS_READ_ONLY
-    assert _do(st, A("replace_all", (b"zzz", b"Q"))).box == blocks.MSG_NOT_FOUND
+    for search in (b"a", b"zzz"):
+        done = _do(st, A("replace_all", (search, b"Q")))
+        assert _rows(done) == _rows(st) and done.ud == 0
+        assert done.box is None
+        assert done.status == model.STATUS_READ_ONLY
 
 
 # @scenario SC-edit-model-23

@@ -392,7 +392,6 @@ void   e_buffer_mark_view(BUFFER *b);
    read-only, the clipboard while its viewer is in front)?  Says so on the
    status row.  Every character primitive and every recorded splice asks. */
 int    e_buffer_change_refused(BUFFER *b);
-int    e_buffer_closed(BUFFER *b);
 
 /* The editor's side: a link seam, defined in we_edit.c and we_debug.c and
    stubbed by the C test.  A link seam cannot be unset, and the first file is

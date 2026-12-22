@@ -4,11 +4,7 @@
 #   file|rule|function|count|reason
 
 we_ai_ws.c|r1|wpe_ai_window_is_editable_file|1|which files the assistant may edit
-we_block.c|r2|e_replace_report|2|pass D, after the regex follow-up
-we_block.c|r4|e_replace|1|pass D, after the regex follow-up
-we_block.o|r3|(object)|1|pass D, after the regex follow-up
 we_buffer.c|r1|buffer_closed_to_user|1|the backstop's own predicate
-we_buffer.o|r3|(object)|1|pass D, after the regex follow-up
 we_edit.c|r1|e_key_inserts_text|1|which control keys count as text in which ins mode
 we_fl_fkt.c|r1|e_saveall|1|a read-only window is never offered for saving
 we_fl_unix.c|r1|WpeHandleFileManager|1|the File Manager's Save button

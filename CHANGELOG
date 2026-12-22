@@ -1960,6 +1960,16 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* Search > Replace in a window whose text cannot change (a file opened
+  read-only, the clipboard viewer, Help, Messages, or a window waiting for
+  the assistant) now says so at once, as every other editing command does,
+  by the menu and by its keys.  Before, the Replace dialog opened, Change
+  All searched the whole text, and a box told you how many occurrences it
+  had found and "Replaced 0".  Now no dialog opens and no box comes up.  A
+  window that becomes closed while Replace is asking stops the Replace
+  before its next replacement, with the reason on the status row.  Rows:
+  tests/test_window_closed.py.
+
 * Native Wayland keeps a wheel rolled, or a mouse clicked, faster than the
   editor reads.  The clicks and wheel steps that reach the editor together
   wait in a queue that grows as they come, up to 1024 of them, the way the

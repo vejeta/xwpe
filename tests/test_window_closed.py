@@ -558,3 +558,94 @@ def test_block_copy_in_an_assistant_locked_window_is_a_silent_clipboard_copy(tmp
         assert d.win.text_rows() == before, d.raw
         d = s.send([alt("y")])
         assert any(b"one" in data for _, data in d.win.lines), d.raw
+
+
+# Search > Replace asks first, as every editing command does: a window whose
+# text cannot change refuses it at once, with the same line, and no dialog opens.
+REPLACE_WAYS = [("borland", [alt("s"), "r"]), ("modern", [alt("s"), "r"]),
+                ("borland", [ctrl("o"), "a"]), ("modern", [ctrl("r")])]
+REPLACE_WAY_IDS = ["borland-menu", "modern-menu", "ctrl-o-a", "ctrl-r"]
+REPLACE_BOX = "Replaced"
+
+
+# @scenario SC-window-closed-09
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+@pytest.mark.parametrize("style,keys", REPLACE_WAYS, ids=REPLACE_WAY_IDS)
+def test_replace_in_a_closed_window_says_read_only_and_opens_no_dialog(
+        tmp_path, kind, style, keys):
+    """Every way into Replace is refused in a window whose text cannot change."""
+    with _closed_session(tmp_path, kind, style) as s:
+        _assert_refused(s, keys, s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-09
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+def test_replace_over_a_marked_block_in_a_closed_window_is_refused(tmp_path, kind):
+    """A marked block does not open Replace's Selected Text scope either."""
+    with _closed_session(tmp_path, kind) as s:
+        s.send([ctrl("k"), "l"])
+        _assert_refused(s, [alt("s"), "r"], s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-09
+@pytest.mark.parametrize("kind", ["file", "clipboard"])
+def test_change_all_in_a_closed_window_has_no_dialog_and_no_box(tmp_path, kind):
+    """The keys of a Change All (the text to find, the new text) change
+    nothing, on screen or on disk, and the box that counted the occurrences
+    left alone is gone: they reach no dialog, only a closed window."""
+    with _closed_session(tmp_path, kind) as s:
+        before = s.last.win.text_rows()
+        s.send([alt("s"), "r"])
+        for key in list("two") + [TAB] + list("x"):
+            s.send([key])
+        assert s.last.win.text_rows() == before, s.last.raw
+        assert s.last.ctx == "edit", s.last.raw
+        assert REPLACE_BOX not in "\n".join(s.display()), s.display()
+        if kind == "file":
+            assert s.disk("t.txt") == CLOSED_SEED.encode()
+
+
+# @scenario SC-window-closed-09
+@pytest.mark.parametrize("kind", ["file", "help"])
+def test_search_again_after_a_refused_replace_finds_and_changes_nothing(tmp_path, kind):
+    """Search Again only finds: in a closed window it stays silent."""
+    with _closed_session(tmp_path, kind) as s:
+        s.send([alt("s"), "f"])
+        s.send(list("o"))
+        s.send([ENTER])
+        s.send([alt("s"), "r"])
+        before = s.last.win.text_rows()
+        d = s.send([alt("s"), "s"])
+        assert d.says == 0, d.raw
+        assert d.win is not None and d.win.text_rows() == before, d.raw
+        assert d.ctx == "edit", d.raw
+
+
+# @scenario SC-window-closed-09
+def test_replace_in_a_writable_window_still_changes_the_text(tmp_path):
+    """Control: the same keys in a window the user may change open the dialog
+    and Change All replaces."""
+    with EditSession(str(tmp_path), CLOSED_SEED, filename="t.txt") as s:
+        d = s.send([alt("s"), "r"])
+        assert d.ctx != "edit", d.raw
+        s.send(list("two"))
+        s.send([alt("n")])
+        s.send(list("2"))
+        d = s.send([alt("a")])
+        assert READ_ONLY_LINE not in _status_row(s), s.display()
+        d = s.send([ENTER])
+        assert b"2" in b"".join(data for _, data in d.win.lines), d.raw
+
+
+# @scenario SC-window-closed-09
+@requires("enable-ai")
+def test_replace_in_an_assistant_locked_window_says_so_and_opens_no_dialog(tmp_path):
+    """A window waiting for a reply refuses Replace with the assistant's line."""
+    with EditSession(str(tmp_path), CLOSED_SEED, filename="t.c",
+                     env_extra=_assistant_env()) as s:
+        _waiting_for_the_assistant(s)
+        before = s.last.win.text_rows()
+        assert _send_count(s, [alt("s"), "r"]) == 1, s.last.raw
+        assert ASSISTANT_LINE in _status_row(s), s.display()
+        assert s.last.win.text_rows() == before, s.last.raw
+        assert s.last.ctx == "edit", s.last.raw

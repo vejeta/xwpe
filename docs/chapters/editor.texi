@@ -173,7 +173,11 @@ the text is unchanged} once for that key.  This includes typing and the
 block Delete, Move and Paste, the block commands @kbd{Ctrl-K I}, @kbd{U},
 @kbd{D} and @kbd{F}, and the line commands @kbd{Ctrl-O B}, @kbd{L},
 @kbd{U}, @kbd{M}, @kbd{H} and @kbd{E}.  Change Case, Beautify and Search >
-Replace open no dialog there.  @key{Backspace}, with auto-indent or
+Replace open no dialog there: Replace is refused as soon as it is
+chosen, by the menu or by its keys, and no box counts occurrences it could
+not replace.  A window that becomes closed while Replace asks (the
+assistant starts on it) is not changed either: Replace stops before its next
+replacement and the status row says why.  @key{Backspace}, with auto-indent or
 without, changes nothing and the cursor stays where it was.  Block > Copy,
 Edit > Copy and Find still work, so the text can be taken elsewhere and
 searched; Find is prefilled from a marked block.

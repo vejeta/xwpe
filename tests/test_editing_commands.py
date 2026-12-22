@@ -77,6 +77,10 @@ LOCK_COMMANDS = {
     "ctrl-o-e": (CTRL_O, "e"),
     "replace": (ALT.SEARCH, "r", "two", ALT_N, "TWO", ALT_P, ALT_A, ENTER),
 }
+# Replace is refused before its dialog, so in a locked window the keys that
+# fill the dialog in are never sent: after the refusal they would be keys of
+# the window.  Every other command is sent whole.
+LOCKED_KEYS = dict(LOCK_COMMANDS, replace=(ALT.SEARCH, "r"))
 
 
 def _keys(s, keys, delay=0.3):
@@ -146,7 +150,7 @@ def test_a_read_only_file_keeps_its_text_through_each_command(tmp_path, command)
     with WpeSession(str(tmp_path), "") as s:
         path = _open_read_only(s, tmp_path)
         before = _text_rows(s)
-        said = _keys(s, LOCK_COMMANDS[command])
+        said = _keys(s, LOCKED_KEYS[command])
         assert _text_rows(s) == before, \
             "%s changed a read-only window:\n%s" % (command, "\n".join(s.display()))
         assert said, \
@@ -172,7 +176,7 @@ def test_the_clipboard_viewer_keeps_its_text_through_each_command(tmp_path, comm
         assert " Buffer " in "\n".join(s.display()), "Alt-Y did not show the clipboard"
         _keys(s, (UP,) * LOCK_SEED.count("\n") + (HOME,))   # the viewer opens at the end
         before = _text_rows(s)
-        said = _keys(s, LOCK_COMMANDS[command])
+        said = _keys(s, LOCKED_KEYS[command])
         assert _text_rows(s) == before, \
             "%s changed the clipboard viewer:\n%s" % (command, "\n".join(s.display()))
         assert said, \
@@ -181,38 +185,6 @@ def test_the_clipboard_viewer_keeps_its_text_through_each_command(tmp_path, comm
         s.key(CTRL_W, delay=0.8)
         assert _clipboard_on_disk(s) == copied + LOCK_SEED, \
             "after %s the clipboard held %r" % (command, s.text())
-        assert s.alive(), "wpe died"
-
-
-# Search > Replace, Change All, with nothing to put in: in a window the user
-# can change, each occurrence goes and the search goes on where it stood.
-REPLACE_WITH_NOTHING = (ALT.SEARCH, "r", "two", ALT_N, ALT_P, ALT_A)
-FOUND_BOX = "Replaced 0"     # the box Change All ends with, before Enter closes it
-
-
-@pytest.mark.parametrize("where", ["read-only-file", "clipboard-viewer"])
-def test_replace_all_with_nothing_in_a_locked_window_ends(tmp_path, where):
-    """Change All with an empty replacement in a locked window: every
-    occurrence stays, so the search must go on behind each one; the box
-    that counts them comes up and the text is as it was."""
-    with WpeSession(str(tmp_path), "" if where == "read-only-file" else LOCK_SEED) as s:
-        if where == "read-only-file":
-            path = _open_read_only(s, tmp_path)
-        else:
-            _keys(s, MARK_ALL + (CTRL_C,))
-            s.key(ALT_Y, delay=0.8)
-            _keys(s, (UP,) * LOCK_SEED.count("\n") + (HOME,))
-        before = _text_rows(s)
-        for k in REPLACE_WITH_NOTHING:
-            s.key(k, delay=0.3)
-        screen = "\n".join(s.display(drain=1.0))
-        assert FOUND_BOX in screen and READ_ONLY_SAID in screen, \
-            "Change All did not come back:\n" + screen
-        s.key(ENTER, delay=0.6)
-        assert _text_rows(s) == before, "the locked window changed:\n" + "\n".join(s.display())
-        if where == "read-only-file":
-            with open(path) as fh:
-                assert fh.read() == LOCK_SEED, "the read-only file changed on disk"
         assert s.alive(), "wpe died"
 
 

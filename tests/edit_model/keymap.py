@@ -165,10 +165,12 @@ def _text_keys(data):
     return [chr(c) for c in data]
 
 
-def keys_for(style, action_name, arg=None):
+def keys_for(style, action_name, arg=None, locked=False):
     """The keys that make @action_name in @style (@arg: the bytes typed, the
     (search, replacement) of a replace, (field, value) of an option, or the
-    marker's number)."""
+    marker's number).  @locked: the window is closed to the user's changes,
+    where Replace is refused before its dialog and a Change All has only the
+    keys that ask for it."""
     if action_name == "type":
         return [arg.decode("utf-8")] if arg[0] > 0x1F else [chr(arg[0])]
     if action_name in PRIMARY_ALIASES:
@@ -183,6 +185,8 @@ def keys_for(style, action_name, arg=None):
         return list(_MODERN_LINES[action_name])
     if action_name == "toggle_breakpoint":
         return list(BREAKPOINT_KEYS[style])
+    if action_name == "replace_all" and locked:
+        return list(REPLACE_PRELUDE)
     if action_name == "replace_all":
         search, repl = arg
         return (REPLACE_PRELUDE + _text_keys(search) + [alt("n")] + _text_keys(repl)

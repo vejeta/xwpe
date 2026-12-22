@@ -2954,7 +2954,6 @@ static void e_rep_search_on_after(BUFFER *b, SCHIRM *s, int backwards, int y, in
 typedef struct {
  int found;          /* occurrences found */
  int replaced;       /* occurrences replaced */
- int read_only;      /* occurrences a read-only window kept */
  int out_of_memory;  /* 1: a replacement was refused for memory, and the command stopped */
  int not_made;       /* 1: Change All was not made at all; the status row says why */
  char refusal[E_SEARCH_REFUSAL_MAX]; /* Change All stopped at a row the search refused: its sentence, else empty */
@@ -3035,8 +3034,8 @@ static void e_replace_hit_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  *
  * A replacement longer than a row is a deletion and the new rows; when
  * memory runs out for either, the occurrence stays as it was.
- * Return: E_BUFFER_OK, or the refusal (E_BUFFER_LOCKED for a read-only
- * window, E_BUFFER_NOMEM or E_BUFFER_RANGE said on the status row).
+ * Return: E_BUFFER_OK, or the refusal (E_BUFFER_NOMEM or E_BUFFER_RANGE
+ * said on the status row).
  */
 static int e_replace_hit(BUFFER *b, FIND *fd, int x, int y)
 {
@@ -3051,13 +3050,14 @@ static int e_replace_hit(BUFFER *b, FIND *fd, int x, int y)
 
 /**
  * e_replace_each - Replace on the user's text one occurrence at a time:
- * Replace's OK button, Change All with Prompt on Replace, and a read-only
- * window.
+ * Replace's OK button and Change All with Prompt on Replace.
  * @ret: the button (AltA for Change All); @r: what was done, for the box.
  *
  * Each replacement is its own whole change and all of them are one Ctrl-U.
  * One refused for want of memory stops the command as Esc would, and the
- * box says why; one a read-only window keeps is counted and searched past.
+ * box says why.  A window that became closed while the question was shown
+ * (an assistant started on it) stops the command before the next
+ * replacement, and the status row says why; what was replaced stays.
  */
 static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
 {
@@ -3078,6 +3078,8 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
    break;
   if (c != 'Y')
    continue;
+  if (wpe_window_refuses_edit(f))
+   break;
   found_y = b->b.y;
   hit_x = s->fa.x;
   made = e_replace_hit(b, fd, hit_x, found_y);
@@ -3093,11 +3095,7 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
    e_rep_search_on_after(b, s, fd->sw & E_FIND_BACKWARDS, found_y, hit_x);
   }
   else
-  {
-   if (made == E_BUFFER_LOCKED)
-    r->read_only++;
    e_rep_search_past_hit(b, s, fd);
-  }
   e_schirm(f, 1);
  }
  e_search_note_refusal(r->refusal, sizeof r->refusal);
@@ -3222,7 +3220,7 @@ static void e_replace_report(FENSTER *f, const EReplaceReport *r)
 {
  /* The room of the longest report, so the counts and the reason are always
     whole; a refusal of the builder opens no box. */
- char line[E_REPLACE_REPORT_ROOM(sizeof E_REPLACE_SAY_NOMEM + sizeof E_SAY_READ_ONLY)];
+ char line[E_REPLACE_REPORT_ROOM(sizeof E_REPLACE_SAY_NOMEM)];
  int built;
 
  if (r->not_made)
@@ -3234,8 +3232,6 @@ static void e_replace_report(FENSTER *f, const EReplaceReport *r)
  }
  if (r->out_of_memory)
   built = e_replace_report_text(line, sizeof line, r->found, r->replaced, E_REPLACE_SAY_NOMEM);
- else if (r->read_only)
-  built = e_replace_report_text(line, sizeof line, r->found, r->replaced, E_SAY_READ_ONLY);
  else
   built = e_replace_report_text(line, sizeof line, r->found, r->replaced, NULL);
  if (built != WPE_FMT_OK)
@@ -3245,6 +3241,15 @@ static void e_replace_report(FENSTER *f, const EReplaceReport *r)
   e_message(0, (char *)r->refusal, f);
 }
 
+/**
+ * e_replace - Search > Replace: ask what to replace, then replace it.
+ * @f: the window the command came from.
+ *
+ * Like every command that changes text it asks first whether the window may
+ * change: in a read-only file, the clipboard viewer, Help, Messages or a
+ * window waiting for the assistant, the status row says so at once and no
+ * dialog opens, so no replacement can meet a window that refuses it.
+ */
 int e_replace(FENSTER *f)
 {
  SCHIRM *s;
@@ -3253,13 +3258,14 @@ int e_replace(FENSTER *f)
  int i, ret;
  EReplaceReport r;
  char strTemp[80];
- W_OPTSTR *o = e_init_opt_kst(f);
+ W_OPTSTR *o;
 
- if (!o)
-  return(-1);
- f = e_blk_text_window(f, wpe_action_name(WPE_ACT_REPLACE));
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_REPLACE));
  if (f == NULL)
   return(0);
+ o = e_init_opt_kst(f);
+ if (!o)
+  return(-1);
  b = e_window_text(f);  s = e_window_screen(f);
  if (e_blck_dup(strTemp, f))
   strcpy(fd->search, strTemp);
@@ -3314,7 +3320,7 @@ int e_replace(FENSTER *f)
  if (ret == WPE_ESC)
   return(0);
  memset(&r, 0, sizeof r);
- if (ret == AltA && !(fd->sw & E_FIND_PROMPT) && !e_buffer_closed(b))
+ if (ret == AltA && !(fd->sw & E_FIND_PROMPT))
   e_change_all_whole(f, fd, &r);
  else
   e_replace_each(f, fd, ret, &r);

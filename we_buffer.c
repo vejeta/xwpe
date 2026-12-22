@@ -292,19 +292,6 @@ int e_buffer_change_refused(BUFFER *b)
  return(1);
 }
 
-/**
- * e_buffer_closed - Is @b closed to the user's changes (a file opened
- * read-only, the clipboard viewer)?
- *
- * Only asks: nothing is said or traced.  For a command that picks its way
- * of working before it changes anything, such as Change All, which on a
- * read-only window still finds and counts every occurrence.
- */
-int e_buffer_closed(BUFFER *b)
-{
- return(buffer_closed_to_user(b));
-}
-
 static int *buffer_brp(BUFFER *b)
 {
 #ifdef DEBUGGER

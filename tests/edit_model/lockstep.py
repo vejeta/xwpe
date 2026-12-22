@@ -347,12 +347,12 @@ class Walk:
         self.start_observed = None
         self.start_mismatch = None
 
-    def keys_of(self, name, arg):
+    def keys_of(self, name, arg, locked=False):
         if name == "toggle_breakpoint" and self.style == keymap.STYLE_CUA:
             return list(option_row.BREAKPOINT_KEYS_MODERN)
         if name in PRELUDE_ONLY:
             return list(PRELUDE_ONLY[name])
-        return keymap.keys_for(self.style, name, arg)
+        return keymap.keys_for(self.style, name, arg, locked)
 
     def run(self):
         rc = self.row.xwperc() if self.row is not None else keymap.xwperc_for(self.style)
@@ -412,7 +412,7 @@ class Walk:
         name, arg = forced if forced is not None else self.drawer.next(st)
         action = model.Action(keymap.model_action(name) if name not in PRELUDE_ONLY
                               else "toggle_breakpoint", arg)
-        keys = self.keys_of(name, arg)
+        keys = self.keys_of(name, arg, st.ins == model.INS_READONLY)
         st.view = s.last.win.view
         pred = model.apply(st, action)
         self.history.append(name if arg is None else "%s %r" % (name, arg))

@@ -53,7 +53,6 @@ REPLACE_LIMIT = 5000
 MSG_NOT_FOUND = "String NOT found"
 
 BOX_FOUND = "Found %d Replaced %d"
-BOX_FOUND_REFUSED = "Found %d Replaced 0 " + model.STATUS_READ_ONLY
 
 SPECIFIC = model.SPECIFYING_SOURCES
 
@@ -957,30 +956,10 @@ def _rep_search(st, rows, search):
         ret = -1
 
 
-def _replace_all_refused(st, search):
-    """Change All in a read-only window: every occurrence is found, none is
-    replaced, and the box and the status row say the text is unchanged."""
-    st.fired.extend(["block_locked", "replace_all_text", "replace_scan", "replace_message"])
-    rows = Rows(st)
-    st.y = st.x = 0
-    found = 0
-    while found < REPLACE_LIMIT:
-        hit = _rep_search(st, rows, search)
-        if hit is None:
-            break
-        found += 1
-        st.x = hit[0] + len(search)
-    if found:
-        st.box = BOX_FOUND_REFUSED % found
-        st.status = model.STATUS_READ_ONLY
-    else:
-        st.box = MSG_NOT_FOUND
-
-
 def _replace_all(st, action):
     search, repl = action.arg
     if model._locked(st):
-        _replace_all_refused(st, search)
+        _say_read_only(st)      # Replace asks first: no dialog, no box
         return
     st.fired.extend(["replace_all_text", "replace_scan", "replace_by_primitives",
                      "replace_one_step", "replace_message"])
