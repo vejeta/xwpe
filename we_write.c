@@ -1319,14 +1319,59 @@ static int write_backup_name_own(const char *path, char *out, size_t n)
 }
 
 /**
- * write_backup_name_save - A Save's name for the copy (t.c becomes t.bak).
+ * write_stem_is_shared - Does another file of the folder share this one's
+ * name up to its last dot (a.c and a.h)?
+ * @path: the file.
+ * Return: 1 when one does, else 0 (also when the folder cannot be read).
+ *
+ * a.c and a.h would both keep their old text as a.bak, each replacing the
+ * other's, so the copy would be a safety net for neither.
+ */
+static int write_stem_is_shared(const char *path)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER("folder");
+ WpeReadOutcome ro;
+ char folder[WPE_PATH_SIZE];
+ const char *leaf = strrchr(path, '/');
+ const char *dot;
+ size_t stem;
+ struct dirent *e;
+ DIR *d;
+ int shared = 0;
+
+ leaf = (leaf != NULL ? leaf + 1 : path);
+ dot = strrchr(leaf, '.');
+ if (dot == NULL || dot == leaf)
+  return(0);
+ stem = (size_t)(dot - leaf);
+ if (WPE_FMT_WHOLE(folder, "%.*s", (int)(leaf - path), path) != WPE_FMT_OK)
+  return(0);
+ if (leaf == path && WPE_FMT_WHOLE(folder, ".") != WPE_FMT_OK)
+  return(0);
+ d = wpe_read_folder(folder, &ask, &ro);
+ if (d == NULL)
+  return(0);
+ while (!shared && (e = readdir(d)) != NULL)
+  shared = (strncmp(e->d_name, leaf, stem) == 0 && e->d_name[stem] == '.' &&
+            strcmp(e->d_name, leaf) != 0 && strcmp(e->d_name + stem, write_backup_suffix()) != 0 &&
+            strchr(e->d_name + stem + 1, '.') == NULL);   /* a.h, not a.c.bak or a.c.ESV */
+ closedir(d);
+ return(shared);
+}
+
+/**
+ * write_backup_name_save - A Save's name for the copy (t.c becomes t.bak, and
+ * a.c, which shares its stem with a.h, becomes a.c.bak).
  * Return: 0, ENOMEM or ENAMETOOLONG.
  */
 static int write_backup_name_save(const char *path, char *out, size_t n)
 {
- char *bak = e_bakfilename((char *)path);
+ char *bak;
  int err = 0;
 
+ if (write_stem_is_shared(path))
+  return(write_backup_name_whole(path, out, n));
+ bak = e_bakfilename((char *)path);
  if (bak == NULL)
   return(ENOMEM);
  if (wpe_fmt_whole(out, n, "%s", bak) != WPE_FMT_OK)

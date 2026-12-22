@@ -896,6 +896,11 @@ open, the window with no name is brought to the front, and the status row
 says it needs a name and the key that opens Save As.  Name it, then quit
 again.  The box marks such a window with @samp{(no name)}.
 
+A save keeps the old text of a file as @file{NAME.bak}, with the last ending
+replaced (@file{t.c} becomes @file{t.bak}).  When another file of the folder
+has the same name up to its last dot (@file{a.c} and @file{a.h}), the copy is
+@file{a.c.bak}, so one file's save never replaces the other's copy.
+
 A window never writes over text it has not seen.  It knows the file as it
 read or wrote it last (which file, a digest of its bytes, and how many writes
 of the editor's own the file has had); the bytes decide, so a file that was

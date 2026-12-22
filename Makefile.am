@@ -2711,6 +2711,7 @@ EXTRA_DIST = \
   tests/x11/test_editor_end.py \
   tests/test_dialog_focus.py \
   tests/test_editor_end_changed.py \
+  tests/test_bak_stem.py \
   tests/test_ai_session.c \
   tests/test_fileop.c \
   tests/check-debug-command.sh \
