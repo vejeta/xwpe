@@ -2991,6 +2991,7 @@ static void ai_parse_line(int backend, const char *line, size_t len,
  } else if (backend == WPE_AI_OPENAI) {
   struct json_object *ch;
   if (json_object_object_get_ex(o, "choices", &ch) &&
+      json_object_get_type(ch) == json_type_array &&
       json_object_array_length(ch) > 0) {
    struct json_object *c0 = json_object_array_get_idx(ch, 0), *d, *cont, *rsn;
    if (json_object_object_get_ex(c0, "delta", &d)) {
@@ -3394,9 +3395,16 @@ static int ai_listing_names(int backend, const char *body, char ***names,
  int i, cnt = 0, len;
  *names = NULL;
  o = json_tokener_parse(body);
- if (!o) { if (errbuf) snprintf(errbuf, errsz, "unexpected model-list reply"); return -1; }
  if (backend == WPE_AI_OPENAI) { key = "data"; field = "id"; }
- if (json_object_object_get_ex(o, key, &arr)) {
+ /* A list that is not an array (a number, a text, an object) is no answer a
+    listing can read: json-c would abort on it.  A null is an empty list. */
+ if (o && json_object_object_get_ex(o, key, &arr) && arr &&
+     json_object_get_type(arr) != json_type_array) {
+  json_object_put(o);
+  o = NULL;
+ }
+ if (!o) { if (errbuf) snprintf(errbuf, errsz, "unexpected model-list reply"); return -1; }
+ if (json_object_object_get_ex(o, key, &arr) && arr) {
   len = json_object_array_length(arr);
   if (len > 0) list = calloc((size_t)len, sizeof *list);
   if (len > 0 && !list) {
@@ -3406,8 +3414,10 @@ static int ai_listing_names(int backend, const char *body, char ***names,
   }
   for (i = 0; i < len; i++) {
    it = json_object_array_get_idx(arr, i);
-   if (json_object_object_get_ex(it, field, &nm))
-    list[cnt++] = ai_strdup(json_object_get_string(nm));
+   if (json_object_object_get_ex(it, field, &nm) &&
+       json_object_get_type(nm) == json_type_string)
+    list[cnt] = ai_strdup(json_object_get_string(nm));
+   if (list[cnt]) cnt++;
   }
  }
  json_object_put(o);
@@ -3796,11 +3806,13 @@ static void ai_placement_got(const wpe_http_got *got, void *ud)
  int i, len;
  if (got->how == WPE_HTTP_GOT_DONE && got->status == 200)
   o = json_tokener_parse(got->body);
- if (o && json_object_object_get_ex(o, "models", &arr)) {
+ if (o && json_object_object_get_ex(o, "models", &arr) &&
+     json_object_get_type(arr) == json_type_array) {
   len = json_object_array_length(arr);
   for (i = 0; i < len; i++) {
    it = json_object_array_get_idx(arr, i);
    if (json_object_object_get_ex(it, "name", &nm) &&
+       json_object_get_type(nm) == json_type_string &&
        !strcmp(json_object_get_string(nm), a->model)) {
     long size = ai_json_long(it, "size"), vram = ai_json_long(it, "size_vram");
     wpe_ai_trace("placement model=%s size=%ld size_vram=%ld", a->model, size, vram);

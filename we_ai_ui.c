@@ -13437,35 +13437,32 @@ static int ai_picker_list_rows(int key, int n, int frame_rows)
 }
 
 /* What a click in a picker's list means besides a row. */
-#define AI_LIST_MOUSE_OUTSIDE (-1)   /* off the box: closes it, as in the menus */
-#define AI_LIST_MOUSE_NONE    (-2)   /* on the frame or cut short: nothing to do */
-/* The most rows the click lookup can name (a row's marker fits an OPTK code). */
-#define AI_LIST_MOUSE_ROWS_MAX 120
+#define AI_LIST_MOUSE_OUTSIDE (-1)   /* off the box, the menu bar included: closes it */
+#define AI_LIST_MOUSE_NONE    (-2)   /* cut short, or on no row: nothing to do */
 
 /**
  * ai_list_mouse - Which row of a picker's list a click chose.
  * @box: the picker's box; @top: the first row shown; @vis: the rows shown;
  * @n: the rows the list has.
  *
- * What the user gains: a click chooses the row under it and a click off the
- * box closes the list, as in the menu dropdowns, whose click owner
- * (e_m2_mouse) reads it; both pickers share this one reading.
+ * What the user gains: a click chooses the row it pressed (also when the
+ * button comes up on another) and a click off the box, on the menu bar too,
+ * closes the list.  The press is read before the button is held, so an answer
+ * the editor serves meanwhile does not move the box under the click; both
+ * pickers share this one reading, and the row is a row number, never a key.
  *
  * Return: the row's index, AI_LIST_MOUSE_OUTSIDE or AI_LIST_MOUSE_NONE.
  */
 static int ai_list_mouse(const WpeBox *box, int top, int vis, int n)
 {
- OPTK rows[AI_LIST_MOUSE_ROWS_MAX];
- int i, c;
+ extern struct mouse e_mouse;
+ int row = e_mouse.y - box->at.bx_top - 1;
+ int inside = e_mouse.x > box->at.bx_left && e_mouse.x < box->at.bx_right &&
+              e_mouse.y > box->at.bx_top && e_mouse.y < box->at.bx_bottom;
 
- if (vis > AI_LIST_MOUSE_ROWS_MAX) vis = AI_LIST_MOUSE_ROWS_MAX;
- memset(rows, 0, sizeof rows);
- for (i = 0; i < vis; i++)
-  rows[i].o = (char)(i + 1);              /* the row's place in the box, from 1 */
- c = e_m2_mouse(box->at.bx_left, box->at.bx_top, box->at.bx_right,
-                box->at.bx_bottom, rows);
- if (c == WPE_ESC) return AI_LIST_MOUSE_OUTSIDE;
- if (c >= 1 && c <= vis && top + c - 1 < n) return top + c - 1;
+ if (!e_hold_until_release("a click in a list")) return AI_LIST_MOUSE_NONE;
+ if (!inside) return AI_LIST_MOUSE_OUTSIDE;
+ if (row < vis && top + row < n) return top + row;
  return AI_LIST_MOUSE_NONE;
 }
 
@@ -13574,7 +13571,7 @@ static int ai_pick_widest(const ai_pick_box *s)
 
 /**
  * ai_pick_move - Act on a movement key and draw the list again where it is.
- * @s: the picker; @c: CUP, CDO, BUP or BDO.
+ * @s: the picker; @c: CUP, CDO, BUP, BDO or a wheel step.
  * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
  */
 static WpeBoxDrawn ai_pick_move(ai_pick_box *s, int c)
@@ -14153,10 +14150,11 @@ static int ai_mp_key_listed(ai_model_picker *p, int c)
  */
 static int ai_mp_click(ai_model_picker *p)
 {
+ int state = p->state;                 /* as the click found it, before it is held */
  int row = ai_list_mouse(&p->box, p->top, p->vis, p->n);
 
- if (p->state == AI_MP_FAILED) return AI_MP_CLOSED;
- if (p->state != AI_MP_LISTED) return AI_MP_GO_ON;
+ if (state == AI_MP_FAILED) return AI_MP_CLOSED;
+ if (state != AI_MP_LISTED) return AI_MP_GO_ON;
  if (row == AI_LIST_MOUSE_OUTSIDE) return AI_MP_CLOSED;
  if (row < 0) return AI_MP_GO_ON;
  p->sel = row;
@@ -14232,6 +14230,10 @@ static int ai_mp_start(ai_model_picker *p, char *why, size_t whysz)
   if (n <= 0) { snprintf(why, whysz, "no models found"); return -1; }
   ai_mp_take_names(p, names, n);
   for (i = 0; i < n; i++) free(names[i]);
+  if (p->state != AI_MP_LISTED) {          /* no memory for the names */
+   (void)wpe_fmt_shown(why, whysz, "out of memory");
+   return -1;
+  }
   return 0;
  }
  why[0] = '\0';

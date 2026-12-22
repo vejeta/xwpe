@@ -215,6 +215,34 @@
   {
    "id": "SC-ai-options-19",
    "requirement": "Model picker",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_picker_mouse.py::test_a_click_on_the_last_row_shown_chooses_it",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
+   "layer": "wayland",
+   "test": "tests/wayland/test_ai_picker_mouse.py::test_a_click_on_the_last_row_shown_chooses_it",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_picker_mouse.py::test_a_click_on_the_menu_bar_closes_the_model_list",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
+   "layer": "wayland",
+   "test": "tests/wayland/test_ai_picker_mouse.py::test_a_click_on_the_menu_bar_closes_the_model_list",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-19",
+   "requirement": "Model picker",
    "layer": "wayland",
    "test": "tests/wayland/test_ai_picker_mouse.py::test_the_wheel_moves_the_selection_of_the_model_list",
    "status": "new"

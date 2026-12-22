@@ -1399,3 +1399,286 @@ def test_every_provider_is_offered_and_chosen(tmp_path):
     row = next((r for r in chosen if PROVIDER_FIELD_LABEL in r), "")
     assert "prov%02d" % (count - 1) in row, \
         "the Provider field does not show the last provider:\n" + "\n".join(chosen)
+
+
+SGR_WHEEL_UP = 64
+
+
+def _traced_env(tmp_path, endpoint, model):
+    """The Ollama environment of a row, with the assistant's trace in the row's
+    own folder, where `_models_set` reads which model the row chose."""
+    env = _ollama_env(endpoint, model)
+    env["XWPE_AI_TRACE"] = str(tmp_path / "ai.trace")
+    return env
+
+
+def _models_set(tmp_path):
+    """The trace lines saying a model was chosen."""
+    try:
+        with open(str(tmp_path / "ai.trace"), errors="replace") as fh:
+            return [ln for ln in fh if "model set" in ln]
+    except OSError:
+        return []
+
+
+def _list_is_open(s):
+    return any(LIST_HINT in r for r in s.display(drain=0))
+
+
+def _held_press(s, x, y):
+    """The button goes down on the 0-based cell (x, y) and stays down."""
+    s.key(SGR_PRESS % (0, x + 1, y + 1), delay=0.3)
+
+
+def _release(s, x, y):
+    s.key(SGR_RELEASE % (x + 1, y + 1), delay=0.5)
+
+
+# @scenario SC-ai-options-19
+@pytest.mark.parametrize("rows,count,row", [(60, 300, 26), (330, 300, 125)])
+def test_click_on_a_tall_list_chooses_the_row_under_it(tmp_path, rows, count, row):
+    # Row 27 of a list was read as a click off it (its marker was the Esc key),
+    # and a click past row 120 read outside the lookup's table.
+    names = ["model-%03d" % i for i in range(count)]
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n", rows=rows,
+                        env_extra=_traced_env(tmp_path, endpoint, names[0])) as s:
+            _, listed = _open_model_box(s, "PgUp/PgDn")
+            top, bottom, left, _ = _box_frame(listed, "Model (%d)" % count, LIST_HINT)
+            assert row < bottom - top - 1, "the row is not shown:\n" + "\n".join(listed)
+            _click_cell(s, left + 4, top + 1 + row)
+            assert wait_until(s, lambda: not _list_is_open(s)), "the list stayed open"
+    finally:
+        srv.shutdown()
+    assert any("model set model-%03d" % row in ln for ln in _models_set(tmp_path)), \
+        "the click chose %r, not row %d" % (_models_set(tmp_path), row)
+
+
+# @scenario SC-ai-options-19
+def test_click_on_the_menu_bar_closes_the_list(tmp_path):
+    names = ["model-%02d" % i for i in range(5)]
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_traced_env(tmp_path, endpoint, names[0])) as s:
+            opened, _ = _open_model_box(s, "PgUp/PgDn")
+            _click_cell(s, 30, 0)
+            assert wait_until(s, lambda: not _list_is_open(s)), "the list stayed open"
+            closed = s.display(drain=0)
+    finally:
+        srv.shutdown()
+    assert not any(LIST_HINT in r for r in closed), \
+        "a click on the menu bar left the list open:\n" + "\n".join(closed)
+    assert closed == opened, "the dialog changed:\n" + "\n".join(closed)
+    assert not _models_set(tmp_path), "the click chose a model"
+
+
+# @scenario SC-ai-options-19
+def test_press_on_the_menu_bar_released_on_a_row_chooses_nothing(tmp_path):
+    names = ["model-%02d" % i for i in range(5)]
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_traced_env(tmp_path, endpoint, names[0])) as s:
+            _, listed = _open_model_box(s, "PgUp/PgDn")
+            top, _, left, _ = _box_frame(listed, "Model (5)", LIST_HINT)
+            _held_press(s, 30, 0)
+            _release(s, left + 5, top + 4)
+    finally:
+        srv.shutdown()
+    assert not _models_set(tmp_path), "the release on a row chose a model"
+
+
+# @scenario SC-ai-options-19
+def test_click_in_a_scrolled_list_chooses_the_row_shown_there(tmp_path):
+    # In a list scrolled down, the first row shown is not row 0.
+    names = ["model-%02d" % i for i in range(50)]
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_traced_env(tmp_path, endpoint, names[0])) as s:
+            _, listed = _open_model_box(s, "PgUp/PgDn")
+            top, bottom, left, _ = _box_frame(listed, "Model (50)", LIST_HINT)
+            shown = bottom - top - 1
+            for _ in range(shown):
+                s.key("\033[6~", delay=0.1)          # PgDn to the end
+            first = 50 - shown
+            assert wait_screen(s, "model-%02d" % first)
+            _click_cell(s, left + 4, top + 1)
+            assert wait_until(s, lambda: not _list_is_open(s)), "the list stayed open"
+    finally:
+        srv.shutdown()
+    assert any("model set model-%02d" % first in ln for ln in _models_set(tmp_path)), \
+        "the click chose %r, not model-%02d" % (_models_set(tmp_path), first)
+
+
+# @scenario SC-ai-options-19
+def test_wheel_up_moves_the_selection_of_the_model_list_back(tmp_path):
+    names = ["model-%02d" % i for i in range(10)]
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_traced_env(tmp_path, endpoint, names[5])) as s:
+            _, listed = _open_model_box(s, "PgUp/PgDn")
+            top = title_row(listed, "Model (10)")
+            s.key(SGR_PRESS % (SGR_WHEEL_UP, 20, top + 3), delay=0.3)
+            s.key("\r", delay=0.5)
+            assert wait_until(s, lambda: not _list_is_open(s)), "the list stayed open"
+    finally:
+        srv.shutdown()
+    assert any("model set model-02" in ln for ln in _models_set(tmp_path)), \
+        "the wheel up left %r, not model-02" % _models_set(tmp_path)
+
+
+def _provider_dialog(tmp_path, count):
+    """A HOME that saves `count` providers, and the environment of a session
+    on it."""
+    home = str(tmp_path / "home")
+    cfg = os.path.join(home, ".config", "xwpe")
+    os.makedirs(cfg)
+    with open(os.path.join(cfg, "xwperc"), "w") as fh:
+        fh.write("[Programming]\nAIBackend : 1\nAIEndpoint : http://localhost:11434\n")
+        for i in range(count):
+            fh.write("AIProvider : prov%02d|http://localhost:%d/v1||\n" % (i, 8000 + i))
+        fh.write("AIPolicy : ask\n")
+    return {"XWPE_AI_ENABLE": "1", "HOME": home, "OPENAI_API_KEY": ""}
+
+
+def _open_provider_list(s):
+    s.key("\033o", delay=0.5)
+    s.key("i", delay=0.6)
+    assert wait_screen(s, PROVIDER_FIELD_LABEL), "the AI settings dialog did not open"
+    s.key("\033v", delay=0.5)
+    assert wait_screen(s, "AI providers"), "the provider list did not open"
+    return s.display(drain=0)
+
+
+# @scenario SC-ai-options-35
+def test_click_on_a_row_of_the_provider_list_chooses_it(tmp_path):
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                    env_extra=_provider_dialog(tmp_path, 6)) as s:
+        listed = _open_provider_list(s)
+        top, bottom, left, _ = _box_frame(listed, "AI providers", LIST_HINT)
+        row = next(y for y in range(top + 1, bottom) if "prov03" in listed[y])
+        _click_cell(s, left + 4, row)
+        assert wait_screen(s, "prov03"), "the click did not choose the provider"
+        chosen = s.display(drain=0)
+    caption = next((r for r in chosen if PROVIDER_FIELD_LABEL in r), "")
+    assert "prov03" in caption and not any(LIST_HINT in r for r in chosen), \
+        "the clicked provider is not the Provider field's:\n" + "\n".join(chosen)
+
+
+# @scenario SC-ai-options-35
+def test_wheel_moves_the_selection_of_the_provider_list(tmp_path):
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                    env_extra=_provider_dialog(tmp_path, 8)) as s:
+        listed = _open_provider_list(s)
+        top = title_row(listed, "AI providers")
+        s.key(SGR_PRESS % (SGR_WHEEL_DOWN, 20, top + 3), delay=0.3)
+        s.key("\r", delay=0.5)
+        assert wait_screen(s, "prov03"), "the wheel did not move the selection"
+        chosen = s.display(drain=0)
+    caption = next((r for r in chosen if PROVIDER_FIELD_LABEL in r), "")
+    assert "prov03" in caption, \
+        "the Provider field does not show the provider three rows down:\n" + "\n".join(chosen)
+
+
+# @scenario SC-ai-options-21
+def test_an_answer_that_comes_while_the_button_is_down_stays_open(tmp_path):
+    # The click found a waiting box.  The list that arrives while the button is
+    # down is not the one the click was for: releasing must not close it.
+    import threading
+    names = ["model-%02d" % i for i in range(5)]
+    gate = threading.Event()
+    srv, port = _fake_listing_server(200, {"models": [{"name": n} for n in names]}, gate)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_traced_env(tmp_path, endpoint, "")) as s:
+            _open_model_box(s, "listing models from")
+            _held_press(s, 1, 22)
+            gate.set()
+            assert wait_screen(s, "PgUp/PgDn"), "the list did not come"
+            _release(s, 1, 22)
+            still = s.display(drain=0.6)
+            s.key("\033", delay=0.4)
+    finally:
+        gate.set()
+        srv.shutdown()
+    assert any(LIST_HINT in r for r in still), \
+        "the release closed the list that came meanwhile:\n" + "\n".join(still)
+
+
+# @scenario SC-ai-options-21
+def test_a_reason_that_comes_while_the_button_is_down_stays_open(tmp_path):
+    import threading
+    gate = threading.Event()
+    srv, port = _fake_listing_server(200, {"models": []}, gate)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_traced_env(tmp_path, endpoint, "")) as s:
+            _open_model_box(s, "listing models from")
+            _held_press(s, 1, 22)
+            gate.set()
+            assert wait_screen(s, CLOSE_HINT), "the reason did not come"
+            _release(s, 1, 22)
+            still = s.display(drain=0.6)
+            s.key(" ", delay=0.4)
+    finally:
+        gate.set()
+        srv.shutdown()
+    assert any(CLOSE_HINT in r for r in still), \
+        "the release closed the reason box that came meanwhile:\n" + "\n".join(still)
+
+
+# @scenario SC-ai-options-21
+def test_a_click_while_the_list_is_awaited_leaves_the_waiting_box(tmp_path):
+    import threading
+    names = ["model-%02d" % i for i in range(5)]
+    gate = threading.Event()
+    srv, port = _fake_listing_server(200, {"models": [{"name": n} for n in names]}, gate)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_traced_env(tmp_path, endpoint, "")) as s:
+            _open_model_box(s, "listing models from")
+            _click_cell(s, 1, 22)
+            gate.set()
+            assert wait_screen(s, "PgUp/PgDn"), \
+                "the click closed the picker that waited for its list:\n" \
+                + "\n".join(s.display(drain=0))
+            s.key("\033", delay=0.4)
+    finally:
+        gate.set()
+        srv.shutdown()
+
+
+# @scenario SC-ai-options-21
+@pytest.mark.parametrize("body,said", [
+    ({"models": None}, "has no models"),
+    ({"models": 5}, "unexpected model-list reply"),
+    ({"models": "none"}, "unexpected model-list reply"),
+    ({"models": {"name": "x"}}, "unexpected model-list reply"),
+])
+def test_a_list_that_is_not_an_array_is_an_answer_without_a_list(tmp_path, body, said):
+    srv, port = _fake_listing_server(200, body)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_ollama_env(endpoint, "")) as s:
+            _, failed = _open_model_box(s, CLOSE_HINT)
+            reason = _box_body(failed, _box_frame(failed, "Model", CLOSE_HINT))
+            s.key(" ", delay=0.4)
+            alive = s.display(drain=0)
+    finally:
+        srv.shutdown()
+    assert _says(reason, said), "the reason box says %r, not %r" % (reason, said)
+    assert MODEL_FIELD_LABEL in "\n".join(alive), \
+        "the editor did not survive the reply:\n" + "\n".join(alive)

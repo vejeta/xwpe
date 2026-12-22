@@ -151,6 +151,31 @@ def test_a_click_on_a_row_of_the_model_list_chooses_it(xwpe):
 # @scenario SC-ai-options-19
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_a_click_on_the_last_row_shown_chooses_it(xwpe):
+    # The 27th row of a list was read as a click off it.
+    place = _open_the_list(xwpe)
+    shown = place[3] - 2
+    xwpe.click(*_row_pixel(place, shown - 1))
+    _chosen(xwpe, "model-%02d" % (shown - 1))
+
+
+# @scenario SC-ai-options-19
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_a_click_on_the_menu_bar_closes_the_model_list(xwpe):
+    place = _open_the_list(xwpe)
+    left, top, width, height = place
+    box = (left * CELL_W, top * CELL_H, (left + width) * CELL_W, (top + height) * CELL_H)
+    drawn = xwpe.screenshot().crop(box)
+    xwpe.click(30 * CELL_W, CELL_H // 2)
+    wait_for(lambda: changed_pixels(drawn, xwpe.screenshot().crop(box)) > 0,
+             "the list to leave the screen after the click on the menu bar", WAIT_S)
+    assert _count(xwpe, AI_TRACE, "model set") == 0, "the click chose a model"
+
+
+# @scenario SC-ai-options-19
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_the_wheel_moves_the_selection_of_the_model_list(xwpe):
     place = _open_the_list(xwpe)
     xwpe.wheel("down", count=1, px=_row_pixel(place, 1)[0], py=_row_pixel(place, 1)[1])
