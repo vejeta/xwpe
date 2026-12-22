@@ -36,21 +36,31 @@
 /** The permission bits the folder was made with (mkdtemp). */
 #define RUN_FOLDER_MODE        0700
 
+/** The bits a folder is recognised by: a setgid TMPDIR gives the new folder 2700, which is the same folder. */
+#define RUN_FOLDER_MODE_BITS   0777
+
+/** The words a host name is read into. */
+#define RUN_HOST_SIZE          256
+
 /** The folder's name: this prefix and the six characters mkdtemp fills in. */
 #define RUN_FOLDER_PREFIX      "xwpe_"
 
 /** The record of a folder (see we_journal.h): its place in the state folder, its kind and the
- * lines after the owner line.  A record is "head, owner, folder <path> <dev> <ino>, END 3". */
+ * lines after the owner line.  A record is "head, owner, folder <path> <dev> <ino> <host>, END 3":
+ * the host is the machine's name, so that a start on another machine that shares the home leaves
+ * the folder alone (a boot id says "restarted" and "another machine" in the same words). */
 #define RUN_RECORD_SUB         "run"
 #define RUN_RECORD_KIND        "run"
 #define RUN_RECORD_VERSION     "1"
+#define RUN_RECORD_VERSION_NO  1UL
 #define RUN_RECORD_TAG         "folder"
 #define RUN_RECORD_END         "END 3"
 #define RUN_RECORD_LEAF_FMT    "run-%ld-%llu"   /* the journal's "<word>-<pid>-<number>"; the folder's inode is the number */
 #define RUN_RECORD_LINES       4
 #define RUN_RECORD_FOLDER_LINE 2
 #define RUN_RECORD_END_LINE    3
-#define RUN_RECORD_WORDS       4
+#define RUN_RECORD_WORDS       5
+#define RUN_RECORD_HOST_WORD   4
 
 /** What the trace says about the record and the sweep.  Nothing here reaches the screen:
  * the sweep runs while the editor paints its first window. */
@@ -58,6 +68,8 @@
 #define RUN_TRACE_NO_LOCK_FMT   "run folder: not locked (%s)"
 #define RUN_TRACE_KEPT_FMT      "run folder: %s left as it is (%s)"
 #define RUN_TRACE_SWEEP_FMT     "run folder: %s"
+#define RUN_TRACE_VERSION_FMT   "run folder: a record of version %lu left as it is"
+#define RUN_TRACE_HOST_FMT      "run folder: %s left as it is (the record is of another machine or of one that cannot be named)"
 
 /* What a signal handler may read about the folder: the maker's pid, and the
    flag that says the pid and the name are written.  The flag is set last, so
@@ -136,21 +148,39 @@ static int run_folder_open(const char *path)
  * across pid namespaces or after a restart that gave the pid to another program.  A folder
  * that cannot be locked (a file system with no locks) only costs the sweep its proof, and
  * the sweep then leaves the folder alone.
+ * Return: 1 when the lock is held, 0 when it could not be taken (then no record is written: a record
+ * without a lock can only mislead a start in another pid namespace).
  */
-static void run_lock_take(const char *path)
+static int run_lock_take(const char *path)
 {
  int fd = run_folder_open(path);
 
  if (fd < 0) {
   wpe_ui_trace(RUN_TRACE_NO_LOCK_FMT, strerror(errno));
-  return;
+  return 0;
  }
  if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
   wpe_ui_trace(RUN_TRACE_NO_LOCK_FMT, strerror(errno));
   close(fd);
-  return;
+  return 0;
  }
  run_lock_fd = fd;
+ return 1;
+}
+
+/**
+ * run_host_get - The name of this machine.
+ * @host, @n: receive it.
+ * Return: 0, or -1 (and an empty name) when it cannot be read or does not fit.
+ */
+static int run_host_get(char *host, size_t n)
+{
+ host[0] = '\0';
+ if (gethostname(host, n) != 0 || memchr(host, '\0', n) == NULL || host[0] == '\0') {
+  host[0] = '\0';
+  return -1;
+ }
+ return 0;
 }
 
 /**
@@ -160,14 +190,16 @@ static void run_lock_take(const char *path)
  */
 static int run_record_text(const char *path, dev_t dev, ino_t ino, char *text, size_t n)
 {
- char owner[WPE_JOURNAL_OWNER_MAX], word[WPE_PATH_SIZE * 3];
+ char owner[WPE_JOURNAL_OWNER_MAX], word[WPE_PATH_SIZE * 3], host[RUN_HOST_SIZE], host_word[RUN_HOST_SIZE * 3];
 
  wpe_journal_owner_put(owner, sizeof owner);
- if (owner[0] == '\0' || wpe_journal_word_put(word, sizeof word, path, strlen(path)) == 0)
+ (void)run_host_get(host, sizeof host);       /* a name that cannot be read is written empty: a later start leaves the folder */
+ if (owner[0] == '\0' || wpe_journal_word_put(word, sizeof word, path, strlen(path)) == 0 ||
+     wpe_journal_word_put(host_word, sizeof host_word, host, strlen(host)) == 0)
   return -1;
  return wpe_fmt_whole(text, n, WPE_JOURNAL_MAGIC " " RUN_RECORD_KIND " " RUN_RECORD_VERSION "\n%s\n"
-                      RUN_RECORD_TAG " %s %llu %llu\n" RUN_RECORD_END "\n", owner, word,
-                      (unsigned long long)dev, (unsigned long long)ino) == WPE_FMT_OK ? 0 : -1;
+                      RUN_RECORD_TAG " %s %llu %llu %s\n" RUN_RECORD_END "\n", owner, word,
+                      (unsigned long long)dev, (unsigned long long)ino, host_word) == WPE_FMT_OK ? 0 : -1;
 }
 
 /**
@@ -193,7 +225,9 @@ static int run_record_path_make(char *out, size_t n)
  * @path: the folder just made and locked.
  *
  * A start that cannot write it (no home folder, a full disk) goes on: the folder is still
- * removed at every orderly end, only the removal after a kill is lost for this run.
+ * removed at every orderly end, only the removal after a kill is lost for this run.  It is not
+ * flushed to the disk: it is written at every start, a flush is felt, and a power loss that
+ * loses it costs only a leftover folder.
  */
 static void run_record_write(const char *path)
 {
@@ -202,7 +236,7 @@ static void run_record_write(const char *path)
  run_record_path[0] = '\0';
  if (run_record_text(path, run_dev_made, run_ino_made, text, sizeof text) != 0 ||
      run_record_path_make(run_record_path, sizeof run_record_path) != 0 ||
-     wpe_journal_write_whole(run_record_path, text, strlen(text)) != 0) {
+     wpe_journal_write_unflushed(run_record_path, text, strlen(text)) != 0) {
   wpe_ui_trace(RUN_TRACE_NO_RECORD_FMT, strerror(errno));
   run_record_path[0] = '\0';
  }
@@ -236,8 +270,8 @@ int wpe_run_folder_begin(void)
    return -1;
  }
  run_folder_publish(path);
- run_lock_take(path);
- run_record_write(path);
+ if (run_lock_take(path))
+  run_record_write(path);
  return 0;
 }
 
@@ -363,10 +397,11 @@ static int run_name_is_a_run_folder(const char *path)
 
 /**
  * run_record_parse - Read the folder a record names, strictly.
- * @text: the record (cut in place); @path, @n: receive the folder; @dev, @ino: its identity.
+ * @text: the record (cut in place); @path, @n: receive the folder; @dev, @ino: its identity;
+ * @host, @hn: receive the machine that wrote it (empty when it could not name itself).
  * Return: 0, or -1 for a record that is not exactly four lines of the kind's grammar.
  */
-static int run_record_parse(char *text, char *path, size_t n, dev_t *dev, ino_t *ino)
+static int run_record_parse(char *text, char *path, size_t n, dev_t *dev, ino_t *ino, char *host, size_t hn)
 {
  char *lines[RUN_RECORD_LINES + 1], *w[RUN_RECORD_WORDS + 1];
  unsigned long long d, i;
@@ -383,7 +418,8 @@ static int run_record_parse(char *text, char *path, size_t n, dev_t *dev, ino_t 
      wpe_journal_split(lines[RUN_RECORD_FOLDER_LINE], w, RUN_RECORD_WORDS + 1) != RUN_RECORD_WORDS ||
      strcmp(w[0], RUN_RECORD_TAG) != 0 || wpe_journal_u(w[2], &d) != 0 || wpe_journal_u(w[3], &i) != 0 ||
      wpe_journal_word_decode(w[1]) == (size_t)-1 || wpe_path_copy(path, n, w[1]) != 0 ||
-     !run_name_is_a_run_folder(path))
+     !run_name_is_a_run_folder(path) || wpe_journal_word_decode(w[RUN_RECORD_HOST_WORD]) == (size_t)-1 ||
+     wpe_path_copy(host, hn, w[RUN_RECORD_HOST_WORD]) != 0)
   return -1;
  *dev = (dev_t)d;
  *ino = (ino_t)i;
@@ -413,7 +449,7 @@ static int run_folder_is_gone(const char *path)
  */
 static int run_folder_may_be_ours(const struct stat *st)
 {
- return S_ISDIR(st->st_mode) && st->st_uid == getuid() && (st->st_mode & 07777) == RUN_FOLDER_MODE;
+ return S_ISDIR(st->st_mode) && st->st_uid == getuid() && (st->st_mode & RUN_FOLDER_MODE_BITS) == RUN_FOLDER_MODE;
 }
 
 /**
@@ -444,7 +480,7 @@ static int run_folder_reclaim(const char *path, dev_t dev, ino_t ino)
   return WPE_JOURNAL_KEEP;
  }
  lost[0] = '\0';
- rc = wpe_tree_drop(path, dev, ino, RUN_FOLDER_MODE, WPE_TREE_DROP_MAX, lost, sizeof lost);
+ rc = wpe_tree_drop(path, dev, ino, RUN_FOLDER_MODE, WPE_RUN_SWEEP_DROP_MAX, lost, sizeof lost);
  close(fd);
  if (rc < 0) {
   wpe_ui_trace(RUN_TRACE_LOST_FMT, lost);
@@ -457,11 +493,19 @@ static int run_folder_reclaim(const char *path, dev_t dev, ino_t ino)
  * run_folder_replay - The `run` kind: remove what an editor that ended without its end left.
  * @text: the record's bytes.  Called only for a record whose writer is not running.
  *
- * A record that does not parse removes nothing and goes: it names no folder of ours.
+ * A record of another version is left as it is, whatever it holds: it is not judged by this
+ * version's rules.  A record of this version that does not parse removes nothing and goes: it names
+ * no folder of ours.  A record of another machine, or of one that could not name itself, or a start
+ * on a machine that cannot name itself, leaves the folder and the record: the lock cannot say
+ * on every file system that a folder is held by an editor of a machine that shares it.  On this
+ * machine the lock is the judge.
  */
 static int run_folder_replay(const char *path, char *text, size_t len, WpeJournalSay say, void *data)
 {
- char folder[WPE_PATH_SIZE];
+ char folder[WPE_PATH_SIZE], kind[WPE_JOURNAL_KIND_MAX], boot[WPE_JOURNAL_BOOT_MAX], theirs[RUN_HOST_SIZE], mine[RUN_HOST_SIZE];
+ unsigned long version = 0;
+ unsigned long long pid;
+ WpeProcidStart start;
  dev_t dev;
  ino_t ino;
 
@@ -469,8 +513,16 @@ static int run_folder_replay(const char *path, char *text, size_t len, WpeJourna
  (void)len;
  (void)say;
  (void)data;
- if (run_record_parse(text, folder, sizeof folder, &dev, &ino) != 0)
+ if (wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot) && version != RUN_RECORD_VERSION_NO) {
+  wpe_ui_trace(RUN_TRACE_VERSION_FMT, version);
+  return WPE_JOURNAL_KEEP;
+ }
+ if (run_record_parse(text, folder, sizeof folder, &dev, &ino, theirs, sizeof theirs) != 0)
   return WPE_JOURNAL_DONE;
+ if (run_host_get(mine, sizeof mine) != 0 || strcmp(mine, theirs) != 0) {
+  wpe_ui_trace(RUN_TRACE_HOST_FMT, folder);
+  return WPE_JOURNAL_KEEP;
+ }
  return run_folder_reclaim(folder, dev, ino);
 }
 

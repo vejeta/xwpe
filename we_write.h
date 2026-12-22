@@ -434,6 +434,11 @@ void wpe_write_own_remove_dir(WpeOwnKind kind, const char *sub);
    four, so no other file renames, removes or makes a folder for a record. */
 WPE_WRITE_RESULT int wpe_write_record(const char *path, const char *bytes, size_t len,
                                       WpeWriteOutcome *o);
+/* The same without the flush to the disk: whole or not at all against a kill of the editor (the
+   rename is atomic), but a power loss may lose it.  For a record whose loss costs a leftover folder
+   and that is written at every start, where a flush is felt. */
+WPE_WRITE_RESULT int wpe_write_record_unflushed(const char *path, const char *bytes, size_t len,
+                                                WpeWriteOutcome *o);
 int  wpe_write_record_folder(const char *path);
 void wpe_write_record_remove(const char *path);
 int  wpe_write_record_is_leftover(const char *name);

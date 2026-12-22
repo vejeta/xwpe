@@ -717,6 +717,49 @@ static void test_a_side_folder_is_never_read_as_a_record(void)
 	chk_true("and said", strstr(said, "holds more than") != NULL);
 }
 
+/* @scenario SC-ai-contain-d185-journal-replay */
+static void test_a_record_that_cannot_be_opened_is_kept_and_an_empty_one_goes(void)
+{
+	char dead[256], text[TEXT_MAX], path[PATH_MAX];
+
+	owner_dead(dead, sizeof dead);
+	record(text, sizeof text, "test", dead);
+	put("k-1-1", text);
+	snprintf(path, sizeof path, "%s/k-1-1", base);
+	if (getuid() != 0) {
+		chk("the record of an editor that is gone is given no permission", chmod(path, 0), 0);
+		run_replay();
+		chk("a record that cannot be opened is not replayed", replayed, 0);
+		chk_true("it is kept, for it may be readable again", exists("k-1-1"));
+		chk_true("and the walk says it was kept", strstr(said, "was kept") != NULL);
+		chmod(path, 0600);
+	}
+	run_replay();
+	chk("once it can be read it is replayed", replayed, 1);
+	chk_true("and removed", !exists("k-1-1"));
+	put("k-2-1", "");
+	run_replay();
+	chk_true("a record that is read and is empty is removed", !exists("k-2-1"));
+}
+
+/* @scenario SC-ai-contain-d185-journal-write-read */
+static void test_a_record_written_without_a_flush_is_whole_and_replaces_the_old_one(void)
+{
+	char path[PATH_MAX], *text = NULL;
+	const char *why = "";
+	size_t len = 0;
+
+	snprintf(path, sizeof path, "%s/j-unflushed", base);
+	chk("a record is written without the flush", wpe_journal_write_unflushed(path, "abc\n", 4), 0);
+	chk("and read back", wpe_journal_read(path, &text, &len, &why), 0);
+	chk_true("with its bytes", text && len == 4 && memcmp(text, "abc\n", 4) == 0);
+	free(text);
+	chk("a second one replaces it", wpe_journal_write_unflushed(path, "defg\n", 5), 0);
+	chk("and is read back", wpe_journal_read(path, &text, &len, &why), 0);
+	chk_true("whole", text && len == 5 && memcmp(text, "defg\n", 5) == 0);
+	free(text);
+}
+
 int main(void)
 {
 	char tmpl[] = "/var/tmp/xwpe-jr-XXXXXX";
@@ -740,6 +783,8 @@ int main(void)
 	test_the_head_the_watch_wrote_before_the_records_shared_one_is_still_read();
 	test_a_replay_that_asks_to_keep_its_record_is_called_again_by_the_next_walk();
 	test_a_side_folder_is_never_read_as_a_record();
+	test_a_record_that_cannot_be_opened_is_kept_and_an_empty_one_goes();
+	test_a_record_written_without_a_flush_is_whole_and_replaces_the_old_one();
 	nftw(base, rm_one, 16, FTW_DEPTH | FTW_PHYS);
 	if (fails)
 		printf("%d FAILED\n", fails);

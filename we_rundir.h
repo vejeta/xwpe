@@ -41,12 +41,17 @@ void wpe_run_folder_end_from_handler(void);
    (a kill, a crash, a power loss) left behind, and the records that name them.
    Only a folder that a record of an editor that is gone names, that is still
    the folder that editor made (same device and inode, the user's own, mode
-   0700), and that no running editor holds, is removed; a link, another
+   0700), that was recorded on this machine, and that no running editor holds,
+   is removed; a record of another version or machine is left; a link, another
    folder, a folder of a running editor (also one in another pid namespace) or
    a record that does not parse is left alone.  Nothing is found by a pattern,
    so a folder an older editor made without a record stays.  Silent: what could
    not be done goes to the UI trace. */
 void wpe_run_folders_sweep(void);
+
+/* The most entries one start removes from a leftover folder.  A folder with more stays with its record
+   and the next start goes on, so a start never waits long before the first paint. */
+#define WPE_RUN_SWEEP_DROP_MAX 10000
 
 /* The process that made the folder, or 0 when none was made. */
 pid_t wpe_run_folder_maker(void);

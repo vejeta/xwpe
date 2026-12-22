@@ -1315,6 +1315,20 @@ TESTS += test_tool_say test_exparr test_rundir test_treedrop test_thumb test_pag
 # (the run folder's record), so their rows are not the assistant's.
 check_PROGRAMS += test_journal test_procid
 TESTS += test_journal test_procid
+# The records of an editor that ends without its end (we_journal.c): the head
+# and the owner line, the write that is whole or absent, the strict read, who
+# is still running, and the replay of each kind, on real files the test makes.
+test_journal_SOURCES = tests/test_journal.c tests/procid_expect.h we_testseam.c we_journal.c we_procid.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_runhash.c
+test_journal_CFLAGS = $(TEST_CFLAGS)
+test_journal_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
+test_journal_LDADD = $(UTIL_LIBS)
+# Which process a pid is now and which boot this is (we_procid.c): the Linux stat line read
+# from its last parenthesis, a start time, a pid that is gone, and the boot words that are no
+# id.  The test includes we_procid.c itself (it reads the owner's pure functions), so it is not listed.
+test_procid_SOURCES = tests/test_procid.c tests/procid_expect.h tests/child_state.h tests/test_watchdog.h we_testseam.c we_read.c we_seen.c we_path.c we_fmt.c
+test_procid_CFLAGS = $(TEST_CFLAGS)
+test_procid_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
+test_procid_LDADD = $(UTIL_LIBS)
 
 # The test hang guard and the per-test deadline runner (see test_watchdog).
 TESTS += test_watchdog tests/check-with-deadline.sh
@@ -2280,20 +2294,6 @@ test_ai_contain_pin_fuzz_SOURCES = tests/test_ai_contain_pin_fuzz.c we_optkeys.c
 test_ai_contain_pin_fuzz_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_pin_fuzz_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_pin_fuzz_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
-# The records of an editor that ends without its end (we_journal.c): the head
-# and the owner line, the write that is whole or absent, the strict read, who
-# is still running, and the replay of each kind, on real files the test makes.
-test_journal_SOURCES = tests/test_journal.c tests/procid_expect.h we_testseam.c we_journal.c we_procid.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_runhash.c
-test_journal_CFLAGS = $(TEST_CFLAGS)
-test_journal_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
-test_journal_LDADD = $(UTIL_LIBS)
-# Which process a pid is now and which boot this is (we_procid.c): the Linux stat line read
-# from its last parenthesis, a start time, a pid that is gone, and the boot words that are no
-# id.  The test includes we_procid.c itself (it reads the owner's pure functions), so it is not listed.
-test_procid_SOURCES = tests/test_procid.c tests/procid_expect.h tests/child_state.h tests/test_watchdog.h we_testseam.c we_read.c we_seen.c we_path.c we_fmt.c
-test_procid_CFLAGS = $(TEST_CFLAGS)
-test_procid_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
-test_procid_LDADD = $(UTIL_LIBS)
 # What a saved conversation may hold (we_ai_session.c): the resume id's shape
 # and the judge of a conversation file, with json-c and nothing of the editor.
 test_ai_session_SOURCES = tests/test_ai_session.c we_ai_session.c

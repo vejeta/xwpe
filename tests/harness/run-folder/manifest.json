@@ -50,6 +50,15 @@
   {"id": "SC-run-folder-48", "requirement": "A folder with thousands of files is removed by the sweep", "layer": "c-unit", "test": "test_rundir", "status": "new"},
   {"id": "SC-run-folder-49", "requirement": "A TMPDIR changed between the two runs does not hide the dead editor's folder", "layer": "c-unit", "test": "test_rundir", "status": "new"},
   {"id": "SC-run-folder-50", "requirement": "Editors that start together do not remove each other's folders or records", "layer": "c-unit", "test": "test_rundir", "status": "new"},
-  {"id": "SC-run-folder-51", "requirement": "A state folder that cannot be written costs the record, not the start, and the end still removes the folder", "layer": "c-unit", "test": "test_rundir", "status": "new"}
+  {"id": "SC-run-folder-51", "requirement": "A state folder that cannot be written costs the record, not the start, and the end still removes the folder", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-52", "requirement": "A TMPDIR with the setgid bit gives the folder mode 2700, and the next start still removes it with its record", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-53", "requirement": "A record of another version is left as it is, whatever lines it has, and is never judged by this version's rules", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-54", "requirement": "A record of another machine, or of one that could not name itself, leaves its folder and stays; one of this machine's takes the folder away", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-55", "requirement": "A folder larger than one start removes stays with its record, and the next start goes on and finishes", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-56", "requirement": "A program the editor started and that outlives it does not keep the folder locked", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-57", "requirement": "A record with a wrong last line or cut short removes nothing, also when it names a real run folder", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-58", "requirement": "A folder that cannot be opened keeps its record for a later start", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-59", "requirement": "A record that cannot be read is kept and one that is read and malformed goes", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-60", "requirement": "A start does not flush its record to the disk, and a folder that could not be locked gets no record", "layer": "c-unit", "test": "test_rundir", "status": "new"}
  ]
 }

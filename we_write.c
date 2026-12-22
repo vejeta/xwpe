@@ -4515,7 +4515,7 @@ void wpe_write_own_remove_dir(WpeOwnKind kind, const char *sub)
  * @fd: the file, closed here; @bytes, @len: the content.
  * Return: 0, or the errno of what failed.
  */
-static int write_record_put(int fd, const char *bytes, size_t len)
+static int write_record_put(int fd, const char *bytes, size_t len, int flush)
 {
  WpeWriteOutcome o;
  int again = dup(fd), err = 0;     /* the byte loop closes @fd; the flush needs the file open after it */
@@ -4525,7 +4525,7 @@ static int write_record_put(int fd, const char *bytes, size_t len)
  err = o.err;
  if (again < 0)
   return(err != 0 ? err : errno);
- if (err == 0 && fsync(again) != 0)
+ if (flush && err == 0 && fsync(again) != 0)
   err = errno;
  close(again);
  return(err);
@@ -4565,6 +4565,8 @@ static void write_record_sync_folder(const char *path)
  close(fd);
 }
 
+static int write_record_whole(const char *path, const char *bytes, size_t len, WpeWriteOutcome *o, int flush);
+
 /**
  * wpe_write_record - Put a record of the editor's own whole at a name, or not at all.
  * @path: a name inside a folder of the editor's own (wpe_own_dir, or one made
@@ -4581,6 +4583,21 @@ static void write_record_sync_folder(const char *path)
  */
 int wpe_write_record(const char *path, const char *bytes, size_t len, WpeWriteOutcome *o)
 {
+ return(write_record_whole(path, bytes, len, o, 1));
+}
+
+/** wpe_write_record_unflushed - See we_write.h. */
+int wpe_write_record_unflushed(const char *path, const char *bytes, size_t len, WpeWriteOutcome *o)
+{
+ return(write_record_whole(path, bytes, len, o, 0));
+}
+
+/**
+ * write_record_whole - The body of both record writers.
+ * @flush: 1 to flush the file and its folder to the disk, 0 to leave that to the system.
+ */
+static int write_record_whole(const char *path, const char *bytes, size_t len, WpeWriteOutcome *o, int flush)
+{
  char temp[WPE_PATH_SIZE];
  int fd = -1, err;
 
@@ -4591,7 +4608,7 @@ int wpe_write_record(const char *path, const char *bytes, size_t len, WpeWriteOu
  err = write_record_temp_make(temp, &fd);
  if (err != 0)
   return(write_own_failed(o, err, err == EEXIST));
- err = write_record_put(fd, bytes, len);
+ err = write_record_put(fd, bytes, len, flush);
  if (err == 0 && rename(temp, path) != 0)
   err = errno;
  if (err != 0)
@@ -4599,7 +4616,8 @@ int wpe_write_record(const char *path, const char *bytes, size_t len, WpeWriteOu
   (void)unlink(temp);
   return(write_own_failed(o, err, 0));
  }
- write_record_sync_folder(path);
+ if (flush)
+  write_record_sync_folder(path);
  o->status = WPE_WRITE_WRITTEN;
  return(0);
 }

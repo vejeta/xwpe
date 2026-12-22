@@ -19,6 +19,8 @@
 
 #define JOURNAL_READ_WHAT     "journal"
 #define JOURNAL_WHY_NOT_YOURS "it is not a file of yours that only you can write"
+#define JOURNAL_WHY_NOT_OPENED "it could not be opened"
+#define JOURNAL_KEPT_FMT      "a record left by an editor that ended could not be read (%s) and was kept."
 #define JOURNAL_HEAD_LINES    2
 #define JOURNAL_LEGACY_LINES  4                /* the older head: its name, then pid, start and boot */
 #define JOURNAL_LEGACY_BOOT_TAG "boot"
@@ -44,6 +46,14 @@ int wpe_journal_write_whole(const char *path, const char *text, size_t len)
  return wpe_write_record(path, text, len, &o);
 }
 
+/** wpe_journal_write_unflushed - See we_journal.h. */
+int wpe_journal_write_unflushed(const char *path, const char *text, size_t len)
+{
+ WpeWriteOutcome o;
+
+ return wpe_write_record_unflushed(path, text, len, &o);
+}
+
 /** journal_why_not_read - The words for a record the read owner refused. */
 static const char *journal_why_not_read(const WpeReadOutcome *o)
 {
@@ -56,7 +66,7 @@ static const char *journal_why_not_read(const WpeReadOutcome *o)
  case WPE_READ_IS_A_LINK:
   return JOURNAL_WHY_NOT_YOURS;
  default:
-  return "it could not be opened";
+  return JOURNAL_WHY_NOT_OPENED;
  }
 }
 
@@ -550,11 +560,21 @@ static void journal_say_unusable(const char *why, WpeJournalSay say, void *data)
   say(line, data);
 }
 
+/** journal_say_kept - Say that a record could not be read and was left. */
+static void journal_say_kept(const char *why, WpeJournalSay say, void *data)
+{
+ char line[WPE_PATH_SIZE];
+
+ if (say && WPE_FMT_SHOWN(line, JOURNAL_KEPT_FMT, why) == WPE_FMT_OK)
+  say(line, data);
+}
+
 /**
  * journal_take_one - Look at one record: leave it, replay it, or take it away.
  * @path: the record.
  *
- * What the user gets: a record this editor cannot read at all is said and removed; a whole one it
+ * What the user gets: a record this editor cannot open is said and kept (it may be readable again);
+ * one that is read and is not a file of its own, or is empty or too large, is said and removed; a whole one it
  * cannot parse, or of a kind it does not know, is left exactly as it is (a record of a newer or
  * an older editor is not this one's to destroy); one whose editor still runs is left; any other
  * is replayed and removed, unless its replay asks for it to be kept.
@@ -571,8 +591,12 @@ static void journal_take_one(const char *path, WpeJournalSay say, void *data)
  int answer;
 
  if (wpe_journal_read(path, &text, &len, &why) != 0) {
-  journal_say_unusable(why, say, data);
-  wpe_write_record_remove(path);
+  if (strcmp(why, JOURNAL_WHY_NOT_OPENED) == 0)
+   journal_say_kept(why, say, data);         /* not read is not malformed: its folder may still be the only way to it */
+  else {
+   journal_say_unusable(why, say, data);
+   wpe_write_record_remove(path);
+  }
   return;
  }
  replay = NULL;

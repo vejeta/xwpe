@@ -1111,9 +1111,13 @@ menu or the key, a @command{kill}, a logout or a closed terminal window
 signal that arrives while the first is still being handled (these can only
 take away an empty folder, so one with files in it stays).  It is removed
 last, after the debugger, the language server and the assistant's commands
-have been ended.  A @command{kill -9}, a power loss or the system's
-out-of-memory killer leaves the folder, and the next editor you start
-removes it, saying nothing.  For that the editor keeps a small record of
+have been ended.  A @command{kill -9} or the system's out-of-memory
+killer leaves the folder, and the next editor you start on the same
+machine removes it, saying nothing.  A power loss may leave it for good:
+the record is not flushed to the disk at every start, so it can be lost
+with the folder, and on a file system that gives the folder another device
+number after a restart the editor does not take it for the folder it made
+and leaves it.  For that the editor keeps a small record of
 its folder in its state folder (@file{run}, below
 @file{$XDG_STATE_HOME/xwpe} or @file{~/.local/state/xwpe}) and holds the
 folder locked while it runs.  The next start removes a folder only when
@@ -1121,7 +1125,16 @@ the record names it, the editor that made it is gone, and it is still the
 very folder that editor made, yours and not a link; it never goes outside
 the folder the record names, and it leaves the folder of an editor that
 still runs, also one that runs in another container or whose process number
-was reused after a restart.  When in doubt the folder stays.  A folder
+was reused after a restart.  A record names the machine that wrote it:
+an editor on another machine that shares your home folder leaves the
+folder and the record alone, and so does a record of another version of the
+editor.  A container that shares your home folder but has a @env{TMPDIR}
+of its own cannot see the folders of the editors outside it and takes their
+records away, so the folder of such an editor that is then killed stays: remove
+it yourself.  A removal is at most 10000 entries a start; a larger folder stays
+with its record and the next start goes on.  A record that cannot be opened
+stays, and one that is read and is not a record of the editor goes.
+When in doubt the folder stays.  A folder
 made by an editor older than this one has no record and stays: remove it
 yourself.  With no home folder there is no record, and a @command{kill -9} then
 leaves the folder for good.  If something in the folder cannot be removed, the

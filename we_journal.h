@@ -12,8 +12,9 @@
  *   owner <pid> <start> <boot>
  *   ...the kind's own lines...
  *
- * Two kinds use it: `watch` (what a command left in git's own places, we_gitwatch.c)
- * and `room` (a private folder of a start of the editor's git, we_contain.c).
+ * Three kinds use it: `watch` (what a command left in git's own places, we_gitwatch.c),
+ * `room` (a private folder of a start of the editor's git, we_contain.c) and `run` (the
+ * editor's temporary folder, we_rundir.c).
  * Nothing else decides whether a record's writer is alive, reads a record or
  * writes one.
  */
@@ -53,6 +54,9 @@ typedef int (*WpeJournalReplay)(const char *path, char *text, size_t len, WpeJou
 
 /* Put @text whole at @path (inside a folder of the editor's own), or not at all.  0 or -1. */
 int  wpe_journal_write_whole(const char *path, const char *text, size_t len);
+/* The same without the flush to the disk, for a record written at every start whose loss only costs a
+   leftover folder (the run folder's).  Whole against a kill; a power loss may lose it.  0 or -1. */
+int  wpe_journal_write_unflushed(const char *path, const char *text, size_t len);
 /* Read a record whole: a regular file of the user's own that nobody else can write,
    not empty, not larger than WPE_JOURNAL_MAX.  0 with the malloc'd text, or -1 with @why. */
 int  wpe_journal_read(const char *path, char **text, size_t *len, const char **why);

@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -54,6 +55,27 @@
 
 static int fails;
 static char said[SAY_SIZE];
+
+/* Stand-ins for two calls of the system, to see what the editor asks of the disk and of the lock: the
+   test's own definitions win over the library's for every file linked in.  They do what the system does,
+   and count (fsync) or refuse (flock) on request. */
+static int fsync_calls;
+static int flock_refused;
+
+int fsync(int fd)
+{
+	fsync_calls++;
+	return (int)syscall(SYS_fsync, fd);
+}
+
+int flock(int fd, int operation)
+{
+	if (flock_refused) {
+		errno = ENOLCK;
+		return -1;
+	}
+	return (int)syscall(SYS_flock, fd, operation);
+}
 static char root[TEST_DIR_PATH_SIZE];     /* the test folder every other one is made in */
 
 /* The editor's trace: the lines are kept so a row can read them. */
@@ -802,6 +824,11 @@ static void test_a_safe_tmpdir_too_deep_for_the_folder_falls_back_and_says_so(vo
 
 #define STATE_PREFIX     "test_rundir_state"
 #define RECORD_TEXT_SIZE (WPE_PATH_SIZE * 4)
+#define RECORD_MODE_KEEP ((mode_t)-1)     /* leave the record the mode the writer gave it */
+#define HOST_SIZE        256
+#define OTHER_HOST       "another-machine.invalid"
+#define SETGID_FOLDER    02700
+#define MORE_THAN_ONE_START 500            /* entries past the bound a start removes */
 #define DEAD_PID         2147483646       /* a pid no process has */
 #define WRONG_START      "1"              /* a start time no process of this boot has */
 #define MANY_FILES       5000
@@ -867,9 +894,9 @@ static void record_first(char *text, size_t n)
 /** record_plant - Write a record of the run kind by hand, as a dead or a wrong editor could leave one.
  * @number: the number in its file name; @owner: the owner line; @folder_line: the third line;
  * @whole: the END line too. */
-static void record_plant(int number, const char *owner, const char *folder_line, int whole)
+static void record_put(int number, const char *text, mode_t mode)
 {
-	char path[WPE_PATH_SIZE], text[RECORD_TEXT_SIZE], leaf[48];
+	char path[WPE_PATH_SIZE], leaf[48];
 	WpeOwnDir d;
 	WpeWriteOutcome o;
 
@@ -878,8 +905,28 @@ static void record_plant(int number, const char *owner, const char *folder_line,
 		chk("the records folder is there for a planted record", -1, 0);
 		return;
 	}
-	snprintf(text, sizeof text, "XWPE-JOURNAL run 1\n%s\n%s\n%s", owner, folder_line, whole ? "END 3\n" : "");
 	chk("a record is planted", wpe_journal_write_whole(path, text, strlen(text)), 0);
+	if (mode != RECORD_MODE_KEEP)
+		chk("and given its mode", chmod(path, mode), 0);
+}
+
+static void record_plant(int number, const char *owner, const char *folder_line, int whole)
+{
+	char text[RECORD_TEXT_SIZE];
+
+	snprintf(text, sizeof text, "XWPE-JOURNAL run 1\n%s\n%s\n%s", owner, folder_line, whole ? "END 3\n" : "");
+	record_put(number, text, RECORD_MODE_KEEP);
+}
+
+/** record_plant_head - A record with a head, an end line and a mode of its own: @head is "run 2" for another version,
+ * @end the last line (with its newline), @extra lines after the folder line (with their newlines). */
+static void record_plant_head(int number, const char *head, const char *owner, const char *folder_line, const char *extra,
+                              const char *end, mode_t mode)
+{
+	char text[RECORD_TEXT_SIZE];
+
+	snprintf(text, sizeof text, "XWPE-JOURNAL %s\n%s\n%s\n%s%s", head, owner, folder_line, extra, end);
+	record_put(number, text, mode);
 }
 
 /** owner_of_nobody - An owner line of an editor with this boot's id and a pid no process has. */
@@ -892,19 +939,31 @@ static void owner_of_nobody(char *out, size_t n, const char *pid, const char *st
 }
 
 /** folder_line_as - The line a record keeps for a folder: @spelled as its path, the device and inode of @real. */
-static void folder_line_as(char *out, size_t n, const char *spelled, const char *real)
+static void folder_line_on(char *out, size_t n, const char *spelled, const char *real, const char *host)
 {
-	char word[WPE_PATH_SIZE * 3];
+	char word[WPE_PATH_SIZE * 3], host_word[HOST_SIZE * 3], mine[HOST_SIZE];
 	struct stat st;
 
 	if (stat(real, &st) != 0)
 		memset(&st, 0, sizeof st);
 	if (wpe_journal_word_put(word, sizeof word, spelled, strlen(spelled)) == 0)
 		word[0] = '\0';
-	snprintf(out, n, "folder %s %llu %llu", word, (unsigned long long)st.st_dev, (unsigned long long)st.st_ino);
+	if (host == NULL) {
+		if (gethostname(mine, sizeof mine) != 0)
+			mine[0] = '\0';
+		host = mine;
+	}
+	if (wpe_journal_word_put(host_word, sizeof host_word, host, strlen(host)) == 0)
+		host_word[0] = '\0';
+	snprintf(out, n, "folder %s %llu %llu %s", word, (unsigned long long)st.st_dev, (unsigned long long)st.st_ino, host_word);
 }
 
-/** folder_line - The line a record keeps for @path as it stands now. */
+static void folder_line_as(char *out, size_t n, const char *spelled, const char *real)
+{
+	folder_line_on(out, n, spelled, real, NULL);
+}
+
+/** folder_line - The line a record keeps for @path as it stands now, written on this machine. */
 static void folder_line(char *out, size_t n, const char *path)
 {
 	folder_line_as(out, n, path, path);
@@ -918,6 +977,9 @@ typedef struct {
 	char run[WPE_PATH_SIZE];  /* the run folder it made */
 } RowEditor;
 
+static int row_keeper_fd = -1;     /* a descriptor the editor of a row hands to a program that outlives it, or -1 */
+static void keeper_start(int fd);
+
 /** editor_child - What the editor of a row does after the fork. */
 static void editor_child(int said_fd, int gate_fd, const char *tmpdir, int sweeps, int in_order)
 {
@@ -926,6 +988,8 @@ static void editor_child(int said_fd, int gate_fd, const char *tmpdir, int sweep
 	setenv("TMPDIR", tmpdir, 1);
 	if (wpe_run_folder_begin() != 0 || wpe_run_dir(run, sizeof run) != 0)
 		_exit(2);
+	if (row_keeper_fd >= 0)
+		keeper_start(row_keeper_fd);
 	if (sweeps)
 		wpe_run_folders_sweep();
 	if (write(said_fd, run, strlen(run) + 1) < 0 || read(gate_fd, &byte, 1) < 0)
@@ -1074,7 +1138,7 @@ static void test_a_record_that_is_cut_forged_a_link_or_outside_removes_nothing(v
 {
 	char victim[TEST_DIR_PATH_SIZE], inside[TEST_DIR_PATH_SIZE], link[TEST_DIR_PATH_SIZE], spelled[WPE_PATH_SIZE * 2];
 	char owner[WPE_PATH_SIZE], line[WPE_PATH_SIZE * 4], pid[24];
-	char vfile[TEST_DIR_PATH_SIZE], ifile[TEST_DIR_PATH_SIZE];
+	char vfile[TEST_DIR_PATH_SIZE], ifile[TEST_DIR_PATH_SIZE], here[WPE_PATH_SIZE];
 
 	snprintf(pid, sizeof pid, "%d", DEAD_PID);
 	owner_of_nobody(owner, sizeof owner, pid, WRONG_START);
@@ -1087,8 +1151,9 @@ static void test_a_record_that_is_cut_forged_a_link_or_outside_removes_nothing(v
 		chk("the rows for a forged record are set up", -1, 0);
 		return;
 	}
+	folder_line(line, sizeof line, inside);
+	record_plant(1, owner, line, 0);              /* cut: it names a real run folder, so only its shape can refuse it */
 	folder_line(line, sizeof line, victim);
-	record_plant(1, owner, line, 0);
 	record_plant(2, owner, "folder x y z", 1);
 	record_plant(3, owner, line, 1);
 	snprintf(spelled, sizeof spelled, "%s/../xwpe_Dot002", inside);
@@ -1098,7 +1163,10 @@ static void test_a_record_that_is_cut_forged_a_link_or_outside_removes_nothing(v
 	record_plant(5, owner, line, 1);
 	folder_line(line, sizeof line, link);
 	record_plant(6, owner, line, 1);
+	chk_true("the sweep starts from the test folder, where the relative name leads to a real folder", getcwd(here, sizeof here) != NULL && chdir(root) == 0);
 	wpe_run_folders_sweep();
+	chk("and returns to where it was", chdir(here), 0);
+	chk_true("the folder a cut record or a relative name pointed at is untouched", access(ifile, F_OK) == 0);
 	chk_true("the folder a cut, forged or misnamed record pointed at is untouched", access(vfile, F_OK) == 0);
 	chk_true("a folder named with a '..' part is untouched", access(ifile, F_OK) == 0);
 	chk_true("a link is not followed", access(vfile, F_OK) == 0);
@@ -1231,6 +1299,257 @@ static void test_a_state_folder_that_cannot_be_written_costs_the_record_not_the_
 	rmdir(ro);
 }
 
+/** records_each - Give every record of the run kind its mode (@mode), or remove it (@mode is RECORD_MODE_KEEP). */
+static void records_each(mode_t mode)
+{
+	char dir[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+	struct dirent *e;
+	DIR *d;
+
+	if (records_dir(dir, sizeof dir) != 0 || (d = opendir(dir)) == NULL)
+		return;
+	while ((e = readdir(d)) != NULL) {
+		if (e->d_name[0] == '.' || test_path_join(path, sizeof path, dir, e->d_name) != 0)
+			continue;
+		if (mode == RECORD_MODE_KEEP)
+			unlink(path);
+		else
+			chmod(path, mode);
+	}
+	closedir(d);
+}
+
+/** dead_owner - An owner line of an editor of this boot that is gone. */
+static void dead_owner(char *out, size_t n)
+{
+	char pid[24];
+
+	snprintf(pid, sizeof pid, "%d", DEAD_PID);
+	owner_of_nobody(out, n, pid, WRONG_START);
+}
+
+/* @scenario SC-run-folder-52 */
+static void test_a_tmpdir_with_the_setgid_bit_does_not_hide_the_folder(void)
+{
+	char tmp[TEST_DIR_PATH_SIZE];
+	struct stat st;
+	RowEditor e;
+
+	if (tmp_for_row("sw-setgid", tmp, sizeof tmp) != 0)
+		return;
+	if (chmod(tmp, SETGID_FOLDER) != 0 || editor_start(&e, tmp, 0, 0) != 0) {
+		chk("the row's folder takes the setgid bit and an editor starts in it", -1, 0);
+		return;
+	}
+	chk_true("the folder was made with the setgid bit", stat(e.run, &st) == 0 && (st.st_mode & S_ISGID) != 0);
+	editor_end(&e);
+	wpe_run_folders_sweep();
+	chk_true("the next start removes a folder of mode 2700", !folder_exists(e.run));
+	chk("and the record", records_count(), 0);
+	end_below_root("sw-setgid");
+}
+
+/* @scenario SC-run-folder-53 */
+static void test_a_record_of_another_version_is_left_as_it_is(void)
+{
+	char more[TEST_DIR_PATH_SIZE], same[TEST_DIR_PATH_SIZE], owner[WPE_PATH_SIZE], line[WPE_PATH_SIZE * 4];
+
+	if (make_sub(more, sizeof more, "xwpe_Vers01", OWNER_ONLY) != 0 || make_sub(same, sizeof same, "xwpe_Vers02", OWNER_ONLY) != 0)
+		return;
+	dead_owner(owner, sizeof owner);
+	folder_line(line, sizeof line, more);
+	record_plant_head(1, "run 2", owner, line, "a line of a later version\n", "END 3\n", RECORD_MODE_KEEP);
+	folder_line(line, sizeof line, same);
+	record_plant_head(2, "run 2", owner, line, "", "END 3\n", RECORD_MODE_KEEP);
+	wpe_run_folders_sweep();
+	chk_true("the folder of a record of version 2 with one more line stands", folder_exists(more));
+	chk_true("the folder of a record of version 2 that has the lines of version 1 stands", folder_exists(same));
+	chk("and both records", records_count(), 2);
+	records_each(RECORD_MODE_KEEP);
+	rmdir(more);
+	rmdir(same);
+}
+
+/* @scenario SC-run-folder-54 */
+static void test_a_record_of_another_machine_or_of_one_that_cannot_be_named_is_left_as_it_is(void)
+{
+	char names[4][TEST_DIR_PATH_SIZE], owner[WPE_PATH_SIZE], other_boot[WPE_PATH_SIZE], line[WPE_PATH_SIZE * 4];
+	int i, ok = 0;
+
+	for (i = 0; i < 4; i++) {
+		char leaf[32];
+
+		snprintf(leaf, sizeof leaf, "xwpe_Host0%d", i + 1);
+		ok += make_sub(names[i], sizeof names[i], leaf, OWNER_ONLY) == 0;
+	}
+	if (ok != 4)
+		return;
+	dead_owner(owner, sizeof owner);
+	snprintf(other_boot, sizeof other_boot, "owner %d %s a-boot-of-another-machine", DEAD_PID, WRONG_START);
+	folder_line_on(line, sizeof line, names[0], names[0], OTHER_HOST);
+	record_plant(1, owner, line, 1);
+	folder_line_on(line, sizeof line, names[1], names[1], OTHER_HOST);
+	record_plant(2, other_boot, line, 1);
+	folder_line_on(line, sizeof line, names[2], names[2], "");
+	record_plant(3, owner, line, 1);
+	folder_line(line, sizeof line, names[3]);
+	record_plant(4, owner, line, 1);
+	wpe_run_folders_sweep();
+	chk_true("the folder of a record of another machine stands", folder_exists(names[0]));
+	chk_true("also when the boot is another as well", folder_exists(names[1]));
+	chk_true("a record that could not name its machine leaves its folder", folder_exists(names[2]));
+	chk_true("a record of this machine and a dead editor takes its folder away", !folder_exists(names[3]));
+	chk("the three records of the others stand and this machine's goes", records_count(), 3);
+	records_each(RECORD_MODE_KEEP);
+	for (i = 0; i < 3; i++)
+		rmdir(names[i]);
+}
+
+/* @scenario SC-run-folder-55 */
+static void test_a_folder_too_large_for_one_start_stays_with_its_record_for_the_next(void)
+{
+	char tmp[TEST_DIR_PATH_SIZE], leaf[32];
+	RowEditor e;
+	int i;
+
+	if (tmp_for_row("sw-bound", tmp, sizeof tmp) != 0 || editor_start(&e, tmp, 0, 0) != 0)
+		return;
+	for (i = 0; i < WPE_RUN_SWEEP_DROP_MAX + MORE_THAN_ONE_START; i++) {
+		snprintf(leaf, sizeof leaf, "f%d", i);
+		put_in_folder(e.run, leaf, 0);
+	}
+	editor_end(&e);
+	wpe_run_folders_sweep();
+	chk_true("a start removes no more than its bound: the folder stands", folder_exists(e.run));
+	chk("and its record", records_count(), 1);
+	wpe_run_folders_sweep();
+	chk_true("the next start goes on and finishes", !folder_exists(e.run));
+	chk("and takes the record", records_count(), 0);
+	end_below_root("sw-bound");
+}
+
+/** keeper_start - In the editor of a row: start a program that reads @fd and outlives the editor. */
+static void keeper_start(int fd)
+{
+	pid_t pid = fork();
+	int null;
+
+	if (pid != 0)
+		return;
+	null = open("/dev/null", O_WRONLY);
+	if (null < 0 || dup2(fd, STDIN_FILENO) < 0 || dup2(null, STDOUT_FILENO) < 0 || dup2(null, STDERR_FILENO) < 0)
+		_exit(2);
+	execl("/bin/cat", "cat", (char *)NULL);
+	_exit(127);
+}
+
+/* @scenario SC-run-folder-56 */
+static void test_a_program_the_editor_started_does_not_keep_its_folder(void)
+{
+	char tmp[TEST_DIR_PATH_SIZE];
+	int hold[2];
+	RowEditor e;
+
+	if (tmp_for_row("sw-exec", tmp, sizeof tmp) != 0 || pipe2(hold, O_CLOEXEC) != 0)   /* only the program's standard input stays open in it */
+		return;
+	row_keeper_fd = hold[0];
+	if (editor_start(&e, tmp, 0, 0) != 0) {
+		row_keeper_fd = -1;
+		close(hold[0]);
+		close(hold[1]);
+		return;
+	}
+	row_keeper_fd = -1;
+	close(hold[0]);
+	editor_end(&e);
+	wpe_run_folders_sweep();
+	chk_true("the folder goes while a program the editor started still runs", !folder_exists(e.run));
+	chk("and its record", records_count(), 0);
+	close(hold[1]);
+	wpe_run_folders_sweep();
+	end_below_root("sw-exec");
+}
+
+/* @scenario SC-run-folder-57 */
+static void test_a_record_with_a_wrong_end_or_cut_short_names_a_folder_that_stays(void)
+{
+	char real[TEST_DIR_PATH_SIZE], owner[WPE_PATH_SIZE], line[WPE_PATH_SIZE * 4];
+
+	if (make_sub(real, sizeof real, "xwpe_End001", OWNER_ONLY) != 0)
+		return;
+	dead_owner(owner, sizeof owner);
+	folder_line(line, sizeof line, real);
+	record_plant_head(1, "run 1", owner, line, "", "END 2\n", RECORD_MODE_KEEP);
+	record_plant_head(2, "run 1", owner, line, "", "", RECORD_MODE_KEEP);
+	record_plant_head(3, "run 1", owner, line, "", "END 3 and more\n", RECORD_MODE_KEEP);
+	wpe_run_folders_sweep();
+	chk_true("a record with another last line leaves the real folder it names", folder_exists(real));
+	chk("and each of them is taken away", records_count(), 0);
+	rmdir(real);
+}
+
+/* @scenario SC-run-folder-58 */
+static void test_a_folder_that_cannot_be_opened_keeps_its_record(void)
+{
+	char tmp[TEST_DIR_PATH_SIZE];
+	RowEditor e;
+
+	if (geteuid() == 0 || tmp_for_row("sw-noopen", tmp, sizeof tmp) != 0 || editor_start(&e, tmp, 0, 0) != 0)
+		return;
+	editor_end(&e);
+	chk("the folder around it takes no permission", chmod(tmp, 0), 0);
+	wpe_run_folders_sweep();
+	chk("the folder around it is given back", chmod(tmp, OWNER_ONLY), 0);
+	chk_true("a folder that could not be opened stands", folder_exists(e.run));
+	chk("with its record", records_count(), 1);
+	wpe_run_folders_sweep();
+	chk_true("and the next start, able to open it, removes it", !folder_exists(e.run));
+	chk("and the record", records_count(), 0);
+	end_below_root("sw-noopen");
+}
+
+/* @scenario SC-run-folder-59 */
+static void test_a_record_that_cannot_be_read_is_kept_and_one_that_is_malformed_goes(void)
+{
+	char dead[TEST_DIR_PATH_SIZE], owner[WPE_PATH_SIZE], line[WPE_PATH_SIZE * 4];
+
+	if (geteuid() == 0 || make_sub(dead, sizeof dead, "xwpe_Mode01", OWNER_ONLY) != 0)
+		return;
+	dead_owner(owner, sizeof owner);
+	folder_line(line, sizeof line, dead);
+	record_plant_head(1, "run 1", owner, line, "", "END 3\n", 0);
+	wpe_run_folders_sweep();
+	chk_true("a record with no permission leaves its folder", folder_exists(dead));
+	chk("and stays", records_count(), 1);
+	records_each(OWNER_ONLY);
+	wpe_run_folders_sweep();
+	chk_true("read again, it takes the folder away", !folder_exists(dead));
+	chk("and goes", records_count(), 0);
+}
+
+/* @scenario SC-run-folder-60 */
+static void test_a_start_does_not_flush_and_a_folder_that_cannot_be_locked_gets_no_record(void)
+{
+	char run[WPE_PATH_SIZE];
+
+	fsync_calls = 0;
+	if (begin_below_root("rec-flush", run, sizeof run) != 0)
+		return;
+	chk("the record of a start is written", records_count(), 1);
+	chk("and nothing is flushed to the disk", fsync_calls, 0);
+	wpe_run_folder_end();
+	end_below_root("rec-flush");
+	flock_refused = 1;
+	said[0] = '\0';
+	if (begin_below_root("rec-nolock", run, sizeof run) == 0) {
+		chk("a folder that could not be locked has no record", records_count(), 0);
+		chk_true("and the trace says it is not locked", strstr(said, "not locked") != NULL);
+		wpe_run_folder_end();
+		end_below_root("rec-nolock");
+	}
+	flock_refused = 0;
+}
+
 /**
  * run_rows_that_need_a_safe_chain - The rows whose answer depends on "/" being a folder the editor trusts.
  *
@@ -1285,6 +1604,15 @@ int main(void)
 	test_a_tmpdir_changed_between_the_runs_does_not_hide_the_folder();
 	test_editors_that_start_together_do_not_hurt_each_other();
 	test_a_state_folder_that_cannot_be_written_costs_the_record_not_the_start();
+	test_a_tmpdir_with_the_setgid_bit_does_not_hide_the_folder();
+	test_a_record_of_another_version_is_left_as_it_is();
+	test_a_record_of_another_machine_or_of_one_that_cannot_be_named_is_left_as_it_is();
+	test_a_folder_too_large_for_one_start_stays_with_its_record_for_the_next();
+	test_a_program_the_editor_started_does_not_keep_its_folder();
+	test_a_record_with_a_wrong_end_or_cut_short_names_a_folder_that_stays();
+	test_a_folder_that_cannot_be_opened_keeps_its_record();
+	test_a_record_that_cannot_be_read_is_kept_and_one_that_is_malformed_goes();
+	test_a_start_does_not_flush_and_a_folder_that_cannot_be_locked_gets_no_record();
 	(void)test_dir_remove_tree(state_root);
 	if (rmdir(root) != 0) {
 		printf("FAIL: the test folder %s is not empty at the end: %s\n", root, strerror(errno));
