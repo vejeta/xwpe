@@ -49,6 +49,7 @@
 #include "we_clip.h"        /* e_clip_os_set / e_clip_os_get function pointers */
 #include "we_trace.h"
 #include "we_paint.h"       /* wpe_ui_trace */
+#include "we_endwork.h"     /* wpe_endwork_asking: a close while the question is open */
 #include "we_keymap.h"      /* the key table: keysyms to editor keys */
 #include "we_wlkeys.h"      /* the one owner of the keys the compositor delivered */
 #include "we_wlim.h"        /* the one owner of dead keys and Compose sequences */
@@ -2690,7 +2691,9 @@ static int e_w_getch(void)
    }
    return code;
   }
-  if (!WpeWl.running)              /* xdg_toplevel.close */
+  if (!WpeWl.running && wpe_paint_modal_depth() > 0 && wpe_endwork_asking())
+   WpeWl.running = 1;              /* the question is open: the same request again does nothing */
+  if (!WpeWl.running && wpe_paint_modal_depth() == 0)   /* xdg_toplevel.close */
   {
    extern int e_quit(FENSTER *);
    WpeWl.running = 1;
@@ -2698,6 +2701,8 @@ static int e_w_getch(void)
    e_paint_after_close_box();
    continue;
   }
+  /* Another box is open: the close waits for it and asks when the editor's own
+     loop has the screen again. */
   wait_mark = wpe_paint_wait_begin();
   wl_pump_once(1);                 /* block in the shared poll, then dispatch */
   /* A build that ended while the editor waited can put another window on

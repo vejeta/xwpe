@@ -2555,7 +2555,12 @@ Changes
   headers, No at the question about a header builds nothing.  After the
   close button of the window (X11, Wayland) opened the quit question and
   Esc gave it up, the screen kept the bars as plain cells and lost the
-  cursor; it is painted whole again.  Rows:
+  cursor; it is painted whole again.  A close request that comes while the
+  quit question is open does nothing, and one that comes while another box
+  is open (Find, a dialog, the assistant's approval) waits for it and asks
+  when it is closed; before, on Wayland a second close made the question
+  leave the screen while it still took the next key, and on X11 a close
+  during Find closed Find and was lost.  Rows:
   tests/test_bak_stem.py, tests/test_editor_end_changed.py.
 
 * The copy the assistant or a hosted engine keeps of your text now ends in
@@ -2602,7 +2607,12 @@ Changes
   a copy left by an earlier session was replaced; each copy is now made as
   a new file under the next free name (a.c.ESV, a.c.ESV.2, ...), and when
   all 36 names are taken the newest text replaces the oldest copy and the
-  report says so.  wpe -r reopens the newest copy of
+  report says so; the new text is written whole under a temporary name and
+  takes the name in one rename, only while that copy is still the file
+  looked at, and two editors ended together take turns under a lock on the
+  folder, so a failed write or a second editor never loses a copy.  A window
+  brought back by wpe -r writes its next copy over the one it came from, so
+  three unnamed windows leave three copies after five ends, not 36.  wpe -r reopens the newest copy of
   each file and names the older ones; the reopened window asks "Write
   anyway?" (No by default) before it writes over a file that stands under
   its name, and says when that file is newer than the copy.  Before, -r then

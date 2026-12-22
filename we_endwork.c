@@ -542,6 +542,19 @@ int wpe_endwork_ask(void)
 }
 
 /**
+ * wpe_endwork_asking - Is the one question on the screen now?
+ * Return: 1 while wpe_endwork_ask has its box open, else 0.
+ *
+ * A close request of the window manager or the compositor that arrives while
+ * the question is open is the same request again: it asks nothing more and
+ * leaves the question as it is.
+ */
+int wpe_endwork_asking(void)
+{
+ return(endwork_asking);
+}
+
+/**
  * wpe_endwork_keep_all - Put on disk what survives the editor.
  *
  * Every kind's keep, in registration order, with no question and no wait:

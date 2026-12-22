@@ -18,7 +18,9 @@ import ctypes.util
 
 import pytest
 
+from build_config import requires_gui
 from conftest import changed_pixels, wait_for
+from test_question_typeahead import APPROVE_ENV, Held
 
 CLIENT_MESSAGE = 33              # X.h: ClientMessage
 NO_EVENT_MASK = 0
@@ -123,6 +125,61 @@ def test_a_second_close_leaves_the_question_the_one_that_takes_the_key(xserver, 
     wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) <= SAME_PIXELS,
              "the screen to be as it was before the question", ANSWER_S)
     assert xwpe.proc.poll() is None
+
+
+# @scenario SC-editor-end-92
+def test_a_close_with_find_open_waits_for_it(xserver, xwpe):
+    """Search > Find is open and the window manager closes the window: Find
+    stays as it is and takes the next key (Esc closes it), and only then does
+    the quit question come, because the close was not lost; Esc gives that up
+    and the screen is the one from before."""
+    xwpe.type(TYPED)
+    plain = xwpe.screenshot()
+    xwpe.menu("s", "f")
+    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) > QUESTION_PIXELS,
+             "Find to be on screen", ANSWER_S)
+    with_find = xwpe.screenshot()
+    _close_as_the_window_manager(xserver, int(xwpe.win))
+    wait_for(lambda: changed_pixels(with_find, xwpe.screenshot()) <= SAME_PIXELS,
+             "Find to stay on the screen as it was", ANSWER_S)
+    xwpe.key("Escape")                      # Find takes it and closes
+    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) > QUESTION_PIXELS,
+             "the quit question that waited", ANSWER_S)
+    xwpe.key("Escape")                      # the question is given up
+    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) <= SAME_PIXELS,
+             "the screen to be as before", ANSWER_S)
+    assert xwpe.proc.poll() is None
+
+
+# @scenario SC-editor-end-93
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [APPROVE_ENV], indirect=True)
+def test_a_close_with_the_approval_open_waits_for_it(xserver, xwpe):
+    """The assistant's question about running a command is open and the window
+    manager closes the window: the approval stays as it is and takes the next
+    key (n refuses the command), and only then does the quit question come,
+    because the close was not lost; Esc gives that up."""
+    h = Held(xwpe)
+    xwpe.type(TYPED)
+    plain = xwpe.screenshot()
+    h.start_run("run it", "approve")
+    held = xwpe.screenshot()
+    h.release()
+    wait_for(lambda: changed_pixels(held, xwpe.screenshot()) > QUESTION_PIXELS,
+             "the approval to be on screen", ANSWER_S)
+    wait_for(lambda: "ask approve" in h.ui(), "the approval to be asked", ANSWER_S)
+    asked = xwpe.screenshot()
+    _close_as_the_window_manager(xserver, int(xwpe.win))
+    wait_for(lambda: changed_pixels(asked, xwpe.screenshot()) <= SAME_PIXELS,
+             "the approval to stay on the screen as it was", ANSWER_S)
+    xwpe.key("n", delay=0.5)                # refuses the command
+    wait_for(lambda: xwpe.proc.poll() is not None
+             or changed_pixels(asked, xwpe.screenshot()) > QUESTION_PIXELS,
+             "the quit question that waited", ANSWER_S)
+    assert xwpe.proc.poll() is None, "the editor ended on the typed n"
+    xwpe.key("Escape")
+    assert xwpe.proc.poll() is None
+    assert not h.made("ran.txt"), "the refused command ran"
 
 
 # @scenario SC-editor-end-90

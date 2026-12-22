@@ -24,6 +24,8 @@
 #include "WeXterm.h"
 #include "we_xbackbuf.h"
 #include "we_xim.h"
+#include "we_endwork.h"
+#include "we_paint.h"
 
 /* The display's own flushes (expose, frame, backbuffer copies) show what is
    already on the screen: they are not content and are not asked of the
@@ -2375,6 +2377,19 @@ static void e_x_flush_painted(void)
 #define E_X_WAKE_ON_POINTER_OR_KEY 2
 static void e_x_wait_for_event(int bound_ms, int wake_on);
 
+/* A close request that came while a box was open, to be asked when none is. */
+static int e_x_close_pending;
+
+/**
+ * e_x_close_now - Run the quit a close request asks for, and paint the screen
+ * whole after it if it was asked and given up.
+ */
+static void e_x_close_now(void)
+{
+ e_quit(WpeEditor->f[WpeEditor->mxedt]);
+ e_paint_after_close_box();
+}
+
 int e_x_getch()
 {
  XEvent report;
@@ -2412,6 +2427,11 @@ int e_x_getch()
 
  while (1)
  {
+  if (e_x_close_pending && wpe_paint_modal_depth() == 0)
+  {
+   e_x_close_pending = 0;               /* asked for while a box was open */
+   e_x_close_now();
+  }
   /* A connection that is gone leaves the editor one thing to do: its own
      wait, which serves the end request and touches no Xlib call, so nothing
      of the dispatch below runs after the loss and the editor never spins. */
@@ -2493,8 +2513,16 @@ int e_x_getch()
       (report.xclient.format == 32 &&
         report.xclient.data.l[0] == WpeXInfo.delete_atom))
      {
-      e_quit(WpeEditor->f[WpeEditor->mxedt]);
-      e_paint_after_close_box();
+      /* A box is open: the question it is, or any other box.  The question
+         is answered where it stands; another box is waited for, and the
+         close asks when the editor's own loop has the screen again. */
+      if (wpe_paint_modal_depth() > 0)
+      {
+       if (!wpe_endwork_asking())
+        e_x_close_pending = 1;
+      }
+      else
+       e_x_close_now();
      }
     }
     break;

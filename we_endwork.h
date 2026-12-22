@@ -158,6 +158,9 @@ int  wpe_endwork_pending(void);
    shown again and nothing is done. */
 int  wpe_endwork_ask(void);
 
+/* 1 while the one question is open: a close request then does nothing. */
+int wpe_endwork_asking(void);
+
 /* Run every kind's keep without asking: the end nobody was asked about,
    where there is no answer to settle with. */
 void wpe_endwork_keep_all(void);
