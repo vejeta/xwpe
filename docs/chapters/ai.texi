@@ -1133,22 +1133,31 @@ the engine runs code: @var{path}}, and @kbd{n} leaves the file as it was.  The
 hosted engine's writes there ask the same way, and the Multi-file dialog marks
 such a file with the same words.  Reading these files asks nothing.
 @strong{After the assistant read something.}  A file in the workspace, or a
-page, can carry words someone wrote for the assistant, not for you.  Once a run
-has read a file (or searched files, or read a page), a @code{web_fetch} or
-@code{web_search} you did not type asks, @code{auto} included.  The question
-names the host, what was read before, and what @kbd{y} allows:
-@samp{contact @var{host} after reading file @var{name} (text it read may have
-asked for this); y allows this host for the rest of the run}.  A @kbd{y} covers
-that host until the run ends, so a host is asked once, never once per request;
-@kbd{n} or @kbd{Esc} denies it and the model is told.  A request whose URL or
-query you typed yourself, a run that read nothing, and a run with web access off
-ask nothing here.  The hosted engine's @code{WebFetch} and @code{WebSearch} are
-asked the same way once the editor let it read a file.  With web access on, a
-command the assistant chose can use the network too, so after a read it asks
-every time (not once per host), @code{auto} included: @samp{run a command that
-can reach the internet, after reading file @var{name}}; @kbd{y} runs that one
-command.  A command you typed yourself asks nothing here.  Commands with the
-network off and writes inside the workspace stay as the dial says.
+page, can carry words someone wrote for the assistant, not for you.  Once the
+conversation has read a file (a file that is not there gives nothing to follow
+and does not count), searched files, printed text with a command or read a
+page, a @code{web_fetch} or @code{web_search} you did not type asks,
+@code{auto} included.  The question names the host, what was read before, and
+what @kbd{y} allows: @samp{contact @var{host} after reading file @var{name}
+(text it read may have asked for this); y allows this host for the rest of the
+conversation}.  A @kbd{y} covers that host until the conversation ends, so a
+host is asked once, never once per request; @kbd{n} or @kbd{Esc} denies it and
+the model is told.  The chat and a hosted engine's session are one conversation
+across their tasks, until @samp{Clear conversation} or the session's end; the
+agent starts from nothing at each task.  A host too long to be shown whole is
+marked @samp{(cut)} and is asked again each time.  An address you typed counts
+as typed when it means the same address: the scheme and host in any case, the
+web's own port the same as none, an empty path the same as @samp{/}, and a bare
+host as both @samp{http} and @samp{https} of it; another page of that host, or
+another port, is asked.  A query, or a conversation that read nothing, or a run
+with web access off, asks nothing here.  The hosted engine's @code{WebFetch} and
+@code{WebSearch} are asked the same way.  A command the assistant chose that will
+run with the network open (with web access on), the editor's own
+@code{run_command} and the engine's @code{Bash} alike, asks every time after a
+read, not once per host, @code{auto} included: @samp{run a command that can
+reach the internet, after reading @dots{}}; @kbd{y} runs that one command, which
+is shown whole.  A command you typed yourself, and a command that has no
+network, ask nothing here.  Writes inside the workspace stay as the dial says.
 A write into the editor's own state or run folder, when the workspace holds
 it (a home folder inside the project), asks under @code{edits} and
 @code{auto}, in a run that took a checkpoint (the folders are named with it),

@@ -10608,6 +10608,16 @@ const char *wpe_contain_web_word(void)
  return CONTAIN_WORD_WEB_ADDRESSES;
 }
 
+/** wpe_contain_net_open - See we_contain.h. */
+int wpe_contain_net_open(const WpeContainProfile *p)
+{
+ WpeContainDns d;
+ WpeContainSystem sys;
+
+ wpe_contain_system(&sys);
+ return contain_network_in_force(p, &sys, &d) == WPE_CONTAIN_NET_OPEN;
+}
+
 /** contain_report_namespaces - The report of a command held in namespaces. */
 static void contain_report_namespaces(const WpeContainProfile *p, const WpeContainSystem *sys,
                                       WpeContainReport *r)

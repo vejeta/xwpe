@@ -2440,12 +2440,19 @@ Changes
 * After the assistant has read a file or a page, a web search or fetch you did
   not type asks first, even at the auto dial: the question names the host and
   what was read before ("contact example.org after reading file notes.txt"),
-  and a y covers that host for the rest of the run, so it is asked once per host
-  and not once per request.  It applies to the chat, the agent, the plan and
-  the hosted engine's WebFetch and WebSearch.  A URL or query you typed
-  yourself, a run that read nothing and a run with web access off ask nothing.
-  With web access on, a command the assistant chose that can reach the internet
-  asks the same way after a read, every time, at every dial.
+  and a y covers that host for the rest of the conversation, so it is asked
+  once per host and not once per request.  It applies to the chat, the agent
+  and the hosted engine's WebFetch and WebSearch (the plan has no web tool).
+  The chat and a hosted session are one conversation across their tasks until
+  Clear conversation or the session's end.  A URL or query you typed yourself
+  (an address written another way, such as another case or without the web's
+  own port, counts as the same; another page of that host does not), a
+  conversation that read nothing and a run with web access off ask nothing.
+  A command the assistant chose that will run with the internet open, the
+  editor's own and the engine's Bash alike, asks the same way after a read,
+  every time and at every dial, since a command has no host to trust.  What a
+  command printed counts as read, and a file that is not there does not.  A
+  host too long to be shown whole is marked as cut and is asked again each time.
 
 * New `install.sh` at the top of the source tree: `sh install.sh` finds your
   package manager (apt, dnf, zypper, pacman, Homebrew, pkg, pkg_add or pkgin),

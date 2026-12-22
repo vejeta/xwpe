@@ -451,14 +451,19 @@ the switch says on the chat offers no web tool, names them as the Agent's, and
 the agent's web tools refuse with a line naming the switch. **After the
 assistant read a file or a page**, a search or fetch you did not type asks once
 per host, even at *auto*: `contact <host> after reading file <name> (text it
-read may have asked for this); y allows this host for the rest of the run`. `y`
-covers that host until the run ends, `n` / Esc denies it, and a URL or query you
-typed yourself, a run that read nothing, or the web switched off asks nothing
-(the hosted engine's `WebFetch` and `WebSearch` are asked the same way). With
-web access on, a **command** the assistant chose can reach the internet too, so
-after a read it asks every time, at every dial (`run a command that can reach
-the internet, after reading file <name> ...; y runs this one`); a command you
-typed yourself asks nothing here. The chat can ask
+read may have asked for this); y allows this host for the rest of the
+conversation`. `y` covers that host until the conversation ends (the chat and a
+hosted session keep it from task to task until Clear conversation or the
+session's end), `n` / Esc denies it, and an address you typed yourself (in any
+case, without the web's own port, with or without a closing `/`), a
+conversation that read nothing, or the web switched off asks nothing; another
+page of a typed host is asked (the hosted engine's `WebFetch` and `WebSearch`
+are asked the same way). What a command printed counts as read; a file that is
+not there does not. A **command** the assistant chose that will run with the
+internet open (web access on), the editor's own and the engine's Bash, asks
+every time after a read, at every dial (`run a command that can reach the
+internet, after reading ...; y runs this one`); a command you typed yourself,
+or one with no network, asks nothing here. The chat can ask
 its notice because a question is waiting for an answer; an agent task runs on
 its own, so there an unanswered switch counts as off rather than prompting
 mid-task. A backend that browses for itself is reached two ways, because the
