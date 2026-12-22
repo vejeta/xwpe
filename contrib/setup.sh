@@ -77,7 +77,7 @@ case "$os" in
     elif command -v zypper >/dev/null 2>&1; then
       deps="$priv zypper install -y gcc make autoconf automake pkgconf-pkg-config
             texinfo ncurses-devel libX11-devel libXft-devel cairo-devel
-            pango-devel libvterm-devel libjson-c-devel pcre2-devel gpm-devel zlib-devel"
+            pango-devel libvterm-devel json-c-devel pcre2-devel gpm-devel zlib-devel"
     elif command -v pacman >/dev/null 2>&1; then
       deps="$priv pacman -S --needed --noconfirm base-devel autoconf automake
             pkgconf texinfo ncurses libx11 libxft cairo pango libvterm json-c

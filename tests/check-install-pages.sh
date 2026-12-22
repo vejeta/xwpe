@@ -105,9 +105,9 @@ table_words() {
     n = split($3, a, " "); for (i = 1; i <= n; i++) print a[i] }' "$1" | sort -u
 }
 
-# ai_words TABLE SYSTEM - The ai packages of the system.
+# ai_words TABLE SYSTEM - The ai and tls packages of the system.
 ai_words() {
-  awk -F'|' -v s="$2" '$1 == s && $2 == "ai" {
+  awk -F'|' -v s="$2" '$1 == s && ($2 == "ai" || $2 == "tls") {
     n = split($3, a, " "); for (i = 1; i <= n; i++) print a[i] }' "$1"
 }
 
@@ -130,13 +130,30 @@ compare_sets() {
   done
 }
 
-# findings TABLE DOCS README BUILDING - The findings, one a line, for the
-# table, the pages folder, the README and BUILDING.md given.
+# flavor_findings TABLE CIVERSIONS - The OpenBSD autotools carry the version
+# flavors tests/ci-versions.txt records (the ones the BSD CI installs), so a
+# version bump there cannot leave the script on an old flavor unseen.
+flavor_findings() {
+  for ff_tool in autoconf automake; do
+    ff_ver=$(awk -F'|' -v k="pkg-openbsd-$ff_tool" '$1 == k { print $2 }' "$2")
+    if [ -z "$ff_ver" ]; then
+      echo "ci-versions: no pkg-openbsd-$ff_tool line"
+      continue
+    fi
+    table_words "$1" pkg_add | grep -x -F -- "$ff_tool%$ff_ver" > /dev/null \
+      || echo "pkg_add: the table lacks $ff_tool%$ff_ver of tests/ci-versions.txt"
+  done
+}
+
+# findings TABLE DOCS README BUILDING CIVERSIONS - The findings, one a line,
+# for the table, the pages folder, the README, BUILDING.md and the version
+# record given.
 findings() {
   f_table=$1
   f_docs=$2
   f_readme=$3
   f_building=$4
+  flavor_findings "$f_table" "$5"
   for f_sys in $SYSTEMS; do
     f_page=$f_docs/$(page_for "$f_sys")
     f_got=$(command_words "$f_page" "$(start_for "$f_sys")")
@@ -172,12 +189,12 @@ plant_copy() {
   for pc_p in debian fedora opensuse arch macos bsd; do
     cp "$SRCDIR/docs/install/$pc_p.md" "$1/docs/"
   done
-  cp "$SRCDIR/README.md" "$SRCDIR/BUILDING.md" "$1/"
+  cp "$SRCDIR/README.md" "$SRCDIR/BUILDING.md" "$SRCDIR/tests/ci-versions.txt" "$1/"
 }
 
 # run_findings DIR - The findings of a planted copy.
 run_findings() {
-  findings "$1/table.txt" "$1/docs" "$1/README.md" "$1/BUILDING.md"
+  findings "$1/table.txt" "$1/docs" "$1/README.md" "$1/BUILDING.md" "$1/ci-versions.txt"
 }
 
 # canary NAME WANT - Count the findings of the planted copy NAME, and fail
@@ -230,6 +247,18 @@ canaries() {
   sed 's/bubblewrap/bwrap/g' "$S/ai/docs/arch.md" > "$S/ai/a2"
   cp "$S/ai/a2" "$S/ai/docs/arch.md"
   canary ai "pacman: ai package 'bubblewrap' is not named in the page"
+  plant_copy "$S/flavor"
+  sed 's/^pkg-openbsd-autoconf|2\.73|/pkg-openbsd-autoconf|2.74|/' "$S/flavor/ci-versions.txt" > "$S/flavor/c2"
+  cp "$S/flavor/c2" "$S/flavor/ci-versions.txt"
+  canary flavor "pkg_add: the table lacks autoconf%2.74"
+  plant_copy "$S/gmake"
+  sed 's/pkg install gmake /pkg install /' "$S/gmake/docs/bsd.md" > "$S/gmake/b2"
+  cp "$S/gmake/b2" "$S/gmake/docs/bsd.md"
+  canary gmake "pkg: 'gmake' is in install.sh and not in the page"
+  plant_copy "$S/tls"
+  sed 's/`libssl-dev`/`libssl`/' "$S/tls/docs/debian.md" > "$S/tls/d2"
+  cp "$S/tls/d2" "$S/tls/docs/debian.md"
+  canary tls "apt: ai package 'libssl-dev' is not named in the page"
   plant_copy "$S/late"
   sed 's/install\.sh/the script/' "$S/late/README.md" > "$S/late/r2"
   cp "$S/late/r2" "$S/late/README.md"
@@ -248,7 +277,7 @@ if [ "$SELFTEST" = 1 ]; then
   exit 0
 fi
 
-out=$(findings "$S/same/table.txt" "$SRCDIR/docs/install" "$SRCDIR/README.md" "$SRCDIR/BUILDING.md")
+out=$(findings "$S/same/table.txt" "$SRCDIR/docs/install" "$SRCDIR/README.md" "$SRCDIR/BUILDING.md" "$SRCDIR/tests/ci-versions.txt")
 if [ -n "$out" ]; then
   printf '%s\n' "$out" | sed 's/^/FAIL: /'
   echo "check-install-pages: findings above"

@@ -2,7 +2,7 @@
 # install.sh -- install what xwpe needs, then build and install it from this
 # source tree.
 #
-#   sh install.sh [--yes] [--dry-run] [--prefix DIR] [--no-gui] [--no-ai]
+#   sh install.sh [--yes] [--dry-run] [--prefix DIR] [--no-gui] [--ai]
 #                 [--package | --source] [--help]
 #
 # It finds the system by its package manager and /etc/os-release, tells you in
@@ -25,7 +25,7 @@ OPT_YES=0
 OPT_DRY=0
 OPT_PREFIX=
 OPT_NO_GUI=0
-OPT_NO_AI=0
+OPT_AI=0
 OPT_ROUTE=ask
 NL='
 '
@@ -69,7 +69,10 @@ need sudo) and asks before it runs them.
   --prefix DIR    install under DIR (absolute path; default /usr/local, or
                   ~/.local on macOS); sudo is used only when DIR is not yours
   --no-gui        build the terminal editor only (no X11 libraries)
-  --no-ai         build without the assistant and its sandbox packages
+  --ai            build the assistant (experimental) with its sandbox and
+                  HTTPS packages
+  --no-ai         build without the assistant (the default, as a plain
+                  configure does)
   --package       use the system's xwpe package when one is offered
   --source        build this source even when a package is offered
   --print-table   print the package table and exit
@@ -88,7 +91,8 @@ parse_args() {
     (--yes|-y) OPT_YES=1 ;;
     (--dry-run) OPT_DRY=1 ;;
     (--no-gui) OPT_NO_GUI=1 ;;
-    (--no-ai) OPT_NO_AI=1 ;;
+    (--ai) OPT_AI=1 ;;
+    (--no-ai) OPT_AI=0 ;;
     (--package) OPT_ROUTE=package ;;
     (--source) OPT_ROUTE=source ;;
     (--prefix)
@@ -107,28 +111,37 @@ parse_args() {
 # package_table - One line per system and role: SYSTEM|ROLE|PACKAGES.
 # core: the compiler, the build tools and the libraries every build links.
 # gui: the X11 libraries of the window build (left out by --no-gui).
-# ai: what holds the assistant's commands in a sandbox (left out by --no-ai).
+# ai: what holds the assistant's commands in a sandbox (only with --ai).
+# tls: the library the assistant's HTTPS backends link, which configure finds
+# as libtls or openssl (only with --ai; OpenBSD has libtls in base).
 package_table() {
   cat <<'EOF'
 apt|core|build-essential autoconf automake pkg-config texinfo libncurses-dev libvterm-dev libjson-c-dev libpcre2-dev libgpm-dev zlib1g-dev librsvg2-bin
 apt|gui|libx11-dev libxft-dev libcairo2-dev libpango1.0-dev
 apt|ai|bubblewrap libseccomp-dev
+apt|tls|libssl-dev
 dnf|core|gcc make autoconf automake pkgconf-pkg-config texinfo ncurses-devel libvterm-devel json-c-devel pcre2-devel gpm-devel zlib-devel
 dnf|gui|libX11-devel libXft-devel cairo-devel pango-devel
 dnf|ai|bubblewrap passt libseccomp-devel
-zypper|core|gcc make autoconf automake pkg-config texinfo ncurses-devel libvterm-devel libjson-c-devel pcre2-devel gpm-devel zlib-devel
+dnf|tls|openssl-devel
+zypper|core|gcc make autoconf automake pkgconf-pkg-config texinfo ncurses-devel libvterm-devel json-c-devel pcre2-devel gpm-devel zlib-devel
 zypper|gui|libX11-devel libXft-devel cairo-devel pango-devel
 zypper|ai|bubblewrap passt libseccomp-devel
+zypper|tls|libopenssl-devel
 pacman|core|base-devel autoconf automake pkgconf texinfo ncurses libvterm json-c pcre2 gpm zlib
 pacman|gui|libx11 libxft cairo pango
 pacman|ai|bubblewrap passt libseccomp
+pacman|tls|openssl
 brew|core|autoconf automake pkg-config ncurses libvterm json-c pcre2 texinfo
-pkg|core|autoconf automake pkgconf json-c pcre2 libvterm
+brew|tls|openssl@3
+pkg|core|gmake autoconf automake pkgconf json-c pcre2 libvterm
 pkg|gui|cairo pango
-pkg_add|core|metaauto autoconf%2.73 automake%1.19 json-c pcre2 libvterm
+pkg|tls|openssl
+pkg_add|core|gmake metaauto autoconf%2.73 automake%1.19 json-c pcre2 libvterm
 pkg_add|gui|cairo pango
-pkgin|core|autoconf automake pkgconf json-c pcre2 libvterm03 ncurses
+pkgin|core|gmake autoconf automake pkgconf json-c pcre2 libvterm03 ncurses
 pkgin|gui|cairo pango
+pkgin|tls|openssl
 EOF
 }
 
@@ -287,16 +300,13 @@ cpu_count() {
   printf '%s' "$j_n"
 }
 
-# make_command - gmake on a BSD that has it, else make.
+# make_command - gmake on the BSDs (the automake files use GNU make syntax
+# their own make cannot read), make elsewhere.
 make_command() {
   case $SYS in
-  (pkg|pkg_add|pkgin)
-    if have gmake; then
-      printf 'gmake'
-      return
-    fi ;;
+  (pkg|pkg_add|pkgin) printf 'gmake' ;;
+  (*) printf 'make' ;;
   esac
-  printf 'make'
 }
 
 # install_verb - The package manager's install command for the dependencies.
@@ -320,8 +330,8 @@ dependency_names() {
   if [ "$WITH_GUI" = 1 ]; then
     dn_list="$dn_list $(table_get "$SYS" gui)"
   fi
-  if [ "$OPT_NO_AI" = 0 ]; then
-    dn_list="$dn_list $(table_get "$SYS" ai)"
+  if [ "$OPT_AI" = 1 ]; then
+    dn_list="$dn_list $(table_get "$SYS" ai) $(table_get "$SYS" tls)"
   fi
   printf '%s' "$dn_list"
 }
@@ -333,9 +343,10 @@ configure_flags() {
     cf_flags="$cf_flags --without-x"
   fi
   case $SYS in
-  (brew|pkg|pkg_add|pkgin) cf_flags="$cf_flags --without-gpm" ;;
+  (brew) cf_flags="$cf_flags --without-gpm" ;;
+  (pkg|pkg_add|pkgin) cf_flags="$cf_flags --without-gpm --disable-dependency-tracking" ;;
   esac
-  if [ "$OPT_NO_AI" = 0 ]; then
+  if [ "$OPT_AI" = 1 ]; then
     cf_flags="$cf_flags --enable-ai"
   fi
   printf '%s' "$cf_flags"
@@ -358,7 +369,11 @@ plan_source_steps() {
   fi
   ps_conf="./configure $(configure_flags)"
   if [ "$SYS" = brew ]; then
-    ps_conf="PKG_CONFIG_PATH=\"\$(brew --prefix ncurses)/lib/pkgconfig:\${PKG_CONFIG_PATH:-}\" $ps_conf"
+    ps_pc="\$(brew --prefix ncurses)/lib/pkgconfig"
+    if [ "$OPT_AI" = 1 ]; then
+      ps_pc="$ps_pc:\$(brew --prefix openssl@3)/lib/pkgconfig"
+    fi
+    ps_conf="PKG_CONFIG_PATH=\"$ps_pc:\${PKG_CONFIG_PATH:-}\" $ps_conf"
   fi
   add_step U "$ps_conf"
   add_step U "$(make_command) -j$(cpu_count)"
@@ -535,12 +550,17 @@ main() {
     WITH_GUI=0
     say "macOS: building the terminal editor (wpe); the window build is in docs/install/macos.md."
   fi
+  if [ "$OPT_AI" = 1 ]; then
+    say "Assistant: on (experimental; its sandbox and HTTPS packages are included). --no-ai leaves it out."
+  else
+    say "Assistant: off, as in a plain configure. --ai builds it, with its sandbox and HTTPS packages."
+  fi
   find_priv
   find_package
   choose_route
   if [ "$ROUTE" = package ]; then
-    if [ -n "$OPT_PREFIX" ] || [ "$OPT_NO_GUI" = 1 ] || [ "$OPT_NO_AI" = 1 ]; then
-      warn "the package is installed as the system builds it: --prefix, --no-gui and --no-ai are ignored"
+    if [ -n "$OPT_PREFIX" ] || [ "$OPT_NO_GUI" = 1 ] || [ "$OPT_AI" = 1 ]; then
+      warn "the package is installed as the system builds it: --prefix, --no-gui and --ai are ignored"
     fi
     add_step "$PKG_KIND" "$PKG_CMD"
   else

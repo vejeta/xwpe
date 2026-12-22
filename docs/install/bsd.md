@@ -19,13 +19,16 @@ deps and `--without-gpm` (GPM is Linux-only); X is in the base system:
 command first (with `sudo` or `doas` where it needs root) and asks.
 
 ```sh
-# FreeBSD:  pkg install autoconf automake pkgconf cairo pango json-c pcre2 libvterm
-# OpenBSD:  pkg_add -I metaauto autoconf%2.73 automake%1.19 cairo pango json-c pcre2 libvterm   (curses is base)
-# NetBSD:   pkgin install autoconf automake pkgconf cairo pango json-c pcre2 libvterm03 ncurses
+# FreeBSD:  pkg install gmake autoconf automake pkgconf cairo pango json-c pcre2 libvterm
+# OpenBSD:  pkg_add -I gmake metaauto autoconf%2.73 automake%1.19 cairo pango json-c pcre2 libvterm   (curses is base)
+# NetBSD:   pkgin install gmake autoconf automake pkgconf cairo pango json-c pcre2 libvterm03 ncurses
 autoreconf -fi
-./configure --without-gpm      # add --without-x for the terminal-only wpe
-make
+./configure --without-gpm --disable-dependency-tracking   # add --without-x for the terminal-only wpe
+gmake
 ```
+
+The BSDs' own `make` cannot read the dependency files automake writes, so
+build with `gmake` and `--disable-dependency-tracking`.
 
 See [BUILDING.md](../../BUILDING.md) for install prefixes and running from the
 build tree, and [docs/ide-setup.md](../ide-setup.md) for the `Alt-Q` IDE layer.
@@ -34,6 +37,11 @@ An assistant build (`./configure --enable-ai`) has no sandbox for the
 assistant's commands on the BSDs: the header says `UNCONTAINED`, Options > AI
 shows `none (<system>): environment and limits only` under its Containment
 radio, and the mode Strict refuses to start them.
+
+The assistant reaches HTTPS backends (Claude, OpenAI, Groq) through `libtls`
+(in the OpenBSD base system) or `openssl` (`pkg install openssl`,
+`pkgin install openssl`); without either only plain-HTTP backends such as
+Ollama work.
 
 ## Ports
 

@@ -16,7 +16,8 @@
 # install and a failing make (the run stops, the command is named); a source
 # tree and a prefix with blanks in their names; a prefix the user cannot
 # write (make install under sudo); a tree with no configure (autoreconf) and
-# one built before (make clean); --no-gui and --no-ai; --yes, a refusal and an
+# one built before (make clean); --no-gui and --ai (the assistant is off by
+# default, --ai adds its sandbox and HTTPS packages); --yes, a refusal and an
 # answer that never comes; run as root; a relative prefix; a wrong option;
 # --dry-run (no command run, nothing written); and a static scan of the script
 # for a download piped to a shell, a repository, a tap or a shell file.
@@ -192,11 +193,31 @@ row_apt() {
   expect_names apt "apt-cache sudo apt-get configure make make"
   expect_log apt "sudo [apt-get] [install] [-y] [build-essential]"
   expect_log apt "[libx11-dev]"
-  expect_log apt "[libseccomp-dev]"
-  expect_log apt "configure [--prefix=$R/pfx] [--enable-ai]"
+  expect_no_log apt "[libseccomp-dev]"
+  expect_no_log apt "[libssl-dev]"
+  expect_log apt "configure [--prefix=$R/pfx]"
+  expect_no_log apt "--enable-ai"
   expect_log apt "make [install]"
   expect_said apt "System: Test System apt (package manager: apt)"
+  expect_said apt "Assistant: off"
   expect_said apt "sudo apt-get install -y build-essential"
+}
+
+# row_ai - --ai adds the sandbox and HTTPS packages and --enable-ai, and the
+# plan says the assistant is on; --no-ai after it turns it off again.
+row_ai() {
+  new_row ai 1 apt-get apt-cache sudo make
+  run_row Linux '' --yes --ai --prefix "$R/pfx"
+  expect_status ai 0
+  expect_log ai "[bubblewrap]"
+  expect_log ai "[libseccomp-dev]"
+  expect_log ai "[libssl-dev]"
+  expect_log ai "configure [--prefix=$R/pfx] [--enable-ai]"
+  expect_said ai "Assistant: on"
+  new_row ai-off 1 apt-get apt-cache sudo make
+  run_row Linux '' --yes --ai --no-ai --prefix "$R/pfx"
+  expect_no_log ai-off "--enable-ai"
+  expect_no_log ai-off "[libssl-dev]"
 }
 
 # row_apt_package - A package is offered: --yes still builds the source, --package
@@ -240,15 +261,16 @@ n
 }
 
 # row_dnf - Fedora has no package: dnf for the dependencies, the sandbox packages
-# with --enable-ai.
+# and the HTTPS library with --ai.
 row_dnf() {
   new_row dnf 1 dnf sudo make
-  run_row Linux '' --yes --prefix "$R/pfx"
+  run_row Linux '' --yes --ai --prefix "$R/pfx"
   expect_status dnf 0
   expect_names dnf "sudo dnf configure make make"
   expect_log dnf "sudo [dnf] [install] [-y] [gcc]"
   expect_log dnf "[pkgconf-pkg-config]"
   expect_log dnf "[libseccomp-devel]"
+  expect_log dnf "[openssl-devel]"
   expect_said dnf "No Fedora package yet"
 }
 
@@ -258,7 +280,8 @@ row_zypper() {
   run_row Linux '' --yes --prefix "$R/pfx"
   expect_status zypper 0
   expect_names zypper "sudo zypper configure make make"
-  expect_log zypper "[libjson-c-devel]"
+  expect_log zypper "[json-c-devel]"
+  expect_log zypper "[pkgconf-pkg-config]"
 }
 
 # row_pacman - Arch: without an AUR helper no package; with yay it is offered
@@ -284,7 +307,13 @@ row_brew() {
   expect_log brew "brew [install] [autoconf]"
   expect_no_log brew "[cairo]"
   expect_no_log brew "[tap]"
-  expect_log brew "configure [--prefix=$R/home/.local] [--without-x] [--without-gpm] [--enable-ai]"
+  expect_log brew "configure [--prefix=$R/home/.local] [--without-x] [--without-gpm]"
+  expect_no_log brew "[openssl@3]"
+  new_row brew-ai 1 brew make
+  run_row Darwin '' --yes --ai
+  expect_log brew-ai "[openssl@3]"
+  expect_log brew-ai "[--enable-ai]"
+  expect_said brew-ai 'PKG_CONFIG_PATH="$(brew --prefix ncurses)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:'
   expect_no_log brew "sudo"
   expect_said brew "macOS: building the terminal editor"
   expect_said brew "adds no tap"
@@ -292,12 +321,13 @@ row_brew() {
 
 # row_freebsd - FreeBSD: pkg under sudo, GPM off, X from the base system.
 row_freebsd() {
-  new_row freebsd 1 pkg sudo make
-  run_row FreeBSD '' --yes --prefix "$R/pfx"
+  new_row freebsd 1 pkg sudo make gmake
+  run_row FreeBSD '' --yes --ai --prefix "$R/pfx"
   expect_status freebsd 0
-  expect_names freebsd "sudo pkg configure make make"
-  expect_log freebsd "sudo [pkg] [install] [-y] [autoconf]"
-  expect_log freebsd "[--without-gpm]"
+  expect_names freebsd "sudo pkg configure gmake gmake"
+  expect_log freebsd "sudo [pkg] [install] [-y] [gmake]"
+  expect_log freebsd "[openssl]"
+  expect_log freebsd "[--without-gpm] [--disable-dependency-tracking] [--enable-ai]"
   expect_log freebsd "[cairo]"
   expect_said freebsd "old 1.5.30a"
 }
@@ -309,18 +339,18 @@ row_openbsd() {
   run_row OpenBSD '' --yes --prefix "$R/pfx"
   expect_status openbsd 0
   expect_names openbsd "doas pkg_add configure gmake gmake"
-  expect_log openbsd "doas [pkg_add] [-I] [metaauto]"
+  expect_log openbsd "doas [pkg_add] [-I] [gmake] [metaauto]"
   expect_log openbsd "[autoconf%2.73]"
   expect_log openbsd "gmake [install]"
 }
 
 # row_netbsd - NetBSD: pkgin.
 row_netbsd() {
-  new_row netbsd 1 pkgin sudo make
+  new_row netbsd 1 pkgin sudo make gmake
   run_row NetBSD '' --yes --prefix "$R/pfx"
   expect_status netbsd 0
-  expect_names netbsd "sudo pkgin configure make make"
-  expect_log netbsd "[pkgin] [-y] [install] [autoconf]"
+  expect_names netbsd "sudo pkgin configure gmake gmake"
+  expect_log netbsd "[pkgin] [-y] [install] [gmake] [autoconf]"
   expect_log netbsd "[libvterm03]"
 }
 
@@ -393,7 +423,7 @@ row_blanks() {
   T=$nb_tree
   run_row Linux '' --yes --prefix "$R/a prefix/x"
   expect_status blanks 0
-  expect_log blanks "configure [--prefix=$R/a prefix/x] [--enable-ai]"
+  expect_log blanks "configure [--prefix=$R/a prefix/x]"
   [ "$(cat "$R/log.cwd")" = "$T" ] || fail blanks "configure ran in '$(cat "$R/log.cwd")'"
   expect_said blanks "In '$T':"
   expect_said blanks "--prefix='$R/a prefix/x'"
@@ -437,10 +467,10 @@ row_autoreconf_clean() {
 }
 
 # row_flags - --no-gui leaves out the X11 libraries and gives --without-x;
-# --no-ai leaves out the sandbox packages and --enable-ai.
+# the assistant is off unless --ai says otherwise.
 row_flags() {
   new_row flags 1 apt-get apt-cache sudo make
-  run_row Linux '' --yes --no-gui --no-ai --prefix "$R/pfx"
+  run_row Linux '' --yes --no-gui --prefix "$R/pfx"
   expect_status flags 0
   expect_no_log flags "[libx11-dev]"
   expect_no_log flags "[libseccomp-dev]"
@@ -543,7 +573,7 @@ canary_scan() {
   [ -z "$(scan_script "$S/good.txt")" ] || fail canary-scan "named a clean line"
 }
 
-ROWS="apt apt_package dnf zypper pacman brew freebsd openbsd netbsd unknown no_priv
+ROWS="apt ai apt_package dnf zypper pacman brew freebsd openbsd netbsd unknown no_priv
 sudo_refused install_fails make_fails blanks quote prefix_root autoreconf_clean
 flags answers root usage dry_run"
 
@@ -587,6 +617,8 @@ canaries() {
   mutant ask '^    (y|Y|yes|YES) ;;$' '    (*) ;;' answers
   mutant stop '^      exit 1$' '      :' install_fails make_fails sudo_refused
   mutant sudo '^    add_step S "\$(make_command) install"$' '    add_step U "$(make_command) install"' prefix_root
+  mutant ai '^OPT_AI=0$' 'OPT_AI=1' apt flags
+  mutant gmake "^  (pkg|pkg_add|pkgin) printf 'gmake' ;;\$" "  (pkg|pkg_add|pkgin) printf 'make' ;;" freebsd netbsd
   mutant gui '^  if \[ "\$WITH_GUI" = 1 \]; then$' '  if true; then' flags
   mutant quote "^  cf_flags=\"--prefix=\$(quote \"\$PREFIX\")\"\$" '  cf_flags="--prefix=$PREFIX"' blanks
 }

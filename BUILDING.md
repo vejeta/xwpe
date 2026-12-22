@@ -34,7 +34,9 @@ need `sudo`, asks, installs the build dependencies the install pages name
 the system's own xwpe package first where one exists (`apt`, or an AUR helper).
 `--yes` skips the question, `--prefix DIR` sets where it installs (default
 `/usr/local`, `~/.local` on macOS), `--no-gui` leaves out the X11 libraries,
-`--no-ai` leaves out the assistant and its sandbox packages. It never runs as
+`--ai` builds the experimental assistant with its sandbox and HTTPS packages
+(off by default, as in a plain `configure`). On the BSDs it installs and uses
+`gmake`, because their own `make` cannot read automake's files. It never runs as
 root by itself, downloads nothing, adds no repository and does not touch your
 shell files. On macOS it builds the terminal `wpe` only.
 

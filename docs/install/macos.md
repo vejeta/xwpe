@@ -194,6 +194,10 @@ print `^[[20~` (not switch a Space or dim the screen).
   no sandbox here: the header says `UNCONTAINED`, Options > AI shows `none
   (Darwin): environment and limits only` under its Containment radio, and the
   mode Strict refuses to start them.
+- **HTTPS backends of the assistant** (Claude, OpenAI, Groq) need
+  `openssl@3` (`brew install openssl@3`) and its `lib/pkgconfig` on
+  `PKG_CONFIG_PATH` when you configure with `--enable-ai`; without it only
+  plain-HTTP backends such as Ollama work.
 - **Install prefix / running the tests / `XWPE_LIB`**: see
   [BUILDING.md](../../BUILDING.md). On macOS, `--prefix="$HOME/.local"` keeps the
   whole install under your home directory with no sudo.

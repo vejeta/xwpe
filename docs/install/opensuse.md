@@ -10,9 +10,9 @@ will install it directly. Until then (and on Leap), build from source.
 command first and asks.
 
 ```sh
-sudo zypper install gcc make autoconf automake pkg-config texinfo \
+sudo zypper install gcc make autoconf automake pkgconf-pkg-config texinfo \
   ncurses-devel libX11-devel libXft-devel cairo-devel pango-devel \
-  libvterm-devel libjson-c-devel pcre2-devel gpm-devel zlib-devel
+  libvterm-devel json-c-devel pcre2-devel gpm-devel zlib-devel
 autoreconf -fi && ./configure && make && sudo make install
 ```
 
@@ -24,6 +24,10 @@ An assistant build (`./configure --enable-ai`) holds the assistant's commands
 in a sandbox: install `bubblewrap` (and `passt`, for the web switch) and, to
 build the helper's system call filter, `libseccomp-devel`. Options > AI shows
 what this machine can hold under its Containment radio.
+
+The assistant reaches HTTPS backends (Claude, OpenAI, Groq) only when
+`libopenssl-devel` is installed at configure time; without it only plain-HTTP
+backends such as Ollama work.
 
 Run it:
 

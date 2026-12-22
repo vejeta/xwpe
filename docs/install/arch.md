@@ -30,6 +30,10 @@ in a sandbox: install `bubblewrap` (and `passt`, for the web switch) and, to
 build the helper's system call filter, `libseccomp`. Options > AI shows what
 this machine can hold under its Containment radio.
 
+The assistant reaches HTTPS backends (Claude, OpenAI, Groq) only when
+`openssl` is installed at configure time; without it only plain-HTTP
+backends such as Ollama work.
+
 Run it:
 
 ```sh

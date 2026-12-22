@@ -33,6 +33,10 @@ namespaces: on Ubuntu 24.04 that is a setting) or, without them, by the helper
 alone on Linux 6.12 or later (Landlock 6); a system with neither refuses to
 run the assistant's commands rather than run them with less.
 
+The assistant reaches HTTPS backends (Claude, OpenAI, Groq) only when
+`libssl-dev` is installed at configure time; without it only plain-HTTP
+backends such as Ollama work.
+
 The X11 libraries enable `xwpe`'s anti-aliased Xft/Cairo rendering; for a
 console-only build drop them and pass `--without-x` (only `libncurses-dev` plus
 the build tools are then required). `texinfo` builds the `info xwpe` manual.
