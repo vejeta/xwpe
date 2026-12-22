@@ -47,6 +47,7 @@ static WpeAiWaitScope *ai_wait_box_refused;    /* the owner a box could not be o
 static long ai_wait_box_start_ms;
 static int  ai_wait_laid_cols, ai_wait_laid_rows;
 static int  ai_wait_box_ignored;               /* keys the box took and dropped since it opened */
+static char ai_wait_painted[64];               /* the words the box shows now, so a turn paints only when they change */
 static int  ai_wait_esc_queued;                /* the test seam's one Esc, for the box of a family that opens at once (the hooks) */
 
 /** ai_wait_now_ms - The monotonic clock, in milliseconds. */
@@ -288,7 +289,8 @@ static void ai_wait_open(WpeAiWaitScope *owner)
 
  ai_wait_box_start_ms = owner->start_ms;
  ai_wait_body(body, sizeof body);
- ai_wait_box = ai_wait_box_make(w->title, body, ai_level_holding() ? AI_WAIT_KEYS_HELD : w->keys);
+ WPE_FMT_SHOWN(ai_wait_painted, "%s", body);     /* the box opens with these words */
+ ai_wait_box =ai_wait_box_make(w->title, body, ai_level_holding() ? AI_WAIT_KEYS_HELD : w->keys);
  if (!ai_wait_box) wpe_ai_trace("%s wait refused after=%ld", w->trace, ai_wait_now_ms() - owner->start_ms);   /* a box that did not open says so: the next line names why */
  if (!ai_wait_box && !(owner->flags & WPE_AI_WAIT_VOICE_NOW)) {
   ai_wait_box_refused = owner;
@@ -370,13 +372,22 @@ static int ai_wait_box_due(const WpeAiWaitScope *owner)
  return ai_wait_now_ms() - owner->start_ms >= WPE_AI_WAIT_QUIET_MS;
 }
 
-/** ai_wait_paint - Say the seconds again. */
+/**
+ * ai_wait_paint - Say the seconds again, when the words changed.
+ *
+ * What the user gets: Esc is taken at once under X11 and Wayland.  A paint is answered by the display
+ * server, the answer wakes the wait, and a wait woken twice with no key stops listening until its second
+ * ends: painting only when the seconds change leaves no such answer to wake it.
+ */
 static void ai_wait_paint(void)
 {
  char body[64];
 
  ai_wait_body(body, sizeof body);
+ if (strcmp(body, ai_wait_painted) == 0) return;
+ WPE_FMT_SHOWN(ai_wait_painted, "%s", body);
  wpe_ai_wait_box_say(ai_wait_box, body);
+ wpe_ai_trace("%s wait said %s", ai_wait_words_in_use()->trace, body);   /* a new second is on the screen: the line a row waits for instead of a clock */
 }
 
 /**
@@ -440,6 +451,7 @@ static void ai_wait_relay(void)
 {
  ai_wait_laid_cols = MAXSCOL;
  ai_wait_laid_rows = MAXSLNS;
+ WPE_FMT_SHOWN(ai_wait_painted, "%s", "");   /* the new layout is empty of words: the next paint says them */
  wpe_ai_wait_box_relayout(ai_wait_box);
  wpe_ai_trace("%s wait relaid", ai_wait_box_owner->words->trace);
 }
@@ -548,6 +560,8 @@ static int ai_wait_turn(WpeAiWaitRun *r)
  r->woke_for_input = 0;
  slice = ai_wait_slice();
  t0 = ai_wait_now_ms();
+ if (ai_wait_box_owner && r->empty_wakes >= AI_WAIT_EMPTY_WAKES)
+  wpe_ai_trace("%s wait deaf", ai_wait_words_in_use()->trace);      /* the rest of this slice reads no key: Esc waits for the next second */
  if (!ai_wait_box_owner || r->empty_wakes >= AI_WAIT_EMPTY_WAKES) rc = wpe_fd_wait_serving(ai_wait_over, ai_wait_words_in_use()->what, -1, NULL, slice);
  else                                                       rc = wpe_fd_wait_for(ai_wait_over, slice, ai_wait_words_in_use()->what);
  r->woke_for_input = rc == WPE_WAIT_INPUT;

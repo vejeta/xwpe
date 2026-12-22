@@ -2021,6 +2021,12 @@ Changes
   short when the folders have long names: the user reads the second folder
   whole.  Rows: tests/test_ai_contain.c.
 
+* Esc in a waiting box of the assistant is taken at once under X11 and
+  Wayland.  The box said its seconds at every turn, the display server
+  answered each time, and the wait then stopped listening for keys until
+  the next second.  It now says them only when they change.  Rows:
+  tests/x11/test_ai_wait_esc_at_once.py and its Wayland twin.
+
 * The editor no longer crashes when an assistant command ends in the same
   moment as the check of what an earlier command left, or as a room is
   dropped, or as you stop it.  The record of a command is no longer freed

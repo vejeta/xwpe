@@ -3470,6 +3470,7 @@ EXTRA_DIST = \
   tests/wayland/test_ai_host_ask_write.py \
   tests/wayland/test_ai_approval_in_view.py \
   tests/wayland/test_ai_capture_keys.py \
+  tests/wayland/test_ai_wait_esc_at_once.py \
   tests/wayland/test_ai_capture_wait.py \
   tests/wayland/test_ai_stall_keys.py \
   tests/wayland/test_ai_contain_apply_unsaved.py \
@@ -3584,6 +3585,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_host_ask_write.py \
   tests/x11/test_ai_approval_in_view.py \
   tests/x11/test_ai_capture_keys.py \
+  tests/x11/test_ai_wait_esc_at_once.py \
   tests/x11/test_ai_capture_wait.py \
   tests/x11/test_ai_stall_keys.py \
   tests/x11/test_ai_contain_apply_unsaved.py \

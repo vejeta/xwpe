@@ -969,6 +969,18 @@ def box_closed_line(family):
     return "%s wait ignored=" % family.trace
 
 
+def box_said_seconds(trace_text, family, seconds):
+    """Has the box of @family said @seconds seconds in @trace_text?  Each line is `<trace> wait said <words> (N s)`:
+    that many seconds have passed with the box up."""
+    prefix = "%s wait said " % family.trace
+    return any(l.startswith(prefix) and l.endswith("(%d s)" % seconds) for l in trace_text.splitlines())
+
+
+def box_deaf_line(family):
+    """The trace line that says the wait of @family stopped listening for keys until its second ends."""
+    return "%s wait deaf" % family.trace
+
+
 def box_refused_line(family):
     """The trace line that says the box of @family did not open (`after=`: the ms since its level began)."""
     return "%s wait refused after=" % family.trace
