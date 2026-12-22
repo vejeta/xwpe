@@ -9300,6 +9300,8 @@ static void test_a_place_an_overlay_shows_is_pinned_but_not_checked_inside_and_t
 	size_t n, k;
 	int under_overlay = 0;
 
+	if (!the_host_mount_table_is_there("a place an overlay shows is pinned"))
+		return;
 	if (hv_tree(tree, sizeof tree))
 		return;
 	hv_environment(tree);
@@ -9403,6 +9405,8 @@ static void test_every_place_the_helper_checks_is_a_place_the_vector_binds(void)
 	char tree[PATH_MAX], ws[PATH_MAX], readf[PATH_MAX];
 	char *prog[] = { "/bin/sh", "-c", "true", NULL }, **vec;
 
+	if (!the_host_mount_table_is_there("every place the helper checks is a place the vector binds"))
+		return;
 	if (hv_tree(tree, sizeof tree))
 		return;
 	hv_environment(tree);
