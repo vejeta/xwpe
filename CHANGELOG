@@ -6575,7 +6575,10 @@ BSD portability (FreeBSD, OpenBSD, NetBSD):
   expression, showing the result dimly at end of line (val a = 5 + 7 grows
   ": Int = 12") -- a REPL that updates in place as you edit.  A plain .sc is a
   scala-cli script (type hints yes, "= 12" evaluation no).  .sc files now
-  highlight as Scala (#187).
+  highlight as Scala (#187).  Opening a worksheet beside the project file
+  now closes the first file to Metals before the worksheet is opened, so a
+  Scala file that starts with a byte order mark is no longer held without
+  it, with its first line's columns one short.
 * Call hierarchy (Alt-Q B / Alt-Q G), type hierarchy (Alt-Q K / Alt-Q J),
   expand-selection by syntax (Alt-Q V), context-sensitive range formatting
   (Alt-Q F formats only the marked block), and server-driven semantic

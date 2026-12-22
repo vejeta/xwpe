@@ -176,6 +176,11 @@ int e_lsp_input_lost(e_lsp_session *s);
  * `path` is a filesystem path (turned into a file:// URI internally). */
 int e_lsp_did_open(e_lsp_session *s, const char *path, const char *text);
 
+/* textDocument/didClose: the editor no longer uses this document, so the server
+ * lets go of the text it was given.  Returns 0, or -1 for no session or a path
+ * too long to name. */
+int e_lsp_did_close(e_lsp_session *s, const char *path);
+
 /* metals/didFocusTextDocument: tell Metals which file is in focus so it warms
  * the presentation compiler for it.  Hover and completion are PC-driven and
  * come back empty until the PC is active for the file -- which (for Metals)

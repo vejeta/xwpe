@@ -1243,6 +1243,32 @@ static void test_a_path_too_long_to_name_is_not_sent_cut_short(void)
  e_lsp_close(s);
 }
 
+/*
+ * A document the editor stops using is closed to the server before the
+ * next one is opened, so the server does not keep holding the text it was
+ * first given (a Scala file opened with a byte order mark stays held
+ * without it, and its first line's columns come out one short).  The ask
+ * answered afterwards proves the stand-in read the close before it.
+ */
+static void test_a_document_left_behind_is_closed_to_the_server(void)
+{
+ e_lsp_session *s = open_with_both_refreshes(FAKE_LENS_EMPTY);
+ e_lsp_code_lens cl[4];
+ char log[4096];
+
+ check(s != NULL, "the session starts with both refreshes read");
+ if (!s)
+  return;
+ check(e_lsp_did_open(s, ASKED_FILE, "val a = 1\n") == 0, "the first document is opened");
+ check(e_lsp_did_close(s, ASKED_FILE) == 0, "and closed");
+ (void)e_lsp_code_lenses(s, ASKED_FILE, cl, 4);
+ fake_log(log, sizeof log);
+ check(strstr(log, "NOTE textDocument/didOpen") != NULL, "the server read the open");
+ check(strstr(log, "NOTE textDocument/didClose") != NULL, "and the close");
+ check(e_lsp_did_close(NULL, ASKED_FILE) == -1, "no session closes nothing");
+ e_lsp_close(s);
+}
+
 /** holder_pid - The PID the holder noted in @log, or 0. */
 static pid_t holder_pid(const char *log)
 {
@@ -1338,6 +1364,7 @@ int main(int argc, char **argv)
  RUN(test_a_save_brings_the_lens_of_a_server_that_asked_for_it);
  RUN(test_a_server_that_did_not_ask_for_saves_is_sent_none);
  RUN(test_a_path_too_long_to_name_is_not_sent_cut_short);
+ RUN(test_a_document_left_behind_is_closed_to_the_server);
  RUN(test_a_closed_output_held_open_is_let_go);
  RUN(test_close_asks_on_the_pipe_and_returns_at_once);
  test_watchdog_disarm();

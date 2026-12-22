@@ -1751,6 +1751,11 @@ TESTS += tests/check-selection-mode.sh
 # counts may only fall.
 TESTS += tests/check-program-name.sh
 
+# A document the editor moves away from is closed to the language server
+# before the next is opened: tests/check-lsp-worksheet-close.sh reads
+# e_lsp_focus_worksheet for the close.
+TESTS += tests/check-lsp-worksheet-close.sh
+
 # The editor never takes a terminal as its own: tests/check-tty-open.sh
 # fails on an open() of a tty or pty name without O_NOCTTY.
 TESTS += tests/check-tty-open.sh
@@ -2688,6 +2693,7 @@ EXTRA_DIST = \
   tests/wayland/test_help_buffers.py \
   tests/test_list_entry.py \
   tests/check-program-name.sh \
+  tests/check-lsp-worksheet-close.sh \
   tests/check-tty-open.sh \
   tests/tty-open.allow \
   tests/check-wayland-frame.sh \

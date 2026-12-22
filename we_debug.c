@@ -36825,6 +36825,8 @@ static void e_lsp_focus_worksheet(FENSTER *f)
   return;                                 /* already the focused file */
  e_lsp_inlay_clear();
  e_lsp_diag_clear();
+ if (g_lsp_file[0])
+  e_lsp_did_close(g_lsp, g_lsp_file);     /* the server lets go of the first text */
  g_lsp_fenster = f;
  if (wpe_path_copy(g_lsp_file, sizeof g_lsp_file, path))
   return;                                 /* a path the system cannot hold */

@@ -1902,6 +1902,33 @@ int e_lsp_did_open(e_lsp_session *s, const char *path, const char *text)
  return 0;
 }
 
+/**
+ * e_lsp_did_close - Tell the server the editor no longer uses a document.
+ * @s: the session; @path: the file, as it was opened.
+ * Return: 0, or -1 for no session or a path too long to name.
+ *
+ * A server keeps the text it was first given for a document until it is
+ * closed, so a file the editor moves away from (a worksheet taken into
+ * focus beside it) is closed first and opened again, whole, when the user
+ * comes back to it.
+ */
+int e_lsp_did_close(e_lsp_session *s, const char *path)
+{
+ struct json_object *args, *doc;
+ char uri[LSP_URI_SIZE];
+
+ if (!s)
+  return -1;
+ if (lsp_document_uri(path, uri) != 0)
+  return -1;
+ args = json_object_new_object();
+ doc = json_object_new_object();
+ json_object_object_add(doc, "uri", json_object_new_string(uri));
+ json_object_object_add(args, "textDocument", doc);
+ lsp_notify(s, "textDocument/didClose", args);
+ return 0;
+}
+
 int e_lsp_did_focus(e_lsp_session *s, const char *path)
 {
  char uri[LSP_URI_SIZE];
