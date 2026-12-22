@@ -36,6 +36,7 @@ RECORDER_SCRIPT = "procinfo-record.sh"
 SHELL = "sh"
 READY_LINE = "ready"
 EXIT_OK = 0
+BUILD_S = 120                 # one compile of the witness
 
 # The tools a recording asks, alphabetically: one file per command of the ones
 # this system has, named after the tool, and none for the ones it has not.
@@ -130,7 +131,8 @@ def build_the_witness(tmp_path, top, source):
     cmd += [source, "-lpthread"]
     try:
         built = subprocess.run(cmd, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL).returncode == EXIT_OK
+                               stderr=subprocess.DEVNULL,
+                               timeout=BUILD_S).returncode == EXIT_OK
     except OSError:
         built = False
     if not built:

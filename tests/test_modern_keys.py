@@ -22,6 +22,8 @@ import pytest
 from wpe_driver import WPE_BIN, WpeSession
 
 TOOL = os.path.join(os.path.dirname(os.path.abspath(WPE_BIN)), "tools", "keymap-texi")
+# The most the table's dump takes, asked at collection, before any row.
+DUMP_S = 30
 DIRECT_CONTEXTS = ("Windows and menus", "Programming", "Debugger", "Editing", "Cursor keys",
                    "After Ctrl-K")
 MODERN = {"XWPE_KEYS": "modern"}
@@ -120,7 +122,7 @@ def modern_rows():
     if not os.path.exists(TOOL):
         return []
     out = subprocess.run([TOOL, "--dump", "modern"], capture_output=True, text=True,
-                         check=True).stdout
+                         check=True, timeout=DUMP_S).stdout
     by_key = {}
     for line in out.splitlines():
         ctx, code, name, action = [f.strip() for f in line.split(" | ")]

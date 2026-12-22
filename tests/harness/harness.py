@@ -144,6 +144,8 @@ PYTHON_LAYERS = ("ncurses", "x11", "wayland", "asan", "config-file", "live")
 # The file tests/conftest.py writes the host tools of every collected row to
 # when this variable names one (see collect_suite).
 NEEDS_DUMP_VARIABLE = "XWPE_NEEDS_DUMP"
+# The most one collection-only run of a suite takes.
+COLLECT_ONLY_S = 600
 # The host tools the job installed (tests/ci-tools.txt keeps it equal to the
 # workflow's apt-get list); a declared tool of the list that skips is a FAIL.
 EXPECTED_VARIABLE = "XWPE_TEST_TOOLS_EXPECTED"
@@ -607,7 +609,7 @@ def collect_suite(suite):
             [sys.executable, "-m", "pytest", "--collect-only", "-q", suite,
              "-p", "no:cacheprovider"],
             cwd=TOP, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True,
+            text=True, timeout=COLLECT_ONLY_S,
         ).stdout
         ids = {line.strip() for line in out.splitlines() if "::" in line}
         needs = {}

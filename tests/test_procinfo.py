@@ -26,6 +26,7 @@ import program_gate
 from host_tools import needs
 
 SLEEP_S = 60
+SIGSTATE_RUN_S = 30           # the sigstate program prints and ends
 CLOCK_TOLERANCE_S = 1.5     # ps prints whole seconds where /proc has ticks
 BURN_S = 1.2
 OPENBSD_FSTAT = """USER     CMD          PID   FD MOUNT        INUM MODE         R/W    SZ|DV
@@ -189,7 +190,7 @@ def _state_of_a_program_started_as(prog, ignoring=(), blocking=()):
             signal.signal(number, signal.SIG_IGN)
         signal.pthread_sigmask(signal.SIG_BLOCK, blocking)
     return subprocess.run([prog], preexec_fn=prepare, capture_output=True,
-                          text=True, check=True).stdout
+                          text=True, check=True, timeout=SIGSTATE_RUN_S).stdout
 
 
 def test_sigstate_names_the_signals_it_was_started_ignoring_and_blocking(tmp_path):

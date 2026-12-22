@@ -37,6 +37,8 @@ pytestmark = [
 ESC = "\033"
 BOX_OPEN = box_open_line(HOOKS_BOX)
 QUESTION_SETTLED = "box review-hook-apply settled"
+# The most one read-only lookup of the hooks' processes takes.
+PGREP_S = 30
 
 
 def _wait_box(s, trace):
@@ -156,7 +158,8 @@ def test_x5_no_process_of_the_hooks_outlives_the_stop(tmp_path, how):
     seen = {}
 
     def _spinners():
-        r = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True)
+        r = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True,
+                           timeout=PGREP_S)
         return r.stdout.split()
 
     def steps(s, trace):

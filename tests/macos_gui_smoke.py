@@ -365,7 +365,8 @@ def xquartz_display():
     display = os.environ.get("DISPLAY")
     if not display:
         display = subprocess.run(["launchctl", "getenv", "DISPLAY"],
-                                 capture_output=True, text=True).stdout.strip()
+                                 capture_output=True, text=True,
+                                 timeout=scaled(STATE_S)).stdout.strip()
     if not display:
         raise SmokeCannotRun("no X display: XQuartz's launchd socket is not set")
     return display

@@ -763,7 +763,8 @@ def test_the_named_process_is_found_by_its_name_and_outlives_ignored_signals():
                 pytest.skip("a private /tmp cannot be made here: unshare -Urm refused the mount")
             pytest.fail("the room ended (%s) before the process was found: %s" % (code, room.stderr.read()))
         pid = int(first)
-        found = subprocess.run(["pgrep", "-x", NAMED_PROCESS], capture_output=True, text=True).stdout.split()
+        found = subprocess.run(["pgrep", "-x", NAMED_PROCESS], capture_output=True, text=True,
+                               timeout=RUN_TIMEOUT_S).stdout.split()
         assert str(pid) in found, (pid, found)
         assert ignored_signal_names(pid) == ["HUP", "INT", "TERM"], ignored_signal_names(pid)
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):

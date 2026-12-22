@@ -138,7 +138,8 @@ def _proc_comm(pid):
 def _ps_run(argv):
     """Run one ps(1) command line and return the finished process: the one
     place this file starts ps."""
-    return subprocess.run(argv, capture_output=True, text=True)
+    return subprocess.run(argv, capture_output=True, text=True,
+                          timeout=TOOL_TIMEOUT_S)
 
 
 def _ps_field(pid, field, *options):
@@ -387,7 +388,8 @@ def _ps_table_rows():
     """Every row of the process table as ps(1) prints it: a list of
     (pid, ppid, state, comm) with the pids as integers; [] when ps fails."""
     result = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,state=,comm="],
-                            capture_output=True, text=True)
+                            capture_output=True, text=True,
+                            timeout=TOOL_TIMEOUT_S)
     rows = []
     for line in result.stdout.splitlines():
         parts = line.split(None, 3)
@@ -1355,7 +1357,8 @@ def sigstate_program(tmp_path):
     cmd.append(source)
     try:
         built_ok = subprocess.run(cmd, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL).returncode == 0
+                                  stderr=subprocess.DEVNULL,
+                                  timeout=TOOL_TIMEOUT_S).returncode == 0
     except OSError:
         built_ok = False
     if not built_ok:

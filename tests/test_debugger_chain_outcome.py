@@ -48,8 +48,13 @@ def _traced(folder, key):
             if l.startswith(key + " ")]
 
 
+# The most a `python3 --version` takes, asked at collection, before any row.
+VERSION_PROBE_S = 20
+
+
 def _python_has_statement_continuation():
-    out = subprocess.run(["python3", "--version"], capture_output=True, text=True).stdout
+    out = subprocess.run(["python3", "--version"], capture_output=True, text=True,
+                         timeout=VERSION_PROBE_S).stdout
     m = re.search(r"(\d+)\.(\d+)", out)
     return bool(m) and (int(m.group(1)), int(m.group(2))) >= (3, 13)
 

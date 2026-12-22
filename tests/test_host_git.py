@@ -123,7 +123,8 @@ def test_a_commit_outside_the_owner_leaves_what_this_git_detaches(tmp_path):
     env = _env(tmp_path)
     folder = _repo(tmp_path, env)
     before = _children()
-    subprocess.run([host_git.real_path()] + _commit_words(), cwd=folder, env=env, check=True)
+    subprocess.run([host_git.real_path()] + _commit_words(), cwd=folder, env=env, check=True,
+                   timeout=UPKEEP_END_S * gui_owner.wait_scale())
     left = _new_children(before)
     try:
         if _git_version() < DETACHING_GIT:

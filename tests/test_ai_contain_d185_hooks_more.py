@@ -35,6 +35,8 @@ DEFERRED = "contain room drop deferred"
 DROPPED = "contain room dropped"
 MIB = 1 << 20
 CPU_LIMIT_S = 0.5
+# The most one read-only lookup of the hooks' processes takes.
+PGREP_S = 30
 
 
 def _whole(s):
@@ -134,7 +136,8 @@ def test_h_esc_then_the_room_is_gone_after_the_run_ended(tmp_path):
     seen = {"early": False}
 
     def hook_processes():
-        return subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
+        return subprocess.run(["pgrep", "-x", name], capture_output=True, text=True,
+                              timeout=PGREP_S).stdout.split()
 
     def hooks_rooms():
         """The rooms of the hooks' start: the one whose out/ holds what the hook wrote (the stage is another)."""
@@ -216,7 +219,8 @@ def test_h_sigterm_during_the_hooks_leaves_nothing(tmp_path):
     env, trace = _env(tmp_path, RUN_EDIT)
 
     def hook_processes():
-        return subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
+        return subprocess.run(["pgrep", "-x", name], capture_output=True, text=True,
+                              timeout=PGREP_S).stdout.split()
 
     with WpeSession(str(ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace)

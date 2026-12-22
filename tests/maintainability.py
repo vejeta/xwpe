@@ -58,6 +58,9 @@ from collections import defaultdict
 SKIP = 77
 BAD = 1
 HAND_RUN = 2
+# The most one compiler run of the scan takes (a preprocess of one file, or
+# the version probe).
+COMPILER_RUN_S = 300
 
 # What make passes (AM_TESTS_ENVIRONMENT) and a measurement of the tree needs.
 MAKE_ENVIRONMENT = ("MAINT_FLAGS", "MAINT_SOURCES")
@@ -469,7 +472,7 @@ def run_preprocessor(config, source):
     base = list(config.cc) + list(config.flags) + ["-E", "-C"]
     for extra in (["-fdirectives-only"], []):
         proc = subprocess.run(base + extra + [source], stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE)
+                              stderr=subprocess.PIPE, timeout=COMPILER_RUN_S)
         if proc.returncode == 0:
             return proc.stdout.decode("latin-1"), bool(extra)
     return None, False
@@ -1138,8 +1141,9 @@ def main(argv):
     config = build_config(srcdir)
     try:
         subprocess.run(config.cc + ["--version"], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, check=True)
-    except (OSError, subprocess.CalledProcessError):
+                       stderr=subprocess.DEVNULL, check=True,
+                       timeout=COMPILER_RUN_S)
+    except (OSError, subprocess.SubprocessError):
         print("check-maintainability: SKIP, no compiler (%s)" % " ".join(config.cc))
         return SKIP
     if do_selftest:
