@@ -2454,8 +2454,8 @@ Changes
   transport error naming host:port; a question that timed out, was closed
   with no answer or was answered with an error says nothing and ends nothing.
   The claude CLI at work says "the claude CLI is working (process alive)".
-  A hosted engine (Alt-G g) that has said nothing for as long says "[agent]
-  the agent engine is working (process alive) 12s", offers Alt-G W (keep
+  A hosted engine (Alt-A g) that has said nothing for as long says "[agent]
+  the agent engine is working (process alive) 12s", offers Alt-A W (keep
   waiting) and Esc still interrupts the turn; any output from it starts the silence again.
   Nothing ends because a wait is long: the notice names Esc, and
   AIAnswerTimeout still ends a request that never gets a first byte.
@@ -2967,8 +2967,7 @@ Changes
   These 1.6 keys do nothing now, and their menu entries stay: Shift-F2, Alt-Z,
   Shift-F4, Shift-F6, Ctrl-F3, Alt-Shift-Backspace and Alt-F3.  In both styles
   the assistant's menu is on Alt-A (it was on Alt-G, which hid Go to Line) and
-  Execute Make is on Alt-K (it was on Alt-A); entries below that were written
-  before the move name Alt-G for the assistant, and mean Alt-A.  The key
+  Execute Make is on Alt-K (it was on Alt-A).  The key
   tables of the manual list all of this from the editor's own table.
 
 * The menus are the same in both key sets; the key beside each item is the
@@ -2976,6 +2975,10 @@ Changes
   (Ctrl-D with Modern keys) and is in the menu with the Modern keys and in the
   Selection block mode.  The manual's menu tables are generated from the menu
   table.
+
+* In the Help viewer's menu Next has the letter N it is underlined with (it
+  shared G with Goto, as in the original).  No two items of any menu share a
+  letter now, and a test fails on one that does.
 
 * Cut, Copy, Delete, Paste, Undo and Redo with nothing to act on say so on
   the status row ("Nothing is marked", "The clipboard is empty", "No more
@@ -3512,9 +3515,9 @@ Changes
   Latin-1 letter as one replacement mark instead of a wrong character
   that hid the letters after it.
 
-* In the programming mode (wpe, xwpe) Alt-G is the assistant; Go to Line
-  is in the Search menu.  The manual pages, the help file and the manual now
-  say so.
+* In the programming mode (wpe, xwpe) the assistant is on Alt-A; Alt-G stays
+  Go to Line, which is also in the Search menu.  The manual pages, the help
+  file and the manual now say so.
 
 * Backspace in the empty last line of a file no longer ends the editor
   when the file has only one other line, and in longer files the cursor
@@ -4046,7 +4049,7 @@ Changes
   Reads stay unasked inside the workspace at every dial, below the
   project's System-Include-Path, below the folders listed in xwperc as
   AIReadRoots and below folders you opened; the pane header shows the
-  folders opened this session and Alt-G r takes one back.  A search says
+  folders opened this session and Alt-A r takes one back.  A search says
   how many links leading out of the folder it did not follow.  The write
   box shows where a linked file really lands on a row of its own, and the
   file is opened at that place.  apply_patch is a read too: it used to
@@ -4432,7 +4435,7 @@ Changes
   (printing, man, gunzip, version probes) are unchanged.
 
 * A command typed while a program under the debugger ends no longer loses
-  its first key.  After Ctrl-G R, a Ctrl-G I, Ctrl-G K, Alt-Q or Alt-G
+  its first key.  After Ctrl-G R, a Ctrl-G I, Ctrl-G K, Alt-Q or Alt-A
   typed at once could have its Ctrl-G or Escape taken by the editor's wait
   for the debugger, and the letter was then typed into your source file.
   The key is now left for the editor, so the command runs or is refused
@@ -4670,7 +4673,7 @@ Changes
   Esc is pressed, with the composer still open: a question says by how
   many bytes and offers to go back and shorten it.
 
-* A paste with line breaks into the prompt box (Alt-G e, the agent's task)
+* A paste with line breaks into the prompt box (Alt-A e, the agent's task)
   opens the multi-line composer with the pasted text, where its lines
   used to run together and be cut at 1999 bytes without a word.
 
@@ -5004,10 +5007,10 @@ Changes
   text already typed in the field.  It used to open blank, with the file
   underneath showing through, until the first key.
 
-* The Alt-G menu and its popups keep to what they show.  A second Alt-G
+* The Alt-A menu and its popups keep to what they show.  A second Alt-A
   with the menu open used to run the Agent row, because the menu engine
   took the Alt form of every row letter as a shortcut; the rows advertise
-  "Alt-G <letter>", so now the Alt form of a row letter does nothing
+  "Alt-A <letter>", so now the Alt form of a row letter does nothing
   there and the menu stays as it was.  A main menu's own letter (Alt-F,
   Alt-E, ...) pressed with the menu open now opens that menu instead of
   closing everything.  The arrow keys, Home and End step over the divider
@@ -5018,13 +5021,12 @@ Changes
   P says.  The multi-line composer's window is titled with the task and
   "Esc = done, then Y sends, N cancels"; the title used to be read as a
   path, so the frame showed the working directory and lost the hint.  A
-  click on the bar's "Alt-G AI" entry goes through the same first-use
-  notice as Alt-G, once.  Clear conversation is refused while a reply
+  click on the bar's "Alt-A AI" entry goes through the same first-use
+  notice as Alt-A, once.  Clear conversation is refused while a reply
   streams or a task runs, with a bar line saying Esc cancels the turn
   first; it used to drop the conversation and then save the arriving
   reply as a conversation with no question.  Under we the bottom bar
-  keeps its classic Search Again slot instead of "Alt-G AI", since Alt-G
-  is Go to Line there.
+  keeps its classic Search Again slot instead of "Alt-A AI".
 
 * The agent's plan checklist is redrawn in place, as the manual always
   said.  Each step the agent reported appended a fresh copy of the
@@ -5227,7 +5229,7 @@ Changes
   opened even when an Edit, the first-use notice or the "assistant is off"
   line had already written to the pane, and a new header precedes the next
   turn when the backend, the model or the permission dial changed since the
-  last one (Options > AI Ok, Alt-G y, a provider switch).  A peer that closes
+  last one (Options > AI Ok, Alt-A y, a provider switch).  A peer that closes
   with no bytes or answers non-HTTP now replaces the waiting line with
   "[AI: transport error]" instead of leaving it standing.  Tests:
   tests/test_ai_chat_turn_contracts.py.
@@ -5264,11 +5266,11 @@ Changes
   is now switched back on after a compile as well, where it used to stay off
   for the rest of the session.  Tests: tests/test_file_shell.py.
 
-* The Edit review keeps five promises it had only written down.  Alt-G e, c
+* The Edit review keeps five promises it had only written down.  Alt-A e, c
   and f asked from the AI pane (where the focus rests after a chat reply or a
   cancelled task), from Messages or from a read-only viewer now send nothing
   and the pane says "[AI] no file here - Edit, Complete and Multi-file work
-  on a file window"; before, the next Alt-G e diffed the pane's own
+  on a file window"; before, the next Alt-A e diffed the pane's own
   transcript and "y" overwrote it with the file.  Ctrl-U after Save marks the
   window modified again, so the status row shows its mark and Alt-X asks
   before the reverted text is lost; before, the editor quit silently and the
@@ -5334,13 +5336,13 @@ Changes
   refusal now shows "[agent] denied: <tool> <arg>" in the pane and the trace
   as well as answering the CLI "Denied by the user".  Pressing Esc while the
   engine works used to do nothing (the only way out was to end the whole
-  session at the Alt-G g prompt); it now says "[agent] interrupting ...",
+  session at the Alt-A g prompt); it now says "[agent] interrupting ...",
   sends the engine its interrupt request, and when the engine ends the turn
-  the pane shows "[agent] turn interrupted - Alt-G g continues, Esc there
-  ends" with the session kept, so the next Alt-G g continues the same
+  the pane shows "[agent] turn interrupted - Alt-A g continues, Esc there
+  ends" with the session kept, so the next Alt-A g continues the same
   conversation.  An engine that has not ended the turn within AIToolTimeout
   seconds is ended as if it had exited, review first for anything written.
-  Esc at the Alt-G g prompt keeps its meaning.
+  Esc at the Alt-A g prompt keeps its meaning.
   Tests: tests/test_ai_host_dial_and_interrupt.py.
 
 * Agent and chat: project instructions are announced and cannot remove tools,
@@ -5356,7 +5358,7 @@ Changes
   agents, no longer makes the model refuse the editor's own web search.  The
   permission dial was read live at each approval but the checkpoint was
   decided once at launch, so a run started under ask and raised to auto with
-  Alt-G y wrote freely and ended with no review; the first write under a
+  Alt-A y wrote freely and ended with no review; the first write under a
   raised dial now takes the checkpoint, with the same pane line, and the
   review opens at the end.  Tests: tests/test_ai_agent_project_instructions.py.
 
@@ -5382,8 +5384,8 @@ Changes
   phrase "two words" (it used to search "two" in a file called "words"), and
   a line such as "list_dir . ; touch x", which a fetched web page could plant
   in the model's context, lists an odd name instead of running the second
-  command without asking.  The same holds in the chat (Alt-G a), the agent
-  (Alt-G g) and a Multi-file study.  Agent writes outside the workspace: a
+  command without asking.  The same holds in the chat (Alt-A a), the agent
+  (Alt-A g) and a Multi-file study.  Agent writes outside the workspace: a
   write_file or apply_patch to a file beyond the working tree (an absolute
   path outside it, or one that climbs out with "..") now always shows the
   write box, under edits and auto too, with the "! outside the workspace"
@@ -5420,15 +5422,15 @@ Changes
   swallowed (no more garbage characters in the buffer) and a multi-line paste
   into the editor keeps its line breaks.
 
-* New optional AI assistant behind the Alt-G prefix, off by default and absent
+* New optional AI assistant behind the Alt-A prefix, off by default and absent
   from a stock build.  The classic editor is byte-for-byte unchanged when AI is
   off.  Build flags: --enable-ai (local + Claude-CLI backends); TLS for HTTPS
   backends is auto-detected and ON by default when a TLS library (libtls or
   openssl) is present (--disable-ai-tls forces it off, --enable-ai-tls requires
   it); --enable-ai-agent-host hosts an external agent CLI.  Full details in
   docs/AI.md.
-    - Modes (Alt-G then a letter): Ask (chat), Edit the current file or a marked
-      block, Multi-file edit, Complete at cursor (Alt-G c, shows the suggestion in
+    - Modes (Alt-A then a letter): Ask (chat), Edit the current file or a marked
+      block, Multi-file edit, Complete at cursor (Alt-A c, shows the suggestion in
       the review box and inserts it as one Ctrl-U step), run an Agent with tools,
       or Build & fix in a loop.  Edits
       show as a coloured per-hunk diff, undo with one Ctrl-U, and nothing hits disk
@@ -5505,7 +5507,7 @@ Changes
       back to it; Home/End and Ctrl-A/Ctrl-E move to line start/end; and text can
       be selected and copied out of the AI (and Messages) panes to the clipboard
       and the OS clipboard.
-    - Menu & flow: the Alt-G menu groups the actions above the quick settings
+    - Menu & flow: the Alt-A menu groups the actions above the quick settings
       (Permissions, Clear conversation, AI settings...); Esc is the explicit cancel
       and a second action started mid-run is queued (not cancelling the first),
       leaving the pane armed for a follow-up; a prompt opened over the docked pane
@@ -5657,7 +5659,7 @@ Changes
   dropped the hunks accepted earlier in the review as well -- buffer and file end
   up exactly as they were -- but nothing said so, so those hunks looked applied.
   To stop reviewing and keep what was accepted, press n on the remaining hunks.
-* A completion (Alt-G c) is shown before it lands, and lands exactly where the
+* A completion (Alt-A c) is shown before it lands, and lands exactly where the
   cursor is.  The suggestion used to be written into the file the moment the
   reply arrived; it now opens in the same one-hunk review box as an Edit, titled
   "Proposed completion", and goes in only on y or Enter -- n, q or Esc leave the
