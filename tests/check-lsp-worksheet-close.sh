@@ -13,7 +13,7 @@
 #
 # The wire part (didClose reaches the server) is a row of test_lsp_requests.
 
-srcdir=.
+srcdir=${srcdir:-.}
 file=
 selftest=0
 while [ $# -gt 0 ]; do

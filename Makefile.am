@@ -2245,6 +2245,12 @@ TESTS += tests/check-test-waits.sh
 # the same function (use tmp_path, or a with of TemporaryDirectory).
 TESTS += tests/check-test-tmp.sh
 
+# A check finds its files by srcdir and changes only copies it may write, so
+# make distcheck (a read-only source folder, an out-of-tree build) passes:
+# tests/check-sh-srcdir.sh names a script that copies without tests/workdir.sh
+# or takes the folder it runs in for its source folder.
+TESTS += tests/check-sh-srcdir.sh
+
 # A C test leaves nothing in TMPDIR either: tests/check-c-test-tmp.sh runs the
 # tests that make folders (test_startplan, test_rundir, test_ai_contain) with a
 # TMPDIR of its own and fails on anything left in it.  The folder's end is the
@@ -2954,6 +2960,7 @@ EXTRA_DIST = \
   tests/check-test-waits.sh \
   tests/check_test_waits.py \
   tests/check-test-tmp.sh \
+  tests/check-sh-srcdir.sh \
   tests/check-c-test-tmp.sh \
   tests/check_test_tmp.py \
   tests/check-saved-text.sh \

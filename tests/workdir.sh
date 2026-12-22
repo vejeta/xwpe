@@ -56,3 +56,27 @@ work_dir() {
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
 }
+
+# cp -- the one copy a check makes of a source file to change it.
+#
+# make distcheck makes the unpacked source folder read-only, and a plain cp
+# copies that mode: the canary that plants its offender in its copy then
+# cannot write it.  A script that sources this file gets a cp that leaves
+# every copy writable by its owner, so a copy is always a file the script may
+# change.  tests/check-sh-idiom.sh names a script that calls cp without
+# sourcing this file.
+cp() {
+	command cp "$@" || return
+	cp_target=
+	for cp_arg in "$@"; do
+		cp_target=$cp_arg
+	done
+	for cp_arg in "$@"; do
+		[ "$cp_arg" = "$cp_target" ] && break
+		case $cp_arg in -*) continue ;; esac
+		cp_dest=$cp_target
+		[ -d "$cp_target" ] && cp_dest=$cp_target/${cp_arg##*/}
+		chmod -R u+w "$cp_dest" 2> /dev/null
+	done
+	return 0
+}

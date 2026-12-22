@@ -68,7 +68,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-BLANK_C=$(cat "$(dirname "$0")/blank-c.awk")
+HERE=$(cd "$(dirname "$0")" && pwd)
+BLANK_C=$(cat "$HERE/blank-c.awk")
 
 # blank FILE... : the files with comments and the contents of literals blanked,
 # each line as "file:line:text".
@@ -1418,7 +1419,7 @@ selftest_own_rules() {
 }
 
 selftest() {
-  . "$(dirname "$0")/workdir.sh"
+  . "$HERE/workdir.sh"
   work_dir check-contain-sites 1
   T=$WORK
   bad=0
