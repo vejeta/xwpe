@@ -638,8 +638,8 @@ def _run_changed_line(tmp_path, git, cols=WIDE_COLS, rows=WIDE_ROWS):
         # own text and for its Messages window before it reads the rows or
         # answers the review.
         assert _wait_review(s), _review_missing(s)
-        wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])),
-                   15, what="the Messages window of the review")
+        assert wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])),
+                          15, what="the Messages window of the review"), _review_missing(s)
         wait_box_keys(s, trace, REVIEW_SETTLED)   # a key sent before the question settles is dropped
         review = [r.rstrip() for r in s.display(drain=0)]
         s.key("a", delay=0.8)                # keep all, the review closes

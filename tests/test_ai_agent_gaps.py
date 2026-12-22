@@ -45,7 +45,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import gui_owner
 from build_config import requires
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_rows, pane_logical_lines,
-                        wait_screen, wait_trace, wait_until, watch_for)
+                        wait_screen, wait_settled_screen, wait_trace, wait_until,
+                        watch_for)
 
 SEED = "int main(void){return 0;}\n"
 CTRL_W = "\x17"
@@ -256,14 +257,16 @@ def _run_openai(tmp_path, replies, policy, want_requests, status_for_turn=None,
                               what="%d requests at the server" % want_requests), \
                 "the server saw %d of %d requests:\n%s" % (
                     len(captured), want_requests, _screen(s))
-            _seen_within(s, FOLLOWUP_LINE, 8)
+            # The run ends armed for a follow-up or on an error that arms nothing
+            # (rows assert both), so the wait settles and the row reads the screen.
+            wait_settled_screen(s, FOLLOWUP_LINE, 8)
             s._drain(1.0)
             rows = s.display()
             review = None
             if REVIEW_PROMPT in "\n".join(rows):
                 review = list(rows)
                 s.key("a", delay=1.0)
-                _seen_within(s, FOLLOWUP_LINE, 5)
+                wait_settled_screen(s, FOLLOWUP_LINE, 5)
                 rows = s.display()
     finally:
         srv.shutdown()

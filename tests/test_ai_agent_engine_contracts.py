@@ -382,8 +382,8 @@ def test_hook_and_git_checkpoint_spawns_are_their_own_session(tmp_path, tmp_path
         _start_agent(s, "write", delay=1.0)
         assert _seen_within(s, REVIEW_PROMPT, 20), _screen(s)
         s.key("a", delay=1.0)
-        _seen_within(s, FOLLOWUP_LINE, 10)
-    hf = open(hookfacts).read() if os.path.exists(hookfacts) else ""
+        assert _seen_within(s, FOLLOWUP_LINE, 10), _screen(s)
+    hf =open(hookfacts).read() if os.path.exists(hookfacts) else ""
     gf = open(gitfacts).read() if os.path.exists(gitfacts) else ""
     assert hf, "the hook never ran"
     assert gf, "git was never spawned for the checkpoint"
@@ -443,7 +443,7 @@ def _host_run(tmp_path, policy, end_session=False, web=None, files=None, more_en
                 s.resize(WIDE_COLS, WIDE_ROWS)
                 review = s.display()
                 s.key("a", delay=1.0)
-            _seen_within(s, "session ended", 8)
+            assert _seen_within(s, "session ended", 8), _screen(s)
             ended = s.display()
     argv = open(str(tmp_path / "host.argv")).read().split("\n")
     hf = open(facts).read() if os.path.exists(facts) else ""

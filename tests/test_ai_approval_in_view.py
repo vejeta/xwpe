@@ -18,7 +18,8 @@ pytest.importorskip("pyte")
 
 import gui_owner  # noqa: E402
 from test_question_typeahead import Held  # noqa: E402
-from wpe_driver import WpeSession, WPE_BIN, wait_screen, pane_rows  # noqa: E402
+from wpe_driver import (WpeSession, WPE_BIN, wait_screen, wait_settled_screen,  # noqa: E402
+                        pane_rows)
 
 SEED = "int main(void){return 0;}\n"
 TURN_S = 12
@@ -97,7 +98,7 @@ def test_a_wide_character_command_is_counted_by_columns(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=_env(
             tmp_path, "TOOL run_command %s@@TURN@@DONE ok" % cmd)) as s:
         _start(s)
-        wait_screen(s, KEYS, tmo=TURN_S)
+        wait_settled_screen(s, KEYS, tmo=TURN_S)    # the row reads whether the question came whole
         screen = "\n".join(s.display(drain=0))
         asked_whole = "APPROVE?" in screen
         in_box = "Allow this command?" in screen and "中" in screen

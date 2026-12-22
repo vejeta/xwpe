@@ -81,7 +81,7 @@ def _perm_run(tmp_path, tool, tool_input, answer_key):
             assert asked, "no command box for %s under edits:\n%s" % (
                 tool, "\n".join(s.display()))
             s.key(answer_key, delay=0.8)
-        wait_screen(s, "PATH", tmo=8)
+        assert wait_screen(s, "PATH", tmo=8), "\n".join(s.display())
         disp = "\n".join(s.display())
     resp_file = tmp_path / "perm_resp.txt"
     resp = resp_file.read_text() if resp_file.exists() else ""
@@ -107,7 +107,7 @@ def _perm_resize_run(tmp_path, command):
         s.resize(80, 30)
         before = "\n".join(s.display(drain=0))
         s.key("y", delay=0.8)
-        wait_screen(s, "PATH", tmo=8)
+        assert wait_screen(s, "PATH", tmo=8), "\n".join(s.display())
         disp = "\n".join(s.display())
     shown = before if "printf A > seen" in before else ""
     resp_file = tmp_path / "perm_resp.txt"

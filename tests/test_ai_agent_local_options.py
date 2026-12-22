@@ -144,8 +144,9 @@ def _wait_trace(s, tmp_path, needle):
 
 def _wait_bodies(s, srv, count):
     """Drain the editor until the server holds count chat bodies (or POLL_S run out)."""
-    return wait_until(s, lambda: len(srv.chat_bodies()) >= count, tmo=POLL_S,
-                      what="%d request bodies at the server" % count)
+    assert wait_until(s, lambda: len(srv.chat_bodies()) >= count, tmo=POLL_S,
+                      what="%d request bodies at the server" % count), \
+        "the server got %d of %d requests:\n%s" % (len(srv.chat_bodies()), count, _screen(s))
 
 
 def _screen(s):
@@ -507,7 +508,7 @@ def test_a_temperature_written_oddly_still_reaches_the_server_as_json(tmp_path, 
         env = _ollama_env(tmp_path, srv, XWPE_AI_TEMPERATURE=typed)
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             _chat(s, "hello")
-            wait_until(s, lambda: srv.bodies, tmo=POLL_S, what="a request body")
+            assert wait_until(s, lambda: srv.bodies, tmo=POLL_S, what="a request body"), _screen(s)
         raw = list(srv.bodies)
     finally:
         srv.stop()
@@ -605,7 +606,7 @@ def test_a_window_outside_the_editors_count_is_no_window(tmp_path, shown, want_w
         env = _ollama_env(tmp_path, srv)
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             _chat(s, "hello")
-            assert _wait_bodies(s, srv, 1), "no chat request reached the server"
+            _wait_bodies(s, srv, 1)       # fails by itself, with the screen
             assert _wait_trace(s, tmp_path, "profile model=m window="), _trace(tmp_path)
         bodies = srv.chat_bodies()
     finally:

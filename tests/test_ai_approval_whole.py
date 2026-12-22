@@ -13,7 +13,7 @@ import subprocess
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, WPE_BIN, wait_screen
+from wpe_driver import WpeSession, WPE_BIN, wait_screen, wait_settled_screen
 
 SEED = "int main(void){return 0;}\n"
 TURN_S = 12
@@ -69,7 +69,7 @@ def _run_command_turn(tmp_path, size, answer):
         if asked and answer:
             s.key(answer, delay=1.0)
         else:
-            wait_screen(s, "bytes", tmo=TURN_S)
+            wait_settled_screen(s, "bytes", tmo=TURN_S)     # the row reads what the screen shows
         s._drain(1.5)
         screen = "\n".join(s.display(drain=0))
     return asked, screen, _trace(tmp_path)
@@ -97,7 +97,7 @@ def _asked_in_box(tmp_path, size, answer):
         assert wait_screen(s, BOX_TITLE, tmo=TURN_S), "\n".join(s.display(drain=0))
         screen = "\n".join(s.display(drain=0))
         s.key(answer, delay=1.0)
-        wait_screen(s, "bytes", tmo=TURN_S)
+        wait_settled_screen(s, "bytes", tmo=TURN_S)         # the row reads what the screen shows
         s._drain(1.5)
     return screen, _trace(tmp_path)
 

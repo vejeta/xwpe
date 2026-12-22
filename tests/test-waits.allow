@@ -271,21 +271,12 @@ tests/x11/test_write_owner.py WS=1
 # Rule WU, measured on the tree.  Each site calls an owner wait that returns
 # False when its time runs out (wait_until, wait_screen, wait_trace,
 # holds_within), or a row's own function that returns one, and drops the
-# value, so a row goes on as if the event had happened.  The sites stay for
-# now.  Moving one onto an assert (or a check of its value) may show a red the
-# editor really has, which is a finding with its own class and its own fix; so
-# each move is a pass of its own, and none is folded into the pass that added
-# the rule.  The counts of this pass name a raise over the first measurement
-# (141 sites in 56 files, now 159 in 62): the rule's reach grew to the row's
-# own functions that return a wait's value, and the new sites are counted, not
-# moved.
-tests/test_ai_agent_engine_contracts.py WU=2
-tests/test_ai_agent_gaps.py WU=2
-tests/test_ai_agent_local_options.py WU=9
-tests/test_ai_approval_in_view.py WU=1
-tests/test_ai_approval_whole.py WU=2
-tests/test_ai_changeset.py WU=1
-tests/test_ai_changeset_bounds.py WU=2
+# value, so a row goes on as if the event had happened.  None is left: a row
+# that needs the event asserts the wait or says expect_until / expect_screen /
+# expect_trace (which fail naming the event and showing the screen), and a row
+# that goes on whichever way the wait ends says wait_settled /
+# wait_settled_screen (which return nothing).  A new site is a new count and
+# the check refuses it.
 tests/test_ai_contain_d185.py WU=25
 tests/test_ai_contain_d185_apply.py WU=3
 tests/test_ai_contain_d185_apply_fixes.py WU=1
@@ -302,7 +293,6 @@ tests/test_ai_contain_round8.py WU=2
 tests/test_ai_contain_round9.py WU=3
 tests/test_ai_contain_writes.py WU=1
 tests/test_ai_formatted_requests.py WU=1
-tests/test_ai_host_dial_and_interrupt.py WU=2
 tests/test_ai_runtime.py WU=13
 tests/test_ai_tool_children.py WU=1
 tests/test_ai_tool_line.py WU=3

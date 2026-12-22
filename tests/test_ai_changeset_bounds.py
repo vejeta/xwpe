@@ -176,7 +176,7 @@ def _run_created_file(tmp_path, reply, cols=80, rows=30):
         waiting = any(PROMPT_LINE in r for r in review)
         if waiting:
             s.key("r", delay=1.5)
-            wait_trace(s, trace, REVERT_ALL_DONE, 30)
+            assert wait_trace(s, trace, REVERT_ALL_DONE, 30), _trace_text(trace)
         after = _screen(s)
         alive = s.alive()
     return review, after, _trace_text(trace), waiting, alive
@@ -492,8 +492,8 @@ def test_the_review_names_the_changed_file_whatever_window_is_active(tmp_path):
         wait_box_keys(s, trace, REVIEW_SETTLED, 90)
         # The trace line says the review was reached; its row is painted a
         # moment later (the review's git runs in a sandbox), so it is waited for.
-        wait_until(s, lambda: bool(_row_for(s.display(drain=0), "t.c")), 15,
-                   what="the review's row for t.c")
+        assert wait_until(s, lambda: bool(_row_for(s.display(drain=0), "t.c")), 15,
+                          what="the review's row for t.c"), _screen(s)
         review = _screen(s)
         s.key("a", delay=1.2)                  # keep all: the review closes
         closed = _screen(s)
