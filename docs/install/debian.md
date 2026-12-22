@@ -31,7 +31,8 @@ helper uses a table of its own. The assistant's commands are held by
 bubblewrap's namespaces (`bubblewrap`, and a kernel that allows user
 namespaces: on Ubuntu 24.04 that is a setting) or, without them, by the helper
 alone on Linux 6.12 or later (Landlock 6); a system with neither refuses to
-run the assistant's commands rather than run them with less.
+run the assistant's commands rather than run them with less. With web access
+on, those commands reach the network through `passt`; install it too.
 
 The assistant reaches HTTPS backends (Claude, OpenAI, Groq) only when
 `libssl-dev` is installed at configure time; without it only plain-HTTP

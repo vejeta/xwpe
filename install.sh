@@ -118,7 +118,7 @@ package_table() {
   cat <<'EOF'
 apt|core|build-essential autoconf automake pkg-config texinfo libncurses-dev libvterm-dev libjson-c-dev libpcre2-dev libgpm-dev zlib1g-dev librsvg2-bin
 apt|gui|libx11-dev libxft-dev libcairo2-dev libpango1.0-dev
-apt|ai|bubblewrap libseccomp-dev
+apt|ai|bubblewrap passt libseccomp-dev
 apt|tls|libssl-dev
 dnf|core|gcc make autoconf automake pkgconf-pkg-config texinfo ncurses-devel libvterm-devel json-c-devel pcre2-devel gpm-devel zlib-devel
 dnf|gui|libX11-devel libXft-devel cairo-devel pango-devel
