@@ -33,6 +33,7 @@
   {"id": "SC-optline-32", "requirement": "An old project keeps its meaning and its install lines through two saves, with LF and with CR LF line ends", "layer": "ncurses", "test": "tests/test_optline.py::test_an_old_project_keeps_its_meaning_and_its_install_lines", "status": "new"},
   {"id": "SC-optline-33", "requirement": "A CR that is the last byte of one read of a project line is still part of the line end", "layer": "ncurses", "test": "tests/test_optline.py::test_a_cr_that_ends_one_read_is_still_a_line_end", "status": "new"},
   {"id": "SC-optline-34", "requirement": "A project file with NUL bytes is saved and the line with them is left out and said", "layer": "ncurses", "test": "tests/test_optline.py::test_a_project_with_nul_bytes_is_saved_and_the_line_is_said", "status": "new"},
+  {"id": "SC-optline-35", "requirement": "An InfoDir or DAPAdapter of a folder's xwperc that equals the user's own value is dropped without a word; a different one is said", "layer": "ncurses", "test": "tests/test_optline.py::test_a_folder_value_the_user_already_has_is_dropped_without_a_word", "status": "new"},
   {"id": "SC-optline-10", "requirement": "No writer prints a text into the option file or the project file without the owner, and every text key the writer names is in the unit's table", "layer": "c-unit", "test": "tests/check-optline.sh", "status": "new", "note": "with a canary: a planted raw print must be named"}
  ]
 }

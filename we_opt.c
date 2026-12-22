@@ -2518,7 +2518,7 @@ static struct {
  int info_seen;
  char info[WPE_PATH_SIZE];
  int dap_seen;
- int dap;
+ char dap[WPE_FMT_INT_ROOM + 1];
 } e_opt_folder_gave;
 
 /**
@@ -2533,8 +2533,7 @@ static void e_opt_remember_folder_value(const char *option, const char *value)
  }
  else if (WpeStrccmp("DAPAdapter", option) == 0)
  {
-  e_opt_folder_gave.dap_seen = 1;
-  e_opt_folder_gave.dap = atoi(value);
+  e_opt_folder_gave.dap_seen = WPE_FMT_WHOLE(e_opt_folder_gave.dap, "%s", value) == WPE_FMT_OK;
  }
 }
 
@@ -2544,25 +2543,26 @@ static void e_opt_remember_folder_value(const char *option, const char *value)
  */
 static void e_opt_unsay_key(const char *option)
 {
- char rest[E_OPT_IGNORED_MAX], word[E_OPT_IGNORED_MAX];
  const char *p = e_opt_ignored_keys;
- size_t n;
+ size_t n, k, kept = 0, olen = strlen(option);
 
- rest[0] = '\0';
+ /* The list only shrinks, so it is rebuilt in its own storage. */
  while (*p)
  {
   while (*p == ' ') p++;
   n = strcspn(p, " ");
   if (n == 0) break;
-  if (n >= sizeof word) n = sizeof word - 1;
-  memcpy(word, p, n);
-  word[n] = '\0';
-  p += strcspn(p, " ");
-  if (WpeStrccmp(word, option) == 0) continue;
-  if (rest[0]) strcat(rest, " ");
-  strcat(rest, word);
+  if (n == olen && strncasecmp(p, option, n) == 0)
+  {
+   p += n;
+   continue;
+  }
+  if (kept > 0) e_opt_ignored_keys[kept++] = ' ';
+  for (k = 0; k < n; k++)
+   e_opt_ignored_keys[kept++] = p[k];
+  p += n;
  }
- memcpy(e_opt_ignored_keys, rest, strlen(rest) + 1);
+ e_opt_ignored_keys[kept] = '\0';
 }
 
 /**
@@ -2576,8 +2576,13 @@ static void e_opt_drop_equal_folder_keys(void)
 {
  if (e_opt_folder_gave.info_seen && info_file && strcmp(info_file, e_opt_folder_gave.info) == 0)
   e_opt_unsay_key("InfoDir");
- if (e_opt_folder_gave.dap_seen && e_opt_folder_gave.dap == e_dap_adapter)
-  e_opt_unsay_key("DAPAdapter");
+ if (e_opt_folder_gave.dap_seen)
+ {
+  char now[WPE_FMT_INT_ROOM + 1];
+
+  if (WPE_FMT_WHOLE(now, "%d", e_dap_adapter) == WPE_FMT_OK && strcmp(now, e_opt_folder_gave.dap) == 0)
+   e_opt_unsay_key("DAPAdapter");
+ }
  memset(&e_opt_folder_gave, 0, sizeof e_opt_folder_gave);
 }
 

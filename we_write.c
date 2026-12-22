@@ -30,6 +30,7 @@
 #include "we_lineend.h"
 #include "we_path.h"
 #include "we_places.h"
+#include "we_read.h"
 #include "we_runhash.h"
 #include "we_testseam.h"
 #include "we_write.h"
@@ -5040,35 +5041,15 @@ static int write_aside_resolve(WpeWriteAside *a, int flags, WpeWriteOutcome *o)
  */
 static int write_aside_keep_old(WpeWriteAside *a, const char *path)
 {
- int fd = open(path, O_RDONLY | O_CLOEXEC);
- struct stat st;
- char *bytes;
- size_t got = 0;
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED("file kept", WRITE_ASIDE_KEEP_MAX);
+ WpeReadOutcome why;
+ size_t len = 0;
+ char *bytes = wpe_read_text(path, &ask, &len, &why);
 
- if (fd < 0)
-  return(errno);
- if (fstat(fd, &st) != 0 || (size_t)st.st_size > WRITE_ASIDE_KEEP_MAX)
- {
-  (void)close(fd);
-  return(EFBIG);
- }
- bytes = malloc((size_t)st.st_size + 1);
  if (bytes == NULL)
- {
-  (void)close(fd);
-  return(ENOMEM);
- }
- while (got < (size_t)st.st_size)
- {
-  ssize_t n = read(fd, bytes + got, (size_t)st.st_size - got);
-
-  if (n <= 0)
-   break;
-  got += (size_t)n;
- }
- (void)close(fd);
+  return(EFBIG);
  a->old = bytes;
- a->old_len = got;
+ a->old_len = len;
  return(0);
 }
 
@@ -5077,6 +5058,7 @@ int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags, const ch
                          WpeWriteOutcome *o)
 {
  struct stat old;
+ WriteModeTarget mt;
  int fd, err = 0, have;
 
  memset(a, 0, sizeof *a);
@@ -5108,7 +5090,10 @@ int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags, const ch
  {
   /* The old file's mode and group, before the rename: a file of mode 0660
      and group users stays so. */
-  (void)fchmod(fd, old.st_mode & WRITE_ASIDE_MODE_BITS);
+  memset(&mt, 0, sizeof mt);
+  mt.how = WRITE_MODE_BY_FD;
+  mt.fd = fd;
+  (void)write_mode_set(&mt, old.st_mode & WRITE_ASIDE_MODE_BITS);
   if (fchown(fd, (uid_t)-1, old.st_gid) != 0 && old.st_gid != getegid())
    err = EPERM;
   a->in_place = old.st_nlink > 1 || old.st_uid != geteuid();

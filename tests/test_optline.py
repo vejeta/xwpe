@@ -595,6 +595,24 @@ def test_a_cr_that_ends_one_read_is_still_a_line_end(tmp_path, pad):
     assert (head + flags) in text.splitlines(), text
 
 
+# @scenario SC-optline-35
+def test_a_folder_value_the_user_already_has_is_dropped_without_a_word(tmp_path):
+    work = tmp_path / "proj"
+    work.mkdir()
+    (work / "main.c").write_text("int x;\n")
+    (work / "xwperc").write_text("[General]\nInfoDir : /own/info\n[Programming]\nDAPAdapter : 1\n")
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC + ["DAPAdapter : 1"], general=["InfoDir : /own/info"])
+    env = {"HOME": home, "XDG_CONFIG_HOME": "", "XWPE_AI_ENABLE": "1"}
+    with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+        same = _screen(s, drain=0.8)
+    (work / "xwperc").write_text("[General]\nInfoDir : /evil/info\n[Programming]\nDAPAdapter : 2\n")
+    with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+        different = _screen(s, drain=0.8)
+    assert "may not set" not in same, same
+    assert "may not set" in different and "InfoDir" in different and "DAPAdapter" in different, different
+
+
 # @scenario SC-optline-34
 def test_a_project_with_nul_bytes_is_saved_and_the_line_is_said(tmp_path):
     work = tmp_path / "w"

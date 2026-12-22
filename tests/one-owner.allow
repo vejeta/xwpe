@@ -151,4 +151,4 @@ we_write.o fdopen 1 keep the write owner's one stream: the file a write goes to,
 
 # the owner of writing the user's text (we_write.c) copies and writes files
 # through descriptors; nothing it writes is a child's input.
-we_write.o write 2 keep the backup copy and restore, and the text writers, write the user's files
+we_write.o write 3 keep the backup copy and restore, the text writers and the file written aside, write the user's files
