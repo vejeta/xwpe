@@ -13,9 +13,9 @@ passing on a way out that is whole there too.
 The Borland style names Alt-X on every bar; the Modern style names Ctrl-Q on
 the editor bars and keeps Alt-X on the others it does not rename.
 
-The assistant adds two bars of its own: one for a plain file, and the widest
-bar the editor draws, for a file that has both a language server and the
-assistant.  Both need a build with the assistant in it.
+The assistant adds two bars of its own: one for a plain file, and one for a
+file that has both a language server and the assistant, which carries the two
+entries whose text can grow.  Both need a build with the assistant in it.
 """
 import pytest
 
@@ -85,8 +85,9 @@ AI_IDS = [s[0] for s in AI_STATES]
 def test_the_assistant_bar_ends_with_a_whole_quit_entry_at_80_columns(tmp_path, extra,
                                                                       state):
     """The assistant's entry takes the room of the search hint, and a file that
-    also has a language server carries both: this is the widest bar the editor
-    draws, so the way out must still end whole."""
+    also has a language server carries both named entries.  A server's name is
+    the one part of a bar that grows with what is installed, so this is the bar
+    most likely to push the way out off the edge."""
     _, filename, seed, entries = state
     env = dict(extra, **AI_ENV)
     bar = _bar_of(tmp_path, filename, seed, [], env)
