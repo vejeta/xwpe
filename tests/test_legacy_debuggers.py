@@ -1436,3 +1436,61 @@ def test_finish_says_the_debugger_has_no_such_command(tmp_path, backend):
         assert said, "the status row should say %s has no Finish:\n%s" % (backend, screen)
         assert len(_commands(tmp_path, backend)) == before, _sent(tmp_path, backend)
         w.key(ALT_X, delay=0.5)
+
+
+STACK_ASKED_WORDS = "Stack"       # the Stack window's title
+ERROR_BOX_WORDS = "Error"
+FOLLOWED_FIELD = "%d:1" % C_BREAK_LINE   # the source window's line:column
+WRAPPING_NAME_BYTES = 150         # a source name wider than the Stack window
+WRAPPED_ROW_LINES = 8             # more Downs than lines of that one row
+FIRST_LINE, LAST_LINE = "first", "last"
+
+
+def _stack_listed(w):
+    """The Stack window is open and shows the stub's frame row."""
+    return STACK_ASKED_WORDS in _screen(w) and "main" in _screen(w)
+
+
+def _follow_the_frame(tmp_path, backend, name_bytes, line_of_the_row):
+    """Stop, list the stack, put the cursor on the @line_of_the_row line of
+    the one frame row, press Enter and return the screen."""
+    name, session = _named_session(tmp_path, backend, name_bytes)
+    with session as w:
+        _start_session(w, tmp_path, backend)
+        w.key(CTRL_G, "k", delay=1.0)
+        assert _wait_for(w, lambda: _stack_listed(w), STEP_TIMEOUT_S), \
+            "Ctrl-G K should list the frame; %s was sent %r:\n%s" \
+            % (backend, _sent(tmp_path, backend), _screen(w))
+        if line_of_the_row == LAST_LINE:
+            _move_down(w, WRAPPED_ROW_LINES)
+        w.key("\r", delay=1.0)
+        assert _wait_for(w, lambda: _cursor_field(w) == FOLLOWED_FIELD,
+                         STEP_TIMEOUT_S), \
+            "Enter should show line %d of the frame's file (%s):\n%s" \
+            % (C_BREAK_LINE, _cursor_field(w), _screen(w))
+        screen = _screen(w)
+        w.key(ALT_X, delay=0.5)
+        return screen
+
+
+# @scenario SC-debug-33
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_the_stack_lists_the_frame_and_enter_follows_it(tmp_path, backend):
+    """Ctrl-G K under sdb, dbx and xdb lists the frame the debugger printed;
+    Enter on it shows the frame's line in its file and opens no box."""
+    screen = _follow_the_frame(tmp_path, backend, len(C_SOURCE), FIRST_LINE)
+    assert ERROR_BOX_WORDS not in screen, screen
+
+
+# @scenario SC-debug-33
+@pytest.mark.parametrize("line_of_the_row", (FIRST_LINE, LAST_LINE))
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_enter_follows_a_frame_whose_path_wraps_over_several_lines(
+        tmp_path, backend, line_of_the_row):
+    """The frame's file name is wider than the Stack window, so its row is
+    wrapped over several lines.  Enter on the first or on the last of them
+    shows the frame's line in its file; no Error box says the file is not
+    found."""
+    screen = _follow_the_frame(tmp_path, backend, WRAPPING_NAME_BYTES,
+                               line_of_the_row)
+    assert ERROR_BOX_WORDS not in screen, screen

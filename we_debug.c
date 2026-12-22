@@ -6448,6 +6448,51 @@ static char *e_make_stack_window_row(BUFFER *b, int i, char *row)
 }
 
 /**
+ * e_make_stack_row_first - The first Stack window line of the row that line
+ * @i belongs to.
+ * @b: the Stack window's text.
+ *
+ * A row the window wrapped ends each line but its last in a backslash.
+ */
+static int e_make_stack_row_first(BUFFER *b, int i)
+{
+ while (i > 0 && wpe_row_byte(b, i - 1, wpe_row_len(b, i - 1) - 1) == '\\')
+  i--;
+ return(i);
+}
+
+/**
+ * e_make_stack_sdb_place - The file and line of the sdb frame the cursor of
+ * the Stack window is on, or of the nearest row above that names one.
+ * @b: the Stack window's text; @file: receives the file (E_D_LINE_MAX bytes).
+ *
+ * What the user gets: Enter on any line of an sdb frame whose path the window
+ * wrapped follows the frame, as on a short one.  The row is read whole, from
+ * the kept row, never from the one window line the cursor is on.
+ * Return: the line, or -1 when no row at or above the cursor names a file.
+ */
+static int e_make_stack_sdb_place(BUFFER *b, char *file)
+{
+ int i = e_make_stack_row_first(b, b->b.y), line = -1;
+ char *row;
+
+ while (i >= 0 && i < b->mxlines && line < 0)
+ {
+  row = MALLOC(1);
+  if (!row)
+   return(-1);
+  row[0] = '\0';
+  row = e_make_stack_window_row(b, i, row);
+  if (!row)
+   return(-1);
+  line = e_make_line_num2(row, file);
+  FREE(row);
+  i = e_make_stack_row_first(b, i - 1);
+ }
+ return(line);
+}
+
+/**
  * e_make_stack_kept_frame - The kept row of the gdb frame the cursor is on.
  * @b: the Stack window's text; @frame: its number, when there is one.
  *
@@ -6525,9 +6570,8 @@ static int e_d_frame_follow(FENSTER *f, BUFFER *b)
 	 return(0);
    }
    else if(e_deb_type == DEB_SDB)
-   {  FREE(tmpstr);           /* sdb's rows are read in place */
-      for(i = b->b.y; i >= 0 && (line =
-	 e_make_line_num2(wpe_row_text(b, i, 0), file)) < 0; i--);
+   {  FREE(tmpstr);
+      line = e_make_stack_sdb_place(b, file);
    }
    if(e_d_p_watches(f, 0) == -1) return(-1);
    e_d_goto_source(file, line, f);   /* Enter in the Stack window: the user asked */
