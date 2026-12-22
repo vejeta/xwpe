@@ -61,6 +61,11 @@ Bugs fixed in 1.6.x:
   set it and a stray one could stop it in the first file.  Each file's list
   now goes out as its own request before the program runs, and a line the
   adapter refuses is marked in the file it belongs to.
+* Show Endmark in a program file (C and the others painted with colours) left
+  out the mark after a row as wide as Max. Columns: a row that goes on showed
+  no backslash and a full line showed no dollar sign, though the window had
+  room for it.  A text file showed them.  Rows:
+  tests/test_edit_model_followups.py.
 * Ctrl-K I with Tabstops 1 shifts no column, and now leaves the cursor where
   it was; it used to move the cursor to the start of the block's last line.
   Rows: tests/test_edit_model_followups.py.

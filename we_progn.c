@@ -360,7 +360,7 @@ void e_pr_c_line(int y, FENSTER *f)
  frb = e_syntax_colour_at(s, &walk, i, wpe_row_len(b, y));
 
  if ((i == wpe_row_len(b, y)) && (f->ed->edopt & ED_SHOW_ENDMARKS) &&
-   (DTMD_ISMARKABLE(f->dtmd)) && (j < NUM_COLS_ON_SCREEN_SAFE + s->c.x - 1))
+   (DTMD_ISMARKABLE(f->dtmd)) && (j < NUM_COLS_ON_SCREEN + s->c.x - 1))
  {
   if ((y < s->mark_end.y && ( y > s->mark_begin.y ||
     (y == s->mark_begin.y && i >= s->mark_begin.x) ) ) ||

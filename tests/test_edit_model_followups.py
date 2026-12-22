@@ -113,6 +113,28 @@ def test_a_block_shift_of_no_columns_leaves_the_cursor_where_it_is(tmp_path):
     assert list(got.lines) == want.lines() == w.lines
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("name", ["t.txt", "t.c"])
+def test_show_endmark_marks_a_row_as_wide_as_max_columns(tmp_path, name):
+    """Options > Editor > Show Endmark: a row that ends a line shows $ after
+    its text and a row that goes on shows a backslash, also when the row is
+    as wide as Max. Columns, in a C file as in a text file.  Keys: none, a
+    file of one line of 30 words (two soft rows) and one row of 60 letters at
+    Max. Columns 60."""
+    words = " ".join("w%03d" % i for i in range(30))
+    text = "head\n" + words + "\n" + "z" * 60 + "\n"
+    rc = "[General]\nOptions2 : 154\nMaxColumn : 60\nTab : 4\n"
+    with EditSession(str(tmp_path), text, filename=name, xwperc=rc) as s:
+        rows = [r[1:78].rstrip() for r in s.display()[2:8]]
+        ends = [e for e, _d in s.last.win.lines]
+    assert ends == ["H", "S", "S", "H", "H"], ends
+    assert rows[0].endswith("head$")
+    assert rows[1].endswith("w011 \\"), rows[1]
+    assert rows[2].endswith("w023 \\"), rows[2]
+    assert rows[3].endswith("w029$"), rows[3]
+    assert rows[4].endswith("z" * 60 + "$"), rows[4]
+
+
 WRAPPED = " ".join("w%03d" % i for i in range(30))
 WRAP_WIDTH = "[General]\nMaxColumn : 60\n"
 
