@@ -338,6 +338,25 @@ def test_the_dump_says_how_the_last_action_was_cut_in_records(tmp_path):
 
 
 # @scenario SC-edit-model-26
+def test_a_record_that_does_not_fit_the_text_is_called_wrong():
+    """The records an action made, laid over the text before it, must give the
+    text the model computed: a record that names another row, or whose rows do
+    not balance the rows that came and went, stops the walk."""
+    from edit_model.lockstep import records_disagree
+    before = _state([b"a", b"b", b"c"])
+    after = _state([b"a", b"x", b"b", b"c"])
+    honest = [("R", (1, 0, 1, 97))]
+    assert records_disagree(before, after, honest) is None
+    assert "does not fit" in records_disagree(before, after, [("R", (2, 0, 1, 97))])
+    assert "rows +2" in records_disagree(before, after, [("R", (1, 0, 2, 97))])
+    assert records_disagree(before, after, [("a", (1, 0, 1))]) is None, "no line record, nothing to lay"
+    several = [("R", (1, 0, 1, 97)), ("R", (2, 1, 1, 114))]
+    assert records_disagree(before, after, several) is None
+    assert "above the first span" in records_disagree(before, after, [("R", (2, 0, 1, 97)),
+                                                                      ("R", (3, 1, 1, 114))])
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("name", ["t.txt", "t.c"])
 def test_a_mark_on_the_row_a_return_made_goes_back_to_the_end_of_the_row(tmp_path, name):
     """Return at the end of the last row, a block marked on the new row, then

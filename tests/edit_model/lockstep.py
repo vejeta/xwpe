@@ -129,6 +129,53 @@ def logical_offset(lines, y, x):
     return sum(len(data) + (1 if end == "H" else 0) for end, data in lines[:y]) + x
 
 
+def records_disagree(before, after, records):
+    """Laid over the text before the action, do the records the editor says it
+    made give the text the model computes?  The records name rows, not bytes,
+    so the check is on rows: the rows they add and take out balance the rows
+    that came and went, and no row they do not name differs between the text
+    before and after (above the first span, below the last).  Return what
+    does not agree, or None.  A record that lies would be believed by every
+    Undo and Redo rule written from it."""
+    lines = [(kind, nums) for kind, nums in records if kind == "R"]
+    if not lines:
+        return None
+    rows_before = [(r.end, r.data) for r in before.rows]
+    rows_after = [(r.end, r.data) for r in after.rows]
+    delta = sum(nums[2] - nums[1] for _kind, nums in lines)
+    if delta != len(rows_after) - len(rows_before):
+        return "rows %+d by the records, %+d by the text" % (
+            delta, len(rows_after) - len(rows_before))
+    if len(lines) == 1:
+        # one record: the rows around its span are the rows before the action,
+        # the rows in it are the new ones, taken from the text the model made
+        span, n_old, n_new = lines[0][1][:3]
+        if (rows_before[:span] == rows_after[:span]
+                and rows_before[span + n_old:] == rows_after[span + n_new:]):
+            return None
+        return "one record, rows %d: %d out, %d in, does not fit the text" % (span, n_old, n_new)
+    top = min(nums[0] for _kind, nums in lines)
+    least = min(len(rows_before), len(rows_after))
+    # A row that equals its neighbour makes the changed rows ambiguous: look
+    # at the text from the top first and from the bottom first, and accept the
+    # records when either way of reading it puts the change inside their rows.
+    p = 0
+    while p < least and rows_before[p] == rows_after[p]:
+        p += 1
+    q2 = 0
+    while q2 < least and rows_before[-1 - q2] == rows_after[-1 - q2]:
+        q2 += 1
+    p2 = 0
+    while p2 < least - q2 and rows_before[p2] == rows_after[p2]:
+        p2 += 1
+    # The spans of several records are each in the rows the record before it
+    # left, so they cannot be laid on the text together: only the first row
+    # that changed is held against the highest span.
+    if p >= top or p2 >= top:
+        return None
+    return "row %d differs, above the first span %d of the records %r" % (p, top, lines)
+
+
 def check_typed_bytes_kept(before, action, w):
     """The manual's promise for typing in insert mode, checked on the
     editor's dumps alone: the text after the key is the text before it
@@ -462,6 +509,10 @@ class Walk:
                 and pred.undo[-1] is not (st.undo[-1] if st.undo else None)):
             # how the editor cut the action in records: the newest step of its list
             pred.undo[-1].pieces = list(d.win.recs_ud)
+            wrong = records_disagree(st, pred, d.win.recs_ud) if not here else None
+            if wrong:
+                self.lose(i, name, "the record is wrong: " + wrong, st, s)
+                return False
         self.state = pred
         return True
 
