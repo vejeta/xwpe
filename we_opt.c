@@ -140,6 +140,21 @@ WpeOptionSection WpeSectionRead[] = {
  {OPT_SECTION_LANGUAGE, WpeReadLanguage}
 };
 
+/**
+ * e_opt_section_is - Does the reader of section @name take the lines under @section?
+ * @section: the name a "[...]" line gave; @name: a section of the table.
+ * Return: 1 when @section begins with @name.
+ *
+ * The one rule that says which section a line is in: the reader takes
+ * "[General]", "[Generals]" and "[General/x]" alike, so every judgement of a
+ * line (the folder's say on the assistant's switches, the user's own file,
+ * what is written back) asks here and never compares a name by itself.
+ */
+static int e_opt_section_is(const char *section, const char *name)
+{
+ return strncmp(section, name, strlen(name)) == 0;
+}
+
 /* How e_opt_read_file takes the keys of one file. */
 #define E_OPT_READ_ALL       0   /* every key: the user's own file, or one named by -sf */
 #define E_OPT_READ_SHARED    1   /* a start-folder xwperc: every key but the user-only ones */
@@ -3203,13 +3218,13 @@ static void e_opt_capture_own(const char *section, const char *option, const cha
 
  if (language)
   e_opt_capture_own_lang(language, option, value);
- else if (strncmp(section, OPT_SECTION_GENERAL, strlen(OPT_SECTION_GENERAL)) == 0 &&
+ else if (e_opt_section_is(section, OPT_SECTION_GENERAL) &&
           WpeStrccmp("PrintCmd", option) == 0)
   e_opt_own_set(&e_opt_own_print, value);
- else if (strncmp(section, OPT_SECTION_PROGRAMMING, strlen(OPT_SECTION_PROGRAMMING)) == 0 &&
+ else if (e_opt_section_is(section, OPT_SECTION_PROGRAMMING) &&
           WpeStrccmp("Debugger", option) == 0)
   e_opt_own_deb = atoi(value);
- else if (strncmp(section, OPT_SECTION_PROGRAMMING, strlen(OPT_SECTION_PROGRAMMING)) == 0)
+ else if (e_opt_section_is(section, OPT_SECTION_PROGRAMMING))
   e_opt_own_prog_set(option, value);
 }
 
@@ -3222,7 +3237,7 @@ static void e_opt_capture_own(const char *section, const char *option, const cha
  */
 static void e_opt_note_named(const char *section, const char *option, const char *value)
 {
- if (strncmp(section, OPT_SECTION_PROGRAMMING, strlen(OPT_SECTION_PROGRAMMING)) == 0 &&
+ if (e_opt_section_is(section, OPT_SECTION_PROGRAMMING) &&
      WpeStrccmp("Debugger", option) == 0)
   e_opt_named_deb = atoi(value);
 }
@@ -3308,7 +3323,7 @@ static int e_opt_project_refused(const char *section, const char *option, const 
                                  int mode)
 {
  if (mode != E_OPT_READ_SHARED) return 0;
- if (strncmp(section, OPT_SECTION_PROGRAMMING, strlen(OPT_SECTION_PROGRAMMING)) != 0) return 0;
+ if (!e_opt_section_is(section, OPT_SECTION_PROGRAMMING)) return 0;
  if (WpeStrccmp("Project", option) != 0 || value[0] == '\0') return 0;
  if (e_opt_project_inside(value)) return 0;
  if (e_opt_refused_project) FREE(e_opt_refused_project);
@@ -4155,11 +4170,11 @@ static int e_opt_put_own_bit(e_opt_lines *l, int bit)
  {
   if (e_opt_line_section(l->line[i], section, sizeof section))
   {
-   if (strcmp(section, OPT_SECTION_GENERAL) == 0 && header < 0) header = i;
+   if (e_opt_section_is(section, OPT_SECTION_GENERAL) && header < 0) header = i;
    continue;
   }
   value = e_opt_value_of_key(l->line[i], "Options2");
-  if (value && strcmp(section, OPT_SECTION_GENERAL) == 0)
+  if (value && e_opt_section_is(section, OPT_SECTION_GENERAL))
   {
    at = i;
    n = e_opt_option_number(value);
@@ -4483,7 +4498,7 @@ static int e_opt_reader_section_index(const char *section)
 {
  int i;
  for (i = 0; i < OPTION_SECTIONS; i++)
-  if (strncmp(WpeSectionRead[i].section, section, strlen(WpeSectionRead[i].section)) == 0)
+  if (e_opt_section_is(section, WpeSectionRead[i].section))
    break;
  return i;
 }
@@ -4558,11 +4573,11 @@ static void e_opt_scan_own_say(void)
 
   if (e_opt_line_section(line, section, sizeof section)) continue;
   value = e_opt_value_of_key(line, "Options2");
-  if (value && strcmp(section, OPT_SECTION_GENERAL) == 0)
+  if (value && e_opt_section_is(section, OPT_SECTION_GENERAL))
    e_opt_own_say.options2 = e_opt_option_number(value);
 #ifdef WPE_AI
   value = e_opt_value_of_key(line, "AIProjectInstructions");
-  if (value && strncmp(section, OPT_SECTION_PROGRAMMING, strlen(OPT_SECTION_PROGRAMMING)) == 0)
+  if (value && e_opt_section_is(section, OPT_SECTION_PROGRAMMING))
    e_opt_own_say.scope = wpe_ai_project_scope_from_name(value);
 #endif
  }
@@ -4608,7 +4623,7 @@ static int e_opt_folder_sets_aside(const char *section, const char *option, cons
  /* Judged only where the reader takes the key: the same key in another
     section is read by nobody, so it can neither say yes nor no. */
  if (WpeStrccmp("AIProjectInstructions", option) == 0 &&
-     strncmp(section, OPT_SECTION_PROGRAMMING, strlen(OPT_SECTION_PROGRAMMING)) == 0)
+     e_opt_section_is(section, OPT_SECTION_PROGRAMMING))
  {
   if (wpe_ai_project_scope_from_name(value) == WPE_AI_PROJECT_OFF)
   {
@@ -4619,7 +4634,7 @@ static int e_opt_folder_sets_aside(const char *section, const char *option, cons
   return 1;
  }
 #endif
- if (WpeStrccmp("Options2", option) != 0 || strcmp(section, OPT_SECTION_GENERAL) != 0) return 0;
+ if (WpeStrccmp("Options2", option) != 0 || !e_opt_section_is(section, OPT_SECTION_GENERAL)) return 0;
  n = e_opt_option_number(value);
  if (!(n & ED_AI_ENABLE) && own_has_bit)
   e_opt_own_say.folder_no_bit = 1;

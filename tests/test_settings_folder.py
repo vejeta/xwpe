@@ -177,3 +177,15 @@ def test_he_switches_it_on_himself_in_a_folder(tmp_path, own):
     on, said = _enable(work, home)
     print("next start", on, said)
     assert on, said
+
+
+@pytest.mark.parametrize("section", ["General", "General/x", "Generals", "general", " General"])
+def test_the_switch_under_another_section(tmp_path, section):
+    """The reader takes the lines under [Generals] or [General/x] as the
+    General section's, so the folder's yes there is set aside the same."""
+    work = _project(tmp_path, "[%s]\nOptions2 : 664\n" % section)
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC)
+    on, said = _enable(work, home)
+    print("\nsection", repr(section), "on", on, said)
+    assert not on
