@@ -11555,8 +11555,10 @@ WATCH_REMOVE_ALL_KEYS = (CTRL_G, "a")
 WATCH_ADAPTER_CASE = "lldb-dap"
 # Edit and Delete on a line debugger and two adapters of different makers;
 # Remove All on gdb, pdb (its own interrupt) and an adapter.
-WATCH_EDIT_CASES = ("gdb", WATCH_ADAPTER_CASE, "dlv", "jdb", "a68g", "pdb")
-WATCH_REMOVE_ALL_CASES = ("gdb", "pdb", WATCH_ADAPTER_CASE, "jdb", "a68g")
+WATCH_EDIT_CASES = ("gdb", WATCH_ADAPTER_CASE, "dlv", "jdb", "a68g", "pdb",
+                    "gdb-dap")
+WATCH_REMOVE_ALL_CASES = ("gdb", "pdb", WATCH_ADAPTER_CASE, "jdb", "a68g",
+                          "dlv", "gdb-dap")
 
 
 def _watch_waits_for_the_stop(w, expr):
@@ -11709,6 +11711,37 @@ def test_watches_edited_deleted_and_removed_while_running_under_scala(
             # with the stop opening no Watches window: we_debug.c e_d_watch_clear_apply
             assert " Watches " not in _screen(w), \
                 "no Watches window should come back:\n%s" % _screen(w)
+            _quit_ends_the_scala_program(w, workdir)
+    finally:
+        _kill_jvm_programs_in(workdir)
+
+
+# @scenario SC-debug-18
+def test_debug_quit_while_the_program_runs_under_scala(tmp_path):
+    """Debug > Quit ends the Scala session while the program runs: the
+    program JVM the build server ran for it is gone."""
+    _need("scala-cli")
+    workdir = str(tmp_path)
+    try:
+        with WpeSession(workdir, SCALA_PAUSE_PROG, filename="p.scala",
+                        wait=2.0) as w:
+            _run_into_the_program(w, SCALA_PAUSE_LINES[0],
+                                  SCALA_START_TIMEOUT_S)
+            _quit_ends_the_scala_program(w, workdir)
+    finally:
+        _kill_jvm_programs_in(workdir)
+
+
+# @scenario SC-debug-01
+def test_f7_steps_into_a_called_function_under_scala(tmp_path):
+    """F7 on a call stops inside the called function under the Scala
+    adapter."""
+    _need("scala-cli")
+    workdir = str(tmp_path)
+    try:
+        with WpeSession(workdir, GOTO_SCALA, filename="p.scala",
+                        wait=2.0) as w:
+            _f7_into_the_callee(w, 7, "val r = v * v", SCALA_START_TIMEOUT_S)
             _quit_ends_the_scala_program(w, workdir)
     finally:
         _kill_jvm_programs_in(workdir)
