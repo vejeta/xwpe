@@ -77,4 +77,14 @@ void wpe_procid_boot(char *out, size_t n);
    "" and WPE_PROCID_NO_BOOT never say "different". */
 int  wpe_procid_other_boot(const char *recorded, const char *now);
 
+/* The id of this machine, the same on every boot of it: /etc/machine-id on Linux.  "" where the system gives
+   none or it cannot be read (the machine then "cannot be told", and nothing may be judged gone by it).  Two
+   machines that share a host name have two ids, and a machine with a new boot has the same one. */
+#define WPE_PROCID_MACHINE_MAX 64
+void wpe_procid_machine(char *out, size_t n);
+
+/* The pid namespace this process lives in, as the system names it ("pid:[4026531836]" on Linux); "" where the
+   system has none.  Only the same boot's names are comparable: a number repeats across machines and boots. */
+void wpe_procid_namespace(char *out, size_t n);
+
 #endif /* WE_PROCID_H */

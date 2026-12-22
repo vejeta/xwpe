@@ -14,6 +14,7 @@
 #include "we_journal.h"
 #include "we_path.h"
 #include "we_places.h"
+#include "we_procid.h"
 #include "we_read.h"
 #include "we_treedrop.h"
 #include "we_write.h"
@@ -22,7 +23,7 @@
 #define CKF_READ_WHAT        "the checkpoints' folder"
 
 /** The words of the record's lines after the owner line, and its room. */
-#define CKF_TAG_HOST         "host"
+#define CKF_TAG_MACHINE      "machine"
 #define CKF_TAG_PIDNS        "pidns"
 #define CKF_TAG_FOLDER       "folder"
 #define CKF_TAG_STATE        "state"
@@ -30,30 +31,16 @@
 #define CKF_STATE_SETTLED    "settled"
 #define CKF_WORD_ROOM        (WPE_PATH_SIZE * 3)
 #define CKF_RECORD_ROOM      (WPE_JOURNAL_OWNER_MAX + 4 * CKF_WORD_ROOM)
-#define CKF_PIDNS_LINK       "/proc/self/ns/pid"
-#define CKF_NO_PIDNS         "-"
-#define CKF_HOST_ROOM        256
+#define CKF_NS_ROOM          128
 #define CKF_SUFFIX_MODES     "-modes"
 #define CKF_SIZE_DEPTH       8
+#define CKF_INDEX_MAX        (1024 * 1024)
 
 /** The entries one start removes at most, so a start never waits long before its first paint. */
 #define CKF_DROP_BOUND       20000L
 
 static WpeCkfSummary ckf_found;
 static int           ckf_told;
-
-/**
- * ckf_state_path - The full path of a folder below the state folder.
- * @leaf: "checkpoints/<time>-<pid>"; @path/@n: receive it.
- * Return: 0, or -1 when there is no state folder or the path does not fit.
- */
-static int ckf_state_path(const char *leaf, char *path, size_t n)
-{
- char state[WPE_PATH_SIZE];
-
- if (wpe_state_dir(state, sizeof state) != 0) return -1;
- return wpe_fmt_whole(path, n, "%s/%s", state, leaf) == WPE_FMT_OK ? 0 : -1;
-}
 
 /** ckf_base - The last component of a path. */
 static const char *ckf_base(const char *path)
@@ -81,29 +68,34 @@ static int ckf_name_is_ours(const char *name)
  return *p == '\0' || strcmp(p, CKF_SUFFIX_MODES) == 0;
 }
 
-/** ckf_host_word - This machine's name as a record's word; "" when it cannot be told. */
-static void ckf_host_word(char *word, size_t n)
+/** ckf_word - A string as a record's word; "" when it is empty or does not fit. */
+static void ckf_word(const char *s, char *word, size_t n)
 {
- char host[CKF_HOST_ROOM];
-
  word[0] = '\0';
- if (gethostname(host, sizeof host) != 0 || host[0] == '\0') return;
- host[sizeof host - 1] = '\0';
- if (wpe_journal_word_put(word, n, host, strlen(host)) == 0) word[0] = '\0';
+ if (s[0] == '\0') return;
+ if (wpe_journal_word_put(word, n, s, strlen(s)) == 0) word[0] = '\0';
 }
 
-/** ckf_pidns_word - This process's pid namespace as a record's word; CKF_NO_PIDNS where the system has none. */
+/** ckf_machine_word - This machine's id as a record's word; "" when it cannot be told. */
+static void ckf_machine_word(char *word, size_t n)
+{
+ char id[WPE_PROCID_MACHINE_MAX];
+
+ wpe_procid_machine(id, sizeof id);
+ ckf_word(id, word, n);
+}
+
+/** ckf_pidns_word - This process's pid namespace as a record's word; "-" where the system has none. */
 static void ckf_pidns_word(char *word, size_t n)
 {
- char link[CKF_HOST_ROOM];
- ssize_t len = readlink(CKF_PIDNS_LINK, link, sizeof link - 1);
+ char ns[CKF_NS_ROOM];
 
- if (len <= 0) {
-  if (wpe_fmt_whole(word, n, "%s", CKF_NO_PIDNS) != WPE_FMT_OK) word[0] = '\0';
+ wpe_procid_namespace(ns, sizeof ns);
+ if (ns[0] == '\0') {
+  if (wpe_fmt_whole(word, n, "-") != WPE_FMT_OK) word[0] = '\0';
   return;
  }
- link[len] = '\0';
- if (wpe_journal_word_put(word, n, link, (size_t)len) == 0) word[0] = '\0';
+ ckf_word(ns, word, n);
 }
 
 /** ckf_unlink_record - Take a folder's record away (a removal needs no room on a full disk). */
@@ -115,16 +107,17 @@ static void ckf_unlink_record(const char *leaf)
 /** wpe_ckf_mark - See we_ai_ckfolder.h. */
 int wpe_ckf_mark(const char *leaf, WpeCkfState state)
 {
- char owner[WPE_JOURNAL_OWNER_MAX], host[CKF_WORD_ROOM], pidns[CKF_WORD_ROOM], text[CKF_RECORD_ROOM];
+ char owner[WPE_JOURNAL_OWNER_MAX], machine[CKF_WORD_ROOM], pidns[CKF_WORD_ROOM], text[CKF_RECORD_ROOM];
  WpeWriteOutcome o;
 
  wpe_journal_owner_put(owner, sizeof owner);
- ckf_host_word(host, sizeof host);
+ ckf_machine_word(machine, sizeof machine);
  ckf_pidns_word(pidns, sizeof pidns);
- if (!owner[0] || !host[0] || !pidns[0]) return -1;
+ if (!owner[0] || !machine[0] || !pidns[0]) return -1;
  if (wpe_fmt_whole(text, sizeof text, "%s %s %s\n%s\n%s %s\n%s %s\n%s %s\n%s %s\n", WPE_JOURNAL_MAGIC, WPE_CKF_KIND,
-                   WPE_CKF_VERSION, owner, CKF_TAG_HOST, host, CKF_TAG_PIDNS, pidns, CKF_TAG_FOLDER, ckf_base(leaf),
-                   CKF_TAG_STATE, state == WPE_CKF_SETTLED ? CKF_STATE_SETTLED : CKF_STATE_UNREVIEWED) != WPE_FMT_OK)
+                   WPE_CKF_VERSION, owner, CKF_TAG_MACHINE, machine, CKF_TAG_PIDNS, pidns, CKF_TAG_FOLDER,
+                   ckf_base(leaf), CKF_TAG_STATE,
+                   state == WPE_CKF_SETTLED ? CKF_STATE_SETTLED : CKF_STATE_UNREVIEWED) != WPE_FMT_OK)
   return -1;
  if (wpe_write_own_bytes(WPE_OWN_STATE, leaf, WPE_CKF_RECORD, text, strlen(text), &o) == 0) return 0;
  if (state == WPE_CKF_UNREVIEWED) ckf_unlink_record(leaf);   /* never leave "settled" over copies the record does not know */
@@ -135,27 +128,30 @@ int wpe_ckf_mark(const char *leaf, WpeCkfState state)
 int wpe_ckf_drop(const char *leaf)
 {
  char path[WPE_PATH_SIZE], lost[WPE_PATH_SIZE];
+ WpeOwnDir d;
+ WpeWriteOutcome o;
  struct stat st;
  long used = 0;
 
- if (ckf_state_path(leaf, path, sizeof path) != 0) return -1;
+ if (wpe_own_dir(WPE_OWN_STATE, leaf, WPE_OWN_LOOK, &d, &o) != 0) return o.err == ENOENT ? 0 : -1;
+ if (wpe_path_copy(path, sizeof path, d.path) != 0) return -1;
  if (lstat(path, &st) != 0) return errno == ENOENT ? 0 : -1;
  if (!S_ISDIR(st.st_mode) || st.st_uid != geteuid()) return -1;
  return wpe_tree_drop(path, st.st_dev, st.st_ino, st.st_mode & 0777, CKF_DROP_BOUND, lost, sizeof lost, &used) < 0 ? -1 : 0;
 }
 
-/** What a folder's record says; anything that cannot be judged is UNKNOWN and the folder stays. */
-typedef enum { CKF_GONE_SETTLED, CKF_GONE_UNREVIEWED, CKF_UNKNOWN } CkfJudge;
+/** What a folder is: its editor still runs, is certainly gone with a state, or this machine cannot judge. */
+typedef enum { CKF_GONE_SETTLED, CKF_GONE_UNREVIEWED, CKF_RUNNING, CKF_UNJUDGED } CkfJudge;
 
 /**
- * ckf_line - The value of the record's line that starts with @tag, decoded, in @out.
- * @text: the record (cut in place); @tag: the first word.
+ * ckf_line - The value of the record's line that starts with @tag, in @out.
+ * @text: the record; @tag: the first word.
  * Return: 1 when the line is there and fits, else 0.
  */
-static int ckf_line(char *text, const char *tag, char *out, size_t n)
+static int ckf_line(const char *text, const char *tag, char *out, size_t n)
 {
  size_t tl = strlen(tag);
- char *p = text, *end;
+ const char *p = text, *end;
 
  while (p && *p) {
   end = strchr(p, '\n');
@@ -172,23 +168,52 @@ static int ckf_line(char *text, const char *tag, char *out, size_t n)
  return 0;
 }
 
-/** ckf_same_place - Does the record name this host and this pid namespace? */
-static int ckf_same_place(char *text)
+/**
+ * ckf_same_machine - Does the record name this machine, by its id?
+ * @text: the record.
+ * Return: 1 when both ids are known and equal; 0 when either cannot be told or they differ.
+ */
+static int ckf_same_machine(const char *text)
 {
  char theirs[CKF_WORD_ROOM], mine[CKF_WORD_ROOM];
 
- ckf_host_word(mine, sizeof mine);
- if (!mine[0] || !ckf_line(text, CKF_TAG_HOST, theirs, sizeof theirs) || strcmp(theirs, mine) != 0) return 0;
+ ckf_machine_word(mine, sizeof mine);
+ return mine[0] && ckf_line(text, CKF_TAG_MACHINE, theirs, sizeof theirs) && strcmp(theirs, mine) == 0;
+}
+
+/** ckf_same_namespace - Does the record name this pid namespace? */
+static int ckf_same_namespace(const char *text)
+{
+ char theirs[CKF_WORD_ROOM], mine[CKF_WORD_ROOM];
+
  ckf_pidns_word(mine, sizeof mine);
  return mine[0] && ckf_line(text, CKF_TAG_PIDNS, theirs, sizeof theirs) && strcmp(theirs, mine) == 0;
 }
 
 /**
+ * ckf_owner_is_gone - Can this machine tell that the editor of a record is gone?
+ * @text: the record; @pid/@start/@boot: its owner line.
+ * Return: 1 when it is gone for sure, 0 when it runs, or cannot be told.
+ *
+ * Another boot of the same machine is gone for sure, whatever the pid namespace names (its number repeats
+ * across boots).  The same boot is judged by the process itself, and only in the pid namespace it was made in.
+ */
+static int ckf_owner_is_gone(const char *text, unsigned long long pid, const WpeProcidStart *start, const char *boot)
+{
+ char now[WPE_JOURNAL_BOOT_MAX];
+
+ wpe_procid_boot(now, sizeof now);
+ if (wpe_procid_other_boot(boot, now)) return 1;
+ if (!ckf_same_namespace(text)) return 0;
+ return !wpe_journal_owner_alive(pid, start, boot);
+}
+
+/**
  * ckf_judge - Read a folder's record and say what the folder is.
  * @folder: the folder's full path; @name: its name; @made: receives the time the record was last written.
- * Return: the state of the folder when its editor is certainly gone, CKF_UNKNOWN for anything else: no record,
- * not the user's own, another version, another folder named in it, another host or pid namespace, an editor
- * that still runs, a name that is not the editor's.
+ * Return: the state of the folder when its editor is certainly gone, CKF_RUNNING when it runs, and CKF_UNJUDGED
+ * for anything else: no record, not the user's own, another version, another folder named in it, another
+ * machine or one with no id, a pid namespace that is not this one, a name that is not the editor's.
  */
 static CkfJudge ckf_judge(const char *folder, const char *name, time_t *made)
 {
@@ -199,22 +224,27 @@ static CkfJudge ckf_judge(const char *folder, const char *name, time_t *made)
  const char *why;
  struct stat st;
  size_t len;
- CkfJudge verdict = CKF_UNKNOWN;
+ CkfJudge verdict = CKF_UNJUDGED;
+ int gone;
 
- if (!ckf_name_is_ours(name)) return CKF_UNKNOWN;
- if (wpe_fmt_whole(record, sizeof record, "%s/%s", folder, WPE_CKF_RECORD) != WPE_FMT_OK) return CKF_UNKNOWN;
- if (lstat(record, &st) != 0 || !S_ISREG(st.st_mode)) return CKF_UNKNOWN;
- if (wpe_journal_read(record, &text, &len, &why) != 0) return CKF_UNKNOWN;
+ if (!ckf_name_is_ours(name)) return CKF_UNJUDGED;
+ if (wpe_fmt_whole(record, sizeof record, "%s/%s", folder, WPE_CKF_RECORD) != WPE_FMT_OK) return CKF_UNJUDGED;
+ if (lstat(record, &st) != 0 || !S_ISREG(st.st_mode)) return CKF_UNJUDGED;
+ if (wpe_journal_read(record, &text, &len, &why) != 0) return CKF_UNJUDGED;
  *made = st.st_mtime;
  if (!wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot) ||
-     strcmp(kind, WPE_CKF_KIND) != 0 || version != 2UL || !ckf_same_place(text) ||
-     !ckf_line(text, CKF_TAG_FOLDER, word, sizeof word) || strcmp(word, name) != 0 ||
-     wpe_journal_owner_alive(pid, &start, boot) || !ckf_line(text, CKF_TAG_STATE, word, sizeof word)) {
+     strcmp(kind, WPE_CKF_KIND) != 0 || version != 3UL || !ckf_same_machine(text) ||
+     !ckf_line(text, CKF_TAG_FOLDER, word, sizeof word) || strcmp(word, name) != 0) {
   free(text);
-  return CKF_UNKNOWN;
+  return CKF_UNJUDGED;
  }
- if (strcmp(word, CKF_STATE_SETTLED) == 0) verdict = CKF_GONE_SETTLED;
- else if (strcmp(word, CKF_STATE_UNREVIEWED) == 0) verdict = CKF_GONE_UNREVIEWED;
+ gone = ckf_owner_is_gone(text, pid, &start, boot);
+ if (gone && ckf_line(text, CKF_TAG_STATE, word, sizeof word)) {
+  if (strcmp(word, CKF_STATE_SETTLED) == 0) verdict = CKF_GONE_SETTLED;
+  else if (strcmp(word, CKF_STATE_UNREVIEWED) == 0) verdict = CKF_GONE_UNREVIEWED;
+ } else if (!gone && ckf_same_namespace(text)) {
+  verdict = CKF_RUNNING;
+ }
  free(text);
  return verdict;
 }
@@ -279,12 +309,18 @@ static void ckf_each(CkfVisit visit, void *data)
  closedir(dir);
 }
 
-/** ckf_sweep_one - A start's look at one folder: settled goes, unreviewed is counted. */
+/** ckf_sweep_one - A start's look at one folder: settled goes, unreviewed and unjudged are counted. */
 static void ckf_sweep_one(const char *name, const char *folder, CkfJudge verdict, time_t made, void *data)
 {
  char leaf[WPE_PATH_SIZE];
 
  (void)data;
+ if (verdict == CKF_UNJUDGED) {
+  if (ckf_found.unjudged == 0 && wpe_path_copy(ckf_found.unjudged_first, sizeof ckf_found.unjudged_first, folder) != 0)
+   ckf_found.unjudged_first[0] = '\0';
+  ckf_found.unjudged++;
+  return;
+ }
  if (verdict == CKF_GONE_UNREVIEWED) {
   ckf_found.count++;
   ckf_found.bytes += ckf_bytes(folder, CKF_SIZE_DEPTH);
@@ -307,7 +343,7 @@ void wpe_ckf_sweep(time_t now)
 /** wpe_ckf_summary_take - See we_ai_ckfolder.h. */
 int wpe_ckf_summary_take(WpeCkfSummary *s)
 {
- if (ckf_told || ckf_found.count == 0) return 0;
+ if (ckf_told || (ckf_found.count == 0 && ckf_found.unjudged == 0)) return 0;
  ckf_told = 1;
  *s = ckf_found;
  return 1;
@@ -315,6 +351,34 @@ int wpe_ckf_summary_take(WpeCkfSummary *s)
 
 /** The list wpe_ckf_runs builds. */
 typedef struct { WpeCkfRun *run; int n, cap; } CkfList;
+
+/**
+ * ckf_read_index - Fill a run's first files from its index.
+ * @r: the run, its path set.
+ *
+ * What the user gets: the first of the files whose copies the folder holds, and how many there are, so a
+ * question can say what dropping removes.  A folder with no index says none.
+ */
+static void ckf_read_index(WpeCkfRun *r)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(CKF_READ_WHAT, CKF_INDEX_MAX);
+ WpeReadOutcome ro;
+ char path[WPE_PATH_SIZE], *text, *line, *end;
+ size_t len = 0;
+
+ if (wpe_fmt_whole(path, sizeof path, "%s/%s", r->path, WPE_CKF_INDEX) != WPE_FMT_OK) return;
+ text = wpe_read_text(path, &ask, &len, &ro);
+ if (!text) return;
+ for (line = text; *line; line = end ? end + 1 : line + strlen(line)) {
+  end = strchr(line, '\n');
+  if (end) *end = '\0';
+  if (line[0] == '\0') continue;
+  if (r->nfiles < WPE_CKF_FILES_SHOWN) (void)wpe_fmt_shown(r->files[r->nfiles], sizeof r->files[0], "%s", line);
+  r->nfiles++;
+  if (!end) break;
+ }
+ free(text);
+}
 
 /** ckf_list_one - Add an unreviewed folder to the list. */
 static void ckf_list_one(const char *name, const char *folder, CkfJudge verdict, time_t made, void *data)
@@ -337,6 +401,7 @@ static void ckf_list_one(const char *name, const char *folder, CkfJudge verdict,
  if (wpe_path_copy(r->path, sizeof r->path, folder) != 0) return;
  r->made = made;
  r->bytes = ckf_bytes(folder, CKF_SIZE_DEPTH);
+ ckf_read_index(r);
  l->n++;
 }
 
@@ -360,4 +425,28 @@ int wpe_ckf_runs(WpeCkfRun *out, int max)
  n = l.n;
  free(l.run);
  return n;
+}
+
+/** The list wpe_ckf_unjudged builds. */
+typedef struct { char (*out)[WPE_PATH_SIZE]; int max, n; } CkfPaths;
+
+/** ckf_unjudged_one - Add a folder nobody can judge to the list. */
+static void ckf_unjudged_one(const char *name, const char *folder, CkfJudge verdict, time_t made, void *data)
+{
+ CkfPaths *p = data;
+
+ (void)name;
+ (void)made;
+ if (verdict != CKF_UNJUDGED) return;
+ if (p->n < p->max && wpe_path_copy(p->out[p->n], WPE_PATH_SIZE, folder) != 0) p->out[p->n][0] = '\0';
+ p->n++;
+}
+
+/** wpe_ckf_unjudged - See we_ai_ckfolder.h. */
+int wpe_ckf_unjudged(char (*out)[WPE_PATH_SIZE], int max)
+{
+ CkfPaths p = { out, max, 0 };
+
+ ckf_each(ckf_unjudged_one, &p);
+ return p.n;
 }

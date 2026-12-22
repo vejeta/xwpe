@@ -1000,13 +1000,20 @@ revert that failed is not an answer. The editor deletes only what you have
 answered: a run whose review you never answered keeps its folder, and no
 clock removes it. The next start says once in the assistant's pane how many
 such runs there are, how old the oldest is and how much space they take; type
-`/runs` to see each one and keep (`y`) or drop (`n`) it, eight at a time. At a
-start, the folders of editors that are gone and have nothing unreviewed are
-removed. The record names the editor by pid, start time, boot, host and pid
-namespace. The folder of an editor that still runs, or that this machine
-cannot tell is gone, is never touched. A folder with no record, one from
-another version, one copied by hand under another name, and one whose record
-names another folder, stay too.
+`/runs` to see each one, with the first three of your files a drop would take
+the copies of and how many more, and keep (`y`) or drop (`n`) it, eight at a
+time; a folder you kept is not asked about again in the session. At a start,
+the folders of editors that are gone and have nothing unreviewed are removed.
+The record names the editor by pid, start time and boot, the machine by its
+id (`/etc/machine-id`, never its host name, which two machines can share) and
+the pid namespace. The same machine with another boot is gone for sure; the
+same boot is judged by the process. The folder of an editor that still runs,
+or of another machine, is never touched. A machine with no id writes no
+record and removes nothing. Folders that cannot be judged (another machine,
+no record, another version, a name the editor does not give, a record that
+names another folder) are counted apart in the start's line, with the first
+one's place, listed by `/runs`, and never dropped by the editor. On the BSDs
+and macOS the machine id is not read yet, so nothing is removed there.
 
 With no workspace folder (none, or a path too long for the system) nothing is
 inside the workspace: every write is asked about, and the guards of the

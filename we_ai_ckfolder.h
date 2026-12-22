@@ -3,20 +3,25 @@
    The assistant's checkpoint keeps copies of the user's files in
    <state>/checkpoints/<time>-<pid>, so a review can put them back.  Each such
    folder carries a small record (a journal kind of its own, we_journal.h)
-   that names the editor that made it (pid, start time, boot, host and pid
-   namespace), the folder's own name, and whether something is still waiting
-   for the user: changes not yet answered (the folder is "unreviewed") or
-   nothing (it is "settled").
+   that names the editor that made it (pid, start time and boot), the machine
+   (its id, never its host name), the pid namespace, the folder's own name, and
+   whether something is still waiting for the user: changes not yet answered
+   (the folder is "unreviewed") or nothing (it is "settled").  A list of the
+   user's files whose copies it holds (`index`) lets the user see what a drop
+   would remove.
 
    The rule: the editor deletes only what the user has answered.  At the end of
    an editor the folder of a settled checkpoint is removed; one with changes
    nobody answered stays.  At a start, the folders of editors that are gone are
    looked at: a settled one is removed; an unreviewed one is never removed by a
-   clock, it is counted and told to the user, who keeps or drops each.  A
-   folder of an editor that still runs, or of one this machine cannot tell is
-   gone (another host or pid namespace, another version of the record), is left
-   as it is, and so is a folder whose name is not the one the editor gives or
-   whose record names another folder.  Nothing is removed through a link.
+   clock, it is counted and told to the user, who keeps or drops each.  An
+   owner is gone only when this machine can know it: the same machine and
+   another boot is gone for sure; the same machine and boot, with the pid
+   namespace the same and the process not running, is gone; another machine,
+   or one that cannot be told, is not known.  What cannot be judged (another
+   machine, no record, another version, a name the editor does not give, a
+   record that names another folder) is left as it is and told apart, and never
+   dropped by the editor.  Nothing is removed through a link.
 
    Plain C with the journal, the tree drop, the read and the places owners, so
    a unit test links it with those. */
@@ -33,10 +38,15 @@
 /** The record's name inside a checkpoint's folder, and its journal kind and version. */
 #define WPE_CKF_RECORD     "owner.rec"
 #define WPE_CKF_KIND       "ckdir"
-#define WPE_CKF_VERSION    "2"
+#define WPE_CKF_VERSION    "3"
+/** The list of the user's files whose copies a checkpoint's folder holds, one path to a line. */
+#define WPE_CKF_INDEX      "index"
 #define WPE_CKF_SECONDS_PER_DAY 86400L
-/** The most folders one pass of the user's list names; the rest are counted in the same line. */
+/** The most folders one pass of the user's list asks about; the rest are counted. */
 #define WPE_CKF_LEFT_MAX   8
+/** The files a question names, and the room of one name. */
+#define WPE_CKF_FILES_SHOWN 3
+#define WPE_CKF_NAME_ROOM   512
 
 /** What waits for the user in a checkpoint's folder. */
 typedef enum {
@@ -50,6 +60,8 @@ typedef struct {
  char      path[WPE_PATH_SIZE];    /* the full path, to show */
  time_t    made;                   /* when the record was last written */
  long long bytes;                  /* what the copies take */
+ int       nfiles;                 /* how many of the user's files the copies are of (0 when the index is missing) */
+ char      files[WPE_CKF_FILES_SHOWN][WPE_CKF_NAME_ROOM];   /* the first of them */
 } WpeCkfRun;
 
 /** What the start found, for the one line the pane says. */
@@ -57,12 +69,14 @@ typedef struct {
  int       count;                  /* folders with unanswered changes of editors that are gone */
  time_t    oldest;                 /* the oldest of them, 0 when none */
  long long bytes;                  /* what they take together */
+ int       unjudged;               /* folders this machine cannot judge (another machine, no record, ...) */
+ char      unjudged_first[WPE_PATH_SIZE];   /* the first of them */
 } WpeCkfSummary;
 
 /**
  * wpe_ckf_mark - Write the record of a checkpoint's folder, as this editor.
  * @leaf: the folder below the state folder ("checkpoints/<time>-<pid>"); @state: what waits.
- * Return: 0, or -1 when the record could not be written.
+ * Return: 0, or -1 when the record could not be written (also when this machine has no id).
  *
  * What the user gets: the folder says which editor owns it and whether anything is left to answer.  The record
  * is replaced whole.  When "unreviewed" cannot be written (a full disk) the old record is taken away, so a
@@ -85,18 +99,17 @@ int wpe_ckf_drop(const char *leaf);
  * @now: the time now.
  *
  * Settled folders go.  Unreviewed ones stay and are counted for wpe_ckf_summary_take, never removed by a
- * clock.  A folder this machine cannot tell is abandoned, or that is not the editor's own, stays and is not
- * named.  Silent.
+ * clock.  A folder this machine cannot judge stays and is counted apart.  Silent.
  */
 void wpe_ckf_sweep(time_t now);
 
 /**
  * wpe_ckf_summary_take - What the start found, once.
  * @s: receives it.
- * Return: 1 with the summary when there were folders with unanswered changes, 0 when there are none or it was taken.
+ * Return: 1 with the summary when there were folders to tell of, 0 when there are none or it was taken.
  *
- * What the user gets: the assistant's pane says once how many there are, how old the oldest is and how much space
- * they take.
+ * What the user gets: the assistant's pane says once how many there are, how old the oldest is, how much space
+ * they take, and how many it cannot judge, with the first one's place.
  */
 int wpe_ckf_summary_take(WpeCkfSummary *s);
 
@@ -105,9 +118,18 @@ int wpe_ckf_summary_take(WpeCkfSummary *s);
  * @out/@max: receive up to @max of them.
  * Return: how many there are in all (more than @max when the list was cut).
  *
- * What the user gets: the list the user keeps or drops from, read again each time, so a folder that went or
- * came meanwhile is not shown wrongly.
+ * What the user gets: the list the user keeps or drops from, read again each time, with the first of the
+ * files each would remove.
  */
 int wpe_ckf_runs(WpeCkfRun *out, int max);
+
+/**
+ * wpe_ckf_unjudged - The folders this machine cannot judge, now.
+ * @out/@max: receive up to @max paths.
+ * Return: how many there are in all.
+ *
+ * What the user gets: folders the editor will not touch are named, so they can be looked at by hand.
+ */
+int wpe_ckf_unjudged(char (*out)[WPE_PATH_SIZE], int max);
 
 #endif

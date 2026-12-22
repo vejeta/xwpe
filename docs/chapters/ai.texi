@@ -935,11 +935,18 @@ is not an answer.  The editor deletes only what you have answered: a run
 whose review you never answered keeps its folder, and no clock removes it.
 The next start says once in the assistant's pane how many such runs there
 are, how old the oldest is and how much space they take; type @code{/runs} to
-see each one and keep (@key{y}) or drop (@key{n}) it, eight at a time.  At a
-start, the folders of editors that are gone and have nothing unreviewed are
-removed.  The folder of an editor that still runs, or that this machine cannot
-tell is gone (another host or pid namespace), is never touched, and a folder
-the editor cannot judge stays.
+see each one, with the first three of your files a drop would take the copies
+of, and keep (@key{y}) or drop (@key{n}) it, eight at a time; a folder you
+kept is not asked about again in the session.  At a start, the folders of
+editors that are gone and have nothing unreviewed are removed.  An editor
+counts as gone only when this machine can know it: the machine's id (not its
+host name) is the same and the boot is another, or the boot is the same and
+the process is not running.  The folder of an editor that still runs, or of
+another machine, is never touched.  Folders the editor cannot judge (another
+machine, no record, a name it does not give) are counted apart in the start's
+line, with the first one's place, listed by @code{/runs}, and never dropped by
+the editor.  On the BSDs and macOS the machine id is not read yet, so nothing
+is removed there.
 
 When the editor cannot tell which folder is the workspace (none, or a path
 too long for the system), nothing counts as inside it: each write is asked

@@ -26,6 +26,8 @@
 #define PROCID_LETTER_MACOS   'm'
 #define PROCID_NO_SHAPE       '\0'     /* the Linux tick count, and a system with no reader, have no letter */
 #define PROCID_BOOT_FILE      "/proc/sys/kernel/random/boot_id"
+#define PROCID_MACHINE_FILE   "/etc/machine-id"
+#define PROCID_NAMESPACE_LINK "/proc/self/ns/pid"
 #define PROCID_STAT_MAX       1023     /* the start time is in the first line; the rest of a longer record is cut */
 #define PROCID_STAT_START_FIELD 22     /* field 22 of /proc/PID/stat, counted from 1 */
 #define PROCID_STAT_FIRST_FIELD 3      /* the fields after the command name start at the third */
@@ -424,6 +426,43 @@ void wpe_procid_boot(char *out, size_t n)
  out[got] = '\0';
  free(text);
  out[strcspn(out, "\r\n")] = '\0';
+}
+
+/** wpe_procid_machine - See we_procid.h. */
+void wpe_procid_machine(char *out, size_t n)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(PROCID_WHAT, WPE_PROCID_MACHINE_MAX - 1);
+ WpeReadOutcome o;
+ size_t got = 0;
+ char *text;
+
+ if (n == 0)
+  return;
+ out[0] = '\0';
+ if (!WPE_PLATFORM_BOOT_FILE)      /* the BSDs and macOS give a host uuid by sysctl; none is read here until it is measured there */
+  return;
+ text = wpe_read_text(PROCID_MACHINE_FILE, &ask, &got, &o);
+ if (!text)
+  return;
+ got = strnlen(text, n - 1);
+ memcpy(out, text, got);
+ out[got] = '\0';
+ free(text);
+ out[strcspn(out, "\r\n")] = '\0';
+}
+
+/** wpe_procid_namespace - See we_procid.h. */
+void wpe_procid_namespace(char *out, size_t n)
+{
+ ssize_t len;
+
+ if (n == 0)
+  return;
+ out[0] = '\0';
+ if (!WPE_PLATFORM_BOOT_FILE)
+  return;
+ len = readlink(PROCID_NAMESPACE_LINK, out, n - 1);
+ out[len > 0 ? (size_t)len : 0] = '\0';
 }
 
 /**

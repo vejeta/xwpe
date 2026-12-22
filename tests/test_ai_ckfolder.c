@@ -96,27 +96,29 @@ static void word_of(const char *s, char *out, size_t n)
 	if (wpe_journal_word_put(out, n, s, strlen(s)) == 0) out[0] = '\0';
 }
 
+/** host_word - This machine's id as a record's word (the test needs one: the editor writes no record without). */
 static void host_word(char *out, size_t n)
 {
-	char host[256];
+	char id[WPE_PROCID_MACHINE_MAX];
 
-	if (gethostname(host, sizeof host) != 0) host[0] = '\0';
-	host[sizeof host - 1] = '\0';
-	word_of(host, out, n);
+	wpe_procid_machine(id, sizeof id);
+	word_of(id, out, n);
 }
 
 static void pidns_word(char *out, size_t n)
 {
-	char link[256];
-	ssize_t len = readlink("/proc/self/ns/pid", link, sizeof link - 1);
+	char ns[128];
 
-	if (len <= 0) {
+	wpe_procid_namespace(ns, sizeof ns);
+	if (ns[0] == '\0') {
 		snprintf(out, n, "-");
 		return;
 	}
-	link[len] = '\0';
-	word_of(link, out, n);
+	word_of(ns, out, n);
 }
+
+/** The boot id the next record names, when a row bends it; NULL is this boot's. */
+static const char *bent_boot;
 
 /** folder - Make a checkpoint's folder @name with one copy in it and a read-only subfolder. */
 static void folder(const char *name)
@@ -153,11 +155,11 @@ static void record_for(const char *dir_name, const char *named, const char *host
 	FILE *fp;
 
 	wpe_procid_boot(boot, sizeof boot);
-	word_of(boot, bword, sizeof bword);
+	word_of(bent_boot ? bent_boot : boot, bword, sizeof bword);
 	if (host) word_of(host, h, sizeof h); else host_word(h, sizeof h);
 	if (pidns) word_of(pidns, p, sizeof p); else pidns_word(p, sizeof p);
 	snprintf(path, sizeof path, "%s/%s/%s", checkpoints, dir_name, WPE_CKF_RECORD);
-	snprintf(text, sizeof text, "XWPE-JOURNAL ckdir %s\nowner %llu 1 %s\nhost %s\npidns %s\nfolder %s\nstate %s\n",
+	snprintf(text, sizeof text, "XWPE-JOURNAL ckdir %s\nowner %llu 1 %s\nmachine %s\npidns %s\nfolder %s\nstate %s\n",
 		 version, NO_SUCH_PID, bword, h, p, named, state);
 	fp = fopen(path, "w");
 	if (!fp) {
@@ -242,7 +244,7 @@ static void test_a_settled_folder_goes_and_an_unanswered_one_never_goes_by_a_clo
 
 static void test_what_this_machine_cannot_tell_stays(void)
 {
-	char link[PATH_MAX], target[PATH_MAX];
+	char link[PATH_MAX], target[PATH_MAX], listed[4][WPE_PATH_SIZE];
 	WpeCkfSummary s;
 
 	(void)wpe_ckf_drop(WPE_CKF_SUB "/11-11");      /* what the test before kept is not this test's count */
@@ -277,7 +279,26 @@ static void test_what_this_machine_cannot_tell_stays(void)
 	chk_true("a folder with no record stays", exists("25-25"));
 	chk_true("a record that says something else stays", exists("26-26"));
 	chk_true("the link itself is left", exists("28-28"));
-	chk_true("none of them is counted", wpe_ckf_summary_take(&s) == 0);
+	chk_true("they are told apart, with the first one's place", wpe_ckf_summary_take(&s) == 1 && s.count == 0 &&
+		 s.unjudged == 7 && s.unjudged_first[0] == '/');
+	chk_true("and listed", wpe_ckf_unjudged(listed, 4) == 7 && listed[0][0] == '/');
+}
+
+static void test_another_boot_of_this_machine_is_gone_whatever_the_namespace_says(void)
+{
+	WpeCkfSummary s;
+
+	folder("60-60");
+	bent_boot = "00000000-another-boot";
+	record_for("60-60", "60-60", NULL, "pid:[1]", "settled", WPE_CKF_VERSION);
+	folder("61-61");
+	record_for("61-61", "61-61", NULL, "pid:[1]", "unreviewed", WPE_CKF_VERSION);
+	bent_boot = NULL;
+	wpe_ckf_sweep(time(NULL));
+	chk_true("a settled folder of an earlier boot goes", !exists("60-60"));
+	chk_true("an unreviewed one of an earlier boot stays and is counted", exists("61-61") &&
+		 wpe_ckf_summary_take(&s) == 1 && s.count >= 1);
+	(void)wpe_ckf_drop(WPE_CKF_SUB "/61-61");
 }
 
 static void test_a_drop_never_follows_a_link(void)
@@ -336,7 +357,22 @@ static void test_the_list_is_oldest_first_and_counts_what_it_cannot_hold(void)
 		dead_record(name, "unreviewed");
 		age_record(name, 10 - (i - 50));
 	}
-	total = wpe_ckf_runs(run, 3);	chk_true("all of them are counted", total >= 5);
+	{
+		char index[PATH_MAX];
+		FILE *fp;
+
+		snprintf(index, sizeof index, "%s/50-50/%s", checkpoints, WPE_CKF_INDEX);
+		fp = fopen(index, "w");
+		if (fp) {
+			fputs("/w/a.c\n/w/b.c\n/w/c.c\n/w/d.c\n/w/e.c\n", fp);
+			fclose(fp);
+			chmod(index, 0600);
+		}
+	}
+	total = wpe_ckf_runs(run, 3);
+	chk_true("the first three files are named and the rest counted", run[0].nfiles == 5 &&
+		 strcmp(run[0].files[0], "/w/a.c") == 0 && strcmp(run[0].files[2], "/w/c.c") == 0);
+	chk_true("a folder with no index names none", run[1].nfiles == 0);	chk_true("all of them are counted", total >= 5);
 	chk_true("the oldest comes first", strstr(run[0].leaf, "50-50") != NULL && run[0].made <= run[1].made && run[1].made <= run[2].made);
 	chk_true("each has a size", run[0].bytes > 0);
 	chk_true("the leaf can be dropped", wpe_ckf_drop(run[0].leaf) == 0 && !exists("50-50"));
@@ -361,6 +397,7 @@ int main(void)
 	test_a_folder_of_a_running_editor_is_never_touched();
 	test_a_settled_folder_goes_and_an_unanswered_one_never_goes_by_a_clock();
 	test_what_this_machine_cannot_tell_stays();
+	test_another_boot_of_this_machine_is_gone_whatever_the_namespace_says();
 	test_a_drop_never_follows_a_link();
 	test_a_full_disk_never_leaves_settled_over_newer_copies();
 	test_the_list_is_oldest_first_and_counts_what_it_cannot_hold();

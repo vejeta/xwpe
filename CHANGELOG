@@ -2310,11 +2310,17 @@ Changes
   that failed is not an answer. A run whose review you never answered keeps
   its folder, and nothing removes it by a clock: the next start says once, in
   the assistant's pane, how many there are, how old the oldest is and how
-  much space they take, and `/runs` shows each and lets you keep or drop it.
-  At a start, the folders of editors that are gone and have nothing
-  unreviewed are removed. The folder of an editor that still runs, or of one
-  this machine cannot tell is gone (another host or pid namespace), is never
-  touched.
+  much space they take, and `/runs` shows each, names the first three files
+  a drop would take the copies of, and lets you keep or drop it (eight at a
+  time; the ones you kept are not asked again in the session). At a start,
+  the folders of editors that are gone and have nothing unreviewed are
+  removed. An editor counts as gone only when this machine can know it: the
+  machine's id (not its host name) is the same and the boot is another, or
+  the boot is the same and the process is not running. The folder of an
+  editor that still runs, or of another machine, is never touched. Folders
+  the editor cannot judge (another machine, no record, a name it does not
+  give) are counted apart with their place, listed by `/runs` and never
+  dropped by the editor.
 
 * When the assistant cannot tell which folder is the workspace (none, or a
   path the system cannot hold), a write now asks instead of being taken as
