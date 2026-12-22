@@ -1121,6 +1121,7 @@ SHIFT_RIGHT = "\033[1;2C"        # mark a character
 TOPIC_SEARCH = "t"               # Help > Topic Search
 BUILD_ERROR_WORD = "1 error"     # the count Messages ends a failed build of BUILD_SRC with
 BUILD_FAILED_WORD = "build failed"  # the line the base appends to a window it took for Messages
+EMPTY_MESSAGES_MARK = "No Messages"  # what the pane the user asked to see holds before a build
 HELP_PAGE_MARK = "Programming Environment"
 MAN_PAGE_MARK = "PRINTF"
 REPLY_MARK = "PANEREPLY"
@@ -1638,3 +1639,25 @@ def test_a_second_composer_opened_in_the_first_is_a_window_of_its_own(tmp_path):
         assert wait_screen(w, COMPOSER_TITLE_MARK, tmo=KEY_WAIT_S), \
             "the first composer is gone:\n%s" % screen_text(w)
         assert COMPOSER_TEXT in screen_text(w), screen_text(w)
+
+
+# K35
+def test_a_folder_named_messages_does_not_refuse_the_pane(tmp_path):
+    """A folder named Messages in the working folder, then Window > Messages:
+    the pane opens with its own empty text and the folder is still an empty
+    folder.  A pane is asked for by its kind and its title is a label, so
+    there is no path to look at and nothing in the folder can refuse it; on
+    an opener that looks at the title as a path, the folder answers "is a
+    directory" and the pane never opens."""
+    (tmp_path / "Messages").mkdir()
+    with session_in(tmp_path) as w:
+        w.key(ALT.WINDOW, "m", delay=1.0)
+        assert wait_screen(w, EMPTY_MESSAGES_MARK, tmo=OPEN_WAIT_S), \
+            screen_text(w)
+        assert w.alive(), \
+            "the editor died opening the pane beside a folder named Messages"
+    assert (tmp_path / "Messages").is_dir(), \
+        "the pane's title was opened as a file of the user's"
+    assert list((tmp_path / "Messages").iterdir()) == [], \
+        "the pane wrote into the folder named Messages"
+    other_file_is_unchanged(tmp_path, MAIN_C, SOURCE)
