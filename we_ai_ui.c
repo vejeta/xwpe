@@ -4060,25 +4060,100 @@ static void ai_announce_dropped_model(FENSTER *wf)
  free(dropped);
 }
 
+/** The command that lists the runs nobody answered. */
+#define AI_RUNS_COMMAND "/runs"
+/** The room a spoken age or size needs. */
+#define AI_RUNS_WORD_MAX 32
+#define AI_RUNS_HOUR_S   3600L
+#define AI_RUNS_DAY_S    86400L
+#define AI_RUNS_KB       1024LL
+#define AI_RUNS_MB       (1024LL * 1024LL)
+
+/** ai_runs_age_words - How long ago, in the largest whole unit ("3 days", "5 hours", "less than an hour"). */
+static void ai_runs_age_words(long seconds, char *out, size_t n)
+{
+ long days = seconds / AI_RUNS_DAY_S, hours = seconds / AI_RUNS_HOUR_S;
+ const char *day_s = days == 1 ? "" : "s", *hour_s = hours == 1 ? "" : "s";
+
+ if (days > 0) wpe_fmt_shown(out, n, "%ld day%s", days, day_s);
+ else if (hours > 0) wpe_fmt_shown(out, n, "%ld hour%s", hours, hour_s);
+ else wpe_fmt_shown(out, n, "less than an hour");
+}
+
+/** ai_runs_size_words - A size in the largest whole unit ("2 MB", "10 KB", "300 bytes"). */
+static void ai_runs_size_words(long long bytes, char *out, size_t n)
+{
+ if (bytes >= AI_RUNS_MB) wpe_fmt_shown(out, n, "%lld MB", bytes / AI_RUNS_MB);
+ else if (bytes >= AI_RUNS_KB) wpe_fmt_shown(out, n, "%lld KB", bytes / AI_RUNS_KB);
+ else wpe_fmt_shown(out, n, "%lld bytes", bytes);
+}
+
 /**
  * ai_announce_unreviewed_runs - Say once that an earlier editor left changes nobody reviewed.
  * @wf: the pane window.
  *
- * What the user gets: copies of files an earlier run changed, kept because its review was never answered,
- * are named with their folder, so they can be looked at or taken away.  The editor removes such a folder
- * itself after 30 days.
+ * What the user gets: how many earlier runs left copies of files whose review was never answered, how old
+ * the oldest is, how much space they take and the command that shows them.  Nothing is removed by a clock:
+ * only what the user answers goes.
  */
 static void ai_announce_unreviewed_runs(FENSTER *wf)
 {
- char line[AI_CHAT_NOTE_MAX], folder[WPE_PATH_SIZE];
- int more = 0;
+ char line[AI_CHAT_NOTE_MAX], age[AI_RUNS_WORD_MAX], size[AI_RUNS_WORD_MAX];
+ WpeCkfSummary s;
+ const char *plural, *whose;
 
- while (wpe_ckf_left_take(folder, sizeof folder, &more)) {
-  if (WPE_FMT_SHOWN(line, "[AI] an earlier run changed files and its review was not answered; the copies "
-                          "from before are in %s (removed after %d days)", folder, WPE_CKF_KEEP_DAYS) != WPE_FMT_OK)
-   continue;
-  ai_pane(wf, line, AI_ROLE_MACHINERY, 0);
+ if (!wpe_ckf_summary_take(&s)) return;
+ plural = s.count == 1 ? "" : "s";
+ whose = s.count == 1 ? "its" : "their";
+ ai_runs_age_words((long)(time(NULL) - s.oldest), age, sizeof age);
+ ai_runs_size_words(s.bytes, size, sizeof size);
+ if (WPE_FMT_SHOWN(line, "[AI] %d earlier run%s changed files and %s review was never answered. The oldest is "
+                         "%s old and the copies take %s. Type /runs to look at them and keep or drop each; "
+                         "nothing is removed by itself.",
+                   s.count, plural, whose, age, size) != WPE_FMT_OK)
+  return;
+ ai_pane(wf, line, AI_ROLE_MACHINERY, 0);
+}
+
+/**
+ * ai_runs_command - /runs: show each earlier run whose review was never answered, and keep or drop it.
+ * @f: the window the pane belongs to.
+ *
+ * What the user gets: for each folder (eight at a time, the rest counted) its place, age and size, and a
+ * question: Y keeps it, N drops its copies, Esc stops.  Only a folder the user answers N for is removed.
+ */
+static void ai_runs_command(FENSTER *f)
+{
+ WpeCkfRun run[WPE_CKF_LEFT_MAX];
+ FENSTER *wf = ai_pane_win(f);
+ char line[AI_CHAT_NOTE_MAX], age[AI_RUNS_WORD_MAX], size[AI_RUNS_WORD_MAX];
+ int total = wpe_ckf_runs(run, WPE_CKF_LEFT_MAX), shown = WPE_CKF_LEFT_MAX;
+ int i, dropped = 0, kept = 0;
+ const char *rest = "";
+
+ if (total < shown) shown = total;
+ if (total > shown) rest = "; type /runs again for the rest";
+ if (!wf) return;
+ if (total == 0) {
+  ai_pane(wf, "[AI] no earlier run waits for your answer", AI_ROLE_MACHINERY, 0);
+  return;
  }
+ for (i = 0; i < shown; i++) {
+  int answer;
+
+  ai_runs_age_words(time(NULL) - run[i].made, age, sizeof age);
+  ai_runs_size_words(run[i].bytes, size, sizeof size);
+  if (WPE_FMT_SHOWN(line, "%s: changed %s ago, %s. Y keeps it, N drops its copies, Esc stops.",
+                    run[i].path, age, size) != WPE_FMT_OK)
+   continue;
+  answer = e_message(1, line, f);
+  if (answer == WPE_ESC) break;
+  if (answer != 'N') { kept++; continue; }
+  if (wpe_ckf_drop(run[i].leaf) == 0) dropped++;
+  else ai_pane(wf, "[AI] a folder could not be removed; it stays", AI_ROLE_MACHINERY, 0);
+ }
+ if (WPE_FMT_SHOWN(line, "[AI] %d kept, %d dropped%s", kept, dropped, rest) == WPE_FMT_OK)
+  ai_pane(wf, line, AI_ROLE_MACHINERY, 0);
 }
 
 /**
@@ -6132,6 +6207,11 @@ static void ai_chat_launch(FENSTER *f, const char *text)
  */
 static void e_ai_chat_send(FENSTER *f, const char *text)
 {
+ if (strcmp(text, AI_RUNS_COMMAND) == 0) {      /* the user's own list, no turn of the model */
+  ai_chat_echo_question(f, text);
+  ai_runs_command(f);
+  return;
+ }
  if (wpe_ai_busy()) {
   ai_enqueue(f, ai_chat_launch, text);
   return;

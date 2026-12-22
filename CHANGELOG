@@ -2306,12 +2306,15 @@ Changes
 
 * The copies the assistant's checkpoint keeps of your files no longer pile up
   under ~/.local/state/xwpe/checkpoints. When you answer the review of a run
-  (or it finds nothing), its folder is removed when the editor ends. A run
-  whose review you never answered keeps its folder, and the next start tells
-  you where it is, once, in the assistant's pane. Such a folder is removed
-  after 30 days. At a start, the folders of editors that are gone and have
-  nothing unreviewed are removed; the folder of an editor that still runs is
-  never touched.
+  (or it finds nothing), its folder is removed when the editor ends. A revert
+  that failed is not an answer. A run whose review you never answered keeps
+  its folder, and nothing removes it by a clock: the next start says once, in
+  the assistant's pane, how many there are, how old the oldest is and how
+  much space they take, and `/runs` shows each and lets you keep or drop it.
+  At a start, the folders of editors that are gone and have nothing
+  unreviewed are removed. The folder of an editor that still runs, or of one
+  this machine cannot tell is gone (another host or pid namespace), is never
+  touched.
 
 * When the assistant cannot tell which folder is the workspace (none, or a
   path the system cannot hold), a write now asks instead of being taken as

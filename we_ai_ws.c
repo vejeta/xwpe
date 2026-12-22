@@ -703,7 +703,14 @@ static void ws_ck_claim(void)
 static void ws_ck_set_state(int settled)
 {
  if (!ck_claimed || ck_settled == settled) return;
- if (wpe_ckf_mark(ck_leaf, settled ? WPE_CKF_SETTLED : WPE_CKF_UNREVIEWED) == 0) ck_settled = settled;
+ if (wpe_ckf_mark(ck_leaf, settled ? WPE_CKF_SETTLED : WPE_CKF_UNREVIEWED) == 0) {
+  ck_settled = settled;
+  return;
+ }
+ if (!settled) {          /* "unreviewed" could not be written: the record is gone and the folder stays as it is */
+  ck_claimed = 0;
+  ck_settled = 0;
+ }
 }
 
 /** ws_ck_settle - The review was answered, or found nothing to answer: the copies serve nothing more. */
@@ -11390,7 +11397,7 @@ static void ws_say_not_reverted(FENSTER *f, int left)
  * Esc stops the loop at the file it is on, the files after it stay as the run wrote them, and one line says
  * how many.  The review is then shown again.
  */
-static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen)
+static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_reverted)
 {
  WpeAiWaitScope scope;
  char **bad = NULL, **kept = NULL, **seen = NULL;
@@ -11412,6 +11419,7 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen)
    ws_list_push(&bad, &nb, &bc, ws_strdup(c[i].path));
  }
  wpe_ai_wait_scope_leave(&scope);
+ *not_reverted = nb + nk;                  /* a revert that failed or kept a file is no answer */
  if (left > 0) ws_say_not_reverted(f, left);
  if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk, unseen);     /* never "ALL changes reverted" over files a stop left */
  wpe_ai_free_list(bad, nb);
@@ -11500,7 +11508,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  if (bad > 0 || nk > 0) ws_say_last_line(f, bad, nk, unseen);
  e_d_p_message("[AI] file-by-file review done", f, 0);
  wpe_ai_trace("changeset file-by-file failed=%d", bad);
- *never_asked = left;
+ *never_asked = left + bad;               /* a file never asked about, or one whose revert failed, is no answer */
  return kept + left;
 }
 
@@ -11551,8 +11559,10 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    return WS_REVIEW_DONE;
   }
   if (k == 'R') {
-   if (ws_revert_all(f, c, n, unseen) > 0) return WS_REVIEW_AGAIN;    /* stopped: the review is read and shown again */
-   ws_ck_settle();
+   int not_reverted = 0;
+
+   if (ws_revert_all(f, c, n, unseen, &not_reverted) > 0) return WS_REVIEW_AGAIN;    /* stopped: the review is read and shown again */
+   if (not_reverted == 0) ws_ck_settle();
    return WS_REVIEW_DONE;
   }
   if (k == 'F') {

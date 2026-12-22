@@ -995,12 +995,18 @@ The checkpoint's copies of your files live in `checkpoints/<time>-<pid>` below
 the editor's state folder (`~/.local/state/xwpe`). Each folder carries a small
 record of the editor that made it. When you answer the review of a run (keep,
 revert, commit, or every file one by one), or the review finds nothing, the
-folder is removed as the editor ends, or as the next checkpoint begins. A run
-whose review you never answered keeps its folder; the next start says so once
-in the assistant's pane, with the folder, and removes it after 30 days. At a
+folder is removed as the editor ends, or as the next checkpoint begins. A
+revert that failed is not an answer. The editor deletes only what you have
+answered: a run whose review you never answered keeps its folder, and no
+clock removes it. The next start says once in the assistant's pane how many
+such runs there are, how old the oldest is and how much space they take; type
+`/runs` to see each one and keep (`y`) or drop (`n`) it, eight at a time. At a
 start, the folders of editors that are gone and have nothing unreviewed are
-removed. The folder of an editor that still runs is never touched, and a
-folder the editor cannot judge (no record, or one from another version) stays.
+removed. The record names the editor by pid, start time, boot, host and pid
+namespace. The folder of an editor that still runs, or that this machine
+cannot tell is gone, is never touched. A folder with no record, one from
+another version, one copied by hand under another name, and one whose record
+names another folder, stay too.
 
 With no workspace folder (none, or a path too long for the system) nothing is
 inside the workspace: every write is asked about, and the guards of the

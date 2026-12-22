@@ -2,20 +2,24 @@
  *
  * Covers: the record this editor writes (its own pid, so a sweep leaves the folder alone), the sweep
  * of a start (a folder of an editor that is gone is removed when nothing waits for the user, kept when
- * unreviewed changes wait, and removed once those were kept their days), a folder with no record or a
- * record of another version left as it is, a link never followed, and the removal of a folder whose
- * subfolders a command made read-only.
+ * unanswered changes wait, however old it is, and counted for the one line the pane says), what is left
+ * alone because this machine cannot tell (another host, another pid namespace, another version, a name
+ * the editor does not give, a record that names another folder, no record, a link), the full disk that
+ * must never leave "settled" over newer copies, the list the user keeps or drops from, and the removal
+ * of a folder whose subfolders a command made read-only.
  *
  * The state folder is the test's own, below /var/tmp, removed by exact path; the user's is never read.
  */
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
-#include <time.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -44,6 +48,7 @@ int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_fi
 #define NO_SUCH_PID  2147483646ULL
 #define WATCHDOG_S   30
 #define DAY_S        86400L
+#define WORD_ROOM    1024
 
 static int fails;
 static char base[PATH_MAX], checkpoints[PATH_MAX];
@@ -60,8 +65,8 @@ static void chk_true(const char *what, int cond)
 static int open_one(const char *path, const struct stat *st, int flag, struct FTW *ftw)
 {
 	(void)ftw;
-	if (flag == FTW_D || flag == FTW_DNR) chmod(path, 0700);
 	(void)st;
+	if (flag == FTW_D || flag == FTW_DNR) chmod(path, 0700);
 	return 0;
 }
 
@@ -71,7 +76,6 @@ static int rm_one(const char *path, const struct stat *st, int flag, struct FTW 
 	return remove(path);
 }
 
-/** path_of - The full path of @name below the test's checkpoints folder. */
 static void path_of(char *out, size_t n, const char *name)
 {
 	snprintf(out, n, "%s/%s", checkpoints, name);
@@ -86,6 +90,34 @@ static int exists(const char *name)
 	return lstat(path, &st) == 0;
 }
 
+/** word_of - A string as a record's word. */
+static void word_of(const char *s, char *out, size_t n)
+{
+	if (wpe_journal_word_put(out, n, s, strlen(s)) == 0) out[0] = '\0';
+}
+
+static void host_word(char *out, size_t n)
+{
+	char host[256];
+
+	if (gethostname(host, sizeof host) != 0) host[0] = '\0';
+	host[sizeof host - 1] = '\0';
+	word_of(host, out, n);
+}
+
+static void pidns_word(char *out, size_t n)
+{
+	char link[256];
+	ssize_t len = readlink("/proc/self/ns/pid", link, sizeof link - 1);
+
+	if (len <= 0) {
+		snprintf(out, n, "-");
+		return;
+	}
+	link[len] = '\0';
+	word_of(link, out, n);
+}
+
 /** folder - Make a checkpoint's folder @name with one copy in it and a read-only subfolder. */
 static void folder(const char *name)
 {
@@ -97,7 +129,7 @@ static void folder(const char *name)
 	snprintf(file, sizeof file, "%s/0", path);
 	fp = fopen(file, "w");
 	if (fp) {
-		fputs("copy\n", fp);
+		fputs("copy copy copy\n", fp);
 		fclose(fp);
 	}
 	snprintf(sub, sizeof sub, "%s/ro", path);
@@ -105,23 +137,28 @@ static void folder(const char *name)
 	snprintf(file, sizeof file, "%s/ro/1", path);
 	fp = fopen(file, "w");
 	if (fp) {
-		fputs("copy\n", fp);
+		fputs("copy copy copy\n", fp);
 		fclose(fp);
 	}
 	chmod(sub, 0555);
 }
 
-/** dead_record - Write the record of an editor that is gone into folder @name, with @state ("settled", "unreviewed"
-    or any other word) and @version. */
-static void dead_record(const char *name, const char *state, const char *version)
+/** record_for - Write the record of folder @dir_name as an editor that is gone would, with every field
+    the caller wants to bend: @named is the folder the record names, @host and @pidns override this machine's
+    when not NULL, @state is the word, @version the record's. */
+static void record_for(const char *dir_name, const char *named, const char *host, const char *pidns,
+		       const char *state, const char *version)
 {
-	char path[PATH_MAX], boot[WPE_JOURNAL_BOOT_MAX], word[WPE_JOURNAL_BOOT_MAX * 3], text[512];
+	char path[PATH_MAX], boot[WPE_JOURNAL_BOOT_MAX], bword[WORD_ROOM], h[WORD_ROOM], p[WORD_ROOM], text[4096];
 	FILE *fp;
 
 	wpe_procid_boot(boot, sizeof boot);
-	if (wpe_journal_word_put(word, sizeof word, boot, strlen(boot)) == 0) word[0] = '\0';
-	snprintf(path, sizeof path, "%s/%s/%s", checkpoints, name, WPE_CKF_RECORD);
-	snprintf(text, sizeof text, "XWPE-JOURNAL ckdir %s\nowner %llu 1 %s\nstate %s\n", version, NO_SUCH_PID, word, state);
+	word_of(boot, bword, sizeof bword);
+	if (host) word_of(host, h, sizeof h); else host_word(h, sizeof h);
+	if (pidns) word_of(pidns, p, sizeof p); else pidns_word(p, sizeof p);
+	snprintf(path, sizeof path, "%s/%s/%s", checkpoints, dir_name, WPE_CKF_RECORD);
+	snprintf(text, sizeof text, "XWPE-JOURNAL ckdir %s\nowner %llu 1 %s\nhost %s\npidns %s\nfolder %s\nstate %s\n",
+		 version, NO_SUCH_PID, bword, h, p, named, state);
 	fp = fopen(path, "w");
 	if (!fp) {
 		printf("FAIL: open %s: %s\n", path, strerror(errno));
@@ -133,7 +170,11 @@ static void dead_record(const char *name, const char *state, const char *version
 	chmod(path, 0600);
 }
 
-/** age_record - Make the record of folder @name older by @days days. */
+static void dead_record(const char *name, const char *state)
+{
+	record_for(name, name, NULL, NULL, state, WPE_CKF_VERSION);
+}
+
 static void age_record(const char *name, long days)
 {
 	char path[PATH_MAX];
@@ -145,93 +186,160 @@ static void age_record(const char *name, long days)
 	utimensat(AT_FDCWD, path, ts, 0);
 }
 
+static int record_says(const char *name, const char *needle)
+{
+	char path[PATH_MAX], text[4096];
+	FILE *fp;
+	size_t n;
+
+	snprintf(path, sizeof path, "%s/%s/%s", checkpoints, name, WPE_CKF_RECORD);
+	fp = fopen(path, "r");
+	if (!fp) return 0;
+	n = fread(text, 1, sizeof text - 1, fp);
+	fclose(fp);
+	text[n] = '\0';
+	return strstr(text, needle) != NULL;
+}
+
 static void test_a_folder_of_a_running_editor_is_never_touched(void)
 {
 	char leaf[PATH_MAX];
+	WpeCkfSummary s;
 
-	folder("run-a");
-	folder("run-b");
-	snprintf(leaf, sizeof leaf, "%s/run-a", WPE_CKF_SUB);
+	folder("1-1");
+	folder("2-2");
+	snprintf(leaf, sizeof leaf, "%s/1-1", WPE_CKF_SUB);
 	chk_true("mark unreviewed", wpe_ckf_mark(leaf, WPE_CKF_UNREVIEWED) == 0);
-	snprintf(leaf, sizeof leaf, "%s/run-b", WPE_CKF_SUB);
+	snprintf(leaf, sizeof leaf, "%s/2-2", WPE_CKF_SUB);
 	chk_true("mark settled", wpe_ckf_mark(leaf, WPE_CKF_SETTLED) == 0);
+	chk_true("the record names its folder", record_says("2-2", "folder 2-2\n"));
 	wpe_ckf_sweep(time(NULL));
-	chk_true("a running editor's unreviewed folder stays", exists("run-a"));
-	chk_true("a running editor's settled folder stays", exists("run-b"));
-	chk_true("a running editor's folder is not named", wpe_ckf_left_take(leaf, sizeof leaf, &(int){0}) == 0);
+	chk_true("a running editor's unreviewed folder stays", exists("1-1"));
+	chk_true("a running editor's settled folder stays", exists("2-2"));
+	chk_true("a running editor's folder is not counted", wpe_ckf_summary_take(&s) == 0);
 }
 
-static void test_a_folder_of_an_editor_that_is_gone_goes_unless_changes_wait(void)
+static void test_a_settled_folder_goes_and_an_unanswered_one_never_goes_by_a_clock(void)
 {
-	char said[PATH_MAX];
-	int more = -1;
+	WpeCkfSummary s;
 
-	folder("gone-settled");
-	dead_record("gone-settled", "settled", "1");
-	folder("gone-unreviewed");
-	dead_record("gone-unreviewed", "unreviewed", "1");
-	folder("gone-old");
-	dead_record("gone-old", "unreviewed", "1");
-	age_record("gone-old", WPE_CKF_KEEP_DAYS + 1);
-	folder("gone-recent");
-	dead_record("gone-recent", "unreviewed", "1");
-	age_record("gone-recent", WPE_CKF_KEEP_DAYS - 1);
+	folder("10-10");
+	dead_record("10-10", "settled");
+	folder("11-11");
+	dead_record("11-11", "unreviewed");
+	age_record("11-11", 400);
+	folder("12-12-modes");
+	dead_record("12-12-modes", "unreviewed");
+	age_record("12-12-modes", 2);
 	wpe_ckf_sweep(time(NULL));
-	chk_true("a settled folder is removed, a read-only subfolder too", !exists("gone-settled"));
-	chk_true("an unreviewed folder stays", exists("gone-unreviewed"));
-	chk_true("an unreviewed folder past its days is removed", !exists("gone-old"));
-	chk_true("an unreviewed folder inside its days stays", exists("gone-recent"));
-	chk_true("the first kept folder is named", wpe_ckf_left_take(said, sizeof said, &more) == 1 && strstr(said, "gone-") != NULL);
-	chk_true("the second kept folder is named", wpe_ckf_left_take(said, sizeof said, &more) == 1 && more == 0);
-	chk_true("nothing more is named", wpe_ckf_left_take(said, sizeof said, &more) == 0);
+	chk_true("a settled folder is removed, a read-only subfolder too", !exists("10-10"));
+	chk_true("an unreviewed folder 400 days old stays", exists("11-11"));
+	chk_true("a recent unreviewed folder stays", exists("12-12-modes"));
+	chk_true("they are counted once", wpe_ckf_summary_take(&s) == 1 && s.count == 2 && s.bytes > 0);
+	chk_true("the oldest is the old one", s.oldest <= time(NULL) - 399 * DAY_S);
+	chk_true("it is told once", wpe_ckf_summary_take(&s) == 0);
 }
 
-static void test_what_cannot_be_judged_stays(void)
+static void test_what_this_machine_cannot_tell_stays(void)
 {
 	char link[PATH_MAX], target[PATH_MAX];
+	WpeCkfSummary s;
 
-	folder("no-record");
-	folder("other-version");
-	dead_record("other-version", "settled", "2");
-	folder("odd-state");
-	dead_record("odd-state", "who-knows", "1");
-	path_of(target, sizeof target, "link-target");
-	folder("link-target");
-	dead_record("link-target", "settled", "1");
-	path_of(link, sizeof link, "a-link");
+	(void)wpe_ckf_drop(WPE_CKF_SUB "/11-11");      /* what the test before kept is not this test's count */
+	(void)wpe_ckf_drop(WPE_CKF_SUB "/12-12-modes");
+	folder("20-20");
+	record_for("20-20", "20-20", "another-host", NULL, "settled", WPE_CKF_VERSION);
+	folder("21-21");
+	record_for("21-21", "21-21", NULL, "pid:[1]", "settled", WPE_CKF_VERSION);
+	folder("22-22");
+	record_for("22-22", "22-22", NULL, NULL, "settled", "1");
+	folder("copy-of-23");
+	record_for("copy-of-23", "copy-of-23", NULL, NULL, "settled", WPE_CKF_VERSION);
+	folder("24-24");
+	record_for("24-24", "99-99", NULL, NULL, "settled", WPE_CKF_VERSION);
+	folder("25-25");
+	folder("26-26");
+	dead_record("26-26", "who-knows");
+	path_of(target, sizeof target, "27-27");
+	folder("27-27");
+	dead_record("27-27", "settled");
+	path_of(link, sizeof link, "28-28");
 	if (symlink(target, link) != 0) {
 		printf("FAIL: symlink: %s\n", strerror(errno));
 		fails++;
 	}
 	wpe_ckf_sweep(time(NULL));
-	chk_true("a folder with no record stays", exists("no-record"));
-	chk_true("a record of another version stays", exists("other-version"));
-	chk_true("a record that says something else stays", exists("odd-state"));
-	chk_true("a link is not followed", !exists("link-target") || exists("a-link"));
-	chk_true("the link itself is left", exists("a-link"));
+	chk_true("another host stays", exists("20-20"));
+	chk_true("another pid namespace stays", exists("21-21"));
+	chk_true("another version stays", exists("22-22"));
+	chk_true("a folder copied by hand under another name stays", exists("copy-of-23"));
+	chk_true("a record that names another folder stays", exists("24-24"));
+	chk_true("a folder with no record stays", exists("25-25"));
+	chk_true("a record that says something else stays", exists("26-26"));
+	chk_true("the link itself is left", exists("28-28"));
+	chk_true("none of them is counted", wpe_ckf_summary_take(&s) == 0);
 }
 
 static void test_a_drop_never_follows_a_link(void)
 {
-	char leaf[PATH_MAX], keep[PATH_MAX];
+	char leaf[PATH_MAX], keep[PATH_MAX], link[PATH_MAX];
 
-	folder("keep-me");
-	path_of(keep, sizeof keep, "keep-me");
-	snprintf(leaf, sizeof leaf, "%s/via-link", WPE_CKF_SUB);
-	{
-		char link[PATH_MAX];
-
-		path_of(link, sizeof link, "via-link");
-		if (symlink(keep, link) != 0) {
-			printf("FAIL: symlink: %s\n", strerror(errno));
-			fails++;
-		}
+	folder("30-30");
+	path_of(keep, sizeof keep, "30-30");
+	snprintf(leaf, sizeof leaf, "%s/31-31", WPE_CKF_SUB);
+	path_of(link, sizeof link, "31-31");
+	if (symlink(keep, link) != 0) {
+		printf("FAIL: symlink: %s\n", strerror(errno));
+		fails++;
 	}
 	chk_true("a drop of a link is refused", wpe_ckf_drop(leaf) != 0);
-	chk_true("what the link leads to is untouched", exists("keep-me"));
-	snprintf(leaf, sizeof leaf, "%s/keep-me", WPE_CKF_SUB);
-	chk_true("a drop of a folder removes it", wpe_ckf_drop(leaf) == 0 && !exists("keep-me"));
+	chk_true("what the link leads to is untouched", exists("30-30"));
+	snprintf(leaf, sizeof leaf, "%s/30-30", WPE_CKF_SUB);
+	chk_true("a drop of a folder removes it", wpe_ckf_drop(leaf) == 0 && !exists("30-30"));
 	chk_true("a drop of what is not there is no failure", wpe_ckf_drop(leaf) == 0);
+}
+
+static void test_a_full_disk_never_leaves_settled_over_newer_copies(void)
+{
+	char leaf[PATH_MAX];
+	struct rlimit old, none;
+
+	getrlimit(RLIMIT_FSIZE, &old);
+	none.rlim_cur = 1;
+	none.rlim_max = old.rlim_max;
+	folder("40-40");
+	snprintf(leaf, sizeof leaf, "%s/40-40", WPE_CKF_SUB);
+	chk_true("the first record", wpe_ckf_mark(leaf, WPE_CKF_SETTLED) == 0 && record_says("40-40", "state settled"));
+	signal(SIGXFSZ, SIG_IGN);
+	setrlimit(RLIMIT_FSIZE, &none);
+	chk_true("the write that cannot be made says so", wpe_ckf_mark(leaf, WPE_CKF_UNREVIEWED) != 0);
+	setrlimit(RLIMIT_FSIZE, &old);
+	chk_true("unreviewed could not be written: no record says settled", !record_says("40-40", "state settled"));
+	chk_true("the folder stays", exists("40-40"));
+	chk_true("a record that is written again says what it says", wpe_ckf_mark(leaf, WPE_CKF_UNREVIEWED) == 0 &&
+		 record_says("40-40", "state unreviewed"));
+	setrlimit(RLIMIT_FSIZE, &none);
+	chk_true("settled that cannot be written is not said", wpe_ckf_mark(leaf, WPE_CKF_SETTLED) != 0 &&
+		 !record_says("40-40", "state settled"));
+	setrlimit(RLIMIT_FSIZE, &old);
+}
+
+static void test_the_list_is_oldest_first_and_counts_what_it_cannot_hold(void)
+{
+	WpeCkfRun run[3];
+	char name[64];
+	int i, total;
+
+	for (i = 50; i < 55; i++) {
+		snprintf(name, sizeof name, "%d-%d", i, i);
+		folder(name);
+		dead_record(name, "unreviewed");
+		age_record(name, 10 - (i - 50));
+	}
+	total = wpe_ckf_runs(run, 3);	chk_true("all of them are counted", total >= 5);
+	chk_true("the oldest comes first", strstr(run[0].leaf, "50-50") != NULL && run[0].made <= run[1].made && run[1].made <= run[2].made);
+	chk_true("each has a size", run[0].bytes > 0);
+	chk_true("the leaf can be dropped", wpe_ckf_drop(run[0].leaf) == 0 && !exists("50-50"));
 }
 
 int main(void)
@@ -251,9 +359,11 @@ int main(void)
 	mkdir(state, 0700);
 	mkdir(checkpoints, 0700);
 	test_a_folder_of_a_running_editor_is_never_touched();
-	test_a_folder_of_an_editor_that_is_gone_goes_unless_changes_wait();
-	test_what_cannot_be_judged_stays();
+	test_a_settled_folder_goes_and_an_unanswered_one_never_goes_by_a_clock();
+	test_what_this_machine_cannot_tell_stays();
 	test_a_drop_never_follows_a_link();
+	test_a_full_disk_never_leaves_settled_over_newer_copies();
+	test_the_list_is_oldest_first_and_counts_what_it_cannot_hold();
 	nftw(base, open_one, 16, FTW_PHYS);
 	nftw(base, rm_one, 16, FTW_DEPTH | FTW_PHYS);
 	if (fails) {
