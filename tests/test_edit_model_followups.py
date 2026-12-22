@@ -339,6 +339,23 @@ def test_the_dump_says_how_the_last_action_was_cut_in_records(tmp_path):
 
 # @scenario SC-edit-model-26
 @pytest.mark.parametrize("name", ["t.txt", "t.c"])
+def test_a_mark_on_the_row_a_return_made_goes_back_to_the_end_of_the_row(tmp_path, name):
+    """Return at the end of the last row, a block marked on the new row, then
+    Ctrl-U: the row goes and the block goes back to where the break stood,
+    the end of the row above, not to the start of it."""
+    with EditSession(str(tmp_path), "int a;\n#}\n", filename=name) as s:
+        s.send(keymap.keys_for(keymap.STYLE_OLD, "down"))
+        s.send(keymap.keys_for(keymap.STYLE_OLD, "end"))
+        for action in ("enter", "block_begin", "block_end"):
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+        assert (got.mb, got.me) == ((2, 0), (2, 0))
+        got = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo")).win
+    assert [d for _e, d in got.lines] == [b"int a;", b"#}"]
+    assert (got.mb, got.me) == ((1, 2), (1, 2)), (got.mb, got.me)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("name", ["t.txt", "t.c"])
 def test_the_block_after_the_undo_of_a_tab_that_took_no_blanks_out_stays_where_it_is(
         tmp_path, name):
     """A Tab that put in one tab and took nothing out is one record, so its

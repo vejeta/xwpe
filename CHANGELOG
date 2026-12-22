@@ -89,6 +89,9 @@ Bugs fixed in 1.6.x:
   set it and a stray one could stop it in the first file.  Each file's list
   now goes out as its own request before the program runs, and a line the
   adapter refuses is marked in the file it belongs to.
+* Ctrl-U after a Return at the end of a row moved a block mark that stood on
+  the new row to the start of the last row of the text, or of the row below,
+  instead of back to where the line break was, the end of the row above.
 * Joining two lines (Delete at the end of a row, Backspace at the start of
   one, Ctrl-T at the end of a row, typing over a selection that crosses the
   break) left a breakpoint standing in the middle of a line when the joined

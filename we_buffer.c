@@ -4464,6 +4464,16 @@ static void buffer_span_point(BUFFER *b, int span, int offset, POINT *p)
 {
  int y = span;
 
+ /* A negative offset names a byte of the rows above the span (a change that
+    began in a row the record cut off its head): the end of that row, where
+    its line break stood, never the start of a row below it. */
+ while (offset < 0 && y > 0)
+ {
+  y--;
+  offset += b->bf[y].nrc;
+ }
+ if (offset < 0)
+  offset = 0;
  while (y < b->mxlines - 1 && offset >= b->bf[y].nrc)
  {
   offset -= b->bf[y].nrc;
