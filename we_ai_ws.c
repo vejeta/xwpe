@@ -6881,6 +6881,11 @@ static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const ch
  }
  ws_hook_room_use(&use, answers, &ask, stage);
  if (ws_hook_wait_begin(&w, cmd, stage, &use) != 0) {
+  if (wpe_ai_capture_start_errno() == ECANCELED) {
+   r->how = WS_HOOKS_STOPPED;                 /* Esc ended the wait for the command the user stopped: said as a stop */
+   r->said = ws_strdup("");
+   return -1;
+  }
   ws_say_failed(f, "run", "your hooks", "they could not be started");
   return -1;
  }

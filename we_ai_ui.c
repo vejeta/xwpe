@@ -6785,6 +6785,8 @@ static void ai_hook_report_command_too_long(FENSTER *f, const char *shown)
 
 /** What the pane says of a hook that was ended before it finished. */
 #define AI_HOOK_STOPPED_LINE "[hook] stopped before it ended (buffer kept as the assistant left it)"
+/** What the pane says of a hook stopped while it waited for the command the user had stopped to leave. */
+#define AI_HOOK_WAIT_STOPPED_LINE "[hook] stopped before it started: it waited for the command you stopped to leave (buffer kept as the assistant left it)"
 /** What the pane says of a hook's result that was dropped: the text moved on, or its copy could not be read. */
 #define AI_HOOK_NOT_APPLIED_LINE "[hook] result not applied: the text changed meanwhile or the copy could not be read (the accepted text stays)"
 /** What a hook that could not be started is told as, in the pane's failure line. */
@@ -6914,6 +6916,10 @@ static int ai_hook_launch(ai_hook_run *run)
   return 0;
  }
  run->capture = wpe_ai_capture_start_hook(cmd, e_ai_tool_timeout, ai_hook_run_done, run);
+ if (!run->capture && wpe_ai_capture_start_errno() == ECANCELED) {
+  ai_pane(run->pane, AI_HOOK_WAIT_STOPPED_LINE, AI_ROLE_MACHINERY, 0);      /* Esc ended the wait: not a hook that failed */
+  return 0;
+ }
  if (!run->capture) {
   ai_hook_report_failure(run->pane, run->shown, AI_HOOK_NOT_STARTED_STATUS, AI_HOOK_NOT_STARTED_OUTPUT);
   return 0;
@@ -18439,6 +18445,8 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
 #define AI_TOOL_LOOK_LATE_RESULT "TOOL ERROR: not started: the check of the index before the command did not answer in time"
 #define AI_TOOL_LOOK_STOPPED_RESULT "TOOL ERROR: not started: stopped by the user"
 #define AI_TOOL_LOOK_STOPPED_LINE "[agent] stopped while the index was checked before the command; the command was not started"
+/** What the pane says when Esc stopped the wait for the command the user had stopped before: not the index check. */
+#define AI_TOOL_LEASE_STOPPED_LINE "[agent] stopped while the command waited for the one you stopped to leave; the command was not started"
 
 /* Who is told when the page has come: the task, and how to go on with it. */
 typedef void (*ai_page_done_fn)(ai_async_op *op, char *result,
@@ -18819,7 +18827,10 @@ static enum ai_tool_step ai_tool_command_stopped(char **text)
 {
  g_ai_page.op->stop_asked = 1;
  wpe_ai_trace("agent step stopped");
- ai_pane(g_ai_page.op->f, AI_TOOL_LOOK_STOPPED_LINE, AI_ROLE_MACHINERY, 0);
+ if (wpe_contain_start_not_made() == WPE_CONTAIN_NOT_MADE_STOPPED)
+  ai_pane(g_ai_page.op->f, AI_TOOL_LEASE_STOPPED_LINE, AI_ROLE_MACHINERY, 0);
+ else
+  ai_pane(g_ai_page.op->f, AI_TOOL_LOOK_STOPPED_LINE, AI_ROLE_MACHINERY, 0);
  return ai_step_result(text, strdup(AI_TOOL_LOOK_STOPPED_RESULT));
 }
 
