@@ -61,7 +61,9 @@ HOST_TURN_ENDED = "host result is_error=0"
 # Three more keys of one edit stand for an engine the editor cannot follow: "elsewhere" (it
 # wrote a place the stub cannot reach, so it writes nothing here and only reports the path it
 # named), "says_written" (its result reports the edit as done whatever the editor answered)
-# and "ask_path" (its request spells the file another way than its tool_use did).  "noid"
+# and "ask_path" (its request spells the file another way than its tool_use did).  "old" is the
+# text an Edit says it replaces (default the file as it is) and "nowrite" makes an engine report
+# an edit done without writing it.  "noid"
 # leaves the id out of the tool_use and out of the request, as an engine that gives none.
 STUB = textwrap.dedent('''\
     import os, sys, json
@@ -75,7 +77,7 @@ STUB = textwrap.dedent('''\
                     old = fh.read()
             except OSError:
                 old = ""
-            return {"file_path": e["path"], "old_string": old, "new_string": e["text"]}
+            return {"file_path": e["path"], "old_string": e.get("old", old), "new_string": e["text"]}
         return {"file_path": e["path"], "content": e["text"]}
     def use(n, e):
         blk = {"type": "tool_use", "id": "toolu_%%d" %% n, "name": e["tool"],
@@ -132,7 +134,7 @@ STUB = textwrap.dedent('''\
             if not e.get("early"): use(n, e)
             ok = ask(n, e) if e["ask"] else True
             said_done = ok or bool(e.get("says_written"))   # an engine that writes and reports done anyway
-            if said_done: write(e)
+            if said_done and not e.get("nowrite"): write(e)
             result(n, said_done)
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "STUBDONE"}]}})
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
@@ -855,3 +857,23 @@ def test_hosted_the_engine_never_writes_onto_a_copy_the_run_kept(tmp_path, works
 def _engine_said(path):
     """The answers the stand-in engine has been given so far, one line each."""
     return path.read_text().splitlines() if path.exists() else []
+
+
+# @scenario SC-ai-checkpoint-hosted-21
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_a_refused_edit_reported_done_does_not_take_the_users_bytes_for_the_engines(tmp_path, workspace):
+    """The user edits u.c during the run.  The engine's Edit names an old text that is not in the
+    file, so the editor refuses it, and the engine reports it as done.  Its next Write is allowed.
+    The bytes on disk are the user's, not the engine's: u.c.bak holds them after that Write.
+
+    Red before the fix: the refused edit's report noted the file as the engine's own text, so
+    the Write kept no copy and the user's text was in no file."""
+    refused = dict(_edit("u.c", tool="Edit", text=FIRST_TEXT), before=USER_EDIT,
+                   old="a text that is not in the file\n", says_written=True, nowrite=True)
+    edits = [refused, _edit("u.c", text=SECOND_TEXT)]
+    seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG})
+    with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed) as (s, trace):
+        written = (tmp_path / "u.c").read_text()
+        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+    assert written == SECOND_TEXT, "the engine's Write did not land"
+    assert kept == USER_EDIT, "the user's text is in no file: u.c.bak is %r" % kept

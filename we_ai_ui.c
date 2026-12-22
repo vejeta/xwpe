@@ -22670,9 +22670,14 @@ static void host_ev_denied_written(const char *path, const char *sha, void *ud)
 {
  FENSTER *f = ud;
  char line[WPE_AI_REFUSAL_LINE_MAX];
+ char place[WPE_PATH_RESOLVED_MAX];
  if (WPE_FMT_SHOWN(line, "an edit you refused was reported as done: %s", path ? path : "") != WPE_FMT_FAILED)
   wpe_ai_pane_error(f, line);
- host_ev_written(path, sha, ud);
+ if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) {
+  host_say_unplaced_edit(f, path);
+  return;
+ }
+ wpe_ai_checkpoint_changed(f, place, WPE_AI_WRITER_HOSTED);
 }
 
 static const wpe_host_events g_host_ev = {

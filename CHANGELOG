@@ -2313,7 +2313,9 @@ Changes
   refused is not listed as written, and the way its request spelled the
   file decides nothing.  If the engine reports an edit you refused as done
   anyway, the pane says "an edit you refused was reported as done: <path>"
-  and the review lists the file as changed, no copy.
+  and the review lists the file as changed, no copy.  Such a report no
+  longer makes the editor take the file's bytes for the engine's own, so
+  your own text is kept in a .bak by the engine's next allowed write.
 
 * A command the sandbox could not start no longer gives the model whatever a
   sandbox program happened to write on the way.  The sandbox's helper now

@@ -2460,6 +2460,24 @@ static void ws_note_file_as_written(const char *path, const char *sha)
 }
 
 /**
+ * ws_declare_changed - List a file as changed, no copy, and say so once in the pane.
+ * @f: any window of the editor; @path: the file; @who: the writer (a trace word).
+ *
+ * A file the checkpoint holds a copy of, or that git holds, needs nothing: the review shows its diff.
+ */
+static void ws_declare_changed(FENSTER *f, const char *path, WpeAiWriter who)
+{
+ WsDoorFacts x;
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+ ws_door_facts(path, &x);
+ if (x.then == WPE_CK_THEN_HELD || x.then == WPE_CK_THEN_ABSENT) return;
+ if (wpe_ckrec_declared(ck_rec, path)) return;
+ wpe_ckrec_declare(ck_rec, path, NULL);
+ if (wpe_ckrec_wrote_sentence(line, sizeof line, path) > 0) wpe_ai_pane_error(f, line);
+ wpe_ai_trace("checkpoint wrote %s writer=%d", path, (int)who);
+}
+
+/**
  * wpe_ai_checkpoint_wrote - A write the editor learned of after it happened.
  * @f: any window of the editor; @path: the file written; @who: the writer (a trace word); @sha:
  * the digest of the text the writer sent, or NULL (see ws_note_file_as_written).
@@ -2473,16 +2491,25 @@ static void ws_note_file_as_written(const char *path, const char *sha)
  */
 void wpe_ai_checkpoint_wrote(FENSTER *f, const char *path, WpeAiWriter who, const char *sha)
 {
- WsDoorFacts x;
- char line[WPE_AI_REFUSAL_LINE_MAX];
  if (!ck_mode || !ck_rec) return;
  ws_note_file_as_written(path, sha);
- ws_door_facts(path, &x);
- if (x.then == WPE_CK_THEN_HELD || x.then == WPE_CK_THEN_ABSENT) return;
- if (wpe_ckrec_declared(ck_rec, path)) return;
- wpe_ckrec_declare(ck_rec, path, NULL);
- if (wpe_ckrec_wrote_sentence(line, sizeof line, path) > 0) wpe_ai_pane_error(f, line);
- wpe_ai_trace("checkpoint wrote %s writer=%d", path, (int)who);
+ ws_declare_changed(f, path, who);
+}
+
+/**
+ * wpe_ai_checkpoint_changed - A file changed that the editor knows nothing of but its name.
+ * @f: any window of the editor; @path: the file; @who: the writer (a trace word).
+ *
+ * What the user gets: the review lists the file as changed, with no copy, and the pane says so once,
+ * as for any write the editor learned of afterwards.  Unlike wpe_ai_checkpoint_wrote it does not
+ * take the bytes on disk for the text the engine's own write left: whose bytes they are is not
+ * known (an edit the user refused, reported as done), so the next write over them keeps the text
+ * in a .bak instead of losing the user's own.
+ */
+void wpe_ai_checkpoint_changed(FENSTER *f, const char *path, WpeAiWriter who)
+{
+ if (!ck_mode || !ck_rec) return;
+ ws_declare_changed(f, path, who);
 }
 
 /* The checkpoint is one family the user waits for: its gits share one box, one Esc and one limit
