@@ -3081,8 +3081,7 @@ Changes
   Keep Final newline with it.  The Borland style is unchanged.  The key
   tables in the manual are generated from the editor's own table, say what
   to press where a terminal keeps a key (GNOME Terminal and Konsole keep
-  several), and list the 1.6 CUA keys that now do something else (F5, Ctrl-F5,
-  F2, Ctrl-F6) or nothing.  What each terminal sends was measured and is
+  several).  What each terminal sends was measured and is
   recorded in docs/chapters/keys-delivery.txt.
 
 * More of the Modern keys: Ctrl-Home and Ctrl-End go to the start and the end
@@ -3101,29 +3100,46 @@ Changes
   and Insert are rows of the key table now, so they are in the generated key
   reference.
 
-* The keys that changed since 1.6, one by one.  What the 1.6 CUA style did, and
-  what the Modern style does now:
-    - Ctrl-L: Size/Move, now Mark line.
-    - F2: File manager, now Rename.
-    - Alt-X: Close window, now Quit.
-    - Shift-F5: Tile, now Quit debugger.
-    - Ctrl-F6: Next window, now Show stack.
-    - F9: Make, now Toggle breakpoint (Make is Alt-M and Ctrl-Shift-B).
-    - Ctrl-G: Debugger, now Go to line.
-    - Ctrl-F10: Run/Continue, now Go to cursor.
-    - F5: Toggle breakpoint, now Run/Continue.
-    - Ctrl-F5: Make watch, now Run.
-    - Ctrl-O: Editing commands, now the file manager.
-    - Ctrl-Delete: Delete block, now Delete word right.
-    - Alt-Backspace: Undo, now Delete word left.
-    - Ctrl-R: Redo, now Replace (Redo is Ctrl-Y).
-    - Alt-F2: Save, now Size/Move (Save is Ctrl-S).
-    - Shift-F3: Replace, now Find previous.
-  These 1.6 keys do nothing now, and their menu entries stay: Shift-F2, Alt-Z,
-  Shift-F4, Shift-F6, Ctrl-F3, Alt-Shift-Backspace and Alt-F3.  In both styles
-  the assistant's menu is on Alt-A (it was on Alt-G, which hid Go to Line) and
-  Execute Make is on Alt-K (it was on Alt-A).  The key
-  tables of the manual list all of this from the editor's own table.
+* Keys.  Every key that does something else than in 1.6.9, one line each: what
+  it did, what it does now, and how to get the old one back.  The key tables
+  of the manual are generated from the editor's own table and list all of it.
+  The Borland style:
+    - Alt-A made the program (Execute Make); it opens the assistant now.
+      Execute Make is Alt-K, and Alt-M builds as before.
+    - Ctrl-Page Up on the first line did nothing; it goes to the first column.
+    - Ctrl-F3, Ctrl-F5, Ctrl-F10, Alt-F2 and Ctrl-Delete did nothing in many
+      terminals; they act in every terminal now, as the tables say.
+    - Ctrl-F6, Ctrl-F2 and the other debugger keys did nothing without a
+      session; the status row says "No debug session".
+  The Modern style, which replaces the 1.6 CUA style.  Choose Borland in
+  Options > Editor > Keys (or start with --keys borland) for the Borland keys;
+  the CUA style itself is gone, and each line names where its old command is:
+    - Ctrl-L was Size/Move, is Mark line (Size/Move: Alt-F2).
+    - F2 was the file manager, is Rename (file manager: Ctrl-O).
+    - Alt-X was Close window, is Quit (Close window: Ctrl-W, Ctrl-F4).
+    - Shift-F5 was Tile, is Quit debugger (Tile: Window menu).
+    - Ctrl-F6 was Next window, is Show stack (Next window: F6, Ctrl-Tab).
+    - F9 was Make, is Toggle breakpoint (Make: Alt-M, Ctrl-Shift-B).
+    - Ctrl-G was the debugger prefix, is Go to line (Debug menu, Alt-D).
+    - Ctrl-F10 was Run/Continue, is Go to cursor (Run/Continue: F5).
+    - F5 was Toggle breakpoint, is Run/Continue (Toggle breakpoint: F9).
+    - Ctrl-F5 was Make watch, is Run (Make watch: Ctrl-F7).
+    - Ctrl-O was the Editing prefix, is the file manager (the prefix is gone;
+      its commands are in the menus).
+    - Ctrl-Delete was Delete block, is Delete word right (Delete block: Ctrl-K Y).
+    - Alt-Backspace was Undo, is Delete word left (Undo: Ctrl-Z, Ctrl-U).
+    - Ctrl-R was Redo, is Replace (Redo: Ctrl-Y, Ctrl-Shift-Z).
+    - Alt-F2 was Save, is Size/Move (Save: Ctrl-S).
+    - Shift-F3 was Replace, is Find previous (Replace: Ctrl-R, Ctrl-H).
+    - Ctrl-Page Up and Ctrl-Page Down went to the start and the end of the
+      text; they bring the previous and the next window (Ctrl-Home and Ctrl-End
+      go to the start and the end of the text).
+    - Alt-Up and Alt-Down paged; they move the line (still page in a window
+      whose text cannot change).
+    - Shift-Tab did nothing in a text window; it takes a step of indent off.
+    - Shift-F2, Alt-Z, Shift-F4, Shift-F6, Ctrl-F3, Alt-Shift-Backspace and
+      Alt-F3 did a command each and do nothing now; the command is still in
+      its menu (Redo is Ctrl-Y, Find is Ctrl-F).
 
 * The menus are the same in both key sets; the key beside each item is the
   key of the set in use.  Block > Mark Word marks the word under the cursor
@@ -3216,8 +3232,7 @@ Changes
   breakpoints with them, and Ctrl-Shift-Alt-Up and Down copy them.  Shift-Tab
   takes a step of indent off the selected lines or the cursor's line.
   Ctrl-PgDn and Ctrl-PgUp bring the next and the previous window to the
-  front (they went to the start and the end of the text; Ctrl-Home and
-  Ctrl-End do that in the Modern style).  Ctrl-Shift-Tab is the previous
+  front.  Ctrl-Shift-Tab is the previous
   window too, the inverse of Ctrl-Tab, in a terminal that reports the key
   and on X11 and Wayland; in the Borland and old styles, and where a terminal
   sends only Shift-Tab, it stays Shift-Tab.  The palette has a Set Marker

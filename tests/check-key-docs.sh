@@ -284,8 +284,40 @@ menu_self_test() {
   return 0
 }
 
+# notes_missing CHANGES NOTES: each key of the list of keys the Modern style
+# changed (the @item @kbd{KEY} rows of CHANGES) that the Keys entry of the
+# release notes NOTES does not name.  The entry runs from the line "* Keys."
+# to the next line that starts a bullet.  Delete is also read as Del.
+notes_missing() {
+  awk '
+    FNR == NR && /^@item @kbd[{]/ { k = $0; sub(/^@item @kbd[{]/, "", k); sub(/[}].*$/, "", k); keys[++n] = k; next }
+    FNR == NR { next }
+    /^\* Keys[.]/ { in_keys = 1; next }
+    /^\* / { in_keys = 0 }
+    in_keys { text = text " " $0 }
+    END {
+      for (i = 1; i <= n; i++) {
+        k = keys[i]; alt = k; sub(/Del$/, "Delete", alt)
+        if (index(text, k " ") == 0 && index(text, k ",") == 0 && index(text, alt " ") == 0 && index(text, k "\n") == 0 && index(text, alt ",") == 0)
+          print k
+      }
+    }' "$1" "$2"
+}
+
+# The rule on a fixture: a changed key the notes do not name is reported.
+notes_self_test() {
+  printf '%s\n' '@item @kbd{Ctrl-F13} @tab was @tab now' '@item @kbd{F2} @tab was @tab now' > "$WORK/fixture/changes.texi"
+  printf '%s\n' '* Keys.  Notes.' '    - F2 was the file manager.' '' '* Other.' '  Ctrl-F13 here is not in the entry.' > "$WORK/fixture/notes"
+  if [ "$(notes_missing "$WORK/fixture/changes.texi" "$WORK/fixture/notes")" != "Ctrl-F13" ]; then
+    echo "check-key-docs: FAIL, canary: a changed key missing from the release notes was not reported"
+    return 1
+  fi
+  return 0
+}
+
 self_test || exit $BAD
 menu_self_test || exit $BAD
+notes_self_test || exit $BAD
 [ "$SELFTEST_ONLY" = 1 ] && { echo "check-key-docs: the self-test passed"; exit 0; }
 
 FILES=
@@ -315,6 +347,14 @@ if [ ! -s "$WORK/names" ]; then
   exit $BAD
 fi
 unknown < "$WORK/names" > "$WORK/unknown"
+if [ -f "$SRCDIR/CHANGELOG" ] && [ -f "$SRCDIR/docs/chapters/keys-modern-changes.texi" ]; then
+  notes_missing "$SRCDIR/docs/chapters/keys-modern-changes.texi" "$SRCDIR/CHANGELOG" > "$WORK/notes-missing"
+  if [ -s "$WORK/notes-missing" ]; then
+    echo "check-key-docs: FAIL, the release notes' Keys entry (CHANGELOG) does not name a key the Modern style changed:"
+    cat "$WORK/notes-missing"
+    exit $BAD
+  fi
+fi
 menu_letters "$SRCDIR/docs/chapters/interface.texi" > "$WORK/menu-letters"
 if [ -s "$WORK/menu-letters" ]; then
   echo "check-key-docs: FAIL, docs/chapters/interface.texi lists a menu item with a letter the menu does not have:"
