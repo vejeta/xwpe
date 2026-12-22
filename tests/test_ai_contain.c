@@ -1020,6 +1020,148 @@ static void test_one_writable_view_runs_at_a_time(void)
 	read_all(&second, out, sizeof out);
 }
 
+/* The command a let-go row starts: it says it is there, ignores the end signal the editor sends it,
+   leaves a measured moment later, and writes the file that says when it went.  The moment is well
+   inside the end ladder's polite grace, so what ends it is its own exit and never the ladder's
+   SIGKILL.  A signal set to be ignored stays ignored in the sleep it is waiting for. */
+#define LET_GO_LEAVE_FMT "echo r > '%s'; trap '' TERM; sleep 0.4 & wait; echo gone > '%s'; exit 0"
+/* A command that is still in the workspace when the end ladder's whole span has passed. */
+#define LET_GO_STAY_SCRIPT "while :; do sleep 0.2; done"
+/* The line a start writes into the trace when it waited for a command the editor let go. */
+#define LET_GO_WAITED "waited for a command let go"
+
+static int gone(const char *path);
+
+/** let_go_and_end - What the assistant's cancel does: hand the run to the watch, then end it on the ladder. */
+static void let_go_and_end(Run *r)
+{
+	wpe_contain_run_let_go(r->c.pid);
+	wpe_child_end_detached(&r->c, SIGTERM);
+}
+
+/** let_go_drop_output - A run let go reports no end, so its caller closes what it was given. */
+static void let_go_drop_output(Run *r)
+{
+	if (r->c.out_fd != WPE_CHILD_NO_FD)
+		close(r->c.out_fd);
+	r->c.out_fd = WPE_CHILD_NO_FD;
+}
+
+/* @scenario SC-ai-contain-let-go-wait */
+static void test_a_start_waits_for_a_command_the_editor_let_go(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], script[3 * PATH_MAX], ready[PATH_MAX], left[PATH_MAX], out[OUT_MAX];
+	Run first, second;
+	int rc, i;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(ready, sizeof ready, "%s/ws/let-go-ready", root);
+	snprintf(left, sizeof left, "%s/ws/let-go-left", root);
+	unlink(ready);
+	unlink(left);
+	memset(&first, 0, sizeof first);
+	memset(&second, 0, sizeof second);
+	reset_notes();
+	snprintf(script, sizeof script, LET_GO_LEAVE_FMT, ready, left);
+	spec_sh(&spec, argv, script, ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("the command the editor is about to let go starts", rc, 0);
+	waited = &first;          /* the loop waits on this command, not on whichever run a row before it waited on */
+	for (i = 0; i < 100 && access(ready, F_OK) != 0; i++)
+		wpe_fd_wait_for(run_ended, 100, "the command to be ready");
+	chk("it is there and ignoring the end signal", access(ready, F_OK), 0);
+	let_go_and_end(&first);
+	reset_notes();          /* what the start being judged writes, and nothing of the look before it */
+	spec_sh(&spec, argv, "echo second", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
+	chk("the next command in the workspace starts instead of being refused as busy", rc, 0);
+	chk_true("and it started only once the one let go had really left, so nothing that command wrote lands in the second view",
+	         !gone(left));
+	chk_true("the trace says the start waited for it", strstr(traced, LET_GO_WAITED) != NULL);
+	chk_true("and that the workspace was free when the wait ended", strstr(traced, "left=1") != NULL);
+	wait_for_end(&second, "the command that waited for the one let go");
+	read_all(&second, out, sizeof out);
+	chk_true("and it is the second command that ran", strstr(out, "second") != NULL);
+	let_go_drop_output(&first);
+	free(wpe_contain_notes_take());
+}
+
+/* @scenario SC-ai-contain-let-go-user-started */
+static void test_a_command_the_user_started_still_refuses_the_next_start(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], out[OUT_MAX];
+	char *notes;
+	Run first, second;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&first, 0, sizeof first);
+	memset(&second, 0, sizeof second);
+	reset_notes();
+	free(wpe_contain_notes_take());
+	spec_sh(&spec, argv, "sleep 0.4", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("a command nobody let go starts", rc, 0);
+	reset_notes();          /* what the start being judged writes, and nothing of the look before it */
+	spec_sh(&spec, argv, "echo second", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
+	chk("the next command in the workspace is refused while it runs", rc, -1);
+	chk("with EBUSY", errno, EBUSY);
+	chk("and the reason is that the workspace is busy", wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_BUSY);
+	notes = wpe_contain_notes_take();
+	chk_true("and the refusal says the workspace is busy", notes != NULL && strstr(notes, "still ending in this workspace") != NULL);
+	free(notes);
+	chk_true("with no wait for it: nothing was let go", strstr(traced, LET_GO_WAITED) == NULL);
+	wait_for_end(&first, "the command nobody let go");
+	read_all(&first, out, sizeof out);
+	free(wpe_contain_notes_take());
+}
+
+/* @scenario SC-ai-contain-let-go-outlives-ladder */
+static void test_a_let_go_command_that_outlives_the_end_ladder_still_refuses_the_start(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], out[OUT_MAX];
+	char *notes;
+	Run first, second;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&first, 0, sizeof first);
+	memset(&second, 0, sizeof second);
+	reset_notes();
+	free(wpe_contain_notes_take());
+	spec_sh(&spec, argv, LET_GO_STAY_SCRIPT, ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("the command starts", rc, 0);
+	/* Let go with no end asked for it: the command is still in the workspace when the ladder's
+	   whole span has passed, which is what a group the ladder gives up on leaves behind. */
+	wpe_contain_run_let_go(first.c.pid);
+	reset_notes();          /* what the start being judged writes, and nothing of the look before it */
+	spec_sh(&spec, argv, "echo second", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
+	chk("the next command is refused once the ladder's span has passed", rc, -1);
+	chk("with EBUSY", errno, EBUSY);
+	chk("and the reason is that the workspace is busy", wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_BUSY);
+	notes = wpe_contain_notes_take();
+	chk_true("with the sentence a busy workspace always had", notes != NULL && strstr(notes, "still ending in this workspace") != NULL);
+	free(notes);
+	chk_true("and the trace says the wait ran out with the command still there",
+	         strstr(traced, LET_GO_WAITED) != NULL && strstr(traced, "left=0") != NULL);
+	wpe_child_end(&first.c, SIGKILL);
+	wait_for_end(&first, "the command that outlived the ladder's span");
+	read_all(&first, out, sizeof out);
+	free(wpe_contain_notes_take());
+}
+
 /** until_output_closed - Block until the shell has exited, without reaping it: the owner's report is still owed.
     The output closes first and the shell exits a moment later, so the exit itself is waited for. */
 static void until_output_closed(Run *r)
@@ -9860,6 +10002,9 @@ int main(int argc, char **argv)
 	test_dropping_a_room_leaves_a_run_whose_report_is_owed();
 	test_letting_go_of_a_command_that_has_just_exited_does_not_call_back_early();
 	test_a_start_with_a_room_leaves_no_copy_of_its_places_behind();
+	test_a_start_waits_for_a_command_the_editor_let_go();
+	test_a_command_the_user_started_still_refuses_the_next_start();
+	test_a_let_go_command_that_outlives_the_end_ladder_still_refuses_the_start();
 	test_a_start_refused_before_its_plan_carries_no_older_refusal_words();
 	test_a_start_is_announced_before_the_child_exists();
 	test_the_watchs_own_git_run_starts_inside_the_look_and_the_look_runs_once();

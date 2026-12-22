@@ -12807,6 +12807,88 @@ static int contain_lease_held(void)
  return 0;
 }
 
+/* The most a start waits for a command the editor let go: the span of the end ladder that is ending
+   it, its polite grace and then its kill grace.  No bound of its own is invented here, so a run the
+   ladder gives up on is refused as busy instead of being waited for longer than the ladder would. */
+#define CONTAIN_LET_GO_WAIT_MS (WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS)
+/** What the wait is called, for the loop's own word about what it is waiting for. */
+#define CONTAIN_LET_GO_WAIT_WHAT "a command the editor stopped to leave the workspace"
+/** The trace line that says a start waited for a command the editor let go, and how that went. */
+#define CONTAIN_TRACE_LET_GO_WAITED "contain start waited for a command let go ms="
+
+/**
+ * contain_lease_let_go_only - Is every run that holds the writable view one the editor let go?
+ * Return: 1 when a run holds the view and each holder was let go, else 0 (nothing holds it, or a
+ * command the user started does).
+ *
+ * What the user gets: only a command the editor itself stopped is waited for.  A command the user
+ * started keeps refusing the assistant's next one at once, so waiting is never the way an assistant
+ * command gets into a workspace a program of the user's own still holds.
+ */
+static int contain_lease_let_go_only(void)
+{
+ size_t i;
+ int held = 0;
+
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++) {
+  ContainRun *run = contain_runs[i];
+
+  if (!run || !run->leased)
+   continue;
+  if (!run->detached)
+   return 0;
+  held = 1;
+ }
+ return held;
+}
+
+/** contain_lease_free - The wait's condition: no run holds the writable view any more. */
+static int contain_lease_free(void)
+{
+ return !contain_lease_held();
+}
+
+/**
+ * contain_lease_wait_trace - Say in the trace how a start's wait for a command let go went.
+ * @ms: how long the wait took; @left: 1 when the workspace was free afterwards, 0 when the wait ran
+ * out with the command still in it.
+ */
+static void contain_lease_wait_trace(long ms, int left)
+{
+ char line[sizeof CONTAIN_TRACE_LET_GO_WAITED + 24];
+
+ if (WPE_FMT_SHOWN(line, "%s%ld left=%d", CONTAIN_TRACE_LET_GO_WAITED, ms, left) == WPE_FMT_OK)
+  wpe_child_trace_note(line);
+}
+
+/**
+ * contain_lease_wait_let_go - Wait for the commands the editor let go to leave the workspace.
+ *
+ * What the user gets: stopping a command and then asking the assistant for the next thing in the same
+ * workspace works, instead of answering "could not run command" for the tens of milliseconds the
+ * stopped command takes to leave.  The stopped command keeps the workspace's one writable view until
+ * it has really left, so nothing it writes in those milliseconds lands in the next command's view; the
+ * wait is the loop's own and the owner's reap of that command is what wakes it, so the editor goes on
+ * serving everything else on the loop, and a key typed meanwhile is held for the reader that owns it,
+ * Esc among them, as it is during every short command this same start already waits for.  A command
+ * the user started still refuses the start at once, and a let-go command that is still in the
+ * workspace when the end ladder's span has passed refuses it too, with the sentence it always had.
+ * Return: 1 when the view is free and the start may go on, 0 when the start is refused as busy.
+ */
+static int contain_lease_wait_let_go(void)
+{
+ int64_t began = wpe_clock_ms();
+ int left;
+
+ if (!contain_lease_let_go_only())
+  return 0;
+ wpe_fd_wait_serving(contain_lease_free, CONTAIN_LET_GO_WAIT_WHAT, WPE_CHILD_NO_FD, NULL,
+                     CONTAIN_LET_GO_WAIT_MS);
+ left = contain_lease_free();
+ contain_lease_wait_trace((long)(wpe_clock_ms() - began), left);
+ return left;
+}
+
 /** contain_run_slot - A free place in the table of runs, or -1. */
 static int contain_run_slot(void)
 {
@@ -13132,9 +13214,10 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
   contain_notes_add(CONTAIN_BUSY_NOTE, NULL);
   return contain_start_refused(WPE_CONTAIN_NOT_MADE_BUSY, EBUSY);       /* while a look waits, only its own questions start: it must see what the command left, nothing else */
  }
- if (contain_has_writable_view(p) && !contain_token_covers(p) && contain_lease_held()) {
+ if (contain_has_writable_view(p) && !contain_token_covers(p) && contain_lease_held() &&
+     !contain_lease_wait_let_go()) {
   contain_notes_add(CONTAIN_BUSY_NOTE, NULL);
-  return contain_start_refused(WPE_CONTAIN_NOT_MADE_BUSY, EBUSY);       /* one command in the workspace at a time: the caller says so */
+  return contain_start_refused(WPE_CONTAIN_NOT_MADE_BUSY, EBUSY);       /* one command in the workspace at a time: a command the editor let go is waited for first */
  }
  if (p && wpe_contain_plan_make(&plan, p, spec) != 0)
   return contain_start_refused(WPE_CONTAIN_NOT_MADE_SYSTEM, errno);

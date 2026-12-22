@@ -2105,6 +2105,18 @@ Changes
   moved or written, and a program a rule would let be written still stops
   the start.
 
+* Stopping an assistant command no longer makes the next one fail.  The
+  command you stopped keeps the workspace's one writable view until it has
+  really left, and the editor refused every command of its own that followed
+  in those milliseconds.  Press Esc to stop your commit hooks and the review
+  that came back could say there was nothing to review, because the editor's
+  own git was refused with "could not run command".  The next command now
+  waits for the stopped one to leave and then starts.  It waits only for a
+  command the editor itself let go, and only for as long as the editor's own
+  end of that command runs, so a command you started still refuses the next
+  one at once, and a stopped command that has not left by then refuses it
+  with the same line in the pane as before.  Rows: tests/test_ai_contain.c.
+
 * Two rows of the assistant pane now say more.  A folder swapped for a link
   that leads nowhere ends the sandbox wrapper before its first process runs,
   and the row used to say only that the sandbox could not be started; it now

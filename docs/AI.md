@@ -1255,8 +1255,12 @@ project that leads out counts as outside) and judges where a path really lands:
   and git work there is refused with a line. The pane shows
   `[git]` on such a command before it starts and the bar flashes `git
   writable`. Only one command of the assistant runs in the workspace at a
-  time: a second one is refused with a line in the pane until the first has
-  ended, a command you stopped included. When a command's end is reported
+  time. A command you stopped keeps the workspace until it has really left,
+  so nothing it writes in those moments lands in the next command's view;
+  the next command waits for it and then starts, which takes a moment and
+  needs no key of yours. A second command is refused with a line in the pane
+  while a command you started still runs, and while a command you stopped has
+  not left when the editor's own end of it runs out. When a command's end is reported
   the editor looks again: a link named `.git` and a repository made in a folder
   that already existed (a bare one loses only its new `HEAD`)
   are set aside in a folder the sandbox never
