@@ -4354,7 +4354,7 @@ int e_pr_row_unit(FENSTER *f, int y, int j, const WpeRowUnit *u, int hidden,
   {
    if (j + k >= COL_NUM_ON_SCREEN_RIGHT)
     return E_PR_ROW_ENDS;
-   e_pr_char(sx + k, sy, (unsigned char)u->shown[k], frb);
+   e_pr_char(sx + k, sy, (unsigned char)u->shown.text[k], frb);
   }
   return u->cells;
  }

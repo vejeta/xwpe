@@ -216,7 +216,8 @@ static void check_escapes(BUFFER *b, int hostile)
   {
     wpe_row_unit_at(b, BYTES_ROW, want[i].x, 0, 8, &u);
     expect(u.kind == WPE_UNIT_ESCAPE && u.bytes == want[i].bytes &&
-           u.cells == want[i].cells && !strcmp(u.shown, want[i].shown),
+           u.cells == want[i].cells && u.shown.len == want[i].cells &&
+           !memcmp(u.shown.text, want[i].shown, (size_t)want[i].cells),
            "wpe_row_unit_at on a byte that is no character", hostile,
            BYTES_ROW, want[i].x);
   }
