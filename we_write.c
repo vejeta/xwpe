@@ -5026,7 +5026,7 @@ static int write_aside_open(WpeWriteAside *a, const char *text, int *err)
  */
 static int write_aside_chain(const char *path, char *out, size_t n)
 {
- char cur[WPE_PATH_SIZE], link[WPE_PATH_SIZE];
+ char cur[WPE_PATH_SIZE], link[WPE_PATH_SIZE], next[WPE_PATH_SIZE];
  struct stat st;
  int hops;
 
@@ -5053,8 +5053,14 @@ static int write_aside_chain(const char *path, char *out, size_t n)
    if (WPE_FMT_WHOLE(cur, "%s", link) != WPE_FMT_OK)
     return(-1);
   }
-  else if (WPE_FMT_WHOLE(cur, "%.*s/%s", (int)(slash - cur), cur, link) != WPE_FMT_OK)
-   return(-1);
+  else
+  {
+   /* A relative target is made from the link's own folder, in a second
+      buffer: the folder is part of the name it is printed into. */
+   if (WPE_FMT_WHOLE(next, "%.*s/%s", (int)(slash - cur), cur, link) != WPE_FMT_OK ||
+       WPE_FMT_WHOLE(cur, "%s", next) != WPE_FMT_OK)
+    return(-1);
+  }
  }
  return(-1);
 }
@@ -5203,6 +5209,9 @@ static int write_aside_in_place(WpeWriteAside *a, const char *text)
   err = write_aside_reserve(fd, st.st_size, len);
  if (err != 0)
  {
+  /* The zeros that were written past the old end go again: the file is as it was. */
+  if ((off_t)len > st.st_size)
+   (void)ftruncate(fd, st.st_size);
   (void)close(fd);
   return(err);
  }
@@ -5272,6 +5281,34 @@ static int write_aside_rename_unfit(int err)
 }
 
 /**
+ * write_aside_name_kept - Give the side file the name of a kept copy.
+ * @a: the aside file; its name becomes the kept name.
+ * Return: 0, or -1 when no kept name could be made (the name stays).
+ *
+ * Done before the first byte of a write in place goes over the old text, so
+ * that at no moment the only whole copy of the new text has a name the sweep
+ * may take; it is taken away again when the write is whole.
+ */
+static int write_aside_name_kept(WpeWriteAside *a)
+{
+ char kept[WPE_PATH_SIZE];
+ int k;
+
+ for (k = 0; k < WRITE_ASIDE_TRIES; k++)
+ {
+  if (WPE_FMT_WHOLE(kept, WRITE_KEPT_FMT, a->target, (long)getpid(), k) != WPE_FMT_OK)
+   return(-1);
+  if (access(kept, F_OK) == 0 || rename(a->aside, kept) != 0)
+   continue;
+  if (WPE_FMT_WHOLE(a->aside, "%s", kept) != WPE_FMT_OK)
+   return(-1);
+  a->is_kept = 1;
+  return(0);
+ }
+ return(-1);
+}
+
+/**
  * write_aside_keep - A commit failed: keep the side file, whole, under a name of its own.
  * @a: the aside file; @err: the reason; @o: receives the outcome.
  *
@@ -5281,20 +5318,11 @@ static int write_aside_rename_unfit(int err)
  */
 static void write_aside_keep(WpeWriteAside *a, int err, WpeWriteOutcome *o)
 {
- int k;
-
  a->kept[0] = '\0';
- for (k = 0; a->made && k < WRITE_ASIDE_TRIES; k++)
- {
-  if (WPE_FMT_WHOLE(a->kept, WRITE_KEPT_FMT, a->target, (long)getpid(), k) != WPE_FMT_OK)
-   break;
-  if (access(a->kept, F_OK) != 0 && rename(a->aside, a->kept) == 0)
-   break;
+ if (a->made && !a->is_kept)
+  (void)write_aside_name_kept(a);
+ if (a->made && WPE_FMT_WHOLE(a->kept, "%s", a->aside) != WPE_FMT_OK)
   a->kept[0] = '\0';
- }
- if (a->made && a->kept[0] == '\0')
-  if (WPE_FMT_WHOLE(a->kept, "%s", a->aside) != WPE_FMT_OK)
-   a->kept[0] = '\0';
  a->made = 0;
  if (a->fd >= 0)
   (void)close(a->fd);
@@ -5349,7 +5377,13 @@ int wpe_write_aside_commit(WpeWriteAside *a, const char *text, WpeWriteOutcome *
   }
  }
  if (a->in_place)
-  err = write_aside_in_place(a, text);
+ {
+  /* The only whole copy gets its kept name before one old byte is touched,
+     and loses it when the write is whole. */
+  err = (a->is_kept || write_aside_name_kept(a) == 0) ? 0 : EEXIST;
+  if (err == 0)
+   err = write_aside_in_place(a, text);
+ }
  wpe_write_guard_leave();
  if (err != 0)
  {
