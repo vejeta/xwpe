@@ -111,7 +111,7 @@ SELFTEST=0
 ALLOW=
 ROOTS_OF=
 # The canaries the script plants: a count below it means one was removed.
-CANARIES_WANTED=26
+CANARIES_WANTED=28
 SRCDIR=${srcdir:-.}
 HERE=$(dirname "$0")
 BAD=1
@@ -149,6 +149,10 @@ NOT_SCANNED='we_paint.c we_layout.c we_term.c we_xterm.c WeXterm.c we_wayland.c 
 # The menu tables: a function named there runs because the user chose its
 # item, from the menu bar's key path, so its address there makes no callback.
 MENU_FILES='we_menus.c'
+# The dialog button door: a function given to it is the action of a button,
+# run by the dialog's own key loop when the user chooses the button, so its
+# address there makes no callback (the way a menu table's makes none).
+BUTTON_DOORS='e_add_bttstr'
 # The desk's own hook that the owner calls, by name prefix.
 HOOK_PREFIX=e_paint_
 
@@ -184,8 +188,10 @@ exempt_roots() {
 scan() {
   awk -v prims="$PRIMS" -v door="$DOOR" -v exempt="$EXEMPT" \
       -v turndoor="$KEY_DOORS" -v readers="$READERS" -v rootsof="$ROOTS_OF" \
-      -v hook="$HOOK_PREFIX" -v menufiles="$MENU_FILES" "$BLANK_C"'
+      -v hook="$HOOK_PREFIX" -v menufiles="$MENU_FILES" \
+      -v buttondoors="$BUTTON_DOORS" "$BLANK_C"'
     BEGIN {
+      n = split(buttondoors, a, " "); for (i = 1; i <= n; i++) isbutton[a[i]] = 1
       n = split(prims, a, " "); for (i = 1; i <= n; i++) isprim[a[i]] = 1
       n = split(door, a, " "); for (i = 1; i <= n; i++) isdoor[a[i]] = 1
       n = split(turndoor, a, " "); for (i = 1; i <= n; i++) isturn[a[i]] = 1
@@ -195,6 +201,7 @@ scan() {
     }
     FNR == 1 {
       blank_incom = 0; depth = 0; mode = ""; pend = 0; cont = 0; door_next = 0; bfn = ""
+      btn_active = 0; btn_depth = 0; btn_opened = 0
       pp_depth = 0; pp_skipping = 0; delete pp_off
     }
 
@@ -298,11 +305,28 @@ scan() {
 
     # scan_tokens - the identifiers of one line: calls, member calls, and
     # names that are not called (an address taken).
+    # btn_parens - how far the parentheses of TEXT open (+) or close (-) a call.
+    function btn_parens(text,   t, o, c) {
+      t = text; o = gsub(/\(/, "", t)
+      t = text; c = gsub(/\)/, "", t)
+      return o - c
+    }
+
+    # btn_follow - the text before a token, while the arguments of a call of a
+    # button door are being read: the call ends when its parentheses balance.
+    function btn_follow(text) {
+      if (!btn_active) return
+      btn_depth += btn_parens(text)
+      if (btn_depth > 0) btn_opened = 1
+      else if (btn_opened) btn_active = 0
+    }
+
     function scan_tokens(l,   rest, before, tok, next_text, doorkind, off, pre) {
       rest = l; off = 0; pre = ""
       while (match(rest, /[A-Za-z_][A-Za-z0-9_]*/)) {
         tok = substr(rest, RSTART, RLENGTH)
         before = pre substr(rest, 1, RSTART - 1)
+        btn_follow(substr(rest, 1, RSTART - 1))
         next_text = substr(rest, RSTART + RLENGTH)
         pre = before tok
         rest = next_text
@@ -321,6 +345,7 @@ scan() {
           continue
         }
         if (next_text ~ /^[ \t]*\(/) {
+          if (isbutton[tok]) { btn_active = 1; btn_depth = 0; btn_opened = 0 }
           if (isdoor[tok]) door_next = 1
           else if (isturn[tok]) door_next = 2
           if (tok in isprim) note_prim(tok)
@@ -330,8 +355,9 @@ scan() {
           continue
         }
         if (tok == "e_u_refresh") { note_prim(tok); continue }
-        if (!(tok in addr) && !(base_name(FILENAME) in menufile)) addr[tok] = FILENAME ":" FNR
+        if (!(tok in addr) && !(base_name(FILENAME) in menufile) && !btn_active) addr[tok] = FILENAME ":" FNR
       }
+      btn_follow(rest)          # the end of the line: a call may close here
     }
 
     {
@@ -700,6 +726,19 @@ void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
   canary everyturnarg quiet 'static void planted_painter(void *d) { e_schirm(0, 0); wpe_paint_modal_getch(); }
 static void cb(void *d) { wpe_paint_at_every_turn(planted_painter, 0, "x"); }
 void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
+  # A dialog button's function is run by the dialog'"'"'s own key loop: it is no
+  # root, also when the call goes over two lines.  Registered anywhere else
+  # as well it is a root still.
+  canary buttonarg quiet 'static void planted_painter(void *d) { e_schirm(0, 0); }
+void start(void *o) { e_add_bttstr(1, 2, 0, 3, "x",
+   planted_painter, o); }'
+  canary buttonandwatch named 'static void planted_painter(void *d) { e_schirm(0, 0); }
+void start(void *o)
+{
+  e_add_bttstr(1, 2, 0, 3, "x",
+     planted_painter, o);
+  e_fd_watch(3, 1, planted_painter, 0, "x");
+}'
   canary rootsreplay chainreplay 'static void planted_reader(void) { wpe_paint_modal_getch(); }
 static void middle(void) { planted_reader(); }
 static void cb(void) { wpe_paint_request(middle, 0, "x"); }'
