@@ -1,0 +1,21 @@
+{"sourceExtensions": ["py", "rb"],
+ "sandbox": null,
+ "runtime": null,
+ "name": "xwpe-upstream",
+ "mode": "yolo",
+ "maxRegenerateIterations": null,
+ "maxReconcileIterations": 3,
+ "guidelines": [],
+ "excludePaths": null,
+ "docPaths": ["docs", "tests/docs", "."],
+ "docExtensions": ["md"],
+ "defaultSpecsDir": null,
+ "codePaths":
+ ["contrib/distro-packaging",
+  "contrib/homebrew/core",
+  "contrib/homebrew/tap/Formula",
+  "tools"],
+ "aiProvider":
+ {"model": "claude-sonnet-5",
+  "fastModel": "claude-haiku-4-5",
+  "engine": "claudeCode"}}

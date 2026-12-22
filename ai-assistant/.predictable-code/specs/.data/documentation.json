@@ -1,0 +1,15 @@
+{"withoutAreas": [],
+ "version": 1,
+ "undescribed":
+ [{"specId": "SPEC-002",
+   "name": "contrib/distro-packaging/drive-wpe.py",
+   "key": "specs/contrib/distro-packaging/drive-wpe.py.spec.md"},
+  {"specId": "SPEC-001",
+   "name": "tools/gen-rowfind-fold.py",
+   "key": "specs/tools/gen-rowfind-fold.py.spec.md"}],
+ "newlyUndescribed":
+ ["specs/contrib/distro-packaging/drive-wpe.py.spec.md",
+  "specs/tools/gen-rowfind-fold.py.spec.md"],
+ "lastSyncUndescribed":
+ ["specs/contrib/distro-packaging/drive-wpe.py.spec.md",
+  "specs/tools/gen-rowfind-fold.py.spec.md"]}

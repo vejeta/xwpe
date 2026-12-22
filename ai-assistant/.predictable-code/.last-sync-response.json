@@ -1,0 +1,15 @@
+{"runId": "3648379-173256218",
+ "response":
+ {"degraded":
+  {"unsupportedLanguages": ["Ruby"],
+   "notTranslated":
+   [{"reason":
+     "not translated (no mechanical translator for this file's language)",
+     "file": "contrib/homebrew/core/xwpe.rb"},
+    {"reason":
+     "not translated (no mechanical translator for this file's language)",
+     "file": "contrib/homebrew/tap/Formula/xwpe.rb"}],
+   "filesTranslated": 2,
+   "filesTotal": 4,
+   "filesFailed": 2}},
+ "inputsDigest": "11171188700356552168:prove="}
