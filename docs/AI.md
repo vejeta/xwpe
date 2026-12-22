@@ -257,9 +257,13 @@ request spelled the file decides nothing. If the engine reports a refused edit
 as done anyway, the pane says `an edit you refused was reported as done: <path>`
 when you were asked and said no, and `an edit the editor refused was reported as
 done: <path>` when the editor refused it by itself (a file over the size limit,
-an old text that is not there). When the file changed the review lists it as
-`changed, no copy`; when it did not, the pane says it is as it was. A path too
-long to show is cut at its end and marked. Its file tools (`Read`, `Grep`, `Glob`, `LS`, `Write`, `Edit`,
+an old text that is not there). For a file the checkpoint or git holds, the open
+file included, a changed one is a diff row of the review and an unchanged one
+gets only that first line. For a file nothing holds a copy of, a changed one is
+listed as `changed, no copy` and for an unchanged one the pane says it is as it
+was. A request you allowed that the engine had refused before, or an allowed
+edit of a file another edit of the turn had refused, is told as the ordinary
+write it is. A path too long to show is cut at its end and marked. Its file tools (`Read`, `Grep`, `Glob`, `LS`, `Write`, `Edit`,
 `MultiEdit`, `NotebookEdit`) are judged by the path they name with the workspace
 scope below: beyond it a read or a write asks, even under *auto*; inside it a
 read is never asked, at any dial, as for the editor's own read tools; a file

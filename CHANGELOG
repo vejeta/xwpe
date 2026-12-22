@@ -2316,9 +2316,13 @@ Changes
   the engine reports an edit that was refused as done anyway, the pane says
   "an edit you refused was reported as done: <path>" when you were asked
   and said no, and "an edit the editor refused was reported as done:
-  <path>" when the editor refused it by itself.  When the file changed the
-  review lists it as changed, no copy; when it did not, the pane says it is
-  as it was.  Such a report no longer makes the editor take the file's
+  <path>" when the editor refused it by itself.  For a file the checkpoint
+  or git holds, the open file included, a changed one is a diff row and an
+  unchanged one gets only that first line; for a file nothing holds a copy
+  of, a changed one is listed as changed, no copy and an unchanged one is
+  said to be as it was.  An edit that was refused and then allowed, or
+  allowed before another edit of the same file was refused, is told as the
+  ordinary write it is.  Such a report no longer makes the editor take the file's
   bytes for the engine's own, so your own text is kept in a .bak by the
   engine's next allowed write.  A path too long to show is cut at its end
   and marked, so the words of these lines are never the part that is lost.

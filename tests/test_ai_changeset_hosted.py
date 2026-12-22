@@ -65,7 +65,9 @@ HOST_TURN_ENDED = "host result is_error=0"
 # text an Edit says it replaces (default the file as it is) and "nowrite" makes an engine report
 # an edit done without writing it.  "ask_noid" leaves the id out of the request only, "ask_id"
 # gives the request an id no tool has, "ask_first" sends the request before the tool_use and
-# "use_id" gives two edits one tool id.  "noid"
+# "use_id" gives two edits one tool id.  "late" holds an edit's result back until the next edit
+# that is not late begins (or the end), as parallel tools do, and "retry_old" has the request made
+# first with that old text, which the editor refuses, then again with the real one.  "noid"
 # leaves the id out of the tool_use and out of the request, as an engine that gives none.
 STUB = textwrap.dedent('''\
     import os, sys, json
@@ -133,19 +135,33 @@ STUB = textwrap.dedent('''\
         for e in edits: write(e)
         for n, e in enumerate(edits): result(n, e, True)
     else:
+        late = []
+        def flush():                             # the results held back, sent in order
+            for n, e, said_done in late: result(n, e, said_done)
+            del late[:]
         for n, e in enumerate(edits):
             if e.get("early"): use(n, e)         # announced before any is asked about
         for n, e in enumerate(edits):
+            if not e.get("late"): flush()
             pre(e)
             if e.get("ask_first") and e["ask"]:  # its request comes before its tool_use
-                ok = ask(n, e)
-                use(n, e)
+                if e.get("retry_old") is None:
+                    ok = ask(n, e)
+                    use(n, e)
+                else:                            # refused first, asked again after its tool_use
+                    ask(n, dict(e, old=e["retry_old"]))
+                    use(n, e)
+                    ok = ask(n, e)
             else:
                 if not e.get("early"): use(n, e)
+                if e.get("retry_old") is not None and e["ask"]:
+                    ask(n, dict(e, old=e["retry_old"]))   # refused, then asked again
                 ok = ask(n, e) if e["ask"] else True
             said_done = ok or bool(e.get("says_written"))   # an engine that writes and reports done anyway
             if said_done and not e.get("nowrite"): write(e)
-            result(n, e, said_done)
+            if e.get("late"): late.append((n, e, said_done))
+            else: result(n, e, said_done)
+        flush()
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "STUBDONE"}]}})
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
     for _line in sys.stdin:                  # a session stays open until the editor ends it
@@ -975,12 +991,73 @@ def test_a_denial_naming_an_id_nothing_holds_leaves_an_unasked_edit_of_the_file_
 
 # @scenario SC-ai-checkpoint-hosted-28
 def test_a_denial_of_one_of_two_edits_that_share_an_id_names_the_refused_file(tmp_path):
-    """Two edits carry one tool id.  The second is refused by the editor (its old text is not in
-    the file) and reported done.  The pane names that file, not the first."""
-    first = dict(_edit("notes"), use_id="toolu_shared")
+    """Two edits carry one tool id and both are announced before either ends.  The first is made
+    without asking, so only the file tells the two apart.  The second is
+    refused by the editor (its old text is not in the file) and reported done.  The pane names
+    that file, not the first."""
+    first = dict(_edit("notes", ask=False), use_id="toolu_shared", early=True, late=True)
     second = dict(_edit("other", tool="Edit"), use_id="toolu_shared", old="a text that is not there\n",
-                  says_written=True, nowrite=True)
+                  says_written=True, nowrite=True, early=True, late=True)
     flat, text, rows = _refused_and_reported_done(tmp_path, [first, second], policy="auto", answer=None)
     said = "an edit the editor refused was reported as done: "
     assert said in flat, flat
     assert flat.split(said, 1)[1].startswith("other"), "the pane names the wrong file:\n" + flat
+
+
+BAD_OLD = "a text that is not in the file\n"
+ANY_REFUSED = "reported as done"
+
+
+# @scenario SC-ai-checkpoint-hosted-29
+def test_a_refused_edit_of_a_file_with_an_allowed_edit_before_it_does_not_mark_the_allowed_one(tmp_path):
+    """Two edits of notes, both announced, their results sent after both requests, and no request
+    carries an id.  The first is allowed, the second refused by the editor and answered honestly
+    as an error.  The pane says nothing of a refused edit reported as done, and the first edit,
+    which was allowed and done, is in the review."""
+    first = dict(_edit("notes"), early=True, late=True, ask_noid=True)
+    second = dict(_edit("notes", tool="Edit"), old=BAD_OLD, early=True, late=True, ask_noid=True)
+    flat, text, rows = _refused_and_reported_done(tmp_path, [first, second], policy="auto", answer=None)
+    assert ANY_REFUSED not in flat, "the allowed edit was told as refused:\n" + flat
+    assert _diff_row("notes", rows), "the allowed edit is not in the review:\n" + rows
+
+
+# @scenario SC-ai-checkpoint-hosted-30
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_a_refused_edit_reported_done_after_an_allowed_one_still_keeps_the_users_bytes(tmp_path, workspace):
+    """As the row before, with requests that carry no id, but the second edit is reported done
+    after the user changed u.c during the run, and a third edit, a Write, is allowed once both
+    results are read.  The user's bytes are in u.c.bak after that Write.
+
+    Red before the fix: the refusal marked the first edit, the second was told as the engine's,
+    the bytes on disk were noted as the engine's text and the Write kept no copy."""
+    first = dict(_edit("u.c", text=FIRST_TEXT), early=True, late=True, ask_noid=True)
+    refused = dict(_edit("u.c", tool="Edit", text=FIRST_TEXT), before=USER_EDIT, old=BAD_OLD, says_written=True,
+                   nowrite=True, early=True, late=True, ask_noid=True)
+    third = dict(_edit("u.c", text=SECOND_TEXT), early=True)
+    seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG})
+    with _hosted_run(tmp_path, workspace, "auto", [first, refused, third], prepare=seed) as (s, trace):
+        written = (tmp_path / "u.c").read_text()
+        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+    assert written == SECOND_TEXT, "the engine's last Write did not land"
+    assert kept == USER_EDIT, "the user's text is in no file: u.c.bak is %r" % kept
+
+
+# @scenario SC-ai-checkpoint-hosted-31
+def test_an_edit_refused_then_allowed_is_told_as_written(tmp_path):
+    """The editor refuses an Edit whose old text is not in the file, the engine asks again with
+    the right text and it is allowed.  The result is done: the pane does not say a refused edit
+    was reported as done, and the review lists the file."""
+    edit = dict(_edit("notes", tool="Edit"), retry_old=BAD_OLD)
+    flat, text, rows = _refused_and_reported_done(tmp_path, [edit], policy="auto", answer=None)
+    assert ANY_REFUSED not in flat, "an edit that was allowed was told as refused:\n" + flat
+    assert _diff_row("notes", rows), "the allowed edit is not in the review:\n" + rows
+
+
+# @scenario SC-ai-checkpoint-hosted-32
+def test_an_edit_refused_before_its_tool_use_then_allowed_is_told_as_written(tmp_path):
+    """As the row before, but the first request comes before the engine's tool_use, so the refusal
+    is held until the announcement meets it, and the second request, after it, is the yes."""
+    edit = dict(_edit("notes", tool="Edit"), retry_old=BAD_OLD, ask_first=True)
+    flat, text, rows = _refused_and_reported_done(tmp_path, [edit], policy="auto", answer=None)
+    assert ANY_REFUSED not in flat, "an edit that was allowed was told as refused:\n" + flat
+    assert _diff_row("notes", rows), "the allowed edit is not in the review:\n" + rows

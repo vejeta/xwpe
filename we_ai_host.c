@@ -87,6 +87,7 @@ struct wpe_host {
  struct host_announced {
   char *id; char *path; char sha[WPE_RUNHASH_HEX];
   int denied;      /* HOST_DENIED_*: a request for this edit was answered no */
+  int answered;    /* a request for this edit was answered, yes or no; the last answer stands */
   int seen;        /* the engine's tool_use was read; 0 for an entry a denial made first */
  } *announced;
  int             nannounced;
@@ -1433,6 +1434,7 @@ static void host_hold(wpe_host *h, const char *id, const char *path, const char 
  h->announced[h->nannounced].path = pathcopy;
  WPE_FMT_SHOWN(h->announced[h->nannounced].sha, "%s", sha ? sha : "");
  h->announced[h->nannounced].denied = denied;
+ h->announced[h->nannounced].answered = denied != HOST_DENIED_NOT;
  h->announced[h->nannounced].seen = seen;
  h->nannounced++;
 }
@@ -1472,36 +1474,65 @@ static void host_announced_discard(wpe_host *h)
  h->announce_lost = 0;
 }
 
-/** host_announced_by_id_path - The edit not yet refused that the engine's tool id @id names for @path, or -1. */
-static int host_announced_by_id_path(wpe_host *h, const char *id, const char *path)
+/**
+ * host_announced_by_id - The edit the engine's tool id @id names, or -1.
+ * @path: the file the request names, or NULL to match by the id alone.
+ *
+ * The first one no request has answered wins, else the first answered one: a tool asked about
+ * again (refused, then allowed) is the same edit, and its last answer is the one that counts.
+ */
+static int host_announced_by_id(wpe_host *h, const char *id, const char *path)
 {
- int i;
- if (!id || !id[0] || !path) return -1;
+ int i, answered = -1;
+ if (!id || !id[0]) return -1;
  for (i = 0; i < h->nannounced; i++) {
   struct host_announced *e = &h->announced[i];
-  if (!e->denied && e->id && !strcmp(e->id, id) && !strcmp(e->path, path)) return i;
+  if (!e->id || strcmp(e->id, id) || (path && strcmp(e->path, path))) continue;
+  if (!e->answered) return i;
+  if (answered < 0) answered = i;
  }
- return -1;
+ return answered;
 }
 
-/** host_announced_by_id - The first edit not yet refused that the engine's tool id @id names, or -1. */
-static int host_announced_by_id(wpe_host *h, const char *id)
-{
- int i;
- if (!id || !id[0]) return -1;
- for (i = 0; i < h->nannounced; i++)
-  if (!h->announced[i].denied && h->announced[i].id && !strcmp(h->announced[i].id, id)) return i;
- return -1;
-}
-
-/** host_announced_by_path - The first edit not yet refused that names @path, with an id or without, or -1. */
+/** host_announced_by_path - The first edit no request has answered yet that names @path, with an id or without, or -1. */
 static int host_announced_by_path(wpe_host *h, const char *path)
 {
  int i;
  if (!path || !path[0]) return -1;
  for (i = 0; i < h->nannounced; i++)
-  if (!h->announced[i].denied && !strcmp(h->announced[i].path, path)) return i;
+  if (!h->announced[i].answered && !strcmp(h->announced[i].path, path)) return i;
  return -1;
+}
+
+/**
+ * host_announced_find - The held edit a permission request asks about, or -1.
+ * @id: the tool id the request carried, NULL when it carried none; @path: the file it names, or NULL.
+ *
+ * The edit with that id and that file, else the one with that id however the request spelled the
+ * file.  Only a request with no id is matched by its file, and then only to an edit no earlier
+ * request has answered, so two edits of one file are told apart by the order of the requests.
+ */
+static int host_announced_find(wpe_host *h, const char *id, const char *path)
+{
+ int at = path ? host_announced_by_id(h, id, path) : -1;
+ if (at < 0) at = host_announced_by_id(h, id, NULL);
+ if (at < 0 && !(id && id[0])) at = host_announced_by_path(h, path);
+ return at;
+}
+
+/**
+ * host_announced_allowed - An edit's request was answered yes: keep that on the held edit.
+ * @h: the session; @id/@path: as for host_announced_denied.
+ *
+ * What the user gets: an edit that was refused and then allowed is told as an ordinary write, and
+ * an edit that was allowed is never taken for the one a later no refers to.
+ */
+static void host_announced_allowed(wpe_host *h, const char *id, const char *path)
+{
+ int at = host_announced_find(h, id, path);
+ if (at < 0) return;
+ h->announced[at].denied = HOST_DENIED_NOT;
+ h->announced[at].answered = 1;
 }
 
 /**
@@ -1514,7 +1545,8 @@ static int host_announced_by_path(wpe_host *h, const char *path)
  * result arrives.  One whose permission was denied wrote nothing, so neither may say "written with
  * no copy" for it.  The id is the engine's own name for the tool it asked about: the edit is the
  * one with that id and that file, else the one with that id however the request spelled the file.
- * Only a request with no id is matched by its file, whether the held edit has an id or not.  An
+ * Only a request with no id is matched by its file, whether the held edit has an id or not, and
+ * then only an edit no earlier request answered (host_announced_allowed keeps a yes).  An
  * edit with an id stays held and marked until its result: if that says done, the editor is told a
  * refused edit was reported as done.  One without an id is dropped.  A request that finds nothing
  * (it came before the engine's announcement, or names an id nothing holds) leaves a marked entry,
@@ -1523,9 +1555,7 @@ static int host_announced_by_path(wpe_host *h, const char *path)
  */
 static void host_announced_denied(wpe_host *h, const char *id, const char *path, int by)
 {
- int at = host_announced_by_id_path(h, id, path);
- if (at < 0) at = host_announced_by_id(h, id);
- if (at < 0 && !(id && id[0])) at = host_announced_by_path(h, path);
+ int at = host_announced_find(h, id, path);
  if (at < 0) {
   if (id && id[0]) host_hold(h, id, path ? path : "", NULL, by, 0);
   return;
@@ -1535,6 +1565,7 @@ static void host_announced_denied(wpe_host *h, const char *id, const char *path,
   return;
  }
  h->announced[at].denied = by;
+ h->announced[at].answered = 1;
 }
 
 /**
@@ -2135,6 +2166,8 @@ static void host_handle_line(wpe_host *h, const char *line,
    host_act_free(&cx);
    if (!allow && host_is_edit_tool(tool))
     host_announced_denied(h, useid, host_tool_path(inp), why[0] ? HOST_DENIED_BY_EDITOR : HOST_DENIED_BY_USER);
+   else if (allow && host_is_edit_tool(tool))
+    host_announced_allowed(h, useid, host_tool_path(inp));
    host_answer_permission(h, reqid, allow, inp, why);
   }
  }
