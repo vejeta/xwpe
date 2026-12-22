@@ -246,7 +246,7 @@ def test_d186_a_kill_after_the_last_write_keeps_the_fixes(tmp_path):
                           what="the refused fixes"), _trace_text(trace)[-600:]
         s.key("a", delay=1.0)
         wait_until(s, lambda: "apply hold done" in _trace_text(trace), 60, what="the completed writes")
-        os.kill(s.proc.pid, signal.SIGKILL)
+        s.kill_editor()
         wait_until(s, lambda: s.exit_code() is not None, 20, what="the editor to end")
     assert (ws / "t.c").read_text() == "int  x ;\n"
     assert _head(ws, tmp_path) == before

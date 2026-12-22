@@ -259,7 +259,7 @@ def records_of(tmp_path):
 
 def kill_editor(w):
     """End the editor by SIGKILL, so that nothing of its own end runs."""
-    os.kill(w.proc.pid, signal.SIGKILL)
+    w.kill_editor()
     wait_for_end(w, SIGNAL_END_DEADLINE_S)
 
 

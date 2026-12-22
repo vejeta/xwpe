@@ -360,7 +360,7 @@ def test_l_a_killed_editor_is_cleaned_at_the_next_start(tmp_path):
         assert journals, "no journal of a room was written before the hooks ran"
         room = _room_path_in(journals[0])
         assert room and os.path.isdir(room), "the journal names no room that exists: %r" % room
-        os.kill(s.proc.pid, signal.SIGKILL)
+        s.kill_editor()
         wait_until(s, lambda: s.exit_code() is not None, 20, what="the editor to end")
     mine = [os.path.dirname(os.path.dirname(room))]      # the dead editor's own run folder, by its exact path
     env2, trace2 = _env(tmp_path, [RUN_EDIT])

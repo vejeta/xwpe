@@ -110,7 +110,7 @@ def _editor_killed_ends_the_command(tmp_path, env_extra):
 
     def kill_editor_and_wait(s):
         pid = _tool_pid(read_text(tmp_path / "ai.trace"))
-        os.kill(s.proc.pid, signal.SIGKILL)          # the editor, by its own PID
+        s.kill_editor()          # the editor, by its own PID
         gone = pid is not None and wait_until(
             s, lambda: not gui_owner.process_running(pid) and not gui_owner.group_running(pid),
             GONE_TIMEOUT_S, what="the sandbox to end after its editor was killed")

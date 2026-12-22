@@ -100,6 +100,7 @@ def test_h_a_closed_terminal_input_does_not_spin(tmp_path):
     _hooks(ws, {"pre-commit": "#!/bin/sh\nsleep 4\n"})
     env, trace = _env(tmp_path, RUN_EDIT)
     with WpeSession(str(ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40, stdin_is_terminal=False) as s:
+        s.owned.expect_exit()       # the hang-up ends it by itself with a failure code
         _open_review(s, trace)
         _press_c(s)
         _wait_box(s, trace)

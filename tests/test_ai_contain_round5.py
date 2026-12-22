@@ -281,7 +281,7 @@ def test_a_killed_editor_is_made_up_for_by_the_next_one(tmp_path):
         s.key("run it"); s.key("\r", delay=0.4)
         wait_until(s, lambda: plant.is_symlink() and commondir.exists(), 30, what="the command to plant")
         assert _journals(tmp_path), "no journal was written before the command started"
-        os.kill(s.proc.pid, signal.SIGKILL)
+        s.kill_editor()
         _wait_for_exit(s)
     assert plant.is_symlink() and commondir.exists(), "the kill left nothing for the next editor to find"
     with WpeSession(str(ws), SEED, env_extra=env) as s2:

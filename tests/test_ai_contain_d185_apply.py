@@ -309,7 +309,7 @@ def _kill_at(tmp_path, ws, point, paths=(b"gen/new/x.c",)):
         _press_c(s)
         _answer_the_question(s, trace, KEY_APPLY)
         wait_until(s, lambda: ("apply hold %s" % point) in _trace_text(trace), 90, what="the apply to wait at " + point)
-        os.kill(s.proc.pid, signal.SIGKILL)
+        s.kill_editor()
         wait_until(s, lambda: s.exit_code() is not None, 20, what="the editor to end")
     return _trace_text(trace)
 

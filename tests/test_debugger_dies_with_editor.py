@@ -58,7 +58,7 @@ def _kill_editor_and_check(w, debugger_name):
     pids = _children(w, debugger_name)
     assert len(pids) == 1, "the editor's one %s: %s" % (debugger_name, pids)
     debugger = pids[0]
-    os.kill(w.proc.pid, signal.SIGKILL)
+    w.kill_editor()
     w.proc.wait()
     gone = _wait_gone(debugger)
     if not gone:
@@ -119,7 +119,7 @@ def test_a_reverse_tcp_adapter_does_not_outlive_a_killed_editor(tmp_path):
                     wait=1.5, env_extra=env) as w:
         _run_go(w)
         pid = _dlv_pid(w, tmp_path)
-        os.kill(w.proc.pid, signal.SIGKILL)
+        w.kill_editor()
         w.proc.wait()
         gone = _wait_gone(pid)
         if not gone:

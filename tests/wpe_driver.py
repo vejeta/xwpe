@@ -33,6 +33,7 @@ import pty
 import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -2268,12 +2269,22 @@ class WpeSession(procinfo.ChildAsker):
         """True while wpe is still running healthily."""
         return self.proc.poll() is None
 
+    def kill_editor(self, sig=signal.SIGKILL):
+        """Kill the editor with @sig on purpose, declaring it first: the row
+        passes only when the editor is found dead of exactly that signal,
+        and an editor that dies of anything else still fails it."""
+        self.owned.expect_crash(sig)
+        os.kill(self.proc.pid, sig)
+
     def ended_within(self, tmo, what="the editor to end"):
         """Wait for the editor to end, up to @tmo seconds (stretched by the
         wait scale), and return its exit code.  A row that asserts the editor
         closed after a key reads this and not alive(): one read right after
         the key sees the editor still on its way out on a loaded machine.
-        The failure names what was waited for and the scale."""
+        The failure names what was waited for and the scale.  A row that
+        waits for the editor to end by itself declares that it may end with
+        a failure code (expect_exit); a signal is never accepted."""
+        self.owned.expect_exit()
         end = wait_deadline(tmo)
         while self.proc.poll() is None:
             if time.time() >= end:
