@@ -833,6 +833,27 @@ def family_starts(path, family):
     return [s.pid for s in tool_starts(path) if s.family == hold and s.pid is not None]
 
 
+_BOUND_LINE = re.compile(r"agent tool bound=(\d+) s n=(\d+)$")
+
+
+def armed_bounds(path, family):
+    """The seconds the deadline of each start of @family (a BoxFamily, or a
+    family word such as UNSCOPED_FAMILY) was armed with, in trace order, read
+    from the editor's trace at @path.  The bound line carries its start's own
+    serial, so a start of another family (the checkpoint's git, which another
+    bound holds) is never mixed in; a start that did not arm a deadline has no
+    entry."""
+    hold = getattr(family, "hold", family)
+    lines = _trace_lines(path)
+    armed = {}
+    for line in lines:
+        found = _BOUND_LINE.search(line)
+        if found is not None:
+            armed[int(found.group(2))] = int(found.group(1))
+    return [armed[s.serial] for s in _pair_start_lines(lines)
+            if s.family == hold and s.serial in armed]
+
+
 def starts_after(path, pid):
     """The starts that came after the start whose leader is @pid: what was
     started after the one a row held or stopped.  Raises ValueError when no

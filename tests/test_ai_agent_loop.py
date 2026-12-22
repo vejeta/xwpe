@@ -16,6 +16,7 @@ import subprocess
 
 import pytest
 from build_config import requires
+import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace
 
 SEED = "int main(void){return 0;}\n"
@@ -166,6 +167,50 @@ def test_the_step_limit_is_set_by_the_environment_for_one_session(tmp_path):
     trace, screen = _run(tmp_path, turns, env={"XWPE_AI_AGENT_MAX_STEPS": "2"})
     assert trace.count("agent tool=list_dir") == 2, trace
     assert "agent end reason=step-limit" in trace, trace
+
+
+# The seconds a command the assistant runs is given: 60 is what AIToolTimeout
+# defaults to, 86400 (a day) is the largest value the editor takes.
+TOOL_BOUND_DEFAULT_S = 60
+TOOL_BOUND_MAX_S = 86400
+
+
+def _armed_tool_bounds(tmp_path):
+    """The bound, in seconds, of every command the assistant itself ran.
+
+    The assistant's own commands are the starts of the `unscoped` family, so a
+    git of the checkpoint or of the review round, which another bound holds,
+    is not read here.  The owner reads the trace."""
+    return gui_owner.armed_bounds(tmp_path / "ai.trace", gui_owner.UNSCOPED_FAMILY)
+
+
+# @scenario SC-ai-agent-130
+@pytest.mark.parametrize("value,want", [
+    ("99999999", TOOL_BOUND_DEFAULT_S),          # above the largest value taken
+    (str(TOOL_BOUND_MAX_S), TOOL_BOUND_MAX_S),   # the largest value taken
+    (str(TOOL_BOUND_MAX_S + 1), TOOL_BOUND_DEFAULT_S),
+    ("30s", TOOL_BOUND_DEFAULT_S),               # a unit is not whole seconds
+    ("-5", TOOL_BOUND_DEFAULT_S),                # a sign is not whole seconds
+    ("", TOOL_BOUND_DEFAULT_S),                  # an empty value is no value
+    ("0", TOOL_BOUND_DEFAULT_S),                 # a bound of 0 is not "run for ever"
+], ids=["above-the-max", "the-max", "max-plus-one", "a-unit", "negative",
+        "empty", "zero"])
+def test_a_command_is_armed_with_the_bound_the_value_kept(tmp_path, value, want):
+    """AIToolTimeout is read as whole seconds up to a day, and a value that is
+    not one (a unit, a sign, an empty string, a number above the largest) keeps
+    the 60 s default.  So a mistyped key never leaves a command running for as
+    long as it likes, and a number too big for the editor's own arithmetic never
+    becomes a deadline that wraps and never fires.  XWPE_AI_TOOL_TIMEOUT for one
+    session goes through the same reader.  The values are the row's own text and
+    are not stretched by the wait scale: none of them is a wait, and the command
+    of the run ends at once under every one of them."""
+    turns = ["TOOL run_command echo test", "DONE ok"]
+    line = gui_owner.product_option_malformed("AIToolTimeout", value).rstrip("\n")
+    trace, _screen = _run(tmp_path, turns, xwperc=[line])
+    bounds = _armed_tool_bounds(tmp_path)
+    assert bounds, "no command of the run was armed with a bound:\n" + trace
+    assert bounds == [want], "AIToolTimeout=%r armed %r s, not %d s:\n%s" % (
+        value, bounds, want, trace)
 
 
 def _saved_options(tmp_path, xwperc):

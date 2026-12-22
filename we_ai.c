@@ -1217,6 +1217,11 @@ static void ai_capture_on_deadline(void *data)
 /**
  * ai_capture_watch - Put the run's output and deadline on the editor's loop.
  * @c: a started run.
+ *
+ * The bound the deadline is armed with goes to the trace under the start's
+ * own serial, so a command that was ended early, or one that ran on past the
+ * limit the user meant, can be told which limit held it without waiting that
+ * limit out.
  * Return: 1, or 0 when the loop has no room for one of them.
  */
 static int ai_capture_watch(struct wpe_ai_capture *c)
@@ -1225,9 +1230,12 @@ static int ai_capture_watch(struct wpe_ai_capture *c)
 
  if (wpe_fd_add(c->child.out_fd, POLLIN, ai_capture_on_output, c) != 0) return 0;
  c->timer = wpe_timer_add(ms, 0, ai_capture_on_deadline, c);
- if (c->timer > WPE_TIMER_NONE) return 1;
- c->timer = WPE_TIMER_NONE;
- return 0;
+ if (c->timer <= WPE_TIMER_NONE) {
+  c->timer = WPE_TIMER_NONE;
+  return 0;
+ }
+ wpe_ai_trace("agent tool bound=%d s n=%d", c->timeout_s, c->start_serial);
+ return 1;
 }
 
 /**
@@ -1705,15 +1713,26 @@ const char *wpe_ai_think_name(int think)
  }
 }
 
-int wpe_ai_tool_timeout_from_text(const char *text)
-{
- int seconds = text ? atoi(text) : 0;
- if (seconds <= 0) return WPE_AI_TOOL_TIMEOUT_DEFAULT;
- return seconds;
-}
-
 static int ai_whole_seconds_from_text(const char *text, int fallback);
 static int ai_bounded_seconds_from_text(const char *text, int max, int fallback);
+
+/**
+ * wpe_ai_tool_timeout_from_text - The seconds an AIToolTimeout value names.
+ * @text: the key's or variable's value.
+ *
+ * Only a whole string of digits from 1 to WPE_AI_TOOL_TIMEOUT_MAX counts:
+ * "30s", "-5", an empty value and "99999999" keep the default.  So a mistyped
+ * key never removes the bound, which a command would then outlive for as long
+ * as it likes, and a number too big to count in milliseconds on a 32-bit
+ * platform never becomes a deadline that wraps and never fires.
+ * XWPE_AI_TOOL_TIMEOUT for one session is read the same way.
+ * Return: the seconds a command the assistant runs may take.
+ */
+int wpe_ai_tool_timeout_from_text(const char *text)
+{
+ return ai_bounded_seconds_from_text(text, WPE_AI_TOOL_TIMEOUT_MAX,
+                                     WPE_AI_TOOL_TIMEOUT_DEFAULT);
+}
 
 /**
  * wpe_ai_answer_timeout_from_text - The seconds an XWPE_AI_TIMEOUT value names.

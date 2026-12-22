@@ -2460,9 +2460,11 @@ settable with @env{XWPE_AI_TOOL_TIMEOUT}, for one session.  Covers the agent's
 @code{run_command}, the read-only tools (@code{list_dir}, @code{grep},
 @code{glob}) in every loop, and the post-edit hook (@code{AIEditHook}).  The
 bound ends the command's process group; a command that detaches itself from it
-(@command{setsid}, @command{nohup @dots{} &}) is beyond it.  A value that is not
-a positive number means the default; the key is written to @file{xwperc} only
-when it differs from the default.
+(@command{setsid}, @command{nohup @dots{} &}) is beyond it.  The value is whole
+seconds, at most 86400 (a day); a value that is not all digits (@samp{30s},
+@samp{-5}, an empty one), is 0, or is above 86400 means the default, so a
+mistyped key never leaves a command running for as long as it likes.  The key is
+written to @file{xwperc} only when it differs from the default.
 @item AIContextTokens
 The window, in tokens, every request to a model is sized for; also settable
 with @env{XWPE_AI_CONTEXT_TOKENS}, for one session.  Write plain digits

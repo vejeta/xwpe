@@ -1678,7 +1678,9 @@ While a command or a web tool runs the editor goes on taking keys, and the
 pane's last line says `[agent] running run_command ... (result follows)` (or
 `web_search`, `web_fetch`) for the whole run; Esc ends the task and the command
 with it. A command gets `AIToolTimeout` seconds (default 60,
-`XWPE_AI_TOOL_TIMEOUT` for one session); past that its whole process group gets
+`XWPE_AI_TOOL_TIMEOUT` for one session; whole seconds, at most 86400, and a
+value that is not all digits, is 0, or is above that keeps the default); past
+that its whole process group gets
 SIGTERM, and SIGKILL two seconds later if it is still there, so a command that
 ignores SIGTERM ends at the limit plus two seconds. The pane then says
 `run_command timed out after N s` and the model reads

@@ -79,6 +79,10 @@ void  wpe_ai_resume_id_take(char **slot, const char *s);
  * overridable with XWPE_AI_TOOL_TIMEOUT.  Every command the assistant runs
  * (the agent's run_command, the read tools, the post-edit hook) shares it. */
 #define WPE_AI_TOOL_TIMEOUT_DEFAULT 60
+/* The largest timeout accepted, a day: a longer value is a typing slip, and a
+ * day's milliseconds still fit the 32-bit arithmetic a deadline is counted in
+ * on every platform (86400000), where a value past 2147483 s does not. */
+#define WPE_AI_TOOL_TIMEOUT_MAX 86400
 extern int e_ai_tool_timeout;
 
 /* How long a chat, Edit, Complete or agent turn may wait for the server's
@@ -151,8 +155,11 @@ const char *wpe_ai_stall_policy_name(int policy);
  * removes the bound and never becomes a deadline the editor's own arithmetic
  * wraps. */
 int   wpe_ai_answer_timeout_from_text(const char *text);
-/* The seconds a configuration value names; a value that is not a positive
- * number gives the default, so a mistyped key never removes the bound. */
+/* The seconds an AIToolTimeout or XWPE_AI_TOOL_TIMEOUT value names: only a
+ * whole string of digits from 1 to WPE_AI_TOOL_TIMEOUT_MAX counts, so "30s",
+ * "-5", an empty value and "99999999" keep the default.  A mistyped value then
+ * never removes the bound and never becomes a deadline the editor's own
+ * arithmetic wraps. */
 int   wpe_ai_tool_timeout_from_text(const char *text);
 
 /* ----- the model's window and the room it may answer in ------------------- */
