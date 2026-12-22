@@ -10,7 +10,6 @@ read or listed.
 """
 import os
 import subprocess
-import time
 
 import pytest
 
@@ -164,7 +163,7 @@ def test_an_unreviewed_folder_older_than_thirty_days_goes_and_a_younger_one_stay
     _git_repo(tmp_path)
     old = _dead(tmp_path, "100-1", "unreviewed")
     young = _dead(tmp_path, "200-2", "unreviewed")
-    then = time.time() - 31 * DAY_S
+    then = (old / RECORD).stat().st_mtime - 31 * DAY_S
     os.utime(old / RECORD, (then, then))
     with _session(tmp_path) as s:
         s.key(ALT.AI)

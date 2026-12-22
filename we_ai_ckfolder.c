@@ -13,6 +13,7 @@
 #include "we_journal.h"
 #include "we_path.h"
 #include "we_places.h"
+#include "we_read.h"
 #include "we_treedrop.h"
 #include "we_write.h"
 
@@ -21,6 +22,9 @@
 #define CKF_STATE_UNREVIEWED "unreviewed"
 #define CKF_STATE_SETTLED    "settled"
 #define CKF_RECORD_ROOM      (WPE_JOURNAL_OWNER_MAX + 64)
+
+/** What the read owner is told the checkpoints' folder is read for. */
+#define CKF_READ_WHAT        "the checkpoints' folder"
 
 /** The entries one start removes at most, so a start never waits long before its first paint. */
 #define CKF_DROP_BOUND       20000L
@@ -165,12 +169,14 @@ void wpe_ckf_sweep(time_t now)
 {
  WpeOwnDir d;
  WpeWriteOutcome o;
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(CKF_READ_WHAT);
+ WpeReadOutcome ro;
  struct dirent *e;
  DIR *dir;
 
  ckf_left_n = ckf_left_next = ckf_left_skipped = 0;
  if (wpe_own_dir(WPE_OWN_STATE, WPE_CKF_SUB, WPE_OWN_LOOK, &d, &o) != 0) return;
- dir = opendir(d.path);
+ dir = wpe_read_folder(d.path, &ask, &ro);
  if (!dir) return;
  while ((e = readdir(dir)) != NULL) {
   if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
