@@ -2277,12 +2277,15 @@ static int ai_pending_ends_whole(const ai_chat_session *s)
 {
  size_t at = s->plen;
  int tail = 0;
+ unsigned char lead;
  while (at > 0 && tail < E_UTF8_MAX_BYTES - 1 && ai_utf8_continues(s->pending[at - 1])) {
   at--;
   tail++;
  }
  if (at == 0) return 1;                  /* only stray continuation bytes */
- return e_utf8_seq_len((const unsigned char *)s->pending + at - 1, tail + 1) == tail + 1;
+ lead = (unsigned char)s->pending[at - 1];
+ if (!e_utf8_is_lead(lead)) return 1;    /* a plain byte, then its stray continuations */
+ return e_utf8_charlen(lead) <= tail + 1;   /* a lead alone (tail 0) is a cut character */
 }
 
 /**
