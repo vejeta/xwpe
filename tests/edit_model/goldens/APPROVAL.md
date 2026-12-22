@@ -86,27 +86,21 @@ saving now writes `x` and a newline.
 - Ctrl-U brings back the empty line, a second Ctrl-U brings back `hello$`;
   Ctrl-R deletes it again and leaves the empty line with its break.
 
-## tab_autoindent (the manual and the code disagree)
+## tab_autoindent (settled by the manual)
 
-This is not a golden. The model has a rule from the manual and a rule from
-the code for the same key, and they say different things.
+This is not a golden. The manual (chapter Automatic indentation, and the
+same words in help.xwpe_eng) says what Tab does with auto-indent on: blanks
+go in at the cursor up to the column where the nearest line above with text
+starts; with the cursor already there, up to Auto Ind. Col. columns further
+(3 by default, not Tabstops); the blanks behind the cursor are taken off;
+between visible characters, or past that column, a tab goes in.
 
-Manual (Automatic Indentation, help.xwpe_eng lines 2045 to 2053): with
-auto-indent on, Tab in front of the first visible character indents the
-line like the line above. Behind that column it indents the line N
-characters more than the line above, and N is the number set for
-Tabstops (8 by default). Behind that, or between visible characters, it
-puts in a tab.
-
-Editor: the same in front of the first visible character, but the "N
-more" is the number set for Auto Ind. Col. (3 by default), not Tabstops.
-So with the defaults the manual gives 8 more columns and the editor 3.
-
-To decide: which one is right. If the manual, Tab indents by Tabstops and
-the code changes. If the editor, the manual's sentence is wrong and gets
-corrected. Until you decide the model follows the editor, and its rule is
-marked as coming from the code, so an agreement with the editor on this
-key proves nothing.
+The model follows the manual (a rule from the manual, in screen columns, the
+first row of the text counting as a line above), and the editor was made to
+do the same: it compared a byte with a column, so a tab in the indent made
+Tab put in blanks where a tab belongs, and it never looked at the first row
+of the text. tests/test_edit_model_tab_indent.py runs both on the same
+text. Nothing is left to decide.
 
 # Goldens of the selection block mode and the trim of an auto-indent
 

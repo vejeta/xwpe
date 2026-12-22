@@ -3800,38 +3800,27 @@ int FindFirstNospaceChar(BUFFER *b, int line)
 }
 
 /****************************************/
-int GetXOfCharNum(BUFFER *b, int line, int char_num)
-{
-   int x, k;
-   
-   for(x = 0, k = 0; k < wpe_row_len(b, line); k++) {
-     if(k == char_num) {
-       return x;
-     }
-     x = ((wpe_row_byte(b, line, k) == '\t') ?
-          (x / b->cn->tabn + 1) * b->cn->tabn : x + 1);
-   }
-   /* return 0 to secure result interpretation */
-   return 0;
-}
 
-/****************************************/
-int GetCharNumOfX(BUFFER *b, int line, int char_x)
+/**
+ * e_tab_a_ind_above_col - The screen column where the nearest line above
+ * row @line that has text starts its text.
+ *
+ * What Tab with auto-indent lines up with: every row above counts, the
+ * first row of the text too, and a row of blanks does not.
+ * Return: the column, 0 when no row above has text.
+ */
+static int e_tab_a_ind_above_col(BUFFER *b, int line)
 {
-   int x, k, next_x;
-   
-   for(x = 0, k = 0; k < wpe_row_len(b, line); k++) {
-     next_x = ((wpe_row_byte(b, line, k) == '\t') ?
-          (x / b->cn->tabn + 1) * b->cn->tabn : x + 1);
-     if(next_x > char_x) {
-       return x;
-     }
-     x = next_x;
-   }
-   /* return 0 to secure result interpretation */
-   return 0;
+ int row, k;
+
+ for (row = line - 1; row >= 0; row--)
+ {
+  k = FindFirstNospaceChar(b, row);
+  if (k > -1)
+   return(e_buffer_col_of(b, row, k));
+ }
+ return(0);
 }
-/****************************************/
 
 /**
  * e_edit_action_run - Make an editing action of several pieces whole, or
@@ -3915,7 +3904,7 @@ typedef struct {
 static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
 {
  int a_indent = b->cn->autoindent;
- int line, x, k;
+ int line, x, cursor_col, k;
  int do_auto_indent = 0;
  int first_nospace_k;
 
@@ -3937,15 +3926,15 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
  first_nospace_k = FindFirstNospaceChar(b, line);
  if (first_nospace_k > -1)
  {
-  /* there is a nospace char in the line */
-  /* get its x */
-  if(b->b.x > GetXOfCharNum(b, line, first_nospace_k))
+  /* there is a nospace char in the line; the cursor and it are both
+     bytes of the row */
+  if(b->b.x > first_nospace_k)
   {
    /* nospace char before curr pos */
 
    /* are there nospace chars under and after cursor pos */
    do_auto_indent = 1;
-   for (k = GetCharNumOfX(b, line, b->b.x); k < wpe_row_len(b, line); k++)
+   for (k = b->b.x; k < wpe_row_len(b, line); k++)
    {
     if (!isspace(wpe_row_byte(b, line, k)))
     {
@@ -3982,29 +3971,22 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
  if (!do_auto_indent)
   return;                       /* insert TAB char */
 
- /* find x of the first nospace char of lines from above */
- x = 0;
- for (line = b->b.y - 1; (line > 0); line--)
- {
-  k = FindFirstNospaceChar(b, line);
-  if (k > -1)
-  {
-   x = GetXOfCharNum(b, line, k);
-   break;
-  }
- }
+ /* the columns, not the bytes, are compared: a tab in the indent covers
+    several columns and one byte */
+ x = e_tab_a_ind_above_col(b, b->b.y);
+ cursor_col = e_buffer_col_of(b, b->b.y, b->b.x);
 
- if (b->b.x < x)
+ if (cursor_col < x)
  {
   /* indent to x with spaces */
   p->ins_tab = 0;
-  p->ins_n = x - b->b.x;
+  p->ins_n = x - cursor_col;
  }
- else if (b->b.x < (x + a_indent))
+ else if (cursor_col < (x + a_indent))
  {
   /* indent to x + a_indent with spaces */
   p->ins_tab = 0;
-  p->ins_n = x + a_indent - b->b.x;
+  p->ins_n = x + a_indent - cursor_col;
  }
 }
 

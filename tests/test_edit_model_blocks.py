@@ -468,18 +468,16 @@ def test_the_markers_remember_a_place_and_an_unset_one_goes_to_the_start():
 
 
 # @scenario SC-edit-model-26
-def test_a_tab_with_auto_indent_has_a_manual_rule_that_the_code_contradicts():
-    """The manual says Tab behind the first visible character indents by
-    Tabstops; the code uses Auto Ind. Col.  The model follows the code, the
-    conflict is registered, and the approval list gives it to the user."""
-    rule = model.RULES["tab_autoindent_manual"]
-    assert rule.source == model.SOURCE_MANUAL and "2045" in rule.ref
-    assert "tab_autoindent" in model.CONFLICTS
-    import os
-    path = os.path.join(os.path.dirname(__file__), "edit_model", "goldens", "APPROVAL.md")
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-    assert "To decide" in text and "Auto Ind. Col." in text and "Tabstops" in text
+def test_a_tab_with_auto_indent_is_a_manual_rule_with_no_conflict_left():
+    """The manual says Tab with auto-indent goes to the column of the nearest
+    row above with text and then Auto Ind. Col. columns further, and the model
+    follows it: one rule, from the manual, and nothing is left on the user's
+    list of manual against code (tests/test_edit_model_tab_indent.py runs it
+    against the editor)."""
+    rule = model.RULES["tab_autoindent"]
+    assert rule.source == model.SOURCE_MANUAL and "editor.texi" in rule.ref
+    assert "tab_autoindent_manual" not in model.RULES
+    assert not hasattr(model, "CONFLICTS")
 
 
 # ---- what must hold after any block action ------------------------------------------------

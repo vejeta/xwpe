@@ -49,6 +49,12 @@ Bugs fixed in 1.6.x:
   set it and a stray one could stop it in the first file.  Each file's list
   now goes out as its own request before the program runs, and a line the
   adapter refuses is marked in the file it belongs to.
+* Tab with auto-indent now lines up with the nearest line above that has text,
+  as the manual says, in screen columns.  It used to compare a byte count with
+  a column, so after a tab in the indent it put in blanks where a tab belongs,
+  and it never looked at the first line of the file, so under a first line
+  indented by four it indented by Auto Ind. Col. alone.  Rows:
+  tests/test_edit_model_tab_indent.py.
 * A question the editor could not show you no longer counts as Yes.  A
   message box needs memory for the screen behind it; when there is none the
   box is not drawn, the question is never asked, and that answer used to be

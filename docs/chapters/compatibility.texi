@@ -537,6 +537,14 @@ erased, the second gave the blanks back.  One @kbd{Ctrl-U} now gives the
 line back as it was and one @kbd{Ctrl-R} indents it again, because one key
 is one action.
 
+@item Tab with auto-indent and a tab in the indent
+@cindex Tab, auto-indent columns
+The original compared the cursor's byte position with the screen column of
+the line above, so with a tab in the indent @key{Tab} put in blanks where
+the manual says a tab goes, and it never took the first line of the file
+as the line above.  @key{Tab} now counts screen columns, and the first line
+counts.
+
 @item Backspace after the first character of a line
 @cindex Backspace, auto-indent
 The original with auto-indent on re-indented the line when @key{Backspace}

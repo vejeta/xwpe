@@ -198,15 +198,13 @@ _rule("enter_one_step", SOURCE_CHAPTER, COMPAT + ":125-130",
 _rule("tab_literal", SOURCE_CODE, "we_edit.c:937",
       "Without auto-indent Tab types a tab character (overwriting in "
       "overwrite mode).", (F_TEXT, F_CURSOR))
-_rule("tab_autoindent", SOURCE_CODE, "we_edit.c:1896-2011",
-      "With auto-indent Tab inserts spaces up to the previous indent, or "
-      "Auto Ind. Col. past it, or a tab; trailing blanks are erased.",
-      (F_TEXT, F_CURSOR))
-_rule("tab_autoindent_manual", SOURCE_MANUAL, HELP + ":2045-2053",
-      "With auto-indent, Tab in front of the first visible character indents "
-      "the line like the previous one; behind that column it indents N "
-      "characters more than the previous line, N being the Tabstops number; "
-      "behind that position, or between visible characters, it inserts a tab.",
+_rule("tab_autoindent", SOURCE_MANUAL, EDITOR + ":759-767; " + HELP + ":2038-2046",
+      "With auto-indent, Tab in front of or behind the visible text puts "
+      "blanks in at the cursor up to the screen column where the nearest row "
+      "above with text starts (the first row of the text counts); with the "
+      "cursor already there, up to Auto Ind. Col. columns further; the "
+      "blanks behind the cursor are taken off; between visible characters, "
+      "or past that column, a tab goes in.",
       (F_TEXT, F_CURSOR))
 _rule("tab_one_step", SOURCE_DECISION, DECIDED_ONE_STEP,
       "Tab with auto-indent is one Ctrl-U.", (F_STEPS,))
@@ -434,17 +432,6 @@ _rule("save_keeps_final_break", SOURCE_DESIGN, "DESIGN-modern-keymap.md 7.2; dec
       "With Keep Final newline on, a file read without a final line break, an "
       "empty file and a new file are saved without one; any other is saved as "
       "it always was.", (F_DISK,))
-
-
-# Where a manual rule and the code say different things.  The model follows
-# the code (so the editor and the model agree) and the user decides which
-# is right; ``goldens/APPROVAL.md`` lists each under "To decide".
-CONFLICTS = {
-    "tab_autoindent": ("help.xwpe_eng:2045-2053 says Tab behind the first "
-                       "visible character indents N more than the line above, "
-                       "N being Tabstops; we_edit.c uses Auto Ind. Col. "
-                       "instead (3 by default, Tabstops is 8)."),
-}
 
 
 def rule_counts():
@@ -1897,22 +1884,15 @@ def _first_nospace(s):
     return -1
 
 
-def _x_of_char(s, k_want, tabn):
-    x = 0
-    for k, c in enumerate(s):
-        if k == k_want:
-            return x
-        x = _tab_col(x, c, tabn)
-    return 0
-
-
-def _char_of_x(s, want, tabn):
-    x = 0
-    for c in s:
-        nx = _tab_col(x, c, tabn)
-        if nx > want:
-            return x
-        x = nx
+def _above_indent_col(rows, line, tabn):
+    """The screen column where the nearest row above @line that has text
+    starts it; every row above counts, the first too, and a row of blanks
+    does not.  0 when no row above has text."""
+    for ln in range(line - 1, -1, -1):
+        t = rows.content(ln)
+        k = _first_nospace(t)
+        if k > -1:
+            return visual_col(t, k, tabn)
     return 0
 
 
@@ -1927,19 +1907,15 @@ def _tab(st, rows):
         else:
             rows.put_char(TAB)
         return False
-    st.fired.extend(["tab_autoindent", "tab_autoindent_manual", "tab_one_step"])
+    st.fired.extend(["tab_autoindent", "tab_one_step"])
     tabn = st.options.tabn
     line = st.y
     s = rows.content(line)
     fk = _first_nospace(s)
     do_ai = False
     if fk > -1:
-        if st.x > _x_of_char(s, fk, tabn):
-            do_ai = True
-            for k in range(_char_of_x(s, st.x, tabn), len(s)):
-                if not _isspace(s[k]):
-                    do_ai = False
-                    break
+        if st.x > fk:
+            do_ai = all(_isspace(c) for c in s[st.x:])
             if do_ai:
                 rows.del_nchar(st.x, line, len(s) - st.x)
         else:
@@ -1951,18 +1927,13 @@ def _tab(st, rows):
     if not do_ai:
         ins = b"\t"
     else:
-        x = 0
-        for ln in range(st.y - 1, 0, -1):
-            t = rows.content(ln)
-            k = _first_nospace(t)
-            if k > -1:
-                x = _x_of_char(t, k, tabn)
-                break
+        x = _above_indent_col(rows, st.y, tabn)
+        cursor_col = visual_col(s, st.x, tabn)
         col = st.options.autoindent_col
-        if st.x < x:
-            ins = b" " * (x - st.x)
-        elif st.x < x + col:
-            ins = b" " * (x + col - st.x)
+        if cursor_col < x:
+            ins = b" " * (x - cursor_col)
+        elif cursor_col < x + col:
+            ins = b" " * (x + col - cursor_col)
         else:
             ins = b"\t"
     rows.ins_nchar(ins, st.x, st.y)
