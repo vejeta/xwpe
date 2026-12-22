@@ -137,6 +137,24 @@ def test_a_spent_bound_leaves_the_shortest_list_that_still_shows_the_failure():
 
 
 # @scenario SC-edit-model-74
+def test_a_candidate_that_presses_undo_in_alt_js_mode_is_never_run():
+    """While Alt-J's mode is on a control key is typed, so a candidate list
+    with Undo in it is no walk: the shrink of a disagreement found by a walk
+    once ended on "literal_toggle, type q, undo", where Ctrl-U was typed."""
+    levels = dict((f, lv[0]) for f, lv in option_row.FACTORS.items())
+    levels["alt_j"] = "on"
+    typing = [("type", b"q"), ("type", b"x")]
+    assert shrink.literal_mode_keeps_to_typing(levels, typing)
+    assert not shrink.literal_mode_keeps_to_typing(levels, typing + [("undo", None)])
+    assert shrink.literal_mode_keeps_to_typing(
+        levels, typing + [("literal_toggle", None), ("undo", None)])
+    levels["alt_j"] = "off"
+    assert shrink.literal_mode_keeps_to_typing(levels, [("undo", None)])
+    assert not shrink.literal_mode_keeps_to_typing(
+        levels, [("literal_toggle", None), ("undo", None)])
+
+
+# @scenario SC-edit-model-74
 def test_a_long_list_gets_sessions_in_proportion_to_its_steps(monkeypatch):
     """A walk of 90 steps shrunk with 80 sessions never converged (most
     candidates do not show the failure, so ddmin tries many parts).  With no

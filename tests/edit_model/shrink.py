@@ -334,7 +334,27 @@ def buildable(levels, steps):
     if option_row.violates(levels):
         return False
     style = levels["keys"]
-    return all(keymap.available(style, name) for name, _arg in steps)
+    return (all(keymap.available(style, name) for name, _arg in steps)
+            and literal_mode_keeps_to_typing(levels, steps))
+
+
+# The only actions a walk draws while Alt-J's mode is on: the mode types a
+# control key as a character, so Undo there types ^U and is not Undo.
+LITERAL_MODE_ACTIONS = ("type", "literal_toggle")
+
+
+def literal_mode_keeps_to_typing(levels, steps):
+    """Does the list draw only typing, and the key that leaves the mode,
+    while Alt-J's mode is on?  A shrunk list that asks for Undo in that mode
+    is no walk of the editor: its keys are typed, so the disagreement it shows
+    is another one's than the walk's."""
+    literal = levels.get("alt_j") == "on"
+    for name, _arg in steps:
+        if literal and name not in LITERAL_MODE_ACTIONS:
+            return False
+        if name == "literal_toggle":
+            literal = not literal
+    return True
 
 
 class Oracle:
