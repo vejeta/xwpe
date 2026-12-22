@@ -71,9 +71,12 @@
 #     allows (the allow file names the few sentences that are another
 #     owner's).  The owner's sentence and its number stay the owner's:
 #     WPE_PATH_TOO_LONG_FMT is named in no source but we_path.h, and no
-#     snprintf or sprintf takes WPE_PATH_MAX, WPE_NAME_MAX,
-#     WPE_PLATFORM_PATH_MAX or WPE_PLATFORM_NAME_MAX as an argument (a site
-#     says wpe_path_say_too_long or wpe_path_say_name_too_long).
+#     snprintf or sprintf prints one of the owner's numbers (WPE_PATH_MAX,
+#     WPE_NAME_MAX, WPE_PLATFORM_PATH_MAX, WPE_PLATFORM_NAME_MAX,
+#     WPE_PATH_SIZE, WPE_NAME_SIZE, WPE_PATH_FIELD_MAX, WPE_NAME_FIELD_MAX);
+#     a site says wpe_path_say_too_long or wpe_path_say_name_too_long.  Only
+#     the arguments after the format are printed values, so the room a call
+#     gives its buffer is not one and stays legal.
 # 11. The system's reason is said, not guessed (R11a, R11b, R11c).  A
 #     function that asks the system about a path (access, stat, lstat, fopen,
 #     open, opendir, realpath, chdir, or a read of the read owner) and says a
@@ -601,8 +604,10 @@ scan_file() {
 
     # rule10_stmt(s, ln) - the owner'"'"'s sentence and its number stay the
     # owner'"'"'s, over a whole statement (a call split over lines is one).
-    # Whole words only: WPE_PATH_MAX_HOPS is another number.
-    function rule10_stmt(s, ln,   rest, start, n, k) {
+    # Whole words only: WPE_PATH_MAX_HOPS is another number.  The numbers a
+    # site prints are the arguments after the format, so the room of a buffer
+    # the owner sized stays a legal argument of snprintf.
+    function rule10_stmt(s, ln,   rest, start, n, k, call, first) {
       if (index(s, "WPE_PATH_TOO_LONG_FMT") == 0 && index(s, "sprintf") == 0 &&
           index(s, "snprintf") == 0) return
       if (s ~ r10fmt)
@@ -610,10 +615,12 @@ scan_file() {
       rest = s
       while (match(rest, r10fn)) {
         start = RSTART + RLENGTH
+        call = substr(rest, RSTART, RLENGTH)
+        first = (call ~ /snprintf/) ? r10first_sn : r10first_s
         n = arg_split(rest, start)
-        for (k = 1; k <= n; k++)
+        for (k = first; k <= n; k++)
           if (ARGS[k] ~ r10numbers) {
-            finding("R10: " rel ":" ln ": a path number is an argument of snprintf or sprintf: the sentence and its number are the owner\047s")
+            finding("R10: " rel ":" ln ": a path number is printed by snprintf or sprintf: the sentence and its number are the owner\047s")
             break
           }
         rest = substr(rest, start)
@@ -1041,9 +1048,14 @@ scan_file() {
       r3forbody = "^[^(]*\\)[ \t]*" r3names "[ \t]*\\("
       r10word = "(^|[^A-Za-z0-9_])"
       r10endw = "([^A-Za-z0-9_]|$)"
-      r10numbers = r10word "(WPE_PATH_MAX|WPE_NAME_MAX|WPE_PLATFORM_PATH_MAX|WPE_PLATFORM_NAME_MAX)" r10endw
+      r10numbers = r10word "(WPE_PATH_MAX|WPE_NAME_MAX|WPE_PLATFORM_PATH_MAX|WPE_PLATFORM_NAME_MAX|WPE_PATH_SIZE|WPE_NAME_SIZE|WPE_PATH_FIELD_MAX|WPE_NAME_FIELD_MAX)" r10endw
       r10fmt = r10word "WPE_PATH_TOO_LONG_FMT" r10endw
       r10fn = r10word "(snprintf|sprintf)[ \t]*\\("
+      # the first argument a printed number can be in: snprintf takes the room
+      # of its buffer before the format, sprintf does not, and the room of a
+      # buffer the owner sized is a legal argument
+      r10first_sn = 4
+      r10first_s = 3
       # the sizes a moved path buffer may be declared with
       okname = "(WPE_PATH_SIZE|WPE_NAME_SIZE)"
       nmoved = split("filen prj_path cwd_saved saved_cwd xdgfile legacy libpath dirtmp exe", moved, " ")
@@ -1621,6 +1633,16 @@ canary R10 'void planted(char *m, int n) {
 }' || blind=1
 canary R10 'void planted(char *m, int n) { sprintf(m, "%d", WPE_NAME_MAX); }' || blind=1
 canary R10 'void planted(char *m, int n) { snprintf(m, n, "%d", WPE_PLATFORM_PATH_MAX); }' || blind=1
+# A room the owner sizes is as much the owner's number as a limit is, so it is
+# named when a site prints it; the size argument of the call is not a printed
+# number and stays legal.
+canary R10 'void planted(char *m, int n) { snprintf(m, n, "%d", WPE_PATH_SIZE); }' || blind=1
+canary R10 'void planted(char *m, int n) { sprintf(m, "%d", WPE_NAME_SIZE); }' || blind=1
+canary R10 'void planted(char *m, int n) { snprintf(m, n, "%d", WPE_PATH_FIELD_MAX); }' || blind=1
+canary R10 'void planted(char *m, int n) { sprintf(m, "%d", WPE_NAME_FIELD_MAX); }' || blind=1
+canary R10 'void planted(char *m, const char *p) { snprintf(m, WPE_NAME_SIZE, "%d", WPE_PATH_MAX); }' || blind=1
+quiet_canary R10 'void planted(char *m, const char *p) { snprintf(m, WPE_PATH_SIZE, "%s", p); }' || blind=1
+quiet_canary R10 'void planted(char *m, const char *p) { snprintf(m, WPE_NAME_SIZE, "%s", p); }' || blind=1
 quiet_canary R10 'void planted(char *m, int n) { snprintf(m, n, "%d", WPE_PATH_MAX_HOPS); }' || blind=1
 quiet_canary R10 'void planted(char *m, int n) { wpe_path_say_too_long(m, n, "file"); }' || blind=1
 # Rule 11: the system's reason is said, not guessed.
