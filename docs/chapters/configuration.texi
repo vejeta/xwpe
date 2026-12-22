@@ -1119,11 +1119,14 @@ xwpe saved every window; only the modified ones are saved now.  A second
 at once.  A crash, and
 @code{SIGKILL}, end the editor without this save.  Two windows that would
 write the same name (two new windows, which are both @file{Noname}, or two
-windows on one file) each get a copy: the second is @file{NAME.2.ESV}, the
-third @file{NAME.3.ESV}, and the report names each.  The copy is made as a
+windows on one file) each get a copy: the second is @file{NAME.ESV.2}, the
+third @file{NAME.ESV.3}, and the report names each.  A name that ends in
+@file{.ESV} is always the first copy of the file named before it
+(@file{mount.8.ESV} is a copy of @file{mount.8}); a number after the ending is
+always the editor's, so a copy's name is read back without a guess.  The copy is made as a
 new file, so a name that is taken (by a copy of an earlier session, a link or
 another user's file) is never written to: the next number is used.  When
-every name up to @file{NAME.36.ESV} is taken, the report says so and the
+every name up to @file{NAME.ESV.36} is taken, the report says so and the
 editor ends without that copy.  A crash writes a file named @file{crash-@var{pid}.txt}, one
 per process, in the editor's state folder (@file{$XDG_STATE_HOME/xwpe}, else
 @file{~/.local/state/xwpe}), which is made, readable by you alone, when the
@@ -1167,7 +1170,7 @@ wpe -r
 
 This reopens the newest @file{.ESV} copy of each file of the current
 directory with its unsaved changes, and one line names the older copies
-(@file{NAME.ESV}, @file{NAME.2.ESV}, ...) that stand beside it; they stay
+(@file{NAME.ESV}, @file{NAME.ESV.2}, ...) that stand beside it; they stay
 until you open them and save or discard their text.  The reopened window
 has not seen the file under its name: its first save asks @samp{Write
 anyway?}, with No as the default, when a file stands there, and says when

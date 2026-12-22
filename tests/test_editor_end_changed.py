@@ -12,7 +12,7 @@ others and says which file was left and why.  A window whose text is the
 file's byte for byte is saved, there is nothing to lose.
 
 The emergency save after SIGTERM gives each window its own .ESV: the second
-window of one name gets NAME.2.ESV, the third NAME.3.ESV.
+window of one name gets NAME.ESV.2, the third NAME.ESV.3.
 
 Run: tests/.venv/bin/python -m pytest -q tests/test_editor_end_changed.py
 """
@@ -49,7 +49,7 @@ def _session(tmp_path, seed, filename, args=()):
 
 def _name_in(folder):
     """The files below @folder, sorted, except the editor's own trace."""
-    return sorted(n for n in os.listdir(str(folder)) if n not in (TRACE, ".config", ".xwpe", "wpe.log"))
+    return sorted(n for n in os.listdir(str(folder)) if n not in (TRACE, ".config", ".local", ".xwpe", "wpe.log"))
 
 
 def _read(path):
@@ -60,7 +60,7 @@ def _read(path):
 # @scenario SC-editor-end-26
 def test_three_unnamed_windows_each_keep_their_text_on_a_signal(tmp_path):
     """File > New three times, new0, new1 and new2 typed, SIGTERM: each text is
-    in a rescue copy of its own (Noname.ESV, Noname.2.ESV, Noname.3.ESV) and
+    in a rescue copy of its own (Noname.ESV, Noname.ESV.2, Noname.ESV.3) and
     the terminal names all three."""
     with WpeSession(str(tmp_path), "int a;\n", wait=1.5, cols=100) as w:
         for text in ("new0", "new1", "new2"):
@@ -70,7 +70,7 @@ def test_three_unnamed_windows_each_keep_their_text_on_a_signal(tmp_path):
         assert wait_for_exit(w, EXIT_DEADLINE_S) is not None
         said = bytes(w.raw).decode("utf-8", "replace")
     copies = sorted(n for n in os.listdir(str(tmp_path)) if n.startswith("Noname"))
-    assert copies == ["Noname.2.ESV", "Noname.3.ESV", "Noname.ESV"], copies
+    assert copies == ["Noname.ESV", "Noname.ESV.2", "Noname.ESV.3"], copies
     texts = sorted(_read(tmp_path / n).strip() for n in copies)
     assert texts == ["new0", "new1", "new2"], texts
     for name in copies:
@@ -243,7 +243,7 @@ def _term(w):
 # @scenario SC-editor-end-40
 def test_two_names_of_one_file_each_keep_their_rescue_copy(tmp_path):
     """a.c and d/a.c (d a link to the folder), a change typed in each, SIGTERM:
-    a.c.ESV and a.c.2.ESV, each with its window's text, both named."""
+    a.c.ESV and a.c.ESV.2, each with its window's text, both named."""
     os.symlink(".", str(tmp_path / "d"))
     (tmp_path / "a.c").write_text("int a;\n")
     with _session(tmp_path, "int a;\n", "a.c", args=("d/a.c",)) as w:
@@ -251,16 +251,16 @@ def test_two_names_of_one_file_each_keep_their_rescue_copy(tmp_path):
             w.key(ALT_WINDOW % number, delay=0.5)
             w.key(text, delay=0.4)
         said = _term(w)
-    assert sorted(n for n in os.listdir(str(tmp_path)) if n.endswith(".ESV")) == \
-        ["a.c.2.ESV", "a.c.ESV"], os.listdir(str(tmp_path))
-    texts = sorted(_read(tmp_path / n)[:2] for n in ("a.c.ESV", "a.c.2.ESV"))
+    assert sorted(n for n in os.listdir(str(tmp_path)) if ".ESV" in n) == \
+        ["a.c.ESV", "a.c.ESV.2"], os.listdir(str(tmp_path))
+    texts = sorted(_read(tmp_path / n)[:2] for n in ("a.c.ESV", "a.c.ESV.2"))
     assert texts == ["XX", "YY"], texts
-    assert "a.c.ESV saved!" in said and "a.c.2.ESV saved!" in said, said
+    assert "a.c.ESV saved!" in said and "a.c.ESV.2 saved!" in said, said
 
 
 # @scenario SC-editor-end-41
 def test_a_copy_of_an_earlier_session_is_not_replaced(tmp_path):
-    """a.c.ESV left by an earlier session: a new SIGTERM writes a.c.2.ESV and
+    """a.c.ESV left by an earlier session: a new SIGTERM writes a.c.ESV.2 and
     leaves the old copy as it was.  Two signals in two sessions with no -r
     between keep all the texts."""
     (tmp_path / "a.c").write_text("int a;\n")
@@ -269,13 +269,13 @@ def test_a_copy_of_an_earlier_session_is_not_replaced(tmp_path):
         w.key("NN", delay=0.4)
         _term(w)
     assert _read(tmp_path / "a.c.ESV") == "old session\n"
-    assert _read(tmp_path / "a.c.2.ESV").startswith("NN")
+    assert _read(tmp_path / "a.c.ESV.2").startswith("NN")
     with _session(tmp_path, "int a;\n", "a.c") as w:
         w.key("MM", delay=0.4)
         _term(w)
     assert _read(tmp_path / "a.c.ESV") == "old session\n"
-    assert _read(tmp_path / "a.c.2.ESV").startswith("NN")
-    assert _read(tmp_path / "a.c.3.ESV").startswith("MM")
+    assert _read(tmp_path / "a.c.ESV.2").startswith("NN")
+    assert _read(tmp_path / "a.c.ESV.3").startswith("MM")
 
 
 # @scenario SC-editor-end-42
@@ -295,6 +295,19 @@ def test_recovery_does_not_write_over_a_file_saved_since(tmp_path):
             "saved since\n"
 
 
+# @scenario SC-editor-end-53
+def test_a_number_before_the_ending_belongs_to_the_file_not_the_editor(tmp_path):
+    """mount.8.ESV is the copy of a file called mount.8, as every version read it,
+    and mount.ESV.2 the second copy of mount: -r gives each its own name, and a
+    save of the first writes mount.8, never mount."""
+    (tmp_path / "mount.8.ESV").write_text("manual page text\n")
+    with _session(tmp_path, "other\n", "other.txt", args=("-r",)) as w:
+        w.key(ALT_WINDOW % 1, delay=0.6)
+        w.saved_text(F2, lands=True, delay=1.0, path=str(tmp_path / "mount.8"))
+    assert _read(tmp_path / "mount.8").startswith("manual page text")
+    assert not (tmp_path / "mount").exists(), os.listdir(str(tmp_path))
+
+
 # @scenario SC-editor-end-43
 def test_recovery_with_no_file_there_saves_without_a_question(tmp_path):
     """a.c.ESV and no a.c: wpe -r, F2 writes a.c with no question."""
@@ -308,10 +321,10 @@ def test_recovery_with_no_file_there_saves_without_a_question(tmp_path):
 
 # @scenario SC-editor-end-44
 def test_recovery_offers_the_newest_copy_and_names_the_others(tmp_path):
-    """a.c.ESV (old) and a.c.2.ESV (new): -r opens the newest text and says the
+    """a.c.ESV (old) and a.c.ESV.2 (new): -r opens the newest text and says the
     older copy stands beside it; both copies are still on disk."""
     (tmp_path / "a.c.ESV").write_text("older text\n")
-    (tmp_path / "a.c.2.ESV").write_text("newer text\n")
+    (tmp_path / "a.c.ESV.2").write_text("newer text\n")
     os.utime(str(tmp_path / "a.c.ESV"), (1000000000, 1000000000))
     with _session(tmp_path, "other\n", "other.txt", args=("-r",)) as w:
         said = _blob(w)
@@ -319,17 +332,17 @@ def test_recovery_offers_the_newest_copy_and_names_the_others(tmp_path):
         shown = _blob(w)
         assert "newer text" in shown and "older text" not in shown, shown
         assert "Older rescue copies" in said and "a.c.ESV" in said, said
-    assert (tmp_path / "a.c.ESV").exists() and (tmp_path / "a.c.2.ESV").exists()
+    assert (tmp_path / "a.c.ESV").exists() and (tmp_path / "a.c.ESV.2").exists()
 
 
 # @scenario SC-editor-end-45
 def test_a_folder_with_every_name_taken_says_so_and_ends(tmp_path):
-    """Every NAME.N.ESV name up to the bound taken: SIGTERM still ends, says
+    """Every NAME.ESV.N name up to the bound taken: SIGTERM still ends, says
     the copy could not be made and why, and leaves the old copies."""
     (tmp_path / "a.c").write_text("int a;\n")
     (tmp_path / "a.c.ESV").write_text("old\n")
     for number in range(2, 40):
-        (tmp_path / ("a.c.%d.ESV" % number)).write_text("old\n")
+        (tmp_path / ("a.c.ESV.%d" % number)).write_text("old\n")
     with _session(tmp_path, "int a;\n", "a.c") as w:
         w.key("ZZ", delay=0.4)
         said = _term(w)
@@ -474,15 +487,15 @@ def test_save_as_over_a_file_another_window_holds_makes_that_window_ask(tmp_path
 # @scenario SC-editor-end-38
 def test_each_window_keeps_an_autosave_copy_of_its_own(tmp_path):
     """Two new windows, both Noname, with autosave on: Noname.ASV and
-    Noname.2.ASV, each with its own window's text."""
+    Noname.ASV.2, each with its own window's text."""
     _options(tmp_path, ["Autosave : 2", "MaxChanges : 2"])
     with WpeSession(str(tmp_path), "int a;\n", wait=1.5, cols=100) as w:
         for text in ("AAAA", "BBBB"):
             w.key(ALT.FILE, "n", delay=0.9)
             w.key(text, delay=0.3)
-        assert wait_until(w, lambda: (tmp_path / "Noname.2.ASV").exists(), SETTLED_S,
+        assert wait_until(w, lambda: (tmp_path / "Noname.ASV.2").exists(), SETTLED_S,
                           what="the second window's copy"), sorted(os.listdir(str(tmp_path)))
         copies = {n: _read(tmp_path / n) for n in os.listdir(str(tmp_path))
-                  if n.startswith("Noname") and n.endswith(".ASV")}
-    assert sorted(copies) == ["Noname.2.ASV", "Noname.ASV"], sorted(copies)
-    assert "AAA" in copies["Noname.ASV"] and "BBB" in copies["Noname.2.ASV"], copies
+                  if n.startswith("Noname") and ".ASV" in n}
+    assert sorted(copies) == ["Noname.ASV", "Noname.ASV.2"], sorted(copies)
+    assert "AAA" in copies["Noname.ASV"] and "BBB" in copies["Noname.ASV.2"], copies

@@ -3789,7 +3789,7 @@ static void e_close_remove_one(FENSTER *f, const char *suffix, const WpeFileIden
  char *path;
  int n;
 
- /* The copy may have the first free name (NAME.2.ASV); removal is by identity,
+ /* The copy may have the first free name (NAME.ASV.2); removal is by identity,
     so only the very file this window wrote or read goes. */
  for (n = 1; n <= E_COPY_NAMES_MAX; n++)
  {

@@ -1324,7 +1324,7 @@ static int e_err_save_window(FENSTER *f, char *shown, size_t n)
  char *esv;
  int rc = -1, k;
 
- /* The copy is made with O_EXCL under NAME.ESV, then NAME.2.ESV and so on:
+ /* The copy is made with O_EXCL under NAME.ESV, then NAME.ESV.2 and so on:
     a name that stands, from this run or from an earlier session, is never
     replaced, and no look at names is needed.  The count is bounded. */
  for (k = 1; k <= E_COPY_NAMES_MAX; k++)
@@ -1341,7 +1341,7 @@ static int e_err_save_window(FENSTER *f, char *shown, size_t n)
   if (rc == 0 || !o.planted)
    return(rc);
  }
- (void)wpe_fmt_shown(shown, n, "%s (every name up to .%d.ESV is taken)", f->datnam,
+ (void)wpe_fmt_shown(shown, n, "%s (every name up to .ESV.%d is taken)", f->datnam,
                      E_COPY_NAMES_MAX);
  return(-1);
 }
@@ -2270,36 +2270,51 @@ static void e_recover_into_clipboard(FENSTER *f)
  (void)e_window_close(f);
 }
 
-/** The lowest number a numbered copy carries (NAME.2.ESV). */
+/** The lowest number a numbered copy carries (NAME.ESV.2). */
 #define E_RECOVER_FIRST_NUMBER 2
 
 /**
  * e_recover_original - The file a rescue copy is a copy of, and which copy.
- * @esv: the copy's name (a.c.ESV or a.c.2.ESV); @out: receives the name of
+ * @esv: the copy's name (a.c.ESV or a.c.ESV.2); @out: receives the name of
  * the file it is a copy of (a.c); @n: its size.
- * Return: the copy's number, 1 for NAME.ESV, 2 for NAME.2.ESV, and so on.
+ * Return: the copy's number, 1 for NAME.ESV, 2 for NAME.ESV.2, and so on; 0
+ * when the name is not a rescue copy's (out is then empty).
  *
- * A name that ends in a dot and a number of 2 or more before .ESV is read as
- * a numbered copy of the name before it.
+ * A name that ends in .ESV is the first copy of the name before it, whatever
+ * that name is (mount.8.ESV is a copy of mount.8, as every version read it).
+ * A number is only read after the ending: NAME.ESV.N, which the editor alone
+ * makes.  So the name is read back without a guess.
  */
 static int e_recover_original(const char *esv, char *out, size_t n)
 {
  size_t len;
- char *dot;
+ const char *tail;
  char *end;
  long number;
 
  (void)wpe_fmt_shown(out, n, "%s", esv);
  len = strlen(out);
- if (len >= strlen(E_RECOVER_SUFFIX))
+ if (len > strlen(E_RECOVER_SUFFIX) &&
+     strcmp(out + len - strlen(E_RECOVER_SUFFIX), E_RECOVER_SUFFIX) == 0)
+ {
   out[len - strlen(E_RECOVER_SUFFIX)] = '\0';
- dot = strrchr(out, '.');
- if (dot == NULL || dot == out || dot[1] == '\0')
   return(1);
- number = strtol(dot + 1, &end, 10);
- if (*end != '\0' || number < E_RECOVER_FIRST_NUMBER || number > E_COPY_NAMES_MAX)
-  return(1);
- *dot = '\0';
+ }
+ tail = strrchr(out, '.');
+ if (tail == NULL || tail == out || tail[1] == '\0')
+  {
+   out[0] = '\0';
+   return(0);
+  }
+ number = strtol(tail + 1, &end, 10);
+ if (*end != '\0' || number < E_RECOVER_FIRST_NUMBER || number > E_COPY_NAMES_MAX ||
+     (size_t)(tail - out) <= strlen(E_RECOVER_SUFFIX) ||
+     strncmp(tail - strlen(E_RECOVER_SUFFIX), E_RECOVER_SUFFIX, strlen(E_RECOVER_SUFFIX)) != 0)
+ {
+  out[0] = '\0';
+  return(0);
+ }
+ out[tail - out - strlen(E_RECOVER_SUFFIX)] = '\0';
  return((int)number);
 }
 
@@ -2370,12 +2385,14 @@ int e_recover(ECNT *cn)
 
  wpe_fmt_begin_shown(&older_text, older, sizeof older);
  wpe_fmt_add(&older_text, "Older rescue copies, not opened:");
- files = e_find_files("*.ESV", 1, NULL);
+ files = e_find_files("*.ESV*", 1, NULL);     /* NAME.ESV and NAME.ESV.2 */
  for (i = 0; i < files->anz; i++)
  {
   time_t copy_time = e_recover_time(files->name[i]);
   char original[WPE_PATH_SIZE];
 
+  if (e_recover_original(files->name[i], original, sizeof original) == 0)
+   continue;                    /* the pattern also lists names that are no copy's */
   if (!e_recover_is_newest(files, i))
   {
    wpe_fmt_add(&older_text, " %s", files->name[i]);

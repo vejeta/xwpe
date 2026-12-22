@@ -6158,12 +6158,15 @@ char *e_copy_path(FENSTER *f, const char *suffix)
 /**
  * e_copy_path_numbered - The n-th name of a window's autosave or emergency copy.
  * @f: the window; @suffix: ".ASV" or ".ESV"; @n: 1 for NAME.ASV, 2 for
- * NAME.2.ASV, and so on.
+ * NAME.ASV.2, and so on.
  * Return: the path on the heap, or NULL as e_copy_path.
  *
  * Two windows that would keep a copy under one name (two new windows, which
  * are both Noname, or two windows on one file) each get a name of their own,
- * so no copy replaces another's.
+ * so no copy replaces another's.  The number comes after the ending, so a
+ * name that ends in .ESV or .ASV is always the first copy of the file named
+ * before it (mount.8.ESV is mount.8), and a number after the ending is always
+ * the editor's: the name can be read back without a guess.
  */
 char *e_copy_path_numbered(FENSTER *f, const char *suffix, int n)
 {
@@ -6171,7 +6174,7 @@ char *e_copy_path_numbered(FENSTER *f, const char *suffix, int n)
 
  if (n <= 1)
   return(e_copy_path(f, suffix));
- if (WPE_FMT_SHOWN(numbered, ".%d%s", n, suffix) != 0)
+ if (WPE_FMT_SHOWN(numbered, "%s.%d", suffix, n) != 0)
   return(NULL);
  return(e_copy_path(f, numbered));
 }

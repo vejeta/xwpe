@@ -2523,7 +2523,7 @@ Changes
   the user asked for it, and Enter there is Cancel too.  A build, a Make, a
   script run and a project compile stop and say so when the window's save
   does not happen, instead of running on the older text.  A window's
-  autosave copy gets a name of its own (Noname.2.ASV) when another window or
+  autosave copy gets a name of its own (Noname.ASV.2) when another window or
   an earlier session holds the name, and the wastebasket's check box reads
   "Empty wastebasket (N)" so it fits 40 columns.  Rows:
   tests/test_editor_end_changed.py.
@@ -2539,8 +2539,10 @@ Changes
   and File > Save All write the other windows, leave that one and the editor,
   and say which file changed and why.  Windows with the same text are both
   saved.  Three new windows ended by a signal left one Noname.ESV holding the
-  last text; each now gets its own (Noname.ESV, Noname.2.ESV, Noname.3.ESV)
-  and the report names them all.  Rows: tests/test_editor_end_changed.py.
+  last text; each now gets its own (Noname.ESV, Noname.ESV.2, Noname.ESV.3)
+  and the report names them all.  A number is written after the ending, so
+  mount.8.ESV is a copy of mount.8, as before, and wpe -r never takes it for a
+  second copy of mount.  Rows: tests/test_editor_end_changed.py.
 
 * The copy the assistant or a hosted engine keeps of your text now ends in
   .ai-bak (t.c.ai-bak, and t.c.2.ai-bak when that name stands), and the copy
@@ -2584,7 +2586,7 @@ Changes
 * A rescue copy never replaces another.  Two names that lead to one file
   (a.c and d/a.c with d a link to ".") left one a.c.ESV after a signal, and
   a copy left by an earlier session was replaced; each copy is now made as
-  a new file under the next free name (a.c.ESV, a.c.2.ESV, ...), and when
+  a new file under the next free name (a.c.ESV, a.c.ESV.2, ...), and when
   all names are taken the report says so.  wpe -r reopens the newest copy of
   each file and names the older ones; the reopened window asks "Write
   anyway?" (No by default) before it writes over a file that stands under
