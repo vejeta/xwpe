@@ -5905,6 +5905,14 @@ static void test_a_place_at_in_or_over_another_path_is_refused_with_the_first_pa
  * table that is not there pins that).  The table is Linux's, as is the sandbox, so a row that needs a
  * view that is not refused says by name that a system without the table cannot show it.
  */
+/** pin_rows_here - Can a place be pinned on this system?  Pinning is made through O_PATH and only Linux has
+ * it (we_pin.h: WPE_PIN_AVAILABLE is 0 elsewhere and nothing is pinned), so the rows of the pin say by name
+ * that they cannot be watched on the BSDs, where they failed with ENOSYS for 78 and not for ELOOP. */
+static int pin_rows_here(const char *row)
+{
+	return test_observation(WPE_PIN_AVAILABLE, row, "places are pinned through O_PATH, which only Linux has");
+}
+
 static int the_host_mount_table_is_there(const char *row)
 {
 	return test_observation(access(HOST_MOUNT_TABLE, R_OK) == 0, row,
@@ -7092,6 +7100,7 @@ static void test_a_session_copy_that_went_away_is_not_made_again_from_the_writab
 	char room[PATH_MAX], tree[PATH_MAX], helper[PATH_MAX], out[PATH_MAX], first[PATH_MAX], why[300];
 	FILE *fp;
 	char seen[16] = "";
+	int copied;
 
 	wpe_contain_helper_copy_reset();
 	snprintf(room, sizeof room, "%s/helper-once", root);
@@ -7101,8 +7110,10 @@ static void test_a_session_copy_that_went_away_is_not_made_again_from_the_writab
 	make_dir(tree);
 	snprintf(helper, sizeof helper, "%s/%s", tree, WPE_CONTAIN_HELPER_NAME);
 	mk_file(helper, "helper");
-	chk("a helper in a folder a command can write is copied for the session",
-	    wpe_contain_helper_run_in(helper, 1, first, sizeof first, why, sizeof why), 0);
+	copied = wpe_contain_helper_run_in(helper, 1, first, sizeof first, why, sizeof why);
+	if (copied != 0)
+		printf("note: the copy was refused, and the sentence says: %s\n", why);   /* so a log tells why, not only -1 */
+	chk("a helper in a folder a command can write is copied for the session", copied, 0);
 	chk_true("and the copy lies in the editor's room", strncmp(first, room, strlen(room)) == 0);
 	unlink(first);
 	mk_file(helper, "planted");
@@ -9334,19 +9345,18 @@ static void test_the_drop_never_follows_a_link_out_of_the_room(void)
 	rmdir(victim);
 }
 
-/* @scenario SC-ai-contain-d185-time */
-static void test_the_drop_of_ten_thousand_files_is_quick(void)
+/* How many times the plain unlinks of the same files the drop of a room may take, and a floor under it for
+   a file system where both are a few milliseconds. */
+#define DROP_YARDSTICK_RATIO_MAX 6
+#define DROP_FLOOR_MS 50
+
+/** fill_with_files - Make @count one-byte files f00000, f00001 ... in @folder. */
+static void fill_with_files(const char *folder, int count)
 {
-	WpeContainRoom r;
-	char folder[PATH_MAX], file[PATH_MAX + 32], back[PATH_MAX];
-	struct timespec t0, t1;
-	long ms;
+	char file[PATH_MAX + 32];
 	int i;
 
-	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
-	wpe_contain_room_out(&r, "copy", folder, sizeof folder);
-	mk_dir(folder);
-	for (i = 0; i < 10000; i++) {
+	for (i = 0; i < count; i++) {
 		FILE *fp;
 
 		snprintf(file, sizeof file, "%s/f%05d", folder, i);
@@ -9356,14 +9366,45 @@ static void test_the_drop_of_ten_thousand_files_is_quick(void)
 			fclose(fp);
 		}
 	}
+}
+
+/* @scenario SC-ai-contain-d185-time */
+static void test_the_drop_of_ten_thousand_files_is_quick(void)
+{
+	WpeContainRoom r;
+	char folder[PATH_MAX], file[PATH_MAX + 32], back[PATH_MAX];
+	struct timespec t0, t1;
+	long ms;
+	int i;
+
+	long yard_ms;
+
+	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	wpe_contain_room_out(&r, "copy", folder, sizeof folder);
+	mk_dir(folder);
+	fill_with_files(folder, 10000);
+	/* The yardstick: the same ten thousand files in a folder of their own, taken away one unlink at a time
+	   on this machine.  The drop of a room may cost a small multiple of that, never more: a clock in
+	   milliseconds failed on OpenBSD, where a file system takes seconds to unlink them. */
+	snprintf(back, sizeof back, "%s/yardstick", root);
+	make_dir(back);
+	fill_with_files(back, 10000);
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	for (i = 0; i < 10000; i++) {
+		snprintf(file, sizeof file, "%s/f%05d", back, i);
+		unlink(file);
+	}
+	rmdir(back);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	yard_ms = (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
 	snprintf(back, sizeof back, "%s", r.path);
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	wpe_contain_room_drop(&r);
 	clock_gettime(CLOCK_MONOTONIC, &t1);
 	ms = (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
-	printf("note: the drop of a room with 10000 files took %ld ms\n", ms);
+	printf("note: the drop of a room with 10000 files took %ld ms, unlinking them one by one %ld ms\n", ms, yard_ms);
 	chk_true("the room with ten thousand files is gone", gone(back));
-	chk_true("and it took under a second", ms < 1000);
+	chk_true("and it cost no more than a few times the plain unlinks", ms <= DROP_YARDSTICK_RATIO_MAX * (yard_ms + 1) + DROP_FLOOR_MS);
 }
 
 /* @scenario SC-ai-contain-d185-time */
@@ -9923,6 +9964,8 @@ static void test_a_place_that_became_a_link_before_the_pin_refuses_the_view(void
 	char root[PATH_MAX], ws[PATH_MAX], readf[PATH_MAX], home[PATH_MAX], *argv[4];
 	int planned;
 
+	if (!pin_rows_here("a place that became a link before the pin"))
+		return;
 	if (!the_host_mount_table_is_there("a place that became a link before the pin"))
 		return;
 	if (hv_tree(root, sizeof root))
@@ -9970,6 +10013,8 @@ static void test_a_link_above_a_place_refuses_the_pin_and_a_system_link_does_not
 	struct stat st, lst;
 	int rc;
 
+	if (!pin_rows_here("a link above a place refuses the pin"))
+		return;
 	if (hv_tree(root, sizeof root))
 		return;
 	hv_dirs(root, "po/tool/bin");
@@ -10007,6 +10052,8 @@ static void test_a_link_in_a_folder_the_user_owns_is_not_followed_even_without_w
 	unsigned long long dev = 0, ino = 0;
 	int rc;
 
+	if (!pin_rows_here("a link in a folder the user owns is not followed"))
+		return;
 	if (hv_tree(root, sizeof root))
 		return;
 	hv_dirs(root, "held");
@@ -10427,6 +10474,8 @@ static void test_a_changed_word_is_its_own_outcome_and_forgets_nothing(void)
 	size_t i;
 	Run r;
 
+	if (!pin_rows_here("a changed word is its own outcome"))
+		return;
 	for (i = 0; i < sizeof scripts / sizeof scripts[0]; i++) {
 		reset_notes();
 		refused_told = 0;
@@ -10714,6 +10763,8 @@ static void test_a_view_with_more_places_than_the_word_can_number_is_refused(voi
 	char tree[PATH_MAX], place[PATH_MAX], rel[64];
 	int i;
 
+	if (!pin_rows_here("a view with more places than the word can number"))
+		return;
 	if (hv_tree(tree, sizeof tree))
 		return;
 	chk_true("the limit is what a sixteen-bit number can name", WPE_CONTAIN_SAME_MAX == WPE_CONTAIN_CHANGED_MASK + 1);
