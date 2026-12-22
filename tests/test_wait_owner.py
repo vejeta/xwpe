@@ -946,3 +946,17 @@ def test_the_save_owner_is_red_when_the_identity_alone_decides(
     finally:
         for timer in stand.timers:
             timer.join()
+
+
+# @scenario SC-harness-wait-hold-for
+def test_a_hold_lasts_its_seconds_times_the_scale_in_turns_the_budget_can_cut(monkeypatch):
+    """The one sleep a row may make is the owner's: stretched by the scale
+    and cut into turns, between which the row's clock is checked."""
+    monkeypatch.setenv(gui_owner.WAIT_SCALE_VAR, "2")
+    turns, checks = [], []
+    monkeypatch.setattr(gui_owner, "_pass_turn", turns.append)
+    monkeypatch.setattr(gui_owner.ROW_CLOCK, "check", lambda: checks.append(1))
+    gui_owner.hold_for(1.5, "a process held stopped")
+    assert abs(sum(turns) - 3.0) < 1e-9, turns
+    assert max(turns) <= gui_owner.TURN_READ_S, turns
+    assert len(checks) == len(turns) and turns, (turns, checks)

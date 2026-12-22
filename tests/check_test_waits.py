@@ -387,6 +387,16 @@ CANARIES = {
     "loop_returned.py": ('import time\n'
                          'def deadline_of(seconds):\n'
                          '    return time.monotonic() + seconds\n', RULE_LOOP),
+    "hold_sleep.py": ('import os, signal, time\n'
+                      'def hold(w, seconds):\n'
+                      '    os.kill(w.proc.pid, signal.SIGSTOP)\n'
+                      '    time.sleep(seconds)\n', RULE_CLOCK),
+    "hold_owner.py": ('import os, signal\n'
+                      'import gui_owner\n'
+                      'def hold(w, seconds):\n'
+                      '    os.kill(w.proc.pid, signal.SIGSTOP)\n'
+                      '    gui_owner.hold_for(seconds, "the editor stopped")\n',
+                      None),
     "loop_clean_clock.py": ('import time\n'
                             'import gui_owner\n'
                             'from wpe_driver import WAIT_SCALE\n'

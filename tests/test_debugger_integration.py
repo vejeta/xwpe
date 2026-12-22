@@ -1928,7 +1928,8 @@ def _hold_the_editor(w, seconds):
     wait in the pipe."""
     os.kill(w.proc.pid, signal.SIGSTOP)
     try:
-        time.sleep(seconds)
+        gui_owner.hold_for(seconds, "the stopped editor to stay stopped while "
+                                    "the debugger writes")
     finally:
         os.kill(w.proc.pid, signal.SIGCONT)
 

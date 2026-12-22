@@ -577,6 +577,25 @@ def read_for(seconds, what):
         left -= turn
 
 
+def hold_for(seconds, why):
+    """Hold the row for @seconds (stretched by the wait scale) of real time.
+
+    For a row that stopped a process on purpose (SIGSTOP) and must keep it
+    stopped for a time the product answers to: the stopped time is the
+    subject, so no event can end it early.  It is the one sleep a row may
+    make; every other wait is for an event.  @why names what is being held
+    and why, for the row's budget and its failure text.  The hold is cut
+    into turns of at most TURN_READ_S so the row's budget is checked between
+    them, and the terminals that asked to be read are read meanwhile."""
+    left = scaled(seconds)
+    ROW_CLOCK.note_wait(why)
+    while left > 0:
+        ROW_CLOCK.check()
+        turn = min(left, TURN_READ_S)
+        _pass_turn(turn)
+        left -= turn
+
+
 def _waited_processes():
     """The owned processes whose terminals are read while a row waits: those
     that asked for it (Terminal.start read_in_waits) and have not ended.
