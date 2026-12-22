@@ -4696,31 +4696,29 @@ static int e_err_column_index(int n)
 
 /**
  * e_err_byte_of_display_column - The byte a compiler's display column names.
- * @text: the source row; @len: its bytes; @col: the 0-based column.
+ * @b: the source buffer; @y: the error's row; @col: the 0-based column.
  *
  * The compiler's columns and the editor's are not the same everywhere: a
  * byte that is no character takes one column for the compiler and four in
- * the editor, which shows it as \xnn, and a tab stops every eight columns
- * for the compiler whatever the editor's own tabs are.  So the row is walked
- * with the compiler's widths, and the user lands on its token also in a file
- * that is not UTF-8.
- * Return: the byte, @len for a column past the end.
+ * the editor, which shows it as \xnn, a control one and two, and a tab stops
+ * every eight columns for the compiler whatever the editor's own tabs are.
+ * So the row is walked with the compiler's widths, and the user lands on its
+ * token also in a file that is not UTF-8.
+ * Return: the byte, the row's length for a column past the end.
  */
-static int e_err_byte_of_display_column(const unsigned char *text, int len, int col)
+static int e_err_byte_of_display_column(BUFFER *b, int y, int col)
 {
- EUtf8Cluster cluster;
- int at = 0, i = 0;
+ WpeRowUnit u;
+ int at = 0, i = 0, len = wpe_row_len(b, y);
 
  while (i < len && at < col)
  {
-  if (text[i] == '\t')
-  {
-   at += E_ERR_COMPILER_TAB - at % E_ERR_COMPILER_TAB;
-   i++;
-   continue;
-  }
-  i += e_utf8_cluster_at(text + i, len - i, &cluster);
-  at += cluster.cols;
+  wpe_row_unit_at(b, y, i, at, E_ERR_COMPILER_TAB, &u);
+  if (u.kind == WPE_UNIT_CLUSTER || u.kind == WPE_UNIT_TAB)
+   at += u.cells;
+  else
+   at++;
+  i += u.bytes;
  }
  return(i);
 }
@@ -4741,8 +4739,7 @@ static void e_err_land_on_column(BUFFER *b, int n)
  int col = e_err_column_index(n);
 
  if (err_li[n].colunit != E_COL_UNIT_BYTE)
-  col = e_err_byte_of_display_column(wpe_row_bytes(b, b->b.y, NULL),
-    wpe_row_len(b, b->b.y), col);
+  col = e_err_byte_of_display_column(b, b->b.y, col);
  e_buffer_cursor_set(b, b->b.y, col);
 }
 
