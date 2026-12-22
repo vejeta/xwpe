@@ -169,8 +169,8 @@ def test_exit_removes_the_temp_folder_and_not_what_a_link_points_at(tmp_path):
         with open(os.path.join(temp, "inside.txt"), "w") as fh:
             fh.write("gone\n")
         w.key("\033x", delay=0.5)              # Alt-X: Quit
-        wait_until(w, lambda: not w.alive(), ENDED_S, what="the editor to end")
-        assert not w.alive(), "File > Quit should end the editor:\n%s" % _screen(w)
+        assert wait_until(w, lambda: not w.alive(), ENDED_S, what="the editor to end"), \
+            "File > Quit should end the editor:\n%s" % _screen(w)
     assert not os.path.exists(temp), "the temp folder should be removed"
     assert (outside / "kept.txt").read_text() == "kept\n", \
         "what the link pointed at must be left alone"

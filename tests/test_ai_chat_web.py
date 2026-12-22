@@ -244,8 +244,8 @@ def _system_prompt(tmp_path, web):
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             s.key(ALT.AI, delay=0.6); s.key("a", delay=0.6)
             _ask(s, "hi", delay=1.0)
-            wait_until(s, lambda: bool(captured), TURN_POLL_S,
-                       what="the chat's request at the model")
+            assert wait_until(s, lambda: bool(captured), TURN_POLL_S,
+                              what="the chat's request at the model"), "\n".join(s.display())
     finally:
         srv.shutdown()
         srv.server_close()

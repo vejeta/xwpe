@@ -45,8 +45,8 @@ def _run_is_over(tmp_path):
 def _wait_run_done(s, tmp_path):
     """Read the editor until the run ended or opened a review; return the
     trace."""
-    wait_until(s, lambda: _run_is_over(tmp_path), WAIT_RUN_SECONDS,
-               what="the run's end in the trace")
+    assert wait_until(s, lambda: _run_is_over(tmp_path), WAIT_RUN_SECONDS,
+                      what="the run's end in the trace"), _trace(tmp_path)
     return _trace(tmp_path)
 
 

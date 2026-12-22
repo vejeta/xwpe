@@ -51,7 +51,7 @@ class Tree:
 
 def _wait_run_done(s, tmp_path):
     """Read the editor until the trace says the run ended; return the trace."""
-    wait_trace(s, tmp_path / "ai.trace", RUN_DONE, WAIT_RUN_SECONDS)
+    assert wait_trace(s, tmp_path / "ai.trace", RUN_DONE, WAIT_RUN_SECONDS), _trace(tmp_path)
     return _trace(tmp_path)
 
 

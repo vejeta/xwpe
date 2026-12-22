@@ -68,7 +68,7 @@ def test_scala_lsp_format_buffer(tmp_path):
         # scalafmt runs and the rebuilt buffer replaces the editor's text.
         w.key(ALT_Q)
         w.key("f")
-        wait_screen(w, FORMATTED, tmo=FORMAT_S)
+        assert wait_screen(w, FORMATTED, tmo=FORMAT_S), _text(w)
         assert w.alive(), "wpe died applying the format"
         text = _text(w)
         assert FORMATTED in text, \

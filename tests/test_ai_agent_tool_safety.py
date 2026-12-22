@@ -223,7 +223,7 @@ def _agent_outside_write(tmp_path, answer):
                     env_extra=_env(tmp_path, reply, "auto")) as s:
         s.key(ALT.AI); s.key("g")
         s.key("write outside"); s.key("\r", delay=1.0)
-        _wait_for(s, " Write ")
+        assert _wait_for(s, " Write "), "\n".join(s.display())
         box = "\n".join(s.display())
         s.key(answer, delay=0.8); s._drain(1.5)
         after = "\n".join(pane_text_with_history(s, [OUTSIDE_WORD]))

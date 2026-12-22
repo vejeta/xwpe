@@ -39,8 +39,8 @@ def _run_writing(tmp_path, files):
         s.key("write them")
         s.key("\r", delay=1.0)
         wait_box_keys(s, trace, REVIEW_SETTLED)
-        wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
-                   what="the Messages window of the review")
+        assert wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
+                          what="the Messages window of the review"), "\n".join(s.display())
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         s.key("a", delay=0.8)
     return rows

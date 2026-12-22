@@ -75,8 +75,8 @@ def _review_all(tmp_path, ws, files, env=None, pane_words=()):
         s.key("write them")
         s.key("\r", delay=1.0)
         wait_box_keys(s, trace, REVIEW_SETTLED)
-        wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
-                   what="the Messages window of the review")
+        assert wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
+                          what="the Messages window of the review"), "\n".join(s.display())
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         pane = "\n".join(pane_text_with_history(s, list(pane_words)))
         s.key("a", delay=0.8)

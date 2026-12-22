@@ -33,8 +33,9 @@ def _sleep_child(env=None):
         facts = procinfo.child_facts(child.pid)
         return bool(facts and facts.argv)
 
-    gui_owner.holds_within(argv_is_shown, "the child's command line",
-                           STARTED_WAIT_S, poll=STARTED_POLL_S)
+    assert gui_owner.holds_within(argv_is_shown, "the child's command line",
+                                  STARTED_WAIT_S, poll=STARTED_POLL_S), \
+        "the process table never showed the child's command line"
     return child
 
 

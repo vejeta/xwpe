@@ -119,7 +119,9 @@ MOCK_PERM = textwrap.dedent('''\
 ''')
 
 
-def _perm_run(tmp_path, answer_key):
+def _perm_run(tmp_path, answer_key, shown):
+    """Answer the tool's permission question with @answer_key and return the
+    trace and the screen once @shown, what the agent says it was told, is on it."""
     mock = tmp_path / "mock_perm.py"
     mock.write_text(MOCK_PERM)
     trace = tmp_path / "h.trace"
@@ -133,19 +135,19 @@ def _perm_run(tmp_path, answer_key):
         s.key("run echo hi"); s.key("\r", delay=0.8)
         assert wait_screen(s, "APPROVE"), "no per-tool permission prompt appeared"
         s.key(answer_key, delay=0.8)
-        wait_screen(s, "done", tmo=8)
+        assert wait_screen(s, shown, tmo=8), "\n".join(s.display())
         disp = "\n".join(s.display())
     return trace.read_text(), disp
 
 
 def test_host_permission_allow(tmp_path):
-    txt, disp = _perm_run(tmp_path, "y")            # allow the tool
+    txt, disp = _perm_run(tmp_path, "y", "ALLOWEDPATH")            # allow the tool
     assert "host permission tool=Bash allow=1" in txt, txt
     assert "ALLOWEDPATH" in disp, "allow was not sent to the agent:\n" + disp
 
 
 def test_host_permission_deny(tmp_path):
-    txt, disp = _perm_run(tmp_path, "n")            # deny the tool
+    txt, disp = _perm_run(tmp_path, "n", "DENIEDPATH")            # deny the tool
     assert "host permission tool=Bash allow=0" in txt, txt
     assert "DENIEDPATH" in disp, "deny was not sent to the agent:\n" + disp
 

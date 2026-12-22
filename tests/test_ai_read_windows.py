@@ -45,8 +45,9 @@ def _chat_run(tree, replies, question="look"):
         with WpeSession(str(tree.ws), SEED, env_extra=_env(tree), filename="t.c") as s:
             s.key(ALT.AI, delay=0.6); s.key("a", delay=0.6)
             s.key(question, delay=0.1); s.key("\r", delay=1.0)
-            wait_until(s, lambda: len(server.captured) >= len(replies), CHAT_POLL_S,
-                       what="the chat's turns to reach the server")
+            assert wait_until(s, lambda: len(server.captured) >= len(replies), CHAT_POLL_S,
+                              what="the chat's turns to reach the server"), \
+                "%d of %d turns reached the server" % (len(server.captured), len(replies))
             s._drain(0.5)
         return server.results() if server.captured else []
     finally:

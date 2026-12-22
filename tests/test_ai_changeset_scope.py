@@ -65,8 +65,8 @@ def _drive(tmp_path, workdir, reply, review_keys, wait_revert=False, jump=False)
         # The trace line says the review was reached; its window is painted a
         # moment later (the git of the review runs in a sandbox, a few
         # milliseconds a step), so the screen is waited for, not read at once.
-        wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])),
-                   15, what="the Messages window of the review")
+        assert wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])),
+                          15, what="the Messages window of the review"), "\n".join(s.display())
         review = _messages_rows(s.display(drain=0))
         for k in review_keys:
             s.key(k, delay=0.8)

@@ -133,7 +133,7 @@ def _run_openai(tmp_path, replies, policy, want_requests, timeout=TURN_POLL_S,
                               what="%d requests at the server" % want_requests), \
                 "the server saw %d of %d requests:\n%s" % (
                     len(captured), want_requests, _screen(s))
-            _seen_within(s, "type a follow-up", 8)
+            assert _seen_within(s, "type a follow-up", 8), _screen(s)
             s._drain(1.0)
             rows = pane_text_with_history(s, pane_needles)
     finally:
