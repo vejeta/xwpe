@@ -112,6 +112,9 @@ def _run(tmp_path, review_key):
         s.key("\r", delay=2.0)           # submit -> checkpoint -> run -> review
         assert _wait_review(s), _review_missing(s)
         s.key(review_key, delay=1.5)     # a = keep all / r = revert all
+        if review_key == "r":            # the revert is done when the editor says so, never after a clock
+            assert wait_trace(s, trace, REVERT_ALL_DONE, 60), \
+                "the revert never ended:\n" + (trace.read_text() if trace.exists() else "")
         s._drain(1.0)
         shown = s.display(drain=0)
     return trace.read_text() if trace.exists() else "", t, shown
