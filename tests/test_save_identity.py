@@ -150,8 +150,6 @@ def test_a_window_of_a_file_that_did_not_exist_saves_without_a_question(tmp_path
     with WpeSession(work, SEED, args=("new.c",), env_extra=env) as s:
         s.key("\0331")                       # window 1: new.c, which does not exist
         s.key("Z")
-        with open(os.path.join(work, "new.c"), "w") as fh:
-            fh.write("made by another program\n")
         s.saved_text(F2, path=os.path.join(work, "new.c"))
         shown = _screen(s)
         assert QUESTION not in shown, shown

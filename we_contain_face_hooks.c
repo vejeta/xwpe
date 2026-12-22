@@ -45,6 +45,12 @@ int e_message(int sw, char *s, FENSTER *f)
  return 'N';
 }
 
+/** e_message_default_no - The same: nobody is asked, nothing is done. */
+int e_message_default_no(char *s, FENSTER *f)
+{
+ return(e_message(1, s, f));
+}
+
 /** e_eol_nul_sentence - The sentence about an end of line the owner never writes here. */
 void e_eol_nul_sentence(int count, char *buf, size_t size)
 {

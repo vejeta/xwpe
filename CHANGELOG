@@ -2515,6 +2515,20 @@ Changes
   pkg_add needs.  Rows: tests/check-install-script.sh,
   tests/check-install-pages.sh.
 
+* A window no longer writes over text it has not seen.  Two windows on one
+  file (a file opened under three paths, a hard link or a link), or a file a
+  program wrote since the window read it, or a file that was not there when
+  the window read it, lost the first window's text: the second save wrote
+  over it, silently, with the earlier text only in the .bak.  A window now
+  knows the file as it read or wrote it (the file, its size and time, and the
+  count of the editor's own writes), and a save finds that it changed: F2 and
+  Yes at a close ask "Write anyway?" with No as the default; Save all and quit
+  and File > Save All write the other windows, leave that one and the editor,
+  and say which file changed and why.  Windows with the same text are both
+  saved.  Three new windows ended by a signal left one Noname.ESV holding the
+  last text; each now gets its own (Noname.ESV, Noname.2.ESV, Noname.3.ESV)
+  and the report names them all.  Rows: tests/test_editor_end_changed.py.
+
 * After a resize the focus of a dialog stays on the widget it was on.  It
   went to the first one, so an Enter pressed after a resize answered the
   first button of a question whose default was another, and a key meant for

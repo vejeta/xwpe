@@ -99,6 +99,23 @@ def test_save_all_by_the_pointer_writes_and_ends(xwpe):
     assert os.listdir(basket) == ["old.txt"]
 
 
+# @scenario SC-editor-end-33
+def test_a_program_writing_between_is_asked_about(xwpe):
+    """t.c is typed in, another program rewrites it, File > Save: the editor
+    asks before it writes over that text, and Esc keeps the program's."""
+    xwpe.type(TYPED)
+    plain = xwpe.screenshot()
+    with open(xwpe.srcfile, "w") as fh:
+        fh.write("outside\n")
+    xwpe.save()
+    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) > QUESTION_PIXELS,
+             "the question about the file another program wrote", ANSWER_S)
+    xwpe.key("Escape")
+    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) <= SAME_PIXELS,
+             "the screen to be as it was before the question", ANSWER_S)
+    assert open(xwpe.srcfile).read() == "outside\n"
+
+
 # @scenario SC-editor-end-25
 def test_esc_gives_the_screen_back(xwpe):
     """Esc at the quit box: the pixels under the box are as before it, the

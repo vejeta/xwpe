@@ -126,6 +126,7 @@ int e_emergency_save_running(void) { return 0; }
 void e_switch_window(int num, void *f) { (void)num; (void)f; }
 void e_status_say_until_key(void *f, const char *t) { (void)f; (void)t; }
 int e_message(int sw, char *s, void *f) { (void)sw; (void)s; (void)f; return 0; }
+int e_message_default_no(char *s, void *f) { return e_message(1, s, f); }
 void e_eol_nul_sentence(int count, char *buf, size_t size) { (void)count; (void)buf; (void)size; }
 char *e_mkfilename(char *dr, char *fn) { (void)dr; (void)fn; return NULL; }
 char *e_bakfilename(char *s) { (void)s; return NULL; }

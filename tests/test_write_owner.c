@@ -164,6 +164,10 @@ int e_message(int sw, char *s, FENSTER *f)
  snprintf(question_text, sizeof question_text, "%s", s);
  return(question_answer);
 }
+int e_message_default_no(char *s, FENSTER *f)
+{
+ return(e_message(1, s, f));
+}
 void e_eol_nul_sentence(int count, char *buf, size_t size) { (void)count; snprintf(buf, size, "nul"); }
 
 char *e_mkfilename(char *dr, char *fn)
@@ -1629,6 +1633,7 @@ static void save_sentence(const WpeWriteOutcome *o, char *out, size_t n)
 static void window_reads_in(FENSTER *f, const char *folder, const char *name)
 {
  chk_int("the window reads its file", wpe_write_identity_of_name(folder, name, &f->file_id), 1);
+ f->file_gen = wpe_write_window_generation(&f->file_id);
 }
 
 static void window_reads(FENSTER *f, const char *name)
@@ -1644,6 +1649,7 @@ static void window_reads_unless_said(FENSTER *f, const char *folder, const char 
  if (f->file_id.known || window_reads_nothing)
   return;
  (void)wpe_write_identity_of_name(folder, name, &f->file_id);
+ f->file_gen = wpe_write_window_generation(&f->file_id);
 }
 
 /* Save the window onto the file NAME of the test folder, as File > Save does
@@ -3196,12 +3202,14 @@ static void test_a_replaced_file_of_another_owner_is_refused(void)
  chk_has("their text is untouched", get_file("t.c", buf, sizeof buf), "theirs\n");
 }
 
-/* @scenario SC-write-owner-F-07: a window that read no file saves as a copy. */
+/* @scenario SC-write-owner-F-07: a window that read no file (the file was not
+   there) asks before it saves onto a file that is there now, and saves as a
+   copy on Yes. */
 static void test_a_window_that_read_no_file_saves_as_a_copy(void)
 {
  WpeWriteOutcome o;
  FENSTER *f;
- char say[1024];
+ char say[1024], buf[256];
 
  make_dir();
  if (!test_premise(test_premise_special_bits_settable(dir, S_ISGID), "a window with no file saves as a copy",
@@ -3211,9 +3219,21 @@ static void test_a_window_that_read_no_file_saves_as_a_copy(void)
  f = window_of_file_with_mode(0755);
  window_reads_nothing = 1;
  set_rows("text\n");
+ chk_int("a program is refused", save_window(f, "t.c", &o), -1);
+ chk_int("it says it is another file", o.other_file, 1);
+ chk_int("nothing was asked about a program", question_count, 0);
+ chk_has("the program is as it was", get_file("t.c", buf, sizeof buf), "program\n");
+ put_file("t.c", "program\n", 0644);
+ question_answer = 'N';
+ chk_int("declined", save_window(f, "t.c", &o), -1);
+ chk_int("one question", question_count, 1);
+ chk_has("the question", question_text, "t.c was changed or replaced since this window read it. Write anyway?");
+ chk_has("the file is as it was", get_file("t.c", buf, sizeof buf), "program\n");
+ question_count = 0;
+ question_answer = 'Y';
  chk_int("write", save_window(f, "t.c", &o), 0);
+ chk_int("one question again", question_count, 1);
  chk_int("a copy has no special bit", mode_of("t.c"), 0755);
- chk_int("nothing was asked", question_count, 0);
  save_sentence(&o, say, sizeof say);
  chk_int("nothing to say", (long)strlen(say), 0);
 }
@@ -6054,11 +6074,10 @@ static void a_touched_file_with_no_birth_is_asked_about(FENSTER *f)
  chk_has("nothing was written", get_file("t.c", buf, sizeof buf), "old\nmore\n");
 }
 
-/* @scenario SC-name-identity-03: a file the window read and that was touched in
-   place since is still the window's file: Save writes it, with no question.
-   Where the system has no birth time (OpenBSD, or a file system that gives
-   none) nothing tells a touched file from a new one, so the same Save asks and
-   writes nothing until it is answered. */
+/* @scenario SC-name-identity-03: a file the window read and that was written
+   in place since is still the window's file, but its text is one the window
+   never saw: Save asks, and writes nothing until it is answered (the window
+   asks on every system, with or without a birth time). */
 static void test_a_touched_file_is_still_the_windows_file(void)
 {
  FENSTER *f;
@@ -6071,10 +6090,10 @@ static void test_a_touched_file_is_still_the_windows_file(void)
  window_reads(f, "t.c");
  append_in_place("t.c", "more\n");
  set_rows("mine\n");
- if (expected == WPE_SEEN_SAME)
-  a_touched_file_is_written_with_no_question(f);
- else
-  a_touched_file_with_no_birth_is_asked_about(f);
+ /* A file written in place since the window read it holds text the window
+    never saw: whatever the judge says of its identity, the Save asks. */
+ (void)expected;
+ a_touched_file_with_no_birth_is_asked_about(f);
 }
 
 /* @scenario SC-name-identity-04: the same on a system with no birth time (played

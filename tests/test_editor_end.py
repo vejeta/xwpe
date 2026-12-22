@@ -458,7 +458,8 @@ def test_save_all_does_not_write_unnamed_windows_over_each_other(tmp_path):
 def test_two_windows_of_one_file_are_not_written_over_each_other(tmp_path):
     """A file and a hard link to it are two windows with different changes.
     Quit, S: the first is written, the second is not and keeps its text, the
-    editor stays and the status row says two windows hold the file."""
+    editor stays and the status row says the file changed since the window
+    read it."""
     (tmp_path / "a.c").write_text("int a;\n")
     os.link(str(tmp_path / "a.c"), str(tmp_path / "b.c"))
     with WpeSession(str(tmp_path), "int a;\n", filename="a.c", wait=1.5,
@@ -469,7 +470,7 @@ def test_two_windows_of_one_file_are_not_written_over_each_other(tmp_path):
         _quit_box(w)
         assert "2 files have unsaved changes" in _blob(w), _blob(w)
         w.key("s", delay=0.4)
-        assert wait_until(w, lambda: "Two windows hold" in _blob(w), SETTLED_S,
+        assert wait_until(w, lambda: "changed since this window read it" in _blob(w), SETTLED_S,
                           what="the status row"), _blob(w)
         assert w.alive() and "Yint a;" in _blob(w), _blob(w)
     assert (tmp_path / "a.c").read_text() == "Xint a;\n"

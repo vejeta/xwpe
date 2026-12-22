@@ -404,6 +404,12 @@ typedef struct FNST {
  int filemode, flg;
  WpeFileIdentity file_id; /* the file this window read: set by e_edit, e_recover and
                              a successful save, forgotten after each allocation */
+ unsigned long file_gen;  /* how many writes of the editor's own that file had when this
+                             window last read or wrote it (the write owner's count) */
+ unsigned long file_hash; /* a digest of that file's bytes then, taken only when its time
+                             is one second wide (0: the stamps are enough) */
+ int write_refused;       /* the last save of this window was left unwritten because the
+                             file changed since it knew it, and nobody was asked */
  WpeWindowCopies copies; /* the .ASV this window wrote and the .ESV it was recovered
                             from, this session: the only copies its close removes;
                             forgotten after each allocation */
@@ -1269,9 +1275,9 @@ int e_window_has_unsaved_work(const FENSTER *f);
    window of the same pass holds the same file (e_save_blocked). */
 #define E_BLOCK_NONE     0
 #define E_BLOCK_NO_NAME  1
-#define E_BLOCK_SHARED   2
+#define E_BLOCK_CHANGED  2
 void e_close_say_save_first(FENSTER *f);
-int e_save_blocked(ECNT *cn, int i, const char *queued, FENSTER **other);
+int e_save_blocked(const FENSTER *f);
 void e_save_blocked_say(ECNT *cn, FENSTER *f, int why);
 void e_switch_window(int num, FENSTER *f);
 int e_ed_zoom(FENSTER *f);

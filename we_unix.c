@@ -1302,6 +1302,50 @@ int e_emergency_save_running(void)
 }
 
 /**
+ * e_esv_taken - Did this run's emergency save already write this file?
+ * @path: a file name.
+ * Return: 1 when it is one of the copies written so far.
+ */
+static int e_esv_taken(const char *path)
+{
+ int i;
+
+ for (i = 0; i < e_esv_results; i++)
+  if (strcmp(e_esv_result[i].name, path) == 0)
+   return(1);
+ return(0);
+}
+
+/* The suffix of the n-th copy of one name: ".ESV", then ".2.ESV", ".3.ESV". */
+#define E_ESV_NUMBERED_SUFFIX ".%d.ESV"
+
+/**
+ * e_esv_free_path - The name this window's rescue copy is written under.
+ * @f: the window.
+ * Return: its .ESV, or when this run has already written that name for
+ * another window (two windows of one file, or two with no name) the next
+ * free one, NAME.2.ESV; in new memory, or NULL.
+ *
+ * A rescue copy never replaces another of this run: each window's text is
+ * kept, and each name is said on the terminal.  A copy an earlier session
+ * left is replaced, as the manual says.
+ */
+static char *e_esv_free_path(FENSTER *f)
+{
+ char suffix[WPE_NAME_SIZE];
+ char *path = e_copy_path(f, E_ESV_SUFFIX);
+ int n;
+
+ for (n = 2; path != NULL && e_esv_taken(path) && n <= MAXEDT + 1; n++)
+ {
+  FREE(path);
+  (void)WPE_FMT_SHOWN(suffix, E_ESV_NUMBERED_SUFFIX, n);
+  path = e_copy_path(f, suffix);
+ }
+ return(path);
+}
+
+/**
  * e_err_save_window - Write one window with unsaved changes to its .ESV
  * file, beside its own file.
  * @f: a text window with unsaved changes; @shown: receives the file the
@@ -1321,7 +1365,7 @@ int e_emergency_save_running(void)
 static int e_err_save_window(FENSTER *f, char *shown, size_t n)
 {
  WpeWriteOutcome o;
- char *esv = e_copy_path(f, E_ESV_SUFFIX);
+ char *esv = e_esv_free_path(f);
  int rc;
 
  if (esv == NULL)
@@ -2278,6 +2322,7 @@ int e_recover(ECNT *cn)
      there is one. */
   wpe_write_identity_set(&f->copies.esv, &f->file_id);
   (void)wpe_write_identity_of_name(f->dirct, f->datnam, &f->file_id);
+  f->file_gen = wpe_write_window_generation(&f->file_id);
   if (e_recover_is_clipboard_copy(files->name[i]))
   {
    e_recover_into_clipboard(f);

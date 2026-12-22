@@ -70,6 +70,7 @@ int e_emergency_save_running(void) { return(0); }
 void e_status_say_until_key(FENSTER *f, const char *t) { (void)f; (void)t; }
 void e_switch_window(int num, FENSTER *f) { (void)num; (void)f; }
 int e_message(int sw, char *s, FENSTER *f) { (void)sw; (void)s; (void)f; return('Y'); }
+int e_message_default_no(char *s, FENSTER *f) { return(e_message(1, s, f)); }
 void e_eol_nul_sentence(int count, char *buf, size_t size) { (void)count; snprintf(buf, size, "nul"); }
 char *e_mkfilename(char *dr, char *fn) { char *s = malloc(strlen(dr) + strlen(fn) + 2); sprintf(s, "%s/%s", dr, fn); return(s); }
 char *e_bakfilename(char *s) { return(strdup(s)); }

@@ -135,6 +135,49 @@ off_t wpe_seen_size(const WpeSeen *s)
 }
 
 /**
+ * wpe_seen_same_text_stamps - Do two looks agree on the size and the time of the text?
+ * @a, @b: two looks, at the same file at two times.
+ * Return: 1 when the size and the modification time (to the nanosecond the
+ * system reports) are equal.  The change time is not compared: a program
+ * that only changes a mode has not changed the text.  Says nothing of
+ * identity.
+ */
+int wpe_seen_same_text_stamps(const WpeSeen *a, const WpeSeen *b)
+{
+ return(a->seen_size == b->seen_size &&
+        a->seen_mtime.tv_sec == b->seen_mtime.tv_sec &&
+        a->seen_mtime.tv_nsec == b->seen_mtime.tv_nsec);
+}
+
+/**
+ * wpe_seen_coarse_time - Does the look's modification time carry no fraction of a second?
+ * @s: a look.
+ * Return: 1 when it has none, so two writes in one second cannot be told
+ * apart by it (a file system with one-second times).
+ */
+int wpe_seen_coarse_time(const WpeSeen *s)
+{
+ return(s->seen_mtime.tv_nsec == 0);
+}
+
+/**
+ * wpe_seen_object_key - The device and number a look names.
+ * @s: a look; @dev, @ino: receive them.
+ * Return: 1 when the look is of an object, else 0.
+ *
+ * For a table of what the editor did to an object, keyed by the pair.  The
+ * pair alone proves nothing (wpe_seen_judge does); it names the entry.
+ */
+int wpe_seen_object_key(const WpeSeen *s, unsigned long long *dev, unsigned long long *ino)
+{
+ if (!s->known)
+  return(0);
+ *dev = (unsigned long long)s->seen_dev;
+ *ino = (unsigned long long)s->seen_ino;
+ return(1);
+}
+
+/**
  * wpe_seen_mtime - When the object's contents were last changed, in whole seconds.
  *
  * Lets a listing show the date of an entry it looked at without reading the

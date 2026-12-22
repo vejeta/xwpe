@@ -681,7 +681,7 @@ static int e_edit_stop_before_window(char *path, char *file, WpeReadOutcome *why
 static void e_edit_take_file_state(FENSTER *f, const WpeReadOutcome *read)
 {
  f->filemode = read->mode;
- wpe_write_identity_set(&f->file_id, &read->seen);
+ wpe_write_window_read_file(f, &read->seen);
 }
 
 /**

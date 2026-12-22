@@ -892,7 +892,15 @@ open, the window with no name is brought to the front, and the status row
 says it needs a name and the key that opens Save As.  Name it, then quit
 again.  The box marks such a window with @samp{(no name)}.
 
-Two windows that hold the same file (a hard link or a symbolic link opened
-as a second window) with different changes are not written over each other
-either: the first is written, the second keeps its text, and the status
-row says two windows hold the file.
+A window never writes over text it has not seen.  It knows the file as it
+read or wrote it last (which file, its size and modification time, and how
+many writes of the editor's own the file has had); when the file is not that
+any more, whoever wrote it (another window of the editor, a hard link or a
+symbolic link to it opened as a second window, or another program), or when
+the file was not there and now is, a plain save asks @samp{Write anyway?},
+and @key{Enter} answers No.  @samp{Save all and quit} and @samp{Save All} do
+not ask file by file: they write the other windows, leave that one and the
+editor as they are, bring the window to the front, and the status row names
+the file, says it changed since the window read it, and that the save key
+asks what to do.  Two windows that hold exactly the same text are both
+saved: there is nothing to lose.

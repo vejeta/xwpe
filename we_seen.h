@@ -133,6 +133,9 @@ mode_t wpe_seen_mode(const WpeSeen *s);
 nlink_t wpe_seen_nlink(const WpeSeen *s);
 off_t wpe_seen_size(const WpeSeen *s);
 time_t wpe_seen_mtime(const WpeSeen *s);
+int  wpe_seen_same_text_stamps(const WpeSeen *a, const WpeSeen *b);
+int  wpe_seen_coarse_time(const WpeSeen *s);
+int  wpe_seen_object_key(const WpeSeen *s, unsigned long long *dev, unsigned long long *ino);
 
 WpeSeenIs wpe_seen_judge(const WpeSeen *then, const WpeSeen *now);
 WpeSeenIs wpe_seen_judge_untouched(const WpeSeen *then, const WpeSeen *now);

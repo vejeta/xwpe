@@ -1117,8 +1117,11 @@ While a program the editor started holds the whole terminal (or its own
 xwpe saved every window; only the modified ones are saved now.  A second
 @code{SIGTERM} or @code{SIGHUP} while the save is running ends the editor
 at once.  A crash, and
-@code{SIGKILL}, end the editor without this save.  An old @file{.ESV} of
-yours is replaced by a new file; a link or another user's file at that name
+@code{SIGKILL}, end the editor without this save.  Two windows that would
+write the same name (two new windows, which are both @file{Noname}, or two
+windows on one file) each get a copy: the second is @file{NAME.2.ESV}, the
+third @file{NAME.3.ESV}, and the report names each.  An old @file{.ESV} of
+yours, left by an earlier session, is replaced by a new file; a link or another user's file at that name
 is left alone and the report printed at the end says the @file{.ESV} could
 not be saved.  A crash writes a file named @file{crash-@var{pid}.txt}, one
 per process, in the editor's state folder (@file{$XDG_STATE_HOME/xwpe}, else

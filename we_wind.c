@@ -3642,48 +3642,35 @@ void e_close_say_save_first(FENSTER *f)
 #define E_BLOCK_NAME_CELLS 30   /* the file's name in the line about two windows */
 
 /**
- * e_save_blocked - May window @i be written now, with the others?
- * @cn: the desktop; @i: the window's slot; @queued: which slots this pass
- * already wrote or meant to write; @other: receives the window that holds
- * the same file.
- * Return: E_BLOCK_NONE, E_BLOCK_NO_NAME or E_BLOCK_SHARED.
+ * e_save_blocked - Must this window be left out of a save for many?
+ * @f: a window with unsaved text.
+ * Return: E_BLOCK_NO_NAME for a window with no name (it would be written as
+ * Noname over the last one), else E_BLOCK_NONE.
  *
- * What keeps "Save all" from losing text: a window with no name would be
- * written as Noname over the last one, and a second window of one file
- * (the same name, or a link to it) would replace the first's text.  Such a
- * window is never written; its text stays in its window.
+ * A window whose file changed under it is not known here: the write owner
+ * leaves it unwritten when asked to save for many (wpe_write_many_set) and
+ * marks it (FENSTER.write_refused); the caller then says E_BLOCK_CHANGED.
  */
-int e_save_blocked(ECNT *cn, int i, const char *queued, FENSTER **other)
+int e_save_blocked(const FENSTER *f)
 {
- int j;
-
- *other = NULL;
- if (wpe_write_window_has_no_name(cn->f[i]))
+ if (wpe_write_window_has_no_name(f))
   return(E_BLOCK_NO_NAME);
- for (j = 1; j <= cn->mxedt; j++)
- {
-  if (j == i || !queued[j])
-   continue;
-  if (wpe_write_windows_share_file(cn->f[i], cn->f[j]))
-  {
-   *other = cn->f[j];
-   return(E_BLOCK_SHARED);
-  }
- }
  return(E_BLOCK_NONE);
 }
 
 /**
  * e_save_blocked_say - Bring a window that was not written to the front and
  * say why.
- * @cn: the desktop; @f: the window; @why: what e_save_blocked said.
+ * @cn: the desktop; @f: the window; @why: E_BLOCK_NO_NAME or E_BLOCK_CHANGED.
  *
  * What the user sees: the window in front, and on the status row either that
- * it has no name and how to give it one, or which file two windows hold.
+ * it has no name and how to give it one, or which file changed since the
+ * window read it (another window or program wrote it) and that F2 decides.
  */
 void e_save_blocked_say(ECNT *cn, FENSTER *f, int why)
 {
  char name[WPE_FIT_SIZE(E_BLOCK_NAME_CELLS)], text[WPE_NAME_SIZE];
+ const char *key = wpe_binding_key_name(WPE_ACT_SAVE, wpe_binding_style(cn->edopt));
 
  e_window_raise(cn, f);
  if (why == E_BLOCK_NO_NAME)
@@ -3691,8 +3678,11 @@ void e_save_blocked_say(ECNT *cn, FENSTER *f, int why)
   e_close_say_save_first(f);
   return;
  }
+ if (key == NULL)
+  key = "Save";
  (void)wpe_fit_path(name, sizeof name, f->datnam, E_BLOCK_NAME_CELLS, 0);
- (void)WPE_FMT_SHOWN(text, "Two windows hold %s with changes: save this one under another name", name);
+ (void)WPE_FMT_SHOWN(text, "%s changed since this window read it and was not written: %s asks what to do",
+                     name, key);
  e_status_say_until_key(f, text);
 }
 
@@ -3709,11 +3699,11 @@ static void e_blocked_no_name_turn(void *data)
   e_save_blocked_say(WpeEditor, (FENSTER *)data, E_BLOCK_NO_NAME);
 }
 
-/** Say that a window holds a file another window holds, at the turn. */
-static void e_blocked_shared_turn(void *data)
+/** Say that a window's file changed since it read it, at the turn. */
+static void e_blocked_changed_turn(void *data)
 {
  if (WpeEditor != NULL && e_window_is_open(WpeEditor, (FENSTER *)data))
-  e_save_blocked_say(WpeEditor, (FENSTER *)data, E_BLOCK_SHARED);
+  e_save_blocked_say(WpeEditor, (FENSTER *)data, E_BLOCK_CHANGED);
 }
 
 /**
@@ -3725,7 +3715,7 @@ static void e_save_blocked_say_at_turn(FENSTER *f, int why)
  if (why == E_BLOCK_NO_NAME)
   (void)wpe_paint_at_turn(e_blocked_no_name_turn, f, "a window has no name");
  else
-  (void)wpe_paint_at_turn(e_blocked_shared_turn, f, "two windows hold one file");
+  (void)wpe_paint_at_turn(e_blocked_changed_turn, f, "a file changed under a window");
 }
 
 /**
@@ -4191,46 +4181,45 @@ static void e_unsaved_say(char *out, size_t n, int count)
  * Each window is written with e_save, never e_saveall.  A window that
  * failed does not stop the others: they are written and no longer pending.
  * A window with no name (a pipe's, or File > New's) is never written under
- * its placeholder title, and of two windows that hold one file only the first
- * is written; the quit stays off, the first such window is brought to the
- * front, and the status row says what it needs.  Save As is a window of its
- * own the main loop runs, so the user names it and quits again.
+ * its placeholder title, and a window whose file changed since it read it
+ * (another window or program wrote it) is not written over it and not asked
+ * about, file by file, here.  The quit stays off, the first such window is
+ * brought to the front, and the status row says what it needs.  Save As is a
+ * window of its own the main loop runs, so the user names it and quits again.
  */
 static int e_unsaved_settle(int save)
 {
  ECNT *cn = WpeEditor;
- FENSTER *blocked = NULL, *holder;
- char queued[MAXEDT + 2];
+ FENSTER *blocked = NULL;
  int i, why, blocked_why = E_BLOCK_NONE, failed = 0;
 
  if (!save || cn == NULL)
   return(0);
- memset(queued, 0, sizeof queued);
- for (i = 1; i <= cn->mxedt && i <= MAXEDT; i++)
+ wpe_write_many_set(1);             /* a file changed under a window is not asked about */
+ for (i = 1; i <= cn->mxedt; i++)
  {
   FENSTER *f = cn->f[i];
 
   if (!e_window_has_unsaved_work(f))
    continue;
-  why = e_save_blocked(cn, i, queued, &holder);
-  if (why != E_BLOCK_NONE)
+  why = e_save_blocked(f);
+  if (why == E_BLOCK_NONE && e_save(f) != WPE_WRITE_WRITTEN)
   {
-   if (blocked == NULL)
-   {
-    blocked = f;
-    blocked_why = why;
-   }
-   continue;
+   failed = 1;
+   if (f->write_refused)
+    why = E_BLOCK_CHANGED;
   }
-  queued[i] = 1;
-  if (e_save(f) != WPE_WRITE_WRITTEN)
+  if (why != E_BLOCK_NONE && blocked == NULL)
+  {
+   blocked = f;
+   blocked_why = why;
+  }
+  if (why != E_BLOCK_NONE)
    failed = 1;
  }
+ wpe_write_many_set(0);
  if (blocked != NULL)
- {
   e_save_blocked_say_at_turn(blocked, blocked_why);
-  failed = 1;
- }
  return(failed);
 }
 

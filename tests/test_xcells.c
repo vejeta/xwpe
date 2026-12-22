@@ -319,6 +319,10 @@ int e_message(int sw, char *str, FENSTER *f)
 	(void)sw; (void)str; (void)f;
 	return 0;
 }
+int e_message_default_no(char *str, FENSTER *f)
+{
+	return e_message(1, str, f);
+}
 void end_repaint(void) { }
 PIC *e_open_view(int xa, int ya, int xe, int ye, int col, int sw)
 {

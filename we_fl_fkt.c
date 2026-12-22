@@ -90,31 +90,32 @@ int e_saveall(FENSTER *f)
 {
  int i, why, blocked_why = E_BLOCK_NONE, ret = WPE_WRITE_WRITTEN;
  ECNT *cn = f->ed;
- FENSTER *blocked = NULL, *holder;
- char queued[MAXEDT + 2];
+ FENSTER *blocked = NULL;
 
- memset(queued, 0, sizeof queued);
- for (i = cn->mxedt; i > 0 && i <= MAXEDT; i--)
+ wpe_write_many_set(1);          /* a file changed under a window is not asked about */
+ for (i = cn->mxedt; i > 0; i--)
  {
-  if (cn->f[i]->save == 0 || cn->f[i]->ins == 8)
+  FENSTER *w = cn->f[i];
+
+  if (w->save == 0 || w->ins == 8)
    continue;
-  why = e_save_blocked(cn, i, queued, &holder);
-  if (why == E_BLOCK_NO_NAME && wpe_write_window_is_from_pipe(cn->f[i]))
+  why = e_save_blocked(w);
+  if (why == E_BLOCK_NO_NAME && wpe_write_window_is_from_pipe(w))
    why = E_BLOCK_NONE;          /* the write owner says it, as it always did */
-  if (why != E_BLOCK_NONE)
-  {
-   if (blocked == NULL)
-   {
-    blocked = cn->f[i];
-    blocked_why = why;
-   }
+ if (why == E_BLOCK_NONE && e_save(w) == WPE_WRITE_FAILED)
    ret = WPE_WRITE_FAILED;
+  if (why == E_BLOCK_NONE && w->write_refused)
+   why = E_BLOCK_CHANGED;
+  if (why == E_BLOCK_NONE)
    continue;
+  if (blocked == NULL)
+  {
+   blocked = w;
+   blocked_why = why;
   }
-  queued[i] = 1;
-  if (e_save(cn->f[i]) == WPE_WRITE_FAILED)
-   ret = WPE_WRITE_FAILED;
+  ret = WPE_WRITE_FAILED;
  }
+ wpe_write_many_set(0);
  if (blocked != NULL)
   e_save_blocked_say(cn, blocked, blocked_why);
  return(ret);

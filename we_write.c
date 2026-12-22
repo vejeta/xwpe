@@ -2121,6 +2121,10 @@ typedef struct {
  int                   dirfd;    /* the open folder the name is in, or AT_FDCWD: the name is a path */
  int                   copy_flags; /* WRITE_COPY_FLAGS: the name of the copy, and whether the old
                                     text is held elsewhere (then expect->old_text is its digest) */
+ int                   judge_unseen; /* a window's Save: the file must also be one the window has
+                                    seen (write_window_stale), by what it recorded: */
+ unsigned long         own_gen;     /* the editor's writes to the file it counted then */
+ unsigned long         own_hash;    /* the digest of its bytes then, when its time is coarse */
 } WriteAim;
 
 /**
@@ -2435,6 +2439,208 @@ static int write_target_open_fd(int dirfd, const char *path, WriteOpenHow how, i
  return(write_open_in(dirfd, path, O_WRONLY | O_CREAT | O_NOCTTY | O_CLOEXEC, WRITE_NEW_FILE_MODE));
 }
 
+/* ---- the text a window has not seen ------------------------------------- */
+
+/* The editor's own writes, counted per file (device and number): a window
+   remembers the count it saw when it read or wrote the file, so a write of
+   another window of the editor is told from none even when a file system's
+   time is too coarse to tell two writes apart.  A full table replaces its
+   oldest entry; a count that is lost only makes a window ask more, never
+   less. */
+#define WRITE_GEN_MAX 64
+static struct {
+ unsigned long long dev;
+ unsigned long long ino;
+ unsigned long count;
+} write_gen_table[WRITE_GEN_MAX];
+static int write_gen_used;
+static int write_gen_ring;
+
+/**
+ * write_generation - How many writes of the editor this file has had.
+ * @s: a look at the file.
+ * Return: the count, 0 for a file the editor has not written.
+ */
+static unsigned long write_generation(const WpeSeen *s)
+{
+ unsigned long long dev, ino;
+ int i;
+
+ if (!wpe_seen_object_key(s, &dev, &ino))
+  return(0);
+ for (i = 0; i < write_gen_used; i++)
+  if (write_gen_table[i].dev == dev && write_gen_table[i].ino == ino)
+   return(write_gen_table[i].count);
+ return(0);
+}
+
+/**
+ * write_generation_bump - Count one more write of the editor on this file.
+ * @s: a look at the file just written.
+ * Return: the new count.
+ */
+static unsigned long write_generation_bump(const WpeSeen *s)
+{
+ unsigned long long dev, ino;
+ int i;
+
+ if (!wpe_seen_object_key(s, &dev, &ino))
+  return(0);
+ for (i = 0; i < write_gen_used; i++)
+  if (write_gen_table[i].dev == dev && write_gen_table[i].ino == ino)
+   return(++write_gen_table[i].count);
+ if (write_gen_used < WRITE_GEN_MAX)
+  i = write_gen_used++;
+ else
+ {
+  i = write_gen_ring;
+  write_gen_ring = (write_gen_ring + 1) % WRITE_GEN_MAX;
+ }
+ write_gen_table[i].dev = dev;
+ write_gen_table[i].ino = ino;
+ write_gen_table[i].count = 1;
+ return(1);
+}
+
+/* The most a file is read to take its digest or to compare it with a window's
+   text: a bigger file is taken as changed (the safe answer). */
+#define WRITE_COMPARE_MAX (64UL * 1024 * 1024)
+#define WRITE_HASH_START 5381UL
+#define WRITE_HASH_STEP  33UL
+
+/**
+ * write_file_hash - A digest of the bytes now in a file.
+ * @path: the file.
+ * Return: the digest, 0 when the file could not be read (and so, for a caller,
+ * "no digest").  Only taken when a file system's time is one second wide.
+ */
+static unsigned long write_file_hash(const char *path)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED("file to compare", WRITE_COMPARE_MAX);
+ WpeReadOutcome ro;
+ size_t len, i;
+ unsigned long h = WRITE_HASH_START;
+ char *text = wpe_read_text(path, &ask, &len, &ro);
+
+ if (text == NULL)
+  return(0);
+ for (i = 0; i < len; i++)
+  h = h * WRITE_HASH_STEP + (unsigned char)text[i];
+ free(text);
+ return(h == 0 ? 1 : h);
+}
+
+/**
+ * write_window_know_hash - Take the digest of the file a window knows, when
+ * its time cannot tell two writes of one second apart.
+ * @f: the window; @seen: the look at the file it read or wrote.
+ */
+static void write_window_know_hash(FENSTER *f, const WpeSeen *seen)
+{
+ char *path;
+
+ f->file_hash = 0;
+ if (!wpe_seen_coarse_time(seen) || f->dirct == NULL || f->datnam == NULL)
+  return;
+ path = e_mkfilename(f->dirct, f->datnam);
+ if (path == NULL)
+  return;
+ f->file_hash = write_file_hash(path);
+ FREE(path);
+}
+
+/**
+ * wpe_write_window_read_file - A window has read a file: it knows it as it is now.
+ * @f: the window; @seen: the owner's look at the file it read.
+ */
+void wpe_write_window_read_file(FENSTER *f, const WpeSeen *seen)
+{
+ wpe_write_identity_set(&f->file_id, seen);
+ f->file_gen = write_generation(seen);
+ f->write_refused = 0;
+ write_window_know_hash(f, seen);
+}
+
+/**
+ * wpe_write_window_wrote_file - A window has written a file: it knows it so.
+ * @f: the window; @written: the look at the file after the text (the
+ * outcome's written).
+ *
+ * The write is counted for every other window that knows the file, which
+ * none of them has seen: what a save of theirs would replace is this text.
+ */
+void wpe_write_window_wrote_file(FENSTER *f, const WpeFileIdentity *written)
+{
+ wpe_write_identity_set(&f->file_id, written);
+ f->file_gen = write_generation_bump(written);
+ f->write_refused = 0;
+ write_window_know_hash(f, written);
+}
+
+/**
+ * wpe_write_window_generation - What a window that recovered a file knows of it.
+ * @id: the identity of the file now at its name.
+ * Return: the owner's count for that file.
+ */
+unsigned long wpe_write_window_generation(const WpeFileIdentity *id)
+{
+ return(write_generation(id));
+}
+
+/**
+ * write_window_stale - Has the file changed since this window read or wrote it?
+ * @f: the window; @now: the look at the file the write opened.
+ * Return: 1 when the window did not see the text that is there: the file was
+ * not there when the window read it, its size or modification time is not
+ * what the window recorded, or another write of the editor's own came after.
+ *
+ * It makes no difference who wrote it, another program or another window of
+ * ours.  The change time is left out: a program that only changes a mode
+ * (a build that makes the file executable) has not changed the text.
+ */
+static int write_window_stale(const WriteAim *aim, const WpeSeen *now, const char *path)
+{
+ const WpeFileIdentity *own = aim->own;
+
+ if (!own->known)
+  return(1);
+ if (!wpe_seen_same_text_stamps(own, now))
+  return(1);
+ if (write_generation(now) != aim->own_gen)
+  return(1);
+ if (aim->own_hash != 0 && wpe_seen_coarse_time(now))
+  return(write_file_hash(path) != aim->own_hash);   /* one-second times: look at the bytes */
+ return(0);
+}
+
+static int write_window_text_is_file(const WriteSource *s, const char *path);
+
+/**
+ * write_window_has_not_seen - Would this save replace text the window never saw?
+ * @aim: what the write is for; @s: the source (the window's text); @t: the
+ * file it opened; @purpose: what the identity alone said; @path: the file's name.
+ * Return: 1 when a save of a window's own file finds the file changed under
+ * it (see write_window_stale) and its text is not the window's, else 0.
+ *
+ * What the user gets: a window never writes over what another window or
+ * another program wrote since it last read the file; the question the
+ * editor already asks for a file replaced on disk is asked.  When the file
+ * holds exactly the window's text there is nothing to lose and it is saved.
+ */
+static int write_window_has_not_seen(const WriteAim *aim, const WriteSource *s, const WriteTarget *t,
+                                     WritePurpose purpose, const char *path)
+{
+ if (!aim->judge_unseen || aim->kind != WRITE_AIM_SAVE || t->created || !S_ISREG(t->st.st_mode))
+  return(0);
+ if (purpose == WRITE_PURPOSE_SAVE && !write_window_stale(aim, &t->seen, path))
+  return(0);
+ if (purpose == WRITE_PURPOSE_COPY && (aim->own == NULL || aim->own->known))
+  return(0);
+ if (purpose == WRITE_PURPOSE_REPLACED)
+  return(0);
+ return(!write_window_text_is_file(s, path));
+}
+
 /**
  * write_aim_purpose - What a write is for, from what it aimed at and what it opened.
  * @aim: what the caller wants; @t: the target, opened and looked at (its
@@ -2447,8 +2653,11 @@ static int write_target_open_fd(int dirfd, const char *path, WriteOpenHow how, i
  * save of a window's file is decided by the identity the window read
  * (write_purpose_for_target).
  */
-static WritePurpose write_aim_purpose(const WriteAim *aim, WriteTarget *t)
+static WritePurpose write_aim_purpose(const WriteAim *aim, const WriteSource *s, WriteTarget *t,
+                                      const char *path)
 {
+ WritePurpose purpose;
+
  t->unsure = 0;
  if (aim->kind == WRITE_AIM_COPY)
   return(WRITE_PURPOSE_COPY);
@@ -2456,7 +2665,13 @@ static WritePurpose write_aim_purpose(const WriteAim *aim, WriteTarget *t)
   return(WRITE_PURPOSE_REPLACED);
  if (aim->kind == WRITE_AIM_REPLACE)
   return(WRITE_PURPOSE_SAVE);
- return(write_purpose_for_target(aim->own, &t->seen, t->created, &t->unsure));
+ purpose = write_purpose_for_target(aim->own, &t->seen, t->created, &t->unsure);
+ if (write_window_has_not_seen(aim, s, t, purpose, path))
+ {
+  t->unsure = 1;
+  return(WRITE_PURPOSE_REPLACED);
+ }
+ return(purpose);
 }
 
 /**
@@ -2626,8 +2841,8 @@ static int write_target_make_new(const char *path, int *created, WpeWriteOutcome
  * before or a mode recorded when the window loaded the file, means a bit the
  * user took off since stays off and a file that is new has none to get.
  */
-static int write_target_open(const char *path, const WriteAim *aim, WriteTarget *t,
-                             WpeWriteOutcome *o)
+static int write_target_open(const char *path, const WriteSource *s, const WriteAim *aim,
+                             WriteTarget *t, WpeWriteOutcome *o)
 {
  int err;
 
@@ -2653,7 +2868,7 @@ static int write_target_open(const char *path, const WriteAim *aim, WriteTarget 
  }
  if (S_ISREG(t->st.st_mode))
   t->before = t->st.st_mode & WRITE_TWELVE_BITS;
- t->purpose = write_aim_purpose(aim, t);
+ t->purpose = write_aim_purpose(aim, s, t, path);
  t->keep = write_aim_keep(aim, t);
  return(0);
 }
@@ -3095,7 +3310,7 @@ static int write_run_open(const WriteSource *s, const char *path, int backup, co
                           WriteTarget *t, WriteBackup *bk, WpeWriteOutcome *o)
 {
  WriteCopyPlan plan;
- int err = write_target_open(path, aim, t, o);
+ int err = write_target_open(path, s, aim, t, o);
 
  bk->result = BACKUP_NONE;
  bk->fd = -1;
@@ -3922,6 +4137,41 @@ void wpe_write_overwrite_bits(const char *path, const WpeFileIdentity *own, mode
 }
 
 /**
+ * write_window_text_is_file - Does the file hold exactly the window's text?
+ * @s: the source, the window's rows; @path: the file.
+ * Return: 1 when the bytes a Save would write are the bytes now in the file,
+ * else 0 (also when either could not be taken: the safe answer).
+ *
+ * What lets two windows that hold the same text both be saved: there is
+ * nothing to lose.  The window's text is made the way a Save makes it.
+ */
+static int write_window_text_is_file(const WriteSource *s, const char *path)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED("file to compare", WRITE_COMPARE_MAX);
+ WpeReadOutcome ro;
+ char *mem = NULL, *disk;
+ size_t memlen = 0, disklen = 0;
+ FILE *m = open_memstream(&mem, &memlen);
+ int same = 0;
+
+ if (m == NULL)
+  return(0);
+ if (write_source_fill(s, m) != 0)
+ {
+  fclose(m);
+  free(mem);
+  return(0);
+ }
+ fclose(m);
+ disk = wpe_read_text(path, &ask, &disklen, &ro);
+ if (disk != NULL)
+  same = (disklen == memlen && memcmp(disk, mem, memlen) == 0);
+ free(disk);
+ free(mem);
+ return(same);
+}
+
+/**
  * write_window_pass - One try to write the whole window to its file.
  * @f: the window; @path: the file; @replaced: what to do when the name leads
  * to another file than the window read; @o: receives the outcome.
@@ -3937,6 +4187,9 @@ static void write_window_pass(FENSTER *f, const char *path, const WriteReplacedP
 
  write_source_window(&s, f, 0, 0, E_BUFFER_ROW_END(e_window_text(f)), e_window_text(f)->mxlines - 1);
  write_aim_make(&aim, WRITE_AIM_SAVE, &f->file_id, replaced, WRITE_OPEN_NAMED);
+ aim.judge_unseen = 1;
+ aim.own_gen = f->file_gen;
+ aim.own_hash = f->file_hash;
  write_run(&s, path, 1, &aim, o);
 }
 
@@ -3963,7 +4216,7 @@ static void write_window_after_question(FENSTER *f, const char *path, WpeWriteOu
   snprintf(question, sizeof question, "%s was replaced on disk since this window read it. "
            "Overwrite it?", write_base_name(path));
  WpeMouseRestoreShape();
- if (e_message(1, question, f) != 'Y')
+ if (e_message_default_no(question, f) != 'Y')
  {
   WpeMouseChangeShape(WpeWorkingShape);
   o->ask_overwrite = 0;
@@ -3972,6 +4225,35 @@ static void write_window_after_question(FENSTER *f, const char *path, WpeWriteOu
  }
  WpeMouseChangeShape(WpeWorkingShape);
  write_window_pass(f, path, &accepted, o);
+}
+
+/* 1 while a write of many windows is under way (Save all and quit, Save
+   All): a window whose file changed under it is not asked about, it is left
+   unwritten and marked, and the caller says which file and why. */
+static int write_many;
+
+/**
+ * wpe_write_many_set - Say that the saves that follow are one for many windows.
+ * @on: 1 to begin, 0 to end.
+ *
+ * What the user gets: Save All and Save all and quit never ask file by file
+ * about a file that another window or program changed since the window read
+ * it; they write the others and say which file was left, and why.
+ */
+void wpe_write_many_set(int on)
+{
+ write_many = on;
+}
+
+/**
+ * write_refuse_unasked - A save for many found the file changed: leave it.
+ * @f: the window; @o: the outcome, which asked to ask.
+ */
+static void write_refuse_unasked(FENSTER *f, WpeWriteOutcome *o)
+{
+ o->ask_overwrite = 0;
+ o->status = WPE_WRITE_DECLINED;
+ f->write_refused = 1;
 }
 
 /** Who is told that a window's file was written (the editor sets it; the
@@ -4012,6 +4294,7 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
 
  memset(o, 0, sizeof *o);
  o->status = WPE_WRITE_WRITTEN;           /* nothing to write is written */
+ f->write_refused = 0;
  if (!write_window_listed(f))
   return(0);
  if (plain_save && !wpe_write_window_is_a_file(f))
@@ -4034,13 +4317,15 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
  }
  WpeMouseChangeShape(WpeWorkingShape);
  write_window_pass(f, path, plain_save ? &write_replaced_ask : &write_replaced_as_copy, o);
- if (o->ask_overwrite)
+ if (o->ask_overwrite && write_many)
+  write_refuse_unasked(f, o);
+ else if (o->ask_overwrite)
   write_window_after_question(f, path, o);
  FREE(path);
  if (o->status == WPE_WRITE_WRITTEN)
  {
-  f->file_id = o->written;
   wpe_write_window_state_forget(f);      /* a Save As gave the window a file */
+  wpe_write_window_wrote_file(f, &o->written);
   f->save = 0;
   write_final_break_after(f, e_window_text(f));
   e_window_text(f)->nul_dropped = 0;                /* the user knew, and the file is written */
@@ -5699,6 +5984,7 @@ int wpe_write_judge_own(const char *path, int flags, const WpeFileIdentity *own,
                         const WpeFileIdentity *asked, WpeWriteOutcome *o)
 {
  WriteAim aim;
+ WriteSource s;
  WriteTarget t;
  WriteReplacedPolicy accepted;
  const WriteReplacedPolicy *policy = write_stream_policy(own, asked, &accepted);
@@ -5707,8 +5993,9 @@ int wpe_write_judge_own(const char *path, int flags, const WpeFileIdentity *own,
  memset(o, 0, sizeof *o);
  o->status = WPE_WRITE_FAILED;
  write_set_path(o, path);
+ write_source_text(&s, "", 0);
  write_aim_make(&aim, write_stream_kind(own), own, policy, write_open_how_of(flags));
- err = write_target_open(path, &aim, &t, o);
+ err = write_target_open(path, &s, &aim, &t, o);
  if (err != 0)
  {
   o->err = write_open_failure(path, &aim, err, o);
@@ -6254,6 +6541,9 @@ void wpe_write_window_state_forget(FENSTER *f)
 {
  f->window_file_state = WRITE_WINDOW_FILE;
  f->window_pipe_mark = WPE_PIPE_MARK_DONE;
+ f->file_gen = 0;
+ f->file_hash = 0;
+ f->write_refused = 0;
 }
 
 /**
@@ -6370,24 +6660,6 @@ int wpe_write_window_has_no_name(const FENSTER *f)
 {
  return(f->window_file_state == WRITE_WINDOW_FROM_PIPE ||
         f->window_file_state == WRITE_WINDOW_UNNAMED);
-}
-
-/**
- * wpe_write_windows_share_file - Would two windows write the same file?
- * @a, @b: two windows.
- * Return: 1 when both have a name and the files they read may be one object
- * (a hard link, a symbolic link), else 0.
- *
- * What lets a write of several windows at once see that the second would
- * replace the first's text, whatever name each was opened by.  A file opened
- * twice by one name is one window (the editor raises the first), so the
- * identity is the whole question.
- */
-int wpe_write_windows_share_file(const FENSTER *a, const FENSTER *b)
-{
- if (wpe_write_window_has_no_name(a) || wpe_write_window_has_no_name(b))
-  return(0);
- return(wpe_write_identity_may_be(&a->file_id, &b->file_id));
 }
 
 /**
