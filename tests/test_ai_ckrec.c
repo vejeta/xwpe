@@ -2297,6 +2297,42 @@ static void words_name_their_source(void)
 }
 
 /**
+ * row_stopped_note - A review the user stopped is written as its own cause, read back, and said as the user's stop.
+ *
+ * Red before the cause existed: a stopped round was written as "tool" and said "git could not list".
+ */
+static void row_stopped_note(void)
+{
+ WpeCkRecord *r = new_record(0);
+ const WpeCkNote *notes = NULL;
+ WpeCkNote n;
+ char stopped_line[WPE_CK_SENTENCE_MAX], tool_line[WPE_CK_SENTENCE_MAX], trace[WPE_CK_SENTENCE_MAX];
+
+ wpe_ckrec_unreached(r, WPE_CK_NOW, WPE_CK_WHY_STOPPED, "/w/d", NULL);
+ wpe_ckrec_unreached(r, WPE_CK_NOW, WPE_CK_WHY_STOPPED, "/w/d", NULL);
+ expect_count("the stopped note", "notes of one place and cause", wpe_ckrec_notes(r, WPE_CK_NOW, &notes), 1);
+ rows++;
+ if (notes[0].why != WPE_CK_WHY_STOPPED) say_fail("the stopped note", "the cause read back is not the stop");
+ memset(&n, 0, sizeof n);
+ n.side = WPE_CK_NOW;
+ n.where = "/w/d";
+ n.why = WPE_CK_WHY_TOOL;
+ (void)wpe_ckrec_note_sentence(tool_line, sizeof tool_line, &n);
+ n.why = WPE_CK_WHY_STOPPED;
+ (void)wpe_ckrec_note_sentence(stopped_line, sizeof stopped_line, &n);
+ (void)wpe_ckrec_note_trace(trace, sizeof trace, &n, "changeset");
+ rows++;
+ if (!strstr(stopped_line, "you stopped the review") || strstr(stopped_line, "git could not list"))
+  say_fail("the stopped note", "the sentence does not say the user stopped it: %s", stopped_line);
+ rows++;
+ if (!strstr(trace, "stopped") || strstr(trace, "tool"))
+  say_fail("the stopped note", "the trace line does not name the stop: %s", trace);
+ rows++;
+ if (strcmp(stopped_line, tool_line) == 0) say_fail("the stopped note", "the stop is said as git's failure");
+ wpe_ckrec_free(r);
+}
+
+/**
  * row_sandbox_note - A git the sandbox would not start has its own sentence, and is said once per place.
  *
  * Red before the cause existed: the note could only say "git could not list", and two refused questions
@@ -2341,7 +2377,7 @@ static void row_words(void)
                                            WPE_CK_NOT_READABLE_NOW, WPE_CK_CANNOT_SAY };
  static const WpeCkWhy whys[] = { WPE_CK_WHY_REFUSED, WPE_CK_WHY_BOUND, WPE_CK_WHY_NOT_LISTED,
                                   WPE_CK_WHY_ROOT_REPLACED, WPE_CK_WHY_TOOL, WPE_CK_WHY_IMAGE_LOST,
-                                  WPE_CK_WHY_LATE_COPY, WPE_CK_WHY_SANDBOX };
+                                  WPE_CK_WHY_LATE_COPY, WPE_CK_WHY_SANDBOX, WPE_CK_WHY_STOPPED };
  char line[WPE_CK_SENTENCE_MAX];
  size_t i;
  words_name_their_source();
@@ -2944,6 +2980,7 @@ int main(void)
  row_quiet_sentence_is_bounded();
  row_words();
  row_sandbox_note();
+ row_stopped_note();
  row_old_own_text();
  row_old_other_text_is_not_own();
  row_old_image_text();
