@@ -16,17 +16,15 @@ still be there.
 The buffer-rebuild logic is shared with rename/code-action (the user hit it via
 Alt-Q A on Scala); clangd's format is just the cheapest deterministic trigger.
 
-Self-skips when clangd is absent OR when the Alt-Q format did not actually
-rewrite the buffer in this environment (so it asserts only when the rebuild path
-really ran -- it never goes spuriously red).  The buffer-rebuild logic itself is
-proven independently by the e_buffer_replace_all round-trip red-green.
+Skips only when clangd is absent.  Alt-Q F on a server that is not running
+starts it and does nothing else (the action is served on a later call), so the
+row starts clangd with Alt-Q E, waits for the editor's own "ready" line, and only
+then asks for the format.  A format that does not arrive in time fails: it is
+never read as a skip.
 """
 from host_tools import needs
-import time
 
-import pytest
-
-from wpe_driver import WpeSession
+from wpe_driver import WpeSession, wait_screen
 
 # Misindented on purpose (the `return`s sit in column 0) so clang-format changes
 # the text and the buffer is rebuilt; the ONE blank line between alpha and beta
@@ -43,6 +41,14 @@ PROG = (
 
 ALT_Q = "\033q"     # the LSP prefix (Alt-Q)
 
+# What Messages says once the server has answered, and the line the format
+# writes.  Bounds on an idle machine: the wait owner stretches them.
+SERVER_READY = "Language server ready"
+FORMATTED = "  return 11;"
+CLANG_FORMAT_STYLE = "BasedOnStyle: LLVM\nAllowShortFunctionsOnASingleLine: None\n"
+SERVER_START_S = 30
+FORMAT_S = 20
+
 pytestmark = needs("clangd")
 
 
@@ -55,23 +61,23 @@ def _editor_rows(lines):
 def test_clangd_format_keeps_blank_lines(tmp_path):
     """Alt-Q F reformats via clangd; the rebuilt buffer keeps the blank line
     between the two functions instead of collapsing them together."""
+    # The style is named, not left to clangd's default (a recent clangd joins a
+    # short function onto one line, so no `return` line would be left to find).
+    (tmp_path / ".clang-format").write_text(CLANG_FORMAT_STYLE)
     with WpeSession(str(tmp_path), PROG, filename="blanks.c", wait=2.0) as w:
-        time.sleep(1.5)
-        w._drain(1.5)
-        w.key(ALT_Q, delay=0.4)
-        w.key("f", delay=10.0)            # clangd format + buffer rebuild
-        time.sleep(1.5)
-        w._drain(2.0)
+        w.key(ALT_Q)
+        w.key("e")                        # start clangd; it answers in the background
+        assert wait_screen(w, SERVER_READY, tmo=SERVER_START_S), \
+            "clangd was not ready in %d s, so there was nothing to format:\n%s" \
+            % (SERVER_START_S, "\n".join(w.display(drain=0)))
+        w.key(ALT_Q)
+        w.key("f")                        # clangd format + buffer rebuild
+        assert wait_screen(w, FORMATTED, tmo=FORMAT_S), \
+            "the format did not rewrite the buffer in %d s:\n%s" \
+            % (FORMAT_S, "\n".join(w.display(drain=0)))
         assert w.alive(), "wpe died applying the format"
 
-        rows = _editor_rows(w.display())
-        # The rebuild path only ran if clang-format actually reindented the
-        # bodies.  If it did not engage in this environment, skip rather than
-        # fail -- the rebuild logic is covered by the C round-trip test.
-        if not any(r == "  return 11;" for r in rows):
-            pytest.fail("clangd format did not rewrite the buffer "
-                        "(Alt-Q dispatch / formatter unavailable)")
-
+        rows = _editor_rows(w.display(drain=0))
         body = [i for i, r in enumerate(rows) if r == "  return 11;"]
         beta = [i for i, r in enumerate(rows) if r.startswith("int beta")]
         assert body and beta, "both functions should be in the rebuilt buffer"
