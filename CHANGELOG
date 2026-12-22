@@ -103,6 +103,12 @@ Bugs fixed in 1.6.x:
   letters.  A wide letter or a character shown as an escape that does not
   fit at a field's right edge is left out of view instead of being drawn
   over the field's edge and the button beside it.
+* The command palette, quick open and the key-codes view draw their rows by
+  the same rule as the rest of the editor: a letter and the accent typed
+  after it are one character.  A file name with accents used to give every
+  accent a cell of its own, which pushed the end of the name out of the box;
+  the name now shows whole, what you type scrolls by characters, and
+  Backspace takes off the character you see.
 * Up and Down in the assistant's input keep the column the caret is seen
   in.  On a line with letters such as the euro sign the caret used to land
   inside a letter, and the next key typed broke it.

@@ -1077,6 +1077,20 @@
    "status": "covered"
   },
   {
+   "id": "SC-palette-42",
+   "requirement": "A listed name counts a letter and the accent typed after it once",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_listed_name_counts_its_accent_once",
+   "status": "new"
+  },
+  {
+   "id": "SC-palette-43",
+   "requirement": "A listed name with a pile of accents on one letter still shows its tail",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_pile_of_accents_in_a_listed_name_shows_its_tail",
+   "status": "new"
+  },
+  {
    "id": "SC-modern-keymap-19",
    "requirement": "The status row after the first-run choice of Modern names the key of the palette",
    "layer": "ncurses",

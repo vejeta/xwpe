@@ -650,3 +650,73 @@ def test_a_click_on_the_cmd_entry_opens_the_box(tmp_path):
         x = rows[-1].index("^P Cmd")
         w.key(_sgr(0, x + 3, len(rows), True), _sgr(0, x + 3, len(rows), False), delay=0.7)
         expect_screen(w, "Quick open")
+
+
+ACCENT = "\u0301"                    # a combining acute: no cell of its own
+ACCENTED_LETTER = "\u00e9"           # what one cell holds for a letter and it
+NAME_MARKED = "cafe" + ACCENT + ".txt"
+NAME_ACCENTED = "caf" + ACCENTED_LETTER + ".txt"   # the same name, precomposed
+ACCENTS = 90
+NAME_PILE = "inv" + ACCENT * ACCENTS + ".txt"
+
+
+def _cells(w, y):
+    """What the terminal holds in each column of screen row @y: a letter with
+    the accents drawn on it is one cell."""
+    return [w.screen.buffer[y][x].data for x in range(w.screen.columns)]
+
+
+def _listed_row(workdir, typed, needle):
+    """The cells of the palette's one list row that holds @needle, with the
+    box open on @workdir and @typed in it."""
+    with _session(workdir) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key(typed, delay=0.6)
+        rows = w.display(drain=0)
+        tops = [y for y, r in enumerate(rows) if "Quick open" in r]
+        assert len(tops) == 1, _screen(w)
+        hits = [y for y, r in enumerate(rows) if y > tops[0] and needle in r]
+        assert len(hits) == 1, _screen(w)
+        cells = _cells(w, hits[0])
+        w.key(ESC, delay=0.4)
+    return cells
+
+
+def _name_end(cells):
+    """The column the listed name ends at: the last cell of its '.txt'."""
+    return max(x for x, c in enumerate(cells) if "t" in c)
+
+
+# @scenario SC-palette-42
+def test_a_listed_name_counts_its_accent_once(tmp_path, tmp_path_factory):
+    """A file named cafe<accent>.txt is listed in the cells its letters take:
+    the accent is drawn on its letter, so no blank cell follows it and the
+    name ends at the column the same name written precomposed ends at."""
+    (tmp_path / NAME_MARKED).write_text("x\n")
+    accented = tmp_path_factory.mktemp("accented")
+    (accented / NAME_ACCENTED).write_text("x\n")
+    marked = _listed_row(tmp_path, "caf", ".txt")
+    written = _listed_row(accented, "caf", ".txt")
+    assert ACCENTED_LETTER in marked, \
+        "the premise: the accent is drawn on its letter in %r" % marked
+    at = marked.index(ACCENTED_LETTER)
+    assert marked[at + 1] == ".", \
+        "the accent takes a cell of its own: the cell after the letter holds " \
+        "%r in %r" % (marked[at + 1], marked)
+    assert _name_end(marked) == _name_end(written), \
+        "a letter and its accent end at column %d, the same name precomposed " \
+        "at %d: %r against %r" % (_name_end(marked), _name_end(written),
+                                   marked, written)
+
+
+# @scenario SC-palette-43
+def test_a_pile_of_accents_in_a_listed_name_shows_its_tail(tmp_path):
+    """Ninety accents on one letter are one letter to the user, so the list
+    shows the name's tail: a name of seven letters fits the box however many
+    accents the file holds."""
+    (tmp_path / NAME_PILE).write_text("x\n")
+    cells = _listed_row(tmp_path, "in", "inv")
+    shown = "".join(cells)
+    assert ".txt" in shown, \
+        "the accents took a cell each and pushed the name's tail out of the " \
+        "box: %r" % cells

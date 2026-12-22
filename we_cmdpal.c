@@ -20,6 +20,7 @@
 #include "edit.h"
 #include "we_buffer.h"
 #include "we_commands.h"
+#include "we_fit.h"
 #include "we_fmt.h"
 #include "we_layout.h"
 #include "we_paint.h"
@@ -433,8 +434,6 @@ static int cmdpal_is_cancel_key(int c, int style)
  return(wpe_binding_action(c, style, WPE_CTX_WINDOW) == WPE_ACT_ESCAPE);
 }
 
-static int palette_columns(const char *s);
-
 /**
  * palette_legend_add - Append a text to the legend being built.
  * @out, @n: the legend and its room; @text: what to add.
@@ -487,7 +486,7 @@ static void palette_legend(const Palette *p, int width, char *out, size_t n)
  for (modes = PALETTE_LEGEND_MODES; modes >= 0; modes--)
  {
   palette_legend_build(p, modes, out, n);
-  if (palette_columns(out) + 2 * PALETTE_LEGEND_BLANK <= width)
+  if (wpe_fit_cells(out) + 2 * PALETTE_LEGEND_BLANK <= width)
    return;
  }
  out[0] = '\0';
@@ -583,138 +582,30 @@ static void palette_row_key(const Palette *p, size_t i, char *key, size_t n)
   palette_symbol_note(p, i, key, n);
 }
 
-/* A text drawn by palette_put_text keeps one blank before it and one after. */
+/* A text the palette draws keeps one blank before it and one after. */
 #define PALETTE_EDGE_BLANKS 2
-/* What a byte that is no character is drawn as. */
-#define PALETTE_REPLACEMENT 0xFFFD
-#define PALETTE_CONTROL_COLUMNS 2
-#define PALETTE_DEL_BYTE 0x7f
-
-/**
- * palette_is_control - Is this byte drawn as ^X: a byte below a blank, or DEL?
- */
-static int palette_is_control(unsigned char c)
-{
- return(c < ' ' || c == PALETTE_DEL_BYTE);
-}
-
-/**
- * palette_glyph - The glyph at a place of a text.
- * @us: the text; @pos: the byte it starts at; @len: the text's bytes.
- * @cp: out, what to draw; @cols: out, the cells it takes.
- * Return: the bytes it takes.
- */
-static int palette_glyph(const unsigned char *us, int pos, int len, int *cp, int *cols)
-{
- int bytes = e_utf8_glyph_at(us + pos, len - pos, cp, cols);
-
- if (*cp == 0)
- {
-  *cp = (us[pos] < 0x80) ? us[pos] : PALETTE_REPLACEMENT;
-  *cols = 1;
- }
- return(bytes);
-}
-
-/**
- * palette_columns - How many screen cells a text takes.
- * @s: UTF-8 text; a wide glyph takes two cells and a control character two
- *   (^X), as palette_put_text draws them.
- */
-static int palette_columns(const char *s)
-{
- const unsigned char *us = (const unsigned char *)s;
- int pos = 0, cols = 0, len = (int)strlen(s), cp, w;
-
- while (pos < len)
- {
-  if (palette_is_control(us[pos]))
-  {
-   cols += PALETTE_CONTROL_COLUMNS;
-   pos++;
-  }
-  else
-  {
-   pos += palette_glyph(us, pos, len, &cp, &w);
-   cols += w;
-  }
- }
- return(cols);
-}
-
-/**
- * palette_put_control - Draw a control character as ^X.
- * @c: the byte; @x, @y: where; @col: the cell offset, advanced; @max: the room.
- */
-static void palette_put_control(int c, int x, int y, int *col, int max, int attr)
-{
- e_pr_char(x + *col, y, '^', attr);
- (*col)++;
- if (*col < max - 1)
- {
-  if (c == PALETTE_DEL_BYTE)
-   e_pr_char(x + *col, y, '?', attr);
-  else
-   e_pr_char(x + *col, y, c + '@', attr);
- }
- (*col)++;
-}
-
-/**
- * palette_put_text - Draw a text in a field of cells, whole glyphs only.
- * @s: UTF-8 text; @x, @y: the field's first cell; @n: the byte to start at;
- *   @max: the field's cells; @attr: the colour.
- *
- * What the user gets: a file called café_日本.txt shows whole in the list, a
- * wide glyph taking its two cells and never half of one, a control character
- * as ^X, and a row too long for the field ends where the field does.  One
- * blank before the text and the rest of the field blank after it, so a row
- * never draws outside its own cells.
- */
-static void palette_put_text(char *s, int x, int y, int n, int max, int attr)
-{
- const unsigned char *us = (const unsigned char *)s;
- int col = 1, pos = n, len = (int)strlen(s), cp, cells;
- EUtf8Cluster glyph;
-
- e_pr_char(x, y, ' ', attr);
- while (col < max - 1 && pos < len)
- {
-  if (palette_is_control(us[pos]))
-  {
-   if (col + PALETTE_CONTROL_COLUMNS > max - 1)
-    break;
-   palette_put_control(us[pos], x, y, &col, max, attr);
-   pos++;
-   continue;
-  }
-  pos += palette_glyph(us, pos, len, &cp, &cells);
-  if (col + cells > max - 1)
-   break;
-  wpe_cluster_of_scalar(&glyph, cp, cells);
-  col += 1 + e_put_cluster_cell(x + col, y, &glyph, attr, 1);
- }
- for (; col < max; col++)
-  e_pr_char(x + col, y, ' ', attr);
-#ifdef NEWSTYLE
- e_make_xrect(x, y, x + max - 1, y, 1);
-#endif
-}
 
 /**
  * palette_tail_start - Where to start a text so its end shows in a cell count.
  * @s: UTF-8 text; @cols: the cells it may take.
  *
  * What the user gets: a long input scrolls, so the character being typed and
- * the cursor mark are always in the box.
+ * the cursor mark are always in the box.  The tail is measured and stepped by
+ * the rule the drawer draws with, so the byte it gives starts a character and
+ * the cells it counts are the cells the box shows: a letter's accents scroll
+ * with their letter and take no cell of their own.
  */
 static int palette_tail_start(const char *s, int cols)
 {
- const unsigned char *us = (const unsigned char *)s;
  int pos = 0, len = (int)strlen(s);
 
- while (pos < len && palette_columns(s + pos) > cols)
-  pos += palette_is_control(us[pos]) ? 1 : e_utf8_seq_len(us + pos, len - pos);
+ while (pos < len && wpe_fit_cells(s + pos) > cols)
+ {
+  WpeShownUnit unit = wpe_shown_cluster((const unsigned char *)s + pos,
+                                        WPE_SHOWN_UNIT_READ);
+
+  pos += unit.bytes;
+ }
  return(pos);
 }
 
@@ -722,6 +613,11 @@ static int palette_tail_start(const char *s, int cols)
  * palette_draw_row - Draw one row of the list.
  * @p: the palette; @i: which match; @y: the screen row; @left, @width: the
  *   cells the row may use.
+ *
+ * The row is drawn by the owner of a field's text, so a name takes the cells
+ * its letters take: an accent is drawn on its letter and takes no cell of its
+ * own, a wide letter keeps its two cells and a control byte is ^X, here as in
+ * every other field of the editor.
  */
 static void palette_draw_row(Palette *p, size_t i, int y, int left, int width)
 {
@@ -732,15 +628,15 @@ static void palette_draw_row(Palette *p, size_t i, int y, int left, int width)
  if ((int)i == p->sel)
   attr = p->f->fb->fz.fb;
  palette_row_key(p, i, key, sizeof key);
- keycols = palette_columns(key);
+ keycols = wpe_fit_cells(key);
  if (keycols > 0 && keycols + PALETTE_EDGE_BLANKS < width)
  {
   label_width = width - keycols - PALETTE_EDGE_BLANKS;
-  palette_put_text((char *)palette_row_label(p, i), left, y, 0, label_width, attr);
-  palette_put_text(key, left + label_width, y, 0, keycols + PALETTE_EDGE_BLANKS, attr);
+  e_schr_nchar((char *)palette_row_label(p, i), left, y, 0, label_width, attr);
+  e_schr_nchar(key, left + label_width, y, 0, keycols + PALETTE_EDGE_BLANKS, attr);
  }
  else
-  palette_put_text((char *)palette_row_label(p, i), left, y, 0, width, attr);
+  e_schr_nchar((char *)palette_row_label(p, i), left, y, 0, width, attr);
 }
 
 /**
@@ -798,16 +694,16 @@ static WpeBoxDrawn palette_draw(WpeBox *box)
                    p->f->fb->ne.fb) != 0)
   return(WPE_BOX_NO_MEMORY);
  WPE_FMT_SHOWN(input, "%s_", p->input);
- palette_put_text(input, left, box->at.bx_top + 1,
-                  palette_tail_start(input, width - PALETTE_EDGE_BLANKS), width,
-                  p->f->fb->nt.fb);
+ e_schr_nchar(input, left, box->at.bx_top + 1,
+              palette_tail_start(input, width - PALETTE_EDGE_BLANKS), width,
+              p->f->fb->nt.fb);
  for (j = 0; j < p->vis && (size_t)(p->top + j) < p->nmatch; j++)
   palette_draw_row(p, (size_t)(p->top + j), box->at.bx_top + 2 + j, left, width);
  if (p->nmatch == 0)
-  palette_put_text((char *)palette_hint_for(p), left, box->at.bx_top + 2, 0, width,
-                   p->f->fb->nt.fb);
+  e_schr_nchar((char *)palette_hint_for(p), left, box->at.bx_top + 2, 0, width,
+               p->f->fb->nt.fb);
  palette_legend(p, width, legend, sizeof legend);
- hint_len = palette_columns(legend);
+ hint_len = wpe_fit_cells(legend);
  hx = palette_legend_x(box, hint_len);
  if (hint_len > 0)
   e_pr_str(hx, box->at.bx_bottom, legend, p->f->fb->nr.fb, 0, 0, 0, 0);
@@ -858,14 +754,17 @@ static void palette_append_codepoint(Palette *p, int c)
 /**
  * palette_delete_last - Take the last typed character off the input.
  * @p: the palette.  A character of several bytes goes whole.
+ *
+ * What the user gets: Backspace takes off the character the box drew, so an
+ * accent typed after a letter goes first and a letter above ASCII goes whole,
+ * never as the bytes it is written in.  Where a character starts is the
+ * owner's answer (we_utf8.h), the same one the editor's own Backspace asks.
  */
 static void palette_delete_last(Palette *p)
 {
  if (p->len == 0)
   return;
- p->len--;
- while (p->len > 0 && ((unsigned char)p->input[p->len] & 0xC0) == 0x80)
-  p->len--;
+ p->len = e_utf8_last_scalar((const unsigned char *)p->input, p->len, p->len);
  p->input[p->len] = '\0';
 }
 
@@ -1373,13 +1272,13 @@ static WpeBoxDrawn keycodes_draw(WpeBox *box)
 
  WPE_FMT_SHOWN(legend, KEYCODES_HINT_FORMAT,
                cmdpal_cancel_key_name(wpe_binding_style(k->f->ed->edopt)));
- hx = box->at.bx_left + (box->at.bx_right - box->at.bx_left - (int)strlen(legend)) / 2;
+ hx = box->at.bx_left + (box->at.bx_right - box->at.bx_left - wpe_fit_cells(legend)) / 2;
  if (wpe_box_frame(box, "Key codes", k->f->fb->nr.fb, k->f->fb->nt.fb,
                    k->f->fb->ne.fb) != 0)
   return(WPE_BOX_NO_MEMORY);
  for (i = 0; i < KEYCODES_LINES; i++)
-  palette_put_text(k->line[i], box->at.bx_left + 1, box->at.bx_top + 1 + i, 0, width,
-                   k->f->fb->nt.fb);
+  e_schr_nchar(k->line[i], box->at.bx_left + 1, box->at.bx_top + 1 + i, 0, width,
+               k->f->fb->nt.fb);
  e_pr_str(hx, box->at.bx_bottom, legend, k->f->fb->nr.fb, 0, 0, 0, 0);
  e_refresh();
  return(WPE_BOX_DRAWN);
