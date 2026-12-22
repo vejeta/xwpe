@@ -185,6 +185,17 @@ long wpe_keydec_deadline(const WpeKeyDec *d);
 void wpe_keydec_expire(WpeKeyDec *d, long now_ms);
 
 /**
+ * wpe_keydec_feed_waiting - Feed a byte that was already waiting in the
+ * keyboard when the reader came to look.
+ * @d: the machine; @token: as wpe_keydec_feed; @now_ms: the caller's clock.
+ *
+ * What the user gets: an arrow key whose bytes a late reader finds together
+ * is one arrow key, never an Esc and a letter.  The byte arrived in time, so
+ * the half arrived key's deadline moves to the reader's clock first.
+ */
+void wpe_keydec_feed_waiting(WpeKeyDec *d, int token, long now_ms);
+
+/**
  * wpe_keydec_expire_now - Give up the half arrived key at once.
  * @d: the machine.
  *

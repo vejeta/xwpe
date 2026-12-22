@@ -1480,6 +1480,116 @@ static int paint_keys_drop_released(int *pasted)
 }
 
 /**
+ * paint_keys_take_all - Take everything the display has typed, for a long work.
+ * @take: the display's take; @esc_stops: the first Esc is the user's stop, so
+ * it is not kept and the presses kept before it go; else it is a key like any
+ * other.  @dropped: adds the presses that went.
+ *
+ * The Esc is seen before the store is asked for room, so a full store cannot
+ * hide it.  Nothing is painted and no callback runs.
+ * Return: 1 when an Esc was among what was taken.
+ */
+static int paint_keys_take_all(int (*take)(WpeTypedKey *), int esc_stops, int *dropped)
+{
+ WpeTypedKey k;
+ int kind, esc = 0, pasted = 0;
+
+ for (;;)
+ {
+  memset(&k, 0, sizeof k);
+  kind = take(&k);
+  if (kind == WPE_TYPED_NONE)
+   return esc;
+  if (kind == WPE_TYPED_RESIZED)
+   paint_kept_resize = 1;
+  else if (kind == WPE_TYPED_PASTE_END)
+  {
+   k.paste_end = 1;
+   paint_kept_add(&k);
+   paint_hold_paste_open = 0;
+  }
+  else if (kind == WPE_TYPED_KEY && esc_stops && !esc && paint_key_is_esc(&k))
+  {
+   esc = 1;
+   *dropped += paint_keys_drop_released(&pasted);
+  }
+  else if (kind == WPE_TYPED_KEY || kind == WPE_TYPED_WHEEL)
+  {
+   esc |= (kind == WPE_TYPED_KEY && paint_key_is_esc(&k));
+   paint_kept_add(&k);
+   paint_hold_paste_open = k.pasted;
+  }
+ }
+}
+
+/**
+ * wpe_paint_keys_take_ahead - A long work begins: keep what was typed before it.
+ *
+ * What the user gets: an Esc typed before the work (or held down since) is
+ * type-ahead for the editor and never stops the work.
+ * Return: 1 when an Esc was among the keys.
+ */
+int wpe_paint_keys_take_ahead(void)
+{
+ int dropped = 0;
+
+ if (!paint_desk_known || !paint_desk.typed_take)
+  return 0;
+ return paint_keys_take_all(paint_desk.typed_take, 0, &dropped);
+}
+
+/**
+ * wpe_paint_keys_look - A long work looks at the keys, without serving the loop.
+ * @esc_stops: 0 for a work that an Esc must not stop yet (see we_cancel.c);
+ * @dropped: adds the presses typed before an Esc that stops it.
+ *
+ * What the user gets: Esc stops the work, the keys typed before it were
+ * meant for the text the work would have left and go, those typed after are
+ * kept in order for the next reader.  A key that is half arrived stays with
+ * the decoder.  No callback runs, so no reply, timer or tool changes the
+ * text in the middle.
+ * Return: 1 when an Esc was among the keys.
+ */
+int wpe_paint_keys_look(int esc_stops, int *dropped)
+{
+ int (*take)(WpeTypedKey *);
+
+ if (!paint_desk_known)
+  return 0;
+ take = paint_desk.typed_look ? paint_desk.typed_look : paint_desk.typed_take;
+ if (take == NULL)
+  return 0;
+ return paint_keys_take_all(take, esc_stops, dropped);
+}
+
+/**
+ * wpe_paint_keys_hand_back - A work that was stopped ends: the Esc that stopped
+ * it is used up with every other Esc typed meanwhile.
+ *
+ * What the user gets: a nervous second Esc ends nothing else, such as a build
+ * that runs beside the work.  The other kept keys wait in order for the next
+ * reader.
+ */
+void wpe_paint_keys_hand_back(void)
+{
+ WpeTypedKey *q;
+ int i, kept = 0, dropped = 0;
+
+ if (!paint_desk_known || !paint_desk.typed_take)
+  return;
+ paint_keys_take_all(paint_desk.typed_take, 0, &dropped);
+ q = paint_kept + paint_kept_head;
+ for (i = 0; i < paint_kept_n; i++)
+ {
+  if (!paint_key_is_esc(&q[i]))
+   q[kept++] = q[i];
+ }
+ paint_kept_n = kept;
+ if (kept == 0)
+  paint_kept_head = 0;
+}
+
+/**
  * wpe_paint_ask_trace_drop - Write what a question's first read ignored.
  * @ask: the question.
  *

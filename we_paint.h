@@ -156,6 +156,10 @@ typedef struct
  /* How often the screen has taken a new size: a panel's read that served work
     while the size changed tells its reader to lay itself out again. */
  unsigned long (*layout_serial)(void);
+ /* typed_take for a look at the keys of a running work: the display answers
+    its window's repaint and resize events first, and leaves a half arrived
+    key with its decoder.  NULL: typed_take serves. */
+ int  (*typed_look)(struct WpeTypedKey *out);
 } WpePaintDesk;
 
 /* How a loop that owns the screen without a box reads. */
@@ -220,6 +224,10 @@ int  wpe_paint_ask_dropped(const WpeAsk *ask);
 int  wpe_paint_ask_pasted(const WpeAsk *ask);
 int  wpe_paint_ask_shown(const WpeAsk *ask);
 int  wpe_paint_take_key(int want);
+/* The test hold of a stretch by name (XWPE_UI_HOLD="<what>=<fifo>"): named?, then stop once. */
+int  wpe_paint_test_hold_named(const char *what);
+void wpe_paint_test_hold(const char *what);
+void wpe_paint_test_hold_again(const char *what);
 /* A hold a test lifts through a fifo the loop watches; @released runs from the loop (test only). */
 int  wpe_paint_hold_watch(const char *what, void (*released)(void));
 /* A waiting box keeps what was typed before it and gives it back. */
@@ -228,6 +236,14 @@ int  wpe_paint_keys_wait_key(void);
 int  wpe_paint_keys_release(const char *what);
 int  wpe_paint_keys_next(WpeTypedKey *out);
 int  wpe_paint_keys_kept(void);
+/* A long work looks at the keys (we_cancel.c only): what is typed is kept in
+   order and an Esc among it is told.  @take_ahead keeps what was typed
+   before the work; @look keeps what is typed during it and, when @esc_stops,
+   drops the presses typed before the Esc (counted in *@dropped).
+   @hand_back, for a work that was stopped, uses up every Esc still kept. */
+int  wpe_paint_keys_take_ahead(void);
+int  wpe_paint_keys_look(int esc_stops, int *dropped);
+void wpe_paint_keys_hand_back(void);
 void wpe_paint_loop_enter(const WpeLoop *loop);
 void wpe_paint_loop_leave(const WpeLoop *loop);
 int  wpe_paint_loop_resized(const WpeLoop *loop);

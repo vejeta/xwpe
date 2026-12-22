@@ -300,6 +300,7 @@ static int e_t_key_take(int want);
 static int e_t_type_ahead_drop(int *pasted);
 static void e_t_type_ahead_settle(void);
 static int e_t_typed_take(int *key);
+static int e_t_typed_look(int *key);
 static int e_t_paste_given_back(int state);
 int e_t_d_switch_out(int sw);
 int e_t_switch_screen(int sw);
@@ -349,6 +350,11 @@ static void e_t_detect_unicode(void)
    session and holds the bytes of a character or a sequence that has not all
    arrived. */
 static WpeKeyDec s_t_keydec;
+/* A look for an Esc is being taken (s_t_look_asked) and is reading (s_t_looking):
+   a byte it finds belongs to the key half arrived, and the half is given up
+   only once the keyboard is empty. */
+static int s_t_look_asked;
+static int s_t_looking;
 /* Join UTF-8 bytes into characters unless the locale's codeset is an 8-bit
    set.  C and POSIX join them too: a UTF-8 terminal under LANG=C is common. */
 static int s_t_assemble_utf8 = 1;
@@ -497,6 +503,7 @@ int WpeDllInit(int *argc, char **argv)
  e_u_type_ahead_drop = e_t_type_ahead_drop;
  e_u_type_ahead_settle = e_t_type_ahead_settle;
  e_u_typed_take = e_t_typed_take;
+ e_u_typed_look = e_t_typed_look;
  e_u_paste_given_back = e_t_paste_given_back;
  e_u_s_sys_end = e_s_sys_end;
  e_u_s_sys_ini = e_s_sys_ini;
@@ -2488,6 +2495,8 @@ static int e_t_feed_token(int mode)
   return(E_T_FED_NONE);
  if (e_t_is_passing(c))
   wpe_keydec_feed_passing(&s_t_keydec, c);
+ else if (s_t_looking)
+  wpe_keydec_feed_waiting(&s_t_keydec, c, e_t_clock());
  else
   wpe_keydec_feed(&s_t_keydec, c, e_t_clock());
  if (c == E_T_CURSES(KEY_RESIZE))
@@ -2569,6 +2578,30 @@ static int e_t_press_counts(int key, int held_before)
 }
 
 /**
+ * e_t_next_looked_event - Take what the keyboard has for a look at the keys
+ * of a running work, with no wait.
+ * @ev: receives the event.
+ *
+ * What the user gets: an arrow or function key whose bytes arrive between two
+ * looks is never an Esc.  The bytes found are fed first, as bytes that were
+ * waiting; the half arrived key is given up only when the keyboard is empty
+ * and its own time is up.
+ * Return: non-zero when an event was taken.
+ */
+static int e_t_next_looked_event(WpeKeyDecEvent *ev)
+{
+ int got;
+
+ s_t_looking = 1;
+ got = e_t_read_turn(E_T_READ_NO_WAIT, ev);
+ s_t_looking = 0;
+ if (got)
+  return(1);
+ wpe_keydec_expire(&s_t_keydec, e_t_clock());
+ return(wpe_keydec_take(&s_t_keydec, ev));
+}
+
+/**
  * e_t_next_typed_event - Take what the terminal has already given, with no
  * wait, for the readers that keep or drop what was typed before a box.
  * @ev: receives the event.
@@ -2582,6 +2615,8 @@ static int e_t_press_counts(int key, int held_before)
  */
 static int e_t_next_typed_event(WpeKeyDecEvent *ev)
 {
+ if (s_t_look_asked)
+  return(e_t_next_looked_event(ev));
  if (e_t_read_turn(E_T_READ_NO_WAIT, ev))
   return(1);
  wpe_keydec_expire_now(&s_t_keydec);
@@ -2681,7 +2716,7 @@ static int e_t_typed_kind(int decoded, int held_before, int *key)
 }
 
 /**
- * e_t_typed_take - The terminal's take of one thing typed, without waiting.
+ * e_t_typed_one - The terminal's take of one thing typed, without waiting.
  * @key: receives the key for a press.
  *
  * What the user gets: a waiting box keeps what was typed before it.  Every
@@ -2691,7 +2726,7 @@ static int e_t_typed_kind(int decoded, int held_before, int *key)
  * kept where it came and acted on where it is given back.
  * Return: a WPE_TYPED_* kind.
  */
-static int e_t_typed_take(int *key)
+static int e_t_typed_one(int *key)
 {
  extern int g_mouse_buttons;
  int held_before = g_mouse_buttons, decoded;
@@ -2707,6 +2742,28 @@ static int e_t_typed_take(int *key)
  }
  decoded = e_t_event_key(&ev);
  return e_t_typed_kind(decoded, held_before, key);
+}
+
+/** e_t_typed_take - The terminal's part of a waiting box: see e_u_typed_take. */
+static int e_t_typed_take(int *key)
+{
+ return e_t_typed_one(key);
+}
+
+/**
+ * e_t_typed_look - The terminal's take for a look at the keys of a running
+ * work: see e_u_typed_look.
+ * @key: receives the key for a press.
+ * Return: a WPE_TYPED_* kind.
+ */
+static int e_t_typed_look(int *key)
+{
+ int kind;
+
+ s_t_look_asked = 1;
+ kind = e_t_typed_one(key);
+ s_t_look_asked = 0;
+ return kind;
 }
 
 /**
@@ -3087,7 +3144,8 @@ static int e_t_read_turn(int mode, WpeKeyDecEvent *ev)
    e_t_given_event(ev, WPE_RESIZE);
    return(1);
   }
-  wpe_keydec_expire(&s_t_keydec, e_t_clock());
+  if (!s_t_looking)
+   wpe_keydec_expire(&s_t_keydec, e_t_clock());
   if (wpe_keydec_take(&s_t_keydec, ev))
    return(1);
   if (e_t_feed_token(mode) != E_T_FED_NONE)
@@ -3792,6 +3850,16 @@ static void e_t_type_ahead_settle(void)
 }
 
 static int e_t_typed_take(int *key)
+{
+ int c = e_t_kbhit();
+
+ if (c == 0)
+  return WPE_TYPED_NONE;
+ *key = c;
+ return WPE_TYPED_KEY;
+}
+
+static int e_t_typed_look(int *key)
 {
  int c = e_t_kbhit();
 

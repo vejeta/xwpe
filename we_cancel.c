@@ -8,7 +8,8 @@
 #include "messages.h"
 #include "edit.h"
 #include "we_cancel.h"
-#include "we_ai.h"        /* the assistant's claims (guarded by WPE_AI) */
+#include "we_fdloop.h"    /* wpe_clock_ms */
+#include "we_ai.h"       /* the assistant's claims (guarded by WPE_AI) */
 
 /* How the trace names the key that arrived: what the user pressed, and the
    Esc that a click on the bottom row comes back as. */
@@ -338,3 +339,183 @@ int e_cancel_key(FENSTER *top, int c, int by_click)
  e_cancel_trace(claim, key_name, held ? E_CANCEL_STATE_HELD : NULL);
  return(1);
 }
+
+/* ---- work that holds the key loop ---- */
+
+/* How often an ask looks at the keys: under the decoder's deadline for a
+   lone Esc (25 ms), so an Esc and the letter after it are not one Alt key.
+   The bottom row stays quiet for the first WORK_QUIET_MS, then turns once a
+   second. */
+#define WORK_LOOK_MS   20
+#define WORK_QUIET_MS  300
+#define WORK_SAY_MS    1000
+#define WORK_MS_PER_S  1000
+/* The test hold of a work: $XWPE_UI_HOLD="work <what>=<fifo>". */
+#define WORK_HOLD_FMT  "work %s"
+#define WORK_HOLDS     2
+
+/* The innermost open work, and what the user asked of the outermost one: a
+   stop lasts until its end. */
+static WpeWork *e_work_top;
+static int e_work_stopped;
+static int e_work_dropped;
+static int e_work_closed;
+
+/** e_work_clock - The clock of the asks, in milliseconds. */
+static long e_work_clock(void)
+{
+ return((long)wpe_clock_ms());
+}
+
+/**
+ * e_work_shielded - Does something around the ask make it answer 0?
+ * @w: the innermost work.
+ * Return: 1 inside a WHOLE level or one that is finished, however far out.
+ */
+static int e_work_shielded(const WpeWork *w)
+{
+ for (; w != NULL; w = w->outer)
+ {
+  if ((w->flags & WPE_WORK_WHOLE) || w->finished)
+   return(1);
+ }
+ return(0);
+}
+
+/**
+ * e_work_look - Look at the keys, and take the stop if the user gave it.
+ * @w: the innermost work; @now: the clock; @esc_stops: this level may stop.
+ *
+ * An Esc found while the work is not armed is a key like any other: the first
+ * look that finds none arms it.
+ */
+static void e_work_look(WpeWork *w, long now, int esc_stops)
+{
+ int dropped = 0, esc;
+
+ w->looked_ms = now;
+ if (w->held > 0)
+ {
+  w->held--;
+  wpe_paint_test_hold_again(w->hold);
+ }
+ esc = wpe_paint_keys_look(esc_stops && w->armed, &dropped);
+ if (!esc)
+  w->armed = 1;
+ if (esc && esc_stops && w->armed && !e_work_stopped)
+ {
+  e_work_stopped = 1;
+  e_work_dropped = dropped;
+  wpe_ui_trace("work stopped %s ms=%ld", w->what, now - w->begun_ms);
+ }
+}
+
+/**
+ * e_work_begin - A work that holds the key loop starts.
+ * @w: its record, on the caller's stack; @what: its name in the user's words;
+ * @flags: WPE_WORK_*.
+ *
+ * What was typed before it is kept for the editor: an Esc among it never
+ * stops the work, so Ctrl-U then Esc typed together, or an Esc held down
+ * since before, cannot cut the Undo.
+ */
+void e_work_begin(WpeWork *w, const char *what, unsigned flags)
+{
+ memset(w, 0, sizeof *w);
+ w->what = what;
+ w->flags = flags;
+ if (e_work_closed)
+ {
+  w->inert = 1;
+  return;
+ }
+ w->outer = e_work_top;
+ w->begun_ms = e_work_clock();
+ w->looked_ms = w->begun_ms - WORK_LOOK_MS;   /* the first ask looks */
+ w->armed = (w->outer != NULL) ? w->outer->armed : !wpe_paint_keys_take_ahead();
+ WPE_FMT_SHOWN(w->hold, WORK_HOLD_FMT, what);
+ w->held = wpe_paint_test_hold_named(w->hold) ? WORK_HOLDS : 0;   /* the first look and the last */
+ e_work_top = w;
+}
+
+/**
+ * e_work_stop - Has the user asked to stop the work?
+ *
+ * Asked once per row, record, file or block, never per byte: about 40 ns when
+ * it only reads the clock.  A stop stays until the outermost end; a level
+ * that is WHOLE or finished answers 0 even then.
+ * Return: 1 to give up; 0 to go on.
+ */
+int e_work_stop(void)
+{
+ WpeWork *w = e_work_top;
+ int shield;
+ long now;
+
+ if (w == NULL)
+  return(0);
+ w->asks++;
+ shield = e_work_shielded(w);
+ if (!shield && wpe_end_requested())
+  e_work_stopped = 1;
+ now = e_work_clock();
+ if (!e_work_stopped && now - w->looked_ms >= WORK_LOOK_MS)
+  e_work_look(w, now, !shield);
+ if (e_work_stopped && !shield)
+  return(1);
+ return(0);
+}
+
+/**
+ * e_work_finish - The last ask: the change is about to be made.
+ *
+ * The keys are looked at once more, so an Esc typed since the last ask still
+ * stops the work.  Answered 0, the work is whole from here to its end.
+ * Return: 1 when it was stopped (change nothing), else 0.
+ */
+int e_work_finish(void)
+{
+ WpeWork *w = e_work_top;
+
+ if (w == NULL)
+  return(0);
+ if (!e_work_shielded(w))
+ {
+  if (wpe_end_requested())
+   e_work_stopped = 1;
+  if (!e_work_stopped)
+   e_work_look(w, e_work_clock(), 1);
+  if (e_work_stopped)
+   return(1);
+ }
+ w->finished = 1;
+ return(0);
+}
+
+/**
+ * e_work_end - The work is over, stopped or not.
+ * @w: the record given to e_work_begin.
+ *
+ * The bottom row gets its key hints back.  After a stop every Esc still kept
+ * is used up with the one that stopped it.
+ * Return: 1 when the work was stopped (nothing changed, say so), else 0.
+ */
+int e_work_end(WpeWork *w)
+{
+ int stopped;
+
+ if (w->inert || e_work_top != w)
+  return(0);
+ stopped = e_work_stopped && !w->finished && !(w->flags & WPE_WORK_WHOLE);
+ e_work_top = w->outer;
+ wpe_ui_trace("work end %s stopped=%d asks=%d dropped=%d", w->what, stopped,
+              w->asks, e_work_dropped);
+ if (w->outer != NULL)
+  return(stopped);
+ if (e_work_stopped)
+  wpe_paint_keys_hand_back();
+ e_work_stopped = 0;
+ e_work_dropped = 0;
+ return(stopped);
+}
+

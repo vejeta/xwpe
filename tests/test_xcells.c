@@ -253,6 +253,7 @@ int (*e_u_handed_key)(void);
 int (*e_u_type_ahead_drop)(int *pasted);
 void (*e_u_type_ahead_settle)(void);
 int (*e_u_typed_take)(int *key);
+int (*e_u_typed_look)(int *key);
 void (*WpeMouseChangeShape)(WpeMouseShape new_shape);
 void (*WpeMouseRestoreShape)(void);
 void (*e_clip_os_set)(const char *utf8, int len);

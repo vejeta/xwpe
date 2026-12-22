@@ -115,6 +115,9 @@ static int rows_moved_traced;    /* a replay found other rows than its record le
 static int undo_said_moved;      /* Undo or Redo refused: its rows were not there */
 static int undo_said_emptied;    /* a change could not keep its record */
 
+int wpe_buffer_work_stop(void) { return 0; }
+int wpe_buffer_work_finish(void) { return 0; }
+
 /* As the editor's: a refusal inside a shell counts there and says nothing. */
 void wpe_buffer_say_undo(BUFFER *b, int why)
 {

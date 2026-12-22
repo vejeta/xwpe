@@ -688,8 +688,41 @@ static void the_ring_holds_what_one_feed_and_a_put_back_make(void)
 	chk("a fifth event fails the machine", wpe_keydec_failed(&d), 1);
 }
 
+/* A reader that comes late (a long work looks at the keys between two rows)
+ * finds the bytes of an arrow key together: they were waiting, so the half
+ * key is not given up for the time that passed. */
+static void a_byte_that_was_waiting_joins_the_half_key(void)
+{
+	WpeKeyDec d;
+	Seen whole, split;
+	const char *rest;
+
+	wpe_keydec_reset(&d, 1);
+	memset(&whole, 0, sizeof whole);
+	feed_at(&d, "\x1b[A", 0, &whole);
+	expect_one("the arrow key fed at once", &whole, whole.kind[0], whole.sig[0]);
+	chk("it is no Esc", whole.key[0] != ESC, 1);
+
+	wpe_keydec_reset(&d, 1);
+	memset(&split, 0, sizeof split);
+	feed_at(&d, "\x1b", 0, &split);
+	for (rest = "[A"; *rest != '\0'; rest++) {
+		wpe_keydec_feed_waiting(&d, (unsigned char)*rest, GAP_MS);
+		drain(&d, &split);
+	}
+	chk("waiting bytes after the deadline: one key", split.n, 1);
+	chk("the same arrow key", split.key[0], whole.key[0]);
+
+	wpe_keydec_reset(&d, 1);
+	memset(&split, 0, sizeof split);
+	feed_at(&d, "\x1b", 0, &split);
+	feed_at(&d, "[A", GAP_MS, &split);
+	chk("bytes that really came late are an Esc and text", split.key[0], ESC);
+}
+
 int main(void)
 {
+	a_byte_that_was_waiting_joins_the_half_key();
 	the_ring_holds_what_one_feed_and_a_put_back_make();
 	utf8_every_split();
 	eight_bit_bytes_are_text_at_once();

@@ -79,6 +79,9 @@ void wpe_buffer_say_shape(BUFFER *b, const char *what)
   e_buffer_shell_refused(b);
 }
 
+int wpe_buffer_work_stop(void) { return 0; }
+int wpe_buffer_work_finish(void) { return 0; }
+
 void wpe_buffer_say_undo(BUFFER *b, int why)
 {
  (void) why;

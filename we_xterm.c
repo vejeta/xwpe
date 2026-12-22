@@ -186,6 +186,7 @@ int WpeDllInit(int *argc, char **argv)
  e_u_type_ahead_drop = e_x_type_ahead_drop;
  e_u_type_ahead_settle = e_x_type_ahead_settle;
  e_u_typed_take = e_x_typed_take;
+ e_u_typed_look = e_x_typed_take;
  e_u_palette_rgb = e_x_palette_rgb;
  e_u_key_facts = e_x_key_facts;
  e_u_serve_display = e_x_serve_display;

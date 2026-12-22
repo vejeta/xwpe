@@ -65,4 +65,51 @@ int e_cancel_is_next(const struct FNST *top, const char *what);
 #define WPE_CANCEL_NO_RANK (-1)
 int e_cancel_rank(const char *what);
 
+/* ---- work that holds the key loop ----
+
+   An action that runs longer than a blink (Undo of a big step, Change All on
+   a huge text) cannot be reached by a claim: the key loop is not running.
+   It says so here and asks now and then whether the user pressed Esc:
+
+   * an Esc typed before the work began, or held down since, never stops it;
+   * Esc stops the work, the keys typed before it were meant for the text it
+     would have left and go, the keys after it are kept, and every other Esc
+     typed meanwhile is used up with it, so a second Esc ends nothing else;
+   * a half arrived arrow or function key is never an Esc;
+   * a Save is WHOLE: it only says it is working and is never cut, not even
+     inside a work that was stopped;
+   * the last ask is e_work_finish, before the change is made: from there
+     the work is whole;
+   * the editor's own end closes every work.
+
+   The words that say what was stopped are the command's, said after the end. */
+#define WPE_WORK_WHOLE  1u   /* never stops: a Save, a rescue copy */
+
+typedef struct WpeWork
+{
+ const char     *what;          /* in the user's words: "Undo" */
+ unsigned        flags;
+ struct WpeWork *outer;         /* the work this one began inside */
+ long            begun_ms, looked_ms, said_ms;
+ int             armed;         /* an Esc may stop it: a look found none first */
+ int             finished;      /* e_work_finish answered 0 */
+ int             held;          /* a test holds the first look */
+ int             said;          /* the bottom row names it */
+ int             inert;         /* begun after the editor's end began */
+ int             asks;
+ char            hold[48];
+} WpeWork;
+
+/* Work starts.  Keys typed before it are kept in order.  A work begun inside
+   another joins it: the outer words stay. */
+void e_work_begin(WpeWork *w, const char *what, unsigned flags);
+/* May the work go on?  1: the user asked to stop it (or the editor must end),
+   give up.  With no work open it is 0 after one comparison. */
+int e_work_stop(void);
+/* The last ask, just before the change is made.  1: stopped, give up and
+   change nothing.  0: from here the answer is 0 until the end. */
+int e_work_finish(void);
+/* The work is over.  Return: 1 when it was stopped. */
+int e_work_end(WpeWork *w);
+
 #endif /* WE_CANCEL_H */

@@ -3446,6 +3446,92 @@ static void test_a_kept_trace_record_past_a_size_limit_costs_the_record(void)
 	trace_end();
 }
 
+/* ---- a long work looks at the keys (we_cancel.c) ---- */
+
+/* An Esc among the keys stops the work: the presses before it go and are
+   counted, those after it stay, in order, for the next reader.  Esc and the
+   letter that follows are two looks' worth of keys, not an Alt key. */
+static void test_w1_a_look_stops_at_the_esc_and_keeps_what_follows(void)
+{
+	WpeTypedKey k;
+	int dropped = 0;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'a', 0);
+	script_add(WPE_TYPED_KEY, 'b', 0);
+	script_add(WPE_TYPED_KEY, ESC_TYPED, 0);
+	script_add(WPE_TYPED_KEY, 'Q', 0);
+	chk("the look tells the Esc", wpe_paint_keys_look(1, &dropped), 1);
+	chk("the two presses before it went", dropped, 2);
+	chk("Q after it is kept", wpe_paint_keys_next(&k) && k.key == 'Q', 1);
+	chk("and nothing else, the Esc included", wpe_paint_keys_next(&k), 0);
+}
+
+/* A work that an Esc must not stop yet keeps the Esc as a key. */
+static void test_w2_an_esc_for_an_unarmed_work_is_a_key(void)
+{
+	WpeTypedKey k;
+	int dropped = 0;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'a', 0);
+	script_add(WPE_TYPED_KEY, ESC_TYPED, 0);
+	chk("the Esc is told", wpe_paint_keys_look(0, &dropped), 1);
+	chk("nothing went", dropped, 0);
+	chk("a is kept", wpe_paint_keys_next(&k) && k.key == 'a', 1);
+	chk("and the Esc is a key for the editor", wpe_paint_keys_next(&k) && k.key == ESC_TYPED, 1);
+	script_add(WPE_TYPED_KEY, 'x', 0);
+	chk("the keys typed before a work begins are kept too", wpe_paint_keys_take_ahead(), 0);
+	chk("x", wpe_paint_keys_next(&k) && k.key == 'x', 1);
+}
+
+/* A pasted Esc is text; the end of a paste before the Esc still runs; a new
+   size noted before it stays. */
+static void test_w3_a_look_keeps_text_pastes_and_sizes(void)
+{
+	WpeTypedKey k;
+	int dropped = 0, ends_before;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, ESC_TYPED, 1);
+	chk("a pasted Esc does not stop the work", wpe_paint_keys_look(1, &dropped), 0);
+	chk("it is kept as text", wpe_paint_keys_next(&k) && k.key == ESC_TYPED && k.pasted, 1);
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'p', 1);
+	script_add(WPE_TYPED_PASTE_END, 0, 0);
+	script_add(WPE_TYPED_RESIZED, 0, 0);
+	script_add(WPE_TYPED_KEY, ESC_TYPED, 0);
+	paste_back_n = 0;
+	ends_before = paste_back_n;
+	chk("the Esc after a paste stops it", wpe_paint_keys_look(1, &dropped), 1);
+	chk("only the pasted press went", dropped, 1);
+	chk("the end of the paste still ran", paste_back_n > ends_before
+	    && paste_back_log[ends_before] == WPE_PASTE_BACK_END, 1);
+	chk("the new size stays for the next read", wpe_paint_keys_kept(), 1);
+	wpe_paint_keys_next(&k);
+}
+
+/* A stopped work uses up every Esc: the one typed after the look too. */
+static void test_w4_a_stopped_work_uses_up_every_esc(void)
+{
+	WpeTypedKey k;
+	int dropped = 0;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, ESC_TYPED, 0);
+	script_add(WPE_TYPED_KEY, ESC_TYPED, 0);
+	script_add(WPE_TYPED_KEY, 'x', 0);
+	chk("the first Esc stops", wpe_paint_keys_look(1, &dropped), 1);
+	script_add(WPE_TYPED_KEY, ESC_TYPED, 0);       /* typed after the look */
+	wpe_paint_keys_hand_back();
+	chk("x is still there", wpe_paint_keys_next(&k) && k.key == 'x', 1);
+	chk("no Esc is left to end a build", wpe_paint_keys_next(&k), 0);
+}
+
 int main(void)
 {
 	test_nothing_is_idle_before_the_desk_is_known();
@@ -3498,6 +3584,10 @@ int main(void)
 	test_k1_holds_nest_by_a_count();
 	test_k2_an_esc_typed_before_the_box_stops_the_wait_and_is_not_kept();
 	test_k2_the_release_clears_an_esc_nobody_read();
+	test_w1_a_look_stops_at_the_esc_and_keeps_what_follows();
+	test_w2_an_esc_for_an_unarmed_work_is_a_key();
+	test_w3_a_look_keeps_text_pastes_and_sizes();
+	test_w4_a_stopped_work_uses_up_every_esc();
 	test_k6_a_hold_left_open_is_released_and_traced();
 	test_k5_past_the_ceiling_the_newest_is_refused_and_said_once();
 	test_r2_1_a_kept_paste_keeps_its_end();

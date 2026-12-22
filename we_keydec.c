@@ -720,6 +720,13 @@ void wpe_keydec_set_letters(WpeKeyDec *d, const int *letters)
  d->letters = letters;
 }
 
+void wpe_keydec_feed_waiting(WpeKeyDec *d, int token, long now_ms)
+{
+ if (d->deadline != NO_DEADLINE && now_ms >= d->deadline)
+  d->deadline = now_ms + 1;
+ wpe_keydec_feed(d, token, now_ms);
+}
+
 void wpe_keydec_feed(WpeKeyDec *d, int token, long now_ms)
 {
  d->now = now_ms;

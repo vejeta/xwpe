@@ -78,6 +78,8 @@ void wpe_buffer_say_nomem(BUFFER *b, const char *what)
 
 void wpe_buffer_say_shape(BUFFER *b, const char *what) { (void) b; (void) what; }
 void wpe_buffer_say_undo(BUFFER *b, int why) { (void) b; (void) why; }
+int wpe_buffer_work_stop(void) { return 0; }
+int wpe_buffer_work_finish(void) { return 0; }
 void wpe_buffer_say_partial(BUFFER *b) { (void) b; }
 void wpe_buffer_say_read_only(BUFFER *b) { (void) b; }
 int wpe_buffer_replay_kind(BUFFER *b, SCHIRM *s, Undo *rec)

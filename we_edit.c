@@ -579,11 +579,10 @@ static void e_edit_drop_fresh_line(FENSTER *f)
  * The hold is named "file-open" (XWPE_UI_HOLD=file-open=<fifo>, with a trace
  * on); a user never sets it.
  */
-static void e_paint_test_hold(const char *what);
 #define E_EDIT_FILE_OPEN_HOLD "file-open"
 static void e_edit_hold_before_read(void)
 {
- e_paint_test_hold(E_EDIT_FILE_OPEN_HOLD);
+ wpe_paint_test_hold(E_EDIT_FILE_OPEN_HOLD);
 }
 
 /**
@@ -1821,7 +1820,19 @@ int wpe_paint_hold_watch(const char *what, void (*released)(void))
 }
 
 /**
- * e_paint_test_hold - Let a test stop the editor just before a question's
+ * wpe_paint_test_hold_named - Does a test hold name @what?  Read once, when
+ * a long work begins, so the work's asks never read the environment.
+ * Return: 1 when $XWPE_UI_HOLD names @what and a trace is on.
+ */
+int wpe_paint_test_hold_named(const char *what)
+{
+ const char *fifo;
+
+ return(e_paint_hold_matches(what, &fifo));
+}
+
+/**
+ * wpe_paint_test_hold - Let a test stop the editor just before a question's
  * first read, so it can type ahead of the box by order of events.
  * @what: the question's name.
  *
@@ -1831,7 +1842,7 @@ int wpe_paint_hold_watch(const char *what, void (*released)(void))
  * the fifo (wpe_test_hold_on_fifo).
  * The trace says "hold <what>" first.  A user never sets the variables.
  */
-static void e_paint_test_hold(const char *what)
+void wpe_paint_test_hold(const char *what)
 {
  static int held;
  const char *fifo;
@@ -1841,6 +1852,22 @@ static void e_paint_test_hold(const char *what)
  if (access(fifo, F_OK) != 0)
   return;                    /* a test that makes its fifo later holds a later question */
  held = 1;
+ wpe_ui_trace("hold %s", what);
+ (void) wpe_test_hold_on_fifo(fifo, wpe_end_wake_fd(), wpe_end_requested);
+}
+
+/**
+ * wpe_paint_test_hold_again - As wpe_paint_test_hold, at every call: a work
+ * that looks at the keys twice (at its first ask and at its last) is held at
+ * both, so a row can let the decoder's deadline pass between them.
+ * @what: the stretch's name.
+ */
+void wpe_paint_test_hold_again(const char *what)
+{
+ const char *fifo;
+
+ if (!e_paint_hold_matches(what, &fifo))
+  return;
  wpe_ui_trace("hold %s", what);
  (void) wpe_test_hold_on_fifo(fifo, wpe_end_wake_fd(), wpe_end_requested);
 }
@@ -1856,7 +1883,7 @@ static void e_paint_test_hold(const char *what)
  */
 static int e_paint_settle_and_drop(const char *what, int *pasted)
 {
- e_paint_test_hold(what);
+ wpe_paint_test_hold(what);
  if (!e_u_type_ahead_drop)
   return(0);
  return((*e_u_type_ahead_drop)(pasted));
@@ -1872,10 +1899,25 @@ static int e_paint_settle_and_drop(const char *what, int *pasted)
  */
 static void e_paint_settle_typed(const char *what)
 {
- e_paint_test_hold(what);
+ wpe_paint_test_hold(what);
  if (!e_u_type_ahead_settle)
   return;
  (*e_u_type_ahead_settle)();
+}
+
+/**
+ * e_paint_typed_fill - Put a key a display took into the owner's record.
+ * @out: the record; @key, @kind: what the display gave.
+ * Return: @kind.
+ */
+static int e_paint_typed_fill(WpeTypedKey *out, int key, int kind)
+{
+ if (kind != WPE_TYPED_KEY && kind != WPE_TYPED_WHEEL)
+  return(kind);
+ out->key = key;
+ out->pasted = e_t_paste_decoding() != 0;
+ e_key_note_click(out);
+ return(kind);
 }
 
 /**
@@ -1891,12 +1933,25 @@ static int e_paint_typed_take(WpeTypedKey *out)
  if (!e_u_typed_take)
   return(WPE_TYPED_NONE);
  kind = (*e_u_typed_take)(&key);
- if (kind != WPE_TYPED_KEY && kind != WPE_TYPED_WHEEL)
-  return(kind);
- out->key = key;
- out->pasted = e_t_paste_decoding() != 0;
- e_key_note_click(out);
- return(kind);
+ return(e_paint_typed_fill(out, key, kind));
+}
+
+/**
+ * e_paint_typed_look - The display's take for a look at the keys of a running
+ * work: its window's repaint and resize events are answered first, so an
+ * uncovered window is drawn during the work.
+ * @out: as e_paint_typed_take.
+ * Return: a WPE_TYPED_* kind.
+ */
+static int e_paint_typed_look(WpeTypedKey *out)
+{
+ int key = 0, kind;
+
+ if (!e_u_typed_look)
+  return(WPE_TYPED_NONE);
+ (*e_u_serve_display)();
+ kind = (*e_u_typed_look)(&key);
+ return(e_paint_typed_fill(out, key, kind));
 }
 
 /** e_paint_paste_back - The owner gives a kept paste back: see e_u_paste_given_back. */
@@ -2133,7 +2188,8 @@ void e_paint_desk_ready(void)
   e_paint_handed_key, e_paint_take_resize, e_paint_flush,
   e_paint_read_window_key, e_paint_settle_typed, e_paint_typed_take,
   e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key,
-  e_paint_show_notice, e_paint_top_window, e_paint_layout_serial
+  e_paint_show_notice, e_paint_top_window, e_paint_layout_serial,
+  e_paint_typed_look
  };
 
  wpe_paint_desk_set(&desk);
@@ -6534,6 +6590,7 @@ int e_make_rudo(FENSTER *f, int sw)
  BUFFER *b;
  SCHIRM *s;
  const char *action;
+ WpeWork work;
  int i, r;
 
  /* Undo and Redo act on the window the user is looking at, or say why not:
@@ -6547,10 +6604,17 @@ int e_make_rudo(FENSTER *f, int sw)
  if (f == NULL)
   return(0);
  b = e_window_text(f);  s = e_window_screen(f);
+ e_work_begin(&work, action, 0);
  if (!sw)
   r = e_buffer_undo(b, s);
  else
   r = e_buffer_redo(b, s);
+ e_work_end(&work);
+ if (r == E_BUFFER_STOPPED)
+ {
+  e_status_say_until_key(f, sw ? E_SAY_REDO_STOPPED : E_SAY_UNDO_STOPPED);
+  return(-1);
+ }
  if (r == E_BUFFER_NOTHING)
  {
   if (!sw)
@@ -6693,6 +6757,18 @@ void wpe_buffer_say_undo(BUFFER *b, int why)
  wpe_buffer_trace("buffer undo said %d", why);
  if (WpeEditor != NULL && WpeEditor->mxedt >= 0)
   e_status_say(WpeEditor->f[WpeEditor->mxedt], line);
+}
+
+/** wpe_buffer_work_stop - The text's owner asks the user's stop of a long work (we_cancel.c). */
+int wpe_buffer_work_stop(void)
+{
+ return(e_work_stop());
+}
+
+/** wpe_buffer_work_finish - The text's owner asks the last time, before it changes the text. */
+int wpe_buffer_work_finish(void)
+{
+ return(e_work_finish());
 }
 
 /**

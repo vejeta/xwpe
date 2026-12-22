@@ -3140,6 +3140,7 @@ int WpeWaylandInit(int *argc, char **argv)
  e_u_type_ahead_drop = e_w_type_ahead_drop;
  e_u_type_ahead_settle = e_w_type_ahead_settle;
  e_u_typed_take = e_w_typed_take;
+ e_u_typed_look = e_w_typed_take;
  e_u_palette_rgb   = wpe_render_wayland_palette_rgb;
  e_u_key_facts     = e_w_key_facts;
  e_u_serve_display = e_w_serve_display;

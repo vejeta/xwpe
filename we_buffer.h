@@ -20,7 +20,8 @@
 #define E_BUFFER_NOTHING       (-3)  /* Undo or Redo with an empty list */
 #define E_BUFFER_LOCKED        (-4)  /* the window is closed to the user's changes:
                                         nothing changed, the status row says so */
-#define E_BUFFER_SAVE_PER_LINE  10   /* what a line counts toward f->save */
+#define E_BUFFER_STOPPED       (-5)  /* the user stopped the work: nothing changed, both lists as they were */
+#define E_BUFFER_SAVE_PER_LINE  10  /* what a line counts toward f->save */
 
 /* The most edits (lines taken out plus lines put in) the diff of a
    whole-buffer swap looks for before it gives up and takes what is left as
@@ -423,6 +424,10 @@ void   wpe_buffer_say_shape(BUFFER *b, const char *what);
 void   wpe_buffer_say_partial(BUFFER *b);
 void   wpe_buffer_say_undo(BUFFER *b, int why);
 void   wpe_buffer_say_read_only(BUFFER *b);
+/* A long work asks the user's stop (we_cancel.c): 1 means give up.  The last
+   ask, wpe_buffer_work_finish, comes just before the change is made. */
+int    wpe_buffer_work_stop(void);
+int    wpe_buffer_work_finish(void);
 int    wpe_buffer_replay_kind(BUFFER *b, SCHIRM *s, Undo *rec);
 /* Run the character primitive that replays @rec ('a' 'r' 's' 'p') on a
    shell whose row 0 is row @y0 of the buffer the record belongs to; a

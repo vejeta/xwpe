@@ -736,6 +736,8 @@ void e_thumb_draw(int x, int y, int n, int sw, int frb, int iold, int inew);
 #define E_SAY_CLIPBOARD_EMPTY "The clipboard is empty: nothing pasted"
 #define E_SAY_NO_UNDO "No more Undo"
 #define E_SAY_NO_REDO "No more Redo"
+#define E_SAY_UNDO_STOPPED "Undo stopped: the text is unchanged"
+#define E_SAY_REDO_STOPPED "Redo stopped: the text is unchanged"
 #define E_SAY_NO_DEBUG_SESSION "No debug session"
 /* What the user is told when a command needs the program of a debug session
    and the session is still being compiled, so there is no program yet.  The
@@ -1421,6 +1423,11 @@ extern int (*e_u_type_ahead_drop)(int *pasted);
    assigns both. */
 extern void (*e_u_type_ahead_settle)(void);
 extern int (*e_u_typed_take)(int *key);
+/* The same take, for a look at the keys of a running work (we_cancel.c): a
+   half arrived key is left with the decoder to be ended by its own deadline,
+   never given up as an Esc because the look was early.  Every display
+   assigns it; where there is nothing to leave, it is the typed take. */
+extern int (*e_u_typed_look)(int *key);
 /* The console's part of a kept paste, called by the giving-back door only:
    WPE_PASTE_BACK_* says which state the readers of the paste flag see for
    the key now given back, or that the paste's end is reached (the hook runs,

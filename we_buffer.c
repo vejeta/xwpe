@@ -7218,9 +7218,11 @@ static int buffer_replay_step(BUFFER *b, Undo *top, int *taken)
  buffer_run_view_start(b, &v);
  for (;;)
  {
-  if ((r = buffer_replay_prepare(&t, b, rec, &v)) != E_BUFFER_OK)
+  r = wpe_buffer_work_stop() ? E_BUFFER_STOPPED : buffer_replay_prepare(&t, b, rec, &v);
+  if (r != E_BUFFER_OK)
   {
    e_buffer_txn_abort(&t);
+   *taken = 0;
    return(r);
   }
   (*taken)++;
@@ -7230,7 +7232,9 @@ static int buffer_replay_step(BUFFER *b, Undo *top, int *taken)
  }
  if (*taken > 1)
   inserted = buffer_step_inserted_span(&t, b, span);
- r = e_buffer_txn_commit(&t);
+ r = wpe_buffer_work_finish() ? E_BUFFER_STOPPED : e_buffer_txn_commit(&t);
+ if (r == E_BUFFER_STOPPED)
+  e_buffer_txn_abort(&t);
  if (r != E_BUFFER_OK)
  {
   *taken = 0;
