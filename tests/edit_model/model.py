@@ -391,6 +391,11 @@ _rule("undo_marks_span", SOURCE_CODE, "we_buffer.c replay of 'a' and 'r' records
       "e_buffer_text_removed in we_buffer.c); a run among equal bytes is "
       "the one at the cursor the key acted at; else the marks from before.",
       (F_MARKS,))
+_rule("redo_line_record_block", SOURCE_CODE,
+      "we_buffer.c buffer_splice_commit, buffer_replay_view_back",
+      "A line record that a replay pushes keeps the block the window had when "
+      "Ctrl-U was pressed, and the Ctrl-R that replays it gives that block back.",
+      (F_MARKS,))
 _rule("one_step_per_action", SOURCE_DESIGN, DESIGN_ONE_STEP,
       "One user action is one undo step, where no text says otherwise.", (F_STEPS,))
 _rule("undo_bound", SOURCE_MANUAL, HELP + ":1589-1591",
@@ -579,6 +584,7 @@ class Step:
         self.rewrap = False     # Undo puts the bytes back through the wrap, so the
         #                         soft rows it leaves are the editor's to say
         self.redo_cursor = None  # where Redo leaves the cursor, when the action says
+        self.marks_at_undo = None  # the block the window had when Ctrl-U took the step back
         self.pieces = None      # the records the editor says the action made, as
         #                         [(kind, numbers)] (oracle.Window.recs_ud), once it did
         self.redo_keeps_cursor = False  # Redo puts the rows and the block back and
@@ -2406,6 +2412,16 @@ CHAR_RECORD_KINDS = "arsp"
 CHANGE_CODES = tuple(ord(c) for c in CHAR_RECORD_KINDS)
 
 
+def _is_plain_line_record(step):
+    """Did the action make one line record that is no character change (the
+    editor says so with change 0), whose replay gives back the block and the
+    cursor the window had when the record was made?"""
+    if step.pieces is None:
+        return step.line_record
+    return (len(step.pieces) == 1 and step.pieces[0][0] == "R"
+            and step.pieces[0][1][3] == 0)
+
+
 def _replay_rule(step, redo=False):
     """How the editor's replay sets the block after Ctrl-U or Ctrl-R of
     @step, from the records the editor says the action made (we_buffer.c
@@ -2415,10 +2431,14 @@ def _replay_rule(step, redo=False):
     Undo and the one it left on a Redo), None when the editor was not asked
     (a model on its own) or the one record is a line record, whose rule is
     the action's own."""
-    if step.pieces is None or step.undo_marks is not None or step.line_record:
+    if step.pieces is None:
         return None
     if len(step.pieces) > 1:
-        return "span"
+        if step.undo_marks is not None and step.action.name.startswith("comment"):
+            return None    # the comment commands keep the block as they found it
+        return "span"      # the action's own block (undo_marks) is what the run falls back to
+    if step.undo_marks is not None or step.line_record:
+        return None
     kind, numbers = step.pieces[0]
     change = kind if kind in CHAR_RECORD_KINDS else (
         chr(numbers[3]) if kind == "R" and numbers[3] in CHANGE_CODES else None)
@@ -2523,6 +2543,7 @@ def _undo(st):
     st.redo.append(step)
     live_rows = st.rows
     live_marks = (st.mb, st.me)
+    step.marks_at_undo = live_marks
     _restore(st, step.before)
     st.save_known = False
     if step.undo_cursor is not None:
@@ -2621,6 +2642,13 @@ def _redo(st):
         # the diff of the text would put it; so is a break the diff cannot
         # name as one run (blanks of a row that went with it)
         st.mb, st.me = step.before.cursor, step.after.cursor
+    elif (_is_plain_line_record(step) and step.action.name != "block_move"
+          and step.marks_at_undo is not None):
+        # a line record made by a replay keeps the block the window had when
+        # Ctrl-U was pressed (buffer_splice_commit reads it before the replay
+        # sets its own), and Ctrl-R gives that block back
+        st.fired.append("redo_line_record_block")
+        st.mb, st.me = step.marks_at_undo
     elif step.undo_marks is not None or step.line_record or step.action.name == "block_move":
         # a moved block stands, marked, where it landed: the step's own state
         st.mb, st.me = step.after.mb, step.after.me
