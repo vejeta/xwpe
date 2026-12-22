@@ -65,6 +65,10 @@ work_dir gdbmi-record $BAD
 
 problem() { echo "$*" >> "$WORK/problems"; }
 
+# The sources as they are now: the end of the script checks that no canary
+# changed one.
+SUMS_BEFORE=$(cksum "$SRCDIR"/*.c "$SRCDIR"/*.h "$SRCDIR"/tests/*.c "$SRCDIR"/tests/*.h 2>/dev/null)
+
 # strip_comments FILE - the file's lines with comments blanked, string
 # literals kept, one output line per input line.
 strip_comments() {
@@ -221,21 +225,47 @@ scan_tree() {
   rm -rf "$t"
 }
 
-# copy_tree DIR - a tree of the sources.  Each file is a link to the real one:
-# a canary changes one file, which it first makes a copy of its own with
-# own_file, so the real sources are never written through a link.
-copy_tree() {
-  mkdir -p "$1/tests"
-  src_abs=$(cd "$SRCDIR" && pwd)
-  for f in "$src_abs"/*.c "$src_abs"/*.h; do [ -f "$f" ] && ln -s "$f" "$1/"; done
-  for f in "$src_abs"/tests/*.c "$src_abs"/tests/*.h; do [ -f "$f" ] && ln -s "$f" "$1/tests/"; done
+# sums - the checksum of every source the checks read, in a fixed order.
+sums() {
+  cksum "$SRCDIR"/*.c "$SRCDIR"/*.h "$SRCDIR"/tests/*.c "$SRCDIR"/tests/*.h 2>/dev/null
 }
 
-# own_file TREE FILE - FILE of the tree copied from the link, ready to be
-# changed.
+# read_only_sources - one read-only copy of the sources, made once.  A tree
+# of a canary links to it and never to the real sources, so a write through
+# a link fails (the copy has no write permission) and cannot reach the
+# user's tree.
+read_only_sources() {
+  [ -d "$WORK/ro" ] && return 0
+  mkdir "$WORK/ro" "$WORK/ro/tests" || return 1
+  for f in "$SRCDIR"/*.c "$SRCDIR"/*.h "$SRCDIR"/tests/*.c "$SRCDIR"/tests/*.h; do
+    rel=${f#"$SRCDIR"/}
+    [ -f "$f" ] && cat "$f" > "$WORK/ro/$rel"
+  done
+  # The files only: a folder without write permission cannot be emptied.
+  chmod a-w "$WORK"/ro/*.c "$WORK"/ro/*.h "$WORK"/ro/tests/*.c "$WORK"/ro/tests/*.h 2>/dev/null
+  return 0
+}
+
+# copy_tree DIR - a tree of the sources, each file a link to the read-only
+# copy.  A canary changes a file only through plant_line or own_file.
+copy_tree() {
+  mkdir -p "$1/tests"
+  read_only_sources
+  for f in "$WORK"/ro/*.c "$WORK"/ro/*.h; do [ -f "$f" ] && ln -s "$f" "$1/"; done
+  for f in "$WORK"/ro/tests/*.c "$WORK"/ro/tests/*.h; do [ -f "$f" ] && ln -s "$f" "$1/tests/"; done
+}
+
+# own_file TREE FILE - FILE of the tree as a file of its own, with the
+# permissions to be changed.
 own_file() {
   rm -f "$1/$2"
-  cp "$SRCDIR/$2" "$1/$2"
+  cat "$WORK/ro/$2" > "$1/$2"
+}
+
+# plant_line TREE FILE LINE - the one way a canary adds a line to a source.
+plant_line() {
+  own_file "$1" "$2"
+  printf '%s\n' "$3" >> "$1/$2"
 }
 
 # canary RULE FILE LINE - the rule must name the offender planted in a copy.
@@ -247,8 +277,7 @@ canary() {
     problem "canary $rule: $file not found under $SRCDIR (the scan is blind)"
     return
   fi
-  own_file "$WORK/copy" "$file"
-  printf '%s\n' "$line" >> "$WORK/copy/$file"
+  plant_line "$WORK/copy" "$file" "$line"
   scan_tree "$WORK/copy" "$WORK/canary.out"
   grep -q "^$rule:" "$WORK/canary.out" ||
     problem "canary $rule: a planted offender in $file was not named (the rule is blind)"
@@ -294,6 +323,9 @@ else
   canary R4 we_debug.c 'static void own_join(const char *t, char *o, size_t n) { e_gdbmi_console_join(t, o, n); }'
   canary R6 we_debreq.c 'static void own_cut(size_t n, size_t room) { if (n > room) n = room; }'
 fi
+
+[ "$(sums)" = "$SUMS_BEFORE" ] ||
+  problem "the sources under $SRCDIR changed while the check ran (a canary wrote into them)"
 
 if [ -s "$WORK/problems" ]; then
   echo "check-gdbmi-record: FAIL"
