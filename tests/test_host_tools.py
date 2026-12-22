@@ -305,6 +305,8 @@ STUB_STAND_INS = {
                 'exec "$@"\n'),
     "ip": "#!/bin/sh\necho ip >> %(log)s\nexit 0\n",
     "mount": "#!/bin/sh\necho mount >> %(log)s\nexit 0\n",
+    "readlink": "#!/bin/sh\necho readlink >> %(log)s\necho /etc/resolv.conf\n",
+    "mkdir": "#!/bin/sh\necho mkdir >> %(log)s\nexit 0\n",
     "python3": ('#!/bin/sh\necho python3 >> %(log)s\necho $$ >> %(pids)s\n'
                 'for last; do :; done\necho ready > "$last"\nexit 0\n'),
 }
@@ -831,6 +833,29 @@ def test_the_loopback_only_host_has_no_way_out(tmp_path):
     assert sockets == [], "a daemon of the machine is reachable from the host: %r" % sockets
     assert len(connect) == 2 and set(connect.values()) == {errno.ENETUNREACH}, \
         "a connect to a public address did not fail at once as unreachable: %r" % connect
+
+
+# @scenario SC-platform-host-tools-06
+def test_the_stub_host_hides_the_run_folder_of_the_machine(tmp_path):
+    """The stub host shows a /run of its own, in which only what its setup
+    made lives: a socket of a daemon of the machine (docker, tailscaled,
+    D-Bus, resolved) is not reachable from it, and its resolver file is
+    still the one the stand-in server answers for."""
+    import host_tools
+    import gui_owner
+    why = host_tools.fact_reason("stub-host")
+    if why:
+        pytest.skip(why)
+    editor = host_tools.stub_host(tmp_path, "/bin/sh").editor
+    done = gui_owner.run_tool([editor, "-c", "ls -A /run; echo ---; cat /etc/resolv.conf"],
+                              RUN_TIMEOUT_S)
+    text = done.stdout.decode("utf-8", "replace")
+    listing, _, resolver = text.partition("---\n")
+    assert done.returncode == 0, (done.returncode, done.stderr.decode("utf-8", "replace"))
+    # mount(8) keeps its own table in /run/mount, in the host's /run as in this one.
+    assert [name for name in listing.split() if name != "mount"] == [], \
+        "the stub host shows the /run of the machine: %r" % listing
+    assert "nameserver %s" % host_tools.STUB_ADDRESS in resolver, resolver
 
 
 def _children_of_pytest():

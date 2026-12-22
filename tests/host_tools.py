@@ -863,7 +863,7 @@ exec %(unshare)s -Urnmpf --kill-child --mount-proc %(setup)s %(real)s "$@"
 """
 STUB_NAME = "stub.test"          # the one name the stand-in server answers
 STUB_ANSWER = "203.0.113.7"      # ... and what it answers
-STUB_PROGRAMS = ("unshare", "ip", "mount", "python3")
+STUB_PROGRAMS = ("unshare", "ip", "mount", "python3", "readlink", "mkdir")
 # Every program a fact starts by its name on PATH: its own and the stub
 # host's.  A row that runs a CI script asking the facts (tests/ci-shard.sh)
 # under the tool farm declares them, so the facts are the machine's and the
@@ -885,18 +885,30 @@ def _write_stub_script(path, text):
     os.chmod(path, 0o755)
 
 
-def _resolv_step(folder, resolv, mount, resolv_link, run_file):
+def _resolv_step(folder, resolv, mount, resolv_link, run_file, readlink, make_folder):
     """The setup script's lines that make /etc/resolv.conf: the stub's file bound over it, or, when
     @resolv_link is given, a link with that text (laid in an overlay over /etc, so no file of the machine
     is touched); @run_file, a path in /run, is then made with the stub's text in a /run of its own."""
+    quoted_mount = shlex.quote(mount)
+    hide_run = ("[ ! -d /run ] || %s -t tmpfs none /run || exit 1\n"
+                "[ -L /var/run ] || [ ! -d /var/run ] || %s -t tmpfs none /var/run || exit 1"
+                % (quoted_mount, quoted_mount))
     if resolv_link is None:
-        return "%s --bind %s /etc/resolv.conf || exit 1" % (shlex.quote(mount), shlex.quote(resolv))
+        # /etc/resolv.conf is often a link into /run: the file it ends at is read before /run is hidden,
+        # made again in the new /run, and the stub's file bound over that one.
+        return "\n".join([
+            "resolv_target=$(%s -f /etc/resolv.conf) || exit 1" % shlex.quote(readlink),
+            hide_run,
+            'case $resolv_target in /run/*) %s -p "${resolv_target%%/*}" && : > "$resolv_target" || exit 1 ;; esac'
+            % shlex.quote(make_folder),
+            '%s --bind %s "$resolv_target" || exit 1' % (quoted_mount, shlex.quote(resolv))])
     upper, work = os.path.join(folder, "etc-upper"), os.path.join(folder, "etc-work")
     for made in (upper, work):
         os.makedirs(made, exist_ok=True)
     lines = ["%s -t overlay overlay -o lowerdir=/etc,upperdir=%s,workdir=%s /etc || exit 1"
              % (shlex.quote(mount), shlex.quote(upper), shlex.quote(work)),
              "rm /etc/resolv.conf && ln -s %s /etc/resolv.conf || exit 1" % shlex.quote(resolv_link)]
+    lines.append(hide_run)
     if run_file is not None:
         top = "/" + run_file.split("/")[1]              # /run, or /mnt for the link WSL makes
         lines += ["%s -t tmpfs none %s || exit 1" % (shlex.quote(mount), shlex.quote(top)),
@@ -934,7 +946,8 @@ def stub_host(folder, real, resolv_link=None, run_file=None):
         resolv=resolv, ready=ready, setup=setup, real=real,
         resolver=STUB_RESOLVER_SCRIPT, address=STUB_ADDRESS, link=STUB_UPLINK_NAME,
         uplink=STUB_UPLINK, gateway=STUB_GATEWAY).items()}
-    quoted["resolv_step"] = _resolv_step(folder, resolv, paths["mount"], resolv_link, run_file)
+    quoted["resolv_step"] = _resolv_step(folder, resolv, paths["mount"], resolv_link, run_file,
+                                     paths["readlink"], paths["mkdir"])
     _write_stub_script(setup, STUB_SETUP_TEXT % quoted)
     _write_stub_script(editor, STUB_EDITOR_TEXT % quoted)
     return StubHost(editor, STUB_NAME, STUB_ANSWER, STUB_ADDRESS)
