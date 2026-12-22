@@ -326,9 +326,10 @@ _rule("eol_toggle_marks_modified", SOURCE_MANUAL, EDITOR + " Line breaks",
       "File > Line Breaks gives the file the other style and counts as one "
       "changed line, so the window shows the modified star at once; it is not "
       "an undo step.", (F_EOL, F_SAVE, F_STEPS))
-_rule("eol_toggle_refused_locked", SOURCE_CODE, "we_wind.c e_window_eol_toggle",
-      "A window closed to changes keeps its style: the command does nothing.",
-      (F_EOL, F_SAVE))
+_rule("eol_toggle_refused_locked", SOURCE_MANUAL, EDITOR + ":167-171,199",
+      "A window closed to changes keeps its style: the command is refused and "
+      "the status row says the text is unchanged.",
+      (F_EOL, F_SAVE, F_STATUS))
 _rule("eol_inserted_text_takes_buffer_style", SOURCE_CHAPTER,
       COMPAT + " Line endings and the frame letter",
       "Text put into the window from a file, the clipboard or a tool is rows "
@@ -2412,6 +2413,7 @@ def _eol_toggle(st):
     window closed to changes keeps its style."""
     if _locked(st):
         st.fired.append("eol_toggle_refused_locked")
+        st.status = STATUS_READ_ONLY
         return
     st.fired.extend(["eol_toggle_marks_modified", "modified_count"])
     if st.eol == EOL_CRLF:
