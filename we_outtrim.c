@@ -20,6 +20,19 @@ static int wpe_outtrim_line_start(const char *buf, int from, int end)
  return(from);
 }
 
+/**
+ * wpe_outtrim_char_start - Where the first whole character of @buf from
+ * @from on begins (a UTF-8 continuation byte is not a start).  The newest
+ * text is never dropped for want of a line to cut at: a progress display
+ * that never ends a line is cut at a character.
+ */
+static int wpe_outtrim_char_start(const char *buf, int from, int end)
+{
+ while (from < end && ((unsigned char)buf[from] & 0xC0) == 0x80)
+  from++;
+ return(from);
+}
+
 int wpe_outtrim_make_room(char *buf, int *len, int *shown, int max, int extra)
 {
  int mark = (int)strlen(WPE_OUTTRIM_MARK);
@@ -32,7 +45,12 @@ int wpe_outtrim_make_room(char *buf, int *len, int *shown, int max, int extra)
   keep = *len - mark;
  cut = *len;
  if (keep > 0)
+ {
   cut = wpe_outtrim_line_start(buf, *len - keep, *len);
+  if (cut >= *len)
+   cut = *len - keep;
+  cut = wpe_outtrim_char_start(buf, cut, *len);
+ }
  tail = *len - cut;
  memmove(buf + mark, buf + cut, (size_t)tail);
  memcpy(buf, WPE_OUTTRIM_MARK, (size_t)mark);

@@ -3283,7 +3283,7 @@ def test_go_to_cursor_as_the_first_command_stops_at_the_cursor_under_dlv(
 # answer and exits (gdb's output thread after the writer's answer), "stay"
 # answers and goes on, "hang" never answers.
 FAKE_GDB_DAP = r'''#!%(python)s -I
-import json, os, sys
+import json, os, sys, time
 MODE = %(mode)r
 out = sys.stdout.buffer
 inp = sys.stdin.buffer
@@ -3332,6 +3332,9 @@ while True:
         event("output", {"category": "stdout", "output": "FIRSTWORD\n"})
         event("exited", {"exitCode": 3})
         event("terminated")
+if MODE == "stay":
+    while True:          # answered, and stays, with or without its input
+        time.sleep(3600)
 '''
 END_NOT_ANSWERED = "did not answer"
 
@@ -3371,9 +3374,12 @@ def test_a_normal_end_under_a_stdio_adapter_says_nothing_of_disconnect(
             "a normal end must not say the adapter did not answer:\n%s" \
             % _screen(w)
         if mode == "leave":
-            assert "LASTWORD" in _screen(w) or w.alive(), \
+            screen = _screen(w)
+            assert "LASTWORD" in screen, \
                 "the adapter's last output should be in Messages:\n%s" \
-                % _screen(w)
+                % screen
+            assert screen.index("LASTWORD") < screen.index("Program exited"), \
+                "the last output comes before the end:\n%s" % screen
 
 
 # @scenario SC-debug-05
@@ -3742,6 +3748,77 @@ def test_go_to_cursor_as_the_first_command_stops_at_the_cursor_under_a68g(
         assert _wait_for(w, lambda: not _children(w, "a68g"), GOTO_TIMEOUT_S), \
             "a continue should run to the end, not stop again:\n%s" \
             % _screen(w)
+
+
+# ---- a Go to cursor start that did not come to be ------------------------
+
+F2 = "\033OQ"                     # Save
+BROKEN_GO = (
+    "package main\n"
+    "\n"
+    "func main() {\n"
+    "\tx := 3\n"
+    "\tprintln(\"a\")\n"
+    "\tprintln(\"b\")\n"
+    "}\n"
+)
+BROKEN_GO_CURSOR_LINE = 6          # println("b")
+BROKEN_GO_MEND_LINE = 7            # the closing brace: "_ = x" goes above it
+BROKEN_GO_ENTRY_LINES = (3, 4)     # where dlv's stop at the start of main is
+BROKEN_PY = "x = 3\nprint(x\n\nprint(x)\n"
+BROKEN_PY_CURSOR_LINE = 4
+BROKEN_PY_MEND_LINE = 3            # the empty line: ")" closes print(x
+
+
+# @scenario SC-debug-05
+def test_a_go_to_cursor_start_that_failed_leaves_the_next_run_alone_under_dlv(
+        tmp_path):
+    """Go to cursor on Go code that does not build says so; the code is
+    mended and saved, Ctrl-G R stops at the start of main.  The cursor's
+    breakpoint of the failed start must not make it run on past that stop."""
+    _need("dlv", "go")
+    (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), BROKEN_GO, filename="main.go",
+                    wait=2.0) as w:
+        _go_to_line(w, BROKEN_GO_CURSOR_LINE)
+        w.key(CTRL_G, "u", delay=1.0)
+        assert _wait_for(w, lambda: "Failed to launch" in _screen(w),
+                         START_TIMEOUT_S), \
+            "the build error should be said:\n%s" % _screen(w)
+        _go_to_line(w, BROKEN_GO_MEND_LINE)
+        w.key("_ = x\r", delay=0.4)
+        w.key(F2, delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) in BROKEN_GO_ENTRY_LINES,
+                         START_TIMEOUT_S), \
+            "Ctrl-G R should stop at the start of main, not run on (mark " \
+            "on %s):\n%s" % (_mark_line(w), _screen(w))
+
+
+# @scenario SC-debug-06
+def test_a_go_to_cursor_start_that_failed_leaves_the_next_run_alone_under_pdb(
+        tmp_path):
+    """The same under pdb: a Python file that does not compile, Go to
+    cursor, mend, save, Ctrl-G R stops on the first line."""
+    _need("python3")
+    with WpeSession(str(tmp_path), BROKEN_PY, filename="p.py",
+                    wait=1.5) as w:
+        _go_to_line(w, BROKEN_PY_CURSOR_LINE)
+        w.key(CTRL_G, "u", delay=1.0)
+        assert _wait_for(w, lambda: "error" in _screen(w).lower(),
+                         START_TIMEOUT_S), \
+            "the compile error should be said:\n%s" % _screen(w)
+        _go_to_line(w, BROKEN_PY_MEND_LINE)
+        w.key(")", delay=0.4)
+        w.key(F2, delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "Program exited" in _screen(w)
+                         or _mark_line(w) is not None, GOTO_TIMEOUT_S), \
+            "Ctrl-G R should run:\n%s" % _screen(w)
+        assert _mark_line(w) is None, \
+            "Ctrl-G R with no breakpoint runs to the end, not to the " \
+            "cursor's line of the failed start (mark on %s):\n%s" \
+            % (_mark_line(w), _screen(w))
 
 
 # A program that waits at a gate line (tests/program_gate.py) between its two

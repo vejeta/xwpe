@@ -97,6 +97,44 @@ static void test_text_dropped_before_it_was_shown_shows_the_mark(void)
  free(buf);
 }
 
+/* A progress display ends no line but with carriage returns: the only
+   newline of the kept half is its very last byte.  The newest text is
+   cut at a character then, never dropped whole. */
+static void test_text_with_no_line_start_is_cut_at_a_character(void)
+{
+ char *buf = malloc(ROOM);
+ int len = CAP - 4, shown = 0, dropped;
+
+ memset(buf, 'p', (size_t)len - 1);
+ buf[len - 1] = '\n';
+ buf[len] = '\0';
+ dropped = wpe_outtrim_make_room(buf, &len, &shown, CAP, 10);
+ chk("something was dropped", dropped > 0);
+ chk("the newest text is kept, not only the mark",
+     len > CAP / 4 && buf[len - 1] == '\n');
+ chk("a line at the top says so",
+     !strncmp(buf, WPE_OUTTRIM_MARK, strlen(WPE_OUTTRIM_MARK)));
+ free(buf);
+}
+
+static void test_a_cut_never_splits_a_utf8_character(void)
+{
+ char *buf = malloc(ROOM);
+ int len = CAP - 4, shown = 0, i;
+
+ for (i = 0; i + 1 < len; i += 2)
+ {
+  buf[i] = (char)0xC3;               /* e-acute, two bytes */
+  buf[i + 1] = (char)0xA9;
+ }
+ buf[len - 1] = '\n';
+ buf[len] = '\0';
+ wpe_outtrim_make_room(buf, &len, &shown, CAP, 10);
+ chk("the text after the mark starts a character",
+     ((unsigned char)buf[strlen(WPE_OUTTRIM_MARK)] & 0xC0) != 0x80);
+ free(buf);
+}
+
 static void test_a_small_capture_is_left_alone(void)
 {
  char buf[CAP];
@@ -113,6 +151,8 @@ int main(void)
  test_the_shown_part_moves_with_the_text();
  test_text_dropped_before_it_was_shown_shows_the_mark();
  test_a_small_capture_is_left_alone();
+ test_text_with_no_line_start_is_cut_at_a_character();
+ test_a_cut_never_splits_a_utf8_character();
  if (!fails)
   printf("PASS: a flooding program leaves the newest output below the size\n");
  return fails != 0;

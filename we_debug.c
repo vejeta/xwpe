@@ -1566,6 +1566,7 @@ static void e_d_dap_on_breakpoints(const char *file, const int *line,
                                    void *ud);      /* the adapter's word */
 static void e_d_cursor_brk_clear(void);           /* Go to cursor's (below) */
 static void e_d_dap_add_start_cursor(void);       /* Go to cursor's (below) */
+static void e_d_cursor_brk_reset(void);           /* Go to cursor's (below) */
 /* The debug adapters' answers on the fd loop (below, after the line
    debuggers' engine, whose waiting line and kept keys they share). */
 static void e_d_dr_begin(void);
@@ -14996,7 +14997,14 @@ int e_run_debug(FENSTER *f)
            e_d_swtch, e_deb_type);
  if (e_d_start_refused(f))
   return(E_D_STARTING);
- if (e_d_swtch < 1 && (ret = e_start_debug(f)) < 0) return(ret);
+ if (e_d_swtch < 1)
+ {
+  /* A start that did not come to be (the build failed, the adapter refused)
+     leaves nothing of Go to cursor behind for the next one. */
+  e_d_cursor_brk_reset();
+  if ((ret = e_start_debug(f)) < 0)
+   return(ret);
+ }
  /* From here a session is open, so the source window's bottom row names the
     debugger's keys instead of the editing ones. */
  e_refresh_editor_bars(f->ed);
@@ -18909,6 +18917,21 @@ static struct {
  char file[WPE_PATH_SIZE];          /* the window's file name, as breakpoints   */
  char path[WPE_PATH_SIZE];          /* the full path the debugger is given      */
 } e_d_cursor_brk;
+
+/**
+ * e_d_cursor_brk_reset - Forget Go to cursor's breakpoint: no session holds
+ * it, so nothing is to be sent or cleared for it.
+ *
+ * Called where a start begins, so one that failed (no build, no adapter)
+ * cannot make the next session pass its first stop or set a breakpoint the
+ * user never asked for.
+ */
+static void e_d_cursor_brk_reset(void)
+{
+ e_d_cursor_brk.set = 0;
+ e_d_cursor_brk.wanted = 0;
+ e_d_cursor_brk.id = 0;
+}
 
 /**
  * e_d_cursor_brk_pending - Is Go to cursor's own breakpoint in the debugger?

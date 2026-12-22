@@ -801,7 +801,7 @@ colour, cursor positioning, a TUI, a progress bar).  For that, the
 Borland @dfn{User Screen} on @kbd{Alt-F5} replays the program's own
 full screen verbatim, then returns to the editor on any key.  Pressed
 while the program runs, it shows what the program has printed so far,
-without waiting for it to stop printing.  The editor keeps the last
+without waiting for it to stop printing.  The editor keeps at most the last
 megabyte of what a program prints for it: past that the oldest text is
 dropped, and a first line says so.  Under a debug adapter the program's end
 is told once the adapter has sent all the program printed; an adapter that

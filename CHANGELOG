@@ -25,7 +25,7 @@ Bugs fixed in 1.6.x:
   a file open under two names (a link) keeps every line you marked in it:
   the adapter is given one list for the file.
 * The copy of a program's output that Alt-F5 replays no longer grows
-  without end.  It keeps the last megabyte; when the oldest text goes, a
+  without end.  It keeps at most its last megabyte; when the oldest text goes, a
   first line says "[earlier output was dropped]".
 * Go to cursor as the first command now runs to the cursor's line under pdb
   and a68g (it ran to the end of the program), and under a debug adapter
