@@ -1104,6 +1104,7 @@ static int contain_path_allowed_inside(const char *dir)
 }
 
 static char contain_root[WPE_PATH_SIZE];       /* the folder the checkpoint works in */
+static char contain_dns_start[WPE_PATH_SIZE];  /* the folder the latest start works in (its workspace), "" before one */
 #define CONTAIN_GIVEN_RO_MAX 8
 static WpeContainRoom *contain_given;          /* the room the next start of the editor's git writes into */
 static const WpeContainRoom *contain_given_ro[CONTAIN_GIVEN_RO_MAX + 1];   /* the stores and held rooms it reads */
@@ -1733,6 +1734,7 @@ static const char *const contain_pasta_flags[] = {
 #define CONTAIN_DNS_WHY_NO_SERVER "no IPv4 name server"
 #define CONTAIN_DNS_WHY_NO_PLACE  "no place for the resolver file"
 #define CONTAIN_DNS_WHY_LINK      "the resolver file ends where the sandbox cannot put its own"
+#define CONTAIN_DNS_WHY_WRITABLE  "the resolver file lies where a command can write"
 #define CONTAIN_DNS_OPT_NONE    "--dns"
 #define CONTAIN_DNS_OPT_FORWARD "--dns-forward"
 #define CONTAIN_DNS_OPT_HOST    "--dns-host"
@@ -5529,8 +5531,13 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
 {
  int pasta;
 
+ char here[WPE_PATH_SIZE];
+ const char *start = contain_workspace_of(spec, here, sizeof here);
+
  memset(v, 0, sizeof *v);
  contain_home_real(v->wide_home, sizeof v->wide_home);
+ if (!start || wpe_path_copy(contain_dns_start, sizeof contain_dns_start, start) != 0)
+  contain_dns_start[0] = '\0';
  v->net = contain_network_in_force(p, sys, &v->dns);
  pasta = contain_net_uses_pasta(v->net);
  if (v->net == WPE_CONTAIN_NET_ENDPOINT)
@@ -9636,6 +9643,7 @@ static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSyst
 #define CONTAIN_DNS_BIND       0       /* a file to bind our own over */
 #define CONTAIN_DNS_NOTHING    1       /* nothing there: the command reads no file */
 #define CONTAIN_DNS_CANNOT    (-1)     /* a folder, a device, too many links: the network cannot stay open */
+#define CONTAIN_DNS_UNTRUSTED (-2)     /* the walk ends or passes where a command can write: its text is not the system's */
 #define CONTAIN_DNS_LINE_MAX   256
 #define CONTAIN_DNS_TOKEN_MAX  64      /* a word of a resolver line: "%63s" with its end; one that fills it is no address */
 #define CONTAIN_DNS_WORD_MAX   80
@@ -9688,6 +9696,105 @@ static int contain_dns_in_private(const char *path)
  return strcmp(path, CONTAIN_DNS_PRIVATE) != 0 && contain_inside(path, CONTAIN_DNS_PRIVATE);
 }
 
+static char contain_dns_trust_seam[WPE_PATH_SIZE];     /* the tests: the one folder that counts as the system's, "" for none */
+
+/**
+ * contain_dns_plain - Write @path without its "." and ".." components, as text only (no link is followed).
+ * @path: an absolute path; @out, @n: receive it.  Return: 0, or -1 when it does not fit or is not absolute.
+ *
+ * The system's own links climb ("../run/systemd/resolve/stub-resolv.conf"): the place they name is the one the
+ * text says once the climb is made, and the real place is judged on its own as the walk goes on.
+ */
+static int contain_dns_plain(const char *path, char *out, size_t n)
+{
+ size_t len = 0;
+ const char *p = path;
+
+ if (path[0] != '/' || n < 2)
+  return -1;
+ out[0] = '\0';
+ while (*p) {
+  size_t part;
+
+  while (*p == '/')
+   p++;
+  part = strcspn(p, "/");
+  if (part == 0)
+   break;
+  if (part == 1 && p[0] == '.') {
+   p += part;
+   continue;
+  }
+  if (part == 2 && p[0] == '.' && p[1] == '.') {
+   while (len > 0 && out[len - 1] != '/')
+    len--;
+   if (len > 0)
+    len--;
+   out[len] = '\0';
+   p += part;
+   continue;
+  }
+  if (len + 1 + part >= n)
+   return -1;
+  out[len++] = '/';
+  memcpy(out + len, p, part);
+  len += part;
+  out[len] = '\0';
+  p += part;
+ }
+ if (len == 0) {
+  out[0] = '/';
+  out[1] = '\0';
+ }
+ return 0;
+}
+
+/** contain_dns_in_a_grant - Does @path lie in a folder the user granted? */
+static int contain_dns_in_a_grant(const char *path)
+{
+ char **dirs;
+ int n, i, found = 0;
+
+ if (!contain_grants_fn)
+  return 0;
+ n = contain_grants_fn(&dirs);
+ for (i = 0; i < n; i++) {
+  if (contain_inside(path, dirs[i]))
+   found = 1;
+  free(dirs[i]);
+ }
+ free(dirs);
+ return found;
+}
+
+/**
+ * contain_dns_trusted_place - May the text of a resolver file at @path be taken as the system's?
+ * @path: a place the walk of the file passes or ends in.
+ *
+ * What a command can have written is not trusted, whether the file is there or not, since the address read
+ * from it decides where the next start forwards names.  Judged by what is true of the place, never by its
+ * name (WSL keeps the file in /mnt/wsl, Guix in /gnu/store): it is not the workspace, the editor's rooms or a
+ * folder the user granted (the places a view shows writable), and the user of the editor can change no part
+ * of it (no file or folder of theirs, none they may write, from the root down), so a service that is not root
+ * (systemd-resolved's folder in /run) is as good as root's.  When the editor itself runs as root every
+ * place is writable by it, and only the exclusion of the places a view shows writable decides.
+ */
+static int contain_dns_trusted_place(const char *path)
+{
+ char plain[WPE_PATH_SIZE], here[WPE_PATH_SIZE];
+ const char *workspace = contain_dns_start[0] ? contain_dns_start : getcwd(here, sizeof here);
+
+ if (contain_dns_plain(path, plain, sizeof plain) != 0)
+  return 0;
+ if (contain_dns_trust_seam[0])
+  return contain_inside(plain, contain_dns_trust_seam);
+ if (contain_writable_place_holds(plain, workspace) || contain_dns_in_a_grant(plain))
+  return 0;
+ if (geteuid() == 0)
+  return 1;
+ return wpe_places_user_cannot_write(plain);
+}
+
 /**
  * contain_dns_step - Take one link of the resolver file: where its text leads, with the folder it lies
  * in made real (so a "/var/run" or a climb out of /etc is the folder the sandbox will make).
@@ -9719,6 +9826,8 @@ static int contain_dns_step(const char *link, char *out, size_t n)
  if (!slash)
   return -1;
  *slash = '\0';
+ if (!contain_dns_trusted_place(joined[0] ? joined : "/"))
+  return CONTAIN_DNS_UNTRUSTED;      /* the link leads through a place a command can write, whatever it leads to now */
  if (!realpath(joined[0] ? joined : "/", real))
   return errno == ENOENT ? CONTAIN_DNS_NOTHING : -1;
  if (strcmp(real, "/") == 0)
@@ -9748,6 +9857,8 @@ static int contain_dns_target(const char *resolv, char *out, size_t n)
  if (WPE_FMT_WHOLE(here, "%s", resolv) != WPE_FMT_OK)
   return CONTAIN_DNS_CANNOT;
  for (;;) {
+  if (!contain_dns_trusted_place(here))
+   return CONTAIN_DNS_UNTRUSTED;
   if (followed > 0 && contain_dns_in_private(here))
    break;
   if (lstat(here, &st) != 0)
@@ -9758,7 +9869,7 @@ static int contain_dns_target(const char *resolv, char *out, size_t n)
    return CONTAIN_DNS_CANNOT;
   rc = contain_dns_step(here, next, sizeof next);
   if (rc != 0)
-   return rc < 0 ? CONTAIN_DNS_CANNOT : rc;
+   return rc == -1 ? CONTAIN_DNS_CANNOT : rc;
   followed++;
   memcpy(here, next, sizeof here);
  }
@@ -9902,12 +10013,14 @@ static int contain_dns_decide(WpeContainDns *n, const char *resolv, const char *
  memset(n, 0, sizeof *n);
  n->mode = WPE_CONTAIN_DNS_NONE;
  status = contain_dns_target(resolv, n->target, sizeof n->target);
- n->sealed = status != CONTAIN_DNS_CANNOT;
+ n->sealed = status != CONTAIN_DNS_CANNOT && status != CONTAIN_DNS_UNTRUSTED;
  if (status != CONTAIN_DNS_BIND || !place[0]) {
   n->target[0] = '\0';
   n->why = CONTAIN_DNS_WHY_NO_FILE;
   if (status == CONTAIN_DNS_CANNOT)
    n->why = CONTAIN_DNS_WHY_LINK;
+  else if (status == CONTAIN_DNS_UNTRUSTED)
+   n->why = CONTAIN_DNS_WHY_WRITABLE;
   else if (status == CONTAIN_DNS_BIND) {
    n->sealed = 0;                       /* a file to cover and no place to make ours in */
    n->why = CONTAIN_DNS_WHY_NO_PLACE;
@@ -10063,7 +10176,14 @@ int wpe_contain_test_dns_decide(WpeContainDns *n, const char *resolv, const char
  return contain_dns_decide(n, resolv, place, lookups_on, can_forward);
 }
 
-/** wpe_contain_test_dns_target - contain_dns_target for the unit tests: 0 bind, 1 nothing, -1 cannot. */
+/** wpe_contain_test_dns_trust - The unit tests: the one folder whose resolver files count as the system's ("" or NULL: the real list). */
+void wpe_contain_test_dns_trust(const char *folder)
+{
+ if (!folder || wpe_path_copy(contain_dns_trust_seam, sizeof contain_dns_trust_seam, folder) != 0)
+  contain_dns_trust_seam[0] = '\0';
+}
+
+/** wpe_contain_test_dns_target - contain_dns_target for the unit tests: 0 bind, 1 nothing, -1 cannot, -2 where a command can write. */
 int wpe_contain_test_dns_target(const char *resolv, char *out, size_t n)
 {
  return contain_dns_target(resolv, out, n);

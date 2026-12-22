@@ -137,7 +137,8 @@ def test_with_no_identity_anywhere_nothing_is_handed(tmp_path, request):
         status, own = _host(ws, tmp_path / "hosthome", *SHOW)
         assert status == 0 and NAME not in own and EMAIL not in own, own
     else:
-        assert "commit=0" not in outs[1], outs[1]
+        assert "tell me who you are" in outs[1] or "auto-detect" in outs[1], \
+            "the commit failed for a reason other than git not knowing who commits: " + outs[1]
 
 
 # @scenario SC-ai-contain-identity-nested

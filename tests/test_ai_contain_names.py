@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 
+import pytest
 import wpe_driver
 from build_config import requires
 from contain_support import read_text, run_for_results
@@ -49,7 +50,8 @@ LOOKUP_ONLY = "python3 %s --quick --lookup %%s" % PROBE
 
 
 def run_on_stub_host(tmp_path, monkeypatch, commands, env_extra=None, resolv_text=None, probe=False,
-                     config=None, project=None, before=None, session=None, setup=None):
+                     config=None, project=None, before=None, session=None, setup=None, resolv_link=None,
+                     run_file=None):
     """The result of each of @commands, run with the network open on a stub host.
 
     @tmp_path: the row's folder; the stub host's scripts live in a folder of
@@ -64,7 +66,9 @@ def run_on_stub_host(tmp_path, monkeypatch, commands, env_extra=None, resolv_tex
     folder.mkdir()
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    host = stub_host(folder, os.path.abspath(wpe_driver.WPE_BIN))
+    if resolv_link is not None and not resolv_link.startswith(("/run", "/mnt", "../")):
+        resolv_link = str(workspace / resolv_link)      # a name in the workspace: the link leads there
+    host = stub_host(folder, os.path.abspath(wpe_driver.WPE_BIN), resolv_link=resolv_link, run_file=run_file)
     if resolv_text is not None:
         (folder / HOST_RESOLV_FILE).write_text(resolv_text)
     if probe:
@@ -163,3 +167,70 @@ def test_a_host_with_only_an_ipv6_resolver_gives_addresses_only_and_says_so_once
     assert probe_lines(outs[1]).get("lookup") == "fail", "a name resolved with no resolver: " + outs[1]
     assert seen.count(DNS_NONE_TRACE) == 1, "the notice was not said exactly once: " + seen[-600:]
     assert NETWORK_WRAPPER_WORDS not in outs[0] + outs[1]
+
+
+# What the resolver file's text is trusted for, and the words said when it is not.
+WRITABLE_WORDS = "where a command can write"
+UNTRUSTED_FILE = "nameserver 10.77.0.2\n"
+WRITE_THE_FILE = "mkdir -p dns && printf 'nameserver 10.77.0.2\\n' > dns/resolv.conf; echo wrote"
+
+
+def assert_no_forward(outs, seen, which):
+    """The commands of @which were not shown our forward file, and the start said why it gave no network."""
+    for i in which:
+        assert FORWARDED_RESOLVER not in outs[i], "command %d got the open network's file: %r" % (i, outs[i])
+    assert WRITABLE_WORDS in seen, "the pane did not say why there is no network: " + seen[-800:]
+
+
+# @scenario SC-ai-contain-names-untrusted-missing
+def test_a_link_to_a_file_missing_from_the_workspace_gives_no_network_before_and_after_a_command_writes_it(
+        tmp_path, monkeypatch):
+    """/etc/resolv.conf is a link to a file the workspace does not hold.  A command writes that file; the next
+    start must not forward names to the address it wrote."""
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [RESOLV_FILE, WRITE_THE_FILE, RESOLV_FILE],
+                                        resolv_link="dns/resolv.conf")
+    assert "wrote" in outs[1], outs[1]
+    assert_no_forward(outs, seen, (0, 2))
+    assert UNTRUSTED_FILE in outs[2], "the file a command wrote was not what the command read: " + outs[2]
+
+
+# @scenario SC-ai-contain-names-untrusted-present
+def test_a_file_in_the_workspace_that_a_command_wrote_is_not_forwarded_to(tmp_path, monkeypatch):
+    def written_before(workspace):
+        (workspace / "dns").mkdir()
+        (workspace / "dns" / "resolv.conf").write_text(UNTRUSTED_FILE)
+
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [RESOLV_FILE, LOOKUP_ONLY], resolv_link="dns/resolv.conf",
+                                        setup=written_before, probe=True)
+    assert_no_forward(outs, seen, (0,))
+    assert probe_lines(outs[1]).get("lookup") == "fail", "a name resolved: " + outs[1]
+
+
+# @scenario SC-ai-contain-names-untrusted-through
+def test_a_link_through_a_folder_of_the_workspace_gives_no_network(tmp_path, monkeypatch):
+    def folder_link(workspace):
+        (workspace / "lnk").symlink_to("/usr/lib")       # a place of the system today; a command can swap the link
+
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [RESOLV_FILE], resolv_link="lnk/resolv.conf",
+                                        setup=folder_link)
+    assert_no_forward(outs, seen, (0,))
+
+
+# @scenario SC-ai-contain-names-ordinary-links
+@pytest.mark.parametrize("link", [
+    "/run/systemd/resolve/stub-resolv.conf",
+    "../run/resolvconf/resolv.conf",
+    "/run/NetworkManager/resolv.conf",
+    "/mnt/wsl/resolv.conf"])        # WSL's: a place no list of names has
+def test_the_ordinary_links_keep_the_network_and_the_names(tmp_path, monkeypatch, link):
+    """The links of systemd-resolved, resolvconf and NetworkManager end in /run, WSL's in /mnt/wsl: names resolve
+    as before, because those are places no command can write, not because a list names them."""
+    run_file = os.path.normpath(os.path.join("/etc", link))
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [RESOLV_FILE, LOOKUP], resolv_link=link,
+                                        run_file=run_file)
+    assert WRITABLE_WORDS not in seen, "%s: said to lie where a command writes: %s" % (link, seen[-400:])
+    assert "net open" in seen, "%s: the network was not the open one: %s" % (link, seen[:300])
+    if link.startswith("/mnt"):
+        return      # the file is trusted and the network stays open; whether the command may read a file there is another matter
+    assert outs[0] == FORWARDED_RESOLVER, "%s: the network was not the open one: %r" % (link, outs[0])
+    assert host.answer in outs[1], "%s: the name did not resolve: %r" % (link, outs[1])

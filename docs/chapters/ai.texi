@@ -1256,7 +1256,12 @@ a program that asks a public name server by its address can still look a name
 up, because the routes cannot tell ports apart: turn web access off to stop all
 of it.  A lane (@command{xwpe-contain}) keeps its resolver file in a folder of
 its own, so off and the forward mean the same there as in the editor.  With the
-network open the command reads our file or none as @file{/etc/resolv.conf}: a
+network open the command reads our file or none as @file{/etc/resolv.conf}.  The
+address names are forwarded to is taken only from a file no command can have
+written: when the link leads to, or through, the workspace, a folder you
+granted, or any place you can write yourself (whether the file is there or
+not), commands get no network at all and the pane says so; the system's own
+links (systemd-resolved, resolvconf, NetworkManager, WSL) are not affected.  A
 link is followed to its end (up to eight) and ours is bound there, a file that is
 not there is not made, and a link that ends in a folder cannot be held.  Where it
 cannot be had, or ours cannot be made, the command gets no network at all (the

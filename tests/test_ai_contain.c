@@ -53,6 +53,7 @@
 #include "../we_testseam.h"
 #include "../we_runmark.h"
 #include "../we_runhash.h"
+#include "../we_places.h"
 #include "procid_expect.h"
 #include "test_watchdog.h"
 #include "testdir.h"
@@ -3958,6 +3959,69 @@ static void test_the_resolver_file_is_bound_where_the_sandbox_will_read_it(void)
 	}
 }
 
+/* @scenario SC-ai-contain-names-trust */
+static void test_a_resolver_file_a_command_can_write_is_not_trusted(void)
+{
+	char file[PATH_MAX], first[PATH_MAX], target[PATH_MAX], dir[PATH_MAX], inner[PATH_MAX];
+	WpeContainDns n;
+
+	wpe_contain_test_dns_trust(NULL);               /* the real rule: the scratch folder is the workspace of this case */
+	wpe_contain_root_set(root);
+	resolv_text(file, sizeof file, "nameserver 10.77.0.2\n");
+	chk("a file in a place a command writes is not trusted", wpe_contain_test_dns_target(file, target, sizeof target), -2);
+	dns_link(first, sizeof first, "t-absent", "xwpe-absent-file");
+	chk("a link to a file that is not there, in such a place, is not trusted either (the first start)",
+	    wpe_contain_test_dns_target(first, target, sizeof target), -2);
+	chk("and the second start, whatever a command wrote meanwhile",
+	    wpe_contain_test_dns_target(first, target, sizeof target), -2);
+	dns_link(first, sizeof first, "t-nodir", "xwpe-no-folder/resolv.conf");
+	chk("a link into a folder that is not there is not trusted",
+	    wpe_contain_test_dns_target(first, target, sizeof target), -2);
+	test_path_join(dir, sizeof dir, root, "t-folder");
+	mkdir(dir, 0700);
+	test_path_join(inner, sizeof inner, dir, "resolv.conf");
+	{
+		FILE *fp = fopen(inner, "w");
+
+		if (fp) {
+			fputs("nameserver 10.77.0.2\n", fp);
+			fclose(fp);
+		}
+	}
+	dns_link(first, sizeof first, "t-through", "t-folder/resolv.conf");
+	chk("a link through a folder of the workspace to a file written there is not trusted",
+	    wpe_contain_test_dns_target(first, target, sizeof target), -2);
+	chk_true("the decision gives no network and says why",
+	         wpe_contain_test_dns_decide(&n, first, root, 1, 1) == WPE_CONTAIN_DNS_NONE && n.sealed == 0 &&
+	             strstr(n.why, "where a command can write") != NULL);
+	dns_link(first, sizeof first, "t-climb", "/etc/../tmp/xwpe-resolv.conf");
+	chk("a climb out of the system's folder says nothing of where it ends",
+	    wpe_contain_test_dns_target(first, target, sizeof target), -2);
+	chk("a file that is not there at /etc itself ends at nothing, as before",
+	    wpe_contain_test_dns_target("/etc/xwpe-absent-resolv.conf", target, sizeof target), 1);
+	wpe_contain_root_set(NULL);
+	wpe_contain_test_dns_trust("/");
+}
+
+/* @scenario SC-ai-contain-names-trust-user */
+static void test_a_place_is_the_systems_when_the_user_can_change_no_part_of_it(void)
+{
+	char file[PATH_MAX];
+
+	chk("a path that is not absolute is nobody's", wpe_places_user_cannot_write("etc/hostname"), 0);
+	chk("a folder of the user's own is theirs", wpe_places_user_cannot_write(root), 0);
+	resolv_text(file, sizeof file, "nameserver 10.77.0.2\n");
+	chk("and so is a file in it", wpe_places_user_cannot_write(file), 0);
+	chk("and one that is not there yet", wpe_places_user_cannot_write("/var/tmp/xwpe-not-there/x"), 0);
+	if (geteuid() == 0) {
+		printf("note: running as root, every place is writable: the system's places are not asked\n");
+		return;
+	}
+	chk("a file of the system is not theirs", wpe_places_user_cannot_write("/etc/hostname"), 1);
+	chk("nor is one that is not there, in a folder only the system writes", wpe_places_user_cannot_write("/etc/xwpe-absent/resolv.conf"), 1);
+	chk("a folder everyone writes is theirs to write", wpe_places_user_cannot_write("/var/tmp"), 0);
+}
+
 /** dns_chain - Make @count links in @dir, each leading to the next, the last to /run/resolv.conf; @first gets the first. */
 static void dns_chain(const char *dir, int count, char *first, size_t n)
 {
@@ -4145,6 +4209,8 @@ static void test_a_name_laid_after_the_resolver_file_over_it_refuses_the_view_an
 
 #define OWN_FOLDER_CHILD_MS 20000	/* a child that only ends */
 
+static void own_folder_child_ended_by_signal(void);
+
 /* @scenario SC-ai-contain-names-own-folder */
 static void test_only_the_process_that_made_the_lanes_folder_takes_it_away(void)
 {
@@ -4172,6 +4238,38 @@ static void test_only_the_process_that_made_the_lanes_folder_takes_it_away(void)
 	chk("and leaves the folder too", stat(folder, &st), 0);
 	wpe_contain_test_dns_own_drop();
 	chk_true("the process that made it takes it away", stat(folder, &st) != 0 && errno == ENOENT);
+	own_folder_child_ended_by_signal();
+}
+
+/** own_folder_child_ended_by_signal - A process that made the folder itself and is ended by SIGTERM takes it away (its handler). */
+static void own_folder_child_ended_by_signal(void)
+{
+	char folder[PATH_MAX];
+	struct stat st;
+	int fds[2], status;
+	ssize_t got;
+	pid_t pid;
+
+	if (pipe(fds) != 0) {
+		chk_true("a pipe for the child's folder", 0);
+		return;
+	}
+	fflush(stdout);
+	pid = fork();
+	if (pid == 0) {
+		close(fds[0]);
+		if (wpe_contain_test_dns_own_folder(folder, sizeof folder) == 1 && write(fds[1], folder, strlen(folder) + 1) > 0)
+			raise(SIGTERM);           /* ended by a signal with no exit: only the signal's handler can take the folder away */
+		_exit(0);
+	}
+	close(fds[1]);
+	memset(folder, 0, sizeof folder);
+	got = read(fds[0], folder, sizeof folder - 1);
+	close(fds[0]);
+	status = test_wait_child(pid, OWN_FOLDER_CHILD_MS);
+	chk_true("the child made a folder and was ended by SIGTERM", got > 0 && status >= 0 && WIFSIGNALED(status) &&
+	                                                           WTERMSIG(status) == SIGTERM);
+	chk_true("the folder it made is gone after the signal", got > 0 && stat(folder, &st) != 0 && errno == ENOENT);
 }
 
 /* @scenario SC-ai-contain-names-values */
@@ -10842,9 +10940,12 @@ int main(int argc, char **argv)
 	test_a_prefix_a_wider_one_refuses_takes_no_slot_and_no_line();
 	test_the_default_route_halves_floor_is_eight_bits_for_ipv4_and_sixteen_for_ipv6();
 	test_a_network_with_no_route_of_its_own_is_still_refused();
+	wpe_contain_test_dns_trust("/");              /* these cases make their resolver files in the scratch folder */
 	test_the_names_decision_takes_the_first_ipv4_resolver_wherever_it_is();
 	test_the_names_decision_gives_the_file_the_command_is_shown();
 	test_the_resolver_file_is_bound_where_the_sandbox_will_read_it();
+	test_a_resolver_file_a_command_can_write_is_not_trusted();
+	test_a_place_is_the_systems_when_the_user_can_change_no_part_of_it();
 	test_a_chain_of_links_is_followed_up_to_eight_in_a_folder_the_sandbox_does_not_empty();
 	test_the_report_word_says_off_or_why_and_nothing_when_names_resolve();
 	test_the_forward_is_six_words_in_one_order_and_the_flags_that_keep_the_machine_out_stay();
@@ -10854,6 +10955,7 @@ int main(int argc, char **argv)
 	test_a_second_path_of_a_hidden_place_is_masked_beside_the_resolver_file();
 	test_a_name_laid_after_the_resolver_file_over_it_refuses_the_view_and_takes_no_network_away();
 	test_only_the_process_that_made_the_lanes_folder_takes_it_away();
+	wpe_contain_test_dns_trust(NULL);
 	test_the_setting_reads_blanks_off_and_says_a_word_it_does_not_know_once();
 #if WPE_HAS_NETLINK_ROUTES
 	test_the_machine_is_read_whole_or_not_at_all();

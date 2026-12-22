@@ -5,6 +5,7 @@
 #include <pwd.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -310,6 +311,57 @@ static const char *places_chain_refusal(const char *real)
   walk[i] = kept;
  }
  return why;
+}
+
+/**
+ * places_user_cannot_write - Can the user of the editor change what is at @path, or make something there?
+ * @path: an existing path with no link in it.  Return: 1 when it is not theirs and they have no right to write it.
+ *
+ * Not theirs: a file or folder the user owns can be changed (a mode is the owner's to change), whatever its mode says.
+ */
+static int places_user_cannot_write(const char *path)
+{
+ struct stat st;
+
+ if (stat(path, &st) != 0 || st.st_uid == geteuid())
+  return 0;
+ return faccessat(AT_FDCWD, path, W_OK, AT_EACCESS) != 0;
+}
+
+/** wpe_places_user_cannot_write - See we_places.h. */
+int wpe_places_user_cannot_write(const char *path)
+{
+ char cut[WPE_PATH_SIZE], real[WPE_PATH_SIZE], walk[WPE_PATH_SIZE];
+ char *slash;
+ size_t i, len;
+
+ if (path[0] != '/' || wpe_path_copy(cut, sizeof cut, path) != 0)
+  return 0;
+ while (!realpath(cut, real)) {      /* the deepest part that exists: nothing can be made below it but by who writes there */
+  if (errno != ENOENT && errno != ENOTDIR)
+   return 0;
+  slash = strrchr(cut, '/');
+  if (slash == cut)
+   cut[1] = '\0';
+  else
+   *slash = '\0';
+ }
+ len = strlen(real);
+ if (wpe_path_copy(walk, sizeof walk, real) != 0 || !places_user_cannot_write("/"))
+  return 0;
+ for (i = 1; i <= len; i++) {
+  char kept = walk[i];
+  int ok;
+
+  if (kept != '/' && kept != '\0')
+   continue;
+  walk[i] = '\0';
+  ok = places_user_cannot_write(walk);
+  walk[i] = kept;
+  if (!ok)
+   return 0;
+ }
+ return 1;
 }
 
 /**

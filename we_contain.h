@@ -698,7 +698,8 @@ int wpe_contain_test_view_pin(WpeContainView *v);
    file is bound at inside; the report's word for a decision.  Return: the mode. */
 int wpe_contain_test_dns_decide(WpeContainDns *n, const char *resolv, const char *place, int lookups_on,
                                 int can_forward);
-int wpe_contain_test_dns_target(const char *resolv, char *out, size_t n);   /* 0 bind, 1 nothing, -1 cannot */
+int wpe_contain_test_dns_target(const char *resolv, char *out, size_t n);   /* 0 bind, 1 nothing, -1 cannot, -2 where a command can write */
+void wpe_contain_test_dns_trust(const char *folder);   /* the one folder whose resolver files count as the system's; NULL: the real list */
 int wpe_contain_test_dns_ensure(const WpeContainDns *n);
 int wpe_contain_test_dns_own_folder(char *out, size_t n);   /* 1 and the folder of this process for the resolver file */
 void wpe_contain_test_dns_own_drop(void);

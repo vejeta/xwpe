@@ -853,7 +853,7 @@ STUB_SETUP_TEXT = """#!/bin/sh
 %(ip)s addr add %(uplink)s dev %(link)s || exit 1
 %(ip)s link set %(link)s up || exit 1
 %(ip)s route add default via %(gateway)s dev %(link)s || exit 1
-%(mount)s --bind %(resolv)s /etc/resolv.conf || exit 1
+%(resolv_step)s
 %(python)s %(resolver)s %(address)s %(ready)s &
 read ready < %(ready)s
 exec "$@"
@@ -885,12 +885,34 @@ def _write_stub_script(path, text):
     os.chmod(path, 0o755)
 
 
-def stub_host(folder, real):
+def _resolv_step(folder, resolv, mount, resolv_link, run_file):
+    """The setup script's lines that make /etc/resolv.conf: the stub's file bound over it, or, when
+    @resolv_link is given, a link with that text (laid in an overlay over /etc, so no file of the machine
+    is touched); @run_file, a path in /run, is then made with the stub's text in a /run of its own."""
+    if resolv_link is None:
+        return "%s --bind %s /etc/resolv.conf || exit 1" % (shlex.quote(mount), shlex.quote(resolv))
+    upper, work = os.path.join(folder, "etc-upper"), os.path.join(folder, "etc-work")
+    for made in (upper, work):
+        os.makedirs(made, exist_ok=True)
+    lines = ["%s -t overlay overlay -o lowerdir=/etc,upperdir=%s,workdir=%s /etc || exit 1"
+             % (shlex.quote(mount), shlex.quote(upper), shlex.quote(work)),
+             "rm /etc/resolv.conf && ln -s %s /etc/resolv.conf || exit 1" % shlex.quote(resolv_link)]
+    if run_file is not None:
+        top = "/" + run_file.split("/")[1]              # /run, or /mnt for the link WSL makes
+        lines += ["%s -t tmpfs none %s || exit 1" % (shlex.quote(mount), shlex.quote(top)),
+                  "mkdir -p %s && cp %s %s || exit 1" % (shlex.quote(os.path.dirname(run_file)),
+                                                         shlex.quote(resolv), shlex.quote(run_file))]
+    return "\n".join(lines)
+
+
+def stub_host(folder, real, resolv_link=None, run_file=None):
     """Make a stub host in @folder and return it.
 
     @folder: a folder the row owns; @real: the program to start inside it
     (the editor, named wpe).  The StubHost's `editor` is a script named `wpe`
     in @folder that starts @real inside a fresh stub host each time it runs.
+    @resolv_link: the text of a link /etc/resolv.conf is made in the stub host (a file bound over it
+    when None); @run_file: a file of /run the stub's resolver text is copied to, for a link that ends there.
     Raises RuntimeError naming the missing program when the machine lacks one;
     a row declares needs("fact:stub-host") first so it never gets here.
     """
@@ -912,6 +934,7 @@ def stub_host(folder, real):
         resolv=resolv, ready=ready, setup=setup, real=real,
         resolver=STUB_RESOLVER_SCRIPT, address=STUB_ADDRESS, link=STUB_UPLINK_NAME,
         uplink=STUB_UPLINK, gateway=STUB_GATEWAY).items()}
+    quoted["resolv_step"] = _resolv_step(folder, resolv, paths["mount"], resolv_link, run_file)
     _write_stub_script(setup, STUB_SETUP_TEXT % quoted)
     _write_stub_script(editor, STUB_EDITOR_TEXT % quoted)
     return StubHost(editor, STUB_NAME, STUB_ANSWER, STUB_ADDRESS)

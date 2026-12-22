@@ -3807,7 +3807,7 @@ static void ai_contain_dns_once(FENSTER *f)
   return;
  said = 1;
  ai_pane(f, line, AI_ROLE_ERROR, 1);
- wpe_ai_trace("agent containment dns none");
+ wpe_ai_trace("agent containment dns none: %s", line);
 }
 
 /**
