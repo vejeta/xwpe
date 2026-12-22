@@ -404,16 +404,16 @@ def _twice(work, home):
         before = (work / "p.prj").read_bytes()
         with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
             s.key("\033p", "p", delay=0.8)
-            s.key("\r", delay=0.8)
+            s.key("\r", "\r", delay=0.8)    # the folder's file name, then the file
             opened = screen(s)
             if NUL_SAID in opened:
                 s.key("\r", delay=0.6)      # the box that says a line was left out
                 said.append(opened)
-            else:
-                s.key("\r", delay=0.8)
             s.key("\033", delay=0.6)
             s.key(ALT.PROJECT, delay=0.6)
             s.key("a", delay=0.8)
+            if NUL_SAID in screen(s):
+                s.key("\r", delay=0.6)      # every read of the project says it again
             s.key("\r", delay=0.8)
             s.key("\r", delay=1.0)
             shown += screen(s)
