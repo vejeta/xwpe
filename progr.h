@@ -108,6 +108,7 @@ int e_arguments(FENSTER *f);
 int e_check_c_file(char *name);
 int e_prj_ob_file(FENSTER *f);
 int e_check_header(char *file, M_TIME otime, ECNT *cn, int sw);
+int e_check_header_refused(void);
 char *e_cat_string(char *p, char *str);
 int e_make_arg(char ***arg, char *str);
 int e_ini_prog(ECNT *cn);

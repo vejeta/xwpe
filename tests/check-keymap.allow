@@ -159,13 +159,13 @@ we_opt.c:e_opt_wait_esc_or_resize:* 2 dialog field editing
 we_opt.c:e_pr_ed_beispiel:* 1 dialog field editing
 we_prog.c:e_arguments:* 1 dialog field editing
 we_prog.c:e_build_step_verdict:* 1 dialog field editing
-we_prog.c:e_comp_start:* 5 dialog field editing
+we_prog.c:e_comp_start:* 6 dialog field editing
 we_prog.c:e_cl_project:* 2 dialog field editing
 we_prog.c:e_create_project:* 1 dialog field editing
 we_prog.c:e_prj_close_window:* 1 dialog field editing
 we_prog.c:e_d_car_mouse:* 1 dialog field editing
 we_prog.c:e_exec_make:* 8 dialog field editing
-we_prog.c:e_prj_look_at_file:WPE_ESC 1 dialog field editing
+we_prog.c:e_prj_look_at_file:WPE_ESC 2 dialog field editing
 we_prog.c:e_install_lines_run:* 1 dialog field editing
 we_prog.c:e_install_run:* 1 dialog field editing
 we_prog.c:e_msg_car_mouse:* 1 dialog field editing

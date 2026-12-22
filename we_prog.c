@@ -3166,7 +3166,20 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
     launch directory when it differs from the file's. */
  cwd_chg = e_build_pushd(f, cwd_saved, sizeof(cwd_saved));
 #ifdef CHECKHEADER
- if (!e_build_current(ostr, NULL, 0, NULL, obuf) || e_check_header(fstr, obuf->st_mtime, cn, 0))
+ int header_stale = (!e_build_current(ostr, NULL, 0, NULL, obuf) ||
+                     e_check_header(fstr, obuf->st_mtime, cn, 0));
+
+ if (e_check_header_refused())
+ {
+  /* No on the question about a header: the text on disk is older than the
+     window's, so nothing is built from it. */
+  e_sys_end();
+  e_free_arg(arg, argc);
+  if (cwd_chg)
+   e_build_popd(cwd_saved);
+  return(WPE_ESC);
+ }
+ if (header_stale)
 #else
  if (!e_build_current(ostr, f->datnam, 0, NULL, obuf))
 #endif
@@ -5768,6 +5781,22 @@ int e_check_c_file(char *name)
 
 #ifdef CHECKHEADER
 
+/* 1 once a header's window could not be saved (the user said No at its
+   question, or the write failed): e_check_header_refused reads and clears it. */
+static int g_chk_header_refused;
+
+/**
+ * e_check_header_refused - Was the save of a header's window refused since the last ask?
+ * Return: 1 when it was (the build must not go on and the status row said why), else 0.
+ */
+int e_check_header_refused(void)
+{
+ int refused = g_chk_header_refused;
+
+ g_chk_header_refused = 0;
+ return(refused);
+}
+
 static void e_chk_save_if_open(char *file, ECNT *cn)
 {
  int i;
@@ -5777,7 +5806,8 @@ static void e_chk_save_if_open(char *file, ECNT *cn)
  {
   if (e_window_is_path(cn->f[i], file, whole_path) && cn->f[i]->save)
   {
-   e_save(cn->f[i]);
+   if (!e_build_saved(cn->f[i]))
+    g_chk_header_refused = 1;
    break;
   }
  }
@@ -10619,6 +10649,7 @@ static int e_prj_link_arg(void)
 static int e_prj_look_at_file(void)
 {
  int k = g_prj.k;
+ int current;
 
  if (k >= g_prj.df->anz)
  {
@@ -10631,7 +10662,15 @@ static int e_prj_look_at_file(void)
   return(E_PRJ_WAIT);
  }
  e_prj_object_name(k);
- if (e_prj_object_current(k))
+ current = e_prj_object_current(k);
+#ifdef CHECKHEADER
+ if (e_check_header_refused())
+ {
+  e_prj_end(WPE_ESC);
+  return(E_PRJ_WAIT);
+ }
+#endif
+ if (current)
  {
   g_prj.phase = PRJ_LINK_ARG;
   return(E_PRJ_GO_ON);
