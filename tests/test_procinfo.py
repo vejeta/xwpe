@@ -647,12 +647,22 @@ def test_a_cwd_keeps_only_the_processes_working_in_that_folder(tmp_path):
                       lambda pids: {near.pid, far.pid} <= set(pids))
         in_here = procinfo.children_running(os.getpid(), prog, str(here))
         anywhere = procinfo.processes_running(prog, str(there))
+        # A program of another name than the one asked for (a Run's JVM is not
+        # the build server's) is found by its folder, and this process never is.
+        by_folder_here = procinfo.processes_in_folder(str(here))
+        by_folder_there = procinfo.processes_in_folder(str(there))
+        by_folder_nobody = procinfo.processes_in_folder(str(tmp_path / "nobody"))
+        me_in_my_folder = os.getpid() in procinfo.processes_in_folder(os.getcwd())
     finally:
         _end(near)
         _end(far)
     assert {near.pid, far.pid} <= set(both)
     assert in_here == [near.pid]
     assert anywhere == [far.pid]
+    assert by_folder_here == [near.pid]
+    assert by_folder_there == [far.pid]
+    assert by_folder_nobody == []
+    assert not me_in_my_folder
 
 
 # ------------------------------------------------ ending a process or group

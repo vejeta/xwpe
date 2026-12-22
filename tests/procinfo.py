@@ -836,6 +836,26 @@ def processes_running(prog, cwd=None):
     return [pid for pid in _all_pids() if _runs_in(prog, pid, cwd)]
 
 
+def processes_in_folder(cwd):
+    """PIDs of every live process of the system, this one aside, whose
+    working folder is @cwd, whatever program it runs.
+
+    A row ends what a session left in its own folder with it: a Scala Run is
+    a JVM of scala-cli's own, not the one the build server was told to use,
+    so the program the editor named does not find it, and the folder, which
+    the row alone owns, does."""
+    mine = os.getpid()
+    want = os.path.realpath(cwd)
+    found = []
+    for pid in _all_pids():
+        if pid == mine:
+            continue
+        where = _cwd_of_pid(pid)
+        if where is not None and os.path.realpath(where) == want:
+            found.append(pid)
+    return found
+
+
 class ChildAsker:
     """What a session of the editor does to ask "is that child the program
     P": it remembers the Program it asked for, so a row that found nothing

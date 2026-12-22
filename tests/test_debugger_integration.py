@@ -30,7 +30,7 @@ import program_gate
 import procinfo
 from host_tools import require, require_absent
 from mode_premise import file_mode_is_obeyed
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE, server_program, wait_until,
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE, wait_until,
                         stop_waits_behind_notice, ui_trace_tail,
                         CURRENT_LINE_BG, BREAKPOINT_BG,
                         UNCONFIRMED_BREAKPOINT_FG, incoherence,
@@ -9406,12 +9406,12 @@ def test_pause_marks_where_the_program_is_under_scala(tmp_path):
 
 
 def _kill_jvm_programs_in(workdir):
-    """End the JVMs working in the session's folder, so a failed row leaves
-    no program under the shared build server."""
-    jvm = server_program(workdir)
-    if jvm is None:
-        return                      # the editor never chose a JDK: no program
-    for pid in procinfo.processes_running(jvm, workdir):
+    """End what runs in the session's folder, so a failed row leaves no
+    program under the shared build server.  The program of a Debug session is
+    the JVM the editor named; a Run is scala-cli's own JVM, which that name
+    does not find, so every process of the folder, which the row alone owns,
+    is ended."""
+    for pid in procinfo.processes_in_folder(workdir):
         os.kill(pid, signal.SIGKILL)
 
 
