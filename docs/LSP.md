@@ -101,10 +101,10 @@ file is the active window.
 | `Alt-Q F` | **F**ormat | scalafmt -- whole file, or just the marked range (context-sensitive). |
 
 After a code action, rename or format, the buffer is rebuilt and marked
-modified; **`F2`** saves. The server is told about the new text immediately, so
+modified; **`F2`** (**`Ctrl-S`** in the Modern keys) saves. The server is told about the new text immediately, so
 the inline diagnostics re-publish for it -- and that holds for **Undo/Redo**
 too: undo a quick-fix and the error it removed comes straight back, marks and
-all (`Ctrl-U` undo, `Ctrl-R` redo).
+all (`Ctrl-U` undo, `Ctrl-R` redo; `Ctrl-Y` redoes in the Modern keys).
 
 ### Peeks land at the cursor, and chain
 
@@ -156,7 +156,7 @@ shapes a server can deliver:
   `greet(name = "Ada", age = 42)`).
 
 Whichever shape it is, the rewrite is an **ordinary edit**: a single `Ctrl-U`
-undoes it, `Ctrl-R` redoes it -- exactly like a hand edit. The same goes for
+undoes it, `Ctrl-R` (`Ctrl-Y` in the Modern keys) redoes it -- exactly like a hand edit. The same goes for
 Rename (`Alt-Q N`) and Format (`Alt-Q F`).
 
 <p align="center">

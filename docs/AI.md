@@ -157,16 +157,16 @@ past that is refused and the status row reads `Input at its limit (32768 bytes)`
 until the next key; a paste that crosses the limit keeps what fits and shows
 the same line. A long paste is painted once, when it ends.
 
-**Saving the transcript**: the pane is read-only, but `F2` or *File > Save*
+**Saving the transcript**: the pane is read-only, but `F2` (Borland keys), `Ctrl-S` (Modern keys) or *File > Save*
 with the pane focused saves its transcript. The first time it asks a file name
 in the Save As dialog, titled `Save transcript`; the file is UTF-8 text, each
 line as the pane shows it (`You: `, `AI: `, the bracketed machinery lines), one
 per line and not wrapped. The status row says `saved <name>` (or
 `could not save <name>: <reason>`; over a file with a setuid, setgid or sticky
-bit the copy does not keep that bit, and the question says so first), and a later `F2`
+bit the copy does not keep that bit, and the question says so first), and a later save
 saves there again without asking until the pane is closed. *File > Save As*
-asks every time; Esc in the dialog writes nothing. In the Modern key set the
-same save is `Ctrl-S`; in both key sets `Alt-F2` is Window > Size/Move.
+asks every time; Esc in the dialog writes nothing. In both key sets
+`Alt-F2` is Window > Size/Move.
 
 A pane line with less room than its text (the agent's or a Multi-file run's
 task line, the echo of a task sent to the hosted engine) ends with `...`; the
@@ -216,7 +216,7 @@ composer still open, whether to go back and shorten it. Y, Esc and Cancel go bac
 to the text; only N gives it up. Nothing is sent cut. Ctrl-W in the composer
 cancels it at once: nothing is sent, no Esc is needed, and the next key goes to
 the window that was under it. The composer is not a
-file: F2 in it says `This window is not a file.  Use Save As to keep its
+file: Save in it says `This window is not a file.  Use Save As to keep its
 text.`, nothing is written under its title, quitting does not ask to save it,
 and a crash leaves no `.ESV` copy of it.
 The **Agent** can run on one of two **engines** (choose in Options > AI, only in
@@ -368,7 +368,7 @@ not let the editor read (closed to reading, a folder) is skipped, not
 applied, and the pane names it with the reason
 (`[Multi-file edit] could not open other.c: Permission denied`); the other
 files go on.
-`Alt-A m` opens the scrollable **model picker**.
+`Alt-M` in the AI settings dialog (`Alt-A S`) opens the scrollable **model picker**.
 
 The pane keeps its `> ` prompt docked at the bottom while you type. To read back a
 long conversation, **PgUp/PgDn** page through the transcript, the **arrow keys**
@@ -828,12 +828,12 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   reviewed after, in that changeset, and stays one `Ctrl-U` away from undone in
   the window that shows the file.
 
-An agent write is a Save, the same as `F2`. When the checkpoint holds the text
+An agent write is a Save, the same as *File > Save*. When the checkpoint holds the text
 the file had (or the run's own earlier write left it), `r` puts it back and no
 `.bak` is left beside the file; your own `t.bak` is never touched. When nothing
 else holds that text (you edited the file during the run, the run made the file
 under that name, the checkpoint has no copy of it, or git could not be asked),
-it goes to `<file>.bak` (`t.c` becomes `t.c.bak`, never the `t.bak` of `F2`, so
+it goes to `<file>.bak` (`t.c` becomes `t.c.bak`, never the `t.bak` of *File > Save*, so
 no two files share a copy), the pane says where once, and the review row of the
 file names it: `u.c:1: [AI] +1 -1 (kept: u.c.bak)`. A file of yours already at
 that name is never replaced or removed: the copy takes the first free number
@@ -843,8 +843,8 @@ cannot make the copy (no room, a folder that takes no new file) is refused with
 nothing written; the line gives the cause and, where there is a fix (a full disk,
 a taken name, a closed folder, a name too long), what to do. A write over a text
 the checkpoint holds needs no copy, so it goes on in a folder that takes no new
-file, as `F2` does. `SIMPLE_BACKUP_SUFFIX`
-replaces `.bak` in that name, as it does for `F2`. This covers the assistant's
+file, as *File > Save* does. `SIMPLE_BACKUP_SUFFIX`
+replaces `.bak` in that name, as it does for *File > Save*. This covers the assistant's
 own file tools and the file edits of the hosted engine: the editor asks the same
 question at the engine's permission step, keeps the copy before it says yes,
 and tells the engine why when it says no. A command the run starts, a hosted
@@ -875,7 +875,7 @@ that writing changes all of them. Only `y` allows (Enter does not). A yes holds
 for the rest of the run for that file with that many names; a name added
 afterwards asks again. When a file open in a window was replaced on disk by
 another plain file of yours (a program that saves by renaming), the write asks,
-as `F2` does: `t.c was replaced on disk since this window read it; the text
+as *File > Save* does: `t.c was replaced on disk since this window read it; the text
 goes into the file now there, as a copy`. A `y` writes the text into the file
 now there as a copy, with no special bit, and the window follows it; `n` and
 Esc write nothing, and Enter is not yes. Under `ask` there is one box: the diff

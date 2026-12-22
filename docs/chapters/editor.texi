@@ -24,8 +24,8 @@ search and replace, and the file manager.
 @item Left one word @tab @kbd{Ctrl-Left} @tab @kbd{Alt-Left}
 @item Beginning of line @tab @key{Home} @tab @kbd{Ctrl-A}
 @item End of line @tab @key{End} @tab @kbd{Ctrl-E}
-@item Page up @tab @key{Page Up} @tab @kbd{Ctrl-Up}
-@item Page down @tab @key{Page Down} @tab @kbd{Ctrl-Down}
+@item Page up @tab @key{Page Up} @tab
+@item Page down @tab @key{Page Down} @tab
 @item Beginning of file @tab @kbd{Ctrl-Page Up} @tab @kbd{Alt-Ctrl-A}
 @item End of file @tab @kbd{Ctrl-Page Down} @tab @kbd{Alt-Ctrl-E}
 @item Top of window @tab @kbd{Ctrl-Home} @tab @kbd{Alt-Ctrl-P}
@@ -65,6 +65,14 @@ reports it apart from Backspace).
 @item Redo @tab @kbd{Alt-E R} @tab
 @item Insert special character @tab @kbd{Alt-J} @tab
 @end multitable
+
+These are the Borland keys, and so are the @kbd{Ctrl-} letters named in the
+rest of this chapter unless a Modern key is named.  In the Modern keys
+@kbd{Ctrl-D} selects a word, @kbd{Ctrl-T} lists the workspace's symbols,
+@kbd{Ctrl-Z} undoes and @kbd{Ctrl-Y} redoes, @kbd{Ctrl-R} replaces, @kbd{Ctrl-O}
+opens the file manager (there is no @kbd{Ctrl-O} prefix) and @kbd{Ctrl-Shift-K}
+deletes the line; the generated tables of the Reference chapter give every
+key of both styles.
 
 @kbd{Ctrl-T} at the end of a line joins the next line to it; at the end
 of the text there is nothing to its right, so it deletes nothing, and
@@ -106,7 +114,8 @@ file holds it.  The cursor steps over it as over any other character, and
 saving writes the file's own bytes back.  The zero-width joiner and the
 combining accents are not in this set and are shown as they are.
 
-@kbd{Ctrl-U} undoes and @kbd{Ctrl-R} redoes one action at a time: an
+@kbd{Ctrl-U} undoes (and @kbd{Ctrl-Z} in the Modern keys) and @kbd{Ctrl-R} redoes
+(@kbd{Ctrl-Y} in the Modern keys) one action at a time: an
 @key{Return} or a @key{Tab} with the indent it brought, a @key{Backspace}
 that re-indented a line, a deleted line, a replacement, every replacement
 of one Change All, an accepted assistant Edit together with the post-edit
@@ -303,10 +312,10 @@ the selection stays.  In overwrite mode a typed character still replaces
 the selection and goes in; it does not also overwrite the character after
 it.  A block that @kbd{Ctrl-K B} started stays open over cursor keys, as in
 Turbo Pascal, until @kbd{Ctrl-K K} ends it; a click, a @key{Shift} move,
-@kbd{Ctrl-K H}, @kbd{Ctrl-U} and @kbd{Ctrl-R} end it too.
+@kbd{Ctrl-K H}, undo and redo end it too.
 
-The deletion and what takes its place are one action: one @kbd{Ctrl-U}
-gives back the text and the selection, one @kbd{Ctrl-R} replaces it again.
+The deletion and what takes its place are one action: one undo
+gives back the text and the selection, one redo replaces it again.
 When the replacement cannot be made (memory, or a row that would pass
 Max.@: Columns) the text, the cursor and the selection stay as they were
 and the status row says so.  The mode does not change the key style, and

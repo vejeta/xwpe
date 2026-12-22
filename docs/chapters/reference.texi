@@ -204,13 +204,13 @@ Every essential command also has a key that is not a function key.  The
 @kbd{Alt-} keys need Option set to act as Meta on macOS (see above).
 
 @multitable @columnfractions .34 .33 .33
-@headitem Action @tab Function key @tab Without F-keys
+@headitem Action @tab Function key (Borland style) @tab Without F-keys
 @item Open a menu @tab @key{F10} @tab @kbd{Alt-@var{letter}} (@kbd{Alt-F} File, @kbd{Alt-S} Search, @kbd{Alt-R} Run, ...)
-@item Make (build) @tab @key{F9} @tab @kbd{Alt-M}
+@item Make (build) @tab @key{F9} (@kbd{Ctrl-Shift-B} in Modern) @tab @kbd{Alt-M}
 @item Compile file @tab @kbd{Alt-F9} (legacy alias) @tab @kbd{Alt-C}
 @item Run program @tab @kbd{Ctrl-F9} @tab @kbd{Alt-U}
-@item Find / Replace @tab @key{F4} / @kbd{Alt-F4} @tab @kbd{Ctrl-O F} / @kbd{Ctrl-O A}
-@item Save @tab @key{F2} @tab File menu (@kbd{Alt-F}, then @kbd{S})
+@item Find / Replace @tab @key{F4} / @kbd{Alt-F4} @tab @kbd{Ctrl-O F} / @kbd{Ctrl-O A} (Modern: @kbd{Ctrl-F} / @kbd{Ctrl-H})
+@item Save @tab @key{F2} (@kbd{Ctrl-S} in Modern) @tab File menu (@kbd{Alt-F}, then @kbd{S})
 @item Quit @tab @kbd{Ctrl-Q} (Modern style) @tab @kbd{Alt-X} (both styles)
 @item Debugger (all) @tab @kbd{F7}/@kbd{F8}/@kbd{Ctrl-F@var{n}} @tab the @kbd{Ctrl-G} prefix: @kbd{Ctrl-G R} run, @kbd{Ctrl-G S} step, @kbd{Ctrl-G T} trace, @kbd{Ctrl-G B} breakpoint, @kbd{Ctrl-G K} stack, @kbd{Ctrl-G W} watch, @kbd{Ctrl-G Q} quit
 @end multitable
@@ -242,8 +242,8 @@ keys are bound to something else.
 @item @kbd{Ctrl-Left} @tab Move cursor one word left @tab @kbd{Alt-Left}
 @item @key{Home} @tab Move cursor to column 1 @tab @kbd{Ctrl-A}
 @item @key{End} @tab Move cursor to last column @tab @kbd{Ctrl-E}
-@item @key{Page Up} @tab Move cursor one window up @tab @kbd{Ctrl-Up}
-@item @key{Page Down} @tab Move cursor one window down @tab @kbd{Ctrl-Down}
+@item @key{Page Up} @tab Move cursor one window up @tab
+@item @key{Page Down} @tab Move cursor one window down @tab
 @item @kbd{Ctrl-Page Up} @tab Go to first row of file @tab @kbd{Alt-Ctrl-A}
 @item @kbd{Ctrl-Page Down} @tab Go to last row of file @tab @kbd{Alt-Ctrl-E}
 @item @kbd{Ctrl-Home} @tab Go to first row of window @tab @kbd{Alt-Ctrl-P}

@@ -532,7 +532,7 @@ which tools it may use, and the answer follows.  @env{XWPE_AI_WEB=0} or
 The pane docks along the bottom of the screen like the @samp{Messages}
 window, under the file windows, and takes the bottom half; the file windows
 are shortened to end above it, never covered.  When the @samp{Messages}
-window is open as well (a build with @kbd{F9}, a changeset review) the two
+window is open as well (a build with @kbd{Alt-M}, a changeset review) the two
 share the bottom strip from the same row, @samp{Messages} on the left half
 and the pane on the right, whichever of them opened first.  Window > Tile
 and Window > Cascade arrange the file windows above the strip and leave the
@@ -611,8 +611,8 @@ fits and shows the same line.  A long paste is painted once, when it ends.
 
 @cindex AI, saving the transcript
 @cindex AI, pane, saving
-The pane is read-only, but its transcript can be saved.  @key{F2} or
-@samp{File}, @samp{Save} with the pane focused asks a file name the first
+The pane is read-only, but its transcript can be saved.  @key{F2} (Borland keys), @kbd{Ctrl-S} (Modern
+keys) or @samp{File}, @samp{Save} with the pane focused asks a file name the first
 time, in the editor's Save As dialog under the title @samp{Save transcript},
 and writes the transcript there as UTF-8 text: each line as the pane shows it
 (@samp{You: } your questions, @samp{AI: } the replies, @samp{[AI]} and the
@@ -621,10 +621,9 @@ pane's width.  The status row says @samp{saved @var{name}}, or
 @samp{could not save @var{name}: } and the system's reason when the file could
 not be written.  Over a file that has a setuid, setgid or sticky bit the
 transcript does not keep that bit, and the file question says so first.  The pane keeps the
-name until it is closed, so a later @key{F2} saves there again without asking.
+name until it is closed, so a later save saves there again without asking.
 @samp{File}, @samp{Save As} asks every time; @key{Esc} in the dialog writes
-nothing.  In the Modern key set the same save is @kbd{Ctrl-S}; in both
-key sets @kbd{Alt-F2} is the Window menu's Size/Move.
+nothing.  In both key sets @kbd{Alt-F2} is the Window menu's Size/Move.
 
 A pane line that has less room than its text (the agent's or a Multi-file
 run's task line, the echo of a task sent to a hosted engine) is shown cut and
@@ -1918,7 +1917,7 @@ to-do list you can bring up alongside the run; compact progress also shows in th
 @samp{AI} pane so you see it advance without switching windows.  The review's
 rows follow the checklist in the same window at the end of the run, so
 @samp{Messages} holds that run's record; a run empties the window with its
-first row there, as @key{F9} does for a compile, and a run that writes no row
+first row there, as Make does for a compile, and a run that writes no row
 leaves the window as it found it.
 
 @section Build & fix
@@ -2299,13 +2298,13 @@ the view shows the diff of the fixes with keys @samp{ a apply all  f each
 Esc nothing }; they can be applied to the project without a commit; the review
 is built again and another @kbd{c} reviews and commits.  Nothing is committed
 in that mode, and a failed write puts every written file back.  An agent write is a Save,
-the same as @kbd{F2}.  When the checkpoint holds the text the file had (or the
+the same as @samp{File}, @samp{Save}.  When the checkpoint holds the text the file had (or the
 run's own earlier write left it), @kbd{r} puts it back and no @file{.bak} is
 left beside the file; your own @file{t.bak} is never touched.  When nothing
 else holds that text (you edited the file during the run, the run made the file
 under that name, the checkpoint has no copy of it, or git could not be asked),
 it goes to @file{<file>.bak} (@file{t.c} becomes @file{t.c.bak}, never the
-@file{t.bak} of @kbd{F2}, so no two files share a copy), the pane says where
+@file{t.bak} of @samp{File}, @samp{Save}, so no two files share a copy), the pane says where
 once, and the review row of the file names it.  A file of yours already at that
 name is never replaced or removed: the copy takes the first free number
 (@file{u.c.bak.1}, @file{u.c.bak.2}, @dots{}), and the pane and the review row
@@ -2314,8 +2313,8 @@ write that cannot make the copy (no room, a folder that takes no new file) is
 refused with nothing written; the line gives the cause and, where there is a fix
 (a full disk, a taken name, a closed folder, a name too long), what to do.  A write
 over a text the checkpoint holds needs no copy, so it goes on in a folder that
-takes no new file, as @kbd{F2} does.  @env{SIMPLE_BACKUP_SUFFIX}
-replaces @file{.bak} in that name, as it does for @kbd{F2}.  This covers the
+takes no new file, as @samp{File}, @samp{Save} does.  @env{SIMPLE_BACKUP_SUFFIX}
+replaces @file{.bak} in that name, as it does for @samp{File}, @samp{Save}.  This covers the
 assistant's own file tools and the file edits of the hosted engine: the editor
 asks the same question at the engine's permission step, keeps the copy before
 it says yes, and tells the engine why when it says no.  A command the run
@@ -2345,7 +2344,7 @@ then the whole path on a row of its own, and that writing changes all of them.
 Only @kbd{y} allows; Enter does not.  A yes holds for the rest of the run for
 that file with that many names, and a name added afterwards asks again.  When a
 file open in a window was replaced on disk by another plain file of yours (a
-program that saves by renaming), the write asks, as @kbd{F2} does:
+program that saves by renaming), the write asks, as @samp{File}, @samp{Save} does:
 @samp{t.c was replaced on disk since this window read it; the text goes into
 the file now there, as a copy}.  A @kbd{y} writes the text into the file now
 there as a copy, with no special bit, and the window follows it; @kbd{n} and

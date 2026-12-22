@@ -95,7 +95,7 @@ language server}), each by its letter:
 @item Alt-Q E
 Start the server for the current file, import the build, and show compiler
 diagnostics (errors and warnings) in the Messages window, in the same
-@code{file:line:col:} form as F9 build errors.  The problem ranges are also
+@code{file:line:col:} form as build errors.  The problem ranges are also
 marked @emph{inline} in the source: error cells turn red, warning cells amber,
 updated live as you type (no save needed).  The marks clear when the problem
 is fixed or the server is closed.
@@ -225,7 +225,7 @@ applied straight away; one that runs a server command is executed over
 @code{workspace/executeCommand}, and the server's resulting edit
 (@code{workspace/applyEdit}) is applied for you.  When an action also changes
 @emph{other} files a note reports how many -- those are left untouched.  The
-rewrite is a single @kbd{Ctrl-U} (Undo) away, and @kbd{Ctrl-R} redoes it, like
+rewrite is a single @kbd{Ctrl-U} (Undo) away, and redo (@kbd{Ctrl-R}, or @kbd{Ctrl-Y} in the Modern keys) brings it back, like
 any other edit; the same applies to Rename (@kbd{Alt-Q N}) and Format
 (@kbd{Alt-Q F}).
 @item Alt-Q S
@@ -249,9 +249,9 @@ selection to a method, then @kbd{Alt-Q F} to tidy just that method.
 @end table
 
 After a rename or format, the buffer is rebuilt with the result and marked
-modified; save (@key{F2}) to keep the changes.  The new text is sent to the
+modified; save (@key{F2}, @kbd{Ctrl-S} in the Modern keys) to keep the changes.  The new text is sent to the
 server straight away, so the inline diagnostics re-publish for it -- and that
-holds for @kbd{Ctrl-U} (Undo) and @kbd{Ctrl-R} (Redo) too: undo a quick-fix and
+holds for Undo (@kbd{Ctrl-U}) and Redo (@kbd{Ctrl-R}, @kbd{Ctrl-Y} in the Modern keys) too: undo a quick-fix and
 the error it removed reappears, marks and all.
 
 @cindex cursor tooltips
@@ -409,7 +409,7 @@ and rename there.  @kbd{Alt-Q U} (highlight uses) is single-file by design.
 The server starts lazily on the first @kbd{Alt-Q} action and is reused for the
 rest of the session.  The first start is slow: it boots a JVM language server
 and imports the build (faster afterwards, once caches are warm).  Diagnostics
-reflect the file as saved on disk, so save (@key{F2}) before @kbd{Alt-Q E} for
+reflect the file as saved on disk, so save (@key{F2}, @kbd{Ctrl-S} in the Modern keys) before @kbd{Alt-Q E} for
 the freshest view.
 
 @section Scala (Metals)
@@ -454,7 +454,7 @@ There are really @emph{two} JVMs in play, and they are easy to confuse:
 //> using jvm temurin:21
 @end example
 @noindent
-scala-cli downloads and caches that JDK.  This is enough for @kbd{F9} builds and
+scala-cli downloads and caches that JDK.  This is enough for @kbd{Alt-M} builds and
 the debugger.
 
 @item The JVM @strong{Metals itself} runs on.  Metals' @dfn{presentation
