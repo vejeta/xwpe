@@ -76,11 +76,27 @@ extern int MENOPT;
 #define WPE_BACKUP   0
 
 #if  MOUSE
+/* What the pointer readers publish about a press, the same on the terminal,
+   the Linux console (GPM), X11 and Wayland.
+     x, y  the cell of the press;
+     k     the modifiers held at the press: E_MOUSE_MOD_* bits OR-ed together
+           (0 when none), a meaning of its own, never a button;
+     b     the buttons that were down at the press: E_MOUSE_BTN_* bits (0 when
+           none).  The held-button owner reads this to know that a button was
+           down, also when the release was read before it looked. */
 struct mouse {
  int x;
  int y;
  int k;
+ int b;
 };
+
+#define E_MOUSE_MOD_SHIFT 3
+#define E_MOUSE_MOD_CTRL  4
+#define E_MOUSE_MOD_ALT   8
+#define E_MOUSE_BTN_LEFT   1
+#define E_MOUSE_BTN_MIDDLE 2
+#define E_MOUSE_BTN_RIGHT  4
 #endif
 
 #define DTMD_NORMAL        'n' /* Normal text file */

@@ -1532,6 +1532,7 @@ static void e_key_set_click(const WpeTypedKey *k)
  e_mouse.x = k->mouse_x;
  e_mouse.y = k->mouse_y;
  e_mouse.k = k->mouse_k;
+ e_mouse.b = k->mouse_b;
 #else
  (void)k;
 #endif
@@ -1552,6 +1553,7 @@ static void e_key_note_click(WpeTypedKey *k)
  k->mouse_x = e_mouse.x;
  k->mouse_y = e_mouse.y;
  k->mouse_k = e_mouse.k;
+ k->mouse_b = e_mouse.b;
 #else
  (void)k;
 #endif

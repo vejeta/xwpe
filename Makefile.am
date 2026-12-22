@@ -3587,6 +3587,7 @@ EXTRA_DIST = \
   tests/wayland/test_hold_thumb.py \
   tests/wayland/test_hold_menu_divider.py \
   tests/wayland/test_hold_menu_row.py \
+  tests/wayland/test_press_fact.py \
   tests/wayland/test_hold_repeat.py \
   tests/wayland/test_key_repeat.py \
   tests/wayland/test_dead_keys.py \
@@ -3711,6 +3712,7 @@ EXTRA_DIST = \
   tests/x11/test_hold_thumb.py \
   tests/x11/test_hold_menu_divider.py \
   tests/x11/test_hold_menu_row.py \
+  tests/x11/test_press_fact.py \
   tests/x11/test_hold_repeat.py \
   tests/x11/test_click_modifiers.py \
   tests/x11/test_legacy_debuggers.py \

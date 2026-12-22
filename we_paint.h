@@ -78,6 +78,7 @@ typedef struct WpeTypedKey
 {
  int key;                         /* the code, not folded for any reader */
  int mouse_x, mouse_y, mouse_k;   /* the click's place, for a click */
+ int mouse_b;                     /* the buttons down at it (struct mouse b) */
  unsigned char pasted;            /* it came inside a paste */
  unsigned char paste_end;         /* no key: the paste that was kept ends here */
 } WpeTypedKey;

@@ -205,6 +205,7 @@ static int wl_ptr_fifo_pop(WlPtrEvent *ev)
  e_mouse.x = ev->x;
  e_mouse.y = ev->y;
  e_mouse.k = ev->k;
+ e_mouse.b = (ev->code < 0) ? -ev->code : 0;   /* a button press: its bits negated */
  return 1;
 }
 
@@ -1350,7 +1351,8 @@ static void wl_ptr_enqueue_here(int code)
  ev.x = WpeRender.font_width > 0 ? g_ptr_px / WpeRender.font_width : e_mouse.x;
  ev.y = WpeRender.font_height > 0 ? g_ptr_py / WpeRender.font_height : e_mouse.y;
  wl_active_mods(&ctrl, &shift, &alt);
- ev.k = (shift ? 3 : 0) | (ctrl ? 4 : 0) | (alt ? 8 : 0);
+ ev.k = (shift ? E_MOUSE_MOD_SHIFT : 0) | (ctrl ? E_MOUSE_MOD_CTRL : 0) |
+        (alt ? E_MOUSE_MOD_ALT : 0);
  ev.keys_ahead = wl_keys_accepted();
  wl_ptr_fifo_push(&ev);
 }

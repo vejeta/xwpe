@@ -26,6 +26,12 @@ Bugs fixed in 1.6.x:
   was said then without the status, now and then.  The line waits for that
   report, two seconds at most; an adapter that closes its output and goes on
   running is ended and the line says so without a status.
+* A fast plain drag on X11 and Wayland, one whose press, motion and release
+  reached the editor together because it was busy, left the selection, the
+  window or the menu title on the cell pressed.  The pointer readers now say
+  which buttons were down at the press in one place (the same on the terminal,
+  the Linux console, X11 and Wayland), apart from the modifiers, which are
+  Shift, Ctrl and Alt on all four, and the drag goes to the cell let go on.
 * A breakpoint in a file of another folder is armed at the start under a
   debug adapter (it was looked for in the folder of the window on top), and
   a file open under two names (a link) keeps every line you marked in it:

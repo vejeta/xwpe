@@ -307,7 +307,7 @@ static int e_hold_first_turn_released(EHold *h, EHoldPace pace, const struct mou
  }
  if (pace == E_HOLD_REPEAT)
   return e_hold_click_step(h, press);
- if (press->k == 0 || (e_mouse.x == press->x && e_mouse.y == press->y))
+ if (press->b == 0 || (e_mouse.x == press->x && e_mouse.y == press->y))
  {
   e_hold_read_ended(h);
   return 0;
@@ -320,8 +320,8 @@ static int e_hold_first_turn_released(EHold *h, EHoldPace pace, const struct mou
  h->why = E_HOLD_STEP_FIRST;
  h->release_pending = 1;
  h->steps++;
- e_hold_note_step(h, press->k);
- return press->k;
+ e_hold_note_step(h, press->b);
+ return press->b;
 }
 
 /**

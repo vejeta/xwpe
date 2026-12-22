@@ -177,6 +177,10 @@ static int s_t_clicks_owed = 0;
 static int s_t_owed_button = 0;
 static int s_t_owed_x = 0;
 static int s_t_owed_y = 0;
+static int s_t_owed_mods = 0;
+/* The modifiers a raw SGR mouse report carried (E_MOUSE_MOD_* bits); curses'
+   own reports carry theirs in the report's button state. */
+static int s_t_raw_mods = 0;
 /* Set while a bracketed paste (terminal mode 2004) is streaming, between the
    ESC[200~ and ESC[201~ markers (which are swallowed, never returned as keys).
    The dialog line editor consults it to drop pasted line breaks/tabs so pasted
@@ -3115,6 +3119,29 @@ static int e_t_read_turn(int mode, WpeKeyDecEvent *ev)
    event is indistinguishable from one getmouse() would have returned.  Bit 0x40
    marks the wheel (64 = up, 65 = down); otherwise the low two bits pick the
    button and @final is 'M' for a press/motion or 'm' for a release. */
+/* The modifier bits of an SGR mouse report's button number (xterm's 1006). */
+#define SGR_MOUSE_SHIFT_BIT 4
+#define SGR_MOUSE_ALT_BIT   8
+#define SGR_MOUSE_CTRL_BIT  16
+
+/**
+ * e_t_sgr_modifiers - The modifiers an SGR mouse report's button number names.
+ * @b: the button number of the report.
+ * Return: E_MOUSE_MOD_* bits.
+ */
+static int e_t_sgr_modifiers(int b)
+{
+ int mods = 0;
+
+ if (b & SGR_MOUSE_SHIFT_BIT)
+  mods |= E_MOUSE_MOD_SHIFT;
+ if (b & SGR_MOUSE_ALT_BIT)
+  mods |= E_MOUSE_MOD_ALT;
+ if (b & SGR_MOUSE_CTRL_BIT)
+  mods |= E_MOUSE_MOD_CTRL;
+ return mods;
+}
+
 static mmask_t e_t_sgr_bstate(int b, int final)
 {
  if (b & 0x40)
@@ -3516,11 +3543,16 @@ static int e_t_curses_event_key(const WpeKeyDecEvent *ev)
  */
 static int e_t_mouse_event_key(const WpeKeyDecEvent *ev)
 {
+ int key;
+
  s_t_raw_mouse.bstate = e_t_sgr_bstate(ev->button, ev->final);
  s_t_raw_mouse.x = ev->x - 1;     /* SGR coordinates are 1-based; cells are 0-based */
  s_t_raw_mouse.y = ev->y - 1;
  s_t_raw_mouse.z = 0;
- return(e_t_raw_mouse_key());
+ s_t_raw_mods = e_t_sgr_modifiers(ev->button);
+ key = e_t_raw_mouse_key();
+ s_t_raw_mods = 0;
+ return(key);
 }
 
 /**
@@ -3623,10 +3655,13 @@ static int e_t_clicks_in(mmask_t bstate)
  */
 static void e_t_owe_clicks(const MEVENT *mev)
 {
+ extern struct mouse e_mouse;
+
  s_t_clicks_owed = e_t_clicks_in(mev->bstate) - 1;
  s_t_owed_button = e_t_mouse_decode_button(mev->bstate);
  s_t_owed_x = mev->x;
  s_t_owed_y = mev->y;
+ s_t_owed_mods = e_mouse.k;
 }
 
 /**
@@ -3651,7 +3686,8 @@ static int e_t_replay_owed_click(void)
  g_mouse_buttons = s_t_owed_button;
  e_mouse.x = s_t_owed_x;
  e_mouse.y = s_t_owed_y;
- e_mouse.k = g_mouse_buttons;
+ e_mouse.k = s_t_owed_mods;
+ e_mouse.b = g_mouse_buttons;
  s_t_pending_click_release = 1;
  e_t_sequence_closed = 1;
  return 1;
@@ -4005,6 +4041,35 @@ static int e_t_report_is_owed(const MEVENT *mev)
  return 1;
 }
 
+/**
+ * e_t_mouse_modifiers - The modifiers held for a mouse report.
+ * @mev: the report.
+ *
+ * What the user gets: Shift, Ctrl and Alt held for a click mean the same on
+ * the terminal as on X11 and Wayland (E_MOUSE_MOD_* bits in e_mouse.k), never
+ * a button.  A terminal that does not report them gives none.
+ * Return: the bits.
+ */
+static int e_t_mouse_modifiers(const MEVENT *mev)
+{
+ int mods = s_t_raw_mods;
+
+#ifdef BUTTON_SHIFT
+ if (mev->bstate & BUTTON_SHIFT)
+  mods |= E_MOUSE_MOD_SHIFT;
+#endif
+#ifdef BUTTON_CTRL
+ if (mev->bstate & BUTTON_CTRL)
+  mods |= E_MOUSE_MOD_CTRL;
+#endif
+#ifdef BUTTON_ALT
+ if (mev->bstate & BUTTON_ALT)
+  mods |= E_MOUSE_MOD_ALT;
+#endif
+ (void)mev;
+ return mods;
+}
+
 /* Fold one ncurses mouse event into the persistent button state.
    e_t_getch (KEY_MOUSE) and fk_t_mouse both receive press/release events one
    at a time; g_mouse_buttons accumulates the pressed-button bitmask across
@@ -4046,7 +4111,8 @@ static int e_t_mouse_apply_event(MEVENT *mev)
   g_mouse_buttons = 0;
  e_mouse.x = mev->x;
  e_mouse.y = mev->y;
- e_mouse.k = g_mouse_buttons;
+ e_mouse.k = e_t_mouse_modifiers(mev);
+ e_mouse.b = g_mouse_buttons;
  if (is_click)
   s_t_pending_click_release = 1;
  else if (is_press || is_release)
@@ -4141,7 +4207,7 @@ static EHoldWake e_t_pointer_fold_key(int key)
  if (s_t_pending_click_release)
  {
   g_mouse_buttons = 0;
-  e_mouse.k = 0;
+  e_mouse.b = 0;
   s_t_pending_click_release = 0;
   if (key != 0)
    e_t_unread_key(key);
@@ -4161,7 +4227,7 @@ static EHoldWake e_t_pointer_fold_key(int key)
  if (g_mouse_buttons != 0)
  {
   g_mouse_buttons = 0;
-  e_mouse.k = 0;
+  e_mouse.b = 0;
  }
  e_t_unread_key(key);
  return(E_HOLD_WAKE_POINTER);
@@ -4198,7 +4264,7 @@ static EHoldWake e_t_hold_key_wake(void)
  extern struct mouse e_mouse;
 
  g_mouse_buttons = 0;
- e_mouse.k = 0;
+ e_mouse.b = 0;
  s_t_release_owed = 1;
  return(E_HOLD_WAKE_KEY);
 }

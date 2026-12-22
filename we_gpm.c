@@ -141,10 +141,26 @@ int WpeGpmMouseInit(void)
 }
 
 /**
+ * WpeGpmModifiers - The modifiers GPM says were held, as the editor names them.
+ * @modifiers: the event's keyboard shift state (the kernel's: Shift 1, Ctrl 4,
+ * Alt 8).
+ * Return: E_MOUSE_MOD_* bits, as the other displays publish them in e_mouse.k.
+ */
+static int WpeGpmModifiers(int modifiers)
+{
+ int mods = 0;
+
+ if (modifiers & 1) mods |= E_MOUSE_MOD_SHIFT;
+ if (modifiers & 4) mods |= E_MOUSE_MOD_CTRL;
+ if (modifiers & 8) mods |= E_MOUSE_MOD_ALT;
+ return(mods);
+}
+
+/**
  * WpeGpmButtonsToXwpe - Put GPM's button bits in the editor's own order.
  *
  * GPM numbers the buttons right-to-left (GPM_B_LEFT is 4, GPM_B_RIGHT is 1);
- * the editor's input layer and the dialog engine read e_mouse.k the other way
+ * the editor's input layer and the dialog engine read e_mouse.b the other way
  * round (left = 1, middle = 2, right = 4), the order the ncurses reader uses,
  * so a console user's left click is a left click in a dialog too.
  */
@@ -167,14 +183,15 @@ int WpeGpmHandler(Gpm_Event *ep, void *data)
  {
   e_mouse.x = ep->x;
   e_mouse.y = ep->y;
-  e_mouse.k = WpeGpmButtonsToXwpe(ep->buttons);
+  e_mouse.b = WpeGpmButtonsToXwpe(ep->buttons);
+  e_mouse.k = WpeGpmModifiers(ep->modifiers);
   /* Inherited Suraci (1998) gpm_handler return convention: a negative value
      tells libgpm's Gpm_Getc() that this event was consumed, and its magnitude
      carries the button bitmask back to xwpe's input layer (XOR 5 swaps the
      left/right bits to the order that layer expects).  Left verbatim. */
   return(-(ep->buttons ^ 5));
  }
- e_mouse.k = 0;
+ e_mouse.b = 0;
  return(0);
 }
 

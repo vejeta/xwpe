@@ -144,6 +144,7 @@ void e_mouse_flush(void)
  }
  { extern struct mouse e_mouse;
    e_mouse.k = 0;
+   e_mouse.b = 0;
  }
 #endif
 }
@@ -2134,11 +2135,11 @@ void e_opt_eck_mouse(o)
 
 /* Button bits of a mouse report, in the one order the dialog engine relies on:
    left, middle, right.  The X11 and Wayland readers return these bits negated
-   as the key code (-1, -2, -4); the terminal readers (ncurses, GPM) return -1
-   and keep the bits in e_mouse.k. */
-#define MOUSE_BTN_LEFT   1
-#define MOUSE_BTN_MIDDLE 2
-#define MOUSE_BTN_RIGHT  4
+   as the key code (-1, -2, -4); the terminal readers (ncurses, GPM) return -1.
+   Every reader publishes the bits in e_mouse.b. */
+#define MOUSE_BTN_LEFT   E_MOUSE_BTN_LEFT
+#define MOUSE_BTN_MIDDLE E_MOUSE_BTN_MIDDLE
+#define MOUSE_BTN_RIGHT  E_MOUSE_BTN_RIGHT
 
 /* The close glyph of a dialog sits this many cells left of its right border
    (e_draw_titlebar_buttons in we_wind.c paints it at xe-2).  It is the ONLY
@@ -2157,9 +2158,8 @@ static int e_mouse_report_buttons(int c)
 {
  extern struct mouse e_mouse;
 
- if (WpeIsXwin())
-  return(-c);
- return(e_mouse.k);
+ (void)c;
+ return(e_mouse.b);
 }
 
 /**

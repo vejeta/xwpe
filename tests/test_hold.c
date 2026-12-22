@@ -231,8 +231,8 @@ static int a_repeat_gets_no_step_at_release(void)
  * step the press asks for and the call after it ends the hold by the release.
  * A hold that ends with no step counts no step for a cursor the click moved
  * by one, and the editor's own word about the hold (its trace) then says the
- * click did nothing.  A plain click carries no modifier, which is what the
- * graphical readers publish in e_mouse.k.
+ * click did nothing.  A plain click carries no modifier (e_mouse.k is 0 on
+ * every display) and a button down at the press (e_mouse.b).
  * Return: 0 when it holds, 1 when it does not. */
 static int a_click_read_with_its_release_steps_once(void)
 {
@@ -244,6 +244,7 @@ static int a_click_read_with_its_release_steps_once(void)
 	e_mouse.x = 5;
 	e_mouse.y = 0;
 	e_mouse.k = 0;
+	e_mouse.b = 1;
 	script_set(masks, cells, 1);
 	script_run(E_HOLD_REPEAT, steps, sizeof steps, &by_release);
 	if (strcmp(steps, "5 ") != 0 || !by_release)
@@ -290,7 +291,8 @@ static int a_release_in_the_first_read_steps_on_press_then_release(void)
 
 		e_mouse.x = 5;
 		e_mouse.y = 0;
-		e_mouse.k = 1;
+		e_mouse.k = 0;            /* a plain drag: no modifier held */
+		e_mouse.b = 1;            /* the left button was down at the press */
 		script_set(masks, &cases[i].release_x, 1);
 		script_run(cases[i].pace, steps, sizeof steps, &by_release);
 		if (strcmp(steps, cases[i].want) != 0 || !by_release)
@@ -301,6 +303,30 @@ static int a_release_in_the_first_read_steps_on_press_then_release(void)
 		}
 	}
 	return rc;
+}
+
+/* Modifiers are not a press: Ctrl and Shift held with no button down at the
+ * press make the first read "no press", whatever the release is on.
+ * Return: 0 when it holds, 1 when it does not. */
+static int modifiers_alone_are_no_press(void)
+{
+	static const int masks[] = { 0 };
+	static const int cells[] = { 7 };
+	char steps[64];
+	int by_release;
+
+	e_mouse.x = 5;
+	e_mouse.y = 0;
+	e_mouse.k = E_MOUSE_MOD_SHIFT | E_MOUSE_MOD_CTRL;
+	e_mouse.b = 0;
+	script_set(masks, cells, 1);
+	script_run(E_HOLD_ON_EVENT, steps, sizeof steps, &by_release);
+	if (steps[0] != '\0')
+	{
+		printf("FAIL: modifiers with no button stepped on \"%s\"\n", steps);
+		return 1;
+	}
+	return 0;
 }
 
 int main(void)
@@ -344,6 +370,7 @@ int main(void)
 	rc |= a_repeat_gets_no_step_at_release();
 	rc |= a_click_read_with_its_release_steps_once();
 	rc |= a_release_in_the_first_read_steps_on_press_then_release();
+	rc |= modifiers_alone_are_no_press();
 	if (rc == 0)
 		printf("test_hold: OK\n");
 	return rc;

@@ -8045,8 +8045,7 @@ static WpeBoxDrawn ai_ask_box_scroll_to(ai_ask_box *s, int top)
  * (e_opt_mouse and e_error resolve a click on that cell to Esc the same way).
  * A click anywhere else is ignored like an unrelated key.  The rest of the
  * press is swallowed so the release does not reach the editor as a click of
- * its own.  The terminal reports the buttons in e_mouse.k, the graphical
- * backends in the code itself, negated; the mouse layer reads them the same way.
+ * its own.  Every display reports the buttons down at the press in e_mouse.b.
  *
  * Return: 1 for a click on the close glyph, 0 for anything else.
  */
@@ -8054,10 +8053,7 @@ static int ai_box_click_closes(const ai_box_frame *fr, int c)
 {
 #if MOUSE
  extern struct mouse e_mouse;
- int buttons;
- if (WpeIsXwin()) buttons = -c;
- else buttons = e_mouse.k;
- if (!(buttons & AI_MOUSE_LEFT)) return 0;
+ if (!(e_mouse.b & AI_MOUSE_LEFT)) return 0;
  if (e_mouse.y != fr->ya) return 0;
  if (e_mouse.x != fr->xe - AI_BOX_CLOSE_FROM_RIGHT) return 0;
  if (!e_hold_until_release("a click on the assistant box's close glyph"))

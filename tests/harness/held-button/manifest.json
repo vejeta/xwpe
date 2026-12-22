@@ -154,6 +154,8 @@
   {"id": "SC-hold-thumb-04", "requirement": "A key ends a thumb drag and the editor sleeps until the release", "layer": "wayland", "test": "tests/wayland/test_hold_thumb.py::test_a_key_ends_a_thumb_drag_and_the_editor_sleeps", "status": "new", "note": "red on 7a296acc"},
   {"id": "SC-hold-thumb-06", "requirement": "A thumb pressed and not moved leaves the view where it was", "layer": "x11", "test": "tests/x11/test_hold_thumb.py::test_a_thumb_pressed_and_not_moved_leaves_the_view", "status": "new", "note": "guard: red when the drag's first step moves the view"},
   {"id": "SC-hold-thumb-06", "requirement": "A thumb pressed and not moved leaves the view where it was", "layer": "wayland", "test": "tests/wayland/test_hold_thumb.py::test_a_thumb_pressed_and_not_moved_leaves_the_view", "status": "new", "note": "guard"},
-  {"id": "SC-hold-thumb-05", "requirement": "A key typed with a thumb held is read once (terminal)", "layer": "ncurses", "test": "tests/test_hold_thumb.py::test_a_key_typed_with_a_thumb_held_is_read_once", "status": "new", "note": "guard: green on 7a296acc"}
+  {"id": "SC-hold-thumb-05", "requirement": "A key typed with a thumb held is read once (terminal)", "layer": "ncurses", "test": "tests/test_hold_thumb.py::test_a_key_typed_with_a_thumb_held_is_read_once", "status": "new", "note": "guard: green on 7a296acc"},
+  {"id": "SC-hold-press-fact-01", "requirement": "A fast plain drag read in one go marks the text it crossed", "layer": "x11", "test": "tests/x11/test_press_fact.py::test_a_fast_plain_drag_marks_the_text_it_crossed", "status": "new", "note": "red on 1f2f51f3 (the hold read the modifiers as the button, so a plain drag took no step)"},
+  {"id": "SC-hold-press-fact-01", "requirement": "A fast plain drag read in one go marks the text it crossed", "layer": "wayland", "test": "tests/wayland/test_press_fact.py::test_a_fast_plain_drag_marks_the_text_it_crossed", "status": "new", "note": "red on 1f2f51f3"}
  ]
 }

@@ -1900,11 +1900,11 @@ static int e_x_wheel_key(unsigned int button)
  return(0);
 }
 
-/* The modifier bits of a graphical click report in e_mouse.k (the Wayland
-   reader sets the same ones): Shift is 3, Ctrl 4, Alt 8, OR-ed together. */
-#define E_X_CLICK_SHIFT 3
-#define E_X_CLICK_CTRL  4
-#define E_X_CLICK_ALT   8
+/* The modifier bits of a click report in e_mouse.k (every reader sets the same
+   ones): Shift is 3, Ctrl 4, Alt 8, OR-ed together. */
+#define E_X_CLICK_SHIFT E_MOUSE_MOD_SHIFT
+#define E_X_CLICK_CTRL  E_MOUSE_MOD_CTRL
+#define E_X_CLICK_ALT   E_MOUSE_MOD_ALT
 
 /**
  * e_x_click_modifiers - Publish the modifiers held at a ButtonPress.
@@ -2449,6 +2449,7 @@ int e_x_getch()
     if (report.xbutton.button == 1) c |= 1;
     if (report.xbutton.button == 2) c |= 2;
     if (report.xbutton.button == 3) c |= 4;
+    e_mouse.b = c;
     return(-c);
    case SelectionRequest:
     e_x_answer_selection_request(&report.xselectionrequest);
@@ -2510,6 +2511,7 @@ static int e_x_take_press(int *key)
   if(report.xbutton.button == 1) c |= 1;
   if(report.xbutton.button == 2) c |= 2;
   if(report.xbutton.button == 3) c |= 4;
+  e_mouse.b = c;
   wheel = e_x_wheel_key(report.xbutton.button);
   if (wheel != 0)
   {
