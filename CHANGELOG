@@ -2020,6 +2020,12 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* The File Manager lists a folder of 50,000 files at once. Before, it
+  ordered every new name by moving it past the others, so the list took two
+  seconds and the window did not answer meanwhile. The order is the same,
+  by name, time or size, backwards or not, and files with equal times or
+  sizes stay in the order of their names.
+
 * New `install.sh` at the top of the source tree: `sh install.sh` finds your
   package manager (apt, dnf, zypper, pacman, Homebrew, pkg, pkg_add or pkgin),
   prints every command it will run and which of them need sudo, asks, then

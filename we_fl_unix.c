@@ -8,6 +8,7 @@
 #include "messages.h"
 #include "edit.h"
 #include "we_rowread.h"
+#include "we_listorder.h"
 #include "we_ai.h"
 #include "we_buffer.h"
 #include "we_fmt.h"
@@ -2572,11 +2573,42 @@ struct dirfile *WpeFileListRows(struct dirfile **names, char *pattern, int fmode
  return(rows);
 }
 
+/**
+ * WpeOrderListByNumber - Put the rows of a list in the order of their numbers.
+ * @edf: the rows shown; @df: the names they stand for; @num: the time or size
+ * of each, in the same order; @cn: the editor.
+ *
+ * The largest number comes first and rows with equal numbers keep their
+ * order.  The two lists move together, so a row still names its file.
+ */
+static void WpeOrderListByNumber(struct dirfile *edf, struct dirfile *df, const int *num, ECNT *cn)
+{
+ WpeOrderRow *rows;
+ int          i;
+
+ if ((rows = MALLOC(df->anz * sizeof(WpeOrderRow))) == NULL)
+  e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
+ for (i = 0; i < df->anz; i++)
+ {
+  rows[i].shown = edf->name[i];
+  rows[i].name = df->name[i];
+  rows[i].num = num[i];
+ }
+ if (wpe_order_rows(rows, df->anz) != 0)
+  e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
+ for (i = 0; i < df->anz; i++)
+ {
+  edf->name[i] = rows[i].shown;
+  df->name[i] = rows[i].name;
+ }
+ FREE(rows);
+}
+
 struct dirfile *WpeGraphicalFileList(struct dirfile *df, const WpeFileLooks *looks, int sw, ECNT *cn)
 {
  struct dirfile *edf;
- char          **name, **ename, *stmp, str[E_FILE_INFO_ROW_SIZE];
- int             ntmp, n, i, *num;
+ char           *stmp, str[E_FILE_INFO_ROW_SIZE];
+ int             i, *num;
  const WpeFileLook *look;
 
  /* allocate the same structure as the argument */
@@ -2606,30 +2638,7 @@ struct dirfile *WpeGraphicalFileList(struct dirfile *df, const WpeFileLooks *loo
 
   /* sort by time or size mode */
   if (sw & 3)
-  {
-   if ((ename = MALLOC(df->anz * sizeof(char *))) == NULL)
-    e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
-
-   if ((name = MALLOC(df->anz * sizeof(char *))) == NULL)
-    e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
-
-   for (i = 0; i < df->anz; i++)
-   {
-    for (ntmp = num[i], n = i; n > 0 && ntmp > num[n - 1]; n--)
-    {
-     *(ename + n) = *(ename + n - 1);
-     *(name + n) = *(name + n - 1);
-     num[n] = num[n - 1];
-    }
-    *(ename + n) = *(edf->name + i);
-    *(name + n) = *(df->name + i);
-    num[n] = ntmp;
-   }
-   FREE(edf->name);
-   FREE(df->name);
-   edf->name = ename;
-   df->name = name;
-  }
+   WpeOrderListByNumber(edf, df, num, cn);
 
   FREE(num);
 

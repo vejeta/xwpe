@@ -9,6 +9,7 @@
 #include "messages.h"
 #include "edit.h"
 #include "we_rowread.h"
+#include "we_listorder.h"
 #include "we_buffer.h"
 #include "we_menus.h"
 #include "we_layout.h"
@@ -1788,13 +1789,92 @@ static void e_find_look_rows(DIR *dirp, const struct dirfile *df, WpeFileLooks *
  looks->n = df->anz;
 }
 
+/* The names of a folder while they are collected, before they are ordered. */
+typedef struct {
+ char **name;
+ int    n;
+ int    cap;
+} E_NameSet;
+
+#define E_NAMESET_FIRST_CAP 64
+
+/**
+ * e_nameset_free - Release every name collected so far.
+ * @set: the names; empty afterwards.
+ */
+static void e_nameset_free(E_NameSet *set)
+{
+ int i;
+
+ for (i = 0; i < set->n; i++)
+  FREE(set->name[i]);
+ FREE(set->name);
+ set->name = NULL;
+ set->n = 0;
+ set->cap = 0;
+}
+
+/**
+ * e_nameset_add - Keep a copy of one more name.
+ * @set: the names; @name: the entry's name.
+ *
+ * The room doubles, so a folder of any size is collected in a few
+ * allocations.
+ * Return: 0, or -1 when the system has no memory (@set is unchanged).
+ */
+static int e_nameset_add(E_NameSet *set, const char *name)
+{
+ char *copy;
+
+ if (set->n == set->cap)
+ {
+  int    cap = set->cap ? set->cap * 2 : E_NAMESET_FIRST_CAP;
+  char **room = REALLOC(set->name, cap * sizeof(char *));
+
+  if (room == NULL)
+   return(-1);
+  set->name = room;
+  set->cap = cap;
+ }
+ copy = MALLOC(strlen(name) + 1);
+ if (copy == NULL)
+  return(-1);
+ strcpy(copy, name);
+ set->name[set->n++] = copy;
+ return(0);
+}
+
+/**
+ * e_nameset_give - Order the collected names and hand them to the list.
+ * @set: the names; @df: the list that receives them.
+ *
+ * The list is whole or empty: when the order cannot be made for want of
+ * memory every name is released and @df stays empty.
+ * Return: 0, or -1 when out of memory.
+ */
+static int e_nameset_give(E_NameSet *set, struct dirfile *df)
+{
+ if (wpe_order_names(set->name, set->n) != 0)
+ {
+  e_nameset_free(set);
+  return(-1);
+ }
+ df->name = set->name;
+ df->anz = set->n;
+ set->name = NULL;
+ set->n = 0;
+ set->cap = 0;
+ return(0);
+}
+
 struct dirfile *e_find_files(char *sufile, int sw, WpeFileLooks *looks)
 {
- char           *tmpst, *sfile, *sdir;
+ char           *sfile, *sdir;
  struct dirfile *df = MALLOC(sizeof(struct dirfile));
  DIR            *dirp;
  struct dirent  *dp;
- int             i, n, sizeSdir;
+ E_NameSet       set = { NULL, 0, 0 };
+ int             i, n;
 
  if (looks != NULL)
  {
@@ -1829,26 +1909,21 @@ struct dirfile *e_find_files(char *sufile, int sw, WpeFileLooks *looks)
    continue;
   if (!e_compstr(sfile, dp->d_name))
   {
-   if (e_find_entry_is_file(dirp, dp->d_name, sw))
+   if (e_find_entry_is_file(dirp, dp->d_name, sw) &&
+     e_nameset_add(&set, dp->d_name) != 0)
    {
-    if (df->anz == 0)
-     df->name = MALLOC((df->anz + 1) * sizeof(char *));
-    else
-     df->name = REALLOC(df->name, (df->anz + 1) * sizeof(char *));
-    if (df->name == NULL || !(tmpst = MALLOC(strlen(dp->d_name) + 1)))
-    {
-     df->anz = 0;
-     closedir(dirp);
-     WpeFree(sdir);
-     return(df);
-    }
-    strcpy(tmpst, dp->d_name);
-    for (n = df->anz; n > 0 && strcmp(*(df->name + n - 1), tmpst) > 0; n--)
-     *(df->name + n) = *(df->name + n - 1);
-    *(df->name + n) = tmpst;
-    (df->anz)++;
+    e_nameset_free(&set);
+    closedir(dirp);
+    WpeFree(sdir);
+    return(df);
    }
   }
+ }
+ if (e_nameset_give(&set, df) != 0)
+ {
+  closedir(dirp);
+  WpeFree(sdir);
+  return(df);
  }
  if (looks != NULL)
   e_find_look_rows(dirp, df, looks);
@@ -1859,10 +1934,11 @@ struct dirfile *e_find_files(char *sufile, int sw, WpeFileLooks *looks)
 
 struct dirfile *e_find_dir(char *sufile, int sw)
 {
- char           *tmpst, *sfile, *sdir;
+ char           *sfile, *sdir;
  struct dirfile *df = MALLOC(sizeof(struct dirfile));
  DIR            *dirp;
  struct dirent  *dp;
+ E_NameSet       set = { NULL, 0, 0 };
  int             i, n;
 
  df->name = NULL;
@@ -1896,28 +1972,17 @@ struct dirfile *e_find_dir(char *sufile, int sw)
     strcmp(dp->d_name, ".."))
   {
    /* we accept _only_ real, existing directories */
-   if (e_find_entry_is_folder(dirp, dp->d_name))
+   if (e_find_entry_is_folder(dirp, dp->d_name) &&
+     e_nameset_add(&set, dp->d_name) != 0)
    {
-
-    if (df->anz == 0)
-     df->name = MALLOC((df->anz + 1) * sizeof(char *));
-    else
-     df->name = REALLOC(df->name, (df->anz + 1) * sizeof(char *));
-    if (df->name == NULL || !(tmpst = MALLOC(strlen(dp->d_name) + 1)))
-    {
-     df->anz = 0;
-     closedir(dirp);
-     FREE(sdir);
-     return(df);
-    }
-    strcpy(tmpst, dp->d_name);
-    for (n = df->anz; n > 0 && strcmp(*(df->name + n - 1), tmpst) > 0; n--)
-     *(df->name + n) = *(df->name + n - 1);
-    *(df->name + n) = tmpst;
-    (df->anz)++;
+    e_nameset_free(&set);
+    closedir(dirp);
+    FREE(sdir);
+    return(df);
    }
   }
  }
+ (void)e_nameset_give(&set, df);
  closedir(dirp);
  FREE(sdir);
  return(df);
