@@ -53,10 +53,12 @@ def try_connect(host, port):
 
 def show_lookup(name):
     """Print what the name resolves to."""
+    started = time.monotonic()
     try:
         print("lookup: %s" % socket.gethostbyname(name))
     except OSError:
         print("lookup: fail")
+    print("took: %.2f" % (time.monotonic() - started))
 
 
 def show_resolv():

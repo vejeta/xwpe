@@ -32,7 +32,7 @@ import pytest
 from build_config import requires
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        contain_word, wait_screen, wait_trace, wait_until)
+                        contain_word, wait_screen, wait_trace, wait_until, web_word)
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
@@ -44,7 +44,7 @@ TURN_POLL_S = 20    # unscaled: the owner's waits (wait_screen, wait_until, wait
 TURN_IDLE_S = 20
 
 HEADER_ASK = "[AI: mock | model: mock-model | policy: ask | %s]" % contain_word()
-HEADER_ASK_WEB = "[AI: mock | model: mock-model | policy: ask | web | %s]" % contain_word()
+HEADER_ASK_WEB = "[AI: mock | model: mock-model | policy: ask | %s | %s]" % (web_word(), contain_word())
 NOTICE_FIRST = "Web access -- first use"
 NOTICE_KEYS = "n / Esc = not now"
 NOTICE_ENABLE = "y = enable web access"

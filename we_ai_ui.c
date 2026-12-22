@@ -3770,7 +3770,8 @@ static void ai_status_text(char *buf, size_t n)
  if (grants > 0)
   snprintf(reads, sizeof reads, " | reads: %d folder%s", grants, grants == 1 ? "" : "s");
  if (wpe_ai_web_state() == WPE_AI_WEB_ON) {
-  snprintf(buf, n, "[AI: %s | model: %s%s | policy: %s | web%s | %s]", be, model, ctx, pol, reads, word);
+  snprintf(buf, n, "[AI: %s | model: %s%s | policy: %s | %s%s | %s]", be, model, ctx, pol,
+           wpe_contain_web_word(), reads, word);
   return;
  }
  snprintf(buf, n, "[AI: %s | model: %s%s | policy: %s%s | %s]", be, model, ctx, pol, reads, word);
@@ -15323,6 +15324,13 @@ static void ai_opt_report_user_changes(const struct ai_opt_opened *was)
   wpe_ai_cfg_user_changed(WPE_AI_CFG_CAFILE);
 }
 
+/* The box that gives commands names on the open network: beside the web box, one row below it. */
+#define AI_OPT_LOOKUPS_X     36
+#define AI_OPT_LOOKUPS_Y     3
+#define AI_OPT_LOOKUPS_LABEL "Names in commands"
+/* The switches of the dialog in the order they are added (the Ok read takes this one by its number). */
+#define AI_OPT_SSTR_LOOKUPS  2
+
 /* The AI settings box: wide enough for the line under the Containment radio,
    and as tall as the rows it holds, so it still fits a 24-line terminal with
    Ok and Cancel on screen (one row more with the Agent engine radio). */
@@ -15429,6 +15437,24 @@ static void ai_opt_contain_apply(int chosen, int opened)
  wpe_ai_trace("options containment=%s", wpe_contain_mode_name(mode));
 }
 
+/**
+ * ai_opt_lookups_apply - Keep the choice the user made in the "Names in commands" box.
+ * @chosen: the box (non-zero is ticked); @opened: what the dialog opened with.
+ *
+ * Only a box the user changed replaces the file's choice, so a session started with
+ * XWPE_AI_CONTAIN_LOOKUPS never turns that value into configuration by pressing Ok.  The choice is
+ * read again at every command, so it holds from the next one.
+ */
+static void ai_opt_lookups_apply(int chosen, int opened)
+{
+ int on = chosen != 0;
+
+ if (on == opened)
+  return;
+ wpe_contain_lookups_set(on);
+ wpe_ai_trace("options lookups=%s", wpe_contain_lookups_name(on));
+}
+
 /* Options -> AI...: the settings home.  Enable checkbox, Backend radio, a Model
  * radio populated live from the selected backend, and a Policy radio -- all
  * marking the current choice.  Applies to the running session; Save Options
@@ -15441,7 +15467,7 @@ int e_ai_options(FENSTER *f)
  static const char *pol[3] = { "Ask each action ", "Auto-accept edits", "Auto (skip asks)" };
  W_OPTSTR *o;
  struct ai_opt_opened opened;
- int i, bcur, edopt_before, ret, new_be, contain_opened, contain_group;
+ int i, bcur, edopt_before, ret, new_be, contain_opened, contain_group, lookups_opened;
 
  /* The dialog shows the CURRENT model on a button; the (unbounded) model list
     lives in a scrollable picker floated over the dialog by the Model button, so
@@ -15454,7 +15480,8 @@ int e_ai_options(FENSTER *f)
  g_ai_opt_dlg = o;                              /* the Model button's fkt refreshes it */
  ai_opt_opened_take(&opened);
  contain_opened = wpe_contain_mode();
- bcur = ai_opt_backend_row(e_ai_backend);
+ lookups_opened = wpe_contain_lookups() ? 1 : 0;
+ bcur =ai_opt_backend_row(e_ai_backend);
  ai_opt_mlabel();
  ai_opt_plabel();
 
@@ -15488,6 +15515,10 @@ int e_ai_options(FENSTER *f)
     says why clearing an unanswered box leaves it unanswered. */
  e_add_sswstr(36, 2, 0, AltW,
               wpe_ai_web_state() == WPE_AI_WEB_ON ? 1 : 0, "Web access", o);
+ /* Under the web box, on the row that was blank: whether a command on the open network can look a
+    name up through this machine's resolver.  It shows the state in force, always, also while web
+    access is off (it has no effect until it is on), so the dialog never says what is not true. */
+ e_add_sswstr(AI_OPT_LOOKUPS_X, AI_OPT_LOOKUPS_Y, 0, AltN, wpe_contain_lookups() ? 1 : 0, AI_OPT_LOOKUPS_LABEL, o);
 
  /* --- Backend (left) + Permission (right), side by side.  Every radio needs a
         UNIQUE non-zero sw (sw==0 means "no field", unreachable).  Add order sets
@@ -15564,6 +15595,7 @@ int e_ai_options(FENSTER *f)
   wpe_ai_cfg_user_changed(WPE_AI_CFG_WEB);
   e_ai_web = WPE_AI_WEB_OFF;
  }
+ ai_opt_lookups_apply(o->sstr[AI_OPT_SSTR_LOOKUPS]->num, lookups_opened);
  e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;
  ai_opt_contain_apply(o->pstr[contain_group]->num, contain_opened);
  new_be = ai_opt_backend_from_radio(o->pstr[0]->num);
@@ -19570,6 +19602,11 @@ static enum ai_tool_step ai_agent_tool_web_search(FENSTER *f, const char *arg, c
 #define AI_URL_HOST_MAX 200
 /* The notice's attention line, and the pane line for "not now". */
 #define AI_WEB_NOTICE_KEYS "Enter / y = enable web access      n / Esc = not now"
+/* The notice's lines about the commands the assistant runs: what the switch opens for them, and what
+   is in force for names (the box in Options > AI), so the line never says what was not asked for. */
+#define AI_WEB_NOTICE_COMMANDS_1 "Commands the assistant runs can then reach the internet, and look names up"
+#define AI_WEB_NOTICE_COMMANDS_LOOKUPS "through this machine's resolver; Options > AI turns the lookups off."
+#define AI_WEB_NOTICE_COMMANDS_NO_LOOKUPS "through this machine's resolver once Options > AI turns the lookups on."
 #define AI_WEB_NOT_NOW_LINE \
   "[AI] web access not enabled - the question is answered without it"
 
@@ -19676,6 +19713,25 @@ static char *ai_chat_refuse_tool(FENSTER *f, const char *tool, const char *lead,
 }
 
 /**
+ * ai_web_notice_commands - The first-use notice's two lines about the commands the assistant runs.
+ * @f: the window whose pane shows them.
+ *
+ * What the user gets: before turning the web on they are told that commands can then reach the
+ * internet and look names up through this machine's resolver, and where that is turned off; when the
+ * lookups are already off they are told so, not that they are on.
+ */
+static void ai_web_notice_commands(FENSTER *f)
+{
+ const char *second = AI_WEB_NOTICE_COMMANDS_LOOKUPS;
+
+ if (!wpe_contain_lookups())
+  second = AI_WEB_NOTICE_COMMANDS_NO_LOOKUPS;
+ ai_pane(f, AI_WEB_NOTICE_COMMANDS_1, AI_ROLE_MACHINERY, 1);
+ ai_pane(f, second, AI_ROLE_MACHINERY, 1);
+ wpe_ai_trace("web notice lookups=%s", wpe_contain_lookups_name(wpe_contain_lookups()));
+}
+
+/**
  * ai_web_notice - Ask once, at first need, whether the chat may reach the web.
  * @f: the window the pane belongs to.
  *
@@ -19704,6 +19760,7 @@ static int ai_web_notice(FENSTER *f)
          AI_ROLE_MACHINERY, 1);
  ai_pane(f, "and every page is shown here, and Options > AI turns this off again.",
          AI_ROLE_MACHINERY, 1);
+ ai_web_notice_commands(f);
  ai_pane_attn(f, AI_WEB_NOTICE_KEYS);
  ai_pane_ask_settle(f, &ask);
  for (;;) {

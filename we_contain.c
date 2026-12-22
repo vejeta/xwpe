@@ -83,7 +83,6 @@ static char **contain_env_build(const WpeContainProfile *p, char *const *from,
 static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile *p,
                                   const char *workspace, int in_sandbox);
 static void contain_dns_view(WpeContainDns *n, int lookups_on);
-static int contain_lookups_in_force(void);
 
 /* ---- the caches of hook managers (RC19) ------------------------------------------------------
    The user's hooks run with an empty home and no network, so a manager that keeps its installed
@@ -323,6 +322,7 @@ static const char *const contain_pass_refused[] = {
 /* ---- settings ------------------------------------------------------------- */
 
 static int   contain_mode = WPE_CONTAIN_MODE_STANDARD;
+static int   contain_lookups = 1;       /* AIContainLookups: the file's choice, on by default */
 static char *contain_keep_names;        /* AIContainEnv */
 static char *contain_host_names;        /* AIHostEnv */
 static char *contain_path_allow;        /* AIContainPathAllow */
@@ -393,6 +393,50 @@ static int contain_mode_of(const WpeContainProfile *p)
 int wpe_contain_mode_file(void)
 {
  return contain_mode;
+}
+
+/** wpe_contain_lookups_from_name - Read AIContainLookups as the user wrote it: off, 0, no or false (any case) is 0. */
+int wpe_contain_lookups_from_name(const char *name)
+{
+ if (!name)
+  return 1;
+ return !(strcasecmp(name, "off") == 0 || strcasecmp(name, "0") == 0 || strcasecmp(name, "no") == 0 ||
+          strcasecmp(name, "false") == 0);
+}
+
+/** wpe_contain_lookups_name - The choice as the config file writes it. */
+const char *wpe_contain_lookups_name(int on)
+{
+ if (on)
+  return "on";
+ return "off";
+}
+
+/** wpe_contain_lookups_set - What the user's config file chose for AIContainLookups. */
+void wpe_contain_lookups_set(int on)
+{
+ contain_lookups = on != 0;
+}
+
+/**
+ * wpe_contain_lookups - Are names looked up inside a command on the open network?
+ *
+ * XWPE_AI_CONTAIN_LOOKUPS wins over the file for one session, and the choice is read at every command,
+ * so turning the box off in Options > AI takes effect at the next command, with no restart.
+ */
+int wpe_contain_lookups(void)
+{
+ const char *e = getenv(WPE_CONTAIN_ENV_LOOKUPS);
+
+ if (e && *e)
+  return wpe_contain_lookups_from_name(e);
+ return contain_lookups;
+}
+
+/** wpe_contain_lookups_file - What the config file chose, for saving it back (never the session's override). */
+int wpe_contain_lookups_file(void)
+{
+ return contain_lookups;
 }
 
 /**
@@ -5425,7 +5469,7 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
  v->streams = contain_spec_streams(spec);
  v->marks = contain_seam_marks();
  if (v->net == WPE_CONTAIN_NET_OPEN)
-  contain_dns_view(&v->dns, contain_lookups_in_force());
+  contain_dns_view(&v->dns, wpe_contain_lookups());
 }
 
 /**
@@ -9363,6 +9407,8 @@ static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSyst
 #define CONTAIN_DNS_LINKS_MAX  8
 #define CONTAIN_DNS_LINE_MAX   256
 #define CONTAIN_DNS_WORD_MAX   80
+#define CONTAIN_WORD_WEB          "web"
+#define CONTAIN_WORD_WEB_ADDRESSES "web(addresses)"
 #define CONTAIN_DNS_WHY_NO_SERVER "no IPv4 name server"
 #define CONTAIN_DNS_WHY_NO_PLACE  "no place for the resolver file"
 #define CONTAIN_DNS_WHY_LINK      "the resolver file is a link the sandbox cannot follow"
@@ -9563,12 +9609,6 @@ static int contain_dns_system(WpeContainDns *n, int lookups_on)
  return contain_dns_decide(n, CONTAIN_RESOLV_FILE, contain_state, lookups_on);
 }
 
-/** contain_lookups_in_force - Are names looked up inside a command on the open network? */
-static int contain_lookups_in_force(void)
-{
- return 1;
-}
-
 /**
  * contain_dns_view - Decide the names of a view and make the file it shows.
  * @n: receives the decision; @lookups_on: the setting.
@@ -9687,7 +9727,7 @@ const char *wpe_contain_dns_line(char *buf, size_t n)
 {
  WpeContainDns d;
 
- if (contain_dns_system(&d, contain_lookups_in_force()) != WPE_CONTAIN_DNS_NONE)
+ if (contain_dns_system(&d, wpe_contain_lookups()) != WPE_CONTAIN_DNS_NONE)
   return NULL;
  wpe_fmt_shown(buf, n, "[AI] web is on, but names cannot be looked up inside commands (%s): "
                "numeric addresses work.", d.why);
@@ -9739,9 +9779,20 @@ static void contain_report_dns(WpeContainReport *r)
 
  if (!r->net || strcmp(r->net, "open") != 0)
   return;
- contain_dns_system(&d, contain_lookups_in_force());
+ contain_dns_system(&d, wpe_contain_lookups());
  contain_dns_word(&d, word, sizeof word);
  WPE_FMT_SHOWN(r->dns, "%s", word);
+}
+
+/** wpe_contain_web_word - See we_contain.h. */
+const char *wpe_contain_web_word(void)
+{
+ WpeContainReport r;
+
+ wpe_contain_report(&wpe_contain_tool_web, &r);
+ if (r.net && strcmp(r.net, "open") == 0 && r.dns[0])
+  return CONTAIN_WORD_WEB_ADDRESSES;
+ return CONTAIN_WORD_WEB;
 }
 
 /** contain_report_namespaces - The report of a command held in namespaces. */

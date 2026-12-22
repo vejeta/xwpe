@@ -632,6 +632,19 @@ def contain_word(engine=False):
     return word
 
 
+def web_word():
+    """The word the pane header gives the web switch on this machine.
+
+    "web", except where commands get the open network and the system lists no IPv4 name server to
+    forward names to: there it is "web(addresses)" (numeric addresses only).  Read from the declared
+    facts, never a literal that a machine without an IPv4 resolver would break."""
+    import host_tools
+    if (contain_word() == "contained" and host_tools.fact_holds("open-network")
+            and host_tools.fact("resolver") == "none"):
+        return "web(addresses)"
+    return "web"
+
+
 def wait_deadline(tmo):
     """The clock time a wait of ``tmo`` seconds ends at, stretched by the
     wait scale (XWPE_TEST_WAIT_SCALE).

@@ -2493,6 +2493,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_floor_review.py \
   tests/test_ai_contain_words.py \
   tests/test_ai_contain_names.py \
+  tests/test_ai_contain_lookups.py \
   tests/test_ai_contain_host_home.py \
   tests/test_ai_contain_host_names.py \
   tests/test_ai_contain_host_note.py \
@@ -3583,6 +3584,7 @@ EXTRA_DIST = \
   tests/wayland/test_ai_diff.py \
   tests/wayland/test_ai_git_question.py \
   tests/wayland/test_ai_menu.py \
+  tests/wayland/test_ai_contain_lookups.py \
   tests/wayland/test_ai_options.py \
   tests/wayland/test_ai_pane.py \
   tests/wayland/test_ai_model_list_fit.py \
@@ -3708,6 +3710,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_diff.py \
   tests/x11/test_ai_git_question.py \
   tests/x11/test_ai_menu.py \
+  tests/x11/test_ai_contain_lookups.py \
   tests/x11/test_ai_options.py \
   tests/x11/test_ai_pane.py \
   tests/x11/test_ai_model_list_fit.py \

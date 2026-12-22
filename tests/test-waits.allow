@@ -64,7 +64,7 @@
 tests/edit_model/oracle.py WS=11
 tests/frames_compare.py WS=1
 tests/harness/job_cut.py WS=5
-tests/net_probe.py WS=2
+tests/net_probe.py WS=4
 # The rows of a held mouse button measure the editor's CPU time over a window
 # of real time (the owner has no call for "stay idle for n seconds"), and
 # let it reach the hold's wait before they send the signal; the sites are the

@@ -139,6 +139,7 @@ extern const WpeContainProfile wpe_contain_local_model;   /* an engine that talk
 /* The user's own settings, each shadowing its config key. */
 #define WPE_CONTAIN_ENV_PATH_OK  "XWPE_AI_CONTAIN_PATH_ALLOW" /* AIContainPathAllow: folders an engine's PATH keeps inside the workspace */
 #define WPE_CONTAIN_ENV_MODE     "XWPE_AI_CONTAIN"            /* strict | standard | off */
+#define WPE_CONTAIN_ENV_LOOKUPS  "XWPE_AI_CONTAIN_LOOKUPS"    /* AIContainLookups: on | off, names looked up in commands on the open network */
 #define WPE_CONTAIN_ENV_KEEP     "XWPE_AI_CONTAIN_ENV"        /* names every profile keeps */
 #define WPE_CONTAIN_ENV_HOST     "XWPE_AI_HOST_ENV"           /* names the host command keeps */
 #define WPE_CONTAIN_ENV_FSIZE    "XWPE_AI_CONTAIN_FSIZE"      /* the file-size limit in bytes (K, M, G) */
@@ -206,6 +207,14 @@ int  wpe_contain_mode_from_name(const char *name);
 const char *wpe_contain_mode_name(int mode);
 int  wpe_contain_mode(void);               /* the effective mode: the environment wins */
 int  wpe_contain_mode_file(void);          /* the mode the file chose, for saving */
+void wpe_contain_lookups_set(int on);      /* AIContainLookups: the file's choice (on is the default) */
+int  wpe_contain_lookups_from_name(const char *name);   /* "off", "0", "no" or "false" is 0, anything else 1 */
+const char *wpe_contain_lookups_name(int on);           /* "on" or "off", as the config file writes it */
+int  wpe_contain_lookups(void);            /* the effective choice: the environment wins */
+int  wpe_contain_lookups_file(void);       /* what the file chose, for saving */
+/* The word the header gives the web switch: "web", or "web(addresses)" when the network is open and
+   a command cannot look names up (the user turned lookups off, or the system has nothing to forward). */
+const char *wpe_contain_web_word(void);
 void wpe_contain_keep_names_set(const char *names);   /* AIContainEnv, comma separated, or NULL */
 void wpe_contain_host_names_set(const char *names);   /* AIHostEnv, comma separated, or NULL */
 void wpe_contain_path_allow_set(const char *folders); /* AIContainPathAllow, colon separated, or NULL */

@@ -1883,6 +1883,8 @@ static void e_opt_write_contain(FILE *opt_file)
 {
  if (wpe_contain_mode_file() != WPE_CONTAIN_MODE_STANDARD)
   fprintf(opt_file, "AIContain : %s\n", wpe_contain_mode_name(wpe_contain_mode_file()));
+ if (!wpe_contain_lookups_file())
+  fprintf(opt_file, "AIContainLookups : %s\n", wpe_contain_lookups_name(wpe_contain_lookups_file()));
  if (wpe_contain_keep_names_file())
   fprintf(opt_file, "AIContainEnv : %s\n", wpe_contain_keep_names_file());
  if (wpe_contain_path_allow_file())
@@ -1934,6 +1936,8 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
   e_ai_host_command = (value && *value) ? WpeStrdup(value) : NULL;
  } else if (WpeStrccmp("AIContain", option) == 0) {
   wpe_contain_mode_set(wpe_contain_mode_from_name(value));
+ } else if (WpeStrccmp("AIContainLookups", option) == 0) {
+  wpe_contain_lookups_set(wpe_contain_lookups_from_name(value));
  } else if (WpeStrccmp("AIContainEnv", option) == 0) {
   wpe_contain_keep_names_set(value);
  } else if (WpeStrccmp("AIHostEnv", option) == 0) {

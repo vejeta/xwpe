@@ -413,7 +413,11 @@ leaves the machine, the model stays where it is -- and the line
 `Enter / y = enable web access      n / Esc = not now`. `y` writes
 `AIWeb : on` to xwperc at once and the turn goes on; `n` answers without the
 web and asks again next time. The permanent off is the **Web access** box on
-the first row of Options > AI (`Alt-W`, beside *Enable AI assistant*). The box
+the first row of Options > AI (`Alt-W`, beside *Enable AI assistant*); under it
+the **Names in commands** box (`Alt-N`) says whether the commands the assistant
+runs can look names up (`AIContainLookups`, user-only, `XWPE_AI_CONTAIN_LOOKUPS`
+for one session; off gives addresses only and the header reads `web(addresses)`).
+The notice says so in two lines before you answer. The web box
 shows the state in force, so it tells you what the assistant will do; Ok saves
 what the box says, except that a one-session `XWPE_AI_WEB` is not turned into
 a saved setting by opening the dialog, and clearing a box you were never asked
@@ -1186,7 +1190,11 @@ project that leads out counts as outside) and judges where a path really lands:
   own, one line, never this machine's with its search list. With no IPv4 name
   server the pane says so at the first command after the switch goes on, and
   the containment report carries `dns=none(no IPv4 name server)`; numeric
-  addresses work either way.
+  addresses work either way. `AIContainLookups : off` (the box *Names in
+  commands*) gives addresses only on purpose: the report says `dns=off`. A lane
+  (`xwpe-contain`) has no state folder, so it has no resolver file of its own:
+  its report says `dns=none(no place for the resolver file)` and its commands
+  read this machine's file as before.
   A command's result holds only what the command and its own programs wrote,
   its errors with its output. What the programs the sandbox puts in front of
   it (`pasta`, `bwrap`, the helper) write goes to the trace, one
@@ -1846,6 +1854,7 @@ fixed setup:
 | `XWPE_AI_WEB` | `1` / `0`: web access for one session (`AIWeb`, asked once at first need, off by default). Governs the chat's and the agent's web tools, and what the browsing backends are launched with (see "Web access" above) |
 | `XWPE_AI_TOOL_TIMEOUT` | seconds a tool command may run before it is ended (`AIToolTimeout`, default 60) |
 | `XWPE_AI_CONTAIN` | `strict` / `standard` / `off` for one session (`AIContain`, default `standard`) |
+| `XWPE_AI_CONTAIN_LOOKUPS` | `on` / `off` for one session: names looked up in commands on the open network (`AIContainLookups`, default `on`, your own file only) |
 | `XWPE_AI_CONTAIN_ENV` | names of environment variables every assistant command keeps (`AIContainEnv`, comma separated) |
 | `XWPE_AI_CONTAIN_PATH_ALLOW` | folders (colon separated) an engine's `PATH` may keep although they lie inside the workspace (`AIContainPathAllow`) |
 | `XWPE_AI_HOST_ENV` | names the hosted command of your own keeps (`AIHostEnv`, comma separated) |

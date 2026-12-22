@@ -504,7 +504,11 @@ answers the question without the web and asks again the next time it is
 needed.  The permanent off is Options > AI (@samp{AIWeb : off}), where turning
 things off belongs, so there is no ``never'' key to hit by accident: the
 @samp{Web access} box sits on the first row of Options > AI (@kbd{Alt-W}),
-beside @samp{Enable AI assistant}.  The box shows the state in force, so it
+beside @samp{Enable AI assistant}; under it the @samp{Names in commands} box
+(@kbd{Alt-N}) says whether the commands the assistant runs can look names up
+(@pxref{Containment}).  The notice says so in two lines before you answer, and
+the pane header reads @samp{web(addresses)} instead of @samp{web} while names
+cannot be looked up.  The box shows the state in force, so it
 tells you what the assistant will do, and Ok saves what it says, with one
 exception: a one-session @env{XWPE_AI_WEB} does not become a saved setting
 just because the dialog was opened.  Clearing a box you were never asked about
@@ -1246,6 +1250,11 @@ commands; the addresses behind them stay blocked.  The file a command reads as
 with its search list.  With no IPv4 name server the pane says so at the first
 command after the switch goes on, and the containment report carries
 @samp{dns=none(no IPv4 name server)}; numeric addresses work either way.
+@code{AIContainLookups : off} (the box @samp{Names in commands}) gives addresses
+only on purpose: the report says @samp{dns=off}.  A lane (@command{xwpe-contain})
+has no state folder, so it has no resolver file of its own: its report says
+@samp{dns=none(no place for the resolver file)} and its commands read this
+machine's file as before.
 
 @strong{What a command's result holds.}  Only what the command and the
 programs it started wrote, its errors with its output.  The programs the
@@ -2473,7 +2482,7 @@ the dial or the web switch: @code{AIBackend}, @code{AIEndpoint},
 @code{AIProvider}, @code{AIProviderName}, @code{AICAFile}, @code{AISearchURL},
 @code{AIEditHook}, @code{AIHostCommand}, @code{AIHostAdapter},
 @code{AIAgentEngine}, @code{AIReadRoots}, @code{AIPolicy}, @code{AIWeb},
-@code{AIContain}, @code{AIContainEnv}, @code{AIContainPathAllow},
+@code{AIContain}, @code{AIContainLookups}, @code{AIContainEnv}, @code{AIContainPathAllow},
 @code{AIContainRead}, @code{AIHostEnv}, @code{AIHostRead}, @code{AIHostWrite}
 and @code{AIEgressHosts}.  They
 come from your own file and the @env{XWPE_AI_*} variables in every folder, and
@@ -2674,6 +2683,15 @@ environment's @env{XWPE_AI_CONTAIN} overrides it for one session.  With the
 files and the network not held yet, @code{strict} refuses every start.
 Set from the @samp{Containment} radio of @samp{Options}, @samp{AI}; the
 default, @code{standard}, is never written.
+@item AIContainLookups
+@code{on} (default) or @code{off}: whether a command on the open network can look names up through
+this machine's resolver (@pxref{Containment}).  @code{off} gives addresses only: a name fails at
+once and a numeric address still works.  Only your own file may set it (a project's @file{xwperc}
+that names it is told it may not); @env{XWPE_AI_CONTAIN_LOOKUPS} (@code{on} or @code{off})
+overrides it for one session.  Set from the @samp{Names in commands} box of @samp{Options},
+@samp{AI} (@kbd{Alt-N}); the choice holds from the next command, and only @code{off} is written.
+It has no effect where the network is not the sandbox's own (commands run with the web off, or
+without a network wrapper).
 @item AIContainEnv
 Names of environment variables every assistant command keeps, comma
 separated, for example @code{AIContainEnv : MY_SDK_HOME,LD_LIBRARY_PATH}.

@@ -48,14 +48,16 @@ COST_PROBE = ("python3 %s --quick --lookup %%s dns=%s:53 tls=%s:853 alt=%s:8053 
 LOOKUP_ONLY = "python3 %s --quick --lookup %%s" % PROBE
 
 
-def run_on_stub_host(tmp_path, monkeypatch, commands, env_extra=None, resolv_text=None, probe=False):
+def run_on_stub_host(tmp_path, monkeypatch, commands, env_extra=None, resolv_text=None, probe=False,
+                     config=None, project=None, before=None, session=None):
     """The result of each of @commands, run with the network open on a stub host.
 
     @tmp_path: the row's folder; the stub host's scripts live in a folder of
     their own beside the workspace, which is the one place a command writes;
     @env_extra: more variables for the editor (the seam); @resolv_text: what the
     host's /etc/resolv.conf says (default: the stub's own server); @probe: put
-    the network probe in the workspace.
+    the network probe in the workspace; @config: lines of the user's own xwperc
+    ([Programming] section); @project: lines of an xwperc in the start folder.
     A command with a %s gets the stand-in server's name there.
     Returns (the results, the host, the traces: the AI trace and the editor's own)."""
     folder = tmp_path / "stub"
@@ -67,10 +69,16 @@ def run_on_stub_host(tmp_path, monkeypatch, commands, env_extra=None, resolv_tex
         (folder / HOST_RESOLV_FILE).write_text(resolv_text)
     if probe:
         shutil.copyfile(os.path.join(HERE, PROBE), str(workspace / PROBE))
+    if config is not None:
+        (workspace / ".config" / "xwpe").mkdir(parents=True)
+        (workspace / ".config" / "xwpe" / "xwperc").write_text("[Programming]\n" + "\n".join(config) + "\n")
+        env_extra = dict(env_extra or {}, XDG_CONFIG_HOME="")
+    if project is not None:
+        (workspace / "xwperc").write_text("[Programming]\n" + "\n".join(project) + "\n")
     monkeypatch.setattr(wpe_driver, "WPE_BIN", host.editor)
     texts = [c % host.name if "%s" in c else c for c in commands]
     results, trace, done = run_for_results(tmp_path, texts, env_extra=dict(WEB_ON, **(env_extra or {})),
-                                           workspace=workspace)
+                                           workspace=workspace, before=before, session=session)
     if not done:
         raise RuntimeError("the run did not finish:\n" + trace)
     if len(results) != len(commands):

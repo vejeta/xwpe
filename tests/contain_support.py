@@ -109,15 +109,18 @@ def run_commands(tmp_path, commands, env_extra=None, workspace=None, session=Non
     return [read_text(o) for o in outs], trace, finished
 
 
-def run_turns(tmp_path, turns, env_extra, workspace, session=None):
+def run_turns(tmp_path, turns, env_extra, workspace, session=None, before=None):
     """Run the mock agent through @turns (tool lines) and then DONE.
 
-    Returns (the AI trace's text, whether the run finished).  The one place a
+    @before: a callable run in the live session before the assistant is asked (a dialog the row
+    drives first).  Returns (the AI trace's text, whether the run finished).  The one place a
     session of run_commands and run_for_results is made."""
     turns = list(turns) + ["DONE ran %d commands" % len(turns)]
     env = agent_env(tmp_path, "@@TURN@@".join(turns), **(env_extra or {}))
     trace = tmp_path / "ai.trace"
     with WpeSession(str(workspace), SEED, env_extra=env) as s:
+        if before:
+            before(s)
         s.key(ALT.AI); s.key("g")
         s.key("run them"); s.key("\r", delay=0.4)
         finished = wait_until_done(s, trace)
@@ -158,7 +161,7 @@ def tool_results(trace):
     return results
 
 
-def run_for_results(tmp_path, commands, env_extra=None, workspace=None):
+def run_for_results(tmp_path, commands, env_extra=None, workspace=None, before=None, session=None):
     """Run each shell command as the model's `run_command` and return what the
     model was told of each (the tool result), the AI trace and whether the run finished.
 
@@ -168,7 +171,7 @@ def run_for_results(tmp_path, commands, env_extra=None, workspace=None):
     workspace = workspace or tmp_path
     turns = ["TOOL run_command %s%s" % ((GIT_MARK, c[len(GIT_MARK):]) if c.startswith(GIT_MARK) else ("", c))
              for c in commands]
-    trace, finished = run_turns(tmp_path, turns, env_extra, workspace)
+    trace, finished = run_turns(tmp_path, turns, env_extra, workspace, session=session, before=before)
     return tool_results(trace), trace, finished
 
 

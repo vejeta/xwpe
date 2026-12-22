@@ -32,6 +32,7 @@ static const e_opt_user_only e_opt_user_only_keys[] = {
  {OPT_SECTION_PROGRAMMING, "AIPolicy"},
  {OPT_SECTION_PROGRAMMING, "AIWeb"},
  {OPT_SECTION_PROGRAMMING, "AIContain"},
+ {OPT_SECTION_PROGRAMMING, "AIContainLookups"},
  {OPT_SECTION_PROGRAMMING, "AIContainEnv"},
  {OPT_SECTION_PROGRAMMING, "AIHostEnv"},
  {OPT_SECTION_PROGRAMMING, "AIHostRead"},
