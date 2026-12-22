@@ -2106,7 +2106,9 @@ TESTS += tests/check-window-closed.sh
 
 # One owner of what the process table says: tests/procinfo.py.  No test file
 # builds a ps(1) argument vector of its own; tests/check-test-processes.sh
-# fails on one that is not in tests/test-processes.allow, with its pass.
+# fails on one that is not in tests/test-processes.allow, with its pass.  It
+# also refuses a Popen outside tests/gui_owner.py, a run without a deadline
+# and a copy of the machine's environment.
 TESTS += tests/check-test-processes.sh
 
 # One owner of the display state a graphical row starts from:

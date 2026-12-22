@@ -2147,10 +2147,15 @@ def test_a_killed_run_leaves_no_server_and_no_editor(suite, tmp_path, request):
     values = run.record["values"]
     tmpdir, runtime = values["TMPDIR"], values["XDG_RUNTIME_DIR"]
     assert os.path.isdir(tmpdir) and os.path.isdir(runtime), \
-        "the kill ended nothing, so the editor's folders are still there"
+        "the kill ended nothing, so the editor's folders are still there: " \
+        "TMPDIR %s %s, runtime %s %s; %s" % (
+            tmpdir, os.path.isdir(tmpdir), runtime, os.path.isdir(runtime),
+            _describe_after(run))
     run.end()
-    assert not os.path.exists(tmpdir), "the editor's TMPDIR outlived the run"
-    assert not os.path.exists(runtime), "the compositor's runtime folder outlived the run"
+    assert not os.path.exists(tmpdir), \
+        "the editor's TMPDIR outlived the run: " + _describe_after(run)
+    assert not os.path.exists(runtime), \
+        "the compositor's runtime folder outlived the run: " + _describe_after(run)
 
 
 # @scenario SC-harness-owner-36

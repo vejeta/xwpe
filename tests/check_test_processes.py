@@ -63,6 +63,26 @@ Popen starts).  multiprocessing and ProcessPoolExecutor are refused in every
 test file by rule TA of tests/check_test_threads.py.  A count in the allow
 file says why the row forks, and may only fall.
 
+Rule HO: no Popen outside tests/gui_owner.py.  A process a row starts with
+subprocess.Popen (by any import spelling) is started with the machine's
+environment, ended by whatever the row remembers to do, and unknown to the
+owner's ledger.  The owner's launch, run_tool, run_nested and Terminal.start
+start it, bound it and end it on every exit path.  A count in the allow file
+says why the row holds the process itself (a stand-in whose parent must be
+pytest, a sandbox helper under test, a program that is not a tool of the
+farm), and may only fall.
+
+Rule HT: no run without a deadline.  A call of subprocess.run, call,
+check_call or check_output carries a timeout= keyword, or takes its keywords
+as ** from a caller that gives one.  A tool that hangs hangs the row, then
+the job.  The owner's run_tool bounds a tool by a scaled deadline of its own.
+
+Rule HE: no copy of the machine's environment.  os.environ.copy(),
+dict(os.environ, ...), {**os.environ, ...} and env=os.environ hand every
+variable of the machine (the display, the bus, the keys) to a process the
+owner never saw.  tool_env and the owner's launchers build the environment
+from an allow-list, and a row that needs one more variable names it.
+
 The sites that remain are counted per file and rule in
 tests/test-processes.allow (`file rule count pass`); a count may only fall,
 and a line above the measurement is stale and fails.  The files of
@@ -97,8 +117,19 @@ RULE_NESTED_ROOT = "HC"
 RULE_SIGNAL = "HD"
 RULE_PROC_PATH = "HP"
 RULE_FORK = "HS"
+RULE_POPEN = "HO"
+RULE_NO_TIMEOUT = "HT"
+RULE_ENV_COPY = "HE"
 RULES = (RULE_PS_ARGV, RULE_NAME_RULE, RULE_NESTED_ROOT, RULE_SIGNAL,
-         RULE_PROC_PATH, RULE_FORK)
+         RULE_PROC_PATH, RULE_FORK, RULE_POPEN, RULE_NO_TIMEOUT,
+         RULE_ENV_COPY)
+# The calls that wait for a process and so need a deadline of their own.
+BOUNDED_CALLS = ("subprocess.run", "subprocess.call", "subprocess.check_call",
+                 "subprocess.check_output")
+POPEN_CALL = "subprocess.Popen"
+ENVIRON_NAME = "os.environ"
+TIMEOUT_KEYWORD = "timeout"
+ENVIRON_COPY_CALL = "os.environ.copy"
 # Calls that make a child of this process without a Popen.  The os.spawn*
 # family forks in Python (os._spawnvef) and leaves a P_NOWAIT child to the
 # caller.  multiprocessing and ProcessPoolExecutor are refused by rule TA of
@@ -110,6 +141,15 @@ FORK_CALLS = ("os.fork", "os.forkpty", "pty.fork", "os.posix_spawn",
 # The one file whose registry covers every other start.
 FORK_OWNER_FILE = os.path.join("tests", "gui_owner.py")
 RULE_ADVICE = {
+    RULE_POPEN: "start it through tests/gui_owner.py (launch, run_tool, "
+                "run_nested, Terminal.start) so it is on the ledger and ended "
+                "on every exit path, or count the site, with its reason, in "
+                "the allow file",
+    RULE_NO_TIMEOUT: "give the call a timeout=, or run the tool through "
+                     "gui_owner.run_tool, which bounds it by a scaled deadline",
+    RULE_ENV_COPY: "build the environment with gui_owner.tool_env (or give "
+                   "run_tool extra_env=) and name any variable of the machine "
+                   "the row needs in inherit=",
     RULE_FORK: "start the child with subprocess.Popen so the owner's registry "
                "sees it, or count the site, with its reason, in the allow file",
     RULE_SIGNAL: "end it through procinfo.end_group or procinfo.end_pid, "
@@ -221,8 +261,8 @@ CANARIES = {
                               'kill -1 123\n'
                               'kill -TERM "$pid"\n', None),
     "signal_argv_clean.py": ('import os, subprocess\n'
-                             'subprocess.run(["kill", "-9", str(pid)])\n'
-                             'subprocess.run(["kill", "-TERM", "123"])\n'
+                             'subprocess.run(["kill", "-9", str(pid)], timeout=5)\n'
+                             'subprocess.run(["kill", "-TERM", "123"], timeout=5)\n'
                              'os.system("kill -1 123")\n'
                              'def end(proc):\n'
                              '    pid = proc.pid\n'
@@ -256,6 +296,55 @@ CANARIES = {
     "fork_spawnlp.py": ('from os import spawnlp\n'
                         'spawnlp(os.P_NOWAIT, "sleep", "sleep", "9")\n',
                         RULE_FORK),
+    "popen_plain.py": ('import subprocess\n'
+                       'subprocess.Popen(["sleep", "9"])\n', RULE_POPEN),
+    "popen_from.py": ('from subprocess import Popen\n'
+                      'Popen(["sleep", "9"])\n', RULE_POPEN),
+    "popen_alias.py": ('import subprocess as sp\n'
+                       'sp.Popen(["sleep", "9"])\n', RULE_POPEN),
+    "popen_from_as.py": ('from subprocess import Popen as P\n'
+                         'P(["sleep", "9"])\n', RULE_POPEN),
+    "timeout_run.py": ('import subprocess\n'
+                       'subprocess.run(["true"])\n', RULE_NO_TIMEOUT),
+    "timeout_call.py": ('import subprocess\n'
+                        'subprocess.call(["true"])\n', RULE_NO_TIMEOUT),
+    "timeout_check_call.py": ('import subprocess\n'
+                              'subprocess.check_call(["true"])\n',
+                              RULE_NO_TIMEOUT),
+    "timeout_check_output.py": ('import subprocess\n'
+                                'subprocess.check_output(["true"])\n',
+                                RULE_NO_TIMEOUT),
+    "timeout_from.py": ('from subprocess import run\n'
+                        'run(["true"], check=True)\n', RULE_NO_TIMEOUT),
+    "timeout_alias.py": ('import subprocess as sp\n'
+                         'sp.run(["true"], capture_output=True)\n',
+                         RULE_NO_TIMEOUT),
+    "environ_copy.py": ('import os\n'
+                        'env = os.environ.copy()\n', RULE_ENV_COPY),
+    "environ_dict.py": ('import os\n'
+                        'env = dict(os.environ, A="1")\n', RULE_ENV_COPY),
+    "environ_star.py": ('import os\n'
+                        'env = {**os.environ, "A": "1"}\n', RULE_ENV_COPY),
+    "environ_keyword.py": ('import os\n'
+                           'run(["true"], env=os.environ)\n', RULE_ENV_COPY),
+    "environ_from.py": ('from os import environ\n'
+                        'env = dict(environ)\n', RULE_ENV_COPY),
+    "environ_from_copy.py": ('from os import environ as e\n'
+                             'env = e.copy()\n', RULE_ENV_COPY),
+    "owned_clean.py": ('import os, subprocess\n'
+                       'import gui_owner\n'
+                       '"""subprocess.Popen(x) and os.environ.copy() in a '
+                       'docstring."""\n'
+                       '# subprocess.run(x) and dict(os.environ) in a comment\n'
+                       'NAME = "subprocess.Popen"\n'
+                       'subprocess.run(["true"], timeout=5)\n'
+                       'subprocess.check_output(["true"], timeout=T)\n'
+                       'subprocess.run(["true"], **how)\n'
+                       'home = os.environ.get("HOME")\n'
+                       'key = os.environ["PATH"]\n'
+                       'gui_owner.run_tool(["true"], 5)\n'
+                       'env = gui_owner.tool_env(extra_env={"A": "1"})\n',
+                       None),
     "gui_owner.py": ('import os\npid = os.fork()\n', None),
     "fork_clean.py": ('"""os.fork() in a docstring."""\n'
                       'import os, subprocess\n'
@@ -263,7 +352,7 @@ CANARIES = {
                       'subprocess.Popen(["sleep", "1"], start_new_session=True)\n'
                       'subprocess.Popen(["sleep", "1"], process_group=0)\n'
                       'subprocess.Popen(["sleep", "1"], preexec_fn=os.setsid)\n'
-                      'NAME = "os.fork"\n', None),
+                      'NAME = "os.fork"\n', RULE_POPEN),
     "proc_clean.py": ('"""Reads /proc on Linux."""\n'
                       '# the /proc folder of the process\n'
                       'x = 1\n', None),
@@ -274,6 +363,12 @@ CANARIES = {
                  'CC = ["cc", "-E", "x.c"]\n'
                  'ok = procinfo.children_running(1, prog)\n', None),
 }
+
+
+# A canary that is an offence of one rule and must stay silent for another: a
+# Popen that makes its own session or group is a start of rule HO, never a
+# child made without a Popen (rule HS).
+SILENT_RULES = {"fork_clean.py": RULE_FORK}
 
 
 def _is_ps_argv(node):
@@ -477,6 +572,50 @@ def _fork_hit(node, aliases):
             and check_test_real_tools._call_name(node, aliases) in FORK_CALLS)
 
 
+def _is_environ(node, aliases):
+    """True for os.environ, by either import spelling."""
+    name = check_test_real_tools._dotted(node)
+    head, _, rest = name.partition(".")
+    target = aliases.get(head)
+    if target:
+        name = "%s.%s" % (target, rest) if rest else target
+    return name == ENVIRON_NAME
+
+
+def _environ_copy_hit(node, aliases):
+    """True for a copy of the machine's environment: os.environ.copy(),
+    dict(os.environ, ...), {**os.environ, ...}, or os.environ given as the
+    env= of a call."""
+    if isinstance(node, ast.Dict):
+        return any(key is None and _is_environ(value, aliases)
+                   for key, value in zip(node.keys, node.values))
+    if not isinstance(node, ast.Call):
+        return False
+    if check_test_real_tools._call_name(node, aliases) == ENVIRON_COPY_CALL:
+        return True
+    if _called_name(node) == "dict" and node.args:
+        return _is_environ(node.args[0], aliases)
+    return any(kw.arg == "env" and _is_environ(kw.value, aliases)
+               for kw in node.keywords)
+
+
+def _unbounded_call_hit(node, aliases):
+    """True for subprocess.run/call/check_call/check_output with no timeout=
+    and no ** that could carry one."""
+    if not isinstance(node, ast.Call):
+        return False
+    if check_test_real_tools._call_name(node, aliases) not in BOUNDED_CALLS:
+        return False
+    return all(kw.arg is not None and kw.arg != TIMEOUT_KEYWORD
+               for kw in node.keywords)
+
+
+def _popen_hit(node, aliases):
+    """True for a call of subprocess.Popen, by any import spelling."""
+    return (isinstance(node, ast.Call)
+            and check_test_real_tools._call_name(node, aliases) == POPEN_CALL)
+
+
 def offences(source, name="<source>"):
     """{rule: [line, ...]} for the Python @source."""
     tree = ast.parse(source, filename=name)
@@ -489,6 +628,13 @@ def offences(source, name="<source>"):
             continue
         if name != FORK_OWNER_FILE and _fork_hit(node, aliases):
             found[RULE_FORK].append(line)
+        if name != FORK_OWNER_FILE:
+            if _popen_hit(node, aliases):
+                found[RULE_POPEN].append(line)
+            if _unbounded_call_hit(node, aliases):
+                found[RULE_NO_TIMEOUT].append(line)
+            if _environ_copy_hit(node, aliases):
+                found[RULE_ENV_COPY].append(line)
         if _is_ps_argv(node):
             found[RULE_PS_ARGV].append(line)
         if _name_rule_hit(node, docstrings):
@@ -638,6 +784,10 @@ def selftest():
             with open(os.path.join(root, "tests", name), "w") as fh:
                 fh.write(text)
         found = scan(root)
+    for name, rule in SILENT_RULES.items():
+        if (os.path.join("tests", name), rule) in found:
+            blind.append("selftest: the scan named %s under %s, which a "
+                         "start with its own session or group is not" % (name, rule))
     for name, (_text, rule) in CANARIES.items():
         rel = os.path.join("tests", name)
         if rule is None:
