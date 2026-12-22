@@ -61,6 +61,7 @@ MAY_CLOSERS='we_ai_ui.c:ai_compose_run -- only the confirmed compose action clos
 we_edit.c:e_tst_dfkt -- only a dispatched close action closes its window
 we_edit.c:e_edit_open -- only a refused file drops the window being opened
 we_fl_unix.c:WpeHandleFileManager -- only transcript saving closes the input window
+we_fl_unix.c:fm_left_behind -- only the add manager closes its window, and nothing of it is read after
 we_opt.c:e_clear_desk -- the user may refuse a save and keep the window
 we_wind.c:e_sv_window -- only the selected window-list action closes its argument'
 

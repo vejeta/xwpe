@@ -164,7 +164,8 @@ we_xterm.c|r9:wpe_x_dump_ppm|1|keep|a test screen dump
 # own options for its lifetime and put them back in the same function.
 we_fl_unix.c|r10:WpeFileManagerOptions|1|keep|the options dialog
 we_fl_unix.c|r10:WpeFileManagerReturnHome|1|keep|the options of one dialog, put back by the same function
-we_fl_unix.c|r10:WpeHandleFileManager|8|keep|the options of one dialog, put back by the same function
+we_fl_unix.c|r10:WpeHandleFileManager|7|keep|the options of one dialog, put back by the same function
+we_fl_unix.c|r10:fm_left_behind|1|keep|the options of the manager, put back when its window is left
 we_main.c|r10:ECNT_Init|1|keep|the defaults
 we_opt.c|r10:WpeReadGeneral|1|keep|the saved options
 

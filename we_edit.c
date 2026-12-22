@@ -1609,7 +1609,9 @@ static int e_key_wait(void)
 
  if (e_key_given_back(&c))
   return(c);
- return(e_getch());
+ c = e_getch();
+ wpe_paint_key_read(c);   /* a kept notice waits for a pause after this key */
+ return(c);
 }
 
 /** e_paint_read_folded - The next key, folded for @context: the one read
@@ -1985,16 +1987,88 @@ static unsigned long e_paint_top_count(void)
  * e_paint_show_notice - A notice the key loop's turn shows.
  * @text: what the user is to read; @kind: what its box answers.
  *
- * The screen's owner calls this from the turn of a key loop, with no callback
- * running and nothing on the screen, which is where a box that says what a
- * background task reported belongs: the File Manager, a list window and the
- * empty desk serve it as a text window does.  Nothing keeps a notice yet, so
- * there is nothing to show.
+ * The screen's owner calls this between two keys, with no callback running and
+ * nothing over the screen, which is where the box of what a background task
+ * reported belongs.  Nothing in the editor keeps a notice yet but the test's
+ * desk-work seam.
  */
 static void e_paint_show_notice(const char *text, int kind)
 {
- (void)text;
- (void)kind;
+ e_error((char *)text, kind, WpeEditor->fb);
+}
+
+/**
+ * e_paint_top_window - The window the user is looking at, for the owner to
+ * compare; NULL on the empty desk.
+ */
+static const void *e_paint_top_window(void)
+{
+ return(e_window_top(WpeEditor));
+}
+
+/* The desk-work seam (we_testseam.h): the work a test asks, with no key
+   pressed, by writing to the fifo of XWPE_UI_HOLD=desk-work-quiet=<fifo>. */
+#define E_TEST_DESK_NOTICE      "desk work notice"
+#define E_TEST_DESK_HOLD        "desk-work"
+#define E_TEST_DESK_KEEPS       1
+#define E_TEST_DESK_ASKS        2
+#define E_TEST_DESK_ASKS_TEXT   3
+#define E_TEST_DESK_ENDS_TOP    4
+#define E_TEST_DESK_RAISES      5
+#define E_TEST_SOURCE_WINDOW    1
+
+/** e_test_desk_work_ran - Work that needs no text window ran. */
+static void e_test_desk_work_ran(void *data)
+{
+ (void)data;
+ wpe_ui_trace("test desk work ran");
+}
+
+/** e_test_desk_text_work_ran - Work that needs a text window ran. */
+static void e_test_desk_text_work_ran(void *data)
+{
+ (void)data;
+ wpe_ui_trace("test desk text work ran");
+}
+
+/** e_test_desk_ends_top - Work that ends the window on top. */
+static void e_test_desk_ends_top(void *data)
+{
+ FENSTER *top = e_window_top(WpeEditor);
+
+ (void)data;
+ wpe_ui_trace("test desk work ends the window on top");
+ if (top)
+  e_window_close(top);
+}
+
+/** e_test_desk_raises_source - Work that raises the first window. */
+static void e_test_desk_raises_source(void *data)
+{
+ (void)data;
+ wpe_ui_trace("test desk work raises the source window");
+ if (WpeEditor->mxedt >= 1)
+  e_switch_window(E_TEST_SOURCE_WINDOW, WpeEditor->f[WpeEditor->mxedt]);
+}
+
+/**
+ * e_paint_test_desk_work - The test wrote to the fifo: ask the work its fault
+ * names, from the loop's callback.
+ */
+static void e_paint_test_desk_work(void)
+{
+ int what = wpe_test_fault_count(WPE_TEST_FAULT_DESK_WORK);
+
+ if (what == E_TEST_DESK_KEEPS)
+  wpe_paint_notice_keep(E_TEST_DESK_NOTICE, WPE_PAINT_NOTICE_COUNT);
+ if (what == E_TEST_DESK_ASKS_TEXT)
+  wpe_paint_at_turn(e_test_desk_text_work_ran, NULL, "test text work");
+ if (what == E_TEST_DESK_ASKS || what == E_TEST_DESK_ASKS_TEXT)
+  wpe_paint_at_every_turn(e_test_desk_work_ran, NULL, "test desk work");
+ if (what == E_TEST_DESK_ENDS_TOP)
+  wpe_paint_at_every_turn(e_test_desk_ends_top, NULL, "test desk work");
+ if (what == E_TEST_DESK_RAISES)
+  wpe_paint_at_every_turn(e_test_desk_raises_source, NULL, "test desk work");
 }
 
 /**
@@ -2011,10 +2085,12 @@ void e_paint_desk_ready(void)
   e_paint_handed_key, e_paint_take_resize, e_paint_flush,
   e_paint_read_window_key, e_paint_settle_typed, e_paint_typed_take,
   e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key,
-  e_paint_show_notice
+  e_paint_show_notice, e_paint_top_window
  };
 
  wpe_paint_desk_set(&desk);
+ if (wpe_test_fault_count(WPE_TEST_FAULT_DESK_WORK) != 0)
+  wpe_paint_hold_watch(E_TEST_DESK_HOLD, e_paint_test_desk_work);
  /* One voice for every refusal of a command that needs text, so a prefix
     letter, a function key and a menu row all say it the same way and only
     once for the key the user pressed. */

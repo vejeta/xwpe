@@ -244,13 +244,15 @@ int e_fl_sel_len(FLWND *fw)
  * What the user gets: a list that is a window of its own (the project list,
  * the window list) answers the style's window keys (in the Modern style
  * Ctrl-Space completes, and says why when the list holds no text).  A list
- * that belongs to a box (a panel of the File Manager, the history dropdown
- * of a field) reads its keys as the box does.
- * Return: the key, or a mouse code below zero.
+ * that belongs to the File Manager reads as a panel does, and the history
+ * dropdown of a field, which is a box, reads as a box does.
+ * Return: the key, a mouse code below zero, 0 when desk work ran and the
+ * panel is still in front, or WPE_TOP_CHANGED when it no longer is.
  */
 static int e_file_window_key(FLWND *fw)
 {
    if(fw->f->dtmd == DTMD_DATA) return(wpe_paint_window_getch());
+   if(fw->f->dtmd == DTMD_FILEMANAGER) return(wpe_paint_panel_getch());
    return(wpe_paint_modal_getch());
 }
 
@@ -279,6 +281,12 @@ int e_file_window(int sw, FLWND *fw, int ft, int fz)
 #else
       c = e_file_window_key(fw);
 #endif
+      /* The window this list belongs to is no longer on top: leave at once,
+         before anything of it is touched, because it may be gone. */
+      if(c == WPE_TOP_CHANGED) return(c);
+      /* Desk work ran and the window is still in front: draw and read again,
+         also with an empty list, where 0 would otherwise read as Esc. */
+      if(c == 0) continue;
       /* Empty list: there is nothing to navigate, but still hand the key
          back so commands like Add (AltA) work on a new, empty project. */
       if(fw->df->anz <= 0) return(c ? c : WPE_ESC);

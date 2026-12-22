@@ -115,7 +115,7 @@ KEPT_CALLS='wpe_paint_keys_hold wpe_paint_keys_wait_key wpe_paint_keys_release'
 DOOR_FILE=we_edit.c
 DOOR_GIVE=e_key_given_back
 DOOR_WAIT=e_key_wait
-READERS='wpe_paint_modal_getch wpe_paint_window_getch wpe_paint_letter_getch wpe_paint_box_key e_opt_getch e_opt_read_key'
+READERS='wpe_paint_modal_getch wpe_paint_window_getch wpe_paint_panel_getch wpe_paint_letter_getch wpe_paint_box_key e_opt_getch e_opt_read_key'
 
 . "$(dirname "$0")/workdir.sh"
 work_dir question-typeahead $BAD

@@ -111,7 +111,7 @@ SELFTEST=0
 ALLOW=
 ROOTS_OF=
 # The canaries the script plants: a count below it means one was removed.
-CANARIES_WANTED=23
+CANARIES_WANTED=26
 SRCDIR=${srcdir:-.}
 HERE=$(dirname "$0")
 BAD=1
@@ -143,7 +143,7 @@ DOOR='wpe_paint_request wpe_paint_show'
 # edge, for every rule.
 KEY_DOORS='wpe_paint_at_turn wpe_paint_at_every_turn wpe_paint_key_work wpe_paint_end_work'
 # The key readers: the owner's reads, and the raw one of the display table.
-READERS='wpe_paint_modal_getch wpe_paint_window_getch wpe_paint_letter_getch wpe_paint_loop_key wpe_paint_loop_user_key wpe_paint_ask_key wpe_paint_box_key wpe_paint_keys_wait_key e_getch'
+READERS='wpe_paint_modal_getch wpe_paint_window_getch wpe_paint_panel_getch wpe_paint_letter_getch wpe_paint_loop_key wpe_paint_loop_user_key wpe_paint_ask_key wpe_paint_box_key wpe_paint_keys_wait_key e_getch'
 # Files that are the owner or a display: they draw by right.
 NOT_SCANNED='we_paint.c we_layout.c we_term.c we_xterm.c WeXterm.c we_wayland.c we_xbackbuf.c we_grid.c we_render_cairo.c we_render_glyphs.c we_xcells.c'
 # The menu tables: a function named there runs because the user chose its
@@ -445,6 +445,10 @@ scan() {
     # function f, each with one chain, root first and f last.  What a pass
     # that moves a reader behind a key door must see empty.
     function print_roots_of(f,   head, g, chain, p) {
+      if (!(f in rdefs)) {
+        printf "ROOTSUNKNOWN\t%s\n", f
+        return
+      }
       walk_roots(f)
       for (head = 1; head <= wlast; head++) {
         g = wq[head]
@@ -556,12 +560,18 @@ canary_fail() {
 #   read2   planted_reader must be named by K2 and not by K1 (a replay)
 #   quiet   neither the paint rule nor K1 nor K2 may name anything
 #   chain   --roots planted_reader must print cb > middle > planted_reader
+#   chainreplay  the same for a replay root: middle > planted_reader
+#   unknown --roots of a name the source does not define must be refused
 canary() {
   CANARIES=$((CANARIES + 1))
   plant "$1" "$3"
   EXEMPT=
   ROOTS_SAVED=$ROOTS_OF
-  if [ "$2" = chain ]; then ROOTS_OF=planted_reader; else ROOTS_OF=; fi
+  case $2 in
+    chain|chainreplay) ROOTS_OF=planted_reader ;;
+    unknown) ROOTS_OF=no_such_function ;;
+    *) ROOTS_OF= ;;
+  esac
   scan "$WORK/plant.$1/we_plant.c" > "$WORK/plant.$1/facts"
   ROOTS_OF=$ROOTS_SAVED
   case $2 in
@@ -586,6 +596,14 @@ canary() {
       awk -F'\t' '$1 == "ROOTSOF" && $2 == "callback" && $3 == "cb > middle > planted_reader" { f = 1 } END { exit !f }' \
         "$WORK/plant.$1/facts" ||
         canary_fail "$1" "--roots did not print the planted chain" ;;
+    chainreplay)
+      awk -F'\t' '$1 == "ROOTSOF" && $2 == "replay" && $3 == "middle > planted_reader" { f = 1 } END { exit !f }' \
+        "$WORK/plant.$1/facts" ||
+        canary_fail "$1" "--roots did not print the planted replay chain" ;;
+    unknown)
+      awk -F'\t' '$1 == "ROOTSUNKNOWN" && $2 == "no_such_function" { f = 1 } END { exit !f }' \
+        "$WORK/plant.$1/facts" ||
+        canary_fail "$1" "--roots did not refuse a name nothing defines" ;;
   esac
 }
 
@@ -679,6 +697,15 @@ void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
   canary gateandcall read1 'static void planted_reader(void) { wpe_paint_modal_getch(); }
 static void cb(void *d) { wpe_paint_key_work(planted_reader, 0, "x"); planted_reader(); }
 void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
+  canary everyturnarg quiet 'static void planted_painter(void *d) { e_schirm(0, 0); wpe_paint_modal_getch(); }
+static void cb(void *d) { wpe_paint_at_every_turn(planted_painter, 0, "x"); }
+void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
+  canary rootsreplay chainreplay 'static void planted_reader(void) { wpe_paint_modal_getch(); }
+static void middle(void) { planted_reader(); }
+static void cb(void) { wpe_paint_request(middle, 0, "x"); }'
+  canary rootsunknown unknown 'static void planted_reader(void) { wpe_paint_modal_getch(); }
+static void cb(void *d) { planted_reader(); }
+void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
   canary rootschain chain 'static void planted_reader(void) { wpe_paint_modal_getch(); }
 static void middle(void) { planted_reader(); }
 static void cb(void *d) { middle(); }
@@ -713,6 +740,10 @@ FILES=$(source_files "$SRCDIR")
 scan $FILES > "$WORK/facts"
 
 if [ -n "$ROOTS_OF" ]; then
+  if grep -q '^ROOTSUNKNOWN' "$WORK/facts"; then
+    echo "check-callback-paints: --roots: no function named $ROOTS_OF is defined in the scanned sources" >&2
+    exit $BAD
+  fi
   awk -F'\t' '$1 == "ROOTSOF" { print $2 ": " $3 }' "$WORK/facts"
   exit 0
 fi

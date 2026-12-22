@@ -1081,12 +1081,48 @@ static FILE *fm_open_block_source(const char *name, WpeReadOutcome *o)
   return(wpe_read_stream_open(name, &ask, o));
 }
 
+/* The manager's mode that adds files to a project (b->sw). */
+#define FM_MODE_ADD 5
+
+/**
+ * fm_left_behind - The File Manager's window is no longer the one in front.
+ * @cn: the editor's windows; @f: the manager's window, which may be gone;
+ * @sw: the manager's mode, kept at entry; @svmode: the options saved at entry
+ * or -1; @svdir: the folder saved at entry or NULL, freed here.
+ *
+ * Work that needs no text window (a notice, what follows a build) can end the
+ * window the manager holds or put another in front while it waits for a key.
+ * The manager then leaves as it does when the user switches windows: the
+ * folder and options it saved come back, and the add manager closes.  Nothing
+ * of the window is read.
+ * Return: 0, the manager's answer for a window left.
+ */
+static int fm_left_behind(ECNT *cn, FENSTER *f, int sw, int svmode, char *svdir)
+{
+  char *dirtmp;
+
+  if(svdir != NULL)
+  {
+    fm_change_folder(cn, NULL, svdir);
+    dirtmp = WpeGetCurrentDir(cn);
+    FREE(cn->dirct);
+    cn->dirct = dirtmp;
+    FREE(svdir);
+  }
+  if(sw == FM_MODE_ADD)
+    (void)e_window_close(f);
+  if(svmode >= 0)
+    cn->flopt = svmode;
+  return(0);
+}
+
 int WpeHandleFileManager(ECNT * cn)
 {
   FENSTER        *f = cn->f[cn->mxedt], *fe = NULL;
   WpeEolInfo      read_info;
   WpeReadOutcome  read_out;
   FLBFFR         *b = e_window_files(f);
+  int             sw;                 /* b->sw, kept: b may be gone when a read returns */
   BUFFER         *be = NULL;
   SCHIRM         *se = NULL;
   int             c = AltC, i, j;
@@ -1106,6 +1142,7 @@ int WpeHandleFileManager(ECNT * cn)
   /* check whether we really get a file-manager window here */
   if(f->dtmd != DTMD_FILEMANAGER)
     return(0);
+  sw = b->sw;
 
   if(f->save == 1)
   {
@@ -1147,10 +1184,6 @@ int WpeHandleFileManager(ECNT * cn)
   /* go until quit */
   while(c != WPE_ESC)
   {
-    /* What a background task reported (an error, what follows a build) is
-       shown between two keys here too: this loop has no text window, so the
-       screen's owner serves the work that needs none. */
-    wpe_paint_turn();
     /* draw out dir tree and file list windows */
     e_pr_file_window(b->fw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
     e_pr_file_window(b->dw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
@@ -1165,6 +1198,8 @@ int WpeHandleFileManager(ECNT * cn)
            result file copied into b->rdfile, max 79 char + '\0' */
         c = e_schr_lst_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, b->xfd + 1, 79,
                            f->fb->fr.fb, f->fb->fz.fb, &f->ed->fdf, f);
+        if(c == WPE_TOP_CHANGED)
+          return(fm_left_behind(cn, f, sw, svmode, svdir));
 
         /* determine the entered filename, going backward */
         for(i = strlen(b->rdfile); i >= 0 && b->rdfile[i] != DIRC; i--)
@@ -1268,6 +1303,11 @@ int WpeHandleFileManager(ECNT * cn)
 
         c = e_schr_lst_wsv(dirtmp, f->a.x + b->xda, f->a.y + 3, b->xdd + 1, WPE_PATH_FIELD_MAX,
                            f->fb->fr.fb, f->fb->fz.fb, &f->ed->ddf, f);
+        if(c == WPE_TOP_CHANGED)
+        {
+          WpeFree(dirtmp);
+          return(fm_left_behind(cn, f, sw, svmode, svdir));
+        }
         FREE(f->dirct);
         f->dirct = WpeStrdup(dirtmp);
         WpeFree(dirtmp);
@@ -1295,6 +1335,8 @@ int WpeHandleFileManager(ECNT * cn)
       case AltT:
         cold = c;
         c = e_file_window(1, b->dw, f->fb->ft.fb, f->fb->fz.fb);
+        if(c == WPE_TOP_CHANGED)
+          return(fm_left_behind(cn, f, sw, svmode, svdir));
 #if  MOUSE
         if(c == MBKEY)         /* handle mouse actions in the window */
           c = WpeMngMouseInFileManager(f);
@@ -1338,6 +1380,8 @@ int WpeHandleFileManager(ECNT * cn)
         }
         cold = c;
         c = e_file_window(1, b->fw, f->fb->ft.fb, f->fb->fz.fb);
+        if(c == WPE_TOP_CHANGED)
+          return(fm_left_behind(cn, f, sw, svmode, svdir));
 #if  MOUSE
         if(c == MBKEY)
           c = WpeMngMouseInFileManager(f);
@@ -1473,6 +1517,11 @@ int WpeHandleFileManager(ECNT * cn)
           /* make the file name editable */
           c = e_schreib_leiste(ftmp, b->fw->xa, b->fw->ya + b->fw->nf - b->fw->ia,
                                b->fw->xe - b->fw->xa, WPE_PATH_FIELD_MAX, f->fb->fr.fb, f->fb->fz.fb);
+          if(c == WPE_TOP_CHANGED)
+          {
+            FREE(ftmp);
+            return(fm_left_behind(cn, f, sw, svmode, svdir));
+          }
           if(c == WPE_CR)
           {
             if(j == AltM)
@@ -1517,6 +1566,11 @@ int WpeHandleFileManager(ECNT * cn)
           /* make the name editable */
           c = e_schreib_leiste(ftmp, b->dw->xa, b->dw->ya + b->dw->nf - b->dw->ia,
                                b->dw->xe - b->dw->xa, WPE_PATH_FIELD_MAX, f->fb->fr.fb, f->fb->fz.fb);
+          if(c == WPE_TOP_CHANGED)
+          {
+            FREE(ftmp);
+            return(fm_left_behind(cn, f, sw, svmode, svdir));
+          }
           if(c == WPE_CR)
           {
             if(j == AltM)
@@ -2005,21 +2059,7 @@ int WpeHandleFileManager(ECNT * cn)
            like the non-project modes do above. Without this the add-to-
            project manager ignores such keys and spins. */
         else if(!e_tst_dfkt(f, c) || (WpeIsProg() && !e_prog_switch(f, c)))
-        {
-          if(svdir != NULL)
-          {
-            fm_change_folder(cn, NULL, svdir);
-            dirtmp = WpeGetCurrentDir(cn);
-            FREE(cn->dirct);
-            cn->dirct = dirtmp;
-            FREE(svdir);
-            svdir = NULL;
-          }
-          (void)e_window_close(f);
-          if(svmode >= 0)
-            cn->flopt = svmode;
-          return(0);
-        }
+          return(fm_left_behind(cn, f, sw, svmode, svdir));
         c = cold;
         break;
     }
@@ -4600,9 +4640,6 @@ int e_data_eingabe(ECNT * cn)
   }
   while(c != WPE_ESC)
   {
-    /* The list's own turn: what a background task reported is shown
-       between two keys, with no text window needed. */
-    wpe_paint_turn();
     if(f->dtmd != DTMD_DATA)
       return(0);
 #ifdef PROG
@@ -4611,6 +4648,11 @@ int e_data_eingabe(ECNT * cn)
 #endif
     if(c == AltF)
       c = e_file_window(0, fw, f->fb->ft.fb, f->fb->fz.fb);
+    /* The list is no longer the window in front (desk work ended it or
+       raised another): nothing of it is read, the dispatcher enters the
+       window on top. */
+    if(c == WPE_TOP_CHANGED)
+      return(0);
 #if  MOUSE
     if(c == MBKEY)
       c = e_data_ein_mouse(f);

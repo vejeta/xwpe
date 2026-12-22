@@ -34,11 +34,18 @@ static int WpeMenuGetch(void)
  * While the bar waits for the user it owns the screen: a stop, a build's
  * end or a reply that comes meanwhile is shown once the bar has closed, so
  * the command picked from it acts on the editor the user was looking at.
- * Return: the key; a click on the bar is turned into the key it stands for.
+ * On the empty desk the read is a panel's, so a notice or work that needs no
+ * text window is served while the bar waits (WpeMainmenuServeDesk).
+ * Return: the key; a click on the bar is turned into the key it stands for;
+ * WPE_TOP_CHANGED when desk work is waiting.
  */
 static int WpeMainmenuReadKey(void)
 {
-  int c = WpeMenuGetch();
+  int c;
+
+  wpe_test_ctx_enter(WPE_TEST_CTX_MENU, NULL);
+  c = wpe_paint_panel_getch();
+  wpe_test_ctx_leave();
 
 #if MOUSE
   if (c == -1)
@@ -177,6 +184,29 @@ static void WpeMainmenuClose(WpeMainmenuBox *menu)
   WpeMainmenuPaintOrdinary(menu->f, menu->n);
 }
 
+/**
+ * WpeMainmenuServeDesk - Serve the work waiting for the empty desk.
+ * @menu: the bar state; @cn: the editor's windows; @n: the selected entry.
+ *
+ * On the empty desk the bar's highlight is a box, which keeps the owner's turn
+ * from running.  Before the bar reads, when a notice or work that needs no
+ * text window waits, the highlight goes, the turn runs, and the same entry is
+ * lit again.
+ * Return: non-zero when the work put a window on top: the bar leaves and the
+ * dispatcher enters that window.
+ */
+static int WpeMainmenuServeDesk(WpeMainmenuBox *menu, ECNT *cn, int n)
+{
+  if(e_window_top(cn) != NULL || !wpe_paint_desk_work_waits())
+    return 0;
+  WpeMainmenuClose(menu);
+  (void)wpe_paint_turn();
+  if(e_window_top(cn) != NULL)
+    return 1;
+  WpeMainmenuSelect(menu, cn->f[0], n);
+  return 0;
+}
+
 /* main menu control bar */
 int WpeHandleMainmenu(int n, FENSTER *f)
 {
@@ -248,6 +278,11 @@ int WpeHandleMainmenu(int n, FENSTER *f)
     else
     {
       e_hlp = e_menu_help_line(E_MENU_HELP_BAR);
+      if(WpeMainmenuServeDesk(&menu, cn, n))
+      {
+        c = 0;
+        break;
+      }
       c = e_toupper(WpeMainmenuReadKey());
     }
     if(c == CDO || c == CtrlN)        /* down -> submenu open */

@@ -951,16 +951,20 @@ if obj=$(named_object we_paint.o wpe_paint_modal_getch); then
     problem "canary: wpe_paint_modal_getch not seen defined in we_paint.o (the deleted-symbol scan is blind)"
 fi
 # K3, the key loop's turn.  Work that reads keys starts from the user's own key
-# or from the key loop's turn, which the owner runs in wpe_paint_turn: the
-# top of every key round is its caller: e_eingabe (we_edit.c), the File
-# Manager and the list window's loop (we_fl_unix.c) and the empty desk's round
-# (we_main.c), so no other object imports it.  The three displays ask the owner's wait mark whether the loop must go
+# or from the key loop's turn, which the owner runs in wpe_paint_turn.  Two
+# functions call it, once each: the top of e_eingabe (we_edit.c) and the menu
+# bar's service of the empty desk (we_menue.c).  The File Manager's and the
+# lists' own loops are served inside their key read by the owner, not by a
+# call.  The three displays ask the owner's wait mark whether the loop must go
 # round (wpe_paint_wait_notice) and none of them reads the desk's top count
 # itself (e_window_top_count), which is how the rule was written three times.
 # Until the owner defines wpe_paint_turn the older rule stands: the key loop
 # shows what waited behind a box through wpe_paint_replay_if_idle.
 TURN_SYMBOL=wpe_paint_turn
-TURN_CALLERS="we_edit.o we_fl_unix.o we_main.o"
+TURN_CALLERS="we_edit.o we_menue.o"
+# The turn is called from two functions, once each: the text window's key loop
+# and the menu bar's service of the empty desk.  FILE:FUNCTION.
+TURN_CALL_SITES="we_edit.c:e_eingabe we_menue.c:WpeMainmenuServeDesk"
 NOTICE_SYMBOL=wpe_paint_wait_notice
 TOP_COUNT_SYMBOL=e_window_top_count
 DISPLAY_OBJECTS="we_term.o we_xterm.o we_wayland.o"
@@ -992,6 +996,47 @@ check_turn_callers() {
     canary_import "$caller" "$TURN_SYMBOL" "a key loop does not run the turn some other way"
   done
 }
+# turn_calls_by_function FILE -- "FUNCTION COUNT" for each function of FILE
+# that calls the turn, comments and literals blanked.
+turn_calls_by_function() {
+  strip_c "$1" | awk -v sym="$TURN_SYMBOL" '
+    /^[A-Za-z_][A-Za-z0-9_ \t\*]*[ \t\*]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\(/ && $0 !~ /;[ \t]*$/ {
+      head = $0; sub(/\(.*/, "", head); sub(/[ \t]+$/, "", head)
+      k = split(head, parts, /[^A-Za-z0-9_]+/); fn = parts[k]
+    }
+    {
+      rest = $0
+      while ((i = index(rest, sym "(")) > 0) {
+        before = substr(rest, i - 1, 1)
+        if (i == 1 || before !~ /[A-Za-z0-9_]/) count[fn]++
+        rest = substr(rest, i + length(sym) + 1)
+      }
+    }
+    END { for (f in count) print f, count[f] }'
+}
+# check_turn_call_sites -- one call of the turn in each of the functions named
+# in TURN_CALL_SITES and none anywhere else outside the owner.  The named
+# functions are also the canary: a scan that sees no call in them is blind.
+check_turn_call_sites() {
+  for src in "$SRCDIR"/we_*.c; do
+    base=${src##*/}
+    [ "$base" = we_paint.c ] && continue
+    turn_calls_by_function "$src" > "$WORK/turncalls.$base"
+    while read -r fn count; do
+      case " $TURN_CALL_SITES " in
+        *" $base:$fn "*) [ "$count" = 1 ] ||
+          problem "turn: $base $fn calls $TURN_SYMBOL $count times (once)" ;;
+        *) problem "turn: $base $fn calls $TURN_SYMBOL (only $TURN_CALL_SITES may)" ;;
+      esac
+    done < "$WORK/turncalls.$base"
+  done
+  for site in $TURN_CALL_SITES; do
+    base=${site%%:*}
+    fn=${site#*:}
+    grep -q "^$fn 1\$" "$WORK/turncalls.$base" 2>/dev/null ||
+      problem "turn: $base $fn does not call $TURN_SYMBOL once (the key loop must run the turn)"
+  done
+}
 # check_display_notice -- every display takes the wait mark from the owner and
 # none compares the desk's top count on its own.
 check_display_notice() {
@@ -1007,6 +1052,7 @@ if named_object we_menue.o wpe_paint_modal_getch >/dev/null; then
 fi
 if turn_owner_defined; then
   check_turn_callers
+  check_turn_call_sites
   check_display_notice
 else
   canary_import we_edit.o wpe_paint_replay_if_idle "what came behind a box is shown some other way"

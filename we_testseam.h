@@ -84,6 +84,7 @@
  X(KEYQ, "keyq", 0, WPE_SEAM_WAYLAND, "the Nth growth of the Wayland key queue, and every one after it") \
  X(WAIT_BOX, "wait-box", 0, WPE_SEAM_ALWAYS, "the assistant's waiting box: every open is refused, as when no window or memory is there") \
  X(PAINT_REFUSE, "paint-refuse", 0, WPE_SEAM_ALWAYS, "the first N keeps of a paint for the key loop are refused, as when the queue is full") \
+ X(DESK_WORK, "desk-work", 0, WPE_SEAM_ALWAYS, "work for the key loop with no key pressed, asked when the test writes to the fifo of XWPE_UI_HOLD=desk-work-quiet=<fifo>: N 1 keeps the notice \"desk work notice\", 2 asks work without a text window, 3 asks work with one and then 2, 4 asks work that ends the window on top, 5 asks work that raises window 1 (we_edit.c)") \
  X(VIEW_IN_WALK, "view-in-walk", 0, WPE_SEAM_ALWAYS, "the Nth view made while the layout walk runs, that one only, as when no memory is there") \
  X(MESSAGE_NOT_DRAWN, "message-not-drawn", 0, WPE_SEAM_ALWAYS, "the Nth message box is not drawn, that one only, as when no memory is there for its background (we_wind.c)") \
  X(HOST_ANNOUNCE, "host-announce", 0, WPE_SEAM_ALWAYS, "the hosted engine's edit list: allocations refused from the Nth announced edit on, as when no memory is there") \

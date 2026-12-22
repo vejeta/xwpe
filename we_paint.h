@@ -35,8 +35,8 @@
    A notice is a box the user did not ask for, and a box drops what was typed
    before it and swallows every key that is not its answer, so the notice
    waits for a pause in the typing: the turn runs between any two keys, and a
-   burst the user is in the middle of stays his.  The pause is measured on the
-   loop's own clock and its timer, never by sleeping. */
+   burst the user is in the middle of stays theirs.  The pause is measured on
+   the loop's own clock and its timer, never by sleeping. */
 #define WPE_PAINT_NOTICE_QUIET_MS 250
 /* The kind of the line that says how many notices the store refused: it is
    the owner's own text, and its box is the plain notice box. */
@@ -138,6 +138,9 @@ typedef struct
     gave, which is what its box answers.  Called from the turn only, so the
     box it opens is the box the user's own key would have opened. */
  void (*show_notice)(const char *text, int kind);
+ /* The window on top (NULL on the empty desk): the owner only compares it, to
+    tell a panel's loop whether its window is still the one in front. */
+ const void *(*top_window)(void);
 } WpePaintDesk;
 
 /* How a loop that owns the screen without a box reads. */
@@ -229,10 +232,25 @@ WpePaintVerdict wpe_paint_at_turn(WpePaintReplay fn, void *data,
 WpePaintVerdict wpe_paint_at_every_turn(WpePaintReplay fn, void *data,
                                         const char *what);
 /* The key loop's turn: draw what waited, show what was kept for the user to
-   read and run the work asked for the turn.  Called at the top of every key
-   round, between two keys: the text window's loop, the File Manager's, a list
-   window's and the empty desk's. */
-void wpe_paint_turn(void);
+   read and run the work asked for the turn.  Notices come before entries in
+   each round.  Called at the top of the text window's key round, and by a
+   panel's key read between two keys (wpe_paint_panel_getch).
+   Return: how many notices and entries ran. */
+int  wpe_paint_turn(void);
+/* The key read of a panel: the File Manager's lists and fields, a list
+   window, the menu bar of the empty desk.  Folded as wpe_paint_modal_getch
+   folds.  While it waits, work that needs no text window is served between
+   two keys: it returns 0 once such work ran (draw yourself and read again),
+   and WPE_TOP_CHANGED when the window the panel holds is no longer on top.
+   Every other read is never told. */
+int  wpe_paint_panel_getch(void);
+/* Is work that needs no text window waiting: a notice kept, a count of
+   refused notices owed, or an entry asked without a text window? */
+int  wpe_paint_desk_work_waits(void);
+/* The editor's reader took a key the user typed: the quiet wait of a kept
+   notice starts again.  Nothing is noted for 0, WPE_RESIZE or
+   WPE_TOP_CHANGED. */
+void wpe_paint_key_read(int c);
 /* A display reader's wait: note what it has seen before, ask after. */
 typedef struct
 {

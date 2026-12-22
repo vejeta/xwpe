@@ -72,11 +72,22 @@ static int top_moves_in_the_read = 0;
 
 static int desk_text_on_top(void) { return text_on_top; }
 
+/* The window on top, for a panel's read to compare; NULL is the empty desk. */
+static int a_window;
+static const void *top_now = &a_window;
+static const void *desk_top_window(void) { return top_now; }
+
+/* A row may stand in for the display's wait: it runs inside the read, as the
+   display's wait does, and answers what the display would. */
+static int (*read_hook)(void);
+
 static int desk_read_key(void)
 {
 	depth_seen_by_read = wpe_paint_modal_depth();
 	if (top_moves_in_the_read)
 		top_changes++;       /* the top changed while the box waited */
+	if (read_hook)
+		return read_hook();
 	return key_on_the_box;
 }
 
@@ -231,7 +242,7 @@ static const WpePaintDesk desk = {
 	desk_paste_streaming, desk_question_begins, desk_question_ends,
 	NULL, NULL, desk_flush, NULL,
 	desk_settle_typed, desk_typed_take, desk_paste_back, desk_say_keys_lost,
-	desk_fold_box_key, desk_show_notice
+	desk_fold_box_key, desk_show_notice, desk_top_window
 };
 
 /* ---- the paints: each appends its letter to the log ---- */
@@ -328,6 +339,8 @@ static void reset(void)
 	key_on_the_box = KEY_ON_THE_BOX;
 	top_changes = 0;
 	top_moves_in_the_read = 0;
+	top_now = &a_window;
+	read_hook = NULL;
 	while (wpe_paint_modal_depth() > 0)
 		wpe_paint_modal_leave();
 	notices_clean();
@@ -1841,10 +1854,10 @@ static void test_u10_a_turn_that_cannot_run_still_notes_what_it_saw(void)
 /* ---- work that reads keys goes through one gate (U11 to U20) ----
 
    What the user would see go wrong if a rule broke: a box that opens over the
-   dialog he is typing in and eats the letters of the next word, a key loop
+   dialog they are typing in and eats the letters of the next word, a key loop
    started inside a callback so the descriptor under it stops being read and
    the callback runs again inside itself, an error a background task reported
-   that never reaches the screen, or one that opens while he is typing. */
+   that never reaches the screen, or one that opens while they are typing. */
 
 /* The gate's work: it logs its letter, as a box that opens would. */
 static void key_work_runs(void *data)
@@ -2358,6 +2371,456 @@ static void test_u20_only_text_work_waits_for_a_text_window(void)
 	text_on_top = 1;
 	wpe_paint_turn();
 	chk_str("the work that needs a text window runs once one is back", order, "AB");
+	trace_end();
+	turn_clean();
+}
+
+/* ---- the pause of a kept notice (U19b to U19e, U14b) ---- */
+
+/* Let the loop run for @ms on its own clock: a timer stands for the wait, as
+   the display's does, and the loop polls until it is due. */
+static void poll_ms(int ms)
+{
+	wpe_timer_add(ms, 0, notices_pause_timer, NULL);
+	wpe_fd_poll(ms + QUIET_SLACK_MS);
+}
+
+/* @scenario SC-key-work-u19b */
+/* U19b: a notice kept while a key arrives every 100 ms ends no wait while the
+   keys come; once they stop one wait ends with no key pressed and the turn
+   shows the notice.  Mutation: the turn does not arm the timer again; also
+   red when the timer does not ask the loop round. */
+static void test_u19b_the_pause_alone_ends_the_wait(void)
+{
+	WpeWaitMark mark;
+	int ended = 0;
+	int i;
+
+	reset();
+	trace_begin();
+	wpe_paint_turn();
+	wpe_paint_key_read('x');
+	chk("the notice is kept", wpe_paint_notice_keep("a task reported this", 1), WPE_NOTICE_KEPT);
+	wpe_paint_turn();           /* the editor's turn before it waits again */
+	for (i = 0; i < 10; i++) {
+		mark = wpe_paint_wait_begin();
+		poll_ms(100);
+		if (wpe_paint_wait_notice(&mark) != 0)
+			ended++;
+		wpe_paint_key_read('x');
+		wpe_paint_turn();       /* the editor's turn after each key */
+	}
+	chk("no wait ended while keys came", ended, 0);
+	chk("and the notice was not shown", notices_shown, 0);
+	mark = wpe_paint_wait_begin();
+	for (i = 0; i < 20 && wpe_paint_wait_notice(&mark) == 0; i++)
+		poll_ms(50);
+	chk("once the keys stop one wait ends", wpe_paint_wait_notice(&mark), WPE_TOP_CHANGED);
+	chk("the trace says the pause is over", trace_has("notice quiet over"), 1);
+	wpe_paint_turn();
+	chk("and the turn shows the notice with no key pressed", notices_shown, 1);
+	wpe_paint_modal_leave();
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u19c */
+/* U19c: a key taken without waiting starts the pause again.  Mutation:
+   wpe_paint_take_key does not note the key. */
+static void test_u19c_a_key_taken_without_waiting_starts_the_pause_again(void)
+{
+	reset();
+	trace_begin();
+	notices_pause();
+	chk("the notice is kept", wpe_paint_notice_keep("a task reported this", 1), WPE_NOTICE_KEPT);
+	chk("a key is taken without waiting", wpe_paint_take_key(WPE_PAINT_ANY_KEY), ESC_TYPED);
+	wpe_paint_turn();
+	chk("the notice waits for the pause", notices_shown, 0);
+	notices_pause();
+	wpe_paint_turn();
+	chk("and is shown once it has passed", notices_shown, 1);
+	wpe_paint_modal_leave();
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u19d */
+/* U19d: a key the editor read starts the pause again; nothing, a resize and a
+   change of the top window do not.  Mutation: wpe_paint_key_read does
+   nothing; also red when it notes every code. */
+static void test_u19d_a_key_the_editor_read_starts_the_pause_again(void)
+{
+	static const int not_typing[] = { 0, WPE_RESIZE, WPE_TOP_CHANGED };
+	char say[LOG_MAX];
+	int i;
+
+	reset();
+	trace_begin();
+	notices_pause();
+	wpe_paint_notice_keep("a task reported this", 1);
+	wpe_paint_key_read('x');
+	wpe_paint_turn();
+	chk("a key read holds the notice", notices_shown, 0);
+	notices_pause();
+	wpe_paint_turn();
+	chk("and it is shown after the pause", notices_shown, 1);
+	wpe_paint_modal_leave();
+	for (i = 0; i < (int)(sizeof not_typing / sizeof not_typing[0]); i++) {
+		notices_pause();
+		snprintf(say, sizeof say, "another task reported %d", i);
+		wpe_paint_notice_keep(say, 1);
+		wpe_paint_key_read(not_typing[i]);
+		wpe_paint_turn();
+		snprintf(say, sizeof say, "code %d is no typing: the notice is shown", not_typing[i]);
+		chk(say, notices_shown, 2 + i);
+		wpe_paint_modal_leave();
+	}
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u19e */
+/* U19e: no timer is left once the store is empty, also after the count line.
+   Mutation: wpe_paint_notice_take does not stop the timer. */
+static void test_u19e_no_timer_is_left_once_the_store_is_empty(void)
+{
+	WpeWaitMark mark;
+	char out[WPE_PAINT_NOTICE_TEXT];
+	char say[LOG_MAX];
+	int kind;
+	int i;
+
+	reset();
+	trace_begin();
+	wpe_paint_key_read('x');
+	wpe_paint_notice_keep("a task reported this", 1);
+	wpe_paint_notice_take(out, sizeof out, &kind);
+	wpe_paint_turn();
+	mark = wpe_paint_wait_begin();
+	poll_ms(WPE_PAINT_NOTICE_QUIET_MS + QUIET_SLACK_MS);
+	chk("nothing is kept: no wait ends", wpe_paint_wait_notice(&mark), 0);
+	chk("and no pause was announced", trace_has("notice quiet over"), 0);
+
+	wpe_paint_key_read('x');
+	for (i = 0; i <= WPE_PAINT_NOTICE_MAX; i++) {
+		snprintf(say, sizeof say, "notice %d", i);
+		wpe_paint_notice_keep(say, 1);
+	}
+	while (wpe_paint_notice_take(out, sizeof out, &kind))
+		;
+	wpe_paint_turn();
+	mark = wpe_paint_wait_begin();
+	poll_ms(WPE_PAINT_NOTICE_QUIET_MS + QUIET_SLACK_MS);
+	chk("after the count line no wait ends", wpe_paint_wait_notice(&mark), 0);
+	chk("and no pause was announced", trace_has("notice quiet over"), 0);
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u14b */
+/* U14b: the same long text twice is kept once, as a short one is.
+   Mutation: the store compares the text before it is cut. */
+static void test_u14b_the_same_long_notice_is_kept_once(void)
+{
+	reset();
+	notice_long_make();
+	chk("a long text is kept", wpe_paint_notice_keep(notice_long, 1), WPE_NOTICE_KEPT);
+	chk("the same long text again is the same", wpe_paint_notice_keep(notice_long, 1), WPE_NOTICE_SAME);
+	chk("one notice waits", wpe_paint_notices_kept(), 1);
+	chk("a short text is kept", wpe_paint_notice_keep("short", 1), WPE_NOTICE_KEPT);
+	chk("the same short text again is the same", wpe_paint_notice_keep("short", 1), WPE_NOTICE_SAME);
+	notices_clean();
+}
+
+/* ---- work that needs no text window (U20b to U22c) ---- */
+
+/* @scenario SC-key-work-u20b */
+/* U20b: with no text window on top, work that cannot run is stepped over and
+   keeps its place.  Mutation: the turn looks at the first entry only. */
+static void test_u20b_work_that_cannot_run_here_is_stepped_over(void)
+{
+	reset();
+	trace_begin();
+	text_on_top = 0;
+	wpe_paint_at_turn(paint_letter, (void *)&A, "text work");
+	wpe_paint_request(paint_letter, (void *)&B, "a kept paint");
+	wpe_paint_at_every_turn(paint_letter, (void *)&C, "work without text");
+	wpe_paint_turn();
+	chk_str("only the work without text ran", order, "C");
+	text_on_top = 1;
+	wpe_paint_turn();
+	chk_str("then the text work and the paint, in the order asked", order, "CAB");
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u20c */
+/* U20c: with a text window on top nothing is stepped over.  Mutation: work
+   without text is taken before the first entry. */
+static void test_u20c_with_a_text_window_nothing_is_stepped_over(void)
+{
+	reset();
+	trace_begin();
+	wpe_paint_modal_enter("a box that keeps the paint");
+	wpe_paint_at_turn(paint_letter, (void *)&A, "text work");
+	wpe_paint_at_every_turn(paint_letter, (void *)&C, "work without text");
+	wpe_paint_request(paint_letter, (void *)&B, "a kept paint");
+	wpe_paint_modal_leave();
+	wpe_paint_turn();
+	chk_str("all three in the order asked", order, "ACB");
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u20d */
+/* U20d: the same function and data asked through both doors stays two.
+   Mutation: the twin search does not compare what the entry needs. */
+static void test_u20d_the_same_work_through_both_doors_stays_two(void)
+{
+	reset();
+	trace_begin();
+	text_on_top = 0;
+	wpe_paint_at_turn(paint_letter, (void *)&A, "needs text");
+	wpe_paint_at_every_turn(paint_letter, (void *)&A, "needs none");
+	wpe_paint_turn();
+	chk_str("it ran once with no text window", order, "A");
+	text_on_top = 1;
+	wpe_paint_turn();
+	chk_str("and once more when a text window is back", order, "AA");
+	trace_end();
+	turn_clean();
+}
+
+/* What a panel's wait does in these rows: work that needs no text window is
+   asked inside the read, as a background task's callback would, and the wait
+   answers as the display does. */
+static int hook_calls;
+static int hook_ended[8];
+static int work_ran;
+static int work_depth = -1;
+static const void *work_moves_top_to;
+static int work_ends_hook_loop;
+
+static void desk_work_runs(void *data)
+{
+	(void)data;
+	work_ran++;
+	work_depth = wpe_paint_modal_depth();
+	if (work_moves_top_to != NULL)
+		top_now = work_moves_top_to;
+}
+
+/* A wait that ends every time would hold the row for ever: after this many
+   calls the stand-in gives a key, and the row's count says what happened. */
+#define HOOK_CALLS_MAX 5
+#define KEY_AFTER_THE_BOUND 'q'
+
+static int hook_asks_once;
+
+static int hook_asks_work(void)
+{
+	static int data[HOOK_CALLS_MAX];
+	WpeWaitMark mark = wpe_paint_wait_begin();
+	int n = hook_calls++;
+	int ended;
+
+	if (n >= HOOK_CALLS_MAX)
+		return KEY_AFTER_THE_BOUND;
+	if (!hook_asks_once || n == 0)
+		wpe_paint_at_every_turn(desk_work_runs, &data[hook_asks_once ? 0 : n], "desk work");
+	ended = wpe_paint_wait_notice(&mark);
+	hook_ended[n] = ended != 0;
+	if (ended)
+		return WPE_TOP_CHANGED;
+	return key_on_the_box;
+}
+
+static int hook_asks_text_work(void)
+{
+	WpeWaitMark mark = wpe_paint_wait_begin();
+	int n = hook_calls++;
+	int ended;
+
+	if (n >= HOOK_CALLS_MAX)
+		return KEY_AFTER_THE_BOUND;
+	wpe_paint_at_turn(desk_work_runs, NULL, "text work");
+	top_changes++;
+	ended = wpe_paint_wait_notice(&mark);
+	hook_ended[0] = ended != 0;
+	return ended ? WPE_TOP_CHANGED : key_on_the_box;
+}
+
+static void panel_rows_start(void)
+{
+	reset();
+	trace_begin();
+	hook_calls = 0;
+	memset(hook_ended, 0, sizeof hook_ended);
+	work_ran = 0;
+	work_depth = -1;
+	work_moves_top_to = NULL;
+	hook_asks_once = 0;
+	read_hook = hook_asks_work;
+}
+
+/* @scenario SC-key-work-u21 */
+/* U21: only a panel read is told of work that needs no text window: the
+   panel at depth 0 with a window on top, and the bar's highlight read at
+   depth 1 with none.  Mutation: every read at depth 0 is told, or every
+   depth is. */
+static void test_u21_only_a_panel_read_is_told_of_desk_work(void)
+{
+	int c;
+
+	panel_rows_start();
+	c = wpe_paint_panel_getch();
+	chk("a panel read at depth 0 is told and serves the work", hook_ended[0], 1);
+	chk("the work ran", work_ran, 1);
+	chk("at depth 0", work_depth, 0);
+	chk("and the read says to draw and read again", c, 0);
+	turn_clean();
+
+	panel_rows_start();
+	wpe_paint_modal_enter("a dialog");
+	c = wpe_paint_panel_getch();
+	chk("the same read under a box is not told", hook_ended[0], 0);
+	chk("it gives the key", c, KEY_ON_THE_BOX);
+	chk("and no work ran", work_ran, 0);
+	turn_clean();
+
+	panel_rows_start();
+	c = wpe_paint_modal_getch();
+	chk("a box's read at depth 0 is not told", hook_ended[0], 0);
+	chk("it gives the key", c, KEY_ON_THE_BOX);
+	c = wpe_paint_letter_getch();
+	chk("a prefix letter's read is not told", hook_ended[1], 0);
+	chk("it gives the key", c, KEY_ON_THE_BOX);
+	chk("and no work ran", work_ran, 0);
+	turn_clean();
+
+	panel_rows_start();
+	top_now = NULL;
+	wpe_paint_modal_enter("the bar's highlight");
+	c = wpe_paint_panel_getch();
+	chk("with no window on top the read at depth 1 is told", hook_ended[0], 1);
+	chk("it leaves the work to the bar", c, WPE_TOP_CHANGED);
+	chk("and ran none itself", work_ran, 0);
+	turn_clean();
+
+	panel_rows_start();
+	top_now = NULL;
+	wpe_paint_modal_enter("the bar's highlight");
+	wpe_paint_modal_enter("a dialog");
+	c = wpe_paint_panel_getch();
+	chk("with no window on top the read at depth 2 is not told", hook_ended[0], 0);
+	chk("it gives the key", c, KEY_ON_THE_BOX);
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u21b */
+/* U21b: a panel read is not told of work that needs a text window, nor of
+   the window on top changing.  Mutation: the wait notice runs its whole body
+   for a told read. */
+static void test_u21b_a_panel_read_is_not_told_of_text_work(void)
+{
+	int c;
+
+	panel_rows_start();
+	read_hook = hook_asks_text_work;
+	c = wpe_paint_panel_getch();
+	chk("the wait goes on", hook_ended[0], 0);
+	chk("the read gives the key", c, KEY_ON_THE_BOX);
+	chk("and the text work waits", work_ran, 0);
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u22 */
+/* U22: desk work asked during a panel read runs at depth 0 and the read says
+   draw and read again; work that changes the window on top makes it say
+   WPE_TOP_CHANGED.  Mutation: the answer is always 0. */
+static void test_u22_a_panel_read_serves_and_says_what_is_on_top(void)
+{
+	static int other_window;
+	int c;
+
+	panel_rows_start();
+	c = wpe_paint_panel_getch();
+	chk("the work ran", work_ran, 1);
+	chk("at depth 0", work_depth, 0);
+	chk("the window is still on top: 0", c, 0);
+	turn_clean();
+
+	panel_rows_start();
+	work_moves_top_to = &other_window;
+	c = wpe_paint_panel_getch();
+	chk("the work ran", work_ran, 1);
+	chk("another window is on top: WPE_TOP_CHANGED", c, WPE_TOP_CHANGED);
+	turn_clean();
+}
+
+static int hook_gives_kept_keys(void)
+{
+	WpeTypedKey k;
+
+	if (wpe_paint_keys_next(&k))
+		return k.key;
+	return key_on_the_box;
+}
+
+/* @scenario SC-key-work-u22b */
+/* U22b: keys typed before desk work are read first, in order, and the work
+   runs after them.  Mutation: the panel read runs the entry without asking
+   the turn whether a key waits. */
+static void test_u22b_keys_typed_before_desk_work_are_read_first(void)
+{
+	static int data;
+	int got[4];
+	int i;
+
+	reset();
+	trace_begin();
+	work_ran = 0;
+	work_moves_top_to = NULL;
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'a', 0);
+	script_add(WPE_TYPED_KEY, 'b', 0);
+	script_add(WPE_TYPED_KEY, 'c', 0);
+	wpe_paint_at_every_turn(desk_work_runs, &data, "desk work");
+	read_hook = hook_gives_kept_keys;
+	for (i = 0; i < 4; i++)
+		got[i] = wpe_paint_panel_getch();
+	chk("the first key typed is read first", got[0], 'a');
+	chk("then the second", got[1], 'b');
+	chk("then the third", got[2], 'c');
+	chk("then the work runs and the read says to read again", got[3], 0);
+	chk("the work ran once", work_ran, 1);
+	trace_end();
+	turn_clean();
+}
+
+static int hook_gives_after = -1;
+
+static void callback_reads_the_panel_twice(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	hook_gives_after = wpe_paint_panel_getch();
+}
+
+/* @scenario SC-key-work-u22c */
+/* U22c: a request a turn cannot run (a callback is running) ends one wait,
+   not every wait.  Mutation: the turn does not note the desk requests it saw. */
+static void test_u22c_one_request_ends_one_panel_wait(void)
+{
+	panel_rows_start();
+	hook_asks_once = 1;           /* a callback asks once */
+	hook_gives_after = -1;
+	run_fd_callback(callback_reads_the_panel_twice);
+	chk("the first wait ended", hook_ended[0], 1);
+	chk("the second did not", hook_ended[1], 0);
+	chk("so the read was made twice", hook_calls, 2);
+	chk("and gave the key", hook_gives_after, KEY_ON_THE_BOX);
+	chk("the work is still kept", work_ran, 0);
 	trace_end();
 	turn_clean();
 }
@@ -2908,6 +3371,19 @@ int main(void)
 	test_u18_the_stray_look_and_the_gate_agree();
 	test_u19_a_notice_waits_until_typing_stops();
 	test_u20_only_text_work_waits_for_a_text_window();
+	test_u14b_the_same_long_notice_is_kept_once();
+	test_u19b_the_pause_alone_ends_the_wait();
+	test_u19c_a_key_taken_without_waiting_starts_the_pause_again();
+	test_u19d_a_key_the_editor_read_starts_the_pause_again();
+	test_u19e_no_timer_is_left_once_the_store_is_empty();
+	test_u20b_work_that_cannot_run_here_is_stepped_over();
+	test_u20c_with_a_text_window_nothing_is_stepped_over();
+	test_u20d_the_same_work_through_both_doors_stays_two();
+	test_u21_only_a_panel_read_is_told_of_desk_work();
+	test_u21b_a_panel_read_is_not_told_of_text_work();
+	test_u22_a_panel_read_serves_and_says_what_is_on_top();
+	test_u22b_keys_typed_before_desk_work_are_read_first();
+	test_u22c_one_request_ends_one_panel_wait();
 	test_u17_the_end_runs_now_and_only_once();
 	test_u17b_an_end_from_a_paint_replay_opens_its_own_boxes();
 	test_text_drawer_puts_one_character_in_one_cell();

@@ -624,9 +624,6 @@ int main(int argc, char **argv)
       menu bar.  Picking File>New / File-Manager / etc. bumps mxedt and the
       next iteration resumes the normal editor / FM dispatch. */
    e_show_empty_desk(cn);
-   /* The empty desk's own turn: what a background task reported opens here
-      too, since no text window is ever on top. */
-   wpe_paint_turn();
    i = WpeHandleMainmenu(-1, cn->f[0]);
   }
   else if (cn->f[cn->mxedt]->dtmd == DTMD_FILEMANAGER) i = WpeHandleFileManager(cn);

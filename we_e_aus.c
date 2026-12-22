@@ -603,6 +603,33 @@ static int e_field_take_pasted_break(unsigned char *tmp, int *l, int *jc,
 }
 
 /**
+ * e_field_show_text - Draw a field's text, its edge marks and its caret.
+ * @tmp: the text; @x, @y: the field's place; @n: its width; @ja: the first
+ * byte shown; @jc: the caret's byte; @l: the text's bytes; @ft, @fs: the
+ * colours of text and of a prefilled text not yet changed; @first: non-zero
+ * while the text is still the prefilled one; @more_from: the byte from which
+ * the right edge mark is judged.
+ *
+ * The one drawing the field's loop and its return from desk work share, so the
+ * field the user was typing in looks the same after a notice as before it.
+ */
+static void e_field_show_text(unsigned char *tmp, int x, int y, int ja,
+                              int jc, int l, int n, int ft, int fs, int first,
+                              int more_from)
+{
+ int vcur = e_utf8_visual_width(tmp, ja, jc);
+ int vtot = e_utf8_visual_width(tmp, more_from, l);
+
+ e_schr_nchar(tmp, x, y, ja, n, first ? fs : ft);
+ e_pr_char(x, y, ja > 0 ? MCL : ' ', ft);
+ e_pr_char(x+n-1, y, vtot > n-2 ? MCR : ' ', ft);
+ fk_locate(x+vcur+1, y);
+#ifdef NEWSTYLE
+ e_make_xrect(x, y, x+n-1, y, 1);
+#endif
+}
+
+/**
  * e_schreib_leiste_lines - Edit a one-line text field.
  * @lines_key: the key to return when a terminal paste brought line breaks,
  *     0 to drop them as a one-line field always did.
@@ -652,8 +679,25 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
     terminal paste (mode 2004); such control bytes are swallowed just below so a
     pasted API key -- or any text ending in a newline -- inserts its printable
     characters without confirming, cancelling or navigating the dialog. */
- while ((c = wpe_paint_modal_getch()) != WPE_ESC || g_bracketed_paste)
+ while ((c = wpe_paint_panel_getch()) != WPE_ESC || g_bracketed_paste)
  {
+  if (c == 0)
+  {
+   /* Desk work ran over the field: it is as the user left it, "first"
+      included, so what was typed goes on and a prefilled text is still
+      replaced by the first letter. */
+   fk_cursor(1);
+   e_field_show_text(tmp, x, y, ja, jc, l, n, ft, fs, first, ja);
+   continue;
+  }
+  if (c == WPE_TOP_CHANGED)
+  {
+   /* The window the field belongs to is no longer in front, and may be
+      gone: nothing is written to the caller's text. */
+   FREE(tmp);
+   fk_cursor(0);
+   return c;
+  }
   if (c == WPE_PASTE_END && pasted_lines)
   {
    strcpy(s, tmp);       /* the paste had lines: hand the whole text over */
@@ -813,22 +857,13 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
    else if (c == CtrlN) c = CDO;
    return(c);
   }
-  { int vcur = e_utf8_visual_width(tmp, ja, jc);
-    int vtot = e_utf8_visual_width(tmp, ja, l);
+  { int more_from = ja;
+    int vcur = e_utf8_visual_width(tmp, ja, jc);
     if (vcur > n-3) ja = jc;
     else if (jc < ja) ja = jc;
-    vcur = e_utf8_visual_width(tmp, ja, jc);
-
-    e_schr_nchar(tmp, x, y, ja, n, ft);
-
-    e_pr_char(x, y, ja > 0 ? MCL : ' ', ft);
-    e_pr_char(x+n-1, y, vtot > n-2 ? MCR : ' ', ft);
-    fk_locate(x+vcur+1, y);
+    first = 0;
+    e_field_show_text(tmp, x, y, ja, jc, l, n, ft, fs, first, more_from);
   }
-  first = 0;
-#ifdef NEWSTYLE
-  e_make_xrect(x, y, x+n-1, y, 1);
-#endif
  }
  /* Esc: the field is left as it was and its working copy goes, as on every
     other way out, so a dialog closed with Esc costs no memory. */
