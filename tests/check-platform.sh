@@ -699,8 +699,10 @@ compiles_without_o_path() { # source, output file
 	cop_out=$2
 	# The flags carry the quotes make wrote (-DLIBRARY_DIR=\"...\"): the shell reads them once more.
 	eval "set -- ${MAINT_FLAGS:-}"
+	# -DWPE_AI: a source of the assistant is read whole in a build that was
+	# configured without it, as it is in one that was configured with it.
 	test_cc -fsyntax-only "$@" -Werror=implicit-function-declaration -include "$WORK/no-o-path.h" \
-		-I"$SRCDIR" -I"$BUILDDIR" $INCFLAGS "$cop_src" > "$cop_out" 2>&1
+		-DWPE_AI=1 -I"$SRCDIR" -I"$BUILDDIR" $INCFLAGS "$cop_src" > "$cop_out" 2>&1
 }
 printf '#include "we_pin.h"\nint f(void) { return wpe_pin_no_such_call(0); }\n' > "$WORK/pin-canary.c"
 # The unit tests are built there too, by make check: one that names the macro

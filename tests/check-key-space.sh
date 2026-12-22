@@ -81,6 +81,9 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$ALLOW" ] || ALLOW=$HERE/check-key-space.allow
+# The compiled sample sits in the work folder and names the headers by path:
+# a relative srcdir (make check gives ../..) would not find them from there.
+SRCDIR=$(cd "$SRCDIR" && pwd)
 
 . "$HERE/workdir.sh"
 work_dir key-space $BAD
