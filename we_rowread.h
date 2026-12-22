@@ -247,6 +247,12 @@ static inline int wpe_row_ends_line(const BUFFER *b, int y)
 #define WPE_UNIT_BROKEN   3   /* a lead byte whose sequence is no character */
 #define WPE_UNIT_BYTE     4   /* a byte that starts no character */
 #define WPE_UNIT_END      5   /* a place the row's text does not have */
+#define WPE_UNIT_ESCAPE   6   /* a byte that is no character, DEL or a character
+                                 that reorders text: its shown form, \xnn, ^? or \uNNNN */
+
+/* The room the shown form of one unit of a row takes: \xnn of every byte of a
+   sequence the editor reads as one unit, at most four of them. */
+#define WPE_ROW_ESCAPE_MAX 17
 
 /* One unit of a row: what a walk of it paints, steps over or counts.  The
    tag is named so a header that does not read rows (edit.h) can declare a
@@ -258,6 +264,8 @@ typedef struct WpeRowUnit {
  int ch;                /* the byte of a control, or of a byte that is no
                            character; 0 for every other kind */
  EUtf8Cluster cluster;  /* the character, for WPE_UNIT_CLUSTER */
+ char shown[WPE_ROW_ESCAPE_MAX];   /* the shown form, for WPE_UNIT_ESCAPE; one cell a
+                                      character, so cells is its length */
 } WpeRowUnit;
 
 /**
@@ -278,6 +286,18 @@ static inline int wpe_row_glyph_at(const BUFFER *b, int y, int x, int *cp, int *
   return 1;
  }
  return e_utf8_glyph_at(b->bf[y].s + x, b->bf[y].len - x, cp, cols);
+}
+
+/**
+ * wpe_row_is_latin1_text - Is the text of @b a help page, whose bytes are
+ * Latin-1 letters and not stray bytes?
+ *
+ * The help files are old, 8-bit text; every other text is UTF-8, and a byte
+ * in it that is no character is shown by its value.
+ */
+static inline int wpe_row_is_latin1_text(const BUFFER *b)
+{
+ return b->f != NULL && b->f->dtmd == DTMD_HELP;
 }
 
 /**
@@ -326,6 +346,20 @@ static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
   u->cells = WPE_SHOWN_CTRL_CELLS;
   u->ch = ch;
   return 1;
+ }
+ if (ch >= WPE_SHOWN_DEL && !wpe_row_is_latin1_text(b))
+ {
+  WpeShownUnit su = wpe_shown_unit(wpe_row_from(b, y, x), wpe_row_len(b, y) - x);
+
+  if (su.kind == WPE_SHOWN_ESCAPE && su.cells <= WPE_ROW_ESCAPE_MAX - 1)
+  {
+   u->kind = WPE_UNIT_ESCAPE;
+   u->bytes = su.bytes;
+   u->cells = su.cells;
+   memcpy(u->shown, su.text, (size_t)su.len);
+   u->shown[su.len] = '\0';
+   return u->bytes;
+  }
  }
  if (!e_utf8_is_lead((unsigned char)ch))
  {

@@ -1088,6 +1088,27 @@
    "layer": "ncurses",
    "test": "tests/test_edit_model_rows.py::test_redo_of_that_join_gives_the_block_back_after_a_later_selection",
    "status": "new"
+  },
+  {
+   "id": "SC-body-shown-01",
+   "requirement": "A byte that is no character and a character that reorders the text are shown in the text body by their value, \\xnn and \\uNNNN, as the dialogs show them",
+   "layer": "ncurses",
+   "test": "tests/test_body_shown_form.py::test_a_byte_that_is_no_character_is_shown_by_its_value",
+   "status": "new"
+  },
+  {
+   "id": "SC-body-shown-01",
+   "requirement": "A byte that is no character and a character that reorders the text are shown in the text body by their value, \\xnn and \\uNNNN, as the dialogs show them",
+   "layer": "x11",
+   "test": "tests/x11/test_body_shown_form.py::test_a_byte_that_is_no_character_is_shown_by_its_value",
+   "status": "new"
+  },
+  {
+   "id": "SC-body-shown-01",
+   "requirement": "A byte that is no character and a character that reorders the text are shown in the text body by their value, \\xnn and \\uNNNN, as the dialogs show them",
+   "layer": "wayland",
+   "test": "tests/wayland/test_body_shown_form.py::test_a_byte_that_is_no_character_is_shown_by_its_value",
+   "status": "new"
   }
  ]
 }

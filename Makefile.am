@@ -3450,6 +3450,7 @@ EXTRA_DIST = \
   tests/test_file_shell.py \
   tests/test_find_regex_hit.py \
   tests/test_find_regex_owner.py \
+  tests/test_body_shown_form.py \
   tests/test_find_stray_bytes.py \
   tests/test_first_run.py \
   tests/test_gdbmi_probe.py \
@@ -3657,6 +3658,7 @@ EXTRA_DIST = \
   tests/wayland/test_user_screen.py \
   tests/wayland/test_utf8_border_cells.py \
   tests/wayland/test_cluster_marks.py \
+  tests/wayland/test_body_shown_form.py \
   tests/wayland/test_shown_bidi.py \
   tests/wayland/test_utf8_typing.py \
   tests/wayland/test_waitline_both.py \
@@ -3791,6 +3793,7 @@ EXTRA_DIST = \
   tests/x11/test_typed_text_is_text.py \
   tests/x11/test_utf8_border_cells.py \
   tests/x11/test_cluster_marks.py \
+  tests/x11/test_body_shown_form.py \
   tests/x11/test_shown_bidi.py \
   tests/x11/test_utf8_typing.py \
   tests/x11/test_waitline_both.py \

@@ -845,10 +845,16 @@ static int ai_pane_glyph_cols(const char *s, int col, int *cols)
 static int ai_pane_unit_cols(const char *s, int avail, int col, int *cols)
 {
  EUtf8Cluster cluster;
+ WpeShownUnit shown;
  int at, step, step_cols;
 
  if ((unsigned char)*s < ' ' || avail < 1)
   return ai_pane_glyph_cols(s, col, cols);
+ shown = wpe_shown_unit((const unsigned char *)s, avail);
+ if (shown.kind == WPE_SHOWN_ESCAPE) {      /* a byte that is no character: its \xnn */
+  *cols = shown.cells;
+  return shown.bytes;
+ }
  (void)e_utf8_cluster_at((const unsigned char *)s, avail, &cluster);
  *cols = 0;
  for (at = 0; at < cluster.bytes; at += step) {
@@ -876,7 +882,7 @@ static int ai_pane_text_cols(const char *text)
 
  while (*text)
  {
-  bytes = ai_pane_glyph_cols(text, col, &cols);
+  bytes = ai_pane_unit_cols(text, INT_MAX, col, &cols);
   col += cols;
   text += bytes;
  }

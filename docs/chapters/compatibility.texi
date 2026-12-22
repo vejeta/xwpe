@@ -996,8 +996,9 @@ Windows editor puts at the start of a file as three letters before the
 first line's text.  The mark is now the file's signature: it is not shown,
 the first line starts at its first letter, and Save writes the mark back,
 as other editors do.  A mark inside the text, and a character that reorders
-the text around it, shows as the replacement character, one column wide,
-so a line never reads in another order than the file holds it.
+the text around it, shows by its code (@samp{\u202e}), so a line never reads
+in another order than the file holds it; a byte that is no character shows as
+@samp{\xnn}, not as the Latin-1 letter it looks like.
 
 @item Closing a window whose save fails
 @cindex close, failed save

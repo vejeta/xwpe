@@ -20,6 +20,7 @@ from wpe_driver import WpeSession, wait_until
 
 HOME, RIGHT = "\033[H", "\033[C"
 STAND_IN = "\ufffd"
+SHOWN = "\\u%04x"           # the way the body shows such a character: its code
 
 # Every character wpe_shown_is_format_char names: the embeddings and overrides,
 # the isolates, the direction marks, the Arabic letter mark and the byte order
@@ -50,8 +51,8 @@ def row_of(screen, needle):
 @pytest.mark.parametrize("name,ch", CONTROLS, ids=ids)
 def test_the_control_is_not_sent_and_the_cell_shows_a_stand_in(
         tmp_path, name, ch, filename):
-    """A line `ab<control>cd` is drawn `ab�cd`, and the bytes the editor wrote
-    to the terminal hold no such control."""
+    """A line `ab<control>cd` is drawn `ab\\u202ecd` (the control's own code),
+    and the bytes the editor wrote to the terminal hold no such control."""
     with WpeSession(str(tmp_path), line_with(ch), filename=filename) as w:
         screen = w.display()
         shot = "\n".join(screen)
@@ -59,8 +60,8 @@ def test_the_control_is_not_sent_and_the_cell_shows_a_stand_in(
         at = sent.find(ch.encode("utf-8"))
         assert at < 0, "U+%04X went to the terminal as itself: %r" \
             % (ord(ch), sent[max(0, at - 6):at + 9])
-        row = row_of(screen, "ab" + STAND_IN + "cd")
-        assert row is not None, "no stand-in in the cell:\n" + shot
+        row = row_of(screen, "ab" + SHOWN % ord(ch) + "cd")
+        assert row is not None, "the control is not shown by its code:\n" + shot
 
 
 @pytest.mark.parametrize("filename", FILES)
@@ -96,7 +97,7 @@ int main(void)
 
 
 def test_program_output_in_messages_shows_the_stand_in(tmp_path):
-    """A program that prints `out<RLO>put` shows `out�put` in Messages, and
+    """A program that prints `out<RLO>put` shows `out\\u202eput` in Messages, and
     no U+202E goes to the terminal: the output window is drawn through the
     same cell write as a file."""
     rlo = "\u202e"
@@ -112,8 +113,8 @@ def test_program_output_in_messages_shows_the_stand_in(tmp_path):
         at = sent.find(rlo.encode("utf-8"))
         assert at < 0, "U+202E went to the terminal as itself: %r" \
             % sent[max(0, at - 6):at + 9]
-        assert row_of(screen, "out" + STAND_IN + "put") is not None, \
-            "no stand-in in the output row:\n" + shot
+        assert row_of(screen, "out" + SHOWN % ord(rlo) + "put") is not None, \
+            "the override is not shown by its code in the output row:\n" + shot
 
 
 # A file that starts with the UTF-8 byte order mark: an encoding signature,

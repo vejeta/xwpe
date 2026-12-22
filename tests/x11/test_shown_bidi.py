@@ -26,13 +26,14 @@ TEXT_Y0 = 34                # the top edge of the first text row
 
 CONTROLS = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068,
             0x2069, 0x200e, 0x200f, 0x061c, 0xfeff]
-STAND_IN = "\ufffd"
 LINES = ["a%sb\n" % chr(cp) for cp in CONTROLS]
-STAND_IN_LINE = len(LINES)
-BLANK_LINE = len(LINES) + 1
-SOURCE = "".join(LINES) + "a%sb\n" % STAND_IN + "a b\n"
+# The same lines as the body shows them: the control by its code, \uNNNN.
+SHOWN_LINES = ["a\\u%04xb\n" % cp for cp in CONTROLS]
+BLANK_LINE = len(LINES) + len(SHOWN_LINES)
+SOURCE = "".join(LINES) + "".join(SHOWN_LINES) + "a b\n"
 MIDDLE_COLUMN = 1
 LAST_COLUMN = 2
+SHOWN_CELLS = 8             # a, the six cells of \uNNNN, and b
 
 
 def cell_box(col, line):
@@ -54,19 +55,32 @@ def same_pixels(image, a, b):
     return ImageChops.difference(first, second).getbbox() is None
 
 
-@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": SOURCE}], indirect=True)
-def test_a_reordering_control_is_drawn_as_the_stand_in(xwpe):
-    """Every control's middle cell is the replacement character's pixels,
-    and the replacement character does not look like a blank."""
+def same_row_pixels(image, a, b):
+    """Do the cells of lines @a and @b, from the first to the last of
+    `a\\uNNNNb`, hold the same pixels?"""
+    # From the second column: the first holds the cursor on the first line.
+    box_a = cell_box(1, a)
+    box_b = cell_box(1, b)
+    width = CELL_W * (SHOWN_CELLS - 1)
+    first = image.crop((box_a[0], box_a[1], box_a[0] + width, box_a[3]))
+    second = image.crop((box_b[0], box_b[1], box_b[0] + width, box_b[3]))
+    return ImageChops.difference(first, second).getbbox() is None
+
+
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": SOURCE,
+                                   "XWPE_TEST_FILE": "t.txt"}], indirect=True)
+def test_a_reordering_control_is_drawn_by_its_code(xwpe):
+    """Every control's line is drawn as the line that spells its code
+    (`a\\u202eb`), so it can never reorder what follows it, and a line with
+    only a blank in its place is not the same."""
     image = xwpe.screenshot()
-    lost = [i for i in range(BLANK_LINE + 1) if not has_ink(image, LAST_COLUMN, i)]
+    lost = [i for i in range(BLANK_LINE + 1)
+            if not has_ink(image, SHOWN_CELLS - 1, i) and i != BLANK_LINE]
     assert not lost, "the layout is not the one this row measures: no `b` on %s" % lost
-    assert has_ink(image, MIDDLE_COLUMN, STAND_IN_LINE), \
-        "the replacement character is not drawn"
     assert not has_ink(image, MIDDLE_COLUMN, BLANK_LINE)
     wrong = [hex(cp) for i, cp in enumerate(CONTROLS)
-             if not same_pixels(image, i, STAND_IN_LINE)]
-    assert not wrong, "controls not drawn as the stand-in: %s" % wrong
+             if not same_row_pixels(image, i, len(CONTROLS) + i)]
+    assert not wrong, "controls not drawn by their code: %s" % wrong
 
 
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": SOURCE}], indirect=True)

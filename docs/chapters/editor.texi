@@ -120,12 +120,16 @@ takes the whole sequence.  The field keeps the bytes as they are.
 
 A character that reorders the text around it (a right-to-left override or
 embedding, an isolate, a direction mark @samp{U+200E}, @samp{U+200F} or
-@samp{U+061C}, and a byte order mark inside the text) is shown as the replacement
-character @samp{U+FFFD}, one column wide, on the console and in the
+@samp{U+061C}, and a byte order mark inside the text) is shown in a text window
+by its code, @samp{\u202e}, six columns wide, on the console and in the
 graphical windows alike, so a line cannot read in another order than the
-file holds it.  The cursor steps over it as over any other character, and
-saving writes the file's own bytes back.  The zero-width joiner and the
-combining accents are not in this set and are shown as they are.
+file holds it.  A byte of the text that is no character (a Latin-1 letter in a
+UTF-8 file, a cut sequence) is shown as @samp{\xff}, four columns for each
+byte, as a dialog shows it, and not as a letter it only looks like; a help
+page, which is old 8-bit text, keeps its letters.  The cursor steps over it
+as over any other character, and saving writes the file's own bytes back.  The
+zero-width joiner and the combining accents are not in this set and are shown
+as they are.
 
 @kbd{Ctrl-U} undoes (and @kbd{Ctrl-Z} in the Modern keys) and @kbd{Ctrl-R} redoes
 (@kbd{Ctrl-Y} in the Modern keys) one action at a time: an

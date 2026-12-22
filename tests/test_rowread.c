@@ -42,8 +42,11 @@ struct frame_row {
 /* The rows of the text under test: one is empty, one has a multibyte
  * letter, one holds the byte a reader must hand back unchanged. */
 static const char *const texts[] = {
-  "abc", "", "x{y", "\xc3\xa9t", "  \t"
+  "abc", "", "x{y", "\xc3\xa9t", "  \t",
+  /* a stray 0xff and 0xa9, a lone 0x85, a cut lead byte, and U+202E */
+  "q\xffw\xa9""e\x85r\xc3t\xe2\x80\xae""Z"
 };
+#define BYTES_ROW 5
 #define NROWS ((int)(sizeof texts / sizeof texts[0]))
 
 static int fails;
@@ -197,6 +200,31 @@ static void check_row(BUFFER *b, int y, int hostile)
            hostile, y, 1);
 }
 
+/* A byte that is no character, a cut lead byte and a character that reorders
+ * the text are each one unit shown by their value, as the dialogs show them:
+ * \xnn in four cells and \uNNNN in six. */
+static void check_escapes(BUFFER *b, int hostile)
+{
+  static const struct { int x, bytes, cells; const char *shown; } want[] = {
+    { 1, 1, 4, "\\xff" }, { 3, 1, 4, "\\xa9" }, { 5, 1, 4, "\\x85" },
+    { 7, 1, 4, "\\xc3" }, { 9, 3, 6, "\\u202e" }
+  };
+  WpeRowUnit u;
+  size_t i;
+
+  for (i = 0; i < sizeof want / sizeof want[0]; i++)
+  {
+    wpe_row_unit_at(b, BYTES_ROW, want[i].x, 0, 8, &u);
+    expect(u.kind == WPE_UNIT_ESCAPE && u.bytes == want[i].bytes &&
+           u.cells == want[i].cells && !strcmp(u.shown, want[i].shown),
+           "wpe_row_unit_at on a byte that is no character", hostile,
+           BYTES_ROW, want[i].x);
+  }
+  wpe_row_unit_at(b, BYTES_ROW, 2, 0, 8, &u);
+  expect(u.kind == WPE_UNIT_BYTE && u.ch == 'w' && u.cells == 1,
+         "wpe_row_unit_at on a plain letter between them", hostile, BYTES_ROW, 2);
+}
+
 /* The unit reader: a UTF-8 letter is one unit of two bytes and one cell, a
  * tab is one unit of the cells up to its stop, and a column of the line
  * break is no unit of the text. */
@@ -275,6 +303,7 @@ static void run_frame(int hostile)
   for (y = 0; y < NROWS; y++)
     check_row(&b, y, hostile);
   check_glyph(&b, hostile);
+  check_escapes(&b, hostile);
   check_copy(&b, hostile);
   check_soft_row(&b, hostile);
   release(&b, hostile);

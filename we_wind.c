@@ -4346,6 +4346,18 @@ int e_pr_row_unit(FENSTER *f, int y, int j, const WpeRowUnit *u, int hidden,
  if (u->kind == WPE_UNIT_CLUSTER)
   return 1 + e_put_cluster_cell(sx, sy, &u->cluster, frb,
                                 j + 1 < COL_NUM_ON_SCREEN_RIGHT);
+ if (u->kind == WPE_UNIT_ESCAPE)
+ {
+  int k;
+
+  for (k = 0; k < u->cells; k++)
+  {
+   if (j + k >= COL_NUM_ON_SCREEN_RIGHT)
+    return E_PR_ROW_ENDS;
+   e_pr_char(sx + k, sy, (unsigned char)u->shown[k], frb);
+  }
+  return u->cells;
+ }
  if (u->kind == WPE_UNIT_BROKEN)
  {
   e_pr_char(sx, sy, '?', frb);

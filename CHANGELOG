@@ -247,6 +247,12 @@ Bugs fixed in 1.6.x:
   Two folders that started alike used to read the same.  The list is laid
   out again when the screen changes its width, and a folder of more than 600
   bytes keeps its end.
+* A byte of a text that is no character (a Latin-1 letter in a UTF-8 file, a
+  cut sequence) is shown in the text window as its value, \xff, and a
+  character that reorders the text (a right-to-left override) as its code,
+  \u202e, as the dialogs show them.  They had been drawn as a letter they
+  only looked like, a blank, a question mark or a replacement character, so
+  the file was not what it seemed.  A help page keeps its letters.
 * In the File Manager the size and the date of every name stand in one
   column.  A name written with an accent as a separate mark (the way macOS
   writes it), a name of Chinese letters or one that is not UTF-8 used to
