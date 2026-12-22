@@ -75,9 +75,10 @@ int  wpe_journal_owner_alive(unsigned long long pid, const WpeProcidStart *start
 int  wpe_journal_kind(const char *kind, WpeJournalReplay replay);
 /* Look at every record of @folder once: a record of a running editor is left, of any other
    its kind's replay runs and it is removed unless the replay answers KEEP; a record that
-   cannot be read (not the user's own, empty, too large) is said and removed; a whole record
-   whose head does not parse, or of a kind nobody registered, is left as it is and nothing is
-   said or acted on (a newer editor's bytes are not this one's to destroy); the temporary file
+   cannot be read (not the user's own, empty, too large) is said and removed, but one that cannot
+   be opened is kept; a file that begins with no magic word (zeros, noise) is said and removed; a
+   record that has the magic word and a head that does not parse, or of a kind nobody registered,
+   is left as it is and nothing is said or acted on (a newer editor's bytes are not this one's to destroy); the temporary file
    of a write that was cut by a dead editor is removed. */
 void wpe_journal_replay_all(const char *folder, WpeJournalSay say, void *data);
 

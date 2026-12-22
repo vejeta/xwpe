@@ -12,7 +12,11 @@
  * removed by its exact path.  The editor's trace and the debug folders' owner
  * are stand-ins.
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE        /* RTLD_NEXT, for the stand-ins below */
+#endif
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -23,7 +27,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -56,25 +59,54 @@
 static int fails;
 static char said[SAY_SIZE];
 
-/* Stand-ins for two calls of the system, to see what the editor asks of the disk and of the lock: the
-   test's own definitions win over the library's for every file linked in.  They do what the system does,
-   and count (fsync) or refuse (flock) on request. */
+/* Stand-ins for three calls of the system, to see what the editor asks of the disk, of the lock and of the
+   machine's name: the test's own definitions win over the library's for every file linked in, and each
+   hands the call on to the library's own (found with dlsym, which every system the tests run on has).
+   They count (fsync) or refuse (flock, gethostname) on request. */
 static int fsync_calls;
 static int flock_refused;
+static int hostname_refused;
+
+/** real_call - The library's own @name, found once. */
+static void *real_call(const char *name)
+{
+	return dlsym(RTLD_NEXT, name);
+}
 
 int fsync(int fd)
 {
+	static int (*real)(int);
+
 	fsync_calls++;
-	return (int)syscall(SYS_fsync, fd);
+	if (!real)
+		real = (int (*)(int))real_call("fsync");
+	return real(fd);
 }
 
 int flock(int fd, int operation)
 {
+	static int (*real)(int, int);
+
 	if (flock_refused) {
 		errno = ENOLCK;
 		return -1;
 	}
-	return (int)syscall(SYS_flock, fd, operation);
+	if (!real)
+		real = (int (*)(int, int))real_call("flock");
+	return real(fd, operation);
+}
+
+int gethostname(char *name, size_t n)
+{
+	static int (*real)(char *, size_t);
+
+	if (hostname_refused) {
+		errno = EFAULT;
+		return -1;
+	}
+	if (!real)
+		real = (int (*)(char *, size_t))real_call("gethostname");
+	return real(name, n);
 }
 static char root[TEST_DIR_PATH_SIZE];     /* the test folder every other one is made in */
 
@@ -828,6 +860,8 @@ static void test_a_safe_tmpdir_too_deep_for_the_folder_falls_back_and_says_so(vo
 #define HOST_SIZE        256
 #define OTHER_HOST       "another-machine.invalid"
 #define SETGID_FOLDER    02700
+#define ZEROS_SIZE       64
+#define OWNER_FILE       0600
 #define SHARED_FOLDERS   3
 #define SHARED_FILES     4000              /* three folders of this many pass the bound of a start together */
 #define MORE_THAN_ONE_START 500           /* entries past the bound a start removes */
@@ -982,6 +1016,19 @@ typedef struct {
 	int gate;                 /* the write end: a byte lets it go */
 	char run[WPE_PATH_SIZE];  /* the run folder it made */
 } RowEditor;
+
+/** pipe_cloexec - A pipe whose two ends close when a program is exec'd (pipe2 is not everywhere).  0, or -1. */
+static int pipe_cloexec(int fds[2])
+{
+	if (pipe(fds) != 0)
+		return -1;
+	if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(fds[1], F_SETFD, FD_CLOEXEC) != 0) {
+		close(fds[0]);
+		close(fds[1]);
+		return -1;
+	}
+	return 0;
+}
 
 static int row_keeper_fd = -1;     /* a descriptor the editor of a row hands to a program that outlives it, or -1 */
 static void keeper_start(int fd);
@@ -1462,14 +1509,63 @@ static void test_the_bound_of_a_start_is_shared_by_the_folders_it_finds(void)
 	end_below_root("sw-share");
 }
 
+/* @scenario SC-run-folder-62 */
+static void test_two_machines_that_cannot_be_named_are_not_one_machine(void)
+{
+	char dead[TEST_DIR_PATH_SIZE], owner[WPE_PATH_SIZE], line[WPE_PATH_SIZE * 4];
+
+	if (make_sub(dead, sizeof dead, "xwpe_Nonam1", OWNER_ONLY) != 0)
+		return;
+	dead_owner(owner, sizeof owner);
+	folder_line_on(line, sizeof line, dead, dead, "");
+	record_plant(1, owner, line, 1);
+	hostname_refused = 1;
+	wpe_run_folders_sweep();
+	hostname_refused = 0;
+	chk_true("a record with no machine name, swept by a machine with none, leaves the folder", folder_exists(dead));
+	chk("and itself", records_count(), 1);
+	records_each(RECORD_MODE_KEEP);
+	rmdir(dead);
+}
+
+/* @scenario SC-run-folder-63 */
+static void test_a_record_with_no_sign_of_the_editor_goes_and_one_cut_after_its_magic_stays(void)
+{
+	char dir[WPE_PATH_SIZE], path[WPE_PATH_SIZE], zeros[ZEROS_SIZE];
+	int fd;
+
+	memset(zeros, 0, sizeof zeros);
+	record_plant_head(1, "run 1", "owner", "", "", "", RECORD_MODE_KEEP);   /* cut after the magic word and the head */
+	if (records_dir(dir, sizeof dir) != 0)
+		return;
+	if (test_path_join(path, sizeof path, dir, "run-2147483646-2") != 0 || (fd = open(path, O_WRONLY | O_CREAT | O_EXCL, OWNER_FILE)) < 0) {
+		chk("the record of zeros is made", -1, 0);
+		return;
+	}
+	chk("and written", write(fd, zeros, sizeof zeros) == (ssize_t)sizeof zeros, 1);
+	close(fd);
+	wpe_run_folders_sweep();
+	chk("the record of zeros goes and the cut one that has the magic word stays", records_count(), 1);
+	records_each(RECORD_MODE_KEEP);
+}
+
 /** keeper_start - In the editor of a row: start a program that reads @fd and outlives the editor. */
 static void keeper_start(int fd)
 {
-	pid_t pid = fork();
-	int null;
+	int execd[2], null;
+	char byte;
+	pid_t pid;
 
-	if (pid != 0)
+	if (pipe_cloexec(execd) != 0)
+		_exit(2);
+	pid = fork();
+	if (pid != 0) {
+		close(execd[1]);
+		while (read(execd[0], &byte, 1) < 0 && errno == EINTR)
+			;                  /* the end of the file comes when the child has exec'd (or died): it no longer holds the lock */
+		close(execd[0]);
 		return;
+	}
 	null = open("/dev/null", O_WRONLY);
 	if (null < 0 || dup2(fd, STDIN_FILENO) < 0 || dup2(null, STDOUT_FILENO) < 0 || dup2(null, STDERR_FILENO) < 0)
 		_exit(2);
@@ -1484,7 +1580,7 @@ static void test_a_program_the_editor_started_does_not_keep_its_folder(void)
 	int hold[2];
 	RowEditor e;
 
-	if (tmp_for_row("sw-exec", tmp, sizeof tmp) != 0 || pipe2(hold, O_CLOEXEC) != 0)   /* only the program's standard input stays open in it */
+	if (tmp_for_row("sw-exec", tmp, sizeof tmp) != 0 || pipe_cloexec(hold) != 0)   /* only the program's standard input stays open in it */
 		return;
 	row_keeper_fd = hold[0];
 	if (editor_start(&e, tmp, 0, 0) != 0) {
@@ -1644,6 +1740,8 @@ int main(void)
 	test_a_folder_too_large_for_one_start_stays_with_its_record_for_the_next();
 	test_the_bound_of_a_start_is_shared_by_the_folders_it_finds();
 	test_a_program_the_editor_started_does_not_keep_its_folder();
+	test_two_machines_that_cannot_be_named_are_not_one_machine();
+	test_a_record_with_no_sign_of_the_editor_goes_and_one_cut_after_its_magic_stays();
 	test_a_record_with_a_wrong_end_or_cut_short_names_a_folder_that_stays();
 	test_a_folder_that_cannot_be_opened_keeps_its_record();
 	test_a_record_that_cannot_be_read_is_kept_and_one_that_is_malformed_goes();

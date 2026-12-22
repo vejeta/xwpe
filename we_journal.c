@@ -20,6 +20,7 @@
 #define JOURNAL_READ_WHAT     "journal"
 #define JOURNAL_WHY_NOT_YOURS "it is not a file of yours that only you can write"
 #define JOURNAL_WHY_NOT_OPENED "it could not be opened"
+#define JOURNAL_WHY_NO_SIGN   "it holds no sign of an editor's record"
 #define JOURNAL_KEPT_FMT      "a record left by an editor that ended could not be read (%s) and was kept."
 #define JOURNAL_HEAD_LINES    2
 #define JOURNAL_LEGACY_LINES  4                /* the older head: its name, then pid, start and boot */
@@ -570,12 +571,25 @@ static void journal_say_kept(const char *why, WpeJournalSay say, void *data)
 }
 
 /**
+ * journal_text_has_sign - Does @text begin with a word an editor writes a record with?
+ * @text, @len: the bytes read.
+ * Return: 1 for the magic word of a record or of the older head, else 0 (zeros, noise, a file of something else).
+ */
+static int journal_text_has_sign(const char *text, size_t len)
+{
+ size_t magic = strlen(WPE_JOURNAL_MAGIC), legacy = strlen(WPE_JOURNAL_LEGACY_NAME);
+
+ return (len >= magic && memcmp(text, WPE_JOURNAL_MAGIC, magic) == 0) ||
+        (len >= legacy && memcmp(text, WPE_JOURNAL_LEGACY_NAME, legacy) == 0);
+}
+
+/**
  * journal_take_one - Look at one record: leave it, replay it, or take it away.
  * @path: the record.
  *
  * What the user gets: a record this editor cannot open is said and kept (it may be readable again);
- * one that is read and is not a file of its own, or is empty or too large, is said and removed; a whole one it
- * cannot parse, or of a kind it does not know, is left exactly as it is (a record of a newer or
+ * one that is read and is not a file of its own, or is empty or too large, or holds no magic word at all, is
+ * said and removed; one with the magic word that it cannot parse, or of a kind it does not know, is left exactly as it is (a record of a newer or
  * an older editor is not this one's to destroy); one whose editor still runs is left; any other
  * is replayed and removed, unless its replay asks for it to be kept.
  */
@@ -588,7 +602,7 @@ static void journal_take_one(const char *path, WpeJournalSay say, void *data)
  const char *why = "";
  size_t len;
  WpeJournalReplay replay;
- int answer;
+ int answer, head;
 
  if (wpe_journal_read(path, &text, &len, &why) != 0) {
   if (strcmp(why, JOURNAL_WHY_NOT_OPENED) == 0)
@@ -600,9 +614,13 @@ static void journal_take_one(const char *path, WpeJournalSay say, void *data)
   return;
  }
  replay = NULL;
- if (wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot) &&
-     !wpe_journal_owner_alive(pid, &start, boot))
+ head = wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot);
+ if (head && !wpe_journal_owner_alive(pid, &start, boot))
   replay = journal_kind_find(kind);          /* a live editor's record is its own; no head, no kind: not ours */
+ if (!replay && !head &&!journal_text_has_sign(text, len)) {
+  journal_say_unusable(JOURNAL_WHY_NO_SIGN, say, data);   /* zeros or noise (a write the power cut) name no folder: they go */
+  wpe_write_record_remove(path);
+ }
  if (!replay) {
   free(text);
   return;

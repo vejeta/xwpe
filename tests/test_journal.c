@@ -740,6 +740,15 @@ static void test_a_record_that_cannot_be_opened_is_kept_and_an_empty_one_goes(vo
 	put("k-2-1", "");
 	run_replay();
 	chk_true("a record that is read and is empty is removed", !exists("k-2-1"));
+	put("k-3-1", "noise a cut write left\n");
+	put("k-4-1", "XWPE-JOURNAL te");
+	put("k-5-1", "XWPE-WATCH-JOURNAL");
+	run_replay();
+	chk_true("a file with no magic word names no folder and goes", !exists("k-3-1"));
+	chk_true("one that begins with the magic word and is cut stays", exists("k-4-1"));
+	chk_true("and so does one that begins with the older head's name", exists("k-5-1"));
+	remove("k-4-1");
+	remove("k-5-1");
 }
 
 /* @scenario SC-ai-contain-d185-journal-write-read */

@@ -60,6 +60,8 @@
   {"id": "SC-run-folder-58", "requirement": "A folder that cannot be opened keeps its record for a later start", "layer": "c-unit", "test": "test_rundir", "status": "new"},
   {"id": "SC-run-folder-59", "requirement": "A record that cannot be read is kept and one that is read and malformed goes", "layer": "c-unit", "test": "test_rundir", "status": "new"},
   {"id": "SC-run-folder-60", "requirement": "A start does not flush its record to the disk, and a folder that could not be locked gets no record", "layer": "c-unit", "test": "test_rundir", "status": "new"},
-  {"id": "SC-run-folder-61", "requirement": "The bound of a start is shared by all the folders it finds: of three dead folders of 4000 files two go, the third keeps its record and goes at the next start", "layer": "c-unit", "test": "test_rundir", "status": "new"}
+  {"id": "SC-run-folder-61", "requirement": "The bound of a start is shared by all the folders it finds: of three dead folders of 4000 files two go, the third keeps its record and goes at the next start", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-62", "requirement": "A record with no machine name, swept by a machine that cannot name itself, leaves its folder and stays (two unnamed machines are not one)", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-63", "requirement": "A record with no sign of the editor (zeros, noise) goes at the next start; one cut after its magic word stays", "layer": "c-unit", "test": "test_rundir", "status": "new"}
  ]
 }
