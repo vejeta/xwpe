@@ -26,12 +26,14 @@ so an absent marker in a row means containment and not a dead probe.
 """
 import os
 import re
+import shutil
+import stat
 import subprocess
 
 import pytest
 
 from host_tools import needs
-from wpe_driver import ALT, WAIT_SCALE, WpeSession, write_user_store
+from wpe_driver import ALT, WAIT_SCALE, WpeSession, wait_screen, write_user_store
 from test_startplan_debug import (CTRL_G, ENTER, ESC, RUN_IT, SEED_C, USE_MINE,
                                   RAN_WAIT, SETTLE, BOX_WAIT, Folder, _debug_box,
                                   _own_line_joined, _plan_lines, _screen, _wait)
@@ -465,3 +467,61 @@ def test_gdb_a_folder_gdb_cannot_be_given_has_no_run_it(tmp_path):
         assert _wait(s, lambda: _last_line_sent(folder), LOADED_S), folder.traced()
         s._drain(SETTLE * 2)
     assert not folder.ran.exists(), "gdb ran the script beside the program after Use mine"
+
+
+# A gdb that refuses its first command (the pin) and takes every other line,
+# in gdb's own words for the interface: the console on its error stream, MI
+# as an error record that echoes the command's token.
+FAKE_GDB_CLI = """#!/bin/sh
+printf '(gdb) '
+while read line; do
+  case "$line" in
+    "set auto-load safe-path"*)
+      printf 'Undefined set command: "auto-load".  Try "help set".\\n' >&2
+      printf '(gdb) ';;
+    *) printf '(gdb) ';;
+  esac
+done
+"""
+FAKE_GDB_MI = """#!/bin/sh
+printf '(gdb)\\n'
+while read line; do
+  token=${line%%[!0-9]*}
+  case "${line#$token}" in
+    "-gdb-set auto-load safe-path"*)
+      printf '%s^error,msg="Undefined set command: \\\\"auto-load\\\\"."\\n(gdb)\\n' "$token";;
+    *) printf '%s^done\\n(gdb)\\n' "$token";;
+  esac
+done
+"""
+FAKE_GDBS = {"cli": FAKE_GDB_CLI, "mi": FAKE_GDB_MI}
+PIN_REFUSED_WORDS = "Debugger stopped: gdb refused"
+PIN_REFUSED_REASON = "Undefined set command"
+PINS = {"cli": PIN, "mi": MI_PIN}
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_gdb_a_refused_pin_stops_the_start_and_nothing_else_is_sent(tmp_path, interface):
+    """A gdb that answers the pin of its auto-load trust with an error: the
+    start stops and says why, and no later line (the move, the program) is
+    given to a gdb whose trust is not pinned."""
+    folder = GdbFolder(tmp_path, interface)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "gdb").write_text(FAKE_GDBS[interface])
+    (fake / "gdb").chmod(stat.S_IRWXU)
+    env = folder.env()
+    env["PATH"] = "%s:%s" % (fake, os.environ.get("PATH", "/usr/bin:/bin"))
+    with WpeSession(str(folder.ws), SEED_C, filename="t.c", env_extra=env) as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        said = wait_screen(s, PIN_REFUSED_WORDS, tmo=STOP_S)
+        screen = _screen(s)
+        s.key(ENTER, delay=0.8)
+        s._drain(SETTLE)
+    sends = _traced_sends(folder)
+    assert said, "no message said why the start stopped:\n%s\n%s" % (folder.traced(), screen)
+    stopped = [l for l in folder.traced().splitlines() if "startplan stop " in l]
+    assert stopped and PIN_REFUSED_REASON in stopped[0], "the box did not give gdb's reason: %s" % stopped
+    assert sends == [PINS[interface]], "lines were given to a gdb that refused the pin: %s" % sends
