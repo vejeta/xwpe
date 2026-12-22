@@ -3,7 +3,7 @@
 # The cursor stays on its character and the selection on its lines.
 # Manual: docs/chapters/editor.texi, "Line commands".
 file t.c
-style cua
+style modern
 seed b"int main(void)\n{\n    int a = 1;\n\n    return a;\n}\n"
 down
 down

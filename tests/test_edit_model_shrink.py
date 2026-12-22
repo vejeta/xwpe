@@ -40,7 +40,7 @@ LEVEL_STEPS = (("type", b"x"), ("undo", None))
 # An option row far from the defaults (the levels of a row of the array), and
 # the one level of it the planted failure needs.
 FAR_LEVELS = {
-    "keys": "cua", "block": "wordstar", "ins": "overwrite", "autoindent": "always",
+    "keys": "modern", "block": "wordstar", "ins": "overwrite", "autoindent": "always",
     "width": "40", "tabn": "1", "numundo": "0", "autosave": "off", "endmark": "off",
     "file": "mixed.c", "breakpoints": "two", "clipboard": "oneline", "alt_j": "off",
     "window": "file", "windows": "one", "trim": "on", "ending": "keep",
@@ -50,7 +50,7 @@ UNUSED_BASE = "unused"
 PLANTED_SEED = 1
 # A walk of this many steps, drawn with the seed a row of the array gives it,
 # and the cut of it a replay is asked to stop at.
-REPLAY_SEED = "r000-cua-1"
+REPLAY_SEED = "r000-modern-1"
 REPLAY_STEPS = 60
 REPLAY_SHORT = 7
 
@@ -182,7 +182,7 @@ def test_a_step_the_key_style_has_no_key_for_is_never_replayed():
     replaying it would send a key that means something else in that style,
     and the shrink would keep a candidate showing another disagreement.  So
     is a pair of levels no session can have."""
-    modern = dict(shrink.DEFAULT_LEVELS, keys="cua")
+    modern = dict(shrink.DEFAULT_LEVELS, keys="modern")
     old = dict(shrink.DEFAULT_LEVELS, keys="old")
     line_command = [("comment_toggle", None)]
     assert shrink.buildable(modern, line_command)

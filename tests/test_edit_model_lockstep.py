@@ -326,13 +326,13 @@ def test_a_known_bug_tag_names_only_what_that_bug_does():
 # break), a Delete or Ctrl-T that pulls the next row up under a block end,
 # and Backspace at the start of a row below a blank one with auto-indent.
 UNDO_MARKS_SEQUENCES = [
-    ("cua", [("shift_down", None), ("delete", None), ("undo", None), ("redo", None)]),
+    ("modern", [("shift_down", None), ("delete", None), ("undo", None), ("redo", None)]),
     ("old", [("tab", None), ("window_top_primary", None), ("tab", None),
              ("backspace", None), ("undo", None)]),
-    ("cua", [("end", None), ("page_down", None), ("enter", None), ("word_left", None),
+    ("modern", [("end", None), ("page_down", None), ("enter", None), ("word_left", None),
              ("delete", None), ("undo", None)]),
     ("old", [("file_end_primary", None), ("up", None), ("delete_word", None)]),
-    ("cua", [("file_end", None), ("backspace", None), ("undo", None), ("tab", None),
+    ("modern", [("file_end", None), ("backspace", None), ("undo", None), ("tab", None),
              ("up", None), ("delete", None)]),
     ("old", [("file_end", None), ("enter", None), ("type", b"#"), ("backspace", None),
              ("type", b" "), ("enter", None), ("home", None), ("backspace", None)]),

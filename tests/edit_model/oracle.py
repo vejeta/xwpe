@@ -377,7 +377,7 @@ class EditSession:
         # The owner gives the editor its allow-list, no key of the machine's
         # and no assistant.  XWPE_KEYS is removed: the row's xwperc names its
         # key style, and a session style would override it (the owner runs
-        # the Borland keys by default, which would run every "cua" row as
+        # the Borland keys by default, which would run every "modern" row as
         # Borland).
         extra_env = {"XWPE_KEYS": None, "XWPE_LIB": XWPE_LIB_DIR,
                      "XWPE_UI_TRACE": self.trace_path,

@@ -134,7 +134,7 @@ def test_every_action_has_its_keys_in_each_key_style(style):
         if name in ("type", "toggle_breakpoint"):
             continue
         assert keymap.keys_for(style, name, keymap.sample_arg(name)), name
-    assert keymap.keys_for(keymap.STYLE_CUA, "save") != keymap.keys_for(keymap.STYLE_OLD, "save")
+    assert keymap.keys_for(keymap.STYLE_MODERN, "save") != keymap.keys_for(keymap.STYLE_OLD, "save")
 
 
 # @scenario SC-edit-model-15

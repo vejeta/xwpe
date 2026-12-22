@@ -2,8 +2,7 @@
 
 Two key styles (Options > Editor > Keys): the old Turbo C style, and the
 second style, which 1.6 called CUA and which is now the Modern style (the
-level is still named "cua" here; the rename of the levels is the
-regeneration of the array and is not done).  In the Modern style Save is
+level is named "modern").  In the Modern style Save is
 Ctrl-S and Redo is Ctrl-Y; Ctrl-T, Ctrl-Z and Ctrl-Y no longer delete a word,
 to the end of the row and a line, and Ctrl-O is Open and no longer a prefix,
 so the actions that used those keys have no key there (UNAVAILABLE) and a
@@ -20,8 +19,8 @@ from .oracle import (BACKSPACE, CTRL_DEL, CTRL_END, CTRL_HOME, CTRL_INS,
                      SHIFT_LEFT, SHIFT_RIGHT, SHIFT_UP, TAB, UP, alt, ctrl)
 
 STYLE_OLD = "old"
-STYLE_CUA = "cua"
-STYLES = (STYLE_OLD, STYLE_CUA)
+STYLE_MODERN = "modern"
+STYLES = (STYLE_OLD, STYLE_MODERN)
 
 ALT_F2 = "\033[1;3Q"
 
@@ -29,7 +28,7 @@ ALT_F2 = "\033[1;3Q"
 # gave up (the walk's alternates for the file and window ends are
 # Ctrl-Alt-letter chords, bound to nothing there) and the Ctrl-O prefix.
 UNAVAILABLE = {
-    STYLE_CUA: frozenset((
+    STYLE_MODERN: frozenset((
         "delete_word", "kill_to_eol", "delete_line",
         "window_top", "window_bottom", "shift_window_top", "shift_window_bottom",
         "marker_goto", "help_button", "help_highlight", "help_header", "help_end",
@@ -58,7 +57,7 @@ _MODERN_FILE_ENDS = {
 
 # Toggle breakpoint, a key of the programming layer (a golden of the line
 # commands puts breakpoints on lines): Ctrl-G B in Borland, F9 in Modern.
-BREAKPOINT_KEYS = {STYLE_OLD: ["\x07", "b"], STYLE_CUA: ["\033[20~"]}
+BREAKPOINT_KEYS = {STYLE_OLD: ["\x07", "b"], STYLE_MODERN: ["\033[20~"]}
 
 # The Modern line commands: Ctrl-/ (the byte every terminal sends), the
 # Ctrl-K chords, Alt-Up and Alt-Down, Ctrl-Shift-Alt-Up and Down, Shift-Tab.
@@ -175,11 +174,11 @@ def keys_for(style, action_name, arg=None, locked=False):
         return [arg.decode("utf-8")] if arg[0] > 0x1F else [chr(arg[0])]
     if action_name in PRIMARY_ALIASES:
         return list(PRIMARY_ALIASES[action_name][1])
-    if style == STYLE_CUA and action_name == "save":
+    if style == STYLE_MODERN and action_name == "save":
         return [ctrl("s")]
-    if style == STYLE_CUA and action_name == "redo":
+    if style == STYLE_MODERN and action_name == "redo":
         return [ctrl("y")]
-    if style == STYLE_CUA and action_name in _MODERN_FILE_ENDS:
+    if style == STYLE_MODERN and action_name in _MODERN_FILE_ENDS:
         return list(_MODERN_FILE_ENDS[action_name])
     if action_name in _MODERN_LINES:
         return list(_MODERN_LINES[action_name])
@@ -219,6 +218,6 @@ def model_action(action_name):
 
 def xwperc_for(style):
     """The options file a session of @style starts with."""
-    if style == STYLE_CUA:
+    if style == STYLE_MODERN:
         return "[General]\nOptions2 : 153\nKeysNotice : 1\n"
     return None

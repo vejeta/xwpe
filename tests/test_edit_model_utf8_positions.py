@@ -141,13 +141,13 @@ LIT = ("literal_toggle", None)
 # the factors added since stay at their old behaviour.
 FOUND_ON = {
     "r001": "old modern overwrite never 118 1 2 off on mixed.c two oneline on file one",
-    "r009": "cua modern overwrite always lowered 4 10 off on oneline.c none oneline on file one",
-    "r012": "cua modern insert always 40 1 10 changes on empty.txt none empty on file one",
-    "r019": "cua wordstar overwrite always raised 8 2 off on mixed.txt none empty on file one",
-    "r020": "cua modern overwrite source 118 8 0 off off oneline.c none empty on file one",
+    "r009": "modern modern overwrite always lowered 4 10 off on oneline.c none oneline on file one",
+    "r012": "modern modern insert always 40 1 10 changes on empty.txt none empty on file one",
+    "r019": "modern wordstar overwrite always raised 8 2 off on mixed.txt none empty on file one",
+    "r020": "modern modern overwrite source 118 8 0 off off oneline.c none empty on file one",
     "r022": "old modern insert always 40 1 2 off off empty.c none empty off file one",
     "r038": "old modern overwrite never 40 1 10 off off mixed.txt none empty off file one",
-    "r039": "cua wordstar overwrite never 40 4 10 changes off mixed.txt none oneline on file one",
+    "r039": "modern wordstar overwrite never 40 4 10 changes off mixed.txt none oneline on file one",
 }
 FOUND_ON_LATER_FACTORS = {"trim": "off", "ending": "add"}
 

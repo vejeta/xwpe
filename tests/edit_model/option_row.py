@@ -26,7 +26,7 @@ and the coverage report lists them as not built, never as covered.
 
 # name -> levels, in the order the TSV lists them.
 FACTORS = {
-    "keys": ("old", "cua"),
+    "keys": ("old", "modern"),
     "block": ("modern", "wordstar", "selection"),
     "ins": ("insert", "overwrite"),
     "autoindent": ("source", "always", "never"),
@@ -201,7 +201,7 @@ class Row:
 
     def options2(self):
         v = OPTIONS2_BASE
-        if self.lv["keys"] == "cua":
+        if self.lv["keys"] == "modern":
             v += OPT_CUA
         if self.lv["endmark"] == "on":
             v += OPT_ENDMARK
@@ -230,7 +230,7 @@ class Row:
         if self.lv["autosave"] == "changes":
             lines.append("Autosave : %d" % AUTOSAVE_CHANGES_BIT)
             lines.append("MaxChanges : %d" % AUTOSAVE_MAXCHG)
-        if self.lv["keys"] == "cua":
+        if self.lv["keys"] == "modern":
             # a row names every bit it means; a profile that already says so
             # is not upgraded (the one-time CUA to Modern migration)
             lines.append("KeysNotice : 1")

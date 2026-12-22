@@ -161,7 +161,7 @@ def row_params(row, seed_bytes):
     file, its file mode, and the trace."""
     # XWPE_KEYS is removed as the terminal session removes it: the owner runs
     # the Borland keys by default, which would override the row's xwperc and
-    # run every "cua" row as Borland.
+    # run every "modern" row as Borland.
     param = {
         "XWPE_KEYS": None,
         "XWPE_TEST_SOURCE": seed_bytes,

@@ -348,7 +348,7 @@ class Walk:
         self.start_mismatch = None
 
     def keys_of(self, name, arg, locked=False):
-        if name == "toggle_breakpoint" and self.style == keymap.STYLE_CUA:
+        if name == "toggle_breakpoint" and self.style == keymap.STYLE_MODERN:
             return list(option_row.BREAKPOINT_KEYS_MODERN)
         if name in PRELUDE_ONLY:
             return list(PRELUDE_ONLY[name])

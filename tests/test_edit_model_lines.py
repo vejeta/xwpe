@@ -59,9 +59,9 @@ def test_every_line_command_has_a_modern_key_and_no_borland_key():
     Borland style never draws them, a walk of Modern can, and each one has
     a key that the graphical editor's adapter can press."""
     for name in lines.LINE_ACTIONS:
-        assert keymap.available(keymap.STYLE_CUA, name), name
+        assert keymap.available(keymap.STYLE_MODERN, name), name
         assert not keymap.available(keymap.STYLE_OLD, name), name
-        for key in keymap.keys_for(keymap.STYLE_CUA, name):
+        for key in keymap.keys_for(keymap.STYLE_MODERN, name):
             gui_session.gui_key(key)
 
 
@@ -366,7 +366,7 @@ def test_each_line_command_is_one_step_and_the_model_agrees_with_the_editor(tmp_
     depths, the modified count, the breakpoints and the status row agree
     at every step."""
     seed, queue = WALKS[name]
-    w = lockstep.Walk(str(tmp_path), keymap.STYLE_CUA, 1, len(queue), seed_text=seed)
+    w = lockstep.Walk(str(tmp_path), keymap.STYLE_MODERN, 1, len(queue), seed_text=seed)
     w.drawer.queue = list(queue)
     w.run()
     assert w.steps_run == len(queue) and not w.lost, (w.steps_run, w.lost)
@@ -383,7 +383,7 @@ STICKY_COLUMN = 6
 def _after(session, *names):
     """The cursor (row, column) after the keys of the model actions @names."""
     for name in names:
-        session.send(keymap.keys_for(keymap.STYLE_CUA, name))
+        session.send(keymap.keys_for(keymap.STYLE_MODERN, name))
     return session.last.win.cursor
 
 
@@ -417,8 +417,8 @@ def test_a_typed_letter_sets_the_column_down_comes_back_to(tmp_path, letter):
     seed = "abcdefgh\n\nabcdefgh\n"
     with oracle.EditSession(str(tmp_path), seed, filename="t.c") as s:
         s.send([letter])
-        s.send(keymap.keys_for(keymap.STYLE_CUA, "down"))
-        s.send(keymap.keys_for(keymap.STYLE_CUA, "down"))
+        s.send(keymap.keys_for(keymap.STYLE_MODERN, "down"))
+        s.send(keymap.keys_for(keymap.STYLE_MODERN, "down"))
         assert s.last.win.cursor == (2, 1), s.last.win.cursor
 
 
@@ -432,7 +432,7 @@ def test_a_read_only_window_pages_for_the_move_keys_and_refuses_the_rest_as_the_
     """The Modern read-only row: Alt-Down and Alt-Up page, a comment, a
     copy and an unindent say the text is unchanged, and nothing changes."""
     row = ROWS[READ_ONLY_ROW]
-    assert row.lv["window"] == "readonly" and row.style == keymap.STYLE_CUA
+    assert row.lv["window"] == "readonly" and row.style == keymap.STYLE_MODERN
     queue = _steps("move_line_down", "move_line_up", "comment_toggle", "duplicate_line",
                    "unindent", "move_line_down")
     w = lockstep.Walk(str(tmp_path), None, 1, len(queue), row=row)

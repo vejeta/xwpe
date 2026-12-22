@@ -2,7 +2,7 @@
 # with it; a copy made with Ctrl-Shift-Alt-Down carries no breakpoint.
 # Modern style.
 file t.c
-style cua
+style modern
 seed b"int a;\nint b;\nint c;\nint d;\n"
 toggle_breakpoint
 down

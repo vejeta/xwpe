@@ -76,7 +76,7 @@ def test_a_row_becomes_an_options_file_a_file_and_a_prelude():
     reader; its file and mode follow the levels; its prelude brings the
     session to the state it names, the modes last."""
     row = option_row.Row(dict(zip(option_row.FACTORS, (
-        "cua", "wordstar", "insert", "always", "lowered", "4", "2", "changes", "on",
+        "modern", "wordstar", "insert", "always", "lowered", "4", "2", "changes", "on",
         "mixed.c", "two", "multiline", "off", "readonly", "one", "off", "add"))), "t")
     rc = row.xwperc()
     o = model.Options.from_xwperc(rc)
@@ -157,7 +157,7 @@ def test_the_size_of_a_run_comes_from_the_budget_variable(monkeypatch):
     monkeypatch.setenv(walk.BUDGET_ENV, "9")
     assert walk.budget() == (9, walk.SHORT_BUDGET[1], walk.SHORT_BUDGET[2])
     two = walk.pick_rows(ROWS, 2)
-    assert set(r.style for r in two) == {"old", "cua"}
+    assert set(r.style for r in two) == {"old", "modern"}
     assert all(r.lv["window"] == "file" for r in two)
     assert len(walk.pick_rows(ROWS, 0)) == len(ROWS)
 
@@ -173,7 +173,7 @@ def test_the_coverage_report_lists_the_levels_an_action_never_met(tmp_path):
     cov.add("block_copy", row)
     cov.add("type", row)
     holes = walk.never_hit(cov)
-    assert ("block_copy", "keys=cua") in holes and ("block_copy", "keys=old") not in holes
+    assert ("block_copy", "keys=modern") in holes and ("block_copy", "keys=old") not in holes
     text, n = walk.report(cov)
     assert n == len(holes) > 0
     assert "never hit  block_copy" in text and "not built" in text and "windows=second_narrower" in text

@@ -258,7 +258,7 @@ and leaves the style (the command again gives the first style back).
 
 ## Line commands, Modern style: two goldens offered
 
-Both are recorded with the Modern keys (`style cua` in the script). The
+Both are recorded with the Modern keys (`style modern` in the script). The
 manual is docs/chapters/editor.texi, "Comment, move and copy lines".
 
 ## comment_toggle_c_lines (C file, Modern style)
