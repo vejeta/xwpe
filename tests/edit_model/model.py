@@ -1704,6 +1704,7 @@ def _replace_selection(st, rows, action, sel):
     name = action.name
     st.fired.extend(["sel_typing_replaces" if name in ("type", "enter", "tab")
                      else "sel_delete_keys", "sel_one_step", "sel_undo_marks"])
+    markers = list(st.pt)
     delete_selection_bytes(st, rows, sel)
     if name == "type":
         if not st.ins & INS_INSERT:
@@ -1713,6 +1714,10 @@ def _replace_selection(st, rows, action, sel):
         rows.ins_nchar(b"\t", bx, by)
     elif name == "enter":
         _enter(st, rows)
+    # a bookmark stays where it was and settles onto the text as it is at the
+    # end of the key; the half-way row with the selection gone is no place
+    # for it to be put on
+    st.pt = markers
     st.mb = st.me = (st.y, st.x)
 
 

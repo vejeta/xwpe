@@ -66,6 +66,33 @@ def test_typing_the_byte_that_is_already_there_changes_and_counts_nothing(tmp_pa
     assert got.cursor == (0, 2), "the editor"
 
 
+# @scenario SC-edit-model-26
+def test_a_bookmark_stays_put_when_a_selection_is_replaced(tmp_path):
+    """Editor chapter, Markers: a marker keeps its place and one over text
+    that has changed goes to the character that stands there now.  Keys, in
+    the Selection block mode: End, Ctrl-K 3 (marker 3 at the end of "xé"),
+    Shift-Left (selects the é), Tab.  The marker stays at column 3 and goes
+    to the end of what stands there now ("x" and the tab: column 2), as one
+    settling at the end of the key; it is not pushed back to column 1 by the
+    half-way row with the selection gone."""
+    from edit_model import covering
+    from edit_model.oracle import SHIFT_LEFT
+    row = next(r for r in covering.load()
+               if r.lv["block"] == "selection" and r.lv["keys"] == "old"
+               and r.lv["window"] == "file")
+    rc = "[General]\nOptions2 : %d\n" % row.options2()
+    with EditSession(str(tmp_path), "x\u00e9\n", filename="t.txt", xwperc=rc) as s:
+        s.send([END, ctrl("k"), "3", SHIFT_LEFT])
+        w = s.last.win
+        st = model.state_from_window(w, model.Options.from_xwperc(rc))
+        st.view = w.view
+        want = model.apply(st, model.Action("tab"))
+        got = s.send(["\t"]).win
+    assert list(got.lines) == want.lines()
+    assert want.pt[3] == (0, 2), "the model"
+    assert model._dump_marker(got.pt[3]) == (0, 2), "the editor"
+
+
 WRAPPED = " ".join("w%03d" % i for i in range(30))
 WRAP_WIDTH = "[General]\nMaxColumn : 60\n"
 
