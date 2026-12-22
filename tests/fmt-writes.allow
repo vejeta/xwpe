@@ -209,7 +209,6 @@ FMT|we_dap.c|dap_note_stop_reason|1|move
 FMT|we_dap.c|dap_resume_refused|1|move
 FMT|we_dap.c|dap_spawn|1|move
 FMT|we_dap.c|dap_stage|2|move
-FMT|we_dap.c|e_dap_add_breakpoint|2|move
 FMT|we_dap_sync.c|sync_note_wait|4|move
 FMT|we_dap_sync.c|sync_say_adapter|4|move
 FMT|we_dap_sync.c|sync_say_budget|2|move

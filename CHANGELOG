@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Breakpoints you set in more than one source file before Run now arm in
+  their own files under dlv, lldb-dap, gdb's DAP mode and the Scala
+  adapter.  Every line used to go to the adapter under the first file's
+  name, so a breakpoint in a second file did not stop the program where you
+  set it and a stray one could stop it in the first file.  Each file's list
+  now goes out as its own request before the program runs, and a line the
+  adapter refuses is marked in the file it belongs to.
 * A question the editor could not show you no longer counts as Yes.  A
   message box needs memory for the screen behind it; when there is none the
   box is not drawn, the question is never asked, and that answer used to be

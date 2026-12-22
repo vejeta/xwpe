@@ -20,6 +20,7 @@
 #include "we_fdloop.h"
 
 #define DAP_MAX_BP   64
+#define DAP_MAX_START_FILES 32  /* source files with a breakpoint at the start */
 #define DAP_READ_CHUNK 4096
 #define DAP_NO_FD    (-1)
 #define DAP_NO_SEQ   (-1)
@@ -80,6 +81,13 @@ typedef struct {
  char  cmd[DAP_CMD_MAX];      /*   its command, for the waiting line         */
  long  sent_ms;               /*   when it went out                          */
 } dap_pending;
+
+/* The breakpoints the user set in one source file before Run. */
+typedef struct {
+ char *file;                  /* its absolute path                          */
+ int   lines[DAP_MAX_BP];
+ int   n;
+} dap_start_file;
 
 /* An adapter breakpoint id and the line the host asked for, so a later
    `breakpoint` event that names only the id reaches the host's line. */
@@ -142,9 +150,10 @@ struct e_dap_session {
  int           program_pid;   /* the `process` event's systemProcessId:
                                  the program, on this machine; 0 when the
                                  adapter named none (Bloop's does not)  */
- char          bp_file[WPE_PATH_SIZE];   /* the file the breakpoints are set in */
- int           bp_lines[DAP_MAX_BP];
- int           bp_n;
+ dap_start_file bp_start[DAP_MAX_START_FILES]; /* the start's breakpoints,
+                                 one list per source file                  */
+ int           bp_start_n;    /* lists in bp_start                          */
+ int           bp_start_next; /* the list whose setBreakpoints is out       */
  int           eof;           /* the transport reached its end              */
  int           input_lost;    /* a request could not be handed to the adapter:
                                  it stopped reading, or closed its input   */
@@ -2217,27 +2226,24 @@ static void dap_send_entry_breakpoint(e_dap_session *s)
  s->step = DAP_STEP_ENTRY;
 }
 
+static void dap_absolute_path(const char *file, char *out);
+static void dap_start_files_free(e_dap_session *s);
+/* The arguments of a setBreakpoints request (defined below). */
+static struct json_object *dap_breakpoints_args(const char *path,
+                                                const int *lines, int n);
+
 /**
- * dap_send_source_breakpoints - Send the user's breakpoints.
+ * dap_send_source_breakpoints - Send the breakpoints of the next source
+ * file of the start: one setBreakpoints per file, as the protocol replaces
+ * a file's whole list at each request.
  * @s: the session.
  */
 static void dap_send_source_breakpoints(e_dap_session *s)
 {
- struct json_object *args, *bps, *src;
+ const dap_start_file *sf = &s->bp_start[s->bp_start_next];
 
- args = json_object_new_object();
- src = json_object_new_object();
- json_object_object_add(src, "path", json_object_new_string(s->bp_file));
- json_object_object_add(args, "source", src);
- bps = json_object_new_array();
- for (int i = 0; i < s->bp_n; i++)
- {
-  struct json_object *b = json_object_new_object();
-  json_object_object_add(b, "line", json_object_new_int(s->bp_lines[i]));
-  json_object_array_add(bps, b);
- }
- json_object_object_add(args, "breakpoints", bps);
- s->await_seq = dap_send(s, "setBreakpoints", args);
+ s->await_seq = dap_send(s, "setBreakpoints",
+                         dap_breakpoints_args(sf->file, sf->lines, sf->n));
  s->step = DAP_STEP_BREAKPOINTS;
 }
 
@@ -2248,7 +2254,24 @@ static void dap_send_source_breakpoints(e_dap_session *s)
  */
 static void dap_send_configuration(e_dap_session *s)
 {
- if (s->bp_n > 0)
+ s->bp_start_next = 0;
+ if (s->bp_start_n > 0)
+ {
+  dap_send_source_breakpoints(s);
+  return;
+ }
+ dap_send_entry_breakpoint(s);
+}
+
+/**
+ * dap_start_next_file - A file's setBreakpoints was answered: send the next
+ * file's, or the entry stop when every file has been sent.
+ * @s: the session.
+ */
+static void dap_start_next_file(e_dap_session *s)
+{
+ s->bp_start_next++;
+ if (s->bp_start_next < s->bp_start_n)
  {
   dap_send_source_breakpoints(s);
   return;
@@ -2317,7 +2340,7 @@ static void dap_start_advance(e_dap_session *s)
    dap_send_configuration(s);
    break;
   case DAP_STEP_BREAKPOINTS:
-   dap_send_entry_breakpoint(s);
+   dap_start_next_file(s);
    break;
   case DAP_STEP_ENTRY:
    dap_send_configuration_done(s);
@@ -2379,9 +2402,12 @@ static void dap_start_refused(e_dap_session *s, struct json_object *m)
  */
 static void dap_start_note_breakpoints(e_dap_session *s, struct json_object *m)
 {
+ const dap_start_file *sf;
+
  if (s->step != DAP_STEP_BREAKPOINTS)
   return;
- dap_breakpoints_answered(s, s->bp_file, s->bp_lines, s->bp_n, m);
+ sf = &s->bp_start[s->bp_start_next];
+ dap_breakpoints_answered(s, sf->file, sf->lines, sf->n, m);
 }
 
 /**
@@ -2857,21 +2883,55 @@ e_dap_session *e_dap_start_tcp(const char *host, int port, const char *program,
  return s;
 }
 
+/**
+ * dap_start_file_for - The start's breakpoint list of @path, made when the
+ * file has none yet.
+ * @s: the session; @path: the file's absolute path.
+ * Return: the list, or NULL when there is no room for another file.
+ */
+static dap_start_file *dap_start_file_for(e_dap_session *s, const char *path)
+{
+ dap_start_file *sf;
+ int i;
+
+ for (i = 0; i < s->bp_start_n; i++)
+  if (!strcmp(s->bp_start[i].file, path))
+   return &s->bp_start[i];
+ if (s->bp_start_n >= DAP_MAX_START_FILES)
+  return NULL;
+ sf = &s->bp_start[s->bp_start_n];
+ sf->file = strdup(path);
+ if (!sf->file)
+  return NULL;
+ sf->n = 0;
+ s->bp_start_n++;
+ return sf;
+}
+
+/**
+ * dap_start_files_free - Free the file names of the start's breakpoints.
+ * @s: the session.
+ */
+static void dap_start_files_free(e_dap_session *s)
+{
+ while (s->bp_start_n > 0)
+  free(s->bp_start[--s->bp_start_n].file);
+}
+
+/* The path is made absolute (see dap_absolute_path) so the adapter finds
+   the source; each file gets its own list, sent as its own request. */
 int e_dap_add_breakpoint(e_dap_session *s, const char *file, int line)
 {
  char abspath[WPE_PATH_SIZE];
- if (!s || s->bp_n >= DAP_MAX_BP)
+ dap_start_file *sf;
+
+ if (!s)
   return -1;
- if (!s->bp_file[0])
- {
-  /* Canonicalize the source path: on macOS the build server compiles from the
-     realpath()'d directory (e.g. /private/tmp/...), so a setBreakpoints with
-     the original /tmp/... path is silently dropped as "unknown source". */
-  if (!realpath(file, abspath))
-   snprintf(abspath, sizeof(abspath), "%s", file);
-  snprintf(s->bp_file, sizeof(s->bp_file), "%s", abspath);
- }
- s->bp_lines[s->bp_n++] = line;
+ dap_absolute_path(file, abspath);
+ sf = dap_start_file_for(s, abspath);
+ if (!sf || sf->n >= DAP_MAX_BP)
+  return -1;
+ sf->lines[sf->n++] = line;
  return 0;
 }
 
@@ -3242,6 +3302,7 @@ void e_dap_free(e_dap_session *s)
   wpe_child_release(&s->adapter);
  dap_pending_free_all(s);
  dap_bp_ids_free(s);
+ dap_start_files_free(s);
  dap_stage_clear(s);
  e_dap_reader_free(&s->rd);
  free(s->start_error);

@@ -15092,3 +15092,156 @@ def test_gdb_exit_line_comes_right_under_the_programs_last_line(
             _messages_whole(w), ["AAA", "Program exited with code 3"]), \
             "the exit line should follow the program's last line:\n%s" \
             % "\n".join(_messages_whole(w))
+
+
+# ---- breakpoints in two source files, set before the start ----------------
+#
+# One Go package of two files.  main.go breaks at its first print; util.go
+# breaks inside helper().  The adapter replaces a file's whole list per
+# request, so each file's lines must go out under that file's own name.
+
+TWO_GO_MAIN = (
+    "package main\n"
+    "\n"
+    "import \"fmt\"\n"
+    "\n"
+    "func main() {\n"
+    "\tfmt.Println(\"start\")\n"
+    "\thelper()\n"
+    "\tfmt.Println(\"end\")\n"
+    "}\n"
+)
+TWO_GO_UTIL = (
+    "package main\n"
+    "\n"
+    "import \"fmt\"\n"
+    "\n"
+    "func helper() {\n"
+    "\ta := 1\n"
+    "\tb := a + 1\n"
+    "\tfmt.Println(\"in helper\", a, b)\n"
+    "}\n"
+)
+TWO_GO_MAIN_LINE = 6        # fmt.Println("start") in main.go
+TWO_GO_END_LINE = 8         # fmt.Println("end") in main.go, after the call
+TWO_GO_UTIL_LINE = 8        #fmt.Println("in helper", a, b) in util.go
+TWO_GO_UTIL_EARLY = 7       # b := a + 1 in util.go
+TWO_GO_UTIL_TEXT = "in helper"
+TWO_GO_EARLY_TEXT = "b := a + 1"
+
+
+def _two_go_session(tmp_path):
+    """The two-file package under dlv; main.go is the window on top."""
+    _need("dlv", "go")
+    (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    (tmp_path / "util.go").write_text(TWO_GO_UTIL)
+    return WpeSession(str(tmp_path), TWO_GO_MAIN, filename="main.go",
+                      wait=2.0)
+
+
+def _open_source_file(w, name):
+    """F3, the file's name, Enter: the file is the window on top."""
+    w.key(F3, delay=1.2)
+    w.key(name, delay=0.6)
+    w.key("\r", delay=1.2)
+
+
+def _toggle_breakpoint_at(w, line):
+    """Ctrl-G B on @line of the window on top."""
+    _go_to_line(w, line)
+    w.key(CTRL_G, "b", delay=0.5)
+
+
+def _stopped_in_text(w, text):
+    return text in (_marked_text(w) or "")
+
+
+def _start_with_a_breakpoint_in_each_file(w):
+    """A breakpoint in main.go, then util.go opened with one of its own,
+    then Ctrl-G R: the stop is in main.go."""
+    _toggle_breakpoint_at(w, TWO_GO_MAIN_LINE)
+    _open_source_file(w, "util.go")
+    _toggle_breakpoint_at(w, TWO_GO_UTIL_LINE)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert _wait_for(w, lambda: _stopped_in_text(w, "\"start\""),
+                     START_TIMEOUT_S), \
+        "Ctrl-G R should stop at main.go's breakpoint (mark on %r):\n%s" \
+        % (_marked_text(w), _screen(w))
+
+
+# @scenario SC-debug-05
+def test_a_breakpoint_in_a_second_file_stops_there_under_dlv(tmp_path):
+    """Breakpoints in main.go (after the call) and util.go (inside it) before
+    Run: the run stops in util.go first and, continued, in main.go.  Every
+    line went to the adapter under main.go's name, so util.go's breakpoint
+    never armed and the run stopped in main.go first."""
+    with _two_go_session(tmp_path) as w:
+        _toggle_breakpoint_at(w, TWO_GO_END_LINE)
+        _open_source_file(w, "util.go")
+        _toggle_breakpoint_at(w, TWO_GO_UTIL_LINE)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, TWO_GO_UTIL_TEXT),
+                         START_TIMEOUT_S), \
+            "Ctrl-G R should stop at util.go's breakpoint first (mark on " \
+            "%r):\n%s" % (_marked_text(w), _screen(w))
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "\"end\""),
+                         START_TIMEOUT_S), \
+            "Continue should stop at main.go's breakpoint (mark on %r):\n%s" \
+            % (_marked_text(w), _screen(w))
+
+
+# @scenario SC-debug-05
+def test_a_breakpoint_removed_in_a_second_file_while_stopped_is_gone(tmp_path):
+    """Stopped in main.go with util.go's breakpoint armed, the user takes it
+    off (util.go's window) and continues: the program runs to its end."""
+    with _two_go_session(tmp_path) as w:
+        _start_with_a_breakpoint_in_each_file(w)
+        _open_source_file(w, "util.go")      # the stop raised main.go
+        _toggle_breakpoint_at(w, TWO_GO_UTIL_LINE)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) is None, START_TIMEOUT_S), \
+            "Continue should run on, with no stop (mark on %r):\n%s" \
+            % (_marked_text(w), _screen(w))
+        assert not _stopped_in_text(w, TWO_GO_UTIL_TEXT), \
+            "the removed breakpoint stopped the program:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-05
+def test_a_breakpoint_added_in_a_second_file_while_stopped_is_armed(tmp_path):
+    """Stopped in main.go, the user adds a line in util.go ahead of the one
+    already there: Continue stops on the new one first, then on the old."""
+    with _two_go_session(tmp_path) as w:
+        _start_with_a_breakpoint_in_each_file(w)
+        _open_source_file(w, "util.go")      # the stop raised main.go
+        _toggle_breakpoint_at(w, TWO_GO_UTIL_EARLY)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, TWO_GO_EARLY_TEXT),
+                         START_TIMEOUT_S), \
+            "Continue should stop on the added line (mark on %r):\n%s" \
+            % (_marked_text(w), _screen(w))
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, TWO_GO_UTIL_TEXT),
+                         START_TIMEOUT_S), \
+            "Continue should then stop on the first line (mark on %r):\n%s" \
+            % (_marked_text(w), _screen(w))
+
+
+# @scenario SC-debug-05
+def test_a_second_file_with_no_breakpoint_left_sends_none_under_dlv(tmp_path):
+    """A breakpoint set and taken off in util.go before Run leaves that file
+    none: the run stops at main.go's and, continued, runs to its end."""
+    with _two_go_session(tmp_path) as w:
+        _toggle_breakpoint_at(w, TWO_GO_MAIN_LINE)
+        _open_source_file(w, "util.go")
+        _toggle_breakpoint_at(w, TWO_GO_UTIL_LINE)
+        _toggle_breakpoint_at(w, TWO_GO_UTIL_LINE)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _stopped_in_text(w, "\"start\""),
+                         START_TIMEOUT_S), \
+            "Ctrl-G R should stop at main.go's breakpoint (mark on %r):\n%s" \
+            % (_marked_text(w), _screen(w))
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) is None, START_TIMEOUT_S), \
+            "Continue should run on, with no stop (mark on %r):\n%s" \
+            % (_marked_text(w), _screen(w))

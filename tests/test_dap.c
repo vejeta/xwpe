@@ -2874,6 +2874,200 @@ static void test_the_run_wait_ends_at_its_budget(void)
  end_session(s, conn, lfd, &rd);
 }
 
+/* ---- breakpoints in several files at the start ------------------------
+ *
+ * One setBreakpoints per source file, each before configurationDone, and
+ * each answer told under its own file.
+ */
+
+#define START_FILES_MAX  4
+#define FIRST_SOURCE     "/xwpe-test-none/a.go"
+#define SECOND_SOURCE    "/xwpe-test-none/b.go"
+#define SECOND_REFUSED_LINE 40
+#define SECOND_TAKEN_LINE   30
+
+struct told_file {
+ int  calls;
+ char file[START_FILES_MAX][TEXT_MAX];
+ int  n[START_FILES_MAX];
+ int  line[START_FILES_MAX][BP_SEEN_MAX];
+ int  verified[START_FILES_MAX][BP_SEEN_MAX];
+};
+
+static void told_breakpoints(const char *file, const int *line,
+                             const int *verified, const char *const *message,
+                             int n, void *ud)
+{
+ struct told_file *t = ud;
+ int c = t->calls++, i;
+
+ (void)message;
+ if (c >= START_FILES_MAX)
+  return;
+ snprintf(t->file[c], TEXT_MAX, "%s", file);
+ t->n[c] = n;
+ for (i = 0; i < n && i < BP_SEEN_MAX; i++)
+ {
+  t->line[c][i] = line[i];
+  t->verified[c][i] = verified[i];
+ }
+}
+
+/* The next request must be a setBreakpoints: copy its file and lines out,
+   return its seq (or -1). */
+static int expect_set_breakpoints(int fd, e_dap_reader *rd, char *path,
+                                  int *lines, int *n)
+{
+ struct json_object *m = next_request(fd, rd), *args, *src, *p, *list, *v;
+ int seq = -1, i;
+
+ *n = 0;
+ path[0] = '\0';
+ CHECK(m != NULL, "the engine sent no setBreakpoints");
+ if (!m)
+  return -1;
+ CHECK(!strcmp(str_field(m, "command"), "setBreakpoints"),
+       "a setBreakpoints was expected");
+ if (json_object_object_get_ex(m, "seq", &v))
+  seq = json_object_get_int(v);
+ if (json_object_object_get_ex(m, "arguments", &args) &&
+     json_object_object_get_ex(args, "source", &src) &&
+     json_object_object_get_ex(src, "path", &p))
+  snprintf(path, TEXT_MAX, "%s", json_object_get_string(p));
+ if (json_object_object_get_ex(m, "arguments", &args) &&
+     json_object_object_get_ex(args, "breakpoints", &list))
+  for (i = 0; i < (int)json_object_array_length(list) && i < BP_SEEN_MAX; i++)
+  {
+   struct json_object *b = json_object_array_get_idx(list, i), *l;
+
+   if (json_object_object_get_ex(b, "line", &l))
+    lines[(*n)++] = json_object_get_int(l);
+  }
+ json_object_put(m);
+ return seq;
+}
+
+/* A setBreakpoints answer that takes every line but @refused (0: none). */
+static size_t answer_taken_but(char *dst, int seq, int n, int refused,
+                               const int *lines)
+{
+ char body[ADAPTER_BUF / 2] = "{\"breakpoints\":[", item[96], ans[ADAPTER_BUF];
+ int i;
+
+ for (i = 0; i < n; i++)
+ {
+  snprintf(item, sizeof item, "%s{\"verified\":%s,\"message\":\"no code\"}",
+           i ? "," : "", bool_text(lines[i] != refused));
+  strncat(body, item, sizeof body - strlen(body) - 1);
+ }
+ strncat(body, "]}", sizeof body - strlen(body) - 1);
+ answer_body(ans, sizeof ans, seq, "setBreakpoints", body);
+ return frame(dst, ans);
+}
+
+/* Breakpoints set in two files before Run go out as one setBreakpoints
+   each, every one before configurationDone, and each answer is told under
+   its own file: a refused line of the second file is the second file's. */
+static void test_start_sends_one_setbreakpoints_per_file(void)
+{
+ char buf[ADAPTER_BUF], path[TEXT_MAX];
+ int lines[BP_SEEN_MAX], n, seq, port = 0, lfd, conn;
+ struct told_file told;
+ e_dap_host host;
+ e_dap_reader rd;
+ e_dap_session *s;
+
+ memset(&told, 0, sizeof told);
+ memset(&host, 0, sizeof host);
+ host.on_breakpoints = told_breakpoints;
+ host.ud = &told;
+ e_dap_reader_init(&rd);
+ lfd = listen_local(&port);
+ CHECK(lfd >= 0, "cannot listen on 127.0.0.1");
+ s = e_dap_start_tcp("127.0.0.1", port, "/tmp/p", NULL, &host);
+ conn = accept_engine(lfd);
+ CHECK(s != NULL && conn >= 0, "loopback session not connected");
+ if (!s || conn < 0)
+  return;
+ e_dap_add_breakpoint(s, FIRST_SOURCE, 5);
+ e_dap_add_breakpoint(s, SECOND_SOURCE, SECOND_TAKEN_LINE);
+ e_dap_add_breakpoint(s, FIRST_SOURCE, 9);
+ e_dap_add_breakpoint(s, SECOND_SOURCE, SECOND_REFUSED_LINE);
+
+ seq = expect_request(conn, &rd, "initialize");
+ put(conn, buf, response(buf, seq, "initialize", 1, ""));
+ pump_start_when_readable(s);
+ seq = expect_request(conn, &rd, "launch");
+ n = (int)response(buf, seq, "launch", 1, "");
+ n += (int)frame(buf + n, INITIALIZED_EVENT);
+ put(conn, buf, (size_t)n);
+ pump_start_when_readable(s);
+
+ seq = expect_set_breakpoints(conn, &rd, path, lines, &n);
+ CHECK(!strcmp(path, FIRST_SOURCE) && n == 2 && lines[0] == 5 &&
+       lines[1] == 9, "the first file's request is not its own list");
+ put(conn, buf, answer_taken_but(buf, seq, n, 0, lines));
+ pump_start_when_readable(s);
+
+ seq = expect_set_breakpoints(conn, &rd, path, lines, &n);
+ CHECK(!strcmp(path, SECOND_SOURCE) && n == 2 &&
+       lines[0] == SECOND_TAKEN_LINE && lines[1] == SECOND_REFUSED_LINE,
+       "the second file's request is not its own list");
+ put(conn, buf, answer_taken_but(buf, seq, n, SECOND_REFUSED_LINE, lines));
+ pump_start_when_readable(s);
+
+ seq = expect_request(conn, &rd, "configurationDone");
+ put(conn, buf, response(buf, seq, "configurationDone", 1, ""));
+ CHECK(pump_start_when_readable(s) == E_DAP_START_READY, "start not ready");
+
+ CHECK(told.calls == 2, "each file's answer is told once");
+ CHECK(!strcmp(told.file[0], FIRST_SOURCE) && told.n[0] == 2 &&
+       told.verified[0][0] && told.verified[0][1],
+       "the first file's answer is told under its own name");
+ CHECK(!strcmp(told.file[1], SECOND_SOURCE) && told.n[1] == 2 &&
+       told.line[1][1] == SECOND_REFUSED_LINE && told.verified[1][0] &&
+       !told.verified[1][1],
+       "the second file's refused line is told under the second file");
+ e_dap_close(s);
+ close(conn);
+ close(lfd);
+ e_dap_reader_free(&rd);
+}
+
+/* A start with breakpoints in no file asks for none: the entry stop, then
+   configurationDone. */
+static void test_start_without_breakpoints_sends_no_setbreakpoints(void)
+{
+ char buf[ADAPTER_BUF];
+ int seq, port = 0, lfd, conn;
+ e_dap_reader rd;
+ e_dap_session *s;
+
+ e_dap_reader_init(&rd);
+ lfd = listen_local(&port);
+ CHECK(lfd >= 0, "cannot listen on 127.0.0.1");
+ s = e_dap_start_tcp("127.0.0.1", port, "/tmp/p", NULL, NULL);
+ conn = accept_engine(lfd);
+ CHECK(s != NULL && conn >= 0, "loopback session not connected");
+ if (!s || conn < 0)
+  return;
+ seq = expect_request(conn, &rd, "initialize");
+ put(conn, buf, response(buf, seq, "initialize", 1, ""));
+ pump_start_when_readable(s);
+ seq = expect_request(conn, &rd, "launch");
+ put(conn, buf, response(buf, seq, "launch", 1, ""));
+ pump_start_when_readable(s);
+ put(conn, buf, frame(buf, INITIALIZED_EVENT));
+ pump_start_when_readable(s);
+ seq = expect_request(conn, &rd, "configurationDone");
+ put(conn, buf, response(buf, seq, "configurationDone", 1, ""));
+ CHECK(pump_start_when_readable(s) == E_DAP_START_READY, "start not ready");
+ e_dap_close(s);
+ close(conn);
+ close(lfd);
+ e_dap_reader_free(&rd);
+}
+
 /* The start machine's rows hold on a wire that delivers late.
    @scenario SC-child-wait-09 */
 static void test_the_start_machine_holds_on_a_slow_wire(void)
@@ -3008,6 +3202,8 @@ int main(int argc, char **argv)
  RUN(test_a_request_ends_at_its_budget);
  RUN(test_the_run_wait_ends_at_its_budget);
  RUN(test_the_start_machine_holds_on_a_slow_wire);
+ RUN(test_start_sends_one_setbreakpoints_per_file);
+ RUN(test_start_without_breakpoints_sends_no_setbreakpoints);
  RUN(test_a_request_bigger_than_the_pipe_is_flushed_by_the_wait);
  RUN(test_the_end_request_gives_up_the_start_at_once);
  test_watchdog_disarm();
