@@ -2918,6 +2918,25 @@ static int fm_remove_dir(char *dirct, FENSTER * f, int opt)
 }
 
 /**
+ * fm_say_removed - Say on the status row what Remove did, with the name.
+ * @f: the window; @name: what was removed.
+ *
+ * Alt-R acts at once: into the wastebasket, where it can be taken back, with
+ * no question, or for good after the question the option asks.  The user is
+ * told which, and of what, so a key pressed on the wrong row is seen.
+ */
+static void fm_say_removed(FENSTER *f, const char *name, int into_wastebasket)
+{
+  char line[WPE_PATH_SIZE + 64];
+
+  if(into_wastebasket)
+    (void)WPE_FMT_SHOWN(line, "%s moved to the wastebasket", name);
+  else
+    (void)WPE_FMT_SHOWN(line, "%s deleted", name);
+  e_status_say_until_key(f, line);
+}
+
+/**
  * WpeRemove - Remove the file or folder the user chose in a panel.
  * @file: its name; @f: the window.
  * Return: 0, or 1 when it failed or the user stopped it.
@@ -2930,6 +2949,7 @@ int WpeRemove(char *file, FENSTER * f)
 {
   struct stat     lbuf;
   int             ret;
+  int             into_wb;
 
   if(lstat(file, &lbuf))
   {
@@ -2937,12 +2957,15 @@ int WpeRemove(char *file, FENSTER * f)
     return 1;
   }
 
+  into_wb = (f->ed->flopt & FM_REMOVE_INTO_WB) && !wpe_fileop_in_wastebasket(file);
   WpeMouseChangeShape(WpeWorkingShape);
   if(S_ISDIR(lbuf.st_mode))
     ret = fm_remove_dir(file, f, f->ed->flopt);
   else
     ret = fm_run(f, WPE_FILEOP_REMOVE, file, NULL, f->ed->flopt);
   WpeMouseRestoreShape();
+  if(ret == 0)
+    fm_say_removed(f, file, into_wb);
   return(ret);
 }
 

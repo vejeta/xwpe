@@ -233,6 +233,9 @@ Bugs fixed in 1.6.x:
   folder, and the window clipped the reason.
 * The Model and Provider buttons of the assistant's settings show a name in
   the cells it takes, and cut one that is too long between letters with "...".
+* Alt-R in the File Manager says on the status row what it removed:
+  "a.txt moved to the wastebasket", or "a.txt deleted" when the Remove option
+  is a permanent one.  It had acted at once without a word.
 * The lists of models and providers in the assistant's settings are as wide
   as their longest name is on the screen, and a name that is still too wide
   is cut between letters and ends in "...".  They used to count bytes, so a

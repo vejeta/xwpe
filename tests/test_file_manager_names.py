@@ -214,6 +214,24 @@ def test_typing_in_the_tree_finds_a_folder_by_the_name_after_its_branch(tmp_path
         "typing gam did not go into gamma:\n" + shown
 
 
+# @scenario SC-fm-remove-01
+def test_alt_r_says_which_file_went_to_the_wastebasket(tmp_path):
+    """Alt-R on the marked file acts at once, into the wastebasket, and the
+    status row says which file and where, so a key pressed on the wrong row
+    is seen."""
+    (tmp_path / "victim.txt").write_text("x\n")
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.5)
+        w.key("\t", delay=0.5)                       # to the Files list
+        w.key("victim", delay=0.6)                   # mark it by typing
+        w.key("\033r", delay=1.2)
+        status = w.display()[-1]
+        w.key(ESC, delay=0.5)
+    assert "victim.txt moved to the wastebasket" in status, \
+        "the status row does not say what Remove did: %r" % status
+    assert not (tmp_path / "victim.txt").exists(), "the file was not removed"
+
+
 # @scenario SC-fm-names-02
 def test_a_name_that_is_not_utf8_is_drawn_by_the_dialogs_rule(tmp_path):
     """A name with a Latin-1 byte shows that byte as \\xe9, whole, as every
