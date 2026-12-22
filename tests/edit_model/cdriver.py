@@ -290,8 +290,13 @@ class OwnerModel:
             return RC_OK            # the same rows again: nothing changes, nothing to undo
         before = self.snap()
         # a row put where a row stood is that row changed: it keeps its
-        # identity, so its breakpoint and the marks in it stay
-        built = [[e, d, old[k][2] if k < len(old) else self.new_id()]
+        # identity, so its breakpoint and the marks in it stay; a row that was
+        # a line and now goes on the row above is a line no more, and its
+        # breakpoint is away until Undo brings the line back
+        def stays(k):
+            joined = 0 < k <= len(old) and old[k - 1][0] == HARD and new[k - 1][1] == SOFT
+            return k < len(old) and not joined
+        built = [[e, d, old[k][2] if stays(k) else self.new_id()]
                  for k, (d, e) in enumerate(new)]
         self.rows[y:y + n_del] = built
         if not self.rows:
