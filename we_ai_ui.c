@@ -547,6 +547,7 @@ static char *ai_chat_refuse_tool(FENSTER *f, const char *tool, const char *lead,
                                  const char *why);
 static void  ai_chat_stream_put_down(ai_chat_session *s);
 static void  ai_chat_go_on_with_tool_result(ai_chat_session *s, char *tr);
+static int   ai_conv_end_if_stop_asked(struct ai_async_op *op);
 static void ai_chat_show_sources(ai_chat_session *s);
 static FENSTER *ai_pane_win(FENSTER *f);
 static void  ai_tr_line(FENSTER *wf, const char *str, int role);
@@ -3264,12 +3265,18 @@ static void ai_chat_stream_put_down(ai_chat_session *s)
 /**
  * ai_chat_go_on_with_tool_result - Feed a tool's result to the next chat turn.
  * @s: the chat; @tr: the result, taken over (NULL when none could be made).
+ *
+ * The one place a chat's tool step, at once or from the loop, goes on to the model.  A step the user
+ * stopped (Esc in the box of the wait it was in) ends the chat's turn as Esc on a running chat does,
+ * and no further request goes out.
  */
 static void ai_chat_go_on_with_tool_result(ai_chat_session *s, char *tr)
 {
  tr = ai_tool_result_nonempty(tr);      /* an empty result becomes an explicit note */
  ai_chat_record_tool_result(tr);
  free(tr);
+ if (ai_conv_end_if_stop_asked(s->op))
+  return;
  s->turns++;
  ai_chat_restart_turn(s);
 }
@@ -6785,8 +6792,8 @@ static void ai_hook_report_command_too_long(FENSTER *f, const char *shown)
 
 /** What the pane says of a hook that was ended before it finished. */
 #define AI_HOOK_STOPPED_LINE "[hook] stopped before it ended (buffer kept as the assistant left it)"
-/** What the pane says of a hook stopped while it waited for the command the user had stopped to leave. */
-#define AI_HOOK_WAIT_STOPPED_LINE "[hook] stopped before it started: it waited for the command you stopped to leave (buffer kept as the assistant left it)"
+/** What the pane says of a hook stopped while it waited for the stopped command to leave. */
+#define AI_HOOK_WAIT_STOPPED_LINE "[hook] stopped before it started: it was waiting for the stopped command (buffer kept as the assistant left it)"
 /** What the pane says of a hook's result that was dropped: the text moved on, or its copy could not be read. */
 #define AI_HOOK_NOT_APPLIED_LINE "[hook] result not applied: the text changed meanwhile or the copy could not be read (the accepted text stays)"
 /** What a hook that could not be started is told as, in the pane's failure line. */
@@ -12541,7 +12548,7 @@ static void ai_conv_on_reply(ai_async_op *op)
 
 /**
  * ai_conv_end_if_stop_asked - End the task when a step of it asked to be stopped.
- * @op: the multi-turn task whose step is over.
+ * @op: the multi-turn task, or the chat, whose step is over.
  *
  * What the user gets: Esc (or the tool limit) in the box of a checkpoint a write needed ends the run the way
  * Esc on a run does ("[AI] cancelled"); nothing more is asked of the model.  The one place that cancels for
@@ -18446,7 +18453,7 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
 #define AI_TOOL_LOOK_STOPPED_RESULT "TOOL ERROR: not started: stopped by the user"
 #define AI_TOOL_LOOK_STOPPED_LINE "[agent] stopped while the index was checked before the command; the command was not started"
 /** What the pane says when Esc stopped the wait for the command the user had stopped before: not the index check. */
-#define AI_TOOL_LEASE_STOPPED_LINE "[agent] stopped while the command waited for the one you stopped to leave; the command was not started"
+#define AI_TOOL_LEASE_STOPPED_LINE "[agent] stopped while waiting for the stopped command; the command was not started"
 
 /* Who is told when the page has come: the task, and how to go on with it. */
 typedef void (*ai_page_done_fn)(ai_async_op *op, char *result,

@@ -3165,6 +3165,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_end_all.py \
   tests/test_ai_contain_end_ladder.py \
   tests/test_ai_contain_lease_wait.py \
+  tests/test_ai_contain_lease_wait_chat.py \
   tests/test_ai_contain_ollama_filter.py \
   tests/test_ai_contain_git_escapes.py \
   tests/test_ai_contain_git.py \

@@ -2114,16 +2114,21 @@ Changes
   waits for the stopped one to leave and then starts.  It waits only for a
   command the editor itself let go, for at most the time the editor gives
   that command to end (about three seconds, counted from the moment you
-  stopped it).  After the usual second a waiting box says what is awaited
-  and Esc stops the wait; a command you started still refuses the next one
+  stopped it).  After the usual second a waiting box says "waiting for the
+  stopped command" with the seconds it has lasted, whole, and Esc stops the
+  wait; a command you started still refuses the next one
   at once, and a stopped command that has not left in time refuses it with
   the same line in the pane as before, as does every later start.  When you
   press Esc in the waiting box the pane says that you stopped the wait, for
   a command of the assistant, for a hook after an accepted change and for
-  your commit hooks, and not that something failed or could not run.  The editor
+  your commit hooks, and not that something failed or could not run.  Esc in
+  that box while the chat waits for a search it asked for ends the chat's
+  turn, as Esc does elsewhere: the chat no longer sends the model another
+  request after you stopped it.  The editor
   also no longer crashes when a command ends in the same moment as the check
   of what an earlier command left.  Rows: tests/test_ai_contain.c and
-  tests/test_ai_contain_lease_wait.py.
+  tests/test_ai_contain_lease_wait.py and
+  tests/test_ai_contain_lease_wait_chat.py.
 
 * Two rows of the assistant pane now say more.  A folder swapped for a link
   that leads nowhere ends the sandbox wrapper before its first process runs,

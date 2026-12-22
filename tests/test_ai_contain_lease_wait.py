@@ -25,7 +25,7 @@ pytestmark = [
 ]
 
 # A hook that ignores the polite end signals.  It runs until it is killed, so no program of the row names a time.
-STUBBORN = "#!/bin/sh\ntrap '' TERM HUP INT\nwhile :; do :; done\n"
+STUBBORN = "#!/bin/sh\nulimit -t 60\ntrap '' TERM HUP INT\nwhile :; do :; done\n"
 # With no sandbox the hook's orphans stay in the command's group, and the editor's wait for them sets no timer
 # for its bound (the test seam): it ends only when the group is empty.  The test process is the subreaper, so the
 # ended orphans stay in the group, as zombies, until the row reaps them.

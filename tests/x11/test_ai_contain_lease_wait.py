@@ -24,7 +24,7 @@ ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto
        "XWPE_TEST_FAULT": "lease-no-bound:1",      # no timer for the wait's bound: it ends only when the group is empty
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
 ENV.update(IDENT)
-STUBBORN = "#!/bin/sh\ntrap '' TERM HUP INT\nwhile :; do :; done\n"      # runs until killed: no time is named
+STUBBORN = "#!/bin/sh\nulimit -t 60\ntrap '' TERM HUP INT\nwhile :; do :; done\n"      # runs until killed; the cpu limit ends it if the row does not
 STOPPED = "changeset hooks stopped"
 BOX_OPEN = gui_owner.box_open_line(gui_owner.ROUND_BOX)
 BOX_CLOSED = gui_owner.box_closed_line(gui_owner.ROUND_BOX)

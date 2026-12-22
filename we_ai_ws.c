@@ -4441,8 +4441,11 @@ static int ws_look_own(void)
  return wpe_ai_wait_in_look();
 }
 
+/* The box's body is 40 columns: the words and the seconds " (12 s)" must fit, so the words keep to 33. */
+#define WS_LEASE_WORDS "waiting for the stopped command"
+
 static const WpeAiWaitWords ws_words_lease = {
- "the command you stopped", " Waiting ", "waiting for the command you stopped to leave", WS_WAIT_KEYS,
+ "the stopped command", " Waiting ", WS_LEASE_WORDS, WS_WAIT_KEYS,
  "lease wait", "lease-wait"
 };
 

@@ -12845,7 +12845,7 @@ static int contain_lease_held(void)
    ladder gives up on is refused as busy instead of being waited for longer than the ladder would. */
 #define CONTAIN_LET_GO_WAIT_MS (WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS)
 /** What the wait is called, for the loop's own word about what it is waiting for. */
-#define CONTAIN_LET_GO_WAIT_WHAT "a command the editor stopped to leave the workspace"
+#define CONTAIN_LET_GO_WAIT_WHAT "the stopped command to leave the workspace"
 /** The trace line that says a start waited for a command the editor let go, and how that went. */
 #define CONTAIN_TRACE_LET_GO_WAITED "contain start waited for a command let go ms="
 
@@ -12946,6 +12946,17 @@ typedef struct ContainLeaseWait {
 static ContainLeaseWait *contain_lease_waits;
 
 /**
+ * contain_lease_bound_applies - Is the wait for a stopped command bounded by the end ladder's span?
+ *
+ * Always, in a normal run.  Only the test seam that sets no timer for the bound says no, and then the
+ * span's passing refuses nothing either: the wait ends when the command has left.
+ */
+static int contain_lease_bound_applies(void)
+{
+ return wpe_test_fault_count(WPE_TEST_FAULT_LEASE_NO_BOUND) == 0;
+}
+
+/**
  * contain_lease_state_over - Is the waiting start's condition true now: the view is free, or a command that is not let go holds it?
  * Looks at the table only: no reap and no look, so it is safe from inside the end of a run.
  */
@@ -13016,7 +13027,7 @@ static int contain_lease_wait_through_waiter(long span)
  w.done = NULL;
  w.under = contain_lease_waits;
  w.timer = WPE_TIMER_NONE;
- if (wpe_test_fault_count(WPE_TEST_FAULT_LEASE_NO_BOUND) == 0) {
+ if (contain_lease_bound_applies()) {
   w.timer = wpe_timer_add(span, 0, contain_lease_wait_on_timer, &w);
   if (w.timer < 0)
    return CONTAIN_LEASE_WAIT_NO_TIMER;       /* no room for the bound's timer: a wait with no bound is not made */
@@ -13054,7 +13065,7 @@ static int contain_lease_wait_let_go(void)
  if (!contain_lease_let_go_only())
   return CONTAIN_LEASE_BUSY;
  span = contain_lease_let_go_span_left();
- if (span <= 0)
+ if (span <= 0 && contain_lease_bound_applies())
   return CONTAIN_LEASE_BUSY;                 /* the ladder's span for it has passed: it was waited for already */
  contain_given_hold(&held);                  /* a start a callback makes meanwhile gives and consumes its own room */
  if (contain_look_waiter && contain_look_waiter->wait_for)

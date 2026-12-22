@@ -1303,8 +1303,9 @@ workspace until it has really left, so it never runs at the same time as the
 next command (what it already wrote is there for the next command to see);
 the next command waits for it and then starts.  The wait lasts at most about
 three seconds from the moment you stopped it.  After a second a waiting box
-says what is awaited, and Esc stops the wait and the commands that would
-follow it.  A second command is refused with a line in the pane while a
+says @samp{waiting for the stopped command} and the seconds, and Esc stops
+the wait and the commands that would follow it (a chat that waited for a
+search ends its turn and asks the model nothing more).  A second command is refused with a line in the pane while a
 command you started still runs, and when a command you stopped has not left
 within those three seconds, which also refuses every later command at once.
 When a command's end is reported the editor looks again: a link named
