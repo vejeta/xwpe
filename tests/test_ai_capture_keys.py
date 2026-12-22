@@ -126,7 +126,8 @@ def test_k3_a_question_after_the_hooks_drops_the_kept_keys_and_says_so(tmp_path)
     def steps(s, trace):
         s.key("c", delay=1.2)
         s.burst("\r", "abc", delay=0.2)
-        assert wait_until(s, lambda: "box review-hook-apply settled" in _trace_text(trace), 60, what="the question")
+        assert wait_until(s, lambda: "box review-hook-apply settled" in _trace_text(trace), 60, what="the question"), \
+            _trace_text(trace)[-400:]
         s._drain(0.8)
         seen["screen"] = "\n".join(r.rstrip() for r in s.display(drain=0))
         s.key("w", delay=1.0)
@@ -168,7 +169,8 @@ def test_k3_a_shift_tab_kept_for_a_question_is_counted_among_the_keys_it_drops(t
     def steps(s, trace):
         s.key("c", delay=1.2)
         s.burst("\r", SHIFT_TAB, delay=0.2)
-        assert wait_until(s, lambda: "box review-hook-apply settled" in _trace_text(trace), 60, what="the question")
+        assert wait_until(s, lambda: "box review-hook-apply settled" in _trace_text(trace), 60, what="the question"), \
+            _trace_text(trace)[-400:]
         s._drain(0.8)
         s.key("w", delay=1.0)
         _end_of_commit(s, trace)

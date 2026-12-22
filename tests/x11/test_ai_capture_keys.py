@@ -37,6 +37,7 @@ ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
 ENV.update(IDENT)
 WAIT_S = 60
+STATE_TAIL = 1500               # the bytes of each trace a timed-out wait prints
 MENU_BAR_PX = (10, 6)           # a pixel on the menu bar's first row
 TEXT_PX = (300, 150)            # a pixel inside the text window
 
@@ -69,6 +70,11 @@ class Row:
     def ui(self):
         return self.read(self.ui_path)
 
+    def state(self):
+        """What the editor did, for a wait that ran out: the tail of its assistant trace and of its ui trace, so
+        a timeout on a runner says whether the box was refused, lost or never asked for."""
+        return "assistant trace tail:\n%s\nui trace tail:\n%s" % (self.ai()[-STATE_TAIL:], self.ui()[-STATE_TAIL:])
+
 
 def _repo_with_hook(xwpe, hook):
     """The row's repository with @hook as its pre-commit; the review is opened and settled."""
@@ -88,7 +94,8 @@ def _repo_with_hook(xwpe, hook):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    wait_for(lambda: "changeset review settled" in row.ai(), "the review, with its question asked", WAIT_S)
+    wait_for(lambda: "changeset review settled" in row.ai(), "the review, with its question asked", WAIT_S,
+             state_fn=row.state)
     return row
 
 
@@ -96,7 +103,8 @@ def _start_commit_held(xwpe, row):
     """c, then Enter on the default message, and wait until the editor is held at the hooks' box."""
     xwpe.key("c", delay=1.5)
     xwpe.key("Return", delay=0.5)
-    wait_for(lambda: gui_owner.box_held_line(gui_owner.HOOKS_BOX) in row.ui(), "the editor held at the hooks' box", WAIT_S)
+    wait_for(lambda: gui_owner.box_held_line(gui_owner.HOOKS_BOX) in row.ui(), "the editor held at the hooks' box",
+             WAIT_S, state_fn=row.state)
 
 
 def _let_go(row):
@@ -108,13 +116,14 @@ def _let_go(row):
             if e.errno == errno.ENXIO:
                 return None
             raise
-    fd = wait_for(open_writer, "the held editor to read its fifo", WAIT_S)
+    fd = wait_for(open_writer, "the held editor to read its fifo", WAIT_S, state_fn=row.state)
     os.close(fd)
-    wait_for(lambda: gui_owner.box_open_line(gui_owner.HOOKS_BOX) in row.ai(), "the hooks' box", WAIT_S)
+    wait_for(lambda: gui_owner.box_open_line(gui_owner.HOOKS_BOX) in row.ai(), "the hooks' box", WAIT_S,
+             state_fn=row.state)
 
 
 def _commit_ends(row):
-    wait_for(lambda: "changeset commit end" in row.ai(), "the end of the commit", WAIT_S)
+    wait_for(lambda: "changeset commit end" in row.ai(), "the end of the commit", WAIT_S, state_fn=row.state)
 
 
 # @scenario SC-ai-capture-wait-k2-keys-kept-x11
@@ -129,7 +138,7 @@ def test_k2_an_esc_typed_before_the_hooks_box_stops_the_hooks_and_the_other_keys
     xwpe.type("abc")
     xwpe.key("Escape", delay=0.4)
     _let_go(row)
-    wait_for(lambda: "changeset hooks stopped" in row.ai(), "the hooks stopped", WAIT_S)
+    wait_for(lambda: "changeset hooks stopped" in row.ai(), "the hooks stopped", WAIT_S, state_fn=row.state)
     _commit_ends(row)
     ui = row.ui()
     assert _git(row.folder, "rev-parse", "HEAD").strip() == head
@@ -149,7 +158,7 @@ def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does_un
     xwpe.key("x", delay=0.4)
     _commit_ends(row)
     xwpe.key("Return", delay=1.2)
-    wait_for(lambda: "chat prompt=" in row.ai(), "the composer's prompt", WAIT_S)
+    wait_for(lambda: "chat prompt=" in row.ai(), "the composer's prompt", WAIT_S, state_fn=row.state)
     prompts = [l for l in row.ai().splitlines() if l.startswith("chat prompt=")]
     assert prompts == ["chat prompt=abc"], prompts
 
