@@ -1085,6 +1085,11 @@ test_menurows_CFLAGS = $(TEST_CFLAGS)
 test_mousedrain_SOURCES = tests/test_mousedrain.c we_mousedrain.c
 test_mousedrain_CFLAGS = $(TEST_CFLAGS)
 
+# The console mouse's callback with a stand-in for libgpm: the end of gpmd
+# takes its descriptor off the loop (skipped when built without libgpm).
+test_gpm_ended_SOURCES = tests/test_gpm_ended.c we_gpm.c
+test_gpm_ended_CFLAGS = $(AM_CFLAGS)
+
 # The string a signal handler writes to give the terminal back: we_termrelease.c
 # only, no curses, always runs.
 test_termrelease_SOURCES = tests/test_termrelease.c we_termrelease.c
@@ -1290,6 +1295,10 @@ TESTS += test_tool_say test_exparr test_rundir test_treedrop test_thumb test_pag
 TESTS += test_watchdog tests/check-with-deadline.sh
 TESTS += test_child_state tests/check-child-state.sh
 TESTS += tests/check-seen-rows.sh
+
+# The console mouse stops being watched when gpmd ends.
+check_PROGRAMS += test_gpm_ended
+TESTS += test_gpm_ended
 
 # The window owner alone ends and releases windows.  F1-F6 check the old name,
 # drop/reap sites, structured uses after close, persistent holder notices,

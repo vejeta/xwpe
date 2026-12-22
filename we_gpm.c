@@ -243,17 +243,31 @@ int WpeGpmFd(void)
  return gpm_fd;
 }
 
+/* What Gpm_GetEvent answers when the mouse server (gpmd) ended the
+   connection: libgpm has then closed the descriptor.  A read that failed
+   for another reason answers -1 and is tried again. */
+#define GPM_CONNECTION_ENDED 0
+
 /* wpe_fd_poll callback: drain one GPM event when gpm_fd is readable, run our
    handler (draws the pointer via GPM_DRAWPOINTER and fills e_mouse), and flag
    button events for the input loop.  This is the missing pump: without it the
-   GPM pointer never moves and clicks never register on the bare console. */
+   GPM pointer never moves and clicks never register on the bare console.
+   When gpmd ends the connection the descriptor leaves the loop here: it is
+   closed, and watching it on would call this for ever or watch whatever the
+   process opens next under the same number. */
 void WpeGpmReadable(int fd, void *data)
 {
  Gpm_Event ev;
+ int got;
 
- (void) fd;
  (void) data;
- if (Gpm_GetEvent(&ev) > 0)
+ got = Gpm_GetEvent(&ev);
+ if (got == GPM_CONNECTION_ENDED)
+ {
+  wpe_fd_del(fd);
+  return;
+ }
+ if (got > 0)
  {
   int owed = WpeGpmReportIsOwed(&ev, &s_gpm_last, s_gpm_have_last);
 
