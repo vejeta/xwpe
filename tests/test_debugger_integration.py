@@ -11,6 +11,7 @@ the current-line mark (a bright green bar), the breakpoint mark (a red bar),
 the Watches window's text, Messages, the process table and the file on disk.
 A test whose debugger or compiler is missing skips and names the binary.
 """
+import fcntl
 import inspect
 import os
 import platform
@@ -181,6 +182,29 @@ def pytest_generate_tests(metafunc):
     metafunc.parametrize(GDB_INTERFACE_FIXTURE, interfaces,
                          ids=[_gdb_interface_id(i) for i in interfaces],
                          indirect=True)
+
+
+SCALA_ROWS_LOCK = "/var/tmp/xwpe-scala-rows.lock"
+
+
+@pytest.fixture(autouse=True)
+def one_scala_row_at_a_time(request):
+    """One Scala row of this file runs at a time on the machine.
+
+    The build server is the user's shared one: launchers started cold at the
+    same moment race for it, and the losers' scala-cli gives up after thirty
+    seconds and ends (measured: 21 of 40 row runs with four starts at once
+    beside a compile, none alone).  The lock is taken in setup, before the
+    row's clock starts, so the wait is not the row's time."""
+    if "scala" not in request.node.nodeid.lower():
+        yield
+        return
+    fd = os.open(SCALA_ROWS_LOCK, os.O_CREAT | os.O_RDWR, 0o666)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 @pytest.fixture
@@ -10271,9 +10295,14 @@ def _race_round(w, rnd, delay):
 
 
 GDB_RACE_FROZEN_ROUNDS = 3
+# The frozen rounds hold the editor while the program is between two stops,
+# so they need a pass that is long beside the turn of a busy machine: the
+# race's own pass, tens of milliseconds, was over before the row saw it.
+GDB_FROZEN_PROG = GDB_RACE_PROG.replace("20000000", "600000000")
+assert GDB_FROZEN_PROG != GDB_RACE_PROG, "the pass was not made longer"
 
 
-GDB_RACE_FROZEN_POLL_S = 0.002    # the program's run is only tens of ms long
+GDB_RACE_FROZEN_POLL_S = 0.002    # how often the row looks for the run
 GDB_RACE_TRACED_STOP = "t"        # run state of a program gdb has stopped
 
 
@@ -10426,18 +10455,41 @@ def test_a_toggle_racing_a_breakpoint_stop_leaves_the_stop_to_the_user(
             assert _watch_number(w, "n") is not None, \
                 "round %d: the watch should read a number:\n%s" \
                 % (rnd, _screen(w))
+        _assert_gdb_answers_the_stack(w)
+    _frozen_rounds(tmp_path)
+
+
+def _assert_gdb_answers_the_stack(w):
+    """gdb's answers are still in step: the Stack window shows main."""
+    w.key(CTRL_G, "k", delay=0.8)
+    assert _wait_for(w, lambda: " Stack " in _screen(w), STEP_TIMEOUT_S), \
+        "gdb should still answer the Stack window:\n%s" % _screen(w)
+    assert "main" in _screen(w), \
+        "the Stack window should show main:\n%s" % _screen(w)
+
+
+def _frozen_rounds(tmp_path):
+    """The rounds that hold the editor while the program reaches its stop,
+    in a session of their own, on a program whose pass is long enough to be
+    seen running."""
+    folder = tmp_path / "frozen"
+    folder.mkdir()
+    (folder / ".gdbinit").write_text(GDB_LOG_INIT % (folder / GDB_LOG_NAME))
+    with WpeSession(str(folder), GDB_FROZEN_PROG, filename="p.c",
+                    wait=1.5) as w:
+        _stop_on_a_breakpoint_at(w, GDB_RACE_BODY_LINE, START_TIMEOUT_S)
+        _add_watch(w, "n")
+        _source_window_on_top(w)
+        assert _wait_for(w, lambda: _watch_number(w, "n") is not None,
+                         STEP_TIMEOUT_S), _screen(w)
         for rnd in range(GDB_RACE_FROZEN_ROUNDS):
             n = _watch_number(w, "n")
-            _race_round_frozen(w, rnd, tmp_path)
+            _race_round_frozen(w, rnd, folder)
             assert _wait_for(w, lambda: _watch_number(w, "n") == n + 1,
                              STEP_TIMEOUT_S), \
                 "frozen round %d: one pass, the watch should read %d:\n%s" \
                 % (rnd, n + 1, _screen(w))
-        w.key(CTRL_G, "k", delay=0.8)
-        assert _wait_for(w, lambda: " Stack " in _screen(w), STEP_TIMEOUT_S), \
-            "gdb should still answer the Stack window:\n%s" % _screen(w)
-        assert "main" in _screen(w), \
-            "the Stack window should show main:\n%s" % _screen(w)
+        _assert_gdb_answers_the_stack(w)
 
 
 # ---- an interrupt that lost the race, forced ----
