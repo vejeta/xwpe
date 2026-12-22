@@ -149,6 +149,26 @@ def test_a_key_with_no_text_ends_a_sequence_and_is_eaten(xwpe):
         % text[:30]
 
 
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
+def test_a_dead_key_then_a_blank_gives_the_accent_itself(xwpe):
+    """Dead acute then the space bar types the accent as a character (the
+    Compose table of the locale gives the plain apostrophe and grave); both
+    displays give the same two characters.  An accented letter follows, so
+    a row that types nothing cannot pass."""
+    text = _typed_then_saved(xwpe, DEAD_ACUTE, "space", DEAD_GRAVE, "space",
+                             DEAD_ACUTE, "e")
+    assert "'`éint main" in text, \
+        "dead key and a blank should type the accent itself: %r" % text[:30]
+
+
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
+def test_escape_drops_a_dead_key_and_types_no_accent(xwpe):
+    """A dead acute, then Escape, then e: the e is plain."""
+    text = _typed_then_saved(xwpe, DEAD_ACUTE, "Escape", "e")
+    assert "eint main" in text and "é" not in text[:10], \
+        "Escape should drop the pending accent: %r" % text[:30]
+
+
 # @scenario SC-input-method-12
 @pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
 def test_the_first_key_of_a_session_may_be_a_dead_key(xwpe):
