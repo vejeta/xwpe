@@ -475,19 +475,46 @@ static int progrow_skip_escape(unsigned char c)
 }
 
 /**
+ * progrow_tab_room - The spaces a tab has room for at the line's column.
+ * @b: the Messages text.
+ * Return: the spaces that reach the next tab stop, or the room the row has
+ * left when that is less, and nothing when the row is full.
+ *
+ * What the user gets: a tab that would run over the row's edge fills the row
+ * and stops there, as a terminal shows it, so the text after it starts the
+ * next row at its first column instead of eight columns in.
+ */
+static int progrow_tab_room(const BUFFER *b)
+{
+ int stop = PROGROW_TAB_STOP - (g_progrow.len % PROGROW_TAB_STOP);
+ int room = progrow_limit(b) - g_progrow.len;
+
+ if (room < 0)
+  return(0);
+ if (room < stop)
+  return(room);
+ return(stop);
+}
+
+/**
  * progrow_type_tab - Type the spaces a tab stands for.
  * @b: the Messages text; @dirty: set when the row changed.
  * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
  *
  * What the user gets: two words the program separated with a tab stay apart,
- * and the columns of a table it prints line up to the next multiple of eight.
+ * and the columns of a table it prints line up to the next multiple of eight,
+ * up to the edge of the row.
  */
 static int progrow_type_tab(BUFFER *b, int *dirty)
 {
- int r = progrow_type_byte(b, ' ', dirty);
+ int spaces = progrow_tab_room(b);
+ int r = E_BUFFER_OK;
 
- while (r == E_BUFFER_OK && g_progrow.len % PROGROW_TAB_STOP != 0)
+ while (spaces > 0 && r == E_BUFFER_OK)
+ {
   r = progrow_type_byte(b, ' ', dirty);
+  spaces--;
+ }
  return(r);
 }
 

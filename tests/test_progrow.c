@@ -297,6 +297,30 @@ static void test_a_tab_is_spaces_to_the_next_stop(void)
  free_buffer(b);
 }
 
+/* A tab whose spaces would run over the row's edge fills the row and stops:
+   the next text starts a row of its own at its first column, as a terminal
+   shows it, instead of eight more spaces at the head of that row. */
+static void test_a_tab_at_the_row_edge_fills_the_row_and_stops(void)
+{
+ BUFFER *b = fresh_messages();
+ char head[ROW_LIMIT];
+ char want[ROW_LIMIT + 1];
+ int i;
+
+ for (i = 0; i < ROW_LIMIT - 3; i++)
+  head[i] = (char)('a' + i % 26);
+ head[ROW_LIMIT - 3] = '\0';
+ memcpy(want, head, (size_t)(ROW_LIMIT - 3));
+ memset(want + ROW_LIMIT - 3, ' ', 3);
+ want[ROW_LIMIT] = '\0';
+ prog(b, head);
+ prog(b, "\tb\n");
+ chk_row("the tab filled the row to its edge", b, 0, want);
+ chk_row("the next text starts a row of its own", b, 1, "b");
+ chk("no row of the spaces the tab ran over", b->mxlines, 3);
+ free_buffer(b);
+}
+
 /* A colour escape shows nothing, also when its bytes arrive in two writes. */
 static void test_an_escape_sequence_shows_nothing(void)
 {
@@ -540,6 +564,7 @@ int main(void)
  test_the_program_goes_on_after_news_that_took_its_empty_row();
  test_backspace_takes_a_whole_character();
  test_a_tab_is_spaces_to_the_next_stop();
+ test_a_tab_at_the_row_edge_fills_the_row_and_stops();
  test_an_escape_sequence_shows_nothing();
  test_a_lone_escape_takes_no_text();
  test_a_title_and_a_charset_switch_show_nothing();
