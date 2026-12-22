@@ -68,7 +68,9 @@
 #     stops being the program's.  e_d_say_after_output also reads the
 #     program's terminal (e_d_pty_take) and shows what it read
 #     (e_d_output_show) before it says that line, so the last bytes the
-#     program printed come above it.  No row sees either: the
+#     program printed come above it.  The calls are read in that order, with
+#     the text shown by e_d_output_show(1) (open Messages), so a call moved
+#     after the line, or made as e_d_output_show(0), is named too.  No row sees either: the
 #     reader on the fd loop takes the text first in practice, and the build
 #     has opened Messages before the session, so what is left is written with
 #     the window closed and the line still comes below it.  The scan guards
@@ -434,6 +436,26 @@ check_backends() {
   done
 }
 
+# check_say_order FILE OUT - rule P11, the order: in every e_d_say_after_output of FILE the
+# calls come as e_d_pty_take, e_d_output_show(1), wpe_progrow_end, the line said.  A call
+# that is missing, made in another order or with another argument is named in OUT.
+check_say_order() {
+  awk -v file="$1" -v fn="$SAY_AFTER_OUTPUT" -v take="$PTY_READ" -v show="$OUTPUT_SHOW" '
+    $0 ~ "^(static )?[A-Za-z_][A-Za-z0-9_ \t\\*]*[ \t\\*]" fn "[ \t]*\\(" && $0 !~ /;[ \t]*$/ { inside = 1; step = 0; next }
+    inside && /^}/ {
+      if (step < 4)
+        print "P11: " file ":" fn " does not call " take ", " show "(1), wpe_progrow_end and say its line, in that order (stopped after step " step ")"
+      inside = 0; next
+    }
+    inside {
+      line = $0; gsub(/\/\*[^*]*\*\//, "", line)
+      if (step == 0 && line ~ (take "[ \t]*\\(")) step = 1
+      else if (step == 1 && line ~ (show "[ \t]*\\([ \t]*1[ \t]*\\)")) step = 2
+      else if (step == 2 && line ~ /wpe_progrow_end[ \t]*\(/) step = 3
+      else if (step == 3 && line ~ /e_d_p_message[ \t]*\(/) step = 4
+    }' "$1" >> "$2"
+}
+
 # plant_text FILE TEXT - FILE copied to the work folder with TEXT appended.
 plant_text() {
   mkdir -p "$WORK/plant"
@@ -491,6 +513,7 @@ else
   scan_tree "$SRCDIR" "$WORK/facts"
   aggregate "$WORK/facts" "" "" "$WORK/allow.tsv" "$WORK/real.out"
   check_backends "$SRCDIR/$BACKENDS_SRC" "$BACKENDS_FILE" "$WORK/backends.out"
+  for say_f in "$SRCDIR"/*.c; do check_say_order "$say_f" "$WORK/real.out"; done
   if [ "$SELFTEST" = 0 ]; then
     cat "$WORK/real.out" "$WORK/backends.out" >> "$WORK/problems"
     check_object
@@ -531,6 +554,15 @@ else
   # P11: the same function that reads the terminal and ends the row but never
   # shows the text it read, so Messages stays closed under the line.
   canary P11 we_prog.c 'static void e_d_say_after_output(void)\n{\n e_d_pty_take(1);\n wpe_progrow_end();\n}'
+  # P11, the order: the text shown with Messages closed, and after the line.
+  plant_text we_prog.c 'static void e_d_say_after_output(char *line)\n{\n e_d_pty_take(1);\n e_d_output_show(0);\n wpe_progrow_end();\n e_d_p_message(line, 0, 0);\n}'
+  : > "$WORK/say.a"; check_say_order "$WORK/plant/we_prog.c" "$WORK/say.a"
+  grep -q '^P11:' "$WORK/say.a" ||
+    problem "canary P11: the output shown with e_d_output_show(0) was not named"
+  plant_text we_prog.c 'static void e_d_say_after_output(char *line)\n{\n e_d_pty_take(1);\n wpe_progrow_end();\n e_d_output_show(1);\n e_d_p_message(line, 0, 0);\n}'
+  : > "$WORK/say.b"; check_say_order "$WORK/plant/we_prog.c" "$WORK/say.b"
+  grep -q '^P11:' "$WORK/say.b" ||
+    problem "canary P11: the text shown after the row ended was not named"
   canary P7 we_debug.c 'static void e_d_run_begin(void)\n{\n wpe_progrow_end();\n}'
   canary P7 we_debug.c 'static void e_d_async_reset(void)\n{\n wpe_progrow_cursor(0, 0, 0);\n}'
   # P8: a backend without a line, a line naming no row, a line for no backend.
