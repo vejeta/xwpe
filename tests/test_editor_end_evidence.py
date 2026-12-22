@@ -243,7 +243,7 @@ def test_quit_esc_keeps_every_unsaved_window(tmp_path):
 
 WASTEBASKET = ".wastebasket"      # below the editor's home folder
 DELETE_BOX = "Delete Directory"
-WASTEBASKET_LINE = "Empty the wastebasket"   # the check box of the one box
+WASTEBASKET_LINE = "Empty wastebasket"   # the check box of the one box
 
 
 # @scenario SC-editor-end-62

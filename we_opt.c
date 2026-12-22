@@ -5308,6 +5308,13 @@ int freeostr(W_OPTSTR *o)
  }
  if (o->nn)
   FREE(o->nstr);
+ for (i = 0; i < o->sn; i++)
+ {
+  FREE(o->sstr[i]->header);
+  FREE(o->sstr[i]);
+ }
+ if (o->sn)
+  FREE(o->sstr);
  for (i = 0; i < o->pn; i++)
  {
   for (j = 0; j < o->pstr[i]->np; j++)
@@ -5337,6 +5344,7 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  W_OPTSTR *o = MALLOC(sizeof(W_OPTSTR));
  if (!o)
   return(NULL);
+ o->clipped_answers = 0;
  o->frt = f->fb->nr.fb;
  o->frs = f->fb->ne.fb;
  o->ftt = f->fb->nt.fb;
@@ -6589,16 +6597,18 @@ static void e_opt_refocus_first(W_OPTSTR *o, struct opt_run *r)
 /**
  * e_opt_answers_clipped - Does this key answer a question the screen cannot draw?
  * @o: the dialog; @c: the key.
- * Return: 1 for the letter or the code of one of a question's buttons, and
- * for Enter, which presses its default button; 0 for any other dialog and key.
+ * Return: 1 for the letter or the code of one of the buttons of a box marked
+ * to be answered unseen (the quit boxes), and for Enter, which then means
+ * Cancel and never a yes; 0 for every other dialog and key.
  *
- * What the user gets: a question that is asked (a message box with Yes, No,
- * Save all and quit, ...) can be answered at any size of the screen, even when
- * the frame was cut and its buttons cannot be drawn: every letter works.
+ * What the user gets: the box the user asked for with Alt-X can be answered
+ * at any size of the screen, even when its frame was cut and its buttons
+ * cannot be drawn.  Any other question whose words are not on the screen
+ * takes Esc alone: nobody answers what they cannot read.
  */
 static int e_opt_answers_clipped(const W_OPTSTR *o, int c)
 {
- if (o->ask == NULL)
+ if (o->ask == NULL || !o->clipped_answers)
   return 0;
  return(c == WPE_CR || e_opt_find_button((W_OPTSTR *)o, c) >= 0);
 }
@@ -6660,7 +6670,7 @@ static int e_opt_hold_clipped(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
    return(WPE_ESC);
   if (c != WPE_RESIZE)
   {
-   r->c = (c == WPE_CR) ? o->crsw : c;     /* the question is answered unseen */
+   r->c = (c == WPE_CR) ? WPE_ESC : c;     /* answered unseen: Enter is never a yes */
    r->sw = OPT_ACTIVATE;
    if (r->c == WPE_ESC)
     e_opt_cancel(r);                       /* Cancel is the answer Esc gives */

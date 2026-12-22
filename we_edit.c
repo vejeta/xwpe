@@ -6155,6 +6155,56 @@ char *e_copy_path(FENSTER *f, const char *suffix)
  return(e_mkfilename(f->dirct, name));
 }
 
+/**
+ * e_copy_path_numbered - The n-th name of a window's autosave or emergency copy.
+ * @f: the window; @suffix: ".ASV" or ".ESV"; @n: 1 for NAME.ASV, 2 for
+ * NAME.2.ASV, and so on.
+ * Return: the path on the heap, or NULL as e_copy_path.
+ *
+ * Two windows that would keep a copy under one name (two new windows, which
+ * are both Noname, or two windows on one file) each get a name of their own,
+ * so no copy replaces another's.
+ */
+char *e_copy_path_numbered(FENSTER *f, const char *suffix, int n)
+{
+ char numbered[WPE_NAME_SIZE];
+
+ if (n <= 1)
+  return(e_copy_path(f, suffix));
+ if (WPE_FMT_SHOWN(numbered, ".%d%s", n, suffix) != 0)
+  return(NULL);
+ return(e_copy_path(f, numbered));
+}
+
+/**
+ * e_asv_path - The name this window's autosave copy is written under.
+ * @f: the window.
+ * Return: NAME.ASV, or the next NAME.N.ASV when that name holds a file that
+ * is not this window's own copy (another window's, or one an earlier session
+ * left), on the heap; NULL when none is free or the name does not fit.
+ */
+static char *e_asv_path(FENSTER *f)
+{
+ WpeSeen seen;
+ char *path;
+ int n;
+
+ for (n = 1; n <= E_COPY_NAMES_MAX; n++)
+ {
+  path = e_copy_path_numbered(f, ".ASV", n);
+  if (path == NULL)
+   return(NULL);
+  if (wpe_seen_look_name(path, 0, &seen) != 0)
+   return(path);                              /* nothing is there */
+  if (wpe_write_identity_is(&f->copies.asv, &seen))
+   return(path);                              /* this window's own copy */
+  if (wpe_seen_kind(&seen) != S_IFREG)
+   return(path);                              /* a link or a pipe: the write refuses it and says so */
+  FREE(path);
+ }
+ return(NULL);
+}
+
 /** The room for the autosave's one-line sentence. */
 #define E_AUTOSAVE_SAY_MAX (WPE_NAME_SIZE + 128)
 
@@ -6195,7 +6245,7 @@ static void e_autosave_say_failed(FENSTER *f, const WpeWriteOutcome *o)
 static void e_autosave_copy(FENSTER *f)
 {
  WpeWriteOutcome o;
- char *path = e_copy_path(f, ".ASV");
+ char *path = e_asv_path(f);
 
  if (path == NULL)
   return;

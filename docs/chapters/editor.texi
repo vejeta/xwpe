@@ -867,11 +867,15 @@ still running.
 @end table
 
 When the wastebasket holds entries and Options > File Manager says to
-prompt, the same box carries a check box, @samp{Empty the wastebasket (N
-entries)}, off unless you tick it with @kbd{E}.  The entries are deleted
+prompt, the same box carries a check box, @samp{Empty wastebasket (N)}, off unless you tick it with @kbd{E}.  The entries are deleted
 only after you answer, and only if it is ticked.  With the option to
 empty it automatically, nothing is asked and the entries are deleted as
 the editor ends.
+
+A question whose words do not all fit the screen (a screen of eight or nine
+lines) takes no answer but @key{Esc}; @key{Enter} never answers yes there.
+Only this box keeps its letters on such a screen, and @key{Enter} on it is
+Cancel.
 
 The box fits the screen it is on: where its three buttons do not fit side
 by side (under about 67 columns) they stand one under the other, and its
@@ -893,9 +897,13 @@ says it needs a name and the key that opens Save As.  Name it, then quit
 again.  The box marks such a window with @samp{(no name)}.
 
 A window never writes over text it has not seen.  It knows the file as it
-read or wrote it last (which file, its size and modification time, and how
-many writes of the editor's own the file has had); when the file is not that
-any more, whoever wrote it (another window of the editor, a hard link or a
+read or wrote it last (which file, a digest of its bytes, and how many writes
+of the editor's own the file has had); the bytes decide, so a file that was
+only touched (new times, same bytes) is saved without a question, and a
+program that changes the bytes and puts the size and time back is caught.
+A file over 64 MB has no digest: its size and modification time decide there,
+and a file whose time changed always asks.  When the file is not what the
+window knows any more, whoever wrote it (another window of the editor, a hard link or a
 symbolic link to it opened as a second window, or another program), or when
 the file was not there and now is, a plain save asks @samp{Write anyway?},
 and @key{Enter} answers No.  @samp{Save all and quit} and @samp{Save All} do

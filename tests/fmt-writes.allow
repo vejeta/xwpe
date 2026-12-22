@@ -553,7 +553,6 @@ FMT|WeSyntax.c|WpeSyntaxSayWordTooLong|1|move
 FMT|we_term.c|e_t_user_screen|1|move
 FMT|we_unix.c|e_display_lost|2|move
 FMT|we_unix.c|e_err_save_note|1|move
-FMT|we_unix.c|e_err_save_window|2|move
 FMT|we_unix.c|e_file_info|1|move
 FMT|we_unix.c|e_lib_file|1|move
 FMT|we_unix.c|wpe_crash_path_init|2|move
@@ -587,7 +586,6 @@ FMT|we_write.c|write_stays_clause|1|move
 FMT|we_write.c|write_then_text|1|move
 FMT|we_write.c|write_unsure_clause|1|move
 FMT|we_write.c|write_user_words|2|move
-FMT|we_write.c|write_window_after_question|2|move
 FMT|we_write.c|write_written_sentence|4|move
 FMT|WeXterm.c|e_x_refit_font_for_dpi|1|move
 FMT|WeXterm.c|WpeXFontGet|2|move

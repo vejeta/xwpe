@@ -101,23 +101,24 @@ def test_a_planted_autosave_link_is_refused_on_the_status_row(tmp_path):
 
 # @scenario SC-chosen-names-08
 def test_the_emergency_copy_is_made_new(tmp_path):
-    """An old .ESV of ours is replaced by a new file (a hard link made to the
-    old one keeps the old text), and the report names the file written."""
+    """An old .ESV of an earlier session is never replaced: the new copy is a
+    new file under the next name (t.c.2.ESV), the old one keeps its text, and
+    the report names the file written."""
     esv = tmp_path / "t.c.ESV"
     esv.write_text(OLD_TEXT)
-    os.link(str(esv), str(tmp_path / "old.keep"))
     with WpeSession(str(tmp_path), "") as w:
         w.key(TYPED, delay=0.6)
         raw = _end_by_sigterm(w)
-    assert TYPED in esv.read_text(), esv.read_text()
-    assert (tmp_path / "old.keep").read_text() == OLD_TEXT, "the old copy was rewritten in place"
-    assert b"t.c.ESV saved!" in raw, raw[-300:]
+    assert esv.read_text() == OLD_TEXT, "the old copy was rewritten"
+    assert TYPED in (tmp_path / "t.c.2.ESV").read_text()
+    assert b"t.c.2.ESV saved!" in raw, raw[-300:]
 
 
 # @scenario SC-chosen-names-08
 def test_the_emergency_copy_refuses_a_planted_link(tmp_path):
-    """A link at t.c.ESV is refused: the program keeps its text and the
-    report says the .ESV could not be saved."""
+    """A link at t.c.ESV is never written through: the program keeps its text
+    and the copy is made under the next name, t.c.2.ESV, which the report
+    names."""
     prog = _program(tmp_path)
     os.symlink(str(prog), str(tmp_path / "t.c.ESV"))
     with WpeSession(str(tmp_path), "") as w:
@@ -126,19 +127,20 @@ def test_the_emergency_copy_refuses_a_planted_link(tmp_path):
     assert prog.read_text() == PROGRAM, "the emergency save wrote through the link"
     assert (prog.stat().st_mode & 0o7777) == 0o755
     assert os.path.islink(str(tmp_path / "t.c.ESV"))
-    assert b"t.c.ESV could not be saved!" in raw, raw[-300:]
+    assert TYPED in (tmp_path / "t.c.2.ESV").read_text()
+    assert b"t.c.2.ESV saved!" in raw, raw[-300:]
 
 
 # @scenario SC-chosen-names-08
 def test_a_fifo_at_the_emergency_name_is_refused_and_not_waited_on(tmp_path):
     """A pipe nobody reads at t.c.ESV used to hold the exit in open() for
-    ever.  The name is never opened existing now: it is refused at once, the
-    editor ends on the one SIGTERM, and the report says it was not saved."""
+    ever.  The name is never opened existing: it is passed over at once, the
+    editor ends on the one SIGTERM, and the copy is t.c.2.ESV."""
     os.mkfifo(str(tmp_path / "t.c.ESV"))
     with WpeSession(str(tmp_path), "") as w:
         w.key(TYPED, delay=0.6)
         raw = _end_by_sigterm(w)
-    assert b"t.c.ESV could not be saved!" in raw, raw[-300:]
+    assert b"t.c.2.ESV saved!" in raw, raw[-300:]
     assert stat.S_ISFIFO(os.stat(str(tmp_path / "t.c.ESV")).st_mode)
 
 

@@ -2907,10 +2907,7 @@ static int fm_wastebasket_count(void)
  */
 static void fm_wastebasket_say(char *out, size_t n, int count)
 {
-  if(count == 1)
-    (void)wpe_fmt_shown(out, n, "Empty the wastebasket (1 entry)");
-  else
-    (void)wpe_fmt_shown(out, n, "Empty the wastebasket (%d entries)", count);
+  (void)wpe_fmt_shown(out, n, "Empty wastebasket (%d)", count);
 }
 
 /**
@@ -2930,7 +2927,7 @@ static int fm_wastebasket_settle(int on)
  * WpeWastebasketEndworkRegister - Name the wastebasket in the quit's question.
  *
  * Called once at start.  What the user gets: with the option "prompt" the
- * quit's one box carries "Empty the wastebasket (N entries)" as a check box,
+ * quit's one box carries "Empty wastebasket (N)" as a check box,
  * off, instead of a second question after every window is closed.
  */
 void WpeWastebasketEndworkRegister(void)

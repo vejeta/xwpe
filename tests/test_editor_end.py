@@ -515,7 +515,7 @@ def test_a_refused_project_list_is_one_question_and_keeps_the_editor(tmp_path):
     assert asks == 1, _trace_lines(tmp_path)
 
 
-BASKET_LINE = "Empty the wastebasket (1 entry)"
+BASKET_LINE = "Empty wastebasket (1)"
 DELETE_AT_EXIT_RC = "[General]\nOptions1 : 4196\n"   # the default file options, "delete at exit"
 
 

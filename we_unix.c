@@ -1302,50 +1302,6 @@ int e_emergency_save_running(void)
 }
 
 /**
- * e_esv_taken - Did this run's emergency save already write this file?
- * @path: a file name.
- * Return: 1 when it is one of the copies written so far.
- */
-static int e_esv_taken(const char *path)
-{
- int i;
-
- for (i = 0; i < e_esv_results; i++)
-  if (strcmp(e_esv_result[i].name, path) == 0)
-   return(1);
- return(0);
-}
-
-/* The suffix of the n-th copy of one name: ".ESV", then ".2.ESV", ".3.ESV". */
-#define E_ESV_NUMBERED_SUFFIX ".%d.ESV"
-
-/**
- * e_esv_free_path - The name this window's rescue copy is written under.
- * @f: the window.
- * Return: its .ESV, or when this run has already written that name for
- * another window (two windows of one file, or two with no name) the next
- * free one, NAME.2.ESV; in new memory, or NULL.
- *
- * A rescue copy never replaces another of this run: each window's text is
- * kept, and each name is said on the terminal.  A copy an earlier session
- * left is replaced, as the manual says.
- */
-static char *e_esv_free_path(FENSTER *f)
-{
- char suffix[WPE_NAME_SIZE];
- char *path = e_copy_path(f, E_ESV_SUFFIX);
- int n;
-
- for (n = 2; path != NULL && e_esv_taken(path) && n <= MAXEDT + 1; n++)
- {
-  FREE(path);
-  (void)WPE_FMT_SHOWN(suffix, E_ESV_NUMBERED_SUFFIX, n);
-  path = e_copy_path(f, suffix);
- }
- return(path);
-}
-
-/**
  * e_err_save_window - Write one window with unsaved changes to its .ESV
  * file, beside its own file.
  * @f: a text window with unsaved changes; @shown: receives the file the
@@ -1365,18 +1321,29 @@ static char *e_esv_free_path(FENSTER *f)
 static int e_err_save_window(FENSTER *f, char *shown, size_t n)
 {
  WpeWriteOutcome o;
- char *esv = e_esv_free_path(f);
- int rc;
+ char *esv;
+ int rc = -1, k;
 
- if (esv == NULL)
+ /* The copy is made with O_EXCL under NAME.ESV, then NAME.2.ESV and so on:
+    a name that stands, from this run or from an earlier session, is never
+    replaced, and no look at names is needed.  The count is bounded. */
+ for (k = 1; k <= E_COPY_NAMES_MAX; k++)
  {
-  snprintf(shown, n, "%s", f->datnam);
-  return(-1);
+  esv = e_copy_path_numbered(f, E_ESV_SUFFIX, k);
+  if (esv == NULL)
+  {
+   (void)wpe_fmt_shown(shown, n, "%s", f->datnam);
+   return(-1);
+  }
+  rc = wpe_write_copy_new(f, esv, &o);
+  (void)wpe_fmt_shown(shown, n, "%s", o.path);
+  FREE(esv);
+  if (rc == 0 || !o.planted)
+   return(rc);
  }
- rc = wpe_write_copy(f, esv, &o);
- snprintf(shown, n, "%s", o.path);
- FREE(esv);
- return(rc);
+ (void)wpe_fmt_shown(shown, n, "%s (every name up to .%d.ESV is taken)", f->datnam,
+                     E_COPY_NAMES_MAX);
+ return(-1);
 }
 
 /**
@@ -2303,26 +2270,133 @@ static void e_recover_into_clipboard(FENSTER *f)
  (void)e_window_close(f);
 }
 
+/** The lowest number a numbered copy carries (NAME.2.ESV). */
+#define E_RECOVER_FIRST_NUMBER 2
+
+/**
+ * e_recover_original - The file a rescue copy is a copy of, and which copy.
+ * @esv: the copy's name (a.c.ESV or a.c.2.ESV); @out: receives the name of
+ * the file it is a copy of (a.c); @n: its size.
+ * Return: the copy's number, 1 for NAME.ESV, 2 for NAME.2.ESV, and so on.
+ *
+ * A name that ends in a dot and a number of 2 or more before .ESV is read as
+ * a numbered copy of the name before it.
+ */
+static int e_recover_original(const char *esv, char *out, size_t n)
+{
+ size_t len;
+ char *dot;
+ char *end;
+ long number;
+
+ (void)wpe_fmt_shown(out, n, "%s", esv);
+ len = strlen(out);
+ if (len >= strlen(E_RECOVER_SUFFIX))
+  out[len - strlen(E_RECOVER_SUFFIX)] = '\0';
+ dot = strrchr(out, '.');
+ if (dot == NULL || dot == out || dot[1] == '\0')
+  return(1);
+ number = strtol(dot + 1, &end, 10);
+ if (*end != '\0' || number < E_RECOVER_FIRST_NUMBER || number > E_COPY_NAMES_MAX)
+  return(1);
+ *dot = '\0';
+ return((int)number);
+}
+
+/** e_recover_time - When a rescue copy was written, 0 when it cannot be looked at. */
+static time_t e_recover_time(const char *esv)
+{
+ WpeSeen seen;
+
+ if (wpe_seen_look_name(esv, 0, &seen) != 0)
+  return(0);
+ return(wpe_seen_mtime(&seen));
+}
+
+/**
+ * e_recover_is_newest - Is this the newest copy of its file?
+ * @files: the copies found; @i: one of them.
+ * Return: 1 when no other copy of the same file is newer (a tie goes to the
+ * higher number), so -r offers it first and names the others.
+ */
+static int e_recover_is_newest(const struct dirfile *files, int i)
+{
+ char mine[WPE_PATH_SIZE], other[WPE_PATH_SIZE];
+ int my_number = e_recover_original(files->name[i], mine, sizeof mine);
+ time_t my_time = e_recover_time(files->name[i]);
+ int j;
+
+ for (j = 0; j < files->anz; j++)
+ {
+  int number;
+  time_t then;
+
+  if (j == i)
+   continue;
+  number = e_recover_original(files->name[j], other, sizeof other);
+  if (strcmp(mine, other) != 0)
+   continue;
+  then = e_recover_time(files->name[j]);
+  if (then > my_time || (then == my_time && number > my_number))
+   return(0);
+ }
+ return(1);
+}
+
+/** The room for the sentence that names the copies -r left alone. */
+#define E_RECOVER_OLDER_SAY (WPE_PATH_SIZE + 64)
+
+/**
+ * e_recover_say_older - Name the older copies that no window was opened for.
+ * @f: the last window opened; @older: their names, separated by spaces.
+ *
+ * What the user gets: -r brings back the newest rescue copy of each file and
+ * says which older ones stand beside it, so none is lost from sight.  They
+ * stay on disk until the user opens them and saves or discards their text.
+ */
+static void e_recover_say_older(FENSTER *f, const char *older)
+{
+ e_status_say_until_key(f, older);
+}
+
 int e_recover(ECNT *cn)
 {
  struct dirfile *files;
  FENSTER *f = NULL;
+ char older[E_RECOVER_OLDER_SAY];
+ WpeFmtText older_text;
+ int older_count = 0;
  int i;
 
+ wpe_fmt_begin_shown(&older_text, older, sizeof older);
+ wpe_fmt_add(&older_text, "Older rescue copies, not opened:");
  files = e_find_files("*.ESV", 1, NULL);
  for (i = 0; i < files->anz; i++)
  {
+  time_t copy_time = e_recover_time(files->name[i]);
+  char original[WPE_PATH_SIZE];
+
+  if (!e_recover_is_newest(files, i))
+  {
+   wpe_fmt_add(&older_text, " %s", files->name[i]);
+   older_count++;
+   continue;
+  }
   if (e_edit(cn, files->name[i]) != 0)
    continue;                    /* not opened: no window of it to recover into */
   f = cn->f[cn->mxedt];
-  f->datnam[strlen(f->datnam)-4] = '\0';
+  (void)e_recover_original(files->name[i], original, sizeof original);
+  f->datnam[strlen(original)] = '\0';     /* the name is the copy's, cut after the file's name */
   /* The window read the .ESV copy (e_edit took its identity): that is the
      copy its close may remove, and only after the user dealt with the
-     recovered text.  Its own file is the one under the original name, if
-     there is one. */
+     recovered text.  The window has not seen the file under the original
+     name: it holds no identity for it, so its first save asks when a file
+     stands there, and does not when none does. */
   wpe_write_identity_set(&f->copies.esv, &f->file_id);
-  (void)wpe_write_identity_of_name(f->dirct, f->datnam, &f->file_id);
-  f->file_gen = wpe_write_window_generation(&f->file_id);
+  f->copies.esv_time = copy_time;
+  wpe_write_identity_forget(&f->file_id);
+  f->file_gen = 0;
+  f->file_hash = 0;                  /* the digest e_edit took was the copy's, not the file's */
   if (e_recover_is_clipboard_copy(files->name[i]))
   {
    e_recover_into_clipboard(f);
@@ -2344,6 +2418,8 @@ int e_recover(ECNT *cn)
     ((f->ed->edopt & ED_SOURCE_AUTO_INDENT) && f->c_st)) 
    f->flg = 1;
  }
+ if (older_count > 0 && f != NULL && wpe_fmt_end(&older_text, NULL) != WPE_FMT_FAILED)
+  e_recover_say_older(f, older);
  freedf(files);
  return(0);
 }

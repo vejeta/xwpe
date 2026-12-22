@@ -24,7 +24,9 @@ import pytest
 pytest.importorskip("pyte")
 
 from test_editor_end import (ALT_WINDOW, EDITOR_END_S, SAVE_ALL,  # noqa: E402
-                             SETTLED_S, _asks, _blob, _quit_box)
+                             SETTLED_S, THREE_SEEDS, _asks, _blob,
+                             _change_by_number, _quit_box, _session_args3)
+from test_autosave_copy import _options  # noqa: E402
 from test_signal_save import wait_for_exit  # noqa: E402
 from wpe_driver import ALT, WpeSession, wait_until  # noqa: E402
 
@@ -229,3 +231,258 @@ def test_two_windows_with_the_same_text_are_both_saved(tmp_path):
         code = w.ended_within(EDITOR_END_S)
     assert code == 0, code
     assert _read(tmp_path / "a.c") == "Xint a;\n"
+
+
+def _term(w):
+    """SIGTERM to the editor; the terminal's text up to its end."""
+    os.kill(w.proc.pid, signal.SIGTERM)
+    assert wait_for_exit(w, EXIT_DEADLINE_S) is not None
+    return bytes(w.raw).decode("utf-8", "replace")
+
+
+# @scenario SC-editor-end-40
+def test_two_names_of_one_file_each_keep_their_rescue_copy(tmp_path):
+    """a.c and d/a.c (d a link to the folder), a change typed in each, SIGTERM:
+    a.c.ESV and a.c.2.ESV, each with its window's text, both named."""
+    os.symlink(".", str(tmp_path / "d"))
+    (tmp_path / "a.c").write_text("int a;\n")
+    with _session(tmp_path, "int a;\n", "a.c", args=("d/a.c",)) as w:
+        for number, text in ((1, "XX"), (2, "YY")):
+            w.key(ALT_WINDOW % number, delay=0.5)
+            w.key(text, delay=0.4)
+        said = _term(w)
+    assert sorted(n for n in os.listdir(str(tmp_path)) if n.endswith(".ESV")) == \
+        ["a.c.2.ESV", "a.c.ESV"], os.listdir(str(tmp_path))
+    texts = sorted(_read(tmp_path / n)[:2] for n in ("a.c.ESV", "a.c.2.ESV"))
+    assert texts == ["XX", "YY"], texts
+    assert "a.c.ESV saved!" in said and "a.c.2.ESV saved!" in said, said
+
+
+# @scenario SC-editor-end-41
+def test_a_copy_of_an_earlier_session_is_not_replaced(tmp_path):
+    """a.c.ESV left by an earlier session: a new SIGTERM writes a.c.2.ESV and
+    leaves the old copy as it was.  Two signals in two sessions with no -r
+    between keep all the texts."""
+    (tmp_path / "a.c").write_text("int a;\n")
+    (tmp_path / "a.c.ESV").write_text("old session\n")
+    with _session(tmp_path, "int a;\n", "a.c") as w:
+        w.key("NN", delay=0.4)
+        _term(w)
+    assert _read(tmp_path / "a.c.ESV") == "old session\n"
+    assert _read(tmp_path / "a.c.2.ESV").startswith("NN")
+    with _session(tmp_path, "int a;\n", "a.c") as w:
+        w.key("MM", delay=0.4)
+        _term(w)
+    assert _read(tmp_path / "a.c.ESV") == "old session\n"
+    assert _read(tmp_path / "a.c.2.ESV").startswith("NN")
+    assert _read(tmp_path / "a.c.3.ESV").startswith("MM")
+
+
+# @scenario SC-editor-end-42
+def test_recovery_does_not_write_over_a_file_saved_since(tmp_path):
+    """a.c.ESV of an old session and an a.c saved since: wpe -r, F2 asks
+    "Write anyway?" and says the file is newer than the copy; Enter (No) keeps
+    the file."""
+    (tmp_path / "a.c.ESV").write_text("recovered text\n")
+    os.utime(str(tmp_path / "a.c.ESV"), (1000000000, 1000000000))
+    (tmp_path / "a.c").write_text("saved since\n")      # before wpe -r starts
+    with _session(tmp_path, "other\n", "other.txt", args=("-r",)) as w:
+        w.key(ALT_WINDOW % 1, delay=0.6)
+        w.saved_text(F2, lands=False, delay=1.0, path=str(tmp_path / "a.c"))
+        assert wait_until(w, lambda: "newer than the copy" in _blob(w), SETTLED_S,
+                          what="the question"), _blob(w)
+        assert w.saved_text(ENTER, lands=False, delay=0.6, path=str(tmp_path / "a.c")) == \
+            "saved since\n"
+
+
+# @scenario SC-editor-end-43
+def test_recovery_with_no_file_there_saves_without_a_question(tmp_path):
+    """a.c.ESV and no a.c: wpe -r, F2 writes a.c with no question."""
+    (tmp_path / "a.c.ESV").write_text("recovered text\n")
+    with _session(tmp_path, "other\n", "other.txt", args=("-r",)) as w:
+        w.key(ALT_WINDOW % 1, delay=0.6)
+        text = w.saved_text(F2, lands=True, delay=1.0, path=str(tmp_path / "a.c"))
+        assert QUESTION not in _blob(w), _blob(w)
+    assert text.startswith("recovered text"), text
+
+
+# @scenario SC-editor-end-44
+def test_recovery_offers_the_newest_copy_and_names_the_others(tmp_path):
+    """a.c.ESV (old) and a.c.2.ESV (new): -r opens the newest text and says the
+    older copy stands beside it; both copies are still on disk."""
+    (tmp_path / "a.c.ESV").write_text("older text\n")
+    (tmp_path / "a.c.2.ESV").write_text("newer text\n")
+    os.utime(str(tmp_path / "a.c.ESV"), (1000000000, 1000000000))
+    with _session(tmp_path, "other\n", "other.txt", args=("-r",)) as w:
+        said = _blob(w)
+        w.key(ALT_WINDOW % 1, delay=0.6)
+        shown = _blob(w)
+        assert "newer text" in shown and "older text" not in shown, shown
+        assert "Older rescue copies" in said and "a.c.ESV" in said, said
+    assert (tmp_path / "a.c.ESV").exists() and (tmp_path / "a.c.2.ESV").exists()
+
+
+# @scenario SC-editor-end-45
+def test_a_folder_with_every_name_taken_says_so_and_ends(tmp_path):
+    """Every NAME.N.ESV name up to the bound taken: SIGTERM still ends, says
+    the copy could not be made and why, and leaves the old copies."""
+    (tmp_path / "a.c").write_text("int a;\n")
+    (tmp_path / "a.c.ESV").write_text("old\n")
+    for number in range(2, 40):
+        (tmp_path / ("a.c.%d.ESV" % number)).write_text("old\n")
+    with _session(tmp_path, "int a;\n", "a.c") as w:
+        w.key("ZZ", delay=0.4)
+        said = _term(w)
+    assert "could not be saved" in said and "taken" in said, said
+    assert _read(tmp_path / "a.c.ESV") == "old\n"
+
+
+# @scenario SC-editor-end-46
+def test_a_file_only_touched_is_saved_without_a_question(tmp_path):
+    """a.c is typed into, a program touches it (new times, same bytes): F2
+    writes with no question, and Save all and quit writes and ends."""
+    (tmp_path / "a.c").write_text("int a;\n")
+    (tmp_path / "b.c").write_text("int b;\n")
+    path = str(tmp_path / "a.c")
+    with _session(tmp_path, "int a;\n", "a.c", args=("b.c",)) as w:
+        w.key("X", delay=0.4)                 # a.c is the window on top
+        os.utime(path, (1000000000, 1000000000))
+        assert w.saved_text(F2, lands=True, delay=1.0, path=path).startswith("X")
+        assert QUESTION not in _blob(w), _blob(w)
+        w.key("Y", delay=0.4)
+        w.key(ALT_WINDOW % 1, delay=0.5)      # b.c, opened first
+        w.key("Z", delay=0.4)
+        os.utime(path, (1100000000, 1100000000))
+        _quit_box(w)
+        w.key("s", delay=0.4)
+        assert w.ended_within(EDITOR_END_S) == 0
+    assert _read(path).startswith("XY"), _read(path)
+    assert _read(tmp_path / "b.c").startswith("Z"), _read(tmp_path / "b.c")
+
+
+# @scenario SC-editor-end-47
+def test_a_program_that_gives_back_the_size_and_time_is_still_asked_about(tmp_path):
+    """Another program writes other bytes of the same length and sets the
+    times back: F2 asks, and No keeps the program's text."""
+    (tmp_path / "a.c").write_text("int a;\n")
+    path = str(tmp_path / "a.c")
+    stamp = os.stat(path)
+    with _session(tmp_path, "int a;\n", "a.c") as w:
+        w.key("X", delay=0.4)
+        with open(path, "w") as fh:
+            fh.write("int b;\n")
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        w.saved_text(F2, lands=False, delay=1.0, path=path)
+        assert wait_until(w, lambda: QUESTION in _blob(w), SETTLED_S,
+                          what="the question"), _blob(w)
+        assert w.saved_text(ENTER, lands=False, delay=0.6, path=path) == "int b;\n"
+
+
+CUT_SCREENS =((80, 8), (40, 8), (80, 9))   # columns and lines too small for the question
+
+
+# @scenario SC-editor-end-35
+@pytest.mark.parametrize("cols,rows", CUT_SCREENS)
+def test_a_question_whose_words_are_cut_takes_no_answer_but_esc(tmp_path, cols, rows):
+    """"a.c was changed or replaced ... Write anyway?" on a screen too small to
+    show it: Enter and Y do nothing, the other program's text stays, and Esc
+    gives up."""
+    (tmp_path / "a.c").write_text("int a;\n")
+    extra = {"XWPE_UI_TRACE": str(tmp_path / TRACE)}
+    with WpeSession(str(tmp_path), "int a;\n", filename="a.c", wait=1.5,
+                    env_extra=extra, cols=cols, rows=rows) as w:
+        w.key("X", delay=0.4)
+        (tmp_path / "a.c").write_text("outside\n")
+        path = str(tmp_path / "a.c")
+        w.saved_text(F2, lands=False, delay=1.0, path=path)
+        assert wait_until(w, lambda: "a.c" in _blob(w) and "..." in _blob(w), SETTLED_S,
+                          what="the cut question"), _blob(w)
+        assert w.saved_text(ENTER, lands=False, delay=0.6, path=path) == "outside\n"
+        assert w.saved_text("y", lands=False, delay=0.6, path=path) == "outside\n"
+        assert w.saved_text("\033", lands=False, delay=0.6, path=path) == "outside\n"
+        assert w.alive()
+
+
+# @scenario SC-editor-end-39
+def test_enter_on_a_cut_quit_box_is_never_a_yes(tmp_path):
+    """The quit box on a screen of 8 lines is cut: S still saves and ends, but
+    Enter is Cancel, so nothing is written and the editor stays."""
+    with _session_args3(tmp_path, rows=8) as w:
+        names = _change_by_number(w)
+        w.menu(ALT.FILE, "q", delay=1.0)
+        w.key(ENTER, delay=0.8)
+        assert w.alive()
+        for name in names:
+            assert _read(tmp_path / name) == dict((n, s) for n, s, _k in THREE_SEEDS)[name]
+        w.menu(ALT.FILE, "q", delay=1.0)
+        w.key("s", delay=0.4)
+        assert w.ended_within(EDITOR_END_S) == 0
+
+
+# @scenario SC-editor-end-36
+def test_a_build_does_not_run_on_text_that_was_not_saved(tmp_path):
+    """Alt-C on a window whose file another program changed: the save asks, No
+    keeps the file, and the compiler is not run, the status row says why;
+    Yes saves and the compiler runs."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    marker = tmp_path / "compiler-ran"
+    stub = bindir / "gcc"
+    stub.write_text('#!/bin/sh\ntouch "%s"\n' % marker)
+    stub.chmod(0o755)
+    extra = {"XWPE_UI_TRACE": str(tmp_path / TRACE),
+             "PATH": "%s:%s" % (bindir, os.environ.get("PATH", ""))}
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", wait=1.5,
+                    env_extra=extra, cols=100) as w:
+        path = str(tmp_path / "t.c")
+        w.key("X", delay=0.4)
+        (tmp_path / "t.c").write_text("outside\n")
+        w.saved_text("\033c", lands=False, delay=1.0, path=path)      # Alt-C
+        assert wait_until(w, lambda: QUESTION in _blob(w), SETTLED_S,
+                          what="the question of the build's save"), _blob(w)
+        assert w.saved_text(ENTER, lands=False, delay=0.6, path=path) == "outside\n"
+        assert wait_until(w, lambda: "nothing was built" in _blob(w), SETTLED_S,
+                          what="the line that the build did not start"), _blob(w)
+        assert not marker.exists()
+
+
+# @scenario SC-editor-end-37
+def test_save_as_over_a_file_another_window_holds_makes_that_window_ask(tmp_path):
+    """A new window saved as a.c replaces the text the a.c window read: that
+    window's next save asks."""
+    (tmp_path / "a.c").write_text("int a;\n")
+    path = str(tmp_path / "a.c")
+    with _session(tmp_path, "int a;\n", "a.c") as w:
+        w.key("X", delay=0.4)
+        w.key(ALT.FILE, "n", delay=0.9)
+        w.key("N", delay=0.4)
+        w.key(F2, delay=1.0)                      # Save As: the File Manager
+        for ch in "a.c":
+            w.key(ch, delay=0.05)
+        w.key("\033s", delay=1.0)
+        assert wait_until(w, lambda: "already exists" in _blob(w) or
+                          "Overwrite" in _blob(w), SETTLED_S,
+                          what="the question about the name"), _blob(w)
+        w.key("y", delay=1.0)
+        w.key(ALT_WINDOW % 1, delay=0.6)
+        w.saved_text(F2, lands=False, delay=1.0, path=path)
+        assert wait_until(w, lambda: QUESTION in _blob(w), SETTLED_S,
+                          what="the question of the a.c window"), _blob(w)
+        assert w.saved_text(ENTER, lands=False, delay=0.6, path=path).startswith("N")
+
+
+# @scenario SC-editor-end-38
+def test_each_window_keeps_an_autosave_copy_of_its_own(tmp_path):
+    """Two new windows, both Noname, with autosave on: Noname.ASV and
+    Noname.2.ASV, each with its own window's text."""
+    _options(tmp_path, ["Autosave : 2", "MaxChanges : 2"])
+    with WpeSession(str(tmp_path), "int a;\n", wait=1.5, cols=100) as w:
+        for text in ("AAAA", "BBBB"):
+            w.key(ALT.FILE, "n", delay=0.9)
+            w.key(text, delay=0.3)
+        assert wait_until(w, lambda: (tmp_path / "Noname.2.ASV").exists(), SETTLED_S,
+                          what="the second window's copy"), sorted(os.listdir(str(tmp_path)))
+        copies = {n: _read(tmp_path / n) for n in os.listdir(str(tmp_path))
+                  if n.startswith("Noname") and n.endswith(".ASV")}
+    assert sorted(copies) == ["Noname.2.ASV", "Noname.ASV"], sorted(copies)
+    assert "AAA" in copies["Noname.ASV"] and "BBB" in copies["Noname.2.ASV"], copies

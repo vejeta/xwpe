@@ -370,6 +370,9 @@ void wpe_write_overwrite_bits(const char *path, const WpeFileIdentity *own, mode
    so a private file's copy is private from the start, and never given a
    special bit.  No .bak is made.  o->path is the file written. */
 WPE_WRITE_RESULT int wpe_write_copy(struct FNST *f, const char *path, WpeWriteOutcome *o);
+/* The same for the emergency copy, which replaces nothing: a name that is
+   taken by anything is refused with o->planted and the caller takes the next. */
+WPE_WRITE_RESULT int wpe_write_copy_new(struct FNST *f, const char *path, WpeWriteOutcome *o);
 /* The copies a window itself made or read in this session: the .ASV its
    autosave wrote last, and the .ESV it was recovered from.  Only these are
    removed when the window closes; a copy left by an earlier session, or one
@@ -378,6 +381,8 @@ WPE_WRITE_RESULT int wpe_write_copy(struct FNST *f, const char *path, WpeWriteOu
 typedef struct {
  WpeFileIdentity asv;
  WpeFileIdentity esv;
+ time_t          esv_time;   /* when that .ESV was written: a file newer than it holds
+                                work the recovered text does not have */
 } WpeWindowCopies;
 void wpe_write_copies_forget(WpeWindowCopies *c);
 /* Remove a copy when its window closes: only the file with identity @own (the

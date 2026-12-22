@@ -67,7 +67,10 @@ void *WpeExpArrayCreate(int initial_num, int elem_size, int growth_num)
 
  if (bytes == 0)
   return(NULL);
- exp_array = (int *)WpeMalloc(bytes);
+ /* One spare byte: the pointer handed out is the block's end for an empty
+    array, and a pointer at the end of a block is not a pointer to it, so a
+    leak checker reports an empty array that is still held as lost. */
+ exp_array = (int *)WpeMalloc(bytes + 1);
  if (exp_array == NULL)
   return(NULL);
  *(exp_array) = initial_num;

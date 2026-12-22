@@ -844,6 +844,9 @@ int e_error(char *text, int sw, FARBE *f)
 #define E_MESSAGE_FRAME_COLS  8   /* the box is its widest row plus 6, and leaves a column each side */
 #define E_MESSAGE_FRAME_ROWS  8
 #define E_MESSAGE_ELLIPSIS    "..."
+/* Fewer lines than this for the words of a cut question and nobody can tell
+   what is asked: the box then takes Esc alone. */
+#define E_MESSAGE_READABLE_ROWS 2
 
 /**
  * e_message_fit_rows - Cut the text of a question to the rows the screen has.
@@ -853,22 +856,34 @@ int e_error(char *text, int sw, FARBE *f)
  * A path or a command of thousands of characters wraps into more lines than
  * the screen has rows, and the box then had no room left for its buttons: the
  * user could only press Esc.  The lines that do not fit are left out and the
- * last one shown says so with "...", so Yes and No are always on the screen.
+ * last one shown ends in "...", so the buttons are always on the screen and
+ * the words that come first (which file, what is lost) are cut last.
+ * Return: 1 when the screen is so low that the question cannot be read: fewer
+ * than E_MESSAGE_READABLE_ROWS lines are left for its words and some are
+ * cut.  A question that only lost the end of a long path is still readable
+ * and keeps its buttons.
  */
-static void e_message_fit_rows(char **s, int *anz, int reserved)
+static int e_message_fit_rows(char **s, int *anz, int reserved)
 {
  int room = MAXSLNS - E_MESSAGE_FRAME_ROWS - reserved;
- int i;
+ char *cut;
+ int i, unreadable;
 
  if (room < 1)
   room = 1;
  if (*anz <= room)
-  return;
+  return(0);
+ unreadable = (room < E_MESSAGE_READABLE_ROWS);
  for (i = room; i < *anz; i++)
   FREE(s[i]);
- FREE(s[room - 1]);
- s[room - 1] = WpeStrdup(E_MESSAGE_ELLIPSIS);
+ cut = wpe_fmt_dup("%s%s", s[room - 1], E_MESSAGE_ELLIPSIS);
+ if (cut != NULL)
+ {
+  FREE(s[room - 1]);
+  s[room - 1] = cut;
+ }
  *anz = room;
+ return(unreadable);
 }
 
 /**
@@ -924,6 +939,9 @@ typedef struct {
  const E_MsgButton *button;
  int count;
  int fallback;
+ int letters_when_cut;   /* the quit boxes only: the user asked for them, so their
+                            letters answer when the question is cut; every other
+                            question takes Esc alone */
 } E_MsgTable;
 
 /* A check box a message box may carry above its buttons: its words, the key
@@ -957,13 +975,20 @@ static const E_MsgButton e_msg_quit_only_buttons[] = {
  { "Quit", AltQ, E_MSG_DROP }, { "Cancel", WPE_ESC, E_MSG_STAY }
 };
 
+/* What a question that is cut shows instead of its buttons. */
+static const E_MsgButton e_msg_cancel_buttons[] = {
+ { "Cancel", WPE_ESC, WPE_ESC }
+};
+
 #define E_MSG_TABLE(buttons, fallback) \
- { buttons, (int)(sizeof(buttons) / sizeof((buttons)[0])), fallback }
+ { buttons, (int)(sizeof(buttons) / sizeof((buttons)[0])), fallback, 0 }
+#define E_MSG_QUIT_TABLE(buttons) \
+ { buttons, (int)(sizeof(buttons) / sizeof((buttons)[0])), E_MSG_STAY, 1 }
 static const E_MsgTable e_msg_ok = E_MSG_TABLE(e_msg_ok_buttons, 'Y');
 static const E_MsgTable e_msg_ask = E_MSG_TABLE(e_msg_ask_buttons, WPE_ESC);
-static const E_MsgTable e_msg_quit = E_MSG_TABLE(e_msg_quit_buttons, E_MSG_STAY);
-static const E_MsgTable e_msg_quit_only =
- E_MSG_TABLE(e_msg_quit_only_buttons, E_MSG_STAY);
+static const E_MsgTable e_msg_cancel = E_MSG_TABLE(e_msg_cancel_buttons, WPE_ESC);
+static const E_MsgTable e_msg_quit = E_MSG_QUIT_TABLE(e_msg_quit_buttons);
+static const E_MsgTable e_msg_quit_only = E_MSG_QUIT_TABLE(e_msg_quit_only_buttons);
 
 /* The columns around a row of buttons: the first starts this far in, the last
    ends this far from the frame, and two buttons leave this gap between. */
@@ -1215,7 +1240,16 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
  if (check != NULL)
   below++;                            /* and a check box has its own row */
  s = StringToStringArray(str, &mxlen, e_message_box_min_width(o->guarded), &anz);
- e_message_fit_rows(s, &anz, below);
+ if (e_message_fit_rows(s, &anz, below))
+ {
+  /* Words of the question are not on the screen: a question nobody can read
+     takes no answer but Esc, and Enter is never a yes.  Only the quit boxes
+     keep their letters, because the user asked for them. */
+  crsw = WPE_ESC;
+  if (t->count > 1 && !t->letters_when_cut)
+   t = &e_msg_cancel;
+ }
+ o->clipped_answers = t->letters_when_cut;
  if (mxlen + E_MSG_FRAME_COLS < e_message_buttons_width(t))
   mxlen = e_message_buttons_width(t) - E_MSG_FRAME_COLS;
  rows = anz + below;
@@ -3752,12 +3786,19 @@ static int e_close_save_failed(FENSTER *f)
  */
 static void e_close_remove_one(FENSTER *f, const char *suffix, const WpeFileIdentity *own)
 {
- char *path = e_copy_path(f, suffix);
+ char *path;
+ int n;
 
- if (path == NULL)
-  return;
- wpe_write_copy_remove(path, own);
- FREE(path);
+ /* The copy may have the first free name (NAME.2.ASV); removal is by identity,
+    so only the very file this window wrote or read goes. */
+ for (n = 1; n <= E_COPY_NAMES_MAX; n++)
+ {
+  path = e_copy_path_numbered(f, suffix, n);
+  if (path == NULL)
+   return;
+  wpe_write_copy_remove(path, own);
+  FREE(path);
+ }
 }
 
 /**
@@ -4052,7 +4093,7 @@ static int e_quit_line_cells(void)
 }
 
 /* The room a check box's words keep free for its mark and the frame. */
-#define E_QUIT_CHECK_ROOM 20
+#define E_QUIT_CHECK_ROOM 16
 #define E_QUIT_CHECK_CELLS_MIN 10
 
 /**

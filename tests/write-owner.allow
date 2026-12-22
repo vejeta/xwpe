@@ -12,10 +12,6 @@
 
 # the next passes of the owner
 we_prog.c|r4:e_chk_save_if_open|1|P3|a build save
-we_prog.c|r4:e_comp_start|1|P3|a build save
-we_prog.c|r4:e_exec_make|1|P3|a build save
-we_prog.c|r4:e_prj_save_file|1|P3|a build save
-we_prog.c|r4:e_run_sh|1|P3|a build save
 
 # not the user's text
 we_testseam.c|r2:wpe_test_hold_open|1|keep|the one hold on a fifo a test named in its own environment, opened for reading and then for writing so it is never at end of file; nothing is written to it and no text of the user's

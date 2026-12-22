@@ -140,7 +140,7 @@ we_opt.c:e_opt_activate_button:* 2 dialog field editing
 we_opt.c:e_opt_box_show:* 1 dialog field editing
 we_opt.c:e_opt_box_wait_key:* 2 dialog field editing
 we_opt.c:e_opt_cancel:* 2 dialog field editing
-we_opt.c:e_opt_hold_clipped:* 5 dialog field editing
+we_opt.c:e_opt_hold_clipped:* 6 dialog field editing
 we_opt.c:e_opt_answers_clipped:* 1 dialog field editing
 we_opt.c:e_opt_keep_focus:* 1 dialog field editing
 we_opt.c:e_opt_kst_run:* 7 dialog field editing
@@ -159,12 +159,13 @@ we_opt.c:e_opt_wait_esc_or_resize:* 2 dialog field editing
 we_opt.c:e_pr_ed_beispiel:* 1 dialog field editing
 we_prog.c:e_arguments:* 1 dialog field editing
 we_prog.c:e_build_step_verdict:* 1 dialog field editing
-we_prog.c:e_comp_start:* 4 dialog field editing
+we_prog.c:e_comp_start:* 5 dialog field editing
 we_prog.c:e_cl_project:* 2 dialog field editing
 we_prog.c:e_create_project:* 1 dialog field editing
 we_prog.c:e_prj_close_window:* 1 dialog field editing
 we_prog.c:e_d_car_mouse:* 1 dialog field editing
-we_prog.c:e_exec_make:* 6 dialog field editing
+we_prog.c:e_exec_make:* 8 dialog field editing
+we_prog.c:e_prj_look_at_file:WPE_ESC 1 dialog field editing
 we_prog.c:e_install_lines_run:* 1 dialog field editing
 we_prog.c:e_install_run:* 1 dialog field editing
 we_prog.c:e_msg_car_mouse:* 1 dialog field editing
@@ -210,8 +211,9 @@ we_wind.c:e_message:* 2 dialog field editing
 # e_say_path_refused names no key.  The scan reads the tables of the message
 # boxes' buttons (Ok, Yes/No/Cancel, the quit boxes: their Alt letters and the
 # Cancel button's code) as part of the function that stands above them in the
-# file, so their eleven keys are counted on this line.
-we_wind.c:e_say_path_refused:* 11 dialog field editing
+# file, so their fourteen keys are counted on this line.
+we_wind.c:e_say_path_refused:* 14 dialog field editing
+we_wind.c:e_message_box:WPE_ESC 1 dialog field editing
 we_wind.c:e_message_add_buttons:* 1 dialog field editing
 we_wind.c:e_message_table_answer:* 2 dialog field editing
 we_wind.c:e_endwork_key_of:* 3 dialog field editing

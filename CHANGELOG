@@ -2515,6 +2515,19 @@ Changes
   pkg_add needs.  Rows: tests/check-install-script.sh,
   tests/check-install-pages.sh.
 
+* A question the screen cannot show takes no answer but Esc.  On a screen of
+  8 or 9 lines, or 40 columns, "Overwrite it?" showed only "..." and Enter
+  overwrote the other program's file; the first words of the question, which
+  name the file, are now cut last, and while any words are cut Enter is
+  Cancel.  The quit box keeps its letters (S, Q, Esc) on such a screen, since
+  the user asked for it, and Enter there is Cancel too.  A build, a Make, a
+  script run and a project compile stop and say so when the window's save
+  does not happen, instead of running on the older text.  A window's
+  autosave copy gets a name of its own (Noname.2.ASV) when another window or
+  an earlier session holds the name, and the wastebasket's check box reads
+  "Empty wastebasket (N)" so it fits 40 columns.  Rows:
+  tests/test_editor_end_changed.py.
+
 * A window no longer writes over text it has not seen.  Two windows on one
   file (a file opened under three paths, a hard link or a link), or a file a
   program wrote since the window read it, or a file that was not there when
@@ -2528,6 +2541,24 @@ Changes
   saved.  Three new windows ended by a signal left one Noname.ESV holding the
   last text; each now gets its own (Noname.ESV, Noname.2.ESV, Noname.3.ESV)
   and the report names them all.  Rows: tests/test_editor_end_changed.py.
+
+* A file that was only touched (new times, same bytes) no longer makes a
+  window ask "Write anyway?" or leaves it unwritten by Save all and quit: a
+  window compares the bytes it read with the bytes now, so a program that
+  changes the text and puts the size and time back is caught as well.  Over
+  64 MB no digest is taken and a changed time asks, as before.  A leak of
+  the check boxes of a dialog and of the empty lists of a language's file
+  extensions is closed.
+
+* A rescue copy never replaces another.  Two names that lead to one file
+  (a.c and d/a.c with d a link to ".") left one a.c.ESV after a signal, and
+  a copy left by an earlier session was replaced; each copy is now made as
+  a new file under the next free name (a.c.ESV, a.c.2.ESV, ...), and when
+  all names are taken the report says so.  wpe -r reopens the newest copy of
+  each file and names the older ones; the reopened window asks "Write
+  anyway?" (No by default) before it writes over a file that stands under
+  its name, and says when that file is newer than the copy.  Before, -r then
+  F2 wrote the old text over a file saved since.
 
 * After a resize the focus of a dialog stays on the widget it was on.  It
   went to the first one, so an Enter pressed after a resize answered the
@@ -2604,7 +2635,7 @@ Changes
   cannot be written keeps the editor open and names the file; a window whose
   text came from a pipe has no file, so the editor stays open and the status
   row names the key that opens Save As.  The wastebasket question is now a
-  check box of that box, "Empty the wastebasket (N entries)", off unless you
+  check box of that box, "Empty wastebasket (N)", off unless you
   tick it, instead of a "Delete Directory" question after every window was
   closed (Cancel there left an empty desk); "delete at exit" still empties it
   without asking.  Rows: tests/test_editor_end.py,

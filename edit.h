@@ -546,6 +546,8 @@ typedef struct {
  W_O_NUMSTR **nstr;
  FENSTER *f;
  struct WpeBox *box;   /* the layout owner's box while the dialog runs (we_layout.h) */
+ int clipped_answers;  /* a question whose frame the screen cannot hold is answered by its
+                          letters (the quit boxes); every other takes Esc alone */
  struct WpeAsk *ask;   /* the question this box asks, NULL for one the user
                           types or moves in (we_paint.h): a message box asks,
                           a dialog does not */
@@ -1269,7 +1271,9 @@ PIC *e_std_kst(int xa, int ya, int xe, int ye, char *name, int sw, int fr,
   int ft, int fes);
 PIC *e_ed_kst(FENSTER *f, PIC *pic, int sw);
 void e_move_window_recompose(FENSTER *f);
-void e_window_end_install(void);
+void e_window_end_install(void);/* How many names a window's copies are tried under: NAME.ASV, NAME.2.ASV, ... */
+#define E_COPY_NAMES_MAX (MAXEDT + 1)
+char *e_copy_path_numbered(FENSTER *f, const char *suffix, int n);
 int e_window_has_unsaved_work(const FENSTER *f);
 /* Why a window is not written with the others: it has no name, or an earlier
    window of the same pass holds the same file (e_save_blocked). */

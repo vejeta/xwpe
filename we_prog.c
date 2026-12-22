@@ -177,7 +177,7 @@ extern int * e_d_nrwtchs;
 extern void e_d_prog_output_add(char *, int);
 extern void e_d_prog_output_reset(void);
 
-/********************************************************/   
+/********************************************************/
 
 char *gnu_intstr = "${?*:warning:}${FILE}:${LINE}:${COLUMN}:*";
 /* a68g's row: the echoed source line, which starts with its number. */
@@ -3109,8 +3109,8 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
   e_error(ostr, 0, f->fb);
   return(WPE_ESC);
  }
- else if (cn->f[i]->save)
-  e_save(cn->f[i]);
+ else if (cn->f[i]->save && !e_build_saved(cn->f[i]))
+  return(WPE_ESC);
  f = cn->f[i];
  e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
  /* A path that does not fit is said before anything is asked or run. */
@@ -3612,6 +3612,25 @@ void e_status_say(FENSTER *f, const char *text)
  e_status_drop_held();
  e_status_paint(f->fb, text);
  e_refresh();
+}
+
+/**
+ * e_build_saved - Save a window the build is about to read.
+ * @w: the window with edits.
+ * Return: 1 when its file holds the text, 0 when it does not (the file
+ * changed since the window read it and the user said No, or it could not be
+ * written): the build is not started and the status row says so, so it never
+ * runs on text older than the window's.
+ */
+int e_build_saved(FENSTER *w)
+{
+ char say[WPE_NAME_SIZE];
+
+ if (e_save(w) == WPE_WRITE_WRITTEN)
+  return(1);
+ (void)WPE_FMT_SHOWN(say, "%s was not saved: nothing was built", w->datnam);
+ e_status_say(w, say);
+ return(0);
 }
 
 /**
@@ -8670,7 +8689,14 @@ int e_exec_make(FENSTER *f)
                    e_window_title_is(cn->f[i], "makefile")))
   {
    e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
-   e_save(cn->f[cn->mxedt]);
+   if (!e_build_saved(cn->f[cn->mxedt]))
+   {
+    if (cwd_changed)
+     e_build_popd(saved_cwd);
+    WpeMouseRestoreShape();
+    e_build_chain_end(f, WPE_ESC, NULL);
+    return(WPE_ESC);
+   }
    break;
   }
  if (e_new_message(f))
@@ -8830,8 +8856,11 @@ int e_run_sh(FENSTER *f)
 
  WpeMouseChangeShape(WpeWorkingShape);
  f->filemode |= 0100;
- if (f->save)
-  e_save(f);
+ if (f->save && !e_build_saved(f))
+ {
+  WpeMouseRestoreShape();
+  return(0);
+ }
  e_run_sh_make_runnable(f);
  if ((plan = e_run_sh_plan_approve(f)) != NULL)
  {
@@ -10427,14 +10456,16 @@ static int e_prj_object_current(int k)
  * e_prj_save_file - Save the window of project file @k when it has edits,
  * so the compile sees what the user typed.
  */
-static void e_prj_save_file(int k)
+static int e_prj_save_file(int k)
 {
  ECNT *cn = g_prj.cn;
  int j;
 
  for (j = cn->mxedt; j > 0; j--)
-  if (e_window_title_is(cn->f[j], g_prj.df->name[k]) && cn->f[j]->save)
-   e_save(cn->f[j]);
+  if (e_window_title_is(cn->f[j], g_prj.df->name[k]) && cn->f[j]->save &&
+      !e_build_saved(cn->f[j]))
+   return(0);
+ return(1);
 }
 
 /**
@@ -10594,7 +10625,11 @@ static int e_prj_look_at_file(void)
   g_prj.phase = PRJ_RANLIB;
   return(E_PRJ_GO_ON);
  }
- e_prj_save_file(k);
+ if (!e_prj_save_file(k))
+ {
+  e_prj_end(WPE_ESC);
+  return(E_PRJ_WAIT);
+ }
  e_prj_object_name(k);
  if (e_prj_object_current(k))
  {

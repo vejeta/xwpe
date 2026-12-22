@@ -2071,10 +2071,13 @@ typedef enum {
  WRITE_OPEN_NAMED_NOFOLLOW, /* a name the caller has already resolved and judged: a
                                link at its end is refused (ELOOP and
                                replaced_by_link, on every system), never followed */
- WRITE_OPEN_NEW             /* a name the editor chose itself (the autosave, the emergency
+ WRITE_OPEN_NEW,            /* a name the editor chose itself (the autosave, the emergency
                                copy, the post-edit copy): an old copy of ours is removed,
                                anything else there is refused (planted), and the file is
                                made new with O_EXCL and O_NOFOLLOW, never opened existing */
+ WRITE_OPEN_NEW_ONLY        /* as WRITE_OPEN_NEW, but nothing at the name is removed: a name
+                               that stands is refused (planted) and the caller takes the
+                               next one.  The emergency copy, which never replaces another */
 } WriteOpenHow;
 
 /** What the write is for. */
@@ -2531,16 +2534,20 @@ static unsigned long write_file_hash(const char *path)
 }
 
 /**
- * write_window_know_hash - Take the digest of the file a window knows, when
- * its time cannot tell two writes of one second apart.
+ * write_window_know_hash - Take the digest of the file a window knows.
  * @f: the window; @seen: the look at the file it read or wrote.
+ *
+ * Always taken, so a save compares bytes and not stamps: a file that was only
+ * touched is the same, and one a program gave back its size and time is not.
+ * A file over WRITE_COMPARE_MAX has no digest (0): a changed stamp asks.
  */
 static void write_window_know_hash(FENSTER *f, const WpeSeen *seen)
 {
+ (void)seen;
  char *path;
 
  f->file_hash = 0;
- if (!wpe_seen_coarse_time(seen) || f->dirct == NULL || f->datnam == NULL)
+ if (f->dirct == NULL || f->datnam == NULL)
   return;
  path = e_mkfilename(f->dirct, f->datnam);
  if (path == NULL)
@@ -2604,13 +2611,14 @@ static int write_window_stale(const WriteAim *aim, const WpeSeen *now, const cha
 
  if (!own->known)
   return(1);
- if (!wpe_seen_same_text_stamps(own, now))
-  return(1);
  if (write_generation(now) != aim->own_gen)
   return(1);
- if (aim->own_hash != 0 && wpe_seen_coarse_time(now))
-  return(write_file_hash(path) != aim->own_hash);   /* one-second times: look at the bytes */
- return(0);
+ if (aim->own_hash != 0)
+  return(write_file_hash(path) != aim->own_hash);   /* the bytes decide: a file only touched
+                                                       is the same, one a program gave back
+                                                       its size and time is not */
+ return(!wpe_seen_same_text_stamps(own, now));     /* no digest (a file over the compare
+                                                       limit): a changed stamp asks */
 }
 
 static int write_window_text_is_file(const WriteSource *s, const char *path);
@@ -2666,6 +2674,14 @@ static WritePurpose write_aim_purpose(const WriteAim *aim, const WriteSource *s,
  if (aim->kind == WRITE_AIM_REPLACE)
   return(WRITE_PURPOSE_SAVE);
  purpose = write_purpose_for_target(aim->own, &t->seen, t->created, &t->unsure);
+ if (t->unsure && aim->judge_unseen && aim->kind == WRITE_AIM_SAVE && S_ISREG(t->st.st_mode) &&
+     (t->st.st_mode & WRITE_SPECIAL_BITS) == 0 && !write_window_stale(aim, &t->seen, path))
+ {
+  t->unsure = 0;                 /* same file, same bytes: it was only touched.  A file with a
+                                    special bit stays a question: it is not proven to be the
+                                    one the window read, and such a bit is never given on a guess */
+  purpose = WRITE_PURPOSE_SAVE;
+ }
  if (write_window_has_not_seen(aim, s, t, purpose, path))
  {
   t->unsure = 1;
@@ -2795,6 +2811,12 @@ static int write_target_hold(const WriteTarget *t, const WriteAim *aim, WpeWrite
  return(write_target_expected(t, aim->expect, o));
 }
 
+/** write_how_makes_new - Is the file made new, whatever stood at the name? */
+static int write_how_makes_new(WriteOpenHow how)
+{
+ return(how == WRITE_OPEN_NEW || how == WRITE_OPEN_NEW_ONLY);
+}
+
 /**
  * write_target_make_new - Make the file under a name the editor chose.
  * @path: the name; @created: receives 1 when it was made; @o: receives
@@ -2811,10 +2833,13 @@ static int write_target_hold(const WriteTarget *t, const WriteAim *aim, WpeWrite
  * and O_NOFOLLOW (wpe_write_create_private), so the inode written is one
  * this call created, whatever is put at the name in between.
  */
-static int write_target_make_new(const char *path, int *created, WpeWriteOutcome *o)
+static int write_target_make_new(const char *path, int *created, WpeWriteOutcome *o,
+                                 int replace_old)
 {
- int fd = -1, err = write_chosen_clear_old(path);
+ int fd = -1, err = 0;
 
+ if (replace_old)
+  err = write_chosen_clear_old(path);
  *created = 0;
  if (err == 0)
   err = wpe_write_create_private(AT_FDCWD, path, WPE_WRITE_COPY_MODE, &fd);
@@ -2847,8 +2872,8 @@ static int write_target_open(const char *path, const WriteSource *s, const Write
  int err;
 
  memset(t, 0, sizeof *t);
- if (aim->open == WRITE_OPEN_NEW)
-  t->fd = write_target_make_new(path, &t->created, o);
+ if (write_how_makes_new(aim->open))
+  t->fd = write_target_make_new(path, &t->created, o, aim->open == WRITE_OPEN_NEW);
  else
   t->fd = write_target_open_fd(aim->dirfd, path, aim->open, !(aim->expect != NULL && aim->expect->judged &&
                                                      aim->expect->exists), &t->created);
@@ -3270,7 +3295,7 @@ static int write_replaced_may_go_on(WriteTarget *t, const WriteReplacedPolicy *p
  */
 static void write_test_emergency_hang(const WriteAim *aim)
 {
- if (aim->open != WRITE_OPEN_NEW || wpe_test_fault_count(WPE_TEST_FAULT_EMERGENCY_SAVE_HANGS) == 0 ||
+ if (!write_how_makes_new(aim->open) || wpe_test_fault_count(WPE_TEST_FAULT_EMERGENCY_SAVE_HANGS) == 0 ||
      !e_emergency_save_running())
   return;
  for (;;)
@@ -3599,6 +3624,36 @@ int wpe_write_copy(FENSTER *f, const char *path, WpeWriteOutcome *o)
  }
  write_source_window(&s, f, 0, 0, E_BUFFER_ROW_END(e_window_text(f)), e_window_text(f)->mxlines - 1);
  write_aim_make(&aim, WRITE_AIM_COPY, NULL, &write_replaced_as_copy, WRITE_OPEN_NEW);
+ write_run(&s, path, 0, &aim, o);
+ return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);
+}
+
+/**
+ * wpe_write_copy_new - Write a window's whole text to a name nothing holds.
+ * @f: the window; @path: the copy's name; @o: receives the outcome.
+ * Return: 0 when written; -1 when not, and o->planted says the name is taken
+ * (by a file, a link, even one that leads nowhere): nothing was touched and
+ * the caller takes the next name.
+ *
+ * What the user gets: the rescue copy of one window never replaces any other
+ * file, a copy of another window of this run or one an earlier session left.
+ * The file is made with O_EXCL, so no earlier look at the name is needed and
+ * the call is safe in the signal handler.
+ */
+int wpe_write_copy_new(FENSTER *f, const char *path, WpeWriteOutcome *o)
+{
+ WriteSource s;
+ WriteAim aim;
+
+ if (!wpe_write_window_is_a_file(f))
+ {
+  memset(o, 0, sizeof *o);
+  o->status = WPE_WRITE_DECLINED;
+  o->not_a_file = 1;
+  return(-1);
+ }
+ write_source_window(&s, f, 0, 0, E_BUFFER_ROW_END(e_window_text(f)), e_window_text(f)->mxlines - 1);
+ write_aim_make(&aim, WRITE_AIM_COPY, NULL, &write_replaced_as_copy, WRITE_OPEN_NEW_ONLY);
  write_run(&s, path, 0, &aim, o);
  return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);
 }
@@ -4194,6 +4249,21 @@ static void write_window_pass(FENSTER *f, const char *path, const WriteReplacedP
 }
 
 /**
+ * write_file_is_newer_than_copy - Was the file written after the rescue copy
+ * this window was recovered from?
+ * @f: the window; @path: its file.
+ * Return: 1 when it was, so the question says so.
+ */
+static int write_file_is_newer_than_copy(const FENSTER *f, const char *path)
+{
+ WpeSeen now;
+
+ if (f->copies.esv_time == 0 || wpe_seen_look_name(path, 1, &now) != 0)
+  return(0);
+ return(wpe_seen_mtime(&now) > f->copies.esv_time);
+}
+
+/**
  * write_window_after_question - A plain Save found another file under the
  * name: ask, and write it as a copy on Yes.
  * @f: the window; @path: the file; @o: the first pass's outcome, replaced by
@@ -4209,12 +4279,15 @@ static void write_window_after_question(FENSTER *f, const char *path, WpeWriteOu
 
  accepted.how = WRITE_REPLACED_ACCEPTED;
  accepted.asked = o->asked;
- if (o->unsure)
-  snprintf(question, sizeof question, "%s was changed or replaced since this window read it. "
-           "Write anyway?", write_base_name(path));
+ if (write_file_is_newer_than_copy(f, path))
+  (void)WPE_FMT_SHOWN(question, "%s is newer than the copy this window was recovered "
+                      "from. Write anyway?", write_base_name(path));
+ else if (o->unsure)
+  (void)WPE_FMT_SHOWN(question, "%s was changed or replaced since this window read it. "
+                      "Write anyway?", write_base_name(path));
  else
-  snprintf(question, sizeof question, "%s was replaced on disk since this window read it. "
-           "Overwrite it?", write_base_name(path));
+  (void)WPE_FMT_SHOWN(question, "%s was replaced on disk since this window read it. "
+                      "Overwrite it?", write_base_name(path));
  WpeMouseRestoreShape();
  if (e_message_default_no(question, f) != 'Y')
  {

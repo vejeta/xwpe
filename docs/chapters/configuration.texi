@@ -625,7 +625,7 @@ Always use symbolic links.
 @table @kbd
 @item Alt-P
 Prompt to delete the wastebasket contents on exit.  The question is a
-check box, @samp{Empty the wastebasket (N entries)}, in the one box
+check box, @samp{Empty wastebasket (N)}, in the one box
 @kbd{Alt-X} asks (@kbd{E} ticks it), off unless you tick it, so nothing
 is deleted by a quit that just presses a button.
 @item Alt-E
@@ -1120,10 +1120,11 @@ at once.  A crash, and
 @code{SIGKILL}, end the editor without this save.  Two windows that would
 write the same name (two new windows, which are both @file{Noname}, or two
 windows on one file) each get a copy: the second is @file{NAME.2.ESV}, the
-third @file{NAME.3.ESV}, and the report names each.  An old @file{.ESV} of
-yours, left by an earlier session, is replaced by a new file; a link or another user's file at that name
-is left alone and the report printed at the end says the @file{.ESV} could
-not be saved.  A crash writes a file named @file{crash-@var{pid}.txt}, one
+third @file{NAME.3.ESV}, and the report names each.  The copy is made as a
+new file, so a name that is taken (by a copy of an earlier session, a link or
+another user's file) is never written to: the next number is used.  When
+every name up to @file{NAME.36.ESV} is taken, the report says so and the
+editor ends without that copy.  A crash writes a file named @file{crash-@var{pid}.txt}, one
 per process, in the editor's state folder (@file{$XDG_STATE_HOME/xwpe}, else
 @file{~/.local/state/xwpe}), which is made, readable by you alone, when the
 crash happens.  A state folder that other users can write is not used for it,
@@ -1164,8 +1165,14 @@ them:
 wpe -r
 @end example
 
-This reopens each @file{.ESV} file of the current directory with its
-unsaved changes.  Such a @file{.ESV} is removed only when you close the
+This reopens the newest @file{.ESV} copy of each file of the current
+directory with its unsaved changes, and one line names the older copies
+(@file{NAME.ESV}, @file{NAME.2.ESV}, ...) that stand beside it; they stay
+until you open them and save or discard their text.  The reopened window
+has not seen the file under its name: its first save asks @samp{Write
+anyway?}, with No as the default, when a file stands there, and says when
+that file is newer than the copy; when no file is there it saves without a
+question.  Such a @file{.ESV} is removed only when you close the
 window that was reopened from it.  Opening the file in an ordinary
 session (@command{wpe t.c}), closing that window or quitting never deletes
 an @file{.ESV} left by an earlier session: it stays until you recover it
