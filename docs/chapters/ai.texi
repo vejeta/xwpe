@@ -1068,7 +1068,9 @@ dial.
 
 A grant is shown, not hidden: the pane header says @samp{reads: 1 folder}
 while one is open, and @kbd{Alt-A} then has a @samp{Read folders} row (also
-@kbd{Alt-A r}) that lists them; @key{Enter} on one takes it back.  Grants end
+@kbd{Alt-A r}) that lists them; @key{Enter} on one takes it back.  A folder
+the screen is too narrow for is shown by its end, with @samp{...} for what is
+left out, so two folders that start alike still read differently.  Grants end
 with the conversation (@samp{Clear conversation}) and when you leave the
 editor, and a grant never allows a write.  The root folder @file{/} is never a
 grant, whether from the box, the include path or @code{AIReadRoots}: it holds

@@ -32,7 +32,7 @@ from pathlib import Path
 import pytest
 import deep_folder
 from build_config import requires
-from wpe_driver import (WpeSession, ALT, WPE_BIN, box_text, incoherence,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, box_text,
                         wait_screen, wait_until)
 
 # The picker draws each folder in a row as wide as its box (e_ai_pick keeps
@@ -265,8 +265,6 @@ def _withdraw_run(tmp_path):
 
 
 # @scenario SC-ai-agent-80
-@incoherence("show a path that does not fit (FINDINGS-open.md): the Read "
-             "folders picker cuts the folder's distinguishing tail")
 def test_the_read_folders_picker_shows_the_tail_of_the_folder(tmp_path):
     tree, _, state, _, _, _, _ = _withdraw_run(tmp_path)
     assert str(tree.out)[-PICKER_TAIL_COLS:] in state["picker_box"], \

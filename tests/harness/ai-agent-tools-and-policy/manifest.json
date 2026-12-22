@@ -2109,6 +2109,7 @@
   {"id": "SC-ai-git-question-write-16", "requirement": "Checkpoint and review", "needs": ["fact:namespaces"], "layer": "ncurses", "test": "tests/test_ai_git_question_write.py::test_a_second_start_of_the_side_the_sandbox_refused_is_not_started", "status": "new"},
   {"id": "SC-ai-agent-99", "requirement": "Checkpoint and review", "layer": "x11", "test": "tests/x11/test_ai_git_question.py::test_a_refused_ignored_question_is_said_under_x11", "status": "new"},
   {"id": "SC-ai-agent-99", "requirement": "Checkpoint and review", "layer": "wayland", "test": "tests/wayland/test_ai_git_question.py::test_a_refused_ignored_question_is_said_under_x11", "status": "new"},
-  {"id": "SC-ai-agent-130", "requirement": "Save Options writes AIAgentMaxSteps only when it is not 40", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_save_options_writes_the_step_limit_only_when_it_is_not_forty", "status": "new"}
+  {"id": "SC-ai-agent-130", "requirement": "Save Options writes AIAgentMaxSteps only when it is not 40", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_save_options_writes_the_step_limit_only_when_it_is_not_forty", "status": "new"},
+  {"id": "SC-ai-agent-131", "requirement": "The Read folders picker shows each folder by its end when the screen cannot hold it, so two folders of one start are told apart", "layer": "ncurses", "test": "tests/test_ai_picker_fit.py::test_read_folders_picker_tells_two_folders_of_one_start_apart", "status": "new"}
  ]
 }

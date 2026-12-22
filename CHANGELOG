@@ -227,6 +227,9 @@ Bugs fixed in 1.6.x:
   drawn to its next stop, ran past the pane's edge and you never saw its
   end.  The pane also lays its rows out again as soon as the task that
   wrote them ends, instead of at your next key.
+* The Read folders list of the assistant shows a long folder by its end,
+  as wide as the screen allows, instead of cutting it after 44 characters.
+  Two folders that started alike used to read the same.
 * In the File Manager the size and the date of every name stand in one
   column.  A name written with an accent as a separate mark (the way macOS
   writes it), a name of Chinese letters or one that is not UTF-8 used to

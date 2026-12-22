@@ -19,6 +19,7 @@
 #include "we_ai.h"
 #include "we_ai_path.h"
 #include "we_ai_box.h"
+#include "we_fit.h"
 #include "we_read.h"
 #include "we_ai_host.h"
 #include "we_ai_wait.h"
@@ -13648,6 +13649,7 @@ typedef struct {
  const char        *title;
  const char *const *labels;
  int                n, sel, top, vis, maxw;
+ int                paths;       /* the rows are folders: cut to keep their end */
  int                field_key;   /* the settings dialog key it was opened from */
  WpeBox             box;
 } ai_pick_box;
@@ -13687,6 +13689,63 @@ static void ai_pick_keep_selection_shown(ai_pick_box *s)
 }
 
 /**
+ * ai_row_dup - One row of a list: a blank, then @text made exactly @cells
+ * cells wide.
+ * @paths: @text is a folder, cut so that its end tells it from the others;
+ * @keep_tail: the trailing folders that must be told apart (wpe_fit_path).
+ *
+ * What the user gets: a name above ASCII is cut where a character ends and
+ * in the cells it takes, the cut is marked, a folder keeps its last names
+ * and the row is as wide as the box so the highlight covers it whole.  A cut
+ * by bytes took a character in two and a folder's end off.
+ * Return: the row, malloc'd; NULL when memory is short.
+ */
+static char *ai_row_dup(const char *text, int cells, int paths, int keep_tail)
+{
+ size_t room = WPE_FIT_SIZE(cells > 0 ? cells : 0);
+ char *row = malloc(room + (size_t)(cells > 0 ? cells : 0) + 2);
+ WpeFit fit;
+ size_t at;
+
+ if (!row)
+  return NULL;
+ row[0] = ' ';
+ if (cells <= 0) {
+  row[1] = '\0';
+  return row;
+ }
+ if (paths)
+  fit = wpe_fit_path(row + 1, room, text, cells, keep_tail);
+ else
+  fit = wpe_fit_start(row + 1, room, text, cells);
+ at = 1 + strlen(row + 1);
+ while (fit.cells < cells) {
+  row[at++] = ' ';
+  fit.cells++;
+ }
+ row[at] = '\0';
+ return row;
+}
+
+/**
+ * ai_pick_keep_tail - How many trailing folders of row @row tell it from
+ * every other row of a folder picker (at least one).
+ */
+static int ai_pick_keep_tail(const ai_pick_box *s, int row)
+{
+ int i, apart, keep = 1;
+
+ for (i = 0; i < s->n; i++) {
+  if (i == row || !s->labels[i] || !s->labels[row])
+   continue;
+  apart = wpe_fit_tail_apart(s->labels[row], s->labels[i]);
+  if (apart > keep)
+   keep = apart;
+ }
+ return keep;
+}
+
+/**
  * ai_pick_draw - Draw the list picker: frame, rows, the chosen one lit, hint.
  * @box: the picker's box, placed by the owner.
  * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
@@ -13702,13 +13761,15 @@ static WpeBoxDrawn ai_pick_draw(WpeBox *box)
   return WPE_BOX_NO_MEMORY;
  for (j = 0; j < s->vis; j++) {
   int row = s->top + j, attr;
-  char line[600];
+  char *line;
   if (row >= s->n) break;
   attr = s->f->fb->nt.fb;
   if (row == s->sel) attr = s->f->fb->fz.fb;      /* highlight the choice */
-  snprintf(line, sizeof line, " %-*.*s", boxw - 3, boxw - 3,
-           s->labels[row] ? s->labels[row] : "");
+  line = ai_row_dup(s->labels[row] ? s->labels[row] : "", boxw - 3, s->paths,
+                    ai_pick_keep_tail(s, row));
+  if (!line) return WPE_BOX_NO_MEMORY;
   e_pr_str(left + 1, box->at.bx_top + 1 + j, line, attr, 0, 0, 0, 0);
+  free(line);
  }
  hl = (int)strlen(AI_PICK_HINT);
  hx = left + (boxw - hl) / 2;
@@ -13724,12 +13785,14 @@ static WpeBoxDrawn ai_pick_draw(WpeBox *box)
  */
 static int ai_pick_widest(const ai_pick_box *s)
 {
- int i, maxw = 0;
+ int i, maxw = 0, cap = AI_PICK_MAXW;
+ if (s->paths)
+  cap = MAXSCOL - AI_PICK_SIDE_COLS;       /* a folder shows whole when the screen can */
  for (i = 0; i < s->n; i++)
-  if (s->labels[i] && (int)strlen(s->labels[i]) > maxw) maxw = (int)strlen(s->labels[i]);
- if (maxw > AI_PICK_MAXW) maxw = AI_PICK_MAXW;
- if (maxw < (int)strlen(s->title)) maxw = (int)strlen(s->title);
- if (maxw < (int)strlen(AI_PICK_HINT)) maxw = (int)strlen(AI_PICK_HINT);
+  if (s->labels[i] && wpe_fit_cells(s->labels[i]) > maxw) maxw = wpe_fit_cells(s->labels[i]);
+ if (maxw > cap) maxw = cap;
+ if (maxw < wpe_fit_cells(s->title)) maxw = wpe_fit_cells(s->title);
+ if (maxw < wpe_fit_cells(AI_PICK_HINT)) maxw = wpe_fit_cells(AI_PICK_HINT);
  return maxw;
 }
 
@@ -13755,7 +13818,8 @@ static WpeBoxDrawn ai_pick_move(ai_pick_box *s, int c)
  * e_ai_pick - Run the scrollable list picker, dropping it from a field when it has one.
  * @f: the window whose colours the box takes; @title: the frame's caption;
  * @labels, @n: the rows; @cur: the row to mark first; @field_key: the settings
- * dialog key whose field opened the picker, or AI_PICKER_NO_FIELD.
+ * dialog key whose field opened the picker, or AI_PICKER_NO_FIELD; @paths:
+ * the rows are folders, shown whole when the screen can and else by their end.
  *
  * What the user gains: a list a dialog field opened reads as that field's own
  * list, beside it, instead of a box somewhere else on the screen.
@@ -13763,7 +13827,7 @@ static WpeBoxDrawn ai_pick_move(ai_pick_box *s, int c)
  * Return: the chosen index in labels[0..n), or -1 when it was cancelled.
  */
 static int e_ai_pick(FENSTER *f, const char *title, const char *const *labels,
-                     int n, int cur, int field_key)
+                     int n, int cur, int field_key, int paths)
 {
  ai_pick_box s;
  int ret = -1;
@@ -13771,6 +13835,7 @@ static int e_ai_pick(FENSTER *f, const char *title, const char *const *labels,
  if (n <= 0) return -1;
  memset(&s, 0, sizeof s);
  s.f = f; s.title = title; s.labels = labels; s.n = n;
+ s.paths = paths;
  s.field_key = field_key;
  s.sel = (cur >= 0 && cur < n) ? cur : 0;
  s.maxw = ai_pick_widest(&s);
@@ -14809,7 +14874,7 @@ static int e_ai_opt_pick_provider(FENSTER *f)
  for (i = 0; i < np; i++)
   labels[i] = wpe_ai_provider_get(i)->name;
  labels[np] = "[ + Save current as... ]";
- sel = e_ai_pick(f, "AI providers", labels, np + 1, 0, AltV);
+ sel = e_ai_pick(f, "AI providers", labels, np + 1, 0, AltV, 0);
  free(labels);
  if (sel < 0) { fk_cursor(0); return -1; }
  key_typed = ai_opt_commit_connection_fields(g_ai_opt_dlg);
@@ -23330,7 +23395,7 @@ static int e_ai_menu_read_folders(FENSTER *f)
   snprintf(label[i], sizeof label[i], "%s", wpe_ai_scope_grant_at(i));
   labels[i] = label[i];
  }
- sel = e_ai_pick(f, AI_GRANT_PICK_TITLE, labels, n, 0, AI_PICKER_NO_FIELD);
+ sel = e_ai_pick(f, AI_GRANT_PICK_TITLE, labels, n, 0, AI_PICKER_NO_FIELD, 1);
  if (sel < 0) return 0;
  wpe_ai_trace("agent read folder withdrawn %s", label[sel]);
  wpe_ai_scope_grant_withdraw(sel);
