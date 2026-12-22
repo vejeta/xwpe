@@ -1229,7 +1229,19 @@ project that leads out counts as outside) and judges where a path really lands:
     folder too, instead of only saying that the sandbox could not be started.
     Links that the system itself made (`/bin`, `/lib64` on a merged
     `/usr`) are followed, and an editor run as root follows those that root's
-    own folders hold;
+    own folders hold. The editor's own git, which shows your workspace and git
+    folders through a private layer (an overlay) when it runs your commit
+    hooks, cannot be checked from inside: the folder under such a layer has
+    the layer's identity. So that start is held: the editor watches every name
+    on the way from `/` down to the folder, the sandbox says it is ready once
+    every mount is made, and the editor lets it go only if nothing on that way
+    was made, removed or moved since before the places were looked at. A
+    start that saw a change is not run and names the folder. Files that change
+    beside the way do not stop it. If the editor cannot watch (the system's
+    few inotify instances, or `fs.inotify.max_user_watches`, are used up) the
+    start is refused with a sentence that names the limit, never run
+    unwatched. A workspace on a network file system is watched only for the
+    changes this machine makes;
   - none of the places where a home keeps credentials, even when something
     bound over them holds them (a workspace that is your home, a granted
     folder that holds `~/.ssh`): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`,

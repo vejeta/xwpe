@@ -1554,6 +1554,8 @@ static int contain_list_push(WpeContainList *l, const char *path)
 /** wpe_contain_view_free - Free every list of a view. */
 void wpe_contain_view_free(WpeContainView *v)
 {
+ wpe_hold_close(v->hold);
+ v->hold = NULL;
  wpe_contain_list_free(&v->system);
  wpe_contain_list_free(&v->roots);
  wpe_contain_list_free(&v->grants);
@@ -2048,10 +2050,11 @@ static int contain_chain_place(WpeContainList *chains, const WpeContainView *v, 
  * folder above a hidden credential place, and so cannot make the next start
  * show it.  The vector binds each of these folders onto itself, so a rename
  * of any of them is refused; a rename of a file into or out of one becomes a
- * copy.  The masks, the read-only mentions and the helper's own file are the
- * nested places.  A helper this session runs from a copy of its own is one
- * too: the file it was found at is the one a later session reads, so the way
- * down to it stays held.  The view's pin lists these folders as binds too.
+ * copy.  The nested places are the masks (folders and files), the granted
+ * folders, the read-only mentions and the helper's own file; when this
+ * session runs a copy of the helper, the file the copy was made from is one
+ * too (a later session reads the helper there, so the way down to it stays
+ * held).  The view's pin lists these folders as binds too.
  * Return: 0, or -1 out of memory.
  */
 int wpe_contain_view_chains(const WpeContainView *v, WpeContainList *chains)
@@ -2480,6 +2483,20 @@ static int contain_argv_same(ContainVec *a, const WpeContainView *v)
 }
 
 /**
+ * contain_argv_hold - Tell the helper to wait for the editor's order after its checks.
+ * @a: the vector; @v: the view.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: the start of an overlay is held (contain_hold_open) until the editor has read
+ * its watch.  The only function that writes the helper's --hold.
+ */
+static int contain_argv_hold(ContainVec *a, const WpeContainView *v)
+{
+ if (!v->hold)
+  return 0;
+ return contain_vec_add(a, WPE_CONTAIN_OPT_HOLD);
+}
+
+/**
  * contain_argv_helper - The helper and the restrictions it puts on itself, up to the command.
  * @a: the vector; @v: the view.
  *
@@ -2491,7 +2508,7 @@ static int contain_argv_helper(ContainVec *a, const WpeContainView *v)
 {
  return contain_vec_add(a, v->helper) || contain_vec_add(a, WPE_CONTAIN_HELPER_STAGE2) ||
         contain_argv_lock(a, v) || contain_argv_streams(a, v) || contain_argv_same(a, v) ||
-        contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
+        contain_argv_hold(a, v) || contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
 }
 
 /* The last stage of a sandbox that has no helper (the namespace step without one): the shell that
@@ -7794,6 +7811,63 @@ static int contain_pin_chains(WpeContainView *v)
  return rc;
 }
 
+/* The sentence for an overlay start that cannot be watched: nothing is run unwatched. */
+#define CONTAIN_WHY_NO_WATCH "has an overlay whose way the editor cannot watch"
+#define CONTAIN_TRACE_HOLD_GO    "contain hold go: nothing on the way to an overlay changed"
+#define CONTAIN_TRACE_HOLD_ABORT "contain hold abort: the way to an overlay changed"
+#define CONTAIN_SAY_NO_WATCH_FMT \
+ "[AI] not started: the editor cannot watch the way to %s (%s), and an overlay is never run unwatched. " \
+ "Close some programs or raise the system's inotify limits, then start it again."
+
+/**
+ * contain_hold_open - Watch the way to each overlay's lower folder, before any place is pinned.
+ * @v: the view.
+ *
+ * What the user gets: a folder that is swapped for a link on the way to an overlay's lower folder
+ * while the sandbox is made cannot make the overlay show another folder (the home, unmasked): the
+ * start is held until the helper is ready, the editor reads the watch, and a start that saw any
+ * change of the way is ended with the folder named.  Only a view of the namespace step with a helper
+ * and an overlay holds (the floor shows no overlay).  A view that cannot be watched is refused.
+ */
+static void contain_hold_open(WpeContainView *v)
+{
+ char why[WPE_HOLD_WHY_MAX];
+ if (v->lock == WPE_CONTAIN_LOCK_HOST || !v->helper || !v->helper[0] || v->overlays.n == 0)
+  return;
+ wpe_hold_close(v->hold);
+ v->hold = wpe_hold_open((const char *const *)v->overlays.v, v->overlays.n, why, sizeof why);
+ if (v->hold)
+  return;
+ contain_host_refuse(v, v->overlays.v[0], CONTAIN_WHY_NO_WATCH, CONTAIN_KEY_VIEW);
+ WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_NO_WATCH_FMT, v->overlays.v[0], why);
+}
+
+/**
+ * wpe_contain_hold_look - The held start's last look: may the command go?
+ * @ud: the plan's hold (a WpeContainHold **); @place: receives "0:0:<folder>" of the lower whose way
+ * changed, as a plan's entry, so the sentence names it; @n: its room.
+ * Return: 1 for go, 0 to end the start.
+ *
+ * Called once by the owner of the child when the helper is ready; the watch is let go here, so a
+ * start never leaves one behind.  A plan whose hold was taken by a newer start never says go.
+ */
+int wpe_contain_hold_look(void *ud, char *place, size_t n)
+{
+ WpeContainHold **slot = ud;
+ char lower[WPE_PATH_SIZE];
+ int go;
+
+ if (!slot || !*slot)
+  return 0;
+ go = wpe_hold_check(*slot, lower, sizeof lower);
+ wpe_hold_close(*slot);
+ *slot = NULL;
+ wpe_child_trace_note(go ? CONTAIN_TRACE_HOLD_GO : CONTAIN_TRACE_HOLD_ABORT);
+ if (!go && n)
+  (void)wpe_fmt_shown(place, n, "0:0:%s", lower);
+ return go;
+}
+
 /**
  * contain_view_pin - Keep the identity of every place the host's tree gives the sandbox.
  * @v: the view, complete and checked.
@@ -7814,6 +7888,9 @@ static int contain_view_pin(WpeContainView *v)
  int rc = CONTAIN_PIN_OK;
 
  if (!WPE_PIN_AVAILABLE || v->refused_why)
+  return 0;
+ contain_hold_open(v);                 /* before anything is pinned: a change from here on is seen */
+ if (v->refused_why)
   return 0;
  contain_swap_seam(WPE_CONTAIN_SWAP_BEFORE_PIN, v->profile_name, v->scratch);
  for (i = 0; i < sizeof lists / sizeof *lists && rc == CONTAIN_PIN_OK; i++)
@@ -11696,6 +11773,12 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   rc = (plan->wrap && plan->wrapper && contain_plan_pins_keep(plan, &v) == 0) ? 0 : -1;
   plan->child.places = plan->pins.v;
   plan->child.places_n = plan->pins.n;
+  if (rc == 0 && v.hold) {                 /* the start is held: the plan carries the watch to the child's owner */
+   plan->hold = v.hold;
+   v.hold = NULL;
+   plan->child.hold = wpe_contain_hold_look;
+   plan->child.hold_ud = &plan->hold;
+  }
   contain_swap_seam(WPE_CONTAIN_SWAP_AFTER_PIN, v.profile_name, v.scratch);
   plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
   plan->child.unstarted_note = v.overlay_deep ? WPE_CHILD_NOTE_OVERLAY_DEEP : WPE_CHILD_NOTE_NONE;
@@ -12508,6 +12591,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
 /** wpe_contain_plan_free - Free what wpe_contain_plan_make made. */
 void wpe_contain_plan_free(WpeContainPlan *plan)
 {
+ wpe_hold_close(plan->hold);              /* a plan whose start never looked at it */
  wpe_contain_env_free(plan->vec);
  wpe_contain_env_free(plan->wrap);
  free(plan->wrapper);

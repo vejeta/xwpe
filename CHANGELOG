@@ -2592,6 +2592,14 @@ Changes
   command.  Links that the system made (`/bin`, `/lib64`) still work, and so
   does an editor run as root.
 
+* The editor's own git, when it runs your commit hooks over a private layer
+  of your workspace and git folders, can no longer be made to show another
+  folder there.  The start is held: the editor watches the folders on the
+  way down to each one, the sandbox says it is ready, and the start goes on
+  only if nothing on that way changed; otherwise it is not run and the
+  folder is named.  If the editor cannot watch (inotify limits used up), the
+  start is refused and says so.
+
 * The same holds on a system without bubblewrap: when a running program
   swaps one of the folders a command may use (or its scratch folder) for a
   link while the command is being started, the command is not started and

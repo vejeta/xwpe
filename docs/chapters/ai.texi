@@ -1268,7 +1268,18 @@ own wrapper before the helper ever runs, and the row names that folder too,
 instead of only saying that the sandbox could not be started.  Links that the
 system itself made (@file{/bin} and @file{/lib64} on
 a merged @file{/usr}) are followed, and an editor run as root follows those
-that root's own folders hold.
+that root's own folders hold.  The editor's own git shows your workspace and
+git folders through a private layer (an overlay) when it runs your commit
+hooks, and nothing inside the sandbox can identify the folder under such a
+layer.  That start is held: the editor watches every name on the way from
+@file{/} down to the folder, the sandbox says it is ready once every mount is
+made, and the editor lets it go only if nothing on that way was made, removed
+or moved since before the places were looked at.  A start that saw a change is
+not run, and the folder is named.  Files that change beside the way do not
+stop it.  When the editor cannot watch (the system's few inotify instances, or
+@code{fs.inotify.max_user_watches}, are used up) the start is refused with a
+sentence that names the limit and is never run unwatched.  A workspace on a
+network file system is watched only for the changes this machine makes.
 
 The places where a home keeps credentials are hidden even when something bound
 over them holds them, as when the workspace is your home or a granted folder

@@ -721,21 +721,117 @@ static void wpe_child_unstarted_places(WpeChild *c)
  */
 static void wpe_child_channel_status(WpeChild *c, int *status, int by_editor)
 {
- int words[WPE_CHILD_CHANNEL_WORDS];
+ int words[WPE_CHILD_CHANNEL_WORDS + sizeof c->held / sizeof c->held[0]];
  ssize_t n;
+ int have;
 
  if (c->ctl_fd == WPE_CHILD_NO_FD)
  {
   wpe_child_places_drop(c);          /* no helper wrote words: the copy of the plan's places is not read, so let it go here */
   return;
  }
+ memcpy(words, c->held, (size_t)c->held_n * sizeof words[0]);   /* what a held start already read comes first */
+ have = c->held_n;
+ c->held_n = 0;
  do
-  n = read(c->ctl_fd, words, sizeof words);
+  n = read(c->ctl_fd, words + have, WPE_CHILD_CHANNEL_WORDS * sizeof words[0]);
  while (n < 0 && errno == EINTR);
- wpe_child_channel_words(c, words, n > 0 ? (int)(n / (ssize_t)sizeof words[0]) : 0,
-                         by_editor || c->killed_by_end, status);
+ if (n > 0)
+  have += (int)(n / (ssize_t)sizeof words[0]);
+ wpe_child_channel_words(c, words, have, by_editor || c->killed_by_end, status);
  wpe_child_unstarted_places(c);
  wpe_child_channel_release(c);
+}
+
+/* How long a held start waits for its helper to be ready.  The helper is the sandbox's first process:
+   a start that has not got there by now is not going to, and is ended rather than left held. */
+#define WPE_CHILD_HOLD_WAIT_MS 20000
+
+/**
+ * wpe_child_hold_order - Say GO or ABORT to a helper that is waiting for the editor's order.
+ * @c: the child; @order: WPE_CONTAIN_ORDER_*.
+ */
+static void wpe_child_hold_order(WpeChild *c, unsigned char order)
+{
+ ssize_t n;
+
+ do
+  n = write(c->ctl_fd, &order, 1);
+ while (n < 0 && errno == EINTR);
+}
+
+/**
+ * wpe_child_hold_read - Read the helper's words while the start is held; keep every one but READY.
+ * @c: the child.
+ * Return: 1 when the helper said READY, 0 when it ended (or wrote a word that ends its start) first,
+ * -1 when its time ran out.
+ *
+ * What the user gets: a start that is held never leaves a word of the helper unread: a refusal or a
+ * replaced place that came instead of READY is kept and told at the end as it always was.
+ */
+static int wpe_child_hold_read(WpeChild *c)
+{
+ struct pollfd pf;
+ int words[WPE_CHILD_CHANNEL_WORDS], i, r;
+ ssize_t n;
+
+ pf.fd = c->ctl_fd;
+ pf.events = POLLIN;
+ for (;;)
+ {
+  do
+   r = poll(&pf, 1, WPE_CHILD_HOLD_WAIT_MS);
+  while (r < 0 && errno == EINTR);
+  if (r == 0)
+   return(-1);
+  if (r < 0)
+   return(0);
+  do
+   n = read(c->ctl_fd, words, sizeof words);
+  while (n < 0 && errno == EINTR);
+  if (n < 0 && errno == EAGAIN)
+   continue;
+  if (n <= 0)
+   return(0);
+  for (i = 0; i < (int)(n / (ssize_t)sizeof words[0]); i++)
+  {
+   if (words[i] == WPE_CONTAIN_READY_FLAG)
+    return(1);
+   if (c->held_n < (int)(sizeof c->held / sizeof c->held[0]))
+    c->held[c->held_n++] = words[i];
+  }
+ }
+}
+
+/**
+ * wpe_child_hold - Hold a start until the owner of the containment says the sandbox is what it planned.
+ * @c: the child, just started; @k: what the plan carries.
+ *
+ * What the user gets: an overlay's lower folder, which nothing inside the sandbox can identify, is
+ * checked at the last moment there is: the helper has written READY, so every mount is made, and the
+ * owner of the containment looks at its watch of the way to the folder.  GO lets the command start.
+ * ABORT (and a start whose helper never got ready) ends it: the helper ends, nothing is run, and the
+ * start reports the folder as one that was replaced.
+ */
+static void wpe_child_hold(WpeChild *c, const WpeChildContain *k)
+{
+ char place[WPE_CHILD_PLACE_SIZE];
+ int got, go;
+
+ if (!k->hold || c->ctl_fd == WPE_CHILD_NO_FD)
+  return;
+ place[0] = '\0';
+ got = wpe_child_hold_read(c);
+ go = k->hold(k->hold_ud, place, sizeof place);   /* looks at the watch and lets go of it, once, whatever came */
+ if (got == 0)
+  return;                            /* the helper ended before it was ready: its words are kept for the end */
+ if (got > 0 && go)
+ {
+  wpe_child_hold_order(c, WPE_CONTAIN_ORDER_GO);
+  return;
+ }
+ wpe_child_hold_order(c, WPE_CONTAIN_ORDER_ABORT);
+ wpe_child_place_keep(c, place[0] ? place : NULL);
 }
 
 /* ---- the helper stream: the sandbox's own words ----------------------------- */
@@ -4163,6 +4259,8 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  w->what = spec->what;
  w->group = c->leads_group;
  w->pid = pid;
+ if (spec->contain)
+  wpe_child_hold(c, spec->contain);
  WpeChildSignalRestore(&saved);
  return(0);
 }

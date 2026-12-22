@@ -19,11 +19,15 @@
 #include <ftw.h>
 #include <limits.h>
 #include <poll.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/inotify.h>
+#endif
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -10371,6 +10375,119 @@ static void test_an_entry_granted_alone_uses_the_same_check(void)
 	rm_tree(root);
 }
 
+#if defined(__linux__)
+/* @scenario SC-ai-contain-bind-swap-p4-judge */
+static void test_each_event_that_changes_the_way_means_abort(void)
+{
+	static const struct { uint32_t mask; const char *name; const char *next; int abort; const char *what; } rows[] = {
+		{ IN_DELETE_SELF, NULL, "", 1, "a chain folder deleted" },
+		{ IN_MOVE_SELF, NULL, "", 1, "a chain folder moved" },
+		{ IN_IGNORED, NULL, "", 1, "a watch that went away" },
+		{ IN_UNMOUNT, NULL, "", 1, "a chain folder unmounted" },
+		{ IN_Q_OVERFLOW, NULL, "", 1, "events lost" },
+		{ IN_CREATE, "lower", "lower", 1, "the name of the way made" },
+		{ IN_DELETE, "lower", "lower", 1, "the name of the way removed" },
+		{ IN_MOVED_FROM, "lower", "lower", 1, "the name of the way moved away" },
+		{ IN_MOVED_TO, "lower", "lower", 1, "another folder moved onto the name of the way" },
+		{ IN_CREATE, "other", "lower", 0, "another name made beside the way" },
+		{ IN_DELETE, "other", "lower", 0, "another name removed beside the way" },
+		{ IN_MOVED_TO, "other", "lower", 0, "another name moved in beside the way" },
+		{ IN_CREATE, "lower", "", 0, "a name made inside the lower folder" },
+		{ IN_MODIFY, "lower", "lower", 0, "the way's name written" }
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
+		chk(rows[i].what, wpe_hold_event_aborts(rows[i].mask, rows[i].name, rows[i].next), rows[i].abort);
+}
+
+/* @scenario SC-ai-contain-bind-swap-p4-watch */
+static void test_a_hold_goes_when_nothing_on_the_way_changed_and_aborts_when_it_did(void)
+{
+	char root[PATH_MAX], lower[PATH_MAX], other[PATH_MAX], aside[PATH_MAX], top[PATH_MAX], top2[PATH_MAX], seen[PATH_MAX];
+	const char *lowers[1];
+	WpeContainHold *h;
+	char why[WPE_HOLD_WHY_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_dirs(root, "way/a/b/lower");
+	hv_path(lower, sizeof lower, root, "way/a/b/lower");
+	hv_path(other, sizeof other, root, "way/a/b/other");
+	hv_path(aside, sizeof aside, root, "way/a/b/lower.aside");
+	hv_path(top, sizeof top, root, "way/a");
+	hv_path(top2, sizeof top2, root, "way/a2");
+	lowers[0] = lower;
+	h = wpe_hold_open(lowers, 1, why, sizeof why);
+	chk_true("the way to a folder is watched", h != NULL);
+	if (h) {
+		chk("nothing changed: go", wpe_hold_check(h, seen, sizeof seen), 1);
+		mk_file(other, "x");
+		unlink(other);
+		chk("a file made and removed beside the lower folder is no change: go", wpe_hold_check(h, seen, sizeof seen), 1);
+		chk("the lower folder is renamed aside", rename(lower, aside), 0);
+		chk("and a link to the home stands at its name", symlink(root, lower), 0);
+		chk("the way changed: abort", wpe_hold_check(h, seen, sizeof seen), 0);
+		chk_true("the folder whose way changed is named", strcmp(seen, lower) == 0);
+		wpe_hold_close(h);
+	}
+	unlink(lower);
+	chk("the lower folder is back", rename(aside, lower), 0);
+	h = wpe_hold_open(lowers, 1, why, sizeof why);
+	chk_true("the way is watched again", h != NULL);
+	if (h) {
+		chk("a folder above the lower folder renamed", rename(top, top2), 0);
+		chk("abort for a folder far above", wpe_hold_check(h, seen, sizeof seen), 0);
+		wpe_hold_close(h);
+		chk("and put back", rename(top2, top), 0);
+	}
+	{
+		WpeContainHold *many[WPE_HOLD_TEST_SLOTS + 1];
+		int i;
+
+		for (i = 0; i <= WPE_HOLD_TEST_SLOTS; i++)
+			many[i] = wpe_hold_open(lowers, 1, why, sizeof why);
+		chk("more starts than the slots: the oldest start's hold never says go, whatever the newer ones hold",
+		    wpe_hold_check(many[0], seen, sizeof seen), 0);
+		chk("the newest says go", wpe_hold_check(many[WPE_HOLD_TEST_SLOTS], seen, sizeof seen), 1);
+		for (i = 0; i <= WPE_HOLD_TEST_SLOTS; i++)
+			wpe_hold_close(many[i]);
+	}
+	rm_tree(root);
+}
+
+/* @scenario SC-ai-contain-bind-swap-p4-nowatch */
+static void test_an_overlay_start_without_a_watch_is_refused_and_an_overflow_aborts(void)
+{
+	char root[PATH_MAX], lower[PATH_MAX], seen[PATH_MAX], why[WPE_HOLD_WHY_MAX];
+	const char *lowers[1];
+	WpeContainHold *h;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_path(lower, sizeof lower, root, "ws");
+	lowers[0] = lower;
+	wpe_test_seams_begin_from("test_ai_contain", "1", "contain-watch-none:1", NULL);
+	h = wpe_hold_open(lowers, 1, why, sizeof why);
+	chk_true("no inotify instance: no hold", h == NULL);
+	chk_true("and the reason names the limit", strstr(why, "inotify") != NULL);
+	wpe_test_seams_begin_from("test_ai_contain", "1", "contain-watch-overflow:1", NULL);
+	h = wpe_hold_open(lowers, 1, why, sizeof why);
+	chk_true("the overflow row's hold is made", h != NULL);
+	if (h) {
+		chk("a watch that overflowed means abort", wpe_hold_check(h, seen, sizeof seen), 0);
+		wpe_hold_close(h);
+	}
+	wpe_test_seams_begin_from("test_ai_contain", "1", NULL, NULL);
+	rm_tree(root);
+}
+#else
+/* An overlay is Linux's: the other systems hold no overlay start, so there is no watch to try. */
+static void test_each_event_that_changes_the_way_means_abort(void) { }
+static void test_a_hold_goes_when_nothing_on_the_way_changed_and_aborts_when_it_did(void) { }
+static void test_an_overlay_start_without_a_watch_is_refused_and_an_overflow_aborts(void) { }
+#endif
+
 /** a_chain_view - A workspace that is the home, with hidden, read-only and helper places deep inside it. */
 static void a_chain_view(WpeContainView *v)
 {
@@ -10977,6 +11094,9 @@ int main(int argc, char **argv)
 	test_making_a_view_leaves_no_descriptor_open();
 	test_a_rule_is_made_on_the_descriptor_that_was_compared();
 	test_an_entry_granted_alone_uses_the_same_check();
+	test_each_event_that_changes_the_way_means_abort();
+	test_a_hold_goes_when_nothing_on_the_way_changed_and_aborts_when_it_did();
+	test_an_overlay_start_without_a_watch_is_refused_and_an_overflow_aborts();
 	make_root();
 	{
 		char ws[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], prog[PATH_MAX];

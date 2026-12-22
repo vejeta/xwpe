@@ -128,6 +128,11 @@ typedef struct WpeChildContain {
                                     helper's --same entries), or NULL: the start keeps a copy, so
                                     the end can name the place the helper found replaced */
  size_t places_n;                /* how many */
+ int (*hold)(void *ud, char *place, size_t n);  /* a held start (the helper has --hold): called once the helper
+                                    wrote READY, with the room for a place's text; 1 lets the command
+                                    go, 0 ends the start and @place names the folder whose way changed.
+                                    The owner of the containment lets go of its watch inside it. */
+ void *hold_ud;                  /* what @hold is given */
  int words_apart;                /* the programs the sandbox puts before the command write on
                                     the child's standard error, which the owner reads apart
                                     and sends to the trace (the helper stream, see
@@ -282,6 +287,9 @@ typedef struct {
  char changed_place[WPE_CHILD_PLACE_SIZE];  /* CHANGED, and UNSTARTED with a replaced place: its text */
  int unstarted_note;            /* WPE_CHILD_NOTE_*: copied from the plan at the start, said if the
                                     sandbox never began */
+ int held[4];                    /* the helper's words read while the start was held (a word that is not
+                                    READY), kept for the end's report */
+ int held_n;                     /* how many */
  int helper_stream;              /* err_fd is the owner's, not the caller's: the sandbox's
                                     own words, read at the child's end into the trace and
                                     closed there; the caller never reads or closes it */

@@ -23,6 +23,7 @@
 # --- the owners ---
 we_fdloop.c|fd_line_byte|1|owner||one byte after poll said it will not wait; asked again after EINTR, EAGAIN goes back to poll
 we_read.c|read_all_bounded|1|owner||the files owner: retries, bounded, on a descriptor it opened itself
+we_child.c|wpe_child_hold_read|1|child||a held start reads the helper's words after poll said the channel is readable, within the start's own deadline, and asks again after EINTR
 we_child.c|wpe_child_channel_status|1|child||the children's owner reads its supervision channel and retries on EINTR
 we_child.c|wpe_child_report_serve|1|child||the children's owner reads the helper's report records and retries on EINTR
 we_child.c|wpe_child_helper_stream_take|1|child||the children's owner reads the sandbox programs' stream (made private and non-blocking by wpe_child_keep_end) once the child ended, retries on EINTR, stops on "nothing" and at a fixed bound
@@ -78,6 +79,8 @@ we_write.c|write_sum_fd|1|file||a regular file digested when no safety copy can 
 we_term.c|e_t_kbhit|1|keyboard||the terminal's key, one byte, non-blocking while it asks
 
 # --- a helper outside the editor ---
+we_contain_hold.c|hold_drain|1|loop|hold_instance|the editor's one inotify queue, made non-blocking when it is made and read until it has nothing, when a held start looks at its watch
+xwpe-contain.c|helper_wait_go|1|handshake||the held helper waits for the editor's go or abort on its channel before its command exists: the editor decides, or its end of the channel ends the wait
 xwpe-contain.c|helper_order|1|handshake||the helper reads the one order its supervisor sends on its channel
 xwpe-contain.c|helper_exec_errno|1|handshake||the helper reads, from a pipe it made, whether its command process executed the program: the pipe closes on a good exec or carries one errno, so the read ends at once
 

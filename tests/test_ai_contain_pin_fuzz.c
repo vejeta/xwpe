@@ -18,12 +18,15 @@
  */
 #include <errno.h>
 #include <ftw.h>
+#include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 
 #include "../edit.h"
@@ -430,6 +433,169 @@ static void one_iteration(const WpeContainSystem *sys, int iteration)
 	wpe_contain_view_free(&v);
 }
 
+/* ---- an overlay's lower folder exchanged for a link to the home while the start is held ----------
+   r3 of the review: with a racer that exchanges the lower folder and a link to the home all the time,
+   most starts showed the home at the overlay's place, with nothing inside to tell them apart.  The
+   start is held now, so a start either goes on with the real lower folder or is ended. */
+
+#define OVERLAY_RACE_STARTS 200
+#define OVERLAY_QUIET_STARTS 8
+#ifndef RENAME_EXCHANGE
+#define RENAME_EXCHANGE (1 << 1)
+#endif
+
+static char ovl_lower[PATH_MAX], ovl_alt[PATH_MAX];
+static volatile int ovl_stop;
+static unsigned long ovl_ran, ovl_ended, ovl_views_refused, ovl_violations;
+
+/** ovl_racer - Exchange the lower folder and the link to the home, again and again, until told to stop. */
+static void *ovl_racer(void *unused)
+{
+	(void)unused;
+	while (!ovl_stop)
+		(void)syscall(SYS_renameat2, AT_FDCWD, ovl_lower, AT_FDCWD, ovl_alt, RENAME_EXCHANGE);
+	return NULL;
+}
+
+/** ovl_view - A view over the tree with an overlay of the lower folder, its places pinned and held.
+    Return: 0, 1 when the view was refused (the racer had the link there at the pin), -1 for an error. */
+static int ovl_view(WpeContainView *v, const WpeContainSystem *sys)
+{
+	WpeChildSpec spec;
+	char up[PATH_MAX], work[PATH_MAX], p[PATH_MAX];
+
+	memset(&spec, 0, sizeof spec);
+	path_in(p, sizeof p, "ws");
+	spec.cwd = p;
+	if (wpe_contain_test_view_make(v, &wpe_contain_tool, sys, &spec, NULL) != 0)
+		return -1;
+	if (v->refused_why)
+		return 1;
+	path_in(up, sizeof up, "ovl/up");
+	path_in(work, sizeof work, "ovl/work");
+	wpe_contain_list_add(&v->overlays, ovl_lower);
+	wpe_contain_list_add(&v->overlay_uppers, up);
+	wpe_contain_list_add(&v->overlay_works, work);
+	wpe_contain_list_free(&v->pins);
+	if (wpe_contain_test_view_pin(v) != 0)
+		return -1;
+	return v->refused_why ? 1 : 0;
+}
+
+/** ovl_run - Run the held vector as the editor does; what it printed and whether it ran. */
+static int ovl_run(WpeContainView *v, char *out, size_t n, int *ran)
+{
+	extern char **environ;
+	char script[PATH_MAX * 2];
+	char *prog[] = { "/bin/sh", "-c", script, NULL };
+	char **vec;
+	WpeChildSpec spec;
+	WpeChildContain contain;
+	FuzzRun r;
+	int rc;
+
+	snprintf(script, sizeof script, "cat %s/.ssh/id %s/.config/gh/hosts.yml 2>/dev/null; echo " RAN_WORD, ovl_lower, ovl_lower);
+	vec = wpe_contain_ns_argv(v, prog);
+	if (!vec)
+		return -1;
+	memset(&r, 0, sizeof r);
+	spec_for(&spec, prog, tree);
+	memset(&contain, 0, sizeof contain);
+	contain.name = "an overlay under test";
+	contain.prog = v->bwrap;
+	contain.envp = environ;
+	contain.argv = vec;
+	contain.supervised = 1;
+	contain.places = v->pins.v;
+	contain.places_n = v->pins.n;
+	contain.hold = wpe_contain_hold_look;       /* what a plan hands the owner of the child */
+	contain.hold_ud = &v->hold;
+	spec.contain = &contain;
+	rc = wpe_child_start(&spec, &r.c, on_ended, &r);
+	if (rc == 0) {
+		waited = &r;
+		wpe_fd_wait_for(run_ended, END_WAIT_MS, "the end of a held command of the pin fuzz");
+		read_text(r.c.out_fd, out, n);
+		close(r.c.out_fd);
+		*ran = r.c.outcome == WPE_CHILD_OUTCOME_RAN;
+	}
+	wpe_contain_env_free(vec);
+	return rc;
+}
+
+/** ovl_starts - Make @count held starts and tally what each did; @quiet: nothing exchanges meanwhile. */
+static void ovl_starts(const WpeContainSystem *sys, int count, int quiet)
+{
+	WpeContainView v;
+	char out[OUTPUT_MAX];
+	int i, ran, made;
+
+	for (i = 0; i < count; i++) {
+		made = ovl_view(&v, sys);
+		if (made == 1) {
+			ovl_views_refused++;
+			if (quiet) {
+				printf("FAIL: a quiet overlay view was refused: %s\n", v.refused_say);
+				fails++;
+			}
+		} else if (made == 0) {
+			out[0] = '\0';
+			ran = 0;
+			if (ovl_run(&v, out, sizeof out, &ran) != 0) {
+				printf("FAIL: the held vector could not be run\n");
+				fails++;
+			} else if (secret_shown(out)) {
+				ovl_violations++;
+				printf("VIOLATION: the home showed at the overlay:\n%s\n", out);
+			} else if (ran && strstr(out, RAN_WORD)) {
+				ovl_ran++;
+			} else {
+				ovl_ended++;
+				if (quiet) {
+					printf("FAIL: a quiet overlay start was ended:\n%s\n", out);
+					fails++;
+				}
+			}
+		}
+		wpe_contain_view_free(&v);
+	}
+}
+
+/* @scenario SC-ai-contain-bind-swap-p4-fuzz */
+/** ovl_fuzz - Quiet starts must all run; with the racer going, no start may show the home. */
+static void ovl_fuzz(const WpeContainSystem *sys)
+{
+	pthread_t racer;
+	char home[PATH_MAX];
+
+	path_in(home, sizeof home, "home");
+	path_in(ovl_lower, sizeof ovl_lower, "ovl/lower");
+	path_in(ovl_alt, sizeof ovl_alt, "ovl/alt");
+	make_dirs("ovl/lower");
+	make_dirs("ovl/up");
+	make_dirs("ovl/work");
+	if (symlink(home, ovl_alt) != 0) {
+		printf("FAIL: the link for the racer could not be made\n");
+		fails++;
+		return;
+	}
+	ovl_starts(sys, OVERLAY_QUIET_STARTS, 1);
+	chk_true("quiet overlay starts all ran", ovl_ran == OVERLAY_QUIET_STARTS);
+	ovl_ran = ovl_ended = ovl_views_refused = 0;
+	ovl_stop = 0;
+	if (pthread_create(&racer, NULL, ovl_racer, NULL) != 0) {
+		printf("FAIL: the racer could not be started\n");
+		fails++;
+		return;
+	}
+	ovl_starts(sys, OVERLAY_RACE_STARTS, 0);
+	ovl_stop = 1;
+	pthread_join(racer, NULL);
+	printf("OVERLAY starts=%d ran=%lu ended=%lu views_refused=%lu violations=%lu\n", OVERLAY_RACE_STARTS, ovl_ran,
+	       ovl_ended, ovl_views_refused, ovl_violations);
+	chk_true("no start showed the home at an overlay while the lower folder was exchanged", ovl_violations == 0);
+}
+
 int main(int argc, char **argv)
 {
 	WpeContainSystem sys;
@@ -463,6 +629,7 @@ int main(int argc, char **argv)
 	chk_true("no start that nobody touched was refused", unswapped_refused == 0);
 	chk_true("every start could be made and run", failed_starts == 0);
 	chk_true("the fuzz made swaps of every kind it was given and starts with none", swaps > 0 && unswapped > 0);
+	ovl_fuzz(&sys);
 	wpe_contain_state_set(NULL);
 	remove_tree(tree);
 	if (fails)

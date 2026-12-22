@@ -96,6 +96,7 @@ typedef struct {
  int no_room;                           /* 1 when an entry could not be opened for want of a descriptor */
  struct rlimit limit;                   /* the soft and hard limit on descriptors the helper was started with */
  int raised;                            /* 1 when the soft limit was raised to hold the places */
+ int hold;                              /* --hold: wait for the editor's order after the checks */
 } HelperPlaces;
 
 static volatile sig_atomic_t helper_child_ended;
@@ -395,6 +396,8 @@ static int helper_reap(pid_t command, int *status)
 /* The channel is a fixed low descriptor, so it always fits a select set. */
 typedef char helper_channel_fits_select[WPE_CONTAIN_CHANNEL_FD < FD_SETSIZE ? 1 : -1];
 
+static void helper_replay_early(pid_t pgid);
+
 /**
  * helper_wait - Wait for the command, passing the editor's orders on.
  * @command: its process; @orig: the signal mask outside the wait.
@@ -412,6 +415,7 @@ static int helper_wait(pid_t command, const sigset_t *orig)
  fd_set readable;
  int status = 0, open_channel = 1;
 
+ helper_replay_early(command);
  for (;;) {
   helper_child_ended = 0;
   if (helper_reap(command, &status))
@@ -524,6 +528,77 @@ static int helper_same_option(HelperPlaces *places, char **argv, int argc, int *
  return 1;
 }
 
+/* The signal bytes that came with the order, kept for the command's group. */
+static unsigned char helper_early[HELPER_READ_MAX];
+static int helper_early_n;
+
+/**
+ * helper_hold_option - Read the --hold word: the start waits for the editor's order.
+ * @places: receives it; @argv: the command line; @i: where the word is, moved past it.
+ * Return: 1 when the word was --hold, 0 when it is another.
+ */
+static int helper_hold_option(HelperPlaces *places, char **argv, int *i)
+{
+ if (strcmp(argv[*i], WPE_CONTAIN_OPT_HOLD) != 0)
+  return 0;
+ places->hold = 1;
+ *i += 1;
+ return 1;
+}
+
+/**
+ * helper_wait_go - Tell the editor the sandbox is ready and wait for its one order.
+ * Return: 1 for GO; 0 for ABORT, for the end of the channel (the editor is gone) or a failed write.
+ *
+ * What the user gets: an overlay's lower folder, which no check inside the sandbox can identify, is
+ * watched by the editor until this word, so a folder swapped on the way to it never shows another
+ * folder: the command is not run.  A byte that is a signal number came before the command existed
+ * and is not an order: it is read and left.  Nothing is waited for with a clock: the editor decides
+ * or goes, and the end of the channel is the same as ABORT.
+ */
+static int helper_wait_go(void)
+{
+ unsigned char bytes[HELPER_READ_MAX];
+ ssize_t n, i, k;
+ int word = WPE_CONTAIN_READY_FLAG;
+
+ if (write(WPE_CONTAIN_CHANNEL_FD, &word, sizeof word) != (ssize_t)sizeof word)
+  return 0;
+ for (;;) {
+  n = read(WPE_CONTAIN_CHANNEL_FD, bytes, sizeof bytes);
+  if (n < 0 && errno == EINTR)
+   continue;
+  if (n <= 0)
+   return 0;
+  for (i = 0; i < n; i++) {
+   if (bytes[i] == WPE_CONTAIN_ORDER_ABORT)
+    return 0;
+   if (bytes[i] != WPE_CONTAIN_ORDER_GO)
+    continue;
+   for (k = i + 1; k < n && helper_early_n < HELPER_READ_MAX; k++)   /* a signal that came with the order is the command's */
+    if (bytes[k] > 0 && bytes[k] < NSIG)
+     helper_early[helper_early_n++] = bytes[k];
+   return 1;
+  }
+ }
+}
+
+/**
+ * helper_replay_early - Send the signals that arrived with the editor's go to the command's group.
+ * @pgid: the command's group.
+ *
+ * What the user gets: an Esc that reached the helper in the same breath as the go still ends the
+ * command, as it would have had the command been there to read it.
+ */
+static void helper_replay_early(pid_t pgid)
+{
+ int i;
+
+ for (i = 0; i < helper_early_n; i++)
+  kill(-pgid, helper_early[i]);
+ helper_early_n = 0;
+}
+
 /**
  * helper_read_profile - Read the restrictions that precede the "--".
  * @argc, @argv: the command line; @lock: receives the profile; @streams:
@@ -548,6 +623,8 @@ static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, Help
   mine = helper_streams_option(streams, argv, argc, &i);
   if (mine == 0)
    mine = helper_same_option(places, argv, argc, &i);
+  if (mine == 0)
+   mine = helper_hold_option(places, argv, &i);
   if (mine < 0)
    return -1;
   if (mine == 0 && wpe_lock_option(lock, argv, argc, &i) <= 0)
@@ -833,6 +910,12 @@ int main(int argc, char **argv)
   return helper_give_up_no_room();
  if (changed >= 0)
   return helper_give_up_changed(&places, changed);
+ /* An overlay's lower folder is held by the editor's watch until it says go: nothing is restricted
+    and nothing is run before that. */
+ if (places.hold && !helper_wait_go()) {
+  helper_close_places(&places);
+  return WPE_CONTAIN_HELPER_LOCK_FAILED;
+ }
  /* The rules of the profile are made on the descriptors just compared, so nothing is resolved again
     between the comparison and the rule; they are closed before the command exists. */
  lock.pinned = places.opened;

@@ -110,6 +110,21 @@
 #define WPE_CONTAIN_CHANGED_MASK     0xffff
 #define WPE_CONTAIN_SAME_MAX         (WPE_CONTAIN_CHANGED_MASK + 1)
 
+/* A held start.  An overlay's lower folder cannot be told from inside the sandbox, so the editor
+   watches the way to it (we_contain_hold.h) and the helper waits for the editor's word:
+
+     --hold   after every check of its own passed, and before it puts the restrictions on itself or
+              runs anything, the helper writes READY and reads one order from the channel.
+
+   The order is one byte, above every signal number so the helper's other reader never takes it for a
+   signal: GO lets the command start, ABORT (or the end of the channel, the editor's death) ends the
+   helper at once with no word, so the start is an unstarted one that the editor names itself.  READY
+   is above every wait status and below CHANGED; only the helper writes it. */
+#define WPE_CONTAIN_OPT_HOLD       "--hold"
+#define WPE_CONTAIN_READY_FLAG     0x04000000
+#define WPE_CONTAIN_ORDER_GO       0xa1
+#define WPE_CONTAIN_ORDER_ABORT    0xa2
+
 /* The helper's sentences about a command it did not run.  One text: the
    helper says them on its own stream, the editor builds the result of a start
    that did not run the command from them, and a child the editor starts

@@ -25,6 +25,7 @@
 
 #include <stddef.h>
 #include "we_child.h"
+#include "we_contain_hold.h"
 #include "we_contain_lock.h"
 #include "we_netroutes.h"
 #include "we_path.h"
@@ -576,6 +577,9 @@ typedef struct WpeContainView {
                                     words staying on descriptor 2 (the helper stream) */
  long marks;                     /* the seam helper-word: lines the helper writes on the helper stream before the command */
  WpeContainDns dns;              /* a pasta network: what the command gets for names (zero: addresses only) */
+ WpeContainHold *hold;           /* a view with overlays and a helper: the watch of the way to each lower folder, made
+                                    before the pin; the plan takes it over, and the start looks at it once the
+                                    helper is ready (we_contain_hold.h) */
 } WpeContainView;
 /* What the last stage of the sandbox makes of the command's standard error. */
 #define WPE_CONTAIN_STREAMS_MERGED 0   /* nothing: the command keeps descriptor 2 (a view the tests build) */
@@ -873,6 +877,10 @@ const char *wpe_contain_git_noattr_words(void);
 /* The words a `git diff` of the editor takes for that: "" normally. */
 const char *wpe_contain_git_diff_flags(void);
 
+/* The held start's last look, the callback a plan hands the child owner (WpeChildContain.hold):
+   @ud is a WpeContainHold ** (the plan's or a view's), which is let go and cleared here. */
+int wpe_contain_hold_look(void *ud, char *place, size_t n);
+
 /* What a prepared child carries, and what frees it. */
 typedef struct {
  WpeChildContain child;          /* what wpe_child_start reads; first member */
@@ -884,6 +892,7 @@ typedef struct {
  int strict_refused;             /* 1 when the refusal is Strict's: the system cannot hold what the profile asks */
  int host_refused;               /* 1 when the refusal is the host plan's: this system cannot hold the command (floor, hidden folder, view) */
  WpeContainList pins;            /* the view's pins ("DEV:INO:PATH"), kept in order so a place can be named from its number */
+ WpeContainHold *hold;           /* the held start's watch, until the start looked at it (child.hold_ud points here) */
 } WpeContainPlan;
 
 /* The environment a profile gives its child, from @from (the editor's
