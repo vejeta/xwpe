@@ -1824,7 +1824,8 @@ static void e_nameset_free(E_NameSet *set)
  */
 static int e_nameset_add(E_NameSet *set, const char *name)
 {
- char *copy;
+ size_t size = strlen(name) + 1;
+ char  *copy;
 
  if (set->n == set->cap)
  {
@@ -1836,10 +1837,10 @@ static int e_nameset_add(E_NameSet *set, const char *name)
   set->name = room;
   set->cap = cap;
  }
- copy = MALLOC(strlen(name) + 1);
+ copy = MALLOC(size);
  if (copy == NULL)
   return(-1);
- strcpy(copy, name);
+ memcpy(copy, name, size);
  set->name[set->n++] = copy;
  return(0);
 }

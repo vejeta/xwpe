@@ -2620,6 +2620,7 @@ EXTRA_DIST = \
   tests/list-entry.allow \
   tests/test_listsel.c \
   tests/test_listorder.c \
+  tests/test_file_manager_order.py \
   tests/test_winkind.c \
   tests/test_winkind_open.c \
   tests/test_winlife_poison.c \

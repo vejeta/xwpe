@@ -11,6 +11,7 @@
  *  - a list that cannot be ordered is left as it was.
  */
 #include <stdio.h>
+#include "linebuf.h"
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
