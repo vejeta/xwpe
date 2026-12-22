@@ -363,16 +363,16 @@
   },
   {
    "id": "SC-edit-model-47",
-   "requirement": "Bytes of a good shape that are no UTF-8 (overlong, surrogate, lead above F4) are drawn as one glyph in a window",
+   "requirement": "Bytes of a good shape that are no UTF-8 (overlong, surrogate, lead above F4) are drawn in a window byte by byte, each as its own \\xnn",
    "layer": "ncurses",
-   "test": "tests/test_utf8_truncated_lead.py::test_the_editor_draws_one_glyph_for_one_key_step",
+   "test": "tests/test_utf8_truncated_lead.py::test_the_editor_draws_every_byte_of_a_bad_sequence_by_its_value",
    "status": "new"
   },
   {
    "id": "SC-edit-model-47",
-   "requirement": "The screen cursor moves one cell for one Left over such a glyph",
+   "requirement": "The screen cursor follows the drawn bytes: one Left passes the whole sequence, and the row's end stands right after the last cell",
    "layer": "ncurses",
-   "test": "tests/test_utf8_truncated_lead.py::test_the_screen_cursor_moves_one_cell_for_one_key_step",
+   "test": "tests/test_utf8_truncated_lead.py::test_the_screen_cursor_follows_the_drawn_bytes_for_one_key_step",
    "status": "new"
   },
   {

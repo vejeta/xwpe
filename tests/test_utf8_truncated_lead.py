@@ -2,7 +2,7 @@
 
 A string that ends inside a character (a field ending in 0xE2, or 0xE2 and a
 plain letter) must never make the editor read past its end: the character is
-the lead byte alone, drawn as the replacement glyph.  These rows paste such
+the lead byte alone, drawn by its value (\\xe2).  These rows paste such
 text into a nearly full or an empty dialog field and open, move over and save
 a file whose last byte is a lead byte, and walk Left, Backspace and Delete
 over cut and whole characters in the editor and in a dialog field.  They are
@@ -305,57 +305,68 @@ def _sgr_click(col, row):
             "\x1b[<0;%d;%dm" % (col + 1, row + 1))
 
 
-DRAWN = "a?z"      # what the editor draws for a, one bad glyph, z
+def drawn_form(name):
+    """What the editor draws between a and z for the piece @name: every byte
+    of it as its own \\xnn, four cells each, so a bad sequence is no longer
+    a single replacement glyph that hides what the file holds."""
+    return "a" + shown_form(b"".join(GLYPHS[name])) + "z"
 
 
 def drawn_row(w, piece_name):
-    """The screen row and column where a<glyph>z starts, or fail."""
+    """The screen row and column where a<form>z starts, or fail."""
     rows = w.display()
     shot = "\n".join(rows)
-    hits = [(y, r.index(DRAWN)) for y, r in enumerate(rows) if DRAWN in r]
-    assert hits, "%s is not drawn as one glyph:\n%s" % (piece_name, shot)
+    drawn = drawn_form(piece_name)
+    hits = [(y, r.index(drawn)) for y, r in enumerate(rows) if drawn in r]
+    assert hits, "%s is not drawn byte by byte as %s:\n%s" % (piece_name, drawn, shot)
     return hits[0]
 
 
 # @scenario SC-edit-model-47
 @pytest.mark.parametrize("name", ONE_GLYPH_INVALID)
-def test_the_editor_draws_one_glyph_for_one_key_step(tmp_path, name):
+def test_the_editor_draws_every_byte_of_a_bad_sequence_by_its_value(tmp_path, name):
     seed = "x\n" + as_seed(b"a" + b"".join(GLYPHS[name]) + b"z") + "\n"
     with WpeSession(str(tmp_path), seed, filename="t.txt") as w:
         w.key(DOWN, delay=0.3)
+        rows = w.display()
         y, x = drawn_row(w, name)
+        assert "\ufffd" not in rows[y] and "?" not in rows[y][x:x + len(drawn_form(name))], \
+            "a replacement is drawn for the bytes: " + rows[y]
 
 
 # @scenario SC-edit-model-47
 @pytest.mark.parametrize("name", ONE_GLYPH_INVALID)
-def test_the_screen_cursor_moves_one_cell_for_one_key_step(tmp_path, name):
+def test_the_screen_cursor_follows_the_drawn_bytes_for_one_key_step(tmp_path, name):
     seed = "x\n" + as_seed(b"a" + b"".join(GLYPHS[name]) + b"z") + "\n"
+    form = len(shown_form(b"".join(GLYPHS[name])))
     with WpeSession(str(tmp_path), seed, filename="t.txt") as w:
         w.key(DOWN, delay=0.3)
         y, x = drawn_row(w, name)
         w.key(END, delay=0.3)
-        w.display()
-        assert (w.screen.cursor.y, w.screen.cursor.x) == (y, x + 3)
+        w.display()           # the end of the row stands right after the z
+        assert (w.screen.cursor.y, w.screen.cursor.x) == (y, x + 1 + form + 1)
         w.key(LEFT, delay=0.3)
-        w.display()
-        assert (w.screen.cursor.y, w.screen.cursor.x) == (y, x + 2)
+        w.display()           # over the z: right after the drawn bytes
+        assert (w.screen.cursor.y, w.screen.cursor.x) == (y, x + 1 + form)
         w.key(LEFT, delay=0.3)
-        w.display()
+        w.display()           # one key passes the whole sequence
         assert (w.screen.cursor.y, w.screen.cursor.x) == (y, x + 1)
 
 
 # @scenario SC-edit-model-48
 @pytest.mark.parametrize("name", ONE_GLYPH_INVALID)
-@pytest.mark.parametrize("cell,before", [(2, "z"), (1, "glyph")])
+@pytest.mark.parametrize("where,before", [("z", "z"), ("start", "glyph")])
 def test_a_click_lands_where_the_keys_would_put_the_cursor(tmp_path, name,
-                                                           cell, before):
+                                                           where, before):
     piece = b"".join(GLYPHS[name])
+    form = len(shown_form(piece))
     seed = "x\n" + as_seed(b"a" + piece + b"z") + "\n"
     with WpeSession(str(tmp_path), seed, filename="t.txt",
                     env_extra={"TERM": "vt220"}) as w:
         w.key(DOWN, delay=0.3)
         y, x = drawn_row(w, name)
-        w.key(*_sgr_click(x + cell, y), delay=0.5)
+        cell = x + 1 + form if where == "z" else x + 1
+        w.key(*_sgr_click(cell, y), delay=0.5)
         w.key("X", delay=0.3)
         w.save()
         with open(tmp_path / "t.txt", "rb") as fh:
