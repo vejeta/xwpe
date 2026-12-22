@@ -2731,11 +2731,7 @@ static void wpe_child_head_make(WpeChildHead *h, const char *pre,
  room = sizeof h->text - 1 - pre_len - post_len;
  n = strlen(subject);
  if (n > room)
- {
-  n = room;
-  while (n > 0 && e_utf8_is_continuation((unsigned char)subject[n]))
-   n--;
- }
+  n = e_utf8_cluster_floor((const unsigned char *)subject, (int)n, (int)room);
  memcpy(h->text, pre, pre_len);
  memcpy(h->text + pre_len, subject, n);
  memcpy(h->text + pre_len + n, post, post_len);

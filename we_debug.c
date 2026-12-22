@@ -9263,12 +9263,12 @@ static WpeStartPlan *e_d_jdb_vm_plan(const char *agent)
 /* The least cells of its folder the VM's "cannot enter" sentence keeps. */
 #define E_D_JDB_SAID_FOLDER_MIN 12
 /* The most cells a folder is fitted to; a wider Messages row takes it whole. */
-#define E_D_JDB_SAID_FOLDER_MAX 400
+#define E_D_JDB_SAID_FOLDER_WIDEST 400
 
 /**
  * e_d_jdb_vm_said_folder - The VM's folder as its "cannot enter" sentence
  * names it.
- * @out: WPE_FIT_SIZE(E_D_JDB_SAID_FOLDER_MAX) bytes.
+ * @out: WPE_FIT_SIZE(E_D_JDB_SAID_FOLDER_WIDEST) bytes.
  *
  * What the user gets: the sentence and its reason are read on one row of
  * Messages, with the folder cut to show its last names, where a row as long
@@ -9284,9 +9284,9 @@ static const char *e_d_jdb_vm_said_folder(char *out)
   return(NULL);
  if (cells < E_D_JDB_SAID_FOLDER_MIN)
   cells = E_D_JDB_SAID_FOLDER_MIN;
- if (cells > E_D_JDB_SAID_FOLDER_MAX)
-  cells = E_D_JDB_SAID_FOLDER_MAX;
- wpe_fit_path(out, WPE_FIT_SIZE(E_D_JDB_SAID_FOLDER_MAX), e_d_jdb_vm.dir, cells, 1);
+ if (cells > E_D_JDB_SAID_FOLDER_WIDEST)
+  cells = E_D_JDB_SAID_FOLDER_WIDEST;
+ wpe_fit_path(out, WPE_FIT_SIZE(E_D_JDB_SAID_FOLDER_WIDEST), e_d_jdb_vm.dir, cells, 1);
  return(out);
 }
 
@@ -9308,7 +9308,7 @@ static int e_d_jdb_vm_fork(int port)
  char agent[E_D_JDB_AGENT_MAX];
  WpeStartPlan *plan;
  WpeStartIo io;
- char folder[WPE_FIT_SIZE(E_D_JDB_SAID_FOLDER_MAX)];
+ char folder[WPE_FIT_SIZE(E_D_JDB_SAID_FOLDER_WIDEST)];
  int rc;
 
  snprintf(agent, sizeof agent, E_D_JDB_AGENT_FMT, port);

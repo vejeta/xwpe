@@ -102,8 +102,6 @@ COPY|we_ai_http.c|ai_http_begin|1|checked|a host name cut at its array's size, n
 COPY|we_ai_ui.c|ai_header_text_shown|1|text|a header text cut at its array's size
 COPY|we_ai_ui.c|e_ai_compose|1|sized|the destination is allocated at its sources' length just before
 COPY|we_ai_ui.c|ai_enqueue|1|checked|the goal text cut at its array's size, not a path
-COPY|we_ai_ui.c|e_ai_opt_pick_model|1|text|a menu label into the widget's header, which is as long as the longest label
-COPY|we_ai_ui.c|ai_opt_sync_widgets|2|text|a menu label into the widget's header, which is as long as the longest label
 COPY|we_ai_ws.c|ws_git_stash_ref|1|checked|the length is tested against the array before the copy
 COPY|we_ai_ws.c|wpe_ai_window_hook_copy|1|checked|the path was refused above when it does not fit the caller's size
 COPY|we_bindings.c|wpe_binding_key_text|2|checked|each piece is tested against the buffer's size first
@@ -148,6 +146,7 @@ COPY|we_main.c|ECNT_Init|3|text|fixed words into the Find fields
 COPY|we_main.c|e_info_search_path|1|sized|the destination is allocated at its sources' length just before
 COPY|we_main.c|main|1|checked|the option file's name into a copy allocated at its length
 COPY|we_opt.c|e_opt_save|1|sized|the destination is allocated at its sources' length just before
+COPY|we_opt.c|e_opt_set_button_header|1|sized|the destination is made at the new caption's length just before
 COPY|we_opt.c|e_save_opt|7|sized|the destination is allocated at its sources' length just before
 COPY|we_opt.c|e_opt_note_ignored_key|2|checked|the length is tested against the array before the copy
 COPY|we_opt.c|e_opt_lines_add_copy|1|sized|the destination is allocated at its sources' length just before
