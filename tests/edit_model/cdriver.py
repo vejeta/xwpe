@@ -67,26 +67,23 @@ def is_current(binary):
         return False
 
 
-def build(dest_dir):
-    """The driver's binary: the one ``make check`` built beside the sources
-    when it is newer than the sources, else one compiled into @dest_dir now;
-    None when there is no compiler.  An old binary is never returned."""
+def build(dest_dir=None):
+    """The driver's binary: the one beside the sources when it is newer than
+    them, else the one ``make edit_driver`` builds there now (the Makefile
+    knows every source and flag the owner needs); None when make could not
+    build it.  An old binary is never returned, and a caller that gets None
+    fails: a skipped row would hide the C half of the model.  @dest_dir is
+    kept for callers that name one; the make target builds in the tree."""
     built = os.path.join(TOP, "edit_driver")
     if os.path.exists(built) and is_current(built):
         return built
-    out = os.path.join(dest_dir, "edit_driver")
-    # make compiles every source with -include config.h (AM_CPPFLAGS); a
-    # build made here must see the same feature macros.
-    config_h = os.path.join(TOP, "config.h")
-    forced = ["-include", config_h] if os.path.exists(config_h) else []
-    cmd = ["gcc", "-std=gnu17"] + forced + ["-I", TOP, "-o", out,
-           os.path.join(TOP, "tests", "edit_driver.c"), os.path.join(TOP, "we_buffer.c")]
     try:
-        subprocess.run(cmd, check=True, timeout=BUILD_TIMEOUT, stdout=subprocess.DEVNULL,
+        subprocess.run(["make", "-C", TOP, "edit_driver"], check=True,
+                       timeout=BUILD_TIMEOUT, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
-    return out
+    return built if is_current(built) else None
 
 
 def esc(data):

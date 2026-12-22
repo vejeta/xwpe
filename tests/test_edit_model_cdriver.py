@@ -23,9 +23,8 @@ WIDTHS = (20, 40)
 @pytest.fixture(scope="module")
 def binary(tmp_path_factory):
     path = cdriver.build(str(tmp_path_factory.mktemp("edit_driver")))
-    if path is None:
-        pytest.skip("edit_driver is older than its sources and could not be "
-                    "compiled again (no C compiler)")
+    assert path is not None, ("edit_driver is older than its sources and "
+                              "`make edit_driver` could not build it again")
     return path
 
 
@@ -63,11 +62,11 @@ def test_a_driver_older_than_its_sources_is_never_used(tmp_path, monkeypatch):
     os.utime(new, (future, future))
     assert cdriver.is_current(str(new))
     assert not cdriver.is_current(str(tmp_path / "missing"))
+    asked = []
     monkeypatch.setattr(cdriver, "is_current", lambda _path: False)
-    rebuilt = cdriver.build(str(tmp_path))
-    if rebuilt is None:
-        pytest.skip("no C compiler to build the driver again")
-    assert os.path.dirname(rebuilt) == str(tmp_path)
+    monkeypatch.setattr(cdriver.subprocess, "run", lambda cmd, **_kw: asked.append(cmd))
+    assert cdriver.build() is None, "a binary still stale after make is never returned"
+    assert asked and asked[0][-1] == "edit_driver" and asked[0][0] == "make", asked
 
 
 # @scenario SC-edit-model-34
