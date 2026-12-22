@@ -3571,15 +3571,107 @@ int e_close_buffer(BUFFER *b)
  * with Ctrl-S first" (F2 in the Borland key style), the key of the style in
  * use, so the line is true whichever he has chosen.
  */
-static void e_close_say_save_first(FENSTER *f)
+void e_close_say_save_first(FENSTER *f)
 {
  const char *key = wpe_binding_key_name(WPE_ACT_SAVE, wpe_binding_style(f->ed->edopt));
  char text[WPE_NAME_SIZE];
 
  if (key == NULL)
   key = "Save";
- (void)WPE_FMT_SHOWN(text, "This window is not a file: save it with %s first", key);
+ if (wpe_write_window_is_from_pipe(f))
+  (void)WPE_FMT_SHOWN(text, "This window is not a file: save it with %s first", key);
+ else
+  (void)WPE_FMT_SHOWN(text, "This window has no name: save it with %s first, and name it", key);
  e_status_say_until_key(f, text);
+}
+
+#define E_BLOCK_NAME_CELLS 30   /* the file's name in the line about two windows */
+
+/**
+ * e_save_blocked - May window @i be written now, with the others?
+ * @cn: the desktop; @i: the window's slot; @queued: which slots this pass
+ * already wrote or meant to write; @other: receives the window that holds
+ * the same file.
+ * Return: E_BLOCK_NONE, E_BLOCK_NO_NAME or E_BLOCK_SHARED.
+ *
+ * What keeps "Save all" from losing text: a window with no name would be
+ * written as Noname over the last one, and a second window of one file
+ * (the same name, or a link to it) would replace the first's text.  Such a
+ * window is never written; its text stays in its window.
+ */
+int e_save_blocked(ECNT *cn, int i, const char *queued, FENSTER **other)
+{
+ int j;
+
+ *other = NULL;
+ if (wpe_write_window_has_no_name(cn->f[i]))
+  return(E_BLOCK_NO_NAME);
+ for (j = 1; j <= cn->mxedt; j++)
+ {
+  if (j == i || !queued[j])
+   continue;
+  if (wpe_write_windows_share_file(cn->f[i], cn->f[j]))
+  {
+   *other = cn->f[j];
+   return(E_BLOCK_SHARED);
+  }
+ }
+ return(E_BLOCK_NONE);
+}
+
+/**
+ * e_save_blocked_say - Bring a window that was not written to the front and
+ * say why.
+ * @cn: the desktop; @f: the window; @why: what e_save_blocked said.
+ *
+ * What the user sees: the window in front, and on the status row either that
+ * it has no name and how to give it one, or which file two windows hold.
+ */
+void e_save_blocked_say(ECNT *cn, FENSTER *f, int why)
+{
+ char name[WPE_FIT_SIZE(E_BLOCK_NAME_CELLS)], text[WPE_NAME_SIZE];
+
+ e_window_raise(cn, f);
+ if (why == E_BLOCK_NO_NAME)
+ {
+  e_close_say_save_first(f);
+  return;
+ }
+ (void)wpe_fit_path(name, sizeof name, f->datnam, E_BLOCK_NAME_CELLS, 0);
+ (void)WPE_FMT_SHOWN(text, "Two windows hold %s with changes: save this one under another name", name);
+ e_status_say_until_key(f, text);
+}
+
+/* What the quit left unwritten is said between two keys, after the quit's box
+   is gone, because the quit's settle is a callback of the end owner and a
+   callback does not paint.  The window travels as the entry's data and is
+   looked up when the work runs: it may have been closed meanwhile, and
+   e_window_is_open never reads a window that ended. */
+
+/** Say that a window with no name was not written, at the key loop's turn. */
+static void e_blocked_no_name_turn(void *data)
+{
+ if (WpeEditor != NULL && e_window_is_open(WpeEditor, (FENSTER *)data))
+  e_save_blocked_say(WpeEditor, (FENSTER *)data, E_BLOCK_NO_NAME);
+}
+
+/** Say that a window holds a file another window holds, at the turn. */
+static void e_blocked_shared_turn(void *data)
+{
+ if (WpeEditor != NULL && e_window_is_open(WpeEditor, (FENSTER *)data))
+  e_save_blocked_say(WpeEditor, (FENSTER *)data, E_BLOCK_SHARED);
+}
+
+/**
+ * e_save_blocked_say_at_turn - Say it once the quit's box is gone.
+ * @f: the window that was not written; @why: what e_save_blocked said.
+ */
+static void e_save_blocked_say_at_turn(FENSTER *f, int why)
+{
+ if (why == E_BLOCK_NO_NAME)
+  (void)wpe_paint_at_turn(e_blocked_no_name_turn, f, "a window has no name");
+ else
+  (void)wpe_paint_at_turn(e_blocked_shared_turn, f, "two windows hold one file");
 }
 
 /**
@@ -3601,7 +3693,7 @@ static void e_close_say_save_first(FENSTER *f)
  */
 static int e_close_save_failed(FENSTER *f)
 {
- if (wpe_write_window_is_from_pipe(f))
+ if (wpe_write_window_has_no_name(f))
  {
   e_close_say_save_first(f);
   return(1);
@@ -3890,6 +3982,7 @@ static void e_end_repaint_top(FENSTER *top)
    many cells, and the room kept for ", and N more" when names are left out. */
 #define E_QUIT_NAME_CELLS  20
 #define E_QUIT_MORE_CELLS  16
+#define E_QUIT_NO_NAME     " (no name)"      /* after the title of a window with no name */
 /* A line of the quit box is at most this many cells, and at least this many
    whatever the screen: the box wraps at four fifths of the screen's width. */
 #define E_QUIT_LINE_CELLS_MAX  120
@@ -3957,6 +4050,8 @@ static void e_unsaved_say(char *out, size_t n, int count)
    continue;
   (void)wpe_fit_path(name, sizeof name, cn->f[i]->datnam, E_QUIT_NAME_CELLS, 0);
   need = wpe_fit_cells(out) + 2 + wpe_fit_cells(name);
+  if (wpe_write_window_has_no_name(cn->f[i]))
+   need += wpe_fit_cells(E_QUIT_NO_NAME);
   reserve = (count - shown > 1) ? E_QUIT_MORE_CELLS : 0;
   if (shown > 0 && need + reserve > room)
    break;
@@ -3964,6 +4059,8 @@ static void e_unsaved_say(char *out, size_t n, int count)
    wpe_fmt_add(&text, " %s", name);
   else
    wpe_fmt_add(&text, ", %s", name);
+  if (wpe_write_window_has_no_name(cn->f[i]))
+   wpe_fmt_add(&text, E_QUIT_NO_NAME);
   shown++;
  }
  if (shown < count)
@@ -3981,32 +4078,45 @@ static void e_unsaved_say(char *out, size_t n, int count)
  *
  * Each window is written with e_save, never e_saveall.  A window that
  * failed does not stop the others: they are written and no longer pending.
- * A window from a pipe has no file; Save As is a window of its own the
- * main loop runs, so the quit stays off and the user saves it and quits
- * again.
+ * A window with no name (a pipe's, or File > New's) is never written under
+ * its placeholder title, and of two windows that hold one file only the first
+ * is written; the quit stays off, the first such window is brought to the
+ * front, and the status row says what it needs.  Save As is a window of its
+ * own the main loop runs, so the user names it and quits again.
  */
 static int e_unsaved_settle(int save)
 {
  ECNT *cn = WpeEditor;
- FENSTER *no_file = NULL;
- int i, failed = 0;
+ FENSTER *blocked = NULL, *holder;
+ char queued[MAXEDT + 2];
+ int i, why, blocked_why = E_BLOCK_NONE, failed = 0;
 
  if (!save || cn == NULL)
   return(0);
- for (i = 1; i <= cn->mxedt; i++)
+ memset(queued, 0, sizeof queued);
+ for (i = 1; i <= cn->mxedt && i <= MAXEDT; i++)
  {
   FENSTER *f = cn->f[i];
 
   if (!e_window_has_unsaved_work(f))
    continue;
-  if (wpe_write_window_is_from_pipe(f))
-   no_file = f;
-  else if (e_save(f) != WPE_WRITE_WRITTEN)
+  why = e_save_blocked(cn, i, queued, &holder);
+  if (why != E_BLOCK_NONE)
+  {
+   if (blocked == NULL)
+   {
+    blocked = f;
+    blocked_why = why;
+   }
+   continue;
+  }
+  queued[i] = 1;
+  if (e_save(f) != WPE_WRITE_WRITTEN)
    failed = 1;
  }
- if (no_file != NULL)
+ if (blocked != NULL)
  {
-  e_close_say_save_first(no_file);
+  e_save_blocked_say_at_turn(blocked, blocked_why);
   failed = 1;
  }
  return(failed);

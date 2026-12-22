@@ -66,7 +66,11 @@ keeps its question, and more than one thing to save is one box with
 @samp{Save all and quit}, @samp{Quit without saving} and @samp{Cancel}.
 @samp{Cancel} and @key{Esc} leave windows, cursor and debug session as
 they were.  The reason is that a quit nobody can take back should be
-decided once, on what is waiting.  The original also asked "Delete
+decided once, on what is waiting.  A window File > New made is not
+written as @file{Noname} by a quit, a close or Save All: the original wrote
+every such window to the same file, each over the last, so only the last
+text survived.  It needs a name first, and F2 on it opens Save As.  The
+original also asked "Delete
 Directory" about the wastebasket after every window was closed, so Cancel
 there left an empty desk; the question is now a check box of the same box,
 off by default.

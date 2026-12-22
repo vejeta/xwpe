@@ -1141,6 +1141,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
  {
   WpeFree(file);
   file = f->datnam = WpeStrdup("Noname");
+  wpe_write_window_set_unnamed(f);       /* a placeholder title, no name of the user's */
  }
  else
  {

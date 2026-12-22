@@ -80,7 +80,7 @@ int e_m_save(FENSTER *f)
  /* Text from a pipe has no file to save into: F2 is Save As.  The box is
     made here and the main loop runs it; a build or Save All, which reach
     e_save, say "This window is not a file" and write nothing. */
- if (wpe_write_window_is_from_pipe(f))
+ if (wpe_write_window_has_no_name(f))
   return(WpeSaveAsManager(f));
  return(e_save(f));
 }
@@ -88,15 +88,35 @@ int e_m_save(FENSTER *f)
 /*	save all windows */
 int e_saveall(FENSTER *f)
 {
- int i, ret = WPE_WRITE_WRITTEN;
+ int i, why, blocked_why = E_BLOCK_NONE, ret = WPE_WRITE_WRITTEN;
  ECNT *cn = f->ed;
+ FENSTER *blocked = NULL, *holder;
+ char queued[MAXEDT + 2];
 
- for (i = cn->mxedt; i > 0; i--)
+ memset(queued, 0, sizeof queued);
+ for (i = cn->mxedt; i > 0 && i <= MAXEDT; i--)
  {
-  if (cn->f[i]->save != 0 && cn->f[i]->ins != 8)
-   if (e_save(cn->f[i]) == WPE_WRITE_FAILED)
-    ret = WPE_WRITE_FAILED;
+  if (cn->f[i]->save == 0 || cn->f[i]->ins == 8)
+   continue;
+  why = e_save_blocked(cn, i, queued, &holder);
+  if (why == E_BLOCK_NO_NAME && wpe_write_window_is_from_pipe(cn->f[i]))
+   why = E_BLOCK_NONE;          /* the write owner says it, as it always did */
+  if (why != E_BLOCK_NONE)
+  {
+   if (blocked == NULL)
+   {
+    blocked = cn->f[i];
+    blocked_why = why;
+   }
+   ret = WPE_WRITE_FAILED;
+   continue;
+  }
+  queued[i] = 1;
+  if (e_save(cn->f[i]) == WPE_WRITE_FAILED)
+   ret = WPE_WRITE_FAILED;
  }
+ if (blocked != NULL)
+  e_save_blocked_say(cn, blocked, blocked_why);
  return(ret);
 }
 

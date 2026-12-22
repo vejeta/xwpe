@@ -282,6 +282,123 @@ def test_an_unwritten_project_list_follows_the_answer(tmp_path, answer):
         assert text == PRJ_TEXT, text
 
 
+NEW_TEXTS = ("new0", "new1", "new2")
+NO_NAME_SAYS = "has no name"
+ALT_WINDOW = "\033%d"           # Alt-1, Alt-2, ...: the window of that number
+
+
+def _new_windows(w, texts):
+    """Open one File > New window for each of @texts and type it in."""
+    for text in texts:
+        w.key(ALT.FILE, "n", delay=0.9)
+        w.key(text, delay=0.6)
+
+
+def _unnamed_files(folder):
+    """The files below @folder that a write of a window with no name would
+    have made: Noname and its backup."""
+    return sorted(n for n in os.listdir(str(folder)) if n.startswith("Noname"))
+
+
+def _window_shows(w, number, text):
+    """True when window @number shows @text on screen."""
+    w.key(ALT_WINDOW % number, delay=0.6)
+    return text in _blob(w)
+
+
+# @scenario SC-editor-end-13
+def test_three_unnamed_windows_are_never_written_over_each_other(tmp_path):
+    """A changed file and File > New three times, new0, new1 and new2 typed,
+    Quit, S: the file is written, the editor stays, no file Noname (or its
+    backup) is on disk, the status row says the window has no name, and every
+    window still holds its text."""
+    with WpeSession(str(tmp_path), "int a;\n", wait=1.5, cols=MANY_COLS) as w:
+        w.key("X", delay=0.4)
+        _new_windows(w, NEW_TEXTS)
+        _quit_box(w)
+        assert "4 files have unsaved changes" in _blob(w), _blob(w)
+        w.key("s", delay=0.4)
+        assert wait_until(w, lambda: NO_NAME_SAYS in _blob(w), SETTLED_S,
+                          what="the status row"), _blob(w)
+        assert w.alive() and SAVE_ALL not in _blob(w), _blob(w)
+        assert _unnamed_files(tmp_path) == [], _unnamed_files(tmp_path)
+        for number, text in enumerate(NEW_TEXTS, start=2):
+            assert _window_shows(w, number, text), (number, _blob(w))
+        assert (tmp_path / "t.c").read_text() == "Xint a;\n"
+
+
+# @scenario SC-editor-end-14
+def test_an_unnamed_window_beside_two_named_files_keeps_only_itself(tmp_path):
+    """One unnamed window and two changed named files, Quit, S: the files are
+    written, the unnamed window is not, the editor stays with it in front."""
+    for name, seed, _key in THREE_SEEDS[1:]:
+        (tmp_path / name).write_text(seed)
+    with _session3(tmp_path) as w:
+        _change_three(w)
+        _new_windows(w, ("lost?",))
+        _quit_box(w)
+        w.key("s", delay=0.4)
+        assert wait_until(w, lambda: NO_NAME_SAYS in _blob(w), SETTLED_S,
+                          what="the status row"), _blob(w)
+        assert w.alive() and "lost?" in _blob(w), _blob(w)
+        for name, _seed, _key in THREE_SEEDS:
+            assert _file_text(tmp_path, name) == _typed_text(name), name
+        assert _unnamed_files(tmp_path) == [], _unnamed_files(tmp_path)
+
+
+# @scenario SC-editor-end-15
+def test_one_unnamed_window_asks_for_a_name_and_keeps_an_existing_noname(tmp_path):
+    """A file Noname the user never opened, one new window typed in, Quit with
+    the old box, Yes: the file Noname is not replaced, the editor stays and
+    the window keeps its text."""
+    (tmp_path / "Noname").write_text("not mine\n")
+    with WpeSession(str(tmp_path), "int a;\n", wait=1.5, cols=MANY_COLS) as w:
+        _new_windows(w, ("typed",))
+        w.menu(ALT.FILE, "q", delay=0.0)
+        assert _question(w), _blob(w)
+        w.key("y", delay=0.4)
+        assert wait_until(w, lambda: NO_NAME_SAYS in _blob(w), SETTLED_S,
+                          what="the status row"), _blob(w)
+        assert w.alive() and "typed" in _blob(w), _blob(w)
+        assert (tmp_path / "Noname").read_text() == "not mine\n"
+        assert _unnamed_files(tmp_path) == ["Noname"], _unnamed_files(tmp_path)
+
+
+# @scenario SC-editor-end-16
+def test_save_all_does_not_write_unnamed_windows_over_each_other(tmp_path):
+    """File > Save All with two new windows typed in writes no file Noname."""
+    with WpeSession(str(tmp_path), "int a;\n", wait=1.5, cols=MANY_COLS) as w:
+        _new_windows(w, NEW_TEXTS[:2])
+        w.menu(ALT.FILE, "l", delay=1.0)
+        assert wait_until(w, lambda: NO_NAME_SAYS in _blob(w), SETTLED_S,
+                          what="the status row"), _blob(w)
+        assert _unnamed_files(tmp_path) == [], _unnamed_files(tmp_path)
+        for number, text in enumerate(NEW_TEXTS[:2], start=2):
+            assert _window_shows(w, number, text), (number, _blob(w))
+
+
+# @scenario SC-editor-end-17
+def test_two_windows_of_one_file_are_not_written_over_each_other(tmp_path):
+    """A file and a hard link to it are two windows with different changes.
+    Quit, S: the first is written, the second is not and keeps its text, the
+    editor stays and the status row says two windows hold the file."""
+    (tmp_path / "a.c").write_text("int a;\n")
+    os.link(str(tmp_path / "a.c"), str(tmp_path / "b.c"))
+    with WpeSession(str(tmp_path), "int a;\n", filename="a.c", wait=1.5,
+                    cols=MANY_COLS) as w:
+        w.key("X", delay=0.4)
+        _open_file(w, "b.c")
+        w.key("Y", delay=0.4)
+        _quit_box(w)
+        assert "2 files have unsaved changes" in _blob(w), _blob(w)
+        w.key("s", delay=0.4)
+        assert wait_until(w, lambda: "Two windows hold" in _blob(w), SETTLED_S,
+                          what="the status row"), _blob(w)
+        assert w.alive() and "Yint a;" in _blob(w), _blob(w)
+    assert (tmp_path / "a.c").read_text() == "Xint a;\n"
+    assert (tmp_path / "b.c").read_text() == "Xint a;\n"
+
+
 BASKET_LINE = "Empty the wastebasket (1 entry)"
 DELETE_AT_EXIT_RC = "[General]\nOptions1 : 4196\n"   # the default file options, "delete at exit"
 

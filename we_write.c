@@ -58,13 +58,16 @@
    (wpe_write_window_test_from_pipe), for the rows of the pipe window's faces
    while no reader exists. */
 
-/** The three states of a window's file (FENSTER.window_file_state): a file the
+/** The states of a window's file (FENSTER.window_file_state): a file the
     editor reads and writes by its name; a label the editor writes itself,
-    with no file behind it; text that came from a pipe and has no file yet. */
+    with no file behind it; text that came from a pipe and has no file yet;
+    a window File > New made, which holds a placeholder title and no name of
+    the user's (the editor still keeps a recovery copy of it). */
 enum {
  WRITE_WINDOW_FILE = 0,
  WRITE_WINDOW_LABEL,
- WRITE_WINDOW_FROM_PIPE
+ WRITE_WINDOW_FROM_PIPE,
+ WRITE_WINDOW_UNNAMED
 };
 #define WPE_WRITE_TEST_SWAP_SUFFIX   ".swap"
 
@@ -6337,7 +6340,54 @@ void wpe_write_window_test_from_pipe(FENSTER *f)
  */
 int wpe_write_window_is_a_file(const FENSTER *f)
 {
- return(f->window_file_state == WRITE_WINDOW_FILE);
+ return(f->window_file_state == WRITE_WINDOW_FILE ||
+        f->window_file_state == WRITE_WINDOW_UNNAMED);
+}
+
+/**
+ * wpe_write_window_set_unnamed - Say the window has no name of the user's yet.
+ * @f: the window, just opened by File > New.
+ *
+ * What the user gets: the title "Noname" is a placeholder, not a file: a
+ * quit, a close or a Save All never writes it, so two new windows cannot
+ * write over each other.  Save As gives it a name and makes it a file's.
+ */
+void wpe_write_window_set_unnamed(FENSTER *f)
+{
+ f->window_file_state = WRITE_WINDOW_UNNAMED;
+}
+
+/**
+ * wpe_write_window_has_no_name - Has this window no file of its own to write?
+ * @f: the window.
+ * Return: 1 for text that came from a pipe and for a window File > New made,
+ * neither of which has a name to be written under, else 0.
+ *
+ * The one question the quit, the close and Save All ask before they write a
+ * window: a window with no name keeps its text and is told to be given one.
+ */
+int wpe_write_window_has_no_name(const FENSTER *f)
+{
+ return(f->window_file_state == WRITE_WINDOW_FROM_PIPE ||
+        f->window_file_state == WRITE_WINDOW_UNNAMED);
+}
+
+/**
+ * wpe_write_windows_share_file - Would two windows write the same file?
+ * @a, @b: two windows.
+ * Return: 1 when both have a name and the files they read may be one object
+ * (a hard link, a symbolic link), else 0.
+ *
+ * What lets a write of several windows at once see that the second would
+ * replace the first's text, whatever name each was opened by.  A file opened
+ * twice by one name is one window (the editor raises the first), so the
+ * identity is the whole question.
+ */
+int wpe_write_windows_share_file(const FENSTER *a, const FENSTER *b)
+{
+ if (wpe_write_window_has_no_name(a) || wpe_write_window_has_no_name(b))
+  return(0);
+ return(wpe_write_identity_may_be(&a->file_id, &b->file_id));
 }
 
 /**

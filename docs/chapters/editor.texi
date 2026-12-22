@@ -875,6 +875,16 @@ the editor ends.
 
 If a file cannot be written, the box that reports it names the file, the
 editor stays open, and the files that were written are no longer waiting.
-A window whose text has no file (text that came from a pipe) cannot be
-written by @samp{Save all and quit}: the editor stays open and the status
-row names the key that opens Save As.  Save it, then quit again.
+A window with no name (text that came from a pipe, or a window File > New
+made and nobody named) cannot be written by @samp{Save all and quit}, by
+@samp{Save All} or by answering @samp{Yes} when it closes: the placeholder
+title @file{Noname} is not a file, and three new windows would otherwise
+write one file over another.  The other files are written, the editor stays
+open, the window with no name is brought to the front, and the status row
+says it needs a name and the key that opens Save As.  Name it, then quit
+again.  The box marks such a window with @samp{(no name)}.
+
+Two windows that hold the same file (a hard link or a symbolic link opened
+as a second window) with different changes are not written over each other
+either: the first is written, the second keeps its text, and the status
+row says two windows hold the file.

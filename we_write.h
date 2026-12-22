@@ -331,6 +331,14 @@ typedef enum {
 void wpe_write_window_state_forget(struct FNST *f);
 void wpe_write_window_set_from_pipe(struct FNST *f);
 int  wpe_write_window_is_from_pipe(const struct FNST *f);
+/* A window File > New made has the placeholder title "Noname" and no name of
+   the user's: with a pipe's window it is a window with no name
+   (wpe_write_window_has_no_name), which the quit, the close and Save All
+   never write, and which Save As makes a file's.  Two windows with a name
+   would write one file when it is the same name or the same object. */
+void wpe_write_window_set_unnamed(struct FNST *f);
+int  wpe_write_window_has_no_name(const struct FNST *f);
+int  wpe_write_windows_share_file(const struct FNST *a, const struct FNST *b);
 int  wpe_write_window_asks_at_close(const struct FNST *f);
 void wpe_write_window_set_pipe_mark(struct FNST *f, WpePipeMark mark);
 WpePipeMark wpe_write_window_pipe_mark(const struct FNST *f);

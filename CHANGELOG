@@ -2515,6 +2515,18 @@ Changes
   pkg_add needs.  Rows: tests/check-install-script.sh,
   tests/check-install-pages.sh.
 
+* Windows File > New made are no longer written over each other.  Three new
+  windows typed in and quit with "Save all and quit" left one file Noname
+  holding the last text, its backup the one before, and the first text
+  nowhere.  A window with no name (also text that came from a pipe) is now
+  never written by a quit, by File > Save All or by Yes when it closes: the
+  other files are written, the editor stays open with that window in front,
+  and the status row says it needs a name; F2 on it opens Save As.  Two
+  windows that hold one file (a hard link, a symbolic link) are not written
+  over each other either: the first is written, the second keeps its text,
+  and the status row says two windows hold the file.  Rows:
+  tests/test_editor_end.py.
+
 * Search > Replace in a window whose text cannot change (a file opened
   read-only, the clipboard viewer, Help, Messages, or a window waiting for
   the assistant) now says so at once, as every other editing command does,

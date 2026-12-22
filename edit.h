@@ -1265,6 +1265,14 @@ PIC *e_ed_kst(FENSTER *f, PIC *pic, int sw);
 void e_move_window_recompose(FENSTER *f);
 void e_window_end_install(void);
 int e_window_has_unsaved_work(const FENSTER *f);
+/* Why a window is not written with the others: it has no name, or an earlier
+   window of the same pass holds the same file (e_save_blocked). */
+#define E_BLOCK_NONE     0
+#define E_BLOCK_NO_NAME  1
+#define E_BLOCK_SHARED   2
+void e_close_say_save_first(FENSTER *f);
+int e_save_blocked(ECNT *cn, int i, const char *queued, FENSTER **other);
+void e_save_blocked_say(ECNT *cn, FENSTER *f, int why);
 void e_switch_window(int num, FENSTER *f);
 int e_ed_zoom(FENSTER *f);
 int e_ed_cascade(FENSTER *f);
