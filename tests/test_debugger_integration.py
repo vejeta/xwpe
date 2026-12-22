@@ -10183,6 +10183,7 @@ def test_a_refused_breakpoint_stays_hollow_and_says_why_under_dlv(tmp_path):
         w.key(CTRL_G, "b", delay=1.0)
         _assert_says_why_it_is_hollow(w, DLV_NO_STATEMENT_TEXT,
                                       DLV_REFUSED_WORDS)
+        # with the refusal said on the status row: we_debug.c e_d_brk_say_refusal
         assert ERROR_BOX_TITLE not in _screen(w), \
             "the refusal is said on the status row, not in a box:\n%s" \
             % _screen(w)
@@ -10535,21 +10536,20 @@ def test_a_breakpoint_removed_while_running_is_not_stopped_at(tmp_path,
         _quit_and_see_the_session_gone(w)
 
 
-# The body of the loop runs once every three seconds: a line unmarked while
-# the program sleeps in it is reached again only if the adapter still has it.
+# The body of the loop waits at a gate once every pass: a line unmarked while
+# the program waits is reached again only if the adapter still has it.
 SCALA_SLOW_PROG = (
     "object P:\n"
     "  def main(args: Array[String]): Unit =\n"
     "    var n = 0\n"
     "    println(\"ready\")\n"
     "    while true do\n"
-    "      Thread.sleep(3000)\n"
+    "      " + program_gate.MARKER + "\n"
     "      n += 1\n"
     "      println(n)\n"
 )
 SCALA_SLOW_READY_LINE = 4
 SCALA_SLOW_BODY_LINE = 7
-SCALA_QUIET_S = 8               # two passes of the loop
 
 
 # @scenario SC-debug-07
@@ -10559,26 +10559,33 @@ def test_a_breakpoint_removed_while_running_is_not_stopped_at_under_scala(
     program runs past the removed line pass after pass, with no stop there."""
     _need("scala-cli")
     workdir = str(tmp_path)
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill(SCALA_SLOW_PROG, "scala")
     try:
-        with WpeSession(workdir, SCALA_SLOW_PROG, filename="p.scala",
-                        wait=2.0) as w:
+        with WpeSession(workdir, prog, filename="p.scala", wait=2.0) as w:
             _stop_on_a_breakpoint_at(w, SCALA_SLOW_READY_LINE,
                                      SCALA_START_TIMEOUT_S)
             _go_to_line(w, SCALA_SLOW_BODY_LINE)
             w.key(CTRL_G, "b", delay=0.4)
+            gate.open(1)                     # the first pass reaches the line
             w.key(CTRL_G, "r", delay=1.0)
             assert _wait_for(w, lambda: _mark_line(w) ==
-                             SCALA_SLOW_BODY_LINE, SCALA_QUIET_S * 3), \
+                             SCALA_SLOW_BODY_LINE, STEP_TIMEOUT_S), \
                 "the loop's first pass should stop on line %d:\n%s" \
                 % (SCALA_SLOW_BODY_LINE, _screen(w))
-            w.key(CTRL_G, "r", delay=0.3)    # into the sleep; the cursor stays
+            w.key(CTRL_G, "r", delay=0.3)    # into the gate; the cursor stays
             w.key(CTRL_G, "b", delay=0.6)    # on the breakpoint's line
             assert SCALA_SLOW_BODY_LINE not in \
                 _breakpoint_lines(w) + _unconfirmed_lines(w), \
                 "the line should be unmarked at once:\n%s" % _screen(w)
-            assert _never_marked_at(w, SCALA_SLOW_BODY_LINE, SCALA_QUIET_S), \
-                "the program must not stop on the removed line %d:\n%s" \
-                % (SCALA_SLOW_BODY_LINE, _screen(w))
+            for n in range(2, 2 + LIVE_SLOW_PASSES):
+                gate.open(n)
+                assert gate.passed(w, n), \
+                    "the program never passed gate %d:\n%s" % (n, _screen(w))
+                assert _never_marked_at(w, SCALA_SLOW_BODY_LINE,
+                                        QUIET_AFTER_PASS_S), \
+                    "the program must not stop on the removed line %d after " \
+                    "pass %d:\n%s" % (SCALA_SLOW_BODY_LINE, n, _screen(w))
             _quit_ends_the_scala_program(w, workdir)
     finally:
         _kill_jvm_programs_in(workdir)
@@ -11684,11 +11691,13 @@ def test_watches_edited_deleted_and_removed_while_running_under_scala(
             w.key(*WATCH_EDIT_KEYS, delay=0.8)
             w.key(WATCH_EDITED_EXPR, delay=0.2)
             w.key("\r", delay=0.5)
+            # with the refusal: we_debug.c e_d_refuse_while_running
             assert RUNNING_REFUSAL not in _screen(w), _screen(w)
             assert _watch_waits_for_the_stop(w, WATCH_EDITED_EXPR), \
                 "the edited watch should wait for the next stop:\n%s" \
                 % _screen(w)
             w.key(*WATCH_DELETE_KEYS, delay=0.5)
+            # with the refusal: we_debug.c e_d_refuse_while_running
             assert RUNNING_REFUSAL not in _screen(w), _screen(w)
             assert _wait_for(w, lambda: not _watch_is_waiting(
                 w, WATCH_EDITED_EXPR), WATCH_LIVE_SHOWN_S), \
@@ -11703,6 +11712,7 @@ def test_watches_edited_deleted_and_removed_while_running_under_scala(
             w.key(*CTRL_G_I, delay=0.5)
             assert _wait_for(w, lambda: _mark_line(w) is not None,
                              PAUSE_TIMEOUT_S), _screen(w)
+            # with the stop opening no Watches window: we_debug.c e_d_watch_clear_apply
             assert " Watches " not in _screen(w), \
                 "no Watches window should come back:\n%s" % _screen(w)
             _quit_ends_the_scala_program(w, workdir)

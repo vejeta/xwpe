@@ -48,10 +48,11 @@ STAY_PASS = 0
 
 # Where a hold's pass number comes from, as each language writes it.
 PASS_EXPRESSION = {"c": "(int)(n + 1)", "py": "(n + 1)", "java": "(n + 1)",
-                   "go": "n+1", "rust": "n + 1", "a68": "1", "sh": "1"}
+                   "go": "n+1", "rust": "n + 1", "a68": "1", "sh": "1",
+                   "scala": "(n + 1)"}
 # The text of a program's directory as each language writes a string.
 QUOTED = {"c": '"%s"', "py": '"%s"', "java": '"%s"', "go": '"%s"',
-          "rust": '"%s"', "a68": '"%s"', "sh": "'%s'"}
+          "rust": '"%s"', "a68": '"%s"', "sh": "'%s'", "scala": '"%s"'}
 
 
 def _c_hold(forever):
@@ -88,6 +89,17 @@ def _java_hold(forever):
     return ('            new java.io.File(@@DIR@@ + "/arrived-" + @@N@@)'
             '.createNewFile(); while (' + wait + ') Thread.sleep('
             + str(GATE_POLL_MS) + ');' + passed)
+
+
+def _scala_hold(forever):
+    wait = ('!new java.io.File(@@DIR@@ + "/closed").exists()' if forever else
+            '!new java.io.File(@@DIR@@ + "/open-" + @@N@@).exists()'
+            ' && !new java.io.File(@@DIR@@ + "/closed").exists()')
+    passed = "" if forever else (
+        '; new java.io.File(@@DIR@@ + "/passed-" + @@N@@).createNewFile()')
+    return ('      new java.io.File(@@DIR@@ + "/arrived-" + @@N@@)'
+            '.createNewFile(); while (' + wait + ') Thread.sleep('
+            + str(GATE_POLL_MS) + ')' + passed)
 
 
 def _go_hold(forever):
@@ -146,7 +158,8 @@ def _sh_hold(forever):
 
 
 HOLDS = {"c": _c_hold, "py": _py_hold, "java": _java_hold, "go": _go_hold,
-         "rust": _rust_hold, "a68": _a68_hold, "sh": _sh_hold}
+         "rust": _rust_hold, "a68": _a68_hold, "sh": _sh_hold,
+         "scala": _scala_hold}
 
 
 def _c_ticker(body, last):

@@ -185,7 +185,9 @@ def _traced(xwpe):
 
 def _stopped_on_the_break_line(backend, xwpe):
     """Breakpoint on BREAK_LINE, Ctrl-G R, and wait for the stop's trace."""
-    _sleep(SETTLE_S)
+    assert _wait(lambda: any(t.startswith("grid ") for t in _traced(xwpe)),
+                 STOP_WAIT_S), "the editor never took its grid: %r" \
+        % (_traced(xwpe),)
     for _ in range(BREAK_LINE - 1):
         xwpe.key("Down", delay=0.1)
     xwpe.key("ctrl+g", "b", delay=0.4)
