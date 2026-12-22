@@ -234,6 +234,38 @@ static void dump_ctx_name(DumpBuf *d, int waiting)
 }
 
 /**
+ * dump_step_records - Add the records of the newest step of list @u: for
+ * each, "<kind>:<row>:<column>:<bytes>" (a character record, its place and
+ * the bytes it names) or "R:<span>:<old rows>:<new rows>:<change>" (a line
+ * record), joined by commas; "-" for an empty list.
+ *
+ * The newest step of the Undo list is what the last action recorded, that
+ * of the Redo list what the last Undo replayed, and the other way round
+ * after a Redo.  A test reads from it how the action was cut in pieces.
+ */
+static void dump_step_records(DumpBuf *d, const Undo *u)
+{
+ int first = 1;
+
+ if (u == NULL)
+ {
+  dump_printf(d, "-");
+  return;
+ }
+ for (;; u = u->next)
+ {
+  dump_printf(d, first ? "" : ",");
+  first = 0;
+  if (u->type == E_UNDO_LINES)
+   dump_printf(d, "R:%d:%d:%d:%d", u->span, u->n_old, u->n_new, u->change);
+  else
+   dump_printf(d, "%c:%d:%d:%d", u->type, u->b.y, u->b.x, u->a.x);
+  if (!(u->flags & E_UNDO_MORE) || u->next == NULL)
+   break;
+ }
+}
+
+/**
  * dump_steps - How many Ctrl-U (or Ctrl-R) presses list @u holds.
  *
  * A record flagged E_UNDO_MORE is part of the step of the record below it,
@@ -342,6 +374,10 @@ static void dump_window_head(DumpBuf *d, int n, FENSTER *f)
  dump_printf(d, " ud=%d rd=%d rows=%d pos=%d fm=", dump_steps(b->ud), dump_steps(b->rd),
              e_buffer_rows_check(b), e_buffer_first_misplaced(b));
  dump_find_mark(d, s);
+ dump_printf(d, " recu=");
+ dump_step_records(d, b->ud);
+ dump_printf(d, " recr=");
+ dump_step_records(d, b->rd);
  dump_printf(d, " eol=%s final=%d nul=%d\n", e_eol_name(b), b->final_break, b->nul_dropped);
 }
 

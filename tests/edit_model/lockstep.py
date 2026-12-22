@@ -458,6 +458,10 @@ class Walk:
                       or model.F_STEPS in here)
             model.resync(pred, d.win, vertical=base in model.VERTICAL_MOVES,
                          clip=d.windows.get(0), rebase_steps=rebase)
+        if (action.name not in ("undo", "redo") and pred.undo and d.win is not None
+                and pred.undo[-1] is not (st.undo[-1] if st.undo else None)):
+            # how the editor cut the action in records: the newest step of its list
+            pred.undo[-1].pieces = list(d.win.recs_ud)
         self.state = pred
         return True
 

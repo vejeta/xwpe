@@ -147,6 +147,17 @@ def _pair(value):
     return int(y), int(x)
 
 
+def _records(text):
+    """``R:2:3:2:114,a:4:0:1`` -> [("R", (2, 3, 2, 114)), ("a", (4, 0, 1))]."""
+    if text == "-":
+        return []
+    out = []
+    for token in text.split(","):
+        kind, *numbers = token.split(":")
+        out.append((kind, tuple(int(n) for n in numbers)))
+    return out
+
+
 class Window:
     """One text window of a dump."""
 
@@ -179,6 +190,12 @@ class Window:
         # the find hit's start and end as (row, column) pairs, ((-1, -1),
         # (-1, -1)) when none is shown; an editor without the field says none
         self.fm = tuple(_pair(p) for p in kv.get("fm", "-1,-1/-1,-1").split("/"))
+        # the records of the newest step of the Undo list and of the Redo list:
+        # what the last action recorded and what the last Undo replayed (or the
+        # other way round after a Redo), as (kind, numbers) in the order
+        # the list holds them, newest first; [] for an empty list
+        self.recs_ud = _records(kv.get("recu", "-"))
+        self.recs_rd = _records(kv.get("recr", "-"))
         # the file's line-ending style (lf or crlf) and whether it ended on
         # a line break (1) or not (0); an editor without the fields says
         # an LF file that did

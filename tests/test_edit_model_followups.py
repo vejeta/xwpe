@@ -319,6 +319,25 @@ def test_undo_and_redo_of_a_key_leave_a_breakpoint_toggled_since_as_it_is(
 
 
 # @scenario SC-edit-model-26
+def test_the_dump_says_how_the_last_action_was_cut_in_records(tmp_path):
+    """The window's recu= is the newest step of the Undo list (what the last
+    key recorded) and recr= that of the Redo list (what the last Ctrl-U
+    replayed): one record for a typed letter or a deleted one, several for a
+    Backspace that took blanks out with a letter, none on an empty list."""
+    with EditSession(str(tmp_path), "ab\n", filename="t.txt") as s:
+        w = s.last.win
+        assert w.recs_ud == [] and w.recs_rd == []
+        w = s.send(keymap.keys_for(keymap.STYLE_OLD, "type", b"x")).win
+        assert [k for k, _n in w.recs_ud] == ["R"] and w.recs_rd == []
+        assert w.recs_ud[0][1][3] == ord("a"), "a typed change"
+        w = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo")).win
+        assert w.recs_ud == [] and [k for k, _n in w.recs_rd] == ["R"]
+        w = s.send(keymap.keys_for(keymap.STYLE_OLD, "delete")).win
+        assert w.recs_ud[0][1][3] == ord("r"), "a deleted change"
+        assert w.recs_rd == [], "a new change empties the Redo list"
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("name", ["t.txt", "t.c"])
 def test_the_block_after_the_undo_of_a_tab_that_took_no_blanks_out_stays_where_it_is(
         tmp_path, name):

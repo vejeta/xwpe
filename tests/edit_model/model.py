@@ -579,6 +579,8 @@ class Step:
         self.rewrap = False     # Undo puts the bytes back through the wrap, so the
         #                         soft rows it leaves are the editor's to say
         self.redo_cursor = None  # where Redo leaves the cursor, when the action says
+        self.pieces = None      # the records the editor says the action made, as
+        #                         [(kind, numbers)] (oracle.Window.recs_ud), once it did
         self.redo_keeps_cursor = False  # Redo puts the rows and the block back and
         #                         leaves the cursor where Undo left it (a line moved or copied)
 
@@ -2163,21 +2165,6 @@ def _keep_cursor(st, where):
     st.y, st.x = y, utf8_glyph_floor(st.rows[y].data, x)
 
 
-def _marks_after_rows_record_undone(live_marks, r0):
-    """The live block after the Undo of a Return at the end of row @r0: the
-    row it made goes, a mark on it goes to the start of the row that now
-    stands there, a mark below moves up a row (buffer_mark_move)."""
-    out = []
-    for y, c in live_marks:
-        if y == r0 + 1:
-            out.append((r0 + 1, 0))
-        elif y > r0 + 1:
-            out.append((y - 1, c))
-        else:
-            out.append((y, c))
-    return tuple(out)
-
-
 def _marks_after_taking_out(live_rows, live_marks, new_rows, start, end):
     """The block @live_marks on @live_rows after the text from @start to
     @end (as the live rows hold it) is taken out, leaving @new_rows: a mark
@@ -2415,6 +2402,36 @@ def _is_char_record(step):
     return step.action.name == "type" and not step.line_record
 
 
+CHAR_RECORD_KINDS = "arsp"
+CHANGE_CODES = tuple(ord(c) for c in CHAR_RECORD_KINDS)
+
+
+def _replay_rule(step, redo=False):
+    """How the editor's replay sets the block after Ctrl-U or Ctrl-R of
+    @step, from the records the editor says the action made (we_buffer.c
+    buffer_replay_step): "live" for one character record (the block stays and
+    moves as the text it took out or put in moves it), "span" for several
+    (the run of text that came back, else the block before the action on an
+    Undo and the one it left on a Redo), None when the editor was not asked
+    (a model on its own) or the one record is a line record, whose rule is
+    the action's own."""
+    if step.pieces is None or step.undo_marks is not None or step.line_record:
+        return None
+    if len(step.pieces) > 1:
+        return "span"
+    kind, numbers = step.pieces[0]
+    change = kind if kind in CHAR_RECORD_KINDS else (
+        chr(numbers[3]) if kind == "R" and numbers[3] in CHANGE_CODES else None)
+    if len(step.pieces) != 1 or change is None:
+        return None
+    # A character change is a record of kind a/r/s/p, or the line record a
+    # change bracket keeps, tagged with its kind.  The Undo of what was typed
+    # (a) or written over (p) takes text out and leaves the block alone; the
+    # Undo of what was deleted (r) or replaced (s) puts text back and marks it.
+    # A Redo does the change again, so it is the other way round.
+    return "live" if change in ("rp" if redo else "ap") else "span"
+
+
 def _marks_moved_by_replay(st, step, cur_rows, new_rows):
     """The live marks after the Undo of a typed key: they stay where they
     are on @cur_rows, moved only as e_del_nchar moves them when it takes out
@@ -2521,7 +2538,12 @@ def _undo(st):
                                          pieces_reversed=step.action.name in HELP_MARK_STEPS)
     if step.rewrap:
         _rewrapped_replay(st)
-    if _is_char_record(step) and step.undo_marks is None:
+    rule = _replay_rule(step)
+    if rule == "span":
+        st.fired.extend(["undo_marks_span"])
+        _marks_on_inserted(st, step.after.rows, step.before.rows,
+                           (step.before.mb, step.before.me), _acted_at(step))
+    elif rule == "live" or (rule is None and _is_char_record(step) and step.undo_marks is None):
         st.fired.extend(["undo_marks_live"])
         st.mb, st.me = live_marks
         _marks_moved_by_replay(st, step, live_rows, step.before.rows)
@@ -2541,15 +2563,8 @@ def _undo(st):
         # the break and its indent go: the live block moves as the text taken
         # out moves it, which stands between the cursor before and after
         st.fired.extend(["undo_marks_live"])
-        r0, x0 = step.before.cursor
-        if 0 <= r0 < len(step.before.rows) and x0 >= len(step.before.rows[r0].data):
-            # a Return at the end of a row is one rows record, and the replay
-            # moves a mark on the row it removes to the start of the row that
-            # now follows (we_buffer.c buffer_mark_move)
-            st.mb, st.me = _marks_after_rows_record_undone(live_marks, r0)
-        else:
-            st.mb, st.me = _marks_after_taking_out(live_rows, live_marks, step.before.rows,
-                                                   step.before.cursor, step.after.cursor)
+        st.mb, st.me = _marks_after_taking_out(live_rows, live_marks, step.before.rows,
+                                               step.before.cursor, step.after.cursor)
     else:
         st.fired.extend(["undo_marks_span"])
         _marks_on_inserted(st, step.after.rows, step.before.rows,
@@ -2596,6 +2611,9 @@ def _redo(st):
     st.fired.extend(["undo_marks_span"])
     if _is_overwrite_step(step):
         st.mb, st.me = live_marks             # a byte written over another marks nothing
+    elif _replay_rule(step, redo=True) == "span" and step.action.name != "enter":
+        _marks_on_inserted(st, step.before.rows, step.after.rows,
+                           (step.after.mb, step.after.me), _acted_at(step))
     elif (step.action.name == "enter" and step.undo_marks is None
           and (step.after.cursor[1] == 0 or _span(step.before.rows, step.after.rows) is None)):
         # a break with no indent is the text it put in, from the cursor

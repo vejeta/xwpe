@@ -82,7 +82,7 @@ class Script:
 # reader left out, which they never have.  The line-ending style is left out
 # while it is LF (every older golden's), and kept when it is not: a golden of
 # a CRLF file or of the File > Line Breaks command shows it.
-OMITTED_FIELDS = ("pt=", "rows=", "pos=", "final=", "nul=", "fm=")
+OMITTED_FIELDS = ("pt=", "rows=", "pos=", "final=", "nul=", "fm=", "recu=", "recr=")
 DEFAULT_EOL_FIELD = "eol=lf"
 EMPTY_MARKERS = "pt=" + "/".join(["-1,-1"] * 9)
 
