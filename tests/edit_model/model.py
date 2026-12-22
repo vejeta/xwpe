@@ -1345,7 +1345,8 @@ EDITS = ("type", "enter", "tab", "backspace", "delete", "delete_word",
 REFUSED_BEFORE_COLUMN = ("type", "enter", "tab", "backspace", "delete")
 # Rules that say an action did nothing to the text: the open block it found
 # is still open after it.
-NO_BLOCK_END_WRITTEN = ("block_locked", "locked_keeps_text", "undo_empty_says_so")
+NO_BLOCK_END_WRITTEN = ("block_locked", "locked_keeps_text", "undo_empty_says_so",
+                        "block_empty", "block_move_into_itself")
 MODES = ("insert_toggle", "literal_toggle")
 OTHERS = ("save", "undo", "redo", "toggle_breakpoint", "eol_toggle")
 ACTIONS = EDITS + MOVES + SHIFT_MOVES + MODES + OTHERS

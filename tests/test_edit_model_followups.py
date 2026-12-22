@@ -341,6 +341,25 @@ def test_the_dump_says_how_the_last_action_was_cut_in_records(tmp_path):
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("refused,then", [("block_copy", "down"), ("block_move", "right")])
+def test_a_block_command_refused_leaves_the_open_block_open(tmp_path, refused, then):
+    """Ctrl-K B starts a block that stays open until Ctrl-K K.  A copy or a
+    move of a block with nothing in it is refused before any block end is
+    written, so the block is still open and a move without Shift leaves its
+    marks where they are, in the selection mode too."""
+    rc = "[General]\nOptions2 : 1048\n"
+    with EditSession(str(tmp_path), "int a;\nint b;\n", filename="t.c", xwperc=rc) as s:
+        st = model.state_from_window(s.last.win, model.Options.from_xwperc(rc),
+                                     clip=s.last.windows.get(0))
+        for action in ("down", "block_begin", "down", refused, then):
+            st.view = s.last.win.view
+            st = model.apply(st, model.Action(action))
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+            assert (got.mb, got.me) == (st.mb, st.me), (action, got.mb, got.me, st.mb, st.me)
+    assert got.mb == got.me == (1, 0), "the block stays where Ctrl-K B put it"
+
+
+# @scenario SC-edit-model-26
 def test_a_record_that_does_not_fit_the_text_is_called_wrong():
     """The records an action made, laid over the text before it, must give the
     text the model computed: a record that names another row, or whose rows do
