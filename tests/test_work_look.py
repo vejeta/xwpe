@@ -18,6 +18,7 @@ Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_work_look.py
 """
 import contextlib
 import os
+import signal
 
 import gui_owner
 from wpe_driver import WpeSession, release_fifo_hold, wait_trace
@@ -126,3 +127,51 @@ def test_an_arrow_key_split_between_two_looks_is_not_an_esc(tmp_path):
         assert STOPPED not in gui_owner.trace_text(trace)
         s.save()
         assert s.text() == SEED, "Undo whole, and no letter A typed"
+
+
+QUIET_S = 0.5                                       # more than the work's quiet 300 ms
+ROW_WORDS = "Undo, "
+ROW_KEY = "Esc stops it"
+RESIZED = "layout resized"
+NEW_SIZE = (100, 30)
+
+
+def test_the_row_names_a_work_that_runs_long_and_goes_when_it_ends(tmp_path):
+    with held_undo(tmp_path) as (s, fifo, trace):
+        s.key(TYPED)
+        s.key(CTRL_U)
+        at_first_hold(s, trace)
+        s.key("", delay=QUIET_S)                    # the work is older than its quiet time
+        let_go(s, fifo, trace)
+        shown = "\n".join(s.display())
+        assert ROW_WORDS in shown and ROW_KEY in shown, shown
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, END_WHOLE), gui_owner.trace_text(trace)
+        assert ROW_KEY not in "\n".join(s.display()), "the key hints are back"
+
+
+def test_a_new_size_is_laid_out_after_the_work_not_in_it(tmp_path):
+    with held_undo(tmp_path) as (s, fifo, trace):
+        s.key(TYPED)
+        s.key(CTRL_U)
+        at_first_hold(s, trace)
+        s.resize(*NEW_SIZE)
+        let_go(s, fifo, trace)
+        assert RESIZED not in gui_owner.trace_text(trace), "laid out inside the work"
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, END_WHOLE), gui_owner.trace_text(trace)
+        s.key("")                                   # the next key read lays the desk out
+        s.key(ESC)
+        assert gui_owner.trace_text(trace).count(RESIZED) == 1, gui_owner.trace_text(trace)
+
+
+def test_the_end_request_stops_the_work_and_the_unsaved_text_is_written(tmp_path):
+    with held_undo(tmp_path) as (s, fifo, trace):
+        s.key(TYPED)
+        s.key(CTRL_U)
+        at_first_hold(s, trace)
+        os.kill(s.proc.pid, signal.SIGTERM)         # the hold wakes on it, the fifo is never written
+        s.ended_within(20)
+        assert END_STOPPED in gui_owner.trace_text(trace), gui_owner.trace_text(trace)
+        rescue = (tmp_path / "t.c.ESV").read_text()
+        assert rescue == TYPED + SEED, "the Undo did not run to its end"

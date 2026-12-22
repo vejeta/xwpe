@@ -111,5 +111,9 @@ int e_work_stop(void);
 int e_work_finish(void);
 /* The work is over.  Return: 1 when it was stopped. */
 int e_work_end(WpeWork *w);
+/* Is a work open?  The terminal then notes a new size and lays it out later. */
+int e_work_open(void);
+/* The editor's end began: every work is closed and none looks again. */
+void e_work_close_all(void);
 
 #endif /* WE_CANCEL_H */

@@ -3765,6 +3765,7 @@ EXTRA_DIST = \
   tests/wayland/test_position_mouse.py \
   tests/wayland/test_program_name.py \
   tests/wayland/test_question_typeahead.py \
+  tests/wayland/test_work_look.py \
   tests/wayland/test_readonly_padlock.py \
   tests/wayland/test_walk_no_memory_wayland.py \
   tests/wayland/test_resize_mouse.py \
@@ -3902,6 +3903,7 @@ EXTRA_DIST = \
   tests/x11/test_position_mouse.py \
   tests/x11/test_program_name.py \
   tests/x11/test_question_typeahead.py \
+  tests/x11/test_work_look.py \
   tests/x11/test_resize.py \
   tests/x11/test_run_folder.py \
   tests/x11/test_run_in_xterm.py \

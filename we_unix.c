@@ -11,6 +11,7 @@
 #include "we_rowread.h"
 #include "we_listorder.h"
 #include "we_buffer.h"
+#include "we_cancel.h"
 #include "we_menus.h"
 #include "we_layout.h"
 
@@ -1489,7 +1490,8 @@ static void e_exit_teardown(void)
 static void e_exit_session(int keep_work)
 {
  e_exit_started = 1;
- wpe_end_deadline_cancel();   /* the end has begun: no alarm may cut into its waits */
+ e_work_close_all();          /* a long work is over: the files below are written first */
+ wpe_end_deadline_cancel();  /* the end has begun: no alarm may cut into its waits */
  if (keep_work)
   e_err_save();
  e_exit_teardown();

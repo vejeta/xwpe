@@ -9,6 +9,7 @@
 #include "we_lsp.h"           /* e_lsp_sem_slot_rgb: semantic-token truecolor */
 #include "we_keymap.h"        /* the key table: curses codes and escape tails to editor keys */
 #include "we_keydec.h"        /* the decoder that keeps a half arrived character whole */
+#include "we_cancel.h"        /* whether a long work is open: a size is only noted then */
 #include "we_testseam.h"      /* the crash a test asked for */
 #include "we_fmt.h"           /* the owner of a sentence written into storage */
 #include "we_shown.h"         /* whether the screen takes UTF-8 */
@@ -3474,7 +3475,7 @@ static void e_t_take_resize(void)
  e_t_drain_resizes();
  if (e_screen_take(COLS, LINES, &old_scol, &old_slns) != WPE_GRID_CHANGED)
   return;
- if (e_t_term_state == E_T_TERM_HANDED)
+ if (e_t_term_state == E_T_TERM_HANDED || e_work_open())
   wpe_layout_note_resize(old_scol, old_slns);
  else
   wpe_layout_screen_resized(old_scol, old_slns);

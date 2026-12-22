@@ -353,6 +353,9 @@ int e_cancel_key(FENSTER *top, int c, int by_click)
 /* The test hold of a work: $XWPE_UI_HOLD="work <what>=<fifo>". */
 #define WORK_HOLD_FMT  "work %s"
 #define WORK_HOLDS     2
+/* The bottom row of a work: its name, the seconds, and the key that stops it. */
+#define WORK_ROW_FMT   "%s, %ld s%s"
+#define WORK_ROW_ESC   ". Esc stops it"
 
 /* The innermost open work, and what the user asked of the outermost one: a
    stop lasts until its end. */
@@ -380,6 +383,27 @@ static int e_work_shielded(const WpeWork *w)
    return(1);
  }
  return(0);
+}
+
+/**
+ * e_work_say - Say on the bottom row that the work runs and for how long.
+ * @w: the work; @now: the clock.
+ *
+ * The user sees a long work is alive, and which key stops it.
+ */
+static void e_work_say(WpeWork *w, long now)
+{
+ char line[160];
+ long secs = (now - w->begun_ms) / WORK_MS_PER_S;
+
+ if (!WpeEditor || !WpeEditor->fb)
+  return;
+ w->said_ms = now;
+ w->said = 1;
+ WPE_FMT_SHOWN(line, WORK_ROW_FMT, w->what, secs,
+               e_work_shielded(w) ? "" : WORK_ROW_ESC);
+ e_status_paint(WpeEditor->fb, line);
+ e_refresh();
 }
 
 /**
@@ -460,9 +484,14 @@ int e_work_stop(void)
   e_work_stopped = 1;
  now = e_work_clock();
  if (!e_work_stopped && now - w->looked_ms >= WORK_LOOK_MS)
+ {
   e_work_look(w, now, !shield);
+  now = e_work_clock();             /* a test's hold may have lasted */
+ }
  if (e_work_stopped && !shield)
   return(1);
+ if (now - w->begun_ms >= WORK_QUIET_MS && now - w->said_ms >= WORK_SAY_MS)
+  e_work_say(w, now);
  return(0);
 }
 
@@ -512,10 +541,34 @@ int e_work_end(WpeWork *w)
               w->asks, e_work_dropped);
  if (w->outer != NULL)
   return(stopped);
+ if (w->said && WpeEditor && WpeEditor->fb)
+ {
+  e_pr_uul(WpeEditor->fb);
+  e_refresh();
+ }
  if (e_work_stopped)
   wpe_paint_keys_hand_back();
  e_work_stopped = 0;
  e_work_dropped = 0;
  return(stopped);
+}
+
+/** e_work_open - Is a work open? */
+int e_work_open(void)
+{
+ return(e_work_top != NULL);
+}
+
+/**
+ * e_work_close_all - The editor's end began: close every work.
+ *
+ * The files of the user are written next and nothing looks at the keys or
+ * paints again, so a long Undo or search cannot hold the end.
+ */
+void e_work_close_all(void)
+{
+ e_work_top = NULL;
+ e_work_stopped = 0;
+ e_work_closed = 1;
 }
 

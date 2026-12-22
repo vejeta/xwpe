@@ -49,6 +49,7 @@ K4|loop|ai_agent_read_yes_no|we_ai_ui.c|AI_APPROVAL_KEYS|1|the tool approval box
 K4|claim|the assistant's task|we_ai_ui.c|ai_runs_question|1|the question's own words: Esc stops asking about the folders; a folder not answered stays
 K4|claim|the chat pane|we_ai_ui.c|ai_agent_offer_follow_up|1|the pane's own hint that Esc leaves it
 K4|word|ai_build_system|we_ai_ui.c|ai_build_system|1|text of the system prompt sent to the model, not a line the user reads
+K4|word|a long work|we_cancel.c|WORK_ROW_ESC|1|the bottom row of a work that holds the key loop (Undo): Esc stops it, and this owner reads the key
 K4|claim|the chat pane|we_ai_ui.c|ai_chat_emit_hints_once|1|the pane's key hints, written once per pane
 K4|claim|the assistant's turn|we_ai_ui.c|AI_CLEAR_REFUSED_LINE|1|the refusal of Clear conversation while a turn runs
 K4|loop|ai_complete_ud_free|we_ai_ui.c|ai_complete_ud_free|1|the completion review box: Esc discards
