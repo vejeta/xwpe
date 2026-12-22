@@ -6574,10 +6574,10 @@ static void e_opt_box_init(W_OPTSTR *o, WpeBox *box)
 /**
  * e_opt_refocus_first - Put the focus on the dialog's first widget.
  *
- * After a resize, or when a picker floated over the dialog, the focus goes
- * to the first widget (c == 0 lets the layout pick it) and in FOCUS mode:
- * a redraw is not a click, so the widget it lands on is highlighted, never
- * toggled -- a resize used to flip the first checkbox.
+ * For a dialog that has focused nothing yet (c == 0 lets the layout pick the
+ * first widget), in FOCUS mode: a redraw is not a click, so the widget it
+ * lands on is highlighted, never toggled -- a resize used to flip the first
+ * checkbox.  After a resize the focus stays where it was (e_opt_keep_focus).
  */
 static void e_opt_refocus_first(W_OPTSTR *o, struct opt_run *r)
 {
@@ -6601,6 +6601,24 @@ static int e_opt_answers_clipped(const W_OPTSTR *o, int c)
  if (o->ask == NULL)
   return 0;
  return(c == WPE_CR || e_opt_find_button((W_OPTSTR *)o, c) >= 0);
+}
+
+/**
+ * e_opt_keep_focus - Give the focus back to the widget that had it.
+ * @o: the dialog; @r: the loop's state.
+ *
+ * After a resize, or when a picker floated over the dialog, the dialog is
+ * drawn again and the focus stays where the user left it, in FOCUS mode (a
+ * redraw is not a click).  A box whose default is Cancel keeps Enter on
+ * Cancel: the redraw never moves it to the first button.  A dialog that has
+ * not focused anything yet starts on its first widget.
+ */
+static void e_opt_keep_focus(W_OPTSTR *o, struct opt_run *r)
+{
+ if (r->cold != 0 && r->cold != WPE_RESIZE)
+  e_opt_refocus(r);
+ else
+  e_opt_refocus_first(o, r);
 }
 
 /**
@@ -6649,7 +6667,7 @@ static int e_opt_hold_clipped(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
    return(0);
   }
  }
- e_opt_refocus_first(o, r);
+ e_opt_keep_focus(o, r);
  return(0);
 }
 
@@ -6659,13 +6677,13 @@ static int e_opt_hold_clipped(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
  *
  * The owner has placed the dialog for the new screen and drawn its frame
  * and widgets; what a field held while the key arrived is drawn again here,
- * and the focus goes to the first widget.
+ * and the focus stays on the widget that had it.
  * Return: WPE_ESC when the new screen is too small and the user gave up.
  */
 static int e_opt_after_resize(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
 {
  e_opt_draw_widgets(o);
- e_opt_refocus_first(o, r);
+ e_opt_keep_focus(o, r);
  if (!box->fits)
   return(e_opt_hold_clipped(o, box, r));
  return(0);
@@ -6684,7 +6702,7 @@ static WpeBoxDrawn e_opt_redraw_in_place(W_OPTSTR *o, WpeBox *box, struct opt_ru
 {
  WpeBoxDrawn drawn = wpe_box_redraw(box);
 
- e_opt_refocus_first(o, r);
+ e_opt_keep_focus(o, r);
  return(drawn);
 }
 

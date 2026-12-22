@@ -142,6 +142,7 @@ we_opt.c:e_opt_box_wait_key:* 2 dialog field editing
 we_opt.c:e_opt_cancel:* 2 dialog field editing
 we_opt.c:e_opt_hold_clipped:* 5 dialog field editing
 we_opt.c:e_opt_answers_clipped:* 1 dialog field editing
+we_opt.c:e_opt_keep_focus:* 1 dialog field editing
 we_opt.c:e_opt_kst_run:* 7 dialog field editing
 we_opt.c:e_opt_leaving_for_restart:* 1 dialog field editing
 we_opt.c:e_opt_move:* 7 dialog field editing
@@ -206,6 +207,10 @@ we_wind.c:e_error_read_answer:* 1 dialog field editing
 we_wind.c:e_error_run:* 2 dialog field editing
 we_paint.c:paint_key_can_answer:WPE_CR 1 dialog field editing
 we_wind.c:e_message:* 2 dialog field editing
+# e_say_path_refused names no key.  The scan reads the tables of the message
+# boxes' buttons (Ok, Yes/No/Cancel, the quit boxes: their Alt letters and the
+# Cancel button's code) as part of the function that stands above them in the
+# file, so their eleven keys are counted on this line.
 we_wind.c:e_say_path_refused:* 11 dialog field editing
 we_wind.c:e_message_add_buttons:* 1 dialog field editing
 we_wind.c:e_message_table_answer:* 2 dialog field editing

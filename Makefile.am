@@ -2708,6 +2708,8 @@ EXTRA_DIST = \
   tests/test_editor_end_evidence.py \
   tests/test_editor_end.py \
   tests/x11/test_editor_end_evidence.py \
+  tests/x11/test_editor_end.py \
+  tests/test_dialog_focus.py \
   tests/test_ai_session.c \
   tests/test_fileop.c \
   tests/check-debug-command.sh \
@@ -3753,6 +3755,7 @@ EXTRA_DIST = \
   tests/test_write_owner.py \
   tests/test_xdg.py \
   tests/wayland/test_ai_agent_write.py \
+  tests/wayland/test_editor_end.py \
   tests/wayland/test_ai_host_ask_write.py \
   tests/wayland/test_ai_approval_in_view.py \
   tests/wayland/test_ai_capture_keys.py \

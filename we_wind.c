@@ -1240,7 +1240,7 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
   e_add_sswstr(E_MSG_BUTTONS_LEFT, 2 + anz, 0, check->key, check->on,
                (char *)check->label, o);
  o->crsw = crsw;
- if (crsw != t->button[0].key)
+ if (crsw != t->button[0].key || check != NULL)
   o->bgsw = crsw;         /* the focus starts there: Enter presses the focused button */
  e_message_add_buttons(o, t);
  if (e_message_box_refused_by_test())

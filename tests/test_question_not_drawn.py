@@ -110,3 +110,30 @@ def test_a_replace_question_not_drawn_replaces_nothing(tmp_path):
         _refused_box(s)
         assert wait_screen(s, NOT_REPLACED), \
             "the report of the replace:\n" + _blob(s)
+
+
+# @scenario SC-editor-end-22
+def test_the_quit_box_not_drawn_is_never_a_yes(tmp_path):
+    """Alt-X with three changed files asks one box; refused, nothing is
+    written and the editor stays, so neither "Save all and quit" nor "Quit
+    without saving" was answered.  The next Alt-X asks again."""
+    seeds = (("a.c", "int a;\n", "1"), ("b.c", "int b;\n", "2"),
+             ("c.c", "int c;\n", "3"))
+    for name, seed, _key in seeds[:2]:
+        (tmp_path / name).write_text(seed)
+    with WpeSession(str(tmp_path), seeds[2][1], filename="c.c",
+                    args=("a.c", "b.c"), env_extra=_refused(), cols=100) as s:
+        for number, (_name, _seed, key) in enumerate(seeds, start=1):
+            s.key("\033%d" % number)
+            s.key(key)
+        s.menu(ALT.FILE, "q")
+        _refused_box(s)
+        assert s.alive(), "the editor ended on a question nobody saw"
+        for name, seed, _key in seeds:
+            assert _read(str(tmp_path / name)) == seed, \
+                "the question nobody saw wrote " + name
+        s.menu(ALT.FILE, "q")
+        assert wait_screen(s, "Save all and quit"), \
+            "the second Alt-X did not ask:\n" + _blob(s)
+        s.key("\033")
+        assert s.alive()

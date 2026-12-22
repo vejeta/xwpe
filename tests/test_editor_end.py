@@ -476,6 +476,44 @@ def test_two_windows_of_one_file_are_not_written_over_each_other(tmp_path):
     assert (tmp_path / "b.c").read_text() == "Xint a;\n"
 
 
+def _project_session_traced(tmp_path):
+    """The project session of test_project_windows, with the editor's trace."""
+    for fn in ("extra.c", "util.c"):
+        (tmp_path / fn).write_text("int x;\n")
+    (tmp_path / "d.prj").write_text(PRJ_TEXT)
+    extra = {"XWPE_UI_TRACE": str(tmp_path / TRACE)}
+    return WpeSession(str(tmp_path), "int main(void){return 0;}\n", filename="t.c",
+                      wait=2.0, env_extra=extra, cols=100, rows=30)
+
+
+# @scenario SC-editor-end-21
+def test_a_refused_project_list_is_one_question_and_keeps_the_editor(tmp_path):
+    """The project list is unsaved and its file refuses the write: Quit, S shows
+    the writer's box and the editor stays.  The refusal is the answer: exactly
+    one question was asked, not a second one because the list is still
+    pending."""
+    file_mode_is_obeyed(str(tmp_path), 0o400, os.O_WRONLY)
+    prj = tmp_path / "d.prj"
+    with _project_session_traced(tmp_path) as w:
+        _dirty_project(w, tmp_path)
+        os.chmod(str(prj), 0o400)
+        try:
+            w.key(ALT_X, delay=0.0)
+            assert wait_until(w, lambda: "project list has unsaved" in _blob(w),
+                              ASK_S, what="the quit box"), _blob(w)
+            w.key("s", delay=2.0)
+            said = _screen_text(w)
+            w.key(ESC, delay=1.5)
+            after = _screen_text(w)
+            assert w.alive(), after
+            asks = len(_asks(tmp_path))
+        finally:
+            os.chmod(str(prj), 0o600)
+    assert "Cannot write" in said and "still in its window" in said, said
+    assert "Project: d.prj" in after, after
+    assert asks == 1, _trace_lines(tmp_path)
+
+
 BASKET_LINE = "Empty the wastebasket (1 entry)"
 DELETE_AT_EXIT_RC = "[General]\nOptions1 : 4196\n"   # the default file options, "delete at exit"
 

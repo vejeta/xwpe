@@ -2515,6 +2515,13 @@ Changes
   pkg_add needs.  Rows: tests/check-install-script.sh,
   tests/check-install-pages.sh.
 
+* After a resize the focus of a dialog stays on the widget it was on.  It
+  went to the first one, so an Enter pressed after a resize answered the
+  first button of a question whose default was another, and a key meant for
+  the widget the user had reached went to the first.  The title of the
+  project window, 15 bytes, is freed when the window closes.  Rows:
+  tests/test_dialog_focus.py.
+
 * The box Alt-X asks can be answered on any screen the editor runs on.  On
   a screen under 67 columns its three buttons took no key but Esc; now they
   stand one under the other, the lines are cut to the width, and on a screen
