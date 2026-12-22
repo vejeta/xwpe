@@ -2453,6 +2453,26 @@ def _replay_cursor(step, redo=False):
     return start if change in "ap" else end
 
 
+def _record_run(step, redo=False):
+    """The run of text one change record marks when its replay brings text
+    back (buffer_change_view_back: its start and end behind the replay), or
+    None when the step is not one such record or the replay brings none."""
+    if step.pieces is None or len(step.pieces) != 1:
+        return None
+    kind, nums = step.pieces[0]
+    if kind != "R" or len(nums) < 12 or nums[3] not in CHANGE_CODES:
+        return None
+    change = chr(nums[3])
+    if redo:
+        change = INVERSE_CHANGE[change]
+        start, end = tuple(nums[8:10]), tuple(nums[10:12])
+    else:
+        start, end = tuple(nums[4:6]), tuple(nums[6:8])
+    if change not in "rs" or end <= start:
+        return None
+    return start, end
+
+
 def _is_plain_line_record(step):
     """Did the action make one line record that is no character change (the
     editor says so with change 0), whose replay gives back the block and the
@@ -2606,8 +2626,12 @@ def _undo(st):
     rule = _replay_rule(step)
     if rule == "span":
         st.fired.extend(["undo_marks_span"])
-        _marks_on_inserted(st, step.after.rows, step.before.rows,
-                           (step.before.mb, step.before.me), _acted_at(step))
+        run = _record_run(step)
+        if run is not None:
+            st.mb, st.me = run
+        else:
+            _marks_on_inserted(st, step.after.rows, step.before.rows,
+                               (step.before.mb, step.before.me), _acted_at(step))
     elif rule == "live" or (rule is None and _is_char_record(step) and step.undo_marks is None):
         st.fired.extend(["undo_marks_live"])
         st.mb, st.me = live_marks
@@ -2680,8 +2704,12 @@ def _redo(st):
     if _is_overwrite_step(step):
         st.mb, st.me = live_marks             # a byte written over another marks nothing
     elif _replay_rule(step, redo=True) == "span" and step.action.name != "enter":
-        _marks_on_inserted(st, step.before.rows, step.after.rows,
-                           (step.after.mb, step.after.me), _acted_at(step))
+        run = _record_run(step, redo=True)
+        if run is not None:
+            st.mb, st.me = run
+        else:
+            _marks_on_inserted(st, step.before.rows, step.after.rows,
+                               (step.after.mb, step.after.me), _acted_at(step))
     elif (step.action.name == "enter" and step.undo_marks is None
           and (step.after.cursor[1] == 0 or _span(step.before.rows, step.after.rows) is None)):
         # a break with no indent is the text it put in, from the cursor
