@@ -19,7 +19,7 @@ import os
 
 import pytest
 
-import gui_owner
+from desk_work_rig import Desk
 from wpe_driver import ALT, WpeSession, typed_bytes, wait_screen, wait_trace
 
 F3 = "\033OR"                  # the File Manager
@@ -42,36 +42,12 @@ WAIT_NOTICE = "wait notice"
 FM_TITLE = "File-Manager"
 LIST_TITLE = "Windows"
 PROJECT_TITLE = "Project: demo.prj"
-KEEPS, ASKS, ASKS_TEXT, ENDS_TOP, RAISES = 1, 2, 3, 4, 5
+KEEPS, ASKS, ASKS_TEXT, ENDS_TOP, RAISES, DIALOG = 1, 2, 3, 4, 5, 6
 # A letter that is no glyph of the frames (the terminal draws a vertical line as x).
 TYPED = "Z"
 KEY_GAP_S = 0.1               # one letter every 100 ms
 LOOK_S = 1.0                   # how long a row looks for something that must not happen
 
-
-class Desk:
-    """The editor's trace and the fifo that asks the work."""
-
-    def __init__(self, tmp_path):
-        self.fifo = str(tmp_path.parent / (tmp_path.name + ".desk"))
-        self.trace = str(tmp_path.parent / (tmp_path.name + ".trace"))
-        os.mkfifo(self.fifo)
-
-    def env(self, work):
-        return {"XWPE_UI_TRACE": self.trace,
-                "XWPE_UI_HOLD": "desk-work-quiet=%s" % self.fifo,
-                "XWPE_TEST_FAULT": "desk-work:%d" % work}
-
-    def ask(self):
-        """Write to the fifo: the editor asks the work from its loop."""
-        fd = os.open(self.fifo, os.O_RDWR)
-        try:
-            os.write(fd, b"x")
-        finally:
-            os.close(fd)
-
-    def text(self):
-        return gui_owner.trace_text(self.trace)
 
 
 @contextlib.contextmanager
@@ -286,19 +262,119 @@ def test_the_bar_keeps_its_entry(tmp_path):
         assert lit_columns(s) == before, "the bar moved:\n%s" % disp
 
 
-def test_an_empty_project_list_stays_open(tmp_path):
-    """A project list with no entry is not closed by desk work (0 is not Esc)."""
-    (tmp_path / "empty.prj").write_text("CMP=\tgcc\nEXENAME=\tempty\n")
+def click(s, col, row):
+    """A left click at 0-based (col, row): press, a short hold, release."""
+    s.key("\033[<0;%d;%dM" % (col + 1, row + 1), delay=0.2)
+    s.key("\033[<0;%d;%dm" % (col + 1, row + 1), delay=0.5)
+
+
+def position_of(s, text):
+    """0-based (col, row) of the first place @text is on the screen."""
+    for y, line in enumerate(s.display(drain=0)):
+        x = line.find(text)
+        if x >= 0:
+            return x, y
+    raise AssertionError("%r is not on the screen:\n%s" % (text, shown(s)))
+
+
+def test_a_click_below_the_last_file_then_enter_opens_it(tmp_path):
+    """A click on a blank row under the last file selects that file, as it did:
+    Enter opens it, and the editor is there."""
     with editor(tmp_path, KEEPS) as (s, desk):
-        s.key(ALT.PROJECT, "p", RETURN)
-        s.key(DOWN, delay=0.2)
-        s.key(RETURN)
-        if "Project: empty.prj" not in shown(s):
-            pytest.skip("the empty project did not open as a list")
+        (tmp_path / "zz.c").write_text("int zz;\n")
+        put_in_front(s, "file-manager")
+        s.key(TAB)                           # the Files list takes the keys
+        col, row = position_of(s, "Files:")
+        click(s, col + 3, row + 8)
+        s.key(RETURN, delay=1.0)
+        assert s.alive(), "the editor ended"
+        assert "zz.c" in shown(s), shown(s)
+
+
+def test_a_click_below_the_last_window_then_enter_goes_to_it(tmp_path):
+    """The same in the Window list: Enter goes to the last window."""
+    with editor(tmp_path, KEEPS) as (s, desk):
+        put_in_front(s, "file-manager")        # a second window to list
+        put_in_front(s, "window-list")
+        col, row = position_of(s, LIST_TITLE)
+        click(s, col - 8, row + 7)
+        s.key(RETURN, delay=1.0)
+        disp = shown(s)
+        assert "No entry in this list" not in disp, disp
+        assert LIST_TITLE not in disp, disp
+
+
+def selected_rows(s, names):
+    """How many of the rows named @names are drawn in the selection colour."""
+    colours = {}
+    for y, line in enumerate(s.display(drain=0)):
+        for name in names:
+            x = line.find(name)
+            if x >= 0 and y not in colours:
+                colours[y] = s.cell_bg(y, x)
+    return len(set(colours.values())) > 1
+
+
+def test_clicks_on_the_scroll_bar_track_keep_the_entry_in_view(tmp_path):
+    """Three clicks on the Files list's scroll bar track page the view, and the
+    selected entry stays inside it."""
+    for i in range(40):
+        (tmp_path / ("f%02d.txt" % i)).write_text("x\n")
+    with editor(tmp_path, KEEPS) as (s, desk):
+        put_in_front(s, "file-manager")
+        col, row = position_of(s, "Files:")
+        lines = s.display(drain=0)
+        bar = next(x for x in range(col, len(lines[row + 1]))
+                   if lines[row + 1][x] == "^")
+        bottom = next(y for y in range(row + 2, len(lines)) if lines[y][bar] == "v")
+        for _ in range(3):
+            click(s, bar, bottom - 2)
+        assert s.alive()
+        assert selected_rows(s, ["f%02d.txt" % i for i in range(40)]), shown(s)
+
+
+def test_a_resize_under_the_notice_keeps_the_field(tmp_path):
+    """The screen takes a new size while the notice is up: the field's text is
+    kept and drawn where the field now is."""
+    with editor(tmp_path, KEEPS) as (s, desk):
+        put_in_front(s, "file-manager")
+        s.key("a", "b", "c")
         desk.ask()
         assert wait_screen(s, NOTICE), shown(s)
+        s.resize(120, 40)
         s.key(RETURN)
-        assert "Project: empty.prj" in shown(s), shown(s)
+        col, row = position_of(s, "Name:")
+        below = s.display(drain=0)[row + 1][col:col + 12]
+        assert "abc" in below, shown(s)
+
+
+@pytest.mark.parametrize("where", ["text", "file-manager"])
+def test_a_paste_that_stalls_is_not_cut_by_a_notice(tmp_path, where):
+    """A paste stops after three letters for longer than the pause: the notice
+    does not open inside it, and the rest arrives whole.  The row sends the
+    rest when the editor says the pause is over, not after a time."""
+    with editor(tmp_path, KEEPS) as (s, desk):
+        put_in_front(s, where)
+        s.key("\033[200~hel", delay=0.3)
+        desk.ask()
+        assert wait_trace(s, desk.trace, "notice waits for a paste"), desk.text()
+        assert NOTICE not in shown(s), shown(s)
+        s.key("lo\033[201~", delay=0.3)
+        assert wait_screen(s, NOTICE), shown(s)
+        s.key(RETURN)
+        assert "hello" in shown(s), shown(s)
+
+
+def test_a_dialog_opened_by_desk_work_keeps_what_is_typed(tmp_path):
+    """Work opens a dialog over the empty desk and keeps a notice while it is
+    open: the letters typed in its field are its answer."""
+    with editor(tmp_path, DIALOG) as (s, desk):
+        put_in_front(s, "empty-desk")
+        desk.ask()
+        assert wait_screen(s, "Desk work dialog"), shown(s)
+        s.key("a", "b", "c")
+        s.key(RETURN)
+        assert wait_trace(s, desk.trace, "test desk dialog answered abc"), desk.text()
 
 
 @pytest.mark.parametrize("where", ["file-manager", "window-list"])

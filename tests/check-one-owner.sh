@@ -962,8 +962,7 @@ fi
 # shows what waited behind a box through wpe_paint_replay_if_idle.
 TURN_SYMBOL=wpe_paint_turn
 TURN_CALLERS="we_edit.o we_menue.o"
-# The turn is called from two functions, once each: the text window's key loop
-# and the menu bar's service of the empty desk.  FILE:FUNCTION.
+# FILE:FUNCTION, one call each (the header says why).
 TURN_CALL_SITES="we_edit.c:e_eingabe we_menue.c:WpeMainmenuServeDesk"
 NOTICE_SYMBOL=wpe_paint_wait_notice
 TOP_COUNT_SYMBOL=e_window_top_count

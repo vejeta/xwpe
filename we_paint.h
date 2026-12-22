@@ -141,6 +141,9 @@ typedef struct
  /* The window on top (NULL on the empty desk): the owner only compares it, to
     tell a panel's loop whether its window is still the one in front. */
  const void *(*top_window)(void);
+ /* How often the screen has taken a new size: a panel's read that served work
+    while the size changed tells its reader to lay itself out again. */
+ unsigned long (*layout_serial)(void);
 } WpePaintDesk;
 
 /* How a loop that owns the screen without a box reads. */
@@ -241,7 +244,8 @@ int  wpe_paint_turn(void);
    window, the menu bar of the empty desk.  Folded as wpe_paint_modal_getch
    folds.  While it waits, work that needs no text window is served between
    two keys: it returns 0 once such work ran (draw yourself and read again),
-   and WPE_TOP_CHANGED when the window the panel holds is no longer on top.
+   WPE_RESIZE when the screen took a new size meanwhile, and WPE_TOP_CHANGED
+   when the window the panel holds is no longer on top.
    Every other read is never told. */
 int  wpe_paint_panel_getch(void);
 /* Is work that needs no text window waiting: a notice kept, a count of

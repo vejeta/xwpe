@@ -276,17 +276,17 @@ int e_file_window(int sw, FLWND *fw, int ft, int fz)
    e_mouse_bar(fw->xa, fw->ye, fw->xe-fw->xa, 1, fw->f->fb->em.fb);
    while (1)
    {  e_pr_file_window(fw, 1, 1, ft, fz, 0);
-#if  MOUSE
-      if((c = e_file_window_key(fw)) < 0) c = fl_wnd_mouse(sw, c, fw);
-#else
       c = e_file_window_key(fw);
-#endif
       /* The window this list belongs to is no longer on top: leave at once,
          before anything of it is touched, because it may be gone. */
       if(c == WPE_TOP_CHANGED) return(c);
-      /* Desk work ran and the window is still in front: draw and read again,
-         also with an empty list, where 0 would otherwise read as Esc. */
+      /* Desk work ran and the window is still in front: draw and read again.
+         This is the read's own 0; a click the list handles itself answers 0
+         too, below, and goes on to the end of the loop. */
       if(c == 0) continue;
+#if  MOUSE
+      if(c < 0) c = fl_wnd_mouse(sw, c, fw);
+#endif
       /* Empty list: there is nothing to navigate, but still hand the key
          back so commands like Add (AltA) work on a new, empty project. */
       if(fw->df->anz <= 0) return(c ? c : WPE_ESC);

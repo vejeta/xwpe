@@ -143,6 +143,7 @@ static int wpe_paint_innermost_slot(void);
 static int wpe_paint_in_own_replay(void);
 static int wpe_paint_callback_under_slot(int depth);
 static int wpe_paint_desk_idle(void);
+static int wpe_paint_ask_stream(void);
 
 /* The screen owner's own lines go through the editor's one trace writer. */
 #define wpe_paint_trace wpe_ui_trace
@@ -510,6 +511,14 @@ static void paint_notice_quiet_fire(void *data)
  paint_notice_timer = WPE_TIMER_NONE;
  if (!paint_notice_quiet_over())
   return;
+ if (wpe_paint_ask_stream())
+ {
+  /* A paste that stalls is not over: look again after another pause. */
+  wpe_paint_trace("notice waits for a paste");
+  paint_notice_timer = wpe_timer_add(WPE_PAINT_NOTICE_QUIET_MS, 0,
+                                     paint_notice_quiet_fire, NULL);
+  return;
+ }
  paint_turns_desk_asked++;
  wpe_paint_trace("notice quiet over");
 }
@@ -838,13 +847,8 @@ int wpe_paint_window_getch(void)
 }
 
 /**
- * wpe_paint_panel_getch - Read one key for a panel of a window.
- *
- * What the user gets: a notice, or work that needs no text window, opens
- * while the File Manager, a list window or the empty desk's menu bar waits for
- * a key, with no key pressed, and what was half typed in a field stays.
- * Return: the key; 0 when desk work ran and the panel is still the one in
- * front (draw and read again); WPE_TOP_CHANGED when it no longer is.
+ * wpe_paint_panel_getch - Read one key for a panel of a window (see
+ * we_paint.h for what it answers).
  */
 int wpe_paint_panel_getch(void)
 {
@@ -859,6 +863,14 @@ static const void *paint_top_window(void)
  return paint_desk.top_window();
 }
 
+/** paint_layout_serial - How often the screen took a new size. */
+static unsigned long paint_layout_serial(void)
+{
+ if (!paint_desk_known || !paint_desk.layout_serial)
+  return 0;
+ return paint_desk.layout_serial();
+}
+
 /**
  * paint_panel_told - Is the read about to be taken one whose wait serves desk
  * work?
@@ -869,6 +881,8 @@ static const void *paint_top_window(void)
  */
 static int paint_panel_told(void)
 {
+ if (paint_turn_running)    /* a box the turn's work opened is no panel */
+  return 0;
  if (paint_top_window() != NULL)
   return paint_depth == 0;
  return paint_depth == 1;
@@ -903,11 +917,13 @@ static int paint_read_slot(int (*desk_key)(void), int told)
  * @top: the window that was on top before the work.
  * Return: 0 when it still is, WPE_TOP_CHANGED when it is not.
  */
-static int paint_panel_answer(const void *top)
+static int paint_panel_answer(const void *top, unsigned long serial)
 {
- if (paint_top_window() == top)
-  return 0;
- return WPE_TOP_CHANGED;
+ if (paint_top_window() != top)
+  return WPE_TOP_CHANGED;
+ if (paint_layout_serial() != serial)
+  return WPE_RESIZE;
+ return 0;
 }
 
 /**
@@ -921,6 +937,7 @@ static int paint_panel_answer(const void *top)
 static int paint_panel_read(int (*desk_key)(void))
 {
  const void *top = paint_top_window();
+ unsigned long serial = paint_layout_serial();
  int c;
 
  if (top == NULL)
@@ -928,7 +945,7 @@ static int paint_panel_read(int (*desk_key)(void))
  for (;;)
  {
   if (wpe_paint_turn() > 0)
-   return paint_panel_answer(top);
+   return paint_panel_answer(top, serial);
   c = paint_read_slot(desk_key, 1);
   if (c != WPE_TOP_CHANGED)
    return c;
@@ -2260,6 +2277,11 @@ static int wpe_paint_turn_may_run(void)
   wpe_paint_trace("paint turn refused in a callback");
   return 0;
  }
+ if (wpe_paint_ask_stream())
+ {
+  wpe_paint_trace("paint turn waits for a paste");
+  return 0;
+ }
  if (wpe_paint_turn_keys_wait())
  {
   wpe_paint_trace("paint turn waits for keys");
@@ -2304,7 +2326,13 @@ static int wpe_paint_turn_show_notice(void)
  if (!paint_turn_entry_idle(0))
   return 0;
  if (!wpe_paint_turn_may_run())
+ {
+  /* A key or a paste is why: the pause starts again with it, and the timer
+     must be there to end it. */
+  if (!paint_notice_quiet_over())
+   paint_notice_quiet_arm();
   return 0;
+ }
  if (!paint_notice_quiet_over())
  {
   paint_notice_quiet_arm();

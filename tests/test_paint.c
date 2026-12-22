@@ -77,6 +77,10 @@ static int a_window;
 static const void *top_now = &a_window;
 static const void *desk_top_window(void) { return top_now; }
 
+/* How often the screen took a new size. */
+static unsigned long layout_now;
+static unsigned long desk_layout_serial(void) { return layout_now; }
+
 /* A row may stand in for the display's wait: it runs inside the read, as the
    display's wait does, and answers what the display would. */
 static int (*read_hook)(void);
@@ -242,7 +246,7 @@ static const WpePaintDesk desk = {
 	desk_paste_streaming, desk_question_begins, desk_question_ends,
 	NULL, NULL, desk_flush, NULL,
 	desk_settle_typed, desk_typed_take, desk_paste_back, desk_say_keys_lost,
-	desk_fold_box_key, desk_show_notice, desk_top_window
+	desk_fold_box_key, desk_show_notice, desk_top_window, desk_layout_serial
 };
 
 /* ---- the paints: each appends its letter to the log ---- */
@@ -2599,7 +2603,6 @@ static int hook_ended[8];
 static int work_ran;
 static int work_depth = -1;
 static const void *work_moves_top_to;
-static int work_ends_hook_loop;
 
 static void desk_work_runs(void *data)
 {
@@ -2825,6 +2828,172 @@ static void test_u22c_one_request_ends_one_panel_wait(void)
 	turn_clean();
 }
 
+/* @scenario SC-key-work-u22d */
+/* U22d: a resize while desk work ran is told to the panel's reader.
+   Mutation: the panel read does not look at the screen's size. */
+static void work_resizes_the_screen(void *data)
+{
+	(void)data;
+	work_ran++;
+	layout_now++;
+}
+
+static void test_u22d_a_resize_under_desk_work_is_told_to_the_reader(void)
+{
+	static int data;
+	int c;
+
+	panel_rows_start();
+	read_hook = hook_gives_kept_keys;
+	wpe_paint_at_every_turn(work_resizes_the_screen, &data, "work that resizes");
+	c = wpe_paint_panel_getch();
+	chk("the work ran", work_ran, 1);
+	chk("the reader is told the screen took a new size", c, WPE_RESIZE);
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u21c */
+/* U21c: a nested read puts the told depth back: work asked after a box was
+   opened, read and closed inside the wait still ends it.  Mutation: the told
+   depth is not put back. */
+static int nested_done;
+
+static int hook_opens_a_box_first(void)
+{
+	static int data;
+	WpeWaitMark mark = wpe_paint_wait_begin();
+	int ended;
+
+	if (!nested_done) {
+		nested_done = 1;
+		wpe_paint_modal_enter("a box a callback opened");
+		wpe_paint_modal_getch();
+		wpe_paint_modal_leave();
+	}
+	wpe_paint_at_every_turn(desk_work_runs, &data, "desk work");
+	ended = wpe_paint_wait_notice(&mark);
+	hook_ended[0] = ended != 0;
+	if (hook_calls++ >= HOOK_CALLS_MAX)
+		return KEY_AFTER_THE_BOUND;
+	return ended ? WPE_TOP_CHANGED : key_on_the_box;
+}
+
+static void test_u21c_a_nested_read_puts_the_told_depth_back(void)
+{
+	panel_rows_start();
+	nested_done = 0;
+	read_hook = hook_opens_a_box_first;
+	wpe_paint_panel_getch();
+	chk("the wait still ends for work asked after the nested read", hook_ended[0], 1);
+	chk("and the work ran", work_ran, 1);
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u21d */
+/* U21d: a nested wait of the loop (wpe_fd_wait_for) is not told.  Mutation:
+   the told branch does not look for a nested wait. */
+static int nested_wait_notice;
+
+static int nested_wait_pred(void)
+{
+	static int data;
+	WpeWaitMark mark = wpe_paint_wait_begin();
+
+	wpe_paint_at_every_turn(desk_work_runs, &data, "desk work");
+	nested_wait_notice = wpe_paint_wait_notice(&mark);
+	return 1;
+}
+
+static int hook_waits_in_the_loop(void)
+{
+	if (hook_calls++ >= HOOK_CALLS_MAX)
+		return KEY_AFTER_THE_BOUND;
+	wpe_fd_wait_for(nested_wait_pred, 50, "a nested wait");
+	return key_on_the_box;
+}
+
+static void test_u21d_a_nested_wait_is_not_told(void)
+{
+	panel_rows_start();
+	nested_wait_notice = -1;
+	read_hook = hook_waits_in_the_loop;
+	wpe_paint_panel_getch();
+	chk("a wait inside the read was asked", nested_wait_notice != -1, 1);
+	chk("and it is not told of the work", nested_wait_notice, 0);
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u21e */
+/* U21e: no read is told while the turn runs: a dialog the work opens on the
+   empty desk is at depth 1 with no window, as the bar's highlight is, and its
+   field is no panel.  Mutation: a read is told inside the turn. */
+static int inner_ended;
+static int inner_key;
+
+static void work_opens_a_dialog(void *data)
+{
+	(void)data;
+	top_now = NULL;
+	wpe_paint_modal_enter("a dialog the work opened");
+	hook_calls = 0;
+	read_hook = hook_asks_work;
+	inner_key = wpe_paint_panel_getch();
+	inner_ended = hook_ended[0];
+	wpe_paint_modal_leave();
+	top_now = &a_window;
+}
+
+static void test_u21e_no_read_is_told_inside_the_turn(void)
+{
+	static int data;
+
+	panel_rows_start();
+	read_hook = NULL;
+	wpe_paint_at_every_turn(work_opens_a_dialog, &data, "work that opens a dialog");
+	wpe_paint_turn();
+	chk("a field read inside the turn is not told", inner_ended, 0);
+	chk("it gives the key", inner_key, KEY_ON_THE_BOX);
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-key-work-u16b */
+/* U16b: the turn does not run while a paste is arriving, however long it
+   stalls.  Mutation: the turn does not ask whether a paste streams. */
+static void test_u16b_the_turn_waits_for_a_paste(void)
+{
+	WpeWaitMark mark;
+	int i;
+
+	reset();
+	trace_begin();
+	wpe_paint_key_read('x');
+	wpe_paint_notice_keep("a task reported this", 1);
+	streaming_reads = 100000;
+	wpe_paint_turn();
+	mark = wpe_paint_wait_begin();
+	poll_ms(WPE_PAINT_NOTICE_QUIET_MS + QUIET_SLACK_MS);
+	chk("a paste is arriving: no notice", notices_shown, 0);
+	chk("the pause passed while it stalled: no wait ends", wpe_paint_wait_notice(&mark), 0);
+	chk("the trace says why", trace_has("notice waits for a paste"), 1);
+	wpe_paint_turn();
+	chk("and the turn shows nothing either", notices_shown, 0);
+	chk("the turn says why", trace_has("paint turn waits for a paste"), 1);
+	streaming_reads = 0;
+	mark = wpe_paint_wait_begin();
+	for (i = 0; i < 20 && wpe_paint_wait_notice(&mark) == 0; i++)
+		poll_ms(50);
+	chk("the paste is over: a wait ends by itself", wpe_paint_wait_notice(&mark), WPE_TOP_CHANGED);
+	wpe_paint_turn();
+	chk("and the notice is shown", notices_shown, 1);
+	wpe_paint_modal_leave();
+	trace_end();
+	turn_clean();
+}
+
 /* ---- the editor's end (U17, U17b) ----
 
    The end never comes back in the editor.  The work a row gives it does, and
@@ -2911,23 +3080,15 @@ static void test_u17_the_end_runs_now_and_only_once(void)
 
 static int endr_box = -1;
 static int endr_replays = -1;
-static int endr_callbacks = -1;
 
-/* The end's box, opened from the end that a paint replay started. */
-static void endr_box_opens(void *data)
-{
-	(void)data;
-	wpe_paint_modal_enter("the end's box under a replay");
-}
-
+/* The end that a paint replay started opens U17's box. */
 static void endr_work(void *data)
 {
 	(void)data;
 	endr_replays = wpe_paint_modal_under_replay_count();
-	endr_callbacks = wpe_paint_modal_under_callback_count();
-	endr_box = wpe_paint_key_work(endr_box_opens, NULL, "the end's box under a replay");
+	end_strays = wpe_paint_modal_under_callback_count();
+	endr_box = wpe_paint_key_work(end_box_opens, NULL, "the end's box under a replay");
 	endr_replays = wpe_paint_modal_under_replay_count() - endr_replays;
-	endr_callbacks = wpe_paint_modal_under_callback_count() - endr_callbacks;
 	wpe_paint_modal_leave();
 }
 
@@ -2949,7 +3110,7 @@ static void test_u17b_an_end_from_a_paint_replay_opens_its_own_boxes(void)
 	wpe_paint_request(replay_ends_the_editor, NULL, "a replay that ends the editor");
 	chk("the end's box passed the gate", endr_box, WPE_KEY_WORK_RAN);
 	chk("the stray look counted no replay", endr_replays, 0);
-	chk("and no callback", endr_callbacks, 0);
+	chk("and no callback", end_strays, 0);
 	chk("the trace names the end", trace_has("editor ends an end from a replay"), 1);
 	chk("no box is left open", wpe_paint_modal_depth(), 0);
 	trace_end();
@@ -3384,6 +3545,11 @@ int main(void)
 	test_u22_a_panel_read_serves_and_says_what_is_on_top();
 	test_u22b_keys_typed_before_desk_work_are_read_first();
 	test_u22c_one_request_ends_one_panel_wait();
+	test_u22d_a_resize_under_desk_work_is_told_to_the_reader();
+	test_u21c_a_nested_read_puts_the_told_depth_back();
+	test_u21d_a_nested_wait_is_not_told();
+	test_u21e_no_read_is_told_inside_the_turn();
+	test_u16b_the_turn_waits_for_a_paste();
 	test_u17_the_end_runs_now_and_only_once();
 	test_u17b_an_end_from_a_paint_replay_opens_its_own_boxes();
 	test_text_drawer_puts_one_character_in_one_cell();

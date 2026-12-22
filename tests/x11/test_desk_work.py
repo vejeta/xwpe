@@ -1,4 +1,5 @@
-"""X11 and Wayland: a notice opens with no key pressed over the window in front.
+"""X11 and Wayland: a notice opens with no key pressed over the window in front,
+and a click in a list is the list's own.
 
 The terminal rows are in tests/test_desk_work.py; this is their twin for the
 graphical editor, and the same module runs under the native Wayland backend
@@ -7,53 +8,35 @@ through tests/wayland/test_desk_work.py.
 A graphical row cannot read the screen, so what the terminal rows read from
 it is read here from the editor's trace: "paint turn notice" is the turn
 showing the kept notice, "modal enter depth=1 an error box" its box, and
-"modal leave depth=0" the box closing.  After the box the File Manager (or the
-empty desk) takes a key as before: Esc ends the manager, and the editor is
+"modal leave depth=0" the box closing.  The click row clicks a blank row under
+the last file of the File Manager's Files list (the manager opens at a known
+place on the suite's 1024x768 display) and presses Enter: the editor must be
 alive.  Closing a box over a field leaves nothing to repair here: both
 backends draw from the cell grid, and the box gives its saved cells back.
 Self-skips if the graphical harness is missing.
 """
-import os
-
 import pytest
 from build_config import requires_gui
 from conftest import wait_for
+from desk_work_rig import Desk
 
 SEED = "int main(void){return 0;}\n"
 WAIT_S = 30
 NOTICE_TURN = "paint turn notice"
 ERROR_BOX = "modal enter depth=1 an error box"
 STATE_TAIL = 1500
+BLANK_FILES_ROW = (600, 400)      # under the last file of the manager's Files list
 
 
-class Rig:
-    """The fifo that asks the work and the trace, beside the row's folder."""
+class Rig(Desk):
+    """The shared Desk, built from the row's folder by the fixture."""
 
     def __init__(self):
         self.fifo = None
-        self.trace = None
 
     def __call__(self, tmp_path):
-        self.fifo = str(tmp_path.parent / (tmp_path.name + ".desk"))
-        self.trace = str(tmp_path.parent / (tmp_path.name + ".trace"))
-        os.mkfifo(self.fifo)
-        return {"XWPE_UI_TRACE": self.trace,
-                "XWPE_UI_HOLD": "desk-work-quiet=%s" % self.fifo,
-                "XWPE_TEST_FAULT": "desk-work:1"}
-
-    def ask(self):
-        fd = os.open(self.fifo, os.O_RDWR)
-        try:
-            os.write(fd, b"x")
-        finally:
-            os.close(fd)
-
-    def text(self):
-        try:
-            with open(self.trace) as fh:
-                return fh.read()
-        except OSError:
-            return ""
+        Desk.__init__(self, tmp_path)
+        return self.env(1)
 
     def state(self):
         return "trace tail:\n%s" % self.text()[-STATE_TAIL:]
@@ -90,4 +73,18 @@ def test_a_notice_opens_in_the_window_in_front_under_x11(xwpe, request, where):
     wait_for(lambda: rig.text().rstrip().endswith("modal leave depth=0")
              or "modal leave depth=0" in rig.text().split(ERROR_BOX)[-1],
              "the box to close", WAIT_S, state_fn=rig.state)
+    assert xwpe.proc.poll() is None, rig.state()
+
+
+# @scenario SC-desk-work-x11-02
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [_param()], indirect=True)
+def test_a_click_below_the_last_file_then_enter_keeps_the_editor_under_x11(xwpe, request):
+    """A click on a blank row under the last file selects it as before, and
+    Enter then opens it: the editor is alive."""
+    rig = _rig_of(request)
+    xwpe.key("F3", delay=1.2)
+    xwpe.key("Tab", delay=0.4)
+    xwpe.click(*BLANK_FILES_ROW, delay=0.8)
+    xwpe.key("Return", delay=1.5)
     assert xwpe.proc.poll() is None, rig.state()

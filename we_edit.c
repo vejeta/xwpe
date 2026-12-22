@@ -17,6 +17,7 @@
 #include "we_lineend.h"
 #include "we_numtext.h"
 #include "we_testdump.h"
+#include "we_layout.h"   /* how often the screen took a new size */
 #include "we_fmt.h"      /* the owner of a sentence written into storage */
 #include "we_traceline.h" /* the buffer owner's trace lines: the one trace writer */
 #include "we_cancel.h"  /* the one owner of the key that ends an activity */
@@ -2006,6 +2007,12 @@ static const void *e_paint_top_window(void)
  return(e_window_top(WpeEditor));
 }
 
+/** e_paint_layout_serial - How often the screen took a new size. */
+static unsigned long e_paint_layout_serial(void)
+{
+ return(wpe_layout_generation());
+}
+
 /* The desk-work seam (we_testseam.h): the work a test asks, with no key
    pressed, by writing to the fifo of XWPE_UI_HOLD=desk-work-quiet=<fifo>. */
 #define E_TEST_DESK_NOTICE      "desk work notice"
@@ -2015,6 +2022,7 @@ static const void *e_paint_top_window(void)
 #define E_TEST_DESK_ASKS_TEXT   3
 #define E_TEST_DESK_ENDS_TOP    4
 #define E_TEST_DESK_RAISES      5
+#define E_TEST_DESK_DIALOG      6
 #define E_TEST_SOURCE_WINDOW    1
 
 /** e_test_desk_work_ran - Work that needs no text window ran. */
@@ -2051,6 +2059,41 @@ static void e_test_desk_raises_source(void *data)
   e_switch_window(E_TEST_SOURCE_WINDOW, WpeEditor->f[WpeEditor->mxedt]);
 }
 
+/** The geometry and words of the seam's dialog. */
+#define E_TEST_DIALOG_X     10
+#define E_TEST_DIALOG_Y     5
+#define E_TEST_DIALOG_W     40
+#define E_TEST_DIALOG_H     8
+#define E_TEST_DIALOG_SEED  "seed"
+#define E_TEST_DIALOG_MAX   40
+
+/**
+ * e_test_desk_dialog - Work that opens a dialog with one field, and keeps a
+ * notice while it is open.  The answer is traced.
+ */
+static void e_test_desk_dialog(void *data)
+{
+ W_OPTSTR *o = e_init_opt_kst(WpeEditor->f[0]);
+
+ (void)data;
+ if (!o)
+  return;
+ o->xa = E_TEST_DIALOG_X;
+ o->xe = o->xa + E_TEST_DIALOG_W;
+ o->ya = E_TEST_DIALOG_Y;
+ o->ye = o->ya + E_TEST_DIALOG_H;
+ o->bgsw = 0;
+ o->crsw = AltO;
+ o->name = "Desk work dialog";
+ e_add_wrstr(3, 2, 10, 2, 25, E_TEST_DIALOG_MAX, -1, AltT, "Text:",
+             E_TEST_DIALOG_SEED, NULL, o);
+ e_add_bttstr(8, 5, 1, AltO, "  Ok  ", NULL, o);
+ wpe_paint_notice_keep(E_TEST_DESK_NOTICE, WPE_PAINT_NOTICE_COUNT);
+ e_opt_kst(o);
+ wpe_ui_trace("test desk dialog answered %s", o->wstr[0]->txt);
+ freeostr(o);
+}
+
 /**
  * e_paint_test_desk_work - The test wrote to the fifo: ask the work its fault
  * names, from the loop's callback.
@@ -2069,6 +2112,8 @@ static void e_paint_test_desk_work(void)
   wpe_paint_at_every_turn(e_test_desk_ends_top, NULL, "test desk work");
  if (what == E_TEST_DESK_RAISES)
   wpe_paint_at_every_turn(e_test_desk_raises_source, NULL, "test desk work");
+ if (what == E_TEST_DESK_DIALOG)
+  wpe_paint_at_every_turn(e_test_desk_dialog, NULL, "test desk work");
 }
 
 /**
@@ -2085,7 +2130,7 @@ void e_paint_desk_ready(void)
   e_paint_handed_key, e_paint_take_resize, e_paint_flush,
   e_paint_read_window_key, e_paint_settle_typed, e_paint_typed_take,
   e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key,
-  e_paint_show_notice, e_paint_top_window
+  e_paint_show_notice, e_paint_top_window, e_paint_layout_serial
  };
 
  wpe_paint_desk_set(&desk);
