@@ -34,7 +34,8 @@
 static const char *plain_row = "a\tbb\t" "\xe4\xb8\xad" "\x01" "c"
                                "\xc3\xa9" "d" "\x80" "e\tz";
 static const int plain_bytes[] = { 0, 1, 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 15, 16 };
-static const int plain_cols[] = { 0, 1, 8, 9, 10, 16, 18, 20, 21, 22, 23, 24, 25, 32 };
+/* the byte that starts no character is drawn by its value, <80>: four cells */
+static const int plain_cols[] = { 0, 1, 8, 9, 10, 16, 18, 20, 21, 22, 23, 27, 28, 32 };
 #define PLAIN_UNITS ((int)(sizeof plain_cols / sizeof plain_cols[0]))
 
 /* The same walk in a help window: the marks a help file carries inside its
