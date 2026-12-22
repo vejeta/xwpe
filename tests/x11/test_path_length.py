@@ -21,7 +21,6 @@ NAME_BYTES = 200            # a name over the 127 the old buffers held
 NAME_MAX_BYTES = 255        # the longest name the system allows
 ENTRY_BYTES = 120           # typed into a field that is 128 wide
 WIDE_TEXT_BYTES = 110       # over the 80 bytes of the Find buffers
-LETTERS_LOST_MAX = 10       # typed letters a compositor's synthetic keyboard may drop
 LONG_WINDOW_NAME = "b" * (NAME_BYTES - 2) + ".c"
 SHDEF_SOURCE = "#define ZZ 1\nint x = ZZ;\n"
 SHDEF_SESSION = {"XWPE_TEST_FILE": LONG_WINDOW_NAME, "XWPE_TEST_SOURCE": SHDEF_SOURCE}
@@ -166,7 +165,10 @@ def test_x11_replace_changes_all_of_a_wide_search_text(xwpe):
              state_fn=lambda: _read_saved(xwpe)[:200])
     _alive(xwpe, "Replace with %d bytes" % WIDE_TEXT_BYTES)
     saved = xwpe.saved_text().strip()
-    # The synthetic keyboard under a compositor sometimes drops a typed
-    # letter, which leaves a few of the text's letters behind the New Text;
-    # the row asks that the search text matched, which it did not before.
-    assert saved.startswith("NEW") and len(saved) < len("NEW") + LETTERS_LOST_MAX, saved[:200]
+    # All of the search text matched, so nothing of it is left behind the New
+    # Text.  A letter left over is one the Text to Find never took: the key
+    # was lost between the typist (xdotool or the compositor's keyboard) and
+    # the field, and the editor's own read of its input is the owner to look
+    # at first, since a typed key is never to be dropped there.
+    assert saved == "NEW", "%d of the %d typed letters did not match: %r" % (
+        len(saved) - len("NEW"), WIDE_TEXT_BYTES, saved[:200])
