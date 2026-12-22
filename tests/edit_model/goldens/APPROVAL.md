@@ -132,13 +132,14 @@ user decides first. `[` and `]` mark the selection in the pictures.
 - Ctrl-K X marks the whole text. Typing `x` leaves `x|$`. Ctrl-U brings all
   three lines back and the whole text marked.
 
-Left out of the approved list: the modified count after that Ctrl-U is
-`save=116` in the recording and `save=56` in the editor now (after the
-typed `x` it is 38 in both): the editor was changed after the recording
-and now adds only the bytes the Undo brings back. The golden has to be
-recorded again with the tree's generator before it is approved; the
-cursor (behind the text that came back, as the editor does it, D283) and
-the block agree with the model.
+Decided: as recorded again. The modified count after that Ctrl-U was
+`save=116` in the first recording and is `save=56` (after the typed `x` it
+is 38 in both). Since 9b76f6f2 (9 December, "Undo typing by the rows it
+changed") an Undo adds only the bytes it brings back: 38 plus the 18 bytes
+of the text. The window shows its modified mark for either count; only the
+number of changes before an autosave differs. The golden was recorded again
+with the tree's generator. The cursor (behind the text that came back, as
+the editor does it, D283) and the block agree with the model.
 
 ## sel_block_line_then_type
 
@@ -167,9 +168,9 @@ Pascal.
   at the start of the second line, one step. Ctrl-U brings back both lines
   and the selection; Ctrl-R breaks the line again.
 
-Left out of the approved list, for the reason given under
-sel_block_all_then_type: the modified count after Ctrl-U is `save=90` in the
-recording and `save=50` in the editor now. Record it again first.
+Decided: as recorded again, for the reason given under
+sel_block_all_then_type: the modified count after Ctrl-U is `save=50` (it
+was 90) and after Ctrl-R `save=65` (it was 137).
 
 ## sel_tab_one_line_replaces
 
