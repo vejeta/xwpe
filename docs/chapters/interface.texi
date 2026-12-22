@@ -76,8 +76,6 @@ Permanently remove all files in the wastebasket.
 @table @kbd
 @item M -- File-Manager
 Open the file manager (@pxref{Editor,,File manager}).
-@item D -- Add File-Manager
-Open an additional file manager window.  (Documented since v1.4.)
 @item N -- New
 Open a new file named ``Noname''.
 @item S -- Save
@@ -197,7 +195,7 @@ Change the case of the block: lower, upper, headline or first character.
 @table @kbd
 @item C -- Compile (@kbd{Alt-C})
 Compile the current file.
-@item M -- Make (@key{F9})
+@item M -- Make (@kbd{Alt-M})
 Build the executable from all project modules.
 @item R -- Run (@kbd{Ctrl-F9})
 Build and run the executable.
@@ -227,7 +225,7 @@ Enter command-line arguments for the program.
 @cindex breakpoints
 
 @table @kbd
-@item B -- Toggle Breakpoint (@kbd{Ctrl-F8})
+@item B -- Toggle Breakpoint (@kbd{Ctrl-F8}, @kbd{F9} in the Modern keys)
 Set or remove a breakpoint at the current line.
 @item M -- Remove all Breakpoints
 Remove all breakpoints.
@@ -241,19 +239,19 @@ Remove a watched variable.
 Remove all watched variables.
 @item K -- Show Stack (@kbd{Ctrl-F6})
 Display the call stack.
-@item G -- Goto cursor
+@item U -- Goto cursor (@kbd{Ctrl-F10} in the Modern keys)
 Execute until the cursor position is reached.
 @item F -- Finish Function
 Execute until the current function returns.
-@item T -- Trace (@key{F7})
+@item T -- Trace (@key{F7}, @key{F11} in the Modern keys)
 Execute the next line, stepping into functions.
-@item S -- Step (@key{F8})
+@item S -- Step (@key{F8}, @key{F10} in the Modern keys)
 Execute the next line, stepping over functions.
-@item R -- Run/Continue (@kbd{Ctrl-F10})
+@item R -- Run/Continue (@kbd{Ctrl-F10}, @key{F5} in the Modern keys)
 Start or continue the debugger.
-@item I -- Interrupt (pause) (@kbd{Ctrl-Break}, @kbd{Ctrl-G I})
+@item I -- Interrupt (pause) (@kbd{Ctrl-Break}, @kbd{Ctrl-G I} in the Borland keys)
 Stop the program that is running, where it is.
-@item Q -- Quit (@kbd{Ctrl-F2})
+@item Q -- Quit (@kbd{Ctrl-F2}, @kbd{Shift-F5} in the Modern keys)
 Exit the debugger.
 @end table
 
@@ -280,9 +278,6 @@ Edit project options (compiler, flags, etc.).
 @table @kbd
 @item A -- Adjust Colors
 Change the colour scheme.
-@item R -- Read Colors
-Reset to the default colours or re-read from the initialisation file.
-(Documented since v1.4.)
 @item S -- Save Options
 Save all options to @file{xwperc}.
 @item E -- Editor
@@ -322,8 +317,6 @@ Close the current window (@kbd{Ctrl-W}; the close box in the upper-right
 corner does the same).
 @item L -- List All
 Display a list of all open windows.
-@item O -- Output Window
-Display the output window.
 @item M -- Messages
 Display the compiler message window.
 @item P -- Project
@@ -348,8 +341,9 @@ Browse GNU info nodes.
 Jump to a specific help page.
 @item B -- Back
 Return to the previous help page.
-@item N -- Next
-Go to the next help page.
+@item G -- Next
+Go to the next help page.  Goto and Next have the same letter, as in the
+original; pick Next with the cursor keys.
 @item P -- Previous
 Go to the previous help page.
 @end table

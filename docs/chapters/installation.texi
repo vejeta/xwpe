@@ -258,7 +258,7 @@ wpe
 
 You should see a menu bar at the top (@samp{#  File  Edit  Search ...}),
 an editor area in the center, and a status line at the bottom.  Press
-@key{F10} to activate the menu, or @kbd{Ctrl-Q} to quit.
+@key{F10} to activate the menu, or @kbd{Alt-X} to quit.
 
 If the terminal shows garbled output, check that your terminal is set to
 UTF-8 encoding and that @code{libncursesw} (not @code{libncurses}) is

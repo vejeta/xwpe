@@ -45,7 +45,7 @@ Save the file: @kbd{Alt-F A} (Save As), type @code{hello.c}, press
 @key{Return}.
 
 @item
-Compile: press @key{F9} (Make).  xwpe invokes @code{gcc -c -o hello.o
+Compile: press @kbd{Alt-M} (Make).  xwpe invokes @code{gcc -c -o hello.o
 hello.c} and then links the executable.  If there are errors, they
 appear in the Message Window; press @kbd{Alt-R N} to jump to each
 error.
@@ -55,7 +55,7 @@ Run: press @kbd{Ctrl-F9} (Run).  The program executes and
 ``Hello, world!'' appears in the output.
 
 @item
-Quit: press @kbd{Ctrl-Q}.
+Quit: press @kbd{Alt-X} (@kbd{Ctrl-Q} in the Modern keys too).
 @end enumerate
 
 @section Tutorial 2: Multi-file project
@@ -111,7 +111,7 @@ Add files to the project: @kbd{Alt-P A}, add @code{main.c} and
 @code{utils.c}.
 
 @item
-Build: press @key{F9}.  xwpe compiles both files and links them
+Build: press @kbd{Alt-M}.  xwpe compiles both files and links them
 into @code{myprogram}.
 
 @item
@@ -150,14 +150,15 @@ int main() @{
 
 @item
 Compile with debug symbols: the default options include @code{-g}.
-Press @key{F9} to compile and link.
+Press @kbd{Alt-M} to compile and link.
 
 @item
 Set a breakpoint at @code{int x = 5;}: move the cursor there and
-press @kbd{Ctrl-G B} (or @kbd{Ctrl-F8}).
+press @kbd{Ctrl-G B} or @kbd{Ctrl-F8} (Modern keys: @key{F9}).
 
 @item
-Start the debugger: press @kbd{Ctrl-G R} (or @kbd{Ctrl-F10}).
+Start the debugger: press @kbd{Ctrl-G R} or @kbd{Ctrl-F10} (Modern keys:
+@key{F5}).
 The program compiles, links, launches gdb, and stops at the breakpoint.
 
 @item
@@ -181,7 +182,8 @@ Fix the bug: remove or comment out the @code{*ptr = 42;} line.
 Recompile with @key{F9} and run with @kbd{Ctrl-F9}.
 
 @item
-Quit the debugger: press @kbd{Ctrl-G Q} (or @kbd{Ctrl-F2}).
+Quit the debugger: press @kbd{Ctrl-G Q} or @kbd{Ctrl-F2} (Modern keys:
+@kbd{Shift-F5}).
 @end enumerate
 
 @section Tutorial 4: Java compile and debug
@@ -199,15 +201,15 @@ wpe docs/examples/debug_test.java
 @end example
 
 @item
-Press @key{F9} to compile.  xwpe auto-detects @command{javac} for
+Press @kbd{Alt-M} to compile.  xwpe auto-detects @command{javac} for
 @file{.java} files.
 
 @item
 Set a breakpoint: move cursor to line 7 (@code{int x = 5;}) and
-press @kbd{Ctrl-G B}.
+press @kbd{Ctrl-G B} (Modern keys: @key{F9}).
 
 @item
-Press @kbd{Ctrl-G R} to start the debugger.  xwpe auto-selects
+Press @kbd{Ctrl-G R} (Modern keys: @key{F5}) to start the debugger.  xwpe auto-selects
 @command{jdb} for Java files.  The JVM takes 2--3 seconds to start.
 
 @item
@@ -216,7 +218,7 @@ highlighted.  Step past the @code{println} line.
 
 @item
 The program's output appears in Messages as it prints.  Press
-@kbd{Ctrl-G P} to see all of it:
+@kbd{Ctrl-G P} (Modern keys: @kbd{Alt-D P}) to see all of it:
 @example
 --- Program output ---
 factorial(5) = 120
@@ -250,7 +252,7 @@ wpe docs/examples/compile_error_test.c
 @end example
 
 @item
-Press @key{F9} to compile.  Two errors appear in the Messages window.
+Press @kbd{Alt-M} to compile.  Two errors appear in the Messages window.
 
 @item
 Press @kbd{Alt-T} (Next Error).  The cursor jumps to the first error
