@@ -600,6 +600,7 @@ class Step:
         #                         soft rows it leaves are the editor's to say
         self.redo_cursor = None  # where Redo leaves the cursor, when the action says
         self.marks_at_undo = None  # the block the window had when Ctrl-U took the step back
+        self.marks_at_redo = None  # and when Ctrl-R put it again
         self.redo_pieces = None  # the records the Undo pushed for the Redo, once it ran
         self.pieces = None     # the records the editor says the action made, as
         #                         [(kind, numbers)] (oracle.Window.recs_ud), once it did
@@ -2699,6 +2700,12 @@ def _undo(st):
         _marks_on_inserted(st, step.after.rows, step.before.rows,
                            (step.before.mb, step.before.me), _acted_at(step))
     _view_from_line_record(st, step.pieces, step)
+    if (step.marks_at_redo is not None and _is_plain_line_record(step)
+            and step.action.name != "block_move"):
+        # the record a Redo pushed keeps the block the window had when Ctrl-R
+        # was pressed (buffer_splice_commit), and this Undo gives it back
+        st.fired.append("redo_line_record_block")
+        st.mb, st.me = step.marks_at_redo
 
 
 def _view_from_line_record(st, pieces, step):
@@ -2738,6 +2745,7 @@ def _redo(st):
     where = (st.y, st.x)
     live_rows = st.rows
     live_marks = (st.mb, st.me)
+    step.marks_at_redo = live_marks
     _restore(st, step.after)
     if step.redo_keeps_cursor:
         _keep_cursor(st, where)
