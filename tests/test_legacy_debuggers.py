@@ -824,6 +824,60 @@ def test_a_breakpoint_set_while_running_stops_the_program_there(tmp_path,
         w.key(ALT_X, delay=0.5)
 
 
+# @scenario SC-debug-07
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_breakpoint_removed_while_running_is_gone_at_the_next_stop(
+        tmp_path, backend):
+    """A line unmarked while the program runs under sdb, dbx or xdb leaves the
+    margin at once and nothing is sent to the busy debugger; at the next stop
+    (Pause here) the debugger is told to drop it, and the line stays out of
+    the margin.
+
+    Limit: the stub proves xwpe's half of the protocol, not a real debugger.
+    """
+    with _session(tmp_path, backend, continue_runs_on=True,
+                  interrupt_at=C_LATER_LINE) as w:
+        _start_session(w, tmp_path, backend)
+        _move_down(w, C_CURSOR_LINE - C_BREAK_LINE)
+        w.key(CTRL_G, "b", delay=0.6)
+        assert _breakpoint_drawn(w, C_CURSOR_LINE, hollow=False), \
+            "line %d should be armed before the run:\n%s" \
+            % (C_CURSOR_LINE, _screen(w))
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _wait_for(w, lambda: _stub_running(w, backend)
+                         and CONTINUE_COMMAND[backend]
+                         in _sent(tmp_path, backend), STEP_TIMEOUT_S), \
+            "%s should be running the program:\n%s\n%s" \
+            % (backend, _screen(w), w.process_report())
+        before = len(_commands(tmp_path, backend))
+        w.key(CTRL_G, "b", delay=0.6)
+        assert _wait_for(w, lambda: C_CURSOR_LINE not in
+                         (w.breakpoint_lines() or [])
+                         + (w.unconfirmed_breakpoint_lines() or []),
+                         HOLLOW_WAIT_S), \
+            "line %d should leave the margin at once:\n%s" \
+            % (C_CURSOR_LINE, _screen(w))
+        assert _sent(tmp_path, backend)[before:] == [], \
+            "nothing should be sent to the busy %s; it got %r" \
+            % (backend, _sent(tmp_path, backend)[before:])
+        w.key(CTRL_G, "i", delay=0.5)
+        assert _wait_for(w, lambda: _mark_line(w) == C_LATER_LINE,
+                         STEP_TIMEOUT_S), \
+            "Ctrl-G I should mark line %d (mark on %s):\n%s" \
+            % (C_LATER_LINE, _mark_line(w), _screen(w))
+        assert _wait_for(w, lambda: _sent_in_a_row(
+            _sent(tmp_path, backend)[before:], DISARM_COMMAND[backend]),
+            STEP_TIMEOUT_S), \
+            "the stop should send %r; %s got %r" \
+            % (DISARM_COMMAND[backend], backend,
+               _sent(tmp_path, backend)[before:])
+        assert C_CURSOR_LINE not in (w.breakpoint_lines() or []) \
+            + (w.unconfirmed_breakpoint_lines() or []), \
+            "line %d should stay out of the margin:\n%s" \
+            % (C_CURSOR_LINE, _screen(w))
+        w.key(ALT_X, delay=0.5)
+
+
 # ---- the answers of sdb, dbx and xdb, read while the editor keeps its keys
 #
 # The stub holds back one command (XWPE_STUB_STALL) until the editor sends

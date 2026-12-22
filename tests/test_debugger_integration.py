@@ -10411,11 +10411,29 @@ RUST_SLOW_PROG = (
     "    }\n"
     "}\n"
 )
+# a68g's gate waits for the pass its own counter says: the file name is a
+# string the program builds
+A68_SLOW_PROG = (
+    "INT n := 0;\n"
+    "WHILE TRUE DO\n"
+    "    " + program_gate.MARKER + "\n"
+    "    n +:= 1;\n"
+    "    print ((n, new line))\n"
+    "OD\n"
+)
+A68_SLOW_PASS = '" + whole (n + 1, 0) + "'
+A68_REMOVED_XFAIL = (
+    "after the removal made while a68g runs, the program never goes on past "
+    "the gate (no passed-2 file, the editor still shows it running); the "
+    "stop the editor makes to tell a68g falls inside the gate's source line "
+    "of about 450 bytes. Cause inside a68g's stop handling, not confirmed")
 SLOW_LANGUAGE = {"gdb": "c", "pdb": "py", "jdb": "java", "dlv": "go",
-                 "lldb-dap": "rust", "gdb-dap": "rust"}
+                 "lldb-dap": "rust", "gdb-dap": "rust", "a68g": "a68"}
+SLOW_PASS_NAME = {"a68g": A68_SLOW_PASS}
 # the program and the body line that follows its sleep, per backend
 BRK_SLOW_CASES = {
     "gdb": dict(BRK_LIVE_CASES["gdb"], prog=GDB_SLOW_PROG, body=8),
+    "a68g": dict(BRK_LIVE_CASES["a68g"], prog=A68_SLOW_PROG, body=4),
     "pdb": dict(BRK_LIVE_CASES["pdb"], prog=PY_SLOW_PROG, body=5),
     "jdb": dict(BRK_LIVE_CASES["jdb"], prog=JDB_LIVE_SLOW_PROG, body=6),
     "dlv": dict(BRK_LIVE_CASES["dlv"], prog=GO_SLOW_PROG, body=12),
@@ -10427,13 +10445,17 @@ BRK_SLOW_CASES = {
 # @scenario SC-debug-07
 @pytest.mark.parametrize("debugger", sorted(BRK_SLOW_CASES))
 def test_a_breakpoint_removed_while_running_is_not_stopped_at(tmp_path,
-                                                             debugger):
+                                                             debugger,
+                                                             request):
     """A breakpoint taken off the body of a loop while the program sleeps
     in it is gone from the debugger before the next pass: the program runs
     past the line pass after pass, with no stop there and no Pause first."""
+    if debugger == "a68g":
+        request.applymarker(pytest.mark.xfail(strict=True, reason=A68_REMOVED_XFAIL))
     gate = program_gate.ProgramGate(tmp_path)
     case = dict(BRK_SLOW_CASES[debugger])
-    case["prog"] = gate.fill(case["prog"], SLOW_LANGUAGE[debugger])
+    case["prog"] = gate.fill(case["prog"], SLOW_LANGUAGE[debugger],
+                             SLOW_PASS_NAME.get(debugger))
     with _live_session(tmp_path, case) as w:
         gate.open(1)                     # the first pass reaches the breakpoint
         _stop_on_a_breakpoint_at(w, case["body"], case["start_s"])
@@ -10444,7 +10466,8 @@ def test_a_breakpoint_removed_while_running_is_not_stopped_at(tmp_path,
             "the line should be unmarked at once:\n%s" % _screen(w)
         for n in range(2, 2 + LIVE_SLOW_PASSES):
             gate.open(n)
-            assert gate.passed(w, n), "the program never passed gate %d" % n
+            assert gate.passed(w, n), \
+                "the program never passed gate %d:\n%s" % (n, _screen(w))
             assert _never_marked_at(w, case["body"], QUIET_AFTER_PASS_S), \
                 "the program must not stop on the removed line %d after " \
                 "pass %d:\n%s" % (case["body"], n, _screen(w))
