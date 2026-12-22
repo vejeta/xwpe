@@ -2140,10 +2140,13 @@ Changes
   too.  clang counts its column in bytes, gcc 11 and later in screen columns,
   and on a line with an accented letter before the error the cursor stood a
   few characters to the right of the blamed word when clang had built.  The
-  editor now reads the unit from what the compiler printed: clang's closing
-  line ("1 error generated."), else the caret the compiler drew under its
-  copy of the line.  With neither it counts screen columns, as before.
-  Rows: tests/test_position_writers.py.
+  editor now reads the unit from what the compiler printed: the caret it
+  drew under its copy of the line tells bytes (clang, gcc before 11) from
+  screen columns (gcc 11 and later), message by message, so a make that runs
+  both is read right.  When the caret cannot be read because of a tab, which
+  clang draws as spaces, the row clang closes its output with ("1 error
+  generated.") says bytes.  A message with no caret counts screen columns, as
+  before.  Rows: tests/test_position_writers.py.
 
 * The question a debug start asks, when its lines are more than the screen
   holds, always says why Run it is not offered.  The sentence was one of the

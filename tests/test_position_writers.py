@@ -107,7 +107,6 @@ COMPILER_OUTPUTS = [
                  id="clang_bytes_with_a_numbered_caret"),
     pytest.param(BYTE_COLUMN, [SNIPPET, CARET], True,
                  id="clang_bytes_with_a_plain_caret"),
-    pytest.param(BYTE_COLUMN, [], True, id="clang_bytes_without_a_caret"),
     pytest.param(DISPLAY_COLUMN, [], False, id="gcc_screen_columns_without_a_caret"),
 ]
 
@@ -196,6 +195,64 @@ def test_one_build_that_runs_gcc_and_clang_reads_each_messages_own_unit(
         with open(w.path, "rb") as fh:
             data = fh.read()
     assert data.decode("utf-8").splitlines()[2] == '    char *s = "ééé" Zundef_q;'
+
+
+def _typed_line_after_build(tmp_path, source, rows, nexts, errors):
+    """Build with a stand-in that prints @rows, go to the @nexts-th error, type
+    a Z there and give the third line of the file back."""
+    (tmp_path / "out.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("all:\n\t@cat out.txt\n\t@false\n")
+    with WpeSession(str(tmp_path), source, filename="t.c",
+                    cols=_wide_for_gcc_row(tmp_path), rows=60) as w:
+        w.key(ALT_K, delay=4.0)
+        assert wait_screen(w, errors, tmo=20), "\n".join(w.display())
+        for _ in range(nexts):
+            w.key(ALT_T, delay=1.0)
+        w.key("Z", delay=0.5)
+        w.save()
+        with open(w.path, "rb") as fh:
+            data = fh.read()
+    return data.decode("utf-8").splitlines()[2]
+
+
+ASCII_TAB_CASES = [
+    pytest.param("\tf(1, undef_q);", 7, "    f(1, undef_q);", 9, id="a_call"),
+    pytest.param("\tint a = undef_q;", 10, "    int a = undef_q;", 12, id="a_declaration"),
+]
+
+
+# @scenario SC-edit-model-83
+@pytest.mark.parametrize("closing", [CLANG_END, "1 warning and 1 error generated."],
+                         ids=["one_error", "a_warning_and_an_error"])
+@pytest.mark.parametrize("line,column,snippet,caret", ASCII_TAB_CASES)
+def test_clang_on_a_tab_indented_line_without_an_accent_lands_on_the_token(
+        tmp_path, line, column, snippet, caret, closing):
+    """clang draws a tab as four spaces and counts it as one byte, so on a line
+    with no accented letter the caret's column and the byte count still
+    differ; the cursor lands on the token, whichever closing row clang wrote."""
+    source = "int main(void)\n{\n" + line + "\n}\n"
+    rows = [ERROR_ROW % column, snippet, " " * caret + "^~~~~~~", closing]
+    got = _typed_line_after_build(tmp_path, source, rows, 0, "1 error")
+    assert got == line.replace("undef_q", "Zundef_q"), got
+
+
+# @scenario SC-edit-model-83
+@pytest.mark.parametrize("rows,nexts,want", [
+    pytest.param([ERROR_ROW % DISPLAY_COLUMN] + CLANG_MESSAGE, 0, "Zundef_q",
+                 id="gcc_without_carets_then_clang_lands_on_gcc"),
+    pytest.param([ERROR_ROW % DISPLAY_COLUMN] + CLANG_MESSAGE, 1, "Zundef_q",
+                 id="gcc_without_carets_then_clang_lands_on_clang"),
+    pytest.param(CLANG_MESSAGE + [ERROR_ROW % DISPLAY_COLUMN], 1, "Zundef_q",
+                 id="clang_then_gcc_without_carets_lands_on_gcc"),
+    # A message with no snippet must not read the caret of the next one: its
+    # screen column 24 is the byte column of the message below it.
+    pytest.param([ERROR_ROW % BYTE_COLUMN] + CLANG_MESSAGE, 0, "undZef_q",
+                 id="a_message_without_a_snippet_does_not_read_the_next_ones_caret"),
+])
+def test_a_message_without_a_caret_is_not_clangs_and_reads_no_other_ones(
+        tmp_path, rows, nexts, want):
+    got = _typed_line_after_build(tmp_path, STRING_THEN_TOKEN_C, rows, nexts, "2 errors")
+    assert got == '    char *s = "ééé" ' + want + ";", got
 
 
 LATIN1_SOURCE = b"int main(void)\n{\n    char *s = \"\xe9\xe9\xe9\" undef_q;\n    return 0;\n}\n"

@@ -4756,10 +4756,14 @@ static int e_err_caret_column(const char *row, int len)
  * The caret stands where the compiler's own text shows the token, so the
  * compiler cannot disagree with it: when the reported column is the caret's
  * display column the compiler counts display columns, when it is the byte
- * the caret stands over the compiler counts bytes.  A line whose text is the
- * same in both units answers display (the landing is the same), and a tab
- * before the caret or any other number gives no answer, because compilers
- * draw a tab as spaces of their own choosing.
+ * the caret stands over the compiler counts bytes.  A tab before the caret or
+ * any other number gives no answer, because compilers draw a tab as spaces of
+ * their own choosing: clang draws it as four, so on a line with a tab and no
+ * accented letter the caret's column and the byte count differ, and neither
+ * is the reported number only when the compiler counts bytes.  The one limit:
+ * a tab drawn as four spaces against three bytes of accented letters makes
+ * the caret's column equal the reported byte count, and it is read as screen
+ * columns.
  * Return: E_COL_UNIT_DISPLAY, E_COL_UNIT_BYTE or E_COL_UNIT_UNKNOWN.
  */
 static int e_err_unit_from_caret(const char *snippet, int len, int caret,
@@ -4778,7 +4782,7 @@ static int e_err_unit_from_caret(const char *snippet, int len, int caret,
  }
  if (cols != caret)
   return(E_COL_UNIT_UNKNOWN);
- if (bytes == caret || reported - 1 == caret)
+ if (reported - 1 == caret)
   return(E_COL_UNIT_DISPLAY);
  if (reported - 1 == bytes)
   return(E_COL_UNIT_BYTE);
@@ -4806,27 +4810,48 @@ static int e_err_row_copy(BUFFER *b, int y, char *dst)
 }
 
 /**
+ * e_err_text_is_message - Is this row a compiler's message of its own?
+ * @row: the row's text.
+ *
+ * "t.c:3:5: error: ...", also a warning or a note: the next message starts
+ * here, so a caret below is not this message's.
+ */
+static int e_err_text_is_message(const char *row)
+{
+ return(strstr(row, ": error: ") != NULL || strstr(row, ": warning: ") != NULL ||
+   strstr(row, ": note: ") != NULL || strstr(row, ": fatal error: ") != NULL);
+}
+
+/**
  * e_err_unit_of_message - What the compiler counted the column of the
  * message at Messages row @y in, by the caret rows it printed.
  * @b: the Messages buffer; @y: the row of the message; @reported: the
- * compiler's 1-based column.
- * Return: E_COL_UNIT_*; E_COL_UNIT_UNKNOWN when the compiler drew no caret.
+ * compiler's 1-based column; @drawn: set to 1 when the message has a caret
+ * row, whether it could be read or not.
+ *
+ * The search stops at the next message: a message with no snippet of its own
+ * must not read the caret of the one after it.
+ * Return: E_COL_UNIT_*; E_COL_UNIT_UNKNOWN when there is no caret or it
+ * cannot be read.
  */
-static int e_err_unit_of_message(BUFFER *b, int y, int reported)
+static int e_err_unit_of_message(BUFFER *b, int y, int reported, int *drawn)
 {
  char snippet[E_ERR_ROW_COPY_MAX], row[E_ERR_ROW_COPY_MAX];
  int r, last = y + E_ERR_CARET_LOOKAHEAD;
  int gutter, caret, len, snippet_len;
 
- for (r = y + 2; r <= last && r < b->mxlines; r++)
+ for (r = y + 1; r <= last && r < b->mxlines; r++)
  {
   len = e_err_row_copy(b, r, row);
   if (len < 0)
    continue;
+  if (e_err_text_is_message(row))
+   return(E_COL_UNIT_UNKNOWN);
   gutter = e_err_caret_gutter(row, len);
   caret = e_err_caret_column(row + gutter, len - gutter);
-  if (caret < 0)
+  if (caret < 0 || r == y + 1)
    continue;
+  *drawn = 1;
   snippet_len = e_err_row_copy(b, r - 1, snippet);
   if (snippet_len < gutter)
    return(E_COL_UNIT_UNKNOWN);
@@ -4837,22 +4862,54 @@ static int e_err_unit_of_message(BUFFER *b, int y, int reported)
 }
 
 /**
- * e_err_summary_row - Is this the row clang ends a build with, "1 error
- * generated."?
+ * e_err_count_word - Skip "3 errors" or "1 warning" at @i of @row.
+ * @row: the row's text; @len: its length; @i: the offset, moved past it.
+ * Return: 1 when the row has a count and "error" or "warning" at @i, else 0.
+ */
+static int e_err_count_word(const char *row, int len, int *i)
+{
+ int at = *i;
+
+ if (at >= len || !isdigit((unsigned char)row[at]))
+  return(0);
+ while (at < len && isdigit((unsigned char)row[at]))
+  at++;
+ if (at < len && row[at] == ' ')
+  at++;
+ else
+  return(0);
+ if (!strncmp(row + at, "error", 5))
+  at += 5;
+ else if (!strncmp(row + at, "warning", 7))
+  at += 7;
+ else
+  return(0);
+ if (at < len && row[at] == 's')
+  at++;
+ *i = at;
+ return(1);
+}
+
+/**
+ * e_err_summary_row - Is this the row clang ends a build with: "1 error
+ * generated.", "2 warnings generated." or "1 warning and 1 error generated."?
  * @row: the row's text; @len: its length.
  */
 static int e_err_summary_row(const char *row, int len)
 {
+ static const char generated[] = " generated";
+ static const char joined[] = " and ";
  int i = 0;
 
- while (i < len && isdigit((unsigned char)row[i]))
-  i++;
- if (i == 0 || i >= len)
+ if (!e_err_count_word(row, len, &i))
   return(0);
- return(!strncmp(row + i, " error generated", 16) ||
-   !strncmp(row + i, " errors generated", 17) ||
-   !strncmp(row + i, " warning generated", 18) ||
-   !strncmp(row + i, " warnings generated", 19));
+ if (!strncmp(row + i, joined, sizeof joined - 1))
+ {
+  i += sizeof joined - 1;
+  if (!e_err_count_word(row, len, &i))
+   return(0);
+ }
+ return(!strncmp(row + i, generated, sizeof generated - 1));
 }
 
 /* What e_err_next_summary has found: not looked for yet, or no closing row
@@ -4897,20 +4954,22 @@ static int e_err_next_summary(BUFFER *b, int from, int found)
  * Each message is read by the caret its compiler drew, which tells gcc
  * before 11 (bytes) from gcc 11 and later (screen columns) and a gcc told to
  * count either, so a make that runs both is read right for each.  Only a
- * message with no caret to read (a tab before it, no snippet) is clang's if
- * a clang closing row follows it, and counts bytes; any other is taken as a
- * screen column, which is what gcc counts by default.
+ * message whose caret row is there and cannot be read (a tab before it) is
+ * clang's if a clang closing row follows it, and counts bytes: clang writes
+ * that row only with its carets, so a message with no caret is not clang's.
+ * Any other is taken as a screen column, which is what gcc counts by default.
  */
 static void e_err_set_units(BUFFER *b, int first, int last, int *summary)
 {
- int k, unit;
+ int k, unit, drawn;
 
  for (k = first; k < last; k++)
  {
   unit = E_COL_UNIT_UNKNOWN;
+  drawn = 0;
   if (err_li[k].x > 0)
-   unit = e_err_unit_of_message(b, err_li[k].row, err_li[k].x);
-  if (unit == E_COL_UNIT_UNKNOWN)
+   unit = e_err_unit_of_message(b, err_li[k].row, err_li[k].x, &drawn);
+  if (unit == E_COL_UNIT_UNKNOWN && drawn)
   {
    *summary = e_err_next_summary(b, err_li[k].row, *summary);
    if (*summary != E_ERR_SUMMARY_NONE)
