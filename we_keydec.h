@@ -84,6 +84,11 @@ typedef struct {
  int alt;                /* the character came after Esc: it is an Alt chord */
  long cp;                /* the code point so far */
  long minimum;           /* the smallest code point this length may spell */
+ int held;               /* an Esc came inside a character: it is kept below
+                            while the sequence shows whether it is a mouse report */
+ long held_cp;           /* the held character's code point so far */
+ int held_need;          /* its continuation bytes still wanted */
+ long held_minimum;      /* the smallest code point its length may spell */
  long now;               /* the caller's clock at the last feed */
  long deadline;          /* when the half arrived key is given up, -1 for never */
  int intro;              /* '[' or 'O': what began the sequence */

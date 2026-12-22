@@ -219,6 +219,13 @@ Bugs fixed in 1.6.x:
   string, a character constant, a raw string (R"x(...)x") or a // comment
   changes by no byte, also when the file breaks a string with a backslash at
   the end of a line.  Rows: tests/test_beautify_soft.py.
+* Two clicks and a key that reach a terminal editor together, a click pair
+  and a typed letter pasted into the terminal or sent by a script, left the
+  caret on the first click only, and the second click was lost.  The editor
+  now reads the mouse reports itself, one by one in the order they came, so
+  every click acts, in order, however many there are, and the key lands where
+  the last click put the caret.  A click made before a program ran no longer
+  ends the "Hit CR" wait under its output.
 * When a debug adapter dies, the line that says so names how it ended
   ("gdb ended unexpectedly (exit status 137)") every time.  The adapter's
   output can close a moment before the editor learns of its end, and the line

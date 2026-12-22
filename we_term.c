@@ -134,6 +134,7 @@ static int s_t_private_modes_set = 0;
 static int e_t_read_key(int mode);
 static void e_t_key_facts(WpeKeyFacts *facts);
 static int e_t_handed_key(void);
+static int e_t_key_is_mouse_event(int key);
 static void e_t_terminal_hand_over(void);
 static int e_t_owed_clicks_drop(void);
 static void e_t_terminal_take_back(void);
@@ -179,6 +180,21 @@ static int s_t_owed_button = 0;
 static int s_t_owed_x = 0;
 static int s_t_owed_y = 0;
 static int s_t_owed_mods = 0;
+/* The reports curses had queued behind the one it handed out, in the order
+   they came (e_t_mouse_queue_rest); handed out one by one, before the next
+   key is read, by e_t_replay_owed_click. */
+#define E_T_MOUSE_QUEUE_MAX 64
+/* What the take of a queued report says when the oldest is the editor's. */
+#define E_T_MOUSE_DEFERRED (-2)
+#if MOUSE
+static MEVENT s_t_mouse_queue[E_T_MOUSE_QUEUE_MAX];
+static int s_t_mouse_queue_mods[E_T_MOUSE_QUEUE_MAX];   /* a raw report's modifiers */
+/* Is the read that is running the pointer's own (a hold's level read or
+   wait), not the editor's wait for a key? */
+static int s_t_pointer_read = 0;
+#endif
+static int s_t_mouse_queue_head = 0;
+static int s_t_mouse_queue_n = 0;
 /* The modifiers a raw SGR mouse report carried (E_MOUSE_MOD_* bits); curses'
    own reports carry theirs in the report's button state. */
 static int s_t_raw_mods = 0;
@@ -1155,6 +1171,30 @@ static void e_t_refuse_unaddressable_terminal(void)
  }
 }
 
+#if defined(NCURSES) && MOUSE
+/**
+ * e_t_mouse_to_decoder - Have the decoder read the mouse reports, one by one.
+ *
+ * Curses reads a whole run of SGR reports at one call and keeps them in a
+ * ring of eight, so a run of five or more clicks with no key between came
+ * out of order and with the newest overwriting the oldest.  Where the
+ * terminal's mouse key is the SGR one, curses is told not to take it, and the
+ * bytes reach the decoder as they came: every report is read in its turn,
+ * however many, and e_t_raw_mouse_key applies it.  Terminals with another
+ * mouse report stay with curses (see e_t_mouse_queue_curses).
+ * What the user gets: every click acts, in the order it was made.
+ */
+static void e_t_mouse_to_decoder(void)
+{
+ const char *kmous = tigetstr("kmous");
+
+ if (kmous == NULL || kmous == (char *)-1)
+  return;
+ if (strncmp(kmous, "\033[<", 3) == 0)
+  define_key(kmous, 0);
+}
+#endif
+
 int e_t_initscr()
 {
  int ret, i, k;
@@ -1201,6 +1241,7 @@ int e_t_initscr()
 #if MOUSE
  mousemask(ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION, NULL);
  mouseinterval(MOUSE_INTERVAL_MS);
+ e_t_mouse_to_decoder();
 #endif
  e_t_release_string_publish();   /* before the first mode goes on */
  e_t_private_modes_on();
@@ -2358,7 +2399,9 @@ int e_t_kbhit()
  * serves nothing and draws nothing, so the command's output stays up.  A
  * resize that arrives is decoded and taken (see e_t_take_resize: while
  * handed, the grid is taken and the desk's layout is noted for the
- * take-back) and answered as WPE_RESIZE, for the owner to read again.  On
+ * take-back) and answered as WPE_RESIZE, for the owner to read again.  A
+ * mouse report is no key: a click made before the command ran, or on its
+ * output, neither ends the wait nor leaves the editor to act on it.  On
  * ncurses a read that finds the input gone gives 0 and the wait ends; the
  * termcap console has no such end, so its read is made once.
  * Return: the key, WPE_RESIZE, or 0 when the input is gone.
@@ -2370,7 +2413,7 @@ static int e_t_handed_key(void)
 
  do
   key = e_t_read_key(E_T_READ_BLOCK);
- while (key == 0 && !e_t_input_is_gone());
+ while ((key == 0 || e_t_key_is_mouse_event(key)) && !e_t_input_is_gone());
  return(key);
 }
 #else
@@ -2556,6 +2599,9 @@ static int e_t_read_turn(int mode, WpeKeyDecEvent *ev);
 static void e_t_unread_key(int key);
 #if MOUSE
 static void e_t_owe_clicks(const MEVENT *mev);
+static int e_t_mouse_queue_push(const MEVENT *mev, int mods);
+static void e_t_mouse_queue_curses(void);
+static int e_t_mouse_take(int for_a_hold);
 #endif
 
 /**
@@ -3266,28 +3312,27 @@ static int e_t_mouse_wheel_key(mmask_t bstate)
 }
 
 /**
- * e_t_raw_mouse_key - Apply the SGR mouse report the decoder read.
+ * e_t_mouse_report_key - Take one mouse report into the ordered queue and
+ * hand out the oldest.
+ * @mev: the report, as curses gives it or as the decoder read it;
+ * @mods: the modifiers a raw report carried.
  *
- * ncurses folds an SGR report into a KEY_MOUSE event only when its terminfo
- * entry advertises an SGR-capable kmous; where it does not (FreeBSD's termcap
- * console, OpenBSD's base curses, vt220) the raw bytes reach the decoder
- * instead, so the mouse would silently do nothing.  The report is folded into
- * the persistent button state by e_t_mouse_apply_event(), as the KEY_MOUSE
- * path does, and answered as the mouse sentinel (-1), or the scroll key for a
- * wheel step, so e_t_getch() reports the event exactly as it does for that
- * path.  With a terminfo that folds the report, ncurses consumes it into
- * KEY_MOUSE and the decoder never sees one.
- * Return: the mouse sentinel or the wheel's scroll key.
+ * The one way a mouse report reaches the editor, curses' KEY_MOUSE and the
+ * decoder's raw SGR report alike.  The report joins the queue behind the ones
+ * before it, whatever curses still holds is read into the queue too, and the
+ * oldest goes out as the mouse sentinel (-1) or a wheel step's scroll key.
+ * What the user gets: every click acts, in the order it was made; a held
+ * button never reads the next click as its own.
+ * Return: the key, or 0 when the report is left to the next read for a key.
  */
-static int e_t_raw_mouse_key(void)
+static int e_t_mouse_report_key(const MEVENT *mev, int mods)
 {
- int wheel;
+ int key;
 
- e_t_mouse_apply_event(&s_t_raw_mouse);
- wheel = e_t_mouse_wheel_key(s_t_raw_mouse.bstate);
- if (wheel != 0)
-  return(wheel);
- return(-1);
+ e_t_mouse_queue_push(mev, mods);
+ e_t_mouse_queue_curses();
+ key = e_t_mouse_take(s_t_pointer_read);
+ return(key == E_T_MOUSE_DEFERRED ? 0 : key);
 }
 
 /**
@@ -3572,16 +3617,7 @@ static int e_t_curses_event_key(const WpeKeyDecEvent *ev)
   {
    MEVENT mev;
    if (getmouse(&mev) == OK)
-   {
-    int wheel;
-    e_t_mouse_apply_event(&mev);
-    if (!s_t_mouse_report_dropped)
-     e_t_owe_clicks(&mev);
-    wheel = e_t_mouse_wheel_key(mev.bstate);
-    if (wheel != 0)
-     return(wheel);
-    return(-1);
-   }
+    return(e_t_mouse_report_key(&mev, 0));
    return(0);
   }
 #endif
@@ -3599,22 +3635,17 @@ static int e_t_curses_event_key(const WpeKeyDecEvent *ev)
  * e_t_mouse_event_key - The editor's key for a raw SGR mouse report.
  * @ev: a MOUSE event.
  *
- * The report is applied as the report curses folds into KEY_MOUSE is, so the
- * two are one path.
+ * The report joins the ordered queue as the report curses folds into
+ * KEY_MOUSE does, so the two are one path (e_t_mouse_report_key).
  * Return: the pointer's -1, or a wheel step's scroll key.
  */
 static int e_t_mouse_event_key(const WpeKeyDecEvent *ev)
 {
- int key;
-
  s_t_raw_mouse.bstate = e_t_sgr_bstate(ev->button, ev->final);
  s_t_raw_mouse.x = ev->x - 1;     /* SGR coordinates are 1-based; cells are 0-based */
  s_t_raw_mouse.y = ev->y - 1;
  s_t_raw_mouse.z = 0;
- s_t_raw_mods = e_t_sgr_modifiers(ev->button);
- key = e_t_raw_mouse_key();
- s_t_raw_mods = 0;
- return(key);
+ return(e_t_mouse_report_key(&s_t_raw_mouse, e_t_sgr_modifiers(ev->button)));
 }
 
 /**
@@ -3688,6 +3719,96 @@ static void e_t_test_crash_hook(void)
 
 #if MOUSE
 /**
+ * e_t_mouse_queue_push - Keep a report to be handed out in its turn.
+ * @mev: the report; @mods: the modifiers a raw report carried.
+ * Return: 1 when it was kept, 0 when the queue is full.
+ */
+static int e_t_mouse_queue_push(const MEVENT *mev, int mods)
+{
+ int slot;
+
+ if (s_t_mouse_queue_n >= E_T_MOUSE_QUEUE_MAX)
+  return 0;
+ slot = (s_t_mouse_queue_head + s_t_mouse_queue_n) % E_T_MOUSE_QUEUE_MAX;
+ s_t_mouse_queue[slot] = *mev;
+ s_t_mouse_queue_mods[slot] = mods;
+ s_t_mouse_queue_n++;
+ return 1;
+}
+
+/**
+ * e_t_mouse_head_begins_click - Does the oldest queued report begin a click?
+ *
+ * A press, or a click curses folded, as against a motion or a release.
+ */
+static int e_t_mouse_head_begins_click(void)
+{
+ mmask_t begins = BUTTON1_PRESSED | BUTTON2_PRESSED | BUTTON3_PRESSED
+                | BUTTON1_CLICKED | BUTTON2_CLICKED | BUTTON3_CLICKED
+                | BUTTON1_DOUBLE_CLICKED | BUTTON2_DOUBLE_CLICKED
+                | BUTTON3_DOUBLE_CLICKED | BUTTON1_TRIPLE_CLICKED
+                | BUTTON2_TRIPLE_CLICKED | BUTTON3_TRIPLE_CLICKED;
+
+ return (s_t_mouse_queue[s_t_mouse_queue_head].bstate & begins) != 0;
+}
+
+/**
+ * e_t_mouse_queue_curses - Take every report curses has queued, in order.
+ *
+ * Two clicks and a key that reach the editor in one read end curses' mouse
+ * run at the key: it hands out the first report and keeps the rest in its
+ * own queue of a few slots, to be read, if ever, by a later getmouse, out of
+ * order, and past the eighth lost.  So the editor reads them all at once into
+ * its own queue, in the order they came, and the reads that follow take them
+ * from there (e_t_mouse_take).  What the user gets: every click acts, in the
+ * order it was made.
+ */
+static void e_t_mouse_queue_curses(void)
+{
+ MEVENT next;
+
+ while (s_t_mouse_queue_n < E_T_MOUSE_QUEUE_MAX && getmouse(&next) == OK)
+  e_t_mouse_queue_push(&next, 0);
+}
+
+/**
+ * e_t_mouse_take - Hand out the oldest queued report.
+ * @for_a_hold: the read is a held button's own.
+ *
+ * A hold reads the reports of its own press, so a report that begins another
+ * click is not its: once the button is up (read, or made up for a click
+ * curses folded) it stops there and the editor takes that click, in its
+ * place, at its next read for a key.
+ * Return: the mouse sentinel -1, a wheel step's scroll key, 0 when none was
+ * queued, E_T_MOUSE_DEFERRED when the oldest is left for the editor.
+ */
+static int e_t_mouse_take(int for_a_hold)
+{
+ while (s_t_mouse_queue_n > 0)
+ {
+  MEVENT mev;
+  int wheel;
+
+  if (for_a_hold && (s_t_pending_click_release || g_mouse_buttons == 0) &&
+      e_t_mouse_head_begins_click())
+   return E_T_MOUSE_DEFERRED;
+  mev = s_t_mouse_queue[s_t_mouse_queue_head];
+  s_t_raw_mods = s_t_mouse_queue_mods[s_t_mouse_queue_head];
+  s_t_mouse_queue_head = (s_t_mouse_queue_head + 1) % E_T_MOUSE_QUEUE_MAX;
+  s_t_mouse_queue_n--;
+  e_t_mouse_apply_event(&mev);
+  s_t_raw_mods = 0;
+  if (s_t_mouse_report_dropped)
+   continue;                 /* a report the ended hold owned: no key */
+  e_t_owe_clicks(&mev);
+  e_t_sequence_closed = 1;
+  wheel = e_t_mouse_wheel_key(mev.bstate);
+  return wheel != 0 ? wheel : -1;
+ }
+ return 0;
+}
+
+/**
  * e_t_clicks_in - How many clicks one curses mouse report stands for.
  * @bstate: the ncurses button state of the report.
  *
@@ -3735,24 +3856,26 @@ static void e_t_owe_clicks(const MEVENT *mev)
  * never takes the second as its own and every click reaches the handler of
  * the place it was made on.  The click is a press with its release owed, as
  * a click curses folded is.
- * Return: non-zero when a click was handed out (the reader answers the mouse
- * sentinel), 0 when none is owed.
+ * Return: the key a report handed out stands for (the mouse sentinel -1, or
+ * a wheel step's scroll key), 0 when none is owed.
  */
 static int e_t_replay_owed_click(void)
 {
  extern struct mouse e_mouse;
 
- if (s_t_clicks_owed <= 0)
-  return 0;
- s_t_clicks_owed--;
- g_mouse_buttons = s_t_owed_button;
- e_mouse.x = s_t_owed_x;
- e_mouse.y = s_t_owed_y;
- e_mouse.k = s_t_owed_mods;
- e_mouse.b = g_mouse_buttons;
- s_t_pending_click_release = 1;
- e_t_sequence_closed = 1;
- return 1;
+ if (s_t_clicks_owed > 0)
+ {
+  s_t_clicks_owed--;
+  g_mouse_buttons = s_t_owed_button;
+  e_mouse.x = s_t_owed_x;
+  e_mouse.y = s_t_owed_y;
+  e_mouse.k = s_t_owed_mods;
+  e_mouse.b = g_mouse_buttons;
+  s_t_pending_click_release = 1;
+  e_t_sequence_closed = 1;
+  return -1;
+ }
+ return e_t_mouse_take(0);
 }
 #endif
 
@@ -3768,9 +3891,11 @@ static int e_t_replay_owed_click(void)
  */
 static int e_t_owed_clicks_drop(void)
 {
- int owed = s_t_clicks_owed;
+ int owed = s_t_clicks_owed + s_t_mouse_queue_n;
 
  s_t_clicks_owed = 0;
+ s_t_mouse_queue_n = 0;
+ s_t_mouse_queue_head = 0;
  return owed;
 }
 
@@ -3818,8 +3943,11 @@ static int e_t_read_key(int mode)
  do
  {
 #if MOUSE
-  if (mode == E_T_READ_WAIT && e_t_replay_owed_click())
-   return(-1);
+  if (mode == E_T_READ_WAIT && (key = e_t_replay_owed_click()) != 0)
+   return(key);
+  if ((mode == E_T_READ_NO_WAIT || mode == E_T_READ_HOLD) &&
+      (key = e_t_mouse_take(1)) != 0)
+   return(key == E_T_MOUSE_DEFERRED ? 0 : key);
 #endif
   if (mode == E_T_READ_WAIT)
   {
@@ -3828,7 +3956,13 @@ static int e_t_read_key(int mode)
   }
   if (!e_t_read_turn(mode, &ev))
    return(0);
+#if MOUSE
+  s_t_pointer_read = (mode == E_T_READ_NO_WAIT || mode == E_T_READ_HOLD);
+#endif
   key = e_t_event_key(&ev);
+#if MOUSE
+  s_t_pointer_read = 0;
+#endif
   /* Each event taken closes the record: the next byte starts the next key's
      record, so a terminal's reply (CSI ?1u) is never shown as part of the key
      after it. */

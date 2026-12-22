@@ -164,6 +164,7 @@ K5|loop|we_fl_unix.c|WpeHandleFileManager|9|the File Manager's key loop: Esc lea
 K5|result|we_hfkt.c|e_num_kst|1|a dialog's Cancel button code; the result reads only Ok
 K5|word|we_keydec.c|keydec_esc_byte|1|the decoder tells a lone escape and an Alt chord from the start of a sequence
 K5|word|we_keydec.c|keydec_ground_byte|1|the decoder turns the escape byte into the state that tells them apart
+K5|word|we_keydec.c|keydec_utf8_byte|1|an escape inside a letter keeps the letter until the sequence shows whether it is a mouse report
 K5|word|we_keymap.c|wpe_key_code_char|2|names the key's code for the keymap's own table
 K5|word|we_keymap.c|wpe_key_from_csi_cp|1|tells the number 27 that starts a modifyOtherKeys report, not a key
 K5|word|we_keymap.c|wpe_key_from_sequence|1|tests the first byte of an input sequence for the escape byte that starts it

@@ -273,6 +273,51 @@ static void keydec_finish_character(WpeKeyDec *d)
 }
 
 /**
+ * keydec_hold_character - An Esc came inside a character: keep the character.
+ * @d: the machine, in the UTF-8 state.
+ *
+ * What the user gets: a mouse report that comes between the bytes of a
+ * letter acts, and the letter is whole after it.  Anything else that follows
+ * the Esc proves the character broken (keydec_break_held).
+ */
+static void keydec_hold_character(WpeKeyDec *d)
+{
+ d->held = 1;
+ d->held_cp = d->cp;
+ d->held_need = d->need;
+ d->held_minimum = d->minimum;
+}
+
+/**
+ * keydec_break_held - What followed the Esc is no mouse report: the held
+ * character was broken, and is one replacement character.
+ * @d: the machine.
+ */
+static void keydec_break_held(WpeKeyDec *d)
+{
+ if (!d->held)
+  return;
+ d->held = 0;
+ keydec_emit_character(d, WPE_TEXT_REPLACEMENT);
+}
+
+/**
+ * keydec_restore_held - A mouse report ended: the held character goes on.
+ * @d: the machine.
+ */
+static void keydec_restore_held(WpeKeyDec *d)
+{
+ if (!d->held)
+  return;
+ d->held = 0;
+ d->state = KEYDEC_UTF8;
+ d->deadline = NO_DEADLINE;
+ d->cp = d->held_cp;
+ d->need = d->held_need;
+ d->minimum = d->held_minimum;
+}
+
+/**
  * keydec_utf8_byte - What a byte is while a character is half arrived.
  * @d: the machine; @c: a byte.
  *
@@ -282,6 +327,13 @@ static void keydec_finish_character(WpeKeyDec *d)
  */
 static void keydec_utf8_byte(WpeKeyDec *d, int c)
 {
+ if (c == ESC_BYTE)
+ {
+  keydec_hold_character(d);
+  keydec_ground(d);
+  keydec_ground_byte(d, c);
+  return;
+ }
  if (keydec_is_continuation(c))
  {
   d->cp = (d->cp << CONT_BITS) | (c & CONT_VALUE_MASK);
@@ -331,6 +383,8 @@ static void keydec_begin_alt_character(WpeKeyDec *d, int lead)
  */
 static void keydec_esc_byte(WpeKeyDec *d, int c)
 {
+ if (c != INTRO_CSI)
+  keydec_break_held(d);
  if (c == ESC_BYTE)
  {
   keydec_wait_for_more(d, KEYDEC_ESC_ESC);
@@ -417,6 +471,7 @@ static void keydec_expire_state(WpeKeyDec *d)
 {
  int state = d->state;
 
+ keydec_break_held(d);
  if (state == KEYDEC_CSI_ENTRY || state == KEYDEC_SS3_ENTRY)
  {
   keydec_end_entry(d);
@@ -583,6 +638,8 @@ static void keydec_sequence_byte(WpeKeyDec *d, int c)
  */
 static void keydec_entry_byte(WpeKeyDec *d, int c)
 {
+ if (!(c == SGR_MARK && d->intro == INTRO_CSI))
+  keydec_break_held(d);
  if (c == SGR_MARK && d->intro == INTRO_CSI)
  {
   d->state = KEYDEC_MOUSE_SGR;
@@ -622,6 +679,7 @@ static void keydec_finish_report(WpeKeyDec *d, int final)
  ev.final = final;
  keydec_ground(d);
  keydec_put(d, &ev);
+ keydec_restore_held(d);
 }
 
 /**
@@ -651,10 +709,14 @@ static void keydec_mouse_byte(WpeKeyDec *d, int c)
   if (d->report_at == SGR_LAST_NUMBER)
    keydec_finish_report(d, c);
   else
+  {
    keydec_ground(d);       /* its end, with a number missing: no click */
+   keydec_break_held(d);
+  }
   return;
  }
  keydec_ground(d);
+ keydec_break_held(d);
  keydec_byte(d, c);
 }
 
@@ -692,6 +754,7 @@ static void keydec_curses_token(WpeKeyDec *d, int token)
  switch (d->state)
  {
   case KEYDEC_ESC:
+   keydec_break_held(d);
    keydec_ground(d);
    keydec_push_curses(d, token, WPE_MOD_ALT);
    return;

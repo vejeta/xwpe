@@ -565,6 +565,51 @@ static void rxvt_alt_up_is_alt_up(void)
 	chk("it differs from Up", seen.key[0] != wpe_key_code(WPE_KEY_UP, WPE_MOD_NONE), 1);
 }
 
+/* A mouse report between the bytes of a letter is the click, then the whole
+ * letter; anything else after the Esc proves the letter broken. */
+static void a_mouse_report_inside_a_letter_leaves_it_whole(void)
+{
+	WpeKeyDec d;
+	Seen seen;
+
+	wpe_keydec_reset(&d, 1);
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\xd1\x1b[<0;5;3M\x8f", 0, &seen);
+	chk("a report inside a letter: two events", seen.n, 2);
+	if (seen.n == 2) {
+		chk("the click first", seen.kind[0], WPE_KEYDEC_MOUSE);
+		chk("then the letter", seen.kind[1], WPE_KEYDEC_KEY);
+		chk("whole", seen.key[1], 0x44f);
+	}
+	chk("nothing half arrived", wpe_keydec_is_partial(&d), 0);
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\xe2\x82\x1b[<0;5;3M\x1b[<2;5;3m\xac", 0, &seen);
+	chk("two reports inside a letter: three events", seen.n, 3);
+	if (seen.n == 3) {
+		chk("the first click", seen.kind[0], WPE_KEYDEC_MOUSE);
+		chk("the release", seen.kind[1], WPE_KEYDEC_MOUSE);
+		chk("the letter, whole", seen.key[2], 0x20ac);
+	}
+
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\xd1\x1b[A\x8f", 0, &seen);
+	chk("an arrow inside a letter: the letter is broken first", seen.n >= 2, 1);
+	if (seen.n >= 2) {
+		chk("one replacement", seen.key[0], REPL);
+		chk("then the arrow", seen.kind[1], WPE_KEYDEC_KEY);
+	}
+
+	wpe_keydec_reset(&d, 1);
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\xd1\x1b", 0, &seen);
+	wpe_keydec_expire_now(&d);
+	drain(&d, &seen);
+	chk("a lone Esc inside a letter: the replacement, then Esc", seen.n, 2);
+	if (seen.n == 2)
+		chk("the replacement comes first", seen.key[0], REPL);
+}
+
 /* What is no key is no event, and what cannot continue a sequence is read on
  * its own: nothing of a dropped sequence is typed. */
 static void a_sequence_that_is_no_key_gives_nothing(void)
@@ -736,6 +781,7 @@ int main(void)
 	an_introducer_alone_is_what_it_was();
 	escape_every_split();
 	rxvt_alt_up_is_alt_up();
+	a_mouse_report_inside_a_letter_leaves_it_whole();
 	a_sequence_that_is_no_key_gives_nothing();
 	expire_now_gives_the_deadlines_key();
 	if (fails) {
