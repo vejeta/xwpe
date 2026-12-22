@@ -2128,6 +2128,14 @@ Changes
   each cut with a mark; the blank rows between them go when the screen is
   too short for them.  Use mine and Cancel are drawn and answer down to
   40 columns by 12 rows.  Rows: tests/test_startplan_gdb_apart.py.
+* The jump to an error lands on the character the compiler names with clang
+  too.  clang counts its column in bytes, gcc 11 and later in screen columns,
+  and on a line with an accented letter before the error the cursor stood a
+  few characters to the right of the blamed word when clang had built.  The
+  editor now reads the unit from what the compiler printed: clang's closing
+  line ("1 error generated."), else the caret the compiler drew under its
+  copy of the line.  With neither it counts screen columns, as before.
+  Rows: tests/test_position_writers.py.
 
 * The question a debug start asks, when its lines are more than the screen
   holds, always says why Run it is not offered.  The sentence was one of the

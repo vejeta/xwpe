@@ -74,7 +74,10 @@ program a terminal, its output still reaches Messages line by line and
 After compilation, errors appear in the Message Window.  Use
 @kbd{Alt-T} (Next Error) and @kbd{Alt-V} (Previous Error) to navigate
 between errors.  The cursor jumps to the error location in the source
-code, on the line and the column the compiler names.  These commands
+code, on the line and the column the compiler names.  The compiler
+counts that column in bytes (clang) or in screen columns (gcc 11 and
+later); the editor reads which from what the compiler printed, so the
+cursor stands on the blamed character after accented letters too.  These commands
 are also available from the @samp{Run} menu as @samp{Next Error} and
 @samp{Previous Error}.
 

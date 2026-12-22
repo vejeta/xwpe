@@ -8,6 +8,7 @@
 #include "messages.h"
 #include "edit.h"
 #include "we_rowread.h"
+#include "we_utf8.h"
 #include "WeExpArr.h"
 #include "we_ai.h"       /* AI assistant entry point (guarded by WPE_AI) */
 #include "we_buffer.h"
@@ -85,8 +86,14 @@ const char *e_get_start_symbol(void)
 /* One row of the error list.  x is the compiler's 1-based column (0 when it
    names none), y the Messages row Enter on which selects the entry (the
    first row of an include chain that leads to it), row the Messages row the
-   entry was read from, kind what the compiler called it. */
-struct ERR_LI  {  char *file, *text, *srch;  int x, y, line, row, kind;  } *err_li = NULL;
+   entry was read from, kind what the compiler called it, colunit what x
+   counts (E_COL_UNIT_*). */
+struct ERR_LI  {  char *file, *text, *srch;  int x, y, line, row, kind, colunit;  } *err_li = NULL;
+/* What a compiler's column counts: display columns (gcc 11 and later) or
+   bytes of the line (clang, gcc before 11, gcc told to). */
+#define E_COL_UNIT_DISPLAY 0
+#define E_COL_UNIT_BYTE    1
+#define E_COL_UNIT_UNKNOWN 2
 /* What a row of the error list is; both are counted when a build ends. */
 #define E_ROW_ERROR   0
 #define E_ROW_WARNING 1
@@ -4668,6 +4675,234 @@ static int e_err_column_index(int n)
  return(err_li[n].x - 1);
 }
 
+/**
+ * e_err_land_on_column - Put the cursor of @b, already on the error's line,
+ * on the character row @n's column names.
+ * @b: the source buffer; @n: a row of the error list.
+ *
+ * A column counted in display columns goes through the owner that walks
+ * tabs and wide characters; one counted in bytes goes to that byte, which
+ * the owner brings back to the start of the character it falls in.  The
+ * user's cursor is then on the compiler's token whichever unit the compiler
+ * counts in, also on a line with an accented letter before the error.
+ */
+static void e_err_land_on_column(BUFFER *b, int n)
+{
+ int col = e_err_column_index(n);
+
+ if (err_li[n].colunit == E_COL_UNIT_BYTE)
+  e_buffer_cursor_set(b, b->b.y, col);
+ else
+  e_buffer_cursor_set_col(b, b->b.y, col);
+}
+
+/* How many Messages rows after a compiler's message are searched for the
+   caret row its snippet ends with. */
+#define E_ERR_CARET_LOOKAHEAD 4
+
+/**
+ * e_err_caret_gutter - The bytes a caret row spends on a gutter.
+ * @row: the row's text; @len: its length.
+ *
+ * gcc writes its caret row as "      |    ^~~", a gutter of spaces and a bar
+ * that lines up with the line number column of the snippet above; clang
+ * writes no gutter.
+ * Return: the offset the row's own text starts at, 0 when it has no gutter.
+ */
+static int e_err_caret_gutter(const char *row, int len)
+{
+ int i = 0;
+
+ while (i < len && row[i] == ' ')
+  i++;
+ if (i < len && row[i] == '|')
+ {
+  i++;
+  if (i < len && row[i] == ' ')
+   i++;
+  return(i);
+ }
+ return(0);
+}
+
+/**
+ * e_err_caret_column - Where the caret of a caret row stands.
+ * @row: the row's text after its gutter; @len: its length.
+ * Return: the number of characters before the first caret, -1 when the row
+ * is no caret row (it holds a caret and nothing but caret marks and spaces).
+ */
+static int e_err_caret_column(const char *row, int len)
+{
+ int i, at = -1;
+
+ for (i = 0; i < len; i++)
+ {
+  if (row[i] == '^' && at < 0)
+   at = i;
+  else if (!strchr(" ^~+-<>|", row[i]))
+   return(-1);
+ }
+ return(at);
+}
+
+/**
+ * e_err_unit_from_caret - What a compiler counted its column in, read from
+ * the caret it drew under the same line.
+ * @snippet: the source line the compiler printed; @len: its length;
+ * @caret: the caret's display column in that line; @reported: the compiler's
+ * 1-based column.
+ *
+ * The caret stands where the compiler's own text shows the token, so the
+ * compiler cannot disagree with it: when the reported column is the caret's
+ * display column the compiler counts display columns, when it is the byte
+ * the caret stands over the compiler counts bytes.  A line whose text is the
+ * same in both units answers display (the landing is the same), and a tab
+ * before the caret or any other number gives no answer, because compilers
+ * draw a tab as spaces of their own choosing.
+ * Return: E_COL_UNIT_DISPLAY, E_COL_UNIT_BYTE or E_COL_UNIT_UNKNOWN.
+ */
+static int e_err_unit_from_caret(const char *snippet, int len, int caret,
+  int reported)
+{
+ int bytes = 0, cols = 0;
+ EUtf8Cluster cluster;
+
+ while (cols < caret && bytes < len)
+ {
+  if (snippet[bytes] == '\t')
+   return(E_COL_UNIT_UNKNOWN);
+  bytes += e_utf8_cluster_at((const unsigned char *)snippet + bytes,
+    len - bytes, &cluster);
+  cols += cluster.cols;
+ }
+ if (cols != caret)
+  return(E_COL_UNIT_UNKNOWN);
+ if (bytes == caret || reported - 1 == caret)
+  return(E_COL_UNIT_DISPLAY);
+ if (reported - 1 == bytes)
+  return(E_COL_UNIT_BYTE);
+ return(E_COL_UNIT_UNKNOWN);
+}
+
+/* The longest Messages row read for its caret or its closing line; a longer
+   row is no caret row and no closing row. */
+#define E_ERR_ROW_COPY_MAX 512
+
+/**
+ * e_err_row_copy - Copy Messages row @y, to read it as a string.
+ * @b: the Messages buffer; @y: the row; @dst: E_ERR_ROW_COPY_MAX bytes.
+ * Return: the row's length, -1 when it is too long to be read.
+ */
+static int e_err_row_copy(BUFFER *b, int y, char *dst)
+{
+ int len = wpe_row_len(b, y);
+
+ if (len >= E_ERR_ROW_COPY_MAX)
+  return(-1);
+ len = wpe_row_copy(b, y, 0, dst, len);
+ dst[len] = '\0';
+ return(len);
+}
+
+/**
+ * e_err_unit_of_message - What the compiler counted the column of the
+ * message at Messages row @y in, by the caret rows it printed.
+ * @b: the Messages buffer; @y: the row of the message; @reported: the
+ * compiler's 1-based column.
+ * Return: E_COL_UNIT_*; E_COL_UNIT_UNKNOWN when the compiler drew no caret.
+ */
+static int e_err_unit_of_message(BUFFER *b, int y, int reported)
+{
+ char snippet[E_ERR_ROW_COPY_MAX], row[E_ERR_ROW_COPY_MAX];
+ int r, last = y + E_ERR_CARET_LOOKAHEAD;
+ int gutter, caret, len, snippet_len;
+
+ for (r = y + 2; r <= last && r < b->mxlines; r++)
+ {
+  len = e_err_row_copy(b, r, row);
+  if (len < 0)
+   continue;
+  gutter = e_err_caret_gutter(row, len);
+  caret = e_err_caret_column(row + gutter, len - gutter);
+  if (caret < 0)
+   continue;
+  snippet_len = e_err_row_copy(b, r - 1, snippet);
+  if (snippet_len < gutter)
+   return(E_COL_UNIT_UNKNOWN);
+  return(e_err_unit_from_caret(snippet + gutter, snippet_len - gutter,
+    caret, reported));
+ }
+ return(E_COL_UNIT_UNKNOWN);
+}
+
+/**
+ * e_err_summary_row - Is this the row clang ends a build with, "1 error
+ * generated."?
+ * @row: the row's text; @len: its length.
+ */
+static int e_err_summary_row(const char *row, int len)
+{
+ int i = 0;
+
+ while (i < len && isdigit((unsigned char)row[i]))
+  i++;
+ if (i == 0 || i >= len)
+  return(0);
+ return(!strncmp(row + i, " error generated", 16) ||
+   !strncmp(row + i, " errors generated", 17) ||
+   !strncmp(row + i, " warning generated", 18) ||
+   !strncmp(row + i, " warnings generated", 19));
+}
+
+/**
+ * e_err_unit_of_compiler - Did clang write Messages?
+ * @b: the Messages buffer.
+ *
+ * clang counts bytes, always, and tells it is clang by its closing row ("2
+ * errors generated."), which gcc never writes.  Its caret cannot say the
+ * same, because it draws a tab as spaces that are not bytes.
+ * Return: E_COL_UNIT_BYTE for clang, E_COL_UNIT_UNKNOWN for any other.
+ */
+static int e_err_unit_of_compiler(BUFFER *b)
+{
+ char row[E_ERR_ROW_COPY_MAX];
+ int y, len;
+
+ for (y = 0; y < b->mxlines; y++)
+ {
+  len = e_err_row_copy(b, y, row);
+  if (len >= 0 && e_err_summary_row(row, len))
+   return(E_COL_UNIT_BYTE);
+ }
+ return(E_COL_UNIT_UNKNOWN);
+}
+
+/**
+ * e_err_set_units - Say what each of the entries @first to @last - 1 of the
+ * error list counts its column in.
+ * @b: the Messages buffer; @first, @last: the entries a message made;
+ * @compiler_unit: what e_err_unit_of_compiler said.
+ *
+ * Output that clang wrote counts bytes.  Any other compiler is read by the
+ * caret it drew, which tells gcc before 11 (bytes) from gcc 11 and later
+ * (screen columns) and a gcc told to count either; with no caret the column
+ * is taken as a screen column, which is what gcc counts by default.
+ */
+static void e_err_set_units(BUFFER *b, int first, int last, int compiler_unit)
+{
+ int k, unit;
+
+ for (k = first; k < last; k++)
+ {
+  unit = compiler_unit;
+  if (unit == E_COL_UNIT_UNKNOWN && err_li[k].x > 0)
+   unit = e_err_unit_of_message(b, err_li[k].row, err_li[k].x);
+  if (unit == E_COL_UNIT_UNKNOWN)
+   unit = E_COL_UNIT_DISPLAY;
+  err_li[k].colunit = unit;
+ }
+}
+
 /* Rows of context kept above the current error row when Messages scrolls
    to it. */
 #define E_ERR_ROW_CONTEXT 1
@@ -4819,9 +5054,10 @@ int e_show_error(int n, FENSTER *f)
  e_buffer_cursor_set(b, err_li[n].line - 1, 0);
  if (!err_li[n].srch)
  {
-  /* the compiler's column is a screen column: the owner walks tabs,
-     control and wide characters and lands on the character that has it */
-  e_buffer_cursor_set_col(b, b->b.y, e_err_column_index(n));
+  /* the compiler's column is a screen column or a byte, by the compiler:
+     the owner walks tabs, control and wide characters, or snaps the byte,
+     and lands on the character that has it */
+  e_err_land_on_column(b, n);
  }
  else
  {
@@ -5009,6 +5245,7 @@ static int e_p_scan_messages(FENSTER *f, BUFFER *b, struct e_p_run *run)
 {
  int i, j, k = 0, ret = 0, ctx_y = -1;
  int mark;
+ int compiler_unit = e_err_unit_of_compiler(b);
 
  for (i = 0; i < b->mxlines; i++)
  {
@@ -5073,6 +5310,7 @@ static int e_p_scan_messages(FENSTER *f, BUFFER *b, struct e_p_run *run)
    int k_before = k;
 
    ret = e_p_match_message(b, run, &i, &k, ret);
+   e_err_set_units(b, k_before, k, compiler_unit);
    e_p_attach_context(k_before, k, &ctx_y);
    if (!ret)
     ret = e_p_unmatched_row_verdict(wpe_row_text(b, i, 0));
@@ -11242,6 +11480,7 @@ static void e_p_file_hit(int k, WpeErrHit *hit, BUFFER *b)
  err_li[k].srch = hit->srch;
  hit->srch = NULL;
  err_li[k].x = hit->x;
+ err_li[k].colunit = E_COL_UNIT_DISPLAY;
  err_li[k].y = err_li[k].row = hit->row;
  err_li[k].kind = e_p_kind_of_hit(hit);
  err_li[k].text = MALLOC(strlen(wpe_row_text(b, hit->text_row, 0)) + 1);

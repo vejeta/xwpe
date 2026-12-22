@@ -81,6 +81,107 @@ def test_the_compiler_column_after_accented_letters_lands_on_the_token(tmp_path)
     assert text.splitlines()[2] == '    char *s = "ééé" Zundef_q;', text
 
 
+ALT_K = "\033k"            # Run > Execute Make
+ERROR_ROW = "t.c:3:%d: error: unknown type name 'undef_q'"
+SNIPPET = '    char *s = "ééé" undef_q;'
+CARET = " " * 20 + "^~~~~~~"
+GUTTER_SNIPPET = "    3 | " + SNIPPET[0:]
+GUTTER_CARET = "      | " + CARET
+DISPLAY_COLUMN = 21        # the token's column counted in screen columns
+BYTE_COLUMN = 24           # the same token counted in bytes: three `é` of two
+CLANG_END = "1 error generated."
+
+# What a compiler prints for the line of STRING_THEN_TOKEN_C: its message row,
+# the snippet and the caret when it draws them, and the row clang ends with.
+# gcc 11 and later count screen columns, gcc before 11 and clang count bytes;
+# the stand-in prints each one's real format, so no compiler of either kind
+# has to be installed.
+COMPILER_OUTPUTS = [
+    pytest.param(DISPLAY_COLUMN, [GUTTER_SNIPPET, GUTTER_CARET], False,
+                 id="gcc_11_screen_columns_with_a_caret"),
+    pytest.param(BYTE_COLUMN, [GUTTER_SNIPPET, GUTTER_CARET], False,
+                 id="gcc_10_bytes_with_a_caret"),
+    pytest.param(BYTE_COLUMN, [GUTTER_SNIPPET, GUTTER_CARET], True,
+                 id="clang_bytes_with_a_numbered_caret"),
+    pytest.param(BYTE_COLUMN, [SNIPPET, CARET], True,
+                 id="clang_bytes_with_a_plain_caret"),
+    pytest.param(BYTE_COLUMN, [], True, id="clang_bytes_without_a_caret"),
+    pytest.param(DISPLAY_COLUMN, [], False, id="gcc_screen_columns_without_a_caret"),
+]
+
+
+def _stand_in_build(tmp_path, column, drawn, clang):
+    """A Makefile whose recipe prints what a compiler printed and fails."""
+    rows = [ERROR_ROW % column] + drawn + ([CLANG_END] if clang else [])
+    (tmp_path / "out.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("all:\n\t@cat out.txt\n\t@false\n")
+
+
+# @scenario SC-edit-model-83
+@pytest.mark.parametrize("column, drawn, clang", COMPILER_OUTPUTS)
+def test_the_column_lands_on_the_token_in_the_unit_the_compiler_counted(
+        tmp_path, column, drawn, clang):
+    """The jump puts the cursor on `undef_q` whether the compiler counted
+    screen columns or bytes, read from its own caret row and, when it draws
+    none, from the row clang ends with; a letter typed there goes before the
+    token and the file stays UTF-8."""
+    _stand_in_build(tmp_path, column, drawn, clang)
+    with WpeSession(str(tmp_path), STRING_THEN_TOKEN_C, filename="t.c",
+                    cols=_wide_for_gcc_row(tmp_path), rows=60) as w:
+        w.key(ALT_K, delay=4.0)
+        assert wait_screen(w, "1 error", tmo=20), "\n".join(w.display())
+        w.key("Z", delay=0.5)
+        w.save()
+        with open(w.path, "rb") as fh:
+            data = fh.read()
+    assert data.decode("utf-8").splitlines()[2] == '    char *s = "ééé" Zundef_q;'
+
+
+TAB_SNIPPET = '\tchar *s = "ééé" undef_q;'
+TAB_SOURCE = "int main(void)\n{\n" + TAB_SNIPPET + "\n    return 0;\n}\n"
+TAB_BYTE_COLUMN = 21      # a tab, 15 characters, three `é` of two bytes
+
+
+# @scenario SC-edit-model-83
+def test_a_tab_before_the_token_is_read_in_the_unit_of_the_compiler_that_built(tmp_path):
+    """clang draws a tab as spaces of its own in the snippet, so its caret says
+    nothing about bytes; the row it ends with does, and the cursor still lands
+    on the token."""
+    rows = [ERROR_ROW % TAB_BYTE_COLUMN, "    " + TAB_SNIPPET[1:], " " * 20 + "^~~~~~~", CLANG_END]
+    (tmp_path / "out.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("all:\n\t@cat out.txt\n\t@false\n")
+    with WpeSession(str(tmp_path), TAB_SOURCE, filename="t.c",
+                    cols=_wide_for_gcc_row(tmp_path), rows=60) as w:
+        w.key(ALT_K, delay=4.0)
+        assert wait_screen(w, "1 error", tmo=20), "\n".join(w.display())
+        w.key("Z", delay=0.5)
+        w.save()
+        with open(w.path, "rb") as fh:
+            data = fh.read()
+    assert data.decode("utf-8").splitlines()[2] == '\tchar *s = "ééé" Zundef_q;'
+
+
+LATIN1_SOURCE = b"int main(void)\n{\n    char *s = \"\xe9\xe9\xe9\" undef_q;\n    return 0;\n}\n"
+
+
+# @scenario SC-edit-model-83
+def test_a_line_that_is_not_utf8_keeps_the_cursor_on_a_whole_place(tmp_path):
+    """A clang column counts the bytes of a Latin-1 line too; the jump lands
+    on the token and the letter typed there does not cut a character."""
+    rows = [ERROR_ROW % 21, "    char *s = \"\xe9\xe9\xe9\" undef_q;", CARET, CLANG_END]
+    (tmp_path / "out.txt").write_bytes("\n".join(rows).encode("latin-1") + b"\n")
+    (tmp_path / "Makefile").write_text("all:\n\t@cat out.txt\n\t@false\n")
+    with WpeSession(str(tmp_path), LATIN1_SOURCE, filename="t.c",
+                    cols=_wide_for_gcc_row(tmp_path), rows=60) as w:
+        w.key(ALT_K, delay=4.0)
+        assert wait_screen(w, "1 error", tmo=20), "\n".join(w.display())
+        w.key("Z", delay=0.5)
+        w.save()
+        with open(w.path, "rb") as fh:
+            data = fh.read()
+    assert data.splitlines()[2].endswith(b"Zundef_q;"), data
+
+
 def _messages_row_of(s, row_mark, needle):
     """(screen row, screen column), 1-based, of the last `needle` on the first
     screen row that shows `row_mark`."""
