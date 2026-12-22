@@ -412,6 +412,22 @@ static void test_nothing_past_unicode_has_columns(void)
   chk_int("a wide letter has width 2", e_utf8_scalar_cols(CP_CJK), 2);
 }
 
+/* A whole string is valid UTF-8 only when every character in it is. */
+static void test_a_whole_string_is_valid_utf8(void)
+{
+  chk_int("an empty string", e_utf8_string_is_valid(""), 1);
+  chk_int("ascii", e_utf8_string_is_valid("/tmp/a b"), 1);
+  chk_int("two, three and four byte characters",
+          e_utf8_string_is_valid("caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80"), 1);
+  chk_int("the last character, U+10FFFF", e_utf8_string_is_valid("\xf4\x8f\xbf\xbf"), 1);
+  chk_int("a Latin-1 letter alone", e_utf8_string_is_valid("caf\xe9"), 0);
+  chk_int("an overlong form", e_utf8_string_is_valid("a\xc0\x80z"), 0);
+  chk_int("a surrogate", e_utf8_string_is_valid("a\xed\xa0\x80z"), 0);
+  chk_int("a sequence cut at the end", e_utf8_string_is_valid("a\xe2\x82"), 0);
+  chk_int("U+110000", e_utf8_string_is_valid("\xf4\x90\x80\x80"), 0);
+  chk_int("a lead above F4", e_utf8_string_is_valid("\xf8\x88\x80\x80\x80"), 0);
+}
+
 int main(void)
 {
   if (setlocale(LC_ALL, UTF8_LOCALE) == NULL)
@@ -431,6 +447,7 @@ int main(void)
   test_an_invisible_character_is_not_a_mark();
   test_nothing_past_unicode_has_columns();
   test_no_mark_in_a_locale_that_knows_none();
+  test_a_whole_string_is_valid_utf8();
   if (fails)
   {
     printf("%d failures\n", fails);

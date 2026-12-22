@@ -1191,9 +1191,8 @@ static void case_embedded_listed(void)
  unlink(py);
 
  p = embedded_plan(ELF_PAYLOAD, ELF_PAYLOAD_LEN);
- expect_str("a file entry whose file is not there says so",
-            p->npath ? p->path[0].content : "", "emb.py\n(not found)\n");
- expect_int("and that is all there is to show", wpe_startplan_reads_too_long(p), 0);
+ expect_int("a section whose only file is not there lists nothing", p->npath, 0);
+ expect_int("so it asks nothing", wpe_startplan_reads_too_long(p), 0);
  wpe_startplan_free(p);
 
  p = embedded_plan(text_entry, sizeof text_entry - 1);

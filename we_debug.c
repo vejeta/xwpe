@@ -11263,7 +11263,7 @@ static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd,
   wpe_startplan_path(p, program, WPE_PATH_INPUT, e_d_prog_origin, E_D_PLAN_SOURCE_PROG,
                      NULL);
  if (!for_own)
-  wpe_startplan_tool_reads(p, tool);
+  wpe_startplan_tool_reads_of(p, tool, program);
  e_d_dap_plan_file(p);
  p->honest = 1;
  return(p);

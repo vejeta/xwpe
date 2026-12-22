@@ -2055,6 +2055,15 @@ Changes
   they set does not apply to that start.  Rows:
   tests/test_startplan_gdb_dap.py.
 
+* The question for gdb as a debug adapter (Rust over DAP) lists every file
+  gdb would load: the folder's .gdbinit, the scripts beside the program and
+  the ones inside it, as the console's start does, and it asks even when the
+  folder has no .gdbinit.  Run it used to run scripts the box never showed.
+  A program whose scripts are all absent (the one rustc names in every
+  program) lists nothing and asks nothing.  A .gdbinit changed while the box
+  is open is not run; the start is refused.  Rows:
+  tests/test_startplan_gdb_dap.py.
+
 * The question a debug start asks fits a short screen.  The frame, the
   question and the buttons keep their rows first, then the sentence that says
   why Run it is not offered, then your own setting, then the plan's lines,

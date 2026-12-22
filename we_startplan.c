@@ -14,6 +14,7 @@
 #include "we_places.h"
 #include "we_fmt.h"
 #include "we_read.h"
+#include "we_utf8.h"
 
 /* The nouns of a refusal; the plan says nothing of one, it reads less. */
 #define STARTPLAN_STARTUP_WHAT "start-up file"
@@ -1818,6 +1819,7 @@ const char *wpe_startplan_env_at(const WpeStartPlan *p, int index)
 }
 
 static const char *startplan_apart_breach(const WpeStartPlan *p);
+static const char *startplan_reads_changed(const WpeStartPlan *run);
 
 /**
  * startplan_refuse - Say why a step of a planned action did not start.
@@ -1876,6 +1878,8 @@ int wpe_startplan_start(WpeStartPlan *p, char *const argv[], const WpeStartIo *i
   return startplan_refuse(p, startplan_apart_breach(run), NULL);
  if (!wpe_startplan_covers(run, argv, &bad))
   return startplan_refuse(p, WPE_STARTPLAN_REFUSE_WORD, bad);
+ if ((bad = startplan_reads_changed(run)) != NULL)
+  return startplan_refuse(p, WPE_STARTPLAN_REFUSE_CHANGED, bad);
  for (n = 0; argv[n]; n++)
   ;
  if (!(words = calloc((size_t)n + 1, sizeof *words)))
@@ -2577,6 +2581,41 @@ static void startplan_read_startup(WpeStartPath *s, const char *full)
 }
 
 /**
+ * startplan_reads_changed - Does a start-up file the box showed read
+ * differently now?
+ * @run: the plan that runs.
+ *
+ * An adapter that starts in the program's folder reads the folder's files
+ * itself, when it starts, so a file edited while the box was open would run
+ * in its new form, unseen.  The console's start loads the text the box
+ * showed and cannot be caught this way.  Only a file shown whole is
+ * compared.
+ * Return: the file's path, or NULL when every one is as it was shown.
+ */
+static const char *startplan_reads_changed(const WpeStartPlan *run)
+{
+ WpeStartPath now;
+ const WpeStartPath *s;
+ int i, changed;
+
+ if (run->kind != WPE_START_DEBUG_ADAPTER)
+  return NULL;
+ for (i = 0; i < run->npath; i++)
+ {
+  s = &run->path[i];
+  if (s->role != WPE_PATH_READS || s->embedded || s->too_long || s->refused || !s->content)
+   continue;
+  memset(&now, 0, sizeof now);
+  startplan_read_startup(&now, s->resolved);
+  changed = !now.content || strcmp(now.content, s->content) != 0;
+  free(now.content);
+  if (changed)
+   return s->resolved;
+ }
+ return NULL;
+}
+
+/**
  * startplan_add_startup_at - List one start-up file, when it exists.
  * @p: the plan; @row: the table's row; @full: the file's path; @given: the
  * path the box shows; @name: its name, to tell the user's own by; @st:
@@ -3179,6 +3218,41 @@ static void startplan_embedded_text(WpeStartPath *s, const char *cwd, const char
 }
 
 /**
+ * startplan_embedded_dead - Would none of a program's embedded scripts load?
+ * @s: the path, its entries read.
+ *
+ * A text entry runs and a file that is there runs: each leaves a path to
+ * admit.  A section whose every file is absent runs nothing, so it is not
+ * listed and asks nothing, which keeps an ordinary Rust program's start
+ * without a question.  What cannot be read whole or is closed to reading is
+ * kept, since it is never run unseen.
+ * Return: 1 when nothing of it would load.
+ */
+static int startplan_embedded_dead(const WpeStartPath *s)
+{
+ return s->nadmit == 0 && !s->refused && !s->too_long;
+}
+
+/**
+ * startplan_path_pop - Forget the plan's last path, which was only a trial.
+ * @p: the plan.
+ */
+static void startplan_path_pop(WpeStartPlan *p)
+{
+ WpeStartPath *s = &p->path[p->npath - 1];
+ int a;
+
+ free(s->path);
+ free(s->root);
+ free(s->source);
+ free(s->content);
+ for (a = 0; a < s->nadmit; a++)
+  free(s->admit[a]);
+ free(s->admit);
+ p->npath--;
+}
+
+/**
  * startplan_add_embedded_startup - List the scripts gdb finds inside the
  * program, when it has a .debug_gdb_scripts section.
  * @p: the plan; @row: the table's row; @program: the program as the tool
@@ -3222,6 +3296,11 @@ static int startplan_add_embedded_startup(WpeStartPlan *p, const startplan_start
   s->too_long = 1;
  else
   startplan_embedded_text(s, startplan_base(p), real, raw, size);
+ if (startplan_embedded_dead(s))
+ {
+  startplan_path_pop(p);
+  return 0;
+ }
  startplan_trace("startplan reads %s %ld", shown, s->length);
  return 1;
 }
@@ -4308,45 +4387,6 @@ static int startplan_contain_apart(WpeStartPlan *p, const startplan_row *row, co
 #define STARTPLAN_PY_SPLIT      ':'
 
 /**
- * startplan_utf8_valid - Is @s well-formed UTF-8 (no overlong form, no
- * surrogate, nothing past U+10FFFF)?
- */
-static int startplan_utf8_valid(const char *s)
-{
- const unsigned char *u = (const unsigned char *)s;
- unsigned long cp;
- int more, i;
-
- while (*u)
- {
-  if (*u < 0x80)
-  {
-   u++;
-   continue;
-  }
-  if (*u >= 0xc2 && *u <= 0xdf)
-   more = 1, cp = *u & 0x1f;
-  else if (*u >= 0xe0 && *u <= 0xef)
-   more = 2, cp = *u & 0x0f;
-  else if (*u >= 0xf0 && *u <= 0xf4)
-   more = 3, cp = *u & 0x07;
-  else
-   return 0;
-  for (i = 1; i <= more; i++)
-  {
-   if ((u[i] & 0xc0) != 0x80)
-    return 0;
-   cp = (cp << 6) | (u[i] & 0x3f);
-  }
-  if ((more == 2 && (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff))) ||
-      (more == 3 && (cp < 0x10000 || cp > 0x10ffff)))
-   return 0;
-  u += more + 1;
- }
- return 1;
-}
-
-/**
  * startplan_names_not_utf8 - Does the plan name a folder or file whose name
  * is not valid UTF-8?
  */
@@ -4354,12 +4394,12 @@ static int startplan_names_not_utf8(const WpeStartPlan *p)
 {
  int i;
 
- if ((p->program_dir && !startplan_utf8_valid(p->program_dir)) ||
-     (p->cwd && !startplan_utf8_valid(p->cwd)))
+ if ((p->program_dir && !e_utf8_string_is_valid(p->program_dir)) ||
+     (p->cwd && !e_utf8_string_is_valid(p->cwd)))
   return 1;
  for (i = 0; i < p->npath; i++)
-  if (!startplan_utf8_valid(p->path[i].path) ||
-      (p->path[i].resolved && !startplan_utf8_valid(p->path[i].resolved)))
+  if (!e_utf8_string_is_valid(p->path[i].path) ||
+      (p->path[i].resolved && !e_utf8_string_is_valid(p->path[i].resolved)))
    return 1;
  return 0;
 }

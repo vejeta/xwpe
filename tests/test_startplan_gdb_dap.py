@@ -24,7 +24,7 @@ from host_tools import needs
 from wpe_driver import WpeSession, wait_screen
 from test_startplan_debug import (CTRL_G, ENTER, ESC, RUN_IT, USE_MINE, RAN_WAIT,
                                   SETTLE, BOX_WAIT, Folder, _debug_box, _own_line_joined,
-                                  _screen, _wait)
+                                  _plan_lines, _screen, _wait)
 
 pytestmark = needs("rustc", "gdb")
 
@@ -107,6 +107,64 @@ def test_gdb_dap_use_mine_keeps_out_the_scripts_gdb_would_load(tmp_path, route):
     assert started, "gdb never started after Use mine:\n" + folder.traced()
     assert not planted.exists(), "gdb loaded %s after Use mine" % name
     assert not folder.ran.exists(), "gdb read the folder's ./.gdbinit after Use mine"
+
+
+def _plant(folder, route):
+    """Put the script of @route in the folder; return the marker it touches."""
+    name, text = PLANTED[route]
+    marker = folder.home.parent / ("planted-" + route)
+    (folder.ws / name).write_text(text % str(marker))
+    return marker
+
+
+# @scenario SC-debug-115
+@pytest.mark.parametrize("route", sorted(PLANTED))
+@pytest.mark.parametrize("with_gdbinit", [True, False])
+def test_gdb_dap_the_box_names_the_scripts_run_it_would_run(tmp_path, route, with_gdbinit):
+    """A script beside the program, or the one rustc names, is listed and
+    asked about, with or without a ./.gdbinit in the folder; the question
+    names it, and Run it is what runs it."""
+    folder = DapFolder(tmp_path)
+    if not with_gdbinit:
+        (folder.ws / ".gdbinit").unlink()
+    marker = _plant(folder, route)
+    name = PLANTED[route][0]
+    with folder.session() as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        asked = _wait(s, lambda: any(name in l for l in _plan_lines(folder)), BOX_WAIT)
+        screen = _screen(s)
+        s.key(RUN_IT, delay=0.8)
+        ran = _wait(s, marker.exists, STOP_S)
+    assert asked, "the box did not name %s:\n%s" % (name, screen)
+    assert ran, "Run it did not run the script it showed:\n" + folder.traced()
+
+
+# @scenario SC-debug-115
+def test_gdb_dap_an_ordinary_rust_program_asks_nothing(tmp_path):
+    """rustc names a script in every program it makes, and the file is not
+    in the folder: nothing would load, so nothing is listed or asked."""
+    folder = DapFolder(tmp_path)
+    (folder.ws / ".gdbinit").unlink()
+    with folder.session() as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        started = _wait(s, folder.home_ran.exists, STOP_S)
+        s._drain(SETTLE)
+    assert started, "gdb never started:\n" + folder.traced()
+    assert "startcmd ask" not in folder.traced(), folder.traced()
+
+
+# @scenario SC-debug-115
+def test_gdb_dap_a_gdbinit_changed_while_the_box_is_open_does_not_run(tmp_path):
+    """gdb reads ./.gdbinit itself when it starts: a file edited after the
+    box showed it is not what the user chose, so the start is refused."""
+    folder = DapFolder(tmp_path)
+    with folder.session() as s:
+        _debug_box(s, BOX_TITLE)
+        (folder.ws / ".gdbinit").write_text("shell %s\n# changed\n" % folder.touch_line())
+        s.key(RUN_IT, delay=0.8)
+        s._drain(SETTLE * 2)
+    assert not folder.ran.exists(), "the changed file ran"
+    assert "a start-up file changed after the box showed it" in folder.traced(), folder.traced()
 
 
 # @scenario SC-debug-115

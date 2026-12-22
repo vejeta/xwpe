@@ -13,6 +13,7 @@
 #ifndef WE_UTF8_H
 #define WE_UTF8_H
 
+#include <string.h>
 #include <wchar.h>
 
 /* The C test that links the owner of the text alone is built before the
@@ -365,6 +366,32 @@ static inline int e_utf8_scalar_at(const unsigned char *s, int avail, int *cp)
  if (e_utf8_scalar_is_valid(v, n))
   *cp = v;
  return(n);
+}
+
+/**
+ * e_utf8_string_is_valid - Is the whole string well-formed UTF-8?
+ * @s: a NUL-terminated string.
+ *
+ * Every character is read as e_utf8_scalar_at reads it, so a stray byte, a
+ * cut sequence, an overlong form, a surrogate and a character past U+10FFFF
+ * all make it invalid.  For a name that must reach a program that takes only
+ * UTF-8 (a path, a folder).
+ * Return: 1 when it is, 0 when it is not.
+ */
+static inline int e_utf8_string_is_valid(const char *s)
+{
+ const unsigned char *u = (const unsigned char *)s;
+ int left = (int)strlen(s), cp, n;
+
+ while (left > 0)
+ {
+  n = e_utf8_scalar_at(u, left, &cp);
+  if (cp == E_UTF8_NO_CHARACTER)
+   return(0);
+  u += n;
+  left -= n;
+ }
+ return(1);
 }
 
 /**

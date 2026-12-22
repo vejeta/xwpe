@@ -123,6 +123,7 @@
 /* What a refusal says. */
 #define WPE_STARTPLAN_REFUSE_OPTION "a folder value cannot be an option"
 #define WPE_STARTPLAN_REFUSE_WORD   "a word the plan did not show"
+#define WPE_STARTPLAN_REFUSE_CHANGED "a start-up file changed after the box showed it"
 #define WPE_STARTPLAN_REFUSE_JUDGE  "the plan was not approved"
 #define WPE_STARTPLAN_REFUSE_INPUT  "not sent: a value with a line break"
 #define WPE_STARTPLAN_REFUSE_CARRIER "a folder value cannot carry a command"
