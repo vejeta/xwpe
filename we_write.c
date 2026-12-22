@@ -665,10 +665,13 @@ static int write_mode_check_descriptor(WriteModeTarget *t)
  * The name is looked at again, never the errno.  A link, a socket or any
  * other file put where the file was is another file under the name:
  * refused with ESTALE and never worked around, the same on every system,
- * whatever each one calls the refusal.  Only when it is still the file
- * the user named does a system saying "not for you" (EACCES, EPERM) send it
- * to the name.  When nothing is at the name the open's errno stands: a
- * closed parent folder is not "another file".
+ * whatever each one calls the refusal.  While the name still leads to the
+ * file the user was shown, the change goes to the name, whatever this system
+ * called the refusal of the open: a file with no read bit whose text is busy
+ * because the program runs (ETXTBSY), a full descriptor table (EMFILE) and a
+ * device that is not there (ENXIO) all leave a file the owner may still
+ * change.  When nothing is at the name the open's errno stands: a closed
+ * parent folder is not "another file", and there is nothing to change.
  */
 static int write_mode_open_failed(WriteModeTarget *t, int err)
 {
@@ -679,7 +682,7 @@ static int write_mode_open_failed(WriteModeTarget *t, int err)
   t->replaced = 1;
   return(ESTALE);
  }
- if (now == WRITE_NAME_SAME && (err == EACCES || err == EPERM))
+ if (now == WRITE_NAME_SAME)
   return(0);
  return(err);
 }

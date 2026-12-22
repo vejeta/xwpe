@@ -1227,6 +1227,9 @@ static char open_fail_at[512];    /* the next open of this name, after any swap 
                                      the refusal of a link or a socket (EMLINK, EFTYPE,
                                      EOPNOTSUPP) */
 static int  open_fail_with;
+static int  open_fail_write_only;  /* 1: only a write-only open of that name fails, so the
+                                     read-only one fails as the file's own mode says and the
+                                     retry meets the armed word (a running program's ETXTBSY) */
 static char open_append_at[512];  /* the file gains a byte just before its next read-only open:
                                      the moment between the owner opening the file it will
                                      overwrite and reading it for its safety copy, in which
@@ -1311,9 +1314,11 @@ static int open_hooked(const char *path, int flags, mode_t mode)
    fclose(planted);
   }
  }
- if (open_fail_at[0] != '\0' && strcmp(path, open_fail_at) == 0)
+ if (open_fail_at[0] != '\0' && strcmp(path, open_fail_at) == 0 &&
+     (!open_fail_write_only || (flags & O_ACCMODE) == O_WRONLY))
  {
   open_fail_at[0] = '\0';
+  open_fail_write_only = 0;
   errno = open_fail_with;
   return(-1);
  }
@@ -4070,6 +4075,63 @@ static void test_set_perm_on_a_file_that_cannot_be_opened_goes_by_name(void)
  chk_int("the mode, with its bit", mode_of("z"), 02600);
  chk_int("by name", fakechmod_by_name, 1);
  chk_int("the name was not unreached", k.unreached, 0);
+}
+
+/* A program that runs and has no read bit: the read-only open is refused for
+   the mode and the write-only retry because its text is busy, which Linux
+   calls ETXTBSY.  The name still leads to the file the dialog was shown, so
+   the mode is changed by name.  Mutation that turns it red: the errno of the
+   open decides which refusals go to the name. */
+static void test_set_perm_on_a_running_program_with_no_read_bit_goes_by_name(void)
+{
+ WpeModeKept k;
+ char p[512];
+
+ make_dir();
+ if (!test_premise(test_premise_file_0200_is_unreadable(dir), "a running program is changed by name",
+                   "this user reads a file that has no read bit"))
+  return;
+ put_file("run", "x\n", 0111);
+ path_of(p, sizeof p, "run");
+ snprintf(open_fail_at, sizeof open_fail_at, "%s", p);
+ open_fail_with = ETXTBSY;
+ open_fail_write_only = 1;
+ fakechmod_count_reset();
+ chk_int("changed", wpe_write_set_perm(p, NULL, 0600, &k), 0);
+ open_fail_at[0] = '\0';
+ open_fail_write_only = 0;
+ chk_int("the mode", mode_of("run"), 0600);
+ chk_int("by name", fakechmod_by_name, 1);
+ chk_int("not said to be replaced", k.replaced, 0);
+}
+
+/* Whatever this system calls the refusal of the open, a file that is still
+   the one the dialog was shown is changed by name: a program that runs
+   (ETXTBSY), a descriptor table that is full (EMFILE), a device that is not
+   there (ENXIO).  Mutation that turns it red: a list of the words that may
+   go to the name. */
+static void test_set_perm_on_an_unopenable_file_goes_by_name_whatever_the_word(void)
+{
+ static const int words[] = { ETXTBSY, EMFILE, ENXIO };
+ WpeModeKept k;
+ char p[512];
+ size_t i;
+
+ make_dir();
+ path_of(p, sizeof p, "f");
+ for (i = 0; i < sizeof words / sizeof words[0]; i++)
+ {
+  put_file("f", "x\n", 0644);
+  snprintf(open_fail_at, sizeof open_fail_at, "%s", p);
+  open_fail_with = words[i];
+  fakechmod_count_reset();
+  chk_int("changed", wpe_write_set_perm(p, NULL, 0600, &k), 0);
+  open_fail_at[0] = '\0';
+  chk_int("the mode", mode_of("f"), 0600);
+  chk_int("by name", fakechmod_by_name, 1);
+  chk_int("not said to be replaced", k.replaced, 0);
+  unlink(p);
+ }
 }
 
 /* A link put under the name after the dialog looked at the file is not
@@ -7686,6 +7748,8 @@ int main(void)
  test_set_perm_changes_the_mode_by_descriptor();
  test_set_perm_on_a_write_only_file_uses_the_write_descriptor();
  test_set_perm_on_a_file_that_cannot_be_opened_goes_by_name();
+ test_set_perm_on_a_running_program_with_no_read_bit_goes_by_name();
+ test_set_perm_on_an_unopenable_file_goes_by_name_whatever_the_word();
  test_set_perm_does_not_follow_a_link_put_in_place();
  test_set_perm_does_not_change_a_file_that_took_the_name();
  test_a_link_swapped_in_before_a_change_by_name_is_reported();

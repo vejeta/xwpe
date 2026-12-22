@@ -1946,7 +1946,11 @@ did reach a file that was swapped in during the call itself, the sentence says
 that what held the name may have been changed.  Linux refuses to change the
 permissions of a link, so there nothing was changed; the BSDs and macOS give
 the link its own permissions, so there the sentence says it may have been
-changed.  The reason:
+changed.  A file that cannot be opened at all (a program that is running, or
+a file this user may neither read nor write) is changed by its name once the
+name is proved to still lead to the file the dialog showed, whatever the
+system called the refusal of the open, so the change is made and not
+reported as a failure.  The reason:
 changing who may read a file must not change who it runs as, a bit that is
 lost must not be lost in silence, and a name that changes hands must not make
 another file a program.  Ctrl-F9 on a shell script makes it executable on the

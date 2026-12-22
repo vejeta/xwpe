@@ -2813,9 +2813,10 @@ Changes
   named, whose target alone was replaced, is still called another file.
   The same word is used on every system, whatever error the system gave
   for the swapped-in file.
-  A file you can write but not read, or a
-  folder you cannot read, is still changed, and a link you named is
-  followed once.  Ctrl-F9 on a shell script makes it executable on the file
+  A file that cannot be opened at all (a program that is running, a file
+  you may neither read nor write), or a folder you cannot read, is still
+  changed, and a link you named is followed once.  Ctrl-F9 on a shell
+  script makes it executable on the file
   it opened, keeping the special bits the script had, and never through a
   link that takes the name while the change is made, nor when another file
   has taken the script's name since the window read it.
