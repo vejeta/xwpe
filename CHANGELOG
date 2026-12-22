@@ -2515,6 +2515,14 @@ Changes
   pkg_add needs.  Rows: tests/check-install-script.sh,
   tests/check-install-pages.sh.
 
+* The box Alt-X asks can be answered on any screen the editor runs on.  On
+  a screen under 67 columns its three buttons took no key but Esc; now they
+  stand one under the other, the lines are cut to the width, and on a screen
+  too small to draw the box S, Q, Esc and Enter still answer it.  A resize
+  while the box is open no longer makes it ask the same question again: the
+  box asks again only when the work changed, not when its words were cut
+  differently.  Rows: tests/test_editor_end.py.
+
 * Windows File > New made are no longer written over each other.  Three new
   windows typed in and quit with "Save all and quit" left one file Noname
   holding the last text, its backup the one before, and the first text

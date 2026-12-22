@@ -855,9 +855,9 @@ int e_error(char *text, int sw, FARBE *f)
  * user could only press Esc.  The lines that do not fit are left out and the
  * last one shown says so with "...", so Yes and No are always on the screen.
  */
-static void e_message_fit_rows(char **s, int *anz)
+static void e_message_fit_rows(char **s, int *anz, int reserved)
 {
- int room = MAXSLNS - E_MESSAGE_FRAME_ROWS;
+ int room = MAXSLNS - E_MESSAGE_FRAME_ROWS - reserved;
  int i;
 
  if (room < 1)
@@ -996,12 +996,12 @@ static int e_message_box_refused_by_test(void)
 #define E_MESSAGE_NOT_DRAWN (-1)
 
 /**
- * e_message_button_x - The column of one button of a table.
+ * e_message_row_x - The column of one button of a table in one row.
  * @t: the table; @i: the button; @w: the frame's width.
  * Return: the first button at the left, the last at the right, a button
  * between them (or a lone one) in the middle.
  */
-static int e_message_button_x(const E_MsgTable *t, int i, int w)
+static int e_message_row_x(const E_MsgTable *t, int i, int w)
 {
  int len = (int)strlen(t->button[i].label);
 
@@ -1064,19 +1064,19 @@ static int e_message_buttons_overlap(const E_MsgTable *t, int w)
 
  for (i = 1; i < t->count; i++)
  {
-  end = e_message_button_x(t, i - 1, w) + (int)strlen(t->button[i - 1].label);
-  if (end + E_MSG_BUTTONS_GAP > e_message_button_x(t, i, w))
+  end = e_message_row_x(t, i - 1, w) + (int)strlen(t->button[i - 1].label);
+  if (end + E_MSG_BUTTONS_GAP > e_message_row_x(t, i, w))
    return(1);
  }
  return(0);
 }
 
 /**
- * e_message_buttons_width - The columns a table's buttons need in one row.
+ * e_message_row_width - The columns a table's buttons need in one row.
  * @t: the table.
  * Return: the room from the frame's left edge to its right.
  */
-static int e_message_buttons_width(const E_MsgTable *t)
+static int e_message_row_width(const E_MsgTable *t)
 {
  int i, w = E_MSG_BUTTONS_LEFT + E_MSG_BUTTONS_RIGHT;
 
@@ -1085,6 +1085,53 @@ static int e_message_buttons_width(const E_MsgTable *t)
  while (e_message_buttons_overlap(t, w))
   w++;
  return(w);
+}
+
+/* The columns the screen keeps free beside a message box's frame. */
+#define E_MSG_SCREEN_MARGIN 2
+
+/**
+ * e_message_stacked - Do the buttons go one under the other?
+ * @t: the table.
+ * Return: 1 when their row is wider than the screen holds, else 0.
+ *
+ * What the user gets: at any size the editor runs at every button is drawn
+ * and works.  On a screen too narrow for the row they stand one under the
+ * other, each centred.
+ */
+static int e_message_stacked(const E_MsgTable *t)
+{
+ return(t->count > 1 && e_message_row_width(t) > MAXSCOL - E_MSG_SCREEN_MARGIN);
+}
+
+/**
+ * e_message_buttons_width - The columns a table's buttons need.
+ * @t: the table.
+ * Return: the room from the frame's left edge to its right: the row, or the
+ * widest button when they are stacked.
+ */
+static int e_message_buttons_width(const E_MsgTable *t)
+{
+ int i, widest = 0;
+
+ if (!e_message_stacked(t))
+  return(e_message_row_width(t));
+ for (i = 0; i < t->count; i++)
+  if ((int)strlen(t->button[i].label) > widest)
+   widest = (int)strlen(t->button[i].label);
+ return(widest + E_MSG_BUTTONS_LEFT + E_MSG_BUTTONS_RIGHT);
+}
+
+/**
+ * e_message_button_x - The column of one button of a table.
+ * @t: the table; @i: the button; @w: the frame's width.
+ * Return: its place in the row, or centred when the buttons are stacked.
+ */
+static int e_message_button_x(const E_MsgTable *t, int i, int w)
+{
+ if (e_message_stacked(t))
+  return((w - (int)strlen(t->button[i].label)) / 2);
+ return(e_message_row_x(t, i, w));
 }
 
 /**
@@ -1119,12 +1166,19 @@ static int e_message_table_answer(const E_MsgTable *t, int ret)
  */
 static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
 {
- int i, w = o->xe - o->xa;
+ int i, y, nc, w = o->xe - o->xa, last = o->ye - o->ya - 2;
 
  for (i = 0; i < t->count; i++)
-  e_add_bttstr(e_message_button_x(t, i, w), o->ye - o->ya - 2,
-               t->button[i].key == WPE_ESC ? -1 : 0, t->button[i].key,
+ {
+  y = last;
+  if (e_message_stacked(t))
+   y = last - (t->count - 1 - i);
+  nc = 0;
+  if (t->button[i].key == WPE_ESC)
+   nc = -1;
+  e_add_bttstr(e_message_button_x(t, i, w), y, nc, t->button[i].key,
                (char *)t->button[i].label, NULL, o);
+ }
 }
 
 /**
@@ -1146,7 +1200,7 @@ static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
 static int e_message_box(const E_MsgTable *t, const char *title, char *str,
                          FENSTER *f, int crsw, int series, E_MsgCheck *check)
 {
- int i, ret, mxlen = 0, anz = 0, rows;
+ int i, ret, mxlen = 0, anz = 0, rows, below = 0;
  char **s;
  W_OPTSTR *o = e_init_opt_kst(f);
 
@@ -1156,17 +1210,17 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
  /* Only the Yes/No/Cancel question is one the program opened for the user and so waits for a quiet
     second; the quit question is one the user asked for, and his next press answers it. */
  o->guarded = e_message_box_guarded(t == &e_msg_ask, series);
+ if (e_message_stacked(t))
+  below = t->count - 1;               /* the buttons stand one under the other */
+ if (check != NULL)
+  below++;                            /* and a check box has its own row */
  s = StringToStringArray(str, &mxlen, e_message_box_min_width(o->guarded), &anz);
- e_message_fit_rows(s, &anz);
+ e_message_fit_rows(s, &anz, below);
  if (mxlen + E_MSG_FRAME_COLS < e_message_buttons_width(t))
   mxlen = e_message_buttons_width(t) - E_MSG_FRAME_COLS;
- rows = anz;
- if (check != NULL)
- {
-  rows++;
-  if (mxlen < wpe_fit_cells(check->label) + E_MSG_CHECK_COLS)
-   mxlen = wpe_fit_cells(check->label) + E_MSG_CHECK_COLS;
- }
+ rows = anz + below;
+ if (check != NULL && mxlen < wpe_fit_cells(check->label) + E_MSG_CHECK_COLS)
+  mxlen = wpe_fit_cells(check->label) + E_MSG_CHECK_COLS;
 
  o->ye = MAXSLNS - 6;
  o->ya = o->ye - rows - 5;
@@ -4005,6 +4059,25 @@ static int e_quit_line_cells(void)
  return(cells);
 }
 
+/* The room a check box's words keep free for its mark and the frame. */
+#define E_QUIT_CHECK_ROOM 20
+#define E_QUIT_CHECK_CELLS_MIN 10
+
+/**
+ * e_quit_check_cells - The widest the words of the quit box's check box may be.
+ * Return: what the screen holds beside its mark and the frame.
+ */
+static int e_quit_check_cells(void)
+{
+ int cells = MAXSCOL - E_QUIT_CHECK_ROOM;
+
+ if (cells < E_QUIT_CHECK_CELLS_MIN)
+  cells = E_QUIT_CHECK_CELLS_MIN;
+ if (cells > E_QUIT_LINE_CELLS_MAX)
+  cells = E_QUIT_LINE_CELLS_MAX;
+ return(cells);
+}
+
 /**
  * e_unsaved_count - How many windows have text a quit would lose.
  * Return: their number.  Only reads: the loop may call it at any time.
@@ -4020,6 +4093,43 @@ static int e_unsaved_count(void)
   if (e_window_has_unsaved_work(cn->f[i]))
    n++;
  return(n);
+}
+
+/* The start and the step of the hash the mark of the unsaved windows is. */
+#define E_MARK_START 5381UL
+#define E_MARK_STEP  33UL
+
+/** Fold the bytes of @text into the hash @h. */
+static unsigned long e_mark_text(unsigned long h, const char *text)
+{
+ if (text == NULL)
+  return(h);
+ while (*text)
+  h = h * E_MARK_STEP + (unsigned char)*text++;
+ return(h);
+}
+
+/**
+ * e_unsaved_mark - A number that names the unsaved windows themselves.
+ * Return: a hash of each unsaved window's folder, name and identity, so the
+ * quit asks again when another window is unsaved at the same count, and
+ * never because a resize cut the line that names them differently.
+ */
+static unsigned long e_unsaved_mark(void)
+{
+ ECNT *cn = WpeEditor;
+ unsigned long h = E_MARK_START;
+ int i;
+
+ for (i = 1; cn != NULL && i <= cn->mxedt; i++)
+ {
+  if (!e_window_has_unsaved_work(cn->f[i]))
+   continue;
+  h = e_mark_text(h, cn->f[i]->dirct);
+  h = e_mark_text(h, cn->f[i]->datnam);
+  h = h * E_MARK_STEP + (unsigned long)(uintptr_t)cn->f[i];
+ }
+ return(h);
 }
 
 /**
@@ -4053,8 +4163,8 @@ static void e_unsaved_say(char *out, size_t n, int count)
   if (wpe_write_window_has_no_name(cn->f[i]))
    need += wpe_fit_cells(E_QUIT_NO_NAME);
   reserve = (count - shown > 1) ? E_QUIT_MORE_CELLS : 0;
-  if (shown > 0 && need + reserve > room)
-   break;
+  if (need + reserve > room)
+   break;                    /* the count stays whole; names go while they do not fit */
   if (shown == 0)
    wpe_fmt_add(&text, " %s", name);
   else
@@ -4063,7 +4173,7 @@ static void e_unsaved_say(char *out, size_t n, int count)
    wpe_fmt_add(&text, E_QUIT_NO_NAME);
   shown++;
  }
- if (shown < count)
+ if (shown > 0 && shown < count)
   wpe_fmt_add(&text, ", and %d more", count - shown);
  if (wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED)
   out[0] = '\0';
@@ -4196,7 +4306,7 @@ static WpeEndworkAnswer e_endwork_box_list(WpeEndworkQuestion *q, FENSTER *over)
   (void)wpe_fit_start(line, sizeof line, q->lines[i], e_quit_line_cells());
   if (i == q->choice_at)
   {
-   memcpy(check_label, line, sizeof check_label);
+   (void)wpe_fit_start(check_label, sizeof check_label, line, e_quit_check_cells());
    check_arg = &check;
    continue;
   }
@@ -4260,7 +4370,8 @@ static void e_endwork_register_windows(void)
   .fate = WPE_ENDWORK_SAVED,
   .count = e_unsaved_count,
   .say = e_unsaved_say,
-  .settle = e_unsaved_settle
+  .settle = e_unsaved_settle,
+  .mark = e_unsaved_mark
  };
 
  wpe_endwork_voice_set(e_endwork_voice);

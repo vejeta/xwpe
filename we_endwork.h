@@ -58,7 +58,10 @@ typedef enum {
    is for a KEPT or an ENDED kind and leaves on disk what the next start
    finds again (never for a SAVED one, whose @settle does that); @ended_by is
    required of an ENDED kind and names the function of the editor's teardown
-   that ends it.
+   that ends it.  @mark is optional and only reads: a number that changes when
+   the work itself changes at the same count (another file is unsaved, not the
+   one the user saw), so the owner asks again about work and never about the
+   words that show it, which a resize cuts differently.
    A kind is written with named fields, one kind per initializer: the static
    check (tests/check-session-end.sh, clause C10) reads the names. */
 typedef struct {
@@ -69,6 +72,7 @@ typedef struct {
  int  (*settle)(int answer);
  void (*keep)(void);
  const char *ended_by;
+ unsigned long (*mark)(void);
 } WpeEndworkKind;
 
 /* The id of the one kind whose single item keeps the box the editor has

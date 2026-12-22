@@ -873,6 +873,14 @@ only after you answer, and only if it is ticked.  With the option to
 empty it automatically, nothing is asked and the entries are deleted as
 the editor ends.
 
+The box fits the screen it is on: where its three buttons do not fit side
+by side (under about 67 columns) they stand one under the other, and its
+lines are cut to the width.  Where the screen is too small to draw it whole,
+every button still answers by its letter, @kbd{S}, @kbd{Q} and @kbd{Esc}, and
+@kbd{Enter} presses the default.  Resizing the screen while the box is open
+does not make it ask again: it asks again only when the work itself changed,
+for instance another file became unsaved.
+
 If a file cannot be written, the box that reports it names the file, the
 editor stays open, and the files that were written are no longer waiting.
 A window with no name (text that came from a pipe, or a window File > New

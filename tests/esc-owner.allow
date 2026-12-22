@@ -192,7 +192,7 @@ K5|loop|we_opt.c|e_opt_activate_button|2|the dialog's key router: Esc is its Can
 K5|result|we_opt.c|e_opt_box_show|1|returns the box's result code
 K5|loop|we_opt.c|e_opt_box_wait_key|1|the box's own key wait: Esc leaves it
 K5|result|we_opt.c|e_opt_cancel|2|writes the dialog's cancelled result
-K5|result|we_opt.c|e_opt_hold_clipped|2|reads the clipped box's result, not a key
+K5|result|we_opt.c|e_opt_hold_clipped|3|reads the clipped box's result, and answers a question by the Cancel button's code, not a key
 K5|loop|we_opt.c|e_opt_kst_run|5|the dialog's key loop: Esc is the box's Cancel
 K5|loop|we_opt.c|e_opt_move|1|the dialog's key loop: Esc leaves it
 K5|loop|we_opt.c|e_opt_num_field_edit|1|a dialog field reads its keys: Esc leaves the field

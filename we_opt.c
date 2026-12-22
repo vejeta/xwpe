@@ -6587,6 +6587,23 @@ static void e_opt_refocus_first(W_OPTSTR *o, struct opt_run *r)
 }
 
 /**
+ * e_opt_answers_clipped - Does this key answer a question the screen cannot draw?
+ * @o: the dialog; @c: the key.
+ * Return: 1 for the letter or the code of one of a question's buttons, and
+ * for Enter, which presses its default button; 0 for any other dialog and key.
+ *
+ * What the user gets: a question that is asked (a message box with Yes, No,
+ * Save all and quit, ...) can be answered at any size of the screen, even when
+ * the frame was cut and its buttons cannot be drawn: every letter works.
+ */
+static int e_opt_answers_clipped(const W_OPTSTR *o, int c)
+{
+ if (o->ask == NULL)
+  return 0;
+ return(c == WPE_CR || e_opt_find_button((W_OPTSTR *)o, c) >= 0);
+}
+
+/**
  * e_opt_wait_esc_or_resize - Hold a dialog the screen cannot show.
  * @o: the dialog.
  *
@@ -6600,7 +6617,7 @@ static int e_opt_wait_esc_or_resize(const W_OPTSTR *o)
 
  do
   c = e_opt_getch(o);
- while (c != WPE_ESC && c != WPE_RESIZE);
+ while (c != WPE_ESC && c != WPE_RESIZE && !e_opt_answers_clipped(o, c));
  return c;
 }
 
@@ -6616,10 +6633,21 @@ static int e_opt_wait_esc_or_resize(const W_OPTSTR *o)
  */
 static int e_opt_hold_clipped(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
 {
+ int c;
+
  while (!box->fits)
  {
-  if (e_opt_wait_esc_or_resize(o) == WPE_ESC)
+  c = e_opt_wait_esc_or_resize(o);
+  if (c == WPE_ESC)
    return(WPE_ESC);
+  if (c != WPE_RESIZE)
+  {
+   r->c = (c == WPE_CR) ? o->crsw : c;     /* the question is answered unseen */
+   r->sw = OPT_ACTIVATE;
+   if (r->c == WPE_ESC)
+    e_opt_cancel(r);                       /* Cancel is the answer Esc gives */
+   return(0);
+  }
  }
  e_opt_refocus_first(o, r);
  return(0);

@@ -94,6 +94,10 @@ static int stub_settle_calls[STUB_SLOTS];
 static int stub_settle_answer[STUB_SLOTS];
 static int stub_keep_calls[STUB_SLOTS];
 
+/* What each stand-in's mark says: it moves when its work is another work at
+   the same count, never when only its sentence is cut differently. */
+static unsigned long stub_mark[STUB_SLOTS];
+
 /* What a settle does to the world, as a save does: with @clears a SAVED kind's
    work is gone after its first settle; the first settle of the row may also
    make another file unsaved (the loop runs under a save's own question), by
@@ -108,6 +112,7 @@ static void settle_effect(int slot)
   stub_count[slot] = 0;
  if (effect_slot >= 0) {
   snprintf(stub_says[effect_slot], sizeof stub_says[0], "%s", effect_say);
+  stub_mark[effect_slot]++;
   stub_count[effect_slot] = 1;
   effect_slot = -1;
  }
@@ -122,7 +127,8 @@ static void stub_say_##N(char *out, size_t n, int count)                      \
 static int stub_settle_##N(int answer)                                        \
 { stub_settle_calls[N]++; stub_settle_answer[N] = answer;                     \
   settle_effect(N); return stub_settle_rc[N]; }                               \
-static void stub_keep_##N(void) { stub_keep_calls[N]++; }
+static void stub_keep_##N(void) { stub_keep_calls[N]++; }                    \
+static unsigned long stub_mark_##N(void) { return stub_mark[N]; }
 
 STUB_KIND(0)
 STUB_KIND(1)
@@ -134,11 +140,12 @@ static const struct {
  void (*say)(char *out, size_t n, int count);
  int (*settle)(int answer);
  void (*keep)(void);
+ unsigned long (*mark)(void);
 } stub_fns[STUB_SLOTS] = {
- { stub_count_0, stub_say_0, stub_settle_0, stub_keep_0 },
- { stub_count_1, stub_say_1, stub_settle_1, stub_keep_1 },
- { stub_count_2, stub_say_2, stub_settle_2, stub_keep_2 },
- { stub_count_3, stub_say_3, stub_settle_3, stub_keep_3 }
+ { stub_count_0, stub_say_0, stub_settle_0, stub_keep_0, stub_mark_0 },
+ { stub_count_1, stub_say_1, stub_settle_1, stub_keep_1, stub_mark_1 },
+ { stub_count_2, stub_say_2, stub_settle_2, stub_keep_2, stub_mark_2 },
+ { stub_count_3, stub_say_3, stub_settle_3, stub_keep_3, stub_mark_3 }
 };
 
 /* Which optional parts a stand-in kind has. */
@@ -173,6 +180,10 @@ static int box_change_slot, box_change_to;
 static int box_say_slot;
 static char box_say_to[WPE_ENDWORK_LINE_MAX];
 
+/* The work itself changes at the same count: on the first call this slot's
+   mark moves, when the slot is not negative. */
+static int box_mark_slot;
+
 /* A second ask while the box is open: on the first call the stand-in asks
    again and keeps what that answered, and how many times the box was shown
    by then. */
@@ -196,6 +207,7 @@ static void box_reset(void)
  box_change_slot = -1;
  box_change_to = 0;
  box_say_slot = -1;
+ box_mark_slot = -1;
  box_say_to[0] = '\0';
  box_nest = 0;
  nested_rc = -1;
@@ -220,6 +232,8 @@ static WpeEndworkAnswer stub_box(WpeEndworkQuestion *q)
   stub_count[box_change_slot] = box_change_to;
  if (call == 0 && box_say_slot >= 0)
   snprintf(stub_says[box_say_slot], sizeof stub_says[0], "%s", box_say_to);
+ if (call == 0 && box_mark_slot >= 0)
+  stub_mark[box_mark_slot]++;
  if (call == 0 && box_nest) {
   nested_rc = wpe_endwork_ask();
   nested_box_calls = box_calls;
@@ -284,6 +298,7 @@ static void stub_reset(void)
   stub_settle_answer[i] = -1;
   stub_keep_calls[i] = 0;
   stub_settle_clears[i] = 0;
+  stub_mark[i] = 0;
  }
  effect_slot = -1;
  box_reset();
@@ -306,6 +321,7 @@ static int stub_register(int slot, const char *id, WpeEndworkFate fate, int has)
  kind.fate = fate;
  kind.count = stub_fns[slot].count;
  kind.say = stub_fns[slot].say;
+ kind.mark = stub_fns[slot].mark;
  if (has & STUB_SETTLE)
   kind.settle = stub_fns[slot].settle;
  if (has & STUB_KEEP)
@@ -781,12 +797,39 @@ static void test_a_changed_set_is_asked_again(void)
  stub_count[0] = 1;
  snprintf(stub_says[0], sizeof stub_says[0], "File a.c has unsaved changes");
  box_say_slot = 0;
+ box_mark_slot = 0;
  snprintf(box_say_to, sizeof box_say_to, "File b.c has unsaved changes");
  wpe_endwork_box_set(stub_box);
  chk_int("the answer ends the editor", wpe_endwork_ask(), WPE_ENDWORK_GO);
  chk_int("a changed name is asked again", box_calls, 2);
  chk_str("with the new name", box_lines[0], "File b.c has unsaved changes");
  chk_int("and settled once, after the second answer", stub_settle_calls[0], 1);
+ row_end();
+
+ /* A hidden name changes at an equal count (it is behind "and N more"): the
+    sentence does not show it, the mark does, so the user is asked again. */
+ row_start();
+ stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE);
+ stub_count[0] = 3;
+ snprintf(stub_says[0], sizeof stub_says[0], "3 files have unsaved changes: a.c, and 2 more");
+ box_mark_slot = 0;
+ wpe_endwork_box_set(stub_box);
+ chk_int("the answer ends the editor", wpe_endwork_ask(), WPE_ENDWORK_GO);
+ chk_int("work that changed unseen is asked again", box_calls, 2);
+ row_end();
+
+ /* Only the words change (a resize cut the line another way): the work is the
+    work the user saw, so the answer stands and the box is not shown again. */
+ row_start();
+ stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE);
+ stub_count[0] = 3;
+ snprintf(stub_says[0], sizeof stub_says[0], "3 files have unsaved changes: a.c, and 2 more");
+ box_say_slot = 0;
+ snprintf(box_say_to, sizeof box_say_to, "3 files have unsaved changes: a.c, b.c, c.c");
+ wpe_endwork_box_set(stub_box);
+ chk_int("the answer ends the editor", wpe_endwork_ask(), WPE_ENDWORK_GO);
+ chk_int("other words for the same work are not asked again", box_calls, 1);
+ chk_int("and the saved kind was settled once", stub_settle_calls[0], 1);
  row_end();
 
  /* A set that went to nothing under the box ends without a second question. */

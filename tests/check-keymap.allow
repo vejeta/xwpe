@@ -140,7 +140,8 @@ we_opt.c:e_opt_activate_button:* 2 dialog field editing
 we_opt.c:e_opt_box_show:* 1 dialog field editing
 we_opt.c:e_opt_box_wait_key:* 2 dialog field editing
 we_opt.c:e_opt_cancel:* 2 dialog field editing
-we_opt.c:e_opt_hold_clipped:* 2 dialog field editing
+we_opt.c:e_opt_hold_clipped:* 5 dialog field editing
+we_opt.c:e_opt_answers_clipped:* 1 dialog field editing
 we_opt.c:e_opt_kst_run:* 7 dialog field editing
 we_opt.c:e_opt_leaving_for_restart:* 1 dialog field editing
 we_opt.c:e_opt_move:* 7 dialog field editing

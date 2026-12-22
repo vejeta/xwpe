@@ -51,17 +51,18 @@ def _asks(tmp_path):
     return [line for line in _trace_lines(tmp_path) if ASK_LINE in line]
 
 
-def _session3(tmp_path, env=None):
+def _session3(tmp_path, env=None, cols=MANY_COLS, rows=None):
     """A session with a.c, b.c and c.c open and changed (a '1', '2' and '3'
-    typed in front of each)."""
+    typed in front of each), on a screen of @cols columns."""
     for name, seed, _key in THREE_SEEDS[1:]:
         (tmp_path / name).write_text(seed)
     extra = {"XWPE_UI_TRACE": str(tmp_path / TRACE)}
     if env:
         extra.update(env)
+    size = {} if rows is None else {"rows": rows}
     return WpeSession(str(tmp_path), THREE_SEEDS[0][1],
                       filename=THREE_SEEDS[0][0], wait=1.5, env_extra=extra,
-                      cols=MANY_COLS)
+                      cols=cols, **size)
 
 
 def _change_three(w):
@@ -280,6 +281,82 @@ def test_an_unwritten_project_list_follows_the_answer(tmp_path, answer):
         assert "extra.c" not in text, text
     else:
         assert text == PRJ_TEXT, text
+
+
+NARROW = (66, 58, 40)           # screens the three buttons in one row do not fit
+SHORT_ROWS = (10, 8)            # lines: the stacked buttons do not fit the lower one
+
+
+def _session_args3(tmp_path, cols=MANY_COLS, rows=None):
+    """A session of @cols columns with a.c, b.c and c.c opened from the
+    command line (the File Manager does not fit a screen that small)."""
+    for name, seed, _key in THREE_SEEDS:
+        (tmp_path / name).write_text(seed)
+    extra = {"XWPE_UI_TRACE": str(tmp_path / TRACE)}
+    size = {} if rows is None else {"rows": rows}
+    return WpeSession(str(tmp_path), THREE_SEEDS[2][1], filename="c.c",
+                      args=("a.c", "b.c"), wait=1.5, env_extra=extra,
+                      cols=cols, **size)
+
+
+def _change_by_number(w):
+    """Type the row's letter into windows 1, 2 and 3, and name them."""
+    for number, (name, _seed, key) in enumerate(THREE_SEEDS, start=1):
+        w.key(ALT_WINDOW % number, delay=0.5)
+        w.key(key, delay=0.4)
+    return tuple(name for name, _seed, _key in THREE_SEEDS)
+
+
+# @scenario SC-editor-end-18
+@pytest.mark.parametrize("cols", NARROW)
+def test_the_box_answers_on_a_narrow_screen(tmp_path, cols):
+    """Three changed files at 66, 58 and 40 columns, Quit: the line and the
+    three buttons are all on the screen, and S writes the files and ends."""
+    with _session_args3(tmp_path, cols=cols) as w:
+        names = _change_by_number(w)
+        _quit_box(w)
+        blob = _blob(w)
+        assert "3 files" in blob and QUIT_NOW in blob and CANCEL in blob, blob
+        w.key("s", delay=0.4)
+        code = w.ended_within(EDITOR_END_S)
+    assert code == 0, code
+    for name in names:
+        assert _file_text(tmp_path, name) == _typed_text(name), name
+
+
+# @scenario SC-editor-end-19
+@pytest.mark.parametrize("rows", SHORT_ROWS)
+def test_the_box_answers_on_a_short_screen(tmp_path, rows):
+    """Three changed files on a screen of 10 and of 8 lines: the box may be
+    cut, and S still writes the files and ends."""
+    with _session_args3(tmp_path, rows=rows) as w:
+        names = _change_by_number(w)
+        w.menu(ALT.FILE, "q", delay=0.0)
+        assert wait_until(w, lambda: "Quit xwpe?" in _blob(w) or
+                          SAVE_ALL in _blob(w), ASK_S, what="the quit box"), _blob(w)
+        w.key("s", delay=0.4)
+        code = w.ended_within(EDITOR_END_S)
+    assert code == 0, code
+    for name in names:
+        assert _file_text(tmp_path, name) == _typed_text(name), name
+
+
+# @scenario SC-editor-end-20
+def test_a_resize_under_the_box_does_not_ask_again(tmp_path):
+    """The box opened on a narrow screen cuts its line to "and 2 more"; the
+    screen is widened and S pressed: the work is the work the user saw, so the
+    answer stands, one question was asked and the files are written."""
+    with _session_args3(tmp_path, cols=NARROW[0]) as w:
+        names = _change_by_number(w)
+        _quit_box(w)
+        assert "and 2 more" in _blob(w), _blob(w)
+        w.resize(MANY_COLS, 24)
+        w.key("s", delay=0.4)
+        code = w.ended_within(EDITOR_END_S)
+    assert code == 0, code
+    assert len(_asks(tmp_path)) == 1, _trace_lines(tmp_path)
+    for name in names:
+        assert _file_text(tmp_path, name) == _typed_text(name), name
 
 
 NEW_TEXTS = ("new0", "new1", "new2")

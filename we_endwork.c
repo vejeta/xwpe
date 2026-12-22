@@ -50,6 +50,7 @@ typedef struct {
  int n;
  int at[WPE_ENDWORK_KINDS_MAX];
  int counts[WPE_ENDWORK_KINDS_MAX];
+ unsigned long marks[WPE_ENDWORK_KINDS_MAX];
  char lines[WPE_ENDWORK_KINDS_MAX][ENDWORK_SHOWN_MAX];
 } EndworkSet;
 
@@ -216,8 +217,14 @@ static void endwork_set_read(EndworkSet *set)
 
  set->n = endwork_pending_at(set->at, set->counts, WPE_ENDWORK_KINDS_MAX);
  for (i = 0; i < set->n; i++)
-  endwork_kind_line(&endwork_kinds[set->at[i]], set->counts[i],
-                    set->lines[i], sizeof set->lines[i]);
+ {
+  const WpeEndworkKind *kind = &endwork_kinds[set->at[i]];
+
+  endwork_kind_line(kind, set->counts[i], set->lines[i], sizeof set->lines[i]);
+  set->marks[i] = 0;
+  if (kind->mark)
+   set->marks[i] = kind->mark();
+ }
 }
 
 /**
@@ -239,7 +246,9 @@ static int endwork_set_find(const EndworkSet *set, int at)
  * endwork_work_new - Is there work now that the user was not asked about?
  * @asked: what the box showed; @now: what is pending now.
  * Return: 1 when a kind pending now was not in the box, or has another count
- * or another sentence (a file other than the one named); else 0.
+ * or another mark (the work itself changed: a file other than the one the
+ * user saw); else 0.  The sentences are never compared: a resize cuts them
+ * differently and nothing changed.
  *
  * The loop runs under the box, so a build can end, a reply arrive or the
  * assistant start a command while the user reads.  New or changed work is
@@ -258,7 +267,7 @@ static int endwork_work_new(const EndworkSet *asked, const EndworkSet *now)
    return(1);
   if (asked->counts[k] != now->counts[i])
    return(1);
-  if (strcmp(asked->lines[k], now->lines[i]) != 0)
+  if (asked->marks[k] != now->marks[i])
    return(1);
  }
  return(0);
