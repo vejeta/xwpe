@@ -16,8 +16,9 @@ import os
 import re
 import unicodedata
 
-from wpe_driver import WpeSession
+from wpe_driver import WpeSession, wait_until
 
+DROP_WAIT_S = 10
 SEED = "int main(void){return 0;}\n"
 F3 = "\033OR"
 ESC = "\033"
@@ -212,6 +213,68 @@ def test_typing_a_name_finds_it_by_the_real_name_behind_the_cut(tmp_path):
         w.key(ESC, delay=0.5)
     assert YEAR_NAMES[1] in status, \
         "typing the name did not mark the second file: %r" % status
+
+
+SGR_PRESS, SGR_MOVE, SGR_RELEASE = "\033[<0;%d;%dM", "\033[<32;%d;%dM", "\033[<0;%d;%dm"
+F6 = "\033[17~"                             # the next window: the File Manager behind
+ALT_F = "\033f"                             # to the Files list
+RETURN = "\r"
+DRAGGED_ROW_END = "26.txt"                  # how the list shows YEAR_NAMES[1]
+DROP_X, DROP_Y = COLS - 7, 6                # a cell of the source window beside the File Manager
+TITLE = "File-Manager"
+
+
+def _mouse(w, form, x, y):
+    """One mouse report at the 0-based cell (@x, @y), and the editor's paint."""
+    w.key(form % (x + 1, y + 1), delay=0.3)
+
+
+def _drag_marked_file_out(w):
+    """Drag the marked file of the Files list onto the source window.  Only a
+    press on the row that is already marked takes hold of its name; the
+    pointer then has to move before the name follows it."""
+    screen = w.display()
+    y = next(i for i, row in enumerate(screen) if DRAGGED_ROW_END in row)
+    x = screen[y].index(DRAGGED_ROW_END)
+    _mouse(w, SGR_PRESS, x, y)
+    _mouse(w, SGR_MOVE, x + 2, y + 1)
+    _mouse(w, SGR_MOVE, DROP_X, DROP_Y)
+    carried = "\n".join(w.display())
+    _mouse(w, SGR_RELEASE, DROP_X, DROP_Y)
+    return carried
+
+
+# @scenario SC-fm-names-08
+def test_after_a_file_is_dragged_out_the_list_still_has_the_files_names(tmp_path):
+    """A file dropped on another window makes the list be built again.  Back
+    in it, the status row says the marked file's name and typing a name marks
+    that file: the names kept beside the rows are those of the new list.  The
+    source window shows the same folder, so the drop says that the file is
+    there already and moves nothing."""
+    _populate(str(tmp_path), YEAR_NAMES + ["zz.txt"], bad=False)
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.5)
+        w.key("\t", delay=0.5)
+        w.key(TYPED_NAME, delay=0.8)
+        carried = _drag_marked_file_out(w)
+        assert wait_until(w, lambda: "Message" in "\n".join(w.display()), DROP_WAIT_S,
+                          what="the drop to be answered"), "\n".join(w.display())
+        w.key(RETURN, delay=0.8)                    # the message; the source window is in front
+        w.key(F6, delay=0.8)
+        assert TITLE in "\n".join(w.display()), "\n".join(w.display())
+        w.key(ALT_F, delay=0.5)
+        back = w.display()[-1]
+        w.key(TYPED_NAME, delay=0.8)
+        typed = w.display()[-1]
+        assert w.alive(), "the editor ended after the drop"
+        w.key(ESC, delay=0.5)
+    assert carried.count("report_of") > len(YEAR_NAMES), \
+        "no name followed the pointer:\n" + carried
+    assert YEAR_NAMES[0] in back, \
+        "the status row does not say the marked file after the drop: %r" % back
+    assert YEAR_NAMES[1] in typed, \
+        "typing the name did not mark that file after the drop: %r" % typed
+    assert sorted(n for n in os.listdir(str(tmp_path)) if n in YEAR_NAMES) == YEAR_NAMES
 
 
 # @scenario SC-fm-names-06
