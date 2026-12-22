@@ -2157,6 +2157,31 @@ def _keep_cursor(st, where):
     st.y, st.x = y, utf8_glyph_floor(st.rows[y].data, x)
 
 
+def _marks_after_taking_out(live_rows, live_marks, new_rows, start, end):
+    """The block @live_marks on @live_rows after the text from @start to
+    @end (as the live rows hold it) is taken out, leaving @new_rows: a mark
+    inside goes to where the text began, one after it moves back by its
+    length (e_buffer_text_removed)."""
+    _text, live_starts = _text_offsets(live_rows)
+    new_starts = _text_offsets(new_rows)[1]
+    if not (0 <= start[0] < len(live_starts) and 0 <= end[0] < len(live_starts)):
+        return live_marks
+    first = live_starts[start[0]] + start[1]
+    last = live_starts[end[0]] + end[1]
+    points = []
+    for point in live_marks:
+        if not 0 <= point[0] < len(live_starts):
+            points.append(point)
+            continue
+        off = live_starts[point[0]] + point[1]
+        if off >= last:
+            off -= last - first
+        elif off > first:
+            off = first
+        points.append(_offset_point(new_rows, new_starts, off))
+    return tuple(points)
+
+
 def _inserted_runs(from_rows, to_rows):
     """The runs of text @to_rows holds that @from_rows lacks, as (start, end)
     offsets in the text of @to_rows, in order: what a replay brought back.  A
@@ -2218,6 +2243,7 @@ def _put_cursor_behind_returned_text(st, from_rows, to_rows, at=None, last_piece
     offset where the key acted, decides among equal bytes."""
     b, starts = _text_offsets(to_rows)
     sp = _span(from_rows, to_rows, at)
+    returned = True
     if sp is not None:
         end = sp[1]
     else:
@@ -2228,8 +2254,10 @@ def _put_cursor_behind_returned_text(st, from_rows, to_rows, at=None, last_piece
             return
         use_last = last_piece != pieces_reversed
         tag, _i1, _i2, j1, j2 = ops[-1 if use_last else 0]
-        end = j2 if tag in ("insert", "replace") else j1
-    y, x = _offset_point(to_rows, starts, end)
+        returned = tag in ("insert", "replace")
+        end = j2 if returned else j1
+    y, x = (_offset_point_behind(to_rows, starts, end) if returned
+            else _offset_point(to_rows, starts, end))
     st.y, st.x = y, utf8_glyph_floor(to_rows[y].data, x)
     st.fired.append("undo_cursor_behind_text")
 
@@ -2253,6 +2281,23 @@ def _offset_point(rows, starts, off):
     for i in range(len(rows) - 1, -1, -1):
         if starts[i] <= off:
             return (i, min(off - starts[i], len(rows[i].data)))
+    return (0, 0)
+
+
+def _offset_point_behind(rows, starts, off):
+    """(row, col) just behind the byte before text offset @off: the end of
+    the row that byte stands in, even where a soft row ends and the next one
+    starts at the same offset; after a line break, the start of the next
+    row.  Where the cursor and the end of a block stand after a replay that
+    brought text back."""
+    if off <= 0:
+        return (0, 0)
+    for i in range(len(rows) - 1, -1, -1):
+        if starts[i] < off:
+            col = off - starts[i]
+            if col <= len(rows[i].data):
+                return (i, col)
+            return (i + 1, 0) if i + 1 < len(rows) else (i, len(rows[i].data))
     return (0, 0)
 
 
@@ -2320,7 +2365,7 @@ def _marks_on_inserted(st, short_rows, long_rows, fallback, at=None):
         return
     _text, starts = _text_offsets(long_rows)
     st.mb = _offset_point(long_rows, starts, sp[0])
-    st.me = _offset_point(long_rows, starts, sp[1])
+    st.me = _offset_point_behind(long_rows, starts, sp[1])
 
 
 def _typed_bytes_taken_back(step):
@@ -2440,6 +2485,11 @@ def _undo(st):
     st.save_known = False
     if step.undo_cursor is not None:
         st.y, st.x = step.undo_cursor
+    elif step.action.name in ("block_indent", "block_unindent"):
+        # the shift took blanks out of every row of the block, the first row
+        # last: the cursor stands where the block began
+        st.y, st.x = step.before.mb
+        st.x = utf8_glyph_floor(st.rows[st.y].data, st.x) if 0 <= st.y < len(st.rows) else 0
     elif _cursor_follows_returned_text(step):
         _put_cursor_behind_returned_text(st, step.after.rows, step.before.rows,
                                          _acted_at(step),
@@ -2456,6 +2506,17 @@ def _undo(st):
     elif step.line_record:
         st.fired.append("undo_line_cursor")
         st.mb, st.me = step.before.mb, step.before.me
+    elif step.action.name == "enter" and live_marks == getattr(step, "redo_marks", None):
+        # the live block is the one the Redo made of the text it put in:
+        # that text goes, no run comes back, so it is the block before
+        st.fired.extend(["undo_marks_span"])
+        st.mb, st.me = step.before.mb, step.before.me
+    elif step.action.name == "enter":
+        # the break and its indent go: the live block moves as the text taken
+        # out moves it, which stands between the cursor before and after
+        st.fired.extend(["undo_marks_live"])
+        st.mb, st.me = _marks_after_taking_out(live_rows, live_marks, step.before.rows,
+                                               step.before.cursor, step.after.cursor)
     else:
         st.fired.extend(["undo_marks_span"])
         _marks_on_inserted(st, step.after.rows, step.before.rows,
@@ -2502,6 +2563,13 @@ def _redo(st):
     st.fired.extend(["undo_marks_span"])
     if _is_overwrite_step(step):
         st.mb, st.me = live_marks             # a byte written over another marks nothing
+    elif (step.action.name == "enter" and step.undo_marks is None
+          and (step.after.cursor[1] == 0 or _span(step.before.rows, step.after.rows) is None)):
+        # a break with no indent is the text it put in, from the cursor
+        # before to the cursor after, wherever among equal breaks or blanks
+        # the diff of the text would put it; so is a break the diff cannot
+        # name as one run (blanks of a row that went with it)
+        st.mb, st.me = step.before.cursor, step.after.cursor
     elif step.undo_marks is not None or step.line_record or step.action.name == "block_move":
         # a moved block stands, marked, where it landed: the step's own state
         st.mb, st.me = step.after.mb, step.after.me
@@ -2512,6 +2580,7 @@ def _redo(st):
     else:
         _marks_on_inserted(st, step.before.rows, step.after.rows,
                            (step.after.mb, step.after.me), _acted_at(step))
+    step.redo_marks = (st.mb, st.me)     # the block this Redo left, for the Undo after it
 
 
 # -- save and breakpoints
