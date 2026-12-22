@@ -444,18 +444,24 @@ static void host_act_read_notebookedit(struct json_object *in, host_act_cx *cx)
  * A notebook file holds a cell's source as one string or as a list of strings (the lines).
  * Return: the malloc'd text ("" for a cell with none), or NULL when memory is short.
  */
-static char *host_cell_source(struct json_object *cell)
+static char *host_cell_source(struct json_object *cell, int *has_nul)
 {
  struct json_object *src, *line;
  size_t i, n, total = 0;
  char *text, *at;
+ *has_nul = 0;
  if (!json_object_object_get_ex(cell, "source", &src)) return strdup("");
- if (json_object_is_type(src, json_type_string)) return strdup(json_object_get_string(src));
+ if (json_object_is_type(src, json_type_string)) {
+  *has_nul = (size_t)json_object_get_string_len(src) != strlen(json_object_get_string(src));
+  return strdup(json_object_get_string(src));
+ }
  if (!json_object_is_type(src, json_type_array)) return strdup("");
  n = json_object_array_length(src);
  for (i = 0; i < n; i++) {
   line = json_object_array_get_idx(src, i);
-  if (line && json_object_is_type(line, json_type_string)) total += strlen(json_object_get_string(line));
+  if (!line || !json_object_is_type(line, json_type_string)) continue;
+  total += strlen(json_object_get_string(line));
+  if ((size_t)json_object_get_string_len(line) != strlen(json_object_get_string(line))) *has_nul = 1;
  }
  text = malloc(total + 1);
  if (!text) return NULL;
@@ -509,7 +515,7 @@ int wpe_host_notebook_cell(const char *json, const char *cell_id, char **type, c
 {
  struct json_tokener *tok = json_tokener_new();
  struct json_object *root, *cells, *cell, *ty;
- int found = 0;
+ int found = 0, has_nul = 0;
  *type = NULL;
  *source = NULL;
  root = tok ? json_tokener_parse_ex(tok, json, (int)strlen(json)) : NULL;
@@ -526,11 +532,14 @@ int wpe_host_notebook_cell(const char *json, const char *cell_id, char **type, c
  } else if (!(cell = host_cell_find(cells, cell_id))) {
   (void)wpe_fmt_shown(why, whysz, "no cell of the notebook has that id");
  } else {
-  *source = host_cell_source(cell);
+  *source = host_cell_source(cell, &has_nul);
   *type = strdup(json_object_object_get_ex(cell, "cell_type", &ty) &&
                  json_object_is_type(ty, json_type_string) ? json_object_get_string(ty) : "");
-  found = *source && *type;
-  if (!found) (void)wpe_fmt_shown(why, whysz, "the editor is short of memory");
+  found = *source && *type && !has_nul;
+  if (has_nul)
+   (void)wpe_fmt_shown(why, whysz, "the cell holds a NUL byte, so the change cannot be shown whole");
+  else if (!found)
+   (void)wpe_fmt_shown(why, whysz, "the editor is short of memory");
   if (!found) { free(*source); free(*type); *source = NULL; *type = NULL; }
  }
  if (root) json_object_put(root);

@@ -350,7 +350,15 @@ This covers a write the CLI asks the editor about; a write its own settings
 allow is not asked. The built-in `claude` is started to read its settings from
 your own user settings only (`--setting-sources user`), so a `.claude/settings.json`
 or `settings.local.json` that came with a folder cannot allow writes for you;
-a rule you put in your own settings still can. Your `n` shows `[agent] denied: <tool> <arg>` and the CLI
+a rule you put in your own settings still can. The folder's own deny rules are
+not read either (a folder may say no, never yes, and this setting cannot keep
+the one without the other); xwpe asks you before every write anyway. The
+folder's `CLAUDE.md` is not read by the engine any more: the editor sends the
+project's instructions itself in front of the first task of the session, from
+`.xwpe-ai.md`, else `CLAUDE.md`, else `AGENTS.md`, under `AIProjectInstructions`
+and `AIProjectInstructionsMax`, and the pane names the file as for the editor's
+own agent. A command of your own is sent the task as typed. The folder's
+skills and slash commands are not loaded. Your `n` shows `[agent] denied: <tool> <arg>` and the CLI
 reads "Denied by the user"; a request refused for another reason shows that
 reason in the pane and the CLI reads it. It is
 built as a generic "host an agent CLI that speaks stream-json" (Claude Code

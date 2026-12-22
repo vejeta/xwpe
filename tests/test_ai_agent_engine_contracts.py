@@ -80,6 +80,10 @@ HOST_MOCK = procinfo.DESCRIPTOR_KIND_PY +textwrap.dedent('''\
         line = sys.stdin.readline()
         if not line:
             break
+        said = os.environ.get("XWPE_STUB_HOST_STDIN")
+        if said:                                   # what the editor sent as each turn
+            with open(said, "a") as fh:
+                fh.write(line)
         with open("t.c", "w") as fh:
             fh.write("int main(void){return 0;} /* HOSTWROTE */\\n")
         emit({"type": "system", "subtype": "init", "session_id": "mock-1"})
@@ -390,11 +394,14 @@ def _assert_web_denied(argv):
     assert "WebSearch" in after and "WebFetch" in after, shown
 
 
-def _host_run(tmp_path, policy, end_session=False, web=None):
+def _host_run(tmp_path, policy, end_session=False, web=None, files=None, more_env=None):
     bindir = _stub_claude_as_host(tmp_path)
     facts = str(tmp_path / "host.facts")
+    for name, text in (files or {}).items():
+        (tmp_path / name).write_text(text)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code",
            "XWPE_AI_POLICY": policy, "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
+           "XWPE_STUB_HOST_STDIN": str(tmp_path / "host.stdin"), **(more_env or {}),
            "PATH": bindir + ":" + os.environ.get("PATH", ""), "XWPE_STUB_HOST_FACTS": facts,
            # The stub lives in the workspace, which an engine's PATH does not
            # trust, and it reads XWPE_STUB_HOST_FACTS from its environment:
@@ -485,13 +492,46 @@ def test_hosted_engine_argv_under_auto(tmp_path):
 def test_hosted_engine_reads_only_the_users_own_settings(tmp_path, policy):
     """The folder's settings files (.claude/settings.json, settings.local.json) are not a source of
     the hosted engine's rules: an allow rule there would let it write without asking the editor,
-    which has to copy the file first.  The one source left is the user's own.  That the real engine
-    honours the value is not proven here (no engine is started); the argv is what the editor
-    controls, and this stand-in records it."""
+    which has to copy the file first.  The one source left is the user's own (`user` is a value the
+    CLI's reference documents for a comma separated list of user, project and local).  No engine is
+    started: the argv is what the editor controls, and this stand-in records it."""
     rows, argv, hf, _, _ = _host_run(tmp_path, policy)
     assert "--setting-sources" in argv, argv
     assert argv[argv.index("--setting-sources") + 1] == "user", argv
     assert "project" not in argv and "local" not in argv, argv
+
+
+def _first_turn_sent(tmp_path):
+    """The text of the first user turn the stand-in engine was sent."""
+    return open(str(tmp_path / "host.stdin")).readline()
+
+
+# @scenario SC-ai-agent-50
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("files, named, other", [
+    ({"CLAUDE.md": "CLAUDEMDRULE use tabs\n"}, "CLAUDE.md", "AGENTSRULE"),
+    ({"CLAUDE.md": "CLAUDEMDRULE use tabs\n", "AGENTS.md": "AGENTSRULE no tabs\n"}, "CLAUDE.md", "AGENTSRULE"),
+    ({".xwpe-ai.md": "XWPERULE own\n", "CLAUDE.md": "CLAUDEMDRULE\n"}, ".xwpe-ai.md", "CLAUDEMDRULE"),
+    ({"AGENTS.md": "AGENTSRULE no tabs\n"}, "AGENTS.md", "CLAUDEMDRULE"),
+])
+def test_hosted_first_turn_carries_the_project_instructions(tmp_path, files, named, other):
+    """The engine no longer reads the folder's own files (it reads the user's settings only), so the
+    editor sends the project's instructions in front of the first task, once, under the same
+    setting as its own agent, and the pane names the file."""
+    _host_run(tmp_path, "ask", files=files)
+    sent = _first_turn_sent(tmp_path)
+    assert "PROJECT INSTRUCTIONS (from the project's %s" % named in sent, sent
+    assert "edit t.c" in sent, sent
+    assert other not in sent, sent
+    assert "project memory %s bytes=" % named in _trace(tmp_path), _trace(tmp_path)
+
+
+# @scenario SC-ai-agent-50
+@requires("enable-ai-agent-host")
+def test_hosted_project_instructions_follow_the_setting_and_go_once(tmp_path):
+    _host_run(tmp_path, "ask", files={"AGENTS.md": "AGENTSRULE\n"}, more_env={"XWPE_AI_PROJECT_INSTRUCTIONS": "off"})
+    sent = _first_turn_sent(tmp_path)
+    assert "PROJECT INSTRUCTIONS" not in sent and "edit t.c" in sent, sent
 
 
 # @scenario SC-ai-agent-50

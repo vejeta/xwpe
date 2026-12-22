@@ -1075,7 +1075,9 @@
    "test": "tests/wayland/test_ai_host_ask_write.py::test_an_edit_under_ask_is_shown_as_a_diff_under_x11",
    "status": "new"
   },
-  {"id": "SC-ai-agent-50", "requirement": "The hosted engine is started to read only the user's own settings, not the folder's", "layer": "ncurses", "test": "tests/test_ai_agent_engine_contracts.py::test_hosted_engine_reads_only_the_users_own_settings", "status": "new"},
+  {"id": "SC-ai-agent-50", "requirement": "The hosted first turn carries the project's instructions, from the one file that applies, once", "layer": "ncurses", "test": "tests/test_ai_agent_engine_contracts.py::test_hosted_first_turn_carries_the_project_instructions", "status": "new"},
+  {"id": "SC-ai-agent-50", "requirement": "The hosted project instructions follow the AIProjectInstructions setting", "layer": "ncurses", "test": "tests/test_ai_agent_engine_contracts.py::test_hosted_project_instructions_follow_the_setting_and_go_once", "status": "new"},
+  {"id": "SC-ai-agent-50", "requirement": "The hosted engine is started to read only the user's own settings, not the folder's","layer": "ncurses", "test": "tests/test_ai_agent_engine_contracts.py::test_hosted_engine_reads_only_the_users_own_settings", "status": "new"},
   {"id": "SC-ai-agent-51", "requirement": "A NotebookEdit's box shows the cell it replaces beside the new one","layer": "ncurses", "test": "tests/test_ai_host_ask_box.py::test_w5b_a_notebook_edit_shows_the_cell_it_replaces_beside_the_new_one", "status": "new"},
   {"id": "SC-ai-agent-51", "requirement": "A cell the engine inserts has no old side", "layer": "ncurses", "test": "tests/test_ai_host_ask_box.py::test_w5c_a_cell_that_is_inserted_has_no_old_side", "status": "new"},
   {"id": "SC-ai-agent-51", "requirement": "A notebook that cannot be read, or has no such cell, is said in the box and still asks", "layer": "ncurses", "test": "tests/test_ai_host_ask_box.py::test_w5d_a_notebook_that_cannot_be_read_says_so_and_still_asks", "status": "new"},

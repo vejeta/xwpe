@@ -185,6 +185,11 @@ NOTEBOOK = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cell
      "source": ["OLDCELL = 1\n", "print(OLDCELL)\n"]}]})
 
 
+NOTEBOOK_NUL = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
+    {"id": "c1", "cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [],
+     "source": ["OLDCELL = 1\n", "print('a\u0000b')\n"]}]})
+
+
 def _notebook_request(**more):
     tool_input = {"notebook_path": "n.ipynb", "new_source": "NEWCELL = 2\n", "cell_id": "c1",
                   "cell_type": "code", "edit_mode": "replace"}
@@ -217,6 +222,7 @@ def test_w5c_a_cell_that_is_inserted_has_no_old_side(tmp_path):
     ("n.ipynb", "this is not json", "not a notebook the editor can read"),
     ("n.ipynb", NOTEBOOK, "no cell of the notebook has that id"),
     (None, None, "the notebook is not there"),
+    ("n.ipynb", NOTEBOOK_NUL, "the cell holds a NUL byte"),
 ])
 def test_w5d_a_notebook_that_cannot_be_read_says_so_and_still_asks(tmp_path, name, data, why):
     tool_input = _notebook_request(cell_id="c9" if data == NOTEBOOK else "c1")

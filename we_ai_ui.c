@@ -4264,17 +4264,18 @@ static void ai_project_memory_say_refusal(FENSTER *f, const char *name,
  * Return: the malloc'd bytes, NUL-terminated, or NULL when no file of the
  * list can be read.
  */
-static char *ai_project_memory_read(FENSTER *f, struct ai_project_memory_info *info, size_t bound)
+static char *ai_project_memory_read(FENSTER *f, struct ai_project_memory_info *info, size_t bound,
+                                    const char *const *names, size_t nnames)
 {
  size_t i, len;
  char *root = wpe_ai_workspace_root(f);
  if (!root) return NULL;
- for (i = 0; i < sizeof ai_project_file_names / sizeof ai_project_file_names[0]; i++) {
+ for (i = 0; i < nnames; i++) {
   WpeReadOutcome o;
   WpePathInside how;
-  char *text = wpe_path_read_inside(root, ai_project_file_names[i], bound, &len, &o, &how);
-  if (!text) { ai_project_memory_say_refusal(f, ai_project_file_names[i], &o, how); continue; }
-  info->name = ai_project_file_names[i];
+  char *text = wpe_path_read_inside(root, names[i], bound, &len, &o, &how);
+  if (!text) { ai_project_memory_say_refusal(f, names[i], &o, how); continue; }
+  info->name = names[i];
   info->loaded = len;
   info->total = o.size > 0 ? (size_t)o.size : 0;
   free(root);
@@ -4298,15 +4299,23 @@ static char *ai_project_memory_read(FENSTER *f, struct ai_project_memory_info *i
  * assistant follows where it acts on the repository, without the user
  * restating them each turn.
  */
-static char *ai_project_memory(FENSTER *f, struct ai_project_memory_info *info)
+static char *ai_project_memory_of(FENSTER *f, struct ai_project_memory_info *info,
+                                   const char *const *names, size_t nnames)
 {
  char *out;
  info->name = NULL; info->loaded = 0; info->total = 0;
- out = ai_project_memory_read(f, info, (size_t)e_ai_project_max);
+ out = ai_project_memory_read(f, info, (size_t)e_ai_project_max, names, nnames);
  if (!out) return NULL;
  if (info->total < info->loaded) info->total = info->loaded;
  wpe_ai_trace("project memory %s bytes=%zu", info->name, info->loaded);
  return out;
+}
+
+/** ai_project_memory - The project's instructions file for the chat, the agent and the plans (see ai_project_memory_of). */
+static char *ai_project_memory(FENSTER *f, struct ai_project_memory_info *info)
+{
+ return ai_project_memory_of(f, info, ai_project_file_names,
+                             sizeof ai_project_file_names / sizeof ai_project_file_names[0]);
 }
 
 /**
@@ -23915,10 +23924,49 @@ static void host_say_start_failed(FENSTER *f, const char *err)
  free(line);
 }
 
+/* The files the built-in engine is sent as the project's instructions, in order: the editor's own,
+   the file the engine itself used to read from the folder, then the cross-tool one. */
+static const char *const host_project_file_names[] = { ".xwpe-ai.md", "CLAUDE.md", "AGENTS.md" };
+
+/**
+ * host_task_with_instructions - The first turn of a hosted session, with the project's instructions.
+ * @f: the window the pane belongs to; @task: what the user typed.
+ *
+ * What the user gets: the built-in engine reads only the user's own settings, so it no longer reads
+ * the folder's CLAUDE.md by itself.  The editor sends that file (or .xwpe-ai.md, or AGENTS.md) in
+ * front of the first task, under the same AIProjectInstructions setting and AIProjectInstructionsMax
+ * limit as the editor's own agent, and the pane names the file as it does there.  A command of your
+ * own (AIHostCommand) reads what it reads and is sent the task as typed.
+ * Return: the malloc'd text to send (the task itself when there is nothing to add), NULL when out of
+ * memory.
+ */
+static char *host_task_with_instructions(FENSTER *f, const char *task)
+{
+ struct ai_project_memory_info info;
+ char *body, *block, *text;
+ if (wpe_host_command() || !ai_ml_wants_project_memory())
+  return strdup(task);
+ body = ai_project_memory_of(f, &info, host_project_file_names,
+                             sizeof host_project_file_names / sizeof host_project_file_names[0]);
+ if (!body)
+  return strdup(task);
+ block = ai_project_block_alloc(&info, body);
+ free(body);
+ if (!block)
+  return strdup(task);
+ text = wpe_fmt_dup("%s\n\n%s", block, task);
+ free(block);
+ if (text)
+  ai_project_memory_announce(f, &info);
+ return text ? text : strdup(task);
+}
+
 int e_ai_host(FENSTER *f)
 {
  static char task[AI_PROMPT_BUF];
  char err[AI_START_WHY_MAX], stopped[AI_CK_SENTENCE_MAX];
+ char *sent;
+ int fresh = 0;
 
  if (!wpe_ai_enabled()) {
   ai_pane(f, AI_OFF_LINE, AI_ROLE_MACHINERY, 1);
@@ -23956,6 +24004,7 @@ int e_ai_host(FENSTER *f)
    host_say_start_failed(f, err);
    return 0;
   }
+  fresh = 1;
   g_host_win = f; g_host_cn = f->ed;
   g_host_fd = wpe_host_fd(g_host);
   ai_messages_start_run(f);        /* the session is the hosted engine's run */
@@ -23978,10 +24027,13 @@ int e_ai_host(FENSTER *f)
   wpe_ai_trace("host start policy=%s adapter=%d", wpe_ai_policy_name(e_ai_policy), e_ai_host_adapter);
  }
  host_echo_task(f, task);
- if (wpe_host_send(g_host, task) != 0) {
+ sent = fresh ? host_task_with_instructions(f, task) : strdup(task);
+ if (!sent || wpe_host_send(g_host, sent) != 0) {
+  free(sent);
   host_end_after_exit("[agent] send failed - session ended");
   return 0;
  }
+ free(sent);
  g_host_turn = 1;
  host_loop_begin_turn();
  host_live_begin();
