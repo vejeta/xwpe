@@ -123,9 +123,9 @@ def open_dialog(s):
     s.key("i", delay=0.6)
     # A busy machine draws the dialog after the key's delay, not within it: the
     # keys are in the editor's queue and the dialog comes, so wait for it.
-    wait_screen(s, "AI settings")
+    opened = wait_screen(s, "AI settings")
     disp = s.display()
-    assert dialog_open(disp), "the AI settings dialog did not open:\n" + "\n".join(disp)
+    assert opened and dialog_open(disp), "the AI settings dialog did not open:\n" + "\n".join(disp)
     return disp
 
 
