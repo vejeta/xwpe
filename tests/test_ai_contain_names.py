@@ -21,7 +21,7 @@ import pytest
 import wpe_driver
 from build_config import requires
 from contain_support import read_text, run_for_results
-from host_tools import needs, stub_host
+from host_tools import needs, stub_host, stub_host_check
 
 pytestmark = [
     requires("enable-ai"),
@@ -69,6 +69,7 @@ def run_on_stub_host(tmp_path, monkeypatch, commands, env_extra=None, resolv_tex
     if resolv_link is not None and not resolv_link.startswith(("/run", "/mnt", "../")):
         resolv_link = str(workspace / resolv_link)      # a name in the workspace: the link leads there
     host = stub_host(folder, os.path.abspath(wpe_driver.WPE_BIN), resolv_link=resolv_link, run_file=run_file)
+    stub_host_check(host)       # a setup that fails says its own words now, not after the run's wait
     if resolv_text is not None:
         (folder / HOST_RESOLV_FILE).write_text(resolv_text)
     if probe:

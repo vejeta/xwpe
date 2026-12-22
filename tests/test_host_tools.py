@@ -307,6 +307,9 @@ STUB_STAND_INS = {
     "mount": "#!/bin/sh\necho mount >> %(log)s\nexit 0\n",
     "readlink": "#!/bin/sh\necho readlink >> %(log)s\necho /etc/resolv.conf\n",
     "mkdir": "#!/bin/sh\necho mkdir >> %(log)s\nexit 0\n",
+    "rm": "#!/bin/sh\necho rm >> %(log)s\nexit 0\n",
+    "ln": "#!/bin/sh\necho ln >> %(log)s\nexit 0\n",
+    "cp": "#!/bin/sh\necho cp >> %(log)s\nexit 0\n",
     "python3": ('#!/bin/sh\necho python3 >> %(log)s\necho $$ >> %(pids)s\n'
                 'for last; do :; done\necho ready > "$last"\nexit 0\n'),
 }

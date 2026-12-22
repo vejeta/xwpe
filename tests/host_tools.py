@@ -863,7 +863,7 @@ exec %(unshare)s -Urnmpf --kill-child --mount-proc %(setup)s %(real)s "$@"
 """
 STUB_NAME = "stub.test"          # the one name the stand-in server answers
 STUB_ANSWER = "203.0.113.7"      # ... and what it answers
-STUB_PROGRAMS = ("unshare", "ip", "mount", "python3", "readlink", "mkdir")
+STUB_PROGRAMS = ("unshare", "ip", "mount", "python3", "readlink", "mkdir", "rm", "ln", "cp")
 # Every program a fact starts by its name on PATH: its own and the stub
 # host's.  A row that runs a CI script asking the facts (tests/ci-shard.sh)
 # under the tool farm declares them, so the facts are the machine's and the
@@ -878,6 +878,21 @@ def _stub_program(name):
     return shutil.which(name)
 
 
+# The programs of the setup script that only move files: the system's own, found where the system keeps them,
+# never one that stands first in the PATH of whoever runs the rows (a guard around rm, a wrapper).
+STUB_CORE_PROGRAMS = ("rm", "ln", "cp")
+STUB_CORE_FOLDERS = ("/usr/bin", "/bin")
+
+
+def _core_program(name):
+    """The absolute path of the system's @name in the system folders, else the PATH's, else None."""
+    for folder in STUB_CORE_FOLDERS:
+        path = os.path.join(folder, name)
+        if os.access(path, os.X_OK) and not os.path.isdir(path):
+            return path
+    return shutil.which(name)
+
+
 def _write_stub_script(path, text):
     """Write @text to @path as an executable script."""
     with open(path, "w") as fh:
@@ -885,7 +900,7 @@ def _write_stub_script(path, text):
     os.chmod(path, 0o755)
 
 
-def _resolv_step(folder, resolv, mount, resolv_link, run_file, readlink, make_folder):
+def _resolv_step(folder, resolv, mount, resolv_link, run_file, readlink, make_folder, tools):
     """The setup script's lines that make /etc/resolv.conf: the stub's file bound over it, or, when
     @resolv_link is given, a link with that text (laid in an overlay over /etc, so no file of the machine
     is touched); @run_file, a path in /run, is then made with the stub's text in a /run of its own."""
@@ -907,13 +922,15 @@ def _resolv_step(folder, resolv, mount, resolv_link, run_file, readlink, make_fo
         os.makedirs(made, exist_ok=True)
     lines = ["%s -t overlay overlay -o lowerdir=/etc,upperdir=%s,workdir=%s /etc || exit 1"
              % (shlex.quote(mount), shlex.quote(upper), shlex.quote(work)),
-             "rm /etc/resolv.conf && ln -s %s /etc/resolv.conf || exit 1" % shlex.quote(resolv_link)]
+             "%s /etc/resolv.conf && %s -s %s /etc/resolv.conf || exit 1"
+             % (shlex.quote(tools["rm"]), shlex.quote(tools["ln"]), shlex.quote(resolv_link))]
     lines.append(hide_run)
     if run_file is not None:
         top = "/" + run_file.split("/")[1]              # /run, or /mnt for the link WSL makes
         lines += ["%s -t tmpfs none %s || exit 1" % (shlex.quote(mount), shlex.quote(top)),
-                  "mkdir -p %s && cp %s %s || exit 1" % (shlex.quote(os.path.dirname(run_file)),
-                                                         shlex.quote(resolv), shlex.quote(run_file))]
+                  "%s -p %s && %s %s %s || exit 1"
+                  % (shlex.quote(make_folder), shlex.quote(os.path.dirname(run_file)), shlex.quote(tools["cp"]),
+                     shlex.quote(resolv), shlex.quote(run_file))]
     return "\n".join(lines)
 
 
@@ -928,7 +945,7 @@ def stub_host(folder, real, resolv_link=None, run_file=None):
     Raises RuntimeError naming the missing program when the machine lacks one;
     a row declares needs("fact:stub-host") first so it never gets here.
     """
-    paths = {name: _stub_program(name) for name in STUB_PROGRAMS}
+    paths = {name: (_core_program if name in STUB_CORE_PROGRAMS else _stub_program)(name) for name in STUB_PROGRAMS}
     missing = [name for name, path in paths.items() if path is None]
     if missing:
         raise RuntimeError("no %s on this host" % ", ".join(missing))
@@ -947,7 +964,7 @@ def stub_host(folder, real, resolv_link=None, run_file=None):
         resolver=STUB_RESOLVER_SCRIPT, address=STUB_ADDRESS, link=STUB_UPLINK_NAME,
         uplink=STUB_UPLINK, gateway=STUB_GATEWAY).items()}
     quoted["resolv_step"] = _resolv_step(folder, resolv, paths["mount"], resolv_link, run_file,
-                                     paths["readlink"], paths["mkdir"])
+                                     paths["readlink"], paths["mkdir"], paths)
     _write_stub_script(setup, STUB_SETUP_TEXT % quoted)
     _write_stub_script(editor, STUB_EDITOR_TEXT % quoted)
     return StubHost(editor, STUB_NAME, STUB_ANSWER, STUB_ADDRESS)
@@ -1007,6 +1024,24 @@ def _ask_stub_host():
         return YES if status == 0 else "no: the stub host did not start"
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def stub_host_check(host):
+    """Run the setup script of @host once with `true` in place of the editor, and raise RuntimeError with what
+    the setup wrote on stderr when it fails, so a row whose host cannot be made says why at once instead of
+    waiting for an editor that never started."""
+    folder = os.path.dirname(host.editor)
+    unshare = _stub_program("unshare")
+    try:
+        done = subprocess.run([unshare, "-Urnmpf", "--kill-child", "--mount-proc",
+                               os.path.join(folder, STUB_SETUP_NAME), TRUE_PROGRAM],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                              timeout=FACT_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("the stub host did not start: %s" % type(exc).__name__)
+    if done.returncode != 0:
+        said = " / ".join(done.stderr.decode("utf-8", "replace").strip().splitlines()[:3])
+        raise RuntimeError("the stub host did not start (status %d): %s" % (done.returncode, said or "no message"))
 
 
 def _ask_renamed_tool_runs():
