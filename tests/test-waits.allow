@@ -117,9 +117,7 @@ tests/test_ai_queue.py WD=2
 # The models listing's delay runs on the stand-in's clock, which the row waits out.
 tests/test_ai_runtime.py WD=5 WM=1 WS=17
 tests/test_ai_slash.py WS=1
-# The grace of a tool command's end is measured on the row's clock: the
-# editor's trace names no time for the SIGKILL.  Goes with a trace line there.
-tests/test_ai_tool_children.py WM=1 WS=8
+tests/test_ai_tool_children.py WS=6
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_tool_line.py WD=1 WF=1
 tests/test_algol68.py WS=1

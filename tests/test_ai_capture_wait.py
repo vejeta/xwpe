@@ -568,11 +568,9 @@ def _index_questions(trace):
 
 
 def _dones_after_approval(trace):
-    """The `agent tool done` lines after the command's approval: the checkpoint's gits are before it."""
-    text = _trace_text(trace)
-    if APPROVED not in text:
-        return []
-    return [l for l in text.split(APPROVED, 1)[1].splitlines() if l.startswith("agent tool done")]
+    """The ends of commands after the command's approval, read through the
+    owner: the checkpoint's gits ended before it."""
+    return gui_owner.tool_dones(trace, after=APPROVED)
 
 
 # @scenario SC-ai-capture-wait-13
@@ -601,7 +599,7 @@ def test_a_command_that_ended_before_its_limit_keeps_its_status_when_its_look_is
         text = _trace_text(trace)
     assert "agent tool timed out" not in text, "the command that ended in time was answered as timed out:\n" + text[-600:]
     # the look before the command, the look after it, then the command's own end: the last one
-    assert done[2] == "agent tool done status=0 timed_out=0 most_reads=0", done
+    assert (done[2].status, done[2].timed_out, done[2].most_reads) == (0, 0, 0), done
 
 
 HOST_STUB = "import sys\nsys.exit(0)\n"          # an engine that is gone as soon as it starts

@@ -1093,12 +1093,17 @@ static int ai_capture_spawn(struct wpe_ai_capture *c, const char *cmd,
  * ai_capture_finish - Hand the settled run's result to its continuation.
  * @c: the run, freed here before the continuation runs (which may start the
  * next command).
+ *
+ * The end line carries the editor's own instant, so whoever reads the trace
+ * measures the command's end against the deadline on the editor's clock and
+ * not against a clock of theirs that a slow machine moves.
  */
 static void ai_capture_finish(struct wpe_ai_capture *c)
 {
  wpe_ai_captured_fn done = c->done;
  void *ud = c->ud;
  int status = c->status, timed_out = c->timed_out, most_reads = c->most_reads;
+ long at_ms = (long)wpe_clock_ms();
  char *result;
 
  if (c->timer != WPE_TIMER_NONE) wpe_timer_del(c->timer);
@@ -1107,8 +1112,8 @@ static void ai_capture_finish(struct wpe_ai_capture *c)
  ai_last_dropped = c->dropped;
  result = ai_capture_take_result(c);
  ai_capture_free(c);
- wpe_ai_trace("agent tool done status=%d timed_out=%d most_reads=%d",
-              status, timed_out, most_reads);
+ wpe_ai_trace("agent tool done status=%d timed_out=%d most_reads=%d at_ms=%ld",
+              status, timed_out, most_reads, at_ms);
  done(result, status, timed_out, ud);
 }
 
@@ -1170,12 +1175,16 @@ static void ai_capture_settle_late(struct wpe_ai_capture *c)
  * Return: 1 when the run was finished and freed (a run that is waited for), 0 when it goes on to its end report.
  *
  * A run on the loop is ended on the ladder and its result comes with the owner's report; a run its caller
- * waits for is answered at once.
+ * waits for is answered at once.  The line carries the editor's instant of the deadline, which is the
+ * instant the ladder's polite signal goes out: the grace a command got is the end line's instant less this
+ * one, on the editor's clock.
  */
 static int ai_capture_time_out(struct wpe_ai_capture *c)
 {
+ long at_ms = (long)wpe_clock_ms();
+
  c->timed_out = 1;
- wpe_ai_trace("agent tool deadline after %d s", c->timeout_s);
+ wpe_ai_trace("agent tool deadline after %d s at_ms=%ld", c->timeout_s, at_ms);
  if (c->waited) {
   ai_capture_settle_late(c);
   return 1;

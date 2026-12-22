@@ -214,12 +214,6 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
         with WpeSession(str(tmp_path), SEED, env_extra=_agent_env(tmp_path, reply)) as s:
             s.key(ALT.AI); s.key("g")
             s.key("wait for it")
-            # The editor's trace carries no times, so the clock starts before
-            # the key that starts the task: the editor's deadline begins after
-            # it, and polling for the PID file later cannot shorten what is
-            # measured.  The bound is the limit the editor was handed (scaled
-            # by the owner) plus the children's own grace, which is not.
-            t0 = time.monotonic()
             s.key("\r", delay=0.2)
             started = _wait_file(s, pidf, START_LIMIT_S)
             pid = _tool_pid(trace) if started else None
@@ -227,10 +221,10 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
             s.key(ESC, delay=0.4)                      # closes the menu, not the run
             told = _wait_trace(s, trace, TIMED_OUT_TRACE,
                                TOOL_TIMEOUT_S + CHILD_GRACE_S + 10)
-            elapsed = time.monotonic() - t0
             gone = pid is not None and _gone_within(s, pid, 1.0)
             s._drain(1.0)
             txt = _trace(trace)
+            ladders = gui_owner.tool_end_ladders(trace)
     finally:
         if pid:
             _end_group(pid)
@@ -238,8 +232,14 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
     assert menu_s < FROZEN_LIMIT_S, \
         "Alt-A took %.1fs to open while the tool command ran" % menu_s
     assert told, "the command was never reported timed out:\n" + txt
-    assert elapsed >= _tool_limit_s() + CHILD_GRACE_S - 0.5, \
-        "the command was given no grace after SIGTERM (%.1fs)" % elapsed
+    # The grace is the editor's own measure: its instant of the deadline that
+    # sent SIGTERM and its instant of the end SIGKILL brought, both on its
+    # monotonic clock.  A clock of the row would also hold the time its own
+    # waits and polls took, which a loaded runner or a sanitizer lengthens.
+    assert ladders, "the editor traced no deadline and end of its own:\n" + txt
+    assert ladders[-1].grace_s >= CHILD_GRACE_S, \
+        "the command was given no grace after SIGTERM (%.3fs of %.1fs)" % (
+            ladders[-1].grace_s, CHILD_GRACE_S)
     assert _timeout_result() in txt, "the model was not told:\n" + txt
     assert "agent done" in txt, "the run did not go on after the timeout:\n" + txt
     assert gone, "the command (pid %d) or its group outlived the deadline" % pid

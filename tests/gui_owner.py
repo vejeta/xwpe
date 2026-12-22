@@ -854,6 +854,73 @@ def first_start_after(path, needle):
     return next((s for s in _pair_start_lines(lines) if s.at > seen), None)
 
 
+# ---------------------------------------------------------------------------
+# Where the editor is: the lines of a command's end
+#
+# A command that outlives its limit is ended on the children's ladder, and the
+# editor writes the instant of the deadline and of the end it reported on its
+# own clock (`at_ms=`, the monotonic milliseconds the hold owner reads the same
+# way).  A row that says a command got its grace takes the two apart; it never
+# times the ladder with a clock of its own, which a slow or loaded machine
+# moves and a sanitizer moves further.
+
+_DEADLINE_LINE = re.compile(r"agent tool deadline after (\d+) s at_ms=(-?\d+)$")
+_DONE_LINE = re.compile(r"agent tool done status=(-?\d+) timed_out=(\d+)"
+                        r" most_reads=(\d+) at_ms=(-?\d+)$")
+
+ToolDone = collections.namedtuple("ToolDone",
+                                  ("status", "timed_out", "most_reads", "at_ms"))
+ToolDone.__doc__ = """One command's end as the editor wrote it: its wait status (128 + the signal for one a
+signal ended), whether the editor's own limit ended it, the most chunks one wake of the loop read of its
+output, and the editor's instant of the report (its monotonic clock in ms)."""
+
+ToolLadder = collections.namedtuple("ToolLadder",
+                                    ("deadline_at_ms", "end_at_ms", "grace_s"))
+ToolLadder.__doc__ = """One command the editor's own limit ended: the editor's instant of the deadline that
+started the ladder, its instant of the end it reported (both its monotonic clock in ms), and the seconds
+between them, which is the grace the command was given as the editor measured it."""
+
+
+def tool_dones(path, after=None):
+    """The end lines of the trace at @path, in trace order, as ToolDones.
+
+    With @after, only the lines below the first one that holds it: a row that
+    asks about one command starts at a line naming it (its approval), so the
+    checkpoint's gits, which ended earlier, are not read as that command's
+    end.  A row reads an end here and never pins the line's own text, which
+    the editor may add a field to."""
+    lines = _trace_lines(path)
+    if after is not None:
+        at = next((i for i, line in enumerate(lines) if after in line), None)
+        if at is None:
+            return []
+        lines = lines[at + 1:]
+    hits = [_DONE_LINE.search(line) for line in lines]
+    return [ToolDone(*(int(word) for word in hit.groups()))
+            for hit in hits if hit is not None]
+
+
+def tool_end_ladders(path):
+    """The commands the editor's limit ended, in trace order, as ToolLadders.
+
+    A deadline is paired with the first end line after it; one whose end is
+    not in the trace yet gives no ladder.  Other end lines (a checkpoint's git,
+    a command that ended inside its limit) give none either."""
+    ladders = []
+    deadline = None
+    for line in _trace_lines(path):
+        found = _DEADLINE_LINE.search(line)
+        if found is not None:
+            deadline = int(found.group(2))
+            continue
+        found = _DONE_LINE.search(line)
+        if found is not None and deadline is not None:
+            end = int(found.group(4))
+            ladders.append(ToolLadder(deadline, end, (end - deadline) / MS_PER_S))
+            deadline = None
+    return ladders
+
+
 def family_started(path, family, tmo, nth=1):
     """Wait until the @nth command of @family has started (its pid line is in
     the trace) and return its leader's pid.
