@@ -60,7 +60,7 @@ we_ai_ws.c|r22g:ws_ident_take|1|keep|a listed file is digested a block at a time
 we_ai_ws.c|r22g:ws_stage_put_file|1|keep|a listed file is copied from its descriptor into the stage with constant memory, and the owner's size is compared with the stage's limit before a byte is copied
 we_fileop.c|r22g:fileop_source_ask|2|keep|the copy reads its source to the end with constant memory, below the folder the walk holds, and a file ends
 we_edit.c|r22g:e_edit_open|1|keep|File > Open and the command line: the user asked for that file, so its size is not limited
-we_fl_fkt.c|r22g:e_i_open_judged|1|keep|a help or info file is read a node at a time from its descriptor (libc.info is over 10 MB), in the build with zlib and in the one without
+we_fl_fkt.c|r22g:e_i_open_judged|1|keep|a help or info file is read a node at a time from its descriptor (libc.info is over 10 MB)
 we_fl_unix.c|r22g:fm_open_block_source|1|keep|Block > Read: the user asked for that file, so its size is not limited
 we_prog.c|r22g:e_algol68_sniff|1|keep|reads the first 200 lines with constant memory, and a regular file ends
 we_prog.c|r22g:e_check_header|1|keep|reads 120 bytes at a time with constant memory and a regular file ends; a bound in memory would remove the only brake the include recursion has

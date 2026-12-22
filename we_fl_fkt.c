@@ -25,9 +25,6 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #endif
-#ifdef HAS_LIBZ
-#include <zlib.h>
-#endif
 #ifdef DEFPGC
 #define putc(c, fp) fputc(c, fp)
 #endif
@@ -407,12 +404,8 @@ struct help_ud
  int x, y, sw;
 } *ud_help;
 
-#ifdef HAS_LIBZ
-typedef gzFile IFILE;
-
-#define e_i_fgets(s, n, p) gzgets(p, s, n)
-#define e_i_fclose(p) gzclose(p)
-#else
+/* A help or info file the readers hold: its stream, and whether the text is
+   an unpacked copy of a packed file, which the reader removes when done. */
 typedef struct
 {
  FILE *fp;
@@ -420,7 +413,6 @@ typedef struct
 } IFILE;
 
 #define e_i_fgets(s, n, p) fgets(s, n, p->fp)
-#endif
 
 int e_mkdir_path(char *path)
 {
@@ -445,7 +437,6 @@ int e_mkdir_path(char *path)
  return(0);
 }
 
-#ifndef HAS_LIBZ
 /* The longest an unpack may take: a help or info file unpacks in well under
    a second, and one that does not end (a damaged or endless input) must not
    hold the editor, whose keys wait meanwhile. */
@@ -495,39 +486,11 @@ static int e_unpack_stopped(void)
 {
  return(e_unpack_was_stopped);
 }
-#else
-#define e_unpack_stopped() 0
-#endif
 
 /* The noun of a refusal; a help or info file that cannot be read is simply
    not found, and the next candidate name is tried. */
 #define E_INFO_FILE_WHAT "help file"
 
-#ifdef HAS_LIBZ
-/**
- * e_i_open_judged - Open one candidate name of a help or info file.
- * @name: the candidate; @mode: the mode the reader asked for.
- *
- * A name that holds a pipe or a terminal is not a help file: it is refused
- * before a byte is read, so opening Help never waits.  The file may be
- * packed; zlib reads either on the judged descriptor.
- * Return: the open file, or NULL.
- */
-static IFILE e_i_open_judged(const char *name, const char *mode)
-{
- WpeReadAsk ask = WPE_READ_ASK_SCAN(E_INFO_FILE_WHAT);
- WpeReadOutcome o;
- IFILE fp;
- int fd = wpe_read_open(name, &ask, &o);
-
- if (fd < 0)
-  return(NULL);
- fp = gzdopen(fd, mode);
- if (fp == NULL)
-  close(fd);
- return(fp);
-}
-#else
 /**
  * e_i_open_judged - Open one candidate name of a help or info file.
  * @name: the candidate.
@@ -543,60 +506,10 @@ static FILE *e_i_open_judged(const char *name)
 
  return(wpe_read_stream_open(name, &ask, &o));
 }
-#endif
 
 IFILE *e_i_fopen(char *path, char *stat)
 {
  char *tmp2;
-#ifdef HAS_LIBZ
- IFILE *fp;
-
- if (!path) {  return(NULL);  }
- if ((fp = e_i_open_judged(path, stat))) {  return(fp);  }
- if (!(tmp2 = MALLOC((strlen(path)+11)*sizeof(char))))
- {
-  FREE(fp);
-  return(NULL);
- }
- strcpy(tmp2, path);
- strcat(tmp2, ".info");
- if ((fp = e_i_open_judged(tmp2, stat)))
- {
-  FREE(tmp2);
-  return(fp);
- }
- strcpy(tmp2, path);
- strcat(tmp2, ".gz");
- if ((fp = e_i_open_judged(tmp2, stat)))
- {
-  FREE(tmp2);
-  return(fp);
- }
- strcpy(tmp2, path);
- strcat(tmp2, ".Z");
- if ((fp = e_i_open_judged(tmp2, stat)))
- {
-  FREE(tmp2);
-  return(fp);
- }
- strcpy(tmp2, path);
- strcat(tmp2, ".info.gz");
- if ((fp = e_i_open_judged(tmp2, stat)))
- {
-  FREE(tmp2);
-  return(fp);
- }
- strcpy(tmp2, path);
- strcat(tmp2, ".info.Z");
- if ((fp = e_i_open_judged(tmp2, stat)))
- {
-  FREE(tmp2);
-  return(fp);
- }
- FREE(fp);
- FREE(tmp2);
- return(NULL);
-#else
  char run[WPE_PATH_SIZE];
  char *tmp;
  int len;
@@ -679,10 +592,8 @@ IFILE *e_i_fopen(char *path, char *stat)
  if (!fp->fp) {  FREE(fp);  return(NULL);  }
  fp->sw = 1;
  return(fp);
-#endif
 }
 
-#ifndef HAS_LIBZ
 int e_i_fclose(IFILE *fp)
 {
  int ret = fclose(fp->fp);
@@ -690,7 +601,6 @@ int e_i_fclose(IFILE *fp)
  FREE(fp);
  return(ret);
 }
-#endif
 
 /**
  * e_help_add_row - Add a row of text to the Help or Info window being filled.

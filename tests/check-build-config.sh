@@ -27,6 +27,12 @@
 #  R5f test_bindings, run beside the binary, prints its one SKIP line for
 #      the assistant bars exactly when the build has no assistant, so the
 #      log of a partial build cannot read like a full one.
+#  R5g every HAVE_* and HAS_* name a source tests in a preprocessor
+#      condition is a fact this build decided: config.h carries it as a
+#      #define or as an #undef, or the compile line passes it with -D.  A
+#      name neither carries is a branch no configuration reaches, and the
+#      code beside it is dead (the usual cause: a library fact spelled
+#      unlike the one configure defined).
 #
 # And one expectation: WPE_EXPECT_BUILT ("enable-ai=yes with-wayland=yes"),
 # when set, must equal the binary's answer for each word it names.  A CI job
@@ -56,6 +62,38 @@ done
 work_dir build-config $BAD
 : > "$WORK/problems"
 problem() { echo "$*" >> "$WORK/problems"; }
+
+# tree_source_files - The sources and headers of the tree, one per line and
+# relative to $SRCDIR: the files the name rules below are read from.
+tree_source_files() {
+  (cd "$SRCDIR" && ls *.c *.h tests/*.c tests/*.h tools/*.c 2>/dev/null)
+}
+
+# decided_fact_names FILE - The HAVE_* and HAS_* names FILE decides: what it
+# defines itself, and what config.h carries as an #undef (a fact configure
+# measured and this system does not have).  Both mean the name is one the
+# build knows, so a condition on it can be met.
+decided_fact_names() {
+  awk '
+    /^#[ \t]*define[ \t]+(HAVE|HAS)_[A-Z0-9_]+/ { print fact_name($0) }
+    /^\/\* #undef (HAVE|HAS)_[A-Z0-9_]+ \*\// { print fact_name($0) }
+    function fact_name(line) {
+      sub(/^.*#[ \t]*(define|undef)[ \t]+/, "", line)
+      sub(/[^A-Za-z0-9_].*$/, "", line)
+      return line
+    }' "$1"
+}
+
+# compile_line_fact_names MAKEFILE - The HAVE_* and HAS_* names the compile
+# line of this build passes with -D (automake's DEFS).
+compile_line_fact_names() {
+  awk '
+    /^DEFS = / {
+      n = split($0, w, /[ \t]+/)
+      for (i = 1; i <= n; i++)
+        if (w[i] ~ /^-D(HAVE|HAS)_[A-Z0-9_]+$/) print substr(w[i], 3)
+    }' "$1"
+}
 
 CONFIG_H=$(dirname "$wpe_bc_binary")/config.h
 [ -f "$CONFIG_H" ] || problem "no config.h beside $wpe_bc_binary ($CONFIG_H)"
@@ -120,7 +158,7 @@ done < "$WORK/feature-tests"
 #     WPE_BUILT_STORE_NAME is a record-store constant, not a fact) is not a
 #     misspelling: only a name defined nowhere is.
 if [ -f "$CONFIG_H" ]; then
-  (cd "$SRCDIR" && ls *.c *.h tests/*.c tests/*.h tools/*.c 2>/dev/null) > "$WORK/tree-files"
+  tree_source_files > "$WORK/tree-files"
   {
     sed -n 's/^#[[:space:]]*define[[:space:]][[:space:]]*\(WPE_BUILT_[A-Z0-9_]*\).*/\1/p' "$CONFIG_H"
     while read -r f; do
@@ -134,6 +172,40 @@ if [ -f "$CONFIG_H" ]; then
           echo "$f names $name, which nothing defines (a misspelt fact is a silent 0)" >> "$WORK/problems"
       done
   done < "$WORK/tree-files"
+fi
+
+# --- R5g: every HAVE_* and HAS_* name a source tests is a fact this build
+#     decided.  config.h carries what configure measured, as a #define or as
+#     an #undef, and the compile line passes what the build defines itself
+#     (DEFS).  A name in neither is a condition no configuration of this tree
+#     ever meets, so the branch beside it never runs: the usual cause is a
+#     library fact spelled unlike the name configure defined, which leaves
+#     both the branch and the library it names dead.
+if [ -f "$CONFIG_H" ]; then
+  BUILD_MAKEFILE=$(dirname "$wpe_bc_binary")/Makefile
+  if [ ! -f "$BUILD_MAKEFILE" ]; then
+    problem "no Makefile beside $wpe_bc_binary to read the compile line ($BUILD_MAKEFILE)"
+  else
+    {
+      decided_fact_names "$CONFIG_H"
+      while read -r f; do
+        decided_fact_names "$SRCDIR/$f"
+      done < "$WORK/tree-files"
+      compile_line_fact_names "$BUILD_MAKEFILE"
+    } | sort -u > "$WORK/decided-facts"
+    while read -r f; do
+      awk '
+        /^[ \t]*#[ \t]*(if|ifdef|ifndef)/ {
+          n = split($0, tok, /[^A-Za-z0-9_]+/)
+          for (i = 1; i <= n; i++)
+            if (tok[i] ~ /^(HAVE|HAS)_[A-Z0-9_]+$/) print tok[i]
+        }' "$SRCDIR/$f" 2>/dev/null | sort -u |
+        while read -r name; do
+          grep -qx "$name" "$WORK/decided-facts" ||
+            echo "$f tests $name, which no configuration of this build decides: that branch never runs (a fact is spelled as configure defined it, or the branch is gone)" >> "$WORK/problems"
+        done
+    done < "$WORK/tree-files"
+  fi
 fi
 
 # --- the expectation of the job that configured this build
