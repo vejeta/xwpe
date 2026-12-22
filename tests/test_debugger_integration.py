@@ -9486,6 +9486,40 @@ GDB_SEGV_PROG = (
 )
 GDB_SEGV_BREAK_LINE = 5           # printf("READY\n")
 
+GDB_LIBC_SEGV_PROG = (
+    "#include <string.h>\n"
+    "#include <stdio.h>\n"
+    "int main(int argc, char **argv)\n"
+    "{\n"
+    "  char *p = argc > 5 ? argv[0] : 0;\n"
+    "  printf(\"x\\n\");\n"
+    "  return (int)strlen(p);\n"
+    "}\n"
+)
+GDB_LIBC_SEGV_CALL_LINE = 7       # strlen(p), the crash is inside libc
+
+
+# @scenario SC-debug-46
+def test_a_crash_in_library_code_marks_the_users_own_line(tmp_path):
+    """The program dies of SIGSEGV inside strlen, which has no source: once
+    the box is dismissed the mark is on the user's line that made the call,
+    the innermost frame with source."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), GDB_LIBC_SEGV_PROG, filename="p.c",
+                    wait=1.5) as w:
+        w.key(CTRL_G, "r", delay=1.0)          # the start's stop at main
+        assert _wait_for(w, lambda: _mark_line(w) is not None,
+                         START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=0.5)          # on to the crash
+        assert _wait_for(w, lambda: "SIGSEGV" in _screen(w),
+                         START_TIMEOUT_S), \
+            "the signal's box should appear:\n%s" % _screen(w)
+        w.key("\r", delay=0.8)
+        assert _wait_for(w, lambda: _mark_line(w) == GDB_LIBC_SEGV_CALL_LINE,
+                         STEP_TIMEOUT_S), \
+            "the mark should be on line %d, the call (mark on %s):\n%s" \
+            % (GDB_LIBC_SEGV_CALL_LINE, _mark_line(w), _screen(w))
+
 
 # @scenario SC-debug-46
 def test_a_signal_box_leaves_the_bottom_row_as_it_was(tmp_path):

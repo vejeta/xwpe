@@ -1280,6 +1280,43 @@ def test_d_the_same_watch_deleted_twice_says_it_is_no_longer_in_the_list(
             "the second Del deleted another watch:\n%s" % dbg._screen(w)
 
 
+START_PRJ_WATCH = "1+1"
+
+
+# @scenario SC-debug-49
+def test_f220_a_project_with_watches_opened_while_the_program_runs_asks_gdb_nothing(
+        tmp_path):
+    """Open Project with WATCHES= while the program runs: the watch is
+    listed at once waiting for the next stop, nothing is sent to gdb, and
+    the stop of a Pause reads its value."""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.prj").write_text(
+        START_PRJ_TEXT + "WATCHES=\t%s\n" % START_PRJ_WATCH)
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(START_PROG, gate.line("c", fixed_pass=1))
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
+        w.key(DOWN * (START_STOP_LINE - 1), delay=0.4)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.8)
+        assert dbg._wait_for(w, lambda: "^Brk Pause" in dbg._bottom_bar(w),
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        assert gate.arrived(w, 1), dbg._screen(w)
+        _open_the_project_from_the_menu(w)
+        assert w.alive(), "the editor died:\n%s" % w.process_report()
+        assert dbg._wait_for(
+            w, lambda: dbg._watch_is_waiting(w, START_PRJ_WATCH),
+            dbg.STEP_TIMEOUT_S), \
+            "the project's watch should wait for the next stop:\n%s" \
+            % dbg._screen(w)
+        dbg._source_window_on_top(w)
+        w.key(*dbg.CTRL_G_I, delay=0.5)
+        assert dbg._wait_for(
+            w, lambda: "%s: 2" % START_PRJ_WATCH in dbg._screen(w),
+            dbg.STEP_TIMEOUT_S), \
+            "the stop should give the watch its value, 2:\n%s" \
+            % dbg._screen(w)
+
+
 def _watch_box_waits_behind_the_stop(w, marker):
     """Ctrl-G W opened while gdb answers, and gdb's answer in before the box
     is closed: the stop waits behind the box."""
