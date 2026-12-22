@@ -9092,8 +9092,12 @@ static void test_a_program_the_helper_cannot_execute_is_told_as_not_run_with_its
 	chk("with the errno of the exec", r.c.outcome_arg, ENOENT);
 	chk("so the child ends as a command that cannot run (127)", WIFEXITED(r.status) ? WEXITSTATUS(r.status) : -1, 127);
 	chk("the editor writes the sentence", wpe_contain_outcome_text(&r.c, prog, text, sizeof text), 1);
-	snprintf(want, sizeof want, "cannot run %s: No such file or directory\n", prog);
-	chk_true("it is the one 'cannot run' text with the program and the reason", strcmp(text, want) == 0);
+	/* The program is there and its interpreter is not: the sentence names the
+	   interpreter, as a shell does, before the reason. */
+	snprintf(want, sizeof want, "cannot run %s: bad interpreter /nonexistent/interpreter: "
+	         "No such file or directory\n", prog);
+	chk_true("it is the 'cannot run' text with the program, its missing interpreter and the reason",
+	         strcmp(text, want) == 0);
 	chk_true("and the trace has the errno", strstr(traced, "contain start norun errno=2") != NULL);
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 }
