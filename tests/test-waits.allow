@@ -177,7 +177,7 @@ tests/test_run_ends.py WS=2
 tests/test_screen_owner_boxes.py WD=1
 tests/test_screen_owner_callbacks.py WD=1
 tests/test_scrollbar_glyphs.py WS=1
-tests/test_short_commands.py WE=2
+tests/test_short_commands.py WE=2 WS=1
 tests/test_signal_save.py WE=1
 tests/test_startplan.py WS=2
 tests/test_syntax_algol68.py WS=3

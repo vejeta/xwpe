@@ -132,6 +132,7 @@
   {"id": "SC-unsaved-text-71", "requirement": "No and Esc to the overwrite question write nothing", "layer": "ncurses", "test": "tests/test_overwrite_question.py::test_no_and_esc_write_nothing", "status": "new"},
   {"id": "SC-unsaved-text-72", "requirement": "A question whose box could not be drawn is Cancel, never Yes: the window keeps its text and the file is not written", "layer": "ncurses", "test": "tests/test_question_not_drawn.py::test_a_close_question_not_drawn_keeps_the_text_and_the_window", "status": "new"},
   {"id": "SC-unsaved-text-72", "requirement": "A question whose box could not be drawn is Cancel, never Yes: Save As leaves the other file as it was", "layer": "ncurses", "test": "tests/test_question_not_drawn.py::test_an_overwrite_question_not_drawn_leaves_the_other_file", "status": "new"},
-  {"id": "SC-unsaved-text-72", "requirement": "A question whose box could not be drawn is Cancel, never Yes: Change All with a prompt replaces nothing and its report says so", "layer": "ncurses", "test": "tests/test_question_not_drawn.py::test_a_replace_question_not_drawn_replaces_nothing", "status": "new"}
+  {"id": "SC-unsaved-text-72", "requirement": "A question whose box could not be drawn is Cancel, never Yes: Change All with a prompt replaces nothing and its report says so", "layer": "ncurses", "test": "tests/test_question_not_drawn.py::test_a_replace_question_not_drawn_replaces_nothing", "status": "new"},
+  {"id": "SC-write-owner-E-17", "requirement": "A stream whose file cannot be read back when it ends names no special bit as kept", "layer": "c-unit", "test": "test_write_owner", "status": "new"}
  ]
 }

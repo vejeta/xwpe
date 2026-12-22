@@ -474,12 +474,13 @@ def test_a_key_typed_while_a_short_command_runs_reaches_the_editor_after_it(tmp_
         assert _wait_for(w, lambda: _read(str(pid_file)), PRINTED_S), \
             "the print command never ran:\n%s" % _screen(w)
         pid = int(_read(str(pid_file)).strip())
+
+        def the_key_still_waits():
+            assert w.alive(), \
+                "the editor read the key during the wait:\n%s" % _screen(w)
+
         w.key(QUIT_KEY, delay=0.2)
-        watch_for(w, KEY_WATCH_S, lambda: None)
-        assert w.alive(), \
-            "the editor read the key during the wait:\n%s" % _screen(w)
+        watch_for(w, KEY_WATCH_S, the_key_still_waits)
         assert _pid_alive(pid), "the command ended by itself: the row proves nothing"
         gate.open(1)
-        assert wait_until(w, lambda: not w.alive(), ENDED_S,
-                          what="the editor to read the key typed while it waited"), \
-            "the key typed during the wait was lost:\n%s" % _screen(w)
+        w.ended_within(ENDED_S, "the editor to read the key typed while it waited")
