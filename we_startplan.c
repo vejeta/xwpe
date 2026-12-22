@@ -4392,6 +4392,37 @@ int wpe_startplan_row_is_apart(const char *key, const char *program_tool)
  return row && startplan_row_apart(row);
 }
 
+/* gdb speaking DAP starts in the program's folder until its row moves to a
+   folder of its own, so "Use mine" tells it, before any init file, to leave
+   that folder's ./.gdbinit alone. */
+#define STARTPLAN_GDB_TOOL            "gdb"
+#define STARTPLAN_GDB_LOCAL_INIT_OFF  "set auto-load local-gdbinit off"
+#define STARTPLAN_GDB_ADAPTER_OWN     "gdb without the folder's ./.gdbinit"
+
+/**
+ * wpe_startplan_adapter_own - Make a debug adapter's plan the start "Use
+ * mine" runs, and name it for the box.
+ * @own: the adapter's plan, listing nothing of the folder; @tool: the
+ * adapter's tool ("gdb", "lldb", "dlv").
+ *
+ * Only gdb has a switch against the folder's start-up file: -iex runs
+ * before the init files and the folder's ./.gdbinit is then not read.  The
+ * words are the owner's, with every other gdb switch.
+ * Return: what the box says the start does, or NULL when this adapter has
+ * no such start (@own is left as it was).
+ */
+const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool)
+{
+ if (!own || !tool || strcmp(tool, STARTPLAN_GDB_TOOL) != 0)
+  return NULL;
+ if (wpe_startplan_word(own, STARTPLAN_IEX, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
+  return NULL;
+ if (wpe_startplan_word(own, STARTPLAN_GDB_LOCAL_INIT_OFF, WPE_WORD_OPTION, WPE_FROM_EDITOR,
+                        NULL) < 0)
+  return NULL;
+ return STARTPLAN_GDB_ADAPTER_OWN;
+}
+
 /**
  * wpe_startplan_editor_inputs - How many of the plan's input lines are the
  * editor's own (containment, and what Run it loads), at the start of the list.

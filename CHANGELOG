@@ -2038,6 +2038,11 @@ Changes
   short when the folders have long names: the user reads the second folder
   whole.  Rows: tests/test_ai_contain.c.
 
+* gdb as a debug adapter (Rust over DAP) offers Use mine again.  When the
+  program's folder holds a .gdbinit the box lists it, and Use mine starts
+  gdb without that file while your own init files still run.  Rows:
+  tests/test_startplan_gdb_dap.py.
+
 * The question a debug start asks, when its lines are more than the screen
   holds, always says why Run it is not offered.  The sentence was one of the
   lines and was cut off with the others; it now keeps its own rows below

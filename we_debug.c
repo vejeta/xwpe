@@ -11237,7 +11237,8 @@ static void e_d_dap_plan_file(WpeStartPlan *p)
 /**
  * e_d_dap_plan_make - The plan of a debug adapter's start.
  * @argv: its command line, the editor's; @cwd: the program's folder;
- * @program: the program the adapter loads, or NULL.
+ * @program: the program the adapter loads, or NULL; @for_own: 1 for the
+ * plan "Use mine" runs, which lists none of the folder's start-up files.
  *
  * The program is a path of the plan with the origin of the value that placed
  * it, so one a folder's Exedir put outside that folder is asked about before
@@ -11245,7 +11246,7 @@ static void e_d_dap_plan_file(WpeStartPlan *p)
  * Return: the plan, or NULL out of memory.
  */
 static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd,
-                                       const char *program)
+                                       const char *program, int for_own)
 {
  const char *tool = e_d_dap_tool(argv[0]);
  WpeStartPlan *p = wpe_startplan_new(WPE_START_DEBUG_ADAPTER, tool);
@@ -11261,10 +11262,42 @@ static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd,
  if (program && program[0])
   wpe_startplan_path(p, program, WPE_PATH_INPUT, e_d_prog_origin, E_D_PLAN_SOURCE_PROG,
                      NULL);
- wpe_startplan_tool_reads(p, tool);
+ if (!for_own)
+  wpe_startplan_tool_reads(p, tool);
  e_d_dap_plan_file(p);
  p->honest = 1;
  return(p);
+}
+
+/**
+ * e_d_dap_plan_set_own - Offer "Use mine" on an adapter's start when the
+ * folder holds a start-up file the adapter would read.
+ * @p: the adapter's plan; @argv, @cwd, @program: as e_d_dap_plan_make.
+ * Return: the words the box names that start by, or NULL when there is none
+ * to offer (the folder holds nothing the plan lists, or this adapter has no
+ * switch against it).
+ *
+ * The words of the start are the owner's (wpe_startplan_adapter_own); this
+ * only asks for them once the folder has something to be left alone.
+ */
+static const char *e_d_dap_plan_set_own(WpeStartPlan *p, char *const argv[], const char *cwd,
+                                        const char *program)
+{
+ WpeStartPlan *own;
+ const char *words;
+
+ if (!e_d_plan_reads_first(p))
+  return(NULL);
+ if (!(own = e_d_dap_plan_make(argv, cwd, program, 1)))
+  return(NULL);
+ words = wpe_startplan_adapter_own(own, e_d_dap_tool(argv[0]));
+ if (!words)
+ {
+  wpe_startplan_free(own);
+  return(NULL);
+ }
+ wpe_startplan_set_own(p, own);
+ return(words);
 }
 
 /**
@@ -11285,7 +11318,7 @@ static WpeStartPlan *e_d_dap_plan(char *const argv[], const char *cwd,
 {
  char what[E_D_PLAN_WHAT_MAX];
  E_STARTPLAN_SHOW show;
- WpeStartPlan *p = e_d_dap_plan_make(argv, cwd, program);
+ WpeStartPlan *p = e_d_dap_plan_make(argv, cwd, program, 0);
  char *shown;
  int verdict;
 
@@ -11296,7 +11329,7 @@ static WpeStartPlan *e_d_dap_plan(char *const argv[], const char *cwd,
  show.who = E_D_PLAN_WHO;
  show.what = what;
  show.shown = shown ? shown : "";
- show.own = NULL;
+ show.own = e_d_dap_plan_set_own(p, argv, cwd, program);
  verdict = e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], p, &show);
  if (shown)
   FREE(shown);

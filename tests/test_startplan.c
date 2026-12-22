@@ -3258,10 +3258,32 @@ static void teardown(void)
  expect_int("the run's own folder was removed whole", test_dir_remove_tree(base), 0);
 }
 
+/* "Use mine" for gdb speaking DAP: the owner builds the words that leave the
+   folder's ./.gdbinit alone, and names the start for the box; an adapter with
+   no such switch gets nothing and its plan is left as it was. */
+static void case_adapter_own(void)
+{
+ WpeStartPlan *own = wpe_startplan_new(WPE_START_DEBUG_ADAPTER, "gdb");
+ const char *words = wpe_startplan_adapter_own(own, "gdb");
+
+ expect_str("gdb as an adapter names its own start",
+            words, "gdb without the folder's ./.gdbinit");
+ expect_int("with the switch and its command", own->nword, 2);
+ expect_str("the switch", own->word[0].text, "-iex");
+ expect_str("and the command that turns the folder's init off", own->word[1].text,
+            "set auto-load local-gdbinit off");
+ wpe_startplan_free(own);
+ own = wpe_startplan_new(WPE_START_DEBUG_ADAPTER, "lldb");
+ expect_int("lldb-dap has no such start", wpe_startplan_adapter_own(own, "lldb") == NULL, 1);
+ expect_int("and its plan has no word added", own->nword, 0);
+ wpe_startplan_free(own);
+}
+
 int main(void)
 {
  test_watchdog_arm("test_startplan", MAIN_GUARD_S);
  setup();
+ case_adapter_own();
  case_operand();
  case_folder_option();
  case_clean();

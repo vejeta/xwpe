@@ -957,6 +957,13 @@ a file an absolute name to keep it.  A file whose path holds a colon, a
 is not offered to @samp{Run it}; the box says so.  A path of any length the
 system allows is given to gdb whole, in one command.
 
+@cindex gdb, as a debug adapter
+gdb as a debug adapter (the DAP client, for @file{.rs}) still starts in the
+program's folder.  When that folder holds a @file{.gdbinit}, the box lists it
+and offers @samp{Use mine}, which starts gdb without the folder's
+@file{.gdbinit} (gdb is told, before any init file, not to read it) and
+leaves your own init files as they are.
+
 @cindex pdb, jdb, started apart from the folder
 pdb and jdb are started the same way, in an empty folder of their own.
 pdb's first input line is a @code{chdir} into the program's folder, so

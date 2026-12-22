@@ -347,6 +347,7 @@ int wpe_startplan_is_apart(const WpeStartPlan *p);
 const char *wpe_startplan_debugger_of(const WpeStartPlan *p);
 const char *wpe_startplan_program_path(const WpeStartPlan *p);
 int wpe_startplan_row_is_apart(const char *key, const char *program_tool);
+const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool);
 int wpe_startplan_editor_inputs(const WpeStartPlan *p);
 int wpe_startplan_input_outcome(const WpeStartPlan *p, int index);
 const char *wpe_startplan_input_file(const WpeStartPlan *p, int index);
