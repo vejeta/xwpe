@@ -20,7 +20,7 @@ from wpe_driver import WpeSession, ALT, wait_screen, wait_trace, pane_rows
 SEED = "int a = 1;\n"
 POLL_S = 40
 PREFIX = "[Multi-file edit]"
-MOCK_DELAY_MS = "2500"
+MOCK_DELAY_MS = 2500
 
 pytestmark = requires("enable-ai")
 
@@ -30,7 +30,7 @@ def _plan_env(tmp_path, turns, delay=None):
            "XWPE_AI_MOCK_REPLY": "@@TURN@@".join(turns),
            "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
     if delay:
-        env["XWPE_AI_MOCK_DELAY_MS"] = delay
+        env.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", delay))
     return env
 
 

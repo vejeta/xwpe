@@ -154,7 +154,7 @@ def test_a_write_that_failed_leaves_the_read_skippable(tmp_path):
 
 # The reply of the scripted model arrives this long after its request, so a
 # row has time to change a file between two of the model's calls.
-MOCK_DELAY_MS = "2500"
+MOCK_DELAY_MS = 2500
 
 
 def _run_changing(tmp_path, turns, change):
@@ -162,7 +162,7 @@ def _run_changing(tmp_path, turns, change):
     answer (its second request is out) call @change(), then let it end."""
     (tmp_path / "a.txt").write_text("one\n")
     env_extra = _env(tmp_path, turns)
-    env_extra["XWPE_AI_MOCK_DELAY_MS"] = MOCK_DELAY_MS
+    env_extra.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", MOCK_DELAY_MS))
     with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env_extra) as s:
         s.key(ALT.AI); s.key("g", delay=0.5)
         s.key("look around"); s.key("\r", delay=0.8)
