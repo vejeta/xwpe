@@ -42,13 +42,18 @@ Bugs fixed in 1.6.x:
   hosted assistant write files without asking you.  The built-in `claude` is
   now started to read only your own user settings, so the folder's settings no
   longer decide what it may write.  (Rules in your own settings still apply;
-  a command of your own in AIHostCommand is run as you wrote it.)  Because the
-  engine no longer reads the folder's CLAUDE.md, the editor sends the project's
-  instructions (.xwpe-ai.md, else CLAUDE.md, else AGENTS.md) in front of the
-  first task, under the same AIProjectInstructions setting, and the pane
-  names the file.
+  a command of your own in AIHostCommand is run as you wrote it.)  The chat's
+  `claude -p` reads only your own settings too.  Because the hosted engine no
+  longer reads the folder's CLAUDE.md, the editor gives it the project's
+  instructions (.xwpe-ai.md, else CLAUDE.md, else AGENTS.md) as added system
+  text from a private file, whole up to 65536 bytes unless you set
+  AIProjectInstructionsMax, and the pane names the file and says a cut.
+  AIProjectInstructions off now means none for this engine as well; before, it
+  read the folder's CLAUDE.md all the same.  The chat's `claude -p` no longer
+  reads the folder's CLAUDE.md.
 * The question about a notebook cell says when the cell holds a NUL byte, so
-  the box does not show less than is replaced.
+  the box does not show less than is replaced, and its title says what is done
+  (replace, insert or delete) and to which cell.
 * The question about a notebook cell the hosted assistant wants to change
   showed only the new source.  It now shows the cell as it is in the notebook
   beside the source that replaces it, as for a file.  A notebook that cannot

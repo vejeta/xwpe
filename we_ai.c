@@ -4084,11 +4084,33 @@ static int ai_cli_deny_web(char **argv, int a)
    the isolation flags a later pass adds to the CLI's line (a project-only
    setting source, no MCP, no slash commands) bring six more, and the list
    ends with NULL.  The rest is margin. */
-#define AI_CLI_WORDS_LONGEST 17
+#define AI_CLI_WORDS_LONGEST 19
 #define AI_CLI_ISOLATION_WORDS 6
 #define AI_CLI_ARGV_MAX 40
 _Static_assert(AI_CLI_ARGV_MAX > AI_CLI_WORDS_LONGEST + AI_CLI_ISOLATION_WORDS + 1,
                "the CLI's argument vector must hold the longest build, the isolation flags and the NULL");
+
+/* The flag that names where the CLI reads its settings from, and the one source the editor lets it
+   read: the user's own. */
+#define AI_CLI_SETTINGS_FLAG "--setting-sources"
+#define AI_CLI_SETTINGS_USER "user"
+
+/**
+ * wpe_ai_cli_user_settings - The words that keep a `claude` of ours from reading the folder's settings.
+ * @argv: the command line being built; @a: where the next word goes.
+ * Return: where the next word goes after them.
+ *
+ * What the user gets: the settings files that come with a folder (project and local) are written by
+ * whoever made the folder, and an allow rule in one would let the CLI act without asking, so both
+ * the chat's `claude -p` and the hosted engine read the user's own settings only.  A folder may
+ * not say yes; its deny rules are not read either.  The one place that says it.
+ */
+int wpe_ai_cli_user_settings(char **argv, int a)
+{
+ argv[a++] = AI_CLI_SETTINGS_FLAG;
+ argv[a++] = AI_CLI_SETTINGS_USER;
+ return a;
+}
 
 /**
  * ai_claudecli_argv - The command line of one `claude -p` request.
@@ -4103,6 +4125,7 @@ static void ai_claudecli_argv(char **argv)
   argv[a++] = "-p";
   argv[a++] = "--output-format";
   argv[a++] = "json";
+  a = wpe_ai_cli_user_settings(argv, a);
   /* "default" (or empty) = let the Claude Code login pick; otherwise pass the
      chosen alias (sonnet/opus/haiku/...).  Never forward a non-Claude model
      (a stale Ollama/Groq id from another backend): `claude --model qwen...`

@@ -33,11 +33,11 @@
 #include <json-c/json.h>
 
 #define HOST_MAX_EDITS 32
-/* Room for the hosted CLI's argument vector.  The longest build today is 39
-   words (the fixed flags, the settings source, a model and a resume id, the web deny list, and
+/* Room for the hosted CLI's argument vector.  The longest build today is 41
+   words (the fixed flags, the settings source, the instructions file, a model and a resume id, the web deny list, and
    --add-dir with WPE_HOST_ADD_DIR_MAX folders), and the NULL; the isolation
    flags a later pass adds bring six more, which still fit. */
-#define HOST_ARGV_WORDS_LONGEST 39
+#define HOST_ARGV_WORDS_LONGEST 41
 #define HOST_ARGV_ISOLATION_WORDS 6
 #define HOST_ARGV_MAX  48
 _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WORDS,
@@ -50,10 +50,8 @@ _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WOR
    written before the editor could copy it, and a bypass is the one setting the
    editor cannot hold to the workspace, so there is only this one. */
 #define HOST_MODE_ASK   "manual"
-/* The flag that names where the CLI reads its settings from, and the one source the editor lets it
-   read: the user's own. */
-#define HOST_SETTINGS_SOURCES_FLAG "--setting-sources"
-#define HOST_SETTINGS_SOURCES_USER "user"
+/* The flag that gives the CLI a file of text to add to its system prompt. */
+#define HOST_INSTRUCTIONS_FLAG "--append-system-prompt-file"
 /* How the hosted engine is named in the owner's and the writer's lines, and
    what ends it when it stops reading. */
 #define HOST_WHAT      "the agent"
@@ -1789,13 +1787,14 @@ const char *wpe_host_command(void)
  * host_argv - The command line of the hosted engine.
  * @argv: receives the words, NULL-terminated; room for HOST_ARGV_MAX;
  * @hostcmd: a configured command (run through the shell), or NULL for the
- * built-in `claude` argv; @model, @resume, @policy, @add_dirs: as for
+ * built-in `claude` argv; @model, @resume, @policy, @add_dirs, @instructions: as for
  * wpe_host_start.
  *
  * Built before the start, so the child only executes it.
  */
 static void host_argv(char **argv, const char *hostcmd, const char *model,
-                      const char *resume, int policy, const char *const *add_dirs)
+                      const char *resume, int policy, const char *const *add_dirs,
+                      const char *instructions)
 {
   int a = 0;
   if (hostcmd && hostcmd[0]) {          /* mock/other host: run via the shell */
@@ -1828,7 +1827,12 @@ static void host_argv(char **argv, const char *hostcmd, const char *model,
   /* The engine's own rules come from the user's settings only.  The folder's settings files
      (project and local) are written by whoever made the folder, and an allow rule there would
      let the engine write without asking, before the editor could copy the file. */
-  argv[a++] = HOST_SETTINGS_SOURCES_FLAG; argv[a++] = HOST_SETTINGS_SOURCES_USER;
+  a = wpe_ai_cli_user_settings(argv, a);
+  /* The folder's own instruction file is not read by the engine any more; the editor gives it as
+     added system text, so it stands outside the user's task and no argument shows it. */
+  if (instructions && instructions[0]) {
+   argv[a++] = HOST_INSTRUCTIONS_FLAG; argv[a++] = (char *)instructions;
+  }
   /* The folders the user already allowed the assistant to read, so the CLI
      does not escalate a read the editor would let through.  Variadic: it takes
      words up to the next flag, so it comes before the one that ends the line. */
@@ -1919,7 +1923,7 @@ static void host_start_failure_text(const char *hostcmd, const char *cwd, char *
  * Return: 0, or -1 with errno when it could not be started.
  */
 static int host_spawn(wpe_host *h, char **argv, const char *cwd,
-                      const WpeContainProfile *profile)
+                      const WpeContainProfile *profile, const char *give_file)
 {
  WpeChildSpec spec;
 
@@ -1933,15 +1937,17 @@ static int host_spawn(wpe_host *h, char **argv, const char *cwd,
  spec.side_pty_slave = WPE_CHILD_NO_FD;
  spec.tty_fd = WPE_CHILD_NO_FD;
  spec.what = HOST_WHAT;
+ spec.give_file = give_file;
  return wpe_contain_start(profile, &spec, &h->child, host_on_ended, h);
 }
 
 wpe_host *wpe_host_start(const char *model, const char *resume, int policy,
                          const char *cwd, const char *const *add_dirs,
-                         char *err, size_t errsz)
+                         const char *instructions, char *err, size_t errsz)
 {
  char *argv[HOST_ARGV_MAX];
  wpe_host *h;
+ const char *given = NULL;              /* the file of instructions the engine is shown, if any */
  /* Which agent CLI to host: XWPE_AI_HOST_CMD (tests / one-off) wins, else the
     persisted AIHostCommand (Options), else NULL -> the built-in `claude` argv. */
  const char *hostcmd = wpe_host_command();
@@ -1958,8 +1964,10 @@ wpe_host *wpe_host_start(const char *model, const char *resume, int policy,
   if (err) snprintf(err, errsz, "out of memory");
   return NULL;
  }
- host_argv(argv, hostcmd, model, resume, policy, add_dirs);
- if (host_spawn(h, argv, cwd, host_profile(hostcmd)) != 0) {
+ host_argv(argv, hostcmd, model, resume, policy, add_dirs, instructions);
+ if (instructions && instructions[0])
+  given = instructions;
+ if (host_spawn(h, argv, cwd, host_profile(hostcmd), given) != 0) {
   if (err) host_start_failure_text(hostcmd, cwd, err, errsz);
   free(h);
   return NULL;

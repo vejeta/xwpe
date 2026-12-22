@@ -74,6 +74,17 @@ HOST_MOCK = procinfo.DESCRIPTOR_KIND_PY +textwrap.dedent('''\
             for fd in (0, 1, 2):
                 fh.write("fd%d=%s\\n" % (fd, kind(fd)))
             fh.write("argv=%s\\n" % " ".join(sys.argv[1:]))
+    appended = os.environ.get("XWPE_STUB_HOST_APPENDED")
+    for i, word in enumerate(sys.argv):            # the engine reads the added system text from its file
+        if appended and word == "--append-system-prompt-file" and i + 1 < len(sys.argv):
+            try:
+                with open(sys.argv[i + 1]) as src, open(appended, "w") as dst:
+                    dst.write(src.read())
+                with open(appended + ".mode", "w") as dst:
+                    dst.write("%o" % (os.stat(sys.argv[i + 1]).st_mode & 0o777))
+            except OSError as err:                 # said, so a row can tell it from "none was given"
+                with open(appended + ".err", "w") as dst:
+                    dst.write("%s: %s" % (sys.argv[i + 1], err))
     def emit(o):
         sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
     while True:
@@ -401,7 +412,8 @@ def _host_run(tmp_path, policy, end_session=False, web=None, files=None, more_en
         (tmp_path / name).write_text(text)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code",
            "XWPE_AI_POLICY": policy, "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
-           "XWPE_STUB_HOST_STDIN": str(tmp_path / "host.stdin"), **(more_env or {}),
+           "XWPE_STUB_HOST_STDIN": str(tmp_path / "host.stdin"),
+           "XWPE_STUB_HOST_APPENDED": str(tmp_path / "host.appended"), **(more_env or {}),
            "PATH": bindir + ":" + os.environ.get("PATH", ""), "XWPE_STUB_HOST_FACTS": facts,
            # The stub lives in the workspace, which an engine's PATH does not
            # trust, and it reads XWPE_STUB_HOST_FACTS from its environment:
@@ -501,9 +513,28 @@ def test_hosted_engine_reads_only_the_users_own_settings(tmp_path, policy):
     assert "project" not in argv and "local" not in argv, argv
 
 
+# @scenario SC-ai-agent-138
+@requires("enable-ai")
+def test_the_chat_cli_reads_only_the_users_own_settings_too(tmp_path):
+    """The chat's `claude -p` takes the same words from the same function, before any variadic flag."""
+    rows, argv, facts = _claudecli_agent(tmp_path, "ask")
+    assert "--setting-sources" in argv, argv
+    assert argv[argv.index("--setting-sources") + 1] == "user", argv
+    assert argv.index("--setting-sources") < argv.index("--disallowedTools"), argv
+
+
 def _first_turn_sent(tmp_path):
     """The text of the first user turn the stand-in engine was sent."""
     return open(str(tmp_path / "host.stdin")).readline()
+
+
+def _appended(tmp_path):
+    """(the text the stand-in engine read from its --append-system-prompt-file, the file's mode), or
+    (None, None) when it was given none."""
+    path = tmp_path / "host.appended"
+    if not path.exists():
+        return None, None
+    return path.read_text(), (tmp_path / "host.appended.mode").read_text()
 
 
 # @scenario SC-ai-agent-138
@@ -514,24 +545,51 @@ def _first_turn_sent(tmp_path):
     ({".xwpe-ai.md": "XWPERULE own\n", "CLAUDE.md": "CLAUDEMDRULE\n"}, ".xwpe-ai.md", "CLAUDEMDRULE"),
     ({"AGENTS.md": "AGENTSRULE no tabs\n"}, "AGENTS.md", "CLAUDEMDRULE"),
 ])
-def test_hosted_first_turn_carries_the_project_instructions(tmp_path, files, named, other):
+def test_hosted_engine_is_given_the_project_instructions_as_system_text(tmp_path, files, named, other):
     """The engine no longer reads the folder's own files (it reads the user's settings only), so the
-    editor sends the project's instructions in front of the first task, once, under the same
-    setting as its own agent, and the pane names the file."""
-    _host_run(tmp_path, "ask", files=files)
-    sent = _first_turn_sent(tmp_path)
-    assert "PROJECT INSTRUCTIONS (from the project's %s" % named in sent, sent
-    assert "edit t.c" in sent, sent
-    assert other not in sent, sent
+    editor gives it the one file that applies as added system text, from a file of the run's own folder
+    (0600, never an argument a process list shows), and the user's task is sent as typed."""
+    rows, argv, hf, _, _ = _host_run(tmp_path, "ask", files=files)
+    text, mode = _appended(tmp_path)
+    assert text is not None, "the engine was given no file:\n" + " ".join(argv)
+    assert text.startswith("These are the instructions of the project, from its %s file." % named), text
+    assert "RULE" in text and other not in text, text
+    assert "tool list" not in text and "PROJECT INSTRUCTIONS" not in text, text
+    assert mode.strip() == "600", mode
+    assert not any("RULE" in word for word in argv), "the text is in the argument list:\n" + " ".join(argv)
+    assert _first_turn_sent(tmp_path).count("edit t.c") == 1 and "RULE" not in _first_turn_sent(tmp_path)
     assert "project memory %s bytes=" % named in _trace(tmp_path), _trace(tmp_path)
 
 
 # @scenario SC-ai-agent-138
 @requires("enable-ai-agent-host")
-def test_hosted_project_instructions_follow_the_setting_and_go_once(tmp_path):
-    _host_run(tmp_path, "ask", files={"AGENTS.md": "AGENTSRULE\n"}, more_env={"XWPE_AI_PROJECT_INSTRUCTIONS": "off"})
-    sent = _first_turn_sent(tmp_path)
-    assert "PROJECT INSTRUCTIONS" not in sent and "edit t.c" in sent, sent
+def test_hosted_project_instructions_off_means_none_for_this_engine_too(tmp_path):
+    rows, argv, hf, _, _ = _host_run(tmp_path, "ask", files={"AGENTS.md": "AGENTSRULE\n"},
+                                     more_env={"XWPE_AI_PROJECT_INSTRUCTIONS": "off"})
+    assert "--append-system-prompt-file" not in argv, argv
+    assert _appended(tmp_path)[0] is None
+
+
+# @scenario SC-ai-agent-138
+@requires("enable-ai-agent-host")
+def test_hosted_project_instructions_go_whole_up_to_the_ceiling(tmp_path):
+    """The engine read the file whole, so a file well past the editor's own bound of 4095 bytes goes whole."""
+    body = "".join("rule line %05d\n" % n for n in range(2000))        # 32000 bytes
+    _host_run(tmp_path, "ask", files={"AGENTS.md": body})
+    text, _ = _appended(tmp_path)
+    assert body in text, "the file was cut:\n" + text[-200:]
+
+
+# @scenario SC-ai-agent-138
+@requires("enable-ai-agent-host")
+def test_hosted_project_instructions_keep_the_bound_the_user_set_and_say_the_cut(tmp_path):
+    body = "".join("rule line %05d\n" % n for n in range(2000))
+    rows, argv, hf, _, _ = _host_run(tmp_path, "ask", files={"AGENTS.md": body},
+                                     more_env={"XWPE_AI_PROJECT_INSTRUCTIONS_MAX": "1000"})
+    text, _ = _appended(tmp_path)
+    assert "rule line 00010" in text and "rule line 01999" not in text, text[-200:]
+    said = [l for l in _trace(tmp_path).splitlines() if "pane: [agent] project instructions" in l]
+    assert said and "AGENTS.md (32000 bytes, cut at 1000;" in said[0], _trace(tmp_path)
 
 
 # @scenario SC-ai-agent-50

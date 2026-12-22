@@ -204,6 +204,26 @@ def test_w5b_a_notebook_edit_shows_the_cell_it_replaces_beside_the_new_one(tmp_p
                                              files={"n.ipynb": NOTEBOOK})
     _diff_rows(seen["first"], "OLDCELL = 1", "NEWCELL = 2")
     assert "print(OLDCELL)" in seen["first"], seen["first"]
+    assert "NotebookEdit replace cell c1 of" in seen["first"], seen["first"]
+    _sent(tool_input, answer)
+
+
+# @scenario SC-ai-agent-137
+@pytest.mark.parametrize("mode, cell, words", [
+    ("delete", "c1", "NotebookEdit delete cell c1 of"),
+    ("insert", "c0", "NotebookEdit insert cell c0 of"),
+    (None, "c1", "NotebookEdit replace cell c1 of"),
+])
+def test_w5e_the_title_says_what_is_done_and_to_which_cell(tmp_path, mode, cell, words):
+    """Outside the two sides that are compared, so a diff that folds the cell away, or a delete whose
+    new side is empty, still says what the engine will do."""
+    tool_input = _notebook_request(cell_id=cell, new_source="")
+    tool_input.pop("edit_mode")
+    if mode:
+        tool_input["edit_mode"] = mode
+    trace, answer, pane, seen, ws = _ask_box(tmp_path, "NotebookEdit", tool_input, "ask", _yes,
+                                             files={"n.ipynb": NOTEBOOK})
+    assert words in seen["first"], seen["first"]
     _sent(tool_input, answer)
 
 

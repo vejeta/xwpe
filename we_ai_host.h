@@ -119,10 +119,11 @@ int wpe_host_notebook_cell(const char *json, const char *cell_id, char **type, c
    `add_dirs` is NULL or a NULL-terminated list of folders the user already
    allowed the assistant to read; the built-in `claude` is told so (--add-dir)
    and does not ask about them again.  Returns a handle, or NULL with `err`
-   filled. */
+   filled.  `instructions` is the path of a file of the project's instructions the built-in `claude`
+   is to add to its system text (--append-system-prompt-file), or "" for none. */
 wpe_host   *wpe_host_start(const char *model, const char *resume, int policy,
                            const char *cwd, const char *const *add_dirs,
-                           char *err, size_t errsz);
+                           const char *instructions, char *err, size_t errsz);
 
 /* The CLI the next spawn will host: XWPE_AI_HOST_CMD, else the persisted
    AIHostCommand, else NULL for the built-in `claude` argv.  A command of the

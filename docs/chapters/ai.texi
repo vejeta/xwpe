@@ -2189,7 +2189,15 @@ the text you saw, and an @code{Edit} puts down the change you saw, or fails when
 its text is no longer in the file.  With @code{replace_all}, an @code{Edit}
 changes every place its text is in when the CLI writes, which can be more places
 than the box showed.  This covers a write the CLI asks the editor about; a
-write its own settings allow is not asked.  Your @kbd{n} shows
+write its own settings allow is not asked.  The built-in @code{claude} reads
+your own user settings only (@code{--setting-sources user}), so a settings file
+that came with a folder cannot allow writes for you, and the folder's deny
+rules are not read either; the editor asks before every write anyway.  The
+editor gives the engine the project's instructions itself, as added system text
+from a private file of the run's folder: @file{.xwpe-ai.md}, else
+@file{CLAUDE.md}, else @file{AGENTS.md}, whole up to 65536 bytes unless you set
+@code{AIProjectInstructionsMax}, and @code{AIProjectInstructions off} means
+none.  Your @kbd{n} shows
 @samp{[agent] denied: @var{tool} @var{arg}} and the CLI reads @samp{Denied by
 the user}; a request refused for another reason shows that reason in the pane
 and the CLI reads it.  The CLI is

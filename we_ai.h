@@ -225,6 +225,11 @@ void  wpe_ai_tokens_short(int tokens, char *buf, size_t n);
 
 /* wpe_ai_usage, what a server said about one reply, is in we_ai_usage.h. */
 
+/* The words that make a `claude` of ours read the user's own settings only (never the folder's), added
+   at @a of @argv; returns where the next word goes.  The chat's `claude -p` and the hosted engine both
+   take them from here. */
+int wpe_ai_cli_user_settings(char **argv, int a);
+
 /* How long a task waits for the server to tell the model's window before it
  * starts without it.  A server answers in a few milliseconds; one that does
  * not must not hold the user's request, and keys typed during the wait would

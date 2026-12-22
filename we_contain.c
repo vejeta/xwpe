@@ -7539,6 +7539,8 @@ static int contain_view_host_files(WpeContainView *v, const WpeContainProfile *p
   return contain_view_host_command(v, p, spec, in);
  if (contain_hidden_make(v) || contain_roots_make(v, spec) || contain_view_workspace_name(v, spec))
   return -1;
+ if (spec->give_file && contain_list_add_existing(&v->ro, spec->give_file))
+  return -1;                      /* the text the editor gives the engine, read-only: one file of its run folder */
  if (wpe_user_home(home, sizeof home) == 0 && contain_list_add_existing(&v->rw, home))
   return -1;
  if (contain_view_show_programs(v, in) || wpe_contain_view_host_runtime(v) || contain_cover_reach(v) ||

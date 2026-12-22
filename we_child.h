@@ -199,6 +199,8 @@ typedef struct {
  const char *exec_failed;        /* written before argv when exec fails, or NULL
                                     (the same: prepared bytes) */
  const char *what;               /* "the build": every line the user reads names it */
+ const char *give_file;          /* a file of the editor's own (a name it made in its run folder) that a
+                                    contained engine is shown read-only at its own path, or NULL */
  const char *said_cwd;          /* the folder as "cannot enter <folder>: " names it,
                                     or NULL for cwd as it is: a maker that knows the
                                     row the words are read on (the debugger's
