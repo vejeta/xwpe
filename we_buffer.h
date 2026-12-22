@@ -207,6 +207,7 @@ void   e_buffer_text_removed(BUFFER *b, int y, int x, int n);
 void   e_buffer_text_inserted(BUFFER *b, int y, int x, int n);
 void   e_buffer_row_cut(BUFFER *b, int y, int c);
 void   e_buffer_row_head_joined(BUFFER *b, int y, int at, int n);
+int    e_buffer_row_became_continuation(BUFFER *b, int y);
 void   e_buffer_row_positions_snap(BUFFER *b, int y);
 
 /* ---- a change made of several splices, whole or not at all ----
@@ -228,7 +229,8 @@ typedef struct {
  int *removed;        /* rows of removed lines, absolute, before */
  int *added;          /* rows set from brk[], absolute, after */
  int nremoved, nadded;
-} BufferSpliceMem;
+ int keeps;           /* only the first @keep rows of the span stay changed in place */
+ int keep;} BufferSpliceMem;
 
 #define E_BUFFER_TXN_SPLICES  12   /* splices held in the transaction itself; more
                                       (one per hunk of a format's Undo) take memory */

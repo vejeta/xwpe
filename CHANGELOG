@@ -89,6 +89,16 @@ Bugs fixed in 1.6.x:
   set it and a stray one could stop it in the first file.  Each file's list
   now goes out as its own request before the program runs, and a line the
   adapter refuses is marked in the file it belongs to.
+* Joining two lines (Delete at the end of a row, Backspace at the start of
+  one, Ctrl-T at the end of a row, typing over a selection that crosses the
+  break) left a breakpoint standing in the middle of a line when the joined
+  line was too long and wrapped: the second line's breakpoint stayed on the
+  row that now goes on the first, and the debugger stopped at a line you had
+  not marked.  The breakpoint now leaves while the lines are one, and Ctrl-U
+  brings it back, Ctrl-R takes it away again.  A block delete or a Cut of
+  the break leaves none there either; as before, its Undo does not bring the
+  breakpoint of the merged line back.  A breakpoint you take off a
+  line after you typed on it stays off when Ctrl-U takes the typing back.
 * A row of a program file with tabs in it was cut at Max. Columns screen
   columns, though Max. Columns counts bytes: a row of 52 bytes that two tabs
   made 68 columns wide lost its last letters in a window 79 columns wide.  It

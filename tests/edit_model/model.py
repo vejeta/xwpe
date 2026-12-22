@@ -650,7 +650,11 @@ class State:
         return [(r.end, r.data) for r in self.rows]
 
     def brp_rows(self):
-        return sorted(i for i, r in enumerate(self.rows) if r.ident in self.brp)
+        """Rows with a breakpoint.  A row that goes on the row above (a line
+        that a join left wrapped) is no line and shows none; the identity
+        stays, so the Undo that parts the lines gives it back."""
+        return sorted(i for i, r in enumerate(self.rows)
+                      if r.ident in self.brp and (i == 0 or self.rows[i - 1].end != SOFT))
 
     def copy(self):
         s = State.__new__(State)

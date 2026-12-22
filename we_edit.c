@@ -5140,6 +5140,9 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
    e_buffer_row_head_joined(b, y, len - n, i);
    e_del_nchar(b, s, 0, y+1, i);
   }
+  /* The row below survived the join (the line wrapped): it goes on row y. */
+  if (y + 1 < b->mxlines && wpe_row_byte(b, y, wpe_row_len(b, y)) == '\0')
+   e_buffer_row_became_continuation(b, y + 1);
  }
  if (y < b->mxlines)
  {

@@ -156,7 +156,9 @@ removed above them as you type (@key{Return}, a wrapped line, @kbd{Ctrl-Y},
 @key{Backspace} joining two lines), by a block operation (a moved line
 takes its breakpoint along) or by a tool's rewrite of the file, and
 a breakpoint on a line that was deleted, alone or in a block, or joined to
-the one above comes back with Undo.  The colours of a window always are those of
+the one above comes back with Undo (also when the joined line is too long
+and wraps, so that the second line goes on as a row of the first: a
+breakpoint is on a line, never on a row that goes on).  The colours of a window always are those of
 its text, after a tool's rewrite too.  A block move, copy, paste or delete,
 an action of several pieces (@key{Return}, @key{Tab} and @key{Backspace}
 with auto-indent, @kbd{Ctrl-K I} and @kbd{Ctrl-K U}, @kbd{Ctrl-O U},

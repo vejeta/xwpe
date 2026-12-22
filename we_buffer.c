@@ -2402,21 +2402,38 @@ static int buffer_splice_prepare(BUFFER *b, int y, int n_del, int n_ins, int nbr
  return(E_BUFFER_OK);
 }
 
+static int buffer_row_ends_line(const STRING *row);
+
+/* Is row @rel of the span a line now and, once @lines stand there, a row
+   that goes on the one above?  The row above the span stays as it is, so
+   the first row of the span never changes from one to the other. */
+static int buffer_row_stops_being_line(const BUFFER *b, int y, int rel, const STRING *lines)
+{
+ if (rel <= 0)
+  return(0);
+ return(buffer_row_ends_line(&b->bf[y + rel - 1]) && !buffer_row_ends_line(&lines[rel - 1]));
+}
+
 /* The margin: rows on removed lines leave it (into the record, the pocket,
-   the detach's hands, or nobody), rows below move, rows from brk[] arrive. */
+   the detach's hands, or nobody), and so do the rows that stop being a line
+   (a join whose line wraps), whatever joins them; rows below move, rows from
+   brk[] arrive.  @lines: the rows of the span to come, not in the table yet. */
 static void buffer_brp_move(BUFFER *b, int y, int n_del, int n_ins, int changed,
-                            const int *brk, int nbrk, BufferSpliceMem *m,
+                            const STRING *lines, const int *brk, int nbrk, BufferSpliceMem *m,
                             Undo *pocket, int *brk_out, int *nbrk_out)
 {
  int *brp = buffer_brp(b);
- int i, k, row;
+ int i, k, row, goes;
 
  if (brp == NULL)
   return;
  for (i = 1, k = 1; i <= brp[0]; i++)
  {
   row = brp[i];
-  if (row >= y + changed && row < y + n_del)
+  goes = (row >= y + changed && row < y + n_del);
+  if (row >= y && row < y + changed)
+   goes = buffer_row_stops_being_line(b, y, row - y, lines);
+  if (goes)
   {
    m->removed[m->nremoved++] = row;
    if (m->rec != NULL)
@@ -2525,7 +2542,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
                                  int no_changed, STRING *out, int *brk_out, int *nbrk_out,
                                  Undo *pocket, int rows, BufferSpliceMem *m)
 {
- int changed, old_mxlines, i, delta;
+ int changed, brp_changed, old_mxlines, i, delta;
 
  if (m->need_canon)
  {
@@ -2534,6 +2551,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
   no_changed = 1;
  }
  changed = no_changed ? 0 : (n_del < n_ins ? n_del : n_ins);
+ brp_changed = (m->keeps && changed > m->keep) ? m->keep : changed;
  if (m->rec != NULL)
  {
   m->rec->b = b->b;
@@ -2553,7 +2571,8 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  if (rows == BUFFER_ROWS_REWRITE)
   buffer_brp_rewrite(b, y, n_del, n_ins, brk, nbrk, m);
  else
-  buffer_brp_move(b, y, n_del, n_ins, changed, brk, nbrk, m, pocket, brk_out, nbrk_out);
+  buffer_brp_move(b, y, n_del, n_ins, brp_changed, lines, brk, nbrk, m, pocket, brk_out,
+                  nbrk_out);
  for (i = 0; i < n_del; i++)
  {
   if (m->rec != NULL)
@@ -4722,6 +4741,47 @@ int e_buffer_row_copy(BUFFER *b, int y, STRING *out)
  return(e_buffer_line_copy(b, &b->bf[y], out));
 }
 
+/**
+ * e_buffer_row_became_continuation - Row @y goes on the row above after a
+ * join that left it standing (the joined line wrapped): it is no line, so a
+ * breakpoint it held leaves the margin.
+ *
+ * The row is put back as a copy of itself by a splice that keeps no
+ * breakpoint, so Ctrl-U, which brings the line back, brings its breakpoint
+ * back, and the debugger is told as for any line that goes.  Marks, the
+ * anchor and the modified count stay as they were.
+ * Return: E_BUFFER_OK (also when the row held none) or E_BUFFER_NOMEM.
+ */
+int e_buffer_row_became_continuation(BUFFER *b, int y)
+{
+ BufferSpliceMem mem;
+ STRING line;
+ Undo *pocket;
+ int *brp = buffer_brp(b);
+ int records, save = 0;
+
+ if (brp == NULL || y < 0 || y >= b->mxlines || !brp_has(brp, y))
+  return(E_BUFFER_OK);
+ if (e_buffer_row_copy(b, y, &line) != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);
+ records = buffer_splice_records(b, E_BUFFER_STEP_NEW);
+ pocket = buffer_splice_pocket(b, records);
+ if (buffer_splice_prepare(b, y, 1, 1, 0, records, 0, pocket, &mem) != E_BUFFER_OK)
+ {
+  free(line.s);
+  return(E_BUFFER_NOMEM);
+ }
+ mem.keeps = 1;
+ mem.keep = 0;
+ if (buffer_keeps_history(b))
+  save = b->f->save;
+ buffer_splice_commit(b, y, 1, &line, 1, NULL, 0, E_BUFFER_STEP_NEW, 0, NULL, NULL, NULL,
+                      pocket, BUFFER_ROWS_POSITIONAL, &mem);
+ if (buffer_keeps_history(b))
+  b->f->save = save;
+ return(E_BUFFER_OK);
+}
+
 /* How many of rows [y0, y0 + n) of b carry a breakpoint once the items of
    t commit.  Return: the count, or -1 for a row the view cannot read. */
 static int buffer_view_rows(WpeBufferTxn *t, BUFFER *b, int y0, int n)
@@ -6120,6 +6180,21 @@ static void buffer_change_trim(Undo *rec, int head, int tail)
  rec->at -= bytes;
 }
 
+/* Take off the record the breakpoints of the rows the change left standing
+   with theirs: the replay leaves those rows theirs too, so one the user
+   takes off after the change does not come back with Undo.  What stays is
+   what the change took from the margin. */
+static void buffer_change_brk_kept_drop(BUFFER *b, Undo *rec)
+{
+ const int *brp = buffer_brp(b);
+ int i, n = 0, changed = rec->n_old < rec->n_new ? rec->n_old : rec->n_new;
+
+ for (i = 0; i < rec->nbrk; i++)
+  if (rec->brk[i] >= changed || !brp_has(brp, rec->span + rec->brk[i]))
+   rec->brk[n++] = rec->brk[i];
+ rec->nbrk = n;
+}
+
 /**
  * buffer_rows_record_close - Make the record of a finished change: cut the
  * rows the change left as they were off its two ends, sum the rows it left,
@@ -6145,6 +6220,7 @@ static int buffer_rows_record_close(BUFFER *b, Undo *rec)
   return(E_BUFFER_CHANGE_NONE);
  }
  buffer_change_trim(rec, head, tail);
+ buffer_change_brk_kept_drop(b, rec);
  rec->rows_now = buffer_sum_rows(&b->bf[rec->span], rec->n_new);
  rec->flags |= E_UNDO_SUMMED;
  buffer_record_link(b, rec);

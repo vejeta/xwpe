@@ -199,14 +199,7 @@ def test_a_block_indent_that_wraps_a_row_still_shifts_the_whole_block(tmp_path):
 
 
 # @scenario SC-edit-model-26
-@pytest.mark.parametrize("first_len", [
-    10,
-    pytest.param(36, marks=pytest.mark.xfail(strict=True, reason=(
-        "known editor defect: e_del_nchar (we_edit.c) joins the lines by turning the "
-        "first row soft and leaves the second row, its breakpoint with it, as a "
-        "continuation row; no record of the char change holds the breakpoint, so "
-        "dropping it there would lose it for Undo"))),
-])
+@pytest.mark.parametrize("first_len", [10, 36])
 def test_a_breakpoint_of_a_line_that_a_delete_joins_goes_and_comes_back_with_undo(
         tmp_path, first_len):
     """Editor chapter: a breakpoint on a line that was joined to the one above
@@ -237,6 +230,92 @@ def test_a_breakpoint_of_a_line_that_a_delete_joins_goes_and_comes_back_with_und
         assert sorted(back.brp) == [1, 3]
         again = model.apply(after, model.Action("undo"))
         assert again.brp_rows() == [1, 3]
+
+
+JOINS = {
+    "delete": [("end", None), ("delete", None)],
+    "backspace": [("down", None), ("home", None), ("backspace", None)],
+    "delete_word": [("end", None), ("delete_word", None)],
+    "replace_selection": [("end", None), ("shift_right", None), ("type", b"z")],
+}
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("width", [40, 120])
+@pytest.mark.parametrize("wraps", [False, True])
+@pytest.mark.parametrize("join", sorted(JOINS))
+def test_a_join_that_leaves_a_row_going_on_the_one_above_drops_its_breakpoint_for_undo_and_redo(
+        tmp_path, join, wraps, width):
+    """Editor chapter: a breakpoint on a line that was joined to the one above
+    is on none while they are one, and Ctrl-U brings it back.  Whatever joins
+    the lines (Delete, Backspace at the start of a row, Ctrl-T at the end of a
+    row, a typed character over a selection that crosses the break) the model
+    and the editor agree on the margin after the join, Undo and Redo, when the
+    joined line fits and when it wraps and the second part stays a row."""
+    rc = "[General]\nMaxColumn : %d\nTab : 8\n" % width
+    first = (width - 6) if wraps else 5
+    text = "x" * first + "\nint main(void)\n{\nreturn 0;\n}\n"
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc=rc) as s:
+        for name in ("down", "toggle_breakpoint", "down", "down", "toggle_breakpoint",
+                     "file_start"):
+            s.send(keymap.keys_for(keymap.STYLE_OLD, name))
+        w = s.last.win
+        st = model.state_from_window(w, model.Options.from_xwperc(rc), clip=s.last.windows.get(0))
+        steps = JOINS[join] + [("undo", None), ("redo", None), ("undo", None)]
+        marks = []
+        for name, arg in steps:
+            st.view = s.last.win.view
+            st = model.apply(st, model.Action(name, arg))
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, name, arg)).win
+            on_rows = [i for i in got.brp if i > 0 and got.lines[i - 1][0] == "S"]
+            assert on_rows == [], (name, "the editor: a breakpoint on a row that goes on")
+            assert st.brp_rows() == sorted(got.brp), (join, name, "model", st.brp_rows(), got.brp)
+            marks.append(sorted(got.brp))
+        assert marks[-1] == [1, 3] and marks[-3] == [1, 3], marks
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("how", ["block_delete", "edit_cut"])
+def test_a_break_taken_out_as_a_block_leaves_no_breakpoint_on_a_row_that_goes_on(tmp_path, how):
+    """The line break alone is selected and deleted or cut.  The second line's
+    text is merged into the first, so its breakpoint goes (compatibility
+    chapter, Block copy, move and delete), when the joined line fits and when
+    it wraps and the second line's row stays; the lines below keep theirs."""
+    after = {}
+    for first in (5, 34):
+        text = "x" * first + "\nint main(void)\n{\nreturn 0;\n}\n"
+        folder = tmp_path / str(first)
+        folder.mkdir()
+        with EditSession(str(folder), text, filename="t.c",
+                         xwperc="[General]\nMaxColumn : 40\nTab : 8\n") as s:
+            for name in ("down", "toggle_breakpoint", "down", "down", "toggle_breakpoint",
+                         "file_start", "end", "shift_right"):
+                s.send(keymap.keys_for(keymap.STYLE_OLD, name))
+            seen = []
+            for k in (how, "undo", "redo", "undo"):
+                w = s.send(keymap.keys_for(keymap.STYLE_OLD, k)).win
+                seen.append([w.lines[i][1] for i in sorted(w.brp)])
+        after[first] = seen
+    assert after[5] == after[34] == [[b"return 0;"]] * 4, after
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("had,steps,want", [
+    (False, ("type", "toggle_breakpoint", "undo", "redo", "undo"), [[], [1], [1], [1], [1]]),
+    (True, ("type", "toggle_breakpoint", "undo", "redo", "undo"), [[1], [], [], [], []]),
+    (False, ("type", "undo", "toggle_breakpoint", "redo", "undo"), [[], [], [1], [1], [1]]),
+], ids=["set after the key", "taken off after the key", "set after the undo"])
+def test_undo_and_redo_of_a_key_leave_a_breakpoint_toggled_since_as_it_is(
+        tmp_path, had, steps, want):
+    """Ctrl-U takes back the text and not the user's breakpoint: one set or
+    taken off on the line since the key was typed stays set or off."""
+    with EditSession(str(tmp_path), "alpha\nint main(void)\n{\n}\n", filename="t.c") as s:
+        s.send(keymap.keys_for(keymap.STYLE_OLD, "down"))
+        if had:
+            s.send(keymap.keys_for(keymap.STYLE_OLD, "toggle_breakpoint"))
+        seen = [sorted(s.send(keymap.keys_for(keymap.STYLE_OLD, k, b"x" if k == "type" else None)).win.brp)
+                for k in steps]
+    assert seen == want, seen
 
 
 # @scenario SC-edit-model-26
