@@ -4161,6 +4161,8 @@ static void ai_append_identity(WpeFmtText *t)
 /* Room for the heading with its file name, the two newlines and the sentence
    around the body. */
 #define AI_PROJECT_BLOCK_EXTRA 400
+/* Room for the pane line about a NUL byte in an instructions file. */
+#define AI_PROJECT_NUL_LINE_MAX 200
 
 /* The pane line that says which project instructions a run folded in.  The
    cut line names the key that raises the bound, as the timeout line names
@@ -4287,6 +4289,69 @@ static char *ai_project_memory_read(FENSTER *f, struct ai_project_memory_info *i
 }
 
 /**
+ * ai_project_nul_at - Where the first NUL byte of @len bytes of text is.
+ * Return: its offset, or @len when there is none.
+ */
+static size_t ai_project_nul_at(const char *text, size_t len)
+{
+ const char *nul = memchr(text, '\0', len);
+ if (!nul)
+  return len;
+ return (size_t)(nul - text);
+}
+
+/* The bytes of a UTF-8 character, told from its first byte. */
+#define AI_UTF8_CONTINUATION_MASK 0xC0
+#define AI_UTF8_CONTINUATION      0x80
+#define AI_UTF8_TWO_MASK          0xE0
+#define AI_UTF8_TWO               0xC0
+#define AI_UTF8_THREE_MASK        0xF0
+#define AI_UTF8_THREE             0xE0
+#define AI_UTF8_FOUR_MASK         0xF8
+#define AI_UTF8_FOUR              0xF0
+
+/** ai_utf8_char_bytes - How many bytes the character that starts with @lead has, 1 for a byte that starts none. */
+static size_t ai_utf8_char_bytes(unsigned char lead)
+{
+ if ((lead & AI_UTF8_TWO_MASK) == AI_UTF8_TWO)
+  return 2;
+ if ((lead & AI_UTF8_THREE_MASK) == AI_UTF8_THREE)
+  return 3;
+ if ((lead & AI_UTF8_FOUR_MASK) == AI_UTF8_FOUR)
+  return 4;
+ return 1;
+}
+
+/**
+ * ai_project_whole_chars - Where a cut text ends when it ends on a whole character.
+ * @text, @len: the bytes the cut kept.
+ * Return: @len, or the offset of the character the cut fell inside.
+ *
+ * What the user gets: the instructions the model reads end on a whole letter, never on half of one (a
+ * half character is not text, and some servers refuse a request that holds one).
+ */
+static size_t ai_project_whole_chars(const char *text, size_t len)
+{
+ size_t start = len;
+ while (start > 0 && ((unsigned char)text[start - 1] & AI_UTF8_CONTINUATION_MASK) == AI_UTF8_CONTINUATION)
+  start--;
+ if (start == 0)
+  return len;
+ if (start - 1 + ai_utf8_char_bytes((unsigned char)text[start - 1]) > len)
+  return start - 1;
+ return len;
+}
+
+/** ai_project_say_nul - Say that an instructions file holds a NUL byte, and where its text ends. */
+static void ai_project_say_nul(FENSTER *f, const char *name, size_t at)
+{
+ char line[AI_PROJECT_NUL_LINE_MAX];
+ (void)WPE_FMT_SHOWN(line, "[agent] %s holds a NUL byte after %zu bytes: the instructions end there", name, at);
+ wpe_ai_trace("pane: %s", line);
+ ai_pane(f, line, AI_ROLE_ERROR, 0);
+}
+
+/**
  * ai_project_memory - Read the project's AI instructions file, bounded by the key.
  * @info: filled with the file's name and sizes, so the caller can tell the
  *        user what was folded in and whether the file was cut.
@@ -4304,10 +4369,20 @@ static char *ai_project_memory_of(FENSTER *f, struct ai_project_memory_info *inf
                                    const char *const *names, size_t nnames)
 {
  char *out;
+ size_t kept;
  info->name = NULL; info->loaded = 0; info->total = 0; info->bound = bound;
  out = ai_project_memory_read(f, info, bound, names, nnames);
  if (!out) return NULL;
  if (info->total < info->loaded) info->total = info->loaded;
+ kept = ai_project_nul_at(out, info->loaded);
+ if (kept < info->loaded) {
+  ai_project_say_nul(f, info->name, kept);       /* the text ends there; it is not a cut */
+  info->total = kept;
+ } else if (info->total > info->loaded) {
+  kept = ai_project_whole_chars(out, info->loaded);
+ }
+ out[kept] = '\0';
+ info->loaded = kept;
  wpe_ai_trace("project memory %s bytes=%zu", info->name, info->loaded);
  return out;
 }
@@ -22915,6 +22990,7 @@ static const char *host_write_place(FENSTER *f, const char *name, const char *pa
 #define HOST_CELL_MODE_DEFAULT "replace"
 
 static char *host_cell_rows(const wpe_host_act *act, const char *type, const char *source);
+static const char *host_cell_mode(const wpe_host_act *act);
 #define HOST_WRITE_NOT_SHOWN "the change could not be shown"
 /* How a head field of a cell shows a control byte: the first printable byte is a space, and 0x7f
    (DEL) is not printable. */
@@ -23001,7 +23077,7 @@ static char *host_act_cell_text(const wpe_host_act *act)
 static char *host_cell_rows(const wpe_host_act *act, const char *type, const char *source)
 {
  char *id = host_head_field(act->cell_id);
- char *mode = host_head_field(act->cell_mode);
+ char *mode = host_head_field(host_cell_mode(act));
  char *shown = host_head_field(type);
  char *text = NULL;
  if (id && mode && shown) text = wpe_fmt_dup("cell: %s\nmode: %s\ntype: %s\n\n%s", id, mode, shown, source);
@@ -23029,7 +23105,7 @@ static char *host_act_cell_old_text(const wpe_host_act *act, const char *json, i
  char why[HOST_CELL_WHY_MAX] = "", gone[HOST_CELL_WHY_MAX + HOST_CELL_NOTE_ROOM];
  char *type = NULL, *source = NULL, *text;
  int shown = 0;
- if (act->cell_mode && !strcmp(act->cell_mode, HOST_CELL_MODE_INSERT)) return strdup("");
+ if (!strcmp(host_cell_mode(act), HOST_CELL_MODE_INSERT)) return strdup("");
  if (creates)
   (void)WPE_FMT_SHOWN(why, "the notebook is not there");
  else if (json)
@@ -23268,21 +23344,35 @@ static void host_note_edit_landing(const wpe_host_act *act, const char *new_text
 }
 
 /**
- * host_cell_verb - The title words of a NotebookEdit's box: the tool, what it does and to which cell.
- * @name: the CLI's tool; @act: a CELL act.
+ * host_cell_mode - What a NotebookEdit does: the mode it sent, or replace when it sent none or an empty one.
+ * @act: a CELL act.  Return: the word, never NULL.
+ *
+ * What the user gets: a request with `edit_mode` empty is read by the engine as a replace, so the box says
+ * replace and not a blank.
+ */
+static const char *host_cell_mode(const wpe_host_act *act)
+{
+ if (act->cell_mode && act->cell_mode[0])
+  return act->cell_mode;
+ return HOST_CELL_MODE_DEFAULT;
+}
+
+/**
+ * host_cell_verb - The title words of a NotebookEdit's box: what it does and to which cell.
+ * @name: the CLI's tool (not in the words: the box is narrow and the row below names the file); @act: a CELL act.
  *
  * What the user gets: what is done (replace, insert or delete) and the cell's id stand in the title,
  * outside the two sides that are compared, so a diff that folds the cell's rows away, or a delete whose
  * new side is empty, still says what it does.  A mode the engine did not send is its default, replace.
- * Return: the malloc'd words ("NotebookEdit delete cell c1 of"), or NULL when memory is short.
+ * Return: the malloc'd words ("delete cell c1 of"), or NULL when memory is short.
  */
 static char *host_cell_verb(const char *name, const wpe_host_act *act)
 {
  char *id = host_head_field(act->cell_id);
- char *mode = host_head_field(act->cell_mode ? act->cell_mode : HOST_CELL_MODE_DEFAULT);
+ char *mode = host_head_field(host_cell_mode(act));
  char *words = NULL;
  if (id && mode)
-  words = wpe_fmt_dup("%s %s cell %s of", name, mode, id);
+  words = wpe_fmt_dup("%s cell %s of", mode, id);
  free(id);
  free(mode);
  return words;
@@ -23774,7 +23864,7 @@ static const char *const host_project_file_names[] = { ".xwpe-ai.md", "CLAUDE.md
  */
 static size_t host_project_bound(void)
 {
- if (e_ai_project_max == WPE_AI_PROJECT_MAX_DEFAULT)
+ if (!e_ai_project_max_named)
   return HOST_PROJECT_CEILING;
  return (size_t)e_ai_project_max;
 }

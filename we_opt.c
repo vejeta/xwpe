@@ -1992,6 +1992,7 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
   e_ai_project_scope = wpe_ai_project_scope_from_name(value);
  } else if (WpeStrccmp("AIProjectInstructionsMax", option) == 0) {
   e_ai_project_max = wpe_ai_project_max_from_text(value);
+  e_ai_project_max_named |= WPE_AI_NAMED_FILE;
  } else if (WpeStrccmp("AIProviderName", option) == 0) {
   free(e_ai_provider);
   e_ai_provider = (value && *value) ? WpeStrdup(value) : NULL;
@@ -2084,7 +2085,8 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_SCOPE) != WPE_AI_PROJECT_AGENT)
   fprintf(opt_file, "AIProjectInstructions : %s\n",
           wpe_ai_project_scope_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_SCOPE)));
- if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_MAX) != WPE_AI_PROJECT_MAX_DEFAULT)
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_MAX) != WPE_AI_PROJECT_MAX_DEFAULT ||
+     (e_ai_project_max_named & WPE_AI_NAMED_FILE))
   fprintf(opt_file, "AIProjectInstructionsMax : %d\n", wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_MAX));
  fprintf(opt_file, "AIProviderName : %s\n", e_ai_provider ? e_ai_provider : "");
  {

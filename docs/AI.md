@@ -359,7 +359,9 @@ run's own folder (`--append-system-prompt-file`, so no process list shows them
 and your task stays first in its message), taken from `.xwpe-ai.md`, else
 `CLAUDE.md`, else `AGENTS.md`. They go whole, as the engine read them, up to
 65536 bytes, unless you set `AIProjectInstructionsMax` yourself, which then
-holds; a cut is said in the pane. `AIProjectInstructions off` means none, for
+holds, whatever the number (a 4095 you wrote is a bound); a cut falls on a whole
+character and is said in the pane, and a NUL byte in the file is said with where
+the text ends. `AIProjectInstructions off` means none, for
 this engine too (it used to read the file all the same). A command of your own
 is given nothing. The folder's skills and slash commands are not loaded. The
 chat's `claude -p` reads only your own settings too, and does not read the

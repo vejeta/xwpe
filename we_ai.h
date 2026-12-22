@@ -278,6 +278,11 @@ const char  *wpe_ai_project_scope_name(int scope);
 #define WPE_AI_PROJECT_MAX_DEFAULT 4095
 #define WPE_AI_PROJECT_MAX_CAP     65536
 extern int   e_ai_project_max;
+/* Where the user named the bound (bits): whether he did is known from where, not from the number, so a
+   4095 he wrote is a bound and the same number from no one is the default. */
+#define WPE_AI_NAMED_FILE 1
+#define WPE_AI_NAMED_ENV  2
+extern int   e_ai_project_max_named;
 /* The bytes a configuration value names; a value that is not a positive
  * number gives the default, one above the cap gives the cap. */
 int          wpe_ai_project_max_from_text(const char *text);

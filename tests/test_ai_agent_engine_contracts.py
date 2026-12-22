@@ -78,7 +78,7 @@ HOST_MOCK = procinfo.DESCRIPTOR_KIND_PY +textwrap.dedent('''\
     for i, word in enumerate(sys.argv):            # the engine reads the added system text from its file
         if appended and word == "--append-system-prompt-file" and i + 1 < len(sys.argv):
             try:
-                with open(sys.argv[i + 1]) as src, open(appended, "w") as dst:
+                with open(sys.argv[i + 1], "rb") as src, open(appended, "wb") as dst:
                     dst.write(src.read())
                 with open(appended + ".mode", "w") as dst:
                     dst.write("%o" % (os.stat(sys.argv[i + 1]).st_mode & 0o777))
@@ -534,7 +534,7 @@ def _appended(tmp_path):
     path = tmp_path / "host.appended"
     if not path.exists():
         return None, None
-    return path.read_text(), (tmp_path / "host.appended.mode").read_text()
+    return path.read_bytes().decode("utf-8"), (tmp_path / "host.appended.mode").read_text()   # strict: a cut mid-character is an error
 
 
 # @scenario SC-ai-agent-138
@@ -582,6 +582,49 @@ def test_hosted_project_instructions_go_whole_up_to_the_ceiling(tmp_path):
 
 # @scenario SC-ai-agent-138
 @requires("enable-ai-agent-host")
+@pytest.mark.parametrize("how", ["file", "environment"])
+def test_hosted_project_instructions_keep_a_bound_the_user_set_to_the_default_number(tmp_path, how):
+    """Whether the user named the bound is read from where he named it (his file, the environment),
+    never from the number: 4095 written by hand is a bound, and the file is cut at it."""
+    body = "".join("rule line %05d\n" % n for n in range(2000))
+    more = {}
+    if how == "file":
+        cfg = tmp_path / ".config" / "xwpe"
+        cfg.mkdir(parents=True)
+        (cfg / "xwperc").write_text("[Programming]\nAIProjectInstructionsMax : 4095\n")
+    else:
+        more["XWPE_AI_PROJECT_INSTRUCTIONS_MAX"] = "4095"
+    _host_run(tmp_path, "ask", files={"AGENTS.md": body}, more_env=more)
+    text, _ = _appended(tmp_path)
+    assert "rule line 00010" in text and "rule line 01999" not in text, text[-200:]
+
+
+# @scenario SC-ai-agent-138
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("bound", ["1001", "1002", "1003"])
+def test_a_cut_of_the_project_instructions_falls_on_a_whole_character(tmp_path, bound):
+    """Two-byte letters, so an odd bound (and with it some three-byte one) falls inside a character:
+    the text the engine reads is whole characters, the cut moved back to the last one."""
+    body = "\u00e9\u20ac" * 1500 + "\n"
+    _host_run(tmp_path, "ask", files={"AGENTS.md": body}, more_env={"XWPE_AI_PROJECT_INSTRUCTIONS_MAX": bound})
+    text, _ = _appended(tmp_path)           # decoded strictly: a half character raises here
+    assert "\ufffd" not in text and text.rstrip("\n").endswith(("\u00e9", "\u20ac")), text[-40:]
+    said = [l for l in _trace(tmp_path).splitlines() if "pane: [agent] project instructions" in l]
+    assert said and "cut at %s;" % bound in said[0], _trace(tmp_path)
+
+
+# @scenario SC-ai-agent-138
+@requires("enable-ai-agent-host")
+def test_a_nul_byte_in_the_project_instructions_is_said_and_the_text_ends_there(tmp_path):
+    _host_run(tmp_path, "ask", files={"AGENTS.md": "rule one\nrule two\n\0rule three\n"})
+    text, _ = _appended(tmp_path)
+    assert "rule two" in text and "rule three" not in text, text
+    said = [l for l in _trace(tmp_path).splitlines() if "pane: [agent] AGENTS.md holds a NUL byte" in l]
+    assert said and "after 18 bytes" in said[0], _trace(tmp_path)
+
+
+# @scenario SC-ai-agent-138
+@requires("enable-ai-agent-host")
 def test_hosted_project_instructions_keep_the_bound_the_user_set_and_say_the_cut(tmp_path):
     body = "".join("rule line %05d\n" % n for n in range(2000))
     rows, argv, hf, _, _ = _host_run(tmp_path, "ask", files={"AGENTS.md": body},
@@ -612,6 +655,33 @@ def test_hosted_session_end_at_the_prompt_reviews_then_says_so(tmp_path):
     # changeset written from the root reads "t.c:1:", not the absolute path
     assert "AI changeset:" in "\n".join(review) and "t.c:1: [AI]" in "\n".join(review), "\n".join(review)
     assert "[agent] Claude Code session ended" in "\n".join(ended), "\n".join(ended)
+
+
+# @scenario SC-ai-agent-139
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("body, status", [("exit 3", "exit status 3"), ("kill -9 $$", "exit status 137"), ("exit 0", "exit status 0")])
+def test_hosted_engine_that_ends_at_its_start_says_so_with_its_status_and_the_option_hint(tmp_path, body, status):
+    """An engine that ends before it writes a word (a version that does not know an option the editor
+    gives it ends so, with its complaint on the stderr the editor does not show) was told as "session
+    ended", with no reason.  The line now names the status and that the version may not know an option."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    program = bindir / "claude"
+    program.write_text("#!/bin/sh\n%s\n" % body)
+    program.chmod(0o755)
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code",
+           "XWPE_AI_POLICY": "ask", "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
+           "PATH": str(bindir) + ":" + os.environ.get("PATH", ""), "XWPE_AI_CONTAIN_PATH_ALLOW": str(bindir)}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("hello"); s.key("\r", delay=0.5)
+        reported = wait_until(s, lambda: "host end notice=" in _trace(tmp_path), 20,
+                              what="the end of the session to be reported")
+        text = " ".join("\n".join(pane_text_with_history(s, ["ended at its start"])).split())
+    assert reported, "the end of the session was never reported:\n" + _trace(tmp_path)
+    assert "ended at its start with no word of its own (%s)" % status in text, text
+    assert "may not know an option the editor gives it" in text, text
 
 
 # @scenario SC-ai-agent-53

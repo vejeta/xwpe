@@ -82,6 +82,9 @@ int   e_ai_project_scope = WPE_AI_PROJECT_AGENT;  /* where the project instructi
                                           mode, or nowhere                          */
 int   e_ai_project_max = WPE_AI_PROJECT_MAX_DEFAULT;  /* bytes of the instructions
                                           file the prompt carries                   */
+int   e_ai_project_max_named = 0;      /* the user named that bound: in his file (WPE_AI_NAMED_FILE)
+                                          or in the environment (WPE_AI_NAMED_ENV); 0 when he did not,
+                                          whatever the number is                    */
 char *e_ai_cafile   = NULL;            /* extra CA/self-signed cert to trust (TLS),
                                           for a local HTTPS bridge; NULL => system
                                           CA store only                          */
@@ -1651,6 +1654,7 @@ static void ai_config_apply_env(void)
  }
  if ((e = getenv("XWPE_AI_PROJECT_INSTRUCTIONS_MAX"))) {
   e_ai_project_max = wpe_ai_project_max_from_text(e);
+  e_ai_project_max_named |= WPE_AI_NAMED_ENV;
   ai_file_shadow(WPE_AI_CFG_PROJECT_MAX);
  }
  ai_config_apply_env_sizes();

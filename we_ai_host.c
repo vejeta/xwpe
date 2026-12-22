@@ -2398,6 +2398,8 @@ void wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
 /* The statuses a shell leaves for a command it could not run. */
 #define HOST_EXIT_NOT_EXECUTABLE 126
 #define HOST_EXIT_NOT_FOUND      127
+/* Room for "killed by signal 9" or "exit status 3". */
+#define HOST_ENDED_HOW_MAX 48
 
 /** wpe_host_end_awaited - See we_ai_host.h. */
 int wpe_host_end_awaited(wpe_host *h)
@@ -2414,20 +2416,45 @@ void wpe_host_on_end(wpe_host *h, wpe_host_end_fn fn, void *ud)
  h->on_end_ud = ud;
 }
 
+/**
+ * host_say_ended_at_start - The sentence for an engine that ended before it wrote a word.
+ * @fmt, @num: how it ended ("exit status %d", "killed by signal %d"); @why/@n: receive the sentence.
+ *
+ * What the user gets: the status the engine ended with, and, for the built-in engine, that its version may
+ * not know an option the editor gives it (the engine's complaint goes to a stream the editor does not
+ * show).  A command of your own is not given options, so the hint is left out.
+ */
+static void host_say_ended_at_start(char *why, size_t n, const char *how)
+{
+ if (wpe_host_command())
+  (void)wpe_fmt_shown(why, n, "it ended at its start with no word of its own (%s)", how);
+ else
+  (void)wpe_fmt_shown(why, n, "it ended at its start with no word of its own (%s); its version may not "
+                      "know an option the editor gives it", how);
+}
+
 /** wpe_host_run_failure - See we_ai_host.h. */
 int wpe_host_run_failure(wpe_host *h, char *why, size_t n)
 {
  int status;
+ char how[HOST_ENDED_HOW_MAX];
 
- if (!h || h->heard || !h->exit_known || !WIFEXITED(h->exit_status))
+ if (!h || h->heard || !h->exit_known)
   return 0;
  status = h->exit_status;
- if (WEXITSTATUS(status) == HOST_EXIT_NOT_FOUND)
+ if (!WIFEXITED(status)) {
+  (void)WPE_FMT_SHOWN(how, "killed by signal %d", WTERMSIG(status));
+  host_say_ended_at_start(why, n, how);
+  return 1;
+ }
+ if (WEXITSTATUS(status) == HOST_EXIT_NOT_FOUND) {
   wpe_fmt_shown(why, n, "the program was not found (exit %d)", HOST_EXIT_NOT_FOUND);
- else if (WEXITSTATUS(status) == HOST_EXIT_NOT_EXECUTABLE)
+ } else if (WEXITSTATUS(status) == HOST_EXIT_NOT_EXECUTABLE) {
   wpe_fmt_shown(why, n, "the program cannot be run (exit %d)", HOST_EXIT_NOT_EXECUTABLE);
- else
-  return 0;
+ } else {
+  (void)WPE_FMT_SHOWN(how, "exit status %d", WEXITSTATUS(status));
+  host_say_ended_at_start(why, n, how);
+ }
  return 1;
 }
 

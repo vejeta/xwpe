@@ -55,7 +55,7 @@ def _page_to_open(s, seen):
     assert OPEN_HINT in _whole(s), "the box never opened its y key:\n" + _whole(s)
 
 
-def _ask_box(tmp_path, tool, tool_input, policy, steps=None, files=None, env=None, rows=30):
+def _ask_box(tmp_path, tool, tool_input, policy, steps=None, files=None, env=None, rows=30, cols=SCREEN_COLS):
     """One hosted turn in which the stand-in asks for `tool` with the Python value `tool_input`.
     The editor's folder is tmp_path/ws and tmp_path/out is a folder beyond it.  When `steps` is given
     the box is expected: once it settled `steps(s, trace, seen)` answers it, `seen["first"]` being its
@@ -76,7 +76,7 @@ def _ask_box(tmp_path, tool, tool_input, policy, steps=None, files=None, env=Non
     environ = _perm_env(tmp_path, mock, trace, policy=policy)
     environ.update(env or {})
     seen = {}
-    with WpeSession(str(ws), TEXT, filename="t.c", env_extra=environ, rows=rows) as s:
+    with WpeSession(str(ws), TEXT, filename="t.c", env_extra=environ, rows=rows, cols=cols) as s:
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("use the tool"); s.key("\r", delay=0.8)
@@ -204,22 +204,23 @@ def test_w5b_a_notebook_edit_shows_the_cell_it_replaces_beside_the_new_one(tmp_p
                                              files={"n.ipynb": NOTEBOOK})
     _diff_rows(seen["first"], "OLDCELL = 1", "NEWCELL = 2")
     assert "print(OLDCELL)" in seen["first"], seen["first"]
-    assert "NotebookEdit replace cell c1 of" in seen["first"], seen["first"]
+    assert "replace cell c1 of" in seen["first"], seen["first"]
     _sent(tool_input, answer)
 
 
 # @scenario SC-ai-agent-137
 @pytest.mark.parametrize("mode, cell, words", [
-    ("delete", "c1", "NotebookEdit delete cell c1 of"),
-    ("insert", "c0", "NotebookEdit insert cell c0 of"),
-    (None, "c1", "NotebookEdit replace cell c1 of"),
+    ("delete", "c1", "delete cell c1 of"),
+    ("insert", "c0", "insert cell c0 of"),
+    (None, "c1", "replace cell c1 of"),
+    ("", "c1", "replace cell c1 of"),
 ])
 def test_w5e_the_title_says_what_is_done_and_to_which_cell(tmp_path, mode, cell, words):
     """Outside the two sides that are compared, so a diff that folds the cell away, or a delete whose
     new side is empty, still says what the engine will do."""
     tool_input = _notebook_request(cell_id=cell, new_source="")
     tool_input.pop("edit_mode")
-    if mode:
+    if mode is not None:
         tool_input["edit_mode"] = mode
     trace, answer, pane, seen, ws = _ask_box(tmp_path, "NotebookEdit", tool_input, "ask", _yes,
                                              files={"n.ipynb": NOTEBOOK})
@@ -234,6 +235,18 @@ def test_w5c_a_cell_that_is_inserted_has_no_old_side(tmp_path):
                                              files={"n.ipynb": NOTEBOOK})
     assert "OLDCELL" not in seen["first"], seen["first"]
     assert "NEWCELL = 2" in seen["first"], seen["first"]
+    _sent(tool_input, answer)
+
+
+# @scenario SC-ai-agent-137
+@pytest.mark.parametrize("mode", ["delete", "insert", "replace"])
+def test_w5f_the_title_reads_what_is_done_in_a_box_of_forty_columns(tmp_path, mode):
+    """The title is as wide as the box, and the box is as wide as the screen: at 40 columns the long
+    path no longer fits beside the words, so the words come first and the path is what is cut."""
+    tool_input = _notebook_request(cell_id="c1", new_source="", edit_mode=mode)
+    trace, answer, pane, seen, ws = _ask_box(tmp_path, "NotebookEdit", tool_input, "ask", _yes,
+                                             files={"n.ipynb": NOTEBOOK}, cols=40)
+    assert "%s cell c1" % mode in seen["first"], seen["first"]
     _sent(tool_input, answer)
 
 
