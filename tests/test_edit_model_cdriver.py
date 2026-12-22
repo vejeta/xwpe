@@ -70,6 +70,24 @@ def test_a_driver_older_than_its_sources_is_never_used(tmp_path, monkeypatch):
 
 
 # @scenario SC-edit-model-34
+def test_workers_that_ask_for_a_stale_driver_at_once_build_it_once(tmp_path):
+    """Several pytest workers reach the driver at the same moment: one builds
+    it under the lock, the others wait and find it current, and none gets an
+    error or a half-made file."""
+    import subprocess
+    import sys
+    top = cdriver.TOP
+    os.utime(os.path.join(top, "tests", "edit_driver.c"), None)     # the driver is now stale
+    code = ("import sys; sys.path.insert(0, %r); from edit_model import cdriver; "
+            "p = cdriver.build(); print(p is not None and cdriver.is_current(p))"
+            % os.path.join(top, "tests"))
+    workers = [subprocess.Popen([sys.executable, "-I", "-c", code], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True) for _ in range(6)]
+    results = [w.communicate(timeout=300) for w in workers]
+    assert [out.strip() for out, _err in results] == ["True"] * 6, results
+
+
+# @scenario SC-edit-model-34
 def test_the_driver_holds_what_it_was_given_and_says_what_each_command_did(drv):
     drv.run("open 20 10")
     r = drv.run("text one\\ntwo\\nthree\\n")

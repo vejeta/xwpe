@@ -19,6 +19,7 @@ Run as a script::
     tests/.venv/bin/python tests/edit_model/cdriver.py --seed 1 --steps 5000
 """
 import argparse
+import fcntl
 import os
 import random
 import subprocess
@@ -50,6 +51,7 @@ DEFAULT_NUMUNDO = 10
 STEPS = 5000
 WORDS = [b"alpha", b"be", b"gamma-delta", b"x", b"epsilon", b"zeta", b"w00000000000000000000000"]
 BUILD_TIMEOUT = 120
+DRIVER_LOCK = "edit_driver.lock"      # held while one worker builds the driver
 
 
 # What the driver is made of: when any of these is newer than a binary, that
@@ -77,13 +79,19 @@ def build(dest_dir=None):
     built = os.path.join(TOP, "edit_driver")
     if os.path.exists(built) and is_current(built):
         return built
-    try:
-        subprocess.run(["make", "-C", TOP, "edit_driver"], check=True,
-                       timeout=BUILD_TIMEOUT, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return built if is_current(built) else None
+    # Several test workers ask at once: one builds under the lock, the others
+    # wait for it and find the driver current when they get in.
+    with open(os.path.join(TOP, DRIVER_LOCK), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.path.exists(built) and is_current(built):
+            return built
+        try:
+            subprocess.run(["make", "-C", TOP, "edit_driver"], check=True,
+                           timeout=BUILD_TIMEOUT, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return built if is_current(built) else None
 
 
 def esc(data):

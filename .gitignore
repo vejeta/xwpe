@@ -114,6 +114,7 @@ we_asan
 # the sources live in tests/ and must stay tracked.
 /test_*
 /edit_driver
+/edit_driver.lock
 # The key reference generator, built by make from tools/keymap-texi.c.
 /tools/keymap-texi
 /tools/keymap_texi-*.o
