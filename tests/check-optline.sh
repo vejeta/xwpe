@@ -54,7 +54,7 @@ while [ $# -gt 0 ]; do
 done
 
 # What may have the stream besides the owner.
-HELPERS="WpeWriteGeneral WpeWriteColor WpeWriteProgramming WpeWriteLanguage e_opt_write_contain e_opt_write_providers e_opt_save_languages e_prj_print_list e_number_write"
+HELPERS="WpeWriteGeneral WpeWriteColor WpeWriteProgramming WpeWriteLanguage e_opt_write_contain e_opt_write_providers e_opt_write_provider_name e_opt_save_languages e_prj_print_list e_number_write"
 QUIET="fclose fgets fgetc getc ungetc rewind fseek ftell feof ferror fflush wpe_write_stream_close"
 OPENERS="wpe_write_stream_open wpe_write_stream_open_flags wpe_write_stream_open_own e_prj_write_open open_memstream wpe_read_stream_open e_opt_open_file e_opt_open_installed e_opt_open_options fdopen fopen"
 # The functions that copy the lines a file already had, or write a script that

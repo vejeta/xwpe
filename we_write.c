@@ -5202,8 +5202,9 @@ void wpe_write_aside_sweep(const char *path, int (*alive)(long long pid))
  const char *slash = strrchr(path, '/'), *base = (slash ? slash + 1 : path);
  struct dirent *e;
  struct stat st;
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER("side files");
+ WpeReadOutcome why;
  DIR *d;
-
  int dlen = (slash == NULL) ? 0 : (int)(slash - path);
  const char *top = (slash == NULL) ? "." : "/";
 
@@ -5214,7 +5215,7 @@ void wpe_write_aside_sweep(const char *path, int (*alive)(long long pid))
  }
  else if (WPE_FMT_WHOLE(dir, "%.*s", dlen, path) != WPE_FMT_OK)
   return;
- d = opendir(dir);
+ d = wpe_read_folder(dir, &ask, &why);
  if (d == NULL)
   return;
  while ((e = readdir(d)) != NULL)
