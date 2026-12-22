@@ -1989,6 +1989,24 @@ static void e_t_cell_wchars_of(int ch, wchar_t wc[E_T_CELL_WCHARS])
 }
 #endif
 
+/**
+ * e_t_shown_cell - Record one cell the terminal was just sent.
+ * @at: the cell's place in the grid; @cell: what the editor drew in it.
+ *
+ * What the user gets: the picture the next refresh diffs against says what
+ * the terminal shows, so a cell that changes again is sent again.  A wide
+ * letter takes the loop's own column past the letter before the record is
+ * reached, so the cell is named by its place and not by that column.  Taken
+ * from the column, the letter's own cell kept the value it had before the
+ * letter was drawn.  The next paint of that cell, a name carried over a list
+ * row and put back or a list scrolled back to the entry it showed before,
+ * then found no change, sent nothing, and the terminal kept the old letter.
+ */
+static void e_t_shown_cell(int at, const SCREENCELL *cell)
+{
+ altschirm[at] = *cell;
+}
+
 int e_t_refresh()
 {
  int x = cur_x, y = cur_y, i, j, c, cell_ch;
@@ -2007,6 +2025,7 @@ int e_t_refresh()
    if (schirm[i * MAXSCOL + j].ch != altschirm[i * MAXSCOL + j].ch ||
      schirm[i * MAXSCOL + j].attr != altschirm[i * MAXSCOL + j].attr)
    {
+    int at = i * MAXSCOL + j;   /* the cell written, before j moves past it */
     if (cur_x != j || cur_y != i)
      term_move(j, i);
     e_t_advance_cursor(j, i, COLS);
@@ -2058,8 +2077,8 @@ int e_t_refresh()
      if (cw > 1)
      {
       int k;
-      for (k = 1; k < cw && j+k < MAXSCOL; k++)
-       altschirm[(i) * MAXSCOL + (j+k)] = schirm[(i) * MAXSCOL + (j+k)];
+      for (k = 1; k < cw && j + k < MAXSCOL; k++)
+       e_t_shown_cell(at + k, &schirm[at + k]);
       j += cw - 1;
       cur_x = j + 1;
      }
@@ -2073,7 +2092,7 @@ int e_t_refresh()
     else
      fputc(c, stdout);
 #endif
-    altschirm[i * MAXSCOL + j] = schirm[i * MAXSCOL + j];
+    e_t_shown_cell(at, &schirm[at]);
    }
   }
  fk_cursor(1);

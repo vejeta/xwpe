@@ -72,6 +72,11 @@ Bugs fixed in 1.6.x:
 * A window scrolled right so that its left edge falls inside a wide letter
   (a CJK letter, an emoji) or a tab shows blanks for the part still in view.
   It used to show a stray character there, such as a soft hyphen.
+* On the console, a wide letter (a CJK letter, an emoji) no longer stays on
+  a row whose cells are painted over and painted back.  Carrying a file name
+  with the mouse left one of the name's letters on the list row it had left,
+  and a list scrolled down to a wide name and back up to its first entry kept
+  that name's letters on the row that shows the first entries again.
 * On a help page, the cursor stays on its character when you turn the mouse
   wheel or move the window.  It used to jump two columns right for every
   link before it on the row.

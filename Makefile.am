@@ -3328,6 +3328,7 @@ EXTRA_DIST = \
   tests/test_engine_guard.py \
   tests/test_error_patterns.py \
   tests/test_esc_owner.py \
+  tests/test_file_drag_wide.py \
   tests/test_file_manager_close.py \
   tests/test_file_manager_copy.py \
   tests/test_file_manager_folder.py \

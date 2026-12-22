@@ -83,12 +83,15 @@ deleted block began.
 
 A wide character (an emoji, a CJK letter) takes two columns.  When it
 falls on the last column of a window, that column stays blank rather than
-covering the scroll bar; scroll right to read it.  A combining accent or a
-zero-width joiner takes a column of its own on the console, so the text
-after it and the window frame stay in place.  In a window's title, a
-dialog's field, a list of names and the screen of a program you ran, a
-letter and the accent typed after it share the one cell they are drawn in,
-and the keys step over the pair.
+covering the scroll bar; scroll right to read it.  Both of its columns are
+repainted with the row they stand in, so a name the mouse carries over a
+row of a file list, and a list scrolled away from a wide name and back to
+its first entry, leave no part of the character behind on the console.  A
+combining accent or a zero-width joiner takes a column of its own on the
+console, so the text after it and the window frame stay in place.  In a
+window's title, a dialog's field, a list of names and the screen of a
+program you ran, a letter and the accent typed after it share the one cell
+they are drawn in, and the keys step over the pair.
 
 A character that reorders the text around it (a right-to-left override or
 embedding, an isolate, a direction mark @samp{U+200E}, @samp{U+200F} or
