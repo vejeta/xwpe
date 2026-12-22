@@ -454,6 +454,41 @@ def test_a_block_command_refused_leaves_the_open_block_open(tmp_path, refused, t
     assert got.mb == got.me == (1, 0), "the block stays where Ctrl-K B put it"
 
 
+def _run_with_pieces(tmp_path, text, actions, name="t.txt"):
+    """The actions on the editor and the model, the model told after each key
+    how the editor cut it in records (as the walk does); the marks, cursor and
+    text of both after each."""
+    out = []
+    with EditSession(str(tmp_path), text, filename=name) as s:
+        st = model.state_from_window(s.last.win, model.Options.from_xwperc(None),
+                                     clip=s.last.windows.get(0))
+        for action in actions:
+            st.view = s.last.win.view
+            before_undo = len(st.undo)
+            st = model.apply(st, model.Action(action))
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+            if action not in ("undo", "redo") and len(st.undo) > before_undo:
+                st.undo[-1].pieces = list(got.recs_ud)
+            if action == "undo" and st.redo:
+                st.redo[-1].redo_pieces = list(got.recs_rd)
+            out.append((action, (got.mb, got.me), (st.mb, st.me), got.cursor, (st.y, st.x),
+                        list(got.lines) == st.lines()))
+    return out
+
+
+# @scenario SC-edit-model-26
+def test_the_redo_of_a_deletion_moves_the_block_by_the_bytes_the_record_names(tmp_path):
+    """A Delete over a selection of an empty row, Ctrl-U twice and Ctrl-R
+    twice: the second Redo takes the break out again and the block, which the
+    first Redo put on the break and the row after it, moves back by the
+    length of what is taken out, as the record's places say, not as the diff
+    of the text would put it among equal empty rows."""
+    actions = ["enter", "word_left", "shift_up", "delete", "undo", "undo", "redo", "redo"]
+    got = _run_with_pieces(tmp_path, "\n#include <stdio.h>\nint main(void)\n", actions)
+    for action, editor, mine, cur_e, cur_m, same_text in got:
+        assert same_text and editor == mine and cur_e == cur_m, (action, editor, mine, cur_e, cur_m)
+
+
 # @scenario SC-edit-model-26
 def test_a_record_that_does_not_fit_the_text_is_called_wrong():
     """The records an action made, laid over the text before it, must give the

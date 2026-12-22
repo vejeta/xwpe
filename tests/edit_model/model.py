@@ -2464,6 +2464,20 @@ def _replay_cursor(step, redo=False):
     return start if change in "ap" else end
 
 
+def _record_removed(step):
+    """The text one deletion record takes out when its Redo replays it, as
+    (start, end) in the text before it: the places the record kept behind the
+    change (where the text it deleted stood).  None when the step is not one
+    deletion record."""
+    if step.pieces is None or len(step.pieces) != 1:
+        return None
+    kind, nums = step.pieces[0]
+    if kind != "R" or len(nums) < 12 or nums[3] != ord("r"):
+        return None
+    start, end = tuple(nums[4:6]), tuple(nums[6:8])
+    return (start, end) if end > start else None
+
+
 def _record_run(step, redo=False):
     """The run of text one change record marks when its replay brings text
     back (buffer_change_view_back: its start and end behind the replay), or
@@ -2766,6 +2780,11 @@ def _redo(st):
         # sets its own), and Ctrl-R gives that block back
         st.fired.append("redo_line_record_block")
         st.mb, st.me = step.marks_at_undo
+    elif _record_removed(step) is not None and not step.line_record:
+        # one deletion record: the replay takes its bytes out and moves the
+        # block as e_buffer_text_removed does, whatever block the key had
+        st.mb, st.me = _marks_after_taking_out(live_rows, live_marks, step.after.rows,
+                                               *_record_removed(step))
     elif step.undo_marks is not None or step.line_record or step.action.name == "block_move":
         # a moved block stands, marked, where it landed: the step's own state
         st.mb, st.me = step.after.mb, step.after.me
