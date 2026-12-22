@@ -2117,7 +2117,10 @@ Changes
   stopped it).  After the usual second a waiting box says what is awaited
   and Esc stops the wait; a command you started still refuses the next one
   at once, and a stopped command that has not left in time refuses it with
-  the same line in the pane as before, as does every later start.  The editor
+  the same line in the pane as before, as does every later start.  When you
+  press Esc in the waiting box the pane says that you stopped the wait, for
+  a command of the assistant, for a hook after an accepted change and for
+  your commit hooks, and not that something failed or could not run.  The editor
   also no longer crashes when a command ends in the same moment as the check
   of what an earlier command left.  Rows: tests/test_ai_contain.c and
   tests/test_ai_contain_lease_wait.py.

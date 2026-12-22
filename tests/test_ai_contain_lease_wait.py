@@ -6,11 +6,12 @@ After the usual second the family's waiting box is up and says so; Esc ends the 
 the other keys typed meanwhile are kept for their reader.  The X11 row is in
 tests/x11/test_ai_contain_lease_wait.py (the same module runs under Wayland).
 """
+import os
 import pathlib
 
 import pytest
 import gui_owner
-from host_tools import needs, named_process_lines
+from host_tools import needs
 from wpe_driver import wait_until
 from build_config import requires
 from test_ai_changeset import _trace_text
@@ -23,11 +24,13 @@ pytestmark = [
     needs("git", "fact:namespaces"),
 ]
 
-# A hook that ignores the polite end signals, and so does what it starts.
-HOOK_PROGRAM = "zzleasewait"
-STUBBORN = "#!/bin/sh\n" + named_process_lines(HOOK_PROGRAM) + "trap '' TERM HUP INT\n/tmp/%s 300\n" % HOOK_PROGRAM
-# With no sandbox the hook's orphans stay in the command's group, which is not empty until the ladder has run.
-NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none"}
+# A hook that ignores the polite end signals.  It runs until it is killed, so no program of the row names a time.
+STUBBORN = "#!/bin/sh\ntrap '' TERM HUP INT\nwhile :; do :; done\n"
+# With no sandbox the hook's orphans stay in the command's group, and the editor's wait for them sets no timer
+# for its bound (the test seam): it ends only when the group is empty.  The test process is the subreaper, so the
+# ended orphans stay in the group, as zombies, until the row reaps them.
+NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none", "XWPE_TEST_FAULT": "lease-no-bound:1"}
+HOOKS_BOX_CLOSED = gui_owner.box_closed_line(gui_owner.HOOKS_BOX)
 STOPPED = "changeset hooks stopped"
 # The family whose box the waiting start speaks in: the review's round (the wait is a level inside it).
 BOX_OPEN = gui_owner.box_open_line(gui_owner.ROUND_BOX)
@@ -58,6 +61,17 @@ def _stop_the_hooks(s, trace):
     s.key("\r", delay=0.2)
     _wait_box(s, trace)
     s.key(ESC, delay=0.1)
+    assert wait_until(s, lambda: HOOKS_BOX_CLOSED in _trace_text(trace), 60, what="the hooks' box closed"), \
+        _trace_text(trace)[-600:]
+
+
+def _reap_orphans():
+    """Stand in for init: the hook's ended orphans are zombies of this process until somebody waits for them."""
+    try:
+        while os.waitpid(-1, os.WNOHANG)[0]:
+            pass
+    except ChildProcessError:
+        pass
 
 
 # @scenario SC-ai-contain-lease-wait-esc
@@ -77,6 +91,7 @@ def test_esc_during_the_wait_for_the_stopped_command_ends_the_start_as_stopped(t
         s.key(ESC, delay=0.1)
         assert wait_until(s, lambda: BOX_CLOSED in _after_the_stop(trace), 60, what="the box closed"), \
             _trace_text(trace)[-600:]
+        _reap_orphans()
 
     shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, more=dict(NO_SANDBOX, XWPE_UI_TRACE=_ui(tmp_path)))
     after = _after_the_stop_text(trace)

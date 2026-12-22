@@ -15,17 +15,16 @@ from build_config import requires_gui
 from conftest import wait_for
 import gui_owner
 import host_git
-from host_tools import named_process_lines
 
 TRACE_NAME = "../lw-ai.trace"
 UI_NAME = "../lw-ui.trace"
 IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": TRACE_NAME,
        "XWPE_UI_TRACE": UI_NAME, "XWPE_AI_CONTAIN_FORCE": "none",
+       "XWPE_TEST_FAULT": "lease-no-bound:1",      # no timer for the wait's bound: it ends only when the group is empty
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
 ENV.update(IDENT)
-HOOK_PROGRAM = "zzleasewait"
-STUBBORN = "#!/bin/sh\n" + named_process_lines(HOOK_PROGRAM) + "trap '' TERM HUP INT\n/tmp/%s 300\n" % HOOK_PROGRAM
+STUBBORN = "#!/bin/sh\ntrap '' TERM HUP INT\nwhile :; do :; done\n"      # runs until killed: no time is named
 STOPPED = "changeset hooks stopped"
 BOX_OPEN = gui_owner.box_open_line(gui_owner.ROUND_BOX)
 BOX_CLOSED = gui_owner.box_closed_line(gui_owner.ROUND_BOX)
@@ -86,6 +85,7 @@ def test_esc_during_the_wait_for_the_stopped_command_ends_the_start_as_stopped_u
     xwpe.key("Return", delay=0.5)
     wait_for(lambda: gui_owner.box_open_line(gui_owner.HOOKS_BOX) in row.ai(), "the hooks' box", WAIT_S)
     xwpe.key("Escape", delay=0.2)
+    wait_for(lambda: gui_owner.box_closed_line(gui_owner.HOOKS_BOX) in row.ai(), "the hooks' box closed", WAIT_S)
     xwpe.type("ab")
     wait_for(lambda: BOX_OPEN in row.after_the_stop(), "the waiting box", WAIT_S)
     xwpe.key("Escape", delay=0.3)

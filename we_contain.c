@@ -12932,6 +12932,10 @@ static void contain_lease_wait_trace(long ms, int free_now)
 /** How a start's wait for a command let go came out: the view is free, a command still holds it, or the user stopped the wait. */
 enum { CONTAIN_LEASE_BUSY, CONTAIN_LEASE_FREE, CONTAIN_LEASE_STOPPED };
 
+/** What the wait through the assistant's wait answers when the loop had no room for the timer of its bound
+    (the assistant's own answers are WPE_CONTAIN_WAIT_OVER and WPE_CONTAIN_WAIT_STOPPED). */
+#define CONTAIN_LEASE_WAIT_NO_TIMER 2
+
 /** One wait that goes through the assistant's wait: the flag its loop looks at, and the timer of its bound. */
 typedef struct ContainLeaseWait {
  int *done;                           /* set to 1 when the wait is over; NULL until the waiter binds it */
@@ -13011,11 +13015,16 @@ static int contain_lease_wait_through_waiter(long span)
 
  w.done = NULL;
  w.under = contain_lease_waits;
- w.timer = wpe_timer_add(span, 0, contain_lease_wait_on_timer, &w);
+ w.timer = WPE_TIMER_NONE;
+ if (wpe_test_fault_count(WPE_TEST_FAULT_LEASE_NO_BOUND) == 0) {
+  w.timer = wpe_timer_add(span, 0, contain_lease_wait_on_timer, &w);
+  if (w.timer < 0)
+   return CONTAIN_LEASE_WAIT_NO_TIMER;       /* no room for the bound's timer: a wait with no bound is not made */
+ }
  contain_lease_waits = &w;
  how = contain_look_waiter->wait_for(contain_lease_wait_bind);
  contain_lease_waits = w.under;
- if (w.timer != WPE_TIMER_NONE)
+ if (w.timer > 0)
   wpe_timer_del(w.timer);
  return how;
 }
@@ -13053,6 +13062,8 @@ static int contain_lease_wait_let_go(void)
  else
   wpe_fd_wait_serving(contain_lease_wait_over, CONTAIN_LET_GO_WAIT_WHAT, WPE_CHILD_NO_FD, NULL, span);
  contain_given_back(&held);                  /* before a refusal, which forgets what this start was given */
+ if (how == CONTAIN_LEASE_WAIT_NO_TIMER)
+  return CONTAIN_LEASE_BUSY;                 /* a wait with no bound is never begun: the start is refused as busy */
  free_now = contain_lease_free();
  contain_lease_wait_trace((long)(wpe_clock_ms() - began), free_now);
  if (how == WPE_CONTAIN_WAIT_STOPPED)

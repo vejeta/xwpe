@@ -1308,7 +1308,7 @@ static void test_a_start_that_waits_is_refused_at_once_when_a_live_command_takes
 
 /* The assistant's wait, as the layer's own tests have it: a loop wait on the flag the layer gives, or an Esc at once. */
 #define LEASE_TEST_WAIT_MS 10000
-static int lease_waits, lease_wait_stops;
+static int lease_waits, lease_wait_stops, lease_wait_limit_fired;
 static const int *lease_flag;
 
 static int lease_flag_set(void)
@@ -1316,6 +1316,8 @@ static int lease_flag_set(void)
 	return *lease_flag != 0;
 }
 
+/* The wait's own limit is only a way for a row not to hang: when it fires, the layer never set its flag by
+   an event of its own, and the row says so. */
 static int lease_wait_for(void (*bind)(int *done))
 {
 	int flag = 0;
@@ -1325,8 +1327,18 @@ static int lease_wait_for(void (*bind)(int *done))
 	if (lease_wait_stops)
 		return WPE_CONTAIN_WAIT_STOPPED;
 	lease_flag = &flag;
-	wpe_fd_wait_for(lease_flag_set, LEASE_TEST_WAIT_MS, "the start's wait for the command that was let go");
+	if (wpe_fd_wait_for(lease_flag_set, LEASE_TEST_WAIT_MS, "the start's wait for the command that was let go") == WPE_WAIT_TIMEOUT)
+		lease_wait_limit_fired++;
 	return WPE_CONTAIN_WAIT_OVER;
+}
+
+/** lease_bound_seam - Arm (@on 1) or clear (@on 0) the test's word that the wait sets no timer for its bound. */
+static void lease_bound_seam(int on)
+{
+	if (on)
+		(void)wpe_test_seams_begin_from("test_ai_contain", "1", "lease-no-bound:1", NULL);
+	else
+		(void)wpe_test_seams_begin_from("test_ai_contain", "1", NULL, NULL);      /* as main began the run: a test run, no fault */
 }
 
 static const WpeContainLookWaiter lease_test_waiter = { .wait_for = lease_wait_for };
@@ -1336,6 +1348,7 @@ static void lease_waiter_on(int stops)
 {
 	lease_waits = 0;
 	lease_wait_stops = stops;
+	lease_wait_limit_fired = 0;
 	wpe_contain_look_waiter_set(&lease_test_waiter);
 }
 
@@ -1367,11 +1380,14 @@ static void test_a_start_waits_through_the_assistants_wait_when_there_is_one(voi
 	let_go_and_end(&first);
 	reset_notes();
 	lease_waiter_on(0);
+	lease_bound_seam(1);          /* no timer for the bound: only the record's end can wake the wait */
 	spec_sh(&spec, argv, "echo second", ws);
 	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
+	lease_bound_seam(0);
 	wpe_contain_look_waiter_set(NULL);
 	chk("the next command starts", rc, 0);
 	chk("through the assistant's wait, once", lease_waits, 1);
+	chk("and the wait ended by the end of the command, not by the row's own limit", lease_wait_limit_fired, 0);
 	chk_true("and only after the one let go had left", !gone(left));
 	chk_true("the trace says the workspace was free when the wait ended", strstr(traced, "free=1") != NULL);
 	wait_for_end(&second, "the command that waited");
@@ -1442,7 +1458,52 @@ static void test_the_bound_holds_through_the_assistants_wait_too(void)
 	chk("the start is refused when the ladder's span has passed", rc, -1);
 	chk("as busy", wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_BUSY);
 	chk("after one wait through the assistant's", lease_waits, 1);
+	chk("ended by the bound's timer, not by the row's own limit", lease_wait_limit_fired, 0);
 	chk_true("and the trace says the command was still there", strstr(traced, "free=0") != NULL);
+	wpe_child_end(&first.c, SIGKILL);
+	wait_for_end(&first, "the command that stayed");
+	read_all(&first, out, sizeof out);
+	free(wpe_contain_notes_take());
+}
+
+static void lease_idle_timer(void *data)
+{
+	(void)data;
+}
+
+#define LEASE_TIMER_FILL_MAX 4096     /* more than the loop's table can hold */
+
+/* @scenario SC-ai-contain-wait-no-timer */
+static void test_a_wait_that_cannot_have_a_bound_is_not_begun(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], out[OUT_MAX];
+	Run first, second;
+	int ids[LEASE_TIMER_FILL_MAX], filled = 0, i, rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&first, 0, sizeof first);
+	memset(&second, 0, sizeof second);
+	reset_notes();
+	free(wpe_contain_notes_take());
+	spec_sh(&spec, argv, LET_GO_STAY_SCRIPT, ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("the command starts", rc, 0);
+	wpe_contain_run_let_go(first.c.pid);
+	while (filled < LEASE_TIMER_FILL_MAX && (ids[filled] = wpe_timer_add(LEASE_TEST_WAIT_MS, 0, lease_idle_timer, NULL)) > 0)
+		filled++;                    /* the loop has no room for another timer */
+	chk_true("the loop's table of timers was filled", filled > 0 && filled < LEASE_TIMER_FILL_MAX);
+	lease_waiter_on(0);
+	spec_sh(&spec, argv, "echo second", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
+	wpe_contain_look_waiter_set(NULL);
+	for (i = 0; i < filled; i++)
+		wpe_timer_del(ids[i]);
+	chk("the start is refused: a wait with no bound is never begun", rc, -1);
+	chk("as busy", wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_BUSY);
+	chk("without calling the assistant's wait", lease_waits, 0);
 	wpe_child_end(&first.c, SIGKILL);
 	wait_for_end(&first, "the command that stayed");
 	read_all(&first, out, sizeof out);
@@ -10297,6 +10358,7 @@ int main(int argc, char **argv)
 	test_a_start_waits_through_the_assistants_wait_when_there_is_one();
 	test_a_wait_the_user_stops_ends_the_start_as_stopped();
 	test_the_bound_holds_through_the_assistants_wait_too();
+	test_a_wait_that_cannot_have_a_bound_is_not_begun();
 	test_a_start_refused_before_its_plan_carries_no_older_refusal_words();
 	test_a_start_is_announced_before_the_child_exists();
 	test_the_watchs_own_git_run_starts_inside_the_look_and_the_look_runs_once();
