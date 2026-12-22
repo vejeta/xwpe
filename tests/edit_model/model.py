@@ -1556,11 +1556,10 @@ def _move(st, name):
     elif base == "end":
         x = len(data)
     elif base == "file_start":
-        # Borland's Ctrl-PgUp does nothing on the first row; Modern's Ctrl-Home
-        # always goes to the first column of the first row
-        if y != 0 or st.options.cua:
-            x = 0
-            y = 0
+        # the start of the text, on the first row too, in both styles
+        # (compatibility chapter: Ctrl-Page Up there moves to the first column)
+        x = 0
+        y = 0
     elif base == "file_end":
         y = last
         x = len(rows[last].data)
