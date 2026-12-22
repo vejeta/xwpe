@@ -907,7 +907,10 @@ folder open, so a folder removed and made again under its name (even one the
 file system gives the old folder's inode number) is not the folder the review
 listed, and a revert writes nothing into it. The folder stays open until the
 next checkpoint or until the editor ends, so a workspace on a removable or
-network disk cannot be unmounted before then.
+network disk cannot be unmounted before then. The review cannot tell your
+hand from the agent's: a file you create yourself in the workspace while a
+run goes on is listed as a file the run created, and reverting the run
+deletes it.
 
 The dial is read live. Raising it with `Alt-A y` while a run waits for the
 model applies to the next tool, and the first write that follows takes the

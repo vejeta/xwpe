@@ -3359,6 +3359,143 @@ GO_FIRST_CURSOR_PROG = (
 )
 GO_FIRST_CURSOR_LINE = 4     # println("init"): runs before main.main
 
+def _messages_rows(w):
+    """The screen rows from Messages' frame to the bottom, as drawn now."""
+    rows = list(w.display(drain=0))
+    for i, text in enumerate(rows):
+        if " Messages " in text:
+            return rows[i:]
+    return rows
+
+
+# @scenario SC-debug-01
+def test_the_file_manager_leaves_nothing_drawn_over_messages_after_a_stop(
+        tmp_path):
+    """At a stop, F3 opens the File Manager and Esc closes it: Messages is
+    cell for cell what it was before, from its frame down."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        _start_c_session(w)
+        before = _messages_rows(w)
+        w.key(F3, delay=1.2)
+        assert _wait_for(w, lambda: _messages_rows(w) != before,
+                         STEP_TIMEOUT_S), \
+            "F3 should open the File Manager over Messages:\n%s" % _screen(w)
+        w.key(ESC, delay=1.0)
+        assert _wait_for(w, lambda: _messages_rows(w) == before,
+                         STEP_TIMEOUT_S), \
+            "closing the File Manager should leave Messages as it was:" \
+            "\n--- before\n%s\n--- after\n%s" \
+            % ("\n".join(before), "\n".join(_messages_rows(w)))
+
+
+# The mark on a terminal of eight colours: the colour the driver names for
+# the 256-colour terminals (CURRENT_LINE_BG) does not exist there.
+CURRENT_LINE_BG_EIGHT_COLOURS = "black"
+
+
+# @scenario SC-debug-01
+def test_the_stop_is_marked_on_a_terminal_of_eight_colours(tmp_path):
+    """On TERM=xterm (eight colours) the stop is still marked on its line,
+    in black on the blue text; the driver's bright green is the 256-colour
+    mark and never appears there."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path, env_extra={"TERM": "xterm"}) as w:
+        _move_down(w, C_BREAK_LINE - 1)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: w.rows_with_bg(
+            CURRENT_LINE_BG_EIGHT_COLOURS), START_TIMEOUT_S), \
+            "the stop should be marked in %s on eight colours (colours on " \
+            "screen: %s):\n%s" \
+            % (CURRENT_LINE_BG_EIGHT_COLOURS,
+               [(y, sorted({c.bg for c in w.screen.buffer[y].values()}))
+                for y in w.source_rows()], _screen(w))
+        rows = w.rows_with_bg(CURRENT_LINE_BG_EIGHT_COLOURS)
+        assert rows[0] - 1 == C_BREAK_LINE, \
+            "the mark should sit on line %d (rows %s):\n%s" \
+            % (C_BREAK_LINE, rows, _screen(w))
+
+
+ABORT_PROG = (
+    "#include <stdlib.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  int x = 1;\n"
+    "  abort();\n"
+    "  return x;\n"
+    "}\n"
+)
+ABORT_LINE = 5              # abort();  the stop is inside libc, below it
+
+
+# @scenario SC-debug-01
+def test_a_signal_stop_inside_library_code_names_the_signal_and_keeps_gdb(
+        tmp_path):
+    """The program aborts: SIGABRT stops it in the C library, which has no
+    source.  A box names the signal, and after it the session is still
+    there.  (The mark does not move to the user's line that called abort():
+    no mark is placed for a stop with no source.)"""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), ABORT_PROG, filename="p.c",
+                    wait=1.5) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == ABORT_LINE - 1,
+                         START_TIMEOUT_S), \
+            "the first Run should stop at the start of main:\n%s" \
+            % _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "SIGABRT" in _screen(w),
+                         START_TIMEOUT_S), \
+            "a box should name the signal that stopped the program:\n%s" \
+            % _screen(w)
+        w.key("\r", delay=0.8)
+        assert w.alive() and _children(w, "gdb"), \
+            "the editor and gdb should still be there:\n%s" % _screen(w)
+
+
+JAVA_CALL_LINE = 7          # int y = sq(x);  in JAVA_PROG
+JAVA_CALLEE_LINE = 3        # return v * v;   in sq
+A68_CALL_LINE = 7           # INT y := sq (x);  in GOTO_A68
+A68_CALLEE_LINE = 2         # BEGIN: a68g enters sq on the block's opening
+
+
+# @scenario SC-debug-01
+def test_f7_steps_into_a_called_method_under_jdb(tmp_path):
+    """F7 on a call stops inside the called method, as under gdb."""
+    _need("jdb", "javac")
+    with WpeSession(str(tmp_path), JAVA_PROG, filename="P.java",
+                    wait=1.5) as w:
+        _go_to_line(w, JAVA_CALL_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == JAVA_CALL_LINE,
+                         JDB_START_TIMEOUT_S), \
+            "Ctrl-G R should stop on line %d:\n%s" \
+            % (JAVA_CALL_LINE, _screen(w))
+        assert _step(w, F7, JAVA_CALLEE_LINE), \
+            "F7 should stop inside sq() on line %d (mark on %s):\n%s" \
+            % (JAVA_CALLEE_LINE, _mark_line(w), _screen(w))
+
+
+# @scenario SC-debug-01
+def test_f7_steps_into_a_called_procedure_under_a68g(tmp_path):
+    """F7 on a call stops inside the called procedure, as under gdb."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), GOTO_A68, filename="p.a68",
+                    wait=1.5) as w:
+        _go_to_line(w, A68_CALL_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == A68_CALL_LINE,
+                         START_TIMEOUT_S), \
+            "Ctrl-G R should stop on line %d:\n%s" \
+            % (A68_CALL_LINE, _screen(w))
+        assert _step(w, F7, A68_CALLEE_LINE), \
+            "F7 should stop inside sq on line %d (mark on %s):\n%s" \
+            % (A68_CALLEE_LINE, _mark_line(w), _screen(w))
+
+
 GOTO_FIRST_PY_LINE = 7      # z = sq(y) in GOTO_PY
 GOTO_FIRST_A68_LINE = 8     # INT z := sq (y); in GOTO_A68
 
