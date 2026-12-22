@@ -414,8 +414,9 @@ def test_a_resize_with_the_rounds_box_up_lays_the_box_out_again(tmp_path):
 # @scenario SC-ai-capture-wait-f1-no-box
 def test_esc_stops_hooks_even_when_their_waiting_box_cannot_open(tmp_path):
     """The hooks' box is refused (the test seam: no window, or no memory, on a real machine) while a hook never
-    ends: Esc still stops the hooks, no commit is made, and the pane says so.  A level that asked for its box at
-    once holds the keys and reads Esc whether or not a box came up."""
+    ends: Esc still stops the hooks, no commit is made, the pane says so, and the trace says the box was
+    refused and how long after its level began, which is the line a wait with no box on the screen is read
+    from.  A level that asked for its box at once holds the keys and reads Esc whether or not a box came up."""
     from test_ai_contain_d185_hooks import HANG
     from test_ai_contain_d185_commit import _session, _press_c, _end_of_commit
     from test_ai_contain_round13 import _hooks
@@ -434,6 +435,9 @@ def test_esc_stops_hooks_even_when_their_waiting_box_cannot_open(tmp_path):
     assert _head(ws, tmp_path) == before
     assert "changeset hooks stopped" in trace, trace[-600:]
     assert "you stopped your hooks: not committed" in shown, shown
+    assert gui_owner.box_refused_line(gui_owner.HOOKS_BOX) in trace, \
+        "a box that did not open was not traced, so a wait with no box on a runner has no cause to read:\n" \
+        + trace[-600:]
 
 
 GO_BUILD_LIMIT_S = 120
@@ -775,6 +779,19 @@ def _stopped_ms(trace, how):
     return int(found.group(1)) if found else None
 
 
+def _stall_why(text, prefix=CK):
+    """Why the editor says the wait of the family @prefix has gone on with no box
+    (`<family> wait stalled after=<ms> why=<words> depth=<N>`), or None while it has said nothing."""
+    found = re.search(re.escape(prefix) + r" wait stalled after=(-?\d+) why=(.*?) depth=(\d+)", text)
+    return found.group(2) if found else None
+
+
+def _stall_after_ms(text, prefix=CK):
+    """The ms the wait of the family @prefix had gone on with no box when the editor said so, or None."""
+    found = re.search(re.escape(prefix) + r" wait stalled after=(-?\d+) why=", text)
+    return int(found.group(1)) if found else None
+
+
 # @scenario SC-ai-capture-wait-2
 def test_a_checkpoint_held_past_the_quiet_second_shows_its_box_with_the_seconds(tmp_path):
     """The launch's first git is held: after the quiet second the box says it is taking the checkpoint, with
@@ -828,6 +845,32 @@ def test_a_held_wait_uses_no_cpu(tmp_path):
         print("held wait: editor cpu %.3f s over %d s of the box's clock" % (used, CPU_WINDOW_S))
         assert used <= CPU_SHARE_MAX * CPU_WINDOW_S, \
             "the editor used %.3f s of CPU over %d s of a held wait (limit %.2f s)" % (used, CPU_WINDOW_S, CPU_SHARE_MAX * CPU_WINDOW_S)
+
+
+# @scenario SC-ai-capture-wait-2-stall
+def test_a_wait_whose_box_was_refused_says_why_it_has_no_box(tmp_path):
+    """The launch's checkpoint is held and every box is refused (the test seam): the wait goes on with no box,
+    and once its quiet time is long past the editor names the wait and why it has no box, so a machine where a
+    box never appears is read from one line of its own instead of from a timeout.  A box that speaks only after
+    its quiet second reads no key while it has none, so the row lets git go to end the wait."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    standin = GitStandin(tmp_path)
+    env, trace = _ck_session_env(tmp_path, standin, {"XWPE_TEST_FAULT": "wait-box:1"})
+    standin.hold_family(gui_owner.CHECKPOINT_BOX)   # the launch's own checkpoint, armed before the editor starts
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        _launch(s)
+        _ck_first_git(trace)
+        assert wait_until(s, lambda: gui_owner.box_refused_line(gui_owner.CHECKPOINT_BOX) in _trace_text(trace), 30,
+                          what="the checkpoint's box to be refused"), _trace_text(trace)[-400:]
+        assert wait_until(s, lambda: _stall_why(_trace_text(trace)) == "its box was refused", 30,
+                          what="the trace to say why the wait has no box"), _trace_text(trace)[-400:]
+        assert _stall_after_ms(_trace_text(trace)) >= QUIET_MS, \
+            "the wait was said to have no box before its own quiet time was over:\n" + _trace_text(trace)[-400:]
+        standin.release()
+        assert wait_until(s, lambda: REVIEW_EMPTY in _trace_text(trace), 60, what="the run's end and its empty review"), \
+            _trace_text(trace)[-400:]
+        assert s.alive(), "the editor ended"
 
 
 # @scenario SC-ai-capture-wait-3c

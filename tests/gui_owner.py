@@ -948,6 +948,11 @@ def box_closed_line(family):
     return "%s wait ignored=" % family.trace
 
 
+def box_refused_line(family):
+    """The trace line that says the box of @family did not open (`after=`: the ms since its level began)."""
+    return "%s wait refused after=" % family.trace
+
+
 def box_relaid_line(family):
     """The trace line that says the box of @family was laid out again after a resize."""
     return "%s wait relaid" % family.trace
