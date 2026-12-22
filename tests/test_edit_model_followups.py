@@ -320,6 +320,26 @@ def test_undo_and_redo_of_a_key_leave_a_breakpoint_toggled_since_as_it_is(
 
 # @scenario SC-edit-model-26
 @pytest.mark.parametrize("name", ["t.txt", "t.c"])
+def test_the_block_after_the_undo_of_a_tab_that_took_no_blanks_out_stays_where_it_is(
+        tmp_path, name):
+    """A Tab that put in one tab and took nothing out is one record, so its
+    Undo takes the tab out and leaves the block where the user made it, moved
+    only as the text taken out moves it.  Keys: Shift-Down and Shift-Left to
+    select, Tab, then a new selection with Shift-Ctrl-Home, Ctrl-U."""
+    text = "int a;\nint main(void)\n{\n"
+    with EditSession(str(tmp_path), text, filename=name) as s:
+        st = model.state_from_window(s.last.win, model.Options.from_xwperc(None),
+                                     clip=s.last.windows.get(0))
+        for action in ("end", "shift_down", "shift_left", "tab", "shift_file_start", "undo"):
+            st.view = s.last.win.view
+            st = model.apply(st, model.Action(action))
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+    assert list(got.lines) == st.lines()
+    assert (got.mb, got.me) == (st.mb, st.me), (got.mb, got.me, st.mb, st.me)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("name", ["t.txt", "t.c"])
 @pytest.mark.parametrize("where,right", [("end of the row", 99), ("middle of the row", 2)])
 def test_the_block_after_the_undo_of_a_return_follows_the_row_that_goes(
         tmp_path, where, right, name):

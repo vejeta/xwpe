@@ -2408,6 +2408,10 @@ def _is_char_record(step):
     written over a character of several bytes is recorded as one overwrite
     ('p', e_put_char_over_wide opens its own bracket), so its Undo leaves
     the cursor and the block as an overwrite over one byte does."""
+    if step.action.name == "tab" and step.undo_cursor is None and not step.line_record:
+        # a Tab that took no blanks out is one insertion, one record
+        return len(step.before.rows) == len(step.after.rows) and _span(
+            step.before.rows, step.after.rows) is not None
     return step.action.name == "type" and not step.line_record
 
 
