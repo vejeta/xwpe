@@ -45,6 +45,9 @@
 #     on a CC with a flag, on CC=cc, and by two mutants that must fail.
 # 15. No file built on every platform calls ppoll (macOS has none);
 #     pselect is the POSIX call.  The scan has a canary.
+# 16. A source that uses the place pins (we_pin.h) compiles where there is no
+#     O_PATH, as on OpenBSD and NetBSD: the header's other half has every
+#     function the source calls.  The canary is a call neither half has.
 #
 # Exit: 0 clean, 1 a row failed, 2 the script could not run.
 
@@ -693,6 +696,33 @@ else
 	else
 		ROWS=$((ROWS + 1))
 	fi
+fi
+
+# Row 16: O_PATH is Linux's, so half of we_pin.h is never compiled by a run
+# here, and a function added to the other half alone breaks the build of
+# OpenBSD and NetBSD after the push.  The macro is taken away behind the
+# header that defines it, which is what those systems look like to the source.
+printf '#include "config.h"\n#include <fcntl.h>\n#undef O_PATH\n' > "$WORK/no-o-path.h"
+compiles_without_o_path() { # source, output file
+	test_cc -fsyntax-only -Werror=implicit-function-declaration -include "$WORK/no-o-path.h" \
+		-I"$SRCDIR" -I"$BUILDDIR" $INCFLAGS "$1" > "$2" 2>&1
+}
+printf '#include "we_pin.h"\nint f(void) { return wpe_pin_no_such_call(0); }\n' > "$WORK/pin-canary.c"
+PIN_USERS=$(cd "$SRCDIR" && grep -lE '^#include "we_pin.h"' ./we_*.c)
+if [ -z "$PIN_USERS" ]; then
+	fail "row 16: no source includes we_pin.h: the row is blind"
+elif compiles_without_o_path "$WORK/pin-canary.c" "$WORK/pin.out"; then
+	fail "row 16: a call to a function that does not exist compiles: the row is blind"
+else
+	PIN_BAD=
+	for f in $PIN_USERS; do
+		if ! compiles_without_o_path "$SRCDIR/$f" "$WORK/pin.out"; then
+			fail "$f does not compile where there is no O_PATH:"
+			grep 'error' "$WORK/pin.out" | head -5
+			PIN_BAD=yes
+		fi
+	done
+	[ -n "$PIN_BAD" ] || ROWS=$((ROWS + 1))
 fi
 
 # ROWS counts the rows that proved their claim; a SKIP line leaves its row

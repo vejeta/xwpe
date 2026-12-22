@@ -413,6 +413,14 @@ static inline int wpe_pin_entry_split(const char *entry, unsigned long long *dev
  return 0;
 }
 
+/* No folder can be judged without a descriptor that only names it, and wpe_pin_open gives none
+   here: the answer is the safe side, "the user's". */
+static inline int wpe_pin_folder_is_the_users(int dirfd)
+{
+ (void)dirfd;
+ return 1;
+}
+
 /* Nothing is pinned where there is no O_PATH, so no entry ever asks this: the neutral answer is
    "unchanged", which refuses no start. */
 static inline int wpe_pin_entry_same(const char *entry)
