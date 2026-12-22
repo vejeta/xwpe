@@ -21,6 +21,7 @@ Shift-Alt-Down | read as Shift-PgDn in both styles
 Shift-F1 | a key the decoder reads and no style binds, named where the Linux console remaps it
 Shift-F10 | as Shift-F1
 Ctrl-J | the assistant pane's own key for a line break in the input row (we_ai_ui.c), not a table row
+Ctrl-K N | the help text writes the marker keys Ctrl K 0 to 9 as Ctrl K n, n a digit
 Ctrl-Pause | the PC keyboard's name for the key that sends Ctrl-Break
 Ctrl-M | named as the key a legacy terminal cannot tell from Enter, and as ^M, a carriage return in a program's output
 Ctrl-I | named as the key a legacy terminal cannot tell from Tab

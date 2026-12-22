@@ -123,6 +123,40 @@ names() {
     }' "$@"
 }
 
+# help_names FILE: "file:line:name" for each key the help text lists in its
+# key tables: a line that starts with Ctrl, Alt or Shift and has its key name
+# before the first run of two blanks (Ctrl K  B, Alt F9, Ctrl Page Up, Ctrl
+# right arrow).  The words are joined as the table spells them.  A line of
+# prose has more than four words before its first double blank and is skipped.
+help_names() {
+  awk '
+    function add(s) { print FILENAME ":" FNR ":" s }
+    /^ +(Ctrl|Alt|Shift)[ -]/ {
+      line = $0; sub(/^ +/, "", line)
+      cut = index(line, "  ")
+      if (cut > 0) {
+        tail = substr(line, cut); sub(/^ +/, "", tail)
+        line = substr(line, 1, cut - 1)
+        # a chord is written with two blanks before its letter: Ctrl K  B
+        if (line ~ /^(Ctrl|Alt) [KOGQA]$/ && tail ~ /^[A-Za-z0-9?,.]( |$)/) line = line " " substr(tail, 1, 1)
+      }
+      gsub(/[ \t]+$/, "", line)
+      if (line ~ /[<>(+]/) next
+      n = split(line, w, /[ -]+/)
+      if (n < 2 || n > 4) next
+      mods = ""; i = 1
+      while (i <= n && (w[i] == "Ctrl" || w[i] == "Alt" || w[i] == "Shift")) { mods = mods w[i] "-"; i++ }
+      if (i > n) next
+      rest = w[i]
+      for (j = i + 1; j <= n; j++) rest = rest " " w[j]
+      if (rest == "right arrow") rest = "Right"
+      else if (rest == "left arrow") rest = "Left"
+      else if (rest == "up arrow") rest = "Up"
+      else if (rest == "down arrow") rest = "Down"
+      add(mods rest)
+    }' "$@"
+}
+
 # Is NAME a key some style has?  Prints nothing when it is, else the name.
 # Reads names on stdin as "place:name" and prints "place: name" for the unknown.
 unknown() {
@@ -190,6 +224,22 @@ self_test() {
     cat "$FX/reported"
     fails=1
   fi
+  printf '%s\n' \
+    '          Ctrl up arrow' \
+    '          Page Up             move the cursor one window up' \
+    '          Ctrl Page Up' \
+    '          Ctrl K  B      Set the beginning mark' \
+    '          Ctrl K  Q      A chord of no style' \
+    '          Alt F9' \
+    '          Shift F4  Put all windows' \
+    '     Alt-X - is realized by pressing <ESC> X.' > "$FX/help.txt"
+  help_names "$FX/help.txt" > "$FX/help-found"
+  unknown < "$FX/help-found" | sed 's|^.*/||' > "$FX/help-reported"
+  if [ "$(cat "$FX/help-reported" | tr '\n' ',')" != "help.txt:1: Ctrl-Up,help.txt:5: Ctrl-K Q,help.txt:7: Shift-F4," ]; then
+    echo "check-key-docs: FAIL, canary: the help text's key table was not read as it must be:"
+    cat "$FX/help-reported"
+    fails=1
+  fi
   if ! grep -qx 'Ctrl-Shift-P' "$WORK/valid" || ! grep -qx 'F1' "$WORK/valid" || ! grep -qx 'Alt-5' "$WORK/valid"; then
     echo "check-key-docs: FAIL, canary: the table's names were not read"
     fails=1
@@ -252,7 +302,10 @@ if [ -z "$FILES" ]; then
   exit $BAD
 fi
 # shellcheck disable=SC2086
-names $FILES | sed "s|^$SRCDIR/||" > "$WORK/names"
+{
+  names $FILES
+  [ -f "$SRCDIR/help.xwpe_eng" ] && help_names "$SRCDIR/help.xwpe_eng"
+} | sed "s|^$SRCDIR/||" > "$WORK/names"
 if [ "$LIST" = 1 ]; then
   cat "$WORK/names"
   exit 0
