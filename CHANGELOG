@@ -28,6 +28,9 @@ Bugs fixed in 1.6.x:
   reason (the Scala adapter does so for a comment line), stayed hollow with
   nothing said.  The status row now says "not confirmed: the debugger gave
   no reason".
+* The question the assistant asks after a commit hook changed many long files
+  (hundreds) opened after many seconds, and slower with each file added.  The
+  box now measures each file once, so it opens at once, with the same rows.
 * Under sdb, Enter on a frame in the Stack window whose file name is wider
   than the window gave a "Can't find file" box.  The frame is read whole, as
   under dbx and xdb, and its line is shown in its file.

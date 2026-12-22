@@ -239,19 +239,21 @@ static void test_empty_line_and_natural_width(void)
 
 /* The rows a section is measured to have are the rows the layout gives it, for any text and width, and the
    measure goes over the lines of that section alone, so measuring item after item is not a square. */
+#define TEN "0123456789"
 static void test_measure_equals_layout_and_costs_its_section_only(void)
 {
  static const char *const texts[] = {
   "", "short", "twelve chars", "a line that is longer than the narrowest box can hold in one row",
   "caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e wide and accented text going over several rows of a box",
-  "tab\there and \x01 control and \xff invalid bytes", "e\xcc\x81\xcc\x82 marks after a letter"};
- static const int widths[] = {1, 2, 5, 10, 20, 37, 80};
- const int n_texts = (int)(sizeof texts / sizeof *texts), n_widths = (int)(sizeof widths / sizeof *widths);
+  "tab\there and \x01 control and \xff invalid bytes", "e\xcc\x81\xcc\x82 marks after a letter",
+  TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN TEN
+  " a line wider than every width tried"};
+ const int n_texts = (int)(sizeof texts / sizeof *texts), n_widths = 200;
  int w, t, same = 1, items = 400;
  long before;
  WpeBoxRows *b;
 
- for (w = 0; w < n_widths; w++) {
+ for (w = 0; w < n_widths; w++) {   /* the widths 1 to 200; the layout takes none below its minimum */
   b = wpe_box_rows_new();
   for (t = 0; t < n_texts; t++) {
    int sec = wpe_box_section(b, t % 2 ? "heading" : NULL);
@@ -260,8 +262,8 @@ static void test_measure_equals_layout_and_costs_its_section_only(void)
    for (again = 0; again <= t; again++) put(b, sec, texts[(t + again) % n_texts]);
   }
   for (t = 0; t < n_texts; t++) {
-   int measured = wpe_box_section_rows_at(b, t, widths[w]);
-   wpe_box_wrap(b, widths[w]);
+   int measured = wpe_box_section_rows_at(b, t, w + 1);
+   wpe_box_wrap(b, w + 1);
    if (measured != wpe_box_section_rows(b, t)) same = 0;
   }
   wpe_box_rows_free(b);

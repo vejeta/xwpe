@@ -15,10 +15,10 @@
 #define BOX_SECTIONS_START 8
 #define BOX_GROW         2
 
-/** One source line: its clean text, its colour and where its rows are. */
 /* Source lines gone over by a layout, and by a measure: what a test counts instead of seconds. */
 static long box_lines_laid, box_lines_measured;
 
+/** One source line: its clean text, its colour and where its rows are. */
 typedef struct {
  char *text;
  int   attr;
@@ -261,6 +261,59 @@ static void box_row_close(WpeBoxRows *b, char *buf, size_t len, int cells, int w
  b->n_rows++;
 }
 
+/** Where a walk over one source line stands: the text, how far it went, and the cells of the row it is on. */
+typedef struct {
+ const unsigned char *s;
+ size_t               total, i;
+ int                  width, cells;
+} BoxWalk;
+
+/** One step of a walk: the unit to put next, and whether a new row has to start before it. */
+typedef struct {
+ const unsigned char *unit;
+ int                  bytes;
+ int                  new_row;      /* a row ends before this unit */
+ int                  ended_cells;  /* the cells of the row that ended, when new_row */
+} BoxStep;
+
+/** box_walk_start - Begin a walk over @text at @width columns. */
+static void box_walk_start(BoxWalk *w, const char *text, int width)
+{
+ w->s = (const unsigned char *)text;
+ w->total = strlen(text);
+ w->i = 0;
+ w->width = width;
+ w->cells = 0;
+}
+
+/**
+ * box_walk_next - The next unit of a line, and where the rows break.
+ * @w: the walk; @step: receives the unit.  Return 0 at the end of the line.
+ *
+ * The one place that decides where a line breaks: between the units a text is drawn in, never
+ * inside one, the continuation mark taking the first column of every later row.  The layout
+ * writes what it says and the measure counts it, so the two cannot differ.
+ */
+static int box_walk_next(BoxWalk *w, BoxStep *step)
+{
+ WpeShownUnit u;
+
+ if (w->i >= w->total) return 0;
+ u = wpe_shown_cluster(w->s + w->i, (int)(w->total - w->i));
+ step->unit = w->s + w->i;
+ step->bytes = u.bytes;
+ step->new_row = 0;
+ step->ended_cells = 0;
+ if (w->cells + u.cells > w->width) {
+  step->new_row = 1;
+  step->ended_cells = w->cells;
+  w->cells = 1;
+ }
+ w->cells += u.cells;
+ w->i += (size_t)u.bytes;
+ return 1;
+}
+
 /**
  * box_layout_line - Lay one source line out as rows.
  * @b: the rows; @l: the line; @width: the columns of a row.  Return 0, or -1 when memory is short.
@@ -271,31 +324,26 @@ static void box_row_close(WpeBoxRows *b, char *buf, size_t len, int cells, int w
  */
 static int box_layout_line(WpeBoxRows *b, BoxLine *l, int width)
 {
- const unsigned char *s = (const unsigned char *)l->text;
- size_t total = strlen(l->text), i = 0, len = 0;
- int cells = 0;
+ BoxWalk walk;
+ BoxStep step;
+ size_t len = 0;
  char *buf = box_row_open(b, width);
 
  l->row0 = b->n_rows;
  if (!buf) return -1;
- while (i < total) {
-  WpeShownUnit u = wpe_shown_cluster(s + i, (int)(total - i));
-  int bytes = u.bytes, w = u.cells;
-
-  if (cells + w > width) {
-   box_row_close(b, buf, len, cells, width, l->attr);
+ box_walk_start(&walk, l->text, width);
+ while (box_walk_next(&walk, &step)) {
+  if (step.new_row) {
+   box_row_close(b, buf, len, step.ended_cells, width, l->attr);
    buf = box_row_open(b, width);
    if (!buf) return -1;
    buf[0] = WPE_BOX_CONT_MARK;
    len = 1;
-   cells = 1;
   }
-  memcpy(buf + len, s + i, (size_t)bytes);
-  len += (size_t)bytes;
-  cells += w;
-  i += (size_t)bytes;
+  memcpy(buf + len, step.unit, (size_t)step.bytes);
+  len += (size_t)step.bytes;
  }
- box_row_close(b, buf, len, cells, width, l->attr);
+ box_row_close(b, buf, len, walk.cells, width, l->attr);
  l->nrows = b->n_rows - l->row0;
  return 0;
 }
@@ -333,25 +381,17 @@ void wpe_box_wrap(WpeBoxRows *b, int width)
  * box_text_rows - How many rows a source line takes at a width.
  * @text: the line; @width: the columns of a row.
  *
- * The same breaks box_layout_line makes (between units, the continuation mark taking the first
- * column of every later row), counted and not written.
+ * The breaks box_layout_line writes, from the same walk, counted and not written.
  */
 static int box_text_rows(const char *text, int width)
 {
- const unsigned char *s = (const unsigned char *)text;
- size_t total = strlen(text), i = 0;
- int cells = 0, rows = 1;
+ BoxWalk walk;
+ BoxStep step;
+ int rows = 1;
 
- while (i < total) {
-  WpeShownUnit u = wpe_shown_cluster(s + i, (int)(total - i));
-
-  if (cells + u.cells > width) {
-   rows++;
-   cells = 1;
-  }
-  cells += u.cells;
-  i += (size_t)u.bytes;
- }
+ box_walk_start(&walk, text, width);
+ while (box_walk_next(&walk, &step))
+  if (step.new_row) rows++;
  return rows;
 }
 
