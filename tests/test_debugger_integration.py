@@ -3275,6 +3275,137 @@ def test_go_to_cursor_as_the_first_command_stops_at_the_cursor_under_dlv(
         assert _children(w, "dlv"), "dlv should still run the session"
 
 
+# A dlv stand-in that answers every request and writes each one to a log
+# (the command, and for setBreakpoints the file and its lines), so a row can
+# read what the editor sent and in which order.
+RECORDING_DLV = r'''#!%(python)s -I
+import json, socket, sys
+addr = [a for a in sys.argv if a.startswith("--client-addr=")][0]
+host, port = addr.split("=", 1)[1].rsplit(":", 1)
+conn = socket.create_connection((host, int(port)))
+log = open(%(log)r, "a", buffering=1)
+pending = b""
+
+def read_message():
+    global pending
+    while True:
+        if b"\r\n\r\n" in pending:
+            head, rest = pending.split(b"\r\n\r\n", 1)
+            size = int(head.split(b":")[1])
+            if len(rest) >= size:
+                pending = rest[size:]
+                return json.loads(rest[:size])
+        chunk = conn.recv(4096)
+        if not chunk:
+            return None
+        pending += chunk
+
+while True:
+    request = read_message()
+    if request is None:
+        break
+    command = request["command"]
+    args = request.get("arguments") or {}
+    if command == "setBreakpoints":
+        lines = [b["line"] for b in args.get("breakpoints", [])]
+        log.write("setBreakpoints %%s %%s\n" %% (args["source"]["path"], lines))
+    else:
+        log.write(command + "\n")
+    body = dict(seq=0, type="response", request_seq=request["seq"],
+                command=command, success=True, body={})
+    data = json.dumps(body).encode()
+    conn.sendall(b"Content-Length: %%d\r\n\r\n" %% len(data) + data)
+'''
+RECORDING_DLV_LOG = "dap-requests.log"
+
+
+# @scenario SC-debug-05
+def test_go_to_cursor_as_the_first_command_goes_to_dlv_with_the_start(
+        tmp_path):
+    """Ctrl-G U before any session: the cursor's line is in the breakpoints
+    the adapter is given before configurationDone, not set afterwards when
+    the program may already have passed it."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / RECORDING_DLV_LOG
+    _write_script(bindir / "dlv", RECORDING_DLV % {
+        "python": sys.executable, "log": str(log)})
+    env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), GO_FIRST_CURSOR_PROG, filename="main.go",
+                    wait=1.5, env_extra=env) as w:
+        _move_down(w, GO_FIRST_CURSOR_LINE - 1)
+        w.key(CTRL_G, "u", delay=1.0)
+        assert _wait_for(w, lambda: log.exists() and
+                         "configurationDone" in log.read_text(),
+                         STEP_TIMEOUT_S), \
+            "the adapter never reached configurationDone:\n%s" % _screen(w)
+        before = log.read_text().split("configurationDone")[0]
+        wanted = "main.go [%d]" % GO_FIRST_CURSOR_LINE
+        assert wanted in before, \
+            "the cursor's line should be in the start's breakpoints " \
+            "(sent before configurationDone):\n%s" % log.read_text()
+
+
+GO_FIRST_CURSOR_PROG = (
+    "package main\n"
+    "\n"
+    "func init() {\n"
+    "    println(\"init\")\n"
+    "}\n"
+    "\n"
+    "func main() {\n"
+    "    println(\"main\")\n"
+    "}\n"
+)
+GO_FIRST_CURSOR_LINE = 4     # println("init"): runs before main.main
+
+GOTO_FIRST_PY_LINE = 7      # z = sq(y) in GOTO_PY
+GOTO_FIRST_A68_LINE = 8     # INT z := sq (y); in GOTO_A68
+
+
+# @scenario SC-debug-06
+def test_go_to_cursor_as_the_first_command_stops_at_the_cursor_under_pdb(
+        tmp_path):
+    """Ctrl-G U before any session starts pdb and runs on to the cursor's
+    line, with no breakpoint set; a later continue runs to the end."""
+    _need("python3")
+    with WpeSession(str(tmp_path), GOTO_PY, filename="p.py", wait=1.5) as w:
+        _move_down(w, GOTO_FIRST_PY_LINE - 1)
+        w.key(CTRL_G, "u", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == GOTO_FIRST_PY_LINE,
+                         GOTO_TIMEOUT_S), \
+            "Go to cursor should stop on line %d (mark on %s):\n%s" \
+            % (GOTO_FIRST_PY_LINE, _mark_line(w), _screen(w))
+        assert not _breakpoint_lines(w), \
+            "no breakpoint should be left in the margin:\n%s" % _screen(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _wait_for(w, lambda: _pdb_ended(w), GOTO_TIMEOUT_S), \
+            "a continue should run to the end, not stop again:\n%s" \
+            % _screen(w)
+
+
+# @scenario SC-debug-06
+def test_go_to_cursor_as_the_first_command_stops_at_the_cursor_under_a68g(
+        tmp_path):
+    """Ctrl-G U before any session starts a68g and runs on to the cursor's
+    line, with no breakpoint set; a later continue runs to the end."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), GOTO_A68, filename="p.a68",
+                    wait=1.5) as w:
+        _move_down(w, GOTO_FIRST_A68_LINE - 1)
+        w.key(CTRL_G, "u", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == GOTO_FIRST_A68_LINE,
+                         GOTO_TIMEOUT_S), \
+            "Go to cursor should stop on line %d (mark on %s):\n%s" \
+            % (GOTO_FIRST_A68_LINE, _mark_line(w), _screen(w))
+        assert not _breakpoint_lines(w), \
+            "no breakpoint should be left in the margin:\n%s" % _screen(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _wait_for(w, lambda: not _children(w, "a68g"), GOTO_TIMEOUT_S), \
+            "a continue should run to the end, not stop again:\n%s" \
+            % _screen(w)
+
+
 # A program that waits at a gate line (tests/program_gate.py) between its two
 # breakpoints, so after a continue it is running, not stopped, until the row
 # lets it go on to the second one.

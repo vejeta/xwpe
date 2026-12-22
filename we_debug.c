@@ -1557,6 +1557,7 @@ static void e_d_dap_on_breakpoints(const char *file, const int *line,
                                    const char *const *message, int n,
                                    void *ud);      /* the adapter's word */
 static void e_d_cursor_brk_clear(void);           /* Go to cursor's (below) */
+static void e_d_dap_add_start_cursor(void);       /* Go to cursor's (below) */
 /* The debug adapters' answers on the fd loop (below, after the line
    debuggers' engine, whose waiting line and kept keys they share). */
 static void e_d_dr_begin(void);
@@ -12153,6 +12154,7 @@ static int e_d_dap_start(FENSTER *f)
  }
  if (refused > 0)
   e_error(E_D_DAP_BRK_NOMEM_LINE, 0, f->fb);
+ e_d_dap_add_start_cursor();
  e_deb_type = DEB_DAP;
  snprintf(g_dap_adapter_name, sizeof(g_dap_adapter_name), "%s", adapter[0]);
  e_d_dr_begin();
@@ -19641,6 +19643,34 @@ static void e_d_cursor_brk_aim(int line)
  e_d_cursor_brk.id = 0;
 }
 
+/* The cursor's line when Go to cursor is the command that starts the
+   session, from the key until the debugger has been started; 0 otherwise. */
+static int e_d_goto_start_line;
+
+/**
+ * e_d_dap_add_start_cursor - Put Go to cursor's line in the breakpoints the
+ * adapter is given at its start, when Go to cursor is the command that
+ * started the session.
+ *
+ * The program runs as soon as the adapter has its configuration, so a line
+ * set afterwards can be passed (Rust under lldb-dap runs straight into
+ * main).  A line the user has a breakpoint on is in the list already.  The
+ * breakpoint counts as set, so the first stop that is only the program's
+ * start is passed on to it, and it is taken away at the stop like any other
+ * of Go to cursor's.
+ */
+static void e_d_dap_add_start_cursor(void)
+{
+ if (e_d_goto_start_line <= 0 || !g_dap)
+  return;
+ if (e_d_user_brk_on(e_d_goto_target.file, e_d_goto_start_line))
+  return;
+ e_d_cursor_brk_aim(e_d_goto_start_line);
+ if (e_dap_add_breakpoint(g_dap, e_d_cursor_brk.path, e_d_cursor_brk.line) < 0)
+  return;
+ e_d_cursor_brk.set = 1;
+}
+
 /**
  * e_d_ga_run_to_cursor - Go to cursor under pdb or jdb: its own breakpoint
  * on the line, set on the request engine just before the Continue goes
@@ -19766,6 +19796,25 @@ static void e_d_run_goto_after_start_line(int line)
 }
 
 /**
+ * e_d_goto_cursor_before_first_run - Does Go to cursor, as the first
+ * command, set its own breakpoint before the program first runs?
+ *
+ * The debuggers that stop at the start of main (gdb, jdb) run to it first
+ * and go on from there (their run_to_line).  pdb and a68g have no such
+ * stop to go on from: the program would run to its end, so the cursor's
+ * breakpoint goes out ahead of the first run, as at any later stop.
+ * Return: 1 for them.
+ */
+static int e_d_goto_cursor_before_first_run(void)
+{
+ const E_D_RUN_OPS *ops = e_d_run_ops_of_backend();
+
+ if (!ops || ops->run_to_line)
+  return(0);
+ return(e_d_ga_sets_cursor_brk());
+}
+
+/**
  * e_d_goto_first_command - Go to cursor or Finish function pressed before
  * any session: start it and run to the start of main.
  * @f: the source window; @flag: E_D_GOTO_CURSOR or E_D_GOTO_FINISH;
@@ -19779,12 +19828,36 @@ static int e_d_goto_first_command(FENSTER *f, int flag, int line)
 {
  int main_brk, ret;
 
+ if (flag == E_D_GOTO_CURSOR && e_d_goto_cursor_before_first_run())
+  return(e_d_ga_run_to_cursor(f, line));
  if ((main_brk = e_mk_brk_main(f, 0)) < -1)
   return(main_brk);
  ret = e_deb_run(f);
  if (flag == E_D_GOTO_CURSOR)
   e_d_run_goto_after_start_line(line);
  e_mk_brk_main(f, main_brk);
+ return(ret);
+}
+
+/**
+ * e_d_goto_start_session - Start the debugger for Go to cursor or Finish
+ * function pressed before any session.
+ * @f: the source window; @flag: E_D_GOTO_CURSOR or E_D_GOTO_FINISH;
+ * @line: the cursor's 1-based line.
+ *
+ * A debug adapter is given Go to cursor's line with its start, so a line
+ * the program reaches at once is not passed (e_d_dap_add_start_cursor).
+ * Return: what e_run_debug returned.
+ */
+static int e_d_goto_start_session(FENSTER *f, int flag, int line)
+{
+ int ret;
+
+ e_d_goto_start_line = 0;
+ if (flag == E_D_GOTO_CURSOR)
+  e_d_goto_start_line = line;
+ ret = e_run_debug(f);
+ e_d_goto_start_line = 0;
  return(ret);
 }
 
@@ -19813,7 +19886,7 @@ static int e_d_goto_run(FENSTER *f, int flag, int line)
  else
   e_d_resume_after_build(e_d_goto_func, flag);
  if (e_d_swtch < 2)
-  ret = e_run_debug(f);
+  ret = e_d_goto_start_session(f, flag, line);
  if (e_d_deferred(ret))
   return(0);
  if (ret < 0)

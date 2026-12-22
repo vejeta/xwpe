@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Go to cursor as the first command now runs to the cursor's line under pdb
+  and a68g (it ran to the end of the program), and under a debug adapter
+  the cursor's line goes out with the start, so a line the program reaches
+  at once is no longer passed.
 * A debug adapter takes as many breakpoints as you set.  More than 64 in a
   file, or breakpoints in more than 32 files, were dropped in silence at
   the start: the mark showed in the margin and the program never stopped

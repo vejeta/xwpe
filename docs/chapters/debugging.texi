@@ -102,14 +102,13 @@ different directories gdb stops in the first one the program reaches.
 pdb, jdb, a68g and the debug adapters get a breakpoint on the line that
 is removed at the next stop, wherever the program stops; a breakpoint
 of your own on that line stays.  Pressed before a session runs, with no
-breakpoint set, Go to cursor starts the session under gdb, jdb or dlv
-and runs on to the cursor's line; if the program never reaches it, the
-program runs to its end, as Go to cursor does at a stop.  Under a68g
-it runs as Run does, to the first breakpoint or to the end of the
-program.  Under lldb-dap and gdb's DAP mode the cursor's breakpoint is
-set while the program already runs, so a line the program reaches at
-once can be passed and the program runs on.  The other debuggers stop
-at the start of @code{main}, as Run does.  Under gdb, pdb, jdb, a68g and
+breakpoint set, Go to cursor starts the session under gdb, pdb, jdb,
+a68g or a debug adapter and runs on to the cursor's line; if the
+program never reaches it, the program runs to its end, as Go to cursor
+does at a stop.  A debug adapter is given the cursor's line with the
+breakpoints it starts with, so a line the program reaches at once is
+not passed.  The other debuggers stop at the start of @code{main}, as
+Run does.  Under gdb, pdb, jdb, a68g and
 the debug adapters, Go to cursor and Finish function leave the editor its
 keys while the program runs, so @samp{Debug @result{} Quit} ends the
 session.
