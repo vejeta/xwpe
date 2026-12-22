@@ -459,6 +459,8 @@ void e_work_begin(WpeWork *w, const char *what, unsigned flags)
  w->armed = (w->outer != NULL) ? w->outer->armed : !wpe_paint_keys_take_ahead();
  WPE_FMT_SHOWN(w->hold, WORK_HOLD_FMT, what);
  w->held = wpe_paint_test_hold_named(w->hold) ? WORK_HOLDS : 0;   /* the first look and the last */
+ if (w->held && (flags & WPE_WORK_WHOLE))
+  w->held = 1;                       /* a work that never finishes has no last look */
  e_work_top = w;
 }
 
@@ -537,8 +539,8 @@ int e_work_end(WpeWork *w)
   return(0);
  stopped = e_work_stopped && !w->finished && !(w->flags & WPE_WORK_WHOLE);
  e_work_top = w->outer;
- wpe_ui_trace("work end %s stopped=%d asks=%d dropped=%d", w->what, stopped,
-              w->asks, e_work_dropped);
+ wpe_ui_trace("work end %s stopped=%d asks=%d dropped=%d whole=%d", w->what, stopped,
+              w->asks, e_work_dropped, (w->flags & WPE_WORK_WHOLE) != 0);
  if (w->outer != NULL)
   return(stopped);
  if (w->said && WpeEditor && WpeEditor->fb)

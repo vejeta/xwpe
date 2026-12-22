@@ -2173,6 +2173,11 @@ static int write_source_fill(const WriteSource *s, FILE *fp)
  return(e_eol_write(fp, b, ya, xa, ye, xe, write_keeps_file_ending(f, b, xa, ya, xe, ye)) != 0);
 }
 
+/* What a long write calls itself on the bottom row. */
+#define WRITE_WORK_WORDS "Save"
+void (*wpe_write_work_begin)(const char *what);
+void (*wpe_write_work_end)(void);
+
 /**
  * write_source_put - Put the source into an open file, judged, and close it.
  * @s: the source; @fp: the file; @written: receives fstat of the file when it
@@ -2188,8 +2193,12 @@ static int write_source_put(const WriteSource *s, FILE *fp, struct stat *written
 {
  int failed, err;
 
+ if (wpe_write_work_begin != NULL)
+  wpe_write_work_begin(WRITE_WORK_WORDS);
  errno = 0;
  failed = write_source_fill(s, fp);
+ if (wpe_write_work_end != NULL)
+  wpe_write_work_end();
  if (!failed && fflush(fp) != 0)
   failed = 1;
  if (!failed && ferror(fp))

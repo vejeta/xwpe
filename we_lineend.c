@@ -848,9 +848,15 @@ static void eol_walk(EolSink *k, BUFFER *b, int ya, int xa, int ye, int xe, int 
  int omit = (keep_final && b->final_break == E_FINAL_BREAK_NONE);
 
  for (j = ya; j < ye && j < b->mxlines; j++)
+ {
+  (void)wpe_buffer_work_stop();   /* a long write keeps the user's keys and says it is alive */
   eol_row_out(k, b, j, eol_row_start(j, ya, xa), INT_MAX, eol, omit && j == last);
+ }
  if (j < b->mxlines)
+ {
+  (void)wpe_buffer_work_stop();
   eol_row_out(k, b, j, eol_row_start(j, ya, xa), xe, eol, omit && j == last);
+ }
 }
 
 /**
