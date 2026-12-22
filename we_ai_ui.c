@@ -10991,6 +10991,23 @@ static void ai_op_reply_complete(ai_async_op *op, enum ai_done_path kind)
   ai_turn_refused(op);
 }
 
+/**
+ * ai_conv_end - End a multi-turn run: wrap it up at the key loop's turn.
+ * @op: the run (an agent's, a plan's, the chat's), whose last step is over.
+ *
+ * The one door by which a run ends, however it ends: the last answer, a stop
+ * for going round, the step limit, an error, a window that no longer fits, a
+ * tool's end.  Most of those happen inside a callback (a child's end, the
+ * stream's close), and the wrap-up opens the review of what the run wrote, so
+ * it is kept for the turn and runs there (ai_conv_finish), where a box may
+ * read keys.  What the user gets: the review always opens between two keys,
+ * never under a callback, and a key typed in the gap is never its answer.
+ */
+static void ai_conv_end(ai_async_op *op)
+{
+ ai_op_reply_complete(op, AI_REPLY_FINISH);
+}
+
 /* ---- request queue (stack depth 1) ------------------------------------------
  * A second request started while a task runs is queued rather than cancelling
  * the first (or being refused): it launches automatically when the current task
@@ -12366,7 +12383,7 @@ static void ai_budget_refuse(ai_async_op *op, size_t need, size_t have)
  if (!op->run_start)
   op->run_start = time(NULL);        /* a run that never sent a turn still says how it ended */
  op->end_reason = AI_END_WINDOW;
- ai_conv_finish(op);
+ ai_conv_end(op);
 }
 
 /**
@@ -12448,7 +12465,7 @@ static void ai_conv_next_turn(ai_async_op *op)
   return;
  n = op->ml.n;
  msgs = malloc((n ? n : 1) * sizeof *msgs);
- if (!msgs) { ai_conv_finish(op); return; }
+ if (!msgs) { ai_conv_end(op); return; }
  for (i = 0; i < n; i++) { msgs[i].role = op->ml.role[i]; msgs[i].content = op->ml.content[i]; }
  req.model = op->model; req.msgs = msgs; req.nmsgs = n;
  req.mode = ai_op_request_mode(op);
@@ -12473,7 +12490,7 @@ static void ai_conv_next_turn(ai_async_op *op)
    ai_pane(op->f, l, AI_ROLE_ERROR, 0);
   }
   op->end_reason = AI_END_ERROR;
-  ai_conv_finish(op);
+  ai_conv_end(op);
   return;
  }
  op->fd = wpe_ai_stream_fd(op->st);
@@ -12884,7 +12901,7 @@ static void ai_conv_end_on_cut(ai_async_op *op)
   ai_pane(op->f, "[AI] the reply was cut again - the task is too large for this window",
           AI_ROLE_ERROR, 0);
  op->end_reason = AI_END_CUT;
- ai_conv_finish(op);
+ ai_conv_end(op);
 }
 
 /**
@@ -12949,7 +12966,7 @@ static void ai_conv_on_reply(ai_async_op *op)
   ai_conv_report_backend_error(op);
   wpe_ai_trace("conv error (stopped)");
   op->end_reason = AI_END_ERROR;
-  ai_conv_finish(op);
+  ai_conv_end(op);
   return;
  }
  op->exceeded = 0;                  /* an answer of any kind: "twice in a row" starts again */
@@ -13001,7 +13018,7 @@ static void ai_conv_after_process(ai_async_op *op, int r)
     ai_pane(op->f, "[AI] reached the step limit - Alt-A g to continue the task",
             AI_ROLE_MACHINERY, 0);
   }
-  ai_conv_finish(op);
+  ai_conv_end(op);
   return;
  }
  ai_conv_next_turn(op);             /* keep going */
@@ -13039,7 +13056,7 @@ static void ai_conv_fd_cb(int fd, void *data)
   op->transport_failed = 1;         /* the run stops on this line, no follow-up */
   wpe_ai_trace("conv transport error (stopped)");
   op->end_reason = reason;
-  ai_conv_finish(op);
+  ai_conv_end(op);
   return;
  }
  if (done) {
