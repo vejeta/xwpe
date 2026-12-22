@@ -135,8 +135,9 @@ def test_the_name_column_is_as_wide_as_the_longest_name_up_to_a_limit(tmp_path):
         "the size is not in one column: %r\n%s" % (found, "\n".join(text))
     shown = "\n".join(_row_text(cells[y]) for y in range(ROWS))
     assert "longer_than_13.txt" in shown, "the long name is cut:\n" + shown
-    assert "c" * 50 not in shown and "c" * 15 + "..." in shown, \
-        "the longest name is not cut with the mark:\n" + shown
+    assert "c" * 50 not in shown and "c" * 10 + "..." in shown \
+        and "cc.txt" in shown, \
+        "the longest name is not cut in its middle with the mark:\n" + shown
     plain = next(y for y in range(ROWS) if "plain.txt" in _row_text(cells[y]))
     start = cells[plain].index("p", FILES_FROM)
     # name column, two blanks and the size's right-aligned digits: 13 cells
@@ -144,6 +145,73 @@ def test_the_name_column_is_as_wide_as_the_longest_name_up_to_a_limit(tmp_path):
     # (22 cells here) 29.
     assert found[next(iter(found))] - start >= 25, \
         "the column was not widened for the long names:\n" + shown
+
+
+YEAR_NAMES = ["report_of_the_year_2025.txt", "report_of_the_year_2026.txt"]
+DOWN = "\033[B"
+TYPED_NAME = "report_of_the_year_2026"      # past the letters the column keeps
+
+
+# @scenario SC-fm-names-05
+def test_two_long_names_that_differ_behind_the_cut_are_told_apart(tmp_path):
+    """Two names wider than the column, differing in their last digits, are
+    cut in their middle so each keeps its end and its extension, and the whole
+    name of the marked one is on the status row at every move."""
+    _populate(str(tmp_path), YEAR_NAMES, bad=False)
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.5)
+        w.key("\t", delay=0.5)                      # to the Files list
+        shown = w.display()
+        said = {}
+        for name in sorted(YEAR_NAMES):
+            said[name] = w.display()[-1]
+            w.key(DOWN, delay=0.5)
+        w.key(ESC, delay=0.5)
+    listed = "\n".join(shown)
+    assert "25.txt" in listed and "26.txt" in listed, \
+        "the cut names lost their ends:\n" + listed
+    for name in YEAR_NAMES:
+        assert name in said[name], \
+            "the status row does not say %s when it is marked: %r" % (name, said[name])
+
+
+# @scenario SC-fm-names-05
+def test_typing_a_name_finds_it_by_the_real_name_behind_the_cut(tmp_path):
+    """The letters typed in the Files list are compared with the files'
+    names, not with the cut text drawn: typing the long name of the second
+    file marks it."""
+    _populate(str(tmp_path), YEAR_NAMES, bad=False)
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.5)
+        w.key("\t", delay=0.5)
+        w.key(TYPED_NAME, delay=0.8)
+        status = w.display()[-1]
+        w.key(ESC, delay=0.5)
+    assert YEAR_NAMES[1] in status, \
+        "typing the name did not mark the second file: %r" % status
+
+
+# @scenario SC-fm-names-06
+def test_typing_in_the_tree_finds_a_folder_by_the_name_after_its_branch(tmp_path):
+    """The letters typed in the DirTree are compared with the folder's name,
+    after the branch the row begins with: typing gam marks gamma, and Enter
+    goes into it."""
+    for name in ("alpha", "beta", "gamma"):
+        (tmp_path / name).mkdir()
+    # A screen without Unicode: the branch is +-- there, a name's first letters
+    # an old scan for bytes above ASCII would take for part of it.
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS,
+                    env_extra={"LC_ALL": "C", "LANG": "C"}) as w:
+        w.key(F3, delay=1.5)
+        for _ in range(3):                           # to the DirTree
+            w.key("\t", delay=0.3)
+        w.key("gam", delay=0.6)
+        w.key("\r", delay=1.0)
+        shown = "\n".join(w.display())
+        w.key(ESC, delay=0.5)
+    # Inside gamma the tree ends at it, and its brothers are no longer listed.
+    assert "gamma" in shown and "alpha" not in shown and "beta" not in shown, \
+        "typing gam did not go into gamma:\n" + shown
 
 
 # @scenario SC-fm-names-02

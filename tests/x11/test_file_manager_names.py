@@ -96,3 +96,25 @@ def test_the_directory_tree_draws_its_branches_not_their_codes(xwpe):
             "a branch is shown as control codes: %r" % text
         assert before.rstrip().endswith(BRANCHES), \
             "the folder is not drawn after a corner or tee and its line: %r" % text
+
+
+YEAR_NAMES = ["report_of_the_year_2025.txt", "report_of_the_year_2026.txt"]
+TAB = "\t"
+
+
+# @scenario SC-fm-names-05
+@pytest.mark.parametrize("xwpe", [ROW], indirect=True)
+def test_two_long_names_that_differ_behind_the_cut_are_told_apart(xwpe):
+    """Names wider than the column keep their ends and the marked one is said
+    whole on the status row."""
+    folder = os.path.dirname(xwpe.srcfile)
+    for name in YEAR_NAMES:
+        with open(os.path.join(folder, name), "w") as fh:
+            fh.write("x\n")
+    session = GuiEditSession(xwpe, os.path.basename(xwpe.srcfile))
+    dump = session.send([F3, TAB])
+    rows = "\n".join(dump.screen.values())
+    assert "25.txt" in rows and "26.txt" in rows, \
+        "the cut names lost their ends: %r" % dump.screen
+    assert YEAR_NAMES[0] in dump.screen[max(dump.screen)], \
+        "the status row does not say the marked name whole: %r" % dump.screen

@@ -325,6 +325,7 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   /* window for directory */
   if((b->dw = MALLOC(sizeof(FLWND))) == NULL)
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
+  b->fw->names = b->dw->names = NULL;
 
 
   /* determine current directory */
@@ -348,6 +349,7 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
   /* setup the drawing in the file list window */
   b->fw->df = WpeFileListRows(&b->df, sfile, i, f->ed->flopt >> 9, cn);
+  b->fw->names = b->df;
 
   FREE(sfile);
 
@@ -1257,7 +1259,7 @@ int WpeHandleFileManager(ECNT * cn)
           freedf(b->df);
           freedf(b->fw->df);
           /* find files according to the new pattern and set up the drawing */
-          b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn);
+          b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn); b->fw->names = b->df;
           b->fw->ia = b->fw->nf = 0;
           b->fw->ja = b->fw->srcha;
           /* jump to file list window */
@@ -1483,7 +1485,7 @@ int WpeHandleFileManager(ECNT * cn)
         b->dw->ia = b->dw->ja = 0;
 
         /* finds all files matching the pattern and sets up the drawing */
-        b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn);
+        b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn); b->fw->names = b->df;
         b->fw->nf = b->fw->ia = 0;
         b->fw->ja = 12;
 
@@ -1537,7 +1539,7 @@ int WpeHandleFileManager(ECNT * cn)
             freedf(b->fw->df);
 
             /* generate the new file list and set up the drawing of it */
-            b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn);
+            b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn); b->fw->names = b->df;
             b->fw->ia = b->fw->nf = 0;
             b->fw->ja = b->fw->srcha;
           }
@@ -1622,7 +1624,7 @@ int WpeHandleFileManager(ECNT * cn)
             freedf(b->fw->df);
 
             /* find files according to the pattern and set up the drawing */
-            b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn);
+            b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn); b->fw->names = b->df;
             b->fw->ia = b->fw->nf = 0;
             b->fw->ja = b->fw->srcha;
           }
@@ -1935,7 +1937,7 @@ int WpeHandleFileManager(ECNT * cn)
             freedf(b->fw->df);
 
             /* create new file list and set up the drawing */
-            b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn);
+            b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn); b->fw->names = b->df;
           }
           else if(cold == AltT && (subdir = e_fm_tree_subdir(b)) != NULL) /* coming from dir tree */
           {
@@ -4378,6 +4380,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   e_window_held_forget(f);   /* the kind's owner makes its block on first hold */
   if((fw = MALLOC(sizeof(FLWND))) == NULL)
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
+  fw->names = NULL;
   f->fb = cn->fb;
   cn->f[cn->mxedt] = f;
   f->a = e_set_pnt(22, 3);

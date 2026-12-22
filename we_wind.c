@@ -4740,7 +4740,7 @@ int e_sv_window(int xa, int ya, int *n, struct dirfile *df, FENSTER *f)
   e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
  fw->mxa = xa; fw->mxe = xe; fw->mya = ya; fw->mye = ye;
  fw->xa = xa+1; fw->xe = xe; fw->ya = ya+1; fw->ye = ye;
- fw->df = df; fw->srcha = 0; fw->f = f;
+ fw->df = df; fw->names = NULL; fw->srcha = 0; fw->f = f;
  fw->nf = fw->ia = fw->ja = 0;
  do
  {

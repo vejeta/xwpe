@@ -458,7 +458,10 @@ typedef struct fl_wnd {
  int mxa, mya;       /* parent box corners ??? */
  int mxe, mye;
  int srcha;
- struct dirfile *df; /* directory tree or file list */
+ struct dirfile *df; /* directory tree or file list: the rows as drawn */
+ struct dirfile *names; /* a file list's names as the files have them (the rows' names
+                           may be cut to the column), or NULL: what a command, a
+                           type-ahead and the status row read */
  FENSTER* f;         /* the window itself */
 } FLWND;
 
@@ -783,7 +786,8 @@ void e_pr_str(int x, int y, const char *str, int col, int b2, int n2, int col2,
 int e_pr_zstring(char *s, int x, int y, int n, int fb);
 int e_schr_nchar(char *s, int x, int y, int n, int max, int frb);
 void e_pr_nstr(int x, int y, int n, char *str, int col, int col2);
-void e_pr_nstr_cut(int x, int y, int n, char *str, int col, int col2, int cut);int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs);
+void e_pr_nstr_cut(int x, int y, int n, char *str, int col, int col2, int cut);
+int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs);
 int e_schreib_leiste(char *s, int x, int y, int n, int max, int ft, int fs);
 int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft, int fs,
                            int lines_key);
@@ -1292,9 +1296,10 @@ struct dirfile *e_find_dir(char *sufile, int sw);
 /* The name column of a File Manager row: at least 13 cells, as wide as the
    longest name of the list, at most 22 (the list shows 30 cells of a row once
    scrolled past its mode, so the size stays in view beside the name); a
-   longer name is cut with "...". */
+   longer name is cut in its middle with "...", and the marked row's whole name
+   is on the status row. */
 #define E_FILE_INFO_NAME_CELLS 13
-#define E_FILE_INFO_NAME_MAX 22
+#define E_FILE_INFO_WIDEST_CELLS 22
 int e_file_info_name_cells(char **names, int n);
 char *e_file_info(const WpeFileLook *look, char *filen, char *str, size_t size, int *num, int sw, int column);
 void ini_repaint(ECNT *cn);

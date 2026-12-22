@@ -8,6 +8,7 @@
 #include "messages.h"
 #include "edit.h"
 #include "we_rowread.h"
+#include "progr.h"
 #include "makro.h"
 #include "we_buffer.h"
 #include "we_lineend.h"
@@ -229,6 +230,27 @@ int e_fl_sel_len(FLWND *fw)
 }
 
 /**
+ * e_fl_typed_name - The name of row @i that a typed letter is compared with.
+ * @fw: the list; @i: the row.
+ *
+ * What the user gets: typing finds a file by its real name, however the row
+ * shows it: a long name is cut in its middle on the screen, and the letters
+ * typed after the cut still find it.  A tree row is compared from where its
+ * folder's name starts, after the branch.
+ * Return: the name, which stays in its list.
+ */
+static const char *e_fl_typed_name(FLWND *fw, int i)
+{
+ const char *row = fw->df->name[i];
+
+ if(fw->srcha < 0)
+  return(row + e_tree_name_at(row));
+ if(fw->names != NULL && i < fw->names->anz)
+  return(fw->names->name[i]);
+ return(row + fw->srcha);
+}
+
+/**
  * WPE_TYPEAHEAD_MAX - Size of the type-ahead buffer of a file panel.
  *
  * Typing in the Files or DirTree panel jumps to the first name that starts
@@ -328,18 +350,11 @@ int e_file_window(int sw, FLWND *fw, int ft, int fz)
       {  sustr[nsu] = c;  sustr[++nsu] = '\0';
 	 if(fw->srcha < 0)
 	 {  for(i = nsu > 1 ? fw->nf : fw->nf+1; i < fw->df->anz; i++)
-	    {  for(c = 0; *(fw->df->name[i]+c)
-			&& ( *(fw->df->name[i]+c) <= 32
-			  || *(fw->df->name[i]+c) >= 127); c++);
-#ifdef UNIX
-	       if(!WpeIsXwin() && *(fw->df->name[i]+c-1) == 32) c += 3;
-#endif
-	       if(strncmp(fw->df->name[i]+c, sustr, nsu) >= 0) break;
-	    }
+	       if(strncmp(e_fl_typed_name(fw, i), sustr, nsu) >= 0) break;
 	 }
 	 else
 	 {  for(i = 0; i < fw->df->anz
-		  && strncmp(fw->df->name[i]+fw->srcha, sustr, nsu) < 0; i++);
+		  && strncmp(e_fl_typed_name(fw, i), sustr, nsu) < 0; i++);
 	 }
 	 fw->nf = i < fw->df->anz ? i : fw->df->anz-1;
       }
@@ -402,6 +417,25 @@ static void e_pr_list_row(FLWND *fw, int i, int from, int col)
                (char *)row + at, col, col, cut);
 }
 
+/**
+ * e_fl_say_marked - Say the whole name of the marked row when its row cut it.
+ * @fw: the list.
+ *
+ * What the user gets: a long name is drawn cut in its middle to keep the
+ * columns, and two names that differ behind the cut would read the same; the
+ * status row has the name as the file has it, each time the mark moves.
+ */
+static void e_fl_say_marked(FLWND *fw)
+{
+ const char *name;
+
+ if(fw->names == NULL || fw->nf < 0 || fw->nf >= fw->names->anz)
+  return;
+ name = fw->names->name[fw->nf];
+ if(wpe_fit_cells(name) > E_FILE_INFO_WIDEST_CELLS)
+  e_status_say_until_key(fw->f, name);
+}
+
 int e_pr_file_window(FLWND *fw, int c, int sw, int ft, int fz, int fs)
 {
 #ifdef NEWSTYLE
@@ -443,6 +477,8 @@ int e_pr_file_window(FLWND *fw, int c, int sw, int ft, int fz, int fs)
  }
  for (; i-fw->ia < fw->ye-fw->ya; i++)
   e_blk(fw->xe-fw->xa, fw->xa, fw->ya+i-fw->ia, ft);
+ if (c && fw->df != NULL)
+  e_fl_say_marked(fw);
 #ifdef NEWSTYLE
  e_make_xrect(fw->xa, fw->ya, fw->xe-1, fw->ye-1, 1);
  if (xrt)

@@ -249,7 +249,9 @@ Bugs fixed in 1.6.x:
   writes it), a name of Chinese letters or one that is not UTF-8 used to
   push them to the right, because the row was padded by bytes.  The name
   column is as wide as the longest name (13 to 22 cells; a longer name is
-  cut with "..."), so a long name no longer pushes only its own size.  The
+  cut in its middle with "...", keeping its end, and the status row says
+  its whole name when the row is marked), so a long name no longer pushes
+  only its own size.  Typing in a list finds a file by its real name.  The
   directory tree draws the branch of each folder as text (├── └── └┬─, or
   +-- without Unicode), where it had shown the codes ^I^J^G on one display
   and nothing on another.

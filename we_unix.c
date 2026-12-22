@@ -2098,8 +2098,9 @@ static void e_file_info_date(time_t when, int known, char *out, size_t n)
  *
  * What the user gets: the size and the date stand in one column on every row,
  * whatever the names are made of.  The column is as wide as the longest name,
- * at least E_FILE_INFO_NAME_CELLS and at most E_FILE_INFO_NAME_MAX cells; a
- * name longer than that is cut with the editor's mark (see e_file_info).
+ * at least E_FILE_INFO_NAME_CELLS and at most E_FILE_INFO_WIDEST_CELLS cells;
+ * a name longer than that is cut in its middle with the editor's mark, so its
+ * end and its extension stay (see e_file_info).
  * Names are measured in the cells they are drawn in (a letter and its accent
  * are one, a wide letter two, a byte that is no character the four of its
  * \xnn), not in bytes.
@@ -2111,27 +2112,32 @@ int e_file_info_name_cells(char **names, int n)
  for (i = 0; i < n; i++)
   if (wpe_fit_cells(names[i]) > cells)
    cells = wpe_fit_cells(names[i]);
- if (cells > E_FILE_INFO_NAME_MAX)
-  cells = E_FILE_INFO_NAME_MAX;
+ if (cells > E_FILE_INFO_WIDEST_CELLS)
+  cells = E_FILE_INFO_WIDEST_CELLS;
  return(cells);
 }
 
 /**
  * e_file_info_name - A name as its column shows it, and the blanks after it.
  * @filen: the file's name; @column: the column's cells; @shown: receives the
- * name, WPE_FIT_SIZE(E_FILE_INFO_NAME_MAX) bytes.
+ * name, WPE_FIT_SIZE(E_FILE_INFO_WIDEST_CELLS) bytes.
  * Return: the blanks that bring the name to the column.
+ *
+ * A name that does not fit is cut in its middle: two names that differ near
+ * their end (report_2025.txt, report_2026.txt) must not read the same.  The
+ * whole name of the marked row is on the status row (e_pr_file_window).
  */
 static int e_file_info_name(const char *filen, int column, char *shown)
 {
- WpeFit fit = wpe_fit_start(shown, WPE_FIT_SIZE(E_FILE_INFO_NAME_MAX), filen, column);
+ WpeFit fit = wpe_fit_path(shown, WPE_FIT_SIZE(E_FILE_INFO_WIDEST_CELLS),
+                           filen, column, 1);
 
  return(column - fit.cells);
 }
 
 char *e_file_info(const WpeFileLook *look, char *filen, char *str, size_t size, int *num, int sw, int column)
 {
- char shown[WPE_FIT_SIZE(E_FILE_INFO_NAME_MAX)];
+ char shown[WPE_FIT_SIZE(E_FILE_INFO_WIDEST_CELLS)];
  int pad = e_file_info_name(filen, column, shown);
  const WpeSeen *seen = look != NULL ? &look->seen : NULL;
  char date[sizeof E_FILE_INFO_NO_DATE + 8];

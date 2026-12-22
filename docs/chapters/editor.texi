@@ -105,7 +105,10 @@ one column, whether the name is plain, written with an accent as a mark
 (as macOS writes it), made of wide letters or not UTF-8 at all (its bytes
 then show as @samp{\xe9}).  The column is as wide as the longest name of the
 folder, 13 cells at least and 22 at most, so that the size stays beside the
-name; a name wider than that is cut with @samp{...}.  A list scrolled
+name; a name wider than that is cut in its middle with @samp{...}, so its end
+and its extension stay, and the status row says the whole name of the marked
+row at each move.  Commands and type-ahead work on the file's own name, not
+on what the row shows.  A list scrolled
 sideways moves by cells, every row by the same number, and a wide letter the
 edge falls inside leaves its cells blank.  The directory tree draws the
 branch of each folder as text, @samp{├──}, @samp{└──} and @samp{└┬─}, and

@@ -6352,6 +6352,7 @@ void wpe_ai_input_clicked(FENSTER *f)
    while (pos < limit && pos - r.start < off)
     pos = ai_in_next(pos);
    g_ai_input_pos = pos;
+   ai_pane_caret_to_input(wf);       /* the cursor is drawn where the caret is, not where the click fell */
    return;
   }
  }

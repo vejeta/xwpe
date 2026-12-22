@@ -217,6 +217,35 @@ def test_a_click_in_a_wrapped_row_puts_the_caret_there(tmp_path):
         "the letter did not go in at the place clicked:\n" + "\n".join(rows)
 
 
+FAR_RIGHT = 10                             # cells past the row's text the click falls
+
+
+# @scenario SC-ai-chat-87
+def test_a_click_on_the_indent_or_past_a_rows_end_leaves_the_caret_drawn_in_the_text(tmp_path):
+    """A click on the blanks before the text of the second row puts the caret
+    at that row's start, one past the end of its text at that row's end, and
+    the terminal's cursor is drawn there, not at the cell clicked."""
+    with WpeSession(str(tmp_path), SOURCE, cols=COLS, rows=ROWS,
+                    env_extra=ENV) as s:
+        _open_chat(s)
+        s.key(DIGITS, delay=0.8)
+        screen = s.display()
+        y = next(i for i, row in enumerate(screen)
+                 if row[1:].startswith(INDENT) and row[3:4].isdigit())
+        text_x = 1 + len(INDENT)                  # the frame's cell, then the indent
+        last_x = text_x + len(screen[y][text_x:].split()[0]) - 1
+        s.key(SGR_PRESS % (2, y + 1), delay=0.2)          # on the indent
+        s.key(SGR_RELEASE % (2, y + 1), delay=0.3)
+        at_start = (s.screen.cursor.x, s.screen.cursor.y)
+        s.key(SGR_PRESS % (last_x + FAR_RIGHT, y + 1), delay=0.2)   # past the end
+        s.key(SGR_RELEASE % (last_x + FAR_RIGHT, y + 1), delay=0.3)
+        at_end = (s.screen.cursor.x, s.screen.cursor.y)
+    assert at_start == (text_x, y), \
+        "the caret is not drawn at the row's start: %r, wanted %r" % (at_start, (text_x, y))
+    assert at_end == (last_x + 1, y), \
+        "the caret is not drawn at the row's end: %r, wanted %r" % (at_end, (last_x + 1, y))
+
+
 # @scenario SC-ai-chat-82
 def test_a_narrower_pane_lays_the_prompt_out_again(tmp_path):
     """The pane made narrower while a long prompt is typed shows the prompt
