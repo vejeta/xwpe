@@ -12871,10 +12871,22 @@ static int contain_lease_let_go_only(void)
  return held;
 }
 
-/** contain_lease_free - The wait's condition: no run holds the writable view any more. */
+/** contain_lease_free - Does no run hold the writable view any more? */
 static int contain_lease_free(void)
 {
  return !contain_lease_held();
+}
+
+/**
+ * contain_lease_wait_over - The wait's condition: the view is free, or a command that is not let go holds it.
+ *
+ * What the user gets: the wait is only for the command the editor stopped.  When a command a callback
+ * started takes the view as that one leaves, the start that waited is refused at once, as it is for any
+ * command that is running, and is not kept for as long as that command runs.
+ */
+static int contain_lease_wait_over(void)
+{
+ return contain_lease_free() || !contain_lease_let_go_only();
 }
 
 /**
@@ -12913,7 +12925,7 @@ static int contain_lease_wait_let_go(void)
  if (!contain_lease_let_go_only())
   return 0;
  contain_given_hold(&held);                  /* a start a callback makes meanwhile gives and consumes its own room */
- wpe_fd_wait_serving(contain_lease_free, CONTAIN_LET_GO_WAIT_WHAT, WPE_CHILD_NO_FD, NULL,
+ wpe_fd_wait_serving(contain_lease_wait_over, CONTAIN_LET_GO_WAIT_WHAT, WPE_CHILD_NO_FD, NULL,
                      CONTAIN_LET_GO_WAIT_MS);
  contain_given_back(&held);                  /* before a refusal, which forgets what this start was given */
  left = contain_lease_free();

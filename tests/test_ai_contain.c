@@ -1248,6 +1248,56 @@ static void test_a_start_made_during_the_wait_does_not_take_the_waiting_starts_r
 	free(wpe_contain_notes_take());
 }
 
+/* @scenario SC-ai-contain-wait-live-holder */
+static void test_a_start_that_waits_is_refused_at_once_when_a_live_command_takes_the_view(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], script[3 * PATH_MAX], ready[PATH_MAX], left[PATH_MAX], out[OUT_MAX];
+	Run first, outer;
+	InnerStart inner;
+	int rc, i, outer_errno;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(ready, sizeof ready, "%s/ws/live-ready", root);
+	snprintf(left, sizeof left, "%s/ws/live-left", root);
+	unlink(ready);
+	unlink(left);
+	memset(&first, 0, sizeof first);
+	memset(&outer, 0, sizeof outer);
+	reset_notes();
+	snprintf(script, sizeof script, LET_GO_LEAVE_FMT, ready, left);
+	spec_sh(&spec, argv, script, ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("the command the editor is about to let go starts", rc, 0);
+	waited = &first;
+	for (i = 0; i < 100 && access(ready, F_OK) != 0; i++)
+		wpe_fd_wait_for(run_ended, 100, "the command to be ready");
+	let_go_and_end(&first);
+	reset_notes();
+	inner_start_arm(&inner, &wpe_contain_tool, "sleep 1", ws);      /* it takes the view as the one let go leaves, and runs on a while longer */
+	spec_sh(&spec, argv, "echo outer", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &outer.c, on_ended, &outer);
+	outer_errno = errno;
+	chk_true("a command was started from the loop while it waited", inner.ran == 1);
+	chk("it started: it was let in once the one let go had left", inner.rc, 0);
+	chk("the start that waited is refused", rc, -1);
+	chk("with EBUSY", outer_errno, EBUSY);
+	chk("and the reason is that the workspace is busy", wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_BUSY);
+	chk("the command that took the view is still running: nothing waited for it", inner.run.calls, 0);
+	if (inner.rc == 0) {
+		wait_for_end(&inner.run, "the command started meanwhile");
+		read_all(&inner.run, out, sizeof out);
+	}
+	if (rc == 0) {
+		wait_for_end(&outer, "the command that waited");
+		read_all(&outer, out, sizeof out);
+	}
+	let_go_drop_output(&first);
+	free(wpe_contain_notes_take());
+}
+
 /** until_output_closed - Block until the shell has exited, without reaping it: the owner's report is still owed.
     The output closes first and the shell exits a moment later, so the exit itself is waited for. */
 static void until_output_closed(Run *r)
@@ -10092,6 +10142,7 @@ int main(int argc, char **argv)
 	test_a_command_the_user_started_still_refuses_the_next_start();
 	test_a_let_go_command_that_outlives_the_end_ladder_still_refuses_the_start();
 	test_a_start_made_during_the_wait_does_not_take_the_waiting_starts_room();
+	test_a_start_that_waits_is_refused_at_once_when_a_live_command_takes_the_view();
 	test_a_start_refused_before_its_plan_carries_no_older_refusal_words();
 	test_a_start_is_announced_before_the_child_exists();
 	test_the_watchs_own_git_run_starts_inside_the_look_and_the_look_runs_once();
