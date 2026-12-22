@@ -91,6 +91,7 @@ typedef struct {
                                     (main loop only), or WPE_CHILD_NO_FD:
                                     read once, when its end is delivered, and
                                     closed with the slot */
+ int report_norun;               /* spec->outcome_from_report */
 } WpeChildSlot;
 
 static WpeChildSlot wpe_child_table[WPE_CHILD_MAX];
@@ -2080,6 +2081,12 @@ static void wpe_child_report_serve(const WpeChildSlot *w)
   wpe_child_report_trace(what, &rec);
   if (rec.stage != WPE_CHILD_STAGE_TTY_WITHOUT)
    stopped = 1;
+  if (w->report_norun && w->child && w->child->ctl_fd == WPE_CHILD_NO_FD &&
+      rec.stage == WPE_CHILD_STAGE_EXEC)
+  {
+   w->child->outcome = WPE_CHILD_OUTCOME_NORUN;
+   w->child->outcome_arg = rec.err;
+  }
  }
  if (n == 0 && !stopped)
   wpe_child_report_trace(what, NULL);
@@ -2173,6 +2180,7 @@ static WpeChildSlot *wpe_child_slot_take(int pid)
  w->child_data = NULL;
  w->what = NULL;
  w->report_rd = WPE_CHILD_NO_FD;
+ w->report_norun = 0;
  return(w);
 }
 
@@ -4101,6 +4109,7 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
   return(wpe_child_refuse(spec, &saved));
  }
  w->report_rd = report_rd;
+ w->report_norun = spec->outcome_from_report;
  c->pid = pid;
  c->leads_group = wpe_child_spec_leads_group(spec);
  w->child = c;

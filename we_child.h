@@ -187,6 +187,13 @@ typedef struct {
                                     java: ...", where the user reads its output;
                                     the child writes bytes the editor prepared
                                     before the fork, and formats nothing */
+ int outcome_from_report;        /* a program that cannot be exec'd, with no helper
+                                    around it, is told as the outcome "not run"
+                                    (WPE_CHILD_OUTCOME_NORUN, the errno) from the
+                                    child's report, as a helper's channel tells
+                                    it, and the child says nothing itself: the
+                                    caller writes the one sentence (the sandbox's
+                                    command line, on its standard error) */
  int echo_argv;                  /* the command line first on stderr (the build's
                                     Messages): bytes the editor prepares */
  const char *exec_failed;        /* written before argv when exec fails, or NULL

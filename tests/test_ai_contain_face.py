@@ -158,17 +158,17 @@ def test_a_command_that_cannot_start_ends_as_a_shell_tells_it_with_or_without_a_
     base = ["--workspace", str(workspace)]
     missing = face(base + ["--", "/nonexistent/prog"], env=env)
     assert missing.returncode == EXIT_NOT_FOUND, (missing.returncode, missing.stderr)
-    # With no sandbox the child says it in the stream of its own output, which
-    # the face relays on its standard output; with one, the face says it.
-    said = missing.stdout + missing.stderr
-    assert "cannot run /nonexistent/prog" in said, said
+    # The sentence is on the standard error, as every shell writes it, with a
+    # sandbox or none, and the command's own output (none) stays clean.
+    assert "cannot run /nonexistent/prog" in missing.stderr, missing.stderr
+    assert missing.stdout == "", missing.stdout
     plain = workspace / "plain"
     plain.write_text("x")
     plain.chmod(stat.S_IRUSR | stat.S_IWUSR)
     refused = face(base + ["--", str(plain)], env=env)
     assert refused.returncode == EXIT_NOT_RUN, (refused.returncode, refused.stderr)
-    said = refused.stdout + refused.stderr
-    assert "cannot run %s" % plain in said, said
+    assert "cannot run %s" % plain in refused.stderr, refused.stderr
+    assert refused.stdout == "", refused.stdout
 
 
 # @scenario SC-ai-contain-face-refused
@@ -185,9 +185,8 @@ def test_a_path_through_a_file_is_not_found_and_a_script_without_its_interpreter
     script.write_text("#!/nonexistent/interp\necho hi\n")
     script.chmod(stat.S_IRWXU)
     done = face(base + ["--", str(script)], env=env)
-    said = done.stdout + done.stderr
-    assert done.returncode == EXIT_NOT_RUN, (done.returncode, said)
-    assert "bad interpreter /nonexistent/interp" in said, said
+    assert done.returncode == EXIT_NOT_RUN, (done.returncode, done.stderr)
+    assert "bad interpreter /nonexistent/interp" in done.stderr, done.stderr
 
 
 # @scenario SC-ai-contain-face-refused

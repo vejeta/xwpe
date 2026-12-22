@@ -1450,7 +1450,8 @@ The exit number is the command's (128 plus @var{n} for signal @var{n}), except
 (refused: this build cannot hold what was asked, Strict, or the sandbox would
 not hold the command), and 126 and 127 (the program was found and could not
 be run, or was not found), with the sentence @samp{cannot run @var{program}: }
-and the reason, on a system with a sandbox and on one without.  @option{--discard}, @option{--swap}, @samp{--net endpoint} and
+and the reason on the standard error, as a shell writes it, on a system with a
+sandbox and on one without.  @option{--discard}, @option{--swap}, @samp{--net endpoint} and
 @option{--forward} are read, but this build cannot hold them, so a line that
 asks for one is refused with 69 and nothing runs.
 
