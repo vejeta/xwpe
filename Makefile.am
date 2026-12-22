@@ -1284,7 +1284,7 @@ TESTS += tests/check-ai-liveness.sh
 TESTS += tests/check-maintainability.sh
 
 # The expanding array's size check (tests/test_exparr.c).
-TESTS += test_tool_say test_exparr test_rundirtest_treedrop test_thumb test_page
+TESTS += test_tool_say test_exparr test_rundir test_treedrop test_thumb test_page
 
 # The test hang guard and the per-test deadline runner (see test_watchdog).
 TESTS += test_watchdog tests/check-with-deadline.sh
