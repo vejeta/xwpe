@@ -1603,9 +1603,37 @@ probe_attribute() {
   return 0
 }
 
+# probe_cantfile_format - e_d_msg[ERR_CANTFILE] is formatted through the table
+# with the file's name, so the compiler sees no format.  we_debug.c holds the
+# table's words as the macro E_D_CANTFILE_FMT (messages.h) and checks them as a
+# call with a char pointer; this proves the macro is the table's entry and the
+# check is in place, that the real words compile under -Werror=format and that
+# the same call with a format that wants an int does not (the probe is live).
+probe_cantfile_format() {
+  if ! grep -q 'E_D_CANTFILE_FMT,' "$SRCDIR/we_debug.c" ||
+     ! grep -q 'wpe_fmt_shown(buf, 1, E_D_CANTFILE_FMT, file)' "$SRCDIR/we_debug.c"; then
+    echo "canary R11c: we_debug.c no longer takes the words of ERR_CANTFILE from E_D_CANTFILE_FMT or no longer checks them with the compiler"
+    return 1
+  fi
+  call='static inline int checked(char *buf, const char *file) { return wpe_fmt_shown(buf, 1, E_D_CANTFILE_FMT, file); }'
+  printf '#include "we_fmt.h"\n#include "messages.h"\n%s\n' "$call" > "$WORK/probe_fmt_good.c"
+  printf '#include "we_fmt.h"\n#include "messages.h"\n#undef E_D_CANTFILE_FMT\n#define E_D_CANTFILE_FMT "Cannot find %%d"\n%s\n' "$call" > "$WORK/probe_fmt_bad.c"
+  if ! test_cc -I"$SRCDIR" -Wformat -Werror=format -c -o /dev/null "$WORK/probe_fmt_bad.c" 2>/dev/null; then
+    if ! test_cc -I"$SRCDIR" -Wformat -Werror=format -c -o /dev/null "$WORK/probe_fmt_good.c" 2>"$WORK/probe_fmt.err"; then
+      echo "canary R11c: the words of ERR_CANTFILE do not compile as a call with a char pointer:"
+      head -n 3 "$WORK/probe_fmt.err"
+      return 1
+    fi
+    return 0
+  fi
+  echo "SKIP: format probe: $CC does not check the format of snprintf here"
+  return 0
+}
+
 blind=0
 test_cc_require
 probe_attribute || blind=1
+probe_cantfile_format || blind=1
 canary R1 '#define WPE_PATH_MAX 1024' || blind=1
 canary R2 'void planted(char *buf, W_OPTSTR *o) { strcpy(buf, o->wstr[0]->txt); }' || blind=1
 canary R2 'void planted(char *buf, W_O_WRSTR *w) { sprintf(buf, "%s", w->txt); }' || blind=1

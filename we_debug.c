@@ -3669,7 +3669,7 @@ char *e_d_msg[] = {  "Ctrl C pressed\nQuit Debugger ?",
 			"Program terminated",
 			"Program received signal",
 			"Unknown Break\nQuit Debugger ?",
-			"Can\'t find file %s",
+			E_D_CANTFILE_FMT,
 			"Can\'t create named pipe",  /*   Number 15   */
 			"Breakpoint",
 			"(sig ",
@@ -3684,6 +3684,15 @@ char *e_d_msg[] = {  "Ctrl C pressed\nQuit Debugger ?",
 			"No stack.",
 			"no process"
 		  };
+
+/* e_d_msg[ERR_CANTFILE] is formatted at run time with the file's name, which the compiler cannot
+   check through the table.  The same words are checked here, as a call with a char pointer that
+   nothing makes: a macro that asks for another conversion is a -Wformat warning.  The macro is the
+   table's entry, so the two cannot differ. */
+static inline int e_d_cantfile_format_checked(char *buf, const char *file)
+{
+ return wpe_fmt_shown(buf, 1, E_D_CANTFILE_FMT, file);
+}
 
 extern char *e_p_msg[];
 

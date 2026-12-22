@@ -70,6 +70,9 @@
 #define ERR_PROGSIGNAL  12
 #define ERR_UNKNOWNBRK  13
 #define ERR_CANTFILE    14
+/* The words of e_d_msg[ERR_CANTFILE], which take the file's name.  The table and the one place that
+   formats it read this macro, and we_debug.c lets the compiler check it against a char pointer. */
+#define E_D_CANTFILE_FMT "Can\'t find file %s"
 #define ERR_CANTPIPE    15
 #define ERR_BREAKPOINT  16
 #define ERR_SIGNAL      17
