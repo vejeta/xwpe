@@ -1020,6 +1020,117 @@ static void test_one_writable_view_runs_at_a_time(void)
 	read_all(&second, out, sizeof out);
 }
 
+/** until_output_closed - Block until the shell has exited, without reaping it: the owner's report is still owed.
+    The output closes first and the shell exits a moment later, so the exit itself is waited for. */
+static void until_output_closed(Run *r)
+{
+	char sink[64];
+	siginfo_t info;
+
+	while (read(r->c.out_fd, sink, sizeof sink) > 0)
+		;
+	close(r->c.out_fd);
+	r->c.out_fd = WPE_CHILD_NO_FD;
+	memset(&info, 0, sizeof info);
+	(void)waitid(P_PID, (id_t)r->c.pid, &info, WEXITED | WNOWAIT);
+}
+
+/* @scenario SC-ai-contain-owed-report-flush */
+static void test_a_look_at_ended_runs_leaves_a_run_whose_report_is_owed(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX];
+	Run r;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo owed", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	chk("a command starts", rc, 0);
+	until_output_closed(&r);
+	wpe_contain_watch_flush();        /* the command has ended and the owner has not reported it yet */
+	wait_for_end(&r, "the report of a command the look passed over");
+	chk("the owner still reported the end to the caller, once", r.calls, 1);
+	free(wpe_contain_notes_take());
+}
+
+/* @scenario SC-ai-contain-owed-report-room */
+static void test_dropping_a_room_leaves_a_run_whose_report_is_owed(void)
+{
+	WpeChildSpec spec;
+	WpeContainRoom room;
+	char *argv[4], ws[PATH_MAX];
+	Run r;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo owed", ws);
+	chk("a room is made", wpe_contain_room_make(&room, WPE_ROOM_START), 0);
+	wpe_contain_start_gives(&room, NULL);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	wpe_contain_start_gives(NULL, NULL);
+	chk("a command starts in it", rc, 0);
+	until_output_closed(&r);
+	wpe_contain_room_drop(&room);     /* the command has ended and the owner has not reported it yet */
+	wait_for_end(&r, "the report of a command whose room was dropped");
+	chk("the owner still reported the end to the caller, once", r.calls, 1);
+	free(wpe_contain_notes_take());
+}
+
+/* @scenario SC-ai-contain-owed-report-let-go */
+static void test_letting_go_of_a_command_that_has_just_exited_does_not_call_back_early(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX];
+	Run r;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo owed", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	chk("a command starts", rc, 0);
+	until_output_closed(&r);
+	wpe_contain_run_let_go(r.c.pid);       /* the shell has exited and its report is still owed to the caller */
+	chk("nobody is called back inside the let-go", r.calls, 0);
+	wait_for_end(&r, "the report of a command that was let go as it ended");
+	chk("the owner reported the end to the caller, once, from the loop", r.calls, 1);
+	free(wpe_contain_notes_take());
+}
+
+/* @scenario SC-ai-contain-places-copy-dropped */
+static void test_a_start_with_a_room_leaves_no_copy_of_its_places_behind(void)
+{
+	WpeChildSpec spec;
+	WpeContainRoom room;
+	char *argv[4], ws[PATH_MAX], out[OUT_MAX];
+	Run r;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo placed", ws);
+	chk("a room is made", wpe_contain_room_make(&room, WPE_ROOM_START), 0);
+	wpe_contain_start_gives(&room, NULL);
+	rc = wpe_contain_start(&wpe_contain_cli_text, &spec, &r.c, on_ended, &r);      /* an engine: the sandbox pins places and no helper channel speaks for it */
+	wpe_contain_start_gives(NULL, NULL);
+	chk("an engine start with a room starts", rc, 0);
+	wait_for_end(&r, "the git start with a room");
+	read_all(&r, out, sizeof out);
+	wpe_contain_room_drop(&room);
+	free(wpe_contain_notes_take());       /* the leak check at the unit's end finds the places the start pinned, if kept */
+}
+
 /** The start the announcement was made for: what it saw of the child, and that it was called at all. */
 typedef struct {
 	Run *run;
@@ -9723,6 +9834,10 @@ int main(int argc, char **argv)
 	test_git_is_told_no_hook_and_where_its_repository_is();
 	test_a_command_in_a_sandbox_ends_as_it_did_without_one();
 	test_one_writable_view_runs_at_a_time();
+	test_a_look_at_ended_runs_leaves_a_run_whose_report_is_owed();
+	test_dropping_a_room_leaves_a_run_whose_report_is_owed();
+	test_letting_go_of_a_command_that_has_just_exited_does_not_call_back_early();
+	test_a_start_with_a_room_leaves_no_copy_of_its_places_behind();
 	test_a_start_refused_before_its_plan_carries_no_older_refusal_words();
 	test_a_start_is_announced_before_the_child_exists();
 	test_the_watchs_own_git_run_starts_inside_the_look_and_the_look_runs_once();

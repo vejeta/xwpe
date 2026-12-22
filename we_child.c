@@ -680,7 +680,10 @@ static void wpe_child_channel_status(WpeChild *c, int *status, int by_editor)
  ssize_t n;
 
  if (c->ctl_fd == WPE_CHILD_NO_FD)
+ {
+  wpe_child_places_drop(c);          /* no helper wrote words: the copy of the plan's places is not read, so let it go here */
   return;
+ }
  do
   n = read(c->ctl_fd, words, sizeof words);
  while (n < 0 && errno == EINTR);
@@ -1430,6 +1433,23 @@ int wpe_child_group_gone(int pgid)
   if (wpe_child_table[i].pid == pgid && !wpe_child_table[i].ended)
    return(0);
  return(!wpe_child_group_has_members(pgid));
+}
+
+/**
+ * wpe_child_report_owed - Does the owner still have to report this child's end to this caller?
+ * @pid: the child's process id; @ended: the callback it was started with; @data: that callback's data.
+ * Return: 1 while the child's slot is open for that caller (running, or reaped and not yet reported),
+ * 0 once the report was made, or when the caller took the end itself, or when the child was let go.
+ *
+ * What the user gets: a caller that looks at a finished command on its own account (the sandbox's
+ * watch) leaves the record alone while the owner's report is still on its way to it, so the report
+ * never reaches a record that was freed in between.
+ */
+int wpe_child_report_owed(int pid, WpeChildEndedFn ended, void *data)
+{
+ WpeChildSlot *w = wpe_child_find(pid);
+
+ return(w && w->child_ended == ended && w->child_data == data);
 }
 
 /**

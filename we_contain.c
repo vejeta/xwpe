@@ -11694,6 +11694,21 @@ static int contain_run_group_gone(ContainRun *run)
 
 static void contain_run_finish(ContainRun *run);
 static void contain_run_settle(ContainRun *run);
+static void contain_on_ended(WpeChild *c, int status, int how, void *data);
+
+/**
+ * contain_run_report_owed - Will the child owner still report this run's end to it?
+ * @run: the run.
+ * Return: 1 while the report is on its way, 0 for a run nobody is called back for (let go, or whose
+ * end the caller took).
+ *
+ * What the user gets: the look at what a command left runs once, from the report, and the run's record
+ * is not freed under a report that has not been delivered yet.
+ */
+static int contain_run_report_owed(ContainRun *run)
+{
+ return wpe_child_report_owed((int)run->pgid, contain_on_ended, run);
+}
 
 /** contain_on_relook - The timer after a shell's exit found part of its group still there: look again. */
 static void contain_on_relook(void *data)
@@ -11711,8 +11726,8 @@ static void contain_on_relook(void *data)
  */
 static void contain_run_settle(ContainRun *run)
 {
- if (contain_run_group_gone(run)) {
-  contain_run_finish(run);
+ if (contain_run_group_gone(run) && !contain_run_report_owed(run)) {
+  contain_run_finish(run);          /* a report still owed to the caller is the owner's to deliver: look again after it */
   return;
  }
  if (run->timer == WPE_TIMER_NONE)
@@ -12350,7 +12365,7 @@ static int contain_room_busy(ContainRoomRec *rec)
 
  if (!run)
   return 0;
- if (run->armed && contain_run_group_gone(run))
+ if (run->armed && contain_run_group_gone(run) && !contain_run_report_owed(run))
   contain_run_finish(run);                   /* the run ends here: contain_room_run_over frees this room */
  return rec->run != NULL;
 }
@@ -12704,7 +12719,7 @@ void wpe_contain_watch_flush(void)
   if (!run || !run->armed)
    continue;
   gone = contain_run_group_gone(run);       /* reaps first: a report of the end may finish and free the run */
-  if (gone && contain_runs[i] == run)
+  if (gone && contain_runs[i] == run && !contain_run_report_owed(run))
    contain_run_finish(run);
  }
 }

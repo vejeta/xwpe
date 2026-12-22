@@ -2016,6 +2016,13 @@ Changes
   between the menu bar and the status line.  A dialog you did not move is
   still centred.  The same on the terminal, X11 and Wayland.
 
+* The editor no longer crashes when an assistant command ends in the same
+  moment as the check of what an earlier command left, or as a room is
+  dropped, or as you stop it.  The record of a command is no longer freed
+  while the editor still has its end to report to it.  A few bytes the
+  editor kept for every sandboxed engine start are also freed.  Rows:
+  tests/test_ai_contain.c.
+
 * On FreeBSD, NetBSD and OpenBSD, what a crashed editor left while an
   assistant command was running is now recovered at the next start even when
   another program has taken its process number.  The record is tied to the

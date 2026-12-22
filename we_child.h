@@ -325,6 +325,7 @@ void wpe_child_rest_end_all(int polite_sig);
 int  wpe_child_rest_gone(int id);
 void wpe_child_rest_look(void);
 int  wpe_child_group_gone(int pgid);
+int  wpe_child_report_owed(int pid, WpeChildEndedFn ended, void *data);
 int  wpe_child_process_exists(long long pid);
 void wpe_child_end_named(int pid, int polite_sig);
 int  wpe_child_wake_fd(void);
