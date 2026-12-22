@@ -137,9 +137,10 @@ def test_the_column_lands_on_the_token_in_the_unit_the_compiler_counted(
     assert data.decode("utf-8").splitlines()[2] == '    char *s = "ééé" Zundef_q;'
 
 
-TAB_SNIPPET = '\tchar *s = "ééé" undef_q;'
+TAB_SNIPPET = '\tchar *s = "éé" undef_q;'
 TAB_SOURCE = "int main(void)\n{\n" + TAB_SNIPPET + "\n    return 0;\n}\n"
-TAB_BYTE_COLUMN = 21      # a tab, 15 characters, three `é` of two bytes
+TAB_BYTE_COLUMN = 19      # a tab, 11 characters, two `é` of two bytes, then 2
+TAB_CARET_COLUMN = 19     # clang's snippet draws the tab as 4 spaces: 0-based 19
 
 
 # @scenario SC-edit-model-83
@@ -147,7 +148,8 @@ def test_a_tab_before_the_token_is_read_in_the_unit_of_the_compiler_that_built(t
     """clang draws a tab as spaces of its own in the snippet, so its caret says
     nothing about bytes; the row it ends with does, and the cursor still lands
     on the token."""
-    rows = [ERROR_ROW % TAB_BYTE_COLUMN, "    " + TAB_SNIPPET[1:], " " * 20 + "^~~~~~~", CLANG_END]
+    rows = [ERROR_ROW % TAB_BYTE_COLUMN, "    " + TAB_SNIPPET[1:],
+            " " * TAB_CARET_COLUMN + "^~~~~~~~", CLANG_END]
     (tmp_path / "out.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
     (tmp_path / "Makefile").write_text("all:\n\t@cat out.txt\n\t@false\n")
     with WpeSession(str(tmp_path), TAB_SOURCE, filename="t.c",
@@ -158,7 +160,40 @@ def test_a_tab_before_the_token_is_read_in_the_unit_of_the_compiler_that_built(t
         w.save()
         with open(w.path, "rb") as fh:
             data = fh.read()
-    assert data.decode("utf-8").splitlines()[2] == '\tchar *s = "ééé" Zundef_q;'
+    assert data.decode("utf-8").splitlines()[2] == '\tchar *s = "éé" Zundef_q;'
+
+
+GCC_MESSAGE = [ERROR_ROW % DISPLAY_COLUMN, GUTTER_SNIPPET, GUTTER_CARET]
+CLANG_MESSAGE = [ERROR_ROW % BYTE_COLUMN, GUTTER_SNIPPET, GUTTER_CARET, CLANG_END]
+ALT_T = "\033t"            # Run > Next Error
+
+
+# @scenario SC-edit-model-83
+@pytest.mark.parametrize("first,second,reached_by_next", [
+    pytest.param(GCC_MESSAGE, CLANG_MESSAGE, 0, id="gcc_then_clang_lands_on_gcc"),
+    pytest.param(GCC_MESSAGE, CLANG_MESSAGE, 1, id="gcc_then_clang_lands_on_clang"),
+    pytest.param(CLANG_MESSAGE, GCC_MESSAGE, 0, id="clang_then_gcc_lands_on_clang"),
+    pytest.param(CLANG_MESSAGE, GCC_MESSAGE, 1, id="clang_then_gcc_lands_on_gcc"),
+])
+def test_one_build_that_runs_gcc_and_clang_reads_each_messages_own_unit(
+        tmp_path, first, second, reached_by_next):
+    """A make that runs both compilers has gcc's columns in screen columns and
+    clang's in bytes in the same Messages: each message lands on the token,
+    whichever compiler wrote it and in whichever order."""
+    rows = first + second
+    (tmp_path / "out.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("all:\n\t@cat out.txt\n\t@false\n")
+    with WpeSession(str(tmp_path), STRING_THEN_TOKEN_C, filename="t.c",
+                    cols=_wide_for_gcc_row(tmp_path), rows=60) as w:
+        w.key(ALT_K, delay=4.0)
+        assert wait_screen(w, "2 errors", tmo=20), "\n".join(w.display())
+        if reached_by_next:
+            w.key(ALT_T, delay=1.0)
+        w.key("Z", delay=0.5)
+        w.save()
+        with open(w.path, "rb") as fh:
+            data = fh.read()
+    assert data.decode("utf-8").splitlines()[2] == '    char *s = "ééé" Zundef_q;'
 
 
 LATIN1_SOURCE = b"int main(void)\n{\n    char *s = \"\xe9\xe9\xe9\" undef_q;\n    return 0;\n}\n"

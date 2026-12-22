@@ -4705,8 +4705,9 @@ static void e_err_land_on_column(BUFFER *b, int n)
  * @row: the row's text; @len: its length.
  *
  * gcc writes its caret row as "      |    ^~~", a gutter of spaces and a bar
- * that lines up with the line number column of the snippet above; clang
- * writes no gutter.
+ * that lines up with the line number column of the snippet above; older
+ * clang writes no gutter (a newer one may write it as gcc does, and both
+ * are read).
  * Return: the offset the row's own text starts at, 0 when it has no gutter.
  */
 static int e_err_caret_gutter(const char *row, int len)
@@ -4854,49 +4855,67 @@ static int e_err_summary_row(const char *row, int len)
    !strncmp(row + i, " warnings generated", 19));
 }
 
+/* What e_err_next_summary has found: not looked for yet, or no closing row
+   at or after the last row asked. */
+#define E_ERR_SUMMARY_UNASKED (-2)
+#define E_ERR_SUMMARY_NONE    (-1)
+
 /**
- * e_err_unit_of_compiler - Did clang write Messages?
- * @b: the Messages buffer.
+ * e_err_next_summary - The first clang closing row ("2 errors generated.")
+ * at or after Messages row @from.
+ * @b: the Messages buffer; @from: a row; @found: what the last call found,
+ * E_ERR_SUMMARY_UNASKED to start.
  *
- * clang counts bytes, always, and tells it is clang by its closing row ("2
- * errors generated."), which gcc never writes.  Its caret cannot say the
- * same, because it draws a tab as spaces that are not bytes.
- * Return: E_COL_UNIT_BYTE for clang, E_COL_UNIT_UNKNOWN for any other.
+ * A clang run ends the messages of one compilation with that row, which gcc
+ * never writes, so the messages between the previous closing row and this
+ * one are clang's.  Asked for rows in increasing order, the buffer is read
+ * once whatever the number of messages.
+ * Return: the row of the closing row, E_ERR_SUMMARY_NONE when none follows.
  */
-static int e_err_unit_of_compiler(BUFFER *b)
+static int e_err_next_summary(BUFFER *b, int from, int found)
 {
  char row[E_ERR_ROW_COPY_MAX];
  int y, len;
 
- for (y = 0; y < b->mxlines; y++)
+ if (found == E_ERR_SUMMARY_NONE || (found >= from))
+  return(found);
+ for (y = from; y < b->mxlines; y++)
  {
   len = e_err_row_copy(b, y, row);
   if (len >= 0 && e_err_summary_row(row, len))
-   return(E_COL_UNIT_BYTE);
+   return(y);
  }
- return(E_COL_UNIT_UNKNOWN);
+ return(E_ERR_SUMMARY_NONE);
 }
 
 /**
  * e_err_set_units - Say what each of the entries @first to @last - 1 of the
  * error list counts its column in.
  * @b: the Messages buffer; @first, @last: the entries a message made;
- * @compiler_unit: what e_err_unit_of_compiler said.
+ * @summary: what e_err_next_summary found last, updated.
  *
- * Output that clang wrote counts bytes.  Any other compiler is read by the
- * caret it drew, which tells gcc before 11 (bytes) from gcc 11 and later
- * (screen columns) and a gcc told to count either; with no caret the column
- * is taken as a screen column, which is what gcc counts by default.
+ * Each message is read by the caret its compiler drew, which tells gcc
+ * before 11 (bytes) from gcc 11 and later (screen columns) and a gcc told to
+ * count either, so a make that runs both is read right for each.  Only a
+ * message with no caret to read (a tab before it, no snippet) is clang's if
+ * a clang closing row follows it, and counts bytes; any other is taken as a
+ * screen column, which is what gcc counts by default.
  */
-static void e_err_set_units(BUFFER *b, int first, int last, int compiler_unit)
+static void e_err_set_units(BUFFER *b, int first, int last, int *summary)
 {
  int k, unit;
 
  for (k = first; k < last; k++)
  {
-  unit = compiler_unit;
-  if (unit == E_COL_UNIT_UNKNOWN && err_li[k].x > 0)
+  unit = E_COL_UNIT_UNKNOWN;
+  if (err_li[k].x > 0)
    unit = e_err_unit_of_message(b, err_li[k].row, err_li[k].x);
+  if (unit == E_COL_UNIT_UNKNOWN)
+  {
+   *summary = e_err_next_summary(b, err_li[k].row, *summary);
+   if (*summary != E_ERR_SUMMARY_NONE)
+    unit = E_COL_UNIT_BYTE;
+  }
   if (unit == E_COL_UNIT_UNKNOWN)
    unit = E_COL_UNIT_DISPLAY;
   err_li[k].colunit = unit;
@@ -5245,7 +5264,7 @@ static int e_p_scan_messages(FENSTER *f, BUFFER *b, struct e_p_run *run)
 {
  int i, j, k = 0, ret = 0, ctx_y = -1;
  int mark;
- int compiler_unit = e_err_unit_of_compiler(b);
+ int summary = E_ERR_SUMMARY_UNASKED;
 
  for (i = 0; i < b->mxlines; i++)
  {
@@ -5310,7 +5329,7 @@ static int e_p_scan_messages(FENSTER *f, BUFFER *b, struct e_p_run *run)
    int k_before = k;
 
    ret = e_p_match_message(b, run, &i, &k, ret);
-   e_err_set_units(b, k_before, k, compiler_unit);
+   e_err_set_units(b, k_before, k, &summary);
    e_p_attach_context(k_before, k, &ctx_y);
    if (!ret)
     ret = e_p_unmatched_row_verdict(wpe_row_text(b, i, 0));
