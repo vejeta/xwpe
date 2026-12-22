@@ -10128,6 +10128,41 @@ def test_a_refused_breakpoint_stays_hollow_and_says_why_under_a68g(tmp_path):
                                       "cannot set breakpoint in that line")
 
 
+SCALA_COMMENT_TEXT = "// only a comment"
+SCALA_COMMENT_LINE = 3
+SCALA_STOP_LINE = 3
+
+
+# @scenario SC-debug-07
+@pytest.mark.xfail(strict=True, reason=(
+    "the line stays hollow but the status row says nothing: for a "
+    "breakpoint in a comment the editor gets no message and no reason out "
+    "of the Scala adapter's answer (dap_bp_message, we_dap.c), or no answer "
+    "at all; the raw answer was not captured. What the editor should say "
+    "then is the user's decision"))
+def test_a_refused_breakpoint_stays_hollow_and_says_why_under_scala(tmp_path):
+    """The Scala adapter takes no breakpoint on a comment line: the line
+    stays hollow and the status row says why."""
+    _need("scala-cli")
+    workdir = str(tmp_path)
+    (tmp_path / "q.scala").write_text(
+        "object Q:\n  val q = 1\n  " + SCALA_COMMENT_TEXT + "\n  val r = 2\n")
+    try:
+        with WpeSession(workdir, GOTO_SCALA, filename="p.scala",
+                        wait=2.0) as w:
+            _stop_on_a_breakpoint_at(w, SCALA_STOP_LINE,
+                                     SCALA_START_TIMEOUT_S)
+            _open_a_second_file(w, "q.scala")
+            _go_to_line(w, SCALA_COMMENT_LINE)
+            w.key(CTRL_G, "b", delay=1.0)
+            _assert_says_why_it_is_hollow(w, SCALA_COMMENT_TEXT,
+                                          "Breakpoint at line %d"
+                                          % SCALA_COMMENT_LINE)
+            _quit_ends_the_scala_program(w, workdir)
+    finally:
+        _kill_jvm_programs_in(workdir)
+
+
 DLV_NO_STATEMENT_TEXT = "var q int"
 DLV_NO_STATEMENT_LINE = 3
 DLV_REFUSED_WORDS = "please use a line with a statement"
@@ -10498,6 +10533,55 @@ def test_a_breakpoint_removed_while_running_is_not_stopped_at(tmp_path,
                 "the program must not stop on the removed line %d after " \
                 "pass %d:\n%s" % (case["body"], n, _screen(w))
         _quit_and_see_the_session_gone(w)
+
+
+# The body of the loop runs once every three seconds: a line unmarked while
+# the program sleeps in it is reached again only if the adapter still has it.
+SCALA_SLOW_PROG = (
+    "object P:\n"
+    "  def main(args: Array[String]): Unit =\n"
+    "    var n = 0\n"
+    "    println(\"ready\")\n"
+    "    while true do\n"
+    "      Thread.sleep(3000)\n"
+    "      n += 1\n"
+    "      println(n)\n"
+)
+SCALA_SLOW_READY_LINE = 4
+SCALA_SLOW_BODY_LINE = 7
+SCALA_QUIET_S = 8               # two passes of the loop
+
+
+# @scenario SC-debug-07
+def test_a_breakpoint_removed_while_running_is_not_stopped_at_under_scala(
+        tmp_path):
+    """The same as the other adapters' row under the Scala adapter: the
+    program runs past the removed line pass after pass, with no stop there."""
+    _need("scala-cli")
+    workdir = str(tmp_path)
+    try:
+        with WpeSession(workdir, SCALA_SLOW_PROG, filename="p.scala",
+                        wait=2.0) as w:
+            _stop_on_a_breakpoint_at(w, SCALA_SLOW_READY_LINE,
+                                     SCALA_START_TIMEOUT_S)
+            _go_to_line(w, SCALA_SLOW_BODY_LINE)
+            w.key(CTRL_G, "b", delay=0.4)
+            w.key(CTRL_G, "r", delay=1.0)
+            assert _wait_for(w, lambda: _mark_line(w) ==
+                             SCALA_SLOW_BODY_LINE, SCALA_QUIET_S * 3), \
+                "the loop's first pass should stop on line %d:\n%s" \
+                % (SCALA_SLOW_BODY_LINE, _screen(w))
+            w.key(CTRL_G, "r", delay=0.3)    # into the sleep; the cursor stays
+            w.key(CTRL_G, "b", delay=0.6)    # on the breakpoint's line
+            assert SCALA_SLOW_BODY_LINE not in \
+                _breakpoint_lines(w) + _unconfirmed_lines(w), \
+                "the line should be unmarked at once:\n%s" % _screen(w)
+            assert _never_marked_at(w, SCALA_SLOW_BODY_LINE, SCALA_QUIET_S), \
+                "the program must not stop on the removed line %d:\n%s" \
+                % (SCALA_SLOW_BODY_LINE, _screen(w))
+            _quit_ends_the_scala_program(w, workdir)
+    finally:
+        _kill_jvm_programs_in(workdir)
 
 
 QUIET_SYNC_WINDOW_S = 2.5
@@ -11579,6 +11663,51 @@ def test_all_watches_removed_while_running(tmp_path, debugger):
         assert " Watches " not in _screen(w), \
             "no Watches window should come back:\n%s" % _screen(w)
         _quit_and_see_the_session_gone(w)
+
+
+# @scenario SC-debug-10
+def test_watches_edited_deleted_and_removed_while_running_under_scala(
+        tmp_path):
+    """The Scala adapter's running program: a watch is edited (its new text
+    shows the words for a value to come), deleted (it leaves the list), and
+    Remove All closes the Watches window, with the program running; the next
+    stop opens no Watches window."""
+    _need("scala-cli")
+    workdir = str(tmp_path)
+    try:
+        with WpeSession(workdir, SCALA_PAUSE_PROG, filename="p.scala",
+                        wait=2.0) as w:
+            _run_into_the_program(w, SCALA_PAUSE_LINES[0],
+                                  SCALA_START_TIMEOUT_S)
+            _add_watch(w, "n")
+            assert _watch_waits_for_the_stop(w, "n"), _screen(w)
+            w.key(*WATCH_EDIT_KEYS, delay=0.8)
+            w.key(WATCH_EDITED_EXPR, delay=0.2)
+            w.key("\r", delay=0.5)
+            assert RUNNING_REFUSAL not in _screen(w), _screen(w)
+            assert _watch_waits_for_the_stop(w, WATCH_EDITED_EXPR), \
+                "the edited watch should wait for the next stop:\n%s" \
+                % _screen(w)
+            w.key(*WATCH_DELETE_KEYS, delay=0.5)
+            assert RUNNING_REFUSAL not in _screen(w), _screen(w)
+            assert _wait_for(w, lambda: not _watch_is_waiting(
+                w, WATCH_EDITED_EXPR), WATCH_LIVE_SHOWN_S), \
+                "the deleted watch should leave the list:\n%s" % _screen(w)
+            _add_watch(w, "n")
+            assert _watch_waits_for_the_stop(w, "n"), _screen(w)
+            w.key(*WATCH_REMOVE_ALL_KEYS, delay=0.6)
+            assert _wait_for(w, lambda: " Watches " not in _screen(w),
+                             WATCH_LIVE_SHOWN_S), \
+                "Remove All should close the Watches window:\n%s" \
+                % _screen(w)
+            w.key(*CTRL_G_I, delay=0.5)
+            assert _wait_for(w, lambda: _mark_line(w) is not None,
+                             PAUSE_TIMEOUT_S), _screen(w)
+            assert " Watches " not in _screen(w), \
+                "no Watches window should come back:\n%s" % _screen(w)
+            _quit_ends_the_scala_program(w, workdir)
+    finally:
+        _kill_jvm_programs_in(workdir)
 
 
 # gdb answers the watch's "p n" with a value, or, stopped where n is not in
