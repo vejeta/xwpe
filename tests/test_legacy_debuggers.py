@@ -1418,3 +1418,21 @@ def test_a_breakpoint_set_at_a_stop_that_is_too_long_stays_hollow(tmp_path,
             _sent(tmp_path, backend)
         assert w.alive(), "the editor should survive the refusal"
         w.key(ALT_X, delay=0.5)
+
+
+# @scenario SC-debug-13
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_finish_says_the_debugger_has_no_such_command(tmp_path, backend):
+    """Finish function (Ctrl-G F) under sdb, dbx and xdb used to do nothing
+    and say nothing: the status row now says that the debugger has no such
+    command, and nothing is sent to it."""
+    with _session(tmp_path, backend) as w:
+        _start_session(w, tmp_path, backend)
+        before = len(_commands(tmp_path, backend))
+        w.key(CTRL_G, "f", delay=1.0)
+        said = _wait_for(
+            w, lambda: "%s has no Finish function command" % backend in _bottom_row(w), 5)
+        screen = _screen(w)
+        assert said, "the status row should say %s has no Finish:\n%s" % (backend, screen)
+        assert len(_commands(tmp_path, backend)) == before, _sent(tmp_path, backend)
+        w.key(ALT_X, delay=0.5)

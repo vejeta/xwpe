@@ -32,6 +32,9 @@ Bugs fixed in 1.6.x:
   which buttons were down at the press in one place (the same on the terminal,
   the Linux console, X11 and Wayland), apart from the modifiers, which are
   Shift, Ctrl and Alt on all four, and the drag goes to the cell let go on.
+* Finish function under sdb, dbx and xdb no longer does nothing and says
+  nothing: the status row says that debugger has no such command.  The manual
+  said it worked with every debugger.  Rows: tests/test_legacy_debuggers.py.
 * A breakpoint in a file of another folder is armed at the start under a
   debug adapter (it was looked for in the folder of the window on top), and
   a file open under two names (a link) keeps every line you marked in it:

@@ -217,7 +217,9 @@ called it, so its outer frames show their declaration line and the main
 program shows no line.
 
 @cindex Finish function
-Finish function works with every debugger.  The program runs until the
+Finish function works with gdb, pdb, jdb, a68g and the debug adapters;
+sdb, dbx and xdb have no such command, and the status row says so.  The
+program runs until the
 current function returns and the green bar lands in the caller.  gdb
 runs @code{finish}; pdb runs @code{return} and then @code{up}, so the
 bar is on the line of the call; jdb runs @code{step up}; a debug

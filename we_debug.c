@@ -18968,6 +18968,33 @@ static int e_d_goto_supported(int flag)
  return(e_deb_type == DEB_GDB || e_d_frames_backend());
 }
 
+#define E_D_NO_COMMAND_FMT "%s has no %s command"
+#define E_D_FINISH_NAME    "Finish function"
+#define E_D_CURSOR_NAME    "Go to cursor"
+
+/**
+ * e_d_say_no_command - Say, on the status row, that the selected debugger
+ * does not do the command asked, instead of doing nothing.
+ * @f: the window the key was pressed in; @flag: E_D_GOTO_CURSOR or
+ * E_D_GOTO_FINISH.
+ *
+ * The one answer for every key a debugger cannot do: e_d_goto_supported says
+ * what it can, and a key it cannot is told to the user, the same line from
+ * the menu and from the Ctrl-G letters.
+ * Return: 0, the command's result.
+ */
+static int e_d_say_no_command(FENSTER *f, int flag)
+{
+ char line[E_D_PLAN_WHAT_MAX];
+ const char *command = E_D_CURSOR_NAME;
+
+ if (flag == E_D_GOTO_FINISH)
+  command = E_D_FINISH_NAME;
+ WPE_FMT_SHOWN(line, E_D_NO_COMMAND_FMT, e_deb_type_name(e_deb_type), command);
+ e_status_say_until_key(f, line);
+ return(0);
+}
+
 /**
  * e_d_user_brk_on - Has the user a breakpoint of his own on this line?
  * @file: the window's file name; @line: 1-based.
@@ -19938,7 +19965,7 @@ static int e_d_goto_run(FENSTER *f, int flag, int line)
  int ret = 0;
 
  if (!e_d_goto_supported(flag))
-  return 0;
+  return(e_d_say_no_command(f, flag));
  if (e_d_refuse_while_running(f))
   return(0);
  if (flag == E_D_GOTO_CURSOR)
