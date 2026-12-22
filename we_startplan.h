@@ -337,7 +337,8 @@ int wpe_startplan_program_section(const char *file, const char *name, unsigned c
    not say), and where its bytes lie in the buffer and how long it is. */
 #define WPE_STARTPLAN_COPIES_MAX 44
 typedef struct {
- long cpu;
+ long cpus[WPE_STARTPLAN_COPIES_MAX];
+ int ncpus;
  size_t at;
  size_t len;
 } WpeStartplanCopy;

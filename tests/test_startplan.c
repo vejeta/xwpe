@@ -1746,6 +1746,7 @@ static void case_macho_plan(void)
    none": what the reader does not understand is "could not be read".  Each
    row lists a script through a real emb.py in the folder, as the debugger
    would run it. */
+#define MACHO_CPU_I386     7L
 #define MACHO_CPU_X86_64   0x01000007L
 #define MACHO_CPU_ARM64    0x0100000cL
 #define MACHO_LC_REQ_BIT   0x80000000u
@@ -1862,9 +1863,38 @@ static void case_macho_hidden_scripts(void)
   wpe_startplan_free(p);
  }
  expect_int("copies: two, each with its processor", macho_copies_of(fat, len, copies, &ncopies), 2);
- expect_int("the first is x86_64", (int)copies[0].cpu, (int)MACHO_CPU_X86_64);
- expect_int("the second is arm64", (int)copies[1].cpu, (int)MACHO_CPU_ARM64);
+ expect_int("the first is x86_64", (int)copies[0].cpus[0], (int)MACHO_CPU_X86_64);
+ expect_int("the second is arm64", (int)copies[1].cpus[0], (int)MACHO_CPU_ARM64);
  expect_int("the second starts after the first", (int)copies[1].at, (int)ELF_PAYLOAD_LEN);
+
+ /* a script two processors share is named for both, whatever slice differs */
+ {
+  macho_image c;
+  macho_slice three[3];
+  WpeStartPlan *p;
+
+  macho_make(&c, 1, 0, "\001other.py", 10);
+  elf_put(c.b + 4, 4, 0, MACHO_CPU_X86_64);
+  macho_make(&a, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+  elf_put(a.b + 4, 4, 0, MACHO_CPU_I386);
+  macho_make(&b, 1, 0, "\001other.py", 10);
+  elf_put(b.b + 4, 4, 0, MACHO_CPU_ARM64);
+  three[0].bytes = a.b;
+  three[0].len = a.len;
+  three[1].bytes = c.b;
+  three[1].len = c.len;
+  three[2].bytes = b.b;
+  three[2].len = b.len;
+  len = macho_fat_make(fat, 0, 3, three);
+  p = macho_plan(fat, len);
+  expect_has("a script two processors share: the first one alone is named", p->npath ? p->path[0].content : "",
+             "(for i386)\nemb.py\n");
+  expect_has("the shared one is named for both", p->npath ? p->path[0].content : "",
+             "(for x86_64, arm64)\nother.py\n");
+  wpe_startplan_free(p);
+  expect_int("two copies, not three", macho_copies_of(fat, len, copies, &ncopies), 2);
+  expect_int("the second is for two processors", copies[1].ncpus, 2);
+ }
  unlink(py);
  unlink(exe);
 }

@@ -3151,7 +3151,8 @@ typedef struct {
  uint64_t total;                            /* the bytes of every distinct copy  */
  uint64_t at[STARTPLAN_FAT_ARCH_MAX];       /* where each copy lies in the file  */
  uint64_t len[STARTPLAN_FAT_ARCH_MAX];
- long cpu[STARTPLAN_FAT_ARCH_MAX];          /* the image each copy is from       */
+ long cpus[STARTPLAN_FAT_ARCH_MAX][STARTPLAN_FAT_ARCH_MAX];   /* every image a copy is in */
+ int ncpus[STARTPLAN_FAT_ARCH_MAX];
  uint64_t out_at[STARTPLAN_FAT_ARCH_MAX];   /* where each copy lies in @out      */
  int copies;
  int found;                                 /* a section of the name was taken   */
@@ -3248,10 +3249,11 @@ static int startplan_macho_same(int fd, uint64_t a, uint64_t b, uint64_t n)
 
 /**
  * startplan_macho_copy_known - Is a section's text already taken from another slice?
+ * @which: receives the copy it equals.
  * Return: 1 when it is, 0 when it is new, -1 when the file cannot be read.
  */
 static int startplan_macho_copy_known(int fd, const startplan_macho_take *t, uint64_t at,
-                                      uint64_t len)
+                                      uint64_t len, int *which)
 {
  int i, same;
 
@@ -3260,9 +3262,30 @@ static int startplan_macho_copy_known(int fd, const startplan_macho_take *t, uin
   if (t->len[i] != len)
    continue;
   if ((same = startplan_macho_same(fd, t->at[i], at, len)) != 0)
+  {
+   *which = i;
    return same;
+  }
  }
  return 0;
+}
+
+/**
+ * startplan_macho_add_cpu - Say that a copy is also in the image of @cpu.
+ * @which: the copy.
+ *
+ * A script two processors share is named for both, so a user of either
+ * knows it is his.
+ */
+static void startplan_macho_add_cpu(startplan_macho_take *t, int which, long cpu)
+{
+ int i;
+
+ for (i = 0; i < t->ncpus[which]; i++)
+  if (t->cpus[which][i] == cpu)
+   return;
+ if (t->ncpus[which] < STARTPLAN_FAT_ARCH_MAX)
+  t->cpus[which][t->ncpus[which]++] = cpu;
 }
 
 /**
@@ -3288,7 +3311,8 @@ static void startplan_macho_record_copy(startplan_macho_take *t, const startplan
 {
  t->at[t->copies] = m->base + off;
  t->len[t->copies] = len;
- t->cpu[t->copies] = m->cpu;
+ t->ncpus[t->copies] = 0;
+ startplan_macho_add_cpu(t, t->copies, m->cpu);
  t->out_at[t->copies++] = t->total;
  t->total += len;
 }
@@ -3304,15 +3328,19 @@ static int startplan_macho_take_bytes(int fd, const startplan_macho *m, startpla
 {
  uint64_t room = t->total < t->max ? t->max - t->total : 0;
  size_t put = t->total < t->max ? (size_t)t->total : t->max;
- int known = 0;
+ int known = 0, which = 0;
 
  if (len > m->size || off > m->size - len)
   return -1;
  t->found = 1;
  /* A copy longer than the room is never read nor compared: the caller
     shows it as too long, and the work stays bounded by the room. */
- if (len <= t->max && (known = startplan_macho_copy_known(fd, t, m->base + off, len)) != 0)
+ if (len <= t->max && (known = startplan_macho_copy_known(fd, t, m->base + off, len, &which)) != 0)
+ {
+  if (known > 0)
+   startplan_macho_add_cpu(t, which, m->cpu);
   return known;
+ }
  if (t->copies >= STARTPLAN_FAT_ARCH_MAX)
   return -1;
  if (len <= room)
@@ -3563,7 +3591,8 @@ static int startplan_macho_section(int fd, int kind, const char *name, unsigned 
  *size = startplan_size_of(t.total);
  for (i = 0; copies && i < t.copies; i++)
  {
-  copies[i].cpu = t.cpu[i];
+  memcpy(copies[i].cpus, t.cpus[i], sizeof copies[i].cpus);
+  copies[i].ncpus = t.ncpus[i];
   copies[i].at = startplan_size_of(t.out_at[i]);
   copies[i].len = startplan_size_of(t.len[i]);
  }
@@ -3696,7 +3725,8 @@ int wpe_startplan_program_copies(const char *file, const char *name, unsigned ch
   found = startplan_elf_scan(fd, name, out, max, size);
   if (found && copies && ncopies)
   {
-   copies[0].cpu = 0;
+   copies[0].cpus[0] = 0;
+   copies[0].ncpus = 1;
    copies[0].at = 0;
    copies[0].len = *size;
    *ncopies = 1;
@@ -4026,6 +4056,51 @@ static void startplan_cpu_name(long cpu, char *name, size_t size)
 }
 
 /**
+ * startplan_same_cpus - Are two copies in the images of the same processors?
+ */
+static int startplan_same_cpus(const WpeStartplanCopy *a, const WpeStartplanCopy *b)
+{
+ int i;
+
+ if (a->ncpus != b->ncpus)
+  return 0;
+ for (i = 0; i < a->ncpus; i++)
+  if (a->cpus[i] != b->cpus[i])
+   return 0;
+ return 1;
+}
+
+/**
+ * startplan_cpus_heading - The line that names every processor a copy is for.
+ * @c: the copy; @head/@size: receive "(for x86_64, arm64)".
+ *
+ * A script that two processors share is named for both, so the user of
+ * either sees it is his.  A line longer than the room is cut as the box
+ * cuts every sentence it shows.
+ */
+static void startplan_cpus_heading(const WpeStartplanCopy *c, char *head, size_t size)
+{
+ char name[WPE_PATH_MSG_MAX];
+ size_t at;
+ int i;
+
+ (void)wpe_fmt_shown(head, size, "(for ");
+ for (i = 0; i < c->ncpus; i++)
+ {
+  startplan_cpu_name(c->cpus[i], name, sizeof name);
+  at = strlen(head);
+  if (i > 0)
+  {
+   (void)wpe_fmt_shown(head + at, size - at, ", ");
+   at = strlen(head);
+  }
+  (void)wpe_fmt_shown(head + at, size - at, "%s", name);
+ }
+ at = strlen(head);
+ (void)wpe_fmt_shown(head + at, size - at, ")");
+}
+
+/**
  * startplan_embedded_copies - What the box shows of the scripts a program
  * carries, copy by copy.
  * @s/@cwd/@program: as startplan_embedded_text; @raw: the bytes of every
@@ -4038,18 +4113,17 @@ static void startplan_cpu_name(long cpu, char *name, size_t size)
 static void startplan_embedded_copies(WpeStartPath *s, const char *cwd, const char *program,
                                       const unsigned char *raw, const WpeStartplanCopy *copies, int n)
 {
- char head[WPE_PATH_MSG_MAX], cpu[WPE_PATH_MSG_MAX];
+ char head[WPE_PATH_MSG_MAX];
  int i, named = 0;
 
  for (i = 1; i < n; i++)
-  if (copies[i].cpu != copies[0].cpu)
+  if (!startplan_same_cpus(&copies[i], &copies[0]))
    named = 1;
  for (i = 0; i < n && !s->too_long; i++)
  {
   if (named)
   {
-   startplan_cpu_name(copies[i].cpu, cpu, sizeof cpu);
-   (void)WPE_FMT_SHOWN(head, "(for %s)", cpu);
+   startplan_cpus_heading(&copies[i], head, sizeof head);
    startplan_embedded_put(s, head, strlen(head));
   }
   startplan_embedded_text(s, cwd, program, raw + copies[i].at, copies[i].len);
