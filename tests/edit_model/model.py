@@ -54,6 +54,8 @@ HASH = 0x23
 BRACE_OPEN = 0x7B
 UTF8_CONT_MASK = 0xC0
 UTF8_CONT = 0x80
+INVALID_BYTE_COLS = 4     # a byte that is no character shows as \xnn
+UTF8_CONTINUATION_MIN = 0x80
 UTF8_LEAD_MIN = 0xC0
 UTF8_LEAD_END = 0xFE
 # The bytes a lead byte announces: (mask, value, length) per kind of lead.
@@ -1277,10 +1279,12 @@ def utf8_char_before(data, x):
 # ---- columns -----------------------------------------------------------------------
 
 def _char_width(data, i):
-    """(columns, bytes) of the UTF-8 character at data[i], 1 byte when invalid."""
+    """(columns, bytes) of the UTF-8 character at data[i]; a byte that is no
+    character is one byte and shows as \\xnn, four columns (compatibility
+    chapter, a byte that is no character)."""
     c = data[i]
     if c < UTF8_LEAD_MIN or c >= UTF8_LEAD_END:
-        return 1, 1
+        return INVALID_BYTE_COLS, 1
     for nb in (4, 3, 2):
         try:
             piece = data[i:i + nb]
@@ -1292,7 +1296,7 @@ def _char_width(data, i):
             # a character at the end of a row has fewer bytes than the
             # slice tried: the byte count is the real length
             return w, len(piece)
-    return 1, 1
+    return INVALID_BYTE_COLS, 1
 
 
 def visual_col(data, x, tabn):
@@ -1304,11 +1308,10 @@ def visual_col(data, x, tabn):
             j += tabn - ((j + i) % tabn) - 1
         elif c <= CONTROL_MAX:
             j += 1
-        elif UTF8_LEAD_MIN <= c < UTF8_LEAD_END:
+        elif c >= UTF8_CONTINUATION_MIN:
             w, nb = _char_width(data, i)
-            if nb > 1:
-                j += w - nb
-                i += nb - 1
+            j += w - nb
+            i += nb - 1
         i += 1
     return x + j
 
@@ -1322,11 +1325,10 @@ def byte_at_col(data, col, tabn):
             j += tabn - ((j + i) % tabn) - 1
         elif c <= CONTROL_MAX:
             j += 1
-        elif UTF8_LEAD_MIN <= c < UTF8_LEAD_END:
+        elif c >= UTF8_CONTINUATION_MIN:
             w, nb = _char_width(data, i)
-            if nb > 1:
-                j += w - nb
-                i += nb - 1
+            j += w - nb
+            i += nb - 1
         i += 1
     return i
 

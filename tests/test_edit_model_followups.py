@@ -342,6 +342,28 @@ def test_the_dump_says_how_the_last_action_was_cut_in_records(tmp_path):
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("key", ["up", "page_up", "shift_page_up", "shift_up"])
+def test_a_byte_that_is_no_character_is_four_columns_wide_for_the_column_a_move_keeps(
+        tmp_path, key):
+    """A byte that is no character shows as \\xnn, four columns (compatibility
+    chapter), so Up, Down and the page keys, with Shift or without, keep the
+    column the user had in screen columns across a row that holds one."""
+    from edit_model.oracle import END
+    rows = [b"caf\xe9 table", b"\x06 end of page"] + [b"filler row %02d with words" % i
+                                                    for i in range(40)]
+    assert model.byte_at_col(rows[0], 9, 8) == 6 and model.visual_col(rows[0], 6, 8) == 9
+    text = b"\n".join(rows) + b"\n"
+    with EditSession(str(tmp_path), text, filename="t.txt") as s:
+        st = model.state_from_window(s.last.win, model.Options.from_xwperc(None),
+                                     clip=s.last.windows.get(0))
+        for action in ["file_end", "up", "up", "right", "right", "right", key, "up"]:
+            st.view = s.last.win.view
+            st = model.apply(st, model.Action(action))
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+            assert (got.y, got.x) == (st.y, st.x), (action, got.cursor, (st.y, st.x))
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("refused,then", [("block_copy", "down"), ("block_move", "right")])
 def test_a_block_command_refused_leaves_the_open_block_open(tmp_path, refused, then):
     """Ctrl-K B starts a block that stays open until Ctrl-K K.  A copy or a
