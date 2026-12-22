@@ -3928,6 +3928,14 @@ DRAIN_THREAD_NAME = "xwpe-dump-drain"
 # How long the end of a row waits for the reader to stop once it was told to.
 DRAIN_JOIN_S = 5.0
 SEED_WAIT_S = 20.0
+# How many keys the typer of a seed (seed_text) sends ahead of the editor
+# before it waits for it.  The editor paints and writes a whole dump for
+# every key it reads, so a key costs it more than it costs the sender, and
+# with no bound the whole tail of a long seed is left to the one wait at its
+# end: whether that wait fits its deadline then depends on the length of the
+# seed and not on the editor's pace alone.  At this bound every wait of a
+# seed covers this many keys, and the reader keeps this many dumps.
+SEED_AHEAD_KEYS = 64
 HOLD_QUEUE_WAIT_S = 10.0
 # What one typed key puts on the editor's display socket, measured: Wayland
 # sends the press and the release, 24 bytes each; X sends the press only (32
@@ -4093,6 +4101,26 @@ def _start_thread_with_signals_blocked(thread):
         signal.pthread_sigmask(signal.SIG_SETMASK, saved)
 
 
+def _last_record_index(lines, marker, stop):
+    """The index of the last line of @lines[:stop] that begins a record of
+    @marker, or -1 when none does.  Searched from the end: the record wanted
+    is the newest, and the lines before it are what a cut drops."""
+    for index in range(stop - 1, -1, -1):
+        if lines[index].startswith(marker):
+            return index
+    return -1
+
+
+def _count_dump_ends(lines):
+    """How many of @lines end a whole dump, counted over the joined bytes so
+    that a thousand dropped dumps cost one search and not a thousand."""
+    joined = b"\n".join(lines)
+    ends = joined.count(b"\n" + _DUMP_END)
+    if joined.startswith(_DUMP_END):
+        ends += 1
+    return ends
+
+
 class StateDump:
     """The reader of the editor's state dump (we_testdump.c).
 
@@ -4107,7 +4135,9 @@ class StateDump:
     start_drain one thread per editor (named DRAIN_THREAD_NAME) reads the
     pipe the moment the editor writes, and does nothing else: it keeps the
     bytes.  pump() takes them and parses them on the row's own thread, so
-    what a row sees changes only when the row calls it.  The editor is never
+    what a row sees changes only when the row calls it: a reader that keeps
+    every dump (keep_whole) parses every line, and one that does not parses
+    the newest whole dump and counts the ones before it.  The editor is never
     held in a write, whatever the row does between two calls."""
 
     def __init__(self, read_fd):
@@ -4138,6 +4168,9 @@ class StateDump:
         self._seq = 0
         self._top = None
         self._windows = {}
+        # A dump has begun and not ended: its lines belong to the state being
+        # read, so none of it may be cut away (feed).
+        self._open = False
         # None: the whole dumps are not kept.  keep_whole() makes it a list
         # that takes each finished dump as its lines (text, latin-1), for a
         # reader that wants every field (tests/edit_model/gui_session.py).
@@ -4151,12 +4184,39 @@ class StateDump:
             self.whole = []
 
     def feed(self, data):
-        """Take the bytes of the pipe: each whole dump updates the newest."""
+        """Take the bytes of the pipe: each whole dump updates the newest.
+
+        With no reader keeping every dump, only the newest whole one is
+        parsed and the dumps before it are counted and dropped: a dump says
+        the whole state, so the one before it has nothing left to say.  A
+        seed of a thousand keys makes the editor write a thousand dumps of
+        every line it holds, and the row that waits for the last of them
+        reads one instead of a thousand, which leaves the processor the
+        editor needs for the keys themselves."""
         self.pending += data
         *lines, self.pending = self.pending.split(b"\n")
+        if self.whole is None and not self._open:
+            lines = self._newest_whole_dump(lines)
         for line in lines:
             self._keep_line(line)
             self._record(line)
+
+    def _newest_whole_dump(self, lines):
+        """The lines of the newest whole dump in @lines, the dumps before it
+        counted and left out.
+
+        Called only between two dumps (feed), so what is left out is whole
+        and what is kept begins a dump: the state read from it needs nothing
+        from the lines before.  With no whole dump in @lines every line is
+        kept, as is a dump whose start came in an earlier call."""
+        end = _last_record_index(lines, _DUMP_END, len(lines))
+        if end < 0:
+            return lines
+        start = _last_record_index(lines, _DUMP_START, end)
+        if start < 0:
+            return lines
+        self.dumps += _count_dump_ends(lines[:start])
+        return lines[start:]
 
     def _keep_line(self, line):
         """Add @line to the dump being read when whole dumps are kept."""
@@ -4179,6 +4239,7 @@ class StateDump:
             fields = dict(f.split("=", 1) for f in head[2:] if "=" in f)
             self._top = int(fields.get("top", "-1"))
             self._windows = {}
+            self._open = True
         elif line.startswith(_DUMP_LINE):
             number, rest = line[2:].split(b" ", 1)
             self._windows.setdefault(int(number), []).append(
@@ -4186,6 +4247,7 @@ class StateDump:
         elif line.startswith(_DUMP_END):
             self.keys = self._seq
             self.dumps += 1
+            self._open = False
             lines = self._windows.get(self._top)
             self.text = None if lines is None else _window_text(lines)
 
@@ -4310,6 +4372,24 @@ class StateDump:
             self.feed(data)
         self._raise_if_broken()
 
+    def pipe_waiting(self):
+        """The bytes the editor wrote that the reader has not read yet, or -1
+        when the host will not say.
+
+        What a failure line gains: the pipe's own answer to whether the
+        editor was held in a dump write.  `pipe_bytes` is the size the pipe
+        was made with, which says nothing about one wait or another; bytes
+        waiting in it are bytes the reader has not caught up with, and an
+        empty pipe leaves the editor's own pace as the reason a key is
+        missing."""
+        if self.fd is None:
+            return -1
+        try:
+            raw = fcntl.ioctl(self.fd, termios.FIONREAD, struct.pack("i", 0))
+        except OSError:
+            return -1
+        return struct.unpack("i", raw)[0]
+
     def _read_rest(self):
         """Read what is left in the pipe, without waiting, after the reader
         has stopped: the dump an editor wrote while it was ending."""
@@ -4401,13 +4481,26 @@ def first_difference(got, want):
     return "the editor has %d line(s), wanted %d" % (len(got_lines), len(want_lines))
 
 
+def _seed_pipe_words(state):
+    """The dump pipe for a seed's failure line: what waits in it against the
+    size it was made with.
+
+    What the reader of the line gains: the pipe's own answer to whether the
+    editor was held in a dump write.  The size alone says nothing about one
+    wait or another, and reads as a full pipe when the pipe is empty."""
+    waiting = state.pipe_waiting()
+    if waiting < 0:
+        return "; dump pipe of %d bytes" % state.pipe_bytes
+    return "; dump pipe %d of %d bytes waiting" % (waiting, state.pipe_bytes)
+
+
 def _seed_report(state, want, sent):
     """The state of a seed that has not arrived: the editor's count against
     the keys sent, and where its text differs.  The count says whose fault
     it is: short of the keys sent, the editor did not take them; all taken,
     the row's seed is not what the editor holds."""
     state.pump()
-    pipe = "; dump pipe %d bytes" % state.pipe_bytes
+    pipe = _seed_pipe_words(state)
     if state.text is None:
         return ("no dump with a text window yet; the editor counted %d keys of "
                 "the %d sent%s" % (state.keys, sent, pipe))
@@ -4415,12 +4508,41 @@ def _seed_report(state, want, sent):
         state.keys, sent, first_difference(state.text, want), pipe)
 
 
-def _type_lines(editor, text):
+def _seed_catch_up(state, sent, want, timeout):
+    """Wait until the editor is no more than SEED_AHEAD_KEYS behind the @sent
+    keys of a seed, for the seed's typer (_type_lines).
+
+    What the row gains: the editor takes its keys while the seed is typed
+    instead of after it, so the wait at the end of a seed covers one stretch
+    of keys and not the whole of them, and a deadline that fits the editor's
+    pace fits a seed of any length.  The seed costs no more time: the sender
+    is held only while the editor is behind, and both waits measure the
+    editor's own pace.  @want is the text the seed ends with, for the failure
+    line, and @timeout the seed's own deadline."""
+    state.pump()
+    if sent - state.keys <= SEED_AHEAD_KEYS:
+        return
+    needed = sent - SEED_AHEAD_KEYS
+
+    def taken():
+        state.pump()
+        return state.keys >= needed
+
+    wait_for(taken, "the editor to take %d of the %d keys typed"
+             % (needed, sent), timeout,
+             state_fn=lambda: _seed_report(state, want, sent))
+
+
+def _type_lines(editor, text, state, want, timeout):
     """Type @text a line at a time through the session's own calls (a Return
     key for each line end: xdotool's type gives the editor no Return for a
-    newline).  The editor's dump is read by the state dump's own reader
-    thread, so no line is long enough to hold the editor in a write.
-    Returns how many keys were sent."""
+    newline), waiting for the editor each time it falls SEED_AHEAD_KEYS behind
+    the keys sent (_seed_catch_up).  Returns how many keys were sent.
+
+    The editor's dump is read by the state dump's own reader thread, so no
+    line is long enough to hold the editor in a write.  @state is that dump,
+    @want the text the seed ends with and @timeout the seed's deadline, for
+    the waits."""
     lines = text.split("\n")
     sent = 0
     for number, line in enumerate(lines):
@@ -4430,6 +4552,7 @@ def _type_lines(editor, text):
         if number < len(lines) - 1:
             editor.key_now("Return")
             sent += 1
+        _seed_catch_up(state, sent, want, timeout)
     return sent
 
 
@@ -4442,15 +4565,18 @@ def seed_text(editor, text, what="the seed", expected=None, timeout=SEED_WAIT_S)
     Editor.start, state_dump): the top window's text equals @text and the
     last line break the editor ends its last line with (LAST_LINE_BREAK),
     which is what it saves; @expected names another text for a window that
-    held a text before.  The window must start empty.  On the deadline the
-    error says how many keys the editor counted against how many were sent
-    and the first line that differs: an editor that took fewer keys lost
-    them, one that took them all shows a text the row did not expect.
+    held a text before.  The window must start empty.  The keys go no further
+    ahead of the editor than SEED_AHEAD_KEYS, so an editor that takes a key
+    slowly is waited for while the row types and the last wait covers that
+    many keys, not the whole seed.  On the deadline the error says how many
+    keys the editor counted against how many were sent and the first line
+    that differs: an editor that took fewer keys lost them, one that took
+    them all shows a text the row did not expect.
     Returns the number of keys the editor has taken."""
-    _state_of(editor)
-    sent = _type_lines(editor, text)
-    return wait_text(editor, text + LAST_LINE_BREAK if expected is None else expected,
-                     what, sent, timeout)
+    state = _state_of(editor)
+    want = (text + LAST_LINE_BREAK) if expected is None else expected
+    sent = _type_lines(editor, text, state, want.encode("utf-8"), timeout)
+    return wait_text(editor, want, what, sent, timeout)
 
 
 def wait_text(editor, text, what="the text", sent=0, timeout=SEED_WAIT_S):
