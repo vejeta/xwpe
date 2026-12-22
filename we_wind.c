@@ -1031,7 +1031,9 @@ int e_message_default_no(char *str, FENSTER *f)
 #define E_STARTCMD_BOX_MAX_W    76   /* the widest the box gets            */
 #define E_STARTCMD_MARGIN       3    /* columns from the frame to the text */
 #define E_STARTCMD_INDENT       2    /* the command's own indent           */
-#define E_STARTCMD_FIXED_ROWS   11   /* frame, sentences, blanks, buttons  */
+#define E_STARTCMD_CHROME_ROWS  5    /* frame twice, the question, the folder, the buttons */
+#define E_STARTCMD_GAP_ROWS     5    /* the blank rows between the parts, when kept */
+#define E_STARTCMD_LEAST_BODY_ROWS 2 /* a row of the command and one of the user's own */
 #define E_STARTCMD_SCREEN_ROWS  2    /* the menu bar and the status row    */
 #define E_STARTCMD_LINE_MAX     1024 /* a sentence of the box             */
 #define E_STARTCMD_OWN_ROWS_MAX 6    /* the most rows the user's own setting takes */
@@ -1297,27 +1299,27 @@ typedef struct {
  const char *reason;   /* why Run it is missing, or NULL: kept whole, below the lines */
 } e_startcmd_view;
 
-/* A row between the plan's lines and the user's own setting. */
-#define E_STARTCMD_EXTRA_GAP 1
 /* The fewest rows the command keeps when the plan's lines are many. */
 #define E_STARTCMD_CMD_MIN_ROWS 2
 #define E_STARTCMD_MORE_FMT "... %d more lines (not all of the plan fits)"
 
 /**
  * e_startcmd_extra_rows - How many of the plan's lines the screen can show.
- * @v: the view; @avail: the rows left for the command and the lines.
- * Return: the lines shown (all, or as many as leave the command its rows);
- * fewer than all withholds Run it, as a command that does not fit does.
+ * @v: the view; @avail: the rows left for the command and the lines;
+ * @gap: 1 when the row between the lines and what follows is kept.
+ * Return: the lines shown (all, or as many as leave the command its rows,
+ * none when not one fits); fewer than all withholds Run it, as a command
+ * that does not fit does.
  */
-static int e_startcmd_extra_rows(const e_startcmd_view *v, int avail)
+static int e_startcmd_extra_rows(const e_startcmd_view *v, int avail, int gap)
 {
  int fit;
 
  if (v->nextra == 0)
   return(0);
- fit = avail - E_STARTCMD_CMD_MIN_ROWS - E_STARTCMD_EXTRA_GAP;
+ fit = avail - E_STARTCMD_CMD_MIN_ROWS - gap;
  if (fit < 1)
-  fit = 1;
+  return(0);
  if (v->nextra <= fit)
   return(v->nextra);
  return(fit);
@@ -1546,6 +1548,53 @@ static void e_startcmd_title(char *title, size_t n, const char *source, int xa, 
  (void)wpe_fit_line(title, n, room, parts, E_STARTCMD_TITLE_PARTS);
 }
 
+/* How the screen's rows are shared among the parts of the question's box. */
+typedef struct {
+ int gap;        /* 1 when the blank rows between the parts are kept, 0 on a short screen */
+ int reason;     /* rows of the sentence that says why Run it is missing                  */
+ int own;        /* rows of the user's own setting                                        */
+ int lines;      /* the plan's lines shown, the mark row among them                       */
+ int command;    /* rows the command may take                                             */
+} e_startcmd_share;
+
+/**
+ * e_startcmd_share_rows - Share the screen's rows among the box's parts.
+ * @v: the view; @own_rows, @reason_rows: the rows those parts would take;
+ * @share: receives the shares.
+ *
+ * What the user gets on a short screen: the frame, the question and the
+ * buttons always have their rows, then the sentence that says why Run it is
+ * missing, then the user's own setting, then the plan's lines (cut with a
+ * mark and a count), and the command takes what is left.  The blank rows
+ * between the parts go first when the screen is too short for them.  No
+ * share is ever negative, so the box is never taller than the screen.
+ */
+static void e_startcmd_share_rows(const e_startcmd_view *v, int nrows, int own_rows,
+                                  int reason_rows, e_startcmd_share *share)
+{
+ int avail = MAXSLNS - E_STARTCMD_SCREEN_ROWS;
+ int least = E_STARTCMD_CHROME_ROWS + E_STARTCMD_LEAST_BODY_ROWS;
+ int own_wanted = own_rows < E_STARTCMD_OWN_ROWS_MAX ? own_rows : E_STARTCMD_OWN_ROWS_MAX;
+ int spare;
+
+ share->gap = least + E_STARTCMD_GAP_ROWS <= avail;
+ spare = avail - least - E_STARTCMD_GAP_ROWS * share->gap;
+ if (spare < 0)
+  spare = 0;
+ share->reason = reason_rows < spare ? reason_rows : spare;
+ spare -= share->reason;
+ if (own_wanted < 1)
+  own_wanted = 1;
+ share->own = 1 + (own_wanted - 1 < spare ? own_wanted - 1 : spare);
+ spare -= share->own - 1;
+ share->lines = e_startcmd_extra_rows(v, spare + 1, share->gap);
+ share->command = spare + 1;
+ if (share->lines)
+  share->command -= share->lines + share->gap;
+ if (nrows < 1)
+  share->command = 1;
+}
+
 /**
  * e_startcmd_show_rows - Draw the box and ask, the plan's lines already rows.
  * @f: the window it was asked from; @v: what to show, as
@@ -1558,7 +1607,8 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
  char title[E_STARTCMD_LINE_MAX], line[E_STARTCMD_LINE_MAX];
  char *shown, *reason_shown = NULL, **rows = NULL, **own_text = NULL, **reason_text = NULL;
  int width, text_w, nrows, room, shown_rows, whole, y, ret, nextra, extra_rows;
- int own_rows, own_shown, reason_rows;
+ int own_rows, own_shown, own_drawn, reason_rows, gap, height;
+ e_startcmd_share share;
  E_STARTCMD c;
 
  if (!(shown = e_startcmd_shown(v->text)))
@@ -1572,46 +1622,45 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
  text_w = width - 2 * E_STARTCMD_MARGIN;
  nrows = e_startcmd_rows(shown, text_w - E_STARTCMD_INDENT, &rows);
  own_rows = e_startcmd_own_rows(v->own, text_w, &own_text);
- own_shown = own_rows < E_STARTCMD_OWN_ROWS_MAX ? own_rows : E_STARTCMD_OWN_ROWS_MAX;
- if (own_shown < 1)
-  own_shown = 1;
  reason_rows = e_startcmd_reason_rows(v->reason, text_w, &reason_shown, &reason_text);
- room = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_FIXED_ROWS - (own_shown - 1) - reason_rows;
- nextra = e_startcmd_extra_rows(v, room);
- extra_rows = nextra ? nextra + E_STARTCMD_EXTRA_GAP : 0;
- room -= extra_rows;
- if (room < 1)
-  room = 1;
+ e_startcmd_share_rows(v, nrows, own_rows, reason_rows, &share);
+ nextra = share.lines;
+ extra_rows = nextra ? nextra + share.gap : 0;
+ room = share.command;
  shown_rows = nrows < room ? nrows : room;
- if (shown_rows < 1)
-  shown_rows = 1;
+ own_shown = share.own;
+ reason_rows = share.reason;
+ gap = share.gap;
+ height = E_STARTCMD_CHROME_ROWS + E_STARTCMD_GAP_ROWS * gap + shown_rows + extra_rows +
+          reason_rows + own_shown;
  o->xa = (MAXSCOL - width) / 2;
  o->xe = o->xa + width;
- o->ya = (MAXSLNS - shown_rows - extra_rows - reason_rows - E_STARTCMD_FIXED_ROWS - (own_shown - 1)) / 2;
+ o->ya = (MAXSLNS - height) / 2;
  if (o->ya < 1)
   o->ya = 1;
- o->ye = o->ya + shown_rows + extra_rows + reason_rows + E_STARTCMD_FIXED_ROWS + (own_shown - 1) - 1;
+ o->ye = o->ya + height - 1;
  o->bgsw = 0;
  e_startcmd_title(title, sizeof title, v->source, o->xa, o->xe);
  o->name = title;
- e_startcmd_add_line(o, 2, v->head, text_w, NULL);
+ e_startcmd_add_line(o, 1 + gap, v->head, text_w, NULL);
  c.text = v->text;
  c.source = v->source;
- whole = e_startcmd_add_command(o, 4, rows, nrows, room, &c, text_w);
+ y = 2 + 2 * gap;
+ whole = e_startcmd_add_command(o, y, rows, nrows, room, &c, text_w);
  if (nextra < v->nextra || v->withhold_run)
   whole = 0;
- y = 4 + shown_rows + 1;
+ y += shown_rows + gap;
  e_startcmd_add_extra(o, y, v, nextra, text_w);
  y += extra_rows;
  e_startcmd_add_own(o, y, reason_text, reason_rows);
  y += reason_rows;
+ own_drawn = own_rows;
  if (own_shown < own_rows)
-  e_startcmd_add_own(o, y, own_text, own_shown);
- else
-  e_startcmd_add_own(o, y, own_text, own_rows);
+  own_drawn = own_shown;
+ e_startcmd_add_own(o, y, own_text, own_drawn);
  snprintf(line, sizeof line, E_STARTCMD_FOLDER_FMT, v->folder);
  e_startcmd_add_line(o, y + own_shown, line, text_w, v->folder);
- e_startcmd_add_buttons(o, o->ye - o->ya - 2, whole, v->offer_mine);
+ e_startcmd_add_buttons(o, y + own_shown + 1 + 2 * gap, whole, v->offer_mine);
  wpe_ui_trace("startcmd ask %s %s%s", v->key, shown, whole ? "" : " (too long)");
  ret = e_opt_kst_message(o);
  freeostr(o);

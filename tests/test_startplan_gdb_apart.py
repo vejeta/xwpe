@@ -115,8 +115,10 @@ class GdbFolder(Folder):
             env["XWPE_GDB_INTERFACE"] = "mi"
         return env
 
-    def session(self, seed, filename="t.c"):
-        return WpeSession(str(self.ws), seed, filename=filename, env_extra=self.env())
+    def session(self, seed, filename="t.c", size=None):
+        cols_rows = {} if size is None else {"cols": size[0], "rows": size[1]}
+        return WpeSession(str(self.ws), seed, filename=filename, env_extra=self.env(),
+                          **cols_rows)
 
     def markers(self):
         return [self.ran, self.lib_beside, self.lib_inside]
@@ -546,6 +548,38 @@ def _reason_joined(rows):
             break
         out.append(seg[:-1])
     return "".join(out)
+
+
+SHORT_SCREENS = [(80, 17), (80, 16), (60, 15), (40, 12)]
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("size", SHORT_SCREENS, ids=lambda s: "%dx%d" % s)
+@pytest.mark.parametrize("answer", ["use_mine", "cancel"])
+def test_gdb_the_box_on_a_short_screen_keeps_its_reason_and_its_buttons(tmp_path, size, answer):
+    """The question's frame, text and buttons have their rows first, then the
+    reason Run it is missing, then the plan's lines: on a short screen the
+    reason begins on it, Use mine and Cancel are drawn, and Alt-U and Esc
+    answer."""
+    folder = GdbFolder(tmp_path, "cli")
+    folder.ws = tmp_path / "a:b"
+    folder.ws.mkdir()
+    folder.ran = folder.ws / "ran"
+    seed, title = folder.beside()
+    (folder.ws / "t.e-gdb.py").write_text(
+        "".join("# line %d of the script\n" % n for n in range(LONG_SCRIPT_LINES)))
+    with folder.session(seed, size=size) as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        shown = wait_screen(s, REASON_HEAD, tmo=BOX_WAIT)
+        rows = s.display()
+        screen = _screen(s)
+        s.key(USE_MINE if answer == "use_mine" else ESC, delay=0.8)
+        s._drain(SETTLE)
+    assert shown, "the reason is not on the screen:\n" + screen
+    assert any("Use mine" in r for r in rows) and any("Cancel" in r for r in rows), screen
+    wanted = "startcmd answer debug/gdb %s" % ("own" if answer == "use_mine" else "cancel")
+    assert wanted in folder.traced(), "the answer was not taken:\n%s\n%s" % (folder.traced(), screen)
 
 
 # @scenario SC-debug-115

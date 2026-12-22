@@ -2055,6 +2055,13 @@ Changes
   they set does not apply to that start.  Rows:
   tests/test_startplan_gdb_dap.py.
 
+* The question a debug start asks fits a short screen.  The frame, the
+  question and the buttons keep their rows first, then the sentence that says
+  why Run it is not offered, then your own setting, then the plan's lines,
+  each cut with a mark; the blank rows between them go when the screen is
+  too short for them.  Use mine and Cancel are drawn and answer down to
+  40 columns by 12 rows.  Rows: tests/test_startplan_gdb_apart.py.
+
 * The question a debug start asks, when its lines are more than the screen
   holds, always says why Run it is not offered.  The sentence was one of the
   lines and was cut off with the others; it now keeps its own rows below
