@@ -21,6 +21,7 @@ import subprocess
 import pytest
 
 from host_tools import needs
+from mode_premise import file_mode_is_obeyed
 from wpe_driver import WpeSession, wait_screen
 from test_startplan_debug import (CTRL_G, ENTER, ESC, RUN_IT, USE_MINE, RAN_WAIT,
                                   SETTLE, BOX_WAIT, Folder, _debug_box, _own_line_joined,
@@ -264,9 +265,8 @@ def test_gdb_dap_a_listed_file_replaced_by_one_the_box_could_not_show_is_refused
         if how == "over_the_limit":
             path.write_text("shell %s\n%s\n" % (folder.touch_line(), "#" * OVER_THE_LIMIT))
         else:
+            file_mode_is_obeyed(str(tmp_path), 0o000, os.O_RDONLY)
             path.chmod(0)
-            if os.access(str(path), os.R_OK):
-                pytest.skip("this user reads a file whose read bits are off")
         s.key(RUN_IT, delay=0.8)
         said = wait_screen(s, CHANGED_WORDS, tmo=BOX_WAIT)
         screen = _screen(s)
