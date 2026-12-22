@@ -1097,6 +1097,12 @@ test_termrelease_CFLAGS = $(TEST_CFLAGS)
 test_crash_say_SOURCES = tests/test_crash_say.c we_crash_say.h
 test_crash_say_CFLAGS = $(TEST_CFLAGS)
 
+# The helper a test runs an external setup tool with: its exit status decoded
+# and the last lines of its output on failure (tests/test_tool_say.h).
+check_PROGRAMS += test_tool_say
+test_tool_say_SOURCES = tests/test_tool_say.c tests/test_tool_say.h
+test_tool_say_CFLAGS = $(TEST_CFLAGS)
+
 # Clipboard helpers unit test: RFC 4648 base64 + OSC 52 framing (we_clip.c
 # only, no editor/X11). Always runs (no skip).
 test_clipboard_SOURCES = tests/test_clipboard.c we_clip.c
@@ -1278,7 +1284,7 @@ TESTS += tests/check-ai-liveness.sh
 TESTS += tests/check-maintainability.sh
 
 # The expanding array's size check (tests/test_exparr.c).
-TESTS += test_exparr test_rundir test_treedrop test_thumb test_page
+TESTS += test_tool_say test_exparr test_rundirtest_treedrop test_thumb test_page
 
 # The test hang guard and the per-test deadline runner (see test_watchdog).
 TESTS += test_watchdog tests/check-with-deadline.sh
@@ -2371,6 +2377,8 @@ EXTRA_DIST = \
   tests/check-with-deadline.sh \
   tests/test_watchdog.h \
   tests/test_scala_daemon.h \
+  tests/test_tool_say.h \
+  tests/test_tool_say.c \
   tests/test_loop_until.h \
   tests/child_state.h \
   tests/test_child_state.c \

@@ -116,6 +116,7 @@ int main(void)
 {
  char dir[] = "/tmp/xwpe-lspscala-XXXXXX";
  char scala[300], cmd[512];
+ char why[TOOL_SAY_TAIL_BYTES + 200];
  char *argv[] = { "metals", NULL };
  e_lsp_host host = {0};        /* zero ALL callbacks: the engine NULL-checks each,
                                  so unused ones (summary/show_text/status) must
@@ -141,8 +142,16 @@ int main(void)
  fputs(SCALA_SRC, f); fclose(f);
 
  /* create .bsp so Metals connects to scala-cli's build server */
- if (scala_daemon_setup_ide(dir) != 0) { rc = fail("scala-cli setup-ide"); goto out; }
- if (scala_daemon_warm(dir) != 0) { rc = fail("scala-cli compile (warm-up of the test's own build server)"); goto out; }
+ if (scala_daemon_setup_ide(dir, why, sizeof(why)) != 0)
+ {
+  rc = tool_say_report("scala-cli setup-ide", why);
+  goto out;
+ }
+ if (scala_daemon_warm(dir, why, sizeof(why)) != 0)
+ {
+  rc = tool_say_report("scala-cli compile (warm-up of the test's own build server)", why);
+  goto out;
+ }
 
  host.on_diagnostic = on_diag;
  host.ud = NULL;

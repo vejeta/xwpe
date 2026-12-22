@@ -15,7 +15,10 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
+
+#include "test_tool_say.h"
 
 #define SCALA_DAEMON_SUBDIR "/.bloop-daemon"
 #define SCALA_DAEMON_SETUP_S 300  /* a cold coursier cache downloads the build tool */
@@ -31,17 +34,18 @@
  * The folder the server uses is recorded in the options file the
  * connection file points at, so Metals and the editor's own BSP start both
  * reach the same private server, not the user's shared one.
+ * @why: receives, on failure, how the tool ended and its last output.
+ * @n: size of @why.
  * Return: 0 when the file was written, non-zero otherwise.
  */
-static inline int scala_daemon_setup_ide(const char *dir)
+static inline int scala_daemon_setup_ide(const char *dir, char *why, size_t n)
 {
  char cmd[1024];
 
  snprintf(cmd, sizeof(cmd),
-          "cd '%s' && timeout %d scala-cli setup-ide . "
-          "--bloop-daemon-dir '%s" SCALA_DAEMON_SUBDIR "' >/dev/null 2>&1",
-          dir, SCALA_DAEMON_SETUP_S, dir);
- return system(cmd);
+          "scala-cli setup-ide . --bloop-daemon-dir '%s" SCALA_DAEMON_SUBDIR "'",
+          dir);
+ return tool_say_run(dir, SCALA_DAEMON_SETUP_S, cmd, why, n);
 }
 
 /**
@@ -52,18 +56,20 @@ static inline int scala_daemon_setup_ide(const char *dir)
  * A cold server and a first compile take minutes on a busy machine.  Done
  * here, under its own bound, the code lens and debug deadlines that follow
  * measure the editor's wait, not the build tool's start.
+ * @why: receives, on failure, how the tool ended ("timed out after N s" or
+ * its exit status) and the last lines of its output.
+ * @n: size of @why.
  * Return: 0 when the project compiled, non-zero otherwise (the test fails
  * with its own message, it is never skipped).
  */
-static inline int scala_daemon_warm(const char *dir)
+static inline int scala_daemon_warm(const char *dir, char *why, size_t n)
 {
  char cmd[1024];
 
  snprintf(cmd, sizeof(cmd),
-          "cd '%s' && timeout %d scala-cli compile . "
-          "--bloop-daemon-dir '%s" SCALA_DAEMON_SUBDIR "' >/dev/null 2>&1",
-          dir, SCALA_DAEMON_WARM_S, dir);
- return system(cmd);
+          "scala-cli compile . --bloop-daemon-dir '%s" SCALA_DAEMON_SUBDIR "'",
+          dir);
+ return tool_say_run(dir, SCALA_DAEMON_WARM_S, cmd, why, n);
 }
 
 /**

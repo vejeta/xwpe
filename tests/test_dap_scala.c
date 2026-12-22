@@ -261,6 +261,7 @@ int main(void)
 static int prepare_project(const char *dir)
 {
  char scala[300];
+ char why[TOOL_SAY_TAIL_BYTES + 200];
  FILE *f;
 
  snprintf(scala, sizeof(scala), "%s/factorial.scala", dir);
@@ -280,10 +281,10 @@ static int prepare_project(const char *dir)
 
  /* The connection file first: the editor runs this as a child of its own on
     its loop; the test has no loop and simply waits for it. */
- if (e_bsp_needs_setup(dir) && scala_daemon_setup_ide(dir) != 0)
-  return fail("scala-cli setup-ide");
- if (scala_daemon_warm(dir) != 0)
-  return fail("scala-cli compile (warm-up of the test's own build server)");
+ if (e_bsp_needs_setup(dir) && scala_daemon_setup_ide(dir, why, sizeof(why)) != 0)
+  return tool_say_report("scala-cli setup-ide", why);
+ if (scala_daemon_warm(dir, why, sizeof(why)) != 0)
+  return tool_say_report("scala-cli compile (warm-up of the test's own build server)", why);
  return 0;
 }
 

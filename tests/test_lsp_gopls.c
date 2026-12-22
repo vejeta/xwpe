@@ -15,6 +15,9 @@
 
 #include "../we_lsp.h"
 #include "test_watchdog.h"
+#include "test_tool_say.h"
+
+#define GO_MOD_INIT_S 60   /* go mod init writes one file; this is a bound, not a wait */
 
 #define MAIN_GUARD_S 300        /* gopls loads one small module; a hang is reported by name */
 
@@ -58,7 +61,8 @@ static int fail(const char *m) { printf("FAIL: %s\n", m); return 1; }
 int main(void)
 {
  char dir[] = "/tmp/xwpe-lspgo-XXXXXX";
- char gopath[300], cmd[512];
+ char gopath[300];
+ char why[TOOL_SAY_TAIL_BYTES + 200];
  char *const argv[] = { "gopls", NULL };
  e_lsp_host host = {0};
  e_lsp_session *s;
@@ -80,9 +84,11 @@ int main(void)
  fputs(GO_SRC, f); fclose(f);
 
  /* gopls needs a module: without go.mod it runs in a degraded ad-hoc mode. */
- snprintf(cmd, sizeof(cmd),
-          "cd '%s' && go mod init demo >/dev/null 2>&1", dir);
- if (system(cmd) != 0) { rc = fail("go mod init"); goto out; }
+ if (tool_say_run(dir, GO_MOD_INIT_S, "go mod init demo", why, sizeof(why)) != 0)
+ {
+  rc = tool_say_report("go mod init", why);
+  goto out;
+ }
 
  host.on_diagnostic = on_diag;
  host.ud = NULL;
