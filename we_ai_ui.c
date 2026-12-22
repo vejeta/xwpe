@@ -22896,6 +22896,13 @@ static const char *host_write_place(FENSTER *f, const char *name, const char *pa
 /* What a hosted write's box says for a field the engine did not send, and what the engine and the pane
    read when the box could not be put up. */
 #define HOST_FIELD_NOT_SENT "(not sent)"
+/* The words of the old side of a NotebookEdit's box when the cell it replaces cannot be shown. */
+#define HOST_CELL_WHY_MAX     160
+#define HOST_CELL_NOTE_ROOM   48
+#define HOST_CELL_TYPE_UNKNOWN "(unknown)"
+#define HOST_CELL_MODE_INSERT "insert"
+
+static char *host_cell_rows(const wpe_host_act *act, const char *type, const char *source);
 #define HOST_WRITE_NOT_SHOWN "the change could not be shown"
 /* How a head field of a cell shows a control byte: the first printable byte is a space, and 0x7f
    (DEL) is not printable. */
@@ -22971,14 +22978,61 @@ static char *host_head_field(const char *value)
  */
 static char *host_act_cell_text(const wpe_host_act *act)
 {
+ return host_cell_rows(act, act->cell_type, act->content);
+}
+
+/**
+ * host_cell_rows - The rows of one side of a NotebookEdit's box: the cell, the mode, the type, the source.
+ * @act: a CELL act; @type: the cell type this side shows (NULL for "not sent"); @source: its source.
+ * Return: the malloc'd text, or NULL when memory is short.
+ */
+static char *host_cell_rows(const wpe_host_act *act, const char *type, const char *source)
+{
  char *id = host_head_field(act->cell_id);
  char *mode = host_head_field(act->cell_mode);
- char *type = host_head_field(act->cell_type);
+ char *shown = host_head_field(type);
  char *text = NULL;
- if (id && mode && type) text = wpe_fmt_dup("cell: %s\nmode: %s\ntype: %s\n\n%s", id, mode, type, act->content);
+ if (id && mode && shown) text = wpe_fmt_dup("cell: %s\nmode: %s\ntype: %s\n\n%s", id, mode, shown, source);
  free(id);
  free(mode);
+ free(shown);
+ return text;
+}
+
+/**
+ * host_act_cell_old_text - The old side of a NotebookEdit's box: the cell as the notebook holds it now.
+ * @act: a CELL act; @place: where the notebook is.
+ *
+ * What the user gets: a cell the engine replaces or deletes is shown beside what goes in, as a file's
+ * old text is, so the box says what is lost.  A cell the engine inserts has no old text.  A notebook
+ * that cannot be read, or has no such cell, is said in the old side's own words and the box is still
+ * put up: the user is asked either way.
+ * Return: the malloc'd text, or NULL when memory is short.
+ */
+static char *host_act_cell_old_text(const wpe_host_act *act, const char *place)
+{
+ char why[HOST_CELL_WHY_MAX] = "", gone[HOST_CELL_WHY_MAX + HOST_CELL_NOTE_ROOM];
+ char *type = NULL, *source = NULL, *json, *text;
+ WpeReadOutcome outcome;
+ size_t len;
+ if (act->cell_mode && !strcmp(act->cell_mode, HOST_CELL_MODE_INSERT)) return strdup("");
+ json = ai_slurp_file_whole(place, &len, &outcome);
+ if (!json)
+  (void)wpe_fmt_shown(why, sizeof why, wpe_read_outcome_missing(&outcome) ? "the notebook is not there"
+                                                                         : "the notebook could not be read");
+ else if (len != strlen(json))
+  (void)wpe_fmt_shown(why, sizeof why, "the notebook holds a NUL byte");
+ else if (wpe_host_notebook_cell(json, act->cell_id, &type, &source, why, sizeof why))
+  why[0] = '\0';
+ free(json);
+ wpe_ai_trace("host notebook old cell %s%s", why[0] ? "not shown: " : "shown", why);
+ if (!why[0]) text = host_cell_rows(act, type, source);
+ else {
+  (void)wpe_fmt_shown(gone, sizeof gone, "(the old cell is not shown: %s)", why);
+  text = host_cell_rows(act, HOST_CELL_TYPE_UNKNOWN, gone);
+ }
  free(type);
+ free(source);
  return text;
 }
 
@@ -23098,10 +23152,12 @@ static int host_act_texts(enum host_tool_class cls, const wpe_host_act *act, con
  *old_text = NULL;
  *new_text = NULL;
  *creates = 0;
- if (act->kind == WPE_HOST_ACT_CELL || act->kind == WPE_HOST_ACT_OTHER) {
+ if (act->kind == WPE_HOST_ACT_CELL) {
+  *old_text = host_act_cell_old_text(act, place);
+  *new_text = host_act_cell_text(act);
+ } else if (act->kind == WPE_HOST_ACT_OTHER) {
   *old_text = strdup("");
-  if (act->kind == WPE_HOST_ACT_CELL) *new_text = host_act_cell_text(act);
-  else *new_text = strdup(act->whole ? act->whole : "");
+  *new_text = strdup(act->whole ? act->whole : "");
  } else if (host_act_old_text(act, place, old_text, creates, why, whysz)) {
   if (act->kind == WPE_HOST_ACT_WRITE) *new_text = strdup(act->content);
   else *new_text = host_act_edited_text(act, *old_text, why, whysz);

@@ -179,6 +179,55 @@ def test_w5_a_notebook_edit_shows_the_cell_its_mode_and_its_source(tmp_path):
     _sent(tool_input, answer)
 
 
+NOTEBOOK = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
+    {"id": "c0", "cell_type": "markdown", "metadata": {}, "source": ["# title\n"]},
+    {"id": "c1", "cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [],
+     "source": ["OLDCELL = 1\n", "print(OLDCELL)\n"]}]})
+
+
+def _notebook_request(**more):
+    tool_input = {"notebook_path": "n.ipynb", "new_source": "NEWCELL = 2\n", "cell_id": "c1",
+                  "cell_type": "code", "edit_mode": "replace"}
+    tool_input.update(more)
+    return tool_input
+
+
+# @scenario SC-ai-agent-51
+def test_w5b_a_notebook_edit_shows_the_cell_it_replaces_beside_the_new_one(tmp_path):
+    tool_input = _notebook_request()
+    trace, answer, pane, seen, ws = _ask_box(tmp_path, "NotebookEdit", tool_input, "ask", _yes,
+                                             files={"n.ipynb": NOTEBOOK})
+    _diff_rows(seen["first"], "OLDCELL = 1", "NEWCELL = 2")
+    assert "print(OLDCELL)" in seen["first"], seen["first"]
+    _sent(tool_input, answer)
+
+
+# @scenario SC-ai-agent-51
+def test_w5c_a_cell_that_is_inserted_has_no_old_side(tmp_path):
+    tool_input = _notebook_request(cell_id="c0", edit_mode="insert")
+    trace, answer, pane, seen, ws = _ask_box(tmp_path, "NotebookEdit", tool_input, "ask", _yes,
+                                             files={"n.ipynb": NOTEBOOK})
+    assert "OLDCELL" not in seen["first"], seen["first"]
+    assert "NEWCELL = 2" in seen["first"], seen["first"]
+    _sent(tool_input, answer)
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("name, data, why", [
+    ("n.ipynb", "this is not json", "not a notebook the editor can read"),
+    ("n.ipynb", NOTEBOOK, "no cell of the notebook has that id"),
+    (None, None, "the notebook is not there"),
+])
+def test_w5d_a_notebook_that_cannot_be_read_says_so_and_still_asks(tmp_path, name, data, why):
+    tool_input = _notebook_request(cell_id="c9" if data == NOTEBOOK else "c1")
+    files = {name: data} if name else None
+    trace, answer, pane, seen, ws = _ask_box(tmp_path, "NotebookEdit", tool_input, "ask", _yes, files=files)
+    assert "the old cell is not shown" in seen["first"], seen["first"]
+    assert "NEWCELL = 2" in seen["first"], seen["first"]
+    assert "host notebook old cell not shown: " in trace and why in trace, trace
+    _sent(tool_input, answer)
+
+
 # @scenario SC-ai-agent-51
 def test_w8_a_write_beyond_the_workspace_at_auto_shows_the_mark_and_its_text(tmp_path):
     target = str(tmp_path / "out" / "w.txt")

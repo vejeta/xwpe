@@ -433,6 +433,106 @@ static void host_act_read_notebookedit(struct json_object *in, host_act_cx *cx)
  cx->act.cell_mode = host_act_text(in, "edit_mode");
 }
 
+/**
+ * host_cell_source - The text of a notebook cell's "source", whole.
+ * @cell: one element of the notebook's "cells".
+ *
+ * A notebook file holds a cell's source as one string or as a list of strings (the lines).
+ * Return: the malloc'd text ("" for a cell with none), or NULL when memory is short.
+ */
+static char *host_cell_source(struct json_object *cell)
+{
+ struct json_object *src, *line;
+ size_t i, n, total = 0;
+ char *text, *at;
+ if (!json_object_object_get_ex(cell, "source", &src)) return strdup("");
+ if (json_object_is_type(src, json_type_string)) return strdup(json_object_get_string(src));
+ if (!json_object_is_type(src, json_type_array)) return strdup("");
+ n = json_object_array_length(src);
+ for (i = 0; i < n; i++) {
+  line = json_object_array_get_idx(src, i);
+  if (line && json_object_is_type(line, json_type_string)) total += strlen(json_object_get_string(line));
+ }
+ text = malloc(total + 1);
+ if (!text) return NULL;
+ at = text;
+ for (i = 0; i < n; i++) {
+  line = json_object_array_get_idx(src, i);
+  if (!line || !json_object_is_type(line, json_type_string)) continue;
+  total = strlen(json_object_get_string(line));
+  memcpy(at, json_object_get_string(line), total);
+  at += total;
+ }
+ *at = '\0';
+ return text;
+}
+
+/**
+ * host_cell_find - The cell a NotebookEdit names: by its id, else as `cell-N` for the Nth (from 0).
+ * @cells: the notebook's list of cells; @id: what the request named.
+ * Return: the cell, or NULL when none has that id.
+ */
+static struct json_object *host_cell_find(struct json_object *cells, const char *id)
+{
+ size_t i, n = json_object_array_length(cells);
+ struct json_object *cell, *cid;
+ char *end;
+ unsigned long at;
+ for (i = 0; i < n; i++) {
+  cell = json_object_array_get_idx(cells, i);
+  if (cell && json_object_object_get_ex(cell, "id", &cid) && json_object_is_type(cid, json_type_string) &&
+      !strcmp(json_object_get_string(cid), id))
+   return cell;
+ }
+ if (strncmp(id, "cell-", 5) != 0 || !id[5]) return NULL;
+ at = strtoul(id + 5, &end, 10);
+ if (*end || at >= n) return NULL;
+ return json_object_array_get_idx(cells, at);
+}
+
+/**
+ * wpe_host_notebook_cell - What the cell a NotebookEdit names holds now, from the notebook's text.
+ * @json: the notebook file's text; @cell_id: the cell the request names, or NULL;
+ * @type: receives the cell's type (malloc'd, "code" or "markdown" as the file says);
+ * @source: receives the cell's source (malloc'd); @why/@whysz: receive the sentence of a failure.
+ *
+ * What the user gets: the approval of a NotebookEdit can show the text the cell holds now beside the
+ * text that replaces it, as a file's old and new text are shown.
+ * Return: 1 with @type and @source, 0 with the reason in @why (not a notebook, no such cell).
+ */
+int wpe_host_notebook_cell(const char *json, const char *cell_id, char **type, char **source,
+                           char *why, size_t whysz)
+{
+ struct json_tokener *tok = json_tokener_new();
+ struct json_object *root, *cells, *cell, *ty;
+ int found = 0;
+ *type = NULL;
+ *source = NULL;
+ root = tok ? json_tokener_parse_ex(tok, json, (int)strlen(json)) : NULL;
+ if (tok && (!root || json_tokener_get_error(tok) != json_tokener_success)) {
+  if (root) json_object_put(root);
+  root = NULL;
+ }
+ if (tok) json_tokener_free(tok);
+ if (!root || !json_object_object_get_ex(root, "cells", &cells) ||
+     !json_object_is_type(cells, json_type_array)) {
+  (void)wpe_fmt_shown(why, whysz, "the file is not a notebook the editor can read");
+ } else if (!cell_id || !cell_id[0]) {
+  (void)wpe_fmt_shown(why, whysz, "the request names no cell");
+ } else if (!(cell = host_cell_find(cells, cell_id))) {
+  (void)wpe_fmt_shown(why, whysz, "no cell of the notebook has that id");
+ } else {
+  *source = host_cell_source(cell);
+  *type = strdup(json_object_object_get_ex(cell, "cell_type", &ty) &&
+                 json_object_is_type(ty, json_type_string) ? json_object_get_string(ty) : "");
+  found = *source && *type;
+  if (!found) (void)wpe_fmt_shown(why, whysz, "the editor is short of memory");
+  if (!found) { free(*source); free(*type); *source = NULL; *type = NULL; }
+ }
+ if (root) json_object_put(root);
+ return found;
+}
+
 /** The tools of a write the editor reads key by key: the engine's name and its reader. */
 static const struct { const char *tool; host_act_reader reader; } host_act_readers[] = {
  { "Write", host_act_read_write },

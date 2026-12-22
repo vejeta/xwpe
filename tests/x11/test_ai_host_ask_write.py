@@ -26,6 +26,10 @@ EDIT_REQUEST = {"tool": "Edit", "input": {"file_path": "t.c", "old_string": "ret
                                           "new_string": "return NEWTOKEN;"}}
 
 
+# The cell, mode, type rows, a blank row, the old source and the new one.
+CELL_BOX_ROWS_MIN = 6
+
+
 def _env(policy):
     """The stand-in engine, tracing into the row's folder."""
     return {
@@ -89,6 +93,33 @@ def test_an_edit_under_ask_is_shown_as_a_diff_under_x11(xwpe):
     answer = _answer(xwpe)
     assert answer["behavior"] == "deny" and answer["message"] == DENIED, answer
     assert "host write confirm Edit" in _trace(xwpe) and "-> deny" in _trace(xwpe), _trace(xwpe)
+
+
+NOTEBOOK = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
+    {"id": "c1", "cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [],
+     "source": ["OLDCELL = 1\n"]}]})
+CELL_REQUEST = {"tool": "NotebookEdit", "input": {"notebook_path": "n.ipynb", "new_source": "NEWCELL = 2\n",
+                                                   "cell_id": "c1", "cell_type": "code",
+                                                   "edit_mode": "replace"}}
+
+
+# @scenario SC-ai-agent-51
+@requires_gui("enable-ai", "enable-ai-agent-host")
+@pytest.mark.parametrize("xwpe", [_env("ask")], indirect=True)
+def test_a_notebook_edit_shows_the_cell_it_replaces_under_x11(xwpe):
+    with open(os.path.join(_folder(xwpe), "n.ipynb"), "w") as fh:
+        fh.write(NOTEBOOK)
+    before = xwpe.screenshot()
+    _ask_the_engine(xwpe, CELL_REQUEST)
+    _wait_trace(xwpe, "box diff-box settled")
+    boxed = xwpe.screenshot()
+    assert xwpe.proc.poll() is None, "xwpe died at the question"
+    assert changed_pixels(before, boxed) > BOX_MIN_PIXELS, "the notebook box did not paint under X11/Xft"
+    assert "host notebook old cell shown" in _trace(xwpe), _trace(xwpe)
+    assert _rows_in_the_box(xwpe) >= CELL_BOX_ROWS_MIN, "the box holds no old cell beside the new one:\n" + _trace(xwpe)
+    xwpe.key("n", delay=0.8)
+    answer = _answer(xwpe)
+    assert answer["behavior"] == "deny" and answer["message"] == DENIED, answer
 
 
 # @scenario SC-ai-agent-51

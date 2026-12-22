@@ -288,8 +288,10 @@ passed to the CLI as `--add-dir`. (A checkpoint is taken either way, announced w
 
 A write the CLI asks about is shown in the same diff box as the editor's own
 write: the whole text of a `Write`, the changed lines of an `Edit` or
-`MultiEdit`, the cell and source of a `NotebookEdit`, and every field of a tool
-the editor does not know. `y` is taken only after the last row was on the
+`MultiEdit`, the cell of a `NotebookEdit` as the notebook holds it now beside
+the source that replaces it (a notebook that cannot be read, or has no such
+cell, says so in the box and still asks), and every field of a tool the editor
+does not know. `y` is taken only after the last row was on the
 screen. The CLI is sent back exactly the request you saw, and it writes the file
 itself after your yes. A request the editor cannot show whole (a field it does
 not know, a text with a NUL byte in it, an `Edit` whose text is not in the file

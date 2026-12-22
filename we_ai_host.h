@@ -108,6 +108,11 @@ typedef struct {
    digest of `text`, so its result tells the editor that text and not the disk's. */
 void wpe_host_edit_landing(wpe_host *h, const char *path, const char *text);
 
+/* The cell of a notebook's text that a NotebookEdit names (by id, or `cell-N` for the Nth): 1 with its
+   type and source, both malloc'd, 0 with the reason in `why`. */
+int wpe_host_notebook_cell(const char *json, const char *cell_id, char **type, char **source,
+                           char *why, size_t whysz);
+
 /* Spawn the agent CLI.  `model` and `resume` may be NULL or "".  `policy` is a
    WPE_AI_POLICY_* value (maps to the CLI's permission flags).  `cwd` is the
    folder the CLI starts in (the workspace), or NULL for the editor's own.
