@@ -49,7 +49,6 @@ KEY_GAP_S = 0.1               # one letter every 100 ms
 LOOK_S = 1.0                   # how long a row looks for something that must not happen
 
 
-
 @contextlib.contextmanager
 def editor(tmp_path, work):
     """A session on a C file with the desk-work seam armed; yields (s, desk)."""
@@ -363,6 +362,19 @@ def test_a_paste_that_stalls_is_not_cut_by_a_notice(tmp_path, where):
         assert wait_screen(s, NOTICE), shown(s)
         s.key(RETURN)
         assert "hello" in shown(s), shown(s)
+
+
+@pytest.mark.parametrize("where", ["text", "file-manager", "window-list",
+                                   "empty-desk"])
+def test_work_asked_around_a_paste_runs_when_the_paste_ends(tmp_path, where):
+    """Work asked while a paste arrives runs when the paste ends, with no
+    other key: the end of a paste gives the reader no key, so the owner brings
+    the loop round for it."""
+    with editor(tmp_path, ASKS) as (s, desk):
+        put_in_front(s, where)
+        desk.ask()
+        s.key("\033[200~hello\033[201~")
+        assert wait_trace(s, desk.trace, WORK_RAN), desk.text()
 
 
 def test_a_dialog_opened_by_desk_work_keeps_what_is_typed(tmp_path):

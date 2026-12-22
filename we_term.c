@@ -277,8 +277,13 @@ static int e_t_paste_end_run(void)
  */
 static int e_t_paste_ended(void)
 {
+ int key;
+
  s_t_decoder_paste = 0;
- return(e_t_paste_end_run());
+ key = e_t_paste_end_run();
+ if (key != 0)
+  return(key);
+ return(wpe_paint_paste_ended());
 }
 /* CLICKED events carry no following RELEASED; the press bit accumulated into
    g_mouse_buttons would stay set and any held-button loop in

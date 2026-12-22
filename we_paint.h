@@ -255,6 +255,9 @@ int  wpe_paint_desk_work_waits(void);
    notice starts again.  Nothing is noted for 0, WPE_RESIZE or
    WPE_TOP_CHANGED. */
 void wpe_paint_key_read(int c);
+/* A paste ended with no key for the reader: ask the loop round once when
+   work is kept.  Returns WPE_TOP_CHANGED or 0. */
+int  wpe_paint_paste_ended(void);
 /* A display reader's wait: note what it has seen before, ask after. */
 typedef struct
 {
@@ -290,8 +293,6 @@ int wpe_paint_key_work_may(void);
    notice is kept, a question is not asked, the editor's end goes its own way
    (wpe_paint_end_work). */
 WpeKeyWork wpe_paint_key_work(WpePaintReplay fn, void *data, const char *what);
-/* How many times the gate kept work out, for a test that holds the count. */
-int wpe_paint_key_work_refused_count(void);
 /* The editor's last work: runs @fn now, wherever it is called from, so out of
    memory inside a callback still shows its box and still offers to save.
    While it runs, no callback that starts later opens a box over it.  @fn does

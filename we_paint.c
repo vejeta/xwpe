@@ -118,7 +118,6 @@ static int           paint_told_depth = -1;
    does not open one over them. */
 static int           paint_ending = 0;
 static int           paint_end_callbacks = 0;
-static int           paint_key_work_refused = 0;
 /* Notices kept for the key loop's turn, oldest first, and how many a full
    store refused.  No allocation: the box that reports a lack of memory is the
    first user of the store. */
@@ -375,12 +374,7 @@ int wpe_paint_modal_under_replay_count(void)
 /* ---- work that reads keys: the gate ---- */
 
 /**
- * wpe_paint_key_work_may - May work that reads keys start here?
- *
- * The one question every opener of a box asks: yes from the user's own key and
- * from the key loop's turn, no from a callback, a paint replay or the loop's
- * own work.
- * Return: non-zero when a box may open here.
+ * wpe_paint_key_work_may - May work that reads keys start here? (we_paint.h)
  */
 int wpe_paint_key_work_may(void)
 {
@@ -388,14 +382,8 @@ int wpe_paint_key_work_may(void)
 }
 
 /**
- * wpe_paint_key_work - The key gate: run work that reads keys, or keep it out.
- * @fn: the work; @data: its argument, which may live on the caller's stack
- * because the gate never keeps it; @what: names the work in the trace.
- *
- * No box, dialog or nested key loop starts inside a callback, a paint replay
- * or the loop's own work, so a key the user typed is never eaten by a box they
- * did not ask for.  The caller decides what a refusal means (see we_paint.h).
- * Return: WPE_KEY_WORK_RAN when @fn ran, WPE_KEY_WORK_REFUSED when it did not.
+ * wpe_paint_key_work - The key gate: run work that reads keys, or keep it out
+ * (we_paint.h).
  */
 WpeKeyWork wpe_paint_key_work(WpePaintReplay fn, void *data, const char *what)
 {
@@ -405,7 +393,6 @@ WpeKeyWork wpe_paint_key_work(WpePaintReplay fn, void *data, const char *what)
   return WPE_KEY_WORK_REFUSED;
  if (where != PAINT_AT_KEY)
  {
-  paint_key_work_refused++;
   wpe_paint_trace("key work kept out %s (%s)", wpe_paint_label(what),
                   paint_key_place_name(where));
   return WPE_KEY_WORK_REFUSED;
@@ -415,25 +402,7 @@ WpeKeyWork wpe_paint_key_work(WpePaintReplay fn, void *data, const char *what)
 }
 
 /**
- * wpe_paint_key_work_refused_count - How many times the gate kept work out.
- *
- * For a test that holds the count: a refusal is the contract, not a fault, so
- * what a row reads is how often it happened and where the trace says it did.
- */
-int wpe_paint_key_work_refused_count(void)
-{
- return paint_key_work_refused;
-}
-
-/**
- * wpe_paint_end_work - The editor's last work: run it now, wherever it is asked.
- * @fn: the work, which does not return; @data: its argument; @what: its name
- * in the trace.
- *
- * A serious error still shows its box and offers to save, even from inside a
- * callback.  While the end runs its own boxes pass the gate and a callback
- * that starts later opens none.
- * Return: 0 without running @fn when an end is already under way, else 1.
+ * wpe_paint_end_work - The editor's last work: run it now (we_paint.h).
  */
 int wpe_paint_end_work(WpePaintReplay fn, void *data, const char *what)
 {
@@ -513,11 +482,8 @@ static void paint_notice_quiet_fire(void *data)
   return;
  if (wpe_paint_ask_stream())
  {
-  /* A paste that stalls is not over: look again after another pause. */
   wpe_paint_trace("notice waits for a paste");
-  paint_notice_timer = wpe_timer_add(WPE_PAINT_NOTICE_QUIET_MS, 0,
-                                     paint_notice_quiet_fire, NULL);
-  return;
+  return;                         /* the paste's end asks the loop round */
  }
  paint_turns_desk_asked++;
  wpe_paint_trace("notice quiet over");
@@ -1815,13 +1781,7 @@ WpePaintVerdict wpe_paint_at_turn(WpePaintReplay fn, void *data,
 
 /**
  * wpe_paint_at_every_turn - Ask for work that reads keys and needs no text
- * window, to run at the turn of any key loop.
- * @fn, @data, @what: as wpe_paint_at_turn.
- *
- * What follows a build runs when the File Manager, a list window or the empty
- * desk is in front too, served inside the panel's key read, instead of waiting
- * for a text window the user may never bring back.
- * Return: WPE_PAINT_DEFERRED or WPE_PAINT_REFUSED, never WPE_PAINT_NOW.
+ * window, to run at the turn of any key loop (we_paint.h).
  */
 WpePaintVerdict wpe_paint_at_every_turn(WpePaintReplay fn, void *data,
                                         const char *what)
@@ -2491,6 +2451,44 @@ int wpe_paint_wait_notice(const WpeWaitMark *before)
   return WPE_TOP_CHANGED;
  }
  return 0;
+}
+
+/**
+ * paint_turn_work_kept - Is anything kept for the key loop's turn?
+ *
+ * A notice, a count of refused notices owed, or a turn entry of either kind.
+ */
+static int paint_turn_work_kept(void)
+{
+ int i;
+
+ if (paint_notice_n > 0 || paint_notice_dropped > 0)
+  return 1;
+ for (i = 0; i < paint_queued; i++)
+ {
+  if (paint_queue[i].at_turn)
+   return 1;
+ }
+ return 0;
+}
+
+/**
+ * wpe_paint_paste_ended - A paste ended and gave the reader no key.
+ *
+ * The turn does not run while a paste streams, so work asked meanwhile is
+ * still kept and no key follows to bring the loop round for it.  This asks
+ * for the round once, so the user need not type another key.
+ * Return: WPE_TOP_CHANGED when the reader is to go round, else 0.
+ */
+int wpe_paint_paste_ended(void)
+{
+ WpeWaitMark mark = wpe_paint_wait_begin();
+
+ if (!paint_turn_work_kept())
+  return 0;
+ paint_turns_asked++;
+ paint_turns_desk_asked++;
+ return wpe_paint_wait_notice(&mark);
 }
 
 /**

@@ -1582,6 +1582,8 @@ static int e_key_given_back(int *c)
   if (!k.paste_end)
    break;
   end = e_key_paste_back(WPE_PASTE_BACK_END);
+  if (end == 0 && wpe_paint_keys_kept() == 0)
+   end = wpe_paint_paste_ended();
   if (end)
   {
    *c = end;

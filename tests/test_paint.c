@@ -1916,34 +1916,29 @@ static void turn_work_asks_the_gate(void *data)
 
 /* @scenario SC-key-work-u11 */
 /* U11: the gate runs the work at a key and at the key loop's turn; inside a
-   callback, a paint replay and the loop's own work it does not run it, counts
-   once and traces the place.  Mutation: the gate always runs. */
+   callback, a paint replay and the loop's own work it does not run it and
+   traces the place.  Mutation: the gate always runs. */
 static void test_u11_the_gate_runs_key_work_at_a_key_and_at_the_turn_only(void)
 {
-	int refused;
-
 	reset();
 	trace_begin();
-	refused = wpe_paint_key_work_refused_count();
 	chk("at the user's key the work may run", wpe_paint_key_work_may(), 1);
 	chk("and the gate runs it",
 	    wpe_paint_key_work(key_work_runs, (void *)&A, "the gate's work"), WPE_KEY_WORK_RAN);
 	chk_str("once", order, "A");
-	chk("nothing was kept out", wpe_paint_key_work_refused_count() - refused, 0);
+	chk("nothing was kept out", trace_has("key work kept out"), 0);
 
 	order[0] = '\0';
 	gate_verdict = -1;
 	run_fd_callback(callback_asks_the_gate);
 	chk("in a callback the gate keeps the work out", gate_verdict, WPE_KEY_WORK_REFUSED);
 	chk_str("and the work did not run", order, "");
-	chk("it counted once", wpe_paint_key_work_refused_count() - refused, 1);
 	chk("the trace names the place",
 	    trace_has("key work kept out the gate's work (a callback)"), 1);
 
 	gate_verdict = -1;
 	wpe_paint_request(replay_asks_the_gate, NULL, "a replay that asks the gate");
 	chk("in a paint replay the gate keeps the work out", gate_verdict, WPE_KEY_WORK_REFUSED);
-	chk("and counted it", wpe_paint_key_work_refused_count() - refused, 2);
 	chk("the trace names the place",
 	    trace_has("key work kept out the gate's work (a paint replay)"), 1);
 
@@ -1962,7 +1957,6 @@ static void test_u11_the_gate_runs_key_work_at_a_key_and_at_the_turn_only(void)
 	wpe_paint_turn();
 	chk("at the key loop's turn the gate runs it", gate_verdict, WPE_KEY_WORK_RAN);
 	chk_str("once", order, "B");
-	chk("and counted no more refusals", wpe_paint_key_work_refused_count() - refused, 3);
 	trace_end();
 	turn_clean();
 }
@@ -2966,7 +2960,6 @@ static void test_u21e_no_read_is_told_inside_the_turn(void)
 static void test_u16b_the_turn_waits_for_a_paste(void)
 {
 	WpeWaitMark mark;
-	int i;
 
 	reset();
 	trace_begin();
@@ -2983,10 +2976,7 @@ static void test_u16b_the_turn_waits_for_a_paste(void)
 	chk("and the turn shows nothing either", notices_shown, 0);
 	chk("the turn says why", trace_has("paint turn waits for a paste"), 1);
 	streaming_reads = 0;
-	mark = wpe_paint_wait_begin();
-	for (i = 0; i < 20 && wpe_paint_wait_notice(&mark) == 0; i++)
-		poll_ms(50);
-	chk("the paste is over: a wait ends by itself", wpe_paint_wait_notice(&mark), WPE_TOP_CHANGED);
+	chk("the paste's end brings the reader round", wpe_paint_paste_ended(), WPE_TOP_CHANGED);
 	wpe_paint_turn();
 	chk("and the notice is shown", notices_shown, 1);
 	wpe_paint_modal_leave();

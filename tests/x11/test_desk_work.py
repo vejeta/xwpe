@@ -10,8 +10,8 @@ it is read here from the editor's trace: "paint turn notice" is the turn
 showing the kept notice, "modal enter depth=1 an error box" its box, and
 "modal leave depth=0" the box closing.  The click row clicks a blank row under
 the last file of the File Manager's Files list (the manager opens at a known
-place on the suite's 1024x768 display) and presses Enter: the editor must be
-alive.  Closing a box over a field leaves nothing to repair here: both
+place on the suite's 1024x768 display) and presses Enter: the file must be
+read into a window (a new "buffer splice" line in the trace).  Closing a box over a field leaves nothing to repair here: both
 backends draw from the cell grid, and the box gives its saved cells back.
 Self-skips if the graphical harness is missing.
 """
@@ -24,6 +24,7 @@ SEED = "int main(void){return 0;}\n"
 WAIT_S = 30
 NOTICE_TURN = "paint turn notice"
 ERROR_BOX = "modal enter depth=1 an error box"
+FILE_READ = "buffer splice"
 STATE_TAIL = 1500
 BLANK_FILES_ROW = (600, 400)      # under the last file of the manager's Files list
 
@@ -81,10 +82,14 @@ def test_a_notice_opens_in_the_window_in_front_under_x11(xwpe, request, where):
 @pytest.mark.parametrize("xwpe", [_param()], indirect=True)
 def test_a_click_below_the_last_file_then_enter_keeps_the_editor_under_x11(xwpe, request):
     """A click on a blank row under the last file selects it as before, and
-    Enter then opens it: the editor is alive."""
+    Enter then opens it: the file is read into a window, which the trace
+    shows as a new buffer splice."""
     rig = _rig_of(request)
     xwpe.key("F3", delay=1.2)
     xwpe.key("Tab", delay=0.4)
     xwpe.click(*BLANK_FILES_ROW, delay=0.8)
+    spliced = rig.text().count(FILE_READ)
     xwpe.key("Return", delay=1.5)
+    wait_for(lambda: rig.text().count(FILE_READ) > spliced,
+             "the file to be read into a window", WAIT_S, state_fn=rig.state)
     assert xwpe.proc.poll() is None, rig.state()
