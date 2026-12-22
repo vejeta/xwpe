@@ -1627,6 +1627,9 @@ int e_mouse_cursor(BUFFER *b, SCHIRM *s, FENSTER *f)
   mx--;
 
  e_buffer_cursor_set_col(b, e_mouse.y-f->a.y+s->c.y-1, mx-f->a.x+s->c.x-1);
+#ifdef WPE_AI
+ wpe_ai_input_clicked(f);        /* a click in the assistant's prompt places its caret */
+#endif
  return(b->b.x);
 }
 

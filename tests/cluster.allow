@@ -33,7 +33,6 @@ C2 we_wind.c:e_startcmd_rows  moves: a command to approve is wrapped by characte
 
 # C3: reads of a row by code point.
 C3 we_ai_ui.c:ai_pending_ends_whole  keeps: a stream cut at a character boundary of the wire
-C3 we_ai_ui.c:ai_wrap_cut_n  moves: the assistant pane wraps by columns
 C3 we_buffer.c:e_buffer_find_set  moves: the end of a find mark
 C3 we_buffer.c:e_buffer_pos_step  moves: Left and Right
 C3 we_debug.c:e_lsp_diag_end_col  moves: a problem's end covers the whole cell

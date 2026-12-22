@@ -1015,6 +1015,7 @@ void e_position_messages_window(FENSTER *msg, ECNT *cn);
 void e_position_ai_window(FENSTER *ai, ECNT *cn);
 int e_ai_chat_key(FENSTER *f, int c);
 int e_ai_chat_wheel(FENSTER *f, int c);
+void wpe_ai_input_clicked(FENSTER *f);
 int e_ai_window_full(FENSTER *f, int n);
 int e_ai_options(FENSTER *f);
 int e_repaint_desk(FENSTER *f);

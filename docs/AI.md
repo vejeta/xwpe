@@ -159,8 +159,10 @@ the same line. A long paste is painted once, when it ends.
 
 A prompt longer than the pane is wide goes on in rows of its own under the
 `> ` row, broken between words as the replies are, so you read all of it and
-the transcript above it stays where it is. Up, Down, Home and End go by the
-lines you broke with `Ctrl-J`, not by the rows the pane made.
+the transcript above it stays where it is. Up and Down go by the rows shown,
+keeping the column; Up browses the transcript only from the first row shown.
+Home goes to the start of the row shown, a second Home to the start of the line
+you typed; End likewise. A click in a row puts the caret there.
 
 **Saving the transcript**: the pane is read-only, but `F2` (Borland keys), `Ctrl-S` (Modern keys) or *File > Save*
 with the pane focused saves its transcript. The first time it asks a file name

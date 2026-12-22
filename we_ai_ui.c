@@ -830,6 +830,35 @@ static int ai_pane_glyph_cols(const char *s, int col, int *cols)
 }
 
 /**
+ * ai_pane_unit_cols - The bytes of the letter at @s with the marks typed after
+ * it, and the columns the pane draws them in.
+ * @s: the first byte; @avail: the bytes that may be read; @col: the column it
+ * starts at; @cols: receives the columns.
+ *
+ * What the user gets: a row is never cut between a letter and its accent, as
+ * Left, Right and Backspace never step between them, so no row begins with
+ * an accent that lost its letter.  The columns are those the painter draws
+ * (the letter and each mark in a cell of its own), so the rows counted are
+ * the rows shown.  A tab or a control byte is a unit of its own.
+ * Return: the bytes of the unit.
+ */
+static int ai_pane_unit_cols(const char *s, int avail, int col, int *cols)
+{
+ EUtf8Cluster cluster;
+ int at, step, step_cols;
+
+ if ((unsigned char)*s < ' ' || avail < 1)
+  return ai_pane_glyph_cols(s, col, cols);
+ (void)e_utf8_cluster_at((const unsigned char *)s, avail, &cluster);
+ *cols = 0;
+ for (at = 0; at < cluster.bytes; at += step) {
+  step = ai_pane_glyph_cols(s + at, col + *cols, &step_cols);
+  *cols += step_cols;
+ }
+ return cluster.bytes;
+}
+
+/**
  * ai_pane_text_cols - The columns a pane row takes when it is drawn.
  * @text: the row's text.
  *
@@ -882,14 +911,14 @@ static int ai_wrap_cut_n(const char *p, int avail, int width, int max_bytes,
  int col = 0, i = 0, lastspace = -1;
  while (i < avail && p[i]) {                    /* consume up to `width` columns */
   int cols;
-  int n = ai_pane_glyph_cols(p + i, col, &cols);
+  int n = ai_pane_unit_cols(p + i, avail - i, col, &cols);
   if (col + cols > width || i + n > max_bytes) break;
   if (p[i] == ' ') lastspace = i;
   col += cols;
   i += n;
  }
  if (i >= avail || !p[i]) { *cut = i; return 0; }   /* the rest fits */
- if (i == 0) i = e_utf8_seq_len((const unsigned char *)p, E_UTF8_MAX_BYTES);   /* a glyph wider than the row */
+ if (i == 0) i = ai_pane_unit_cols(p, avail, 0, &col);   /* a letter wider than the row */
  if (p[i] == ' ') { *cut = i + 1; return 1; }   /* the break space hangs past the margin */
  if (lastspace > 0) { *cut = lastspace + 1; return 1; }   /* break after a space */
  *cut = i;                                      /* a hard cut inside a long word */
@@ -1501,6 +1530,48 @@ static int ai_input_row_count(FENSTER *wf)
  while (ai_input_rows_next(wf, &r))
   rows++;
  return rows;
+}
+
+/* The row the caret is on and the rows shown above and below it. */
+typedef struct {
+ AiInputRow prev, cur, next;
+ int has_prev, has_next;
+} AiInputAround;
+
+/**
+ * ai_input_around - The row the caret is on, and its neighbours.
+ * @wf: the pane; @a: receives them.
+ *
+ * What Up, Down, Home and End of the prompt go by: the rows as the pane
+ * shows them, a prompt line wider than the pane being several.
+ */
+static void ai_input_around(FENSTER *wf, AiInputAround *a)
+{
+ AiInputRow r = {0}, last = {0};
+ int have_last = 0, found = 0;
+
+ memset(a, 0, sizeof *a);
+ while (ai_input_rows_next(wf, &r)) {
+  int end = r.start + r.len;
+
+  if (found) {
+   a->next = r;
+   a->has_next = 1;
+   return;
+  }
+  if (g_ai_input_pos < end || (g_ai_input_pos == end && end == r.eol)) {
+   a->cur = r;
+   found = 1;
+   a->prev = last;
+   a->has_prev = have_last;
+  }
+  last = r;
+  have_last = 1;
+ }
+ if (!found) {                                  /* a caret past the text: the last row */
+  a->cur = last;
+  a->has_prev = 0;
+ }
 }
 
 /**
@@ -6214,28 +6285,150 @@ static void ai_in_caret_on_line(int bol, int eol, int col)
  g_ai_input_pos = pos;
 }
 
+/* The column the caret was in when Up or Down began, and where it was left by
+   the last of them: the column is kept over rows too short for it, and let go
+   of as soon as the caret is anywhere else. */
+static int g_ai_want_col = 0;
+static int g_ai_want_pos = -1;
+
 /**
- * ai_in_vmove - Move the caret a line up (@dir < 0) or down, keeping its column.
+ * ai_in_caret_in_row - Put the caret at cell @col of the shown row @row, or
+ * at its end when the row is shorter.
  *
- * Return: 1 when the caret moved, 0 at the first or last line of the input.
+ * A row the prompt goes on from stops the caret at the row's last character:
+ * the place after it is the first of the next row.
+ */
+static void ai_in_caret_in_row(const AiInputRow *row, int col)
+{
+ int pos = row->start, at = 0, limit = row->start + row->len;
+
+ if (limit < row->eol && limit > row->start)
+  limit = ai_in_prev(limit);
+ while (pos < limit) {
+  int next = ai_in_next(pos);
+  int cols = ai_in_cols_between(pos, next);
+
+  if (at + cols > col)
+   break;
+  at += cols;
+  pos = next;
+ }
+ g_ai_input_pos = pos;
+}
+
+static FENSTER *ai_chat_focused_pane(const FENSTER *f);   /* defined below */
+
+/**
+ * wpe_ai_input_clicked - A click put the cursor of @f somewhere: when @f is
+ * the pane and the place is in the prompt, the prompt's caret goes there.
+ * @f: the window clicked.
+ *
+ * A click puts the window's own cursor where it landed; the prompt keeps its
+ * caret apart, so a letter typed after a click went to the place the caret
+ * was before it.  Rows of the transcript are left alone.
+ */
+void wpe_ai_input_clicked(FENSTER *f)
+{
+ FENSTER *wf = ai_chat_focused_pane(f);
+ BUFFER *b;
+ AiInputRow r = {0};
+ int first, idx = 0, off;
+
+ if (!wf || g_ai_input_rows <= 0)
+  return;
+ b = e_window_text(wf);
+ first = b->mxlines - g_ai_input_rows;
+ if (b->b.y < first || b->b.y >= b->mxlines)
+  return;
+ off = b->b.x - AI_INPUT_PREFIX_LEN;
+ if (off < 0)
+  off = 0;
+ while (ai_input_rows_next(wf, &r)) {
+  if (idx++ == b->b.y - first) {
+   int limit = r.start + r.len, pos = r.start;
+
+   if (limit < r.eol && limit > r.start)
+    limit = ai_in_prev(limit);
+   while (pos < limit && pos - r.start < off)
+    pos = ai_in_next(pos);
+   g_ai_input_pos = pos;
+   return;
+  }
+ }
+}
+
+/**
+ * ai_in_home - Home: the start of the row shown, a second Home the start of
+ * the line typed.
+ * @wf: the pane.
+ */
+static void ai_in_home(FENSTER *wf)
+{
+ AiInputAround a;
+
+ ai_input_around(wf, &a);
+ if (g_ai_input_pos != a.cur.start)
+  g_ai_input_pos = a.cur.start;
+ else
+  g_ai_input_pos = ai_in_bol(g_ai_input_pos);
+}
+
+/**
+ * ai_in_end - End: the end of the row shown (before the blank it breaks at,
+ * or before its last letter where it breaks inside a word), a second End the
+ * end of the line typed.
+ * @wf: the pane.
+ */
+static void ai_in_end(FENSTER *wf)
+{
+ AiInputAround a;
+ int end, target;
+
+ ai_input_around(wf, &a);
+ end = a.cur.start + a.cur.len;
+ if (end >= a.cur.eol) {
+  g_ai_input_pos = a.cur.eol;
+  return;
+ }
+ target = end;
+ while (target > a.cur.start && g_ai_input[target - 1] == ' ')
+  target--;
+ if (target == end)
+  target = ai_in_prev(end);
+ if (g_ai_input_pos != target)
+  g_ai_input_pos = target;
+ else
+  g_ai_input_pos = a.cur.eol;
+}
+
+/**
+ * ai_in_vmove - Move the caret to the row shown above (@dir < 0) or below,
+ * keeping its column.
+ * @wf: the pane, whose width decides the rows.
+ *
+ * What the user gets: Up and Down go by the rows on the screen, as the fields
+ * of a browser, an editor and nano do, not by the lines typed with Ctrl-J.
+ * Return: 1 when the caret moved, 0 at the first or last row of the prompt.
  * The callers decide what the key does there: Up browses the transcript,
  * Down does nothing.
  */
-static int ai_in_vmove(int dir)
+static int ai_in_vmove(FENSTER *wf, int dir)
 {
- int bol = ai_in_bol(g_ai_input_pos);
- int col = ai_in_cols_between(bol, g_ai_input_pos);
- int eol;
- if (dir < 0) {
-  if (bol == 0)
-   return 0;
-  ai_in_caret_on_line(ai_in_bol(bol - 1), bol - 1, col);
-  return 1;
- }
- eol = ai_in_eol(g_ai_input_pos);
- if (eol >= g_ai_input_len)
+ AiInputAround a;
+ const AiInputRow *to;
+ int col;
+
+ ai_input_around(wf, &a);
+ if (g_ai_input_pos != g_ai_want_pos)           /* a column kept only over vertical moves */
+  g_ai_want_col = ai_in_cols_between(a.cur.start, g_ai_input_pos);
+ col = g_ai_want_col;
+ if (dir < 0 && !a.has_prev)
   return 0;
- ai_in_caret_on_line(eol + 1, ai_in_eol(eol + 1), col);
+ if (dir > 0 && !a.has_next)
+  return 0;
+ to = dir < 0 ? &a.prev : &a.next;
+ ai_in_caret_in_row(to, col);
+ g_ai_want_pos = g_ai_input_pos;
  return 1;
 }
 
@@ -6634,10 +6827,10 @@ static void ai_chat_input_act(FENSTER *wf, enum ai_chat_key_action action, int c
   g_ai_input_pos = ai_in_next(g_ai_input_pos);
   break;
  case AI_KEY_BOL:
-  g_ai_input_pos = ai_in_bol(g_ai_input_pos);
+  ai_in_home(wf);
   break;
  case AI_KEY_EOL:
-  g_ai_input_pos = ai_in_eol(g_ai_input_pos);
+  ai_in_end(wf);
   break;
  default:
   return;
@@ -6659,7 +6852,7 @@ static void ai_chat_key_up(FENSTER *wf)
   ai_pane_scroll(wf, -1);
   return;
  }
- if (ai_in_vmove(-1)) {
+ if (ai_in_vmove(wf, -1)) {
   ai_input_render(wf);
   return;
  }
@@ -6679,7 +6872,7 @@ static void ai_chat_key_down(FENSTER *wf)
   ai_pane_scroll(wf, +1);
   return;
  }
- if (ai_in_vmove(1))
+ if (ai_in_vmove(wf, 1))
   ai_input_render(wf);
 }
 

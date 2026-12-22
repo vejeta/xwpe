@@ -254,8 +254,10 @@ Bugs fixed in 1.6.x:
 * A long question typed into the assistant's input row no longer scrolls
   the whole pane sideways, which left only the tail of every line of the
   conversation on the screen until you pressed Enter.  The question goes on
-  in rows of its own under the "> " row, broken between words, and the
-  conversation stays where it is.
+  in rows of its own under the "> " row, broken between words and never
+  between a letter and its accent, and the conversation stays where it is.
+  Up, Down, Home and End of the question go by the rows shown, and a click
+  in a row puts the caret there.
 * A wide character (an emoji, a CJK letter) that falls on the last column of
   a window is no longer drawn over the scroll bar.  That cell stays blank;
   scroll right to read the character.

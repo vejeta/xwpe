@@ -8,6 +8,8 @@ the transcript is never scrolled.
 
 Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_input_wrap.py
 """
+import unicodedata
+
 import pytest
 from build_config import requires
 from wpe_driver import WpeSession, ALT, pane_rows_drawn, wait_screen
@@ -17,6 +19,8 @@ pytestmark = requires("enable-ai")
 REPLY = "first reply line with several words " * 8
 DIGITS = "0123456789" * 10
 WORDS = " ".join("word%02d" % n for n in range(1, 21))
+ACCENT = "\u0301"
+MARKED_CHUNKS = 6
 PROMPT = "> "
 INDENT = "  "
 BACKSPACE = "\x7f"
@@ -36,6 +40,12 @@ def _open_chat(session):
     session.key("\r", delay=1.5)
     assert wait_screen(session, "first reply", 20), \
         "the reply never reached the pane:\n" + "\n".join(session.display())
+
+
+def _cell_row(session, y):
+    """Screen row @y as the cells hold it, a mark with the cell it is in."""
+    screen = session.screen
+    return "".join(screen.buffer[y][x].data or " " for x in range(screen.columns))
 
 
 def _input_rows(rows):
@@ -109,6 +119,102 @@ def test_a_long_prompt_breaks_at_its_words(tmp_path):
     assert _typed_back(marked).endswith("word20!"), \
         "the character typed next is not after the last word:\n" + \
         "\n".join(marked)
+
+
+# @scenario SC-ai-chat-83
+def test_a_row_of_the_prompt_never_starts_with_a_mark_cut_from_its_letter(tmp_path):
+    """Sixty letters each with an accent typed as a mark, wider than a row:
+    the rows break between letters, so no row begins with an accent on a
+    blank, the cell the pane draws a mark of no letter in."""
+    with WpeSession(str(tmp_path), SOURCE, cols=COLS, rows=ROWS,
+                    env_extra=ENV) as s:
+        _open_chat(s)
+        s.key("x", delay=0.2)                  # puts the row's edge between a letter and its mark
+        for _ in range(MARKED_CHUNKS):         # ten letters a time, as a typist's
+            s.key(("e" + ACCENT) * 10, delay=0.5)
+        pane_rows_drawn(s)
+        # Read the cells, not the characters of the row: a mark is a character
+        # of its own, so a row of marks is longer than the screen is wide.
+        rows = [_cell_row(s, y)[1:] for y in range(s.screen.lines)]
+    shown = _input_rows(rows)
+    assert len(shown) > 1, "the prompt is on one row:\n" + "\n".join(rows)
+    assert not any(row[len(PROMPT):].startswith(" " + ACCENT) for row in shown), \
+        "a row begins with an accent cut from its letter:\n" + "\n".join(rows)
+    text = "".join(shown)
+    assert text.count("e") == 60 and text.count(ACCENT) == 60, \
+        "a letter or an accent was lost:\n" + "\n".join(rows)
+
+
+UP, DOWN = "\033[A", "\033[B"
+CTRL_A, CTRL_E = "\x01", "\x05"           # Home and End of the prompt
+
+
+def _typed_rows(tmp_path, keys):
+    """The prompt of a hundred digits, then @keys (each a string sent as one
+    press, in order), as the input rows read."""
+    with WpeSession(str(tmp_path), SOURCE, cols=COLS, rows=ROWS,
+                    env_extra=ENV) as s:
+        _open_chat(s)
+        s.key(DIGITS, delay=0.8)
+        for key in keys:
+            s.key(key, delay=0.4)
+        rows = pane_rows_drawn(s)
+    return [row[len(PROMPT):] for row in _input_rows(rows)], rows
+
+
+# @scenario SC-ai-chat-84
+def test_up_goes_to_the_row_shown_above_and_down_back(tmp_path):
+    """A prompt of two shown rows with no typed line break: Up puts the caret
+    in the first row, at the column it was in, and Down in the second."""
+    up, rows = _typed_rows(tmp_path, [UP, "A"])
+    assert "A" in up[0] and "A" not in up[1], \
+        "Up did not go to the row above:\n" + "\n".join(rows)
+    down, rows = _typed_rows(tmp_path, [UP, DOWN, "Z"])
+    assert "Z" in down[1] and "Z" not in down[0], \
+        "Down did not come back to the row below:\n" + "\n".join(rows)
+
+
+# @scenario SC-ai-chat-85
+def test_home_and_end_go_to_the_ends_of_the_shown_row_and_then_of_the_line(tmp_path):
+    """Home goes to the start of the row shown and a second Home to the start
+    of the line typed; End likewise to the end of the row, then of the line."""
+    first, rows = _typed_rows(tmp_path, [CTRL_A, "H"])
+    assert first[1].startswith("H"), \
+        "Home did not stop at the start of the row shown:\n" + "\n".join(rows)
+    second, rows = _typed_rows(tmp_path, [CTRL_A, CTRL_A, "T"])
+    assert second[0].startswith("T"), \
+        "a second Home did not go to the start of the line:\n" + "\n".join(rows)
+    end, rows = _typed_rows(tmp_path, [CTRL_A, CTRL_A, CTRL_E, "E"])
+    assert end[0].rstrip().endswith("E") and "E" not in end[1], \
+        "End did not stop at the end of the row shown:\n" + "\n".join(rows)
+    last, rows = _typed_rows(tmp_path, [CTRL_A, CTRL_A, CTRL_E, CTRL_E, "L"])
+    assert last[1].rstrip().endswith("L"), \
+        "a second End did not go to the end of the line:\n" + "\n".join(rows)
+
+
+SGR_PRESS = "\033[<0;%d;%dM"
+SGR_RELEASE = "\033[<0;%d;%dm"
+CLICKED_DIGITS = 10                       # digits of the row left of the click
+
+
+# @scenario SC-ai-chat-86
+def test_a_click_in_a_wrapped_row_puts_the_caret_there(tmp_path):
+    """A click in the first of two shown rows of a prompt: the next letter
+    typed goes in at the place clicked, not where the caret was."""
+    with WpeSession(str(tmp_path), SOURCE, cols=COLS, rows=ROWS,
+                    env_extra=ENV) as s:
+        _open_chat(s)
+        s.key(DIGITS, delay=0.8)
+        screen = s.display()
+        y = next(i for i, row in enumerate(screen) if row[1:].startswith(PROMPT + "0123"))
+        x = screen[y].index(PROMPT + "0123") + len(PROMPT) + CLICKED_DIGITS
+        s.key(SGR_PRESS % (x + 1, y + 1), delay=0.2)
+        s.key(SGR_RELEASE % (x + 1, y + 1), delay=0.3)
+        s.key("C", delay=0.4)
+        rows = pane_rows_drawn(s)
+    first = _input_rows(rows)[0]
+    assert "0123456789C0" in first, \
+        "the letter did not go in at the place clicked:\n" + "\n".join(rows)
 
 
 # @scenario SC-ai-chat-82

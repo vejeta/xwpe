@@ -579,10 +579,14 @@ in the input.
 @cindex AI, a long prompt
 A prompt longer than the pane is wide goes on in rows of its own under the
 @samp{> } row, broken between words as the replies are, so you read all of it
-while you type and the transcript above it stays where it is.  @key{Up},
-@key{Down}, @key{Home} and @key{End} still go by the lines you broke with
-@kbd{Ctrl-J}, not by the rows the pane made.  When the pane is made wider or
-narrower the prompt is laid out again.
+while you type and the transcript above it stays where it is.  A row is never
+cut between a letter and the accent typed after it.  @key{Up} and
+@key{Down} go by the rows shown, as the fields of a browser do, keeping the
+column over a row too short for it; @key{Up} browses the transcript only from
+the first row shown.  @key{Home} goes to the start of the row shown and a
+second @key{Home} to the start of the line you typed; @key{End} likewise to
+the end of the row, then of the line.  A click in a row puts the caret there.
+When the pane is made wider or narrower the prompt is laid out again.
 
 @cindex AI, pane colours
 The pane tells who wrote a line by its colour, taken from the colour scheme,
