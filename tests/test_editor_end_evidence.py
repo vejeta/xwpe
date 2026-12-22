@@ -247,13 +247,11 @@ WASTEBASKET_LINE = "Empty the wastebasket"   # the check box of the one box
 
 
 # @scenario SC-editor-end-62
-@incoherence("the wastebasket question comes after every window was closed",
-            strict=True)
 def test_quit_with_a_wastebasket_question_keeps_the_window(tmp_path):
     """Quit with entries in the wastebasket and its question on: Cancel in
-    the "Delete Directory" box leaves the window that was open still open.
-    Today the question comes after every window was closed and the options
-    were written, so Cancel leaves an empty desk."""
+    the one quit box leaves the window that was open still open and the
+    entries where they were.  The question used to come after every window
+    was closed and the options were written, so Cancel left an empty desk."""
     basket = tmp_path / WASTEBASKET
     basket.mkdir()
     (basket / "old.txt").write_text("gone\n")

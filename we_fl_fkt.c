@@ -130,8 +130,7 @@ int e_quit(FENSTER *f)
  if (cn->autosv & 1)
   e_opt_save_unasked(cn->f[0]);
 #ifdef UNIX
- if (WpeQuitWastebasket(cn->f[0]))
-  return(0);
+ (void)WpeWastebasketEmptyAtExit(cn->f[0]);
 #endif
  wpe_rowfind_release();
 #if  MOUSE

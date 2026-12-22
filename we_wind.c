@@ -926,6 +926,17 @@ typedef struct {
  int fallback;
 } E_MsgTable;
 
+/* A check box a message box may carry above its buttons: its words, the key
+   that toggles it, and its state (off by default), read back after the box. */
+typedef struct {
+ const char *label;
+ int key;
+ int on;
+} E_MsgCheck;
+
+/* The columns a check box takes besides its words: its mark and margins. */
+#define E_MSG_CHECK_COLS 12
+
 /* The answers the quit box gives, besides the Yes/No/Cancel ones. */
 #define E_MSG_SAVE_ALL WPE_ENDWORK_ANSWER_SAVE
 #define E_MSG_DROP     WPE_ENDWORK_ANSWER_DROP
@@ -1122,7 +1133,8 @@ static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
  * text; @f: the window it is shown over; @crsw: the key Enter answers with,
  * and the button the focus starts on when it is not the first; @series:
  * E_MESSAGE_SERIES for a box that is one of a row the user answers on purpose
- * (it keeps the keys typed before it), else E_MESSAGE_ONE_OFF.
+ * (it keeps the keys typed before it), else E_MESSAGE_ONE_OFF; @check: a
+ * check box above the buttons, or NULL; its state is written back.
  * Return: the table's answer for the button pressed (Esc is the Cancel
  * button's key); a box that could not be made or drawn is a question nobody
  * answered, and answers through the table's fallback.
@@ -1132,9 +1144,9 @@ static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
  * the text.
  */
 static int e_message_box(const E_MsgTable *t, const char *title, char *str,
-                         FENSTER *f, int crsw, int series)
+                         FENSTER *f, int crsw, int series, E_MsgCheck *check)
 {
- int i, ret, mxlen = 0, anz = 0;
+ int i, ret, mxlen = 0, anz = 0, rows;
  char **s;
  W_OPTSTR *o = e_init_opt_kst(f);
 
@@ -1148,9 +1160,16 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
  e_message_fit_rows(s, &anz);
  if (mxlen + E_MSG_FRAME_COLS < e_message_buttons_width(t))
   mxlen = e_message_buttons_width(t) - E_MSG_FRAME_COLS;
+ rows = anz;
+ if (check != NULL)
+ {
+  rows++;
+  if (mxlen < wpe_fit_cells(check->label) + E_MSG_CHECK_COLS)
+   mxlen = wpe_fit_cells(check->label) + E_MSG_CHECK_COLS;
+ }
 
  o->ye = MAXSLNS - 6;
- o->ya = o->ye - anz - 5;
+ o->ya = o->ye - rows - 5;
  o->xa = (MAXSCOL - mxlen - 6)/2;
  o->xe = o->xa + mxlen + 6;
  o->guard_row = anz + 2;          /* the blank row above the buttons */
@@ -1163,6 +1182,9 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
   FREE(s[i]);
  }
  FREE(s);
+ if (check != NULL)
+  e_add_sswstr(E_MSG_BUTTONS_LEFT, 2 + anz, 0, check->key, check->on,
+               (char *)check->label, o);
  o->crsw = crsw;
  if (crsw != t->button[0].key)
   o->bgsw = crsw;         /* the focus starts there: Enter presses the focused button */
@@ -1176,6 +1198,8 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
   ret = e_opt_kst_series(o);
  else
   ret = e_opt_kst_message(o);
+ if (check != NULL && ret != E_MESSAGE_NOT_DRAWN)
+  check->on = o->sstr[0]->num;
  freeostr(o);
  return(e_message_table_answer(t, ret));
 }
@@ -1184,8 +1208,8 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
 int e_message(int sw, char *str, FENSTER *f)
 {
  if (sw)
-  return(e_message_box(&e_msg_ask, NULL, str, f, AltY, E_MESSAGE_ONE_OFF));
- return(e_message_box(&e_msg_ok, NULL, str, f, AltO, E_MESSAGE_ONE_OFF));
+  return(e_message_box(&e_msg_ask, NULL, str, f, AltY, E_MESSAGE_ONE_OFF, NULL));
+ return(e_message_box(&e_msg_ok, NULL, str, f, AltO, E_MESSAGE_ONE_OFF, NULL));
 }
 
 /**
@@ -1200,7 +1224,7 @@ int e_message(int sw, char *str, FENSTER *f)
  */
 int e_message_series(char *str, FENSTER *f)
 {
- return(e_message_box(&e_msg_ask, NULL, str, f, AltY, E_MESSAGE_SERIES));
+ return(e_message_box(&e_msg_ask, NULL, str, f, AltY, E_MESSAGE_SERIES, NULL));
 }
 
 /**
@@ -1214,7 +1238,7 @@ int e_message_series(char *str, FENSTER *f)
  */
 int e_message_default_no(char *str, FENSTER *f)
 {
- return(e_message_box(&e_msg_ask, NULL, str, f, AltN, E_MESSAGE_ONE_OFF));
+ return(e_message_box(&e_msg_ask, NULL, str, f, AltN, E_MESSAGE_ONE_OFF, NULL));
 }
 
 /* The question a folder's command gets: its frame, and the room it takes. */
@@ -4045,23 +4069,36 @@ static int e_endwork_key_of(const WpeEndworkQuestion *q)
  * Return: the button pressed: "Save all and quit", "Quit without saving",
  * or Cancel (and Esc).
  */
-static WpeEndworkAnswer e_endwork_box_list(const WpeEndworkQuestion *q, FENSTER *over)
+static WpeEndworkAnswer e_endwork_box_list(WpeEndworkQuestion *q, FENSTER *over)
 {
  static char text[WPE_ENDWORK_KINDS_MAX * (WPE_FIT_SIZE(E_QUIT_LINE_CELLS_MAX) + 1)];
+ static char check_label[WPE_FIT_SIZE(E_QUIT_LINE_CELLS_MAX)];
  char line[WPE_FIT_SIZE(E_QUIT_LINE_CELLS_MAX)];
  const E_MsgTable *table = q->save_shown ? &e_msg_quit : &e_msg_quit_only;
+ E_MsgCheck check = { check_label, AltE, q->choice };
+ E_MsgCheck *check_arg = NULL;
  WpeFmtText joined;
- int i, answer;
+ int i, answer, lines = 0;
 
  wpe_fmt_begin_shown(&joined, text, sizeof text);
  for (i = 0; i < q->count; i++)
  {
   (void)wpe_fit_start(line, sizeof line, q->lines[i], e_quit_line_cells());
-  wpe_fmt_add(&joined, "%s%s", i ? "\n" : "", line);
+  if (i == q->choice_at)
+  {
+   memcpy(check_label, line, sizeof check_label);
+   check_arg = &check;
+   continue;
+  }
+  wpe_fmt_add(&joined, "%s%s", lines ? "\n" : "", line);
+  lines++;
  }
  if (wpe_fmt_end(&joined, NULL) == WPE_FMT_FAILED)
   return(WPE_ENDWORK_ANSWER_STAY);
- answer = e_message_box(table, q->title, text, over, e_endwork_key_of(q), E_MESSAGE_ONE_OFF);
+ answer = e_message_box(table, q->title, text, over, e_endwork_key_of(q),
+                        E_MESSAGE_ONE_OFF, check_arg);
+ if (check_arg != NULL)
+  q->choice = check.on;
  if (answer == E_MSG_SAVE_ALL)
   return(WPE_ENDWORK_ANSWER_SAVE);
  if (answer == E_MSG_DROP)
@@ -4120,6 +4157,9 @@ static void e_endwork_register_windows(void)
  wpe_endwork_trace_set(e_endwork_trace);
  wpe_endwork_box_set(e_endwork_box);
  (void)wpe_endwork_register(&unsaved);
+#ifdef UNIX
+ WpeWastebasketEndworkRegister();
+#endif
 }
 
 /**

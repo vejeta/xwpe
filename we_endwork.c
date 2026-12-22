@@ -322,6 +322,7 @@ static void endwork_question_build(const EndworkSet *set, int choice,
 {
  int i, saved = 0, ended = 0;
 
+ q->choice_at = -1;
  for (i = 0; i < set->n; i++)
  {
   const WpeEndworkKind *kind = &endwork_kinds[set->at[i]];
@@ -332,6 +333,8 @@ static void endwork_question_build(const EndworkSet *set, int choice,
    saved = 1;
   else if (kind->fate == WPE_ENDWORK_ENDED)
    ended = 1;
+  else if (kind->fate == WPE_ENDWORK_CHOICE && q->choice_at < 0)
+   q->choice_at = i;
  }
  q->form = endwork_form_of(set);
  q->title = ENDWORK_TITLE;

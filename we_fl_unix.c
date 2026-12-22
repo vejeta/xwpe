@@ -20,6 +20,7 @@
 #include "we_rundir.h"
 #include "we_startplan.h"
 #include "we_fileop.h"
+#include "we_endwork.h"
 #include "we_manpat.h"
 #include "we_layout.h"
 
@@ -2816,32 +2817,25 @@ int WpeShowWastebasket(FENSTER *f)
   return(WpeCallFileManager(6, f));
 }
 
-int WpeQuitWastebasket(FENSTER * f)
+/**
+ * WpeWastebasketEmptyAtExit - Empty the wastebasket as the editor ends, when
+ * the user chose "delete at exit".
+ * @f: a window of the desktop.
+ * Return: 0, or 1 when the removal failed (the user was told why).
+ *
+ * Runs after the quit's one question said GO and the windows are closed, and
+ * asks nothing: that option has always deleted without a question.  With the
+ * option "prompt" the question is a check box of the quit's own box (the
+ * kind registered by WpeWastebasketEndworkRegister), so nothing is removed
+ * here.  A failed removal is said and does not keep the editor.
+ */
+int WpeWastebasketEmptyAtExit(FENSTER *f)
 {
-  char            *tmp;
-  int             ret = 0, mode = f->ed->flopt, opt = mode;
+  int mode = f->ed->flopt;
 
-  if(mode & FM_PROMPT_DELETE)
-    opt = FM_SHOW_HIDDEN_FILES | FM_SHOW_HIDDEN_DIRS |
-          FM_REMOVE_PROMPT | FM_MOVE_OVERWRITE | FM_REKURSIVE_ACTIONS;
-  else if(mode & FM_DELETE_AT_EXIT)
-    opt = FM_SHOW_HIDDEN_FILES | FM_SHOW_HIDDEN_DIRS |
-          FM_MOVE_OVERWRITE | FM_REKURSIVE_ACTIONS;
-
-  if((mode & FM_PROMPT_DELETE) || (mode & FM_DELETE_AT_EXIT))
-  {
-    WpeMouseChangeShape(WpeWorkingShape);
-    if ((tmp = WpeWastebasketDir(f->ed)))
-    {
-      ret = fm_remove_dir(tmp, f, opt);
-      FREE(tmp);
-    }
-    else
-      ret = 0;
-    WpeMouseRestoreShape();
-  }
-
-  return(ret);
+  if((mode & FM_PROMPT_DELETE) || !(mode & FM_DELETE_AT_EXIT))
+    return(0);
+  return(WpeDelWastebasket(f));
 }
 
 
@@ -2866,6 +2860,90 @@ static int fm_folder_has_entries(const char *path)
     found = strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0;
   closedir(d);
   return(found);
+}
+
+/**
+ * fm_wastebasket_entries - How many entries the wastebasket holds now.
+ * Return: their number; 0 for an empty one, one that is not there and one
+ * that cannot be read.  Only looks: it never makes the folder.
+ */
+static int fm_wastebasket_entries(void)
+{
+  WpeReadAsk     ask = WPE_READ_ASK_FOLDER(FM_FOLDER_WHAT);
+  WpeReadOutcome o;
+  char           home[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+  DIR           *d;
+  struct dirent *e;
+  int            n = 0;
+
+  if(wpe_user_home(home, sizeof home) != 0 ||
+     wpe_path_join(path, sizeof path, home, WPE_FILEOP_WASTEBASKET) != 0)
+    return(0);
+  d = wpe_read_folder(path, &ask, &o);
+  if(d == NULL)
+    return(0);
+  while((e = readdir(d)) != NULL)
+    if(strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
+      n++;
+  closedir(d);
+  return(n);
+}
+
+/**
+ * fm_wastebasket_count - How many entries the quit's question is about.
+ * Return: the entries when the option is "prompt", else 0: "delete at exit"
+ * has always removed them without a question.
+ */
+static int fm_wastebasket_count(void)
+{
+  if(WpeEditor == NULL || !(WpeEditor->flopt & FM_PROMPT_DELETE))
+    return(0);
+  return(fm_wastebasket_entries());
+}
+
+/**
+ * fm_wastebasket_say - The quit box's check box about the wastebasket.
+ * @out/@n: the storage; @count: how many entries it holds.
+ */
+static void fm_wastebasket_say(char *out, size_t n, int count)
+{
+  if(count == 1)
+    (void)wpe_fmt_shown(out, n, "Empty the wastebasket (1 entry)");
+  else
+    (void)wpe_fmt_shown(out, n, "Empty the wastebasket (%d entries)", count);
+}
+
+/**
+ * fm_wastebasket_settle - Empty the wastebasket when its check box is on.
+ * @on: the check box's state, off unless the user switched it on.
+ * Return: 0 always: a removal that fails is said by its owner and does not
+ * keep the editor from ending.
+ */
+static int fm_wastebasket_settle(int on)
+{
+  if(on && WpeEditor != NULL)
+    (void)WpeDelWastebasket(WpeEditor->f[0]);
+  return(0);
+}
+
+/**
+ * WpeWastebasketEndworkRegister - Name the wastebasket in the quit's question.
+ *
+ * Called once at start.  What the user gets: with the option "prompt" the
+ * quit's one box carries "Empty the wastebasket (N entries)" as a check box,
+ * off, instead of a second question after every window is closed.
+ */
+void WpeWastebasketEndworkRegister(void)
+{
+  static const WpeEndworkKind wastebasket = {
+    .id = "wastebasket",
+    .fate = WPE_ENDWORK_CHOICE,
+    .count = fm_wastebasket_count,
+    .say = fm_wastebasket_say,
+    .settle = fm_wastebasket_settle
+  };
+
+  (void)wpe_endwork_register(&wastebasket);
 }
 
 /**

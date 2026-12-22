@@ -2562,7 +2562,11 @@ Changes
   they were; Enter saves when saved work is all that is waiting.  A file that
   cannot be written keeps the editor open and names the file; a window whose
   text came from a pipe has no file, so the editor stays open and the status
-  row names the key that opens Save As.  Rows: tests/test_editor_end.py,
+  row names the key that opens Save As.  The wastebasket question is now a
+  check box of that box, "Empty the wastebasket (N entries)", off unless you
+  tick it, instead of a "Delete Directory" question after every window was
+  closed (Cancel there left an empty desk); "delete at exit" still empties it
+  without asking.  Rows: tests/test_editor_end.py,
   tests/test_editor_end_evidence.py.
 
 * A mistyped assistant answer timeout no longer changes how long the editor

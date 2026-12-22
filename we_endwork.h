@@ -103,7 +103,9 @@ typedef enum {
    @save_shown is 1 when a SAVED kind is pending, so the box shows the button
    that saves; @default_answer is the button Enter takes, which is never one
    that loses work; @choice is the check box's state, which the box reads out
-   to the user and writes back with the answer. */
+   to the user and writes back with the answer; @choice_at is the line of the
+   CHOICE kind, which the box shows as that check box instead of as text, or
+   -1 when no CHOICE kind is pending. */
 typedef struct {
  WpeEndworkForm form;
  const char *title;
@@ -113,6 +115,7 @@ typedef struct {
  int save_shown;
  WpeEndworkAnswer default_answer;
  int choice;
+ int choice_at;
 } WpeEndworkQuestion;
 
 /* The box: shows @question and returns what the user chose.  NULL takes the

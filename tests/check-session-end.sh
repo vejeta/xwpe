@@ -998,6 +998,107 @@ c10_scan() {
   c10_register_scan "$1"
 }
 
+# C11, the quit asks before it does anything.  c11_scan DIR prints one line
+# per offender:
+#  (a) in e_quit (we_fl_fkt.c) no statement before the call of
+#      wpe_endwork_ask is a call: the debugger, the windows and the options
+#      are not touched until the user has answered (a declaration, even an
+#      extern one, is no call);
+#  (b) e_quit opens no box of its own (e_message, e_error and the other box
+#      openers): the one question is the owner's, and a quit that asks twice
+#      is the defect this clause is about; the same for the count, say and
+#      keep functions of the kinds, which only read, say or write quietly;
+#  (c) e_quit does not call e_window_close, which asks its own question: it
+#      closes with e_window_close_answered, after the one question said GO;
+#  (d) WpeQuitWastebasket is named nowhere: the wastebasket is a kind of the
+#      one question, and what "delete at exit" removes goes after GO.
+C11_BOXES="e_message e_message_series e_message_default_no e_error e_error_run e_add_arguments"
+
+C11_QUIT_AWK='
+function c11_boxed(stmt, names,   n, k, parts) {
+  n = split(names, parts, " ")
+  for (k = 1; k <= n; k++) {
+    scan_calls(stmt, parts[k])
+    if (call_n > 0) return parts[k]
+  }
+  return ""
+}
+
+# The name of the first call in STMT that is not a keyword or sizeof, or "".
+function c11_first_call(stmt,   rest, nm) {
+  rest = stmt
+  gsub(/sizeof[ \t]*\(/, "(", rest)
+  while (match(rest, /[A-Za-z_][A-Za-z0-9_]*[ \t]*\(/)) {
+    nm = substr(rest, RSTART, RLENGTH); sub(/[ \t]*\($/, "", nm)
+    if (nm != "if" && nm != "while" && nm != "for" && nm != "switch" && nm != "return")
+      return nm
+    rest = substr(rest, RSTART + RLENGTH)
+  }
+  return ""
+}
+
+BEGIN { blank_incom = 0 }
+{ code[FNR] = blank_c($0, 0); total = FNR }
+END {
+  index_functions()
+  if (mode == "quit") {
+    if (!("e_quit" in defined)) { print "C11: e_quit is not in " base_name " (the scan is blind)"; exit }
+    statements_of("e_quit")
+    ask = 0
+    for (i = 1; i <= ns && !ask; i++) {
+      scan_calls(text[i], "wpe_endwork_ask")
+      if (call_n > 0) ask = i
+    }
+    if (!ask) print "C11: " base_name ": e_quit does not call wpe_endwork_ask"
+    for (i = 1; i <= ns; i++) {
+      first = c11_first_call(text[i])
+      if (ask && i < ask && first != "")
+        printf "C11: %s:%d: e_quit calls %s before the question: nothing is done until the user has answered\n", base_name, sline[i], first
+      box = c11_boxed(text[i], boxes)
+      if (box != "")
+        printf "C11: %s:%d: e_quit opens its own box with %s: the one question belongs to the end-work owner\n", base_name, sline[i], box
+      scan_calls(text[i], "e_window_close")
+      if (call_n > 0)
+        printf "C11: %s:%d: e_quit calls e_window_close, which asks its own question: close with e_window_close_answered after GO\n", base_name, sline[i]
+    }
+  } else {
+    n = split(kindfns, fns, " ")
+    for (k = 1; k <= n; k++) {
+      if (!(fns[k] in defined)) continue
+      statements_of(fns[k])
+      for (i = 1; i <= ns; i++) {
+        box = c11_boxed(text[i], boxes)
+        if (box != "")
+          printf "C11: %s:%d: %s, a count, say or keep of a kind, opens a box with %s: those only read, say or write quietly\n", base_name, sline[i], fns[k], box
+      }
+    }
+  }
+}
+'
+
+c11_scan() {
+  dir=$1
+  [ -f "$dir/we_fl_fkt.c" ] || { echo "C11: we_fl_fkt.c not found under $dir (the scan is blind)"; return; }
+  awk -v base_name=we_fl_fkt.c -v mode=quit -v boxes="$C11_BOXES" \
+    "$BLANK_C$AWK_COMMON$C11_QUIT_AWK" "$dir/we_fl_fkt.c"
+  kindfns=$(cat "$dir"/*.c | grep -oE '\.(count|say|keep)[[:space:]]*=[[:space:]]*[A-Za-z_][A-Za-z0-9_]*' |
+    sed 's/.*=[[:space:]]*//' | sort -u | tr '\n' ' ')
+  for path in "$dir"/*.c; do
+    [ -f "$path" ] || continue
+    awk -v base_name="$(basename "$path")" -v mode=kinds -v boxes="$C11_BOXES" -v kindfns="$kindfns" \
+      "$BLANK_C$AWK_COMMON$C11_QUIT_AWK" "$path"
+  done
+  for path in "$dir"/*.c "$dir"/*.h; do
+    [ -f "$path" ] || continue
+    awk -v base_name="$(basename "$path")" "$BLANK_C"'
+      BEGIN { blank_incom = 0 }
+      { line = blank_c($0, 0) }
+      line ~ /(^|[^A-Za-z0-9_])WpeQuitWastebasket([^A-Za-z0-9_]|$)/ {
+        printf "C11: %s:%d: WpeQuitWastebasket is named here: the wastebasket is a kind of the one question\n", base_name, FNR
+      }' "$path"
+  done
+}
+
 # The allow file: lines read by C9 (C9|file|count|reason|revisit); a line of
 # another clause, or one that is not whole, is refused.
 check_allow() {
@@ -1575,6 +1676,7 @@ selftest() {
   selftest_c8_objects
   selftest_c9
   selftest_c10
+  selftest_c11
 }
 
 # ---- the fixtures of C1 ----------------------------------------------------
@@ -2016,6 +2118,87 @@ selftest_c10() {
     problem "canary C10 file-missing: not named (the clause is blind)"
 }
 
+# The C11 fixtures: a quit that asks first and closes with the answered
+# close, a file of kinds whose count, say and keep only read.  A marker
+# comment is replaced by an offender.
+c11_fixture_tree() {
+  mkdir -p "$1"
+  cat > "$1/we_fl_fkt.c" <<'EOF'
+/* WpeQuitWastebasket is named in this comment only */
+int e_quit(FENSTER *f)
+{
+ int i;
+ ECNT *cn = f->ed;
+#ifdef DEBUGGER
+ extern int rfildes[], e_d_swtch;
+#endif
+/*PLANT:before*/
+ if (wpe_endwork_ask() != WPE_ENDWORK_GO)
+  return(WPE_ESC);
+#ifdef DEBUGGER
+ e_d_quit_basic(f);
+#endif
+/*PLANT:after*/
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_window_close_answered(cn->f[cn->mxedt]) == WPE_CLOSE_KEPT)
+   return(WPE_ESC);
+ WpeExit(0);
+ return(0);
+}
+EOF
+  cat > "$1/we_kinds.c" <<'EOF'
+static int k_count(void)
+{
+ return(1);
+/*PLANT:count*/
+}
+static void k_say(char *out, size_t n, int count)
+{
+ (void)wpe_fmt_shown(out, n, "x");
+}
+static const WpeEndworkKind k = { .id = "k", .count = k_count, .say = k_say };
+EOF
+}
+
+# c11_canary NAME MARKER TEXT WORD - the clean C11 tree with the marker
+# replaced by TEXT must be named with WORD.
+c11_canary() {
+  name=$1; marker=$2; text=$3; word=$4
+  canaries_run=$((canaries_run + 1))
+  c11_fixture_tree "$WORK/fx11-case"
+  for path in "$WORK/fx11-case"/*.c; do
+    awk -v m="/*PLANT:$marker*/" -v t="$text" 'index($0, m) { print t; next } { print }' "$path" > "$path.new"
+    mv "$path.new" "$path"
+  done
+  c11_scan "$WORK/fx11-case" > "$WORK/fx11-case.out"
+  grep -q -F "$word" "$WORK/fx11-case.out" ||
+    problem "canary C11 $name: not named with \"$word\" (the clause is blind)"
+}
+
+selftest_c11() {
+  CLAUSE=C11
+  c11_fixture_tree "$WORK/fx11-clean"
+  c11_scan "$WORK/fx11-clean" > "$WORK/fx11-clean.out"
+  if [ -s "$WORK/fx11-clean.out" ]; then
+    problem "selftest: the clean C11 fixtures are named (the clause is noisy):"
+    cat "$WORK/fx11-clean.out" >> "$WORK/problems"
+  fi
+  c11_canary debugger-before-the-question before ' e_d_quit_basic(f);' "calls e_d_quit_basic before the question"
+  c11_canary close-before-the-question before ' e_window_close_answered(cn->f[1]);' "calls e_window_close_answered before the question"
+  c11_canary box-in-the-quit after ' e_message(1, "Quit?", f);' "opens its own box with e_message"
+  c11_canary error-box-in-the-quit after ' e_error("x", 0, f->fb);' "opens its own box with e_error"
+  c11_canary close-with-its-own-question after ' e_window_close(cn->f[1]);' "calls e_window_close, which asks"
+  c11_canary wastebasket-named after ' WpeQuitWastebasket(f);' "WpeQuitWastebasket is named here"
+  c11_canary box-in-a-count count ' e_message(0, "x", 0);' "a count, say or keep of a kind, opens a box"
+  # A scan that cannot find what it checks must fail, not pass.
+  canaries_run=$((canaries_run + 1))
+  c11_fixture_tree "$WORK/fx11-blind"
+  rm "$WORK/fx11-blind/we_fl_fkt.c"
+  c11_scan "$WORK/fx11-blind" > "$WORK/fx11-case.out"
+  grep -q -F "we_fl_fkt.c not found" "$WORK/fx11-case.out" ||
+    problem "canary C11 file-missing: not named (the clause is blind)"
+}
+
 # What this run could not do: said at the end with status 77, never passed.
 SKIPPED=
 
@@ -2033,7 +2216,7 @@ real_objects() {
 check_allow
 
 if [ -z "$SELFTEST_ONLY" ]; then
-  { c1_scan "$SRCDIR"; c5_scan "$SRCDIR"; c6_scan "$SRCDIR"; c8_source_scan "$SRCDIR"; c9_scan "$SRCDIR"; c10_scan "$SRCDIR"; real_objects; } > "$WORK/real.out"
+  { c1_scan "$SRCDIR"; c5_scan "$SRCDIR"; c6_scan "$SRCDIR"; c8_source_scan "$SRCDIR"; c9_scan "$SRCDIR"; c10_scan "$SRCDIR"; c11_scan "$SRCDIR"; real_objects; } > "$WORK/real.out"
   cat "$WORK/real.out" >> "$WORK/problems"
 fi
 selftest
@@ -2047,5 +2230,5 @@ if [ -n "$SKIPPED" ]; then
   echo "check-session-end: SKIP,$SKIPPED the source halves and their canaries passed"
   exit $SKIP
 fi
-echo "check-session-end: ok (C1, C5, C6, C8, C9, C10, $canaries_run canaries)"
+echo "check-session-end: ok (C1, C5, C6, C8, C9, C10, C11, $canaries_run canaries)"
 exit 0

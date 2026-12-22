@@ -866,6 +866,13 @@ the cursor where it was, a debug session at its stop, a running build
 still running.
 @end table
 
+When the wastebasket holds entries and Options > File Manager says to
+prompt, the same box carries a check box, @samp{Empty the wastebasket (N
+entries)}, off unless you tick it with @kbd{E}.  The entries are deleted
+only after you answer, and only if it is ticked.  With the option to
+empty it automatically, nothing is asked and the entries are deleted as
+the editor ends.
+
 If a file cannot be written, the box that reports it names the file, the
 editor stays open, and the files that were written are no longer waiting.
 A window whose text has no file (text that came from a pipe) cannot be

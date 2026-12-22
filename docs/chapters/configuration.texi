@@ -624,7 +624,10 @@ Always use symbolic links.
 
 @table @kbd
 @item Alt-P
-Prompt to delete the wastebasket contents on exit.
+Prompt to delete the wastebasket contents on exit.  The question is a
+check box, @samp{Empty the wastebasket (N entries)}, in the one box
+@kbd{Alt-X} asks (@kbd{E} ticks it), off unless you tick it, so nothing
+is deleted by a quit that just presses a button.
 @item Alt-E
 Automatically empty the wastebasket on exit.
 @item Alt-L

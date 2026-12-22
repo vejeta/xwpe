@@ -280,3 +280,89 @@ def test_an_unwritten_project_list_follows_the_answer(tmp_path, answer):
         assert "extra.c" not in text, text
     else:
         assert text == PRJ_TEXT, text
+
+
+BASKET_LINE = "Empty the wastebasket (1 entry)"
+DELETE_AT_EXIT_RC = "[General]\nOptions1 : 4196\n"   # the default file options, "delete at exit"
+
+
+def _basket(tmp_path):
+    """The wastebasket below the session's HOME, with one entry in it."""
+    basket = tmp_path / ".wastebasket"
+    basket.mkdir()
+    (basket / "old.txt").write_text("gone\n")
+    return basket
+
+
+def _entries(basket):
+    """The names the wastebasket holds, [] when it is not there."""
+    try:
+        return sorted(os.listdir(str(basket)))
+    except OSError:
+        return []
+
+
+# @scenario SC-editor-end-09
+def test_the_wastebasket_check_box_is_off_and_keeps_the_entries(tmp_path):
+    """Entries in the wastebasket and the option "prompt": Quit shows the box
+    with the check box off, and Quit without ticking it ends the editor and
+    leaves every entry."""
+    basket = _basket(tmp_path)
+    with WpeSession(str(tmp_path), "int a;\n", wait=1.5) as w:
+        w.menu(ALT.FILE, "q", delay=0.0)
+        assert wait_until(w, lambda: BASKET_LINE in _blob(w), ASK_S,
+                          what="the quit box"), _blob(w)
+        assert "Delete Directory" not in _blob(w), _blob(w)
+        w.key("q", delay=0.4)
+        code = w.ended_within(EDITOR_END_S)
+    assert code == 0, code
+    assert _entries(basket) == ["old.txt"]
+
+
+# @scenario SC-editor-end-10
+def test_the_wastebasket_is_emptied_after_the_answer_not_before(tmp_path):
+    """The check box ticked (E) and Quit: the entries are still there while
+    the box is open and gone once the editor has ended."""
+    basket = _basket(tmp_path)
+    with WpeSession(str(tmp_path), "int a;\n", wait=1.5) as w:
+        w.menu(ALT.FILE, "q", delay=0.0)
+        assert wait_until(w, lambda: BASKET_LINE in _blob(w), ASK_S,
+                          what="the quit box"), _blob(w)
+        w.key("e", delay=0.4)
+        assert _entries(basket) == ["old.txt"]
+        w.key("q", delay=0.4)
+        code = w.ended_within(EDITOR_END_S)
+    assert code == 0, code
+    assert _entries(basket) == []
+
+
+# @scenario SC-editor-end-11
+def test_delete_at_exit_asks_nothing_and_empties_the_wastebasket(tmp_path):
+    """The option "delete at exit" and nothing else pending: no box, the
+    entries are removed as the editor ends."""
+    basket = _basket(tmp_path)
+    (tmp_path / "xwperc").write_text(DELETE_AT_EXIT_RC)
+    with WpeSession(str(tmp_path), "int a;\n", wait=1.5) as w:
+        w.menu(ALT.FILE, "q", delay=0.0)
+        code = w.ended_within(EDITOR_END_S)
+        assert BASKET_LINE not in _blob(w), _blob(w)
+    assert code == 0, code
+    assert _entries(basket) == []
+
+
+# @scenario SC-editor-end-12
+def test_a_changed_file_and_the_wastebasket_are_one_box(tmp_path):
+    """An unsaved file and entries in the wastebasket: one box with both,
+    and Save all and quit writes the file and leaves the entries."""
+    basket = _basket(tmp_path)
+    with WpeSession(str(tmp_path), "int a;\n", wait=1.5) as w:
+        w.key("X", delay=0.4)
+        w.menu(ALT.FILE, "q", delay=0.0)
+        assert wait_until(w, lambda: BASKET_LINE in _blob(w), ASK_S,
+                          what="the quit box"), _blob(w)
+        assert "1 file has unsaved changes" in _blob(w), _blob(w)
+        w.key("s", delay=0.4)
+        code = w.ended_within(EDITOR_END_S)
+    assert code == 0, code
+    assert (tmp_path / "t.c").read_text() == "Xint a;\n"
+    assert _entries(basket) == ["old.txt"]

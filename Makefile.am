@@ -3307,6 +3307,7 @@ EXTRA_DIST = \
   tests/harness/screen-owner/manifest.json \
   tests/harness/selection-mode/manifest.json \
   tests/harness/session-end/manifest.json \
+  tests/harness/editor-end/manifest.json \
   tests/harness/term-key-reader/manifest.json \
   tests/harness/terminal-owner/manifest.json \
   tests/harness/SPLIT-TEXTS.txt \
