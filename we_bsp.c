@@ -35,11 +35,17 @@
 #define BSP_READ_CHUNK 4096
 #define BSP_READS_MAX    64      /* reads per call, so a flood cannot hold the loop */
 #define BSP_TIMEOUT_FMT "%s did not answer `%s` within %ld s"
+#define BSP_SAID_MAX   240       /* the end of the launcher's own words kept */
+#define BSP_ENDED_FMT  "The build server ended before it answered: %s"
+#define BSP_ENDED_BARE "The build server ended before it answered."
+#define BSP_RESTART_LINE \
+ "The build server ended before it answered; starting it once more."
 
 struct e_bsp_session {
  WpeChild     launcher;       /* the BSP server's launcher (scala-cli bsp)  */
  int          in_fd;          /* write requests to the server's stdin      */
  int          out_fd;         /* read responses from the server's stdout   */
+ int          said_fd;        /* its stderr, read without waiting, or -1   */
  e_dap_reader rd;             /* incoming frame reassembly (reused from DAP)*/
  int          id;             /* JSON-RPC id counter                       */
  int          input_lost;     /* a message could not be handed to it       */
@@ -67,7 +73,14 @@ struct e_bsp_session {
  int          closing;        /* e_bsp_close gives the start up            */
  e_bsp_started_fn done;
  void        *done_ctx;
+ /* A launcher that ends before its first answer is started once more. */
+ WpeStartPlan *plan;          /* what started it, kept for the second start */
+ int          answered;       /* the server has answered a request         */
+ int          retried;        /* the launcher was started a second time    */
+ char         said[BSP_SAID_MAX]; /* the end of what its error stream said */
 };
+
+static void bsp_drain_said(e_bsp_session *b);   /* (below) */
 
 /* ---- transport --------------------------------------------------------- */
 
@@ -311,6 +324,7 @@ static void bsp_answered(e_bsp_session *b, struct json_object *m)
  ans.text = text ? strdup(text) : NULL;
  ans.len = ans.text ? strlen(ans.text) : 0;
  ans.error = json_object_object_get_ex(m, "error", NULL);
+ b->answered = 1;
  if (ans.error)
   bsp_error_of(b, m);
  bsp_out_take(b, &fn, &ctx);
@@ -342,6 +356,7 @@ int e_bsp_read_now(e_bsp_session *b)
 
  if (!b || b->out_fd < 0)
   return 0;
+ bsp_drain_said(b);
  while (!b->eof && reads++ < BSP_READS_MAX)
  {
   char buf[BSP_READ_CHUNK];
@@ -610,7 +625,7 @@ static int bsp_spawn(e_bsp_session *b, WpeStartPlan *plan)
  memset(&io, 0, sizeof io);
  io.io = WPE_CHILD_IO_PIPES;
  io.group = WPE_CHILD_OWN_SESSION;
- io.stderr_to_null = 1;
+ io.stderr_nonblocking = 1;      /* read by bsp_drain_said, never waited on */
  io.signal_leader_only = 1;
  io.tty_fd = WPE_CHILD_NO_FD;
  io.side_pty_slave = WPE_CHILD_NO_FD;
@@ -619,7 +634,67 @@ static int bsp_spawn(e_bsp_session *b, WpeStartPlan *plan)
   return -1;
  b->in_fd = b->launcher.in_fd;
  b->out_fd = b->launcher.out_fd;
+ b->said_fd = b->launcher.err_fd;
+ b->said[0] = '\0';
  return 0;
+}
+
+/**
+ * bsp_drain_said - Keep the end of what the launcher says on its error
+ * stream, without waiting.
+ * @b: the session.
+ *
+ * The launcher's own words are what the user needs when it ends before it
+ * answers (a lock held by another editor, a missing cache folder).  Only
+ * the last BSP_SAID_MAX bytes are kept, so a long progress report costs
+ * nothing, and reading it keeps the launcher from filling the pipe.
+ */
+static void bsp_drain_said(e_bsp_session *b)
+{
+ char buf[BSP_READ_CHUNK];
+ ssize_t n;
+ size_t len, drop;
+
+ if (b->said_fd < 0)
+  return;
+ while ((n = read(b->said_fd, buf, sizeof buf)) > 0)
+ {
+  if ((size_t)n >= BSP_SAID_MAX)
+  {
+   memcpy(b->said, buf + n - (BSP_SAID_MAX - 1), BSP_SAID_MAX - 1);
+   b->said[BSP_SAID_MAX - 1] = '\0';
+   continue;
+  }
+  len = strlen(b->said);
+  if (len + (size_t)n >= BSP_SAID_MAX)
+  {
+   drop = len + (size_t)n - (BSP_SAID_MAX - 1);
+   memmove(b->said, b->said + drop, len - drop);
+   len -= drop;
+  }
+  memcpy(b->said + len, buf, (size_t)n);
+  b->said[len + (size_t)n] = '\0';
+ }
+}
+
+/**
+ * bsp_said_line - The last whole line the launcher said, trimmed.
+ * @b: the session; @out, @n: receive it, empty when it said nothing.
+ */
+static void bsp_said_line(const e_bsp_session *b, char *out, size_t n)
+{
+ size_t end = strlen(b->said), start;
+
+ while (end > 0 && (b->said[end - 1] == '\n' || b->said[end - 1] == '\r' ||
+                    b->said[end - 1] == ' '))
+  end--;
+ start = end;
+ while (start > 0 && b->said[start - 1] != '\n')
+  start--;
+ if (end - start >= n)
+  start = end - (n - 1);
+ memcpy(out, b->said + start, end - start);
+ out[end - start] = '\0';
 }
 
 /* ---- handshake helpers ------------------------------------------------- */
@@ -908,21 +983,118 @@ static const E_D_STEP bsp_start_steps[] = {
  { NULL, NULL }
 };
 
+static int bsp_restart(e_bsp_session *b);   /* (below) */
+
+/**
+ * bsp_ended_early - Did the launcher end before it ever answered?
+ * @b: the session.
+ * Return: 1 when its output closed and no request was answered.
+ */
+static int bsp_ended_early(const e_bsp_session *b)
+{
+ return b->eof && !b->answered && !b->closing;
+}
+
+/**
+ * bsp_say_ended - Make the start's failure the launcher's end, with its own
+ * last words when it said any.
+ * @b: the session.
+ */
+static void bsp_say_ended(e_bsp_session *b)
+{
+ char line[BSP_SAID_MAX];
+
+ bsp_drain_said(b);
+ bsp_said_line(b, line, sizeof line);
+ if (line[0])
+  snprintf(b->err, sizeof b->err, BSP_ENDED_FMT, line);
+ else
+  snprintf(b->err, sizeof b->err, "%s", BSP_ENDED_BARE);
+}
+
 /**
  * bsp_start_finished - The chain ended: tell the owner, unless the start
- * was given up by e_bsp_close (then nobody waits for it any more).
+ * was given up by e_bsp_close (then nobody waits for it any more).  A
+ * launcher that ended before its first answer is started once more first.
  */
 static void bsp_start_finished(const E_D_CHAIN_END *end, void *ctx)
 {
  e_bsp_session *b = ctx;
  int good = end->ok && !b->failed;
 
+ if (!good && bsp_ended_early(b))
+ {
+  if (!b->retried && bsp_restart(b))
+   return;                      /* the chain runs again on a new launcher */
+  bsp_say_ended(b);
+ }
  b->starting = 0;
  if (!good && !b->err[0])
   snprintf(b->err, sizeof b->err, "the build server did not start");
  if (b->closing || !b->done)
   return;
  b->done(good, b->done_ctx);
+}
+
+/**
+ * bsp_run_chain - Run the start's requests on the launcher now running.
+ * @b: the session.
+ * Return: 1 while the chain runs, 0 when it ended at once.
+ */
+static int bsp_run_chain(e_bsp_session *b)
+{
+ E_D_REQUESTER via;
+
+ b->starting = 1;
+ memset(&via, 0, sizeof via);   /* no notice: the server says its own b->err */
+ via.request = bsp_req_request;
+ via.name = BSP_LAUNCHER_WHAT;
+ via.engine = b;
+ e_d_chain_run(&via, bsp_start_steps, b, bsp_start_finished);
+ return b->starting;
+}
+
+/**
+ * bsp_restart - The launcher ended before its first answer: start it once
+ * more, and say so in Messages.
+ * @b: the session.
+ *
+ * What the user gets: a launcher that lost a race (a lock another editor held
+ * for a moment, a cache being filled) does not cost them the debug start;
+ * only a second end is the failure.  The fresh launcher is started from the
+ * plan the user already approved, so nothing is asked again.
+ * Return: 1 when the start runs again, 0 when it cannot.
+ */
+static int bsp_restart(e_bsp_session *b)
+{
+ b->retried = 1;
+ if (!b->plan)
+  return 0;
+ bsp_drain_said(b);
+ if (b->in_fd >= 0)
+  wpe_fd_close(b->in_fd);
+ if (b->out_fd >= 0)
+  close(b->out_fd);
+ if (b->said_fd >= 0)
+  close(b->said_fd);
+ wpe_child_end_detached(&b->launcher, SIGTERM);
+ e_dap_reader_free(&b->rd);
+ e_dap_reader_init(&b->rd);
+ bsp_stage_clear(b);
+ b->in_fd = b->out_fd = b->said_fd = -1;
+ b->eof = b->input_lost = 0;
+ b->out_id = BSP_NO_ID;
+ b->failed = 0;
+ b->err[0] = '\0';
+ if (bsp_spawn(b, b->plan) != 0)
+ {
+  snprintf(b->err, sizeof b->err, "could not start the BSP server");
+  return 0;
+ }
+ if (b->rio && b->rio->message)
+  b->rio->message(BSP_RESTART_LINE, b->rio->io);
+ bsp_run_chain(b);    /* a chain that ends at once has told its owner */
+ return 1;
 }
 
 /* Spawn the BSP server from its connection-file argv, cwd = rootdir. */
@@ -955,17 +1127,16 @@ static e_bsp_session *bsp_session_spawn(const char *rootdir, char *errbuf, size_
  if (!b)
  {  wpe_startplan_free(plan);  return NULL;  }
  e_dap_reader_init(&b->rd);
- b->in_fd = b->out_fd = -1;
+ b->in_fd = b->out_fd = b->said_fd = -1;
  b->out_id = BSP_NO_ID;
  snprintf(b->rootdir, sizeof b->rootdir, "%s", rootdir);
+ b->plan = plan;                /* kept: a second start needs it */
  if (bsp_spawn(b, plan) != 0)
  {
-  wpe_startplan_free(plan);
   if (errbuf) snprintf(errbuf, errsz, "could not start the BSP server");
   e_bsp_close(b);
   return NULL;
  }
- wpe_startplan_free(plan);
  return b;
 }
 
@@ -976,7 +1147,6 @@ e_bsp_session *e_bsp_start_async(const char *workdir, const E_D_REQ_IO *io,
                                  char *errbuf, size_t errsz)
 {
  e_bsp_session *b;
- E_D_REQUESTER via;
  char rootdir[WPE_PATH_SIZE];
 
  if (errbuf && errsz)
@@ -987,12 +1157,7 @@ e_bsp_session *e_bsp_start_async(const char *workdir, const E_D_REQ_IO *io,
  if (!b)
   return NULL;
  b->rio = io;
- b->starting = 1;
- memset(&via, 0, sizeof via);   /* no notice: the server says its own b->err */
- via.request = bsp_req_request;
- via.name = BSP_LAUNCHER_WHAT;
- via.engine = b;
- e_d_chain_run(&via, bsp_start_steps, b, bsp_start_finished);
+ bsp_run_chain(b);
  if (!b->starting)
  {
   /* The first request could not even go out: the caller hears it here,
@@ -1074,7 +1239,10 @@ void e_bsp_close(e_bsp_session *b)
   wpe_fd_close(b->in_fd);          /* what still waits for it goes too */
  if (b->out_fd >= 0)
   close(b->out_fd);
+ if (b->said_fd >= 0)
+  close(b->said_fd);
  wpe_child_end_detached(&b->launcher, SIGTERM);
  e_dap_reader_free(&b->rd);
+ wpe_startplan_free(b->plan);
  free(b);
 }

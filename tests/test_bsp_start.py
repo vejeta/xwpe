@@ -32,6 +32,7 @@ GONE_S = 8                        # the owner's grace, the kill grace, slack
 STUB_PID = "bsp-stub.pid"
 STUB_LOG = "bsp-stub.log"
 STUB_RELEASE = "bsp-stub.release"
+STUB_STARTS = "bsp-stub.starts"
 RELEASE_LINE = b"go\n"
 # The status row keeps the end of a line too long for it, so the check is on
 # the part that names the server and the request.
@@ -51,6 +52,20 @@ def note(text):
     with open(os.path.join(here, %(log)r), "a") as fh:
         fh.write(text + "\n")
 
+count_path = os.path.join(here, %(count)r)
+try:
+    with open(count_path) as fh:
+        count = int(fh.read() or 0)
+except OSError:
+    count = 0
+count += 1
+with open(count_path, "w") as fh:
+    fh.write(str(count))
+note("START " + str(count))
+if count <= %(ends)d:
+    sys.stderr.write(%(words)r + "\n")
+    sys.stderr.flush()
+    sys.exit(1)
 with open(os.path.join(here, %(pid)r), "w") as fh:
     fh.write(str(os.getpid()))
 release_path = os.path.join(here, %(release)r)
@@ -130,15 +145,19 @@ def _stub_pid(tmp_path):
         return 0
 
 
-def _project(tmp_path):
-    """The stand-ins and the project's `.bsp` file; the editor's PATH."""
+def _project(tmp_path, ends=0, words=""):
+    """The stand-ins and the project's `.bsp` file; the editor's PATH.  The
+    build server ends at once, saying @words on its error stream, its first
+    @ends starts."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     server = str(bindir / "fake-bsp")
     _write_executable(server, FAKE_BSP % {"python": sys.executable,
                                           "dir": str(tmp_path),
                                           "log": STUB_LOG, "pid": STUB_PID,
-                                          "release": STUB_RELEASE})
+                                          "release": STUB_RELEASE,
+                                          "count": STUB_STARTS, "ends": ends,
+                                          "words": words})
     _write_executable(str(bindir / "scala-cli"), FAKE_SCALA_CLI)
     bsp = tmp_path / ".bsp"
     bsp.mkdir()
@@ -216,3 +235,52 @@ def test_scala_debug_start_keeps_keys_while_the_build_server_answers(tmp_path):
     finally:
         _release_the_stub(tmp_path)
         _end_the_stub(tmp_path)
+
+
+RESTARTED = "The build server ended before it answered; starting it once more."
+LAUNCHER_WORDS = "launcher says: no coursier cache"
+GIVEN_UP = "The build server ended before it answered: " + LAUNCHER_WORDS
+
+
+def _starts(tmp_path):
+    return _stub_log(tmp_path).count("START ")
+
+
+# @scenario SC-debug-93
+def test_a_launcher_that_ends_before_its_first_answer_is_started_once_more(
+        tmp_path):
+    """The launcher ends at once the first time (scala-cli while another
+    editor held its lock, say): the editor starts it once more by itself and
+    says so in Messages, and the second one gets the start going."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, ends=1,
+                                           words=LAUNCHER_WORDS)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "REQ build/initialize"
+                             in _stub_log(tmp_path), ASKED_S), \
+                "the second start should be asked its first request " \
+                "(log %r):\n%s" % (_stub_log(tmp_path), _screen(w))
+            assert _starts(tmp_path) == 2, _stub_log(tmp_path)
+            assert _wait_for(w, lambda: RESTARTED in _screen(w), SAID_S), \
+                "Messages should say the launcher is started once more:\n%s" \
+                % _screen(w)
+            assert w.alive(), "the editor ended"
+    finally:
+        _release_the_stub(tmp_path)
+        _end_the_stub(tmp_path)
+
+
+# @scenario SC-debug-93
+def test_a_launcher_that_ends_twice_fails_with_its_own_words(tmp_path):
+    """The launcher ends before its first answer both times: the second end
+    is the failure, the box gives the launcher's own words, and the editor
+    started it no third time."""
+    with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                    env_extra=_project(tmp_path, ends=9,
+                                       words=LAUNCHER_WORDS)) as w:
+        w.key(CTRL_G, "r", delay=0.8)
+        assert _wait_for(w, lambda: LAUNCHER_WORDS in _screen(w), ASKED_S), \
+            "the box should give the launcher's words:\n%s" % _screen(w)
+        assert _starts(tmp_path) == 2, _stub_log(tmp_path)
+        assert w.alive(), "the editor ended"

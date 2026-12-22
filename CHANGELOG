@@ -38,6 +38,10 @@ Bugs fixed in 1.6.x:
   of a wrapped line with a breakpoint on the line below, a Return at a wrap, a
   breakpoint set, then Ctrl-U.  The breakpoint now leaves with the change and
   comes back with Ctrl-U.
+* A Scala debug start whose launcher (scala-cli) ended before its first answer
+  failed at once.  The editor now starts it once more by itself and says so in
+  Messages; a second end is the failure, and the box gives the launcher's own
+  last words.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.

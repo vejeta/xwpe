@@ -11668,6 +11668,20 @@ static FENSTER *e_d_bsp_window(void)
 }
 
 /**
+ * e_d_bsp_message - A line about the build server's start for Messages, such
+ * as that its launcher is being started once more.
+ * @msg: the line; @io: unused.
+ */
+static void e_d_bsp_message(const char *msg, void *io)
+{
+ char line[E_D_BSP_ERR_MAX];
+
+ (void)io;
+ snprintf(line, sizeof line, "%s", msg);
+ e_d_p_message(line, e_d_bsp_window(), 1);
+}
+
+/**
  * e_d_bsp_waiting - "waiting for the build server to answer
  * `buildTarget/compile` ... 12s (Esc cancels)" on the status row.
  * @cmd, @secs: what is waited for and since when; @io: unused.
@@ -11777,6 +11791,26 @@ static void e_d_bsp_arm_timer(int which, long ms, void *io)
  * e_d_bsp_on_readable - The build server wrote: its answer sends the next
  * request, or ends the start.
  */
+/**
+ * e_d_bsp_follow_launcher - The loop reads the launcher that runs now: the
+ * owner starts a second one when the first ended before it answered, and
+ * its output is another descriptor.
+ */
+static void e_d_bsp_on_readable(int fd, void *data);   /* (below) */
+
+static void e_d_bsp_follow_launcher(void)
+{
+ int fd = e_bsp_fd(e_d_bsp.b);
+
+ if (fd < 0 || fd == e_d_bsp.fd || e_d_bsp.fd == E_D_BSP_NO_FD)
+  return;
+ wpe_fd_del(e_d_bsp.fd);
+ e_d_bsp.fd = E_D_BSP_NO_FD;
+ if (e_fd_watch(fd, POLLIN, e_d_bsp_on_readable, NULL,
+                "the build server's answers") == 0)
+  e_d_bsp.fd = fd;
+}
+
 static void e_d_bsp_on_readable(int fd, void *data)
 {
  (void)fd;
@@ -11784,6 +11818,7 @@ static void e_d_bsp_on_readable(int fd, void *data)
  if (!e_d_bsp.b)
   return;
  e_bsp_read_now(e_d_bsp.b);
+ e_d_bsp_follow_launcher();
  e_d_bsp_after();
 }
 
@@ -12109,6 +12144,7 @@ static int e_d_bsp_begin(FENSTER *f, const char *dir)
  e_d_bsp.io.arm_timer = e_d_bsp_arm_timer;
  e_d_bsp.io.waiting = e_d_bsp_waiting;
  e_d_bsp.io.notice = e_d_bsp_notice;
+ e_d_bsp.io.message = e_d_bsp_message;
  e_d_bsp.io.name = E_D_BSP_NAME;
  for (i = 0; i < E_D_TIMERS; i++)
   e_d_bsp.timer[i] = E_D_BSP_NO_TIMER;
