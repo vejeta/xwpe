@@ -38,6 +38,7 @@ Blocks, the clipboard, Search > Replace and the option dialog are in
 again, Go to Line, a second window, the mouse, and the files Ctrl-K R and W
 read and write; those keys are not actions of this model.
 """
+import difflib
 import unicodedata
 
 HARD = "H"
@@ -159,7 +160,10 @@ HELP = "help.xwpe_eng"
 EDITOR = "docs/chapters/editor.texi"
 COMPAT = "docs/chapters/compatibility.texi"
 DECIDED_ONE_STEP = "user's decision 2026-11-12: one Ctrl-U per user action"
-DESIGN_ONE_STEP = "DESIGN-edit-model.md 1.4 rule 2: one user action is one step"
+DECIDED_UNDO_CURSOR = ("decision D283: the editor is right, as 1.5.30a does it "
+                       "(REVIEW-undo-layout.md R13); the manual's own words, "
+                       "editor.texi:121-128, where it speaks")
+DESIGN_ONE_STEP ="DESIGN-edit-model.md 1.4 rule 2: one user action is one step"
 # The rules that say, each for its own action, how many steps it is: where
 # one of them fired the general design rule is not offered beside it.
 ONE_STEP_RULES = ("enter_one_step", "tab_one_step", "backspace_indent_one_step",
@@ -365,9 +369,12 @@ _rule("redo_text", SOURCE_MANUAL, HELP + ":686",
 _rule("undo_line_cursor", SOURCE_MANUAL, EDITOR + ":117-119",
       "Undo of a deleted line puts the cursor and the block back as they "
       "were.", (F_CURSOR, F_MARKS))
-_rule("undo_cursor_snapshot", SOURCE_DESIGN, "this model: Undo as a snapshot",
-      "Undo puts the cursor where it was before the change, Redo where it was "
-      "after.", (F_CURSOR,))
+_rule("undo_cursor_behind_text", SOURCE_DECISION, DECIDED_UNDO_CURSOR,
+      "After the Undo or the Redo that brings text back (a deletion undone, a "
+      "typed run or a replaced selection redone, an action of several "
+      "pieces) the cursor stands behind that text and the block lies on it; "
+      "when the replay takes text out, the cursor stands where it began.",
+      (F_CURSOR,))
 _rule("undo_marks_live", SOURCE_CODE,
       "we_edit.c wpe_buffer_replay_on_shell, 'a' and 'p' records "
       "(1.5.30a we_edit.c:2260-2263)",
@@ -1656,6 +1663,10 @@ def _edit(st, action):
             st.undo[-1].undo_marks = sel
             st.undo[-1].rewrap = any(r.end == SOFT for r in before.rows[sel[0][0]:sel[1][0] + 1])
             st.undo[-1].undo_cursor = _selection_undo_cursor(before, sel)
+        elif name == "tab" and getattr(st, "tab_erased_to", None) is not None:
+            # the blanks Tab erased are its first piece, so the last one an
+            # Undo puts back: the cursor stands behind them, text changed or not
+            st.undo[-1].undo_cursor = st.tab_erased_to
 
 
 # The keys that replace a selection (Tab over several lines indents them).
@@ -1928,17 +1939,20 @@ def _tab(st, rows):
     s = rows.content(line)
     fk = _first_nospace(s)
     do_ai = False
+    st.tab_erased_to = None
     if fk > -1:
         if st.x > fk:
             do_ai = all(_isspace(c) for c in s[st.x:])
             if do_ai:
                 rows.del_nchar(st.x, line, len(s) - st.x)
+                st.tab_erased_to = (line, len(s))
         else:
             do_ai = True
     else:
         do_ai = True
         if len(s) > 0:
             rows.del_nchar(st.x, line, len(s) - st.x)
+            st.tab_erased_to = (line, len(s))
     if not do_ai:
         ins = b"\t"
     else:
@@ -2141,6 +2155,83 @@ def _keep_cursor(st, where):
     y = min(where[0], len(st.rows) - 1)
     x = where[1] if y == where[0] else len(st.rows[y].data)
     st.y, st.x = y, utf8_glyph_floor(st.rows[y].data, x)
+
+
+def _inserted_runs(from_rows, to_rows):
+    """The runs of text @to_rows holds that @from_rows lacks, as (start, end)
+    offsets in the text of @to_rows, in order: what a replay brought back.  A
+    block move gives one (where the block stands now); text taken out
+    somewhere else is no run."""
+    a, _ = _text_offsets(from_rows)
+    b, _ = _text_offsets(to_rows)
+    runs = []
+    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag in ("insert", "replace") and j2 > j1:
+            runs.append((j1, j2))
+    return runs
+
+
+# The line commands put the cursor back with the lines as they were (the
+# step's own snapshot, lines.py), so the text a replay brings back is not
+# where the cursor goes.
+LINE_COMMAND_STEPS = ("comment_toggle", "comment_add", "comment_remove", "move_line_up",
+                      "move_line_down", "duplicate_line", "duplicate_line_up", "unindent",
+                      # Return and Tab put text in: their Redo stands behind it
+                      # where the step's own state says, and the diff of the
+                      # text cannot tell where among equal blanks the break went
+                      "enter", "tab")
+
+
+# The help-file marks put the mark that ends the run in first, so the start
+# mark in text order is the action's last piece.
+HELP_MARK_STEPS = ("help_button", "help_highlight", "help_header")
+
+
+def _is_overwrite_step(step):
+    """Is the step a character typed over another (the editor's 'p' record)?
+    A key typed in overwrite mode at the end of a row inserts (an 'a'
+    record), so the text decides, not the mode."""
+    return (step.action.name == "type" and step.undo_marks is None
+            and _typed_bytes_taken_back(step) <= 0)
+
+
+def _cursor_follows_returned_text(step):
+    """Does the Undo or Redo of @step leave the cursor behind the text it
+    brings back?  Not for a deleted line (the manual: cursor and block as
+    they were), not for a character written over another (its record puts
+    the byte back where the cursor was) and not for the line commands."""
+    if step.line_record or step.action.name in LINE_COMMAND_STEPS:
+        return False
+    return not _is_overwrite_step(step)
+
+
+def _put_cursor_behind_returned_text(st, from_rows, to_rows, at=None, last_piece=False,
+                                     pieces_reversed=False):
+    """The cursor after a replay that changed @from_rows into @to_rows (now
+    the rows of @st).  The editor's replay goes piece by piece and the cursor
+    is where the last piece it replayed leaves it: behind the text that piece
+    brought back, or where the text it took out began.  An Undo replays the
+    pieces last to first, so its last piece is the action's first one; a Redo
+    ends on the action's last piece (@last_piece).  @pieces_reversed: the
+    action put its pieces in last to first (the help marks).  A single run
+    taken out keeps the cursor where the restored step left it, as @at, the
+    offset where the key acted, decides among equal bytes."""
+    b, starts = _text_offsets(to_rows)
+    sp = _span(from_rows, to_rows, at)
+    if sp is not None:
+        end = sp[1]
+    else:
+        ops = [o for o in difflib.SequenceMatcher(
+            None, _text_offsets(from_rows)[0], b, autojunk=False).get_opcodes()
+            if o[0] != "equal"]
+        if not ops or (len(ops) == 1 and ops[0][0] == "delete"):
+            return
+        use_last = last_piece != pieces_reversed
+        tag, _i1, _i2, j1, j2 = ops[-1 if use_last else 0]
+        end = j2 if tag in ("insert", "replace") else j1
+    y, x = _offset_point(to_rows, starts, end)
+    st.y, st.x = y, utf8_glyph_floor(to_rows[y].data, x)
+    st.fired.append("undo_cursor_behind_text")
 
 
 def _text_offsets(rows):
@@ -2349,20 +2440,24 @@ def _undo(st):
     st.save_known = False
     if step.undo_cursor is not None:
         st.y, st.x = step.undo_cursor
+    elif _cursor_follows_returned_text(step):
+        _put_cursor_behind_returned_text(st, step.after.rows, step.before.rows,
+                                         _acted_at(step),
+                                         pieces_reversed=step.action.name in HELP_MARK_STEPS)
     if step.rewrap:
         _rewrapped_replay(st)
     if _is_char_record(step) and step.undo_marks is None:
-        st.fired.extend(["undo_cursor_snapshot", "undo_marks_live"])
+        st.fired.extend(["undo_marks_live"])
         st.mb, st.me = live_marks
         _marks_moved_by_replay(st, step, live_rows, step.before.rows)
     elif step.undo_marks is not None:
-        st.fired.extend(["undo_cursor_snapshot", "block_undo_marks"])
+        st.fired.extend(["block_undo_marks"])
         st.mb, st.me = step.undo_marks
     elif step.line_record:
         st.fired.append("undo_line_cursor")
         st.mb, st.me = step.before.mb, step.before.me
     else:
-        st.fired.extend(["undo_cursor_snapshot", "undo_marks_span"])
+        st.fired.extend(["undo_marks_span"])
         _marks_on_inserted(st, step.after.rows, step.before.rows,
                            (step.before.mb, step.before.me), _acted_at(step))
 
@@ -2394,12 +2489,24 @@ def _redo(st):
         _keep_cursor(st, where)
     if step.redo_cursor is not None:
         st.y, st.x = step.redo_cursor
+    elif _is_overwrite_step(step):
+        st.y, st.x = step.before.cursor      # the byte goes back over where the cursor was
+        st.x = utf8_glyph_floor(st.rows[st.y].data, st.x) if 0 <= st.y < len(st.rows) else 0
+    elif _cursor_follows_returned_text(step) and not step.redo_keeps_cursor:
+        _put_cursor_behind_returned_text(st, step.before.rows, step.after.rows,
+                                         _acted_at(step), last_piece=True,
+                                         pieces_reversed=step.action.name in HELP_MARK_STEPS)
     st.save_known = False
     if step.rewrap:
         _rewrapped_replay(st)
-    st.fired.extend(["undo_cursor_snapshot", "undo_marks_span"])
-    if step.undo_marks is not None or step.line_record:
+    st.fired.extend(["undo_marks_span"])
+    if _is_overwrite_step(step):
+        st.mb, st.me = live_marks             # a byte written over another marks nothing
+    elif step.undo_marks is not None or step.line_record or step.action.name == "block_move":
+        # a moved block stands, marked, where it landed: the step's own state
         st.mb, st.me = step.after.mb, step.after.me
+        if step.action.name == "block_move":
+            st.y, st.x = step.after.cursor
     elif _is_deletion(step):
         _marks_moved_by_removal(st, step, live_rows, live_marks)
     else:

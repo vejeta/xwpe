@@ -107,7 +107,7 @@ def test_a_rules_place_is_the_kind_of_text_its_source_names():
         elif r.source == model.SOURCE_CHAPTER:
             assert "compatibility.texi" in r.ref, r
         elif r.source == model.SOURCE_DECISION:
-            assert r.ref == model.DECIDED_ONE_STEP, r
+            assert r.ref in (model.DECIDED_ONE_STEP, model.DECIDED_UNDO_CURSOR), r
         elif r.source == model.SOURCE_DESIGN:
             assert "DESIGN" in r.ref or "this model" in r.ref or "REVIEW" in r.ref, r
         elif r.source == model.SOURCE_CODE:
@@ -115,7 +115,8 @@ def test_a_rules_place_is_the_kind_of_text_its_source_names():
                 or "replay" in r.ref or "record" in r.ref, r
     decided = sorted(r.name for r in model.RULES.values() if r.source == model.SOURCE_DECISION)
     assert decided == ["backspace_indent_one_step", "help_markers_one_step",
-                       "indent_one_step", "replace_one_step", "tab_one_step"]
+                       "indent_one_step", "replace_one_step", "tab_one_step",
+                       "undo_cursor_behind_text"]
     assert model.RULES["block_one_step"].source == model.SOURCE_DESIGN
     assert model.RULES["one_step_per_action"].source == model.SOURCE_DESIGN
     for name in ("marker_keys", "help_markers"):

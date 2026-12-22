@@ -284,10 +284,10 @@ def test_a_known_bug_tag_names_only_what_that_bug_does():
     act = model.Action("block_indent", None)
     assert tag(act, model.F_TEXT, before, before,
                _dump([(H, b"    one"), (H, b"two")], 0, 0, ud=1)) is None
-    # the Undo cursor question is not offered for a cursor outside the text
+    # where Undo leaves the cursor is decided: no disagreement about it is
+    # excused, inside the text or outside it
     undo = model.Action("undo", None)
-    assert tag(undo, model.F_CURSOR, before, before, _dump(rows, 1, 2)) == \
-        lockstep.KNOWN_UNDO_CURSOR
+    assert tag(undo, model.F_CURSOR, before, before, _dump(rows, 1, 2)) is None
     assert tag(undo, model.F_CURSOR, before, before, _dump(rows, 1, 9)) is None
     assert tag(undo, model.F_CURSOR, before, before, _dump(rows, 7, 0)) is None
     # every action is one step: a Tab, a Ctrl-K I or a Change All that

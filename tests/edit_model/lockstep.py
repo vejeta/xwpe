@@ -108,34 +108,20 @@ def _key_did_nothing(action, field, before, w):
     return w.cursor == (before.y, before.x)
 
 
-# Disagreements already known, by the name a report gives them.  Every action
-# is one step now (Tab and Backspace with auto-indent, Ctrl-K I/U, Ctrl-O
-# U/M/H and Change All included): a step count that differs is new.  Backspace
-# with auto-indent takes a whole character: a byte it loses is new.  An action
-# refused for memory changes nothing: a text that differs after a status row
-# said so is new.
-KNOWN_UNDO_CURSOR = "open question: where Ctrl-U and Ctrl-R leave the cursor"
+# No disagreement is excused by a name any more.  Every action is one step
+# (Tab and Backspace with auto-indent, Ctrl-K I/U, Ctrl-O U/M/H and Change All
+# included): a step count that differs is new.  Backspace with auto-indent
+# takes a whole character: a byte it loses is new.  An action refused for
+# memory changes nothing: a text that differs after a status row said so is
+# new.
 
 
 def expected_tag(action, field, before, pred, editor_w):
-    """The known name of a disagreement (an open question), or None for a
-    new one.  A cursor or a mark outside the text is never excused: that
-    check reads the editor's dump alone, and the open question about where
-    Undo leaves the cursor is not offered for a cursor that is not in the
-    text."""
-    name = action.name
-    if field == FIELD_INSIDE:
-        return None
-    if name in ("undo", "redo") and field in (model.F_CURSOR, model.F_ANCHOR) \
-            and not _cursor_outside(editor_w):
-        return KNOWN_UNDO_CURSOR
+    """The known name of a disagreement, or None for a new one.  None are
+    known now: where Ctrl-U and Ctrl-R leave the cursor is decided (the
+    editor's way, model rule undo_cursor_behind_text), so every
+    disagreement is new."""
     return None
-
-
-def _cursor_outside(w):
-    """Is the editor's cursor outside the editor's own text?"""
-    return any(cls == "cursor" and "outside" in detail
-               for cls, detail in selfcheck.check_inside(w))
 
 
 def logical_offset(lines, y, x):
