@@ -15,13 +15,12 @@ and a build's output is served during it, is pinned by tests/check-one-owner.sh
 case is a manual line of WAYLAND-TESTING.txt.
 """
 import os
-import subprocess
 
 import pytest
 from host_tools import needs
 
 from conftest import launch_client
-from gui_owner import OwnerTimeout, wait_for
+from gui_owner import OwnerTimeout, run_tool, wait_for
 
 pytestmark = needs("gcc")
 
@@ -95,6 +94,7 @@ int main(int argc, char **argv)
 }
 '''
 
+BUILD_OWNER_S = 60            # one compile of the selection owner
 READY_WAIT_S = 5.0
 RELEASE_WAIT_S = 5.0
 LATE_ANSWER_AFTER_S = 0.4     # inside the paste's bound of about a second
@@ -147,11 +147,10 @@ def _build_owner(tmp_path):
     src = tmp_path / "owner.c"
     exe = tmp_path / "owner"
     src.write_text(OWNER_C)
-    done = subprocess.run(["gcc", "-o", str(exe), str(src), "-lX11"],
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    done = run_tool(["gcc", "-o", str(exe), str(src), "-lX11"], BUILD_OWNER_S)
     if done.returncode != 0:
         pytest.skip("cannot build the selection owner: %s"
-                    % done.stdout.decode()[:200])
+                    % (done.stdout + done.stderr).decode()[:200])
     return str(exe)
 
 

@@ -12,8 +12,8 @@ Against Claude instead of Ollama:
 Provider choice and budgets live in tests/live_ai.py.
 """
 import os
-import subprocess
 import pytest
+import gui_owner
 from build_config import requires
 import live_ai
 from live_gate import require_live_gate
@@ -26,6 +26,9 @@ pytestmark = [
     requires("enable-ai"),
     live_ai.SKIP_MARK,
 ]
+
+# The most the compile of the plan's files, or the program it makes, takes.
+PROGRAM_TOOL_S = 60
 
 
 def _wait_for(trace, needle, session, budget):
@@ -76,12 +79,11 @@ def test_ai_plan_live_fixes_cross_file_bug(tmp_path):
     assert "plan proposals=" in txt, txt
     assert "plan proposals=0" not in txt, "the model proposed nothing:\n" + txt
     prog = tmp_path / "prog"
-    r = subprocess.run(["gcc", "-o", str(prog), str(tmp_path / "main.c"),
-                        str(tmp_path / "add.c")], stderr=subprocess.PIPE)
+    r = gui_owner.run_tool(["gcc", "-o", str(prog), str(tmp_path / "main.c"),
+                            str(tmp_path / "add.c")], PROGRAM_TOOL_S)
     assert r.returncode == 0, ("AI plan left the program uncompilable:\n"
                                + r.stderr.decode("utf-8", "replace")
                                + "\n--- add.c ---\n" + (tmp_path / "add.c").read_text())
-    out = subprocess.run([str(prog)], stdout=subprocess.PIPE,
-                         timeout=10).stdout.decode().strip()
+    out = gui_owner.run_tool([str(prog)], PROGRAM_TOOL_S).stdout.decode().strip()
     assert out == "5", ("program printed %r, not 5\n--- add.c ---\n%s"
                         % (out, (tmp_path / "add.c").read_text()))

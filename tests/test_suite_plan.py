@@ -514,15 +514,14 @@ def test_the_collect_command_exits_1_naming_the_error_when_a_file_does_not_colle
 def test_the_tool_children_file_collects_with_no_binary_built(tmp_path):
     """Collecting a tree before the build must not open ./wpe: the drift guard
     and the plan read the collection."""
-    import subprocess
-    env = dict(os.environ, WPE_BIN=str(tmp_path / "no-such-wpe"))
-    done = subprocess.run(
+    done = gui_owner.run_nested(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
          os.path.join(HERE, "test_ai_tool_children.py")],
-        cwd=os.path.dirname(HERE), env=env, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True, timeout=RUN_TIMEOUT_S)
-    assert done.returncode == 0, done.stdout[-1500:]
-    assert "::" in done.stdout
+        RUN_TIMEOUT_S, cwd=os.path.dirname(HERE),
+        extra_env={"WPE_BIN": str(tmp_path / "no-such-wpe")})
+    shown = (done.stdout + done.stderr).decode()
+    assert done.returncode == 0, shown[-1500:]
+    assert "::" in done.stdout.decode()
 
 
 def junit_with_reruns():

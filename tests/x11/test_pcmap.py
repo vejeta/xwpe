@@ -13,7 +13,6 @@ their own editor because the shared fixture cannot set a resource.
 import contextlib
 import os
 import re
-import subprocess
 
 import pytest
 
@@ -54,10 +53,7 @@ def _glyph_surfaces(tmp_path):
 
 
 def _window_colormap(win):
-    out = subprocess.run(["xwininfo", "-id", win],
-                         env=conftest.xtool_env(),
-                         stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL).stdout.decode()
+    out = conftest.xtool(["xwininfo", "-id", win]).stdout.decode()
     m = WININFO_CMAP.search(out)
     assert m, "xwininfo gave no colormap for the window: %r" % out
     return int(m.group(1), 16)

@@ -10,15 +10,16 @@ editor is tput itself, which reads TERMINFO the way ncurses does.
 
 Run: tests/.venv/bin/python -m pytest -q tests/test_terminfo.py
 """
-import os
-import subprocess
-
 import pytest
 
+import gui_owner
 import terminfo
 from host_tools import needs
 
 pytestmark = needs("tput", "infocmp", "tic")
+
+# The most one tput of a private database takes.
+TPUT_S = 30
 
 TITLE_STACK_POP = b"\x1b[23;0;0t"       # what Homebrew's rmcup adds to xterm's
 OWN_MARK = "\\E[99;99;99t"                # a string no real terminal has
@@ -45,9 +46,9 @@ def test_a_program_started_with_terminfo_set_reads_that_database(tmp_path):
     """The editor reads TERMINFO as tput does: what it writes at its end is
     the private database's string and not the host's."""
     database = terminfo.private_database(tmp_path, edit=_rmcup_with(OWN_MARK))
-    ran = subprocess.run(["tput", "-T", terminfo.TERM_NAME, "rmcup"],
-                         env=dict(os.environ, TERMINFO=database),
-                         stdout=subprocess.PIPE, check=True).stdout
+    ran = gui_owner.run_tool(["tput", "-T", terminfo.TERM_NAME, "rmcup"],
+                             TPUT_S, check=True,
+                             extra_env=terminfo.environment(database)).stdout
     assert ran == terminfo.string("rmcup", database=database)
     assert ran != terminfo.string("rmcup")
 
@@ -57,10 +58,9 @@ def test_with_the_host_database_alone_the_two_disagree_about_a_changed_entry(tmp
     stack pop in rmcup and the row asking the host's tput compared two
     databases and failed (macOS id 23).  Asking the private one agrees."""
     database = terminfo.private_database(tmp_path, edit=_rmcup_with(OWN_MARK))
-    written_by_the_editor = subprocess.run(
-        ["tput", "-T", terminfo.TERM_NAME, "rmcup"],
-        env=dict(os.environ, TERMINFO=database), stdout=subprocess.PIPE,
-        check=True).stdout
+    written_by_the_editor = gui_owner.run_tool(
+        ["tput", "-T", terminfo.TERM_NAME, "rmcup"], TPUT_S, check=True,
+        extra_env=terminfo.environment(database)).stdout
     assert written_by_the_editor != terminfo.string("rmcup"), \
         "asked of the host's database the row would fail on this entry"
     assert written_by_the_editor == terminfo.string("rmcup", database=database)
@@ -74,9 +74,9 @@ def test_the_crash_rows_release_string_is_built_from_the_database_it_is_given(tm
     import test_terminal_owner as owner
     database = terminfo.private_database(tmp_path, edit=_rmcup_with(OWN_MARK))
     written = b"".join(
-        subprocess.run(["tput", "-T", terminfo.TERM_NAME, cap],
-                       env=dict(os.environ, **terminfo.environment(database)),
-                       stdout=subprocess.PIPE, check=True).stdout
+        gui_owner.run_tool(["tput", "-T", terminfo.TERM_NAME, cap], TPUT_S,
+                           check=True,
+                           extra_env=terminfo.environment(database)).stdout
         for cap in ("sgr0", "cnorm", "rmkx", "rmcup"))
     built = owner.release_string(database)
     assert built == owner.CRASH_OFF + owner.POINTER_RESET + written

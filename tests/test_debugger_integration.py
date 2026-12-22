@@ -19,7 +19,6 @@ import re
 import shutil
 import signal
 import socket
-import subprocess
 import sys
 import time
 
@@ -4954,6 +4953,7 @@ FRAME_ROW_FILE_RE = r"#%d  (?:0x[0-9a-f]+ in )?\S+ \(.*?\) at (\S+)"
 FRAME_LIBRARY_RE = r"#\d+  0x[0-9a-f]+ in \S+ \(\) from +(\S+)"
 FRAME_LIBRARY_NAME = "libcb.so"
 FRAME_LIBRARY_SOURCE = "int run(int (*f)(int)) { return f(3); }\n"
+FRAME_LIBRARY_BUILD_S = 60       # one compile of that file
 FRAME_CALLBACK_BREAK_LINE = 4
 # A callback that a library not built with debug information calls: the frame
 # of the library has no source, and gdb names the library it is in.  The
@@ -4981,8 +4981,8 @@ def _build_the_library(tmp_path):
     deep = deep_folder.at_least(tmp_path, FRAME_FOLDER_BYTES,
                                 leaf=FRAME_LIBRARY_NAME)
     library = os.path.join(deep, FRAME_LIBRARY_NAME)
-    subprocess.run(["gcc", "-shared", "-fPIC", "-o", library, str(source)],
-                   check=True)
+    gui_owner.run_tool(["gcc", "-shared", "-fPIC", "-o", library, str(source)],
+                       FRAME_LIBRARY_BUILD_S, check=True)
     return library
 
 
@@ -8586,13 +8586,12 @@ def test_jdb_breakpoint_beyond_line_999_is_marked(tmp_path):
 GERMAN_LOCALE = "de_DE.UTF-8"
 
 
+LOCALE_LIST_S = 20               # `locale -a`
+
+
 def _locale_installed(name):
     """True when `locale -a` lists @name (spelled utf8 or UTF-8)."""
-    try:
-        out = subprocess.run(["locale", "-a"], capture_output=True,
-                             text=True).stdout
-    except OSError:
-        return False
+    out = gui_owner.run_tool(["locale", "-a"], LOCALE_LIST_S).stdout.decode()
     wanted = name.lower().replace("-", "")
     return any(line.lower().replace("-", "") == wanted
                for line in out.split())

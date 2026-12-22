@@ -10,14 +10,14 @@ moves only when the driver reads the editor, so they take no real time.
 The scale stretches the ceiling of a wait and never the grain of looking,
 so a row here also pins the turn wait_until reads for.
 """
-import os
-import subprocess
 import sys
 
 import pytest
 
 import gui_owner
 import wpe_driver
+
+NESTED_RUN_S = 60       # the nested python imports two modules and prints
 
 DRAIN_TURN_S = 0.4          # the turn wait_until reads the editor for
 NEVER = "a needle that is never on the screen"
@@ -133,15 +133,14 @@ def test_the_drivers_scale_is_the_owners():
     owner's value, so it cannot differ from what the owner stretches the
     waits by (a value the owner refuses is refused at import)."""
     for text, want in (("3", 3.0), ("0.5", 0.5), ("", 1.0)):
-        env = dict(os.environ, **{gui_owner.WAIT_SCALE_VAR: text})
-        out = subprocess.run(
+        out = gui_owner.run_nested(
             [sys.executable, "-c",
              "import gui_owner, wpe_driver;"
              "print(wpe_driver.WAIT_SCALE, gui_owner.wait_scale())"],
-            cwd=gui_owner.HERE, env=env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            timeout=gui_owner.scaled(60))
-        assert out.stdout.split() == [str(want), str(want)], out.stdout
+            NESTED_RUN_S, cwd=gui_owner.HERE,
+            extra_env={gui_owner.WAIT_SCALE_VAR: text})
+        shown = (out.stdout + out.stderr).decode()
+        assert out.stdout.decode().split() == [str(want), str(want)], shown
 
 
 def test_a_scale_of_zero_is_refused_where_the_driver_reads_it(monkeypatch):

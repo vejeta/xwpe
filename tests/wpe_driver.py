@@ -405,13 +405,12 @@ def _system_charmap(name):
     """The codeset the system's own `locale charmap` gives the locale @name,
     judged by the system and not by the driver's editor_codeset, which the rows
     test."""
-    env = dict(os.environ, LC_ALL=name)
     try:
-        done = subprocess.run(["locale", "charmap"], capture_output=True, text=True,
-                              timeout=LOCALE_LIST_TIMEOUT_S, check=True, env=env)
-    except (OSError, subprocess.SubprocessError) as err:
+        done = gui_owner.run_tool(["locale", "charmap"], LOCALE_LIST_TIMEOUT_S,
+                                  check=True, extra_env={"LC_ALL": name})
+    except (OSError, subprocess.SubprocessError, gui_owner.OwnerTimeout) as err:
         raise LocaleLookupBroken("`locale charmap` did not run for %s: %s" % (name, err))
-    return done.stdout.strip()
+    return done.stdout.decode().strip()
 
 
 def _codec_name(codeset):

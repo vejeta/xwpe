@@ -14,10 +14,10 @@ program's Hit CR wait nor to the editor after it.
 """
 import os
 import re
-import subprocess
 
 import pytest
 
+import gui_owner
 from build_config import requires
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, checkbox_mark, wait_screen, wait_until
@@ -404,6 +404,7 @@ def test_a_keyboard_reply_split_inside_types_nothing(tmp_path):
 
 
 RAW_TERM = {"TERM": "vt220"}
+INFOCMP_S = 30                      # one infocmp of that entry
 RAW_REPORT_FIRST, RAW_REPORT_REST = "\033[<0;%d;", "%dM"
 
 
@@ -412,8 +413,8 @@ def test_a_raw_mouse_report_split_inside_is_a_click(tmp_path):
     by a long gap inside its numbers it is still the click it was: the caret
     moves there, an X typed after lands at that place, and no digit is
     typed."""
-    listing = subprocess.run(["infocmp", "-1", RAW_TERM["TERM"]], capture_output=True,
-                             text=True, check=True).stdout
+    listing = gui_owner.run_tool(["infocmp", "-1", RAW_TERM["TERM"]], INFOCMP_S,
+                                 check=True).stdout.decode()
     assert "kmous" not in listing, "the %s entry has a mouse key of its own" % RAW_TERM["TERM"]
     with WpeSession(str(tmp_path), CLICK_TEXT, env_extra=RAW_TERM) as w:
         row, col = _label_pos(w, CLICK_LINE)

@@ -12,8 +12,8 @@ Against Claude instead of Ollama:
 Provider choice and budgets live in tests/live_ai.py.
 """
 import os
-import subprocess
 import pytest
+import gui_owner
 from build_config import requires
 import live_ai
 from live_gate import require_live_gate
@@ -26,6 +26,9 @@ pytestmark = [
     requires("enable-ai"),
     live_ai.SKIP_MARK,
 ]
+
+# The most a syntax check of the seed or of the edited file takes.
+SYNTAX_CHECK_S = 30
 
 
 def _env(trace):
@@ -73,8 +76,7 @@ def test_ai_ollama_edit_fixes_bug(tmp_path):
     # sanity: the seed really does NOT compile
     seed = tmp_path / "pre.c"
     seed.write_text(buggy)
-    pre = subprocess.run(["gcc", "-fsyntax-only", str(seed)],
-                         stderr=subprocess.PIPE)
+    pre = gui_owner.run_tool(["gcc", "-fsyntax-only", str(seed)], SYNTAX_CHECK_S)
     assert pre.returncode != 0, "seed unexpectedly compiled"
 
     with WpeSession(str(tmp_path), buggy, filename="bug.c",
@@ -100,8 +102,7 @@ def test_ai_ollama_edit_fixes_bug(tmp_path):
     # The real proof: the AI-edited file now compiles.
     out = tmp_path / "post.c"
     out.write_text(fixed)
-    post = subprocess.run(["gcc", "-fsyntax-only", str(out)],
-                          stderr=subprocess.PIPE)
+    post = gui_owner.run_tool(["gcc", "-fsyntax-only", str(out)], SYNTAX_CHECK_S)
     assert post.returncode == 0, (
         "AI edit did not produce a compiling file:\n"
         + fixed + "\n--- gcc ---\n" + post.stderr.decode("utf-8", "replace"))

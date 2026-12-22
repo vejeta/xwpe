@@ -15,14 +15,16 @@ table is checked without a line of this file changing.
 """
 import os
 import re
-import subprocess
 
 import pytest
 
+import gui_owner
 from wpe_driver import WpeSession, ALT
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 TOOL = os.path.join(ROOT, "tools", "keymap-texi")
+# The most the table's dump takes.
+DUMP_S = 30
 HELP = os.path.join(ROOT, "help.xwpe_eng")
 ESC = "\033"
 
@@ -40,8 +42,8 @@ MENUS = [("file", ALT.FILE), ("edit", ALT.EDIT), ("search", ALT.SEARCH),
 
 def bound_keys(style):
     """Every key the style binds, as the doc names of the table's dump."""
-    out = subprocess.run([TOOL, "--dump", style], check=True, capture_output=True,
-                         text=True).stdout
+    out = gui_owner.run_tool([TOOL, "--dump", style], DUMP_S,
+                             check=True).stdout.decode()
     names = set()
     for line in out.splitlines():
         parts = line.split(" | ")

@@ -8,20 +8,15 @@ value in use -- plus an Enable checkbox.  Ok applies the choices to the session
 import errno
 import os
 import re
-import subprocess
 import pytest
+import gui_owner
 from build_config import requires
+from host_tools import needs
 from wpe_driver import (WpeSession, ALT, wait_screen, wait_until, title_row,
                         pane_rows_drawn, pane_logical_lines,
                         FRAME_TOP_LEFT, FRAME_TOP_RIGHT)
 
-
-def _have_openssl():
-    try:
-        return subprocess.run(["openssl", "version"], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=10).returncode == 0
-    except Exception:
-        return False
+OPENSSL_TIMEOUT_S = 30
 
 
 pytestmark = requires("enable-ai")
@@ -485,11 +480,11 @@ def _self_signed_https_server(tmp_path, models):
     from http.server import BaseHTTPRequestHandler, HTTPServer
     cert = str(tmp_path / "cert.pem")
     key = str(tmp_path / "key.pem")
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048",
-                    "-keyout", key, "-out", cert, "-days", "2", "-nodes",
-                    "-subj", "/CN=127.0.0.1",
-                    "-addext", "subjectAltName=IP:127.0.0.1"],
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    gui_owner.run_tool(["openssl", "req", "-x509", "-newkey", "rsa:2048",
+                        "-keyout", key, "-out", cert, "-days", "2", "-nodes",
+                        "-subj", "/CN=127.0.0.1",
+                        "-addext", "subjectAltName=IP:127.0.0.1"],
+                       OPENSSL_TIMEOUT_S, check=True)
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -517,7 +512,7 @@ def _self_signed_https_server(tmp_path, models):
 
 # @scenario SC-ai-options-31
 @requires("enable-ai-tls")
-@pytest.mark.skipif(not _have_openssl(), reason="openssl CLI not available")
+@needs("openssl")
 def test_aicafile_trusts_a_self_signed_https_endpoint(tmp_path):
     # A local HTTPS bridge (proton-cli serves Proton Lumo on 127.0.0.1 with a
     # self-signed cert) is REJECTED by default -- xwpe verifies certs -- and

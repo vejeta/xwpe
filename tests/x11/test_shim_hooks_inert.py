@@ -14,9 +14,9 @@ run the same resize path on Xvfb with no shim present.
 Run: XWPE_BIN=$PWD/xwpe tests/.venv/bin/python -m pytest -q tests/x11/test_shim_hooks_inert.py
 """
 import os
-import subprocess
 import sys
 
+import gui_owner
 from host_tools import require
 
 from conftest import XWPE_BIN
@@ -28,12 +28,14 @@ SHIM_HOOKS = ("libx11CompatRegisterLiveResizeReflow",
 # nm's letter for a weak undefined symbol; 'U' is a strong undefined one and a
 # defined symbol is 'T', 'W' or 'V'.
 WEAK_UNDEFINED = "w"
+# The most one nm of the editor takes.
+NM_S = 60
 
 
 def _nm_lines(binary, *options):
     """The lines nm prints for `binary` with `options`."""
-    out = subprocess.run(["nm", *options, os.path.realpath(binary)],
-                         capture_output=True, text=True, check=True).stdout
+    out = gui_owner.run_tool(["nm", *options, os.path.realpath(binary)],
+                             NM_S, check=True).stdout.decode()
     return out.splitlines()
 
 

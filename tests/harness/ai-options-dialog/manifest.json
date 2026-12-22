@@ -406,7 +406,8 @@
    "requirement": "Connection fields",
    "layer": "ncurses",
    "test": "tests/test_ai_options.py::test_aicafile_trusts_a_self_signed_https_endpoint",
-   "status": "covered"
+   "status": "covered",
+   "needs": ["openssl"]
   },
   {
    "id": "SC-ai-options-32",

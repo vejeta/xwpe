@@ -40,7 +40,6 @@ the session helpers goes through the owner's door.
 import contextlib
 import os
 import pty
-import subprocess
 import sys
 import time
 
@@ -182,10 +181,26 @@ def display_name():
     return served.name
 
 
+# The most a short X tool (xwd, xclip, xmodmap, a decoder of a capture) takes.
+X_TOOL_S = 30
+
+
+def xtool(argv, input=None):
+    """Run a short X tool (xwd, xclip, xmodmap, xwininfo) to completion on
+    this run's display, through the owner: bounded, on its ledger, with the
+    owner's environment and never the machine's session.  Returns the
+    CompletedProcess; stdout is bytes."""
+    display_name()
+    return owner_api.run_tool(argv, X_TOOL_S, display=_SERVED["display"],
+                              input=input)
+
+
 def xtool_env():
-    """The environment for a short X tool (xwd, xclip, xmodmap) a row runs:
-    the machine's, pointed at this run's display."""
-    return {**os.environ, "DISPLAY": display_name()}
+    """The owner's environment for a tool that stays behind on purpose (an
+    xclip that keeps a selection), pointed at this run's display: the
+    allow-list's, never the machine's."""
+    display_name()
+    return owner_api.tool_env(_SERVED["display"])
 
 
 def _door_of(owner, x_display):
@@ -255,8 +270,7 @@ def _fkey_keycodes():
     the true function key.  Cached after the first lookup."""
     if _FKEY_KEYCODE:
         return _FKEY_KEYCODE
-    out = subprocess.run(["xmodmap", "-pke"], env=xtool_env(),
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode()
+    out = xtool(["xmodmap", "-pke"]).stdout.decode()
     for line in out.splitlines():
         parts = line.split()
         # "keycode  69 = F3 F3 F3 F3 F3 F3 XF86Switch_VT_3"
@@ -445,9 +459,7 @@ class XwpeSession(procinfo.ChildAsker):
 
     def screenshot(self):
         """Return the root window as a Pillow Image (RGB)."""
-        xwd = subprocess.run(["xwd", "-root", "-silent"], env=xtool_env(),
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        return xwd_to_image(xwd.stdout)
+        return xwd_to_image(xtool(["xwd", "-root", "-silent"]).stdout)
 
 
 def xwd_to_image(xwd_bytes):
@@ -459,17 +471,13 @@ def xwd_to_image(xwd_bytes):
     from PIL import Image
     import io
     if _CONV_BIN == "convert":
-        png = subprocess.run(["convert", "xwd:-", "png:-"],
-                             input=xwd_bytes, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL).stdout
+        png = owner_api.run_tool(["convert", "xwd:-", "png:-"], X_TOOL_S,
+                                 input=xwd_bytes).stdout
     else:
         # IM7 magick lost the xwd decode delegate, so route through netpbm.
-        pnm = subprocess.run(["xwdtopnm"], input=xwd_bytes,
-                             stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL).stdout
-        png = subprocess.run(["magick", "ppm:-", "png:-"], input=pnm,
-                             stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL).stdout
+        pnm = owner_api.run_tool(["xwdtopnm"], X_TOOL_S, input=xwd_bytes).stdout
+        png = owner_api.run_tool(["magick", "ppm:-", "png:-"], X_TOOL_S,
+                                 input=pnm).stdout
     return Image.open(io.BytesIO(png)).convert("RGB")
 
 

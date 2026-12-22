@@ -19,7 +19,6 @@ A row asserts on the HOST (the disk, git) and not on the screen alone.
 import os
 import shutil
 import signal
-import subprocess
 
 import pytest
 import gui_owner
@@ -436,6 +435,18 @@ def test_l_a_room_swapped_for_a_link_or_a_folder_is_not_touched(tmp_path, swap):
     assert not journal.exists(), "the journal of a swapped room stands"
 
 
+SLEEPER_SECONDS = "120"
+
+
+def _sleeper(folder):
+    """A process that runs until it is ended, standing for an editor that is
+    still alive: the owner starts it, so the row's end finds it ended."""
+    owner = gui_owner.current()
+    owned = owner.launch(["sleep", SLEEPER_SECONDS], gui_owner.tool_env(),
+                         str(folder), str(folder), "stand-in", "sleeper")
+    return owned.proc
+
+
 # @scenario SC-ai-contain-d185-running-editor
 def test_l_a_running_editor_is_left_alone(tmp_path):
     ws = tmp_path / "ws"
@@ -446,7 +457,7 @@ def test_l_a_running_editor_is_left_alone(tmp_path):
     room.mkdir(mode=0o700)
     (room / "out").mkdir()
     st = os.stat(room)
-    sleeper = subprocess.Popen(["sleep", "120"])
+    sleeper = _sleeper(tmp_path)
     try:
         fields = open("/proc/%d/stat" % sleeper.pid).read().rsplit(")", 1)[1].split()
         start = int(fields[19])
@@ -862,7 +873,7 @@ def _boot_id():
 def test_73_a_running_older_editors_watch_journal_is_left_alone(tmp_path):
     ws = tmp_path / "ws"
     _repo(ws)
-    sleeper = subprocess.Popen(["sleep", "120"])
+    sleeper = _sleeper(tmp_path)
     try:
         text = _old_watch_head(sleeper.pid, _start(sleeper.pid), _boot_id(), ws)
         journal = _plant_journal(tmp_path, "j-%d-1" % sleeper.pid, text)

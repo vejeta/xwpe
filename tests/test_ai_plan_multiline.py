@@ -3,13 +3,16 @@ with its line structure intact (regression for the newline-collapse the live
 Ollama test exposed).  Deterministic mock.
 """
 import os
-import subprocess
 import pytest
+import gui_owner
 from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN
 
 
 pytestmark = requires("enable-ai")
+
+# The most a syntax check of the applied file takes.
+SYNTAX_CHECK_S = 30
 
 
 def test_ai_plan_multiline_preserved(tmp_path):
@@ -36,5 +39,5 @@ def test_ai_plan_multiline_preserved(tmp_path):
     assert disk.count("\n") >= 4, "newlines were collapsed:\n" + repr(disk)
     assert "#include <stdio.h>" in disk
     assert "return 42;" in disk
-    r = subprocess.run(["gcc", "-fsyntax-only", str(t)], stderr=subprocess.PIPE)
+    r = gui_owner.run_tool(["gcc", "-fsyntax-only", str(t)], SYNTAX_CHECK_S)
     assert r.returncode == 0, r.stderr.decode()

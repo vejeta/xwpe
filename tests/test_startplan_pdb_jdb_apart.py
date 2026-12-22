@@ -27,6 +27,7 @@ import subprocess
 
 import pytest
 
+import gui_owner
 from host_tools import needs
 from wpe_driver import ALT, WpeSession, wait_screen, write_user_store
 from test_startplan_debug import (CTRL_G, ESC, RUN_IT, USE_MINE, RAN_WAIT, SETTLE,
@@ -767,9 +768,9 @@ def test_a_program_in_a_utf8_folder_sees_the_output_it_always_saw(tmp_path):
     folder = PdbFolder(tmp_path)
     seed = ("import sys\nopen('seen', 'w').write(repr((sys.stdout.encoding, sys.stdout.errors)))\n"
             "print('caf\\u00e9')\n")
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    want = subprocess.run(["python3", "-c", "import sys;print(repr((sys.stdout.encoding, sys.stdout.errors)),end='')"],
-                          env=env, capture_output=True, text=True, timeout=CANARY_S).stdout
+    want = gui_owner.run_tool(
+        ["python3", "-c", "import sys;print(repr((sys.stdout.encoding, sys.stdout.errors)),end='')"],
+        CANARY_S, extra_env={"PYTHONIOENCODING": "utf-8"}).stdout.decode()
     with folder.session(seed=seed, extra={"PYTHONIOENCODING": "utf-8"}) as s:
         s.key(CTRL_G, "r", delay=1.0)
         assert _wait(s, lambda: (folder.ws / "seen").exists(), STOP_S), folder.traced()

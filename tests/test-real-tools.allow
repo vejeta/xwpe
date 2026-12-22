@@ -21,14 +21,12 @@ tests/test_ai_contain_stage2.py T1 7 the sandbox helper under test, started the 
 tests/test_ai_contain_floor.py T1 5 the sandbox helper under test and the mutated copies of it the row compiles (its channel a socket pair on its standard input, which the owner cannot give), the probe scripts of this tree it runs with and without it, a stand-in sleep as the process to signal or to leave alone, and a copy of sleep running from the row's workspace as a protected program that is running; no engine and no tool of the farm
 tests/test_ai_contain_words.py T1 1 the sandbox helper under test, started by hand with its channel a socket pair on its standard input (which the owner cannot give), to read the words it writes there
 tests/test_ai_fix_build_quoting.py T1 1 sh -c with PATH "fakebin:/usr/bin:/bin"; no engine in /usr/bin here, other machines may differ (a later pass moves it onto run_tool)
-tests/test_ai_plan_live.py T1 1 runs the program the live row's own build made
 tests/test_debugger_command_length.py T1 1 runs a program the row compiled
 tests/test_git_standin.py T1 3 the stand-in git script under test, started with the row's environment while a fifo holds it (run_tool waits for the end of the tool, and the row is proving that the script waits), once under a /bin/sh parent to prove who the held git descends from, and a `cat` waiting on its pipe as the unrelated process; no engine and no tool of the farm
 tests/test_host_git.py T1 1 the premise row starts the machine's git by its path, without the owner, to show the detached process the owner prevents; the row collects it by its pid
 tests/test_gui_owner.py T1 8 the owner's own canaries start stand-ins of their own
 tests/test_gui_owner.py T4 1 canary path /nonexistent/agent, a file that does not exist
 tests/test_harness_tmp.py T1 5 the rows' own python (no editor, no tool of the farm): as the process that makes a root and is killed, kept alive or forked, as the one-line probe that asks whether a lock is held by another process, and as the pytest or script session of its own that makes an Owner, is killed or ended, and is met by the next session (it launches only `/bin/sh -c true`, through the owner)
-tests/test_keymap_docs.py T1 1 the keymap dump tool built from this tree
 tests/test_host_tools.py T1 3 three sites, no engine and no tool of the farm: `unshare -Urm /bin/sh` as the private /tmp the named process is written into and `pgrep -x NAME`, the very lookup the unit row of named_process_lines proves; and /bin/sh with `trap - PIPE XFSZ` as the parent of the facts script: the fact reads its parent's signal sets, so the row needs a shell of its own that reset them; no engine and no tool of the farm
 tests/test_modern_keys.py T1 1 the modern-keys dump tool built from this tree
 tests/test_procinfo.py T1 7 stand-ins of the process-table rows
@@ -37,10 +35,7 @@ tests/test_startplan_gdb_apart.py T1 1 runs gdb (a baseline tool) directly in th
 tests/test_startplan_gdb_dap.py T1 1 builds, with the machine's rustc, the Rust program the canary then runs directly under gdb in the row's folder to see whether the library's script fires
 tests/wayland/test_clipboard.py T1 5 wl-copy and wl-paste of the compositor under test
 tests/wayland/test_clipboard_slow_peer.py T1 2 wl-paste of the compositor under test: one probe of the offered types, and the reader whose output nobody reads (the owner's tools read a child's output, which would end the stall)
-tests/x11/conftest.py T1 5 xmodmap, xwd and xprop of the display under test
 tests/harness/evidence_overlay_depth.py T1 1 bubblewrap started by a CI step outside pytest, where no row owner exists for run_tool
-tests/x11/test_clipboard.py T1 4 xclip of the display under test
-tests/x11/test_pcmap.py T1 1 xwininfo of the display under test
-tests/x11/test_shim_hooks_inert.py T1 1 nm of the built editor
+tests/x11/test_clipboard.py T1 3 xclip of the display under test, started to keep a selection (it stays behind on purpose)
 # Rule T7: no site starts the user's git their own way.  The file holds no T7
 # line, and a file may not start git without tests/host_git.py.

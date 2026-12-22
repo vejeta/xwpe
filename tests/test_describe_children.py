@@ -25,6 +25,12 @@ SLEEP_S = "31.7311"
 SECRET = "describe-children-secret-value"
 
 
+def _secret_env():
+    """The owner's environment for a tool, with the secret a listing must
+    never show added to it."""
+    return gui_owner.tool_env(extra_env={"DESCRIBE_CHILDREN_SECRET": SECRET})
+
+
 def _sleep_child(env=None):
     """A sleeping child, returned once the process table shows its command
     line: for an instant after exec it shows an empty one."""
@@ -47,8 +53,7 @@ def _child_line(listing, pid):
 
 
 def test_the_listing_names_a_child_and_shows_nothing_of_its_arguments_or_environment():
-    env = dict(os.environ, DESCRIBE_CHILDREN_SECRET=SECRET)
-    child = _sleep_child(env)
+    child = _sleep_child(_secret_env())
     try:
         listing = procinfo.describe_children(os.getpid())
     finally:
@@ -113,7 +118,7 @@ def test_the_listing_reads_no_environment(monkeypatch):
     monkeypatch.setattr(procinfo.subprocess, "run", recording_run)
     monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
     asked = procinfo.program("sleep")
-    child = _sleep_child(dict(os.environ, DESCRIBE_CHILDREN_SECRET=SECRET))
+    child = _sleep_child(_secret_env())
     try:
         listing = procinfo.describe_children(os.getpid(), asked)
         procinfo.children_running(os.getpid(), asked)

@@ -10,7 +10,6 @@ import json
 import os
 import re
 import socket
-import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -20,6 +19,7 @@ import gui_owner
 import procinfo
 from gui_owner import trace_line
 from build_config import requires
+from host_tools import needs
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
                         pane_text_with_history, wait_screen, wait_trace,
                         wait_until)
@@ -719,14 +719,19 @@ def test_error_event_after_text_ends_the_turn_visibly(tmp_path):
         "the session does not keep the partial text with the error note: %r" % answers
 
 
+# The most a throwaway certificate or a one-file shim takes to make.
+BUILD_TOOL_TIMEOUT_S = 60
+
+
 def self_signed_tls_server(tmp_path):
     """An https server on 127.0.0.1 with a certificate nobody trusts."""
     import ssl
     cert, key = str(tmp_path / "c.pem"), str(tmp_path / "k.pem")
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                    "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=127.0.0.1",
-                    "-addext", "subjectAltName=IP:127.0.0.1"],
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    gui_owner.run_tool(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-keyout", key, "-out", cert, "-days", "1",
+                        "-subj", "/CN=127.0.0.1",
+                        "-addext", "subjectAltName=IP:127.0.0.1"],
+                       BUILD_TOOL_TIMEOUT_S, check=True)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert, key)
 
@@ -795,6 +800,7 @@ def reply_to_prompt(rows, prompt_row):
 
 # @scenario SC-ai-runtime-05
 @requires("enable-ai-tls")
+@needs("openssl")
 def test_tls_untrusted_certificate_names_endpoint_reason_and_ca_advice(tmp_path):
     srv = self_signed_tls_server(tmp_path)
     port = srv.server_address[1]
@@ -812,13 +818,15 @@ def build_connect_late_shim(tmp_path):
     """Build tests/connect_late_shim.c; return the path of the preload library."""
     here = os.path.dirname(os.path.abspath(__file__))
     lib = str(tmp_path / "connect_late_shim.so")
-    subprocess.run(["cc", "-D_GNU_SOURCE", "-shared", "-fPIC", "-I", here, "-o", lib,
-                    os.path.join(here, "connect_late_shim.c"), "-ldl"], check=True)
+    gui_owner.run_tool(["cc", "-D_GNU_SOURCE", "-shared", "-fPIC", "-I", here,
+                        "-o", lib, os.path.join(here, "connect_late_shim.c"),
+                        "-ldl"], BUILD_TOOL_TIMEOUT_S, check=True)
     return lib
 
 
 # @scenario SC-ai-runtime-05
 @requires("enable-ai-tls")
+@needs("openssl")
 def test_tls_certificate_failure_in_a_late_connect_gets_no_down_server_advice(tmp_path):
     """The connect settles from the event loop and the handshake fails in the
     same wake-up: the certificate advice stands alone, since the server is up."""

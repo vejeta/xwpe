@@ -15,7 +15,6 @@ available to mint the certificate.
 import os
 import ssl
 import socket
-import subprocess
 import threading
 import pytest
 import gui_owner
@@ -58,11 +57,11 @@ class _Handler(BaseHTTPRequestHandler):
 def _make_cert(dir_):
     cert = os.path.join(dir_, "cert.pem")
     key = os.path.join(dir_, "key.pem")
-    subprocess.run(
+    gui_owner.run_tool(
         ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
          "-keyout", key, "-out", cert, "-days", "1",
          "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
-        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        OPENSSL_TIMEOUT_S, check=True)
     return cert, key
 
 

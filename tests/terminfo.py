@@ -15,7 +15,8 @@ folder, optionally changed by a function on its source (a row about a
 terminal whose Backspace is ^H changes that one capability).
 """
 import os
-import subprocess
+
+import gui_owner
 
 TERM_NAME = "xterm-256color"       # the terminal every row runs under
 SOURCE_FILE = "entry.ti"
@@ -29,22 +30,24 @@ def has_entry(term):
     A row about a terminal the host may not know (rxvt-unicode) asks first
     and skips by name instead of failing on an editor that fell back to
     another terminal."""
-    try:
-        found = subprocess.run(["infocmp", term], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=TOOL_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    found = gui_owner.run_tool(["infocmp", term], TOOL_TIMEOUT_S)
     return found.returncode == 0
 
 
 def _source_of(term, database=None):
     """The source text infocmp prints for @term, from @database when given,
     else from the host's own."""
-    env = dict(os.environ)
-    if database is not None:
-        env["TERMINFO"] = database
-    return subprocess.check_output(["infocmp", "-x", term], env=env, text=True,
-                                   timeout=TOOL_TIMEOUT_S)
+    found = gui_owner.run_tool(["infocmp", "-x", term], TOOL_TIMEOUT_S,
+                               check=True, extra_env=_database_env(database))
+    return found.stdout.decode()
+
+
+def _database_env(database):
+    """The extra environment that points a tool at @database, or none for
+    the host's own."""
+    if database is None:
+        return None
+    return environment(database)
 
 
 def _capabilities(source):
@@ -76,8 +79,8 @@ def private_database(base, term=TERM_NAME, edit=None):
         fh.write(source)
     database = os.path.join(base, DATABASE_FOLDER)
     os.makedirs(database, exist_ok=True)
-    subprocess.check_call(["tic", "-x", "-o", database, source_file],
-                          timeout=TOOL_TIMEOUT_S)
+    gui_owner.run_tool(["tic", "-x", "-o", database, source_file],
+                       TOOL_TIMEOUT_S, check=True)
     shown = _source_of(term, database)
     assert _capabilities(source) <= _capabilities(shown), \
         "the private terminfo entry was not picked up: %s" % sorted(
@@ -97,8 +100,6 @@ def string(cap, term=TERM_NAME, database=None):
 
     A row that checks what the editor wrote at its end compares it with
     these, so the database must be the one the editor was started with."""
-    env = dict(os.environ)
-    if database is not None:
-        env["TERMINFO"] = database
-    return subprocess.run(["tput", "-T", term, cap], check=True, env=env,
-                          stdout=subprocess.PIPE, timeout=TOOL_TIMEOUT_S).stdout
+    return gui_owner.run_tool(["tput", "-T", term, cap], TOOL_TIMEOUT_S,
+                              check=True,
+                              extra_env=_database_env(database)).stdout

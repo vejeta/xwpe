@@ -14,7 +14,7 @@
   {"id": "SC-ai-runtime-04", "requirement": "Backends and their errors", "layer": "ncurses", "test": "tests/test_ai_runtime.py::test_chat_http_500_shows_the_server_reason", "status": "covered"},
   {"id": "SC-ai-runtime-04", "requirement": "Backends and their errors", "layer": "ncurses", "test": "tests/test_ai_chat_error.py::test_chat_shows_in_stream_error", "status": "covered"},
   {"id": "SC-ai-runtime-04", "requirement": "Backends and their errors", "layer": "ncurses", "test": "tests/test_ai_runtime.py::test_error_event_after_text_ends_the_turn_visibly", "status": "new"},
-  {"id": "SC-ai-runtime-05", "requirement": "Backends and their errors", "layer": "ncurses", "test": "tests/test_ai_runtime.py::test_tls_untrusted_certificate_names_endpoint_reason_and_ca_advice", "status": "new"},
+  {"id": "SC-ai-runtime-05", "requirement": "Backends and their errors", "layer": "ncurses", "test": "tests/test_ai_runtime.py::test_tls_untrusted_certificate_names_endpoint_reason_and_ca_advice", "status": "new", "needs": ["openssl"]},
   {"id": "SC-ai-runtime-05", "requirement": "Backends and their errors", "layer": "ncurses", "test": "tests/test_ai_runtime.py::test_tls_peer_closing_in_handshake_names_endpoint_without_ca_advice", "status": "new"},
   {"id": "SC-ai-runtime-06", "requirement": "Backends and their errors", "layer": "ncurses", "test": "tests/test_ai_agent_engine_contracts.py::test_preflight_claudecli_missing_refuses_to_start", "status": "covered"},
   {"id": "SC-ai-runtime-07", "requirement": "Backends and their errors", "layer": "ncurses", "test": "tests/test_ai_runtime.py::test_listing_error_is_shown_over_the_open_dialog", "status": "new"},
