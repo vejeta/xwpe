@@ -446,15 +446,19 @@ def _wrapper(name):
     return None
 
 
-def _run_status(argv, env=None):
+def _run_status(argv, env=None, said=None):
     """The exit status of @argv with its output thrown away, or None when it
-    did not start or took too long.  Nothing it says is kept."""
+    did not start or took too long.  Nothing it says is kept, but for the
+    first lines of its stderr when the caller gives a list @said to put them in."""
     try:
-        return subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              stdin=subprocess.DEVNULL, env=env,
-                              timeout=FACT_TIMEOUT_S).returncode
+        done = subprocess.run(argv, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL if said is None else subprocess.PIPE,
+                              stdin=subprocess.DEVNULL, env=env, timeout=FACT_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
+    if said is not None:
+        said.extend(done.stderr.decode("utf-8", "replace").strip().splitlines()[:3])
+    return done.returncode
 
 
 def _first_line_of(argv, shape):
@@ -1026,22 +1030,21 @@ def _ask_stub_host():
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def stub_host_check(host):
-    """Run the setup script of @host once with `true` in place of the editor, and raise RuntimeError with what
-    the setup wrote on stderr when it fails, so a row whose host cannot be made says why at once instead of
-    waiting for an editor that never started."""
-    folder = os.path.dirname(host.editor)
-    unshare = _stub_program("unshare")
-    try:
-        done = subprocess.run([unshare, "-Urnmpf", "--kill-child", "--mount-proc",
-                               os.path.join(folder, STUB_SETUP_NAME), TRUE_PROGRAM],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                              timeout=FACT_TIMEOUT_S)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError("the stub host did not start: %s" % type(exc).__name__)
-    if done.returncode != 0:
-        said = " / ".join(done.stderr.decode("utf-8", "replace").strip().splitlines()[:3])
-        raise RuntimeError("the stub host did not start (status %d): %s" % (done.returncode, said or "no message"))
+def stub_host_check(folder, resolv_link=None, run_file=None):
+    """Make the same stub host as a row will, in a folder of its own beside @folder, run its setup once with
+    `true` in place of the editor, and raise RuntimeError with what the setup wrote on stderr when it fails,
+    so a row whose host cannot be made says why at once instead of waiting for an editor that never started.
+
+    The check has folders of its own: the upper and work folders of an overlay are in use by one mount at a
+    time, and the namespace of the check is not gone when the row's own start comes."""
+    probe = os.path.join(os.path.dirname(str(folder)), "stub-probe")
+    os.makedirs(probe, exist_ok=True)
+    stub_host(probe, TRUE_PROGRAM, resolv_link=resolv_link, run_file=run_file)
+    said = []
+    status = _run_status([_stub_program("unshare"), "-Urnmpf", "--kill-child", "--mount-proc",
+                          os.path.join(probe, STUB_SETUP_NAME), TRUE_PROGRAM], said=said)
+    if status != 0:
+        raise RuntimeError("the stub host did not start (status %s): %s" % (status, " / ".join(said) or "no message"))
 
 
 def _ask_renamed_tool_runs():
