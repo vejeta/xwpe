@@ -57,7 +57,7 @@ static struct {
  int click_bit;         /* ... to this */
 } e_opt_own_say = {-1, -1, 0, 0, 0, 0, 0};
 
-static int e_opt_option_number(const char *text);
+static int e_opt_option_number(const char *value);
 static const char *e_opt_value_of_key(const char *line, const char *key);
 
 /** e_opt_ai_bit_clicked - See edit.h. */
@@ -4510,23 +4510,23 @@ static const char *e_opt_value_of_key(const char *line, const char *key)
 
 /**
  * e_opt_option_number - The number the option reader makes of an Options value.
- * @text: the value.
+ * @value: the value.
  * Return: what atoi gives: blanks, a sign, digits; the wrap of an int.
  *
  * The one reader of these numbers: the option file's reader and the judgement
  * of a folder's line both use it, so "+664" or "-1" cannot pass one and not
  * the other.
  */
-static int e_opt_option_number(const char *text)
+static int e_opt_option_number(const char *value)
 {
  unsigned long long n = 0;
  int negative = 0;
 
- while (isspace((unsigned char)*text)) text++;
- if (*text == '+' || *text == '-')
-  negative = (*text++ == '-');
- for (; *text >= '0' && *text <= '9'; text++)
-  n = n * 10 + (unsigned long long)(*text - '0');
+ while (isspace((unsigned char)*value)) value++;
+ if (*value == '+' || *value == '-')
+  negative = (*value++ == '-');
+ for (; *value >= '0' && *value <= '9'; value++)
+  n = n * 10 + (unsigned long long)(*value - '0');
  return negative ? (int)(-(long long)n) : (int)n;
 }
 
