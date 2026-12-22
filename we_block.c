@@ -3319,6 +3319,8 @@ int e_replace(FENSTER *f)
  freeostr(o);
  if (ret == WPE_ESC)
   return(0);
+ if (wpe_window_refuses_edit(f))   /* it closed while the dialog was open */
+  return(0);
  memset(&r, 0, sizeof r);
  if (ret == AltA && !(fd->sw & E_FIND_PROMPT))
   e_change_all_whole(f, fd, &r);
