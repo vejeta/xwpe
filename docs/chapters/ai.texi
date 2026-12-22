@@ -927,6 +927,10 @@ says @samp{[agent] the checkpoint was not taken: git did not answer in time}.
 What you type in the first second is kept and reaches the editor after the box
 closes; what you type while the box is up is ignored.
 
+When you stop the review's reading of the changes with @key{Esc}, the review
+and its notes say @samp{you stopped it}, never that git did not answer.  What
+was not read stays a row marked as changed, and @key{r} keeps it.
+
 The checks around a command are waits you can stop too.  Before a command
 that may change git's data starts, and again after it ends, the editor asks
 git what the index holds; an earlier editor's record is checked the same way.

@@ -2533,6 +2533,7 @@ static const char *ck_why_words(WpeCkWhy why)
  case WPE_CK_WHY_IMAGE_LOST:    return "its copy cannot be read";
  case WPE_CK_WHY_LATE_COPY:     return "it was copied at the first write";
  case WPE_CK_WHY_SANDBOX:       return "the sandbox that holds git could not be started";
+ case WPE_CK_WHY_STOPPED:       return "you stopped the review";
  }
  return "it was not reached";
 }
@@ -2719,6 +2720,9 @@ int wpe_ckrec_note_sentence(char *out, size_t n, const WpeCkNote *note)
   return ck_say(out, n,"the sandbox that holds git could not be started on this system, so git "
                   "was not read for %s after the run. What it would have shown is not listed, "
                   "and r keeps it.", note->where);
+ case WPE_CK_WHY_STOPPED:
+  return ck_say(out, n,"you stopped the review before git listed %s. New files are not listed, "
+                  "and r keeps them.", note->where);
  }
  return ck_say(out, n,"not seen: %s", note->where);
 }
@@ -2736,6 +2740,7 @@ static const char *ck_why_word(WpeCkWhy why)
  case WPE_CK_WHY_IMAGE_LOST:    return "image";
  case WPE_CK_WHY_LATE_COPY:     return "late";
  case WPE_CK_WHY_SANDBOX:       return "sandbox";
+ case WPE_CK_WHY_STOPPED:       return "stopped";
  }
  return "none";
 }

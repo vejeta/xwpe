@@ -63,7 +63,8 @@ typedef enum {
  WPE_CK_WHY_IMAGE_LOST,     /* the before image cannot be read back */
  WPE_CK_WHY_LATE_COPY,      /* THEN note: the checkpoint did not look at the path, its copy is
                                from before the assistant's first write to it */
- WPE_CK_WHY_SANDBOX         /* the sandbox that holds git could not be started, so git was not read */
+ WPE_CK_WHY_SANDBOX,        /* the sandbox that holds git could not be started, so git was not read */
+ WPE_CK_WHY_STOPPED         /* the user stopped the review's round before git listed it */
 } WpeCkWhy;
 
 /** What the checkpoint or the review says about one path. */

@@ -85,7 +85,10 @@ int wpe_ai_wait_scope_leave(WpeAiWaitScope *s);
 /** wpe_ai_wait_scope_over - Is the level a start made now belongs to over (stopped, late or ending)? */
 int wpe_ai_wait_scope_over(void);
 
-/** wpe_ai_wait_start_refused - wpe_ai_wait_scope_over, traced: asked at the doors that start a command. */
+/** wpe_ai_wait_scope_stopped_by_key - Did the user stop the level a start made now belongs to (Esc, not the limit or the end)? */
+int wpe_ai_wait_scope_stopped_by_key(void);
+
+/** wpe_ai_wait_start_refused -wpe_ai_wait_scope_over, traced: asked at the doors that start a command. */
 int wpe_ai_wait_start_refused(void);
 
 /**

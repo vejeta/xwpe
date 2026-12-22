@@ -1411,6 +1411,9 @@ typedef enum {
  WS_GIT_UNANSWERED   /* everything else: not made, stopped, late, git's own fatal error */
 } WsGitReply;
 
+/** Did the user's Esc stop the question that got the last reply?  Said in the words of a reply that is no answer. */
+static int ws_git_last_stopped;
+
 /**
  * ws_git_reply_of - The one place the status of a start of the editor's git becomes a reply.
  * @status: what the capture owner gave for the start.
@@ -1420,9 +1423,11 @@ typedef enum {
  */
 static WsGitReply ws_git_reply_of(int status)
 {
+ ws_git_last_stopped = 0;
  if (status == 0) return WS_GIT_YES;
  if (status == 1) return WS_GIT_NO;
  if (status == WPE_FACE_EXIT_REFUSED) return WS_GIT_REFUSED;
+ ws_git_last_stopped = wpe_ai_wait_scope_stopped_by_key();
  return WS_GIT_UNANSWERED;
 }
 
@@ -1445,6 +1450,7 @@ static WsGitReply ws_git_reply_of_done(int status)
 static const char *ws_git_reply_words(WsGitReply r)
 {
  if (r == WS_GIT_REFUSED) return "the sandbox that holds git could not be started on this system";
+ if (r == WS_GIT_UNANSWERED && ws_git_last_stopped) return "you stopped it";
  if (r == WS_GIT_UNANSWERED) return "git did not answer";
  return "";
 }
@@ -3388,8 +3394,12 @@ static WsGitReply ws_git_hash_of_file(const char *rel, int through_filters, char
  */
 static void ws_note_git_unread(WsGitReply r)
 {
+ WpeCkWhy why = WPE_CK_WHY_TOOL;
+
+ if (r == WS_GIT_REFUSED) why = WPE_CK_WHY_SANDBOX;
+ else if (ws_git_last_stopped) why = WPE_CK_WHY_STOPPED;
  wpe_ai_trace("changeset git not read dir=%s: %s", ck_dir, ws_git_reply_words(r));
- wpe_ckrec_unreached(ck_rec, WPE_CK_NOW, r == WS_GIT_REFUSED ? WPE_CK_WHY_SANDBOX : WPE_CK_WHY_TOOL, ck_dir, NULL);
+ wpe_ckrec_unreached(ck_rec, WPE_CK_NOW, why, ck_dir, NULL);
 }
 
 /** The reply of the filter question when none was asked (the raw bytes already answered). */

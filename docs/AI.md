@@ -966,6 +966,10 @@ git did not answer in time`. What you type in the first second is kept and
 reaches the editor after the box closes; what you type while the box is up is
 ignored.
 
+Esc in the review's reading of the changes ends it with `you stopped it`, in
+the pane and in the note beside the rows. It is never worded as git not
+answering. What was not read is listed as changed, and `r` keeps it.
+
 The checks around a command are waits you can stop too. Before a command that
 may change git's data starts, and again after it ends, the editor asks git what
 the index holds; an earlier editor's record is checked the same way. When git

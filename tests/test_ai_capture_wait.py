@@ -243,6 +243,25 @@ def test_esc_in_a_review_rounds_wait_stops_the_round(tmp_path):
         h.standin.release()
 
 
+def test_a_round_the_user_stopped_says_it_was_stopped_and_never_blames_git(tmp_path):
+    """Esc in the round's wait: what the review could not read is said as "you stopped it", in the
+    pane and in the note beside the rows, and neither says that git did not answer.
+
+    Red before: both sentences said "git did not answer" over the user's own stop."""
+    with Held(tmp_path) as h:
+        h.round_started()
+        _wait_words(h.s, "reading the changes", what="the round's box")
+        h.s.key(ESC, delay=0.8)
+        assert wait_until(h.s, lambda: ROUND_CLOSED in _trace_text(h.trace), GONE_S, what="the box to close")
+        assert wait_until(h.s, lambda: "changeset note " in _trace_text(h.trace), GONE_S,
+                          what="the round's note of what was not read"), _trace_text(h.trace)[-600:]
+        trace = _trace_text(h.trace)
+        assert "changeset note stopped " in trace, trace[-800:]
+        assert "changeset note tool " not in trace, trace[-800:]
+        assert "git did not answer" not in " ".join(_screen(h.s).split()), _screen(h.s)
+        h.standin.release()
+
+
 # @scenario SC-ai-capture-wait-3w
 def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is_not(tmp_path):
     """abc typed while the round waits in its quiet second are held when the box opens and given back after

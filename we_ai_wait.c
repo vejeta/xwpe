@@ -175,6 +175,13 @@ int wpe_ai_wait_scope_over(void)
  return s && s->outcome != WPE_AI_WAIT_WHOLE;
 }
 
+int wpe_ai_wait_scope_stopped_by_key(void)
+{
+ WpeAiWaitScope *s = ai_level_matching();
+
+ return s && s->outcome == WPE_AI_WAIT_STOPPED;
+}
+
 int wpe_ai_wait_start_refused(void)
 {
  if (!wpe_ai_wait_scope_over()) return 0;

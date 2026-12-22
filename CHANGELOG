@@ -2145,6 +2145,9 @@ Changes
   you can write yourself, commands get no network and the pane says why.  The
   system's own links (systemd-resolved, resolvconf, NetworkManager, WSL) keep
   the network and the names.
+* A review you stopped with Esc now says you stopped it. Before, the review
+  and its notes said "git did not answer", which blamed git for your own
+  stop. What was not read is named as stopped by you, and `r` keeps it.
 
 * The File Manager lists a folder of 50,000 files at once. Before, it
   ordered every new name by moving it past the others, so the list took two
