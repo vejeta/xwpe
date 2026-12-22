@@ -2562,7 +2562,7 @@ static int exhaust_backward(const FIND *fd, const unsigned char *row, int len, i
    search that converts or checks the whole row for each hit costs a multiple of that, well past this.  The
    yardstick is run on the same machine, so a slow or a loaded one moves both and a bound in milliseconds,
    which failed at 108 ms on OpenBSD against 1.3 ms here, is not needed. */
-#define PERF_YARDSTICK_RATIO_MAX 40.0
+#define PERF_YARDSTICK_RATIO_MAX 15.0
 #define PERF_RUNS 3
 #define PERF_YARDSTICK_FLOOR_MS 0.2
 
@@ -2582,7 +2582,9 @@ static double perf_yardstick_ms(void)
   t0 = now_ms();
   for (hit = 0; hit < PERF_UNIT_HITS; hit++)
   {
-   b[hit % PERF_UNIT_ROW_LEN] = (unsigned char)('b' + (hit & 1));   /* the compare cannot be hoisted */
+   /* The compare cannot be hoisted, and it reads the whole row each time: the two rows differ only at the
+      last byte, so memcmp goes to the end whatever the hit. */
+   b[PERF_UNIT_ROW_LEN - 1] = (unsigned char)('b' + (hit & 1));
    sink += memcmp(a, b, PERF_UNIT_ROW_LEN);
   }
   ms = now_ms() - t0;
