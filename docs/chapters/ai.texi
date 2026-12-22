@@ -1383,7 +1383,9 @@ editor's own that no view shows, and every start of the session runs that copy:
 a command can still replace the file it found, for a later session, but not the
 checker of the session it is running in.  A copy that cannot be run stops every
 start with a row that names the helper and the copy; the file a command can
-write is never run instead.
+write is never run instead.  The copy is made once: if it goes away during the
+session, the next start is refused with the same row rather than copied again
+from a file the session's commands could write.
 
 @cindex xwpe-contain, command line
 @strong{@command{xwpe-contain} on a command line.}  The same program holds a
@@ -1482,6 +1484,12 @@ editors on one host, even in two containers, never test against each other's,
 and no other program can take the name first.  No attempt waits: a full
 listener, or a named pipe where a protected place goes (a @file{.git} link to
 a pipe), is a hold not shown, and the start is refused instead of hanging.
+A protected program that is running (the editor's own, run from its build
+tree) cannot be opened for writing by anyone while it runs, so that attempt
+proves nothing: the helper tries to take its name and reads its own rules
+instead, and the hold is shown when the name cannot be taken and no rule lets
+the program be written.  An editor run from inside its workspace starts
+commands; a program a rule lets be written is still a hold not shown.
 The @samp{signal} hold is shown with a @emph{witness}: a process of your own user that the helper makes before it restricts itself and
 that stays outside.  A signal to it must work before and be refused after.  A
 refusal that was already there before (a parent that belongs to root, as an
@@ -1743,9 +1751,10 @@ it with @env{XWPE_AI_CONTAIN_FSIZE} (0 for none).  Where
 sandbox bound and nothing looks at them again before the command runs: the
 report says @samp{places are not checked (xwpe-contain is missing)}, and the
 first command of a session says it in the pane.  A command can also change a
-file of the workspace for a later session, the editor's own program and the
-helper it found there among them; that is true of every file a command may
-write, and is no part of the sandbox's promise.
+file of the workspace for a later session, the helper the editor found there
+among them, and with bubblewrap the editor's own program too (without it that
+program is read-only, above); that is true of every file a command may write,
+and is no part of the sandbox's promise.
 
 @strong{Starting in your home folder.}  An engine (the @command{claude}
 backend, a hosted engine) never runs a program from a @env{PATH} folder inside

@@ -166,6 +166,23 @@ def run_state(pid):
     return state[:1]
 
 
+START_FIELD = 19        # the start time's index among the fields _proc_stat_fields returns
+
+
+def start_ticks(pid):
+    """When pid started, in clock ticks after boot, as text, or None where /proc does not say (not
+    Linux, or the process is gone).
+
+    It tells one process from another that has the same number, as a process inside a process
+    namespace of its own sees one: a sandbox's first process is 1 there."""
+    if not has_procfs():
+        return None
+    fields = _proc_stat_fields(pid)
+    if fields is None or len(fields) <= START_FIELD:
+        return None
+    return fields[START_FIELD]
+
+
 TIMER_TICKS = re.compile(r"^ticks:\s*(\d+)$", re.M)   # a timerfd's fdinfo line
 
 

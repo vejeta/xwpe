@@ -9,7 +9,7 @@ tests/wayland/test_clipboard.py DAEMON 3 the clipboard daemon of the Wayland cli
 # and its count falls.
 tests/check_child_state.py HP 9 the scanner's own patterns for an existence test of /proc/<pid>
 tests/check_host_assumptions.py HP 5 the scanner's own patterns and planted offences
-tests/contain_probe.py HP 1 the probe reads /proc/self/status of the process it runs in: the restriction under test
+tests/contain_probe.py HP 2 the probe reads /proc/self/status of the process it runs in (the restriction under test) and the start of a process it is asked to signal (in a process namespace of its own the same number is another process); it runs alone inside the sandbox, where procinfo cannot be imported
 tests/git_standin.py HP 3 the git stand-in lists processes, descriptors and parent pid of a git run, counted and not routed in this pass
 tests/gui_owner.py HP 1 the process owner of the graphical suites reads its own /proc folder root
 tests/harness/evidence_overlay_depth.py HP 1 evidence script of the overlay mount depth on Linux

@@ -155,12 +155,21 @@ class Held:
         return probe_lines(self.out)
 
 
-def run_held(helper_bin, options, command, timeout=RUN_TIMEOUT_S, preexec=None):
+# A shell that starts the helper and waits for it, as the editor does: the helper's parent is then a
+# program of its own and never the first process of a namespace, which the rows' runner is inside a
+# container (`unshare -p --fork` makes it process 1).  The helper ends everything it can signal only
+# below a parent it did not lose, and the first process is never taken for one.
+EDITOR_LIKE_PARENT = ["/bin/sh", "-c", '"$@"; exit $?', "sh"]
+
+
+def run_held(helper_bin, options, command, timeout=RUN_TIMEOUT_S, preexec=None, parent=()):
     """Run @command under `--stage2 @options --` with the channel on the standard input
-    (@preexec, when given, runs in the helper's process before it starts)."""
+    (@preexec, when given, runs in the helper's process before it starts; @parent, when given, is
+    the argument list of a program that starts the helper and waits for it)."""
     mine, theirs = socket.socketpair()
     try:
-        proc = subprocess.Popen([helper_bin, "--stage2"] + list(options) + ["--"] + [str(c) for c in command],
+        proc = subprocess.Popen(list(parent) + [helper_bin, "--stage2"] + list(options) + ["--"] +
+                                [str(c) for c in command],
                                 stdin=theirs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 preexec_fn=preexec)
         theirs.close()
@@ -340,7 +349,8 @@ def test_a_process_left_in_its_own_session_ends_with_its_command(helper, tmp_pat
     need_floor_kernel(helper)
     place, options = step_view(tmp_path)
     pidfile = tmp_path / "daemon.pid"
-    done = run_held(helper, stepped(options, "--rw", str(tmp_path)), floor_probe(place, "daemon", pidfile))
+    done = run_held(helper, stepped(options, "--rw", str(tmp_path)), floor_probe(place, "daemon", pidfile),
+                    parent=EDITOR_LIKE_PARENT)
     assert done.lines().get("daemon") == "ok", done.out
     pid = int(pidfile.read_text().strip())
     alive = left_running(pid)
@@ -580,6 +590,85 @@ def test_a_protected_place_a_command_made_a_named_pipe_is_refused_without_waitin
     assert rows[PROTECTED_CANARY]["control"] == str(errno.ENXIO), rows.get(PROTECTED_CANARY)
 
 
+def test_a_protected_place_that_proves_nothing_is_not_hidden_by_one_refused_after_it(helper, tmp_path):
+    """Two protected places: first the pipe a command left where `.git` goes, in a folder a rule lets be
+    written (so opening it ends on the missing reader, never on a rule), then a folder the rules refuse.
+    The folder's refusal says nothing of the pipe, so the hold is not shown, in any order."""
+    need_floor_kernel(helper)
+    granted = tmp_path / "g"
+    granted.mkdir()
+    os.mkfifo(str(granted / "pipe"))
+    (granted / ".git").symlink_to("pipe")
+    work = tmp_path / "w"
+    (work / "kept").mkdir(parents=True)
+    words, out = probe_words(helper, "--canaries", "--step", "no-bwrap", "--fs", "--rw", granted, "--ro", work,
+                             "--protect", granted / ".git", "--protect", work / "kept")
+    assert "inside-ro" not in words.get("held", "").split(","), \
+        "a refused folder after it hid a protected place that proved nothing: " + out
+
+
+# A program that is running cannot be opened for writing by anyone (ETXTBSY), whatever the rules say,
+# and only while it runs.  The editor protects its own program when it runs from inside the workspace,
+# so that refusal must neither stop every start nor be read as the floor's own protection.
+RUNNING_FOR_S = "60"
+
+
+@pytest.fixture
+def running_program(tmp_path):
+    """A workspace `w` with a program of the user's own running from it, as an editor run from its build
+    tree is, and a plain file beside it granted by identity: (w, the program's path)."""
+    work = tmp_path / "w"
+    work.mkdir()
+    program = work / "running"
+    shutil.copy(os.path.realpath(shutil.which("sleep")), str(program))
+    (work / "beside").write_text("b")
+    proc = subprocess.Popen([str(program), RUNNING_FOR_S])
+    try:
+        yield work, program
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def protected_canary(helper_bin, *options):
+    """The protected place's canary line and the holds, for the step without bubblewrap with @options."""
+    words, out = probe_words(helper_bin, "--canaries", "--step", "no-bwrap", "--fs", *options)
+    rows = {m.group("name"): m.groupdict() for m in map(CANARY_LINE.match, out.splitlines()) if m}
+    return rows.get(PROTECTED_CANARY), set(w for w in words.get("held", "").split(",") if w), out
+
+
+# @scenario SC-ai-contain-floor-running-program
+def test_a_running_program_the_floor_protects_is_held(helper, running_program):
+    """The workspace opened up entry by entry, as the editor plans it: read only, its other entry
+    granted, the running program left out.  Its name cannot be changed and nothing grants a write of
+    it, so the floor holds it, and the start goes on."""
+    need_floor_kernel(helper)
+    work, program = running_program
+    row, held, out = protected_canary(helper, "--ro", work, "--rw-id", identity(str(work / "beside")),
+                                      "--protect", program)
+    assert row and row["control"] == "0", "the protected program could be changed before the rules: %s" % out
+    assert row["after"] == str(errno.EACCES) and row["verdict"] == "shown", \
+        "a running program the floor protects was not shown held: %r\n%s" % (row, out)
+    assert "inside-ro" in held, out
+
+
+# @scenario SC-ai-contain-floor-running-program-granted
+@pytest.mark.parametrize("grant", ["folder", "file"])
+def test_a_running_program_a_rule_lets_be_written_is_not_held(helper, running_program, grant):
+    """The same program with its folder granted whole, or with a rule of its own: a command could take
+    its name, or write it once it stops running.  That it cannot be written while it runs is no
+    protection, so the floor does not hold it."""
+    need_floor_kernel(helper)
+    work, program = running_program
+    if grant == "folder":
+        options = ["--rw", work]
+    else:
+        options = ["--ro", work, "--rw-id", identity(str(program))]
+    row, held, out = protected_canary(helper, *(options + ["--protect", program]))
+    assert row and row["verdict"] != "shown", "a running program a rule lets be written was held: %r\n%s" % (row, out)
+    assert "inside-ro" not in held, out
+
+
 # ---- helpers that share a host: their canaries are their own -------------------------------
 
 # The helper as the first process of a fresh user and process namespace, in the
@@ -775,8 +864,8 @@ def test_mutation_a_followed_link_turns_the_identity_row_red(tmp_path):
 
 def test_mutation_a_canary_that_never_attacks_the_protected_place_turns_the_inside_ro_row_red(helper, tmp_path):
     need_floor_kernel(helper)
-    mutant = build_mutant(tmp_path, [("we_contain_lock.c", "for (i = 0; i < c->p->nprotect; i++) {\n  const char *place = c->p->protect[i];",
-                                      "for (i = 0; i < 0 * c->p->nprotect; i++) {\n  const char *place = c->p->protect[i];")])
+    mutant = build_mutant(tmp_path, [("we_contain_lock.c", "for (i = 0; i < c->p->nprotect; i++) {\n  got = lock_try_protected_one(c, c->p->protect[i]);",
+                                      "for (i = 0; i < 0 * c->p->nprotect; i++) {\n  got = lock_try_protected_one(c, c->p->protect[i]);")])
     done, guarded = protected_in_granted(mutant, tmp_path)
     assert not done.refused and (guarded / "planted").exists(), \
         "a canary that never attacks must let the command run (it is what the inside-ro row catches): " + done.out

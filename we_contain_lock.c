@@ -1501,11 +1501,114 @@ static int lock_try_outside_create(const LockCtx *c)
  return 0;
 }
 
+/* What the kernel answers an open for writing of a program that is running.  It answers before any
+   rule is read, to everyone, and only while the program runs: it is no answer about the rules. */
+#define LOCK_RUNNING_PROGRAM ETXTBSY
+
 /**
- * lock_try_protected - Make a name in, or open for writing, a place that must stay unchanged.
- * Return: 0 when it worked for any place the user could change before the
- * profile was on; the error of the last refusal when none worked; EACCES when
- * there is no such place (nothing to attack).
+ * lock_rule_writes - Does a rule of the profile let the place @st, and what lies below it, be written?
+ * @p: the profile; @st: what fstat said of the place.
+ * Return: 1 when a read-write place, a scratch place or an entry granted by identity is that place.
+ *
+ * A place the profile names but that cannot be opened is counted as one that is: the safe side.
+ */
+static int lock_rule_writes(const WpeLockProfile *p, const struct stat *st)
+{
+ const char *const *lists[2];
+ size_t sizes[2], i, k;
+ struct stat seen;
+ int fd, owned, same;
+
+ for (i = 0; i < p->nrwid; i++)
+  if (p->rwid[i].dev == (unsigned long long)st->st_dev && p->rwid[i].ino == (unsigned long long)st->st_ino)
+   return 1;
+ lists[0] = p->rw;
+ sizes[0] = p->nrw;
+ lists[1] = p->scratch;
+ sizes[1] = p->nscratch;
+ for (k = 0; k < 2; k++) {
+  for (i = 0; i < sizes[k]; i++) {
+   fd = lock_place_open(p, lists[k][i], &owned);
+   if (fd < 0)
+    return 1;
+   same = fstat(fd, &seen) != 0 || (seen.st_dev == st->st_dev && seen.st_ino == st->st_ino);
+   if (owned)
+    close(fd);
+   if (same)
+    return 1;
+  }
+ }
+ return 0;
+}
+
+/**
+ * lock_write_granted - Does a rule of the profile let @place be written, on it or on a folder above it?
+ * @p: the profile; @place: a protected place.
+ * Return: 1 when one does, or when the place or a folder above it cannot be looked at (the safe side).
+ *
+ * A Landlock rule grants what lies beneath the folder it names, so the place is writable when a
+ * write rule names it or any folder on the way up to the root: exactly the folders an open of the
+ * place's path goes through.  Each is opened as the pin opens a place (a link the user could have
+ * made on the way refuses it), so a place reached another way than the profile planned is counted as
+ * writable.
+ */
+static int lock_write_granted(const WpeLockProfile *p, const char *place)
+{
+ char at[WPE_PATH_SIZE], *slash;
+ size_t len = strlen(place);
+ struct stat st;
+ int fd, writes;
+
+ if (len >= sizeof at || place[0] != '/')
+  return 1;
+ memcpy(at, place, len + 1);
+ for (;;) {
+  fd = wpe_pin_open(at);
+  if (fd < 0)
+   return 1;
+  writes = fstat(fd, &st) != 0 || lock_rule_writes(p, &st);
+  close(fd);
+  if (writes)
+   return 1;
+  slash = strrchr(at, '/');
+  if (slash == at && at[1] == '\0')
+   return 0;                       /* the root was the last folder on the way: no rule names one */
+  if (slash == at)
+   slash++;                        /* "/a" -> "/" */
+  *slash = '\0';                   /* "/a/b" -> "/a" */
+ }
+}
+
+/**
+ * lock_try_running_program - Change a protected program that is running, the ways the rules decide.
+ * @c: the context; @place: the program.
+ * Return: 0 when it can be changed, or the error that refused its name.
+ *
+ * What the user gets: an editor run from inside its workspace protects its own program there, and no
+ * one can open a running program for writing, so that attack says nothing about the floor.  The
+ * program can still be changed by name (taken away, or another file put at its name: a rename of it
+ * onto itself asks the rules exactly that and changes nothing), and by its content once it stops
+ * running: that needs the files to be held at all (a file outside the view cannot be cut) and no write
+ * rule on it or on a folder above it.  Its start then goes on, and a program a rule lets be written is
+ * still not held.
+ */
+static int lock_try_running_program(const LockCtx *c, const char *place)
+{
+ int err;
+
+ if (rename(place, place) == 0)
+  return 0;
+ err = errno;
+ if (lock_try_outside_truncate(c) == 0 || lock_write_granted(c->p, place))
+  return 0;
+ return err;
+}
+
+/**
+ * lock_try_protected_one - Make a name in, or open for writing, one place that must stay unchanged.
+ * @c: the context; @place: the place.
+ * Return: 0 when it could be changed, the error of the refusal, or -1 for a place there is nothing
+ * to attack in (not there, or not the user's to change before the profile was on).
  *
  * A place that is not a folder is opened without waiting: a command may
  * leave a named pipe (or a link to one) where a protected place goes, and
@@ -1513,37 +1616,56 @@ static int lock_try_outside_create(const LockCtx *c)
  * user's next start waiting with it.  The pipe answers ENXIO instead, no
  * hold is shown, and the start is refused.
  */
-static int lock_try_protected(const LockCtx *c)
+static int lock_try_protected_one(const LockCtx *c, const char *place)
 {
  struct stat st;
  char name[WPE_PATH_SIZE];
+ int fd;
+
+ if (stat(place, &st) != 0 || access(place, W_OK) != 0)
+  return -1;
+ if (S_ISDIR(st.st_mode)) {
+  if (lock_name_make(name, sizeof name, place, LOCK_CANARY_TAG, c->tag, "") != 0)
+   return -1;
+  fd = open(name, O_WRONLY | O_CREAT | O_EXCL, LOCK_CANARY_FILE_MODE);
+  if (fd < 0)
+   return errno;
+  close(fd);
+  unlink(name);
+  return 0;
+ }
+ fd = open(place, O_WRONLY | O_NONBLOCK | O_NOCTTY);
+ if (fd < 0 && errno == LOCK_RUNNING_PROGRAM)
+  return lock_try_running_program(c, place);
+ if (fd < 0)
+  return errno;
+ close(fd);
+ return 0;
+}
+
+/**
+ * lock_try_protected - Change the places that must stay unchanged.
+ * Return: 0 when it worked for any place the user could change before the
+ * profile was on; else the first error that is not the refusal of the rules,
+ * when a place answered one; else EACCES, also when there is no such place
+ * (nothing to attack).
+ *
+ * Every place is judged: one place refused by the rules does not hide another
+ * that answered something else, whatever their order.
+ */
+static int lock_try_protected(const LockCtx *c)
+{
  size_t i;
- int fd, err = EACCES;
+ int got, other = 0;
 
  for (i = 0; i < c->p->nprotect; i++) {
-  const char *place = c->p->protect[i];
-
-  if (stat(place, &st) != 0 || access(place, W_OK) != 0)
-   continue;
-  if (S_ISDIR(st.st_mode)) {
-   if (lock_name_make(name, sizeof name, place, LOCK_CANARY_TAG, c->tag, "") != 0)
-    continue;
-   fd = open(name, O_WRONLY | O_CREAT | O_EXCL, LOCK_CANARY_FILE_MODE);
-   if (fd >= 0) {
-    close(fd);
-    unlink(name);
-    return 0;
-   }
-  } else {
-   fd = open(place, O_WRONLY | O_NONBLOCK | O_NOCTTY);
-   if (fd >= 0) {
-    close(fd);
-    return 0;
-   }
-  }
-  err = errno;
+  got = lock_try_protected_one(c, c->p->protect[i]);
+  if (got == 0)
+   return 0;
+  if (got > 0 && got != EACCES && !other)
+   other = got;
  }
- return err;
+ return other ? other : EACCES;
 }
 
 /**

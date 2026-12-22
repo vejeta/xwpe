@@ -30,6 +30,7 @@ import pytest
 from build_config import requires
 from contain_support import MARKER, PROBE_SRC, home_outside_emptied, probe_lines
 from host_tools import needs, own_mounts_argv, bind_step
+from procinfo import start_ticks
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -303,8 +304,18 @@ def proof_checks(listeners, marker_file):
             "--deny", "unix", listeners.path,
             "--deny", "abstract", listeners.name,
             "--deny", "tcp", "127.0.0.1", listeners.tcp_port,
-            "--deny", "kill", os.getpid(),
+            "--deny", "kill", this_process(),
             "--contained"]
+
+
+def this_process():
+    """The row's own process for the probe's `kill`: its number and, where /proc says it, when it
+    started, so a process of the lane that has the same number in the lane's own process namespace
+    (its first process is 1, as the row is in a container) is not taken for the row."""
+    start = start_ticks(os.getpid())
+    if start is None:
+        return str(os.getpid())
+    return "%d@%s" % (os.getpid(), start)
 
 
 def datagrams_seen_after(listeners, run):

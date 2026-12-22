@@ -1978,7 +1978,18 @@ Changes
   refuses every start with a row that names the helper and the copy, instead
   of running the file a command can write.  A command can still replace the
   file it found, for a later session, as it can replace any file of the
-  workspace.
+  workspace.  The copy is made once: if it goes away during the session, the
+  next start is refused with that row instead of copying a file the
+  session's commands could have changed.
+
+* On a system without bubblewrap, an editor run from inside its workspace
+  (its own build tree) no longer refuses every command with "this system
+  does not hold inside-ro".  Its own program is running there, and no one can
+  open a running program for writing, so the check of that protection proved
+  nothing and failed.  The check now tries to take the program's name and
+  reads the rules instead: the command starts, the program still cannot be
+  moved or written, and a program a rule would let be written still stops
+  the start.
 
 * Two rows of the assistant pane now say more.  A folder swapped for a link
   that leads nowhere ends the sandbox wrapper before its first process runs,

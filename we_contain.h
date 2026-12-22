@@ -635,6 +635,7 @@ void wpe_contain_system(WpeContainSystem *s);
    back to the file a command can write.  0 with @out filled, or -1 with @why. */
 int wpe_contain_helper_run_in(const char *found, int folder_is_the_users, char *out, size_t n,
                               char *why, size_t whyn);
+void wpe_contain_helper_copy_reset(void);   /* the tests: a new session, with no copy of the helper yet */
 
 /* The two points of a start where a test replaces a folder of the view with a link, as a program that
    can write the folder above it would: before the view's places are pinned, and after (the second is

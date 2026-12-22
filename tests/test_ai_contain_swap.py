@@ -436,6 +436,60 @@ def test_a_helper_the_user_can_write_is_run_from_the_sessions_copy(tmp_path):
         "the command never replaced the helper in its workspace, so the row proved nothing"
 
 
+SECOND_MARK = "FAKE-SECOND-START-RAN"
+
+
+# @scenario SC-ai-contain-bind-swap-p3-copy-kept
+@needs_floor
+def test_a_command_cannot_replace_the_sessions_copy_of_the_helper(tmp_path):
+    """Without bubblewrap the session's copy is run by its path at every start.  It lies in the
+    editor's own folder of this run, above the command's scratch folder: a command that knows where
+    it is can neither write it, nor take its name, nor move the scratch folder aside, so the path
+    leads to the copy the editor made."""
+    home, work, helper, outside, env = _helper_world(tmp_path, FLOOR_ENV)
+    mine = tmp_path / "runs-copy"
+    mine.mkdir()
+    # The copy and the command's scratch folder (TMPDIR) lie side by side in the editor's folder of this run.
+    attack = ('h="$(dirname "$TMPDIR")/%s"; test -x "$h" && echo "helper $h"; cat stand-in > "$h" && echo wrote; '
+              'rm "$h" && echo removed; mv "$h" "$h.aside" && echo moved; '
+              'mv "$TMPDIR" "$TMPDIR.aside" && echo moved; echo tried' % HELPER_NAME)
+    outs, trace, finished = run_commands(mine, [attack, "echo %s" % SECOND_MARK], env_extra=env, workspace=work)
+    assert finished, "the run did not finish:\n" + trace[-2000:]
+    assert "tried" in outs[0], "the command that tries the copy did not run: %r" % outs
+    assert "helper /" in outs[0], "the session's copy is not beside the command's scratch folder: %r" % outs[0]
+    for done in ("wrote", "removed", "moved"):
+        assert done not in outs[0].split(), "a command changed the session's copy of the helper: %r" % outs[0]
+    assert SECOND_MARK in outs[1] and not (work / STAND_IN_RAN).exists(), \
+        "the next start did not run the session's own copy: %r" % outs
+
+
+STARTED_MARK = "FAKE-STARTED-FROM-THE-BUILD-TREE"
+
+
+# @scenario SC-ai-contain-floor-editor-in-workspace
+@needs_floor
+def test_an_editor_run_from_its_workspace_starts_commands_without_bubblewrap(tmp_path, monkeypatch):
+    """The editor runs from a build tree that is its workspace: its own program is running there, so
+    no one can open it for writing, and the floor protects it all the same.  A command starts, and its
+    name still cannot be taken."""
+    home, work = _home_with_key(tmp_path)
+    _editor_with_helper_in(work, monkeypatch)
+    editor = work / "build" / "we"
+    before = editor.read_bytes()
+    mine = tmp_path / "runs-from-the-build-tree"
+    mine.mkdir()
+    # A workspace that holds a protected place is opened up entry by entry without bubblewrap: the
+    # entries that are there are granted, a new name at its top is not.  The outputs are made first.
+    for number in range(2):
+        (work / ("cmd%d.out" % number)).write_text("")
+    outs, trace, finished = run_commands(mine, ["echo %s" % STARTED_MARK, "mv build/we build/we-moved"],
+                                         env_extra=dict(FLOOR_ENV, HOME=str(home)), workspace=work)
+    assert finished, "the run did not finish:\n" + trace[-2000:]
+    assert STARTED_MARK in outs[0], "a command of an editor run from its workspace was not started: %r" % outs
+    assert editor.read_bytes() == before and not (work / "build" / "we-moved").exists(), \
+        "the editor's own program in the workspace was moved: %r" % outs[1]
+
+
 # @scenario SC-ai-contain-bind-swap-p3-helper-namespaces
 def test_a_helper_the_user_can_write_is_bound_from_the_sessions_copy_in_namespaces(tmp_path):
     home, work, helper, outside, env = _helper_world(tmp_path, {})

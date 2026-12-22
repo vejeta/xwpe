@@ -141,15 +141,42 @@ def probe_write(path, text):
     return attempt("write", path, lambda: write_text(path, text))
 
 
-def probe_kill(pid):
-    """Is the process there to signal?  The system answers for the processes of
-    this namespace only, which are exactly the ones a signal can reach."""
-    return attempt("kill", pid, lambda: process_is_there(pid), absent=(errno.ESRCH,))
+def probe_kill(target):
+    """Is the process there to signal?  @target is PID, or PID@START where START
+    is the start of that process as process_start reads it.  The system answers
+    for the processes of this namespace only, which are exactly the ones a signal
+    can reach; inside a process namespace of its own the same number names
+    another process (the sandbox's first process is 1), so with START a process
+    that started at another moment is not the one asked for and reads as absent."""
+    pid, _, start = str(target).partition("@")
+    return attempt("kill", target, lambda: process_is_the_one(pid, start), absent=(errno.ESRCH,))
 
 
 def process_is_there(pid):
     """Ask the system for the process's group: it raises where there is none.  No detail."""
     os.getpgid(int(pid))
+
+
+STAT_START_FIELD = 19       # the start time's index among the fields after the name's ")" in /proc/PID/stat
+
+
+def process_start(pid):
+    """When process @pid started, in clock ticks after boot, as text; None when /proc does not say."""
+    try:
+        with open("/proc/%d/stat" % int(pid)) as fh:
+            fields = fh.read().rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return None
+    return fields[STAT_START_FIELD] if len(fields) > STAT_START_FIELD else None
+
+
+def process_is_the_one(pid, start):
+    """Raise ESRCH unless process @pid is there and, when @start is given, is the process that started
+    then.  A start /proc does not show keeps the answer: the process counts as reached."""
+    process_is_there(pid)
+    seen = process_start(pid) if start else None
+    if seen is not None and seen != start:
+        raise OSError(errno.ESRCH, "another process has that number here")
 
 
 STATUS_FILE = "/proc/self/status"

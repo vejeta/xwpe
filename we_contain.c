@@ -3135,6 +3135,27 @@ static int contain_helper_copy_take(const char *found, char *out, size_t n)
 }
 
 /**
+ * contain_helper_copy_again - The copy this session already made, for every later start.
+ * @found: the helper as it was found; @out, @n: receive the copy's path; @why, @whyn: receive the
+ * sentence when the copy no longer runs (NULL for none).
+ * Return: 0 with @out filled, or -1 with the sentence in @why.
+ *
+ * What the user gets: the helper is copied once, at the first start, before any command of the
+ * session ran.  A copy that went away later is not made again from the file it came from, which
+ * every command since could write: the start is refused with the sentence instead.
+ */
+static int contain_helper_copy_again(const char *found, char *out, size_t n, char *why, size_t whyn)
+{
+ if (contain_helper_copy_runs(contain_helper_copy)) {
+  contain_path_set(out, n, contain_helper_copy);
+  return 0;
+ }
+ if (why)
+  wpe_fmt_shown(why, whyn, CONTAIN_SAY_HELPER_COPY_FMT, found, contain_helper_copy);
+ return -1;
+}
+
+/**
  * wpe_contain_helper_run_in - The helper this session runs, for one found at @found.
  * @found: the helper as it was found on disk; @folder_is_the_users: whether the folder that holds it is
  * one a program running as the user could write (we_pin.h judges it in a real run); @out, @n: receive
@@ -3162,10 +3183,8 @@ int wpe_contain_helper_run_in(const char *found, int folder_is_the_users, char *
   contain_path_set(out, n, found);
   return 0;
  }
- if (contain_helper_copy[0] && contain_helper_copy_runs(contain_helper_copy)) {
-  contain_path_set(out, n, contain_helper_copy);
-  return 0;
- }
+ if (contain_helper_copy[0])
+  return contain_helper_copy_again(found, out, n, why, whyn);
  rc = contain_helper_copy_take(found, path, sizeof path);
  if (rc == CONTAIN_HELPER_NO_ROOM) {
   contain_path_set(out, n, found);
@@ -3179,6 +3198,17 @@ int wpe_contain_helper_run_in(const char *found, int folder_is_the_users, char *
  contain_path_set(contain_helper_copy, sizeof contain_helper_copy, path);
  contain_path_set(out, n, path);
  return 0;
+}
+
+/**
+ * wpe_contain_helper_copy_reset - Take the session's copy of the helper away, as a new session starts
+ * with none (the tests: a row that is the first start of a session).
+ */
+void wpe_contain_helper_copy_reset(void)
+{
+ if (contain_helper_copy[0])
+  wpe_write_own_remove(WPE_OWN_RUN, NULL, WPE_CONTAIN_HELPER_NAME);
+ contain_helper_copy[0] = '\0';
 }
 
 /**

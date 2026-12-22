@@ -5829,6 +5829,7 @@ static void test_a_session_copy_that_cannot_run_refuses_with_a_sentence(void)
 	WpeContainSystem sys;
 	WpeChildSpec spec;
 
+	wpe_contain_helper_copy_reset();      /* the first start of a session: no copy is made yet */
 	snprintf(room, sizeof room, "%s/helper-noexec", root);
 	make_dir(room);
 	wpe_run_dir_set(room);
@@ -5855,6 +5856,42 @@ static void test_a_session_copy_that_cannot_run_refuses_with_a_sentence(void)
 	chk_true("and refused with that sentence",
 	         v.refused_why != NULL && strcmp(v.refused_say, why) == 0);
 	wpe_contain_view_free(&v);
+	wpe_run_dir_set(root);
+}
+
+/* @scenario SC-ai-contain-helper-copy-once */
+static void test_a_session_copy_that_went_away_is_not_made_again_from_the_writable_helper(void)
+{
+	char room[PATH_MAX], tree[PATH_MAX], helper[PATH_MAX], out[PATH_MAX], first[PATH_MAX], why[300];
+	FILE *fp;
+	char seen[16] = "";
+
+	wpe_contain_helper_copy_reset();
+	snprintf(room, sizeof room, "%s/helper-once", root);
+	make_dir(room);
+	wpe_run_dir_set(room);
+	snprintf(tree, sizeof tree, "%s/tree-once", root);
+	make_dir(tree);
+	snprintf(helper, sizeof helper, "%s/%s", tree, WPE_CONTAIN_HELPER_NAME);
+	mk_file(helper, "helper");
+	chk("a helper in a folder a command can write is copied for the session",
+	    wpe_contain_helper_run_in(helper, 1, first, sizeof first, why, sizeof why), 0);
+	chk_true("and the copy lies in the editor's room", strncmp(first, room, strlen(room)) == 0);
+	unlink(first);
+	mk_file(helper, "planted");
+	why[0] = '\0';
+	chk("a copy that went away refuses the start",
+	    wpe_contain_helper_run_in(helper, 1, out, sizeof out, why, sizeof why), -1);
+	chk_true("with the sentence that names the helper", strstr(why, helper) != NULL);
+	fp = fopen(first, "r");
+	if (fp) {
+		if (!fgets(seen, sizeof seen, fp))
+			seen[0] = '\0';
+		fclose(fp);
+	}
+	chk_true("and the file a command could write was not copied again", strcmp(seen, "planted") != 0);
+	unlink(first);
+	wpe_contain_helper_copy_reset();
 	wpe_run_dir_set(root);
 }
 
@@ -9674,6 +9711,7 @@ int main(int argc, char **argv)
 	test_without_the_helper_the_notice_says_places_are_not_checked();
 	test_an_installed_helper_is_used_where_it_lies();
 	test_a_session_copy_that_cannot_run_refuses_with_a_sentence();
+	test_a_session_copy_that_went_away_is_not_made_again_from_the_writable_helper();
 	test_the_probe_line_names_what_the_system_gives_and_the_package_it_lacks();
 	test_the_probe_line_names_packages_only_on_linux();
 	test_the_probe_line_keeps_its_hint_at_the_dialogs_width();

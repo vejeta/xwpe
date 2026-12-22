@@ -1329,7 +1329,9 @@ project that leads out counts as outside) and judges where a path really lands:
   still replace the file it found, for a later session, but not the checker of
   the session it is running in. A copy that cannot be run stops every start
   with a row that names the helper and the copy; the file a command can write
-  is never run instead.
+  is never run instead. The copy is made once: if it goes away during the
+  session, the next start is refused with the same row rather than copied
+  again from a file the session's commands could write.
 - **`xwpe-contain` on a command line.** The same program holds a command you
   name, by the same code the editor uses for its own commands, so an
   evaluation run and an editor run are contained alike:
@@ -1405,7 +1407,13 @@ project that leads out counts as outside) and judges where a path really lands:
   editors on one host (even in two containers) never test against each
   other's, and no other program can take the name first. No attempt waits: a
   full listener or a named pipe where a protected place goes (a `.git` link to
-  a pipe) is a hold not shown, and the start is refused instead of hanging. The
+  a pipe) is a hold not shown, and the start is refused instead of hanging. A
+  protected program that is running (the editor's own, run from its build
+  tree) cannot be opened for writing by anyone while it runs, so that attempt
+  proves nothing: the helper tries to take its name and reads its own rules
+  instead, and the hold is shown when the name cannot be taken and no rule
+  lets the program be written. An editor run from inside its workspace starts
+  commands; a program a rule lets be written is still a hold not shown. The
   `signal` hold is shown with a witness, a process of your own user that the
   helper makes before it restricts itself: a signal to it must work before and
   be refused after, so a refusal that was already there (a parent that belongs
@@ -1643,9 +1651,10 @@ project that leads out counts as outside) and judges where a path really lands:
   sandbox bound and nothing looks at them again before the command runs: the
   report says `places are not checked (xwpe-contain is missing)`, and the first
   command of a session says it in the pane. A command can also change a file of
-  the workspace for a later session, the editor's own program and the helper it
-  found there among them; that is true of every file a command may write, and is
-  no part of the sandbox's promise.
+  the workspace for a later session, the helper the editor found there among
+  them, and with bubblewrap the editor's own program too (without it that
+  program is read-only, above); that is true of every file a command may write,
+  and is no part of the sandbox's promise.
 - **Starting in your home folder.** An engine (the `claude` backend, a hosted
   engine) never runs a program from a `PATH` folder inside the workspace. When
   the workspace is your home folder, `~/.local/bin` is inside it and is
